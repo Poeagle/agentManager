@@ -116,8 +116,10 @@ def emit(candidate,echo=None):
  if tokens['total_tokens'] is None:issue('total_missing');return
  input_tokens=tokens['input_tokens'];cached=tokens['cached_input_tokens'];output=tokens['output_tokens'];reasoning=tokens['reasoning_output_tokens']
  if input_tokens is not None and cached is not None and cached>input_tokens or output is not None and reasoning is not None and reasoning>output or input_tokens is not None and output is not None and input_tokens+output!=tokens['total_tokens']:
-  # Keep the reported values available for audit and mark this source partial.
   issue('invalid_counters')
+  # Empty legacy breakdowns with a positive total cannot be charged.
+  # Keep the diagnostic and the cumulative baseline for the next receipt.
+  if not response_id and input_tokens==cached==output==reasoning==0 and tokens['total_tokens']>0:return
  alias=None;echo_tokens=None;legacy_key=None;request_key=None
  if echo:
   stamp_echo,cwd_echo,turn_echo,total,legacy_last=echo

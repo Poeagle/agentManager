@@ -207,3 +207,15 @@ it('keeps individual issue categories across unchanged and appended checkpoints'
  await appendFile(file,record('2026-01-01T00:02:00Z',40,10).replace('"input_tokens":10','"input_tokens":11'));
  expect(await scan('daily','2026-01-02',saved)).toMatchObject({errors:3,carried_errors:2,progress:{issues:{invalid_counters:1,delta_mismatch:1,parse:1}}});
 });
+
+it('skips a legacy zero breakdown with a positive total on initial scan and replay',async()=>{
+ const stamp='2026-01-01T00:00:00Z';
+ const invalid=record(stamp,700,700).replace('"input_tokens":700','"input_tokens":0,"cached_input_tokens":0,"reasoning_output_tokens":0');
+ await writeFile(file,meta+invalid+record('2026-01-01T00:01:00Z',730,30));
+ const full=await scan('full','2026-01-02',{includeEvents:true});
+ expect(full.errors).toBe(1);
+ expect(full.rows).toMatchObject([{requests:1,tokens:{total_tokens:30}}]);
+ const page=await scan('full','2026-01-02',{checkpoints:{},candidate_page:true,replay:true});
+ expect(page.progress.issues).toEqual({invalid_counters:1});
+ expect(page.candidates).toMatchObject([{tokens:{total_tokens:30}}]);
+});

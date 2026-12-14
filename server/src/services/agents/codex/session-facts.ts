@@ -282,7 +282,11 @@ export const codexSessionFacts: AgentSessionFactsPort = {
       if (echo || total && JSON.stringify(total) === JSON.stringify(previous)) return result();
       const last = parsedUsage(payload.info.last_token_usage);
       if (!total || !last) facts.push({kind: 'gap', reason: 'missing_usage'});
-      else {
+      else if (last.input_tokens === 0 && last.cached_input_tokens === 0 && last.output_tokens === 0 &&
+          last.reasoning_output_tokens === 0 && (last.total_tokens ?? 0) > 0) {
+        // Preserve the new cumulative baseline without creating a phantom request.
+        facts.push({kind: 'gap', reason: 'counter_mismatch'});
+      } else {
         const mismatch = previous && Object.keys(total).some(key => {
           const field = key as keyof typeof total;
           return total[field] !== null && previous[field] !== null && last[field] !== null &&

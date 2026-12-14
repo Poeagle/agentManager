@@ -879,3 +879,13 @@ describe('persisted session statistics',()=>{
     expect(readSessionMetadata(codex)).toMatchObject({status:'complete',totals:{requests:2,tokens:{total_tokens:10140}}});
   });
 });
+
+it('excludes legacy counts with a zero breakdown and positive total from session and daily totals',async()=>{
+  const invalid={...tokens(0,0,0),reasoning_output_tokens:0,total_tokens:700};
+  await writeFile(file,row(0,'session_meta',{id:'codex-session'})+legacy(1,700,invalid)+legacy(2,730,tokens(10,0)));
+  await updateSessionFacts(codex,file);
+  expect(getDb().prepare('SELECT count(*) n,sum(total_tokens) t FROM statistics_receipts').get()).toEqual({n:1,t:30});
+  expect(getDb().prepare('SELECT sum(requests) n,sum(total_tokens) t FROM statistics_daily').get()).toEqual({n:1,t:30});
+  expect(JSON.parse(getDb().prepare('SELECT summary FROM session_statistics_sources').pluck().get() as string).totals)
+    .toMatchObject({requests:1,tokens:{total_tokens:30}});
+});
