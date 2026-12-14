@@ -253,9 +253,15 @@ it('shows only the signed-in user’s recorded use per permitted Engine, includi
         ])})]})]),
     }});
     expect(byModel.json()).not.toHaveProperty('reconciliation');
-    receipt(source('codex','unattached'),now,'unattached');
+    const unbound=source('codex','unattached');
+    receipt(unbound,now,'unattached');
+    receipt(unbound,now,'first',{amount:100});
+    receipt(unbound,now,'second',{amount:200});
+    receipt(unbound,now,'other',{amount:401});
+    receipt(unbound,now,'claude',{amount:60});
+    receipt(source('claude','unattached'),now,'claude',{amount:60});
     const audit=await app.inject({url:url+'&group_by=model',headers:{cookie:'agentmanager_session='+createSession(other)}});
-    expect(audit.json().reconciliation).toMatchObject({assigned:8,unassigned:1,inherited:1,unassigned_tokens:60});
+    expect(audit.json().reconciliation).toMatchObject({assigned:8,unassigned:3,copies:3,inherited:1,unassigned_tokens:541});
     expect(audit.body).not.toContain('unattached');
     expect(byModel.body).not.toContain('account:private');
     expect(byModel.body).not.toContain('Private Engine');

@@ -201,21 +201,24 @@ function readReconciliation(db: Database.Database, params:{start:number;end:numb
   return db.prepare(`WITH active AS MATERIALIZED (
     SELECT source FROM statistics_daily WHERE day ${dayRange} AND last_ms>=@start AND first_ms<@end
     UNION SELECT source FROM statistics_day_changes WHERE day ${dayRange}
-  ), totals AS MATERIALIZED (
-    SELECT source,count(*) n,sum(total_tokens) tokens,count(total_tokens) known
-    FROM active CROSS JOIN statistics_receipts r USING(source)
-    WHERE r.inherited IS NOT 1 AND at_ms>=@start AND at_ms<@end GROUP BY source
   ), bindings AS MATERIALIZED (
-    SELECT n.*,t.n,t.tokens,t.known,${sourceOwner} binding_owner,${firstBinding('fact')} binding
-    FROM totals t JOIN session_statistics_sources n USING(source)
+    SELECT n.source,n.agent,n.environment,n.native_id,${sourceOwner} binding_owner,${firstBinding('fact')} binding
+    FROM active JOIN session_statistics_sources n USING(source)
   ), attributed AS MATERIALIZED (
     SELECT b.*,${sourceProject('b.binding_owner')} project FROM
       (SELECT *,json_extract(binding,'$.platform_session_id') binding_tab FROM bindings) b
-  ) SELECT coalesce(sum(n) FILTER(WHERE binding_owner IS NOT NULL),0) assigned,
-    coalesce(sum(n) FILTER(WHERE binding_owner IS NOT NULL AND project IS NULL),0) missing_project,
-    coalesce(sum(n) FILTER(WHERE binding_owner IS NULL),0) unassigned,(SELECT count(*) FROM statistics_receipts WHERE inherited=1 AND at_ms>=@start AND at_ms<@end) inherited,
-    CASE WHEN count(*) FILTER(WHERE binding_owner IS NULL AND known<n)=0 THEN
-      coalesce(sum(tokens) FILTER(WHERE binding_owner IS NULL),0) END unassigned_tokens FROM attributed`).get(params);
+  ), matches AS (
+    SELECT count(binding_owner) assigned,count(*)-count(binding_owner) unbound,
+      count(binding_owner) FILTER(WHERE project IS NULL) missing_project,total_tokens
+    FROM attributed CROSS JOIN statistics_receipts r USING(source)
+    WHERE r.inherited IS NOT 1 AND at_ms>=@start AND at_ms<@end
+    GROUP BY agent,request_id,at_ms,input_tokens,cached_input_tokens,output_tokens,reasoning_output_tokens,total_tokens
+  ) SELECT coalesce(sum(assigned),0) assigned,coalesce(sum(missing_project),0) missing_project,
+    coalesce(sum(unbound) FILTER(WHERE assigned>0 AND total_tokens IS NOT NULL),0) copies,
+    coalesce(sum(unbound) FILTER(WHERE assigned=0 OR total_tokens IS NULL),0) unassigned,
+    (SELECT count(*) FROM statistics_receipts WHERE inherited=1 AND at_ms>=@start AND at_ms<@end) inherited,
+    CASE WHEN count(*) FILTER(WHERE unbound>0 AND total_tokens IS NULL)=0 THEN
+      coalesce(sum(total_tokens*unbound) FILTER(WHERE assigned=0),0) END unassigned_tokens FROM matches`).get(params);
 }
 
 export async function readDailyUserUsage(owner: string, timezone: string, {now = Date.now(), includeEngines = false, groupBy, admin=false}: {

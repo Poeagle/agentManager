@@ -1457,7 +1457,7 @@ export interface DailyUsageGroup extends DailyUsageTotals {
   children: DailyUsageGroup[];
 }
 export interface DailyUserUsage extends DailyUsageTotals {
-  reconciliation?: {assigned:number; missing_project:number; unassigned:number; unassigned_tokens:number|null; inherited:number};
+  reconciliation?: {assigned:number; copies?:number; missing_project:number; unassigned:number; unassigned_tokens:number|null; inherited:number};
   start_at: string;
   end_at: string;
   estimated_quota_percent?: number | null;

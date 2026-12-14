@@ -109,6 +109,7 @@ function DailyUsageDialog({queryKey, timezone, day, connected, onClose}: {
     {audit && <small className="muted" aria-label="平台用量对账">
       全平台请求 · 已归属 {count.format(audit.assigned)}（其中缺少项目 {count.format(audit.missing_project)}）
       {' · '}未归属 {count.format(audit.unassigned)}（{audit.unassigned_tokens == null ? 'Token 未知' : count.format(audit.unassigned_tokens)+' Token'}）
+      {audit.copies!=null && <> · 已排除副本 {count.format(audit.copies)}</>}
       {' · '}已排除继承 {count.format(audit.inherited)}
     </small>}
     {isError ? <p id={tableId} role="alert">今日用量明细读取失败 <button type="button" onClick={() => void refetch()}>重试</button></p>

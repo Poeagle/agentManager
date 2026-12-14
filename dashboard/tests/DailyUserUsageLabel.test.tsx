@@ -32,7 +32,7 @@ const report = {start_at:'2026-12-12T00:00:00.000Z',end_at:'2026-12-13T00:00:00.
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(api.auth.dailyUsage).mockImplementation(async (_zone, _signal, dimension) => ({
-    ...report,reconciliation:{assigned:18,missing_project:2,unassigned:3,unassigned_tokens:4000,inherited:1},
+    ...report,reconciliation:{assigned:18,copies:5,missing_project:2,unassigned:3,unassigned_tokens:4000,inherited:1},
     ...(dimension === 'engine' && {breakdown:{dimensions:['engine','project','model'],rows:[apiEngine,free]}}),
   }));
   vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[
@@ -60,6 +60,7 @@ it.each(['admin','member'] as const)('identifies plans and shows balances only f
     expect(within(table).queryAllByText(/^探测 /)).toHaveLength(0);
     expect(within(table).getByRole('row',{name:/gpt API/})).toBeVisible();
     if (role==='admin') {
+      expect(within(dialog).getByLabelText('平台用量对账')).toHaveTextContent('已排除副本 5');
       expect(within(dialog).getByLabelText('平台用量对账')).toHaveTextContent('未归属 3（4,000 Token）');
       expect(await within(table).findByText('(余额 12.34)')).toBeVisible();
       expect(fetchJSON).toHaveBeenCalledWith('/codex/environments/provider%3Agpt/balance');
