@@ -158,7 +158,13 @@ describe('fresh conversation in the same agent',()=>{
     expect(getSession(response.json().history_id)).toMatchObject({agent_id:'codex',codex_session_id:native});
    } else {
     expect(response.json().previous_conversation_deletion).toBe('pending');
-    await vi.waitFor(()=>expect(getSession(response.json().history_id)).toBeNull());
+    const {history_id: historyId} = response.json();
+    if (getSession(historyId)) {
+     const deletion = observeRecordDeletion(historyId);
+     try { expect(await deletion.receipt).toBe('deleted'); }
+     finally { deletion.stop(); }
+    }
+    expect(getSession(historyId)).toBeNull();
    }
    const [context,task]=prepare.mock.calls[0];
    expect(task).toBe('');
@@ -779,7 +785,7 @@ describe('fresh conversation in the same agent',()=>{
  });
  it('validates a fresh model without loading the full session controls view',async()=>{
   const preference={model:'fixture-model',effort:'high'};
-  const result=await newSessionConversation('new-test',preference);expect(result.ok).toBe(true);expect(readConversationControls).not.toHaveBeenCalled();expect(validateModelPreference).toHaveBeenCalledWith(preference,true);expect(vi.mocked(prepareFreshCodexConversation).mock.calls[0][2]).toEqual(preference);
+  const result=await newSessionConversation('new-test',preference);expect(result.ok).toBe(true);expect(readConversationControls).not.toHaveBeenCalled();expect(validateModelPreference).toHaveBeenCalledWith(preference,{currentEngineOnly:true,forFresh:undefined});expect(vi.mocked(prepareFreshCodexConversation).mock.calls[0][2]).toEqual(preference);
  });
  it('does not replace the current session when fresh model validation fails',async()=>{
   vi.mocked(validateModelPreference).mockRejectedValueOnce(Error('invalid model'));

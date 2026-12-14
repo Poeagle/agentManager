@@ -1,5 +1,6 @@
 import { collectAccountStatus, initAccountStatus, stopAccountStatus } from './account-status.js';
 import { initAccountUsage } from './account-usage.js';
+import { refreshCodexLaunchCatalogs } from './controls.js';
 import { allCodexEnvironments } from './environments.js';
 import { runUsageJob, stopUsageJobs } from './usage-collection-jobs.js';
 
@@ -36,6 +37,7 @@ export function startAccountUsage(afterCollection?: (signal: AbortSignal) => Pro
       if (enabled && kind !== 'provider') await collectAccountStatus(id).catch(() => {});
     }
   });
+  const stopCatalog = scheduleCollection(signal, () => refreshCodexLaunchCatalogs(signal));
   const stopInventory = inventory && scheduleCollection(signal, async () => { await inventory(signal); });
   const stopUsage = scheduleCollection(signal, async () => {
     const environments = allCodexEnvironments();
@@ -60,7 +62,7 @@ export function startAccountUsage(afterCollection?: (signal: AbortSignal) => Pro
     if (!signal.aborted) await afterCollection?.(signal);
   });
   stopCollections = async () => {
-    await Promise.all([stopQuota(), stopUsage(), stopInventory?.()]);
+    await Promise.all([stopQuota(), stopUsage(), stopInventory?.(), stopCatalog()]);
   };
 }
 

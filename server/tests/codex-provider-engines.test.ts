@@ -40,7 +40,7 @@ afterEach(async()=>{for(const wss of sockets){for(const ws of wss.clients)ws.ter
 it('keeps conversation model choices and validation within its current engine',async()=>{
  const result=await inCodexThread(native,()=>readConversationControls(native,true,true));
  expect(result.models.map(m=>m.model)).toEqual(['a-model']);
- await expect(inCodexThread(native,()=>validateModelPreference({provider:'provider-b',model:'b-model',effort:'high'},true))).rejects.toThrow('当前不可用');
+ await expect(inCodexThread(native,()=>validateModelPreference({provider:'provider-b',model:'b-model',effort:'high'},{currentEngineOnly:true}))).rejects.toThrow('当前不可用');
 });
 it('scopes mixed catalogs to explicitly declared providers and creates/resumes a new provider thread on its engine',async()=>{
  const models=await readCodexModels();expect(models.map(m=>[m.provider,m.model])).toEqual([['provider-a','a-model'],['provider-b','b-model']]);

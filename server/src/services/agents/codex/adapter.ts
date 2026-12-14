@@ -73,7 +73,7 @@ export const codexAdapter: AgentAdapter = {
         read: async (context) => inCodexThread(requireNative(context),async()=>(await import('./controls.js')).readConversationControls(requireNative(context), !!context.sharedAccess, context.force, context.actorUserId||context.session.created_by_user_id||undefined,context.projectPath)),
         validate: async (context, value, options) => inCodexThread(requireNative(context),async()=>{
             const controls=await import('./controls.js');
-            return options?.forFresh?controls.validateModelPreference(value,true,true):controls.validateModelPreference(value,true);
+            return controls.validateModelPreference(value,{currentEngineOnly:true,forFresh:options?.forFresh});
         }),
         apply: async (context, value) => inCodexThread(requireNative(context),async()=>(await import('./controls.js')).applyCodexModelSettings(requireNative(context), value)),
     },

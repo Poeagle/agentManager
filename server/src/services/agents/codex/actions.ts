@@ -33,9 +33,12 @@ export async function prepareFreshCodexConversation(threadId:string,cwd:string,p
     const model=async()=>{
       if(environmentEngine){
         const requested=preference||{model:current.thread.model,effort:current.thread.reasoningEffort||''};
-        return runInCodexEngine(environmentEngine,()=>validateModelPreference(requested,true,true));
+        return runInCodexEngine(environmentEngine,()=>validateModelPreference(requested,{currentEngineOnly:true,forFresh:true}));
       }
-      if(preference)return validateModelPreference(preference);
+      if(preference) {
+        return runInCodexEngine(engineForProvider(preference.provider),
+          () => validateModelPreference(preference,{currentEngineOnly:true,startup:true}));
+      }
       if(!await findFreshCodexModel(m=>m.model===current.thread.model&&(!m.provider||m.provider===current.thread.modelProvider)))
         throw await codexFreshModelUnavailable('原模型当前不可用，请先选择新会话的模型',current.thread.modelProvider);
       return undefined;

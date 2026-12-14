@@ -143,13 +143,18 @@ describe('native conversation controls',()=>{
   expect((await app.inject({url:'/api/sessions/missing/context-breakdown',headers:{cookie}})).statusCode).toBe(404);
   expect((await app.inject({url:'/api/sessions/s/context-breakdown?refresh=false',headers:{cookie}})).statusCode).toBe(400);
  });
- it('refreshes models after five minutes while usage reads never query account quota',async()=>{
+ it('uses the cached models after five minutes while an explicit refresh queries the catalog',async()=>{
   let now=Date.now();vi.spyOn(Date,'now').mockImplementation(()=>now);
   await get();methods=[];now+=120000;
   appendFileSync(log,record('event_msg',{type:'token_count',info:{last_token_usage:{total_tokens:2400},model_context_window:40000}}));
   const local=await get();expect(local.json().usage.last.total_tokens).toBe(2400);
   expect(methods).not.toContain('model/list');expect(methods).not.toContain('account/rateLimits/read');
-  methods=[];now+=180001;await get();expect(methods).toContain('model/list');expect(methods).not.toContain('account/rateLimits/read');
+  methods=[];now+=180001;
+  expect((await get()).json().models.map((m: {model:string})=>m.model)).toEqual(['model-a','model-b']);
+  expect(methods).not.toContain('model/list');
+  const fresh=await app.inject({url:'/api/sessions/s/controls?refresh=true',headers:{cookie}});
+  expect(fresh.statusCode).toBe(200);
+  expect(methods).toContain('model/list');expect(methods).not.toContain('account/rateLimits/read');
  });
  it('waits for a complete appended usage record rather than caching a partial JSON line',async()=>{
   await readConversationTelemetry(native);
