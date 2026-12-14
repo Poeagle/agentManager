@@ -1,6 +1,7 @@
 import {AlertCircle,CheckCircle2,LoaderCircle,Search,SquareTerminal} from 'lucide-react';
 import type {ConversationMessage} from '../lib/api';
 import {ConversationDialogCard} from './ConversationDialogCard';
+import {ToolPayload} from './ToolPayload';
 import {Dialog} from './Dialog';
 
 type ToolBlock = Extract<NonNullable<ConversationMessage['content_blocks']>[number],{type:'tool_use'}>;
@@ -11,20 +12,10 @@ interface ToolDetails {
   status: ToolBlock['status'];
   input?: unknown;
   result?: string;
+  summary?: string;
 }
 
-function formatToolValue(value: unknown) {
-  if (typeof value !== 'string') return JSON.stringify(value, null, 2);
-  if (!/^\s*[\[{]/.test(value)) return value;
-  try {
-    return JSON.stringify(JSON.parse(value), null, 2);
-  } catch {
-    return value;
-  }
-}
-
-export function ToolCallDialog({name, status, input, result, onClose}: ToolDetails & {onClose:()=>void}) {
-  const args = formatToolValue(input);
+export function ToolCallDialog({name, status, input, result, summary, onClose}: ToolDetails & {onClose:()=>void}) {
   const toolName = name || '工具名未记录';
   return <Dialog title="工具调用详情" size="image" width={760} className="conversation-detail-dialog session-chat-tool-dialog"
     maxHeight="calc(100dvh - 2 * clamp(24px, 6dvh, 64px))" onClose={onClose}
@@ -33,16 +24,9 @@ export function ToolCallDialog({name, status, input, result, onClose}: ToolDetai
       <span className="session-chat-tool-status" data-status={status} aria-live="polite">{toolStatuses[status]}</span>
     </div>}>
     <div className="session-chat-tool-detail">
-      <section aria-label="传入参数">
-        <h4>传入参数</h4>
-        {args === undefined ? <p>暂无参数记录</p> : <pre>{args || '空文本'}</pre>}
-      </section>
-      <section aria-label="输出结果">
-        <h4>输出结果</h4>
-        {result === undefined || status === 'running' && !result
-          ? <p>{status === 'running' ? '等待工具输出…' : '暂无结果记录'}</p>
-          : <pre>{formatToolValue(result) || '无输出'}</pre>}
-      </section>
+      <ToolPayload title="传入参数" value={input} summary={summary} empty="暂无参数记录"/>
+      <ToolPayload title="输出结果" value={status==='running' && !result ? undefined : result}
+        empty={status==='running' ? '等待工具输出…' : '暂无结果记录'} status={status}/>
     </div>
   </Dialog>;
 }

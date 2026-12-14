@@ -11,7 +11,7 @@ import {Check,Copy,Download,Maximize2,WrapText} from 'lucide-react';
 import {api} from '../lib/api';
 import type {FileSourcePosition} from '../lib/document-links';
 import {isWithinExplorerRoot,normalizeExplorerPath} from '../lib/explorer-path';
-import {highlightConversationCode,type CodeToken} from '../lib/conversation-highlight';
+import {HighlightedCode} from './HighlightedCode';
 import {ConversationMarkdownBlocks} from '../lib/conversation-markdown-blocks';
 import {conversationCjkStrong} from '../lib/conversation-cjk-strong';
 import {conversationSvgImage,startsWithSvg} from '../lib/conversation-svg';
@@ -229,19 +229,11 @@ function SvgCodeBlock({source,language}:{source:string;language:string}) {
 }
 const PlainCodeBlock=memo(function PlainCodeBlock({source,language}:{source:string;language:string}) {
   const streaming=useContext(Streaming);const [wrap,setWrap]=useState(false);const [copied,setCopied]=useState(false);const [copyError,setCopyError]=useState(false);
-  const [highlighted,setHighlighted]=useState<{source:string;tokens:CodeToken[]}|null>(null);
   const [expanded,setExpanded]=useState(false);
   const active=useConversationPreviewActive();
   useEffect(()=>{if(!active)setExpanded(false);},[active]);
   const code=source.endsWith('\n')?source.slice(0,-1):source;
-  useEffect(()=>{
-    let disposed=false;const timer=setTimeout(()=>{void highlightConversationCode(code,language).then(tokens=>{if(!disposed)setHighlighted({source:code,tokens});});},streaming?150:0);
-    return ()=>{disposed=true;clearTimeout(timer);};
-  },[code,language,streaming]);
   useEffect(()=>{if(!copied)return;const timer=setTimeout(()=>setCopied(false),1800);return ()=>clearTimeout(timer);},[copied]);
-  const tokens=highlighted?.source===code?highlighted.tokens:[];const pieces:ReactNode[]=[];let offset=0;
-  for(const token of tokens){if(token.from>offset)pieces.push(code.slice(offset,token.from));pieces.push(<span key={token.from} className={token.className}>{code.slice(token.from,token.to)}</span>);offset=token.to;}
-  if(offset<code.length)pieces.push(code.slice(offset));
   const actions=<>
     <button type="button" aria-label="代码自动换行" aria-pressed={wrap} title="代码自动换行" onClick={()=>setWrap(value=>!value)}><WrapText size={14}/></button>
     <button type="button" aria-label="下载代码" title="下载代码" onClick={()=>{
@@ -256,7 +248,7 @@ const PlainCodeBlock=memo(function PlainCodeBlock({source,language}:{source:stri
       void copyConversationText(code).then(()=>{setCopied(true);setCopyError(false);}).catch(()=>setCopyError(true));
     }}>{copied?<Check size={14}/>:<Copy size={14}/>}</button>
   </>;
-  const content=<pre tabIndex={0} aria-label="代码内容" className={wrap?'conversation-code-wrap':undefined}><code>{pieces}</code></pre>;
+  const content=<pre tabIndex={0} aria-label="代码内容" className={wrap?'conversation-code-wrap':undefined}><HighlightedCode code={code} language={language} streaming={streaming}/></pre>;
   return <>
     <div className="conversation-code" data-language={language||'text'}>
       <div className="conversation-code-toolbar">

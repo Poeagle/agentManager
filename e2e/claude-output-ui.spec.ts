@@ -149,7 +149,7 @@ for(const agent of ['claude','codex'] as const)test(`renders ${agent} streaming 
   const toolDetails=page.getByRole('dialog',{name:'工具调用详情'});
   await expect(toolDetails.locator('header').getByText('Read',{exact:true})).toBeVisible();
   await expect(toolDetails.locator('header').getByText('完成',{exact:true})).toBeVisible();
-  await expect(toolDetails.getByRole('region',{name:'传入参数'})).toContainText('"file_path": "README.md"');
+  await expect(toolDetails.getByRole('region',{name:'传入参数'})).toContainText('README.md');
   await expect(toolDetails.getByRole('region',{name:'输出结果'})).toContainText('# Project');
   await page.screenshot({path:testInfo.outputPath(`${agent}-output.png`),fullPage:true});
   await page.keyboard.press('Escape');

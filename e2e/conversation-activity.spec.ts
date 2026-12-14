@@ -1,3 +1,4 @@
+import {activityArgumentsPreview} from '../server/src/services/conversation-activity';
 import {expect,test} from '@playwright/test';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
@@ -88,7 +89,7 @@ test('live progress owns tool updates and result previews while public history s
   const running=header.getByText('运行中',{exact:true});
   await expect(name).toBeVisible();
   await expect(running).toBeVisible();
-  await expect(details.getByRole('region',{name:'传入参数'})).toContainText('"command": "npm run build"');
+  await expect(details.getByRole('region',{name:'传入参数'})).toContainText('npm run build');
   await expect(details.getByRole('region',{name:'输出结果'})).toContainText('等待工具输出…');
   push?.(frame([{...tool,status:'completed',completed_at:stamp(0),result_preview:'Build succeeded'}]));
   await expect(details.getByRole('region',{name:'输出结果'})).toContainText('Build succeeded');
@@ -113,6 +114,53 @@ test('live progress owns tool updates and result previews while public history s
   await expect(timing).toContainText('waiting:');
   expect(Math.abs((await editor.boundingBox())!.y-editorY)).toBeLessThan(2);
   await expect(ticker.locator('.session-chat-metadata-row>span>time')).toHaveCount(1);
+
+  const file_path='/tmp/pelican-bike.html';
+  const content=['<!doctype html>','<html lang="zh-CN">','<head>','  <meta charset="utf-8">',
+    '  <title>鹈鹕骑自行车</title>','  <style>','    body { margin: 0; background: #dff3ff; }',
+    '    main { display: grid; place-items: center; }','  </style>','</head>','<body>',
+    '  <main>','    <h1>鹈鹕骑自行车</h1>','    <svg viewBox="0 0 900 600" role="img" aria-label="骑行的鹈鹕">',
+    '      <rect width="900" height="600" fill="#dff3ff" />','      <!-- '+ 'x'.repeat(2200)+' -->'].join('\n');
+  const write={...activity('write','写入文件 · '+file_path),tool_name:'Write',input_preview:file_path,
+    status:'completed',completed_at:stamp(0),arguments_preview:activityArgumentsPreview({content,file_path}),
+    result_preview:'File created successfully at: '+file_path};
+  push?.(frame([write]));
+  await ticker.getByRole('button',{name:/pelican-bike/}).click();
+  const args=details.getByRole('region',{name:'传入参数'});
+  await expect(args).toContainText(file_path);
+  await expect(args).toContainText('预览已截断');
+  await expect(args.locator('code')).toContainText('<html lang="zh-CN">');
+  await expect(args.locator('code .tok-string').first()).toBeVisible();
+  for (const width of [960,390]) {
+    await page.setViewportSize({width,height:760});
+    expect(await details.evaluate(node=>[node,...node.querySelectorAll('pre,section')].every(el=>el.scrollWidth<=el.clientWidth+1))).toBe(true);
+    await expect(details.getByText(write.result_preview)).toBeInViewport();
+    await details.screenshot({path:testInfo.outputPath('tool-write-'+width+'.png')});
+  }
+  await page.context().grantPermissions(['clipboard-read','clipboard-write']);
+  await args.getByRole('button',{name:'复制内容'}).click();
+  const copied=await page.evaluate(()=>navigator.clipboard.readText());
+  expect(copied).toBe(await args.locator('code').textContent());
+  expect(content.startsWith(copied)).toBe(true);
+  await args.getByRole('button',{name:/内容.*HTML/}).click();
+  await expect(args.locator('code')).toBeHidden();
+  await args.getByRole('button',{name:'原文'}).click();
+  expect(await args.locator('pre').textContent()).toBe(write.arguments_preview);
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({width:1280,height:720});
+  const files=[{name:'index.html',size:1024,modified:'2026-12-14'},{name:'style.css',size:512,modified:'2026-12-13'},
+    {name:'main.js',size:2048,modified:'2026-12-12'}];
+  push?.(frame([{...activity('list','列出文件'),tool_name:'list_files',arguments_preview:'{"path":"/project/public"}',
+    status:'completed',completed_at:stamp(0),result_preview:JSON.stringify({files})}]));
+  await ticker.getByRole('button',{name:/列出文件/}).click();
+  await expect(details.getByRole('row')).toHaveCount(4);
+  await details.screenshot({path:testInfo.outputPath('tool-table.png')});
+  await page.setViewportSize({width:390,height:844});
+  expect(await details.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+  await details.getByRole('button',{name:/files.*3 项/}).click();
+  await expect(details.getByRole('table')).toBeHidden();
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({width:1280,height:720});
   const publicPage=await(await page.request.get(`/api/sessions/${session.id}/conversation`)).json();
   expect(JSON.stringify(publicPage.messages)).not.toContain('本轮实时工具活动');
   await page.screenshot({path:testInfo.outputPath('activity-timing-desktop.png')});

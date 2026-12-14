@@ -66,7 +66,7 @@ test('renders each native delta before the item completes and keeps one progress
   const toolDetails=page.getByRole('dialog',{name:'工具调用详情'});
   await expect(toolDetails.locator('header').getByText('exec_command',{exact:true})).toBeVisible();
   await expect(toolDetails.locator('header').getByText('完成',{exact:true})).toBeVisible();
-  await expect(toolDetails.getByRole('region',{name:'传入参数'})).toContainText('"command": "npm run live-check"');
+  await expect(toolDetails.getByRole('region',{name:'传入参数'})).toContainText('npm run live-check');
   await expect(toolDetails.getByRole('region',{name:'输出结果'})).toContainText('check passed');
   await page.keyboard.press('Escape');
   emit('turn/completed',{threadId,turn:{id:turnId,status:'completed',completedAt:Date.now()/1000}});

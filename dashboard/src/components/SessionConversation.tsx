@@ -2327,6 +2327,7 @@ export function SessionConversation({
     <ConversationImagePreviewRoot active={active} onOpen={navigate}>
       {selectedTool && <ToolCallDialog name={selectedTool.tool_name}
         status={selectedTool.status} input={selectedTool.arguments_preview ?? selectedTool.input_preview}
+        summary={selectedTool.arguments_preview ? selectedTool.input_preview : undefined}
         result={selectedTool.result_preview} onClose={()=>setToolSelection(null)}/>}
       <div className="session-chat-container" onKeyDownCapture={event=>{
         if(!active||!canSend||event.key!=='Enter'||!(event.ctrlKey||event.metaKey)||event.nativeEvent.isComposing||document.querySelector('[aria-modal="true"]'))return;

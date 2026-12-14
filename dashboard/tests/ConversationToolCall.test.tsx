@@ -23,7 +23,11 @@ it('opens a centered dialog with the original tool input and result',()=>{
   expect(within(header).getByText('Read',{exact:true})).toBeVisible();
   expect(within(header).getByText('完成',{exact:true})).toBeVisible();
   expect(within(dialog).getAllByText('Read',{exact:true})).toHaveLength(1);
-  expect(within(dialog).getByRole('region',{name:'传入参数'})).toHaveTextContent('"file_path": "/project/README.md"');
+  const args=within(dialog).getByRole('region',{name:'传入参数'});
+  expect(args).toHaveTextContent('文件路径');
+  expect(args).toHaveTextContent('/project/README.md');
+  fireEvent.click(within(args).getByRole('button',{name:'原文'}));
+  expect(args).toHaveTextContent('"file_path": "/project/README.md"');
   expect(within(dialog).getByRole('region',{name:'输出结果'})).toHaveTextContent('# Project');
   fireEvent.keyDown(dialog,{key:'Escape'});
   expect(dialog).not.toBeInTheDocument();
@@ -55,4 +59,51 @@ it('shows when the native record has no original tool name',()=>{
   render(<ToolCallDialog status="completed" onClose={()=>{}}/>);
   const header=screen.getByRole('heading',{name:'工具调用详情'}).closest('header')!;
   expect(within(header).getByText('工具名未记录')).toBeVisible();
+});
+
+it('shows a clipped live Write preview as inert multiline code with its separate path and exact raw text',()=>{
+  const source='<!doctype html>\n<html lang="zh-CN">\n  <script>alert("test")</script>';
+  const input=JSON.stringify({content:source},null,2).slice(0,-3)+'\n…';
+  render(<ToolCallDialog name="Write" input={input} summary="/tmp/demo.html" status="completed" result="Created" onClose={()=>{}}/>);
+  const args=screen.getByRole('region',{name:'传入参数'});
+  expect(args).toHaveTextContent('预览已截断');
+  expect(args).toHaveTextContent('/tmp/demo.html');
+  expect(args.querySelector('code')?.textContent).toBe(source);
+  expect(args.querySelector('script')).toBeNull();
+  fireEvent.click(within(args).getByRole('button',{name:'原文'}));
+  expect(args.querySelector('pre')?.textContent).toBe(input);
+  fireEvent.click(within(args).getByRole('button',{name:'结构化'}));
+  expect(args.querySelector('code')?.textContent).toBe(source);
+});
+
+it('keeps the file path above long content and presents matching records as a table',()=>{
+  const input={content:'  line 1\nline 2\n',file_path:'/tmp/demo.txt'};
+  const result='[{"id":0,"ok":false},{"id":2,"ok":null}]';
+  render(<ToolCallDialog name="Write" input={input} status="completed" result={result} onClose={()=>{}}/>);
+  const args=screen.getByRole('region',{name:'传入参数'});
+  expect(args.textContent!.indexOf(input.file_path)).toBeLessThan(args.textContent!.indexOf('line 1'));
+  expect(args.querySelector('code')?.textContent).toBe(input.content);
+  const table=screen.getByRole('table');
+  expect(within(table).getAllByRole('columnheader').map(th=>th.textContent)).toEqual(['id','ok']);
+  expect(within(table).getAllByRole('cell').map(td=>td.textContent)).toEqual(['0','false','2','null']);
+});
+
+it.each(['\\','\\u00'])('only decodes complete characters if the preview ends inside %s',suffix=>{
+  const input='{\n  "content": "line 1\\nline 2'+suffix+'\n…';
+  render(<ToolCallDialog input={input} status="running" onClose={()=>{}}/>);
+  expect(screen.getByRole('region',{name:'传入参数'}).querySelector('code')?.textContent).toBe('line 1\nline 2');
+});
+
+it('keeps mixed rows and malformed output readable and updates the same dialog',()=>{
+  const view=render(<ToolCallDialog status="running" result={'[in progress]\njob started'} onClose={()=>{}}/>);
+  const output=screen.getByRole('region',{name:'输出结果'});
+  expect(output.querySelector('pre')?.textContent).toBe('[in progress]\njob started');
+  const result='{"data":[{"path":"a.txt"},{"error":"offline"}]}';
+  view.rerender(<ToolCallDialog status="completed" result={result} onClose={()=>{}}/>);
+  fireEvent.click(within(output).getByRole('button',{name:/data/}));
+  expect(within(output).queryByRole('table')).toBeNull();
+  fireEvent.click(within(output).getByRole('button',{name:/\[1\]/}));
+  expect(output).toHaveTextContent('offline');
+  fireEvent.click(within(output).getByRole('button',{name:'原文'}));
+  expect(output.querySelector('pre')?.textContent).toBe(result);
 });
