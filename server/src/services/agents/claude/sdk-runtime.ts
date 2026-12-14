@@ -19,6 +19,7 @@ import {
 import type { ConversationActivity } from "../../conversation-activity.js";
 import {
   activityArgumentsPreview,
+  activityLabelPreview,
   activityResultPreview,
   type ConversationActivity as AgentActivity,
 } from "../../conversation-activity.js";
@@ -111,7 +112,7 @@ function toolLabel(name: string, input: unknown): string {
     return `搜索文件 · ${short(value.pattern) || name}`;
   if (name === "WebSearch") return `搜索 · ${short(value.query) || "网页搜索"}`;
   if (name === "WebFetch") return `读取网页 · ${short(value.url) || "网页"}`;
-  return `调用工具 · ${name}`;
+  return name ? `调用工具 · ${name}` : "调用工具";
 }
 
 async function userMessage(
@@ -789,7 +790,7 @@ class ClaudeRuntime {
       request_message_id: requestId,
       ...previous,
       label: activityResultPreview(toolLabel(name, input)) ?? '调用工具',
-      tool_name: activityResultPreview(name),
+      tool_name: activityLabelPreview(name) || previous?.tool_name,
       arguments_preview: activityArgumentsPreview(input),
       ...(typeof detail === "string" && detail.trim()
         ? { input_preview: activityResultPreview(detail.trim()) }
@@ -1068,7 +1069,7 @@ class ClaudeRuntime {
           envelope,
           event.index,
           event.content_block.id,
-          event.content_block.name || "工具",
+          event.content_block.name || "",
           event.content_block.input,
         );
       } else if (

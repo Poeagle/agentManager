@@ -17,7 +17,8 @@ import {extractAgentMessages} from '../../prompt-context.js';
 import {conversationMessageId,type ConversationMessage} from '../../conversation-reader.js';
 import {codexAccountHandoffReason} from './quota-error.js';
 import {conversationErrorMessage,retryableConversationError} from '../../conversation-error.js';
-import {activityResultPreview,conversationActivity,type ConversationActivity} from '../../conversation-activity.js';
+import {activityResultPreview,type ConversationActivity} from '../../conversation-activity.js';
+import {codexConversationActivity} from './activity.js';
 import {nativeUsageFrame} from '../../conversation-usage.js';
 import {codexMessagePhase} from './text.js';
 import {CODEX_REASONING_LIMIT,CODEX_REASONING_PARTS,codexReasoningParts,codexReasoningText} from './reasoning.js';
@@ -517,7 +518,7 @@ export function observeCodexConversation(threadId:string,emit:(frame:Conversatio
   }
   function acceptActivity(item:any,completed:boolean,baseline=false) {
     const previous=activities.get(item?.id);
-    const activity=conversationActivity(item,completed,previous,baseline?null:Date.now());
+    const activity=codexConversationActivity(item,completed,previous,baseline?null:Date.now());
     if(!activity)return;
     activity.turn_id=turnId;
     activity.after_message_id=previous && Object.hasOwn(previous,'after_message_id')?previous.after_message_id:[...items.values()].reverse().find(entry=>!entry.reasoning)?.message.id??null;
@@ -751,7 +752,7 @@ export function observeCodexConversation(threadId:string,emit:(frame:Conversatio
         const item = data.item;
         const started = data.startedAtMs ?? item?.startedAtMs;
         const modelItem = ['agentMessage','reasoning'].includes(item?.type);
-        const toolStarted = frame.method === 'item/started' && !!conversationActivity(item, false, undefined, null);
+        const toolStarted = frame.method === 'item/started' && !!codexConversationActivity(item, false, undefined, null);
         // User input and completion of work already running do not confirm a retry.
         if (toolStarted || (modelItem && (frame.method === 'item/started' ||
             (typeof started === 'number' ? started >= Date.parse(nativeRetry.started_at) : !items.has(item.id))))) endNativeRetry();

@@ -7,7 +7,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.159.0');
+    expect(contract.version).toBe('3.160.0');
     for (const path of ['/api/scheduled-tasks/:id/run','/api/agent-docs/messages']) {
       expect(contract.endpoints.find(e=>e.method==='POST' && e.path===path)?.description)
         .toContain('archives and deletes the previous conversation');
@@ -129,6 +129,7 @@ describe('Agent API contract', () => {
     const stream=contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation/stream');
     expect(stream?.description).toContain('after_message_id');
     expect(stream?.description).toContain('tool_name, input_preview, arguments_preview and result_preview');
+    expect(stream?.description).toContain('original tool name');
     expect(stream?.keywords).toContain('查看工具调用详情');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/input')?.request?.batch?.description).toContain('client_id');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/input')?.request?.attachments?.description).toContain('outside project/Git');

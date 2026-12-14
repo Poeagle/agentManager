@@ -30,7 +30,7 @@ test('renders each native delta before the item completes and keeps one progress
   const first=chat.getByText('第一段已经到达。',{exact:true});await expect(first).toBeVisible({timeout:1000});const bubble=chat.getByRole('region',{name:'codex 进展'}).locator('article');await expect(bubble).toHaveAttribute('data-streaming','true');await expect(bubble.locator('time')).toHaveCount(0);await expect(chat.getByText('第二段继续到达。',{exact:true})).toHaveCount(0);await page.screenshot({path:info.outputPath('first-delta-before-completion.png')});
   emit('item/agentMessage/delta',{threadId,turnId,itemId,delta:'第二段继续到达。'});await expect(chat.getByText('第一段已经到达。第二段继续到达。',{exact:true})).toBeVisible({timeout:1000});await expect(chat.getByRole('region',{name:'codex 进展'}).locator('article')).toHaveCount(1);
   emit('item/completed',{threadId,turnId,completedAtMs:Date.now(),item:{type:'agentMessage',id:itemId,phase:'commentary',text:'第一段已经到达。第二段继续到达。'}});await expect(bubble).toHaveAttribute('data-streaming','false');await expect(bubble.getByLabel('进展完成时间')).toBeVisible();const toolRow=chat.locator('.session-chat-live-tool');
-  let dispatched=performance.now();emit('item/started',{threadId,turnId,item:{type:'commandExecution',id:'live-command',command:'npm run live-check'}});
+  let dispatched=performance.now();emit('item/started',{threadId,turnId,item:{type:'commandExecution',id:'live-command',command:'npm run live-check',source:'unifiedExecStartup'}});
   await expect(toolRow).toContainText('npm run live-check',{timeout:1000});expect(performance.now()-dispatched).toBeLessThan(1000);
   // Keep RPC connected while durable statistics arrive after their text. Both
   // the completed row and active row must update without another text message.
@@ -64,6 +64,8 @@ test('renders each native delta before the item completes and keeps one progress
   await expect(toolRow).toContainText('npm run live-check');
   await toolRow.click();
   const toolDetails=page.getByRole('dialog',{name:'工具调用详情'});
+  await expect(toolDetails.locator('header').getByText('exec_command',{exact:true})).toBeVisible();
+  await expect(toolDetails.locator('header').getByText('完成',{exact:true})).toBeVisible();
   await expect(toolDetails.getByRole('region',{name:'传入参数'})).toContainText('"command": "npm run live-check"');
   await expect(toolDetails.getByRole('region',{name:'输出结果'})).toContainText('check passed');
   await page.keyboard.press('Escape');

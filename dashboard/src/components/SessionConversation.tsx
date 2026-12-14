@@ -114,7 +114,6 @@ import {
 } from "../lib/conversation-timing";
 import {
   ConversationActivityLine,
-  englishActivity,
   currentConversationActivity,
   conversationActivityDuration,
   type ConversationActivity,
@@ -2323,7 +2322,7 @@ export function SessionConversation({
 
   return (
     <ConversationImagePreviewRoot active={active} onOpen={navigate}>
-      {selectedTool && <ToolCallDialog name={selectedTool.tool_name ?? englishActivity(selectedTool.label)}
+      {selectedTool && <ToolCallDialog name={selectedTool.tool_name}
         status={selectedTool.status} input={selectedTool.arguments_preview ?? selectedTool.input_preview}
         result={selectedTool.result_preview} onClose={()=>setToolSelection(null)}/>}
       <div className="session-chat-container" onKeyDownCapture={event=>{

@@ -1,5 +1,6 @@
 import {expect,it} from 'vitest';
-import {activityResultPreview,conversationActivity} from '../src/services/conversation-activity.js';
+import {activityResultPreview} from '../src/services/conversation-activity.js';
+import {codexConversationActivity as conversationActivity} from '../src/services/agents/codex/activity.js';
 it('shows bounded tool labels and real elapsed time without output, reasoning or credentials',()=>{
   const item={id:'tool',type:'commandExecution',command:'curl --token my-private-token https://example.test',output:'PRIVATE_OUTPUT'};
   const start=conversationActivity(item,false,undefined,1000)!;
@@ -44,4 +45,17 @@ it('bounds multiline previews and keeps empty tool output distinct from unavaila
   expect(activity.arguments_preview).toHaveLength(2000);
   expect(activity.arguments_preview).toMatch(/…$/);
   expect(activity.result_preview).toBe('');
+});
+
+it.each([
+  ['unifiedExecStartup', 'exec_command'],
+  ['unifiedExecInteraction', 'write_stdin'],
+  ['agent', undefined],
+  ['userShell', undefined],
+  [undefined, undefined],
+])('projects an original command tool name for native source %s only when identified', (source, name) => {
+  const item={id:'tool',type:'commandExecution',command:'pwd',source};
+  const started=conversationActivity(item,false)!;
+  expect(started.tool_name).toBe(name);
+  expect(conversationActivity({...item,source:undefined},true,started)?.tool_name).toBe(name);
 });

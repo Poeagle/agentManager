@@ -75,14 +75,19 @@ test('live progress owns tool updates and result previews while public history s
   await expect(ticker.locator('.session-chat-live-tool')).toHaveCount(1);
   await expect(ticker.locator('.session-chat-live-tool')).not.toContainText('npm run build');
   await expect(timing).not.toContainText('本轮实时工具活动');
-  const tool={...activity('two',long),tool_name:'tools / exec_command',arguments_preview:'{"command":"npm run build"}'};
+  const tool={...activity('two',long),tool_name:'exec_command',arguments_preview:'{"command":"npm run build"}'};
   push?.(frame([tool]));
   const trigger=ticker.getByRole('button',{name:/exec_command/});
   await expect(trigger.locator('.conversation-card-title')).toHaveCSS('font-weight','400');
   await expect(trigger).toHaveAttribute('aria-expanded','false');
   await trigger.click();
   const details=page.getByRole('dialog',{name:'工具调用详情'});
-  await expect(details.locator('dd').first()).toHaveText('tools / exec_command');
+  const header=details.locator('header');
+  const title=header.getByRole('heading',{name:'工具调用详情'});
+  const name=header.getByText('exec_command',{exact:true});
+  const running=header.getByText('运行中',{exact:true});
+  await expect(name).toBeVisible();
+  await expect(running).toBeVisible();
   await expect(details.getByRole('region',{name:'传入参数'})).toContainText('"command": "npm run build"');
   await expect(details.getByRole('region',{name:'输出结果'})).toContainText('等待工具输出…');
   push?.(frame([{...tool,status:'completed',completed_at:stamp(0),result_preview:'Build succeeded'}]));
@@ -93,6 +98,12 @@ test('live progress owns tool updates and result previews while public history s
     expect(Math.abs(box.x+box.width/2-width/2)).toBeLessThan(2);
     expect(Math.abs(box.y+box.height/2-844/2)).toBeLessThan(2);
     expect(box.x).toBeGreaterThan(0);
+    const titleBox=(await title.boundingBox())!;
+    const nameBox=(await name.boundingBox())!;
+    const statusBox=(await header.getByText('完成',{exact:true}).boundingBox())!;
+    const centerY=(rect:{y:number;height:number})=>rect.y+rect.height/2;
+    expect(Math.abs(centerY(titleBox)-centerY(nameBox))).toBeLessThan(2);
+    expect(Math.abs(centerY(titleBox)-centerY(statusBox))).toBeLessThan(2);
   }
   await page.setViewportSize({width:1280,height:720});
   await page.keyboard.press('Escape');

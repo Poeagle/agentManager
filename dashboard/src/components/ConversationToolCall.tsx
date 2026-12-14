@@ -7,7 +7,7 @@ type ToolBlock = Extract<NonNullable<ConversationMessage['content_blocks']>[numb
 const toolStatuses = {running:'运行中', completed:'完成', failed:'失败'} as const;
 
 interface ToolDetails {
-  name: string;
+  name?: string;
   status: ToolBlock['status'];
   input?: unknown;
   result?: string;
@@ -25,13 +25,14 @@ function formatToolValue(value: unknown) {
 
 export function ToolCallDialog({name, status, input, result, onClose}: ToolDetails & {onClose:()=>void}) {
   const args = formatToolValue(input);
-  return <Dialog title="工具调用详情" size="image" width={760} className="conversation-detail-dialog"
-    maxHeight="calc(100dvh - 2 * clamp(24px, 6dvh, 64px))" onClose={onClose}>
-    <div className="session-chat-tool-detail" data-status={status}>
-      <dl>
-        <div><dt>工具</dt><dd>{name}</dd></div>
-        <div><dt>状态</dt><dd className="session-chat-tool-status">{toolStatuses[status]}</dd></div>
-      </dl>
+  const toolName = name || '工具名未记录';
+  return <Dialog title="工具调用详情" size="image" width={760} className="conversation-detail-dialog session-chat-tool-dialog"
+    maxHeight="calc(100dvh - 2 * clamp(24px, 6dvh, 64px))" onClose={onClose}
+    actions={<div className="session-chat-tool-heading">
+      <span className="session-chat-tool-name" title={name}>{toolName}</span>
+      <span className="session-chat-tool-status" data-status={status} aria-live="polite">{toolStatuses[status]}</span>
+    </div>}>
+    <div className="session-chat-tool-detail">
       <section aria-label="传入参数">
         <h4>传入参数</h4>
         {args === undefined ? <p>暂无参数记录</p> : <pre>{args || '空文本'}</pre>}
@@ -53,7 +54,7 @@ export function ConversationToolCall({block,active}:{block:ToolBlock;active:bool
   const ToolIcon = block.name === 'Glob' || block.name === 'Grep' ? Search : SquareTerminal;
   return <div className="session-chat-tool" data-status={block.status}>
     <ConversationDialogCard active={active} title="工具调用详情"
-      summary={{icon:<ToolIcon size={14}/>, title:block.name, meta:<>{toolStatuses[block.status]} {indicator}</>}}
+      summary={{icon:<ToolIcon size={14}/>, title:block.name || '调用工具', meta:<>{toolStatuses[block.status]} {indicator}</>}}
       renderDialog={onClose => <ToolCallDialog {...block} onClose={onClose}/>}/>
   </div>;
 }

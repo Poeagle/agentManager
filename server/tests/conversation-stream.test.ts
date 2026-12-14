@@ -102,19 +102,19 @@ describe('native Codex conversation streaming',()=>{
     await vi.waitFor(()=>expect(requests).toContain('thread/turns/list'));
     send('turn/started',{threadId:'thread',turn:{id:'turn'}});
     send('item/completed',{threadId:'thread',turnId:'turn',item:{id:'fourth',type:'agentMessage',phase:'commentary',text:'Fourth update'}});
-    send('item/started',{threadId:'thread',turnId:'turn',item:{id:'tool',type:'commandExecution',command:'npm test'}});
-    await vi.waitFor(()=>expect(frames.at(-1)).toMatchObject({activities:[{id:'tool',status:'running',after_message_id:conversationMessageId('turn','assistant','fourth')}]}));
+    send('item/started',{threadId:'thread',turnId:'turn',item:{id:'tool',type:'commandExecution',command:'npm test',source:'unifiedExecStartup'}});
+    await vi.waitFor(()=>expect(frames.at(-1)).toMatchObject({activities:[{id:'tool',status:'running',tool_name:'exec_command',after_message_id:conversationMessageId('turn','assistant','fourth')}]}));
     send('item/commandExecution/outputDelta',{threadId:'thread',turnId:'turn',itemId:'tool',delta:'Compiling… token=private-'});
     send('item/commandExecution/outputDelta',{threadId:'thread',turnId:'turn',itemId:'tool',delta:'secret'});
     await vi.waitFor(()=>expect(frames.at(-1)).toMatchObject({activities:[{after_message_id:conversationMessageId('turn','assistant','fourth'),turn_id:'turn',result_preview:'Compiling… token=[隐藏]'}]}));
     send('item/commandExecution/outputDelta',{threadId:'thread',turnId:'wrong',itemId:'tool',delta:'WRONG_TURN'});
     send('item/completed',{threadId:'thread',turnId:'turn',item:{id:'tool',type:'commandExecution',command:'npm test',status:'completed',aggregatedOutput:'All tests passed'}});
-    await vi.waitFor(()=>expect(frames.at(-1)).toMatchObject({activities:[{status:'completed',result_preview:'All tests passed',after_message_id:conversationMessageId('turn','assistant','fourth')}]}));
+    await vi.waitFor(()=>expect(frames.at(-1)).toMatchObject({activities:[{status:'completed',tool_name:'exec_command',result_preview:'All tests passed',after_message_id:conversationMessageId('turn','assistant','fourth')}]}));
     const messages=frames.flatMap(frame=>frame.type==='snapshot'?frame.messages:[]);
     expect(JSON.stringify(messages)).not.toMatch(/Compiling|All tests passed|private-secret|WRONG_TURN/);
     send('item/completed',{threadId:'thread',turnId:'turn',item:{id:'fifth',type:'agentMessage',phase:'commentary',text:'Fifth update'}});
     send('item/started',{threadId:'thread',turnId:'turn',item:{id:'next',type:'mcpToolCall',server:'tools',tool:'exec',arguments:{action:'check',apiKey:'private-credential'}}});
-    await vi.waitFor(()=>expect(frames.at(-1)).toMatchObject({activities:[{id:'tool'},{id:'next',tool_name:'tools / exec',
+    await vi.waitFor(()=>expect(frames.at(-1)).toMatchObject({activities:[{id:'tool'},{id:'next',tool_name:'exec',
       arguments_preview:JSON.stringify({action:'check',apiKey:'[隐藏]'},null,2),after_message_id:conversationMessageId('turn','assistant','fifth')}]}));
     send('item/completed',{threadId:'thread',turnId:'turn',item:{id:'next',type:'mcpToolCall',server:'tools',tool:'exec',
       status:'completed',result:{content:[{type:'text',text:'{"checked":true}'}]}}});

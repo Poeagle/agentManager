@@ -60,7 +60,7 @@ agent 协作读取需要 Agent API 读权限，协作写入需要对应写权限
 
 ## 回执与重试边界
 
-对话实时流 `WS /api/sessions/:id/conversation/stream?protocol=2`（浏览器读取）可在 `snapshot` 或 `patch.state` 中返回 `native_retry`。由 `message_id` 找到当前重试提示，`started_at` 是平台收到本次提示的时间，`null` 表示本次等待已结束。Codex 会按上游要求自动重试，通知没有预计重试时间。运行中的原生轮次无需追加消息来恢复。浏览器可从同一实时流的 `activities` 读取已脱敏且有长度上限的工具名称（`tool_name`）、参数（`arguments_preview`）和文本结果（`result_preview`）。这些字段可能缺省。实时流需要会话读取权限，有授权的受管 Agent 可使用下面的 WebSocket 客户端。
+对话实时流 `WS /api/sessions/:id/conversation/stream?protocol=2`（浏览器读取）可在 `snapshot` 或 `patch.state` 中返回 `native_retry`。由 `message_id` 找到当前重试提示，`started_at` 是平台收到本次提示的时间，`null` 表示本次等待已结束。Codex 会按上游要求自动重试，通知没有预计重试时间。运行中的原生轮次无需追加消息来恢复。浏览器可从同一实时流的 `activities` 读取已脱敏且有长度上限的原始工具名（`tool_name`）、参数（`arguments_preview`）和文本结果（`result_preview`）。各字段可缺省。只有原生事件能确认调用名称时才提供工具名。实时流需要会话读取权限，有授权的受管 Agent 可使用下面的 WebSocket 客户端。
 
 写操作及其状态查询使用同一响应结构。外层有 `request_id`、`state` 和 `result`。超时先查原请求。请求还在进行或结论未知时等待证据。已找到同一请求时平台会返回已记录的结果。相同请求 ID 对应不同请求时返回 HTTP 409。权限、限额以及单个接收方拒绝的处理见相应操作参考。
 

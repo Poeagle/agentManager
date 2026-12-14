@@ -147,6 +147,8 @@ for(const agent of ['claude','codex'] as const)test(`renders ${agent} streaming 
   await expect(answer).not.toHaveCSS('color','rgb(173, 178, 184)');
   await final.locator('.session-chat-tool button').click();
   const toolDetails=page.getByRole('dialog',{name:'工具调用详情'});
+  await expect(toolDetails.locator('header').getByText('Read',{exact:true})).toBeVisible();
+  await expect(toolDetails.locator('header').getByText('完成',{exact:true})).toBeVisible();
   await expect(toolDetails.getByRole('region',{name:'传入参数'})).toContainText('"file_path": "README.md"');
   await expect(toolDetails.getByRole('region',{name:'输出结果'})).toContainText('# Project');
   await page.screenshot({path:testInfo.outputPath(`${agent}-output.png`),fullPage:true});
