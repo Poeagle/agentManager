@@ -12,7 +12,12 @@ import {allocateUsagePeriods} from './usage-period-allocation';
 import {formatEstimatedTokenCost} from './estimated-token-cost';
 import {ProviderDiagnostics, type ProviderPage} from './ProviderDiagnostics';
 export type UsageRebuild={state:'running'|'completed'|'failed';error?:string};
-export type Usage={storage?:{kind:'csv'|'database';path:string};quota_hours?:Array<{hour:string;quota:number}>;quota_range?:{start:string|null;end:string|null;gaps?:number};timezone_pending?:string|null;unassigned?:{tokens:Record<string,number|null>;requests:number;estimated_credits:number|null;estimated_usd?:number|null}|null;initialized?:boolean;report_pending?:boolean;checked_at:string|null;partial:boolean;error:string|null;rows:Row[];timezone:string;credit_rate_date?:string;usd_rate_date?:string;progress?:{history?:{verified_at:string;first_day:string|null;last_day:string|null;partial:boolean}|null;history_state?:string;history_error?:string|null;collection_error?:string|null;pages?:number;errors?:number;history_files?:number;files_selected?:number;mode?:string;day?:string;files_total:number;files_complete:number;bytes_total:number;bytes_read:number}|null};
+const issueLabels:Record<string,string>={
+  invalid_counters:'原始计数不一致',delta_mismatch:'累计变化与本次用量不符',parse:'解析失败',
+  legacy:'旧版未分类',lineage:'继承基线不可用',unknown_fork:'分支起点未知',total_missing:'缺少总量',
+  oversize:'记录超限',symlink:'跳过符号链接',primary_fields:'缺少请求字段',changed_no_usage:'缺少用量明细',
+};
+export type Usage={storage?:{kind:'csv'|'database';path:string};quota_hours?:Array<{hour:string;quota:number}>;quota_range?:{start:string|null;end:string|null;gaps?:number};timezone_pending?:string|null;unassigned?:{tokens:Record<string,number|null>;requests:number;estimated_credits:number|null;estimated_usd?:number|null}|null;initialized?:boolean;report_pending?:boolean;checked_at:string|null;partial:boolean;error:string|null;rows:Row[];timezone:string;credit_rate_date?:string;usd_rate_date?:string;progress?:{carried_errors?:number;issues?:Record<string,number>;history?:{verified_at:string;first_day:string|null;last_day:string|null;partial:boolean}|null;history_state?:string;history_error?:string|null;collection_error?:string|null;pages?:number;errors?:number;history_files?:number;files_selected?:number;mode?:string;day?:string;files_total:number;files_complete:number;bytes_total:number;bytes_read:number}|null};
 export const numeric=(n:number|null|undefined)=>n==null?'—':n.toLocaleString(undefined,{maximumFractionDigits:2});
 const compact=(n:number|null)=>n===null?'—':new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1}).format(n);
 const quotaNumber=(n:number|null)=>n===null?'':n.toLocaleString(undefined,{maximumFractionDigits:4});
@@ -138,6 +143,8 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
       data?.error,
       data?.progress?.history && `历史核对 ${collectionTime(data.progress.history.verified_at)} · ${data.progress.history.first_day??'无记录'} ～ ${data.progress.history.last_day??'无记录'}${data.progress.history.partial?' · 部分记录异常':''}`,
       data?.progress?.collection_error,
+      data?.progress?.issues && Object.entries(data.progress.issues).filter(([,value])=>value>0)
+        .map(([key,value])=>`${issueLabels[key]??'其他异常'} ${value}`).join(' · '),
       data?.progress && `历史文件 ${numeric(data.progress.history_files)}；本轮读取 ${numeric(data.progress.bytes_read/1048576)} MB`,
       !apiMode && data?.quota_range?.start && data.quota_range.end && `额度采样 ${collectionTime(data.quota_range.start)} ～ ${collectionTime(data.quota_range.end)}`,
       !apiMode && data?.quota_range?.gaps && '部分额度时段未覆盖',
@@ -147,7 +154,10 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
       <span className={`ci-dot${data?.partial?' pending':''}`}/>
       <span>{usage.isError?'读取失败':usage.isPending?'读取中…':reportError?'报表生成失败':data?.report_pending?'等待后台生成报表':data?.initialized===false?'等待首次采集':data?.partial?'数据不完整':'已更新'}</span>
       {data?.progress?.history_state && <span title={data.progress.history_error??undefined}>
-        {data.progress.collection_error?'采集异常':'已采集'} · 历史{({blocked:'校验受阻',pending:'待校验',ready_partial:'部分核对',ready:'已核对'} as Record<string,string>)[data.progress.history_state]??'待校验'}
+        {data.progress.collection_error
+          ?data.progress.errors && data.progress.errors===data.progress.carried_errors && data.progress.collection_error==='部分记录不可读取或缺少统计字段'
+            ?'已采集，含历史异常':'采集异常'
+          :'已采集'} · 历史{({blocked:'校验受阻',retained:'部分可核对，已保留旧账',pending:'待校验',ready_partial:'部分核对',ready:'已核对'} as Record<string,string>)[data.progress.history_state]??'待校验'}
       </span>}
       <span className="ci-source" title={data?.storage?.path}>{data?.storage?<>{data.storage.kind==='csv'?'CSV 目录':'数据库'}：{data.storage.path}</>:'统计来源待确认'}</span>
       {live ? <span>报表读取：{data?.checked_at?collectionTime(data.checked_at):'尚未完成'}</span> : <span title="这份用量报表最近一次成功采集的完成时间；合并多个环境时采用最早检查点">用量报表采集：{data?.checked_at?collectionTime(data.checked_at):'尚未完成'}</span>}

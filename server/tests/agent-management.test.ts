@@ -244,7 +244,14 @@ describe('codex provider deletion', () => {
       sealAgentSecret('sk-delete-test', 'codex-provider:delete-me'),
     );
     try {
+      const {initAccountUsage}=await import('../src/services/agents/codex/account-usage.js');
+      initAccountUsage();
+      const db=getDb();
+      db.exec(`INSERT INTO codex_usage_csv_pending VALUES('provider:delete-me','2026-11-30',1);
+        INSERT INTO codex_usage_records(account,event_id,seen_day) VALUES('provider:delete-me',zeroblob(32),'2026-11-30')`);
       await removeManagedProviderStorage('delete-me');
+      expect(db.prepare('SELECT account FROM codex_usage_csv_pending').all()).toEqual([]);
+      expect(db.prepare('SELECT account FROM codex_usage_records').pluck().get()).toBe('provider:delete-me');
       expect(readAgentManagement('codex').providers.some(provider => provider.id === 'delete-me')).toBe(false);
       expect(existsSync(home)).toBe(false);
       expect(getDb().prepare('SELECT 1 FROM settings WHERE key=?').get('agent_management_codex_provider_secret:delete-me')).toBeUndefined();

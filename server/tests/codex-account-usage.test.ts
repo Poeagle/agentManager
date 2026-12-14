@@ -692,3 +692,63 @@ it('rolls the scheduled checkpoint forward and repairs corrupt CSV even on an em
  exportUsageCsv(account,{scheduled:true});
  expect(readUsageCsv(account)).toEqual({...snapshot,checkpoint:stamp});
 });
+
+it('retires only removed provider publications on startup with a valid catalog',()=>{
+ const db=getDb();
+ const save=db.prepare('INSERT INTO codex_usage_csv_pending VALUES(?,?,1)');
+ for(const account of ['provider:removed','provider:kept','provider:native','native','account:ssh'])save.run(account,'2026-11-30');
+ const catalog=db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('agent_management_codex',?)");
+ catalog.run('{broken');
+ initAccountUsage();
+ expect(db.prepare('SELECT count(*) FROM codex_usage_csv_pending').pluck().get()).toBe(5);
+ catalog.run(JSON.stringify({providers:[{id:'kept',enabled:false}]}));
+ initAccountUsage();initAccountUsage();
+ expect(db.prepare('SELECT account FROM codex_usage_csv_pending ORDER BY account').pluck().all())
+  .toEqual(['account:ssh','native','provider:kept','provider:native']);
+});
+
+it('closes catchup after a complete inventory with only previously reported errors',async()=>{
+ vi.useFakeTimers();vi.setSystemTime(new Date('2026-01-01T12:00:00Z'));
+ respond([row]);await collectAccountUsage('native');
+ vi.setSystemTime(new Date('2026-01-04T12:00:00Z'));
+ const progress={files_complete:1,history_files:1,bytes_read:0};
+ const result={partial:true,errors:2,carried_errors:2,inventory_complete:true,progress};
+ respond([],{...result,carried_errors:1});await collectAccountUsage('native');
+ const last=()=>getDb().prepare('SELECT last_day FROM codex_usage_ledger').pluck().get();
+ expect(last()).toBe('2026-01-01');
+ respond([],result);await collectAccountUsage('native');
+ expect(last()).toBe('2026-01-04');
+ expect(cachedAccountUsage('native')).toMatchObject({partial:true,progress:{errors:2,carried_errors:2}});
+ await collectAccountUsage('native');
+ expect(JSON.parse(vi.mocked(localCommandInput).mock.calls.at(-1)![1]).mode).toBe('daily');
+});
+
+it('distinguishes archival gaps and isolated model differences from actual token conflicts without replacing the ledger',async()=>{
+ const home=join(fixture.dir,'retained');
+ vi.stubEnv('CODEX_HOME',home);
+ await mkdir(join(home,'sessions'),{recursive:true});
+ const path=join(home,'sessions','test.jsonl');
+ const line=(n:number,model:string)=>JSON.stringify({type:'token_usage_record',timestamp:'2026-01-01T01:00:00Z',
+   payload:{response_id:'receipt-'+n,model,usage:tokens}})+'\n';
+ await writeFile(path,line(1,'a')+line(2,'b')+line(3,'c'));
+ await writeFile(join(home,'sessions','bad.jsonl'),'{broken}\n');
+ vi.mocked(localCommandInput).mockImplementation(runUsageScanner);
+ await collectAccountUsage('native');
+ const db=getDb();
+ const before=()=>db.prepare('SELECT model,total_tokens FROM codex_usage_records ORDER BY model').all();
+ const old=before();
+ db.exec(`UPDATE codex_usage_file_checkpoints SET checkpoint=json_remove(checkpoint,'$.issues');
+   UPDATE codex_usage_progress SET data=json_set(data,'$.issues',json_object('legacy',1))`);
+ await writeFile(path,line(1,'a')+line(2,'new-model'));
+ db.prepare('DELETE FROM codex_usage_rule_versions').run();
+ await refreshUsageRules('native');
+ const rule=()=>db.prepare('SELECT state,reason FROM codex_usage_rule_versions').get();
+ expect(rule()).toMatchObject({state:'retained',reason:expect.stringMatching(/缺少原始回执 1.*模型不同 1/)});
+ expect(before()).toEqual(old);
+ expect(cachedAccountUsage('native').progress.issues).toEqual({parse:1});
+ await writeFile(path,line(1,'a')+line(2,'new-model').replace('"total_tokens":10','"total_tokens":20'));
+ db.prepare('DELETE FROM codex_usage_rule_versions').run();
+ await refreshUsageRules('native');
+ expect(rule()).toMatchObject({state:'blocked',reason:expect.stringContaining('tokens')});
+ expect(before()).toEqual(old);
+});

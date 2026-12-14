@@ -4,7 +4,7 @@ import {usageAggregates} from './usage-aggregates.js';
 import {usageCsvDirectory} from './usage-csv.js';
 import {getDb} from '../../../db/index.js';
 import {openUsageReplay,ReplayFailure} from './usage-replay.js';
-import {assertUsageRebuildPreserves} from './usage-rule-guard.js';
+import {annotateUsageIssues,assertUsageRebuildPreserves,RetainedUsage} from './usage-rule-guard.js';
 // Increment when persisted interpretation of native usage records changes.
 export const USAGE_RULE_VERSION=6;
 import {quotaSamples} from './account-status.js';
@@ -28,7 +28,7 @@ import {initUsageProvenance,usageOrigins} from './usage-provenance.js';
 import {realpathSync} from 'fs';
 import {resolve,join} from 'path';
 import {homedir,userInfo} from 'os';
-import {readAgentManagement} from '../management-store.js';
+import {providerRemoved,readAgentManagement} from '../management-store.js';
 import {externalProviderCodexHome} from './management.js';
 import {cachedEngineBalance} from './engine-balance.js';
 import {usageTimezone,usageDay} from './usage-time.js';
@@ -86,6 +86,14 @@ export function initAccountUsage(){initUsageProvenance();getDb().exec(`
 `);
  initUsageTimeStorage();
  const db=getDb();
+ // Deleted providers no longer appear in the collector's inventory. Only a
+ // valid catalog authorizes discarding their pending exports, never the ledger.
+ db.transaction(()=>{
+  if(!db.prepare("SELECT 1 FROM settings WHERE key='agent_management_codex'").get())return;
+  const stale=db.prepare("SELECT account FROM codex_usage_csv_pending WHERE account GLOB 'provider:*'").pluck().all() as string[];
+  const remove=db.prepare('DELETE FROM codex_usage_csv_pending WHERE account=?');
+  for(const account of stale)if(providerRemoved('codex',account.slice(9)))remove.run(account);
+ })();
  if(!(db.prepare('PRAGMA table_info(codex_usage_rule_versions)').all() as {name:string}[]).some(column=>column.name==='reason'))db.exec('ALTER TABLE codex_usage_rule_versions ADD COLUMN reason TEXT');
  if(!(db.prepare('PRAGMA table_info(codex_usage_dedup_status)').all() as {name:string}[]).some(column=>column.name==='hour_backfilled'))db.exec('ALTER TABLE codex_usage_dedup_status ADD COLUMN hour_backfilled INTEGER NOT NULL DEFAULT 0');
 }
@@ -243,6 +251,7 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
     result.progress.bytes_read=bytes;
     result.progress.pages=stageNumber;
     result.progress.errors=result.errors??0;
+    result.progress.carried_errors=result.carried_errors??0;
     result.progress.history=lastHistory;
     if((replay||!initialized)&&result.inventory_complete&&!more){
       const dates=(result.rows as {day:string}[]).map(row=>row.day).sort();
@@ -317,7 +326,10 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
     if(options.nativeId)return;
     db.prepare('INSERT INTO codex_usage_dedup_status(account,ready) VALUES(?,?) ON CONFLICT(account) DO UPDATE SET ready=excluded.ready').run(id,!result.events_truncated&&(!repairProjection||!more)&&(mode==='full'||dedupStatus?.ready===1)?1:0);
     if(options.rebuild)db.prepare('UPDATE codex_usage_dedup_status SET hour_backfilled=1 WHERE account=?').run(id);
-    db.prepare('INSERT INTO codex_usage_ledger(account,baseline_at,last_day,timezone) VALUES(?,?,?,?) ON CONFLICT(account) DO UPDATE SET last_day=excluded.last_day,timezone=excluded.timezone').run(id,baseline,previousLedger&&(result.partial||result.errors||result.events_truncated)?previousLedger.last_day:day,timezone);
+    // A previously recorded bad line must not pin every future scan in
+    // catchup. Only a complete inventory with no new failures can advance.
+    const onlyCarried=result.inventory_complete&&!more&&result.errors>0&&result.errors===result.carried_errors;
+    db.prepare('INSERT INTO codex_usage_ledger(account,baseline_at,last_day,timezone) VALUES(?,?,?,?) ON CONFLICT(account) DO UPDATE SET last_day=excluded.last_day,timezone=excluded.timezone').run(id,baseline,previousLedger&&(result.events_truncated||!onlyCarried&&(result.partial||result.errors))?previousLedger.last_day:day,timezone);
     db.prepare('INSERT OR REPLACE INTO codex_usage_snapshots VALUES(?,1)').run(id);
     if(options.rebuild||!initialized)db.prepare("INSERT OR REPLACE INTO codex_usage_rule_versions(account,version,state,retry_at,reason) VALUES(?,?,?,?,NULL)").run(id,USAGE_RULE_VERSION,options.preserveExisting&&result.partial?'ready_partial':'ready',options.preserveExisting&&result.partial?new Date(Date.now()+86400000).toISOString():null);
     const ruleState=db.prepare('SELECT state FROM codex_usage_rule_versions WHERE account=?').get(id) as {state:string}|undefined;
@@ -342,6 +354,10 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
    if(options.preserveExisting){
     const reasons=new Set(['历史重读不完整','历史记录存在未归属数据','历史请求身份不完整','重读请求身份重复','部分历史请求无法从原始文件中找到','历史请求的归属或 Token 与缓存不一致','历史计数不可验证','历史计数超限','历史请求身份缺失','历史聚合无法核对']);
     const reason=error instanceof ReplayFailure||error instanceof Error&&reasons.has(error.message)?error.message:`无法完整扫描或验证原始历史（${phase}，第 ${stageNumber} 批）`;
+    if(error instanceof RetainedUsage && replay){
+     annotateUsageIssues(db,id,replay.checkpoints);
+     throw Object.assign(error,{statusCode:409});
+    }
     throw Object.assign(Error(reason),{statusCode:409});
    }
    if(options.nativeId)throw Error('最后的账号用量无法完整核对，原始历史已保留');
@@ -503,7 +519,7 @@ export function cachedAccountUsage(id:string,input?:UsageInput,range:UsageDateRa
  if(environment.kind==='provider'&&(!usageHome(environment)||providerHistoryIsShared(id,usageHome(environment))))return {storage:databaseStorage(),initialized:false,checked_at:null,error:'历史目录与其他 Engine 共用或无法确认，未统计以避免重复',partial:true,progress:null,timezone,credit_rate_date:creditRateDate(),rows:[]};
  const status=db.prepare('SELECT checked_at,error,partial FROM codex_usage_status WHERE account=?').get(id) as {checked_at:string|null;error:string|null;partial:number}|undefined;
  const rule=db.prepare('SELECT version,state,reason FROM codex_usage_rule_versions WHERE account=?').get(id) as {version:number;state:string;reason:string|null}|undefined;
- const ruleWarning=!rule||rule.version!==USAGE_RULE_VERSION?'统计规则已更新，历史缓存等待校验':rule.state==='blocked'?`历史缓存无法完整核对（${rule.reason||'原因未知'}），已保留旧数据；部分估算可能使用旧规则`:rule.state==='ready_partial'?'历史部分记录不可读取；已核对的数据已按新规则更新':rule.state==='pending'?'正在校验统计规则和历史缓存':null;
+ const ruleWarning=!rule||rule.version!==USAGE_RULE_VERSION?'统计规则已更新，历史缓存等待校验':rule.state==='retained'?`已保留旧账（${rule.reason}）`:rule.state==='blocked'?`历史缓存无法完整核对（${rule.reason||'原因未知'}），已保留旧数据；部分估算可能使用旧规则`:rule.state==='ready_partial'?'历史部分记录不可读取；已核对的数据已按新规则更新':rule.state==='pending'?'正在校验统计规则和历史缓存':null;
  const {csv,published}=input??readUsageInput(id);
  const fileBreakdown=status?.checked_at?csvUsageBreakdown(id,status.checked_at,timezone,csv):null;
  const directoryFor=usageDirectoryPresenter();
@@ -745,11 +761,18 @@ export function buildAccountUsageReports(id: string, rowLimit: number) {
  * the existing cache. A failed check retains all old data and retries later. */
 export async function refreshUsageRules(id:string,deferExport=false):Promise<void>{
  const db=getDb();
- const current=db.prepare('SELECT version,state,retry_at FROM codex_usage_rule_versions WHERE account=?').get(id) as {version:number;state:string;retry_at:string|null}|undefined;
- if(current?.version===USAGE_RULE_VERSION&&(current.state==='ready'||['blocked','ready_partial'].includes(current.state)&&current.retry_at&&Date.parse(current.retry_at)>Date.now()))return;
+ const current=db.prepare('SELECT version,state,retry_at,reason FROM codex_usage_rule_versions WHERE account=?').get(id) as {version:number;state:string;retry_at:string|null;reason:string|null}|undefined;
+ // Re-evaluate pre-diagnostic blocks once. New failures carry a phase or
+ // counted reason, so repeated failures still respect their retry window.
+ const legacy=current?.state==='blocked'&&['无法完整扫描或验证原始历史','历史请求的归属或 Token 与缓存不一致'].includes(current.reason??'');
+ if(!legacy&&current?.version===USAGE_RULE_VERSION&&(current.state==='ready'||['blocked','ready_partial','retained'].includes(current.state)&&current.retry_at&&Date.parse(current.retry_at)>Date.now()))return;
  db.prepare("INSERT OR REPLACE INTO codex_usage_rule_versions(account,version,state,retry_at,reason) VALUES(?,?,'pending',NULL,NULL)").run(id,USAGE_RULE_VERSION);
  try{await collectAccountUsage(id,{rebuild:true,preserveExisting:true,deferExport});}
- catch(error){const reason=error instanceof Error?error.message:'无法完整扫描或验证原始历史';db.prepare("INSERT OR REPLACE INTO codex_usage_rule_versions(account,version,state,retry_at,reason) VALUES(?,?,'blocked',?,?)").run(id,USAGE_RULE_VERSION,new Date(Date.now()+86400000).toISOString(),reason);}
+ catch(error){
+  const reason=error instanceof Error?error.message:'历史校验中断';
+  db.prepare('INSERT OR REPLACE INTO codex_usage_rule_versions(account,version,state,retry_at,reason) VALUES(?,?,?,?,?)')
+   .run(id,USAGE_RULE_VERSION,error instanceof RetainedUsage?'retained':'blocked',new Date(Date.now()+86400000).toISOString(),reason);
+ }
 }
 export async function stopUsageScans(): Promise<void> {
  for(const controller of controllers.values())controller.abort();

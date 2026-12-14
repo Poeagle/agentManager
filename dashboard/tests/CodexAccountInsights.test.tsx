@@ -148,9 +148,10 @@ it('loads and groups precise UTC hourly records without changing daily statistic
  expect(await screen.findByText('2026-11-11 12:00')).toBeVisible();expect(vi.mocked(fetchJSON).mock.calls.some(([url])=>url.includes('granularity=hour'))).toBe(true);
 });
 it('shows local-day usage, formats collection time in the same zone and explicitly retains unassigned history',async()=>{
- vi.mocked(fetchJSON).mockImplementation(async path=>path.endsWith('insights')?{usage:{initialized:true,partial:true,timezone:'Asia/Taipei',progress:{history_state:'blocked',history_error:'tokens 2026-11-11 ×1 #ABCD'},quota_range:{start:'2026-11-11T16:00:00Z',end:'2026-11-11T16:30:00Z'},checked_at:'2026-11-11T16:34:39Z',unassigned:{tokens:{total_tokens:100},requests:1,estimated_credits:1},rows:[{date:'2026-11-12',cwd:'/local',estimated_credits:2,tokens:{input_tokens:20,cached_input_tokens:10,output_tokens:0,total_tokens:20}}]}}:{account:{},resets:null} as any);
+ vi.mocked(fetchJSON).mockImplementation(async path=>path.endsWith('insights')?{usage:{initialized:true,partial:true,timezone:'Asia/Taipei',progress:{issues:{invalid_counters:93,delta_mismatch:64,parse:2},history_state:'blocked',history_error:'tokens 2026-11-11 ×1 #ABCD'},quota_range:{start:'2026-11-11T16:00:00Z',end:'2026-11-11T16:30:00Z'},checked_at:'2026-11-11T16:34:39Z',unassigned:{tokens:{total_tokens:100},requests:1,estimated_credits:1},rows:[{date:'2026-11-12',cwd:'/local',estimated_credits:2,tokens:{input_tokens:20,cached_input_tokens:10,output_tokens:0,total_tokens:20}}]}}:{account:{},resets:null} as any);
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="local" name="Local"/></QueryClientProvider>);
  expect(await screen.findByText('/local')).toBeVisible();
+ expect(screen.getByText('数据不完整').closest('.ci-observation')).toHaveAttribute('title',expect.stringContaining('原始计数不一致 93 · 累计变化与本次用量不符 64 · 解析失败 2'));
  expect(screen.getByText(/已采集 · 历史校验受阻/)).toHaveAttribute('title','tokens 2026-11-11 ×1 #ABCD');
  expect(screen.getByText(/用量报表采集：/)).toHaveTextContent('2026/11/12 00:34:39');expect(screen.getByText('数据不完整').closest('.ci-observation')).toHaveAttribute('title',expect.stringContaining('Asia/Taipei'));expect(screen.getByText('2026-11-12')).toBeVisible();expect(screen.queryByText(/已保留 100 Token/)).toBeNull();expect(screen.getByText(/金额按/)).toBeVisible();
 });
@@ -368,4 +369,15 @@ it('loads all report groups in bounded requests and changes the remote page size
  fireEvent.click(pagination.getByRole('button',{name:'下一页'}));
  expect(await table.findByText('报表日期 26',{exact:true})).toBeVisible();
  expect(table.queryByText('报表日期 25',{exact:true})).not.toBeInTheDocument();
+});
+
+it('separates carried scan warnings from an account whose older receipts cannot all be replayed',async()=>{
+ const history_error='已核对 8，缺少原始回执 2，模型不同 1，日期不同 0';
+ vi.mocked(fetchJSON).mockImplementation(async path=>path.endsWith('insights')?{usage:{
+   initialized:true,partial:true,timezone:'UTC',checked_at:'2026-11-11T16:00:00Z',
+   progress:{history_state:'retained',history_error,errors:2,carried_errors:2,collection_error:'部分记录不可读取或缺少统计字段'},
+   rows:[{date:'2026-11-11',cwd:'/retained',tokens:{total_tokens:10}}],
+ }}:{account:{},resets:null} as any);
+ render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="retained" name="Retained"/></QueryClientProvider>);
+ expect(await screen.findByText('已采集，含历史异常 · 历史部分可核对，已保留旧账')).toHaveAttribute('title',history_error);
 });

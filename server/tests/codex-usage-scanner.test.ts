@@ -197,3 +197,13 @@ it('ends a page on an unpaired primary without flushing the next primary past th
  expect(last.candidates.map((e:any)=>e.tokens.total_tokens)).toEqual([3]);
  expect(last.more).toBe(false);
 });
+
+it('keeps individual issue categories across unchanged and appended checkpoints',async()=>{
+ await writeFile(file,meta+record('2026-01-01T00:00:00Z',10,10)+record('2026-01-01T00:01:00Z',30,5)+'{broken}\n');
+ const first=await scan('full','2026-01-02',{candidate_page:true,checkpoints:{}});
+ expect(first).toMatchObject({errors:2,carried_errors:0,progress:{issues:{delta_mismatch:1,parse:1}}});
+ const saved={candidate_page:true,checkpoints:first.checkpoints};
+ expect(await scan('daily','2026-01-02',saved)).toMatchObject({errors:2,carried_errors:2,progress:{issues:first.progress.issues,bytes_read:0}});
+ await appendFile(file,record('2026-01-01T00:02:00Z',40,10).replace('"input_tokens":10','"input_tokens":11'));
+ expect(await scan('daily','2026-01-02',saved)).toMatchObject({errors:3,carried_errors:2,progress:{issues:{invalid_counters:1,delta_mismatch:1,parse:1}}});
+});

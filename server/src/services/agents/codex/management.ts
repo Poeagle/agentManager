@@ -1059,12 +1059,18 @@ async function removeProviderDirectory(providerId: string): Promise<void> {
 /** Exposed only to the Codex adapter's focused tests; not a route or CLI port. */
 export async function removeManagedProviderStorage(providerId: string): Promise<void> {
   await removeProviderDirectory(providerId);
-  getDb().prepare('DELETE FROM settings WHERE key = ?').run(secretKeyName(providerId));
-  getDb().prepare('DELETE FROM agent_environment_user_access WHERE environment_id = ?').run('provider:'+providerId);
-  updateAgentManagement('codex', current => ({
-    ...current,
-    providers: current.providers.filter(item => item.id !== providerId),
-  }));
+  const db=getDb();
+  db.transaction(()=>{
+    db.prepare('DELETE FROM settings WHERE key = ?').run(secretKeyName(providerId));
+    db.prepare('DELETE FROM agent_environment_user_access WHERE environment_id = ?').run('provider:'+providerId);
+    if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='codex_usage_csv_pending'").get()){
+      db.prepare('DELETE FROM codex_usage_csv_pending WHERE account=?').run('provider:'+providerId);
+    }
+    updateAgentManagement('codex', current => ({
+      ...current,
+      providers: current.providers.filter(item => item.id !== providerId),
+    }));
+  })();
 }
 
 export function externalProviderCodexHome(provider: StoredProvider): string {

@@ -23,6 +23,17 @@ if mode=='catchup' and (not since or datetime.date.fromisoformat(since)>datetime
 days=set(o.get('days') or [day])
 if mode=='daily' and (len(days)>2 or any(d not in [day,(datetime.date.fromisoformat(day)-datetime.timedelta(days=1)).isoformat()] for d in days)):raise ValueError('invalid daily window')
 roots=[home/'sessions',home/'archived_sessions']; paths=[]; index={};directories=0; inventory=0; errors=0; history_files=0; history_bytes=0
+from collections import Counter
+issues=Counter();file_issues=Counter();carried_errors=0
+def issue(code):
+ global errors
+ errors+=1;issues[code]+=1;file_issues[code]+=1
+def carry(checkpoint):
+ global carried_errors,errors
+ count=checkpoint.get('errors',0)
+ carried_errors+=count;errors+=count
+ prior=checkpoint.get('issues') or ({'legacy':count} if count else {})
+ file_issues.update(prior);issues.update(prior)
 def walk_error(error):raise error
 for root in roots:
  if root.is_symlink():raise ValueError('history root is a symlink')
@@ -36,7 +47,7 @@ for root in roots:
    inventory+=1
    if inventory>20000:raise RuntimeError('history inventory exceeds limit')
    p=pathlib.Path(directory,name)
-   if p.is_symlink():errors+=1;continue
+   if p.is_symlink():issue('symlink');continue
    st=p.stat()
    history_files+=1;history_bytes+=st.st_size
    match=re.search(r'([0-9a-fA-F-]{36})\.jsonl$',name)
@@ -102,11 +113,11 @@ def emit(candidate,echo=None):
  at=timestamp(stamp)
  if after and at<=timestamp(after) or inherited_ordinal is not None and type(ordinal)==int and ordinal<inherited_ordinal:return
  tokens=token_values(last)
- if tokens['total_tokens'] is None:errors+=1;return
+ if tokens['total_tokens'] is None:issue('total_missing');return
  input_tokens=tokens['input_tokens'];cached=tokens['cached_input_tokens'];output=tokens['output_tokens'];reasoning=tokens['reasoning_output_tokens']
  if input_tokens is not None and cached is not None and cached>input_tokens or output is not None and reasoning is not None and reasoning>output or input_tokens is not None and output is not None and input_tokens+output!=tokens['total_tokens']:
   # Keep the reported values available for audit and mark this source partial.
-  errors+=1
+  issue('invalid_counters')
  alias=None;echo_tokens=None;legacy_key=None;request_key=None
  if echo:
   stamp_echo,cwd_echo,turn_echo,total,legacy_last=echo
@@ -168,10 +179,10 @@ for path,st in paths:
  previous_file=saved.get(identity)
  if incremental and (read>=budget or page_full()):
   incomplete=True;more=True;break
- file_errors=errors
+ file_errors=errors;file_issues.clear()
  # Persist only receipt settings and counters. The source bytes, including
  # prompts and tool results, remain in the account that owns the history.
- cwd=None;model=None;tier=None;provider=None;previous=None;turn=None;after=None;inherited_ordinal=None;session=None;pending=None;sent_primary=False;closed=False;state_errors=0;recent=[]
+ cwd=None;model=None;tier=None;provider=None;previous=None;turn=None;after=None;inherited_ordinal=None;session=None;pending=None;sent_primary=False;closed=False;recent=[]
  verified=bool(o.get('checkpoint_version') and not rebin and not o.get('reconcile') and not o.get('rebuildEvents') and (incremental or mode=='full'))
  with path.open('rb') as f:
   if target_candidates and file_stamp(os.fstat(f.fileno()))!=file_stamp(st):incomplete=True;continue
@@ -181,14 +192,14 @@ for path,st in paths:
    unchanged=previous_file['length']==size and previous_file['modified']==str(st.st_mtime_ns) and (not o.get('replay') or previous_file.get('ctime')==str(st.st_ctime_ns))
    if unchanged and previous_file.get('eof'):
     files_complete+=1
-    errors+=previous_file.get('errors',0)
+    carry(previous_file)
     continue
    appended=previous_file['length']<size and previous_file['head']==sampled(f,0,min(128,offset)) and previous_file['tail']==sampled(f,max(0,offset-128),min(128,offset))
    if unchanged or appended:
     cwd,model,tier,provider,previous,turn,after,inherited_ordinal,session,sent_primary,closed=previous_file['settings']
     recent=previous_file.get('recent',[])
     pending=previous_file.get('pending')
-    state_errors=previous_file.get('errors',0)
+    carry(previous_file)
     # An append observed by the general collector can still use its normal
     # cursor, but only an unchanged, verified snapshot is safe for deletion.
     verified=verified and unchanged and previous_file.get('verification')==verified_scope(st,session)
@@ -202,7 +213,7 @@ for path,st in paths:
    if len(line)>limit and first_type and first_type[1] in [b'turn_context',b'session_meta'] and not line.endswith(b'\n'):
     extra=f.readline(min(4194305-len(line),size-f.tell()));line+=extra;read+=len(extra);limit=4194304
    if len(line)>limit:
-    if first_type and first_type[1] in [b'token_usage_record',b'turn_context',b'session_meta'] or b'"token_count"' in line[:512]:errors+=1
+    if first_type and first_type[1] in [b'token_usage_record',b'turn_context',b'session_meta'] or b'"token_count"' in line[:512]:issue('oversize')
     while line and not line.endswith(b'\n') and f.tell()<size:
      line=f.readline(min(262145,size-f.tell()));read+=len(line)
     if not line.endswith(b'\n'):f.seek(position);break
@@ -221,11 +232,11 @@ for path,st in paths:
       created=p.get('timestamp') or r.get('timestamp')
       if created:after=max(timestamp(after),timestamp(created)).isoformat() if after else timestamp(created).isoformat()
       elif type(p.get('forked_from_ordinal_exclusive'))==int:inherited_ordinal=p['forked_from_ordinal_exclusive']
-      elif not p.get('history_base'):errors+=1;closed=True;break
+      elif not p.get('history_base'):issue('unknown_fork');closed=True;break
      if p.get('history_base'):
       verified=False
       try:previous=inherited_snapshot(p['history_base'])
-      except (OSError,ValueError,TypeError,KeyError):errors+=1;closed=True;break
+      except (OSError,ValueError,TypeError,KeyError):issue('lineage');closed=True;break
     settings=p if kind in ['session_meta','turn_context'] else p.get('thread_settings') if kind=='event_msg' and p.get('type')=='thread_settings_applied' else None
     if isinstance(settings,dict):
      if isinstance(settings.get('cwd'),str):cwd=settings['cwd'][:4096]
@@ -235,7 +246,7 @@ for path,st in paths:
     if kind=='turn_context' or kind=='event_msg' and p.get('type')=='task_started':
      if isinstance(p.get('turn_id'),str):turn=p['turn_id'][:200]
     if kind=='token_usage_record':
-     if not isinstance(p.get('response_id'),str) or not p['response_id'] or not isinstance(p.get('usage'),dict):errors+=1;continue
+     if not isinstance(p.get('response_id'),str) or not p['response_id'] or not isinstance(p.get('usage'),dict):issue('primary_fields');continue
      stamp=r.get('timestamp')
      timestamp(stamp)
      response_key=fingerprint(['request',p['response_id']]).hex()
@@ -265,11 +276,11 @@ for path,st in paths:
     elif echo:
      if before:
       prior_total=json.loads(before)
-      if any(type(total.get(k))==int and type(prior_total.get(k))==int and type(last.get(k))==int and total[k]-prior_total[k]!=last[k] for k in fields):errors+=1
+      if any(type(total.get(k))==int and type(prior_total.get(k))==int and type(last.get(k))==int and total[k]-prior_total[k]!=last[k] for k in fields):issue('delta_mismatch')
      emit((stamp,last,None,r.get('ordinal'),cwd,model,tier,provider,turn,session,after,inherited_ordinal),echo)
-    elif changed:errors+=1
+    elif changed:issue('changed_no_usage')
    except (ValueError,TypeError,AttributeError,OverflowError):
-    errors+=1
+    issue('parse')
     if first_type and first_type[1]==b'session_meta':closed=True;break
   if pending and not (paged and more):
    emit(pending);pending=None
@@ -280,12 +291,12 @@ for path,st in paths:
   if not eof:incomplete=True
   if incremental or o.get('save_checkpoints') or target_candidates:
    offset=f.tell()
-   checkpoints[identity]={'offset':offset,'length':size,'modified':str(st.st_mtime_ns),'head':sampled(f,0,min(128,offset)),'tail':sampled(f,max(0,offset-128),min(128,offset)),'eof':eof,'errors':state_errors+errors-file_errors,'recent':recent,'settings':[cwd,model,tier,provider,previous,turn,after,inherited_ordinal,session,sent_primary,closed]}
+   checkpoints[identity]={'offset':offset,'length':size,'modified':str(st.st_mtime_ns),'head':sampled(f,0,min(128,offset)),'tail':sampled(f,max(0,offset-128),min(128,offset)),'eof':eof,'errors':errors-file_errors,'recent':recent,'settings':[cwd,model,tier,provider,previous,turn,after,inherited_ordinal,session,sent_primary,closed]}
    if o.get('replay'):checkpoints[identity]['ctime']=str(st.st_ctime_ns)
    if o.get('replay') and previous_file and previous_file['offset']<=size and (unchanged or appended):checkpoints[identity]['resumed']=True
+   if file_issues:checkpoints[identity]['issues']=dict(file_issues)
    if pending:checkpoints[identity]['pending']=pending
    if verified and session and not closed:checkpoints[identity]['verification']=verified_scope(st,session)
-  errors+=state_errors
 result={'rows':list(groups.values()),'event_keys':{d:base64.b64encode(keys).decode('ascii') for d,keys in new_events.items()},'mode':mode,'day':day,'errors':errors,'partial':errors>0 or incomplete,'progress':{'mode':mode,'day':day,'history_files':history_files,'history_bytes':history_bytes,'files_selected':len(paths),'files_total':len(paths),'files_complete':files_complete,'bytes_total':sum(st.st_size for _,st in paths),'bytes_read':read,'lineage_bytes_read':baseline_bytes}}
 if incremental or o.get('save_checkpoints') or target_candidates:result['checkpoints']=checkpoints
 # Unchanged files intentionally have no replacement checkpoint. Report the
@@ -293,6 +304,7 @@ if incremental or o.get('save_checkpoints') or target_candidates:result['checkpo
 if not target and incremental and not incomplete and (paged or not errors) and len(paths)==inventory==files_complete and inventory>0:
  result['inventory_ids']=[fingerprint([st.st_dev,st.st_ino]).hex() for _,st in paths]
 if paged:
+ result['carried_errors']=carried_errors;result['progress']['issues']=dict(issues)
  result.update({'more':more,'inventory_complete':not incomplete and len(paths)==inventory==files_complete,'candidates':candidates,'candidates_truncated':candidates_truncated})
  if o.get('replay'):
   result['file_ids']=[fingerprint([st.st_dev,st.st_ino]).hex() for _,st in paths]
