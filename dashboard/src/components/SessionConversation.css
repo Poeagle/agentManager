@@ -628,7 +628,7 @@
   background: transparent;
   overflow: auto;
   max-height: min(55dvh, 540px);
-  font: var(--code-font-size)/var(--code-line-height) var(--code-font-family);
+  font: .8125rem/1.5 var(--code-font-family);
   white-space: pre;
   overscroll-behavior-x: contain;
 }

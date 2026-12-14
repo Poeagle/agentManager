@@ -41,6 +41,7 @@ test('conversation controls share the project toolbar and rich content remains n
   await expect.poll(async()=>{const h=await heading.boundingBox();const area=await chat.locator('.session-chat-scroll').boundingBox();return Math.abs(h!.y-area!.y-20);}).toBeLessThan(5);
   await expect(third).toHaveAttribute('aria-current','location');
   const answer=chat.locator('.session-chat-message.assistant').nth(2);await expect(answer.locator('.tok-keyword').first()).toContainText('const');
+  await expect(answer.locator('pre code')).toHaveCSS('font-size','13px');
   const table=answer.getByRole('region',{name:'横向滚动表格'});expect(await table.evaluate(node=>node.scrollWidth>node.clientWidth)).toBe(true);
   await answer.getByRole('button',{name:'代码自动换行'}).click();await expect(answer.locator('pre')).toHaveCSS('white-space','pre-wrap');
   await context.grantPermissions(['clipboard-read','clipboard-write']);await answer.getByRole('button',{name:'复制代码',exact:true}).click();expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(code);

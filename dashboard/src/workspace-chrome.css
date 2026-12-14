@@ -405,7 +405,7 @@
 .workspace-project-row:has(> .workspace-project-history) { padding-right: 2px; gap: 0; }
 .workspace-project-row:has(> .workspace-project-history) .workspace-tab-button {
   margin-inline: 4px;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
 }
 .workspace-project-row .workspace-project-create + .workspace-tab-close { position: static; flex: 0 0 22px; }
@@ -430,7 +430,7 @@
 .workspace-session-navigation-host:empty { display: none; }
 .workspace-session-navigation-host > .workspace-session-sidebar { display: flex; border: 0; }
 .workspace-session-navigation-host .workspace-session-list { padding: 0; overflow: visible; }
-.workspace-session-navigation-host .workspace-session-list .workspace-tab-button { font-size: 13px; }
+.workspace-session-navigation-host .workspace-session-list .workspace-tab-button { font-size: 12px; }
 :is(.workspace-project-row:has(> .workspace-project-history), .workspace-session-navigation-host .workspace-session-list) .workspace-tab-button > input {
   font: inherit;
   min-width: 0;

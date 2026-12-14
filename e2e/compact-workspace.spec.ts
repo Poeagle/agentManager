@@ -189,8 +189,8 @@ test('compact workspace preserves readable labels, activity details and keyboard
   expect(firstRow.x).toBe(secondRow.x);
   expect(secondRow.y).toBeGreaterThan(firstRow.y);
   expect(await projectTabs.locator('.workspace-project-tabs').evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
-  await expect(sessions.getByText('jira',{exact:true})).toHaveCSS('font-size','13px');
-  await expect(projectTabs.getByText('dolphindb_manager',{exact:true})).toHaveCSS('font-size','13px');
+  await expect(sessions.getByText('jira',{exact:true})).toHaveCSS('font-size','12px');
+  await expect(projectTabs.getByText('dolphindb_manager',{exact:true})).toHaveCSS('font-size','12px');
   await expect(projectTabs.getByText('dolphindb_manager',{exact:true})).toHaveCSS('font-weight','600');
   await expect(scheduledRow.getByText('界面审查账号',{exact:true})).toHaveCSS('font-size','10px');
   await expect(sessions.locator('.workspace-tab').first().locator('svg.workspace-tab-icon')).toBeVisible();
