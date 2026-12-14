@@ -119,7 +119,7 @@ Platform agent identity: {}
     await page.goto('/');
 
     const chat = page.getByRole('region', { name: '会话对话' }).filter({ visible: true });
-    const header = chat.getByText('会话上下文 · 3', { exact: true });
+    const header = chat.getByText('会话上下文 · 7', { exact: true });
     const panel = chat.getByRole('list', { name: '已注入的上下文' });
     const scheduled = chat.getByRole('button', { name: /定时任务 每日会话布局与详情弹窗巡检/ });
     const scroll = chat.locator('.session-chat-scroll');
@@ -215,36 +215,53 @@ Platform agent identity: {}
     expect((await header.boundingBox())!.y).toBeCloseTo(pinned.y, 0);
     await header.press('Enter');
     await expect(panel).toBeVisible();
-    await expect(panel.getByRole('button')).toHaveText(['平台信息', /项目规则/, '运行环境']);
+    await expect(panel.getByRole('button')).toHaveText([
+      /^共享资源/, '平台工具说明', /项目规则/, '运行环境', '平台 Skills', '平台信息', '共享记忆标题',
+    ]);
 
-    const platformInfo = panel.getByRole('button', { name: '平台信息', exact: true });
+    await panel.getByRole('button',{name:/^共享资源/}).click();
+    const resources=page.getByRole('dialog',{name:'自动信息 · 共享资源'});
+    await expect(resources).toContainText('凭据文件：/project/.env');
+    await expect(resources).toContainText('使用说明。');
+    await expect(resources).not.toContainText(/更新后的说明|知识更新/);
+    await page.keyboard.press('Escape');
+
+    await panel.getByRole('button',{name:'平台工具说明',exact:true}).click();
+    const tools=page.getByRole('dialog',{name:'自动信息 · 平台工具说明'});
+    await expect(tools).toContainText('/project/agent-docs/SKILL.md');
+    await page.keyboard.press('Escape');
+
+    await panel.getByRole('button',{name:'平台 Skills',exact:true}).click();
+    const skills=page.getByRole('dialog',{name:'自动信息 · 平台 Skills'});
+    await expect(skills).toContainText('ppt-generator');
+    await expect(skills).toContainText('agent-docs');
+    await expect(skills).not.toContainText('Old catalog entry');
+    await page.keyboard.press('Escape');
+
+    const memoryCard=panel.getByRole('button',{name:'共享记忆标题',exact:true});
+    const memories=page.getByRole('dialog',{name:'自动信息 · 共享记忆标题'});
+    await memoryCard.click();
+    await expect(memories).toContainText('项目发布约定');
+    await expect(memories.getByRole('listitem').filter({hasText:/^项目记忆 \d+$/})).toHaveCount(48);
+    await expect(memories.getByText('项目记忆 49',{exact:true})).toBeVisible();
+    await expect(memories).toContainText('平台验证约定');
+    await expect(memories.getByRole('heading',{name:'项目个人',exact:true})).toBeVisible();
+    await expect(memories).toContainText('我的项目约定');
+    await expect(memories.getByRole('heading',{name:'平台个人',exact:true})).toBeVisible();
+    await expect(memories).toContainText('我的跨项目约定');
+    await expect(memories).toContainText('Read related memories before proceeding.');
+    await expect(memories).not.toContainText('更新后的记忆标题');
+    await page.keyboard.press('Escape');
+
+    const platformInfo=panel.getByRole('button',{name:'平台信息',exact:true});
     await platformInfo.click();
-    const platformDetails = page.getByRole('dialog', { name: '自动信息 · 平台信息' });
+    const platformDetails=page.getByRole('dialog',{name:'自动信息 · 平台信息'});
     await expect(platformDetails).toContainText(session.id);
     await expect(platformDetails).toContainText(project.id);
-    await expect(platformDetails.getByRole('heading', { name: '共享资源', exact: true })).toHaveCount(1);
-    await expect(platformDetails).toContainText('凭据文件：/project/.env');
-    await expect(platformDetails).toContainText('使用说明。');
-    await expect(platformDetails).not.toContainText(/更新后的说明|知识更新/);
-    await expect(platformDetails).toContainText('ppt-generator');
-    await expect(platformDetails).toContainText('agent-docs');
-    await expect(platformDetails.getByRole('heading', { name: '记忆标题', exact: true })).toHaveCount(1);
-    await expect(platformDetails).toContainText('项目发布约定');
-    await expect(platformDetails.getByRole('listitem').filter({ hasText: /^项目记忆 \d+$/ })).toHaveCount(48);
-    await expect(platformDetails.getByText('项目记忆 49', { exact: true })).toBeVisible();
-    await expect(platformDetails).toContainText('平台验证约定');
-    await expect(platformDetails.getByRole('heading', { name: '项目个人', exact: true })).toBeVisible();
-    await expect(platformDetails).toContainText('我的项目约定');
-    await expect(platformDetails.getByRole('heading', { name: '平台个人', exact: true })).toBeVisible();
-    await expect(platformDetails).toContainText('我的跨项目约定');
-    await expect(platformDetails).toContainText('Read related memories before proceeding.');
-    await expect(platformDetails).not.toContainText('更新后的记忆标题');
     await expect(platformDetails.getByRole('heading', { name: '重要记录' })).toBeVisible();
     await expect(platformDetails.locator('li strong').filter({hasText:/^(记忆|反馈|技能)$/})).toHaveText(['记忆','反馈','技能']);
     await expect(platformDetails).not.toContainText('octoally_record_guidance');
     await expect(platformDetails).toContainText('核对验收结果。');
-    await expect(platformDetails).not.toContainText('Old catalog entry');
-    await expect(platformDetails).toContainText('/project/agent-docs/SKILL.md');
     await platformDetails.getByRole('button', {name:'启动原文'}).click();
     const raw = platformDetails.locator('pre');
     await expect(raw).toContainText('<octoally_record_guidance>');
@@ -287,6 +304,21 @@ Platform agent identity: {}
       expect(panelBox.x).toBeGreaterThanOrEqual(0);
       expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(width);
       await rulesCard.click();
+      const dialogHeader=dialog.locator('header');
+      const title=dialogHeader.getByRole('heading',{name:'自动信息 · 项目规则',exact:true});
+      const source=dialogHeader.getByText('AGENTS.md · '+projectPath,{exact:true});
+      const time=dialogHeader.locator('time');
+      const copy=dialogHeader.getByRole('button',{name:'复制自动信息 · 项目规则'});
+      await expect(title).toHaveCSS('font-size','13px');
+      await expect(source).toBeVisible();
+      await expect(time).toBeVisible();
+      await expect(copy).toBeInViewport();
+      const parts=[title,source,time,copy];
+      const centers=await Promise.all(parts.map(async part=>{
+        const box=(await part.boundingBox())!;
+        return box.y+box.height/2;
+      }));
+      expect(Math.max(...centers)-Math.min(...centers)).toBeLessThan(2);
       await expect(dialog.getByRole('heading', { name: '项目规则', exact: true })).toBeVisible();
       await dialog.getByText('规则正文结束。', { exact: false }).scrollIntoViewIfNeeded();
       await expect(dialog.getByText('规则正文结束。', { exact: false })).toBeInViewport();
@@ -309,7 +341,9 @@ Platform agent identity: {}
     await expect(panel.getByRole('button', { name: '运行环境', exact: true })).toHaveCount(1);
     await platformInfo.click();
     await expect(platformDetails).toContainText(session.id);
-    await expect(platformDetails).toContainText('我的跨项目约定');
+    await page.keyboard.press('Escape');
+    await memoryCard.click();
+    await expect(memories).toContainText('我的跨项目约定');
   } finally {
     await page.request.delete(`/api/sessions/${session.id}`);
   }

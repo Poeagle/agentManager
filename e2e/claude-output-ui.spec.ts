@@ -107,10 +107,13 @@ for(const agent of ['claude','codex'] as const)test(`renders ${agent} streaming 
   await expect(row.getByRole('img',{name:/本轮已结束 · 等待输入/})).toBeVisible();
   const contextPanel=page.locator('.session-chat-context-panel').filter({visible:true}).first();
   await contextPanel.locator('summary').click();
+  await contextPanel.getByRole('button',{name:'平台 Skills',exact:true}).click();
+  const skills=page.getByRole('dialog',{name:'自动信息 · 平台 Skills'});
+  await expect(skills).toContainText('agent-docs');
+  await expect(skills).toContainText('project-workflow-bootstrap');
+  await page.keyboard.press('Escape');
   await contextPanel.getByRole('button',{name:'平台信息',exact:true}).click();
   const info=page.getByRole('dialog',{name:'自动信息 · 平台信息'});
-  await expect(info).toContainText('agent-docs');
-  await expect(info).toContainText('project-workflow-bootstrap');
   await expect(info).toContainText('沉淀。稳定事实写短记忆。');
   await info.getByRole('button',{name:'启动原文'}).click();
   await expect(info.locator('pre')).toContainText('<octoally_tab_identity>');

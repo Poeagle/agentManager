@@ -32,7 +32,7 @@ import { ConversationCompactionStatus } from "./ConversationCompactionStatus";
 import { ConversationControls } from "./ConversationControls";
 import { ConversationCacheDropGroup } from "./ConversationCacheDrop";
 import {mergeCacheTimeline,unassignedUsageDescription,unassignedUsageLabel,type CacheTimeline,type SessionCacheDrop,type SessionMetadata} from '../lib/session-metadata';
-import { ConversationSessionContext } from "./ConversationAutomaticContext";
+import { ConversationSessionContext, type ContextEntry } from "./ConversationAutomaticContext";
 import { ConversationCardSummary } from "./ConversationCard";
 import { ConversationQuote } from "./ConversationQuote";
 import { parseConversationQuote, quotePrefix, shiftInputOffsets, splitQuotedInput, type ConversationQuote as QuoteData } from "../lib/conversation-quote";
@@ -1737,46 +1737,48 @@ export function SessionConversation({
     const memory = entries.filter(entry => entry.context.kind === 'memory_titles').at(-1);
     const latestEnvironment = entries.filter(entry => entry.context.kind === 'environment').at(-1);
     const visible = omitRepeatedSharedResourceNotices(entries.filter(entry =>
-      entry.context.kind !== 'tab_identity' &&
+      (entry.context.kind !== 'tab_identity' || entry === identity) &&
       (entry.context.kind !== 'platform_skills' || entry === latestCatalog) &&
       (entry.context.kind !== 'channel_role' || entry === channelRole) &&
       (entry.context.kind !== 'environment' || entry === latestEnvironment) &&
-      entry.context.kind !== 'memory_titles' &&
+      (entry.context.kind !== 'memory_titles' || entry === memory) &&
       !(memory && entry.context.kind === 'knowledge' && entry.body.startsWith('Published shared memory for this tab.'))));
-    const platformSections = new Map<string, string[]>();
+    const platformSections=new Map<string,string>();
     if (session.mode === 'session' && session.project_id) {
-      platformSections.set('agent 身份', [
-        `**agent**\u00a0\`${session.id}\` ｜ **项目**\u00a0\`${session.project_id}\``,
-      ]);
+      platformSections.set('agent 身份', `**agent**\u00a0\`${session.id}\` ｜ **项目**\u00a0\`${session.project_id}\``);
     }
     if (page?.artifact_directory && !identity?.body.includes(JSON.stringify(page.artifact_directory))) {
-      platformSections.set('agent 产物', [`**保存目录** \`${page.artifact_directory}\``]);
+      platformSections.set('agent 产物', `**保存目录** \`${page.artifact_directory}\``);
     }
     if (identity) {
       for (const [heading, lines] of platformInstructionSections(identity.body)) {
-        platformSections.set(heading, [lines.join('\n')]);
+        platformSections.set(heading, lines.join('\n') || platformSections.get(heading) || '');
       }
     }
-    if (memory) platformSections.set('记忆标题', [memoryTitleMarkdown(memory.body)]);
-    const otherEntries = visible.filter(({ context, text, body }) => {
-      // The context parser has already validated these platform wrappers.
-      if (!text.startsWith('<octoally_')) return true;
-      const contents = platformSections.get(context.label) ?? [];
-      contents.push(context.kind === 'platform_skills' ? body.replace(/^## Available platform skills\n+/, '')
-        : context.kind === 'shared_skill_catalog' ? sharedSkillMarkdown(body) : body);
-      platformSections.set(context.label, contents);
-      return false;
-    });
-    if (!platformSections.size) return otherEntries.map(entry => ({...entry, context: {...entry.context, raw}}));
-    return [{
-      id: `platform-info:${session.id}:${page?.native_id}:${page?.generation}`,
+    const identityCard = platformSections.size ? {
+      id: identity?.id ?? `platform-info:${session.id}:${page?.native_id}:${page?.generation}`,
       role: 'user' as const,
-      timestamp: null,
-      text: [...platformSections].map(([label, contents]) =>
-        `## ${label}\n\n${contents.join('\n\n---\n\n')}`,
-      ).join('\n\n'),
-      context: { kind: 'platform_info', label: '平台信息', source: '', raw },
-    }, ...otherEntries];
+      timestamp: identity?.timestamp ?? null,
+      text: [...platformSections].map(([heading, body]) => `## ${heading}\n\n${body}`).join('\n\n'),
+      context: {kind:'platform_info',label:'平台信息',source:'',raw},
+    } : null;
+    // The API provides startup records in native order. Keep each recorded
+    // section at its original position, including the platform tool notice.
+    const ordered = visible.flatMap<ContextEntry>(entry => {
+      const {context, body} = entry;
+      if (context.kind === 'tab_identity' && identityCard) return [identityCard];
+      const rendered = context.kind === 'platform_skills' ? body.replace(/^## Available platform skills\n+/, '')
+        : context.kind === 'memory_titles' ? memoryTitleMarkdown(body)
+        : context.kind === 'shared_skill_catalog' ? sharedSkillMarkdown(body)
+        : context.kind === 'agent_docs' ? body : entry.text;
+      return [{
+        ...entry,
+        text: rendered,
+        context: {...context, label:context.kind === 'agent_docs' ? '平台工具说明' : context.label, raw},
+      }];
+    });
+    if (!identity && identityCard) ordered.push(identityCard);
+    return ordered;
   }, [page?.startup_context, page?.artifact_directory, page?.native_id, page?.generation, session.id, session.mode, session.project_id]);
   const renderedTranscript = useMemo(() => {
     if (!channelMessages?.length) return transcript;

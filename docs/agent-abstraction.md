@@ -340,11 +340,11 @@ platform-skills/
 | Claude | 在系统提示中使用同一授权清单，并通过 `additionalDirectories` 加载内置目录和当前账号获准的本地目录。`startup_context` 提供同一原生会话已保存的启动前缀。`managed_knowledge_context` 提供当前目录快照。 |
 | Codex | App Server 通过当前线程的开发者消息接收最新目录。Agent 通过 agent 凭据用 `platform_skills.py` 按需读取和复制包。本地独立 CLI 由平台在启动参数中提供当前账号的可读入口。 |
 
-「会话上下文」的分组、启动原文和复制均使用 `include_context=true` 首页返回的 `startup_context`，只展示正式对话开始前记录的启动提示词。后续知识变更、目录刷新和环境更新可通过 `context_before` 单独追溯。旧会话以实际留存记录为准。
+「会话上下文」按已记录的启动顺序列出各部分。平台工具说明、原生技能目录及权限说明随对应记录显示，运行中的工具调用仍在对话进展查看。分组、启动原文和复制均使用 `include_context=true` 首页返回的 `startup_context`，只展示正式对话开始前记录的启动提示词。后续知识变更、目录刷新和环境更新可通过 `context_before` 单独追溯。旧会话以实际留存记录为准。
 
 平台指令按「重要记录」「工作要求」「平台操作」分组。具备写权限时注入重要记录指引，要求主动保存长期偏好和纠正、登记有证据的待改进问题、整理可复验的技能，并在交付前检查遗漏和保存回执。既有受管会话在后续输入或恢复时接收更新，启动原文保留当时的指引。
 
-平台启动 agent 时从会话记录注入 `source_tab_id` 和 `project_id`，与 `agent-docs` 的 `capabilities` 返回值一致。用户说「这个 agent」时，Agent 用 `source_tab_id` 定位目标，例如将它填入已有 agent 定时任务的 `target_session_id`。新开和简要压缩在新原生会话中重新注入同一平台身份，重载从原 agent 记录恢复，原生压缩后的平台输入会补齐 Codex 的发现上下文。右上角「会话上下文 → 平台信息」集中展示平台提供的内容，包括 agent 和项目 ID、共享资源及已注入的 Skills 清单。新 agent 在首次发送前即可查看 ID。`agent-docs` 随平台 Skills 发现。API 调用仍由服务端按当前身份和权限校验。
+平台启动 agent 时从会话记录注入 `source_tab_id` 和 `project_id`，与 `agent-docs` 的 `capabilities` 返回值一致。用户说「这个 agent」时，Agent 用 `source_tab_id` 定位目标，例如将它填入已有 agent 定时任务的 `target_session_id`。新开和简要压缩在新原生会话中重新注入同一平台身份，重载从原 agent 记录恢复，原生压缩后的平台输入会补齐 Codex 的发现上下文。「会话上下文 → 平台信息」显示 agent 和项目 ID 及平台规则。共享资源和已注入的 Skills 清单使用各自的条目。新 agent 在首次发送前即可查看 ID。`agent-docs` 随平台 Skills 发现。API 调用仍由服务端按当前身份和权限校验。
 
 公共启动指令提供目标、澄清、执行、可核查验收与 Skill 提炼的七条工作规则。受管 Codex 在首条输入之前写入一份原生开发者上下文，包含平台身份、工作规则、授权的记忆标题和 Skill 目录。恢复时按内容指纹跳过已写入的相同内容，原生压缩后按需补齐。Claude 将同一套工作规则附加到原生系统提示，后续输入按需带入知识变更。Skill 和记忆的操作步骤与正文按需读取。
 

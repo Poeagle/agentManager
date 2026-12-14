@@ -3,6 +3,7 @@ import {beforeEach,describe,expect,it,vi} from 'vitest';
 import {ConversationMarkdown,conversationLocalPath,conversationFileLink} from '../src/components/ConversationMarkdown';
 import {ConversationImagePreviewRoot} from '../src/components/ConversationImagePreview';
 import {AiReply} from '../src/components/AiReply';
+import {ConversationAutomaticContext} from '../src/components/ConversationAutomaticContext';
 import * as apiModule from '../src/lib/api';
 import {ConversationMarkdownBlocks} from '../src/lib/conversation-markdown-blocks';
 
@@ -153,6 +154,27 @@ describe('conversation Markdown',()=>{
     expect(screen.getByRole('region',{name:'横向滚动表格'})).toContainElement(screen.getByRole('table'));
     expect(screen.getAllByRole('checkbox')).toHaveLength(2);expect(view.container.querySelector('script')).toBeNull();
     fireEvent.click(await screen.findByRole('link',{name:'说明'}));expect(onOpenFile).not.toHaveBeenCalled();expect(screen.getByRole('dialog',{name:'文件预览 · README.md'})).toBeVisible();
+  });
+  it('shows complete paths in a rendered skill prompt while preserving access checks',async()=>{
+    const installed='/work/project/.codex/skills';
+    const shared='/work/project/.agents/skills';
+    const inaccessible='/unavailable/.codex/skills/.system';
+    vi.spyOn(apiModule,'fetchJSON').mockImplementation(async url=>{
+      const path=new URL(url,'http://test').searchParams.get('path');
+      if(path===inaccessible)throw Error('Access denied');
+      return {path,type:'directory'} as never;
+    });
+    const text=['<skills_instructions>','### Skill roots',
+      '- `r0` = '+installed,'- `r1` = `'+shared+'`','- `r2` = '+inaccessible,
+      '</skills_instructions>'].join('\n');
+    render(<ConversationAutomaticContext {...props} message={{id:'skills',role:'user',text,timestamp:null}}
+      context={{kind:'skills',source:'',label:'技能说明'}} copied={false} onCopy={()=>{}}/>);
+    fireEvent.click(screen.getByRole('button',{name:/技能说明/}));
+    const dialog=within(screen.getByRole('dialog',{name:'自动信息 · 技能说明'}));
+    expect(await dialog.findByRole('link',{name:installed})).toHaveAttribute('href',installed);
+    expect(await dialog.findByRole('link',{name:shared})).toHaveAttribute('href',shared);
+    expect(dialog.getByRole('list')).toHaveTextContent(inaccessible);
+    expect(dialog.queryByRole('link',{name:inaccessible})).not.toBeInTheDocument();
   });
   it('renders unavailable file references as their original text',async()=>{
     const stat=vi.spyOn(apiModule,'fetchJSON').mockImplementation(async url=>{

@@ -90,9 +90,9 @@ export function conversationFileLink(source:string|undefined,root:string|undefin
   return conversationFileLocation(source,root)?.path??null;
 }
 
-function FileReference({path,position,href,projectPath,projectId,label,fallback,title,onOpenFile}:{
+function FileReference({path,position,href,projectPath,projectId,label,referenceText,fallback,title,onOpenFile}:{
   path:string;position?:FileSourcePosition;href?:string;projectPath?:string;projectId:string|null;
-  label?:ReactNode;fallback:ReactNode;title?:string;onOpenFile?:(path:string)=>void;
+  label?:ReactNode;referenceText?:string;fallback:ReactNode;title?:string;onOpenFile?:(path:string)=>void;
 }) {
   const previewFile=useConversationFilePreview();
   const previewActive=useConversationPreviewActive(),allowLocalFiles=useConversationLocalFiles();
@@ -116,7 +116,7 @@ function FileReference({path,position,href,projectPath,projectId,label,fallback,
   const name=path.split('/').pop()||path;
   const suffix=position?`:${position.line}${position.column?`:${position.column}`:''}`:'';
   const reference=<span className="conversation-file-reference" aria-hidden={label!=null||undefined}>
-    {name}{suffix}
+    {referenceText ?? name+suffix}
   </span>;
   const rootPath=inProject?projectPath:path.slice(0,path.lastIndexOf('/'))||'/';
   return <a href={href||path} data-chat-artifact={path} data-chat-artifact-name={name} title={title?`${path}${suffix} · ${title}`:`${path}${suffix}`} onClick={event=>{
@@ -293,8 +293,8 @@ export function MarkdownImage({src,alt,root,projectId,projectScoped=false,option
   return error?<span className="conversation-image-error">图片加载失败{alt?`：${alt}`:''}</span>:<button type="button" className="conversation-inline-image" data-chat-artifact={local??url} data-chat-artifact-name={alt||'图片'} aria-label={`预览图片 ${alt||'图片'}`} disabled={!url} onClick={event=>{event.preventDefault();event.stopPropagation();if(url)openPreview?.({src:url,name:alt||'图片'});}}><img src={url} alt={alt||'图片'} loading="lazy" referrerPolicy={allowLocalFiles?undefined:"no-referrer"} onError={()=>setError(true)}/></button>;
 }
 
-export const ConversationMarkdown=memo(function ConversationMarkdown({content,messageId,streaming=false,projectPath,projectId,onOpenFile,onNavigate,footer,generatedImages}:{
-  content:string;messageId:string;streaming?:boolean;projectPath?:string;projectId:string|null;onOpenFile?:(path:string)=>void;onNavigate:()=>void;footer?:ReactNode;generatedImages?:ReadonlyMap<string,string>;
+export const ConversationMarkdown=memo(function ConversationMarkdown({content,messageId,streaming=false,projectPath,projectId,onOpenFile,onNavigate,footer,generatedImages,preserveFilePaths=false}:{
+  content:string;messageId:string;streaming?:boolean;projectPath?:string;projectId:string|null;onOpenFile?:(path:string)=>void;onNavigate:()=>void;footer?:ReactNode;generatedImages?:ReadonlyMap<string,string>;preserveFilePaths?:boolean;
 }) {
   const allowLocalFiles=useConversationLocalFiles();
   const rawDocument=startsWithSvg(content)||htmlDocumentStart.test(content);
@@ -326,7 +326,8 @@ export const ConversationMarkdown=memo(function ConversationMarkdown({content,me
         const fallback=<code className={className}>{children}</code>;
         if(!location)return fallback;
         const path=generatedImages?.get(location.path)??location.path;
-        return <FileReference path={path} position={location.position} projectPath={projectPath} projectId={projectId} fallback={fallback}/>;
+        return <FileReference path={path} position={location.position} projectPath={projectPath} projectId={projectId}
+          referenceText={preserveFilePaths?value:undefined} fallback={fallback}/>;
       },
       a:({href,children,title,node})=>{
         if(node?.children.some(child=>child.type==='element'&&child.tagName==='img'))return <>{children}</>;
@@ -338,7 +339,8 @@ export const ConversationMarkdown=memo(function ConversationMarkdown({content,me
           const targetLabel=!rest.length&&text?.type==='text'&&conversationFileLocation(text.value.trim(),projectPath)?.path===location.path;
           return <FileReference path={path} position={location.position} projectPath={projectPath} projectId={projectId}
             href={path===location.path&&href&&!bareSourceReference.test(href)?href:undefined}
-            label={targetLabel?undefined:children} fallback={children} title={title} onOpenFile={onOpenFile}/>;
+            label={targetLabel?undefined:children} referenceText={preserveFilePaths&&targetLabel?text.value:undefined}
+            fallback={children} title={title} onOpenFile={onOpenFile}/>;
         }
         if(href?.startsWith('#'))return <a href={href} onClick={event=>{
           if(!allowLocalFiles)event.preventDefault();
@@ -352,7 +354,7 @@ export const ConversationMarkdown=memo(function ConversationMarkdown({content,me
       img:({src,alt,node})=>node?.properties.dataConversationImageHidden?null:
         <MarkdownImage src={typeof src==='string'?src:undefined} alt={alt} root={projectPath} projectId={projectId}/>,
     };
-  },[messageId,projectPath,projectId,onOpenFile,onNavigate,generatedImages,allowLocalFiles]);
+  },[messageId,projectPath,projectId,onOpenFile,onNavigate,generatedImages,allowLocalFiles,preserveFilePaths]);
   const inline=trailingKinds.has(blocks.at(-1)?.kind||'');
   return <ConversationImagePreviewRoot><Streaming.Provider value={streaming}><ImagePaths.Provider value={{root:projectPath,projectId,generatedImages}}><div className="markdown-preview conversation-markdown">{rawDocument?<CodeBlock source={content} language=""/>:blocks.map((block,index)=><MarkdownSegment key={block.key} source={block.source} offset={block.offset} components={components} kind={block.kind} footer={inline&&index===blocks.length-1?footer:undefined}/>)}{(rawDocument||!inline)&&footer&&<div className="conversation-footer-fallback">{footer}</div>}</div></ImagePaths.Provider></Streaming.Provider></ConversationImagePreviewRoot>;
 });

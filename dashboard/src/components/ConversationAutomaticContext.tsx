@@ -70,33 +70,41 @@ export function ConversationAutomaticContext({message,context,copied,onCopy,proj
   useDisplayClock();
   const [showRaw, setShowRaw] = useState(false);
   const raw = showRaw ? context.raw : undefined;
+  const rawAction = raw ? '分组查看' : '启动原文';
+  const timestamp = message.timestamp ? formatConversationTimestamp(message.timestamp) : undefined;
   const isSummary=context.kind==='compaction_summary';
   const heading=isSummary?'Conversation summary':`自动信息 · ${context.label}`;
   const metrics=message.compaction;
   const markdown = context.plainText ? <div className="whitespace-pre-wrap break-words">{message.text}</div> : <ConversationMarkdown content={isSummary?message.text:automaticContextMarkdown(message.text)}
-    messageId={`${message.id}-details`} projectPath={projectPath} projectId={projectId} onNavigate={onNavigate}/>;
+    messageId={`${message.id}-details`} projectPath={projectPath} projectId={projectId} onNavigate={onNavigate} preserveFilePaths/>;
   const tokenCount=(value:number)=>new Intl.NumberFormat('zh-CN').format(value);
   const summaryMetrics=isSummary&&metrics?.before_tokens!=null&&metrics.after_tokens!=null
     ? `${tokenCount(metrics.before_tokens)} tokens → ${tokenCount(metrics.after_tokens)} tokens${metrics.duration_ms!=null?` · ${formatElapsedEnglish(metrics.duration_ms)}`:''}`
     : null;
-  const showTimestamp=!compact&&!!message.timestamp;
+  const showTimestamp=!compact&&!!timestamp;
   const meta=(summaryMetrics||context.source||showTimestamp)&&<>
     {summaryMetrics&&<span>{summaryMetrics}</span>}
     {context.source&&<span title={context.source}>{context.source}</span>}
-    {showTimestamp&&<time dateTime={message.timestamp!}>{formatConversationTimestamp(message.timestamp)}</time>}
+    {showTimestamp&&<time dateTime={message.timestamp!}>{timestamp}</time>}
   </>;
   return <article className="conversation-auto-context" data-chat-message-id={message.id} data-context-kind={context.kind}>
     <ConversationDialogCard active={active} title={heading} onClose={() => setShowRaw(false)}
       summary={{icon:<Info size={14}/>,label:compact||isSummary?undefined:'自动信息',title:isSummary&&!compact?heading:context.label,meta}}
       actions={<>
-      {context.raw && <button className="conversation-auto-dialog-copy" type="button" onClick={() => setShowRaw(!showRaw)}>
-        {raw ? <><List size={14}/>分组查看</> : <><CodeXml size={14}/>启动原文</>}
-      </button>}
-      <button className="conversation-auto-dialog-copy" type="button" onClick={() => onCopy(raw ?? message.text)}
-        aria-label={isSummary?'Copy conversation summary':`复制${heading}`} title={copied?'Copied':'Copy'}>
-        {copied?<Check size={14}/>:<Copy size={14}/>} {copied?'Copied':'Copy'}
-      </button></>}>
-      <div className="conversation-auto-context-body"><div className="conversation-auto-dialog-meta">{context.source&&<span>{context.source}</span>}{message.timestamp&&<time>{formatConversationTimestamp(message.timestamp)}</time>}</div>
+        <div className="conversation-auto-dialog-meta">
+          {context.source && <span title={context.source}>{context.source}</span>}
+          {timestamp && <time dateTime={message.timestamp!} title={timestamp}>{timestamp}</time>}
+        </div>
+        {context.raw && <button className="conversation-auto-dialog-copy" type="button" onClick={() => setShowRaw(!showRaw)}
+          aria-label={rawAction} title={rawAction}>
+          {raw ? <List size={14}/> : <CodeXml size={14}/>} <span>{rawAction}</span>
+        </button>}
+        <button className="conversation-auto-dialog-copy" type="button" onClick={() => onCopy(raw ?? message.text)}
+          aria-label={isSummary?'Copy conversation summary':`复制${heading}`} title={copied?'Copied':'Copy'}>
+          {copied?<Check size={14}/>:<Copy size={14}/>} <span>{copied?'Copied':'Copy'}</span>
+        </button>
+      </>}>
+      <div className="conversation-auto-context-body">
         {raw ? <pre className="conversation-context-raw">{raw}</pre> :
           context.kind==='environment' ? <EnvironmentDetails text={message.text} fallback={markdown}/> : markdown}
       </div>

@@ -64,7 +64,7 @@ test('restores the brief-history card and current request after a reload',async(
   await automatic.click();
   const automaticDialog=page.getByRole('dialog',{name:automaticTitle});
   const autoTitle = automaticDialog.getByRole('heading',{name:automaticTitle});
-  expect(await autoTitle.evaluate(node => getComputedStyle(node).fontSize)).toBe('14px');
+  await expect(autoTitle).toHaveCSS('font-size','13px');
   expect(await autoTitle.evaluate(node => node.getBoundingClientRect().top - node.closest('[role="dialog"]')!.getBoundingClientRect().top)).toBeLessThanOrEqual(10);
   await expect(automaticDialog.getByText('启动时注入的项目说明。',{exact:true})).toBeVisible();
   await page.keyboard.press('Escape');
@@ -89,7 +89,8 @@ test('restores the brief-history card and current request after a reload',async(
     const filename = link.locator('.conversation-file-reference');
     await expect(filename).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
     await expect(filename).toHaveCSS('border-width','0px');
-    for (const heading of await dialog.getByRole('heading').all()) {
+    await expect(dialog.getByRole('heading',{name:'简要压缩详情',exact:true})).toHaveCSS('font-size','13px');
+    for (const heading of await dialog.getByRole('heading').filter({hasNotText:'简要压缩详情'}).all()) {
       await expect(heading).toHaveCSS('font-size','14px');
       await expect(heading).toHaveCSS('font-weight','700');
     }
