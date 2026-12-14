@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, renameSy
 import { tmpdir } from 'os';
 import { delimiter, join } from 'path';
 import { createRequire } from 'module';
-import { spawn } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebSocketServer } from 'ws';
 import { config } from '../src/config.js';
@@ -12,6 +12,7 @@ import {
   ensureNativeCodexEngine,
   inspectNativeCodexEngine,
   nativeCodexEngineSocket,
+  nativeCodexModelCachePath,
   restartNativeCodexEngine,
   startNativeCodexEngineRecovery,
   stopNativeCodexEngine,
@@ -206,6 +207,53 @@ describe('AgentManager-managed Codex Engines', () => {
 
     expect(JSON.parse(readFileSync(nativeCatalog, 'utf8')).models[0].context_window).toBe(100);
     expect(JSON.parse(readFileSync(providerCatalog, 'utf8')).models[0].context_window).toBe(200);
+  });
+
+  const supportsCatalogIsolation = process.platform === 'linux' &&
+    spawnSync('/usr/bin/bwrap', ['--cap-drop', 'ALL', '--bind', '/', '/', '--', '/bin/true'], {
+      stdio: 'ignore', timeout: 2_000,
+    }).status === 0;
+
+  it.runIf(supportsCatalogIsolation)('isolates the managed native model catalog while sharing settings and history', async () => {
+    const database = createTestDatabase();
+    cleanupDatabase = database.cleanup;
+    const bin = join(root, 'bin');
+    const home = process.env.CODEX_HOME!;
+    const socket = join(root, 'engine', 'codex.sock');
+    mkdirSync(bin);
+    mkdirSync(home);
+    writeFileSync(join(home, 'config.toml'), 'model = "fixture"\n');
+    writeFileSync(join(home, 'models_cache.json'), '{"client_version":"external","models":[]}');
+    mkdirSync(join(home, 'sessions'));
+    const executable = join(bin, 'codex');
+    writeFileSync(executable, `#!${process.execPath}
+const fs = require('node:fs');
+const path = require('node:path');
+const {WebSocketServer} = require(${JSON.stringify(require.resolve('ws'))});
+const home = process.env.CODEX_HOME;
+const socket = process.argv[process.argv.indexOf('--listen') + 1].slice('unix://'.length);
+if (!fs.readFileSync(path.join(home, 'config.toml'), 'utf8').includes('fixture')) process.exit(1);
+fs.writeFileSync(path.join(home, 'models_cache.json'), JSON.stringify({client_version: 'managed', models: []}));
+fs.writeFileSync(path.join(home, 'sessions', 'fixture'), 'shared history');
+const wss = new WebSocketServer({server: require('node:http').createServer().listen(socket)});
+${fakeInitialize}
+`, {mode: 0o755});
+    vi.stubEnv('PATH', bin + delimiter + process.env.PATH);
+    vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET', socket);
+
+    const engine = await ensureNativeCodexEngine(false);
+    if (engine.pid) enginePids.push(engine.pid);
+    try {
+      expect(engine).toMatchObject({status: 'ready', managed: true});
+      const sharedCache = join(home, 'models_cache.json');
+      expect(JSON.parse(readFileSync(sharedCache, 'utf8')).client_version).toBe('external');
+      writeFileSync(sharedCache, '{"client_version":"external-next","models":[]}');
+      expect(JSON.parse(readFileSync(nativeCodexModelCachePath(), 'utf8')).client_version).toBe('managed');
+      expect(readFileSync(join(home, 'sessions', 'fixture'), 'utf8')).toBe('shared history');
+      expect(await ensureNativeCodexEngine(false)).toMatchObject({pid: engine.pid, managed: true});
+    } finally {
+      await stopNativeCodexEngine();
+    }
   });
 
   it('finds and removes an orphan Engine when neither socket nor metadata remains', async () => {

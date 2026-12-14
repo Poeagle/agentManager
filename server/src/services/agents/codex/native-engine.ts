@@ -1,6 +1,6 @@
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'fs';
 import { homedir } from 'os';
-import { dirname, join } from 'path';
+import { dirname, join, resolve } from 'path';
 import { spawn, spawnSync } from 'child_process';
 import WebSocket from 'ws';
 import { config } from '../../../config.js';
@@ -26,8 +26,11 @@ interface EngineMetadata {
   socket: string;
   startedAt: string;
   executable: string;
+  isolatedModelCatalog?: true;
 }
 
+const modelCatalogFile = 'models_cache.json';
+const bubblewrap = '/usr/bin/bwrap';
 const legacyNativeLabel = 'com.ymchen.codex-engine';
 const ENGINE_PROBE_TIMEOUT_MS = 2_000;
 const ENGINE_CHECK_INTERVAL_MS = 5_000;
@@ -57,6 +60,41 @@ function engineDirectory(): string {
 
 function metadataPath(): string {
   return join(engineDirectory(), 'engine.json');
+}
+
+function nativeCodexHome(): string {
+  return resolve(homedir(), process.env.CODEX_HOME?.trim() || '.codex');
+}
+
+export function nativeCodexModelCachePath(): string {
+  const metadata = readMetadata();
+  return metadata?.socket === nativeCodexEngineSocket() && metadata.isolatedModelCatalog === true
+    ? join(engineDirectory(), modelCatalogFile)
+    : join(nativeCodexHome(), modelCatalogFile);
+}
+
+/** The catalog is the only file shadowed in the Engine's mount namespace.
+ * Keep the same CODEX_HOME for credentials, settings, history and runtime sockets. */
+function isolateModelCatalog(home: string): string[] | undefined {
+  if (process.platform !== 'linux' || !existsSync(bubblewrap)) return;
+  try {
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    const shared = join(home, modelCatalogFile);
+    const privateCache = join(engineDirectory(), modelCatalogFile);
+    if (shared === privateCache || (existsSync(shared) && !lstatSync(shared).isFile())) return;
+    try {
+      writeFileSync(privateCache, '{"fetched_at":"1970-01-01T00:00:00Z","models":[]}\n', {
+        flag: 'wx', mode: 0o600,
+      });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || !lstatSync(privateCache).isFile()) throw error;
+    }
+    const args = ['--cap-drop', 'ALL', '--bind', '/', '/', '--bind', privateCache, shared, '--'];
+    const probe = spawnSync(bubblewrap, [...args, '/bin/true'], {stdio: 'ignore', timeout: 2_000});
+    if (probe.status === 0) return args;
+  } catch {
+    // Hosts that cannot provide a private mount can still run their existing Engine.
+  }
 }
 
 function logPath(): string {
@@ -120,7 +158,7 @@ function processPidForSocket(socket: string): number | null {
     const match = line.match(/^\s*(\d+)\s+(\d+)\s+(.+)$/);
     if (!match) continue;
     const [, uid, pid, command] = match;
-    if (Number(uid) !== process.getuid?.() || command.includes('systemd-run ') || !command.includes(' app-server ')) continue;
+    if (Number(uid) !== process.getuid?.() || command.includes('systemd-run ') || command.startsWith(bubblewrap + ' ') || !command.includes(' app-server ')) continue;
     if (command.endsWith(listenArg) || command.includes(listenArg + ' ')) return Number(pid);
   }
   return null;
@@ -278,6 +316,8 @@ async function launchEngine(report?: AgentOperationReporter): Promise<NativeCode
   await terminateEngine(stalePid);
   report?.({ stage: 'prepare', message: '准备 socket、CODEX_HOME 与启动参数', progress: 30 });
   mkdirSync(engineDirectory(), { recursive: true, mode: 0o700 });
+  const home = nativeCodexHome();
+  const catalogMount = isolateModelCatalog(home);
   const log = openSync(logPath(), 'a', 0o600);
   const args = [
     'app-server',
@@ -290,7 +330,9 @@ async function launchEngine(report?: AgentOperationReporter): Promise<NativeCode
     ...launch.extraArgs,
   ];
   report?.({ stage: 'spawn', message: '启动 Codex app-server', progress: 50 });
-  const launchCommand = durableProcessCommand(executable, args);
+  const launchCommand = catalogMount
+    ? durableProcessCommand(bubblewrap, [...catalogMount, executable, ...args])
+    : durableProcessCommand(executable, args);
   const apiKey=nativeProviderApiKey();
   const child = (() => {
     try {
@@ -299,7 +341,7 @@ async function launchEngine(report?: AgentOperationReporter): Promise<NativeCode
         env: {
           ...process.env,
           ...launchCommand.env,
-          CODEX_HOME: process.env.CODEX_HOME?.trim() || join(homedir(), '.codex'),
+          CODEX_HOME: home,
           ...nativeEngineApiKeyEnv(apiKey),
         },
         detached: true,
@@ -325,6 +367,7 @@ async function launchEngine(report?: AgentOperationReporter): Promise<NativeCode
     socket,
     startedAt: new Date().toISOString(),
     executable,
+    ...(catalogMount ? {isolatedModelCatalog: true} : {}),
   });
   child.once('exit', () => {
     const current = readMetadata();
