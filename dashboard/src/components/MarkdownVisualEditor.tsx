@@ -1,7 +1,8 @@
 import {ImagePreview} from './ConversationImagePreview';
 import CodeBlock from '@tiptap/extension-code-block';
 import {NodeViewContent,NodeViewWrapper,ReactNodeViewRenderer,type NodeViewProps} from '@tiptap/react';
-import {MermaidDiagram,isMermaidCode} from './MermaidDiagram';
+import {MermaidDiagram} from './MermaidDiagram';
+import {isMermaidCode} from '../lib/mermaid-render';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';

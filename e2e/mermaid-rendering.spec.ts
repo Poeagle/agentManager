@@ -364,3 +364,66 @@ flowchart LR
  await page.keyboard.press('Escape');
  await page.locator('#editor summary').click();const code=page.locator('#editor [data-node-view-content]');await expect(code.first()).toBeVisible();await page.screenshot({path:info.outputPath('mermaid-three-views.png'),fullPage:true});expect(errors).toEqual([]);
 });
+
+for (const [scenario, title] of [
+  ['once', 'Mermaid recovers from a failed module request without reloading the conversation'],
+  ['offline', 'Mermaid keeps the source and retries on demand after an outage'],
+  ['syntax', 'Mermaid identifies parser errors without requesting the fallback bundle'],
+] as const) {
+  test(title, async ({ page }) => {
+    const dir = join(process.cwd(), 'dashboard/.test-data/mermaid-retry');
+    mkdirSync(dir, { recursive: true });
+    const fixture = join(dir, `retry-${scenario}.tsx`);
+    const source = scenario === 'syntax' ? 'flowchart LR\n  A --> --> B' : 'flowchart LR\n  subgraph App["应用层"]\n    A["主进程"] --> B{"检查"}\n  end\n  B -->|"allow"| C["放行"]';
+    const content = ['```mermaid', source, '```'].join('\n');
+    try {
+      writeFileSync(fixture, `import React from 'react';
+        import {createRoot} from 'react-dom/client';
+        import {ConversationMarkdown} from '../../src/components/ConversationMarkdown';
+        createRoot(document.getElementById('root')!).render(
+          <ConversationMarkdown messageId="retry" projectId={null} onNavigate={()=>{}} content={${JSON.stringify(content)}}/>);`);
+      await page.route('**/mermaid-retry', route => route.fulfill({
+        contentType: 'text/html',
+        body: `<!doctype html><html data-theme="light"><head><meta charset="UTF-8"></head><body><input aria-label="草稿"><div id="root"></div>
+          <script type="module" src="/@fs${fixture}"></script></body></html>`,
+      }));
+      let failures = 0;
+      let offline = scenario === 'offline';
+      await page.route(/\/mermaid(?:\.min)?\.js(?:\?|$)/, route => {
+        const fallback = new URL(route.request().url()).pathname.endsWith('/mermaid.min.js');
+        if (offline || (scenario === 'once' && failures === 0) || (scenario === 'syntax' && fallback)) {
+          failures++;
+          return route.abort('failed');
+        }
+        return route.continue();
+      });
+      await page.setViewportSize({width: 360, height: 720});
+      await page.goto('/mermaid-retry');
+      const draft = page.getByLabel('草稿');
+      await draft.fill('保留输入');
+      if (scenario === 'syntax') {
+        await expect(page.getByRole('alert')).toContainText('第 2 行');
+        await expect(page.getByRole('button', {name: '重试绘图'})).toHaveCount(0);
+        expect(failures).toBe(0);
+        return;
+      }
+      await expect.poll(() => failures).toBeGreaterThan(0);
+      if (offline) {
+        await expect(page.getByRole('alert')).toContainText('Mermaid 渲染器加载失败');
+        await expect(page.getByRole('code')).toContainText('应用层');
+        expect(failures).toBe(2);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+        offline = false;
+        await page.getByRole('button', {name: '重试绘图'}).click();
+      }
+      const diagram = page.getByRole('img', {name: 'Mermaid 图表'});
+      await expect(diagram).toBeVisible();
+      await diagram.evaluate((image: HTMLImageElement) => image.decode());
+      await expect(draft).toHaveValue('保留输入');
+      await expect(page.getByRole('alert')).toHaveCount(0);
+      await expect(page.getByRole('code')).toHaveCount(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}

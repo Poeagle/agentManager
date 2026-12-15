@@ -1,7 +1,8 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { ErrorBoundary, isDynamicModuleLoadError } from '../src/components/ErrorBoundary';
+import { isDynamicModuleLoadError } from '../src/lib/module-load-error';
+import { ErrorBoundary } from '../src/components/ErrorBoundary';
 
 function BrokenView({ error }: { error: Error }) {
   throw error;
@@ -21,6 +22,7 @@ describe('ErrorBoundary', () => {
     expect(isDynamicModuleLoadError(new TypeError(
       'Failed to fetch dynamically imported module: http://localhost/src/ProjectView.tsx',
     ))).toBe(true);
+    expect(isDynamicModuleLoadError(new TypeError('Importing a module script failed.'))).toBe(true);
     expect(isDynamicModuleLoadError(new Error('Loading chunk 42 failed'))).toBe(true);
     expect(isDynamicModuleLoadError(new Error('ordinary render failure'))).toBe(false);
   });

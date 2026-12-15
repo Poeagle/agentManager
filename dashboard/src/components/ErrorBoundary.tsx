@@ -1,3 +1,4 @@
+import { isDynamicModuleLoadError } from '../lib/module-load-error';
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 
 interface ErrorBoundaryProps {
@@ -14,11 +15,6 @@ interface ErrorBoundaryState {
 // therefore not enough to retry a module that Vite briefly could not compile
 // (or a production chunk that changed during a deployment); the page must be
 // reloaded so React creates the lazy component again.
-export function isDynamicModuleLoadError(error: Error): boolean {
-  return /(?:failed to fetch dynamically imported module|error loading dynamically imported module|loading chunk \S+ failed|chunkloaderror)/i
-    .test(`${error.name} ${error.message}`);
-}
-
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   state: ErrorBoundaryState = { error: null };
 

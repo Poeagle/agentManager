@@ -1,3 +1,40 @@
+import type { Mermaid } from 'mermaid';
+import { isDynamicModuleLoadError } from './module-load-error';
+
+export class MermaidLoadError extends Error {}
+export class MermaidSourceError extends Error {}
+
+// Failed imports stay in the browser's module map. The standalone build from
+// the same package also covers a failed lazy diagram chunk, without a reload.
+let standalone: Mermaid | undefined;
+let retryAfter = 0;
+
+async function loadStandalone(manual: boolean): Promise<Mermaid> {
+  // Work is serialized. Avoid another download per diagram in a long history.
+  if (!manual && Date.now() < retryAfter) throw new MermaidLoadError();
+  const script = document.createElement('script');
+  script.src = new URL('mermaid/dist/mermaid.min.js', import.meta.url).href;
+  let timeout: number | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      timeout = window.setTimeout(reject, 30000);
+      script.onload = () => resolve();
+      script.onerror = reject;
+      document.head.append(script);
+    });
+    const renderer = (window as Window & { mermaid?: Mermaid }).mermaid;
+    if (!renderer?.render) throw new MermaidLoadError();
+    standalone = renderer;
+    return renderer;
+  } catch (cause) {
+    retryAfter = Date.now() + 5000;
+    throw new MermaidLoadError('Mermaid unavailable', { cause });
+  } finally {
+    clearTimeout(timeout);
+    script.remove();
+  }
+}
+
 let sequence=0;
 let queue:Promise<unknown>=Promise.resolve();
 const cache=new Map<string,string>();
@@ -76,28 +113,60 @@ export function cleanMermaidSource(source: string): string {
   return source.replace(/^\s*---\r?\n[\s\S]*?\r?\n---\s*\r?\n/,'').replace(/%%\{[\s\S]*?\}%%/g,'');
 }
 
-export function renderMermaid(source:string,dark:boolean):Promise<string> {
-  if(source.length>40000)return Promise.reject(Error('图表源码超过 40 KB，请拆成较小的图表。'));
-  if(/@\{[^}]*\bimg\s*:|<\s*(?:img|image)\b/i.test(source))return Promise.reject(Error('图表不支持加载外部图片，请使用文字节点。'));
+async function draw(mermaid: Mermaid, source: string, dark: boolean) {
+  mermaid.initialize({
+    startOnLoad: false,
+    securityLevel: 'strict',
+    suppressErrorRendering: true,
+    maxTextSize: 40000,
+    maxEdges: 300,
+    theme: dark ? 'redux-dark' : 'redux',
+    look: 'neo',
+    htmlLabels: false,
+    fontFamily: 'Arial, sans-serif',
+  });
+  const container = document.createElement('div');
+  container.style.cssText = 'position:fixed;left:-100000px;top:0;width:1400px;visibility:hidden;pointer-events:none';
+  container.setAttribute('aria-hidden', 'true');
+  document.body.append(container);
+  try {
+    const result = await mermaid.render(`octoally-mermaid-${++sequence}`, source, container);
+    if (result.svg.length > 2 * 1024 * 1024) throw new MermaidSourceError('图表过大，请拆分后查看。');
+    return intrinsicSvg(result.svg, container, result.diagramType);
+  } finally {
+    container.remove();
+  }
+}
+
+async function renderWithRecovery(source: string, dark: boolean, manual: boolean) {
+  if (standalone) return draw(standalone, source, dark);
+  try {
+    const mermaid = (await import('mermaid')).default;
+    return await draw(mermaid, source, dark);
+  } catch (error) {
+    if (!isDynamicModuleLoadError(error)) throw error;
+    return draw(await loadStandalone(manual), source, dark);
+  }
+}
+
+export function renderMermaid(source: string, dark: boolean, manual = false): Promise<string> {
+  if (source.length > 40000) return Promise.reject(new MermaidSourceError('图表源码超过 40 KB，请拆成较小的图表。'));
+  if (/@\{[^}]*\bimg\s*:|<\s*(?:img|image)\b/i.test(source)) {
+    return Promise.reject(new MermaidSourceError('图表不支持加载外部图片，请使用文字节点。'));
+  }
   // Document directives must not override application security or inject CSS.
-  const clean=cleanMermaidSource(source);
-  const key=JSON.stringify([clean,dark]);const saved=cache.get(key);if(saved)return Promise.resolve(saved);
-  const work=queue.catch(()=>{}).then(async()=>{
-    const again=cache.get(key);if(again)return again;
-    const mermaid=(await import('mermaid')).default;
-    mermaid.initialize({
-      startOnLoad: false,
-      securityLevel: 'strict',
-      suppressErrorRendering: true,
-      maxTextSize: 40000,
-      maxEdges: 300,
-      theme: dark ? 'redux-dark' : 'redux',
-      look: 'neo',
-      htmlLabels: false,
-      fontFamily: 'Arial, sans-serif',
-    });
-    const container=document.createElement('div');container.style.cssText='position:fixed;left:-100000px;top:0;width:1400px;visibility:hidden;pointer-events:none';container.setAttribute('aria-hidden','true');document.body.append(container);
-    try {const result=await mermaid.render(`octoally-mermaid-${++sequence}`,clean,container);if(result.svg.length>2*1024*1024)throw Error('图表过大，请拆分后查看。');const svg=intrinsicSvg(result.svg, container, result.diagramType);cache.set(key,svg);if(cache.size>12)cache.delete(cache.keys().next().value!);return svg;}
-    finally{container.remove();}
-  });queue=work;return work;
+  const clean = cleanMermaidSource(source);
+  const key = JSON.stringify([clean, dark]);
+  const saved = cache.get(key);
+  if (saved) return Promise.resolve(saved);
+  const work = queue.catch(() => {}).then(async () => {
+    const again = cache.get(key);
+    if (again) return again;
+    const svg = await renderWithRecovery(clean, dark, manual);
+    cache.set(key, svg);
+    if (cache.size > 12) cache.delete(cache.keys().next().value!);
+    return svg;
+  });
+  queue = work;
+  return work;
 }
