@@ -26,9 +26,21 @@
 .api-keys-table { container-type:inline-size; }
 .api-keys-table .table-state { max-width:calc(100cqi - 16px); }
 .manager-content[data-section="collaboration-skill"] nav {
-  align-self:start; max-height:68dvh; overflow:auto; scrollbar-width:thin;
+  align-self:stretch; overflow:auto; scrollbar-width:thin;
   background:var(--bg-secondary);
 }
+/* Fill the file pane while keeping the table header and source controls visible. */
+.agent-docs-file {display:flex;flex-direction:column;}
+.agent-docs-file > .markdown-preview:has(> .conversation-table-scroll:last-child),
+.agent-docs-file > .conversation-code {
+  display:flex; flex-direction:column; flex:1; min-height:0;
+}
+.agent-docs-file > .markdown-preview > .conversation-table-scroll:last-child {
+  max-height:none; min-height:min(9rem,30dvh); margin-bottom:0;
+}
+.agent-docs-file > .markdown-preview > :not(:last-child) {flex-shrink:0;}
+.agent-docs-file > .conversation-code {margin:0;}
+.agent-docs-file > .conversation-code[data-language] > pre {flex:1;max-height:none;}
 .manager-content[data-section="assistant"] nav[aria-label="平台 AI 功能"] {
   flex-wrap:nowrap; gap:14px; overflow:auto; scrollbar-width:thin;
 }

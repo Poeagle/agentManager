@@ -88,10 +88,13 @@ export function SkillPackagePreview({ endpoint, ownerKey, download, renderLayout
     if (loaded && fragment) scrollDocumentFragment(pane, fragment);
   }, [openCount, loaded, fragment]);
   const markdown = /\.(?:md|mdx|markdown)$/i.test(file);
+  const filePath = !renderLayout && manifest.data && (
+    <KnowledgeFilePath compact path={document.data?.file_path ?? `${manifest.data.root}/${file}`} />
+  );
   const failure = manifest.isError ? manifest : document.isError ? document : null;
 
   const gridSize = renderLayout ? 'md:h-[calc(100dvh-8rem)]' : 'min-h-0 flex-1 max-md:grid-rows-[auto_minmax(0,1fr)]';
-  const contentScroll = renderLayout ? 'md:overflow-y-auto md:overscroll-contain' : 'overflow-y-auto overscroll-contain';
+  const contentScroll = renderLayout ? 'md:overflow-y-auto md:overscroll-contain' : 'agent-docs-file overflow-y-auto overscroll-contain';
   const panel = <div className={renderLayout ? 'min-w-0 text-sm' : 'page-content flex h-full min-w-0 flex-col'}>
     {manifest.isPending && <p role="status">正在加载文件目录…</p>}
     {failure && <div role="alert" className="mb-2 flex flex-wrap items-center gap-2">
@@ -106,12 +109,12 @@ export function SkillPackagePreview({ endpoint, ownerKey, download, renderLayout
         </details>
       </nav>
       <section ref={contentPane} className={`min-h-0 min-w-0 ${contentScroll}`} tabIndex={0} aria-label="文件内容">
-        {!renderLayout && <KnowledgeFilePath path={document.data?.file_path ?? `${manifest.data.root}/${file}`} />}
+        {(!markdown || document.data?.content == null) && filePath}
         {document.isLoading && <p role="status">正在加载文件…</p>}
         {document.data && !(granted && document.isError) && (document.data.content === null
           ? <p className="text-sm">此文件可下载后查看。 {download && <a className="underline" href={`/api${fileEndpoint}&download=1`}>下载文件</a>}</p>
           : markdown
-          ? <MarkdownFileView key={openCount} content={document.data.content}
+          ? <MarkdownFileView key={openCount} filePath={filePath} content={document.data.content}
             previewContent={document.data.content.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')}
             sourceContent={renderContent?.(file, document.data.content)}
             components={{

@@ -14,7 +14,7 @@ test('keeps the agent-docs directory stable while switching and scrolling refere
     data:{username:'e2e-admin',password:'test-password'},
   });
   expect(auth.ok()).toBeTruthy();
-  await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true'}}});
+  await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});
   await page.goto('/');
   await page.getByTitle('My account').click();
   const platform=page.getByRole('dialog',{name:'平台管理'});
@@ -22,6 +22,40 @@ test('keeps the agent-docs directory stable while switching and scrolling refere
   const directory=platform.getByRole('navigation',{name:'agent-docs 文件目录'});
   const content=platform.getByRole('region',{name:'文件内容'});
   const outer=platform.locator('[data-section="collaboration-skill"]');
+  await expect(content.getByRole('heading',{name:'任务入口'})).toBeVisible();
+  await directory.getByRole('button', {name:'cli.md', exact:true}).click();
+  await expect(content.getByRole('heading', {name:'协作命令与接口对照'})).toBeVisible();
+  const checkToolbar = async (label: string) => {
+    const filePath = content.getByLabel('文件路径');
+    const path = await filePath.boundingBox();
+    expect(path!.height).toBeCloseTo(await filePath.evaluate(node => parseFloat(getComputedStyle(node).lineHeight)), 0);
+    const toggle = await content.getByRole('button', {name:label, exact:true}).boundingBox();
+    const pane = await content.boundingBox();
+    expect(Math.abs(path!.y + path!.height / 2 - toggle!.y - toggle!.height / 2)).toBeLessThan(2);
+    expect(path!.x + path!.width).toBeLessThan(toggle!.x);
+    expect(pane!.x + pane!.width - toggle!.x - toggle!.width).toBeLessThan(18);
+    expect(await content.evaluate(node => node.scrollWidth - node.clientWidth)).toBe(0);
+  };
+  await checkToolbar('查看源码');
+  const cliTable = content.getByRole('region', {name:'横向滚动表格'});
+  const bottom = async (locator: typeof content) => locator.evaluate(node => node.getBoundingClientRect().bottom);
+  expect(Math.abs(await bottom(content) - await bottom(cliTable))).toBeLessThan(2);
+  expect(Math.abs(await bottom(directory) - await bottom(content))).toBeLessThan(2);
+  for (const viewport of [{width:390,height:844},{width:1600,height:1000}]) {
+    await page.setViewportSize(viewport);
+    await checkToolbar('查看源码');
+    expect(Math.abs(await bottom(content) - await bottom(cliTable))).toBeLessThan(2);
+  }
+  await outer.screenshot({path: testInfo.outputPath('agent-docs-cli.png')});
+  await cliTable.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  await expect(cliTable.getByRole('cell', {name:'operation', exact:true})).toBeInViewport();
+  await expect(cliTable.getByRole('columnheader').first()).toBeInViewport();
+  await content.getByRole('button', {name:'查看源码', exact:true}).click();
+  await checkToolbar('返回预览');
+  expect(Math.abs(await bottom(content) - await bottom(content.getByLabel('代码内容')))).toBeLessThan(3);
+  await content.getByRole('button', {name:'返回预览'}).click();
+  await page.setViewportSize({width:1295,height:900});
+  await directory.getByRole('button', {name:'SKILL.md', exact:true}).click();
   await expect(content.getByRole('heading',{name:'任务入口'})).toBeVisible();
   const directoryLayout = () => directory.evaluate(nav => ({
     scrollTop: nav.scrollTop,
@@ -75,6 +109,7 @@ test('keeps the agent-docs directory stable while switching and scrolling refere
   for (const viewport of [{width:1600,height:1200},{width:390,height:844}]) {
     await page.setViewportSize(viewport);
     await expectPanelFits();
+    await checkToolbar('查看源码');
     await content.evaluate(node=>{node.scrollTop=node.scrollHeight;});
     await expect(content.getByRole('heading',{name:'备用入口'})).toBeInViewport();
     expect(await outer.evaluate(node=>node.scrollTop)).toBe(0);
