@@ -366,17 +366,6 @@ export function Terminal({ sessionId, visible = true, suspended = false, passive
     term.loadAddon(fitAddon);
     term.open(containerRef.current);
 
-    // WebGL renders terminal glyphs through the browser's GPU.
-    try {
-      const webglAddon = new WebglAddon();
-      webglAddon.onContextLoss(() => {
-        webglAddon.dispose();
-      });
-      term.loadAddon(webglAddon);
-    } catch {
-      // WebGL not available, canvas2d renderer is the default fallback
-    }
-
     // Make plain-text URLs clickable. OSC 8 links use the linkHandler above.
     term.loadAddon(new WebLinksAddon((event, url) => {
       event.preventDefault();
@@ -1216,6 +1205,22 @@ export function Terminal({ sessionId, visible = true, suspended = false, passive
       setTimeout(() => connectFnRef.current?.(), 50);
     }
   }, [passiveResize, suspended]);
+
+  // A chat can keep a hidden terminal connected. Allocate its GPU renderer
+  // only on first display, leaving the transport and input handshake intact.
+  const rendererAttempted = useRef<XTerm | null>(null);
+  useEffect(() => {
+    const term = termRef.current;
+    if (!visible || suspended || !term || rendererAttempted.current === term) return;
+    rendererAttempted.current = term;
+    try {
+      const webgl = new WebglAddon();
+      webgl.onContextLoss(() => webgl.dispose());
+      term.loadAddon(webgl);
+    } catch {
+      // Retain the default renderer when WebGL is unavailable.
+    }
+  }, [sessionId, visible, suspended, sendCurrentSize, updatePromptInputSelection]);
 
   // Update font size when setting changes (without recreating the terminal)
   useEffect(() => {

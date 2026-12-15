@@ -2060,7 +2060,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     try {
       const prefix = await prepareBriefPrefix(id, native, Number(size), async ({ before, limit }) => {
         if (req.raw.aborted || reply.raw.destroyed) throw Error('简要历史读取已取消');
-        const page = await readConversation(binding, { before, limit: Number(limit) });
+        const page = await readConversation(binding, { before, limit: Number(limit), plainText: true, includeGeneratedImages: true });
         return { ...page, session_id: id, native_id: native,
           messages: presentConversationMessages(id, native, page.messages) };
       });

@@ -1,6 +1,8 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {appendFileSync,mkdirSync,readFileSync,writeFileSync,renameSync} from 'fs';
 import {join} from 'path';
+import {open} from 'fs/promises';
+import * as statistics from '../src/services/session-statistics.js';
 import Fastify,{type FastifyInstance} from 'fastify';
 import websocket from '@fastify/websocket';
 import {createTestDatabase} from './helpers/database.js';
@@ -31,6 +33,38 @@ beforeEach(async()=>{
 });
 afterEach(async()=>{await app.close();vi.unstubAllEnvs();cleanup();});
 describe('public conversation pages',()=>{
+  it('batches adjacent records but skips large gaps on warm history reads',async()=>{
+    const turns=Array.from({length:20},(_,i)=>user('问题 '+i)+final('回答 '+i));
+    writeFileSync(file,turns.slice(0,10).join('')+line('ignored',{data:'x'.repeat(300000)})+turns.slice(10).join(''));
+    const first=await readConversation(binding,{plainText:true});
+    expect(first.messages).toHaveLength(40);
+    const handle=await open(file,'r');
+    const proto=Object.getPrototypeOf(handle);
+    await handle.close();
+    const reads=vi.spyOn(proto,'read');
+    try{
+      const next=await readConversation(binding,{plainText:true});
+      expect(next.messages).toEqual(first.messages);
+      // One index anchor and two visible ranges. Never pull the intervening tool payload.
+      const ranges=reads.mock.calls.filter((_,i)=>reads.mock.contexts[i]===reads.mock.contexts.at(-1));
+      expect(ranges).toHaveLength(3);
+      for(const [buffer] of ranges)expect((buffer as Buffer).length).toBeLessThan(300000);
+    }finally{reads.mockRestore();}
+  });
+
+  it('prepares a brief without refreshing usage facts and still checks the native binding',async()=>{
+    writeFileSync(file,user('问题')+final('回答'));
+    const update=vi.spyOn(statistics,'updateSessionFacts');
+    const request=(native:string)=>app.inject({url:'/api/sessions/chat/conversation/brief?draft_bytes=0&expected_native_id='+native,headers:{cookie}});
+    try{
+      expect((await request('stale')).statusCode).toBe(409);
+      const response=await request(id);
+      expect(response.statusCode).toBe(200);
+      expect(parseBriefContext(response.json().prefix)?.context.turns).toEqual([{input:'问题',conclusion:'回答'}]);
+      expect(update).not.toHaveBeenCalled();
+    }finally{update.mockRestore();}
+  });
+
   it('serves visible history without asking the native runtime when requested', async () => {
     writeFileSync(file, user('first screen') + final('ready to display'));
     const runtime = vi.spyOn(agentSession, 'readAgentRuntime').mockRejectedValue(new Error('engine connecting'));

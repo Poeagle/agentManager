@@ -1,5 +1,5 @@
 import {sessionAgent} from '../src/lib/agents';
-import {useEffect} from 'react';
+import {StrictMode,useEffect} from 'react';
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import {act,fireEvent,render,screen,waitFor,within} from '@testing-library/react';
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
@@ -27,6 +27,36 @@ afterEach(()=>{client.clear();vi.unstubAllGlobals();});
 function typeDraft(node:HTMLElement,value:string){node.textContent=value;fireEvent.input(node);}
 function mount() {return render(<QueryClientProvider client={client}><SessionWorkspacePane session={session} userId="u" active renderTerminal={(visible,suspended,ready)=><Raw visible={visible} suspended={suspended} ready={ready}/>} /></QueryClientProvider>);}
 describe('chat/raw terminal display',()=>{
+  it.each(['codex','claude'] as const)('requests the initial %s transcript once when effects remount',async agent=>{
+    client.setQueryData(['rbac-me'],{permissions:{agent_api:'write'},roles:[],catalog:[]});
+    const row={...session,cli_type:agent,agent:sessionAgent({cli_type:agent}),native_session_id:'native'};
+    render(<StrictMode><QueryClientProvider client={client}>
+      <SessionWorkspacePane session={row} userId="u" active renderTerminal={()=>null}/>
+    </QueryClientProvider></StrictMode>);
+    expect(await screen.findByText('检查已完成。')).toBeVisible();
+    expect(api.agent.conversation).toHaveBeenCalledTimes(1);
+  });
+  it.each(['codex','claude'] as const)('paints the latest %s turn first and fills earlier turns without rereading',async agent=>{
+    const frames=new Map<number,FrameRequestCallback>();
+    let next=0;
+    vi.stubGlobal('requestAnimationFrame',(callback:FrameRequestCallback)=>{frames.set(++next,callback);return next;});
+    vi.stubGlobal('cancelAnimationFrame',(id:number)=>frames.delete(id));
+    const row={...session,cli_type:agent,agent:sessionAgent({cli_type:agent}),native_session_id:'native'};
+    page.messages=Array.from({length:20},(_,i)=>[
+      {id:'u'+i,role:'user' as const,text:'问题 '+i,timestamp:null},
+      {id:'a'+i,role:'assistant' as const,phase:'final' as const,text:'答复 '+i,timestamp:null},
+    ]).flat();
+    render(<QueryClientProvider client={client}><SessionWorkspacePane session={row} userId="u" active renderTerminal={()=>null}/></QueryClientProvider>);
+    const latest=await screen.findByText('答复 19');
+    expect(screen.queryByText('答复 0')).toBeNull();
+    for(let i=0;i<2;i++){
+      const callbacks=[...frames.values()];frames.clear();
+      await act(async()=>callbacks.forEach(callback=>callback(performance.now())));
+    }
+    expect(await screen.findByText('答复 0')).toBeVisible();
+    expect(screen.getByText('答复 19')).toBe(latest);
+    expect(api.agent.conversation).toHaveBeenCalledTimes(1);
+  });
   it('keeps the draft on legacy migration without a reload button',async()=>{
     const legacy={...session,mode:'terminal' as const};
     const pane=(row:Session)=><QueryClientProvider client={client}><SessionWorkspacePane session={row} userId="u" active
@@ -215,7 +245,8 @@ describe('chat/raw terminal display',()=>{
   });
   it('opens the complete ordinary message while keeping the attachment independently accessible',async()=>{
     page.messages=[{id:'image-user',role:'user',text:'查看结果\n第二行',timestamp:null,attachments:[{kind:'image',name:'image.png',path:'/project/image.png',offset:0}]}];
-    mount();
+    const pane=(active:boolean)=><QueryClientProvider client={client}><SessionWorkspacePane session={session} userId="u" active={active} renderTerminal={()=>null}/></QueryClientProvider>;
+    const view=render(pane(true));
     const image=await screen.findByRole('button',{name:'打开附件 image.png'});
     const open=screen.getByRole('button',{name:'查看消息全文'});
     expect(open).not.toContainElement(image);
@@ -224,6 +255,11 @@ describe('chat/raw terminal display',()=>{
     expect(dialog.textContent).toContain('查看结果\n第二行');
     expect(within(dialog).getByRole('img',{name:'image.png'})).toBeVisible();
     expect(within(dialog).getByRole('button',{name:'打开附件 image.png'})).toBeVisible();
+    view.rerender(pane(false));
+    expect(dialog).not.toBeInTheDocument();
+    view.rerender(pane(true));
+    expect(screen.queryByRole('dialog',{name:'消息详情'})).toBeNull();
+    expect(screen.getByRole('button',{name:'打开附件 image.png'})).toBe(image);
   });
   it('does not preserve native trailing newlines before inline image text',async()=>{
     page.messages=[{id:'image-user',role:'user',text:'这段正文\n\n',timestamp:null,attachments:[{kind:'image',name:'image.png',path:'/project/image.png'}]}];mount();const image=await screen.findByRole('button',{name:'打开附件 image.png'});const parent=image.closest('.session-chat-user-text')!;expect(image.previousSibling?.textContent).toBe('这段正文');expect(parent).toHaveTextContent('这段正文图片 1');expect(parent.querySelector('img')).toBeNull();

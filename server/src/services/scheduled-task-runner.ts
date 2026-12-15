@@ -408,7 +408,7 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string): 
     const adapter=agentForSession(current);
     const binding={...current,cli_type:current.cli_type??null,codex_session_id:current.codex_session_id??null,claude_session_id:current.claude_session_id??null,project_path:sessionAgentContext(current).projectPath??null};
     const prepared=await prepareBriefSend(session.id,nativeId,{input:prompt},async({before,limit})=>{
-      const page=await readConversation(binding,{before,limit:Number(limit)});
+      const page=await readConversation(binding,{before,limit:Number(limit),plainText:true,includeGeneratedImages:true});
       return {...page,session_id:session.id,native_id:nativeId,messages:decorateConversationAttachments(session.id,linkConversationInputs(session.id,nativeId,page.messages))};
     },{allowEmpty:true});
     if(prepared.input!==prompt){

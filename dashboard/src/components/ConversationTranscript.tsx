@@ -123,8 +123,9 @@ function InputDeliveryStatus({message}:{message:TimelineMessage}) {
   </span>;
 }
 
-function UserMessageCard({sentAt, ...content}: ComponentProps<typeof ConversationMessageAttachments> & {sentAt?:string|null}) {
+function UserMessageCard({active, sentAt, ...content}: ComponentProps<typeof ConversationMessageAttachments> & {active:boolean;sentAt?:string|null}) {
   const [open,setOpen] = useState(false);
+  if(!active && open)setOpen(false);
   return <>
     <div className="conversation-card-trigger conversation-user-card">
       <MessageSquareText className="conversation-card-icon" size={14} aria-hidden="true"/>
@@ -531,7 +532,7 @@ export const ConversationBubble = memo(function ConversationBubble({
       </div>}
       {displayBatch?.length ? <ConversationBatchCard sentAt={message.timestamp} parts={displayBatch} projectId={projectId}
         projectPath={projectPath} onOpenFile={onOpenFile} agentName={agentName} onQuoteJump={onQuoteJump}/> :
-        <UserMessageCard key={active ? 'active' : 'inactive'} sentAt={observedAt}
+        <UserMessageCard active={active} sentAt={observedAt}
             text={parsed.attachments.length && !parsed.attachments.some(item=>item.offset!==undefined) ? parsed.text.trimEnd() : parsed.text}
             items={parsed.attachments} projectId={projectId} projectPath={projectPath} onOpenFile={onOpenFile}/>}
     </div>

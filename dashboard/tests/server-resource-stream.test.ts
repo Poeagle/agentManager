@@ -39,6 +39,19 @@ describe('shared resource stream cache', () => {
   afterEach(() => {
     socket.close(); client.clear(); vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals();
   });
+  it('reconnects quickly after a restart, backs off and resets on success', () => {
+    const start = FakeWebSocket.instances.length;
+    for (const delay of [500, 1000, 2000, 3000, 3000, 500]) {
+      const count = FakeWebSocket.instances.length;
+      socket.close();
+      vi.advanceTimersByTime(delay - 1);
+      expect(FakeWebSocket.instances).toHaveLength(count);
+      vi.advanceTimersByTime(251);
+      expect(FakeWebSocket.instances).toHaveLength(count + 1);
+      socket = FakeWebSocket.instances.at(-1)!;
+      if (delay === 3000 && count === start + 4) socket.onopen?.();
+    }
+  });
   it('updates native status and question counts in both session caches immediately without invalidation or refetch',()=>{
     const base={id:'s',codex_session_id:'native',agent_runtime:{state:'running',observed_at:'2026-11-03T00:00:00Z'}};
     client.setQueryData(['sessions'],{sessions:[base]});client.setQueryData(['project-sessions','p'],{sessions:[base]});

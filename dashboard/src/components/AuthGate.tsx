@@ -14,7 +14,9 @@ export function AuthGate({ children }: { children: (user: AuthUser, logout: () =
     queryFn: ({ signal }) => api.auth.status(signal),
     retry: false,
     staleTime: 30_000,
-    refetchInterval: ({ state }) => state.data === undefined && state.status === 'error' ? 5_000 : false,
+    refetchInterval: ({ state }) => state.data === undefined && state.status === 'error'
+      ? Math.min(5_000, 500 * 2 ** Math.min(4, state.errorUpdateCount - 1))
+      : false,
   });
 
   const logout = useCallback(async () => {

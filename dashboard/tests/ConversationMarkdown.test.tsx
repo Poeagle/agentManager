@@ -16,6 +16,16 @@ describe('conversation Markdown',()=>{
       path:new URL(url,'http://test').searchParams.get('path'),type:'file'
     }) as never);
   });
+  it('renders complete history with anchors without running the streaming parser',()=>{
+    const split=vi.spyOn(ConversationMarkdownBlocks.prototype,'update');
+    try {
+      const content='历史记录\n\n## 明细\n\n**已完成**';
+      render(<ConversationMarkdown {...props} content={content}/>);
+      expect(screen.getByRole('heading',{name:'明细'})).toHaveAttribute('id','chat-message-section-'+content.indexOf('##'));
+      expect(screen.getByText('已完成').tagName).toBe('STRONG');
+      expect(split).not.toHaveBeenCalled();
+    } finally {split.mockRestore();}
+  });
   const htmlDocument='<!DOCTYPE html>\n<html lang="zh-CN"><head><title>网页样例</title><style>h1 { color: teal }</style></head>\n<body><h1>页面内容</h1></body></html>';
   it.each(['raw','html','text'])('previews complete HTML in %s format and preserves its source',async format=>{
     const content=format==='raw'?htmlDocument:`\`\`\`${format}\n${htmlDocument}\n\`\`\``;

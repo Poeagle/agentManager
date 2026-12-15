@@ -2,17 +2,15 @@ import { useWorkspaceState } from '../lib/workspace-state';
 import { useWorkspaceSessionList } from '../lib/workspace-session-list';
 import {AgentIcon} from './AgentIcon';
 import {sessionAgent,agentNativeId,agentSupports} from '../lib/agents';
-import { useState, useEffect, useCallback, useRef, useMemo, memo } from 'react';
+import { lazy, Suspense, useState, useEffect, useCallback, useRef, useMemo, memo } from 'react';
 import { createPortal } from 'react-dom';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { X, TerminalSquare, Globe, Loader2, List, Search, CornerDownRight, ChevronRight, Link2, Users } from 'lucide-react';
 import type { FileUploadRequest } from '../lib/file-upload';
-import { Terminal } from './Terminal';
 import { SessionWorkspacePane } from './SessionWorkspacePane';
 import {SharedHistoryPane} from './SharedHistory';
 import { SessionTabSwitcher } from './SessionTabSwitcher';
-import { FileExplorer, type FileRefreshRequest } from './FileExplorer';
-import { GitPanel } from './GitPanel';
+import type { FileRefreshRequest } from './FileExplorer';
 import { DeepSeekHarnessFrame } from './DeepSeekHarnessFrame';
 import type { HarnessModelSelection } from '../lib/deepseek-harness';
 import { api, type NativeAgentChild, type Session } from '../lib/api';
@@ -21,7 +19,6 @@ import {TabAccessDialog} from './TabAccessDialog';
 import {TabShareDialog} from './TabShareDialog';
 import { composerKey } from '../lib/batch-composer';
 import { SessionHistoryPanel } from './SessionHistoryPanel';
-import { HistoryViewer } from './HistoryViewer';
 import { SessionResumeFeedback } from './SessionResumeFeedback';
 import { useSessionResume } from '../lib/use-session-resume';
 import { isSessionEnded, sessionSignal } from '../lib/session-signal-model';
@@ -68,6 +65,18 @@ interface ProjectViewProps {
   sessionNavigationHost?: HTMLElement | null;
   sessionNavigationExpanded?: boolean;
   onActivateProject?: (projectId: string) => void;
+}
+
+const Terminal = lazy(() => import('./Terminal').then(module => ({ default: module.Terminal })));
+const HistoryViewer = lazy(() => import('./HistoryViewer').then(module => ({ default: module.HistoryViewer })));
+const FileExplorer = lazy(() => import('./FileExplorer').then(module => ({ default: module.FileExplorer })));
+const GitPanel = lazy(() => import('./GitPanel').then(module => ({ default: module.GitPanel })));
+
+// Defer tool code until requested, then preserve the mounted editors and their drafts.
+function useToolOpened(requested: boolean) {
+  const [opened, setOpened] = useState(requested);
+  if (requested && !opened) setOpened(true);
+  return requested || opened;
 }
 
 const NATIVE_CHILD_STATUS = {
@@ -984,6 +993,8 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   }, [activeMode, explorerSavedFile]);
 
   const showFileWorkspace = activeMode === 'explorer';
+  const mountExplorer = useToolOpened(showFileWorkspace || !!openInExplorerRequest || !!explorerUpload);
+  const mountGit = useToolOpened(activeMode === 'git');
   const [sessionControlsHost,setSessionControlsHost]=useState<HTMLDivElement|null>(null);
   const [showTabSwitcher, setShowTabSwitcher] = useState(false);
   const [showSessionSearch, setShowSessionSearch] = useState(false);
@@ -1431,7 +1442,8 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                   const canResume=isEnded&&endedSession?.my_access_level!=='read'&&agentSupports(endedSession!,'resume')&&!!agentNativeId(endedSession!);
 
                   const renderTerminal = (rawVisible: boolean, chatSuspended: boolean, markReady: () => void) => (
-                    (isEnded || resumeState?.phase === 'starting') ? (
+                    <Suspense fallback={<p role="status" className="p-3 text-sm">正在加载终端…</p>}>
+                      {(isEnded || resumeState?.phase === 'starting') ? (
                         <div className="relative h-full w-full">
                           <HistoryViewer
                             sessionId={term.id}
@@ -1471,7 +1483,8 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                           }}
                           onReconnect={resuming ? undefined : () => reconnectTerminal(term.id)}
                         />
-                      )
+                      )}
+                    </Suspense>
                   );
 
                   return (
@@ -1518,7 +1531,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
           </div>}
 
           {/* Explorer instances retain edits while their trees/tabs are docked. */}
-          {projectPath && mountedExplorerInstances.map((expl) => (
+          {projectPath && mountExplorer && mountedExplorerInstances.map((expl) => (
             <div
               key={expl.id}
               className="h-full absolute inset-0"
@@ -1526,30 +1539,33 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                 display: activeMode === 'explorer' && activeExplorerId === expl.id ? 'block' : 'none',
               }}
             >
-              <FileExplorer
-                rootPath={projectPath}
-                projectId={projectId}
-                readOnly={project?.tool_access?.access_level==='read'}
-                instanceId={expl.id}
-                active={active && activeExplorerId === expl.id && showFileWorkspace}
-                workspace={{
-                  treeHost:activeExplorerId===expl.id?fileTreeHost:null,
-                  tabsHost:fileTabsHost,
-                  toolbarHost:activeExplorerId===expl.id?fileToolbarHost:undefined,
-                  editorActive:active && showFileWorkspace && activeExplorerId===expl.id,
-                  onActivate: () => {
-                    setActiveExplorerId(expl.id);
-                    if (!workspaceMode) setActiveMode('explorer');
-                    setShowMobileFileEditor(true);
-                  },
-                  onEmpty: () => setShowMobileFileEditor(false),
-                }}
-                refreshFileRequest={gitSavedFile}
-                openFileRequest={expl.id === activeExplorerId ? openInExplorerRequest : null}
-                onFileSaved={handleExplorerFileSaved}
-                uploadRequest={explorerUpload?.explorerId === expl.id ? explorerUpload.request : undefined}
-
-              />
+              <Suspense fallback={fileTreeHost && activeExplorerId === expl.id && !showMobileFileEditor
+                ? createPortal(<p role="status" className="w-[280px] p-3 text-sm">正在加载文件树…</p>, fileTreeHost)
+                : <p role="status" className="p-3 text-sm">正在加载文件编辑器…</p>}>
+                <FileExplorer
+                  rootPath={projectPath}
+                  projectId={projectId}
+                  readOnly={project?.tool_access?.access_level==='read'}
+                  instanceId={expl.id}
+                  active={active && activeExplorerId === expl.id && showFileWorkspace}
+                  workspace={{
+                    treeHost:activeExplorerId===expl.id?fileTreeHost:null,
+                    tabsHost:fileTabsHost,
+                    toolbarHost:activeExplorerId===expl.id?fileToolbarHost:undefined,
+                    editorActive:active && showFileWorkspace && activeExplorerId===expl.id,
+                    onActivate: () => {
+                      setActiveExplorerId(expl.id);
+                      if (!workspaceMode) setActiveMode('explorer');
+                      setShowMobileFileEditor(true);
+                    },
+                    onEmpty: () => setShowMobileFileEditor(false),
+                  }}
+                  refreshFileRequest={gitSavedFile}
+                  openFileRequest={expl.id === activeExplorerId ? openInExplorerRequest : null}
+                  onFileSaved={handleExplorerFileSaved}
+                  uploadRequest={explorerUpload?.explorerId === expl.id ? explorerUpload.request : undefined}
+                />
+              </Suspense>
             </div>
           ))}
 
@@ -1561,7 +1577,9 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
             className="h-full absolute inset-0"
             style={{ display: activeMode === 'git' ? 'block' : 'none' }}
           >
-            {projectPath && <GitPanel projectPath={projectPath} isVisible={active && activeMode === 'git'} onFileSaved={handleGitFileSaved} onOpenInExplorer={handleOpenInExplorer} />}
+            {projectPath && mountGit && <Suspense fallback={<p role="status" className="p-3 text-sm">正在加载版本控制…</p>}>
+              <GitPanel projectPath={projectPath} isVisible={active && activeMode === 'git'} onFileSaved={handleGitFileSaved} onOpenInExplorer={handleOpenInExplorer} />
+            </Suspense>}
           </div>
 
         </div>

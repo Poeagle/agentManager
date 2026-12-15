@@ -1,19 +1,22 @@
-import {Fragment} from 'react';
+import {Fragment,memo} from 'react';
 import type {ConversationCostEstimate,ConversationInterval,ConversationMessage,ConversationStatistics} from '../lib/api';
 import {formatConversationTimestamp} from '../lib/conversation-timing';
 import {cacheHitColor,coverageReason,intervalCoverageText,recordedCachePercent,totalInputTokens,uncachedInputTokens} from '../lib/session-metadata';
 import {compactUsageCosts,formatEstimatedTokenCost} from './estimated-token-cost';
-const number=(value:number)=>new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1}).format(value);
+import {browserTimeZone} from '../lib/display-clock';
+const number=new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1}).format;
+const percent=new Intl.NumberFormat('en',{maximumFractionDigits:2}).format;
+const integer=new Intl.NumberFormat('en').format;
 const valid=(value:number|null|undefined)=>typeof value==='number'&&Number.isFinite(value)&&value>=0?value:null;
 /** Every displayed field belongs to the same recorded interval. Cache hit is a
  * ratio of those counters; neither reasoning nor cached input is added twice. */
-export function ConversationStatisticsLabel({statistics,interval=false,progress=false}:{statistics:ConversationStatistics|null;interval?:boolean;progress?:boolean}) {
+export const ConversationStatisticsLabel=memo(function ConversationStatisticsLabel({statistics,interval=false,progress=false}:{statistics:ConversationStatistics|null;interval?:boolean;progress?:boolean}) {
  const recorded=statistics?.interval,summary=!interval?statistics?.conclusion:undefined;
  const part=interval?recorded:summary,value=part??statistics,shared=!!part&&part.shared_messages>1;
  const description=summary?'Usage between completed Final boundaries.':progress?'Usage for the Items in this Progress.':part?'Usage for this Item.':'Cumulative usage for this native turn (legacy snapshot).';
  if(interval&&recorded?.shared_reference)return <span className="session-chat-message-statistics" title="请求用量已计入同组 Item">共享请求</span>;
  return <span className="conversation-usage-slot"><UsageStatisticsLabel value={value} description={description} shared={shared} collapsible/></span>;
-}
+});
 
 type Usage = Omit<ConversationInterval,'shared_messages'> & {shared_messages?:number; costs?:ConversationCostEstimate[]};
 export function UsageStatisticsLabel({value,description,shared=false,quotaPercent,collapsible=false}:{value:Usage|null|undefined;description:string;shared?:boolean;quotaPercent?:number|null;collapsible?:boolean}) {
@@ -28,7 +31,7 @@ export function UsageStatisticsLabel({value,description,shared=false,quotaPercen
  const cacheCountersConsistent=!value?.reasons?.includes('counter_mismatch');
  const input=cacheCountersConsistent?uncachedInputTokens(tokens):null;
  const hit=cacheCountersConsistent?recordedCachePercent(tokens):null;
- const hitText=hit===null?'—':new Intl.NumberFormat('en',{maximumFractionDigits:2}).format(hit)+'%';
+ const hitText=hit===null?'—':percent(hit)+'%';
  const partialPrefix=!coverage&&!complete?'≥':'';
  const count=(n:number|null|undefined)=>valid(n)===null||!complete&&!value?.requests&&n===0?'—':partialPrefix+n;
  const formatted=(value:number|null|undefined)=>{const n=valid(value);return n===null?'—':partialPrefix+number(n);};
@@ -36,7 +39,7 @@ export function UsageStatisticsLabel({value,description,shared=false,quotaPercen
  const costs=value?.costs?.length?compactUsageCosts(value.costs):estimates;
  const quota = valid(quotaPercent);
  const quotaText = quota === null ? null : quota.toFixed(2)+'%';
- const exact=(value:number|null|undefined)=>valid(value)===null?'unknown':new Intl.NumberFormat('en').format(value!);
+ const exact=(value:number|null|undefined)=>valid(value)===null?'unknown':integer(value!);
  const currency=(cost:ConversationCostEstimate|undefined)=>cost?.unit==='credits'?'USD':cost?.unit??'USD';
  const title=[
   description,
@@ -68,4 +71,4 @@ export function UsageStatisticsLabel({value,description,shared=false,quotaPercen
 }
 export function englishMetadataDuration(label:string){return label.replace('本轮耗时 ','Total time: ').replace('耗时 ','Elapsed: ').replace('距上次更新 ','Since last update: ').replace(/(\d+)时/g,'$1h ').replace(/(\d+)分/g,'$1m ').replace(/(\d+)秒/g,'$1s').trim();}
 export function metadataDurationTitle(phase:ConversationMessage['phase']) {return phase==='final'?'Time from the previous conclusion completing to this conclusion completing, including time waiting for input, tools and retries. The first conclusion starts at the first task.':'Time between native progress updates, including tools and waits; not text-generation time.';}
-export function metadataTimestampTitle(message:ConversationMessage,compact:boolean){return `${compact?'Progress completion time':'Native message time'}: ${formatConversationTimestamp(message.timestamp)} (browser time · ${Intl.DateTimeFormat().resolvedOptions().timeZone})`;}
+export function metadataTimestampTitle(message:ConversationMessage,compact:boolean){return `${compact?'Progress completion time':'Native message time'}: ${formatConversationTimestamp(message.timestamp)} (browser time · ${browserTimeZone})`;}

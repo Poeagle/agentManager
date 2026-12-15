@@ -22,6 +22,23 @@ describe('conversation reading controls',()=>{
     expect(root.current?.style.getPropertyValue('--chat-reading-width')).toBe('936px');
     fireEvent.doubleClick(control);expect(localStorage.getItem('reader-width')).toBeNull();expect(root.current?.style.getPropertyValue('--chat-reading-width')).toBe('784px');layout.unmount();
   });
+  it('measures a long conversation with one DOM scan and skips the scan at the bottom',()=>{
+    const area=document.createElement('div');
+    const messages:ConversationMessage[]=Array.from({length:100},(_,i)=>({id:String(i),role:'user',text:'提问 '+i,timestamp:null}));
+    area.innerHTML=messages.map(({id})=>'<article data-chat-message-id="'+id+'"></article>').join('');
+    Object.defineProperty(area,'scrollHeight',{value:2000});
+    [...area.children].forEach((node,i)=>{node.getBoundingClientRect=()=>new DOMRect(0,i*20,100,20);});
+    const scan=vi.spyOn(area,'querySelectorAll');
+    const scroll={current:area};
+    const nav=(active:boolean)=><ConversationNavigator scroll={scroll} messages={messages} active={active} onNavigate={()=>{}}/>;
+    const view=render(nav(true));
+    expect(screen.getByRole('button',{name:/第 3 段对话/})).toHaveAttribute('aria-current','location');
+    expect(scan).toHaveBeenCalledTimes(1);
+    view.rerender(nav(false));area.scrollTop=1990;
+    view.rerender(nav(true));
+    expect(screen.getByRole('button',{name:/第 100 段对话/})).toHaveAttribute('aria-current','location');
+    expect(scan).toHaveBeenCalledTimes(1);
+  });
   it('highlights the user question above agent output and navigates to the exact anchor',()=>{
     const messages:ConversationMessage[]=[{id:'u1',role:'user',text:'先分析项目',timestamp:null},{id:'a1',role:'assistant',text:'## 结构\n项目说明',timestamp:null},{id:'u2',role:'user',text:'再看部署',timestamp:null},{id:'a2',role:'assistant',text:'部署方式',timestamp:null}];
     const outline=conversationOutline(messages);expect(outline.map(item=>item.answers)).toEqual([['a1'],['a2']]);

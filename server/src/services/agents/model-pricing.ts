@@ -424,20 +424,35 @@ export function parseOfficialPricing(catalog:Catalog,text:string,now=Date.now())
 }
 
 async function download(url:string,fetcher:typeof fetch,signal:AbortSignal,until?:string,html=false,limit=512*1024):Promise<string>{
- const response=await fetcher(url,{signal:AbortSignal.any([signal,AbortSignal.timeout(20000)]),redirect:'error'});
- if(!response.ok||!response.body||!html&&response.headers.get('content-type')?.includes('text/html'))throw Error('Pricing document unavailable');
+ const deadline=AbortSignal.any([signal,AbortSignal.timeout(20000)]);
+ deadline.throwIfAborted();
+ const response=await fetcher(url,{signal:deadline,redirect:'error'});
+ if(!response.ok||!response.body||!html&&response.headers.get('content-type')?.includes('text/html')){
+  void response.body?.cancel().catch(()=>{});
+  throw Error('Pricing document unavailable');
+ }
  const reader=response.body.getReader(),decoder=new TextDecoder();
+ // Headers can arrive before a stalled response body. Close the local stream
+ // immediately on shutdown without waiting for remote cancellation to finish.
+ const cancel=()=>{void reader.cancel().catch(()=>{});};
+ deadline.addEventListener('abort',cancel,{once:true});
  let text='',bytes=0;
  try{
+  deadline.throwIfAborted();
   for(;;){
    const {done,value}=await reader.read();
+   deadline.throwIfAborted();
    if(done)return text+decoder.decode();
    bytes+=value.byteLength;
    if(bytes>(until?16*1024*1024:limit))throw Error('Pricing document exceeds limit');
    text+=decoder.decode(value,{stream:true});
    if(until){const start=text.indexOf(until);if(start>=0&&text.indexOf('\n\n',start)>=0)return text.slice(start);}
   }
- }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
+ }finally{
+  deadline.removeEventListener('abort',cancel);
+  cancel();
+  reader.releaseLock();
+ }
 }
 
 function load(catalog:Catalog){
@@ -479,7 +494,7 @@ export async function refreshModelPricing(fetcher=fetch,signal=new AbortControll
       for(const [model,date] of parseClaudeModelDates(await download(page,fetcher,signal,undefined,true,4*1024*1024)))claudeMetadata.set(model,{release_date:date});
      }catch{/* A missing announcement page leaves the last confirmed dates. */}
     }));
-    if(claudeMetadata.size)getDb().prepare("INSERT INTO settings(key,value) VALUES('agent_claude_model_metadata',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(Object.fromEntries(claudeMetadata)));
+    if(!signal.aborted&&claudeMetadata.size)getDb().prepare("INSERT INTO settings(key,value) VALUES('agent_claude_model_metadata',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(Object.fromEntries(claudeMetadata)));
    }
    if(!Object.keys(data.models).length||signal.aborted)return;
    const db=getDb(),serialized=JSON.stringify(data);

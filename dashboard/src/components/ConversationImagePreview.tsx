@@ -60,8 +60,14 @@ function HoverImagePreview({image}:{image:PreviewImage&{anchor:DOMRect}}) {
   </div>;
 }
 /** One preview per conversation; hiding/switching a session releases its overlay. */
-export function ConversationImagePreviewRoot({children,active=true,allowLocalFiles=true,onOpen,loadAttachment}:{children:ReactNode;active?:boolean;allowLocalFiles?:boolean;onOpen?:()=>void;loadAttachment?:AttachmentLoader}) {
-  const inherited=useContext(Preview),[selected,setSelected]=useState<Selection|null>(null);
+type PreviewRootProps={children:ReactNode;active?:boolean;allowLocalFiles?:boolean;onOpen?:()=>void;loadAttachment?:AttachmentLoader};
+export function ConversationImagePreviewRoot(props:PreviewRootProps) {
+  const inherited=useContext(Preview);
+  return inherited?<>{props.children}</>:<PreviewProvider {...props}/>;
+}
+
+function PreviewProvider({children,active=true,allowLocalFiles=true,onOpen,loadAttachment}:PreviewRootProps) {
+  const [selected,setSelected]=useState<Selection|null>(null);
   const [hovered,setHovered]=useState<(PreviewImage&{anchor:DOMRect})|null>(null);
   const hoverTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
   const hideHover=useCallback(()=>{if(hoverTimer.current)clearTimeout(hoverTimer.current);hoverTimer.current=null;setHovered(null);},[]);
@@ -86,11 +92,10 @@ export function ConversationImagePreviewRoot({children,active=true,allowLocalFil
     return()=>{document.body.style.cursor=cursor;document.body.style.userSelect=selection;};
   },[dragging]);
   useEffect(()=>{
-    if(inherited)return;
     const measure=()=>{const root=layout.current,side=sidebar.current;if(root){setCanDock(root.clientWidth>=720);if(root.clientWidth>0&&root.clientWidth<720)setDocked(false);}if(side){const r=side.getBoundingClientRect();setDock({left:r.left,top:r.top,width:r.width,height:r.height});}};measure();
     const observer=typeof ResizeObserver==='undefined'?null:new ResizeObserver(measure);if(layout.current)observer?.observe(layout.current);if(sidebar.current)observer?.observe(sidebar.current);window.addEventListener('resize',measure);window.addEventListener('scroll',measure,true);
     return()=>{observer?.disconnect();window.removeEventListener('resize',measure);window.removeEventListener('scroll',measure,true);};
-  },[inherited,docked,!!selected]);
+  },[docked,!!selected]);
   const position=useRef<{node:HTMLElement;top:number;left:number}|null>(null);
   const open=useCallback((image:Selection)=>{
     hideHover();
@@ -102,7 +107,6 @@ export function ConversationImagePreviewRoot({children,active=true,allowLocalFil
   const close=()=>{setSelected(null);setDocked(false);const saved=position.current;position.current=null;if(saved)requestAnimationFrame(()=>{if(saved.node.isConnected){saved.node.scrollTop=saved.top;saved.node.scrollLeft=saved.left;}});};
   useEffect(()=>{if(!active)setSelected(null);},[active]);
   useEffect(()=>{if(!selected||!active||docked)return;const before=document.body.style.overflow;document.body.style.overflow='hidden';return()=>{document.body.style.overflow=before;};},[!!selected,active,docked]);
-  if(inherited)return <>{children}</>;
   return <Preview.Provider value={actions}><div ref={layout} className="conversation-preview-layout"><div className="conversation-preview-main">{children}</div>{active&&docked&&selected?.kind==='file'&&<div ref={sidebar} className="conversation-preview-sidebar" style={{width:`${sidebarWidth*100}%`}} aria-hidden="true"/>}</div>{active&&selected&&(selected.kind==='image'?<ImagePreview key={selected.src} image={selected} onClose={close}/>:<ConversationFilePreview key={selected.path} file={selected} onClose={close} dock={docked?dock:undefined} canDock={canDock} onDock={()=>setDocked(value=>!value)}/>)}
     {active&&hovered&&createPortal(<HoverImagePreview key={hovered.src} image={hovered}/>,document.body)}
     {active&&docked&&selected?.kind==='file'&&dock&&createPortal(<>

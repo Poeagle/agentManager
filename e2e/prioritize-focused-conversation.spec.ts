@@ -32,10 +32,13 @@ test('the focused conversation renders while workspace lists are still loading',
       const { session } = await created.json();
       const native = `019ff001-2828-7282-8282-28282828282${index}`;
       db.prepare("UPDATE sessions SET cli_type='codex', codex_session_id=? WHERE id=?").run(native, session.id);
-      writeFileSync(join(logs, `rollout-${native}.jsonl`), JSON.stringify({
-        timestamp: new Date().toISOString(), type: 'event_msg',
-        payload: { type: 'task_complete', last_agent_message: text },
-      }) + '\n');
+      const records = Array.from({ length: 20 }, (_, turn) => [
+        { type: 'user_message', message: '问题 ' + turn },
+        { type: 'task_complete', last_agent_message: turn === 19 ? text : '回答 ' + turn },
+      ]).flat().map((payload, i) => JSON.stringify({
+        timestamp: new Date(Date.UTC(2026, 10, 30, 0, i)).toISOString(), type: 'event_msg', payload,
+      }));
+      writeFileSync(join(logs, `rollout-${native}.jsonl`), records.join('\n') + '\n');
       tabs.push({ id: session.id, label: text, customLabel: text });
     }
   } finally {
@@ -49,12 +52,29 @@ test('the focused conversation renders while workspace lists are still loading',
     value: { terminalInstances: tabs, activeTerminalId: tabs[1].id, explorerInstances: [] },
   } })).ok()).toBe(true);
 
+  await page.addInitScript(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = new Proxy(getContext, {
+      apply(target, canvas, args) {
+        if (args[0] === 'webgl2') performance.mark('request-webgl');
+        return Reflect.apply(target, canvas, args);
+      },
+    });
+  });
   await page.goto('/');
   const chat = page.getByRole('region', { name: '会话对话' }).filter({ visible: true });
   await expect(chat.getByText('焦点会话的历史', { exact: true })).toBeVisible();
   const navigation = page.locator(`#project-session-branch-${project.id}`).getByRole('navigation', { name: 'agent 列表' });
   const activeTab = navigation.getByRole('button', { name: '焦点会话的历史', exact: true });
   await expect(activeTab).toHaveAttribute('aria-current', 'true');
+  const gpuRequests = () => page.evaluate(() => performance.getEntriesByName('request-webgl').length);
+  await expect(page.locator('.xterm').first()).toBeAttached();
+  expect(await gpuRequests()).toBe(0);
+  await page.getByRole('button', { name: '原始终端', exact: true }).click();
+  await expect(page.locator('.xterm').first()).toBeVisible();
+  await expect.poll(gpuRequests).toBeGreaterThan(0);
+  await page.getByRole('button', { name: '对话', exact: true }).click();
+  await expect(chat).toBeVisible();
   let releaseLists!: () => void;
   const lists = new Promise<void>(resolve => { releaseLists = resolve; });
   let releaseHistory!: () => void;
@@ -96,6 +116,8 @@ test('the focused conversation renders while workspace lists are still loading',
     await expect(activeTab).toHaveAttribute('aria-current', 'true');
     await expect(chat.getByText('焦点会话的历史', { exact: true })).toBeVisible();
     expect(stateReads).toBe(1);
+    await expect(chat.getByText('回答 0', { exact: true })).toBeAttached();
+    await expect(chat.getByText('焦点会话的历史', { exact: true })).toBeInViewport();
     expect(historyRequests[0]).toBe(`/api/sessions/${tabs[1].id}/conversation`);
     expect(historyRequests).not.toContain(`/api/sessions/${tabs[0].id}/conversation`);
   } finally {

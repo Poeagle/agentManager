@@ -159,7 +159,7 @@ test('chat uploads pasted images and dropped files, retains drafts, and restores
     await expect(picture).toBeVisible();
     expect(await messageDialog.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
     await expect(messageDialog.locator('header time')).toBeVisible();
-    await expect(messageDialog.locator('h3')).toHaveCSS('font-size','14px');
+    await expect(messageDialog.locator('h3')).toHaveCSS('font-size','13px');
     await expect(messageDialog.locator('section')).toHaveCSS('font-size','13px');
     await messageDialog.screenshot({path:testInfo.outputPath(`message-detail-${size.width}.png`)});
     await page.keyboard.press('Escape');

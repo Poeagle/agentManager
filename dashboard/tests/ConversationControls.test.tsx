@@ -11,6 +11,20 @@ beforeEach(()=>{client=new QueryClient({defaultOptions:{queries:{retry:false}}})
 afterEach(()=>client.clear());
 const mount=()=>render(<QueryClientProvider client={client}><ConversationControls sessionId="s" active/></QueryClientProvider>);
 describe('compact conversation controls',()=>{
+ it.each(['codex','claude'])('keeps the refresh started by session replacement for %s',async agent=>{
+  data.agent=sessionAgent({cli_type:agent});
+  const controls=vi.mocked(api.agent.controls).mockClear();
+  const replace=async()=>{void client.invalidateQueries({queryKey:['conversation-controls','s']});};
+  render(<QueryClientProvider client={client}><ConversationControls sessionId="s" active onNewConversation={replace}/></QueryClientProvider>);
+  const button=await screen.findByRole('button',{name:'新开',exact:true});
+  let finish!:()=>void;
+  const pending=new Promise<void>(resolve=>{finish=resolve;});
+  controls.mockImplementation(async()=>{await pending;return data;});
+  fireEvent.click(button);
+  await screen.findByText('新会话已打开。');
+  await act(async()=>finish());
+  expect(controls).toHaveBeenCalledTimes(2);
+ });
  it('uses the provider selector even when the native environment is unavailable',async()=>{
   data.agent=sessionAgent({cli_type:'claude'});
   const transfer=vi.mocked(api.codexEnvironments.transfer).mockClear();

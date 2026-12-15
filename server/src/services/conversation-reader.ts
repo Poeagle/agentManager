@@ -73,6 +73,8 @@ interface Index {
   turnBoundaries: TurnBoundary[];
 }
 const WINDOW = 2 * 1024 * 1024;
+const MAX_PAGE_READ = 256 * 1024;
+const MAX_PAGE_GAP = 4096;
 const MAX_RECORD = 512 * 1024;
 const MAX_INPUT_RECORD = 16 * 1024 * 1024;
 function recordLimit(buffer: Buffer, kind: CliType) {
@@ -787,6 +789,8 @@ export async function readConversation(
         const stats = await handle.stat();
         let index = indexes.get(file.path);
         let reset = false;
+        const previousIndex = index;
+        const previousOffset = index?.offset;
         if (index && index.offset > 0 && stats.size >= index.offset) {
           const anchor = Buffer.alloc(index.anchor.length);
           await handle.read(
@@ -894,13 +898,10 @@ export async function readConversation(
           }
           index.mtime = stats.mtimeMs;
         }
-        index.anchor = Buffer.alloc(Math.min(128, index.offset));
-        await handle.read(
-          index.anchor,
-          0,
-          index.anchor.length,
-          index.offset - index.anchor.length,
-        );
+        if (index !== previousIndex || index.offset !== previousOffset) {
+          index.anchor = Buffer.alloc(Math.min(128, index.offset));
+          await handle.read(index.anchor, 0, index.anchor.length, index.offset - index.anchor.length);
+        }
         const bind = (messages: IndexedMessage[]) =>
           projectProgressBlocks(
             compactTurnMessages(
@@ -1003,20 +1004,30 @@ export async function readConversation(
             .filter((item) => item.message_id)
             .map((item) => [item.message_id!, item]),
         );
-        let sourceOffset = -1,
-          sourceBuffer: Buffer | undefined;
-        for (const item of selected) {
-          if (sourceOffset !== item.offset) {
-            sourceBuffer = Buffer.alloc(item.length);
-            await handle.read(
-              sourceBuffer,
-              0,
-              sourceBuffer.length,
-              item.offset,
-            );
+        // Combine nearby JSONL records, retaining the original slice for each
+        // projection. Large images and distant records are read separately.
+        let sourceOffset = -1;
+        let sourceBuffer = Buffer.alloc(0);
+        for (const [i, item] of selected.entries()) {
+          const end = item.offset + item.length;
+          if (item.offset < sourceOffset || end > sourceOffset + sourceBuffer.length) {
             sourceOffset = item.offset;
+            let through = end;
+            for (let j = i + 1; j < selected.length; j++) {
+              const next = selected[j];
+              if (next.offset < sourceOffset || next.offset > through + MAX_PAGE_GAP ||
+                  next.offset + next.length - sourceOffset > MAX_PAGE_READ) break;
+              through = Math.max(through, next.offset + next.length);
+            }
+            sourceBuffer = Buffer.alloc(through - sourceOffset);
+            let filled = 0;
+            while (filled < sourceBuffer.length) {
+              const { bytesRead } = await handle.read(sourceBuffer, filled, sourceBuffer.length - filled, sourceOffset + filled);
+              if (!bytesRead) throw Error("Conversation history changed during read");
+              filled += bytesRead;
+            }
           }
-          const buffer = sourceBuffer!;
+          const buffer = sourceBuffer.subarray(item.offset - sourceOffset, end - sourceOffset);
           const parsed = publicMessage(
             buffer,
             file.kind,

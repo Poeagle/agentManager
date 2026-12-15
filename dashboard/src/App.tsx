@@ -40,7 +40,8 @@ const ChannelWorkspace = lazy(() => import('./components/ChannelWorkspace').then
 const ChannelSettings = lazy(() => import('./components/ChannelSettings').then(module => ({default:module.ChannelSettings})));
 const ChannelDirectoryDialog = lazy(() => import('./components/ChannelSettings').then(module => ({default:module.ChannelDirectoryDialog})));
 const PlatformCenter = lazy(() => import('./components/PlatformCenter').then((module) => ({ default: module.PlatformCenter })));
-const ProjectView = lazy(() => import('./components/ProjectView').then((module) => ({ default: module.ProjectView })));
+const loadProjectView = () => import('./components/ProjectView').then(module => ({ default: module.ProjectView }));
+const ProjectView = lazy(loadProjectView);
 const ProjectSessionCreateDialog = lazy(() => import('./components/ProjectSessionCreateDialog').then((module) => ({ default: module.ProjectSessionCreateDialog })));
 const ProjectDashboard = lazy(() => import('./components/ProjectDashboard').then((module) => ({ default: module.ProjectDashboard })));
 const WorkspaceToolsPanel = lazy(() => import('./components/WorkspaceToolsPanel').then(module => ({ default: module.WorkspaceToolsPanel })));
@@ -148,6 +149,10 @@ function ProjectSessionBranch({ projectId, expanded, onHostChange }: {
 function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () => void }) {
   const connected = useStreamStore((s) => s.connected);
   const [savedState] = useState(() => loadAppState(authUser.id));
+  // Overlap the saved project's code download with workspace state and permissions.
+  useEffect(() => {
+    if (savedState?.activeTab.startsWith('project-')) void loadProjectView().catch(() => {});
+  }, [savedState]);
   const [activeTabState, setActiveTab] = useState(() => savedState?.activeTab ?? 'home');
   const [toolProjectId, setToolProjectId] = useState(savedState?.toolProjectId);
   const [toolProjectMounts, setToolProjectMounts] = useState<Set<string>>(() => new Set());

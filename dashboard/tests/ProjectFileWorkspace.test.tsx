@@ -120,8 +120,9 @@ describe('project file and session views',()=>{
   });
   it('opens linked files from another tool while retaining the same terminal instance',async()=>{
     mount();const raw=await screen.findByLabelText('终端草稿');fireEvent.change(raw,{target:{value:'keep me'}});
+    expect(screen.queryByText('打开关联文件')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button',{name:'Source Control',exact:true}));expect(raw).not.toBeVisible();
-    fireEvent.click(screen.getByRole('button',{name:'打开关联文件'}));expect(await screen.findByLabelText('文件编辑')).toBeVisible();
+    fireEvent.click(await screen.findByRole('button',{name:'打开关联文件'}));expect(await screen.findByLabelText('文件编辑')).toBeVisible();
     expect(screen.getByLabelText('agent 列表')).toBeVisible();expect(screen.queryByText('Explorer 1')).not.toBeInTheDocument();
     fireEvent.click(screen.getByLabelText('agent 列表').querySelector('.workspace-tab-button')!);expect(raw).toBeVisible();expect(raw).toHaveValue('keep me');expect(lifecycle.mounts).toBe(1);
   });

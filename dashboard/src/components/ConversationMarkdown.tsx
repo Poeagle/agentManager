@@ -291,10 +291,11 @@ export const ConversationMarkdown=memo(function ConversationMarkdown({content,me
   const allowLocalFiles=useConversationLocalFiles();
   const rawDocument=startsWithSvg(content)||htmlDocumentStart.test(content);
   const blockReader=useRef<ConversationMarkdownBlocks|null>(null);
-  blockReader.current??=new ConversationMarkdownBlocks();
-  const chunks=blockReader.current.update(rawDocument?'':content,streaming);
-  // Keep one Markdown tree when image occurrences need a shared identity.
-  const blocks=imageMarkdown.test(content)?[{key:0,offset:0,source:content,kind:chunks.at(-1)?.kind}]:chunks;
+  // Complete history needs just one Markdown parse. Preserve the block tree
+  // through stream completion, and inspect the last block for inline footers.
+  if(streaming || footer)blockReader.current??=new ConversationMarkdownBlocks();
+  const chunks=blockReader.current?.update(rawDocument?'':content,streaming);
+  const blocks=chunks&&!imageMarkdown.test(content)?chunks:[{key:0,offset:0,source:content,kind:chunks?.at(-1)?.kind}];
   const components=useMemo<Components>(()=>{
     const heading=(level:1|2|3|4|5|6):Components['h1']=>function MarkdownHeading({children,node}){
       const offset=useContext(SourceOffset);
@@ -347,6 +348,7 @@ export const ConversationMarkdown=memo(function ConversationMarkdown({content,me
         <MarkdownImage src={typeof src==='string'?src:undefined} alt={alt} root={projectPath} projectId={projectId}/>,
     };
   },[messageId,projectPath,projectId,onOpenFile,onNavigate,generatedImages,allowLocalFiles,preserveFilePaths]);
+  const imagePaths=useMemo(()=>({root:projectPath,projectId,generatedImages}),[projectPath,projectId,generatedImages]);
   const inline=trailingKinds.has(blocks.at(-1)?.kind||'');
-  return <ConversationImagePreviewRoot><Streaming.Provider value={streaming}><ImagePaths.Provider value={{root:projectPath,projectId,generatedImages}}><div className="markdown-preview conversation-markdown">{rawDocument?<CodeBlock source={content} language=""/>:blocks.map((block,index)=><MarkdownSegment key={block.key} source={block.source} offset={block.offset} components={components} kind={block.kind} footer={inline&&index===blocks.length-1?footer:undefined}/>)}{(rawDocument||!inline)&&footer&&<div className="conversation-footer-fallback">{footer}</div>}</div></ImagePaths.Provider></Streaming.Provider></ConversationImagePreviewRoot>;
+  return <ConversationImagePreviewRoot><Streaming.Provider value={streaming}><ImagePaths.Provider value={imagePaths}><div className="markdown-preview conversation-markdown">{rawDocument?<CodeBlock source={content} language=""/>:blocks.map((block,index)=><MarkdownSegment key={block.key} source={block.source} offset={block.offset} components={components} kind={block.kind} footer={inline&&index===blocks.length-1?footer:undefined}/>)}{(rawDocument||!inline)&&footer&&<div className="conversation-footer-fallback">{footer}</div>}</div></ImagePaths.Provider></Streaming.Provider></ConversationImagePreviewRoot>;
 });

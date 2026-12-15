@@ -34,6 +34,23 @@ function renderAuthGate(children: Parameters<typeof AuthGate>[0]['children']) {
 }
 
 describe('AuthGate', () => {
+  it('recovers automatically when a restart interrupts the first status request', async () => {
+    vi.useFakeTimers();
+    vi.mocked(api.auth.status).mockRejectedValueOnce(new Error('unavailable'))
+      .mockResolvedValueOnce({ needsSetup: false, authenticated: false, user: null });
+    const view = renderAuthGate(() => <div>private</div>);
+    try {
+      await act(async () => vi.advanceTimersByTimeAsync(800));
+      expect(screen.getByRole('heading', { name: '登录 AgentManager' })).toBeInTheDocument();
+      await act(async () => vi.advanceTimersByTimeAsync(6000));
+      expect(api.auth.status).toHaveBeenCalledTimes(2);
+    } finally {
+      view.unmount();
+      vi.mocked(api.auth.status).mockReset();
+      vi.useRealTimers();
+    }
+  });
+
   it('renders authenticated content with the resolved user', async () => {
     vi.mocked(api.auth.status).mockResolvedValue({
       needsSetup: false,

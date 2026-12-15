@@ -115,7 +115,7 @@ export async function switchExhaustedConversation(
     report('preparing',{target:targets[0]});
     try{
       prepared=await prepareBriefSend(session.id,native!,payload,async({before,limit})=>{
-        const page=await readConversation(binding,{before,limit:Number(limit)});
+        const page=await readConversation(binding,{before,limit:Number(limit),plainText:true,includeGeneratedImages:true});
         const messages=decorateConversationAttachments(session.id,linkConversationInputs(session.id,native!,page.messages));
         if(options.failedTurn&&messages.some(message=>message.role==='user'&&
           (message.turn_id===options.failedTurn!.id||!!message.client_id&&options.failedTurn!.clientIds.includes(message.client_id))))

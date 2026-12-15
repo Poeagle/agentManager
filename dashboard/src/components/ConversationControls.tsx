@@ -51,7 +51,6 @@ export function ConversationControls({sessionId,active,busy=false,replacing=fals
       if (action === 'new') {
         await onNewConversation?.(data?.supports_fresh_model&&model?{model:model.model,effort:selected.effort,provider:model.provider}:undefined);
         setNotice('新会话已打开。');
-        void queryClient.invalidateQueries({queryKey:['conversation-controls',sessionId]});
       } else if (action === 'brief') {
         await onBrief?.(binding);
       } else {

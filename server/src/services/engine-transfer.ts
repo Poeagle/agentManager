@@ -82,7 +82,7 @@ export async function prepareEngineHistory(context: AgentContext, mode: EngineTr
   const readPage = async ({before, limit}: {before?: string; limit: string}) => {
     const page = await readConversation({...session, cli_type: session.cli_type ?? null, project_path: projectPath,
       claude_session_id:session.claude_session_id ?? null, codex_session_id:session.codex_session_id ?? null},
-      {before, limit: Number(limit)});
+      {before, limit: Number(limit), plainText: true, includeGeneratedImages: true });
     const messages = decorateConversationAttachments(sessionId, linkConversationInputs(sessionId, nativeId, page.messages));
     if (!page.available && !before && inherited !== undefined && !getDb().prepare(
       'SELECT 1 FROM conversation_input_links WHERE session_id=? AND native_id=? LIMIT 1').get(sessionId,nativeId)) {

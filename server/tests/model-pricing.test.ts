@@ -1,6 +1,6 @@
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {createTestDatabase} from './helpers/database.js';
-import {initModelPricing,parseHolidayNotice,pricingSnapshot,pricingSources,refreshModelPricing,estimatePublicApiCost,parseOfficialPricing} from '../src/services/agents/model-pricing.js';
+import {startModelPricing,stopModelPricing,initModelPricing,parseHolidayNotice,pricingSnapshot,pricingSources,refreshModelPricing,estimatePublicApiCost,parseOfficialPricing} from '../src/services/agents/model-pricing.js';
 import {deepseekModelPricing,estimateDeepseekCost} from '../src/services/agents/deepseek-pricing.js';
 import {estimateUsageCredits,estimateUsageUsd} from '../src/services/agents/codex/usage-credits.js';
 import {estimateProviderApiCost,modelRate,providerModelMetadata,providerRateFields,saveModelRates} from '../src/services/agents/provider-pricing.js';
@@ -13,6 +13,25 @@ import {confirmedClaudeContextWindow,confirmedClaudeInputModalities,parseClaudeM
 let fixture:ReturnType<typeof createTestDatabase>;
 beforeEach(()=>{fixture=createTestDatabase();initModelPricing();});
 afterEach(()=>{vi.unstubAllGlobals();fixture.cleanup();});
+
+it('stops pricing while a remote document body stalls, even if stream cancellation stalls too',async()=>{
+ let release!:()=>void;
+ const stalled=new Promise<void>(resolve=>{release=resolve;});
+ const cancelled=vi.fn(()=>stalled);
+ vi.stubGlobal('fetch',vi.fn(async()=>new Response(new ReadableStream({start(c){void stalled.then(()=>{try{c.close();}catch{/* already cancelled */}});},cancel:cancelled}))));
+ const repair=vi.fn();
+ startModelPricing(repair);
+ await new Promise<void>(resolve=>setImmediate(resolve));
+ const stop=stopModelPricing();
+ const stopped=vi.fn();
+ void stop.then(stopped);
+ try{
+  await new Promise<void>(resolve=>setImmediate(resolve));
+  expect(stopped).toHaveBeenCalledOnce();
+  expect(cancelled).toHaveBeenCalled();
+  expect(repair).not.toHaveBeenCalled();
+ }finally{release();await stop;}
+});
 
 const tokens={input_tokens:1_000_000,cached_input_tokens:500_000,output_tokens:100_000};
 const model='deepseek-flash';

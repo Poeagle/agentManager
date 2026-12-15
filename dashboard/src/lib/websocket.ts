@@ -196,8 +196,11 @@ function scheduleKnowledgeCardsRefresh(target: { tabId?: string; projectId?: str
   }, 25);
 }
 
-function scheduleReconnect(delay = 3000) {
+let reconnectAttempt = 0;
+function scheduleReconnect() {
   if (reconnectTimer) return;
+  const delay = Math.min(3000, 500 * 2 ** reconnectAttempt) + Math.floor(Math.random() * 250);
+  reconnectAttempt = Math.min(3, reconnectAttempt + 1);
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
     connectStream();
@@ -242,6 +245,7 @@ export function connectStream() {
   lastMessageAt = Date.now();
 
   ws.onopen = () => {
+    reconnectAttempt = 0;
     lastMessageAt = Date.now();
     useStreamStore.getState().setConnected(true);
     void queryClientRef?.invalidateQueries({ queryKey: SERVER_RESOURCE_QUERY_KEY });
@@ -495,7 +499,7 @@ export function connectStream() {
   ws.onclose = () => {
     useStreamStore.getState().setConnected(false);
     ws = null;
-    scheduleReconnect(3000);
+    scheduleReconnect();
   };
 
   ws.onerror = () => {

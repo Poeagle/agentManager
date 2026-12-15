@@ -34,17 +34,20 @@ export function ConversationWidthHandles({root,scroll,active,storageKey,fillByDe
     const element=root.current;if(!element)return;
     try {const stored=localStorage.getItem(storageKey);const parsed=Number(stored);preference.current=stored!==null && Number.isFinite(parsed) && parsed>0?parsed:null;}catch{preference.current=null;}
     publish.current=(value)=>{
-      if(element.clientWidth<=0)return value??DEFAULT_WIDTH;
-      const width=readingWidth(value ?? (fillByDefault ? element.clientWidth : null),element.clientWidth);
-      element.style.setProperty('--chat-reading-width',`${width}px`);
-      setSize(width);setMaximum(readingWidth(Number.MAX_SAFE_INTEGER,element.clientWidth));
+      const available=element.clientWidth;
+      if(available<=0)return value??DEFAULT_WIDTH;
+      const width=readingWidth(value ?? (fillByDefault ? available : null),available);
+      const cssWidth=`${width}px`;
+      if(element.style.getPropertyValue('--chat-reading-width')!==cssWidth)element.style.setProperty('--chat-reading-width',cssWidth);
+      setSize(width);setMaximum(readingWidth(Number.MAX_SAFE_INTEGER,available));
       return width;
     };
     commit.current=value=>{preference.current=value;publish.current(value);try{if(value===null)localStorage.removeItem(storageKey);else localStorage.setItem(storageKey,String(value));}catch{/* Optional local preference. */}};
     cancel.current=()=>{
       if(frame.current!==null)cancelAnimationFrame(frame.current);frame.current=null;
       const current=gesture.current;gesture.current=null;
-      if(current?.element.hasPointerCapture?.(current.pointer))current.element.releasePointerCapture(current.pointer);
+      if(!current)return;
+      if(current.element.hasPointerCapture?.(current.pointer))current.element.releasePointerCapture(current.pointer);
       delete element.dataset.readingResize;publish.current(preference.current);
     };
     const resize=()=>{if(!gesture.current)publish.current(preference.current);};
@@ -97,7 +100,10 @@ export function conversationOutline(messages:ConversationMessage[]):Conversation
   const items:ConversationOutlineItem[]=[];
   for(const message of messages) {
     if(message.role==='user'&&automaticConversationContext(message.text))continue;
-    if(message.role==='user')items.push({id:message.id,prompt:excerpt(parseConversationInput(message.text).text,140)||'未命名提问',question:parseConversationInput(message.text).text.slice(0,4000)||'附件提问',response:'',answers:[],streaming:false});
+    if(message.role==='user'){
+      const {text}=parseConversationInput(message.text);
+      items.push({id:message.id,prompt:excerpt(text,140)||'未命名提问',question:text.slice(0,4000)||'附件提问',response:'',answers:[],streaming:false});
+    }
     else {
       if(!items.length)items.push({id:message.id,prompt:'较早的回复',question:'',response:'',answers:[],streaming:false});
       const item=items[items.length-1];item.answers.push(message.id);item.streaming ||= !!message.streaming;
@@ -329,7 +335,7 @@ export const ConversationNavigator=memo(function ConversationNavigator({messages
 }) {
   // Rail previews have a bounded vocabulary; later stream chunks do not rebuild
   // hundreds of marks just because the answer's trailing text grew.
-  const signature=JSON.stringify(conversationOutline(messages));
+  const signature=useMemo(()=>JSON.stringify(conversationOutline(messages)),[messages]);
   const items=useMemo(()=>JSON.parse(signature) as ConversationOutlineItem[],[signature]);
   const [current,setCurrent]=useState<string|null>(null);
   const [preview,setPreview]=useState<{id:string;top:number;headings:Array<{id:string;text:string;level:number}>}|null>(null);
@@ -339,10 +345,26 @@ export const ConversationNavigator=memo(function ConversationNavigator({messages
     const area=scroll.current;if(!active||!area)return;
     let frame:number|null=null;
     const measure=()=>{
-      frame=null;let selected=items[0]?.id||null;const top=area.getBoundingClientRect().top+48;
-      for(const item of items){const node=target(item.answers.at(-1)||item.id),visible=node?.closest('details:not([open])')||node;if(visible && visible.getBoundingClientRect().top<=top)selected=item.id;}
-      if(area.scrollHeight-area.scrollTop-area.clientHeight<24)selected=items.at(-1)?.id||selected;
-      setCurrent(selected);
+      frame=null;
+      if(!items.length || area.scrollHeight-area.scrollTop-area.clientHeight<24){
+        setCurrent(items.at(-1)?.id??null);
+        return;
+      }
+      const top=area.getBoundingClientRect().top+48;
+      const nodes=new Map<string,HTMLElement>();
+      for(const node of area.querySelectorAll<HTMLElement>('[data-chat-message-id]')){
+        const id=node.dataset.chatMessageId!;
+        if(!nodes.has(id))nodes.set(id,node);
+      }
+      for(let i=items.length-1;i>=0;i--){
+        const item=items[i],node=nodes.get(item.answers.at(-1)||item.id);
+        const visible=node?.closest('details:not([open])')||node;
+        if(visible && visible.getBoundingClientRect().top<=top){
+          setCurrent(item.id);
+          return;
+        }
+      }
+      setCurrent(items[0].id);
     };
     const schedule=()=>{if(frame===null)frame=requestAnimationFrame(measure);};
     measure();area.addEventListener('scroll',schedule,{passive:true});

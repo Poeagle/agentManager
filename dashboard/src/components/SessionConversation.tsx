@@ -47,6 +47,7 @@ import {
 import type { QuestionAttachmentMap } from "./ConversationQuestionEditor";
 import {
   Fragment,
+  startTransition,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -259,6 +260,7 @@ export function SessionConversation({
   }, [session.id, agentNativeId(session)]);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [tailFirst, setTailFirst] = useState(false);
   const [older, setOlder] = useState(false);
   const [error, setError] = useState("");
   const [sendError, setSendError] = useState("");
@@ -497,11 +499,18 @@ export function SessionConversation({
       }
     }
   };
+  // Commit the latest turns before mounting older rich content. Keep the
+  // same message keys and only follow the bottom while the reader is pinned.
   useLayoutEffect(() => {
     if (!initialHistoryScroll.current || loading) return;
-    initialHistoryScroll.current = false;
+    if (!tailFirst) initialHistoryScroll.current = false;
     if (pinned.current) scrollBottom();
-  }, [loading, messages]);
+  }, [loading, messages, tailFirst]);
+  useEffect(() => {
+    if (!tailFirst) return;
+    const frame = requestAnimationFrame(() => startTransition(() => setTailFirst(false)));
+    return () => cancelAnimationFrame(frame);
+  }, [tailFirst]);
   const navigate = useCallback(() => {
     pinned.current = false;
     setUnread(false);
@@ -516,6 +525,7 @@ export function SessionConversation({
     conversationIdentity.current = { sessionId: session.id, nativeId, userId };
     if (!identityChanged) return;
     initialHistoryScroll.current = false;
+    setTailFirst(false);
     cursor.current = undefined;
     generation.current = null;
     pushAvailable.current = false;
@@ -734,6 +744,7 @@ export function SessionConversation({
         if (first) {
           // Scroll after the initial history is in the DOM, even if React commits after the next frame.
           initialHistoryScroll.current = result.messages.length > 0 && pinned.current;
+          setTailFirst(!reset && pinned.current && !timelineRef.current.length && result.messages.length >= 24);
           setMessages((previous) => {
             if (reset)
               return mergeConversationTimeline(
@@ -780,7 +791,11 @@ export function SessionConversation({
         }
       }
     };
-    void poll();
+    // An immediate unmount or identity change can retire this effect in the
+    // same commit. Only start the request for the surviving binding.
+    queueMicrotask(() => {
+      if (!controller.signal.aborted) void poll();
+    });
     return () => {
       controller.abort();
       clearTimeout(timer);
@@ -1854,7 +1869,9 @@ export function SessionConversation({
     }
     return {generatedImagesByTurn, duplicateImages};
   }, [displayed]);
-  const groups = groupConversationProgress(duplicateImages.size ? displayed.filter(message=>!duplicateImages.has(message.id)) : displayed);
+  let groups = useMemo(() => groupConversationProgress(
+    duplicateImages.size ? displayed.filter(message=>!duplicateImages.has(message.id)) : displayed,
+  ), [displayed, duplicateImages]);
   const showKnowledgeChanges = active && canRead && !notificationView && !!session.project_id && session.mode === 'session';
   const { data: knowledgeUpdates } = useSessionKnowledgeChanges(session.id, agentNativeId(session), session.project_id, showKnowledgeChanges);
   const feedbackNativeId = agentNativeId(session) ?? page?.native_id;
@@ -1957,7 +1974,13 @@ export function SessionConversation({
   let pendingGroupId:string|null=null;
   if(showLiveProgress){
     if(tail?.kind==='progress'&&(!tailMessage?.turn_id||tailMessage.turn_id===liveTurn))pendingGroupId=tail.id;
-    else {const id=`live-${liveTurn}-${tailMessage?.id||'start'}`;groups.splice(tailIndex+1,0,{kind:'progress',id,messages:[]});pendingGroupId=id;}
+    else {
+      const id=`live-${liveTurn}-${tailMessage?.id||'start'}`;
+      // A live placeholder belongs only to this render, never to cached history.
+      groups=groups.slice();
+      groups.splice(tailIndex+1,0,{kind:'progress',id,messages:[]});
+      pendingGroupId=id;
+    }
   }
   const progressTimingVisible=busy&&!reconnectable&&!ended&&!waiting&&!activeError&&!compaction.state&&(!!pendingGroupId||tail?.kind==='progress');
   const showComposerTiming = progressTimingVisible && !notificationView;
@@ -2020,12 +2043,12 @@ export function SessionConversation({
   const timingIndex = pendingGroupId ? groups.findIndex(group => group.id === pendingGroupId) : tailIndex;
   const timingStart = progressSections[timingIndex]?.part?.start_at;
   const progressElapsed = timingStart ? elapsedBetween(timingStart, now) : turnDuration;
-  const timings = conversationTimings(
+  const timings = useMemo(() => conversationTimings(
     displayed.filter((message) => !message.queued),
     now,
     busy,
     liveProgress.turn_id,
-  );
+  ), [displayed, now, busy, liveProgress.turn_id]);
   const questionCache = useMemo(
     () => createConversationQuestionCache(),
     [session.id, agentNativeId(session)],
@@ -2065,6 +2088,19 @@ export function SessionConversation({
   const focusedQuote=quoteFocus?.sessionId===session.id&&quoteFocus.previous===focusTarget&&quoteFocus.target.nativeId===focusNativeId
     ? quoteFocus.target : null;
   const messageFocus=focusedQuote??focusTarget;
+  // Never split a turn or defer a target opened from a notification or quote.
+  let firstGroup = 0;
+  let readingMessages = displayed;
+  if (tailFirst && !messageFocus && !notificationView) {
+    for (let i = groups.length - 8; i > 0; i--) {
+      const group = groups[i];
+      if (group.kind === 'message' && group.message.role === 'user' && !isWaitingConversationInput(group.message)) {
+        firstGroup = i;
+        readingMessages = displayed.slice(displayed.indexOf(group.message));
+        break;
+      }
+    }
+  }
   const jumpToQuote=useCallback((messageId:string)=>{
     if(!focusNativeId)return;
     setQuoteFocus({sessionId:session.id,previous:focusTarget,target:{nativeId:focusNativeId,messageId,requestId:--quoteRequest.current}});
@@ -2268,7 +2304,7 @@ export function SessionConversation({
         onNavigate={navigate}
         onQuote={active&&canEditDraft&&!questionActive&&!sending?setDraftQuote:undefined}
         onQuoteJump={jumpToQuote}
-        onRaw={onRaw}
+        onRaw={message.phase==='error'?onRaw:undefined}
         allowRaw={!childAgent && agentHasTerminal(session)}
       />
     );
@@ -2357,9 +2393,9 @@ export function SessionConversation({
             key={`${session.id}:${page?.native_id ?? agentNativeId(session)}`}
             enabled={canRead && !notificationView}
             active={active}
-            messages={displayed}
+            messages={readingMessages}
             scroll={list}
-            hasMore={hasMore}
+            hasMore={hasMore && !firstGroup}
             loadingOlder={older}
             onLoadOlder={loadOlder}
             onNavigate={navigate}
@@ -2406,7 +2442,7 @@ export function SessionConversation({
             }}
           >
             <div className={`session-chat-feed${loading && canRead && !groups.length ? " session-chat-feed-loading" : ""}`}>
-              {hasMore && (
+              {hasMore && !firstGroup && (
                 <button
                   className="session-chat-older"
                   disabled={older}
@@ -2427,6 +2463,7 @@ export function SessionConversation({
                 </p>
               )}
               {groups.map((group, groupIndex) => {
+                if (groupIndex < firstGroup) return null;
                 if(group.kind === "message") {
                   if (!group.message.generated_image) return renderMessageGroup(group, groupIndex);
                   const turnId = group.message.turn_id;

@@ -573,6 +573,7 @@
   background: var(--bg-primary);
 }
 .workspace-file-tree-host { display: flex; flex: 1; min-height: 0; min-width: 0; }
+.workspace-file-tree-host:empty { width: 280px; }
 .workspace-file-tabs-host { display: flex; align-items: center; flex-shrink: 0; min-width: 0; overflow-x: auto; height: 28px; background: var(--bg-secondary); border-bottom: 1px solid var(--border); scrollbar-width: none; }
 .workspace-file-tabs-host::-webkit-scrollbar { display: none; }
 .workspace-file-tabs { display: flex; align-items: center; flex-shrink: 0; gap: 2px; padding: 0 4px; }
