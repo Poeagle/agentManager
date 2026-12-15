@@ -19,7 +19,7 @@
 
 ## 复制与检查
 
-用 Skill 的 `scripts/workflow.py scaffold project-example` 把整套样例复制到一个新目录。用 `check` 检查入口、专题和迁移清单，再按目标团队的运行方式实走流程。配置示例展示字段关系，套用时填写真实入口和授权配置。
+用 Skill 的 `scripts/workflow.py scaffold project-example` 把整套样例复制到一个新目录。用 `check` 从入口递归检查六份专题和任务走查，共八份 Markdown，并核对六条迁移规则，再按目标团队的运行方式实走流程。配置示例展示字段关系，套用时填写真实入口和授权配置。
 
 ~~~sh
 python3 "<Skill目录>/scripts/workflow.py" scaffold project-example workflow-reference

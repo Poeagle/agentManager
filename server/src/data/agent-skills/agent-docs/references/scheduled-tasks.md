@@ -12,13 +12,14 @@ Use [`platform_api.invoke_tool`](mcp.md#按需加载工具) with `tool:"schedule
 
 ## Create or update a schedule
 
-These `arguments` create a daily schedule in the current project agent or bound Channels session. Each task has its own request ID. The conversation toolbar shows schedules for that agent and actions to manage owned tasks.
+为当前项目 agent 安排任务时，将示例中的 `CURRENT_AGENT_ID` 替换为 `source_tab_id`。省略目标时服务端默认使用当前 agent 或已绑定的 Channels 会话。创建后用 `read` 核对目标、时区和下次运行时间。
 
 ```json
 {
   "action": "create",
   "request_id": "daily-status-20261129",
   "task": {
+    "target_session_id": "CURRENT_AGENT_ID",
     "name": "Check project status",
     "prompt": "Summarize the current project status.",
     "schedule_kind": "daily",

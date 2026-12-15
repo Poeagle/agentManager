@@ -1,0 +1,45 @@
+# 渠道 agent
+
+## 会话与原生回执
+
+需要快速创建一个空白托管 agent 时可在 `POST /api/sessions` 请求中传 `background_start: true`。HTTP 202 返回启动中的 `session.id`。通过会话记录后续确认运行状态，带初始任务的创建继续使用默认请求。
+
+使用 `platform_api.call` 调用 `GET /api/platform-ai/channel-tabs` 查询当前用户可见的机器人和已授权会话。外部会话返回适用的 `binding_id`。使用聊天的 `session_id` 调用 `GET /api/sessions/:id/conversation`（`query: {"include_context":"true"}`）读取原生历史和上下文。聊天旧历史和项目结果用聊天 ID 调用 `GET /api/platform-ai/conversations/:id`。投递原文在 `messages[].report.delivered_content`，值为 `null` 时可查看 `report.content` 中留存的汇报正文。企微引用正文在 `messages[].quoted_text`，`quoted_image_count` 为该消息 `attachments` 尾部的引用图片数量。查看群聊引用时读取同一条消息的 `content`、`quoted_text` 和这些图片；字段为 `null` 表示没有对应的留存信息。
+
+后台评估命中自动发送保护时具备会话新开权限的渠道 agent 会自动简要压缩并继续评估。若会话仍在执行 `report.status` 保持 `pending` 直至恢复处理。失败详情可查 `report.error`，原始项目结果仍可在会话记录中读取。
+
+企微群聊 @机器人时普通引用的文字、图片和新指令会一起提交给该群聊的 AI 会话。引用可匹配的任务通知时平台按通知关联接续原 agent。受管 Codex 渠道会话尚未加载时平台先恢复原线程。普通入站和企微引用回复执行已配置的自动原生压缩、简要压缩或新开。明确的订阅拒绝可触发自动切号。普通入站遇到确认尚未提交的暂时故障时保持 `queued`，平台沿用原消息标识自动重试。用 `GET /api/platform-ai/conversations/:id` 查看 `messages[].status` 与 `messages[].error`。`native_pending` 表示等待原生回执；轮次重试或换号接续时 `native_client_id` 跟随当前待核对的原生输入。
+
+## 连接和绑定
+
+网页 Channels 侧栏按渠道目录、机器人、会话展开。顶部「＋」在个人侧栏保存目录，目录行的「＋」创建连接，机器人齿轮管理连接参数，机器人行的「＋」添加绑定。管理员可在「权限管理 → 角色定义」授予「管理自己的渠道连接」（`channels:write`）。获授权的用户可以创建和管理自己的企微、QQ、微信公众号等平台连接，绑定自己的平台身份。跨用户身份映射、共享连接和自定义出站地址的通用 Webhook 由具备平台设置与角色写权限的渠道管理员配置。
+
+在网页保存连接后通过 `GET /api/platform-ai/channels` 传 `query: {"channel_id":"<id>"}` 核对当前管理范围内的连接及绑定。网页通过 `POST /api/platform-ai/bindings` 提交 `{channel_id, external_user_id, user_id}` 保存身份。选择最近消息来源时同时传该发送者的 `senders[].last_chat_id` 为 `chat_id`，创建或复用对应群聊或私聊。来源变化时返回 409，请刷新后重新选择。个人渠道的 `user_id` 取当前用户。`conversation_id` 只返回给会话归属用户。旧客户端可显式传 `open_conversation:true` 开启私聊，与 `chat_id` 互斥。群通知订阅用 `POST /api/platform-ai/notification-targets` 提交 `{channel_id,user_id}`。Bot Secret 仅由有相应管理权限的网页登录用户按需查看。
+
+QQ 机器人在 QQ 后台和平台使用相同的接入方式。在网页的机器人设置中配置。创建表单通过 `POST /api/platform-ai/channels?create_tab=true` 保存，已有渠道设置通过 `PUT /api/platform-ai/channels/:id` 更新，传 `{name, kind:"qq", enabled, config:{app_id, transport:"websocket"}, secrets:{app_secret}}`。更新时省略凭据可保留原值。WebSocket 主动连接 QQ，不需要公网回调。已有未指定 transport 的配置按 Webhook 读取，显式指定 `transport:"webhook"` 时使用返回的 `callback_path` 配置 QQ 公网 HTTPS 回调。网页的「测试连接」通过 `POST /api/platform-ai/channels/:id/test` 检查在线认证，「重新连接」通过 `POST /api/platform-ai/channels/:id/reconnect` 重启连接。测试不会额外启动一个连接。先在 QQ 发一条文字再按返回的 `senders` 绑定 OpenID。
+
+QQ WebSocket 和签名 Webhook 都支持单聊及已有群 @ 消息的语音附件转写。有效的 `asr_refer_text` 按附件顺序追加到正文。企微智能机器人只读取长连接单聊直接语音的 `voice.content`。缺少有效转写或合计超过 24000 字符时平台记录 `messages[].status=failed`，原因见 `messages[].error`，并在原聊天提示改发文字或重发。回调 `POST /api/platform-ai/callbacks/:id` 由渠道服务验签调用，Agent 通过已有会话接口核对结果。
+
+双击机器人名或会话名可改显示名。外部渠道群聊和私聊的侧栏行提供「删除会话」，由会话归属用户在网页登录后确认。网页调用 `DELETE /api/platform-ai/conversations/:id` 删除该条会话。未关联原生 agent 的会话返回 `200`，已关联的返回 `202` 并在后台完成停止与清理。会话项目订阅和指向该 agent 的定时任务随会话清理，机器人连接、用户绑定及其他聊天可继续使用。清理失败时从网页通知重试。「会话设置」管理当前用户映射和项目订阅。网页使用 `POST /api/platform-ai/channel-tabs` 或 `PUT /api/platform-ai/channel-tabs/:id` 保存 `{channel_id, name, prompt, conversation?: {id, title}, projects: {recipient_id, project_ids}}`，编辑仅提交改动字段。可选的 `conversation` 只修改已授权会话的显示名称。平台网页会话使用 `channel_id: null` 并省略 `recipient_id`。查询当前用户拥有的项目和接收目标使用 `GET /api/platform-ai/project-notifications`，传 `query: {"scope":"owned"}`。网页通过 `POST /api/platform-ai/channel-tabs/conversations/:id/session` 连接原生会话，传 `activate:false` 仅准备只读记录。访问按 `agent_api` 权限、聊天归属和当前绑定校验。
+
+网页平台 AI 输入与追问用 `POST /api/platform-ai/messages`，提交 `content` 和 `request_id`，追问时带网页对话的 `conversation_id`。传入 Channels 原生对话 ID 会收到 `409` 和「请在 Channels 的原生对话中发送」。
+
+QQ、企微普通消息从已绑定的原聊天进线，网页 Channels 打开的原生对话按会话输入流程发送。普通进线和后台项目汇报命中发送提醒时平台自动简要压缩，以原消息 ID 继续投递。等待空闲或暂时无法读取历史时保留在队列。用 `GET /api/platform-ai/conversations/:id` 查看普通消息的 `messages[].status`、`error` 和 `native_client_id`，以及后台汇报的 `messages[].report`。拿到 `native_client_id` 后可在相应原生会话历史匹配用户消息的 `client_id`。普通渠道每个原生轮次投递一条 Final answer。需要分段展示时把段落写进同一份最终回复。
+
+## 追问通知
+
+企微原文随普通会话输入提交。用户可能在追问已送达的通知时用 `agents.channel_notices`，或运行 `python3 scripts/platform_api.py channel-notices`。确认目标后用返回的 `message_id` 和 `route_id` 调 `agents.continue_channel_notice`，备用命令为 `python3 scripts/platform_api.py continue-channel-notice --message-id "$message_id" --route-id "$route_id"`。平台复核聊天、轮次、账号与项目权限再转发用户原话。候选不唯一时按项目和 agent 澄清。
+
+## 派工与汇报
+
+superAgent 缺少领域数据时直接委派给目标项目。用 `agents.send` 发送 `intent:task` 给可复用 agent，或用 `agents.create` 传 `project_id` 和 `initial_message` 启动独立工作 agent。项目 Agent 用 `agents.reply` 回传 `intent:result`，superAgent 核对并发出结论。常规进展保留在平台。需要后续交互的 agent 保持打开。已验收的空闲临时 agent 可用 `agents.close` 回收，传 `tab_id`、该 agent 的 `cleanup_review.result_message_id` 和独立 `request_id`。平台只允许回收该渠道创建且没有未完成任务的 agent，保留其历史。
+
+一次委派多个需要合并回复的任务时走[批次流程](batches.md)。例如用户问两个项目各有哪些 Jira 待测工单，分别派给各项目 agent 用现有接入核实并回传工单链接。收齐后统一回复；项目报告缺项时再转达具体阻塞。
+
+## 跟进项目会话
+
+从渠道直发给已有项目会话时先确认目标 `session_id`、写权限和当前原生 ID。通过 `platform_api.call` 调用 `POST /api/sessions/:id/input`。正文例如 `{"input":"复验后回传结果","source":"conversation","client_id":"review-01","expected_native_id":"opaque-native-id","after_current_turn":true}`。外层另传本次调用的 `request_id`。仅在要等本轮结束时传 `after_current_turn:true`，给子 agent 派工用 `agents.send`。
+
+目标项目返回 `409` 且带 `submission:"rejected"` 和 `send_guard` 时按 `send_guard.required_action` 识别目标会话的规则。`POST /api/sessions/:id/input-check` 可复核同一输入。命中 `brief` 时网页的「简要压缩」会用 `GET /api/sessions/:id/conversation/brief` 准备历史，再通过 `POST /api/sessions/:id/new-conversation` 在同一 agent 接续，新会话有自己的原生 ID。Codex 启动可以复用对应 Engine 已读取的模型目录，目录刷新在后台执行。模型未在快照中确认可用时，平台会向对应 Engine 核验。新开触发 Codex 自动换号时用回执 `account_handoff.native_id` 和 `account_handoff.environment_id` 核对后续接收。需要保留原生 ID 时具备写权限的管理员会话所有者可在支持的空闲会话用 `POST /api/sessions/:id/compact`，带 `expected_native_id` 请求原生压缩。等压缩完成后重新检查；规则仍命中时报告规则和待处理状态。缺少 `send_guard` 的 `409` 按回执错误核对绑定、重复输入或队列状态。
+
+`202` 的 `queued` 或 `submitted` 是平台提交回执。用 `GET /api/sessions/:id/conversation` 核对返回的 `native_id` 以及相同 `client_id` 的用户消息，记录可用的 `turn_id`。要求原会话接收时原生 ID 必须与预期相同。结果未知时沿用原标识查回执，避免重复投递。

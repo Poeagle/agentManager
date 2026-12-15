@@ -108,8 +108,14 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
   await table.getByRole('button', { name: '查看 project-workflow-bootstrap' }).click();
   const builtin = page.getByRole('dialog', { name: 'project-workflow-bootstrap' });
   await expect(builtin.getByRole('heading', { name: '项目工作流改造' })).toBeVisible();
+  for (const task of ['初始化新项目', '只读审计', '局部改进', '整体迁移']) {
+    await expect(builtin.getByRole('row').filter({ hasText: task })).toBeVisible();
+  }
   await expect(builtin.getByText('Agent 读取 0 次', { exact: true })).toBeVisible();
   await expect(builtin.getByLabel('文件路径')).toHaveText(/\/project-workflow-bootstrap\/SKILL\.md$/);
+  await builtin.getByRole('button', { name: '执行审计', exact: true }).first().click();
+  await expect(builtin.getByRole('heading', { name: '执行审计' })).toBeVisible();
+  await expect(builtin.getByText('版本一致', { exact: true })).toBeVisible();
   await builtin.getByRole('button', { name: '关闭project-workflow-bootstrap' }).click();
 
   await page.getByRole('button', { name: 'Skills Project Two', exact: true }).first().click();

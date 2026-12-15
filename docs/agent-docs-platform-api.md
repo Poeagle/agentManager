@@ -27,7 +27,7 @@ MCP 按 Agent 需要完成的任务开放操作，例如查 agent 进展或读�
 - 平台 AI 的模型凭据、渠道连接和身份绑定由用户在平台页面配置。个人连接管理需要 `channels:write`，服务端检查所有权和绑定归属。共享渠道与跨用户绑定仍检查平台设置及角色写权限。原话转发、图片送达、进展摘要和结果订阅沿用渠道投递流程。已有渠道回合中记录的旧工具名仍可恢复回执。新模型回合通过 `platform_api` 查找通用接口并执行。
 - 项目结果先保存到协调 agent，由后台向 superAgent 提交汇报评估，再按评估结果决定是否推送。后台评估收到明确的发送保护拒绝时，具备会话新开权限的渠道 agent 可在简要压缩后以原汇报标识继续评估。评估失败时协调 agent 保留原结果和失败原因。
 - 同一批中的普通进展和结果直接入收件箱。批次收齐或到达时限后以批次 ID 串联一份汇报和一次评估，超时项在这次汇报中注明，迟到结果可后续读取。需要立即决策的阻塞单独优先排队。评估和送达前均检查批次结果来源的访问权限。 [渠道批次](../server/src/data/agent-skills/agent-docs/references/batches.md#回传与汇总)
-- 网页平台 AI 输入、原生渠道普通进线和直发已有项目会话各有入口。核对目标会话的发送保护和原生接收见 [渠道工作流](../server/src/data/agent-skills/agent-docs/references/mcp.md#渠道-agent)。
+- 网页平台 AI 输入、原生渠道普通进线和直发已有项目会话各有入口。核对目标会话的发送保护和原生接收见 [渠道工作流](../server/src/data/agent-skills/agent-docs/references/channels.md#渠道-agent)。
 - 企微引用项目提问时，以通知的原生会话、轮次和问题 ID 核对待答问题，通过会话输入路径提交结构化回答。旧通知缺少路由轮次时，只有原通知记录与当前待答问题匹配才可恢复投递。
 
 
@@ -36,7 +36,7 @@ MCP 按 Agent 需要完成的任务开放操作，例如查 agent 进展或读�
 | 工作流 | 操作 | 工具与后端入口 |
 |---|---|---|
 | 项目发现 | 按名称找项目、获取项目 ID 和描述 | `projects.list` 和 `projects.read` 复用项目列表和详情接口，无活动 agent 时也可查找。 |
-| 项目待办 | 读取、创建、更新状态 | `platform_api` 调用 `GET /api/tasks`、`POST /api/tasks` 和 `PATCH /api/tasks/:id`。读写分别核对平台和项目权限，创建必须指定项目。 [调用示例](../server/src/data/agent-skills/agent-docs/references/access.md#项目任务) |
+| 项目待办 | 读取、创建、更新状态 | `platform_api` 调用 `GET /api/tasks`、`POST /api/tasks` 和 `PATCH /api/tasks/:id`。读写分别核对平台和项目权限，创建必须指定项目。 [调用示例](../server/src/data/agent-skills/agent-docs/references/api.md#项目任务) |
 | 定时任务查询 | 查看设置、下次执行时间、最近运行记录 | `scheduled_tasks.list`、`read` 和 `runs` 读取本人在授权项目和渠道会话中的任务。 |
 | 定时任务管理 | 创建、调整、启停和手动运行 | 复用定时任务接口。同一会话可关联多个任务，发送请求按会话串行提交。MCP 和 Python 共用按 `request_id` 查询的操作回执。 |
 | 跨项目共享知识 | 搜索或读取明确指定项目的记忆、Skill 及文件 | `memory` 和 `skill` 使用 `project_id` 选择目标项目并重新校验权限。跨项目入口仅访问已发布内容。 |
@@ -63,9 +63,9 @@ Dashboard 一键永久关闭 agent 时，服务端在受理请求时删除其目
 
 `memory` 写入可在回执携带 `memory_maintenance`，包括当前写入作用域、有效条数和阈值。Agent 在当前任务内核对同范围候选。使用 `memory.merge` 原子更新一个已发布条目并归档来源。个人来源必须属于当前用户且逐条授权名单一致。没有可合并的条目时，`memory.defer` 用原阈值和原因提交提升。两个动作和 Python `write-knowledge` 共用 `POST /api/agent-docs/knowledge/:scope/revisions` 及原写权限。 [自动精简步骤](../server/src/data/agent-skills/agent-docs/references/knowledge.md#自动精简同主题记忆)
 
-受管 Codex 对话提交可在后台恢复绑定引擎上尚未加载的原线程，轮后投递沿用原输入标识。派发后结果未知时查询原回执。该流程也适用于后台 Channels 汇报。 [渠道调用说明](../server/src/data/agent-skills/agent-docs/references/mcp.md#渠道-agent)
+受管 Codex 对话提交可在后台恢复绑定引擎上尚未加载的原线程，轮后投递沿用原输入标识。派发后结果未知时查询原回执。该流程也适用于后台 Channels 汇报。 [渠道调用说明](../server/src/data/agent-skills/agent-docs/references/channels.md#渠道-agent)
 
-同一委派的 `result` 按 `reply_to` 在写入时去重，适用于即时回传、协作批次和渠道。原回传已存储、已提交、已排队或结果待确认时，重复请求使用新 ID 会收到 `result_already_reported`。同 ID 同参数重试复用回执。详见[消息回传](../server/src/data/agent-skills/agent-docs/references/messages.md#查看收件箱并回传)。
+同一委派的 `result` 按 `reply_to` 在写入时去重，适用于即时回传、协作批次和渠道。原回传已存储、已提交、已排队或结果待确认时，重复请求使用新 ID 会收到 `result_already_reported`。同 ID 同参数重试复用回执。详见[消息回传](../server/src/data/agent-skills/agent-docs/references/messages.md#收件箱与回传)。
 
 `memory.search` 与 `skill.search` 跨范围按相关性排序，收到 `next_offset` 后以 `offset` 翻页。`memory.read` 使用 `history: true` 查看可恢复的合并前版本，可按版本读取并通过 `memory.restore` 恢复。[恢复合并前的记忆](../server/src/data/agent-skills/agent-docs/references/knowledge.md#恢复合并前的记忆)
 
@@ -95,7 +95,7 @@ agent 创建者和管理员可在其现有权限范围内管理链接。工具�
 
 ## 今日用量
 
-网页对话阅读工具栏通过 `GET /api/auth/me/daily-usage` 读取当前用户在 IANA 时区中的当日汇总。只计入本人原始请求，排除继承记录。居中明细窗口使用 `group_by=model|project|engine` 获取三个层级的用量和按币种计价。历史归属优先使用原始绑定，归属缺失或访问权失效时计入未归属分组。`include_engines=true` 继续提供已授权 Engine 的平面汇总。订阅 Credits 按参考 USD 显示，单个 Engine 的预计周额度耗用按当天观察值及用户金额占比分摊。用户拥有多个订阅 Engine 的当日请求时，摘要的额度百分比为空。Engine 行的当前余额复用 Provider 的周额度或 API 钱包读数及其权限。仅向该用户的浏览器连接发布 `user.daily-usage` 更新通知。 [接口与界面入口](../server/src/data/agent-skills/agent-docs/references/access.md#今日用量)
+网页对话阅读工具栏通过 `GET /api/auth/me/daily-usage` 读取当前用户在 IANA 时区中的当日汇总。只计入本人原始请求，排除继承记录。居中明细窗口使用 `group_by=model|project|engine` 获取三个层级的用量和按币种计价。历史归属优先使用原始绑定，归属缺失或访问权失效时计入未归属分组。`include_engines=true` 继续提供已授权 Engine 的平面汇总。订阅 Credits 按参考 USD 显示，单个 Engine 的预计周额度耗用按当天观察值及用户金额占比分摊。用户拥有多个订阅 Engine 的当日请求时，摘要的额度百分比为空。Engine 行的当前余额复用 Provider 的周额度或 API 钱包读数及其权限。仅向该用户的浏览器连接发布 `user.daily-usage` 更新通知。 [接口与界面入口](../server/src/data/agent-skills/agent-docs/references/usage.md#今日用量)
 
 ## 调用路径
 

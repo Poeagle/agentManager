@@ -1,0 +1,50 @@
+# 平台 API 调用
+
+按用户任务用 `platform_api.search` 传 `query_text`。用 `describe` 读取选中的 `endpoint_id`，核对 `invoke`、`transport` 和身份要求。通用写入后读回目标状态，配置有延迟时核对运行实例。
+
+## 查找和调用平台 API
+
+- `search-api "动作 对象"` 使用 `GET /apis?q=...`。可用 `--method GET` 等方法过滤，默认最多返回 5 条，`--limit` 可取 1 到 10。空结果时用更具体的对象名或接口路径词再查一次。
+- `describe-api "METHOD /api/path"` 使用 `GET /apis?endpoint_id=...`，读取单个条目的契约。使用搜索结果中的 `endpoint_id`，例如 `GET /api/agent-docs/scheduled-tasks/:id/runs`。
+- 普通 JSON 接口返回 `transport: json` 和 `invoke: true`。优先用 MCP `platform_api.call`，也可用 `call-api`。文件、事件流以及敏感结果使用 [文件传输](files.md)，WebSocket 使用 [call-socket](socket.md)。
+- `tab` 对应 Skill 的专用命令，`public` 只需访问公开地址。`user` 需要用户在浏览器中操作。`internal` 是运行时上报或协议处理入口。
+- `POST /api/codex-providers/:providerId/v1/responses` 仅供本机 Codex 运行时使用。Chat Completions 桥接返回 `400: 工具调用与结果未配对` 时核对同批调用是否共用一条 `assistant` 消息，以及每个 `tool_call_id` 是否有对应结果。
+- 有平台 AI 工具的对话可按 `endpoint_id` 查 `platform_capabilities`，再按定义使用 `platform_request` 或对应专用工具。
+
+### 用当前 agent 身份调用
+
+`call-api` 从标准输入接收 JSON 对象。使用目录中的 `endpoint_id`，在 `path_params` 中填路径变量，查询值在 `query` 中用字符串表示，正文放在 `body`。读取返回 `data`。写入须提供独立的 `request_id`，超时先用 `operation` 查原回执，再核对目标。回执的 `responded` 表示接口已响应，按 `data` 的业务字段确认执行或排队状态。接口返回拒绝时从回执读取业务错误。以下命令读取项目详情。
+
+```sh
+python3 scripts/platform_api.py call-api <<'JSON'
+{"endpoint_id":"GET /api/projects/:id","path_params":{"id":"项目 ID"}}
+JSON
+```
+
+读取授权项目里的大日志时，用对话链接的原文件行号作为 `line`。超过 5 MiB 的文本每侧最多返回 1,000 行，内容也受长度限制。响应中的 `lineWindow.firstLine`、`lastLine` 和 `targetLine` 都从 1 开始，长行以省略号标出截断位置。超出文件行数返回 416。省略 `line` 请求超过 5 MiB 的全文时返回 413。
+
+```sh
+python3 scripts/platform_api.py call-api <<'JSON'
+{"endpoint_id":"GET /api/files/read","query":{"project_id":"项目 ID","path":"/授权项目/server.log","line":"1500"}}
+JSON
+```
+
+## 回执与重试边界
+
+对话实时流 `WS /api/sessions/:id/conversation/stream?protocol=2`（浏览器读取）可在 `snapshot` 或 `patch.state` 中返回 `native_retry`。由 `message_id` 找到当前重试提示，`started_at` 是平台收到本次提示的时间，`null` 表示本次等待已结束。Codex 会按上游要求自动重试，通知没有预计重试时间。运行中的原生轮次无需追加消息来恢复。浏览器可从同一实时流的 `activities` 读取已脱敏且有长度上限的原始工具名（`tool_name`）、参数（`arguments_preview`）和文本结果（`result_preview`）。各字段可缺省。只有原生事件能确认调用名称时才提供工具名。实时流需要会话读取权限，有授权的受管 Agent 可使用下面的 WebSocket 客户端。
+
+写操作及其状态查询使用同一响应结构。外层有 `request_id`、`state` 和 `result`。超时先查原请求。请求还在进行或结论未知时等待证据。已找到同一请求时平台会返回已记录的结果。相同请求 ID 对应不同请求时返回 HTTP 409。权限、限额以及单个接收方拒绝的处理见相应操作参考。
+
+## 项目任务
+
+用 `projects.list` 确认项目 ID。`GET /api/tasks` 读取有权访问的最近 50 条待办。把 `project_id` 和可选的 `status` 放在 `query`，两者同时传入时都参与筛选。项目不可访问时返回空列表。
+
+`POST /api/tasks` 在 `body` 传非空的 `project_id`、`title`，可选 `description` 和整数 `priority`。从返回的 `task.id` 取得待办 ID。更新时在 `PATCH /api/tasks/:id` 的 `path_params.id` 传该 ID，在 `body.status` 使用 `queued`、`running`、`completed` 或 `failed`。列表需要平台及项目读权限，创建和更新需要两层写权限。无项目归属的旧记录保持存储，不能在此接口读取或修改。
+
+MCP 用 `platform_api.call`，Python 备用用 `call-api` 接收同一份 JSON，去掉 `action`。每次新写入使用独立 `request_id`，结果待确认时用原 ID 核对。
+
+```json
+{"action":"call","endpoint_id":"PATCH /api/tasks/:id","path_params":{"id":"task-id-from-list"},"body":{"status":"completed"},"request_id":"complete-project-task-01"}
+```
+
+更多操作见[会话与常用接口](sessions.md)、[协作命令](cli.md)和[权限](access.md)。

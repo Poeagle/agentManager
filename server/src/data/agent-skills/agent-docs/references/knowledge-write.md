@@ -1,0 +1,48 @@
+# 保存和更新知识
+
+先[查找并读回原条目](knowledge-use.md)。记忆用 `memory.add / update`，Skill 用 `skill.create / update`。提交完整正文。跨项目查询时，写入仍使用当前项目或平台范围。
+
+写入传 `item_id`、`request_id` 和 `reason`。新建时填 `base_revision: 0`。更新、归档和恢复用当前的 `revision` 作为 `base_revision`。写入默认当前项目，平台写入需要设置写权限。发生冲突时重新读取当前条目。
+
+共享 Skill 的写入范围和变更编号规则与 `memory` 相同。内置 Skill 随平台版本发布，个人下载包通过 Skills 面板管理。
+
+## 提炼并直接保存
+
+完成有验证依据的工作，或收到明确的长期用户纠正时先查同主题条目并读取正文。项目规则和稳定事实适合记忆，成套操作步骤和验收用例适合 Skill。
+
+复用权威入口。如果规则已写入项目规范、测试门禁或已发布 Skill，日常执行以该入口为准。有独立检索价值时在记忆中写适用条件和入口链接。反馈记录保留原问题及复验证据。比如权限夹具导致返工，角色与预期结果写入验收门禁和测试，反馈回执指向对应测试。只有通用、可标准化且可复验的操作步骤才按[提炼条件](knowledge.md#判断记忆是否值得写成-skill)整理成 Skill。
+
+启动目录按作用域展示有限的标题。标题未出现时用任务关键词搜索。已发布的条目按原权限持续可查。
+
+每条记忆聚焦一个适用场景。Skill 按适用场景、前置条件、顺序步骤和可观察的验收结果写。提交前逐句检查哪些信息直接支持判断、执行或验收，省去任务流水账和无关例子。待证实的原因与已观察到的影响分开记录，按[反馈门槛](agent-feedback.md#记录门槛)决定是否提交。
+
+记忆正文开头直接写结论或做法，只保留日后用得上的条件、命令和例外。已有条目就原地更新，保留仍有用的内容，删去重复和过时说明。比如用户纠正了一行命令就改原来的命令。过程留在对话归档，`reason` 一句话交代改动和依据，必要时用 `message_id` 指向来源。[归档回查](memory.md)
+
+```sh
+python3 scripts/platform_api.py write-knowledge --scope project <<'JSON'
+{
+  "request_id": "table-width-verified-8a21",
+  "operation": "write",
+  "kind": "skill",
+  "item_id": "ui-table-layout",
+  "base_revision": 0,
+  "title": "表格窄屏布局检查",
+  "description": "修复项目表格列宽或横向溢出时使用",
+  "keywords": ["表格", "列宽", "窄屏"],
+  "content": "## 验证步骤\n\n用项目测试夹具检查窄屏表格。先复现横向溢出，再验证表头、数据行和操作列。",
+  "reason": "使用 UI 回归用例复现并验证了修复。"
+}
+JSON
+```
+
+新条目用 `base_revision: 0`。更新用 `write` 覆盖固定路径的正文，提交完整内容和当前 `revision` 作为 `base_revision`。`archive` 将条目从检索和启动目录下线。`restore` 恢复当前归档的条目，`base_revision` 和 `revision` 都填归档后的当前变更编号。查到本 agent 的归档消息时可带上 `message_id`。已发布的记忆自动参与启动目录排序。
+
+保存成功后授权 agent 下次查询即读取当前正文。如果返回 409 先获取当前条目再决定如何更新。`read-knowledge --history` 可查归档编号和[合并前的可恢复版本](knowledge.md#恢复合并前的记忆)。普通更新覆盖旧正文，旧卡片保留保存原因。
+
+网页从 `GET /api/knowledge/tabs/:tabId/changes` 读取本 agent 在当前对话里保存的 `changes`。其他 agent 发布或更新的条目在「Skills → 共享知识」按权限查看。Agent 用 `memory` 或 `skill` 搜索并读取最新正文。
+
+Agent 收到的实时通知列出变更条目的 `scope`、`kind`、`id`、`operation`，以及可用的标题、版本和所有者。工作涉及该条目时用 `id` 作为 `memory.read` 的 `item_id` 或 `skill.read` 的 `skill_id`，并按通知提供作用域、来源和授权所有者。归档、永久删除和撤销授权后按读取结果更新当前判断。新建或恢复会话时使用最新目录。
+
+按用途和受众选择作用域。个人范围使用 `write-knowledge --scope private-platform` 或 `--scope private-project`，权限以当前用户的 Agent API 写权限为准。确认经验适用于所有项目并有平台设置写权限时可使用 `write-knowledge --scope platform`，或从「Skills → 共享知识」推广现有项目条目。对话历史加载后 agent 在相应轮次显示保存动作和条目名。空会话的记录可从共享知识查看。当前卡片和详情展示固定正文路径。Skill 目录可浏览 `SKILL.md` 及同目录中的参考文件和脚本。旧版待审核内容可从「旧版草稿」读取和保存。
+
+收到 `memory_maintenance` 时按[整理流程](knowledge.md)核对。

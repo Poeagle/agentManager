@@ -854,6 +854,34 @@ it.each([['claude', 'dev-one'], ['codex', 'dev-two']])('manages %s scheduled tas
   } finally { await clients.close(); }
 });
 
+it.each(['dev-one', 'dev-two'])('runs the published schedule example and checks its original receipt for %s', async sourceTab => {
+  const clients = mcpClients(await app.listen({ host: '127.0.0.1', port: 0 }));
+  try {
+    const client = await clients.connect(sourceTab);
+    const guide = await client.callTool({ name: 'skill', arguments: {
+      action: 'read', source: 'builtin', skill_id: 'agent-docs', file: 'references/scheduled-tasks.md',
+    } });
+    const example = String(guide.structuredContent?.content).match(/```json\n([\s\S]*?)\n```/);
+    expect(example).not.toBeNull();
+    const identity = await client.callTool({ name: 'agents', arguments: { action: 'whoami' } });
+    const args = JSON.parse(example![1].replace('CURRENT_AGENT_ID', String(identity.structuredContent?.source_tab_id)));
+    const invoke = (input: object) => client.callTool({ name: 'platform_api', arguments: {
+      action: 'invoke_tool', tool: 'scheduled_tasks', arguments: input,
+    } });
+    const created = await invoke(args);
+    expect(created).toMatchObject({ structuredContent: { state: 'settled', result: {
+      status: 'saved', task: { target_session_id: sourceTab, timezone: 'Asia/Taipei', next_run_at: expect.any(String) },
+    } } });
+    const receipt = await invoke({ action: 'operation', request_id: args.request_id });
+    expect(receipt.structuredContent).toEqual(created.structuredContent);
+    expect((await invoke({ action: 'list' })).structuredContent?.tasks).toHaveLength(1);
+    expect(await invoke({ ...args, request_id: 'outside', task: { ...args.task, target_session_id: 'different-owner' } }))
+      .toMatchObject({ isError: true, structuredContent: { status_code: 400 } });
+  } finally {
+    await clients.close();
+  }
+});
+
 it('uses the same search results and live project permissions through MCP', async () => {
   const reader = createUser({ username: 'mcp-reader', password: 'isolated-password' }).id;
   setProjectToolAccess({ projectId: 'p', userId: reader, canSession: true, canTerminal: false,
@@ -1843,6 +1871,35 @@ afterEach(async () => {
   cleanup();
 });
 
+it('routes platform tasks to a focused guide with evidence and recovery steps', async () => {
+  const cookie = `${sessionCookieName()}=${createSession(owner)}`;
+  const read = async (file: string) => {
+    const response = await app.inject({ url: '/api/integrations/agent-docs', query: { file }, headers: { cookie } });
+    expect(response.statusCode, file).toBe(200);
+    return response.json<{ content: string }>().content;
+  };
+  const entry = await read('SKILL.md');
+  const tasks = [
+    ['汇总进展', 'tabs', '待验收', 'state_observed_at'],
+    ['切换 Codex 账号', 'allocation', '历史连续性', 'expected_native_id'],
+    ['定时任务', 'scheduled-tasks', '最终答复', 'input_source'],
+    ['派工', 'messages', '交付物', 'unknown'],
+    ['权限与分享', 'access', '有效权限', 'requires_review'],
+    ['余额', 'credits', '采集状态', 'usageCredits.balance'],
+    ['平台配置', 'api', '生效状态', 'request_id'],
+    ['记忆和 Skill', 'knowledge', '读者权限', 'memory.defer'],
+  ];
+  for (const [task, topic, evidence, field] of tasks) {
+    const row = entry.split('\n').find(line => line.startsWith('| ') && line.split('|')[1].includes(task));
+    const file = `references/${topic}.md`;
+    expect(row, task).toContain(file);
+    expect(row, task).toContain(evidence);
+    const guide = await read(file);
+    expect(guide, task).toContain(field);
+    expect(Buffer.byteLength(guide), task).toBeLessThan(12 * 1024);
+  }
+});
+
 it('serves a task-writing example from the dispatch link in the built-in skill', async () => {
   const cookie = `${sessionCookieName()}=${createSession(owner)}`;
   const endpoint = '/api/integrations/agent-docs';
@@ -1913,7 +1970,7 @@ it('discovers agent-docs from the platform Skill catalog without a second launch
 });
 
 it('bounds Codex and Claude startup memory titles while keeping all entries searchable and maintenance visible', async () => {
-  const guide = await readFile(join(import.meta.dirname, '../src/data/agent-skills/agent-docs/references/knowledge.md'), 'utf8');
+  const guide = await readFile(join(import.meta.dirname, '../src/data/agent-skills/agent-docs/references/knowledge-use.md'), 'utf8');
   expect(guide).not.toContain('全部有效的共享记忆标题');
   expect(guide).toContain('最多 20 个记忆标题');
   const headers = { cookie: `${sessionCookieName()}=${createSession(owner)}` };
@@ -2014,7 +2071,8 @@ it('publishes independent completion, escalation and both delivery modes in the 
   expect(batches).toMatch(/完成并验证整项委派后.*一次 `result` 回传/);
 
   const mcp = await read('references/mcp.md');
-  expect(mcp).toContain('关闭保留对话记录');
+  const lifecycle = await read('references/lifecycle.md');
+  expect(lifecycle).toContain('默认关闭 agent 并保留会话历史');
   expect(mcp).toMatch(/## history\s+`search` 查当前 agent 归档/);
 });
 

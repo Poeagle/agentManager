@@ -8,7 +8,7 @@
 
 ## 修改已有 agent 的模型
 
-用 `tab-controls` 查询目标当前绑定的模型目录和执行设置。从 `list-tabs` 确认目标，当前 agent 直接用 `capabilities` 返回的 `source_tab_id`。响应里的 `can_update` 标明是否可修改，`supported` 标明可修改的参数。比较 `execution` 与 `pending_execution` 可以区分现有设置和待应用设置。修改自己 agent 的 Fast 时使用该账号目录返回的 `service_tiers` ID。独立 Codex 账号通过已经绑定的引擎应用设置。
+用 `agents.controls`（备用命令 `tab-controls`）查询目标当前绑定的模型目录和执行设置。从 `list-tabs` 确认目标，当前 agent 直接用 `capabilities` 返回的 `source_tab_id`。响应里的 `can_update` 标明是否可修改，`supported` 标明可修改的参数。比较 `execution` 与 `pending_execution` 可以区分现有设置和待应用设置。修改自己 agent 的 Fast 时使用该账号目录返回的 `service_tiers` ID。独立 Codex 账号通过已经绑定的引擎应用设置。
 
 ```sh
 python3 scripts/platform_api.py list-tabs
@@ -51,7 +51,7 @@ python3 scripts/platform_api.py switch-tab-environment --request-id="$request_id
 
 **子 agent 沿用创建者的 Agent 类型、Provider 和账号。** 新建 Codex 子 agent 时显式填写 `execution`，指定合规的模型、推理强度与标准速度。遇到额度不足或绑定不可用时报告阻塞，保持本次派发的 Provider 和账号不变。
 
-先调用 `execution-options` 核对可用配置。响应的 `source_execution` 报告当前 agent 的 `agent_id` 和 `environment_id`，`environments` 只包含该环境可用的选项。每个模型列出 `model_id`、`reasoning_efforts` 和 `service_tiers`。
+先调用 `agents.execution_options` 核对可用配置，需要额度时加 `include_quota: true`。响应的 `source_execution` 报告当前 agent 的 `agent_id` 和 `environment_id`，`environments` 只包含该环境可用的选项。每个模型列出 `model_id`、`reasoning_efforts` 和 `service_tiers`。
 
 ```sh
 python3 scripts/platform_api.py execution-options

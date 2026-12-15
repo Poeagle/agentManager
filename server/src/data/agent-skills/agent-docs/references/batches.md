@@ -4,9 +4,9 @@
 
 ## 派发和封批
 
-1. 执行 `open-batch`，传入新 `request_id` 和可选的 `timeout_seconds`。从 `result.batch_id` 取得批次 ID。等待时限自开批开始，默认 30 分钟，最大值见 `capabilities`。长任务按项目约定设置。
-2. 用 `create-tab` 加 `initial_message` 或 `send-message` 加 `intent: "task"` 派发。每次请求用独立的 `request_id` 并带上同一个 `batch_id`。一次发给多个 agent 每个目标算一项。分别核对启动和投递回执。
-3. 完成派发后执行 `seal-batch`。封批后停止接收新的委派。父 agent 有与用户目标直接相关且未委派的工作时可以继续做，否则结束当前轮次等平台通知。
+1. 执行 `agents.open_batch`，传入新 `request_id` 和可选的 `timeout_seconds`。从 `result.batch_id` 取得批次 ID。等待时限自开批开始，默认 30 分钟，最大值见 `capabilities`。长任务按项目约定设置。
+2. 用 `agents.create` 加 `initial_message` 或 `agents.send` 加 `intent: "task"` 派发。每次请求用独立的 `request_id` 并带上同一个 `batch_id`。一次发给多个 agent 每个目标算一项。分别核对启动和投递回执。
+3. 完成派发后执行 `agents.seal_batch`。封批后停止接收新的委派。父 agent 有与用户目标直接相关且未委派的工作时可以继续做，否则结束当前轮次等平台通知。
 
 ```sh
 python3 scripts/platform_api.py open-batch <<JSON
@@ -33,4 +33,4 @@ python3 scripts/platform_api.py read-batch -- "$batch_id"
 python3 scripts/platform_api.py read-message -- "$result_message_id"
 ```
 
-`read-batch` 返回每项的委派 `message_id`、目标、状态和可用的 `result_message_id`。读取结果正文可核对来源及证据。若批次到期按读到的状态汇报。若唤醒被拒绝或结果不明用 `wake_status`、`wake_error` 及收件箱核对，避免重复派发。父 agent 核对每项结果在汇总前[关闭已验收且无后续工作的空闲直属子 agent](tabs.md#验收后关闭)。待回传或待复验的 agent 继续保留。
+`read-batch` 返回每项的委派 `message_id`、目标、状态和可用的 `result_message_id`。读取结果正文可核对来源及证据。若批次到期按读到的状态汇报。若唤醒被拒绝或结果不明用 `wake_status`、`wake_error` 及收件箱核对，避免重复派发。父 agent 核对每项结果在汇总前[关闭已验收且无后续工作的空闲直属子 agent](lifecycle.md#验收后关闭)。待回传或待复验的 agent 继续保留。

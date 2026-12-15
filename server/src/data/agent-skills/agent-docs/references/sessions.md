@@ -1,0 +1,59 @@
+# 会话和常用操作
+
+## 常用平台接口
+
+通过 [MCP 工具](mcp.md) 查项目或管理定时任务。工具不可用时使用 `list-projects`、`read-project` 和[定时任务 Python 命令](scheduled-tasks.md)。下列路径使用当前用户的 agent 凭据。需要字段定义时用 `describe-api "METHOD /api/path"`。
+
+| 任务 | 调用 |
+|---|---|
+| 查看会话状态 | 已有会话 ID 时读 `GET /api/sessions/:id/display`。需要定位会话时调用 `GET /api/sessions`，可传 `"query":{"project_id":"项目 ID","view":"summary"}` 快速读取会话身份和已保存状态。需要原生状态或预览时使用默认视图。只刷新一条自己的会话时传 `"query":{"session_id":"会话 ID"}`。返回 `tab_closed: true` 时永久关闭已经受理，记录只用于跟踪清理。协作 agent 的进展可直接用本 Skill 的 `read-tab`。 |
+| 创建对话会话 | 调用 `POST /api/sessions`，传 `project_id`、`project_path`、`mode: "session"` 和授权的 `cli_type`。返回的 `session.agent.sessionHost` 为 `managed` 时原生线程已就绪。如需输入直接调用 `POST /api/sessions/:id/input` 并传 `source: "conversation"`。Codex 明确因订阅额度耗尽或当前 ChatGPT 账号不支持所选模型而拒绝提交时，平台可在同一 agent 逐个尝试授权的备用订阅。切换保留原模型且无需查询额度，其他明确拒绝在当前账号最多指数退避重试 5 次。结果未知时最多核对 5 次原消息回执。成功回执带 `guard_action: "brief"` 和新 `native_id`。通过对话接口读取进度。若提供 `session.agent.terminal.onDemand`，用户可从网页按需打开原始终端。 |
+| 在同一 agent 新开 | 调用 `POST /api/sessions/:id/new-conversation`。省略 `environment_id` 时先用当前账号。确认 Codex 订阅拒绝或模型不可用后，平台尝试有权操作的备用订阅并保留模型和强度。`account_handoff` 返回新绑定的 `native_id` 和 `environment_id`，后续输入应使用该绑定。`previous_conversation_deletion: pending` 表示新会话已就绪，旧会话已提交后台归档和清理。按需用 `history.search` 查询归档进度。 |
+| 一键关闭并永久删除 | 用户在 Dashboard 点击 agent 的「关闭并永久删除」。浏览器使用 `DELETE /api/sessions/:id/record?close_tab=true`，HTTP 202 表示后台受理。这个查询选项需要浏览器登录。Agent 清理由 `delete-tab` 管理。 |
+| 停止当前执行并等待确认 | 调用 `POST /api/sessions/:id/conversation/stop`，传 `{"turn_id":"轮次 ID","expected_native_id":"原生会话 ID","wait_for_idle":true}`。收到 HTTP 200 和 `status: "idle"` 后再执行用户要求的切换或压缩。HTTP 409 或 503 时重新核对会话。停止直属子 agent 仍用 `stop-child-turn`。 |
+| 查看项目会话用量 | 调用 GET /api/sessions，传递 query 中的 project_id、view: "summary" 和 include_usage: "1"。每条可见记录的 recorded_usage 汇总当前及保留的历史原生绑定，排除继承的重复请求，提供累计 Token、预计费用、模型请求数和工具调用数。多币种费用通过 costs 分别返回。没有用量时返回 null。 |
+| 查询模型资料更新时间 | 用 `platform_api.search` 搜索「模型资料」，调用 `GET /api/agent-management/model-catalog`，无需参数，需设置读取权限。按 `models[].model` 查找条目，例如 `gpt-6.2-sol`。`updated_at` 是平台记录的最近资料变更时间（ISO 8601 UTC），缺失表示未知。`release_date` 为发布日期。 |
+| 读取切号模型 | `GET /api/sessions/:id/environments/:environment/models` 读取目标账号的后台模型快照，含 `default_model`、`checked_at` 和 `state`。当 `state` 为 `pending` 时等待下一轮采集。Claude 返回已配置的模型目录。用 `GET /api/claude/environments` 查询本人有权使用的 Provider，原生条目标识为 `anthropic`。模型读取、预检和切换均检查目标权限，拒绝时返回 403。 |
+| 查看会话上下文和启动提示词 | `platform_api.call` 调用 `GET /api/sessions/:id/conversation`，传 `path_params: {"id":"<agent ID>"}` 和 `query: {"include_context":"true","include_runtime":"false"}`。只读首页 `startup_context` 即可核对启动提示词。`managed_knowledge_context` 是当前目录快照。无权访问返回 404。 |
+| 追溯后续注入记录 | 需要历史更新时沿用上述路径参数，逐页传 `query: {"context_before":"<返回的游标>"}` 直到游标消失。合并各页 `startup_context`，按 `id` 去重、按 `sequence` 排序。增量消息可携带 `injected_context`。409 时重新读取首页。 |
+| 准备简要历史 | 调用 `GET /api/sessions/:id/conversation/brief`，传 `expected_native_id` 和草稿的 UTF-8 字节数 `draft_bytes`。返回可拼接到当前草稿前的 `prefix`。接口仅整理授权会话的历史。 |
+| 查询 agent 各项预估金额 | `GET /api/sessions/:id/conversation/usage-report` 的 `query.query` 传 JSON 字符串，如 `{"view":"day","timezone":"Asia/Taipei"}`。如有费用分项从行内 `usage.cost.breakdown` 读取；混币种时读取各自的 `usage.costs[].breakdown`。 |
+| 保存 agent 交付物 | 启动的 agent 平台信息包含实际产物目录。也可从获授权的 `GET /api/sessions/:id/conversation` 响应读取 `artifact_directory`。把本次交付的文件写到这里，并在回复里链接文件。 |
+| 按行号预览大日志 | 查找并调用 `GET /api/files/read`，查询参数填 `path`、`project_id` 和正整数行号 `line`。超过 5 MiB 时返回有界的上下文，`lineWindow` 给出原文件首行、末行和目标行。5 MiB 以内仍返回全文。 |
+| 快速读取会话历史 | 调用 `GET /api/sessions/:id/conversation`，传 `include_runtime=false`。返回消息及分页，`runtime` 为 null。需要执行状态时使用默认读取或订阅现有会话事件。工作区列表可传 `view=workspace&project_id=…` 读取轻量会话记录及已有的原生状态。 |
+| 查看 Git 分支 | `GET /api/git/branches` 读取本地及已同步的远端分支。需要更新远端分支时先运行 `POST /api/git/fetch`，再读取分支列表。 |
+| 后台重建 Codex 用量 | 管理员调用 `POST /api/codex/environments/:id/insights/rebuild?background=true`。HTTP 202 表示已受理。用 `GET /api/codex/environments/:id/insights` 查看 `rebuild.state` 和已有报表。日用量 `progress` 中的 `pages`、`errors` 和 `collection_error` 描述最近采集，`issues` 按原因列出异常次数，例如 `invalid_counters` 计数不一致、`delta_mismatch` 累计变化不符、`parse` 解析失败、`legacy` 旧版未分类。计数包含旧检查点中已知的异常次数 `carried_errors`。`history_state` 和 `history_error` 单独描述历史校验。`retained` 表示只能核对一部分，旧账完整保留，查看已核对、缺少原始回执、模型及日期差异各有多少。`blocked` 表示仍有校验失败。`history` 可提供最近核对时间 `verified_at`、首末日期 `first_day`、`last_day` 及不完整标记 `partial`。原始回执缺失或计数无法核实会导致重建失败，保留旧账。 |
+| 查看会话中生成的图片 | 解析 `GET /api/sessions/:id/conversation` 的 `messages[].generated_image`。通过文件传输命令以对应项目 ID 和返回的 `path` 调用 `GET /api/files/preview?project_id=…&path=…`，`name` 用于显示。实时客户端从 `history` 帧取得同一条目。 |
+| 查询 Codex 周额度 | 全局用 `GET /api/agent-quota/:agent`，`path_params.agent` 填 `codex`。定时任务用 `GET /api/scheduled-tasks/agent-quota`，`query` 传 `project_id` 和 `agent_id: codex`。 |
+| 查询 Codex 消费 Credits 余额 | 管理员用 `GET /api/codex/environments/:id/reset-credits`，读取 `usageCredits`。[参数与示例](credits.md#codex-消费-credits-余额) |
+| 使用 Codex 重置卡并刷新额度 | 管理员在账号详情的「重置卡」中确认「重置额度」。[回执与调用边界](credits.md#codex-重置额度) |
+| 查看 Codex 账号的额度消耗分布 | 从 `GET /api/codex/environments` 取得账号 ID。普通列表返回已确认的 `auth_mode` 和有权读取的 `subscription_plan`。管理员再按日期分页读取 `GET /api/codex/environments/:id/insights`。 |
+| 查看平台设置、健康状态或权限 | 分别定位 `GET /api/settings`、`GET /api/health` 或 `GET /api/rbac/me`。`GET /api/health` 可直接查询。 |
+
+## 上下文占用
+
+搜索「上下文占用」，用 `platform_api.call` 调用 `GET /api/sessions/:id/controls`，传 `path_params: {"id":"<agent ID>"}`。用 `usage.last.total_tokens` 除以 `usage.window`，例如 43,340 / 1,000,000 约为 4.3%。缺少任一读数时占用未知。Claude 优先使用 Provider 显式窗口，再读取所选模型容量。浏览器按 `native_id` 接收对话实时流的 `usage` 帧。
+
+## 批量删除会话记录
+
+用户在 Dashboard 打开项目行的「会话记录」，勾选自己的已结束会话并确认批量删除。网页用浏览器登录状态提交 `POST /api/sessions/records/ended`，每个项目一次最多提交 1,000 个会话。HTTP 202 表示至少一条已进入后台队列，网页保留未受理的记录供核对。若队列已满可待后台清理后再次提交剩余记录。
+
+已移除 Provider 的个人已结束会话在 `GET /api/sessions?view=summary&include_usage=1` 中标记 `platform_only_deletion=true`。网页确认后在 `session_ids` 中选中该记录，并将它同时列入 `platform_only_ids`，例如 `{"project_id":"p","session_ids":["old","normal"],"platform_only_ids":["old"]}`。服务端复核归属、删除权限、结束状态及 Provider 缺失，按入队时确认的范围持久化。`old` 仅清理平台记录和保存的输出，保留原始对话文件。`normal` 继续校验环境使用权限并清理原始历史。范围不匹配时拒绝对应记录，重新打开列表确认。
+
+## 原生子会话
+
+在接口目录搜索「查看 Claude 原生子 Agent」或「查看 Codex 原生子 Agent」。有 Agent API 读取权及父会话与环境访问权时，`GET /api/sessions/:id/native-children` 返回最多 100 个子会话。将返回的 `id` 作为同一接口的 `child_id` 查询参数可读取最多 12 条近期助理回复。Claude 本地子会话文件超过 16 MiB 或 SDK 历史超过 4096 条时预览返回 503。状态 `unknown` 表示原生记录无法确认状态。切换绑定后重新读取列表。对话页面通过实时流处理当前提问及重试状态，「会话上下文 → 平台 → 平台 Skills」显示启动时记录的 Skill 目录。
+
+## 恢复已绑定的原生会话
+
+用 `POST /api/sessions/:id/resume` 恢复指定会话，需要 agent 写权限和绑定 Engine 的使用权限。平台沿用保存的账号与原生线程，已运行的轮次继续执行。会话记录返回 `can_recover_on_open: true` 时工作区打开会尝试自动重连。显式恢复可省略请求体。按自动重连条件调用时传 `automatic: true` 和从当前会话记录读到的 `expected_native_id`。收到 503 时 Engine 暂不可用可重试。收到 409 时按错误核对状态，已主动停止的会话需要显式恢复。成功后用 `GET /api/sessions/:id` 确认原生会话 ID 和状态。
+
+```json
+{"endpoint_id":"POST /api/sessions/:id/resume","path_params":{"id":"agent ID"},"request_id":"恢复操作的唯一 ID"}
+```
+
+原先从终端创建且已绑定原生 Agent 的旧标签，所有者可调用 `POST /api/sessions/:id/reload` 在同一个 agent 上切到对话。调用需要项目对应 Agent 的对话权限、agent 写权限和 Engine 使用权限。切换保留历史并加载平台工具。返回 202 和 `scheduled: true` 表示正在等本轮结束。通过 `GET /api/sessions/:id` 核对 `mode` 已变为 `session`。
+
+```json
+{"endpoint_id":"POST /api/sessions/:id/reload","path_params":{"id":"agent ID"},"request_id":"重载操作的唯一 ID"}
+```
