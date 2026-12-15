@@ -17,7 +17,7 @@ import * as sessionManager from '../services/session-manager.js';
 import {RESIZE_MARKER,registerPendingSpawn} from '../services/session-manager.js';
 import {getTracker} from '../services/session-state.js';
 import {getDb} from '../db/index.js';
-import {getUserTabUsage,isAdmin,userCanUseSessionTool,userCanAccessSession,sessionAccessLevel,sessionAccessChanged,userHasProjectLevel,userCanUseToolForProject,userOwnsProject,userOwnsProjectPath,userProjectIds,hashApiKey,readSessionCookie,type SessionAccessLevel} from '../auth.js';
+import {getUserTabUsage,isAdmin,userCanUseSessionTool,userCanAccessSession,sessionAccessLevel,readableSessionLevels,sessionAccessChanged,userHasProjectLevel,userCanUseToolForProject,userOwnsProject,userOwnsProjectPath,userProjectIds,hashApiKey,readSessionCookie,type SessionAccessLevel} from '../auth.js';
 import {listClaudeSessions,deleteClaudeSession} from '../services/claude-history.js';
 import {beginSessionAction,flushSessionFactsBeforeDelete,readSessionListUsage} from '../services/session-statistics.js';
 import {NATIVE_SESSION_ID_RE} from '../services/agents/native-identifiers.js';
@@ -222,17 +222,25 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     }
     const one = sessionId ? sessionManager.getSession(sessionId) : null;
     const all = sessionId
-      ? one && userCanAccessSession(req.user!.id,one.id) && (!status || one.status === status) &&
+      ? one && (!status || one.status === status) &&
         (!projectId || one.project_id === projectId) ? [one] : []
       : [...sessionManager.listSessionsForUser(req.user!.id, status, projectId),
         ...getDb().prepare(`SELECT s.* FROM sessions s JOIN session_user_access a ON a.session_id=s.id
           WHERE a.user_id=? AND s.created_by_user_id IS NOT ? AND (? IS NULL OR s.status=?) AND (? IS NULL OR s.project_id=?)
           ORDER BY s.created_at DESC LIMIT 100`).all(req.user!.id,req.user!.id,status??null,status??null,projectId??null,projectId??null) as sessionManager.Session[]];
-    const owned = userProjectIds(req.user!.id);
-    const visible = all
-      .filter((s: any) => !s.project_id || owned.has(s.project_id))
-      .filter((s: any) => canAccessSessionByRow(req.user!.id, s)&&
-        (canUseSessionEnvironment(s,req.user!.id)||s.created_by_user_id===req.user!.id&&['completed','failed','cancelled'].includes(s.status)));
+    const viewer = req.user!.id;
+    const owned = userProjectIds(viewer);
+    const candidates = all.filter(s => !s.project_id || owned.has(s.project_id));
+    const levels = readableSessionLevels(viewer, candidates);
+    // Environment authorization depends on the viewer, adapter and environment.
+    // Do not retain the result across requests or share the owner-only history exception.
+    const environments = new Map<string, boolean>();
+    const visible = candidates.filter(s => {
+      if (!levels.has(s.id)) return false;
+      const key = JSON.stringify([s.agent_id, s.cli_type, s.agent_environment_id]);
+      if (!environments.has(key)) environments.set(key, canUseSessionEnvironment(s, viewer));
+      return environments.get(key) || (s.created_by_user_id === viewer && ['completed','failed','cancelled'].includes(s.status));
+    });
     const usage = includeUsage ? readSessionListUsage(visible) : undefined;
     const outputActivity = new Map<string, string>();
     if (visible.length > 0) {
@@ -263,7 +271,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
           ? new Date(st.lastActivity).toISOString()
           : sqliteUtcToIso(outputActivity.get(s.id) ?? s.updated_at ?? s.completed_at ?? s.started_at ?? s.created_at);
         const record = {
-          ...s,my_access_level:sessionAccessLevel(req.user!.id,s.id),can_manage_access:canManageTabAccess(req.user!.id,s),
+          ...s,my_access_level:levels.get(s.id),can_manage_access:canManageTabAccess(req.user!.id,s),
           ...present(s),...presentAgentSession(s),...account(s),
           ...(includeUsage && s.created_by_user_id === req.user!.id && ['completed','failed','cancelled'].includes(s.status)
             && !deletion?.close_tab && agentForSession(s).identity.providerRemoved?.(s) ? {platform_only_deletion:true} : {}),

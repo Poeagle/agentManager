@@ -445,6 +445,9 @@ function reconcileAgentIdentity(): void {
   addColumn('sessions','agent_id','TEXT');
   addColumn('sessions','native_session_id','TEXT');
   db.exec(`UPDATE sessions SET agent_id=COALESCE(agent_id,cli_type,'claude'),native_session_id=COALESCE(native_session_id,CASE cli_type WHEN 'codex' THEN codex_session_id WHEN 'claude' THEN claude_session_id END) WHERE agent_id IS NULL OR (native_session_id IS NULL AND (cli_type='codex' AND codex_session_id IS NOT NULL OR cli_type='claude' AND claude_session_id IS NOT NULL));
+    CREATE INDEX IF NOT EXISTS sessions_native_lookup ON sessions(native_session_id) WHERE native_session_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS sessions_codex_lookup ON sessions(codex_session_id) WHERE codex_session_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS sessions_agent_binding ON sessions(COALESCE(agent_id,cli_type),COALESCE(native_session_id,codex_session_id,claude_session_id));
     CREATE TRIGGER IF NOT EXISTS sessions_agent_identity_insert AFTER INSERT ON sessions BEGIN
       UPDATE sessions SET agent_id=COALESCE(NEW.agent_id,NEW.cli_type,'claude'),native_session_id=COALESCE(NEW.native_session_id,CASE NEW.cli_type WHEN 'codex' THEN NEW.codex_session_id WHEN 'claude' THEN NEW.claude_session_id END) WHERE id=NEW.id;
     END;

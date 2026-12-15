@@ -55,6 +55,7 @@ const encoder = new TextEncoder();
 const bytes = (value: string) => encoder.encode(value).byteLength;
 
 function excerpt(value: string, limit: number): string {
+  if (value.length <= limit) return value;
   const chars = Array.from(value);
   if (chars.length <= limit) return value;
   const head = Math.ceil(limit * 0.7), tail = limit - head;
@@ -201,6 +202,8 @@ function makePrefix(turns: CollectedTurn[], inheritedTruncation: boolean, olderO
     const context: BriefContext = {version: 1, turns: selected, truncated, older_omitted: olderOmitted, omitted_turns: omitted};
     return START + JSON.stringify(context) + GUIDED_END;
   };
+  const full = render(MAX_FIELD_CHARS);
+  if (bytes(full) <= budget) return full;
   if (bytes(render(32)) > budget) {
     let first = omitted, last = turns.length;
     while (first < last) {

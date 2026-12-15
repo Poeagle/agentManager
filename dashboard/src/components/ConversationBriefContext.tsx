@@ -5,7 +5,7 @@ import {ConversationMarkdown} from './ConversationMarkdown';
 import {ConversationMessageAttachments} from './ConversationAttachments';
 
 export function ConversationBriefContext({context,messageId,active,projectId,projectPath,onNavigate}: {
-  context: BriefContext; messageId: string; active: boolean; projectId: string | null;
+  context: BriefContext; messageId: string; active?: boolean; projectId: string | null;
   projectPath?: string; onNavigate: () => void;
 }) {
   const partial = context.truncated || context.older_omitted || context.omitted_turns > 0;

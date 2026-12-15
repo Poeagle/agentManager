@@ -22,6 +22,7 @@ import { MetadataTime } from './ConversationCacheDrop';
 import { ConversationCard } from './ConversationCard';
 import { ConversationDialogCard } from './ConversationDialogCard';
 import { Dialog } from './Dialog';
+import { useConversationPreviewActive } from './ConversationImagePreview';
 import { ConversationMarkdown } from './ConversationMarkdown';
 import { ConversationMessageFrame } from './ConversationMessageFrame';
 import { ConversationQuote } from './ConversationQuote';
@@ -123,7 +124,12 @@ function InputDeliveryStatus({message}:{message:TimelineMessage}) {
   </span>;
 }
 
-function UserMessageCard({active, sentAt, ...content}: ComponentProps<typeof ConversationMessageAttachments> & {active:boolean;sentAt?:string|null}) {
+function ActiveQuote({children}: {children: ReactNode}) {
+  return useConversationPreviewActive() ? children : null;
+}
+
+function UserMessageCard({sentAt, ...content}: ComponentProps<typeof ConversationMessageAttachments> & {sentAt?:string|null}) {
+  const active = useConversationPreviewActive();
   const [open,setOpen] = useState(false);
   if(!active && open)setOpen(false);
   return <>
@@ -165,11 +171,9 @@ export const ConversationBubble = memo(function ConversationBubble({
   onQuoteJump,
   durationLabel,
   onRaw,
-  active,
   beforeAnswer,
   generatedImages,
 }: {
-  active: boolean;
   beforeAnswer?: ReactNode;
   generatedImages?: ReadonlyMap<string,string>;
   allowRaw?: boolean;
@@ -208,7 +212,7 @@ export const ConversationBubble = memo(function ConversationBubble({
       : { text: message.text, attachments: [] };
   const brief = message.role === 'user' ? parseBriefContext(rawParsed.text) : null;
   const briefCard = brief && (
-    <ConversationBriefContext context={brief.context} messageId={message.id} active={active}
+    <ConversationBriefContext context={brief.context} messageId={message.id}
       projectId={projectId} projectPath={projectPath} onNavigate={onNavigate} />
   );
   const currentInput = brief ? {text: brief.input, attachments: shiftInputOffsets(rawParsed.attachments, -brief.prefixLength)} : rawParsed;
@@ -317,7 +321,7 @@ export const ConversationBubble = memo(function ConversationBubble({
     ) : (
       <span className="session-chat-message-meta">
         {headerMetadata ? <span className="session-chat-final-info">{metadataFields}{timestamp}</span> : metadataFields}
-        {quoteButton}
+        {quoteButton && <ActiveQuote>{quoteButton}</ActiveQuote>}
         {!compact && message.role==='assistant' && (
           <button
             type="button"
@@ -346,7 +350,6 @@ export const ConversationBubble = memo(function ConversationBubble({
         projectPath={projectPath}
         projectId={projectId}
         onNavigate={onNavigate}
-        active={active}
       />
     );
   if (message.role === 'user' && message.input_source) {
@@ -376,7 +379,6 @@ export const ConversationBubble = memo(function ConversationBubble({
       {briefCard}
       <article className="session-chat-sourced" data-input-source={message.input_source.kind} data-chat-message-id={message.id}>
         <ConversationDialogCard
-          active={active}
           title={handoff || projectResult ? message.input_source.label : `${sourceLabel} · ${message.input_source.label}`}
           summary={{
             icon:projectResult ? <FileText size={14}/> : handoff ? <MessagesSquare size={14}/> : <CalendarClock size={14}/>,
@@ -411,7 +413,6 @@ export const ConversationBubble = memo(function ConversationBubble({
         projectPath={projectPath}
         projectId={projectId}
         onNavigate={onNavigate}
-        active={active}
       />
     );
   const thinking = progressThinking([message]);
@@ -532,7 +533,7 @@ export const ConversationBubble = memo(function ConversationBubble({
       </div>}
       {displayBatch?.length ? <ConversationBatchCard sentAt={message.timestamp} parts={displayBatch} projectId={projectId}
         projectPath={projectPath} onOpenFile={onOpenFile} agentName={agentName} onQuoteJump={onQuoteJump}/> :
-        <UserMessageCard active={active} sentAt={observedAt}
+        <UserMessageCard sentAt={observedAt}
             text={parsed.attachments.length && !parsed.attachments.some(item=>item.offset!==undefined) ? parsed.text.trimEnd() : parsed.text}
             items={parsed.attachments} projectId={projectId} projectPath={projectPath} onOpenFile={onOpenFile}/>}
     </div>
@@ -560,7 +561,7 @@ export const ConversationBubble = memo(function ConversationBubble({
                 block.type === "tool_use" ? (
                   <ConversationToolCall
                     key={`${message.id}:tool:${block.id}`}
-                    block={block} active={active}
+                    block={block}
                   />
                 ) : (
                   <ConversationMarkdown

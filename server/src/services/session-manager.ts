@@ -3018,8 +3018,7 @@ export async function waitForStoppedSessionLifecycle(sessionId:string):Promise<v
   await waitForStoppedTerminalWorker(sessionId);
 }
 
-async function waitForStoppedTerminalWorker(sessionId: string): Promise<void> {
-  const worker=stoppingWorkers.get(sessionId);
+async function waitForStoppedTerminalWorker(sessionId: string, worker = stoppingWorkers.get(sessionId)): Promise<void> {
   if(!worker)return;
   await new Promise<void>((resolve,reject)=>{
     if(worker.exitCode!==null||worker.signalCode!==null){resolve();return;}
@@ -3027,6 +3026,20 @@ async function waitForStoppedTerminalWorker(sessionId: string): Promise<void> {
     const timeout=setTimeout(()=>{worker.off('exit',done);reject(Error('原终端尚未退出'));},7000);
     worker.once('exit',done);
   });
+}
+
+// The local worker reports exit directly. Only detached backends need polling.
+async function stopReplacementTerminal(sessionId: string, terminalHosted: boolean) {
+  const worker = terminalHosted ? activeSessions.get(sessionId)?.worker : undefined;
+  await killSession(sessionId, {preserveLifecycle: true});
+  if (!terminalHosted) return;
+  const deadline = Date.now() + 7000;
+  await waitForStoppedTerminalWorker(sessionId, worker);
+  while ((config.useTmux && await tmuxExistsAsync(sessionId)) ||
+         (config.useDtach && await dtachExistsAsync(sessionId))) {
+    if (Date.now() >= deadline) throw Error('原终端尚未完全退出');
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
 }
 
 /** Explicitly replace only this tab's terminal client. Keep the native thread,
@@ -3089,20 +3102,7 @@ export function reloadAgentSessionById(sessionId:string,options:{idleOnly?:boole
       await captureTabConversationMemory(context);
       if(cancelledSessionLifecycles.has(sessionId))throw Error('重载已取消');
       const terminalHosted=sessionAgentHost(session,adapter)==='terminal';
-      const worker=terminalHosted?activeSessions.get(sessionId)?.worker:undefined;
-      let exited=!worker||worker.exitCode!==null||worker.signalCode!==null;
-      const onExit=()=>{exited=true;};worker?.once('exit',onExit);
-      try {
-        await killSession(sessionId,{preserveLifecycle:true});
-        const deadline=Date.now()+7000;
-        while(terminalHosted) {
-          const tmuxAlive=config.useTmux?await tmuxExistsAsync(sessionId):false;
-          const dtachAlive=config.useDtach?await dtachExistsAsync(sessionId):false;
-          if(exited&&!tmuxAlive&&!dtachAlive)break;
-          if(Date.now()>=deadline)throw Error('原终端尚未完全退出，历史已保留，请稍后重试');
-          await new Promise(resolve=>setTimeout(resolve,100));
-        }
-      }finally{worker?.off('exit',onExit);}
+      await stopReplacementTerminal(sessionId, terminalHosted);
       if(cancelledSessionLifecycles.has(sessionId)||!getSession(sessionId))throw Error('重载已取消');
       if(promote){
         if(!canPromoteForUser(session,options.promoteForUser!))throw Error('会话权限已变化');
@@ -3333,13 +3333,7 @@ export function newSessionConversation(
       // This row is the rollback source until the replacement is ready.
       sessionLifecyclePromises.set(history,sessionLifecyclePromises.get(sessionId)!);
       const terminalHosted=sessionAgentHost(session,adapter)==='terminal';
-      const worker=terminalHosted?activeSessions.get(sessionId)?.worker:undefined;
-      await killSession(sessionId,{preserveLifecycle:true});
-      const deadline=Date.now()+7000;
-      while(terminalHosted&&((worker&&worker.exitCode===null&&worker.signalCode===null)||(config.useTmux&&await tmuxExistsAsync(sessionId))||(config.useDtach&&await dtachExistsAsync(sessionId)))) {
-        if(Date.now()>=deadline)throw Error('原终端尚未完全退出，请稍后重试');
-        await new Promise(resolve=>setTimeout(resolve,100));
-      }
+      await stopReplacementTerminal(sessionId, terminalHosted);
       stopped=true;
       if(cancelledSessionLifecycles.has(sessionId))throw Error('新开已取消');
       await waitForSessionReplayFinalization(sessionId);
@@ -3401,12 +3395,10 @@ export function newSessionConversation(
       try{restoreFresh?.();}catch{/* Preserve the original failure. */}
       if(history){
         if(activated){
-          const failedWorker=activeSessions.get(sessionId)?.worker;
-          await killSession(sessionId,{preserveLifecycle:true}).catch(()=>{});
-          const deadline=Date.now()+7000;
-          while((failedWorker&&failedWorker.exitCode===null&&failedWorker.signalCode===null)||(config.useTmux&&await tmuxExistsAsync(sessionId))||(config.useDtach&&await dtachExistsAsync(sessionId))){
-            if(Date.now()>=deadline)return {ok:false,error:'新会话启动失败，旧会话已保留在项目会话记录中，请从历史恢复。'};
-            await new Promise(resolve=>setTimeout(resolve,100));
+          try {
+            await stopReplacementTerminal(sessionId, true);
+          } catch {
+            return {ok:false,error:'新会话启动失败，旧会话已保留在项目会话记录中，请从历史恢复。'};
           }
           await waitForSessionReplayFinalization(sessionId);
           restoreConversationSnapshot(sessionId,history);await binding(nativeConversationId(session)!);

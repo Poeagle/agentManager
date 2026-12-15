@@ -2266,7 +2266,6 @@ export function SessionConversation({
     )) : (
       <ConversationBubble
         key={stableKey}
-        active={active}
         beforeAnswer={beforeAnswer}
         generatedImages={message.turn_id ? generatedImagesByTurn.get(message.turn_id) : undefined}
         message={message.id === currentNativeRetry?.message_id && message.error?.will_retry
@@ -2302,7 +2301,7 @@ export function SessionConversation({
         projectId={session.project_id}
         onOpenFile={onOpenFile}
         onNavigate={navigate}
-        onQuote={active&&canEditDraft&&!questionActive&&!sending?setDraftQuote:undefined}
+        onQuote={canEditDraft&&!questionActive&&!sending?setDraftQuote:undefined}
         onQuoteJump={jumpToQuote}
         onRaw={message.phase==='error'?onRaw:undefined}
         allowRaw={!childAgent && agentHasTerminal(session)}

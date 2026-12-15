@@ -3,7 +3,7 @@ import { create } from 'zustand';
 import { focusManager, type QueryClient } from '@tanstack/react-query';
 import { api, type Event, type Session } from './api';
 import { cacheServerResources, SERVER_RESOURCE_QUERY_KEY, type ServerResourceResponse } from './server-resource-cache';
-import {cacheSessionRuntime} from './session-runtime-cache';
+import {cacheSessionRuntimes, type RuntimeUpdate} from './session-runtime-cache';
 
 let queryClientRef: QueryClient | null = null;
 export const DAILY_USAGE_QUERY_KEY = ['daily-user-usage'] as const;
@@ -43,7 +43,33 @@ const knowledgeTabs = new Set<string>();
 const knowledgeProjects = new Set<string>();
 let refreshAllKnowledgeCards = false;
 
+// Keep the first observation immediate. The active chat receives every event
+// directly, while bursts from a workspace restore update each list once more.
+const pendingRuntimes: RuntimeUpdate[] = [];
+let runtimeTimer: ReturnType<typeof setTimeout> | undefined;
+
+function flushRuntimes() {
+  clearTimeout(runtimeTimer);
+  runtimeTimer = undefined;
+  const updates = pendingRuntimes.splice(0);
+  if (queryClientRef && updates.length) cacheSessionRuntimes(queryClientRef, updates);
+}
+
+function publishRuntime(update: RuntimeUpdate) {
+  if (!queryClientRef) return;
+  if (runtimeTimer === undefined) {
+    runtimeTimer = setTimeout(flushRuntimes, 16);
+    cacheSessionRuntimes(queryClientRef, [update]);
+  } else {
+    pendingRuntimes.push(update);
+    if (pendingRuntimes.length >= 256) flushRuntimes();
+  }
+}
+
 export function setQueryClient(qc: QueryClient) {
+  clearTimeout(runtimeTimer);
+  runtimeTimer = undefined;
+  pendingRuntimes.length = 0;
   for(const timer of providerTimers.values())clearTimeout(timer);
   providerTimers.clear();
   clearKnowledgeCardsRefresh();
@@ -391,7 +417,7 @@ export function connectStream() {
       if(event.type==='session.retry')return;
       if(event.type==='session.runtime'&&event.session_id){
         const {runtime}=JSON.parse(event.data||'{}');if(!runtime?.session_id||!runtime.observed_at)return;
-        if(queryClientRef)cacheSessionRuntime(queryClientRef,event.session_id,runtime);
+        publishRuntime({id:event.session_id,runtime});
         window.dispatchEvent(new CustomEvent('agentmanager:session-runtime',{detail:{sessionId:event.session_id,runtime}}));return;
       }
 
@@ -468,6 +494,7 @@ export function connectStream() {
       const lifecycleChanged = lifecycleEvents.has(event.type);
       const rowChanged = rowUpdates.has(event.type);
       if (!lifecycleChanged && !rowChanged) return;
+      if (lifecycleChanged || rowChanged) flushRuntimes();
       if (lifecycleChanged && event.session_id) {
         useStreamStore.setState((state) => {
           if (!state.liveStates[event.session_id]) return state;
@@ -497,6 +524,7 @@ export function connectStream() {
   };
 
   ws.onclose = () => {
+    flushRuntimes();
     useStreamStore.getState().setConnected(false);
     ws = null;
     scheduleReconnect();

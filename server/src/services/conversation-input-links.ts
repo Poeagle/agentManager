@@ -159,6 +159,10 @@ export async function rememberConversationInput(sessionId:string,binding:PromptC
 export function linkConversationInputs(sessionId:string,nativeId:string|null|undefined,messages:ConversationMessage[]):ConversationMessage[]{
   if(!nativeId||!messages.some(message=>message.role==='user'&&message.sequence!==undefined))return decorateInputSources(sessionId,nativeId,messages);
   const db=getDb();
+  // Imported history may have no browser submissions at all. Still project
+  // scheduled sources and batches, which are independent of the link journal.
+  if (!db.prepare('SELECT 1 FROM conversation_input_links WHERE session_id=? AND native_id=? LIMIT 1').get(sessionId,nativeId))
+    return decorateInputSources(sessionId,nativeId,messages);
   const find=db.prepare(`SELECT client_id,message_id FROM conversation_input_links WHERE session_id=? AND native_id=?
     AND (message_id=? OR (message_id IS NULL AND input_hash=? AND after_offset<=?))
     ORDER BY message_id IS NULL,after_offset DESC,rowid ASC LIMIT 1`);

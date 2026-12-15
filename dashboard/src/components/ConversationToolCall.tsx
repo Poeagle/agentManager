@@ -31,7 +31,7 @@ export function ToolCallDialog({name, status, input, result, summary, onClose}: 
   </Dialog>;
 }
 
-export function ConversationToolCall({block,active}:{block:ToolBlock;active:boolean}) {
+export function ConversationToolCall({block,active}:{block:ToolBlock;active?:boolean}) {
   const indicator = block.status === 'running'
     ? <LoaderCircle size={13} className="animate-spin" aria-hidden="true"/>
     : block.status === 'failed' ? <AlertCircle size={13} aria-hidden="true"/> : <CheckCircle2 size={13} aria-hidden="true"/>;

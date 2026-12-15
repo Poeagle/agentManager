@@ -38,6 +38,46 @@ beforeEach(() => {
 });
 
 describe('project workspace navigation', () => {
+  it.each(['expansion', 'search'])('loads native children for preview branches and discovers the rest on %s', async mode => {
+    const agent = sessionAgent(oldSession);
+    const sessions = Array.from({ length: 30 }, (_, i) => ({
+      ...oldSession, id: 'row-' + i, codex_session_id: 'thread-' + i, task: 'Agent ' + i,
+      status: 'running' as const, agent: { ...agent, capabilities: { ...agent.capabilities, nativeChildren: true } },
+    }));
+    vi.mocked(api.sessions.list).mockResolvedValue({ sessions });
+    vi.mocked(api.sessions.nativeChildren).mockImplementation(async id => ({ children: id === 'row-20' ? [{
+      id: 'hidden-child', parent_id: null, name: 'Ada', role: 'explorer', model: 'model-a', status: 'running', updated_at: null,
+    }] : [] }));
+    vi.mocked(api.sessions.nativeChildReplies).mockResolvedValue({ replies: ['来自预览范围外的回复'] });
+    vi.mocked(api.userState.getAll).mockResolvedValue({ state: { 'project:p1': {
+      terminalInstances: sessions.map(row => ({ id: row.id, label: row.task, customLabel: row.task })),
+      activeTerminalId: 'row-29',
+    } } });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(<QueryClientProvider client={client}>
+      <ProjectView currentUserId="u1" projectId="p1" projectPath="/workspace/p1" projectName="P1" sessionNavigationExpanded />
+    </QueryClientProvider>);
+    try {
+      const requested = () => new Set(vi.mocked(api.sessions.nativeChildren).mock.calls.map(([id]) => id));
+      const more = await screen.findByRole('button', { name: /展开其余/ });
+      await waitFor(() => expect(requested()).toContain('row-29'));
+      expect(requested().size).toBe(6);
+      if (mode === 'expansion') {
+        fireEvent.click(more);
+      } else {
+        fireEvent.click(screen.getByRole('button', { name: '搜索 agent' }));
+        fireEvent.change(screen.getByRole('searchbox', { name: '搜索 agent' }), { target: { value: 'Ada' } });
+      }
+      await waitFor(() => expect(requested().size).toBe(sessions.length));
+      fireEvent.click(await screen.findByRole('button', { name: 'Ada' }));
+      expect(await screen.findByText('来自预览范围外的回复')).toBeVisible();
+      expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
+    } finally {
+      view.unmount();
+      client.clear();
+    }
+  });
+
   it('keeps cancelled records in their project history with a visible delete action', async () => {
     const previous = { ...oldSession, status: 'cancelled' as const };
     const other = { ...previous, id: 'other-session', project_id: 'p2', task: 'Other project record' };

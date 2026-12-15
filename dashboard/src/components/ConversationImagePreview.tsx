@@ -12,7 +12,10 @@ import './ConversationImagePreview.css';
 type AttachmentLoader=(id:string,signal:AbortSignal)=>Promise<Response>;
 type PreviewImage=ExportableImage & {load?: (signal:AbortSignal)=>Promise<Response>};
 type Selection=({kind:'image'}&PreviewImage)|({kind:'file'}&ConversationPreviewFile);
-const Preview=createContext<{active:boolean;allowLocalFiles:boolean;loadAttachment?:AttachmentLoader;image:(image:PreviewImage)=>void;file:(file:ConversationPreviewFile)=>void;hover:{show:(image:PreviewImage,anchor:HTMLElement)=>void;hide:()=>void}}|null>(null);
+// Switching tabs should notify dialogs, without invalidating every Markdown
+// segment and attachment that only consumes the preview actions.
+const PreviewActive = createContext(true);
+const Preview=createContext<{allowLocalFiles:boolean;loadAttachment?:AttachmentLoader;image:(image:PreviewImage)=>void;file:(file:ConversationPreviewFile)=>void;hover:{show:(image:PreviewImage,anchor:HTMLElement)=>void;hide:()=>void}}|null>(null);
 const sidebarWidthKey='conversation-preview-width';
 function savedSidebarWidth(){try{const value=Number(localStorage.getItem(sidebarWidthKey));if(value>=.2&&value<=.7)return value;}catch{/* Storage may be unavailable. */}return .46;}
 function usePreviewImageSource(image:PreviewImage) {
@@ -103,11 +106,11 @@ function PreviewProvider({children,active=true,allowLocalFiles=true,onOpen,loadA
     position.current=node?{node,top:node.scrollTop,left:node.scrollLeft}:null;
     onOpen?.();if(image.kind==='image')setDocked(false);setSelected(image);
   },[onOpen,hideHover]);
-  const actions=useMemo(()=>({active,allowLocalFiles,loadAttachment,image:(image:PreviewImage)=>open({...image,kind:'image'}),file:(file:ConversationPreviewFile)=>open({...file,kind:'file'}),hover}),[active,allowLocalFiles,loadAttachment,open,hover]);
+  const actions=useMemo(()=>({allowLocalFiles,loadAttachment,image:(image:PreviewImage)=>open({...image,kind:'image'}),file:(file:ConversationPreviewFile)=>open({...file,kind:'file'}),hover}),[allowLocalFiles,loadAttachment,open,hover]);
   const close=()=>{setSelected(null);setDocked(false);const saved=position.current;position.current=null;if(saved)requestAnimationFrame(()=>{if(saved.node.isConnected){saved.node.scrollTop=saved.top;saved.node.scrollLeft=saved.left;}});};
   useEffect(()=>{if(!active)setSelected(null);},[active]);
   useEffect(()=>{if(!selected||!active||docked)return;const before=document.body.style.overflow;document.body.style.overflow='hidden';return()=>{document.body.style.overflow=before;};},[!!selected,active,docked]);
-  return <Preview.Provider value={actions}><div ref={layout} className="conversation-preview-layout"><div className="conversation-preview-main">{children}</div>{active&&docked&&selected?.kind==='file'&&<div ref={sidebar} className="conversation-preview-sidebar" style={{width:`${sidebarWidth*100}%`}} aria-hidden="true"/>}</div>{active&&selected&&(selected.kind==='image'?<ImagePreview key={selected.src} image={selected} onClose={close}/>:<ConversationFilePreview key={selected.path} file={selected} onClose={close} dock={docked?dock:undefined} canDock={canDock} onDock={()=>setDocked(value=>!value)}/>)}
+  return <PreviewActive.Provider value={active}><Preview.Provider value={actions}><div ref={layout} className="conversation-preview-layout"><div className="conversation-preview-main">{children}</div>{active&&docked&&selected?.kind==='file'&&<div ref={sidebar} className="conversation-preview-sidebar" style={{width:`${sidebarWidth*100}%`}} aria-hidden="true"/>}</div>{active&&selected&&(selected.kind==='image'?<ImagePreview key={selected.src} image={selected} onClose={close}/>:<ConversationFilePreview key={selected.path} file={selected} onClose={close} dock={docked?dock:undefined} canDock={canDock} onDock={()=>setDocked(value=>!value)}/>)}
     {active&&hovered&&createPortal(<HoverImagePreview key={hovered.src} image={hovered}/>,document.body)}
     {active&&docked&&selected?.kind==='file'&&dock&&createPortal(<>
       {dragging&&<div className="conversation-preview-resize-shield"/>}
@@ -120,10 +123,10 @@ function PreviewProvider({children,active=true,allowLocalFiles=true,onOpen,loadA
         onDoubleClick={()=>setWidth((layout.current?.clientWidth||0)*.46)}
         onKeyDown={event=>{const total=layout.current?.clientWidth||0,step=event.shiftKey?64:32;let width:number;if(event.key==='ArrowLeft')width=dock.width+step;else if(event.key==='ArrowRight')width=dock.width-step;else if(event.key==='Home')width=300;else if(event.key==='End')width=Math.min(total*.7,total-328);else return;event.preventDefault();setWidth(width);}}/>
     </>,document.body)}
-  </Preview.Provider>;
+  </Preview.Provider></PreviewActive.Provider>;
 }
 export function useConversationLocalFiles(){return useContext(Preview)?.allowLocalFiles??true;}
-export function useConversationPreviewActive(){return useContext(Preview)?.active??true;}
+export function useConversationPreviewActive(){return useContext(PreviewActive);}
 export function useConversationImagePreview(){return useContext(Preview)?.image;}
 export function useConversationFilePreview(){return useContext(Preview)?.file;}
 export function useConversationImageHover(){return useContext(Preview)?.hover;}

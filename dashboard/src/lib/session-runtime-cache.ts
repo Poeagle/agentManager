@@ -11,7 +11,7 @@ function observationTime(runtime: Session['agent_runtime']): number {
 
 /** Keep the latest lifecycle record and its latest observation for the same binding. */
 export function mergeSessionSnapshots(previous: Session | undefined, incoming: Session): Session {
-  if (!previous) return incoming;
+  if (!previous || previous === incoming) return incoming;
   const olderRow = Date.parse(previous.updated_at ?? '') > Date.parse(incoming.updated_at ?? '');
   const [older, current] = olderRow ? [incoming, previous] : [previous, incoming];
   if (older.status !== current.status || older.started_at !== current.started_at ||
@@ -29,20 +29,36 @@ export function mergeSessionRuntimeLists(previous: unknown, incoming: unknown): 
   return replaceEqualDeep(previous, { ...next, sessions: next.sessions.map(session => mergeSessionSnapshots(byId.get(session.id), session)) });
 }
 
-export function cacheSessionRuntime(client: QueryClient, id: string, runtime: NonNullable<Session['agent_runtime']>) {
-  const observedAt = observationTime(runtime);
-  if (!Number.isFinite(observedAt)) return;
+export type RuntimeUpdate = {id: string; runtime: NonNullable<Session['agent_runtime']>};
+
+export function cacheSessionRuntimes(client: QueryClient, updates: readonly RuntimeUpdate[]) {
+  const byId = new Map<string, RuntimeUpdate['runtime'][]>();
+  for (const {id, runtime} of updates) {
+    if (!Number.isFinite(observationTime(runtime))) continue;
+    const entries = byId.get(id);
+    if (entries) entries.push(runtime);
+    else byId.set(id, [runtime]);
+  }
+  if (!byId.size) return;
   for (const prefix of ['sessions', 'project-sessions']) {
     for (const [key, list] of client.getQueriesData<SessionList>({ queryKey: [prefix] })) {
-      if (prefix === 'project-sessions' && key[2] === 'summary') continue;
-      const index = list?.sessions.findIndex(session => session.id === id) ?? -1;
-      if (!list || index < 0) continue;
-      const session = list.sessions[index];
-      if (agentNativeId(session) !== runtime.session_id || observedAt <= observationTime(session.agent_runtime)) continue;
-      const sessions = [...list.sessions];
-      sessions[index] = { ...session, agent_runtime: runtime, last_activity_at: runtime.last_activity_at };
-      // An observation for one tab does not make the lifecycle snapshot newer.
-      client.setQueryData(key, { ...list, sessions }, { updatedAt: client.getQueryState(key)?.dataUpdatedAt });
+      if (!list || (prefix === 'project-sessions' && key[2] === 'summary')) continue;
+      let sessions: Session[] | undefined;
+      for (let i = 0; i < list.sessions.length; i++) {
+        const session = list.sessions[i];
+        const entries = byId.get(session.id);
+        if (!entries) continue;
+        const native = agentNativeId(session);
+        let latest = session.agent_runtime;
+        for (const runtime of entries) {
+          if (runtime.session_id === native && observationTime(runtime) > observationTime(latest)) latest = runtime;
+        }
+        if (!latest || latest === session.agent_runtime) continue;
+        sessions ??= list.sessions.slice();
+        sessions[i] = { ...session, agent_runtime: latest, last_activity_at: latest.last_activity_at };
+      }
+      // Observations never make the lifecycle snapshot newer.
+      if (sessions) client.setQueryData(key, { ...list, sessions }, { updatedAt: client.getQueryState(key)?.dataUpdatedAt });
     }
   }
 }

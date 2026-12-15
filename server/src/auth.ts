@@ -650,47 +650,81 @@ const sessionAccessRank: Record<SessionAccessLevel,number> = {read:1,write:2,del
 
 /** The creator retains ownership; a direct grant never bypasses project access. */
 export function sessionAccessLevel(userId:string,sessionId:string):SessionAccessLevel|null {
-  const session=getDb().prepare('SELECT project_id,agent_id,agent_environment_id,cli_type,created_by_user_id,private_knowledge_state FROM sessions WHERE id=?').get(sessionId) as
-    {project_id:string|null;agent_id:string|null;agent_environment_id:string|null;cli_type:string|null;created_by_user_id:string|null;private_knowledge_state:string}|undefined;
-  if(!session || (session.private_knowledge_state === 'used' && session.created_by_user_id !== userId))return null;
-  // An isolated runtime belongs to exactly one recipient. Its grant always caps ownership.
-  if (session.private_knowledge_state === 'isolated') {
-    if (session.created_by_user_id !== userId || !session.project_id) return null;
-    const grant = getDb().prepare(`SELECT a.level FROM session_user_access a
-      JOIN sessions source ON source.id=a.source_session_id JOIN users u ON u.id=a.user_id
-      WHERE a.session_id=? AND a.user_id=? AND u.disabled=0 AND source.project_id=?
-        AND source.private_knowledge_state='used' AND source.created_by_user_id=a.granted_by
-        AND NOT EXISTS(SELECT 1 FROM session_record_deletions d WHERE d.session_id=source.id AND d.close_tab=1)`)
-      .get(sessionId,userId,session.project_id) as {level:SessionAccessLevel}|undefined;
-    const ceiling = getProjectToolAccess(userId,session.project_id)?.accessLevel;
-    if (!grant || !ceiling || !canUseSessionEnvironment(session,userId)) return null;
-    return sessionAccessRank[grant.level] <= sessionAccessRank[ceiling] ? grant.level : ceiling;
+  return sessionAccessLookup(userId)(sessionId);
+}
+
+// Scoped to one synchronous read. Never reuse permissions after yielding.
+function sessionAccessLookup(userId: string) {
+  const lookup = getDb().prepare(`SELECT project_id,agent_id,agent_environment_id,cli_type,created_by_user_id,private_knowledge_state
+    FROM sessions WHERE id=?`);
+  const projects = new Map<string, ProjectToolAccess | null>();
+  function projectAccess(id: string) {
+    if (!projects.has(id)) projects.set(id, getProjectToolAccess(userId, id));
+    return projects.get(id);
   }
-  if(!session.project_id){
-    const channel=channelConversationForSession(sessionId);
-    if(channel){
-      if(!canReadChannelConversation(channel,userId))return null;
-      if(channel.channel_id&&!getDb().prepare('SELECT 1 FROM platform_ai_channels WHERE id=? AND enabled=1').get(channel.channel_id))return 'read';
-      return 'delete';
+  let admin: boolean | undefined;
+  return (sessionId: string): SessionAccessLevel | null => {
+    const session = lookup.get(sessionId) as {
+      project_id:string|null;agent_id:string|null;agent_environment_id:string|null;cli_type:string|null;
+      created_by_user_id:string|null;private_knowledge_state:string;
+    } | undefined;
+    if(!session || (session.private_knowledge_state === 'used' && session.created_by_user_id !== userId))return null;
+    // An isolated runtime belongs to exactly one recipient. Its grant always caps ownership.
+    if (session.private_knowledge_state === 'isolated') {
+      if (session.created_by_user_id !== userId || !session.project_id) return null;
+      const grant = getDb().prepare(`SELECT a.level FROM session_user_access a
+        JOIN sessions source ON source.id=a.source_session_id JOIN users u ON u.id=a.user_id
+        WHERE a.session_id=? AND a.user_id=? AND u.disabled=0 AND source.project_id=?
+          AND source.private_knowledge_state='used' AND source.created_by_user_id=a.granted_by
+          AND NOT EXISTS(SELECT 1 FROM session_record_deletions d WHERE d.session_id=source.id AND d.close_tab=1)`)
+        .get(sessionId,userId,session.project_id) as {level:SessionAccessLevel}|undefined;
+      const ceiling = projectAccess(session.project_id)?.accessLevel;
+      if (!grant || !ceiling || !canUseSessionEnvironment(session,userId)) return null;
+      return sessionAccessRank[grant.level] <= sessionAccessRank[ceiling] ? grant.level : ceiling;
     }
-  }
-  if(isAdmin(userId))return session.created_by_user_id===userId?'delete':'write';
-  const project=session.project_id?getProjectToolAccess(userId,session.project_id):null;
-  if(session.project_id&&!project)return null;
-  const ceiling=project?.accessLevel??'delete';
-  // A project editor may clean up tabs they created. Downgrading the project
-  // to read-only still removes all tab mutations.
-  if(session.created_by_user_id===userId)return ceiling==='read'?'read':'delete';
-  if(!session.project_id)return null;
-  const grant=getDb().prepare('SELECT level FROM session_user_access WHERE session_id=? AND user_id=?').get(sessionId,userId) as {level:SessionAccessLevel}|undefined;
-  if(!grant)return null;
-  return sessionAccessRank[grant.level]<=sessionAccessRank[ceiling]?grant.level:ceiling;
+    if(!session.project_id){
+      const channel=channelConversationForSession(sessionId);
+      if(channel){
+        if(!canReadChannelConversation(channel,userId))return null;
+        if(channel.channel_id&&!getDb().prepare('SELECT 1 FROM platform_ai_channels WHERE id=? AND enabled=1').get(channel.channel_id))return 'read';
+        return 'delete';
+      }
+    }
+    admin ??= isAdmin(userId);
+    if(admin)return session.created_by_user_id===userId?'delete':'write';
+    const project=session.project_id?projectAccess(session.project_id):null;
+    if(session.project_id&&!project)return null;
+    const ceiling=project?.accessLevel??'delete';
+    // A project editor may clean up tabs they created. Downgrading the project
+    // to read-only still removes all tab mutations.
+    if(session.created_by_user_id===userId)return ceiling==='read'?'read':'delete';
+    if(!session.project_id)return null;
+    const grant=getDb().prepare('SELECT level FROM session_user_access WHERE session_id=? AND user_id=?').get(sessionId,userId) as {level:SessionAccessLevel}|undefined;
+    if(!grant)return null;
+    return sessionAccessRank[grant.level]<=sessionAccessRank[ceiling]?grant.level:ceiling;
+  };
+}
+
+function sessionFeatureAllowed(userId:string,required:SessionAccessLevel) {
+  return userHasPermission(userId,'agent_api',required==='read'?'read':'write')
+    && !deniedFeature(featureLimits(userId),['sessions'],required);
 }
 
 export function userCanAccessSession(userId:string,sessionId:string,required:SessionAccessLevel='read'):boolean {
   const level=sessionAccessLevel(userId,sessionId);
-  return !!level&&sessionAccessRank[level]>=sessionAccessRank[required]&&userHasPermission(userId,'agent_api',required==='read'?'read':'write')
-    && !deniedFeature(featureLimits(userId),['sessions'],required);
+  return !!level && sessionAccessRank[level]>=sessionAccessRank[required] && sessionFeatureAllowed(userId,required);
+}
+
+/** Resolve one synchronous list snapshot. Grants and private knowledge stay per session. */
+export function readableSessionLevels(userId: string, sessions: readonly {id: string}[]) {
+  const levels = new Map<string, SessionAccessLevel>();
+  if (!sessions.length || !sessionFeatureAllowed(userId, 'read')) return levels;
+  const lookup = sessionAccessLookup(userId);
+  for (const {id} of sessions) {
+    const level = lookup(id);
+    if (level) levels.set(id, level);
+  }
+  return levels;
 }
 
 /** Preserve access to one's own finished record after Engine use is revoked. */

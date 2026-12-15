@@ -1,5 +1,5 @@
 import {sessionAgent,agentNativeId,agentHasTerminal} from '../lib/agents';
-import {useEffect,useRef,useState,type ReactNode} from 'react';
+import {memo,useCallback,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import type {ConversationMessage,Session} from '../lib/api';
 import {SessionConversation} from './SessionConversation';
@@ -8,6 +8,8 @@ import type {ConversationControlsData} from '../lib/api';
 import {hasPermission,usePermissions} from '../lib/permissions';
 import type {ConversationFocus} from '../lib/notifications';
 import { isSessionEnded } from '../lib/session-signal-model';
+
+const WorkspaceConversation = memo(SessionConversation);
 
 export function SessionWorkspacePane({session,userId,active,renderTerminal,onResume,onRecoverOnOpen,onNewConversation,onClose,resuming,resumeFailed,controlsHost,readingToolbarHost,shareAction,projectPath,onOpenFile,focusTarget,channelMessages}: {
   session:Session;userId:string;active:boolean;
@@ -81,8 +83,16 @@ export function SessionWorkspacePane({session,userId,active,renderTerminal,onRes
     setSwitchError('');setView(next);if(next==='terminal') setOpenedRaw(true);try{localStorage.setItem(key,next);}catch{/* Storage unavailable. */}
   }
   const targetRequest=useRef<number|null>(null);
-  const chooseFocusView=useRef(choose);chooseFocusView.current=choose;
-  useEffect(()=>{if(active&&focusTarget&&targetRequest.current!==focusTarget.requestId){targetRequest.current=focusTarget.requestId;chooseFocusView.current(focusTarget.view||'chat');}},[active,focusTarget]);
+  // Parent renders recreate tab actions. Keep their latest committed behavior
+  // without rendering a retained transcript for every sibling change.
+  const actions = useRef({choose, onNewConversation, onResume, onClose});
+  useLayoutEffect(() => { actions.current = {choose, onNewConversation, onResume, onClose}; });
+  const showRaw = useCallback(() => actions.current.choose('terminal'), []);
+  const resume = useCallback(() => actions.current.onResume?.(), []);
+  const close = useCallback(() => actions.current.onClose?.(), []);
+  const replace = useCallback<NonNullable<typeof onNewConversation>>(async (...args) =>
+    actions.current.onNewConversation?.(...args), []);
+  useEffect(()=>{if(active&&focusTarget&&targetRequest.current!==focusTarget.requestId){targetRequest.current=focusTarget.requestId;actions.current.choose(focusTarget.view||'chat');}},[active,focusTarget]);
   const controls=<div className="session-pane-switch" role="group" aria-label="会话显示方式"><button disabled={!canChat} title={canChat?'显示你的消息、Agent 进展和回答':'当前为 Shell，绑定 Agent 后可查看对话'} aria-pressed={!raw} onClick={()=>choose('chat')}>对话</button>{terminalAvailable&&<button aria-pressed={raw} onClick={()=>choose('terminal')}>{session.my_access_level==='read'?'终端输出':'原始终端'}</button>}
     {raw && shareAction}
   </div>;
@@ -93,7 +103,7 @@ export function SessionWorkspacePane({session,userId,active,renderTerminal,onRes
       <div className="absolute inset-0" style={{visibility:active&&raw?'visible':'hidden',pointerEvents:active&&raw?'auto':'none'}} aria-hidden={!raw}>
         {terminalAvailable&&(managed?raw:!ended||openedRaw||raw) && renderTerminal(active&&raw,!raw&&ready,terminalReady)}
       </div>
-      {canChat && <div className="absolute inset-0" style={{display:raw?'none':'block'}}><SessionConversation session={session} userId={userId} projectPath={projectPath} onOpenFile={onOpenFile} active={active&&!raw} onRaw={()=>choose('terminal')} onResume={onResume} onNewConversation={onNewConversation} onClose={onClose} resuming={resuming} resumeFailed={resumeFailed} focusTarget={focusTarget} channelMessages={channelMessages}
+      {canChat && <div className="absolute inset-0" style={{display:raw?'none':'block'}}><WorkspaceConversation session={session} userId={userId} projectPath={projectPath} onOpenFile={onOpenFile} active={active&&!raw} onRaw={showRaw} onResume={onResume && resume} onNewConversation={onNewConversation && replace} onClose={onClose && close} resuming={resuming} resumeFailed={resumeFailed} focusTarget={focusTarget} channelMessages={channelMessages}
         readingActions={raw ? undefined : shareAction} readingToolbarHost={readingToolbarHost}/></div>}
     </div>
   </div>;

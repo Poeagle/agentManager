@@ -163,7 +163,7 @@ function SharedConversation({ token }: { token: string }) {
   }
   function bubble(message: ConversationMessage, compact = false) {
     return <ConversationBubble key={message.id} message={message} compact={compact} streaming={false}
-      active agent={agent} agentName={agentName} projectId={null} onNavigate={ignore} onQuoteJump={jumpToMessage} />;
+      agent={agent} agentName={agentName} projectId={null} onNavigate={ignore} onQuoteJump={jumpToMessage} />;
   }
 
   return <main className="h-[100dvh]">

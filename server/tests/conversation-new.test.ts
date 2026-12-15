@@ -83,6 +83,30 @@ const saved={useTmux:config.useTmux,useDtach:config.useDtach},native='019ff001-3
 beforeEach(()=>{vi.useFakeTimers({toFake:['setTimeout','clearTimeout','setInterval','clearInterval']});vi.clearAllMocks();const db=createTestDatabase();cleanup=db.cleanup;vi.stubEnv('CODEX_HOME',db.dir);historyDir=join(db.dir,'sessions');mkdirSync(historyDir);config.useTmux=false;config.useDtach=false;vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/fake');getDb().prepare("INSERT INTO projects(id,name,path) VALUES('new-project','New',?)").run(db.dir);getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id) VALUES('new-test','new-project','Do not submit old task','running','session','codex',?)").run(native);getDb().prepare("INSERT INTO conversation_attachments(session_id,client_id,input_key,input_text,attachments) VALUES('new-test','attachment','k','text','[]')").run();getDb().prepare("INSERT INTO pty_output(session_id,seq,data) VALUES('new-test',1,'old output')").run();initAccountUsage();});
 afterEach(async()=>{await stopUsageJobs();await killSession('new-test');vi.clearAllTimers();vi.useRealTimers();vi.unstubAllEnvs();Object.assign(config,saved);cleanup();});
 describe('fresh conversation in the same agent',()=>{
+ it('looks up the engine and checks fresh identities without scanning unrelated sessions',()=>{
+  const db=getDb();
+  for(const [predicate,args] of [
+   ['native_session_id=? OR codex_session_id=?',[native,native]],
+   ['COALESCE(agent_id,cli_type)=? AND COALESCE(native_session_id,codex_session_id,claude_session_id)=?',['codex',native]],
+  ] as const){
+   const plan=db.prepare('EXPLAIN QUERY PLAN SELECT id FROM sessions WHERE '+predicate).all(...args) as {detail:string}[];
+   expect(plan.map(step=>step.detail)).not.toContainEqual(expect.stringMatching(/SCAN sessions/));
+  }
+ });
+ it.each(['new','reload'])('continues %s on terminal exit without waiting for the next poll',async operation=>{
+  getDb().prepare("UPDATE sessions SET status='completed',mode='terminal',agent_session_host='terminal' WHERE id='new-test'").run();
+  writeFileSync(rollout(native),'{}\n');
+  expect(await resumeSessionById('new-test')).toMatchObject({ok:true});
+  const worker=vi.mocked(fork).mock.results[0].value;
+  const exit=worker.kill.getMockImplementation();
+  worker.kill.mockImplementationOnce(()=>setImmediate(exit));
+  const pending=operation==='new'?newSessionConversation('new-test'):reloadCodexSessionById('new-test');
+  // Only the simulated process exit should release the replacement. No clock advancement.
+  const result=await pending;
+  expect(result).toMatchObject({ok:true});
+  expect(worker.exitCode).toBe(0);
+  expect(isSessionActive('new-test')).toBe(true);
+ },3000);
  it('carries public context across successive transfers and fails closed on missing or oversized history', async()=>{
   const context=sessionAgentContext(getSession('new-test')!);
   const page={available:true,has_more:false,reset:false,generation:'source',messages:[

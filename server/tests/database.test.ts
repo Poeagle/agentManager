@@ -259,12 +259,15 @@ describe('database schema and durable session identity', () => {
     db.prepare("INSERT INTO projects(id,name,path) VALUES('identity-project','Keep',?)").run(fixture.dir);
     db.prepare("INSERT INTO sessions(id,project_id,task,status,cli_type,codex_session_id,created_by_user_id) VALUES('legacy-identity','identity-project','Keep task','running','codex',?,?)").run(native,user.id);
     db.prepare("INSERT INTO conversation_attachments(session_id,client_id,input_key,input_text,attachments) VALUES('legacy-identity','keep-attachment','key','keep','[]')").run();
+    db.exec('DROP INDEX sessions_agent_binding; DROP INDEX sessions_native_lookup; DROP INDEX sessions_codex_lookup;');
     db.exec('DROP TRIGGER sessions_agent_identity_insert; DROP TRIGGER sessions_agent_identity_legacy; DROP INDEX session_usage_native_owner; DROP INDEX statistics_claude_sessions; ALTER TABLE sessions DROP COLUMN agent_id; ALTER TABLE sessions DROP COLUMN native_session_id;');
     db.pragma(`user_version = ${version}`);closeDb();initDb();
     expect(getSessionUser(token)?.id).toBe(user.id);
     expect(getDb().prepare("SELECT id,task,status,cli_type,codex_session_id,agent_id,native_session_id FROM sessions WHERE id='legacy-identity'").get()).toEqual({id:'legacy-identity',task:'Keep task',status:'running',cli_type:'codex',codex_session_id:native,agent_id:'codex',native_session_id:native});
     expect(getDb().prepare("SELECT count(*) n FROM conversation_attachments WHERE session_id='legacy-identity'").get()).toEqual({n:1});
     expect(getDb().prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'sessions_agent_identity_%'").all()).toHaveLength(2);
+    expect(getDb().prepare(`SELECT name FROM sqlite_master WHERE type='index'
+      AND name IN ('sessions_agent_binding','sessions_native_lookup','sessions_codex_lookup')`).all()).toHaveLength(3);
     const backups=readdirSync(fixture.dir).filter(name=>name.includes('.pre-v41-'));expect(backups.length).toBeGreaterThan(0);
     getDb().prepare("UPDATE sessions SET codex_session_id=? WHERE id='legacy-identity'").run('019ff001-5656-7565-8565-565656565656');
     expect(getDb().prepare("SELECT native_session_id FROM sessions WHERE id='legacy-identity'").get()).toEqual({native_session_id:'019ff001-5656-7565-8565-565656565656'});

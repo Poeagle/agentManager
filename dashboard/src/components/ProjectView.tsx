@@ -1033,10 +1033,25 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     const timer = window.setInterval(sampleSidebarOrder, SESSION_ORDER_INTERVAL_MS);
     return () => window.clearInterval(timer);
   }, [projectId, sessionSidebarOpen, projHydrated, projectHistorySettled, hasSummaryHistory]);
-  const nativeParents = sessionSidebarOpen && projectHistorySettled ? workspaceTabs.flatMap(({id}) => {
-    const parent = allSessionLookup.get(id);
-    return parent && agentNativeId(parent) && agentSupports(parent, 'nativeChildren') ? [parent] : [];
-  }) : [];
+  const [selectedNativeChild, setSelectedNativeChild] = useState<{id: string; rootId: string} | null>(null);
+  const previewOnly = nestedSessionNavigation && !showAllSessions && !sessionFilter;
+  const previewBranch = useCallback((branch: {tab: {id: string}}[], index: number) =>
+    index < SESSION_PREVIEW_LIMIT || branch.some(({ tab }) => (active && tab.id === activeWorkspaceTab) || tab.id === editingTabId),
+  [active, activeWorkspaceTab, editingTabId]);
+  // Native children belong to an existing branch and never change root order.
+  // Search and expansion need all branches. Keep an open reply dialog subscribed.
+  const nativeParents = useMemo(() => {
+    if (!sessionSidebarOpen || !projectHistorySettled) return [];
+    const tabs = previewOnly
+      ? sessionTabTree(sidebarTabs.map(tab => ({tab})), id => allSessionLookup.get(id)?.parent_session_id)
+          .filter((branch, index) => previewBranch(branch, index) || branch.some(({tab}) => tab.id === selectedNativeChild?.rootId))
+          .flatMap(branch => branch.map(({tab}) => tab))
+      : sidebarTabs;
+    return tabs.flatMap(({id}) => {
+      const parent = allSessionLookup.get(id);
+      return parent && agentNativeId(parent) && agentSupports(parent, 'nativeChildren') ? [parent] : [];
+    });
+  }, [sessionSidebarOpen, projectHistorySettled, previewOnly, sidebarTabs, allSessionLookup, previewBranch, selectedNativeChild]);
   const nativeQueries = useQueries({
     queries: nativeParents.map(parent => ({
       queryKey: ['native-agent-children', parent.id, agentNativeId(parent), parent.agent_environment_id],
@@ -1052,8 +1067,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       nativeRows.set(nativeRowId(root.id, child.id), {child, root, parentId});
     }
   });
-  const [selectedNativeChild, setSelectedNativeChild] = useState<string | null>(null);
-  const selectedChild = selectedNativeChild ? nativeRows.get(selectedNativeChild) : undefined;
+  const selectedChild = selectedNativeChild ? nativeRows.get(selectedNativeChild.id) : undefined;
   const childReplies = useQuery({
     queryKey: ['native-agent-children', selectedChild?.root.id, selectedChild && agentNativeId(selectedChild.root),
       selectedChild?.root.agent_environment_id, selectedChild?.child.id],
@@ -1075,9 +1089,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     ...visibleNativeRows.map(([id, {child}]) => ({tab: {id, label: child.name, customLabel: undefined}, index: -1})),
   ], navigationParent);
   const showTreeMarkers = visibleNativeRows.length > 0 || workspaceTabs.some(tab => navigationParent(tab.id));
-  const previewBranches = tabBranches.filter((branch, index) =>
-    index < SESSION_PREVIEW_LIMIT || branch.some(({ tab }) => (active && tab.id === activeWorkspaceTab) || tab.id === editingTabId),
-  );
+  const previewBranches = tabBranches.filter(previewBranch);
   const remainingSessions = workspaceTabs.length - previewBranches.reduce((total, branch) => total + branch.filter(({index}) => index >= 0).length, 0);
   const visibleWorkspaceTabs = sessionFilter
     ? tabBranches.flatMap(branch => {
@@ -1124,7 +1136,8 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   function selectWorkspaceTab(id: string) {
     setSessionSearch('');
     setShowSessionSearch(false);
-    if (nativeRows.has(id)) { setSelectedNativeChild(id); return; }
+    const native = nativeRows.get(id);
+    if (native) { setSelectedNativeChild({id, rootId: native.root.id}); return; }
     onActivateProject?.(projectId);
     if (id === HARNESS_TAB.id) {
       openHarness();
@@ -1433,7 +1446,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                   const termVisible = isSingleActive && active;
 
                   if (termVisible) mountedTerminals.current.add(term.id);
-                  const shouldMount = mountedTerminals.current.has(term.id);
+                  if (!mountedTerminals.current.has(term.id)) return null;
 
                   const endedSession = allSessionLookup.get(term.id);
                   const resumeState = sessionResume.states[term.id];
@@ -1463,7 +1476,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                           visible={rawVisible}
                           suspended={terminalsSuspended || !warmTerminalIds.has(term.id) || chatSuspended}
                           passiveResize={endedSession?.my_access_level==='read'}
-                          hideCursor={projectSessions.find((session) => session.id === term.id)?.task !== 'Terminal' && projectSessions.some((session) => session.id === term.id)}
+                          hideCursor={sessionLookup.has(term.id) && sessionLookup.get(term.id)?.task !== 'Terminal'}
                           cliType={sessionLookup.get(term.id)?.cli_type as string | undefined}
                           agent={sessionLookup.get(term.id)?.agent}
                           onExit={() => {
@@ -1497,7 +1510,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                         zIndex: isSingleActive ? 1 : 0,
                       }}
                     >
-                      {shouldMount && (endedSession?.private_knowledge_state==='isolated' && !agentNativeId(endedSession) ?
+                      {endedSession?.private_knowledge_state==='isolated' && !agentNativeId(endedSession) ?
                         <SharedHistoryPane session={endedSession}/> : endedSession ? <SessionWorkspacePane
                         session={endedSession} userId={currentUserId} active={termVisible}
                         focusTarget={conversationTarget?.sessionId===term.id?conversationTarget.focus:null}
@@ -1515,8 +1528,8 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                         onRecoverOnOpen={sessionResume.recoverOnOpen}
                         onNewConversation={endedSession.my_access_level!=='read'&&agentSupports(endedSession,'newConversation')&&agentNativeId(endedSession)?async(preference,expectedNativeId,environmentId)=>{const nativeId=await sessionResume.newConversation(term.id,preference,expectedNativeId,environmentId);setTerminalConnectionVersions(current=>({...current,[term.id]:(current[term.id]??0)+1}));return nativeId;}:undefined}
                         onClose={isEnded&&endedSession.my_access_level!=='read' ? () => closeTerminal(term.id, term.customLabel || term.label) : undefined}
-                      /> : <RestoreSessionRecord sessionId={term.id} projectId={projectId} onRestore={restoreRecord}/>)}
-                      {shouldMount && resumeState && (!resumeState.scheduled||endedSession?.mode==='terminal') &&
+                      /> : <RestoreSessionRecord sessionId={term.id} projectId={projectId} onRestore={restoreRecord}/>}
+                      {resumeState && (!resumeState.scheduled||endedSession?.mode==='terminal') &&
                         <SessionResumeFeedback state={resumeState} onDismiss={() => sessionResume.forget(term.id)} />}
                     </div>
                   );

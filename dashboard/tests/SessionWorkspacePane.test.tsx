@@ -243,6 +243,24 @@ describe('chat/raw terminal display',()=>{
     const get=vi.spyOn(api.agent,'controls').mockResolvedValue({...cached,can_edit:true} as any);
     try{render(<QueryClientProvider client={client}><SessionWorkspacePane session={session} userId="u" active renderTerminal={(_visible,_suspended,ready)=><button onClick={ready}>测试终端就绪</button>}/></QueryClientProvider>);const select=await screen.findByRole('combobox',{name:'选择模型'});expect(select).toBeDisabled();fireEvent.click(screen.getByText('测试终端就绪'));await waitFor(()=>expect(select).toBeEnabled());expect(get).toHaveBeenCalledTimes(1);}finally{get.mockRestore();}
   });
+  it.each(['codex','claude'] as const)('retains %s content while hiding quote actions and message details in the background', async agent => {
+    const row={...session,cli_type:agent,agent:sessionAgent({cli_type:agent}),native_session_id:'native'};
+    const pane=(active:boolean)=><QueryClientProvider client={client}>
+      <SessionWorkspacePane session={row} userId="u" active={active} renderTerminal={()=>null}/>
+    </QueryClientProvider>;
+    const view=render(pane(true));
+    const answer=await screen.findByText('检查已完成。');
+    const quotes=()=>screen.queryAllByRole('button',{name:'引用这条消息'});
+    expect(quotes()).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button',{name:'查看消息全文'}));
+    view.rerender(pane(false));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(quotes()).toHaveLength(0);
+    view.rerender(pane(true));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByText('检查已完成。')).toBe(answer);
+    expect(quotes()).toHaveLength(2);
+  });
   it('opens the complete ordinary message while keeping the attachment independently accessible',async()=>{
     page.messages=[{id:'image-user',role:'user',text:'查看结果\n第二行',timestamp:null,attachments:[{kind:'image',name:'image.png',path:'/project/image.png',offset:0}]}];
     const pane=(active:boolean)=><QueryClientProvider client={client}><SessionWorkspacePane session={session} userId="u" active={active} renderTerminal={()=>null}/></QueryClientProvider>;

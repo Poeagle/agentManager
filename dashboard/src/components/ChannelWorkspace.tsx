@@ -116,7 +116,7 @@ function ChannelSession({chat, userId, canWrite, controlsHost, readingToolbarHos
       {canWrite && <button type="button" className={field} style={style} onClick={() => void open.refetch()}>重试连接</button>}
     </div>}
     {!session && archive.data && <div className="session-chat min-h-0 flex-1 overflow-auto" aria-label="渠道消息历史">
-      {history.map(message => <ConversationBubble key={message.id} message={message} active streaming={false}
+      {history.map(message => <ConversationBubble key={message.id} message={message} streaming={false}
         agent={channelAgent} agentName={channelAgent.label} allowRaw={false} showStatistics={false}
         projectId={null} onNavigate={noNavigation} onQuoteJump={id => document.getElementById(id)?.scrollIntoView()} />)}
     </div>}

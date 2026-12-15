@@ -1,12 +1,14 @@
 import {useState,type ReactNode} from 'react';
 import {ConversationCardSummary,type ConversationCardHeading} from './ConversationCard';
+import {useConversationPreviewActive} from './ConversationImagePreview';
 import {Dialog} from './Dialog';
 
 /** Compact conversation entry with a centered, scrollable detail view. */
 type Props={title:string;summary:ConversationCardHeading;children?:ReactNode;actions?:ReactNode;active?:boolean;dialogWidth?:number;
   onClose?:()=>void;renderDialog?:(onClose:()=>void)=>ReactNode};
 export function ConversationDialogCard(props:Props) {
-  return <DialogCardState key={props.active===false?'inactive':'active'} {...props}/>;
+  const active = useConversationPreviewActive() && props.active !== false;
+  return <DialogCardState key={active?'active':'inactive'} {...props} active={active}/>;
 }
 function DialogCardState({title,summary,children,actions,active=true,dialogWidth=1120,renderDialog,onClose}:Props) {
   const [open,setOpen]=useState(false);

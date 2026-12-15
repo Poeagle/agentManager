@@ -52,6 +52,28 @@ describe('shared resource stream cache', () => {
       if (delay === 3000 && count === start + 4) socket.onopen?.();
     }
   });
+  it('coalesces a workspace burst without dropping newer observations or updating rebound tabs', () => {
+    const key = ['sessions'];
+    const rows = Array.from({length:120}, (_,i) => ({id:'tab-'+i,native_session_id:'native-'+i}));
+    client.setQueryData(key, {sessions:rows}, {updatedAt:11});
+    const push = (i:number, second:number) => socket.onmessage?.({data:JSON.stringify({
+      type:'session.runtime',session_id:'tab-'+i,data:JSON.stringify({runtime:{
+        session_id:'native-'+i,observed_at:'2026-12-01T00:00:0'+second+'Z',state:second===2?'idle':'running',
+      }}),
+    })});
+    const writes = vi.spyOn(client,'setQueryData');
+    for (let i=0;i<rows.length;i++) push(i,2);
+    push(1,1);
+    client.setQueryData<{sessions:Session[]}>(key, current => ({sessions:current!.sessions.map((row,i) =>
+      i===2 ? {...row,native_session_id:'replacement',agent_runtime:undefined} : row)}), {updatedAt:12});
+    vi.advanceTimersByTime(20);
+    const list = client.getQueryData<{sessions:Session[]}>(key)!;
+    expect(list.sessions[2].agent_runtime).toBeUndefined();
+    expect(list.sessions.filter(s=>s.agent_runtime?.state==='idle')).toHaveLength(119);
+    expect(client.getQueryState(key)?.dataUpdatedAt).toBe(12);
+    expect(writes.mock.calls.length).toBeLessThanOrEqual(3);
+  });
+
   it('updates native status and question counts in both session caches immediately without invalidation or refetch',()=>{
     const base={id:'s',codex_session_id:'native',agent_runtime:{state:'running',observed_at:'2026-11-03T00:00:00Z'}};
     client.setQueryData(['sessions'],{sessions:[base]});client.setQueryData(['project-sessions','p'],{sessions:[base]});

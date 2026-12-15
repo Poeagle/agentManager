@@ -1,3 +1,4 @@
+import * as access from '../src/services/agents/environment-access.js';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import * as previews from '../src/services/conversation-preview.js';
 import {createTestDatabase} from './helpers/database.js';
@@ -87,4 +88,28 @@ it('reports memory pressure for the current cancellation in list and detail resp
   expect(list.find((session:{id:string})=>session.id==='old-detached')).not.toHaveProperty('stop_reason');
   expect((await app.inject({url:'/api/sessions/old-running',headers})).json().session).toHaveProperty('stop_reason','memory_pressure');
  } finally { await app.close(); }
+});
+
+it('checks a shared environment once per list response and rechecks it after a change', async () => {
+ const token=createAuthSession(owner);
+ getDb().prepare("UPDATE sessions SET cli_type='codex',agent_environment_id='native' WHERE created_by_user_id=?").run(owner);
+ const app=Fastify();
+ app.addHook('onRequest',authHook);
+ await app.register(sessionRoutes,{prefix:'/api'});
+ const allowed=vi.spyOn(access,'canUseSessionEnvironment').mockReturnValue(true);
+ const list=async()=> (await app.inject({
+   url:'/api/sessions?view=summary',headers:{cookie:'agentmanager_session='+token},
+ })).json().sessions as {id:string;status:string}[];
+ try{
+  expect(await list()).toHaveLength(55);
+  expect(allowed).toHaveBeenCalledOnce();
+  allowed.mockReturnValue(false);
+  const historical=await list();
+  expect(historical).toHaveLength(50);
+  expect(historical.every(row=>row.status==='completed')).toBe(true);
+  expect(allowed).toHaveBeenCalledTimes(2);
+ }finally{
+  allowed.mockRestore();
+  await app.close();
+ }
 });

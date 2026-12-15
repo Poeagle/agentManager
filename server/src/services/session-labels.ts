@@ -1,4 +1,4 @@
-import {nativeSessionTitle} from './native-session-titles.js';
+import {nativeSessionTitleLookup} from './native-session-titles.js';
 import { getDb } from '../db/index.js';
 import { LEGACY_FRESH_SESSION_TASK } from './session-tabs.js';
 
@@ -6,8 +6,9 @@ interface LabelledSession {
   id: string; project_id?: string | null; created_by_user_id?: string | null;
   mode?: string | null; task?: string | null;
 }
+type Tab = {id?: unknown; customLabel?: unknown; label?: unknown};
 interface TabState {
-  terminalInstances?: Array<{id?: unknown; customLabel?: unknown; label?: unknown}>;
+  terminalInstances?: Tab[];
   terminalLabels?: Record<string, unknown>;
   hiddenSessionIds?: unknown[];
 }
@@ -19,13 +20,23 @@ function automaticTitle(value: unknown) {
 
 /** Call only after session access has been checked. Cache UI rows per response. */
 export function sessionPresenter(viewerId: string) {
-  const states = new Map<string, TabState>();
+  const states = new Map<string, {tabs: Map<string, Tab>; hidden: Set<unknown>; labels?: TabState['terminalLabels']}>();
   const projects = new Map<string, string>();
-  const readState = (userId: string, projectId: string): TabState => {
-    const key = `${userId}:${projectId}`;
+  const nativeSessionTitle = nativeSessionTitleLookup();
+  const readState = (userId: string, projectId: string) => {
+    const key = JSON.stringify([userId, projectId]);
     if (!states.has(key)) {
       const row = getDb().prepare('SELECT value FROM user_ui_state WHERE user_id=? AND key=?').get(userId, `project:${projectId}`) as {value: string} | undefined;
-      try {const value = JSON.parse(row?.value || '{}'); states.set(key, value && typeof value === 'object' ? value : {});} catch {states.set(key, {});}
+      let state: TabState = {};
+      try { state = JSON.parse(row?.value || '{}') ?? {}; } catch { /* Ignore unreadable UI state. */ }
+      const tabs = new Map<string, Tab>();
+      if (Array.isArray(state.terminalInstances)) {
+        for (const tab of state.terminalInstances) {
+          if (typeof tab?.id === 'string' && !tabs.has(tab.id)) tabs.set(tab.id, tab);
+        }
+      }
+      const hidden = new Set(Array.isArray(state.hiddenSessionIds) ? state.hiddenSessionIds : []);
+      states.set(key, {tabs, hidden, labels: state.terminalLabels});
     }
     return states.get(key)!;
   };
@@ -35,9 +46,9 @@ export function sessionPresenter(viewerId: string) {
     if (session.project_id) {
       for (const userId of [...new Set([viewerId, session.created_by_user_id].filter(Boolean) as string[])]) {
         const state = readState(userId, session.project_id);
-        const tab = Array.isArray(state.terminalInstances) ? state.terminalInstances.find(tab => tab?.id === session.id) : undefined;
-        name = text(tab?.customLabel) || text(state.terminalLabels?.[session.id]) || nativeTitle || automaticTitle(tab?.label);
-        isOpen = !!tab && !(Array.isArray(state.hiddenSessionIds) && state.hiddenSessionIds.includes(session.id));
+        const tab = state.tabs.get(session.id);
+        name = text(tab?.customLabel) || text(state.labels?.[session.id]) || nativeTitle || automaticTitle(tab?.label);
+        isOpen = !!tab && !state.hidden.has(session.id);
         if (name) break;
       }
       if (!projects.has(session.project_id)) {
