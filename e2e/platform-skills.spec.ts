@@ -21,6 +21,13 @@ test('keeps the agent-docs directory visible while scrolling a reference',async(
   await platform.getByRole('navigation',{name:'平台管理分类'}).getByRole('button',{name:'agent-docs',exact:true}).click();
   const directory=platform.getByRole('navigation',{name:'agent-docs 文件目录'});
   const content=platform.getByRole('region',{name:'文件内容'});
+  const outer=platform.locator('[data-section="collaboration-skill"]');
+  await expect(content.getByRole('heading',{name:'任务入口'})).toBeVisible();
+  const expectPanelFits=async()=>{
+    expect(await outer.evaluate(node=>node.scrollHeight-node.clientHeight)).toBe(0);
+    expect(await content.evaluate(node=>node.scrollHeight-node.clientHeight)).toBeGreaterThan(0);
+  };
+  await expectPanelFits();
   await directory.getByRole('button',{name:'access.md',exact:true}).click();
   await expect(content.getByRole('heading',{name:'平台身份、授权和 API'})).toBeVisible();
   const original=await directory.boundingBox();
@@ -31,6 +38,16 @@ test('keeps the agent-docs directory visible while scrolling a reference',async(
   await directory.getByRole('button',{name:'SKILL.md',exact:true}).click();
   await expect(directory.getByRole('button',{name:'SKILL.md',exact:true})).toHaveAttribute('aria-current','page');
   await expect.poll(()=>content.evaluate(node=>node.scrollTop)).toBe(0);
+  await expect(content.getByRole('heading',{name:'任务入口'})).toBeVisible();
+  for (const viewport of [{width:1600,height:1200},{width:390,height:844}]) {
+    await page.setViewportSize(viewport);
+    await expectPanelFits();
+    await content.evaluate(node=>{node.scrollTop=node.scrollHeight;});
+    await expect(content.getByRole('heading',{name:'备用入口'})).toBeInViewport();
+    expect(await outer.evaluate(node=>node.scrollTop)).toBe(0);
+  }
+  const table=content.getByRole('region',{name:'横向滚动表格'}).first();
+  expect(await table.evaluate(node=>{node.scrollLeft=100;return node.scrollLeft;})).toBeGreaterThan(0);
 });
 
 test('the existing Skills toolbar shows built-ins and account downloads across projects', async ({ page }) => {

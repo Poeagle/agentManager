@@ -83,20 +83,22 @@ export function SkillPackagePreview({ endpoint, ownerKey, download, renderLayout
   const markdown = /\.(?:md|mdx|markdown)$/i.test(file);
   const failure = manifest.isError ? manifest : document.isError ? document : null;
 
-  const panel = <div className={renderLayout ? 'min-w-0 text-sm' : 'page-content min-w-0'}>
+  const gridSize = renderLayout ? 'md:max-h-[calc(100dvh-8rem)]' : 'min-h-0 flex-1 max-md:grid-rows-[auto_minmax(0,1fr)]';
+  const contentScroll = renderLayout ? 'md:overflow-y-auto md:overscroll-contain' : 'overflow-y-auto overscroll-contain';
+  const panel = <div className={renderLayout ? 'min-w-0 text-sm' : 'page-content flex h-full min-w-0 flex-col'}>
     {manifest.isPending && <p role="status">正在加载文件目录…</p>}
     {failure && <div role="alert" className="mb-2 flex flex-wrap items-center gap-2">
       <span>加载失败。{failure.error?.message}</span>
       <button type="button" className="underline" onClick={() => { void failure.refetch(); }}>重试</button>
     </div>}
-    {manifest.data && !(granted && manifest.isError) && <div className="grid min-w-0 gap-3 md:max-h-[calc(100dvh-8rem)] md:grid-cols-[minmax(10rem,15rem)_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)]">
+    {manifest.data && !(granted && manifest.isError) && <div className={`grid min-w-0 gap-3 md:grid-cols-[minmax(10rem,15rem)_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)] ${gridSize}`}>
       <nav aria-label={`${manifest.data.root} 文件目录`} className="min-h-0 min-w-0 max-h-[35dvh] self-start overflow-y-auto overscroll-contain rounded border p-2 md:max-h-full" style={{ borderColor: 'var(--border)' }}>
         <details open>
           <summary className="cursor-pointer font-semibold"><FolderOpen className="mx-1 inline h-4 w-4" aria-hidden="true" />{manifest.data.root}/</summary>
           <FileTree nodes={buildTree(manifest.data.files)} selected={file} onSelect={select} />
         </details>
       </nav>
-      <section ref={contentPane} className="min-h-0 min-w-0 md:overflow-y-auto md:overscroll-contain" tabIndex={0} aria-label="文件内容">
+      <section ref={contentPane} className={`min-h-0 min-w-0 ${contentScroll}`} tabIndex={0} aria-label="文件内容">
         {!renderLayout && <KnowledgeFilePath path={document.data?.file_path ?? `${manifest.data.root}/${file}`} />}
         {document.isLoading && <p role="status">正在加载文件…</p>}
         {document.data && !(granted && document.isError) && (document.data.content === null
