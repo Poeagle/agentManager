@@ -2,7 +2,9 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { FileText, FolderOpen } from 'lucide-react';
 import { fetchJSON } from '../lib/api';
+import { followDocumentLink, scrollDocumentFragment } from '../lib/document-links';
 import { KnowledgeFilePath } from './KnowledgeFilePath';
+import { PlainCodeBlock } from './MarkdownContent';
 import { MarkdownFileView } from './MarkdownFileView';
 
 interface SkillFile { name: string; path: string; children?: SkillFile[] }
@@ -33,7 +35,7 @@ function FileTree({ nodes, selected, onSelect }: { nodes: SkillFile[]; selected:
         <summary className="cursor-pointer rounded px-1 py-0.5"><FolderOpen className="mx-1 inline h-3.5 w-3.5" aria-hidden="true" />{node.name}/</summary>
         <FileTree nodes={node.children} selected={selected} onSelect={onSelect} />
       </details> : <button type="button" onClick={() => onSelect(node.path)} aria-current={selected === node.path ? 'page' : undefined}
-        className="flex w-full min-w-0 items-center gap-1.5 rounded px-1.5 py-0.5 text-left [overflow-wrap:anywhere]"
+        className="flex min-h-[32px] w-full min-w-0 items-center gap-1.5 rounded p-[4px_6px] text-left [overflow-wrap:anywhere]"
         style={selected === node.path ? { background: 'var(--ops-primary-soft)', color: 'var(--accent)' } : undefined}>
         <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />{node.name}
       </button>}
@@ -60,13 +62,11 @@ export function SkillPackagePreview({ endpoint, ownerKey, download, renderLayout
   renderLayout?: (content: ReactNode, filePath?: string) => ReactNode;
   renderContent?: (file: string, content: string) => ReactNode;
 }) {
-  const [selection, setSelection] = useState({ file: 'SKILL.md', openCount: 0 });
-  const { file, openCount } = selection;
+  const [selection, setSelection] = useState<{ file: string; openCount: number; fragment?: string }>({ file: 'SKILL.md', openCount: 0 });
+  const { file, openCount, fragment } = selection;
   const contentPane = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    if (contentPane.current) contentPane.current.scrollTop = 0;
-  }, [openCount]);
-  const select = (path: string) => setSelection(current => ({ file: path, openCount: current.openCount + 1 }));
+  const select = (path: string, fragment?: string) =>
+    setSelection(current => ({ file: path, openCount: current.openCount + 1, fragment }));
   const fileEndpoint = `${endpoint}${endpoint.includes('?') ? '&' : '?'}file=${encodeURIComponent(file)}`;
   const granted = new URLSearchParams(endpoint.split('?')[1]).has('owner_id');
   const manifest = useQuery({
@@ -80,10 +80,17 @@ export function SkillPackagePreview({ endpoint, ownerKey, download, renderLayout
     enabled: manifest.data?.files.includes(file) === true,
     retry: granted ? false : undefined,
   });
+  const loaded = !!document.data;
+  useLayoutEffect(() => {
+    const pane = contentPane.current;
+    if (!pane) return;
+    pane.scrollTop = 0;
+    if (loaded && fragment) scrollDocumentFragment(pane, fragment);
+  }, [openCount, loaded, fragment]);
   const markdown = /\.(?:md|mdx|markdown)$/i.test(file);
   const failure = manifest.isError ? manifest : document.isError ? document : null;
 
-  const gridSize = renderLayout ? 'md:max-h-[calc(100dvh-8rem)]' : 'min-h-0 flex-1 max-md:grid-rows-[auto_minmax(0,1fr)]';
+  const gridSize = renderLayout ? 'md:h-[calc(100dvh-8rem)]' : 'min-h-0 flex-1 max-md:grid-rows-[auto_minmax(0,1fr)]';
   const contentScroll = renderLayout ? 'md:overflow-y-auto md:overscroll-contain' : 'overflow-y-auto overscroll-contain';
   const panel = <div className={renderLayout ? 'min-w-0 text-sm' : 'page-content flex h-full min-w-0 flex-col'}>
     {manifest.isPending && <p role="status">正在加载文件目录…</p>}
@@ -111,12 +118,19 @@ export function SkillPackagePreview({ endpoint, ownerKey, download, renderLayout
               ...(!download ? { img: 'img' as const } : {}),
               a: ({ href, children }) => {
                 const target = linkedFile(file, href);
-                return target && manifest.data.files.includes(target)
-                  ? <button type="button" className="inline text-left underline" style={{ color: 'var(--accent)' }} onClick={() => select(target)}>{children}</button>
-                  : <a href={href}>{children}</a>;
+                if (!href) return <>{children}</>;
+                if (!href.startsWith('#') && !(target && manifest.data.files.includes(target))) {
+                  return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
+                }
+                return <a href={href} onClick={event => {
+                  event.preventDefault();
+                  if (contentPane.current) followDocumentLink(href, contentPane.current, () => target ?? null, select);
+                }}>{children}</a>;
               },
             }} />
-          : <pre className={renderLayout ? 'source-code m-0 whitespace-pre-wrap [overflow-wrap:anywhere]' : 'source-code max-w-full overflow-x-auto rounded bg-[var(--bg-secondary)] px-3 py-2'}><code>{renderContent?.(file, document.data.content) ?? document.data.content}</code></pre>)}
+          : <PlainCodeBlock key={openCount} source={document.data.content} language={file.split('.').at(-1) || 'text'}>
+              {renderContent?.(file, document.data.content)}
+            </PlainCodeBlock>)}
       </section>
     </div>}
   </div>;

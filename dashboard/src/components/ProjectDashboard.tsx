@@ -5,9 +5,7 @@ import { createPortal } from 'react-dom';
 import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type Project } from '../lib/api';
 import { hasPermission, usePermissions } from '../lib/permissions';
-import ReactMarkdown, { type Components } from 'react-markdown';
-import {MarkdownTable} from './AiReply';
-import remarkGfm from 'remark-gfm';
+import { MarkdownDocument } from './MarkdownContent';
 import {
   Plus,
   FolderOpen,
@@ -62,7 +60,6 @@ function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
-const projectMarkdownComponents: Components = {table:({children})=><MarkdownTable>{children}</MarkdownTable>};
 
 const inputStyle = {
   background: 'var(--bg-tertiary)',
@@ -611,9 +608,7 @@ function ProjectForm({
                             </button>
                           </div>
                           <div className="flex-1 overflow-y-auto px-8 py-6">
-                            <div className="markdown-preview" style={{ color: 'var(--text-primary)' }}>
-                              <ReactMarkdown remarkPlugins={[remarkGfm]} components={projectMarkdownComponents}>{claudeMd || '*No content*'}</ReactMarkdown>
-                            </div>
+                            <MarkdownDocument content={claudeMd || '*No content*'} />
                           </div>
                         </div>
                       </div>
@@ -666,9 +661,7 @@ function ProjectForm({
                             </button>
                           </div>
                           <div className="flex-1 overflow-y-auto px-8 py-6">
-                            <div className="markdown-preview" style={{ color: 'var(--text-primary)' }}>
-                              <ReactMarkdown remarkPlugins={[remarkGfm]} components={projectMarkdownComponents}>{agentsMd || '*No content*'}</ReactMarkdown>
-                            </div>
+                            <MarkdownDocument content={agentsMd || '*No content*'} />
                           </div>
                         </div>
                       </div>

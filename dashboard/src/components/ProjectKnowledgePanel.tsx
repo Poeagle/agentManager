@@ -7,6 +7,7 @@ import { conversationClientId } from '../lib/conversation-timeline';
 import { SkillPackagePreview } from './CollaborationSkillPanel';
 import { KnowledgeArchiveDialog } from './KnowledgeArchiveDialog';
 import { KnowledgeFileDialog } from './KnowledgeFileDialog';
+import { MarkdownFileView } from './MarkdownFileView';
 import { KnowledgeMarkdown } from './KnowledgeMarkdown';
 import { PersonalKnowledgeAccessDialog } from './PersonalKnowledgeAccessDialog';
 import { DataTable } from './table/DataTable';
@@ -144,7 +145,7 @@ export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
       </div>;
     const provenance = entry && (entry.reason || entry.source?.tab_id || entry.source?.item_id || entry.source?.message_id) && <details className={'mt-3 border-t border-[var(--border)] pt-2 text-xs ' + muted}>
       <summary className="cursor-pointer">保存依据与来源</summary>
-      {entry.reason && <p className="mt-2 whitespace-pre-wrap break-words">{entry.reason}</p>}
+      {entry.reason && <p className="mt-2 conversation-text">{entry.reason}</p>}
       <p className="mt-1 break-words">
         {entry.source?.tab_id && `来源 agent ${entry.source.tab_id} `}
         {entry.source?.item_id && `来源 ${entry.source.item_id} `}
@@ -171,7 +172,7 @@ export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
           <KnowledgeDraft draft={editor} onChange={setDraft} disabled={submit.isPending || !canWrite}
           onSubmit={event => { event.preventDefault(); submit.mutate(editor); }} onCancel={() => { setDraft(undefined); setEditRequestId(undefined); submit.reset(); if (!selection) resetSelection(); }} /></>
           : legacy.data ? <div>
-            <p className="my-2 whitespace-pre-wrap text-sm">{legacy.data.draft.reason}</p>
+            <p className="my-2 conversation-text">{legacy.data.draft.reason}</p>
             <p className={'text-xs ' + muted}>基线 v{legacy.data.draft.base_revision}</p>
             <div className="my-3 grid gap-2 lg:grid-cols-2">
               <div><h4 className="text-xs font-semibold">原版本</h4><KnowledgeText content={legacy.data.before} /></div>
@@ -280,9 +281,9 @@ function draftTitle(draft: Draft) {
 }
 
 function KnowledgeText({ content }: { content: string | null }) {
-  return <pre className="mt-1 max-h-[50vh] overflow-auto whitespace-pre-wrap break-words rounded border border-[var(--border)] p-2 text-sm">
-    {content ?? '无正文'}
-  </pre>;
+  return content == null ? <p>无正文</p> : <div className="mt-1 max-h-[50vh] overflow-auto rounded border border-[var(--border)] p-2">
+    <MarkdownFileView content={content} />
+  </div>;
 }
 
 function KnowledgeDraft({ draft, onChange, onSubmit, onCancel, disabled }: {

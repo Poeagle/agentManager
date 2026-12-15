@@ -2,7 +2,7 @@ import {fireEvent,render,screen,waitFor,within} from '@testing-library/react';
 import {beforeEach,describe,expect,it,vi} from 'vitest';
 import {ConversationMarkdown,conversationLocalPath,conversationFileLink} from '../src/components/ConversationMarkdown';
 import {ConversationImagePreviewRoot} from '../src/components/ConversationImagePreview';
-import {AiReply} from '../src/components/AiReply';
+import {MarkdownDocument} from '../src/components/MarkdownContent';
 import {ConversationAutomaticContext} from '../src/components/ConversationAutomaticContext';
 import * as apiModule from '../src/lib/api';
 import {ConversationMarkdownBlocks} from '../src/lib/conversation-markdown-blocks';
@@ -154,7 +154,7 @@ describe('conversation Markdown',()=>{
   });
   it.each(['agent','superAgent'])('shows every %s reply table row without pagination',kind=>{
     const content = ['| 项目 |','| --- |',...Array.from({length:12},(_,index)=>`| 项目 ${index+1} |`)].join('\n');
-    render(kind==='agent' ? <ConversationMarkdown {...props} content={content}/> : <AiReply content={content}/>);
+    render(kind==='agent' ? <ConversationMarkdown {...props} content={content}/> : <MarkdownDocument content={content}/>);
     const table = within(screen.getByRole('region',{name:'横向滚动表格'}));
     expect(table.getAllByRole('cell')).toHaveLength(12);
     expect(screen.queryByRole('group',{name:'表格分页'})).not.toBeInTheDocument();

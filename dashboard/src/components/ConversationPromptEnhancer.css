@@ -46,6 +46,10 @@
   margin: 0;
   padding: 11px;
   overflow: auto;
+}
+
+.prompt-enhancer-result,
+.prompt-enhancer-progress {
   font: inherit;
   line-height: 1.6;
   white-space: pre-wrap;

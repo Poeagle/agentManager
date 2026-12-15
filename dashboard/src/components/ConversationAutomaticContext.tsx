@@ -55,7 +55,7 @@ function EnvironmentDetails({ text, fallback }: { text: string; fallback: ReactN
     </dl>
     <details className="conversation-environment-raw">
       <summary>查看原始 XML</summary>
-      <pre>{text}</pre>
+      <pre className="source-code">{text}</pre>
     </details>
   </>;
 }
@@ -72,7 +72,7 @@ export function ConversationAutomaticContext({message,context,copied,onCopy,proj
   const isSummary=context.kind==='compaction_summary';
   const heading=isSummary?'Conversation summary':`自动信息 · ${context.label}`;
   const metrics=message.compaction;
-  const markdown = context.plainText ? <div className="whitespace-pre-wrap break-words">{message.text}</div> : <ConversationMarkdown content={isSummary?message.text:automaticContextMarkdown(message.text)}
+  const markdown = context.plainText ? <div className="conversation-text">{message.text}</div> : <ConversationMarkdown content={isSummary?message.text:automaticContextMarkdown(message.text)}
     messageId={`${message.id}-details`} projectPath={projectPath} projectId={projectId} onNavigate={onNavigate} preserveFilePaths/>;
   const tokenCount=(value:number)=>new Intl.NumberFormat('zh-CN').format(value);
   const summaryMetrics=isSummary&&metrics?.before_tokens!=null&&metrics.after_tokens!=null
@@ -162,7 +162,7 @@ function PromptDialog({title, sections, raw, close, ...location}: ContextLocatio
       </button>}
     </>}>
     <div className="conversation-auto-context-body">
-      {showRaw || !sections ? <pre className="conversation-context-raw">{raw}</pre> :
+      {showRaw || !sections ? <pre className="conversation-context-raw source-code">{raw}</pre> :
         sections.map(entry => <PromptContent key={entry.id} entry={entry} {...location}/>)}
     </div>
   </Dialog>;

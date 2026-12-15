@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 
 const Database = createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
 
-test('keeps the agent-docs directory visible while scrolling a reference',async({page})=>{
+test('keeps the agent-docs directory stable while switching and scrolling references',async({page}, testInfo)=>{
   await page.setViewportSize({width:1295,height:900});
   const status=await(await page.request.get('/api/auth/status')).json();
   const auth=await page.request.post(status.needsSetup?'/api/auth/setup':'/api/auth/login',{
@@ -23,13 +23,46 @@ test('keeps the agent-docs directory visible while scrolling a reference',async(
   const content=platform.getByRole('region',{name:'文件内容'});
   const outer=platform.locator('[data-section="collaboration-skill"]');
   await expect(content.getByRole('heading',{name:'任务入口'})).toBeVisible();
+  const directoryLayout = () => directory.evaluate(nav => ({
+    scrollTop: nav.scrollTop,
+    rows: Array.from(nav.querySelectorAll('button'), button => {
+      const { x, y, width, height } = button.getBoundingClientRect();
+      return { x, y, width, height };
+    }),
+  }));
+  const initialLayout = await directoryLayout();
+  await directory.getByRole('button', { name: 'knowledge-write.md', exact: true }).click();
+  await expect(content.getByRole('heading', { name: '保存和更新知识' })).toBeVisible();
+  expect(await directoryLayout()).toEqual(initialLayout);
+  const typography = await content.evaluate(pane => {
+    const heading = getComputedStyle(pane.querySelector('h1')!);
+    const paragraph = getComputedStyle(pane.querySelector('p')!);
+    return [heading.fontSize, heading.borderBottomWidth, paragraph.fontSize, paragraph.marginBottom];
+  });
+  expect(typography).toEqual(['14px', '0px', '13px', '6px']);
+  await expect(content.getByRole('button', { name: '代码自动换行' }).first()).toBeVisible();
+  await outer.screenshot({path: testInfo.outputPath('agent-docs-markdown.png')});
+  await directory.evaluate(nav => { nav.scrollTop = 100; });
+  const scrolledLayout = await directoryLayout();
+  expect(scrolledLayout.scrollTop).toBeGreaterThan(0);
+  await content.getByRole('link', { name: '查找并读回原条目', exact: true }).click();
+  await expect(directory.getByRole('button', { name: 'knowledge-use.md', exact: true })).toHaveAttribute('aria-current', 'page');
+  expect(await directoryLayout()).toEqual(scrolledLayout);
+  await directory.getByRole('button', { name: 'knowledge-write.md', exact: true }).click();
+  await expect(content.getByRole('heading', { name: '保存和更新知识' })).toBeVisible();
+  expect(await directoryLayout()).toEqual(scrolledLayout);
+  await directory.getByRole('button', { name: 'SKILL.md', exact: true }).click();
+  await expect(content.getByRole('heading', { name: '任务入口' })).toBeVisible();
+  await expect(content.locator('.conversation-table-scroll')).toBeVisible();
   const expectPanelFits=async()=>{
     expect(await outer.evaluate(node=>node.scrollHeight-node.clientHeight)).toBe(0);
-    expect(await content.evaluate(node=>node.scrollHeight-node.clientHeight)).toBeGreaterThan(0);
+    expect(await content.evaluate(node=>node.scrollWidth-node.clientWidth)).toBe(0);
+    await expect(content.getByRole('region', {name:'横向滚动表格'}).first()).toHaveCSS('overflow-y','auto');
   };
   await expectPanelFits();
   await directory.getByRole('button',{name:'access.md',exact:true}).click();
   await expect(content.getByRole('heading',{name:'平台身份、授权和 API'})).toBeVisible();
+  expect(await content.evaluate(node=>node.scrollHeight-node.clientHeight)).toBeGreaterThan(300);
   const original=await directory.boundingBox();
   await content.hover({position:{x:20,y:100}});
   await page.mouse.wheel(0,440);
@@ -113,7 +146,7 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
   }
   await expect(builtin.getByText('Agent 读取 0 次', { exact: true })).toBeVisible();
   await expect(builtin.getByLabel('文件路径')).toHaveText(/\/project-workflow-bootstrap\/SKILL\.md$/);
-  await builtin.getByRole('button', { name: '执行审计', exact: true }).first().click();
+  await builtin.getByRole('link', { name: '执行审计', exact: true }).first().click();
   await expect(builtin.getByRole('heading', { name: '执行审计' })).toBeVisible();
   await expect(builtin.getByText('版本一致', { exact: true })).toBeVisible();
   await builtin.getByRole('button', { name: '关闭project-workflow-bootstrap' }).click();
@@ -122,13 +155,18 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
   await page.getByTitle('Skills', { exact: true }).click();
   await table.getByRole('button', { name: '查看 Fixture Skill', exact: true }).click();
   const personal = page.getByRole('dialog', { name: 'Fixture Skill' });
-  await personal.getByRole('button', { name: 'Read the guide' }).click();
+  await personal.getByRole('link', { name: 'Read the guide' }).click();
   await expect(personal.getByRole('heading', { name: 'Fixture guide' })).toBeVisible();
   const personalBounds = (await personal.boundingBox())!;
   expect(Math.abs(personalBounds.x + personalBounds.width / 2 - page.viewportSize()!.width / 2)).toBeLessThan(2);
   const directory = personal.getByRole('navigation', { name: /文件目录/ });
   const content = personal.getByRole('region', { name: '文件内容' });
   const filesBounds = (await directory.boundingBox())!;
+  await directory.getByRole('button', {name:'SKILL.md', exact:true}).click();
+  await expect(personal.getByRole('heading', {name:'Fixture entry'})).toBeVisible();
+  expect(await directory.boundingBox()).toEqual(filesBounds);
+  await directory.getByRole('button', {name:'guide.md', exact:true}).click();
+  await expect(personal.getByRole('heading', {name:'Fixture guide'})).toBeVisible();
   const contentBounds = (await content.boundingBox())!;
   expect(filesBounds.x + filesBounds.width).toBeLessThan(contentBounds.x);
   await content.hover({position:{x:20,y:100}});

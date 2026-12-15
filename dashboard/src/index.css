@@ -5,8 +5,8 @@
   --page-gutter: 16px;
   --app-font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --code-font-family: "JetBrains Mono", ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
-  --code-font-size: .75rem;
-  --code-line-height: 1.125rem;
+  --code-font-size: max(13px, .8125rem);
+  --code-line-height: calc(var(--code-font-size) * 1.5);
   --code-line-number-size: .625rem;
 }
 .source-code, .markdown-preview pre {
@@ -195,18 +195,18 @@ select:hover {
   border-color: var(--accent);
 }
 
-/* Markdown preview styles */
-.markdown-preview {
-  font-size: 14px;
-  line-height: 1.7;
-  max-width: 860px;
+/* Shared by conversation replies, document previews and the visual editor. */
+.markdown-preview, .conversation-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font: 13px/1.72 var(--app-font-family);
 }
-.markdown-preview h1 { font-size: 2em; font-weight: 700; margin: 1em 0 0.5em; border-bottom: 1px solid var(--border); padding-bottom: 0.3em; }
-.markdown-preview h2 { font-size: 1.5em; font-weight: 600; margin: 1em 0 0.5em; border-bottom: 1px solid var(--border); padding-bottom: 0.3em; }
-.markdown-preview h3 { font-size: 1.25em; font-weight: 600; margin: 1em 0 0.5em; }
-.markdown-preview h4 { font-size: 1em; font-weight: 600; margin: 1em 0 0.5em; }
-.markdown-preview p { margin: 0.75em 0; }
-.explorer-markdown { width: 100%; max-width: none; overflow-wrap: anywhere; }
+.conversation-text { white-space: pre-wrap; }
+.markdown-preview { white-space: normal; }
+.markdown-preview p { margin: 0 0 6px; }
+.markdown-preview a { color: var(--accent); text-decoration: none; text-underline-offset: 3px; }
+.markdown-preview a:hover { text-decoration: underline; }
+.explorer-markdown { width: 100%; }
 .document-line-target {
   outline: 2px solid var(--warning);
   outline-offset: 1px;
@@ -214,14 +214,10 @@ select:hover {
 .document-line-target, tr.document-line-target > :is(th, td) {
   background-color: color-mix(in srgb, var(--warning) 18%, var(--bg-primary));
 }
-.explorer-markdown pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-.markdown-preview a { color: var(--accent); text-decoration: underline; }
-.markdown-preview ul, .markdown-preview ol { padding-left: 2em; margin: 0.5em 0; }
 .markdown-preview ul { list-style: disc outside; }
 .markdown-preview ol { list-style: decimal outside; }
 .markdown-preview ul ul { list-style-type: circle; }
 .markdown-preview ul ul ul { list-style-type: square; }
-.markdown-preview li { margin: 0.25em 0; }
 .markdown-preview code {
   font-family: 'JetBrains Mono', 'Fira Code', monospace;
   font-size: 0.9em;
@@ -241,34 +237,13 @@ select:hover {
   background: none;
   padding: 0;
 }
-.markdown-preview blockquote {
-  border-left: 3px solid var(--accent);
-  padding-left: 1em;
-  margin: 0.75em 0;
-  color: var(--text-secondary);
-}
-.markdown-preview table {
-  border-collapse: collapse;
-  width: 100%;
-  margin: 0.75em 0;
-}
-.markdown-preview th, .markdown-preview td {
-  border: 1px solid var(--border);
-  padding: 0.5em 0.75em;
-  text-align: left;
-}
-.markdown-preview th {
-  background: var(--bg-secondary);
-  font-weight: 600;
-}
 .markdown-preview hr {
   border: none;
   border-top: 1px solid var(--border);
-  margin: 1.5em 0;
 }
 .markdown-preview img {
   max-width: 100%;
-  border-radius: 6px;
+  border-radius: 8px;
 }
 .markdown-preview input[type="checkbox"] {
   margin-right: 0.5em;
@@ -303,7 +278,10 @@ select:hover {
 .markdown-visual-editor .ProseMirror { min-height: 60vh; outline: none; }
 .markdown-visual-editor .ProseMirror:focus-visible { outline: none; }
 .markdown-visual-editor a[href] { cursor: pointer; }
-.markdown-visual-editor .ProseMirror p:first-child { margin-top: 0; }
+.markdown-visual-editor .ProseMirror > :first-child { margin-top: 0; }
+.markdown-visual-editor .ProseMirror > :last-child, .markdown-visual-editor :is(td, th) > p { margin-bottom: 0; }
+.markdown-visual-editor .tableWrapper > table { width: max-content; min-width: 100%; }
+.markdown-visual-editor pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .markdown-preview ul[data-type="taskList"] { list-style: none; padding-left: 1.4em; }
 .markdown-preview ul[data-type="taskList"] li { display: flex; align-items: baseline; gap: 0.25em; }
 .markdown-preview ul[data-type="taskList"] li > label { flex: none; }

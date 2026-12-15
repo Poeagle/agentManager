@@ -28,14 +28,17 @@
   --ops-border:#e0e4eb;--ops-primary:#165bcd;--ops-primary-soft:#e7efff;
   --ops-table-header:#f6f8fb;--ops-table-header-text:#485365;--ops-track:#e2e7ed;
 }
-.manager-ui-original {
+.manager-ui-original, .manager-ui :is(.markdown-preview,.conversation-text,.conversation-code) {
   --bg-primary:var(--manager-app-primary);--bg-secondary:var(--manager-app-secondary);
   --bg-tertiary:var(--manager-app-tertiary);--border:var(--manager-app-border);
   --text-primary:var(--manager-app-text);--text-secondary:var(--manager-app-muted);
   --text-muted:var(--manager-app-muted);--accent:var(--manager-app-accent);
   --app-font-family:var(--manager-app-font);
+  color:var(--text-primary);
+}
+.manager-ui-original {
   background:var(--manager-app-secondary);
-  color:var(--text-primary);font-family:var(--app-font-family);font-size:var(--app-font-size,16px);line-height:normal;
+  font-family:var(--app-font-family);font-size:var(--app-font-size,16px);line-height:normal;
 }
 .manager-platform {width:min(94vw,1440px);height:min(90dvh,960px);border-radius:8px!important;box-shadow:0 18px 70px #0003;accent-color:var(--accent);}
 .manager-platform-header {min-height:40px;padding:5px 12px;gap:10px;color:var(--text-secondary);font-size:13px;}

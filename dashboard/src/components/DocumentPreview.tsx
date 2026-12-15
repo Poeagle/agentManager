@@ -93,7 +93,7 @@ export function DocumentPreview({ path, type, content, filesApi, onDownload, ren
       {!preview && <div role="status" className="flex-1 flex items-center justify-center gap-2 text-sm" style={{ color: 'var(--text-secondary)' }}>
         <Loader2 className="w-4 h-4 animate-spin" />{office ? '正在服务器本地转换文档，请稍候…' : '正在加载预览…'}
       </div>}
-      {preview?.error && <div role="alert" className="p-6 text-sm whitespace-pre-wrap break-words" style={{ color: 'var(--error)' }}>{preview.error}</div>}
+      {preview?.error && <div role="alert" className="p-6 text-sm conversation-text" style={{ color: 'var(--error)' }}>{preview.error}</div>}
       {preview?.url&&type==='video'&&<video aria-label="视频预览" src={preview.url} controls playsInline preload="metadata" className="min-h-0 w-full flex-1 bg-black" onError={()=>setPreview({error:'浏览器无法解码此视频，请下载后查看'})}/>}
       {preview?.url&&type==='audio'&&<div className="flex flex-1 items-center justify-center p-6"><audio aria-label="音频预览" src={preview.url} controls preload="metadata" onError={()=>setPreview({error:'浏览器无法解码此音频，请下载后查看'})}/></div>}
       {preview?.html && <iframe title="draw.io 图表预览" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={preview.html} className="w-full flex-1 min-h-0 border-0 bg-white" />}

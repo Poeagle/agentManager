@@ -37,7 +37,7 @@ export function ConversationPromptEnhancer({sessionId,active,canEdit,value,onApp
     <div className="prompt-enhancer-panels">
       <section className="prompt-enhancer-panel" aria-label="原始输入">
         <header className="prompt-enhancer-panel-header">原始输入</header>
-        <pre className="prompt-enhancer-original" tabIndex={0}>{preview.original || '尚未输入文字'}</pre>
+        <pre className="prompt-enhancer-original conversation-text" tabIndex={0}>{preview.original || '尚未输入文字'}</pre>
       </section>
       <section className="prompt-enhancer-panel" aria-label="优化结果" aria-busy={preview.loading}>
         <header className="prompt-enhancer-panel-header">

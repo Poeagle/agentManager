@@ -124,7 +124,7 @@ export function MarkdownVisualEditor({ value, onChange, filesApi, resolveLocalPa
         else editor.chain().focus().extendMarkRange('link').setLink({ href: href.trim() }).run();
       })}
     </div>
-    <EditorContent editor={editor} className="markdown-preview explorer-markdown" onClickCapture={(event) => {
+    <EditorContent editor={editor} className="markdown-preview conversation-markdown explorer-markdown" onClickCapture={(event) => {
       const target = event.target instanceof Element ? event.target.closest('a[href]') : null;
       if(!target)return;
       event.preventDefault();

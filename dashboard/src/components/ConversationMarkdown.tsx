@@ -1,26 +1,16 @@
 import type {Element, Root, RootContent} from 'hast';
 import {conversationFilePaths} from '../lib/conversation-file-paths';
-import {copyConversationText} from '../lib/conversation-clipboard';
 export {copyConversationText} from '../lib/conversation-clipboard';
-import {MermaidDiagram} from './MermaidDiagram';
-import {isMermaidCode} from '../lib/mermaid-render';
 import {ConversationImagePreviewRoot,useConversationImagePreview,useConversationFilePreview,useConversationLocalFiles,useConversationPreviewActive} from './ConversationImagePreview';
-import {Children,createContext,isValidElement,lazy,memo,Suspense,useContext,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
-import ReactMarkdown,{defaultUrlTransform,type Components} from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import {Check,Copy,Download,Maximize2,WrapText} from 'lucide-react';
+import {createContext,memo,useContext,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
+import {CodeBlock, isRawDocument, MarkdownContent, Streaming} from './MarkdownContent';
+import {defaultUrlTransform,type Components} from 'react-markdown';
 import {api} from '../lib/api';
 import type {FileSourcePosition} from '../lib/document-links';
 import {isWithinExplorerRoot,normalizeExplorerPath} from '../lib/explorer-path';
-import {HighlightedCode} from './HighlightedCode';
 import {ConversationMarkdownBlocks} from '../lib/conversation-markdown-blocks';
-import {conversationCjkStrong} from '../lib/conversation-cjk-strong';
-import {conversationSvgImage,startsWithSvg} from '../lib/conversation-svg';
-import {ScrollableTable} from './AiReply';
-import {Dialog} from './Dialog';
 import {getConversationPathInfo} from './ConversationFilePreview';
 
-const Streaming=createContext(false);
 const InsideLink=createContext(false);
 const SourceOffset=createContext(0);
 const Trailing=createContext<{content:ReactNode;end:number;kind?:string}|null>(null);
@@ -29,7 +19,7 @@ const MarkdownSegment=memo(function MarkdownSegment({source,offset,components,fo
   const {root,generatedImages}=useContext(ImagePaths);
   const imagePreviews=useMemo(()=>planImagePreviews(root,generatedImages),[root,generatedImages]);
   const trailing=useMemo(()=>footer?{content:footer,end:source.trimEnd().length,kind}:null,[footer,source,kind]);
-  return <SourceOffset.Provider value={offset}><Trailing.Provider value={trailing}><ReactMarkdown remarkPlugins={[remarkGfm,conversationCjkStrong,[conversationFilePaths,{relativeImages:!!root}]]} rehypePlugins={[imagePreviews]} components={components} urlTransform={url=>/^(?:file:|sandbox:\/)/i.test(url)||bareSourceReference.test(url)?url:defaultUrlTransform(url)} skipHtml>{source}</ReactMarkdown></Trailing.Provider></SourceOffset.Provider>;
+  return <SourceOffset.Provider value={offset}><Trailing.Provider value={trailing}><MarkdownContent remarkPlugins={[[conversationFilePaths,{relativeImages:!!root}]]} rehypePlugins={[imagePreviews]} components={components} urlTransform={url=>/^(?:file:|sandbox:\/)/i.test(url)||bareSourceReference.test(url)?url:defaultUrlTransform(url)}>{source}</MarkdownContent></Trailing.Provider></SourceOffset.Provider>;
 });
 const trailingKinds=new Set(['paragraph','list','blockquote']);
 function FooterParagraph({children,node,className,...props}:any){
@@ -195,77 +185,6 @@ function LinkedImagePreviews({images,root,projectId}:{images:string[];root?:stri
   return images.length>0?<div className="conversation-linked-images">{images.map(path=><MarkdownImage key={path} src={path} alt={path.split('/').pop()} root={root} projectId={projectId} optional/>)}</div>:null;
 }
 
-const svgLanguages = new Set(['', 'svg', 'xml', 'html', 'text', 'txt', 'plaintext']);
-const htmlLanguages = new Set(['', 'html', 'text', 'txt', 'plaintext']);
-const htmlDocumentStart=/^\s*(?:<!doctype\s+html\s*>\s*)?<html(?=[\s>])/i;
-const htmlDocumentEnd=/<\/html\s*>\s*$/i;
-const ConversationHtmlPreview=lazy(()=>import('./ConversationHtmlPreview'));
-const CodeBlock=memo(function DiagramOrCode({source,language}:{source:string;language:string}){
-  const streaming=useContext(Streaming);
-  const codeLanguage=language.toLowerCase();
-  if(isMermaidCode(source,language))return <MermaidDiagram source={source} streaming={streaming}/>;
-  if(svgLanguages.has(codeLanguage)&&startsWithSvg(source))return <SvgCodeBlock source={source} language={language}/>;
-  if(htmlLanguages.has(codeLanguage)&&htmlDocumentStart.test(source)&&htmlDocumentEnd.test(source)){
-    const sourceView=<PlainCodeBlock source={source} language="html"/>;
-    return <Suspense fallback={sourceView}><ConversationHtmlPreview source={source} sourceView={sourceView}/></Suspense>;
-  }
-  return <PlainCodeBlock source={source} language={language}/>;
-});
-function SvgCodeBlock({source,language}:{source:string;language:string}) {
-  const image=useMemo(()=>conversationSvgImage(source),[source]);
-  const preview=useConversationImagePreview();
-  const [failed,setFailed]=useState<string>();
-  const [showSource,setShowSource]=useState(false);
-  if(!image||image.src===failed)return <PlainCodeBlock source={source} language={language}/>;
-  return <figure className="conversation-svg-preview">
-    <button type="button" className="conversation-inline-image" aria-label={`预览图片 ${image.name}`}
-      data-chat-artifact="" data-chat-artifact-name={image.name} onClick={()=>preview?.(image)}>
-      <img src={image.src} alt={image.name} loading="lazy" onError={()=>setFailed(image.src)}/>
-    </button>
-    <details onToggle={event=>setShowSource(event.currentTarget.open)}>
-      <summary>查看 SVG 源码</summary>
-      {showSource&&<PlainCodeBlock source={source} language="svg"/>}
-    </details>
-  </figure>;
-}
-const PlainCodeBlock=memo(function PlainCodeBlock({source,language}:{source:string;language:string}) {
-  const streaming=useContext(Streaming);const [wrap,setWrap]=useState(false);const [copied,setCopied]=useState(false);const [copyError,setCopyError]=useState(false);
-  const [expanded,setExpanded]=useState(false);
-  const active=useConversationPreviewActive();
-  useEffect(()=>{if(!active)setExpanded(false);},[active]);
-  const code=source.endsWith('\n')?source.slice(0,-1):source;
-  useEffect(()=>{if(!copied)return;const timer=setTimeout(()=>setCopied(false),1800);return ()=>clearTimeout(timer);},[copied]);
-  const actions=<>
-    <button type="button" aria-label="代码自动换行" aria-pressed={wrap} title="代码自动换行" onClick={()=>setWrap(value=>!value)}><WrapText size={14}/></button>
-    <button type="button" aria-label="下载代码" title="下载代码" onClick={()=>{
-      const url=URL.createObjectURL(new Blob([code],{type:'text/plain;charset=utf-8'}));
-      const link=document.createElement('a');
-      link.href=url;
-      link.download=`code.${/^[a-z\d]+$/i.test(language)?language:'txt'}`;
-      link.click();
-      setTimeout(()=>URL.revokeObjectURL(url),1000);
-    }}><Download size={14}/></button>
-    <button type="button" aria-label={copied?'代码已复制':'复制代码'} title={copyError?'复制失败，请手动选择代码':copied?'已复制':'复制代码'} onClick={()=>{
-      void copyConversationText(code).then(()=>{setCopied(true);setCopyError(false);}).catch(()=>setCopyError(true));
-    }}>{copied?<Check size={14}/>:<Copy size={14}/>}</button>
-  </>;
-  const content=<pre tabIndex={0} aria-label="代码内容" className={wrap?'conversation-code-wrap':undefined}><HighlightedCode code={code} language={language} streaming={streaming}/></pre>;
-  return <>
-    <div className="conversation-code" data-language={language||'text'}>
-      <div className="conversation-code-toolbar">
-        <span>{language||'text'}</span>
-        <div>{actions}
-          <button type="button" aria-label="放大代码" title="放大代码" onClick={()=>setExpanded(true)}><Maximize2 size={14}/></button>
-        </div>
-      </div>
-      {content}
-    </div>
-    {expanded&&active&&<Dialog title={language?`代码预览 · ${language}`:'代码预览'} size="image" maxWidth="min(100%, 1400px)"
-      onClose={()=>setExpanded(false)} actions={<div className="conversation-code-actions">{actions}</div>}>
-      <div className="conversation-code conversation-code-expanded">{content}</div>
-    </Dialog>}
-  </>;
-});
 function externalImageUrl(src: string) {
   try { return new URL(src).origin !== window.location.origin; }
   catch { return false; }
@@ -290,7 +209,7 @@ export const ConversationMarkdown=memo(function ConversationMarkdown({content,me
   content:string;messageId:string;streaming?:boolean;projectPath?:string;projectId:string|null;onOpenFile?:(path:string)=>void;onNavigate:()=>void;footer?:ReactNode;generatedImages?:ReadonlyMap<string,string>;preserveFilePaths?:boolean;
 }) {
   const allowLocalFiles=useConversationLocalFiles();
-  const rawDocument=startsWithSvg(content)||htmlDocumentStart.test(content);
+  const rawDocument=isRawDocument(content);
   const blockReader=useRef<ConversationMarkdownBlocks|null>(null);
   // Complete history needs just one Markdown parse. Preserve the block tree
   // through stream completion, and inspect the last block for inline footers.
@@ -305,13 +224,6 @@ export const ConversationMarkdown=memo(function ConversationMarkdown({content,me
     return {
       p:FooterParagraph,li:FooterListItem,
       h1:heading(1),h2:heading(2),h3:heading(3),h4:heading(4),h5:heading(5),h6:heading(6),
-      pre:({children})=>{
-        const child=Children.toArray(children).find(element=>isValidElement(element));
-        if(!isValidElement<{children?:ReactNode;className?:string}>(child))return <pre>{children}</pre>;
-        const source=String(child.props.children??'');const language=(child.props.className||'').replace(/^language-/,'').split(/\s/)[0];
-        return <CodeBlock source={source} language={language}/>;
-      },
-      table:({children})=><ScrollableTable className="conversation-table-scroll">{children}</ScrollableTable>,
       code:({children,className})=>{
         const insideLink=useContext(InsideLink);
         const value=String(children??'');

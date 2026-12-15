@@ -142,7 +142,7 @@ function UserMessageCard({sentAt, ...content}: ComponentProps<typeof Conversatio
     </div>
     {open && <Dialog title="消息详情" size="lg" className="conversation-message-dialog" onClose={()=>setOpen(false)}
       actions={sentAt && Number.isFinite(Date.parse(sentAt)) && <time dateTime={sentAt}>{formatConversationTimestamp(sentAt)}</time>}>
-      <div className="conversation-batch-details"><section>
+      <div className="conversation-batch-details"><section className="conversation-text">
         <ConversationMessageAttachments {...content} detail/>
       </section></div>
     </Dialog>}

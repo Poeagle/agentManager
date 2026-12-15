@@ -96,7 +96,8 @@ describe('platform AI user flows', () => {
     expect(screen.getByText('1 个').tagName).toBe('STRONG');
     expect(screen.getByText('Codex',{exact:true}).tagName).toBe('STRONG');
     expect(screen.getByText('codex --version').closest('pre')).not.toBeNull();
-    expect(screen.getByRole('region',{name:'横向滚动表格'})).toHaveClass('overflow-x-auto');
+    expect(screen.getByRole('region',{name:'横向滚动表格'})).toContainElement(screen.getByRole('table'));
+    expect(screen.getByRole('button',{name:'复制代码'})).toBeVisible();
     expect(screen.getByText('保留原文 **项目**')).toBeVisible();
   });
   it('shows discovered agents and streams progress and partial text into the current conversation', async () => {

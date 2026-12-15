@@ -1,22 +1,14 @@
 import { useState, type ReactNode } from 'react';
-import ReactMarkdown, { type Components } from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import { MarkdownTable } from './AiReply';
+import type { Components } from 'react-markdown';
+import { MarkdownDocument, PlainCodeBlock } from './MarkdownContent';
 
-const fileComponents: Components = {
-  table: ({ children }) => <MarkdownTable>{children}</MarkdownTable>,
-  img: ({ alt }) => <span>{alt}</span>,
-};
+const fileComponents: Components = { img: ({ alt }) => <span>{alt}</span> };
 
 export function MarkdownFilePreview({ content, components }: { content: string; components?: Components }) {
-  return <article className="markdown-preview min-w-0 max-w-4xl break-words [&_pre]:max-w-full [&_pre]:overflow-x-auto">
-    <ReactMarkdown skipHtml remarkPlugins={[remarkGfm]} components={{ ...fileComponents, ...components }}>
-      {content}
-    </ReactMarkdown>
-  </article>;
+  return <MarkdownDocument content={content} components={{ ...fileComponents, ...components }} />;
 }
 
-export function MarkdownFileView({ content, previewContent = content, sourceContent = content, components }: {
+export function MarkdownFileView({ content, previewContent = content, sourceContent, components }: {
   content: string;
   previewContent?: string;
   sourceContent?: ReactNode;
@@ -31,7 +23,7 @@ export function MarkdownFileView({ content, previewContent = content, sourceCont
       </button>
     </div>
     {source
-      ? <pre className="source-code m-0 max-w-full overflow-x-auto whitespace-pre-wrap [overflow-wrap:anywhere]"><code>{sourceContent}</code></pre>
+      ? <PlainCodeBlock source={content} language="md">{sourceContent}</PlainCodeBlock>
       : <MarkdownFilePreview content={previewContent} components={components} />}
   </>;
 }

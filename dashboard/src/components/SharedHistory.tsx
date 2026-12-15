@@ -61,7 +61,7 @@ export function SharedHistoryPane({session}:{session:Session}) {
   const writable=session.my_access_level==='write' || session.my_access_level==='delete';
   return <section className="flex h-full min-h-0 flex-col gap-3 p-4 text-sm" aria-label="共享对话">
     <h3 className="text-xs text-[var(--text-secondary)]">{writable?'分享正文 · 独立对话':'分享正文 · 只读'}</h3>
-    <div className="flex-1 overflow-auto whitespace-pre-wrap break-words">{detail.data.session.shared_history}</div>
+    <div className="flex-1 overflow-auto conversation-text">{detail.data.session.shared_history}</div>
     {error&&<p role="alert">{error}</p>}
     {writable && <form className="flex items-end gap-2" onSubmit={event=>{event.preventDefault();void start();}}>
       <textarea aria-label="首条消息" placeholder="基于分享正文继续对话" rows={3} maxLength={32000} disabled={busy} value={text}

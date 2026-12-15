@@ -1,5 +1,6 @@
 import { useTableModel } from './table/use-table-model';
 import { DataTable, TableStateRow, TableExpandButton, TableDetailRow } from './table/DataTable';
+import { PlainCodeBlock } from './MarkdownContent';
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { AlertCircle, Bot, Check, Copy, Loader2, Play, RefreshCw, X } from 'lucide-react';
@@ -158,7 +159,7 @@ export function AgentGuideModal({
               <Section title="Authentication">
                 <p>{contract.authentication.login}</p>
                 <p className="mt-1">{contract.authentication.usage}</p>
-                <CodeBlock text={loginCurl(contract, baseUrl)} />
+                <PlainCodeBlock language="sh" source={loginCurl(contract, baseUrl)} />
                 <p className="text-xs">{contract.authentication.security}</p>
               </Section>
 
@@ -168,7 +169,7 @@ export function AgentGuideModal({
 
               {context && (
                 <Section title="Create this project session">
-                  <CodeBlock text={contextSessionCurl(baseUrl, context)} />
+                  <PlainCodeBlock language="sh" source={contextSessionCurl(baseUrl, context)} />
                 </Section>
               )}
 
@@ -324,12 +325,7 @@ function JsonDetails({ title, value }: { title: string; value: unknown }) {
   return (
     <div>
       <div className="text-[10px] uppercase tracking-wide mb-1" style={{ color: 'var(--text-secondary)' }}>{title}</div>
-      <pre
-        className="text-[11px] leading-relaxed p-2 rounded-md overflow-x-auto"
-        style={{ background: 'var(--bg-primary)', color: 'var(--text-primary)' }}
-      >
-        {JSON.stringify(value, null, 2)}
-      </pre>
+      <PlainCodeBlock language="json" source={JSON.stringify(value, null, 2)} />
     </div>
   );
 }
@@ -344,25 +340,6 @@ function DefinitionList({ values }: { values: Record<string, string> }) {
         </div>
       ))}
     </dl>
-  );
-}
-
-function CodeBlock({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  async function copy() {
-    await navigator.clipboard.writeText(text);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 2000);
-  }
-  return (
-    <div className="relative group mt-2 mb-2">
-      <pre className="source-code px-3 py-2 pr-10 rounded-lg overflow-x-auto" style={{ background: 'var(--bg-primary)', color: 'var(--text-primary)' }}>
-        {text}
-      </pre>
-      <button onClick={copy} className="absolute top-2 right-2 p-1 rounded opacity-60 group-hover:opacity-100" style={{ background: 'var(--bg-tertiary)' }}>
-        {copied ? <Check className="w-3 h-3" style={{ color: 'var(--success)' }} /> : <Copy className="w-3 h-3" />}
-      </button>
-    </div>
   );
 }
 

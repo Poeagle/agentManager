@@ -82,7 +82,7 @@ export function ConversationInteraction({request,storageKey,connected,canAnswer,
     <header>{request.kind==='question'?<MessageCircleQuestion size={16}/>:<ShieldCheck size={16}/>}<strong>{request.title}</strong>{!request.blocking&&<span>可稍后回答</span>}{submitted&&<span><Check size={13}/>{resolvedLabel||'已提交'}</span>}</header>
     <form ref={form} onSubmit={event=>{event.preventDefault();if(!complete)return;const answers=Object.fromEntries((request.questions||[]).map(q=>{const draft=drafts[q.id];return [q.id,{answers:[customQuestion(q.id)?draft?.custom.trim()||'请查看附件。':draft.choice]}];}));const attached=Object.fromEntries((request.questions||[]).filter(q=>customQuestion(q.id)&&files[q.id]?.values.length).map(q=>[q.id,files[q.id].values]));void submit({answers},attached);}}>
       <div className="conversation-interaction-body">
-        {request.detail&&<pre>{request.detail}</pre>}
+        {request.detail&&<pre className="conversation-text">{request.detail}</pre>}
         {request.questions?.map((question,index)=>{
           const draft=drafts[question.id]||{choice:'',custom:''};const custom=!question.options?.length||draft.choice==='custom';
           return <fieldset key={question.id} disabled={disabled}><legend><span className="conversation-question-index">{index+1}</span>{question.header&&<span>{question.header} · </span>}{question.question}</legend>

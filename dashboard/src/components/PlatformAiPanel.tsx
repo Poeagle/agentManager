@@ -8,7 +8,7 @@ import './SessionConversation.css';
 import { ConversationMessageFrame } from './ConversationMessageFrame';
 import { ConversationSendButton } from './ConversationSendButton';
 import { formatConversationTimestamp } from '../lib/conversation-timing';
-import { AiReply } from './AiReply';
+import { MarkdownDocument } from './MarkdownContent';
 import { copyConversationText } from '../lib/conversation-clipboard';
 import { ConversationImagePreviewRoot } from './ConversationImagePreview';
 import { AiMessageImages } from './AiMessageImages';
@@ -158,12 +158,12 @@ function AiChat({enabled, canSend}: {enabled:boolean; canSend:boolean}) {
                   <ConversationMessageFrame id={message.id} role={user ? 'user' : 'assistant'} final={!user} phase={user ? undefined : 'final'}
                     heading={!user && <div className="session-chat-metadata-row session-chat-final-meta">{heading}</div>}>
                     {user ? <>
-                      <div className="session-chat-user-text">{message.content}<AiMessageImages attachments={message.attachments} /></div>
+                      <div className="session-chat-user-text conversation-text">{message.content}<AiMessageImages attachments={message.attachments} /></div>
                       {message.status !== 'done' && <span className="session-chat-message-meta">
                         {message.status !== 'done' && (statusLabels[message.status] || message.status)}
                       </span>}
                     </> : <>
-                      <AiReply content={message.content} /><AiMessageImages attachments={message.attachments} />
+                      <MarkdownDocument content={message.content} /><AiMessageImages attachments={message.attachments} />
                     </>}
                     {message.error && !pending && <p role="alert" className="session-chat-error">{message.error}</p>}
                   </ConversationMessageFrame>
@@ -172,7 +172,7 @@ function AiChat({enabled, canSend}: {enabled:boolean; canSend:boolean}) {
                       <span>{message.progress || (message.status === 'queued' ? '消息已接收，等待处理…' : '正在处理…')}</span>
                     </div>
                     {message.status === 'queued' && message.error && <p className="session-chat-error">{message.error}</p>}
-                    {message.partial_content && <AiReply content={message.partial_content} />}
+                    {message.partial_content && <MarkdownDocument content={message.partial_content} />}
                   </div>}
                 </div>;
               })}
@@ -206,7 +206,7 @@ function AiTasks({onOpenSession, canWrite}: {onOpenSession: (projectId: string, 
   const client = useQueryClient();
   const query = useQuery({queryKey: ['platform-ai-tasks'], queryFn: platformAiApi.tasks, refetchInterval: 5000});
   const [error, setError] = useState('');
-  return <div className="space-y-3 p-5"><p className="text-xs" style={muted}>平台主动读取会话状态与输出。“Agent 已回复”表示收到本轮答复，验证情况以答复为准。</p>{(error || query.error) && <p role="alert" className="text-sm text-red-400">{error || query.error?.message}</p>}{query.data?.tasks.length === 0 && <p className="py-8 text-sm" style={muted}>暂无跟踪任务。向平台 AI 下发开发需求后，任务会显示在这里。</p>}{query.data?.tasks.map(task => <article key={task.id} className="rounded-lg border p-4" style={{borderColor: 'var(--border)'}}><div className="flex flex-wrap items-center justify-between gap-2"><span className="text-xs" style={muted}>{task.id} · {statusLabels[task.status] || task.status}</span><div className="flex gap-2">{task.project_id && <button className="text-xs underline" onClick={() => onOpenSession(task.project_id!, task.session_id)}>打开会话</button>}{canWrite && ['running','blocked','uncertain','suspended'].includes(task.status) && <button className="text-xs underline" onClick={() => {void platformAiApi.stopTracking(task.id).then(() => client.invalidateQueries({queryKey: ['platform-ai-tasks']})).catch(failure => setError(failure.message));}}>停止跟踪</button>}</div></div><p className="mt-3 whitespace-pre-wrap text-sm">{task.requirement}</p><p className="mt-3 whitespace-pre-wrap text-sm" style={muted}>{task.summary || '等待首次状态更新…'}</p>{task.evidence && <details className="mt-3 text-xs"><summary className="cursor-pointer">查看判断依据</summary><pre className="mt-2 whitespace-pre-wrap break-words rounded p-3" style={fieldStyle}>{task.evidence}</pre></details>}</article>)}</div>;
+  return <div className="space-y-3 p-5"><p className="text-xs" style={muted}>平台主动读取会话状态与输出。“Agent 已回复”表示收到本轮答复，验证情况以答复为准。</p>{(error || query.error) && <p role="alert" className="text-sm text-red-400">{error || query.error?.message}</p>}{query.data?.tasks.length === 0 && <p className="py-8 text-sm" style={muted}>暂无跟踪任务。向平台 AI 下发开发需求后，任务会显示在这里。</p>}{query.data?.tasks.map(task => <article key={task.id} className="rounded-lg border p-4" style={{borderColor: 'var(--border)'}}><div className="flex flex-wrap items-center justify-between gap-2"><span className="text-xs" style={muted}>{task.id} · {statusLabels[task.status] || task.status}</span><div className="flex gap-2">{task.project_id && <button className="text-xs underline" onClick={() => onOpenSession(task.project_id!, task.session_id)}>打开会话</button>}{canWrite && ['running','blocked','uncertain','suspended'].includes(task.status) && <button className="text-xs underline" onClick={() => {void platformAiApi.stopTracking(task.id).then(() => client.invalidateQueries({queryKey: ['platform-ai-tasks']})).catch(failure => setError(failure.message));}}>停止跟踪</button>}</div></div><p className="mt-3 conversation-text">{task.requirement}</p><p className="mt-3 conversation-text" style={muted}>{task.summary || '等待首次状态更新…'}</p>{task.evidence && <details className="mt-3 text-xs"><summary className="cursor-pointer">查看判断依据</summary><pre className="mt-2 conversation-text rounded p-3" style={fieldStyle}>{task.evidence}</pre></details>}</article>)}</div>;
 }
 
 function AiDeliveries() {

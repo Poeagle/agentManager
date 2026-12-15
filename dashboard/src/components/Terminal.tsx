@@ -1574,7 +1574,7 @@ export function Terminal({ sessionId, visible = true, suspended = false, passive
                   </div>
                 </div>
                 <pre
-                  className="min-h-0 flex-1 whitespace-pre-wrap break-words rounded-lg p-3 text-xs leading-5"
+                  className="min-h-0 flex-1 conversation-text rounded-lg p-3"
                   style={{ background: 'var(--bg-primary)', color: 'var(--text-primary)', border: '1px solid var(--border)', fontFamily: 'inherit' }}
                 >{promptEnhancementPreview.original}</pre>
               </div>

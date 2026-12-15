@@ -14,8 +14,8 @@ it('keeps platform table structures and expand controls in the shared component'
   const violations: string[] = [];
   for (const path of sources(components)) {
     const file = relative(components, path);
-    // Document tables keep their own rendering and use the shared pagination controls.
-    if (file === 'table/DataTable.tsx' || file === 'table/TableActions.tsx' || file === 'SpreadsheetPreview.tsx' || file === 'AiReply.tsx') continue;
+    // Spreadsheets paginate cells. Markdown and tool tables share the scrollable renderer.
+    if (file === 'table/DataTable.tsx' || file === 'table/TableActions.tsx' || file === 'SpreadsheetPreview.tsx' || file === 'MarkdownContent.tsx') continue;
     const source = readFileSync(path, 'utf8');
     const tree = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TSX);
     function visit(node: ts.Node) {

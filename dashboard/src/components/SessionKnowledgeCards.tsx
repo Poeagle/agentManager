@@ -104,7 +104,7 @@ function KnowledgeContentDialog({ tabId, change, projectId, projectPath, onClose
         <span>{update.error.message}</span><button type="button" className="underline" onClick={() => void update.refetch()}>重试</button>
       </div> : !data?.is_current ? <div className="space-y-2 text-sm">
         <p className="text-[var(--text-secondary)]">这次保存的正文已被后续更新覆盖。</p>
-        <p className="whitespace-pre-wrap break-words">{data?.reason}</p>
+        <p className="conversation-text">{data?.reason}</p>
       </div> : <section aria-label="正文">
         {data.after != null && <KnowledgeMarkdown content={data.after} projectId={projectId} projectPath={projectPath} />}
       </section>}

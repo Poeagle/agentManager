@@ -1,7 +1,7 @@
 import {memo,useEffect,useState} from 'react';
 import {AlertCircle,ArrowRightToLine,Check,CheckCircle2,ChevronRight,Copy,ListFilter,WrapText} from 'lucide-react';
 import {copyConversationText} from '../lib/conversation-clipboard';
-import {ScrollableTable} from './AiReply';
+import {ScrollableTable} from './MarkdownContent';
 import {HighlightedCode} from './HighlightedCode';
 
 type Fields = Record<string,unknown>;
@@ -97,9 +97,8 @@ function tableData(rows:unknown[]) {
 }
 
 function RecordTable({rows,columns}:{rows:Fields[];columns:string[]}) {
-  return <ScrollableTable className="tool-table">
-    <thead><tr>{columns.map(key=><th key={key} scope="col">{key}</th>)}</tr></thead>
-    <tbody>{rows.map((row,index)=><tr key={index}>{columns.map(key=><td key={key}>{scalar(row[key])}</td>)}</tr>)}</tbody>
+  return <ScrollableTable columns={columns}>
+    {rows.map((row,index)=><tr key={index}>{columns.map(key=><td key={key}>{scalar(row[key])}</td>)}</tr>)}
   </ScrollableTable>;
 }
 

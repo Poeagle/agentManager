@@ -1,7 +1,9 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { FileExplorer } from '../src/components/FileExplorer';
-import { MarkdownFilePreview } from '../src/components/MarkdownFileView';
+import { MarkdownDocument } from '../src/components/MarkdownContent';
+import { ConversationMarkdown } from '../src/components/ConversationMarkdown';
+import { MarkdownFilePreview, MarkdownFileView } from '../src/components/MarkdownFileView';
 import { SpreadsheetPreview } from '../src/components/SpreadsheetPreview';
 import { api } from '../src/lib/api';
 import type { PreviewCell } from '../src/lib/spreadsheet-preview';
@@ -106,6 +108,17 @@ describe('Markdown file preview', () => {
     expect(screen.getByText('第 10 行')).toBeVisible();
   });
 
+  it('keeps the code toolbar and highlights the block for a linked source line', async () => {
+    const path = '/project/README.md';
+    vi.mocked(api.files.read).mockResolvedValueOnce({
+      path, extension: 'md', size: 80, previewType: 'text', content: '# 示例\n\n~~~ts\nconst n = 1;\n~~~',
+    });
+    render(<FileExplorer rootPath="/project" readOnly openFileRequest={{path, key: 1, position: {line: 4}}}/>);
+    const pre = await screen.findByLabelText('代码内容');
+    expect(pre.closest('.document-line-target')).toContainElement(screen.getByRole('button', {name:'放大代码'}));
+    expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toContain(pre.closest('.document-line-target'));
+  });
+
   it('defaults to source when only a line range of a Markdown file can be loaded', async () => {
     const path = '/project/README.md';
     vi.mocked(api.files.read).mockResolvedValueOnce({
@@ -121,17 +134,40 @@ describe('Markdown file preview', () => {
 
 });
 
-it('changes the page of a Markdown table without removing the header', () => {
-  const content = ['| 项目 |','| --- |',...Array.from({length:12},(_,index)=>`| 项目 ${index+1} |`)].join('\n');
-  render(<MarkdownFilePreview content={content}/>);
-  const table = within(screen.getByRole('table'));
-  const footer = within(screen.getByRole('group',{name:'表格分页'}));
-  expect(table.getByText('项目 12',{exact:true})).toBeVisible();
-  fireEvent.change(footer.getByRole('combobox',{name:'每页条数'}),{target:{value:'10'}});
-  expect(table.queryByText('项目 12',{exact:true})).not.toBeInTheDocument();
-  fireEvent.click(footer.getByRole('button',{name:'下一页'}));
-  expect(table.getByRole('columnheader',{name:'项目'})).toBeVisible();
-  expect(table.getByText('项目 12',{exact:true})).toBeVisible();
+it.each(['file', 'superAgent', 'workspace'])('renders the same Markdown as a conversation in %s', async kind => {
+  const content = ['# 说明', '', '**中文“强调”**后文', '', '~~~js', 'const n = 1;', '~~~', '',
+    '| 项目 |', '| --- |', ...Array.from({length:12}, (_,i) => '| 项目 ' + (i+1) + ' |')].join('\n');
+  vi.mocked(api.files.read).mockResolvedValueOnce({
+    path:'/project/README.md', extension:'md', size:content.length, previewType:'text', content,
+  });
+  const {container} = render(<>
+    <div data-testid="reply"><ConversationMarkdown content={content} messageId="reply" projectId={null} onNavigate={()=>{}}/></div>
+    <div data-testid="preview">{kind === 'workspace'
+      ? <FileExplorer rootPath="/project" readOnly openFileRequest={{ path:'/project/README.md', key:1 }}/>
+      : kind === 'superAgent' ? <MarkdownDocument content={content}/> : <MarkdownFilePreview content={content}/>}</div>
+  </>);
+  const preview = within(screen.getByTestId('preview'));
+  await preview.findByRole('heading', {name:'说明'});
+  expect(preview.getAllByRole('cell')).toHaveLength(12);
+  expect(preview.queryByRole('group',{name:'表格分页'})).toBeNull();
+  const expected = container.querySelector('[data-testid=reply] .conversation-markdown')!;
+  const actual = container.querySelector('[data-testid=preview] .conversation-markdown')!;
+  expect(actual).toBeInTheDocument();
+  for (const tag of ['h1','strong','pre','table']) {
+    expect(actual.querySelector(tag)?.textContent).toBe(expected.querySelector(tag)!.textContent);
+  }
+  fireEvent.click(preview.getByRole('button',{name:'代码自动换行'}));
+  expect(preview.getByLabelText('代码内容')).toHaveClass('conversation-code-wrap');
+});
+
+it('keeps source literal and avoids resolving untrusted paths as conversation attachments', () => {
+  const content = '# 示例\n\n`/private/file.md` ![图片](/private/image.png)\n';
+  const {container} = render(<MarkdownFileView content={content}/>);
+  expect(container.querySelector('img, [data-chat-artifact]')).toBeNull();
+  expect(api.files.preview).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', {name:'查看源码'}));
+  expect(screen.getByLabelText('代码内容').textContent).toBe(content);
+  expect(screen.getByRole('button', {name:'复制代码'})).toBeVisible();
 });
 
 it('keeps original row numbers and repeats merged cells across worksheet pages', () => {

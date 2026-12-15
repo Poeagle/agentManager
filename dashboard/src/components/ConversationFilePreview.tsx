@@ -5,6 +5,7 @@ import {ApiError,fetchJSON} from '../lib/api';
 import type {FileSourcePosition} from '../lib/document-links';
 import {isWithinExplorerRoot} from '../lib/explorer-path';
 import {exportBlobToLocalFolder} from '../lib/file-export';
+import {PlainCodeBlock} from './MarkdownContent';
 import {MarkdownFileView} from './MarkdownFileView';
 import './ConversationFilePreview.css';
 const FileExplorer=lazy(()=>import('./FileExplorer').then(module=>({default:module.FileExplorer})));
@@ -75,7 +76,7 @@ function SharedFilePreview({name,load,onClose}:{name:string;load:(signal:AbortSi
     <div className="overflow-auto p-4 text-sm" style={{maxHeight:'74dvh',height:preview instanceof Uint8Array?'74dvh':undefined}}>
       {loading?<p role="status">正在读取附件…</p>:typeof preview==='string'?(markdown
         ? <MarkdownFileView content={preview}/>
-        : <pre className="whitespace-pre-wrap break-words">{preview}</pre>):preview?
+        : <PlainCodeBlock source={preview} language={name.split('.').at(-1) || 'text'}/>):preview?
         <Suspense fallback={<p role="status">正在加载 PDF…</p>}><PdfPreview data={preview}/></Suspense>:!error&&<p>下载文件后可在本地打开。</p>}
       {error&&<p role="alert">{error}</p>}
     </div>

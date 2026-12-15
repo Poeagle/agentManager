@@ -1,20 +1,10 @@
 import {Maximize2} from 'lucide-react';
-import {Children,isValidElement,useEffect,useMemo,useState,type ComponentProps} from 'react';
+import {useEffect,useMemo,useState} from 'react';
 import {ImagePreview,useConversationImagePreview} from './ConversationImagePreview';
 import {copyConversationText} from '../lib/conversation-clipboard';
-import {cleanMermaidSource,isMermaidCode,renderMermaid,MermaidLoadError,MermaidSourceError} from '../lib/mermaid-render';
+import {cleanMermaidSource,renderMermaid,MermaidLoadError,MermaidSourceError} from '../lib/mermaid-render';
 import type {ExportableImage} from '../lib/image-export';
 import './MermaidDiagram.css';
-
-export function MarkdownDiagramPre({children,...props}:ComponentProps<'pre'>&{node?:unknown}) {
-  const code=Children.toArray(children).find(child=>isValidElement(child));
-  if(isValidElement<{children?:unknown;className?:string}>(code)){
-    const source=String(code.props.children??''),language=(code.props.className||'').replace(/^language-/,'').split(/\s/)[0];
-    if(isMermaidCode(source,language))return <MermaidDiagram source={source}/>;
-  }
-  delete props.node;
-  return <pre {...props}>{children}</pre>;
-}
 
 type Failure = { message: string; retry: boolean };
 

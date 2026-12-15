@@ -1,7 +1,6 @@
 import {HtmlPreview} from './HtmlPreview';
 import {ImagePreview} from './ConversationImagePreview';
-import {MarkdownDiagramPre} from './MermaidDiagram';
-import {MarkdownTable} from './AiReply';
+import {MarkdownDocument} from './MarkdownContent';
 import { useState, useCallback, useEffect, useLayoutEffect, useId, useRef, useMemo, lazy, Suspense, type ReactNode } from 'react';
 import {followDocumentLink,resolveDocumentPath,scrollDocumentFragment, type FileSourcePosition} from '../lib/document-links';
 import { documentLineTargetClass, markMarkdownSourceLine } from '../lib/document-line';
@@ -30,8 +29,7 @@ import { rust } from '@codemirror/lang-rust';
 import { java } from '@codemirror/lang-java';
 import { cpp } from '@codemirror/lang-cpp';
 import { color as editorColors, oneDark } from '@codemirror/theme-one-dark';
-import ReactMarkdown,{type Components} from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import type {Components} from 'react-markdown';
 import { setEditorDirty } from '../lib/unsaved-files';
 import { droppedFiles, isFileDrag, MAX_FILE_UPLOAD_BYTES, MAX_FILE_UPLOAD_MB, safeUploadPath, type FileUploadRequest } from '../lib/file-upload';
 import { compareFileEntries, type FileSort } from '../lib/file-sort';
@@ -236,14 +234,11 @@ function ReadonlyMarkdownPreview({body,documentPath,rootPath,filesApi,onLink,tar
   const follow=useRef(onLink);
   useLayoutEffect(()=>{follow.current=onLink;},[onLink]);
   const components=useMemo<Components>(()=>({
-    table:({children})=><MarkdownTable>{children}</MarkdownTable>,
-    pre:props=>props.className?.split(' ').includes(documentLineTargetClass)
-      ? <div className={documentLineTargetClass}><MarkdownDiagramPre {...props} className={undefined}/></div>
-      : <MarkdownDiagramPre {...props}/>,
     img:({src,alt})=><MarkdownImage src={src} alt={alt} documentPath={documentPath} rootPath={rootPath} filesApi={filesApi}/>,
     a:({href,children})=><a href={href} target={href&&/^(https?:|mailto:|tel:|\/\/)/i.test(href)?'_blank':undefined} rel="noopener noreferrer" onClick={event=>{event.preventDefault();follow.current(href||'',event.currentTarget.closest<HTMLElement>('.explorer-markdown')!);}}>{children}</a>,
   }),[documentPath,rootPath,filesApi]);
-  return <div className="markdown-preview explorer-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={targetLine ? [[markMarkdownSourceLine, targetLine]] : undefined} components={components}>{body}</ReactMarkdown></div>;
+  return <MarkdownDocument className="explorer-markdown" content={body} components={components}
+    rehypePlugins={targetLine ? [[markMarkdownSourceLine, targetLine]] : undefined}/>;
 }
 
 /**
