@@ -499,6 +499,23 @@ export function SessionConversation({
       }
     }
   };
+  const readingKey = `${session.id}:${page?.native_id ?? agentNativeId(session)}`;
+  // The composer can grow after history has settled, without a new message.
+  useLayoutEffect(() => {
+    const area = list.current;
+    if (!active || !area || typeof ResizeObserver === "undefined") return;
+    let height = area.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const nextHeight = area.clientHeight;
+      if (nextHeight > 0 && nextHeight < height && pinned.current) {
+        area.scrollTop = area.scrollHeight;
+      }
+      height = nextHeight;
+    });
+    observer.observe(area);
+    return () => observer.disconnect();
+  }, [active, readingKey]);
+
   // Commit the latest turns before mounting older rich content. Keep the
   // same message keys and only follow the bottom while the reader is pinned.
   useLayoutEffect(() => {
@@ -2389,7 +2406,7 @@ export function SessionConversation({
         />}
         <div className="session-chat-reading">
           <ConversationReadingWorkspace
-            key={`${session.id}:${page?.native_id ?? agentNativeId(session)}`}
+            key={readingKey}
             enabled={canRead && !notificationView}
             active={active}
             messages={readingMessages}

@@ -466,7 +466,18 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   const chat = page.getByRole('region', { name: '会话对话', exact: true });
   const scroll = chat.locator('.session-chat-scroll');
   await expect.poll(() => scroll.evaluate(element => element.scrollHeight - element.clientHeight)).toBeGreaterThan(100);
-  await expect(chat.getByText('验证步骤 20 已完成。', { exact: true })).toBeInViewport();
+  const lastLine = chat.getByText('验证步骤 20 已完成。', { exact: true });
+  await expect(lastLine).toBeInViewport({ ratio: 1 });
+  const editor = chat.getByRole('textbox', { name: '发送给当前 Agent 的消息' });
+  const expandDraft = async () => {
+    const height = await scroll.evaluate(element => element.clientHeight);
+    await editor.fill('多行草稿\n'.repeat(6));
+    await expect.poll(() => scroll.evaluate(element => element.clientHeight)).toBeLessThan(height - 80);
+  };
+  await expandDraft();
+  await expect(lastLine).toBeInViewport({ ratio: 1 });
+  await editor.fill('');
+  await expect(lastLine).toBeInViewport({ ratio: 1 });
   await scroll.evaluate(element => { element.scrollTop = element.scrollHeight - element.clientHeight - 60; });
   await expect.poll(() => scroll.evaluate(element => {
     const remaining = element.scrollHeight - element.scrollTop - element.clientHeight;
@@ -512,6 +523,9 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   await expect(createdSkill).toBeInViewport({ ratio: 1 });
   await scroll.evaluate(element => { element.scrollTop = 0; });
   await expect(inputMessage).toBeInViewport();
+  await expandDraft();
+  await expect(inputMessage).toBeInViewport();
+  await editor.fill('');
   const initialBody = ['记录原约定 390 px。', '保留操作列。', '旧视口。', '保留焦点检查。'].join('\n');
   mkdirSync(join(path, 'docs'));
   writeFileSync(join(path, 'docs', 'development-workflow.md'),

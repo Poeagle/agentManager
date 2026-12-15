@@ -149,6 +149,10 @@ Platform agent identity: {}
     };
     const checkComposer = async () => {
       await scroll.evaluate(element => { element.scrollTop = element.scrollHeight; });
+      await expect(scheduled).toBeInViewport({ ratio: 1 });
+      await editor.fill('多行草稿\n'.repeat(6));
+      await expect(scheduled).toBeInViewport({ ratio: 1 });
+      await editor.fill('');
       const box = (await scroll.boundingBox())!;
       const composer = (await chat.locator('.session-chat-composer').boundingBox())!;
       expect(box.y + box.height).toBeLessThanOrEqual(composer.y + 1);
