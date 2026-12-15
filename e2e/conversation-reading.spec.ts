@@ -16,7 +16,8 @@ test('conversation controls share the project toolbar and rich content remains n
   let fixture='';
   for(let index=1;index<=4;index++){
     fixture+=entry('event_msg',{type:'user_message',message:`问题 ${index}：分析第 ${index} 个部分`});
-    const answer=`## 第 ${index} 部分\n\n这是 **重点说明**，包含中文、列表与代码。\n\n${'这一段用于验证阅读定位和换行。'.repeat(18)}\n\n### 细节 ${index}\n\n- [x] 已检查\n- [ ] 待处理\n\n\`\`\`ts\n${code}\n\`\`\`\n\n${wideTable}\n\n[本地说明](README.md)\n\n> 这是一段引用。`;
+    const snippet=index===4?'text\n用户输入问题\n    ↓\n匹配评分与候选筛选\n    └── 明确匹配 → 注入调用模板':'ts\n'+code;
+    const answer=`## 第 ${index} 部分\n\n这是 **重点说明**，包含中文、列表与代码。\n\n${'这一段用于验证阅读定位和换行。'.repeat(18)}\n\n### 细节 ${index}\n\n- [x] 已检查\n- [ ] 待处理\n\n\`\`\`${snippet}\n\`\`\`\n\n${wideTable}\n\n[本地说明](README.md)\n\n> 这是一段引用。`;
     fixture+=entry('response_item',{type:'message',id:`answer-${index}`,role:'assistant',phase:'final_answer',internal_chat_message_metadata_passthrough:{turn_id:`turn-${index}`},content:[{type:'output_text',text:answer}]});
   }
   writeFileSync(log,fixture);
@@ -47,6 +48,15 @@ test('conversation controls share the project toolbar and rich content remains n
   await context.grantPermissions(['clipboard-read','clipboard-write']);await answer.getByRole('button',{name:'复制代码',exact:true}).click();expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(code);
   await page.screenshot({path:testInfo.outputPath('reading-tools.png')});
   await page.reload();await expect(widthHandle).toHaveAttribute('aria-valuenow',String(smaller));await expect(chat.getByText('Event stream connected',{exact:true})).toBeVisible();
+  const flow=chat.locator('pre code').filter({hasText:'用户输入问题'});
+  await expect(flow).toBeVisible();
+  const setFontSize=(size:number)=>page.evaluate(px=>document.documentElement.style.setProperty('--app-font-size',px),size+'px');
+  await setFontSize(14);
+  await expect(flow).toHaveCSS('font-size','13px');
+  await expect(answer.locator('.tok-keyword').first()).toHaveCSS('font-size','13px');
+  await setFontSize(20);
+  await expect(flow).toHaveCSS('font-size','16.25px');
+  await setFontSize(14);
   const messages=(await(await page.request.get(`/api/sessions/${session.id}/conversation`)).json()).messages;const last=messages.filter((message:{role:string})=>message.role==='assistant').at(-1);
   push?.(JSON.stringify({type:'snapshot',busy:true,stage:'answering',turn_id:last.turn_id,messages:[{...last,text:last.text+'\n\n## 流式新增章节\n\n第一段',streaming:true}]}));
   await expect(chat.getByRole('heading',{name:'流式新增章节'})).toBeAttached();
@@ -54,6 +64,7 @@ test('conversation controls share the project toolbar and rich content remains n
   await expect(chat.getByText('第一段继续增长。',{exact:true})).toBeAttached();
   await nav.getByRole('button',{name:/跳转到第 4 段对话/}).hover();await expect(nav.getByRole('button',{name:'流式新增章节',exact:true})).toBeVisible();
   await page.setViewportSize({width:390,height:844});await expect(widthHandle).not.toBeVisible();await expect(nav).not.toBeVisible();expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await expect(flow).toHaveCSS('font-size','13px');
   await page.screenshot({path:testInfo.outputPath('reading-mobile.png')});
   await page.setViewportSize({width:1280,height:860});await expect(widthHandle).toHaveAttribute('aria-valuenow',String(smaller));
   await nav.getByRole('button',{name:/跳转到第 1 段对话/}).click();await chat.locator('.session-chat-message.assistant').first().getByRole('link',{name:'本地说明'}).click();

@@ -131,15 +131,15 @@ test('directory links open a navigable readonly tree with file previews and reta
   expect(scroll.top).toBeGreaterThan(0);
   expect(scroll.left).toBeGreaterThan(0);
   expect(scroll.after).toBeCloseTo(scroll.before,0);
-  await expect(page.getByLabel('代码内容').locator('code')).toHaveCSS('line-height','18px');
+  await expect(page.getByLabel('代码内容').locator('code')).toHaveCSS('line-height','19.5px');
   const expand=page.getByRole('button',{name:'放大代码',exact:true});
   await expand.click();
   const expanded=page.getByRole('dialog',{name:'代码预览 · ts'});
   await expect(expanded).toBeVisible();
   const codeContent=expanded.getByLabel('代码内容');
   await expect(codeContent).toContainText('const result55');
-  await expect(codeContent.locator('code')).toHaveCSS('font-size','12px');
-  await expect(codeContent.locator('code')).toHaveCSS('line-height','18px');
+  await expect(codeContent.locator('code')).toHaveCSS('font-size','13px');
+  await expect(codeContent.locator('code')).toHaveCSS('line-height','19.5px');
   expect(await codeContent.evaluate(node=>node.scrollWidth>node.clientWidth&&node.scrollHeight>node.clientHeight)).toBe(true);
   await expanded.getByRole('button',{name:'代码自动换行'}).click();
   expect(await codeContent.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
