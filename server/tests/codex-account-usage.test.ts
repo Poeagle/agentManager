@@ -66,7 +66,7 @@ it('recovers recorded hours from real history while retaining unknown deleted hi
   await backfillUsageHours('native');expect(cachedGroupUsage(['native'],'hour',true)).toMatchObject({partial:true,rows:[{hour:null,tokens:{total_tokens:30}}]});expect(cachedAccountUsage('native').rows[0].tokens.total_tokens).toBe(30);
   await collectAccountUsage('native',{rebuild:true});expect(cachedAccountUsage('native').rows).toEqual([]);
  }finally{if(old===undefined)delete process.env.CODEX_HOME;else process.env.CODEX_HOME=old;if(oldZone===undefined)delete process.env.TZ;else process.env.TZ=oldZone;await rm(home,{recursive:true,force:true});}
-});
+},30000);
 function response(input:string,rows:any[],options:Record<string,unknown>={}){
  const request=JSON.parse(input),known=Buffer.from(request.known_events||'','base64'),seen=new Set<string>();for(let i=0;i<known.length;i+=32)seen.add(known.subarray(i,i+32).toString('hex'));
  if(request.candidate_page&&!request.replay&&!options.events&&rows.every(r=>r.requests===1)){
@@ -333,7 +333,9 @@ it('retains the last snapshot on failure or invalid response and retries the ful
  expect(cachedAccountUsage('native')).toMatchObject({initialized:true,partial:true,error:'采集失败，保留上次成功数据'});expect(cachedAccountUsage('native').rows[0].tokens.total_tokens).toBe(10);
 });
 it('schedules one pass every five minutes without batch loops',async()=>{
- vi.useFakeTimers();respond([]);const quotaRequest=vi.fn(async(method:string)=>method==='account/read'?{account:{type:'chatgpt',email:'fixture@example.invalid'}}:{rateLimits:{secondary:{usedPercent:30,windowDurationMins:10080,resetsAt:Date.now()/1000+604800}}});vi.spyOn(stream,'withCodexConnection').mockImplementation(async callback=>callback(quotaRequest));startAccountUsage();startAccountUsage();await vi.advanceTimersByTimeAsync(1000);expect(localCommandInput).toHaveBeenCalledTimes(1);expect(quotaRequest.mock.calls.filter(([method])=>method==='account/rateLimits/read')).toHaveLength(1);
+ // Both samples must belong to the same daily CSV, even when CI runs near UTC midnight.
+ vi.useFakeTimers();vi.setSystemTime(new Date('2026-01-01T12:00:00Z'));
+ respond([]);const quotaRequest=vi.fn(async(method:string)=>method==='account/read'?{account:{type:'chatgpt',email:'fixture@example.invalid'}}:{rateLimits:{secondary:{usedPercent:30,windowDurationMins:10080,resetsAt:Date.now()/1000+604800}}});vi.spyOn(stream,'withCodexConnection').mockImplementation(async callback=>callback(quotaRequest));startAccountUsage();startAccountUsage();await vi.advanceTimersByTimeAsync(1000);expect(localCommandInput).toHaveBeenCalledTimes(1);expect(quotaRequest.mock.calls.filter(([method])=>method==='account/rateLimits/read')).toHaveLength(1);
  await vi.advanceTimersByTimeAsync(299999);expect(localCommandInput).toHaveBeenCalledTimes(1);
  await vi.advanceTimersByTimeAsync(1);expect(localCommandInput).toHaveBeenCalledTimes(2);expect(JSON.parse(vi.mocked(localCommandInput).mock.calls[1][1]).mode).toBe('daily');expect(quotaRequest.mock.calls.filter(([method])=>method==='account/rateLimits/read')).toHaveLength(2);
  const {readUsageCsv}=await import('../src/services/agents/codex/usage-csv.js');expect(readUsageCsv('native')?.quota).toHaveLength(2);

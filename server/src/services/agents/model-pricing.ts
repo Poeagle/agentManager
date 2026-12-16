@@ -147,20 +147,20 @@ export function apiTariffAt(catalog:TokenCatalog,model:string,at:number,serviceT
  const snapshot=pricingSnapshot(catalog,at);
  const models=snapshot?.data.models;
  const id=apiModelId(catalog,model);
- const tariff=models&&Object.hasOwn(models,id)?models[id]:undefined;
- if(catalog==='openai'&&(serviceTier==='fast'||serviceTier==='priority')){
-  return tariff?.fast_bands?{...tariff,bands:tariff.fast_bands}:undefined;
- }
+ const modelTariff=models&&Object.hasOwn(models,id)?models[id]:undefined;
+ const fast=catalog==='openai'&&(serviceTier==='fast'||serviceTier==='priority');
+ const tariff=fast?(modelTariff?.fast_bands?{...modelTariff,bands:modelTariff.fast_bands}:undefined):modelTariff;
  if(catalog!=='openai'||!snapshot||!tariff||tariff.bands.length!==2||!tariff.bands.every(band=>band.min_input_tokens===undefined))return tariff;
 
  // Older OpenAI snapshots stored both prices but omitted the context boundary.
- // Use the next snapshot only when both tiers have the same labels and prices.
+ // Use the next snapshot only when both prices match for the requested speed.
  const snapshots=current.get(catalog);
  const next=snapshots?.[snapshots.indexOf(snapshot)-1];
  const newer=next&&Object.hasOwn(next.data.models,id)?next.data.models[id]:undefined;
- const boundary=newer?.bands[1]?.min_input_tokens;
- if(newer?.bands.length!==2||newer.bands[0].min_input_tokens!==0||boundary===undefined||!Number.isSafeInteger(boundary)||boundary<=0)return tariff;
- const sameBands=tariff.bands.every((band,index)=>JSON.stringify(band.rates)===JSON.stringify(newer.bands[index].rates));
+ const bands=fast?newer?.fast_bands:newer?.bands;
+ const boundary=bands?.[1]?.min_input_tokens;
+ if(bands?.length!==2||bands[0].min_input_tokens!==0||boundary===undefined||!Number.isSafeInteger(boundary)||boundary<=0)return tariff;
+ const sameBands=tariff.bands.every((band,index)=>isDeepStrictEqual(band.rates,bands[index].rates));
  if(!sameBands)return tariff;
  const [standard,long]=tariff.bands;
  return {...tariff,bands:[{...standard,min_input_tokens:0},{...long,min_input_tokens:boundary}]};
@@ -230,7 +230,7 @@ function parseCodex(text:string):PricingData{
  return {models,speeds};
 }
 
-function parseOpenAiTable(text:string,heading:string,threshold:string|undefined):PricingData['models']{
+function parseOpenAiTable(text:string,heading:string,threshold:number|undefined):PricingData['models']{
  const models:PricingData['models']={};
  const section=text.split(heading)[1]?.split(/\n### /)[0]??'';
  for(const [id,input,output,cached,,,longInput,longOutput,longCache] of rows(section)){
@@ -239,15 +239,31 @@ function parseOpenAiTable(text:string,heading:string,threshold:string|undefined)
   if(!model||models[model])continue;
   const rate=rates(decimals(input??''),decimals(cached??''),decimals(output??''));
   const long=rates(decimals(longInput??''),decimals(longCache??''),decimals(longOutput??''));
-  const boundary=threshold?Number(threshold)*1000+1:undefined;
   const limit=match?.[2];
-  if(rate)models[model]={bands:long?[{label:threshold?`≤ ${threshold}K 输入 Token`:'短上下文',rates:rate,min_input_tokens:boundary===undefined?undefined:0},{label:threshold?`> ${threshold}K 输入 Token`:'长上下文',rates:long,min_input_tokens:boundary}]:[{rates:rate,...limit?{max_input_tokens:Number(limit)*1000}:{}}]};
+  if(!rate)continue;
+  if(!long){
+   models[model]={bands:[{rates:rate,...limit?{max_input_tokens:Number(limit)*1000}:{}}]};
+   continue;
+  }
+  // A two-band quote without its cutoff would invalidate every daily allocation.
+  if(!threshold)throw Error('Missing OpenAI context threshold');
+  const label=threshold%1000===0?`${threshold/1000}K`:String(threshold);
+  models[model]={bands:[
+   {label:`≤ ${label} 输入 Token`,rates:rate,min_input_tokens:0},
+   {label:`> ${label} 输入 Token`,rates:long,min_input_tokens:threshold+1},
+  ]};
  }
  return models;
 }
 
 function parseOpenAI(text:string):PricingData{
- const threshold=/Long context:\s*>\s*(\d+)K input tokens/i.exec(text)?.[1];
+ const note=text.replaceAll('**','');
+ const short=/Use\s+Short\s+for\s+up\s+to\s+(\d{1,3}(?:,\d{3})+|\d+)\s+input tokens\.\s+Above that, use Long\b/i.exec(note)?.[1];
+ const long=/Long context:\s*>\s*(\d+)K input tokens/i.exec(note)?.[1];
+ const threshold=short?Number(short.replaceAll(',','')):long?Number(long)*1000:undefined;
+ if(threshold!==undefined&&(!Number.isSafeInteger(threshold+1)||threshold<=0||long&&Number(long)*1000!==threshold)){
+  throw Error('Invalid OpenAI context threshold');
+ }
  const models=parseOpenAiTable(text,'### Standard pricing data',threshold);
  const fastHeading=text.includes('### Fast pricing data')?'### Fast pricing data':'### Priority pricing data';
  const fast=parseOpenAiTable(text,fastHeading,threshold);

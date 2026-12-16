@@ -117,13 +117,20 @@ it('records bounded weekly samples without persisting unrelated account fields',
  await collectAccountStatus('native');vi.advanceTimersByTime(300000);await collectAccountStatus('native');
  const samples=getDb().prepare('SELECT * FROM codex_quota_samples').all();expect(samples).toHaveLength(2);expect(JSON.stringify(samples)).not.toContain('never-cache');
 });
-it('allocates the observed quota by each model’s displayed USD amount after both collectors finish',async()=>{
+it.each(['flat','tiered'])('allocates the observed quota by each model’s displayed USD amount with %s pricing',async kind=>{
  const {initAccountUsage,cachedAccountUsage,cachedGroupUsage}=await import('../src/services/agents/codex/account-usage.js');initAccountUsage();
  const {initModelPricing,pricingSources,refreshModelPricing}=await import('../src/services/agents/model-pricing.js');
  vi.stubEnv('TZ','UTC');
  vi.useFakeTimers();vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
  initModelPricing();
- const prices=`### Standard pricing data
+ const prices=kind==='tiered'?`Use **Short** for up to 272,000 input tokens. Above that, use **Long** where available.
+
+### Standard pricing data
+| gpt-6.1-sol | $2 | $10 | $0.10 | - | - | $4 | $15 | $0.20 |
+| gpt-6-luna | $0.10 | $0.50 | $0.01 | - | - | $0.20 | $0.75 | $0.02 |
+
+### Fast pricing data
+| gpt-6-luna | $0.20 | $1.00 | $0.02 | - | - | $0.40 | $1.50 | $0.04 |`:`### Standard pricing data
 | gpt-6.1-sol | $2 | $10 | $0.10 |
 | gpt-6-luna | $0.10 | $0.50 | $0.01 |
 

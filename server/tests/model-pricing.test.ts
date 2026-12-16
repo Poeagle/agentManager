@@ -1,4 +1,5 @@
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
+import {getDb} from '../src/db/index.js';
 import {createTestDatabase} from './helpers/database.js';
 import {startModelPricing,stopModelPricing,initModelPricing,parseHolidayNotice,pricingSnapshot,pricingSources,refreshModelPricing,estimatePublicApiCost,parseOfficialPricing} from '../src/services/agents/model-pricing.js';
 import {deepseekModelPricing,estimateDeepseekCost} from '../src/services/agents/deepseek-pricing.js';
@@ -166,6 +167,30 @@ Long context: >272K input tokens.`;
  expect(estimatePublicApiCost('openai','gpt-5.5',stamp,{...short,input_tokens:272001},undefined,'priority')).toBeNull();
 });
 
+it('keeps the last usable OpenAI prices if a refresh loses the context threshold',async()=>{
+ const at=epoch('2026-12-15T17:00:00Z');
+ const table=`### Standard pricing data
+| gpt-6.2-sol | $2 | $10 | $0.10 | - | - | $4 | $15 | $0.20 |
+
+### Fast pricing data
+| gpt-6.2-sol | $4 | $20 | $0.20 | - | - | $8 | $30 | $0.40 |`;
+ const sync=(note:string,time:number)=>refreshModelPricing(async url=>String(url)===pricingSources.openai
+  ?new Response(note+'\n'+table):new Response(null,{status:404}),undefined,time);
+ await sync('Long context: >272K input tokens.',at);
+ await sync('See the context pricing guide.',at+1);
+ await sync('Long context: >272K input tokens. Use Short for up to 300,000 input tokens. Above that, use Long.',at+1);
+ initModelPricing();
+ expect(pricingSnapshot('openai')?.checked).toBe(at);
+ await sync('Use **Short** for up to 300,000 input tokens. Above that, use **Long** where available.',at+2);
+ expect(pricingSnapshot('openai')?.checked).toBe(at+2);
+ const cost=(input_tokens:number,tier:string)=>estimatePublicApiCost('openai','gpt-6.2-sol',new Date(at+2).toISOString(),
+  {input_tokens,cached_input_tokens:0,output_tokens:0},undefined,tier)?.amount;
+ expect(cost(300000,'standard')).toBeCloseTo(0.6);
+ expect(cost(300001,'standard')).toBeCloseTo(1.200004,6);
+ expect(cost(300000,'priority')).toBeCloseTo(1.2);
+ expect(cost(300001,'fast')).toBeCloseTo(2.400008,6);
+});
+
 it('refreshes Gemini standard rates when the published price changes and preserves earlier estimates',async()=>{
  const id='gemini-3.8-flash';
  const document=`## Gemini 3.8 Flash {% id="${id}" %}
@@ -326,14 +351,20 @@ it.each([false,true])('recovers historical context thresholds only when both tar
  const after=epoch('2026-11-22T07:00:41Z');
  const row=(longInput:string)=>`### Standard pricing data
 | gpt-6.2-sol | $2 | $10 | $0.10 | $2.50 | $5 | ${longInput} | $15 | $0.20 |`;
- let document=row('$4');
+ // Simulate a persisted snapshot from before threshold validation.
+ const bands=[{rates:{input:2,cached:0.1,output:10}},{rates:{input:4,cached:0.2,output:15}}];
+ const legacy={bands,fast_bands:bands};
+ getDb().prepare('INSERT INTO agent_model_pricing VALUES (?,?,?,?)').run('openai',before,before,JSON.stringify({models:{'gpt-6.2-sol':legacy}}));
+ initModelPricing();
+ const standard=row(changed?'$5':'$4');
+ const document=standard+'\n\n'+standard.replace('Standard','Fast')+'\n\nLong context: >272K input tokens.';
  const fetcher:typeof fetch=async url=>String(url)===pricingSources.openai?new Response(document):new Response(null,{status:404});
- await refreshModelPricing(fetcher,undefined,before);
- document=row(changed?'$5':'$4')+'\n\nLong context: >272K input tokens.';
  await refreshModelPricing(fetcher,undefined,after);
  const use=(input_tokens:number)=>({input_tokens,cached_input_tokens:3564,output_tokens:1000});
  const estimate=(input:number)=>estimateProviderApiCost('https://gateway.example/v1',undefined,'gpt-6.2-sol',request,use(input));
- if(changed){expect(estimate(100075)).toBeNull();return;}
+ const fast=estimatePublicApiCost('openai','gpt-6.2-sol',request,use(272001),undefined,'priority');
+ if(changed){expect(estimate(100075)).toBeNull();expect(fast).toBeNull();return;}
+ expect(fast?.breakdown.input).toBeCloseTo(1.073748);
  expect(estimate(100075)?.breakdown.input).toBeCloseTo(0.193022);
  expect(estimate(100075)?.breakdown.cache).toBeCloseTo(0.0003564);
  expect(estimate(272000)?.breakdown.input).toBeCloseTo(0.536872);
