@@ -63,12 +63,6 @@ function MarkedText({ content, marks }: { content: string; marks: KnowledgeMark[
   return <>{parts}{content.slice(offset)}</>;
 }
 
-function ChangeLegend() {
-  return <div aria-label="变更颜色" className="mb-2 flex gap-3 text-xs">
-    {Object.entries(changeColors).map(([kind, { text, color }]) => <span key={kind} style={{ color }}>{text}</span>)}
-  </div>;
-}
-
 function ChangedKeywords({ keywords, marks }: { keywords: string[]; marks: KnowledgeMark[] }) {
   const starts = [0];
   for (const keyword of keywords) starts.push(starts.at(-1)! + keyword.length + 1);
@@ -90,11 +84,8 @@ function KnowledgeContentDialog({ tabId, change, projectId, projectPath, onClose
       endpoint={knowledgeApi.tabChangeFiles(tabId, change)} download
       renderContent={(file, content) => file === 'SKILL.md' && content === data.after && marks
         ? <MarkedText content={content} marks={marks.body} /> : content}
-      renderLayout={(children, path) => <KnowledgeFileDialog title={change.title} path={path ?? data.body_path} onClose={onClose} wide>
-        {marks && <>
-          {(marks.body.length > 0 || marks.keywords.length > 0) && <ChangeLegend />}
-          {marks.keywords.length > 0 && <ChangedKeywords keywords={data.keywords ?? []} marks={marks.keywords} />}
-        </>}
+      renderLayout={(children, path, toolbar) => <KnowledgeFileDialog toolbar={toolbar} title={change.title} path={path ?? data.body_path} onClose={onClose} wide>
+        {marks && marks.keywords.length > 0 && <ChangedKeywords keywords={data.keywords ?? []} marks={marks.keywords} />}
         {children}
       </KnowledgeFileDialog>} />;
   }

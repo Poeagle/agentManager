@@ -6,6 +6,7 @@ import { followDocumentLink, scrollDocumentFragment } from '../lib/document-link
 import { KnowledgeFilePath } from './KnowledgeFilePath';
 import { PlainCodeBlock } from './MarkdownContent';
 import { MarkdownFileView } from './MarkdownFileView';
+import './SkillPackagePreview.css';
 
 interface SkillFile { name: string; path: string; children?: SkillFile[] }
 
@@ -36,7 +37,7 @@ function FileTree({ nodes, selected, onSelect }: { nodes: SkillFile[]; selected:
         <FileTree nodes={node.children} selected={selected} onSelect={onSelect} />
       </details> : <button type="button" onClick={() => onSelect(node.path)} aria-current={selected === node.path ? 'page' : undefined}
         className="flex min-h-[32px] w-full min-w-0 items-center gap-1.5 rounded p-[4px_6px] text-left [overflow-wrap:anywhere]"
-        style={selected === node.path ? { background: 'var(--ops-primary-soft)', color: 'var(--accent)' } : undefined}>
+        style={selected === node.path ? { background: 'var(--ops-primary-soft, color-mix(in srgb, var(--accent) 10%, transparent))', color: 'var(--accent)' } : undefined}>
         <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />{node.name}
       </button>}
     </li>)}
@@ -59,11 +60,12 @@ export function CollaborationSkillPanel() {
 
 export function SkillPackagePreview({ endpoint, ownerKey, download, renderLayout, renderContent }: {
   endpoint: string; ownerKey?: string; download?: boolean;
-  renderLayout?: (content: ReactNode, filePath?: string) => ReactNode;
+  renderLayout?: (content: ReactNode, filePath: string | undefined, toolbar: ReactNode) => ReactNode;
   renderContent?: (file: string, content: string) => ReactNode;
 }) {
   const [selection, setSelection] = useState<{ file: string; openCount: number; fragment?: string }>({ file: 'SKILL.md', openCount: 0 });
   const { file, openCount, fragment } = selection;
+  const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null);
   const contentPane = useRef<HTMLElement>(null);
   const select = (path: string, fragment?: string) =>
     setSelection(current => ({ file: path, openCount: current.openCount + 1, fragment }));
@@ -93,28 +95,26 @@ export function SkillPackagePreview({ endpoint, ownerKey, download, renderLayout
   );
   const failure = manifest.isError ? manifest : document.isError ? document : null;
 
-  const gridSize = renderLayout ? 'md:h-[calc(100dvh-8rem)]' : 'min-h-0 flex-1 max-md:grid-rows-[auto_minmax(0,1fr)]';
-  const contentScroll = renderLayout ? 'md:overflow-y-auto md:overscroll-contain' : 'agent-docs-file overflow-y-auto overscroll-contain';
-  const panel = <div className={renderLayout ? 'min-w-0 text-sm' : 'page-content flex h-full min-w-0 flex-col'}>
+  const panel = <div className={renderLayout ? 'flex min-h-0 min-w-0 flex-1 flex-col text-sm' : 'page-content flex h-full min-w-0 flex-col'}>
     {manifest.isPending && <p role="status">正在加载文件目录…</p>}
     {failure && <div role="alert" className="mb-2 flex flex-wrap items-center gap-2">
       <span>加载失败。{failure.error?.message}</span>
       <button type="button" className="underline" onClick={() => { void failure.refetch(); }}>重试</button>
     </div>}
-    {manifest.data && !(granted && manifest.isError) && <div className={`grid min-w-0 gap-3 md:grid-cols-[minmax(10rem,15rem)_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)] ${gridSize}`}>
-      <nav aria-label={`${manifest.data.root} 文件目录`} className="min-h-0 min-w-0 max-h-[35dvh] self-start overflow-y-auto overscroll-contain rounded border p-2 md:max-h-full" style={{ borderColor: 'var(--border)' }}>
+    {manifest.data && !(granted && manifest.isError) && <div className="grid min-h-0 min-w-0 flex-1 gap-4 max-md:grid-rows-[auto_minmax(0,1fr)] md:grid-cols-[minmax(10rem,15rem)_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)]">
+      <nav aria-label={`${manifest.data.root} 文件目录`} className="min-h-0 min-w-0 max-h-[30dvh] overflow-y-auto overscroll-contain rounded-md border bg-[var(--bg-secondary)] p-2 md:max-h-full" style={{ borderColor: 'var(--border)' }}>
         <details open>
           <summary className="cursor-pointer font-semibold"><FolderOpen className="mx-1 inline h-4 w-4" aria-hidden="true" />{manifest.data.root}/</summary>
           <FileTree nodes={buildTree(manifest.data.files)} selected={file} onSelect={select} />
         </details>
       </nav>
-      <section ref={contentPane} className={`min-h-0 min-w-0 ${contentScroll}`} tabIndex={0} aria-label="文件内容">
+      <section ref={contentPane} className="skill-package-file min-h-0 min-w-0 overflow-y-auto overscroll-contain" tabIndex={0} aria-label="文件内容">
         {(!markdown || document.data?.content == null) && filePath}
         {document.isLoading && <p role="status">正在加载文件…</p>}
         {document.data && !(granted && document.isError) && (document.data.content === null
           ? <p className="text-sm">此文件可下载后查看。 {download && <a className="underline" href={`/api${fileEndpoint}&download=1`}>下载文件</a>}</p>
           : markdown
-          ? <MarkdownFileView key={openCount} filePath={filePath} content={document.data.content}
+          ? <MarkdownFileView key={openCount} toolbarHost={renderLayout ? toolbarHost : undefined} filePath={filePath} content={document.data.content}
             previewContent={document.data.content.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')}
             sourceContent={renderContent?.(file, document.data.content)}
             components={{
@@ -137,5 +137,6 @@ export function SkillPackagePreview({ endpoint, ownerKey, download, renderLayout
       </section>
     </div>}
   </div>;
-  return renderLayout ? renderLayout(panel, document.data?.file_path) : panel;
+  return renderLayout ? renderLayout(panel, document.data?.file_path,
+    <div ref={setToolbarHost} className="flex shrink-0 text-sm empty:hidden [&>button]:min-h-8" />) : panel;
 }

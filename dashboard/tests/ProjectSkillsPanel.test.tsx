@@ -70,7 +70,7 @@ beforeEach(() => {
   vi.mocked(fetchJSON).mockImplementation(async (endpoint) => {
     if (endpoint.startsWith('/knowledge?')) return { items: [], can_write: true, can_recover_drafts: false, can_promote: false };
     const file = new URL(endpoint, 'http://test.invalid').searchParams.get('file');
-    return file ? { content: '# Read on demand', file_path: `/fixture/${file}` } : { root: 'Skill', files: ['SKILL.md', 'references/guide.md'] };
+    return file ? { content: '# Read on demand', file_path: `/fixture/${file}` } : { root: 'Skill', files: ['SKILL.md', 'references/guide.md', 'script.py'] };
   });
 });
 
@@ -100,12 +100,17 @@ describe('Platform Skill library', () => {
     await user.click(await screen.findByRole('button', { name: '查看 React Helper', exact: true }));
     expect(await screen.findByRole('heading', { name: 'Read on demand' })).toBeInTheDocument();
     expect(fetchJSON).toHaveBeenCalledWith('/skills/library/personal/fixture-package?file=SKILL.md', expect.anything());
-    await user.click(screen.getByRole('button', { name: '查看源码' }));
+    const header = within(screen.getByRole('dialog', { name: 'React Helper' }).querySelector('header')!);
+    await user.click(header.getByRole('button', { name: '查看源码' }));
+    expect(header.getByRole('button', { name: '返回预览' })).toBeVisible();
     expect(screen.getByText('# Read on demand')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'SKILL.md', exact: true }));
     expect(screen.getByRole('heading', { name: 'Read on demand' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'guide.md' }));
     expect(await screen.findByText('/fixture/references/guide.md')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'script.py' }));
+    expect(await screen.findByText('/fixture/script.py')).toBeInTheDocument();
+    expect(header.queryByRole('button', { name: /查看源码|返回预览/ })).not.toBeInTheDocument();
 
     vi.mocked(api.skills.library).mockResolvedValue({ skills: [builtin] });
     panel.rerender(<QueryClientProvider client={client}>{view('project-two', 'other')}</QueryClientProvider>);

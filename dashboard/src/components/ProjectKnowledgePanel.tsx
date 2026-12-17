@@ -155,7 +155,7 @@ export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
     if (!editor && kind === 'skill' && entry && !entry.archived && !legacyDraftId) {
       const endpoint = knowledgeApi.skillFiles(scope, projectId, entry.id, selection?.owner_id);
       detailDialog = <SkillPackagePreview key={endpoint} endpoint={endpoint} ownerKey={String(entry.revision)} download
-        renderLayout={(content, path) => <KnowledgeFileDialog title={detailTitle} path={path ?? detail.data?.body_path} onClose={resetSelection} wide>
+        renderLayout={(content, path, toolbar) => <KnowledgeFileDialog toolbar={toolbar} title={detailTitle} path={path ?? detail.data?.body_path} onClose={resetSelection} wide>
           {actions}{reads}{content}{provenance}
         </KnowledgeFileDialog>} />;
     } else {

@@ -1,0 +1,31 @@
+.skill-file-dialog > header {
+  padding-block: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.skill-file-dialog > header h3 { line-height: 2rem; }
+.skill-file-dialog > div {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  padding-top: 12px;
+  overflow: clip;
+}
+.skill-file-dialog .skill-package-file { padding-bottom: 2px; }
+.skill-file-path { max-width: 56%; }
+@media (max-width: 767px) {
+  .skill-file-dialog > header { flex-wrap: wrap; gap: 8px; }
+  .skill-file-path { order: 1; flex-basis: 100%; max-width: 100%; }
+}
+
+/* Fill the file pane while keeping the table header and source controls visible. */
+.skill-package-file {display:flex;flex-direction:column;}
+.skill-package-file > .markdown-preview:has(> .conversation-table-scroll:last-child),
+.skill-package-file > .conversation-code {
+  display:flex; flex-direction:column; flex:1; min-height:0;
+}
+.skill-package-file > .markdown-preview > .conversation-table-scroll:last-child {
+  max-height:none; min-height:min(9rem,30dvh); margin-bottom:0;
+}
+.skill-package-file > .markdown-preview > :not(:last-child) {flex-shrink:0;}
+.skill-package-file > .conversation-code {margin:0;}
+.skill-package-file > .conversation-code[data-language] > pre {flex:1;max-height:none;}
