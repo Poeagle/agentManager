@@ -11,6 +11,35 @@ vi.mock('../src/components/FileExplorer',()=>({FileExplorer:({openFileRequest}:{
   <div data-testid="source-preview" data-line={openFileRequest.position?.line} data-column={openFileRequest.position?.column}>{openFileRequest.path}</div>}));
 const props={messageId:'message',projectId:'project',projectPath:'/work/project',onNavigate:()=>{}};
 describe('conversation Markdown',()=>{
+  it('typesets the throughput fraction once when streaming closes and when history opens',()=>{
+    const start='理论吞吐量只有：\n\\[\n\\frac{100B}{0.01s}=100KB/s';
+    const content=start+'\n\\]\n即使拥有万兆网卡也无法充分利用带宽。';
+    const view=render(<ConversationMarkdown {...props} streaming content={start}/>);
+    expect(view.container.querySelector('math')).toBeNull();
+    for(const streaming of [true,false]){
+      view.rerender(<ConversationMarkdown {...props} streaming={streaming} content={content}/>);
+      expect(view.container.querySelectorAll('math[display="block"] mfrac')).toHaveLength(1);
+      expect(view.container.querySelector('annotation')).toHaveTextContent('\\frac{100B}{0.01s}=100KB/s');
+      expect(view.container).toHaveTextContent('即使拥有万兆网卡');
+    }
+  });
+  it('keeps math separate from Markdown code, links, prices and ordinary brackets',()=>{
+    const content='\\(a_1+b_2\\) 和 $$x^2$$、$y$、$10 到 $20、[说明]、[链接](https://example.com)\n\n`\\(x\\)`\n\n```tex\n\\[x\\]\n```';
+    const {container}=render(<ConversationMarkdown {...props} content={content}/>);
+    expect(container.querySelectorAll('math')).toHaveLength(3);
+    expect(container.querySelectorAll('msub')).toHaveLength(2);
+    expect(container).toHaveTextContent('$10 到 $20、[说明]');
+    expect(screen.getByRole('link',{name:'链接'})).toBeVisible();
+    expect(screen.getByText('\\(x\\)')).toBeVisible();
+    expect(screen.getByLabelText('代码内容')).toHaveTextContent('\\[x\\]');
+  });
+  it('preserves invalid TeX and heading offsets alongside a single-line display formula',()=>{
+    const content='\\[ \\frac{100B}{0.01s}=100KB/s \\]\n\n\\(\\frac{1}\\)\n\n## 速度';
+    const {container}=render(<ConversationMarkdown {...props} content={content}/>);
+    expect(container.querySelectorAll('.katex-display .mfrac')).toHaveLength(1);
+    expect(container).toHaveTextContent('\\(\\frac{1}\\)');
+    expect(screen.getByRole('heading')).toHaveAttribute('id','chat-message-section-'+content.indexOf('##'));
+  });
   beforeEach(()=>{
     vi.spyOn(apiModule,'fetchJSON').mockImplementation(async url=>({
       path:new URL(url,'http://test').searchParams.get('path'),type:'file'

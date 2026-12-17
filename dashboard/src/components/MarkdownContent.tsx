@@ -1,6 +1,9 @@
 import {Children, createContext, isValidElement, lazy, memo, Suspense, useContext, useEffect, useMemo, useState, type ReactNode} from 'react';
 import ReactMarkdown, {type Components, type Options} from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import katex from 'katex';
+import 'katex/dist/katex.min.css';
+import {conversationMath} from '../lib/conversation-math';
 import {Check, Copy, Download, Maximize2, WrapText} from 'lucide-react';
 import {conversationCjkStrong} from '../lib/conversation-cjk-strong';
 import {copyConversationText} from '../lib/conversation-clipboard';
@@ -30,6 +33,21 @@ export function ScrollableTable({children, columns}: {children: ReactNode; colum
 }
 
 const commonComponents: Components = {
+  span: ({node, children, className, ...props}) => {
+    if (className !== 'conversation-math' || typeof children !== 'string') {
+      return <span {...props} className={className}>{children}</span>;
+    }
+    const displayMode = children.startsWith('\\[') || children.startsWith('$$');
+    const width = !displayMode && children.startsWith('$') ? 1 : 2;
+    const source = children.slice(width, -width).trim();
+    if (!source) return children;
+    try {
+      const html = katex.renderToString(source, {displayMode, trust: false, maxSize: 20, maxExpand: 500});
+      return <span className={className} dangerouslySetInnerHTML={{__html: html}}/>;
+    } catch {
+      return children;
+    }
+  },
   table: ({children}) => <ScrollableTable>{children}</ScrollableTable>,
   pre: ({children, className}) => {
     const child = Children.toArray(children).find(element => isValidElement(element));
@@ -45,7 +63,7 @@ const commonComponents: Components = {
 
 // Only conversation segments opt into workspace path detection and attachment resolution.
 export function MarkdownContent({children, components, remarkPlugins, ...options}: Options) {
-  return <ReactMarkdown {...options} skipHtml remarkPlugins={[remarkGfm, conversationCjkStrong, ...(remarkPlugins ?? [])]}
+  return <ReactMarkdown {...options} skipHtml remarkPlugins={[remarkGfm, conversationMath, conversationCjkStrong, ...(remarkPlugins ?? [])]}
     components={{...commonComponents, ...components}}>{children}</ReactMarkdown>;
 }
 

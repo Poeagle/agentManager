@@ -1061,3 +1061,10 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
 .session-chat[data-presentation=notification] .session-chat-controls-slot{flex:1 0 100%;order:4;padding-top:6px;border-top:1px solid var(--border);justify-content:flex-start}
 .session-chat[data-presentation=notification] .session-chat-status[hidden]{display:none}
 @container(max-width:500px){.session-chat[data-presentation=notification] .session-chat-send-hint{display:none}}
+
+.conversation-math .katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  padding-block: .2em;
+  margin-block: .4em;
+}
