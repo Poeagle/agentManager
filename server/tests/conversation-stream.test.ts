@@ -530,10 +530,32 @@ describe('native Codex conversation streaming',()=>{
     });
     expect(submissions).toEqual([]);
     const catalog = vi.fn().mockResolvedValue('Latest full catalog');
-    await submitStreamingCodexInput('connected-thread', 'continue', undefined, [], undefined, false, false, catalog);
+    await submitStreamingCodexInput('connected-thread', 'continue', undefined, [], undefined, false, false, {load:catalog, recordGuidance:undefined});
     expect(catalog).not.toHaveBeenCalled();
     expect(requests.filter(method => method === 'thread/inject_items')).toHaveLength(1);
     expect(submissions).toHaveLength(1);
+  });
+  it('refreshes recording guidance before the next managed turn on a loaded thread', async () => {
+    const identity = '<octoally_tab_identity>\nPlatform agent identity: {}\n';
+    const guidance = '<octoally_record_guidance>\n' + AGENT_FEEDBACK_PROMPT + '\n</octoally_record_guidance>';
+    const before = identity + '</octoally_tab_identity>';
+    const after = identity + guidance + '\n</octoally_tab_identity>';
+    await configureStreamingPlatformSkills('connected-thread', before, false);
+    requestParams.length = requests.length = 0;
+
+    const catalog = vi.fn().mockResolvedValue(after);
+    const continueWork = (text: string) => submitStreamingCodexInput('connected-thread', text, undefined, [],
+      undefined, false, false, {load:catalog, recordGuidance:guidance});
+    await continueWork('scheduled patrol');
+    await continueWork('usual follow-up');
+
+    expect(catalog).toHaveBeenCalledOnce();
+    const update = requestParams.find(frame => frame.method === 'thread/inject_items');
+    expect(update?.params.items[0]).toMatchObject({role:'developer', content:[{text:after}]});
+    expect(requestParams.indexOf(update!)).toBeLessThan(requestParams.findIndex(frame => frame.method === 'turn/start'));
+    expect(requests).not.toContain('thread/resume');
+    expect(requests).not.toContain('turn/interrupt');
+    expect(submissions.map(turn => turn.input[0].text)).toEqual(['scheduled patrol', 'usual follow-up']);
   });
   it('recovers a missed Codex notice before submitting the next user message', async () => {
     await configureStreamingPlatformSkills('retry-thread', 'Startup catalog', false);
@@ -541,7 +563,7 @@ describe('native Codex conversation streaming',()=>{
     await expect(notifyStreamingKnowledge('retry-thread', 'Missed update')).rejects.toThrow();
     persistFailure = false;
     const catalog = vi.fn().mockResolvedValue('Latest catalog after missed update');
-    await submitStreamingCodexInput('retry-thread', 'continue', undefined, [], undefined, false, false, catalog);
+    await submitStreamingCodexInput('retry-thread', 'continue', undefined, [], undefined, false, false, {load:catalog, recordGuidance:undefined});
     expect(catalog).toHaveBeenCalledOnce();
     expect(requestParams.findLast(frame => frame.method === 'thread/inject_items')?.params.items[0].content[0].text)
       .toBe('Latest catalog after missed update');

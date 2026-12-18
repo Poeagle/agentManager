@@ -285,7 +285,11 @@ describe('Claude Agent SDK runtime',()=>{
     const suffix = '\n</octoally_record_guidance>\n</octoally_tab_identity>';
     const oldPrompt = prefix + '只记录影响明显且尚待改进的事项。' + suffix;
     const currentPrompt = prefix + AGENT_FEEDBACK_PROMPT + suffix;
-    const runtime = ensureClaudeRuntime(session, '/tmp', undefined, undefined, true, null, undefined, undefined, currentPrompt, oldPrompt);
+    const runtime = ensureClaudeRuntime(session, '/tmp', undefined, undefined, true, null, undefined, undefined, oldPrompt, oldPrompt);
+    const currentGuidance = '<octoally_record_guidance>\n' + AGENT_FEEDBACK_PROMPT + '\n</octoally_record_guidance>';
+    expect(runtime.hasPlatformKnowledge(currentGuidance)).toBe(false);
+    runtime.configurePlatformContext(undefined, undefined, [], currentPrompt, oldPrompt);
+    expect(runtime.hasPlatformKnowledge(currentGuidance)).toBe(true);
     await runtime.submit('continue work');
     await vi.waitFor(() => expect(runtime.runtime().state).toBe('idle'));
     expect(sdk.queries[0].options.systemPrompt.append).toBe(currentPrompt);

@@ -166,11 +166,12 @@ export const claudeAdapter: AgentDefinition = {
     },
     submit: async (context, text, clientId, attachments, options) => {
       const { sessionPlatformTools, saveManagedKnowledgeContext, managedPlatformPrefix } = await import('../session.js');
+      const { agentDocsRecordGuidance } = await import('../../agent-docs.js');
       const nativeId = requireNative(context);
       const sdk = await import('./sdk-runtime.js');
       const existing = sdk.claudeRuntime(nativeId);
       if (options?.afterCurrentTurn && !existing) return false;
-      const platform = await sessionPlatformTools(context.session, !existing?.hasPlatformKnowledge());
+      const platform = await sessionPlatformTools(context.session, !existing?.hasPlatformKnowledge(agentDocsRecordGuidance(context.session)));
       const prefix = managedPlatformPrefix(context.session.id, nativeId, platform.platformToolInstructions);
       const submit = (runtime: NonNullable<typeof existing>) => {
         saveManagedKnowledgeContext({ ...context, ...platform }, nativeId);

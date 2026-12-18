@@ -323,9 +323,9 @@ Codex 压缩记录中的 `replacement_history` 是模型后续使用的上下文
 
 ## Agent 协作 Skill
 
-平台在受管 Claude SDK 会话和通过 App Server 管理的 Codex 线程初始化时配置本机 MCP。Claude 在启动或恢复 SDK 查询时加载工具。Codex 在创建、新开和冷恢复时接收线程级配置，已加载的线程可能继续使用启动时发现的工具清单。平台外会话即便共用同一个 Codex App Server，也不会收到这份配置。六个 MCP 工具通过当前 agent 凭据复用现有 API 的授权和结果语义。查询可按各工具支持的参数选择可访问项目。写操作遵守相应项目和资源授权。具体动作见 [MCP 工具](../server/src/data/agent-skills/agent-docs/references/mcp.md)。
+平台在受管 Claude SDK 会话和通过 App Server 管理的 Codex 线程初始化时配置本机 MCP。Claude 在启动或恢复 SDK 查询时加载工具。Codex 在创建、新开和冷恢复时接收线程级配置。Codex App Server 0.177.4 默认让已加载线程继续使用现有 MCP 连接的工具清单。续轮、Web 服务热加载和原生 MCP 配置重载均可能保留旧声明。原线程自然卸载后，正常恢复同一个原生会话会重新发现工具。期间可用兼容调用提交反馈。平台外会话即便共用同一个 Codex App Server，也不会收到这份配置。六个 MCP 工具通过当前 agent 凭据复用现有 API 的授权和结果语义。查询可按各工具支持的参数选择可访问项目。写操作遵守相应项目和资源授权。具体动作见 [MCP 工具](../server/src/data/agent-skills/agent-docs/references/mcp.md)。
 
-`launch.notifyPlatformKnowledge` 将平台鉴权后的条目变更送入原生会话。Codex 通过开发者消息追加变更，Claude 在下一条 SDK 输入附加待送变更。适配器在正常续聊时复用已有的发现目录。启动、会话上下文丢失或可靠投递失败后，适配器按当前权限恢复目录。
+`launch.notifyPlatformKnowledge` 将平台鉴权后的条目变更送入原生会话。Codex 通过开发者消息追加变更，Claude 在下一条 SDK 输入附加待送变更。适配器在正常续聊时复用已有的发现目录，并在提交输入前核对当前的记录指引。指引随版本或授权变化时，按该轮的权限更新模型上下文。启动、会话上下文丢失或可靠投递失败后，适配器按当前权限恢复目录。
 
 「平台管理 → 集成 → agent-docs」展示内置 [agent-docs](../server/src/data/agent-skills/agent-docs/SKILL.md) 的目录树。Agent API 读取权限允许查看包中的 Markdown 和脚本。文件按选择加载，正文和参考随服务端构建打包。技能目录由平台管理，不参与外部客户端的全局技能扫描。
 

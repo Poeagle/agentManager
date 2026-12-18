@@ -23,7 +23,12 @@
 }
 ```
 
-成功返回 `record.id`、`record.filename` 和 `record.revision`。平台绑定当前用户、项目、agent 和原生会话，渠道调用还能绑定来源消息。会话卡片按原生会话归属显示。工具表尚无 `feedback` 时，用 `platform_api` 的 `invoke_tool`，传 `tool: "feedback"`，把上面的 JSON 放在 `arguments`。
+成功返回 `record.id`、`record.filename` 和 `record.revision`。平台绑定当前用户、项目、agent 和原生会话，渠道调用还能绑定来源消息。会话卡片按原生会话归属显示。工具表尚无 `feedback` 时，沿用本会话，通过 `platform_api` 的 `invoke_tool` 提交。读取回执时沿用同一入口，将返回的记录 ID 传给 `read`。
+
+```jsonl
+{"action":"invoke_tool","tool":"feedback","arguments":{"action":"record","happened":"同一表格修复后外层滚动条再次出现","impact":"用户需要再次提醒并等待修正","evidence":"验收截图和覆盖外层滚动的回归用例"}}
+{"action":"invoke_tool","tool":"feedback","arguments":{"action":"read","scope":"mine","record_id":"RECORD_ID"}}
+```
 
 结果未知时在同一来源用原参数重试。省略 `request_id` 时，同一来源与相同三项正文共用一次写入。记录一件三项正文完全相同的独立事件时可提供新的 `request_id`。线索正文合计最多 7 KiB。
 

@@ -24,6 +24,7 @@ import {codexMessagePhase} from './text.js';
 import {CODEX_REASONING_LIMIT,CODEX_REASONING_PARTS,codexReasoningParts,codexReasoningText} from './reasoning.js';
 import {codexPlatformToolConfig} from './commands.js';
 import {getDb} from '../../../db/index.js';
+import {platformRecordGuidance} from '../../../shared/conversation-context.js';
 import {setLiveCodexRuntime,clearLiveCodexRuntime,rememberLiveCodexInput,liveCodexInput,rememberCodexQuestionReply,syncQueuedCodexQuestionReplies} from './runtime-signals.js';
 import type {CodexState} from './runtime.js';
 
@@ -162,20 +163,20 @@ export async function createStreamingCodexThread(cwd:string,task:string,preferen
   });
 }
 
-const platformContextFingerprints = new Map<string, string>();
+const platformContextFingerprints = new Map<string, {hash: string; recordGuidance: string | undefined}>();
 const platformContextUpdates = new Map<string, Promise<void>>();
 const contextHash = (text: string) => createHash('sha256').update(text).digest('hex');
 
 function storedContextHash(key: string) {
   const cached = platformContextFingerprints.get(key);
-  if (cached) return cached;
+  if (cached) return cached.hash;
   try {
     return (getDb().prepare('SELECT content_hash FROM shared_resource_injections WHERE scope_key=?').get(key) as { content_hash: string } | undefined)?.content_hash;
   } catch { /* A file-only adapter has no platform journal. */ }
 }
 
-function rememberContextHash(key: string, hash: string) {
-  platformContextFingerprints.set(key, hash);
+function rememberContextHash(key: string, hash: string, instructions: string) {
+  platformContextFingerprints.set(key, {hash, recordGuidance: platformRecordGuidance(instructions)});
   if (platformContextFingerprints.size > 1000) platformContextFingerprints.delete(platformContextFingerprints.keys().next().value!);
   try {
     getDb().prepare('INSERT INTO shared_resource_injections(scope_key,content_hash) VALUES(?,?) ON CONFLICT(scope_key) DO UPDATE SET content_hash=excluded.content_hash').run(key, hash);
@@ -186,14 +187,6 @@ async function queuePlatformContextUpdate(key: string, update: () => Promise<voi
   const work = (platformContextUpdates.get(key) ?? Promise.resolve()).catch(() => {}).then(update);
   platformContextUpdates.set(key, work);
   try { await work; } finally { if (platformContextUpdates.get(key) === work) platformContextUpdates.delete(key); }
-}
-
-async function updateContextHash(key: string, hash: string, update: () => Promise<void>) {
-  await queuePlatformContextUpdate(key, async () => {
-    if (platformContextFingerprints.get(key) === hash) return;
-    if (storedContextHash(key) !== hash) await update();
-    rememberContextHash(key, hash);
-  });
 }
 
 async function injectDeveloperContext(request: CodexRequest, threadId: string, text: string) {
@@ -215,7 +208,7 @@ export async function configureStreamingPlatformSkills(threadId: string, instruc
   const key = platformSkillContextKey(threadId);
   const hash = contextHash(instructions);
   if (storedContextHash(key) === hash) {
-    if (!platformContextFingerprints.has(key)) rememberContextHash(key, hash);
+    if (!platformContextFingerprints.has(key)) rememberContextHash(key, hash, instructions);
     return;
   }
   await withCodexConnection(async request => {
@@ -226,8 +219,13 @@ export async function configureStreamingPlatformSkills(threadId: string, instruc
 
 /** Use the same persisted platform context on launch and on recovery after compaction. */
 export async function injectCodexPlatformSkills(request: CodexRequest, threadId: string, instructions: string) {
-  await updateContextHash(platformSkillContextKey(threadId), contextHash(instructions),
-    () => injectDeveloperContext(request, threadId, instructions));
+  const key = platformSkillContextKey(threadId);
+  const hash = contextHash(instructions);
+  await queuePlatformContextUpdate(key, async () => {
+    if (platformContextFingerprints.get(key)?.hash === hash) return;
+    if (storedContextHash(key) !== hash) await injectDeveloperContext(request, threadId, instructions);
+    rememberContextHash(key, hash, instructions);
+  });
 }
 
 export async function notifyStreamingKnowledge(threadId: string, notice: string) {
@@ -274,6 +272,7 @@ export async function stopStreamingCodexTurn(threadId:string,turnId:string):Prom
 /** Conversation text goes to the same engine, independently of terminal UI
  * menus, focus, and transport suspension. Embedded CLIs retain their PTY path. */
 type SubmissionResult=boolean|'queued';
+type PlatformSkillInstructions = string | {load: () => Promise<string | undefined>; recordGuidance: string | undefined};
 const acceptedInputs=new Map<string,{promise:Promise<SubmissionResult>;fingerprint:string}>();
 const submissionRetryDelays=[100,200,400,800,1600] as const;
 
@@ -288,7 +287,7 @@ async function readCodexSubmissionReceipt(threadId:string,clientId:string):Promi
   });
 }
 
-export function submitStreamingCodexInput(threadId:string,text:string,clientId?:string,attachments:ConversationAttachment[] = [], confirmReconnect?: () => void, afterCurrentTurn = false, immediate = false, skillInstructions?: string | (() => Promise<string | undefined>), recoverManagedThread?: ManagedThreadRecovery):Promise<SubmissionResult> {
+export function submitStreamingCodexInput(threadId:string,text:string,clientId?:string,attachments:ConversationAttachment[] = [], confirmReconnect?: () => void, afterCurrentTurn = false, immediate = false, skillInstructions?: PlatformSkillInstructions, recoverManagedThread?: ManagedThreadRecovery):Promise<SubmissionResult> {
   const identity=clientId||randomUUID(),key=JSON.stringify([currentCodexEngine().socket,threadId,identity]),fingerprint=JSON.stringify([text,attachments,afterCurrentTurn,immediate]);
   const existing=acceptedInputs.get(key);if(existing)return existing.fingerprint===fingerprint?existing.promise:Promise.reject(new CodexRpcError('Client input identity has different contents'));
   let dispatched=false;
@@ -312,9 +311,15 @@ export function submitStreamingCodexInput(threadId:string,text:string,clientId?:
     }
     const key = platformSkillContextKey(threadId);
     await platformContextUpdates.get(key)?.catch(() => {});
-    const catalog = typeof skillInstructions === 'function'
-      ? platformContextFingerprints.has(key) ? undefined : await skillInstructions()
-      : skillInstructions;
+    let catalog: string | undefined;
+    if (typeof skillInstructions === 'object') {
+      const cached = platformContextFingerprints.get(key);
+      // A loaded thread can outlive a release or a read-only channel report.
+      if (!cached || cached.recordGuidance !== skillInstructions.recordGuidance)
+        catalog = await skillInstructions.load();
+    } else {
+      catalog = skillInstructions;
+    }
     if (catalog) {
       confirmTarget?.();
       await injectCodexPlatformSkills(request, threadId, catalog);

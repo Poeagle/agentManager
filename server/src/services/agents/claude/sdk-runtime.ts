@@ -271,8 +271,9 @@ class ClaudeRuntime {
     this.setPlatformPrefix(systemPlatformInstructions);
   }
 
-  hasPlatformKnowledge() {
-    return this.platformInstructions !== undefined && this.sentPlatformNotices !== undefined;
+  hasPlatformKnowledge(recordGuidance: string | undefined) {
+    return this.platformInstructions !== undefined && this.sentPlatformNotices !== undefined &&
+      platformRecordGuidance(this.platformInstructions) === recordGuidance;
   }
 
   notifyPlatformKnowledge(update: KnowledgeNoticeBatch) {

@@ -119,15 +119,21 @@ export function authenticatedPlatformTab<T extends AgentSession>(header: string 
   if (session?.created_by_user_id && verifyAgentDocsToken(session, match[2])) return session;
 }
 
+export function agentDocsRecordGuidance(session: AgentSession) {
+  if (agentDocsAllowed(session, 'write'))
+    return recordGuidance(!deniedFeature(featureLimits(session.created_by_user_id!), ['feedback'], 'write'));
+}
+
 export function agentDocsTabInstructions(session: AgentSession) {
   if (!agentDocsAllowed(session)) return;
   const identity = JSON.stringify({ source_tab_id: session.id, project_id: session.project_id })
     .replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
   const artifactDirectory = tabArtifactDirectory(session.id!, true);
+  const guidance = agentDocsRecordGuidance(session);
   return [
     '<octoally_tab_identity>',
     `Platform agent identity: ${identity}`,
-    ...(agentDocsAllowed(session, 'write') ? [recordGuidance(!deniedFeature(featureLimits(session.created_by_user_id!), ['feedback'], 'write'))] : []),
+    ...(guidance ? [guidance] : []),
     '## 工作要求',
     '- **范围** 先查上下文和项目约定。明确任务直接做，复杂任务先复述目标和验收标准。发现更有价值的方向可说明收益，扩大范围由用户决定。',
     '- **澄清** 只问会改变交付的事项。独立问题合并，依赖问题按顺序问，说明影响和建议，继续可独立推进的工作。用户表达不清时，先给 8–12 个这个领域专家会用的专业词，再重述需求。',

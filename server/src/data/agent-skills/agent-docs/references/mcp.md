@@ -6,7 +6,7 @@
 
 ## 按需加载工具
 
-`feedback` 直接出现在工具列表中。已加载旧工具声明的会话可用 `platform_api.invoke_tool` 调用同一动作。`history` 和 `scheduled_tasks` 的参数定义按需读取。已知参数可以直接调用。以下两行各是一次 `platform_api` 调用，第二行使用同一发布动作的参数。
+新加载的受管会话可直接发现 `feedback`。Codex 已加载的线程可能沿用原生 MCP 连接的工具表。用当前可见的 `platform_api.invoke_tool` 调用反馈，照常完成任务。原线程冷恢复并建立新 MCP 连接时会重新发现工具。`history` 和 `scheduled_tasks` 的参数定义按需读取。已知参数可以直接调用。以下两行各是一次 `platform_api` 调用，第二行使用同一发布动作的参数。
 
 ```jsonl
 {"action":"describe_tool","tool":"scheduled_tasks","tool_action":"runs"}
