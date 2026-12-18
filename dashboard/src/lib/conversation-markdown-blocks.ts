@@ -1,8 +1,10 @@
 import {unified} from 'unified';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
+import {conversationMath} from './conversation-math';
 
-const parser=unified().use(remarkParse).use(remarkGfm);
+const parser=unified().use(remarkParse).use(remarkGfm).use(conversationMath);
+const streamParser=parser().use(conversationMath,{streaming:true});
 export interface MarkdownBlock {key:number;offset:number;source:string;kind?:string}
 interface PositionedBlock {type?:string;position?:{start:{offset?:number};end:{offset?:number}}}
 /** Keep completed blocks stable while the final two blocks are still being
@@ -20,7 +22,7 @@ export class ConversationMarkdownBlocks {
       this.frontier=0;this.frozen=[];return this.rendered=[{key:0,offset:0,source:text}];
     }
     const tail=text.slice(this.frontier);
-    const tree=parser.parse(tail) as {children:PositionedBlock[]};
+    const tree=(streaming?streamParser:parser).parse(tail) as {children:PositionedBlock[]};
     const stable=Math.max(0,tree.children.length-(streaming?2:0));
     const chunks:MarkdownBlock[]=[];let previousEnd=0;
     for(const block of tree.children){

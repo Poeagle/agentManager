@@ -63,7 +63,8 @@ const commonComponents: Components = {
 
 // Only conversation segments opt into workspace path detection and attachment resolution.
 export function MarkdownContent({children, components, remarkPlugins, ...options}: Options) {
-  return <ReactMarkdown {...options} skipHtml remarkPlugins={[remarkGfm, conversationMath, conversationCjkStrong, ...(remarkPlugins ?? [])]}
+  const streaming = useContext(Streaming);
+  return <ReactMarkdown {...options} skipHtml remarkPlugins={[remarkGfm, [conversationMath, {streaming}], conversationCjkStrong, ...(remarkPlugins ?? [])]}
     components={{...commonComponents, ...components}}>{children}</ReactMarkdown>;
 }
 

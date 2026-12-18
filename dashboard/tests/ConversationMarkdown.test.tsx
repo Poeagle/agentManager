@@ -11,6 +11,35 @@ vi.mock('../src/components/FileExplorer',()=>({FileExplorer:({openFileRequest}:{
   <div data-testid="source-preview" data-line={openFileRequest.position?.line} data-column={openFileRequest.position?.column}>{openFileRequest.path}</div>}));
 const props={messageId:'message',projectId:'project',projectPath:'/work/project',onNavigate:()=>{}};
 describe('conversation Markdown',()=>{
+  it.each([['\\[','\\]'],['$$','$$']])('keeps display math %s intact across Markdown block boundaries', (open,close)=>{
+    const product=String.raw`P(x_1,x_2,\ldots,x_n)
+=
+\prod_{t=1}^{n}P(x_t\mid x_1,\ldots,x_{t-1})`;
+    const loss=String.raw`\mathcal{L}(\theta)
+=
+-\sum_{t=1}^{n} \log P_\theta(x_t\mid x_{<t})`;
+    const start=`训练目标：\n${open}\n${product}`;
+    const content=`${start}\n${close}\n损失函数：\n${open}\n${loss}\n${close}\n\n正常标题\n===`;
+    const view=render(<ConversationMarkdown {...props} streaming content={start}/>);
+    expect(view.container.querySelector('h1')).toBeNull();
+    for(const streaming of [true,false]){
+      view.rerender(<ConversationMarkdown {...props} streaming={streaming} content={content}/>);
+      expect(Array.from(view.container.querySelectorAll('math[display="block"] annotation'),node=>node.textContent)).toEqual([product,loss]);
+      expect(view.container.querySelectorAll('h1')).toHaveLength(1);
+      expect(view.container.querySelector('h1')).toHaveAttribute('id','chat-message-section-'+content.indexOf('正常标题'));
+    }
+    const history=render(<ConversationMarkdown {...props} content={content}/>);
+    expect(history.container.querySelectorAll('math[display="block"]')).toHaveLength(2);
+  });
+  it('keeps an open display block together until its closing line arrives',()=>{
+    const start='说明\n\\[\na\n=\nb\n\n+ c\n\n+ d';
+    const view=render(<ConversationMarkdown {...props} streaming content={start}/>);
+    expect(view.container.querySelector('h1,ul,math')).toBeNull();
+    view.rerender(<ConversationMarkdown {...props} streaming content={start+'\n\\]  \n结束'}/>);
+    expect(view.container.querySelector('annotation')).toHaveTextContent('a = b + c + d');
+    view.rerender(<ConversationMarkdown {...props} content={start}/>);
+    expect(view.container.querySelector('h1')).toBeVisible();
+  });
   it('typesets the throughput fraction once when streaming closes and when history opens',()=>{
     const start='理论吞吐量只有：\n\\[\n\\frac{100B}{0.01s}=100KB/s';
     const content=start+'\n\\]\n即使拥有万兆网卡也无法充分利用带宽。';
