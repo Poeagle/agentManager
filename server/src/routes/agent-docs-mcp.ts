@@ -492,7 +492,11 @@ function agentCapabilityRegistry(call: TabApi) {
     annotations: { openWorldHint: false },
   }, input => skillAction(call, input));
   register('feedback', {
-    description: 'Before finishing, record useful feedback with happened, impact and evidence. Include missed requirements, avoidable rework, workflow or Skill gaps and reusable solutions, including resolved or recurring cases. The platform supplies attribution and a retry key. Use list and read for authorized review, and delete only with user authorization.',
+    description: 'Complete and check the current delivery first. Proactively record only when evidence supports a reusable improvement. '
+      + 'Examples include recurring omissions with observed impact, a concrete workflow, prompt, tool or Skill defect even on its first occurrence, or a verified reusable solution. '
+      + 'Resolved cases qualify under the same criteria. Skip one-off omissions fixed after one reminder and routine revisions or additions unless other evidence establishes a reusable improvement. '
+      + 'A single follow-up or a missing preventive check alone is insufficient. Supply happened, impact and evidence. The platform supplies attribution and a retry key. '
+      + 'Use list and read for authorized review, and delete only with user authorization.',
     inputSchema: feedback,
     annotations: { openWorldHint: false },
   }, input => {

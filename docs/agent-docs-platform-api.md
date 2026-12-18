@@ -71,7 +71,7 @@ Dashboard 一键永久关闭 agent 时，服务端在受理请求时删除其目
 
 ## Agent 改进反馈
 
-`feedback` 通过 MCP `tools/list` 和平台 AI 的函数工具表公开，并兼容 `platform_api.invoke_tool`。`record` 提交 `happened`、`impact`、`evidence`，允许记录已解决或重复发生的线索。未传 `request_id` 时用来源和三项正文生成可重试的键。完整 `entry` 仍可用 `request_id` 创建，或用 `record_id` 和 `base_revision` 补充本人可访问的记录。
+`feedback` 通过 MCP `tools/list` 和平台 AI 的函数工具表公开，并兼容 `platform_api.invoke_tool`。`record` 提交 `happened`、`impact`、`evidence`。主动反馈前先补齐并复核交付，再依据[反馈触发条件](../server/src/data/agent-skills/agent-docs/references/agent-feedback.md#任务结束前主动反思)判断是否有可复用改进的证据。未传 `request_id` 时用来源和三项正文生成可重试的键。完整 `entry` 仍可用 `request_id` 创建，或用 `record_id` 和 `base_revision` 补充本人可访问的记录。
 
 用户请求或用户配置的定时任务决定查询范围、处理动作和交付要求。`feedback.list` 默认按创建时间筛选，传 `time_field: "updated_at"` 可按最近变更时间筛选并分页。`feedback.read` 读取正文与版本，`feedback.record` 可补充复验证据。用户授权清理时，使用本人记录的当前版本调用 `feedback.delete`。参见[反馈操作](../server/src/data/agent-skills/agent-docs/references/agent-feedback.md)。
 

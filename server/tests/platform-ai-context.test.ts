@@ -84,20 +84,21 @@ describe('stable platform conversation context', () => {
     const raw=getDb().prepare("SELECT content FROM platform_ai_messages WHERE role='user' ORDER BY rowid").all();
     expect(raw).toEqual([{content:'查看进度'},{content:'再看一下'}]);
   });
-  it('replays task-end feedback through the channel tool for two evidenced cases and a routine iteration', async () => {
+  it('replays task-end feedback through the channel tool for evidenced gaps and ordinary follow-ups', async () => {
     await app.register(agentDocsRoutes, { prefix: '/api' });
     await app.ready();
     const scenarios = [
       { id: 'regressed', task: '外层滚动条反复被指出，已修复并补回归。', impact: '用户多次提醒并要求返工。',
         evidence: '12/17 提交 2cfe6fa6，三个入口实测外层溢出均为 0 px。' },
-      { id: 'resubmitted', task: '遗漏验收项后补交，仍无防复发检查。', impact: '用户重提要求，交付延后一轮。',
-        evidence: '第二条消息重提验收项，补交差异中没有对应的回归测试。' },
+      { id: 'tool-gap', task: '首次发现发布工具对双附件只返回一个链接。', impact: '接入指南已生成但用户无法从回执打开。',
+        evidence: '隔离回放确认两个文件都存在，而工具回执只含报告链接。' },
+      { id: 'resubmitted', task: '原任务要求报告和接入指南。首轮只给报告链接。用户问「接入指南呢？」后补齐并核对两份链接。' },
       { id: 'routine', task: '按约定实现了初版，验证通过后根据新需求正常迭代。' },
     ];
     let current = scenarios[0];
     vi.stubGlobal('fetch', vi.fn(async (_url: unknown, options: RequestInit) => {
       const body = JSON.parse(String(options.body));
-      expect(body.messages[0].content).toMatch(/任务结束前主动反思[\s\S]*已补回归和仅补交[\s\S]*普通迭代省略反馈/);
+      expect(body.messages[0].content).toMatch(/任务结束前主动反思[\s\S]*先在本任务内补齐并复核[\s\S]*一次追问只算一次[\s\S]*同类反复遗漏且有实际影响/);
       expect(body.tools).toEqual(expect.arrayContaining([expect.objectContaining({
         function: expect.objectContaining({ name: 'feedback' }),
       })]));
@@ -121,6 +122,10 @@ describe('stable platform conversation context', () => {
       await worker.drain();
       expect(getDb().prepare('SELECT status FROM platform_ai_messages WHERE id=?').get(turn.message_id))
         .toEqual({ status: 'done' });
+      const callsForTurn = getDb().prepare(
+        "SELECT id FROM platform_ai_operations WHERE message_id=? AND tool_name='feedback'",
+      ).all(turn.message_id);
+      expect(callsForTurn).toHaveLength(scenario.evidence ? 1 : 0);
     }
     expect(savedIds.all()).toHaveLength(2);
     expect(getDb().prepare('SELECT id FROM agent_feedback WHERE published=1').all()).toHaveLength(2);

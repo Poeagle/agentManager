@@ -47,9 +47,9 @@ const write = z.strictObject(feedbackWriteFields)
   .refine(input => !input.record_id || Boolean(input.base_revision), { path: ['base_revision'], message: 'An update by record ID requires a revision.' });
 
 export const feedbackClueFields = {
-  happened: text(1600).describe('What happened. Include a specific missed requirement, rework, workflow, tool or Skill gap, or a reusable solution.'),
+  happened: text(1600).describe('What happened. Describe the observed recurrence, specific defect or verified reusable solution.'),
   impact: text(1000).describe('What consequence or practical benefit was observed.'),
-  evidence: text(1600).describe('Traceable evidence, such as a user reminder, message ID, commit, test result or observed output.'),
+  evidence: text(1600).describe('Traceable evidence of the recurrence, defect or verified solution, such as message IDs, a commit, test results or observed output.'),
 };
 const clueWrite = z.strictObject({ request_id: feedbackWriteFields.request_id, ...feedbackClueFields });
 

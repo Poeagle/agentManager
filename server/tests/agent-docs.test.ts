@@ -249,12 +249,12 @@ it('discovers feedback over MCP and reviews resolved and repeated clues with the
     } })).toEqual(receipt);
     const repeated = await call(codex, 'record', { ...scrollbarClue, request_id: 'another-occurrence' });
     expect(repeated).toMatchObject({ structuredContent: { record: { id: expect.not.stringMatching(id) } } });
-    const resubmitted = await call(claude, 'record', {
-      happened: '用户提醒后补交验收项，仍缺防复发检查。',
-      impact: '交付延后一个来回。',
-      evidence: '隔离样例：用户第二条消息重提要求，下一条回复补交，提交差异没有回归断言。',
+    const toolGap = await call(claude, 'record', {
+      happened: '首次发现交付工具在摘要包含两个附件时只返回第一个链接。',
+      impact: '已生成的接入指南无法通过工具返回的回执打开。',
+      evidence: '隔离回放中两个文件均存在，双附件回执只有一个链接。',
     });
-    expect(resubmitted).toMatchObject({ structuredContent: { record: { tab_id: 'dev-one' } } });
+    expect(toolGap).toMatchObject({ structuredContent: { record: { tab_id: 'dev-one' } } });
     const page = await call(claude, 'list', {});
     expect(page.structuredContent?.records).toHaveLength(3);
     const detail = await call(claude, 'read', { record_id: id });
@@ -297,8 +297,10 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
     const feedbackTool = (await client.callTool({name:'platform_api',arguments:{action:'describe_tool',tool:'feedback'}})).structuredContent as unknown as
       Awaited<ReturnType<typeof client.listTools>>['tools'][number];
     expect(feedbackTool?.inputSchema.properties?.limit).toMatchObject({ description: expect.stringContaining('1–20') });
-    expect(feedbackTool?.description).toContain('workflow');
-    expect(feedbackTool?.description).toContain('including resolved or recurring cases');
+    expect(feedbackTool?.description).toContain('Complete and check the current delivery first');
+    expect(feedbackTool?.description).toContain('Skip one-off omissions fixed after one reminder');
+    expect(feedbackTool?.description).toContain('a concrete workflow, prompt, tool or Skill defect even on its first occurrence');
+    expect(feedbackTool?.description).toContain('Resolved cases qualify under the same criteria');
     expect(feedbackTool?.inputSchema.properties?.entry).toMatchObject({properties: {
       trigger: {description: expect.stringContaining('two reasonable attempts blocked at the same workflow step')},
     }});
@@ -403,7 +405,9 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
     const playbook = await client.callTool({ name: 'skill', arguments: { action: 'read', source: 'builtin', skill_id: 'agent-docs',
       file: 'references/agent-feedback.md' } });
     expect(playbook.structuredContent?.content).toContain('feedback.list');
-    expect(playbook.structuredContent?.content).toContain('已解决和重复案例也适用');
+    expect(playbook.structuredContent?.content).toContain('两份链接并完成交付。没有其他改进证据时省略反馈');
+    expect(playbook.structuredContent?.content).toContain('首次发现交付工具输入两份已生成的附件');
+    expect(playbook.structuredContent?.content).toContain('已解决的案例也适用');
     expect(playbook.structuredContent?.content).toContain('创建时间');
     expect(playbook.structuredContent?.content).toContain('next_before');
     expect(playbook.structuredContent?.content).not.toMatch(/每日整理|日常定时整理|前一个自然日|不可抗力，立即提出/);
@@ -2034,8 +2038,13 @@ it.each([
   expect(identityBlock.match(/^## .+$/gm)).toEqual(['## 重要记录', '## 任务结束前主动反思', '## 工作要求', '## 平台操作']);
   expect(identityBlock).toMatch(/交付前.*主动记录.*核对.*回执/);
   expect(identityBlock).toMatch(/^- \*\*记忆\*\* .*长期偏好.*纠正.*稳定事实.*memory\.search.*原地更新.*个人.*私有/m);
-  expect(identityBlock).toMatch(/交付前检查是否漏掉要求、需要用户重复提醒、发生可避免的返工.*流程、工具、Skill.*可复用解法/);
-  expect(identityBlock).toMatch(/feedback\.record.*已解决和重复案例.*已补回归和仅补交.*普通迭代省略反馈/);
+  expect(identityBlock).toContain('先在本任务内补齐并复核');
+  expect(identityBlock).toContain('一次追问只算一次');
+  expect(identityBlock).toContain('仅凭被追问或缺少预防措施不足以提交');
+  expect(identityBlock).toContain('同类反复遗漏且有实际影响');
+  expect(identityBlock).toContain('首次发现有证据的具体流程、提示、工具或 Skill 缺陷');
+  expect(identityBlock).toContain('已验证可推广的解法');
+  expect(identityBlock).not.toContain('包括已补回归和仅补交');
   expect(identityBlock).not.toMatch(/尚待改进|影响明显|同一根因.*更新/);
   expect(identityBlock).toMatch(/^- \*\*技能\*\* .*复验.*同范围.*创建或更新 Skill/m);
   expect(identityBlock).toMatch(/^- \*\*工具\*\* .*MCP.*独立 feedback.*platform_api\.invoke_tool.*describe_tool.*agent-docs/m);

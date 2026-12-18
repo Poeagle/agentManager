@@ -772,7 +772,7 @@ export function getAgentApiContract() {
         request:{offset:{type:'integer',required:false,default:0}},
         response:{message:'Archived message identity, role, phase and timestamp',offset:'Start of the current chunk',text:'Markdown text for this chunk',next_offset:'Offset of the next chunk, or null'} },
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/feedback',keywords:['任务结束前主动反思', '提交反馈线索', '发生了什么影响证据', '记录失败经验', '反馈交付卡点', '反馈工作流程', '反馈流程缺口', '对照产品缺陷与流程缺口', '反馈交付返工', '反馈 CI/CD 门禁', '反馈提示词偏差', '记录指引失效', '绕路复盘', 'Agent 失败报告'],
-        description:'Use feedback.record to submit happened, impact and evidence for a new clue, including resolved or recurring cases. Alternatively supply a full entry. Update an owned record by ID and revision to keep its original attribution.',
+        description:'Use feedback.record with happened, impact and evidence for an improvement clue. For proactive feedback, complete and check the delivery first, then record recurring omissions with actual impact, a specific defect or a verified reusable solution. One-off corrections and routine changes need separate evidence of reusable improvement. Alternatively supply a full entry. Update an owned record by ID and revision to keep its original attribution.',
         request:{happened:{type:'string',required:false,description:'What occurred, required for a clue (up to 1,600 characters)'},
           impact:{type:'string',required:false,description:'Observed consequence or benefit, required for a clue (up to 1,000 characters)'},
           evidence:{type:'string',required:false,description:'Traceable evidence, required for a clue (up to 1,600 characters)'},

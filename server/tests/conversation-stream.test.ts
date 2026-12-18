@@ -538,7 +538,7 @@ describe('native Codex conversation streaming',()=>{
   it('refreshes recording guidance before the next managed turn on a loaded thread', async () => {
     const identity = '<octoally_tab_identity>\nPlatform agent identity: {}\n';
     const guidance = '<octoally_record_guidance>\n' + AGENT_FEEDBACK_PROMPT + '\n</octoally_record_guidance>';
-    const before = identity + '</octoally_tab_identity>';
+    const before = identity + '<octoally_record_guidance>\n已补回归和仅补交的情况都可提交。\n</octoally_record_guidance>\n</octoally_tab_identity>';
     const after = identity + guidance + '\n</octoally_tab_identity>';
     await configureStreamingPlatformSkills('connected-thread', before, false);
     requestParams.length = requests.length = 0;
