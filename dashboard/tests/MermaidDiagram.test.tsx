@@ -53,3 +53,12 @@ it('does not suggest a nonexistent line at end of input', async () => {
   expect(alert).toHaveTextContent('语法');
   expect(alert).not.toHaveTextContent('第 4 行');
 });
+
+it('shows the diagram without a title row and keeps its actions accessible', async () => {
+  render(<MermaidDiagram source="flowchart LR"/>);
+  await screen.findByRole('button', { name: '放大 Mermaid 图表' });
+  expect(screen.queryByText('Mermaid 图表')).toBeNull();
+  expect(screen.getByRole('button', { name: '复制源码' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: '查看源码' }));
+  expect(screen.getByRole('code')).toHaveTextContent('flowchart LR');
+});

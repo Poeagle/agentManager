@@ -14,18 +14,17 @@ export default function ConversationHtmlPreview({source,sourceView}:{source:stri
   if(!preview)return sourceView;
 
   return <figure className="conversation-html-preview">
-    <figcaption>
-      <span>{preview.title}</span>
+    <iframe className="conversation-html-frame" title={preview.title} sandbox="" referrerPolicy="no-referrer"
+      srcDoc={preview.srcDoc} loading="lazy"/>
+    <div className="conversation-html-actions">
+      <button type="button" aria-expanded={showSource} onClick={()=>setShowSource(!showSource)}>
+        {showSource ? '收起 HTML 源码' : '查看 HTML 源码'}
+      </button>
       <button type="button" aria-label="放大网页预览" title="放大网页预览" onClick={()=>setExpanded(true)}>
         <Maximize2 size={14}/>
       </button>
-    </figcaption>
-    <iframe className="conversation-html-frame" title={preview.title} sandbox="" referrerPolicy="no-referrer"
-      srcDoc={preview.srcDoc} loading="lazy"/>
-    <details onToggle={event=>setShowSource(event.currentTarget.open)}>
-      <summary>查看 HTML 源码</summary>
-      {showSource&&sourceView}
-    </details>
+    </div>
+    {showSource&&sourceView}
     {expanded&&active&&<Dialog title={preview.title} size="image" width={1200} maxWidth="96vw" onClose={()=>setExpanded(false)}>
       <iframe className="conversation-html-frame conversation-html-frame-expanded" title={preview.title} sandbox=""
         referrerPolicy="no-referrer" srcDoc={preview.srcDoc}/>

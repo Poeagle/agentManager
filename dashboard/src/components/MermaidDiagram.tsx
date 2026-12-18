@@ -1,4 +1,4 @@
-import {Maximize2} from 'lucide-react';
+import {Check, CodeXml, Copy, Maximize2} from 'lucide-react';
 import {useEffect,useMemo,useState} from 'react';
 import {ImagePreview,useConversationImagePreview} from './ConversationImagePreview';
 import {copyConversationText} from '../lib/conversation-clipboard';
@@ -70,24 +70,28 @@ export function MermaidDiagram({ source, streaming = false }: { source: string; 
     };
   }, [request]);
 
+  const sourceLabel = visible ? '收起源码' : '查看源码';
+  const copied = copy?.source === source && copy.ok;
+  const copyLabel = copied ? '已复制' : '复制源码';
   return <figure className="mermaid-diagram" aria-label="Mermaid 图表" contentEditable={false}>
-    <figcaption>
-      <span>Mermaid 图表</span>
-      <div>
-        {failure && failure.retry && <button type="button" onClick={() => setAttempt(value => value + 1)}>重试绘图</button>}
-        <button type="button" aria-expanded={visible} onClick={() => setShowSource(!visible)}>{visible ? '收起源码' : '查看源码'}</button>
-        <button type="button" onClick={() => void copyConversationText(source).then(
+    <div className="mermaid-diagram-body">
+      {image ? <button type="button" className="mermaid-diagram-image" data-chat-artifact="" data-chat-artifact-name="Mermaid 图表"
+        aria-label="放大 Mermaid 图表" title="放大" onClick={() => preview ? preview(image) : setExpanded(true)}>
+        <img src={image.src} alt="Mermaid 图表"/>
+        <span className="mermaid-diagram-zoom" aria-hidden="true"><Maximize2 size={14}/></span>
+      </button> : failure ? <p role="alert">
+        {failure.message}
+        {failure.retry && <button type="button" onClick={() => setAttempt(value => value + 1)}>重试绘图</button>}
+      </p> : <p role="status">{streaming ? '正在接收图表…' : '正在绘制图表…'}</p>}
+      <div className="mermaid-diagram-actions">
+        <button type="button" aria-label={sourceLabel} title={sourceLabel} aria-expanded={visible} onClick={() => setShowSource(!visible)}>
+          <CodeXml size={15}/>
+        </button>
+        <button type="button" aria-label={copyLabel} title={copyLabel} onClick={() => void copyConversationText(source).then(
           () => setCopy({source, ok: true}), () => setCopy({source, ok: false}),
-        )}>{copy?.source === source && copy.ok ? '已复制' : '复制源码'}</button>
+        )}>{copied ? <Check size={14}/> : <Copy size={14}/>}</button>
       </div>
-    </figcaption>
-    {image && <button type="button" className="mermaid-diagram-image" data-chat-artifact="" data-chat-artifact-name="Mermaid 图表"
-      aria-label="放大 Mermaid 图表" onClick={() => preview ? preview(image) : setExpanded(true)}>
-      <img src={image.src} alt="Mermaid 图表"/>
-      <span className="mermaid-diagram-zoom" aria-hidden="true"><Maximize2 size={13}/>放大</span>
-    </button>}
-    {!image && !failure && <p role="status">{streaming ? '正在接收图表…' : '正在绘制图表…'}</p>}
-    {failure && <p role="alert">{failure.message}</p>}
+    </div>
     {copy?.source === source && !copy.ok && <p role="alert">复制失败，请展开源码手动复制。</p>}
     {visible && <pre className="mermaid-diagram-source source-code"><code>{source}</code></pre>}
     {expanded && image && <ImagePreview image={image} onClose={() => setExpanded(false)}/>}

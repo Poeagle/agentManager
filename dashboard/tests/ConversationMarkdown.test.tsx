@@ -89,6 +89,7 @@ describe('conversation Markdown',()=>{
     const content=format==='raw'?htmlDocument:`\`\`\`${format}\n${htmlDocument}\n\`\`\``;
     render(<ConversationMarkdown {...props} content={content}/>);
     const frame=await screen.findByTitle('网页预览 · 网页样例');
+    expect(screen.queryByText('网页预览 · 网页样例')).toBeNull();
     expect(frame).toHaveAttribute('sandbox','');
     expect(frame.getAttribute('srcdoc')).toContain('<h1>页面内容</h1>');
     expect(screen.queryByRole('heading',{name:'页面内容'})).toBeNull();

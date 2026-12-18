@@ -173,7 +173,8 @@ flowchart LR
   expect.soft(appearance.shadow).toContain('-drop-shadow');
  }
  const chatImage = page.locator('#chat').getByRole('img', { name: 'Mermaid 图表' });
- await expect(page.locator('#chat').getByRole('button',{name:'放大 Mermaid 图表'})).toContainText('放大');
+ await expect(page.locator('#chat').getByRole('button',{name:'放大 Mermaid 图表'})).toBeVisible();
+ await expect(page.locator('#chat .mermaid-diagram figcaption')).toHaveCount(0);
 
  const branchImage = page.locator('#branches').getByRole('img', { name: 'Mermaid 图表' });
  await expect(branchImage).toBeVisible();
@@ -337,7 +338,8 @@ flowchart LR
  const flowchart=(await downloadFormat('draw.io（可编辑）','drawio')).toString();
  expect(flowchart).toContain('客户端业务对象');
  expect(flowchart).toMatch(/<mxCell[^>]* edge="1"/);
- await page.keyboard.press('Escape');
+ await preview.press('Escape');
+ await expect(preview).toBeHidden();
 
  await page.locator('#sequence').getByRole('button',{name:'放大 Mermaid 图表'}).click();
  const drawio=(await downloadFormat('draw.io（可编辑）','drawio')).toString();
@@ -367,7 +369,8 @@ flowchart LR
  expect(scene.type).toBe('excalidraw');
  expect(scene.elements.some((element:{type:string})=>element.type==='arrow')).toBe(true);
  expect(scene.elements.some((element:{type:string;text?:string})=>element.type==='text' && element.text?.includes('交易员'))).toBe(true);
- await page.keyboard.press('Escape');
+ await preview.press('Escape');
+ await expect(preview).toBeHidden();
  await page.locator('#editor summary').click();const code=page.locator('#editor [data-node-view-content]');await expect(code.first()).toBeVisible();await page.screenshot({path:info.outputPath('mermaid-three-views.png'),fullPage:true});expect(errors).toEqual([]);
 });
 
