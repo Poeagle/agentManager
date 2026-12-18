@@ -418,7 +418,10 @@ export class PlatformAiWorker {
         }
       }
       let systemPrompt = PLATFORM_SYSTEM_PROMPT;
-      if (userHasPermission(conversation.user_id, 'agent_api', 'write')) systemPrompt += '\n\n' + AGENT_FEEDBACK_PROMPT;
+      if (userHasPermission(conversation.user_id, 'agent_api', 'write')
+        && !deniedFeature(featureLimits(conversation.user_id), ['feedback'], 'write')) {
+        systemPrompt += '\n\n' + AGENT_FEEDBACK_PROMPT;
+      }
       if (privateKnowledgeAllowedForConversation(conversation) && !deniedFeature(featureLimits(conversation.user_id),['knowledge'],'read') && userHasPermission(conversation.user_id, 'agent_api', 'read')) {
         const [memory, skills] = await Promise.all([
           knowledgeMemoryContext(undefined, conversation.user_id),

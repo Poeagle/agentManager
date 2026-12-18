@@ -47,6 +47,7 @@ import { parseBriefContext } from '../src/shared/conversation-brief.js';
 import * as manager from '../src/services/session-manager.js';
 import { getOrCreateTracker, removeTracker } from '../src/services/session-state.js';
 import * as scheduler from '../src/services/scheduled-task-runner.js';
+import { saveFeatureLimits } from '../src/services/feature-permissions.js';
 import { setRoleGrants, setUserRoles } from '../src/services/rbac.js';
 import { changeManagedPersonalKnowledgeGrant } from '../src/services/shared-knowledge.js';
 import { createTestDatabase } from './helpers/database.js';
@@ -204,6 +205,87 @@ const feedbackEntry = {
   improvement: 'Document the fixture requirement',
 };
 
+const scrollbarClue = {
+  happened: '用户反复提醒 Skill 弹窗外层不应滚动，随后已补回归。',
+  impact: '同一要求要重复提出，布局多次返工。',
+  evidence: '2026-12-17 提交 2cfe6fa6，三个入口外层溢出均为 0 px。',
+};
+
+it('discovers feedback over MCP and reviews resolved and repeated clues with the original ownership and revision', async () => {
+  const member = createUser({ username: 'limited-feedback', password: 'isolated-password' }).id;
+  setProjectToolAccess({ projectId: 'p', userId: member, canSession: true, canTerminal: false,
+    sessionClients: ['claude'], grantedBy: owner });
+  saveFeatureLimits('user_id', member, { feedback: 'read' });
+  tab('feedback-limited', member);
+  const clients = mcpClients(await app.listen({ host: '127.0.0.1', port: 0 }));
+  try {
+    const [codex, claude, otherUser, limited] = await Promise.all(
+      ['dev-two', 'dev-one', 'different-owner', 'feedback-limited'].map(clients.connect));
+    const definition = (await codex.listTools()).tools.find(tool => tool.name === 'feedback');
+    expect(definition?.inputSchema.properties).toMatchObject({
+      happened: { type: 'string' }, impact: { type: 'string' }, evidence: { type: 'string' },
+    });
+    expect((await claude.listTools()).tools).toContainEqual(definition);
+    expect(agentDocsLaunch(manager.getSession('feedback-limited')!)?.instructions).not.toContain('任务结束前主动反思');
+    const call = (client: McpClient, action: string, args: object) =>
+      client.callTool({ name: 'feedback', arguments: { action, ...args } });
+    const { evidence: _evidence, ...withoutEvidence } = scrollbarClue;
+    expect(await call(codex, 'record', withoutEvidence)).toMatchObject({
+      isError: true, structuredContent: { status_code: 400, fields: ['evidence'] },
+    });
+    expect(await call(codex, 'record', { ...scrollbarClue, evidence: '  ' })).toMatchObject({
+      isError: true, structuredContent: { status_code: 400, fields: ['evidence'] },
+    });
+    expect(await call(limited, 'record', scrollbarClue)).toMatchObject({ isError: true, structuredContent: { status_code: 403 } });
+    expect((await call(codex, 'list', {})).structuredContent).toEqual({ records: [], next_before: null });
+
+    const receipt = await call(codex, 'record', scrollbarClue);
+    expect(receipt).toMatchObject({ structuredContent: { record: {
+      title: scrollbarClue.happened, project_id: 'p', user_id: owner, tab_id: 'dev-two',
+    } } });
+    const { id, revision } = (receipt.structuredContent!.record as { id: string; revision: string });
+    expect(await codex.callTool({ name: 'platform_api', arguments: {
+      action: 'invoke_tool', tool: 'feedback', arguments: { action: 'record', ...scrollbarClue },
+    } })).toEqual(receipt);
+    const repeated = await call(codex, 'record', { ...scrollbarClue, request_id: 'another-occurrence' });
+    expect(repeated).toMatchObject({ structuredContent: { record: { id: expect.not.stringMatching(id) } } });
+    const resubmitted = await call(claude, 'record', {
+      happened: '用户提醒后补交验收项，仍缺防复发检查。',
+      impact: '交付延后一个来回。',
+      evidence: '隔离样例：用户第二条消息重提要求，下一条回复补交，提交差异没有回归断言。',
+    });
+    expect(resubmitted).toMatchObject({ structuredContent: { record: { tab_id: 'dev-one' } } });
+    const page = await call(claude, 'list', {});
+    expect(page.structuredContent?.records).toHaveLength(3);
+    const detail = await call(claude, 'read', { record_id: id });
+    const markdown = String(detail.structuredContent?.content);
+    for (const field of Object.values(scrollbarClue)) expect(markdown).toContain(field);
+    expect(markdown).not.toMatch(/改进范围|改进线索|预期与实际/);
+    const card = await app.inject({ url: '/api/sessions/dev-two/feedback',
+      headers: { cookie: sessionCookieName() + '=' + createSession(owner) }, query: { record_id: id } });
+    expect(card.json()).toEqual(detail.structuredContent);
+    expect(await call(otherUser, 'read', { record_id: id })).toMatchObject({
+      isError: true, structuredContent: { status_code: 404 },
+    });
+
+    const entry = {
+      ...feedbackEntry, title: 'Skill 弹窗外层滚动验收', category: 'workflow',
+      expected: '三个入口的外层溢出均为 0 px', observed: scrollbarClue.evidence,
+    };
+    const upgrade = { record_id: id, base_revision: revision, entry };
+    expect(await call(otherUser, 'record', upgrade)).toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
+    const amended = await call(claude, 'record', upgrade);
+    expect(amended).toMatchObject({ structuredContent: { record: {
+      id, tab_id: 'dev-two', user_id: owner, category: 'workflow', revision: expect.not.stringMatching(revision),
+    } } });
+    expect((await call(codex, 'read', { record_id: id })).structuredContent?.content).toContain(entry.expected);
+    expect(await call(claude, 'record', { ...upgrade, entry: { ...entry, expected: 'stale' } }))
+      .toMatchObject({ isError: true, structuredContent: { status_code: 409 } });
+    expect(await call(claude, 'delete', { record_id: id, base_revision: revision }))
+      .toMatchObject({ isError: true, structuredContent: { status_code: 409 } });
+  } finally { await clients.close(); }
+});
+
 it('records, retries and revises a flat Markdown file, then supports an explicit MCP or Python review', async () => {
   const address = await app.listen({ host: '127.0.0.1', port: 0 });
   const clients = mcpClients(address);
@@ -216,7 +298,7 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
       Awaited<ReturnType<typeof client.listTools>>['tools'][number];
     expect(feedbackTool?.inputSchema.properties?.limit).toMatchObject({ description: expect.stringContaining('1–20') });
     expect(feedbackTool?.description).toContain('workflow');
-    expect(feedbackTool?.description).toContain('Project bugs belong with the project agent');
+    expect(feedbackTool?.description).toContain('including resolved or recurring cases');
     expect(feedbackTool?.inputSchema.properties?.entry).toMatchObject({properties: {
       trigger: {description: expect.stringContaining('two reasonable attempts blocked at the same workflow step')},
     }});
@@ -251,8 +333,8 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
     ] as const) {
       const context = await sessionPlatformTools(manager.getSession(agentId)!);
       expect(context[instructions]).toContain('feedback.record');
-      expect(context[instructions]).toContain('记录影响明显、有证据且尚待改进的流程或 Skill 问题');
-      expect(context[instructions]).toContain('仅在用户明确要求或用户配置的整理任务中读取反馈');
+      expect(context[instructions]).toContain('## 任务结束前主动反思');
+      expect(context[instructions]).toContain('仅在用户明确要求或用户配置的整理任务中按授权读取反馈');
       expect(context[instructions]).not.toMatch(/每日整理|前一天的反馈|立即报告确实无法排除的外部阻塞/);
       expect(context[instructions]).not.toContain(feedbackEntry.observed);
     }
@@ -275,12 +357,12 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
     expect(await python('list-feedback', '--project-id', 'p', '--limit', '1')).toEqual(page.structuredContent);
     expect(await python('list-feedback', '--project-id', 'p', '--time-field', 'updated_at', '--limit', '1')).toEqual(page.structuredContent);
     expect(await python('read-feedback', record.id)).toMatchObject({ content: expect.stringContaining('Fresh worktree now verified') });
-    const pythonWrite = await new Promise<string>((resolve, reject) => {
+    const pythonWrite = (args: object) => new Promise<string>((resolve, reject) => {
       const child = execFile('python3', [script, 'record-feedback'], { env, timeout: 5000 },
         (error, output) => error ? reject(error) : resolve(output));
-      child.stdin!.end(JSON.stringify(update));
+      child.stdin!.end(JSON.stringify(args));
     });
-    expect(JSON.parse(pythonWrite)).toEqual(amended.structuredContent);
+    expect(JSON.parse(await pythonWrite(update))).toEqual(amended.structuredContent);
 
     expect(await call('delete', { record_id: record.id, base_revision: record.revision }))
       .toMatchObject({ isError: true, structuredContent: { status_code: 409 } });
@@ -310,7 +392,7 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
     }
     const dispatcher = await app.inject({ url: base + '/apis', headers: header('dev-two'),
       query: { endpoint_id: 'POST ' + base + '/mcp' } });
-    expect(dispatcher.json().endpoint.description).toContain('Feedback covers material workflow or Skill improvements');
+    expect(dispatcher.json().endpoint.description).toContain('Call feedback directly with the record action and happened, impact and evidence');
     expect(dispatcher.json().endpoint.description).toContain('invoke_tool');
     const catalog = await app.inject({ url: base + '/apis', headers: header('dev-two'), query: { q: '整理失败经验' } });
     expect(catalog.json().endpoints).toEqual(expect.arrayContaining([expect.objectContaining({ endpoint_id: 'GET ' + base + '/feedback' })]));
@@ -321,12 +403,15 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
     const playbook = await client.callTool({ name: 'skill', arguments: { action: 'read', source: 'builtin', skill_id: 'agent-docs',
       file: 'references/agent-feedback.md' } });
     expect(playbook.structuredContent?.content).toContain('feedback.list');
-    expect(playbook.structuredContent?.content).toContain('明确问题、明显影响和可验证的改进线索');
+    expect(playbook.structuredContent?.content).toContain('已解决和重复案例也适用');
     expect(playbook.structuredContent?.content).toContain('创建时间');
     expect(playbook.structuredContent?.content).toContain('next_before');
     expect(playbook.structuredContent?.content).not.toMatch(/每日整理|日常定时整理|前一个自然日|不可抗力，立即提出/);
     expect(playbook.structuredContent?.content).toContain('{"action":"read","record_id":"RECORD_ID","scope":"mine"}');
     expect(playbook.structuredContent?.content).toContain('{"action":"delete","record_id":"RECORD_ID","base_revision":"REVISION"}');
+    const clue = JSON.parse(await pythonWrite(scrollbarClue)).record;
+    expect((await call('record', scrollbarClue)).structuredContent).toEqual({ record: clue });
+    expect(await python('read-feedback', clue.id)).toMatchObject({ content: expect.stringContaining(scrollbarClue.evidence) });
   } finally { vi.useRealTimers(); await clients.close(); }
 });
 
@@ -553,6 +638,15 @@ it('uses the bound platform sender for feedback with or without a tab and protec
   expect(await invoke(direct, { ...input, context_tab_id: 'dev-one' })).toMatchObject({ record: { project_id: 'p', tab_id: 'dev-one' } });
   expect(await invoke(direct, { ...input, context_tab_id: 'different-owner' })).toMatchObject({ status_code: 404 });
   expect(await invoke(grouped, { ...input, request_id: 'group-issue' })).toMatchObject({ record: { user_id: owner } });
+  const firstClue = await invoke(direct, { action: 'record', ...scrollbarClue });
+  expect(await invoke(direct, { action: 'record', ...scrollbarClue })).toEqual(firstClue);
+  const nextMessage = receive('fixture', 'another-reminder');
+  const secondClue = await invoke(nextMessage, { action: 'record', ...scrollbarClue });
+  const firstId = (firstClue.record as { id: string }).id;
+  const secondId = (secondClue.record as { id: string }).id;
+  expect(firstId).not.toBe(secondId);
+  expect(await invoke(direct, { action: 'read', record_id: firstId })).toMatchObject({ content: expect.stringContaining(direct.message_id) });
+  expect(await invoke(nextMessage, { action: 'read', record_id: secondId })).toMatchObject({ content: expect.stringContaining(nextMessage.message_id) });
   expect(await invoke(grouped, { action: 'list' })).toMatchObject({ status_code: 403 });
   expect(await invoke(grouped, { action: 'read', record_id: id, context_tab_id: 'dev-one' })).toMatchObject({ status_code: 403 });
 });
@@ -903,7 +997,7 @@ it('uses the same search results and live project permissions through MCP', asyn
   try {
     const [first, second] = await Promise.all([clients.connect('mcp-reader-tab'), clients.connect('different-project')]);
     const tools = (await first.listTools()).tools;
-    expect(tools.map(tool => tool.name)).toEqual(['agents', 'memory', 'skill', 'platform_api', 'projects']);
+    expect(tools.map(tool => tool.name)).toEqual(['agents', 'memory', 'skill', 'feedback', 'platform_api', 'projects']);
     const memoryTool = tools.find(tool => tool.name === 'memory')!;
     expect(memoryTool.description).toContain('read the selected item_id');
     expect(memoryTool.inputSchema.properties?.action).toMatchObject({description:expect.stringContaining('search uses query')});
@@ -930,6 +1024,7 @@ it('uses the same search results and live project permissions through MCP', asyn
       ['agents', expect.objectContaining({ description: expect.stringContaining('switch_environment: tab_id, request_id, environment_id, expected_native_id') })],
       ['memory', expect.objectContaining({ description: expect.stringContaining('read: item_id') })],
       ['skill', expect.objectContaining({ description: expect.stringContaining('catalog Skill with source and skill_id') })],
+      ['feedback', expect.objectContaining({ description: expect.stringContaining('happened, impact and evidence') })],
       ['platform_api', expect.objectContaining({ description: expect.stringContaining('search: query_text') })],
       ['projects', expect.objectContaining({ description: expect.stringContaining('read: project_id') })],
     ]);
@@ -987,7 +1082,7 @@ it('publishes action-specific dispatch, settings and pagination guidance over MC
   try {
     const client = await clients.connect('dev-one');
     const {tools} = await client.listTools();
-    const deferred = await Promise.all(['feedback','history','scheduled_tasks'].map(async tool => {
+    const deferred = await Promise.all(['history','scheduled_tasks'].map(async tool => {
       const described = await client.callTool({name:'platform_api',arguments:{action:'describe_tool',tool}});
       expect(described.isError).not.toBe(true);
       return described.structuredContent as unknown as typeof tools[number];
@@ -1127,7 +1222,7 @@ it('advertises the actual collaboration limits and rejects the same oversized in
 
 it('discovers recovery, pagination, revised feedback and duplicate result handling by task', async () => {
   for (const [q, endpoint] of [['恢复合并前记忆', 'POST /knowledge/:scope/revisions'], ['分页检索技能', 'GET /knowledge'],
-    ['按更新时间查询反馈', 'GET /feedback'], ['重复回传结果', 'POST /messages']]) {
+    ['按更新时间查询反馈', 'GET /feedback'], ['提交反馈线索', 'POST /feedback'], ['重复回传结果', 'POST /messages']]) {
     const response = await app.inject({ url: base + '/apis', headers: header('dev-one'), query: { q } });
     expect(response.json().endpoints).toContainEqual(expect.objectContaining({ endpoint_id: endpoint.replace(' /', ` ${base}/`) }));
   }
@@ -1936,12 +2031,14 @@ it.each([
   expect(context[instructions === 'platformSkillInstructions' ? 'platformToolInstructions' : 'platformSkillInstructions']).toBeUndefined();
   const prompt = context[instructions]!;
   const identityBlock = prompt.match(/<octoally_tab_identity>[\s\S]*?<\/octoally_tab_identity>/)?.[0] ?? '';
-  expect(identityBlock.match(/^## .+$/gm)).toEqual(['## 重要记录', '## 工作要求', '## 平台操作']);
+  expect(identityBlock.match(/^## .+$/gm)).toEqual(['## 重要记录', '## 任务结束前主动反思', '## 工作要求', '## 平台操作']);
   expect(identityBlock).toMatch(/交付前.*主动记录.*核对.*回执/);
   expect(identityBlock).toMatch(/^- \*\*记忆\*\* .*长期偏好.*纠正.*稳定事实.*memory\.search.*原地更新.*个人.*私有/m);
-  expect(identityBlock).toMatch(/^- \*\*反馈\*\* .*feedback\.record.*证据.*改进/m);
+  expect(identityBlock).toMatch(/交付前检查是否漏掉要求、需要用户重复提醒、发生可避免的返工.*流程、工具、Skill.*可复用解法/);
+  expect(identityBlock).toMatch(/feedback\.record.*已解决和重复案例.*已补回归和仅补交.*普通迭代省略反馈/);
+  expect(identityBlock).not.toMatch(/尚待改进|影响明显|同一根因.*更新/);
   expect(identityBlock).toMatch(/^- \*\*技能\*\* .*复验.*同范围.*创建或更新 Skill/m);
-  expect(identityBlock).toMatch(/^- \*\*工具\*\* .*MCP.*platform_api\.invoke_tool.*describe_tool.*agent-docs/m);
+  expect(identityBlock).toMatch(/^- \*\*工具\*\* .*MCP.*独立 feedback.*platform_api\.invoke_tool.*describe_tool.*agent-docs/m);
   expect(identityBlock).toContain('8–12 个这个领域专家会用的专业词，再重述需求');
   expect(identityBlock).toContain('完整覆盖且原读者可访问时归档冗余记忆');
   expect(identityBlock).toContain('memory.defer');

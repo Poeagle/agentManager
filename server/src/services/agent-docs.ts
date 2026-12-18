@@ -1,4 +1,4 @@
-import { feedbackRecording, feedbackReview } from './agent-feedback.js';
+import { AGENT_FEEDBACK_PROMPT } from './agent-feedback.js';
 import { getDb } from '../db/index.js';
 import { channelConversationForSession } from './platform-ai/channel-tabs.js';
 import {tabArtifactDirectory} from './tab-storage.js';
@@ -10,6 +10,7 @@ import { config } from '../config.js';
 import { CONVERSATION_HISTORY_HINT } from '../shared/conversation-brief.js';
 import { userCanUseSessionTool, userCanUseToolForProject } from '../auth.js';
 import { isRetiredEnvironment } from './agents/environment-access.js';
+import { deniedFeature, featureLimits } from './feature-permissions.js';
 import { userHasPermission } from './rbac.js';
 import type { AgentSession } from './agents/types.js';
 import { agentDocsApiPath, agentDocsMcpPath } from './agent-docs-mcp.js';
@@ -22,15 +23,14 @@ export const childAgentInstructions = () => [
   'Ask the parent for decisions or approval. Use intent=blocker for urgent blockers and progress on request. With no task ID, use whoami.parent_tab_id and send a note.',
 ].join(' ');
 export const CHILD_AGENT_INPUT_ERROR = '子 Agent 通过协作协议接收任务和回复，请在负责协调的 agent 沟通。';
-const recordGuidance = [
+const recordGuidance = (includeFeedback: boolean) => [
   '<octoally_record_guidance>',
   '## 重要记录',
   '- **时机** 发现重要信息时及时保存，交付前检查遗漏。符合以下条件就主动记录，核对保存回执，失败时说明原因。',
   '- **记忆** 用户的长期偏好、影响后续工作的纠正、项目约定和已验证的稳定事实，写成简短记忆并注明依据。先用 memory.search 查找并读取，同主题用 memory.update 原地更新，新主题用 memory.add。个人信息用私有范围。',
-  feedbackRecording,
   '- **技能** 重要做法能标准化、可复验且比短记忆更便于复用时，先查同范围技能，再创建或更新 Skill，写清适用条件、步骤和验收标准。',
   '- **记忆整理** Skill 经复验、完整覆盖且原读者可访问时归档冗余记忆。收到 memory_maintenance 时按 references/knowledge.md 整理，无法安全合并时用 memory.defer。仅在用户明确要求永久删除指定记忆时用 memory.purge。',
-  feedbackReview,
+  ...(includeFeedback ? [AGENT_FEEDBACK_PROMPT] : []),
   '</octoally_record_guidance>',
 ].join('\n');
 const audience = 'agent-docs:tab:v1';
@@ -127,7 +127,7 @@ export function agentDocsTabInstructions(session: AgentSession) {
   return [
     '<octoally_tab_identity>',
     `Platform agent identity: ${identity}`,
-    ...(agentDocsAllowed(session, 'write') ? [recordGuidance] : []),
+    ...(agentDocsAllowed(session, 'write') ? [recordGuidance(!deniedFeature(featureLimits(session.created_by_user_id!), ['feedback'], 'write'))] : []),
     '## 工作要求',
     '- **范围** 先查上下文和项目约定。明确任务直接做，复杂任务先复述目标和验收标准。发现更有价值的方向可说明收益，扩大范围由用户决定。',
     '- **澄清** 只问会改变交付的事项。独立问题合并，依赖问题按顺序问，说明影响和建议，继续可独立推进的工作。用户表达不清时，先给 8–12 个这个领域专家会用的专业词，再重述需求。',
@@ -136,7 +136,7 @@ export function agentDocsTabInstructions(session: AgentSession) {
     '## 平台操作',
     '- **身份** source_tab_id 指当前 agent，为它安排定时任务时将该值填入 target_session_id。project_id 指当前项目，若为空且操作需要项目，请指定项目。',
     ...(artifactDirectory ? [`- **产物** 将交付的图片、PDF 和报告等保存到 ${JSON.stringify(artifactDirectory)}，在最终回复中提供文件链接。项目源码和配置在项目目录修改。`] : []),
-    '- **工具** 优先用对应的 MCP 工具。feedback、history 和 scheduled_tasks 通过 platform_api.invoke_tool 调用。不熟悉的操作先查 describe_tool，备用方式见 agent-docs。遵守权限和参数校验要求。',
+    '- **工具** 优先用对应的 MCP 工具。反馈用独立 feedback 工具。history 和 scheduled_tasks 通过 platform_api.invoke_tool 调用。不熟悉的操作先查 describe_tool，备用方式见 agent-docs。遵守权限和参数校验要求。',
     `- **历史** ${CONVERSATION_HISTORY_HINT}`,
     '</octoally_tab_identity>',
   ].join('\n');

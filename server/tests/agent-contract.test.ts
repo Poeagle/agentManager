@@ -7,7 +7,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.160.0');
+    expect(contract.version).toBe('3.161.0');
     for (const path of ['/api/scheduled-tasks/:id/run','/api/agent-docs/messages']) {
       expect(contract.endpoints.find(e=>e.method==='POST' && e.path===path)?.description)
         .toContain('archives and deletes the previous conversation');

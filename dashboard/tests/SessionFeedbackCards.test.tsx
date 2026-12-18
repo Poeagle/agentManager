@@ -19,3 +19,21 @@ it('loads the impact and evidence only when the feedback card is opened', async 
   expect(await within(dialog).findByText('发布验收中断。')).toBeVisible();
   expect(request).toHaveBeenCalledWith('/api/sessions/tab/feedback?native_id=native&record_id=feedback-id', expect.anything());
 });
+
+it('opens a three-field clue in the existing feedback card without assigning a category', async () => {
+  const request = vi.fn(async () => Response.json({
+    content: '# 外层滚动条反复出现\n\n## 发生了什么\n\n用户重复提醒。\n\n## 实际影响\n\n布局返工。\n\n## 证据\n\n提交 2cfe6fa6 已补回归。',
+  }));
+  vi.stubGlobal('fetch', request);
+  const client = new QueryClient();
+  render(<QueryClientProvider client={client}><SessionFeedbackCards tabId="tab" nativeId="native" records={[
+    { id: 'clue-id', title: '外层滚动条反复出现', created_at: '2026-12-17T01:30:00Z', revision: 'one' },
+  ]} /></QueryClientProvider>);
+
+  expect(request).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: /^反馈\s*外层滚动条反复出现$/ }));
+  const dialog = await screen.findByRole('dialog', { name: '外层滚动条反复出现' });
+  for (const text of ['用户重复提醒。', '布局返工。', '提交 2cfe6fa6 已补回归。']) {
+    expect(await within(dialog).findByText(text)).toBeVisible();
+  }
+});

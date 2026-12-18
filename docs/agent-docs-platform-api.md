@@ -8,7 +8,7 @@ MCP 按 Agent 需要完成的任务开放操作，例如查 agent 进展或读�
 
 受管 MCP 和渠道使用同一套工具说明。工具以 `action` 选择操作，每个动作的必填字段和可用字段在同一处定义，用于生成公开参数说明并校验 MCP、渠道与批量调用。字段说明标注 ID 的来源和取值条件。动作分发复用路由的业务参数校验。缺失字段、类型错误和传入其他动作的字段均返回结构化的 `fields`。Skill 入口按用户任务索引动作，参考文件保存完整示例，Python 备用客户端复用同一个请求契约。
 
-常用平台工具直接声明。反馈、归档和定时任务通过 `platform_api.describe_tool` 按动作读取参数定义，`invoke_tool` 传原工具名和参数。渠道把源 agent 的 `context_tab_id` 放在外层。旧会话已加载的独立工具名以及批量调用内的工具名仍可用。三条路径共用原动作校验和业务权限。 [调用示例](../server/src/data/agent-skills/agent-docs/references/mcp.md#按需加载工具)
+常用平台工具直接声明，包括 `feedback`。归档和定时任务可用 `platform_api.describe_tool` 读取动作定义，再用 `invoke_tool` 传原工具名和参数。旧会话可经同一入口调用反馈。渠道需要源 agent 时把 `context_tab_id` 放在外层。独立调用、按需调用和批量调用共用动作校验和业务权限。 [调用示例](../server/src/data/agent-skills/agent-docs/references/mcp.md#按需加载工具)
 
 | 场景 | 调用约定 |
 |---|---|
@@ -71,7 +71,7 @@ Dashboard 一键永久关闭 agent 时，服务端在受理请求时删除其目
 
 ## Agent 改进反馈
 
-`feedback.record` 接收有证据且影响明显的流程或 Skill 改进。流程范围包括规范、提示词、工具、平台机制和交付门禁。新记录填写 `category` 与 `impact`，具体改动和验收方法写入 `improvement` 与 `verification`。用 `request_id` 新增或重试，用 `record_id` 和 `base_revision` 跨任务更新本人可访问的同一条记录。原始归属保持可追踪。历史记录仍可正常读取和清理。
+`feedback` 通过 MCP `tools/list` 和平台 AI 的函数工具表公开，并兼容 `platform_api.invoke_tool`。`record` 提交 `happened`、`impact`、`evidence`，允许记录已解决或重复发生的线索。未传 `request_id` 时用来源和三项正文生成可重试的键。完整 `entry` 仍可用 `request_id` 创建，或用 `record_id` 和 `base_revision` 补充本人可访问的记录。
 
 用户请求或用户配置的定时任务决定查询范围、处理动作和交付要求。`feedback.list` 默认按创建时间筛选，传 `time_field: "updated_at"` 可按最近变更时间筛选并分页。`feedback.read` 读取正文与版本，`feedback.record` 可补充复验证据。用户授权清理时，使用本人记录的当前版本调用 `feedback.delete`。参见[反馈操作](../server/src/data/agent-skills/agent-docs/references/agent-feedback.md)。
 

@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { readSessionCookie, userCanUseSessionTool, userProjectIds } from '../auth.js';
-import { conversationFeedback, deleteAgentFeedback, listAgentFeedback, readAgentFeedback, saveAgentFeedback } from '../services/agent-feedback.js';
+import { conversationFeedback, deleteAgentFeedback, feedbackClueRequestId, listAgentFeedback, readAgentFeedback, saveAgentFeedback } from '../services/agent-feedback.js';
 import { requirePermission, userHasPermission } from '../services/rbac.js';
 import { nativeConversationId } from '../services/session-identity.js';
 import { getSession } from '../services/session-manager.js';
@@ -46,6 +46,13 @@ const write = z.strictObject(feedbackWriteFields)
   .refine(input => Boolean(input.request_id) !== Boolean(input.record_id), { path: ['record_id'], message: 'Provide request_id or record_id.' })
   .refine(input => !input.record_id || Boolean(input.base_revision), { path: ['base_revision'], message: 'An update by record ID requires a revision.' });
 
+export const feedbackClueFields = {
+  happened: text(1600).describe('What happened. Include a specific missed requirement, rework, workflow, tool or Skill gap, or a reusable solution.'),
+  impact: text(1000).describe('What consequence or practical benefit was observed.'),
+  evidence: text(1600).describe('Traceable evidence, such as a user reminder, message ID, commit, test result or observed output.'),
+};
+const clueWrite = z.strictObject({ request_id: feedbackWriteFields.request_id, ...feedbackClueFields });
+
 export const feedbackFilters = {
   time_field: z.enum(['created_at', 'updated_at']).optional().describe('Time field for from and to. Defaults to created_at. Use updated_at to include new records and revisions of older records.'),
   scope: z.enum(['mine', 'platform']).optional().describe('For list and read only. Use mine for your own records (the default). Use platform only on explicit request with settings write permission.'),
@@ -86,12 +93,21 @@ export function registerAgentFeedbackRoutes(app: FastifyInstance, actorFor: (req
   }
 
   app.post('/feedback', { bodyLimit: 96 * 1024 }, async (req, reply) => {
-    const input = write.safeParse(req.body);
-    if (!input.success) return reply.code(400).send({ error: '失败经验记录参数无效', fields: inputErrorFields(input.error) });
     const actor = actorFor(req);
     const tab = actor.source && getSession(actor.source.id);
     const source = { userId: actor.userId, tabId: actor.source?.id ?? null, projectId: actor.source?.project_id ?? null,
       nativeId: tab ? nativeConversationId(tab) : null };
+    if (typeof req.body !== 'object' || req.body === null || !Object.hasOwn(req.body, 'entry')) {
+      const input = clueWrite.safeParse(req.body);
+      if (!input.success) return reply.code(400).send({ error: '反馈线索参数无效', fields: inputErrorFields(input.error) });
+      const { request_id, ...clue } = input.data;
+      const entry = { ...clue, source_message_id: actor.messageId };
+      const result = saveAgentFeedback(source, { requestId: request_id ?? feedbackClueRequestId(source, entry) }, entry);
+      if ('error' in result) return reply.code(result.status).send({ error: result.error });
+      return { record: result.record };
+    }
+    const input = write.safeParse(req.body);
+    if (!input.success) return reply.code(400).send({ error: '完整反馈参数无效', fields: inputErrorFields(input.error) });
     const { request_id, record_id, entry, base_revision } = input.data;
     const access = record_id ? review(actor, 'mine') : undefined;
     if (record_id && (!access || !protectTranscript(actor))) return reply.code(403).send({ error: '请在个人会话更新自己的反馈' });

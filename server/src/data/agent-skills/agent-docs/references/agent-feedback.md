@@ -1,48 +1,57 @@
 # 改进反馈
 
-## 记录门槛
+## 任务结束前主动反思
 
-只有同时具备明确问题、明显影响和可验证的改进线索时才新增反馈。明显影响包括交付中断、漏掉关键验收、重要输出出错，或同一缺口反复造成明显返工。小偏差、正常开发迭代、可自行恢复的临时故障和常规项目缺陷留在当前任务中。已在本轮完成改进并复验的事项在任务结论中说明即可。
+交付前检查漏掉的要求、用户重复提醒、可避免的返工、流程或工具及 Skill 的缺口，以及值得复用的解法。有实际价值且有证据就记录，已解决和重复案例也适用。普通迭代省略反馈。提交者记录观察到的事实，superAgent 负责归因、去重和验收。
 
-- **流程**（`workflow`）。关注项目或平台实际使用的工作安排、规范、提示词、工具、配置或交付门禁。产品故障可以作为发现流程或平台机制缺口的证据。写清具体入口和可检查的影响。
-- **Skill**（`skill`）。指向实际使用的 Skill 及其触发条件、步骤、前提、示例或验收指引。写清哪一步导致偏差和如何复验。
-
-填写 `category`、`impact`、`observed`、`improvement` 和 `verification`。已确认的证据与待验证的根因分开写。没有改动线索时先在原任务排查。同一根因和改动点已有记录 ID 时更新原记录。
-
-`trigger` 说明问题是如何显现的。`guidance_mismatch` 需要 `reference` 标明当时采用的指引。`recurring_blocker` 写出在同一流程环节受阻的合理尝试。`verified_workaround` 记录经复验有效的绕法，配合 `outcome: "resolved"`。`outcome` 表示原任务结果。改进能否结案要以实际改动和复验为准。
+| 场景 | 提交时记什么 |
+|---|---|
+| 用户反复提醒外层不应滚动，已补 2cfe6fa6 的回归 | 记录重复提醒、返工和提交或测试证据。 |
+| 用户提醒后补交，仍缺少预防措施 | 记录原遗漏、实际影响和补交的凭据。 |
+| 按约定完成正常开发迭代 | 无反馈动作。 |
 
 ## 新增和更新
 
-以下工具动作通过 [`platform_api.invoke_tool`](mcp.md#按需加载工具) 调用。已知动作参数时可以直接执行。
-
-用 `feedback.record` 新增或更新。正文各字段合计最多 7 KiB。`task`、`expected`、`observed`、`attempts` 写最少的背景和关键证据。`improvement` 指明目标入口和具体改法，`verification` 说明当前验证结果以及下一次如何确认改进生效。删除见下文。个人对话会以卡片显示已归属到该原生会话的记录。
-
-以下示例记录一次未能直接完成的发布验收。
+直接调用 `feedback` 的 `record` 动作。提交线索只填以下三个字段。
 
 ```json
 {
   "action": "record",
-  "request_id": "cb40d11e-2e5c-4d37-952b-1c6b409a6d50",
+  "happened": "Skill 弹窗外层滚动条在用户反复提醒后才修复",
+  "impact": "用户重复提出同一条验收要求，开发多次返工",
+  "evidence": "提交 2cfe6fa6 补了回归，三个入口实测外层溢出均为 0 px"
+}
+```
+
+成功返回 `record.id`、`record.filename` 和 `record.revision`。平台绑定当前用户、项目、agent 和原生会话，渠道调用还能绑定来源消息。会话卡片按原生会话归属显示。工具表尚无 `feedback` 时，用 `platform_api` 的 `invoke_tool`，传 `tool: "feedback"`，把上面的 JSON 放在 `arguments`。
+
+结果未知时在同一来源用原参数重试。省略 `request_id` 时，同一来源与相同三项正文共用一次写入。记录一件三项正文完全相同的独立事件时可提供新的 `request_id`。线索正文合计最多 7 KiB。
+
+整理后补充本人反馈时，用 `record_id`、当前的 `base_revision` 和完整 `entry` 调用同一动作。原用户、项目、agent 和来源消息保留。需要直接创建完整记录时，用 `request_id` 和 `entry`。以下是按 ID 补充的参数示例。
+
+```json
+{
+  "action": "record",
+  "record_id": "RECORD_ID",
+  "base_revision": "CURRENT_REVISION",
   "entry": {
-    "title": "CI 发布门禁漏掉安装包的干净环境验收",
+    "title": "Skill 弹窗外层滚动验收",
     "category": "workflow",
-    "impact": "发布验收被阻断。CI 通过的安装包在干净环境无法启动。",
+    "impact": "用户多次重复同一验收要求。",
     "trigger": "guidance_mismatch",
-    "task": "按项目发布流程交付可安装产物",
-    "reference": "发布手册的安装验收步骤，CI release 作业",
-    "expected": "CI 在发布前用实际安装包在干净环境完成启动和健康检查",
-    "observed": "CI 通过后手工安装仍失败。交付暂停，项目 agent 处理安装包缺失文件的问题。",
-    "attempts": "对照 release 作业与发布手册。作业只运行单测。用同一产物在隔离环境重现启动失败。",
-    "outcome": "blocked",
-    "verification": "已确认发布门禁缺少安装验证。待项目 agent 修正安装包和门禁后复跑 release。",
-    "improvement": "把干净环境安装和健康检查列为必过门禁。用缺文件产物和正常产物验证门禁能分别拒绝和通过。"
+    "task": "修复 Skill 文件弹窗滚动。",
+    "reference": "用户要求外层固定，仅目录和内容区滚动。",
+    "expected": "三个入口的弹窗外层均无溢出。",
+    "observed": "用户多次指出外层仍能滚动。",
+    "attempts": "调整布局并补上三入口回归。",
+    "outcome": "resolved",
+    "verification": "提交 2cfe6fa6，三个入口外层溢出均为 0 px。",
+    "improvement": "将三个入口的外层溢出检查纳入日常浏览器回归。"
   }
 }
 ```
 
-写入成功返回 `record.id`、`record.filename` 和 `record.revision`。原请求结果未知时用原 `request_id` 和相同参数重试。补证据或调整建议时用现有 `record_id`、最新 `base_revision` 和更新后的完整 `entry`，仍调用 `feedback.record`。按 ID 更新时省略 `request_id`。通过个人会话可从不同任务更新自己的同一条反馈，原用户、项目、agent 和来源消息继续用于追溯。收到 409 时读回当前版本重新合并后提交。
-
-平台按当前用户、项目和 agent 生成归属。文件位于实例根目录的 `agent-feedback/`，使用 `项目ID_用户ID_agentID_时间.md`。缺省项目或 agent 填 `none`，同一秒同一前缀的文件追加序号。
+完整记录保留既有 `trigger` 和 `outcome` 枚举。`guidance_mismatch` 提供 `reference`，`verified_workaround` 对应 `outcome: "resolved"`。待确认原因写为假设。收到 409 时读回当前版本，合并后再更新。
 
 ## 按任务查询和整理
 
@@ -78,4 +87,4 @@ python3 scripts/platform_api.py read-feedback RECORD_ID --scope mine
 python3 scripts/platform_api.py delete-feedback RECORD_ID --base-revision REVISION
 ```
 
-`feedback.json` 使用上方示例的 `request_id` 和 `entry`。按 ID 更新时传 `record_id`、`base_revision` 和 `entry`。`--scope platform` 需要在列表和读取时同时明确使用。
+`feedback.json` 使用上方工具示例的字段，省略 `action`。`--scope platform` 需要在列表和读取时同时明确使用。

@@ -1,6 +1,6 @@
 ---
 name: agent-docs
-description: Use AgentManager tools for agents, Codex accounts, collaboration, history, knowledge, schedules and platform APIs. Record material workflow or Skill issues and review them on request.
+description: Use AgentManager tools for agents, Codex accounts, collaboration, history, knowledge, schedules and platform APIs. Submit evidenced feedback before finishing and review it on request.
 ---
 
 # AgentManager 工具指引
@@ -9,9 +9,9 @@ description: Use AgentManager tools for agents, Codex accounts, collaboration, h
 
 处理平台任务时按当前用户权限操作。核对身份用 `agents.whoami`，备用命令为 `capabilities`。渠道操作需要源 agent 时使用本人活动 agent 的 `context_tab_id`。
 
-按运行时工具声明传参。反馈、归档和定时任务用 `platform_api.invoke_tool`，缺参数时用 `describe_tool` 查看单个动作。[按需调用](references/mcp.md#按需加载工具)
+按运行时工具声明传参。反馈直接用 `feedback`，归档和定时任务用 `platform_api.invoke_tool`。[按需调用](references/mcp.md#按需加载工具)
 
-写入按动作分配 `request_id`。结果未知时先核对原回执，重试沿用原 ID 和参数。参数错误按 `fields` 修正，权限拒绝核对授权范围。[回执与恢复](references/mcp.md#回执与恢复)
+按动作要求提供 `request_id`。三项反馈可省略。结果未知时先核对原回执，重试沿用原 ID 和参数。参数错误按 `fields` 修正，权限拒绝核对授权范围。[回执与恢复](references/mcp.md#回执与恢复)
 
 ## 任务入口
 
@@ -27,7 +27,7 @@ description: Use AgentManager tools for agents, Codex accounts, collaboration, h
 | 管理定时任务 | `scheduled_tasks.create / update / runs`。[目标与运行记录](references/scheduled-tasks.md) | 核对目标与时区，查执行结果时定位实际轮次和最终答复 |
 | 查对话或核对旧交付 | [归档](references/memory.md)用 `history.search / read`。[只读验收](references/mcp.md#核对已有交付) | 对照原需求、最终消息和实际文件 |
 | 记忆和 Skill | [查找与授权](references/knowledge-use.md) · [写入](references/knowledge-write.md) · [整理与恢复](references/knowledge.md) | 核对作用域、版本和读者权限 |
-| 记录、查询或清理反馈 | [反馈操作](references/agent-feedback.md)用 `feedback.record`，按授权查询和清理 | 核对记录 ID 与版本 |
+| 记录、查询或清理反馈 | [反馈操作](references/agent-feedback.md)用 `feedback.record` 提交发生了什么、影响和证据，按授权查询和清理 | 核对记录 ID 与版本 |
 | 权限与分享 | 搜索「用户功能权限上限」或「分享有个人记忆的 agent」。[分层授权](references/access.md#分层权限与分享) | 读回有效权限和共享范围 |
 | 余额、额度和用量 | [Codex 消费 Credits 和重置卡](references/credits.md) · [今日用量、Claude 钱包与账号报表](references/usage.md) | 核对账号、时间范围和采集状态 |
 | 项目待办、平台配置或其他操作 | `platform_api.search` 查任务词，`describe` 读单条定义。[调用](references/api.md) · [会话](references/sessions.md) · [文件](references/files.md) · [WebSocket](references/socket.md) | 读回目标和实际生效状态，独立调用可用 [批量操作](references/mcp.md#批量并行调用) |

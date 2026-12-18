@@ -118,12 +118,15 @@ export function platformKnowledgeNotices(text: string) {
     .filter(({ context }) => ['memory_titles', 'shared_skill_catalog', 'platform_skills'].includes(context.kind))
     .map(part => part.text).join('\n\n');
 }
-/** Guidance revisions can accompany catalog snapshots on existing managed threads. */
-export function platformTurnNotices(text: string) {
+export function platformRecordGuidance(text: string) {
   const identity = TAB_IDENTITY_BLOCK.exec(text.trim())?.[0]
     ?? sessionContextParts(text).find(({ context }) => context.kind === 'tab_identity')?.text;
-  const guidance = identity && /^<(octoally_(?:record|feedback)_guidance)>\n[\s\S]*?\n<\/\1>$/m.exec(identity)?.[0];
-  return [platformKnowledgeNotices(text), guidance].filter(Boolean).join('\n\n');
+  return identity && /^<(octoally_(?:record|feedback)_guidance)>\n[\s\S]*?\n<\/\1>$/m.exec(identity)?.[0];
+}
+
+/** Guidance revisions can accompany catalog snapshots on existing managed threads. */
+export function platformTurnNotices(text: string) {
+  return [platformKnowledgeNotices(text), platformRecordGuidance(text)].filter(Boolean).join('\n\n');
 }
 function singleContext(text:string):AutomaticContext|null {
   const value=text.trim();

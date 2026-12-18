@@ -6,7 +6,7 @@
 
 ## 按需加载工具
 
-`feedback`、`history` 和 `scheduled_tasks` 的参数定义按需读取。已知参数可以直接调用。以下两行各是一次 `platform_api` 调用，第二行使用同一发布动作的参数。
+`feedback` 直接出现在工具列表中。已加载旧工具声明的会话可用 `platform_api.invoke_tool` 调用同一动作。`history` 和 `scheduled_tasks` 的参数定义按需读取。已知参数可以直接调用。以下两行各是一次 `platform_api` 调用，第二行使用同一发布动作的参数。
 
 ```jsonl
 {"action":"describe_tool","tool":"scheduled_tasks","tool_action":"runs"}
@@ -21,7 +21,7 @@
 | `memory` | `{"action":"search","scope":"project"}` 查项目记忆。 | `read` 传结果的 `scope`，以及 `id`（作为 `item_id`）。 |
 | `skill` | `{"action":"list"}` 查可用 Skill。 | `read` 传结果中的 `source` 和 `id`（作为 `skill_id`），以及 `file:"SKILL.md"`。 |
 | `platform_api` | 已知允许通用调用的接口可直接调用。读取只传路径和查询参数，如 `{"action":"call","endpoint_id":"GET /api/settings"}`。未知接口用 `search`，传 `query_text`。 | `describe` 传选中的 `endpoint_id`。按 `transport` 调用；`query` 是 `call` 的 HTTP 查询参数。 |
-| `feedback` | `record` 新增影响明显且可复验的流程或 Skill 改进，用原 `record_id` 和 `base_revision` 更新。 | 用户要求或定时任务触发时用 `list/read` 整理，按授权用 `delete` 清理已处理的记录。[记录与整理](agent-feedback.md) |
+| `feedback` | `record` 用 `happened`、`impact`、`evidence` 登记线索，用完整 `entry`、原 `record_id` 和 `base_revision` 补充本人记录。 | 用户要求或定时任务触发时用 `list/read` 整理，按授权用 `delete` 清理已处理的记录。[记录与整理](agent-feedback.md) |
 | `history` | `{"action":"search","limit":5}` 查当前 agent 最近归档。 | `read` 传返回的 `id`（作为 `message_id`）。 |
 | `projects` | `{"action":"list","query":"OctoAlly"}` 按名称查项目。 | `read` 传结果的 `id` 作为 `project_id`。用 `next_offset` 翻页。 |
 | `scheduled_tasks` | `{"action":"list"}` 查有权访问的定时任务。 | `runs` 或 `read` 传结果的 `id`（作为 `task_id`）。[创建和修改](scheduled-tasks.md) |
@@ -37,7 +37,7 @@
 | 结果待核对的动作 | 如何恢复 |
 |---|---|
 | agent 写入、定时任务或 `platform_api.call` 写入 | 查 `agents.operation` 或 `scheduled_tasks.operation`，传原 `request_id`。渠道调用沿用同一个 `context_tab_id`。核对业务状态后再决定下一步。 |
-| 记忆、Skill 内容写入或失败经验记录 | 用原 `request_id` 和相同参数重试，取得各自的写入回执。 |
+| 记忆、Skill 或反馈写入 | 沿用原参数。三项反馈原先省略 `request_id` 时继续省略。按反馈 ID 更新时沿用原 ID 和版本。 |
 | 失败经验删除 | 用原 `record_id` 和 `base_revision` 重试，再用 `list` 核对指定记录。 |
 | `memory` 或 `skill` 授权变更 | 用 `access` 查看当前授权名单。 |
 | 企微通知续接 | 用 `agents.channel_notices` 核对原消息与路由 ID。 |

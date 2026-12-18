@@ -57,7 +57,7 @@ def parse_args():
     memory.add_argument("--limit", type=int, choices=range(1, 21))
     memory.add_argument("--message")
     memory.add_argument("--offset", type=int)
-    commands.add_parser("record-feedback", help="Create or update an evidenced workflow or Skill improvement from JSON stdin")
+    commands.add_parser("record-feedback", help="Submit happened, impact and evidence or save a full feedback entry from JSON stdin")
     feedback = commands.add_parser("list-feedback", help="List feedback for a user-directed or scheduled review")
     feedback.add_argument("--scope", choices=["mine", "platform"])
     feedback.add_argument("--time-field", choices=["created_at", "updated_at"], help="Apply from/to to creation (default) or last change")
@@ -350,12 +350,16 @@ def make_request(args):
             if not isinstance(value, dict) or not isinstance(value.get("endpoint_id"), str):
                 raise ValueError("请求正文必须包含 endpoint_id")
             return "/invoke", "", body
+        if command == "record-feedback":
+            if not isinstance(value, dict):
+                raise ValueError("请求正文必须是 JSON 对象")
+            return "/feedback", "", body
         if not isinstance(value, dict) or not isinstance(value.get("request_id"), str) or not value["request_id"].strip():
             raise ValueError("请求正文必须包含 request_id")
         if command == "write-knowledge":
             return f"/knowledge/{args.scope}/revisions", "", body
         return {"create-tab": "/tabs", "send-message": "/messages", "open-batch": "/batches",
-                "write-scheduled-task": "/scheduled-tasks", "record-feedback": "/feedback"}[command], "", body
+                "write-scheduled-task": "/scheduled-tasks"}[command], "", body
     return route, urlencode(query), None
 
 
@@ -497,7 +501,9 @@ def report_unconfirmed(command, body):
         message = "传输结果待确认。请按接口说明核对目标状态。"
     elif body is None:
         message = "平台 API 暂时无法连接，查询未完成。"
-    elif command in ("record-feedback", "write-knowledge"):
+    elif command == "record-feedback":
+        message = "提交结果待确认。请沿用同一来源和原参数重试。"
+    elif command == "write-knowledge":
         message = "提交结果待确认。请用原 request_id 和相同参数重试。"
     elif command == "delete-feedback":
         message = "删除结果待确认。请用原记录 ID 和版本重试删除，再核对列表。"

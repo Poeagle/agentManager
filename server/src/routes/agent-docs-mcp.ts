@@ -1,4 +1,4 @@
-import { feedbackFilters, feedbackId, feedbackWriteFields } from './agent-feedback.js';
+import { feedbackClueFields, feedbackFilters, feedbackId, feedbackWriteFields } from './agent-feedback.js';
 import { isProjectKnowledge } from '../services/shared-knowledge.js';
 import type { FastifyInstance } from 'fastify';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
@@ -94,7 +94,7 @@ const actionContracts = {
     read: actionFields(['message_id'], ['offset']),
   },
   feedback: {
-    record: actionFields(['entry'], ['request_id', 'record_id', 'base_revision']),
+    record: actionFields([], ['happened', 'impact', 'evidence', 'request_id', 'entry', 'record_id', 'base_revision']),
     list: actionFields([], Object.keys(feedbackFilters)),
     read: actionFields(['record_id'], ['scope']),
     delete: actionFields(['record_id', 'base_revision']),
@@ -185,10 +185,13 @@ const history = z.strictObject({
 });
 
 const feedback = z.strictObject({
-  action: actionSchema('feedback', 'Create or update an evidenced material workflow or Skill improvement. Use request_id for creation or record_id and base_revision to update your existing record. List or read for a user-directed review. Delete with record_id and base_revision when the user has authorized cleanup.'),
-  request_id: feedbackWriteFields.request_id.optional(),
+  action: actionSchema('feedback', 'For record, supply happened, impact and evidence to submit a clue. To create a full record use entry with request_id. To complete or update an owned record use entry, record_id and base_revision. List or read for a user-directed review. Delete with record_id and base_revision when the user has authorized cleanup.'),
+  happened: feedbackClueFields.happened.optional(),
+  impact: feedbackClueFields.impact.optional(),
+  evidence: feedbackClueFields.evidence.optional(),
+  request_id: feedbackWriteFields.request_id.describe('Optional for a clue. The platform handles identical retries when omitted. Use a fresh ID for a distinct occurrence with identical text. Required when creating a full entry.'),
   base_revision: feedbackWriteFields.base_revision,
-  entry: feedbackWriteFields.entry.optional().describe('Required for record. Include category, material impact, evidence, the specific improvement and how to verify it.'),
+  entry: feedbackWriteFields.entry.optional().describe('Use only for full records or to expand an existing clue. Include category, impact, observations, improvement and verification. For a new clue use happened, impact and evidence instead.'),
   record_id: feedbackId.optional().describe('Use the saved ID to update, read or delete a record.'),
   ...feedbackFilters,
   limit: feedbackFilters.limit.describe('List only. Records per page, 1–20. Defaults to 12. Pass next_before for the next page.'),
@@ -270,8 +273,8 @@ function tabApi(app: FastifyInstance, authorization?: string, scope?: PlatformCo
     if (response.statusCode >= 500) {
       const recovery = method === 'GET' || path === agentDocsApiPath + '/invoke' && /^GET\s/i.test(String(body?.endpoint_id).trim())
         ? '读取未完成，请重试读取。'
-        : path === agentDocsApiPath + '/feedback' || path.startsWith(agentDocsApiPath + '/knowledge/') && path.endsWith('/revisions')
-        ? '请用原 request_id 和相同参数重试。'
+        : path === agentDocsApiPath + '/feedback' ? '请沿用同一来源和原参数重试。'
+        : path.startsWith(agentDocsApiPath + '/knowledge/') && path.endsWith('/revisions') ? '请用原 request_id 和相同参数重试。'
         : /^\/api\/agent-docs\/feedback\/[\w-]+\/delete$/.test(path) ? '请用同一条记录 ID 和版本重试删除，再核对列表。'
         : path === agentDocsApiPath + '/knowledge/access' ? '请用 access 核对当前授权名单。'
         : path === agentDocsApiPath + '/channel-notices/continue' ? '请用 channel_notices 核对原消息和通知路由。'
@@ -432,15 +435,15 @@ const platformBatch = z.strictObject({
     sequence: tabId.optional().describe('Use the same sequence for calls that must run in input order.'),
   })).min(1).max(32),
 });
-const deferredPlatformTool = z.enum(['feedback', 'history', 'scheduled_tasks']);
-const deferredPlatformToolHint = 'On-demand tools: feedback (material, evidenced workflow or Skill improvements; review on request), history (conversation archive), scheduled_tasks (schedules and run receipts). Use describe_tool for one action schema, then invoke_tool with that tool and its arguments. Known arguments can be invoked directly.';
+const invocablePlatformTool = z.enum(['feedback', 'history', 'scheduled_tasks']);
+const platformToolInvocationHint = 'On-demand tools: history (conversation archive) and scheduled_tasks (schedules and run receipts). Use describe_tool for one action schema and invoke_tool to call it. Older sessions can also invoke feedback here with the same arguments.';
 const platform = platformInvocation.partial().extend({
   action: actionSchema('platform_api', 'Search by task. describe returns the endpoint contract. call requires request_id for writes. batch accepts tool calls. describe_tool and invoke_tool load or call a deferred tool.'),
   calls: platformBatch.shape.calls.optional().describe('Batch only: up to 32 existing tool calls. Independent targets run concurrently; preserve a request_id per write.'),
   query_text: z.string().trim().min(1).max(160).optional().describe('Task words for search. The query object is for call.'),
   method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'WS']).optional(),
   limit: z.number().int().min(1).max(10).optional(),
-  tool: deferredPlatformTool.optional(),
+  tool: invocablePlatformTool.optional(),
   tool_action: tabId.optional().describe('Optional specific action for describe_tool.'),
   arguments: z.record(z.string(), z.unknown()).optional().describe('For invoke_tool, include action and its arguments. Supply channel context_tab_id outside this object.'),
 });
@@ -489,19 +492,20 @@ function agentCapabilityRegistry(call: TabApi) {
     annotations: { openWorldHint: false },
   }, input => skillAction(call, input));
   register('feedback', {
-    description: 'Record material, evidenced improvements to a workflow or Skill, including project standards, prompts, tools, platform mechanisms and delivery gates. Project bugs belong with the project agent. Cite them as evidence of a broader improvement. Update the same record for a shared root cause. Use list and read for a user-directed review, and delete verified or redundant records when cleanup was authorized.',
+    description: 'Before finishing, record useful feedback with happened, impact and evidence. Include missed requirements, avoidable rework, workflow or Skill gaps and reusable solutions, including resolved or recurring cases. The platform supplies attribution and a retry key. Use list and read for authorized review, and delete only with user authorization.',
     inputSchema: feedback,
     annotations: { openWorldHint: false },
   }, input => {
     const path = `${agentDocsApiPath}/feedback`;
-    const { action, request_id, base_revision, entry, record_id, scope, ...filters } = input;
-    if (action === 'record') return call('POST', path, undefined, { request_id, record_id, base_revision, entry });
+    const { action, request_id, base_revision, entry, record_id, scope, happened, impact, evidence, ...filters } = input;
+    if (action === 'record') return call('POST', path, undefined,
+      { request_id, record_id, base_revision, entry, happened, impact, evidence });
     if (action === 'list') return call('GET', path, { ...filters, scope });
     if (action === 'delete') return call('POST', `${path}/${record_id}/delete`, undefined, { base_revision });
     return call('GET', path + '/' + record_id, { scope });
   });
   register('platform_api', {
-    description: 'Use a visible tool for its actions. Search, describe and call published APIs by task; use batch for independent calls. Follow the documented file or stream transport. ' + deferredPlatformToolHint,
+    description: 'Use a visible tool for its actions. Search, describe and call published APIs by task; use batch for independent calls. Follow the documented file or stream transport. ' + platformToolInvocationHint,
     inputSchema: platform,
     annotations: { openWorldHint: false },
   }, input => {
@@ -684,7 +688,7 @@ export function platformAgentCapabilities() {
 }
 
 function visibleTools(tools: Map<string, AgentCapability>) {
-  return [...tools].filter(([name]) => !deferredPlatformTool.safeParse(name).success);
+  return [...tools].filter(([name]) => name !== 'history' && name !== 'scheduled_tasks');
 }
 
 export async function invokePlatformAgentCapability(app: FastifyInstance, scope: PlatformConversationScope, name: string, raw: unknown) {
@@ -711,7 +715,7 @@ export function registerAgentDocsMcp(app: FastifyInstance) {
     }
     if (req.method !== 'POST') return reply.code(405).header('Allow', 'POST').send();
 
-    const server = new Server({ name: 'AgentManager', version: '1.8.0' }, { capabilities: { tools: {} } });
+    const server = new Server({ name: 'AgentManager', version: '1.9.0' }, { capabilities: { tools: {} } });
     const tools = agentCapabilityRegistry(tabApi(app, req.headers.authorization!));
     server.setRequestHandler(ListToolsRequestSchema, () => ({
       tools: visibleTools(tools).map(([name, tool]) => ({

@@ -5,9 +5,12 @@ import { config } from '../config.js';
 import { getDb } from '../db/index.js';
 import { broadcastEphemeral } from './event-store.js';
 
-export const feedbackRecording = '- **反馈** 用 feedback.record 记录影响明显、有证据且尚待改进的流程或 Skill 问题。写清影响、证据、改进建议和复验方法。同一根因和改动点用原 ID 和最新 revision 更新。常规项目缺陷在当前任务处理。';
-export const feedbackReview = '- **反馈整理** 仅在用户明确要求或用户配置的整理任务中读取反馈。按任务指定的范围和授权操作。';
-export const AGENT_FEEDBACK_PROMPT = [feedbackRecording, feedbackReview].join('\n');
+export const AGENT_FEEDBACK_PROMPT = [
+  '## 任务结束前主动反思',
+  '交付前检查是否漏掉要求、需要用户重复提醒、发生可避免的返工，或发现流程、工具、Skill 的缺口和可复用解法。',
+  '有实际价值和证据时直接调用 feedback.record，只填 happened（发生了什么）、impact（实际影响）、evidence（可追溯的证据）。已解决和重复案例同样值得记录，包括已补回归和仅补交的情况。归因、去重和验收由 superAgent 负责，提交无需先查重或给出根因、方案、复验。普通迭代省略反馈，无需逐轮向用户输出反思。',
+  '旧会话若只看到 platform_api，用 invoke_tool 调用 feedback 的同一动作。从本轮起按此节的提交条件执行。仅在用户明确要求或用户配置的整理任务中按授权读取反馈，删除须经用户授权。',
+].join('\n');
 
 export const agentFeedbackRoot = () => join(dirname(resolve(config.dbPath)), 'agent-feedback');
 
@@ -36,6 +39,20 @@ export interface FeedbackEntry {
   verification: string;
   improvement: string;
   source_message_id?: string;
+}
+
+export interface FeedbackClue {
+  happened: string;
+  impact: string;
+  evidence: string;
+  source_message_id?: string;
+}
+
+export function feedbackClueRequestId(source: Source, clue: FeedbackClue) {
+  const digest = createHash('sha256').update(JSON.stringify([
+    source.nativeId, clue.source_message_id, clue.happened, clue.impact, clue.evidence,
+  ])).digest('hex');
+  return 'clue-' + digest;
 }
 
 interface RecordRow {
@@ -108,14 +125,28 @@ function writeBody(row: RecordRow, body: string) {
   }
 }
 
-function markdown(row: RecordRow, entry: FeedbackEntry) {
+function markdown(row: RecordRow, entry: FeedbackEntry | FeedbackClue) {
+  const source = [
+    '> 项目 ID `' + (row.project_id ?? 'none') + '` · 用户 ID `' + row.user_id + '` · agent ID `' + (row.tab_id ?? 'none') + '`',
+    '> 记录时间 ' + row.created_at,
+  ];
+  const message = entry.source_message_id ? ['> 来源消息 ID `' + entry.source_message_id + '`'] : [];
+  if ('happened' in entry) {
+    const firstLine = entry.happened.split(/\r?\n|\r/, 1)[0];
+    const chars = Array.from(firstLine);
+    const title = chars.length > 100 ? chars.slice(0, 100).join('') + '…' : firstLine;
+    return [
+      '# ' + title, ...source, ...message,
+      '', '## 发生了什么', '', entry.happened,
+      '', '## 实际影响', '', entry.impact,
+      '', '## 证据', '', entry.evidence, '',
+    ].join('\n');
+  }
   const triggers = { guidance_mismatch: '指引偏差', recurring_blocker: '反复受阻', verified_workaround: '绕路后验证成功' };
   const outcomes = { resolved: '已解决', blocked: '受阻', unverified: '待验证' };
   return [
     '# ' + entry.title,
-    '> 项目 ID `' + (row.project_id ?? 'none') + '` · 用户 ID `' + row.user_id + '` · agent ID `' + (row.tab_id ?? 'none') + '`',
-    '> 记录时间 ' + row.created_at + ' · ' + triggers[entry.trigger],
-    ...(entry.source_message_id ? ['> 来源消息 ID `' + entry.source_message_id + '`'] : []),
+    source[0], source[1] + ' · ' + triggers[entry.trigger], ...message,
     ...(entry.category ? ['> 改进范围 ' + (entry.category === 'skill' ? 'Skill' : '流程')] : []),
     ...(entry.impact ? ['', '## 实际影响', '', entry.impact] : []),
     '', '## 任务与依据', '', entry.task, ...(entry.reference ? ['', entry.reference] : []),
@@ -172,11 +203,11 @@ function notifyFeedbackChanged(row: RecordRow) {
 }
 
 export function saveAgentFeedback(source: Source, selector: { requestId: string } | { recordId: string; projectIds: Set<string> },
-  entry: FeedbackEntry, baseRevision?: string) {
+  entry: FeedbackEntry | FeedbackClue, baseRevision?: string) {
   if (Object.values(entry).reduce((sum, value) => sum + Buffer.byteLength(value ?? ''), 0) > 7 * 1024) {
     return { error: '失败经验字段合计超过 7 KiB，请保留关键证据', status: 400 } as const;
   }
-  const actionable = Boolean(entry.category && entry.impact);
+  const actionable = 'happened' in entry || Boolean(entry.category && entry.impact);
   // Commit the filename reservation before writing so retries reuse it after an interrupted write.
   const row = 'recordId' in selector
     ? getDb().prepare(`SELECT ${columns} FROM agent_feedback WHERE id=? AND user_id=? AND published=1`)

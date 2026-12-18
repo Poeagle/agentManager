@@ -1,6 +1,7 @@
 import Fastify from 'fastify';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createUser} from '../src/auth.js';
+import {agentDocsRoutes} from '../src/routes/agent-docs.js';
 import {getDb} from '../src/db/index.js';
 import {updateAiConfig} from '../src/services/platform-ai/config.js';
 import {compactConversation,completedConversation,conversationHistoryForModel} from '../src/services/platform-ai/context.js';
@@ -61,12 +62,12 @@ describe('stable platform conversation context', () => {
     expect(bodies[0].messages[0]).toMatchObject({role:'system', content:expect.stringContaining(PLATFORM_SYSTEM_PROMPT)});
     expect(bodies[0].messages[0].content).toContain('feedback.record');
     expect(bodies[0].messages[0].content).not.toMatch(/每日整理|前一天的反馈|立即报告确实无法排除的外部阻塞/);
-    expect(bodies[0].messages[0].content).toContain('常规项目缺陷');
+    expect(bodies[0].messages[0].content).toContain('## 任务结束前主动反思');
     expect(bodies[0].messages[0].content).toContain('仅在用户明确要求或用户配置的整理任务中');
     const declared = bodies[0].tools as typeof tools.PLATFORM_TOOLS;
-    expect(declared.map(tool => tool.function.name)).not.toContain('feedback');
-    expect(declared.find(tool => tool.function.name === 'platform_api')?.function.description)
-      .toContain('feedback (material, evidenced workflow or Skill improvements');
+    expect(declared.find(tool => tool.function.name === 'feedback')?.function.parameters).toMatchObject({
+      properties: { happened: { type: 'string' }, impact: { type: 'string' }, evidence: { type: 'string' } },
+    });
     expect(bodies[1].messages.slice(0,2)).toEqual(bodies[0].messages);
     expect(bodies[1].tools).toEqual(bodies[0].tools);
     expect(bodies[1].tool_choice).toBe('none');
@@ -82,6 +83,47 @@ describe('stable platform conversation context', () => {
     expect(tools.executePlatformTool).toHaveBeenCalledTimes(2);
     const raw=getDb().prepare("SELECT content FROM platform_ai_messages WHERE role='user' ORDER BY rowid").all();
     expect(raw).toEqual([{content:'查看进度'},{content:'再看一下'}]);
+  });
+  it('replays task-end feedback through the channel tool for two evidenced cases and a routine iteration', async () => {
+    await app.register(agentDocsRoutes, { prefix: '/api' });
+    await app.ready();
+    const scenarios = [
+      { id: 'regressed', task: '外层滚动条反复被指出，已修复并补回归。', impact: '用户多次提醒并要求返工。',
+        evidence: '12/17 提交 2cfe6fa6，三个入口实测外层溢出均为 0 px。' },
+      { id: 'resubmitted', task: '遗漏验收项后补交，仍无防复发检查。', impact: '用户重提要求，交付延后一轮。',
+        evidence: '第二条消息重提验收项，补交差异中没有对应的回归测试。' },
+      { id: 'routine', task: '按约定实现了初版，验证通过后根据新需求正常迭代。' },
+    ];
+    let current = scenarios[0];
+    vi.stubGlobal('fetch', vi.fn(async (_url: unknown, options: RequestInit) => {
+      const body = JSON.parse(String(options.body));
+      expect(body.messages[0].content).toMatch(/任务结束前主动反思[\s\S]*已补回归和仅补交[\s\S]*普通迭代省略反馈/);
+      expect(body.tools).toEqual(expect.arrayContaining([expect.objectContaining({
+        function: expect.objectContaining({ name: 'feedback' }),
+      })]));
+      if (body.messages.at(-1).role === 'tool') {
+        const receipt = JSON.parse(body.messages.at(-1).content);
+        expect(receipt.record.id).toBeTruthy();
+        return reply({ content: '已完成。' });
+      }
+      if (!current.evidence) return reply({ content: '按约定完成并通过验证。' });
+      return reply({ content: null, tool_calls: [{
+        id: current.id, type: 'function', function: { name: 'feedback', arguments: JSON.stringify({
+          action: 'record', happened: current.task, impact: current.impact, evidence: current.evidence,
+        }) },
+      }] });
+    }));
+    const savedIds = getDb().prepare("SELECT id FROM platform_ai_operations WHERE tool_name='feedback' AND status='done'");
+    for (const scenario of scenarios) {
+      current = scenario;
+      const turn = inbound(scenario.task, scenario.id);
+      worker.tick();
+      await worker.drain();
+      expect(getDb().prepare('SELECT status FROM platform_ai_messages WHERE id=?').get(turn.message_id))
+        .toEqual({ status: 'done' });
+    }
+    expect(savedIds.all()).toHaveLength(2);
+    expect(getDb().prepare('SELECT id FROM agent_feedback WHERE published=1').all()).toHaveLength(2);
   });
   it('checkpoints the runtime snapshot before inference and reuses it after a retry', async () => {
     const bodies: any[]=[];

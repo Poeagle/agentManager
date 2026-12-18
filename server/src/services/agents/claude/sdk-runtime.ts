@@ -37,7 +37,7 @@ import { claudeErrorCode, isClaudeExecutionDiagnostic } from "./errors.js";
 import { withoutClaudeKnowledgeUpdate } from "./text.js";
 import { childEvents, runtimeEvents } from './notifications.js';
 import { ClaudeQuestions } from './questions.js';
-import { platformTurnNotices } from "../../../shared/conversation-context.js";
+import { platformRecordGuidance, platformTurnNotices } from "../../../shared/conversation-context.js";
 import { PendingKnowledgeNotices, renderKnowledgeChanges, type KnowledgeNoticeBatch } from '../../../shared/knowledge-notice.js';
 
 type Listener = (frame: AgentStreamSnapshot) => void;
@@ -1356,7 +1356,14 @@ class ClaudeRuntime {
       const platformMcp = agentDocsMcpConnection(this.platformToolEnvironment);
       if (abort.signal.aborted) return;
       this.setPlatformPrefix('');
-      const instructions = [this.instructions, this.systemPlatformInstructions].filter(Boolean).join('\n\n');
+      let platformPrefix = this.systemPlatformInstructions ?? '';
+      const savedGuidance = platformRecordGuidance(platformPrefix);
+      if (savedGuidance && this.platformInstructions !== undefined) {
+        // Historical catalogs keep their original prefix. Current policy supersedes the saved rules.
+        const currentGuidance = platformRecordGuidance(this.platformInstructions) ?? '';
+        platformPrefix = platformPrefix.replace(savedGuidance, () => currentGuidance);
+      }
+      const instructions = [this.instructions, platformPrefix].filter(Boolean).join('\n\n');
       const options: Options = {
         cwd: this.cwd,
         includePartialMessages: true,

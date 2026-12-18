@@ -279,6 +279,17 @@ describe('Claude Agent SDK runtime',()=>{
     const { value: next } = await sdk.queries[1].prompt[Symbol.asyncIterator]().next();
     expect(next.message.content).toBe('next task');
   });
+  it('replaces obsolete feedback rules in the actual system prompt of a resumed session', async () => {
+    sdk.messages = [{ type: 'result', subtype: 'success', uuid: assistant, session_id: session }];
+    const prefix = '<octoally_tab_identity>\nPlatform agent identity: {}\n<octoally_record_guidance>\n';
+    const suffix = '\n</octoally_record_guidance>\n</octoally_tab_identity>';
+    const oldPrompt = prefix + '只记录影响明显且尚待改进的事项。' + suffix;
+    const currentPrompt = prefix + AGENT_FEEDBACK_PROMPT + suffix;
+    const runtime = ensureClaudeRuntime(session, '/tmp', undefined, undefined, true, null, undefined, undefined, currentPrompt, oldPrompt);
+    await runtime.submit('continue work');
+    await vi.waitFor(() => expect(runtime.runtime().state).toBe('idle'));
+    expect(sdk.queries[0].options.systemPrompt.append).toBe(currentPrompt);
+  });
   it('classifies insufficient balance and unavailable models as terminal errors',async()=>{
     sdk.messages=[
       {type:'result',subtype:'error_during_execution',uuid:assistant,session_id:session,errors:['API Error: 402 {"error":{"message":"insufficient balance","type":"insufficient_balance"}}']},
