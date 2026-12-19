@@ -1,37 +1,34 @@
 ---
 name: project-workflow-bootstrap
-description: 初始化、审计或改造项目协作与交付流程。按范围选择只读审计、局部改进或整体迁移，核实执行入口和交付证据。
+description: 初始化、诊断、精简或迁移项目工作流。评估成熟度，按风险设计 Agent 协作、需求验收与交付流程。
 ---
 
 # 项目工作流改造
 
-## 选择范围
-
-当用户要求建立项目规范、检查流程能否执行或迁移旧规则时使用。沿用项目自己的语言、权限和工作入口。先找到一条真实任务，核对现行规则、测试和发布记录。
+用于建立或改进项目规范。普通项目任务直接沿用已有流程。先确认用户要到哪一步、允许哪些操作、谁验收。只读分析不建工作区、不跑测试、不写项目。范围扩大时，在新增操作前补齐授权和准备。
 
 | 用户目标 | 做法 | 交付物 |
 |---|---|---|
-| 初始化新项目 | 确认负责人、工作方式和默认终点，用[工作流模板](assets/workflow-entry.md)补齐缺失的入口 | 一份能走通常规任务的最小规范 |
-| 只读审计 | 按[执行审计](references/audit.md)对照规则与证据，使用现有记录或只读命令 | 逐项给出位置、影响、证据、改法和待核实项 |
-| 局部改进 | 只追踪受影响的环节和上下游约束，先复现问题，在原入口修改 | 规则差异、失败样例和复验结果 |
-| 整体迁移 | 先固定旧版本，按[迁移清单](assets/migration-audit.json)登记每条旧规则、处理依据和新落点 | 可从主入口找到的新规范、迁移清单与场景复验记录 |
+| 初始化新项目 | 识别项目特点和约束，用[工作流模板](assets/workflow-entry.md)补齐缺口 | 能走通一项任务的最小规范 |
+| 只读审计 | 通过[执行审计](references/audit.md)从结果反查真实任务和历史问题 | 证据、影响、优先级、改法、待核实项 |
+| 局部改进 | 追踪受影响环节和上下游，先复现，在现有入口修改 | 规则差异、失败样例和复验结果 |
+| 整体迁移 | 固定旧版本，按[迁移清单](assets/migration-audit.json)逐条登记旧规则与新落点 | 可达的新规范、迁移依据和走查记录 |
 
-## 执行与验收
+## 从诊断到复验
 
-1. **确认范围。** 明确默认交付终点和用户指定的阶段性终点。核对授权、实际环境和可用工具，凭据只引用受控入口。遇到规则冲突列出影响和待决事项，继续独立可做的部分。
-2. **核对责任。** 从确认范围、实施、验证与审查、交付走到结项。每一步找到进入条件、执行者、验证者、状态位置和凭据。Git 使用提交和流水线，文件协作使用快照与交接回执。
-3. **按授权落实。** 首页保留简明决策，命令和例外放在已有专题。保留权限例外、资源边界、失败退回、回滚与清理责任。保护他人改动，新增校验覆盖拒绝场景。局部修复在原条目补齐正反例。
-4. **走查结果。** 按[项目场景](references/scenarios.md)核对常规交付、阶段性交接、失败恢复和一项可复验改进。检查候选与生效版本一致，重复执行能接续原状态。发布和审批按授权实做或模拟，分别标明实测、模拟、待核实。报告交付位置、版本、证据和剩余事项。
+1. [诊断与选型](references/diagnosis.md)。按需取证，分维度评估成熟度，选轻量、标准或增强方案。新项目没有历史时用代表性任务演练，标出假设。小改动只评估受影响环节。
+2. [设计协作规则](references/agents.md)。明确谁执行、谁核对、状态入口、完成凭据和交接方式。沿用团队工具、语言与权限边界。首页只写决策，按职责链接专题。可参考[示例项目](references/project-example/README.md)。
+3. [按需求验收](references/acceptance.md)。逐项绑定预期、候选和环境。保留失败与范围变化，复核当前版本。优先复用项目门禁，需要离线核对时用验收脚本。
+4. [验证工作流行为](references/behavior.md)。按[项目场景](references/scenarios.md)选正常交付、限定终点、拒绝或失败恢复及一项改进。实测、演练、待核实分开汇报。核对交付版本、剩余事项和清理责任。
+5. [复盘与精简](references/improvement.md)。验证正反例，修订原入口，清除已被等价覆盖的重复要求。
 
 ## 结构检查
 
-使用 Python 3.10+ 在目标项目执行 [workflow.py](scripts/workflow.py)。按项目替换路径，日常检查用第一条，整体迁移用第二条。
+在目标项目使用 Python 3.10+ 和 [workflow.py](scripts/workflow.py)。将 `SKILL` 设为本 Skill 目录。已有入口按实际路径替换。整体迁移时加 `--audit`。
 
 ~~~sh
-python3 "<Skill目录>/scripts/workflow.py" check --entry AGENTS.md
-python3 "<Skill目录>/scripts/workflow.py" check --entry AGENTS.md --audit 迁移审计.json
+python3 "$SKILL/scripts/workflow.py" check --entry AGENTS.md
+python3 "$SKILL/scripts/workflow.py" check --entry AGENTS.md --audit migration-audit.json
 ~~~
 
-脚本从入口跟随项目内 Markdown 行内链接，检查文件、章节、未填占位符和迁移登记。输出文件清单、覆盖数量和问题数。额外文件用可重复的 `--document` 补查，迁移目标仍须从主入口可达。`pending` 留待决策，解决后再验收。命令有效性和规则语义按[执行审计](references/audit.md)实证。
-
-创建新文件用 `scaffold entry AGENTS.md` 或 `scaffold audit 迁移审计.json`。完整演练见[示例项目](references/project-example/README.md)。
+检查项目内 Markdown 行内链接、章节、占位符和迁移登记。可重复使用 `--document` 补查。迁移目标须从主入口可达，`pending` 解决后复验。命令和规则语义按执行审计核对。创建新文件用 `scaffold entry AGENTS.md` 或 `scaffold audit migration-audit.json`，保留已有文件。

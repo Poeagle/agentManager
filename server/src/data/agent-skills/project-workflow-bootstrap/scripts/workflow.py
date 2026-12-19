@@ -13,6 +13,8 @@ SKILL_ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES = {
     "entry": SKILL_ROOT / "assets" / "workflow-entry.md",
     "audit": SKILL_ROOT / "assets" / "migration-audit.json",
+    "rehearsal": SKILL_ROOT / "assets" / "rehearsal",
+    "diagnosis": SKILL_ROOT / "assets" / "diagnosis.md",
     "project-example": SKILL_ROOT / "references" / "project-example",
 }
 MARKDOWN_SUFFIXES = {".md", ".markdown"}

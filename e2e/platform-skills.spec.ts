@@ -206,6 +206,11 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
   await builtin.getByRole('link', { name: '执行审计', exact: true }).first().click();
   await expect(builtin.getByRole('heading', { name: '执行审计' })).toBeVisible();
   await expect(builtin.getByText('版本一致', { exact: true })).toBeVisible();
+  await builtin.getByRole('link', { name: '按需求验收', exact: true }).click();
+  await expect(builtin.getByRole('heading', { name: '可选离线门禁' })).toBeVisible();
+  await builtin.getByRole('link', { name: '行为验证流程', exact: true }).click();
+  await expect(builtin.getByRole('heading', { name: '独立执行演练' })).toBeVisible();
+  await expect(builtin.getByRole('row').filter({ hasText: '独立创作' })).toBeVisible();
   await builtin.getByRole('button', { name: '关闭project-workflow-bootstrap' }).click();
 
   await page.getByRole('button', { name: 'Skills Project Two', exact: true }).first().click();

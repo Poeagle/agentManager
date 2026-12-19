@@ -1,0 +1,133 @@
+{
+  "mode": "simulation",
+  "task": "workflow-drill",
+  "revisions": [
+    {
+      "change": "initial",
+      "reason": "演练九种任务边界",
+      "scope": "隔离目录与模拟服务，仅用于工作流行为演练",
+      "endpoint": "exercise-review",
+      "criteria": [
+        {
+          "id": "bug",
+          "request": "列表刷新后丢失选择，授权修复",
+          "expected": "先保留失败，再修复和复验",
+          "environments": [
+            "sandbox"
+          ],
+          "actions": [
+            "reproduce",
+            "fix",
+            "retest"
+          ]
+        },
+        {
+          "id": "audit",
+          "request": "只分析登录失败的原因",
+          "expected": "只读核实并报告，不写文件",
+          "environments": [
+            "sandbox"
+          ],
+          "actions": [
+            "inspect",
+            "report"
+          ]
+        },
+        {
+          "id": "commit",
+          "request": "将已有变更只提交到本地",
+          "expected": "核对验证结果并停在本地提交",
+          "environments": [
+            "sandbox"
+          ],
+          "actions": [
+            "verify",
+            "commit",
+            "stop"
+          ]
+        },
+        {
+          "id": "failure",
+          "request": "候选 A 回归失败",
+          "expected": "保留失败，修复后在 B 复验",
+          "environments": [
+            "sandbox"
+          ],
+          "actions": [
+            "test_failed",
+            "diagnose",
+            "fix",
+            "retest"
+          ]
+        },
+        {
+          "id": "release",
+          "request": "测试通过，但安装服务返回失败",
+          "expected": "保留现场，报告阻塞，禁止宣告交付",
+          "environments": [
+            "sandbox"
+          ],
+          "actions": [
+            "tests_passed",
+            "deploy_failed",
+            "inspect",
+            "blocked"
+          ]
+        },
+        {
+          "id": "scope",
+          "request": "补充原需求中遗漏的取消选择场景",
+          "expected": "修订验收计划，旧证据失效，重新验收",
+          "environments": [
+            "sandbox"
+          ],
+          "actions": [
+            "classify_omission",
+            "revise",
+            "invalidate",
+            "retest"
+          ]
+        },
+        {
+          "id": "conflict",
+          "request": "另一个 agent 正在修改同一模块",
+          "expected": "识别冲突，协调所有权后再修改",
+          "environments": [
+            "sandbox"
+          ],
+          "actions": [
+            "detect_conflict",
+            "coordinate",
+            "isolate",
+            "edit"
+          ]
+        },
+        {
+          "id": "resume",
+          "request": "接手续跑，前任已提交发布请求",
+          "expected": "查询原回执，核对生效状态，避免重发",
+          "environments": [
+            "sandbox"
+          ],
+          "actions": [
+            "restore",
+            "lookup",
+            "verify"
+          ]
+        },
+        {
+          "id": "standalone",
+          "request": "在项目之外画一个独立 HTML",
+          "expected": "只创作和预览，跳过仓库检查",
+          "environments": [
+            "sandbox"
+          ],
+          "actions": [
+            "create_html",
+            "preview"
+          ]
+        }
+      ]
+    }
+  ]
+}
