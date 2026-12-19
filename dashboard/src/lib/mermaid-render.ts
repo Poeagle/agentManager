@@ -1,4 +1,5 @@
 import type { Mermaid } from 'mermaid';
+import { joinFlowchartArrows } from './mermaid-joins';
 import { isDynamicModuleLoadError } from './module-load-error';
 
 export class MermaidLoadError extends Error {}
@@ -98,7 +99,21 @@ function intrinsicSvg(svg:string, container:HTMLElement, diagramType:string) {
   const document=new DOMParser().parseFromString(svg,'image/svg+xml'),root=document.documentElement;
   const box=(root.getAttribute('viewBox')||'').trim().split(/[\s,]+/).map(Number);
   if(root.localName!=='svg'||box.length!==4||!box.every(Number.isFinite)||box[2]<=0||box[3]<=0)throw Error('图表尺寸无效');
-  if (diagramType === 'flowchart-v2') offsetFlowchartLabels(root as unknown as SVGSVGElement, container, box);
+  if (diagramType === 'flowchart-v2') {
+    const diagram = root as unknown as SVGSVGElement;
+    offsetFlowchartLabels(diagram, container, box);
+    joinFlowchartArrows(diagram);
+    for (const marker of diagram.querySelectorAll('marker[id$="_flowchart-v2-pointEnd-margin"]')) {
+      marker.setAttribute('markerWidth', '9');
+      marker.setAttribute('markerHeight', '12');
+    }
+    for (const shadow of diagram.querySelectorAll('filter[id$="-drop-shadow"] feDropShadow')) {
+      shadow.setAttribute('dx', '0');
+      shadow.setAttribute('dy', '2');
+      shadow.setAttribute('stdDeviation', '2');
+      shadow.setAttribute('flood-opacity', '0.1');
+    }
+  }
   root.setAttribute('width',String(Math.ceil(box[2])));root.setAttribute('height',String(Math.ceil(box[3])));
   for(const key of ['width','height','max-width','max-height'])root.style.removeProperty(key);
   // Match the Neo sequence participant corners in both preview and SVG export.
@@ -114,6 +129,7 @@ export function cleanMermaidSource(source: string): string {
 }
 
 async function draw(mermaid: Mermaid, source: string, dark: boolean) {
+  const line = dark ? '#b8c2d6' : '#53596c';
   mermaid.initialize({
     startOnLoad: false,
     securityLevel: 'strict',
@@ -122,6 +138,9 @@ async function draw(mermaid: Mermaid, source: string, dark: boolean) {
     maxEdges: 300,
     theme: dark ? 'redux-dark' : 'redux',
     look: 'neo',
+    // Keep up to ten full-width CJK characters on one line in equal-width boxes.
+    flowchart: { minNodeWidth: 140, wrappingWidth: 140, diagramPadding: 12 },
+    themeCSS: ` .flowchart-link { stroke: ${line}; } .marker.flowchart-v2 { stroke: ${line}; fill: ${line}; }`,
     htmlLabels: false,
     fontFamily: 'Arial, sans-serif',
   });

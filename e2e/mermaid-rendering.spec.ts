@@ -167,7 +167,7 @@ flowchart LR
     border: 'rgb(40, 37, 61)',
     borderWidth: '2px',
     corners: ['6px', '6px'],
-    edge: 'rgb(0, 0, 0)',
+    edge: 'rgb(83, 89, 108)',
     edgeWidth: '2px',
   });
   expect.soft(appearance.shadow).toContain('-drop-shadow');
@@ -446,3 +446,52 @@ for (const [scenario, title] of [
     }
   });
 }
+
+test('Mermaid joins plain incoming branches at one centered arrow per box', async ({ page }) => {
+  await page.route('**/mermaid-incoming', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
+  await page.goto('/mermaid-incoming');
+  const diagram = (source: string, dark = false) => page.evaluate(async ({ source, dark }) => {
+    const modulePath = '/src/lib/mermaid-render.ts';
+    const { renderMermaid } = await import(modulePath);
+    const svg = await renderMermaid(source, dark);
+    const root = new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement;
+    document.body.replaceChildren(root);
+    const paths = [...root.querySelectorAll<SVGPathElement>('path.flowchart-link')];
+    const tips = paths.filter(edge => edge.hasAttribute('marker-end')).map(edge => {
+      const { x, y } = edge.getPointAtLength(edge.getTotalLength());
+      return { x, y };
+    });
+    const centers = [...root.querySelectorAll<SVGGElement>('g.node')].map(node => {
+      const { e: x, f: y } = node.transform.baseVal.getItem(0).matrix;
+      return { x, y };
+    });
+    const joins = paths.filter(edge => !edge.hasAttribute('marker-end')).map(edge => {
+      const point = edge.getPointAtLength(edge.getTotalLength());
+      return paths.some(other => other !== edge && other.isPointInStroke(point));
+    });
+    const lines = [...root.querySelectorAll('g.node')].map(node => node.querySelectorAll('text > tspan').length);
+    return { tips, centers, count: paths.length, joins, lines, stroke: getComputedStyle(paths[0]).stroke };
+  }, { source, dark });
+
+  const pair = await diagram('flowchart LR\n D[感性所接受的材料] --> E[经验世界]\n A[空间与时间] --> C[主体的先天认识形式]\n B[因果性、实体性等范畴] --> C\n C --> E');
+  expect(pair.count).toBe(4);
+  expect(pair.tips).toHaveLength(2);
+  expect(pair.lines).toEqual([1, 1, 1, 1, 1]);
+  expect(pair.joins).toEqual([true, true]);
+  for (const tip of pair.tips) {
+    expect(pair.centers.some(node => node.x > tip.x && Math.abs(node.y - tip.y) < 0.01)).toBe(true);
+  }
+  for (const direction of ['TD', 'BT', 'RL']) {
+    const { tips, centers, count, stroke } = await diagram('flowchart ' + direction + '\n A & B & C --> D', true);
+    expect(stroke).toBe('rgb(184, 194, 214)');
+    expect(count).toBe(3);
+    expect(tips).toHaveLength(1);
+    const axis = direction === 'RL' ? 'y' : 'x';
+    const ordered = centers.map(node => node[axis]).sort((a, b) => a - b);
+    expect(tips[0][axis]).toBeCloseTo((ordered[0] + ordered.at(-1)!) / 2);
+  }
+  for (const edges of ['A --> B & C', 'A -->|yes| C\n B --> C', 'A -.-> C\n B --> C',
+    'A & B --> C\n linkStyle 0 stroke:red', 'A & B --> C{choice}', 'A <--> C\n B --> C']) {
+    expect((await diagram('flowchart LR\n ' + edges)).tips, edges).toHaveLength(2);
+  }
+});
