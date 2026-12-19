@@ -254,6 +254,16 @@ flowchart LR
  const maximize=preview.getByRole('button',{name:'最大化预览窗口'});
  const restore=preview.getByRole('button',{name:'还原预览窗口'});
  const close=preview.getByRole('button',{name:'关闭图片预览 · Mermaid 图表'});
+ const zoomIn=preview.getByRole('button',{name:'放大图片',exact:true});
+ const zoomOut=preview.getByRole('button',{name:'缩小图片',exact:true});
+ const stage=preview.getByLabel('图片预览区域');
+ const overflow=()=>stage.evaluate(node=>[node.scrollWidth-node.clientWidth,node.scrollHeight-node.clientHeight]);
+ await zoomIn.click();
+ expect((await preview.boundingBox())!.height).toBeGreaterThan(frame!.height);
+ expect((await diagram.boundingBox())!.height).toBeGreaterThan(image!.height);
+ await expect.poll(overflow).toEqual([0,0]);
+ await zoomOut.click();
+ await expect.poll(()=>preview.boundingBox()).toEqual(frame);
  await maximize.click();
  await expect(restore).toBeFocused();
  const expanded=await preview.boundingBox();
@@ -267,8 +277,9 @@ flowchart LR
  expect(await preview.boundingBox()).toEqual(expanded);
  await restore.click();
  await expect(scale).toHaveText(manualScale!);
- expect(await preview.boundingBox()).toEqual(frame);
+ expect((await preview.boundingBox())!.width).toBeLessThan(expanded!.width);
  await preview.getByRole('button',{name:'适应窗口'}).click();
+ await expect.poll(()=>preview.boundingBox()).toEqual(frame);
  await maximize.click();
 
  const desktop=page.viewportSize()!;
@@ -276,8 +287,7 @@ flowchart LR
  const mobileRestore=await restore.boundingBox(),mobileClose=await close.boundingBox();
  expect(mobileRestore!.y).toBe(mobileClose!.y);
  expect(mobileRestore!.x+mobileRestore!.width).toBeLessThanOrEqual(mobileClose!.x);
- const stage=preview.getByLabel('图片预览区域');
- await expect.poll(()=>stage.evaluate(node=>[node.scrollWidth-node.clientWidth,node.scrollHeight-node.clientHeight])).toEqual([0,0]);
+ await expect.poll(overflow).toEqual([0,0]);
  const picker=preview.getByRole('combobox',{name:'图片下载格式'});
  const options=preview.getByRole('listbox');
  await picker.click();

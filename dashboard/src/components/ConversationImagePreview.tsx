@@ -133,14 +133,17 @@ export function useConversationImageHover(){return useContext(Preview)?.hover;}
 export function useConversationAttachmentLoader(){return useContext(Preview)?.loadAttachment;}
 
 const imageDialogWidth=960;
+const viewportGutter=32; // Dialog leaves 16px on each edge.
+const imageInset=24; // Breathing room around a fitted image.
+const frameSides=18,frameBottom=10; // Dialog border and image body padding.
 
 export function ImagePreview({image,onClose}:{image:PreviewImage;onClose:()=>void}) {
   const source=usePreviewImageSource(image);
   const stage=useRef<HTMLDivElement>(null),[natural,setNatural]=useState({width:0,height:0});
   const [viewport,setViewport]=useState(()=>({width:window.innerWidth,height:window.innerHeight}));
   const [maximized,setMaximized]=useState(false);
-  const [expandedStage,setExpandedStage]=useState({width:0,height:0});
-  const [zoom,setZoom]=useState<number|null>(null),[failed,setFailed]=useState(false);
+  const [headerHeight,setHeaderHeight]=useState(36);
+  const [zoom,setZoom]=useState<{value:number;detail:boolean}|null>(null),[failed,setFailed]=useState(false);
   const [format,setFormat]=useState<ImageExportFormat>('png'),[exporting,setExporting]=useState<'copy'|'download'|null>(null),[exportError,setExportError]=useState(''),[exportNotice,setExportNotice]=useState('');
   const formats=useMemo(()=>imageExportFormats(image),[image]);
   const selectedFormat=formats.some(option=>option.value===format)?format:'png';
@@ -200,35 +203,52 @@ export function ImagePreview({image,onClose}:{image:PreviewImage;onClose:()=>voi
     return ()=>window.removeEventListener('resize',measure);
   },[]);
   useLayoutEffect(()=>{
-    const node=stage.current;
-    if(!maximized||!node)return;
-    const measure=()=>setExpandedStage({width:node.offsetWidth,height:node.offsetHeight});
+    // The toolbar can wrap on narrow screens. Measure it independently of the image.
+    const header=stage.current?.closest('[role="dialog"]')?.querySelector('header');
+    if(!header)return;
+    const measure=()=>setHeaderHeight(header.offsetHeight||36);
     measure();
+    if(typeof ResizeObserver==='undefined')return;
     const observer=new ResizeObserver(measure);
-    observer.observe(node,{box:'border-box'});
+    observer.observe(header,{box:'border-box'});
     return ()=>observer.disconnect();
-  },[maximized]);
-  // Size the frame at fit scale so zoom only changes the scrollable image.
-  const maxWidth=Math.max(1,maximized?expandedStage.width-24:Math.min(imageDialogWidth,viewport.width-32)-58);
-  const maxHeight=Math.max(24,maximized?expandedStage.height:Math.min(560,viewport.height*.65,viewport.height-156));
-  const fit=natural.width&&natural.height?Math.min(1,maxWidth/natural.width,Math.max(1,maxHeight-24)/natural.height):1;
-  const scale=zoom??fit;
-  const height=Math.min(maxHeight,Math.max(240,natural.height*fit+24));
+  },[]);
+  const availableWidth=Math.max(1,viewport.width-viewportGutter);
+  const availableHeight=Math.max(1,viewport.height-viewportGutter-headerHeight-frameBottom);
+  const baseWidth=Math.min(imageDialogWidth,availableWidth);
+  const baseHeight=Math.min(560,viewport.height*.65,availableHeight);
+  const fitWithin=(width:number,height:number)=>natural.width&&natural.height
+    ? Math.min(Math.max(1,width-frameSides-imageInset)/natural.width,Math.max(1,height-imageInset)/natural.height)
+    : 1;
+  const fullFit=fitWithin(availableWidth,availableHeight);
+  const fit=Math.min(1,maximized?fullFit:fitWithin(baseWidth,baseHeight));
+  const scale=zoom?.detail?zoom.value:Math.min(zoom?.value??fit,fullFit);
+  const width=Math.min(availableWidth,Math.max(baseWidth,Math.ceil(natural.width*scale)+frameSides+imageInset));
+  const initialHeight=Math.min(baseHeight,Math.max(240,natural.height*fit+imageInset));
+  const height=Math.min(availableHeight,Math.max(initialHeight,natural.height*scale+imageInset));
+
+  function changeZoom(direction:1|-1) {
+    let value=direction===1?Math.min(4,scale*1.25):Math.max(Math.min(.1,fit),scale/1.25);
+    // Stop once at the last whole-image size before entering scrollable detail zoom.
+    if((scale<fullFit&&value>fullFit)||(scale>fullFit&&value<fullFit))value=fullFit;
+    if(direction===-1&&scale>fit&&value<=fit+1e-9)return setZoom(null);
+    setZoom({value,detail:value>fullFit});
+  }
   const windowAction=maximized?'还原预览窗口':'最大化预览窗口';
   const exportDisabled=!natural.width||failed||!!exporting;
   const toolbar=(
     <div className="conversation-image-preview-toolbar" role="group" aria-label="图片缩放">
       <span>{natural.width?`${natural.width} × ${natural.height}`:'正在加载…'}</span>
-      <button type="button" disabled={!natural.width||scale<=.1} aria-label="缩小图片" onClick={()=>setZoom(Math.max(.1,scale/1.25))}><Minus size={15}/></button>
+      <button type="button" disabled={!natural.width||scale<=Math.min(.1,fit)} aria-label="缩小图片" onClick={()=>changeZoom(-1)}><Minus size={15}/></button>
       <output aria-label="图片缩放比例">{Math.round(scale*100)}%</output>
-      <button type="button" disabled={!natural.width||scale>=4} aria-label="放大图片" onClick={()=>setZoom(Math.min(4,scale*1.25))}><Plus size={15}/></button>
+      <button type="button" disabled={!natural.width||scale>=4} aria-label="放大图片" title={scale>=fullFit?'继续放大可滚动查看细节':'放大图片'} onClick={()=>changeZoom(1)}><Plus size={15}/></button>
       <button type="button" disabled={!natural.width} onClick={()=>setZoom(null)}><Scan size={15}/>适应窗口</button>
       <ImageExportFormatPicker formats={formats} value={selectedFormat} disabled={!!exporting} onChange={value=>{setFormat(value);setExportNotice('');setExportError('');}}/>
       <button type="button" aria-label="复制图片" title="按原始尺寸复制" disabled={exportDisabled} onClick={()=>void exportImageTo('copy')}>{exporting==='copy'?<Loader2 size={15} className="animate-spin"/>:<Copy size={15}/>}复制</button>
       <button type="button" aria-label="下载图片" title="按原始尺寸下载" disabled={exportDisabled} onClick={()=>void exportImageTo('download')}>{exporting==='download'?<Loader2 size={15} className="animate-spin"/>:<Download size={15}/>}下载</button>
     </div>
   );
-  return <Dialog title={`图片预览 · ${image.name}`} size="image" maxWidth={maximized?'none':`${imageDialogWidth}px`} onClose={onClose} busy={!!exporting}
+  return <Dialog title={`图片预览 · ${image.name}`} size="image" maxWidth={maximized?'none':`${width}px`} onClose={onClose} busy={!!exporting}
     className={`conversation-image-dialog${maximized?' conversation-image-dialog-maximized':''}`}
     actions={<>{toolbar}<button type="button" className="conversation-image-window-toggle" aria-label={windowAction} title={windowAction} onClick={()=>setMaximized(value=>!value)}>
       {maximized?<Minimize2 size={15}/>:<Maximize2 size={15}/>}

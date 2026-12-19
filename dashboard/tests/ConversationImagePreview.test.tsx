@@ -52,13 +52,37 @@ describe('conversation image preview',()=>{
     const dialog=screen.getByRole('dialog',{name:'图片预览 · 截图.png'});expect(open).not.toHaveBeenCalled();expect(document.body.style.overflow).toBe('hidden');
     const full=within(dialog).getByRole('img',{name:'截图.png'});Object.defineProperties(full,{naturalWidth:{value:1600},naturalHeight:{value:900}});fireEvent.load(full);
     const stage=within(dialog).getByLabelText('图片预览区域');
-    const frame={width:dialog.style.width,height:stage.style.height};
+    const frame={width:dialog.style.maxWidth,height:stage.style.height};
     const initial=within(dialog).getByLabelText('图片缩放比例').textContent;fireEvent.click(within(dialog).getByRole('button',{name:'放大图片'}));expect(within(dialog).getByLabelText('图片缩放比例').textContent).not.toBe(initial);
-    expect({width:dialog.style.width,height:stage.style.height}).toEqual(frame);
+    expect(parseFloat(stage.style.height)).toBeGreaterThan(parseFloat(frame.height));
     fireEvent.click(within(dialog).getByRole('button',{name:'缩小图片'}));
-    expect({width:dialog.style.width,height:stage.style.height}).toEqual(frame);
+    expect({width:dialog.style.maxWidth,height:stage.style.height}).toEqual(frame);
     fireEvent.click(within(dialog).getByRole('button',{name:'适应窗口'}));expect(within(dialog).getByLabelText('图片缩放比例')).toHaveTextContent(initial!);
     fireEvent.keyDown(dialog,{key:'Escape'});expect(screen.queryByRole('dialog')).not.toBeInTheDocument();expect(button).toHaveFocus();expect(document.body.style.overflow).toBe('');
+  });
+  it('grows the preview for a wide diagram, stops at a whole-image step, then allows detail zoom',()=>{
+    vi.stubGlobal('innerWidth',1244);
+    vi.stubGlobal('innerHeight',503);
+    try {
+      render(<ImagePreview image={{name:'Mermaid 图表',src:'/diagram.svg'}} onClose={()=>{}}/>);
+      const dialog=screen.getByRole('dialog');
+      const picture=within(dialog).getByRole('img');
+      Object.defineProperties(picture,{naturalWidth:{value:1704},naturalHeight:{value:310}});
+      fireEvent.load(picture);
+      const stage=within(dialog).getByLabelText('图片预览区域');
+      const grow=within(dialog).getByRole('button',{name:'放大图片'});
+      const original=dialog.style.maxWidth;
+      fireEvent.click(grow);
+      expect(parseFloat(dialog.style.maxWidth)).toBeGreaterThan(parseFloat(original));
+      fireEvent.click(grow);
+      expect(parseFloat(dialog.style.maxWidth)).toBeLessThanOrEqual(1244-32);
+      expect(parseFloat(picture.style.width)).toBeLessThan(parseFloat(dialog.style.maxWidth));
+      expect(parseFloat(picture.style.height)).toBeLessThanOrEqual(parseFloat(stage.style.height));
+      fireEvent.click(grow);
+      expect(parseFloat(picture.style.width)).toBeGreaterThan(1244);
+      fireEvent.click(within(dialog).getByRole('button',{name:'适应窗口'}));
+      expect(dialog.style.maxWidth).toBe(original);
+    }finally{vi.unstubAllGlobals();}
   });
   it('keeps a small image in a roomy dialog before and after it loads',()=>{
     render(<ConversationMessageAttachments items={[image]} projectId="p"/>);fireEvent.click(screen.getByRole('button',{name:'打开附件 截图.png'}));

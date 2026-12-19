@@ -72,8 +72,15 @@ test('chat uploads pasted images and dropped files, retains drafts, and restores
   const overflow=()=>stage.evaluate(node=>[node.scrollWidth-node.clientWidth,node.scrollHeight-node.clientHeight]);
   await expect.poll(overflow).toEqual([0,0]);
   await pendingPreview.getByRole('button',{name:'放大图片'}).click();
+  await expect.poll(overflow).toEqual([0,0]);
+  const larger=await pendingPreview.boundingBox();
+  expect(larger!.width).toBeGreaterThan(frameSize!.width);
+  expect(larger!.height).toBeGreaterThan(frameSize!.height);
+  expect(larger!.width).toBeLessThanOrEqual(page.viewportSize()!.width-32);
+  await pendingPreview.getByRole('button',{name:'放大图片'}).click();
+  await expect.poll(overflow).toEqual([0,0]);
+  await pendingPreview.getByRole('button',{name:'放大图片'}).click();
   await expect.poll(async()=>(await overflow())[0]).toBeGreaterThan(0);
-  expect(await pendingPreview.boundingBox()).toEqual(frameSize);
   await pendingPreview.getByRole('button',{name:'适应窗口'}).click();
   await expect.poll(overflow).toEqual([0,0]);
   expect(await pendingPreview.boundingBox()).toEqual(frameSize);
