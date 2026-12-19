@@ -364,6 +364,40 @@ export function SessionConversation({
     [],
   );
   const liveSocket = useRef<WebSocket | null>(null);
+  // Only explicit activity in the foreground can request an empty standby.
+  // Neither opening the socket nor receiving a snapshot creates a session.
+  const supportsSwitch=!!onNewConversation;
+  const interest=useRef<{socket:WebSocket;native:string;sent:number}|null>(null);
+  const renewInterest=useRef<()=>void>(()=>{});
+  useEffect(()=>{
+    if(!active||!canSend||!nativeId||!supportsSwitch||notificationView||
+       userId!==session.created_by_user_id||session.mode==='terminal'||session.status!=='running')return;
+    const root=chatLayout.current;
+    if(!root)return;
+    const hint=(renew:boolean)=>{
+      const socket=liveSocket.current;
+      if(!socket||socket.readyState!==1||document.visibilityState!=='visible')return;
+      const last=interest.current;
+      const same=last?.native===nativeId&&last.socket===socket;
+      if(renew&&!same)return;
+      if(same&&Date.now()-last.sent<(renew?15*60_000:30_000))return;
+      try{
+        socket.send(JSON.stringify({type:'fresh_interest',native_id:nativeId}));
+        interest.current={socket,native:nativeId,sent:Date.now()};
+      }catch{ /* The switch itself remains independent of this hint. */ }
+    };
+    const interact=()=>hint(false);
+    renewInterest.current=()=>hint(true);
+    root.addEventListener('pointermove',interact,{passive:true});
+    root.addEventListener('pointerdown',interact,{passive:true});
+    root.addEventListener('keydown',interact);
+    return ()=>{
+      renewInterest.current=()=>{};
+      root.removeEventListener('pointermove',interact);
+      root.removeEventListener('pointerdown',interact);
+      root.removeEventListener('keydown',interact);
+    };
+  },[active,canSend,nativeId,supportsSwitch,notificationView,userId,session.created_by_user_id,session.mode,session.status]);
   const pushAvailable = useRef(false);
   const pendingAnswers = useRef(
     new Map<
@@ -1017,7 +1051,7 @@ export function SessionConversation({
         } catch {
           return;
         }
-        if (frame.type === "heartbeat") return;
+        if (frame.type === "heartbeat") {renewInterest.current();return;}
         const order = delivery.observe(frame);
         if (order === "ignore") return;
         if (order === "resync") {
@@ -1356,6 +1390,19 @@ export function SessionConversation({
   }, [archive.items, active]);
 
   const loadingHistory = useRef(false);
+  // A fast switch can finish before the new archive cursor arrives. Carry
+  // one upward gesture across that gap, scoped to this exact transition.
+  const pendingScroll=useRef<ConversationSwitch['transcript']|null>(null);
+  useLayoutEffect(()=>{
+    if(!pendingScroll.current)return;
+    if(!active||pendingScroll.current!==switching?.transcript||archive.query.isError){
+      pendingScroll.current=null;
+      return;
+    }
+    if(holding)return;
+    pendingScroll.current=null;
+    if(switched&&moreHistory&&!hasMore)void loadOlder();
+  });
   async function loadOlder() {
     if (loadingHistory.current) return;
     loadingHistory.current = true;
@@ -2191,7 +2238,9 @@ export function SessionConversation({
   const canUploadDraft = canAttach && canWrite && !ended && !sending && !sendGuard.blocking;
   const childSendHint = childAgent ? "请在协调 agent 发送" : undefined;
   const batchMode = composer.mode === 'batch';
-  const composerPlaceholder = childAgent
+  const composerPlaceholder = holding?.kind==="new"&&!holding.target&&canEditDraft
+    ? "正在新开会话，可先编辑草稿"
+    : childAgent
     ? (batchMode ? "编辑草稿，Enter 加入批量" : "编辑草稿")
     : waiting
       ? "请先处理上方交互"
@@ -2754,12 +2803,19 @@ export function SessionConversation({
             ref={list}
             className="session-chat-scroll"
             onWheel={event => {
-              if (event.deltaY < 0 && event.currentTarget.scrollTop <= 48 && moreHistory && !firstGroup && !older)
-                void loadOlder();
+              if(event.deltaY>0)pendingScroll.current=null;
+              if(event.deltaY<0&&event.currentTarget.scrollTop<=48&&!firstGroup&&!older){
+                if(holding){pendingScroll.current=holding.transcript;pinned.current=false;}
+                else if(moreHistory)void loadOlder();
+              }
             }}
             onScroll={() => {
+              if(list.current&&list.current.scrollTop>48)pendingScroll.current=null;
               if (list.current && list.current.scrollTop <= 48 && list.current.scrollHeight > list.current.clientHeight &&
-                  moreHistory && !firstGroup && !older && !archive.query.isError && !messageFocus) void loadOlder();
+                  !firstGroup && !older && !archive.query.isError && !messageFocus) {
+                if(holding)pendingScroll.current=holding.transcript;
+                else if(moreHistory)void loadOlder();
+              }
               if (list.current)
                 pinned.current =
                   list.current.scrollHeight -

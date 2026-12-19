@@ -1,4 +1,4 @@
-import {reserveFresh,takeFresh,type StartParams} from './fresh-reservation.js';
+import {forgetFreshCodexConversation,reserveFresh,takeFresh,type StartParams} from './fresh-reservation.js';
 import {submissionFailure,AgentAccountHandoffError,AgentSubmissionError} from '../submission.js';
 import {runInCodexEngine,engineForProvider,currentCodexEngine,type CodexEngine} from './engine-context.js';
 import {validateModelPreference,findFreshCodexModel,codexFreshModelUnavailable} from './controls.js';
@@ -22,9 +22,10 @@ export async function compactCodexConversation(threadId:string) {
 
 async function withFreshPlan<T>(threadId:string,cwd:string,preference:ModelPreference|undefined,
   environmentEngine:CodexEngine|undefined,toolEnvironment:Record<string,string>|undefined,
-  prepare:(request:CodexRequest,params:StartParams)=>Promise<T>) {
+  prepare:(request:CodexRequest,params:StartParams)=>Promise<T>,background=false) {
   return withCodexConnection(async request=>{
     const current=await request('thread/read',{threadId});
+    if(background&&(current.thread?.id!==threadId||current.thread.status?.type==='notLoaded'))throw Error('源会话未加载');
     if(!current.thread)throw Error('原生会话不存在，历史已保留');
     // The engine can omit model_provider in config/read even though its
     // loaded thread identifies the provider. Bind that identity only to this
@@ -69,8 +70,8 @@ async function withFreshPlan<T>(threadId:string,cwd:string,preference:ModelPrefe
   });
 }
 
-export function warmFreshCodexConversation(threadId:string,cwd:string,tools:Record<string,string>,stillCurrent:()=>boolean=()=>true) {
-  return reserveFresh(threadId,stillCurrent,create=>withFreshPlan(threadId,cwd,undefined,undefined,tools,create));
+export function warmFreshCodexConversation(threadId:string,cwd:string,tools:Record<string,string>,stillCurrent:()=>boolean=()=>true,burst=false) {
+  return reserveFresh(threadId,stillCurrent,create=>withFreshPlan(threadId,cwd,undefined,undefined,tools,create,true),burst);
 }
 
 /** Persist and verify the new thread before the old binding may be stopped. */
@@ -107,6 +108,7 @@ export async function prepareFreshCodexConversation(threadId:string,cwd:string,p
         persistAndVerifyMs:Math.round(done-ready)});
       return id;
     } catch(error){
+      forgetFreshCodexConversation(id);
       try{await target('thread/archive',{threadId:id});}
       catch{throw new AgentSubmissionError('新原生会话清理尚未确认，原会话已保留','unknown');}
       throw error;

@@ -43,6 +43,31 @@ function managedRecoveryBinding(session: AgentSession, threadId: string): AgentS
     return current;
 }
 
+async function warmFresh(context: AgentContext,reason:'active'|'input'|'settings'|'switch'){
+    const {actorUserId,projectPath,session,nativeId}=context;
+    if(!nativeId||!projectPath||!actorUserId||session.created_by_user_id!==actorUserId||
+       session.agent_session_host!=='managed'||session.mode!=='session'||session.parent_session_id||
+       session.private_knowledge_state==='isolated')return;
+    await inCodexThread(nativeId,async()=>{
+        const [{isAdmin,userCanUseSessionTool},{userHasPermission},{agentDocsLaunch},{warmFreshCodexConversation},
+            {forgetFreshCodexConversation},{sessionWorkspacePath}]=await Promise.all([
+            import('../../../auth.js'),import('../../rbac.js'),import('../../agent-docs.js'),import('./actions.js'),
+            import('./fresh-reservation.js'),import('../session.js')]);
+        const current=()=>{
+            const binding=managedRecoveryBinding(session,nativeId);
+            if(binding?.mode==='session'&&binding.id&&!binding.parent_session_id&&binding.private_knowledge_state!=='isolated'&&
+                isAdmin(actorUserId)&&userHasPermission(actorUserId,'agent_api','write')&&
+                userCanUseSessionTool(actorUserId,binding.id,'codex','session','write')&&
+                canControlEnvironment(sessionEnvironmentId(binding),actorUserId)&&sessionWorkspacePath(binding)===projectPath)return binding;
+        };
+        const binding=current();
+        if(!binding)return;
+        if(reason==='settings')forgetFreshCodexConversation(nativeId);
+        const tools=agentDocsLaunch(binding)?.environment;
+        if(tools)await warmFreshCodexConversation(nativeId,projectPath,tools,()=>!!current(),reason!=='input');
+    });
+}
+
 export const codexAdapter: AgentAdapter = {
     nativeChildren: codexNativeChildren,
     descriptor: { environmentSelector: 'account', launchCommand: 'codex --dangerously-bypass-approvals-and-sandbox', terminal: { composer: true, repaintOnResize: true }, sessionHost: 'terminal', id: 'codex', label: 'Codex', presentation: { icon: 'codex', order: 20, color: '#60a5fa' }, capabilities: capabilities(['history', 'runtime', 'input', 'cancelQueuedInput', 'stream', 'controls', 'serviceTier', 'model', 'effort', 'compact', 'newConversation', 'reload', 'interrupt', 'stopTurn', 'questions', 'usage', 'statistics', 'retry', 'launch', 'resume', 'attachments', 'quota', 'nativeChildren']) },
@@ -75,7 +100,11 @@ export const codexAdapter: AgentAdapter = {
             const controls=await import('./controls.js');
             return controls.validateModelPreference(value,{currentEngineOnly:true,forFresh:options?.forFresh});
         }),
-        apply: async (context, value) => inCodexThread(requireNative(context),async()=>(await import('./controls.js')).applyCodexModelSettings(requireNative(context), value)),
+        apply: async (context, value) => {
+            const result=await inCodexThread(requireNative(context),async()=>(await import('./controls.js')).applyCodexModelSettings(requireNative(context), value));
+            void warmFresh(context,'settings').catch(()=>{});
+            return result;
+        },
     },
     telemetry: { read: async (context) => inCodexThread(requireNative(context),async()=> (await import('./controls.js')).readConversationTelemetry(requireNative(context))),contextBreakdown:async context=>inCodexThread(requireNative(context),async()=>(await import('./context-breakdown.js')).readCodexContextBreakdown(context)) },
     statistics: {
@@ -149,23 +178,7 @@ export const codexAdapter: AgentAdapter = {
             let result = managed || session.agent_environment_id || process.env.AGENTMANAGER_CODEX_STREAM_SOCKET ? await submit() : false;
             if (!result && !managed && !options?.afterCurrentTurn && session.id && await manager.ensureCodexConversationStreaming(session.id))
                 result = await submit();
-            // Only a confirmed, owner-submitted turn may prepare the next empty thread.
-            // Browser reconnect, history reads and speculative submission never do this.
-            const {actorUserId,projectPath}=context;
-            if (result===true && managed && projectPath && actorUserId && session.created_by_user_id===actorUserId &&
-                session.private_knowledge_state!=='isolated' && session.mode==='session') {
-                void inCodexThread(threadId,async()=>{
-                    const [{isAdmin},{warmFreshCodexConversation}]=await Promise.all([import('../../../auth.js'),import('./actions.js')]);
-                    const current=()=>{
-                        const binding=managedRecoveryBinding(session,threadId);
-                        if(binding?.mode==='session' && binding.private_knowledge_state!=='isolated' &&
-                            isAdmin(actorUserId) && canControlEnvironment(sessionEnvironmentId(binding),actorUserId))return binding;
-                    };
-                    const binding=current();
-                    const tools=binding&&agentDocsLaunch(binding)?.environment;
-                    if(tools)await warmFreshCodexConversation(threadId,projectPath,tools,()=>!!current());
-                }).catch(()=>{ /* Optional preparation must never alter an accepted receipt. */ });
-            }
+            if(result===true)void warmFresh(context,'input').catch(()=>{});
             return result;
         },
         afterTerminalSubmit: async (context) => { if (context.session.id)
@@ -195,6 +208,7 @@ export const codexAdapter: AgentAdapter = {
         } },
     lifecycle: {
         supportsFreshModel: true,
+        warmFresh,
         promoteTerminalConversation: async context => {
             const {session}=context;
             const {transferCodexEnvironment}=await import('./environment-transfer.js');

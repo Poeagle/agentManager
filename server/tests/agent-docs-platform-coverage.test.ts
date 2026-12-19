@@ -71,6 +71,9 @@ it('finds live tool details through the authorized conversation socket', async (
   expect(catalog.json().endpoints[0]).toMatchObject({endpoint_id, transport:'socket'});
   const detail = await app.inject({url:'/api/agent-docs/apis',query:{endpoint_id},headers});
   expect(JSON.stringify(detail.json().endpoint)).toContain('arguments_preview');
+  const hint=await app.inject({url:'/api/agent-docs/apis',query:{q:'新开预热'},headers});
+  expect(hint.json().endpoints[0]).toMatchObject({endpoint_id,transport:'socket'});
+  expect(JSON.stringify(detail.json().endpoint)).toContain('fresh_interest');
   const url = base.replace(/^http/, 'ws') + '/api/sessions/tab/conversation/stream?protocol=2';
   const allowed = new WebSocket(url, {headers:{...headers,'x-agent-docs-endpoint':endpoint_id}});
   const denied = new WebSocket(url, {headers:{cookie:'agentmanager_session='+createSession(other.id)}});

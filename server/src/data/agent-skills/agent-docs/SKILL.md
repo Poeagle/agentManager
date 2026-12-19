@@ -30,7 +30,7 @@ description: Use AgentManager tools for agents, Codex accounts, collaboration, h
 | 记录、查询或清理反馈 | [反馈操作](references/agent-feedback.md)先补齐并复核交付，按触发条件提交三项线索，按授权查询和清理 | 核对记录 ID 与版本 |
 | 权限与分享 | 搜索「用户功能权限上限」或「分享有个人记忆的 agent」。[分层授权](references/access.md#分层权限与分享) | 读回有效权限和共享范围 |
 | 余额、额度和用量 | [Codex 消费 Credits 和重置卡](references/credits.md) · [今日用量、Claude 钱包与账号报表](references/usage.md) | 核对账号、时间范围和采集状态 |
-| 项目待办、平台配置或其他操作 | `platform_api.search` 查任务词，`describe` 读单条定义。[调用](references/api.md) · [会话](references/sessions.md) · [文件](references/files.md) · [WebSocket](references/socket.md) | 读回目标和实际生效状态，独立调用可用 [批量操作](references/mcp.md#批量并行调用) |
+| 项目待办、平台配置或其他操作 | `platform_api.search` 查任务词，`describe` 读单条定义。[调用](references/api.md) · [会话](references/sessions.md) · [文件](references/files.md) · [WebSocket 与网页专用预热提示](references/socket.md) | 读回目标和实际生效状态，独立调用可用 [批量操作](references/mcp.md#批量并行调用) |
 
 ## 备用入口
 

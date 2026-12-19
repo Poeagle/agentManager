@@ -15,10 +15,12 @@ let emptyCatalog:boolean,authType:string,startRejection:string|undefined;
 let holdCatalog: boolean;
 let tier='priority';
 let differentReceipt=false;
+let uniqueStarts=false;
+let blockedStarts:Array<()=>void>|undefined;
 let effort:string|null='high';
 let reservedState:'changed'|'blank'|'queued'|'used'|'materialized'|'active'='blank';
 const old='019ff001-1111-7111-8111-111111111111',fresh='019ff001-2222-7222-8222-222222222222';
-beforeEach(async()=>{differentReceipt=false;tier='priority';effort='high';reservedState='blank';dir=mkdtempSync(join(tmpdir(),'native-actions-'));vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET',join(dir,'s'));calls=[];active=false;systemError=false;emptyCatalog=false;authType='chatgpt';startRejection=undefined;holdCatalog=false;server=createServer();wss=new WebSocketServer({server});wss.on('connection',ws=>ws.on('message',bytes=>{const f=JSON.parse(bytes.toString());if(!f.id)return;calls.push(f);const thread={id:f.params.threadId||fresh,status:{type:active?'active':systemError?'systemError':'idle'},model:'model-a',reasoningEffort:'high',modelProvider:'openai'};let result:any={};if(f.method==='config/read')result={config:{model_provider:'openai',model:'model-a'}};if(f.method==='account/read')result={account:{type:authType}};
+beforeEach(async()=>{blockedStarts=undefined;uniqueStarts=false;differentReceipt=false;tier='priority';effort='high';reservedState='blank';dir=mkdtempSync(join(tmpdir(),'native-actions-'));vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET',join(dir,'s'));calls=[];active=false;systemError=false;emptyCatalog=false;authType='chatgpt';startRejection=undefined;holdCatalog=false;server=createServer();wss=new WebSocketServer({server});wss.on('connection',ws=>ws.on('message',bytes=>{const f=JSON.parse(bytes.toString());if(!f.id)return;calls.push(f);const thread={id:f.params.threadId||fresh,status:{type:active?'active':systemError?'systemError':'idle'},model:'model-a',reasoningEffort:'high',modelProvider:'openai'};let result:any={};if(f.method==='config/read')result={config:{model_provider:'openai',model:'model-a'}};if(f.method==='account/read')result={account:{type:authType}};
 if(f.method==='model/list'&&holdCatalog)return;
 if(f.method==='model/list')result={data:emptyCatalog?[]:[{model:'model-a',displayName:'Model A',supportedReasoningEfforts:[{reasoningEffort:'high'}],defaultReasoningEffort:'high'}]};if(f.method==='thread/read')result={thread};if(f.method==='thread/resume')result={thread:{...thread,reasoningEffort:effort},serviceTier:differentReceipt&&f.params.threadId===fresh?'default':tier,approvalPolicy:'on-request',sandbox:{type:'readOnly',networkAccess:false},runtimeWorkspaceRoots:['/work']};if(f.method==='thread/start'&&startRejection){ws.send(JSON.stringify({id:f.id,error:{message:startRejection}}));return;}
 if(f.method==='thread/settings/update'&&f.params.threadId===fresh)effort=f.params.effort;
@@ -32,7 +34,11 @@ if(f.method==='thread/turns/list'){
  result={data:reservedState==='used'?[{id:'used'}]:[],nextCursor:null};
 }
 if(f.method==='thread/queue/list')result={data:reservedState==='queued'?[{id:'queued'}]:[],nextCursor:null};
-if(f.method==='thread/start')result={thread:{...thread,id:fresh}};ws.send(JSON.stringify({id:f.id,result}));}));await new Promise<void>(r=>server.listen(join(dir,'s'),r));});
+if(f.method==='thread/start'){
+ result={thread:{...thread,id:uniqueStarts?crypto.randomUUID():fresh}};
+ if(blockedStarts){blockedStarts.push(()=>ws.send(JSON.stringify({id:f.id,result})));return;}
+}
+ws.send(JSON.stringify({id:f.id,result}));}));await new Promise<void>(r=>server.listen(join(dir,'s'),r));});
 afterEach(async()=>{await closeFreshCodexConversations();for(const ws of wss.clients)ws.terminate();await new Promise<void>(r=>wss.close(()=>r()));await new Promise<void>(r=>server.close(()=>r()));vi.restoreAllMocks();vi.unstubAllEnvs();rmSync(dir,{recursive:true,force:true});});
 it('uses native compaction only when idle',async()=>{await compactCodexConversation(old);expect(calls.map(c=>c.method)).toContain('thread/compact/start');expect(calls.map(c=>c.method)).not.toContain('turn/start');active=true;await expect(compactCodexConversation(old)).rejects.toThrow('当前任务');expect(calls.filter(c=>c.method==='thread/compact/start')).toHaveLength(1);});
 it('loads one platform context on fresh startup without a user turn', async () => {
@@ -132,6 +138,59 @@ it('rejects a replacement when the engine did not preserve the service tier',asy
  differentReceipt=true;
  await expect(prepareFreshCodexConversation(old,'/work')).rejects.toThrow('新会话设置');
  expect(calls.filter(c=>c.method==='thread/archive').map(c=>c.params.threadId)).toEqual([fresh]);
+});
+
+it('renews active blanks beyond their initial expiry without restarting them',async()=>{
+ const now=Date.now(),clock=vi.spyOn(Date,'now').mockReturnValue(now);
+ await warmFreshCodexConversation(old,'/work',{});
+ clock.mockReturnValue(now+25*60_000);
+ await warmFreshCodexConversation(old,'/work',{});
+ clock.mockReturnValue(now+35*60_000);
+ startRejection='missed renewal';
+ expect(await prepareFreshCodexConversation(old,'/work',undefined,undefined,{})).toBe(fresh);
+});
+
+it('keeps a recently used source warm under eviction pressure and drains concurrent requests',async()=>{
+ uniqueStarts=true;
+ const ids=Array.from({length:12},()=>crypto.randomUUID());
+ await warmFreshCodexConversation(old,'/work',{});
+ await Promise.all(ids.map(id=>warmFreshCodexConversation(id,'/work',{})));
+ expect(calls.filter(c=>c.method==='thread/start')).toHaveLength(13);
+ await warmFreshCodexConversation(old,'/work',{});
+ for(let i=0;i<6;i++)await warmFreshCodexConversation(crypto.randomUUID(),'/work',{});
+ await vi.waitFor(()=>expect(wss.clients.size).toBeLessThanOrEqual(16));
+ startRejection='evicted';
+ await expect(prepareFreshCodexConversation(old,'/work',undefined,undefined,{})).resolves.toBeTruthy();
+ await expect(prepareFreshCodexConversation(ids[0],'/work',undefined,undefined,{})).rejects.toThrow('evicted');
+});
+
+it('prepares the two independent blanks in parallel when idle and joins an in-flight launch',async()=>{
+ uniqueStarts=true;
+ blockedStarts=[];
+ const preparing=warmFreshCodexConversation(old,'/work',{},()=>true,true);
+ let simultaneous=0;
+ try{
+  await vi.waitFor(()=>expect(blockedStarts?.length).toBeGreaterThan(0));
+  simultaneous=blockedStarts.length;
+  startRejection='duplicated a pending launch';
+  const applying=prepareFreshCodexConversation(old,'/work',undefined,undefined,{});
+  await vi.waitFor(()=>expect(calls.filter(c=>c.method==='thread/resume'&&c.params.threadId===old)).toHaveLength(2));
+  for(const unblock of blockedStarts.splice(0).reverse())unblock();
+  await preparing;
+  const next=await applying;
+  expect(await prepareFreshCodexConversation(next,'/work',undefined,undefined,{})).not.toBe(next);
+  expect(simultaneous).toBe(2);
+ }finally{for(const unblock of blockedStarts.splice(0))unblock();}
+});
+it('carries an independent second blank across rapid fresh clicks without sending a turn',async()=>{
+ uniqueStarts=true;
+ await warmFreshCodexConversation(old,'/work',{},()=>true,true);
+ startRejection='cold start blocked';
+ const one=await prepareFreshCodexConversation(old,'/work',undefined,undefined,{});
+ const two=await prepareFreshCodexConversation(one,'/work',undefined,undefined,{});
+ expect(two).not.toBe(one);
+ expect(calls.filter(c=>c.method==='thread/start')).toHaveLength(2);
+ expect(calls.filter(c=>c.method==='turn/start')).toHaveLength(0);
 });
 
 it('takes a prepared empty thread once without waiting for another cold start',async()=>{

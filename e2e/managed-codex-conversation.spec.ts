@@ -20,6 +20,9 @@ for(const scenario of ['managed','legacy','transfer'])test(scenario==='transfer'
   mkdirSync(projectPath,{recursive:true});mkdirSync(historyPath,{recursive:true});
   const engine=createServer();
   const sockets=new WebSocketServer({server:engine});
+  // Native thread/start alone does not create a rollout. Count only durable
+  // conversations and separately verify that the browser can use a standby.
+  const blanks=new Set<string>();
   const created:string[]=[], sent:Array<{threadId:string;input:Array<{text:string}>}>=[];
   let forkHasPlatformTools=false;
   sockets.on('connection',socket=>socket.on('message',raw=>{
@@ -28,7 +31,15 @@ for(const scenario of ['managed','legacy','transfer'])test(scenario==='transfer'
     let result:unknown={};
     let threadId=params?.threadId;
     if (method==='thread/start') {
-      threadId=randomUUID();created.push(threadId);
+      threadId=randomUUID();blanks.add(threadId);
+    }
+    if(method==='thread/delete')blanks.delete(threadId);
+    if(method==='thread/turns/list'&&blanks.has(threadId)){
+      socket.send(JSON.stringify({id,error:{code:-32600,message:'thread '+threadId+' is not materialized yet; thread/turns/list is unavailable'}}));
+      return;
+    }
+    if((method==='thread/inject_items'||method==='turn/start')&&blanks.delete(threadId)){
+      created.push(threadId);
       writeFileSync(join(historyPath,'rollout-'+threadId+'.jsonl'),JSON.stringify({
         type:'session_meta',timestamp:new Date().toISOString(),payload:{id:threadId,cwd:projectPath,model_provider:'openai'},
       })+'\n'+(scenario==='transfer' && created.length===1 ? ['user_message','task_complete'].map(type=>JSON.stringify({
@@ -133,9 +144,17 @@ for(const scenario of ['managed','legacy','transfer'])test(scenario==='transfer'
       expect(sent).toEqual([]);
       return;
     }
-    await page.getByRole('button',{name:'新开',exact:true}).click();
+    const open=page.getByRole('button',{name:'新开',exact:true});
+    await open.hover();
+    await expect.poll(()=>blanks.size).toBe(2);
+    expect(created).toHaveLength(1);
+    expect(sent).toEqual([]);
+    const prepared=new Set(blanks);
+    await open.click();
     await expect(page.getByRole('img',{name:/Codex 新会话已就绪/}).first()).toBeVisible();
     expect(created).toHaveLength(2);
+    expect(prepared.has(created[1])).toBe(true);
+    expect(sent).toEqual([]);
     await expect(composer).toHaveText('新会话里的草稿');
     const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});
     const boundary=chat.getByRole('separator',{name:'新开会话'});

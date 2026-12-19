@@ -845,6 +845,7 @@ describe('environment replacement lifecycle',()=>{
  it.each([false,true])('keeps the bound account and uses live native settings (brief=%s)',async brief=>{
   target();
   getDb().prepare("UPDATE sessions SET agent_environment_id='account:fixture' WHERE id='new-test'").run();
+  const warm=vi.spyOn(getAgent('codex').lifecycle,'warmFresh').mockResolvedValue(undefined);
   const prepare=vi.mocked(prepareFreshCodexConversation).mockImplementationOnce(async(id,_cwd,choice,engine)=>{
    expect(id).toBe(native);
    expect(choice).toBeUndefined();
@@ -857,6 +858,8 @@ describe('environment replacement lifecycle',()=>{
   expect(result.ok).toBe(true);
   expect(prepare).toHaveBeenCalledOnce();
   expect(getSession('new-test')).toMatchObject({native_session_id:fresh,agent_environment_id:'account:fixture'});
+  expect(warm).toHaveBeenCalledWith(expect.objectContaining({nativeId:fresh}),'switch');
+  warm.mockRestore();
  });
  it.each(['idle','busy','rollback'] as const)('reloads a legacy terminal agent in place as a fully connected conversation (%s)',async scenario=>{
   target();

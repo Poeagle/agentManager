@@ -23,6 +23,7 @@ vi.mock('../src/components/ConversationReadingTools', async importOriginal => ({
 class Socket {
   static latest: Socket;
   readyState = 1;
+  send = vi.fn();
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: string }) => void) | null = null;
   onclose: (() => void) | null = null;
@@ -42,6 +43,24 @@ function blocked(check:Partial<SendGuardCheck>) {
   return new ApiError('需要发送确认',409,'rejected',check as SendGuardCheck);
 }
 function input(value: string) { const editor = screen.getByRole('textbox', { name: '发送给当前 Agent 的消息' }); editor.textContent = value; fireEvent.input(editor); return editor; }
+it('hints at a fresh switch only on foreground interaction and renews on a visible heartbeat',async()=>{
+  const view=await mount({...session,created_by_user_id:'local'},vi.fn());
+  const socket=Socket.latest;
+  const hint=JSON.stringify({type:'fresh_interest',native_id:'native'});
+  act(()=>{socket.onopen?.();socket.emit({type:'heartbeat'});});
+  expect(socket.send).not.toHaveBeenCalledWith(hint);
+  const editor=screen.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
+  fireEvent.pointerMove(editor);
+  fireEvent.pointerMove(editor);
+  expect(socket.send).toHaveBeenCalledWith(hint);
+  expect(socket.send).toHaveBeenCalledTimes(1);
+  const now=Date.now();
+  const time=vi.spyOn(Date,'now').mockReturnValue(now+16*60_000);
+  try{
+    act(()=>socket.emit({type:'heartbeat'}));
+    expect(socket.send).toHaveBeenCalledTimes(2);
+  }finally{time.mockRestore();view.unmount();}
+});
 async function mount(target:Session=session,onNewConversation?:(preference?:import('../src/lib/api').AgentModelPreference,expectedNativeId?:string)=>Promise<string|void>,resuming=false, channelMessages?:ConversationMessage[]) {
   Socket.latest=undefined as unknown as Socket;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -86,8 +105,9 @@ describe('conversation send transaction', () => {
     const next=deferred<string>();
     const baseline=await api.agent.conversation(session.id);
     const history=deferred<Awaited<ReturnType<typeof api.agent.previousConversations>>>();
-    vi.spyOn(api.agent,'previousConversations').mockImplementation(async (_,id)=>id==='native'
-      ? {state:'ready',before:null,rows:[]} : history.promise);
+    const archiveRead=vi.spyOn(api.agent,'previousConversations').mockImplementation(async (_,id,before)=>id==='native'
+      ? {state:'ready',before:null,rows:[]} : before==='1-a'
+        ? {state:'ready',before:null,rows:[{id:'0-a',kind:'user',text:'上翻看到的旧问题',timestamp:null}]} : history.promise);
     vi.mocked(api.agent.conversation).mockResolvedValue({...baseline,messages:[
       {id:'last',role:'assistant',phase:'final',text:'切换前的回答',timestamp:null},
     ]});
@@ -106,7 +126,8 @@ describe('conversation send transaction', () => {
     expect(screen.getByText('切换前的回答')).toBe(last);
     expect(last).toBeVisible();
     expect(screen.queryByText(/还没有对话记录|Loading conversation/)).toBeNull();
-    await act(async()=>history.resolve({state:'ready',before:null,rows:[
+    fireEvent.wheel(area!,{deltaY:-100});
+    await act(async()=>history.resolve({state:'ready',before:'1-a',rows:[
       {id:'1-a',kind:'final',text:'切换前的回答',timestamp:null},
       {id:'end-1',kind:'new',timestamp:null,duration_ms:2150,usage:{before_tokens:8000,after_tokens:1200,
         total_tokens:32000,complete:true,requests:7,tool_calls:6,
@@ -114,6 +135,8 @@ describe('conversation send transaction', () => {
         costs:[{unit:'credits',amount:50,complete:true,breakdown:{input:20,cache:10,output:20,reasoning:5}}],estimated_quota_percent:0.23}},
     ]}));
     expect(await screen.findByRole('separator',{name:'新开会话'})).toBe(marker);
+    expect(await screen.findByText('上翻看到的旧问题')).toBeVisible();
+    expect(archiveRead.mock.calls.filter(call=>call[2]==='1-a')).toHaveLength(1);
     expect(marker).toHaveTextContent('8,000 → 1,200');
     expect(marker).toHaveTextContent('32,000');
     expect(marker).toHaveTextContent('0.23%');

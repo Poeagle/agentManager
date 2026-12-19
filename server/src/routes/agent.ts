@@ -30,7 +30,7 @@ import {RESIZE_MARKER} from '../services/session-manager.js';
 import {attachExistingSession} from '../services/session-attachment.js';
 import {getTracker,getOrCreateTracker} from '../services/session-state.js';
 import type {SessionState} from '../services/session-state.js';
-import {managedTabTransport,requestSessionUser,sessionCookieName,userCanUseSessionTool,userCanAccessSession,userCanReadArchivedOwnedSession,watchSessionAccess,isAdmin} from '../auth.js';
+import {managedTabTransport,requestSessionUser,readSessionCookie,sessionCookieName,userCanUseSessionTool,userCanAccessSession,userCanReadArchivedOwnedSession,watchSessionAccess,isAdmin} from '../auth.js';
 import {registerRequestConnection} from '../services/user-connections.js';
 import {requirePermission,userHasPermission} from '../services/rbac.js';
 import {getDb} from '../db/index.js';
@@ -135,7 +135,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.166.0',
+    version:'3.167.0',
     updatedAt:'2026-12-19',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -601,9 +601,9 @@ export function getAgentApiContract() {
         category: 'Session control',
         method: 'WS',
         path: '/api/sessions/:id/conversation/stream',
-        keywords: ['会话实时进展', '查看工具调用详情', '工具参数和结果', 'conversation tool call details'],
+        keywords: ['新开预热', '简要压缩预热', '会话实时进展', '查看工具调用详情', '工具参数和结果', 'conversation tool call details'],
         response: {usage:'Usage frames carry native_id, observed_at and usage with the same last.total_tokens and window as session controls. Claude forwards transcript usage while the SDK stream is connected.'},
-        description: 'Cookie-authenticated conversation stream. An optional native_retry in snapshot or patch.state identifies the current agent-managed retry notice by message_id and started_at. Null confirms the wait ended. The retry deadline is unavailable from the native event. No input is needed to let the native retry proceed. Optional UI-only activities carry turn_id, after_message_id, an optional request_message_id, and optional tool_name, input_preview, arguments_preview and result_preview. tool_name is the original tool name when it can be identified from native events. The previews are bounded, redacted display text. Missing fields indicate unavailable data. User messages may include batch and verified input_source. Statistics carry Item and Final intervals and optional progress segment and cost estimate. cost.breakdown reports uncached input, cache hits, output and nullable reasoning in cost.unit (credits or currency). Reasoning is included in output. The dashboard displays Round as requests and Call as tool_calls. Progress segments may carry last_request_at. Asynchronous assistant updates are commentary and do not close a Final interval. A history frame can deliver durable generated_image items and compaction summary cards during a live turn. Generated images use the same item IDs and project file references as paginated history. Its optional compaction.replaces_message_id supersedes the earlier assistant echo. Claude API errors carry phase=error, including error.code=rate_limit for an upstream 429. progress_statistics.step identifies the open Item interval through segment_id, after_message_id, after_sequence and start_at. session_metadata carries the persisted native_id, generation and revision with session totals and cache_drops. Cache drops can carry the public message_id of the owning item and an optional signed extra_cost with amount and unit. Coverage marks pending and partial intervals. input_reconciliation carries journal-verified durable user messages, with native_client_id when terminal and browser identities differ. For supported sessions, quota_handoff carries the owner’s current or recent automatic account switch progress. The quota_handoff field is null or contains stage (checking, preparing, switching, switched, no_account or failed), nullable source_account, target_account and failed_turn_id, and remaining_ms. Optional reason is quota_exhausted or model_unsupported. The account labels are configured display names. switched confirms the new binding.',
+        description: 'Cookie-authenticated conversation stream. Browser-only optional fresh_interest frames with native_id hint at an upcoming new or brief conversation for the authorized administrator owner. They have no receipt, send no input, and never switch the binding. Stale or unauthorized hints are ignored. An optional native_retry in snapshot or patch.state identifies the current agent-managed retry notice by message_id and started_at. Null confirms the wait ended. The retry deadline is unavailable from the native event. No input is needed to let the native retry proceed. Optional UI-only activities carry turn_id, after_message_id, an optional request_message_id, and optional tool_name, input_preview, arguments_preview and result_preview. tool_name is the original tool name when it can be identified from native events. The previews are bounded, redacted display text. Missing fields indicate unavailable data. User messages may include batch and verified input_source. Statistics carry Item and Final intervals and optional progress segment and cost estimate. cost.breakdown reports uncached input, cache hits, output and nullable reasoning in cost.unit (credits or currency). Reasoning is included in output. The dashboard displays Round as requests and Call as tool_calls. Progress segments may carry last_request_at. Asynchronous assistant updates are commentary and do not close a Final interval. A history frame can deliver durable generated_image items and compaction summary cards during a live turn. Generated images use the same item IDs and project file references as paginated history. Its optional compaction.replaces_message_id supersedes the earlier assistant echo. Claude API errors carry phase=error, including error.code=rate_limit for an upstream 429. progress_statistics.step identifies the open Item interval through segment_id, after_message_id, after_sequence and start_at. session_metadata carries the persisted native_id, generation and revision with session totals and cache_drops. Cache drops can carry the public message_id of the owning item and an optional signed extra_cost with amount and unit. Coverage marks pending and partial intervals. input_reconciliation carries journal-verified durable user messages, with native_client_id when terminal and browser identities differ. For supported sessions, quota_handoff carries the owner’s current or recent automatic account switch progress. The quota_handoff field is null or contains stage (checking, preparing, switching, switched, no_account or failed), nullable source_account, target_account and failed_turn_id, and remaining_ms. Optional reason is quota_exhausted or model_unsupported. The account labels are configured display names. switched confirms the new binding.',
       },
       {
         category: 'Session control',
@@ -1926,8 +1926,27 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       send(frame);
       if(frame.type==='unavailable'&&frame.reconnect&&socket.readyState===1)socket.close(1012,'Native connection lost');
     },(turnId,error,willRetry)=>retries.failure(id,session.created_by_user_id||req.user!.id,nativeId,turnId,error,willRetry),req.query.protocol==='2'?'incremental':'snapshot');
+    let lastInterest=-Infinity;
     socket.on('message',async bytes=>{
       let frame:any;try{const raw=bytes.toString();if(Buffer.byteLength(raw)>64*1024){socket.close(1009,'Interaction response too large');return;}frame=JSON.parse(raw);}catch{return;}
+      if(frame?.type==='fresh_interest'){
+        if(!adapter.lifecycle.warmFresh||frame.native_id!==nativeId||performance.now()-lastInterest<5000||
+           req.apiKeyGrants||managedTabTransport(req)||!req.user||req.user.id!==session.created_by_user_id)return;
+        lastInterest=performance.now();
+        const user=requestSessionUser(req);
+        if(!getDb().prepare("SELECT 1 FROM auth_sessions WHERE token=? AND session_kind='browser' AND user_id=?")
+          .get(readSessionCookie(req),req.user.id))return;
+        if(user?.id!==req.user.id||user.role!=='admin'||!userHasPermission(user.id,'agent_api','write')||
+           !userCanAccessSession(user.id,id,'write')||!canAccessAgentSession(user.id,id))return;
+        const current=getSession(id);
+        if(!current||current.created_by_user_id!==user.id||current.parent_session_id||current.mode!=='session'||
+           current.private_knowledge_state==='isolated'||current.agent_session_host!=='managed'||
+           !['running','detached'].includes(current.status)||!canUseSessionEnvironment(current,user.id)||
+           nativeConversationId(current)!==nativeId||session.agent_environment_id!==current.agent_environment_id||
+           current.project_id!==session.project_id||agentForSession(current)!==adapter)return;
+        void adapter.lifecycle.warmFresh(sessionAgentContext(current,{actorUserId:user.id}),'active').catch(()=>{});
+        return;
+      }
       if(frame?.type!=='interaction_response'||typeof frame.request_id!=='string')return;
       let error:string|undefined;
       try {

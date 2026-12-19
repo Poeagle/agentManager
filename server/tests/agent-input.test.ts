@@ -59,6 +59,31 @@ describe('immediate session input',()=>{
     expect(response.statusCode).toBe(outcome==='rejected'?409:outcome==='unknown'?503:202);
     expect(listNotifications(owner).notifications.map(row=>row.source_id)).toEqual(outcome==='accepted'||outcome==='queued'?['newer']:['newer','previous']);
   });
+  it('only accepts foreground preparation from the authorized owner of the live conversation',async()=>{
+    const native='019ff001-8888-7888-8888-888888888888';
+    getDb().prepare("UPDATE sessions SET mode='session',agent_session_host='managed',codex_session_id=? WHERE id='own'").run(native);
+    vi.spyOn(conversation,'observeCodexConversation').mockImplementation(()=>Object.assign(vi.fn(),{respond:vi.fn()}));
+    const warm=vi.spyOn(getAgent('codex').lifecycle,'warmFresh').mockResolvedValue(undefined);
+    const open=()=>app.injectWS('/api/sessions/own/conversation/stream?protocol=2',{headers:{cookie}});
+    const socket=await open();
+    const hint=(id:string)=>JSON.stringify({type:'fresh_interest',native_id:id});
+    try{
+      socket.send(hint(native));
+      await new Promise(resolve=>setImmediate(resolve));
+      expect(warm).not.toHaveBeenCalled();
+      getDb().prepare("UPDATE users SET role='admin' WHERE username='owner'").run();
+      const admin=await open();
+      try{
+        admin.send(hint('obsolete'));
+        await new Promise(resolve=>setImmediate(resolve));
+        expect(warm).not.toHaveBeenCalled();
+        admin.send(hint(native));
+        admin.send(hint(native));
+        await vi.waitFor(()=>expect(warm).toHaveBeenCalledTimes(1));
+        expect(warm).toHaveBeenCalledWith(expect.objectContaining({nativeId:native}),'active');
+      }finally{admin.close();}
+    }finally{socket.close();detachManagedAgent('own');}
+  });
   it('pushes a journal-verified terminal echo as an input reconciliation',async()=>{
     getDb().prepare("UPDATE sessions SET codex_session_id='native' WHERE id='own'").run();
     getDb().prepare('INSERT INTO conversation_input_links(session_id,native_id,client_id,input_hash,after_offset) VALUES(?,?,?,?,?)').run('own','native','browser',createHash('sha256').update('hello').digest('hex'),10);

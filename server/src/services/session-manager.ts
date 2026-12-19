@@ -3428,6 +3428,13 @@ export function newSessionConversation(
       }
     }
 
+    // Refill only after a committed replacement (including account transfers).
+    // A failed optimization must never change the result of the switch.
+    if(target.lifecycle.warmFresh){
+      const next=getSession(sessionId);
+      if(next&&nativeConversationId(next)===fresh)
+        void target.lifecycle.warmFresh(sessionAgentContext(next,{actorUserId:next.created_by_user_id??undefined}),'switch').catch(()=>{});
+    }
     const handoffReceipt=accountHandoff?{account_handoff:accountHandoff}:{};
     if(keepSource){
       if(!replacement)getDb().prepare('DELETE FROM conversation_input_links WHERE session_id=? AND native_id=?').run(sessionId,context.nativeId);

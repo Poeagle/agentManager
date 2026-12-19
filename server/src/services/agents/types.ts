@@ -823,6 +823,9 @@ export interface AgentLifecyclePort {
   drainForShutdown?(signal: AbortSignal): Promise<void>;
   /** Static capability: preparing a fresh session can accept a model preference. */
   supportsFreshModel?: boolean;
+  /** Best-effort only. No input, binding change or durable history is allowed.
+   * Foreground preparation still validates the actual settings and ownership. */
+  warmFresh?(context: AgentContext, reason: 'active'|'input'|'settings'|'switch'): Promise<void>;
   preflight(context: AgentContext): Promise<string | null>;
   /** Some Engines must replace the native thread to add conversation tools. */
   promoteTerminalConversation?(context: AgentContext): Promise<{ok:boolean;error?:string;warning?:string}>;
