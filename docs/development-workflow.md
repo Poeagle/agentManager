@@ -1,6 +1,6 @@
 # AgentManager 开发流程
 
-本文件是 AgentManager 的仓库级开发流程规范。`AGENTS.md` 只作为 Agent 指令入口，具体流程以本文件为准。架构原则、Agent 接入、测试和界面要求见 [AGENTS.md](../AGENTS.md)。
+按 [工作入口](../AGENTS.md#工作入口) 判断任务范围。需要执行项目开发流程时，以本文件为准。架构原则、Agent 接入、测试和界面要求见 [AGENTS.md](../AGENTS.md)。
 
 ## 工作区隔离
 
@@ -12,7 +12,7 @@ git worktree add -b fix/example /path/to/agentManager-worktrees/example main
 
 分支名应说明工作内容，例如 `fix/conversation-order` 或 `feat/agent-settings`。多个独立任务不能共用同一个功能分支或 worktree；后续任务从最新 `main` 重新创建。
 
-开始任务时检查：
+开始项目开发或独立验证时检查：
 
 ```bash
 git worktree list

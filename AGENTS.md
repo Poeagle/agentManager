@@ -2,7 +2,15 @@
 
 ## 工作入口
 
-AgentManager 是管理多个 AI Agent 的本地协作平台，由 React/Vite dashboard、Fastify server、SQLite 持久层和 WebSocket 实时通道组成。开始工作前先阅读 [开发流程](docs/development-workflow.md)，并检查 `git worktree list`、`git status` 和当前分支。
+AgentManager 是管理多个 AI Agent 的本地协作平台，由 React/Vite dashboard、Fastify server、SQLite 持久层和 WebSocket 实时通道组成。
+
+按任务实际范围选择流程，安全和权限规则始终适用。
+
+- **与本项目无关的问答、创作、研究或独立产物**（如制作并预览单文件 HTML）跳过项目开发流程和 Git 检查。
+- **项目查询、解释或只读排查**只按需查阅相关资料和仓库状态，无需例行执行开发检查。
+- **修改项目代码、配置或文档，或对本项目开展独立测试验证**时，执行完整的[开发流程](docs/development-workflow.md)。先阅读流程并检查 `git worktree list`、`git status` 和当前分支。
+
+任务范围变化时，在执行新增操作前补齐对应流程。例如，用户要求将独立 HTML 集成到项目首页时，先完成开发准备再修改项目。
 
 平台协调角色统一称为 superAgent。项目或渠道里每个可独立操作的工作入口称为 agent，它可关联多次原生会话。界面、提示词、Skill 和文档使用这套术语，浏览器和项目导航按其实际用途命名。兼容既有客户端与历史数据时，沿用已发布的路由、参数和持久化标识。
 
