@@ -495,3 +495,66 @@ test('Mermaid joins plain incoming branches at one centered arrow per box', asyn
     expect((await diagram('flowchart LR\n ' + edges)).tips, edges).toHaveLength(2);
   }
 });
+
+test('Mermaid keeps edge labels clear of neighboring nodes and other labels', async ({ page }, info) => {
+  await page.route('**/mermaid-labels', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
+  await page.goto('/mermaid-labels');
+  const source = `flowchart TD
+  A[创始人及股东] -->|出资1000万元| B[基金管理公司]
+  B -->|支付| C[工资、办公、服务器、行情数据]
+  B -->|负责投资管理| D[私募基金产品]
+  D -->|管理费、业绩报酬| B
+  E[高净值个人] --> D
+  F[机构投资者] --> D
+  G[其他合格投资者] --> D
+  D -->|投资| H[股票、期货等金融市场]
+  H -->|产生盈亏| D
+  D -->|扣费后的投资收益| I[基金投资者]
+  style B fill:#1e65a2,color:#fff,font-weight:bold
+  style D fill:#25836d,color:#fff,font-weight:bold
+  style I fill:#d1fae5,color:#14532d`;
+  for (const [direction, dark, width] of [['TD', false, 1280], ['TD', true, 390], ['LR', false, 1280]] as const) {
+    await page.setViewportSize({ width, height: 720 });
+    const collisions = await page.evaluate(async ({ source, dark }) => {
+      const modulePath = '/src/lib/mermaid-render.ts';
+      const { renderMermaid } = await import(modulePath);
+      const svg = await renderMermaid(source, dark);
+      const root = new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement;
+      document.body.replaceChildren(root);
+      root.setAttribute('style', 'max-width:100%;height:auto');
+      document.body.style.backgroundColor = dark ? '#111113' : 'white';
+      const labels = [...root.querySelectorAll('g.edgeLabels > g.edgeLabel')];
+      const nodes = [...root.querySelectorAll('g.node')];
+      const frame = root.getBoundingClientRect();
+      const conflicts: string[] = [];
+      const strokes = [...root.querySelectorAll<SVGPathElement>('path.flowchart-link')].flatMap(path => {
+        const transform = path.getScreenCTM()!;
+        const length = path.getTotalLength();
+        return Array.from({ length: Math.ceil(length / 3) }, (_, i) =>
+          path.getPointAtLength(i * 3).matrixTransform(transform));
+      });
+      for (const [i, label] of labels.entries()) {
+        const a = label.getBoundingClientRect();
+        if (a.left < frame.left || a.right > frame.right || a.top < frame.top || a.bottom > frame.bottom) {
+          conflicts.push(label.textContent + ' outside SVG');
+        }
+        if (strokes.some(p => p.x > a.left && p.x < a.right && p.y > a.top && p.y < a.bottom)) {
+          conflicts.push(label.textContent + ' / line');
+        }
+        for (const other of [...nodes, ...labels.slice(i + 1)]) {
+          const b = other.getBoundingClientRect();
+          if (a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top) {
+            conflicts.push(label.textContent + ' / ' + other.textContent);
+          }
+        }
+      }
+      return conflicts;
+    }, { source: source.replace('flowchart TD', 'flowchart ' + direction), dark });
+    const diagram = page.locator('svg');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await diagram.screenshot({ path: info.outputPath(`labels-${direction}-${width}.png`) });
+    await expect(diagram.locator('g.edgeLabels > g.edgeLabel')).toHaveCount(7);
+    await expect(diagram.locator('g.node')).toHaveCount(9);
+    expect(collisions, direction).toEqual([]);
+  }
+});

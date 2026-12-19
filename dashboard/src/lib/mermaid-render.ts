@@ -1,3 +1,4 @@
+import { offsetFlowchartLabels } from './mermaid-labels';
 import type { Mermaid } from 'mermaid';
 import { joinFlowchartArrows } from './mermaid-joins';
 import { isDynamicModuleLoadError } from './module-load-error';
@@ -42,54 +43,6 @@ const cache=new Map<string,string>();
 export function isMermaidCode(source:string,language='') {
   const name=language.toLowerCase();if(name==='mermaid')return true;if(name&&!['text','txt','plaintext'].includes(name))return false;
   return /^(?:(?:flowchart|graph)\s+(?:TD|TB|BT|LR|RL)\b|(?:sequenceDiagram|classDiagram|stateDiagram(?:-v2)?|erDiagram|gantt|pie|mindmap|timeline|gitGraph|journey)\s*(?:$|\n))/i.test(source.trimStart());
-}
-type Point = { x: number; y: number };
-
-function offsetFlowchartLabels(root: SVGSVGElement, container: HTMLElement, viewBox: number[]) {
-  const routes = new Map([...root.querySelectorAll('path.flowchart-link[data-points]')]
-    .map(path => [path.getAttribute('data-id'), path.getAttribute('data-points')!]));
-  if (!routes.size) return;
-
-  const gap = 5;
-  let moved = false;
-  container.append(root);
-  for (const label of root.querySelectorAll<SVGGElement>('g.edgeLabels > g.edgeLabel[transform]')) {
-    const route = routes.get(label.querySelector('g.label')?.getAttribute('data-id') ?? null);
-    if (!route) continue;
-    const points = JSON.parse(atob(route)) as Point[];
-    const position = label.transform.baseVal.getItem(0).matrix;
-    const { e: x, f: y } = position;
-    // Mermaid draws Neo edges with rounded corners between these straight segments.
-    // Use the segment at the label anchor so branches follow their own line.
-    let distance = 6;
-    let offsetX = 0, offsetY = 0;
-    const bounds = label.getBBox();
-    for (let i = 1; i < points.length; i++) {
-      const start = points[i - 1], end = points[i];
-      if (start.y === end.y && x > Math.min(start.x, end.x) && x < Math.max(start.x, end.x)) {
-        const delta = Math.abs(start.y - y);
-        if (delta >= distance) continue;
-        distance = delta;
-        offsetX = 0;
-        offsetY = Math.max(0, start.y + gap - (y + bounds.y));
-      } else if (start.x === end.x && y > Math.min(start.y, end.y) && y < Math.max(start.y, end.y)) {
-        const delta = Math.abs(start.x - x);
-        if (delta >= distance) continue;
-        distance = delta;
-        offsetX = Math.max(0, start.x + gap - (x + bounds.x));
-        offsetY = 0;
-      }
-    }
-    if (offsetX || offsetY) {
-      label.setAttribute('transform', `translate(${x + offsetX}, ${y + offsetY})`);
-      moved = true;
-    }
-  }
-  if (!moved) return;
-  const bounds = root.getBBox();
-  viewBox[2] = Math.max(viewBox[2], bounds.x + bounds.width + gap - viewBox[0]);
-  viewBox[3] = Math.max(viewBox[3], bounds.y + bounds.height + gap - viewBox[1]);
-  root.setAttribute('viewBox', viewBox.join(' '));
 }
 
 /** SVG percentage dimensions behave differently when embedded as an image.
