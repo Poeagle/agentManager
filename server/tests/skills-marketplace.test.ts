@@ -155,6 +155,7 @@ describe('Skill marketplace packages', () => {
     expect((await call(library)).json()).toMatchObject({ skills: expect.arrayContaining([
       expect.objectContaining({ source: 'builtin', id: 'agent-docs' }),
       expect.objectContaining({ source: 'builtin', id: 'project-workflow-bootstrap' }),
+      expect.objectContaining({ source: 'builtin', id: 'visualization-design' }),
     ]) });
     expect((await call(market + 'project-1')).json().skills[0].installed).toBe(false);
     const install = () => app.inject({

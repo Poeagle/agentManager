@@ -20,7 +20,7 @@ import workflow
 
 class Builtins(unittest.TestCase):
     def test_reference_links(self):
-        for skill in (GUIDE, WORKFLOW):
+        for skill in (GUIDE, WORKFLOW, SKILLS / "visualization-design"):
             with self.subTest(skill=skill.name):
                 issues, reachable, _ = workflow.check_documents(skill, skill / "SKILL.md", [])
                 # The scaffold has intentional placeholders. Its links must still resolve.
