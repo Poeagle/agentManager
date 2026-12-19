@@ -366,6 +366,8 @@ export function captureTabConversationMemory(context: AgentContext, current: () 
 async function captureDialogue(context: AgentContext, path: string, current: () => boolean, includeGeneratedImages: boolean, archiveTabId: string): Promise<CaptureResult> {
   const { session, nativeId, projectPath } = context;
   const index = structuredClone(await readIndex(path));
+  const boundaries = pendingBoundaries(archiveTabId);
+  applyBoundaries(index,boundaries);
   if (archiveEncryptionEnabled() && !index.encrypted) {
     if (index.entries.length) throw Error('agent 归档需要完成加密迁移');
     index.encrypted = true;
@@ -473,12 +475,20 @@ async function captureDialogue(context: AgentContext, path: string, current: () 
     if ((prior || pending.length || marks.length) && newest && (pending.length || marks.length || source.head !== newest || source.generation !== generation)) {
       source.head = newest;
       source.generation = generation ?? null;
-      if (!prior) {
-        if(!spool){await ensureDirectory(memoryRoot(),true);await ensureDirectory(path,true);}
-        index.sources.push(source);
-      }
-      await saveIndex(path, index);
-      await syncDirectory(memoryRoot());
+      if (!prior) index.sources.push(source);
+    } else if (!boundaries.length) {
+      return prior || pending.length || marks.length ? 'saved' : 'empty';
+    }
+    if (!spool && (boundaries.length || !prior)) {
+      await ensureDirectory(memoryRoot(),true);
+      await ensureDirectory(path,true);
+    }
+    await saveIndex(path, index);
+    await syncDirectory(memoryRoot());
+    if (boundaries.length) {
+      // Never acknowledge a newer switch that arrived during async file I/O.
+      getDb().prepare('DELETE FROM pending_conversation_boundaries WHERE tab_id=? AND id<=?')
+        .run(archiveTabId, boundaries.at(-1)!.id);
     }
     return prior || pending.length || marks.length ? 'saved' : 'empty';
   } finally {
@@ -531,24 +541,30 @@ export async function backfillTabConversationMemory(continueWork: () => boolean 
   }
 }
 
-// Reserve the segment before deferred capture, so rapid successive replacements
-// retain their original order even when a cleanup job has to be retried.
-export async function finishTabConversation(context: AgentContext, action: Boundary['action'], durationMs?:number) {
-  if (!context.session.id || !context.session.created_by_user_id || !context.nativeId) return;
-  const path = tabPath(context.session.id);
-  const end = {action, timestamp: new Date().toISOString(), duration_ms:durationMs};
-  await writeArchive(path, async () => {
-    const index = structuredClone(await readIndex(path));
-    if (archiveEncryptionEnabled()) index.encrypted = true;
-    const key = sourceKey(context);
-    const source = index.sources.find(item => item.key === key);
+// Persist only the boundary metadata on the request path. The per-tab writer
+// folds it into the archive on its next successful capture, including empty turns.
+export function finishTabConversation(context: AgentContext, action: Boundary['action'], durationMs?:number) {
+  const tab = context.session.id;
+  if (!tab || !context.session.created_by_user_id || !context.nativeId) return;
+  const end: Boundary = {action, timestamp: new Date().toISOString(), duration_ms:durationMs};
+  getDb().prepare(`INSERT INTO pending_conversation_boundaries(tab_id,source,boundary)
+    VALUES(?,?,?) ON CONFLICT(tab_id,source) DO NOTHING`).run(tab,sourceKey(context),JSON.stringify(end));
+}
+
+function pendingBoundaries(tab: string) {
+  return getDb().prepare(`SELECT id,source,boundary FROM pending_conversation_boundaries
+    WHERE tab_id=? ORDER BY id`).all(tab) as Array<{id:number;source:string;boundary:string}>;
+}
+
+function applyBoundaries(index: Index, rows: ReturnType<typeof pendingBoundaries>) {
+  if (!rows.length) return;
+  const sources = new Map(index.sources.map(source => [source.key,source]));
+  for (const row of rows) {
+    const end = JSON.parse(row.boundary) as Boundary;
+    const source = sources.get(row.source);
     if (source) source.end = end;
-    else index.sources.push({number:(index.sources.at(-1)?.number ?? 0) + 1, key, generation:null, head:null, end});
-    await ensureDirectory(memoryRoot(), true);
-    await ensureDirectory(path, true);
-    await saveIndex(path, index);
-    await syncDirectory(memoryRoot());
-  });
+    else index.sources.push({number:(index.sources.at(-1)?.number ?? 0)+1,key:row.source,generation:null,head:null,end});
+  }
 }
 
 type ArchivedRow = {
@@ -563,7 +579,12 @@ type ArchivedRow = {
  * native compaction snapshots, stays under the native reader's cursor. */
 export async function previousTabConversations(context: AgentContext, before?: string) {
   const path = tabPath(context.session.id!);
-  const index = await readIndex(path);
+  // Snapshot before reading: a concurrent writer can remove rows only after
+  // publishing the same boundaries. Never mutate cached archive entries.
+  const rowsAtStart = pendingBoundaries(context.session.id!);
+  const saved = await readIndex(path);
+  const index = rowsAtStart.length ? {...saved,sources:saved.sources.map(source=>({...source}))} : saved;
+  applyBoundaries(index,rowsAtStart);
   const current = sourceKey(context);
   const segments = new Map<number, Entry[]>();
   for (const source of index.sources) if (source.key !== current) segments.set(source.number, []);

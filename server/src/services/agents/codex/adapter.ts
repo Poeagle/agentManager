@@ -149,12 +149,29 @@ export const codexAdapter: AgentAdapter = {
             let result = managed || session.agent_environment_id || process.env.AGENTMANAGER_CODEX_STREAM_SOCKET ? await submit() : false;
             if (!result && !managed && !options?.afterCurrentTurn && session.id && await manager.ensureCodexConversationStreaming(session.id))
                 result = await submit();
+            // Only a confirmed, owner-submitted turn may prepare the next empty thread.
+            // Browser reconnect, history reads and speculative submission never do this.
+            const {actorUserId,projectPath}=context;
+            if (result===true && managed && projectPath && actorUserId && session.created_by_user_id===actorUserId &&
+                session.private_knowledge_state!=='isolated' && session.mode==='session') {
+                void inCodexThread(threadId,async()=>{
+                    const [{isAdmin},{warmFreshCodexConversation}]=await Promise.all([import('../../../auth.js'),import('./actions.js')]);
+                    const current=()=>{
+                        const binding=managedRecoveryBinding(session,threadId);
+                        if(binding?.mode==='session' && binding.private_knowledge_state!=='isolated' &&
+                            isAdmin(actorUserId) && canControlEnvironment(sessionEnvironmentId(binding),actorUserId))return binding;
+                    };
+                    const binding=current();
+                    const tools=binding&&agentDocsLaunch(binding)?.environment;
+                    if(tools)await warmFreshCodexConversation(threadId,projectPath,tools,()=>!!current());
+                }).catch(()=>{ /* Optional preparation must never alter an accepted receipt. */ });
+            }
             return result;
         },
         afterTerminalSubmit: async (context) => { if (context.session.id)
             await (await import('./streaming-upgrade.js')).scheduleCodexStreamingUpgrade(context.session.id); },
     },
-    stream: { enable: async (context) => !!context.session.id && await (await import('./streaming-upgrade.js')).scheduleCodexStreamingUpgrade(context.session.id), shutdown: async () => { (await import('./streaming-upgrade.js')).stopCodexStreamingUpgrades(); }, observe: (context, emit, onFailure) => {
+    stream: { enable: async (context) => !!context.session.id && await (await import('./streaming-upgrade.js')).scheduleCodexStreamingUpgrade(context.session.id), shutdown: async () => { (await import('./streaming-upgrade.js')).stopCodexStreamingUpgrades(); await (await import('./fresh-reservation.js')).closeFreshCodexConversations(); }, observe: (context, emit, onFailure) => {
             let stopped = false, stop: ({
                 (): void;
                 respond(id: string, answer: unknown): unknown;
@@ -169,7 +186,11 @@ export const codexAdapter: AgentAdapter = {
                 };
                 if(!stopped)stop=module.observeCodexConversation(threadId,emit,onFailure,{incremental:true,recoverManagedThread});
             }).catch(()=>{if(!stopped)emit({type:'unavailable',reason:'对应模型服务的实时引擎暂不可用',reconnect:true,retrying:false});});
-            return Object.assign(() => { stopped = true; stop?.(); }, { respond: (id: string, answer: unknown) => { if (!stop)
+            return Object.assign(() => {
+                stopped = true;
+                stop?.();
+                void import('./fresh-reservation.js').then(module=>module.forgetFreshCodexConversation(threadId));
+            }, { respond: (id: string, answer: unknown) => { if (!stop)
                     throw Error('实时连接尚未就绪'); return stop.respond(id, answer); } });
         } },
     lifecycle: {

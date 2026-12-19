@@ -842,6 +842,22 @@ describe('fresh conversation in the same agent',()=>{
 describe('environment replacement lifecycle',()=>{
  const fresh='019ff001-4444-7444-8444-444444444444';
  function target(){getDb().prepare("INSERT INTO agent_environments(id,agent_id,name,kind,enabled,config,allowed_user_ids) VALUES('account:fixture','codex','Fixture','account',1,?, '[]')").run(JSON.stringify({username:'fixture',port:22,identityFile:'',codexCommand:'codex',codexHome:''}));}
+ it.each([false,true])('keeps the bound account and uses live native settings (brief=%s)',async brief=>{
+  target();
+  getDb().prepare("UPDATE sessions SET agent_environment_id='account:fixture' WHERE id='new-test'").run();
+  const prepare=vi.mocked(prepareFreshCodexConversation).mockImplementationOnce(async(id,_cwd,choice,engine)=>{
+   expect(id).toBe(native);
+   expect(choice).toBeUndefined();
+   expect(engine).toBeUndefined();
+   expect(currentCodexEngine()).toMatchObject({environmentId:'account:fixture',socket:'/fake-target'});
+   return fresh;
+  });
+  const result=await newSessionConversation('new-test',undefined,undefined,undefined,undefined,{brief,deferArchive:true});
+  expect(result.error).toBeUndefined();
+  expect(result.ok).toBe(true);
+  expect(prepare).toHaveBeenCalledOnce();
+  expect(getSession('new-test')).toMatchObject({native_session_id:fresh,agent_environment_id:'account:fixture'});
+ });
  it.each(['idle','busy','rollback'] as const)('reloads a legacy terminal agent in place as a fully connected conversation (%s)',async scenario=>{
   target();
   const owner=createUser({username:'promotion-owner',password:'password1',role:'admin'}).id;

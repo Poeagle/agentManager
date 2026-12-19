@@ -1,8 +1,9 @@
+import {reserveFresh,takeFresh,type StartParams} from './fresh-reservation.js';
 import {submissionFailure,AgentAccountHandoffError,AgentSubmissionError} from '../submission.js';
 import {runInCodexEngine,engineForProvider,currentCodexEngine,type CodexEngine} from './engine-context.js';
 import {validateModelPreference,findFreshCodexModel,codexFreshModelUnavailable} from './controls.js';
 import type {ModelPreference} from '../types.js';
-import {CodexRpcError,withCodexConnection,persistIdleCodexThread,injectCodexPlatformSkills,invalidateCodexPlatformSkills} from './stream.js';
+import {type CodexRequest,CodexRpcError,withCodexConnection,persistIdleCodexThread,invalidateCodexPlatformSkills} from './stream.js';
 import {codexPlatformToolConfig} from './commands.js';
 
 /** Native RPCs only: no PTY keystrokes and no synthetic model turn. */
@@ -19,9 +20,9 @@ export async function compactCodexConversation(threadId:string) {
   }).catch(error=>{throw submissionFailure(error,dispatched);});
 }
 
-/** Persist an otherwise empty thread without generating a reply. The native
- * client cannot resume an empty thread until its rollout has been flushed. */
-export async function prepareFreshCodexConversation(threadId:string,cwd:string,preference?:ModelPreference,environmentEngine?:CodexEngine,toolEnvironment?:Record<string,string>,skillInstructions?:string) {
+async function withFreshPlan<T>(threadId:string,cwd:string,preference:ModelPreference|undefined,
+  environmentEngine:CodexEngine|undefined,toolEnvironment:Record<string,string>|undefined,
+  prepare:(request:CodexRequest,params:StartParams)=>Promise<T>) {
   return withCodexConnection(async request=>{
     const current=await request('thread/read',{threadId});
     if(!current.thread)throw Error('原生会话不存在，历史已保留');
@@ -48,15 +49,37 @@ export async function prepareFreshCodexConversation(threadId:string,cwd:string,p
     const sandbox=({readOnly:'read-only',workspaceWrite:'workspace-write',dangerFullAccess:'danger-full-access'} as Record<string,string>)[settings.sandbox?.type];
     if(!['read-only','workspace-write','danger-full-access'].includes(sandbox)||!settings.approvalPolicy)throw Error('无法确认原会话权限，原会话已保留');
     if(sandbox==='read-only'&&settings.sandbox.networkAccess===true)throw Error('此只读会话有自定义网络权限，请在原始终端新开会话');
-    const targetEngine=environmentEngine||engineForProvider(chosen?.provider||current.thread.modelProvider);
-    const create=async(target:typeof request)=>{
-    const result=await target('thread/start',{
+    // The same provider can serve multiple accounts. For inheritance always
+    // stay on the source socket, even if a provider route also exists.
+    const targetEngine=environmentEngine||(!chosen?.provider||chosen.provider===current.thread.modelProvider
+      ?currentCodexEngine():engineForProvider(chosen.provider));
+    const effort=chosen?.effort||current.thread.reasoningEffort||settings.reasoningEffort;
+    const params:StartParams={
       cwd,model:chosen?.model||current.thread.model,modelProvider:chosen?.provider||current.thread.modelProvider,
       approvalPolicy:settings.approvalPolicy,sandbox,...settings.approvalsReviewer?{approvalsReviewer:settings.approvalsReviewer}:{},...serviceTier?{serviceTier}:{},
       ...(settings.runtimeWorkspaceRoots?{runtimeWorkspaceRoots:settings.runtimeWorkspaceRoots}:{}),
-      config:{...codexPlatformToolConfig(toolEnvironment),...((chosen?.effort||current.thread.reasoningEffort)?{model_reasoning_effort:chosen?.effort||current.thread.reasoningEffort}:{}),
+      config:{...codexPlatformToolConfig(toolEnvironment),...(effort?{model_reasoning_effort:effort}:{}),
         ...(sandbox==='workspace-write'?{sandbox_workspace_write:{writable_roots:settings.sandbox.writableRoots||[],network_access:settings.sandbox.networkAccess===true,exclude_tmpdir_env_var:settings.sandbox.excludeTmpdirEnvVar===true,exclude_slash_tmp:settings.sandbox.excludeSlashTmp===true}}:{})},
-    }).catch(error=>{
+    };
+    const create=(target:CodexRequest)=>prepare(target,params);
+    // Source and target often share an engine. Reuse the existing initialized
+    // connection instead of paying for a second handshake on every fresh tab.
+    return runInCodexEngine(targetEngine,()=>targetEngine.socket===engine.socket?create(request):withCodexConnection(create));
+    });
+  });
+}
+
+export function warmFreshCodexConversation(threadId:string,cwd:string,tools:Record<string,string>,stillCurrent:()=>boolean=()=>true) {
+  return reserveFresh(threadId,stillCurrent,create=>withFreshPlan(threadId,cwd,undefined,undefined,tools,create));
+}
+
+/** Persist and verify the new thread before the old binding may be stopped. */
+export async function prepareFreshCodexConversation(threadId:string,cwd:string,preference?:ModelPreference,environmentEngine?:CodexEngine,toolEnvironment?:Record<string,string>,skillInstructions?:string) {
+  const started=performance.now();
+  return withFreshPlan(threadId,cwd,preference,environmentEngine,toolEnvironment,async(target,params)=>{
+    const prepared=performance.now();
+    const warm=environmentEngine?undefined:await takeFresh(threadId,target,params);
+    const result=warm?{thread:{id:warm}}:await target('thread/start',params).catch(error=>{
       if(error instanceof CodexRpcError){
         if(error.handoffReason)throw new AgentAccountHandoffError(error.handoffReason,error.message);
         throw error;
@@ -67,19 +90,27 @@ export async function prepareFreshCodexConversation(threadId:string,cwd:string,p
     if(typeof id!=='string'||!/^[a-f0-9-]{36}$/i.test(id)||id===threadId)
       throw new AgentSubmissionError('新原生会话是否创建尚未确认，原会话已保留','unknown');
     try {
-      if (skillInstructions) await injectCodexPlatformSkills(target,id,skillInstructions);
-      await persistIdleCodexThread(target,id);
+      const ready=performance.now();
+      await persistIdleCodexThread(target,id,undefined,skillInstructions,settings=>{
+        const model=settings.model??settings.thread.model;
+        const provider=settings.modelProvider??settings.thread.modelProvider;
+        const effort=settings.reasoningEffort??settings.thread.reasoningEffort;
+        const expectedEffort=params.config.model_reasoning_effort;
+        if((model!=null&&model!==params.model)||
+           (provider!=null&&params.modelProvider&&provider!==params.modelProvider)||
+           (expectedEffort&&effort!==undefined&&effort!==expectedEffort)||
+           (params.serviceTier&&settings.serviceTier!==undefined&&(settings.serviceTier??'default')!==params.serviceTier))
+          throw Error('新会话设置与预期不一致，原会话已保留');
+      });
+      const done=performance.now();
+      console.info('[Codex fresh]',{warm:!!warm,planMs:Math.round(prepared-started),startMs:Math.round(ready-prepared),
+        persistAndVerifyMs:Math.round(done-ready)});
       return id;
     } catch(error){
       try{await target('thread/archive',{threadId:id});}
       catch{throw new AgentSubmissionError('新原生会话清理尚未确认，原会话已保留','unknown');}
       throw error;
     }
-    };
-    // Source and target often share an engine. Reuse the existing initialized
-    // connection instead of paying for a second handshake on every fresh tab.
-    return runInCodexEngine(targetEngine,()=>targetEngine.socket===engine.socket?create(request):withCodexConnection(create));
-    });
   });
 }
 

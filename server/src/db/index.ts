@@ -195,6 +195,12 @@ function createCurrentSchema(): void {
     CREATE INDEX IF NOT EXISTS idx_session_share_links_tab ON session_share_links(session_id, expires_at);
     CREATE INDEX IF NOT EXISTS idx_session_share_links_expiry ON session_share_links(expires_at);
 
+    CREATE TABLE IF NOT EXISTS pending_conversation_boundaries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      tab_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      source TEXT NOT NULL, boundary TEXT NOT NULL,
+      UNIQUE(tab_id, source)
+    );
     CREATE TABLE IF NOT EXISTS session_record_deletions (
       session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
       state TEXT NOT NULL CHECK(state IN ('pending','failed')),

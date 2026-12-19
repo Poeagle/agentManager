@@ -37,6 +37,22 @@ describe('bounded durable conversation retries',()=>{
   native.turn.items.push(question);await failRetry();await vi.advanceTimersByTimeAsync(20000);
   expect(start).toHaveBeenCalledTimes(2);expect(status()).toMatchObject({status:'running',attempt:2});
  });
+ it('spreads startup subscriptions across batches and never restores superseded or closed monitors',async()=>{
+  const monitor=vi.spyOn(manager,'monitor');
+  const bindings=Array.from({length:100},(_,i)=>({sessionId:String(i),userId:'owner',nativeId:'native-'+i}));
+  manager.restoreMonitors(bindings);
+  expect(monitor.mock.calls.length).toBeGreaterThan(0);
+  expect(monitor.mock.calls.length).toBeLessThan(bindings.length);
+  manager.monitor('99','owner','replacement');
+  await vi.advanceTimersByTimeAsync(2500);
+  expect(monitor.mock.calls.filter(([id])=>id==='99')).toEqual([['99','owner','replacement']]);
+  expect(monitor).toHaveBeenCalledTimes(100);
+  manager.restoreMonitors(bindings.map(binding=>({...binding,sessionId:'other-'+binding.sessionId})));
+  manager.close();
+  monitor.mockClear();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(monitor).not.toHaveBeenCalled();
+ });
  it('detects future errors in a server monitor without a browser subscription',async()=>{
   manager.monitor('session','user','native');failed!('initial',capacity,false);await vi.advanceTimersByTimeAsync(10000);expect(start).toHaveBeenCalledTimes(1);
  });

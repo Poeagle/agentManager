@@ -49,7 +49,9 @@ export function ConversationControls({sessionId,active,busy=false,replacing=fals
       const binding = action !== 'new' && busy ? await beforeBusyAction?.() : undefined;
       started = true;
       if (action === 'new') {
-        await onNewConversation?.(data?.supports_fresh_model&&model?{model:model.model,effort:selected.effort,provider:model.provider}:undefined);
+        // Live settings belong to the source session. Only an explicit recovery
+        // choice may override them, never a cached toolbar snapshot.
+        await onNewConversation?.(data?.supports_fresh_model ? data.pending ?? undefined : undefined);
       } else if (action === 'brief') {
         await onBrief?.(binding);
       } else {

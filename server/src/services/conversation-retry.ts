@@ -46,6 +46,7 @@ export class ConversationRetryManager {
   private observers=new Map<string,ReturnType<AgentRetryObserver>>();
   private listeners=new Map<string,Set<(frame:ConversationRetryFrame)=>void>>();
   private monitors=new Map<string,{nativeId:string;stop:()=>void;timer?:ReturnType<typeof setTimeout>}>();
+  private restoreTimer?:ReturnType<typeof setTimeout>;
   private stopped=false;
   private retryable:NonNullable<RetryDependencies['retryable']>;
   private inspect:NonNullable<RetryDependencies['inspect']>;
@@ -71,6 +72,27 @@ export class ConversationRetryManager {
         if(job.status==='waiting')this.arm(job);else void this.reconcile(job);
       }catch{/* A corrupt entry must never authorize another execution. */}
     }
+  }
+  /** Avoid a burst of simultaneous engine connections on server restart.
+   * Live subscriptions and active retry jobs never wait behind this backlog. */
+  restoreMonitors(bindings:Array<{sessionId:string;userId:string;nativeId:string}>) {
+    let next=0;
+    const batch=()=>{
+      if(this.stopped)return;
+      const end=Math.min(bindings.length,next+4);
+      for(;next<end;next++){
+        const {sessionId,userId,nativeId}=bindings[next];
+        if(this.monitors.has(sessionId))continue;
+        try{this.monitor(sessionId,userId,nativeId);}
+        catch{ /* A stale or ambiguous binding must not block the remaining sessions. */ }
+      }
+      if(next<bindings.length){
+        this.restoreTimer=setTimeout(batch,80);
+        this.restoreTimer.unref();
+      }
+    };
+    clearTimeout(this.restoreTimer);
+    batch();
   }
   /** Keep failure detection alive when the user switches tabs or closes the
    * browser. Unsupported/unloaded engines are left alone until reattached. */
@@ -170,6 +192,7 @@ export class ConversationRetryManager {
     if(handoff){this.quotaJobs.delete(key);this.save({...handoff.job,status:'cancelled',stop_reason:reason});}
   }
   close() {
+    clearTimeout(this.restoreTimer);
     this.stopped=true;this.quotaJobs.clear();for(const entry of this.monitors.values()){clearTimeout(entry.timer);entry.stop();}this.monitors.clear();
     for(const timer of this.timers.values())clearTimeout(timer);this.timers.clear();
     for(const stop of this.observers.values())stop();this.observers.clear();this.listeners.clear();

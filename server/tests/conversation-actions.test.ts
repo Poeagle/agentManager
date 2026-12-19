@@ -4,7 +4,8 @@ import {WebSocketServer} from 'ws';
 import {mkdtempSync,rmSync} from 'fs';
 import {tmpdir} from 'os';
 import {join} from 'path';
-import {compactCodexConversation,prepareFreshCodexConversation,releaseCodexConversation} from '../src/services/agents/codex/actions.js';
+import {closeFreshCodexConversations,forgetFreshCodexConversation} from '../src/services/agents/codex/fresh-reservation.js';
+import {warmFreshCodexConversation,compactCodexConversation,prepareFreshCodexConversation,releaseCodexConversation} from '../src/services/agents/codex/actions.js';
 import {prepareCodexModelRecovery, readCodexModels, refreshCodexLaunchCatalogs, validateModelPreference} from '../src/services/agents/codex/controls.js';
 import {createStreamingCodexThread} from '../src/services/agents/codex/stream.js';
 import {runInCodexEngine} from '../src/services/agents/codex/engine-context.js';
@@ -12,12 +13,27 @@ import {AgentAccountHandoffError} from '../src/services/agents/submission.js';
 let server:Server,wss:WebSocketServer,dir:string,calls:{method:string;params:any}[],active:boolean,systemError:boolean;
 let emptyCatalog:boolean,authType:string,startRejection:string|undefined;
 let holdCatalog: boolean;
+let tier='priority';
+let differentReceipt=false;
+let effort:string|null='high';
+let reservedState:'changed'|'blank'|'queued'|'used'|'materialized'|'active'='blank';
 const old='019ff001-1111-7111-8111-111111111111',fresh='019ff001-2222-7222-8222-222222222222';
-beforeEach(async()=>{dir=mkdtempSync(join(tmpdir(),'native-actions-'));vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET',join(dir,'s'));calls=[];active=false;systemError=false;emptyCatalog=false;authType='chatgpt';startRejection=undefined;holdCatalog=false;server=createServer();wss=new WebSocketServer({server});wss.on('connection',ws=>ws.on('message',bytes=>{const f=JSON.parse(bytes.toString());if(!f.id)return;calls.push(f);const thread={id:f.params.threadId||fresh,status:{type:active?'active':systemError?'systemError':'idle'},model:'model-a',reasoningEffort:'high',modelProvider:'openai'};let result:any={};if(f.method==='config/read')result={config:{model_provider:'openai',model:'model-a'}};if(f.method==='account/read')result={account:{type:authType}};
+beforeEach(async()=>{differentReceipt=false;tier='priority';effort='high';reservedState='blank';dir=mkdtempSync(join(tmpdir(),'native-actions-'));vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET',join(dir,'s'));calls=[];active=false;systemError=false;emptyCatalog=false;authType='chatgpt';startRejection=undefined;holdCatalog=false;server=createServer();wss=new WebSocketServer({server});wss.on('connection',ws=>ws.on('message',bytes=>{const f=JSON.parse(bytes.toString());if(!f.id)return;calls.push(f);const thread={id:f.params.threadId||fresh,status:{type:active?'active':systemError?'systemError':'idle'},model:'model-a',reasoningEffort:'high',modelProvider:'openai'};let result:any={};if(f.method==='config/read')result={config:{model_provider:'openai',model:'model-a'}};if(f.method==='account/read')result={account:{type:authType}};
 if(f.method==='model/list'&&holdCatalog)return;
-if(f.method==='model/list')result={data:emptyCatalog?[]:[{model:'model-a',displayName:'Model A',supportedReasoningEfforts:[{reasoningEffort:'high'}],defaultReasoningEffort:'high'}]};if(f.method==='thread/read')result={thread};if(f.method==='thread/resume')result={thread,approvalPolicy:'on-request',sandbox:{type:'readOnly',networkAccess:false},runtimeWorkspaceRoots:['/work']};if(f.method==='thread/start'&&startRejection){ws.send(JSON.stringify({id:f.id,error:{message:startRejection}}));return;}
-if(f.method==='thread/start')result={thread:{id:fresh}};ws.send(JSON.stringify({id:f.id,result}));}));await new Promise<void>(r=>server.listen(join(dir,'s'),r));});
-afterEach(async()=>{for(const ws of wss.clients)ws.terminate();await new Promise<void>(r=>wss.close(()=>r()));await new Promise<void>(r=>server.close(()=>r()));vi.restoreAllMocks();vi.unstubAllEnvs();rmSync(dir,{recursive:true,force:true});});
+if(f.method==='model/list')result={data:emptyCatalog?[]:[{model:'model-a',displayName:'Model A',supportedReasoningEfforts:[{reasoningEffort:'high'}],defaultReasoningEffort:'high'}]};if(f.method==='thread/read')result={thread};if(f.method==='thread/resume')result={thread:{...thread,reasoningEffort:effort},serviceTier:differentReceipt&&f.params.threadId===fresh?'default':tier,approvalPolicy:'on-request',sandbox:{type:'readOnly',networkAccess:false},runtimeWorkspaceRoots:['/work']};if(f.method==='thread/start'&&startRejection){ws.send(JSON.stringify({id:f.id,error:{message:startRejection}}));return;}
+if(f.method==='thread/settings/update'&&f.params.threadId===fresh)effort=f.params.effort;
+if(f.method==='thread/read')result={thread:{...thread,reasoningEffort:effort}};
+if(f.method==='thread/read'&&f.params.threadId===fresh&&reservedState==='changed')result.thread.model='other';
+if(f.method==='thread/read'&&f.params.threadId===fresh&&reservedState==='active')result.thread.status.type='active';
+if(f.method==='thread/turns/list'){
+ if(reservedState==='blank'||reservedState==='changed'){
+  ws.send(JSON.stringify({id:f.id,error:{message:'thread '+f.params.threadId+' is not materialized yet; thread/turns/list is unavailable'}}));return;
+ }
+ result={data:reservedState==='used'?[{id:'used'}]:[],nextCursor:null};
+}
+if(f.method==='thread/queue/list')result={data:reservedState==='queued'?[{id:'queued'}]:[],nextCursor:null};
+if(f.method==='thread/start')result={thread:{...thread,id:fresh}};ws.send(JSON.stringify({id:f.id,result}));}));await new Promise<void>(r=>server.listen(join(dir,'s'),r));});
+afterEach(async()=>{await closeFreshCodexConversations();for(const ws of wss.clients)ws.terminate();await new Promise<void>(r=>wss.close(()=>r()));await new Promise<void>(r=>server.close(()=>r()));vi.restoreAllMocks();vi.unstubAllEnvs();rmSync(dir,{recursive:true,force:true});});
 it('uses native compaction only when idle',async()=>{await compactCodexConversation(old);expect(calls.map(c=>c.method)).toContain('thread/compact/start');expect(calls.map(c=>c.method)).not.toContain('turn/start');active=true;await expect(compactCodexConversation(old)).rejects.toThrow('当前任务');expect(calls.filter(c=>c.method==='thread/compact/start')).toHaveLength(1);});
 it('loads one platform context on fresh startup without a user turn', async () => {
   const catalog = 'Discover agent-docs only when needed.\n\nUse these platform tools in this agent.';
@@ -101,4 +117,80 @@ it('creates an empty thread on the selected engine using its model catalog and s
   await expect(prepareFreshCodexConversation(old,'/work',undefined,{socket:targetPath,provider:'target-provider',environmentId:'account:fixture'})).rejects.toThrow('该模型或推理强度当前不可用');
   expect(targetCalls.filter(c=>c.method==='thread/start')).toHaveLength(1);
  }finally{for(const ws of targetWss.clients)ws.terminate();await new Promise<void>(resolve=>targetWss.close(()=>resolve()));await new Promise<void>(resolve=>targetServer.close(()=>resolve()));}
+});
+
+it('falls back to the current settings when Fast changes after preparation',async()=>{
+ await warmFreshCodexConversation(old,'/work',{});
+ tier='default';
+ await prepareFreshCodexConversation(old,'/work',undefined,undefined,{});
+ const starts=calls.filter(c=>c.method==='thread/start');
+ expect(starts.map(c=>c.params.serviceTier)).toEqual(['priority','default']);
+ expect(starts[1].params).toMatchObject({model:'model-a',modelProvider:'openai',config:{model_reasoning_effort:'high'}});
+});
+
+it('rejects a replacement when the engine did not preserve the service tier',async()=>{
+ differentReceipt=true;
+ await expect(prepareFreshCodexConversation(old,'/work')).rejects.toThrow('新会话设置');
+ expect(calls.filter(c=>c.method==='thread/archive').map(c=>c.params.threadId)).toEqual([fresh]);
+});
+
+it('takes a prepared empty thread once without waiting for another cold start',async()=>{
+ await warmFreshCodexConversation(old,'/work',{});
+ expect(calls.map(c=>c.method)).toContain('thread/start');
+ expect(calls.map(c=>c.method)).not.toContain('thread/inject_items');
+ // An unowned blank thread can be reclaimed after a minute of native inactivity.
+ await vi.waitFor(()=>expect(wss.clients.size).toBe(1));
+ startRejection='cold start blocked';
+ expect(await prepareFreshCodexConversation(old,'/work',undefined,undefined,{},'current skills')).toBe(fresh);
+ expect(calls.filter(c=>c.method==='thread/start')).toHaveLength(1);
+ expect(calls.filter(c=>c.method==='thread/inject_items')).toHaveLength(1);
+ expect(calls.filter(c=>c.method==='thread/inject_items').map(c=>c.params.items).flat()[0].content[0].text).toBe('current skills');
+ expect(calls.some(c=>c.method==='turn/start')).toBe(false);
+ await expect(prepareFreshCodexConversation(old,'/work',undefined,undefined,{})).rejects.toThrow('cold start blocked');
+});
+
+it('applies the explicit toolbar effort to a blank prepared with the implicit engine default',async()=>{
+ effort=null;
+ await warmFreshCodexConversation(old,'/work',{});
+ startRejection='cold start blocked';
+ const choice={model:'model-a',provider:'openai',effort:'high'};
+ await expect(prepareFreshCodexConversation(old,'/work',choice,undefined,{})).resolves.toBe(fresh);
+ expect(calls.find(c=>c.method==='thread/settings/update')?.params).toEqual({threadId:fresh,model:'model-a',effort:'high'});
+ expect(calls.filter(c=>c.method==='thread/start')).toHaveLength(1);
+});
+
+it.each(['changed','active','queued','used','materialized'] as const)('does not claim or delete a %s reservation',async state=>{
+ await warmFreshCodexConversation(old,'/work',{});
+ reservedState=state;
+ startRejection='cold fallback';
+ await expect(prepareFreshCodexConversation(old,'/work',undefined,undefined,{})).rejects.toThrow('cold fallback');
+ await closeFreshCodexConversations();
+ expect(calls.some(c=>['thread/inject_items','thread/delete','turn/start'].includes(c.method))).toBe(false);
+});
+
+it.each(['project','tools','account','expiry'] as const)('retires an unused reservation after a change to %s',async change=>{
+ await Promise.all([warmFreshCodexConversation(old,'/work',{}),warmFreshCodexConversation(old,'/work',{})]);
+ expect(calls.filter(c=>c.method==='thread/start')).toHaveLength(1);
+ if(change==='expiry')vi.spyOn(Date,'now').mockReturnValue(Date.now()+31*60_000);
+ startRejection='cold fallback';
+ const start=()=>prepareFreshCodexConversation(old,change==='project'?'/other':'/work',undefined,undefined,
+   change==='tools'?{EXAMPLE:'updated'}:{});
+ const attempt=change==='account'?runInCodexEngine({socket:join(dir,'s'),environmentId:'account:other'},start):start();
+ await expect(attempt).rejects.toThrow('cold fallback');
+ await closeFreshCodexConversations();
+ expect(calls.filter(c=>c.method==='thread/delete').map(c=>c.params.threadId)).toEqual([fresh]);
+ expect(calls.some(c=>c.method==='thread/inject_items')).toBe(false);
+});
+
+it('drops cancelled preparation, never launches on lost permission, releases a blank on shutdown',async()=>{
+ await warmFreshCodexConversation(old,'/work',{},()=>false);
+ expect(calls.some(c=>c.method==='thread/start')).toBe(false);
+ const pending=warmFreshCodexConversation(old,'/work',{});
+ forgetFreshCodexConversation(old);
+ await pending;
+ expect(calls.some(c=>c.method==='thread/start')).toBe(false);
+ await warmFreshCodexConversation(old,'/work',{});
+ await closeFreshCodexConversations();
+ await vi.waitFor(()=>expect(wss.clients.size).toBe(0));
+ expect(calls.filter(c=>c.method==='thread/delete').map(c=>c.params.threadId)).toEqual([fresh]);
 });

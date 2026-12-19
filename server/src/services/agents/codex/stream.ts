@@ -55,7 +55,7 @@ const interruptedSocketCodes = new Set(['ECONNREFUSED','ECONNRESET','EPIPE','ENO
 function socketFailure(cause: NodeJS.ErrnoException, message: string): Error {
   return interruptedSocketCodes.has(cause.code ?? '') ? new CodexConnectionLost(message) : new Error(message);
 }
-type CodexRequest = (method:string,params:unknown)=>Promise<any>;
+export type CodexRequest = (method:string,params:unknown)=>Promise<any>;
 type ManagedThreadRecovery = () => {toolEnvironment?: Record<string,string>} | null;
 type RecoverableThread = {id?:string;modelProvider?:string;model?:string;serviceTier?:string;reasoningEffort?:string};
 
@@ -84,7 +84,7 @@ async function recoverManagedCodexThread(request: CodexRequest, threadId: string
 type ReasoningParts={summary:string[];content:string[]};
 type StreamItem={message:ConversationMessage;phase:string|null;reasoning?:ReasoningParts};
 
-export async function withCodexConnection<T>(action:(request:CodexRequest,server:{userAgent:string|null})=>Promise<T>):Promise<T> {
+export async function withCodexConnection<T>(action:(request:CodexRequest,server:{userAgent:string|null;closed:Promise<void>})=>Promise<T>):Promise<T> {
   const path=currentCodexEngine().socket;
   if(!path) throw new Error('Codex stream socket is not configured');
   const socket=new WebSocket(`ws+unix://${path}:/`,{maxPayload:2*1024*1024,handshakeTimeout:4000});
@@ -126,18 +126,23 @@ export async function withCodexConnection<T>(action:(request:CodexRequest,server
     await opened;
     const initialized=await request('initialize',{clientInfo:{name:'octoally-terminal',version:'1.0.0'},capabilities:{experimentalApi:true,optOutNotificationMethods:['item/commandExecution/outputDelta','item/fileChange/outputDelta','item/reasoning/textDelta','item/reasoning/summaryTextDelta','item/reasoning/summaryPartAdded']}});
     socket.send(JSON.stringify({method:'initialized'}));
-    return await action(request,{userAgent:typeof initialized?.userAgent==='string'?initialized.userAgent:null});
+    const closed=new Promise<void>(resolve=>socket.once('close',()=>resolve()));
+    return await action(request,{closed,userAgent:typeof initialized?.userAgent==='string'?initialized.userAgent:null});
   } finally {rejectPending(new Error('Codex 连接已关闭'));if(socket.readyState===WebSocket.CONNECTING)socket.terminate();else socket.close();}
 }
 
 /** Flush native storage without a user message or a model turn so the TUI
  * can resume the otherwise empty thread after this RPC connection closes. */
-export async function persistIdleCodexThread(request:CodexRequest,id:string,history?:string):Promise<void> {
+export async function persistIdleCodexThread(request:CodexRequest,id:string,history?:string,skills?:string,verify?:(settings:any)=>void):Promise<void> {
   const text = history ? (await import('../../../shared/conversation-context.js')).engineHistoryBlock(history)
     : 'A fresh conversation was opened in this agent. Wait for the user to provide a task. Previous conversation history has not been carried over.';
-  await request('thread/inject_items',{threadId:id,items:[{type:'message',role:history?'user':'developer',content:[{type:'input_text',text}]}]});
+  const message=(value:string,role='developer')=>({type:'message',role,content:[{type:'input_text',text:value}]});
+  const items=[...(skills?[message(skills)]:[]),message(text,history?'user':'developer')];
+  await request('thread/inject_items',{threadId:id,items});
   const verified=await request('thread/resume',{threadId:id,excludeTurns:true});
   if(verified.thread?.id!==id||verified.thread?.status?.type==='notLoaded')throw Error('新会话尚不可恢复');
+  verify?.(verified);
+  if(skills)rememberContextHash(platformSkillContextKey(id),contextHash(skills),skills);
 }
 
 /** Create the thread without a model turn when no initial task was supplied.

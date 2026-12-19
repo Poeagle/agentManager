@@ -105,7 +105,7 @@ function catalogScope(engine: CodexEngine, codexContextOnly = false): string {
   const environment = engine.environmentId ?? (engine.models && engine.provider ? 'provider:' + engine.provider : 'native');
   return JSON.stringify([engine.socket, environment, engine.accountHome, engine.models, codexContextOnly]);
 }
-async function catalogKey(engine: CodexEngine, codexContextOnly = false): Promise<string> {
+export async function catalogKey(engine: CodexEngine, codexContextOnly = false): Promise<string> {
   // A recreated socket may be serving a different Engine or reconfigured account.
   const socket = await stat(engine.socket).catch(() => undefined);
   let account: {email: string | null; plan: string | null} | undefined;

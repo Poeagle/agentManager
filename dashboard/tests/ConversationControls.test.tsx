@@ -363,7 +363,16 @@ describe('compact conversation controls',()=>{
  it('retains the selected model and reports failed saves',async()=>{
   vi.mocked(api.agent.setControls).mockRejectedValueOnce(new Error('连接失败'));mount();const model=await screen.findByRole('combobox',{name:'选择模型'});fireEvent.change(model,{target:{value:'model-b'}});expect(await screen.findByRole('alert')).toHaveTextContent('连接失败');expect(model).toHaveValue('model-a');
  });
- it('compacts once and starts a new conversation with the selected preference',async()=>{
+ it.each(['codex','claude'])('inherits live %s settings without overriding them from cached toolbar data',async agent=>{
+  data={...data,agent:sessionAgent({cli_type:agent}),supports_fresh_model:true,service_tier:'priority'};
+  const open=vi.fn().mockResolvedValue(undefined);
+  render(<QueryClientProvider client={client}><ConversationControls sessionId="s" active onNewConversation={open}/></QueryClientProvider>);
+  await screen.findByRole('combobox',{name:'选择模型'});
+  fireEvent.click(screen.getByRole('button',{name:'新开',exact:true}));
+  await waitFor(()=>expect(open).toHaveBeenCalledTimes(1));
+  expect(open.mock.calls[0][0]).toBeUndefined();
+ });
+ it('compacts once and starts a new conversation',async()=>{
   const open=vi.fn().mockResolvedValue(undefined);render(<QueryClientProvider client={client}><ConversationControls sessionId="s" active onNewConversation={open}/></QueryClientProvider>);
   fireEvent.click(await screen.findByRole('button',{name:'压缩',exact:true}));await waitFor(()=>expect(api.sessions.compactConversation).toHaveBeenCalledWith('s'));expect(screen.queryByText('已开始压缩，进度会在当前会话中显示。')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button',{name:'新开',exact:true}));await waitFor(()=>expect(open).toHaveBeenCalledTimes(1));await waitFor(()=>expect(screen.queryByRole('dialog')).not.toBeInTheDocument());

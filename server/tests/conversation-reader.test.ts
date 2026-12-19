@@ -63,6 +63,23 @@ describe('public conversation pages',()=>{
     await statistics.updateSessionFacts(agentSession.sessionAgentContext(getSession('chat')!),log);
     expect(await history()).toMatchObject({usage:{before_tokens:180,total_tokens:290,after_tokens:75,requests:2,tokens:{input_tokens:270,output_tokens:20}}});
   });
+  it('persists a switch without rewriting the index and merges it on the next capture',async()=>{
+    const first=agentSession.sessionAgentContext(getSession('chat')!);
+    writeFileSync(file,user('问题')+final('结论'));
+    await captureTabConversationMemory(first);
+    const path=join(dbDirPath,'tab-memory','chat','index.json');
+    const before=readFileSync(path);
+    await finishTabConversation(first,'brief',175);
+    expect(readFileSync(path).equals(before)).toBe(true);
+    const {closeDb,initDb}=await import('../src/db/index.js');
+    closeDb();initDb();
+    const {previousTabConversations}=await import('../src/services/tab-conversation-memory.js');
+    const history=()=>previousTabConversations({...first,nativeId:'next'});
+    expect((await history())?.rows.at(-1)).toMatchObject({kind:'brief',duration_ms:175});
+    await captureTabConversationMemory(first);
+    expect(readFileSync(path).equals(before)).toBe(false);
+    expect((await history())?.rows.map(row=>row.kind)).toEqual(['user','final','brief']);
+  });
   it('keeps the order of successive replacements when the first archive completes last',async()=>{
     const first=agentSession.sessionAgentContext(getSession('chat')!);
     const second={...first,nativeId:'019ff001-8888-7888-8888-888888888888'};

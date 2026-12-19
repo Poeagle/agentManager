@@ -1133,10 +1133,14 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     const session=getSession(id);
     return !!session&&agentForSession(session).descriptor.capabilities.retry&&nativeConversationId(session)===nativeId&&session.status==='running'&&canAccessAgentSession(userId,id)&&userHasPermission(userId,'agent_api','write');
   }});
-  const monitorSession=(session: ReturnType<typeof getSession>)=>{
+  const monitorBinding=(session: ReturnType<typeof getSession>)=>{
     if(!session?.created_by_user_id||!agentForSession(session).descriptor.capabilities.retry)return;
     const native=nativeConversationId(session);
-    if(native)retries.monitor(session.id,session.created_by_user_id,native);
+    if(native)return {sessionId:session.id,userId:session.created_by_user_id,nativeId:native};
+  };
+  const monitorSession=(session: ReturnType<typeof getSession>)=>{
+    const binding=monitorBinding(session);
+    if(binding)retries.monitor(binding.sessionId,binding.userId,binding.nativeId);
   };
   const stopMonitoringChanges=subscribe(event=>{
     if(!event.session_id)return;
@@ -1148,8 +1152,14 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
   });
   app.addHook('onClose',async()=>{stopMonitoringChanges();retries.close();});
   app.addHook('onListen',async()=>{
-    for(const session of getDb().prepare("SELECT * FROM sessions WHERE status='running' AND created_by_user_id IS NOT NULL").all() as NonNullable<ReturnType<typeof getSession>>[])
-      monitorSession(session);
+    const rows=getDb().prepare(`SELECT id,created_by_user_id,agent_id,cli_type,native_session_id,codex_session_id,claude_session_id
+      FROM sessions WHERE status='running' AND created_by_user_id IS NOT NULL ORDER BY updated_at DESC`).all();
+    const bindings=[];
+    for(const session of rows){
+      const binding=monitorBinding(session as NonNullable<ReturnType<typeof getSession>>);
+      if(binding)bindings.push(binding);
+    }
+    retries.restoreMonitors(bindings);
   });
   let stopNativeEngineRecovery: (() => Promise<void>) | undefined;
   app.addHook('onClose', async () => { await stopNativeEngineRecovery?.(); });
