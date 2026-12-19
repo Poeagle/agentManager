@@ -145,7 +145,7 @@ export function ImagePreview({image,onClose}:{image:PreviewImage;onClose:()=>voi
   const [headerHeight,setHeaderHeight]=useState(36);
   const [zoom,setZoom]=useState<{value:number;detail:boolean}|null>(null),[failed,setFailed]=useState(false);
   const [format,setFormat]=useState<ImageExportFormat>('png'),[exporting,setExporting]=useState<'copy'|'download'|null>(null),[exportError,setExportError]=useState(''),[exportNotice,setExportNotice]=useState('');
-  const formats=useMemo(()=>imageExportFormats(image),[image]);
+  const formats=useMemo(()=>imageExportFormats({...image,mimeType:source.mimeType||image.mimeType}),[image,source.mimeType]);
   const selectedFormat=formats.some(option=>option.value===format)?format:'png';
   const exportController=useRef<AbortController|null>(null);
   useEffect(()=>()=>exportController.current?.abort(),[]);

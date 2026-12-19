@@ -149,7 +149,7 @@ flowchart LR
  C -->|由其担保| E
 \`\`\``;
  const content='# 数据流程\n\n```mermaid\nflowchart TD\n A[客户端业务对象 / DataFrame / Vector] --> B[类型校验、批处理、序列化]\n B --> C[接收数据]\n C --> D[按分区拆分本批数据]\n D --> E[查找分区位置和副本]\n E --> F[向数据副本执行写入]\n F --> G[事务日志与缓存]\n G --> H[事务提交与版本确认]\n H --> I[向客户端返回成功]\n H --> J[后台排序、合并缓存]\n J --> K[写入 Level File]\n K --> L[更新引擎元数据]\n L --> M[后台合并]\n```\n\n```js\nconst n = 42;\n```';
- writeFileSync(join(dir,'mermaid-harness.tsx'),`import React from 'react';import {createRoot} from 'react-dom/client';import {ConversationMarkdown} from '../../src/components/ConversationMarkdown';import {MarkdownDocument} from '../../src/components/MarkdownContent';import {MarkdownVisualEditor} from '../../src/components/MarkdownVisualEditor';import '../../src/index.css';import '../../src/components/SessionConversation.css';const content=${JSON.stringify(content)};window.changes=[];createRoot(document.getElementById('root')!).render(<><section id="chat" className="session-chat-message session-chat-message-final"><ConversationMarkdown content={content} messageId="proof" projectId={null} onNavigate={()=>{}}/></section><section id="branches"><ConversationMarkdown content={${JSON.stringify(branches)}} messageId="branches" projectId={null} onNavigate={()=>{}}/></section><section id="sequence"><ConversationMarkdown content={${JSON.stringify(sequence)}} messageId="sequence" projectId={null} onNavigate={()=>{}}/></section><section id="platform" className="manager-ui-host"><div className="manager-ui"><MarkdownDocument content={content}/></div></section><section id="editor"><MarkdownVisualEditor value={content} onChange={v=>window.changes.push(v)} filesApi={{}} resolveLocalPath={()=>null} onOpenFile={()=>{}}/></section></>);`);
+ writeFileSync(join(dir,'mermaid-harness.tsx'),`import React from 'react';import {createRoot} from 'react-dom/client';import {ConversationMarkdown} from '../../src/components/ConversationMarkdown';import {MarkdownDocument} from '../../src/components/MarkdownContent';import {MarkdownVisualEditor} from '../../src/components/MarkdownVisualEditor';import '../../src/index.css';import '../../src/components/SessionConversation.css';const content=${JSON.stringify(content)};window.changes=[];Object.assign(window,{createElement:React.createElement,createRoot});createRoot(document.getElementById('root')!).render(<><section id="chat" className="session-chat-message session-chat-message-final"><ConversationMarkdown content={content} messageId="proof" projectId={null} onNavigate={()=>{}}/></section><section id="branches"><ConversationMarkdown content={${JSON.stringify(branches)}} messageId="branches" projectId={null} onNavigate={()=>{}}/></section><section id="sequence"><ConversationMarkdown content={${JSON.stringify(sequence)}} messageId="sequence" projectId={null} onNavigate={()=>{}}/></section><section id="platform" className="manager-ui-host"><div className="manager-ui"><MarkdownDocument content={content}/></div></section><section id="editor"><MarkdownVisualEditor value={content} onChange={v=>window.changes.push(v)} filesApi={{}} resolveLocalPath={()=>null} onOpenFile={()=>{}}/></section></>);`);
  await page.route('**/mermaid-proof',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html data-theme="light"><head><style>body{font-family:Arial;--border:#ddd;--bg-primary:white;--accent:#2563eb;--text-secondary:#555}section{max-width:900px;margin:20px auto}</style></head><script type="module">import RefreshRuntime from "/@react-refresh";RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;window.__vite_plugin_react_preamble_installed__=true;</script><body><div id="root"></div><script type="module" src="/@fs'+join(dir,'mermaid-harness.tsx')+'"></script></body></html>'}));
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('/mermaid-proof');
  for(const id of ['chat','platform','editor']){const section=page.locator(`#${id}`);await expect(section.getByRole('img',{name:'Mermaid 图表'})).toBeVisible();expect(await section.getByRole('img',{name:'Mermaid 图表'}).evaluate((img:HTMLImageElement)=>img.naturalWidth)).toBeGreaterThan(50);await expect(section.locator('pre').filter({hasText:'const n = 42;'})).toBeVisible();}
@@ -395,6 +395,40 @@ flowchart LR
  expect(scene.elements.some((element:{type:string;text?:string})=>element.type==='text' && element.text?.includes('交易员'))).toBe(true);
  await preview.press('Escape');
  await expect(preview).toBeHidden();
+ // Reopen the downloaded PNG through the same preview, without Mermaid source.
+ await page.evaluate(async base64=>{
+  const previewModule='/src/components/ConversationImagePreview.tsx';
+  const {ImagePreview}=await import(previewModule);
+  const {createElement,createRoot}=window as unknown as {createElement: (component: unknown, props: unknown) => unknown; createRoot: (node: HTMLElement) => {render(node:unknown):void; unmount():void}};
+  const root=createRoot(document.body.appendChild(document.createElement('div')));
+  root.render(createElement(ImagePreview,{image:{name:'Mermaid 图表',src:'data:image/png;base64,'+base64},onClose:()=>root.unmount()}));
+ },png.toString('base64'));
+ await expect(preview).toBeVisible();
+ await picker.click();
+ await expect(options.getByRole('option',{name:'SVG（嵌入位图）'})).toBeVisible();
+ await expect(options.getByRole('option',{name:'draw.io（整图）'})).toBeVisible();
+ await expect(options.getByRole('option',{name:'draw.io（可编辑）'})).toHaveCount(0);
+ await picker.press('Escape');
+ const embedded=(await downloadFormat('SVG（嵌入位图）','svg')).toString();
+ const snapshot=(await downloadFormat('draw.io（整图）','drawio')).toString();
+ const size=await page.evaluate(async ({embedded,snapshot})=>{
+  const image=new Image();
+  image.src='data:image/svg+xml,'+encodeURIComponent(embedded);
+  await image.decode();
+  const viewerModule='/src/lib/drawio-preview.ts';
+  const {loadDrawioPreview}=await import(viewerModule);
+  const viewer=document.createElement('iframe');
+  viewer.id='drawio';
+  viewer.sandbox.add('allow-scripts');
+  viewer.srcdoc=await loadDrawioPreview(snapshot,new AbortController().signal);
+  document.body.append(viewer);
+  return {width:image.naturalWidth,height:image.naturalHeight};
+ },{embedded,snapshot});
+ expect(size).toEqual(dimensions);
+ expect(embedded).toContain('data:image/png;base64,');
+ await expect(page.frameLocator('#drawio').locator('#diagram svg image').first()).toBeAttached();
+ await preview.press('Escape');
+ await expect(preview).toBeHidden();
  await page.locator('#editor summary').click();const code=page.locator('#editor [data-node-view-content]');await expect(code.first()).toBeVisible();await page.screenshot({path:info.outputPath('mermaid-three-views.png'),fullPage:true});expect(errors).toEqual([]);
 });
 
@@ -493,9 +527,86 @@ async function routeDiagram(page: Page) {
   }, { source, dark });
 }
 
+async function checkChartExports(page: Page, source: string, name: string, output: string) {
+  const files = await page.evaluate(async ({source,name}) => {
+    const path = '/src/lib/image-export.ts';
+    const { imageExportBlob } = await import(path);
+    const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(document.querySelector('svg')!)], {type:'image/svg+xml'}));
+    try {
+      const image = {src:url, name, mimeType:'image/svg+xml', mermaidSource:source};
+      const read = async (format:string) => (await imageExportBlob(image, format)).text();
+      return {svg:await read('svg'), drawio:await read('drawio'), mmd:await read('mmd')};
+    } finally { URL.revokeObjectURL(url); }
+  }, {source,name});
+  expect(files.mmd).toBe(source);
+  expect(files.svg).toContain('<text');
+  expect(files.drawio).toMatch(/<mxCell[^>]* vertex="1"/);
+  expect(files.drawio).not.toContain('data:image/');
+  for (const [format, data] of Object.entries(files)) writeFileSync(output+'.'+format, data);
+  return files;
+}
+
+test('Mermaid renders XY charts with unquoted multilingual categories and retains both lines', async ({ page }, info) => {
+  const diagram = await routeDiagram(page);
+  const source = `xychart-beta
+    title "A 与 B 的变化趋势"
+    x-axis [1月, 2月, 3月, 4月, 5月, 6月]
+    y-axis "数值" 0 --> 100
+    line [20, 32, 45, 58, 72, 85]
+    line [80, 68, 55, 43, 30, 18]`;
+  await diagram(source);
+  const svg = page.locator('svg');
+  await svg.screenshot({ path: info.outputPath('xy.png') });
+  const files = await checkChartExports(page, source, '变化趋势', info.outputPath('trend'));
+  expect(files.drawio).toContain('6月');
+  await expect(svg.locator('text').filter({ hasText: /^\d月$/ })).toHaveText(['1月', '2月', '3月', '4月', '5月', '6月']);
+  await expect(svg.locator('g[class*="line-plot-"] path')).toHaveCount(2);
+  await diagram('xychart horizontal\n x-axis "阶段" ["A, B", 第二期, Q3]\n bar [3, 2, 4]', true);
+  for (const label of ['A, B', '第二期', 'Q3']) await expect(svg.getByText(label, { exact: true })).toHaveCount(1);
+  await expect(diagram(source.replace('32,', 'oops,'))).rejects.toThrow();
+});
+
+test('Mermaid fits decisions to text and connects the branches to the diamond', async ({ page }, info) => {
+  const diagram = await routeDiagram(page);
+  await diagram(`flowchart TD
+    A[平行线、截线、交点] --> D{如何表示}
+    D --> B[文字表示] --> E[推导线段关系] --> G[构造角与三角形] --> H[结论]
+    D --> C[几何图形] --> F[视觉识别角和三角形] --> H
+    style F fill:#ebffeb,stroke:#23b653,color:#20844a`);
+  const svg = page.locator('svg');
+  await svg.screenshot({path:info.outputPath('decision.png')});
+  const inspect = () => svg.evaluate(root => {
+    const shape = root.querySelector<SVGPolygonElement>('g.node polygon')!;
+    const bounds = shape.getBoundingClientRect(), label = shape.parentElement!.querySelector('text')!.getBoundingClientRect();
+    const distance = (x: number, y: number) =>
+      Math.abs(2 * (x - bounds.x) / bounds.width - 1) + Math.abs(2 * (y - bounds.y) / bounds.height - 1);
+    const corners = [label.left, label.right].flatMap(x => [label.top, label.bottom].map(y => distance(x, y)));
+    const paths = [...root.querySelectorAll<SVGPathElement>('path.flowchart-link')];
+    const contacts = paths.flatMap(path => {
+      const ctm = path.getScreenCTM()!;
+      return [0, path.getTotalLength()].map(len => path.getPointAtLength(len).matrixTransform(ctm));
+    }).filter(p => Math.abs(distance(p.x,p.y) - 1) < 0.2);
+    return {height:bounds.height, width:bounds.width, clearance:Math.max(...corners), contacts:contacts.length};
+  });
+  const result = await inspect();
+  expect(result.height).toBeLessThan(95);
+  expect(result.width).toBeGreaterThan(result.height);
+  expect(result.clearance).toBeLessThan(0.93);
+  expect(result.contacts).toBe(2);
+  await diagram('flowchart TD\n A --> B{通过吗} -->|是| C\n B -->|否| D');
+  expect((await inspect()).contacts).toBe(2);
+  await expect(svg.locator('g.edgeLabel')).toHaveText(['是','否']);
+  for (const direction of ['LR','RL','TD','BT']) {
+    await diagram('flowchart '+direction+'\n A --> B{数据是否完整且符合当前处理条件} --> C');
+    const long = await inspect();
+    expect(long.clearance).toBeLessThan(0.95);
+    expect(long.contacts).toBe(2);
+  }
+});
+
 test('Mermaid tightens card and arrow spacing while preserving text room', async ({ page }, info) => {
   const diagram = await routeDiagram(page);
-  await diagram(`sequenceDiagram
+  const source = `sequenceDiagram
     participant U as 用户
     participant P as 平台
     participant A as 当前线程 A
@@ -512,7 +623,11 @@ test('Mermaid tightens card and arrow spacing while preserving text room', async
     U->>P: 点击新开或简要压缩
     P->>B: 校验设置并启用
     P-->>U: 切换完成
-    P->>A: 后台归档并清理`);
+    P->>A: 后台归档并清理`;
+  await diagram(source);
+  const files = await checkChartExports(page, source, '会话切换', info.outputPath('session'));
+  expect(files.drawio).toContain('校验设置并启用');
+  expect(files.drawio).toMatch(/<mxCell[^>]* edge="1"/);
   const svg = page.locator('svg');
   await svg.screenshot({ path: info.outputPath('sequence-spacing.png') });
   const sequence = await svg.evaluate(root => {
@@ -648,6 +763,7 @@ test('Mermaid joins compatible incoming branches at the target and preserves lab
     expect.soft(await page.locator('g.edgeLabels > g.edgeLabel').allTextContents())
       .toEqual([...edges.matchAll(/\|([^|]+)\|/g)].map(match => match[1]));
   }
+  expect((await diagram('flowchart LR\n A & B --> C{choice}')).tips).toHaveLength(1);
   const shared = await diagram('flowchart LR\n A -->|完成| T\n B -->|完成| T');
   expect(shared.tips).toHaveLength(1);
   expect(shared.joins).toEqual([true]);
@@ -657,7 +773,7 @@ test('Mermaid joins compatible incoming branches at the target and preserves lab
   expect(detour.tips).toHaveLength(3);
   expect(detour.joins).toEqual([true]);
   for (const edges of ['A --> B & C', 'A -.-> C\n B --> C',
-    'A & B --> C\n linkStyle 0 stroke:red', 'A & B --> C{choice}', 'A <--> C\n B --> C']) {
+    'A & B --> C\n linkStyle 0 stroke:red', 'A <--> C\n B --> C']) {
     expect((await diagram('flowchart LR\n ' + edges)).tips, edges).toHaveLength(2);
   }
 });

@@ -1,3 +1,4 @@
+import { fitDecisions } from './mermaid-decisions';
 import { routeFeedback } from './mermaid-feedback';
 
 export type Point = { x: number; y: number };
@@ -251,8 +252,10 @@ export function joinFlowchartArrows(root: SVGSVGElement, box: number[], tighten:
     const routes: Route[] = [...paths].map(path => ({
       path, label: labels.get(path.getAttribute('data-id')), points: JSON.parse(atob(path.getAttribute('data-points')!)),
     }));
-    const outside = direction && !root.querySelector('g.cluster, .flowchartTitleText') && routes.every(plainArrow)
-      && routeFeedback(root, routes, direction);
+    const simple = direction && !root.querySelector('g.cluster, .flowchartTitleText') && routes.every(plainArrow)
+      && root.querySelectorAll('path.flowchart-link').length === routes.length;
+    const attach = simple && root.querySelector('g.node polygon') ? fitDecisions(root, routes, direction) : undefined;
+    const outside = simple && !attach && routeFeedback(root, routes, direction);
     const sides: Side[] = [];
     for (const node of layer.parentElement!.querySelectorAll<SVGGElement>(':scope > g.nodes > g.node[transform]')) {
       if (node.transform.baseVal.numberOfItems !== 1) continue;
@@ -269,11 +272,12 @@ export function joinFlowchartArrows(root: SVGSVGElement, box: number[], tighten:
       for (const side of sides) joinSide(routes, endpoint, side);
       for (const route of routes) route.points.reverse();
     }
-    const compact = tighten && compactFlowchart(root, routes, box);
+    attach?.();
+    const compact = !!attach || (tighten && compactFlowchart(root, routes, box));
     if (!compact && !routes.some(route => route.source || route.target)) continue;
     const segments = routes.flatMap(route => route.points.slice(1).map((to, i) => ({ route, from: route.points[i], to })));
     for (const route of routes) if (compact || outside || route.source || route.target) draw(route, segments, compact || !!outside);
-    if (outside) {
+    if (outside || attach) {
       const bounds = root.getBBox();
       box.splice(0, 4, bounds.x - 12, bounds.y - 12, bounds.width + 24, bounds.height + 24);
       root.setAttribute('viewBox', box.join(' '));

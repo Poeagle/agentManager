@@ -18,18 +18,21 @@ describe('image export',()=>{
     const raster={name:'photo.png',src:'/photo.png'};
     const svg={name:'flow.svg',src:'/flow.svg'};
     const formats=(image:Parameters<typeof imageExportFormats>[0])=>imageExportFormats(image).map(format=>format.value);
-    expect(formats(raster)).toEqual(['png','jpeg','webp','pdf','original']);
-    expect(formats(svg)).toEqual(['png','jpeg','webp','svg','pdf','original']);
+    expect(formats(raster)).toEqual(['png','jpeg','webp','svg','pdf','drawio','original']);
+    expect(formats(svg)).toEqual(['png','jpeg','webp','svg','pdf','drawio','original']);
     expect(formats({...svg,mermaidSource:'%% example\nsequenceDiagram\nA->>B: test'})).toEqual(['png','svg','pdf','drawio','vsdx','excalidraw','fodg','mmd']);
+    expect(imageExportFormats(raster).map(f=>f.label)).toEqual(expect.arrayContaining(['SVG（嵌入位图）','draw.io（整图）']));
     expect(formats({...svg,mermaidSource:'pie\n"A": 1'})).not.toContain('excalidraw');
   });
-  it('preserves original bytes, rejects fake raster-to-SVG exports and reports fetch failures',async()=>{
+  it('preserves original bytes, keeps embedded exports cancellable and reports fetch failures',async()=>{
     const original=new Blob(['original pixels'],{type:'image/png'});
     vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,blob:async()=>original}));
     const image={name:'photo.png',src:'/photo.png'};
     expect(await imageExportBlob(image,'original')).toBe(original);
     expect(await imageExportBlob(image,'png')).toBe(original);
-    await expect(imageExportBlob(image,'svg')).rejects.toThrow('仅矢量图片支持 SVG');
+    const signal = AbortSignal.abort();
+    await expect(imageExportBlob(image,'svg',{signal})).rejects.toMatchObject({name:'AbortError'});
+    await expect(imageExportBlob(image,'drawio',{signal})).rejects.toMatchObject({name:'AbortError'});
     vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:false}));
     await expect(imageExportBlob(image,'original')).rejects.toThrow('图片读取失败');
   });

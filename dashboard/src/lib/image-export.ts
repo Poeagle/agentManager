@@ -24,15 +24,18 @@ const formats = [
 
 export function imageExportFormats(image: ExportableImage) {
   const diagram = image.mermaidSource && cleanMermaidSource(image.mermaidSource).replace(/^\s*%%[^\n]*$/gm, '').trimStart();
-  const drawio = diagram && /^(?:(?:flowchart|graph|flowchart-elk|sequenceDiagram|classDiagram(?:-v2)?|stateDiagram(?:-v2)?|erDiagram|gantt|pie|mindmap|timeline|gitGraph|journey|quadrantChart|sankey-beta|block-beta|architecture-beta|xychart-beta|requirementDiagram|kanban|packet-beta|radar-beta|treemap-beta|swimlane-beta)\b)/i.test(diagram);
+  const drawio = diagram && /^(?:(?:flowchart|graph|flowchart-elk|sequenceDiagram|classDiagram(?:-v2)?|stateDiagram(?:-v2)?|erDiagram|gantt|pie|mindmap|timeline|gitGraph|journey|quadrantChart|sankey-beta|block-beta|architecture-beta|xychart(?:-beta)?|requirementDiagram|kanban|packet-beta|radar-beta|treemap-beta|swimlane-beta)\b)/i.test(diagram);
   const excalidraw = diagram && /^(?:flowchart|graph|swimlane-beta|sequenceDiagram|classDiagram(?:-v2)?|erDiagram|stateDiagram(?:-v2)?|gantt|quadrantChart|timeline)\b/i.test(diagram);
   return formats.filter(({value}) => {
-    if (value === 'svg') return isSvgImage(image);
-    if (value === 'drawio') return Boolean(drawio);
+    if (value === 'drawio') return !diagram || Boolean(drawio);
     if (value === 'jpeg' || value === 'webp' || value === 'original') return !diagram;
     if (value === 'excalidraw') return Boolean(excalidraw);
     if (value === 'mmd' || value === 'vsdx' || value === 'fodg') return Boolean(diagram);
     return true;
+  }).map(option => {
+    if (option.value === 'svg' && !isSvgImage(image)) return { ...option, label: 'SVG（嵌入位图）' };
+    if (option.value === 'drawio' && !diagram) return { ...option, label: 'draw.io（整图）' };
+    return option;
   });
 }
 
@@ -71,6 +74,32 @@ function loadImage(src: string, signal?: AbortSignal): Promise<HTMLImageElement>
   });
 }
 
+// A screenshot has no node data. Embed one self-contained, decoded PNG
+// in either document, with its natural size and no external references.
+async function embedSnapshot(raster: Blob, width: number, height: number, format: 'svg' | 'drawio', signal?: AbortSignal) {
+  const uri = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    const abort = () => reader.abort();
+    signal?.addEventListener('abort', abort, { once: true });
+    reader.onloadend = () => {
+      signal?.removeEventListener('abort', abort);
+      if (typeof reader.result === 'string') resolve(reader.result);
+      else reject(signal?.reason ?? reader.error ?? new Error('无法嵌入图片。'));
+    };
+    reader.readAsDataURL(raster);
+  });
+  signal?.throwIfAborted();
+  const size = `width="${width}" height="${height}"`;
+  if (format === 'svg') {
+    return new Blob([`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" ${size} viewBox="0 0 ${width} ${height}"><image ${size} xlink:href="${uri}"/></svg>`], { type: mime.svg });
+  }
+  // mxGraph uses semicolons to separate style keys and restores ";base64" on load.
+  const style = 'shape=image;aspect=fixed;image=' + uri.replace(';base64,', ',') + ';';
+  return new Blob([`<mxfile><diagram name="Page-1"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+    <mxCell id="2" parent="1" vertex="1" style="${style}"><mxGeometry ${size} as="geometry"/></mxCell>
+    </root></mxGraphModel></diagram></mxfile>`], { type: exportMimeTypes.drawio });
+}
+
 /** Export original pixels/vector data, independent of the preview's zoom. */
 export async function imageExportBlob(image: ExportableImage, format: ImageExportFormat, options: { signal?: AbortSignal; background?: string; quality?: number } = {}): Promise<Blob> {
   options.signal?.throwIfAborted();
@@ -88,8 +117,7 @@ export async function imageExportBlob(image: ExportableImage, format: ImageExpor
     const scene = convertToExcalidrawElements(elements, { regenerateIds: false });
     return new Blob([serializeAsJSON(scene, {}, files ?? {}, 'local')], { type: 'application/vnd.excalidraw+json' });
   }
-  if (format === 'drawio') {
-    if (!image.mermaidSource) throw new Error('需要 Mermaid 源码才能导出可编辑图表。');
+  if (format === 'drawio' && image.mermaidSource) {
     const { mermaidToDrawio } = await import('./drawio-export');
     const xml = await mermaidToDrawio(cleanMermaidSource(image.mermaidSource), image.name, options.signal);
     return new Blob([xml], { type: 'application/vnd.jgraph.mxfile' });
@@ -101,8 +129,7 @@ export async function imageExportBlob(image: ExportableImage, format: ImageExpor
   const source = await response.blob();
   const vector = isSvgImage(image) || source.type.split(';')[0] === 'image/svg+xml';
   if (format === 'original') return source;
-  if (format === 'svg') {
-    if (!vector) throw new Error('仅矢量图片支持 SVG；普通图片请选择 PNG、JPEG、WebP 或原图。');
+  if (format === 'svg' && vector) {
     return source.type === mime.svg ? source : new Blob([source], { type: mime.svg });
   }
   if (format === 'vsdx' || format === 'fodg') {
@@ -110,7 +137,7 @@ export async function imageExportBlob(image: ExportableImage, format: ImageExpor
     const { exportOfficeDiagram } = await import('./office-diagram-export');
     return exportOfficeDiagram(await source.text(), format, options.signal);
   }
-  if (format !== 'pdf' && source.type === mime[format]) return source;
+  if ((format === 'png' || format === 'jpeg' || format === 'webp') && source.type === mime[format]) return source;
   const url = URL.createObjectURL(source);
   try {
     const loaded = await loadImage(url, options.signal);
@@ -123,11 +150,13 @@ export async function imageExportBlob(image: ExportableImage, format: ImageExpor
       if (vector || format === 'jpeg') { context.fillStyle = options.background || '#ffffff'; context.fillRect(0, 0, width, height); }
       context.drawImage(loaded, 0, 0, width, height);
       options.signal?.throwIfAborted();
-      const outputType = mime[format === 'pdf' ? 'png' : format];
+      const outputType = format === 'jpeg' || format === 'webp' ? mime[format] : mime.png;
       const raster = await new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => {
         if (!blob || blob.type !== outputType) reject(new Error('浏览器不支持所选格式，请选择 PNG 或原图。'));
         else resolve(blob);
       }, outputType, options.quality ?? .95));
+      options.signal?.throwIfAborted();
+      if (format === 'svg' || format === 'drawio') return embedSnapshot(raster, width, height, format, options.signal);
       if (format !== 'pdf') return raster;
       const { PDFDocument } = await import('pdf-lib');
       const pdf = await PDFDocument.create();

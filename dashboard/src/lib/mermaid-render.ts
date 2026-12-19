@@ -42,7 +42,7 @@ let queue:Promise<unknown>=Promise.resolve();
 const cache=new Map<string,string>();
 export function isMermaidCode(source:string,language='') {
   const name=language.toLowerCase();if(name==='mermaid')return true;if(name&&!['text','txt','plaintext'].includes(name))return false;
-  return /^(?:(?:flowchart|graph)\s+(?:TD|TB|BT|LR|RL)\b|(?:sequenceDiagram|classDiagram|stateDiagram(?:-v2)?|erDiagram|gantt|pie|mindmap|timeline|gitGraph|journey)\s*(?:$|\n))/i.test(source.trimStart());
+  return /^(?:(?:flowchart|graph)\s+(?:TD|TB|BT|LR|RL)\b|(?:xychart(?:-beta)?(?:[ \t]+(?:horizontal|vertical))?|sequenceDiagram|classDiagram|stateDiagram(?:-v2)?|erDiagram|gantt|pie|mindmap|timeline|gitGraph|journey)\s*(?:$|\n))/i.test(source.trimStart());
 }
 
 // Neo reserves an icon band even on plain sequence participants. Trim
@@ -115,6 +115,19 @@ export function cleanMermaidSource(source: string): string {
   return source.replace(/^\s*---\r?\n[\s\S]*?\r?\n---\s*\r?\n/,'').replace(/%%\{[\s\S]*?\}%%/g,'');
 }
 
+// Mermaid's XY lexer accepts Unicode categories only inside double quotes.
+// Match complete lists so commas in quoted labels and broken syntax stay intact.
+function quoteXYCategories(source: string): string {
+  const header = source.replace(/^\s*%%[^\n]*$/gm, '').trimStart();
+  if (!/^xychart(?:-beta)?\b/i.test(header)) return source;
+  return source.replace(/^([ \t]*x-axis[ \t]*(?:"[^"\r\n]*"[ \t]*)?\[)((?:"[^"\r\n]*"|[^[\]"\r\n])*)\]/gim,
+    (_, prefix: string, list: string) => prefix + list.replace(/"[^"]*"|[^",]+/g, token => {
+      const label = token.trim();
+      if (label.startsWith('"') || !/[^\u0020-\u007e]/.test(label)) return token;
+      return '"' + label + '"';
+    }) + ']');
+}
+
 const compactWidth = 116;
 const wrapWidth = 140;
 
@@ -128,6 +141,9 @@ async function layout(mermaid: Mermaid, source: string, dark: boolean, minNodeWi
     maxEdges: 300,
     theme: dark ? 'redux-dark' : 'redux',
     look: 'neo',
+    themeVariables: { xyChart: { plotColorPalette: dark
+      ? '#75baff, #ffad66, #58d6ac, #c6a4ff, #f881ab, #efdc77'
+      : '#1865b5, #bf5312, #087f67, #814bb4, #bd3267, #90710c' } },
     sequence: { width: 132, actorMargin: 26, boxMargin: 6, boxTextMargin: 9, diagramMarginX: 20 },
     // Reduce the short-label minimum without wrapping long labels earlier.
     flowchart: { minNodeWidth, wrappingWidth: wrapWidth, diagramPadding: 12 },
@@ -185,7 +201,7 @@ export function renderMermaid(source: string, dark: boolean, manual = false): Pr
     return Promise.reject(new MermaidSourceError('图表不支持加载外部图片，请使用文字节点。'));
   }
   // Document directives must not override application security or inject CSS.
-  const clean = cleanMermaidSource(source);
+  const clean = quoteXYCategories(cleanMermaidSource(source));
   const key = JSON.stringify([clean, dark]);
   const saved = cache.get(key);
   if (saved) return Promise.resolve(saved);
