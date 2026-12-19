@@ -45,18 +45,48 @@ export function isMermaidCode(source:string,language='') {
   return /^(?:(?:flowchart|graph)\s+(?:TD|TB|BT|LR|RL)\b|(?:sequenceDiagram|classDiagram|stateDiagram(?:-v2)?|erDiagram|gantt|pie|mindmap|timeline|gitGraph|journey)\s*(?:$|\n))/i.test(source.trimStart());
 }
 
+// Neo reserves an icon band even on plain sequence participants. Trim
+// only the outer edge of each card so its lifeline still meets the box.
+function compactSequence(diagram: SVGSVGElement, box: number[]) {
+  const cards = diagram.querySelectorAll<SVGRectElement>('rect.actor[data-look="neo"]');
+  for (const card of cards) {
+    const lines = card.parentElement?.querySelectorAll<SVGTextElement>(':scope > text.actor-box');
+    if (lines?.length !== 1) continue;
+    const text = lines[0];
+    if (!text.y.baseVal.numberOfItems || text.hasAttribute('transform') || text.querySelector('tspan[y]')) continue;
+    const height = card.height.baseVal.value;
+    const trim = Math.min(20, height - text.getBBox().height - 24);
+    if (trim <= 0) continue;
+    const top = card.classList.contains('actor-top');
+    card.setAttribute('height', String(height - trim));
+    if (top) card.setAttribute('y', String(card.y.baseVal.value + trim));
+    text.setAttribute('y', String(text.y.baseVal.getItem(0).value + (top ? trim : -trim) / 2));
+  }
+  // boxMargin also controls the gap below message text. Distribute the
+  // reduction on both sides of the label to keep arrowheads clear.
+  for (const message of diagram.querySelectorAll<SVGTextElement>('text.messageText[y]')) {
+    message.setAttribute('y', String(message.y.baseVal.getItem(0).value - 3));
+  }
+  const bounds = diagram.getBBox();
+  if (bounds.height <= 0) return;
+  box[1] = bounds.y - 10;
+  box[3] = bounds.height + 20;
+  diagram.setAttribute('viewBox', box.join(' '));
+}
+
 /** SVG percentage dimensions behave differently when embedded as an image.
  * Keep the diagram's own viewBox dimensions so a narrow flowchart cannot grow
  * to the width of a document preview. */
-function intrinsicSvg(svg:string, container:HTMLElement, diagramType:string) {
+function intrinsicSvg(svg:string, container:HTMLElement, diagramType:string, tighten:boolean) {
   const document=new DOMParser().parseFromString(svg,'image/svg+xml'),root=document.documentElement;
   const box=(root.getAttribute('viewBox')||'').trim().split(/[\s,]+/).map(Number);
   if(root.localName!=='svg'||box.length!==4||!box.every(Number.isFinite)||box[2]<=0||box[3]<=0)throw Error('图表尺寸无效');
   let blocked = { count: 0, width: 0 };
+  const diagram = root as unknown as SVGSVGElement;
+  if (diagramType === 'sequence' || diagramType === 'flowchart-v2') container.append(diagram);
+  if (diagramType === 'sequence') compactSequence(diagram, box);
   if (diagramType === 'flowchart-v2') {
-    const diagram = root as unknown as SVGSVGElement;
-    container.append(diagram);
-    joinFlowchartArrows(diagram);
+    joinFlowchartArrows(diagram, box, tighten);
     blocked = offsetFlowchartLabels(diagram, box);
     for (const marker of diagram.querySelectorAll('marker[id$="_flowchart-v2-pointEnd-margin"]')) {
       marker.setAttribute('markerWidth', '9');
@@ -83,7 +113,10 @@ export function cleanMermaidSource(source: string): string {
   return source.replace(/^\s*---\r?\n[\s\S]*?\r?\n---\s*\r?\n/,'').replace(/%%\{[\s\S]*?\}%%/g,'');
 }
 
-async function layout(mermaid: Mermaid, source: string, dark: boolean, minNodeWidth = 140) {
+const compactWidth = 116;
+const wrapWidth = 140;
+
+async function layout(mermaid: Mermaid, source: string, dark: boolean, minNodeWidth: number) {
   const line = dark ? '#b8c2d6' : '#53596c';
   mermaid.initialize({
     startOnLoad: false,
@@ -93,9 +126,15 @@ async function layout(mermaid: Mermaid, source: string, dark: boolean, minNodeWi
     maxEdges: 300,
     theme: dark ? 'redux-dark' : 'redux',
     look: 'neo',
-    // Keep up to ten full-width CJK characters on one line in equal-width boxes.
-    flowchart: { minNodeWidth, wrappingWidth: 140, diagramPadding: 12 },
-    themeCSS: ` .flowchart-link { stroke: ${line}; } .marker.flowchart-v2 { stroke: ${line}; fill: ${line}; }`,
+    sequence: { width: 132, actorMargin: 26, boxMargin: 6, boxTextMargin: 9, diagramMarginX: 20 },
+    // Reduce the short-label minimum without wrapping long labels earlier.
+    flowchart: { minNodeWidth, wrappingWidth: wrapWidth, diagramPadding: 12 },
+    themeCSS: `
+      .flowchart-link { stroke: ${line}; }
+      .marker.flowchart-v2 { stroke: ${line}; fill: ${line}; }
+      text.messageText, text.loopText, text.sectionTitle {
+        paint-order: stroke; stroke: ${dark ? '#111113' : '#fff'}; stroke-width: 3px; stroke-linejoin: round;
+      }`,
     htmlLabels: false,
     fontFamily: 'Arial, sans-serif',
   });
@@ -106,20 +145,24 @@ async function layout(mermaid: Mermaid, source: string, dark: boolean, minNodeWi
   try {
     const result = await mermaid.render(`octoally-mermaid-${++sequence}`, source, container);
     if (result.svg.length > 2 * 1024 * 1024) throw new MermaidSourceError('图表过大，请拆分后查看。');
-    return intrinsicSvg(result.svg, container, result.diagramType);
+    return intrinsicSvg(result.svg, container, result.diagramType, minNodeWidth === compactWidth);
   } finally {
     container.remove();
   }
 }
 
 async function draw(mermaid: Mermaid, source: string, dark: boolean) {
-  const normal = await layout(mermaid, source, dark);
-  if (!normal.blocked.count) return normal.svg;
-  // Make room for the widest unplaced label. Cap growth at one node width
-  // and keep the validated compact layout if the single retry cannot help.
-  const extra = Math.min(140, Math.ceil(normal.blocked.width));
-  const expanded = await layout(mermaid, source, dark, 140 + extra).catch(() => normal);
-  return expanded.blocked.count < normal.blocked.count ? expanded.svg : normal.svg;
+  let best = await layout(mermaid, source, dark, compactWidth);
+  // If a label cannot move clear of a line, retry with standard spacing,
+  // then allow one extra label width. Prefer the smaller layout on ties.
+  const extra = Math.min(wrapWidth, Math.ceil(best.blocked.width));
+  for (const width of [wrapWidth, wrapWidth + extra]) {
+    if (!best.blocked.count) break;
+    const candidate = await layout(mermaid, source, dark, width).catch(() => null);
+    if (!candidate) break;
+    if (candidate.blocked.count < best.blocked.count) best = candidate;
+  }
+  return best.svg;
 }
 
 async function renderWithRecovery(source: string, dark: boolean, manual: boolean) {

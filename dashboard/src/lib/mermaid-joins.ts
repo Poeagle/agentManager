@@ -126,7 +126,7 @@ const coord = (p: Point) => p.x + ',' + p.y;
 
 // Rebuild jumps over unrelated lines from the final routes. Keeping Neo's
 // original arcs would leave jumps over removed lines and false junctions.
-function bridges(start: Point, end: Point, route: Route, segments: Segment[]) {
+function bridges(start: Point, end: Point, route: Route, segments: Segment[], redrawAll: boolean) {
   const horizontal = near(start.y, end.y);
   const along = horizontal ? 'x' : 'y';
   const across = horizontal ? 'y' : 'x';
@@ -136,7 +136,7 @@ function bridges(start: Point, end: Point, route: Route, segments: Segment[]) {
   for (const { from, to, route: other } of segments) {
     // When both paths change, put the arc only on the horizontal one.
     if ((route.source && other.source === route.source) || (route.target && other.target === route.target)) continue;
-    if ((!horizontal && (other.source || other.target)) || !near(from[along], to[along])) continue;
+    if ((!horizontal && (redrawAll || other.source || other.target)) || !near(from[along], to[along])) continue;
     if (Math.min(from[across], to[across]) + 4 >= end[across]
       || Math.max(from[across], to[across]) - 4 <= end[across]) continue;
     const distance = direction * (from[along] - start[along]);
@@ -153,7 +153,7 @@ function bridges(start: Point, end: Point, route: Route, segments: Segment[]) {
   return d;
 }
 
-function draw(route: Route, segments: Segment[]) {
+function draw(route: Route, segments: Segment[], redrawAll: boolean) {
   const { points, path, source, target } = route;
   const tip = !target || target === route;
   let last = points[0];
@@ -164,7 +164,7 @@ function draw(route: Route, segments: Segment[]) {
     const corner = next && !(source === route && i === 1) && !(target === route && i === points.length - 2);
     const radius = corner ? Math.min(7, length(points[i - 1], p) / 2, length(p, next) / 2) : 0;
     const end = towards(p, points[i - 1], !next && tip ? 4 : radius);
-    d += bridges(last, end, route, segments) + 'L' + coord(end);
+    d += bridges(last, end, route, segments, redrawAll) + 'L' + coord(end);
     last = radius ? towards(p, next, radius) : end;
     if (radius) d += 'Q' + coord(p) + ' ' + coord(last);
   }
@@ -177,13 +177,63 @@ function draw(route: Route, segments: Segment[]) {
   }
 }
 
-export function joinFlowchartArrows(root: SVGSVGElement) {
+// ELK fixes its base gap at 40. Target a 32-unit gap for adjacent
+// nodes without scaling text, boxes or arrowheads. Only reroute when
+// both ends of every path can be anchored to a known face in this layer.
+function compactFlowchart(root: SVGSVGElement, routes: Route[], box: number[]) {
+  if (root.querySelector('g.cluster, .flowchartTitleText') || !routes.every(r => r.points.length >= 2 && plainArrow(r))
+    || root.querySelectorAll('path.flowchart-link').length !== routes.length) return false;
+  const groups = [...root.querySelectorAll<SVGGElement>('g.nodes > g.node, g.edgeLabels > g.edgeLabel')];
+  if (groups.some(g => g.transform.baseVal.numberOfItems !== 1 || g.transform.baseVal.getItem(0).type !== SVGTransform.SVG_TRANSFORM_TRANSLATE)) return false;
+  const boxes = groups.map(group => {
+    const { e: x, f: y } = group.transform.baseVal.getItem(0).matrix;
+    const bounds = group.getBBox();
+    return { group, x, y, width: bounds.width, height: bounds.height };
+  });
+  const nodes = boxes.filter(b => b.group.classList.contains('node'));
+  if (!nodes.length) return false;
+  const ratio = (size: 'width' | 'height') => {
+    const span = Math.max(...nodes.map(b => b[size]));
+    return (span + 32) / (span + 40);
+  };
+  const scale = { x: ratio('width'), y: ratio('height') };
+  const move = (p: Point) => ({ x: p.x * scale.x, y: p.y * scale.y });
+  const plans: Point[][] = [];
+  for (const route of routes) {
+    const { points, source, target } = route;
+    // Shared junctions move with the bends. Only endpoints on a card
+    // need their original distance from its center restored.
+    const next = points.map(move);
+    for (const i of [0, points.length - 1]) {
+      const owner = i === 0 ? source : target;
+      if (owner && owner !== route) continue;
+      const p = points[i], neighbor = points[i === 0 ? 1 : i - 1];
+      const horizontal = near(p.y, neighbor.y);
+      const axis = horizontal ? 'x' : 'y';
+      const sign = Math.sign(p[axis] - neighbor[axis]);
+      const node = nodes.find(n => horizontal
+        ? near(n.x - sign * n.width / 2, p.x) && Math.abs(p.y - n.y) < n.height / 2
+        : near(n.y - sign * n.height / 2, p.y) && Math.abs(p.x - n.x) < n.width / 2);
+      if (!node) return false;
+      next[i][axis] = p[axis] + node[axis] * (scale[axis] - 1);
+    }
+    plans.push(next);
+  }
+  for (const b of boxes) b.group.setAttribute('transform', 'translate(' + coord(move(b)) + ')');
+  routes.forEach((route, i) => { route.points = plans[i]; });
+  box[2] *= scale.x;
+  box[3] *= scale.y;
+  root.setAttribute('viewBox', box.join(' '));
+  return true;
+}
+
+export function joinFlowchartArrows(root: SVGSVGElement, box: number[], tighten: boolean) {
   const labels = new Set([...root.querySelectorAll('g.edgeLabel g.label[data-id]')]
     .map(label => label.getAttribute('data-id')));
   // Match geometry in each layer's own coordinates, independent of node IDs.
   for (const layer of root.querySelectorAll('g.edgePaths')) {
     const paths = layer.querySelectorAll<SVGPathElement>('path.flowchart-link[data-points][data-look="neo"]');
-    if (paths.length < 2) continue;
+    if (!paths.length) continue;
     const routes: Route[] = [...paths].map(path => ({
       path, labelled: labels.has(path.getAttribute('data-id')), points: JSON.parse(atob(path.getAttribute('data-points')!)),
     }));
@@ -203,8 +253,9 @@ export function joinFlowchartArrows(root: SVGSVGElement) {
       for (const side of sides) joinSide(routes, endpoint, side);
       for (const route of routes) route.points.reverse();
     }
-    if (!routes.some(route => route.source || route.target)) continue;
+    const compact = tighten && compactFlowchart(root, routes, box);
+    if (!compact && !routes.some(route => route.source || route.target)) continue;
     const segments = routes.flatMap(route => route.points.slice(1).map((to, i) => ({ route, from: route.points[i], to })));
-    for (const route of routes) if (route.source || route.target) draw(route, segments);
+    for (const route of routes) if (compact || route.source || route.target) draw(route, segments, compact);
   }
 }

@@ -489,9 +489,73 @@ async function routeDiagram(page: Page) {
       const connected = paths.some(other => other !== edge && other.isPointInStroke(point));
       return { x: point.x, y: point.y, connected };
     });
-    return { tips, starts, centers, count: paths.length, joins, lines, stroke: getComputedStyle(paths[0]).stroke };
+    return { tips, starts, centers, count: paths.length, joins, lines, stroke: paths.length ? getComputedStyle(paths[0]).stroke : undefined };
   }, { source, dark });
 }
+
+test('Mermaid tightens card and arrow spacing while preserving text room', async ({ page }, info) => {
+  const diagram = await routeDiagram(page);
+  await diagram(`sequenceDiagram
+    participant U as 用户
+    participant P as 平台
+    participant A as 当前线程 A
+    participant B as 备用线程 B
+    U->>P: 发送消息
+    P->>A: 提交任务
+    par 正常工作
+        A->>A: 模型推理、执行任务
+    and 后台预热
+        P->>B: 创建空白线程
+        B-->>P: 就绪，保持连接
+    end
+    A-->>U: 返回结果
+    U->>P: 点击新开或简要压缩
+    P->>B: 校验设置并启用
+    P-->>U: 切换完成
+    P->>A: 后台归档并清理`);
+  const svg = page.locator('svg');
+  await svg.screenshot({ path: info.outputPath('sequence-spacing.png') });
+  const sequence = await svg.evaluate(root => {
+    const bounds = (selector: string) => [...root.querySelectorAll(selector)].map(node => node.getBoundingClientRect());
+    const cards = bounds('rect.actor-top').sort((a, b) => a.left - b.left);
+    const arrows = bounds('line.messageLine0, line.messageLine1');
+    const messages = bounds('text.messageText');
+    return {
+      cardWidth: cards[0].width, cardHeight: cards[0].height, gap: Math.min(cards[1].left - cards[0].right, cards[2].left - cards[1].right),
+      pitch: arrows[1].top - arrows[0].top,
+      textGap: arrows[1].top - messages[1].bottom,
+      font: getComputedStyle(root.querySelector('text.messageText')!).fontSize,
+      inside: messages.every(message => message.left >= root.getBoundingClientRect().left && message.right <= root.getBoundingClientRect().right),
+      connected: bounds('line.actor-line').every(line => cards.some(card =>
+        Math.abs(card.bottom - line.top) < 1 && Math.abs((card.left + card.right) / 2 - line.left) < 1)),
+    };
+  });
+  expect(sequence).toMatchObject({ font: '16px', inside: true, connected: true });
+  expect.soft(sequence.cardWidth).toBeLessThan(150);
+  expect.soft(sequence.cardHeight).toBeLessThan(65);
+  expect.soft(sequence.gap).toBeLessThan(50);
+  expect.soft(sequence.pitch).toBeLessThan(44);
+  expect.soft(sequence.textGap).toBeGreaterThan(3);
+  expect.soft(sequence.gap).toBeGreaterThanOrEqual(20);
+  expect.soft(sequence.pitch).toBeGreaterThanOrEqual(36);
+  for (const direction of ['LR', 'TD']) {
+    await diagram('flowchart ' + direction + '\n A[开始] --> B[下一步] & C[另一路]');
+    const gaps = await svg.locator('g.node').evaluateAll((nodes, vertical) => {
+      const [a, b, c] = nodes.map(node => node.getBoundingClientRect());
+      return {
+        width: a.width, height: a.height,
+        rank: vertical ? b.top - a.bottom : b.left - a.right,
+        adjacent: vertical ? Math.abs(c.left - b.left) - b.width : Math.abs(c.top - b.top) - b.height,
+      };
+    }, direction === 'TD');
+    expect(gaps.width).toBeLessThan(172);
+    expect(gaps.height).toBeGreaterThanOrEqual(36);
+    expect.soft(gaps.rank).toBeLessThan(40);
+    expect.soft(gaps.adjacent).toBeLessThan(40);
+    expect(gaps.rank).toBeGreaterThanOrEqual(28);
+    expect(gaps.adjacent).toBeGreaterThanOrEqual(24);
+  }
+});
 
 test('Mermaid shares one exit per source side and keeps the individual destinations', async ({ page }, info) => {
   const diagram = await routeDiagram(page);
