@@ -1,8 +1,9 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { MessageSquareText } from 'lucide-react';
 import { ApiError, fetchJSON } from '../lib/api';
 import { ConversationDialogCard } from './ConversationDialogCard';
-import { KnowledgeFileDialog } from './KnowledgeFileDialog';
+import { Dialog } from './Dialog';
 import { MarkdownFileView } from './MarkdownFileView';
 
 type FeedbackRecord = {
@@ -35,19 +36,21 @@ function FeedbackDetail({ tabId, nativeId, record, onClose }: {
   record: FeedbackRecord;
   onClose: () => void;
 }) {
+  const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
   const detail = useQuery({
     queryKey: ['session-feedback-detail', tabId, nativeId, record.id, record.revision],
     queryFn: ({ signal }) => fetchJSON<{ content: string }>(endpoint(tabId, nativeId, record.id), { signal }),
     retry: false,
   });
-  return <KnowledgeFileDialog title={record.title} onClose={onClose}>
+  return <Dialog title={record.title} hideTitle size="image" width={840} onClose={onClose}
+    actions={<div ref={setToolbar} />}>
     {detail.isPending ? <p role="status">正在读取反馈…</p>
       : detail.isError ? <div className="flex items-center gap-2" role="alert">
         <span>{detail.error.message}</span>
         <button type="button" className="underline" onClick={() => void detail.refetch()}>重试</button>
       </div>
-      : <MarkdownFileView content={detail.data.content} />}
-  </KnowledgeFileDialog>;
+      : <MarkdownFileView toolbarHost={toolbar} content={detail.data.content} />}
+  </Dialog>;
 }
 
 export function SessionFeedbackCards({ tabId, nativeId, records }: { tabId: string; nativeId: string; records: FeedbackRecord[] }) {
