@@ -352,7 +352,7 @@ export const ConversationBubble = memo(function ConversationBubble({
         message={message}
         context={{
           kind: "compaction_summary",
-          label: "Compaction summary",
+          label: "压缩",
           source: agent.label,
         }}
         copied={copied}

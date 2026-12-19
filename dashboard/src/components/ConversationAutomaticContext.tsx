@@ -71,7 +71,7 @@ export function ConversationAutomaticContext({message,context,copied,onCopy,proj
   useDisplayClock();
   const timestamp = message.timestamp ? formatConversationTimestamp(message.timestamp) : undefined;
   const isSummary=context.kind==='compaction_summary';
-  const heading=isSummary?'Conversation summary':`自动信息 · ${context.label}`;
+  const heading=isSummary?context.label:`自动信息 · ${context.label}`;
   const metrics=message.compaction;
   // A native boundary can arrive separately from its summary text.
   const divider=isSummary&&metrics&&<ConversationBoundary kind="compact" timestamp={message.timestamp}
@@ -86,16 +86,16 @@ export function ConversationAutomaticContext({message,context,copied,onCopy,proj
   return <>
     {divider}
     <article className="conversation-auto-context" data-chat-message-id={message.id} data-context-kind={context.kind}>
-    <ConversationDialogCard active={active} title={heading}
-      summary={{icon:<Info size={14}/>,label:isSummary?undefined:'自动信息',title:isSummary?heading:context.label,meta}}
+    <ConversationDialogCard active={active} title={heading} triggerLabel={isSummary?'查看压缩摘要':undefined}
+      summary={{icon:<Info size={14}/>,label:isSummary?undefined:'自动信息',title:context.label,meta}}
       actions={<>
         <div className="conversation-auto-dialog-meta">
           {context.source && <span title={context.source}>{context.source}</span>}
           {timestamp && <time dateTime={message.timestamp!} title={timestamp}>{timestamp}</time>}
         </div>
         <button className="conversation-auto-dialog-copy" type="button" onClick={() => onCopy(message.text)}
-          aria-label={isSummary?'Copy conversation summary':`复制${heading}`} title={copied?'Copied':'Copy'}>
-          {copied?<Check size={14}/>:<Copy size={14}/>} <span>{copied?'Copied':'Copy'}</span>
+          aria-label={isSummary?'复制压缩摘要':`复制${heading}`} title={copied?'已复制':'复制'}>
+          {copied?<Check size={14}/>:<Copy size={14}/>} <span>{copied?'已复制':'复制'}</span>
         </button>
       </>}>
       <div className="conversation-auto-context-body">

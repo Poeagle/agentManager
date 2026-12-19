@@ -565,7 +565,7 @@ test('aligns scheduled inputs on the right and the compaction summary on the lef
     { id: 'queued-input', role: 'user', text: '执行下一次审查', timestamp: at(7), sequence: 7, queued: true,
       input_source: { kind: 'scheduled', label: '下一个定时审查任务' } },
   ] });
-  const summary = session.chat.getByRole('button', { name: /Conversation summary/ });
+  const summary = session.chat.getByRole('button', { name: '查看压缩摘要' });
   const scheduled = session.chat.getByRole('button', { name: /定时任务.*UI 审查/ });
   const queued = session.chat.getByRole('button', { name: /定时任务.*下一个定时审查任务/ });
   const input = session.chat.locator('[data-chat-message-id="ordinary-input"]');
@@ -621,7 +621,7 @@ test('aligns scheduled inputs on the right and the compaction summary on the lef
   await expect(page.getByRole('dialog', { name: '定时任务 · UI 审查' })).toContainText('执行界面审查');
   await page.keyboard.press('Escape');
   await summary.click();
-  await expect(page.getByRole('dialog', { name: 'Conversation summary' })).toContainText('压缩后的上下文');
+  await expect(page.getByRole('dialog', { name: '压缩' })).toContainText('压缩后的上下文');
 });
 
 test('shows one cache drop next to an in-turn compaction and keeps it after reload',async({page})=>{
@@ -633,7 +633,7 @@ test('shows one cache drop next to an in-turn compaction and keeps it after relo
     request(55.355,turn,'before',450070,448512)+
     record(55.363,'compacted',{compaction_response_id:'compaction-id',message:'已压缩本次上下文'}));
   await page.goto('/');
-  const summary=session.chat.getByRole('button',{name:/Conversation summary/});
+  const summary=session.chat.getByRole('button',{name:'查看压缩摘要'});
   await expect(summary).toBeVisible();
   const incident=session.chat.locator('[data-cache-drop-id]');
   await expect(incident).toHaveCount(0);
@@ -677,7 +677,7 @@ test('reconciles a live provider compaction echo into its card and reports one p
   appendFileSync(session.log,record(60.001,'compacted',{message:summary,compaction_response_id:'rewrite-response',
     replacement_history:[{type:'message',role:'user',id:'summary-card',content:[{type:'input_text',text:summary}]}]})+
     message(67,'after','assistant','压缩后继续','commentary')+request(68,turn,'after',29384,15744));
-  const card=session.chat.getByRole('button',{name:/Conversation summary/});
+  const card=session.chat.getByRole('button',{name:'查看压缩摘要'});
   const drop=session.chat.locator('[data-cache-drop-id]');
   for (const reload of [false,true]) {
     if (reload) await page.reload();
@@ -688,7 +688,7 @@ test('reconciles a live provider compaction echo into its card and reports one p
     await expect(drop).toContainText('53.58%');
   }
   await card.click();
-  await expect(page.getByRole('dialog',{name:'Conversation summary'})).toContainText(body);
+  await expect(page.getByRole('dialog',{name:'压缩'})).toContainText(body);
 });
 
 test('shows the manual compaction cache drop once its first ordinary request arrives',async({page})=>{
@@ -702,7 +702,7 @@ test('shows the manual compaction cache drop once its first ordinary request arr
       compaction_response_id:'rewrite',
     })+event(61.517,'task_complete',{turn_id:'manual'}));
   await page.goto('/');
-  const summary=session.chat.getByRole('button',{name:/Conversation summary/});
+  const summary=session.chat.getByRole('button',{name:'查看压缩摘要'});
   const incident=session.chat.locator('[data-cache-drop-id]');
   await expect(summary).toBeVisible();
   await expect(incident).toHaveCount(0);
