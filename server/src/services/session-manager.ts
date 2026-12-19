@@ -3166,6 +3166,7 @@ export function newSessionConversation(
     verifySource?:()=>Promise<void>;
     deferArchive?:boolean;
     brief?:boolean;
+    preparationMs?:number;
     autoHandoffUserId?:string;
     transfer?: EngineTransfer;
   },
@@ -3176,6 +3177,7 @@ export function newSessionConversation(
 }> {
   if(sessionLifecyclePromises.has(sessionId))return Promise.resolve({ok:false,error:'此 agent 正在处理其他会话操作，请稍后重试'});
   return runSessionLifecycle(sessionId,async()=>{
+    const started = performance.now();
     const session=getSession(sessionId);
     if(!session||!nativeConversationId(session))return {ok:false,error:'请先连接原生会话'};
     if(session.private_knowledge_state==='isolated')return {ok:false,error:'共享对话仅支持在当前会话中继续'};
@@ -3383,7 +3385,8 @@ export function newSessionConversation(
         broadcastEphemeral({type:'session.environment', session_id:sessionId, project_id:session.project_id??undefined});
       }
       if (!replacement?.copiesHistory && transfer?.mode !== 'full')
-        await finishTabConversation(context, options?.brief || transfer?.mode === 'brief' ? 'brief' : 'new');
+        await finishTabConversation(context, options?.brief || transfer?.mode === 'brief' ? 'brief' : 'new',
+          Math.round(performance.now() - started) + (options?.preparationMs ?? 0));
       insertEvent({session_id:sessionId,type:'conversation_new',data:{previousSessionId:history,nativeSessionId:fresh}});
       recordNew('completed',{related_native_id:fresh});
       recordSessionBinding(current,fresh,context.nativeId);

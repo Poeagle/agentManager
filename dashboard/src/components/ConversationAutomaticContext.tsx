@@ -2,7 +2,8 @@ import {useDisplayClock} from '../lib/display-clock';
 import {Copy,Check,Info,CodeXml,List,ChevronRight} from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {ConversationMessage} from '../lib/api';
-import {formatConversationTimestamp,formatElapsedEnglish} from '../lib/conversation-timing';
+import {ConversationBoundary} from './ConversationBoundary';
+import {formatConversationTimestamp} from '../lib/conversation-timing';
 import { copyConversationText } from '../lib/conversation-clipboard';
 import {ConversationMarkdown} from './ConversationMarkdown';
 import {Dialog} from './Dialog';
@@ -72,18 +73,19 @@ export function ConversationAutomaticContext({message,context,copied,onCopy,proj
   const isSummary=context.kind==='compaction_summary';
   const heading=isSummary?'Conversation summary':`自动信息 · ${context.label}`;
   const metrics=message.compaction;
+  // A native boundary can arrive separately from its summary text.
+  const divider=isSummary&&metrics&&<ConversationBoundary kind="compact" timestamp={message.timestamp}
+    duration_ms={metrics.duration_ms} before_tokens={metrics.before_tokens} after_tokens={metrics.after_tokens} usage={metrics.usage}/>;
+  if(divider&&!message.text.trim())return divider;
   const markdown = context.plainText ? <div className="conversation-text">{message.text}</div> : <ConversationMarkdown content={isSummary?message.text:automaticContextMarkdown(message.text)}
     messageId={`${message.id}-details`} projectPath={projectPath} projectId={projectId} onNavigate={onNavigate} preserveFilePaths/>;
-  const tokenCount=(value:number)=>new Intl.NumberFormat('zh-CN').format(value);
-  const summaryMetrics=isSummary&&metrics?.before_tokens!=null&&metrics.after_tokens!=null
-    ? `${tokenCount(metrics.before_tokens)} tokens → ${tokenCount(metrics.after_tokens)} tokens${metrics.duration_ms!=null?` · ${formatElapsedEnglish(metrics.duration_ms)}`:''}`
-    : null;
-  const meta=(summaryMetrics||context.source||timestamp)&&<>
-    {summaryMetrics&&<span>{summaryMetrics}</span>}
+  const meta=!divider&&(context.source||timestamp)&&<>
     {context.source&&<span title={context.source}>{context.source}</span>}
     {timestamp&&<time dateTime={message.timestamp!}>{timestamp}</time>}
   </>;
-  return <article className="conversation-auto-context" data-chat-message-id={message.id} data-context-kind={context.kind}>
+  return <>
+    {divider}
+    <article className="conversation-auto-context" data-chat-message-id={message.id} data-context-kind={context.kind}>
     <ConversationDialogCard active={active} title={heading}
       summary={{icon:<Info size={14}/>,label:isSummary?undefined:'自动信息',title:isSummary?heading:context.label,meta}}
       actions={<>
@@ -100,7 +102,7 @@ export function ConversationAutomaticContext({message,context,copied,onCopy,proj
         {context.kind==='environment' ? <EnvironmentDetails text={message.text} fallback={markdown}/> : markdown}
       </div>
     </ConversationDialogCard>
-  </article>;
+  </article></>;
 }
 
 const platformKinds = new Set([

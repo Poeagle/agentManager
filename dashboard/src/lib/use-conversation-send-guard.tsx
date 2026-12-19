@@ -21,7 +21,7 @@ function cacheMissWarning(estimate: SendGuardCheck['cache_miss_estimate']) {
 
 interface Confirmation {token:string|undefined;nativeId:string|null;payload:SendGuardPayload}
 interface Pending {sessionId:string;payload:SendGuardPayload;resolve:(result:Confirmation|null)=>void;reject:(error:unknown)=>void;controller:AbortController;check:SendGuardCheck|null;phase:'checking'|'choice'|'preparing'|'compacting'|'new'|'unknown';action?:SendGuardAction;automatic?:SendGuardAction;preferredBrief?:boolean;error?:string;startedAt?:number}
-export function useConversationSendGuard(sessionId:string,active:boolean,compaction:{state:CompactionPresentation|null;start:(expectedNativeId?:string)=>Promise<void>},onNew?:(expectedNativeId?:string,brief?:boolean)=>Promise<string|void>){
+export function useConversationSendGuard(sessionId:string,active:boolean,compaction:{state:CompactionPresentation|null;start:(expectedNativeId?:string)=>Promise<void>},onNew?:(expectedNativeId?:string,brief?:boolean,preparationMs?:number)=>Promise<string|void>){
  const current=useRef<Pending|null>(null),[view,setView]=useState<Pending|null>(null);
  const activeRef=useRef(active);activeRef.current=active;
  const publish=useCallback((p:Pending)=>{if(current.current===p)setView({...p});},[]);
@@ -90,7 +90,7 @@ export function useConversationSendGuard(sessionId:string,active:boolean,compact
      p.phase='new';publish(p);
     }
     const bindFresh=action==='brief'||!!p.automatic;
-    const freshId=action==='brief'?await onNew?.(originalNativeId??undefined,true):await onNew?.(originalNativeId??undefined);
+    const freshId=action==='brief'?await onNew?.(originalNativeId??undefined,true,Math.min(120000,Math.max(0,Math.round(estimatedServerNow()-p.startedAt)))):await onNew?.(originalNativeId??undefined);
     if(current.current===p&&p.phase==='new'){
      if(bindFresh&&!freshId)throw Error('新会话身份尚未确认，消息尚未发送，草稿已保留。');
      p.phase='checking';publish(p);
@@ -141,5 +141,7 @@ export function useConversationSendGuard(sessionId:string,active:boolean,compact
   <div className="mt-4 flex flex-wrap justify-end gap-2"><button className="settings-panel-button" onClick={()=>{if(current.current)finish(current.current,null);}}>取消</button><button className="settings-panel-button" disabled={view.phase!=='choice'||!check.can_new||!onNew} onClick={()=>void choose('new')}>新开后发送</button><button className="settings-panel-button" title="整理已有输入、结论和少量过程，在新会话中发送" disabled={view.phase!=='choice'||!check.can_new||!onNew||!!parseBriefContext(view.payload.input)} onClick={()=>void choose('brief')}>简要压缩后发送</button><button className="settings-panel-button" disabled={view.phase!=='choice'||!check.can_compact} onClick={()=>void choose('compact')}>压缩后发送</button><button className="settings-panel-button settings-panel-button--primary" disabled={view.phase!=='choice'} onClick={()=>void choose('continue')}>原样发送</button></div>
   {(!check.can_compact||!check.can_new)&&<p className="mt-2 text-xs" style={{color:'var(--text-muted)'}}>压缩和新开沿用现有会话权限，并要求当前轮次已结束。</p>}
  </Dialog>:null;
- return {confirm,background:!!view&&view.sessionId===sessionId&&!!view.action&&['preparing','compacting','new','checking'].includes(view.phase),blocking:!!view&&view.sessionId===sessionId,checking:view?.sessionId===sessionId&&view.phase==='checking',dialog,notice};
+ const transition=view?.sessionId===sessionId&&!view.error&&view.action&&['preparing','compacting','new','checking'].includes(view.phase)
+   ? {kind:view.action,startedAt:view.startedAt} : null;
+ return {confirm,transition,preparing:view?.phase==='preparing',background:!!view&&view.sessionId===sessionId&&!!view.action&&['preparing','compacting','new','checking'].includes(view.phase),blocking:!!view&&view.sessionId===sessionId,checking:view?.sessionId===sessionId&&view.phase==='checking',dialog,notice};
 }

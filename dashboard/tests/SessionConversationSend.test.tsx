@@ -81,6 +81,66 @@ describe('conversation send transaction', () => {
     expect(screen.queryByText('还没有对话记录。')).toBeNull();
   });
 
+  it.each(['claude','codex'] as const)('holds the %s transcript until the replacement archive is ready',async agent=>{
+    const client=new QueryClient();
+    const next=deferred<string>();
+    const baseline=await api.agent.conversation(session.id);
+    const history=deferred<Awaited<ReturnType<typeof api.agent.previousConversations>>>();
+    vi.spyOn(api.agent,'previousConversations').mockImplementation(async (_,id)=>id==='native'
+      ? {state:'ready',before:null,rows:[]} : history.promise);
+    vi.mocked(api.agent.conversation).mockResolvedValue({...baseline,messages:[
+      {id:'last',role:'assistant',phase:'final',text:'切换前的回答',timestamp:null},
+    ]});
+    const pane=(native:string)=><QueryClientProvider client={client}><SessionConversation active onRaw={()=>{}}
+      session={{...session,cli_type:agent,native_session_id:native,created_by_user_id:'local'}} onNewConversation={()=>next.promise}/></QueryClientProvider>;
+    const view=render(pane('native'));
+    const last=await screen.findByText('切换前的回答');
+    const area=view.container.querySelector('.session-chat-scroll');
+    fireEvent.click(await screen.findByRole('button',{name:'新开',exact:true}));
+    const marker=screen.getByRole('separator',{name:'正在新开会话…'});
+    vi.mocked(api.agent.conversation).mockResolvedValue({...baseline,native_id:'fresh'});
+    await act(async()=>next.resolve('fresh'));
+    view.rerender(pane('fresh'));
+    await waitFor(()=>expect(api.agent.previousConversations).toHaveBeenCalledWith(session.id,'fresh',undefined,expect.anything()));
+    expect(view.container.querySelector('.session-chat-scroll')).toBe(area);
+    expect(screen.getByText('切换前的回答')).toBe(last);
+    expect(last).toBeVisible();
+    expect(screen.queryByText(/还没有对话记录|Loading conversation/)).toBeNull();
+    await act(async()=>history.resolve({state:'ready',before:null,rows:[
+      {id:'1-a',kind:'final',text:'切换前的回答',timestamp:null},
+      {id:'end-1',kind:'new',timestamp:null,duration_ms:2150,usage:{before_tokens:8000,after_tokens:1200,
+        total_tokens:32000,complete:true,costs:[{unit:'credits',amount:50,complete:true}],estimated_quota_percent:0.23}},
+    ]}));
+    expect(await screen.findByRole('separator',{name:'新开会话'})).toBe(marker);
+    expect(marker).toHaveTextContent('8,000 → 1,200');
+    expect(marker).toHaveTextContent('32,000');
+    expect(marker).toHaveTextContent('0.23%');
+    expect(marker).toHaveTextContent('2.00');
+    expect(marker).toHaveTextContent('2.15');
+    expect(screen.getAllByText('切换前的回答')).toHaveLength(1);
+  });
+
+  it('keeps the transcript, draft and controls usable after a failed replacement',async()=>{
+    const next=deferred<string>();
+    const baseline=await api.agent.conversation(session.id);
+    vi.mocked(api.agent.conversation).mockResolvedValue({...baseline,messages:[
+      {id:'original',role:'assistant',phase:'final',text:'原先的回答',timestamp:null},
+    ]});
+    vi.spyOn(api.agent,'previousConversations').mockResolvedValue({state:'ready',before:null,rows:[]});
+    await mount({...session,created_by_user_id:'local'},()=>next.promise);
+    const last=await screen.findByText('原先的回答');
+    const editor=input('尚未发送的内容');
+    const button=await screen.findByRole('button',{name:'新开',exact:true});
+    fireEvent.click(button);
+    expect(screen.getByRole('separator',{name:'正在新开会话…'})).toBeVisible();
+    await act(async()=>next.reject(Error('切换失败')));
+    expect(screen.getByText('切换失败')).toBeVisible();
+    expect(screen.queryByRole('separator',{name:/新开会话/})).toBeNull();
+    expect(screen.getByText('原先的回答')).toBe(last);
+    expect(editor).toHaveTextContent('尚未发送的内容');
+    expect(button).toBeEnabled();
+  });
+
   it('loads earlier archive rows even when scrolling during a pending cleanup refresh',async()=>{
     const read = vi.spyOn(api.agent,'previousConversations')
       .mockResolvedValueOnce({state:'pending',before:'end-1',rows:[{id:'end-1',timestamp:null,kind:'new'}]})
@@ -549,7 +609,7 @@ describe('conversation send transaction', () => {
     await mount(session,newSession);input('这次的新需求');fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
     fireEvent.click(within(await screen.findByRole('dialog',{name:'发送前检查'})).getByRole('button',{name:'简要压缩后发送'}));
     await waitFor(()=>expect(submit).toHaveBeenCalledTimes(2));
-    expect(newSession).toHaveBeenCalledExactlyOnceWith(undefined,'native',undefined,true);
+    expect(newSession).toHaveBeenCalledExactlyOnceWith(undefined,'native',undefined,true,expect.any(Number));
     const sent=submit.mock.calls[1][1],brief=parseBriefContext(sent)!;
     expect(brief.input).toBe('这次的新需求');expect(brief.context.turns.map(turn=>turn.input)).toEqual(['旧需求 2','旧需求 3','旧需求 4','旧需求 5','旧需求 6']);
     expect(sent).toContain(CONVERSATION_HISTORY_HINT);
@@ -612,7 +672,7 @@ describe('conversation send transaction', () => {
     }else{
       await waitFor(()=>expect(submit).toHaveBeenCalledTimes(2));
       expect(cursors).toEqual([undefined,'stale',undefined]);
-      expect(newSession).toHaveBeenCalledExactlyOnceWith(undefined,'native',undefined,true);
+      expect(newSession).toHaveBeenCalledExactlyOnceWith(undefined,'native',undefined,true,expect.any(Number));
       const brief=parseBriefContext(submit.mock.calls[1][1]);
       expect(brief?.context.turns).toEqual([{input:'恢复后的历史'}]);
       expect(brief?.input).toBe('自动发送的原草稿');

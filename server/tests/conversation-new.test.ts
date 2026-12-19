@@ -491,8 +491,13 @@ describe('fresh conversation in the same agent',()=>{
   app.addHook('onRequest', authHook);
   await app.register(sessionRoutes, { prefix: '/api' });
   await app.register(agentDocsRoutes, { prefix: '/api' });
+  for(const payload of [{preparation_ms:30},{brief:true,preparation_ms:-1},{brief:true,preparation_ms:120001}]){
+    const invalid=await app.inject({method:'POST',url:'/api/sessions/new-test/new-conversation',
+      payload,headers:{cookie:'agentmanager_session='+createAuthSession(user.id)}});
+    expect(invalid.statusCode).toBe(400);
+  }
   const response = app.inject({ method: 'POST', url: '/api/sessions/new-test/new-conversation',
-    payload: {}, headers: { cookie: `agentmanager_session=${createAuthSession(user.id)}` } });
+    payload: {brief:true,preparation_ms:430}, headers: { cookie: `agentmanager_session=${createAuthSession(user.id)}` } });
   let stopObserving = () => {};
   try {
     await started;
@@ -516,6 +521,9 @@ describe('fresh conversation in the same agent',()=>{
     expect(existsSync(rollout(native))).toBe(false);
     const archive = (await memory()).json();
     expect(archive).not.toHaveProperty('archive_state');
+    const boundary=(await previousTabConversations(sessionAgentContext(getSession('new-test')!)))?.rows.at(-1);
+    expect(boundary?.kind).toBe('brief');
+    expect(boundary?.duration_ms).toBeGreaterThanOrEqual(430);
     expect(archive.messages.map((row: {text: string}) => row.text)).toEqual(['Previous prompt', 'Previous reply']);
     expect(getSession('new-test')).toMatchObject({ codex_session_id: defaultFresh, status: 'running' });
   } finally {
@@ -703,6 +711,9 @@ describe('fresh conversation in the same agent',()=>{
   expect(third.startsWith(second)).toBe(true);
   expect(third.match(/## 会话阶段/g)).toHaveLength(2);
   expect(third).not.toContain('内部压缩摘要');
+  const timeline=await previousTabConversations(sessionAgentContext(getSession('new-test')!));
+  expect(timeline?.rows.map(row=>row.kind)).toEqual(['final','compact','final','new']);
+  expect(JSON.stringify(timeline)).not.toContain('内部压缩摘要');
   expect((await listTabConversationMemory('new-test',{limit:10})).messages.map(message=>message.text))
    .toEqual(['阶段一，第一条。','阶段一，第二条。','阶段二，第一条。']);
  });

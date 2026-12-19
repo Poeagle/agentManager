@@ -35,6 +35,34 @@ beforeEach(async()=>{
 });
 afterEach(async()=>{await app.close();vi.unstubAllEnvs();cleanup();});
 describe('public conversation pages',()=>{
+  it('counts only receipts between successive native and archived boundaries',async()=>{
+    const receipt=(n:number)=>line('token_usage_record',{thread_id:id,turn_id:'turn',response_id:'req'+n,
+      usage:{input_tokens:n-10,cached_input_tokens:0,output_tokens:10,reasoning_output_tokens:0,total_tokens:n}});
+    writeFileSync(file,line('session_meta',{id})+line('event_msg',{type:'task_started',turn_id:'turn'})+
+      user('第一段')+receipt(120)+receipt(210)+line('compacted',{message:'本轮摘要',duration_ms:1200,post_compaction_token_count:51})+
+      receipt(110)+receipt(180)+final('最后的结果'));
+    const source=agentSession.sessionAgentContext(getSession('chat')!);
+    const page=await readConversation(source.session);
+    expect(page.messages.find(m=>m.presentation==='compaction_summary')?.compaction).toMatchObject({
+      duration_ms:1200,after_tokens:51,usage:{total_tokens:330,before_tokens:210}});
+    await captureTabConversationMemory(source);
+    await finishTabConversation(source,'brief',2345);
+    const {retainTabUsage}=await import('../src/services/session-tab-usage.js');
+    retainTabUsage(getSession('chat')!);
+    const next='019ff001-7777-7777-8777-777777777777';
+    getDb().prepare("UPDATE sessions SET codex_session_id=?,native_session_id=? WHERE id='chat'").run(next,next);
+    const url='/api/sessions/chat/conversation/archive?expected_native_id='+next;
+    const rows=async()=>(await app.inject({url,headers:{cookie}})).json().rows;
+    expect((await rows()).find((row:{kind:string})=>row.kind==='compact')).toMatchObject({
+      duration_ms:1200,after_tokens:51,usage:{total_tokens:330,before_tokens:210,after_tokens:100}});
+    const history=async()=>(await rows()).at(-1);
+    expect(await history()).toMatchObject({kind:'brief',duration_ms:2345,usage:{before_tokens:180,total_tokens:290,after_tokens:null}});
+    const log=join(dbDirPath,'sessions','rollout-test-'+next+'.jsonl');
+    writeFileSync(log,line('session_meta',{id:next})+line('event_msg',{type:'task_started',turn_id:'turn'})+
+      (receipt(85)+receipt(223)).replaceAll(id,next));
+    await statistics.updateSessionFacts(agentSession.sessionAgentContext(getSession('chat')!),log);
+    expect(await history()).toMatchObject({usage:{before_tokens:180,total_tokens:290,after_tokens:75}});
+  });
   it('keeps the order of successive replacements when the first archive completes last',async()=>{
     const first=agentSession.sessionAgentContext(getSession('chat')!);
     const second={...first,nativeId:'019ff001-8888-7888-8888-888888888888'};

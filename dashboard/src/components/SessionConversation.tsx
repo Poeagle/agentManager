@@ -1,5 +1,5 @@
 import {useConversationArchive} from '../lib/use-conversation-archive';
-import {formatConversationTimestamp} from '../lib/conversation-timing';
+import {ConversationBoundary} from './ConversationBoundary';
 import {useConversationSendGuard} from '../lib/use-conversation-send-guard';
 import type {QuotaHandoffProgress} from '../../../server/src/shared/quota-handoff-progress';
 import {useConversationNotificationVisibility} from '../lib/use-conversation-notification-visibility';
@@ -154,7 +154,17 @@ interface FailedDraft {
   attachments: DraftAttachment[];
 }
 
-const boundaryLabels = {brief:'简要压缩',new:'新开会话',switch:'会话切换'};
+interface ConversationSwitch {
+  sessionId:string;
+  userId:string;
+  source:string;
+  target?:string;
+  kind:'brief'|'new';
+  startedAt:number;
+  transcript:{history:ReactNode;live:ReactNode;boundary:ReactNode};
+  elapsed?:number;
+  before?:number|null;
+}
 
 export function SessionConversation({
   session,
@@ -185,6 +195,7 @@ export function SessionConversation({
     expectedNativeId?: string,
     environmentId?: string,
     brief?: boolean,
+    preparationMs?: number,
   ) => Promise<string|void>;
   onClose?: () => void;
   resuming?: boolean;
@@ -204,8 +215,29 @@ export function SessionConversation({
     session.id,
     agentNativeId(session),
   );
+  const [replacement,setReplacement]=useState<ConversationSwitch|null>(null);
+  const lastTranscript=useRef<ConversationSwitch['transcript']>({history:null,live:null,boundary:null});
+  const nativeId=agentNativeId(session);
+  const replace:NonNullable<typeof onNewConversation>=async (preference,expected,environment,brief,preparationMs)=>{
+    if(!onNewConversation)return;
+    const request:ConversationSwitch={
+      sessionId:session.id,userId,source:nativeId??'',kind:brief?'brief':'new',
+      startedAt:estimatedServerNow()-(preparationMs??0),transcript:lastTranscript.current,
+      before:contextTokens,
+    };
+    setReplacement(request);
+    let target:string|void=undefined;
+    try{
+      target=await onNewConversation(preference,expected,environment,brief,preparationMs);
+      return target;
+    }finally{
+      const confirmed=target, elapsed=Math.max(0,estimatedServerNow()-request.startedAt);
+      setReplacement(current=>current!==request?current:confirmed&&confirmed!==request.source?
+        {...request,target:confirmed,elapsed}:null);
+    }
+  };
   const sendGuard = useConversationSendGuard(session.id, active, compaction, onNewConversation
-    ? (expectedNativeId, brief) => onNewConversation(undefined, expectedNativeId, undefined, brief)
+    ? (expectedNativeId, brief, preparationMs) => replace(undefined, expectedNativeId, undefined, brief, preparationMs)
     : undefined);
   const permissions = usePermissions();
   const queryClient = useQueryClient();
@@ -506,7 +538,7 @@ export function SessionConversation({
       }
     }
   };
-  const readingKey = `${session.id}:${page?.native_id ?? agentNativeId(session)}`;
+  const readingKey = JSON.stringify([userId,session.id]);
   // The composer can grow after history has settled, without a new message.
   useLayoutEffect(() => {
     const area = list.current;
@@ -1287,14 +1319,37 @@ export function SessionConversation({
   const archiveEnabled = canRead && !notificationView && !loading && !hasMore &&
     session.created_by_user_id === userId && !!page?.native_id && page.native_id === agentNativeId(session);
   const archive = useConversationArchive(userId,session.id,page?.native_id,archiveEnabled,active,channelReceipts,channelReceipts ? messages : undefined);
-  const channelMessages = archive.current;
+  const latestRow=archive.items.at(-1);
+  const boundary=latestRow&&!('role' in latestRow)?latestRow:undefined;
+  const sameOwner=canRead&&!notificationView&&session.created_by_user_id===userId;
+  const switching=replacement&&sameOwner&&replacement.sessionId===session.id&&replacement.userId===userId&&
+    (!replacement.target||nativeId===replacement.target||nativeId===replacement.source)?replacement:null;
+  const switched=!!switching&&nativeId!==switching.source&&page?.native_id===nativeId;
+  const settled=switched&&(hasMore||archive.query.isError||archive.state&&!archive.awaitingArchive);
+  const holding=switching&&!settled&&(!error||!switching.target)?switching:null;
+  useLayoutEffect(()=>{
+    if(replacement&&!holding)setReplacement(null);
+  },[replacement,holding]);
+  // A new binding can have no requests yet. Refresh once after its first usage
+  // receipt, never replace that first input count with the latest context size.
+  const refreshedBoundary=useRef<string|null>(null);
+  const receipt=metadata?.summary;
+  useEffect(()=>{
+    if(!archiveEnabled||!active||!boundary?.usage||boundary.usage.after_tokens!=null||
+      archive.state!=='ready'||receipt?.native_id!==nativeId||!receipt?.totals?.requests)return;
+    const key=JSON.stringify([session.id,nativeId,boundary.id]);
+    if(refreshedBoundary.current===key)return;
+    refreshedBoundary.current=key;
+    void archive.query.refetch();
+  },[archiveEnabled,active,archive.state,boundary,receipt,session.id,nativeId,archive.query.refetch]);
+  const channelMessages = holding?undefined:archive.current;
   const moreHistory = hasMore || (archiveEnabled && archive.query.hasNextPage);
   const archiveAnchor = useRef<{node:HTMLElement;top:number} | null>(null);
   useLayoutEffect(() => {
     const anchor = archiveAnchor.current;
     if (anchor && anchor.node.isConnected && list.current) {
       list.current.scrollTop += anchor.node.getBoundingClientRect().top - anchor.top;
-    } else if (active && pinned.current && archive.items.length && list.current) {
+    } else if (active && pinned.current && archive.items.length && list.current && !holding) {
       list.current.scrollTop = list.current.scrollHeight;
     }
     archiveAnchor.current = null;
@@ -2375,6 +2430,9 @@ export function SessionConversation({
     );
   const currentMetadata=metadata?.summary.native_id===(agentNativeId(session)??page?.native_id)?metadata:null;
   const dropsByMessage = new Map<string, SessionCacheDrop[]>();
+  const contextTokens=currentMetadata?.summary.latest?.tokens?.total_tokens??
+    (latestUsage?.native_id===nativeId?latestUsage?.usage.last.total_tokens:undefined)??
+    (controls?.native_id===nativeId?controls?.usage?.last.total_tokens:undefined);
   const compactionMessages = new Map(displayed.flatMap(message => message.presentation === 'compaction_summary' && message.timestamp
     ? [[Date.parse(message.timestamp), message.id] as const] : []));
   const visibleIds = new Set(groups.flatMap(group => group.kind === 'progress' ? group.messages.map(message => message.id) : [group.message.id]));
@@ -2423,6 +2481,204 @@ export function SessionConversation({
     const entry = groups[index];
     return entry?.kind === 'message' && entry.message.generated_image && entry.message.turn_id === turnId ? entry : undefined;
   };
+
+  const history=<Fragment key="archive">
+    {moreHistory && !firstGroup && !archive.query.isError && (
+      <button
+        className="session-chat-older"
+        disabled={older}
+        onClick={() => void loadOlder()}
+      >
+        {older ? "正在读取…" : "加载更早的对话"}
+      </button>
+    )}
+    {archiveEnabled && !firstGroup && (archive.query.isError || archive.state === 'failed' || archive.state === 'pending') && (
+      <div className="session-chat-archive-status" role="status">
+        {archive.query.isError ? '未能读取更早的对话。' : archive.state === 'failed'
+          ? '部分旧对话归档失败，可在会话记录中重试清理。' : '正在归档旧对话…'}
+        <button disabled={archive.query.isFetching} onClick={() => void (archive.query.isFetchNextPageError
+          ? loadOlder() : archive.query.refetch())}>重新读取</button>
+      </div>
+    )}
+    {!firstGroup && archive.items.map(item => 'role' in item ? (
+      <div key={item.id} data-archive-item="">
+        <ConversationBubble message={item} agent={sessionAgent(session)} agentName={agentName}
+          streaming={false} allowRaw={false} showStatistics={false} projectPath={projectPath}
+          projectId={session.project_id} onOpenFile={onOpenFile} onNavigate={navigate} onQuoteJump={jumpToQuote}/>
+      </div>
+    ) : (
+      item===boundary ? null : <ConversationBoundary key={item.id} {...item} archived/>
+    ))}
+  </Fragment>;
+  const latestBoundary=boundary&&!firstGroup?<ConversationBoundary key="latest" {...boundary} archived/>:null;
+  const live=<Fragment key={'live-'+nativeId}>
+    {loading && !holding && canRead && (
+      <p className="session-chat-empty session-chat-loading" role="status">
+        <Loader2 size={16} className="animate-spin" />
+        Loading conversation…
+      </p>
+    )}
+    {!canRead && !permissions.isPending && (
+      <p className="session-chat-empty">
+        当前账号没有读取对话的权限。
+      </p>
+    )}
+    {groups.map((group, groupIndex) => {
+      if (groupIndex < firstGroup) return null;
+      if(group.kind === "message") {
+        if (!group.message.generated_image) return renderMessageGroup(group, groupIndex);
+        const turnId = group.message.turn_id;
+        if (generatedImageAt(groupIndex - 1, turnId)) return null;
+        const images = [renderMessageGroup(group, groupIndex)];
+        for (let index = groupIndex + 1; index < groups.length; index++) {
+          const next = generatedImageAt(index, turnId);
+          if (!next) break;
+          images.push(renderMessageGroup(next, index));
+        }
+        const multiple = images.length > 1;
+        return <div key={group.id} className={multiple ? "conversation-image-grid" : undefined}
+          role={multiple ? "group" : undefined} aria-label={multiple ? "图片缩略图" : undefined}>{images}</div>;
+      }
+      const {last,pending,final,activeGroup,liveMatches,part,summarySegment}=progressSections[groupIndex]!;
+      const groupedStatistics=progressGroupStatistics(group.messages,final,summarySegment,splitSegments.get(group.id));
+      const activities = activeGroup ? observedTurnActivities.filter(item => !part?.start_at ||
+        !item.started_at || Date.parse(item.started_at) >= Date.parse(part.start_at)) : [];
+      const summary=withObservedToolCounts(groupedStatistics?{...groupedStatistics,turn_id:last?.turn_id||liveTurn||'',sequence:0}:null,
+        activities.length || (pending ? slotActivities.length : 0),liveTurn||'',requestCount(activities));
+      const execution=groupedStatistics?.segment?.unassigned;
+      const executionStats=execution?{...execution,sequence:0,turn_id:last?.turn_id||liveTurn||'',interval:execution}:null;
+      const finalParts=final ? finalThinking(group,final) : [];
+      const messages=group.messages.slice(0,group.messages.length-finalParts.length);
+      const {steps,trailing}=progressSteps(messages);
+      const lastThought=trailing.at(-1);
+      if (lastThought && !pending) {
+        steps.push({key:trailing[0].id,message:withPrecedingThinking(lastThought,trailing.slice(0,-1))});
+      }
+      const pendingThinking=pending ? progressThinking(trailing) : null;
+      const showExecution=!pending&&!notificationView&&!!executionStats&&
+        (steps.length>0||!final||executionStats.tool_calls>0);
+      if (!steps.length&&!pending&&!showExecution) return null;
+      const notices = cacheNotices([
+        ...messages.map(message => message.id),
+        ...(pending && pendingCacheAnchor ? [pendingCacheAnchor] : []),
+      ]);
+      const progressAgent = sessionAgent(session);
+      return (
+        <ConversationProgressSection
+          key={`progress-${group.id}`}
+          cacheNotices={notices.length > 0 && <div className="session-chat-progress-cache-notices">{notices}</div>}
+          showStatistics={!notificationView}
+          agent={progressAgent}
+          agentName={agentName}
+          count={steps.length+Number(pending||showExecution)}
+          active={activeGroup}
+          timestamp={part?.last_request_at??part?.end_at??part?.start_at??
+            (last?.streaming?null:last?.timestamp)??(pending?liveProgress.started_at:null)}
+          elapsedMs={part?.elapsed_ms??null}
+          completed={part?part.end_reason==='completed':!!final}
+          interrupted={part?.end_reason==='interrupted'}
+          progressScope="segment"
+          progress={summary}
+        >
+          {steps.map(({key,message}, index) => (
+            <div
+              key={key}
+              className="session-chat-progress-entry"
+              data-active={message.id === streamingId}
+            >
+              <ProgressMarker agent={progressAgent} number={index + 1}/>
+              {bubble(message, true, key)}
+            </div>
+          ))}
+          {pending&&<ConversationProgressPending agent={progressAgent} number={steps.length+1} tool={latestSlotActivity}
+            toolOpen={selectedTool === latestSlotActivity}
+            onOpenTool={tool => setToolSelection({session:toolSession, turn:tool.turn_id ?? liveTurn, tool})}
+            thinking={pendingThinking && <ConversationThinking agentName={agentName} text={pendingThinking.body} previewText={pendingThinking.text}
+              streaming={lastThought?.id===streamingId}/>}
+            startedAt={tailMessage?.turn_id&&tailMessage.turn_id!==liveTurn?liveProgress.started_at:tailMessage?.timestamp||liveProgress.started_at}
+            statistics={withObservedToolCounts(recordedPending??(liveMatches?executionStats:null),slotActivities.length,liveTurn||'',requestCount(slotActivities))} liveUsage={pendingLiveUsage} now={now} connected={liveState==='connected'} showStatistics={!notificationView}/>}
+          {showExecution&&executionStats&&<div className="session-chat-progress-entry">
+            <ProgressMarker agent={progressAgent} number={steps.length+1}/>
+            <div className="session-chat-message-meta">
+              <span title={unassignedUsageDescription}>{unassignedUsageLabel}</span>
+              <ConversationStatisticsLabel interval statistics={executionStats}/>
+            </div>
+          </div>}
+        </ConversationProgressSection>
+      );
+    })}
+    {conversationCards(null)}
+    {waitingForText && !showLiveProgress && (!continuingAfterFollowup || sending) && (
+      <div className="session-chat-thinking" role="status">
+        <span aria-hidden="true" className="session-chat-thinking-icon"><AgentIcon session={{agent:sessionAgent(session)}} className="h-[13px] w-[13px]" /></span>
+        <div>
+          <div className="session-chat-thinking-summary"><span>
+            {continuingAfterFollowup
+              ? "Sending follow-up…"
+              : liveProgress.stage === "tools"
+                ? `${agentName} is working`
+                : `Waiting for ${agentName}`}
+          </span>
+          {!notificationView&&<time className="session-chat-elapsed" style={{color:timeColor(elapsed)}}>{elapsed}s</time>}
+          </div>
+        </div>
+      </div>
+    )}
+    {!loading && !holding && canRead && !messages.length && (imported || !archive.items.length) && !channelMessages?.length && (
+      <div className="session-chat-empty">
+        {imported ? <p>已从 {imported.source_label} 切换到 {controls?.agent?.label}，{imported.history_bytes
+          ? `已带入${imported.mode==='full'?'完整':'简要'}历史。` : '当前会话为空。'}</p> : <>
+        <p>这里显示你的消息、Agent 的进展说明和回答。</p>
+        <p>
+          {page?.available
+            ? "还没有对话记录。"
+            : "尚未读取到绑定的原生对话记录。"}
+          {!childAgent && agentHasTerminal(session) && (
+            <button onClick={onRaw}>查看原始终端</button>
+          )}
+        </p>
+        </>}
+      </div>
+    )}
+  </Fragment>;
+  // Retain presentation only. The active timeline, input receipts and stream
+  // always reset with the native identity, independently of background archival.
+  useLayoutEffect(()=>{
+    if(!holding)lastTranscript.current={history,boundary:latestBoundary,live};
+  });
+  const preparing=sendGuard.preparing&&sendGuard.transition?sendGuard.transition.startedAt:null;
+  const nativeStart=Date.parse(compaction.state?.started_at??'');
+  const nativePending=compaction.running&&Number.isFinite(nativeStart)&&
+    ![...compactionMessages.keys()].some(time=>time>=nativeStart)?nativeStart:null;
+  // Key the transcript by its real binding so starting an operation preserves
+  // rich message nodes and their local state. The marker survives the swap.
+  const feed:ReactNode[]=[
+    <div key="history" style={{display:'contents'}} inert={!!holding}>
+      {holding?holding.transcript.history:history}
+    </div>,
+  ];
+  const addLive=(key:string|null|undefined,children:ReactNode,frozen=false)=>{
+    feed.push(<div key={'messages-'+key} style={{display:'contents'}} inert={frozen}>{children}</div>);
+  };
+  if(holding||preparing){
+    feed.push(<Fragment key="prior">{holding?holding.transcript.boundary:latestBoundary}</Fragment>);
+    addLive(holding?.source??nativeId,holding?holding.transcript.live:live,!!holding);
+    feed.push(<ConversationBoundary key="latest" kind={holding?.kind??'brief'}
+      before_tokens={holding?.before??contextTokens} usage={switched?boundary?.usage:undefined}
+      startedAt={holding?.target?undefined:holding?.startedAt??preparing??undefined}
+      duration_ms={switched?boundary?.duration_ms??holding?.elapsed:holding?.elapsed}
+      timestamp={switched?boundary?.timestamp:undefined}/>);
+    if(switched)addLive(nativeId,live);
+  }else{
+    feed.push(latestBoundary);
+    addLive(nativeId,live);
+  }
+  const pendingSince=holding?.startedAt??preparing??nativePending;
+  useLayoutEffect(()=>{
+    const area=list.current;
+    if(!pendingSince||!area||!active||!pinned.current)return;
+    area.scrollTo?.({top:area.scrollHeight,behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+  },[pendingSince,active]);
 
   return (
     <ConversationImagePreviewRoot active={active} onOpen={navigate}>
@@ -2512,165 +2768,9 @@ export function SessionConversation({
                   80;
             }}
           >
-            <div className={`session-chat-feed${loading && canRead && !groups.length ? " session-chat-feed-loading" : ""}`}>
-              {moreHistory && !firstGroup && !archive.query.isError && (
-                <button
-                  className="session-chat-older"
-                  disabled={older}
-                  onClick={() => void loadOlder()}
-                >
-                  {older ? "正在读取…" : "加载更早的对话"}
-                </button>
-              )}
-              {archiveEnabled && !firstGroup && (archive.query.isError || archive.state === 'failed' || archive.state === 'pending') && (
-                <div className="session-chat-archive-status" role="status">
-                  {archive.query.isError ? '未能读取更早的对话。' : archive.state === 'failed'
-                    ? '部分旧对话归档失败，可在会话记录中重试清理。' : '正在归档旧对话…'}
-                  <button disabled={archive.query.isFetching} onClick={() => void (archive.query.isFetchNextPageError
-                    ? loadOlder() : archive.query.refetch())}>重新读取</button>
-                </div>
-              )}
-              {!firstGroup && archive.items.map(item => 'role' in item ? (
-                <div key={item.id} data-archive-item="">
-                  <ConversationBubble message={item} agent={sessionAgent(session)} agentName={agentName}
-                    streaming={false} allowRaw={false} showStatistics={false} projectPath={projectPath}
-                    projectId={session.project_id} onOpenFile={onOpenFile} onNavigate={navigate} onQuoteJump={jumpToQuote}/>
-                </div>
-              ) : (
-                <div key={item.id} className="session-chat-boundary" data-archive-item="" role="separator"
-                  aria-label={boundaryLabels[item.kind]}>
-                  {boundaryLabels[item.kind]}
-                  {item.timestamp && <time dateTime={item.timestamp}>{formatConversationTimestamp(item.timestamp)}</time>}
-                </div>
-              ))}
-              {loading && canRead && (
-                <p className="session-chat-empty session-chat-loading" role="status">
-                  <Loader2 size={16} className="animate-spin" />
-                  Loading conversation…
-                </p>
-              )}
-              {!canRead && !permissions.isPending && (
-                <p className="session-chat-empty">
-                  当前账号没有读取对话的权限。
-                </p>
-              )}
-              {groups.map((group, groupIndex) => {
-                if (groupIndex < firstGroup) return null;
-                if(group.kind === "message") {
-                  if (!group.message.generated_image) return renderMessageGroup(group, groupIndex);
-                  const turnId = group.message.turn_id;
-                  if (generatedImageAt(groupIndex - 1, turnId)) return null;
-                  const images = [renderMessageGroup(group, groupIndex)];
-                  for (let index = groupIndex + 1; index < groups.length; index++) {
-                    const next = generatedImageAt(index, turnId);
-                    if (!next) break;
-                    images.push(renderMessageGroup(next, index));
-                  }
-                  const multiple = images.length > 1;
-                  return <div key={group.id} className={multiple ? "conversation-image-grid" : undefined}
-                    role={multiple ? "group" : undefined} aria-label={multiple ? "图片缩略图" : undefined}>{images}</div>;
-                }
-                const {last,pending,final,activeGroup,liveMatches,part,summarySegment}=progressSections[groupIndex]!;
-                const groupedStatistics=progressGroupStatistics(group.messages,final,summarySegment,splitSegments.get(group.id));
-                const activities = activeGroup ? observedTurnActivities.filter(item => !part?.start_at ||
-                  !item.started_at || Date.parse(item.started_at) >= Date.parse(part.start_at)) : [];
-                const summary=withObservedToolCounts(groupedStatistics?{...groupedStatistics,turn_id:last?.turn_id||liveTurn||'',sequence:0}:null,
-                  activities.length || (pending ? slotActivities.length : 0),liveTurn||'',requestCount(activities));
-                const execution=groupedStatistics?.segment?.unassigned;
-                const executionStats=execution?{...execution,sequence:0,turn_id:last?.turn_id||liveTurn||'',interval:execution}:null;
-                const finalParts=final ? finalThinking(group,final) : [];
-                const messages=group.messages.slice(0,group.messages.length-finalParts.length);
-                const {steps,trailing}=progressSteps(messages);
-                const lastThought=trailing.at(-1);
-                if (lastThought && !pending) {
-                  steps.push({key:trailing[0].id,message:withPrecedingThinking(lastThought,trailing.slice(0,-1))});
-                }
-                const pendingThinking=pending ? progressThinking(trailing) : null;
-                const showExecution=!pending&&!notificationView&&!!executionStats&&
-                  (steps.length>0||!final||executionStats.tool_calls>0);
-                if (!steps.length&&!pending&&!showExecution) return null;
-                const notices = cacheNotices([
-                  ...messages.map(message => message.id),
-                  ...(pending && pendingCacheAnchor ? [pendingCacheAnchor] : []),
-                ]);
-                const progressAgent = sessionAgent(session);
-                return (
-                  <ConversationProgressSection
-                    key={`progress-${group.id}`}
-                    cacheNotices={notices.length > 0 && <div className="session-chat-progress-cache-notices">{notices}</div>}
-                    showStatistics={!notificationView}
-                    agent={progressAgent}
-                    agentName={agentName}
-                    count={steps.length+Number(pending||showExecution)}
-                    active={activeGroup}
-                    timestamp={part?.last_request_at??part?.end_at??part?.start_at??
-                      (last?.streaming?null:last?.timestamp)??(pending?liveProgress.started_at:null)}
-                    elapsedMs={part?.elapsed_ms??null}
-                    completed={part?part.end_reason==='completed':!!final}
-                    interrupted={part?.end_reason==='interrupted'}
-                    progressScope="segment"
-                    progress={summary}
-                  >
-                    {steps.map(({key,message}, index) => (
-                      <div
-                        key={key}
-                        className="session-chat-progress-entry"
-                        data-active={message.id === streamingId}
-                      >
-                        <ProgressMarker agent={progressAgent} number={index + 1}/>
-                        {bubble(message, true, key)}
-                      </div>
-                    ))}
-                    {pending&&<ConversationProgressPending agent={progressAgent} number={steps.length+1} tool={latestSlotActivity}
-                      toolOpen={selectedTool === latestSlotActivity}
-                      onOpenTool={tool => setToolSelection({session:toolSession, turn:tool.turn_id ?? liveTurn, tool})}
-                      thinking={pendingThinking && <ConversationThinking agentName={agentName} text={pendingThinking.body} previewText={pendingThinking.text}
-                        streaming={lastThought?.id===streamingId}/>}
-                      startedAt={tailMessage?.turn_id&&tailMessage.turn_id!==liveTurn?liveProgress.started_at:tailMessage?.timestamp||liveProgress.started_at}
-                      statistics={withObservedToolCounts(recordedPending??(liveMatches?executionStats:null),slotActivities.length,liveTurn||'',requestCount(slotActivities))} liveUsage={pendingLiveUsage} now={now} connected={liveState==='connected'} showStatistics={!notificationView}/>}
-                    {showExecution&&executionStats&&<div className="session-chat-progress-entry">
-                      <ProgressMarker agent={progressAgent} number={steps.length+1}/>
-                      <div className="session-chat-message-meta">
-                        <span title={unassignedUsageDescription}>{unassignedUsageLabel}</span>
-                        <ConversationStatisticsLabel interval statistics={executionStats}/>
-                      </div>
-                    </div>}
-                  </ConversationProgressSection>
-                );
-              })}
-              {conversationCards(null)}
-              {waitingForText && !showLiveProgress && (!continuingAfterFollowup || sending) && (
-                <div className="session-chat-thinking" role="status">
-                  <span aria-hidden="true" className="session-chat-thinking-icon"><AgentIcon session={{agent:sessionAgent(session)}} className="h-[13px] w-[13px]" /></span>
-                  <div>
-                    <div className="session-chat-thinking-summary"><span>
-                      {continuingAfterFollowup
-                        ? "Sending follow-up…"
-                        : liveProgress.stage === "tools"
-                          ? `${agentName} is working`
-                          : `Waiting for ${agentName}`}
-                    </span>
-                    {!notificationView&&<time className="session-chat-elapsed" style={{color:timeColor(elapsed)}}>{elapsed}s</time>}
-                    </div>
-                  </div>
-                </div>
-              )}
-              {!loading && canRead && !messages.length && (imported || !archive.items.length) && !channelMessages?.length && (
-                <div className="session-chat-empty">
-                  {imported ? <p>已从 {imported.source_label} 切换到 {controls?.agent?.label}，{imported.history_bytes
-                    ? `已带入${imported.mode==='full'?'完整':'简要'}历史。` : '当前会话为空。'}</p> : <>
-                  <p>这里显示你的消息、Agent 的进展说明和回答。</p>
-                  <p>
-                    {page?.available
-                      ? "还没有对话记录。"
-                      : "尚未读取到绑定的原生对话记录。"}
-                    {!childAgent && agentHasTerminal(session) && (
-                      <button onClick={onRaw}>查看原始终端</button>
-                    )}
-                  </p>
-                  </>}
-                </div>
-              )}
+            <div className={`session-chat-feed${loading && !holding && canRead && !groups.length ? " session-chat-feed-loading" : ""}`}>
+              {feed}
+              {nativePending && <ConversationBoundary kind="compact" before_tokens={contextTokens} startedAt={nativePending}/>}
               {error && (
                 <p role="alert" className="session-chat-error">
                   {error}
@@ -2733,6 +2833,7 @@ export function SessionConversation({
 
         <footer className="session-chat-composer">
           <div className="session-chat-status" role="status" hidden={notificationView&&liveState==='connected'&&!ended&&!reconnectable&&!compaction.state}>
+            {sendGuard.transition&&sendGuard.notice}
             <div className="session-chat-execution-status" hidden={hideFooterExecutionStatus}>
             {!showComposerTiming && <span
               className={`session-chat-connection ${liveState}`}
@@ -2876,13 +2977,13 @@ export function SessionConversation({
             </div>
           )}
           {ignoreError && <p role="alert">{ignoreError}</p>}
-          {sendGuard.notice}
+          {!sendGuard.transition&&sendGuard.notice}
           {quotaHandoff&&!quotaHandoffInError&&<div className="session-chat-guard-status" role="status">
             {['checking','preparing','switching'].includes(quotaHandoff.stage)&&<Loader2 size={14} className="session-chat-retry-spinner" aria-hidden="true" />}
             <span>{quotaHandoffLabel(quotaHandoff)}</span>
           </div>}
           {stopError&&<p role="alert" className="session-chat-error">{stopError}</p>}
-          {composer.briefContext&&<div className="session-chat-guard-status" role="status"><span>简要历史已保留，将与原草稿一起发送。</span><button type="button" disabled={sending||sendGuard.blocking} onClick={()=>persistComposer({briefContext:undefined})}>移除简要历史</button></div>}
+          {composer.briefContext&&!sending&&<div className="session-chat-guard-status" role="status"><span>简要历史已保留，将与原草稿一起发送。</span><button type="button" disabled={sending||sendGuard.blocking} onClick={()=>persistComposer({briefContext:undefined})}>移除简要历史</button></div>}
           {sendError && (
             <p role="alert" className="session-chat-error">
               {sendError}
@@ -3064,7 +3165,7 @@ export function SessionConversation({
                   return send(undefined,[],false,true,expectedNativeId);
                 }:undefined}
                 briefDisabled={!canSend||!page?.session_active||ended||waiting||attachments.uploading||attachments.failed||!!composer.pending||!!composer.briefContext}
-                onNewConversation={onNewConversation}
+                onNewConversation={onNewConversation?replace:undefined}
                 metadata={currentMetadata?.summary}
               />
             )}

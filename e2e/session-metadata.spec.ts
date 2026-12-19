@@ -605,7 +605,13 @@ test('aligns scheduled inputs on the right and the compaction summary on the lef
     expect(left!.height).toBeLessThanOrEqual(30);
     expect(await summary.evaluate(card => card.scrollWidth <= card.clientWidth)).toBe(true);
     const [before, after] = await Promise.all([progress.nth(0).boundingBox(), progress.nth(1).boundingBox()]);
-    expect(left!.y - before!.y - before!.height).toBeCloseTo(after!.y - left!.y - left!.height, 0);
+    const divider=session.chat.getByRole('separator',{name:'压缩',exact:true});
+    await expect(divider).toContainText('450,080 → 51,554 Token');
+    const line=(await divider.boundingBox())!;
+    expect(line.y).toBeGreaterThanOrEqual(before!.y+before!.height);
+    expect(left!.y).toBeGreaterThanOrEqual(line.y+line.height);
+    expect(after!.y).toBeGreaterThanOrEqual(left!.y+left!.height);
+    expect(await divider.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
     for (const box of [right!, queuedBox!]) {
       expect(box.width).toBeLessThan(assistant!.width * 0.95);
       expect(box.x + box.width).toBeCloseTo(user!.x + user!.width, 0);

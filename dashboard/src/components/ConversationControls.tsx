@@ -50,7 +50,6 @@ export function ConversationControls({sessionId,active,busy=false,replacing=fals
       started = true;
       if (action === 'new') {
         await onNewConversation?.(data?.supports_fresh_model&&model?{model:model.model,effort:selected.effort,provider:model.provider}:undefined);
-        setNotice('新会话已打开。');
       } else if (action === 'brief') {
         await onBrief?.(binding);
       } else {
@@ -132,9 +131,9 @@ export function ConversationControls({sessionId,active,busy=false,replacing=fals
         {data.agent?.capabilities.serviceTier&&<button type="button" aria-label={fastEnabled?'关闭 Fast 模式':'开启 Fast 模式'} aria-pressed={fastEnabled} disabled={!canEdit('serviceTier')||!fastTier||operating} title={!fastTier?'当前模型目录未提供 Fast 档位':`Fast ${fastEnabled?'已开启，点击恢复默认档位':'已关闭，点击开启'}；对后续模型请求生效`} style={{color:fastEnabled?'var(--accent)':undefined}} onClick={()=>void save({model:selected.model,effort:selected.effort,...model?.provider?{provider:model.provider}:{},service_tier:fastEnabled?'default':fastTier!.id})}><Zap size={12}/>{fastEnabled?'Fast 开':'Fast 关'}</button>}
         {data.pending&&<span className="conversation-control-pending">{data.pending_status==='submitted'?'已提交，等待原生模型确认':'恢复或重载时应用'} {data.pending_status!=='submitted'&&<button type="button" disabled={saving} onClick={()=>void save(data.pending)}>应用</button>}<button type="button" disabled={saving} onClick={()=>void save(null)}>取消</button></span>}
         {applied&&!data.pending&&<span className="conversation-control-pending" role="status">已应用</span>}
-        {canEdit('compact')&&<button type="button" disabled={busyBlocked||compacting||operating} title={compactReason} onClick={()=>void perform('compact')}>{compacting||operation==='compact'?<Loader2 size={12} className="animate-spin"/>:<Minimize2 size={12}/>} {compacting||operation==='compact'?'压缩中…':'压缩'}</button>}
-        {onBrief&&<button type="button" disabled={!canEdit('newConversation')||busyBlocked||compacting||operating||briefDisabled} title={busy?"停止当前执行后整理对话并发送到新会话":"整理已有对话并在新会话中发送"} onClick={()=>void perform('brief')}><Layers3 size={12}/>{operation==='brief'?'简要压缩中…':'简要压缩'}</button>}
-        {onNewConversation&&<button type="button" disabled={!canEdit('newConversation')||replacing||operating} title="停止当前任务并新开会话，旧会话在后台归档" onClick={()=>void perform('new')}><Plus size={12}/>{operation==='new'?'新开中…':'新开'}</button>}
+        {canEdit('compact')&&<button type="button" disabled={busyBlocked||compacting||operating} title={compactReason} aria-label={compacting||operation==='compact'?'压缩中…':undefined} onClick={()=>void perform('compact')}>{compacting||operation==='compact'?<Loader2 size={12} className="animate-spin motion-reduce:animate-none"/>:<Minimize2 size={12}/>}压缩</button>}
+        {onBrief&&<button type="button" disabled={!canEdit('newConversation')||busyBlocked||compacting||operating||briefDisabled} title={busy?"停止当前执行后整理对话并发送到新会话":"整理已有对话并在新会话中发送"} onClick={()=>void perform('brief')}>{operation==='brief'?<Loader2 size={12} className="animate-spin motion-reduce:animate-none"/>:<Layers3 size={12}/>}简要压缩</button>}
+        {onNewConversation&&<button type="button" disabled={!canEdit('newConversation')||replacing||operating} title="停止当前任务并新开会话，旧会话在后台归档" onClick={()=>void perform('new')}>{operation==='new'?<Loader2 size={12} className="animate-spin motion-reduce:animate-none"/>:<Plus size={12}/>}新开</button>}
   </div>:null;
   return <div className="conversation-controls-wrap">
     <div className="conversation-controls" aria-label="Model and session status">

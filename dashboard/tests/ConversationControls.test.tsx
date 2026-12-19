@@ -21,7 +21,7 @@ describe('compact conversation controls',()=>{
   const pending=new Promise<void>(resolve=>{finish=resolve;});
   controls.mockImplementation(async()=>{await pending;return data;});
   fireEvent.click(button);
-  await screen.findByText('新会话已打开。');
+  await waitFor(()=>expect(button).toBeEnabled());
   await act(async()=>finish());
   expect(controls).toHaveBeenCalledTimes(2);
  });
@@ -223,10 +223,10 @@ describe('compact conversation controls',()=>{
   render(<QueryClientProvider client={client}><ConversationControls sessionId="s" active onNewConversation={open}/></QueryClientProvider>);
   fireEvent.click(await screen.findByRole('button',{name:'新开',exact:true}));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  expect(screen.getByRole('button',{name:'新开中…'})).toBeDisabled();
+  expect(screen.getByRole('button',{name:'新开',exact:true})).toBeDisabled();
   expect(open).toHaveBeenCalledOnce();
   await act(async()=>ready());
-  expect(screen.getByText('新会话已打开。')).toBeVisible();
+  expect(screen.getByRole('button',{name:'新开',exact:true})).toBeEnabled();
  });
  it('offers brief compaction alongside existing session controls and disables it while busy',async()=>{
   const brief=vi.fn(),view=render(<QueryClientProvider client={client}><ConversationControls sessionId="s" active onBrief={brief} onNewConversation={async()=>{}}/></QueryClientProvider>);

@@ -80,6 +80,8 @@ export const codexAdapter: AgentAdapter = {
     telemetry: { read: async (context) => inCodexThread(requireNative(context),async()=> (await import('./controls.js')).readConversationTelemetry(requireNative(context))),contextBreakdown:async context=>inCodexThread(requireNative(context),async()=>(await import('./context-breakdown.js')).readCodexContextBreakdown(context)) },
     statistics: {
         usageEngines: visibleCodexEnvironments,
+        estimateQuotaShare: async (id,bounds,usd) =>
+            (await import('./usage-reports.js')).estimateDailyQuotaShare(id,bounds,usd),
         facts: codexSessionFacts,
         read: async (context, path) => {
             const environment=context.session.agent_environment_id;

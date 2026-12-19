@@ -28,7 +28,7 @@ export function useSessionResume(projectId: string) {
     return () => { for (const timer of timers.values()) clearTimeout(timer); };
   }, []);
 
-  const run = useCallback(async (sessionId: string,action:'resume'|'reload'|'new',preference?:import('./api').AgentModelPreference,expectedNativeId?:string,environmentId?:string,brief?:boolean) => {
+  const run = useCallback(async (sessionId: string,action:'resume'|'reload'|'new',preference?:import('./api').AgentModelPreference,expectedNativeId?:string,environmentId?:string,brief?:boolean,preparationMs?:number) => {
     // A ref guards double clicks before React has painted the disabled button.
     if (pending.current.has(sessionId)) return;
     pending.current.add(sessionId);
@@ -43,7 +43,7 @@ export function useSessionResume(projectId: string) {
       let request;
       if(action==='reload')request=api.sessions.reload(sessionId);
       else if(action==='resume')request=expectedNativeId?api.sessions.resume(sessionId,true,expectedNativeId):api.sessions.resume(sessionId);
-      else if(brief)request=api.sessions.newConversation(sessionId,preference,expectedNativeId,environmentId,true);
+      else if(brief)request=api.sessions.newConversation(sessionId,preference,expectedNativeId,environmentId,true,preparationMs);
       else if(environmentId)request=api.sessions.newConversation(sessionId,preference,expectedNativeId,environmentId);
       else if(expectedNativeId)request=api.sessions.newConversation(sessionId,preference,expectedNativeId);
       else request=api.sessions.newConversation(sessionId,preference);
@@ -154,8 +154,8 @@ export function useSessionResume(projectId: string) {
     return operation;
   },[run]);
   const reload=useCallback((id:string)=>run(id,'reload'),[run]);
-  const newConversation=useCallback(async(id:string,preference?:import('./api').AgentModelPreference,expectedNativeId?:string,environmentId?:string,brief?:boolean)=>{
-    const session=await run(id,'new',preference,expectedNativeId,environmentId,brief);return session?agentNativeId(session)??undefined:undefined;
+  const newConversation=useCallback(async(id:string,preference?:import('./api').AgentModelPreference,expectedNativeId?:string,environmentId?:string,brief?:boolean,preparationMs?:number)=>{
+    const session=await run(id,'new',preference,expectedNativeId,environmentId,brief,preparationMs);return session?agentNativeId(session)??undefined:undefined;
   },[run]);
   return { states, resume,recoverOnOpen,reload,newConversation, terminalReady, terminalExited, terminalFailed, forget };
 }

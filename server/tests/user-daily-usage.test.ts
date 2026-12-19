@@ -62,6 +62,28 @@ function receipt(key: string, at: string, id: string, options: {inherited?:boole
   getDb().prepare("INSERT INTO session_statistics_requests VALUES(?,?,'generation',0,NULL,2,?)").run(key, id, JSON.stringify(fact));
 }
 
+it('scopes a boundary to retained receipts and allocates weekly quota only to its eligible cost',async()=>{
+  const session=tab('past','first',other);
+  const {retainTabUsage}=await import('../src/services/session-tab-usage.js');
+  const {archivedBoundaryUsage}=await import('../src/services/conversation-boundary-usage.js');
+  const {agentContext}=await import('../src/services/agents/index.js');
+  const key=source('codex','first');
+  const tuple=JSON.stringify(['codex','native','first']);
+  const next=JSON.stringify(['codex','native','second']);
+  const context=agentContext({...session,native_session_id:'second'});
+  const read=async()=>(await archivedBoundaryUsage(context,tuple,next,next,[]))?.get(Number.MAX_SAFE_INTEGER);
+  receipt(key,'2026-11-01T14:15:00Z','own',{cost:{unit:'credits',amount:50,complete:true}});
+  receipt(key,'2026-11-01T13:30:00Z','inherited',{inherited:true});
+  expect(await read()).toBeUndefined();
+  retainTabUsage(session);
+  const quota=vi.spyOn(usageReports,'estimateDailyQuotaShare').mockReturnValue(0.25);
+  try{
+    expect(await read()).toMatchObject({total_tokens:60,estimated_quota_percent:0.25,costs:[{unit:'credits',amount:50}]});
+    expect(quota).toHaveBeenCalledWith('native',{start_at:'2026-11-01T14:00:00.000Z',end_at:'2026-11-01T15:00:00.000Z'},2);
+    expect(await archivedBoundaryUsage(agentContext({...session,created_by_user_id:owner}),tuple,next,next,[])).toBeUndefined();
+  }finally{quota.mockRestore();}
+});
+
 it('uses the browser day, deduplicates bindings and combines only the user’s own original receipts', async () => {
   const bound = tab('first', 'codex', owner);
   recordSessionBinding(bound, 'codex', null);

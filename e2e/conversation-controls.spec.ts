@@ -154,6 +154,7 @@ test('model controls use native capabilities and a docked file stays readable wh
   expect(methods.filter(method=>method==='turn/interrupt')).toHaveLength(2);
   expect(methods.lastIndexOf('turn/interrupt')).toBeLessThan(methods.indexOf('thread/compact/start'));
   expect(inputs).toHaveLength(0);
+  await expect(page.getByRole('separator',{name:'正在压缩…'})).toBeVisible();
   await expect(page.getByText('Compacting context',{exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'压缩中…',exact:true})).toBeDisabled();await expect(page.getByText('已开始压缩，进度会在当前会话中显示。',{exact:true})).toHaveCount(0);await page.screenshot({path:testInfo.outputPath('compaction-running.png')});
   await input.fill('排队消息一');await page.getByRole('button',{name:'发送消息',exact:true}).click();await expect(input).toHaveText('');await input.fill('排队消息二');await page.getByRole('button',{name:'发送消息',exact:true}).click();await expect(page.getByText('排队中',{exact:true})).toHaveCount(2);expect(inputs).toHaveLength(0);expect(queued.map(q=>q.input[0].text)).toEqual(['排队消息一','排队消息二']);
   await input.fill('撤回这条消息');await page.getByRole('button',{name:'发送消息',exact:true}).click();await expect(page.getByText('排队中',{exact:true})).toHaveCount(3);
@@ -223,7 +224,7 @@ test('model controls use native capabilities and a docked file stays readable wh
    expect(Math.abs(shortRow.width-longBounds.width)).toBeLessThan(1);
    expect(Math.abs(shortRow.x-longBounds.x)).toBeLessThan(1);
    const {contentWidth, overflow} = await longRow.evaluate(row => {
-    const parent = row.parentElement!;
+    const parent = row.closest<HTMLElement>('.session-chat-feed')!;
     const style = getComputedStyle(parent);
     return {
      contentWidth: parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
@@ -284,6 +285,7 @@ test('model controls use native capabilities and a docked file stays readable wh
     await input.fill('尚未发送的草稿');await page.getByRole('button',{name:'简要压缩',exact:true}).click();
     await expect.poll(()=>methods.filter(method=>method==='turn/interrupt').length).toBe(3);
     await expect(page.getByText('正在整理已有对话记录…')).toBeVisible();
+    await expect(page.getByRole('separator',{name:'正在简要压缩…'})).toBeVisible();
     await expect(page.getByRole('dialog',{name:'简要压缩设置'})).toHaveCount(0);
     await page.getByRole('button',{name:'取消后续发送'}).click();
     await expect(input).toHaveText('尚未发送的草稿');
@@ -292,6 +294,20 @@ test('model controls use native capabilities and a docked file stays readable wh
   // Browser replacement contract; runtime preparation/rollback is exercised by
   // conversation-new.test.ts against the real manager lifecycle.
   const nextNative='019ff001-5656-7565-8565-565656565656';writeFileSync(join(directory,`rollout-${nextNative}.jsonl`),record('session_meta',{id:nextNative}));
+  const editorTop=(await input.boundingBox())!.y;
+  const area=await page.locator('.session-chat-scroll:visible').elementHandle();
+  let releaseArchive!:()=>void;
+  const archiveGate=new Promise<void>(resolve=>{releaseArchive=resolve;});
+  await page.route(`**/api/sessions/${session.id}/conversation/archive?expected_native_id=${nextNative}`,async route=>{
+    await archiveGate;
+    await route.fulfill({json:{state:'ready',before:null,rows:[
+      {kind:'final',id:'answer',text:'已收到文件反馈。',timestamp:null},
+      {kind:'new',id:'end-1',duration_ms:1234,timestamp:'2026-11-20T09:01:00Z',usage:{
+        before_tokens:120000,after_tokens:4200,total_tokens:320000,complete:true,
+        costs:[{amount:50,unit:'credits',complete:true}],estimated_quota_percent:0.12}},
+    ]}});
+  });
+  const archiveRequest=page.waitForRequest(req=>req.url().includes('conversation/archive?expected_native_id='+nextNative));
   let finishNewSession!:()=>void;
   const creating=new Promise<void>(resolve=>{finishNewSession=resolve;});
   await page.route(`**/api/sessions/${session.id}/new-conversation`,async route=>{
@@ -311,7 +327,24 @@ test('model controls use native capabilities and a docked file stays readable wh
     await expect(input).toHaveText('新会话中的未发送草稿');
     await expect(page.getByRole('button',{name:'发送消息',exact:true})).toBeDisabled();
   }finally{finishNewSession();}
+  try{
+    await archiveRequest;
+    await expect(page.locator('.session-chat-feed a').filter({hasText:'查看审查报告'})).toBeVisible();
+    await expect(page.getByText(/Loading conversation|还没有对话记录/)).toHaveCount(0);
+    expect(await area!.evaluate(el=>el.isConnected)).toBe(true);
+    expect((await input.boundingBox())!.y).toBeCloseTo(editorTop,0);
+  }finally{releaseArchive();}
+  const boundary=page.getByRole('separator',{name:'新开会话'});
+  await expect(boundary).toContainText('120,000 → 4,200 Token');
+  await expect(boundary).toContainText('1.23 秒');
+  await expect(boundary).toContainText('0.12%');
   await expect(page.getByRole('link',{name:'查看审查报告'})).toHaveCount(0);
+  for(const width of [1280,390]){
+    await page.setViewportSize({width,height:800});
+    await expect(boundary).toBeVisible();
+    expect(await boundary.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+    await page.locator('.session-chat:visible').screenshot({path:testInfo.outputPath('switch-'+width+'.png')});
+  }
   await expect(input).toHaveText('新会话中的未发送草稿');
   await expect(page.getByRole('button',{name:'新开',exact:true})).toBeVisible();
   expect(inputs).toHaveLength(5);

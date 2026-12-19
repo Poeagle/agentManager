@@ -4,12 +4,13 @@ import type { SessionResumeState } from '../lib/use-session-resume';
 
 export function SessionResumeFeedback({ state, onDismiss }: { state: SessionResumeState; onDismiss: () => void }) {
   const [now, setNow] = useState(Date.now);
-  const busy = state.phase === 'starting' || state.phase === 'connecting';
+  const busy = state.action !== 'new' && (state.phase === 'starting' || state.phase === 'connecting');
   useEffect(() => {
     if (!busy) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [busy, state.startedAt]);
+  if(state.action==='new' && state.phase!=='error' && !state.warning)return null;
   const elapsed = Math.max(0, Math.floor((now - state.startedAt) / 1000));
   const failed = state.phase === 'error';
   const color = failed ? 'var(--error)' : busy ? 'var(--accent)' : 'var(--success)';

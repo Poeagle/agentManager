@@ -16,11 +16,16 @@ import { getDb } from '../db/index.js';
 import { nativeConversationId } from './session-identity.js';
 import { projectChannelInputs } from './platform-ai/channel-inputs.js';
 import { linkConversationInputs } from './conversation-input-links.js';
+import { archivedBoundaryUsage } from './conversation-boundary-usage.js';
 import { readConversation } from './conversation-reader.js';
 
 type Kind = 'user' | 'progress' | 'final';
-type Boundary = { action: 'new' | 'brief'; timestamp: string };
-type Source = { end?: Boundary; number: number; key: string; generation: string | null; head: string | null };
+type Boundary = { action: 'new' | 'brief'; timestamp: string; duration_ms?:number };
+// Keep only measurements and placement. A model summary is private context,
+// never a public message or a searchable entry in the agent archive.
+type CompactMark = {kind:'compact';id:string;timestamp:string|null;at:number;position:number;
+  before_tokens:number|null;after_tokens:number|null;duration_ms:number|null};
+type Source = { compactions?:CompactMark[]; end?: Boundary; number: number; key: string; generation: string | null; head: string | null };
 type Block = { bytes: number; chars: number };
 type Entry = { clientId?: string; id: string; kind: Kind; timestamp: string | null; start: number; bytes: number; files?: string[]; blocks?: Block[] };
 type Index = { encrypted?: true; bytes: number; sources: Source[]; entries: Entry[] };
@@ -370,6 +375,8 @@ async function captureDialogue(context: AgentContext, path: string, current: () 
   const source: Source = prior ?? { number: (index.sources.at(-1)?.number ?? 0) + 1, key, generation: null, head: null };
   const existing = new Set(index.entries.filter(entry => entry.id.startsWith(source.number + '-')).map(entry => entry.id));
   const seen = new Set(existing);
+  for(const mark of source.compactions??[])seen.add(mark.id);
+  const marks:CompactMark[]=[];
   let pending: Entry[] = [];
   // Reading backwards can encounter a channel report decision one page before
   // its internal request. Neither belongs in the public timeline.
@@ -413,6 +420,13 @@ async function captureDialogue(context: AgentContext, path: string, current: () 
         const hash = createHash('sha256').update(message.id).digest('hex').slice(0, 32);
         const id = source.number + '-' + hash;
         if (seen.has(id)) continue;
+        if(message.presentation==='compaction_summary'&&message.compaction&&message.sequence!=null){
+          const {before_tokens,after_tokens,duration_ms}=message.compaction;
+          marks.push({kind:'compact',id,timestamp:message.timestamp,at:pending.length,
+            position:Math.floor(message.sequence),before_tokens,after_tokens,duration_ms});
+          seen.add(id);
+          continue;
+        }
         const content = publicText(message);
         if (!content?.text.trim()) continue;
         if (!spool) {
@@ -443,16 +457,30 @@ async function captureDialogue(context: AgentContext, path: string, current: () 
     }
 
     if (!current()) return 'unsupported';
+    // The page walk is newest-first. Convert reverse offsets to public row
+    // counts before appendDialogue reverses the pending array.
+    if(marks.length){
+      const size=existing.size+pending.length;
+      for(const mark of marks)mark.at=size-mark.at;
+      if(hiddenTurns.size){
+        const hidden=pending.map(entry=>hiddenTurns.has(channelTurns.get(entry)??'')).reverse();
+        for(const mark of marks)mark.at-=hidden.slice(0,mark.at-existing.size).filter(Boolean).length;
+      }
+      (source.compactions??=[]).push(...marks.reverse());
+    }
     if (hiddenTurns.size) pending = pending.filter(entry => !hiddenTurns.has(channelTurns.get(entry) ?? ''));
     if (spool && pending.length) await appendDialogue(path, index, source, spool, pending, existing);
-    if ((prior || pending.length) && newest && (pending.length || source.head !== newest || source.generation !== generation)) {
+    if ((prior || pending.length || marks.length) && newest && (pending.length || marks.length || source.head !== newest || source.generation !== generation)) {
       source.head = newest;
       source.generation = generation ?? null;
-      if (!prior) index.sources.push(source);
+      if (!prior) {
+        if(!spool){await ensureDirectory(memoryRoot(),true);await ensureDirectory(path,true);}
+        index.sources.push(source);
+      }
       await saveIndex(path, index);
       await syncDirectory(memoryRoot());
     }
-    return prior || pending.length ? 'saved' : 'empty';
+    return prior || pending.length || marks.length ? 'saved' : 'empty';
   } finally {
     if (spool) {
       await spool.close();
@@ -505,10 +533,10 @@ export async function backfillTabConversationMemory(continueWork: () => boolean 
 
 // Reserve the segment before deferred capture, so rapid successive replacements
 // retain their original order even when a cleanup job has to be retried.
-export async function finishTabConversation(context: AgentContext, action: Boundary['action']) {
+export async function finishTabConversation(context: AgentContext, action: Boundary['action'], durationMs?:number) {
   if (!context.session.id || !context.session.created_by_user_id || !context.nativeId) return;
   const path = tabPath(context.session.id);
-  const end = {action, timestamp: new Date().toISOString()};
+  const end = {action, timestamp: new Date().toISOString(), duration_ms:durationMs};
   await writeArchive(path, async () => {
     const index = structuredClone(await readIndex(path));
     if (archiveEncryptionEnabled()) index.encrypted = true;
@@ -524,7 +552,10 @@ export async function finishTabConversation(context: AgentContext, action: Bound
 }
 
 type ArchivedRow = {
-  id: string; timestamp: string | null; kind: Kind | Boundary['action'] | 'switch';
+  duration_ms?:number|null;
+  before_tokens?:number|null;after_tokens?:number|null;
+  usage?:import('./agents/types.js').BoundaryUsage;
+  id: string; timestamp: string | null; kind: Kind | Boundary['action'] | 'compact' | 'switch';
   text?: string; client_id?: string;
 };
 
@@ -544,8 +575,18 @@ export async function previousTabConversations(context: AgentContext, before?: s
   try {
     for (let i = index.sources.length - 1; i >= 0; i--) {
       const source = index.sources[i];
-      const entries = segments.get(source.number);
-      if (!entries) continue;
+      const publicRows = segments.get(source.number);
+      if (!publicRows) continue;
+      const marks=source.compactions??[];
+      const entries:Array<Entry|CompactMark>=marks.length?[]:publicRows;
+      if(marks.length){
+        let mark=0;
+        for(let at=0;at<=publicRows.length;at++){
+          while(mark<marks.length&&marks[mark].at<=at)entries.push(marks[mark++]);
+          if(at<publicRows.length)entries.push(publicRows[at]);
+        }
+      }
+      let measurements:Awaited<ReturnType<typeof archivedBoundaryUsage>>;
       for (let j = entries.length; j >= 0; j--) {
         const entry = entries[j];
         const id = entry?.id ?? 'end-' + source.number;
@@ -553,10 +594,18 @@ export async function previousTabConversations(context: AgentContext, before?: s
           if (id === before) skipping = false;
           continue;
         }
-        if (rows.length >= 40 || (entry && bytes && bytes + entry.bytes > 512 * 1024))
+        if (rows.length >= 40 || (entry && 'bytes' in entry && bytes && bytes + entry.bytes > 512 * 1024))
           return {before:rows.at(-1)!.id, rows:rows.reverse()};
-        if (!entry) {
-          rows.push({id, kind:source.end?.action ?? 'switch', timestamp:source.end?.timestamp ?? null});
+        if (!entry || entry.kind==='compact') {
+          const next = index.sources[i+1]?.key ?? current;
+          if(source.end&&!measurements)measurements=await archivedBoundaryUsage(context,source.key,next,current,
+            entries.slice(Math.max(0,j-40),j+1).flatMap(item=>item.kind==='compact'?[item.position]:[]));
+          const usage=measurements?.get(entry?.position??Number.MAX_SAFE_INTEGER);
+          rows.push({id,kind:entry?.kind??source.end?.action??'switch',
+            timestamp:entry?entry.timestamp:source.end?.timestamp??null,
+            duration_ms:entry?entry.duration_ms:source.end?.duration_ms,
+            ...(entry?{before_tokens:entry.before_tokens,after_tokens:entry.after_tokens}:{}),
+            ...(usage?{usage}:{})});
           continue;
         }
         file ??= await openRegular(dialogueFile(path, index));

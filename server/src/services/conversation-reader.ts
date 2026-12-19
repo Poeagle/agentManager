@@ -1,3 +1,4 @@
+import { nativeBoundaryUsage } from './conversation-boundary-usage.js';
 import { getAgent, agentContext, agentForSession } from "./agents/index.js";
 import {
   type ConversationAsyncQuestion,
@@ -301,7 +302,8 @@ function scan(
       );
       let fallback: IndexedMessage | undefined;
       if (!hasSummary) {
-        if (addProjection(record, offset, length, undefined, offset + 1))
+        // Without projected summaries, keep the native event position for archived usage.
+        if (addProjection(record, offset, length))
           fallback = result.pop();
       }
       result.push(...projected);
@@ -996,6 +998,9 @@ export async function readConversation(
         } else if (!query.plainText) {
           statistics = await adapter.statistics.read(context, file.path).catch(() => []);
         } else statistics = [];
+        const boundaries = durable && selected.some(item=>item.presentation==='compaction_summary')
+          ? await nativeBoundaryUsage(context, selected.filter(item=>item.presentation==='compaction_summary').map(item=>item.offset))
+          : undefined;
         const byOffset = new Map(
           statistics.map((item) => [item.sequence, item]),
         );
@@ -1066,7 +1071,8 @@ export async function readConversation(
               ...(parsed.presentation
                 ? { presentation: parsed.presentation }
                 : {}),
-              ...(item.compaction ? { compaction: item.compaction } : {}),
+              ...(item.compaction ? { compaction: boundaries?.has(item.offset)
+                ? {...item.compaction,usage:boundaries.get(item.offset)} : item.compaction } : {}),
               ...(byMessage.has(item.id)
                 ? { statistics: byMessage.get(item.id) }
                 : item.role === "assistant" && byOffset.has(item.offset)

@@ -1,4 +1,4 @@
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { api, type ConversationArchivePage, type ConversationMessage } from './api';
 
@@ -59,19 +59,23 @@ export function joinChannelHistory(rows: ArchiveRow[], receipts?: ConversationMe
 
 export function useConversationArchive(userId:string, sessionId:string, nativeId:string|null|undefined,
   enabled:boolean, active:boolean, receipts?:ConversationMessage[], live?:ConversationMessage[]) {
+  const client=useQueryClient();
+  const maxRefreshes=10;
+  const queryKey=['conversation-archive',userId,sessionId,nativeId];
   const query = useInfiniteQuery({
-    queryKey:['conversation-archive',userId,sessionId,nativeId],
+    queryKey,
     initialPageParam:undefined as string|undefined,
     queryFn:({pageParam,signal}) => api.agent.previousConversations(sessionId,nativeId!,pageParam,signal),
     getNextPageParam:page => page.before ?? undefined,
     enabled:enabled && active && !!nativeId,
     gcTime:0, staleTime:Infinity, retry:false,
-    refetchInterval:query => query.state.data?.pages[0]?.state === 'pending' && query.state.dataUpdateCount < 10
+    refetchInterval:query => query.state.data?.pages[0]?.state === 'pending' && query.state.dataUpdateCount < maxRefreshes
       ? Math.min(5000,500 * query.state.dataUpdateCount) : false,
   });
   const pages = enabled && nativeId ? query.data?.pages : undefined;
   const history = useMemo(() => joinChannelHistory(pages?.slice().reverse().flatMap(page => page.rows) ?? [],
     receipts, query.hasNextPage,live), [pages,receipts,query.hasNextPage,live]);
   const messages = useMemo(() => history.items.filter((row):row is ConversationMessage => 'role' in row),[history]);
-  return {...history,messages,query,state:pages?.[0]?.state};
+  const awaitingArchive=pages?.[0]?.state==='pending'&&(client.getQueryState(queryKey)?.dataUpdateCount??0)<maxRefreshes;
+  return {...history,messages,query,awaitingArchive,state:pages?.[0]?.state};
 }

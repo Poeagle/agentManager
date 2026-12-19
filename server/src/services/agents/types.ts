@@ -356,6 +356,7 @@ export interface AgentMessage {
   >;
   presentation?: "compaction_summary";
   compaction?: {
+    usage?: BoundaryUsage;
     before_tokens: number | null;
     after_tokens: number | null;
     duration_ms: number | null;
@@ -454,6 +455,14 @@ export interface AgentModel extends AgentModelMetadata {
 }
 /** Input is uncached; reasoning is already included in output. */
 export interface TokenCostBreakdown {input:number;cache:number;output:number;reasoning:number|null}
+export interface BoundaryUsage {
+  before_tokens: number | null;
+  after_tokens: number | null;
+  total_tokens: number | null;
+  costs: AgentCostEstimate[];
+  complete: boolean;
+  estimated_quota_percent: number | null;
+}
 export interface AgentCostEstimate {amount:number|null;unit:string;complete:boolean;rate_date?:string;basis?:string;breakdown?:TokenCostBreakdown}
 export interface AgentStatisticsInterval {
   shared_reference?: boolean;
@@ -692,6 +701,8 @@ export interface AgentContextBreakdown {
   categories:Array<{id:string;name:string;tokens:number|null;count:number;detail:Array<{name:string;tokens:number;count:number}>}>;
 }
 export interface AgentStatisticsPort {
+  /** Allocate observed weekly quota to this subscription's recorded cost for whole hours. */
+  estimateQuotaShare?(environment:string, bounds:{start_at:string;end_at:string}, usd:number):Promise<number|null>;
   /** Public reporting IDs are unique across agents. Aliases belong only to this agent's receipts. */
   usageEngines?(userId: string): Array<{id:string;name:string;enabled:boolean;aliases?:string[]}>;
   read(context: AgentContext, path: string): Promise<AgentStatistics[]>;

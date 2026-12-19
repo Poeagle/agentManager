@@ -420,11 +420,31 @@ test('Channels keeps an older QQ share with its follow-up across reload and narr
     const chat = page.getByRole('region',{name:'QQ 分享记录 渠道工作区'});
     await expect(chat.getByText('更早一轮的答复',{exact:true})).toHaveCount(1);
     await expect(chat.locator('article.session-chat-message')).toContainText(['调研一下','分层记忆与推荐系统','更早一轮的答复']);
+    let release!:()=>void;
+    const gate=new Promise<void>(resolve=>{release=resolve;});
+    await page.route(`**/api/sessions/${session_id}/new-conversation`,async route=>{
+      await gate;
+      await route.continue();
+    });
+    const area=await chat.locator('.session-chat-scroll').elementHandle();
+    const previous=await chat.getByText('更早一轮的答复',{exact:true}).elementHandle();
+    const editor=chat.locator('.session-chat-editor');
+    const top=(await editor.boundingBox())!.y;
     await chat.getByRole('button',{name:'简要压缩',exact:true}).click();
+    try {
+      await expect(chat.getByRole('separator',{name:'正在简要压缩…'})).toBeVisible();
+      await expect(chat.getByText('更早一轮的答复',{exact:true})).toBeVisible();
+      expect(await previous!.evaluate(el=>el.isConnected)).toBe(true);
+      expect((await editor.boundingBox())!.y).toBeCloseTo(top,0);
+    } finally {release();}
+
     await expect.poll(()=>engine.turns.length).toBe(1);
     expect(engine.turns[0].input[0].text).toContain('<agentmanager_brief_context>');
     await expect(chat.getByRole('separator',{name:'简要压缩'})).toBeVisible();
     await expect(chat.getByText('正在归档旧对话…')).toHaveCount(0);
+    expect(await area!.evaluate(el=>el.isConnected)).toBe(true);
+    expect((await editor.boundingBox())!.y).toBeCloseTo(top,0);
+    await expect(chat.getByRole('separator',{name:'简要压缩'})).toContainText('秒');
 
     for (const width of [1280,390]) {
       await page.setViewportSize({width,height:850});
