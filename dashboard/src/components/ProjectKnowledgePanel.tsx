@@ -14,7 +14,10 @@ import { DataTable } from './table/DataTable';
 import { useTableModel, type TableColumn } from './table/use-table-model';
 import { formatDisplayTimestamp } from '../lib/display-clock';
 
+const preferenceLabels = { candidate:'待验证', stable:'已验证', disputed:'有冲突，已暂停', explicit:'本人指定', stale:'已过期，待验证' };
 type Draft = {
+  preference?: KnowledgeEntry['preference'];
+  signal?: 'explicit' | 'clear';
   operation: 'write' | 'restore';
   id: string; kind: KnowledgeKind; base: number; title: string; description: string; keywords: string;
   content: string; reason: string; requestId: string; promotion?: KnowledgeEntry;
@@ -25,7 +28,7 @@ const buttonClass = 'rounded border border-[var(--border)] px-2 py-1 text-xs whi
 const muted = 'text-[var(--text-secondary)]';
 
 function makeDraft(kind: KnowledgeKind, entry?: KnowledgeEntry, content?: string | null, requestId = conversationClientId()): Draft {
-  return { operation: 'write', kind, id: entry?.id ?? '', base: entry?.revision ?? 0, title: entry?.title ?? '',
+  return { operation: 'write', kind, preference:entry?.preference, id: entry?.id ?? '', base: entry?.revision ?? 0, title: entry?.title ?? '',
     description: entry?.description ?? '', keywords: entry?.keywords.join(', ') ?? '',
     content: content ?? '', reason: '', requestId };
 }
@@ -84,6 +87,7 @@ export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
         base_revision: value.base, reason: value.reason };
       const change: KnowledgeChange = value.operation === 'write'
         ? { ...base, operation: 'write', title: value.title, description: value.description, content: value.content,
+            ...(value.signal && {preference_signal:value.signal}),
             keywords: value.keywords.split(/[,，]/).map(word => word.trim()).filter(Boolean) }
         : { ...base, operation: 'restore', revision: value.base };
       return value.promotion
@@ -132,7 +136,9 @@ export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
 
   let detailDialog: ReactNode;
   if (!managingAccess && (selection || legacyDraftId || editor)) {
-    const reads = entry && <p className={'mb-2 text-xs tabular-nums ' + muted}>Agent 读取 {entry.agent_read_count ?? 0} 次</p>;
+    const reads = entry && <p className={'mb-2 text-xs tabular-nums ' + muted}>Agent 读取 {entry.agent_read_count ?? 0} 次
+      {entry.preference && <span> · 偏好状态 {preferenceLabels[entry.preference.status]} · 支持 {entry.preference.support} 次 · 冲突 {entry.preference.conflicts} 次 · 最近依据 {formatDisplayTimestamp(entry.preference.last_evidence_at)}</span>}
+    </p>;
     const actions = entry && (canPurge || canGrant || (canWrite && entry.archived) || (access?.can_promote && !entry.archived)) &&
       <div className="mb-3 flex flex-wrap items-center gap-2 border-b border-[var(--border)] pb-2.5">
         {canGrant && <button type="button" className={buttonClass} aria-haspopup="dialog" onClick={() => setManagingAccess(true)}>按人授权</button>}
@@ -169,7 +175,7 @@ export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
               {writableProjects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
             </select>
           </label>}
-          <KnowledgeDraft draft={editor} onChange={setDraft} disabled={submit.isPending || !canWrite}
+          <KnowledgeDraft personal={privateOnly} draft={editor} onChange={setDraft} disabled={submit.isPending || !canWrite}
           onSubmit={event => { event.preventDefault(); submit.mutate(editor); }} onCancel={() => { setDraft(undefined); setEditRequestId(undefined); submit.reset(); if (!selection) resetSelection(); }} /></>
           : legacy.data ? <div>
             <p className="my-2 conversation-text">{legacy.data.draft.reason}</p>
@@ -286,7 +292,8 @@ function KnowledgeText({ content }: { content: string | null }) {
   </div>;
 }
 
-function KnowledgeDraft({ draft, onChange, onSubmit, onCancel, disabled }: {
+function KnowledgeDraft({ draft, onChange, onSubmit, onCancel, disabled, personal }: {
+  personal: boolean;
   draft: Draft; onChange: (value: Draft) => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onCancel: () => void; disabled: boolean;
 }) {
@@ -301,6 +308,15 @@ function KnowledgeDraft({ draft, onChange, onSubmit, onCancel, disabled }: {
             pattern={key === 'id' ? '[a-z0-9][a-z0-9_\\-]{0,63}' : undefined}
             onChange={event => onChange({ ...draft, [key]: event.target.value })} />
         </label>)}</div>
+      {personal && draft.kind === 'memory' && !draft.promotion &&
+        <label className="text-xs">长期偏好
+          <select className={fieldClass} value={draft.signal ?? ''} disabled={disabled}
+            onChange={event => onChange({...draft,signal:event.target.value as Draft['signal'] || undefined})}>
+            <option value="">{draft.preference ? '沿用原状态，改标题后转为普通记忆' : '普通记忆'}</option>
+            <option value="explicit">设为本人指定的偏好，标题作为摘要</option>
+            {draft.preference && <option value="clear">撤销偏好，保留普通记忆</option>}
+          </select>
+        </label>}
       <label className="text-xs">Markdown 正文
         <textarea className={fieldClass} required rows={8} value={draft.content} maxLength={draft.kind === 'memory' ? 2400 : 48000}
           onChange={event => onChange({ ...draft, content: event.target.value })} />

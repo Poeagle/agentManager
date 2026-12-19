@@ -80,14 +80,16 @@ function knowledgeNotice(heading: string, data: unknown) {
 }
 
 export async function knowledgeMemoryContext(projectId?: string | null, userId?: string, tabId?: string, canMaintainProject = false) {
-    const { titlesByScope, projectMaintenance } = await knowledgeStartupCatalog(projectId ?? undefined, userId, tabId);
+    const { titlesByScope, preferences, projectMaintenance } = await knowledgeStartupCatalog(projectId ?? undefined, userId, tabId);
+    const hasProfile = Object.keys(preferences).length > 0;
     return knowledgeNotice([
         MEMORY_TITLE_NOTICE,
-        'For relevant titles, use memory.search with the title and scope, then read the matching item_id, scope and owner_id if returned before proceeding. Search by task keywords for other memories.',
+        'For relevant titles use memory.search(scope, query=title, read_match=true) before proceeding. If content is absent, then read the matching item_id, scope and owner_id if returned. Search other topics by keyword.',
+        ...(hasProfile ? ['preferences 是本人偏好摘要，仅作默认参考。以当前要求为准，项目偏好优先，冲突时按 scope 和 id 读取最新版。'] : []),
         ...(canMaintainProject && projectMaintenance ? [
             `当前项目有 ${projectMaintenance.active_count} 条有效记忆，已达到整理阈值 ${projectMaintenance.threshold} 条。请在当前任务按 agent-docs 的 references/knowledge.md 检查同项目的重复项。没有可安全合并的条目时，用 memory.defer，scope 为 project，threshold 为 ${projectMaintenance.threshold}。`,
         ] : []),
-    ].join('\n'), titlesByScope);
+    ].join('\n'), hasProfile ? {...titlesByScope, preferences} : titlesByScope);
 }
 
 export function saveManagedKnowledgeContext(context: AgentContext, nativeId: string) {

@@ -61,6 +61,10 @@ Dashboard 一键永久关闭 agent 时，服务端在受理请求时删除其目
 
 新会话的启动目录每个作用域最多列出 20 个记忆标题。项目作用域标题预算为 1,200 字符，平台作用域为 650 字符。全部有效记忆仍可按权限搜索，正文按需读取。项目达到整理阈值时有写权限的 Agent 仍可看到完整有效条数和当前阈值。
 
+`GET /api/agent-docs/knowledge` 可在首页传 `kind=memory`、`scope`、完整标题 `q` 和 `read_match=1`，等价于 `memory.search` 的 `read_match:true`。唯一完整匹配会重新核对条目权限和版本并返回一个带 content 的条目，计一次读取。重名或部分匹配返回普通列表。无匹配不自动读取。
+
+`POST /api/agent-docs/knowledge/:scope/revisions` 的个人记忆 write 可选 `preference_signal`。操作 observe 只需现有偏好的 item_id、kind、base_revision、request_id、reason、support 或 conflict 信号及可选 message_id，不改正文。MCP 入口为 `memory.observe`，等价重试沿用请求 ID。共享范围不接受偏好信号，版本或证据冲突返回 409。[个人偏好](tab-memory-and-knowledge.md#个人偏好如何生效)
+
 `memory` 写入可在回执携带 `memory_maintenance`，包括当前写入作用域、有效条数和阈值。Agent 在当前任务内核对同范围候选。使用 `memory.merge` 原子更新一个已发布条目并归档来源。个人来源必须属于当前用户且逐条授权名单一致。没有可合并的条目时，`memory.defer` 用原阈值和原因提交提升。两个动作和 Python `write-knowledge` 共用 `POST /api/agent-docs/knowledge/:scope/revisions` 及原写权限。 [自动精简步骤](../server/src/data/agent-skills/agent-docs/references/knowledge.md#自动精简同主题记忆)
 
 受管 Codex 对话提交可在后台恢复绑定引擎上尚未加载的原线程，轮后投递沿用原输入标识。派发后结果未知时查询原回执。该流程也适用于后台 Channels 汇报。 [渠道调用说明](../server/src/data/agent-skills/agent-docs/references/channels.md#渠道-agent)

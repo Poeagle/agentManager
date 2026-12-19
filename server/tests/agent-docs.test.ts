@@ -754,6 +754,9 @@ it('shares only the selected personal item with approved users across Claude, Co
       const script = fileURLToPath(new URL('../src/data/agent-skills/' + file, import.meta.url));
       return JSON.parse((await promisify(execFile)('python3', [script, ...args], { env, timeout: 5000 })).stdout);
     };
+    expect(await python('granted-claude', 'agent-docs/scripts/platform_api.py','find-knowledge','Personal handoff',
+      '--kind','memory','--scope','private-platform','--read-match'))
+      .toMatchObject({items:[{owner_id:owner,content:'Personal handoff body\n'}]});
     expect(await python('granted-claude', 'platform_skills.py', 'read', 'personal', 'downloaded-handoff', '--owner-id=' + owner))
       .toMatchObject({ content: expect.stringContaining('Downloaded handoff') });
     expect(await call(ownerClient, 'memory', 'grant', { ...privateMemory, recipient_id: outsider }))
@@ -3977,4 +3980,76 @@ it('requires project delete access and rejects permanent removal of Skills', asy
   expect((await call(purge, header('project-editor'), base + '/knowledge/project/revisions')).statusCode).toBe(403);
   expect((await call({ ...purge, kind: 'skill' }, admin)).statusCode).toBe(400);
   expect((await call(purge, admin)).json()).toEqual({ id: change.item_id, deleted: true });
+});
+
+it.each([['dev-one','platformToolInstructions'],['dev-two','platformSkillInstructions']] as const)(
+  'discovers and corrects private preference summaries on %s without crossing session access', async (id, field) => {
+    const headers = header(id);
+    const search = await app.inject({url:base+'/apis',query:{q:'纠正长期偏好'},headers});
+    expect(search.json().endpoints[0].endpoint_id).toBe('POST '+base+'/knowledge/:scope/revisions');
+    const clients = mcpClients(await app.listen({host:'127.0.0.1',port:0}));
+    try {
+      const client = await clients.connect(id);
+      const scope = 'private-project';
+      const data = {action:'add',scope,preference_signal:'explicit',title:'报告使用简短列表',content:'private fixture body',
+        item_id:'reports',description:'写报告时',request_id:'save-pref',reason:'用户明确选择'};
+      const run = (fields:object) => client.callTool({name:'memory',arguments:fields});
+      const launch = async (tabId:string) => JSON.stringify(await sessionPlatformTools(manager.getSession(tabId)!));
+      expect((await run({...data,scope:'project'})).structuredContent).toMatchObject({status_code:400});
+      const inferred = {...data,item_id:'style',title:'默认用简体',description:'文档用字',request_id:'infer-style',preference_signal:'support'};
+      expect((await run(inferred)).structuredContent).toMatchObject({item:{preference:{status:'candidate'}}});
+      const evidence = {action:'observe',item_id:'style',scope,request_id:'style-next',base_revision:1,
+        preference_signal:'support',reason:'独立的新依据'};
+      const promoted = await run(evidence);
+      expect(promoted.structuredContent).toMatchObject({item:{revision:2,preference:{status:'stable',support:2}}});
+      expect(await run(evidence)).toEqual(promoted);
+      expect(await launch(id)).toContain(inferred.title);
+      expect((await run({...evidence,base_revision:2,request_id:'style-conflict',preference_signal:'conflict',
+        reason:'与推断冲突'})).structuredContent).toMatchObject({item:{revision:3,preference:{status:'disputed'}}});
+      expect(await launch(id)).not.toContain(inferred.title);
+      expect((await run({action:'read',scope,item_id:'style'})).structuredContent).toMatchObject({content:inferred.content+'\n'});
+      const saved = await run(data);
+      expect(saved.structuredContent).toMatchObject({item:{preference:{status:'explicit'}}});
+      expect(await run(data)).toEqual(saved);
+      const direct = {action:'search',scope,read_match:true,query:data.title};
+      expect((await run(direct)).structuredContent).toMatchObject({items:[{content:data.content+'\n',agent_read_count:1}]});
+      expect((await run({...direct,query:'报告'})).structuredContent).toMatchObject({items:[{agent_read_count:1}]});
+      expect(JSON.stringify((await run({...direct,query:'报告'})).structuredContent)).not.toContain(data.content);
+      expect((await run({...direct,offset:1})).structuredContent).toMatchObject({status_code:400});
+      const prompt = (await sessionPlatformTools(manager.getSession(id)!))[field]!;
+      expect(prompt).toContain('"preferences":{"private-project":[{"id":"reports","summary":"报告使用简短列表"}]}');
+      expect(prompt).not.toContain('private fixture body');
+      expect(await launch('different-project')).not.toContain(data.title);
+      expect(await launch('different-owner')).not.toContain(data.title);
+      const update = {...data,action:'update',base_revision:1,title:'报告使用长表格',request_id:'new-default'};
+      expect((await run(update)).structuredContent).toMatchObject({item:{revision:2,preference:{status:'explicit'}}});
+      expect((await run({...update,request_id:'old-update'})).structuredContent).toMatchObject({status_code:409});
+      expect(await launch(id)).not.toContain(data.title);
+      expect(await launch(id)).toContain(update.title);
+      tab('shared-pref',owner);
+      getDb().prepare("INSERT INTO session_user_access(session_id,user_id,level) VALUES('shared-pref',?,'read')").run(other);
+      expect(await launch('shared-pref')).not.toContain(update.title);
+      const denied = await clients.connect('shared-pref');
+      expect((await denied.callTool({name:'memory', arguments:{...direct,query:update.title}})).structuredContent)
+        .toMatchObject({items:[]});
+      expect((await denied.callTool({name:'memory', arguments:update})).structuredContent).toMatchObject({status_code:403});
+      expect((await run({action:'read',scope,item_id:'reports'})).structuredContent)
+        .toMatchObject({item:{revision:2,title:update.title,preference:{support:1}}});
+    } finally { await clients.close(); }
+  });
+
+it('declines to auto-read ambiguous titles even when the result page holds only one memory', async () => {
+  const headers = header('dev-one');
+  for(const item_id of ['first','second']){
+    const saved = await app.inject({method:'POST',url:base+'/knowledge/project/revisions',headers,payload:{
+      operation:'write',kind:'memory',base_revision:0,item_id,request_id:item_id,title:'同一标题',
+      description:'查看条件',content:'body-'+item_id,reason:'independent items',
+    }});
+    expect(saved.statusCode).toBe(200);
+  }
+  const result = await app.inject({url:base+'/knowledge',headers,query:{
+    scope:'project',kind:'memory',read_match:'1',q:'同一标题',limit:1,
+  }});
+  expect(result.json()).toMatchObject({items:[{agent_read_count:0}],next_offset:1});
+  expect(result.json().items[0]).not.toHaveProperty('content');
 });

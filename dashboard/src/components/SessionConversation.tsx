@@ -2655,7 +2655,7 @@ export function SessionConversation({
                   </div>
                 </div>
               )}
-              {!loading && canRead && !messages.length && !archive.items.length && !channelMessages?.length && (
+              {!loading && canRead && !messages.length && (imported || !archive.items.length) && !channelMessages?.length && (
                 <div className="session-chat-empty">
                   {imported ? <p>已从 {imported.source_label} 切换到 {controls?.agent?.label}，{imported.history_bytes
                     ? `已带入${imported.mode==='full'?'完整':'简要'}历史。` : '当前会话为空。'}</p> : <>

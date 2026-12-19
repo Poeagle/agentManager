@@ -86,6 +86,7 @@ def parse_args():
     knowledge.add_argument("--scope", choices=["project", "platform", "private-project", "private-platform"])
     knowledge.add_argument("--project-id", help="Read an accessible project")
     knowledge.add_argument("--kind", choices=["memory", "skill"])
+    knowledge.add_argument("--read-match", action="store_true", help="Return content for a unique scoped memory title")
     knowledge.add_argument("--limit", type=int, choices=range(1, 51))
     knowledge.add_argument("--offset", type=int, help="Pass next_offset with the same search filters")
     read_knowledge = commands.add_parser("read-knowledge", help="Read one visible knowledge item")
@@ -96,7 +97,7 @@ def parse_args():
     read_knowledge.add_argument("--owner-id", metavar="VALUE", help="Use --owner-id=VALUE for IDs beginning with a hyphen. Owner ID of an item granted to you")
     read_knowledge.add_argument("--history", action="store_true", help="Include current metadata and any retained pre-merge memory revision")
     read_knowledge.add_argument("--revision", type=int, help="Current change number or retained pre-merge memory revision with --history")
-    write = commands.add_parser("write-knowledge", help="Write, archive or restore knowledge, merge or permanently delete memory, or defer a memory review from JSON stdin")
+    write = commands.add_parser("write-knowledge", help="Write, observe, archive, restore, merge, purge or defer from JSON stdin. Private memory writes accept preference_signal (support, conflict, explicit, clear)")
     write.add_argument("--scope", choices=["project", "platform", "private-project", "private-platform"], default="project")
     for command in ("list-knowledge-access", "set-knowledge-access"):
         access = commands.add_parser(command, help="Manage read access to a personal item you own")
@@ -241,7 +242,7 @@ def make_request(args):
         return route, "", json.dumps({"base_revision": args.base_revision}).encode()
     elif command == "find-knowledge":
         route = "/knowledge"
-        query = {key: value for key, value in {"q": args.query, "scope": args.scope, "kind": args.kind, "limit": args.limit,
+        query = {key: value for key, value in {"read_match": 1 if args.read_match else None, "q": args.query, "scope": args.scope, "kind": args.kind, "limit": args.limit,
                  "project_id": args.project_id, "offset": args.offset}.items() if value is not None}
     elif command == "read-knowledge":
         if not args.item_id or args.item_id in (".", ".."):

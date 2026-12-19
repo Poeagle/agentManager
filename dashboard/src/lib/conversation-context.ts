@@ -44,6 +44,15 @@ export function memoryTitleMarkdown(body: string) {
       const bullets = values.map(title => '- ' + inlineMarkdown(title));
       return [`### ${heading}\n\n${bullets.join('\n')}`];
     });
+    const preferences = titles.preferences;
+    if (preferences && typeof preferences === 'object') {
+      for (const scope of ['private-project','private-platform'] as const) {
+        const items = (preferences as Record<string,unknown>)[scope];
+        if (!Array.isArray(items)) continue;
+        const defaults = items.flatMap(item => typeof item?.summary === 'string' ? ['- ' + inlineMarkdown(item.summary)] : []);
+        if (defaults.length) groups.push('### ' + memoryTitleHeadings[scope] + '偏好\n\n' + defaults.join('\n'));
+      }
+    }
     return [...(groups.length ? groups : ['暂无可用的记忆标题。']), lines.slice(1).join('\n')].join('\n\n');
   } catch {
     return body;

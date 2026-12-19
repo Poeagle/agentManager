@@ -360,6 +360,7 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
   await expect(knowledge.getByText('暂无匹配条目')).toBeVisible();
   await knowledge.getByLabel('知识可见性').selectOption('private');
   await knowledge.getByRole('button', { name: '新建记忆' }).click();
+  await create.getByLabel('长期偏好').selectOption('explicit');
   await create.getByLabel('条目 ID').fill('personal-directory');
   await create.getByLabel('标题', { exact: true }).fill('个人交付目录');
   await create.getByLabel('用途', { exact: true }).fill('查询个人交付位置。');
@@ -367,6 +368,7 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
   await create.getByLabel('变更原因与验证依据').fill('验证全平台个人可见性。');
   await create.getByRole('button', { name: '保存', exact: true }).click();
   const privateDetail = page.getByRole('dialog', { name: '个人交付目录', exact: true });
+  await expect(privateDetail.getByText(/偏好状态 本人指定 · 支持 1 次/)).toBeVisible();
   const privatePath = await privateDetail.getByLabel('文件路径').textContent();
   expect(privatePath?.endsWith(`/knowledge/platform/${user.id}/memory/personal-directory.md`)).toBe(true);
   await privateDetail.getByRole('button', { name: '关闭个人交付目录' }).click();

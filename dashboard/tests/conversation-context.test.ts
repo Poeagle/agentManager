@@ -170,3 +170,14 @@ describe('native automatic context',()=>{
   expect(groupConversationProgress([summary])).toEqual([{kind:'message',id:'summary',message:summary}]);
  });
 });
+
+it('separates owner preference summaries from titles and escapes embedded Markdown', () => {
+  const body = 'titles\n' + JSON.stringify({project:['安全规则'],preferences:{'private-project':[
+    {id:'reports',summary:'报告用 **Markdown**'},null,{summary:13}
+  ]}});
+  const result = memoryTitleMarkdown(body);
+  expect(result).toContain('### 项目个人偏好');
+  expect(result).toContain('报告用 \\*\\*Markdown\\*\\*');
+  expect(result).toContain('安全规则');
+  expect(result).not.toContain('13');
+});

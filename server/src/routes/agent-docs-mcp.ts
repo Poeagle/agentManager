@@ -11,7 +11,7 @@ import { tabMemoryLimits } from '../services/tab-conversation-memory.js';
 import { isValidSkillName, platformSkillSources } from '../services/platform-skills.js';
 import { MEMORY_BODY_GUIDANCE, SKILL_BODY_GUIDANCE } from '../shared/conversation-context.js';
 import { archiveOffset, archiveSearchConflict, archiveSearchFields, collaborationInputs, inputErrorFields, knowledgeChangeFields, knowledgePageSize,
-  knowledgeScope, knowledgeWriteFields, searchText, memoryDeferFields, memoryMergeSources, memoryId, platformInvocation, positiveRevision, scheduledTaskFields, scheduledWrite, searchTextOrEmpty, tabId } from './agent-docs-inputs.js';
+  knowledgeScope, knowledgeWriteFields, preferenceSignal, searchText, memoryDeferFields, memoryMergeSources, memoryId, platformInvocation, positiveRevision, scheduledTaskFields, scheduledWrite, searchTextOrEmpty, tabId } from './agent-docs-inputs.js';
 
 const contextTab = tabId.optional().describe('For actions requiring a source agent, use an active agent owned by this platform user. Find it with agents.list. Keep the same context when looking up receipts.');
 const channelContext = z.looseObject({ context_tab_id: contextTab });
@@ -64,10 +64,11 @@ const actionContracts = {
     seal_batch: actionFields(['batch_id', 'request_id']),
   },
   memory: {
-    search: knowledgeSearch,
+    search: actionFields([], [...knowledgeSearch.optional, 'read_match']),
     read: actionFields(['item_id'], knowledgeRead),
-    add: actionFields([...knowledgeWrite, ...knowledgeBody], [...knowledgeWriteOptions, 'base_revision', 'startup']),
-    update: actionFields([...knowledgeExisting, ...knowledgeBody], [...knowledgeWriteOptions, 'startup']),
+    add: actionFields([...knowledgeWrite, ...knowledgeBody], [...knowledgeWriteOptions, 'base_revision', 'startup', 'preference_signal']),
+    update: actionFields([...knowledgeExisting, ...knowledgeBody], [...knowledgeWriteOptions, 'startup', 'preference_signal']),
+    observe: actionFields([...knowledgeExisting, 'scope', 'preference_signal'], ['message_id']),
     delete: actionFields(knowledgeExisting, ['scope', 'message_id']),
     purge: actionFields([...knowledgeExisting, 'scope']),
     restore: actionFields([...knowledgeExisting, 'revision'], ['scope', 'message_id']),
@@ -128,17 +129,17 @@ function actionSchema<K extends keyof typeof actionContracts>(tool: K, descripti
 }
 
 const metadata = {
-  query: searchTextOrEmpty.optional().describe('Keyword for search. Omit or use an empty string to list recent items.'),
-  scope: knowledgeScope.optional().describe('project and platform are shared. Personal scopes include your items and items granted to you. Search defaults to all applicable scopes. Shared platform writes require settings write access.'),
-  project_id: tabId.optional().describe('Select an accessible project for search or read. Use the ID from projects.'),
-  owner_id: tabId.optional().describe('For read, use owner_id returned by search or list when another user granted access.'),
+  query: searchTextOrEmpty.optional().describe('Search keyword. Omit to list recent items.'),
+  scope: knowledgeScope.optional().describe('Shared or private scope. Search defaults to all accessible scopes. Platform writes require settings write access.'),
+  project_id: tabId.optional().describe('Accessible project ID for search or read.'),
+  owner_id: tabId.optional().describe('For granted items, read with owner_id from search or list.'),
   recipient_id: tabId.optional().describe('For grant or revoke, use a user ID returned by access.'),
   limit: knowledgePageSize.optional().describe('Search results to return. Defaults to 5.'),
-  offset: z.number().int().nonnegative().optional().describe('Search only. Pass next_offset with the same filters to continue. Omitted next_offset means the last page.'),
-  item_id: knowledgeChangeFields.item_id.optional().describe('Entry ID from search for read, update, delete or restore. Choose a new ID for add or create.'),
+  offset: z.number().int().nonnegative().optional().describe('Continue search with next_offset and unchanged filters.'),
+  item_id: knowledgeChangeFields.item_id.optional().describe('ID from search or a new ID for creation.'),
   revision: positiveRevision.optional().describe('For restore, the current archived revision. Optional for read to require the current revision.'),
   history: z.boolean().optional().describe('Include current metadata, including archived entries. Requires write permission in the scope.'),
-  request_id: knowledgeChangeFields.request_id.optional().describe('Required for writes. Reuse the same ID and arguments to retry an uncertain write.'),
+  request_id: knowledgeChangeFields.request_id.optional().describe('Reuse ID and arguments for uncertain writes.'),
   base_revision: knowledgeChangeFields.base_revision.optional().describe('Current change number for update, delete or restore. Create starts at zero.'),
   reason: knowledgeChangeFields.reason.optional().describe('Required for writes. Explain what changed and the evidence.'),
   message_id: knowledgeChangeFields.message_id.describe('Optional evidence from this agent’s archived conversation.'),
@@ -148,17 +149,19 @@ const metadata = {
   content: knowledgeWriteFields.content.optional().describe('Full Markdown body for add, create or update.'),
 };
 const memory = z.strictObject({
-  action: actionSchema('memory', 'search uses query for a search term. add, update and merge accept optional keywords as entry metadata. delete archives. Use purge only on an explicit request to permanently delete a specific memory. Restore uses an archived or retained pre-merge revision. For defer take scope and threshold from the maintenance receipt. Access lists eligible recipients of your personal item.'),
+  action: actionSchema('memory', 'search uses query. delete archives, purge requires explicit user approval for permanent deletion. restore uses archive or retained pre-merge revision. defer uses maintenance receipt. access lists eligible recipients.'),
   ...metadata,
-  revision: positiveRevision.optional().describe('For restore, select the current archive or the retained pre-merge revision. For read, use history=true to access a retained revision.'),
+  revision: positiveRevision.optional().describe('Restore archive or retained pre-merge revision. Read retained revision with history=true.'),
   history: z.boolean().optional().describe('Return current metadata and the latest retained pre-merge revision when available. Requires write permission in this scope.'),
   keywords: metadata.keywords.describe('Optional entry tags for add, update and merge. For search, pass query.'),
+  read_match: z.boolean().optional().describe('Search a full memory title in one scope. Return content only for a unique exact match.'),
+  preference_signal: preferenceSignal.optional().describe('Private add/update. Title is default. observe adds support/conflict without body. explicit sets/corrects it, support adds evidence, conflict suspends inference, clear unsets. Skip temporary requests.'),
   merge_sources: memoryMergeSources.optional().describe('For merge, provide the other current memory IDs and revisions from the same scope.'),
   threshold: memoryDeferFields.threshold.optional().describe('For defer, use the threshold returned in memory_maintenance.'),
   description: metadata.description.describe('One sentence describing when the memory applies. Required for add and update.'),
   content: metadata.content.describe(`Complete Markdown body for add or update. ${MEMORY_BODY_GUIDANCE}`),
   reason: metadata.reason.describe('Required for writes. Briefly record what changed and its source or evidence.'),
-  startup: knowledgeWriteFields.startup.optional().describe('Deprecated compatibility field. New conversations discover published memory titles automatically.'),
+  startup: knowledgeWriteFields.startup.optional().describe('Deprecated. Startup discovery is automatic.'),
 });
 const skill = z.strictObject({
   action: actionSchema('skill', 'list shows the agent catalog; search finds published Skills. read, access, grant and revoke identify a catalog Skill with source and skill_id or a published item with scope and item_id. Only read accepts file. Restore uses the archived revision.'),
@@ -308,7 +311,8 @@ function knowledgeAction(call: TabApi, kind: 'memory' | 'skill', input: z.infer<
   }
   if (action === 'purge' && !input.scope) return invalid('永久删除需要显式 scope', ['scope']);
   if (action === 'merge' && (!mergeSources || !input.scope)) return invalid('合并需要同一 scope 的 merge_sources', ['scope', 'merge_sources']);
-  if (action === 'search') return call('GET', root, { kind, scope: input.scope, project_id, q: input.query, limit: input.limit, offset: input.offset });
+  if (action === 'search') return call('GET', root, { kind, scope: input.scope, project_id, q: input.query, limit: input.limit, offset: input.offset,
+    read_match: 'read_match' in input && input.read_match ? 1 : undefined });
   if (!item_id) return invalid('需要 item_id', ['item_id']);
   if (action === 'read') return call('GET', `${root}/${selectedScope}/${kind}/${item_id}`, {
     project_id, owner_id, revision, history: input.history ? 1 : undefined,
@@ -316,6 +320,10 @@ function knowledgeAction(call: TabApi, kind: 'memory' | 'skill', input: z.infer<
   const creating = action === 'add' || action === 'create';
   if (creating ? (base_revision ?? 0) !== 0 : !base_revision) {
     return invalid(creating ? '新建条目的 base_revision 必须为 0' : '需要当前条目的 base_revision', ['base_revision']);
+  }
+  if (action === 'observe' && 'preference_signal' in input) {
+    return call('POST', path, undefined, { request_id, item_id, kind, base_revision, reason, message_id,
+      operation:'observe', preference_signal:input.preference_signal });
   }
   const required = action === 'restore' ? {request_id, reason, revision} : action === 'delete' || action === 'purge' ? {request_id, reason}
     : {request_id, reason, title, description, content};
@@ -328,6 +336,7 @@ function knowledgeAction(call: TabApi, kind: 'memory' | 'skill', input: z.infer<
   if (action === 'restore') return call('POST', path, undefined, { ...base, operation: 'restore', revision });
   return call('POST', path, undefined, {
     ...base, operation: action === 'merge' ? 'merge' : 'write', title, description, content, keywords,
+    ...('preference_signal' in input && { preference_signal: input.preference_signal }),
     ...(mergeSources && { merge_sources: mergeSources }), ...('startup' in input && { startup: input.startup }),
   });
 }
@@ -482,7 +491,7 @@ function agentCapabilityRegistry(call: TabApi) {
     annotations: { openWorldHint: false },
   }, input => agentsAction(call, input));
   register('memory', {
-    description: 'Find, read or update user-private or shared memory. Use search with query and scope to find a startup title or task words, then read the selected item_id. Before adding, search for a matching item and update it in place. If a write returns memory_maintenance, review same-scope duplicates once in the current task; merge only equivalent entries and defer when no safe match exists. Use project_id for another accessible project.',
+    description: 'Find, read or update user-private or shared memory. Search before adding, update matching items in place. Use read_match with a scoped title or read the selected item_id. On memory_maintenance, merge equivalent entries or defer.',
     inputSchema: memory,
     annotations: { openWorldHint: false },
   }, input => knowledgeAction(call, 'memory', input));

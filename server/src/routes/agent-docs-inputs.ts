@@ -1,3 +1,4 @@
+import { preferenceSignals } from '../shared/preference.js';
 import { knowledgeScopes } from '../services/shared-knowledge.js';
 import { z } from 'zod';
 import { agentDocsBatchLimits } from '../services/agent-docs-batches.js';
@@ -190,6 +191,7 @@ export const knowledgeChangeFields = {
   reason: z.string().trim().min(1).max(600),
   message_id: memoryId.optional(),
 };
+export const preferenceSignal = z.enum(preferenceSignals);
 export const memoryMergeSources = z.array(z.strictObject({
   item_id: knowledgeChangeFields.item_id, revision: positiveRevision,
 })).min(1).max(7);

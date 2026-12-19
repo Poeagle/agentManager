@@ -1,3 +1,4 @@
+import type { Preference, PreferenceSignal } from '../../../server/src/shared/preference';
 import { fetchJSON } from './api';
 
 export type KnowledgeScope = 'platform' | 'project' | 'private-platform' | 'private-project';
@@ -9,6 +10,7 @@ export type KnowledgeKind = 'memory' | 'skill';
 export type KnowledgeEntry = {
   id: string; kind: KnowledgeKind; title: string; description: string; keywords: string[];
   revision: number; archived: boolean; published_at: string;
+  preference?: Preference;
   agent_read_count?: number;
   reason?: string; source?: KnowledgeSource; preview?: string;
   owner_id?: string; owner_name?: string;
@@ -28,7 +30,7 @@ export type LegacyKnowledgeDraft = {
 export type KnowledgeChange = {
   request_id: string; kind: KnowledgeKind; item_id: string; base_revision: number; reason: string;
 } & ({
-  operation: 'write'; title: string; description: string; keywords: string[]; content: string;
+  operation: 'write'; preference_signal?: PreferenceSignal; title: string; description: string; keywords: string[]; content: string;
 } | { operation: 'archive' } | { operation: 'restore'; revision: number });
 export type TabKnowledgeChange = {
   scope: KnowledgeScope; kind: KnowledgeKind; id: string; revision: number; title: string;

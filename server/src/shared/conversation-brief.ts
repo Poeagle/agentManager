@@ -94,9 +94,69 @@ export function parseBriefContext(text: string): {context: BriefContext; input: 
   } catch { return null; }
 }
 
+// Only remove a completed prefix. Keeping a contiguous suffix preserves chronology,
+// references and unfinished work. Uncertain continuations use the original bytes.
+const dependsOnHistory = /上(?:次|一|面|述|文)|刚才|之前|原来|前面|继续|接着|照旧|同样|沿用|按照|你的|该(?:方案|问题)|那(?:个|些|么)|这(?:个|些|份|次)|\b(?:previous|above|earlier|again|that|same|continue|those|it)\b/i;
+const openWork = /待(?:处理|确认|办|验收|授权|解决)|尚未|未(?:完成|通过|解决|部署|验收|修复)|仍(?:需|有)|等待|失败|阻塞|请确认|是否|需要你|[?？]\s*$|\b(?:pending|blocked|awaiting|incomplete|unresolved|failed|unfinished)\b/i;
+
+function topicTerms(input: string) {
+  // Match concrete identifiers and Han trigrams, ignoring routine request verbs.
+  const words = new Set<string>();
+  for (const [part] of input.toLowerCase().matchAll(/[a-z0-9][a-z0-9_-]{3,}|\p{Script=Han}{3,}/gu)) {
+    if (/^[a-z0-9]/.test(part)) {
+      if (!/^(please|could|would|what|with|from|about|this|have|help|check|investigate)$/.test(part)) words.add(part);
+    } else {
+      for (let i = 0; i <= part.length - 3; i++) words.add(part.slice(i, i+3));
+    }
+  }
+  return words;
+}
+
+function selectBrief(payload: BriefPayload, context: BriefContext, original: string) {
+  const {turns} = context;
+  const query = payload.input.trim();
+  if (!query || query.length > 1024 || context.truncated || turns.length > BRIEF_TURN_LIMIT ||
+    turns.some(t => t.scheduled_task || t.input_ref || t.input_truncated) || (payload.batch?.length ?? 0) > 1) return original;
+
+  const separate = /^(?:新话题|换个?话题|另一个问题|独立任务|new (?:topic|task)\b|unrelated question\b)/i.test(query);
+  const imageTask = !!payload.attachments?.length && /^(?:请|帮我|这个|这张图|你|看看|分析|调研|研究|解读|一下|下|[，。？！\s?])*(?:调研|分析|解读|研究)(?:一下|下)?[。？！\s?]*$/.test(query);
+  if (!imageTask && dependsOnHistory.test(query)) return original;
+  const terms = topicTerms(query);
+  const match = (turn: BriefTurn) => {
+    const text = [turn.input, turn.conclusion, ...(turn.attachments ?? []).map(a=>a.name)].join(' ').toLowerCase();
+    return [...terms].some(term => text.includes(term));
+  };
+  let start = turns.findIndex(t => !t.conclusion || openWork.test(t.conclusion) || match(t));
+  if (start < 0) {
+    if (separate) start = turns.length;
+    else if (imageTask && original.length > 1600) start = turns.length - 1;
+    else if (query.length >= 12 && /^(?:请|帮我|麻烦)?(?:调研|分析|设计|编写|撰写|实现|制作|生成|研究|比较|解释|调查|research |write |design |implement |compare )/i.test(query)) {
+      // A self-contained request with no lexical overlap may still be related.
+      // Keep the questions and result excerpts as cues for archive lookups.
+      const compact = turns.map(turn => ({...turn, conclusion:excerpt(turn.conclusion!, 240)}));
+      if (!compact.some((t,i)=>t.conclusion !== turns[i].conclusion)) return original;
+      const preview = START + JSON.stringify({...context,turns:compact,truncated:true}) + GUIDED_END;
+      return bytes(preview) < bytes(original) ? preview : original;
+    } else return original;
+  }
+  while (start > 0 && start < turns.length && dependsOnHistory.test(turns[start].input)) start--;
+  if (start <= 0 && !imageTask) return original;
+  const kept = turns.slice(start);
+  let clipped = false;
+  if (imageTask && kept.length === 1 && kept[0].conclusion && !openWork.test(kept[0].conclusion) && !match(kept[0])) {
+    const conclusion = excerpt(kept[0].conclusion, 320);
+    clipped = conclusion !== kept[0].conclusion;
+    kept[0] = {...kept[0], conclusion};
+  }
+  const result: BriefContext = {...context, turns: kept, omitted_turns: context.omitted_turns + start, truncated: clipped};
+  const selected = START + JSON.stringify(result) + GUIDED_END;
+  return bytes(selected) < bytes(original) ? selected : original;
+}
+
 export function prependBriefPayload(payload: BriefPayload, prefix: string): BriefPayload {
   const parsed = parseBriefContext(prefix);
   if (!parsed || parsed.input || parsed.prefixLength !== prefix.length) throw Error('保存的简要历史无法读取，请检查原会话。');
+  prefix = selectBrief(payload, parsed.context, prefix);
   if (bytes(prefix + payload.input) > MAX_INPUT_BYTES) throw Error('当前草稿过长，无法携带简要历史；请缩短草稿后重试。');
   return {
     input: prefix + payload.input,

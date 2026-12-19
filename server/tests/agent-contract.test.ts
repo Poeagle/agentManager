@@ -7,7 +7,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.163.0');
+    expect(contract.version).toBe('3.164.0');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/new-conversation')?.request)
       .toMatchObject({brief:{type:'boolean', required:false}});
     for (const path of ['/api/scheduled-tasks/:id/run','/api/agent-docs/messages']) {
@@ -43,12 +43,16 @@ describe('Agent API contract', () => {
       .toContain('system_username');
     expect(contract.endpoints.find(endpoint => endpoint.method === 'POST' && endpoint.path === '/api/agent-docs/scheduled-tasks'))
       .toMatchObject({ request: { request_id: { required: true }, task: { type: 'object' } } });
-    expect(contract.endpoints.find(endpoint => endpoint.path === '/api/agent-docs/knowledge')?.request).toHaveProperty('project_id');
+    expect(contract.endpoints.find(endpoint => endpoint.path === '/api/agent-docs/knowledge')?.request)
+      .toMatchObject({project_id:expect.any(Object),read_match:{type:'1',required:false}});
     expect(contract.endpoints.find(endpoint => endpoint.path === '/api/agent-docs/knowledge')).toMatchObject({
       request: { offset: { default: 0 } }, response: { next_offset: expect.any(String) },
     });
     expect(contract.endpoints.find(endpoint => endpoint.method === 'GET' && endpoint.path === '/api/agent-docs/feedback'))
       .toMatchObject({ request: { time_field: { default: 'created_at', type: expect.stringContaining('updated_at') } } });
+    expect(contract.endpoints.find(e => e.path === '/api/agent-docs/knowledge/:scope/revisions')).toMatchObject({
+      keywords: expect.arrayContaining(['纠正长期偏好']), request: { preference_signal: { required:false } },
+    });
     expect(contract.endpoints.find(endpoint => endpoint.path === '/api/agent-docs/knowledge/:scope/revisions')?.request?.revision.description)
       .toContain('pre-merge');
     expect(contract.endpoints.find(endpoint => endpoint.path === '/api/agent-docs/messages')?.description).toContain('result_already_reported');

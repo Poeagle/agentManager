@@ -66,6 +66,21 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('conversation send transaction', () => {
+  it.each(['claude','codex'] as const)('shows the imported context on %s even with earlier archive rows',async agent=>{
+    vi.mocked(api.agent.controls).mockResolvedValue({...controls,engine_transfer:{
+      source_label:agent==='claude'?'Codex':'Claude',mode:'full',history_bytes:128,
+    }});
+    vi.spyOn(api.agent,'previousConversations').mockResolvedValue({state:'ready',before:null,rows:[
+      {id:'1-a',timestamp:null,kind:'user',text:'上次的问题'},
+      {id:'end-1',timestamp:null,kind:'switch'},
+    ]});
+    await mount({...session,created_by_user_id:'local',cli_type:agent,native_session_id:'native'});
+    expect(await screen.findByRole('separator',{name:'会话切换'})).toBeVisible();
+    expect(screen.getByText('上次的问题')).toBeVisible();
+    expect(await screen.findByText(/已带入完整历史/)).toBeVisible();
+    expect(screen.queryByText('还没有对话记录。')).toBeNull();
+  });
+
   it('loads earlier archive rows even when scrolling during a pending cleanup refresh',async()=>{
     const read = vi.spyOn(api.agent,'previousConversations')
       .mockResolvedValueOnce({state:'pending',before:'end-1',rows:[{id:'end-1',timestamp:null,kind:'new'}]})

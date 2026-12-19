@@ -46,3 +46,26 @@ Agent 收到的实时通知列出变更条目的 `scope`、`kind`、`id`、`oper
 按用途和受众选择作用域。个人范围使用 `write-knowledge --scope private-platform` 或 `--scope private-project`，权限以当前用户的 Agent API 写权限为准。确认经验适用于所有项目并有平台设置写权限时可使用 `write-knowledge --scope platform`，或从「Skills → 共享知识」推广现有项目条目。对话历史加载后 agent 在相应轮次显示保存动作和条目名。空会话的记录可从共享知识查看。当前卡片和详情展示固定正文路径。Skill 目录可浏览 `SKILL.md` 及同目录中的参考文件和脚本。旧版待审核内容可从「旧版草稿」读取和保存。
 
 收到 `memory_maintenance` 时按[整理流程](knowledge.md)核对。
+
+## 长期偏好与纠正
+
+仅在本人 `private-project` 或 `private-platform` 的 `memory.add / update / observe` 传 `preference_signal`。先搜同一主题，读本人的当前条目。标题写成带适用条件的一句默认做法，用正文保留细节。临时要求只用于本次，不写证据。项目硬规则、授权和一般事实仍写普通记忆。
+
+| 情形 | 信号和验收 |
+|---|---|
+| 用户明确长期要求或纠正 | `explicit` 写入最新结论，立即生效。明确偏好不自动过期或降权 |
+| 重复行为提供独立依据 | `support` 首次为 candidate，第二次为 stable |
+| 推断与新证据冲突 | `conflict` 暂停使用，状态 disputed。再次积累两次独立支持可恢复 |
+| 用户撤销默认设置 | `clear` 更新标题和正文，移除偏好属性，保留普通记忆。条目整体失效用归档 |
+
+对已有推断偏好用 `memory.observe` 只提交新证据，原文和关键词保持不变。第二次独立选择先列结论时，可提交 `{"action":"observe","scope":"private-project","item_id":"report-order","base_revision":1,"request_id":"report-order-check2","preference_signal":"support","reason":"第二次独立选择先列结论"}`。只接受 support 或 conflict，返回最新 revision 和偏好状态，无需再交正文。备用命令用 `write-knowledge`，将 `action` 换为 `operation`，指定 `kind` 为 `memory`，`scope` 用命令行传入。
+
+每次在 reason 写明独立依据，能定位归档消息时附 message_id。相同请求沿用 request_id。重复证据、过期版本或对明确偏好自动降权会返回 409，读回原条目再判断。普通更新改标题会移除偏好分类，需要保留明确偏好时一并传 explicit。
+
+例如用户明确要求后续报告默认使用 Markdown，确认没有同主题记忆后调用 memory。
+
+```json
+{"action":"add","scope":"private-platform","request_id":"reports-default-1","item_id":"report-format","title":"报告默认使用 Markdown","description":"生成报告时适用","content":"默认交付 Markdown 文件，临时指定格式时遵循当次要求。","preference_signal":"explicit","reason":"用户明确指定后续报告的默认格式"}
+```
+
+备用命令 `python3 scripts/platform_api.py write-knowledge --scope private-platform` 从标准输入接收 JSON。把示例中的 action 和 scope 换为 `"operation":"write","kind":"memory","base_revision":0`。读回 item.preference 的 status、support、conflicts 和 last_evidence_at。推断偏好连续 90 天无新依据为 stale，需重新积累支持。候选、争议或过期项只供核查。启动摘要只选本人的已确认偏好，当前要求优先于默认值。

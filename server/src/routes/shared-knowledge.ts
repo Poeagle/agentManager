@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest 
 import { z } from 'zod';
 import { isAdmin, userHasProjectLevel, userOwnsProject, userProjectIds } from '../auth.js';
 import { getDb } from '../db/index.js';
-import { getKnowledge, getLegacyKnowledgeDraft, KnowledgeError, listGrantedKnowledge, listKnowledge, listLegacyKnowledgeDrafts,
+import { knowledgeTitleKey, getKnowledge, getLegacyKnowledgeDraft, KnowledgeError, listGrantedKnowledge, listKnowledge, listLegacyKnowledgeDrafts,
   listTabKnowledgeChanges, withTabKnowledgeChange, readTabKnowledgeChange, saveLegacyKnowledgeDraft, searchTabKnowledge, writeKnowledge,
   changeManagedPersonalKnowledgeGrant, claimPrivateKnowledgeTab, deferMemoryMaintenance, isPrivateKnowledge, isProjectKnowledge, readableKnowledgeScope, resolveKnowledgeScope, permanentlyDeleteMemory, type KnowledgeChange, type KnowledgeScopeName } from '../services/shared-knowledge.js';
 import { requirePermission, userHasPermission } from '../services/rbac.js';
@@ -15,7 +15,7 @@ import { canReceivePersonalKnowledge, personalKnowledgeRecipients, personalKnowl
 import { recordKnowledgeRead, withKnowledgeReadCounts } from '../services/knowledge-usage.js';
 import { sendSkillPackageResult } from './skills.js';
 
-import { knowledgeChangeFields, knowledgeKind as kind, knowledgePageSize, knowledgeScope, knowledgeWriteFields, memoryDeferFields, memoryMergeSources,
+import { knowledgeChangeFields, knowledgeKind as kind, knowledgePageSize, knowledgeScope, knowledgeWriteFields, preferenceSignal, memoryDeferFields, memoryMergeSources,
   inputErrorFields, positiveDecimal, positiveRevision as revision, searchText, searchTextOrEmpty, tabId as safeId } from './agent-docs-inputs.js';
 
 const draftId = z.string().regex(/^[a-f0-9]{32}$/);
@@ -32,12 +32,12 @@ const detailQuery = z.object({ ...selector, revision: revisionQuery, owner_id: s
 const fileQuery = { file: z.string().max(500).optional(), download: z.literal('1').optional() };
 const agentDetail = z.object({ revision: revisionQuery, history: z.literal('1').optional(), project_id: safeId.optional(), owner_id: safeId.optional() }).strict();
 const changeParams = itemParams.extend({ tabId: safeId, scope: selector.scope, revision: revisionQuery });
-const abilityQuery = z.object({ scope: knowledgeScope.optional(), project_id: safeId.optional(), ...browse, offset: listOffset,
+const abilityQuery = z.object({ read_match: z.literal('1').optional(), scope: knowledgeScope.optional(), project_id: safeId.optional(), ...browse, offset: listOffset,
   q: searchTextOrEmpty.optional(), limit: browse.limit.default(5) }).strict();
 const changeBase = { ...knowledgeChangeFields, kind };
 const writeFields = { ...knowledgeWriteFields, keywords: knowledgeWriteFields.keywords.default([]), startup: knowledgeWriteFields.startup.default(false) };
 const change = z.discriminatedUnion('operation', [
-  z.object({ ...changeBase, operation: z.literal('write'), ...writeFields }).strict(),
+  z.object({ ...changeBase, operation: z.literal('write'), ...writeFields, preference_signal: preferenceSignal.optional() }).strict(),
   z.object({ ...changeBase, operation: z.literal('archive') }).strict(),
   z.object({ ...changeBase, operation: z.literal('restore'), revision }).strict(),
 ]);
@@ -45,6 +45,8 @@ const purge = z.strictObject({ ...knowledgeChangeFields, kind: z.literal('memory
 const browserChange = z.discriminatedUnion('operation', [...change.options, purge]);
 const agentChange = z.discriminatedUnion('operation', [
   ...browserChange.options,
+  z.strictObject({ ...changeBase, kind:z.literal('memory'), operation:z.literal('observe'),
+    preference_signal:z.enum(['support','conflict']) }),
   z.strictObject({ ...changeBase, kind: z.literal('memory'), operation: z.literal('merge'), ...writeFields, merge_sources: memoryMergeSources }),
   z.strictObject({ operation: z.literal('defer'), ...memoryDeferFields }),
 ]);
@@ -286,8 +288,27 @@ export function registerAgentKnowledgeRoutes(app: FastifyInstance, scopeFor: (re
     const query = parse(abilityQuery, req.query);
     const actor = scopeFor(req);
     const projectId = knowledgeReadProject(actor, query.project_id, query.scope);
-    return searchTabKnowledge(projectId, { ...query, projectOnly: !!query.project_id },
-      actor.privateKnowledgeAllowed === false ? undefined : actor.userId, actor.source?.id);
+    const userId = actor.privateKnowledgeAllowed === false ? undefined : actor.userId;
+    if (query.read_match && (!query.scope || !query.q || query.offset || query.kind !== 'memory'))
+      throw new KnowledgeError(400, '按标题直读需要记忆作用域、完整标题和首页');
+    // Examine at least two matches even for limit=1. Never guess the owner
+    // of a title shared by a personal and a granted memory.
+    const page = await searchTabKnowledge(projectId, { ...query, projectOnly: !!query.project_id,
+      limit: query.read_match ? Math.max(2, query.limit) : query.limit }, userId, actor.source?.id);
+    if (!query.read_match) return page;
+    const [hit, next] = page.items;
+    const key = knowledgeTitleKey(query.q!);
+    if (!hit || knowledgeTitleKey(hit.title) !== key || (next && knowledgeTitleKey(next.title) === key)) {
+      return page.items.length > query.limit ? {items:page.items.slice(0,query.limit),next_offset:query.limit} : page;
+    }
+    const ownerId = 'owner_id' in hit && typeof hit.owner_id === 'string' ? hit.owner_id : undefined;
+    const target = await readableKnowledgeScope(hit.scope, 'memory', hit.id, projectId, userId, ownerId);
+    const entry = target && await getKnowledge(target, 'memory', hit.id);
+    if (!target || !entry || entry.item.revision !== hit.revision ||
+      ('userId' in target && actor.source && !claimPrivateKnowledgeTab(actor.source.id, actor.userId)))
+      throw new KnowledgeError(409, '记忆或访问权已变化，请重新查找');
+    return { items:[{...hit, content:entry.content, agent_read_count:req.method === 'GET'
+      ? recordKnowledgeRead(target,'memory',hit.id) : hit.agent_read_count}] };
   }));
 
   app.get('/knowledge/:scope/:kind/:id', (req, reply) => respond(reply, async () => {

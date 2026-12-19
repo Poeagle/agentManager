@@ -186,7 +186,7 @@ const entries = [
     ['GET /api/knowledge/tabs/:tabId/changes', '查询 agent 对共享记忆或 Skill 的改动'],
     ['GET /api/knowledge/tabs/:tabId/changes/:scope/:kind/:id/:revision', '查看某次共享资料改动的详情'],
     ['GET /api/knowledge/tabs/:tabId/changes/:scope/skill/:id/:revision/files', '读取或下载某次改动关联的 Skill 文件', 'Query: file?, download?', 'http'],
-    ['POST /api/knowledge/revisions', '新增、更新、归档或恢复共享记忆和 Skill', 'Body: scope, project_id?, kind, id, action, base_revision, reason, content?'],
+    ['POST /api/knowledge/revisions', '新增、更新、归档或恢复共享记忆和 Skill', 'Query: scope, project_id?; Body: request_id, kind, item_id, operation, base_revision, reason, content?, preference_signal? (private memory write)'],
     ['GET /api/knowledge/drafts', '列出可恢复的共享资料草稿', 'Query: scope?, project_id?, kind?'],
     ['GET /api/knowledge/drafts/:id', '查看共享资料草稿内容', 'Query: scope?, project_id?, kind?'],
     ['POST /api/knowledge/drafts/:id/save', '恢复并保存共享资料草稿', 'Body: scope, project_id?, kind, base_revision, reason'],

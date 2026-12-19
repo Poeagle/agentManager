@@ -27,7 +27,7 @@ const recordGuidance = (includeFeedback: boolean) => [
   '<octoally_record_guidance>',
   '## 重要记录',
   '- **时机** 发现重要信息时及时保存，交付前检查遗漏。符合以下条件就主动记录，核对保存回执，失败时说明原因。',
-  '- **记忆** 用户的长期偏好、影响后续工作的纠正、项目约定和已验证的稳定事实，写成简短记忆并注明依据。先用 memory.search 查找并读取，同主题用 memory.update 原地更新，新主题用 memory.add。个人信息用私有范围。',
+  '- **记忆** 长期偏好、纠正、项目约定和稳定事实附依据。先 memory.search 查读，同主题 memory.update 原地更新，新主题 memory.add。个人信息用私有范围。偏好用 preference_signal，临时例外跳过，仅本人 explicit 或 stable 作默认。',
   '- **技能** 重要做法能标准化、可复验且比短记忆更便于复用时，先查同范围技能，再创建或更新 Skill，写清适用条件、步骤和验收标准。',
   '- **记忆整理** Skill 经复验、完整覆盖且原读者可访问时归档冗余记忆。收到 memory_maintenance 时按 references/knowledge.md 整理，无法安全合并时用 memory.defer。仅在用户明确要求永久删除指定记忆时用 memory.purge。',
   ...(includeFeedback ? [AGENT_FEEDBACK_PROMPT] : []),

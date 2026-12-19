@@ -33,13 +33,13 @@
 
 盘点本项目记忆时省略关键字。查具体主题时使用动作和对象作为关键字。已知条目 ID 时可直接读取。列表返回作用域、类型、ID、用途、当前 `revision` 和 `agent_read_count`。平台上的 Agent 正文读取会增加次数。清理时将读取次数作为重要依据，并核对条目是否仍然适用或已被其他知识覆盖。
 
-新会话的启动目录按作用域列出最多 20 个记忆标题，实际数量受字符预算限制。用标题和对应的 `scope` 查找条目。目录之外的记忆也可用 `memory.search` 按主题检索，单次默认返回 5 条，最多 50 条。结果较多时指定作用域并细化关键词。
+新会话的启动目录按作用域列出最多 20 个记忆标题，实际数量受字符预算限制。按标题直读用 `memory.search`，例如 `{"action":"search","scope":"project","query":"表格窄屏约定","read_match":true}`。只用于首页。唯一完整匹配时直接使用 items[0].content，计一次读取，无需再读。重名或部分匹配时仅返回列表，核对 owner_id 后再读。偏好摘要只作默认参考，遇到冲突或变更通知时查最新版。目录之外的记忆也可用 `memory.search` 按主题检索，单次默认返回 5 条，最多 50 条。结果较多时指定作用域并细化关键词。
 
 ```sh
 python3 scripts/platform_api.py find-knowledge --scope private-platform --kind memory
 python3 scripts/platform_api.py read-knowledge private-platform memory "$item_id"
 python3 scripts/platform_api.py find-knowledge --scope project --kind memory
-python3 scripts/platform_api.py find-knowledge "表格窄屏约定" --scope project --kind memory
+python3 scripts/platform_api.py find-knowledge "表格窄屏约定" --scope project --kind memory --read-match
 python3 scripts/platform_api.py read-knowledge project memory "$item_id"
 python3 scripts/platform_api.py find-knowledge "表格 列宽" --kind skill --limit 3
 python3 scripts/platform_api.py read-knowledge project skill ui-table-layout
