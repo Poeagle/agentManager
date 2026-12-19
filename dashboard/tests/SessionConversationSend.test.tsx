@@ -74,7 +74,8 @@ beforeEach(() => {
   mockBriefRead();
   vi.spyOn(api.agent,'controls').mockResolvedValue(controls);
   vi.spyOn(api.codexEnvironments,'forSession').mockResolvedValue({current:'native',environments:[]});
-  vi.spyOn(api.agent,'checkSend').mockResolvedValue({needs_confirmation:false,token:undefined} as any);
+  vi.spyOn(api.agent,'checkSend');
+  vi.mocked(api.agent.checkSend,{partial:true}).mockResolvedValue({needs_confirmation:false});
   localStorage.clear();
   sessionStorage.clear();
   Socket.latest = undefined as unknown as Socket;
@@ -196,6 +197,46 @@ describe('conversation send transaction', () => {
     expect(await screen.findByText('归档已完成')).toBeVisible();
     expect(read.mock.calls[2][2]).toBe('end-1');
   });
+
+  for(const agent of ['claude','codex'] as const)it.each(['new','brief'] as const)(
+    'follows the sent message as '+agent+' history resizes after %s until the reader scrolls up',async kind=>{
+      const observers=new Map<()=>void,Set<Element>>();
+      vi.stubGlobal('ResizeObserver',class {
+        private targets=new Set<Element>();
+        constructor(private notify:()=>void){observers.set(notify,this.targets);}
+        observe(el:Element){this.targets.add(el);}
+        disconnect(){observers.delete(this.notify);}
+      });
+      vi.spyOn(api.agent,'previousConversations').mockResolvedValue({state:'ready',before:null,rows:[
+        {id:'1-a',timestamp:null,kind:'final',text:'旧图表'},
+        {id:'end-1',timestamp:null,kind},
+      ]});
+      const receipt=deferred<SendResult>();
+      vi.spyOn(api.agent,'sendInput').mockReturnValue(receipt.promise);
+      const view=await mount({...session,created_by_user_id:'local',cli_type:agent,native_session_id:'native'});
+      await screen.findByText('旧图表');
+      const area=view.container.querySelector<HTMLElement>('.session-chat-scroll')!;
+      const feed=area.querySelector('.session-chat-feed')!;
+      const resizeFeed=()=>act(()=>{for(const [notify,targets] of observers)if(targets.has(feed))notify();});
+      let height=1100,top=100;
+      Object.defineProperties(area,{clientHeight:{value:500},scrollHeight:{get:()=>height},
+        scrollTop:{get:()=>top,set:(value:number)=>{top=Math.min(value,height-500);}}});
+      fireEvent.scroll(area);
+      input('分割线后的问题');
+      fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
+      await waitFor(()=>expect(area.scrollTop).toBe(600));
+      height+=400;
+      resizeFeed();
+      expect(area.scrollTop).toBe(1000);
+      area.scrollTop=300;
+      fireEvent.scroll(area);
+      await act(async()=>receipt.resolve({status:'submitted'} as SendResult));
+      await new Promise(resolve=>requestAnimationFrame(resolve));
+      height+=200;
+      resizeFeed();
+      expect(area.scrollTop).toBe(300);
+    },
+  );
 
   it.each(['claude','codex'] as const)('keeps %s archived turns outside the current send and live stream',async agent=>{
     const target:Session={...session,created_by_user_id:'local',cli_type:agent,native_session_id:'native'};

@@ -531,7 +531,10 @@ export function SessionConversation({
     if(composerRef.current.value.mode==='batch'&&!draftRef.current.trim()&&!attachments.hasDraft())void sendBatch();
     else void send();
   }
-  const bottom = useRef<HTMLDivElement>(null);
+  const followBottom = useCallback(() => {
+    const area = list.current;
+    if (area && pinned.current) area.scrollTop = area.scrollHeight;
+  }, []);
   const focusedQuestion = useRef<string | null>(null);
   const timelineRef = useRef(messages);
   timelineRef.current = messages;
@@ -540,10 +543,10 @@ export function SessionConversation({
     nativeId: string | null;
     userId?: string;
   }>({ sessionId: "", nativeId: null });
-  const scrollBottom = () => {
-    pinned.current = true;
+  const scrollBottom = useCallback(() => {
+    if (!pinned.current) return;
     setUnread(false);
-    bottom.current?.scrollIntoView({ block: "nearest" });
+    followBottom();
     const timeline = timelineRef.current,
       lastHuman = timeline.reduce(
         (last, item, index) =>
@@ -571,23 +574,18 @@ export function SessionConversation({
         node.scrollIntoView({ block: "nearest" });
       }
     }
-  };
+  }, [followBottom]);
   const readingKey = JSON.stringify([userId,session.id]);
-  // The composer can grow after history has settled, without a new message.
+  // A restored diagram can finish rendering long after the send receipt.
+  // Follow both the feed and the viewport until the reader scrolls away.
   useLayoutEffect(() => {
     const area = list.current;
     if (!active || !area || typeof ResizeObserver === "undefined") return;
-    let height = area.clientHeight;
-    const observer = new ResizeObserver(() => {
-      const nextHeight = area.clientHeight;
-      if (nextHeight > 0 && nextHeight < height && pinned.current) {
-        area.scrollTop = area.scrollHeight;
-      }
-      height = nextHeight;
-    });
+    const observer = new ResizeObserver(followBottom);
     observer.observe(area);
+    if (area.firstElementChild) observer.observe(area.firstElementChild);
     return () => observer.disconnect();
-  }, [active, readingKey]);
+  }, [active, readingKey, followBottom]);
 
   // Commit the latest turns before mounting older rich content. Keep the
   // same message keys and only follow the bottom while the reader is pinned.
@@ -595,7 +593,7 @@ export function SessionConversation({
     if (!initialHistoryScroll.current || loading) return;
     if (!tailFirst) initialHistoryScroll.current = false;
     if (pinned.current) scrollBottom();
-  }, [loading, messages, tailFirst]);
+  }, [loading, messages, tailFirst, scrollBottom]);
   useEffect(() => {
     if (!tailFirst) return;
     const frame = requestAnimationFrame(() => startTransition(() => setTailFirst(false)));
@@ -897,6 +895,7 @@ export function SessionConversation({
     ended,
     agentNativeId(session),
     refresh,
+    scrollBottom,
   ]);
 
   useEffect(() => {
@@ -1348,7 +1347,7 @@ export function SessionConversation({
       }
       pendingAnswers.current.clear();
     };
-  }, [receiveUpdates, canRead, session.id, session.cli_type, agentNativeId(session), page?.native_id, ended]);
+  }, [receiveUpdates, canRead, session.id, session.cli_type, agentNativeId(session), page?.native_id, ended, scrollBottom]);
 
   const archiveEnabled = canRead && !notificationView && !loading && !hasMore &&
     session.created_by_user_id === userId && !!page?.native_id && page.native_id === agentNativeId(session);
@@ -1436,7 +1435,7 @@ export function SessionConversation({
       setError("");
       if (!cursor.current) cursor.current = conversationHistoryCursor(result.messages);
       requestAnimationFrame(() => {
-        if (list.current)
+        if (!pinned.current && list.current && conversationIdentity.current === identity)
           list.current.scrollTop =
             previousTop + list.current.scrollHeight - previousHeight;
       });
@@ -1675,8 +1674,13 @@ export function SessionConversation({
         persistComposer({draft:"",draftQuote:undefined});
         attachments.take(attachedIds);
       }
+      // Sending supersedes an older page request. A delayed receipt must
+      // respect any navigation that happened after the user pressed Send.
+      pendingScroll.current = null;
+      archiveAnchor.current = null;
       pinned.current = true;
-      requestAnimationFrame(scrollBottom);
+      setUnread(false);
+      requestAnimationFrame(followBottom);
       function acknowledged(status: string) {
         if(fromBatch&&composerRef.current.key===sendStorageKey){const pending=composerRef.current.value.pending;if(pending?.id===clientId)persistComposer({pending:null,entries:composerRef.current.value.entries.filter(e=>!pending.entryIds.includes(e.id))});}
         if(sentBrief&&composerRef.current.key===sendStorageKey&&composerRef.current.value.briefContext?.prefix===sendText.slice(0,prefixLength))persistComposer({briefContext:undefined});
@@ -1705,9 +1709,8 @@ export function SessionConversation({
               }
             : previous,
         );
-        pinned.current = true;
         setRefresh((value) => value + 1);
-        requestAnimationFrame(scrollBottom);
+        requestAnimationFrame(followBottom);
       }
       try {
         const response = accepted
@@ -2055,8 +2058,8 @@ export function SessionConversation({
   const latestKnowledgeChange = changesByInput?.get(null)?.at(-1);
   const latestFeedback = feedbackByInput?.get(null)?.at(-1)?.id;
   useLayoutEffect(() => {
-    if ((latestKnowledgeChange || latestFeedback) && pinned.current) bottom.current?.scrollIntoView({ block: 'nearest' });
-  }, [latestKnowledgeChange, latestFeedback]);
+    if (latestKnowledgeChange || latestFeedback) followBottom();
+  }, [latestKnowledgeChange, latestFeedback, followBottom]);
   const conversationCards = (nextInput: string | null) => {
     const changes = changesByInput?.get(nextInput);
     const records = feedbackByInput?.get(nextInput);
@@ -2169,9 +2172,9 @@ export function SessionConversation({
   useEffect(()=>{
     if(!pendingGroupId)return;
     if(!pinned.current){setUnread(true);return;}
-    const frame=requestAnimationFrame(()=>{if(pinned.current)bottom.current?.scrollIntoView({block:'nearest'});});
+    const frame=requestAnimationFrame(followBottom);
     return ()=>cancelAnimationFrame(frame);
-  },[pendingGroupId,liveProgress.activities]);
+  },[pendingGroupId,liveProgress.activities,followBottom]);
   const runningTool=progressActivities.find(item=>item.status==='running');
   const lastFinished=progressActivities.filter(item=>item.completed_at).sort((a,b)=>Date.parse(b.completed_at!)-Date.parse(a.completed_at!))[0];
   const progressPhase=liveState!=='connected'||reconnectable||(!runningTool&&!lastFinished&&liveProgress.stage==='tools')?'unknown':runningTool?'calling':'waiting';
@@ -2724,10 +2727,8 @@ export function SessionConversation({
   }
   const pendingSince=holding?.startedAt??preparing??nativePending;
   useLayoutEffect(()=>{
-    const area=list.current;
-    if(!pendingSince||!area||!active||!pinned.current)return;
-    area.scrollTo?.({top:area.scrollHeight,behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
-  },[pendingSince,active]);
+    if(pendingSince && active) followBottom();
+  },[pendingSince,active,followBottom]);
 
   return (
     <ConversationImagePreviewRoot active={active} onOpen={navigate}>
@@ -2835,13 +2836,12 @@ export function SessionConversation({
                   </button>
                 </p>
               )}
-              <div ref={bottom} />
             </div>
           </div>
           </ConversationReadingWorkspace>
         </div>
         {unread && (
-          <button className="session-chat-new" onClick={scrollBottom}>
+          <button className="session-chat-new" onClick={() => { pinned.current = true; scrollBottom(); }}>
             <ArrowDown size={14} />
             有新消息
           </button>

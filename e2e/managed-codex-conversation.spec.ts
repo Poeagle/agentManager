@@ -10,9 +10,12 @@ const {WebSocketServer}=require('../server/node_modules/ws') as typeof import('.
 
 import {configureTransferTarget} from './engine-transfer';
 
-for(const scenario of ['managed','legacy','transfer'])test(scenario==='transfer' ? 'Switch engines twice in a project, retaining the draft on reload' : scenario==='legacy'
+for(const scenario of ['managed','legacy','transfer','new','brief'])test(scenario==='new'||scenario==='brief' ?
+  'follows the sent message as archived diagrams finish rendering after '+scenario :scenario==='transfer' ? 'Switch engines twice in a project, retaining the draft on reload' : scenario==='legacy'
   ?'One reload converts a legacy Codex terminal to chat and keeps its draft'
   :'Codex opens a replacement conversation and accepts input without connecting the terminal', async ({page},testInfo) => {
+  const follow=scenario==='brief'||scenario==='new';
+  const chart=['```mermaid','pie','  "第一段" : 33','  "第二段" : 42','  "第三段" : 25','```'].join('\n');
   const legacy=scenario==='legacy';
   const suffix=testInfo.repeatEachIndex ? '-'+testInfo.repeatEachIndex : '';
   const root=join(process.cwd(),'.test-data/e2e');
@@ -44,10 +47,10 @@ for(const scenario of ['managed','legacy','transfer'])test(scenario==='transfer'
         type:'session_meta',timestamp:new Date().toISOString(),payload:{id:threadId,cwd:projectPath,model_provider:'openai'},
       })+'\n'+(scenario==='transfer' && created.length===1 ? ['user_message','task_complete'].map(type=>JSON.stringify({
         type:'event_msg',timestamp:new Date().toISOString(),payload:{type,message:'Earlier request',last_agent_message:'Earlier response'},
-      })+'\n').join(''):scenario==='managed' && created.length===1
+      })+'\n').join(''):(follow||scenario==='managed') && created.length===1
         ? Array.from({length:25},(_,i)=>['user_message','task_complete'].map(type=>JSON.stringify({
           type:'event_msg',timestamp:new Date().toISOString(),
-          payload:{type,message:'归档前的问题 '+i,last_agent_message:'归档前的回答 '+i},
+          payload:{type,message:'归档前的问题 '+i,last_agent_message:follow&&i===24?chart:'归档前的回答 '+i},
         })+'\n').join('')).join(''):''));
     }
     if(method==='thread/fork'){
@@ -142,6 +145,36 @@ for(const scenario of ['managed','legacy','transfer'])test(scenario==='transfer'
       expect(created).toHaveLength(2);
       expect(terminalConnections).toEqual([]);
       expect(sent).toEqual([]);
+      return;
+    }
+    if(follow){
+      const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});
+      const scroll=chat.locator('.session-chat-scroll');
+      const distance=()=>scroll.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop);
+      // Hold the archived chart at placeholder height until after submission.
+      const placeholder=await page.addStyleTag({content:'[data-archive-item] .mermaid-diagram{max-height:48px!important;overflow:hidden}'});
+      await chat.getByRole('button',{name:scenario==='new'?'新开':'简要压缩',exact:true}).click();
+      await expect(chat.getByRole('separator',{name:scenario==='new'?'新开会话':'简要压缩'})).toBeVisible();
+      if(scenario==='new')await chat.getByRole('button',{name:'发送消息',exact:true}).click();
+      await expect.poll(()=>sent.length).toBe(1);
+      const figure=scroll.locator('[data-archive-item] .mermaid-diagram');
+      await figure.locator('.mermaid-diagram-image img').evaluate(async img=>{
+        await (img as HTMLImageElement).decode();
+        await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));
+      });
+      await expect(chat.getByText('新会话里的草稿',{exact:true})).toBeInViewport();
+      const before=await scroll.evaluate(el=>el.scrollHeight);
+      await placeholder.evaluate(el=>el.remove());
+      await expect.poll(()=>scroll.evaluate(el=>el.scrollHeight)).toBeGreaterThan(before+100);
+      await expect.poll(distance,{timeout:2500}).toBeLessThanOrEqual(1);
+      await scroll.evaluate(el=>{el.scrollTop-=300;});
+      await expect.poll(distance).toBeGreaterThan(250);
+      const top=await scroll.evaluate(el=>el.scrollTop);
+      await figure.evaluate(async el=>{
+        el.style.paddingBottom='200px';
+        await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));
+      });
+      expect(await scroll.evaluate(el=>el.scrollTop)).toBeCloseTo(top,0);
       return;
     }
     const open=page.getByRole('button',{name:'新开',exact:true});
