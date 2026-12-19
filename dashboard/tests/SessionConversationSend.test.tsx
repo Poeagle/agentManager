@@ -66,6 +66,44 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('conversation send transaction', () => {
+  it('loads earlier archive rows even when scrolling during a pending cleanup refresh',async()=>{
+    const read = vi.spyOn(api.agent,'previousConversations')
+      .mockResolvedValueOnce({state:'pending',before:'end-1',rows:[{id:'end-1',timestamp:null,kind:'new'}]})
+      .mockImplementationOnce((_id,_native,_before,signal)=>new Promise((_resolve,reject)=>{
+        signal?.addEventListener('abort',()=>reject(new Error('superseded')),{once:true});
+      }))
+      .mockResolvedValue({state:'ready',before:null,rows:[{id:'1-a',timestamp:null,kind:'user',text:'归档已完成'}]});
+    const view=await mount({...session,created_by_user_id:'local'});
+    await waitFor(()=>expect(read).toHaveBeenCalledTimes(2),{timeout:3000});
+    fireEvent.wheel(view.container.querySelector('.session-chat-scroll')!,{deltaY:-100});
+    expect(await screen.findByText('归档已完成')).toBeVisible();
+    expect(read.mock.calls[2][2]).toBe('end-1');
+  });
+
+  it.each(['claude','codex'] as const)('keeps %s archived turns outside the current send and live stream',async agent=>{
+    const target:Session={...session,created_by_user_id:'local',cli_type:agent,native_session_id:'native'};
+    const read=vi.spyOn(api.agent,'previousConversations').mockResolvedValueOnce({state:'ready',before:'end-1',rows:[
+      {id:'2-a',timestamp:null,kind:'user',text:'上一个问题'},
+      {id:'2-b',timestamp:null,kind:'final',text:'上一个答案'},
+      {id:'end-2',timestamp:null,kind:'brief'},
+    ]}).mockResolvedValue({state:'ready',before:null,rows:[
+      {id:'1-a',timestamp:null,kind:'user',text:'最早的问题'},
+      {id:'end-1',timestamp:null,kind:'switch'},
+    ]});
+    const send=vi.spyOn(api.agent,'sendInput').mockResolvedValue({status:'submitted'} as SendResult);
+    await mount(target);
+    expect(await screen.findByRole('separator',{name:'简要压缩'})).toBeVisible();
+    fireEvent.click(screen.getByRole('button',{name:'加载更早的对话'}));
+    expect(await screen.findByText('最早的问题')).toBeVisible();
+    expect(read.mock.calls[1][2]).toBe('end-1');
+    expect(screen.getAllByText('上一个答案')).toHaveLength(1);
+    expect(screen.queryByText('还没有对话记录。')).toBeNull();
+    input('仅发送新需求');
+    fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
+    await waitFor(()=>expect(send).toHaveBeenCalledOnce());
+    expect(send.mock.calls[0][1]).toBe('仅发送新需求');
+  });
+
   it.each(['claude','codex'] as const)('recovers a skipped %s error behind the history cursor and expands it on each notification click', async agent => {
     const target: Session = agent === 'claude' ? {...session, cli_type:agent, codex_session_id:null, claude_session_id:'native'} : session;
     const page = await api.agent.conversation(session.id);
@@ -496,7 +534,7 @@ describe('conversation send transaction', () => {
     await mount(session,newSession);input('这次的新需求');fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
     fireEvent.click(within(await screen.findByRole('dialog',{name:'发送前检查'})).getByRole('button',{name:'简要压缩后发送'}));
     await waitFor(()=>expect(submit).toHaveBeenCalledTimes(2));
-    expect(newSession).toHaveBeenCalledExactlyOnceWith(undefined,'native');
+    expect(newSession).toHaveBeenCalledExactlyOnceWith(undefined,'native',undefined,true);
     const sent=submit.mock.calls[1][1],brief=parseBriefContext(sent)!;
     expect(brief.input).toBe('这次的新需求');expect(brief.context.turns.map(turn=>turn.input)).toEqual(['旧需求 2','旧需求 3','旧需求 4','旧需求 5','旧需求 6']);
     expect(sent).toContain(CONVERSATION_HISTORY_HINT);
@@ -559,7 +597,7 @@ describe('conversation send transaction', () => {
     }else{
       await waitFor(()=>expect(submit).toHaveBeenCalledTimes(2));
       expect(cursors).toEqual([undefined,'stale',undefined]);
-      expect(newSession).toHaveBeenCalledExactlyOnceWith(undefined,'native');
+      expect(newSession).toHaveBeenCalledExactlyOnceWith(undefined,'native',undefined,true);
       const brief=parseBriefContext(submit.mock.calls[1][1]);
       expect(brief?.context.turns).toEqual([{input:'恢复后的历史'}]);
       expect(brief?.input).toBe('自动发送的原草稿');

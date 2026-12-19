@@ -50,7 +50,7 @@ function ChannelSession({chat, userId, canWrite, controlsHost, readingToolbarHos
   const archive = useQuery({queryKey:archiveKey, queryFn:({signal}) => platformAiApi.conversation(chat.id, signal)});
   const history = useMemo((): ConversationMessage[] => archive.data?.messages.flatMap(message => {
     const heading = message.role === 'notice' ? /^\*\*([^\r\n]+)\*\*\r?\n\r?\n/.exec(message.content) : null;
-    const label = heading?.[1].replace(/\\([\\`*_\[\]<>])/g,'$1');
+    const label = heading?.[1].replace(/\\([\\`*_[\]<>])/g,'$1');
     const title = label?.includes(' | ') ? label : label?.replace(' / ', ' | ');
     const card = heading && title?.includes(' | ') ? {label:title, text:message.content.slice(heading[0].length)} : null;
     const timestamp = message.channel_time_ms != null ? new Date(message.channel_time_ms).toISOString()
@@ -131,8 +131,8 @@ function ChannelSession({chat, userId, canWrite, controlsHost, readingToolbarHos
           passiveResize={!canWrite} cliType={session.cli_type ?? undefined} agent={session.agent} onReady={onReady}
           onExit={() => {resume.terminalExited(session.id); void refresh();}} />}
         onResume={canWrite && isSessionEnded(session.status) && agentNativeId(session) ? () => {void resume.resume(session.id).finally(refresh);} : undefined}
-        onNewConversation={canWrite && agentNativeId(session) ? async (preference,nativeId,environmentId) => {
-          const next = await resume.newConversation(session.id, preference, nativeId, environmentId);
+        onNewConversation={canWrite && agentNativeId(session) ? async (preference,nativeId,environmentId,brief) => {
+          const next = await resume.newConversation(session.id, preference, nativeId, environmentId, brief);
           refresh();
           return next;
         } : undefined}

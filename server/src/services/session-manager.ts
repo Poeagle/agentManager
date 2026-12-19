@@ -29,7 +29,7 @@ import {tmuxCursorRestoreSequence} from '../lib/terminal-cursor.js';
 import {tmuxClientArgs} from '../lib/terminal-environment.js';
 
 import {snapshotConversation,activateFreshConversation,restoreConversationSnapshot} from './conversation-history.js';
-import {captureTabConversationMemory,removeTabConversationMemory,transferTabConversationMemory} from './tab-conversation-memory.js';
+import {captureTabConversationMemory,finishTabConversation,removeTabConversationMemory,transferTabConversationMemory} from './tab-conversation-memory.js';
 import {retainDeletedChildUsage,retainTabUsage} from './session-tab-usage.js';
 import {completeSessionRecordArchive,enqueueRecipientClosures,enqueueSessionRecordDeletion,sessionRecordArchiveState,sessionRecordArchiveTarget,sessionRecordDeletion,sessionRecordDeletionState} from './session-record-deletion.js';
 import {hasEnabledScheduledTasks, removeSessionTabs, scheduledTabCloseConflict} from './session-tabs.js';
@@ -3165,6 +3165,7 @@ export function newSessionConversation(
     automated?:boolean;
     verifySource?:()=>Promise<void>;
     deferArchive?:boolean;
+    brief?:boolean;
     autoHandoffUserId?:string;
     transfer?: EngineTransfer;
   },
@@ -3381,6 +3382,8 @@ export function newSessionConversation(
         sessionAccessChanged(sessionId);
         broadcastEphemeral({type:'session.environment', session_id:sessionId, project_id:session.project_id??undefined});
       }
+      if (!replacement?.copiesHistory && transfer?.mode !== 'full')
+        await finishTabConversation(context, options?.brief || transfer?.mode === 'brief' ? 'brief' : 'new');
       insertEvent({session_id:sessionId,type:'conversation_new',data:{previousSessionId:history,nativeSessionId:fresh}});
       recordNew('completed',{related_native_id:fresh});
       recordSessionBinding(current,fresh,context.nativeId);

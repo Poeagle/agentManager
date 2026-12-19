@@ -29,7 +29,8 @@ import { ChannelError, getChannel } from './channels.js';
 import { announceInboxArrival, publishMessage, refreshConversation } from './live.js';
 import { authorizeProjectNotice } from './project-notifications.js';
 import { dispatchQuotedReply, recentWecomNotices } from './quoted-replies.js';
-import { channelQuoteHeader, channelQuoteSuffix, enqueueChannelReply, getConversation, type Conversation, type InboxMessage } from './store.js';
+import { channelQuoteSuffix } from './channel-inputs.js';
+import { enqueueChannelReply, getConversation, type Conversation, type InboxMessage } from './store.js';
 import { PlatformApiError, platformApi } from './tools.js';
 import type { Session } from '../session-manager.js';
 
@@ -38,34 +39,6 @@ const ingress = new AsyncLocalStorage<InboxMessage>();
 const replyWait = 4_000;
 const inputDeadline = 60 * 60 * 1_000;
 const channelInputWait = '消息已保留，等待渠道会话恢复…';
-const channelNoticeTag = 'octoally_channel_notices';
-const channelNoticeHeader = `\n\n<${channelNoticeTag}>\n`;
-
-/** The transport receipt holds the original user text. Native history retains
- * the model input for correlation, including notification bodies in older turns. */
-export function projectChannelInputs(sessionId: string, nativeId: string | null, messages: ConversationMessage[]) {
-  const includesContext = (message: ConversationMessage) => message.role === 'user' &&
-    (message.text.includes(channelNoticeHeader) || message.text.includes(channelQuoteHeader));
-  if (!nativeId || !messages.some(includesContext)) return messages;
-  const original = getDb().prepare(`SELECT m.content, json_extract(m.reply_context,'$.quoted_text') AS quoted_text FROM platform_ai_messages m
-    JOIN platform_ai_conversations c ON c.id=m.conversation_id
-    WHERE m.id=? AND c.session_id=? AND m.role='user' AND c.channel_id IS NOT NULL
-      AND json_extract(m.reply_context,'$.native_submission.native_id')=?`);
-  return messages.map(message => {
-    const clientId = message.client_id;
-    if (!clientId || !includesContext(message)) return message;
-    const marker = channelNoticeHeader + `{"message_id":${JSON.stringify(clientId)}`;
-    const row = original.get(clientId, sessionId, nativeId) as {content:string;quoted_text:string|null} | undefined;
-    if (!row) return message;
-    const suffix = row.quoted_text ? channelQuoteSuffix(row.quoted_text) : null;
-    const projectText = (value: string) => suffix && value.endsWith(suffix)
-      ? value.slice(0, -suffix.length) : value.includes(marker) ? row.content : value;
-    const text = projectText(message.text);
-    return text === message.text ? message : {...message, text, ...(message.content_blocks ?
-      {content_blocks:message.content_blocks.map(block => block.type === 'text' ? {...block,text:projectText(block.text)} : block)} : {})};
-  });
-}
-
 function assertChannelWrite(conversation: Conversation, userId: string) {
   if (!canReadChannelConversation(conversation, userId) || !nativeChannelConversation(conversation))
     throw new ChannelError('渠道会话不可访问', 404, true);
@@ -324,7 +297,7 @@ async function prepareChannelInputReplacement(app: FastifyInstance, conversation
       }
     }
     const fresh = await newSessionConversation(session.id,undefined,undefined,nativeId,undefined,
-      {automated:true,verifySource,autoHandoffUserId:userId});
+      {automated:true,brief:action==='brief',verifySource,autoHandoffUserId:userId});
     if (!fresh.ok) {
       if(fresh.submission==='unknown')throw new ChannelError(fresh.error || '新开的渠道会话身份尚未确认',503,true);
       await verifySource();

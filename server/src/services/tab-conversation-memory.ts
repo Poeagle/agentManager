@@ -14,12 +14,15 @@ import { decorateConversationAttachments } from './conversation-attachments.js';
 import { sessionAgentContext } from './agents/session.js';
 import { getDb } from '../db/index.js';
 import { nativeConversationId } from './session-identity.js';
+import { projectChannelInputs } from './platform-ai/channel-inputs.js';
+import { linkConversationInputs } from './conversation-input-links.js';
 import { readConversation } from './conversation-reader.js';
 
 type Kind = 'user' | 'progress' | 'final';
-type Source = { number: number; key: string; generation: string | null; head: string | null };
+type Boundary = { action: 'new' | 'brief'; timestamp: string };
+type Source = { end?: Boundary; number: number; key: string; generation: string | null; head: string | null };
 type Block = { bytes: number; chars: number };
-type Entry = { id: string; kind: Kind; timestamp: string | null; start: number; bytes: number; files?: string[]; blocks?: Block[] };
+type Entry = { clientId?: string; id: string; kind: Kind; timestamp: string | null; start: number; bytes: number; files?: string[]; blocks?: Block[] };
 type Index = { encrypted?: true; bytes: number; sources: Source[]; entries: Entry[] };
 type CaptureResult = 'saved' | 'empty' | 'unavailable' | 'unsupported';
 type MemoryQuery = { before?: string; limit: number; q?: string; regex?: string; from?: string; to?: string; from_entry?: number; to_entry?: number };
@@ -352,10 +355,10 @@ export function captureTabConversationMemory(context: AgentContext, current: () 
   const { session, nativeId } = context;
   if (!nativeId || !session.id || !session.created_by_user_id || !archiveTabId) return Promise.resolve('unsupported');
   const path = tabPath(archiveTabId);
-  return writeArchive(path, () => current() ? captureDialogue(context, path, current, includeGeneratedImages) : Promise.resolve('unsupported'));
+  return writeArchive(path, () => current() ? captureDialogue(context, path, current, includeGeneratedImages, archiveTabId) : Promise.resolve('unsupported'));
 }
 
-async function captureDialogue(context: AgentContext, path: string, current: () => boolean, includeGeneratedImages: boolean): Promise<CaptureResult> {
+async function captureDialogue(context: AgentContext, path: string, current: () => boolean, includeGeneratedImages: boolean, archiveTabId: string): Promise<CaptureResult> {
   const { session, nativeId, projectPath } = context;
   const index = structuredClone(await readIndex(path));
   if (archiveEncryptionEnabled() && !index.encrypted) {
@@ -367,7 +370,11 @@ async function captureDialogue(context: AgentContext, path: string, current: () 
   const source: Source = prior ?? { number: (index.sources.at(-1)?.number ?? 0) + 1, key, generation: null, head: null };
   const existing = new Set(index.entries.filter(entry => entry.id.startsWith(source.number + '-')).map(entry => entry.id));
   const seen = new Set(existing);
-  const pending: Entry[] = [];
+  let pending: Entry[] = [];
+  // Reading backwards can encounter a channel report decision one page before
+  // its internal request. Neither belongs in the public timeline.
+  const channelTurns = new Map<Entry,string>();
+  const hiddenTurns = new Set<string>();
   const temporary = join(path, '.' + randomUUID() + '.capture');
   let spool: FileHandle | undefined, spoolBytes = 0;
   let before: string | undefined, newest: string | undefined;
@@ -395,7 +402,14 @@ async function captureDialogue(context: AgentContext, path: string, current: () 
       const next = page.messages[0].id;
       if (!next || next === before) throw Error('原会话历史分页未推进，已暂停归档。');
 
-      for (const message of decorateConversationAttachments(session.id!, [...page.messages].reverse())) {
+      // Input links move to the snapshot. Transport receipts stay on the stable agent.
+      const messages = session.project_id ? page.messages :
+        projectChannelInputs(archiveTabId, nativeId, linkConversationInputs(session.id!, nativeId, page.messages));
+      for (const message of decorateConversationAttachments(session.id!, [...messages].reverse())) {
+        if (message.input_source?.kind === 'channel_report') {
+          if (message.turn_id) hiddenTurns.add(message.turn_id);
+          continue;
+        }
         const hash = createHash('sha256').update(message.id).digest('hex').slice(0, 32);
         const id = source.number + '-' + hash;
         if (seen.has(id)) continue;
@@ -413,8 +427,9 @@ async function captureDialogue(context: AgentContext, path: string, current: () 
           const file = tabUserFile(item.path);
           return file && file.id === session.id ? [relative(path, file.path)] : [];
         });
-        const entry = { id, kind: content.kind, timestamp: Number.isFinite(time) ? new Date(time).toISOString() : null,
+        const entry = { id, kind: content.kind, ...(!session.project_id && message.client_id ? { clientId: message.client_id } : {}), timestamp: Number.isFinite(time) ? new Date(time).toISOString() : null,
           start: spoolBytes, bytes: body.length, ...(files.length ? { files } : {}) };
+        if (!session.project_id && message.turn_id) channelTurns.set(entry,message.turn_id);
         pending.push(entry);
         if (index.encrypted) spoolBytes = await writeEncryptedEntry(spool, path, 'spool', entry, body);
         else {
@@ -428,7 +443,8 @@ async function captureDialogue(context: AgentContext, path: string, current: () 
     }
 
     if (!current()) return 'unsupported';
-    if (spool) await appendDialogue(path, index, source, spool, pending, existing);
+    if (hiddenTurns.size) pending = pending.filter(entry => !hiddenTurns.has(channelTurns.get(entry) ?? ''));
+    if (spool && pending.length) await appendDialogue(path, index, source, spool, pending, existing);
     if ((prior || pending.length) && newest && (pending.length || source.head !== newest || source.generation !== generation)) {
       source.head = newest;
       source.generation = generation ?? null;
@@ -485,6 +501,74 @@ export async function backfillTabConversationMemory(continueWork: () => boolean 
       } catch { report.failed++; }
     }
   }
+}
+
+// Reserve the segment before deferred capture, so rapid successive replacements
+// retain their original order even when a cleanup job has to be retried.
+export async function finishTabConversation(context: AgentContext, action: Boundary['action']) {
+  if (!context.session.id || !context.session.created_by_user_id || !context.nativeId) return;
+  const path = tabPath(context.session.id);
+  const end = {action, timestamp: new Date().toISOString()};
+  await writeArchive(path, async () => {
+    const index = structuredClone(await readIndex(path));
+    if (archiveEncryptionEnabled()) index.encrypted = true;
+    const key = sourceKey(context);
+    const source = index.sources.find(item => item.key === key);
+    if (source) source.end = end;
+    else index.sources.push({number:(index.sources.at(-1)?.number ?? 0) + 1, key, generation:null, head:null, end});
+    await ensureDirectory(memoryRoot(), true);
+    await ensureDirectory(path, true);
+    await saveIndex(path, index);
+    await syncDirectory(memoryRoot());
+  });
+}
+
+type ArchivedRow = {
+  id: string; timestamp: string | null; kind: Kind | Boundary['action'] | 'switch';
+  text?: string; client_id?: string;
+};
+
+/** Read only previous native segments. Current history, including reload and
+ * native compaction snapshots, stays under the native reader's cursor. */
+export async function previousTabConversations(context: AgentContext, before?: string) {
+  const path = tabPath(context.session.id!);
+  const index = await readIndex(path);
+  const current = sourceKey(context);
+  const segments = new Map<number, Entry[]>();
+  for (const source of index.sources) if (source.key !== current) segments.set(source.number, []);
+  for (const entry of index.entries) segments.get(parseInt(entry.id, 10))?.push(entry);
+
+  const rows: ArchivedRow[] = [];
+  let skipping = !!before, bytes = 0;
+  let file: FileHandle | undefined;
+  try {
+    for (let i = index.sources.length - 1; i >= 0; i--) {
+      const source = index.sources[i];
+      const entries = segments.get(source.number);
+      if (!entries) continue;
+      for (let j = entries.length; j >= 0; j--) {
+        const entry = entries[j];
+        const id = entry?.id ?? 'end-' + source.number;
+        if (skipping) {
+          if (id === before) skipping = false;
+          continue;
+        }
+        if (rows.length >= 40 || (entry && bytes && bytes + entry.bytes > 512 * 1024))
+          return {before:rows.at(-1)!.id, rows:rows.reverse()};
+        if (!entry) {
+          rows.push({id, kind:source.end?.action ?? 'switch', timestamp:source.end?.timestamp ?? null});
+          continue;
+        }
+        file ??= await openRegular(dialogueFile(path, index));
+        const body = index.encrypted ? await readEncryptedEntry(file, path, 'body', entry)
+          : await readAt(file, entry.start, entry.bytes);
+        bytes += entry.bytes;
+        rows.push({id, kind:entry.kind, timestamp:entry.timestamp, text:body.toString('utf8'),
+          ...(entry.clientId ? {client_id:entry.clientId} : {})});
+      }
+    }
+    return skipping ? null : {before:null, rows:rows.reverse()};
+  } finally { await file?.close(); }
 }
 
 /** A verified native fork carries the same conversation and archive segment. */

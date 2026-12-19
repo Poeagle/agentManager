@@ -14,8 +14,9 @@ for(const scenario of ['managed','legacy','transfer'])test(scenario==='transfer'
   ?'One reload converts a legacy Codex terminal to chat and keeps its draft'
   :'Codex opens a replacement conversation and accepts input without connecting the terminal', async ({page},testInfo) => {
   const legacy=scenario==='legacy';
+  const suffix=testInfo.repeatEachIndex ? '-'+testInfo.repeatEachIndex : '';
   const root=join(process.cwd(),'.test-data/e2e');
-  const projectPath=join(root,`${scenario}-codex`),historyPath=join(root,'home/.codex/sessions');
+  const projectPath=join(root,`${scenario}-codex`+suffix),historyPath=join(root,'home/.codex/sessions');
   mkdirSync(projectPath,{recursive:true});mkdirSync(historyPath,{recursive:true});
   const engine=createServer();
   const sockets=new WebSocketServer({server:engine});
@@ -32,7 +33,11 @@ for(const scenario of ['managed','legacy','transfer'])test(scenario==='transfer'
         type:'session_meta',timestamp:new Date().toISOString(),payload:{id:threadId,cwd:projectPath,model_provider:'openai'},
       })+'\n'+(scenario==='transfer' && created.length===1 ? ['user_message','task_complete'].map(type=>JSON.stringify({
         type:'event_msg',timestamp:new Date().toISOString(),payload:{type,message:'Earlier request',last_agent_message:'Earlier response'},
-      })+'\n').join(''):''));
+      })+'\n').join(''):scenario==='managed' && created.length===1
+        ? Array.from({length:25},(_,i)=>['user_message','task_complete'].map(type=>JSON.stringify({
+          type:'event_msg',timestamp:new Date().toISOString(),
+          payload:{type,message:'归档前的问题 '+i,last_agent_message:'归档前的回答 '+i},
+        })+'\n').join('')).join(''):''));
     }
     if(method==='thread/fork'){
       threadId=randomUUID();
@@ -58,7 +63,7 @@ for(const scenario of ['managed','legacy','transfer'])test(scenario==='transfer'
     expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{
       data:{username:'e2e-admin',password:'test-password'},
     })).ok()).toBeTruthy();
-    const projectResponse=await page.request.post('/api/projects',{data:{name:scenario+' Codex',path:projectPath}});
+    const projectResponse=await page.request.post('/api/projects',{data:{name:scenario+' Codex'+suffix,path:projectPath}});
     expect(projectResponse.ok()).toBeTruthy();
     const {project}=await projectResponse.json();
     if (scenario==='transfer') await configureTransferTarget(page,'transfer-fixture');
@@ -132,6 +137,23 @@ for(const scenario of ['managed','legacy','transfer'])test(scenario==='transfer'
     await expect(page.getByRole('img',{name:/Codex 新会话已就绪/}).first()).toBeVisible();
     expect(created).toHaveLength(2);
     await expect(composer).toHaveText('新会话里的草稿');
+    const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});
+    const boundary=chat.getByRole('separator',{name:'新开会话'});
+    await expect(boundary).toBeInViewport();
+    await expect(chat.getByText('归档前的回答 24',{exact:true})).toHaveCount(1);
+    await expect(chat.getByText('归档前的问题 0',{exact:true})).toHaveCount(0);
+    await page.screenshot({path:testInfo.outputPath('continuous-desktop.png')});
+    const scroll=chat.locator('.session-chat-scroll');
+    await scroll.evaluate(node=>node.scrollTop=0);
+    await expect(chat.getByText('归档前的问题 0',{exact:true})).toHaveCount(1);
+    await expect.poll(()=>scroll.evaluate(node=>node.scrollTop)).toBeGreaterThan(80);
+    await page.setViewportSize({width:390,height:844});
+    await page.reload();
+    await expect(boundary).toBeInViewport();
+    await expect(chat.getByText('归档前的回答 24',{exact:true})).toHaveCount(1);
+    await expect(composer).toBeInViewport();
+    expect(await scroll.evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThanOrEqual(1);
+    await page.screenshot({path:testInfo.outputPath('continuous-project.png')});
     const send=page.getByRole('button',{name:'发送消息',exact:true});
     await expect(send).toBeEnabled();
     await send.click();

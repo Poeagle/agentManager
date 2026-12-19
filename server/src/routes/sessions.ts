@@ -686,7 +686,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     return {...result,session:sessionManager.getSession(session.id)};
   });
 
-  for(const action of ['compact','new-conversation'] as const)app.post<{Params:{id:string};Body?:{preference?:import('../services/agents/types.js').ModelPreference;expected_native_id?:unknown;environment_id?:unknown}}>(`/sessions/:id/${action}`,async(req,reply)=>{
+  for(const action of ['compact','new-conversation'] as const)app.post<{Params:{id:string};Body?:{preference?:import('../services/agents/types.js').ModelPreference;expected_native_id?:unknown;environment_id?:unknown;brief?:boolean}}>(`/sessions/:id/${action}`,async(req,reply)=>{
     const session=sessionManager.getSession(req.params.id);
     if(!session||session.created_by_user_id!==req.user!.id||!canAccessSessionByRow(req.user!.id,session))return reply.code(404).send({error:'Session not found'});
     if(!requirePermission(req,reply,'agent_api','write'))return reply;
@@ -696,7 +696,9 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     const environment=req.body?.environment_id;
     if(environment!==undefined&&(typeof environment!=='string'||!environment||environment.length>128))return reply.code(400).send({error:'Invalid environment_id'});
     if(environment!==undefined&&(action!=='new-conversation'||typeof expected!=='string'))return reply.code(400).send({error:'Target environment requires expected_native_id'});
-    const result=await (action==='compact'?sessionManager.compactSessionConversation(session.id,expected):sessionManager.newSessionConversation(session.id,req.body?.preference,undefined,expected as string|undefined,environment as string|undefined,{deferArchive:true,autoHandoffUserId:req.user!.id}));
+    if(req.body?.brief!==undefined && (action!=='new-conversation'||typeof req.body.brief!=='boolean'))
+      return reply.code(400).send({error:'Invalid brief flag'});
+    const result=await (action==='compact'?sessionManager.compactSessionConversation(session.id,expected):sessionManager.newSessionConversation(session.id,req.body?.preference,undefined,expected as string|undefined,environment as string|undefined,{deferArchive:true,brief:req.body?.brief,autoHandoffUserId:req.user!.id}));
     if(!result.ok)return reply.code(result.submission==='unknown'?503:409).send({error:result.error,...result.submission?{submission:result.submission}:{}});
     return {...result,session:sessionManager.getSession(session.id)};
   });

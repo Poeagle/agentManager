@@ -380,7 +380,7 @@ test('Channels guides QQ robot setup and shows its saved callback on a narrow sc
   await expect(settings.getByText(/连接状态：渠道已停用/)).toBeVisible();
 });
 
-test('Channels keeps an older QQ share with its follow-up across reload and narrow layout', async ({page}) => {
+test('Channels keeps an older QQ share with its follow-up across reload and narrow layout', async ({page},testInfo) => {
   const engine = await fixtureNativeChannelEngine();
   try {
     const {needsSetup} = await (await page.request.get('/api/auth/status')).json();
@@ -406,18 +406,26 @@ test('Channels keeps an older QQ share with its follow-up across reload and narr
       const thread = db.prepare('SELECT native_session_id FROM sessions WHERE id=?').get(session_id).native_session_id;
       const insert = db.prepare(`INSERT INTO platform_ai_messages(id,conversation_id,external_id,role,content,status,reply_context)
         VALUES(?,?,?,'user',?,'done',?)`);
-      const now = Date.now();
-      for (const [id,text,received] of [['qq-text','调研一下',now-27082],['qq-card',share,now-27000]] as const) {
+      const now = Date.now(), cardId = randomUUID();
+      for (const [id,text,received] of [[randomUUID(),'调研一下',now-27082],[cardId,share,now-27000]] as const) {
         insert.run(id,conversation_id,id,text,JSON.stringify({msg_id:id,received_at:received,native_submission:{client_id:id,native_id:thread}}));
       }
       engine.record(thread,'response_item',{type:'message',role:'assistant',phase:'final_answer',content:[{type:'output_text',text:'更早一轮的答复'}]});
       engine.record(thread,'event_msg',{type:'item_completed',turn_id:'second-turn',item:{
-        type:'UserMessage',id:'native-share',client_id:'qq-card',content:[{type:'text',text:share}],
+        type:'UserMessage',id:'native-share',client_id:cardId,content:[{type:'text',text:share}],
       }});
     } finally {db.close();}
     await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[],activeTab:'channel-workspace-channel:'+channel.id}}});
     await page.goto('/');
     const chat = page.getByRole('region',{name:'QQ 分享记录 渠道工作区'});
+    await expect(chat.getByText('更早一轮的答复',{exact:true})).toHaveCount(1);
+    await expect(chat.locator('article.session-chat-message')).toContainText(['调研一下','分层记忆与推荐系统','更早一轮的答复']);
+    await chat.getByRole('button',{name:'简要压缩',exact:true}).click();
+    await expect.poll(()=>engine.turns.length).toBe(1);
+    expect(engine.turns[0].input[0].text).toContain('<agentmanager_brief_context>');
+    await expect(chat.getByRole('separator',{name:'简要压缩'})).toBeVisible();
+    await expect(chat.getByText('正在归档旧对话…')).toHaveCount(0);
+
     for (const width of [1280,390]) {
       await page.setViewportSize({width,height:850});
       if (width===390) await page.reload();
@@ -425,6 +433,9 @@ test('Channels keeps an older QQ share with its follow-up across reload and narr
       await expect(rows).toContainText(['调研一下','分层记忆与推荐系统','更早一轮的答复']);
       const card = rows.filter({hasText:'分层记忆与推荐系统'});
       await expect(card).toHaveCount(1);
+      await expect(chat.getByRole('separator',{name:'简要压缩'})).toHaveCount(1);
+      await expect(chat.getByText('更早一轮的答复',{exact:true})).toHaveCount(1);
+      await page.screenshot({path:testInfo.outputPath('continuous-channel-'+width+'.png')});
       await card.getByRole('button',{name:'查看消息全文'}).click();
       await expect(page.getByRole('dialog',{name:'消息详情'})).toContainText('https://example.org/article');
       await page.keyboard.press('Escape');

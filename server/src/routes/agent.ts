@@ -1,4 +1,5 @@
-import { projectChannelInputs, recordChannelContinuation, recordChannelSubmission } from '../services/platform-ai/channel-session.js';
+import { projectChannelInputs } from '../services/platform-ai/channel-inputs.js';
+import { recordChannelContinuation, recordChannelSubmission } from '../services/platform-ai/channel-session.js';
 import { prepareBriefPrefix } from '../shared/conversation-brief.js';
 import { engineTargets, engineTransferInfo } from '../services/engine-transfer.js';
 import {tabArtifactDirectory} from '../services/tab-storage.js';
@@ -24,7 +25,7 @@ import {FastifyPluginAsync} from 'fastify';
 import {createRequire} from 'module';
 const require = createRequire(import.meta.url);
 const { Terminal: HeadlessTerminal } = require('@xterm/headless') as { Terminal: any };
-import {isSessionActive,writeToSession,querySessionOutputSince,getSession,getSessionSnapshot} from '../services/session-manager.js';
+import {waitForSessionLifecycle,isSessionActive,writeToSession,querySessionOutputSince,getSession,getSessionSnapshot} from '../services/session-manager.js';
 import {RESIZE_MARKER} from '../services/session-manager.js';
 import {attachExistingSession} from '../services/session-attachment.js';
 import {getTracker,getOrCreateTracker} from '../services/session-state.js';
@@ -51,6 +52,8 @@ import {ConversationProjection} from '../services/conversation-projection.js';
 import {notificationInputBoundary,settleNotificationsForInput} from '../services/notifications.js';
 import {beginSessionAction, readSessionMetadataDetails, readSessionUsageIntervals, readTabUsageIntervals, readTabUsageReport, updateSessionFacts, type TabUsagePageQuery} from '../services/session-statistics.js';
 import { tabUsageReportQuery } from '../services/session-usage-report.js';
+import {previousTabConversations} from '../services/tab-conversation-memory.js';
+import {sessionRecordArchiveState} from '../services/session-record-deletion.js';
 import {readTabUsage} from '../services/session-tab-usage.js';
 
 
@@ -132,7 +135,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.162.0',
+    version:'3.163.0',
     updatedAt:'2026-12-19',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -583,7 +586,7 @@ export function getAgentApiContract() {
       {category:'Session control',method:'POST',path:'/api/sessions/:id/environment',description:'Switch a session to an authorized environment through the dashboard session API. Read the target model snapshot first. If the user selected a switch during execution, request stop with wait_for_idle before transferring. For Codex, copy and verify native history before replacing the active binding. agents should use POST /api/agent-docs/tabs/:id/environments.',
         request:{environment_id:{type:'string',required:true},model:{type:'string',required:false,description:'Supply with effort for an explicit selection. Required for Claude and for Codex without expected_native_id.'},effort:{type:'string',required:false,description:'Supply with model. For Codex with expected_native_id, omit both to preserve the source settings.'},provider:{type:'string',required:false},expected_native_id:{type:'string',required:false,description:'Compare the current native binding for Codex or Claude and require an idle source. Codex requires this field when preserving model and effort.'}}},
       {category:'Session control',method:'POST',path:'/api/sessions/:id/new-conversation',keywords:['新开自动切号','原模型当前不可用','新会话备用订阅账号','fresh conversation automatic account fallback'],description:'Create an empty native conversation in the same agent with guidance to look up earlier dialogue through the platform MCP history tool. Return once the new session is ready. Background cleanup writes the previous public dialogue to the agent archive before deleting old native and platform records. A failed archive leaves the previous history available in its project. During background work the history search can return archive_state=pending. The session owner must have agent write permission and be an administrator. On a confirmed Codex subscription rejection or unavailable model, an implicit environment can switch to an authorized subscription that can create the same model and effort. Optional environment_id selects an authorized target environment and requires expected_native_id to match an idle source conversation. Unsupported targets are rejected.',
-        request:{preference:{type:'object',required:false,description:'Optional model, effort, provider and service_tier preference; the current model is used when omitted.'},expected_native_id:{type:'string',required:false,description:'Expected source native conversation identity; required when environment_id is supplied.'},environment_id:{type:'string',required:false,description:'Authorized target Agent environment; omit to try the current environment first and allow account fallback.'}},
+        request:{brief:{type:'boolean',required:false,description:'Mark a prepared brief handoff in the browser timeline. This flag does not import or send messages.'},preference:{type:'object',required:false,description:'Optional model, effort, provider and service_tier preference; the current model is used when omitted.'},expected_native_id:{type:'string',required:false,description:'Expected source native conversation identity; required when environment_id is supplied.'},environment_id:{type:'string',required:false,description:'Authorized target Agent environment; omit to try the current environment first and allow account fallback.'}},
         response:{session:'Fresh platform session with a new native identity and its environment',account_handoff:'Present after automatic account fallback, with the verified native_id and environment_id',previous_conversation_deletion:'pending | failed — pending means durably queued for background cleanup',history_id:'Previous platform record ID for tracking the deletion',warning:'Optional warning when the new conversation is ready but deletion could not be scheduled'},
         errors:{409:'The operation was rejected. The original binding is retained when no eligible account can create the requested conversation.',503:'Native conversation creation could not be confirmed. Check the current binding before attempting again.'}},
       {category:'Sessions',method:'GET',path:'/api/sessions/:id/native-children',
@@ -2052,6 +2055,31 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       ...(managed ? { managed_knowledge_context: knowledgeContext } : {}),
       ...(session.mode==='session'&&workspace?{artifact_directory:tabArtifactDirectory(id)}:{}),
       interaction:state ? {processState:state.processState,promptType:state.promptType,isPermission:state.isPermission,choices:state.choices} : null});
+  });
+
+  app.get<{Params:{id:string};Querystring:{expected_native_id?:string;before?:string}}>('/sessions/:id/conversation/archive', async (req, reply) => {
+    const {id} = req.params;
+    const {expected_native_id:expected, before} = req.query;
+    if (req.headers.authorization || req.apiKeyGrants) return reply.code(403).send({error:'需要网页登录'});
+    const owned = () => {
+      const session = getSession(id);
+      return session?.created_by_user_id === req.user!.id && canAccessAgentSession(req.user!.id,id) ? session : null;
+    };
+    const session = owned();
+    if (!session) return reply.code(404).send({error:'Session not found'});
+    if (typeof expected !== 'string' || !expected || expected.length > 2048 ||
+        (before !== undefined && (typeof before !== 'string' || !/^(?:end-\d+|\d+-[a-f0-9]{32})$/.test(before))))
+      return reply.code(400).send({error:'无效的会话或归档游标'});
+    if (nativeConversationId(session) !== expected) return reply.code(409).send({error:'会话已切换'});
+    // The new binding can be observed before its cleanup job is committed.
+    await waitForSessionLifecycle(id);
+    // Read state first. A cleanup completing during the read must still trigger a refresh.
+    const state = sessionRecordArchiveState(id) ?? 'ready';
+    const page = await previousTabConversations(sessionAgentContext(session), before);
+    const current = owned();
+    if (!current) return reply.code(404).send({error:'Session not found'});
+    if (!page || nativeConversationId(current) !== expected) return reply.code(409).send({error:'对话归档已变化，请刷新'});
+    return reply.header('Cache-Control','private, no-store').send({...page,state});
   });
 
   app.get<{Params:{id:string};Querystring:{expected_native_id?:string;draft_bytes?:string}}>('/sessions/:id/conversation/brief', async (req, reply) => {

@@ -15,10 +15,6 @@ export interface InboxMessage {
   id: string; conversation_id: string; external_id: string; content: string;
   status: string; attempts: number; lease_until: number; checkpoint: string; reply_context: string;
 }
-export const channelQuoteHeader = '\n\n企微引用原文（供本次回复参考）：\n';
-export const channelQuoteSuffix = (quotedText: string) =>
-  channelQuoteHeader + quotedText.split('\n').map(line => '> ' + line).join('\n');
-
 export interface TrackedTask {
   id: string; conversation_id: string; user_id: string; session_id: string;
   requirement: string; source_ref: string; status: string; cursor: number; output: string;

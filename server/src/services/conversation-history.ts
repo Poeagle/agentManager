@@ -31,9 +31,10 @@ export function activateFreshConversation(sessionId:string,historyId:string,nati
     retainTabUsage(session);
     storeAgentNativeId(target ?? session,nativeId);
     db.prepare('UPDATE engine_transfers SET session_id=? WHERE session_id=?').run(historyId,sessionId);
+    // Deferred channel archive reads need submission IDs to reconcile transport receipts.
     db.prepare(`INSERT OR IGNORE INTO conversation_input_links(session_id,native_id,client_id,input_hash,after_offset,message_id)
       SELECT ?,l.native_id,l.client_id,l.input_hash,l.after_offset,l.message_id FROM conversation_input_links l
-      WHERE l.session_id=? AND (EXISTS (SELECT 1 FROM conversation_input_sources s WHERE s.session_id=l.session_id AND s.client_id=l.client_id) OR EXISTS (SELECT 1 FROM conversation_batches b WHERE b.session_id=l.session_id AND b.client_id=l.client_id))`).run(historyId,sessionId);
+      WHERE l.session_id=? AND (? OR EXISTS (SELECT 1 FROM conversation_input_sources s WHERE s.session_id=l.session_id AND s.client_id=l.client_id) OR EXISTS (SELECT 1 FROM conversation_batches b WHERE b.session_id=l.session_id AND b.client_id=l.client_id))`).run(historyId,sessionId,Number(!session.project_id));
     db.prepare('UPDATE conversation_attachments SET session_id=? WHERE session_id=?').run(historyId,sessionId);
     db.prepare('UPDATE events SET session_id=? WHERE session_id=?').run(historyId,sessionId);
     moveHistoricalLinks(sessionId,historyId);

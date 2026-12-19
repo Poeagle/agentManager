@@ -14,7 +14,8 @@ import type {AgentTextMessage} from '../prompt-context.js';
 import {ChannelError,compactText} from './channels.js';
 import {platformApi,PlatformApiError,copyImagesToSession,uploadChannelImages} from './tools.js';
 import {messageAttachments,ownedImage,prepareImages} from './attachments.js';
-import {channelQuoteSuffix,formatTaskNotification,trackTask,type Conversation,type InboxMessage} from './store.js';
+import {channelQuoteSuffix} from './channel-inputs.js';
+import {formatTaskNotification,trackTask,type Conversation,type InboxMessage} from './store.js';
 import {notificationInputBoundary,settleNotificationsForInput,markNotificationsRead} from '../notifications.js';
 import {encodeConversationQuestionReply,questionReplyReference,type ConversationQuestionReply} from '../conversation-question-reply.js';
 import type {ConversationAttachment} from '../conversation-attachments.js';
@@ -319,7 +320,7 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
       } else {
         guardDispatched=true;
         const fresh=await platformApi(app,conversation.user_id,'POST',`/api/sessions/${encodeURIComponent(session.id)}/new-conversation`,
-          {expected_native_id:expectedNative});
+          {expected_native_id:expectedNative,...(action==='brief'?{brief:true}:{})});
         if(typeof fresh.warning==='string'&&fresh.warning)briefWarning=fresh.warning.slice(0,300);
         const freshId=fresh.session&&nativeConversationId(fresh.session);
         if(!freshId||freshId===expectedNative)throw Error('新会话身份尚未确认，请在平台检查');

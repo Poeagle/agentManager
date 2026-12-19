@@ -1,3 +1,5 @@
+import {useConversationArchive} from '../lib/use-conversation-archive';
+import {formatConversationTimestamp} from '../lib/conversation-timing';
 import {useConversationSendGuard} from '../lib/use-conversation-send-guard';
 import type {QuotaHandoffProgress} from '../../../server/src/shared/quota-handoff-progress';
 import {useConversationNotificationVisibility} from '../lib/use-conversation-notification-visibility';
@@ -152,6 +154,8 @@ interface FailedDraft {
   attachments: DraftAttachment[];
 }
 
+const boundaryLabels = {brief:'简要压缩',new:'新开会话',switch:'会话切换'};
+
 export function SessionConversation({
   session,
   active,
@@ -167,7 +171,7 @@ export function SessionConversation({
   focusTarget,
   onFocusTargetVisible,
   draftScope,
-  channelMessages,
+  channelMessages: channelReceipts,
   readingActions,
   readingToolbarHost,
   presentation="full",
@@ -180,6 +184,7 @@ export function SessionConversation({
     preference?: import("../lib/api").AgentModelPreference,
     expectedNativeId?: string,
     environmentId?: string,
+    brief?: boolean,
   ) => Promise<string|void>;
   onClose?: () => void;
   resuming?: boolean;
@@ -199,7 +204,9 @@ export function SessionConversation({
     session.id,
     agentNativeId(session),
   );
-  const sendGuard=useConversationSendGuard(session.id,active,compaction,onNewConversation?expectedNativeId=>onNewConversation(undefined,expectedNativeId):undefined);
+  const sendGuard = useConversationSendGuard(session.id, active, compaction, onNewConversation
+    ? (expectedNativeId, brief) => onNewConversation(undefined, expectedNativeId, undefined, brief)
+    : undefined);
   const permissions = usePermissions();
   const queryClient = useQueryClient();
   const liveUsageQuery=useQuery<ConversationUsageUpdate|null>({queryKey:["conversation-usage",session.id],queryFn:async()=>null,enabled:false});
@@ -1277,6 +1284,22 @@ export function SessionConversation({
     };
   }, [receiveUpdates, canRead, session.id, session.cli_type, agentNativeId(session), page?.native_id, ended]);
 
+  const archiveEnabled = canRead && !notificationView && !loading && !hasMore &&
+    session.created_by_user_id === userId && !!page?.native_id && page.native_id === agentNativeId(session);
+  const archive = useConversationArchive(userId,session.id,page?.native_id,archiveEnabled,active,channelReceipts,channelReceipts ? messages : undefined);
+  const channelMessages = archive.current;
+  const moreHistory = hasMore || (archiveEnabled && archive.query.hasNextPage);
+  const archiveAnchor = useRef<{node:HTMLElement;top:number} | null>(null);
+  useLayoutEffect(() => {
+    const anchor = archiveAnchor.current;
+    if (anchor && anchor.node.isConnected && list.current) {
+      list.current.scrollTop += anchor.node.getBoundingClientRect().top - anchor.top;
+    } else if (active && pinned.current && archive.items.length && list.current) {
+      list.current.scrollTop = list.current.scrollHeight;
+    }
+    archiveAnchor.current = null;
+  }, [archive.items, active]);
+
   const loadingHistory = useRef(false);
   async function loadOlder() {
     if (loadingHistory.current) return;
@@ -1285,6 +1308,15 @@ export function SessionConversation({
     const previousHeight = list.current?.scrollHeight || 0;
     const previousTop = list.current?.scrollTop || 0;
     try {
+      if (!hasMore) {
+        // An automatic pending-state refresh must not swallow an upward scroll.
+        if (!moreHistory || archive.query.isFetchingNextPage) return;
+        const node = list.current?.querySelector<HTMLElement>('[data-archive-item]');
+        if (node) archiveAnchor.current = {node,top:node.getBoundingClientRect().top};
+        const result = await archive.query.fetchNextPage();
+        if (result.isError) archiveAnchor.current = null;
+        return !result.isError;
+      }
       const identity = conversationIdentity.current;
       const result = await api.agent.conversation(session.id, {
         before: messages[0]?.id || "0".repeat(32),
@@ -2123,7 +2155,8 @@ export function SessionConversation({
   const messageFocus=focusedQuote??focusTarget;
   // Never split a turn or defer a target opened from a notification or quote.
   let firstGroup = 0;
-  let readingMessages = displayed;
+  let readingMessages = useMemo(() => archive.messages.length ? [...archive.messages,...displayed] : displayed,
+    [archive.messages,displayed]);
   if (tailFirst && !messageFocus && !notificationView) {
     for (let i = groups.length - 8; i > 0; i--) {
       const group = groups[i];
@@ -2427,7 +2460,7 @@ export function SessionConversation({
             active={active}
             messages={readingMessages}
             scroll={list}
-            hasMore={hasMore && !firstGroup}
+            hasMore={moreHistory && !firstGroup}
             loadingOlder={older}
             onLoadOlder={loadOlder}
             onNavigate={navigate}
@@ -2464,7 +2497,13 @@ export function SessionConversation({
           <div
             ref={list}
             className="session-chat-scroll"
+            onWheel={event => {
+              if (event.deltaY < 0 && event.currentTarget.scrollTop <= 48 && moreHistory && !firstGroup && !older)
+                void loadOlder();
+            }}
             onScroll={() => {
+              if (list.current && list.current.scrollTop <= 48 && list.current.scrollHeight > list.current.clientHeight &&
+                  moreHistory && !firstGroup && !older && !archive.query.isError && !messageFocus) void loadOlder();
               if (list.current)
                 pinned.current =
                   list.current.scrollHeight -
@@ -2474,7 +2513,7 @@ export function SessionConversation({
             }}
           >
             <div className={`session-chat-feed${loading && canRead && !groups.length ? " session-chat-feed-loading" : ""}`}>
-              {hasMore && !firstGroup && (
+              {moreHistory && !firstGroup && !archive.query.isError && (
                 <button
                   className="session-chat-older"
                   disabled={older}
@@ -2483,6 +2522,27 @@ export function SessionConversation({
                   {older ? "正在读取…" : "加载更早的对话"}
                 </button>
               )}
+              {archiveEnabled && !firstGroup && (archive.query.isError || archive.state === 'failed' || archive.state === 'pending') && (
+                <div className="session-chat-archive-status" role="status">
+                  {archive.query.isError ? '未能读取更早的对话。' : archive.state === 'failed'
+                    ? '部分旧对话归档失败，可在会话记录中重试清理。' : '正在归档旧对话…'}
+                  <button disabled={archive.query.isFetching} onClick={() => void (archive.query.isFetchNextPageError
+                    ? loadOlder() : archive.query.refetch())}>重新读取</button>
+                </div>
+              )}
+              {!firstGroup && archive.items.map(item => 'role' in item ? (
+                <div key={item.id} data-archive-item="">
+                  <ConversationBubble message={item} agent={sessionAgent(session)} agentName={agentName}
+                    streaming={false} allowRaw={false} showStatistics={false} projectPath={projectPath}
+                    projectId={session.project_id} onOpenFile={onOpenFile} onNavigate={navigate} onQuoteJump={jumpToQuote}/>
+                </div>
+              ) : (
+                <div key={item.id} className="session-chat-boundary" data-archive-item="" role="separator"
+                  aria-label={boundaryLabels[item.kind]}>
+                  {boundaryLabels[item.kind]}
+                  {item.timestamp && <time dateTime={item.timestamp}>{formatConversationTimestamp(item.timestamp)}</time>}
+                </div>
+              ))}
               {loading && canRead && (
                 <p className="session-chat-empty session-chat-loading" role="status">
                   <Loader2 size={16} className="animate-spin" />
@@ -2595,7 +2655,7 @@ export function SessionConversation({
                   </div>
                 </div>
               )}
-              {!loading && canRead && !messages.length && (
+              {!loading && canRead && !messages.length && !archive.items.length && !channelMessages?.length && (
                 <div className="session-chat-empty">
                   {imported ? <p>已从 {imported.source_label} 切换到 {controls?.agent?.label}，{imported.history_bytes
                     ? `已带入${imported.mode==='full'?'完整':'简要'}历史。` : '当前会话为空。'}</p> : <>

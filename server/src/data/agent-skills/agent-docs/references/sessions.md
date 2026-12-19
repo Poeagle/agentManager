@@ -16,7 +16,8 @@
 | 读取切号模型 | `GET /api/sessions/:id/environments/:environment/models` 读取目标账号的后台模型快照，含 `default_model`、`checked_at` 和 `state`。当 `state` 为 `pending` 时等待下一轮采集。Claude 返回已配置的模型目录。用 `GET /api/claude/environments` 查询本人有权使用的 Provider，原生条目标识为 `anthropic`。模型读取、预检和切换均检查目标权限，拒绝时返回 403。 |
 | 查看会话上下文和启动提示词 | `platform_api.call` 调用 `GET /api/sessions/:id/conversation`，传 `path_params: {"id":"<agent ID>"}` 和 `query: {"include_context":"true","include_runtime":"false"}`。只读首页 `startup_context` 即可核对启动提示词。`managed_knowledge_context` 是当前目录快照。无权访问返回 404。 |
 | 追溯后续注入记录 | 需要历史更新时沿用上述路径参数，逐页传 `query: {"context_before":"<返回的游标>"}` 直到游标消失。合并各页 `startup_context`，按 `id` 去重、按 `sequence` 排序。增量消息可携带 `injected_context`。409 时重新读取首页。 |
-| 准备简要历史 | 调用 `GET /api/sessions/:id/conversation/brief`，传 `expected_native_id` 和草稿的 UTF-8 字节数 `draft_bytes`。返回可拼接到当前草稿前的 `prefix`。接口仅整理授权会话的历史。 |
+| 向上翻阅新开和简要压缩前的对话 | 所有者在 Projects 或 Channels 的对话中上翻。网页专用的 `GET /api/sessions/:id/conversation/archive` 用 `expected_native_id` 校验绑定，沿用响应的 `before` 继续向前翻页。agent 用 [history](memory.md) 查询自己的归档。 |
+| 准备简要历史 | 调用 `GET /api/sessions/:id/conversation/brief`，传 `expected_native_id` 和草稿的 UTF-8 字节数 `draft_bytes`。返回可拼接到当前草稿前的 `prefix`。准备完成后，新开请求可传 `{"expected_native_id":"<当前原生 ID>","brief":true}` 标注「简要压缩」。该标记只记录操作类型，仍需将节选和当前输入一起发送到新会话。 |
 | 查询 agent 各项预估金额 | `GET /api/sessions/:id/conversation/usage-report` 的 `query.query` 传 JSON 字符串，如 `{"view":"day","timezone":"Asia/Taipei"}`。如有费用分项从行内 `usage.cost.breakdown` 读取；混币种时读取各自的 `usage.costs[].breakdown`。 |
 | 保存 agent 交付物 | 启动的 agent 平台信息包含实际产物目录。也可从获授权的 `GET /api/sessions/:id/conversation` 响应读取 `artifact_directory`。把本次交付的文件写到这里，并在回复里链接文件。 |
 | 按行号预览大日志 | 查找并调用 `GET /api/files/read`，查询参数填 `path`、`project_id` 和正整数行号 `line`。超过 5 MiB 时返回有界的上下文，`lineWindow` 给出原文件首行、末行和目标行。5 MiB 以内仍返回全文。 |

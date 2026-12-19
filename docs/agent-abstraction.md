@@ -365,7 +365,7 @@ Codex App Server 冷恢复已有 agent 时，首次原生 `thread/resume` 使用
 
 平台通过同一中立历史接口归档各 Agent 的公开对话，复用实时流中的压缩状态和原生历史中的压缩边界。agent 身份跨新开、简要压缩和重载保持稳定。新原生会话获得本 agent 回查入口，并可按权限读取授权范围内已发布的项目级、平台级及个人记忆与 Skill。数据、访问边界和版本流程见[会话归档与共享知识](tab-memory-and-knowledge.md)。
 
-平台在压缩、简要压缩、新开和重载时，通过 Agent 中立历史读取器归档用户消息、Progress 和 Final。归档以稳定的 agent ID 存在[实例数据目录](instance-data.md)的 Markdown 文件中。原生历史删除前先确认归档完成。批量摘要、思考、工具输出和自动注入上下文不进入归档。后续会话收到 `read-tab-memory` 回查指引。agent 凭据只允许搜索和分段读取本 agent 的归档。明确永久删除 agent 记录时，同时删除其归档。
+平台在压缩、简要压缩、新开和重载时，通过 Agent 中立历史读取器归档用户消息、Progress 和 Final。归档按稳定的 agent ID 保存在[实例数据目录](instance-data.md)。网页通过[连续对话](tab-memory-and-knowledge.md#连续对话)分页展示同一 agent 先前的公开消息，不改变原生会话输入。原生历史删除前先确认归档完成。批量摘要、思考、工具输出和自动注入上下文不进入归档。后续会话收到 `read-tab-memory` 回查指引。agent 凭据只允许搜索和分段读取本 agent 的归档。明确永久删除 agent 记录时，同时删除其归档。
 
 受平台管理的 Codex Engine 会话和 Claude Harness 会话在启动时收到技能索引及仅供运行时使用的 agent 凭据。凭据绑定 agent 创建者与项目。协作 API 独立验证身份和权限，沿用平台的会话创建、启动配置和发送保护。打开原始终端或重新连接浏览器时不会另发一张凭据。已有 Codex 原生线程需要新开平台会话来加载其专用工具环境。DeepSeek 网页 agent 当前保留原有 iframe 会话模型，受管会话接入见下节。
 

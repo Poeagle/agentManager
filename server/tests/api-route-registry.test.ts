@@ -60,6 +60,8 @@ it('classifies every registered API route and rejects obsolete dashboard operati
       .toMatchObject({transport:'user',parameters:expect.stringContaining('project_ids')});
     expect(catalog.describe('PUT /api/platform-ai/channel-tabs/:id', {agent_api:'write'})?.parameters)
       .toContain('conversation?: {id, title}');
+    expect(catalog.search('连续对话', {agent_api:'read'}, 1, 'GET'))
+      .toMatchObject([{endpoint_id:'GET /api/sessions/:id/conversation/archive',transport:'user'}]);
     const resetId = 'POST /api/codex/environments/:id/reset-credits/redeem';
     const resetGrants = {agent_api:'write',settings:'write'} as const;
     expect(catalog.search('使用 Codex 重置卡', resetGrants, 1, 'POST'))

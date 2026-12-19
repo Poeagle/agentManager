@@ -21,7 +21,7 @@ function cacheMissWarning(estimate: SendGuardCheck['cache_miss_estimate']) {
 
 interface Confirmation {token:string|undefined;nativeId:string|null;payload:SendGuardPayload}
 interface Pending {sessionId:string;payload:SendGuardPayload;resolve:(result:Confirmation|null)=>void;reject:(error:unknown)=>void;controller:AbortController;check:SendGuardCheck|null;phase:'checking'|'choice'|'preparing'|'compacting'|'new'|'unknown';action?:SendGuardAction;automatic?:SendGuardAction;preferredBrief?:boolean;error?:string;startedAt?:number}
-export function useConversationSendGuard(sessionId:string,active:boolean,compaction:{state:CompactionPresentation|null;start:(expectedNativeId?:string)=>Promise<void>},onNew?:(expectedNativeId?:string)=>Promise<string|void>){
+export function useConversationSendGuard(sessionId:string,active:boolean,compaction:{state:CompactionPresentation|null;start:(expectedNativeId?:string)=>Promise<void>},onNew?:(expectedNativeId?:string,brief?:boolean)=>Promise<string|void>){
  const current=useRef<Pending|null>(null),[view,setView]=useState<Pending|null>(null);
  const activeRef=useRef(active);activeRef.current=active;
  const publish=useCallback((p:Pending)=>{if(current.current===p)setView({...p});},[]);
@@ -90,7 +90,7 @@ export function useConversationSendGuard(sessionId:string,active:boolean,compact
      p.phase='new';publish(p);
     }
     const bindFresh=action==='brief'||!!p.automatic;
-    const freshId=await onNew?.(originalNativeId??undefined);
+    const freshId=action==='brief'?await onNew?.(originalNativeId??undefined,true):await onNew?.(originalNativeId??undefined);
     if(current.current===p&&p.phase==='new'){
      if(bindFresh&&!freshId)throw Error('新会话身份尚未确认，消息尚未发送，草稿已保留。');
      p.phase='checking';publish(p);

@@ -529,7 +529,7 @@ async function prepareGuardedHandoff(app: Parameters<typeof platformApi>[0], inp
   assertTarget(input.native);
   assertNoOtherTasks();
   const fresh = await newSessionConversation(target.id,undefined,undefined,input.native,undefined,{
-    automated:true,autoHandoffUserId:input.userId,verifySource:async()=>{assertTarget(input.native);assertNoOtherTasks();},
+    automated:true,brief:true,autoHandoffUserId:input.userId,verifySource:async()=>{assertTarget(input.native);assertNoOtherTasks();},
   });
   if (!fresh.ok) throw rejectHandoff(fresh.error || '无法完成简要压缩，消息尚未发送');
   const environment=fresh.account_handoff?.environment_id??input.environment;

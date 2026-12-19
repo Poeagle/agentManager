@@ -717,6 +717,13 @@ describe('persistent channel workspace', () => {
     const projected = await app.inject({url:'/api/sessions/'+sessionId+'/conversation',headers:{cookie}});
     expect(projected.json().messages.find((item: {role:string})=>item.role==='user').text).toBe(original);
     expect(messages[1].text).toContain('旧模型上下文');
+    const {captureTabConversationMemory,previousTabConversations} = await import('../src/services/tab-conversation-memory.js');
+    const {sessionAgentContext} = await import('../src/services/agents/session.js');
+    const context = sessionAgentContext(manager.getSession(sessionId)!);
+    await captureTabConversationMemory(context);
+    const archived = await previousTabConversations({...context,nativeId:'next-thread'});
+    expect(archived?.rows.find(row=>row.kind==='user')).toMatchObject({client_id:message_id,text:original});
+    expect(JSON.stringify(archived)).not.toContain('旧模型上下文');
     expect(wakeChannelSession(sessionId)).toBe(1);
     await reconcileChannelSession(sessionId, Date.now());
     await reconcileChannelSession(sessionId, Date.now());

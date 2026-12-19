@@ -14,7 +14,7 @@ const WorkspaceConversation = memo(SessionConversation);
 export function SessionWorkspacePane({session,userId,active,renderTerminal,onResume,onRecoverOnOpen,onNewConversation,onClose,resuming,resumeFailed,controlsHost,readingToolbarHost,shareAction,projectPath,onOpenFile,focusTarget,channelMessages}: {
   session:Session;userId:string;active:boolean;
   renderTerminal:(visible:boolean,suspend:boolean,onReady:()=>void)=>ReactNode;
-  onResume?:()=>void;onNewConversation?:(preference?:import('../lib/api').AgentModelPreference,expectedNativeId?:string,environmentId?:string)=>Promise<string|void>;onClose?:()=>void;resuming?:boolean;resumeFailed?:boolean;
+  onResume?:()=>void;onNewConversation?:(preference?:import('../lib/api').AgentModelPreference,expectedNativeId?:string,environmentId?:string,brief?:boolean)=>Promise<string|void>;onClose?:()=>void;resuming?:boolean;resumeFailed?:boolean;
   onRecoverOnOpen?:(id:string,nativeId:string)=>Promise<unknown>;
   controlsHost?:HTMLElement|null;
   readingToolbarHost?: HTMLElement | null;

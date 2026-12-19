@@ -500,7 +500,7 @@ export const api = {
       }),
     engineModels:(id:string,agent_id:string,environment_id:string) => fetchJSON<{models:EngineModel[]}>(`/sessions/${encodeURIComponent(id)}/engine-models?${new URLSearchParams({agent_id,environment_id})}`),
     switchEngine:(id:string,input:EngineTransfer) => fetchJSON<{session:Session;history_id:string;warning?:string}>(`/sessions/${encodeURIComponent(id)}/engine`,{method:'POST',body:JSON.stringify(input)}),
-    newConversation:(id:string,preference?:AgentModelPreference,expectedNativeId?:string,environmentId?:string)=>fetchJSON<{ok:boolean;session:Session;previous_conversation_deletion:'pending'|'failed';history_id?:string;warning?:string;account_handoff?:{native_id:string;environment_id:string}}>(`/sessions/${encodeURIComponent(id)}/new-conversation`,{method:'POST',body:JSON.stringify({preference,expected_native_id:expectedNativeId,environment_id:environmentId})}),
+    newConversation:(id:string,preference?:AgentModelPreference,expectedNativeId?:string,environmentId?:string,brief?:boolean)=>fetchJSON<{ok:boolean;session:Session;previous_conversation_deletion:'pending'|'failed';history_id?:string;warning?:string;account_handoff?:{native_id:string;environment_id:string}}>(`/sessions/${encodeURIComponent(id)}/new-conversation`,{method:'POST',body:JSON.stringify({preference,expected_native_id:expectedNativeId,environment_id:environmentId,brief})}),
     compactConversation:(id:string,expectedNativeId?:string)=>fetchJSON<{ok:boolean}>(`/sessions/${encodeURIComponent(id)}/compact`,{
       method:'POST',...(expectedNativeId?{body:JSON.stringify({expected_native_id:expectedNativeId})}:{}),
     }),
@@ -789,6 +789,8 @@ export const api = {
     contextBreakdown:(sessionId:string,refresh=false,signal?:AbortSignal)=>fetchJSON<{context:ConversationContextBreakdown}>(`/sessions/${encodeURIComponent(sessionId)}/context-breakdown${refresh?'?refresh=true':''}`,{signal}),
     setControls:(sessionId:string,value:AgentModelPreference|null)=>fetchJSON<{ok:boolean;pending:AgentModelPreference|null;pending_status?:'saved'|'submitted'|null;model?:string;effort?:string;provider?:string;service_tier?:string}>(`/sessions/${encodeURIComponent(sessionId)}/controls`,{method:'PUT',body:JSON.stringify(value)}),
     conversation:(sessionId:string,query:{after?:string;before?:string;limit?:string;include_context?:'true';include_runtime?:'false'}={},signal?:AbortSignal)=>fetchJSON<ConversationPage>(`/sessions/${encodeURIComponent(sessionId)}/conversation?${new URLSearchParams(query)}`,{signal, priority: query.before || query.after ? 'auto' : 'high'}),
+    previousConversations:(sessionId:string,nativeId:string,before?:string,signal?:AbortSignal)=>
+      fetchJSON<ConversationArchivePage>(`/sessions/${encodeURIComponent(sessionId)}/conversation/archive?${new URLSearchParams({expected_native_id:nativeId,...(before?{before}:{})})}`,{signal}),
     conversationBrief: (sessionId: string, nativeId: string, draftBytes: number, signal?: AbortSignal) =>
       fetchJSON<{prefix:string}>(`/sessions/${encodeURIComponent(sessionId)}/conversation/brief?${new URLSearchParams({
         expected_native_id: nativeId, draft_bytes: String(draftBytes),
@@ -1470,6 +1472,14 @@ export interface DailyUserUsage extends DailyUsageTotals {
   }>;
 }
 export interface ConversationConclusion extends ConversationInterval {start_at:string|null;end_at:string|null;elapsed_ms:number|null}
+export interface ConversationArchivePage {
+  state:'ready'|'pending'|'failed';
+  before:string|null;
+  rows:Array<{id:string;timestamp:string|null} & (
+    {kind:'new'|'brief'|'switch'} | {kind:'user'|'progress'|'final';text:string;client_id?:string}
+  )>;
+}
+
 export interface ConversationMessage {
   injected_context?: string;
   channel_record?:{channel_time_ms?:number|null;status?:string; error?:string|null; quote?:{text?:string|null; images?:import('./platform-ai').AiAttachment[]}; report?:{status:string; error:string|null; content:string|null; delivered_content?: string | null}; images?:Array<{id:string;status:string;mime:string;bytes:number;error:string|null}>}; usage?:Record<string,number|null>;batch?:Array<{text:string;attachments:ConversationAttachment[]}>;statistics?:ConversationStatistics;id:string;role:'user'|'assistant';text:string;timestamp:string|null;turn_id?:string;streaming?:boolean;queued?:boolean;phase?:'commentary'|'final'|'error';content_blocks?:Array<{type:'text';index:number;text:string}|{type:'thinking';index:number;text:string}|{type:'tool_use';index:number;id:string;name:string;input:unknown;status:'running'|'completed'|'failed';result?:string;is_error?:boolean}>;presentation?:'compaction_summary';compaction?:{before_tokens:number|null;after_tokens:number|null;duration_ms:number|null;replaces_message_id?:string};error?:{code?:string;will_retry:boolean};client_id?:string;input_source?:{kind:string;label:string};native_client_id?:string;sequence?:number;attachments?:ConversationAttachment[];generated_image?:{path:string;name:string;source_path?:string};async_questions?:Array<{id?:string;title:string;options:string[]|null}>;question_replies?:Array<{question_id:string;question:string;answer:string}>}

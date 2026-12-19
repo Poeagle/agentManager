@@ -22,7 +22,7 @@ import {agentDocsRoutes} from '../src/routes/agent-docs.js';
 import {sharedKnowledgeRoutes} from '../src/routes/shared-knowledge.js';
 import {agentDocsLaunch} from '../src/services/agent-docs.js';
 import {CONVERSATION_HISTORY_HINT} from '../src/shared/conversation-brief.js';
-import {listTabConversationMemory} from '../src/services/tab-conversation-memory.js';
+import {previousTabConversations,listTabConversationMemory} from '../src/services/tab-conversation-memory.js';
 import {writeKnowledge} from '../src/services/shared-knowledge.js';
 import {NotificationObserver} from '../src/services/notification-observer.js';
 import { subscribe } from '../src/services/event-store.js';
@@ -681,6 +681,9 @@ describe('fresh conversation in the same agent',()=>{
    expect((await listTabConversationMemory('new-test',{limit:10})).messages.map(message=>[message.phase,message.text]))
     .toEqual([[null,'检查键盘操作'],['commentary','开始检查'],['final','键盘操作通过']]);
    expect(readFileSync(archivePath(),'utf8')).not.toMatch(/internal_thinking_omit|internal_command_omit/);
+   const timeline=await previousTabConversations(sessionAgentContext(getSession('new-test')!));
+   expect(timeline?.rows.map(row=>row.kind)).toEqual(['user','progress','final','new']);
+   expect(JSON.stringify(timeline)).not.toMatch(/internal_thinking_omit|internal_command_omit/);
   }finally{await worker.close();}
  });
  it('appends incrementally to the same archive across native compactions and a new conversation',async()=>{
@@ -1115,7 +1118,9 @@ it.each(['quota', 'unsupported model'])('resumes the latest %s failure on a back
   expect(existsSync(rollout(native))).toBe(true);
   expect(prepare).toHaveBeenCalledOnce();
   expect(prepare.mock.calls[0][0].platformSkillInstructions).toContain('<octoally_platform_skills>');
-  expect(submitStreamingCodexInput).toHaveBeenCalledExactlyOnceWith(defaultFresh,expect.any(String),job.client_id,undefined,expect.any(Function),undefined,true,expect.any(Function),expect.any(Function));
+  expect(submitStreamingCodexInput).toHaveBeenCalledExactlyOnceWith(defaultFresh,expect.any(String),job.client_id,undefined,expect.any(Function),undefined,true,
+    expect.objectContaining({load:expect.any(Function),recordGuidance:expect.stringContaining('<octoally_record_guidance>')}),expect.any(Function));
+  expect((await previousTabConversations(sessionAgentContext(getSession('new-test')!)))?.rows.at(-1)?.kind).toBe('brief');
   expect(parseBriefContext(vi.mocked(submitStreamingCodexInput).mock.calls[0][1])).toMatchObject({
     context:{turns:[{input:'执行已排队的检查'}]},input:expect.stringContaining(reason==='quota'?'避免重复执行':'当前模型'),
   });

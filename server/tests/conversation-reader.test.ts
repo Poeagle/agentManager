@@ -2,6 +2,8 @@ import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {appendFileSync,mkdirSync,readFileSync,writeFileSync,renameSync} from 'fs';
 import {join} from 'path';
 import {open} from 'fs/promises';
+import {captureTabConversationMemory,finishTabConversation} from '../src/services/tab-conversation-memory.js';
+import {getSession} from '../src/services/session-manager.js';
 import * as statistics from '../src/services/session-statistics.js';
 import Fastify,{type FastifyInstance} from 'fastify';
 import websocket from '@fastify/websocket';
@@ -33,6 +35,48 @@ beforeEach(async()=>{
 });
 afterEach(async()=>{await app.close();vi.unstubAllEnvs();cleanup();});
 describe('public conversation pages',()=>{
+  it('keeps the order of successive replacements when the first archive completes last',async()=>{
+    const first=agentSession.sessionAgentContext(getSession('chat')!);
+    const second={...first,nativeId:'019ff001-8888-7888-8888-888888888888'};
+    const third={...first,nativeId:'third'};
+    await finishTabConversation(first,'new');
+    await finishTabConversation(second,'brief');
+    writeFileSync(file,user('最初的问题')+final('第一段结论'));
+    await captureTabConversationMemory(first);
+    const {previousTabConversations}=await import('../src/services/tab-conversation-memory.js');
+    const history=await previousTabConversations(third);
+    expect(history?.rows.map(row=>row.kind)).toEqual(['user','final','new','brief']);
+    expect((await previousTabConversations(second))?.rows.map(row=>row.kind)).toEqual(['user','final','new']);
+  });
+  it('paginates previous conversations by stable message identity and protects the owner archive',async()=>{
+    const request=(native:string,before='',auth=cookie)=>app.inject({
+      url:'/api/sessions/chat/conversation/archive?expected_native_id='+native+(before?'&before='+before:''),
+      headers:{cookie:auth}});
+    writeFileSync(file,Array.from({length:26},(_,i)=>user('问题'+i)+final('答复'+i)).join(''));
+    const source=agentSession.sessionAgentContext(getSession('chat')!);
+    await captureTabConversationMemory(source);
+    expect((await request(id)).json().rows).toEqual([]);
+    await finishTabConversation(source,'brief');
+    const next='019ff001-7777-7777-8777-777777777777';
+    getDb().prepare("UPDATE sessions SET codex_session_id=?,native_session_id=? WHERE id='chat'").run(next,next);
+    const first=await request(next);
+    expect(first.statusCode,first.body).toBe(200);
+    expect(first.headers['cache-control']).toContain('no-store');
+    const page=first.json();
+    expect(page.rows).toHaveLength(40);
+    expect(page.rows.at(-1)).toMatchObject({kind:'brief'});
+    const earlier=(await request(next,page.before)).json();
+    expect(earlier.before).toBeNull();
+    const all=[...earlier.rows,...page.rows];
+    expect(new Set(all.map(row=>row.id)).size).toBe(53);
+    expect(all[0].text).toBe('问题0');
+    expect(all.at(-2).text).toBe('答复25');
+    expect((await request(id)).statusCode).toBe(409);
+    expect((await request(next,'bad')).statusCode).toBe(400);
+    expect((await request(next,'end-9999')).statusCode).toBe(409);
+    const other=createUser({username:'other-archive-reader',password:'password1',role:'admin'});
+    expect((await request(next,'','agentmanager_session='+createSession(other.id))).statusCode).toBe(404);
+  });
   it('batches adjacent records but skips large gaps on warm history reads',async()=>{
     const turns=Array.from({length:20},(_,i)=>user('问题 '+i)+final('回答 '+i));
     writeFileSync(file,turns.slice(0,10).join('')+line('ignored',{data:'x'.repeat(300000)})+turns.slice(10).join(''));

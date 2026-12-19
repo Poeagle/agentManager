@@ -11,7 +11,7 @@ import {nativeConversationId} from './session-identity.js';
 import {sessionAgentContext} from './agents/session.js';
 import {LEGACY_FRESH_SESSION_TASK,hasNamedSessionTab,rememberNewTabName} from './session-tabs.js';
 import {canReadChannelConversation,channelConversationForSession} from './platform-ai/channel-tabs.js';
-import {projectChannelInputs} from './platform-ai/channel-session.js';
+import {projectChannelInputs} from './platform-ai/channel-inputs.js';
 import {readAiConfig} from './platform-ai/config.js';
 import {refreshConversation} from './platform-ai/live.js';
 import {callModel} from './platform-ai/model.js';
