@@ -258,6 +258,18 @@ flowchart LR
  const zoomOut=preview.getByRole('button',{name:'缩小图片',exact:true});
  const stage=preview.getByLabel('图片预览区域');
  const overflow=()=>stage.evaluate(node=>[node.scrollWidth-node.clientWidth,node.scrollHeight-node.clientHeight]);
+ await page.keyboard.press('f');
+ await expect(restore).toBeVisible();
+ await page.keyboard.press('f');
+ await expect(maximize).toBeVisible();
+ await page.keyboard.press('=');
+ expect((await diagram.boundingBox())!.height).toBeGreaterThan(image!.height);
+ await page.keyboard.press('-');
+ await expect.poll(()=>preview.boundingBox()).toEqual(frame);
+ await page.keyboard.press('Shift+=');
+ expect((await diagram.boundingBox())!.height).toBeGreaterThan(image!.height);
+ await page.keyboard.press('0');
+ await expect.poll(()=>preview.boundingBox()).toEqual(frame);
  await zoomIn.click();
  expect((await preview.boundingBox())!.height).toBeGreaterThan(frame!.height);
  expect((await diagram.boundingBox())!.height).toBeGreaterThan(image!.height);
@@ -292,6 +304,8 @@ flowchart LR
  const options=preview.getByRole('listbox');
  await picker.click();
  await expect(options).toBeVisible();
+ await picker.press('f');
+ await expect(restore).toBeVisible();
  const buttonBounds=await picker.boundingBox(), menuBounds=await options.boundingBox(), dialogBounds=await preview.boundingBox();
  expect(menuBounds!.y).toBeGreaterThanOrEqual(buttonBounds!.y+buttonBounds!.height);
  expect(menuBounds!.x).toBeGreaterThanOrEqual(dialogBounds!.x);
@@ -447,7 +461,7 @@ for (const [scenario, title] of [
   });
 }
 
-test('Mermaid joins plain incoming branches at one centered arrow per box', async ({ page }) => {
+test('Mermaid joins compatible incoming branches at the target and preserves labels', async ({ page }) => {
   await page.route('**/mermaid-incoming', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
   await page.goto('/mermaid-incoming');
   const diagram = (source: string, dark = false) => page.evaluate(async ({ source, dark }) => {
@@ -490,7 +504,41 @@ test('Mermaid joins plain incoming branches at one centered arrow per box', asyn
     const ordered = centers.map(node => node[axis]).sort((a, b) => a - b);
     expect(tips[0][axis]).toBeCloseTo((ordered[0] + ordered.at(-1)!) / 2);
   }
-  for (const edges of ['A --> B & C', 'A -->|yes| C\n B --> C', 'A -.-> C\n B --> C',
+  const cases = [
+    ['LR', 'A -->|阅读与重建| Target[读者的系统模型]\n B -->|观察与理解| Target', 2],
+    ['TD', 'A -->|主流| T\n B -->|支流| T\n C -->|左侧| T', 3],
+    ['RL', 'A -->|1| T\n B -->|2| T\n C -->|3| T\n D -->|4| T', 4],
+    ['BT', 'A -->|one| T[(Storage)]\n B -->|two| T', 2],
+    ['LR', 'A -->|yes| C\n B --> C', 2],
+    ['LR', 'A --> T\n A --> T', 2],
+    ['LR', 'A -->|test| T\n B --> T\n C --> T\n D --> T\n E --> T\n F --> T', 6],
+  ] as const;
+  for (const [index, [direction, edges, count]] of cases.entries()) {
+    const joined = await diagram('flowchart ' + direction + '\n ' + edges);
+    await page.locator('svg').screenshot({ path: test.info().outputPath('joined-' + direction + '-' + index + '.png') });
+    expect.soft(joined.count, edges).toBe(count);
+    expect.soft(joined.tips, edges).toHaveLength(1);
+    expect.soft(joined.joins, edges).toEqual(Array(count - 1).fill(true));
+    expect.soft(await page.locator('g.edgeLabels > g.edgeLabel').allTextContents())
+      .toEqual([...edges.matchAll(/\|([^|]+)\|/g)].map(match => match[1]));
+  }
+  const detour = await diagram('flowchart LR\n A -->|test| T\n A --> B --> C --> T');
+  expect(detour.tips).toHaveLength(3);
+  expect(detour.joins).toEqual([true]);
+  const feedback = await diagram(`flowchart LR
+    Chart[外部图表] -->|持续提供整体结构| Brain[大脑]
+    Brain --> A[分析局部关系]
+    Brain --> B[推演系统行为]
+    Brain --> C[发现潜在问题]
+    A -->|按需查阅| Chart
+    B -->|按需查阅| Chart
+    C -->|按需查阅| Chart
+    style Chart fill:#307ab0,color:white,font-weight:bold
+    style Brain fill:#30866d,color:white,font-weight:bold`);
+  await page.locator('svg').screenshot({ path: test.info().outputPath('feedback.png') });
+  expect(feedback.tips).toHaveLength(5);
+  expect(feedback.joins).toEqual([true, true]);
+  for (const edges of ['A --> B & C', 'A -.-> C\n B --> C',
     'A & B --> C\n linkStyle 0 stroke:red', 'A & B --> C{choice}', 'A <--> C\n B --> C']) {
     expect((await diagram('flowchart LR\n ' + edges)).tips, edges).toHaveLength(2);
   }
@@ -513,7 +561,35 @@ test('Mermaid keeps edge labels clear of neighboring nodes and other labels', as
   style B fill:#1e65a2,color:#fff,font-weight:bold
   style D fill:#25836d,color:#fff,font-weight:bold
   style I fill:#d1fae5,color:#14532d`;
-  for (const [direction, dark, width] of [['TD', false, 1280], ['TD', true, 390], ['LR', false, 1280]] as const) {
+  const workers = `flowchart TD
+    Browser[浏览器] -->|HTTP 请求| API[API 网关]
+    API -->|身份验证| Auth[认证服务]
+    API -->|提交任务| Tasks[任务服务]
+    Auth -->|查询用户| Users[(用户数据库)]
+    Tasks -->|写入任务| Queue[消息队列]
+    Queue -->|分发| A[执行器 A]
+    Queue -->|分发| B[执行器 B]
+    Queue -->|分发| C[执行器 C]
+    A -->|写入结果| Results[(结果数据库)]
+    A -->|发送通知| Events[事件服务]
+    B -->|写入结果| Results
+    B -->|发送通知| Events
+    C -->|写入结果| Results
+    C -->|发送通知| Events
+    Tasks -->|查询历史结果| Results
+    Events -->|WebSocket 推送| Browser
+    style Browser fill:#dbeafe,color:#1e3a8a
+    style API fill:#dbeafe,color:#1e3a8a
+    style Queue fill:#fef3c7,color:#92400e
+    classDef worker fill:#dcfce7,color:#166534
+    class A,B,C worker
+    classDef db fill:#ede9fe,color:#5b21b6
+    class Results,Users db`;
+  const longerLabels = workers.replaceAll('写入结果', '写入执行结果').replaceAll('发送通知', '发送完成通知');
+  for (const [chart, direction, dark, width] of [
+    [workers, 'TD', false, 1280], [workers, 'TD', true, 390], [longerLabels, 'TD', false, 1200],
+    [source, 'TD', false, 1280], [source, 'TD', true, 390], [source, 'LR', false, 1280],
+  ] as const) {
     await page.setViewportSize({ width, height: 720 });
     const collisions = await page.evaluate(async ({ source, dark }) => {
       const modulePath = '/src/lib/mermaid-render.ts';
@@ -549,12 +625,17 @@ test('Mermaid keeps edge labels clear of neighboring nodes and other labels', as
         }
       }
       return conflicts;
-    }, { source: source.replace('flowchart TD', 'flowchart ' + direction), dark });
+    }, { source: chart.replace('flowchart TD', 'flowchart ' + direction), dark });
     const diagram = page.locator('svg');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    await diagram.screenshot({ path: info.outputPath(`labels-${direction}-${width}.png`) });
-    await expect(diagram.locator('g.edgeLabels > g.edgeLabel')).toHaveCount(7);
-    await expect(diagram.locator('g.node')).toHaveCount(9);
+    const isWorkers = chart !== source;
+    await diagram.screenshot({ path: info.outputPath(`${isWorkers ? 'workers' : 'labels'}-${direction}-${width}.png`) });
+    await expect(diagram.locator('g.edgeLabels > g.edgeLabel')).toHaveCount(isWorkers ? 16 : 7);
+    await expect(diagram.locator('g.node')).toHaveCount(isWorkers ? 11 : 9);
+    if (isWorkers) {
+      // Four branches enter storage and three enter the event service.
+      await expect(diagram.locator('path.flowchart-link[marker-end]')).toHaveCount(11);
+    }
     expect(collisions, direction).toEqual([]);
   }
 });

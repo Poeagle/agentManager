@@ -234,23 +234,38 @@ export function ImagePreview({image,onClose}:{image:PreviewImage;onClose:()=>voi
     if(direction===-1&&scale>fit&&value<=fit+1e-9)return setZoom(null);
     setZoom({value,detail:value>fullFit});
   }
+  function previewKey(event:React.KeyboardEvent<HTMLDivElement>) {
+    if(event.defaultPrevented||event.ctrlKey||event.metaKey||event.altKey||event.nativeEvent.isComposing||
+      !(event.target instanceof Element)||event.target.closest('input,textarea,select,[contenteditable],[role="combobox"],[role="listbox"]')||
+      event.target.closest('[role="dialog"]')!==event.currentTarget)return;
+    const key=event.key.toLowerCase();
+    if(key==='f'){
+      if(!event.repeat)setMaximized(value=>!value);
+    }else if(!natural.width||failed)return;
+    else if(key==='+'||key==='=')changeZoom(1);
+    else if(key==='-')changeZoom(-1);
+    else if(key==='0')setZoom(null);
+    else return;
+    event.preventDefault();
+    event.stopPropagation();
+  }
   const windowAction=maximized?'还原预览窗口':'最大化预览窗口';
   const exportDisabled=!natural.width||failed||!!exporting;
   const toolbar=(
     <div className="conversation-image-preview-toolbar" role="group" aria-label="图片缩放">
       <span>{natural.width?`${natural.width} × ${natural.height}`:'正在加载…'}</span>
-      <button type="button" disabled={!natural.width||scale<=Math.min(.1,fit)} aria-label="缩小图片" onClick={()=>changeZoom(-1)}><Minus size={15}/></button>
+      <button type="button" disabled={!natural.width||scale<=Math.min(.1,fit)} aria-label="缩小图片" aria-keyshortcuts="-" title="缩小图片（-）" onClick={()=>changeZoom(-1)}><Minus size={15}/></button>
       <output aria-label="图片缩放比例">{Math.round(scale*100)}%</output>
-      <button type="button" disabled={!natural.width||scale>=4} aria-label="放大图片" title={scale>=fullFit?'继续放大可滚动查看细节':'放大图片'} onClick={()=>changeZoom(1)}><Plus size={15}/></button>
-      <button type="button" disabled={!natural.width} onClick={()=>setZoom(null)}><Scan size={15}/>适应窗口</button>
+      <button type="button" disabled={!natural.width||scale>=4} aria-label="放大图片" aria-keyshortcuts="Plus =" title={scale>=fullFit?'继续放大可滚动查看细节（+ 或 =）':'放大图片（+ 或 =）'} onClick={()=>changeZoom(1)}><Plus size={15}/></button>
+      <button type="button" disabled={!natural.width} aria-keyshortcuts="0" title="适应窗口（0）" onClick={()=>setZoom(null)}><Scan size={15}/>适应窗口</button>
       <ImageExportFormatPicker formats={formats} value={selectedFormat} disabled={!!exporting} onChange={value=>{setFormat(value);setExportNotice('');setExportError('');}}/>
       <button type="button" aria-label="复制图片" title="按原始尺寸复制" disabled={exportDisabled} onClick={()=>void exportImageTo('copy')}>{exporting==='copy'?<Loader2 size={15} className="animate-spin"/>:<Copy size={15}/>}复制</button>
       <button type="button" aria-label="下载图片" title="按原始尺寸下载" disabled={exportDisabled} onClick={()=>void exportImageTo('download')}>{exporting==='download'?<Loader2 size={15} className="animate-spin"/>:<Download size={15}/>}下载</button>
     </div>
   );
-  return <Dialog title={`图片预览 · ${image.name}`} size="image" maxWidth={maximized?'none':`${width}px`} onClose={onClose} busy={!!exporting}
+  return <Dialog title={`图片预览 · ${image.name}`} size="image" onKeyDown={previewKey} maxWidth={maximized?'none':`${width}px`} onClose={onClose} busy={!!exporting}
     className={`conversation-image-dialog${maximized?' conversation-image-dialog-maximized':''}`}
-    actions={<>{toolbar}<button type="button" className="conversation-image-window-toggle" aria-label={windowAction} title={windowAction} onClick={()=>setMaximized(value=>!value)}>
+    actions={<>{toolbar}<button type="button" className="conversation-image-window-toggle" aria-label={windowAction} aria-keyshortcuts="F" title={windowAction+'（F）'} onClick={()=>setMaximized(value=>!value)}>
       {maximized?<Minimize2 size={15}/>:<Maximize2 size={15}/>}
     </button></>}>
     <div ref={stage} className="conversation-image-preview-stage" style={maximized?undefined:{height}} tabIndex={0} aria-label="图片预览区域">

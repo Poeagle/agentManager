@@ -52,10 +52,12 @@ function intrinsicSvg(svg:string, container:HTMLElement, diagramType:string) {
   const document=new DOMParser().parseFromString(svg,'image/svg+xml'),root=document.documentElement;
   const box=(root.getAttribute('viewBox')||'').trim().split(/[\s,]+/).map(Number);
   if(root.localName!=='svg'||box.length!==4||!box.every(Number.isFinite)||box[2]<=0||box[3]<=0)throw Error('图表尺寸无效');
+  let blocked = { count: 0, width: 0 };
   if (diagramType === 'flowchart-v2') {
     const diagram = root as unknown as SVGSVGElement;
-    offsetFlowchartLabels(diagram, container, box);
+    container.append(diagram);
     joinFlowchartArrows(diagram);
+    blocked = offsetFlowchartLabels(diagram, box);
     for (const marker of diagram.querySelectorAll('marker[id$="_flowchart-v2-pointEnd-margin"]')) {
       marker.setAttribute('markerWidth', '9');
       marker.setAttribute('markerHeight', '12');
@@ -75,13 +77,13 @@ function intrinsicSvg(svg:string, container:HTMLElement, diagramType:string) {
     rect.setAttribute('rx','6');
     rect.setAttribute('ry','6');
   }
-  return new XMLSerializer().serializeToString(root);
+  return {svg:new XMLSerializer().serializeToString(root),blocked};
 }
 export function cleanMermaidSource(source: string): string {
   return source.replace(/^\s*---\r?\n[\s\S]*?\r?\n---\s*\r?\n/,'').replace(/%%\{[\s\S]*?\}%%/g,'');
 }
 
-async function draw(mermaid: Mermaid, source: string, dark: boolean) {
+async function layout(mermaid: Mermaid, source: string, dark: boolean, minNodeWidth = 140) {
   const line = dark ? '#b8c2d6' : '#53596c';
   mermaid.initialize({
     startOnLoad: false,
@@ -92,7 +94,7 @@ async function draw(mermaid: Mermaid, source: string, dark: boolean) {
     theme: dark ? 'redux-dark' : 'redux',
     look: 'neo',
     // Keep up to ten full-width CJK characters on one line in equal-width boxes.
-    flowchart: { minNodeWidth: 140, wrappingWidth: 140, diagramPadding: 12 },
+    flowchart: { minNodeWidth, wrappingWidth: 140, diagramPadding: 12 },
     themeCSS: ` .flowchart-link { stroke: ${line}; } .marker.flowchart-v2 { stroke: ${line}; fill: ${line}; }`,
     htmlLabels: false,
     fontFamily: 'Arial, sans-serif',
@@ -108,6 +110,16 @@ async function draw(mermaid: Mermaid, source: string, dark: boolean) {
   } finally {
     container.remove();
   }
+}
+
+async function draw(mermaid: Mermaid, source: string, dark: boolean) {
+  const normal = await layout(mermaid, source, dark);
+  if (!normal.blocked.count) return normal.svg;
+  // Make room for the widest unplaced label. Cap growth at one node width
+  // and keep the validated compact layout if the single retry cannot help.
+  const extra = Math.min(140, Math.ceil(normal.blocked.width));
+  const expanded = await layout(mermaid, source, dark, 140 + extra).catch(() => normal);
+  return expanded.blocked.count < normal.blocked.count ? expanded.svg : normal.svg;
 }
 
 async function renderWithRecovery(source: string, dark: boolean, manual: boolean) {

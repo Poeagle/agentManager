@@ -60,6 +60,32 @@ describe('conversation image preview',()=>{
     fireEvent.click(within(dialog).getByRole('button',{name:'适应窗口'}));expect(within(dialog).getByLabelText('图片缩放比例')).toHaveTextContent(initial!);
     fireEvent.keyDown(dialog,{key:'Escape'});expect(screen.queryByRole('dialog')).not.toBeInTheDocument();expect(button).toHaveFocus();expect(document.body.style.overflow).toBe('');
   });
+  it('handles zoom, fit and maximize keys only in the active preview',()=>{
+    render(<ImagePreview image={{name:'Mermaid 图表',src:'/chart.svg'}} onClose={()=>{}}/>);
+    const dialog=screen.getByRole('dialog'),picture=within(dialog).getByRole('img');
+    const ratio=within(dialog).getByLabelText('图片缩放比例');
+    Object.defineProperties(picture,{naturalWidth:{value:997},naturalHeight:{value:930}});
+    fireEvent.load(picture);
+    const initial=ratio.textContent;
+    fireEvent.keyDown(document.body,{key:'+'});
+    for(const modifier of [{ctrlKey:true},{metaKey:true},{altKey:true},{isComposing:true}]){
+      fireEvent.keyDown(dialog,{key:'=',...modifier});
+    }
+    expect(ratio.textContent).toBe(initial);
+    expect(fireEvent.keyDown(dialog,{key:'+',shiftKey:true})).toBe(false);
+    expect(ratio.textContent).not.toBe(initial);
+    fireEvent.keyDown(dialog,{key:'-'});
+    expect(ratio.textContent).toBe(initial);
+    fireEvent.keyDown(dialog,{key:'='});
+    expect(ratio.textContent).not.toBe(initial);
+    fireEvent.keyDown(dialog,{key:'0'});
+    expect(ratio.textContent).toBe(initial);
+    fireEvent.keyDown(dialog,{key:'f'});
+    fireEvent.keyDown(dialog,{key:'f',repeat:true});
+    expect(within(dialog).getByRole('button',{name:'还原预览窗口'})).toHaveAttribute('aria-keyshortcuts','F');
+    fireEvent.keyDown(dialog,{key:'F'});
+    expect(within(dialog).getByRole('button',{name:'最大化预览窗口'})).toBeVisible();
+  });
   it('grows the preview for a wide diagram, stops at a whole-image step, then allows detail zoom',()=>{
     vi.stubGlobal('innerWidth',1244);
     vi.stubGlobal('innerHeight',503);
