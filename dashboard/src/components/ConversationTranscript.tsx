@@ -71,6 +71,16 @@ export function ConversationProgressSection({
           className="session-chat-agent session-chat-progress-toggle"
           aria-label={`${open ? "收起" : "展开"}进展（${count} 条）`}
           aria-expanded={open}
+          onMouseDown={event => {
+            // Blurring expanded usage details can move the chevron before mouseup.
+            // Keep focus through the click, then let the summary receive it.
+            const focused = event.currentTarget.querySelector('.session-chat-message-statistics:focus');
+            if (event.button === 0 && focused && !focused.contains(event.target as Node)) event.preventDefault();
+          }}
+          onClick={event => {
+            const focused = event.currentTarget.querySelector('.session-chat-message-statistics:focus');
+            if (focused && !focused.contains(event.target as Node)) event.currentTarget.focus({preventScroll:true});
+          }}
         >
           <ProgressSummary agent={agent} agentName={agentName} count={count} active={active} timestamp={timestamp} progress={progress} progressScope={progressScope} completed={completed} interrupted={interrupted} elapsedMs={elapsedMs} showStatistics={showStatistics}/>
           <ChevronDown size={14} className="session-chat-progress-chevron" />
