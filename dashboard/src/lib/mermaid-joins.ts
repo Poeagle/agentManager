@@ -1,5 +1,7 @@
 type Point = { x: number; y: number };
-type Route = { path: SVGPathElement; points: Point[]; stem?: Route };
+type Endpoint = 'source' | 'target';
+type Side = [horizontal: boolean, direction: number, face: number, center: number, halfSpan: number];
+type Route = { path: SVGPathElement; points: Point[]; labelled: boolean; source?: Route; target?: Route };
 const near = (a: number, b: number) => Math.abs(a - b) < 0.1;
 const length = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 
@@ -13,35 +15,48 @@ function plainArrow({ path, points }: Route) {
     && points.every((p, i) => !i || near(points[i - 1].x, p.x) || near(points[i - 1].y, p.y));
 }
 
-function joinSide(routes: Route[], horizontal: boolean, direction: number,
-  face: number, center: number, halfSpan: number) {
+function joinSide(routes: Route[], endpoint: Endpoint, [horizontal, direction, face, center, halfSpan]: Side) {
   const along = horizontal ? 'x' : 'y';
   const across = horizontal ? 'y' : 'x';
   const depth = (point: Point) => direction * (face - point[along]);
-  const inputs = routes.filter(({ points, stem }) => {
+  const branches = routes.filter(route => {
+    const { points } = route;
     const end = points.at(-1), prev = points.at(-2);
-    return !stem && end && prev && near(depth(end), 0) && Math.abs(end[across] - center) < halfSpan
+    return !route[endpoint] && end && prev && near(depth(end), 0) && Math.abs(end[across] - center) < halfSpan
       && near(end[across], prev[across]) && depth(prev) > 0;
   });
-  if (inputs.length < 2 || !inputs.every(plainArrow)) return;
+  if (branches.length < 2 || !branches.every(plainArrow)) return;
 
-  // Keep all upstream routing. A straight line can carry the trunk. When
-  // several lines run parallel, introduce a shared bend in the last gap.
-  const straight = inputs.filter(route => route.points.length === 2);
-  const nearest = Math.min(...inputs.map(({ points }) => depth(points.at(-2)!)));
-  const bend = straight.length > 1 ? nearest / 2 : nearest;
-  if (bend < 14) return;
+  // Siblings in the same rank can share a single crossbar. Do not flatten
+  // labelled lanes, detours or a junction already formed at the other end.
+  const rank = depth(branches[0].points[0]);
+  const siblings = endpoint === 'source' && branches.every(({ points, labelled, target }) =>
+    !labelled && !target && (points.length === 2 || points.length === 4) && near(depth(points[0]), rank));
+  const straight = branches.filter(route => route.points.length === 2);
+  const nearest = Math.min(...branches.map(({ points }) => depth(points.at(-2)!)));
   const through = straight.length === 1 ? straight[0] : undefined;
-  const reach = ({ points }: Route) => points.length === 2 && !through ? bend : depth(points.at(-2)!);
-  inputs.sort((a, b) => reach(b) - reach(a));
-  const trunk = through ?? inputs[0];
-  const start = reach(inputs[0]);
+  // Keep long first segments separate so their labels still belong to a
+  // single branch. Split close to the source before the first label.
+  const fork = endpoint === 'source' && !siblings && nearest >= 40;
+  let bend = straight.length > 1 ? nearest / 2 : nearest;
+  // Stay inside the free space before the first bend. A more distant
+  // crossbar can occupy a lane reserved for a return path.
+  if (siblings) bend = Math.min(rank / 2, nearest);
+  if (fork) bend = 20;
+  if (bend < 14) return;
+  const reach = (route: Route) => {
+    if (route === through) return depth(route.points[0]);
+    return siblings || fork || route.points.length === 2 ? bend : depth(route.points.at(-2)!);
+  };
+  branches.sort((a, b) => reach(b) - reach(a));
+  const trunk = through ?? branches[0];
+  const start = reach(branches[0]);
   if (reach(trunk) < start) return;
 
   // Avoid overlaying an independent line or the outgoing port of a return loop.
   const occupied: number[] = [];
   for (const route of routes) {
-    const limit = route.points.length - Number(inputs.includes(route));
+    const limit = route.points.length - Number(branches.includes(route));
     for (let i = 1; i < limit; i++) {
       const a = route.points[i - 1], b = route.points[i];
       if (near(a[across], b[across]) && Math.max(depth(a), depth(b)) > 0 && Math.min(depth(a), depth(b)) <= start + 4)
@@ -53,17 +68,39 @@ function joinSide(routes: Route[], horizontal: boolean, direction: number,
   if (port === undefined) return;
 
   const point = (u: number, v: number): Point => horizontal ? { x: u, y: v } : { x: v, y: u };
+  const junction = face - direction * bend;
+  if (siblings) {
+    // Only the outermost arms draw the crossbar. The inner arms start
+    // directly on it so no stroke is duplicated and every drop stays axial.
+    const offset = (route: Route) => route.points[0][across];
+    branches.sort((a, b) => offset(a) - offset(b));
+    const first = branches[0], last = branches.at(-1)!;
+    if (branches.some((route, i) => i && offset(route) - offset(branches[i - 1]) < 8)) return;
+    const owner = through ?? (offset(first) < port ? first : last);
+    for (const route of branches) {
+      const edge = (route === first && offset(route) < port) || (route === last && offset(route) > port);
+      const points = [route.points[0]];
+      if (route !== through) {
+        points.push(point(junction, offset(route)));
+        if (edge) points.push(point(junction, port));
+      }
+      if (route === owner) points.push(point(face, port));
+      route.source = owner;
+      route.points = points;
+    }
+    return;
+  }
   const plans: { route: Route; points: Point[] }[] = [];
-  for (const route of inputs) {
+  for (const route of branches) {
     const points = route.points.slice(0, -1);
     const turn = points.at(-1)!;
-    if (points.length === 1) {
-      if (!through) {
-        const junction = face - direction * bend;
-        points.push(point(junction, turn[across]));
-        if (!near(turn[across], port)) points.push(point(junction, port));
+    if (route !== through && (fork || points.length === 1)) {
+      if (!near(turn[across], port)) {
+        points.push(point(junction, turn[across]), point(junction, port));
+      } else if (route !== trunk) {
+        points.push(point(junction, port));
       }
-    } else {
+    } else if (points.length > 1) {
       const prev = points.at(-2)!;
       // Do not reverse the last leg or double back over another branch.
       if (!near(prev[along], turn[along]) || (port - prev[across]) * (turn[across] - prev[across]) <= 0) return;
@@ -73,7 +110,7 @@ function joinSide(routes: Route[], horizontal: boolean, direction: number,
     plans.push({ route, points });
   }
   for (const { route, points } of plans) {
-    route.stem = trunk;
+    route[endpoint] = trunk;
     route.points = points;
   }
 }
@@ -98,7 +135,8 @@ function bridges(start: Point, end: Point, route: Route, segments: Segment[]) {
   const jumps: number[] = [];
   for (const { from, to, route: other } of segments) {
     // When both paths change, put the arc only on the horizontal one.
-    if (other.stem === route.stem || (!horizontal && other.stem) || !near(from[along], to[along])) continue;
+    if ((route.source && other.source === route.source) || (route.target && other.target === route.target)) continue;
+    if ((!horizontal && (other.source || other.target)) || !near(from[along], to[along])) continue;
     if (Math.min(from[across], to[across]) + 4 >= end[across]
       || Math.max(from[across], to[across]) - 4 <= end[across]) continue;
     const distance = direction * (from[along] - start[along]);
@@ -116,14 +154,14 @@ function bridges(start: Point, end: Point, route: Route, segments: Segment[]) {
 }
 
 function draw(route: Route, segments: Segment[]) {
-  const { points, path, stem } = route;
-  const tip = stem === route;
+  const { points, path, source, target } = route;
+  const tip = !target || target === route;
   let last = points[0];
   let d = 'M' + coord(last);
   for (let i = 1; i < points.length; i++) {
     const p = points[i], next = points[i + 1];
     // Keep the junction square so the other branches meet the trunk exactly.
-    const corner = next && !(tip && i === points.length - 2);
+    const corner = next && !(source === route && i === 1) && !(target === route && i === points.length - 2);
     const radius = corner ? Math.min(7, length(points[i - 1], p) / 2, length(p, next) / 2) : 0;
     const end = towards(p, points[i - 1], !next && tip ? 4 : radius);
     d += bridges(last, end, route, segments) + 'L' + coord(end);
@@ -140,24 +178,33 @@ function draw(route: Route, segments: Segment[]) {
 }
 
 export function joinFlowchartArrows(root: SVGSVGElement) {
+  const labels = new Set([...root.querySelectorAll('g.edgeLabel g.label[data-id]')]
+    .map(label => label.getAttribute('data-id')));
   // Match geometry in each layer's own coordinates, independent of node IDs.
   for (const layer of root.querySelectorAll('g.edgePaths')) {
     const paths = layer.querySelectorAll<SVGPathElement>('path.flowchart-link[data-points][data-look="neo"]');
     if (paths.length < 2) continue;
     const routes: Route[] = [...paths].map(path => ({
-      path, points: JSON.parse(atob(path.getAttribute('data-points')!)),
+      path, labelled: labels.has(path.getAttribute('data-id')), points: JSON.parse(atob(path.getAttribute('data-points')!)),
     }));
+    const sides: Side[] = [];
     for (const node of layer.parentElement!.querySelectorAll<SVGGElement>(':scope > g.nodes > g.node[transform]')) {
       if (node.transform.baseVal.numberOfItems !== 1) continue;
       const { e: x, f: y } = node.transform.baseVal.getItem(0).matrix;
       const box = node.getBBox();
       for (const direction of [1, -1]) {
-        joinSide(routes, true, direction, x + box.x + (direction < 0 ? box.width : 0), y + box.y + box.height / 2, box.height / 2);
-        joinSide(routes, false, direction, y + box.y + (direction < 0 ? box.height : 0), x + box.x + box.width / 2, box.width / 2);
+        sides.push([true, direction, x + box.x + (direction < 0 ? box.width : 0), y + box.y + box.height / 2, box.height / 2]);
+        sides.push([false, direction, y + box.y + (direction < 0 ? box.height : 0), x + box.x + box.width / 2, box.width / 2]);
       }
     }
-    if (!routes.some(route => route.stem)) continue;
+    // Both ends use the same geometry. Plan incoming arrows first, then
+    // approach the sources in reverse. Restore flow direction before drawing.
+    for (const endpoint of ['target', 'source'] as const) {
+      for (const side of sides) joinSide(routes, endpoint, side);
+      for (const route of routes) route.points.reverse();
+    }
+    if (!routes.some(route => route.source || route.target)) continue;
     const segments = routes.flatMap(route => route.points.slice(1).map((to, i) => ({ route, from: route.points[i], to })));
-    for (const route of routes) if (route.stem) draw(route, segments);
+    for (const route of routes) if (route.source || route.target) draw(route, segments);
   }
 }

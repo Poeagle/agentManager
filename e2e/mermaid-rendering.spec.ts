@@ -1,4 +1,4 @@
-import {test,expect,type Locator} from '@playwright/test';
+import {test,expect,type Locator,type Page} from '@playwright/test';
 import {mkdirSync,writeFileSync,readFileSync,rmSync} from 'fs';
 import {join} from 'path';
 import {createRequire} from 'node:module';
@@ -461,10 +461,10 @@ for (const [scenario, title] of [
   });
 }
 
-test('Mermaid joins compatible incoming branches at the target and preserves labels', async ({ page }) => {
-  await page.route('**/mermaid-incoming', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
-  await page.goto('/mermaid-incoming');
-  const diagram = (source: string, dark = false) => page.evaluate(async ({ source, dark }) => {
+async function routeDiagram(page: Page) {
+  await page.route('**/mermaid-routing', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
+  await page.goto('/mermaid-routing');
+  return (source: string, dark = false) => page.evaluate(async ({ source, dark }) => {
     const modulePath = '/src/lib/mermaid-render.ts';
     const { renderMermaid } = await import(modulePath);
     const svg = await renderMermaid(source, dark);
@@ -484,9 +484,71 @@ test('Mermaid joins compatible incoming branches at the target and preserves lab
       return paths.some(other => other !== edge && other.isPointInStroke(point));
     });
     const lines = [...root.querySelectorAll('g.node')].map(node => node.querySelectorAll('text > tspan').length);
-    return { tips, centers, count: paths.length, joins, lines, stroke: getComputedStyle(paths[0]).stroke };
+    const starts = paths.map(edge => {
+      const point = edge.getPointAtLength(0);
+      const connected = paths.some(other => other !== edge && other.isPointInStroke(point));
+      return { x: point.x, y: point.y, connected };
+    });
+    return { tips, starts, centers, count: paths.length, joins, lines, stroke: getComputedStyle(paths[0]).stroke };
   }, { source, dark });
+}
 
+test('Mermaid shares one exit per source side and keeps the individual destinations', async ({ page }, info) => {
+  const diagram = await routeDiagram(page);
+  const tree = await diagram(`flowchart TD
+    Root[同一个复杂系统] --> A[静态结构] & B[动态行为] & C[信息组织] & D[物理实现] & E[长期演化]
+    A --> A1[架构图] & A2[类图]
+    B --> B1[控制流图] & B2[时序图] & B3[状态机图]
+    C --> C1[数据流图] & C2[实体关系图]
+    D --> D1[部署图]
+    E --> E1[因果回路图] & E2[存量流量图]
+    style Root fill:#1e65a2,color:white,font-weight:bold
+    style A fill:#dbeafe,color:#1e3a8a
+    style B fill:#dcfce7,color:#166534
+    style C fill:#fef3c7,color:#92400e
+    style D fill:#ede9fe,color:#5b21b6
+    style E fill:#fce7f3,color:#831843`);
+  await page.locator('svg').screenshot({ path: info.outputPath('tree.png') });
+  expect(tree.tips).toHaveLength(15);
+  // A single level crossbar must span the whole first row. Sample the
+  // actual stroke between each pair of children, clear of rounded bends.
+  const crossbar = await page.locator('path.flowchart-link').evaluateAll((paths, { centers, tips }) => {
+    const children = tips.slice(0, 5).map(p => p.x).sort((a, b) => a - b);
+    for (let y = centers[0].y + 21; y < tips[0].y - 5; y++) {
+      const onLine = (x: number, row: number) => paths.some(path =>
+        (path as SVGPathElement).isPointInStroke(new DOMPoint(x, row)));
+      if (children.slice(1).every((x, i) => onLine((x + children[i]) / 2, y))
+        && children.every(x => onLine(x, y + 8))) return true;
+    }
+    return false;
+  }, tree);
+  expect(crossbar).toBe(true);
+  for (const center of tree.centers.slice(0, 6)) {
+    const outlets = tree.starts.filter(p => !p.connected && Math.abs(p.x - center.x) < 0.1 && p.y > center.y && p.y < center.y + 30);
+    expect(outlets).toHaveLength(1);
+  }
+  expect.soft(tree.starts.filter(p => !p.connected)).toHaveLength(6);
+  for (const direction of ['TD', 'BT', 'LR', 'RL']) {
+    const { starts, tips, centers } = await diagram('flowchart ' + direction + '\n S -->|甲| A\n S -->|乙| B\n S -->|丙| C', true);
+    const exits = starts.filter(p => !p.connected);
+    expect.soft(exits, direction).toHaveLength(1);
+    const across = direction === 'LR' || direction === 'RL' ? 'y' : 'x';
+    expect.soft(exits[0][across], direction).toBeCloseTo(centers[0][across]);
+    expect(new Set(tips.map(tip => tip[across])).size).toBe(3);
+    expect(await page.locator('g.edgeLabels > g.edgeLabel').allTextContents()).toEqual(['甲', '乙', '丙']);
+  }
+  const diamond = await diagram('flowchart LR\n S --> A & B\n A & B --> T');
+  expect.soft(diamond.starts.filter(p => !p.connected)).toHaveLength(3);
+  expect(diamond.tips).toHaveLength(3);
+  expect(diamond.joins).toEqual([true]);
+  for (const edges of ['S --> A\n S -.-> B', 'S <--> A\n S --> B', 'S --> A & B\n linkStyle 0 stroke:red']) {
+    const result = await diagram('flowchart LR\n ' + edges);
+    expect(result.starts.filter(p => !p.connected), edges).toHaveLength(2);
+  }
+});
+
+test('Mermaid joins compatible incoming branches at the target and preserves labels', async ({ page }) => {
+  const diagram = await routeDiagram(page);
   const pair = await diagram('flowchart LR\n D[感性所接受的材料] --> E[经验世界]\n A[空间与时间] --> C[主体的先天认识形式]\n B[因果性、实体性等范畴] --> C\n C --> E');
   expect(pair.count).toBe(4);
   expect(pair.tips).toHaveLength(2);
