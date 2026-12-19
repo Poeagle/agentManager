@@ -1,7 +1,7 @@
 import type { AccountHandoffReason } from "../../shared/quota-handoff-progress.js";
 import type { ConversationAttachment } from "../conversation-attachments.js";
 import type { AgentStreamFrame } from "./events.js";
-import type { AgentSessionFactsPort, SessionCoverage, SessionCoverageReason } from "./session-facts.js";
+import type { AgentSessionFactsPort, SessionCoverage, SessionCoverageReason, SessionTokens } from "./session-facts.js";
 /** Provider identifiers are open strings; registering a provider does not
  * require changing a discriminated union in platform code. */
 export type AgentId = string;
@@ -456,6 +456,9 @@ export interface AgentModel extends AgentModelMetadata {
 /** Input is uncached; reasoning is already included in output. */
 export interface TokenCostBreakdown {input:number;cache:number;output:number;reasoning:number|null}
 export interface BoundaryUsage {
+  tokens: SessionTokens;
+  requests: number;
+  tool_calls: number;
   before_tokens: number | null;
   after_tokens: number | null;
   total_tokens: number | null;

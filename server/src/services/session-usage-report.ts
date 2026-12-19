@@ -130,7 +130,7 @@ export function registerUsageReportTime(db: Database.Database, zone: string) {
 }
 
 const reportAggregate = new WeakSet<Database.Database>();
-function reportCostBreakdown(previous: AgentCostEstimate | undefined, current: AgentCostEstimate) {
+export function reportCostBreakdown(previous: AgentCostEstimate | undefined, current: AgentCostEstimate) {
   const next = current.breakdown;
   if (!previous) return next;
   const prior = previous.breakdown;

@@ -109,7 +109,9 @@ describe('conversation send transaction', () => {
     await act(async()=>history.resolve({state:'ready',before:null,rows:[
       {id:'1-a',kind:'final',text:'切换前的回答',timestamp:null},
       {id:'end-1',kind:'new',timestamp:null,duration_ms:2150,usage:{before_tokens:8000,after_tokens:1200,
-        total_tokens:32000,complete:true,costs:[{unit:'credits',amount:50,complete:true}],estimated_quota_percent:0.23}},
+        total_tokens:32000,complete:true,requests:7,tool_calls:6,
+        tokens:{total_tokens:32000,input_tokens:30000,cached_input_tokens:24000,output_tokens:2000,reasoning_output_tokens:500},
+        costs:[{unit:'credits',amount:50,complete:true,breakdown:{input:20,cache:10,output:20,reasoning:5}}],estimated_quota_percent:0.23}},
     ]}));
     expect(await screen.findByRole('separator',{name:'新开会话'})).toBe(marker);
     expect(marker).toHaveTextContent('8,000 → 1,200');
@@ -117,6 +119,23 @@ describe('conversation send transaction', () => {
     expect(marker).toHaveTextContent('0.23%');
     expect(marker).toHaveTextContent('2.00');
     expect(marker).toHaveTextContent('2.15');
+    const trigger=within(marker).getByRole('button',{name:'查看本段用量明细'});
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    fireEvent.mouseEnter(trigger);
+    const tip=screen.getByRole('tooltip');
+    expect(tip).toHaveTextContent(/未缓存输入.*6,000.*0.80/);
+    expect(tip).toHaveTextContent(/缓存命中.*24,000.*0.40/);
+    expect(tip).toHaveTextContent('80%');
+    expect(tip).toHaveTextContent(/输出.*2,000.*0.80/);
+    expect(tip).toHaveTextContent(/其中推理.*500.*0.20/);
+    expect(tip).toHaveTextContent('7 轮请求');
+    expect(tip).toHaveTextContent('6 次工具调用');
+    fireEvent.mouseLeave(trigger);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    fireEvent.focus(trigger);
+    expect(screen.getByRole('tooltip')).toBeVisible();
+    fireEvent.keyDown(trigger,{key:'Escape'});
+    expect(screen.queryByRole('tooltip')).toBeNull();
     expect(screen.getAllByText('切换前的回答')).toHaveLength(1);
   });
 

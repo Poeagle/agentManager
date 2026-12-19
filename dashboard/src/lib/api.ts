@@ -1473,6 +1473,9 @@ export interface DailyUserUsage extends DailyUsageTotals {
 }
 export interface ConversationConclusion extends ConversationInterval {start_at:string|null;end_at:string|null;elapsed_ms:number|null}
 export interface BoundaryUsage {
+  tokens?:Record<string,number|null>;
+  requests?:number;
+  tool_calls?:number;
   before_tokens:number|null;
   after_tokens:number|null;
   total_tokens:number|null;

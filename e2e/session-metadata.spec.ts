@@ -654,6 +654,14 @@ test('shows one cache drop next to an in-turn compaction and keeps it after relo
   await expect(cache.locator('time')).toHaveAttribute('datetime',at(60.309));
   await page.reload();
   await expect(incident).toHaveCount(1);
+  const usage=session.chat.getByRole('button',{name:'查看本段用量明细'});
+  await usage.hover();
+  const tip=page.getByRole('tooltip').filter({hasText:'本段用量'});
+  await expect(tip).toContainText('448,512');
+  await expect(tip).toContainText('99.65%');
+  await expect(tip).toContainText('1 轮请求');
+  await page.mouse.move(0,0);
+  await expect(tip).toHaveCount(0);
   const history=await read(page,session.api+'/conversation');
   expect(history.cache_drops).toHaveLength(1);
   expect(history.cache_drops[0]).toMatchObject({elapsed_ms:4954,compaction_at:at(55.363),interval_kind:'request'});

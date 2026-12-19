@@ -1,12 +1,14 @@
 import {getDb} from '../db/index.js';
 import {agentForSession,getAgent} from './agents/registry.js';
 import {canUseEnvironment} from './agents/environment-access.js';
-import {factId} from './agents/session-fact-values.js';
+import {consistentUsage,factId} from './agents/session-fact-values.js';
 import type {AgentContext,BoundaryUsage} from './agents/types.js';
-import {CREDITS_PER_USD} from './session-usage-report.js';
+import {receiptCostBreakdown} from '../db/statistics-storage.js';
+import {publicTokenCounters,tokenFields} from './conversation-usage.js';
+import {CREDITS_PER_USD,reportCostBreakdown} from './session-usage-report.js';
 
 type Binding = {source:string;agent:string;environment:string;complete:number};
-type Receipt = {position:number;total_tokens:number|null;input_tokens:number|null;at_ms:number|null;
+type Receipt = BoundaryUsage['tokens'] & {position:number;tool_calls:number;details:unknown;at_ms:number|null;
   unit:string|null;amount:number|null;complete:number|null;basis?:string};
 
 function binding(source:string):Binding|undefined {
@@ -23,7 +25,7 @@ function firstInput(source:string) {
 }
 
 // Native file positions distinguish adjacent requests even when timestamps coincide.
-// Only read the counter columns. Inherited receipts belong to the original binding.
+// Decode price details only for requested segments. Skip inherited receipts.
 async function segments(context:AgentContext, current:Binding, ends:number[]) {
   const db=getDb(), result=new Map<number,BoundaryUsage>();
   const cuts=db.prepare(`SELECT position FROM session_statistics_events
@@ -35,7 +37,7 @@ async function segments(context:AgentContext, current:Binding, ends:number[]) {
   // One ordered pass for the entire requested page, including the first input
   // after each mark. Do not re-scan a long conversation for every compaction.
   const intervals=new Map<number,{from:number;to:number;timed:boolean}>();
-  const receipts=db.prepare(`SELECT position,total_tokens,input_tokens,at_ms,unit,amount,complete,basis
+  const receipts=db.prepare(`SELECT position,${tokenFields},tool_calls,details,at_ms,unit,amount,complete,basis
     FROM statistics_request_details WHERE source=? AND inherited IS NOT 1 ORDER BY position`);
   let index=0;
   for(const row of receipts.iterate(current.source) as Iterable<Receipt>){
@@ -48,10 +50,22 @@ async function segments(context:AgentContext, current:Binding, ends:number[]) {
     let usage=result.get(end);
     if(!usage){
       usage={before_tokens:null,after_tokens:null,total_tokens:null,costs:[],
+        requests:0,tool_calls:0,tokens:publicTokenCounters(row),
         complete:!!current.complete,estimated_quota_percent:null};
       result.set(end,usage);
       intervals.set(end,{from:Infinity,to:-Infinity,timed:true});
     }
+    // Never derive a cache rate from counters covering different sets of requests.
+    if(usage.requests)for(const field of tokenFields){
+      const prior=usage.tokens[field],value=row[field];
+      usage.tokens[field]=prior==null||value==null?null:prior+value;
+    }
+    if(!consistentUsage(row)){
+      usage.tokens.cached_input_tokens=null;
+      usage.complete=false;
+    }
+    usage.requests++;
+    usage.tool_calls+=row.tool_calls;
     const period=intervals.get(end)!;
     usage.before_tokens=row.total_tokens;
     if(row.total_tokens!=null)usage.total_tokens=(usage.total_tokens??0)+row.total_tokens;
@@ -59,10 +73,15 @@ async function segments(context:AgentContext, current:Binding, ends:number[]) {
     if(row.at_ms==null)period.timed=false;
     else {period.from=Math.min(period.from,row.at_ms);period.to=Math.max(period.to,row.at_ms);}
     if(row.amount==null||!row.unit){usage.complete=false;continue;}
-    let cost=usage.costs.find(item=>item.unit===row.unit&&item.basis===row.basis);
-    if(!cost)usage.costs.push(cost={unit:row.unit,basis:row.basis,amount:0,complete:true});
-    cost.amount=(cost.amount??0)+row.amount;
-    cost.complete &&= !!row.complete;
+    const cost=usage.costs.find(item=>item.unit===row.unit&&item.basis===row.basis);
+    const price={unit:row.unit,basis:row.basis,amount:row.amount,complete:!!row.complete,
+      breakdown:receiptCostBreakdown(row.details)};
+    if(!cost)usage.costs.push(price);
+    else {
+      cost.breakdown=reportCostBreakdown(cost,price);
+      cost.amount=(cost.amount??0)+row.amount;
+      cost.complete &&= price.complete;
+    }
   }
   const owner=context.session.created_by_user_id;
   if(!owner||!canUseEnvironment(current.agent,current.environment,owner))return result;

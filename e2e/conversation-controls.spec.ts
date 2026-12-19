@@ -304,7 +304,9 @@ test('model controls use native capabilities and a docked file stays readable wh
       {kind:'final',id:'answer',text:'已收到文件反馈。',timestamp:null},
       {kind:'new',id:'end-1',duration_ms:1234,timestamp:'2026-11-20T09:01:00Z',usage:{
         before_tokens:120000,after_tokens:4200,total_tokens:320000,complete:true,
-        costs:[{amount:50,unit:'credits',complete:true}],estimated_quota_percent:0.12}},
+        tokens:{total_tokens:320000,input_tokens:300000,cached_input_tokens:255000,output_tokens:20000,reasoning_output_tokens:5000},
+        requests:77,tool_calls:76,costs:[{amount:50,unit:'credits',complete:true,breakdown:{input:20,cache:10,output:20,reasoning:5}}],
+        estimated_quota_percent:0.12}},
     ]}});
   });
   const archiveRequest=page.waitForRequest(req=>req.url().includes('conversation/archive?expected_native_id='+nextNative));
@@ -343,6 +345,22 @@ test('model controls use native capabilities and a docked file stays readable wh
     await page.setViewportSize({width,height:800});
     await expect(boundary).toBeVisible();
     expect(await boundary.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+    const before=await boundary.boundingBox();
+    const trigger=boundary.getByRole('button',{name:'查看本段用量明细'});
+    if(width===390)await trigger.click();
+    else await trigger.hover();
+    const tooltip=page.getByRole('tooltip').filter({hasText:'本段用量'});
+    await expect(tooltip).toContainText('85%');
+    await expect(tooltip).toContainText('77 轮请求');
+    await expect(tooltip.getByRole('row').filter({hasText:'未缓存输入'})).toContainText('0.80');
+    const bounds=(await tooltip.boundingBox())!;
+    expect(bounds.x).toBeGreaterThanOrEqual(0);
+    expect(bounds.x+bounds.width).toBeLessThanOrEqual(width);
+    expect(await tooltip.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+    expect(await boundary.boundingBox()).toEqual(before);
+    await page.locator('.session-chat:visible').screenshot({path:testInfo.outputPath('segment-'+width+'.png')});
+    await page.keyboard.press('Escape');
+    await expect(tooltip).toHaveCount(0);
     await page.locator('.session-chat:visible').screenshot({path:testInfo.outputPath('switch-'+width+'.png')});
   }
   await expect(input).toHaveText('新会话中的未发送草稿');

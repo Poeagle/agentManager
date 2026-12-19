@@ -53,14 +53,36 @@ function source(agent: string, native: string, environment = 'native') {
   return key;
 }
 
-function receipt(key: string, at: string, id: string, options: {inherited?:boolean; cost?:object; amount?:number; model?:string} = {}) {
+function receipt(key: string, at: string, id: string, options: {inherited?:boolean; missingCache?:boolean; cost?:object; amount?:number; model?:string} = {}) {
   const tokens = options.amount ?? 50;
   const fact = {id,at,inherited:options.inherited,dimensions:{model:options.model},tokens:{
-    input_tokens:tokens,cached_input_tokens:tokens / 2,output_tokens:10,reasoning_output_tokens:2,total_tokens:tokens + 10,
+    input_tokens:tokens,cached_input_tokens:options.missingCache?null:tokens / 2,output_tokens:10,reasoning_output_tokens:2,total_tokens:tokens + 10,
   },cost:options.cost ?? {unit:'USD',basis:'public_usd_reference',amount:1,complete:true,
     breakdown:{input:0.4,cache:0.3,output:0.3,reasoning:0.05}}};
   getDb().prepare("INSERT INTO session_statistics_requests VALUES(?,?,'generation',0,NULL,2,?)").run(key, id, JSON.stringify(fact));
 }
+
+it.each(['codex','claude'])('aggregates %s boundary details by receipt without counting reasoning twice', async agent=>{
+  const session=tab('boundary','first',other,agent);
+  const {nativeBoundaryUsage}=await import('../src/services/conversation-boundary-usage.js');
+  const {agentContext}=await import('../src/services/agents/index.js');
+  const key=source(agent,'first');
+  const read=async()=>(await nativeBoundaryUsage(agentContext(session),[Number.MAX_SAFE_INTEGER]))?.get(Number.MAX_SAFE_INTEGER);
+  receipt(key,'2026-11-01T14:15:00Z','first');
+  receipt(key,'2026-11-01T14:16:00Z','second',{amount:150});
+  receipt(key,'2026-11-01T14:17:00Z','fork',{inherited:true});
+  expect(await read()).toMatchObject({requests:2,tool_calls:4,total_tokens:220,
+    tokens:{input_tokens:200,cached_input_tokens:100,output_tokens:20,reasoning_output_tokens:4,total_tokens:220},
+    costs:[{unit:'USD',amount:2,breakdown:{input:0.8,cache:0.6,output:0.6,reasoning:0.1}}]});
+  receipt(key,'2026-11-01T14:18:00Z','no-parts',{cost:{unit:'USD',basis:'public_usd_reference',amount:1,complete:true}});
+  receipt(key,'2026-11-01T14:19:00Z','other-unit',{cost:{unit:'CNY',amount:4,complete:true}});
+  const mixed=await read();
+  expect(mixed?.costs).toEqual(expect.arrayContaining([expect.objectContaining({unit:'USD',amount:3}),expect.objectContaining({unit:'CNY',amount:4})]));
+  expect(mixed?.costs.find(cost=>cost.unit==='USD')?.breakdown).toBeUndefined();
+  receipt(key,'2026-11-01T14:20:00Z','unknown-hit',{missingCache:true});
+  expect(await read()).toMatchObject({complete:false,tokens:{input_tokens:350,cached_input_tokens:null}});
+
+});
 
 it('scopes a boundary to retained receipts and allocates weekly quota only to its eligible cost',async()=>{
   const session=tab('past','first',other);

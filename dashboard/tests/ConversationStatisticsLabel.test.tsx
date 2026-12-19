@@ -1,9 +1,28 @@
-import {render,screen} from '@testing-library/react';
+import {ConversationBoundary} from '../src/components/ConversationBoundary';
+import {fireEvent,render,screen,within} from '@testing-library/react';
 import {describe,expect,it} from 'vitest';
 import {ConversationStatisticsLabel,englishMetadataDuration,metadataDurationTitle,metadataTimestampTitle} from '../src/components/ConversationStatisticsLabel';
 const base={sequence:1,turn_id:'turn',tokens:{total_tokens:1000},requests:3,tool_calls:8,tool_rounds:4,complete:true};
 const interval={tokens:{total_tokens:200},requests:1,tool_calls:2,tool_rounds:1,complete:true,shared_messages:1};
 const label=()=>document.querySelector('.session-chat-message-statistics')!;
+it('keeps unknown brief segment amounts and cache rate distinct from zero and supports older rows',()=>{
+ const usage={before_tokens:38000,after_tokens:null,total_tokens:120,complete:true,costs:[
+   {unit:'USD',amount:0.25,complete:true},{unit:'CNY',amount:1.5,complete:true},
+ ]};
+ const view=render(<ConversationBoundary kind="brief" usage={usage}/>);
+ expect(screen.queryByRole('button',{name:'查看本段用量明细'})).toBeNull();
+ expect(screen.getByRole('separator')).toHaveTextContent('本段 120 Token');
+ view.rerender(<ConversationBoundary kind="brief" usage={{...usage,requests:1,tool_calls:0,
+   tokens:{input_tokens:100,cached_input_tokens:null,output_tokens:20,reasoning_output_tokens:null,total_tokens:120}}}/>);
+ fireEvent.click(screen.getByRole('button',{name:'查看本段用量明细'}));
+ const tip=screen.getByRole('tooltip');
+ expect(tip).toHaveTextContent('缓存率 —');
+ expect(tip).toHaveTextContent('0 次工具调用');
+ expect(within(tip).getByRole('row',{name:/合计/})).toHaveAccessibleName('合计 120 0.25 1.50');
+ expect(within(tip).getByRole('row',{name:/未缓存输入/})).toHaveAccessibleName('未缓存输入 — — —');
+ fireEvent.pointerDown(document.body);
+ expect(screen.queryByRole('tooltip')).toBeNull();
+});
 describe('English message metadata',()=>{
  it('sums mixed currencies before rounding the total and token categories',()=>{
   const costs=[{unit:'CNY',amount:0.01,complete:true,breakdown:{input:0.004,cache:0.006,output:0,reasoning:null}},

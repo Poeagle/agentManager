@@ -54,14 +54,14 @@ describe('public conversation pages',()=>{
     const url='/api/sessions/chat/conversation/archive?expected_native_id='+next;
     const rows=async()=>(await app.inject({url,headers:{cookie}})).json().rows;
     expect((await rows()).find((row:{kind:string})=>row.kind==='compact')).toMatchObject({
-      duration_ms:1200,after_tokens:51,usage:{total_tokens:330,before_tokens:210,after_tokens:100}});
+      duration_ms:1200,after_tokens:51,usage:{total_tokens:330,before_tokens:210,after_tokens:100,requests:2,tokens:{input_tokens:310,output_tokens:20}}});
     const history=async()=>(await rows()).at(-1);
     expect(await history()).toMatchObject({kind:'brief',duration_ms:2345,usage:{before_tokens:180,total_tokens:290,after_tokens:null}});
     const log=join(dbDirPath,'sessions','rollout-test-'+next+'.jsonl');
     writeFileSync(log,line('session_meta',{id:next})+line('event_msg',{type:'task_started',turn_id:'turn'})+
       (receipt(85)+receipt(223)).replaceAll(id,next));
     await statistics.updateSessionFacts(agentSession.sessionAgentContext(getSession('chat')!),log);
-    expect(await history()).toMatchObject({usage:{before_tokens:180,total_tokens:290,after_tokens:75}});
+    expect(await history()).toMatchObject({usage:{before_tokens:180,total_tokens:290,after_tokens:75,requests:2,tokens:{input_tokens:270,output_tokens:20}}});
   });
   it('keeps the order of successive replacements when the first archive completes last',async()=>{
     const first=agentSession.sessionAgentContext(getSession('chat')!);

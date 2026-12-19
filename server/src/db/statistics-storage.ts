@@ -30,8 +30,12 @@ type DailyEvidence={known:number[];invalid:number;parts:number;input:number;cach
 function dailyEvidence():DailyEvidence{
   return {known:tokenColumns.map(()=>0),invalid:0,parts:0,input:0,cache:0,output:0,reasoning:0,reasoningKnown:0};
 }
+// Read only the pricing parts without expanding the full request template.
+export function receiptCostBreakdown(details:unknown) {
+  return (Buffer.isBuffer(details)?unpack(details):JSON.parse(String(details)))[2] ?? undefined;
+}
 function addEvidence(state:DailyEvidence,details:unknown,values:unknown[]){
-  const parts=(Buffer.isBuffer(details)?unpack(details):JSON.parse(String(details)))[2];
+  const parts=receiptCostBreakdown(details);
   if(parts){
     state.parts++;
     for(const key of ['input','cache','output'] as const)state[key]+=parts[key];
