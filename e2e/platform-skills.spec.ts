@@ -23,6 +23,8 @@ test('keeps the agent-docs directory stable while switching and scrolling refere
   const content=platform.getByRole('region',{name:'文件内容'});
   const outer=platform.locator('[data-section="collaboration-skill"]');
   await expect(content.getByRole('heading',{name:'任务入口'})).toBeVisible();
+  await content.getByRole('link', { name: '下载 Skill 文件', exact: true }).click();
+  await expect(content.getByRole('heading', { name: '下载 Skill 资源' })).toBeInViewport();
   await directory.getByRole('button', {name:'cli.md', exact:true}).click();
   await expect(content.getByRole('heading', {name:'协作命令与接口对照'})).toBeVisible();
   const checkToolbar = async (label: string) => {

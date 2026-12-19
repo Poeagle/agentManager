@@ -14,6 +14,7 @@ import { getDb } from '../db/index.js';
 import { userOwnsProject, userProjectIds } from '../auth.js';
 import { requirePermission } from '../services/rbac.js';
 import { getSession } from '../services/session-manager.js';
+import { shellSingleQuote } from '../services/agents/shell.js';
 import { privateResourcePath } from '../services/shared-resources/path-guard.js';
 import { authenticatedPlatformTab } from '../services/agent-docs.js';
 import { knowledgeReadCounts, recordKnowledgeRead, type KnowledgeUsageScope } from '../services/knowledge-usage.js';
@@ -21,7 +22,8 @@ import { tabId } from './agent-docs-inputs.js';
 import { notifyOwnedPersonalSkillChange, removePersonalKnowledgeAccess } from '../services/personal-knowledge-access.js';
 import {
   deletePersonalSkill, isSkillFilePath, isValidSkillName, listPlatformSkills,
-  MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES, parseSkillFrontmatter, personalSkillDirectory, platformSkillSources, platformSkillSummary, readPlatformSkill,
+  MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES, parseSkillFrontmatter, personalSkillDirectory, platformSkillLoaderCommand,
+  platformSkillSources, platformSkillSummary, readPlatformSkill,
 } from '../services/platform-skills.js';
 
 /* ================================================================
@@ -574,6 +576,24 @@ async function sendPlatformSkill(reply: FastifyReply, userId: string,
       const agent_read_count = recordKnowledgeRead(scope, 'skill', params.id);
       if (!Buffer.isBuffer(result)) return { ...result, agent_read_count };
     }
+  }
+  if (options.agentRead && result && 'content' in result && result.content === null) {
+    const { source, id } = params;
+    const selection = new URLSearchParams({ file: result.file, download: '1' });
+    const copyArgs = [source, id, './skill-copy'];
+    if (isProjectKnowledge(source) && options.projectId) {
+      selection.set('project_id', options.projectId);
+      copyArgs.push('--project-id=' + options.projectId);
+    }
+    if (query.owner_id) {
+      selection.set('owner_id', query.owner_id);
+      copyArgs.push('--owner-id=' + query.owner_id);
+    }
+    return { ...result, download: {
+      path: `/api/skills/tab/${encodeURIComponent(source)}/${encodeURIComponent(id)}?${selection}`,
+      max_bytes: MAX_SKILL_FILE_BYTES,
+      copy_command: `${platformSkillLoaderCommand} copy ${copyArgs.map(shellSingleQuote).join(' ')}`,
+    } };
   }
   return sendSkillPackageResult(reply, result, query.file);
 }

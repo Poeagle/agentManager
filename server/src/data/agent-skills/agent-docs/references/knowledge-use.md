@@ -58,3 +58,19 @@ Claude 和 Codex 共用当前 agent 获授权的 Skill 清单。授权条目同�
 - `skill.search` 搜索已发布的项目或平台共享 Skill。`read` 可传 `item_id` 和 `scope` 读取当前正文。使用 `source` 和 `skill_id` 浏览目录，再传 `file` 读取选中的参考文件或脚本。
 - 读取其他项目的已发布 Skill 时用 `project_id` 搜索，再用 `read` 传 `source:"project"`、`skill_id` 和同一个 `project_id`。省略 `file` 可列文件。
 - `access`、`grant` 和 `revoke` 同样适用于个人 Skill。市场下载用 `source: "personal"` 和 `skill_id`，个人发布条目也可用 `scope` 和 `item_id`。
+
+## 下载 Skill 资源
+
+在 `skill.read` 中指定文件的相对路径。例如读取 DOCX 模板的回执时传入以下参数。获授权的条目沿用列表中的 `owner_id`，项目条目可指定有权访问的 `project_id`。
+
+```json
+{"action":"read","source":"private-platform","skill_id":"document-guide","file":"assets/技术文档样式.docx"}
+```
+
+UTF-8 文本预览直接返回 `content`。二进制文件或超过 256 KiB 的预览返回 `content:null` 和 `download`。
+
+- **受管工作区。** 执行 `download.copy_command`，将示例中的 `./skill-copy` 改为所需的新目录。命令用当前 agent 的凭据复制整个 Skill 包，单文件最多 16 MiB，整包最多 64 MiB。下载后从回执的 `path` 进入目录，按原相对路径打开文件。已有目录会被拒绝。
+- **只下载一个文件。** 由受管客户端用当前 agent 的 Bearer 凭据向本实例发送 `GET download.path`，将响应正文按原始字节保存到文件。路径已带 `file`、`download=1` 及适用的项目和所有者参数。每次下载都会重新鉴权，单文件超过 16 MiB 返回 413。
+- **网页或没有受管文件工具的渠道。** 在有权限的网页账户中打开「Skills → 对应 Skill → 文件」，选择「下载文件」。渠道中可以把文件名和网页操作入口告知用户。
+
+旧版 `skill.read` 若只返回 `content:null`，仍可使用已加载的 `platform_skills.py copy`。脚本路径见当前会话的 Skill 目录。传入 `copy private-platform document-guide ./skill-copy`，获授权时补上 `--owner-id=VALUE`，读取指定项目时补上 `--project-id=VALUE`。

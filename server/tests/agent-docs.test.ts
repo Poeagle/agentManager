@@ -1,10 +1,11 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import websocket from '@fastify/websocket';
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, symlink, truncate, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
@@ -49,7 +50,7 @@ import { getOrCreateTracker, removeTracker } from '../src/services/session-state
 import * as scheduler from '../src/services/scheduled-task-runner.js';
 import { saveFeatureLimits } from '../src/services/feature-permissions.js';
 import { setRoleGrants, setUserRoles } from '../src/services/rbac.js';
-import { changeManagedPersonalKnowledgeGrant } from '../src/services/shared-knowledge.js';
+import { changeManagedPersonalKnowledgeGrant, getKnowledge } from '../src/services/shared-knowledge.js';
 import { createTestDatabase } from './helpers/database.js';
 
 const base = '/api/agent-docs';
@@ -773,6 +774,100 @@ it('shares only the selected personal item with approved users across Claude, Co
   } finally {
     await clients.close();
   }
+});
+
+it('guides managed agents from a private Skill DOCX preview to its authorized original bytes', async () => {
+  const reader = createUser({ username: 'resource-reader', password: 'isolated-password' }).id;
+  setProjectToolAccess({ projectId: 'p', userId: reader, canSession: true, canTerminal: false,
+    sessionClients: ['codex', 'claude'], grantedBy: owner });
+  tab('resource-codex', reader, 'p', 'codex');
+  tab('resource-claude', reader);
+  tab('resource-disabled', reader);
+  getDb().prepare("UPDATE sessions SET private_knowledge_state='disabled' WHERE id='resource-disabled'").run();
+
+  const source = 'private-project';
+  const id = 'word-template';
+  const file = 'assets/技术文档样式.docx';
+  const created = await app.inject({ method: 'POST', url: `${base}/knowledge/${source}/revisions`, headers: header('dev-one'),
+    payload: { operation: 'write', kind: 'skill', item_id: id, request_id: 'publish-fixture', base_revision: 0,
+      title: 'Word template', description: 'Binary fixture', reason: 'Test original file retrieval', content: 'Use the Word template.' } });
+  expect(created.statusCode, created.body).toBe(200);
+  const item = await getKnowledge({ scope: source, userId: owner, projectId: 'p' }, 'skill', id, { includeBodyPath: true });
+  const root = dirname(item!.body_path!);
+  const original = join(root, file);
+  const document = '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Template</w:t></w:r></w:p></w:body></w:document>';
+  const bytes = Buffer.from(zipSync({
+    '[Content_Types].xml': strToU8('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'),
+    '_rels/.rels': strToU8('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'),
+    'word/document.xml': strToU8(document),
+  }));
+  await mkdir(dirname(original));
+  await writeFile(original, bytes);
+
+  const address = await app.listen({ host: '127.0.0.1', port: 0 });
+  const clients = mcpClients(address);
+  try {
+    const publisher = await clients.connect('dev-one');
+    const codex = await clients.connect('resource-codex');
+    const claude = await clients.connect('resource-claude');
+    const selection = { source, skill_id: id, owner_id: owner, project_id: 'p' };
+    const choose = (client: McpClient, fields: Record<string, unknown>) =>
+      client.callTool({ name: 'skill', arguments: fields });
+    expect(await choose(publisher, { action: 'grant', scope: source, item_id: id, recipient_id: reader })).not.toHaveProperty('isError', true);
+    const read = (client: McpClient, path?: string) =>
+      choose(client, { action: 'read', ...selection, ...(path && { file: path }) });
+    expect((await read(codex)).structuredContent).toEqual({ root: 'Word template', files: ['SKILL.md', file] });
+    const text = (await read(codex, 'SKILL.md')).structuredContent;
+    expect(text).toMatchObject({ content: expect.stringContaining('Use the Word template.'), agent_read_count: 1 });
+    expect(text).not.toHaveProperty('download');
+
+    const path = `/api/skills/tab/${source}/${id}`;
+    const query = new URLSearchParams({ file, download: '1', project_id: 'p', owner_id: owner });
+    const downloadUrl = `${path}?${query}`;
+    const fetchFile = (tabId: string, url = downloadUrl) => app.inject({ url, headers: header(tabId) });
+    const attachment = await fetchFile('resource-codex');
+    expect(attachment.statusCode).toBe(200);
+    expect(attachment.headers).toMatchObject({
+      'content-type': 'application/octet-stream',
+      'content-disposition': expect.stringContaining('attachment;'),
+      'cache-control': 'private, no-store',
+    });
+    expect(attachment.rawPayload).toEqual(bytes);
+
+    const receipt = (await read(codex, file)).structuredContent;
+    expect(receipt).toEqual({ file, content: null, download: {
+      path: downloadUrl, max_bytes: 16 * 1024 * 1024, copy_command: expect.any(String),
+    } });
+    expect((await read(claude, file)).structuredContent).toEqual(receipt);
+    expect((await codex.listTools()).tools.find(tool => tool.name === 'skill')?.description).toContain('download');
+    const endpoint = 'GET /api/skills/tab/:source/:id';
+    const platformApi = (args: Record<string, unknown>) => codex.callTool({ name: 'platform_api', arguments: args });
+    expect((await platformApi({ action: 'search', query_text: 'Skill DOCX 模板下载' })).structuredContent)
+      .toMatchObject({ endpoints: expect.arrayContaining([expect.objectContaining({ endpoint_id: endpoint, access: 'tab' })]) });
+    expect((await platformApi({ action: 'describe', endpoint_id: endpoint })).structuredContent)
+      .toMatchObject({ endpoint: { transport: 'tab', response: { download: expect.stringContaining('copy_command') } } });
+    const command = (receipt!.download as { copy_command: string }).copy_command;
+    const env = { ...process.env, AGENT_MANAGER_SKILLS_URL: address + '/api/skills/tab',
+      AGENT_MANAGER_COLLABORATION_SESSION: header('resource-codex').authorization.slice('Bearer '.length) };
+    const result = await promisify(execFile)('sh', ['-c', command], { cwd: dirname(config.dbPath), env, timeout: 5000 });
+    const copied = await readFile(join(JSON.parse(result.stdout).path, file));
+    expect(copied).toEqual(bytes);
+    expect(strFromU8(unzipSync(copied)['word/document.xml'])).toBe(document);
+
+    expect((await app.inject({ url: downloadUrl })).statusCode).toBe(401);
+    expect((await fetchFile('different-owner')).statusCode).toBe(404);
+    expect((await fetchFile('resource-disabled')).statusCode).toBe(404);
+    for (const invalid of ['../SKILL.md', '/SKILL.md', 'assets/escape.docx']) {
+      if (invalid === 'assets/escape.docx') await symlink(original, join(root, invalid));
+      query.set('file', invalid);
+      expect((await fetchFile('resource-codex', `${path}?${query}`)).statusCode).toBe(404);
+    }
+    await truncate(original, 16 * 1024 * 1024 + 1);
+    expect((await fetchFile('resource-codex')).statusCode).toBe(413);
+    expect(await choose(publisher, { action: 'revoke', scope: source, item_id: id, recipient_id: reader })).not.toHaveProperty('isError', true);
+    expect((await fetchFile('resource-codex')).statusCode).toBe(404);
+    expect(await read(codex, file)).toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
+  } finally { await clients.close(); }
 });
 
 it('finds projects without agents and reads another accessible project’s published knowledge through MCP and Python', async () => {

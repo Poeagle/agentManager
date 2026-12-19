@@ -132,8 +132,8 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.161.0',
-    updatedAt:'2026-12-14',
+    version:'3.162.0',
+    updatedAt:'2026-12-19',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
     authentication: {
@@ -884,8 +884,13 @@ export function getAgentApiContract() {
         response: { catalog_version:'Agent API contract version', endpoints:'Ranked endpoint summaries for q', endpoint:'Single endpoint definition for endpoint_id, including access, transport, parameters and invoke when available' },
         errors: { 400:'Invalid lookup parameters', 401:'Invalid agent credential', 404:'Endpoint unavailable to the current identity' } },
       {category:'Platform Skills',method:'GET',path:'/api/skills/tab',keywords:['查询可用技能', '技能列表', '列出已下载 Skill'],description:'List Skill metadata visible to the current agent. Skills granted by another user include owner_id and owner_name. Skill contents are read on demand.'},
-      {category:'Platform Skills',method:'GET',path:'/api/skills/tab/:source/:id',description:'List Skill files or read one file from the agent catalog. Include owner_id from the catalog for a granted Skill. Set project_id with source=project or private-project to select an accessible project. Set download=1 with file for original bytes. Reading SKILL.md increments agent_read_count.',
-        request:{project_id:{type:'string',required:false},owner_id:{type:'string',required:false},file:{type:'string',required:false},download:{type:'1',required:false}}},
+      {category:'Platform Skills',method:'GET',path:'/api/skills/tab/:source/:id',
+        keywords:['Skill 下载', '下载 Skill 二进制附件', 'Skill DOCX 模板下载', 'download Skill resource'],
+        description:'List Skill files or preview one file from the agent catalog. Include owner_id from the catalog for a granted Skill. Set project_id with source=project or private-project to select an accessible project. Reading SKILL.md increments agent_read_count. Use GET on download.path with the managed agent bearer credential to save original bytes when a preview returns content:null.',
+        request:{project_id:{type:'string',required:false},owner_id:{type:'string',required:false},file:{type:'string',required:false},download:{type:'1',required:false,description:'Return original attachment bytes with file, up to 16 MiB'}},
+        response:{root:'Skill title when listing',files:'Relative paths when listing files',file:'Selected relative file path',content:'UTF-8 preview up to 256 KiB, or null if unavailable',
+          download:'With content:null, provides path for an authenticated GET, max_bytes, and copy_command for the existing package client. With download=1, the response body contains the original attachment bytes.'},
+        errors:{401:'Invalid managed agent credential',403:'Skill read permission denied',404:'Inaccessible Skill or unavailable file',413:'File exceeds the download limit'}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/projects',keywords:['查找项目', '项目列表', '按名称找项目'],
         description:'Use projects.list or this agent-scoped endpoint to find accessible projects by name, including projects without active agents.',
         request:{q:{type:'string',required:false},limit:{type:'integer',required:false,default:20},offset:{type:'integer',required:false,default:0}},

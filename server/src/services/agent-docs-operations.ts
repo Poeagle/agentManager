@@ -190,7 +190,7 @@ const entries = [
     ['POST /api/knowledge/drafts/:id/save', '恢复并保存共享资料草稿', 'Body: scope, project_id?, kind, base_revision, reason'],
     ['POST /api/knowledge/promote', '将项目共享资料提升到平台范围', 'Body: project_id, kind, id, base_revision, reason'],
     ['GET /api/skills/library/:source/:id', '查看或下载 Skill 库中的文件', 'Query: file?, owner_id?, download?', 'http'],
-    ['GET /api/skills/tab/:source/:id', '查看或下载当前 agent 可用的 Skill 文件', 'Query: project_id?, file?, owner_id?, download?', 'tab'],
+    ['GET /api/skills/tab/:source/:id', '读取 Skill 文件预览或下载 DOCX 等二进制附件', 'Query: project_id?, file?, owner_id?, download=1 with file returns original bytes (16 MiB max). Text preview may return download instructions.', 'tab'],
     ['DELETE /api/skills/library/personal/:id', '移除已下载的个人 Skill'],
     ['GET /api/skills/marketplace/search', '搜索 Skill 市场', 'Query: project_id, q?'],
     ['POST /api/skills/marketplace/install', '安装 Skill 市场条目', 'Body: project_id, provider, slug, ownerHandle?, skillId?'],

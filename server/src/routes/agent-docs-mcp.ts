@@ -166,7 +166,7 @@ const skill = z.strictObject({
   content: metadata.content.describe(`Full Markdown body for create or update. ${SKILL_BODY_GUIDANCE} Promote memory only if the task matters, has concrete repeatable steps, and gains more value from a Skill.`),
   source: z.enum(platformSkillSources).optional().describe('Use with read and skill_id for a file in the agent’s Skill catalog.'),
   skill_id: z.string().refine(isValidSkillName).optional().describe('id returned by list. Use with source for a catalog read.'),
-  file: z.string().optional().describe('Relative Skill file such as SKILL.md. Omit for the list of files.'),
+  file: z.string().optional().describe('Relative Skill file such as SKILL.md. Omit for the list of files. Binary or oversized previews return download instructions.'),
 });
 const { q: archiveQuery, ...archiveFields } = archiveSearchFields;
 const history = z.strictObject({
@@ -487,7 +487,7 @@ function agentCapabilityRegistry(call: TabApi) {
     annotations: { openWorldHint: false },
   }, input => knowledgeAction(call, 'memory', input));
   register('skill', {
-    description: 'List available Skills, open files or manage shared Skills. Use list then read with source and skill_id. Use search with project_id for another accessible project. Pass file to open a file such as SKILL.md.',
+    description: 'List available Skills, open files or manage shared Skills. Use list then read with source and skill_id. Use search with project_id for another accessible project. Pass file to preview text such as SKILL.md. When content is null, follow the download receipt to retrieve the original file with the managed agent credential, or run download.copy_command in the managed workspace to copy the Skill package.',
     inputSchema: skill,
     annotations: { openWorldHint: false },
   }, input => skillAction(call, input));
