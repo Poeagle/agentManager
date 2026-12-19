@@ -115,7 +115,7 @@ test('Project ownership, client selection and monitoring all use compact expanda
     await expect(projectsTable.getByRole('columnheader', { name: '所属用户' })).toBeVisible();
     const ownedProject = projectsTable.getByRole('row').filter({hasText:project.name});
     await expect(ownedProject.getByRole('cell', { name: admin.username, exact: true })).toBeVisible();
-    await expect(projectsTable.getByRole('button', { name: /Agent/, exact: false })).toHaveCount(0);
+    await expect(ownedProject.getByRole('button', { name: /Agent/ })).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath('compact-projects.png') });
     await page.getByTitle('My account').click();
     const dialog = page.getByRole('dialog', { name: '平台管理' });

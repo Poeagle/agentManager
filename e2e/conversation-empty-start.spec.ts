@@ -50,7 +50,7 @@ test('new empty Codex session survives its creation connection, reload and first
  try{
   const auth=await(await page.request.get('/api/auth/status')).json();expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBe(true);
   const modelPort=(model.address() as {port:number}).port;
-  expect((await page.request.put('/api/platform-ai/config',{data:{enabled:true,endpoint:`http://127.0.0.1:${modelPort}/v1`,api_key:'fixture',model:'title-test'}})).ok()).toBe(true);
+  expect((await page.request.put('/api/platform-ai/config',{data:{enabled:true,source:{kind:'api'},endpoint:`http://127.0.0.1:${modelPort}/v1`,api_key:'fixture',model:'title-test'}})).ok()).toBe(true);
   const created=await page.request.post('/api/projects',{data:{name:'空白会话回归',path}});expect(created.ok()).toBe(true);
   const {project}=await created.json();
   await page.request.put('/api/settings',{data:{settings:{session_codex_command:`node '${fake}'`,statusline_prompted:'true'}}});

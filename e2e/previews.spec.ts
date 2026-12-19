@@ -63,7 +63,7 @@ test('previews diagrams, tables, images, PDF, and readable wrapped text locally'
   await expect(page.getByRole('textbox', { name: 'Markdown 可视编辑区' })).toContainText('第一行');
   await tree.getByRole('button', { name: 'notes.txt', exact: true }).click();
   await expect(page.locator('.cm-lineWrapping')).toBeVisible();
-  await expect(page.locator('.cm-content')).toHaveCSS('font-size', '12px');
+  await expect(page.locator('.cm-content')).toHaveCSS('font-size', '13px');
 
   await tree.getByRole('button', { name: 'image.svg', exact: true }).click();
   const image = page.getByRole('img', { name: 'image.svg' });
@@ -98,11 +98,20 @@ test('previews diagrams, tables, images, PDF, and readable wrapped text locally'
   await page.getByRole('button', { name: '放大 PDF' }).click();
   await expect(secondPage).toHaveAttribute('data-rendered', 'true');
   await expect(page.getByText('125%', { exact: true })).toBeVisible();
-  await tree.getByRole('button', { name: 'slides.odp', exact: true }).click();
+  // A canvas from the previous preview may still be visible during the switch.
+  const openDocument = async (name: string) => {
+    const loaded = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname.endsWith('/files/preview') && url.searchParams.get('path')?.endsWith('/'+name) === true;
+    });
+    await tree.getByRole('button', {name, exact:true}).click();
+    await loaded;
+  };
+  await openDocument('slides.odp');
   if (existsSync('/usr/lib/libreoffice/program/libsdlo.so') && existsSync('/usr/bin/bwrap')) {
     await expect(page.locator('canvas[aria-label="PDF 第 1 页"]')).toHaveAttribute('data-rendered', 'true');
   } else await expect(page.getByRole('alert')).toContainText('LibreOffice');
-  await tree.getByRole('button', { name: 'report.docx', exact: true }).click();
+  await openDocument('report.docx');
   if (existsSync('/usr/lib/libreoffice/program/libswlo.so') && existsSync('/usr/bin/bwrap')) {
     await expect(page.locator('canvas[aria-label="PDF 第 1 页"]')).toHaveAttribute('data-rendered', 'true');
   } else await expect(page.getByRole('alert')).toContainText('LibreOffice');

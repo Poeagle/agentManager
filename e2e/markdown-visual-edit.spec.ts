@@ -31,9 +31,9 @@ test('edits rendered Markdown and shows dotfiles', async ({ page }) => {
   await page.getByTitle('File Explorer', { exact: true }).click();
   const tree = page.getByLabel('文件上传区域').filter({ visible: true });
   await expect(tree.getByRole('button', { name: '.gitignore', exact: true })).toBeVisible();
-  await tree.getByRole('button', { name: '隐藏点文件' }).click();
+  await page.getByRole('button', { name: '隐藏点文件', exact: true }).click();
   await expect(tree.getByRole('button', { name: '.gitignore', exact: true })).toHaveCount(0);
-  await tree.getByRole('button', { name: '显示点文件' }).click();
+  await page.getByRole('button', { name: '显示点文件', exact: true }).click();
   await expect(tree.getByRole('button', { name: '.gitignore', exact: true })).toBeVisible();
 
   await tree.getByRole('button', { name: 'README.md', exact: true }).click();

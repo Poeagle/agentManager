@@ -257,7 +257,8 @@ test('Claude uses the same session details and persists request facts before rem
   expect((await page.request.get(session.api+'/conversation/metadata')).status()).toBe(404);
   const db=new Database(join(root,'agentmanager.db'),{readonly:true});
   try {
-    expect(db.prepare(`SELECT count(*) n FROM session_statistics_requests r JOIN session_statistics_sources s
+    // The standalone read-only connection only counts stored receipts and has no server decode functions.
+    expect(db.prepare(`SELECT count(*) n FROM statistics_receipts r JOIN session_statistics_sources s
       ON s.source=r.source WHERE s.agent='claude' AND s.native_id=?`).get(session.nativeId)).toEqual({n:1});
   } finally {db.close();}
 });

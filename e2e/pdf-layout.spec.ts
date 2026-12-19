@@ -37,13 +37,18 @@ test('PDF automatically fits single/double pages to viewport, orientation and zo
   await page.setViewportSize({width:1550,height:1000});await expect(pages).toHaveAttribute('data-columns','1');
   await expect.poll(async()=>{const p=await sheet(3).boundingBox(),area=await scroll.boundingBox();return Math.abs(p!.y-area!.y-16);}).toBeLessThan(5);
   // Collapsing just the sidebar also changes the available document width.
-  await toggle.click();await expect(pages).toHaveAttribute('data-columns','2');await toggle.click();await expect(pages).toHaveAttribute('data-columns','1');
+  await page.getByRole('button',{name:'收起侧栏',exact:true}).click();
+  await expect(pages).toHaveAttribute('data-columns','2');
+  await page.getByRole('button',{name:'展开侧栏',exact:true}).click();
+  await expect(pages).toHaveAttribute('data-columns','1');
   await page.setViewportSize({width:1800,height:1000});await expect(pages).toHaveAttribute('data-columns','2');
   await preview.getByRole('button',{name:'放大 PDF'}).click();await preview.getByRole('button',{name:'放大 PDF'}).click();await expect(pages).toHaveAttribute('data-columns','1');await expect(preview.getByText('150%',{exact:true})).toBeVisible();
   await preview.getByRole('button',{name:'缩小 PDF'}).click();await preview.getByRole('button',{name:'缩小 PDF'}).click();await expect(pages).toHaveAttribute('data-columns','2');
   await tree.getByRole('button',{name:'landscape.pdf',exact:true}).click();await expect(preview.getByText('2 页 · 连续滚动',{exact:true})).toBeVisible();await expect(pages).toHaveAttribute('data-columns','1');
   await tree.getByRole('button',{name:'single.pdf',exact:true}).click();await expect(preview.getByText('1 页 · 连续滚动',{exact:true})).toBeVisible();await expect(pages).toHaveAttribute('data-columns','1');
-  await page.setViewportSize({width:390,height:844});await tree.getByRole('button',{name:'portrait.pdf',exact:true}).click();await expect(preview.getByText('5 页 · 连续滚动',{exact:true})).toBeVisible();await expect(pages).toHaveAttribute('data-columns','1');
+  await page.setViewportSize({width:390,height:844});
+  await page.getByRole('button',{name:'关闭文件 single.pdf',exact:true}).click();
+  await tree.getByRole('button',{name:'portrait.pdf',exact:true}).click();await expect(preview.getByText('5 页 · 连续滚动',{exact:true})).toBeVisible();await expect(pages).toHaveAttribute('data-columns','1');
   await expect(preview.getByLabel('PDF 第 1 页',{exact:true})).toHaveAttribute('data-rendered','true');
   expect(await scroll.evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBe(true);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await expect(preview.getByLabel('PDF 第 5 页',{exact:true})).toHaveAttribute('data-rendered','false');expect(errors).toEqual([]);
