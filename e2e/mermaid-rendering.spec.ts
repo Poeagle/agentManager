@@ -648,10 +648,23 @@ test('Mermaid joins compatible incoming branches at the target and preserves lab
     expect.soft(await page.locator('g.edgeLabels > g.edgeLabel').allTextContents())
       .toEqual([...edges.matchAll(/\|([^|]+)\|/g)].map(match => match[1]));
   }
+  const shared = await diagram('flowchart LR\n A -->|完成| T\n B -->|完成| T');
+  expect(shared.tips).toHaveLength(1);
+  expect(shared.joins).toEqual([true]);
+  await expect(page.locator('g.edgeLabel')).toHaveText(['完成']);
+  await expect(page.locator('path[aria-label="完成"]')).toHaveCount(2);
   const detour = await diagram('flowchart LR\n A -->|test| T\n A --> B --> C --> T');
   expect(detour.tips).toHaveLength(3);
   expect(detour.joins).toEqual([true]);
-  const feedback = await diagram(`flowchart LR
+  for (const edges of ['A --> B & C', 'A -.-> C\n B --> C',
+    'A & B --> C\n linkStyle 0 stroke:red', 'A & B --> C{choice}', 'A <--> C\n B --> C']) {
+    expect((await diagram('flowchart LR\n ' + edges)).tips, edges).toHaveLength(2);
+  }
+});
+
+test('Mermaid routes feedback outside the forward paths and preserves each destination', async ({ page }, info) => {
+  const diagram = await routeDiagram(page);
+  const example = `flowchart LR
     Chart[外部图表] -->|持续提供整体结构| Brain[大脑]
     Brain --> A[分析局部关系]
     Brain --> B[推演系统行为]
@@ -660,13 +673,78 @@ test('Mermaid joins compatible incoming branches at the target and preserves lab
     B -->|按需查阅| Chart
     C -->|按需查阅| Chart
     style Chart fill:#307ab0,color:white,font-weight:bold
-    style Brain fill:#30866d,color:white,font-weight:bold`);
+    style Brain fill:#30866d,color:white,font-weight:bold`;
+  const feedback = await diagram(example);
   await page.locator('svg').screenshot({ path: test.info().outputPath('feedback.png') });
   expect(feedback.tips).toHaveLength(5);
   expect(feedback.joins).toEqual([true, true]);
-  for (const edges of ['A --> B & C', 'A -.-> C\n B --> C',
-    'A & B --> C\n linkStyle 0 stroke:red', 'A & B --> C{choice}', 'A <--> C\n B --> C']) {
-    expect((await diagram('flowchart LR\n ' + edges)).tips, edges).toHaveLength(2);
+  const inspect = async (labels: string[]) => {
+    const result = await page.locator('svg').evaluate(svg => {
+      const paths = [...svg.querySelectorAll<SVGPathElement>('path.flowchart-link')];
+      const cards = [...svg.querySelectorAll<SVGGElement>('g.node')].map(node => {
+        const { e: x, f: y } = node.transform.baseVal.getItem(0).matrix;
+        const b = node.getBBox();
+        return { x, y, w: b.width / 2, h: b.height / 2 };
+      });
+      // Measure actual strokes instead of relying on the renderer's metadata.
+      const distance = (p: DOMPoint) => Math.min(...cards.map(n =>
+        Math.max(Math.abs(p.x - n.x) - n.w, Math.abs(p.y - n.y) - n.h)));
+      const failures: string[] = [];
+      for (const path of paths) {
+        const id = path.getAttribute('data-id');
+        const length = path.getTotalLength();
+        const first = path.getPointAtLength(0), last = path.getPointAtLength(length);
+        const touches = (p: DOMPoint) => paths.some(other => other !== path && other.isPointInStroke(p));
+        if (Math.abs(distance(first)) > 0.2 && !touches(first)) failures.push(id + ' disconnected start');
+        if (path.hasAttribute('marker-end') ? Math.abs(distance(last) - 4) > 0.2 : !touches(last)) {
+          failures.push(id + ' disconnected end');
+        }
+        for (let i = 1; i < length; i += 2) {
+          if (distance(path.getPointAtLength(i)) < -0.2) {
+            failures.push(id + ' crosses a card');
+            break;
+          }
+        }
+      }
+      return {
+        failures, labels: [...svg.querySelectorAll('g.edgeLabel')].map(l => l.textContent).sort(),
+        jumps: paths.filter(p => p.getAttribute('d')?.includes('A')).length,
+      };
+    });
+    expect.soft(result.failures).toEqual([]);
+    expect.soft(result.labels).toEqual(labels.sort());
+    expect.soft(result.jumps).toBe(0);
+  };
+  await inspect(['持续提供整体结构', '按需查阅']);
+  await expect(page.locator('path[aria-label="按需查阅"]')).toHaveCount(3);
+  expect(feedback.centers[0].y).toBeCloseTo(feedback.centers[1].y);
+  expect(feedback.tips.some(p => Math.abs(p.x - feedback.centers[0].x) < 0.1 && p.y > feedback.centers[0].y)).toBe(true);
+  await diagram(example.replace('A -->|按需查阅|', 'A -->|复核|').replace('C -->|按需查阅|', 'C -->|更新状态|'));
+  await page.locator('svg').screenshot({ path: info.outputPath('mixed.png') });
+  await inspect(['持续提供整体结构', '复核', '按需查阅', '更新状态']);
+  await diagram(example, true);
+  await page.locator('svg').evaluate(root => { (root as SVGSVGElement).style.backgroundColor = '#111113'; });
+  await page.locator('svg').screenshot({ path: info.outputPath('dark.png') });
+  await inspect(['持续提供整体结构', '按需查阅']);
+  const cases: [string, string[], number][] = [
+    ['X --> A & B\n A -->|检查| X\n B -->|检查| X', ['检查'], 3],
+    ['X -->|发出任务| A & B & C & D & E\n A & B & C & D & E -->|反馈| X', ['发出任务', '反馈'], 6],
+    ['X --> A & B\n A --> D & E\n B --> F & G\n D & E & F & G -->|反馈| X', ['反馈'], 7],
+    ['X --> A & B\n A & B --> S\n S --> D & E\n D & E -->|反馈| X', ['反馈'], 6],
+    ['X --> Y --> S\n S -->|one| D\n S -->|two| E\n S -->|three| F\n D & E & F -->|反馈| X', ['one', 'two', 'three', '反馈'], 6],
+    ['X --> A & B\n A & B -->|反馈| X\n X --> Other', ['反馈'], 4],
+  ];
+  for (const [edges, labels, tips] of cases) {
+    const rendered = await diagram('flowchart LR\n' + edges);
+    expect.soft(rendered.tips, edges).toHaveLength(tips);
+    await inspect(labels);
+  }
+  for (const direction of ['LR', 'RL', 'TD', 'BT']) {
+    const source = 'flowchart ' + direction + '\n X --> Z --> S\n S --> P & Q & R & U\n P & Q & R & U -->|reset| X';
+    const { tips, joins } = await diagram(source);
+    expect.soft(tips, direction).toHaveLength(7);
+    expect.soft(joins, direction).toEqual([true, true, true]);
+    await inspect(['reset']);
   }
 });
 
@@ -756,9 +834,11 @@ test('Mermaid keeps edge labels clear of neighboring nodes and other labels', as
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     const isWorkers = chart !== source;
     await diagram.screenshot({ path: info.outputPath(`${isWorkers ? 'workers' : 'labels'}-${direction}-${width}.png`) });
-    await expect(diagram.locator('g.edgeLabels > g.edgeLabel')).toHaveCount(isWorkers ? 16 : 7);
+    await expect(diagram.locator('g.edgeLabels > g.edgeLabel')).toHaveCount(isWorkers ? 14 : 7);
     await expect(diagram.locator('g.node')).toHaveCount(isWorkers ? 11 : 9);
     if (isWorkers) {
+      await expect(diagram.locator('g.edgeLabel').filter({ hasText: '分发' })).toHaveCount(1);
+      await expect(diagram.locator('path.flowchart-link[aria-label="分发"]')).toHaveCount(3);
       // Four branches enter storage and three enter the event service.
       await expect(diagram.locator('path.flowchart-link[marker-end]')).toHaveCount(11);
     }

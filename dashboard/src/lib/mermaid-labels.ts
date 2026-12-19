@@ -102,6 +102,9 @@ export function offsetFlowchartLabels(root: SVGSVGElement, viewBox: number[]) {
           !obstacles.some(other => other !== box && intersects(candidate, other)));
         if (!target) return true;
         group.setAttribute('transform', `translate(${x + target.x - box.x}, ${y + target.y - box.y})`);
+        // Inline labels need an opaque backing. Once the text has its
+        // own clearance, leave the canvas visible in either theme.
+        group.querySelector('rect.background')?.remove();
         Object.assign(box, target);
         moved = true;
         return false;

@@ -77,7 +77,7 @@ function compactSequence(diagram: SVGSVGElement, box: number[]) {
 /** SVG percentage dimensions behave differently when embedded as an image.
  * Keep the diagram's own viewBox dimensions so a narrow flowchart cannot grow
  * to the width of a document preview. */
-function intrinsicSvg(svg:string, container:HTMLElement, diagramType:string, tighten:boolean) {
+function intrinsicSvg(svg:string, container:HTMLElement, diagramType:string, tighten:boolean, direction?:string) {
   const document=new DOMParser().parseFromString(svg,'image/svg+xml'),root=document.documentElement;
   const box=(root.getAttribute('viewBox')||'').trim().split(/[\s,]+/).map(Number);
   if(root.localName!=='svg'||box.length!==4||!box.every(Number.isFinite)||box[2]<=0||box[3]<=0)throw Error('图表尺寸无效');
@@ -86,11 +86,13 @@ function intrinsicSvg(svg:string, container:HTMLElement, diagramType:string, tig
   if (diagramType === 'sequence' || diagramType === 'flowchart-v2') container.append(diagram);
   if (diagramType === 'sequence') compactSequence(diagram, box);
   if (diagramType === 'flowchart-v2') {
-    joinFlowchartArrows(diagram, box, tighten);
+    joinFlowchartArrows(diagram, box, tighten, direction);
     blocked = offsetFlowchartLabels(diagram, box);
     for (const marker of diagram.querySelectorAll('marker[id$="_flowchart-v2-pointEnd-margin"]')) {
       marker.setAttribute('markerWidth', '9');
-      marker.setAttribute('markerHeight', '12');
+      marker.setAttribute('markerHeight', '9');
+      marker.setAttribute('preserveAspectRatio', 'none');
+      marker.querySelector('path')?.setAttribute('d', 'M0,0 L11.5,7 L0,14 L2,7 Z');
     }
     for (const shadow of diagram.querySelectorAll('filter[id$="-drop-shadow"] feDropShadow')) {
       shadow.setAttribute('dx', '0');
@@ -145,7 +147,8 @@ async function layout(mermaid: Mermaid, source: string, dark: boolean, minNodeWi
   try {
     const result = await mermaid.render(`octoally-mermaid-${++sequence}`, source, container);
     if (result.svg.length > 2 * 1024 * 1024) throw new MermaidSourceError('图表过大，请拆分后查看。');
-    return intrinsicSvg(result.svg, container, result.diagramType, minNodeWidth === compactWidth);
+    const direction = source.match(/^\s*(?:flowchart|graph)\s+(LR|RL|TD|TB|BT)\b/im)?.[1].toUpperCase();
+    return intrinsicSvg(result.svg, container, result.diagramType, minNodeWidth === compactWidth, direction);
   } finally {
     container.remove();
   }

@@ -1,7 +1,9 @@
-type Point = { x: number; y: number };
+import { routeFeedback } from './mermaid-feedback';
+
+export type Point = { x: number; y: number };
 type Endpoint = 'source' | 'target';
 type Side = [horizontal: boolean, direction: number, face: number, center: number, halfSpan: number];
-type Route = { path: SVGPathElement; points: Point[]; labelled: boolean; source?: Route; target?: Route };
+export type Route = { outside?: boolean; path: SVGPathElement; points: Point[]; label?: SVGGElement; source?: Route; target?: Route };
 const near = (a: number, b: number) => Math.abs(a - b) < 0.1;
 const length = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 
@@ -27,11 +29,15 @@ function joinSide(routes: Route[], endpoint: Endpoint, [horizontal, direction, f
   });
   if (branches.length < 2 || !branches.every(plainArrow)) return;
 
-  // Siblings in the same rank can share a single crossbar. Do not flatten
-  // labelled lanes, detours or a junction already formed at the other end.
+  // Share a crossbar only when the branches are in one rank and need no
+  // separate conditions. Keep room for a common caption and arrow shaft.
   const rank = depth(branches[0].points[0]);
-  const siblings = endpoint === 'source' && branches.every(({ points, labelled, target }) =>
-    !labelled && !target && (points.length === 2 || points.length === 4) && near(depth(points[0]), rank));
+  const caption = branches[0].label?.textContent;
+  const shared = caption && branches.every(r => r.label?.textContent === caption);
+  const size = shared ? branches[0].label!.getBBox()[horizontal ? 'width' : 'height'] : 0;
+  const siblings = (endpoint === 'source' || shared) && rank + 0.1 >= size + 40
+    && branches.every(({ points, label, target }) => (!label || shared) && !target
+      && (points.length === 2 || points.length === 4) && near(depth(points[0]), rank));
   const straight = branches.filter(route => route.points.length === 2);
   const nearest = Math.min(...branches.map(({ points }) => depth(points.at(-2)!)));
   const through = straight.length === 1 ? straight[0] : undefined;
@@ -41,7 +47,7 @@ function joinSide(routes: Route[], endpoint: Endpoint, [horizontal, direction, f
   let bend = straight.length > 1 ? nearest / 2 : nearest;
   // Stay inside the free space before the first bend. A more distant
   // crossbar can occupy a lane reserved for a return path.
-  if (siblings) bend = Math.min(rank / 2, nearest);
+  if (siblings) bend = shared ? Math.max(size + 16, rank / 2) : Math.min(rank / 2, nearest, rank - 25);
   if (fork) bend = 20;
   if (bend < 14) return;
   const reach = (route: Route) => {
@@ -56,6 +62,7 @@ function joinSide(routes: Route[], endpoint: Endpoint, [horizontal, direction, f
   // Avoid overlaying an independent line or the outgoing port of a return loop.
   const occupied: number[] = [];
   for (const route of routes) {
+    if (siblings && branches.includes(route)) continue;
     const limit = route.points.length - Number(branches.includes(route));
     for (let i = 1; i < limit; i++) {
       const a = route.points[i - 1], b = route.points[i];
@@ -85,7 +92,12 @@ function joinSide(routes: Route[], endpoint: Endpoint, [horizontal, direction, f
         if (edge) points.push(point(junction, port));
       }
       if (route === owner) points.push(point(face, port));
-      route.source = owner;
+      if (shared && route.label) {
+        route.path.setAttribute('aria-label', caption);
+        if (route !== owner) route.label.remove();
+        else route.label.setAttribute('transform', 'translate(' + coord(point((junction + face) / 2, port)) + ')');
+      }
+      route[endpoint] = owner;
       route.points = points;
     }
     return;
@@ -161,8 +173,10 @@ function draw(route: Route, segments: Segment[], redrawAll: boolean) {
   for (let i = 1; i < points.length; i++) {
     const p = points[i], next = points[i + 1];
     // Keep the junction square so the other branches meet the trunk exactly.
-    const corner = next && !(source === route && i === 1) && !(target === route && i === points.length - 2);
-    const radius = corner ? Math.min(7, length(points[i - 1], p) / 2, length(p, next) / 2) : 0;
+    const corner = next && !(source === route && i === 1) && !(target === route && !route.outside && i === points.length - 2);
+    const terminal = tip && i === points.length - 2;
+    const radius = corner ? Math.min(7, length(points[i - 1], p) / 2,
+      terminal ? Math.max(0, length(p, next) - 17) : length(p, next) / 2) : 0;
     const end = towards(p, points[i - 1], !next && tip ? 4 : radius);
     d += bridges(last, end, route, segments, redrawAll) + 'L' + coord(end);
     last = radius ? towards(p, next, radius) : end;
@@ -227,16 +241,18 @@ function compactFlowchart(root: SVGSVGElement, routes: Route[], box: number[]) {
   return true;
 }
 
-export function joinFlowchartArrows(root: SVGSVGElement, box: number[], tighten: boolean) {
-  const labels = new Set([...root.querySelectorAll('g.edgeLabel g.label[data-id]')]
-    .map(label => label.getAttribute('data-id')));
+export function joinFlowchartArrows(root: SVGSVGElement, box: number[], tighten: boolean, direction?: string) {
+  const labels = new Map([...root.querySelectorAll<SVGGElement>('g.edgeLabels > g.edgeLabel')]
+    .map(label => [label.querySelector('g.label')?.getAttribute('data-id') ?? null, label]));
   // Match geometry in each layer's own coordinates, independent of node IDs.
   for (const layer of root.querySelectorAll('g.edgePaths')) {
     const paths = layer.querySelectorAll<SVGPathElement>('path.flowchart-link[data-points][data-look="neo"]');
     if (!paths.length) continue;
     const routes: Route[] = [...paths].map(path => ({
-      path, labelled: labels.has(path.getAttribute('data-id')), points: JSON.parse(atob(path.getAttribute('data-points')!)),
+      path, label: labels.get(path.getAttribute('data-id')), points: JSON.parse(atob(path.getAttribute('data-points')!)),
     }));
+    const outside = direction && !root.querySelector('g.cluster, .flowchartTitleText') && routes.every(plainArrow)
+      && routeFeedback(root, routes, direction);
     const sides: Side[] = [];
     for (const node of layer.parentElement!.querySelectorAll<SVGGElement>(':scope > g.nodes > g.node[transform]')) {
       if (node.transform.baseVal.numberOfItems !== 1) continue;
@@ -256,6 +272,11 @@ export function joinFlowchartArrows(root: SVGSVGElement, box: number[], tighten:
     const compact = tighten && compactFlowchart(root, routes, box);
     if (!compact && !routes.some(route => route.source || route.target)) continue;
     const segments = routes.flatMap(route => route.points.slice(1).map((to, i) => ({ route, from: route.points[i], to })));
-    for (const route of routes) if (compact || route.source || route.target) draw(route, segments, compact);
+    for (const route of routes) if (compact || outside || route.source || route.target) draw(route, segments, compact || !!outside);
+    if (outside) {
+      const bounds = root.getBBox();
+      box.splice(0, 4, bounds.x - 12, bounds.y - 12, bounds.width + 24, bounds.height + 24);
+      root.setAttribute('viewBox', box.join(' '));
+    }
   }
 }
