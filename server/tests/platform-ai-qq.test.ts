@@ -9,6 +9,7 @@ import { getDb } from '../src/db/index.js';
 import { platformAiRoutes } from '../src/routes/platform-ai.js';
 import * as channelSession from '../src/services/platform-ai/channel-session.js';
 import * as channels from '../src/services/platform-ai/channels.js';
+import {claimMessage, receiveMessage} from '../src/services/platform-ai/store.js';
 import { createTestDatabase } from './helpers/database.js';
 
 let app: FastifyInstance;
@@ -131,6 +132,59 @@ it('authenticates one QQ socket, discovers and binds the sender, and resumes wit
   expect(JSON.parse(fetch.mock.lastCall![1].body)).toEqual({
     msg_type: 2, markdown: {content: reply}, msg_id: 'group-1', msg_seq: expect.any(Number),
   });
+});
+
+it('holds QQ inputs across separate queue wakes and breaks timestamp ties by arrival', () => {
+  const {id} = channels.saveChannel({...channelInput,config:{app_id:'ordering'}});
+  const now = Date.now();
+  const clock = vi.spyOn(Date,'now').mockReturnValue(now);
+  const enqueue = (key:string, timestamp?:string) => {
+    const event = directMessage(key,2);
+    const message = channels.decodeQqMessage({...event,d:{...event.d,timestamp}})!;
+    receiveMessage({...message,channelId:id,userId:admin.id});
+    return message.sentAt;
+  };
+  expect(enqueue('text','malformed')).toBe(now);
+  expect(claimMessage(now+82,1000)).toBeUndefined();
+  clock.mockReturnValue(now+82);
+  const earlier = new Date(now-1000).toISOString();
+  enqueue('share',earlier);
+  enqueue('second-share',earlier);
+  expect(enqueue('future',new Date(now+100000).toISOString())).toBe(now+82);
+  expect(enqueue('old',new Date(now-600000).toISOString())).toBe(now+82);
+  expect(enqueue('missing')).toBe(now+82);
+  expect(claimMessage(now+250,1000)).toBeUndefined();
+  for (const key of ['share','second-share','text','future','old','missing']) {
+    const claimed = claimMessage(now+400,1000);
+    expect(claimed?.external_id).toBe(key);
+    getDb().prepare("UPDATE platform_ai_messages SET status='done' WHERE id=?").run(claimed!.id);
+  }
+});
+
+it('delivers a delayed QQ share before its follow-up and retains both channel times exactly once', async () => {
+  const channel = await createChannel();
+  expect((await checkConnection(channel.id)).json().ok).toBe(true);
+  const binding = await app.inject({method:'POST', url:'/api/platform-ai/bindings', headers:{cookie:admin.cookie},
+    payload:{channel_id:channel.id,external_user_id:'fixture-openid',user_id:admin.id}});
+  expect(binding.statusCode).toBe(200);
+  const now = Date.now();
+  const send = (id:string, seq:number, content:string, at:number) => {
+    const event = directMessage(id, seq);
+    emit(connections[0].socket, {...event,d:{...event.d,content,timestamp:new Date(at).toISOString()}});
+  };
+  const share = '[卡片消息] 图文H5\n摘要: [分享]推荐系统的记忆\njump_url: https://example.org/article';
+  send('follow-up',2,'调研一下',now-1000);
+  send('share',3,share,now-3000);
+  send('share',4,share,now-3000);
+  const inputs = vi.mocked(channelSession.submitChannelIngress);
+  await expect.poll(() => inputs.mock.calls.map(([, , message]) => message.content), {timeout:3000})
+    .toEqual([share,'调研一下']);
+  const url = `/api/platform-ai/conversations/${inputs.mock.calls[0][1].id}`;
+  const history = await app.inject({url,headers:{cookie:admin.cookie}});
+  expect(history.json().messages).toMatchObject([
+    {content:share,channel_time_ms:now-3000}, {content:'调研一下',channel_time_ms:now-1000},
+  ]);
+  expect((await app.inject({url,headers:{cookie:member.cookie}})).statusCode).toBe(404);
 });
 
 it.each(['websocket', 'webhook'] as const)('decodes QQ voice through %s and keeps rejections out of the Agent queue', async transport => {

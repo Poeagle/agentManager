@@ -89,6 +89,9 @@ it('classifies every registered API route and rejects obsolete dashboard operati
     const callbackId = 'POST /api/platform-ai/callbacks/:id';
     expect(catalog.search('查看渠道语音转写失败', {agent_api:'read'}, 1, 'GET'))
       .toMatchObject([{endpoint_id:'GET /api/platform-ai/conversations/:id'}]);
+    expect(catalog.search('查看 QQ 分享卡片消息顺序', {agent_api:'read'}, 1, 'GET'))
+      .toMatchObject([{endpoint_id:'GET /api/platform-ai/conversations/:id'}]);
+    expect(catalog.describe('GET /api/platform-ai/conversations/:id', {agent_api:'read'})?.parameters).toContain('channel_time_ms');
     const callback = catalog.describe(callbackId, bindingGrants);
     expect(callback).toMatchObject({access:'internal',parameters:expect.stringContaining('asr_refer_text')});
     expect(callback?.invoke).toBeUndefined();

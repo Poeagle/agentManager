@@ -275,7 +275,7 @@ export const ConversationBubble = memo(function ConversationBubble({
     <time className={headerMetadata?'session-chat-timestamp':undefined}
       aria-label={compact ? '进展完成时间' : undefined}
       dateTime={observedAt}
-      title={waitingInput?'提交时间':metadataTimestampTitle({...message,timestamp:observedAt},compact)}>
+      title={message.channel_record?.channel_time_ms != null ? '渠道消息时间' : waitingInput?'提交时间':metadataTimestampTitle({...message,timestamp:observedAt},compact)}>
       {formatConversationTimestamp(observedAt)}
     </time>
   ) : compact ? <span className="session-chat-progress-time-unknown">Time pending</span> : null;

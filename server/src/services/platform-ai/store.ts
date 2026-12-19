@@ -4,8 +4,8 @@ import { getDb } from '../../db/index.js';
 import { announceInboxArrival, publishMessage } from './live.js';
 import { findUserById } from '../../auth.js';
 import { isSessionTabPermanentlyClosed } from '../session-tabs.js';
-import { ChannelError } from './channels.js';
-import { storeImageSources, storeUploadedImages, type ImageSource } from './attachments.js';
+import { ChannelError, type InboundMessage } from './channels.js';
+import { storeImageSources, storeUploadedImages } from './attachments.js';
 
 export interface Conversation {
   id: string; user_id: string; channel_id: string | null; external_chat_id: string;
@@ -60,21 +60,22 @@ export function assertLiveUser(userId: string): void {
   if (!user || user.disabled) throw new Error('平台用户不存在或已停用');
 }
 
-export function receiveMessage(input: {
-  userId: string; channelId?: string; externalUserId: string; chatId: string;
-  messageId: string; content: string; replyContext?: Record<string, unknown>; images?: ImageSource[]; uploads?: string[];
-  rejection?: string; replyInCallback?: boolean;
+export function receiveMessage(input: Omit<InboundMessage, 'replyContext'> & {
+  userId: string; channelId?: string; replyContext?: Record<string, unknown>; uploads?: string[];
 }) {
   assertLiveUser(input.userId);
   const result = getDb().transaction(() => {
     const conversation = findOrCreateConversation(input, input.channelId ? '' : input.content.slice(0, 60));
     const id = nanoid(16);
-    const replyContext = JSON.stringify(input.replyContext || {});
+    // A share can arrive just after the text sent in response to it. Persist
+    // both immediately, but let the inbox order them before starting a turn.
+    const availableAt = input.sentAt == null ? 0 : Date.now() + 250;
+    const replyContext = JSON.stringify({...input.replyContext, channel_time_ms:input.sentAt});
     const {quoted_text:_quotedText, quoted_image_count:_quotedImages, ...conversationContext} = input.replyContext ?? {};
     const inserted = getDb().prepare(`INSERT OR IGNORE INTO platform_ai_messages
-      (id,conversation_id,external_id,role,content,reply_context,status,error) VALUES (?,?,?,'user',?,?,?,?)`)
+      (id,conversation_id,external_id,role,content,reply_context,status,error,available_at) VALUES (?,?,?,'user',?,?,?,?,?)`)
       .run(id, conversation.id, input.messageId, input.content, replyContext,
-        input.rejection ? 'failed' : 'queued', input.rejection ?? null);
+        input.rejection ? 'failed' : 'queued', input.rejection ?? null, availableAt);
     if (inserted.changes) {
       if (input.rejection && !input.replyInCallback) enqueueChannelReply(conversation.id, id, input.rejection, replyContext);
       else {
@@ -89,7 +90,7 @@ export function receiveMessage(input: {
     return { conversation_id: conversation.id, message_id: message.id, status: message.status, duplicate: !inserted.changes };
   })();
   if (!result.duplicate) {
-    if (input.rejection) publishMessage(result.message_id);
+    if (input.rejection || input.sentAt != null) publishMessage(result.message_id);
     announceInboxArrival();
   }
   return result;
@@ -148,7 +149,9 @@ export function claimMessage(now: number, leaseMs: number, direct = false, lane:
         AND (prior.status='processing'
           OR (prior.status='native_pending' AND json_extract(m.reply_context,'$.report_id') IS NOT NULL)
           OR (prior.status='queued' AND (
-            ((json_extract(prior.reply_context,'$.report_id') IS NULL) = (json_extract(m.reply_context,'$.report_id') IS NULL) AND prior.rowid<m.rowid)
+            ((json_extract(prior.reply_context,'$.report_id') IS NULL) = (json_extract(m.reply_context,'$.report_id') IS NULL)
+              AND (COALESCE(json_extract(prior.reply_context,'$.channel_time_ms'),0),prior.rowid)
+                < (COALESCE(json_extract(m.reply_context,'$.channel_time_ms'),0),m.rowid))
             OR (json_extract(prior.reply_context,'$.report_id') IS NULL AND json_extract(m.reply_context,'$.report_id') IS NOT NULL)))))
       ORDER BY (json_extract(m.reply_context,'$.report_id') IS NOT NULL), m.rowid LIMIT 1`).get({now,lane}) as InboxMessage | undefined;
     if (!row) return undefined;

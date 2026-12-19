@@ -53,7 +53,9 @@ function ChannelSession({chat, userId, canWrite, controlsHost, readingToolbarHos
     const label = heading?.[1].replace(/\\([\\`*_\[\]<>])/g,'$1');
     const title = label?.includes(' | ') ? label : label?.replace(' / ', ' | ');
     const card = heading && title?.includes(' | ') ? {label:title, text:message.content.slice(heading[0].length)} : null;
-    const timestamp = message.created_at.includes('T') ? message.created_at : message.created_at.replace(' ','T') + 'Z';
+    const timestamp = message.channel_time_ms != null ? new Date(message.channel_time_ms).toISOString()
+      : message.created_at.includes('T') ? message.created_at : message.created_at.replace(' ','T') + 'Z';
+    const clientId = message.native_client_id ?? (message.channel_time_ms != null ? message.id : undefined);
     const quotedImageCount = message.quoted_image_count || 0;
     const quote = message.quoted_text || quotedImageCount ? {
       text:message.quoted_text,
@@ -62,10 +64,10 @@ function ChannelSession({chat, userId, canWrite, controlsHost, readingToolbarHos
     const images = quotedImageCount ? message.attachments?.slice(0, -quotedImageCount) : message.attachments;
     const original: ConversationMessage = {
       id:message.id, role:message.role === 'user' || card ? 'user' : 'assistant', text:card?.text ?? message.content, timestamp,
-      ...(message.native_client_id ? {client_id:message.native_client_id} : {}),
+      ...(clientId ? {client_id:clientId} : {}),
       ...(message.role === 'assistant' ? {phase:'final'} : {}),
       ...(card ? {input_source:{kind:'project_result', label:card.label}} : {}),
-      channel_record:{images, quote, status:message.status, error:message.error, report:message.report},
+      channel_record:{images, quote, status:message.status, error:message.error, report:message.report, channel_time_ms:message.channel_time_ms},
     };
     const report = message.report;
     if (message.role !== 'notice' || report?.status !== 'sent') return [original];

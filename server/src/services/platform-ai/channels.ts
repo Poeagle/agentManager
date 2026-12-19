@@ -16,6 +16,7 @@ export const MAX_CHANNEL_TEXT_LENGTH = 24000;
 
 export interface InboundMessage {
   externalUserId: string; chatId: string; messageId: string; content: string;
+  sentAt?: number;
   replyContext: Record<string, unknown>;
   images?: ImageSource[];
   rejection?: string;
@@ -241,6 +242,8 @@ export function decodeCallback(channel: Channel, method: string, query: Record<s
   return { response: 'success', message };
 }
 
+const qqTimestamp = z.iso.datetime({offset:true});
+
 export function decodeQqMessage(data: {op?: unknown; t?: unknown; d?: any}): InboundMessage | undefined {
   if (data.op !== 0 || (data.t !== 'C2C_MESSAGE_CREATE' && data.t !== 'GROUP_AT_MESSAGE_CREATE')) return;
   const d = data.d || {};
@@ -262,9 +265,13 @@ export function decodeQqMessage(data: {op?: unknown; t?: unknown; d?: any}): Inb
   } else if (transcripts.length && content.length > MAX_CHANNEL_TEXT_LENGTH) {
     rejection = `消息正文和语音转写共超过 ${MAX_CHANNEL_TEXT_LENGTH} 字符，请分开发送。`;
   }
+  const receivedAt = Date.now();
+  const timestamp = qqTimestamp.safeParse(d.timestamp);
+  const sentAt = timestamp.success ? Date.parse(timestamp.data) : receivedAt;
   const message = { externalUserId, chatId: isGroup ? d.group_openid : externalUserId, messageId: d.id,
+    sentAt: sentAt <= receivedAt && receivedAt - sentAt <= 300_000 ? sentAt : receivedAt,
     content: rejection ? '语音消息' : content, rejection,
-    replyContext: { kind: isGroup ? 'group' : 'c2c', msg_id: d.id, received_at: Date.now() } };
+    replyContext: { kind: isGroup ? 'group' : 'c2c', msg_id: d.id, received_at: receivedAt } };
   if (!message.content) return;
   validateInbound(message);
   return message;

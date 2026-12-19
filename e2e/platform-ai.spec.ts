@@ -380,6 +380,58 @@ test('Channels guides QQ robot setup and shows its saved callback on a narrow sc
   await expect(settings.getByText(/连接状态：渠道已停用/)).toBeVisible();
 });
 
+test('Channels keeps an older QQ share with its follow-up across reload and narrow layout', async ({page}) => {
+  const engine = await fixtureNativeChannelEngine();
+  try {
+    const {needsSetup} = await (await page.request.get('/api/auth/status')).json();
+    const login = await page.request.post(needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+      data:{username:'e2e-admin',password:'test-password'},
+    });
+    expect(login.ok()).toBe(true);
+    const {users} = await (await page.request.get('/api/users')).json();
+    const user = users.find((item:{username:string}) => item.username==='e2e-admin');
+    const {channel} = await (await page.request.post('/api/platform-ai/channels',{data:{
+      name:'QQ 分享记录',kind:'qq',enabled:true,config:{app_id:'fixture-qq',transport:'webhook'},secrets:{app_secret:'fixture-secret'},
+    }})).json();
+    const {conversation_id} = await (await page.request.post('/api/platform-ai/bindings',{data:{
+      channel_id:channel.id,external_user_id:'qq-sender',user_id:user.id,open_conversation:true,
+    }})).json();
+    const opened = await page.request.post(`/api/platform-ai/channel-tabs/conversations/${conversation_id}/session`);
+    expect(opened.ok()).toBe(true);
+    const {session_id} = await opened.json();
+    const share = '[卡片消息] 图文H5\n摘要: [分享]分层记忆与推荐系统\njump_url: https://example.org/article';
+    const Database = createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
+    const db = new Database(join(process.cwd(), '.test-data/e2e/agentmanager.db'));
+    try {
+      const thread = db.prepare('SELECT native_session_id FROM sessions WHERE id=?').get(session_id).native_session_id;
+      const insert = db.prepare(`INSERT INTO platform_ai_messages(id,conversation_id,external_id,role,content,status,reply_context)
+        VALUES(?,?,?,'user',?,'done',?)`);
+      const now = Date.now();
+      for (const [id,text,received] of [['qq-text','调研一下',now-27082],['qq-card',share,now-27000]] as const) {
+        insert.run(id,conversation_id,id,text,JSON.stringify({msg_id:id,received_at:received,native_submission:{client_id:id,native_id:thread}}));
+      }
+      engine.record(thread,'response_item',{type:'message',role:'assistant',phase:'final_answer',content:[{type:'output_text',text:'更早一轮的答复'}]});
+      engine.record(thread,'event_msg',{type:'item_completed',turn_id:'second-turn',item:{
+        type:'UserMessage',id:'native-share',client_id:'qq-card',content:[{type:'text',text:share}],
+      }});
+    } finally {db.close();}
+    await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[],activeTab:'channel-workspace-channel:'+channel.id}}});
+    await page.goto('/');
+    const chat = page.getByRole('region',{name:'QQ 分享记录 渠道工作区'});
+    for (const width of [1280,390]) {
+      await page.setViewportSize({width,height:850});
+      if (width===390) await page.reload();
+      const rows = chat.locator('article.session-chat-message');
+      await expect(rows).toContainText(['调研一下','分层记忆与推荐系统','更早一轮的答复']);
+      const card = rows.filter({hasText:'分层记忆与推荐系统'});
+      await expect(card).toHaveCount(1);
+      await card.getByRole('button',{name:'查看消息全文'}).click();
+      await expect(page.getByRole('dialog',{name:'消息详情'})).toContainText('https://example.org/article');
+      await page.keyboard.press('Escape');
+    }
+  } finally {await engine.close();}
+});
+
 test('Native Channels displays persisted channel images through the authenticated attachment endpoint', async ({page}, testInfo) => {
   const auth = await (await page.request.get('/api/auth/status')).json();
   expect((await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {data: {username: 'e2e-admin', password: 'test-password'}})).ok()).toBeTruthy();

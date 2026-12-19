@@ -345,7 +345,7 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
       FROM (SELECT rowid AS sequence,external_id,json_extract(reply_context,'$.native_submission.client_id') AS native_client_id,${publicMessageColumns} FROM platform_ai_messages
         WHERE conversation_id=? AND json_extract(reply_context,'$.report_id') IS NULL ORDER BY rowid DESC LIMIT 100) m
       LEFT JOIN platform_ai_outbox o ON m.role='notice' AND o.dedupe_key=m.external_id AND o.conversation_id=?
-      ORDER BY m.sequence
+      ORDER BY COALESCE(m.channel_time_ms, unixepoch(m.created_at)*1000), m.sequence
     `).all(conversation.id, conversation.id) as Array<{id: string; role: string; content: string; sequence: number; external_id: string; native_client_id: string | null;
       quoted_text: string|null; quoted_image_count: number|null;
       report_status: string|null; report_error: string|null; report_content: string|null; delivered_content: string|null}>;

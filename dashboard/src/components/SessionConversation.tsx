@@ -1815,16 +1815,32 @@ export function SessionConversation({
   }, [page?.startup_context, page?.artifact_directory, page?.native_id, page?.generation, session.id, session.mode, session.project_id]);
   const renderedTranscript = useMemo(() => {
     if (!channelMessages?.length) return transcript;
-    const nativeClients = new Set(transcript.flatMap(message => message.client_id ? [message.client_id] : []));
-    const quotes = new Map(channelMessages.flatMap(message =>
-      message.client_id && message.channel_record?.quote ? [[message.client_id, message.channel_record] as const] : []));
-    const nativeMessages = transcript.map(message => {
-      const channelRecord = message.client_id && quotes.get(message.client_id);
-      if (!channelRecord) return message;
-      // The channel receipt keeps the same images and identifies which ones were quoted.
-      return {...message, channel_record:channelRecord, attachments:[]};
-    });
-    return [...channelMessages.filter(message => !message.client_id || !nativeClients.has(message.client_id)), ...nativeMessages]
+    const inputs = new Map<string, TimelineMessage>();
+    for (const message of transcript) {
+      if (message.role !== 'user') continue;
+      if (message.client_id) inputs.set(message.client_id, message);
+      if (message.native_client_id) inputs.set(message.native_client_id, message);
+    }
+    const matched = new Set<TimelineMessage>();
+    const history: TimelineMessage[] = [];
+    for (const receipt of channelMessages) {
+      const native = receipt.client_id && inputs.get(receipt.client_id);
+      if (!native) {
+        history.push(receipt);
+        continue;
+      }
+      if (matched.has(native)) continue;
+      matched.add(native);
+      // A queued input can start a turn much later. Keep the channel's time
+      // and tie order even when only part of the native history is loaded.
+      const record = receipt.channel_record;
+      if (record?.channel_time_ms != null) {
+        history.push({...native, timestamp:receipt.timestamp, channel_record:{channel_time_ms:record.channel_time_ms}});
+      } else if (record?.quote) {
+        history.push({...native, channel_record:record, attachments:[]});
+      } else history.push(native);
+    }
+    return [...history, ...transcript.filter(message => !matched.has(message))]
       .sort((left, right) => (Date.parse(left.timestamp || '') || Infinity) - (Date.parse(right.timestamp || '') || Infinity));
   }, [transcript, channelMessages]);
   const displayed = useMemo(

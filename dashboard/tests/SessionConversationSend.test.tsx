@@ -115,6 +115,30 @@ describe('conversation send transaction', () => {
     expect(await screen.findByText('「现用订阅」不支持所选模型，正在整理简要历史，准备切换到「备用订阅」…')).toBeInTheDocument();
   });
 
+  it.each(['claude','codex'] as const)('keeps a QQ card beside its follow-up when the %s history page starts with the previous answer', async agent => {
+    const target = {...session,agent_id:agent,cli_type:agent,native_session_id:'native',project_id:null};
+    const page = await api.agent.conversation(session.id);
+    const received = '2026-12-19T00:41:35.672Z';
+    const card = {id:'card',client_id:'card',role:'user',text:'[卡片消息] 图文H5\n摘要: 推荐系统的记忆',timestamp:received,
+      channel_record:{status:'done',channel_time_ms:Date.parse(received)}} as const;
+    const followUp = {id:'follow-up',client_id:'follow-up',role:'user',text:'调研一下',timestamp:'2026-12-19T00:41:35.590Z',
+      channel_record:{status:'done',channel_time_ms:Date.parse(received)-82}} as const;
+    const native = {id:'native-card',role:'user',client_id:'card',text:card.text,timestamp:'2026-12-19T00:42:02.627Z',sequence:3} as const;
+    const answer = {id:'answer',role:'assistant',phase:'final',text:'上一轮的答复',timestamp:'2026-12-19T00:42:02.609Z',sequence:2} as const;
+    vi.mocked(api.agent.conversation).mockResolvedValue({...page,has_more:true,messages:[answer,native]});
+    await mount(target,undefined,false,[followUp,card]);
+    const check = () => {
+      const cards = screen.getAllByText(/推荐系统的记忆/);
+      expect(cards).toHaveLength(1);
+      expect(cards[0].closest('article')?.querySelector('time')).toHaveAttribute('datetime',received);
+      const rows = [...document.querySelectorAll('article.session-chat-message')];
+      expect(rows.map(row=>row.querySelector('time')?.dateTime)).toEqual([followUp.timestamp,received,answer.timestamp]);
+    };
+    check();
+    act(()=>Socket.latest.emit({type:'history',messages:[{...native,timestamp:'2026-12-19T00:42:04.000Z'}]}));
+    check();
+  });
+
   it('shows a rejected channel input as undelivered while keeping the native success receipt', async () => {
     const timestamp = '2026-11-26T04:03:00Z';
     const error = '当前会话需要确认发送提醒，请在网页处理。消息尚未投递。';
