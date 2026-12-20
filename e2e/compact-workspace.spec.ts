@@ -20,7 +20,7 @@ test('compact workspace preserves readable labels, activity details and keyboard
   const require = createRequire(import.meta.url);
   const Database = require('../server/node_modules/better-sqlite3');
   const db = new Database(join(process.cwd(),'.test-data','e2e','agentmanager.db'));
-  const labels = ['jira','UI','数据运维','元数据问题修复','设计文档','Agent','日志','英文文档',
+  const labels = ['jira','UI','数据运维','元数据问题修复与数据完整性回归验证','设计文档','日志','starfish','英文文档',
     ...Array.from({ length: 28 }, (_, index) => `并行任务 ${index + 1}`)];
   const now = new Date().toISOString();
   // Native CLI processes are unnecessary for checking saved workspace navigation.
@@ -91,6 +91,11 @@ test('compact workspace preserves readable labels, activity details and keyboard
     }
     await route.continue();
   });
+  await page.route('**/api/notifications', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), unread: 13,
+      unread_by_session: { 'compact-3': 12, 'compact-6': 1 } } });
+  });
   await page.goto('/');
   await expect(page).toHaveTitle('Agents');
   await expect(page.getByRole('heading',{name:'Agents',exact:true})).toBeVisible();
@@ -146,6 +151,25 @@ test('compact workspace preserves readable labels, activity details and keyboard
   expect(secondProjectRow.y).toBeGreaterThan((await sessionRows.last().boundingBox())!.y);
   await firstBranch.getByRole('button',{name:'展开其余 31 个会话'}).click();
   await expect(sessionRows).toHaveCount(36);
+  for (const [index, count] of [[3, 12], [6, 1]]) {
+    const row = sessions.locator('[data-session-id="compact-' + index + '"]');
+    const name = row.getByText(labels[index], {exact:true});
+    const unread = row.locator('.notification-tab-count');
+    await expect(unread).toHaveText(String(count));
+    await expect(row.getByRole('button',{name:labels[index],exact:true})).toHaveAccessibleDescription(new RegExp(count + ' 条未读通知'));
+    const label = (await name.boundingBox())!;
+    const badge = (await unread.boundingBox())!;
+    expect(badge.x - label.x - label.width).toBeGreaterThanOrEqual(2);
+    expect(badge.x - label.x - label.width).toBeLessThanOrEqual(5);
+    const edge = await row.evaluate(node => node.querySelector('.workspace-session-badges')?.getBoundingClientRect().left
+      ?? node.getBoundingClientRect().right);
+    expect(badge.x + badge.width).toBeLessThan(edge);
+    await row.hover();
+    await expect(unread).toBeVisible();
+    expect((await unread.boundingBox())!.x + badge.width).toBeLessThan((await row.locator('.workspace-tab-close').first().boundingBox())!.x);
+    await page.mouse.move(700, 10);
+  }
+  await page.screenshot({path:testInfo.outputPath('session-unread.png'),clip:{x:0,y:0,width:232,height:268}});
   const scheduledRow = sessions.locator('[data-session-id="compact-23"]');
   const scheduledBadge = scheduledRow.getByRole('button', { name: /定时任务 · 并行任务 16/ });
   await expect(scheduledBadge).toHaveAccessibleName('启用全部定时任务 · 并行任务 16');

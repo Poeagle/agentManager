@@ -53,7 +53,8 @@ export function SessionScheduleButton({ label, enabled, multiple, busy, disabled
   >定时</button>;
 }
 
-export const SessionTabTitle = memo(function SessionTabTitle({ session, label, detail, showActivity }: {
+export const SessionTabTitle = memo(function SessionTabTitle({ session, label, detail, showActivity, unread }: {
+  unread?: number;
   session: Session | undefined;
   label: string;
   detail?: string;
@@ -65,6 +66,7 @@ export const SessionTabTitle = memo(function SessionTabTitle({ session, label, d
   const description = !!session&&agentSupports(session,'runtime')
     ? `${detail || 'Codex'}\nCodex 原生状态：${states[native?.state || 'unknown']}\n${native?.reason || '尚无原生活动记录'}` : detail;
   return <><TabLabel label={label} detail={description} activityAt={activityAt} />
+    {!!unread && <span className="notification-tab-count" aria-hidden="true">{unread}</span>}
     <SessionTabBadges account={session?.agent_account_label} activityAt={showActivity ? activityAt : null} /></>;
 });
 

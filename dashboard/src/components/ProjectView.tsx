@@ -1229,6 +1229,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
           const parentLabel = depth ? '由上级 agent 创建' : '由其他 agent 创建，上级当前未打开';
           const session = sessionLookup.get(inst.id) || allSessionLookup.get(inst.id);
           const account = session?.agent_account_label;
+          const unread = session && notificationUnread?.[inst.id];
           const closeLabel = isHarness ? '关闭' : session?.my_access_level === 'read' || session?.my_access_level === 'write'
             ? '从我的视图移除' : '关闭并永久删除';
           // Status signal light — a leaf component subscribes to just this
@@ -1292,7 +1293,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
               {session && (
                 <span className="workspace-tab-signal">
                   <LiveSessionSignalDot session={session} active={isActive} resuming={resuming} />
-                  {!!notificationUnread?.[inst.id]&&<span className="notification-tab-count" aria-label={`${notificationUnread[inst.id]} 条未读通知`}>{notificationUnread[inst.id]}</span>}
                 </span>
               )}
               {editingTabId === inst.id ? (
@@ -1322,7 +1322,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                 <button
                   type="button"
                   aria-current={isActive ? true : undefined}
-                  aria-description={account ? `账号：${account}` : undefined}
+                  aria-description={[account && `账号：${account}`, unread && `${unread} 条未读通知`].filter(Boolean).join('，') || undefined}
                   onClick={(e) => {
                     if (e.detail > 1) return; // 2nd click of a double-click → that's a rename
                     selectWorkspaceTab(inst.id);
@@ -1339,7 +1339,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                 >
                   {tabIcon}
                   {isHarness ? <span className="truncate">{label}</span>
-                    : <SessionTabTitle session={session} label={label} detail={`${isTerminal ? 'Terminal' : 'Session'} · ${sessionAgent(session || {}).label}`} showActivity={nestedSessionNavigation && !schedule} />}
+                    : <SessionTabTitle session={session} label={label} unread={unread} detail={`${isTerminal ? 'Terminal' : 'Session'} · ${sessionAgent(session || {}).label}`} showActivity={nestedSessionNavigation && !schedule} />}
                 </button>
               )}
               {schedule && editingTabId !== inst.id && <SessionScheduleButton {...schedule} />}
