@@ -657,13 +657,16 @@ export function SessionConversation({
   }, [inputStorageKey, currentInputReceipts]);
   const ended = isSessionEnded(session.status);
   const pausedForMemory = ended && session.stop_reason === "memory_pressure";
+  // A successful switch already confirms the target. Once the old page is
+  // cleared, subscribe and render the new timeline in parallel with history.
+  const awaitingFirstPage = !page && !!nativeId && replacement?.target === nativeId &&
+    replacement.sessionId === session.id && replacement.userId === userId;
   const observingStream =
     receiveUpdates &&
     canRead &&
     !ended &&
     agentSupports(session, "stream") &&
-    !!page?.native_id &&
-    page.native_id === agentNativeId(session);
+    (awaitingFirstPage || (!!nativeId && page?.native_id === nativeId));
   const reconnectable =
     !!page &&
     !page.session_active &&
@@ -903,15 +906,7 @@ export function SessionConversation({
   ]);
 
   useEffect(() => {
-    if (
-      !receiveUpdates ||
-      !canRead ||
-      !agentSupports(session, "stream") ||
-      !page?.native_id ||
-      page.native_id !== agentNativeId(session) ||
-      ended
-    )
-      return;
+    if (!observingStream) return;
     let disposed = false, opened = false;
     const settledIds = new Set(timelineRef.current.filter(item=>item.role==='assistant'&&!item.streaming).map(item=>item.id));
     let socket: WebSocket;
@@ -1351,7 +1346,7 @@ export function SessionConversation({
       }
       pendingAnswers.current.clear();
     };
-  }, [receiveUpdates, canRead, session.id, session.cli_type, agentNativeId(session), page?.native_id, ended, scrollBottom]);
+  }, [observingStream, session.id, session.cli_type, nativeId, scrollBottom]);
 
   const archiveEnabled = canRead && !notificationView && !loading && !hasMore &&
     session.created_by_user_id === userId && !!page?.native_id && page.native_id === agentNativeId(session);
@@ -2724,7 +2719,7 @@ export function SessionConversation({
       startedAt={holding?.target?undefined:holding?.startedAt??preparing??undefined}
       duration_ms={switched?boundary?.duration_ms??holding?.elapsed:holding?.elapsed}
       timestamp={switched?boundary?.timestamp:undefined}/>);
-    if(switched)addLive(nativeId,live);
+    if(switched || awaitingFirstPage)addLive(nativeId,live);
   }else{
     feed.push(latestBoundary);
     addLive(nativeId,live);

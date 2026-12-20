@@ -46,20 +46,24 @@ const ProjectSessionCreateDialog = lazy(() => import('./components/ProjectSessio
 const ProjectDashboard = lazy(() => import('./components/ProjectDashboard').then((module) => ({ default: module.ProjectDashboard })));
 const WorkspaceToolsPanel = lazy(() => import('./components/WorkspaceToolsPanel').then(module => ({ default: module.WorkspaceToolsPanel })));
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      // Disable refetch-on-focus: the burst of simultaneous API calls when
-      // returning from another browser tab blocks the main thread and makes
-      // the terminal unresponsive for several seconds.  We already use
-      // refetchInterval and WebSocket-driven invalidation for freshness.
-      refetchOnWindowFocus: false,
+function createQueryClient() {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: {
+        // Disable refetch-on-focus: the burst of simultaneous API calls when
+        // returning from another browser tab blocks the main thread and makes
+        // the terminal unresponsive for several seconds.  We already use
+        // refetchInterval and WebSocket-driven invalidation for freshness.
+        refetchOnWindowFocus: false,
+      },
     },
-  },
-});
-queryClient.setQueryDefaults(['projects'], { staleTime: 30_000 });
-queryClient.setQueryDefaults(['sessions'],{structuralSharing:mergeSessionRuntimeLists});
-queryClient.setQueryDefaults(['project-sessions'],{structuralSharing:mergeSessionRuntimeLists});
+  });
+  queryClient.setQueryDefaults(['projects'], { staleTime: 30_000 });
+  queryClient.setQueryDefaults(['sessions'],{structuralSharing:mergeSessionRuntimeLists});
+  queryClient.setQueryDefaults(['project-sessions'],{structuralSharing:mergeSessionRuntimeLists});
+  return queryClient;
+}
+
 interface ProjectTab {
   projectId: string;
   projectName: string;
@@ -1191,6 +1195,9 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
 }
 
 export default function App() {
+  // Fast Refresh preserves mounted query observers. Keep stream updates and
+  // session switch receipts on the same client for the life of this root.
+  const [queryClient] = useState(createQueryClient);
   return (
     <QueryClientProvider client={queryClient}>
       <ErrorBoundary label="Agents">

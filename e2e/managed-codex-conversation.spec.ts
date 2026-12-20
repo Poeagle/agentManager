@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -10,7 +10,41 @@ const {WebSocketServer}=require('../server/node_modules/ws') as typeof import('.
 
 import {configureTransferTarget} from './engine-transfer';
 
-for(const scenario of ['managed','legacy','transfer','new','brief'])test(scenario==='new'||scenario==='brief' ?
+// Exercise Fast Refresh in one browser without enabling file watches or
+// changing the dev server for the rest of the suite.
+async function installAppRefresh(page:Page) {
+  await page.route('**/src/main.tsx',route=>route.fulfill({
+    contentType:'text/javascript',
+    body:`import {injectIntoGlobalHook} from '/@react-refresh';
+      injectIntoGlobalHook(window);
+      await import('/src/main.tsx?boot');`,
+  }));
+  await page.route('**/src/App.tsx*',async route=>{
+    const response=await route.fetch();
+    await route.fulfill({response,body:await response.text()+`
+      import {register} from '/@react-refresh';
+      register(ProjectView, 'ProjectView');
+      register(App, 'App');
+      register(Dashboard, 'Dashboard');
+    `});
+  });
+}
+
+async function refreshApp(page:Page) {
+  await page.evaluate(`(async()=>{
+    const runtime=await import('/@react-refresh');
+    const before=await import('/src/App.tsx');
+    const after=await import('/src/App.tsx?t='+Date.now());
+    await new Promise((resolve,reject)=>{
+      window.__registerBeforePerformReactRefresh(()=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      const error=runtime.validateRefreshBoundaryAndEnqueueUpdate('App',before,after);
+      if(error)reject(Error(error));
+    });
+  })()`);
+}
+
+for(const scenario of ['managed','legacy','transfer','new','brief','live'])test(scenario==='live' ?
+  'shows the first brief input and live answer after an app hot update without reloading' :scenario==='new'||scenario==='brief' ?
   'follows the sent message as archived diagrams finish rendering after '+scenario :scenario==='transfer' ? 'Switch engines twice in a project, retaining the draft on reload' : scenario==='legacy'
   ?'One reload converts a legacy Codex terminal to chat and keeps its draft'
   :'Codex opens a replacement conversation and accepts input without connecting the terminal', async ({page},testInfo) => {
@@ -47,7 +81,7 @@ for(const scenario of ['managed','legacy','transfer','new','brief'])test(scenari
         type:'session_meta',timestamp:new Date().toISOString(),payload:{id:threadId,cwd:projectPath,model_provider:'openai'},
       })+'\n'+(scenario==='transfer' && created.length===1 ? ['user_message','task_complete'].map(type=>JSON.stringify({
         type:'event_msg',timestamp:new Date().toISOString(),payload:{type,message:'Earlier request',last_agent_message:'Earlier response'},
-      })+'\n').join(''):(follow||scenario==='managed') && created.length===1
+      })+'\n').join(''):(follow||scenario==='managed'||scenario==='live') && created.length===1
         ? Array.from({length:25},(_,i)=>['user_message','task_complete'].map(type=>JSON.stringify({
           type:'event_msg',timestamp:new Date().toISOString(),
           payload:{type,message:'归档前的问题 '+i,last_agent_message:follow&&i===24?chart:'归档前的回答 '+i},
@@ -106,9 +140,42 @@ for(const scenario of ['managed','legacy','transfer','new','brief'])test(scenari
     page.on('websocket',socket=>{
       if (new URL(socket.url()).pathname==='/api/terminal/'+session.id) terminalConnections.push(socket.url());
     });
+    if(scenario==='live')await installAppRefresh(page);
+    const workspace=scenario==='live'?page.waitForResponse(response=>{
+      const url=new URL(response.url());
+      return url.pathname==='/api/sessions'&&url.searchParams.get('project_id')===project.id&&
+        url.searchParams.get('view')==='workspace'&&!url.searchParams.has('session_id')&&response.ok();
+    }):undefined;
     await page.goto('/');
     const composer=page.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
     await composer.fill('新会话里的草稿');
+    if(scenario==='live'){
+      const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});
+      await expect(chat.getByText('Event stream connected')).toBeVisible();
+      // Let the initial summary refresh finish so it cannot mask a lost subscription.
+      await (await workspace!).finished();
+      await refreshApp(page);
+      await expect(composer).toHaveText('新会话里的草稿');
+      await chat.getByRole('button',{name:'简要压缩',exact:true}).click();
+      await expect.poll(()=>sent.length).toBe(1);
+      await expect(chat.getByRole('separator',{name:'简要压缩'})).toBeVisible();
+      await expect(chat.locator('.session-chat-feed').getByText('新会话里的草稿',{exact:true})).toBeInViewport({timeout:5000});
+      await expect(chat.getByText('Event stream connected')).toBeVisible();
+      // Neither the mock rollout nor a completed item contains the answer.
+      // Both chunks must reach the reader via the new thread's live stream.
+      const threadId=sent[0].threadId,turnId='live-turn',itemId='live-answer';
+      const emit=(method:string,params:unknown)=>{
+        for(const socket of sockets.clients)if(socket.readyState===1)socket.send(JSON.stringify({method,params}));
+      };
+      emit('turn/started',{threadId,turn:{id:turnId,startedAt:Date.now()/1000}});
+      emit('item/started',{threadId,turnId,item:{type:'agentMessage',id:itemId,phase:'final_answer',text:''}});
+      emit('item/agentMessage/delta',{threadId,turnId,itemId,delta:'新会话实时'});
+      await expect(chat.getByText('新会话实时',{exact:true})).toBeVisible({timeout:5000});
+      emit('item/agentMessage/delta',{threadId,turnId,itemId,delta:'回复'});
+      await expect(chat.getByText('新会话实时回复',{exact:true})).toBeInViewport({timeout:5000});
+      expect(sent).toHaveLength(1);
+      return;
+    }
     if (scenario==='transfer') {
       const picker=page.getByRole('combobox',{name:'选择 Engine'});
       for(const [target,width] of [['claude',1280],['codex',390]] as const){

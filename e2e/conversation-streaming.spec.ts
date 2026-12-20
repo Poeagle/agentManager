@@ -52,7 +52,7 @@ test('renders each native delta before the item completes and keeps one progress
   await expect(currentStats.locator('.session-chat-tool-counts')).toHaveCSS('color','rgb(29, 78, 216)');
   const healthy=await currentStats.locator('.session-chat-cache-hit').evaluate(node=>getComputedStyle(node).color);const channels=healthy.match(/[\d.]+/g)!.map(Number);expect(channels[1]).toBeGreaterThan(channels[0]);
   await page.evaluate(()=>document.documentElement.setAttribute('data-theme','midnight'));
-  await expect(totalCost).toHaveCSS('color','rgb(239, 68, 68)');
+  await expect(totalCost).toHaveCSS('color','rgb(255, 128, 120)');
   await expect(inputCost).toHaveCSS('color','rgb(196, 161, 255)');
   await expect(currentStats.locator('.session-chat-tool-counts')).toHaveCSS('color','rgb(121, 180, 255)');
   const dark=await currentStats.locator('.session-chat-cache-hit').evaluate(node=>getComputedStyle(node).color);expect(dark.match(/[\d.]+/g)!.map(Number)[1]).toBeGreaterThan(channels[1]);

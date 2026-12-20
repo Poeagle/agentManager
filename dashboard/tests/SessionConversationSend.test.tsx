@@ -163,6 +163,42 @@ describe('conversation send transaction', () => {
     expect(screen.getAllByText('切换前的回答')).toHaveLength(1);
   });
 
+  it.each(['claude','codex'] as const)('renders %s stream events during a slow first history read after switching',async agent=>{
+    const client=new QueryClient();
+    const history=deferred<ConversationPage>();
+    const baseline=await api.agent.conversation(session.id);
+    const pane=(native:string)=><QueryClientProvider client={client}><SessionConversation active onRaw={()=>{}}
+      session={{...session,cli_type:agent,native_session_id:native,created_by_user_id:'local'}}
+      onNewConversation={async()=>'fresh'}/></QueryClientProvider>;
+    vi.spyOn(api.agent,'previousConversations').mockResolvedValue({state:'ready',before:null,rows:[]});
+    const view=render(pane('native'));
+    await waitFor(()=>expect(Socket.latest?.onmessage).toBeTruthy());
+    const old=Socket.latest;
+    vi.mocked(api.agent.conversation).mockReturnValue(history.promise);
+    const open=await screen.findByRole('button',{name:'新开',exact:true});
+    await act(async()=>{fireEvent.click(open);});
+    view.rerender(pane('fresh'));
+    const fresh=Socket.latest;
+    expect(fresh).not.toBe(old);
+    act(()=>{
+      old.emit({type:'snapshot',messages:[{id:'old',role:'assistant',text:'过期回复'}]});
+      fresh.emit({type:'snapshot',busy:true,turn_id:'turn',stage:'answering',messages:[
+        {id:'input',role:'user',text:'最新问题'},
+        {id:'reply',role:'assistant',phase:'final',turn_id:'turn',streaming:true,text:'实时'},
+      ]});
+    });
+    expect(screen.getByText('最新问题')).toBeVisible();
+    expect(screen.getByText('实时')).toBeVisible();
+    expect(screen.queryByText('过期回复')).toBeNull();
+    await act(async()=>history.resolve({...baseline,native_id:'fresh',messages:[{id:'input',role:'user',text:'最新问题',timestamp:null}]}));
+    expect(Socket.latest).toBe(fresh);
+    act(()=>fresh.emit({type:'patch',upserts:[],deltas:[{id:'reply',offset:2,text:'回复'}]}));
+    expect(await screen.findByText('实时回复')).toBeVisible();
+    expect(screen.getAllByText('最新问题')).toHaveLength(1);
+    view.unmount();
+    client.clear();
+  });
+
   it('keeps the transcript, draft and controls usable after a failed replacement',async()=>{
     const next=deferred<string>();
     const baseline=await api.agent.conversation(session.id);
