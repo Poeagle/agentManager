@@ -316,6 +316,7 @@ export const ConversationBubble = memo(function ConversationBubble({
   const isFinal = message.role === "assistant" && !compact && message.phase === "final";
   const agentHeading = <>
     <MessageIdentity agent={agent} agentName={agentName}/>
+    {isFinal && <StepStatus active={streaming} final={!streaming}/>}
     {streaming && <span className="session-chat-writing">正在输出</span>}
   </>;
   // The final step stays outside the disclosure so collapsing never hides it.
@@ -337,11 +338,10 @@ export const ConversationBubble = memo(function ConversationBubble({
       aria-label={compact ? '进展完成时间' : undefined}
       dateTime={observedAt}
       title={message.channel_record?.channel_time_ms != null && !isFinal ? '渠道消息时间' : waitingInput?'提交时间':metadataTimestampTitle({...message,timestamp:observedAt},compact)}>
-      {isFinal ? dateTime.slice(-8) : dateTime}
+      {dateTime}
     </time>
   ) : compact ? <span className="session-chat-progress-time-unknown">Time pending</span> : null;
   const metadataFields = <>
-    {isFinal && <StepStatus active={streaming} final={!streaming}/>}
     {deliveredReport && <span className="session-chat-kind">
       已投递{deliveredReport.delivered_content == null && deliveredReport.content && ' · 历史仅留汇报正文'}
     </span>}

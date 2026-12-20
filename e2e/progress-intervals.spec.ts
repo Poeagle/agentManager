@@ -117,7 +117,7 @@ test('progress badges and folding keep metadata separate from the message conten
   const final=chat.locator('.session-chat-message[data-phase="final"]').filter({hasText:'Finished'});
   const finalHeading=reply.locator('.session-chat-final-heading');
   const footer=final.locator('footer');
-  const badge=footer.getByRole('img',{name:'Final answer'});
+  const badge=finalHeading.getByRole('img',{name:'Final answer'});
   const statistics=finalUsage;
   const quote=footer.getByRole('button',{name:'引用这条消息'});
   const copy=footer.getByRole('button',{name:'复制Agent 回复'});
@@ -125,13 +125,14 @@ test('progress badges and folding keep metadata separate from the message conten
   await page.mouse.move(0,0);
   await page.screenshot({path:info.outputPath('reading-workspace.png')});
   const centerY=async(locator:Locator)=>{const box=(await locator.boundingBox())!;return box.y+box.height/2;};
-  const baseline=await centerY(badge);
-  for(const element of [footer.locator('time'),footer.locator('.session-chat-message-duration'),statistics,quote,copy]){
+  expect(Math.abs(await centerY(badge)-await centerY(finalHeading.locator('.session-chat-agent-icon')))).toBeLessThan(3);
+  const baseline=await centerY(footer.locator('time'));
+  for(const element of [footer.locator('.session-chat-message-duration'),statistics,quote,copy]){
     await expect(element).toBeVisible();
     expect(Math.abs(await centerY(element)-baseline)).toBeLessThan(3);
   }
   await expect(finalHeading).toContainText('3 steps');
-  const summaryColumns=await footer.evaluate(row=>['.session-chat-kind','.session-chat-timestamp','.session-chat-message-duration','.session-chat-message-statistics'].map(selector=>row.querySelector(selector)!.getBoundingClientRect().x));
+  const summaryColumns=await footer.evaluate(row=>['.session-chat-timestamp','.session-chat-message-duration','.session-chat-message-statistics'].map(selector=>row.querySelector(selector)!.getBoundingClientRect().x));
   expect(summaryColumns).toEqual([...summaryColumns].sort((a,b)=>a-b));
   const firstStep=reply.locator('.session-chat-progress-entry').first();
   expect(await centerY(firstStep.locator('time'))-await centerY(finalHeading)).toBeLessThan(29);

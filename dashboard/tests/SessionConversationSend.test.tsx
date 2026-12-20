@@ -1243,9 +1243,9 @@ describe('conversation send transaction', () => {
     vi.mocked(api.agent.conversation).mockResolvedValue({...existing,messages:[item,final],
       statistics:[{sequence:1,message_id:final.id,turn_id:'turn',...total,conclusion:total,segment}]} as unknown as ConversationPage);
     await mount();
-    const footer=(await screen.findByRole('img',{name:'Final answer',exact:true})).closest('footer')!;
+    const header=(await screen.findByRole('img',{name:'Final answer',exact:true})).closest('summary')!;
+    const footer=header.closest('section')!.querySelector('footer')!;
     expect(footer).toBeInTheDocument();
-    const header=footer.closest('section')!.querySelector('summary')!;
     expect(header.querySelector('.session-chat-message-statistics')).toBeNull();
     expect(footer.querySelector('.session-chat-message-statistics')).toHaveTextContent('97.4K (—)｜—｜—｜—｜— · 2 rounds | 4 calls');
     const last=header.closest('section')!.querySelector('article[data-phase=final]')!;

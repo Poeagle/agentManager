@@ -77,7 +77,7 @@ it.each(['claude','codex'] as const)('keeps the %s answer visible under one disc
   expect(header).toHaveAttribute('aria-label','展开进展（2 条）');
   const footer=reply.querySelector('footer')!;
   expect(footer).toHaveTextContent('56s');
-  expect(footer.querySelector('time')).toHaveTextContent(/^\d{2}:\d{2}:\d{2}$/);
+  expect(footer.querySelector('time')).toHaveTextContent(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
   expect(header.querySelectorAll('.session-chat-message-statistics')).toHaveLength(0);
   expect(container.querySelectorAll('.session-chat-agent-icon')).toHaveLength(1);
   expect(reply.querySelector('article[data-phase=final]')).toHaveTextContent('Verified');

@@ -155,14 +155,13 @@
   font-weight: 500;
   line-height: 18px;
 }
-.session-chat-final-meta .session-chat-kind .lucide-check {color:var(--success,var(--accent));}
+.session-chat-final-heading .session-chat-kind .lucide-check {color:var(--success,var(--accent));}
 .session-chat-body > .session-chat-final-meta {margin:5px 0 0;}
 .session-chat-final-meta .session-chat-message-meta {align-items:flex-start;flex-wrap:nowrap;gap:5px;}
 .session-chat-final-meta .session-chat-message-meta>button {margin-left:0;flex:none;}
 .session-chat-final-info {display:flex;flex:1;align-items:center;flex-wrap:wrap;min-width:0;min-height:22px;gap:2px 6px;}
 .session-chat-final-info .conversation-usage-slot {display:flex;}
 .session-chat-final-info .session-chat-tool-counts {display:inline-block;max-width:100%;}
-.session-chat-final-info .session-chat-estimated-cost--total {color:inherit;font-weight:inherit;}
 .session-chat-final-info > :is(time,.session-chat-message-duration) + :is(.session-chat-message-duration,.conversation-usage-slot)::before {content:'·';margin-right:6px;}
 /* Keep the same gutter and column starts as the step rows, even as the timer ticks. */
 .session-chat-reply-info {

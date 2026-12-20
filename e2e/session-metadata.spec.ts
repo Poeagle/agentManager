@@ -582,7 +582,7 @@ test('aligns scheduled inputs on the right and the compaction summary on the lef
     const icon = await summary.locator('.conversation-card-icon').boundingBox();
     await session.chat.screenshot({path:testInfo.outputPath(`alignment-${width}.png`)});
     const footer = output.locator('footer');
-    await expect(footer.locator('time')).toHaveText(/^\d{2}:\d{2}:\d{2}$/);
+    await expect(footer.locator('time')).toHaveText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
     expect((await footer.boundingBox())!.y).toBeGreaterThan((await output.locator('.conversation-markdown').boundingBox())!.y);
     expect(Math.abs(icon!.x-(await output.locator('.session-chat-agent-icon').boundingBox())!.x)).toBeLessThan(2);
     {
@@ -747,7 +747,7 @@ test('shows complete estimates with default speed and uses native Fast settings 
   const finalAmount=(text:string)=>session.chat.locator('[data-phase="final"]').filter({hasText:text})
     .getByTitle('Estimated total (USD)',{exact:true});
   await expect(finalAmount('默认速度答复')).toHaveText('<0.01');
-  await expect(finalAmount('默认速度答复')).toHaveCSS('font-weight','400');
+  await expect(finalAmount('默认速度答复')).toHaveCSS('font-weight','700');
   appendFileSync(session.log,event(7,'thread_settings_applied',{thread_settings:{model:'gpt-6-luna',service_tier:'priority'}})+
     round(8,'fast','Fast 速度答复'));
   await expect(finalAmount('Fast 速度答复')).toHaveText('<0.01');
