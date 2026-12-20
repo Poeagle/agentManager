@@ -252,9 +252,9 @@ export function joinFlowchartArrows(root: SVGSVGElement, box: number[], tighten:
     const routes: Route[] = [...paths].map(path => ({
       path, label: labels.get(path.getAttribute('data-id')), points: JSON.parse(atob(path.getAttribute('data-points')!)),
     }));
-    const simple = direction && !root.querySelector('g.cluster, .flowchartTitleText') && routes.every(plainArrow)
+    const simple = direction && !root.querySelector('.flowchartTitleText') && routes.every(plainArrow)
       && root.querySelectorAll('path.flowchart-link').length === routes.length;
-    const attach = simple && root.querySelector('g.node polygon') ? fitDecisions(root, routes, direction) : undefined;
+    const attach = simple && !root.querySelector('g.cluster') && root.querySelector('g.node polygon') ? fitDecisions(root, routes, direction) : undefined;
     const outside = simple && !attach && routeFeedback(root, routes, direction);
     const sides: Side[] = [];
     for (const node of layer.parentElement!.querySelectorAll<SVGGElement>(':scope > g.nodes > g.node[transform]')) {
@@ -274,7 +274,7 @@ export function joinFlowchartArrows(root: SVGSVGElement, box: number[], tighten:
     }
     attach?.();
     const compact = !!attach || (tighten && compactFlowchart(root, routes, box));
-    if (!compact && !routes.some(route => route.source || route.target)) continue;
+    if (!compact && !outside && !routes.some(route => route.source || route.target)) continue;
     const segments = routes.flatMap(route => route.points.slice(1).map((to, i) => ({ route, from: route.points[i], to })));
     for (const route of routes) if (compact || outside || route.source || route.target) draw(route, segments, compact || !!outside);
     if (outside || attach) {

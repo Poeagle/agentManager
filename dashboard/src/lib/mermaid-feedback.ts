@@ -38,7 +38,11 @@ export function routeFeedback(root: SVGSVGElement, routes: Route[], direction: s
 
   // Only share a perimeter when all return paths have a single destination
   // and each terminal has an unobstructed outward face.
-  if (back.length < 2 || new Set(back.map(e => e.from)).size !== back.length) return false;
+  const clusters = root.querySelectorAll<SVGGElement>('g.cluster');
+  if (clusters.length > 1 || clusters[0]?.hasAttribute('transform')) return false;
+  const frame = clusters[0]?.getBBox();
+  if (frame ? back.length !== 1 : back.length < 2) return false;
+  if (new Set(back.map(e => e.from)).size !== back.length) return false;
   const sink = back[0].to;
   if (back.some(e => e.to !== sink) || nodes.some(n => n !== sink && n.start < sink.end)) return false;
   // A separate component must not be repositioned or enclosed by this loop.
@@ -58,17 +62,52 @@ export function routeFeedback(root: SVGSVGElement, routes: Route[], direction: s
   // a detour or a many-to-many connection needs its existing lanes.
   const middle = (top + bottom) / 2;
   const center = nodes.find(n => Math.abs(n.row - middle) < 6)?.row ?? middle;
-  const rows = new Map(nodes.map(n => {
-    const isolated = forward.some(edge => edge.from === n)
-      && !nodes.some(other => other !== n && other.start < n.end && other.end > n.start);
-    return [n, isolated ? center : n.row];
-  }));
+  const rows = new Map<Card, number>();
+  if (frame) {
+    // Use one flat group of parallel cards as a grid. Preserve its frame
+    // and its cards, and align only matching ranks or isolated nodes.
+    const inside = nodes.filter(n => {
+      const { x, y } = point(n.center, n.row);
+      return x > frame.x && x < frame.x + frame.width && y > frame.y && y < frame.y + frame.height;
+    }).sort((a, b) => a.row - b.row);
+    const last = back[0].from;
+    if (inside.length < 2 || inside.includes(sink) || inside.includes(last)
+      || inside.some(n => n.center !== inside[0].center)
+      || nodes.some(n => n.center > last.center || (n.center === last.center && n.row > last.row))) return false;
+    const mid = (inside[0].row + inside.at(-1)!.row) / 2;
+    const ranks = new Map<number, Card[]>();
+    for (const node of nodes) {
+      const rank = ranks.get(node.center) ?? [];
+      rank.push(node);
+      ranks.set(node.center, rank);
+    }
+    for (const rank of ranks.values()) {
+      if (rank.length === 1) {
+        rows.set(rank[0], mid);
+        continue;
+      }
+      if (rank.length !== inside.length) return false;
+      rank.sort((a, b) => a.row - b.row);
+      for (const [i, node] of rank.entries()) {
+        if (node.radius > inside[i].radius + 0.1) return false;
+        rows.set(node, inside[i].row);
+      }
+    }
+  } else {
+    for (const n of nodes) {
+      const isolated = forward.some(edge => edge.from === n)
+        && !nodes.some(other => other !== n && other.start < n.end && other.end > n.start);
+      rows.set(n, isolated ? center : n.row);
+    }
+  }
   const row = (n: Card) => rows.get(n)!;
   const simple = forward.every(({ from, to }, i) =>
     !forward.some((e, j) => i !== j && e.from === from && e.to === to)
     && !nodes.some(n => n !== from && n !== to && n.start < to.start && n.end > from.end
       && row(n) + n.radius + 8 > Math.min(row(from), row(to)) && row(n) - n.radius - 8 < Math.max(row(from), row(to)))
     && !(forward.some(e => e.from === from && e.to !== to) && forward.some(e => e.to === to && e.from !== from)));
+  // Distinct labels feeding the same destination need ELK's separate lanes.
+  if (frame && (!simple || forward.some(e => e.label && forward.some(other => other !== e && other.to === e.to)))) return false;
   if (simple) {
     for (const n of nodes) {
       n.row = row(n);
@@ -82,6 +121,16 @@ export function routeFeedback(root: SVGSVGElement, routes: Route[], direction: s
       route.points = aligned ? [first, last] : [first, point(bend, from.row), point(bend, to.row), last];
       label?.setAttribute('transform', translate(((aligned ? from.end : bend) + to.start) / 2, to.row));
     }
+  }
+
+  if (frame) {
+    const { route, from, label } = back[0];
+    const lane = Math.max(horizontal ? frame.y + frame.height : frame.x + frame.width,
+      ...nodes.map(n => n.row + n.radius)) + 28;
+    route.points = [point(from.center, from.row + from.radius), point(from.center, lane),
+      point(sink.center, lane), point(sink.center, sink.row + sink.radius)];
+    label?.setAttribute('transform', translate((from.center + sink.center) / 2, lane));
+    return true;
   }
 
   // Each branch is drawn once. The outermost branch carries the common

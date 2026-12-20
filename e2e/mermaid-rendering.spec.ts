@@ -784,6 +784,57 @@ test('Mermaid joins compatible incoming branches at the target and preserves lab
   }
 });
 
+test('Mermaid keeps grouped branches downstream and returns a single notification below them', async ({ page }, info) => {
+  const diagram = await routeDiagram(page);
+  const source = `flowchart LR
+    A[应用程序] -->|提交工作请求| B[发送队列 SQ]
+    A -->|预置接收缓冲区| C[接收队列 RQ]
+
+    subgraph QP[Queue Pair 队列对]
+        B
+        C
+    end
+
+    B --> D[RNIC]
+    C --> D
+    D -->|执行操作| E[网络]
+    D -->|写入完成记录| F[完成队列 CQ]
+    F -->|轮询或事件通知| A
+
+    style D fill:#dbeafe,stroke:#2563eb,color:#111
+    style F fill:#dcfce7,stroke:#16a34a,color:#111`;
+  for (const dark of [false, true]) {
+    const result = await diagram(source, dark);
+    const svg = page.locator('svg');
+    if (dark) await svg.evaluate(root => { (root as SVGSVGElement).style.backgroundColor = '#111113'; });
+    await svg.screenshot({ path: info.outputPath(dark ? 'queue-dark.png' : 'queue.png') });
+    const layout = await svg.evaluate(root => {
+      const bounds = (node: Element) => node.getBoundingClientRect().toJSON();
+      const nodes = Object.fromEntries([...root.querySelectorAll('g.node')].map(n => [n.textContent!, bounds(n)]));
+      const group = bounds(root.querySelector('g.cluster')!);
+      const back = root.querySelector<SVGPathElement>('path[data-id$="L_F_A_0"]')!;
+      const end = back.getPointAtLength(back.getTotalLength()).matrixTransform(back.getScreenCTM()!);
+      const start = back.getPointAtLength(0).matrixTransform(back.getScreenCTM()!);
+      const labels = [...root.querySelectorAll('g.edgeLabel')].map(n => n.textContent).sort();
+      return { nodes, group, labels, start: start.y, end: end.y, lane: bounds(back).bottom };
+    });
+    const {nodes, group, labels} = layout;
+    expect(nodes['应用程序'].right).toBeLessThan(group.left);
+    expect(group.right).toBeLessThan(nodes.RNIC.left);
+    expect(nodes['发送队列 SQ'].bottom).toBeLessThan(nodes['接收队列 RQ'].top);
+    expect(nodes.RNIC.right).toBeLessThan(nodes['网络'].left);
+    expect(nodes.RNIC.right).toBeLessThan(nodes['完成队列 CQ'].left);
+    expect(layout.start).toBeCloseTo(nodes['完成队列 CQ'].bottom, 0);
+    expect(layout.end).toBeCloseTo(nodes['应用程序'].bottom + 4, 0);
+    expect(layout.lane).toBeGreaterThan(group.bottom + 12);
+    expect(result.count).toBe(7);
+    expect(result.tips).toHaveLength(6);
+    expect(result.joins).toEqual([true]);
+    expect(labels).toEqual(['提交工作请求','预置接收缓冲区','执行操作','写入完成记录','轮询或事件通知'].sort());
+    if (!dark) await checkChartExports(page, source, '队列对', info.outputPath('queue'));
+  }
+});
+
 test('Mermaid routes feedback outside the forward paths and preserves each destination', async ({ page }, info) => {
   const diagram = await routeDiagram(page);
   const example = `flowchart LR
