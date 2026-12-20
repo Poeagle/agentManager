@@ -49,11 +49,18 @@ if ! find "$SRC_DIR/server/dist" -type f -name '*.js' -print0 | xargs -0 -n1 nod
 fi
 
 STAMP="$(date +%Y%m%d-%H%M%S)-$$"
-BACKUP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/agentmanager-deploy-backup.XXXXXX")"
 SERVER_NEXT="$INSTALL_DIR/server/dist.next-$STAMP"
 SERVER_PREVIOUS="$INSTALL_DIR/server/dist.previous-$STAMP"
 DASHBOARD_NEXT="$INSTALL_DIR/dashboard/dist.next-$STAMP"
 DASHBOARD_PREVIOUS="$INSTALL_DIR/dashboard/dist.previous-$STAMP"
+
+for path in "$SERVER_NEXT" "$SERVER_PREVIOUS" "$DASHBOARD_NEXT" "$DASHBOARD_PREVIOUS"; do
+  if [ -e "$path" ] || [ -L "$path" ]; then
+    log_error "Deployment path already exists: $path"
+    exit 1
+  fi
+done
+BACKUP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/agentmanager-deploy-backup.XXXXXX")"
 
 rollback() {
   local reason="$1"
@@ -105,6 +112,12 @@ for _ in $(seq 1 60); do
     HEALTHY=0
   fi
   if [ "$HEALTHY" -ge 3 ]; then
+    # Both old builds remain available until the replacement is healthy.
+    node --input-type=module - "$SERVER_PREVIOUS" "$DASHBOARD_PREVIOUS" <<'NODE'
+import { rmSync } from 'node:fs';
+for (const path of process.argv.slice(2)) rmSync(path, { recursive: true });
+NODE
+    rmdir "$BACKUP_DIR"
     log_ok "Deploy complete from $SRC_DIR"
     log_info "Processed commit: $(git -C "$SRC_DIR" rev-parse --short HEAD)"
     exit 0

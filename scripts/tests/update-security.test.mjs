@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -105,3 +106,38 @@ test('launchd restart waits for the old server before starting the replacement',
   `, 'test', join(rootDir, 'bin', 'agentmanager')], {encoding:'utf8'});
   assert.deepEqual(commands.trim().split('\n'), ['signal SIGTERM', 'wait', 'start']);
 });
+
+for (const healthy of [true, false]) {
+  test(`deployment ${healthy ? 'removes only its own backups' : 'restores both builds after failed health checks'}`, t => {
+    const dir = mkdtempSync(join(tmpdir(), 'deploy-test-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const install = join(dir, 'install');
+    const bin = join(install, 'bin');
+    mkdirSync(bin, { recursive: true });
+    for (const [name, result] of Object.entries({ agentmanager: 0, launchctl: 1, sleep: 0, curl: healthy ? 0 : 1 })) {
+      writeFileSync(join(bin, name), `#!/bin/sh\nexit ${result}\n`, { mode: 0o755 });
+    }
+    mkdirSync(join(dir, 'scripts'));
+    const script = join(dir, 'scripts/deploy-dev.sh');
+    writeFileSync(script, readFileSync(join(rootDir, 'scripts/deploy-dev.sh')));
+    for (const [part, file] of [['dashboard', 'index.html'], ['server', 'index.js']]) {
+      mkdirSync(join(dir, part, 'dist'), { recursive: true });
+      writeFileSync(join(dir, part, 'dist', file), '// new');
+      mkdirSync(join(install, part, 'dist'), { recursive: true });
+      writeFileSync(join(install, part, 'dist', file), '// old');
+      mkdirSync(join(install, part, 'dist.previous-keep'));
+    }
+    const deploy = () => execFileSync('bash', [script], { stdio: 'pipe', env: {
+      ...process.env, PATH: `${bin}:${process.env.PATH}`, TMPDIR: dir,
+      AGENTMANAGER_BUILD_CMD: '/usr/bin/true', AGENTMANAGER_INSTALL_DIR: install,
+      AGENTMANAGER_INSTALL_DEPENDENCIES: '0',
+    }});
+    if (healthy) deploy();
+    else assert.throws(deploy, error => error.status === 1 && error.stdout.includes('health check did not remain healthy'));
+    for (const [part, file] of [['dashboard', 'index.html'], ['server', 'index.js']]) {
+      assert.equal(readFileSync(join(install, part, 'dist', file), 'utf8'), healthy ? '// new' : '// old');
+      assert.deepEqual(readdirSync(join(install, part)).sort(), ['dist', 'dist.previous-keep']);
+    }
+    assert.equal(readdirSync(dir).filter(name => name.startsWith('agentmanager-deploy-backup.')).length, healthy ? 0 : 1);
+  });
+}
