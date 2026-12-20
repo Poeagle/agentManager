@@ -676,7 +676,10 @@ describe('chat/raw terminal display',()=>{
     for(const time of screen.getAllByLabelText('进展完成时间'))expect(time).toHaveTextContent(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
     const final={id:'final-answer',role:'assistant',phase:'final',text:'最终结论：检查通过',turn_id:'turn',timestamp:null};
     act(()=>sockets[0].onmessage?.({data:JSON.stringify({type:'snapshot',messages:[{...progress,streaming:false},final],busy:false,stage:'idle',turn_id:'turn'})}));
-    expect(region).not.toContainElement(screen.getByText('最终结论：检查通过'));expect(region.querySelectorAll('.session-chat-caret')).toHaveLength(0);
+    const completed=screen.getByRole('region',{name:'codex 进展'});
+    expect(completed).toContainElement(screen.getByText('最终结论：检查通过'));
+    expect(completed.querySelector('summary')).toHaveAttribute('aria-expanded','false');
+    expect(completed.querySelectorAll('.session-chat-caret')).toHaveLength(0);
     act(()=>sockets[0].onmessage?.({data:JSON.stringify({type:'snapshot',messages:[{id:'followup',role:'user',text:'继续核对',turn_id:'turn-two',timestamp:null},{...progress,id:'next-progress',text:'新一轮进展',turn_id:'turn-two'}],busy:true,stage:'answering',turn_id:'turn-two'})}));
     expect(screen.getAllByRole('region',{name:'codex 进展'})).toHaveLength(2);expect(screen.getAllByRole('region',{name:'codex 进展'})[1]).toHaveTextContent('新一轮进展');
   });

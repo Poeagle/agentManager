@@ -53,8 +53,9 @@ test('live progress owns tool updates and result previews while public history s
     const row=(await timing.boundingBox())!;
     expect(row.x+row.width).toBeLessThanOrEqual((await connection.boundingBox())!.x);
   };
-  await expect(timing).toContainText(/Step 1m \d+s.*calling: \d+s.*Elapsed 3m/);
-  await expect(timing.locator('time')).toHaveCount(3);
+  await expect(timing).toContainText(/Step 1m \d+s.*calling: \d+s/);
+  await expect(chat.locator('.session-chat-progress-toggle')).toContainText('Elapsed 3m');
+  await expect(timing.locator('time')).toHaveCount(2);
   for(const time of await timing.locator('time').all()){
     await expect(time).toHaveCSS('color',await timing.evaluate(node=>getComputedStyle(node).color));
   }
@@ -67,7 +68,7 @@ test('live progress owns tool updates and result previews while public history s
   await composer.screenshot({path:testInfo.outputPath('live-timing-mobile.png')});
   await page.setViewportSize({width:1280,height:720});
   const ticker=chat.locator('.session-chat-progress-pending');
-  await expect(ticker).toContainText('Run command · npm run build');await expect(chat.locator('.session-chat-progress-toggle')).not.toContainText(/npm run build|calling:|Elapsed /);
+  await expect(ticker).toContainText('Run command · npm run build');await expect(chat.locator('.session-chat-progress-toggle')).not.toContainText(/npm run build|calling:/);
   await expect(chat.getByText('Elapsed: 1m 46s',{exact:true})).toBeVisible();
   await expect(timing).not.toContainText('npm run build');
   const long='调用工具 · tools / exec_command · '+Array.from({length:18},()=> '本轮实时工具活动').join(' ');

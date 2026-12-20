@@ -92,9 +92,9 @@ test('keeps native Codex thinking inside its Progress step and Final after reloa
       await expect(firstStep.getByLabel('进展序号 1').locator('svg')).toBeVisible();
       await expect(firstStep.locator('.session-chat-thinking-preview')).toHaveText(first);
       await expect(firstStep.getByText(progressText,{exact:true})).toBeVisible();
-      await expect(progress.locator('.session-chat-thinking-block')).toHaveCount(1);
+      await expect(progress.locator('.session-chat-progress-content .session-chat-thinking-block')).toHaveCount(1);
       await expect(finalSummary.locator('.session-chat-thinking-preview')).toHaveText(second);
-      const heading=final.locator('.session-chat-final-heading');
+      const heading=progress.locator('.session-chat-final-heading');
       expect((await heading.boundingBox())!.y).toBeLessThan((await finalSummary.boundingBox())!.y);
       expect((await finalSummary.boundingBox())!.y).toBeLessThan((await final.getByText(answer,{exact:true}).boundingBox())!.y);
       await finalSummary.click();

@@ -63,6 +63,24 @@ it.each(['claude','codex'] as const)('shows only the active retry for %s and cle
   await screen.findByText('Done');
   expect(document.querySelector('.session-chat-error-notice')).not.toHaveTextContent('正在重试');
 });
+it.each(['claude','codex'] as const)('keeps the %s answer visible under one disclosure and one total',async agent=>{
+  const current={...session,cli_type:agent,codex_session_id:agent==='codex'?'native':null,claude_session_id:agent==='claude'?'native':null};
+  const progress={id:'step',role:'assistant',turn_id:'turn',phase:'commentary',text:'Inspecting',timestamp:'2026-11-23T16:18:46Z'} as const;
+  const answer={...progress,id:'done',phase:'final',text:'Verified',timestamp:'2026-11-23T16:19:41Z'} as const;
+  const {container}=await renderSnapshot(current,[failedInput,progress,answer]);
+  const reply=container.querySelector('.session-chat-progress')!;
+  const header=reply.querySelector('summary')!;
+  expect(header).toHaveAttribute('aria-expanded','false');
+  expect(header).toHaveTextContent('Total time: 56s');
+  expect(header.querySelectorAll('.session-chat-message-statistics')).toHaveLength(1);
+  expect(container.querySelectorAll('.session-chat-agent-icon')).toHaveLength(1);
+  expect(reply.querySelector('article[data-phase=final]')).toHaveTextContent('Verified');
+  expect(screen.getByText('Verified')).toBeVisible();
+  expect(screen.getByText('Inspecting')).not.toBeVisible();
+  fireEvent.click(header);
+  await waitFor(()=>expect(screen.getByText('Inspecting')).toBeVisible());
+  expect(screen.getByText('Verified')).toBeVisible();
+});
 it.each(['rate_limit','provider_connection_failed'])('retries the latest %s input once from the error card',async code=>{
   const send=vi.spyOn(api.agent,'sendInput').mockResolvedValue({status:'submitted'} as never);
   await renderSnapshot(session,[failedInput,{...failure,error:{will_retry:false,code}}]);
@@ -273,7 +291,7 @@ it('does not reserve numbered items for Claude thinking-only request snapshots',
   expect(within(progress).getByLabelText('进展序号 2')).toBeInTheDocument();
   expect(entries[0].querySelector('.session-chat-thinking-preview')).toHaveTextContent('First private reasoning.');
   expect(entries[1].querySelector('.session-chat-thinking-preview')).toHaveTextContent('Second private reasoning.');
-  expect(progress.querySelector('.session-chat-progress-toggle')).toHaveTextContent('2 items');
+  expect(progress.querySelector('.session-chat-progress-toggle')).toHaveTextContent('2 steps');
 });
 it.each(['claude','codex'] as const)('places separate %s reasoning inside Final for a direct answer',async agent=>{
   const current={...session,cli_type:agent,codex_session_id:agent==='codex'?'codex-native':null,claude_session_id:agent==='claude'?'claude-native':null};
@@ -360,7 +378,7 @@ it('groups Claude tool rounds with the final answer using the shared progress st
   expect(tool).toHaveClass('session-chat-tool');
   expect(tool.querySelector('.session-chat-tool-detail')).toBeNull();
   expect(screen.getByText('项目介绍已完成。')).toBeVisible();
-  expect(within(progress).queryByText('项目介绍已完成。')).not.toBeInTheDocument();
+  expect(within(progress).getByText('项目介绍已完成。')).toBeVisible();
 });
 it('groups Claude progress across native record turns and shows recorded usage without a segment',async()=>{
   const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
@@ -384,7 +402,7 @@ it('groups Claude progress across native record turns and shows recorded usage w
   await waitFor(()=>expect(Socket.latest?.onmessage).toBeTruthy());
   const progress=await screen.findByLabelText('Claude 进展');
   const header=progress.querySelector('.session-chat-progress-toggle')!;
-  expect(header).toHaveTextContent('3 items');
+  expect(header).toHaveTextContent('3 steps');
   const statistics=header.querySelector('.session-chat-message-statistics');
   expect(statistics).toHaveTextContent('4.2K (—)｜—｜—｜—｜400 · 3 rounds | 5 calls');
   expect(statistics).toHaveAttribute('title',expect.stringContaining('total input 3,800'));

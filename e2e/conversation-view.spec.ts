@@ -15,9 +15,14 @@ test('chat hides tool logs, sends to the same live session and switches to its o
   const projectResponse=await page.request.post('/api/projects',{data:{name:'Conversation Preview',path:projectPath}});expect(projectResponse.ok()).toBeTruthy();const {project}=await projectResponse.json();
   const created=await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:projectPath,mode:'terminal'}});expect(created.ok()).toBeTruthy();const {session}=await created.json();
   const id='019ff001-7777-7777-8777-777777777780';const logDir=join(root,'home','.codex','sessions');mkdirSync(logDir,{recursive:true});const log=join(logDir,`rollout-chat-${id}.jsonl`);
-  const entry=(type:string,payload:unknown)=>JSON.stringify({timestamp:new Date().toISOString(),type,payload})+'\n';
+  const started=Date.now()-56000;
+  let clock=started;
+  const entry=(type:string,payload:unknown)=>JSON.stringify({timestamp:new Date(clock).toISOString(),type,payload})+'\n';
   const turn='statistics-turn';
-  const assistant=(id:string,text:string,phase='commentary')=>entry('response_item',{type:'message',id,role:'assistant',phase,content:[{type:'output_text',text}],internal_chat_message_metadata_passthrough:{turn_id:turn}});
+  const assistant=(id:string,text:string,phase='commentary')=>{
+    clock=started+(phase==='final_answer'?56000:id==='progress-one'?9000:35000);
+    return entry('response_item',{type:'message',id,role:'assistant',phase,content:[{type:'output_text',text}],internal_chat_message_metadata_passthrough:{turn_id:turn}});
+  };
   const counters=(total:number,last:number)=>entry('event_msg',{type:'token_count',info:{total_token_usage:{total_tokens:total},last_token_usage:{total_tokens:last,input_tokens:last-10,cached_input_tokens:0,output_tokens:10,reasoning_output_tokens:0}}});
   writeFileSync(log,entry('event_msg',{type:'task_started',turn_id:turn})+entry('event_msg',{type:'user_message',message:'请检查这个项目。'})
     +entry('response_item',{type:'function_call',arguments:'PRIVATE TOOL ARGS'})
@@ -40,20 +45,26 @@ test('chat hides tool logs, sends to the same live session and switches to its o
   await expect(progress.getByLabel('进展完成时间')).toHaveCount(2);
   for(const time of await chat.locator('time[datetime]').all())await expect(time).toHaveText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
   await page.mouse.move(0,0);
-  const answerMeta=chat.locator('.session-chat-message[data-phase="final"] .session-chat-message-meta').first();
+  const answerMeta=progress.locator('.session-chat-final-meta .session-chat-message-meta');
   await expect(answerMeta).toHaveCSS('opacity','1');
   await expect(answerMeta.getByRole('button',{name:'复制Agent 回复'})).toBeVisible();
   appendFileSync(log,counters(1500,300)+entry('event_msg',{type:'task_complete',turn_id:turn}));await expect(answerMeta).toContainText('3 rounds | 4 calls');await expect(progress).toContainText('1 round | 3 calls');
   await expect(chat.locator('.conversation-inline-meta')).toHaveCount(0);
   for(const article of await chat.locator('.session-chat-message.assistant').all()){
-    const geometry=await article.evaluate(node=>{const meta=node.querySelector('.session-chat-metadata-row')!.getBoundingClientRect(),body=node.querySelector('.conversation-markdown')!.getBoundingClientRect();return {metaBottom:meta.bottom,bodyTop:body.top};});
+    const geometry=await article.evaluate(node=>{const meta=(node.querySelector('.session-chat-metadata-row')??node.closest('.session-chat-progress')!.querySelector('.session-chat-final-meta'))!.getBoundingClientRect(),body=node.querySelector('.conversation-markdown')!.getBoundingClientRect();return {metaBottom:meta.bottom,bodyTop:body.top};});
     expect(geometry.metaBottom).toBeLessThanOrEqual(geometry.bodyTop);
   }
   await expect(chat.locator('.conversation-markdown li').filter({hasText:'可以继续提问'})).toHaveCSS('display','list-item');
   await expect(progress.locator('.session-chat-progress-entry-head')).toHaveCount(0);
-  await expect(progress.getByRole('button',{name:'复制Agent 回复'})).toHaveCount(0);
+  await expect(progress.getByRole('button',{name:'复制Agent 回复'})).toHaveCount(1);
 
-await expect(progress).not.toContainText('检查已完成。');
+  await expect(progress).toContainText('检查已完成。');
+  await expect(answerMeta).toContainText('Total time: 56s');
+  await progress.screenshot({path:testInfo.outputPath('reply-expanded.png')});
+  await progress.locator('summary.session-chat-progress-toggle').press('Enter');
+  await expect(progress.getByText('检查已完成。',{exact:true})).toBeVisible();
+  await expect(progress.locator('.session-chat-progress-entry').first()).toBeHidden();
+  await progress.screenshot({path:testInfo.outputPath('reply-collapsed.png')});
   await page.screenshot({path:testInfo.outputPath('progress-timeline.png')});
   const userCard=chat.locator('.session-chat-message.user .session-chat-body');
   await expect(userCard).toHaveCSS('background-color','rgba(0, 0, 0, 0)');

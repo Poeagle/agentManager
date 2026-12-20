@@ -1,5 +1,6 @@
 import type {ConversationMessage} from './api';
 import {automaticConversationContext} from './conversation-context';
+import {isWaitingConversationInput} from './conversation-timeline';
 import {formatDisplayTimestamp} from './display-clock';
 
 export function formatConversationTimestamp(timestamp: string | null | undefined): string {
@@ -32,17 +33,41 @@ export function conversationTimings(messages: ConversationMessage[], _now: numbe
   messages=messages.filter(message=>message.role!=='user'||!automaticConversationContext(message.text));
   const result=new Map<string,{label:string;title:string}>();
   let userTime:string|null=null,previousCompletion:string|null=null;
-  let conclusionStart:string|null=null;
+  // The billing interval starts at the preceding answer. It includes idle time.
+  let taskStart:string|null=null, lastAnswer:string|null=null;
   let userTurn:string|undefined,previousTurn:string|undefined;
   for(const message of messages) {
-    if(message.role==='user') {conclusionStart ||= message.timestamp;userTime=message.timestamp;userTurn=message.turn_id;previousCompletion=null;previousTurn=undefined;continue;}
+    if (isWaitingConversationInput(message)) continue;
+    if (message.role==='user') {
+      if (userTurn && message.turn_id && message.turn_id!==userTurn) taskStart=null;
+      taskStart ??= message.timestamp;
+      userTime=message.timestamp;
+      userTurn=message.turn_id;
+      previousCompletion=null;
+      previousTurn=undefined;
+      continue;
+    }
     if(message.async_questions?.length||message.streaming)continue;
-    if(message.phase==='error'){previousCompletion=null;previousTurn=undefined;continue;}
+    if (message.phase==='error') {
+      if (!message.error?.will_retry) taskStart=null;
+      previousCompletion=null;
+      previousTurn=undefined;
+      userTime=null;
+      continue;
+    }
     if(message.phase==='final') {
-      const recorded=message.statistics?.conclusion;
-      const elapsed=recorded?recorded.elapsed_ms:elapsedBetween(conclusionStart,message.timestamp);
-      if(elapsed!==null) result.set(message.id,{label:`本轮耗时 ${formatElapsed(elapsed)}`,title:'上一次结论完成到本次结论完成的时间差，含工具执行、重试和等待输入；首次从会话首次任务开始计算'});
-      conclusionStart=message.timestamp;
+      const segment=message.statistics?.segment?.start_at;
+      // A single native segment may span several answers. Never restart at
+      // the beginning of that segment after one answer has already closed.
+      const start=taskStart ?? (!lastAnswer || elapsedBetween(lastAnswer,segment)!==null ? segment : null);
+      const end=message.statistics?.conclusion?.end_at ?? message.timestamp;
+      const elapsed=elapsedBetween(start,end);
+      lastAnswer=end;
+      if(elapsed!==null) result.set(message.id,{label:`本轮耗时 ${formatElapsed(elapsed)}`,title:'本次任务开始至结论完成的时间，包含工具执行和重试'});
+      taskStart=null;
+      userTime=null;
+      previousCompletion=null;
+      previousTurn=undefined;
     } else if(message.phase==='commentary') {
       const samePrevious=previousCompletion&&(!previousTurn||!message.turn_id||previousTurn===message.turn_id);
       const sameUser=!userTurn||!message.turn_id||userTurn===message.turn_id;

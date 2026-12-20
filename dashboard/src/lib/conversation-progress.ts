@@ -43,6 +43,17 @@ export function pendingProgressStatistics(live:ConversationProgressStatistics|nu
 
 type ConversationGroup={kind:'progress';id:string;messages:ConversationMessage[]}|{kind:'message';id:string;message:ConversationMessage};
 
+// Native records may use different turn IDs for steps in one reply.
+// Pair only adjacent, ordinary answers. Never consume a question or a card.
+export function replyAfter(group: ConversationGroup | undefined, next: ConversationGroup | undefined) {
+  if (group?.kind !== 'progress' || next?.kind !== 'message') return;
+  const answer=next.message;
+  const last=group.messages.at(-1);
+  if (!last || last.async_questions?.length || last.statistics?.segment?.end_reason==='interrupted') return;
+  if (answer.role==='assistant' && answer.phase==='final' && !answer.async_questions?.length &&
+      !answer.generated_image && !answer.presentation) return next;
+}
+
 export function isEmptyProgress(message:ConversationMessage) {
   return message.role==='assistant'&&message.phase==='commentary'&&message.presentation!=='compaction_summary'&&
     !message.generated_image&&!message.text.trim()&&!message.content_blocks?.length&&!message.async_questions?.length;

@@ -410,6 +410,7 @@ test('Channels keeps an older QQ share with its follow-up across reload and narr
       for (const [id,text,received] of [[randomUUID(),'调研一下',now-27082],[cardId,share,now-27000]] as const) {
         insert.run(id,conversation_id,id,text,JSON.stringify({msg_id:id,received_at:received,native_submission:{client_id:id,native_id:thread}}));
       }
+      engine.record(thread,'response_item',{type:'message',role:'assistant',phase:'commentary',content:[{type:'output_text',text:'正在读取分享内容'}]});
       engine.record(thread,'response_item',{type:'message',role:'assistant',phase:'final_answer',content:[{type:'output_text',text:'更早一轮的答复'}]});
       engine.record(thread,'event_msg',{type:'item_completed',turn_id:'second-turn',item:{
         type:'UserMessage',id:'native-share',client_id:cardId,content:[{type:'text',text:share}],
@@ -420,6 +421,13 @@ test('Channels keeps an older QQ share with its follow-up across reload and narr
     const chat = page.getByRole('region',{name:'QQ 分享记录 渠道工作区'});
     await expect(chat.getByText('更早一轮的答复',{exact:true})).toHaveCount(1);
     await expect(chat.locator('article.session-chat-message')).toContainText(['调研一下','分层记忆与推荐系统','更早一轮的答复']);
+    const reply=chat.locator('.session-chat-progress').filter({hasText:'正在读取分享内容'});
+    const checkReply=async()=>{
+      await expect(reply.locator('.session-chat-agent-icon')).toHaveCount(1);
+      await expect(reply.locator('.session-chat-progress-entry')).toBeHidden();
+      await expect(reply.locator('[data-phase=final]')).toHaveText('更早一轮的答复');
+    };
+    await checkReply();
     let release!:()=>void;
     const gate=new Promise<void>(resolve=>{release=resolve;});
     await page.route(`**/api/sessions/${session_id}/new-conversation`,async route=>{
@@ -455,6 +463,7 @@ test('Channels keeps an older QQ share with its follow-up across reload and narr
       await expect(card).toHaveCount(1);
       await expect(chat.getByRole('separator',{name:'简要压缩'})).toHaveCount(1);
       await expect(chat.getByText('更早一轮的答复',{exact:true})).toHaveCount(1);
+      await checkReply();
       await page.screenshot({path:testInfo.outputPath('continuous-channel-'+width+'.png')});
       await card.getByRole('button',{name:'查看消息全文'}).click();
       await expect(page.getByRole('dialog',{name:'消息详情'})).toContainText('https://example.org/article');

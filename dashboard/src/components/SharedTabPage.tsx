@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link2 } from 'lucide-react';
-import { ApiError, type ConversationMessage } from '../lib/api';
+import { ApiError } from '../lib/api';
 import { builtinAgentDescriptors, sessionAgent } from '../lib/agents';
-import { groupConversationProgress } from '../lib/conversation-progress';
 import { applyTheme } from '../lib/themes';
-import { ConversationBubble, ConversationProgressSection } from './ConversationTranscript';
+import { recordedConversationRows } from './ConversationTranscript';
 import { ConversationComposerEditor } from './ConversationComposerEditor';
 import { ConversationImagePreviewRoot } from './ConversationImagePreview';
 import { ConversationReadingWorkspace } from './ConversationReadingTools';
@@ -50,7 +49,6 @@ function SharedConversation({ token }: { token: string }) {
   const history = page?.binding === data?.binding ? page : null;
   const messages = useMemo(() => (history && data
     ? mergeMessages(history.messages, data.messages) : data?.messages ?? emptyMessages).map(sharedConversationMessage), [data, history]);
-  const groups = useMemo(() => groupConversationProgress(messages), [messages]);
   const before = (history ?? data)?.next_before;
   const theme = data?.theme;
   const invalid = expired || (latest.error instanceof ApiError && latest.error.status === 404);
@@ -160,11 +158,6 @@ function SharedConversation({ token }: { token: string }) {
     if (disclosure) disclosure.open = true;
     target.scrollIntoView({ block: 'center' });
   }
-  function bubble(message: ConversationMessage, compact = false) {
-    return <ConversationBubble key={message.id} message={message} compact={compact} streaming={false}
-      agent={agent} agentName={agentName} projectId={null} onNavigate={ignore} onQuoteJump={jumpToMessage} />;
-  }
-
   return <main className="h-[100dvh]">
     <ConversationImagePreviewRoot key={binding} allowLocalFiles={false} loadAttachment={loadAttachment}>
       <div className="session-chat-container">
@@ -188,18 +181,9 @@ function SharedConversation({ token }: { token: string }) {
                 <div className="session-chat-feed">
                   {before && <button className="session-chat-older" type="button" disabled={loadingOlder}
                     onClick={() => void older()}>{loadingOlder ? '正在读取…' : '加载更早的对话'}</button>}
-                  {groups.map(group => group.kind === 'message' ? bubble(group.message) : (
-                    <ConversationProgressSection key={group.id} agent={agent} agentName={agentName}
-                      count={group.messages.length} active={false}
-                      timestamp={group.messages.at(-1)?.timestamp}>
-                      {group.messages.map((message, index) => (
-                        <div key={message.id} className="session-chat-progress-entry">
-                          <span className="session-chat-progress-number">{index + 1}</span>
-                          {bubble(message, true)}
-                        </div>
-                      ))}
-                    </ConversationProgressSection>
-                  ))}
+                  {recordedConversationRows(messages,{
+                    agent,agentName,projectId:null,onNavigate:ignore,onQuoteJump:jumpToMessage,
+                  }).map(row=>row.node)}
                   {!messages.length && <p className="session-chat-empty">此页暂无可显示的消息。</p>}
                 </div>
               </div>

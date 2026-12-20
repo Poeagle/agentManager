@@ -6,11 +6,12 @@ import type { ConversationMessage } from '../lib/api';
 import { parseConversationInput } from '../lib/conversation-attachments';
 import { parseBriefContext } from '../lib/conversation-brief-context';
 import { automaticConversationContext } from '../lib/conversation-context';
-import { isThinkingOnly, progressThinking } from '../lib/conversation-progress';
+import {ProgressMarker} from './ConversationProgressPending';
+import { groupConversationProgress, replyAfter, isThinkingOnly, progressThinking } from '../lib/conversation-progress';
 import { questionReplyDisplayText } from '../lib/conversation-question-reply';
 import { makeConversationQuote, parseConversationQuote, shiftInputOffsets, splitQuotedInput, type ConversationQuote as QuoteData } from '../lib/conversation-quote';
 import { isWaitingConversationInput, type TimelineMessage } from '../lib/conversation-timeline';
-import { formatConversationTimestamp, formatElapsedEnglish } from '../lib/conversation-timing';
+import { conversationTimings, formatConversationTimestamp, formatElapsedEnglish } from '../lib/conversation-timing';
 import { useDisplayClock } from '../lib/display-clock';
 import { AgentIcon } from './AgentIcon';
 import { AiMessageImages } from './AiMessageImages';
@@ -40,6 +41,13 @@ interface ProgressSummaryProps {
   elapsedMs?: number|null; showStatistics?:boolean;
 }
 
+export interface ReplySteps {
+  count: number;
+  children: ReactNode;
+  cacheNotices?: ReactNode;
+  usage?: ProgressSummaryProps['progress'];
+}
+
 export function ConversationProgressSection({
   agent,
   agentName,
@@ -54,7 +62,12 @@ export function ConversationProgressSection({
   showStatistics=true,
   cacheNotices,
   children,
-}: ProgressSummaryProps & {cacheNotices?: ReactNode; children: ReactNode}) {
+  reply,
+}: ProgressSummaryProps & {
+  cacheNotices?: ReactNode;
+  children: ReactNode;
+  reply?: {heading: ReactNode; body: ReactNode};
+}) {
   const [preference, setPreference] = useState<boolean | null>(null);
   const open = preference ?? active;
   return (
@@ -68,7 +81,7 @@ export function ConversationProgressSection({
         }}
       >
         <summary
-          className="session-chat-agent session-chat-progress-toggle"
+          className={`session-chat-agent session-chat-progress-toggle${reply ? " session-chat-final-heading" : ""}`}
           aria-label={`${open ? "收起" : "展开"}进展（${count} 条）`}
           aria-expanded={open}
           onMouseDown={event => {
@@ -82,7 +95,7 @@ export function ConversationProgressSection({
             if (focused && !focused.contains(event.target as Node)) event.currentTarget.focus({preventScroll:true});
           }}
         >
-          <ProgressSummary agent={agent} agentName={agentName} count={count} active={active} timestamp={timestamp} progress={progress} progressScope={progressScope} completed={completed} interrupted={interrupted} elapsedMs={elapsedMs} showStatistics={showStatistics}/>
+          {reply?.heading ?? <ProgressSummary agent={agent} agentName={agentName} count={count} active={active} timestamp={timestamp} progress={progress} progressScope={progressScope} completed={completed} interrupted={interrupted} elapsedMs={elapsedMs} showStatistics={showStatistics}/>}
           <ChevronDown size={14} className="session-chat-progress-chevron" />
         </summary>
         <div className="session-chat-progress-content">
@@ -91,6 +104,7 @@ export function ConversationProgressSection({
         </div>
       </details>
       {!open && cacheNotices}
+      {reply?.body}
     </section>
   );
 }
@@ -107,11 +121,15 @@ function MessageIdentity({agent,agentName,phase,active}:Pick<ProgressSummaryProp
   </>;
 }
 
+function StepCount({count}:{count:number}) {
+  return <span className="session-chat-progress-count">{count} {count===1?'step':'steps'}</span>;
+}
+
 function ProgressSummary({agent,agentName,count,active,timestamp,progress,progressScope='total',completed,interrupted,elapsedMs,showStatistics=true}:ProgressSummaryProps) {
   return <>
           <MessageIdentity agent={agent} agentName={agentName} phase="progress" active={active}/>
-          {showStatistics&&<span className="session-chat-progress-count">{count} {count === 1 ? "item" : "items"}</span>}
-          {showStatistics&&!active&&(elapsedMs!=null?<time className="session-chat-progress-time" title="Elapsed time for this progress segment">Elapsed {formatElapsedEnglish(elapsedMs)}</time>:progressScope==='segment'?<span className="session-chat-progress-time" title="Segment timing is unavailable">Elapsed —</span>:null)}
+          {showStatistics && <StepCount count={count}/>}
+          {showStatistics&&(elapsedMs!=null?<time className="session-chat-progress-time" title="Elapsed time for this progress segment">Elapsed {formatElapsedEnglish(elapsedMs)}</time>:progressScope==='segment'?<span className="session-chat-progress-time" title="Segment timing is unavailable">Elapsed —</span>:null)}
           {!active && (interrupted||completed) && <span className="session-chat-progress-time">{interrupted?'Interrupted':'Completed'}</span>}
           {showStatistics&&(progress||progressScope==='segment')&&<ConversationStatisticsLabel progress interval={!!progress&&!('segment' in progress)} statistics={progress?{...progress,sequence:0}:null}/>}
           {showStatistics&&timestamp&&<span className="session-chat-timestamp" aria-label="进展时间"><MetadataTime at={timestamp}/></span>}
@@ -183,7 +201,9 @@ export const ConversationBubble = memo(function ConversationBubble({
   onRaw,
   beforeAnswer,
   generatedImages,
+  steps,
 }: {
+  steps?: ReplySteps;
   beforeAnswer?: ReactNode;
   generatedImages?: ReadonlyMap<string,string>;
   allowRaw?: boolean;
@@ -272,10 +292,15 @@ export const ConversationBubble = memo(function ConversationBubble({
   const deliveredReport = message.role === 'assistant' && channelReport?.status === 'sent' ? channelReport : undefined;
   const headerMetadata = message.role === "assistant" && !compact && message.phase === "final";
   const agentHeading = <>
-    <MessageIdentity agent={agent} agentName={agentName} phase={headerMetadata?'final':undefined}/>
+    <MessageIdentity agent={agent} agentName={agentName} phase={headerMetadata ? streaming ? 'progress' : 'final' : undefined} active={streaming}/>
     {streaming && <span className="session-chat-writing">正在输出</span>}
   </>;
-  const usage = showStatistics && message.role === "assistant" && (message.statistics || compact || message.phase === "final") && (
+  // A conclusion already includes the intermediate requests. An older
+  // snapshot may have only progress receipts, which remain labelled as such.
+  const partial = !message.statistics && steps?.usage;
+  const usage = showStatistics && partial ? (
+    <ConversationStatisticsLabel progress statistics={{...partial,sequence:0}}/>
+  ) : showStatistics && message.role === "assistant" && (message.statistics || compact || message.phase === "final") && (
     <ConversationStatisticsLabel
       statistics={message.statistics??null}
       interval={message.phase === "commentary"||!!message.streaming}
@@ -291,6 +316,7 @@ export const ConversationBubble = memo(function ConversationBubble({
   ) : compact ? <span className="session-chat-progress-time-unknown">Time pending</span> : null;
   const metadataFields = <>
     {headerMetadata && <span className="session-chat-final-identity">{agentHeading}</span>}
+    {steps && <StepCount count={steps.count}/>}
     {deliveredReport && <span className="session-chat-kind">
       已投递{deliveredReport.delivered_content == null && deliveredReport.content && ' · 历史仅留汇报正文'}
     </span>}
@@ -548,12 +574,11 @@ export const ConversationBubble = memo(function ConversationBubble({
             items={parsed.attachments} projectId={projectId} projectPath={projectPath} onOpenFile={onOpenFile}/>}
     </div>
   );
-  return <>
-    {briefCard}
-    <ConversationMessageFrame id={message.id} role={message.role} phase={message.phase}
+  const finalHeading=<div className="session-chat-metadata-row session-chat-final-meta">{metadata}</div>;
+  const frame=<ConversationMessageFrame id={message.id} role={message.role} phase={message.phase}
       streaming={streaming} final={headerMetadata}
-      heading={message.role === "assistant" && !compact
-        ? headerMetadata ? <div className="session-chat-metadata-row session-chat-final-meta">{metadata}</div> : agentHeading
+      heading={message.role === "assistant" && !compact && !steps
+        ? headerMetadata ? finalHeading : agentHeading
         : undefined}
       bodyClass={message.role==='user' ? 'session-chat-body session-chat-body--card' : undefined}>
         {message.role === "user" ? (
@@ -608,6 +633,48 @@ export const ConversationBubble = memo(function ConversationBubble({
         )}
       {message.channel_record?.images && <AiMessageImages attachments={message.channel_record.images} />}
       {message.channel_record?.error && <p className="session-chat-error">{message.channel_record.error}</p>}
-    </ConversationMessageFrame>
-  </>;
+    </ConversationMessageFrame>;
+  if (steps) {
+    return <ConversationProgressSection agent={agent} agentName={agentName} count={steps.count}
+      active={streaming} cacheNotices={steps.cacheNotices} reply={{heading:finalHeading,body:frame}}>
+      {steps.children}
+    </ConversationProgressSection>;
+  }
+  return <>{briefCard}{frame}</>;
 });
+
+/** Shared links and archives have plain transcript rows, with no live tool slots. */
+export function recordedConversationRows(messages:ConversationMessage[], {archived=false, ...props}: {
+  archived?: boolean;
+} & Pick<ComponentProps<typeof ConversationBubble>, 'agent'|'agentName'|'projectId'|'projectPath'|'onOpenFile'|'onNavigate'|'onQuoteJump'>) {
+  const groups=groupConversationProgress(messages);
+  const timings=archived ? null : conversationTimings(messages,0,false);
+  const bubble=(message:ConversationMessage,compact=false,steps?:ReplySteps) =>
+    <ConversationBubble key={archived && !compact ? 'answer' : message.id} {...props} message={message} compact={compact} streaming={false}
+      steps={steps} allowRaw={false} showStatistics={!archived} durationLabel={timings?.get(message.id)?.label}/>;
+
+  const rows:{key:string;node:ReactNode;message:ConversationMessage}[]=[];
+  groups.forEach((group,index) => {
+    if (group.kind==='message') {
+      if (replyAfter(groups[index-1],group)) return;
+      rows.push({key:group.id,message:group.message,node:bubble(group.message)});
+    } else {
+      const reply=replyAfter(group,groups[index+1]);
+      const count=group.messages.length;
+      const entries=group.messages.map((message, step) => (
+        <div key={message.id} className="session-chat-progress-entry">
+          <ProgressMarker agent={props.agent} number={step+1}/>
+          {bubble(message,true)}
+        </div>
+      ));
+      const node=reply ? bubble(reply.message,false,{count,children:entries}) : (
+        <ConversationProgressSection key={group.id} agent={props.agent} agentName={props.agentName}
+          count={count} active={false} timestamp={group.messages.at(-1)?.timestamp}>
+          {entries}
+        </ConversationProgressSection>
+      );
+      rows.push({key:reply?.id ?? group.id,message:reply?.message ?? group.messages[0],node});
+    }
+  });
+  return rows;
+}

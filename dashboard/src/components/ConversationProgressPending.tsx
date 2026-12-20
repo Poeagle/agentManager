@@ -1,7 +1,6 @@
 import type {ReactNode} from 'react';
 import type {AgentDescriptor} from '../lib/agents';
-import {AgentIcon} from './AgentIcon';
-import {Loader2,SquareTerminal} from 'lucide-react';
+import {Circle,Loader2,SquareTerminal} from 'lucide-react';
 import type {ConversationStatistics,ConversationUsageUpdate} from '../lib/api';
 import {elapsedBetween,formatConversationTimestamp,formatElapsedEnglish} from '../lib/conversation-timing';
 import {useDisplayClock} from '../lib/display-clock';
@@ -13,7 +12,7 @@ type ProgressMarkerProps = {agent:AgentDescriptor;number:number};
 
 export function ProgressMarker({agent,number}:ProgressMarkerProps) {
   return <span className="session-chat-progress-marker" role="img" aria-label={`进展序号 ${number}`} title={agent.label}>
-    <AgentIcon session={{agent}} className="h-[13px] w-[13px]"/>
+    <Circle size={7} fill="currentColor" strokeWidth={0} aria-hidden="true"/>
   </span>;
 }
 

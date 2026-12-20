@@ -16,7 +16,7 @@ import { sessionAgent, agentNativeId, agentHasTerminal, agentSupports } from "..
 import { isSessionEnded } from '../lib/session-signal-model';
 import { AgentIcon } from "./AgentIcon";
 import { ConversationStatisticsLabel } from "./ConversationStatisticsLabel";
-import { ConversationBubble, ConversationProgressSection, timeColor } from "./ConversationTranscript";
+import { ConversationBubble, ConversationProgressSection, recordedConversationRows, type ReplySteps, timeColor } from "./ConversationTranscript";
 import {
   quotaHandoffLabel,
   type ConversationRetry,
@@ -109,7 +109,7 @@ import {
   waitingInputKey,
   type TimelineMessage,
 } from "../lib/conversation-timeline";
-import { finalThinking, groupConversationProgress, isEmptyProgress, isThinkingOnly, progressSteps, progressThinking, mergeConversationStatistics, pendingProgressStatistics, progressGroupStatistics, splitProgressSegments, withObservedToolCounts, withPrecedingThinking } from "../lib/conversation-progress";
+import { finalThinking, replyAfter, groupConversationProgress, isEmptyProgress, isThinkingOnly, progressSteps, progressThinking, mergeConversationStatistics, pendingProgressStatistics, progressGroupStatistics, splitProgressSegments, withObservedToolCounts, withPrecedingThinking } from "../lib/conversation-progress";
 import {
   conversationTimings,
   elapsedBetween,
@@ -2227,8 +2227,8 @@ export function SessionConversation({
     if (group.kind !== 'progress') return null;
     const last=[...group.messages].reverse().find(message=>!isThinkingOnly(message))??group.messages.at(-1),next=groups[groupIndex+1];
     const pending=group.id===pendingGroupId;
-    const nextMessage=next?.kind==='message'?next.message:undefined;
-    const final=nextMessage?.role==='assistant'&&nextMessage.phase==='final'&&!nextMessage.async_questions?.length?nextMessage:null;
+    const reply=replyAfter(group,next);
+    const final=reply?.message;
     const scope=last?.statistics?.progress_id??group.messages.find(message=>message.statistics?.progress_id)?.statistics?.progress_id;
     const savedMessage=[...group.messages].reverse().find(message=>{
       const segment=message.statistics?.segment;
@@ -2250,7 +2250,7 @@ export function SessionConversation({
         !!pendingSegment||!continuingAfterFollowup));
     const part=activeGroup&&liveMatches?live:saved;
     const summarySegment=activeGroup&&liveMatches?live:savedMessage?undefined:saved??undefined;
-    return {last,pending,final,activeGroup,liveMatches,part,summarySegment};
+    return {last,pending,reply,activeGroup,liveMatches,part,summarySegment};
   });
   const timingIndex = pendingGroupId ? groups.findIndex(group => group.id === pendingGroupId) : tailIndex;
   const timingStart = progressSections[timingIndex]?.part?.start_at;
@@ -2457,6 +2457,7 @@ export function SessionConversation({
     compact = false,
     stableKey = message.id,
     beforeAnswer?: ReactNode,
+    steps?: ReplySteps,
   ) =>
     message.generated_image ? (
       <article key={stableKey} className="session-chat-message assistant" data-chat-message-id={message.id}>
@@ -2482,6 +2483,7 @@ export function SessionConversation({
       <ConversationBubble
         key={stableKey}
         beforeAnswer={beforeAnswer}
+        steps={steps}
         generatedImages={message.turn_id ? generatedImagesByTurn.get(message.turn_id) : undefined}
         message={message.id === currentNativeRetry?.message_id && message.error?.will_retry
           ? { ...message, timestamp: currentNativeRetry.started_at }
@@ -2560,12 +2562,12 @@ export function SessionConversation({
     const drops=ids.flatMap(id => dropsByMessage.get(id) ?? []).sort((left, right) => left.at.localeCompare(right.at));
     return drops.length?[<ConversationCacheDropGroup key={drops[0].id} drops={drops}/>]:[];
   };
-  const renderMessageGroup = (group: Extract<(typeof groups)[number], {kind:'message'}>, index: number) => {
+  const renderMessageGroup = (group: Extract<(typeof groups)[number], {kind:'message'}>, index: number, steps?: ReplySteps) => {
     const thinking = finalThinking(groups[index-1], group.message);
     const message = withPrecedingThinking(group.message, thinking);
     const notices = cacheNotices([...thinking.map(item => item.id), message.id]);
     if (message.phase === 'final' && !message.async_questions?.length) {
-      return bubble(message, false, message.generated_image ? group.id : 'answer', notices.length ? notices : undefined);
+      return bubble(message, false, message.generated_image ? group.id : 'answer', notices.length ? notices : undefined, steps);
     }
     const updates = conversationCards(message.id);
     if (updates) return <Fragment key={group.id}>{updates}{bubble(message, false, group.id)}{notices}</Fragment>;
@@ -2602,18 +2604,26 @@ export function SessionConversation({
       </div>
     )}
   </>}];
-  if (!firstGroup) for (const item of archive.items) {
-    if (item === boundary) continue;
-    if ('role' in item) {
-      history.push({
-        key: (transfer ?? retained).get(item.id) ?? item.id, message:item,
-        node:<ConversationBubble key="answer" message={item} agent={sessionAgent(session)} agentName={agentName}
-          streaming={false} allowRaw={false} showStatistics={false} projectPath={projectPath}
-          projectId={session.project_id} onOpenFile={onOpenFile} onNavigate={navigate} onQuoteJump={jumpToQuote}/>,
+  if (!firstGroup) {
+    // Keep answer keys across handoff, and never pair across an archive boundary.
+    let messages:ConversationMessage[]=[];
+    const flush=()=>{
+      if (!messages.length) return;
+      const rows=recordedConversationRows(messages,{
+        archived:true,agent:sessionAgent(session),agentName,projectPath,projectId:session.project_id,
+        onOpenFile,onNavigate:navigate,onQuoteJump:jumpToQuote,
       });
-    } else {
-      history.push({key:item.id, node:<ConversationBoundary {...item} archived/>});
+      for (const row of rows) history.push({...row,key:(transfer ?? retained).get(row.key) ?? row.key});
+      messages=[];
+    };
+    for (const item of archive.items) {
+      if ('role' in item) messages.push(item);
+      else {
+        flush();
+        if (item!==boundary) history.push({key:item.id,node:<ConversationBoundary {...item} archived/>});
+      }
     }
+    flush();
   }
   const latestBoundary=boundary&&!firstGroup?<ConversationBoundary key="latest" {...boundary} archived/>:null;
   const live: TranscriptRow[] = [{key:'loading-'+nativeId, node:<>
@@ -2632,6 +2642,7 @@ export function SessionConversation({
   const renderGroup = (group: (typeof groups)[number], groupIndex: number) => {
     if (groupIndex < firstGroup) return null;
     if(group.kind === "message") {
+      if (progressSections[groupIndex-1]?.reply === group) return null;
       if (!group.message.generated_image) return renderMessageGroup(group, groupIndex);
       const turnId = group.message.turn_id;
       if (generatedImageAt(groupIndex - 1, turnId)) return null;
@@ -2645,7 +2656,8 @@ export function SessionConversation({
       return <div key={group.id} className={multiple ? "conversation-image-grid" : undefined}
         role={multiple ? "group" : undefined} aria-label={multiple ? "图片缩略图" : undefined}>{images}</div>;
     }
-    const {last,pending,final,activeGroup,liveMatches,part,summarySegment}=progressSections[groupIndex]!;
+    const {last,pending,reply,activeGroup,liveMatches,part,summarySegment}=progressSections[groupIndex]!;
+    const final=reply?.message;
     const groupedStatistics=progressGroupStatistics(group.messages,final,summarySegment,splitSegments.get(group.id));
     const activities = activeGroup ? observedTurnActivities.filter(item => !part?.start_at ||
       !item.started_at || Date.parse(item.started_at) >= Date.parse(part.start_at)) : [];
@@ -2663,29 +2675,15 @@ export function SessionConversation({
     const pendingThinking=pending ? progressThinking(trailing) : null;
     const showExecution=!pending&&!notificationView&&!!executionStats&&
       (steps.length>0||!final||executionStats.tool_calls>0);
-    if (!steps.length&&!pending&&!showExecution) return null;
+    if (!steps.length&&!pending&&!showExecution) return reply ? renderMessageGroup(reply,groupIndex+1) : null;
     const notices = cacheNotices([
       ...messages.map(message => message.id),
       ...(pending && pendingCacheAnchor ? [pendingCacheAnchor] : []),
     ]);
     const progressAgent = sessionAgent(session);
-    return (
-      <ConversationProgressSection
-        key={`progress-${group.id}`}
-        cacheNotices={notices.length > 0 && <div className="session-chat-progress-cache-notices">{notices}</div>}
-        showStatistics={!notificationView}
-        agent={progressAgent}
-        agentName={agentName}
-        count={steps.length+Number(pending||showExecution)}
-        active={activeGroup}
-        timestamp={part?.last_request_at??part?.end_at??part?.start_at??
-          (last?.streaming?null:last?.timestamp)??(pending?liveProgress.started_at:null)}
-        elapsedMs={part?.elapsed_ms??null}
-        completed={part?part.end_reason==='completed':!!final}
-        interrupted={part?.end_reason==='interrupted'}
-        progressScope="segment"
-        progress={summary}
-      >
+    const count=steps.length+Number(pending||showExecution);
+    const cache=notices.length > 0 && <div className="session-chat-progress-cache-notices">{notices}</div>;
+    const entries=<>
         {steps.map(({key,message}, index) => (
           <div
             key={key}
@@ -2710,15 +2708,38 @@ export function SessionConversation({
             <ConversationStatisticsLabel interval statistics={executionStats}/>
           </div>
         </div>}
+    </>;
+    if (reply) return renderMessageGroup(reply,groupIndex+1,{
+      count,children:entries,cacheNotices:cache,usage:summary,
+    });
+    return (
+      <ConversationProgressSection
+        key={`progress-${group.id}`}
+        cacheNotices={cache}
+        showStatistics={!notificationView}
+        agent={progressAgent}
+        agentName={agentName}
+        count={count}
+        active={activeGroup}
+        timestamp={part?.last_request_at??part?.end_at??part?.start_at??
+          (last?.streaming?null:last?.timestamp)??(pending?liveProgress.started_at:null)}
+        elapsedMs={activeGroup ? progressElapsed : part?.elapsed_ms??null}
+        completed={part?.end_reason==='completed'}
+        interrupted={part?.end_reason==='interrupted'}
+        progressScope="segment"
+        progress={summary}
+      >
+        {entries}
       </ConversationProgressSection>
     );
   };
   groups.forEach((group, index) => {
     const node = renderGroup(group, index);
     if (!node) return;
+    const owner=progressSections[index]?.reply ?? group;
     live.push({
-      key: JSON.stringify([nativeId, group.kind, group.id]), node,
-      message: group.kind === 'message' ? group.message : undefined,
+      key: JSON.stringify([nativeId, owner.kind, owner.id]), node,
+      message: owner.kind === 'message' ? owner.message : undefined,
     });
   });
   live.push({key:'pending-'+nativeId, node:<>
@@ -2981,9 +3002,6 @@ export function SessionConversation({
                   ? 'Elapsed time for the current tool step'
                   : 'Duration of the most recently completed tool step'}>Step {formatElapsedEnglish(stepDuration)}</time>}
                 <span>{progressPhase}: <time>{phaseSeconds === null ? '—' : `${phaseSeconds}s`}</time></span>
-                {progressElapsed === null
-                  ? <span title="Segment timing is unavailable">Elapsed —</span>
-                  : <time title="Elapsed time for this progress segment">Elapsed {formatElapsedEnglish(progressElapsed)}</time>}
               </div>
             ) : pausedForMemory ? <span>内存压力过高，会话已暂停</span> : compaction.state ? (
               <ConversationCompactionStatus

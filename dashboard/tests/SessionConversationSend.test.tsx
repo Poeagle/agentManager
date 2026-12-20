@@ -278,6 +278,7 @@ describe('conversation send transaction', () => {
     const target:Session={...session,created_by_user_id:'local',cli_type:agent,native_session_id:'native'};
     const read=vi.spyOn(api.agent,'previousConversations').mockResolvedValueOnce({state:'ready',before:'end-1',rows:[
       {id:'2-a',timestamp:null,kind:'user',text:'上一个问题'},
+      {id:'2-step',timestamp:null,kind:'progress',text:'上一步检查'},
       {id:'2-b',timestamp:null,kind:'final',text:'上一个答案'},
       {id:'end-2',timestamp:null,kind:'brief'},
     ]}).mockResolvedValue({state:'ready',before:null,rows:[
@@ -291,6 +292,10 @@ describe('conversation send transaction', () => {
     expect(await screen.findByText('最早的问题')).toBeVisible();
     expect(read.mock.calls[1][2]).toBe('end-1');
     expect(screen.getAllByText('上一个答案')).toHaveLength(1);
+    const archived=screen.getByText('上一个答案').closest('.session-chat-progress')!;
+    expect(archived.querySelectorAll('.session-chat-agent-icon')).toHaveLength(1);
+    expect(screen.getByText('上一步检查')).not.toBeVisible();
+    expect(screen.getByText('上一个答案')).toBeVisible();
     expect(screen.queryByText('还没有对话记录。')).toBeNull();
     input('仅发送新需求');
     fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
@@ -984,7 +989,7 @@ describe('conversation send transaction', () => {
     const push=(messages:unknown[],activities:unknown[],stage='tools',busy=true)=>act(()=>Socket.latest.emit({type:'snapshot',messages,activities,busy,stage,turn_id:'turn',started_at:stamp}));
     push(prior,[tool]);
     const pending=await screen.findByRole('status',{name:'正在执行的进展 5'});
-    expect(pending.closest('.session-chat-progress')).toHaveTextContent('5 items');
+    expect(pending.closest('.session-chat-progress')).toHaveTextContent('5 steps');
     expect(pending.querySelector('.session-chat-live-tool')).toHaveTextContent('Run command · npm run build');
     expect(pending.querySelector('time')).toHaveAttribute('dateTime',stamp);expect(pending.querySelector('.session-chat-message-statistics')).toHaveAttribute('title',expect.stringContaining('Input'));
     const timing=screen.getByRole('group',{name:'实时进展计时'});
@@ -1062,7 +1067,7 @@ describe('conversation send transaction', () => {
     act(()=>Socket.latest.emit({type:'snapshot',messages:[prior,followup,empty,second],busy:true,stage:'tools',turn_id:'turn',
       activities:[{id:'tool',label:'Native-only tool',status:'running',turn_id:'turn',after_message_id:second.id}]}));
     const status=(await screen.findByRole('status',{name:'正在执行的进展 1'})).closest('.session-chat-progress')!.querySelector('summary')!;
-    expect(status).toHaveTextContent('1 item');
+    expect(status).toHaveTextContent('1 step');
     const statistics=status.querySelector('.session-chat-message-statistics')!;
     expect(statistics).toHaveTextContent('200 (—)｜—｜—｜—｜— · 1 round | 1 call');expect(statistics).not.toHaveTextContent('1.2K');
   });
@@ -1102,7 +1107,7 @@ describe('conversation send transaction', () => {
       step:{...counters(500,1,1),shared_messages:1,segment_id:second.id,after_message_id:'item-2',after_sequence:3,start_at:stamp}}});
     expect(pending.querySelector('.session-chat-metadata-row')).toHaveTextContent(/500.*1 round \| 1 call/);
     const header=pending.closest('.session-chat-progress')!.querySelector('summary')!;
-    expect(header).toHaveTextContent('4 items');
+    expect(header).toHaveTextContent('4 steps');
     expect(header.querySelector('.session-chat-message-statistics')).toHaveAttribute('title',expect.stringContaining('Total 2,700;'));
     expect(header).toHaveTextContent('3 rounds | 3 calls');
     expect(header).not.toHaveTextContent('Est. USD');
@@ -1116,8 +1121,9 @@ describe('conversation send transaction', () => {
     const timing=screen.getByRole('group',{name:'实时进展计时'});
     expect(timing.closest('.session-chat-composer')).toBeInTheDocument();
     expect(within(timing).getByText('Step 40s')).toHaveAttribute('title','Duration of the most recently completed tool step');
-    expect(within(timing).getByText(/^Elapsed /)).toHaveAttribute('title','Elapsed time for this progress segment');
-    expect(header).not.toHaveTextContent(/Step 40s|Elapsed /);
+    expect(within(header).getByText(/^Elapsed /)).toHaveAttribute('title','Elapsed time for this progress segment');
+    expect(header).not.toHaveTextContent('Step 40s');
+    expect(timing).not.toHaveTextContent('Elapsed ');
     expect(timing).toHaveTextContent('unknown: —');
     act(()=>Socket.latest.emit({type:'snapshot',messages:[item],busy:true,stage:'tools',turn_id:'turn',started_at:new Date(Date.now()-120000).toISOString(),activities:[{id:'tool',label:'调用工具 · test',status:'running',started_at:new Date(Date.now()-35000).toISOString(),completed_at:null,duration_ms:null}]}));
     expect(timing).toHaveTextContent(/calling: 3[45]s/);expect(header).not.toHaveTextContent('test');
@@ -1125,7 +1131,7 @@ describe('conversation send transaction', () => {
     expect(timing).toHaveTextContent(/waiting: [45]s/);
     const segment={id:'segment-one',start_at:new Date(Date.now()-90000).toISOString(),end_at:null,elapsed_ms:null,end_reason:null,tokens:{total_tokens:392100},requests:1,tool_calls:2,tool_rounds:2,complete:true};
     act(()=>Socket.latest.emit({type:'statistics',native_id:'native',statistics:[{sequence:1,message_id:item.id,turn_id:'turn',tokens:{total_tokens:392100},requests:1,tool_calls:2,tool_rounds:2,complete:true,segment}]}));
-    expect(timing).toHaveTextContent(/Elapsed 1m (29|30)s/);
+    expect(header).toHaveTextContent(/Elapsed 1m (29|30)s/);
     act(()=>Socket.latest.emit({type:'progress_statistics',native_id:'other',progress:{turn_id:'turn',tokens:{total_tokens:999},tool_calls:9,tool_rounds:9,complete:true}}));expect(screen.queryByText(/token: 999/)).not.toBeInTheDocument();
     act(()=>Socket.latest.emit({type:'progress_statistics',native_id:'native',progress:{turn_id:'another-turn',tokens:{total_tokens:999},tool_calls:9,tool_rounds:9,complete:true,segment:{...segment,tokens:{total_tokens:999}}}}));expect(header.querySelector('.session-chat-message-statistics')).toHaveTextContent('392.1K (—)｜');expect(header).not.toHaveTextContent('999');
     act(()=>Socket.latest.emit({type:'progress_statistics',native_id:'native',progress:{turn_id:'turn',tokens:{total_tokens:400000},tool_calls:3,tool_rounds:2,complete:true,segment:{...segment,tokens:{total_tokens:400000},tool_calls:3}}}));await waitFor(()=>expect(header.querySelector('.session-chat-message-statistics')).toHaveTextContent('400K (—)｜—｜—｜—｜— · 1 round | 3 calls'));
@@ -1176,8 +1182,8 @@ describe('conversation send transaction', () => {
     const existing=await api.agent.conversation(session.id),item={id:'historical-progress',role:'assistant',turn_id:'turn',phase:'commentary',text:'Earlier work',timestamp:'2026-01-01T00:00:05Z'},final={id:'historical-final',role:'assistant',turn_id:'turn',phase:'final',text:'Complete',timestamp:'2026-01-01T00:01:00Z'};
     const total={id:'historical-segment',end_reason:'completed',tokens:{total_tokens:97400},requests:2,tool_calls:4,tool_rounds:3,complete:true,shared_messages:1,start_at:'2026-01-01T00:00:00Z',end_at:final.timestamp,elapsed_ms:60000};
     vi.mocked(api.agent.conversation).mockResolvedValue({...existing,messages:[item,final],statistics:[{sequence:1,message_id:final.id,turn_id:'turn',...total,conclusion:total,segment:total}]} as unknown as ConversationPage);
-    await mount();const header=(await screen.findByRole('img',{name:'Progress',exact:true})).closest('summary')!;
-    expect(header.querySelector('.session-chat-message-statistics')).toHaveTextContent('97.4K (—)｜—｜—｜—｜— · 2 rounds | 4 calls');expect(header).toHaveTextContent('Elapsed 1m 0s');expect(header).toHaveTextContent('Completed');expect(header).not.toHaveTextContent('calling:');
+    await mount();const header=(await screen.findByRole('img',{name:'Final answer',exact:true})).closest('summary')!;
+    expect(header.querySelector('.session-chat-message-statistics')).toHaveTextContent('97.4K (—)｜—｜—｜—｜— · 2 rounds | 4 calls');expect(header).toHaveTextContent('Total time: 1m 0s');expect(header).toHaveTextContent('1 step');expect(header).not.toHaveTextContent('calling:');
   });
   it('does not mark a progress segment completed just because an async question follows it',async()=>{
     const existing=await api.agent.conversation(session.id);

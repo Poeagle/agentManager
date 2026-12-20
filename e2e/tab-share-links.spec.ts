@@ -184,7 +184,13 @@ test('creates, opens and revokes a agent share link without guest login', async 
     await guestPage.setViewportSize({ width: 390, height: 740 });
     await expect.poll(fullWidth).toBeGreaterThan(330);
     await expect(directoryRail).toBeHidden();
-    await expect(guestPage.getByRole('region', { name:'codex 进展' })).toBeVisible();
+    const guestReply=guestPage.getByRole('region', { name:'codex 进展' });
+    await expect(guestReply.locator('.session-chat-agent-icon')).toHaveCount(1);
+    await expect(guestReply.locator('[data-phase=final]')).toContainText(answer);
+    await expect(guestReply.locator('.session-chat-progress-entry')).toBeHidden();
+    await guestReply.locator('.session-chat-progress-chevron').click();
+    await expect(guestReply.locator('.session-chat-progress-entry')).toBeVisible();
+    await expect(guestAnswer).toBeVisible();
     await expect(guestPage.getByText('Internal agent identity fixture')).toHaveCount(0);
     await expect(guestPage.getByRole('textbox', { name:'向 Agent 提问' })).toHaveCount(0);
     await guestPage.getByRole('button', { name:'加载更早的对话' }).click();

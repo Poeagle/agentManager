@@ -247,7 +247,10 @@ test('collapses Claude progress across native records and shows its recorded usa
   await expect(progressView.getByText('Read',{exact:true})).toBeVisible();
   await expect(progressView.getByText('Bash',{exact:true})).toBeVisible();
   await expect(progressView).toContainText('Build the dashboard.');
-  await expect(summary).toContainText('3 items');
+  await expect(summary).toContainText('3 steps');
+  await expect(summary).toContainText('Total time: 5s');
+  await expect(progressView.locator('.session-chat-agent-icon')).toHaveCount(1);
+  await expect(progressView.locator('[data-phase=final]')).toContainText('Everything passed.');
   await expect(summary).toContainText('48K');
   await expect(summary).toContainText('3 rounds | 4 calls');
   await expect(summary).not.toContainText('— rounds | — calls');
@@ -401,6 +404,6 @@ test('does not show empty numbers for Claude thinking-only request items',async(
   await expect(markers).toHaveText(['','']);
   await expect(markers.locator('svg')).toHaveCount(2);
   await expect(progress.locator('.session-chat-thinking-preview')).toHaveText(['Private reasoning one.','Private reasoning two.']);
-  await expect(progress.locator(':scope > details > summary')).toContainText('2 items');
+  await expect(progress.locator(':scope > details > summary')).toContainText('2 steps');
   await page.screenshot({path:testInfo.outputPath('claude-thinking-compact-items.png'),fullPage:true});
 });
