@@ -11,7 +11,7 @@ import { groupConversationProgress, replyAfter, isThinkingOnly, progressThinking
 import { questionReplyDisplayText } from '../lib/conversation-question-reply';
 import { makeConversationQuote, parseConversationQuote, shiftInputOffsets, splitQuotedInput, type ConversationQuote as QuoteData } from '../lib/conversation-quote';
 import { isWaitingConversationInput, type TimelineMessage } from '../lib/conversation-timeline';
-import { conversationTimings, formatConversationTimestamp, formatElapsedEnglish } from '../lib/conversation-timing';
+import { conversationTimings, elapsedBetween, formatConversationTimestamp, formatElapsedEnglish } from '../lib/conversation-timing';
 import { useDisplayClock } from '../lib/display-clock';
 import { AgentIcon } from './AgentIcon';
 import { AiMessageImages } from './AiMessageImages';
@@ -43,9 +43,30 @@ interface ProgressSummaryProps {
 
 export interface ReplySteps {
   progressCount: number;
+  previousStep: ConversationMessage;
   children: ReactNode;
   cacheNotices?: ReactNode;
   usage?: ProgressSummaryProps['progress'];
+}
+
+function FinalStepMetadata({message,previousStep}: {message:ConversationMessage;previousStep:ConversationMessage}) {
+  const stats=message.statistics;
+  const completedAt=stats?.item_at ?? stats?.conclusion?.end_at ?? message.timestamp;
+  const elapsed=elapsedBetween(previousStep.statistics?.item_at ?? previousStep.timestamp,completedAt);
+  return <div className="session-chat-metadata-row session-chat-final-step">
+    <span className="session-chat-message-meta">
+      {completedAt && Number.isFinite(Date.parse(completedAt))
+        ? <time dateTime={completedAt} aria-label="最终答复完成时间">{formatConversationTimestamp(completedAt)}</time>
+        : <span className="session-chat-timestamp">Time pending</span>}
+      <span className="session-chat-message-duration" data-hours={elapsed!=null && elapsed>=3600000}
+        data-minutes={elapsed!=null && elapsed>=60000} title="Time from the last progress update to the final answer, including tools and waits.">
+        Elapsed: {elapsed===null?'—':formatElapsedEnglish(elapsed)}
+      </span>
+      {/* Legacy snapshots contain only the total shown in the header. */}
+      {stats?.interval ? <ConversationStatisticsLabel interval statistics={stats}/>
+        : <span className="session-chat-message-statistics" title="Final step usage unavailable">—</span>}
+    </span>
+  </div>;
 }
 
 export function ConversationProgressSection({
@@ -130,7 +151,7 @@ function ProgressSummary({agent,agentName,count,active,timestamp,progress,progre
     <MessageIdentity agent={agent} agentName={agentName}/>
     {showStatistics&&timestamp&&<span className="session-chat-timestamp" aria-label="进展时间"><MetadataTime at={timestamp}/></span>}
     {showStatistics&&(elapsedMs!=null
-      ? <time className="session-chat-progress-time" data-hours={elapsedMs>=3600000} title="Elapsed time for this progress segment">Elapsed: {formatElapsedEnglish(elapsedMs)}</time>
+      ? <time className="session-chat-progress-time" data-hours={elapsedMs>=3600000} data-minutes={elapsedMs>=60000} title="Elapsed time for this progress segment">Elapsed: {formatElapsedEnglish(elapsedMs)}</time>
       : progressScope==='segment'&&<span className="session-chat-progress-time" title="Segment timing is unavailable">Elapsed: —</span>)}
     {showStatistics&&(progress||progressScope==='segment')&&<ConversationStatisticsLabel progress interval={!!progress&&!('segment' in progress)} statistics={progress?{...progress,sequence:0}:null}/>}
     {!active && (interrupted||completed) && <span>{interrupted?'Interrupted':'Completed'}</span>}
@@ -342,7 +363,7 @@ export const ConversationBubble = memo(function ConversationBubble({
     {timestamp}
     {showStatistics && durationLabel && (
       <span
-        className="session-chat-message-duration" data-hours={/\d时/.test(durationLabel)}
+        className="session-chat-message-duration" data-hours={/\d时/.test(durationLabel)} data-minutes={/\d分/.test(durationLabel)}
         title={metadataDurationTitle(message.phase)}
       >
         {englishMetadataDuration(durationLabel)}
@@ -587,6 +608,8 @@ export const ConversationBubble = memo(function ConversationBubble({
         : undefined}
       bodyClass={message.role==='user' ? 'session-chat-body session-chat-body--card' : undefined}>
         {steps && <ProgressMarker agent={agent} number={stepCount}/>}
+        {steps && showStatistics && !streaming && !message.streaming &&
+          <FinalStepMetadata message={message} previousStep={steps.previousStep}/>}
         {message.role === "user" ? (
           <>{userContent}{metadata}</>
         ) : (
@@ -673,7 +696,7 @@ export function recordedConversationRows(messages:ConversationMessage[], {archiv
           {bubble(message,true)}
         </div>
       ));
-      const node=reply ? bubble(reply.message,false,{progressCount:count,children:entries}) : (
+      const node=reply ? bubble(reply.message,false,{progressCount:count,previousStep:group.messages[count-1],children:entries}) : (
         <ConversationProgressSection key={group.id} agent={props.agent} agentName={props.agentName}
           count={count} active={false} timestamp={group.messages.at(-1)?.timestamp}>
           {entries}

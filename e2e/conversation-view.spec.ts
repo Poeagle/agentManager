@@ -60,6 +60,11 @@ test('chat hides tool logs, sends to the same live session and switches to its o
 
   await expect(progress).toContainText('检查已完成。');
   await expect(answerMeta).toContainText('Total time: 56s');
+  const finalStep=progress.locator('article[data-phase=final] .session-chat-message-meta');
+  await expect(finalStep).toContainText('Elapsed: 21s');
+  await expect(finalStep.locator('.session-chat-message-statistics')).toHaveAttribute('title',/Total 300[;]/);
+  const usageX=async (row:typeof progress)=>(await row.locator('.session-chat-message-statistics').boundingBox())!.x;
+  expect(await usageX(finalStep)).toBeCloseTo(await usageX(answerMeta),0);
   await progress.screenshot({path:testInfo.outputPath('reply-expanded.png')});
   await progress.locator('summary.session-chat-progress-toggle').press('Enter');
   await expect(progress.getByText('检查已完成。',{exact:true})).toBeVisible();

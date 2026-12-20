@@ -2705,7 +2705,7 @@ export function SessionConversation({
           statistics={withObservedToolCounts(recordedPending??executionStats,slotActivities.length,liveTurn||'',requestCount(slotActivities))} liveUsage={pendingLiveUsage} now={now} connected={liveState==='connected'} showStatistics={!notificationView}/>}
     </>;
     if (reply) return renderMessageGroup(reply,groupIndex+1,{
-      progressCount:count,children:entries,cacheNotices:cache,usage:summary,
+      progressCount:count,previousStep:steps[steps.length-1].message,children:entries,cacheNotices:cache,usage:summary,
     });
     return (
       <ConversationProgressSection

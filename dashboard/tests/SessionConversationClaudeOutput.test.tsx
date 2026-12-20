@@ -67,7 +67,9 @@ it.each(['claude','codex'] as const)('keeps the %s answer visible under one disc
   const current={...session,cli_type:agent,codex_session_id:agent==='codex'?'native':null,claude_session_id:agent==='claude'?'native':null};
   const progress={id:'step',role:'assistant',turn_id:'turn',phase:'commentary',text:'Inspecting',timestamp:'2026-11-23T16:18:46Z'} as const;
   const answer={...progress,id:'done',phase:'final',text:'Verified',timestamp:'2026-11-23T16:19:41Z'} as const;
-  const {container}=await renderSnapshot(current,[failedInput,progress,answer]);
+  const interval={tokens:{total_tokens:300},requests:1,tool_calls:0,tool_rounds:0,shared_messages:1,complete:true};
+  const statistics={...interval,sequence:2,turn_id:'turn',tokens:{total_tokens:800},requests:2,interval};
+  const {container}=await renderSnapshot(current,[failedInput,progress,{...answer,statistics}]);
   const reply=container.querySelector('.session-chat-progress')!;
   const header=reply.querySelector('summary')!;
   expect(header).toHaveAttribute('aria-expanded','false');
@@ -81,7 +83,12 @@ it.each(['claude','codex'] as const)('keeps the %s answer visible under one disc
   expect(screen.getByText('Inspecting')).not.toBeVisible();
   fireEvent.click(header);
   await waitFor(()=>expect(screen.getByText('Inspecting')).toBeVisible());
-  expect(screen.getByLabelText('进展序号 2').closest('article')).toHaveTextContent('Verified');
+  const last=screen.getByLabelText('进展序号 2').closest('article')!;
+  expect(last).toHaveTextContent('Verified');
+  expect(last.querySelector('time')).toHaveAttribute('datetime',answer.timestamp);
+  expect(last).toHaveTextContent('Elapsed: 55s');
+  expect(last.querySelector('.session-chat-message-statistics')).toHaveAttribute('title',expect.stringContaining('Total 300;'));
+  expect(header.querySelector('.session-chat-message-statistics')).toHaveAttribute('title',expect.stringContaining('Total 800;'));
   expect(screen.getByLabelText('进展序号 2').querySelector('svg')?.getAttribute('width'))
     .toEqual(screen.getByLabelText('进展序号 1').querySelector('svg')?.getAttribute('width'));
   expect(screen.getByText('Verified')).toBeVisible();

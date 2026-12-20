@@ -1245,6 +1245,9 @@ describe('conversation send transaction', () => {
     await mount();
     const header=(await screen.findByRole('img',{name:'Final answer',exact:true})).closest('summary')!;
     expect(header.querySelector('.session-chat-message-statistics')).toHaveTextContent('97.4K (—)｜—｜—｜—｜— · 2 rounds | 4 calls');
+    const last=header.closest('section')!.querySelector('article[data-phase=final]')!;
+    expect(last).toHaveTextContent('Elapsed: 55s');
+    expect(last).not.toHaveTextContent('97.4K');
     expect(header).toHaveTextContent('Total time: 1m 0s');
     expect(header).toHaveTextContent('2 steps');
     expect(header).not.toHaveTextContent('calling:');

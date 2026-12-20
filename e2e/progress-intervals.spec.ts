@@ -108,8 +108,8 @@ test('progress badges and folding keep metadata separate from the message conten
   }
   const checkRows=async()=>{for(const article of await chat.locator('.session-chat-message.assistant').all()){
     await expect(article.locator('.conversation-markdown')).toHaveCSS('font-size','13px');
-    const geometry=await article.evaluate(node=>{const meta=(node.querySelector('.session-chat-metadata-row')??node.closest('.session-chat-progress')!.querySelector('.session-chat-final-meta'))!,content=node.querySelector('.conversation-markdown')!;return {bottom:meta.getBoundingClientRect().bottom,top:content.getBoundingClientRect().top,first:meta.querySelector('.session-chat-message-meta')!.firstElementChild?.tagName,final:node.classList.contains('session-chat-message-final')};});
-    expect(geometry.bottom).toBeLessThanOrEqual(geometry.top);expect(geometry.first).toBe(geometry.final?'SPAN':'TIME');
+    const geometry=await article.evaluate(node=>{const meta=(node.querySelector('.session-chat-metadata-row')??node.closest('.session-chat-progress')!.querySelector('.session-chat-final-meta'))!,content=node.querySelector('.conversation-markdown')!;return {bottom:meta.getBoundingClientRect().bottom,top:content.getBoundingClientRect().top,first:meta.querySelector('.session-chat-message-meta')!.firstElementChild?.tagName};});
+    expect(geometry.bottom).toBeLessThanOrEqual(geometry.top);expect(geometry.first).toBe('TIME');
   }};
   await checkRows();await chat.getByLabel('收起进展（3 条）').click();await expect(chat.getByText('First progress',{exact:true})).toBeHidden();await expect(chat.getByText('Finished',{exact:true})).toBeVisible();await chat.getByLabel('展开进展（3 条）').click();await expect(chat.locator('.conversation-inline-meta')).toHaveCount(0);
   const final=chat.locator('.session-chat-message[data-phase="final"]').filter({hasText:'Finished'});
@@ -130,8 +130,12 @@ test('progress badges and folding keep metadata separate from the message conten
   await expect(finalHeading).toContainText('3 steps');
   const summaryColumns=await finalHeading.evaluate(row=>['.session-chat-timestamp','.session-chat-message-duration','.session-chat-message-statistics','.session-chat-progress-count','.session-chat-kind'].map(selector=>row.querySelector(selector)!.getBoundingClientRect().x));
   expect(summaryColumns).toEqual([...summaryColumns].sort((a,b)=>a-b));
-  const stepColumns=await reply.locator('.session-chat-progress-entry').evaluateAll(rows=>rows.map(row=>
+  const firstStep=reply.locator('.session-chat-progress-entry').first();
+  expect(await centerY(firstStep.locator('time'))-baseline).toBeLessThan(29);
+  expect(summaryColumns[2]-summaryColumns[1]).toBeLessThan(100);
+  const stepColumns=await reply.locator('.session-chat-progress-entry, .session-chat-final-step').evaluateAll(rows=>rows.map(row=>
     ['time','.session-chat-message-duration','.session-chat-message-statistics'].map(selector=>row.querySelector(selector)!.getBoundingClientRect().x)));
+  expect(stepColumns).toHaveLength(3);
   for(const columns of stepColumns)columns.forEach((x,index)=>expect(x).toBeCloseTo(summaryColumns[index],0));
   const markers=reply.locator('.session-chat-progress-marker svg');
   await expect(markers).toHaveCount(3);
@@ -146,7 +150,9 @@ test('progress badges and folding keep metadata separate from the message conten
   const statsEnd=async()=>{const box=(await statistics.boundingBox())!;return box.x+box.width;};
   expect(await statsEnd()).toBeLessThan((await quote.boundingBox())!.x);
   await reply.screenshot({path:info.outputPath('final-metadata-desktop.png')});
-  await expect(chat.locator('.session-chat-message[data-phase="final"] .session-chat-body .session-chat-message-meta')).toHaveCount(0);
+  const finalStep=final.locator('.session-chat-final-step');
+  await expect(finalStep.getByLabel('最终答复完成时间')).toBeVisible();
+  await expect(finalStep.locator('.session-chat-message-statistics')).toHaveAttribute('title',/Total 300[;]/);
   await expect(page.getByRole('button',{name:'对话',exact:true}).first()).toBeVisible();
   await page.screenshot({path:info.outputPath('progress-interval-english.png')});
   await page.setViewportSize({width:390,height:844});await checkRows();
@@ -165,6 +171,7 @@ test('progress badges and folding keep metadata separate from the message conten
   await finalHeading.locator('.session-chat-progress-chevron').click();
   await expect(finalHeading).toHaveAttribute('aria-expanded','false');
   await expect(final).toBeVisible();
+  await expect(finalStep).toBeHidden();
   await copy.click();
   await expect(finalHeading).toHaveAttribute('aria-expanded','false');
   await expect.poll(()=>page.evaluate(()=>navigator.clipboard.readText())).toBe('Finished');
@@ -190,6 +197,9 @@ test('progress badges and folding keep metadata separate from the message conten
   await expect(second.getByText('记录不完整 · 150 (—)｜— (—)｜— (—)｜— (—)｜— (—) · 2 rounds | 2 calls',{exact:true})).toBeVisible();
   await expect(second.getByText('Total time: 56s',{exact:true})).toBeVisible();
   await page.reload();await expect(second.getByText('记录不完整 · 150 (—)｜— (—)｜— (—)｜— (—)｜— (—) · 2 rounds | 2 calls',{exact:true})).toBeVisible();await expect(second.getByText('Total time: 56s',{exact:true})).toBeVisible();
+  await chat.getByLabel('展开进展（3 条）').click();
+  await expect(finalStep.locator('.session-chat-message-statistics')).toHaveAttribute('title',/Total 300[;]/);
+  await expect(statistics).toHaveAttribute('title',/Total 600[;]/);
  }finally{await page.request.delete(`/api/sessions/${session.id}`).catch(()=>{});}
 });
 
