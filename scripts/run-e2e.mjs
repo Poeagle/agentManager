@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { constants } from 'node:os';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, realpathSync } from 'node:fs';
+import { isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -42,6 +42,15 @@ export async function runE2e(args, { directory = root, execute = run } = {}) {
     : execute(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['ci', '--include=dev'], cwd);
 
   const listOnly = args.includes('--list') || args.includes('--help') || args.includes('-h');
+  const dashboardModules = join(directory, 'dashboard', 'node_modules');
+  if (!listOnly && existsSync(dashboardModules)) {
+    const resolved = relative(realpathSync(directory), realpathSync(dashboardModules));
+    if (resolved === '..' || resolved.startsWith('..' + sep) || isAbsolute(resolved)) {
+      throw new Error('dashboard/node_modules resolves outside the worktree. '
+        + 'If it is a symlink you created, remove only the link, then run '
+        + 'npm --prefix dashboard ci --include=dev from this worktree. See docs/testing.md.');
+    }
+  }
   const required = [['', playwright]];
   if (!listOnly) required.push(['server','node_modules/tsx/dist/cli.mjs'], ['dashboard','node_modules/vite/bin/vite.js']);
   for (const [workspace, entry] of required) {

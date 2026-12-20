@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,symlinkSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname,join,relative} from 'node:path';
 import {test} from 'node:test';
@@ -49,6 +49,24 @@ test('lists tests using the local CLI without provisioning a browser or starting
  const result=await runE2e(['--list'],{directory,execute(command,args){calls.push([command,...args]);return 0;}});
  assert.equal(result,0);
  assert.deepEqual(calls,[[process.execPath,join(directory,modules['']),'test','--list']]);
+});
+
+test('explains how to replace dashboard dependencies linked outside the worktree', {
+  skip: process.platform === 'win32',
+}, async t => {
+  const { directory, install } = fixture(t);
+  install('');
+  install('server');
+  const external = fixture(t);
+  external.install('dashboard');
+  const dashboard = join(directory, 'dashboard');
+  mkdirSync(dashboard);
+  symlinkSync(join(external.directory, 'dashboard', 'node_modules'), join(dashboard, 'node_modules'), 'dir');
+
+  await assert.rejects(runE2e(['e2e/mermaid-rendering.spec.ts'], {
+    directory,
+    execute() { assert.fail('must check dashboard dependencies before running Playwright'); },
+  }), /dashboard\/node_modules resolves outside the worktree.*npm --prefix dashboard ci --include=dev/s);
 });
 
 test('returns dependency installation failures before running Playwright',async t=>{

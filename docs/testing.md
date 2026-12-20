@@ -33,6 +33,32 @@ claim that only a hand-picked subset has high coverage.
 
 `npm run install:all` installs the three lockfile dependency trees with development dependencies. `npm run test:e2e` installs missing local test dependencies and the Chromium version required by the locked Playwright package. The browser cache is reused on later runs. CI installs the Linux browser system libraries before running the same test command.
 
+### Dependencies in a test worktree
+
+Run browser tests from the task worktree with its own lockfile installs. A
+`dashboard/node_modules` link to another checkout can resolve Mermaid's
+`dist/mermaid.min.js` outside Vite's allowed files and return HTTP 403, even
+when the page and the optimized imports load. Vite's separate optimizer cache
+does not change file access.
+
+From the task worktree, inspect the existing directory with
+`ls -ld dashboard/node_modules`. If you created it as a link, remove only the
+link with `unlink dashboard/node_modules`. Then install and verify the local copy:
+
+```bash
+npm --prefix dashboard ci --include=dev
+node -p "require('node:fs').realpathSync('dashboard/node_modules/mermaid/dist/mermaid.min.js')"
+npm run test:e2e -- e2e/mermaid-rendering.spec.ts
+```
+
+The printed Mermaid path should be inside this worktree's
+`dashboard/node_modules`. The normal E2E launcher provisions missing
+test dependencies. When preparing the entire worktree in advance, use
+`npm run install:all`. If npm reports blocked install scripts and the server
+cannot load a native module, run the required package script under the host's
+install policy before starting the browser test. Keep Vite's file access
+restrictions in place.
+
 ## Layers
 
 - `server/tests`: Vitest unit and Fastify route integration tests. Each suite
@@ -71,8 +97,8 @@ case only when the behavior crosses server/browser boundaries.
 
 E2E accepts `E2E_API_PORT` / `E2E_UI_PORT` overrides. Its Vite optimizer cache is
 kept under the worktree's `dashboard/.test-data/node_modules/`, separated by UI
-port. This also isolates worktrees that share dependency directories by symlink;
-sharing their optimizer cache can load two React runtimes in lazy editors.
+port. Keeping the optimizer cache local prevents worktrees from reusing stale
+modules and loading two React runtimes in lazy editors.
 Scope `VITE_CACHE_DIR` to the UI process when running an isolated server. The
 config tests exercise both the default and the explicit override.
 On loaded hosts, `npm --prefix dashboard run test:coverage -- --maxWorkers=2`
