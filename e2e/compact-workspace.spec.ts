@@ -228,6 +228,7 @@ test('compact workspace preserves readable labels, activity details and keyboard
   const badgeBounds = (await badges.boundingBox())!;
   expect(bounds!.x + bounds!.width - badgeBounds.x - badgeBounds.width).toBeLessThanOrEqual(6);
   const titleBounds = await tab.getByText('jira', {exact:true}).boundingBox();
+  expect(titleBounds!.x - (await projectTabs.boundingBox())!.x).toBe(43);
   await tab.hover();
   expect(await tab.boundingBox()).toEqual(bounds);
   expect(await tab.getByText('jira', {exact:true}).boundingBox()).toEqual(titleBounds);
@@ -595,6 +596,9 @@ test('toggles nested agents after refresh and keeps children visible when the pa
 
   const parentToggle = parent.getByRole('button', { name: /子会话/ });
   await expect(parentToggle).toHaveAttribute('aria-expanded', 'true');
+  const toggleBounds = (await parentToggle.boundingBox())!;
+  const signalBounds = (await parent.locator('.workspace-tab-signal').boundingBox())!;
+  expect(toggleBounds.x + toggleBounds.width).toBeLessThanOrEqual(signalBounds.x);
   await parentToggle.click();
   await expect(parentToggle).toHaveAttribute('aria-expanded', 'false');
   await expect(child).toHaveCount(0);
