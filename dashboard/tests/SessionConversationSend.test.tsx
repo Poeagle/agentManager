@@ -1164,6 +1164,8 @@ describe('conversation send transaction', () => {
     expect(pending.querySelector('.session-chat-metadata-row')).toHaveTextContent(/500.*1 round \| 1 call/);
     const header=pending.closest('.session-chat-progress')!.querySelector('summary')!;
     expect(header).toHaveTextContent('4 steps');
+    const fields=Array.from(header.querySelectorAll('.session-chat-timestamp,.session-chat-progress-time,.session-chat-message-statistics,.session-chat-progress-count,.session-chat-kind'));
+    expect(fields.map(node=>node.classList[0])).toEqual(['session-chat-timestamp','session-chat-progress-time','session-chat-message-statistics','session-chat-progress-count','session-chat-kind']);
     expect(header.querySelector('.session-chat-message-statistics')).toHaveAttribute('title',expect.stringContaining('Total 2,700;'));
     expect(header).toHaveTextContent('3 rounds | 3 calls');
     expect(header).not.toHaveTextContent('Est. USD');
@@ -1177,7 +1179,7 @@ describe('conversation send transaction', () => {
     const timing=screen.getByRole('group',{name:'实时进展计时'});
     expect(timing.closest('.session-chat-composer')).toBeInTheDocument();
     expect(within(timing).getByText('Step 40s')).toHaveAttribute('title','Duration of the most recently completed tool step');
-    expect(within(header).getByText(/^Elapsed /)).toHaveAttribute('title','Elapsed time for this progress segment');
+    expect(within(header).getByText(/^Elapsed: /)).toHaveAttribute('title','Elapsed time for this progress segment');
     expect(header).not.toHaveTextContent('Step 40s');
     expect(timing).not.toHaveTextContent('Elapsed ');
     expect(timing).toHaveTextContent('unknown: —');
@@ -1187,14 +1189,14 @@ describe('conversation send transaction', () => {
     expect(timing).toHaveTextContent(/waiting: [45]s/);
     const segment={id:'segment-one',start_at:new Date(Date.now()-90000).toISOString(),end_at:null,elapsed_ms:null,end_reason:null,tokens:{total_tokens:392100},requests:1,tool_calls:2,tool_rounds:2,complete:true};
     act(()=>Socket.latest.emit({type:'statistics',native_id:'native',statistics:[{sequence:1,message_id:item.id,turn_id:'turn',tokens:{total_tokens:392100},requests:1,tool_calls:2,tool_rounds:2,complete:true,segment}]}));
-    expect(header).toHaveTextContent(/Elapsed 1m (29|30)s/);
+    expect(header).toHaveTextContent(/Elapsed: 1m (29|30)s/);
     act(()=>Socket.latest.emit({type:'progress_statistics',native_id:'other',progress:{turn_id:'turn',tokens:{total_tokens:999},tool_calls:9,tool_rounds:9,complete:true}}));expect(screen.queryByText(/token: 999/)).not.toBeInTheDocument();
     act(()=>Socket.latest.emit({type:'progress_statistics',native_id:'native',progress:{turn_id:'another-turn',tokens:{total_tokens:999},tool_calls:9,tool_rounds:9,complete:true,segment:{...segment,tokens:{total_tokens:999}}}}));expect(header.querySelector('.session-chat-message-statistics')).toHaveTextContent('392.1K (—)｜');expect(header).not.toHaveTextContent('999');
     act(()=>Socket.latest.emit({type:'progress_statistics',native_id:'native',progress:{turn_id:'turn',tokens:{total_tokens:400000},tool_calls:3,tool_rounds:2,complete:true,segment:{...segment,tokens:{total_tokens:400000},tool_calls:3}}}));await waitFor(()=>expect(header.querySelector('.session-chat-message-statistics')).toHaveTextContent('400K (—)｜—｜—｜—｜— · 1 round | 3 calls'));
     const ended={...segment,end_at:new Date().toISOString(),elapsed_ms:90000,end_reason:'interrupted',tokens:{total_tokens:400000},tool_calls:3};
     act(()=>Socket.latest.emit({type:'statistics',native_id:'native',statistics:[{sequence:1,message_id:item.id,turn_id:'turn',tokens:{total_tokens:400000},requests:1,tool_calls:3,tool_rounds:2,complete:true,segment:ended}]}));
     act(()=>Socket.latest.emit({type:'snapshot',messages:[item],busy:false,stage:'idle',turn_id:'turn'}));
-    expect(header.querySelector('.session-chat-message-statistics')).toHaveTextContent('400K (—)｜—｜—｜—｜— · 1 round | 3 calls');expect(header).toHaveTextContent('Elapsed 1m 30s');expect(header).toHaveTextContent('Interrupted');expect(screen.queryByRole('group',{name:'实时进展计时'})).not.toBeInTheDocument();
+    expect(header.querySelector('.session-chat-message-statistics')).toHaveTextContent('400K (—)｜—｜—｜—｜— · 1 round | 3 calls');expect(header).toHaveTextContent('Elapsed: 1m 30s');expect(header).toHaveTextContent('Interrupted');expect(screen.queryByRole('group',{name:'实时进展计时'})).not.toBeInTheDocument();
   });
   it('reconciles an executing Item and its Progress before and after the Item settles',async()=>{
     await mount();
@@ -1263,7 +1265,7 @@ describe('conversation send transaction', () => {
     const stats=[{sequence:1,message_id:first.id,turn_id:'turn',...firstPart,segment:firstPart},{sequence:2,message_id:second.id,turn_id:'turn',...secondPart,segment:secondPart}];
     vi.mocked(api.agent.conversation).mockResolvedValue({...existing,messages:[first,followup,second],statistics:stats} as unknown as ConversationPage);
     await mount();const headers=(await screen.findAllByRole('img',{name:'Progress',exact:true})).map(node=>node.closest('summary')!);
-    expect(headers[0].querySelector('.session-chat-message-statistics')).toHaveTextContent('1K (—)｜—｜—｜—｜— · 1 round | 2 calls');expect(headers[0]).toHaveTextContent('Elapsed 10s');
+    expect(headers[0].querySelector('.session-chat-message-statistics')).toHaveTextContent('1K (—)｜—｜—｜—｜— · 1 round | 2 calls');expect(headers[0]).toHaveTextContent('Elapsed: 10s');
     expect(headers[1].querySelector('.session-chat-message-statistics')).toHaveTextContent('300 (—)｜—｜—｜—｜— · 1 round | 1 call');expect(headers[1]).toHaveTextContent('Interrupted');expect(headers[1]).not.toHaveTextContent('1K');
   });
   it('reloads the baseline instead of dropping older messages when another reader replaced the history generation',async()=>{

@@ -17,7 +17,7 @@
 .session-chat-progress-toggle::-webkit-details-marker {display:none;}
 .session-chat-progress-disclosure[open]>.session-chat-progress-toggle {margin-bottom:10px;}
 .session-chat-agent-icon {display:inline-flex;align-items:center;flex:none;min-height:20px;}
-.session-chat-timestamp {flex:none;white-space:nowrap;font-size:9px;line-height:20px;font-weight:400;color:var(--text-muted);font-variant-numeric:tabular-nums;}
+.session-chat-timestamp {flex:none;white-space:nowrap;}
 .session-chat-progress-disclosure + .session-chat-message-final {margin-top:4px;}
 /* Only the expanded timeline needs a gutter for its last node. */
 .session-chat-progress-disclosure[open] ~ .session-chat-message-final {margin-top:10px;padding-left:28px;}
@@ -145,7 +145,8 @@
   display: block;
   margin-bottom: 4px;
 }
-.session-chat-progress-toggle>.session-chat-kind,.session-chat-final-identity>.session-chat-kind {
+.session-chat-step-status {display:inline-flex;align-items:center;gap:6px;white-space:nowrap;}
+.session-chat-step-status>.session-chat-kind {
   height: 20px;
   padding: 0;
   border: 0;
@@ -156,18 +157,18 @@
 }
 .session-chat-final-heading .session-chat-kind .lucide-check {color:var(--success,var(--accent));}
 .session-chat-final-heading .session-chat-final-meta {margin:0;}
-.session-chat-final-identity {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--text-primary);
-  font-size: 12px;
-  font-weight: 600;
-}
 .session-chat-final-meta .session-chat-message-meta {align-items:flex-start;flex-wrap:nowrap;gap:5px;}
 .session-chat-final-meta .session-chat-message-meta>button {margin-left:0;}
-.session-chat-final-meta .session-chat-timestamp {line-height:22px;}
-.session-chat-final-info {display:flex;flex:1;align-items:center;align-content:center;flex-wrap:wrap;min-width:0;min-height:22px;gap:2px 8px;}
+/* Keep the same gutter and column starts as the step rows, even as the timer ticks. */
+.session-chat-reply-info {
+  position:relative;display:flex;flex:1;align-items:center;flex-wrap:wrap;min-width:0;min-height:22px;
+  padding-left:28px;gap:2px 12px;font-family:var(--app-font-family);font-size:11px;font-weight:400;line-height:20px;
+  font-variant-numeric:tabular-nums;color:var(--text-secondary);
+}
+.session-chat-reply-info>.session-chat-agent-icon {position:absolute;left:0;top:0;width:16px;justify-content:center;}
+.session-chat-progress :is(.session-chat-timestamp,.session-chat-message-meta>time[datetime]) {min-width:17ch;}
+.session-chat-progress :is(.session-chat-message-duration,.session-chat-progress-time) {min-width:16ch;}
+.session-chat-progress:has([data-hours=true]) :is(.session-chat-message-duration,.session-chat-progress-time) {min-width:21ch;}
 .session-chat-message-statistics {min-width:0;overflow-wrap:anywhere;}
 .session-chat-final-meta .session-chat-message-meta>button {flex:none;}
 .conversation-usage-slot {min-width:0;line-height:20px;}

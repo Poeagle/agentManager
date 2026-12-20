@@ -581,23 +581,17 @@ test('aligns scheduled inputs on the right and the compaction summary on the lef
     expect(left!.x).toBeCloseTo(assistant!.x, 0);
     const icon = await summary.locator('.conversation-card-icon').boundingBox();
     await session.chat.screenshot({path:testInfo.outputPath(`alignment-${width}.png`)});
-    const title = await summary.locator('.conversation-card-title').boundingBox();
     for (const heading of [progress.first().locator('summary').first(), output.locator('.session-chat-final-meta')]) {
       const agentIcon = await heading.locator('.session-chat-agent-icon').boundingBox();
       const phase = await heading.locator('.session-chat-kind').boundingBox();
-      expect(icon!.x).toBeCloseTo(agentIcon!.x, 0);
-      expect(title!.x).toBeCloseTo(phase!.x, 0);
+      expect(Math.abs(icon!.x-agentIcon!.x)).toBeLessThan(2);
       const timestamp=heading.locator('.session-chat-timestamp');
-      await expect(timestamp).toHaveCSS('font-size','9px');
+      await expect(timestamp).toHaveCSS('font-size','11px');
       const date=(await timestamp.boundingBox())!;
-      const result=await timestamp.evaluate(element=>{
-        const previous=element.previousElementSibling!;
-        return (previous.querySelector('.session-chat-message-statistics')??previous).getBoundingClientRect().toJSON();
-      });
-      expect(date.x-result.right).toBeGreaterThanOrEqual(4);
-      expect(date.x-result.right).toBeLessThanOrEqual(10);
-      expect(Math.abs(date.y+date.height/2-result.y-result.height/2)).toBeLessThanOrEqual(1);
-      expect(Math.abs(agentIcon!.y+agentIcon!.height/2-phase!.y-phase!.height/2)).toBeLessThan(1);
+      expect(date.x-agentIcon!.x).toBeCloseTo(28,0);
+      expect(Math.abs(agentIcon!.y+agentIcon!.height/2-date.y-date.height/2)).toBeLessThanOrEqual(1);
+      if(width===1440)expect(phase!.x).toBeGreaterThan(date.x+date.width);
+      expect(await heading.evaluate(row=>row.scrollWidth<=row.clientWidth)).toBe(true);
       await expect(heading).not.toContainText(/codex|progress|Final answer/i);
       await expect(heading.locator('.session-chat-kind')).toHaveCSS('border-width','0px');
       await expect(heading.locator('.session-chat-kind')).toHaveCSS('background-color','rgba(0, 0, 0, 0)');

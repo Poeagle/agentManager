@@ -54,7 +54,28 @@ test('live progress owns tool updates and result previews while public history s
     expect(row.x+row.width).toBeLessThanOrEqual((await connection.boundingBox())!.x);
   };
   await expect(timing).toContainText(/Step 1m \d+s.*calling: \d+s/);
-  await expect(chat.locator('.session-chat-progress-toggle')).toContainText('Elapsed 3m');
+  const heading=chat.locator('.session-chat-progress-toggle');
+  const progress=chat.locator('.session-chat-progress');
+  const checkColumns=async()=>{
+    const rows=await progress.evaluate(root=>Array.from(root.querySelectorAll('summary.session-chat-progress-toggle, .session-chat-progress-entry .session-chat-message-meta'),row=>{
+      const x=(selector:string)=>row.querySelector(selector)?.getBoundingClientRect().x;
+      return [x('.session-chat-timestamp, time[datetime]'),x('.session-chat-progress-time, .session-chat-message-duration'),x('.session-chat-message-statistics')];
+    }));
+    expect(rows.length).toBeGreaterThan(2);
+    for(const row of rows.slice(1)){
+      expect(row[0]).toBeCloseTo(rows[0][0]!,0);
+      expect(row[1]).toBeCloseTo(rows[0][1]!,0);
+      expect(row[2]).toBeCloseTo(rows[0][2]!,0);
+    }
+  };
+  await checkColumns();
+  await expect(heading).toContainText('Elapsed: 3m');
+  const usage=(await heading.locator('.session-chat-message-statistics').boundingBox())!;
+  const steps=(await heading.locator('.session-chat-progress-count').boundingBox())!;
+  const spinner=(await heading.getByRole('img',{name:'In progress'}).boundingBox())!;
+  expect(steps.x).toBeGreaterThan(usage.x+usage.width);
+  expect(spinner.x).toBeGreaterThan(steps.x+steps.width);
+  await progress.screenshot({path:testInfo.outputPath('running-columns.png')});
   await expect(timing.locator('time')).toHaveCount(2);
   for(const time of await timing.locator('time').all()){
     await expect(time).toHaveCSS('color',await timing.evaluate(node=>getComputedStyle(node).color));
@@ -64,12 +85,17 @@ test('live progress owns tool updates and result previews while public history s
   await composer.screenshot({path:testInfo.outputPath('live-timing-desktop.png')});
   await page.setViewportSize({width:390,height:844});
   await assertTimingLayout();
+  expect(await progress.evaluate(node=>node.scrollWidth-node.clientWidth)).toBe(0);
+  const countBox=(await heading.locator('.session-chat-progress-count').boundingBox())!;
+  const iconBox=(await heading.getByRole('img',{name:'In progress'}).boundingBox())!;
+  expect(countBox.y).toBeCloseTo(iconBox.y,0);
+  await progress.screenshot({path:testInfo.outputPath('running-columns-narrow.png')});
   await editor.fill('检查进展时仍可输入');await expect(editor).toHaveText('检查进展时仍可输入');await editor.clear();await editor.blur();
   await composer.screenshot({path:testInfo.outputPath('live-timing-mobile.png')});
   await page.setViewportSize({width:1280,height:720});
   const ticker=chat.locator('.session-chat-progress-pending');
   await expect(ticker).toContainText('Run command · npm run build');await expect(chat.locator('.session-chat-progress-toggle')).not.toContainText(/npm run build|calling:/);
-  await expect(chat.getByText('Elapsed: 1m 46s',{exact:true})).toBeVisible();
+  await expect(chat.locator('.session-chat-progress-entry').getByText('Elapsed: 1m 46s',{exact:true})).toBeVisible();
   await expect(timing).not.toContainText('npm run build');
   const long='调用工具 · tools / exec_command · '+Array.from({length:18},()=> '本轮实时工具活动').join(' ');
   push?.(frame([activity('one','运行命令 · npm run build'),activity('two',long)]));

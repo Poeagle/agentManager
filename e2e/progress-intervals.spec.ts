@@ -128,6 +128,11 @@ test('progress badges and folding keep metadata separate from the message conten
     expect(Math.abs(await centerY(element)-baseline)).toBeLessThan(3);
   }
   await expect(finalHeading).toContainText('3 steps');
+  const summaryColumns=await finalHeading.evaluate(row=>['.session-chat-timestamp','.session-chat-message-duration','.session-chat-message-statistics','.session-chat-progress-count','.session-chat-kind'].map(selector=>row.querySelector(selector)!.getBoundingClientRect().x));
+  expect(summaryColumns).toEqual([...summaryColumns].sort((a,b)=>a-b));
+  const stepColumns=await reply.locator('.session-chat-progress-entry').evaluateAll(rows=>rows.map(row=>
+    ['time','.session-chat-message-duration','.session-chat-message-statistics'].map(selector=>row.querySelector(selector)!.getBoundingClientRect().x)));
+  for(const columns of stepColumns)columns.forEach((x,index)=>expect(x).toBeCloseTo(summaryColumns[index],0));
   const markers=reply.locator('.session-chat-progress-marker svg');
   await expect(markers).toHaveCount(3);
   const dots=await markers.evaluateAll(nodes=>nodes.map(node=>{

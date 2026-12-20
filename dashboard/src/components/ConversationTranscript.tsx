@@ -109,31 +109,33 @@ export function ConversationProgressSection({
   );
 }
 
-function MessageIdentity({agent,agentName,phase,active}:Pick<ProgressSummaryProps,'agent'|'agentName'> & {phase?:'progress'|'final';active?:boolean}) {
-  const label=phase==='final'?'Final answer':active?'In progress':'Progress';
-  return <>
-    <span className="session-chat-agent-icon" role="img" title={agentName} aria-label={agentName}>
-      <AgentIcon session={{agent}} className="h-[13px] w-[13px]"/>
-    </span>
-    {phase && <span className="session-chat-kind" role="img" title={label} aria-label={label}>
-      {phase==='final'?<Check size={13} aria-hidden="true"/>:<Loader2 size={13} aria-hidden="true" className={active?'motion-safe:animate-spin text-[var(--accent)]':undefined}/>}
-    </span>}
-  </>;
+function MessageIdentity({agent,agentName}:Pick<ProgressSummaryProps,'agent'|'agentName'>) {
+  return <span className="session-chat-agent-icon" role="img" title={agentName} aria-label={agentName}>
+    <AgentIcon session={{agent}} className="h-[13px] w-[13px]"/>
+  </span>;
 }
 
-function StepCount({count}:{count:number}) {
-  return <span className="session-chat-progress-count">{count} {count===1?'step':'steps'}</span>;
+function StepStatus({count,active,final}: {count?:number;active:boolean;final?:boolean}) {
+  const label=final?'Final answer':active?'In progress':'Progress';
+  return <span className="session-chat-step-status">
+    {count!=null && <span className="session-chat-progress-count">{count} {count===1?'step':'steps'}</span>}
+    <span className="session-chat-kind" role="img" title={label} aria-label={label}>
+      {final?<Check size={13} aria-hidden="true"/>:<Loader2 size={13} aria-hidden="true" className={active?'motion-safe:animate-spin text-[var(--accent)]':undefined}/>}
+    </span>
+  </span>;
 }
 
 function ProgressSummary({agent,agentName,count,active,timestamp,progress,progressScope='total',completed,interrupted,elapsedMs,showStatistics=true}:ProgressSummaryProps) {
-  return <>
-          <MessageIdentity agent={agent} agentName={agentName} phase="progress" active={active}/>
-          {showStatistics && <StepCount count={count}/>}
-          {showStatistics&&(elapsedMs!=null?<time className="session-chat-progress-time" title="Elapsed time for this progress segment">Elapsed {formatElapsedEnglish(elapsedMs)}</time>:progressScope==='segment'?<span className="session-chat-progress-time" title="Segment timing is unavailable">Elapsed —</span>:null)}
-          {!active && (interrupted||completed) && <span className="session-chat-progress-time">{interrupted?'Interrupted':'Completed'}</span>}
-          {showStatistics&&(progress||progressScope==='segment')&&<ConversationStatisticsLabel progress interval={!!progress&&!('segment' in progress)} statistics={progress?{...progress,sequence:0}:null}/>}
-          {showStatistics&&timestamp&&<span className="session-chat-timestamp" aria-label="进展时间"><MetadataTime at={timestamp}/></span>}
-  </>;
+  return <span className="session-chat-reply-info">
+    <MessageIdentity agent={agent} agentName={agentName}/>
+    {showStatistics&&timestamp&&<span className="session-chat-timestamp" aria-label="进展时间"><MetadataTime at={timestamp}/></span>}
+    {showStatistics&&(elapsedMs!=null
+      ? <time className="session-chat-progress-time" data-hours={elapsedMs>=3600000} title="Elapsed time for this progress segment">Elapsed: {formatElapsedEnglish(elapsedMs)}</time>
+      : progressScope==='segment'&&<span className="session-chat-progress-time" title="Segment timing is unavailable">Elapsed: —</span>)}
+    {showStatistics&&(progress||progressScope==='segment')&&<ConversationStatisticsLabel progress interval={!!progress&&!('segment' in progress)} statistics={progress?{...progress,sequence:0}:null}/>}
+    {!active && (interrupted||completed) && <span>{interrupted?'Interrupted':'Completed'}</span>}
+    <StepStatus count={showStatistics ? count : undefined} active={active}/>
+  </span>;
 }
 
 function InputDeliveryStatus({message}:{message:TimelineMessage}) {
@@ -292,7 +294,7 @@ export const ConversationBubble = memo(function ConversationBubble({
   const deliveredReport = message.role === 'assistant' && channelReport?.status === 'sent' ? channelReport : undefined;
   const headerMetadata = message.role === "assistant" && !compact && message.phase === "final";
   const agentHeading = <>
-    <MessageIdentity agent={agent} agentName={agentName} phase={headerMetadata ? streaming ? 'progress' : 'final' : undefined} active={streaming}/>
+    <MessageIdentity agent={agent} agentName={agentName}/>
     {streaming && <span className="session-chat-writing">正在输出</span>}
   </>;
   // The final step stays outside the disclosure so collapsing never hides it.
@@ -317,8 +319,7 @@ export const ConversationBubble = memo(function ConversationBubble({
     </time>
   ) : compact ? <span className="session-chat-progress-time-unknown">Time pending</span> : null;
   const metadataFields = <>
-    {headerMetadata && <span className="session-chat-final-identity">{agentHeading}</span>}
-    {steps && <StepCount count={stepCount}/>}
+    {headerMetadata && <MessageIdentity agent={agent} agentName={agentName}/>}
     {deliveredReport && <span className="session-chat-kind">
       已投递{deliveredReport.delivered_content == null && deliveredReport.content && ' · 历史仅留汇报正文'}
     </span>}
@@ -338,10 +339,10 @@ export const ConversationBubble = memo(function ConversationBubble({
         {cancelling ? "正在取消…" : "取消排队"}
       </button>
     )}
-    {!headerMetadata && timestamp}
+    {timestamp}
     {showStatistics && durationLabel && (
       <span
-        className="session-chat-message-duration"
+        className="session-chat-message-duration" data-hours={/\d时/.test(durationLabel)}
         title={metadataDurationTitle(message.phase)}
       >
         {englishMetadataDuration(durationLabel)}
@@ -349,6 +350,8 @@ export const ConversationBubble = memo(function ConversationBubble({
     )}
     {message.role==='user'&&<InputDeliveryStatus message={message}/>}
     {usage}
+    {headerMetadata && streaming && <span className="session-chat-writing">正在输出</span>}
+    {headerMetadata && <StepStatus count={steps ? stepCount : undefined} active={streaming} final={!streaming}/>}
   </>;
   const metadata =
     compact && streaming ? (
@@ -358,7 +361,7 @@ export const ConversationBubble = memo(function ConversationBubble({
       </span>
     ) : (
       <span className="session-chat-message-meta">
-        {headerMetadata ? <span className="session-chat-final-info">{metadataFields}{timestamp}</span> : metadataFields}
+        {headerMetadata ? <span className="session-chat-reply-info">{metadataFields}</span> : metadataFields}
         {quoteButton && <ActiveQuote>{quoteButton}</ActiveQuote>}
         {!compact && message.role==='assistant' && (
           <button
