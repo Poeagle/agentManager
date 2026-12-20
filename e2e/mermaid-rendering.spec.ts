@@ -610,6 +610,42 @@ test('Mermaid fits decisions to text and connects the branches to the diamond', 
   }
 });
 
+test('Mermaid fits both rows of participant cards to their labels', async ({page}, info) => {
+  const diagram = await routeDiagram(page);
+  const source = `sequenceDiagram
+    participant A as A 应用
+    participant N as 网络
+    participant B as B 应用
+    participant M as B 内存
+    A->>N: 请求读取数据
+    N->>B: 收到请求
+    B->>M: 执行读取
+    M-->>B: 返回数据
+    B-->>N: 发送响应
+    N-->>A: 返回结果`;
+  const svg = page.locator('svg');
+  for (const multiline of [false, true]) {
+    const example = multiline ? source.replace('B 内存', 'B 内存<br/>数据区') : source;
+    await diagram(example);
+    await svg.screenshot({path:info.outputPath(multiline ? 'multi.png' : 'read.png')});
+    if (!multiline) await checkChartExports(page, source, '读取时序', info.outputPath('read'));
+    const cards = await svg.evaluate(root => [...root.querySelectorAll('rect.actor')].map(card => {
+      const rect = card.getBoundingClientRect();
+      const text = [...card.parentElement!.querySelectorAll('text.actor-box')].map(el => el.getBoundingClientRect());
+      return {
+        label:card.parentElement!.textContent, height:rect.height,
+        top:Math.min(...text.map(t => t.top)) - rect.top,
+        bottom:rect.bottom - Math.max(...text.map(t => t.bottom)),
+      };
+    }));
+    expect(cards).toHaveLength(8);
+    for (const card of cards) {
+      expect(Math.min(card.top, card.bottom)).toBeGreaterThanOrEqual(5);
+      expect(card.height).toBeLessThanOrEqual(card.label?.includes('数据区') ? 56 : 38);
+    }
+  }
+});
+
 test('Mermaid tightens card and arrow spacing while preserving text room', async ({ page }, info) => {
   const diagram = await routeDiagram(page);
   const source = `sequenceDiagram

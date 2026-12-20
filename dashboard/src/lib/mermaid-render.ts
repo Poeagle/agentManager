@@ -50,17 +50,17 @@ export function isMermaidCode(source:string,language='') {
 function compactSequence(diagram: SVGSVGElement, box: number[]) {
   const cards = diagram.querySelectorAll<SVGRectElement>('rect.actor[data-look="neo"]');
   for (const card of cards) {
-    const lines = card.parentElement?.querySelectorAll<SVGTextElement>(':scope > text.actor-box');
-    if (lines?.length !== 1) continue;
-    const text = lines[0];
-    if (!text.y.baseVal.numberOfItems || text.hasAttribute('transform') || text.querySelector('tspan[y]')) continue;
+    const lines = [...card.parentElement!.querySelectorAll<SVGTextElement>(':scope > text.actor-box')];
+    if (!lines.length || lines.some(text => !text.y.baseVal.numberOfItems || text.hasAttribute('transform') || text.querySelector('tspan[y]'))) continue;
+    const bounds = lines.map(text => text.getBBox());
+    const content = Math.max(...bounds.map(b => b.y + b.height)) - Math.min(...bounds.map(b => b.y));
     const height = card.height.baseVal.value;
-    const trim = Math.min(20, height - text.getBBox().height - 24);
+    const trim = height - Math.max(36, Math.ceil(content) + 14);
     if (trim <= 0) continue;
     const top = card.classList.contains('actor-top');
     card.setAttribute('height', String(height - trim));
     if (top) card.setAttribute('y', String(card.y.baseVal.value + trim));
-    text.setAttribute('y', String(text.y.baseVal.getItem(0).value + (top ? trim : -trim) / 2));
+    for (const text of lines) text.setAttribute('y', String(text.y.baseVal.getItem(0).value + (top ? trim : -trim) / 2));
   }
   // boxMargin also controls the gap below message text. Distribute the
   // reduction on both sides of the label to keep arrowheads clear.
