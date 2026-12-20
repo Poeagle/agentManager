@@ -200,6 +200,7 @@ for (const agent of ['codex', 'claude']) {
           return {backgroundColor,borderColor,paddingInlineStart,minHeight,fontSize};
         };
         await page.mouse.move(0, 0);
+        await expect(feedbackCard.locator('.conversation-card-title')).toHaveCSS('font-weight', '400');
         const feedbackStyle = await feedbackCard.evaluate(cardStyle);
         expect(await brief.evaluate(cardStyle)).toEqual(feedbackStyle);
         expect(await card.evaluate(cardStyle)).toEqual(feedbackStyle);

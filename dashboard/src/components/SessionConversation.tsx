@@ -2795,8 +2795,10 @@ export function SessionConversation({
   },[pendingSince,active,followBottom]);
 
   // Checking and sending must not wrap the toolbar onto another line.
-  const sendStatus = composer.mode !== 'batch' && (sending || sendGuard.checking) && (
-    <span className="session-chat-send-status" role="status">{sendGuard.checking ? '检查中…' : '正在发送…'}</span>
+  const sendMessage = sendGuard.checking ? '检查中…' : sending ? '正在发送…'
+    : resuming && !childSendHint ? '会话连接后可以发送' : null;
+  const sendStatus = !batchMode && sendMessage && (
+    <span className="session-chat-send-status" role="status">{sendMessage}</span>
   );
   const bindingPending = !!holding && (!page?.native_id || page.native_id !== nativeId);
   return (
@@ -3238,9 +3240,9 @@ export function SessionConversation({
                   <ActiveSessionAccountStatus session={session}/>
                 </div>
               )}
-              {!sending && !sendGuard.checking && (childSendHint || resuming || batchMode) && (
+              {!sending && !sendGuard.checking && (childSendHint || batchMode) && (
                 <span className="session-chat-send-hint">
-                  {childSendHint ?? (resuming ? '会话连接后可以发送' : 'Enter 加入批量 · Ctrl+Enter 发送')}
+                  {childSendHint ?? 'Enter 加入批量 · Ctrl+Enter 发送'}
                 </span>
               )}
               <div className="session-chat-send-actions" data-pending={sending||sendGuard.checking||undefined}>

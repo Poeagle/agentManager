@@ -181,6 +181,7 @@ Platform agent identity: {}
       await page.setViewportSize({width,height:800});
       await update.scrollIntoViewIfNeeded();
       const body=scroll.getByText('已保存这次经验。',{exact:true});
+      await expect(update.locator('.conversation-card-title')).toHaveCSS('font-weight', '400');
       const icon=update.locator('.conversation-card-icon');
       const label=update.locator('.conversation-card-label');
       const left=(await body.boundingBox())!.x;
