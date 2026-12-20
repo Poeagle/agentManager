@@ -8,6 +8,7 @@ import './ConversationHtmlPreview.css';
 export default function ConversationHtmlPreview({source,sourceView}:{source:string;sourceView:ReactNode}){
   const preview=useMemo(()=>conversationHtmlPreview(source),[source]);
   const [expanded,setExpanded]=useState(false);
+  const [maximized,setMaximized]=useState(false);
   const [showSource,setShowSource]=useState(false);
   const active=useConversationPreviewActive();
   useEffect(()=>{if(!active)setExpanded(false);},[active]);
@@ -20,14 +21,15 @@ export default function ConversationHtmlPreview({source,sourceView}:{source:stri
       <button type="button" aria-expanded={showSource} onClick={()=>setShowSource(!showSource)}>
         {showSource ? '收起 HTML 源码' : '查看 HTML 源码'}
       </button>
-      <button type="button" aria-label="放大网页预览" title="放大网页预览" onClick={()=>setExpanded(true)}>
+      <button type="button" aria-label="放大网页预览" title="放大网页预览" onClick={()=>{setMaximized(false);setExpanded(true);}}>
         <Maximize2 size={14}/>
       </button>
     </div>
     {showSource&&sourceView}
-    {expanded&&active&&<Dialog title={preview.title} size="image" width={1200} maxWidth="96vw" onClose={()=>setExpanded(false)}>
+    {expanded&&active&&<Dialog title={preview.title} size="image" width={1200} maxWidth="96vw" onClose={()=>setExpanded(false)}
+      maximized={maximized} onToggleMaximized={()=>setMaximized(value=>!value)}>
       <iframe className="conversation-html-frame conversation-html-frame-expanded" title={preview.title} sandbox=""
-        referrerPolicy="no-referrer" srcDoc={preview.srcDoc}/>
+        referrerPolicy="no-referrer" srcDoc={preview.srcDoc} style={maximized?{height:0,flex:1}:undefined}/>
     </Dialog>}
   </figure>;
 }

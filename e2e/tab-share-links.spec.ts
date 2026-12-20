@@ -138,6 +138,8 @@ test('creates, opens and revokes a agent share link without guest login', async 
     await guestQuestion.getByRole('button', { name: '打开附件 screen.png' }).click();
     const picture = guestPage.getByRole('dialog', { name: '图片预览 · screen.png' });
     await expect.poll(() => picture.getByRole('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
+    await picture.getByRole('button', { name: '最大化预览窗口' }).click();
+    await expect(picture.getByRole('button', { name: '还原预览窗口' })).toBeVisible();
     await picture.getByRole('button', { name: '关闭图片预览 · screen.png' }).click();
     await expect(picture).toBeHidden();
     const fileButton = guestQuestion.getByRole('button', { name: '打开附件 ' + attachmentName });
@@ -145,6 +147,8 @@ test('creates, opens and revokes a agent share link without guest login', async 
     await fileButton.click({timeout: 4000});
     const file = guestPage.getByRole('dialog', { name: '文件预览 · ' + attachmentName });
     await expect(file.getByRole('heading', { name: '共享附件正文' })).toBeVisible();
+    await file.getByRole('button', { name: '最大化预览窗口' }).click();
+    await expect(file.getByRole('button', { name: '还原预览窗口' })).toBeVisible();
     await file.getByRole('button', { name: '查看源码' }).click();
     await expect(file.locator('pre')).toHaveJSProperty('textContent', attachmentContent);
     await file.getByRole('button', { name: '返回预览' }).click();

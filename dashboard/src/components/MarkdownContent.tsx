@@ -32,6 +32,31 @@ export function ScrollableTable({children, columns}: {children: ReactNode; colum
   </div>;
 }
 
+function MarkdownPreviewImage({src,alt,title}:{src:string;alt?:string;title?:string}) {
+  const preview=useConversationImagePreview();
+  const active=useConversationPreviewActive();
+  const [expanded,setExpanded]=useState(false);
+  const name=alt||'文档图片';
+  useEffect(()=>{if(!active)setExpanded(false);},[active]);
+
+  function open(target:HTMLImageElement) {
+    if(target.closest('a'))return;
+    if(preview)preview({src,name});
+    else setExpanded(true);
+  }
+
+  return <>
+    <img src={src} alt={alt} title={title||'点击放大图片'} tabIndex={0} loading="lazy" className="cursor-zoom-in"
+      onClick={event=>open(event.currentTarget)} onKeyDown={event=>{
+        if((event.key==='Enter'||event.key===' ')&&!event.currentTarget.closest('a')) {
+          event.preventDefault();
+          open(event.currentTarget);
+        }
+      }}/>
+    {expanded&&active&&<ImagePreview image={{src,name}} onClose={()=>setExpanded(false)}/>}
+  </>;
+}
+
 const commonComponents: Components = {
   span: ({node, children, className, ...props}) => {
     if (className !== 'conversation-math' || typeof children !== 'string') {
@@ -49,6 +74,7 @@ const commonComponents: Components = {
     }
   },
   table: ({children}) => <ScrollableTable>{children}</ScrollableTable>,
+  img: ({src,alt,title}) => typeof src==='string'&&src ? <MarkdownPreviewImage src={src} alt={alt} title={title}/> : <span>{alt}</span>,
   pre: ({children, className}) => {
     const child = Children.toArray(children).find(element => isValidElement(element));
     if (!isValidElement<{children?: ReactNode; className?: string}>(child)) return <pre className={className}>{children}</pre>;
@@ -117,6 +143,7 @@ export const PlainCodeBlock=memo(function PlainCodeBlock({source:code,language,c
 }) {
   const streaming=useContext(Streaming);const [wrap,setWrap]=useState(false);const [copied,setCopied]=useState(false);const [copyError,setCopyError]=useState(false);
   const [expanded,setExpanded]=useState(false);
+  const [maximized,setMaximized]=useState(false);
   const active=useConversationPreviewActive();
   useEffect(()=>{if(!active)setExpanded(false);},[active]);
   useEffect(()=>{if(!copied)return;const timer=setTimeout(()=>setCopied(false),1800);return ()=>clearTimeout(timer);},[copied]);
@@ -142,14 +169,15 @@ export const PlainCodeBlock=memo(function PlainCodeBlock({source:code,language,c
       <div className="conversation-code-toolbar">
         <span>{language||'text'}</span>
         <div>{actions}
-          <button type="button" aria-label="放大代码" title="放大代码" onClick={()=>setExpanded(true)}><Maximize2 size={14}/></button>
+          <button type="button" aria-label="放大代码" title="放大代码" onClick={()=>{setMaximized(false);setExpanded(true);}}><Maximize2 size={14}/></button>
         </div>
       </div>
       {content}
     </div>
     {expanded&&active&&<Dialog title={language?`代码预览 · ${language}`:'代码预览'} size="image" maxWidth="min(100%, 1400px)"
-      onClose={()=>setExpanded(false)} actions={<div className="conversation-code-actions">{actions}</div>}>
-      <div className="conversation-code conversation-code-expanded">{content}</div>
+      onClose={()=>setExpanded(false)} actions={<div className="conversation-code-actions">{actions}</div>}
+      maximized={maximized} onToggleMaximized={()=>setMaximized(value=>!value)}>
+      <div className={`conversation-code conversation-code-expanded${maximized?' conversation-code-maximized':''}`}>{content}</div>
     </Dialog>}
   </>;
 });

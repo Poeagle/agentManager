@@ -22,6 +22,7 @@ test('renders a complete HTML reply inline with CSS and SVG in an offline sandbo
  try{
   writeFileSync(fixture,`import React from 'react';import {createRoot} from 'react-dom/client';
    import {ConversationMarkdown} from '../../src/components/ConversationMarkdown';
+   import '../../src/index.css';
    createRoot(document.getElementById('root')!).render(
     <ConversationMarkdown content={${JSON.stringify(source)}} messageId="html" projectId={null} onNavigate={()=>{}}/>);`);
   const requests:string[]=[];
@@ -57,6 +58,11 @@ test('renders a complete HTML reply inline with CSS and SVG in an offline sandbo
   await trigger.press('Enter');
   const dialog=page.getByRole('dialog',{name:'网页预览 · 网页预览验证'});
   await expect(dialog.frameLocator(selector).getByRole('heading',{name:'网页中的标题'})).toBeVisible();
+  const frameHeight=(await dialog.locator(selector).boundingBox())!.height;
+  await dialog.getByRole('button',{name:'最大化预览窗口'}).click();
+  await expect.poll(async()=>(await dialog.locator(selector).boundingBox())!.height).toBeGreaterThan(frameHeight+60);
+  await page.keyboard.press('f');
+  await expect.poll(async()=>(await dialog.locator(selector).boundingBox())!.height).toBe(frameHeight);
   await page.keyboard.press('Escape');
   await expect(trigger).toBeFocused();
   expect(requests).toEqual([]);

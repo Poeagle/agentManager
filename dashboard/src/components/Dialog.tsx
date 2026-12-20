@@ -1,15 +1,29 @@
-import { useEffect, useId, useRef, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { X } from 'lucide-react';
+import { Maximize2, Minimize2, X } from 'lucide-react';
 import './ManagerUI.css';
 
 /** Shared centered frame for workspace forms. */
-export function Dialog({ title, hideTitle = false, children, onClose, busy = false, size = 'md', initialFocus,onKeyDown,actions,dock,width,appearance,wrapHeader=false,maxWidth,maxHeight='calc(100dvh - 32px)',className='' }: {
+export function Dialog({ title, hideTitle = false, children, onClose, busy = false, size = 'md', initialFocus,onKeyDown,actions,dock,width,appearance,wrapHeader=false,maxWidth,maxHeight='calc(100dvh - 32px)',className='',maximized=false,onToggleMaximized }: {
   title: string; onKeyDown?:React.KeyboardEventHandler<HTMLDivElement>; hideTitle?: boolean; children: ReactNode; onClose: () => void; busy?: boolean; size?: 'md' | 'lg' | 'image';initialFocus?:RefObject<HTMLElement|null>;actions?:ReactNode;dock?:{left:number;top:number;width:number;height:number};width?:number;appearance?:'manager';wrapHeader?:boolean;maxWidth?:string;className?:string;
   maxHeight?: string;
+  maximized?: boolean;
+  onToggleMaximized?: () => void;
 }) {
   const titleId = useId();
   const frame = useRef<HTMLDivElement>(null);
+  const windowAction = maximized ? '还原预览窗口' : '最大化预览窗口';
+
+  function handleFrameKey(event: ReactKeyboardEvent<HTMLDivElement>) {
+    onKeyDown?.(event);
+    if (!onToggleMaximized || event.key.toLowerCase() !== 'f' || event.defaultPrevented ||
+      event.ctrlKey || event.metaKey || event.altKey || event.nativeEvent.isComposing ||
+      !(event.target instanceof Element) || event.target.closest('[data-dialog-frame]') !== event.currentTarget ||
+      event.target.closest('input,textarea,select,[contenteditable],[role="combobox"],[role="listbox"]')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) onToggleMaximized();
+  }
   useEffect(() => {
     if(dock)return;
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -48,15 +62,19 @@ export function Dialog({ title, hideTitle = false, children, onClose, busy = fal
   }, [busy, onClose,!!dock]);
   return createPortal(<div className={`fixed inset-0 z-50 flex items-center justify-center p-4${appearance==='manager'?' manager-ui-host':''}`} style={dock?{inset:'auto',...dock,padding:0,pointerEvents:'none'}:{ background: 'rgb(0 0 0 / 45%)' }}
     onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
-    <div ref={frame} onKeyDown={onKeyDown} role={dock?'complementary':'dialog'} aria-modal={dock?undefined:true} aria-labelledby={hideTitle ? undefined : titleId} aria-label={hideTitle ? title : undefined} tabIndex={-1}
+    <div ref={frame} data-dialog-frame onKeyDown={handleFrameKey} role={dock?'complementary':'dialog'} aria-modal={dock?undefined:true} aria-labelledby={hideTitle ? undefined : titleId} aria-label={hideTitle ? title : undefined} tabIndex={-1}
       className={`flex w-full min-h-0 flex-col overflow-hidden rounded-lg border ${size === 'image' ? '' : size === 'lg' ? 'max-w-4xl' : 'max-w-md'}${appearance==='manager'?' manager-ui manager-dialog':''} ${className}`}
-      style={{ width:!dock&&width?`min(${maxWidth||'92vw'},${width}px)`:undefined,maxHeight: dock?'100%':maxHeight,height:dock?'100%':undefined,pointerEvents:'auto', maxWidth:dock?'none':size==='image'?(maxWidth||'min(92vw,1600px)'):undefined, background: 'var(--bg-primary)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}>
+      style={{ width:!dock&&!maximized&&width?`min(${maxWidth||'92vw'},${width}px)`:undefined,maxHeight: dock?'100%':maxHeight,height:dock?'100%':maximized?maxHeight:undefined,pointerEvents:'auto', maxWidth:dock||maximized?'none':size==='image'?(maxWidth||'min(92vw,1600px)'):undefined, background: 'var(--bg-primary)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}>
       <header className={`flex shrink-0 items-center justify-between gap-3 px-4 pt-4 pb-3${wrapHeader?' flex-wrap resource-dialog-header':''}`}>
         {!hideTitle && <h3 id={titleId} className={`min-w-0 truncate text-base font-semibold${wrapHeader?'':' flex-1'}`} title={title}>{title}</h3>}
         {actions}
+        {onToggleMaximized && <button type="button" className="dialog-window-toggle shrink-0 rounded p-1 hover:bg-[var(--bg-secondary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)]" aria-label={windowAction}
+          aria-keyshortcuts="F" title={windowAction+'（F）'} onClick={onToggleMaximized}>
+          {maximized ? <Minimize2 size={15}/> : <Maximize2 size={15}/>}
+        </button>}
         <button type="button" aria-label={`关闭${title}`} disabled={busy} onClick={onClose} className="shrink-0 disabled:opacity-40"><X className="h-4 w-4" /></button>
       </header>
-      <div className={`min-h-0 overflow-y-auto px-4 pb-4${dock?' flex flex-1 flex-col':''}`}>{children}</div>
+      <div className={`min-h-0 overflow-y-auto px-4 pb-4${dock||maximized?' flex flex-1 flex-col':''}`}>{children}</div>
     </div>
   </div>, document.body);
 }

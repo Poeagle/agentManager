@@ -4,6 +4,7 @@ import { api, type FilePreviewType,type PreviewFontReport } from '../lib/api';
 import { parseDelimitedFile, parseSpreadsheetHtml, type PreviewSheet } from '../lib/spreadsheet-preview';
 import { SpreadsheetPreview } from './SpreadsheetPreview';
 import { ImagePreview } from './ImagePreview';
+import { ImagePreview as ImageDialog } from './ConversationImagePreview';
 import './DocumentPreview.css';
 
 const PdfPreview = lazy(() => import('./PdfPreview').then(module => ({ default: module.PdfPreview })));
@@ -15,11 +16,14 @@ interface Props {
   filesApi: typeof api.files;
   onDownload: () => void;
   renderToolbar?: (details?: ReactNode) => ReactNode;
+  expandImage?: boolean;
 }
 
-export function DocumentPreview({ path, type, content, filesApi, onDownload, renderToolbar }: Props) {
+export function DocumentPreview({ path, type, content, filesApi, onDownload, renderToolbar, expandImage = false }: Props) {
   const [preview, setPreview] = useState<{ url?: string; pdfData?: Uint8Array; html?: string; sheets?: PreviewSheet[]; error?: string } | null>(null);
   const [fonts,setFonts]=useState<PreviewFontReport|null>(null);
+  const [expandedImage,setExpandedImage]=useState<string|null>(null);
+  useEffect(() => { if (!expandImage) setExpandedImage(null); }, [expandImage]);
   const office = ['word', 'spreadsheet', 'presentation'].includes(type);
   useEffect(() => {
     setPreview(null);setFonts(null);
@@ -78,6 +82,7 @@ export function DocumentPreview({ path, type, content, filesApi, onDownload, ren
   );
 
   const imageUrl = type === 'image' ? preview?.url : undefined;
+  const name = path.split('/').pop() ?? path;
   return <>
     {renderToolbar ? renderToolbar(fontDetails) : !imageUrl && (
       <div className="relative flex items-center justify-between gap-3 px-4 py-2 text-xs shrink-0" style={{ borderBottom: '1px solid var(--border)', color: 'var(--text-secondary)' }}>
@@ -87,7 +92,8 @@ export function DocumentPreview({ path, type, content, filesApi, onDownload, ren
       </div>
     )}
     {imageUrl ? (
-      <ImagePreview key={imageUrl} url={imageUrl} name={path.split('/').pop() ?? path} onDownload={renderToolbar ? undefined : onDownload}
+      <ImagePreview key={imageUrl} url={imageUrl} name={name} onDownload={renderToolbar ? undefined : onDownload}
+        onMaximize={expandImage ? () => setExpandedImage(imageUrl) : undefined}
         onError={() => setPreview({ error: '图片损坏或浏览器不支持该图片格式，请下载后查看' })} />
     ) : <div className="flex-1 min-h-0 flex flex-col">
       {!preview && <div role="status" className="flex-1 flex items-center justify-center gap-2 text-sm" style={{ color: 'var(--text-secondary)' }}>
@@ -100,5 +106,6 @@ export function DocumentPreview({ path, type, content, filesApi, onDownload, ren
       {preview?.sheets && <SpreadsheetPreview sheets={preview.sheets} />}
       {preview?.pdfData && <Suspense fallback={<div role="status" className="p-6 text-sm">正在加载 PDF 渲染器…</div>}><PdfPreview data={preview.pdfData} /></Suspense>}
     </div>}
+    {expandImage && imageUrl && imageUrl === expandedImage && <ImageDialog image={{src:imageUrl,name}} initiallyMaximized onClose={()=>setExpandedImage(null)}/>}
   </>;
 }

@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Maximize, ZoomIn, ZoomOut } from 'lucide-react';
+import { Maximize, Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
 import { TableActionButton } from './table/TableActions';
 
 const MIN_ZOOM = 0.05;
 const MAX_ZOOM = 8;
 
-export function ImagePreview({ url, name, onDownload, onError }: {
-  url: string; name: string; onDownload?: () => void; onError: () => void;
+export function ImagePreview({ url, name, onDownload, onError, onMaximize }: {
+  url: string; name: string; onDownload?: () => void; onError: () => void; onMaximize?: () => void;
 }) {
   const viewport = useRef<HTMLDivElement>(null);
   const img = useRef<HTMLImageElement>(null);
@@ -74,6 +74,7 @@ export function ImagePreview({ url, name, onDownload, onError }: {
         <TableActionButton disabled={!dimensions} onClick={() => changeZoom(1)}>100%</TableActionButton>
         <TableActionButton disabled={!dimensions} onClick={fitToWindow} title="适应窗口"><Maximize className="h-3.5 w-3.5" />适应窗口</TableActionButton>
       </div>
+      {onMaximize && <TableActionButton disabled={!dimensions} onClick={onMaximize} aria-label="最大化预览窗口" title="最大化预览窗口"><Maximize2 className="h-3.5 w-3.5" /></TableActionButton>}
       {onDownload && <button type="button" className="ml-auto shrink-0 hover:underline" style={{ color: 'var(--accent)' }} onClick={onDownload}>下载原文件</button>}
     </div>
     <div ref={viewport} role="region" aria-label="图片预览画布" tabIndex={0} className="min-h-0 flex-1 overflow-auto" style={{ background: 'var(--bg-secondary)' }}

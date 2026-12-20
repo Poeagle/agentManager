@@ -38,6 +38,9 @@ test('directory links open a navigable readonly tree with file previews and reta
   await context.grantPermissions(['clipboard-read','clipboard-write']);
   await page.addInitScript(()=>Object.defineProperty(window,'showSaveFilePicker',{value:undefined,configurable:true}));
   await page.setViewportSize({width:1600,height:950});await page.goto('/');await page.getByRole('link',{name:'浏览目录',exact:true}).click();const modal=page.getByRole('dialog',{name:'目录预览 · docs'});await expect(modal).toBeVisible();await modal.getByRole('button',{name:'nested',exact:true}).click();await modal.getByRole('button',{name:'README.md',exact:true}).click();await expect(modal.getByRole('heading',{name:'从目录打开的文档'})).toBeVisible();expect(readDirectories).toEqual([]);await expect(modal.getByRole('button',{name:'上传文件',exact:true})).toHaveCount(0);
+  await modal.getByRole('button',{name:'最大化预览窗口'}).click();
+  await expect(modal.getByRole('heading',{name:'从目录打开的文档'})).toBeInViewport();
+  await modal.getByRole('button',{name:'还原预览窗口'}).click();
   const downloadEvent=page.waitForEvent('download');await modal.getByRole('button',{name:'下载原文件',exact:true}).click();const download=await downloadEvent;expect(download.suggestedFilename()).toBe('README.md');expect(readFileSync((await download.path())!)).toEqual(readFileSync(join(docs,'nested','README.md')));
   const handle=modal.getByRole('separator',{name:'调整文件树宽度'}),position=await handle.boundingBox(),tree=modal.getByLabel('文件上传区域'),before=await tree.boundingBox();await page.mouse.move(position!.x+2,position!.y+100);await page.mouse.down();await page.mouse.move(position!.x+70,position!.y+100,{steps:6});await page.mouse.up();expect((await tree.boundingBox())!.width).toBeGreaterThan(before!.width+40);
   await page.screenshot({path:info.outputPath('directory-tree-preview.png')});await modal.getByRole('button',{name:'显示到侧边'}).click();const side=page.getByRole('complementary',{name:'目录预览 · docs'});await expect(side.getByRole('heading',{name:'从目录打开的文档'})).toBeVisible();await expect(side.getByRole('button',{name:'nested',exact:true})).toBeVisible();await side.getByRole('button',{name:'居中显示'}).click();await expect(modal.getByRole('heading',{name:'从目录打开的文档'})).toBeVisible();
@@ -141,6 +144,11 @@ test('directory links open a navigable readonly tree with file previews and reta
   await expect(codeContent.locator('code')).toHaveCSS('font-size','13px');
   await expect(codeContent.locator('code')).toHaveCSS('line-height','19.5px');
   expect(await codeContent.evaluate(node=>node.scrollWidth>node.clientWidth&&node.scrollHeight>node.clientHeight)).toBe(true);
+  const codeWindowHeight=(await expanded.boundingBox())!.height;
+  await expanded.getByRole('button',{name:'最大化预览窗口'}).click();
+  expect((await expanded.boundingBox())!.height).toBeGreaterThan(codeWindowHeight);
+  await expanded.getByRole('button',{name:'还原预览窗口'}).click();
+  expect((await expanded.boundingBox())!.height).toBe(codeWindowHeight);
   await expanded.getByRole('button',{name:'代码自动换行'}).click();
   expect(await codeContent.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
   await page.keyboard.press('Escape');

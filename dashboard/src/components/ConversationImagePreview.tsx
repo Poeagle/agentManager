@@ -1,5 +1,5 @@
 import {createContext,useCallback,useContext,useEffect,useLayoutEffect,useRef,useState,useMemo,type ReactNode} from 'react';
-import {Copy,Download,Loader2,Maximize2,Minimize2,Minus,Plus,Scan} from 'lucide-react';
+import {Copy,Download,Loader2,Minus,Plus,Scan} from 'lucide-react';
 import {createPortal} from 'react-dom';
 import {Dialog} from './Dialog';
 import {api} from '../lib/api';
@@ -137,11 +137,11 @@ const viewportGutter=32; // Dialog leaves 16px on each edge.
 const imageInset=24; // Breathing room around a fitted image.
 const frameSides=18,frameBottom=10; // Dialog border and image body padding.
 
-export function ImagePreview({image,onClose}:{image:PreviewImage;onClose:()=>void}) {
+export function ImagePreview({image,onClose,initiallyMaximized=false}:{image:PreviewImage;onClose:()=>void;initiallyMaximized?:boolean}) {
   const source=usePreviewImageSource(image);
   const stage=useRef<HTMLDivElement>(null),[natural,setNatural]=useState({width:0,height:0});
   const [viewport,setViewport]=useState(()=>({width:window.innerWidth,height:window.innerHeight}));
-  const [maximized,setMaximized]=useState(false);
+  const [maximized,setMaximized]=useState(initiallyMaximized);
   const [headerHeight,setHeaderHeight]=useState(36);
   const [zoom,setZoom]=useState<{value:number;detail:boolean}|null>(null),[failed,setFailed]=useState(false);
   const [format,setFormat]=useState<ImageExportFormat>('png'),[exporting,setExporting]=useState<'copy'|'download'|null>(null),[exportError,setExportError]=useState(''),[exportNotice,setExportNotice]=useState('');
@@ -239,17 +239,14 @@ export function ImagePreview({image,onClose}:{image:PreviewImage;onClose:()=>voi
       !(event.target instanceof Element)||event.target.closest('input,textarea,select,[contenteditable],[role="combobox"],[role="listbox"]')||
       event.target.closest('[role="dialog"]')!==event.currentTarget)return;
     const key=event.key.toLowerCase();
-    if(key==='f'){
-      if(!event.repeat)setMaximized(value=>!value);
-    }else if(!natural.width||failed)return;
-    else if(key==='+'||key==='=')changeZoom(1);
+    if(!natural.width||failed)return;
+    if(key==='+'||key==='=')changeZoom(1);
     else if(key==='-')changeZoom(-1);
     else if(key==='0')setZoom(null);
     else return;
     event.preventDefault();
     event.stopPropagation();
   }
-  const windowAction=maximized?'还原预览窗口':'最大化预览窗口';
   const exportDisabled=!natural.width||failed||!!exporting;
   const toolbar=(
     <div className="conversation-image-preview-toolbar" role="group" aria-label="图片缩放">
@@ -263,12 +260,9 @@ export function ImagePreview({image,onClose}:{image:PreviewImage;onClose:()=>voi
       <button type="button" aria-label="下载图片" title="按原始尺寸下载" disabled={exportDisabled} onClick={()=>void exportImageTo('download')}>{exporting==='download'?<Loader2 size={15} className="animate-spin"/>:<Download size={15}/>}下载</button>
     </div>
   );
-  return <Dialog title={`图片预览 · ${image.name}`} size="image" onKeyDown={previewKey} maxWidth={maximized?'none':`${width}px`} onClose={onClose} busy={!!exporting}
-    className={`conversation-image-dialog${maximized?' conversation-image-dialog-maximized':''}`}
-    actions={<>{toolbar}<button type="button" className="conversation-image-window-toggle" aria-label={windowAction} aria-keyshortcuts="F" title={windowAction+'（F）'} onClick={()=>setMaximized(value=>!value)}>
-      {maximized?<Minimize2 size={15}/>:<Maximize2 size={15}/>}
-    </button></>}>
-    <div ref={stage} className="conversation-image-preview-stage" style={maximized?undefined:{height}} tabIndex={0} aria-label="图片预览区域">
+  return <Dialog title={`图片预览 · ${image.name}`} size="image" onKeyDown={previewKey} maxWidth={`${width}px`} onClose={onClose} busy={!!exporting}
+    className="conversation-image-dialog" actions={toolbar} maximized={maximized} onToggleMaximized={()=>setMaximized(value=>!value)}>
+    <div ref={stage} className="conversation-image-preview-stage" style={maximized?{flex:1,minHeight:0}:{height}} tabIndex={0} aria-label="图片预览区域">
       {failed||source.failed?<p role="alert">图片加载失败，请关闭后重试。</p>:source.src?<div className="conversation-image-preview-canvas">
         <img src={source.src} alt={image.name} draggable={false} onLoad={event=>setNatural({width:event.currentTarget.naturalWidth,height:event.currentTarget.naturalHeight})} onError={()=>setFailed(true)} style={{width:natural.width?natural.width*scale:undefined,height:natural.height?natural.height*scale:undefined}}/>
       </div>:<p role="status">正在读取图片…</p>}

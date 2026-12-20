@@ -11,6 +11,19 @@ vi.mock('../src/components/FileExplorer',()=>({FileExplorer:({openFileRequest}:{
   <div data-testid="source-preview" data-line={openFileRequest.position?.line} data-column={openFileRequest.position?.column}>{openFileRequest.path}</div>}));
 const props={messageId:'message',projectId:'project',projectPath:'/work/project',onNavigate:()=>{}};
 describe('conversation Markdown',()=>{
+  it.each([false,true])('opens an ordinary Markdown image in the shared preview (provider %s)', (withProvider)=>{
+    const document=<MarkdownDocument content={'![交付图片](/test.png)\n\n[![链接图片](/linked.png)](https://example.com/)'}/>;
+    render(withProvider?<ConversationImagePreviewRoot>{document}</ConversationImagePreviewRoot>:document);
+    const linkedImage=screen.getByRole('img',{name:'链接图片'});
+    expect(linkedImage.closest('a')).toHaveAttribute('href','https://example.com/');
+    fireEvent.keyDown(linkedImage,{key:'Enter'});
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole('img',{name:'交付图片'}),{key:'Enter'});
+    const preview=screen.getByRole('dialog',{name:'图片预览 · 交付图片'});
+    fireEvent.click(within(preview).getByRole('button',{name:'最大化预览窗口'}));
+    expect(within(preview).getByRole('button',{name:'还原预览窗口'})).toBeVisible();
+  });
+
   it.each([['\\[','\\]'],['$$','$$']])('keeps display math %s intact across Markdown block boundaries', (open,close)=>{
     const product=String.raw`P(x_1,x_2,\ldots,x_n)
 =

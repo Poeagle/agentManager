@@ -552,6 +552,12 @@ test('Native Channels displays persisted channel images through the authenticate
   const image = dialog.getByRole('img', {name: '用户发送的图片 1'});
   await expect(image).toBeVisible();
   await expect.poll(() => image.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  await image.click();
+  const imagePreview = page.getByRole('dialog', {name: '图片预览 · 用户发送的图片 1'});
+  await imagePreview.getByRole('button', {name: '最大化预览窗口'}).click();
+  await expect(imagePreview.getByRole('button', {name: '还原预览窗口'})).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(imagePreview).toHaveCount(0);
   const failed = dialog.locator('article').filter({hasText:'还有一个问题'});
   await expect(failed.getByRole('status',{name:'未投递'})).toBeVisible();
   const quote = failed.getByRole('group',{name:'企微引用'});
@@ -563,6 +569,11 @@ test('Native Channels displays persisted channel images through the authenticate
   expect(original.ok()).toBe(true); expect((await original.body()).equals(png)).toBe(true);
   await page.setViewportSize({width: 390, height: 844});
   await expect(image).toBeVisible();
+  await quote.getByRole('link', {name:'查看原图 1'}).press('Enter');
+  const quotePreview = page.getByRole('dialog', {name: '图片预览 · 企微引用图片 1'});
+  await quotePreview.getByRole('button', {name: '最大化预览窗口'}).press('f');
+  await expect(quotePreview.getByRole('button', {name: '还原预览窗口'})).toBeInViewport({ratio: 1});
+  await page.keyboard.press('Escape');
   expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
   await page.screenshot({path: testInfo.outputPath('platform-ai-received-image.png')});
 

@@ -82,6 +82,7 @@ interface FileExplorerProps {
   readOnly?: boolean; // when true, disable all writes (save/rename/delete/paste) — view-only
   uploadRequest?: FileUploadRequest | null;
   stackOnNarrow?: boolean;
+  inPreviewDialog?: boolean;
   workspace?: {
     treeHost: HTMLElement | null;
     tabsHost: HTMLElement | null;
@@ -622,7 +623,7 @@ function FilePreviewCopyButton({ content, partial }: { content: string; partial:
   );
 }
 
-export function FileExplorer({ rootPath, projectId, instanceId, active = true, refreshFileRequest, openFileRequest, onFileSaved, readOnly = false, uploadRequest, workspace, stackOnNarrow = false }: FileExplorerProps) {
+export function FileExplorer({ rootPath, projectId, instanceId, active = true, refreshFileRequest, openFileRequest, onFileSaved, readOnly = false, uploadRequest, workspace, stackOnNarrow = false, inPreviewDialog = false }: FileExplorerProps) {
   const fileOnly=readOnly && workspace?.treeHost===null;
   const filesApi = useMemo(() => scopeProjectFiles(api.files, projectId), [projectId]);
   // Resolve initial path from persisted state or prop
@@ -2124,6 +2125,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
                 filesApi={filesApi}
                 onDownload={downloadOriginal}
                 renderToolbar={renderFileToolbar}
+                expandImage={!inPreviewDialog && active && (workspace?.editorActive ?? true)}
               />
             ) : isHtml&&activeTab.viewMode==='preview' ? (<HtmlPreview key={activeTab.path} content={activeTab.editedContent} targetLine={previewLine} path={activeTab.path} rootPath={rootPath} filesApi={filesApi} onLink={href=>followDocumentLink(href.startsWith('/')&&!href.startsWith(rootPath+'/')?rootPath+href:href,document.body,resolveMarkdownLocalPath,followDocumentFile)}/>) : isMarkdown && activeTab.viewMode === 'preview' ? (
               <div
