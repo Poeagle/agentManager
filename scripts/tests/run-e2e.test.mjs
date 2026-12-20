@@ -160,9 +160,12 @@ test('lets the supervised worker finish shutdown before removing its workspace',
 test('only accepts EPERM for an empty worker group', {skip: process.platform === 'win32'}, async () => {
   const { finishGroup } = await import('../e2e-process.mjs');
   const denied = () => { throw Object.assign(new Error('kill EPERM'), {code:'EPERM'}); };
-  assert.doesNotThrow(() => finishGroup(123, denied, () => false));
-  assert.throws(() => finishGroup(123, denied, () => true), /EPERM/);
-  assert.throws(() => finishGroup(123, denied, () => { throw new Error('ps failed'); }), /ps failed/);
+  await finishGroup(123, denied, () => false);
+  let checks = 0;
+  await finishGroup(123, denied, () => ++checks === 1);
+  assert.equal(checks, 2);
+  await assert.rejects(finishGroup(123, denied, () => true), /EPERM/);
+  await assert.rejects(finishGroup(123, denied, () => { throw new Error('ps failed'); }), /ps failed/);
 });
 
 test('fails a passing browser run when supervisor cleanup is incomplete', async t => {

@@ -1,5 +1,6 @@
 import { execFileSync, fork } from 'node:child_process';
 import { unlinkSync, writeFileSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 import { join } from 'node:path';
 
 function groupExists(pid) {
@@ -7,13 +8,18 @@ function groupExists(pid) {
   return groups.trim().split(/\s+/).includes(String(pid));
 }
 
-export function finishGroup(pid, kill = process.kill, exists = groupExists) {
+export async function finishGroup(pid, kill = process.kill, exists = groupExists) {
   try {
     kill(-pid, 'SIGKILL');
   } catch (error) {
     if (error.code === 'ESRCH') return;
     // Darwin can report EPERM after the last group member has exited.
-    if (error.code === 'EPERM' && !exists(pid)) return;
+    if (error.code !== 'EPERM') throw error;
+    // An exiting helper may still be listed briefly after the worker closes.
+    for (const wait of [0, 50, 150, 300]) {
+      if (wait) await delay(wait);
+      if (!exists(pid)) return;
+    }
     throw error;
   }
 }
@@ -36,11 +42,19 @@ export function superviseE2eProcess(entry, args) {
     stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
   });
   let deadline;
+  async function cleanGroup() {
+    try {
+      await finishGroup(worker.pid);
+    } catch (error) {
+      console.error(`Unable to clean E2E group ${worker.pid}`, error);
+      process.exitCode = 1;
+    }
+  }
   function stop() {
     if (deadline) return;
     worker.kill('SIGTERM');
     deadline = setTimeout(() => {
-      if (isolatedGroup && worker.pid) finishGroup(worker.pid);
+      if (isolatedGroup && worker.pid) void cleanGroup();
       else worker.kill('SIGKILL');
     }, 6_000);
     deadline.unref();
@@ -53,7 +67,7 @@ export function superviseE2eProcess(entry, args) {
   });
   worker.once('close', (status, signal) => {
     clearTimeout(deadline);
-    if (isolatedGroup && worker.pid) finishGroup(worker.pid);
+    if (isolatedGroup && worker.pid) void cleanGroup();
     process.exitCode ||= status ?? (signal ? 1 : 0);
   });
 }
