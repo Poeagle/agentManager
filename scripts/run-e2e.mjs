@@ -1,15 +1,15 @@
 import { spawn } from 'node:child_process';
-import { constants } from 'node:os';
-import { existsSync, realpathSync } from 'node:fs';
+import { constants, tmpdir } from 'node:os';
+import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const playwright = 'node_modules/@playwright/test/cli.js';
 
-function run(command, args, cwd) {
+function run(command, args, cwd, env) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd, stdio: 'inherit' });
+    const child = spawn(command, args, { cwd, env, stdio: 'inherit' });
     let interrupted;
     const interrupt = signal => {
       if (interrupted) return;
@@ -66,7 +66,22 @@ export async function runE2e(args, { directory = root, execute = run } = {}) {
     const status = await execute(process.execPath, [cli, 'install', 'chromium'], directory);
     if (status) return status;
   }
-  return execute(process.execPath, [cli, 'test', ...args], directory);
+  const testArgs = [cli, 'test', ...args];
+  if (listOnly) return execute(process.execPath, testArgs, directory);
+  const cleanupDir = mkdtempSync(join(tmpdir(), 'oa-e2e-cleanup-'));
+  try {
+    const status = await execute(process.execPath, testArgs, directory, {
+      ...process.env, E2E_CLEANUP_DIR: cleanupDir,
+    });
+    const pending = readdirSync(cleanupDir);
+    if (pending.length) {
+      console.error('Incomplete E2E cleanup:', pending.join(', '));
+      return status || 1;
+    }
+    return status;
+  } finally {
+    rmSync(cleanupDir, { recursive: true, force: true });
+  }
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {

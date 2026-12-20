@@ -156,3 +156,26 @@ test('lets the supervised worker finish shutdown before removing its workspace',
   assert.ok(!existsSync(scratch));
   assert.ok(!existsSync(join(directory, '.test-data', 'e2e')));
 });
+
+test('only accepts EPERM for an empty worker group', {skip: process.platform === 'win32'}, async () => {
+  const { finishGroup } = await import('../e2e-process.mjs');
+  const denied = () => { throw Object.assign(new Error('kill EPERM'), {code:'EPERM'}); };
+  assert.doesNotThrow(() => finishGroup(123, denied, () => false));
+  assert.throws(() => finishGroup(123, denied, () => true), /EPERM/);
+  assert.throws(() => finishGroup(123, denied, () => { throw new Error('ps failed'); }), /ps failed/);
+});
+
+test('fails a passing browser run when supervisor cleanup is incomplete', async t => {
+  const {directory, install} = fixture(t);
+  Object.keys(modules).forEach(install);
+  let marker;
+  const result = await runE2e([], {directory, execute(command, args, cwd, env) {
+    if (args.includes('test') && env?.E2E_CLEANUP_DIR) {
+      marker = join(env.E2E_CLEANUP_DIR, 'worker-123');
+      writeFileSync(marker, '');
+    }
+    return 0;
+  }});
+  assert.equal(result, 1);
+  assert.ok(marker && !existsSync(dirname(marker)));
+});
