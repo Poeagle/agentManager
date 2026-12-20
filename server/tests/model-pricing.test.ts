@@ -57,6 +57,49 @@ it('identifies the current official ID for a documented DeepSeek legacy model al
  });
 });
 
+it('uses a known DeepSeek prefix only as a gateway price reference',()=>{
+ const gateway='https://gateway.example/v1',official='https://api.deepseek.com';
+ const at='2026-11-23T01:30:00Z',fields={providerRateMultiplier:'0.25'};
+ for(const id of ['deepseek-v4.1-flash-1214-uncensored','deepseek/deepseek-v4.1-flash-1017-uncensored']){
+  const metadata=providerModelMetadata(id,gateway,fields);
+  expect(metadata.api_pricing).toMatchObject({currency:'CNY',reference_only:true,provider_multiplier:0.25,peak:{input:2},off_peak:{input:1}});
+  expect(metadata.release_date).toBeUndefined();
+  expect(metadata.official_context_window).toBeUndefined();
+  expect(estimateProviderApiCost(gateway,fields,id,at,tokens)?.amount).toBeCloseTo(0.455);
+  expect(estimateProviderApiCost(gateway,fields,id,'2026-11-23T12:00:00Z',tokens)?.amount).toBeCloseTo(0.2275);
+ }
+ for(const id of ['deepseek-v4.1-flashlight','deepseek-v4.1-flash2','deepseek-v4.1-flash-','deepseek-v4.1-unknown','other/deepseek-flash-dev']){
+  expect(providerModelMetadata(id,gateway).api_pricing).toBeUndefined();
+  expect(estimateProviderApiCost(gateway,fields,id,at,tokens)).toBeNull();
+ }
+ const variant='deepseek-v4.1-flash-1214-uncensored';
+ expect(estimateProviderApiCost(gateway,fields,'deepseek-v4-pro-0813',at,tokens)?.amount).toBeCloseTo(1.8375);
+ expect(providerModelMetadata(variant,official).api_pricing).toBeUndefined();
+ expect(estimateProviderApiCost(official,fields,variant,at,tokens)).toBeNull();
+});
+
+it('prefers exact and then longest DeepSeek tariffs in the applicable snapshot',()=>{
+ const gateway='https://gateway.example/v1',id='deepseek-v4.1-flash-1214-uncensored';
+ const tariff=(input:number)=>({bands:[{rates:{input,cached:0,output:0}},{rates:{input:input/2,cached:0,output:0}}]});
+ const models={'deepseek-flash':tariff(2),'deepseek-v4.1-flash-1214':tariff(4)};
+ const first=epoch('2026-11-23T01:00:00Z'),second=first+1000;
+ const insert=getDb().prepare('INSERT INTO agent_model_pricing VALUES (?,?,?,?)');
+ insert.run('deepseek',first,first,JSON.stringify({models}));
+ insert.run('deepseek',second,second,JSON.stringify({models:{...models,[id]:tariff(6)}}));
+ initModelPricing();
+ const price=(model:string,time:number)=>estimateProviderApiCost(gateway,undefined,model,new Date(time).toISOString(),tokens)?.amount;
+ expect(price(id,first)).toBe(2);
+ expect(price(id,second)).toBe(3);
+ expect(price(id+'-custom',second)).toBe(3);
+ expect(providerModelMetadata(id+'-custom',gateway).api_pricing?.peak?.input).toBe(6);
+ const router='https://openrouter.ai/api/v1',variant='deepseek/'+id+'-custom';
+ insert.run('openrouter',first,first,JSON.stringify({models:{[variant]:{bands:[tariff(8).bands[0]]}}}));
+ initModelPricing();
+ const fields={providerRateMultiplier:'0.25'};
+ expect(providerModelMetadata(variant,router,fields).provider_pricing?.bands?.[0].rates.input).toBe(8);
+ expect(estimateProviderApiCost(router,fields,variant,new Date(second).toISOString(),tokens)).toMatchObject({unit:'USD',amount:4,multiplier:1});
+});
+
 it('recognizes only confirmed Claude text-generation families as image-capable',()=>{
  expect(confirmedClaudeInputModalities('claude-fable-5')).toEqual(['text','image']);
  expect(confirmedClaudeInputModalities('claude-opus-4-5-20251101')).toEqual(['text','image']);

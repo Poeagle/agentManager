@@ -21,7 +21,8 @@ import {tokenFields} from '../../conversation-usage.js';
 import {creditRateDate,usdReferenceRateDate,estimateUsageCredits,estimateUsageBreakdown,estimateUsageUsd,estimateUsageUsdBreakdown} from './usage-credits.js';
 import {apiTariffAt,estimatePublicApiCost,pricingSnapshot,publicApiModel,type PricingBand,type PublicApiCatalog} from '../model-pricing.js';
 import {createHash} from 'node:crypto';
-import {deepseekCatalogModel,deepseekDay,deepseekOrigin,estimateDeepseekBreakdown} from '../deepseek-pricing.js';
+import {officialApiCatalog as officialEndpoint,officialModelId} from '../provider-pricing.js';
+import {deepseekCatalogModel,deepseekDay,deepseekOrigin,deepseekReferenceId,estimateDeepseekBreakdown,isOfficialDeepSeek} from '../deepseek-pricing.js';
 import {codexApiEstimate,codexApiPricing} from './statistics-cost.js';
 import type {TokenCostBreakdown} from '../types.js';
 import {initUsageProvenance,usageOrigins} from './usage-provenance.js';
@@ -430,15 +431,21 @@ function officialApiBands(catalog:OfficialApiCatalog,model:string,tier:string|nu
 function officialApiEstimates(id:string,timezone:string,rows:Array<Record<string,any>>,directoryFor:(path:string)=>{cwd:string}){
  const estimates=new Map<string,OfficialApiEstimate>(),tieredModels=new Map<string,Set<string|null>>();
  const now=Date.now(),rateAt=new Date(now).toISOString();
+ const pricing=codexApiPricing(id,id==='native'?cachedEngineBalance(id).auth_mode:null);
+ const gateway=pricing&&!officialEndpoint(pricing.fields.baseUrl)&&!isOfficialDeepSeek(pricing.fields.baseUrl);
+ const referenceModel=(model:string,at:string)=>gateway?deepseekReferenceId(officialModelId(model),Date.parse(at)):model;
  const key=(day:string,cwd:string,model:string|null)=>JSON.stringify([day,cwd,model]);
  const blank=()=>({amount:0,coverage:{covered:0,total:0},breakdown:{input:0,cache:0,output:0,reasoning:0 as number|null}});
  for(const row of rows){
   const estimateKey=key(row.day,row.cwd,row.model),estimate=estimates.get(estimateKey)??blank();
   estimate.coverage.total+=row.requests;
-  const catalog=officialApiCatalog(row.model),bands=row.model&&catalog?officialApiBands(catalog,row.model,row.tier,now):undefined;
+  const catalog=officialApiCatalog(row.model),at=row.at??rateAt;
+  // A gateway variant needs the receipt time to select its historical prefix and peak rate.
+  const model=catalog==='deepseek'&&row.at?referenceModel(row.model,at):row.model;
+  const bands=model&&catalog?officialApiBands(catalog,model,row.tier,now):undefined;
   if(bands?.length===1&&bands[0].max_input_tokens==null){
    // A single-band tariff is safe for the already grouped counters.
-   const cost=catalog?officialApiCost(catalog,row.model,row.at??rateAt,row,row.tier):null;
+   const cost=catalog?officialApiCost(catalog,model,at,row,row.tier):null;
    if(cost)addOfficialApiEstimate(estimate,cost,row.requests);
    else estimate.breakdown.reasoning=null;
   }else if(row.model&&(catalog==='deepseek'||bands?.length&&(bands[0].max_input_tokens!=null||bands.every(band=>band.min_input_tokens!=null)))){
@@ -450,16 +457,18 @@ function officialApiEstimates(id:string,timezone:string,rows:Array<Record<string
  }
  if(tieredModels.size){
   const models=[...tieredModels.keys()],placeholders=models.map(()=>'?').join(',');
-  const query=getDb().prepare(`SELECT day,cwd,model,tier,tokens FROM codex_usage_dedup_events WHERE account=? AND model IN (${placeholders}) AND day IN (SELECT value FROM json_each(?))`);
+  const query=getDb().prepare(`SELECT day,cwd,model,tier,tokens,at FROM codex_usage_dedup_events WHERE account=? AND model IN (${placeholders}) AND day IN (SELECT value FROM json_each(?))`);
   const selected=JSON.stringify([...new Set(rows.map(r=>r.day))]);
-  for(const event of query.iterate(id,...models,selected) as Iterable<{day:string;cwd:string;model:string;tier:string|null;tokens:string}>){
+  for(const event of query.iterate(id,...models,selected) as Iterable<{day:string;cwd:string;model:string;tier:string|null;tokens:string;at:string|null}>){
    if(!tieredModels.get(event.model)?.has(event.tier))continue;
    const tokens=JSON.parse(event.tokens) as Record<string,number|null>&{_timezone?:string};
    if((tokens._timezone??'UTC')!==timezone)continue;
    const cwd=directoryFor(event.cwd).cwd;
    const catalog=officialApiCatalog(event.model);
    const estimate=estimates.get(key(event.day,cwd,event.model));
-   const cost=catalog?officialApiCost(catalog,event.model,rateAt,tokens,event.tier):null;
+   const at=catalog==='deepseek'?event.at:rateAt;
+   const model=catalog==='deepseek'&&at?referenceModel(event.model,at):event.model;
+   const cost=catalog&&at?officialApiCost(catalog,model,at,tokens,event.tier):null;
    if(estimate&&cost)addOfficialApiEstimate(estimate,cost,1);
    else if(estimate)estimate.breakdown.reasoning=null;
   }

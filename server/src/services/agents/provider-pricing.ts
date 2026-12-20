@@ -1,6 +1,6 @@
 import type {StoredProvider} from './management-store.js';
 import {apiTariffAt,confirmedClaudeMetadata,estimatePublicApiCost,publicApiModel,pricingSnapshot,type PublicApiCatalog} from './model-pricing.js';
-import {deepseekCatalogModel,estimateDeepseekBreakdown,isOfficialDeepSeek} from './deepseek-pricing.js';
+import {deepseekCatalogModel,deepseekReferenceId,estimateDeepseekBreakdown,isOfficialDeepSeek} from './deepseek-pricing.js';
 import type {AgentModelMetadata} from './types.js';
 import {storedModelCapabilities,parseModelCapabilities} from './model-capabilities.js';
 
@@ -181,7 +181,10 @@ export function providerModelMetadata(model:string,base:unknown,fields?:Fields):
   const id=officialModelId(model),catalog=modelApiCatalog(id);
   const info=catalog?publicApiModel(catalog,id):deepseekCatalogModel(id);
   const confirmed=catalog==='claude'?confirmedClaudeMetadata(model):undefined;
-  const official=!!catalog&&catalog===officialApiCatalog(base)||isOfficialDeepSeek(base);
+  const endpoint=officialApiCatalog(base);
+  const official=!!catalog&&catalog===endpoint||isOfficialDeepSeek(base);
+  const reference=info?.api_pricing??(!official&&!endpoint&&id.startsWith('deepseek-')
+    ?deepseekCatalogModel(deepseekReferenceId(id))?.api_pricing:undefined);
   const provider=openRouterEndpoint(base)?publicApiModel('openrouter',model):undefined;
   const stored=storedModelCapabilities(fields?.modelCapabilities);
   const capabilities=Object.hasOwn(stored,model)?stored[model]:undefined;
@@ -193,7 +196,7 @@ export function providerModelMetadata(model:string,base:unknown,fields?:Fields):
     official_context_window:officialWindow,
     context_window:capabilities?.context_window??provider?.context_window??officialWindow,
     input_modalities:capabilities?.input_modalities??provider?.input_modalities??officialInputs,
-    api_pricing:info?{...info.api_pricing,reference_only:!official,provider_multiplier:official?1:provider?undefined:modelRate(fields,model)??(fields?.providerRateMultiplier?Number(fields.providerRateMultiplier):undefined)}:undefined,
+    api_pricing:reference?{...reference,reference_only:!official,provider_multiplier:official?1:provider?undefined:modelRate(fields,model)??(fields?.providerRateMultiplier?Number(fields.providerRateMultiplier):undefined)}:undefined,
     provider_pricing:provider?.api_pricing,
     provider_billing:providerBillingMetadata(fields),
   };
@@ -219,7 +222,8 @@ export function estimateProviderApiCost(base:unknown,fields:Fields|undefined,mod
   const useDeepseek=deepseek||!official&&!useProvider&&id.startsWith('deepseek-');
   const estimate=useProvider?estimatePublicApiCost('openrouter',model,at,tokens,cacheWrites):
     catalog&&!useDeepseek?estimatePublicApiCost(catalog,id,at,tokens,cacheWrites):null;
-  const breakdown=useDeepseek?(cacheWrites?.some(Boolean)?null:estimateDeepseekBreakdown(id,epoch,tokens)):estimate?.breakdown;
+  const priceId=useDeepseek&&!deepseek?deepseekReferenceId(id,epoch):id;
+  const breakdown=useDeepseek?(cacheWrites?.some(Boolean)?null:estimateDeepseekBreakdown(priceId,epoch,tokens)):estimate?.breakdown;
   if(!breakdown)return null;
   const version=versions(fields).find(entry=>entry.at<=epoch);
   const providerRate=version?.providerRate;

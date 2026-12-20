@@ -81,6 +81,8 @@ export function buildAgentModelCatalog(sources:Array<{agent:string;providers:Age
    if(confirmedWindow&&!providerMetadata.official_context_window)providerMetadata.official_context_window=confirmedWindow;
    if(confirmedWindow&&!providerMetadata.context_window)providerMetadata.context_window=confirmedWindow;
    const metadata=mergeMetadata(config,providerMetadata);
+   // A gateway price inferred from a DeepSeek prefix does not verify the variant itself.
+   if(officialModelId(model).startsWith('deepseek-')&&!metadata.canonical_model)continue;
    if(!hasOfficialModelMetadata(metadata)&&!confirmedClaudeInputModalities(model))continue;
    const canonical=canonicalModelName(model,metadata),vendor=modelVendor(canonical),key=`${vendor}\u0000${canonical}`;
    const current=entries.get(key);

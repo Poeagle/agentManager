@@ -50,6 +50,18 @@ export function canonicalDeepSeekModel(model:string|null){
  return model;
 }
 
+// Gateway suffixes can include both a build and a variant. Only a complete
+// model ID at a hyphen boundary can supply a reference price.
+export function deepseekReferenceId(model:string,at=Infinity):string {
+ if(model.length>256||!/^deepseek-[\w.]+(?:-[\w.]+)*$/.test(model))return model;
+ let candidate=model;
+ while(candidate.startsWith('deepseek-')){
+  if(modelTariff(candidate,at))return candidate;
+  candidate=candidate.slice(0,candidate.lastIndexOf('-'));
+ }
+ return model;
+}
+
 export function deepseekModelPricing(baseUrl:unknown,model:string){
  if(!isOfficialDeepSeek(baseUrl))return null;
  return deepseekCatalogModel(model);

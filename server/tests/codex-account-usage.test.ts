@@ -615,7 +615,7 @@ it('prices official models used through an API Provider without inventing unknow
  expect(models.get('private-model')).toMatchObject({estimated_usd:null,usd_coverage:{covered:0,total:1}});
 });
 
-it('prices a known gateway model through the provider multiplier in API usage',async()=>{
+it.each(['deepseek-v4.1-flash','deepseek-v4.1-flash-1214-uncensored'])('prices %s through the provider multiplier in API usage',async(id)=>{
  vi.useFakeTimers();vi.setSystemTime(new Date('2026-11-23T01:30:00Z'));
  initModelPricing();
  const pricing=`| 模型 | 模型 | 模型 | deepseek-flash(1) |
@@ -629,13 +629,16 @@ it('prices a known gateway model through the provider multiplier in API usage',a
 
 北京时间周一至周五（不含中国法定节假日）9:00 - 12:00、14:00 - 18:00 为高峰时段。`;
  await refreshModelPricing(async url=>String(url)===pricingSources.deepseek?new Response(pricing):new Response('',{status:404}));
- const provider={id:'xindu',name:'xindu',kind:'responses',enabled:true,fields:{codexHome:'/tmp/provider-multiplier-cost',models:['deepseek-v4.1-flash'],baseUrl:'https://xindu.example/v1',providerRateMultiplier:'0.25'}};
+ const provider={id:'xindu',name:'xindu',kind:'responses',enabled:true,fields:{codexHome:'/tmp/provider-multiplier-cost',models:[id],baseUrl:'https://xindu.example/v1',providerRateMultiplier:'0.25'}};
  updateAgentManagement('codex',()=>({defaults:{},providers:[provider]}));
  const tokens={input_tokens:1000000,cached_input_tokens:500000,output_tokens:100000,reasoning_output_tokens:0,total_tokens:1100000};
- const event={key:'a'.repeat(64),day:'2026-11-23',hour:'2026-11-23T01:00:00+00:00',at:'2026-11-23T01:30:00.000Z',cwd:'/project',model:'deepseek-v4.1-flash',tier:'default',provider:'xindu',tokens};
+ const event={key:'a'.repeat(64),day:'2026-11-23',hour:'2026-11-23T01:00:00+00:00',at:'2026-11-23T01:30:00.000Z',cwd:'/project',model:id,tier:'default',provider:'xindu',tokens};
  respond([],{events:[event]});
  await collectAccountUsage('provider:xindu');
+ if(id.endsWith('-uncensored'))vi.setSystemTime(new Date('2026-11-23T12:30:00Z'));
  const model=cachedAccountUsage('provider:xindu').rows[0].models[0];
+ expect(model.model).toBe(id);
+ expect(model.estimated_usd).toBeCloseTo(1.82);
  expect(model.api_cost).toMatchObject({amount:0.455,coverage:{covered:1,total:1}});
  expect(model.api_cost?.breakdown?.input).toBeCloseTo(0.25,10);
  expect(model.api_cost?.breakdown?.cache).toBeCloseTo(0.005,10);

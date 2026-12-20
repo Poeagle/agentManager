@@ -30,7 +30,7 @@ function provider(id:string,name:string,models:string[],baseUrl:string):AgentPro
 it('aggregates verified official models, de-duplicates same vendor/model, and omits opaque aliases',()=>{
  const models=buildAgentModelCatalog([
   {agent:'claude',providers:[provider('deepseek-a','DeepSeek A',['deepseek-v4.1-flash'],'https://api.deepseek.com/v1')]},
-  {agent:'codex',providers:[provider('deepseek-b','DeepSeek B',['deepseek-v4.1-flash','custom-model'],'https://gateway.example/v1')]},
+  {agent:'codex',providers:[provider('deepseek-b','DeepSeek B',['deepseek-v4.1-flash','deepseek-v4.1-flash-1214-uncensored','custom-model'],'https://gateway.example/v1')]},
  ]);
  expect(models).toHaveLength(1);
  expect(models[0]).toMatchObject({

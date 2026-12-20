@@ -108,6 +108,7 @@ describe('persisted session statistics',()=>{
     expect(readSessionUsageIntervals(api)).toEqual(saved);
   });
   it.each([
+    {model:'deepseek-v4.1-flash-1214-uncensored',url:'https://gateway.example/v1',unit:'CNY',costs:[0.00616,0.0142,0.01836,0.06712]},
     {model:'deepseek-flash',url:'https://api.deepseek.com/v1',unit:'CNY',costs:[0.00616,0.0142,0.01836,0.06712]},
     {model:'grok-4.7',url:'https://gateway.example/v1',unit:'USD',costs:[0.0084,0.0174,0.0222,0.0804]},
   ])('reconciles $model receipts across adjacent Progress groups, duplicate delivery and Final after reopening',async({model,url,unit,costs})=>{
@@ -344,6 +345,19 @@ describe('persisted session statistics',()=>{
     expect(extra?.unit).toBe('CNY');
     expect(extra?.amount).toBeCloseTo(9000*(2-0.04)/1e6,12);
     expect(drops.find(drop=>drop.current.request_id==='fourth')?.extra_cost?.amount).toBeCloseTo((-500*2-3500*0.04)/1e6,12);
+  });
+
+  it('applies the DeepSeek gateway reference to Claude receipts while preserving the model ID',async()=>{
+    initModelPricing();
+    const model='deepseek-v4.1-flash-1017-uncensored';
+    createClaudeProvider({id:'gateway',apiKey:'fixture-key',fields:{baseUrl:'https://gateway.example/v1',models:[model]}});
+    const context=agentContext({...claude.session,agent_environment_id:'claude-provider:gateway'});
+    await writeFile(file,JSON.stringify({timestamp:stamp(1),type:'assistant',message:{
+      id:'gateway-reply',role:'assistant',model,stop_reason:'end_turn',content:[{type:'text',text:'Answer'}],
+      usage:{input_tokens:500000,cache_read_input_tokens:500000,cache_creation_input_tokens:0,output_tokens:100000},
+    }})+'\n');
+    await updateSessionFacts(context,file);
+    expect(readSessionMetadata(context)?.latest).toMatchObject({dimensions:{model},cost:{unit:'CNY',amount:1.82,complete:true}});
   });
 
   it.each([[22737,0,0.0541672],[0,22737,0.0882727]])('includes Claude cache writes at both TTLs',async(short,long,expected)=>{
