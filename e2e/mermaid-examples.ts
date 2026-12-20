@@ -1,0 +1,212 @@
+// Keep diagrams small enough to diagnose from one screenshot. Counts refer to
+// rendered arrows (including shared inlets), not the number of source edges.
+export const diagramExamples = [
+  { name: '跨层调用与共享存储', nodes: 5, tips: 4, source: `flowchart TD
+    subgraph Front[接入层]
+      A[API 网关]
+    end
+    subgraph Service[业务层]
+      B[订单服务] & C["行情服务<br/>Streaming API"] & D[风控]
+    end
+    A -->|请求| B & C & D
+    B & C & D -->|写入| E[(事件库)]` },
+  { name: '双向同步与异步通知', nodes: 4, tips: 3, source: `flowchart LR
+    A[桌面客户端] <-->|同步| B[网关]
+    B --> C[(主库)]
+    B -.->|变更通知| D[订阅端]` },
+  { name: '嵌套服务与独立通道', nodes: 5, tips: 4, source: `flowchart LR
+    subgraph Client[客户端]
+      A[工作台]
+    end
+    subgraph Cloud[服务集群]
+      B[接入服务]
+      subgraph Core[内部服务]
+        C[执行引擎]
+        D[审计日志]
+      end
+    end
+    A --> B
+    B -->|任务| C
+    B -->|操作记录| D
+    C --> E[(结果库)]` },
+  { name: '五路分发与汇合', nodes: 7, tips: 6, source: `flowchart TD
+    A[分区调度] --> B[华东] & C[华南] & D[华北] & E[西南] & F[西北]
+    B & C & D & E & F --> G[聚合结果]` },
+  { name: '多源汇入与并行订阅', nodes: 6, tips: 3, source: `flowchart LR
+    A[交易事件] & B[行情快照] & C[系统日志] -->|发布| D[消息总线]
+    D -->|消费| E[指标计算] & F[数据归档]` },
+  { name: '云端存储拓扑', services: 3, source: `architecture-beta
+    group api(cloud)[Cloud]
+    service db(database)[Database] in api
+    service app(server)[Server] in api
+    service disk(disk)[Storage] in api
+    db:R -- L:app
+    app:R -- L:disk` },
+  { name: '跨区复制', services: 4, source: `architecture-beta
+    group primary(cloud)[Primary]
+    group backup(cloud)[Replica]
+    service app(server)[Writer] in primary
+    service db(database)[Source] in primary
+    service mirror(database)[Mirror] in backup
+    service reader(server)[Reader] in backup
+    app:B -- T:db
+    db:R --> L:mirror
+    mirror:T -- B:reader` },
+  { name: '跨组异高节点', nodes: 4, tips: 3, fork: [0, 1], source: `flowchart TD
+    subgraph Source[编排层]
+      A[任务编排]
+    end
+    subgraph Workers[执行层]
+      B[在线执行]
+      C["批量执行<br/>定时调度"]
+      subgraph Storage[持久层]
+        D[结果存储]
+      end
+    end
+    A -->|分配任务| B & C
+    B & C --> D` },
+  { name: '条件分支与合流', nodes: 5, tips: 4, source: `flowchart TD
+    A([提交]) --> B{已缓存?}
+    B -->|是| C[读取缓存]
+    B -->|否| D[查询数据库]
+    C & D --> E([返回])` },
+  { name: '重试与退出', fork: [1, 2], nodes: 5, tips: 5, source: `flowchart LR
+    A[发送] --> B{成功?}
+    B -->|是| C[完成]
+    B -->|否| D{还有次数?}
+    D -->|重试| A
+    D -->|耗尽| E[告警]` },
+  { name: '长中文与数字后缀', nodes: 3, tips: 2, source: `flowchart TD
+    A[读取行情数据与历史快照版本 20261221] -->|分批推送| B["写入分布式表<br/>batch_size = 1024"]
+    B --> C[核对累计写入记录数和校验结果]` },
+  { name: '逆向审批', nodes: 4, tips: 3, source: `flowchart RL
+    A[申请] --> B{金额超过限额?}
+    B -->|超过| C[人工审批]
+    B -->|未超过| D[自动通过]` },
+  { name: '自下而上汇报', nodes: 4, tips: 2, source: `flowchart BT
+    A[监控] & B[巡检] -->|异常| C[告警中心]
+    C --> D[值班人员]` },
+  { name: '旁路与降级', nodes: 4, tips: 4, source: `flowchart TD
+    A[请求] --> B[处理]
+    B --> C[校验]
+    C --> D[返回]
+    A -.->|快速降级| D` },
+  { name: '多层分支与嵌套合流', nodes: 7, tips: 6, source: `flowchart TD
+    A[导入] --> B{格式有效?}
+    B -->|是| C{存在记录?}
+    B -->|否| D[拒绝]
+    C -->|是| E[更新]
+    C -->|否| F[新增]
+    E & F --> G[提交]` },
+  { name: '并行校验与独立出口', nodes: 6, tips: 5, source: `flowchart LR
+    A[接收数据] --> B[校验格式] & C[校验权限]
+    B --> D[格式报告]
+    C --> E[权限报告]
+    D & E --> F[汇总]` },
+  { name: '编号与激活', messages: 4, source: `sequenceDiagram
+    autonumber
+    participant U as 用户
+    participant S as 订单服务
+    participant D as 数据库
+    U->>+S: 提交订单
+    S->>+D: 保存明细
+    D-->>-S: 返回编号
+    S-->>-U: 提交成功` },
+  { name: '条件与跨列注释', messages: 3, source: `sequenceDiagram
+    actor U as 读者
+    participant S as 检索服务
+    U->>S: 查询
+    Note over U,S: 按当前权限过滤
+    alt 有匹配
+      S-->>U: 返回列表
+    else 无匹配
+      S-->>U: 空结果
+    end` },
+  { name: '循环与自调用', messages: 4, source: `sequenceDiagram
+    participant A as 调度器
+    participant B as 工作线程
+    A->>B: 下发任务
+    loop 每个分区
+      B->>B: 校验并处理当前批次
+      B-->>A: 汇报进度
+    end
+    B-->>A: 完成` },
+  { name: '并发与可选步骤', messages: 5, source: `sequenceDiagram
+    participant A as 主服务
+    participant B as 缓存
+    participant C as 存储
+    par 热数据
+      A->>B: 查询缓存
+      B-->>A: 缓存结果
+    and 历史数据
+      A->>C: 查询历史
+      C-->>A: 历史结果
+    end
+    opt 需要刷新
+      A->>B: 更新
+    end` },
+  { name: '长消息与多行参与者', messages: 2, source: `sequenceDiagram
+    participant A as 数据接入服务<br/>Ingestion
+    participant B as 分布式存储引擎<br/>Storage
+    A->>B: 提交包含时间戳、分区键及成交金额的批次 20261221
+    B-->>A: 确认提交<br/>返回写入行数` },
+  { name: '重复请求与侧边注释', messages: 4, source: `sequenceDiagram
+    participant A as 客户端
+    participant B as 消息队列
+    Note left of A: 网络恢复
+    A->>B: 请求
+    A->>B: 请求
+    Note right of B: 按编号去重
+    B-->>A: 已接收
+    B-->>A: 已接收` },
+  { name: '嵌套重试与中止', messages: 3, source: `sequenceDiagram
+    participant A as 调度器
+    participant B as 服务
+    loop 最多三次
+      A->>B: 发送请求
+      alt 已成功
+        B-->>A: 返回结果
+      else 超时
+        B-->>A: 稍后重试
+      end
+    end` },
+  { name: '跨列异步消息', messages: 5, source: `sequenceDiagram
+    participant A as 客户端
+    participant B as 事件队列
+    participant C as 执行服务
+    participant D as 存储
+    A-)B: 发布事件
+    B-)C: 触发执行
+    C->>D: 持久化
+    D-->>C: 确认
+    C--)A: 直接通知客户端` },
+  { name: 'Kubernetes 控制平面', nodes: 8, tips: 3, dependencies: 6, source: `flowchart TB
+    subgraph "用户"
+        USER["kubectl apply"]
+    end
+
+    subgraph "控制平面 (Control Plane)"
+        API["API Server<br/>唯一入口 · 认证 · 校验"]
+        ETCD["etcd<br/>存储所有资源状态"]
+        SCHED["Scheduler<br/>决定 Pod 调度到哪"]
+        CM["Controller Manager<br/>运行所有控制器<br/>(ReplicaSet, HPA, Deployment...)"]
+        API --> ETCD
+        SCHED --> API
+        CM --> API
+    end
+
+    subgraph "工作节点 (Worker Nodes)"
+        KUBELET["kubelet<br/>节点代理 · 管理本机 Pod"]
+        CRI["containerd/CRI-O<br/>实际跑容器"]
+        PROXY["kube-proxy<br/>Service 负载均衡"]
+        KUBELET --> CRI
+    end
+
+    USER -->|写入期望状态| API
+    API -->|存储| ETCD
+    SCHED -->|查询未调度 Pod| API
+    SCHED -->|绑定到节点| API
+    KUBELET -->|watch Pod 变化| API
+    KUBELET -->|启动/停止容器| CRI
+    CM -->|持续对比期望vs实际| API` },
+] as const;

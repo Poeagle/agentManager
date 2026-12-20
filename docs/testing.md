@@ -106,6 +106,8 @@ limits concurrency while running the complete component suite and thresholds.
 
 ### Targeted delivery checks
 
+- For Mermaid rendering changes, run `npm run test:e2e -- e2e/mermaid-rendering.spec.ts`. Add the original failing source to `e2e/mermaid-examples.ts` with the expected visible node, arrow or message counts. The gallery checks both themes and the conversation at 320, 390 and 1280 px. Review the corresponding SVG and PNG files in the Playwright output for spacing, unnecessary bends and label ownership. Add a focused assertion for each new failure before changing the renderer.
+
 - Channel binding changes use `PlatformAiPanel.test.tsx` for the administrator selecting another account and the delegated member bound to their own account. `channel-workspace.test.ts` checks server enforcement, and `platform-ai.spec.ts` exercises the member's actual Channels entry.
 - Codex quota or reset changes run the account regression entry in [Codex regressions](codex-regressions.md#执行入口). In `workspace-header-accounts.spec.ts`, assert the brief Provider readout and card count after one redemption, then assert the two-decimal account window when the brief snapshot is unavailable. `usage-periods.spec.ts` also checks detail precision at desktop and mobile widths.
 - Shared conversation toolbar changes run `conversation-scheduled-card.spec.ts` for Projects and `platform-ai.spec.ts` for Channels. Check the displayed actions on one row after refresh. At 390 px, Projects retains sharing and scheduling, and Channels retains search, deliverables, outline, scheduling and settings. The Channels cases also check clipping with long daily usage.

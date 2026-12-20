@@ -67,24 +67,33 @@ export function joinRank(layout: Layout, routes: Route[], branches: Route[], end
   const depth = (p: Point) => direction * (face - p[along]);
   const point = (d: number, v: number) => horizontal
     ? { x: face - direction * d, y: v } : { x: v, y: face - direction * d };
-  const offset = (r: Route) => r.points[0][across];
+
   // Unequal cards in one rank can share a centerline but not a face.
   // Fit the bar before the nearest card and check each arm to its own face.
   const rank = Math.min(...branches.map(r => depth(r.points[0])));
   const span = horizontal ? 'width' : 'height';
-  if (branches.some(r => depth(r.points[0]) - rank >= 0.1)) {
+  const caption = branches[0].label?.textContent;
+  const shared = branches.every(r => r.label?.textContent === caption);
+  // When labelled inlets already turn on one line, reuse that line as
+  // a shared bar. Keep every upstream turn and its label in place.
+  const inlets = !shared && endpoint === 'target';
+  const turn = depth(branches[0].points.at(-2)!);
+  if (inlets && (!layout.frames.length || !branches.every(({points, label}) => label?.textContent
+    && points.length >= 4 && Math.abs(depth(points.at(-2)!) - turn) < 0.1
+    && Math.abs(depth(points.at(-3)!) - turn) < 0.1 && depth(points.at(-4)!) > turn + 12))) return false;
+  // Distinct captions stay on their own arms, so a staggered decision
+  // can use the same bar when every corridor to its endpoint is clear.
+  if (shared && branches.some(r => depth(r.points[0]) - rank >= 0.1)) {
     const centers = branches.map(r => {
       const card = layout.nodes.find(box => contains(box, r.points[0]));
       return card ? card[along] + card[span] / 2 : NaN;
     });
     if (!centers.every(v => Math.abs(v - centers[0]) < 0.1)) return false;
   }
-  const caption = branches[0].label?.textContent;
-  const shared = branches.every(r => r.label?.textContent === caption);
-  if (!shared && endpoint === 'target') return false;
   if (rank < 39.9 || !branches.every(({points, target}) => !target
     && Math.abs(points[0][across] - points[1][across]) < 0.1
     && points.every((p, i) => !i || depth(p) <= depth(points[i - 1]) + 0.1))) return false;
+  const offset = (r: Route) => r.points[inlets ? r.points.length - 3 : 0][across];
   branches.sort((a, b) => offset(a) - offset(b));
   if (branches.some((r, i) => i && offset(r) - offset(branches[i - 1]) < 8)) return false;
   const first = branches[0], last = branches.at(-1)!;
@@ -93,6 +102,15 @@ export function joinRank(layout: Layout, routes: Route[], branches: Route[], end
   for (const frame of layout.frames) {
     const atFace = contains(frame, point(0, center));
     const arms = branches.filter(r => contains(frame, r.points[0])).length;
+    if (inlets && !atFace) {
+      obstacles.push(frame);
+      continue;
+    }
+    if (inlets) {
+      const edge = depth(frame);
+      far = Math.min(far, Math.max(edge, edge - direction * frame[span]));
+      continue;
+    }
     if (arms && arms !== branches.length) return false;
     if (!atFace && !arms) obstacles.push(frame);
     if (atFace === !!arms) continue;
@@ -102,12 +120,17 @@ export function joinRank(layout: Layout, routes: Route[], branches: Route[], end
   }
   const space = Math.max(...branches.map(r => r.label?.getBBox()[span] ?? 0)) + 12;
   const middleDepth = (near + far) / 2;
-  const bend = shared ? Math.max(middleDepth, near + (caption ? space : 0)) : Math.min(middleDepth, far - space);
+  let bend = Math.min(middleDepth, far - space);
+  if (shared) bend = Math.max(middleDepth, near + (caption ? space : 0));
+  if (inlets) bend = turn;
   if (!shared && bend < near + 6) return false;
   if (bend < 14 || far - bend < 12 || rank - bend < 16) return false;
 
   for (const route of routes) {
-    if (branches.includes(route)) continue;
+    if (branches.includes(route)) {
+      if (inlets) obstacles.push(measure(route.label!).box);
+      continue;
+    }
     obstacles.push(...segments(route.points));
     if (route.label?.isConnected) obstacles.push(measure(route.label).box);
   }
@@ -121,23 +144,24 @@ export function joinRank(layout: Layout, routes: Route[], branches: Route[], end
     && branches.every(r => Math.abs(offset(r) - v) < 0.1 || Math.abs(offset(r) - v) >= 10)
     && clear(point(6, v), point(bend, v))
     && clear(point(bend, Math.min(v, offset(first))), point(bend, Math.max(v, offset(last)))));
-  if (port === undefined || branches.some(r => !clear(point(bend, offset(r)), point(depth(r.points[0]) - 6, offset(r))))) return false;
+  if (port === undefined) return false;
+  if (!inlets && branches.some(r => !clear(point(bend, offset(r)), point(depth(r.points[0]) - 6, offset(r))))) return false;
 
   // Only the outer arms draw the bar. Prefer a straight path through the
   // junction so a small port offset never creates a kink in the shaft.
   const through = branches.find(r => Math.abs(offset(r) - port) < 0.1);
   const owner = through ?? (offset(first) < port ? first : last);
   for (const route of branches) {
-    const points = [route.points[0]];
+    const points = inlets ? route.points.slice(0, -3) : [route.points[0]];
     if (route !== through) {
       points.push(point(bend, offset(route)));
       if ((route === first && offset(route) < port) || (route === last && offset(route) > port)) points.push(point(bend, port));
     }
     if (route === owner) points.push(point(0, port));
-    if (!shared && route.label) {
+    if (!inlets && !shared && route.label) {
       const p = point((bend + far) / 2, offset(route));
       route.label.setAttribute('transform', 'translate(' + p.x + ',' + p.y + ')');
-    } else if (caption && route.label) {
+    } else if (shared && caption && route.label) {
       route.path.setAttribute('aria-label', caption);
       if (route !== owner) route.label.remove();
       else {

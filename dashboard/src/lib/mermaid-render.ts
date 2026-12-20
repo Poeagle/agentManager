@@ -40,9 +40,44 @@ async function loadStandalone(manual: boolean): Promise<Mermaid> {
 let sequence=0;
 let queue:Promise<unknown>=Promise.resolve();
 const cache=new Map<string,string>();
+const maxEdges = 300;
 export function isMermaidCode(source:string,language='') {
   const name=language.toLowerCase();if(name==='mermaid')return true;if(name&&!['text','txt','plaintext'].includes(name))return false;
   return /^(?:(?:flowchart|graph)\s+(?:TD|TB|BT|LR|RL)\b|(?:xychart(?:-beta)?(?:[ \t]+(?:horizontal|vertical))?|sequenceDiagram|classDiagram|stateDiagram(?:-v2)?|erDiagram|gantt|pie|mindmap|timeline|gitGraph|journey)\s*(?:$|\n))/i.test(source.trimStart());
+}
+
+// Interrupt vertical connectors only behind labels. A text halo
+// still leaves a line between characters, especially inside loop headings.
+function clearVerticalLabels(diagram: SVGSVGElement) {
+  const labels = [...diagram.querySelectorAll('text.messageText, text.loopText, text.sectionTitle, g.architecture-service text')]
+    .map(label => label.getBoundingClientRect()).sort((a, b) => a.top - b.top);
+  const lines = diagram.querySelectorAll<SVGGeometryElement>('line.actor-line, .architecture-edges path.edge');
+  for (const [index, line] of lines.entries()) {
+    const bounds = line.getBoundingClientRect();
+    if (bounds.width || !bounds.height) continue;
+    const hits = labels.filter(box => box.left - 2 < bounds.x && bounds.x < box.right + 2
+      && box.top < bounds.bottom && box.bottom > bounds.top);
+    if (!hits.length) continue;
+    const clip = document.createElementNS('http://www.w3.org/2000/svg', 'clipPath');
+    clip.id = `${diagram.id}-connector-${index}`;
+    const {x, y, height} = line.getBBox();
+    const scale = height / bounds.height;
+    let start = bounds.top;
+    for (const box of [...hits, bounds]) {
+      const end = box === bounds ? bounds.bottom : box.top - 2;
+      if (end - start >= 4) {
+        const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+        rect.setAttribute('x', String(x - 4));
+        rect.setAttribute('width', '8');
+        rect.setAttribute('y', String(y + (start - bounds.top) * scale));
+        rect.setAttribute('height', String((end - start) * scale));
+        clip.append(rect);
+      }
+      start = Math.max(start, box.bottom + 2);
+    }
+    diagram.append(clip);
+    line.setAttribute('clip-path', `url(#${clip.id})`);
+  }
 }
 
 // Neo reserves an icon band even on plain sequence participants. Trim
@@ -67,6 +102,7 @@ function compactSequence(diagram: SVGSVGElement, box: number[]) {
   for (const message of diagram.querySelectorAll<SVGTextElement>('text.messageText[y]')) {
     message.setAttribute('y', String(message.y.baseVal.getItem(0).value - 3));
   }
+  clearVerticalLabels(diagram);
   const bounds = diagram.getBBox();
   if (bounds.height <= 0) return;
   box[1] = bounds.y - 10;
@@ -104,6 +140,10 @@ function intrinsicSvg(svg:string, container:HTMLElement, diagramType:string, tig
   if (state) {
     centerStateLabels(diagram);
     offsetFlowchartLabels(diagram, box);
+  }
+  if (diagramType === 'architecture') {
+    container.append(diagram);
+    clearVerticalLabels(diagram);
   }
   if (diagramType === 'sequence') compactSequence(diagram, box);
   if (diagramType === 'flowchart-v2') {
@@ -170,7 +210,7 @@ async function layout(mermaid: Mermaid, source: string, dark: boolean, minNodeWi
     securityLevel: 'strict',
     suppressErrorRendering: true,
     maxTextSize: 40000,
-    maxEdges: 300,
+    maxEdges,
     theme: dark ? 'redux-dark' : 'redux',
     look: 'neo',
     themeVariables: { xyChart: { plotColorPalette: dark
@@ -217,6 +257,60 @@ async function layout(mermaid: Mermaid, source: string, dark: boolean, minNodeWi
   }
 }
 
+// A grouped architecture often declares a dependency inside its subgraph
+// and describes the same dependency again below. Bundle only plain arrows
+// between named nodes. Preserve edge indices for styled or complex syntax.
+function bundleDependencies(source: string) {
+  if (!/^(?:flowchart|graph)\s+(?:TD|TB|BT|LR|RL)\b/.test(source.trimStart()) || !/^\s*subgraph\s/m.test(source)) return source;
+  const lines = source.split('\n');
+  const nodes = new Set<string>();
+  const edges = new Map<string, {index: number; label?: string; nested: boolean}[]>();
+  let depth = 0;
+  let count = 0;
+  for (const [index, raw] of lines.entries()) {
+    const line = raw.trim();
+    if (!line || line.startsWith('%%')) continue;
+    if (/^subgraph\s+[^;]+$/.test(line)) {
+      depth++;
+      continue;
+    }
+    if (line === 'end') {
+      depth--;
+      continue;
+    }
+    if (/^(?:flowchart|graph|direction)\s+\w+$/.test(line)) continue;
+    const node = line.match(/^([\w-]+)\[(?:"[^"]*"|[^"\]]*)\]$/);
+    if (node) {
+      nodes.add(node[1]);
+      continue;
+    }
+    const match = line.match(/^([\w-]+)\s*-->\s*(?:\|([^|<>"`]+)\|\s*)?([\w-]+)$/);
+    count++;
+    if (!match || count > maxEdges) return source;
+    const [, from, label, to] = match;
+    // Removing an implicit node declaration could move it out of its group.
+    if (from === to || !nodes.has(from) || !nodes.has(to)) continue;
+    const key = from + ' --> ' + to;
+    const group = edges.get(key) ?? [];
+    group.push({index, label, nested: depth > 0});
+    edges.set(key, group);
+  }
+  if (depth !== 0) return source;
+  for (const group of edges.values()) {
+    const declarations = group.filter(edge => edge.nested && !edge.label);
+    const descriptions = group.filter(edge => !edge.nested && edge.label);
+    if (declarations.length !== 1 || !descriptions.length || group.length !== descriptions.length + 1) continue;
+    const labels = descriptions.map(edge => edge.label!);
+    // A tall combined label can cover the adjacent rank.
+    if (new Set(labels).size !== labels.length || labels.length > 4) continue;
+    lines[declarations[0].index] = '';
+    const first = descriptions[0].index;
+    lines[first] = lines[first].replace(/\|[^|]+\|/, () => `|${labels.join('<br/>')}|`);
+    for (const edge of descriptions.slice(1)) lines[edge.index] = '';
+  }
+  return lines.join('\n');
+}
+
 async function draw(mermaid: Mermaid, source: string, dark: boolean) {
   let best = await layout(mermaid, source, dark, compactWidth);
   const wrappingWidth = wrapWidth + Math.min(48, best.extra);
@@ -250,7 +344,7 @@ export function renderMermaid(source: string, dark: boolean, manual = false): Pr
     return Promise.reject(new MermaidSourceError('图表不支持加载外部图片，请使用文字节点。'));
   }
   // Document directives must not override application security or inject CSS.
-  const clean = quoteXYCategories(cleanMermaidSource(source));
+  const clean = bundleDependencies(quoteXYCategories(cleanMermaidSource(source)));
   const key = JSON.stringify([clean, dark]);
   const saved = cache.get(key);
   if (saved) return Promise.resolve(saved);

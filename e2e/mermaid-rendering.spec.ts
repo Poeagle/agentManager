@@ -1,3 +1,4 @@
+import { diagramExamples } from './mermaid-examples';
 import {test,expect,type Locator,type Page} from '@playwright/test';
 import {mkdirSync,writeFileSync,readFileSync,rmSync} from 'fs';
 import {join} from 'path';
@@ -1512,5 +1513,208 @@ test('Mermaid keeps Chinese queue events clear of state transitions', async ({ p
       return [...hits];
     });
     expect.soft(collisions, `${width}px`).toEqual([]);
+  }
+});
+
+for (const dark of [false, true]) {
+  test(`Mermaid visual gallery protects labels, paths and messages in ${dark ? 'dark' : 'light'} mode`, async ({page}, info) => {
+    const diagram = await routeDiagram(page);
+    for (const [index, example] of diagramExamples.entries()) {
+      const {name, source} = example;
+      const result = await diagram(source, dark);
+      const svg = page.locator('body > svg');
+      const report = await svg.evaluate((root: SVGSVGElement, dark) => {
+        document.body.style.background = dark ? '#111113' : '#fff';
+        const frame = root.getBoundingClientRect();
+        const problems: string[] = [];
+        const all = (selector: string) => [...root.querySelectorAll<SVGGraphicsElement>(selector)];
+        const text = all('text').filter(t => t.getBoundingClientRect().width && !t.closest('defs'));
+        const name = (el: Element) => el.textContent?.trim() || el.id;
+        function inside(a: DOMRect, b: DOMRect) {
+          return a.left >= b.left - 1 && a.right <= b.right + 1 && a.top >= b.top - 1 && a.bottom <= b.bottom + 1;
+        }
+        for (const [i, item] of text.entries()) {
+          const box = item.getBoundingClientRect();
+          if (!inside(box, frame)) problems.push('clipped ' + name(item));
+          const style = getComputedStyle(item);
+          if (style.fill === 'none' || style.visibility !== 'visible' || style.opacity === '0') problems.push('invisible ' + name(item));
+          const card = item.closest('g.cluster-label')?.parentElement;
+          const shape = item.closest('g.node')?.querySelector('.label-container') ??
+            (card ? card.querySelector('rect') : item.parentElement?.querySelector(':scope > rect.actor'));
+          if (shape && !inside(box, shape.getBoundingClientRect())) problems.push('outside card ' + name(item));
+          for (const other of text.slice(0, i)) {
+            const b = other.getBoundingClientRect();
+            if (Math.min(b.right, box.right) - Math.max(b.left, box.left) > 2 &&
+                Math.min(b.bottom, box.bottom) - Math.max(b.top, box.top) > 2) problems.push(name(item) + ' overlaps ' + name(other));
+          }
+        }
+        for (const label of all('text.loopText, text.messageText, g.architecture-service text')) {
+          const box = label.getBoundingClientRect();
+          for (const line of all('line.actor-line, .architecture-edges path.edge')) {
+            const x = line.getBoundingClientRect().left;
+            if (x > box.left && x < box.right && document.elementsFromPoint(x, box.top + box.height / 2).includes(line)) {
+              problems.push('line through ' + name(label));
+            }
+          }
+        }
+        const obstacles = all('g.edgeLabel, g.cluster-label, g.node text, text.messageText').map(el => ({box: el.getBoundingClientRect(), label: name(el)}));
+        const messages = all('.messageLine0, .messageLine1');
+        const nodes = all('g.node');
+        for (const [index, node] of nodes.entries()) {
+          const box = node.getBoundingClientRect();
+          for (const other of nodes.slice(0, index)) {
+            const b = other.getBoundingClientRect();
+            if (box.left < b.right && b.left < box.right && box.top < b.bottom && b.top < box.bottom)
+              problems.push('overlapping nodes ' + name(node) + ' and ' + name(other));
+          }
+        }
+        const shapes = all('g.node .label-container').flatMap(shape => {
+          if (!(shape instanceof SVGGeometryElement)) return [];
+          return [{shape, bounds: shape.getBoundingClientRect(), inverse: shape.getScreenCTM()!.inverse()}];
+        });
+        for (const path of [...all('path.flowchart-link'), ...messages] as SVGGeometryElement[]) {
+          const length = path.getTotalLength();
+          const matrix = path.getScreenCTM()!;
+          for (let i = 0; i <= length; i += 2) {
+            const {x,y} = path.getPointAtLength(i).matrixTransform(matrix);
+            const hit = obstacles.find(({box}) => x > box.left + 1 && x < box.right - 1 && y > box.top + 1 && y < box.bottom - 1);
+            const crossed = shapes.find(({shape, bounds, inverse}) => x > bounds.left && x < bounds.right && y > bounds.top
+              && y < bounds.bottom && shape.isPointInFill(new DOMPoint(x, y).matrixTransform(inverse)));
+            if (crossed && i > 2 && i < length - 2) {
+              problems.push(path.id + ' crosses ' + name(crossed.shape.closest('g.node')!));
+              break;
+            }
+            if (hit) {
+              problems.push(path.id + ' through ' + hit.label);
+              break;
+            }
+          }
+        }
+        const lengths = all('path.flowchart-link').map(path => JSON.parse(atob(path.getAttribute('data-points')!)).length);
+        const captions = all('text.messageText').map(name).join('');
+        const serviceCount = all('g.architecture-service').length;
+        const links = all('g.architecture-edges path.edge').length;
+        return {problems, lengths, messages: messages.length, captions, serviceCount, links};
+      }, dark);
+      if ('fork' in example) {
+        for (const branch of example.fork) expect.soft(report.lengths[branch], name).toBeLessThanOrEqual(4);
+      }
+      if ('nodes' in example) {
+        expect.soft(result.centers, name).toHaveLength(example.nodes);
+        expect.soft(result.tips, name).toHaveLength(example.tips);
+      }
+      if ('dependencies' in example) {
+        expect.soft(result.count, name).toBe(example.dependencies);
+        expect.soft(result.joins, name).toEqual([true, true, true]);
+        const labels = await svg.locator('g.edgeLabel').allTextContents();
+        expect.soft(labels.sort(), name).toEqual([
+          '写入期望状态', '存储', '查询未调度 Pod绑定到节点', 'watch Pod 变化', '启动/停止容器', '持续对比期望vs实际',
+        ].sort());
+        await expect(svg.locator('g.node').filter({hasText:'kube-proxy'})).toHaveCount(1);
+      }
+      if ('messages' in example) {
+        const captions = source.split('\n').flatMap(line => line.match(/^\s*\w+-+[^:]+:\s*(.+)$/)?.[1] ?? []).join('').replaceAll('<br/>', '');
+        expect.soft(report.messages, name).toBe(example.messages);
+        expect.soft(report.captions, name).toBe(captions);
+      }
+      if ('services' in example) {
+        expect.soft(report.serviceCount, name).toBe(example.services);
+        expect.soft(report.links, name).toBe(example.services - 1);
+      }
+      expect.soft(report.problems, name).toEqual([]);
+      await svg.screenshot({path:info.outputPath(`sample-${index}.png`)});
+      writeFileSync(info.outputPath(`sample-${index}.svg`), await svg.evaluate(root => new XMLSerializer().serializeToString(root)));
+    }
+  });
+}
+
+test('Mermaid gallery fits the conversation at desktop and mobile widths after a theme switch', async ({page}, info) => {
+  const dir = join(process.cwd(), 'dashboard/.test-data/mermaid-gallery');
+  mkdirSync(dir, {recursive:true});
+  try {
+    const content = diagramExamples.map(({source}) => '```mermaid\n' + source + '\n```').join('\n\n');
+    writeFileSync(join(dir, 'gallery.tsx'), `
+      import React from 'react';
+      import {createRoot} from 'react-dom/client';
+      import {ConversationMarkdown} from '../../src/components/ConversationMarkdown';
+      import '../../src/index.css';
+      import '../../src/components/SessionConversation.css';
+      createRoot(document.getElementById('root')).render(
+        <ConversationMarkdown content={${JSON.stringify(content)}} messageId="gallery" projectId={null} onNavigate={()=>{}}/>
+      );`);
+    await page.route('**/gallery', route => route.fulfill({contentType:'text/html', body:`<!doctype html>
+      <html data-theme="light"><head><script type="module">
+        import RefreshRuntime from '/@react-refresh';
+        RefreshRuntime.injectIntoGlobalHook(window);
+        window.$RefreshReg$=()=>{};
+        window.$RefreshSig$=()=>type=>type;
+        window.__vite_plugin_react_preamble_installed__=true;
+      </script></head><body><main id="root" class="session-chat-message session-chat-message-final" style="max-width:940px;margin:auto"></main>
+      <script type="module" src="/@fs${join(dir, 'gallery.tsx')}"></script></body></html>`}));
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', {value: {
+        writeText: async (text: string) => { document.body.dataset.copied = text; },
+      }});
+    });
+    await page.goto('/gallery');
+    const images = page.getByRole('img', {name:'Mermaid 图表'});
+    let previous: string[] = [];
+    for (const theme of ['light','dark']) {
+      await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+      await expect.poll(() => images.evaluateAll((items: HTMLImageElement[], old) =>
+        items.filter(img => img.naturalWidth && !old.includes(img.src)).length, previous), {timeout:15000}).toBe(diagramExamples.length);
+      previous = await images.evaluateAll((items: HTMLImageElement[]) => items.map(img => img.src));
+      for (const width of [1280, 390, 320]) {
+        await page.setViewportSize({width, height:800});
+        const failures = await images.evaluateAll((items: HTMLImageElement[]) => items.flatMap((img, index) => {
+          const rect = img.getBoundingClientRect();
+          const toolbar = img.closest('figure')!.querySelector('.mermaid-diagram-actions')!.getBoundingClientRect();
+          const distorted = Math.abs(rect.height - rect.width * img.naturalHeight / img.naturalWidth) > 1;
+          return rect.width < 1 || distorted || rect.left < 0 || rect.right > toolbar.left || toolbar.right > innerWidth ? [index] : [];
+        }));
+        expect.soft(failures.map(i => diagramExamples[i].name), `${theme} ${width}`).toEqual([]);
+        await page.locator('#root').screenshot({path: info.outputPath(`${theme}-${width}.png`)});
+      }
+      const kubernetes = diagramExamples.findIndex(example => 'dependencies' in example);
+      const figure = page.locator('figure.mermaid-diagram').nth(kubernetes);
+      await page.evaluate(() => { delete document.body.dataset.copied; });
+      await figure.getByRole('button', {name:/^(复制源码|已复制)$/}).click();
+      expect((await page.locator('body').getAttribute('data-copied'))?.trim()).toBe(diagramExamples[kubernetes].source);
+      await figure.getByRole('button', {name:'查看源码'}).click();
+      expect((await figure.locator('code').textContent())?.trim()).toBe(diagramExamples[kubernetes].source);
+      await figure.getByRole('button', {name:'收起源码'}).click();
+      for (const name of ['嵌套服务与独立通道', '重试与退出', '跨列异步消息']) {
+        const index = diagramExamples.findIndex(example => example.name === name);
+        await images.nth(index).click();
+        const preview = page.getByRole('dialog', {name:'图片预览 · Mermaid 图表'});
+        await expect(preview).toBeVisible();
+        const enlarged = preview.getByRole('img');
+        await expect(enlarged).toBeVisible();
+        const before = await enlarged.boundingBox();
+        await preview.getByRole('button', {name:'放大图片', exact:true}).click();
+        await expect.poll(async () => (await enlarged.boundingBox())!.width).toBeGreaterThan(before!.width);
+        await page.keyboard.press('Escape');
+        await expect(preview).toBeHidden();
+      }
+    }
+  } finally {
+    rmSync(dir, {recursive:true, force:true});
+  }
+});
+
+test('Mermaid preserves styled edges, implicit group members and repeated labelled actions', async ({page}) => {
+  const diagram = await routeDiagram(page);
+  const base = 'flowchart TD\nsubgraph Group\nA[输入]\nB[输出]\nA --> B\nend\nA -->|同步| B';
+  for (const [source, count] of [
+    [base, 1],
+    [base + '\nlinkStyle 0 stroke:red', 2],
+    [base.replace('A[输入]\nB[输出]\n', ''), 2],
+    [base.replace('A --> B', 'A -.-> B'), 2],
+    [base + '\nA -->|同步| B', 3],
+    [base.replace('A -->|同步| B', 'B -->|同步| A'), 2],
+  ] as const) {
+    const result = await diagram(source);
+    expect.soft(result.count, source).toBe(count);
+    expect.soft(result.centers, source).toHaveLength(2);
   }
 });
