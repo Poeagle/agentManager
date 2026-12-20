@@ -15,7 +15,6 @@ import {
 import { sessionAgent, agentNativeId, agentHasTerminal, agentSupports } from "../lib/agents";
 import { isSessionEnded } from '../lib/session-signal-model';
 import { AgentIcon } from "./AgentIcon";
-import { ConversationStatisticsLabel } from "./ConversationStatisticsLabel";
 import { ConversationBubble, ConversationProgressSection, recordedConversationRows, type ReplySteps, timeColor } from "./ConversationTranscript";
 import {
   quotaHandoffLabel,
@@ -33,7 +32,7 @@ import {
 import { ConversationCompactionStatus } from "./ConversationCompactionStatus";
 import { ConversationControls } from "./ConversationControls";
 import { ConversationCacheDropGroup } from "./ConversationCacheDrop";
-import {mergeCacheTimeline,unassignedUsageDescription,unassignedUsageLabel,type CacheTimeline,type SessionCacheDrop,type SessionMetadata} from '../lib/session-metadata';
+import {mergeCacheTimeline,type CacheTimeline,type SessionCacheDrop,type SessionMetadata} from '../lib/session-metadata';
 import { ConversationSessionContext, type ContextEntry } from "./ConversationAutomaticContext";
 import { ConversationCardSummary } from "./ConversationCard";
 import { ConversationQuote } from "./ConversationQuote";
@@ -2663,7 +2662,7 @@ export function SessionConversation({
       !item.started_at || Date.parse(item.started_at) >= Date.parse(part.start_at)) : [];
     const summary=withObservedToolCounts(groupedStatistics?{...groupedStatistics,turn_id:last?.turn_id||liveTurn||'',sequence:0}:null,
       activities.length || (pending ? slotActivities.length : 0),liveTurn||'',requestCount(activities));
-    const execution=groupedStatistics?.segment?.unassigned;
+    const execution=pending && liveMatches ? groupedStatistics?.segment?.unassigned : undefined;
     const executionStats=execution?{...execution,sequence:0,turn_id:last?.turn_id||liveTurn||'',interval:execution}:null;
     const finalParts=final ? finalThinking(group,final) : [];
     const messages=group.messages.slice(0,group.messages.length-finalParts.length);
@@ -2673,15 +2672,13 @@ export function SessionConversation({
       steps.push({key:trailing[0].id,message:withPrecedingThinking(lastThought,trailing.slice(0,-1))});
     }
     const pendingThinking=pending ? progressThinking(trailing) : null;
-    const showExecution=!pending&&!notificationView&&!!executionStats&&
-      (steps.length>0||!final||executionStats.tool_calls>0);
-    if (!steps.length&&!pending&&!showExecution) return reply ? renderMessageGroup(reply,groupIndex+1) : null;
+    if (!steps.length&&!pending) return reply ? renderMessageGroup(reply,groupIndex+1) : null;
     const notices = cacheNotices([
       ...messages.map(message => message.id),
       ...(pending && pendingCacheAnchor ? [pendingCacheAnchor] : []),
     ]);
     const progressAgent = sessionAgent(session);
-    const count=steps.length+Number(pending||showExecution);
+    const count=steps.length+Number(pending);
     const cache=notices.length > 0 && <div className="session-chat-progress-cache-notices">{notices}</div>;
     const entries=<>
         {steps.map(({key,message}, index) => (
@@ -2700,17 +2697,10 @@ export function SessionConversation({
           thinking={pendingThinking && <ConversationThinking agentName={agentName} text={pendingThinking.body} previewText={pendingThinking.text}
             streaming={lastThought?.id===streamingId}/>}
           startedAt={tailMessage?.turn_id&&tailMessage.turn_id!==liveTurn?liveProgress.started_at:tailMessage?.timestamp||liveProgress.started_at}
-          statistics={withObservedToolCounts(recordedPending??(liveMatches?executionStats:null),slotActivities.length,liveTurn||'',requestCount(slotActivities))} liveUsage={pendingLiveUsage} now={now} connected={liveState==='connected'} showStatistics={!notificationView}/>}
-        {showExecution&&executionStats&&<div className="session-chat-progress-entry">
-          <ProgressMarker agent={progressAgent} number={steps.length+1}/>
-          <div className="session-chat-message-meta">
-            <span title={unassignedUsageDescription}>{unassignedUsageLabel}</span>
-            <ConversationStatisticsLabel interval statistics={executionStats}/>
-          </div>
-        </div>}
+          statistics={withObservedToolCounts(recordedPending??executionStats,slotActivities.length,liveTurn||'',requestCount(slotActivities))} liveUsage={pendingLiveUsage} now={now} connected={liveState==='connected'} showStatistics={!notificationView}/>}
     </>;
     if (reply) return renderMessageGroup(reply,groupIndex+1,{
-      count,children:entries,cacheNotices:cache,usage:summary,
+      progressCount:count,children:entries,cacheNotices:cache,usage:summary,
     });
     return (
       <ConversationProgressSection

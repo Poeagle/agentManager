@@ -247,7 +247,7 @@ test('collapses Claude progress across native records and shows its recorded usa
   await expect(progressView.getByText('Read',{exact:true})).toBeVisible();
   await expect(progressView.getByText('Bash',{exact:true})).toBeVisible();
   await expect(progressView).toContainText('Build the dashboard.');
-  await expect(summary).toContainText('3 steps');
+  await expect(summary).toContainText('4 steps');
   await expect(summary).toContainText('Total time: 5s');
   await expect(progressView.locator('.session-chat-agent-icon')).toHaveCount(1);
   await expect(progressView.locator('[data-phase=final]')).toContainText('Everything passed.');

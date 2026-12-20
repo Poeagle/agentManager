@@ -88,6 +88,7 @@ test('keeps native Codex thinking inside its Progress step and Final after reloa
     const finalSummary=final.locator('.session-chat-thinking-block > summary');
     const verifyPlacement=async()=>{
       const toggle=progress.locator('.session-chat-progress-toggle');
+      await expect(toggle).toContainText('2 steps');
       if(await toggle.getAttribute('aria-expanded')==='false')await toggle.click();
       await expect(firstStep.getByLabel('进展序号 1').locator('svg')).toBeVisible();
       await expect(firstStep.locator('.session-chat-thinking-preview')).toHaveText(first);

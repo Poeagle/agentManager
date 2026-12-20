@@ -21,9 +21,8 @@
 .session-chat-progress-disclosure + .session-chat-message-final {margin-top:4px;}
 /* Only the expanded timeline needs a gutter for its last node. */
 .session-chat-progress-disclosure[open] ~ .session-chat-message-final {margin-top:10px;padding-left:28px;}
-.session-chat-progress-disclosure[open] ~ .session-chat-message-final::before {
-  content:'';position:absolute;left:4px;top:7px;width:9px;height:9px;border-radius:50%;background:var(--success,var(--accent));
-}
+.session-chat-progress-disclosure:not([open]) ~ .session-chat-message-final .session-chat-progress-marker {display:none;}
+.session-chat-message-final .session-chat-progress-marker {color:var(--success,var(--accent));}
 .session-chat-progress-disclosure[open]:has(~ .session-chat-message-final) .session-chat-progress-entry:last-child::before {
   content:'';position:absolute;left:8px;top:20px;bottom:-12px;width:1px;background:var(--border);
 }

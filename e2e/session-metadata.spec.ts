@@ -442,8 +442,9 @@ test('keeps the shown Item counts and usage within their Progress across consecu
   await expect(crossing.locator('.session-chat-message-statistics')).toHaveAttribute('title',/Total 4,020;/);
   await expect(crossing.locator('time').first()).toHaveAttribute('datetime',at(11));
   await expect(group.locator('.session-chat-progress-entry').filter({hasText:'本段的进展'}).locator('.session-chat-message-statistics')).toHaveAttribute('title',/Total 5,020;/);
-  await expect(group.locator('.session-chat-progress-entry').filter({hasText:executionUsageLabel}).locator('.session-chat-message-statistics')).toHaveAttribute('title',/Total 15,040;/);
-  await expect(group.locator('.session-chat-progress-entry')).toHaveCount(3);
+  await expect(group.getByText(executionUsageLabel)).toHaveCount(0);
+  await expect(group.locator('.session-chat-progress-entry')).toHaveCount(2);
+  await expect(group.locator('summary')).toContainText('2 steps');
   await page.getByRole('button',{name:'Details',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'会话详情',exact:true});
   await dialog.getByRole('tab',{name:'会话详情'}).click();
@@ -820,10 +821,9 @@ test('waits for actual usage after commentary and counts a reasoning-only reques
   await expect(progressTime).toHaveAttribute('datetime',at(24.121));
   appendFileSync(session.log,record(30,'token_usage_record',{turn_id:turn,response_id:'reasoning-receipt',
     usage:{total_tokens:284146,input_tokens:283775,cached_input_tokens:279552,output_tokens:371,reasoning_output_tokens:371}}));
-  const reasoning=group.locator('.session-chat-progress-entry').filter({hasText:executionUsageLabel});
-  await expect(reasoning).toContainText('1 round | 0 calls');
-  await expect(reasoning.locator('.session-chat-message-statistics')).toHaveAttribute('title',/Total 284,146;/);
   await expect(header).toHaveAttribute('title',/Total 565,499;/);
+  await expect(group.getByText(executionUsageLabel)).toHaveCount(0);
+  await expect(group.locator('summary')).toContainText('1 step');
   await expect(header).toContainText('2 rounds | 0 calls');
   await expect(progressTime).toHaveAttribute('datetime',at(30));
 });

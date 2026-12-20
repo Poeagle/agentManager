@@ -424,6 +424,7 @@ test('Channels keeps an older QQ share with its follow-up across reload and narr
     const reply=chat.locator('.session-chat-progress').filter({hasText:'正在读取分享内容'});
     const checkReply=async()=>{
       await expect(reply.locator('.session-chat-agent-icon')).toHaveCount(1);
+      await expect(reply.locator('summary.session-chat-progress-toggle')).toContainText('2 steps');
       await expect(reply.locator('.session-chat-progress-entry')).toBeHidden();
       await expect(reply.locator('[data-phase=final]')).toHaveText('更早一轮的答复');
     };

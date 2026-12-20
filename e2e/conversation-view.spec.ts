@@ -37,7 +37,7 @@ test('chat hides tool logs, sends to the same live session and switches to its o
   await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{terminalInstances:[{id:session.id,label:'对话试用'}],activeTerminalId:session.id,explorerInstances:[],hiddenSessionIds:[]}}});
   await page.setViewportSize({width:1600,height:1000});await page.goto('/');
   const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});
-  await chat.getByLabel('展开进展（2 条）').click();
+  await chat.getByLabel('展开进展（3 条）').click();
   await expect(chat.getByText('请检查这个项目。',{exact:true})).toBeVisible();await expect(chat.getByText('检查已完成。',{exact:true})).toBeVisible();
   await expect(chat).not.toContainText('PRIVATE TOOL');await expect(chat.getByText('这是 Agent 的中途进展。',{exact:true})).toBeVisible();
   const progress=chat.getByRole('region',{name:'Codex 进展'});await expect(progress).toHaveCount(1);await expect(progress).toContainText('已核对项目结构');

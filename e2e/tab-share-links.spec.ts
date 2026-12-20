@@ -187,6 +187,7 @@ test('creates, opens and revokes a agent share link without guest login', async 
     const guestReply=guestPage.getByRole('region', { name:'codex 进展' });
     await expect(guestReply.locator('.session-chat-agent-icon')).toHaveCount(1);
     await expect(guestReply.locator('[data-phase=final]')).toContainText(answer);
+    await expect(guestReply.locator('summary.session-chat-progress-toggle')).toContainText('2 steps');
     await expect(guestReply.locator('.session-chat-progress-entry')).toBeHidden();
     await guestReply.locator('.session-chat-progress-chevron').click();
     await expect(guestReply.locator('.session-chat-progress-entry')).toBeVisible();

@@ -71,6 +71,8 @@ it.each(['claude','codex'] as const)('keeps the %s answer visible under one disc
   const reply=container.querySelector('.session-chat-progress')!;
   const header=reply.querySelector('summary')!;
   expect(header).toHaveAttribute('aria-expanded','false');
+  expect(header).toHaveTextContent('2 steps');
+  expect(header).toHaveAttribute('aria-label','展开进展（2 条）');
   expect(header).toHaveTextContent('Total time: 56s');
   expect(header.querySelectorAll('.session-chat-message-statistics')).toHaveLength(1);
   expect(container.querySelectorAll('.session-chat-agent-icon')).toHaveLength(1);
@@ -79,6 +81,9 @@ it.each(['claude','codex'] as const)('keeps the %s answer visible under one disc
   expect(screen.getByText('Inspecting')).not.toBeVisible();
   fireEvent.click(header);
   await waitFor(()=>expect(screen.getByText('Inspecting')).toBeVisible());
+  expect(screen.getByLabelText('进展序号 2').closest('article')).toHaveTextContent('Verified');
+  expect(screen.getByLabelText('进展序号 2').querySelector('svg')?.getAttribute('width'))
+    .toEqual(screen.getByLabelText('进展序号 1').querySelector('svg')?.getAttribute('width'));
   expect(screen.getByText('Verified')).toBeVisible();
 });
 it.each(['rate_limit','provider_connection_failed'])('retries the latest %s input once from the error card',async code=>{
@@ -402,7 +407,7 @@ it('groups Claude progress across native record turns and shows recorded usage w
   await waitFor(()=>expect(Socket.latest?.onmessage).toBeTruthy());
   const progress=await screen.findByLabelText('Claude 进展');
   const header=progress.querySelector('.session-chat-progress-toggle')!;
-  expect(header).toHaveTextContent('3 steps');
+  expect(header).toHaveTextContent('4 steps');
   const statistics=header.querySelector('.session-chat-message-statistics');
   expect(statistics).toHaveTextContent('4.2K (—)｜—｜—｜—｜400 · 3 rounds | 5 calls');
   expect(statistics).toHaveAttribute('title',expect.stringContaining('total input 3,800'));

@@ -293,6 +293,7 @@ describe('conversation send transaction', () => {
     expect(read.mock.calls[1][2]).toBe('end-1');
     expect(screen.getAllByText('上一个答案')).toHaveLength(1);
     const archived=screen.getByText('上一个答案').closest('.session-chat-progress')!;
+    expect(archived.querySelector('summary')).toHaveTextContent('2 steps');
     expect(archived.querySelectorAll('.session-chat-agent-icon')).toHaveLength(1);
     expect(screen.getByText('上一步检查')).not.toBeVisible();
     expect(screen.getByText('上一个答案')).toBeVisible();
@@ -1178,12 +1179,19 @@ describe('conversation send transaction', () => {
     expect(screen.queryByRole('status',{name:'正在执行的进展 2'})).not.toBeInTheDocument();
     expect(group.querySelector('[data-chat-message-id="local-next"] .session-chat-message-statistics')).toHaveTextContent('1.4M (0.14)');
   });
-  it('restores completed progress totals and duration from recorded conclusion statistics',async()=>{
+  it.each([false,true])('counts the conclusion once and restores totals with unassigned usage %s',async hasTail=>{
     const existing=await api.agent.conversation(session.id),item={id:'historical-progress',role:'assistant',turn_id:'turn',phase:'commentary',text:'Earlier work',timestamp:'2026-01-01T00:00:05Z'},final={id:'historical-final',role:'assistant',turn_id:'turn',phase:'final',text:'Complete',timestamp:'2026-01-01T00:01:00Z'};
     const total={id:'historical-segment',end_reason:'completed',tokens:{total_tokens:97400},requests:2,tool_calls:4,tool_rounds:3,complete:true,shared_messages:1,start_at:'2026-01-01T00:00:00Z',end_at:final.timestamp,elapsed_ms:60000};
-    vi.mocked(api.agent.conversation).mockResolvedValue({...existing,messages:[item,final],statistics:[{sequence:1,message_id:final.id,turn_id:'turn',...total,conclusion:total,segment:total}]} as unknown as ConversationPage);
-    await mount();const header=(await screen.findByRole('img',{name:'Final answer',exact:true})).closest('summary')!;
-    expect(header.querySelector('.session-chat-message-statistics')).toHaveTextContent('97.4K (—)｜—｜—｜—｜— · 2 rounds | 4 calls');expect(header).toHaveTextContent('Total time: 1m 0s');expect(header).toHaveTextContent('1 step');expect(header).not.toHaveTextContent('calling:');
+    const segment=hasTail ? {...total,unassigned:{...total,tokens:{total_tokens:32000},requests:1,tool_calls:2}} : total;
+    vi.mocked(api.agent.conversation).mockResolvedValue({...existing,messages:[item,final],
+      statistics:[{sequence:1,message_id:final.id,turn_id:'turn',...total,conclusion:total,segment}]} as unknown as ConversationPage);
+    await mount();
+    const header=(await screen.findByRole('img',{name:'Final answer',exact:true})).closest('summary')!;
+    expect(header.querySelector('.session-chat-message-statistics')).toHaveTextContent('97.4K (—)｜—｜—｜—｜— · 2 rounds | 4 calls');
+    expect(header).toHaveTextContent('Total time: 1m 0s');
+    expect(header).toHaveTextContent('2 steps');
+    expect(header).not.toHaveTextContent('calling:');
+    expect(header.closest('section')).not.toHaveTextContent('执行用量');
   });
   it('does not mark a progress segment completed just because an async question follows it',async()=>{
     const existing=await api.agent.conversation(session.id);

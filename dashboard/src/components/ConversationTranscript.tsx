@@ -42,7 +42,7 @@ interface ProgressSummaryProps {
 }
 
 export interface ReplySteps {
-  count: number;
+  progressCount: number;
   children: ReactNode;
   cacheNotices?: ReactNode;
   usage?: ProgressSummaryProps['progress'];
@@ -295,6 +295,8 @@ export const ConversationBubble = memo(function ConversationBubble({
     <MessageIdentity agent={agent} agentName={agentName} phase={headerMetadata ? streaming ? 'progress' : 'final' : undefined} active={streaming}/>
     {streaming && <span className="session-chat-writing">正在输出</span>}
   </>;
+  // The final step stays outside the disclosure so collapsing never hides it.
+  const stepCount = steps ? steps.progressCount + 1 : 0;
   // A conclusion already includes the intermediate requests. An older
   // snapshot may have only progress receipts, which remain labelled as such.
   const partial = !message.statistics && steps?.usage;
@@ -316,7 +318,7 @@ export const ConversationBubble = memo(function ConversationBubble({
   ) : compact ? <span className="session-chat-progress-time-unknown">Time pending</span> : null;
   const metadataFields = <>
     {headerMetadata && <span className="session-chat-final-identity">{agentHeading}</span>}
-    {steps && <StepCount count={steps.count}/>}
+    {steps && <StepCount count={stepCount}/>}
     {deliveredReport && <span className="session-chat-kind">
       已投递{deliveredReport.delivered_content == null && deliveredReport.content && ' · 历史仅留汇报正文'}
     </span>}
@@ -581,6 +583,7 @@ export const ConversationBubble = memo(function ConversationBubble({
         ? headerMetadata ? finalHeading : agentHeading
         : undefined}
       bodyClass={message.role==='user' ? 'session-chat-body session-chat-body--card' : undefined}>
+        {steps && <ProgressMarker agent={agent} number={stepCount}/>}
         {message.role === "user" ? (
           <>{userContent}{metadata}</>
         ) : (
@@ -635,7 +638,7 @@ export const ConversationBubble = memo(function ConversationBubble({
       {message.channel_record?.error && <p className="session-chat-error">{message.channel_record.error}</p>}
     </ConversationMessageFrame>;
   if (steps) {
-    return <ConversationProgressSection agent={agent} agentName={agentName} count={steps.count}
+    return <ConversationProgressSection agent={agent} agentName={agentName} count={stepCount}
       active={streaming} cacheNotices={steps.cacheNotices} reply={{heading:finalHeading,body:frame}}>
       {steps.children}
     </ConversationProgressSection>;
@@ -667,7 +670,7 @@ export function recordedConversationRows(messages:ConversationMessage[], {archiv
           {bubble(message,true)}
         </div>
       ));
-      const node=reply ? bubble(reply.message,false,{count,children:entries}) : (
+      const node=reply ? bubble(reply.message,false,{progressCount:count,children:entries}) : (
         <ConversationProgressSection key={group.id} agent={props.agent} agentName={props.agentName}
           count={count} active={false} timestamp={group.messages.at(-1)?.timestamp}>
           {entries}
