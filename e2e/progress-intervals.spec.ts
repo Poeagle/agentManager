@@ -50,7 +50,10 @@ test('progress badges and folding keep metadata separate from the message conten
   expect(await brand.locator('span').evaluateAll(parts => parts.map(part =>
     [part.textContent, getComputedStyle(part).color]
   ))).toEqual([['Agent', 'rgb(239, 68, 68)'], ['s', 'rgb(0, 0, 0)']]);
-  await expect(page.locator('.workspace-navigation')).toHaveCSS('background-color','rgb(243, 244, 246)');
+  const conversationBackground = await chat.evaluate(node => getComputedStyle(node).backgroundColor);
+  expect(conversationBackground).toBe('rgb(255, 255, 255)');
+  await expect(page.locator('.workspace-navigation')).toHaveCSS('background-color', conversationBackground);
+  await expect(page.locator('.workspace-session-sidebar:visible').first()).toHaveCSS('background-color', conversationBackground);
   await expect(page.locator('.workspace-session-list .workspace-tab[data-active=true]').first()).toHaveCSS('background-color','rgb(231, 233, 238)');
   await expect(header.locator('.session-pane-switch [aria-pressed=true]')).toHaveCSS('color','rgb(37, 99, 235)');
   const fontSizes = await header.evaluate(el => {

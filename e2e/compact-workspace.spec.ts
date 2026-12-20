@@ -191,7 +191,15 @@ test('compact workspace preserves readable labels, activity details and keyboard
   expect(firstRow.x).toBe(secondRow.x);
   expect(firstRow.height).toBe(26);
   expect(secondRow.y - firstRow.y - firstRow.height).toBe(2);
-  expect(await projectTabs.locator('.workspace-project-tabs').evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
+  const list = projectTabs.locator('.workspace-project-tabs');
+  expect(await list.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
+  const scrollbar = await list.evaluate(element => {
+    const track = getComputedStyle(element, '::-webkit-scrollbar');
+    const thumb = getComputedStyle(element, '::-webkit-scrollbar-thumb');
+    const width = parseFloat(track.width);
+    return {width, visible: width - parseFloat(thumb.borderLeftWidth) - parseFloat(thumb.borderRightWidth)};
+  });
+  expect(scrollbar).toEqual({width: 10, visible: 4});
   await expect(sessions.getByText('jira',{exact:true})).toHaveCSS('font-size','12px');
   await expect(projectTabs.getByText('dolphindb_manager',{exact:true})).toHaveCSS('font-size','12px');
   await expect(projectTabs.getByText('dolphindb_manager',{exact:true})).toHaveCSS('font-weight','600');
@@ -375,6 +383,8 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await expect(projectDirectory).toBeHidden();
   await expect(projectTabs.getByRole('button', { name: 'dolphindb_manager', exact: true })).toBeVisible();
   await expect(destination).toBeVisible();
+  await expect(workspaceNav).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(sidebar).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   await page.screenshot({path:testInfo.outputPath('compact-workspace-mobile.png')});
   await destination.click();
   await expect(projectTabs).toBeHidden();
