@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 
-const DEFAULT_WIDTH = 232;
+const DEFAULT_WIDTH = 268;
 const MIN_WIDTH = 160;
 const MAX_WIDTH = 420;
 

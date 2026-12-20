@@ -449,6 +449,7 @@ export function SessionConversation({
   const readingRoot = useRef<HTMLElement>(null);
   const chatLayout = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
+  const lastScrollTop = useRef(0);
   const initialHistoryScroll = useRef(false);
   const sendingRef = useRef(false);
   const submissionIdentity = useRef<{ fingerprint: string; id: string } | null>(
@@ -533,7 +534,10 @@ export function SessionConversation({
   }
   const followBottom = useCallback(() => {
     const area = list.current;
-    if (area && pinned.current) area.scrollTop = area.scrollHeight;
+    if (area && pinned.current) {
+      area.scrollTop = area.scrollHeight;
+      lastScrollTop.current = area.scrollTop;
+    }
   }, []);
   const focusedQuestion = useRef<string | null>(null);
   const timelineRef = useRef(messages);
@@ -1383,10 +1387,10 @@ export function SessionConversation({
     if (anchor && anchor.node.isConnected && list.current) {
       list.current.scrollTop += anchor.node.getBoundingClientRect().top - anchor.top;
     } else if (active && pinned.current && archive.items.length && list.current && !holding) {
-      list.current.scrollTop = list.current.scrollHeight;
+      followBottom();
     }
     archiveAnchor.current = null;
-  }, [archive.items, active]);
+  }, [archive.items, active, followBottom]);
 
   const loadingHistory = useRef(false);
   // A fast switch can finish before the new archive cursor arrives. Carry
@@ -2817,12 +2821,15 @@ export function SessionConversation({
                 if(holding)pendingScroll.current=holding.transcript;
                 else if(moreHistory)void loadOlder();
               }
-              if (list.current)
-                pinned.current =
-                  list.current.scrollHeight -
-                    list.current.scrollTop -
-                    list.current.clientHeight <
-                  80;
+              if (list.current) {
+                const {scrollTop, scrollHeight, clientHeight} = list.current;
+                // A queued scroll event can see a taller chart or a smaller
+                // viewport before ResizeObserver runs. Only upward movement
+                // away from the bottom signals that the reader left it.
+                if (scrollHeight - scrollTop - clientHeight < 80) pinned.current = true;
+                else if (scrollTop < lastScrollTop.current) pinned.current = false;
+                lastScrollTop.current = scrollTop;
+              }
             }}
           >
             <div className={`session-chat-feed${loading && !holding && canRead && !groups.length ? " session-chat-feed-loading" : ""}`}>

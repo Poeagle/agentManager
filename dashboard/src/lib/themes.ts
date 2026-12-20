@@ -18,8 +18,8 @@ export interface ThemeDef {
 }
 
 export const THEMES: ThemeDef[] = [
-  { id: 'midnight',  label: 'Midnight',  bg: '#101012', panel: '#303034', accent: '#0071e3', text: '#f5f5f7' },
-  { id: 'light',     label: 'Light',     bg: '#ffffff', panel: '#e6e6ec', accent: '#005ec9', text: '#1d1d1f' },
+  { id: 'midnight',  label: 'Midnight',  bg: '#121212', panel: '#333333', accent: '#0071e3', text: '#f5f5f5' },
+  { id: 'light',     label: 'Light',     bg: '#ffffff', panel: '#e7e7e7', accent: '#005ec9', text: '#1d1d1d' },
   { id: 'slate',     label: 'Slate',     bg: '#16181d', panel: '#2a2e36', accent: '#6366f1', text: '#e6e8ed' },
   { id: 'nord',      label: 'Nord',      bg: '#2e3440', panel: '#434c5e', accent: '#5e81ac', text: '#eceff4' },
   { id: 'dracula',   label: 'Dracula',   bg: '#282a36', panel: '#3b3e4f', accent: '#7c5cd6', text: '#f8f8f2' },

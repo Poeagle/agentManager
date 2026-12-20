@@ -30,13 +30,12 @@
   background:var(--bg-secondary);
 }
 .manager-content[data-section="assistant"] nav[aria-label="平台 AI 功能"] {
-  flex-wrap:nowrap; gap:14px; overflow:auto; scrollbar-width:thin;
+  flex-wrap:nowrap; gap:4px; overflow:auto; scrollbar-width:thin;
 }
 .manager-content[data-section="assistant"] nav[aria-label="平台 AI 功能"] button {
-  white-space:nowrap; padding-inline:2px; border-radius:0; font-size:13px;
-  border-bottom:2px solid transparent; background:transparent!important;
+  white-space:nowrap; padding-inline:10px; border-radius:10px; font-size:13px;
 }
-.manager-content[data-section="assistant"] nav[aria-label="平台 AI 功能"] button[aria-current] {border-color:var(--accent);font-weight:600}
+.manager-content[data-section="assistant"] nav[aria-label="平台 AI 功能"] button[aria-current] {font-weight:600}
 @media(max-width:767px) {
   .manager-content[data-section="collaboration-skill"] nav {max-height:24dvh}
   .manager-content[data-section="agent"] .px-6 {padding-inline:12px}

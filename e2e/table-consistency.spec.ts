@@ -119,7 +119,7 @@ test('all platform lists and expanded lists retain the same table structure', as
   const monitor = platform.getByRole('table', { name: '用户监控', exact: true });
   await expect(monitor.getByRole('button', { name: `展开用户 ${user.username}` })).toBeVisible();
   const monitoringBaseline = await structure(monitor);
-  expect(monitoringBaseline).toEqual({...managerBaseline,headerPadding:'3px 4px',cellPadding:'3px 4px'});
+  expect(monitoringBaseline).toEqual({...managerBaseline,headerPadding:'5px 4px',cellPadding:'5px 4px'});
   await monitor.getByRole('button', { name: `展开用户 ${user.username}` }).click();
   const monitoredProjects = platform.getByRole('table', { name: `${user.username} 的项目`, exact: true });
   await expect(monitoredProjects).toBeVisible();

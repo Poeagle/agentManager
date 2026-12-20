@@ -1,5 +1,6 @@
 import {useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
+import {TableFrame} from './table/DataTable';
 import {Loader2} from 'lucide-react';
 import type {BoundaryUsage} from '../lib/api';
 import {estimatedServerNow} from '../lib/display-clock';
@@ -47,11 +48,11 @@ function SegmentDetails({usage,anchor,id}:{usage:BoundaryUsage;anchor:HTMLElemen
       <span className="session-chat-tool-counts">{[usage.requests!=null&&usage.requests+' 轮请求',
         usage.tool_calls!=null&&usage.tool_calls+' 次工具调用'].filter(Boolean).join(' · ')}</span>
     </div>
-    <table>
-      <thead><tr><th>分类</th><th>Token</th>
+    <TableFrame label="本段用量" fitWidth pagination={false} tableClassName="segment-usage" header={<>
+        <th>分类</th><th>Token</th>
         {costs.map((cost,i)=><th key={i}>预计 {cost.unit==='credits'?'USD 等值':cost.unit}</th>)}
-      </tr></thead>
-      <tbody>{rows.map(([name,value,field])=><tr key={field}>
+    </>}>
+      {rows.map(([name,value,field])=><tr key={field}>
         <th scope="row">{name}</th><td>{value==null?'—':count(value)}</td>
         {costs.map((cost,i)=>{
           const amount=field==='amount'?cost.amount:cost.breakdown?.[field];
@@ -59,8 +60,8 @@ function SegmentDetails({usage,anchor,id}:{usage:BoundaryUsage;anchor:HTMLElemen
             {formatEstimatedTokenCost(amount,cost.unit,!cost.complete||!usage.complete)}
           </td>;
         })}
-      </tr>)}</tbody>
-    </table>
+      </tr>)}
+    </TableFrame>
     <div className="session-segment-cache">
       <span>总输入 {input==null?'—':count(input)} Token</span>
       <span>缓存率 <strong className="session-chat-cache-hit" style={{color:cacheHitColor(hit)}}>{hit==null?'—':decimal(hit)+'%'}</strong></span>

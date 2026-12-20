@@ -1,14 +1,14 @@
 # 平台管理与账号详情界面
 
-平台管理和账号详情沿用 DolphinDB Manager 的紧凑布局。样式集中在 `dashboard/src/components/ManagerUI.css`，由 `.manager-ui` 限定范围。Light 和 Midnight 与工作区共用表面色、文本色、系统字体和蓝色选中态，其他主题沿用管理页深色配色。浮层后的工作区可轻微模糊，启用减少透明度或增强对比度时保留纯色遮罩。内容区域和表格使用实底。
+平台管理和账号详情沿用 DolphinDB Manager 的紧凑布局。样式集中在 `dashboard/src/components/ManagerUI.css`，由 `.manager-ui` 限定范围。Light 和 Midnight 与工作区共用表面色、文本色、系统字体和中性灰选中态，其他主题沿用管理页深色配色。浮层后的工作区可轻微模糊，启用减少透明度或增强对比度时保留纯色遮罩。内容区域和表格使用实底。
 
 | 来源（dolphindb_manager/frontend/src） | 本项目采用的规格 |
 | --- | --- |
-| themes/index.ts、styles/design-system.css | 管理页独立变量，普通控件圆角 8px，主窗口圆角 20px |
-| components/table/SmartTable.css | 表格 12px 字号、22px 行高、单元格 3px 8px 内边距、表内按钮 24px |
+| themes/index.ts、styles/design-system.css | 管理页独立变量，普通控件圆角 10px，主窗口圆角 20px |
+| components/table/SmartTable.css | 表格 12px 字号、22px 行高、单元格 5px 8px 内边距、表内按钮 24px |
 | styles/design-system.css | 普通控件 32px、页面间距 12px、紧凑提示条与滚动弹窗 |
 | components/StatisticsCards.css | 紧凑统计条，最低 58px，统计值 20px |
-| pages/SettingsPage.css | 196px 配置导航、表单分组及工作区布局 |
+| pages/SettingsPage.css | 188px 管理导航、横向设置标签、表单分组及工作区布局 |
 
 平台管理统一应用于账户、用户、角色、项目授权、用户监控、Agent 配置、平台 AI 配置及平台设置。账号可用模型使用共享表格，账号属性使用紧凑键值布局；配置文件编辑弹窗沿用同一管理样式。共享表格骨架位于 table/DataTable.tsx，列表和分组统计复用该骨架。
 

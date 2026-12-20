@@ -85,7 +85,7 @@ export function PlatformCenter({ currentUser, initialSection = 'account', onClos
     <div className="manager-ui-host manager-overlay fixed inset-0 z-40 flex items-center justify-center p-3" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="platform-center-title" className="manager-ui manager-platform flex h-[calc(100dvh-24px)] w-full max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded border" style={{ background: 'var(--bg-primary)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}>
         <header className="manager-platform-header flex shrink-0 items-center border-b" style={{ borderColor: 'var(--border)' }}>
-          <LayoutGrid size={18} color="var(--accent)"/><h2 id="platform-center-title" className="font-semibold">平台管理</h2>
+          <LayoutGrid size={18} color="var(--text-primary)"/><h2 id="platform-center-title" className="font-semibold">平台管理</h2>
           <ChevronRight size={14} color="var(--text-muted)"/><span>{current.label}</span>
           <button ref={closeButtonRef} aria-label="关闭平台管理" onClick={onClose} className="ml-auto rounded-md"><X size={17}/></button>
         </header>
@@ -94,7 +94,7 @@ export function PlatformCenter({ currentUser, initialSection = 'account', onClos
             <nav aria-label="平台管理分类" className="manager-navigation flex shrink-0 overflow-x-auto border-b sm:flex-col sm:overflow-y-auto sm:border-r sm:border-b-0" style={{ borderColor: 'var(--border)', background: 'var(--bg-primary)' }}>
               {['个人', '权限中心', '平台', '集成'].map((group) => {
                 const items = allowed.filter((section) => section.group === group);
-                return items.length > 0 && <div key={group} className="shrink-0"><div className="mb-2 px-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>{group}</div><div className="flex gap-1 sm:flex-col">{items.map((item) => <button key={item.id} onClick={() => setSelected(item.id)} aria-current={item.id === current.id ? 'page' : undefined} className="flex items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-sm text-left" style={{ color: item.id === current.id ? 'var(--accent)' : 'var(--text-secondary)', background: item.id === current.id ? 'var(--bg-secondary)' : 'transparent' }}><item.icon className="h-4 w-4 shrink-0" />{item.label}</button>)}</div></div>;
+                return items.length > 0 && <div key={group} className="shrink-0"><div className="mb-2 px-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>{group}</div><div className="flex gap-1 sm:flex-col">{items.map((item) => <button key={item.id} onClick={() => setSelected(item.id)} aria-current={item.id === current.id ? 'page' : undefined} className="flex items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-sm text-left"><item.icon className="h-4 w-4 shrink-0" />{item.label}</button>)}</div></div>;
               })}
             </nav>
             <div className="min-h-0 min-w-0 flex-1 flex flex-col">

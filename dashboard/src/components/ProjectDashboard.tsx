@@ -1239,7 +1239,7 @@ export function ProjectDashboard({ onOpenProject, onOpenSession, onOpenHarness, 
         <div className="page-content sticky top-0 z-10 py-2" style={{ background: 'var(--bg-primary)' }}>
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-3">
-              <h2 className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>
+              <h2 className="workspace-page-title">
                 项目
               </h2>
               <button
@@ -1309,7 +1309,7 @@ export function ProjectDashboard({ onOpenProject, onOpenSession, onOpenHarness, 
             {projectTable.active && <div className="flex items-center gap-3 text-xs" style={{ color: 'var(--text-secondary)' }}>
               <span>{projectTable.rows.length} / {projects.length} 个项目</span><TableActionButton  onClick={projectTable.reset}>清除排序和筛选</TableActionButton>
             </div>}
-            <DataTable label="项目列表" model={projectTable} resetPageKey={searchQuery} minWidth={980} expandable actions columnWidths={['w-[190px]', 'w-[144px]', 'w-[120px]', '', 'w-[164px]', 'w-[128px]']}
+            <DataTable label="项目列表" model={projectTable} resetPageKey={searchQuery} minWidth={936} expandable actions columnWidths={['w-[166px]', 'w-[120px]', 'w-[120px]', '', 'w-[164px]', 'w-[128px]']}
               loading={loadingProjects} error={projectsError?.message} onRetry={() => { void queryClient.invalidateQueries({ queryKey: ['projects'] }); }}
               empty={projectTable.rows.length === 0} emptyMessage={searchQuery || projectTable.active ? '没有匹配的项目' : canCreateProjects ? '暂无项目，添加项目目录后即可开始。' : '你目前没有被分配任何项目，请联系管理员。'}>{projectTable.rows.map((project) => {
                   const expanded = expandedProjects.has(project.id);

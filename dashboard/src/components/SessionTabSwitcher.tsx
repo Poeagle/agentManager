@@ -36,7 +36,7 @@ export function SessionTabSwitcher({ tabs, activeId, scheduleError, onSelect, on
           aria-current={tab.id === activeId ? true : undefined}
           aria-description={tab.account ? `账号：${tab.account}` : undefined}
           onClick={() => onSelect(tab.id)}
-          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-[var(--bg-tertiary)] aria-[current=true]:font-semibold aria-[current=true]:text-[var(--accent)]"
+          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-[var(--bg-tertiary)] aria-[current=true]:font-semibold aria-[current=true]:bg-[var(--selection)]"
           title={tab.label}
         ><span className="truncate">{tab.label}</span><SessionTabBadges account={tab.account} /></button>
         {tab.schedule && <SessionScheduleButton {...tab.schedule} />}

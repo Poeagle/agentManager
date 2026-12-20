@@ -37,7 +37,7 @@ function FileTree({ nodes, selected, onSelect }: { nodes: SkillFile[]; selected:
         <FileTree nodes={node.children} selected={selected} onSelect={onSelect} />
       </details> : <button type="button" onClick={() => onSelect(node.path)} aria-current={selected === node.path ? 'page' : undefined}
         className="flex min-h-[32px] w-full min-w-0 items-center gap-1.5 rounded p-[4px_6px] text-left [overflow-wrap:anywhere]"
-        style={selected === node.path ? { background: 'var(--ops-primary-soft, color-mix(in srgb, var(--accent) 10%, transparent))', color: 'var(--accent)' } : undefined}>
+        style={selected === node.path ? { background: 'var(--selection)', color: 'var(--text-primary)', fontWeight: 600 } : undefined}>
         <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />{node.name}
       </button>}
     </li>)}

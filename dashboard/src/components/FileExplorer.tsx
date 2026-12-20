@@ -517,11 +517,12 @@ function TreeItem({
         data-filepath={node.fullPath}
         data-filetype={node.entry.type}
         title={`${node.fullPath}${node.entry.modified_at ? '\n修改时间：'+new Date(node.entry.modified_at).toLocaleString('zh-CN') : ''}${isDir ? '' : '\n大小：'+formatSize(node.entry.size)}`}
-        className="flex items-center gap-1 w-full text-left text-xs py-0.5 px-2 hover:bg-[var(--bg-tertiary)] transition-colors"
+        className="flex items-center gap-1.5 w-full rounded-lg text-left text-[13px] py-1 px-2 hover:bg-[var(--bg-tertiary)] transition-colors"
         style={{
           paddingLeft: `${depth * 16 + 8}px`,
-          color: isSelected ? 'var(--accent)' : 'var(--text-primary)',
-          background: isSelected ? 'var(--bg-tertiary)' : undefined,
+          color: 'var(--text-primary)',
+          fontWeight: isSelected ? 600 : undefined,
+          background: isSelected ? 'var(--selection)' : undefined,
           opacity: isCut ? 0.5 : 1,
         }}
       >
@@ -539,9 +540,9 @@ function TreeItem({
 
         {isDir ? (
           node.expanded ? (
-            <FolderOpen className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+            <FolderOpen className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-secondary)' }} />
           ) : (
-            <Folder className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+            <Folder className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-secondary)' }} />
           )
         ) : (
           <File className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-secondary)' }} />

@@ -123,7 +123,7 @@ export function StatuslinePromptModal({ onClose }: StatuslinePromptModalProps) {
         {/* Body */}
         <div className="px-6 py-5 space-y-4">
           <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-            AgentManager includes a custom status bar for Claude Code that shows useful info at a glance:
+            Agents includes a custom status bar for Claude Code that shows useful info at a glance:
           </p>
 
           <div className="space-y-2 text-xs" style={{ color: 'var(--text-secondary)' }}>

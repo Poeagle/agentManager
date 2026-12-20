@@ -29,7 +29,7 @@ export function AuthGate({ children }: { children: (user: AuthUser, logout: () =
 
   if (!data && isError) {
     return (
-      <div className="h-screen flex flex-col items-center justify-center gap-3" style={{ background: 'var(--bg)' }}>
+      <div className="h-screen flex flex-col items-center justify-center gap-3" style={{ background: 'var(--bg-secondary)' }}>
         <p role="alert" style={{ color: 'var(--text-primary)' }}>无法读取登录状态，正在自动重试。</p>
         <button type="button" className="rounded-md px-3 py-2" style={{ background: 'var(--accent)', color: 'white' }}
           disabled={isFetching} onClick={() => void refetch()}>
@@ -41,7 +41,7 @@ export function AuthGate({ children }: { children: (user: AuthUser, logout: () =
 
   if (!data) {
     return (
-      <div className="h-screen flex items-center justify-center" style={{ background: 'var(--bg)' }}>
+      <div className="h-screen flex items-center justify-center" style={{ background: 'var(--bg-secondary)' }}>
         <div className="w-6 h-6 rounded-full border-2 border-t-transparent animate-spin" style={{ borderColor: 'var(--accent)', borderTopColor: 'transparent' }} />
       </div>
     );
@@ -83,15 +83,15 @@ function AuthForm({ mode, onSuccess }: { mode: 'setup' | 'login'; onSuccess: () 
   };
 
   return (
-    <div className="h-screen flex items-center justify-center px-4" style={{ background: 'var(--bg)' }}>
+    <div className="h-screen flex items-center justify-center px-4" style={{ background: 'var(--bg-secondary)' }}>
       <form
         onSubmit={submit}
-        className="w-full max-w-sm rounded-xl p-6 flex flex-col gap-4"
-        style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border)' }}
+        className="w-full max-w-sm rounded-3xl p-8 shadow-lg flex flex-col gap-4"
+        style={{ background: 'var(--bg-primary)', border: '1px solid var(--border)' }}
       >
         <div className="flex flex-col gap-1">
-          <h1 className="text-lg font-semibold" style={{ color: 'var(--text-primary)' }}>
-            {isSetup ? '创建管理员账户' : '登录 AgentManager'}
+          <h1 className="text-2xl font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+            {isSetup ? '创建管理员账户' : '登录 Agents'}
           </h1>
           <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
             {isSetup ? '这是首次启动,第一个账户即管理员。' : '请输入你的账号密码。'}
@@ -105,8 +105,8 @@ function AuthForm({ mode, onSuccess }: { mode: 'setup' | 'login'; onSuccess: () 
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             autoComplete="username"
-            className="px-3 py-2 rounded-md text-sm outline-none"
-            style={{ background: 'var(--bg-tertiary)', color: 'var(--text-primary)', border: '1px solid var(--border)' }}
+            className="px-3 py-2.5 rounded-xl text-sm"
+            style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid var(--border)' }}
           />
         </label>
 
@@ -116,8 +116,8 @@ function AuthForm({ mode, onSuccess }: { mode: 'setup' | 'login'; onSuccess: () 
             <input
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
-              className="px-3 py-2 rounded-md text-sm outline-none"
-              style={{ background: 'var(--bg-tertiary)', color: 'var(--text-primary)', border: '1px solid var(--border)' }}
+              className="px-3 py-2.5 rounded-xl text-sm"
+              style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid var(--border)' }}
             />
           </label>
         )}
@@ -129,8 +129,8 @@ function AuthForm({ mode, onSuccess }: { mode: 'setup' | 'login'; onSuccess: () 
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             autoComplete={isSetup ? 'new-password' : 'current-password'}
-            className="px-3 py-2 rounded-md text-sm outline-none"
-            style={{ background: 'var(--bg-tertiary)', color: 'var(--text-primary)', border: '1px solid var(--border)' }}
+            className="px-3 py-2.5 rounded-xl text-sm"
+            style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid var(--border)' }}
           />
         </label>
 

@@ -139,7 +139,7 @@ function ChannelForm({channel, kinds, canRevealStored, onSaved}: {
         </select>
         <span id={helpId + '-transport'} className="mt-1 block text-xs leading-5" style={muted}>
           {transport === 'websocket'
-            ? '在 QQ 后台的「开发设置 → 事件订阅与回调」选择 WebSocket。保存并启用后，AgentManager 会主动连接 QQ。'
+            ? '在 QQ 后台的「开发设置 → 事件订阅与回调」选择 WebSocket。保存并启用后，Agents 会主动连接 QQ。'
             : '在 QQ 后台选择 Webhook。保存后，在机器人设置中查看回调路径，用公网 HTTPS 地址配置事件订阅。'}
         </span>
       </div>}

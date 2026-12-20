@@ -6,9 +6,10 @@ test('platform font previews, reverts, persists and falls back',async({page},tes
  const dialog=page.getByRole('dialog',{name:'平台管理'});
  const open=async()=>{await page.getByTitle('My account').click();await dialog.getByRole('navigation',{name:'平台管理分类'}).getByRole('button',{name:'平台设置',exact:true}).click();await dialog.getByRole('button',{name:'外观',exact:true}).click();};
  const bodyFont=()=>page.locator('body').evaluate(node=>getComputedStyle(node).fontFamily);
- await open();await dialog.getByLabel('平台字体',{exact:true}).selectOption('yahei');await expect.poll(bodyFont).toContain('Microsoft YaHei');
+ const systemFont=await bodyFont();
+ await open();await dialog.getByLabel('平台字体',{exact:true}).selectOption('yahei');await expect.poll(bodyFont).toMatch(/^"?Microsoft YaHei/);
  await expect.poll(()=>dialog.locator('.settings-panel-shell').evaluate(node=>getComputedStyle(node).fontFamily)).toContain('Microsoft YaHei');
- await dialog.getByRole('button',{name:'关闭平台管理'}).click();await expect.poll(bodyFont).not.toContain('Microsoft YaHei');
+ await dialog.getByRole('button',{name:'关闭平台管理'}).click();await expect.poll(bodyFont).toBe(systemFont);
  await open();await dialog.getByLabel('平台字体',{exact:true}).selectOption('custom');await dialog.getByLabel('自定义字体名称',{exact:true}).fill('DejaVu Serif');await expect.poll(bodyFont).toContain('DejaVu Serif');
  await expect(dialog.getByLabel('字体预览')).toContainText('项目、对话与任务进展');await page.screenshot({path:testInfo.outputPath('platform-font-preview.png')});
  await dialog.getByRole('button',{name:'保存设置',exact:true}).click();await expect(dialog.getByRole('button',{name:'已保存',exact:true})).toBeVisible();

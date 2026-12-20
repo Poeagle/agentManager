@@ -17,7 +17,7 @@ test('recovers the login screen after the login status endpoint returns', async 
 
   available = true;
   await page.clock.fastForward(6_000);
-  await expect(page.getByRole('heading', {name:'登录 AgentManager'})).toBeVisible({timeout:3_000});
+  await expect(page.getByRole('heading', {name:'登录 Agents'})).toBeVisible({timeout:3_000});
   await page.getByLabel('用户名').fill('e2e-admin');
   await page.getByLabel('密码').fill('test-password');
   await page.getByRole('button', {name:'登录', exact:true}).click();

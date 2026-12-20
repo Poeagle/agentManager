@@ -41,7 +41,7 @@ describe('AuthGate', () => {
     const view = renderAuthGate(() => <div>private</div>);
     try {
       await act(async () => vi.advanceTimersByTimeAsync(800));
-      expect(screen.getByRole('heading', { name: '登录 AgentManager' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: '登录 Agents' })).toBeInTheDocument();
       await act(async () => vi.advanceTimersByTimeAsync(6000));
       expect(api.auth.status).toHaveBeenCalledTimes(2);
     } finally {
@@ -76,7 +76,7 @@ describe('AuthGate', () => {
       await act(async () => timeout.abort(new DOMException('Timed out', 'TimeoutError')));
       expect(await screen.findByRole('alert')).toHaveTextContent('无法读取登录状态');
       await userEvent.click(screen.getByRole('button', { name: '重试' }));
-      expect(await screen.findByRole('heading', { name: '登录 AgentManager' })).toBeInTheDocument();
+      expect(await screen.findByRole('heading', { name: '登录 Agents' })).toBeInTheDocument();
     } finally {
       timeoutSignal.mockRestore();
       vi.unstubAllGlobals();

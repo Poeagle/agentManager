@@ -35,7 +35,7 @@ export function PlatformAiPanel({ permissions, onOpenSession }: {permissions: My
   return <div className="flex h-full min-h-0 flex-col">
     <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b px-5 py-3" style={{borderColor: 'var(--border)'}}>
       <div className="flex items-center gap-2 text-sm"><Bot className="h-4 w-4" style={{color: 'var(--accent)'}} /><span>平台 AI</span><span className="text-xs" style={muted}>{status.data?.enabled ? '已启用' : '尚未启用'}</span></div>
-      <nav aria-label="平台 AI 功能" className="flex flex-wrap gap-1">{tabs.map(item => <button key={item.id} onClick={() => setTab(item.id)} className="rounded px-3 py-1.5 text-xs" aria-current={tab === item.id ? 'page' : undefined} style={{color: tab === item.id ? 'var(--accent)' : 'var(--text-secondary)', background: tab === item.id ? 'var(--bg-tertiary)' : 'transparent'}}>{item.label}</button>)}</nav>
+      <nav aria-label="平台 AI 功能" className="flex flex-wrap gap-1">{tabs.map(item => <button key={item.id} onClick={() => setTab(item.id)} className="rounded px-3 py-1.5 text-xs" aria-current={tab === item.id ? 'page' : undefined} style={{color: tab === item.id ? 'var(--text-primary)' : 'var(--text-secondary)', background: tab === item.id ? 'var(--selection)' : 'transparent'}}>{item.label}</button>)}</nav>
     </div>
     {status.error && <p role="alert" className="px-5 pt-3 text-sm text-red-400">{status.error.message}</p>}
     <div className={'min-h-0 flex-1 '+(tab==='config'?'overflow-hidden':'overflow-auto')}>

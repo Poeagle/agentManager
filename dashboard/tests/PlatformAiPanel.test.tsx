@@ -264,7 +264,7 @@ describe('platform AI user flows', () => {
     expect(screen.queryByRole('combobox', {name:'渠道类型'})).not.toBeInTheDocument();
     expect(screen.getByRole('link', {name:'QQ 机器人管理后台'})).toHaveAttribute('href', 'https://q.qq.com/qqbot/');
     expect(screen.getByRole('combobox', {name:'接入方式'})).toHaveValue('websocket');
-    expect(screen.getByText(/AgentManager 会主动连接 QQ/)).toBeVisible();
+    expect(screen.getByText(/Agents 会主动连接 QQ/)).toBeVisible();
     fireEvent.change(screen.getByLabelText('渠道名称'), {target:{value:channel.name}});
     fireEvent.change(screen.getByLabelText('App ID'), {target:{value:'fixture-app'}});
     fireEvent.change(screen.getByLabelText('App Secret'), {target:{value:'fixture-secret'}});

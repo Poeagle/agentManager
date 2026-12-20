@@ -92,6 +92,8 @@ test('compact workspace preserves readable labels, activity details and keyboard
     await route.continue();
   });
   await page.goto('/');
+  await expect(page).toHaveTitle('Agents');
+  await expect(page.getByRole('heading',{name:'Agents',exact:true})).toBeVisible();
   const header = page.locator('.workspace-header');
   const projectTabs = page.getByRole('navigation',{name:'项目导航'});
   const firstBranch = projectTabs.locator('.workspace-project-item').filter({has:page.getByRole('button',{name:'dolphindb_manager',exact:true})});
@@ -109,7 +111,7 @@ test('compact workspace preserves readable labels, activity details and keyboard
     holdSummary();
     holdEnrichment();
   }
-  expect((await header.boundingBox())!.height).toBe(32);
+  expect((await header.boundingBox())!.height).toBe(48);
   const projectRows = projectTabs.locator('.workspace-project-row');
   const firstProject = (await projectRows.nth(0).boundingBox())!;
   const secondProjectRow = (await projectRows.nth(1).boundingBox())!;
@@ -147,8 +149,8 @@ test('compact workspace preserves readable labels, activity details and keyboard
   const scheduledRow = sessions.locator('[data-session-id="compact-23"]');
   const scheduledBadge = scheduledRow.getByRole('button', { name: /定时任务 · 并行任务 16/ });
   await expect(scheduledBadge).toHaveAccessibleName('启用全部定时任务 · 并行任务 16');
-  const stoppedBackground = 'color(srgb 0.859804 0.790196 0.726471)';
-  const enabledBackground = 'color(srgb 0.730392 0.82451 0.797059)';
+  const stoppedBackground = 'color(srgb 0.868627 0.79902 0.720588)';
+  const enabledBackground = 'color(srgb 0.739216 0.833333 0.791176)';
   await expect(scheduledBadge).toHaveCSS('background-color', stoppedBackground);
   await expect(scheduledRow.getByText('界面审查账号', { exact: true })).toBeVisible();
   await expect(scheduledRow.getByRole('button', { name: '并行任务 16', exact: true })).toHaveAccessibleDescription('账号：界面审查账号');
@@ -189,8 +191,8 @@ test('compact workspace preserves readable labels, activity details and keyboard
   expect(firstRow.x).toBe(secondRow.x);
   expect(secondRow.y).toBeGreaterThan(firstRow.y);
   expect(await projectTabs.locator('.workspace-project-tabs').evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
-  await expect(sessions.getByText('jira',{exact:true})).toHaveCSS('font-size','12px');
-  await expect(projectTabs.getByText('dolphindb_manager',{exact:true})).toHaveCSS('font-size','12px');
+  await expect(sessions.getByText('jira',{exact:true})).toHaveCSS('font-size','13px');
+  await expect(projectTabs.getByText('dolphindb_manager',{exact:true})).toHaveCSS('font-size','14px');
   await expect(projectTabs.getByText('dolphindb_manager',{exact:true})).toHaveCSS('font-weight','600');
   await expect(scheduledRow.getByText('界面审查账号',{exact:true})).toHaveCSS('font-size','10px');
   await expect(sessions.locator('.workspace-tab').first().locator('svg.workspace-tab-icon')).toBeVisible();
@@ -205,6 +207,8 @@ test('compact workspace preserves readable labels, activity details and keyboard
   expect(await tab.boundingBox()).toEqual(bounds);
   const grant = tab.getByRole('button',{name:'授权 jira',exact:true});
   const close = tab.getByRole('button',{name:'关闭并永久删除 jira',exact:true});
+  const grantBox = (await grant.boundingBox())!;
+  expect(grantBox.x + grantBox.width).toBeLessThanOrEqual((await close.boundingBox())!.x);
   await tab.getByRole('button',{name:'jira',exact:true}).focus();
   await page.keyboard.press('Tab');
   await expect(grant).toBeFocused();

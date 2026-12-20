@@ -121,10 +121,11 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   await expect(codex).toHaveCount(1);
   await expect(claude).toBeVisible();
   await expect(header).toHaveCSS('border-bottom-width','0px',{timeout:1500});
-  await expect(header).toHaveCSS('background-image',/linear-gradient/);
+  await expect(header).toHaveCSS('background-image','none');
   const resize = page.locator('.workspace-navigation-resize');
-  await expect(resize).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
-  expect(await resize.evaluate(node=>getComputedStyle(node,'::before').backgroundImage)).toContain('linear-gradient');
+  await expect(resize).toHaveCSS('width','1px');
+  await expect(resize).not.toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+  expect(await resize.evaluate(node=>parseFloat(getComputedStyle(node,'::before').width))).toBeGreaterThanOrEqual(9);
   for (const button of [codex,claude]) {
     await expect(button.locator('svg')).toBeVisible();
     await expect(button.locator('svg')).toHaveCSS('width', '12px');
@@ -236,7 +237,7 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
     for (const control of [account, resources]) {
       await expect(control).toBeInViewport({ ratio: 1 });
     }
-    await expect(header).toHaveCSS('height', '32px');
+    await expect(header).toHaveCSS('height', width < 768 ? '78px' : '48px');
     await expect(dialog).toBeInViewport({ratio: 1});
     const rail = (await providers.boundingBox())!;
     const metrics = (await resources.boundingBox())!;

@@ -88,7 +88,7 @@ function ProjectSessionRow({
   ];
 
   return (
-    <tr className="group" style={{ background: isOpen ? 'var(--bg-tertiary)' : 'transparent', boxShadow: isOpen ? 'inset 2px 0 0 var(--accent)' : 'inset 2px 0 0 transparent' }}>
+    <tr className="group" style={{ background: isOpen ? 'var(--selection)' : 'transparent' }}>
       <td className="w-8 text-center"><input type="checkbox" aria-label={`选择会话 ${title}`} checked={selected} disabled={deleting||!canDeleteRecord(session)} onChange={onSelect}/></td>
       <td>
         <button type="button" disabled={pending || session.tab_closed} onClick={() => onOpen(session)} className="block w-full truncate text-left text-xs font-semibold transition-colors group-hover:text-[var(--accent)]" title={isOpen ? '跳转到该 agent' : '打开该 agent'}>
@@ -204,10 +204,10 @@ export function SessionHistoryPanel({
   const busy=deletion.isPending;
 
 
-  return <div className="flex h-full flex-col" style={{ background: 'var(--bg-secondary)' }}>
-    <div className="flex shrink-0 flex-wrap items-center gap-2 px-3 py-2" style={{ borderBottom: '1px solid var(--border)' }}>
-      <Clock className="h-4 w-4" style={{ color: 'var(--accent)' }} />
-      <span className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>{projects ? '会话记录' : '项目会话记录'}</span>
+  return <div className="flex h-full flex-col page-content" style={{ background: 'var(--bg-primary)' }}>
+    <div className="flex shrink-0 flex-wrap items-center gap-2 py-3">
+      <Clock className="h-4 w-4" />
+      <span className="workspace-page-title" style={{ color: 'var(--text-primary)' }}>{projects ? '会话记录' : '项目会话记录'}</span>
       <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>{visibleSessions.length}/{sessions.length}</span>
       {isLoading && sessions.length > 0 && <span role="status" className="text-xs" style={{ color: 'var(--text-secondary)' }}>正在加载其余项目…</span>}
       <TableActionButton disabled={!selectedIds.length||busy} onClick={() => {

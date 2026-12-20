@@ -60,7 +60,7 @@ export function Dialog({ title, hideTitle = false, children, onClose, busy = fal
     document.addEventListener('keydown', handleKey);
     return () => document.removeEventListener('keydown', handleKey);
   }, [busy, onClose,!!dock]);
-  return createPortal(<div className={`fixed inset-0 z-50 flex items-center justify-center p-4${appearance==='manager'?' manager-ui-host':''}`} style={dock?{inset:'auto',...dock,padding:0,pointerEvents:'none'}:{ background: 'rgb(0 0 0 / 45%)' }}
+  return createPortal(<div className={`fixed inset-0 z-50 flex items-center justify-center p-4${dock?'':' dialog-backdrop'}${appearance==='manager'?' manager-ui-host':''}`} style={dock?{inset:'auto',...dock,padding:0,pointerEvents:'none'}:undefined}
     onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
     <div ref={frame} data-dialog-frame onKeyDown={handleFrameKey} role={dock?'complementary':'dialog'} aria-modal={dock?undefined:true} aria-labelledby={hideTitle ? undefined : titleId} aria-label={hideTitle ? title : undefined} tabIndex={-1}
       className={`flex w-full min-h-0 flex-col overflow-hidden rounded-lg border ${size === 'image' ? '' : size === 'lg' ? 'max-w-4xl' : 'max-w-md'}${appearance==='manager'?' manager-ui manager-dialog':''} ${className}`}
@@ -72,7 +72,7 @@ export function Dialog({ title, hideTitle = false, children, onClose, busy = fal
           aria-keyshortcuts="F" title={windowAction+'（F）'} onClick={onToggleMaximized}>
           {maximized ? <Minimize2 size={15}/> : <Maximize2 size={15}/>}
         </button>}
-        <button type="button" aria-label={`关闭${title}`} disabled={busy} onClick={onClose} className="shrink-0 disabled:opacity-40"><X className="h-4 w-4" /></button>
+        <button type="button" aria-label={`关闭${title}`} disabled={busy} onClick={onClose} className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[var(--bg-secondary)] hover:bg-[var(--bg-tertiary)] disabled:opacity-40"><X className="h-4 w-4" /></button>
       </header>
       <div className={`min-h-0 overflow-y-auto px-4 pb-4${dock||maximized?' flex flex-1 flex-col':''}`}>{children}</div>
     </div>

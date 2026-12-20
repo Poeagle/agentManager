@@ -8,7 +8,7 @@ import { api, type AuthUser, type Session } from './lib/api';
 import { AuthGate } from './components/AuthGate';
 import { cleanupProjectStorage } from './lib/project-view-storage';
 import { confirmDiscardProject } from './lib/unsaved-files';
-import { X, LayoutGrid, ArrowUpCircle, Plus, Clock, Loader2, FolderOpen, PanelLeftClose, PanelLeftOpen, ChevronRight, UserRound, Radio, Monitor } from 'lucide-react';
+import { X, LayoutGrid, ArrowUpCircle, Plus, Clock, Loader2, FolderOpen, PanelLeftClose, PanelLeftOpen, ChevronRight, UserRound, Radio, Monitor, Layers } from 'lucide-react';
 import { workspaceTools, workspaceToolFor, type WorkspaceTool } from './lib/workspace-tools';
 import { droppedFiles, isFileDrag, type FileUploadRequest } from './lib/file-upload';
 import { featureAllowed, hasPermission, usePermissions } from './lib/permissions';
@@ -728,7 +728,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
       >
         <div className="workspace-header-primary">
           <h1 className="workspace-brand shrink-0 font-bold">
-            <span>Agent</span>Manager
+            <Layers aria-hidden="true" size={20} strokeWidth={2} />Agents
           </h1>
           <button type="button" className="workspace-subtab-action workspace-mobile-project-toggle"
             aria-label="项目导航" aria-expanded={mobileProjectsOpen} aria-controls="workspace-navigation"
@@ -747,9 +747,9 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                 {lastProject && <button type="button" title="Terminal" aria-label="Terminal" aria-pressed={!!activeProjectId}
                   className="workspace-project-tool workspace-global-tool rounded"
                   onClick={() => { activateProject(activeProjectId ?? lastProject.projectId); setFocusSessionId('__workspace_terminal'); }}>
-                  <Monitor size={16} aria-hidden="true" />
+                  <Monitor size={16} aria-hidden="true" /><span>工作区</span>
                 </button>}
-                {availableTools.map(({ id, title, icon: Icon }) => <button key={id} type="button" title={title} aria-label={title}
+                {availableTools.map(({ id, title, label, icon: Icon }) => <button key={id} type="button" title={title} aria-label={title}
                   aria-pressed={activeTool === id} className="workspace-project-tool workspace-global-tool rounded"
                   onDragOver={id === 'explorer' ? event => {
                     if (!toolProject || !isFileDrag(event.dataTransfer)) return;
@@ -764,7 +764,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                     openWorkspaceTool('explorer');
                     setWorkspaceUpload(previous => ({ projectId: toolProject.id, request: { ...files, key: (previous?.request.key ?? 0) + 1 } }));
                   } : undefined}
-                  onClick={() => openWorkspaceTool(id)}><Icon size={16} aria-hidden="true" /></button>)}
+                  onClick={() => openWorkspaceTool(id)}><Icon size={16} aria-hidden="true" /><span>{label}</span></button>)}
               </div>
               <div ref={setProjectToolbarHost} className="workspace-session-tools-host" />
             </div>
@@ -800,7 +800,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
           <div className="flex items-center gap-2">
             <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" style={{ color: '#60a5fa' }} />
             <span style={{ color: 'var(--text-secondary)' }}>
-              <strong style={{ color: 'var(--text-primary)' }}>AgentManager v{versionData.latest}</strong>
+              <strong style={{ color: 'var(--text-primary)' }}>Agents v{versionData.latest}</strong>
               {versionData.prerelease && <span className="ml-1 px-1.5 py-0.5 rounded text-[10px] font-medium" style={{ background: 'rgba(250, 204, 21, 0.15)', color: '#facc15' }}>pre-release</span>}
               {' '}is available
               {versionData.name && <span> &mdash; {versionData.name}</span>}
@@ -1193,7 +1193,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <ErrorBoundary label="AgentManager">
+      <ErrorBoundary label="Agents">
         {window.location.pathname === '/share'
           ? <Suspense fallback={<p role="status" className="p-4 text-sm">正在打开共享对话…</p>}><SharedTabPage /></Suspense>
           : <AuthGate>{(user, logout) => <Dashboard authUser={user} onLogout={logout} />}</AuthGate>}

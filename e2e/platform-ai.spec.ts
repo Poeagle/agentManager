@@ -355,7 +355,7 @@ test('Channels guides QQ robot setup and shows its saved callback on a narrow sc
   await expect(add.getByRole('combobox',{name:'渠道类型'})).toHaveCount(0);
   await expect(add.getByRole('link',{name:'QQ 机器人管理后台'})).toBeVisible();
   await expect(add.getByRole('combobox',{name:'接入方式'})).toHaveValue('websocket');
-  await expect(add.getByText(/AgentManager 会主动连接 QQ/)).toBeVisible();
+  await expect(add.getByText(/Agents 会主动连接 QQ/)).toBeVisible();
   await add.getByRole('combobox',{name:'接入方式'}).selectOption('webhook');
   await add.getByLabel('渠道名称').fill('E2E QQ 机器人');
   await add.getByLabel('App ID').fill('fixture-qq-app');

@@ -75,7 +75,7 @@ test('keeps the agent-docs directory stable while switching and scrolling refere
     const paragraph = getComputedStyle(pane.querySelector('p')!);
     return [heading.fontSize, heading.borderBottomWidth, paragraph.fontSize, paragraph.marginBottom];
   });
-  expect(typography).toEqual(['14px', '0px', '13px', '6px']);
+  expect(typography).toEqual(['21px', '0px', '15px', '6px']);
   await expect(content.getByRole('button', { name: '代码自动换行' }).first()).toBeVisible();
   await outer.screenshot({path: testInfo.outputPath('agent-docs-markdown.png')});
   await directory.evaluate(nav => { nav.scrollTop = 100; });
