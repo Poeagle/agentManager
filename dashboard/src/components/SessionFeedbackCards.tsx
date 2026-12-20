@@ -40,7 +40,7 @@ function FeedbackDetail({ tabId, nativeId, record, onClose }: {
     queryFn: ({ signal }) => fetchJSON<{ content: string }>(endpoint(tabId, nativeId, record.id), { signal }),
     retry: false,
   });
-  return <Dialog title={record.title} hideTitle size="image" width={840} onClose={onClose}>
+  return <Dialog title={record.title} hideTitle className="session-feedback-detail" size="image" width={840} onClose={onClose}>
     {detail.isPending ? <p role="status">正在读取反馈…</p>
       : detail.isError ? <div className="flex items-center gap-2" role="alert">
         <span>{detail.error.message}</span>

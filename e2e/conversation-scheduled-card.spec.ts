@@ -64,12 +64,13 @@ for (const agent of ['codex', 'claude']) {
 
       const Database = createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
       const db = new Database(join(root, 'agentmanager.db'));
+      const feedbackTitle = '校验发布候选时，长标题应在关闭按钮左侧自然换行，完整展示反馈内容和触发条件。'.repeat(2);
       const feedbackId = randomUUID();
       const feedbackFilename = feedbackId + '.md';
       const feedbackDir = join(root, 'agent-feedback');
       mkdirSync(feedbackDir, { recursive: true });
       writeFileSync(join(feedbackDir, feedbackFilename),
-        '# 校验发布候选\n> 改进范围 流程\n\n## 实际影响\n\n干净环境启动失败。\n');
+        '# ' + feedbackTitle + '\n> 改进范围 流程\n\n## 实际影响\n\n干净环境启动失败。\n');
       try {
         db.prepare("UPDATE sessions SET mode='session',cli_type=?,agent_id=?,native_session_id=?,codex_session_id=?,claude_session_id=? WHERE id=?")
           .run(agent, agent, native, agent === 'codex' ? native : null, agent === 'claude' ? native : null, session.id);
@@ -136,7 +137,7 @@ for (const agent of ['codex', 'claude']) {
       await page.keyboard.press('Escape');
       await page.reload();
       await expect(handoffCard).toBeVisible();
-      const feedbackCard = chat.getByRole('button', { name: '流程反馈 校验发布候选' });
+      const feedbackCard = chat.getByRole('button', { name: '流程反馈 ' + feedbackTitle });
       await expect(feedbackCard).toBeVisible();
       for (const { width, height, minimumGap } of [
         { width: 1440, height: 900, minimumGap: 48 },
@@ -144,18 +145,23 @@ for (const agent of ['codex', 'claude']) {
       ]) {
         await page.setViewportSize({ width, height });
         await feedbackCard.click();
-        const feedbackDialog = page.getByRole('dialog', { name: '校验发布候选' });
+        const feedbackDialog = page.getByRole('dialog', { name: feedbackTitle });
         await expect(feedbackDialog).toContainText('干净环境启动失败。');
-        await expect(feedbackDialog.getByRole('heading', { name: '校验发布候选' })).toHaveCount(1);
+        await expect(feedbackDialog.getByRole('heading', { name: feedbackTitle })).toHaveCount(1);
         const feedbackHeader = feedbackDialog.locator('header');
-        await expect(feedbackHeader).not.toContainText('校验发布候选');
+        await expect(feedbackHeader).not.toContainText(feedbackTitle);
         await expect(feedbackDialog.getByRole('button', { name: /查看源码|返回预览/ })).toHaveCount(0);
-        const closeFeedback = feedbackHeader.getByRole('button', { name: '关闭校验发布候选' });
+        const closeFeedback = feedbackHeader.getByRole('button', { name: '关闭' + feedbackTitle });
         await expect(closeFeedback).toBeInViewport();
         const closeBounds = (await closeFeedback.boundingBox())!;
-        const headerBounds = (await feedbackHeader.boundingBox())!;
-        expect(headerBounds.x + headerBounds.width - closeBounds.x - closeBounds.width).toBeLessThan(24);
-        await expect(feedbackDialog.getByRole('heading', { name: '校验发布候选' })).toBeVisible();
+        const dialogBounds = (await feedbackDialog.boundingBox())!;
+        const titleBounds = (await feedbackDialog.getByRole('heading', { name: feedbackTitle }).boundingBox())!;
+        expect(dialogBounds.x + dialogBounds.width - closeBounds.x - closeBounds.width).toBeLessThan(18);
+        expect(titleBounds.y - dialogBounds.y).toBeLessThanOrEqual(14);
+        expect(Math.abs(titleBounds.y - closeBounds.y)).toBeLessThan(5);
+        expect(titleBounds.x + titleBounds.width).toBeLessThanOrEqual(closeBounds.x - 4);
+        expect(titleBounds.height).toBeGreaterThan(closeBounds.height);
+        await feedbackDialog.screenshot({path:test.info().outputPath('feedback-' + width + '.png')});
         await page.keyboard.press('Escape');
         await expect(feedbackDialog).toBeHidden();
         await expect(brief).toBeVisible();
