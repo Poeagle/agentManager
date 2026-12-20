@@ -209,4 +209,14 @@ export const diagramExamples = [
     KUBELET -->|watch Pod 变化| API
     KUBELET -->|启动/停止容器| CRI
     CM -->|持续对比期望vs实际| API` },
+  { name: 'Kubernetes 节点加入集群', messages: 5, source: `sequenceDiagram
+    participant A as 管理员
+    participant C as 控制平面
+    participant N as 新节点
+    A->>C: kubeadm init（初始化控制平面）
+    C-->>A: 生成 join token 和证书
+    A->>N: kubeadm join <控制平面地址> --token xxx
+    N->>C: kubelet 启动，向 API Server 注册自己
+    C-->>N: "你是节点 N 了"
+    Note over C: Scheduler 之后可以把 Pod 调度到这台机器` },
 ] as const;

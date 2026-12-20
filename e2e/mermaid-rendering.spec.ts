@@ -688,7 +688,7 @@ test('Mermaid tightens card and arrow spacing while preserving text room', async
         Math.abs(card.bottom - line.top) < 1 && Math.abs((card.left + card.right) / 2 - line.left) < 1)),
     };
   });
-  expect(sequence).toMatchObject({ font: '16px', inside: true, connected: true });
+  expect(sequence).toMatchObject({ font: '14px', inside: true, connected: true });
   expect.soft(sequence.cardWidth).toBeLessThan(150);
   expect.soft(sequence.cardHeight).toBeLessThan(65);
   expect.soft(sequence.gap).toBeLessThan(50);
@@ -1614,6 +1614,11 @@ for (const dark of [false, true]) {
       }
       if ('messages' in example) {
         const captions = source.split('\n').flatMap(line => line.match(/^\s*\w+-+[^:]+:\s*(.+)$/)?.[1] ?? []).join('').replaceAll('<br/>', '');
+        await expect(svg.locator('text.actor').first()).toHaveCSS('font-size', '16px');
+        await expect(svg.locator('text.messageText').first()).toHaveCSS('font-size', '14px');
+        if (/^\s*Note /im.test(source)) {
+          await expect(svg.locator('text.noteText').first()).toHaveCSS('font-size', '14px');
+        }
         expect.soft(report.messages, name).toBe(example.messages);
         expect.soft(report.captions, name).toBe(captions);
       }

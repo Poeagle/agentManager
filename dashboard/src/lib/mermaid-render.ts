@@ -216,7 +216,12 @@ async function layout(mermaid: Mermaid, source: string, dark: boolean, minNodeWi
     themeVariables: { xyChart: { plotColorPalette: dark
       ? '#75baff, #ffad66, #58d6ac, #c6a4ff, #f881ab, #efdc77'
       : '#1865b5, #bf5312, #087f67, #814bb4, #bd3267, #90710c' } },
-    sequence: { width: 132, actorMargin: 26, boxMargin: 6, boxTextMargin: 9, diagramMarginX: 20 },
+    // Mermaid's sequence renderer otherwise overwrites all three sizes with the global default.
+    ...(/^\s*sequenceDiagram\b/m.test(source) && { fontSize: undefined }),
+    sequence: {
+      width: 132, actorMargin: 26, boxMargin: 6, boxTextMargin: 9, diagramMarginX: 20,
+      actorFontSize: 16, messageFontSize: 14, noteFontSize: 14,
+    },
     // Depth-first cycle breaking can send a whole fan-out backwards across a subgraph.
     elk: { straightenEdges: true, cycleBreakingStrategy: /^\s*subgraph\s/im.test(source) ? 'GREEDY_MODEL_ORDER' : 'DEPTH_FIRST' },
     // Reduce the short-label minimum without wrapping long labels earlier.
