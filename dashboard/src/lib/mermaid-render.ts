@@ -157,7 +157,7 @@ async function layout(mermaid: Mermaid, source: string, dark: boolean, minNodeWi
       : '#1865b5, #bf5312, #087f67, #814bb4, #bd3267, #90710c' } },
     sequence: { width: 132, actorMargin: 26, boxMargin: 6, boxTextMargin: 9, diagramMarginX: 20 },
     // Depth-first cycle breaking can send a whole fan-out backwards across a subgraph.
-    elk: /^\s*subgraph\s/im.test(source) ? { cycleBreakingStrategy: 'GREEDY_MODEL_ORDER' } : {},
+    elk: { straightenEdges: true, cycleBreakingStrategy: /^\s*subgraph\s/im.test(source) ? 'GREEDY_MODEL_ORDER' : 'DEPTH_FIRST' },
     // Reduce the short-label minimum without wrapping long labels earlier.
     flowchart: { minNodeWidth, wrappingWidth: wrapWidth, diagramPadding: 12 },
     themeCSS: `

@@ -1110,3 +1110,159 @@ test('Mermaid keeps edge labels clear of neighboring nodes and other labels', as
     expect(collisions, direction).toEqual([]);
   }
 });
+
+const groupedFlows = [
+  `flowchart LR
+  subgraph F[RPC 发起节点]
+    S[单 epoll 线程] --> A[Worker 1] & B[Worker 2] & C[Worker N]
+  end
+  A & B & C --> T[TCP 网络]
+  subgraph R[RPC 接收节点]
+    D[单 epoll 线程] --> E[Worker 1] & G[Worker 2] & H[Worker N]
+  end
+  T --> D`,
+  `flowchart LR
+  subgraph F[RPC 发起节点]
+    A[epoll 线程 1]
+    B[epoll 线程 2]
+    C[epoll 线程 N]
+  end
+  A & B & C --> T[RDMA 网络]
+  T --> D
+  subgraph R[RPC 接收节点]
+    D[单 epoll 线程] --> E[Worker 1] & G[Worker 2] & H[Worker N]
+  end
+  style T fill:#dbeafe,stroke:#2563eb,color:#111
+  classDef active fill:#dcfce7,stroke:#16a34a,color:#111
+  class A,B,C active`,
+  `flowchart TD
+  subgraph F[原始数据分布]
+    A[节点 A<br/>1月行情]
+    B[节点 B<br/>2月行情]
+    C[节点 C<br/>3月行情]
+  end
+  subgraph R[Shuffle 数据交换]
+    T[RDMA RPC]
+  end
+  subgraph P[按证券代码重新分布]
+    D[节点 A<br/>证券组 1]
+    E[节点 B<br/>证券组 2]
+    G[节点 C<br/>证券组 3]
+  end
+  A & B & C --> T
+  T --> D & E & G
+  D --> X[本地 Join]
+  E --> Y[本地 Join]
+  G --> Z[本地 Join]
+  style T fill:#dcfce7,stroke:#16a34a,color:#111`,
+  `flowchart LR
+  S[fdbpy SDK] --> A[IPC 同机通信] & B[Socket 跨机通信] & C[RDMA 跨机通信]
+  A & B & C --> T[FeatureDB]
+  style C fill:#dcfce7,stroke:#16a34a,color:#111
+  style T fill:#dbeafe,stroke:#2563eb,color:#111`,
+  `flowchart TD
+  subgraph Clients[外部客户端]
+    GUI[GUI / Web]
+    PY[Python API]
+    CPP[C++ API]
+  end
+  subgraph Cluster[DolphinDB 集群]
+    CT[控制节点]
+    CN[计算节点]
+    D1[数据节点 1]
+    D2[数据节点 2]
+    D3[数据节点 3]
+  end
+  GUI & PY & CPP -->|TCP| CN
+  CT <-->|内部 RPC| CN
+  CN <-->|RDMA RPC| D1 & D2 & D3
+  D1 <-->|RDMA RPC| D2
+  D2 <-->|RDMA RPC| D3
+  style CT fill:#fef3c7,stroke:#d97706,color:#111
+  style CN fill:#dbeafe,stroke:#2563eb,color:#111
+  classDef active fill:#dcfce7,stroke:#16a34a,color:#111
+  class D1,D2,D3 active`,
+];
+
+test('Mermaid keeps parallel ranks in declaration order and joins across group boundaries', async ({page}, info) => {
+  const diagram = await routeDiagram(page);
+  for (const dark of [false, true]) {
+    await page.setViewportSize({width: dark ? 390 : 1360, height: 900});
+    for (const [i, source] of groupedFlows.entries()) {
+      const result = await diagram(source, dark);
+      const svg = page.locator('svg');
+      if (dark) {
+        await svg.evaluate(root => root.setAttribute('style', 'background:#111113;max-width:100%;height:auto'));
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+      }
+      const name = 'rank-' + i + (dark ? '-dark' : '');
+      await svg.screenshot({path:info.outputPath(name + '.png')});
+      const geometry = await svg.evaluate(root => {
+        const labels = [...root.querySelectorAll('g.cluster-label, g.edgeLabel')].map(n => n.getBoundingClientRect());
+        const nodes = [...root.querySelectorAll('g.node')].map(n => n.getBoundingClientRect());
+        const lines = [...root.querySelectorAll<SVGPathElement>('path.flowchart-link')];
+        const collisions = lines.filter(line => {
+          const matrix = line.getScreenCTM()!;
+          const length = line.getTotalLength();
+          for (let i = 0; i < length; i += 2) {
+            const {x,y} = line.getPointAtLength(i).matrixTransform(matrix);
+            if (labels.some(t => x > t.left - 1 && x < t.right + 1 && y > t.top - 1 && y < t.bottom + 1)) return true;
+            if (nodes.some(n => x > n.left + 1 && x < n.right - 1 && y > n.top + 1 && y < n.bottom - 1)) return true;
+          }
+          return false;
+        });
+        const points = (line: SVGPathElement): {x:number, y:number}[] => JSON.parse(atob(line.getAttribute('data-points')!));
+        return {
+          collisions: collisions.map(line => line.id),
+          twoWay: lines.filter(line => line.hasAttribute('marker-start') && line.hasAttribute('marker-end')).length,
+          tcp: lines.filter(line => line.getAttribute('aria-label') === 'TCP').map(points),
+          bends: lines.map(points),
+        };
+      });
+      expect.soft(geometry.collisions, name).toEqual([]);
+      expect.soft(result.tips, name).toHaveLength([8,5,7,4,7][i]);
+      expect.soft(result.joins, name).toEqual([true,true]);
+      const axis = i === 2 || i === 4 ? 'x' : 'y';
+      for (const start of [[1,6], [0,5], [0,4], [1], [0]][i]) {
+        const rows = result.centers.slice(start, start + 3).map(n => n[axis]);
+        expect.soft(rows, name).toEqual([...rows].sort((a,b) => a-b));
+      }
+      if (i === 2 || i === 4) expect.soft(Number(await svg.getAttribute('width'))).toBeLessThan(700);
+      if (i === 3) {
+        const [first,,,last] = geometry.bends;
+        const left = first.at(-1)!.x - first[0].x;
+        const right = last[1].x - last[0].x;
+        expect.soft(left).toBeCloseTo(right);
+      }
+      if (i === 4) {
+        expect.soft(geometry.twoWay).toBe(6);
+        expect.soft(geometry.bends.slice(3).filter(p => p.length === 2).length).toBeGreaterThanOrEqual(4);
+        expect.soft(geometry.tcp.map(p => p.length)).toEqual([3,2,3]);
+        expect.soft(geometry.tcp[1]?.[0].x).toBe(geometry.tcp[1]?.[1].x);
+        expect.soft(await svg.locator('g.edgeLabel').allTextContents()).toEqual(['TCP','内部 RPC',...Array(5).fill('RDMA RPC')]);
+      }
+      if (!dark) await checkChartExports(page, source, name, info.outputPath(name));
+    }
+  }
+});
+
+test('Mermaid keeps compatible joins clear across directions and preserves distinct edge meanings', async ({page}) => {
+  const diagram = await routeDiagram(page);
+  for (const direction of ['TD', 'BT', 'LR', 'RL']) {
+    for (const count of [2, 4, 5]) {
+      const ids = Array.from({length: count}, (_,i) => 'item' + i);
+      const source = ['flowchart ' + direction, 'subgraph inputs', ...ids, 'end', 'subgraph outputs', 'res', 'end',
+        ids.join(' & ') + ' -->|ok| res'].join('\n');
+      const result = await diagram(source);
+      expect.soft(result.tips, source).toHaveLength(1);
+      expect.soft(result.joins, source).toEqual(Array(count - 1).fill(true));
+      const axis = direction === 'LR' || direction === 'RL' ? 'y' : 'x';
+      const positions = result.centers.slice(0, count).map(p => p[axis]);
+      expect.soft(positions, source).toEqual([...positions].sort((a,b) => a-b));
+      expect.soft(await page.locator('g.edgeLabel').allTextContents(), source).toEqual(['ok']);
+    }
+  }
+  const different = await diagram('flowchart TD\nsubgraph inputs\nA\nB\nC\nend\nA -->|x| T\nB -->|y| T\nC -.-> T');
+  expect(different.tips).toHaveLength(3);
+  await expect(page.locator('g.edgeLabel')).toHaveText(['x','y']);
+});

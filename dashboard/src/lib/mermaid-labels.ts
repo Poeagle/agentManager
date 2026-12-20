@@ -4,12 +4,12 @@ type Box = Point & { width: number; height: number };
 const gap = 5;
 const clearance = 3;
 
-function intersects(a: Box, b: Box) {
+export function intersects(a: Box, b: Box) {
   return a.x < b.x + b.width + clearance && b.x < a.x + a.width + clearance
     && a.y < b.y + b.height + clearance && b.y < a.y + a.height + clearance;
 }
 
-function measure(group: SVGGElement) {
+export function measure(group: SVGGElement) {
   const { e: x, f: y } = group.transform.baseVal.getItem(0).matrix;
   const bounds = group.getBBox();
   // Include the background even when the browser underestimates the text
@@ -25,7 +25,7 @@ function measure(group: SVGGElement) {
   return { group, x, y, box };
 }
 
-function segments(points: Point[]) {
+export function segments(points: Point[]) {
   return points.slice(1).map((end, i) => {
     const start = points[i];
     return {
@@ -91,26 +91,76 @@ export function offsetFlowchartLabels(root: SVGSVGElement, viewBox: number[]) {
     for (const label of labels) obstacles.push(label.box);
     // If an incoming line cuts through a heading, align sibling titles
     // on the same clear side of their frames when possible.
+    const frames = [...clusters].flatMap(cluster => [...cluster.querySelectorAll<SVGRectElement>(':scope > rect')]);
+    const expand = (rect: SVGRectElement, left: number, right: number, ignore?: Box) => {
+      const { x, y, width, height } = rect.getBBox();
+      const widened = { x: x - left, y, width: width + left + right, height };
+      if (frames.some(other => other !== rect && intersects(other.getBBox(), widened))) return false;
+      for (const strip of [{ x: x - left, y, width: left, height }, { x: x + width, y, width: right, height }]) {
+        if (strip.width && obstacles.some(other => other !== ignore && intersects(strip, other))) return false;
+      }
+      rect.setAttribute('x', String(widened.x));
+      rect.setAttribute('width', String(widened.width));
+      moved = true;
+      return true;
+    };
     const headings = [...clusters].flatMap(cluster => {
       const title = cluster.querySelector<SVGGElement>(':scope > .cluster-label[transform]');
-      const frame = cluster.querySelector<SVGRectElement>(':scope > rect')?.getBBox();
-      if (!title || !frame || title.transform.baseVal.numberOfItems !== 1) return [];
+      const rect = cluster.querySelector<SVGRectElement>(':scope > rect');
+      const frame = rect?.getBBox();
+      if (!title || !rect || !frame || title.transform.baseVal.numberOfItems !== 1) return [];
       const { x, y, box } = measure(title);
-      const left = frame.x + 12;
-      const right = frame.x + frame.width - 12 - box.width;
       const free = (x: number) => !obstacles.some(other => intersects({ ...box, x }, other));
-      const slots = left <= right ? [left, right].map(pos => free(pos) ? pos : undefined) : [];
+      const positions = (extra: number) => {
+        const left = frame.x + 12 - extra;
+        const right = frame.x + frame.width - 12 - box.width + extra;
+        if (left > right) return [];
+        // Search the actual gaps between incoming lines, including when
+        // the outermost inlets block both margins.
+        const gaps = [left, right];
+        for (const other of obstacles) {
+          if (other.y > box.y + box.height + gap || other.y + other.height < box.y - gap) continue;
+          gaps.push(other.x + other.width + gap, other.x - box.width - gap);
+        }
+        const available = gaps.filter(pos => pos >= left && pos <= right && free(pos));
+        return available.length ? [Math.min(...available), Math.max(...available)] : [];
+      };
+      let slots = positions(0);
+      // A single central inlet can leave neither half wide enough for
+      // the title. Grow only this frame into unused space before relayout.
+      if (!free(box.x) && !slots.length) {
+        const extra = Math.ceil(box.width + 22 - frame.width / 2);
+        const wider = positions(extra);
+        if (extra > 0 && wider.length && expand(rect, extra, extra)) slots = wider;
+      }
       return [{ title, x, y, box, slots, blocked: !free(box.x) }];
     });
     const side = headings.some(h => h.blocked) ? [0, 1].find(i => headings.every(h => h.slots[i] !== undefined)) : undefined;
-    for (const { title, x, y, box, slots, blocked } of headings) {
-      const target = side !== undefined ? slots[side] : blocked ? slots[0] ?? slots[1] : undefined;
+    for (const { title, x, y, box, slots, blocked: obstructed } of headings) {
+      const target = side !== undefined ? slots[side] : obstructed ? slots[0] ?? slots[1] : undefined;
       if (target !== undefined) {
         title.setAttribute('transform', 'translate(' + (x + target - box.x) + ',' + y + ')');
         box.x = target;
+      } else if (obstructed) {
+        blocked.count++;
+        blocked.width = Math.max(blocked.width, box.width);
       }
       obstacles.push(box);
     }
+    // Keep captions off the border. On the retry pass an isolated frame
+    // can give a vertical line more room for its label on either side.
+    const fitsFrame = (candidate: Box, line: Box, original: Box, retry: boolean) => {
+      for (const rect of frames) {
+        const frame = rect.getBBox();
+        if (!intersects(candidate, frame)) continue;
+        if (candidate.y < frame.y + clearance || candidate.y + candidate.height > frame.y + frame.height - clearance) return false;
+        const left = frame.x - candidate.x, right = candidate.x + candidate.width - frame.x - frame.width;
+        if (left <= -clearance && right <= -clearance) continue;
+        return retry && line.width < 0.1 && line.x > frame.x && line.x < frame.x + frame.width
+          && expand(rect, Math.max(0, left + 10), Math.max(0, right + 10), original);
+      }
+      return true;
+    };
     // Free up the preferred side of adjacent labels first.
     labels.sort((a, b) => b.x + b.y - a.x - a.y);
     // A reserved inline label may vacate a safe spot later in the pass.
@@ -122,7 +172,8 @@ export function offsetFlowchartLabels(root: SVGSVGElement, viewBox: number[]) {
         const line = route && anchorSegment(route, x, y);
         if (!line) return false;
         const target = candidates(box, line).find(candidate =>
-          !obstacles.some(other => other !== box && intersects(candidate, other)));
+          !obstacles.some(other => other !== box && intersects(candidate, other))
+          && fitsFrame(candidate, line, box, pass > 0));
         if (!target) return true;
         group.setAttribute('transform', `translate(${x + target.x - box.x}, ${y + target.y - box.y})`);
         // Inline labels need an opaque backing. Once the text has its

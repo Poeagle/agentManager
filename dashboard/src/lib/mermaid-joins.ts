@@ -1,24 +1,35 @@
+import { joinRank, measureLayout, orderPeers, straighten, type Layout } from './mermaid-ranks';
 import { fitDecisions } from './mermaid-decisions';
 import { routeFeedback } from './mermaid-feedback';
 
 export type Point = { x: number; y: number };
 type Endpoint = 'source' | 'target';
 type Side = [horizontal: boolean, direction: number, face: number, center: number, halfSpan: number];
-export type Route = { outside?: boolean; path: SVGPathElement; points: Point[]; label?: SVGGElement; source?: Route; target?: Route };
+export type Route = {
+  path: SVGPathElement;
+  points: Point[];
+  label?: SVGGElement;
+  plain?: boolean;
+  twoWay?: boolean;
+  changed?: boolean;
+  outside?: boolean;
+  source?: Route;
+  target?: Route;
+};
 const near = (a: number, b: number) => Math.abs(a - b) < 0.1;
 const length = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 
-function plainArrow({ path, points }: Route) {
+function plainArrow({ path, points }: Route, bidirectional = false) {
   // Neo uses a length-dependent dash pattern even on solid lines. Preserve
   // custom styles, animations, bidirectional edges and special markers.
-  return !path.hasAttribute('marker-start')
+  return (bidirectional ? path.getAttribute('marker-start')?.endsWith('_flowchart-v2-pointStart-margin)') : !path.hasAttribute('marker-start'))
     && path.getAttribute('marker-end')?.endsWith('_flowchart-v2-pointEnd-margin)')
     && [...path.classList].every(name => ['flowchart-link', 'edge-thickness-normal', 'edge-pattern-solid'].includes(name))
-    && /^stroke-dasharray: 0 0 [\d.]+ 4; stroke-dashoffset: 0;+$/.test(path.getAttribute('style') ?? '')
+    && /^stroke-dasharray: 0 [04] [\d.]+ 4; stroke-dashoffset: 0;+$/.test(path.getAttribute('style') ?? '')
     && points.every((p, i) => !i || near(points[i - 1].x, p.x) || near(points[i - 1].y, p.y));
 }
 
-function joinSide(routes: Route[], endpoint: Endpoint, [horizontal, direction, face, center, halfSpan]: Side) {
+function joinSide(layout: Layout, routes: Route[], endpoint: Endpoint, [horizontal, direction, face, center, halfSpan]: Side) {
   const along = horizontal ? 'x' : 'y';
   const across = horizontal ? 'y' : 'x';
   const depth = (point: Point) => direction * (face - point[along]);
@@ -28,32 +39,25 @@ function joinSide(routes: Route[], endpoint: Endpoint, [horizontal, direction, f
     return !route[endpoint] && end && prev && near(depth(end), 0) && Math.abs(end[across] - center) < halfSpan
       && near(end[across], prev[across]) && depth(prev) > 0;
   });
-  if (branches.length < 2 || !branches.every(plainArrow)) return;
+  if (branches.length < 2) return;
+  const plain = branches.filter(r => r.plain);
+  if (plain.length >= 2 && joinRank(layout, routes, plain, endpoint, horizontal, direction, face, center, halfSpan)) return;
+  if (plain.length !== branches.length) return;
 
-  // Share a crossbar only when the branches are in one rank and need no
-  // separate conditions. Keep room for a common caption and arrow shaft.
-  const rank = depth(branches[0].points[0]);
-  const caption = branches[0].label?.textContent;
-  const shared = caption && branches.every(r => r.label?.textContent === caption);
-  const size = shared ? branches[0].label!.getBBox()[horizontal ? 'width' : 'height'] : 0;
-  const siblings = (endpoint === 'source' || shared) && rank + 0.1 >= size + 40
-    && branches.every(({ points, label, target }) => (!label || shared) && !target
-      && (points.length === 2 || points.length === 4) && near(depth(points[0]), rank));
   const straight = branches.filter(route => route.points.length === 2);
   const nearest = Math.min(...branches.map(({ points }) => depth(points.at(-2)!)));
   const through = straight.length === 1 ? straight[0] : undefined;
   // Keep long first segments separate so their labels still belong to a
   // single branch. Split close to the source before the first label.
-  const fork = endpoint === 'source' && !siblings && nearest >= 40;
+  const fork = endpoint === 'source' && nearest >= 40;
   let bend = straight.length > 1 ? nearest / 2 : nearest;
   // Stay inside the free space before the first bend. A more distant
   // crossbar can occupy a lane reserved for a return path.
-  if (siblings) bend = shared ? Math.max(size + 16, rank / 2) : Math.min(rank / 2, nearest, rank - 25);
   if (fork) bend = 20;
   if (bend < 14) return;
   const reach = (route: Route) => {
     if (route === through) return depth(route.points[0]);
-    return siblings || fork || route.points.length === 2 ? bend : depth(route.points.at(-2)!);
+    return fork || route.points.length === 2 ? bend : depth(route.points.at(-2)!);
   };
   branches.sort((a, b) => reach(b) - reach(a));
   const trunk = through ?? branches[0];
@@ -63,7 +67,6 @@ function joinSide(routes: Route[], endpoint: Endpoint, [horizontal, direction, f
   // Avoid overlaying an independent line or the outgoing port of a return loop.
   const occupied: number[] = [];
   for (const route of routes) {
-    if (siblings && branches.includes(route)) continue;
     const limit = route.points.length - Number(branches.includes(route));
     for (let i = 1; i < limit; i++) {
       const a = route.points[i - 1], b = route.points[i];
@@ -77,32 +80,6 @@ function joinSide(routes: Route[], endpoint: Endpoint, [horizontal, direction, f
 
   const point = (u: number, v: number): Point => horizontal ? { x: u, y: v } : { x: v, y: u };
   const junction = face - direction * bend;
-  if (siblings) {
-    // Only the outermost arms draw the crossbar. The inner arms start
-    // directly on it so no stroke is duplicated and every drop stays axial.
-    const offset = (route: Route) => route.points[0][across];
-    branches.sort((a, b) => offset(a) - offset(b));
-    const first = branches[0], last = branches.at(-1)!;
-    if (branches.some((route, i) => i && offset(route) - offset(branches[i - 1]) < 8)) return;
-    const owner = through ?? (offset(first) < port ? first : last);
-    for (const route of branches) {
-      const edge = (route === first && offset(route) < port) || (route === last && offset(route) > port);
-      const points = [route.points[0]];
-      if (route !== through) {
-        points.push(point(junction, offset(route)));
-        if (edge) points.push(point(junction, port));
-      }
-      if (route === owner) points.push(point(face, port));
-      if (shared && route.label) {
-        route.path.setAttribute('aria-label', caption);
-        if (route !== owner) route.label.remove();
-        else route.label.setAttribute('transform', 'translate(' + coord(point((junction + face) / 2, port)) + ')');
-      }
-      route[endpoint] = owner;
-      route.points = points;
-    }
-    return;
-  }
   const plans: { route: Route; points: Point[] }[] = [];
   for (const route of branches) {
     const points = route.points.slice(0, -1);
@@ -169,7 +146,7 @@ function bridges(start: Point, end: Point, route: Route, segments: Segment[], re
 function draw(route: Route, segments: Segment[], redrawAll: boolean) {
   const { points, path, source, target } = route;
   const tip = !target || target === route;
-  let last = points[0];
+  let last = route.twoWay ? towards(points[0], points[1], 4) : points[0];
   let d = 'M' + coord(last);
   for (let i = 1; i < points.length; i++) {
     const p = points[i], next = points[i + 1];
@@ -177,7 +154,7 @@ function draw(route: Route, segments: Segment[], redrawAll: boolean) {
     const corner = next && !(source === route && i === 1) && !(target === route && !route.outside && i === points.length - 2);
     const terminal = tip && i === points.length - 2;
     const radius = corner ? Math.min(7, length(points[i - 1], p) / 2,
-      terminal ? Math.max(0, length(p, next) - 17) : length(p, next) / 2) : 0;
+      terminal ? Math.max(0, length(p, next) - 12) : length(p, next) / 2) : 0;
     const end = towards(p, points[i - 1], !next && tip ? 4 : radius);
     d += bridges(last, end, route, segments, redrawAll) + 'L' + coord(end);
     last = radius ? towards(p, next, radius) : end;
@@ -185,7 +162,8 @@ function draw(route: Route, segments: Segment[], redrawAll: boolean) {
   }
   path.setAttribute('d', d);
   path.setAttribute('data-points', btoa(JSON.stringify(points)));
-  if (tip) path.style.strokeDasharray = '0 0 ' + (path.getTotalLength() - 4) + ' 4';
+  if (route.twoWay) path.style.strokeDasharray = '0 4 ' + (path.getTotalLength() - 8) + ' 4';
+  else if (tip) path.style.strokeDasharray = '0 0 ' + (path.getTotalLength() - 4) + ' 4';
   else {
     path.removeAttribute('marker-end');
     path.style.removeProperty('stroke-dasharray');
@@ -252,12 +230,30 @@ export function joinFlowchartArrows(root: SVGSVGElement, box: number[], tighten:
     const routes: Route[] = [...paths].map(path => ({
       path, label: labels.get(path.getAttribute('data-id')), points: JSON.parse(atob(path.getAttribute('data-points')!)),
     }));
-    const simple = direction && !root.querySelector('.flowchartTitleText') && routes.every(plainArrow)
+    for (const route of routes) {
+      route.plain = !!plainArrow(route);
+      route.twoWay = !!plainArrow(route, true);
+      if (!route.plain) continue;
+      // Subgraph boundaries add collinear waypoints. Keep actual turns
+      // and reversals, but count each straight run as one segment.
+      route.points = route.points.filter((p, i, points) => {
+        const a = points[i - 1], b = points[i + 1];
+        if (!a || !b) return true;
+        return !((near(p.x,a.x) && near(p.x,b.x) && (p.y-a.y)*(p.y-b.y) <= 0)
+          || (near(p.y,a.y) && near(p.y,b.y) && (p.x-a.x)*(p.x-b.x) <= 0));
+      });
+    }
+    const simple = direction && !root.querySelector('.flowchartTitleText') && routes.every(r => r.plain)
       && root.querySelectorAll('path.flowchart-link').length === routes.length;
     const attach = simple && !root.querySelector('g.cluster') && root.querySelector('g.node polygon') ? fitDecisions(root, routes, direction) : undefined;
     const outside = simple && !attach && routeFeedback(root, routes, direction);
+    const layout = measureLayout(layer.parentElement!);
+    const grouped = direction && layout.frames.length && !outside && !attach
+      && root.querySelectorAll('path.flowchart-link').length === routes.length;
+    const horizontal = direction === 'LR' || direction === 'RL';
+    if (grouped) orderPeers(layout, routes, horizontal);
     const sides: Side[] = [];
-    for (const node of layer.parentElement!.querySelectorAll<SVGGElement>(':scope > g.nodes > g.node[transform]')) {
+    for (const { group: node } of layout.cards) {
       if (node.transform.baseVal.numberOfItems !== 1) continue;
       const { e: x, f: y } = node.transform.baseVal.getItem(0).matrix;
       const box = node.getBBox();
@@ -269,14 +265,15 @@ export function joinFlowchartArrows(root: SVGSVGElement, box: number[], tighten:
     // Both ends use the same geometry. Plan incoming arrows first, then
     // approach the sources in reverse. Restore flow direction before drawing.
     for (const endpoint of ['target', 'source'] as const) {
-      for (const side of sides) joinSide(routes, endpoint, side);
+      for (const side of sides) joinSide(layout, routes, endpoint, side);
       for (const route of routes) route.points.reverse();
     }
+    if (grouped) straighten(layout, routes, horizontal);
     attach?.();
     const compact = !!attach || (tighten && compactFlowchart(root, routes, box));
-    if (!compact && !outside && !routes.some(route => route.source || route.target)) continue;
+    if (!compact && !outside && !routes.some(route => route.changed || route.source || route.target)) continue;
     const segments = routes.flatMap(route => route.points.slice(1).map((to, i) => ({ route, from: route.points[i], to })));
-    for (const route of routes) if (compact || outside || route.source || route.target) draw(route, segments, compact || !!outside);
+    for (const route of routes) if (compact || outside || route.changed || route.source || route.target) draw(route, segments, compact || !!outside);
     if (outside || attach) {
       const bounds = root.getBBox();
       box.splice(0, 4, bounds.x - 12, bounds.y - 12, bounds.width + 24, bounds.height + 24);
