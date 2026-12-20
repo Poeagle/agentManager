@@ -82,7 +82,7 @@ export function PlatformCenter({ currentUser, initialSection = 'account', onClos
     return () => { window.removeEventListener('keydown', onKey); if (previousFocus?.isConnected) previousFocus.focus(); };
   }, [onClose]);
   return (
-    <div className="manager-ui-host fixed inset-0 z-40 flex items-center justify-center p-3" style={{ background: 'rgba(0,0,0,.58)' }} onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <div className="manager-ui-host manager-overlay fixed inset-0 z-40 flex items-center justify-center p-3" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="platform-center-title" className="manager-ui manager-platform flex h-[calc(100dvh-24px)] w-full max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded border" style={{ background: 'var(--bg-primary)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}>
         <header className="manager-platform-header flex shrink-0 items-center border-b" style={{ borderColor: 'var(--border)' }}>
           <LayoutGrid size={18} color="var(--accent)"/><h2 id="platform-center-title" className="font-semibold">平台管理</h2>

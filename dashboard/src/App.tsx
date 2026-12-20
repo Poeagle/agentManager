@@ -728,7 +728,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
       >
         <div className="workspace-header-primary">
           <h1 className="workspace-brand shrink-0 font-bold">
-            <span style={{ color: '#ef4444' }}>Agent</span><span style={{ color: 'var(--text-primary)' }}>Manager</span>
+            <span>Agent</span>Manager
           </h1>
           <button type="button" className="workspace-subtab-action workspace-mobile-project-toggle"
             aria-label="项目导航" aria-expanded={mobileProjectsOpen} aria-controls="workspace-navigation"
@@ -911,7 +911,6 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                         setProjectTabDropTargetId(null);
                       }}
                       style={{
-                        background: isActive ? 'var(--bg-tertiary)' : 'transparent',
                         outline: projectTabDropTargetId === tab.projectId ? '1px solid var(--accent)' : '1px solid transparent',
                       }}
                     >

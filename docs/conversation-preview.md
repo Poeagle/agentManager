@@ -62,6 +62,8 @@ PDF 和 Word 转换后的分页预览，根据纸张纵横比、预览区域宽�
 
 ## 对话附件
 
+工作区 Light 和 Midnight 采用系统字体和分层背景，自选字体仍然优先。Projects 与 Channels 使用分段切换，当前会话单独高亮。普通发送的快捷键显示在输入框占位文字中，工具栏在空间足够时把发送操作留在同一行末端。会话内容区不超过 520px 时，底部详情和刷新显示为带可访问名称的图标按钮。
+
 输入框提供附件按钮，支持选择文件、粘贴截图和拖入文件。上传期间显示进度；失败保留草稿和附件并允许移除，未成功上传时不能发送。对话与原始终端切换保留附件草稿。支持仅发附件，每条最多 8 个；图片合计最多 10 MB，单个普通文件和每条消息的附件合计最多 500 MB。普通文件通过二进制流上传，图片合计仍为 10 MB。文件浏览器的单文件上传也支持 500 MB。
 
 附件复用会话所属项目的上传接口，保存在 `.agentmanager/pastes`。提交时再次校验文件与真实路径，禁止任意主机路径或越界符号链接。共享 Codex 引擎通过原生 `localImage` 输入接收图片，普通文件以路径交给 Agent 读取；内嵌 CLI 保留文件路径输入方式。附件展示信息保存在应用数据库，图片通过原生图片输入提交；不再将 `<agentmanager_attachments>` 等内部标记写入模型或终端正文。普通文件使用可读的路径引用，旧内嵌 CLI 也使用可读路径。历史和实时接口通过原生图片路径或客户端消息标识恢复附件卡片，旧版本的附件记录仍可读取。对话记录不返回原生记录中的内联像素数据。
@@ -155,7 +157,7 @@ agent 工具栏提供“重载 agent”，先确认中断当前运行，再仅�
 
 内置 [visualization-design](../server/src/data/agent-skills/visualization-design/SKILL.md) 为问答提供图表选型、图形含义、布局与多图组织指引。可以直接描述希望看懂的关系，或指定图形和阅读场景。见[同一材料的多种画法](../server/src/data/agent-skills/visualization-design/references/examples.md)。
 
-流程图合并入口、出口前按[图表精简与样式验收](../server/src/data/agent-skills/visualization-design/references/diagram.md)核对路径。设计或审查界面时，内置 [ui-design](../server/src/data/agent-skills/ui-design/SKILL.md) 提供[苹果风格的组件与样式](../server/src/data/agent-skills/ui-design/references/apple.md)、浅深主题示例和对比度检查。两项 Skill 可配合生成报表，样式限定在交付页面内，现有对话主题保持不变。
+流程图合并入口、出口前按[图表精简与样式验收](../server/src/data/agent-skills/visualization-design/references/diagram.md)核对路径。设计或审查界面时，内置 [ui-design](../server/src/data/agent-skills/ui-design/SKILL.md) 提供[苹果风格的组件与样式](../server/src/data/agent-skills/ui-design/references/apple.md)、浅深主题示例和对比度检查。两项 Skill 可配合生成报表。示例 CSS 只用于独立产物，工作区和[管理界面](management-ui.md)通过现有主题变量实现同一套视觉层次。
 
 文件预览、Markdown 可视编辑器、项目对话和平台 AI 回复支持 Mermaid 代码块；未标注语言但以 `flowchart TD` 等图表声明开头的代码块也可识别。图表可查看或复制源码、点击放大。渲染模块加载失败时，页面自动尝试一次同版本的本地独立渲染包，多张图表共用加载结果。仍无法加载时保留源码并提供「重试绘图」，不会自动刷新页面。语法错误会提示检查源码，解析器提供行号时显示对应位置。普通代码保持原样。渲染器按需加载，在浏览器本地生成 SVG 图片，不执行图表脚本或加载外部图片。可视编辑器中可展开“编辑图表源码”，打开文件不自动改写或保存内容。
 

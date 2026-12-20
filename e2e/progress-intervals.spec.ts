@@ -20,6 +20,17 @@ test('progress badges and folding keep metadata separate from the message conten
  try{
   await page.setViewportSize({width:1600,height:900});
   await page.goto('/');const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});
+  const composer = chat.locator('.session-chat-input-tools');
+  const sendActions = composer.locator('.session-chat-send-actions');
+  const sendMode = composer.getByRole('combobox', { name: '发送模式' });
+  await expect(sendMode).toBeVisible();
+  await expect(sendActions).toBeVisible();
+  // With short controls the send button shares their row and stays at the trailing edge.
+  const toolsBox = (await composer.boundingBox())!;
+  const actionsBox = (await sendActions.boundingBox())!;
+  const modeBox = (await sendMode.boundingBox())!;
+  expect(Math.abs(actionsBox.y + actionsBox.height / 2 - modeBox.y - modeBox.height / 2)).toBeLessThan(3);
+  expect(toolsBox.x + toolsBox.width - actionsBox.x - actionsBox.width).toBeLessThan(2);
   const toggle=chat.getByLabel('展开进展（2 条）');await expect(toggle).toBeVisible();await expect(chat.getByText('First progress',{exact:true})).toBeHidden();await expect(chat.getByText('Finished',{exact:true})).toBeVisible();await toggle.click();
   await expect(chat.getByText('记录不完整 · 100 (—)｜— (—)｜— (—)｜— (—)｜— (—) · 1 round | 1 call',{exact:true})).toBeVisible();
   await expect(chat.getByText('记录不完整 · 200 (—)｜— (—)｜— (—)｜— (—)｜— (—) · 1 round | 2 calls',{exact:true})).toBeVisible();
@@ -81,7 +92,10 @@ test('progress badges and folding keep metadata separate from the message conten
   await expect(chat.locator('.session-chat-message[data-phase="final"] .session-chat-body .session-chat-message-meta')).toHaveCount(0);
   await expect(page.getByRole('button',{name:'对话',exact:true}).first()).toBeVisible();
   await page.screenshot({path:info.outputPath('progress-interval-english.png')});
-  await page.setViewportSize({width:390,height:844});await checkRows();expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await page.screenshot({path:info.outputPath('progress-cards-mobile.png')});
+  await page.setViewportSize({width:390,height:844});await checkRows();
+  await expect(page.getByRole('button', { name: 'Refresh session status' })).toBeInViewport({ratio: 1});
+  await expect(page.getByRole('button', { name: 'Details', exact: true })).toBeInViewport({ratio: 1});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await page.screenshot({path:info.outputPath('progress-cards-mobile.png')});
   expect(await statsEnd()).toBeLessThan((await finalHeading.locator('time').boundingBox())!.x);
   await expect(progressStatistics).toBeVisible();
   expect(Math.abs(await centerY(copy)-await centerY(quote))).toBeLessThan(3);

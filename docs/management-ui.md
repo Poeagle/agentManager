@@ -1,18 +1,18 @@
 # 平台管理与账号详情界面
 
-平台管理和 Codex 账号详情采用 DolphinDB Manager 的既有设计实现。样式集中在 dashboard/src/components/ManagerUI.css，以 manager-ui 作用域隔离；主工作区和对话保留原样。平台 AI 内的对话区域恢复应用原有主题变量、字体和背景。
+平台管理和账号详情沿用 DolphinDB Manager 的紧凑布局。样式集中在 `dashboard/src/components/ManagerUI.css`，由 `.manager-ui` 限定范围。Light 和 Midnight 与工作区共用表面色、文本色、系统字体和蓝色选中态，其他主题沿用管理页深色配色。浮层后的工作区可轻微模糊，启用减少透明度或增强对比度时保留纯色遮罩。内容区域和表格使用实底。
 
 | 来源（dolphindb_manager/frontend/src） | 本项目采用的规格 |
 | --- | --- |
-| themes/index.ts、styles/design-system.css | PALETTES.light 极简灰白 / dark 配色、边框、表头、选中态和圆角 |
-| components/table/SmartTable.css | 表格 12px 字号、22px 行高、单元格 5px 8px 内边距、表内按钮 24px |
+| themes/index.ts、styles/design-system.css | 管理页独立变量，普通控件圆角 8px，主窗口圆角 20px |
+| components/table/SmartTable.css | 表格 12px 字号、22px 行高、单元格 3px 8px 内边距、表内按钮 24px |
 | styles/design-system.css | 普通控件 32px、页面间距 12px、紧凑提示条与滚动弹窗 |
 | components/StatisticsCards.css | 紧凑统计条，最低 58px，统计值 20px |
 | pages/SettingsPage.css | 196px 配置导航、表单分组及工作区布局 |
 
 平台管理统一应用于账户、用户、角色、项目授权、用户监控、Agent 配置、平台 AI 配置及平台设置。账号可用模型使用共享表格，账号属性使用紧凑键值布局；配置文件编辑弹窗沿用同一管理样式。共享表格骨架位于 table/DataTable.tsx，列表和分组统计复用该骨架。
 
-桌面平台管理窗口宽度为 min(94vw, 1440px)，高度为 min(88dvh, 900px)，居中留白并在内容区滚动；小屏保留距视口 12px 的边距。API Engine 编辑页参考 ModelProviderEditor，连接字段紧凑排列，不重复展示状态、路径和模型摘要。Provider 外的模型表默认只读，展示模型名、上下文窗口、图片输入和发布时间；点击“编辑模型”后才显示启用、上下文和图片能力编辑控件。第三方 Provider 的倍率在 Provider 行内直接编辑并即时保存，官方 Provider 固定为 1×，不允许在模型表内临时改值。探测与保存位于模型表上方；保存先写入修改的能力参数，再保存连接与模型选择并重启一次 Engine，部分失败明确保留状态和草稿。启动命令在“运行信息”弹窗查看，配置文件按需展开。账号详情不提供这套参数编辑。
+桌面平台管理窗口宽度为 min(94vw, 1440px)，高度为 min(90dvh, 960px)，居中留白并在内容区滚动；小屏保留距视口 12px 的边距。API Engine 编辑页参考 ModelProviderEditor，连接字段紧凑排列，不重复展示状态、路径和模型摘要。Provider 外的模型表默认只读，展示模型名、上下文窗口、图片输入和发布时间；点击“编辑模型”后才显示启用、上下文和图片能力编辑控件。第三方 Provider 的倍率在 Provider 行内直接编辑并即时保存，官方 Provider 固定为 1×，不允许在模型表内临时改值。探测与保存位于模型表上方；保存先写入修改的能力参数，再保存连接与模型选择并重启一次 Engine，部分失败明确保留状态和草稿。启动命令在“运行信息”弹窗查看，配置文件按需展开。账号详情不提供这套参数编辑。
 
 用量表将工作目录作为独立字段。项目名和工作目录单行显示，空间不足时截断并保留完整内容供悬停查看。数值列按字段预留宽度，目录使用剩余空间。普通列表根据内容分配有上限的列宽。表格整体可横向滚动并可键盘聚焦，数值、操作按钮与相邻列不能相互覆盖。展开项不会改变已有列的位置。
 

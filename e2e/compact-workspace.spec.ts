@@ -147,8 +147,8 @@ test('compact workspace preserves readable labels, activity details and keyboard
   const scheduledRow = sessions.locator('[data-session-id="compact-23"]');
   const scheduledBadge = scheduledRow.getByRole('button', { name: /定时任务 · 并行任务 16/ });
   await expect(scheduledBadge).toHaveAccessibleName('启用全部定时任务 · 并行任务 16');
-  const stoppedBackground = 'color(srgb 0.927451 0.834314 0.729412)';
-  const enabledBackground = 'color(srgb 0.736275 0.877451 0.796078)';
+  const stoppedBackground = 'color(srgb 0.859804 0.790196 0.726471)';
+  const enabledBackground = 'color(srgb 0.730392 0.82451 0.797059)';
   await expect(scheduledBadge).toHaveCSS('background-color', stoppedBackground);
   await expect(scheduledRow.getByText('界面审查账号', { exact: true })).toBeVisible();
   await expect(scheduledRow.getByRole('button', { name: '并行任务 16', exact: true })).toHaveAccessibleDescription('账号：界面审查账号');

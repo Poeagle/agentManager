@@ -29,7 +29,7 @@ export function ApiKeys({permissions,renderToolbar}:{permissions:MyPermissions;r
   const revoke=async(id:string)=>{setError('');try{await fetchJSON(`/auth/api-keys/${encodeURIComponent(id)}`,{method:'DELETE'});setKeys(current=>current.filter(k=>k.id!==id));}catch(e){setError(e instanceof Error?e.message:'撤销失败');}};
   const input='min-w-0 rounded border px-2 py-1.5 text-sm';
   const createButton = featureAllowed(permissions,'api_keys','write') && (
-    <button type="button" className="flex items-center gap-1 rounded text-xs h-7" style={{background:'#165bcd',color:'white',paddingInline:8}} onClick={()=>{setError('');setOpen(true);}}>
+    <button type="button" className="flex items-center gap-1 rounded-lg text-xs h-7" style={{background:'var(--accent)',color:'white',paddingInline:8}} onClick={()=>{setError('');setOpen(true);}}>
       <Plus size={14}/>新建 API
     </button>
   );

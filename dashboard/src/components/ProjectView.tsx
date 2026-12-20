@@ -1270,7 +1270,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                 setTabDropTargetId(null);
               }}
               style={{
-                background: isActive ? 'var(--bg-tertiary)' : 'transparent',
                 marginInlineStart: depth ? Math.min(depth, 4) * 12 : undefined,
                 outline: tabDropTargetId === inst.id ? '1px solid var(--accent)' : '1px solid transparent',
               }}
