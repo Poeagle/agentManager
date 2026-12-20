@@ -211,7 +211,7 @@ select:hover {
 .markdown-preview, .conversation-text {
   min-width: 0;
   overflow-wrap: anywhere;
-  font: max(14px, .9375rem)/1.7 var(--app-font-family);
+  font: max(13px, .8125rem)/1.72 var(--app-font-family);
 }
 .conversation-text { white-space: pre-wrap; }
 .markdown-preview { white-space: normal; }
@@ -314,7 +314,7 @@ select:hover {
 .table-pagination button:not(:disabled):hover { background: var(--bg-tertiary); }
 .table-pagination button:disabled { opacity: .4; }
 
-.data-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-variant-numeric: tabular-nums; font-size: 13px; color: var(--text-primary); }
+.data-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-variant-numeric: tabular-nums; font-size: 12px; color: var(--text-primary); }
 .data-table > thead > tr > th { position: sticky; top: 0; z-index: 1; background: var(--bg-secondary); color: var(--text-secondary); font-weight: 600; text-align: left; white-space: nowrap; }
 .data-table > thead > tr > th,
 .data-table > tbody > tr > td { padding: 6px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
@@ -359,7 +359,6 @@ select:hover {
 .manager-overlay, .dialog-backdrop { background: rgb(0 0 0 / 38%); }
 @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
   .manager-overlay, .dialog-backdrop {
-    backdrop-filter: blur(12px) saturate(1.1);
     background: rgb(0 0 0 / 24%);
   }
 }

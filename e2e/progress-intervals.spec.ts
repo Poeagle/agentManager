@@ -27,6 +27,19 @@ test('progress badges and folding keep metadata separate from the message conten
     expect(rgb[0], selector).toBe(rgb[1]);
     expect(rgb[1], selector).toBe(rgb[2]);
   }
+  const header = page.locator('.workspace-header');
+  await expect(header.locator('.workspace-global-tool span').first()).toBeVisible();
+  await expect(header.locator('.session-pane-switch button').first()).toBeVisible();
+  await expect(chat.locator('.session-chat-editor')).toBeVisible();
+  const fontSizes = await header.evaluate(el => {
+    const sizes = (selector: string) => Array.from(el.querySelectorAll(selector), node => getComputedStyle(node).fontSize);
+    return {brand: sizes('.workspace-brand'), tools: [...new Set(sizes('.workspace-global-tool span'))],
+      modes: [...new Set(sizes('.session-pane-switch button'))]};
+  });
+  expect(fontSizes).toEqual({brand:['14px'], tools:['11px'], modes:['11px']});
+  await expect(chat.locator('.session-chat-editor')).toHaveCSS('font-size', '14px');
+  await expect(chat.locator('.conversation-user-card .session-chat-user-text').first()).toHaveCSS('font-size','12px');
+  await header.screenshot({path:info.outputPath('compact-header.png')});
   const composer = chat.locator('.session-chat-input-tools');
   const sendActions = composer.locator('.session-chat-send-actions');
   const sendMode = composer.getByRole('combobox', { name: '发送模式' });
@@ -62,14 +75,11 @@ test('progress badges and folding keep metadata separate from the message conten
   const headings = chat.locator('.conversation-markdown').getByRole('heading');
   await expect(headings).toHaveCount(6);
   for (const heading of await headings.all()) {
-    expect(await heading.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThan(15);
+    await expect(heading).toHaveCSS('font-size','14px');
     await expect(heading).toHaveCSS('font-weight','650');
   }
-  const sizes = await headings.evaluateAll(nodes => nodes.map(el => parseFloat(getComputedStyle(el).fontSize)));
-  expect(sizes[0]).toBeGreaterThan(sizes[1]);
-  expect(sizes[1]).toBeGreaterThan(sizes[2]);
   const checkRows=async()=>{for(const article of await chat.locator('.session-chat-message.assistant').all()){
-    await expect(article.locator('.conversation-markdown')).toHaveCSS('font-size','15px');
+    await expect(article.locator('.conversation-markdown')).toHaveCSS('font-size','13px');
     const geometry=await article.evaluate(node=>{const meta=node.querySelector('.session-chat-metadata-row')!,content=node.querySelector('.conversation-markdown')!;return {bottom:meta.getBoundingClientRect().bottom,top:content.getBoundingClientRect().top,first:meta.querySelector('.session-chat-message-meta')!.firstElementChild?.tagName,final:node.classList.contains('session-chat-message-final')};});
     expect(geometry.bottom).toBeLessThanOrEqual(geometry.top);expect(geometry.first).toBe(geometry.final?'SPAN':'TIME');
   }};
@@ -103,6 +113,7 @@ test('progress badges and folding keep metadata separate from the message conten
   await expect(page.getByRole('button',{name:'对话',exact:true}).first()).toBeVisible();
   await page.screenshot({path:info.outputPath('progress-interval-english.png')});
   await page.setViewportSize({width:390,height:844});await checkRows();
+  await expect(header.locator('.session-pane-switch button').first()).toHaveCSS('font-size','11px');
   await expect(page.getByRole('button', { name: 'Refresh session status' })).toBeInViewport({ratio: 1});
   await expect(page.getByRole('button', { name: 'Details', exact: true })).toBeInViewport({ratio: 1});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await page.screenshot({path:info.outputPath('progress-cards-mobile.png')});

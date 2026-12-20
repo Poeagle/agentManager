@@ -517,7 +517,7 @@ function TreeItem({
         data-filepath={node.fullPath}
         data-filetype={node.entry.type}
         title={`${node.fullPath}${node.entry.modified_at ? '\n修改时间：'+new Date(node.entry.modified_at).toLocaleString('zh-CN') : ''}${isDir ? '' : '\n大小：'+formatSize(node.entry.size)}`}
-        className="flex items-center gap-1.5 w-full rounded-lg text-left text-[13px] py-1 px-2 hover:bg-[var(--bg-tertiary)] transition-colors"
+        className="flex items-center gap-1.5 w-full rounded-lg text-left text-xs py-1 px-2 hover:bg-[var(--bg-tertiary)] transition-colors"
         style={{
           paddingLeft: `${depth * 16 + 8}px`,
           color: 'var(--text-primary)',

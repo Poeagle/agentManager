@@ -1,6 +1,6 @@
 # 平台管理与账号详情界面
 
-平台管理和账号详情沿用 DolphinDB Manager 的紧凑布局。样式集中在 `dashboard/src/components/ManagerUI.css`，由 `.manager-ui` 限定范围。Light 和 Midnight 与工作区共用表面色、文本色、系统字体和中性灰选中态，其他主题沿用管理页深色配色。浮层后的工作区可轻微模糊，启用减少透明度或增强对比度时保留纯色遮罩。内容区域和表格使用实底。
+平台管理和账号详情沿用 DolphinDB Manager 的紧凑布局。样式集中在 `dashboard/src/components/ManagerUI.css`，由 `.manager-ui` 限定范围。Light 和 Midnight 与工作区共用表面色、文本色、系统字体和中性灰选中态，其他主题沿用管理页深色配色。平台管理和共用弹窗仅用半透明黑色遮罩压暗背景，保持工作区内容清晰。启用减少透明度或增强对比度时加深遮罩。内容区域和表格使用实底。
 
 | 来源（dolphindb_manager/frontend/src） | 本项目采用的规格 |
 | --- | --- |

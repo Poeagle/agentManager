@@ -74,10 +74,9 @@ export function ExportTransferOverlay() {
         className="export-transfer-console pointer-events-auto relative w-full max-w-[500px] overflow-hidden rounded-xl border"
         style={{
           color: 'var(--text-primary)',
-          background: 'color-mix(in srgb, var(--bg-secondary) 94%, transparent)',
+          background: 'var(--bg-secondary)',
           borderColor: 'color-mix(in srgb, var(--accent) 32%, var(--border))',
           boxShadow: '0 24px 80px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 255, 255, 0.025)',
-          backdropFilter: 'blur(18px)',
         }}
         role="status"
         aria-label={`${copy.title}: ${task.fileName}`}

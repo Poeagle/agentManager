@@ -11,7 +11,7 @@
   display: flex;
   gap: 7px;
   align-items: center;
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 650;
   letter-spacing: -.04em;
   line-height: 1;
@@ -36,7 +36,7 @@
   align-items: center;
   gap: 5px;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: 11px;
   font-weight: 500;
 }
 .workspace-global-tool span { display: none; }
@@ -467,7 +467,7 @@
 .workspace-project-row:has(> .workspace-project-history) { padding-right: 2px; gap: 0; }
 .workspace-project-row:has(> .workspace-project-history) .workspace-tab-button {
   margin-inline: 4px;
-  font-size: 14px;
+  font-size: 12px;
   font-weight: 600;
 }
 .workspace-project-row .workspace-project-create + .workspace-tab-close { position: static; flex: 0 0 22px; }
@@ -490,7 +490,7 @@
 .workspace-session-navigation-host:empty { display: none; }
 .workspace-session-navigation-host > .workspace-session-sidebar { display: flex; border: 0; }
 .workspace-session-navigation-host .workspace-session-list { padding: 0; overflow: visible; }
-.workspace-session-navigation-host .workspace-session-list .workspace-tab-button { font-size: 13px; }
+.workspace-session-navigation-host .workspace-session-list .workspace-tab-button { font-size: 12px; }
 :is(.workspace-project-row:has(> .workspace-project-history), .workspace-session-navigation-host .workspace-session-list) .workspace-tab-button > input {
   font: inherit;
   min-width: 0;
@@ -693,7 +693,7 @@
 /* Keep navigation reachable alongside live status, including narrow touch screens. */
 @media (min-width: 768px) {
   .workspace-header .workspace-project-directory-button { width: 32px; height: 32px; }
-  .workspace-header .workspace-account-name { font-size: 12px; font-weight: 600; }
+  .workspace-header .workspace-account-name { font-weight: 600; }
   .workspace-header .workspace-account-icon { display: block; }
   .workspace-tool-main {
     background: var(--bg-primary);
@@ -723,7 +723,6 @@
 }
 
 .workspace-page-title {
-  font-size: max(17px, 1.125rem);
   font-weight: 650;
   line-height: 1.5;
   letter-spacing: -.015em;

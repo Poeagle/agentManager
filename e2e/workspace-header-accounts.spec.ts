@@ -15,6 +15,8 @@ test('keeps account actions on one line directly above the API key table', async
   const actions = ['修改密码','退出登录','新建 API'].map(name=>dialog.getByRole('button',{name,exact:true}));
   const table = dialog.getByRole('table',{name:'API Key 列表'});
   await expect(table).toBeVisible();
+  await expect(dialog.locator('..')).toHaveCSS('backdrop-filter','none');
+  await expect(dialog.getByRole('heading',{name:'平台管理'})).toHaveCSS('font-size','15px');
   for (const width of [1280,900,390,320]) {
     await page.setViewportSize({width,height:800});
     for (const action of actions) await expect(action).toBeInViewport({ratio:1});

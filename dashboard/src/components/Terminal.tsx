@@ -1498,7 +1498,7 @@ export function Terminal({ sessionId, visible = true, suspended = false, passive
       {promptEnhancementPreview && visible && (
         <div
           className="absolute inset-0 z-30 flex items-center justify-center p-4 sm:p-6"
-          style={{ background: 'rgba(8, 10, 15, 0.86)', backdropFilter: 'blur(3px)' }}
+          style={{ background: 'rgba(8, 10, 15, 0.86)' }}
           onClick={(event) => event.stopPropagation()}
           onKeyDown={(event) => {
             if (event.key === 'Escape') {

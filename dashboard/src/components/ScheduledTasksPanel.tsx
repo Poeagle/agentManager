@@ -127,7 +127,7 @@ export function ScheduledTasksPanel({
       <div className="page-content py-3" aria-hidden={!!editor} inert={!!editor}>
         <header className="schedule-page-header mb-3 flex flex-wrap items-center justify-between gap-2 border-b py-2" style={{ borderColor: 'var(--border)' }}>
           <div>
-            <h1 className="workspace-page-title">定时任务</h1>
+            <h1 className="workspace-page-title text-base">定时任务</h1>
             <p className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
               服务端按任务时区执行，浏览器关闭后仍生效。
             </p>

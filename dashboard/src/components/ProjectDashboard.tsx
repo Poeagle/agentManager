@@ -1239,7 +1239,7 @@ export function ProjectDashboard({ onOpenProject, onOpenSession, onOpenHarness, 
         <div className="page-content sticky top-0 z-10 py-2" style={{ background: 'var(--bg-primary)' }}>
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-3">
-              <h2 className="workspace-page-title">
+              <h2 className="workspace-page-title text-base">
                 项目
               </h2>
               <button

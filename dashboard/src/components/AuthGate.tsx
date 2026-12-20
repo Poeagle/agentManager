@@ -90,7 +90,7 @@ function AuthForm({ mode, onSuccess }: { mode: 'setup' | 'login'; onSuccess: () 
         style={{ background: 'var(--bg-primary)', border: '1px solid var(--border)' }}
       >
         <div className="flex flex-col gap-1">
-          <h1 className="text-2xl font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+          <h1 className="text-lg font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
             {isSetup ? '创建管理员账户' : '登录 Agents'}
           </h1>
           <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>

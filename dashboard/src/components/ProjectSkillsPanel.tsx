@@ -44,7 +44,7 @@ const columns: TableColumn<SkillRow>[] = [
   { key: 'updated', title: '更新时间', value: row => row.updatedAt, kind: 'date', filterMode: 'text',
     format: value => formatDisplayTimestamp(value == null ? undefined : String(value)) },
 ];
-const toolbarButton = 'inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-[13px] hover:bg-[var(--bg-secondary)] aria-pressed:bg-[var(--selection)] aria-pressed:font-semibold';
+const toolbarButton = 'inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-xs hover:bg-[var(--bg-secondary)] aria-pressed:bg-[var(--selection)] aria-pressed:font-semibold';
 const rowButton = 'rounded border border-[var(--border)] px-2 py-1 text-xs whitespace-nowrap hover:bg-[var(--bg-tertiary)]';
 
 export function ProjectSkillsPanel({ projects, currentUserId }: { projects: readonly Project[]; currentUserId: string }) {

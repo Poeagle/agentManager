@@ -46,13 +46,13 @@
 }
 .manager-platform {width:min(94vw,1440px);height:min(90dvh,960px);border-radius:20px!important;box-shadow:var(--floating-shadow);accent-color:var(--accent);}
 .manager-platform-header {min-height:54px;padding:8px 18px;gap:10px;color:var(--text-secondary);font-size:13px;}
-.manager-platform-header > :is(h2,span) {font-size:17px;font-weight:650;line-height:24px;color:var(--text-primary);}
+.manager-platform-header > :is(h2,span) {font-size:15px;font-weight:650;line-height:24px;color:var(--text-primary);}
 .manager-platform-header p {display:none;}
 .manager-platform-header>button {display:grid;width:32px;height:32px;place-items:center;padding:0;border-radius:50%;background:var(--bg-secondary);}
 .manager-platform-header>button svg {width:16px;height:16px;}
 .manager-navigation {width:188px;gap:14px;padding:14px 10px;background:var(--ops-surface-muted)!important;}
-.manager-navigation>div>div:first-child {margin:0;padding:0 10px 4px;font-size:12px;font-weight:600;}
-.manager-navigation button {min-height:35px;padding:5px 10px;border-radius:var(--ops-radius);font-size:14px;color:var(--text-secondary);line-height:22px;gap:10px;}
+.manager-navigation>div>div:first-child {margin:0;padding:0 10px 4px;font-size:11px;font-weight:600;}
+.manager-navigation button {min-height:35px;padding:5px 10px;border-radius:var(--ops-radius);font-size:13px;color:var(--text-secondary);line-height:22px;gap:10px;}
 .manager-navigation button:hover,.manager-platform-header button:hover {background:var(--bg-tertiary)!important;color:var(--text-primary)!important;}
 .manager-navigation button[aria-current] {font-weight:600;}
 .manager-navigation button:focus-visible {outline:2px solid var(--ops-primary);outline-offset:-2px;}
@@ -116,7 +116,7 @@
 .manager-platform .settings-panel-section-heading {padding:0;border:0;margin-bottom:18px;}
 .manager-platform .settings-panel-section+.settings-panel-section {border-top:1px solid var(--border);padding-top:18px;}
 .manager-content[data-section="account"]>.page-content {padding:16px;}
-.manager-platform .account-identity>span:first-child {font-size:16px;font-weight:600;}
+.manager-platform .account-identity>span:first-child {font-size:13px;font-weight:600;}
 .manager-platform .account-identity>span:first-child span {font-weight:400;}
 .manager-platform .account-identity>span+span {background:var(--ops-surface-muted);color:var(--ops-text-secondary);border:0;border-radius:7px;}
 .manager-platform :is(.table-wrap,.ci-table-scroll) {border-radius:12px;}
