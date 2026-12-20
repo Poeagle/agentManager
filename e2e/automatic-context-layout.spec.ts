@@ -200,7 +200,7 @@ Platform agent identity: {}
     const modes=page.getByRole('group',{name:'会话显示方式'});
     await expect(modes).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
     const selectedMode = modes.locator('[aria-pressed=true]');
-    await expect(selectedMode).not.toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+    await expect(selectedMode).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
     await expect(selectedMode).toHaveCSS('font-weight','600');
     await rawButton.click();
     await expect(rawButton).toHaveAttribute('aria-pressed','true');

@@ -8,7 +8,7 @@ import { api, type AuthUser, type Session } from './lib/api';
 import { AuthGate } from './components/AuthGate';
 import { cleanupProjectStorage } from './lib/project-view-storage';
 import { confirmDiscardProject } from './lib/unsaved-files';
-import { X, LayoutGrid, ArrowUpCircle, Plus, Clock, Loader2, FolderOpen, PanelLeftClose, PanelLeftOpen, ChevronRight, UserRound, Radio, Monitor, Layers } from 'lucide-react';
+import { X, LayoutGrid, ArrowUpCircle, Plus, Clock, Loader2, FolderOpen, PanelLeftClose, PanelLeftOpen, ChevronRight, UserRound, Radio, Monitor } from 'lucide-react';
 import { workspaceTools, workspaceToolFor, type WorkspaceTool } from './lib/workspace-tools';
 import { droppedFiles, isFileDrag, type FileUploadRequest } from './lib/file-upload';
 import { featureAllowed, hasPermission, usePermissions } from './lib/permissions';
@@ -728,7 +728,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
       >
         <div className="workspace-header-primary">
           <h1 className="workspace-brand shrink-0 font-bold">
-            <Layers aria-hidden="true" size={20} strokeWidth={2} />Agents
+            Agents
           </h1>
           <button type="button" className="workspace-subtab-action workspace-mobile-project-toggle"
             aria-label="项目导航" aria-expanded={mobileProjectsOpen} aria-controls="workspace-navigation"
@@ -747,9 +747,9 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                 {lastProject && <button type="button" title="Terminal" aria-label="Terminal" aria-pressed={!!activeProjectId}
                   className="workspace-project-tool workspace-global-tool rounded"
                   onClick={() => { activateProject(activeProjectId ?? lastProject.projectId); setFocusSessionId('__workspace_terminal'); }}>
-                  <Monitor size={16} aria-hidden="true" /><span>工作区</span>
+                  <Monitor size={16} aria-hidden="true" />
                 </button>}
-                {availableTools.map(({ id, title, label, icon: Icon }) => <button key={id} type="button" title={title} aria-label={title}
+                {availableTools.map(({ id, title, icon: Icon }) => <button key={id} type="button" title={title} aria-label={title}
                   aria-pressed={activeTool === id} className="workspace-project-tool workspace-global-tool rounded"
                   onDragOver={id === 'explorer' ? event => {
                     if (!toolProject || !isFileDrag(event.dataTransfer)) return;
@@ -764,7 +764,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                     openWorkspaceTool('explorer');
                     setWorkspaceUpload(previous => ({ projectId: toolProject.id, request: { ...files, key: (previous?.request.key ?? 0) + 1 } }));
                   } : undefined}
-                  onClick={() => openWorkspaceTool(id)}><Icon size={16} aria-hidden="true" /><span>{label}</span></button>)}
+                  onClick={() => openWorkspaceTool(id)}><Icon size={16} aria-hidden="true" /></button>)}
               </div>
               <div ref={setProjectToolbarHost} className="workspace-session-tools-host" />
             </div>

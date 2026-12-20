@@ -111,7 +111,7 @@ test('compact workspace preserves readable labels, activity details and keyboard
     holdSummary();
     holdEnrichment();
   }
-  expect((await header.boundingBox())!.height).toBe(48);
+  expect((await header.boundingBox())!.height).toBe(32);
   const projectRows = projectTabs.locator('.workspace-project-row');
   const firstProject = (await projectRows.nth(0).boundingBox())!;
   const secondProjectRow = (await projectRows.nth(1).boundingBox())!;
@@ -149,8 +149,8 @@ test('compact workspace preserves readable labels, activity details and keyboard
   const scheduledRow = sessions.locator('[data-session-id="compact-23"]');
   const scheduledBadge = scheduledRow.getByRole('button', { name: /定时任务 · 并行任务 16/ });
   await expect(scheduledBadge).toHaveAccessibleName('启用全部定时任务 · 并行任务 16');
-  const stoppedBackground = 'color(srgb 0.868627 0.79902 0.720588)';
-  const enabledBackground = 'color(srgb 0.739216 0.833333 0.791176)';
+  const stoppedBackground = 'color(srgb 0.927451 0.834314 0.729412)';
+  const enabledBackground = 'color(srgb 0.736275 0.877451 0.796078)';
   await expect(scheduledBadge).toHaveCSS('background-color', stoppedBackground);
   await expect(scheduledRow.getByText('界面审查账号', { exact: true })).toBeVisible();
   await expect(scheduledRow.getByRole('button', { name: '并行任务 16', exact: true })).toHaveAccessibleDescription('账号：界面审查账号');
@@ -189,7 +189,8 @@ test('compact workspace preserves readable labels, activity details and keyboard
   const firstRow = (await sessionRows.nth(0).boundingBox())!;
   const secondRow = (await sessionRows.nth(1).boundingBox())!;
   expect(firstRow.x).toBe(secondRow.x);
-  expect(secondRow.y).toBeGreaterThan(firstRow.y);
+  expect(firstRow.height).toBe(26);
+  expect(secondRow.y - firstRow.y - firstRow.height).toBe(2);
   expect(await projectTabs.locator('.workspace-project-tabs').evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
   await expect(sessions.getByText('jira',{exact:true})).toHaveCSS('font-size','12px');
   await expect(projectTabs.getByText('dolphindb_manager',{exact:true})).toHaveCSS('font-size','12px');

@@ -18,25 +18,42 @@ test('progress badges and folding keep metadata separate from the message conten
  const db=new Database(join(root,'agentmanager.db'));try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,session.id);}finally{db.close();}
  await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{terminalInstances:[{id:session.id,label:'目录预览'}],activeTerminalId:session.id,explorerInstances:[],hiddenSessionIds:[]}}});
  try{
-  await page.setViewportSize({width:1600,height:900});
+  await page.setViewportSize({width:1917,height:971});
   await page.goto('/');const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});
-  // The shell and current selection use neutral surfaces. Status colours are independent.
-  for (const selector of ['.workspace-header', '.workspace-navigation', '.workspace-session-list .workspace-tab[data-active=true]']) {
-    const color = await page.locator(selector).first().evaluate(el => getComputedStyle(el).backgroundColor);
-    const rgb = color.match(/[0-9.]+/g)!.map(Number);
-    expect(rgb[0], selector).toBe(rgb[1]);
-    expect(rgb[1], selector).toBe(rgb[2]);
-  }
   const header = page.locator('.workspace-header');
-  await expect(header.locator('.workspace-global-tool span').first()).toBeVisible();
+  const tools = header.locator('.workspace-global-tool');
+  await expect(tools.first()).toBeVisible();
   await expect(header.locator('.session-pane-switch button').first()).toBeVisible();
   await expect(chat.locator('.session-chat-editor')).toBeVisible();
+  await page.screenshot({path:info.outputPath('desktop-workspace.png')});
+  const geometry = await page.evaluate(() => {
+    const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+    const tools = Array.from(document.querySelectorAll('.workspace-global-tool'));
+    return {
+      header: box('.workspace-header').height,
+      sidebar: box('.workspace-navigation').width,
+      project: box('.workspace-project-row').height,
+      session: box('.workspace-session-list .workspace-tab').height,
+      label: tools.map(tool => tool.textContent?.trim()).join(''),
+      toolWidths: [...new Set(tools.map(tool => tool.getBoundingClientRect().width))],
+      toolGap: tools[1].getBoundingClientRect().left - tools[0].getBoundingClientRect().right,
+      mode: box('.session-pane-switch button').height,
+      messageGap: getComputedStyle(document.querySelector('.session-chat-message')!).marginBottom,
+      userPadding: getComputedStyle(document.querySelector('.conversation-user-card')!).padding,
+    };
+  });
+  expect(geometry).toEqual({header:32, sidebar:232, project:28, session:26, label:'',
+    toolWidths:[28], toolGap:2, mode:24, messageGap:'12px', userPadding:'4px 0px'});
+  await expect(header).toHaveCSS('background-color','rgb(255, 255, 255)');
+  await expect(page.locator('.workspace-navigation')).toHaveCSS('background-color','rgb(243, 244, 246)');
+  await expect(page.locator('.workspace-session-list .workspace-tab[data-active=true]').first()).toHaveCSS('background-color','rgb(231, 233, 238)');
+  await expect(header.locator('.session-pane-switch [aria-pressed=true]')).toHaveCSS('color','rgb(37, 99, 235)');
   const fontSizes = await header.evaluate(el => {
     const sizes = (selector: string) => Array.from(el.querySelectorAll(selector), node => getComputedStyle(node).fontSize);
-    return {brand: sizes('.workspace-brand'), tools: [...new Set(sizes('.workspace-global-tool span'))],
+    return {brand: sizes('.workspace-brand'),
       modes: [...new Set(sizes('.session-pane-switch button'))]};
   });
-  expect(fontSizes).toEqual({brand:['14px'], tools:['11px'], modes:['11px']});
+  expect(fontSizes).toEqual({brand:['13px'], modes:['11px']});
   await expect(chat.locator('.session-chat-editor')).toHaveCSS('font-size', '14px');
   await expect(chat.locator('.conversation-user-card .session-chat-user-text').first()).toHaveCSS('font-size','12px');
   await header.screenshot({path:info.outputPath('compact-header.png')});
@@ -76,7 +93,7 @@ test('progress badges and folding keep metadata separate from the message conten
   await expect(headings).toHaveCount(6);
   for (const heading of await headings.all()) {
     await expect(heading).toHaveCSS('font-size','14px');
-    await expect(heading).toHaveCSS('font-weight','650');
+    await expect(heading).toHaveCSS('font-weight','700');
   }
   const checkRows=async()=>{for(const article of await chat.locator('.session-chat-message.assistant').all()){
     await expect(article.locator('.conversation-markdown')).toHaveCSS('font-size','13px');
@@ -93,6 +110,8 @@ test('progress badges and folding keep metadata separate from the message conten
   const width=chat.getByRole('separator',{name:'右侧阅读宽度'});
   await width.press('End');
   await expect(width).toHaveAttribute('aria-valuenow',(await width.getAttribute('aria-valuemax'))!);
+  await page.mouse.move(0,0);
+  await page.screenshot({path:info.outputPath('reading-workspace.png')});
   const centerY=async(locator:Locator)=>{const box=(await locator.boundingBox())!;return box.y+box.height/2;};
   const baseline=await centerY(badge);
   for(const element of [finalHeading.locator('time'),finalHeading.getByText(/^Total time:/),statistics,quote,copy]){

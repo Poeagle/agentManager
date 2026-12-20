@@ -1,4 +1,4 @@
-export const DEFAULT_APP_FONT='-apple-system, BlinkMacSystemFont, system-ui, "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif';
+export const DEFAULT_APP_FONT='Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
 export const APP_FONT_OPTIONS=[
   {id:'system',label:'系统默认',family:''},
   {id:'yahei',label:'微软雅黑',family:'Microsoft YaHei'},
