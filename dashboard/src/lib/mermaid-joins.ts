@@ -1,5 +1,6 @@
+import { intersects, measure, segments } from './mermaid-labels';
 import { alignLayers } from './mermaid-layers';
-import { joinRank, measureLayout, orderPeers, straighten, type Layout } from './mermaid-ranks';
+import { contains, joinRank, measureLayout, orderPeers, straighten, type Layout } from './mermaid-ranks';
 import { fitDecisions } from './mermaid-decisions';
 import { routeFeedback } from './mermaid-feedback';
 
@@ -14,6 +15,7 @@ export type Route = {
   twoWay?: boolean;
   changed?: boolean;
   separateInlet?: boolean;
+  independent?: boolean;
   outside?: boolean;
   source?: Route;
   target?: Route;
@@ -31,6 +33,80 @@ function plainArrow({ path, points }: Route, bidirectional = false) {
     && points.every((p, i) => !i || near(points[i - 1].x, p.x) || near(points[i - 1].y, p.y));
 }
 
+// Joining both ends of a many-to-many edge makes an unrelated crossing
+// look like a junction. Identify these edges before either pass moves ports.
+function preservePorts({ nodes }: Layout, routes: Route[]) {
+  type Card = Layout['nodes'][number];
+  const outgoing = new Map<Card, Map<Card, Route[]>>();
+  for (const route of routes) {
+    const from = nodes.find(node => contains(node, route.points[0]));
+    const to = nodes.find(node => contains(node, route.points.at(-1)!));
+    if (!from || !to || from === to) continue;
+    const targets = outgoing.get(from) ?? new Map<Card, Route[]>();
+    const edges = targets.get(to) ?? [];
+    edges.push(route);
+    targets.set(to, edges);
+    outgoing.set(from, targets);
+  }
+  const fans = [...outgoing.values()].filter(targets => targets.size > 1);
+  for (const [i, fan] of fans.entries()) {
+    for (const other of fans.slice(0, i)) {
+      const shared = [...fan.keys()].filter(to => other.has(to));
+      if (shared.length < 2) continue;
+      for (const to of shared) {
+        for (const route of [...fan.get(to)!, ...other.get(to)!]) route.independent = true;
+      }
+    }
+  }
+}
+
+// In a clear two-by-two corridor, cross once in the middle instead of
+// bending near the opposite arrowheads. Keep short, perpendicular ends.
+function spreadCrossings(layout: ReturnType<typeof measureLayout>, routes: Route[], horizontal: boolean) {
+  const along = horizontal ? 'x' : 'y', across = horizontal ? 'y' : 'x';
+  const span = horizontal ? 'height' : 'width';
+  const mesh = routes.filter(r => r.independent);
+  if (mesh.length !== 4 || mesh.some(r => r.label?.textContent)) return;
+  const bends = mesh.filter(r => r.points.length > 2);
+  if (bends.length !== 2) return;
+  const startFace = mesh[0].points[0][along], endFace = mesh[0].points.at(-1)![along];
+  const gap = endFace - startFace;
+  if (Math.abs(gap) < 32 || mesh.some(({ points }) => !near(points[0][along], startFace)
+    || !near(points.at(-1)![along], endFace))) return;
+  const ports = mesh.flatMap(r => [r.points[0][across], r.points.at(-1)![across]]);
+  const inset = Math.min(startFace, endFace) + 4, offset = Math.min(...ports) - 8;
+  const depth = Math.abs(gap) - 8, extent = Math.max(...ports) - offset + 8;
+  const corridor = horizontal ? { x: inset, y: offset, width: depth, height: extent }
+    : { x: offset, y: inset, width: extent, height: depth };
+  if (layout.nodes.some(node => intersects(corridor, node))) return;
+  for (const route of routes) {
+    if (route.independent) continue;
+    if (route.label?.textContent && intersects(corridor, measure(route.label).box)) return;
+    if (segments(route.points).some(segment => intersects(corridor, segment))) return;
+  }
+  const cards = layout.cards.filter(card => card.group.querySelector(':scope > rect.basic'));
+  const plans = [];
+  for (const route of bends) {
+    const [start, first] = route.points;
+    const last = route.points.at(-2)!, end = route.points.at(-1)!;
+    if (!near(start[across], first[across]) || !near(last[across], end[across])) return;
+    const from = cards.find(card => contains(card.box, start))?.box;
+    const to = cards.find(card => contains(card.box, end))?.box;
+    if (!from || !to || Math.min(from[span], to[span]) < 36) return;
+    const direction = Math.sign(end[across] - start[across]);
+    const exit = from[across] + from[span] / 2 + direction * Math.min(from[span] / 4, 36);
+    const entry = to[across] + to[span] / 2 - direction * Math.min(to[span] / 4, 36);
+    if (direction * (entry - exit) < 16) return;
+    const stub = Math.sign(gap) * Math.min(15, Math.abs(gap) * 0.3);
+    const a = { ...start, [across]: exit }, b = { ...end, [across]: entry };
+    plans.push({ route, points: [a, { ...a, [along]: startFace + stub }, { ...b, [along]: endFace - stub }, b] });
+  }
+  for (const {route, points} of plans) {
+    route.points = points;
+    route.changed = true;
+  }
+}
+
 function joinSide(layout: Layout, routes: Route[], endpoint: Endpoint, [horizontal, direction, face, center, halfSpan]: Side) {
   const along = horizontal ? 'x' : 'y';
   const across = horizontal ? 'y' : 'x';
@@ -41,7 +117,7 @@ function joinSide(layout: Layout, routes: Route[], endpoint: Endpoint, [horizont
     return !route[endpoint] && end && prev && near(depth(end), 0) && Math.abs(end[across] - center) < halfSpan
       && near(end[across], prev[across]) && depth(prev) > 0;
   });
-  if (branches.length < 2 || (endpoint === 'target' && branches.some(r => r.separateInlet))) return;
+  if (branches.length < 2 || branches.some(r => r.independent) || (endpoint === 'target' && branches.some(r => r.separateInlet))) return;
   const plain = branches.filter(r => r.plain);
   if (plain.length >= 2 && joinRank(layout, routes, plain, endpoint, horizontal, direction, face, center, halfSpan)) return;
   if (plain.length !== branches.length) return;
@@ -120,6 +196,7 @@ const coord = (p: Point) => p.x + ',' + p.y;
 // original arcs would leave jumps over removed lines and false junctions.
 function bridges(start: Point, end: Point, route: Route, segments: Segment[], redrawAll: boolean) {
   const horizontal = near(start.y, end.y);
+  if (!horizontal && !near(start.x, end.x)) return '';
   const along = horizontal ? 'x' : 'y';
   const across = horizontal ? 'y' : 'x';
   const direction = Math.sign(end[along] - start[along]);
@@ -256,6 +333,7 @@ export function joinFlowchartArrows(root: SVGSVGElement, box: number[], tighten:
       && root.querySelectorAll('path.flowchart-link').length === routes.length;
     const horizontal = direction === 'LR' || direction === 'RL';
     if (grouped && !aligned) orderPeers(layout, routes, horizontal);
+    preservePorts(layout, routes);
     const sides: Side[] = [];
     for (const { group: node } of layout.cards) {
       if (node.transform.baseVal.numberOfItems !== 1) continue;
@@ -275,6 +353,9 @@ export function joinFlowchartArrows(root: SVGSVGElement, box: number[], tighten:
     if (grouped) straighten(layout, routes, horizontal);
     attach?.();
     const compact = !!attach || (tighten && compactFlowchart(root, routes, box));
+    if (simple && !outside && !attach && !layout.frames.length && routes.some(r => r.independent)) {
+      spreadCrossings(compact ? measureLayout(layer.parentElement!) : layout, routes, horizontal);
+    }
     if (!compact && !outside && !routes.some(route => route.changed || route.source || route.target)) continue;
     const segments = routes.flatMap(route => route.points.slice(1).map((to, i) => ({ route, from: route.points[i], to })));
     for (const route of routes) if (compact || outside || route.changed || route.source || route.target) draw(route, segments, compact || !!outside);

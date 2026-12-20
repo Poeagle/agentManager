@@ -553,6 +553,42 @@ async function checkChartExports(page: Page, source: string, name: string, outpu
   return files;
 }
 
+test('Mermaid keeps many-to-many paths traceable in every direction', async ({page}, info) => {
+  const render = await routeDiagram(page);
+  for (const direction of ['LR', 'RL', 'TB', 'BT']) {
+    const source = `flowchart ${direction}
+      A[入口甲] --> C[服务甲]
+      A --> D[服务乙]
+      B[入口乙] --> C
+      B --> D`;
+    const result = await render(source);
+    const svg = page.locator('svg');
+    await svg.screenshot({ path: info.outputPath(`mesh-${direction}.png`) });
+    writeFileSync(info.outputPath(`mesh-${direction}.svg`), await svg.evaluate(el => el.outerHTML));
+    expect(result.tips).toHaveLength(4);
+    expect(result.starts.every(p => !p.connected)).toBe(true);
+    for (const [i, tip] of result.tips.entries()) {
+      for (const other of result.tips.slice(0, i)) {
+        expect(Math.hypot(tip.x - other.x, tip.y - other.y)).toBeGreaterThan(10);
+      }
+    }
+    const connections = await svg.evaluate(root => {
+      const nodes = [...root.querySelectorAll('g.node')];
+      const owner = (point: DOMPoint) => nodes.find(node => {
+        const box = node.getBoundingClientRect();
+        return point.x >= box.left - 5 && point.x <= box.right + 5 && point.y >= box.top - 5 && point.y <= box.bottom + 5;
+      })?.textContent;
+      return [...root.querySelectorAll<SVGPathElement>('path.flowchart-link')].map(path => {
+        const matrix = path.getScreenCTM()!;
+        const start = path.getPointAtLength(0).matrixTransform(matrix);
+        const end = path.getPointAtLength(path.getTotalLength()).matrixTransform(matrix);
+        return `${owner(start)}→${owner(end)}`;
+      });
+    });
+    expect(connections.sort()).toEqual(['入口甲→服务甲', '入口甲→服务乙', '入口乙→服务甲', '入口乙→服务乙'].sort());
+  }
+});
+
 test('Mermaid renders XY charts with unquoted multilingual categories and retains both lines', async ({ page }, info) => {
   const diagram = await routeDiagram(page);
   const source = `xychart-beta
@@ -1105,8 +1141,9 @@ test('Mermaid keeps edge labels clear of neighboring nodes and other labels', as
     if (isWorkers) {
       await expect(diagram.locator('g.edgeLabel').filter({ hasText: '分发' })).toHaveCount(1);
       await expect(diagram.locator('path.flowchart-link[aria-label="分发"]')).toHaveCount(3);
-      // Four branches enter storage and three enter the event service.
-      await expect(diagram.locator('path.flowchart-link[marker-end]')).toHaveCount(11);
+      // Each worker writes to storage and sends an event. All six paths
+      // and the independent history lookup must retain their own arrows.
+      await expect(diagram.locator('path.flowchart-link[marker-end]')).toHaveCount(16);
     }
     expect(collisions, direction).toEqual([]);
   }

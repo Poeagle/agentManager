@@ -219,4 +219,18 @@ export const diagramExamples = [
     N->>C: kubelet 启动，向 API Server 注册自己
     C-->>N: "你是节点 N 了"
     Note over C: Scheduler 之后可以把 Pod 调度到这台机器` },
+  { name: 'NodePort 多对多转发', nodes: 5, tips: 6, source: `flowchart LR
+    USER["用户浏览器"] -->|"http://node1:30080"| NODE1["节点 1<br/>kube-proxy:30080"]
+    USER -->|"http://node2:30080"| NODE2["节点 2<br/>kube-proxy:30080"]
+    NODE1 --> POD1["Pod A (10.0.1.5)"]
+    NODE1 --> POD2["Pod B (10.0.1.7)"]
+    NODE2 --> POD1
+    NODE2 --> POD2` },
+  { name: '两路分发到三个目标', nodes: 5, tips: 6, source: `flowchart TB
+    A[入口甲] & B[入口乙] --> C[副本一] & D[副本二] & E[副本三]` },
+  { name: '带标签的多对多', nodes: 4, tips: 4, source: `flowchart LR
+    A[入口甲] -->|首选| C[主站]
+    A -->|备用| D[镜像]
+    B[入口乙] -->|备用| C
+    B -->|首选| D` },
 ] as const;
