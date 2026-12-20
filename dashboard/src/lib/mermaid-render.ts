@@ -92,7 +92,18 @@ function intrinsicSvg(svg:string, container:HTMLElement, diagramType:string, tig
       marker.setAttribute('markerWidth', '9');
       marker.setAttribute('markerHeight', '9');
       marker.setAttribute('preserveAspectRatio', 'none');
-      marker.querySelector('path')?.setAttribute('d', 'M0,0 L11.5,7 L0,14 L2,7 Z');
+      const arrow = marker.querySelector('path');
+      if (!arrow) continue;
+      arrow.setAttribute('d', 'M0,0 L11.5,7 L0,14 L2,7 Z');
+      // Neo supplies a larger polygon at the start of a bidirectional edge.
+      // Mirror the same path, preserving the start marker's own tip offset.
+      const start = diagram.getElementById(marker.id.replace(/pointEnd-margin$/, 'pointStart-margin'));
+      if (start) {
+        for (const attr of ['markerWidth', 'markerHeight', 'preserveAspectRatio']) start.setAttribute(attr, marker.getAttribute(attr)!);
+        const mirrored = arrow.cloneNode(true) as SVGPathElement;
+        mirrored.setAttribute('transform', 'translate(11.5 0) scale(-1 1)');
+        start.replaceChildren(mirrored);
+      }
     }
     for (const shadow of diagram.querySelectorAll('filter[id$="-drop-shadow"] feDropShadow')) {
       shadow.setAttribute('dx', '0');

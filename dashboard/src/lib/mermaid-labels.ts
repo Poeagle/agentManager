@@ -80,14 +80,37 @@ export function offsetFlowchartLabels(root: SVGSVGElement, viewBox: number[]) {
     // Each subgraph has its own coordinate system. Reserve even the original
     // label boxes so a later label can always keep Mermaid's inline placement.
     const labels = [...layer.querySelectorAll<SVGGElement>(':scope > g.edgeLabel[transform]')].map(measure);
-    if (!labels.length) continue;
     const parent = layer.parentElement!;
+    const clusters = parent.querySelectorAll<SVGGElement>(':scope > g.clusters > g.cluster:not([transform])');
+    if (!labels.length && !clusters.length) continue;
     const routes = new Map([...parent.querySelectorAll(':scope > g.edgePaths > path.flowchart-link[data-points]')]
       .map(path => [path.getAttribute('data-id'), segments(JSON.parse(atob(path.getAttribute('data-points')!)))]));
     const nodes = parent.querySelectorAll<SVGGElement>(':scope > g.nodes > g.node[transform]');
     const obstacles = [...nodes].map(node => measure(node).box);
     for (const route of routes.values()) obstacles.push(...route);
     for (const label of labels) obstacles.push(label.box);
+    // If an incoming line cuts through a heading, align sibling titles
+    // on the same clear side of their frames when possible.
+    const headings = [...clusters].flatMap(cluster => {
+      const title = cluster.querySelector<SVGGElement>(':scope > .cluster-label[transform]');
+      const frame = cluster.querySelector<SVGRectElement>(':scope > rect')?.getBBox();
+      if (!title || !frame || title.transform.baseVal.numberOfItems !== 1) return [];
+      const { x, y, box } = measure(title);
+      const left = frame.x + 12;
+      const right = frame.x + frame.width - 12 - box.width;
+      const free = (x: number) => !obstacles.some(other => intersects({ ...box, x }, other));
+      const slots = left <= right ? [left, right].map(pos => free(pos) ? pos : undefined) : [];
+      return [{ title, x, y, box, slots, blocked: !free(box.x) }];
+    });
+    const side = headings.some(h => h.blocked) ? [0, 1].find(i => headings.every(h => h.slots[i] !== undefined)) : undefined;
+    for (const { title, x, y, box, slots, blocked } of headings) {
+      const target = side !== undefined ? slots[side] : blocked ? slots[0] ?? slots[1] : undefined;
+      if (target !== undefined) {
+        title.setAttribute('transform', 'translate(' + (x + target - box.x) + ',' + y + ')');
+        box.x = target;
+      }
+      obstacles.push(box);
+    }
     // Free up the preferred side of adjacent labels first.
     labels.sort((a, b) => b.x + b.y - a.x - a.y);
     // A reserved inline label may vacate a safe spot later in the pass.

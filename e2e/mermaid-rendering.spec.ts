@@ -714,6 +714,62 @@ test('Mermaid tightens card and arrow spacing while preserving text room', async
   }
 });
 
+test('Mermaid uses matching arrowheads at both ends and keeps group titles clear', async ({page}, info) => {
+  const diagram = await routeDiagram(page);
+  const source = `flowchart TD
+    subgraph C[计算资源池]
+        C1[计算节点 A]
+        C2[计算节点 B]
+        C3[计算节点 C]
+    end
+    NET[RDMA 高速网络]
+    subgraph M[内存资源池]
+        M1[内存节点 1]
+        M2[内存节点 2]
+        M3[内存节点 3]
+    end
+    C1 <--> NET
+    C2 <--> NET
+    C3 <--> NET
+    NET <--> M1
+    NET <--> M2
+    NET <--> M3
+    style NET fill:#dbeafe,stroke:#2563eb,color:#111
+    style M1 fill:#dcfce7,stroke:#16a34a,color:#111
+    style M2 fill:#dcfce7,stroke:#16a34a,color:#111
+    style M3 fill:#dcfce7,stroke:#16a34a,color:#111`;
+  for (const dark of [false, true]) {
+    await diagram(source, dark);
+    const svg = page.locator('svg');
+    if (dark) await svg.evaluate(root => { (root as SVGSVGElement).style.backgroundColor = '#111113'; });
+    await svg.screenshot({path:info.outputPath(dark ? 'pool-dark.png' : 'pool.png')});
+    const result = await svg.evaluate(root => {
+      const lines = [...root.querySelectorAll<SVGPathElement>('path.flowchart-link[marker-start][marker-end]')];
+      const marker = (edge: SVGPathElement, side: string) => {
+        const id = edge.getAttribute('marker-' + side)!.slice(5, -1);
+        const m = document.getElementById(id) as unknown as SVGMarkerElement;
+        return [m.markerWidth.baseVal.value, m.markerHeight.baseVal.value, m.firstElementChild?.getAttribute('d')];
+      };
+      const titles = [...root.querySelectorAll('g.cluster-label')].map(n => n.getBoundingClientRect());
+      const overlap = lines.some(line => {
+        const matrix = line.getScreenCTM()!;
+        const length = line.getTotalLength();
+        for (let i = 0; i < length; i += 2) {
+          const {x,y} = line.getPointAtLength(i).matrixTransform(matrix);
+          if (titles.some(t => x > t.left - 3 && x < t.right + 3 && y > t.top - 3 && y < t.bottom + 3)) return true;
+        }
+        return false;
+      });
+      return {arrows:lines.map(edge => [marker(edge,'start'), marker(edge,'end')]), overlap, titles:titles.map(t => t.left)};
+    });
+    expect(result.arrows).toHaveLength(6);
+    for (const [start,end] of result.arrows) expect(start).toEqual(end);
+    expect(result.overlap).toBe(false);
+    expect(result.titles[0]).toBeCloseTo(result.titles[1], 0);
+    if (!dark) await checkChartExports(page, source, '资源池', info.outputPath('pool'));
+  }
+});
+
 test('Mermaid shares one exit per source side and keeps the individual destinations', async ({ page }, info) => {
   const diagram = await routeDiagram(page);
   const tree = await diagram(`flowchart TD
