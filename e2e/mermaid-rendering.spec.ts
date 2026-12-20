@@ -1442,3 +1442,39 @@ test('Mermaid keeps group titles and branch labels readable after changing direc
     }
   }
 });
+
+test('Mermaid uses one crossbar for unequal sibling cards across group boundaries', async ({page}, info) => {
+  const diagram = await routeDiagram(page);
+  for (const direction of ['TD', 'BT', 'LR', 'RL']) {
+    const source = `flowchart ${direction}
+      subgraph orchestration[编排层]
+        K["Kubernetes<br/>调度 · 扩缩 · 自愈 ·<br/>服务发现"]
+      end
+      subgraph runtime[运行时层]
+        D["Docker<br/>docker run /<br/>docker-compose"]
+        P["Podman<br/>daemonless · rootless"]
+        subgraph low[底层]
+          R["containerd / runc<br/>(OCI 运行时)"]
+        end
+      end
+      K -->|管理 Pod 中的容器| D
+      K -->|管理 Pod 中的容器| P
+      D --> R
+      P --> R`;
+    const result = await diagram(source);
+    const svg = page.locator('svg');
+    await svg.screenshot({path: info.outputPath(direction + '.png')});
+    const lengths = () => svg.locator('path.flowchart-link').evaluateAll(lines =>
+      lines.map(line => JSON.parse(atob(line.getAttribute('data-points')!)).length));
+    expect.soft((await lengths()).sort(), direction).toEqual([3, 3, 4, 4]);
+    expect.soft(result.starts.filter(start => start.connected), direction).toHaveLength(1);
+    expect.soft(await svg.locator('g.edgeLabel').allTextContents(), direction).toEqual(['管理 Pod 中的容器']);
+    expect.soft(result.tips, direction).toHaveLength(3);
+    expect.soft(result.joins, direction).toEqual([true]);
+
+    const distinct = await diagram(source.replace('管理 Pod 中的容器| P', '另一分支| P'), true);
+    expect.soft((await lengths()).sort(), direction).toEqual([3, 3, 4, 4]);
+    expect.soft(distinct.tips, direction).toHaveLength(3);
+    expect.soft(await svg.locator('g.edgeLabel').allTextContents(), direction).toEqual(['管理 Pod 中的容器', '另一分支']);
+  }
+});
