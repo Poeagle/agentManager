@@ -108,7 +108,17 @@ export function automaticConversationContext(text: string): AutomaticContext | n
   };
 }
 
-export function sessionContextParts(text: string): ContextPart[] {
+const startupLabels = {
+  system: '基础指令', environment: '运行环境', model: '模型说明', agents: '可用助手',
+  skills: '技能说明', project_rules: '项目规则', workspace: '工作区状态', date: '会话日期',
+};
+export type StartupKind = keyof typeof startupLabels;
+
+export function sessionContextParts(text: string, kind?: StartupKind): ContextPart[] {
+  if (kind && Object.hasOwn(startupLabels, kind)) {
+    const body = /^\s*<system-reminder>([\s\S]*)<\/system-reminder>\s*$/.exec(text)?.[1].trim() ?? text;
+    return [{ context: { kind, label: startupLabels[kind], source: '' }, text, body }];
+  }
   const parts = splitAutomaticContext(text);
   return parts.every(({ context }) => context.kind !== 'task_notice' && context.kind !== 'execution_notice') ? parts : [];
 }

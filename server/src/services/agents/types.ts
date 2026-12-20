@@ -331,6 +331,8 @@ export interface AgentQuestionReply {
   answer: string;
 }
 export interface AgentMessage {
+  /** Recorded launch text without platform context wrappers, only in startup_context. */
+  startup_kind?: import('../../shared/conversation-context.js').StartupKind;
   id: string;
   role: "user" | "assistant";
   text: string;
@@ -607,6 +609,8 @@ export interface AgentHistoryRecord {
 /** File codecs are an optional persistence strategy, never a requirement for
  * an HTTP/SDK agent. Only the generic bounded file reader consumes this port. */
 export interface AgentFileHistoryPort {
+  /** Inspect the bounded initial history window for launch records outside the dialogue. */
+  startupContext?(head: Buffer, nativeId?: string | null): AgentMessage[];
   locate(context: AgentContext): Promise<string | null>;
   decode(entries: Iterable<unknown>, limit?: number): AgentTextMessage[];
   project(

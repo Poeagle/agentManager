@@ -295,6 +295,26 @@ describe('chat/raw terminal display',()=>{
     fireEvent.click(await screen.findByRole('button',{name:/^其他/}));
     expect(screen.getByRole('dialog',{name:'系统提示词 · 其他'})).toHaveTextContent('项目规则');
   });
+  it('counts unwrapped native prompts and retains the exact original for each source', async()=>{
+    const native = '本机指令🌱';
+    const skills = '<system-reminder>初始技能</system-reminder>';
+    page.startup_context = [
+      {id:'base',role:'user',timestamp:null,startup_kind:'system',text:native},
+      {id:'list',role:'user',timestamp:null,startup_kind:'skills',text:skills},
+      {id:'project',role:'user',timestamp:null,startup_kind:'project_rules',text:'项目说明'},
+    ];
+    mount();
+    fireEvent.click(await screen.findByText('会话上下文'));
+    const button = screen.getByRole('button',{name:/^agent 自带/});
+    expect(button).toHaveTextContent(`${2+Math.ceil(skills.length/3)} tokens`);
+    expect(screen.getByRole('button',{name:/^其他/})).toHaveTextContent('2 tokens');
+    fireEvent.click(button);
+    const dialog = screen.getByRole('dialog',{name:'系统提示词 · agent 自带'});
+    expect(dialog).toHaveTextContent('基础指令');
+    expect(dialog).toHaveTextContent('初始技能');
+    fireEvent.click(within(dialog).getByRole('button',{name:'本组原文'}));
+    expect(dialog.querySelector('pre')?.textContent).toBe(native+'\n\n'+skills);
+  });
   it.each(['codex','claude'] as const)('shows only the initial environment and instructions for %s after runtime updates',async cli_type=>{
     const snapshot = (id: string, cwd: string, sequence: number) => ({
       id, role:'user' as const, text:`<environment_context><cwd>${cwd}</cwd></environment_context>`, timestamp:null, sequence,

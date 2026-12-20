@@ -1943,7 +1943,7 @@ export function SessionConversation({
   const contextEntries = useMemo(() => {
     const records = page?.startup_context ?? [];
     const entries = records.flatMap(message =>
-      sessionContextParts(message.text)
+      sessionContextParts(message.text, message.startup_kind)
         .map(({ context, text, body }, index) => ({ ...message, context, text, body, id: `${message.id}:${index}` })),
     );
     const identity = entries.filter(entry => entry.context.kind === 'tab_identity').at(-1);

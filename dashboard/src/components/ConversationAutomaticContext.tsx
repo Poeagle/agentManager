@@ -109,7 +109,7 @@ const platformKinds = new Set([
   'platform_info', 'platform_skills', 'agent_docs', 'shared_resources', 'memory_titles',
   'shared_skill_catalog', 'knowledge', 'channel_role',
 ]);
-const nativeKinds = new Set(['skills', 'permissions', 'environment']);
+const nativeKinds = new Set(['system', 'skills', 'permissions', 'environment', 'agents', 'model', 'date', 'workspace']);
 const groupNames = ['平台', 'agent 自带', '其他'] as const;
 type GroupName = typeof groupNames[number];
 type PromptSection = ContextEntry & { tokens: number };
@@ -224,7 +224,7 @@ export function ConversationSessionContext({entries, records, status, ...locatio
             </li>;
           })}
         </ul>
-        {total > 0 && <p>仅统计可见原文，每 3 个字符约 1 Token。未含底层指令和完整工具定义。</p>}
+        {total > 0 && <p>仅统计已记录的可见原文，每 3 个字符约 1 Token。</p>}
       </>}
     </div>
     {selected && <PromptDialog {...location} title={selected === '原文' ? '启动原文' : `系统提示词 · ${selected}`}

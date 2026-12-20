@@ -709,7 +709,8 @@ function contextRecords(items: IndexedMessage[]) {
 async function readStartupContext(handle: Awaited<ReturnType<typeof open>>, size: number, kind: CliType, generation: string, nativeId?: string | null) {
   const buffer = Buffer.alloc(Math.min(size, WINDOW));
   const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-  const items = scan(buffer.subarray(0, bytesRead), 0, kind, [], [], { nativeId });
+  const head = buffer.subarray(0, bytesRead);
+  const items = scan(head, 0, kind, [], [], { nativeId });
   const startup = new Map<string, ConversationMessage>();
   let inDialogue = false;
   let hasUpdates = false;
@@ -730,8 +731,9 @@ async function readStartupContext(handle: Awaited<ReturnType<typeof open>>, size
     const text = prompts.length === parts.length ? item.text : prompts.map(part => part.text).join('\n\n');
     startup.set(item.id, {id:item.id, role:'user', text, timestamp:item.timestamp, sequence:item.order});
   }
+  const native = getAgent(kind).history.file?.startupContext?.(head, nativeId) ?? [];
   return {
-    startup_context: [...startup.values()],
+    startup_context: [...startup.values(), ...native].sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0)),
     ...(hasUpdates || size > bytesRead ? {context_before: `${generation}:${size}`} : {}),
   };
 }

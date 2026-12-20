@@ -10,6 +10,7 @@ import websocket from '@fastify/websocket';
 import {createTestDatabase} from './helpers/database.js';
 import {authHook,createSession,createUser} from '../src/auth.js';
 import {getDb} from '../src/db/index.js';
+import * as claudeArchive from '../src/services/agents/claude/archive.js';
 import * as agentSession from '../src/services/agents/session.js';
 import {agentRoutes} from '../src/routes/agent.js';
 import {fileRoutes} from '../src/routes/files.js';
@@ -222,6 +223,31 @@ describe('public conversation pages',()=>{
     const image=page.messages.find(message=>message.generated_image)?.generated_image;
     expect(image?.path).toContain('/chat/artifacts/');
     expect(readFileSync(image!.path).toString('base64')).toBe(png);
+  });
+  it('combines the managed prefix and native launch snapshot once for authorized session readers',async()=>{
+    const directory = vi.spyOn(claudeArchive,'resolveClaudeDir').mockReturnValue(dbDirPath);
+    try {
+      getDb().prepare("UPDATE sessions SET cli_type='claude',codex_session_id=NULL,claude_session_id=?,native_session_id=? WHERE id='chat'").run(id,id);
+      const prefix = '<octoally_platform_skills>\n启动目录\n</octoally_platform_skills>';
+      const context = agentSession.sessionAgentContext(getSession('chat')!,{platformToolInstructions:prefix});
+      agentSession.saveManagedKnowledgeContext(context,id);
+      const rows = [
+        {type:'user',uuid:'first',message:{role:'user',content:'问题'}},
+        {type:'attachment',sessionId:id,attachment:{type:'prompt_snapshot',systemPrompt:['基础指令',prefix]}},
+        {type:'api-request-shape',shape:{system:[{text:'内部字段'}]}},
+      ];
+      writeFileSync(join(dbDirPath,`${id}.jsonl`),rows.map(row=>JSON.stringify(row)).join('\n')+'\n');
+      const url='/api/sessions/chat/conversation?include_context=true&include_runtime=false';
+      const response=await app.inject({url,headers:{cookie}});
+      expect(response.statusCode).toBe(200);
+      expect(response.json().startup_context).toMatchObject([{text:prefix},{startup_kind:'system',text:'基础指令'}]);
+      const outsider=createUser({username:'unauthorized',password:'password1',role:'member'});
+      const denied=await app.inject({url,headers:{cookie:'agentmanager_session='+createSession(outsider.id)}});
+      expect(denied.statusCode).toBe(404);
+      expect(denied.body).not.toContain('基础指令');
+    } finally {
+      directory.mockRestore();
+    }
   });
   it('returns the initial public context with a recent page beyond the cold history window', async () => {
     const publicRules = '<environment_context>project runtime</environment_context>';

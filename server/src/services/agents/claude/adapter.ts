@@ -3,6 +3,7 @@ import { readModelPreference } from "../model-preferences.js";
 import { purgeClaudeHistory } from "./identity.js";
 import { extractClaudePromptContext } from "./prompt-context.js";
 import { decodeClaudeText } from "./text.js";
+import { claudeStartupContext } from "./startup-context.js";
 import { parseClaudeMessage, claudeRecordLimit } from "./history.js";
 import { claudeSessionFacts } from "./session-facts.js";
 import { NATIVE_SESSION_ID_RE } from "../native-identifiers.js";
@@ -105,6 +106,7 @@ export const claudeAdapter: AgentDefinition = {
   },
   history: {
     file: {
+      startupContext: claudeStartupContext,
       turns: extractClaudePromptContext,
       relevant: (line) => /"type"\s*:\s*"(?:user|assistant|system)"/.test(line),
       locate: async (context) => {

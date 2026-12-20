@@ -42,7 +42,9 @@ for(const agent of ['claude','codex'] as const)test(`renders ${agent} streaming 
   const catalog={id:'catalog',role:'user',timestamp:session.created_at,
     text:'<octoally_platform_skills>\n## Available platform skills\n- agent-docs\n- project-workflow-bootstrap\n</octoally_platform_skills>'};
   await page.route(`**/api/sessions/${sessionId}/conversation**`,route=>route.fulfill({json:{
-    startup_context:[{...catalog,text:catalog.text+'\n\n<octoally_tab_identity>\n沉淀。稳定事实写短记忆。\n</octoally_tab_identity>'}],
+    startup_context:[
+      ...(agent==='claude'?[{...catalog,id:'base',startup_kind:'system',text:'Native startup instructions.'}]:[]),
+      {...catalog,text:catalog.text+'\n\n<octoally_tab_identity>\n沉淀。稳定事实写短记忆。\n</octoally_tab_identity>'}],
     ...(agent==='claude'?{managed_knowledge_context:catalog}:{}),
     messages:[
       {id:'u',role:'user',text:'Inspect the project',timestamp:new Date().toISOString()},
@@ -107,6 +109,13 @@ for(const agent of ['claude','codex'] as const)test(`renders ${agent} streaming 
   await expect(row.getByRole('img',{name:/本轮已结束 · 等待输入/})).toBeVisible();
   const contextPanel=page.locator('.session-chat-context-panel').filter({visible:true}).first();
   await contextPanel.locator('summary').click();
+  if (agent==='claude') {
+    await contextPanel.getByRole('button',{name:/^agent 自带/}).click();
+    const native=page.getByRole('dialog',{name:'系统提示词 · agent 自带'});
+    await expect(native).toContainText('Native startup instructions.');
+    await expect(native).not.toContainText('agent-docs');
+    await page.keyboard.press('Escape');
+  }
   await contextPanel.getByRole('button',{name:/^平台/}).click();
   const skills=page.getByRole('dialog',{name:'系统提示词 · 平台'});
   await expect(skills).toContainText('agent-docs');

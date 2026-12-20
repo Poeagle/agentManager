@@ -83,6 +83,59 @@ describe("Claude history identity", () => {
     expect(parseClaudeMessage(Buffer.from(JSON.stringify(human)))?.message.text).toBe(marker);
   });
 
+  it('reads saved first-request prompts after the first user input once, outside the dialogue', async () => {
+    paths.directory = mkdtempSync(join(tmpdir(), 'claude-startup-'));
+    const native = '019ff001-1212-7212-8212-121212121212';
+    const session = { cli_type:'claude' as const, claude_session_id:native, codex_session_id:null, project_path:'/fixture' };
+    const file = join(paths.directory, `${native}.jsonl`);
+    const platform = '<octoally_tab_identity>\n平台内容\n</octoally_tab_identity>';
+    const attachment = (type:string, content:string, fields = {}) => ({
+      type:'attachment', sessionId:native, attachment:{type,...fields}, rendered:[{content}],
+    });
+    const skills = attachment('skill_listing','<system-reminder>技能</system-reminder>',{isInitial:true});
+    const rows = [
+      {type:'user',uuid:'first',message:{role:'user',content:'开始'}},
+      attachment('environment','启动环境'),
+      attachment('agent_listing_delta','可用助手',{isInitial:true}), skills, skills,
+      attachment('model','模型'), attachment('date','日期'),
+      attachment('instructions','项目规则',{files:[{type:'Project',content:'项目规则'}]}),
+      attachment('instructions','私人规则',{files:[{type:'User',content:'私人规则'}]}),
+      attachment('session_context','工作区状态',{context:{gitStatus:'工作区状态'}}),
+      attachment('session_context','未授权',{context:{private:'未授权'}}),
+      attachment('tool_result','工具结果'), attachment('skill_listing','后续技能',{isInitial:false}),
+      {...attachment('environment','其他会话'),sessionId:'other'},
+      {...attachment('environment','子会话'),isSidechain:true},
+      attachment('prompt_snapshot','快照元数据',{systemPrompt:['基础说明','第二段',platform]}),
+      {type:'api-request-shape',shape:{system:[{type:'text',text:'请求内部字段'}],tools:['工具定义']}},
+      attachment('environment','后续环境'), attachment('prompt_snapshot','',{systemPrompt:['后续指令']}),
+    ];
+    writeFileSync(file, rows.map(row=>JSON.stringify(row)).join('\n')+'\n'+record('reply','response','完成'));
+    const page = await readConversation(session,{includeContext:true});
+    expect(page.startup_context?.map(item=>[item.startup_kind,item.text])).toEqual([
+      ['environment','启动环境'], ['agents','可用助手'], ['skills',skills.rendered[0].content], ['model','模型'],
+      ['date','日期'], ['project_rules','项目规则'], ['workspace','工作区状态'], ['system','基础说明\n\n第二段'],
+    ]);
+    expect(page.messages.map(item=>item.text)).toEqual(['开始','完成']);
+    expect((await readConversation(session,{includeContext:true})).startup_context).toEqual(page.startup_context);
+    expect(await readConversation(session,{includeContext:true,after:page.messages[0].id})).not.toHaveProperty('startup_context');
+    expect(await readConversation(session)).not.toHaveProperty('startup_context');
+  });
+
+  it.each(['assistant','user','api-request'])('stops incomplete launch records at the next %s',async type=>{
+    paths.directory = mkdtempSync(join(tmpdir(), 'claude-legacy-'));
+    const native = '019ff001-1212-7212-8212-121212121212';
+    const rows = [
+      {type:'user',uuid:'first',message:{role:'user',content:'启动'}},
+      {type:'attachment',attachment:{type:'prompt_snapshot',systemPrompt:[null,42]}},
+      {type:'attachment',attachment:{type:'environment'},rendered:[{content:'环境'}]},
+      {type,uuid:'next',message:{role:type,content:'下一条'}},
+      {type:'attachment',attachment:{type:'prompt_snapshot',systemPrompt:['第二轮']}},
+    ];
+    writeFileSync(join(paths.directory,`${native}.jsonl`),rows.map(row=>JSON.stringify(row)).join('\n')+'\n');
+    const page = await readConversation({cli_type:'claude',claude_session_id:native,codex_session_id:null,project_path:'/fixture'}, {includeContext:true});
+    expect(page.startup_context?.map(item=>item.text)).toEqual(['环境']);
+  });
+
   it('separates injected knowledge updates from the original user text', async () => {
     paths.directory = mkdtempSync(join(tmpdir(), 'claude-injected-'));
     const native = '019ff001-1212-7212-8212-121212121212';
