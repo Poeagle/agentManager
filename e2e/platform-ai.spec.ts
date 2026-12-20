@@ -775,6 +775,9 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await expect(delivered.getByText('这是实际投递的正文',{exact:true})).toBeVisible();
   await delivered.scrollIntoViewIfNeeded();
   const [deliveredRect, feedRect] = await Promise.all([delivered.boundingBox(),workspace.locator('.session-chat-feed').boundingBox()]);
+  await expect(workspace.getByRole('separator',{name:/阅读宽度/})).toHaveCount(0);
+  const availableWidth = await workspace.locator('.session-chat-scroll').evaluate(node => node.clientWidth);
+  expect(availableWidth - feedRect!.width).toBeLessThanOrEqual(64);
   expect(Math.abs(deliveredRect!.x-feedRect!.x)).toBeLessThan(4);
   const original = workspace.getByRole('button',{name:'fixture_project | 研发交付 已投递',exact:true});
   await expect(original).toBeVisible();
@@ -838,6 +841,9 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await expect(nav.getByRole('button',{name:'验收企微',exact:true})).toBeVisible();
   await renamedChat.click();
   await expect(sidebar).toBeHidden();
+  const mobileScroll = workspace.locator('.session-chat-scroll');
+  await expect(mobileScroll).toBeVisible();
+  expect(await mobileScroll.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
   await expect(workspace.getByText('仅研发群可见的消息',{exact:true})).toBeVisible();
   await expect(original).toBeVisible();
   await expect(delivered.getByText('这是实际投递的正文',{exact:true})).toBeVisible();

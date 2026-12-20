@@ -1,26 +1,18 @@
 import {createRef} from 'react';
 import {fireEvent,render,screen} from '@testing-library/react';
 import {describe,expect,it,vi} from 'vitest';
-import {ConversationNavigator,ConversationWidthHandles,conversationOutline,readingWidth} from '../src/components/ConversationReadingTools';
+import {ConversationNavigator,ConversationReadingWorkspace,conversationOutline} from '../src/components/ConversationReadingTools';
 import type {ConversationMessage} from '../src/lib/api';
 
 describe('conversation reading controls',()=>{
-  it('clamps widths to the available column without losing a wider saved preference',()=>{
-    expect(readingWidth(null,1400)).toBe(784);expect(readingWidth(1200,1400)).toBe(1200);
-    expect(readingWidth(1200,900)).toBe(756);expect(readingWidth(1200,390)).toBe(358);
-    expect(readingWidth(200,1400)).toBe(480);
-  });
-  it('adjusts width with the keyboard, saves it and resets without changing messages',()=>{
-    const root=createRef<HTMLElement>();const scroll=createRef<HTMLDivElement>();
-    const layout=render(<section ref={root}><div ref={scroll}/><ConversationWidthHandles root={root} scroll={scroll} active storageKey="reader-width"/></section>);
-    Object.defineProperty(root.current,'clientWidth',{value:1400});fireEvent(window,new Event('resize'));
-    const control=screen.getByRole('separator',{name:'右侧阅读宽度'});fireEvent.keyDown(control,{key:'ArrowRight'});
-    expect(localStorage.getItem('reader-width')).toBe('816');expect(root.current?.style.getPropertyValue('--chat-reading-width')).toBe('816px');
-    layout.rerender(<section ref={root}><div ref={scroll}/><ConversationWidthHandles root={root} scroll={scroll} active={false} storageKey="reader-width"/></section>);
-    localStorage.setItem('reader-width','936');
-    layout.rerender(<section ref={root}><div ref={scroll}/><ConversationWidthHandles root={root} scroll={scroll} active storageKey="reader-width"/></section>);
-    expect(root.current?.style.getPropertyValue('--chat-reading-width')).toBe('936px');
-    fireEvent.doubleClick(control);expect(localStorage.getItem('reader-width')).toBeNull();expect(root.current?.style.getPropertyValue('--chat-reading-width')).toBe('784px');layout.unmount();
+  it('keeps navigation without manual reading width controls',()=>{
+    const scroll=createRef<HTMLDivElement>();
+    render(<ConversationReadingWorkspace active enabled scroll={scroll} messages={[]}
+      onNavigate={()=>{}} hasMore={false} loadingOlder={false} onLoadOlder={async()=>false}>
+      <div ref={scroll}/>
+    </ConversationReadingWorkspace>);
+    expect(screen.getByRole('button',{name:'固定章节目录'})).toBeInTheDocument();
+    expect(screen.queryByRole('separator',{name:/阅读宽度/,hidden:true})).not.toBeInTheDocument();
   });
   it('measures a long conversation with one DOM scan and skips the scan at the bottom',()=>{
     const area=document.createElement('div');

@@ -10,7 +10,7 @@ AgentManager 在服务启动时接管 Codex Engine 生命周期，默认 Unix So
 
 模型首段正文到达前，界面显示“等待返回正文”及从原生轮次开始计算的秒数；工具执行仅显示简短状态。收到正文片段后才显示“正文接收中”。连接状态仅表示事件通道可用，不表示模型已经产生正文。
 
-参考 DeepSeek Harness 本地源码中的 `packages/api/session-controller/src/assistant-stream.ts` 和 `packages/client/ui-chat/src/client/chat/ChatView.module.css`：分开处理实时片段与持久化记录，使用稳定身份更新同一条消息；正文采用居中阅读栏，减少消息边框和元信息。
+参考 DeepSeek Harness 本地源码中的 `packages/api/session-controller/src/assistant-stream.ts` 和 `packages/client/ui-chat/src/client/chat/ChatView.module.css`：分开处理实时片段与持久化记录，使用稳定身份更新同一条消息；正文随对话窗口宽度自适应，减少消息边框和元信息。
 
 Codex 流式接入使用 [官方 App Server 协议](https://developers.openai.com/codex/app-server) 的 `item/started`、`item/agentMessage/delta`、`item/completed` 和 `turn/completed`。向浏览器发送用户消息回显、Agent 的中途进展（`commentary`）及最终回答（`final_answer`），两种正文都支持流式更新；不转发推理、工具参数或工具结果。事件每 10ms 合并一次。浏览器断线后读取最近一轮作为基线，再继续接收更新。
 
@@ -22,9 +22,9 @@ Codex 流式接入使用 [官方 App Server 协议](https://developers.openai.co
 
 参考版本已更新至 DeepSeek Harness `origin/master` 的 `f3803c9697`（`0.2.2-alpha.2`），通过 fetch 和 git show 查看，未切换其运行中的本地工作树。
 
-对话／原始终端切换通过 Portal 放入当前 agent 工具栏右侧，不再增加单独一行。阅读栏左右拖拽条控制正文和输入框共享的宽度；双击恢复默认，方向键微调。偏好按用户保存在浏览器内，缩小窗口只限制显示宽度，不覆盖原偏好。
+对话／原始终端切换通过 Portal 放入当前 agent 工具栏右侧，不再增加单独一行。消息区和输入框自动填满各自的可用宽度。调整窗口、开合侧栏或展开侧边文件预览时，正文随对话区重新排版。右侧目录显示时为刻度留出空间。
 
-右侧刻度按提问分组，显示当前位置；悬停或键盘聚焦预览突出显示的用户问题及 Agent 输出，点击刻度跳到对应回复，预览中的章节按钮可直接跳到标题。尚未回复时显示等待提示，不用问题代替答复。历史较长时可从目录顶部继续加载更早对话。导航、宽度拖拽会保留阅读位置，窄屏隐藏侧边工具并保持正文可读。
+右侧刻度按提问分组，显示当前位置；悬停或键盘聚焦预览突出显示的用户问题及 Agent 输出，点击刻度跳到对应回复，预览中的章节按钮可直接跳到标题。尚未回复时显示等待提示，不用问题代替答复。历史较长时可从目录顶部继续加载更早对话。窄屏隐藏侧边刻度，正文自动换行。
 
 对话、平台 AI、项目说明、只读文件、Skills、知识、反馈和共享附件统一通过 `MarkdownContent.tsx` 渲染 Markdown，使用对话的标题、段落、表格、代码和图表。普通文本沿用对话正文排版并保留空白。独立源码视图保留原文及行尾换行。可视编辑沿用正文样式，使用编辑器维护光标和未保存的内容。文件预览保留行号和章节定位。只有对话启用自动路径识别，其他入口按各自的文件范围处理链接和图片。
 
@@ -34,7 +34,7 @@ Agent 协作输入在右侧以紧凑卡片显示，保留来源和发送时间�
 
 对话将 Agent 提供的思考内容放在正文前。Claude、Codex 共用同一种可展开的单行样式，流式预览随当前思考更新。展开后保留普通换行并去掉空白行，进展中的思考行独立于编号条目。 思考文字沿用 DeepSeek Harness 的浅色与深色灰阶，Claude 刷新或重连后恢复原生历史中保存的可见思考。
 
-相关检查还包括 `ConversationMarkdown.test.tsx`、`ConversationReadingTools.test.tsx` 和 `e2e/conversation-reading.spec.ts`，覆盖独立统计行、图文同行、真实拖拽、宽度记忆、目录预览、章节跳转、宽表格、代码复制、流式追加章节、本地文件打开及手机布局。
+相关检查还包括 `ConversationMarkdown.test.tsx`、`ConversationReadingTools.test.tsx` 和 `e2e/conversation-reading.spec.ts`，覆盖独立统计行、图文同行、侧栏开合、窗口缩放、刷新后的宽度自适应、目录预览、章节跳转、宽表格、代码复制、流式追加章节、本地文件打开及手机布局。
 
 ## 消息顺序
 

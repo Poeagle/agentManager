@@ -32,10 +32,26 @@ test('conversation controls share the project toolbar and rich content remains n
   const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});await expect(chat.getByRole('heading',{name:'第 4 部分',exact:true})).toBeVisible();
   const toolbar=page.getByRole('toolbar',{name:'项目工具栏'});const modes=page.getByRole('group',{name:'会话显示方式'});
   const toolbarBox=await toolbar.boundingBox(),modeBox=await modes.boundingBox();expect(Math.abs(toolbarBox!.y+toolbarBox!.height/2-modeBox!.y-modeBox!.height/2)).toBeLessThan(2);await expect(page.locator('.session-pane-toolbar')).toHaveCount(0);
-  const widthHandle=chat.getByRole('separator',{name:'右侧阅读宽度'});const originalWidth=Number(await widthHandle.getAttribute('aria-valuenow'));const box=await widthHandle.boundingBox();
-  await page.mouse.move(box!.x+box!.width/2,box!.y+box!.height/2);await page.mouse.down();await page.mouse.move(box!.x+box!.width/2-90,box!.y+box!.height/2,{steps:12});await page.mouse.up();
-  const smaller=Number(await widthHandle.getAttribute('aria-valuenow'));expect(smaller).toBeLessThan(originalWidth-100);
+  const feed = chat.locator('.session-chat-feed');
+  const form = chat.locator('.session-chat-composer form');
+  async function checkLayout() {
+    await expect(chat.getByRole('separator', {name:/阅读宽度/, includeHidden:true})).toHaveCount(0);
+    const scroll = chat.locator('.session-chat-scroll');
+    const available = await scroll.evaluate(node => node.clientWidth);
+    const bounds = (await feed.boundingBox())!;
+    expect(available - bounds.width).toBeLessThanOrEqual(64);
+    expect(await scroll.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+    expect((await chat.boundingBox())!.width - (await form.boundingBox())!.width).toBeLessThanOrEqual(32);
+    return bounds.width;
+  }
+  const initial = await checkLayout();
+  await page.getByRole('button', {name:'收起侧栏',exact:true}).click();
+  await expect.poll(async () => (await feed.boundingBox())!.width).toBeGreaterThan(initial + 100);
+  await checkLayout();
+  await page.getByRole('button', {name:'展开侧栏',exact:true}).click();
+  await expect.poll(async () => (await feed.boundingBox())!.width).toBeCloseTo(initial, 0);
   const nav=chat.getByRole('navigation',{name:'对话目录'});const third=nav.getByRole('button',{name:/跳转到第 3 段对话/});
+  expect((await feed.boundingBox())!.x + initial).toBeLessThanOrEqual((await nav.boundingBox())!.x);
   await third.hover();const preview=nav.getByRole('dialog',{name:'对话预览'});await expect(preview).toContainText('问题 3');await expect(preview).toContainText('Agent 输出');await expect(preview).toContainText('重点说明');await expect(preview.getByRole('button',{name:'问题 3：分析第 3 个部分',exact:true})).toHaveClass('conversation-nav-question');expect(await preview.locator('.conversation-nav-preview-content').evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
   await page.screenshot({path:testInfo.outputPath('navigation-preview.png')});
   await preview.getByRole('button',{name:'细节 3',exact:true}).click();const heading=chat.getByRole('heading',{name:'细节 3',exact:true});
@@ -47,7 +63,7 @@ test('conversation controls share the project toolbar and rich content remains n
   await answer.getByRole('button',{name:'代码自动换行'}).click();await expect(answer.locator('pre')).toHaveCSS('white-space','pre-wrap');
   await context.grantPermissions(['clipboard-read','clipboard-write']);await answer.getByRole('button',{name:'复制代码',exact:true}).click();expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(code);
   await page.screenshot({path:testInfo.outputPath('reading-tools.png')});
-  await page.reload();await expect(widthHandle).toHaveAttribute('aria-valuenow',String(smaller));await expect(chat.getByText('Event stream connected',{exact:true})).toBeVisible();
+  await page.reload();await expect(feed).toBeVisible();await checkLayout();await expect(chat.getByText('Event stream connected',{exact:true})).toBeVisible();
   const flow=chat.locator('pre code').filter({hasText:'用户输入问题'});
   await expect(flow).toBeVisible();
   const setFontSize=(size:number)=>page.evaluate(px=>document.documentElement.style.setProperty('--app-font-size',px),size+'px');
@@ -63,10 +79,10 @@ test('conversation controls share the project toolbar and rich content remains n
   push?.(JSON.stringify({type:'snapshot',busy:true,stage:'answering',turn_id:last.turn_id,messages:[{...last,text:last.text+'\n\n## 流式新增章节\n\n第一段继续增长。',streaming:true}]}));
   await expect(chat.getByText('第一段继续增长。',{exact:true})).toBeAttached();
   await nav.getByRole('button',{name:/跳转到第 4 段对话/}).hover();await expect(nav.getByRole('button',{name:'流式新增章节',exact:true})).toBeVisible();
-  await page.setViewportSize({width:390,height:844});await expect(widthHandle).not.toBeVisible();await expect(nav).not.toBeVisible();expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await page.setViewportSize({width:390,height:844});await checkLayout();await expect(nav).not.toBeVisible();expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await expect(flow).toHaveCSS('font-size','13px');
   await page.screenshot({path:testInfo.outputPath('reading-mobile.png')});
-  await page.setViewportSize({width:1280,height:860});await expect(widthHandle).toHaveAttribute('aria-valuenow',String(smaller));
+  await page.setViewportSize({width:1280,height:860});await expect(feed).toBeVisible();await checkLayout();
   await nav.getByRole('button',{name:/跳转到第 1 段对话/}).click();await chat.locator('.session-chat-message.assistant').first().getByRole('link',{name:'本地说明'}).click();
   await expect(page.getByRole('heading',{name:'本地文件已打开'})).toBeVisible();
   await page.request.delete(`/api/sessions/${session.id}`);

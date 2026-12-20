@@ -37,7 +37,6 @@ function SharedConversation({ token }: { token: string }) {
   const [expired, setExpired] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
-  const readingRoot = useRef<HTMLElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const loadAttachment = useCallback((id: string, signal: AbortSignal) => tabShareApi.attachment(token, id, signal), [token]);
   const pinned = useRef(true);
@@ -169,7 +168,7 @@ function SharedConversation({ token }: { token: string }) {
   return <main className="h-[100dvh]">
     <ConversationImagePreviewRoot key={binding} allowLocalFiles={false} loadAttachment={loadAttachment}>
       <div className="session-chat-container">
-        <section ref={readingRoot} className="session-chat" aria-label="会话对话">
+        <section className="session-chat" aria-label="会话对话">
           <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--border)] px-4 py-2">
             <h1 className="inline-flex items-center gap-2 break-all font-semibold"><Link2 size={16} aria-hidden="true" />{data.tab_name}</h1>
             <p className="text-xs text-[var(--text-secondary)]">
@@ -181,7 +180,6 @@ function SharedConversation({ token }: { token: string }) {
           </header>
           <div className="session-chat-reading">
             <ConversationReadingWorkspace key={binding} active enabled messages={messages} scroll={list}
-              width={{ root: readingRoot, storageKey: 'agentmanager-chat-width:shared', fillByDefault: true }}
               hasMore={!!before} loadingOlder={loadingOlder} onLoadOlder={older} onNavigate={ignore}>
               <div ref={list} className="session-chat-scroll" style={{ overflowAnchor: 'none' }} onScroll={() => {
                 const area = list.current;

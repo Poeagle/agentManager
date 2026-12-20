@@ -163,27 +163,14 @@ test('creates, opens and revokes a agent share link without guest login', async 
     await expect(file).toBeHidden();
     await guestPage.setViewportSize({ width: 1560, height: 740 });
     await expect(guestPage.getByRole('button', { name:'章节目录' })).toBeVisible();
-    const leftHandle = guestPage.getByRole('separator', { name: '左侧阅读宽度' });
-    const rightHandle = guestPage.getByRole('separator', { name: '右侧阅读宽度' });
-    await expect(leftHandle).toBeVisible();
-    await expect(rightHandle).toBeVisible();
+    await expect(guestPage.getByRole('separator', { name: /阅读宽度/ })).toHaveCount(0);
     const feed = guestPage.locator('.session-chat-feed');
     const fullWidth = async () => (await feed.boundingBox())!.width;
-    await expect.poll(fullWidth).toBeGreaterThan(1350);
+    await expect.poll(fullWidth).toBeGreaterThan(1470);
     const initialWidth = await fullWidth();
-    const handleBounds = (await leftHandle.boundingBox())!;
-    const x = handleBounds.x + handleBounds.width / 2;
-    const y = handleBounds.y + handleBounds.height / 2;
-    await guestPage.mouse.move(x, y);
-    await guestPage.mouse.down();
-    await guestPage.mouse.move(x + 100, y, { steps: 8 });
-    await guestPage.mouse.up();
-    await expect.poll(fullWidth).toBeLessThan(initialWidth - 150);
-    const narrowed = await fullWidth();
+    await guestPage.evaluate(() => localStorage.setItem('agentmanager-chat-width:shared', '480'));
     await guestPage.reload();
-    await expect.poll(fullWidth).toBeCloseTo(narrowed, 0);
-    await rightHandle.focus();
-    await rightHandle.press('Enter');
+    await expect(feed).toBeVisible();
     await expect.poll(fullWidth).toBeCloseTo(initialWidth, 0);
 
     const directoryRail = guestPage.getByRole('navigation', { name: '对话目录' });
@@ -195,7 +182,7 @@ test('creates, opens and revokes a agent share link without guest login', async 
     await expect(guestPage.locator('.session-chat-message.user').filter({ hasText: earlierQuestion })).toBeInViewport();
 
     await guestPage.setViewportSize({ width: 390, height: 740 });
-    await expect(leftHandle).toBeHidden();
+    await expect.poll(fullWidth).toBeGreaterThan(330);
     await expect(directoryRail).toBeHidden();
     await expect(guestPage.getByRole('region', { name:'codex 进展' })).toBeVisible();
     await expect(guestPage.getByText('Internal agent identity fixture')).toHaveCount(0);
@@ -227,7 +214,7 @@ test('creates, opens and revokes a agent share link without guest login', async 
     await guestPage.setViewportSize({ width: 1560, height: 740 });
     await expect.poll(fullWidth).toBeCloseTo(initialWidth, 0);
     const composer = guestPage.locator('.session-chat-composer form');
-    expect((await composer.boundingBox())!.width).toBeCloseTo(initialWidth + 32, 0);
+    expect((await composer.boundingBox())!.width).toBeGreaterThan(1500);
     await guestPage.setViewportSize({ width: 390, height: 740 });
     const scroll = guestPage.locator('.session-chat-scroll');
     await scroll.evaluate(node => { node.scrollTop = node.scrollHeight; });

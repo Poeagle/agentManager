@@ -116,9 +116,7 @@ test('progress badges and folding keep metadata separate from the message conten
   const statistics=finalHeading.locator('.session-chat-message-statistics');
   const quote=finalHeading.getByRole('button',{name:'引用这条消息'});
   const copy=finalHeading.getByRole('button',{name:'复制Agent 回复'});
-  const width=chat.getByRole('separator',{name:'右侧阅读宽度'});
-  await width.press('End');
-  await expect(width).toHaveAttribute('aria-valuenow',(await width.getAttribute('aria-valuemax'))!);
+  await expect(chat.getByRole('separator',{name:/阅读宽度/})).toHaveCount(0);
   await page.mouse.move(0,0);
   await page.screenshot({path:info.outputPath('reading-workspace.png')});
   const centerY=async(locator:Locator)=>{const box=(await locator.boundingBox())!;return box.y+box.height/2;};

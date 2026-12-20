@@ -7,93 +7,6 @@ import {parseBriefContext} from '../lib/conversation-brief-context';
 import {formatConversationTimestamp} from '../lib/conversation-timing';
 import type {ConversationMessage} from '../lib/api';
 
-const DEFAULT_WIDTH=784;
-export function readingWidth(preference:number|null,available:number) {
-  const maximum=Math.max(0,available-(available>=760?144:32));
-  return Math.min(maximum,Math.max(Math.min(480,maximum),preference??DEFAULT_WIDTH));
-}
-
-type ReadingWidthSettings = {
-  root: RefObject<HTMLElement | null>;
-  storageKey: string;
-  fillByDefault?: boolean;
-};
-
-export function ConversationWidthHandles({root,scroll,active,storageKey,fillByDefault}:ReadingWidthSettings & {
-  scroll:RefObject<HTMLDivElement|null>;active:boolean;
-}) {
-  const preference=useRef<number|null>(null);
-  const [size,setSize]=useState(DEFAULT_WIDTH);
-  const [maximum,setMaximum]=useState(DEFAULT_WIDTH);
-  const gesture=useRef<{side:'left'|'right';origin:number;base:number;pointer:number;element:HTMLElement;latest:number;anchor:Element|null;offset:number}|null>(null);
-  const frame=useRef<number|null>(null);
-  const publish=useRef<(value:number|null)=>number>(()=>DEFAULT_WIDTH);
-  const commit=useRef<(value:number|null)=>void>(()=>{});
-  const cancel=useRef<()=>void>(()=>{});
-  useEffect(()=>{
-    const element=root.current;if(!element)return;
-    try {const stored=localStorage.getItem(storageKey);const parsed=Number(stored);preference.current=stored!==null && Number.isFinite(parsed) && parsed>0?parsed:null;}catch{preference.current=null;}
-    publish.current=(value)=>{
-      const available=element.clientWidth;
-      if(available<=0)return value??DEFAULT_WIDTH;
-      const width=readingWidth(value ?? (fillByDefault ? available : null),available);
-      const cssWidth=`${width}px`;
-      if(element.style.getPropertyValue('--chat-reading-width')!==cssWidth)element.style.setProperty('--chat-reading-width',cssWidth);
-      setSize(width);setMaximum(readingWidth(Number.MAX_SAFE_INTEGER,available));
-      return width;
-    };
-    commit.current=value=>{preference.current=value;publish.current(value);try{if(value===null)localStorage.removeItem(storageKey);else localStorage.setItem(storageKey,String(value));}catch{/* Optional local preference. */}};
-    cancel.current=()=>{
-      if(frame.current!==null)cancelAnimationFrame(frame.current);frame.current=null;
-      const current=gesture.current;gesture.current=null;
-      if(!current)return;
-      if(current.element.hasPointerCapture?.(current.pointer))current.element.releasePointerCapture(current.pointer);
-      delete element.dataset.readingResize;publish.current(preference.current);
-    };
-    const resize=()=>{if(!gesture.current)publish.current(preference.current);};
-    resize();const observer=typeof ResizeObserver==='undefined'?null:new ResizeObserver(resize);observer?.observe(element);
-    window.addEventListener('resize',resize);window.addEventListener('blur',cancel.current);
-    const onBlur=cancel.current;
-    return ()=>{observer?.disconnect();window.removeEventListener('resize',resize);window.removeEventListener('blur',onBlur);cancel.current();};
-  },[root,storageKey,fillByDefault]);
-  useEffect(()=>{
-    if(!active){cancel.current();return;}
-    try{const stored=localStorage.getItem(storageKey);const value=Number(stored);preference.current=stored!==null && Number.isFinite(value) && value>0?value:null;}catch{/* Keep the in-memory preference when storage is unavailable. */}
-    publish.current(preference.current);
-  },[active,storageKey]);
-  function apply() {
-    frame.current=null;const current=gesture.current;if(!current)return;
-    publish.current(current.base+(current.latest-current.origin)*(current.side==='right'?2:-2));
-    if(current.anchor && scroll.current)scroll.current.scrollTop+=current.anchor.getBoundingClientRect().top-current.offset;
-  }
-  return <>{(['left','right'] as const).map(side=><div key={side} className={`conversation-width-handle ${side}`} role="separator" tabIndex={0}
-    aria-label={side==='left'?'左侧阅读宽度':'右侧阅读宽度'} aria-orientation="vertical" aria-valuemin={Math.min(480,maximum)} aria-valuemax={Math.round(maximum)} aria-valuenow={Math.round(size)}
-    title="拖动调整阅读宽度；双击恢复默认；方向键微调"
-    onPointerDown={event=>{
-      if(event.button!==0)return;event.preventDefault();
-      const area=scroll.current;const top=area?.getBoundingClientRect().top??0;
-      let anchor:Element|null=null;let distance=Infinity;
-      for(const node of area?.querySelectorAll('.session-chat-message p, [data-chat-heading], .session-chat-user-text')||[]) {
-        const rect=node.getBoundingClientRect();if(rect.bottom<top)continue;
-        const candidate=Math.abs(rect.top-top);if(candidate<distance){distance=candidate;anchor=node;}
-      }
-      gesture.current={side,origin:event.clientX,base:size,pointer:event.pointerId,element:event.currentTarget,latest:event.clientX,anchor,offset:anchor?.getBoundingClientRect().top??0};
-      event.currentTarget.setPointerCapture?.(event.pointerId);if(root.current)root.current.dataset.readingResize='true';
-    }}
-    onPointerMove={event=>{const current=gesture.current;if(!current||current.pointer!==event.pointerId)return;current.latest=event.clientX;if(frame.current===null)frame.current=requestAnimationFrame(apply);}}
-    onPointerUp={event=>{
-      const current=gesture.current;if(!current||current.pointer!==event.pointerId)return;
-      current.latest=event.clientX;if(frame.current!==null)cancelAnimationFrame(frame.current);apply();
-      gesture.current=null;if(event.currentTarget.hasPointerCapture?.(event.pointerId))event.currentTarget.releasePointerCapture(event.pointerId);
-      if(root.current)delete root.current.dataset.readingResize;
-      if(current.origin!==current.latest)commit.current(readingWidth(current.base+(current.latest-current.origin)*(side==='right'?2:-2),root.current?.clientWidth??0));
-    }}
-    onPointerCancel={()=>cancel.current()} onLostPointerCapture={()=>{if(gesture.current)cancel.current();}}
-    onDoubleClick={()=>commit.current(null)}
-    onKeyDown={event=>{let next:number|null;if(event.key==='ArrowLeft')next=size-32;else if(event.key==='ArrowRight')next=size+32;else if(event.key==='Home')next=480;else if(event.key==='End')next=maximum;else if(event.key==='Enter')next=null;else return;event.preventDefault();commit.current(next===null?null:readingWidth(next,root.current?.clientWidth??0));}}
-  ><span/></div>)}</>;
-}
-
 export interface ConversationOutlineItem {id:string;prompt:string;question:string;response:string;answers:string[];streaming:boolean}
 function excerpt(text:string,limit:number) {return text.slice(0,limit*3).replace(/\[([^\]]+)\]\([^)]*\)/g,'$1').replace(/[*_#>`~]/g,'').replace(/\s+/g,' ').trim().slice(0,limit);}
 export function conversationOutline(messages:ConversationMessage[]):ConversationOutlineItem[] {
@@ -168,10 +81,10 @@ function conversationArtifacts(area: HTMLElement) {
   return [...artifacts.values()].reverse();
 }
 
-export function ConversationReadingWorkspace({ enabled, active, messages, scroll, hasMore, loadingOlder, onLoadOlder, onNavigate, width, actions, usage, context, toolbarHost, children }: {
+export function ConversationReadingWorkspace({ enabled, active, messages, scroll, hasMore, loadingOlder, onLoadOlder, onNavigate, actions, usage, context, toolbarHost, children }: {
   enabled: boolean; active: boolean; messages: ConversationMessage[]; scroll: RefObject<HTMLDivElement | null>;
   hasMore: boolean; loadingOlder: boolean; onLoadOlder: () => Promise<boolean | undefined>; onNavigate: () => void;
-  width?: ReadingWidthSettings; actions?: ReactNode; usage?: ReactNode; context?: ReactNode; toolbarHost?: HTMLElement | null; children: ReactNode;
+  actions?: ReactNode; usage?: ReactNode; context?: ReactNode; toolbarHost?: HTMLElement | null; children: ReactNode;
 }) {
   const [panel, setPanel] = useState<ReadingPanel | null>(null);
   const [draft, setDraft] = useState('');
@@ -268,7 +181,6 @@ export function ConversationReadingWorkspace({ enabled, active, messages, scroll
     <div className="conversation-reading-layout" data-external-toolbar={toolbarHost ? '' : undefined} data-panel={enabled && panel ? panel : undefined}>
       <div className="conversation-reading-main">
         {children}
-        {width && <ConversationWidthHandles {...width} scroll={scroll} active={active} />}
         {enabled && <ConversationNavigator messages={messages} scroll={scroll} active={active}
           hasMore={hasMore} loadingOlder={loadingOlder} onLoadOlder={onLoadOlder} onNavigate={onNavigate} />}
       </div>

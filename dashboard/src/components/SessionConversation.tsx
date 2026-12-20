@@ -2769,7 +2769,6 @@ export function SessionConversation({
             loadingOlder={older}
             onLoadOlder={loadOlder}
             onNavigate={navigate}
-            width={notificationView ? undefined : { root: readingRoot, storageKey: `agentmanager-chat-width:${userId}` }}
             toolbarHost={readingToolbarHost}
             usage={active && canRead && !notificationView && userId !== "local" && <>
               <DailyUserUsageLabel key={userId} userId={userId}/>
