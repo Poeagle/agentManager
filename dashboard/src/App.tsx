@@ -727,8 +727,8 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
         className="workspace-header flex items-center shrink-0"
       >
         <div className="workspace-header-primary">
-          <h1 className="workspace-brand shrink-0 font-bold">
-            Agents
+          <h1 className="workspace-brand shrink-0 font-bold" aria-label="Agents">
+            <span>Agent</span><span>s</span>
           </h1>
           <button type="button" className="workspace-subtab-action workspace-mobile-project-toggle"
             aria-label="项目导航" aria-expanded={mobileProjectsOpen} aria-controls="workspace-navigation"

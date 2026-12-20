@@ -45,6 +45,11 @@ test('progress badges and folding keep metadata separate from the message conten
   expect(geometry).toEqual({header:32, sidebar:232, project:28, session:26, label:'',
     toolWidths:[28], toolGap:2, mode:24, messageGap:'12px', userPadding:'4px 0px'});
   await expect(header).toHaveCSS('background-color','rgb(255, 255, 255)');
+  const brand = header.getByRole('heading', {name: 'Agents', exact: true});
+  await expect(brand).toHaveText('Agents');
+  expect(await brand.locator('span').evaluateAll(parts => parts.map(part =>
+    [part.textContent, getComputedStyle(part).color]
+  ))).toEqual([['Agent', 'rgb(239, 68, 68)'], ['s', 'rgb(0, 0, 0)']]);
   await expect(page.locator('.workspace-navigation')).toHaveCSS('background-color','rgb(243, 244, 246)');
   await expect(page.locator('.workspace-session-list .workspace-tab[data-active=true]').first()).toHaveCSS('background-color','rgb(231, 233, 238)');
   await expect(header.locator('.session-pane-switch [aria-pressed=true]')).toHaveCSS('color','rgb(37, 99, 235)');
@@ -57,6 +62,7 @@ test('progress badges and folding keep metadata separate from the message conten
   await expect(chat.locator('.session-chat-editor')).toHaveCSS('font-size', '14px');
   await expect(chat.locator('.conversation-user-card .session-chat-user-text').first()).toHaveCSS('font-size','12px');
   await header.screenshot({path:info.outputPath('compact-header.png')});
+  await page.screenshot({path:info.outputPath('brand.png'), clip:{x:0, y:0, width:87, height:32}});
   const composer = chat.locator('.session-chat-input-tools');
   const sendActions = composer.locator('.session-chat-send-actions');
   const sendMode = composer.getByRole('combobox', { name: '发送模式' });

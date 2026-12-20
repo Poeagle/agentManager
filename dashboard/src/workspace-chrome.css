@@ -7,6 +7,8 @@
   gap: 8px;
 }
 .workspace-brand { font-size: 13px; line-height: 1; }
+.workspace-brand > span:first-child { color: #ef4444; }
+:root[data-theme="light"] .workspace-brand { color: #000; }
 .workspace-header-primary { display: flex; min-width: 0; flex: 1 1 auto; align-items: center; gap: 8px; }
 .workspace-header-project-tools { min-width: 0; flex: 1; overflow-x: auto; scrollbar-width: none; }
 .workspace-header-project-tools:empty { display: none; }
