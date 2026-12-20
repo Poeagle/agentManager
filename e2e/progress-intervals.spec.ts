@@ -90,16 +90,14 @@ test('progress badges and folding keep metadata separate from the message conten
   await expect(reply.locator('article[data-phase=final]')).toContainText('Finished');
   await expect(chat.getByRole('region',{name:/^codex 进展$/i})).toHaveCSS('border-left-width','0px');
   await expect(chat.locator('.session-chat-message[data-phase="final"]')).toHaveCSS('border-left-width','0px');
-  for (const label of [finalUsage]) {
-    await expect(label).toHaveText(/^600 \(—\)$/,{useInnerText:true});
-    await label.hover();
-    await expect(label).toHaveText(/rounds \| 3 calls/,{useInnerText:true});
-    await page.mouse.move(0,0);
-    await label.focus();
-    await expect(label).toHaveText(/rounds \| 3 calls/,{useInnerText:true});
-    await label.press('Escape');
-    await expect(label).toHaveText(/^600 \(—\)$/,{useInnerText:true});
-  }
+  await page.mouse.move(0,0);
+  await expect(finalUsage).toHaveText(/600 .*3 rounds \| 3 calls/,{useInnerText:true});
+  const stepUsage=reply.locator('.session-chat-progress-entry .session-chat-message-statistics').first();
+  await expect(stepUsage).toHaveText('100 (—)',{useInnerText:true});
+  await stepUsage.focus();
+  await expect(stepUsage).toHaveText(/1 round \| 1 call/,{useInnerText:true});
+  await stepUsage.press('Escape');
+  await expect(stepUsage).toHaveText('100 (—)',{useInnerText:true});
   const headings = chat.locator('.conversation-markdown').getByRole('heading');
   await expect(headings).toHaveCount(6);
   for (const heading of await headings.all()) {
@@ -178,10 +176,8 @@ test('progress badges and folding keep metadata separate from the message conten
   await expect(final).toBeVisible();
   await expect(finalStep).toBeHidden();
   await reply.screenshot({path:info.outputPath('final-collapsed-mobile.png')});
-  await statistics.click();
   await expect(statistics).toHaveText(/3 rounds/, {useInnerText:true});
   await expect.poll(()=>footer.evaluate(row=>row.scrollWidth-row.clientWidth)).toBe(0);
-  await statistics.press('Escape');
   await page.mouse.move(0,0);
   await copy.click();
   await expect(finalHeading).toHaveAttribute('aria-expanded','false');

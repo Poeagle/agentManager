@@ -160,6 +160,8 @@
 .session-chat-final-meta .session-chat-message-meta {align-items:flex-start;flex-wrap:nowrap;gap:5px;}
 .session-chat-final-meta .session-chat-message-meta>button {margin-left:0;flex:none;}
 .session-chat-final-info {display:flex;flex:1;align-items:center;flex-wrap:wrap;min-width:0;min-height:22px;gap:2px 6px;}
+.session-chat-final-info .conversation-usage-slot {display:flex;}
+.session-chat-final-info .session-chat-tool-counts {display:inline-block;max-width:100%;}
 .session-chat-final-info .session-chat-estimated-cost--total {color:inherit;font-weight:inherit;}
 .session-chat-final-info > :is(time,.session-chat-message-duration) + :is(.session-chat-message-duration,.conversation-usage-slot)::before {content:'·';margin-right:6px;}
 /* Keep the same gutter and column starts as the step rows, even as the timer ticks. */
@@ -181,10 +183,9 @@
 .conversation-usage-slot {min-width:0;line-height:20px;}
 .session-chat-agent.session-chat-progress-toggle {align-items:flex-start;line-height:20px;}
 .session-chat-message-statistics[tabindex] {cursor:help;display:inline-block;max-width:100%;vertical-align:top;}
-.session-chat-message-statistics[tabindex]:not(:hover,:focus) .usage-detail {display:none;}
+.session-chat-message-statistics[tabindex]:not(:hover,:focus,.session-chat-final-info *) .usage-detail {display:none;}
 .session-chat-message-final:has(.session-chat-final-meta .conversation-usage-slot):not(:has(.session-chat-final-meta .session-chat-message-statistics:is(:hover,:focus),.conversation-cache-drop-group:is(:hover,:focus-within))) .session-chat-body>:is(.conversation-cache-notice,.conversation-cache-drop-group,.session-chat-progress-cache-notices),
 .session-chat-progress:has(.session-chat-progress-toggle .conversation-usage-slot):not(:has(.session-chat-progress-toggle .session-chat-message-statistics:is(:hover,:focus),.session-chat-progress-cache-notices:is(:hover,:focus-within))) .session-chat-progress-cache-notices {display:none;}
-.session-chat-message-final:has(.conversation-cache-drop-group:is(:hover,:focus-within)) .session-chat-final-meta .session-chat-message-statistics .usage-detail,
 .session-chat-progress:has(.conversation-cache-drop-group:is(:hover,:focus-within)) .session-chat-progress-toggle .session-chat-message-statistics .usage-detail {display:inline;}
 .session-chat-message-meta button:not(.conversation-action-button) {display:flex;align-items:center;padding:4px;border-radius:4px;}
 .session-chat-message-meta button:not(.conversation-action-button):hover {background:var(--bg-tertiary);color:var(--text-primary);}
