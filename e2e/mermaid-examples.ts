@@ -1,6 +1,32 @@
 // Keep diagrams small enough to diagnose from one screenshot. Counts refer to
 // rendered arrows (including shared inlets), not the number of source edges.
 export const diagramExamples = [
+  { name: '分块存储与多副本', nodes: 10, tips: 14, source: `flowchart TB
+    subgraph "客户端视角"
+        FILE["large-file.zip<br/>30MB 文件"]
+        PARTS["Part 1: 0-10MB<br/>Part 2: 10-20MB<br/>Part 3: 20-30MB"]
+    end
+
+    subgraph "对象存储服务"
+        META["元数据服务<br/>记录对象→Block映射"]
+        CHUNK1["Block 1<br/>10MB"]
+        CHUNK2["Block 2<br/>10MB"]
+        CHUNK3["Block 3<br/>10MB"]
+    end
+
+    subgraph "分布式存储集群"
+        NODE1["存储节点 1<br/>HDD/SSD"]
+        NODE2["存储节点 2<br/>HDD/SSD"]
+        NODE3["存储节点 3<br/>HDD/SSD"]
+        NODE4["存储节点 4<br/>HDD/SSD"]
+    end
+
+    FILE --> PARTS
+    PARTS --> CHUNK1 & CHUNK2 & CHUNK3
+    CHUNK1 --> NODE1 & NODE2  (多副本)
+    CHUNK2 --> NODE3 & NODE4
+    CHUNK3 --> NODE1 & NODE3
+    META -->|"记录每个 Block 的位置和副本"| NODE1 & NODE2 & NODE3 & NODE4` },
   { name: '跨层调用与共享存储', nodes: 5, tips: 4, source: `flowchart TD
     subgraph Front[接入层]
       A[API 网关]

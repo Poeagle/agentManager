@@ -184,7 +184,22 @@ function intrinsicSvg(svg:string, container:HTMLElement, diagramType:string, tig
   return {svg:new XMLSerializer().serializeToString(root),blocked};
 }
 export function cleanMermaidSource(source: string): string {
-  return source.replace(/^\s*---\r?\n[\s\S]*?\r?\n---\s*\r?\n/,'').replace(/%%\{[\s\S]*?\}%%/g,'');
+  const clean = source.replace(/^\s*---\r?\n[\s\S]*?\r?\n---\s*\r?\n/,'').replace(/%%\{[\s\S]*?\}%%/g,'');
+  if (!/^(?:flowchart|graph)\s+(?:TD|TB|BT|LR|RL)\b/i.test(clean.replace(/^\s*%%[^\n]*$/gm, '').trimStart())) return clean;
+
+  // A spaced annotation after a list of targets describes the whole fan-out.
+  // Keep attached node shapes and lines inside multiline labels verbatim.
+  let quoted = false;
+  return clean.split('\n').map(line => {
+    if (!quoted && line.trimStart().startsWith('%%')) return line;
+    if (quoted || line.includes('"')) {
+      for (const char of line) if (char === '"') quoted = !quoted;
+      return line;
+    }
+    const fanout = /^([ \t]*[\w-]+[ \t]*-->)([ \t]*[\w-]+(?:[ \t]*&[ \t]*[\w-]+)+)[ \t]+\(([^()|<>`;\r\n]{1,120})\)([ \t]*;?[ \t]*\r?)$/;
+    return line.replace(fanout, (raw, arrow, targets, note, end) =>
+      note.trim() ? `${arrow}|"${note.trim()}"|${targets}${end}` : raw);
+  }).join('\n');
 }
 
 // Mermaid's XY lexer accepts Unicode categories only inside double quotes.

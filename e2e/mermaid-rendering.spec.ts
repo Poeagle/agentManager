@@ -1640,6 +1640,10 @@ for (const dark of [false, true]) {
         expect.soft(result.centers, name).toHaveLength(example.nodes);
         expect.soft(result.tips, name).toHaveLength(example.tips);
       }
+      if (name === '分块存储与多副本') {
+        await expect(svg.locator('g.edgeLabel').filter({hasText: '多副本'})).toHaveCount(2);
+        await expect(svg.locator('g.edgeLabel').filter({hasText: '记录每个 Block 的位置和副本'})).toHaveCount(4);
+      }
       if ('dependencies' in example) {
         expect.soft(result.count, name).toBe(example.dependencies);
         expect.soft(result.joins, name).toEqual([true, true, true]);

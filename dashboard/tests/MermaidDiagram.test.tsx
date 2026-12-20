@@ -1,7 +1,7 @@
 import {fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {beforeEach,expect,it,vi} from 'vitest';
 import {ConversationMarkdown} from '../src/components/ConversationMarkdown';
-import {isMermaidCode, MermaidSourceError, renderMermaid} from '../src/lib/mermaid-render';
+import {cleanMermaidSource, isMermaidCode, MermaidSourceError, renderMermaid} from '../src/lib/mermaid-render';
 import {MermaidDiagram} from '../src/components/MermaidDiagram';
 vi.mock('../src/lib/mermaid-render',async actual=>({...await actual<typeof import('../src/lib/mermaid-render')>(),renderMermaid:vi.fn()}));
 beforeEach(()=>{vi.stubGlobal('URL',Object.assign(URL,{createObjectURL:vi.fn(()=>'blob:diagram'),revokeObjectURL:vi.fn()}));vi.mocked(renderMermaid).mockReset().mockResolvedValue('<svg/>');});
@@ -66,4 +66,18 @@ it('shows the diagram without a title row and keeps its actions accessible', asy
   expect(screen.getByRole('button', { name: '复制源码' })).toBeEnabled();
   fireEvent.click(screen.getByRole('button', { name: '查看源码' }));
   expect(screen.getByRole('code')).toHaveTextContent('flowchart LR');
+});
+
+it('treats a detached fan-out note as a shared edge label only in flowcharts', () => {
+  const edge = 'A --> B & C  (多副本)';
+  expect(cleanMermaidSource(`graph LR\r\n${edge};\r\n`)).toBe('graph LR\r\nA -->|"多副本"| B & C;\r\n');
+  const source = `flowchart TB
+    A --> B & C(圆角节点)
+    A -->|标签| B & C
+    A --> B (说明)
+    X["示例
+    ${edge}
+    结束"]`;
+  expect(cleanMermaidSource(source)).toBe(source);
+  expect(cleanMermaidSource(`sequenceDiagram\n${edge}`)).toBe(`sequenceDiagram\n${edge}`);
 });
