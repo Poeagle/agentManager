@@ -130,8 +130,8 @@ test('daily use groups in a centered dialog and updates from another project', a
   await expect(statistics).toContainText('1 round | 0 calls');
   await expect(statistics).toContainText('4.5M (0.80 | 4.22%)');
   await expect(daily.getByText(/预计消耗额度/)).toHaveCount(0);
-  const progress = chat.locator('.session-chat-progress-toggle .session-chat-message-statistics');
-  await expect(statistics).toHaveCSS('color', await progress.evaluate(node => getComputedStyle(node).color));
+  const finalUsage = chat.locator('footer.session-chat-final-meta .session-chat-message-statistics');
+  await expect(statistics).toHaveCSS('color', await finalUsage.evaluate(node => getComputedStyle(node).color));
   const toolsBox = (await reading.boundingBox())!, dailyBox = (await daily.boundingBox())!;
   expect(dailyBox.x).toBeGreaterThanOrEqual(toolsBox.x + toolsBox.width);
   expect(Math.abs(dailyBox.y+dailyBox.height/2-toolsBox.y-toolsBox.height/2)).toBeLessThan(3);

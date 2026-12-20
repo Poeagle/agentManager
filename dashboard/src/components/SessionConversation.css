@@ -27,7 +27,6 @@
   content:'';position:absolute;left:8px;top:20px;bottom:-8px;width:1px;background:var(--border);
 }
 .session-chat-progress-toggle.session-chat-final-heading {display:flex;margin-bottom:0;}
-.session-chat-progress-toggle .session-chat-final-meta {flex:1;min-width:0;}
 .session-chat-progress-chevron {flex:none;align-self:flex-start;margin:3px 0 0 auto;color:var(--text-secondary);}
 .session-chat-progress-disclosure[open]>.session-chat-progress-toggle>.session-chat-progress-chevron {transform:rotate(180deg);}
 .session-chat-progress-count {font-size:11px;font-weight:400;color:var(--text-muted);}
@@ -143,7 +142,7 @@
 .session-chat-metadata-row .session-chat-message-meta>button {margin-left:auto;}
 .session-chat-metadata-row .session-chat-message-meta>.session-chat-quote-action+button {margin-left:0;}
 .session-chat-final-heading {
-  display: block;
+  display: flex;
   margin-bottom: 4px;
 }
 .session-chat-step-status {display:inline-flex;align-items:center;gap:6px;white-space:nowrap;}
@@ -156,10 +155,13 @@
   font-weight: 500;
   line-height: 18px;
 }
-.session-chat-final-heading .session-chat-kind .lucide-check {color:var(--success,var(--accent));}
-.session-chat-final-heading .session-chat-final-meta {margin:0;}
+.session-chat-final-meta .session-chat-kind .lucide-check {color:var(--success,var(--accent));}
+.session-chat-body > .session-chat-final-meta {margin:5px 0 0;}
 .session-chat-final-meta .session-chat-message-meta {align-items:flex-start;flex-wrap:nowrap;gap:5px;}
-.session-chat-final-meta .session-chat-message-meta>button {margin-left:0;}
+.session-chat-final-meta .session-chat-message-meta>button {margin-left:0;flex:none;}
+.session-chat-final-info {display:flex;flex:1;align-items:center;flex-wrap:wrap;min-width:0;min-height:22px;gap:2px 6px;}
+.session-chat-final-info .session-chat-estimated-cost--total {color:inherit;font-weight:inherit;}
+.session-chat-final-info > :is(time,.session-chat-message-duration) + :is(.session-chat-message-duration,.conversation-usage-slot)::before {content:'·';margin-right:6px;}
 /* Keep the same gutter and column starts as the step rows, even as the timer ticks. */
 .session-chat-reply-info {
   position:relative;display:flex;flex:1;align-items:center;flex-wrap:wrap;min-width:0;min-height:22px;
@@ -167,25 +169,22 @@
   font-variant-numeric:tabular-nums;color:var(--text-secondary);
 }
 .session-chat-reply-info>.session-chat-agent-icon {position:absolute;left:0;top:0;width:16px;justify-content:center;}
-.session-chat-progress :is(.session-chat-timestamp,.session-chat-message-meta>time[datetime]) {min-width:17ch;}
+.session-chat-progress :is(.session-chat-timestamp,.session-chat-message-meta>time[datetime]):not(.session-chat-final-info > *) {min-width:17ch;}
 /* Size each column in the active font, reserving only the units in use. */
 .session-chat-progress {--time-label:"Elapsed: ";--time-units:"00s";}
-.session-chat-progress:has(.session-chat-final-heading .session-chat-message-duration) {--time-label:"Total time: ";}
 .session-chat-progress:has([data-minutes=true]) {--time-units:"00m 00s";}
 .session-chat-progress:has([data-hours=true]) {--time-units:"00h 00m 00s";}
-.session-chat-progress :is(.session-chat-message-duration,.session-chat-progress-time)::after {
+.session-chat-progress :is(.session-chat-message-duration,.session-chat-progress-time):not(.session-chat-final-info > *)::after {
   content:var(--time-label) var(--time-units);display:block;height:0;visibility:hidden;
 }
 .session-chat-message-statistics {min-width:0;overflow-wrap:anywhere;}
-.session-chat-final-meta .session-chat-message-meta>button {flex:none;}
 .conversation-usage-slot {min-width:0;line-height:20px;}
 .session-chat-agent.session-chat-progress-toggle {align-items:flex-start;line-height:20px;}
 .session-chat-message-statistics[tabindex] {cursor:help;display:inline-block;max-width:100%;vertical-align:top;}
 .session-chat-message-statistics[tabindex]:not(:hover,:focus) .usage-detail {display:none;}
-.session-chat-message-final:has(> .session-chat-final-heading .conversation-usage-slot):not(:has(.session-chat-message-statistics:is(:hover,:focus),.conversation-cache-drop-group:is(:hover,:focus-within))) .session-chat-body>:is(.conversation-cache-notice,.conversation-cache-drop-group),
-.session-chat-progress:has(.session-chat-progress-toggle .conversation-usage-slot):not(:has(.session-chat-progress-toggle .session-chat-message-statistics:is(:hover,:focus),.session-chat-progress-cache-notices:is(:hover,:focus-within))) .session-chat-progress-cache-notices,
-.session-chat-progress:has(.session-chat-progress-toggle .conversation-usage-slot):not(:has(.session-chat-progress-toggle .session-chat-message-statistics:is(:hover,:focus),.conversation-cache-drop-group:is(:hover,:focus-within))) > .session-chat-message-final .session-chat-body>:is(.conversation-cache-notice,.conversation-cache-drop-group) {display:none;}
-.session-chat-message-final:has(.conversation-cache-drop-group:is(:hover,:focus-within)) .session-chat-final-heading .session-chat-message-statistics .usage-detail,
+.session-chat-message-final:has(.session-chat-final-meta .conversation-usage-slot):not(:has(.session-chat-final-meta .session-chat-message-statistics:is(:hover,:focus),.conversation-cache-drop-group:is(:hover,:focus-within))) .session-chat-body>:is(.conversation-cache-notice,.conversation-cache-drop-group,.session-chat-progress-cache-notices),
+.session-chat-progress:has(.session-chat-progress-toggle .conversation-usage-slot):not(:has(.session-chat-progress-toggle .session-chat-message-statistics:is(:hover,:focus),.session-chat-progress-cache-notices:is(:hover,:focus-within))) .session-chat-progress-cache-notices {display:none;}
+.session-chat-message-final:has(.conversation-cache-drop-group:is(:hover,:focus-within)) .session-chat-final-meta .session-chat-message-statistics .usage-detail,
 .session-chat-progress:has(.conversation-cache-drop-group:is(:hover,:focus-within)) .session-chat-progress-toggle .session-chat-message-statistics .usage-detail {display:inline;}
 .session-chat-message-meta button:not(.conversation-action-button) {display:flex;align-items:center;padding:4px;border-radius:4px;}
 .session-chat-message-meta button:not(.conversation-action-button):hover {background:var(--bg-tertiary);color:var(--text-primary);}
@@ -597,7 +596,7 @@
 [data-reading-focus] > .conversation-card-trigger,
 [data-reading-focus] > .conversation-card > .conversation-card-trigger {outline:2px solid color-mix(in srgb,var(--accent) 55%,transparent);outline-offset:-2px;}
 @media (max-width: 759px) {
-  .channel-reading-toolbar:has(.conversation-active-account:not(:empty)) {flex-basis:min(288px, calc(100% - 90px));}
+  .channel-reading-toolbar:has(.conversation-active-account:not(:empty)) {flex-basis:min(310px, 100%);}
   .conversation-reading-toolbar:has(.conversation-active-account:not(:empty)) {flex-wrap:wrap;row-gap:4px;}
   .conversation-reading-toolbar > .conversation-daily-usage {flex:1 1 44px;min-width:44px;}
   .conversation-reading-toolbar:not(:where(.channel-reading-toolbar *)) .conversation-reading-actions:not(:has(.conversation-share-action,.conversation-scheduled-action)),

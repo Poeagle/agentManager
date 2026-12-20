@@ -325,7 +325,7 @@ test('loads exact earlier intervals and pages through the corresponding lifecycl
   await older.click();
   await expect(session.chat.getByText('答复 10',{exact:true})).toBeVisible();
   await older.click();
-  const stats=first.locator('summary .session-chat-message-statistics');
+  const stats=first.locator('footer .session-chat-message-statistics');
   await expect(stats).toHaveAttribute('title',/Total 15,040/);
   await expect(stats).toContainText('2 rounds | 1 call');
 });
@@ -581,7 +581,12 @@ test('aligns scheduled inputs on the right and the compaction summary on the lef
     expect(left!.x).toBeCloseTo(assistant!.x, 0);
     const icon = await summary.locator('.conversation-card-icon').boundingBox();
     await session.chat.screenshot({path:testInfo.outputPath(`alignment-${width}.png`)});
-    for (const heading of [progress.first().locator('summary').first(), output.locator('.session-chat-final-meta')]) {
+    const footer = output.locator('footer');
+    await expect(footer.locator('time')).toHaveText(/^\d{2}:\d{2}:\d{2}$/);
+    expect((await footer.boundingBox())!.y).toBeGreaterThan((await output.locator('.conversation-markdown').boundingBox())!.y);
+    expect(Math.abs(icon!.x-(await output.locator('.session-chat-agent-icon').boundingBox())!.x)).toBeLessThan(2);
+    {
+      const heading = progress.first().locator('summary').first();
       const agentIcon = await heading.locator('.session-chat-agent-icon').boundingBox();
       const phase = await heading.locator('.session-chat-kind').boundingBox();
       expect(Math.abs(icon!.x-agentIcon!.x)).toBeLessThan(2);
@@ -742,7 +747,7 @@ test('shows complete estimates with default speed and uses native Fast settings 
   const finalAmount=(text:string)=>session.chat.locator('[data-phase="final"]').filter({hasText:text})
     .getByTitle('Estimated total (USD)',{exact:true});
   await expect(finalAmount('默认速度答复')).toHaveText('<0.01');
-  await expect(finalAmount('默认速度答复')).toHaveCSS('font-weight','700');
+  await expect(finalAmount('默认速度答复')).toHaveCSS('font-weight','400');
   appendFileSync(session.log,event(7,'thread_settings_applied',{thread_settings:{model:'gpt-6-luna',service_tier:'priority'}})+
     round(8,'fast','Fast 速度答复'));
   await expect(finalAmount('Fast 速度答复')).toHaveText('<0.01');
@@ -780,10 +785,10 @@ test('keeps a delivered async notice within Progress when consecutive inputs sha
     request(9,turn,'final-receipt',10000,9500)+event(10,'task_complete',{turn_id:turn,last_agent_message:'正式答复'}));
   const final=session.chat.locator('[data-phase="final"]');
   await expect(final).toHaveText(/正式答复/);
-  await expect(toggle.locator('.session-chat-message-statistics')).toContainText('2 rounds | 1 call');
+  await expect(final.locator('footer .session-chat-message-statistics')).toContainText('2 rounds | 1 call');
   await page.reload();
   await expect(final).toHaveCount(1);
-  await expect(toggle.locator('.session-chat-message-statistics')).toContainText('2 rounds | 1 call');
+  await expect(final.locator('footer .session-chat-message-statistics')).toContainText('2 rounds | 1 call');
   const {metadata}=await read(page,session.api+'/conversation/metadata');
   expect(metadata.summary).toMatchObject({user_inputs:2,completed_turns:1,totals:{requests:2,tool_calls:1}});
 });
@@ -822,7 +827,7 @@ test('waits for actual usage after commentary and counts a reasoning-only reques
   await expect(progressTime).toHaveAttribute('datetime',at(30));
 });
 
-test('shows dated cache drops under each Progress header before its Items and before the Final answer',async({page})=>{
+test('shows dated cache drops with active progress and completed answer usage',async({page})=>{
   const session=await setup(page,'codex','detached');
   const turn='cache-items';
   writeFileSync(session.log,record(0,'session_meta',{id:session.nativeId})+
@@ -836,7 +841,7 @@ test('shows dated cache drops under each Progress header before its Items and be
   const notice=progress.locator('.session-chat-progress-cache-notices [data-cache-drop-id]');
   await expect(notice).toHaveCount(1);
   await expect(notice.first()).toBeHidden();
-  const totals=progress.locator('.session-chat-progress-toggle .session-chat-message-statistics');
+  const totals=progress.locator(':is(.session-chat-progress-toggle,footer) .session-chat-message-statistics');
   await totals.hover();
   await expect(notice.first()).toBeVisible();
   appendFileSync(session.log,
@@ -864,7 +869,7 @@ test('shows dated cache drops under each Progress header before its Items and be
     await totals.focus();
     await expect(notice).toHaveCount(1);
     expect(await toggle.evaluate(before,await notice.first().elementHandle())).toBe(true);
-    expect(await notice.last().evaluate(before,await firstItem.elementHandle())).toBe(true);
+    expect(await totals.evaluate(before,await notice.last().elementHandle())).toBe(true);
 
     const cacheGroup=progress.locator('.conversation-cache-drop-group').first();
     const cacheToggle=cacheGroup.locator('button.conversation-cache-toggle');
@@ -877,11 +882,11 @@ test('shows dated cache drops under each Progress header before its Items and be
     await expect(notice.nth(1).locator('time').first()).toHaveAttribute('datetime',at(11));
 
     const final=session.chat.locator('[data-phase="final"]').filter({hasText:'核对完成'});
-    const finalNotice=final.locator('[data-cache-drop-id]');
+    const finalNotice=final.locator('[data-cache-drop-id]').last();
     await totals.hover();
     await expect(finalNotice).toBeVisible();
     await expect(finalNotice.locator('time').first()).toHaveAttribute('datetime',at(13));
-    expect(await finalNotice.evaluate(before,await final.getByText('核对完成',{exact:true}).elementHandle())).toBe(true);
+    expect(await totals.evaluate(before,await finalNotice.elementHandle())).toBe(true);
 
     const firstNotice=notice.first();
     await expect(firstNotice.locator('time').first()).toHaveText('2026-11-20 17:00:07');

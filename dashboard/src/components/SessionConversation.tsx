@@ -2461,7 +2461,7 @@ export function SessionConversation({
     message: ConversationMessage,
     compact = false,
     stableKey = message.id,
-    beforeAnswer?: ReactNode,
+    answerNotices?: ReactNode,
     steps?: ReplySteps,
   ) =>
     message.generated_image ? (
@@ -2487,7 +2487,7 @@ export function SessionConversation({
     )) : (
       <ConversationBubble
         key={stableKey}
-        beforeAnswer={beforeAnswer}
+        answerNotices={answerNotices}
         steps={steps}
         generatedImages={message.turn_id ? generatedImagesByTurn.get(message.turn_id) : undefined}
         message={message.id === currentNativeRetry?.message_id && message.error?.will_retry

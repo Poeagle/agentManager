@@ -43,7 +43,7 @@ test('chat hides tool logs, sends to the same live session and switches to its o
   const progress=chat.getByRole('region',{name:'Codex 进展'});await expect(progress).toHaveCount(1);await expect(progress).toContainText('已核对项目结构');
   await expect(progress.getByLabel('进展序号 1')).toBeVisible();await expect(progress.getByLabel('进展序号 2')).toBeVisible();
   await expect(progress.getByLabel('进展完成时间')).toHaveCount(2);
-  for(const time of await chat.locator('time[datetime]').all())await expect(time).toHaveText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+  for(const time of await chat.locator('time[datetime]:not(footer time)').all())await expect(time).toHaveText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
   await page.mouse.move(0,0);
   const answerMeta=progress.locator('.session-chat-final-meta .session-chat-message-meta');
   await expect(answerMeta).toHaveCSS('opacity','1');
@@ -51,20 +51,24 @@ test('chat hides tool logs, sends to the same live session and switches to its o
   appendFileSync(log,counters(1500,300)+entry('event_msg',{type:'task_complete',turn_id:turn}));await expect(answerMeta).toContainText('3 rounds | 4 calls');await expect(progress).toContainText('1 round | 3 calls');
   await expect(chat.locator('.conversation-inline-meta')).toHaveCount(0);
   for(const article of await chat.locator('.session-chat-message.assistant').all()){
-    const geometry=await article.evaluate(node=>{const meta=(node.querySelector('.session-chat-metadata-row')??node.closest('.session-chat-progress')!.querySelector('.session-chat-final-meta'))!.getBoundingClientRect(),body=node.querySelector('.conversation-markdown')!.getBoundingClientRect();return {metaBottom:meta.bottom,bodyTop:body.top};});
-    expect(geometry.metaBottom).toBeLessThanOrEqual(geometry.bodyTop);
+    expect(await article.evaluate(node=>{
+      const body=node.querySelector('.conversation-markdown')!.getBoundingClientRect();
+      const footer=node.querySelector('footer');
+      if (footer) return footer.getBoundingClientRect().top >= body.bottom;
+      return node.querySelector('.session-chat-metadata-row')!.getBoundingClientRect().bottom <= body.top;
+    })).toBe(true);
   }
   await expect(chat.locator('.conversation-markdown li').filter({hasText:'可以继续提问'})).toHaveCSS('display','list-item');
   await expect(progress.locator('.session-chat-progress-entry-head')).toHaveCount(0);
   await expect(progress.getByRole('button',{name:'复制Agent 回复'})).toHaveCount(1);
 
   await expect(progress).toContainText('检查已完成。');
-  await expect(answerMeta).toContainText('Total time: 56s');
-  const finalStep=progress.locator('article[data-phase=final] .session-chat-message-meta');
+  await expect(answerMeta).toContainText('56s');
+  const finalStep=progress.locator('.session-chat-final-step .session-chat-message-meta');
   await expect(finalStep).toContainText('Elapsed: 21s');
   await expect(finalStep.locator('.session-chat-message-statistics')).toHaveAttribute('title',/Total 300[;]/);
   const usageX=async (row:typeof progress)=>(await row.locator('.session-chat-message-statistics').boundingBox())!.x;
-  expect(await usageX(finalStep)).toBeCloseTo(await usageX(answerMeta),0);
+  expect(await usageX(finalStep)).toBeCloseTo(await usageX(progress.locator('.session-chat-progress-entry').first()),0);
   await progress.screenshot({path:testInfo.outputPath('reply-expanded.png')});
   await progress.locator('summary.session-chat-progress-toggle').press('Enter');
   await expect(progress.getByText('检查已完成。',{exact:true})).toBeVisible();

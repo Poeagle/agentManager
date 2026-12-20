@@ -222,12 +222,12 @@ export const ConversationBubble = memo(function ConversationBubble({
   onQuoteJump,
   durationLabel,
   onRaw,
-  beforeAnswer,
+  answerNotices,
   generatedImages,
   steps,
 }: {
   steps?: ReplySteps;
-  beforeAnswer?: ReactNode;
+  answerNotices?: ReactNode;
   generatedImages?: ReadonlyMap<string,string>;
   allowRaw?: boolean;
   durationLabel?: string;
@@ -313,7 +313,7 @@ export const ConversationBubble = memo(function ConversationBubble({
   }
   const channelReport = message.channel_record?.report;
   const deliveredReport = message.role === 'assistant' && channelReport?.status === 'sent' ? channelReport : undefined;
-  const headerMetadata = message.role === "assistant" && !compact && message.phase === "final";
+  const isFinal = message.role === "assistant" && !compact && message.phase === "final";
   const agentHeading = <>
     <MessageIdentity agent={agent} agentName={agentName}/>
     {streaming && <span className="session-chat-writing">正在输出</span>}
@@ -331,16 +331,17 @@ export const ConversationBubble = memo(function ConversationBubble({
       interval={message.phase === "commentary"||!!message.streaming}
     />
   );
-  const timestamp = observedAt && Number.isFinite(Date.parse(observedAt)) ? (
-    <time className={headerMetadata?'session-chat-timestamp':undefined}
+  const dateTime = observedAt && Number.isFinite(Date.parse(observedAt)) ? formatConversationTimestamp(observedAt) : null;
+  const timestamp = observedAt && dateTime ? (
+    <time className={isFinal?'session-chat-timestamp':undefined}
       aria-label={compact ? '进展完成时间' : undefined}
       dateTime={observedAt}
-      title={message.channel_record?.channel_time_ms != null ? '渠道消息时间' : waitingInput?'提交时间':metadataTimestampTitle({...message,timestamp:observedAt},compact)}>
-      {formatConversationTimestamp(observedAt)}
+      title={message.channel_record?.channel_time_ms != null && !isFinal ? '渠道消息时间' : waitingInput?'提交时间':metadataTimestampTitle({...message,timestamp:observedAt},compact)}>
+      {isFinal ? dateTime.slice(-8) : dateTime}
     </time>
   ) : compact ? <span className="session-chat-progress-time-unknown">Time pending</span> : null;
   const metadataFields = <>
-    {headerMetadata && <MessageIdentity agent={agent} agentName={agentName}/>}
+    {isFinal && <StepStatus active={streaming} final={!streaming}/>}
     {deliveredReport && <span className="session-chat-kind">
       已投递{deliveredReport.delivered_content == null && deliveredReport.content && ' · 历史仅留汇报正文'}
     </span>}
@@ -366,13 +367,11 @@ export const ConversationBubble = memo(function ConversationBubble({
         className="session-chat-message-duration" data-hours={/\d时/.test(durationLabel)} data-minutes={/\d分/.test(durationLabel)}
         title={metadataDurationTitle(message.phase)}
       >
-        {englishMetadataDuration(durationLabel)}
+        {englishMetadataDuration(isFinal ? durationLabel.replace(/^本轮耗时 /, "") : durationLabel)}
       </span>
     )}
     {message.role==='user'&&<InputDeliveryStatus message={message}/>}
     {usage}
-    {headerMetadata && streaming && <span className="session-chat-writing">正在输出</span>}
-    {headerMetadata && <StepStatus count={steps ? stepCount : undefined} active={streaming} final={!streaming}/>}
   </>;
   const metadata =
     compact && streaming ? (
@@ -382,7 +381,7 @@ export const ConversationBubble = memo(function ConversationBubble({
       </span>
     ) : (
       <span className="session-chat-message-meta">
-        {headerMetadata ? <span className="session-chat-reply-info">{metadataFields}</span> : metadataFields}
+        {isFinal ? <span className="session-chat-final-info">{metadataFields}</span> : metadataFields}
         {quoteButton && <ActiveQuote>{quoteButton}</ActiveQuote>}
         {!compact && message.role==='assistant' && (
           <button
@@ -600,11 +599,11 @@ export const ConversationBubble = memo(function ConversationBubble({
             items={parsed.attachments} projectId={projectId} projectPath={projectPath} onOpenFile={onOpenFile}/>}
     </div>
   );
-  const finalHeading=<div className="session-chat-metadata-row session-chat-final-meta">{metadata}</div>;
+  const finalHeading = <>{agentHeading}<span className="session-chat-progress-count">{stepCount} steps</span></>;
   const frame=<ConversationMessageFrame id={message.id} role={message.role} phase={message.phase}
-      streaming={streaming} final={headerMetadata}
+      streaming={streaming} final={isFinal}
       heading={message.role === "assistant" && !compact && !steps
-        ? headerMetadata ? finalHeading : agentHeading
+        ? agentHeading
         : undefined}
       bodyClass={message.role==='user' ? 'session-chat-body session-chat-body--card' : undefined}>
         {steps && <ProgressMarker agent={agent} number={stepCount}/>}
@@ -614,12 +613,11 @@ export const ConversationBubble = memo(function ConversationBubble({
           <>{userContent}{metadata}</>
         ) : (
           <>
-            {!headerMetadata && (
+            {!isFinal && (
               <div className="session-chat-metadata-row">{metadata}</div>
             )}
             {thinking && <ConversationThinking agentName={agentName} text={thinking.body} previewText={thinking.text}
               streaming={streaming && !message.text && lastBlock?.type === 'thinking'}/>}
-            {beforeAnswer}
             {contentBlocks.length ? (
               contentBlocks.map((block, index) =>
                 block.type === "tool_use" ? (
@@ -662,10 +660,13 @@ export const ConversationBubble = memo(function ConversationBubble({
         )}
       {message.channel_record?.images && <AiMessageImages attachments={message.channel_record.images} />}
       {message.channel_record?.error && <p className="session-chat-error">{message.channel_record.error}</p>}
+      {isFinal && <footer className="session-chat-metadata-row session-chat-final-meta">{metadata}</footer>}
+      {steps?.cacheNotices}
+      {answerNotices}
     </ConversationMessageFrame>;
   if (steps) {
     return <ConversationProgressSection agent={agent} agentName={agentName} count={stepCount}
-      active={streaming} cacheNotices={steps.cacheNotices} reply={{heading:finalHeading,body:frame}}>
+      active={streaming} reply={{heading:finalHeading,body:frame}}>
       {steps.children}
     </ConversationProgressSection>;
   }

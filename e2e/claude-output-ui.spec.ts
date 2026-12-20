@@ -257,12 +257,13 @@ test('collapses Claude progress across native records and shows its recorded usa
   await expect(progressView.getByText('Bash',{exact:true})).toBeVisible();
   await expect(progressView).toContainText('Build the dashboard.');
   await expect(summary).toContainText('4 steps');
-  await expect(summary).toContainText('Total time: 5s');
+  const footer=progressView.locator('footer.session-chat-final-meta');
+  await expect(footer).toContainText('5s');
   await expect(progressView.locator('.session-chat-agent-icon')).toHaveCount(1);
   await expect(progressView.locator('[data-phase=final]')).toContainText('Everything passed.');
-  await expect(summary).toContainText('48K');
-  await expect(summary).toContainText('3 rounds | 4 calls');
-  await expect(summary).not.toContainText('— rounds | — calls');
+  await expect(footer).toContainText('48K');
+  await expect(footer).toContainText('3 rounds | 4 calls');
+  await expect(footer).not.toContainText('— rounds | — calls');
   await expect(page.getByText('Everything passed.',{exact:true})).toBeVisible();
   await page.screenshot({path:testInfo.outputPath('claude-progress-statistics.png'),fullPage:true});
 });

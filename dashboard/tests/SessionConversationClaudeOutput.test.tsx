@@ -75,8 +75,10 @@ it.each(['claude','codex'] as const)('keeps the %s answer visible under one disc
   expect(header).toHaveAttribute('aria-expanded','false');
   expect(header).toHaveTextContent('2 steps');
   expect(header).toHaveAttribute('aria-label','展开进展（2 条）');
-  expect(header).toHaveTextContent('Total time: 56s');
-  expect(header.querySelectorAll('.session-chat-message-statistics')).toHaveLength(1);
+  const footer=reply.querySelector('footer')!;
+  expect(footer).toHaveTextContent('56s');
+  expect(footer.querySelector('time')).toHaveTextContent(/^\d{2}:\d{2}:\d{2}$/);
+  expect(header.querySelectorAll('.session-chat-message-statistics')).toHaveLength(0);
   expect(container.querySelectorAll('.session-chat-agent-icon')).toHaveLength(1);
   expect(reply.querySelector('article[data-phase=final]')).toHaveTextContent('Verified');
   expect(screen.getByText('Verified')).toBeVisible();
@@ -88,7 +90,7 @@ it.each(['claude','codex'] as const)('keeps the %s answer visible under one disc
   expect(last.querySelector('time')).toHaveAttribute('datetime',answer.timestamp);
   expect(last).toHaveTextContent('Elapsed: 55s');
   expect(last.querySelector('.session-chat-message-statistics')).toHaveAttribute('title',expect.stringContaining('Total 300;'));
-  expect(header.querySelector('.session-chat-message-statistics')).toHaveAttribute('title',expect.stringContaining('Total 800;'));
+  expect(footer.querySelector('.session-chat-message-statistics')).toHaveAttribute('title',expect.stringContaining('Total 800;'));
   expect(screen.getByLabelText('进展序号 2').querySelector('svg')?.getAttribute('width'))
     .toEqual(screen.getByLabelText('进展序号 1').querySelector('svg')?.getAttribute('width'));
   expect(screen.getByText('Verified')).toBeVisible();
@@ -415,7 +417,7 @@ it('groups Claude progress across native record turns and shows recorded usage w
   const progress=await screen.findByLabelText('Claude 进展');
   const header=progress.querySelector('.session-chat-progress-toggle')!;
   expect(header).toHaveTextContent('4 steps');
-  const statistics=header.querySelector('.session-chat-message-statistics');
+  const statistics=progress.querySelector('footer .session-chat-message-statistics');
   expect(statistics).toHaveTextContent('4.2K (—)｜—｜—｜—｜400 · 3 rounds | 5 calls');
   expect(statistics).toHaveAttribute('title',expect.stringContaining('total input 3,800'));
   expect(header).not.toHaveTextContent('— rounds | — calls');
