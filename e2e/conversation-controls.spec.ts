@@ -305,7 +305,7 @@ test('model controls use native capabilities and a docked file stays readable wh
     await route.fulfill({json:{state:'ready',before:null,rows:[
       {kind:'final',id:'answer',text:'已收到文件反馈。',timestamp:null},
       {kind:'new',id:'end-1',duration_ms:1234,timestamp:'2026-11-20T09:01:00Z',usage:{
-        before_tokens:120000,after_tokens:4200,total_tokens:320000,complete:true,
+        before_tokens:120000,after_tokens:null,total_tokens:320000,complete:true,
         tokens:{total_tokens:320000,input_tokens:300000,cached_input_tokens:255000,output_tokens:20000,reasoning_output_tokens:5000},
         requests:77,tool_calls:76,costs:[{amount:50,unit:'credits',complete:true,breakdown:{input:20,cache:10,output:20,reasoning:5}}],
         estimated_quota_percent:0.12}},
@@ -339,6 +339,17 @@ test('model controls use native capabilities and a docked file stays readable wh
     expect((await input.boundingBox())!.y).toBeCloseTo(editorTop,0);
   }finally{releaseArchive();}
   const boundary=page.getByRole('separator',{name:'新开会话'});
+  await expect(boundary).toContainText('120,000 → — Token');
+  const nextLog=join(directory,`rollout-${nextNative}.jsonl`);
+  const receipt=(id:string,input:number)=>record('token_usage_record',{thread_id:nextNative,turn_id:'fresh',response_id:id,
+    usage:{input_tokens:input,cached_input_tokens:0,output_tokens:20,reasoning_output_tokens:0,total_tokens:input+20}});
+  appendFileSync(nextLog,record('event_msg',{type:'task_started',turn_id:'fresh'})+receipt('first',4200));
+  await expect(boundary).toContainText('120,000 → 4,200 Token');
+  appendFileSync(nextLog,receipt('second',8600));
+  await expect.poll(async()=>{
+    const response=await page.request.get(`/api/sessions/${session.id}/conversation/metadata`);
+    return (await response.json()).metadata?.summary?.totals?.requests;
+  }).toBe(2);
   await expect(boundary).toContainText('120,000 → 4,200 Token');
   await expect(boundary).toContainText('1.23 秒');
   await expect(boundary).toContainText('0.12%');

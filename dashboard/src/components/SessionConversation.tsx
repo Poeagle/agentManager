@@ -1387,18 +1387,24 @@ export function SessionConversation({
   useLayoutEffect(()=>{
     if(replacement&&!holding)setReplacement(null);
   },[replacement,holding]);
-  // A new binding can have no requests yet. Refresh once after its first usage
-  // receipt, never replace that first input count with the latest context size.
-  const refreshedBoundary=useRef<string|null>(null);
-  const receipt=metadata?.summary;
-  useEffect(()=>{
-    if(!archiveEnabled||!active||!boundary?.usage||boundary.usage.after_tokens!=null||
-      archive.state!=='ready'||receipt?.native_id!==nativeId||!receipt?.totals?.requests)return;
-    const key=JSON.stringify([session.id,nativeId,boundary.id]);
-    if(refreshedBoundary.current===key)return;
-    refreshedBoundary.current=key;
-    void archive.query.refetch();
-  },[archiveEnabled,active,archive.state,boundary,receipt,session.id,nativeId,archive.query.refetch]);
+  const currentMetadata = metadata?.summary.native_id === (nativeId ?? page?.native_id) ? metadata : null;
+  const afterTokens = boundary?.after_tokens ?? boundary?.usage?.after_tokens ??
+    (boundary?.usage && (boundary.kind === 'new' || boundary.kind === 'brief') ? currentMetadata?.firstInputTokens : null);
+  // After reconnect the first receipt may already be past. Retry a stale archive
+  // only on newer statistics, without cancelling pagination or polling.
+  const refreshedBoundary = useRef<{key:string; revision:number; attempts:number} | null>(null);
+  useEffect(() => {
+    if (!archiveEnabled || !active || !boundary?.usage || afterTokens != null ||
+        archive.state !== 'ready' || archive.query.isFetching || !currentMetadata?.summary.totals?.requests) return;
+    const {generation, revision} = currentMetadata.summary;
+    const key = JSON.stringify([session.id, nativeId, generation, boundary.id]);
+    const prior = refreshedBoundary.current;
+    const attempts = prior?.key === key ? prior.attempts : 0;
+    if (attempts >= 3 || (prior?.key === key && prior.revision >= revision)) return;
+    refreshedBoundary.current = {key, revision, attempts: attempts + 1};
+    void archive.query.refetch({cancelRefetch:false});
+  }, [archiveEnabled, active, archive.state, archive.query.isFetching, archive.query.refetch,
+    boundary, afterTokens, currentMetadata, session.id, nativeId]);
   const channelMessages = holding?undefined:archive.current;
   const moreHistory = hasMore || (archiveEnabled && archive.query.hasNextPage);
   const archiveAnchor = useRef<{node:HTMLElement;top:number} | null>(null);
@@ -2523,7 +2529,6 @@ export function SessionConversation({
         allowRaw={!childAgent && agentHasTerminal(session)}
       />
     );
-  const currentMetadata=metadata?.summary.native_id===(agentNativeId(session)??page?.native_id)?metadata:null;
   const dropsByMessage = new Map<string, SessionCacheDrop[]>();
   const contextTokens=currentMetadata?.summary.latest?.tokens?.total_tokens??
     (latestUsage?.native_id===nativeId?latestUsage?.usage.last.total_tokens:undefined)??
@@ -2624,7 +2629,7 @@ export function SessionConversation({
     }
     flush();
   }
-  const latestBoundary=boundary&&!firstGroup?<ConversationBoundary key="latest" {...boundary} archived/>:null;
+  const latestBoundary=boundary&&!firstGroup?<ConversationBoundary key="latest" {...boundary} after_tokens={afterTokens} archived/>:null;
   const live: TranscriptRow[] = [{key:'loading-'+nativeId, node:<>
     {loading && !holding && canRead && (
       <p className="session-chat-empty session-chat-loading" role="status">

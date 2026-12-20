@@ -85,6 +85,61 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('conversation send transaction', () => {
+  const boundaryPage=(kind:'new'|'brief',after_tokens:number|null)=>({
+    state:'ready' as const,before:null,rows:[{id:'end-1',timestamp:null,kind,
+      usage:{before_tokens:195107,after_tokens,total_tokens:320000,complete:true,costs:[]}}],
+  });
+  const usageFrame=(requests:number,input_tokens:number,native_id='native')=>({
+    type:'session_metadata',native_id,metadata:{
+      native_id,revision:requests,status:'pending',reasons:[],cache_drop_count:0,
+      totals:{requests,tokens:{input_tokens},tool_calls:0,tool_rounds:0,cost:null},
+      latest:{id:'request-'+requests,tokens:{input_tokens,total_tokens:input_tokens+90}},
+    },
+  });
+  it.each(['claude','codex'] as const)('fills the %s switch from the first live receipt even when the archive lags',async agent=>{
+    const kind=agent==='claude'?'brief':'new';
+    const read=vi.spyOn(api.agent,'previousConversations').mockResolvedValue(boundaryPage(kind,null));
+    await mount({...session,created_by_user_id:'local',cli_type:agent,native_session_id:'native'});
+    const marker=await screen.findByRole('separator',{name:kind==='new'?'新开会话':'简要压缩'});
+    act(()=>Socket.latest.emit(usageFrame(1,999,'old')));
+    expect(marker).toHaveTextContent('195,107 → —');
+    act(()=>{
+      Socket.latest.emit(usageFrame(1,4200));
+      Socket.latest.emit(usageFrame(2,8600));
+    });
+    expect(marker).toHaveTextContent('195,107 → 4,200 Token');
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('discards the first input on source replacement and ignores inherited receipts',async()=>{
+    vi.spyOn(api.agent,'previousConversations').mockResolvedValue(boundaryPage('new',null));
+    await mount({...session,created_by_user_id:'local'});
+    const marker=await screen.findByRole('separator',{name:'新开会话'});
+    act(()=>Socket.latest.emit(usageFrame(1,4200)));
+    expect(marker).toHaveTextContent('195,107 → 4,200 Token');
+    const replacement=usageFrame(2,8000);
+    await act(async()=>Socket.latest.emit({...replacement,metadata:{...replacement.metadata,generation:'replacement'}}));
+    expect(marker).toHaveTextContent('195,107 → —');
+    const copy=usageFrame(1,9000);
+    await act(async()=>Socket.latest.emit({...copy,metadata:{...copy.metadata,generation:'copy',revision:3,
+      latest:{...copy.metadata.latest,inherited:true}}}));
+    expect(marker).toHaveTextContent('195,107 → —');
+  });
+
+  it('recovers the first input after a missed receipt and a stale archive read',async()=>{
+    const read=vi.spyOn(api.agent,'previousConversations').mockResolvedValue(boundaryPage('brief',null));
+    await mount({...session,created_by_user_id:'local'});
+    const marker=await screen.findByRole('separator',{name:'简要压缩'});
+    await act(async()=>Socket.latest.emit(usageFrame(3,8600)));
+    await waitFor(()=>expect(read).toHaveBeenCalledTimes(2));
+    expect(marker).toHaveTextContent('195,107 → —');
+    read.mockResolvedValue(boundaryPage('brief',4200));
+    act(()=>Socket.latest.emit(usageFrame(4,9400)));
+    await waitFor(()=>expect(marker).toHaveTextContent('195,107 → 4,200 Token'));
+    act(()=>Socket.latest.emit(usageFrame(5,9600)));
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
   it.each(['claude','codex'] as const)('shows the imported context on %s even with earlier archive rows',async agent=>{
     vi.mocked(api.agent.controls).mockResolvedValue({...controls,engine_transfer:{
       source_label:agent==='claude'?'Codex':'Claude',mode:'full',history_bytes:128,

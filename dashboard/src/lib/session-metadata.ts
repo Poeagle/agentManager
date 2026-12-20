@@ -27,7 +27,7 @@ export interface SessionMetadata {
   status: StatisticsCoverage;
   reasons: StatisticsReason[];
   totals: SessionUsageTotals | null;
-  latest: {id: string; at: string | null; tokens: SessionUsageTotals['tokens']; dimensions: SessionDimensions} | null;
+  latest: {id: string; inherited?: boolean; at: string | null; tokens: SessionUsageTotals['tokens']; dimensions: SessionDimensions} | null;
   user_inputs: number | null;
   completed_turns: number | null;
   cache_drop_count: number;
@@ -181,6 +181,7 @@ export function recordedCachePercent(tokens: Record<string, number | null> | nul
 }
 
 export interface CacheTimeline {
+  firstInputTokens: number | null;
   summary: SessionMetadata;
   drops: Map<string, SessionCacheDrop>;
 }
@@ -195,7 +196,17 @@ export function mergeCacheTimeline(
     // cannot overwrite newer facts already delivered by the live stream.
     return {...previous, drops: new Map([...drops.map(drop => [drop.id, drop] as const), ...previous.drops])};
   }
+  // Capture the sole request before batched stream frames advance the summary.
+  // A reconnect can skip it entirely. In that case only the archive knows it.
+  const requests = summary.totals?.requests;
+  let firstInputTokens = same && requests ? previous.firstInputTokens : null;
+  if (requests === 1) {
+    const input = summary.latest?.tokens?.input_tokens;
+    firstInputTokens = !summary.latest?.inherited && input != null && Number.isSafeInteger(input) && input >= 0
+      ? input : null;
+  }
   return {
+    firstInputTokens,
     summary, drops: new Map([...(same ? previous.drops : []), ...drops.map(drop => [drop.id, drop] as const)]),
   };
 }
