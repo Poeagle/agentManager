@@ -154,6 +154,32 @@ interface FailedDraft {
   attachments: DraftAttachment[];
 }
 
+interface TranscriptRow {
+  key: string;
+  node: ReactNode;
+  message?: ConversationMessage;
+}
+
+// Match the unchanged tail of public answers, stopping at the preceding
+// boundary. Only React keys carry over. Archive content and permissions win.
+function archivedAnswerKeys(items: ReturnType<typeof useConversationArchive>['items'], previous: ConversationSwitch['transcript']) {
+  const keys = new Map<string, string>();
+  const visible = new Set(items.map(item => item.id));
+  for (const {message, key} of previous.history) {
+    if (message && message.id !== key && visible.has(message.id)) keys.set(message.id, key);
+  }
+  const answers = previous.live.filter(row => row.message?.phase === 'final');
+  for (let i = items.length - 2; i >= 0 && answers.length; i--) {
+    const item = items[i];
+    if (!('role' in item)) break;
+    if (item.phase !== 'final') continue;
+    const row = answers.pop()!;
+    if (!row.message || row.message.text !== item.text || row.message.timestamp !== item.timestamp) break;
+    keys.set(item.id, row.key);
+  }
+  return keys;
+}
+
 interface ConversationSwitch {
   sessionId:string;
   userId:string;
@@ -161,7 +187,7 @@ interface ConversationSwitch {
   target?:string;
   kind:'brief'|'new';
   startedAt:number;
-  transcript:{history:ReactNode;live:ReactNode;boundary:ReactNode};
+  transcript:{history:TranscriptRow[];live:TranscriptRow[];boundary:ReactNode};
   elapsed?:number;
   before?:number|null;
 }
@@ -216,7 +242,7 @@ export function SessionConversation({
     agentNativeId(session),
   );
   const [replacement,setReplacement]=useState<ConversationSwitch|null>(null);
-  const lastTranscript=useRef<ConversationSwitch['transcript']>({history:null,live:null,boundary:null});
+  const lastTranscript=useRef<ConversationSwitch['transcript']>({history:[],live:[],boundary:null});
   const nativeId=agentNativeId(session);
   const replace:NonNullable<typeof onNewConversation>=async (preference,expected,environment,brief,preparationMs)=>{
     if(!onNewConversation)return;
@@ -2522,7 +2548,7 @@ export function SessionConversation({
     const message = withPrecedingThinking(group.message, thinking);
     const notices = cacheNotices([...thinking.map(item => item.id), message.id]);
     if (message.phase === 'final' && !message.async_questions?.length) {
-      return bubble(message, false, group.id, notices.length ? notices : undefined);
+      return bubble(message, false, message.generated_image ? group.id : 'answer', notices.length ? notices : undefined);
     }
     const updates = conversationCards(message.id);
     if (updates) return <Fragment key={group.id}>{updates}{bubble(message, false, group.id)}{notices}</Fragment>;
@@ -2533,7 +2559,14 @@ export function SessionConversation({
     return entry?.kind === 'message' && entry.message.generated_image && entry.message.turn_id === turnId ? entry : undefined;
   };
 
-  const history=<Fragment key="archive">
+  const [retained, setRetained] = useState<Map<string, string>>(() => new Map());
+  const transfer = useMemo(() => settled && boundary && switching
+    ? archivedAnswerKeys(archive.items, switching.transcript) : null,
+    [settled, boundary, switching, archive.items]);
+  useLayoutEffect(() => {
+    if (transfer) setRetained(transfer);
+  }, [transfer]);
+  const history: TranscriptRow[] = [{key:'archive-status', node:<>
     {moreHistory && !firstGroup && !archive.query.isError && (
       <button
         className="session-chat-older"
@@ -2551,18 +2584,22 @@ export function SessionConversation({
           ? loadOlder() : archive.query.refetch())}>重新读取</button>
       </div>
     )}
-    {!firstGroup && archive.items.map(item => 'role' in item ? (
-      <div key={item.id} data-archive-item="">
-        <ConversationBubble message={item} agent={sessionAgent(session)} agentName={agentName}
+  </>}];
+  if (!firstGroup) for (const item of archive.items) {
+    if (item === boundary) continue;
+    if ('role' in item) {
+      history.push({
+        key: (transfer ?? retained).get(item.id) ?? item.id, message:item,
+        node:<ConversationBubble key="answer" message={item} agent={sessionAgent(session)} agentName={agentName}
           streaming={false} allowRaw={false} showStatistics={false} projectPath={projectPath}
-          projectId={session.project_id} onOpenFile={onOpenFile} onNavigate={navigate} onQuoteJump={jumpToQuote}/>
-      </div>
-    ) : (
-      item===boundary ? null : <ConversationBoundary key={item.id} {...item} archived/>
-    ))}
-  </Fragment>;
+          projectId={session.project_id} onOpenFile={onOpenFile} onNavigate={navigate} onQuoteJump={jumpToQuote}/>,
+      });
+    } else {
+      history.push({key:item.id, node:<ConversationBoundary {...item} archived/>});
+    }
+  }
   const latestBoundary=boundary&&!firstGroup?<ConversationBoundary key="latest" {...boundary} archived/>:null;
-  const live=<Fragment key={'live-'+nativeId}>
+  const live: TranscriptRow[] = [{key:'loading-'+nativeId, node:<>
     {loading && !holding && canRead && (
       <p className="session-chat-empty session-chat-loading" role="status">
         <Loader2 size={16} className="animate-spin" />
@@ -2574,90 +2611,100 @@ export function SessionConversation({
         当前账号没有读取对话的权限。
       </p>
     )}
-    {groups.map((group, groupIndex) => {
-      if (groupIndex < firstGroup) return null;
-      if(group.kind === "message") {
-        if (!group.message.generated_image) return renderMessageGroup(group, groupIndex);
-        const turnId = group.message.turn_id;
-        if (generatedImageAt(groupIndex - 1, turnId)) return null;
-        const images = [renderMessageGroup(group, groupIndex)];
-        for (let index = groupIndex + 1; index < groups.length; index++) {
-          const next = generatedImageAt(index, turnId);
-          if (!next) break;
-          images.push(renderMessageGroup(next, index));
-        }
-        const multiple = images.length > 1;
-        return <div key={group.id} className={multiple ? "conversation-image-grid" : undefined}
-          role={multiple ? "group" : undefined} aria-label={multiple ? "图片缩略图" : undefined}>{images}</div>;
+  </>}];
+  const renderGroup = (group: (typeof groups)[number], groupIndex: number) => {
+    if (groupIndex < firstGroup) return null;
+    if(group.kind === "message") {
+      if (!group.message.generated_image) return renderMessageGroup(group, groupIndex);
+      const turnId = group.message.turn_id;
+      if (generatedImageAt(groupIndex - 1, turnId)) return null;
+      const images = [renderMessageGroup(group, groupIndex)];
+      for (let index = groupIndex + 1; index < groups.length; index++) {
+        const next = generatedImageAt(index, turnId);
+        if (!next) break;
+        images.push(renderMessageGroup(next, index));
       }
-      const {last,pending,final,activeGroup,liveMatches,part,summarySegment}=progressSections[groupIndex]!;
-      const groupedStatistics=progressGroupStatistics(group.messages,final,summarySegment,splitSegments.get(group.id));
-      const activities = activeGroup ? observedTurnActivities.filter(item => !part?.start_at ||
-        !item.started_at || Date.parse(item.started_at) >= Date.parse(part.start_at)) : [];
-      const summary=withObservedToolCounts(groupedStatistics?{...groupedStatistics,turn_id:last?.turn_id||liveTurn||'',sequence:0}:null,
-        activities.length || (pending ? slotActivities.length : 0),liveTurn||'',requestCount(activities));
-      const execution=groupedStatistics?.segment?.unassigned;
-      const executionStats=execution?{...execution,sequence:0,turn_id:last?.turn_id||liveTurn||'',interval:execution}:null;
-      const finalParts=final ? finalThinking(group,final) : [];
-      const messages=group.messages.slice(0,group.messages.length-finalParts.length);
-      const {steps,trailing}=progressSteps(messages);
-      const lastThought=trailing.at(-1);
-      if (lastThought && !pending) {
-        steps.push({key:trailing[0].id,message:withPrecedingThinking(lastThought,trailing.slice(0,-1))});
-      }
-      const pendingThinking=pending ? progressThinking(trailing) : null;
-      const showExecution=!pending&&!notificationView&&!!executionStats&&
-        (steps.length>0||!final||executionStats.tool_calls>0);
-      if (!steps.length&&!pending&&!showExecution) return null;
-      const notices = cacheNotices([
-        ...messages.map(message => message.id),
-        ...(pending && pendingCacheAnchor ? [pendingCacheAnchor] : []),
-      ]);
-      const progressAgent = sessionAgent(session);
-      return (
-        <ConversationProgressSection
-          key={`progress-${group.id}`}
-          cacheNotices={notices.length > 0 && <div className="session-chat-progress-cache-notices">{notices}</div>}
-          showStatistics={!notificationView}
-          agent={progressAgent}
-          agentName={agentName}
-          count={steps.length+Number(pending||showExecution)}
-          active={activeGroup}
-          timestamp={part?.last_request_at??part?.end_at??part?.start_at??
-            (last?.streaming?null:last?.timestamp)??(pending?liveProgress.started_at:null)}
-          elapsedMs={part?.elapsed_ms??null}
-          completed={part?part.end_reason==='completed':!!final}
-          interrupted={part?.end_reason==='interrupted'}
-          progressScope="segment"
-          progress={summary}
-        >
-          {steps.map(({key,message}, index) => (
-            <div
-              key={key}
-              className="session-chat-progress-entry"
-              data-active={message.id === streamingId}
-            >
-              <ProgressMarker agent={progressAgent} number={index + 1}/>
-              {bubble(message, true, key)}
-            </div>
-          ))}
-          {pending&&<ConversationProgressPending agent={progressAgent} number={steps.length+1} tool={latestSlotActivity}
-            toolOpen={selectedTool === latestSlotActivity}
-            onOpenTool={tool => setToolSelection({session:toolSession, turn:tool.turn_id ?? liveTurn, tool})}
-            thinking={pendingThinking && <ConversationThinking agentName={agentName} text={pendingThinking.body} previewText={pendingThinking.text}
-              streaming={lastThought?.id===streamingId}/>}
-            startedAt={tailMessage?.turn_id&&tailMessage.turn_id!==liveTurn?liveProgress.started_at:tailMessage?.timestamp||liveProgress.started_at}
-            statistics={withObservedToolCounts(recordedPending??(liveMatches?executionStats:null),slotActivities.length,liveTurn||'',requestCount(slotActivities))} liveUsage={pendingLiveUsage} now={now} connected={liveState==='connected'} showStatistics={!notificationView}/>}
-          {showExecution&&executionStats&&<div className="session-chat-progress-entry">
-            <ProgressMarker agent={progressAgent} number={steps.length+1}/>
-            <div className="session-chat-message-meta">
-              <span title={unassignedUsageDescription}>{unassignedUsageLabel}</span>
-              <ConversationStatisticsLabel interval statistics={executionStats}/>
-            </div>
-          </div>}
-        </ConversationProgressSection>
-      );
-    })}
+      const multiple = images.length > 1;
+      return <div key={group.id} className={multiple ? "conversation-image-grid" : undefined}
+        role={multiple ? "group" : undefined} aria-label={multiple ? "图片缩略图" : undefined}>{images}</div>;
+    }
+    const {last,pending,final,activeGroup,liveMatches,part,summarySegment}=progressSections[groupIndex]!;
+    const groupedStatistics=progressGroupStatistics(group.messages,final,summarySegment,splitSegments.get(group.id));
+    const activities = activeGroup ? observedTurnActivities.filter(item => !part?.start_at ||
+      !item.started_at || Date.parse(item.started_at) >= Date.parse(part.start_at)) : [];
+    const summary=withObservedToolCounts(groupedStatistics?{...groupedStatistics,turn_id:last?.turn_id||liveTurn||'',sequence:0}:null,
+      activities.length || (pending ? slotActivities.length : 0),liveTurn||'',requestCount(activities));
+    const execution=groupedStatistics?.segment?.unassigned;
+    const executionStats=execution?{...execution,sequence:0,turn_id:last?.turn_id||liveTurn||'',interval:execution}:null;
+    const finalParts=final ? finalThinking(group,final) : [];
+    const messages=group.messages.slice(0,group.messages.length-finalParts.length);
+    const {steps,trailing}=progressSteps(messages);
+    const lastThought=trailing.at(-1);
+    if (lastThought && !pending) {
+      steps.push({key:trailing[0].id,message:withPrecedingThinking(lastThought,trailing.slice(0,-1))});
+    }
+    const pendingThinking=pending ? progressThinking(trailing) : null;
+    const showExecution=!pending&&!notificationView&&!!executionStats&&
+      (steps.length>0||!final||executionStats.tool_calls>0);
+    if (!steps.length&&!pending&&!showExecution) return null;
+    const notices = cacheNotices([
+      ...messages.map(message => message.id),
+      ...(pending && pendingCacheAnchor ? [pendingCacheAnchor] : []),
+    ]);
+    const progressAgent = sessionAgent(session);
+    return (
+      <ConversationProgressSection
+        key={`progress-${group.id}`}
+        cacheNotices={notices.length > 0 && <div className="session-chat-progress-cache-notices">{notices}</div>}
+        showStatistics={!notificationView}
+        agent={progressAgent}
+        agentName={agentName}
+        count={steps.length+Number(pending||showExecution)}
+        active={activeGroup}
+        timestamp={part?.last_request_at??part?.end_at??part?.start_at??
+          (last?.streaming?null:last?.timestamp)??(pending?liveProgress.started_at:null)}
+        elapsedMs={part?.elapsed_ms??null}
+        completed={part?part.end_reason==='completed':!!final}
+        interrupted={part?.end_reason==='interrupted'}
+        progressScope="segment"
+        progress={summary}
+      >
+        {steps.map(({key,message}, index) => (
+          <div
+            key={key}
+            className="session-chat-progress-entry"
+            data-active={message.id === streamingId}
+          >
+            <ProgressMarker agent={progressAgent} number={index + 1}/>
+            {bubble(message, true, key)}
+          </div>
+        ))}
+        {pending&&<ConversationProgressPending agent={progressAgent} number={steps.length+1} tool={latestSlotActivity}
+          toolOpen={selectedTool === latestSlotActivity}
+          onOpenTool={tool => setToolSelection({session:toolSession, turn:tool.turn_id ?? liveTurn, tool})}
+          thinking={pendingThinking && <ConversationThinking agentName={agentName} text={pendingThinking.body} previewText={pendingThinking.text}
+            streaming={lastThought?.id===streamingId}/>}
+          startedAt={tailMessage?.turn_id&&tailMessage.turn_id!==liveTurn?liveProgress.started_at:tailMessage?.timestamp||liveProgress.started_at}
+          statistics={withObservedToolCounts(recordedPending??(liveMatches?executionStats:null),slotActivities.length,liveTurn||'',requestCount(slotActivities))} liveUsage={pendingLiveUsage} now={now} connected={liveState==='connected'} showStatistics={!notificationView}/>}
+        {showExecution&&executionStats&&<div className="session-chat-progress-entry">
+          <ProgressMarker agent={progressAgent} number={steps.length+1}/>
+          <div className="session-chat-message-meta">
+            <span title={unassignedUsageDescription}>{unassignedUsageLabel}</span>
+            <ConversationStatisticsLabel interval statistics={executionStats}/>
+          </div>
+        </div>}
+      </ConversationProgressSection>
+    );
+  };
+  groups.forEach((group, index) => {
+    const node = renderGroup(group, index);
+    if (!node) return;
+    live.push({
+      key: JSON.stringify([nativeId, group.kind, group.id]), node,
+      message: group.kind === 'message' ? group.message : undefined,
+    });
+  });
+  live.push({key:'pending-'+nativeId, node:<>
     {conversationCards(null)}
     {waitingForText && !showLiveProgress && (!continuingAfterFollowup || sending) && (
       <div className="session-chat-thinking" role="status">
@@ -2691,7 +2738,7 @@ export function SessionConversation({
         </>}
       </div>
     )}
-  </Fragment>;
+  </>});
   // Retain presentation only. The active timeline, input receipts and stream
   // always reset with the native identity, independently of background archival.
   useLayoutEffect(()=>{
@@ -2701,34 +2748,36 @@ export function SessionConversation({
   const nativeStart=Date.parse(compaction.state?.started_at??'');
   const nativePending=compaction.running&&Number.isFinite(nativeStart)&&
     ![...compactionMessages.keys()].some(time=>time>=nativeStart)?nativeStart:null;
-  // Key the transcript by its real binding so starting an operation preserves
-  // rich message nodes and their local state. The marker survives the swap.
-  const feed:ReactNode[]=[
-    <div key="history" style={{display:'contents'}} inert={!!holding}>
-      {holding?holding.transcript.history:history}
-    </div>,
-  ];
-  const addLive=(key:string|null|undefined,children:ReactNode,frozen=false)=>{
-    feed.push(<div key={'messages-'+key} style={{display:'contents'}} inert={frozen}>{children}</div>);
+  // Keep live and archived messages under the same parent so a completed
+  // diagram does not fall back to its loading placeholder during the swap.
+  const feed: ReactNode[] = [];
+  const appendRows = (rows: TranscriptRow[], archived = false, frozen = false) => {
+    for (const row of rows) {
+      const archiveItem = archived && row.message;
+      feed.push(<div key={row.key} inert={frozen} data-archive-item={archiveItem ? '' : undefined}
+        style={archiveItem ? undefined : {display:'contents'}}>{row.node}</div>);
+    }
   };
+  appendRows(holding?.transcript.history ?? history, true, !!holding);
   if(holding||preparing){
     feed.push(<Fragment key="prior">{holding?holding.transcript.boundary:latestBoundary}</Fragment>);
-    addLive(holding?.source??nativeId,holding?holding.transcript.live:live,!!holding);
+    appendRows(holding?.transcript.live ?? live, false, !!holding);
     feed.push(<ConversationBoundary key="latest" kind={holding?.kind??'brief'}
       before_tokens={holding?.before??contextTokens} usage={switched?boundary?.usage:undefined}
       startedAt={holding?.target?undefined:holding?.startedAt??preparing??undefined}
       duration_ms={switched?boundary?.duration_ms??holding?.elapsed:holding?.elapsed}
       timestamp={switched?boundary?.timestamp:undefined}/>);
-    if(switched || awaitingFirstPage)addLive(nativeId,live);
+    if (switched || awaitingFirstPage) appendRows(live);
   }else{
     feed.push(latestBoundary);
-    addLive(nativeId,live);
+    appendRows(live);
   }
   const pendingSince=holding?.startedAt??preparing??nativePending;
   useLayoutEffect(()=>{
     if(pendingSince && active) followBottom();
   },[pendingSince,active,followBottom]);
 
+  const bindingPending = !!holding && (!page?.native_id || page.native_id !== nativeId);
   return (
     <ConversationImagePreviewRoot active={active} onOpen={navigate}>
       {selectedTool && <ToolCallDialog name={selectedTool.tool_name}
@@ -2770,12 +2819,8 @@ export function SessionConversation({
             onLoadOlder={loadOlder}
             onNavigate={navigate}
             toolbarHost={readingToolbarHost}
-            usage={active && canRead && !notificationView && userId !== "local" && <>
-              <DailyUserUsageLabel key={userId} userId={userId}/>
-              <div className="conversation-active-account">
-                <ActiveSessionAccountStatus session={session}/>
-              </div>
-            </>}
+            usage={active && canRead && !notificationView && userId !== "local" &&
+              <DailyUserUsageLabel key={userId} userId={userId}/>}
             actions={active && canRead && !notificationView ? <>
               {readingActions}
               <SessionScheduledTasks session={session} projectPath={projectPath}
@@ -3165,6 +3210,11 @@ export function SessionConversation({
             <div className="session-chat-input-tools">
               {notificationView&&<button type="button" className="session-chat-more" aria-label="更多回复选项" aria-expanded={composerOptionsOpen} aria-controls={`notification-composer-options-${session.id}`} onClick={()=>setComposerOptionsOpen(value=>!value)}>{composer.mode==='batch'?'批量 · 更多':'更多'}<ChevronDown size={12}/></button>}
               {(!notificationView||composerOptionsOpen)&&<div id={`notification-composer-options-${session.id}`} className="session-chat-controls-slot conversation-toolbar"><label className="conversation-control-select conversation-composer-mode"><span>模式</span><select aria-label="发送模式" value={composer.mode} disabled={sending||sendGuard.blocking||!!composer.pending} onChange={e=>persistComposer({mode:e.target.value as ComposerState['mode']})}><option value="immediate">立即发送</option><option value="batch">批量发送</option></select><ChevronDown size={12}/></label><div ref={setToolbarTarget}/></div>}
+              {active && canRead && !notificationView && userId !== "local" && (
+                <div className="conversation-active-account">
+                  <ActiveSessionAccountStatus session={session}/>
+                </div>
+              )}
               {!sending && !sendGuard.checking && (childSendHint || resuming || batchMode) && (
                 <span className="session-chat-send-hint">
                   {childSendHint ?? (resuming ? '会话连接后可以发送' : 'Enter 加入批量 · Ctrl+Enter 发送')}
@@ -3202,23 +3252,23 @@ export function SessionConversation({
             </div>
           </form>
           {(!notificationView||composerOptionsOpen) && agentSupports(session, "controls") &&
-            !!page?.native_id &&
+            (!!page?.native_id || !!holding) &&
             canRead && (
               <ConversationControls
                 toolbarTarget={toolbarTarget}
                 sessionId={session.id}
                 active={active}
                 busy={busy}
-                blocked={sending || resuming || sendGuard.blocking || !!stoppingTurn}
+                blocked={bindingPending || sending || resuming || sendGuard.blocking || !!stoppingTurn}
                 beforeBusyAction={canWrite && agentSupports(session, 'stopTurn') &&
-                  liveState === 'connected' && liveProgress.turn_id && page.native_id
+                  liveState === 'connected' && liveProgress.turn_id && page?.native_id
                   ? async () => {
                     const nativeId = page.native_id!;
                     await api.agent.stopTurnAndWait(session.id, liveProgress.turn_id!, nativeId);
                     return nativeId;
                   }
                   : undefined}
-                replacing={resuming || sendGuard.blocking}
+                replacing={bindingPending || resuming || sendGuard.blocking}
                 compacting={compaction.running}
                 onCompact={compaction.start}
                 onBrief={onNewConversation?expectedNativeId=>{

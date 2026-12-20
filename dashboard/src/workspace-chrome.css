@@ -284,14 +284,14 @@
   min-height: 0;
   flex: 1;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   padding: 0 5px 6px;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
 }
-.workspace-session-list .workspace-tab { min-width: 0; height: 26px; }
+.workspace-session-list .workspace-tab { min-width: 0; height: 24px; }
 .workspace-session-list .workspace-tab-button { flex: 1; max-width: none; height: 100%; }
 .workspace-session-list .workspace-tab-close { top: 50%; transform: translateY(-50%); }
 .workspace-session-list .workspace-tab:has(> .workspace-tab-close + .workspace-tab-close) {
@@ -385,7 +385,9 @@
   background: var(--bg-tertiary);
   color: var(--text-primary);
 }
-.workspace-tab[data-active="true"] > .workspace-tab-button { font-weight: 600; }
+.workspace-project-tabs .workspace-tab-button { font-weight: 400; }
+:root[data-theme="light"] .workspace-project-tabs .workspace-tab[data-active="true"] { background: #f3f4f7; }
+:root[data-theme="light"] .workspace-project-tabs .workspace-tab:not([data-active="true"]):hover { background: #f8f8fa; }
 .workspace-project-row[data-active="true"] > .workspace-project-disclosure { color: var(--text-primary); }
 .workspace-tab:not([data-active="true"]):hover { background: var(--bg-tertiary); }
 .workspace-channel-dot {
@@ -403,33 +405,33 @@
   display: flex;
   min-height: 0;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   padding: 0 5px 5px;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text-secondary) 30%, transparent) transparent;
 }
 @supports selector(::-webkit-scrollbar) {
-  .workspace-project-tabs { scrollbar-width: auto; }
+  .workspace-project-tabs { scrollbar-width: auto; scrollbar-color: auto; }
   .workspace-project-tabs::-webkit-scrollbar { width: 10px; }
   .workspace-project-tabs::-webkit-scrollbar-thumb {
     /* Leave the outer 4px clear for the navigation resize handle. */
     border: solid transparent;
     border-width: 2px 4px 2px 2px;
     border-radius: 999px;
-    background: color-mix(in srgb, var(--text-secondary) 70%, transparent) padding-box;
+    background: color-mix(in srgb, var(--text-secondary) 30%, transparent) padding-box;
   }
-  .workspace-project-tabs::-webkit-scrollbar-thumb:hover { background-color: var(--text-secondary); }
+  .workspace-project-tabs::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--text-secondary) 48%, transparent); }
 }
 .workspace-project-item { flex-shrink: 0; min-width: 0; }
-.workspace-project-row { min-width: 0; height: 28px; gap: 4px; padding-left: 2px; }
+.workspace-project-row { min-width: 0; height: 26px; gap: 4px; padding-left: 2px; }
 .workspace-project-row .workspace-tab-button { flex: 1; max-width: none; height: 100%; }
 .workspace-project-row:has(> .workspace-project-history) { padding-right: 2px; gap: 0; }
 .workspace-project-row:has(> .workspace-project-history) .workspace-tab-button {
   margin-inline: 4px;
   font-size: 12px;
-  font-weight: 600;
 }
 .workspace-project-row .workspace-project-create + .workspace-tab-close { position: static; flex: 0 0 22px; }
 :is(.workspace-project-create, .workspace-project-history) { width: 22px; height: 22px; }
@@ -446,7 +448,7 @@
 :is(.workspace-project-disclosure, .workspace-session-disclosure)[aria-expanded="true"] > svg { transform: rotate(90deg); }
 .workspace-session-disclosure, .workspace-tab-parent-link { flex: 0 0 16px; }
 .workspace-session-navigation-host {
-  margin: 2px 0 4px 12px;
+  margin: 1px 0 2px 12px;
   padding-left: 6px;
   border-left: 1px solid var(--border);
 }
@@ -469,7 +471,7 @@
 .workspace-session-navigation-host .workspace-session-search input { height: 24px; }
 .workspace-project-row:hover,
 .workspace-session-navigation-host .workspace-tab:hover {
-  box-shadow: inset 0 0 0 1px var(--border);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--border) 45%, transparent);
 }
 .workspace-session-navigation-actions { display: flex; align-items: center; margin-top: 2px; gap: 4px; }
 .workspace-session-search-toggle { margin-left: auto; }

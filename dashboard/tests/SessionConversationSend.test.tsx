@@ -135,6 +135,7 @@ describe('conversation send transaction', () => {
         costs:[{unit:'credits',amount:50,complete:true,breakdown:{input:20,cache:10,output:20,reasoning:5}}],estimated_quota_percent:0.23}},
     ]}));
     expect(await screen.findByRole('separator',{name:'新开会话'})).toBe(marker);
+    expect(screen.getByText('切换前的回答')).toBe(last);
     expect(await screen.findByText('上翻看到的旧问题')).toBeVisible();
     expect(archiveRead.mock.calls.filter(call=>call[2]==='1-a')).toHaveLength(1);
     expect(marker).toHaveTextContent('8,000 → 1,200');

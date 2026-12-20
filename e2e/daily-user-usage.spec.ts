@@ -92,23 +92,21 @@ test('daily use groups in a centered dialog and updates from another project', a
   await page.goto('/');
   const chat = page.getByRole('region',{name:'会话对话'}).filter({visible:true});
   const checkAccountOrder = async (scope: Locator) => {
-    const account = scope.locator('.conversation-active-account');
-    const context = scope.locator('.session-chat-context-panel > summary');
+    const tools = scope.locator('.session-chat-input-tools');
+    const account = tools.locator('.conversation-active-account');
     await expect(account.locator('time[datetime="' + checkedAt + '"]')).toBeVisible();
-    await expect(context).toBeVisible();
-    const time = (await account.locator('time').boundingBox())!;
-    const summary = (await context.boundingBox())!;
-    if (time.y < summary.y + summary.height && summary.y < time.y + time.height) {
-      expect(Math.abs(time.y + time.height / 2 - summary.y - summary.height / 2)).toBeLessThanOrEqual(0.5);
+    await expect(scope.locator('.session-chat-context-panel > summary')).toBeVisible();
+    const status = scope.getByLabel('Model and session status');
+    await expect(status).toBeVisible();
+    const actions = (await tools.boundingBox())!;
+    const metrics = (await status.boundingBox())!;
+    expect(metrics.y).toBeGreaterThanOrEqual(actions.y + actions.height);
+    if ((page.viewportSize()?.width ?? 0) >= 1500) {
+      const mode = (await tools.getByRole('combobox', {name:'发送模式'}).boundingBox())!;
+      const label = (await account.boundingBox())!;
+      expect(label.x).toBeGreaterThan(mode.x + mode.width);
+      expect(Math.abs(mode.y + mode.height / 2 - label.y - label.height / 2)).toBeLessThanOrEqual(1);
     }
-    await expect.poll(async () => {
-      const [status, panel] = await Promise.all([account.boundingBox(),context.boundingBox()]);
-      if (!status || !panel) return false;
-      const sameRow = status.y < panel.y + panel.height && panel.y < status.y + status.height;
-      if (!sameRow) return status.y < panel.y;
-      const gap = panel.x - status.x - status.width;
-      return gap >= -1 && ((page.viewportSize()?.width ?? 0) < 760 || gap <= 13);
-    }).toBe(true);
   };
   const reading = chat.getByRole('group',{name:'对话阅读工具'});
   const daily = chat.getByRole('group',{name:'当前用户今日用量'});

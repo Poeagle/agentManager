@@ -218,8 +218,18 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live'])test(
       const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});
       const scroll=chat.locator('.session-chat-scroll');
       const distance=()=>scroll.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop);
-      // Hold the archived chart at placeholder height until after submission.
-      const placeholder=await page.addStyleTag({content:'[data-archive-item] .mermaid-diagram{max-height:48px!important;overflow:hidden}'});
+      await scroll.locator('.mermaid-diagram-image img').evaluate(img=>(img as HTMLImageElement).decode());
+      const diagram=await scroll.locator('.mermaid-diagram').elementHandle();
+      const movement=await composer.evaluateHandle(editor=>{
+        const start=editor.getBoundingClientRect().top;
+        const result={frame:0,max:0};
+        const sample=()=>{
+          result.max=Math.max(result.max, Math.abs(editor.getBoundingClientRect().top-start));
+          result.frame=requestAnimationFrame(sample);
+        };
+        sample();
+        return result;
+      });
       await chat.getByRole('button',{name:scenario==='new'?'新开':'简要压缩',exact:true}).click();
       await expect(chat.getByRole('separator',{name:scenario==='new'?'新开会话':'简要压缩'})).toBeVisible();
       if(scenario==='new')await chat.getByRole('button',{name:'发送消息',exact:true}).click();
@@ -230,6 +240,13 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live'])test(
         await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));
       });
       await expect(chat.getByText('新会话里的草稿',{exact:true})).toBeInViewport();
+      expect(await movement.evaluate(result=>{
+        cancelAnimationFrame(result.frame);
+        return result.max;
+      })).toBeLessThanOrEqual(1);
+      expect(await figure.evaluate((node,original)=>node===original,diagram)).toBe(true);
+      // Simulate a late resize after the archive has taken over.
+      const placeholder=await page.addStyleTag({content:'[data-archive-item] .mermaid-diagram{max-height:48px!important;overflow:hidden}'});
       const before=await scroll.evaluate(el=>el.scrollHeight);
       await placeholder.evaluate(el=>el.remove());
       await expect.poll(()=>scroll.evaluate(el=>el.scrollHeight)).toBeGreaterThan(before+100);

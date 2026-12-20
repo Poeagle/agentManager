@@ -42,7 +42,7 @@ test('progress badges and folding keep metadata separate from the message conten
       userPadding: getComputedStyle(document.querySelector('.conversation-user-card')!).padding,
     };
   });
-  expect(geometry).toEqual({header:32, sidebar:232, project:28, session:26, label:'',
+  expect(geometry).toEqual({header:32, sidebar:232, project:26, session:24, label:'',
     toolWidths:[28], toolGap:2, mode:24, messageGap:'12px', userPadding:'4px 0px'});
   await expect(header).toHaveCSS('background-color','rgb(255, 255, 255)');
   const brand = header.getByRole('heading', {name: 'Agents', exact: true});
@@ -54,7 +54,7 @@ test('progress badges and folding keep metadata separate from the message conten
   expect(conversationBackground).toBe('rgb(255, 255, 255)');
   await expect(page.locator('.workspace-navigation')).toHaveCSS('background-color', conversationBackground);
   await expect(page.locator('.workspace-session-sidebar:visible').first()).toHaveCSS('background-color', conversationBackground);
-  await expect(page.locator('.workspace-session-list .workspace-tab[data-active=true]').first()).toHaveCSS('background-color','rgb(231, 233, 238)');
+  await expect(page.locator('.workspace-session-list .workspace-tab[data-active=true]').first()).toHaveCSS('background-color','rgb(243, 244, 247)');
   await expect(header.locator('.session-pane-switch [aria-pressed=true]')).toHaveCSS('color','rgb(37, 99, 235)');
   const fontSizes = await header.evaluate(el => {
     const sizes = (selector: string) => Array.from(el.querySelectorAll(selector), node => getComputedStyle(node).fontSize);
@@ -62,7 +62,7 @@ test('progress badges and folding keep metadata separate from the message conten
       modes: [...new Set(sizes('.session-pane-switch button'))]};
   });
   expect(fontSizes).toEqual({brand:['13px'], modes:['11px']});
-  await expect(chat.locator('.session-chat-editor')).toHaveCSS('font-size', '14px');
+  await expect(chat.locator('.session-chat-editor')).toHaveCSS('font-size', '13px');
   await expect(chat.locator('.conversation-user-card .session-chat-user-text').first()).toHaveCSS('font-size','12px');
   await header.screenshot({path:info.outputPath('compact-header.png')});
   await page.screenshot({path:info.outputPath('brand.png'), clip:{x:0, y:0, width:87, height:32}});
