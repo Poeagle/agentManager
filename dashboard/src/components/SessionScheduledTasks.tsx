@@ -1,3 +1,4 @@
+import { ReadingToolButton } from './ReadingToolButton';
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarClock } from 'lucide-react';
@@ -21,8 +22,8 @@ export function SessionScheduledTasks(props: Props) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   return <>
-    <button type="button" ref={trigger} className="conversation-scheduled-action" title="定时任务" aria-label="定时任务"
-      aria-haspopup="dialog" onClick={() => setOpen(true)}><CalendarClock size={14} aria-hidden="true" /></button>
+    <ReadingToolButton ref={trigger} className="conversation-scheduled-action" aria-label="定时任务"
+      aria-haspopup="dialog" onClick={() => setOpen(true)}><CalendarClock size={14} aria-hidden="true" /></ReadingToolButton>
     {open && <SessionScheduledTasksDialog {...props} onClose={() => { setOpen(false); trigger.current?.focus(); }} />}
   </>;
 }

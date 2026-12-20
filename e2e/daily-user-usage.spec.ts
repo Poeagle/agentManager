@@ -96,6 +96,7 @@ test('daily use groups in a centered dialog and updates from another project', a
     const account = tools.locator('.conversation-active-account');
     await expect(account.locator('time[datetime="' + checkedAt + '"]')).toBeVisible();
     await expect(scope.locator('.session-chat-context-panel > summary')).toBeVisible();
+    await expect(tools.getByRole('combobox', {name:'选择模型'})).toBeVisible();
     const status = scope.getByLabel('Model and session status');
     await expect(status).toBeVisible();
     const actions = (await tools.boundingBox())!;
@@ -104,7 +105,10 @@ test('daily use groups in a centered dialog and updates from another project', a
     if ((page.viewportSize()?.width ?? 0) >= 1500) {
       const mode = (await tools.getByRole('combobox', {name:'发送模式'}).boundingBox())!;
       const label = (await account.boundingBox())!;
+      const send = (await tools.locator('.session-chat-send-actions').boundingBox())!;
       expect(label.x).toBeGreaterThan(mode.x + mode.width);
+      expect(send.x).toBeGreaterThan(label.x + label.width);
+      expect(Math.abs(send.y + send.height / 2 - label.y - label.height / 2)).toBeLessThanOrEqual(1);
       expect(Math.abs(mode.y + mode.height / 2 - label.y - label.height / 2)).toBeLessThanOrEqual(1);
     }
   };

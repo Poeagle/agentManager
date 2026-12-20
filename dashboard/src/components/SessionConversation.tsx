@@ -1403,6 +1403,22 @@ export function SessionConversation({
   const channelMessages = holding?undefined:archive.current;
   const moreHistory = hasMore || (archiveEnabled && archive.query.hasNextPage);
   const archiveAnchor = useRef<{node:HTMLElement;top:number} | null>(null);
+  // Archive pagination may remove rows above the viewport. While waiting,
+  // anchor to a visible answer instead of remembering an absolute scrollTop.
+  const rememberReadingPosition = useCallback(() => {
+    const area = list.current;
+    archiveAnchor.current = null;
+    if (!area || pinned.current) return;
+    const viewport = area.getBoundingClientRect();
+    for (const node of area.querySelectorAll<HTMLElement>('.session-chat-message[data-phase="final"]')) {
+      const bounds = node.getBoundingClientRect();
+      if (bounds.top >= viewport.bottom) break;
+      if (bounds.bottom > viewport.top) {
+        archiveAnchor.current = {node, top:bounds.top};
+        break;
+      }
+    }
+  }, []);
   useLayoutEffect(() => {
     const anchor = archiveAnchor.current;
     if (anchor && anchor.node.isConnected && list.current) {
@@ -1411,7 +1427,8 @@ export function SessionConversation({
       followBottom();
     }
     archiveAnchor.current = null;
-  }, [archive.items, active, followBottom]);
+    if (active && holding) rememberReadingPosition();
+  }, [archive.items, active, holding, followBottom, rememberReadingPosition]);
 
   const loadingHistory = useRef(false);
   // A fast switch can finish before the new archive cursor arrives. Carry
@@ -2777,6 +2794,10 @@ export function SessionConversation({
     if(pendingSince && active) followBottom();
   },[pendingSince,active,followBottom]);
 
+  // Checking and sending must not wrap the toolbar onto another line.
+  const sendStatus = composer.mode !== 'batch' && (sending || sendGuard.checking) && (
+    <span className="session-chat-send-status" role="status">{sendGuard.checking ? '检查中…' : '正在发送…'}</span>
+  );
   const bindingPending = !!holding && (!page?.native_id || page.native_id !== nativeId);
   return (
     <ConversationImagePreviewRoot active={active} onOpen={navigate}>
@@ -2868,6 +2889,7 @@ export function SessionConversation({
                 if (scrollHeight - scrollTop - clientHeight < 80) pinned.current = true;
                 else if (scrollTop < lastScrollTop.current) pinned.current = false;
                 lastScrollTop.current = scrollTop;
+                if (holding) rememberReadingPosition();
               }
             }}
           >
@@ -3003,6 +3025,7 @@ export function SessionConversation({
               />
             )}
             </div>
+            {!notificationView && sendStatus}
             {observingStream && liveState === "connected" && (
               <span className="session-chat-live-label" data-state="connected" title="Event stream connected"><span>Event stream connected</span></span>
             )}
@@ -3221,9 +3244,7 @@ export function SessionConversation({
                 </span>
               )}
               <div className="session-chat-send-actions" data-pending={sending||sendGuard.checking||undefined}>
-                {composer.mode!=='batch'&&(sending||sendGuard.checking)&&<span className="session-chat-send-status" role="status">
-                  {sendGuard.checking?'检查中…':'正在发送…'}
-                </span>}
+                {notificationView && sendStatus}
                 {(!notificationView||composerOptionsOpen)&&<button
                   type="button"
                   className="session-chat-enhance"

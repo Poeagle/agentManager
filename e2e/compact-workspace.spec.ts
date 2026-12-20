@@ -165,6 +165,9 @@ test('compact workspace preserves readable labels, activity details and keyboard
     const { tasks } = await (await page.request.get(scheduledTasksUrl)).json();
     return tasks.map((task: { enabled: number }) => task.enabled).sort();
   };
+  await scheduledRow.hover();
+  const scheduledClose = (await scheduledRow.locator('.workspace-tab-close').last().boundingBox())!;
+  expect(scheduledClose.x + scheduledClose.width).toBeLessThanOrEqual(scheduledBounds.x);
   await scheduledBadge.click();
   await expect(scheduledBadge).toHaveAccessibleName('停用全部定时任务 · 并行任务 16');
   await expect(scheduledBadge).toHaveCSS('background-color', enabledBackground);
@@ -221,12 +224,26 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await expect(tab).toHaveCSS('background-color', 'rgb(243, 244, 247)');
   await sessionRows.nth(1).hover();
   await expect(sessionRows.nth(1)).toHaveCSS('background-color', 'rgb(248, 248, 250)');
+  const badges = tab.locator('.workspace-session-badges');
+  const badgeBounds = (await badges.boundingBox())!;
+  expect(bounds!.x + bounds!.width - badgeBounds.x - badgeBounds.width).toBeLessThanOrEqual(6);
+  const titleBounds = await tab.getByText('jira', {exact:true}).boundingBox();
   await tab.hover();
   expect(await tab.boundingBox()).toEqual(bounds);
+  expect(await tab.getByText('jira', {exact:true}).boundingBox()).toEqual(titleBounds);
+  await expect(badges).toBeHidden();
   const grant = tab.getByRole('button',{name:'授权 jira',exact:true});
   const close = tab.getByRole('button',{name:'关闭并永久删除 jira',exact:true});
+  for (const action of [grant, close]) {
+    await expect(action).toHaveCSS('opacity','1');
+    await expect(action.locator('svg')).toHaveCSS('color','rgb(220, 38, 38)');
+    await expect(action.locator('svg')).toHaveCSS('stroke-width','3px');
+  }
   const grantBox = (await grant.boundingBox())!;
   expect(grantBox.x + grantBox.width).toBeLessThanOrEqual((await close.boundingBox())!.x);
+  await page.mouse.move(700, 10);
+  await expect(badges).toBeVisible();
+  await expect(close).toHaveCSS('opacity','0');
   await tab.getByRole('button',{name:'jira',exact:true}).focus();
   await page.keyboard.press('Tab');
   await expect(grant).toBeFocused();
@@ -603,6 +620,7 @@ test('toggles nested agents after refresh and keeps children visible when the pa
   await expect(grandchild).toBeVisible();
 
   await parentToggle.click();
+  await parent.hover();
   await parent.getByRole('button', { name: '关闭并永久删除 委派者', exact: true }).click();
   await expect(parent).toHaveCount(0);
   await expect(child.getByTitle('由其他 agent 创建，上级当前未打开')).toBeVisible();

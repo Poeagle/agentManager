@@ -5,6 +5,19 @@ import {ConversationNavigator,ConversationReadingWorkspace,conversationOutline} 
 import type {ConversationMessage} from '../src/lib/api';
 
 describe('conversation reading controls',()=>{
+  it('shows the hovered reading action and dismisses the label without opening a panel',()=>{
+    render(<ConversationReadingWorkspace enabled active messages={[]} scroll={createRef<HTMLDivElement>()}
+      hasMore={false} loadingOlder={false} onLoadOlder={vi.fn()} onNavigate={vi.fn()}>{null}</ConversationReadingWorkspace>);
+    for (const name of ['搜索对话','交付物索引','固定章节目录']) {
+      const button = screen.getByRole('button',{name});
+      fireEvent.pointerEnter(button, {pointerType:'mouse'});
+      expect(screen.getByRole('tooltip')).toHaveTextContent(name);
+      fireEvent.keyDown(document,{key:'Escape'});
+      expect(screen.queryByRole('tooltip')).toBeNull();
+      expect(button).toHaveAttribute('aria-pressed','false');
+      fireEvent.pointerLeave(button);
+    }
+  });
   it('keeps navigation without manual reading width controls',()=>{
     const scroll=createRef<HTMLDivElement>();
     render(<ConversationReadingWorkspace active enabled scroll={scroll} messages={[]}

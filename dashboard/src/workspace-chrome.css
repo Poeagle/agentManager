@@ -294,11 +294,41 @@
 .workspace-session-list .workspace-tab { min-width: 0; height: 24px; }
 .workspace-session-list .workspace-tab-button { flex: 1; max-width: none; height: 100%; }
 .workspace-session-list .workspace-tab-close { top: 50%; transform: translateY(-50%); }
-.workspace-session-list .workspace-tab:has(> .workspace-tab-close + .workspace-tab-close) {
-  padding-inline-end: 44px;
-}
 .workspace-session-list .workspace-tab-close:has(+ .workspace-tab-close) { right: 23px; }
 .workspace-session-list .workspace-tab-close:hover { background: var(--bg-primary); }
+@media (hover: hover) {
+  .workspace-session-list .workspace-tab:has(> .workspace-tab-close) {
+    --action-end: 3px;
+    --action-width: 22px;
+    padding-inline-end: 5px;
+  }
+  .workspace-session-list .workspace-tab:has(> .workspace-tab-close + .workspace-tab-close) {
+    --action-width: 44px;
+  }
+  /* Keep the independent schedule toggle visible and clickable. */
+  .workspace-session-list .workspace-tab:has(> .workspace-session-scheduled) {
+    --action-end: 38px;
+  }
+  .workspace-session-list .workspace-session-scheduled { width: 28px; }
+  .workspace-session-list .workspace-tab > .workspace-tab-close {
+    right: var(--action-end);
+    opacity: 0;
+    transition: none;
+    pointer-events: none;
+  }
+  .workspace-session-list .workspace-tab-close:has(+ .workspace-tab-close) {
+    right: calc(var(--action-end) + 22px);
+  }
+  .workspace-session-list .workspace-tab:has(> .workspace-tab-close):not(:has(input)):is(:hover, :has(:focus-visible)) {
+    & > .workspace-tab-close {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    & > .workspace-tab-close svg { color: var(--error); stroke-width: 3; }
+    & > .workspace-tab-button { padding-inline-end: var(--action-width); }
+    & .workspace-session-badges { display: none; }
+  }
+}
 .workspace-session-empty { padding: 5px; color: var(--text-secondary); font-size: 12px; }
 .workspace-session-badges {
   display: flex;
@@ -534,6 +564,7 @@
 }
 @media (hover: none) {
   .workspace-tab-close { opacity: .65; }
+  .workspace-session-list .workspace-tab:has(> .workspace-tab-close + .workspace-tab-close) { padding-inline-end: 44px; }
 }
 @media (max-width: 639px) {
   .workspace-header { padding-inline: 4px; gap: 4px; }

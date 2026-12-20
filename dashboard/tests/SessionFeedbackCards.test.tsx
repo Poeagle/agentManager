@@ -36,9 +36,7 @@ it('opens a three-field clue in the existing feedback card without assigning a c
   const header = dialog.querySelector('header')!;
   expect(header).not.toHaveTextContent('外层滚动条反复出现');
   expect(await within(dialog).findByRole('heading', { name: '外层滚动条反复出现' })).toBeVisible();
-  fireEvent.click(within(header).getByRole('button', { name: '查看源码' }));
-  expect(dialog.querySelector('pre')).toHaveTextContent('# 外层滚动条反复出现');
-  fireEvent.click(within(header).getByRole('button', { name: '返回预览' }));
+  expect(within(dialog).queryByRole('button', { name: /查看源码|返回预览/ })).not.toBeInTheDocument();
   for (const text of ['用户重复提醒。', '布局返工。', '提交 2cfe6fa6 已补回归。']) {
     expect(await within(dialog).findByText(text)).toBeVisible();
   }

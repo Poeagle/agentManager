@@ -1,3 +1,4 @@
+import { ReadingToolButton } from './ReadingToolButton';
 import {automaticConversationContext} from '../lib/conversation-context';
 import {memo,useEffect,useId,useMemo,useRef,useState,type RefObject,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
@@ -164,11 +165,11 @@ export function ConversationReadingWorkspace({ enabled, active, messages, scroll
       {(enabled || actions) && <div ref={controls} className="conversation-reading-actions" role="group" aria-label="对话阅读工具">
         {enabled && (Object.keys(readingPanels) as ReadingPanel[]).map(kind => {
           const { action, icon: Icon } = readingPanels[kind];
-          return <button key={kind} type="button" aria-pressed={panel === kind} aria-controls={panel === kind ? panelId : undefined}
-            aria-label={action} title={action} onClick={() => {
+          return <ReadingToolButton key={kind} aria-pressed={panel === kind} aria-controls={panel === kind ? panelId : undefined}
+            aria-label={action} onClick={() => {
               setRemaining(0);
               setPanel(value => value === kind ? null : kind);
-            }}><Icon size={14} aria-hidden="true" /></button>;
+            }}><Icon size={14} aria-hidden="true" /></ReadingToolButton>;
         })}
         {actions}
       </div>}

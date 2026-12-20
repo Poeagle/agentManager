@@ -220,6 +220,12 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live'])test(
       const distance=()=>scroll.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop);
       await scroll.locator('.mermaid-diagram-image img').evaluate(img=>(img as HTMLImageElement).decode());
       const diagram=await scroll.locator('.mermaid-diagram').elementHandle();
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      if (scenario === 'brief') await page.route('**/conversation/archive?**', async route => {
+        await gate;
+        await route.continue();
+      });
       const movement=await composer.evaluateHandle(editor=>{
         const start=editor.getBoundingClientRect().top;
         const result={frame:0,max:0};
@@ -235,6 +241,19 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live'])test(
       if(scenario==='new')await chat.getByRole('button',{name:'发送消息',exact:true}).click();
       await expect.poll(()=>sent.length).toBe(1);
       const figure=scroll.locator('[data-archive-item] .mermaid-diagram');
+      if (scenario === 'brief') {
+        // The archive page omits one old question. A reader who scrolled up
+        // before it arrived should keep seeing the same answer at the same Y.
+        await expect(chat.getByText('新会话里的草稿',{exact:true})).toBeInViewport();
+        await scroll.evaluate(el=>{el.scrollTop-=600;});
+        const answer = scroll.getByText('归档前的回答 22', {exact:true});
+        await expect(answer).toBeInViewport();
+        const y = (await answer.boundingBox())!.y;
+        release();
+        await expect(figure).toBeAttached();
+        expect((await answer.boundingBox())!.y).toBeCloseTo(y, 0);
+        await scroll.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+      }
       await figure.locator('.mermaid-diagram-image img').evaluate(async img=>{
         await (img as HTMLImageElement).decode();
         await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));

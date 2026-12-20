@@ -423,6 +423,12 @@
   padding:3px 16px;
 }
 .conversation-reading-actions {display:flex;gap:3px;}
+.conversation-tool-tip {
+  position:fixed;z-index:100;pointer-events:none;
+  padding:3px 7px;border-radius:5px;white-space:nowrap;
+  font-size:12px;line-height:18px;
+  color:var(--bg-primary);background:var(--text-primary);
+}
 .conversation-reading-toolbar:has(.conversation-daily-usage) {justify-content:flex-start;gap:12px;}
 .conversation-daily-usage {display:flex;align-items:center;min-width:0;overflow:hidden;white-space:nowrap;font-variant-numeric:tabular-nums;}
 .conversation-active-account {display:flex;flex:0 1 auto;min-width:0;max-width:100%;font-size:11px;font-variant-numeric:tabular-nums;color:var(--text-primary);}
@@ -911,6 +917,7 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
   .session-chat-composer form { transition: none; }
 }
 .session-chat-input-tools {justify-content:flex-start;gap:6px;}
+.session-chat-composer form:has(.conversation-active-account:not(:empty)) {container:composer / inline-size;}
 /* Portal controls can wrap individually, keeping the send action alongside them. */
 .session-chat:not([data-presentation=notification]) .session-chat-controls-slot,
 .session-chat:not([data-presentation=notification]) .session-chat-controls-slot>div,
@@ -935,6 +942,14 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
 .conversation-toolbar .conversation-control-select select {border:0;max-width:170px;padding:2px 16px 2px 0;line-height:20px;}
 .conversation-toolbar .conversation-control-model select {max-width:min(280px,35vw);}
 .conversation-toolbar .conversation-control-select>svg {right:6px;color:var(--text-muted);}
+@container composer (min-width:740px) and (max-width:950px) {
+  .session-chat-input-tools {column-gap:4px;}
+  .conversation-active-account {margin-inline-start:4px;}
+  .conversation-toolbar .conversation-control-select,
+  .conversation-toolbar>button {gap:2px;padding-inline:0;}
+  .conversation-toolbar .conversation-control-select select {padding-right:13px;}
+  .conversation-toolbar .conversation-control-select>svg {right:0;}
+}
 .conversation-toolbar>button {color:var(--text-secondary);font-weight:500;}
 .conversation-toolbar .conversation-control-select:hover,
 .conversation-toolbar>button:hover:not(:disabled) {color:var(--accent);}

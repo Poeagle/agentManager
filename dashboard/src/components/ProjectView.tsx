@@ -1,3 +1,4 @@
+import { ReadingToolButton } from './ReadingToolButton';
 import { useWorkspaceState } from '../lib/workspace-state';
 import { useWorkspaceSessionList } from '../lib/workspace-session-list';
 import {AgentIcon} from './AgentIcon';
@@ -1515,11 +1516,11 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                         focusTarget={conversationTarget?.sessionId===term.id?conversationTarget.focus:null}
                         controlsHost={sessionControlsHost}
                         shareAction={termVisible && endedSession.can_manage_access && (endedSession.mode !== 'terminal' || agentNativeId(endedSession)) ? (
-                          <button type="button" className="conversation-share-action"
-                            aria-label="共享链接" title="共享链接" aria-haspopup="dialog"
+                          <ReadingToolButton className="conversation-share-action"
+                            aria-label="共享链接" aria-haspopup="dialog"
                             onClick={() => setSharingLinkTab({ id: term.id, label: term.customLabel || term.label })}>
                             <Link2 size={14} aria-hidden="true" />
-                          </button>
+                          </ReadingToolButton>
                         ) : undefined}
                         projectPath={projectPath} onOpenFile={handleOpenInExplorer}
                         renderTerminal={renderTerminal} resuming={resuming} resumeFailed={resumeState?.phase==='error'}

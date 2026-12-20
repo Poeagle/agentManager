@@ -72,7 +72,7 @@ export function Dialog({ title, hideTitle = false, children, onClose, busy = fal
           aria-keyshortcuts="F" title={windowAction+'（F）'} onClick={onToggleMaximized}>
           {maximized ? <Minimize2 size={15}/> : <Maximize2 size={15}/>}
         </button>}
-        <button type="button" aria-label={`关闭${title}`} disabled={busy} onClick={onClose} className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[var(--bg-secondary)] hover:bg-[var(--bg-tertiary)] disabled:opacity-40"><X className="h-4 w-4" /></button>
+        <button type="button" aria-label={`关闭${title}`} disabled={busy} onClick={onClose} className="grid h-7 w-7 shrink-0 place-items-center rounded-full only:ms-auto bg-[var(--bg-secondary)] hover:bg-[var(--bg-tertiary)] disabled:opacity-40"><X className="h-4 w-4" /></button>
       </header>
       <div className={`min-h-0 overflow-y-auto px-4 pb-4${dock||maximized?' flex flex-1 flex-col':''}`}>{children}</div>
     </div>

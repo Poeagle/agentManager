@@ -149,16 +149,12 @@ for (const agent of ['codex', 'claude']) {
         await expect(feedbackDialog.getByRole('heading', { name: '校验发布候选' })).toHaveCount(1);
         const feedbackHeader = feedbackDialog.locator('header');
         await expect(feedbackHeader).not.toContainText('校验发布候选');
-        const showSource = feedbackHeader.getByRole('button', { name: '查看源码' });
+        await expect(feedbackDialog.getByRole('button', { name: /查看源码|返回预览/ })).toHaveCount(0);
         const closeFeedback = feedbackHeader.getByRole('button', { name: '关闭校验发布候选' });
-        await expect(showSource).toBeInViewport();
         await expect(closeFeedback).toBeInViewport();
-        const sourceBounds = (await showSource.boundingBox())!;
         const closeBounds = (await closeFeedback.boundingBox())!;
-        expect(Math.abs(sourceBounds.y + sourceBounds.height / 2 - closeBounds.y - closeBounds.height / 2)).toBeLessThan(2);
-        await showSource.click();
-        await expect(feedbackDialog.locator('pre')).toContainText('# 校验发布候选');
-        await feedbackHeader.getByRole('button', { name: '返回预览' }).click();
+        const headerBounds = (await feedbackHeader.boundingBox())!;
+        expect(headerBounds.x + headerBounds.width - closeBounds.x - closeBounds.width).toBeLessThan(24);
         await expect(feedbackDialog.getByRole('heading', { name: '校验发布候选' })).toBeVisible();
         await page.keyboard.press('Escape');
         await expect(feedbackDialog).toBeHidden();
@@ -168,10 +164,16 @@ for (const agent of ['codex', 'claude']) {
         const adjacentActions = width === 390
           ? ['共享链接']
           : ['共享链接', '搜索对话', '交付物索引', '固定章节目录'];
-        for (const name of adjacentActions) {
+        for (const name of [...adjacentActions, '定时任务']) {
           const button = readingTools.getByRole('button', {name, exact: true});
           await expect(button).toBeInViewport();
           expect(Math.abs((await button.boundingBox())!.y - scheduleBounds.y)).toBeLessThan(3);
+          await button.hover();
+          const tip = page.getByRole('tooltip', {name, exact:true});
+          await expect(tip).toBeInViewport({ratio:1});
+          await expect(tip).toHaveText(name);
+          await page.mouse.move(0, 0);
+          await expect(tip).toBeHidden();
         }
         await expect(brief).toHaveCount(1);
         await expect(brief).toHaveText('简要压缩');

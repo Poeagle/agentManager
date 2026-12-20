@@ -53,6 +53,7 @@ test('closes a running or failed tab permanently with one click and only rolls u
     const close = tabs.getByRole('button', { name: `关闭并永久删除 ${label}` });
     const accepted = page.waitForResponse(response => response.request().method() === 'DELETE'
       && new URL(response.url()).pathname === `/api/sessions/${session.id}/record`);
+    await tabs.getByRole('button', { name: label, exact: true }).hover();
     await close.click();
     expect((await accepted).status()).toBe(202);
     await expect(close).toHaveCount(0);
