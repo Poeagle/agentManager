@@ -1478,3 +1478,39 @@ test('Mermaid uses one crossbar for unequal sibling cards across group boundarie
     expect.soft(await svg.locator('g.edgeLabel').allTextContents(), direction).toEqual(['管理 Pod 中的容器', '另一分支']);
   }
 });
+
+test('Mermaid keeps Chinese queue events clear of state transitions', async ({ page }) => {
+  const diagram = await routeDiagram(page);
+  const source = `stateDiagram-v2
+    [*] --> Q : 入队
+    Q --> X : 取消成功
+    Q --> W : 后台领取
+    W --> R : 文件就绪`;
+  for (const width of [390, 1152]) {
+    await page.setViewportSize({ width, height: 780 });
+    await diagram(source, width === 1152);
+    const svg = page.locator('svg');
+    await expect(svg.locator('g.edgeLabel')).toHaveCount(4);
+    const collisions = await svg.evaluate(root => {
+      root.setAttribute('style', 'max-width:100%;height:auto');
+      const labels = [...root.querySelectorAll('g.edgeLabel')].map(label => ({
+        text: label.textContent, box: label.getBoundingClientRect(),
+      }));
+      const paths = [...root.querySelectorAll<SVGPathElement>('g.edgePaths path')];
+      if (paths.length < 4) throw new Error('Missing transition paths');
+      const hits = new Set<string | null>();
+      for (const path of paths) {
+        const matrix = path.getScreenCTM()!;
+        const length = path.getTotalLength();
+        for (let i = 0; i < length; i++) {
+          const { x, y } = path.getPointAtLength(i).matrixTransform(matrix);
+          for (const { text, box } of labels) {
+            if (x > box.left && x < box.right && y > box.top && y < box.bottom) hits.add(text);
+          }
+        }
+      }
+      return [...hits];
+    });
+    expect.soft(collisions, `${width}px`).toEqual([]);
+  }
+});
