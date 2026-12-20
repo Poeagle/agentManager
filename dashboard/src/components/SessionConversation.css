@@ -430,7 +430,8 @@
 }
 .conversation-reading-toolbar:has(.conversation-daily-usage) {justify-content:flex-start;gap:12px;}
 .conversation-daily-usage {display:flex;align-items:center;min-width:0;overflow:hidden;white-space:nowrap;font-variant-numeric:tabular-nums;}
-.conversation-active-account {display:flex;flex:0 1 auto;min-width:0;max-width:100%;font-size:11px;font-variant-numeric:tabular-nums;color:var(--text-primary);}
+.conversation-session-info {display:flex;align-items:center;gap:12px;margin-inline-start:auto;max-width:100%;}
+.conversation-active-account {display:flex;min-width:0;font-size:11px;font-variant-numeric:tabular-nums;color:var(--text-primary);}
 .conversation-active-account span {font-weight:700;line-height:14px;}
 .conversation-active-account time {font-weight:400;line-height:14px;color:var(--text-primary);}
 .conversation-active-account .daily-usage-account-type {display:inline-flex;align-items:center;box-sizing:border-box;height:14px;line-height:14px;font-size:11px;font-weight:500;color:var(--text-secondary);border:0;border-radius:0;padding-inline:0;background:transparent;}
@@ -577,6 +578,8 @@
 [data-reading-focus] > .conversation-card-trigger,
 [data-reading-focus] > .conversation-card > .conversation-card-trigger {outline:2px solid color-mix(in srgb,var(--accent) 55%,transparent);outline-offset:-2px;}
 @media (max-width: 759px) {
+  .channel-reading-toolbar:has(.conversation-active-account:not(:empty)) {flex-basis:288px;}
+  .conversation-reading-toolbar:has(.conversation-active-account:not(:empty)) {flex-wrap:wrap;row-gap:4px;}
   .conversation-reading-toolbar > .conversation-daily-usage {flex:1 1 44px;min-width:44px;}
   .conversation-reading-toolbar:not(:where(.channel-reading-toolbar *)) .conversation-reading-actions:not(:has(.conversation-share-action,.conversation-scheduled-action)),
   .conversation-reading-toolbar:not(:where(.channel-reading-toolbar *)) .conversation-reading-actions button[aria-pressed],
@@ -920,7 +923,6 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
   .session-chat-composer form { transition: none; }
 }
 .session-chat-input-tools {justify-content:flex-start;gap:6px;}
-.session-chat-composer form:has(.conversation-active-account:not(:empty)) {container:composer / inline-size;}
 /* Portal controls can wrap individually, keeping the send action alongside them. */
 .session-chat:not([data-presentation=notification]) .session-chat-controls-slot,
 .session-chat:not([data-presentation=notification]) .session-chat-controls-slot>div,
@@ -945,14 +947,6 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
 .conversation-toolbar .conversation-control-select select {border:0;max-width:170px;padding:2px 16px 2px 0;line-height:20px;}
 .conversation-toolbar .conversation-control-model select {max-width:min(280px,35vw);}
 .conversation-toolbar .conversation-control-select>svg {right:6px;color:var(--text-muted);}
-@container composer (min-width:740px) and (max-width:950px) {
-  .session-chat-input-tools {column-gap:4px;}
-  .conversation-active-account {margin-inline-start:4px;}
-  .conversation-toolbar .conversation-control-select,
-  .conversation-toolbar>button {gap:2px;padding-inline:0;}
-  .conversation-toolbar .conversation-control-select select {padding-right:13px;}
-  .conversation-toolbar .conversation-control-select>svg {right:0;}
-}
 .conversation-toolbar>button {color:var(--text-secondary);font-weight:500;}
 .conversation-toolbar .conversation-control-select:hover,
 .conversation-toolbar>button:hover:not(:disabled) {color:var(--accent);}

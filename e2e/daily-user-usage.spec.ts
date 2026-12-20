@@ -93,7 +93,8 @@ test('daily use groups in a centered dialog and updates from another project', a
   const chat = page.getByRole('region',{name:'会话对话'}).filter({visible:true});
   const checkAccountOrder = async (scope: Locator) => {
     const tools = scope.locator('.session-chat-input-tools');
-    const account = tools.locator('.conversation-active-account');
+    const account = scope.locator('.conversation-reading-toolbar .conversation-active-account');
+    await expect(tools.locator('.conversation-active-account')).toHaveCount(0);
     await expect(account.locator('time[datetime="' + checkedAt + '"]')).toBeVisible();
     await expect(scope.locator('.session-chat-context-panel > summary')).toBeVisible();
     await expect(tools.getByRole('combobox', {name:'选择模型'})).toBeVisible();
@@ -102,14 +103,17 @@ test('daily use groups in a centered dialog and updates from another project', a
     const actions = (await tools.boundingBox())!;
     const metrics = (await status.boundingBox())!;
     expect(metrics.y).toBeGreaterThanOrEqual(actions.y + actions.height);
+    await expect(account).toBeInViewport({ratio:1});
+    const label = (await account.boundingBox())!;
+    const context = (await scope.locator('.session-chat-context-panel > summary').boundingBox())!;
+    expect(label.y + label.height).toBeLessThan(actions.y);
+    expect(label.height).toBeLessThanOrEqual(16);
+    expect(label.x + label.width).toBeLessThanOrEqual(context.x);
     if ((page.viewportSize()?.width ?? 0) >= 1500) {
-      const mode = (await tools.getByRole('combobox', {name:'发送模式'}).boundingBox())!;
-      const label = (await account.boundingBox())!;
-      const send = (await tools.locator('.session-chat-send-actions').boundingBox())!;
-      expect(label.x).toBeGreaterThan(mode.x + mode.width);
-      expect(send.x).toBeGreaterThan(label.x + label.width);
-      expect(Math.abs(send.y + send.height / 2 - label.y - label.height / 2)).toBeLessThanOrEqual(1);
-      expect(Math.abs(mode.y + mode.height / 2 - label.y - label.height / 2)).toBeLessThanOrEqual(1);
+      const bar = (await scope.locator('.conversation-reading-toolbar').boundingBox())!;
+      expect(label.x).toBeGreaterThan(bar.x + bar.width / 2);
+      expect(context.x - label.x - label.width).toBeLessThanOrEqual(16);
+      expect(Math.abs(context.y - label.y)).toBeLessThan(3);
     }
   };
   const reading = chat.getByRole('group',{name:'对话阅读工具'});
@@ -388,14 +392,17 @@ test('Claude wallet follows the bound session in Projects and Channels', async (
     json:{status:'available',amount:8.1067,currency:'USD',todayActualCost:1.25,checkedAt:'2026-11-09T00:00:00Z'},
   }));
   const checkWallet = async (scope:Locator, view:string) => {
-    const account = scope.locator('.conversation-active-account');
+    const account = scope.locator('.conversation-reading-toolbar .conversation-active-account');
     for (const width of [1600,390,320]) {
       await page.setViewportSize({width,height:900});
       await expect(account.getByText('Gateway')).toBeVisible();
       await expect(account.getByText('(余额 8.11)')).toBeInViewport({ratio:1});
       await expect(account.locator('time')).toBeVisible();
       await expect(scope.locator('.session-chat-context-panel > summary')).toBeInViewport({ratio:1});
-      await account.locator('..').screenshot({path:info.outputPath(`${view}-${width}.png`)});
+      const name = (await account.getByText('Gateway').boundingBox())!;
+      const time = (await account.locator('time').boundingBox())!;
+      expect(Math.abs(name.y - time.y)).toBeLessThan(3);
+      await scope.locator('.conversation-reading-toolbar').screenshot({path:info.outputPath(`${view}-${width}.png`)});
     }
   };
   await page.goto('/');

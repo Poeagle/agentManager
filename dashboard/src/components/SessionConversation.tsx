@@ -2849,22 +2849,31 @@ export function SessionConversation({
               <SessionScheduledTasks session={session} projectPath={projectPath}
                 canManage={canWrite} onNavigate={navigate} />
             </> : readingActions}
-            context={active && canRead && (!notificationView || contextEntries.length > 0) && <ConversationSessionContext
-            key={session.id}
-            entries={contextEntries}
-            records={page?.startup_context}
-            projectPath={projectPath}
-            projectId={session.project_id}
-            onNavigate={navigate}
-            status={contextEntries.length === 0 && <span className="conversation-context-status" role="status">
-              {error ? <button type="button" onClick={() => {
-                cursor.current = undefined;
-                setError('');
-                setLoading(true);
-                setRefresh(value => value + 1);
-              }}>重新读取会话上下文</button> : loading ? '正在读取会话上下文…' : '当前会话暂无可展示的上下文'}
-            </span>}
-          />}
+            context={active && canRead && (!notificationView || contextEntries.length > 0) &&
+              <div className="conversation-session-info">
+                {!notificationView && userId !== "local" && (
+                  <div className="conversation-active-account">
+                    <ActiveSessionAccountStatus session={session}/>
+                  </div>
+                )}
+                <ConversationSessionContext
+                  key={session.id}
+                  entries={contextEntries}
+                  records={page?.startup_context}
+                  projectPath={projectPath}
+                  projectId={session.project_id}
+                  onNavigate={navigate}
+                  status={contextEntries.length === 0 && <span className="conversation-context-status" role="status">
+                    {error ? <button type="button" onClick={() => {
+                      cursor.current = undefined;
+                      setError('');
+                      setLoading(true);
+                      setRefresh(value => value + 1);
+                    }}>重新读取会话上下文</button> : loading ? '正在读取会话上下文…' : '当前会话暂无可展示的上下文'}
+                  </span>}
+                />
+              </div>
+            }
           >
           <div
             ref={list}
@@ -3235,11 +3244,6 @@ export function SessionConversation({
             <div className="session-chat-input-tools">
               {notificationView&&<button type="button" className="session-chat-more" aria-label="更多回复选项" aria-expanded={composerOptionsOpen} aria-controls={`notification-composer-options-${session.id}`} onClick={()=>setComposerOptionsOpen(value=>!value)}>{composer.mode==='batch'?'批量 · 更多':'更多'}<ChevronDown size={12}/></button>}
               {(!notificationView||composerOptionsOpen)&&<div id={`notification-composer-options-${session.id}`} className="session-chat-controls-slot conversation-toolbar"><label className="conversation-control-select conversation-composer-mode"><span>模式</span><select aria-label="发送模式" value={composer.mode} disabled={sending||sendGuard.blocking||!!composer.pending} onChange={e=>persistComposer({mode:e.target.value as ComposerState['mode']})}><option value="immediate">立即发送</option><option value="batch">批量发送</option></select><ChevronDown size={12}/></label><div ref={setToolbarTarget}/></div>}
-              {active && canRead && !notificationView && userId !== "local" && (
-                <div className="conversation-active-account">
-                  <ActiveSessionAccountStatus session={session}/>
-                </div>
-              )}
               {!sending && !sendGuard.checking && (childSendHint || batchMode) && (
                 <span className="session-chat-send-hint">
                   {childSendHint ?? 'Enter 加入批量 · Ctrl+Enter 发送'}
