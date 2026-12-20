@@ -74,6 +74,22 @@ function compactSequence(diagram: SVGSVGElement, box: number[]) {
   diagram.setAttribute('viewBox', box.join(' '));
 }
 
+// Neo places state text at a fixed left inset, even for a short label on
+// a minimum-width card. Center each row, then align the whole text block.
+function centerStateLabels(diagram: SVGSVGElement) {
+  for (const node of diagram.querySelectorAll('g.node.statediagram-state')) {
+    const card = node.querySelector<SVGRectElement>(':scope > rect.basic')?.getBBox();
+    const label = node.querySelector<SVGGElement>(':scope > g.label');
+    const text = label?.querySelector('text');
+    if (!card || !label || !text || label.querySelectorAll('text').length !== 1) continue;
+    text.setAttribute('text-anchor', 'middle');
+    const bounds = text.getBBox();
+    const x = card.x + (card.width - bounds.width) / 2 - bounds.x;
+    const y = card.y + (card.height - bounds.height) / 2 - bounds.y;
+    label.setAttribute('transform', 'translate(' + x + ',' + y + ')');
+  }
+}
+
 /** SVG percentage dimensions behave differently when embedded as an image.
  * Keep the diagram's own viewBox dimensions so a narrow flowchart cannot grow
  * to the width of a document preview. */
@@ -83,7 +99,12 @@ function intrinsicSvg(svg:string, container:HTMLElement, diagramType:string, tig
   if(root.localName!=='svg'||box.length!==4||!box.every(Number.isFinite)||box[2]<=0||box[3]<=0)throw Error('图表尺寸无效');
   let blocked = { count: 0, width: 0 };
   const diagram = root as unknown as SVGSVGElement;
-  if (diagramType === 'sequence' || diagramType === 'flowchart-v2') container.append(diagram);
+  const state = diagramType === 'stateDiagram' || diagramType === 'stateDiagram-v2';
+  if (diagramType === 'sequence' || diagramType === 'flowchart-v2' || state) container.append(diagram);
+  if (state) {
+    centerStateLabels(diagram);
+    offsetFlowchartLabels(diagram, box);
+  }
   if (diagramType === 'sequence') compactSequence(diagram, box);
   if (diagramType === 'flowchart-v2') {
     joinFlowchartArrows(diagram, box, tighten, direction);
@@ -142,7 +163,7 @@ function quoteXYCategories(source: string): string {
 const compactWidth = 116;
 const wrapWidth = 140;
 
-async function layout(mermaid: Mermaid, source: string, dark: boolean, minNodeWidth: number) {
+async function layout(mermaid: Mermaid, source: string, dark: boolean, minNodeWidth: number, wrappingWidth = wrapWidth) {
   const line = dark ? '#b8c2d6' : '#53596c';
   mermaid.initialize({
     startOnLoad: false,
@@ -159,7 +180,7 @@ async function layout(mermaid: Mermaid, source: string, dark: boolean, minNodeWi
     // Depth-first cycle breaking can send a whole fan-out backwards across a subgraph.
     elk: { straightenEdges: true, cycleBreakingStrategy: /^\s*subgraph\s/im.test(source) ? 'GREEDY_MODEL_ORDER' : 'DEPTH_FIRST' },
     // Reduce the short-label minimum without wrapping long labels earlier.
-    flowchart: { minNodeWidth, wrappingWidth: wrapWidth, diagramPadding: 12 },
+    flowchart: { minNodeWidth, wrappingWidth, diagramPadding: 12 },
     themeCSS: `
       .flowchart-link { stroke: ${line}; }
       .marker.flowchart-v2 { stroke: ${line}; fill: ${line}; }
@@ -177,7 +198,20 @@ async function layout(mermaid: Mermaid, source: string, dark: boolean, minNodeWi
     const result = await mermaid.render(`octoally-mermaid-${++sequence}`, source, container);
     if (result.svg.length > 2 * 1024 * 1024) throw new MermaidSourceError('图表过大，请拆分后查看。');
     const direction = source.match(/^\s*(?:flowchart|graph)\s+(LR|RL|TD|TB|BT)\b/im)?.[1].toUpperCase();
-    return intrinsicSvg(result.svg, container, result.diagramType, minNodeWidth === compactWidth, direction);
+    const rendered = intrinsicSvg(result.svg, container, result.diagramType, minNodeWidth === compactWidth, direction);
+    // A short numeric suffix may wrap one digit onto a line of its own.
+    // Retry once with space for the suffix, leaving explicit breaks intact.
+    let extra = 0;
+    if (direction && wrappingWidth === wrapWidth) {
+      for (const row of container.querySelectorAll<SVGTSpanElement>('g.node text > tspan + tspan')) {
+        const prefix = row.previousElementSibling?.textContent?.match(/\d+$/)?.[0];
+        const suffix = row.textContent ?? '';
+        if (prefix && /^\d{1,4}$/.test(suffix) && source.includes(prefix + suffix)) {
+          extra = Math.max(extra, Math.ceil(row.getComputedTextLength()) + 4);
+        }
+      }
+    }
+    return { ...rendered, extra };
   } finally {
     container.remove();
   }
@@ -185,12 +219,14 @@ async function layout(mermaid: Mermaid, source: string, dark: boolean, minNodeWi
 
 async function draw(mermaid: Mermaid, source: string, dark: boolean) {
   let best = await layout(mermaid, source, dark, compactWidth);
+  const wrappingWidth = wrapWidth + Math.min(48, best.extra);
+  if (best.extra) best = await layout(mermaid, source, dark, compactWidth, wrappingWidth).catch(() => best);
   // If a label cannot move clear of a line, retry with standard spacing,
   // then allow one extra label width. Prefer the smaller layout on ties.
   const extra = Math.min(wrapWidth, Math.ceil(best.blocked.width));
   for (const width of [wrapWidth, wrapWidth + extra]) {
     if (!best.blocked.count) break;
-    const candidate = await layout(mermaid, source, dark, width).catch(() => null);
+    const candidate = await layout(mermaid, source, dark, width, wrappingWidth).catch(() => null);
     if (!candidate) break;
     if (candidate.blocked.count < best.blocked.count) best = candidate;
   }

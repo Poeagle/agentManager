@@ -83,7 +83,7 @@ export function offsetFlowchartLabels(root: SVGSVGElement, viewBox: number[]) {
     const parent = layer.parentElement!;
     const clusters = parent.querySelectorAll<SVGGElement>(':scope > g.clusters > g.cluster:not([transform])');
     if (!labels.length && !clusters.length) continue;
-    const routes = new Map([...parent.querySelectorAll(':scope > g.edgePaths > path.flowchart-link[data-points]')]
+    const routes = new Map([...parent.querySelectorAll(':scope > g.edgePaths > path:is(.flowchart-link,.transition)[data-points]')]
       .map(path => [path.getAttribute('data-id'), segments(JSON.parse(atob(path.getAttribute('data-points')!)))]));
     const nodes = parent.querySelectorAll<SVGGElement>(':scope > g.nodes > g.node[transform]');
     const obstacles = [...nodes].map(node => measure(node).box);

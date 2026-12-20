@@ -11,7 +11,7 @@ export function measureLayout(parent: Element) {
   return { cards, nodes: cards.map(card => card.box), frames };
 }
 
-function contains(box: Box, p: Point) {
+export function contains(box: Box, p: Point) {
   return p.x >= box.x - 0.1 && p.x <= box.x + box.width + 0.1
     && p.y >= box.y - 0.1 && p.y <= box.y + box.height + 0.1;
 }

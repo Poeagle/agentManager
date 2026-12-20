@@ -1266,3 +1266,179 @@ test('Mermaid keeps compatible joins clear across directions and preserves disti
   expect(different.tips).toHaveLength(3);
   await expect(page.locator('g.edgeLabel')).toHaveText(['x','y']);
 });
+
+const eventpollSource = `flowchart TB
+    subgraph EP[内核中的 eventpoll 对象]
+        direction LR
+        R[红黑树 rbr]
+        L[就绪链表 rdllist]
+        W[等待队列 wq]
+    end
+
+    R --> E1[epitem 1]
+    R --> E2[epitem 2]
+    R --> E3[epitem 3]
+
+    E1 --> S1[Socket 1]
+    E2 --> S2[Socket 2]
+    E3 --> S3[Socket 3]
+
+    L -->|引用就绪项| E3
+    W --> T[正在睡眠的应用线程]
+
+    style R fill:#dbeafe,stroke:#2563eb,color:#111
+    style L fill:#dcfce7,stroke:#16a34a,color:#111
+    style W fill:#fef3c7,stroke:#d97706,color:#111
+    style E3 fill:#dcfce7,stroke:#16a34a,color:#111
+    style S3 fill:#dcfce7,stroke:#16a34a,color:#111`;
+
+const epollSource = `flowchart TB
+    subgraph U[用户空间]
+        A[DolphinDB 网络线程]
+    end
+
+    subgraph K[Linux 内核]
+        subgraph EP[epoll 实例]
+            B["监听集合 · 红黑树<br/>1、2、3、……、10000"]
+            C["就绪链表<br/>3 → 57 → 892"]
+        end
+
+        S1[Socket 1]
+        S2[Socket 2]
+        S3[Socket 3]
+        S4[Socket 57]
+        S5[Socket 892]
+        S6[Socket 10000]
+
+        S3 -->|就绪通知| C
+        S4 -->|就绪通知| C
+        S5 -->|就绪通知| C
+    end
+
+    A -->|epoll_ctl 注册监听| B
+    C -->|epoll_wait 返回就绪事件| A
+
+    style B fill:#dbeafe,stroke:#2563eb,color:#111
+    style C fill:#dcfce7,stroke:#16a34a,color:#111
+    style S3 fill:#dcfce7,stroke:#16a34a,color:#111
+    style S4 fill:#dcfce7,stroke:#16a34a,color:#111
+    style S5 fill:#dcfce7,stroke:#16a34a,color:#111`;
+
+test('Mermaid keeps shared targets level and separates the labelled reference from the fan-out', async ({page}, info) => {
+  const diagram = await routeDiagram(page);
+  for (const dark of [false, true]) {
+    const {centers, tips, starts} = await diagram(eventpollSource, dark);
+    const svg = page.locator('svg');
+    if (dark) await svg.evaluate(root => root.setAttribute('style','background:#111113'));
+    await svg.screenshot({path:info.outputPath(dark ? 'eventpoll-dark.png' : 'eventpoll.png')});
+    const [tree, list, queue, ...rest] = centers;
+    expect.soft(tree.x).toBeLessThan(list.x);
+    expect.soft(list.x).toBeLessThan(queue.x);
+    for (const i of [0, 1, 2]) {
+      expect.soft(rest[i].y).toBeCloseTo(rest[0].y);
+      expect.soft(rest[i+3].y).toBeCloseTo(rest[3].y);
+      expect.soft(rest[i].x).toBeCloseTo(rest[i+3].x);
+      if (i) expect.soft(rest[i].x).toBeGreaterThan(rest[i-1].x);
+    }
+    expect.soft(tips).toHaveLength(8);
+    expect.soft(starts.slice(0,3).filter(p => !p.connected)).toHaveLength(1);
+    expect.soft(tips.filter(t => Math.abs(t.x - rest[2].x) < 70 && t.y < rest[2].y && t.y > rest[2].y - 32)).toHaveLength(2);
+    expect.soft(await svg.locator('g.edgeLabel').allTextContents()).toEqual(['引用就绪项']);
+    expect.soft(await svg.locator('g.edgeLabel rect.background').count()).toBe(0);
+    if (!dark) await checkChartExports(page, eventpollSource, 'eventpoll', info.outputPath('eventpoll'));
+  }
+});
+
+test('Mermaid keeps disconnected peers ordered and routes bypass edges separately from a nested join', async ({page}, info) => {
+  const diagram = await routeDiagram(page);
+  for (const dark of [false, true]) {
+    const {centers, tips, joins, lines} = await diagram(epollSource, dark);
+    const svg = page.locator('svg');
+    if (dark) await svg.evaluate(root => root.setAttribute('style','background:#111113'));
+    await svg.screenshot({path:info.outputPath(dark ? 'epoll-dark.png' : 'epoll.png')});
+    const positions = centers.slice(3).map(n => n.x);
+    expect.soft(positions).toEqual([...positions].sort((a,b) => a-b));
+    expect.soft(lines[1]).toBe(2);
+    expect.soft(tips).toHaveLength(3);
+    expect.soft(joins).toEqual([true,true]);
+    expect.soft(await svg.locator('g.edgeLabel').allTextContents()).toEqual(['就绪通知','epoll_ctl 注册监听','epoll_wait 返回就绪事件']);
+    expect.soft(await svg.locator('path[aria-label="就绪通知"]').count()).toBe(3);
+    if (!dark) await checkChartExports(page, epollSource, 'epoll', info.outputPath('epoll'));
+  }
+});
+
+test('Mermaid centers state card text and keeps transition labels off the lines', async ({page}, info) => {
+  const diagram = await routeDiagram(page);
+  const source = `stateDiagram-v2
+    state "运行中" as Running
+    state "等待网络数据" as Blocked
+    state "就绪，等待 CPU" as Ready
+    Running --> Blocked : recv 无数据
+    Blocked --> Ready : 网络数据到达
+    Running --> Ready : 时间片用完
+    Ready --> Running : CPU 调度`;
+  for (const [name, chart, dark] of [
+    ['states', source, false], ['states-dark', source, true],
+    ['states-lines', source.replace('运行中','运行中<br/>使用 CPU'), false],
+  ] as const) {
+    await diagram(chart, dark);
+    const svg = page.locator('svg');
+    if (dark) await svg.evaluate(root => root.setAttribute('style','background:#111113'));
+    await svg.screenshot({path:info.outputPath(name + '.png')});
+    const offsets = await svg.locator('g.statediagram-state').evaluateAll(cards => cards.flatMap(card => {
+      const rect = card.querySelector('rect.basic')!.getBoundingClientRect();
+      const text = card.querySelector('text')!.getBoundingClientRect();
+      const rows = [...card.querySelectorAll('text > tspan')];
+      return [text.top + text.height / 2 - rect.top - rect.height / 2, ...rows.map(row => {
+        const line = row.getBoundingClientRect();
+        return line.left + line.width / 2 - rect.left - rect.width / 2;
+      })];
+    }));
+    expect.soft(offsets).toHaveLength(name === 'states-lines' ? 7 : 6);
+    for (const d of offsets) expect.soft(Math.abs(d)).toBeLessThan(1);
+    await expect(svg.locator('g.edgeLabel')).toHaveCount(4);
+    expect.soft(await svg.locator('g.edgeLabel rect.background').count()).toBe(0);
+    if (name === 'states') {
+      writeFileSync(info.outputPath('states.mmd'), source);
+      writeFileSync(info.outputPath('states.svg'), await svg.evaluate(root => new XMLSerializer().serializeToString(root)));
+    }
+  }
+});
+
+test('Mermaid keeps group titles and branch labels readable after changing direction', async ({page}) => {
+  const diagram = await routeDiagram(page);
+  await page.setViewportSize({width:390, height:780});
+  for (const direction of ['TB','BT','LR','RL']) {
+    for (const source of [eventpollSource, epollSource]) {
+      const {tips} = await diagram(source.replace('TB', direction), true);
+      const svg = page.locator('svg');
+      expect.soft(tips).toHaveLength(source === epollSource ? 3 : 8);
+      const conflicts = await svg.evaluate(root => {
+        root.setAttribute('style', 'max-width:100%;height:auto');
+        const failures: string[] = [];
+        const labels = [...root.querySelectorAll('g.cluster-label, g.edgeLabel, g.node')];
+        const obstacles = labels.map(item => item.getBoundingClientRect());
+        for (const title of root.querySelectorAll('g.cluster-label')) {
+          const frame = title.parentElement!.querySelector('rect')!.getBoundingClientRect();
+          const box = title.getBoundingClientRect();
+          if (box.left < frame.left || box.top < frame.top || box.bottom > frame.bottom || box.right > frame.right)
+            failures.push(title.textContent + ' outside frame');
+        }
+        for (const path of root.querySelectorAll<SVGPathElement>('path.flowchart-link')) {
+          const matrix = path.getScreenCTM()!;
+          const length = path.getTotalLength();
+          for (let i = 1; i < length; i += 2) {
+            const {x,y} = path.getPointAtLength(i).matrixTransform(matrix);
+            const hit = obstacles.findIndex(b => x > b.left + 0.1 && x < b.right - 0.1 && y > b.top + 0.1 && y < b.bottom - 0.1);
+            if (hit < 0) continue;
+            failures.push(path.id + ' through ' + labels[hit].textContent);
+            break;
+          }
+        }
+        return failures;
+      });
+      expect.soft(conflicts, direction).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    }
+  }
+});

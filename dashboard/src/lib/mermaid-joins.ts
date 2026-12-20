@@ -1,3 +1,4 @@
+import { alignLayers } from './mermaid-layers';
 import { joinRank, measureLayout, orderPeers, straighten, type Layout } from './mermaid-ranks';
 import { fitDecisions } from './mermaid-decisions';
 import { routeFeedback } from './mermaid-feedback';
@@ -12,6 +13,7 @@ export type Route = {
   plain?: boolean;
   twoWay?: boolean;
   changed?: boolean;
+  separateInlet?: boolean;
   outside?: boolean;
   source?: Route;
   target?: Route;
@@ -39,7 +41,7 @@ function joinSide(layout: Layout, routes: Route[], endpoint: Endpoint, [horizont
     return !route[endpoint] && end && prev && near(depth(end), 0) && Math.abs(end[across] - center) < halfSpan
       && near(end[across], prev[across]) && depth(prev) > 0;
   });
-  if (branches.length < 2) return;
+  if (branches.length < 2 || (endpoint === 'target' && branches.some(r => r.separateInlet))) return;
   const plain = branches.filter(r => r.plain);
   if (plain.length >= 2 && joinRank(layout, routes, plain, endpoint, horizontal, direction, face, center, halfSpan)) return;
   if (plain.length !== branches.length) return;
@@ -247,11 +249,13 @@ export function joinFlowchartArrows(root: SVGSVGElement, box: number[], tighten:
       && root.querySelectorAll('path.flowchart-link').length === routes.length;
     const attach = simple && !root.querySelector('g.cluster') && root.querySelector('g.node polygon') ? fitDecisions(root, routes, direction) : undefined;
     const outside = simple && !attach && routeFeedback(root, routes, direction);
-    const layout = measureLayout(layer.parentElement!);
+    let layout = measureLayout(layer.parentElement!);
+    const aligned = simple && !outside && !attach && alignLayers(layer.parentElement!, layout, routes, direction);
+    if (aligned) layout = measureLayout(layer.parentElement!);
     const grouped = direction && layout.frames.length && !outside && !attach
       && root.querySelectorAll('path.flowchart-link').length === routes.length;
     const horizontal = direction === 'LR' || direction === 'RL';
-    if (grouped) orderPeers(layout, routes, horizontal);
+    if (grouped && !aligned) orderPeers(layout, routes, horizontal);
     const sides: Side[] = [];
     for (const { group: node } of layout.cards) {
       if (node.transform.baseVal.numberOfItems !== 1) continue;
@@ -274,7 +278,7 @@ export function joinFlowchartArrows(root: SVGSVGElement, box: number[], tighten:
     if (!compact && !outside && !routes.some(route => route.changed || route.source || route.target)) continue;
     const segments = routes.flatMap(route => route.points.slice(1).map((to, i) => ({ route, from: route.points[i], to })));
     for (const route of routes) if (compact || outside || route.changed || route.source || route.target) draw(route, segments, compact || !!outside);
-    if (outside || attach) {
+    if (outside || attach || aligned) {
       const bounds = root.getBBox();
       box.splice(0, 4, bounds.x - 12, bounds.y - 12, bounds.width + 24, bounds.height + 24);
       root.setAttribute('viewBox', box.join(' '));
