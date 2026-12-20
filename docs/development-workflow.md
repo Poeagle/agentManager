@@ -45,6 +45,15 @@ Bug 修复应在能稳定复现问题的最低合理层添加测试。测试必�
 
 涉及权限或读数格式时，开始实现前定位受影响的组件夹具、用户可见断言和专项回归入口，随实现同步更新。用权限实际不同的角色验收，读数详情、摘要和操作回执分别断言。共享对话工具栏要在实际 Projects 和 Channels 页面各核对桌面与窄屏，涵盖会话切换或刷新。对应入口和附件的现场验收见[测试约定](testing.md#targeted-delivery-checks)。
 
+### 会话断连的只读诊断
+
+使用只读连接，把目标会话 ID 绑定到 `?`。先查会话状态、环境和更新时间，进程和 Socket 只核对存在性。仅在需要核对端口时执行第二条。读取 `settings.value` 必须按已确认安全的键限定范围，避免将整表、配置对象、凭据或密文写入工具输出。
+
+```sql
+SELECT status, agent_environment_id, updated_at FROM sessions WHERE id = ?;
+SELECT value FROM settings WHERE key = 'server_port';
+```
+
 ### 内置提示词与 Skill
 
 - **运行提示写原则。** 按「职责与授权、判断条件、结果约定」排序，只保留每轮必需的规则。安全约束、权限和回执语义在实际调用边界执行。

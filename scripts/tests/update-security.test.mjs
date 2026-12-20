@@ -141,3 +141,24 @@ for (const healthy of [true, false]) {
     assert.equal(readdirSync(dir).filter(name => name.startsWith('agentmanager-deploy-backup.')).length, healthy ? 0 : 1);
   });
 }
+
+test('documented disconnect diagnostics isolate the target session and public port', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec(`CREATE TABLE sessions(id, status, agent_environment_id, updated_at, task);
+      INSERT INTO sessions VALUES ('target','running','env','now','private'), ('other','idle','other','then','other');
+      CREATE TABLE settings(key, value);
+      INSERT INTO settings VALUES ('server_port','43100'), ('provider','excluded');
+      PRAGMA query_only = ON;`);
+    const guide = readFileSync(join(rootDir, 'docs/development-workflow.md'), 'utf8');
+    const queries = guide.split('### 会话断连的只读诊断')[1].match(/```sql\n([^`]+)```/)[1].split(';').map(sql => sql.trim()).filter(Boolean);
+    assert.equal(queries.length, 2);
+    assert.deepEqual(db.prepare(queries[0]).all('target').map(row => ({ ...row })), [
+      { status: 'running', agent_environment_id: 'env', updated_at: 'now' },
+    ]);
+    assert.deepEqual(db.prepare(queries[1]).all().map(row => ({ ...row })), [{ value: '43100' }]);
+  } finally {
+    db.close();
+  }
+});
