@@ -1,0 +1,107 @@
+/* Web design suggestions. Apply to a container, not the host application. */
+.apple-ui {
+  color-scheme: light;
+  --ui-bg: #f2f2f7;
+  --ui-surface: #ffffff;
+  --ui-text: #1d1d1f;
+  --ui-muted: #5d5d66;
+  --ui-accent: #005ec9;
+  --ui-on-accent: #ffffff;
+  --ui-danger: #b42320;
+  --ui-series: #0071e3;
+  --ui-compare: #8046bc;
+  --ui-fill: #e6e6ec;
+  --ui-rule: #d6d6de;
+  --ui-radius: 1.375rem;
+  --ui-control: .625rem;
+  --ui-gap: clamp(1rem, 4vw, 2rem);
+  font: 1.0625rem/1.5 -apple-system, BlinkMacSystemFont, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: var(--ui-text);
+  background: var(--ui-bg);
+  overflow-wrap: anywhere;
+}
+@supports (color: light-dark(black, white)) {
+  .apple-ui {
+    color-scheme: light dark;
+    --ui-bg: light-dark(#f2f2f7, #000000);
+    --ui-surface: light-dark(#ffffff, #1c1c1e);
+    --ui-text: light-dark(#1d1d1f, #f5f5f7);
+    --ui-muted: light-dark(#5d5d66, #b5b5bf);
+    --ui-accent: light-dark(#005ec9, #78bcff);
+    --ui-on-accent: light-dark(#ffffff, #001d36);
+    --ui-danger: light-dark(#b42320, #ff9087);
+    --ui-series: light-dark(#0071e3, #55adff);
+    --ui-compare: light-dark(#8046bc, #c5a1ff);
+    --ui-fill: light-dark(#e6e6ec, #343438);
+    --ui-rule: light-dark(#d6d6de, #46464b);
+  }
+  .apple-ui[data-theme="light"] { color-scheme: light; }
+  .apple-ui[data-theme="dark"] { color-scheme: dark; }
+}
+.apple-ui :where(h1, h2, p) { margin: 0; }
+.apple-ui h1 { font-size: 2.125rem; line-height: 1.18; letter-spacing: -.025em; }
+.apple-ui h2 { font-size: 1.375rem; line-height: 1.3; font-weight: 600; }
+.apple-ui .ui-caption { color: var(--ui-muted); font-size: .8125rem; }
+.apple-ui .ui-number { font-variant-numeric: tabular-nums; }
+.apple-ui .ui-group { background: var(--ui-surface); border-radius: var(--ui-radius); padding: var(--ui-gap); }
+.apple-ui .ui-row { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; justify-content: space-between; }
+.apple-ui :where(a, summary) { color: var(--ui-accent); cursor: pointer; }
+.apple-ui button {
+  font: inherit;
+  font-size: .9375rem;
+  font-weight: 600;
+  min-height: 2.75rem;
+  padding: .5rem 1rem;
+  background: var(--ui-fill);
+  color: var(--ui-text);
+  border: 0;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.apple-ui button.ui-primary { background: var(--ui-accent); color: var(--ui-on-accent); }
+.apple-ui button:disabled { opacity: .55; cursor: not-allowed; }
+.apple-ui button:enabled:active { transform: scale(.98); }
+.apple-ui .ui-segments { display: inline-flex; flex-wrap: wrap; padding: .2rem; border-radius: .825rem; background: var(--ui-fill); }
+.apple-ui .ui-segments label { flex: 1 0 auto; position: relative; }
+.apple-ui .ui-segments input { position: absolute; margin: 0; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.apple-ui .ui-segments span {
+  display: grid;
+  place-items: center;
+  min-height: 2.75rem;
+  padding-inline: .875rem;
+  font-size: .9375rem;
+  border-radius: var(--ui-control);
+}
+.apple-ui .ui-segments input:checked + span {
+  background: var(--ui-surface);
+  font-weight: 650;
+  box-shadow: 0 1px 4px #0002;
+}
+.apple-ui :focus-visible, .apple-ui .ui-segments input:focus-visible + span {
+  outline: 3px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+.apple-ui .ui-glass { background: var(--ui-surface); border-radius: var(--ui-radius); }
+@supports (backdrop-filter: blur(16px)) and (background: color-mix(in srgb, white, transparent)) {
+  @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
+    .apple-ui .ui-glass {
+      background: color-mix(in srgb, var(--ui-surface) 90%, transparent);
+      backdrop-filter: blur(16px) saturate(140%);
+      box-shadow: 0 2px 12px #0002;
+    }
+  }
+}
+@media (hover: hover) {
+  .apple-ui :where(button:enabled, summary):hover { text-decoration: underline; }
+  .apple-ui .ui-segments label:hover { text-decoration: underline; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .apple-ui :where(button, .ui-segments span) { transition: background-color 150ms ease, transform 150ms ease; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .apple-ui button:enabled:active { transform: none; }
+}
+@media (forced-colors: active) {
+  .apple-ui .ui-segments input:checked + span, .apple-ui button { outline: 1px solid ButtonText; }
+  .apple-ui .ui-segments input:checked + span { text-decoration: underline; }
+}

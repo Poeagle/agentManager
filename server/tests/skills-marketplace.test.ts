@@ -156,7 +156,14 @@ describe('Skill marketplace packages', () => {
       expect.objectContaining({ source: 'builtin', id: 'agent-docs' }),
       expect.objectContaining({ source: 'builtin', id: 'project-workflow-bootstrap' }),
       expect.objectContaining({ source: 'builtin', id: 'visualization-design' }),
+      expect.objectContaining({ source: 'builtin', id: 'ui-design' }),
     ]) });
+    const design = library + '/builtin/ui-design';
+    const assets = (await call(design)).json().files;
+    expect(assets).toEqual(expect.arrayContaining(['assets/apple.css', 'assets/activity.html', 'scripts/contrast.mjs']));
+    const preview = await call(design + '?file=assets%2Fapple.css');
+    expect(preview.json().content).toContain('.apple-ui');
+    expect((await call(design + '?file=..%2Fagent-docs%2FSKILL.md')).statusCode).toBe(404);
     expect((await call(market + 'project-1')).json().skills[0].installed).toBe(false);
     const install = () => app.inject({
       method: 'POST',

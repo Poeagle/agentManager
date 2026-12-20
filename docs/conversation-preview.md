@@ -155,6 +155,8 @@ agent 工具栏提供“重载 agent”，先确认中断当前运行，再仅�
 
 内置 [visualization-design](../server/src/data/agent-skills/visualization-design/SKILL.md) 为问答提供图表选型、图形含义、布局与多图组织指引。可以直接描述希望看懂的关系，或指定图形和阅读场景。见[同一材料的多种画法](../server/src/data/agent-skills/visualization-design/references/examples.md)。
 
+流程图合并入口、出口前按[图表精简与样式验收](../server/src/data/agent-skills/visualization-design/references/diagram.md)核对路径。设计或审查界面时，内置 [ui-design](../server/src/data/agent-skills/ui-design/SKILL.md) 提供[苹果风格的组件与样式](../server/src/data/agent-skills/ui-design/references/apple.md)、浅深主题示例和对比度检查。两项 Skill 可配合生成报表，样式限定在交付页面内，现有对话主题保持不变。
+
 文件预览、Markdown 可视编辑器、项目对话和平台 AI 回复支持 Mermaid 代码块；未标注语言但以 `flowchart TD` 等图表声明开头的代码块也可识别。图表可查看或复制源码、点击放大。渲染模块加载失败时，页面自动尝试一次同版本的本地独立渲染包，多张图表共用加载结果。仍无法加载时保留源码并提供「重试绘图」，不会自动刷新页面。语法错误会提示检查源码，解析器提供行号时显示对应位置。普通代码保持原样。渲染器按需加载，在浏览器本地生成 SVG 图片，不执行图表脚本或加载外部图片。可视编辑器中可展开“编辑图表源码”，打开文件不自动改写或保存内容。
 
 XY 图表支持 `xychart` 和 `xychart-beta`。渲染时为横轴分类列表中未加引号的中文等标签补上引号，源码查看、复制和下载保留原文。普通正交连线的流程图按文字宽高调整判断菱形，独占一层时同步收紧留白，分支按调整后的菱形边界连接。

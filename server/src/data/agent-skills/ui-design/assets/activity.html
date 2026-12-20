@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>任务完成情况 · 示例数据</title>
+<link rel="stylesheet" href="apple.css">
+<style>
+  body { margin: 0; }
+  main { max-width: 45rem; margin: auto; padding: clamp(1rem, 6vw, 3.5rem) 4vw; }
+  header { margin-bottom: 1.25rem; }
+  .apple-ui header p { margin-bottom: .25rem; }
+  .apple-ui #theme { width: 2.75rem; padding: 0; display: grid; place-items: center; }
+  .period { color: var(--ui-muted); font-size: .9375rem; }
+  .total { font-weight: 650; font-size: 2.75rem; line-height: 1.25; letter-spacing: -.03em; }
+  .unit { margin-inline-start: .35rem; }
+  .ui-group { container-type: inline-size; }
+  .chart { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); margin: 1.25rem 0 1rem; }
+  .column { display: grid; text-align: center; gap: .5rem; }
+  .plot { height: clamp(9rem, 30vw, 13rem); display: flex; flex-direction: column; align-items: center; justify-content: flex-end; border-bottom: 1px solid var(--ui-rule); }
+  .bar { background: var(--ui-series); height: var(--amount); width: min(56%, 3.25rem); border-radius: .5rem .5rem 0 0; }
+  .value { margin-bottom: .25rem; font-size: .9375rem; font-weight: 600; }
+  .day { color: var(--ui-muted); font-size: .875rem; }
+  .insight { padding: 1rem 0; border-bottom: 1px solid var(--ui-rule); }
+  summary { padding-top: 1rem; min-height: 2rem; font-size: .9375rem; }
+  table { width: 100%; border-collapse: collapse; font-size: .9375rem; }
+  td, th { text-align: start; padding: .625rem 0; border-bottom: 1px solid var(--ui-rule); }
+  tr > :last-child { text-align: end; }
+  @container (max-width: 21rem) { .ui-segments { width: 100%; } }
+  @container (max-width: 15rem) {
+    .chart { display: block; }
+    .column { display: flex; align-items: center; margin-block: .25rem; }
+    .plot { flex: 1; flex-direction: row-reverse; height: 2rem; border: none; gap: .25rem; }
+    .bar { height: 1rem; width: var(--amount); border-radius: 0 .25rem .25rem 0; }
+    .day { order: -1; }
+    .value { margin: 0; }
+  }
+  @media (forced-colors: active) { .bar { background: CanvasText; } }
+</style>
+</head>
+<body class="apple-ui">
+<main>
+  <header class="ui-row">
+    <div><p class="ui-caption">2026 年 12 月 · 示例数据</p><h1>任务完成情况</h1></div>
+    <button id="theme" aria-label="切换外观">
+      <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7">
+        <circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor"/>
+      </svg>
+    </button>
+  </header>
+  <section class="ui-group ui-number" aria-label="每周完成量">
+    <div class="ui-row">
+      <div aria-live="polite" aria-atomic="true">
+        <p class="period" id="period"></p>
+        <span class="total" id="total"></span><span class="unit">项</span>
+      </div>
+      <div class="ui-segments" role="radiogroup" aria-label="统计周次">
+        <label><input type="radio" name="week" value="0"><span>上周</span></label>
+        <label><input type="radio" name="week" value="1" checked><span>本周</span></label>
+      </div>
+    </div>
+    <div class="chart" role="img" id="chart"></div>
+    <p class="insight" id="insight"></p>
+    <details>
+      <summary>每日明细</summary>
+      <table aria-label="每日完成量">
+        <thead><tr><th scope="col">日期</th><th scope="col">完成（项）</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </details>
+  </section>
+</main>
+<script>
+  const weeks = [[8, 12, 10, 16, 18, 6, 4], [12, 16, 11, 21, 17, 9, 6]];
+  const days = [...'一二三四五六日'];
+  const byId = id => document.getElementById(id);
+  const system = matchMedia('(prefers-color-scheme: dark)');
+  function isDark() {
+    return document.body.dataset.theme ? document.body.dataset.theme === 'dark' : system.matches;
+  }
+  function labelTheme() {
+    byId('theme').setAttribute('aria-label', isDark() ? '切换到浅色' : '切换到深色');
+  }
+  byId('theme').onclick = () => {
+    document.body.dataset.theme = isDark() ? 'light' : 'dark';
+    labelTheme();
+  };
+  system.addEventListener('change', labelTheme);
+  labelTheme();
+
+  function render() {
+    const week = Number(document.querySelector('input:checked').value);
+    const values = weeks[week];
+    const start = 7 + week * 7;
+    const peak = Math.max(...values);
+    const scale = Math.max(...weeks.flat());
+    byId('period').textContent = '12 月 ' + start + ' 日至 ' + (start + 6) + ' 日';
+    byId('total').textContent = values.reduce((sum, n) => sum + n, 0);
+    byId('insight').textContent = '周' + days[values.indexOf(peak)] + '完成最多，共 ' + peak + ' 项。';
+    byId('chart').setAttribute('aria-label', values.map((n, i) => '周' + days[i] + ' ' + n + ' 项').join('，'));
+    byId('chart').innerHTML = values.map((n, i) =>
+      '<div class="column"><div class="plot"><span class="value">' + n + '</span>' +
+      '<div class="bar" style="--amount:' + n / scale * 75 + '%"></div></div>' +
+      '<span class="day">周' + days[i] + '</span></div>').join('');
+    byId('rows').innerHTML = values.map((n, i) =>
+      '<tr><th scope="row">12 月 ' + (start + i) + ' 日</th><td>' + n + '</td></tr>').join('');
+  }
+  document.querySelector('.ui-segments').onchange = render;
+  render();
+</script>
+</body>
+</html>

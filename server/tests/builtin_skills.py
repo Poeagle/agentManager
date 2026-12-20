@@ -20,7 +20,7 @@ import workflow
 
 class Builtins(unittest.TestCase):
     def test_reference_links(self):
-        for skill in (GUIDE, WORKFLOW, SKILLS / "visualization-design"):
+        for skill in (GUIDE, WORKFLOW, SKILLS / "visualization-design", SKILLS / "ui-design"):
             with self.subTest(skill=skill.name):
                 issues, reachable, _ = workflow.check_documents(skill, skill / "SKILL.md", [])
                 # The scaffold has intentional placeholders. Its links must still resolve.
@@ -51,6 +51,22 @@ class Builtins(unittest.TestCase):
             self.assertNotEqual(self.run_cli(root, *scaffold).returncode, 0)
             self.assertEqual(self.run_cli(root, *check).returncode, 0)
             self.assertEqual(entry.read_text(), filled)
+
+    def test_theme_and_custom_contrast(self):
+        script = SKILLS / "ui-design/scripts/contrast.mjs"
+        for args, status, evidence in [
+            ([], 0, "dark/series/surface"),
+            (["#ffffff", "#000000"], 0, "21.000"),
+            (["#999999", "#ffffff"], 1, "FAIL"),
+            (["#888888", "#ffffff", "3"], 0, "PASS"),
+            (["#888888", "#ffffff", "4.5"], 1, "FAIL"),
+            (["#ffff", "#000000"], 2, "Expected"),
+            (["#ffffff", "#000000", "NaN"], 2, "Usage"),
+        ]:
+            with self.subTest(args=args):
+                result = subprocess.run(["node", script, *args], capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+                self.assertIn(evidence, result.stdout + result.stderr)
 
     def test_examples(self):
         for path in SKILLS.rglob("*.md"):
