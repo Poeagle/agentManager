@@ -94,6 +94,8 @@ for(const agent of ['claude','codex'] as const)test(`renders ${agent} streaming 
   await expect(live.getByLabel(`${agentLabel} 的思考过程`)).toBeVisible();
   await expect(live.locator('.session-chat-thinking-preview')).toHaveText('I am checking the current files.');
   await expect(live.getByText('Read',{exact:true})).toBeVisible();
+  await expect(live.locator('.session-chat-progress-entry').filter({hasText:'Read'}).locator('.session-chat-progress-marker svg'))
+    .toHaveCSS('color', 'rgb(37, 99, 235)');
   push({type:'snapshot',messages:[
     {id:'u',role:'user',text:'Inspect the project',timestamp:new Date(Date.now()-5000).toISOString()},
     {id:'a',role:'assistant',text:'Inspection complete.',timestamp:new Date().toISOString(),
@@ -413,6 +415,7 @@ test('does not show empty numbers for Claude thinking-only request items',async(
   const markers = progress.locator('.session-chat-progress-entry:not(.session-chat-progress-pending) .session-chat-progress-marker');
   await expect(markers).toHaveText(['','']);
   await expect(markers.locator('svg')).toHaveCount(2);
+  for (const marker of await markers.all()) await expect(marker).toHaveCSS('color', 'rgb(22, 163, 74)');
   await expect(progress.locator('.session-chat-thinking-preview')).toHaveText(['Private reasoning one.','Private reasoning two.']);
   await expect(progress.locator(':scope > details > summary')).toContainText('2 steps');
   await page.screenshot({path:testInfo.outputPath('claude-thinking-compact-items.png'),fullPage:true});

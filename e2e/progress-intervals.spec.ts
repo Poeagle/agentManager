@@ -148,8 +148,8 @@ test('progress badges and folding keep metadata separate from the message conten
     return {x,width,height,color:getComputedStyle(node).color};
   }));
   expect(dots[1]).toEqual(dots[0]);
-  expect(dots[2]).toEqual({...dots[0],color:expect.any(String)});
-  expect(dots[2].color).not.toBe(dots[0].color);
+  expect(dots[2]).toEqual(dots[0]);
+  expect(dots[0].color).toBe('rgb(22, 163, 74)');
   await expect(footer).not.toContainText('Est. USD');
   const statsEnd=async()=>{const box=(await statistics.boundingBox())!;return box.x+box.width;};
   expect(await statsEnd()).toBeLessThan((await quote.boundingBox())!.x);

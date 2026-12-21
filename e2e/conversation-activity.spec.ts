@@ -94,6 +94,10 @@ test('live progress owns tool updates and result previews while public history s
   await composer.screenshot({path:testInfo.outputPath('live-timing-mobile.png')});
   await page.setViewportSize({width:1280,height:720});
   const ticker=chat.locator('.session-chat-progress-pending');
+  await expect(ticker.locator('.session-chat-progress-marker svg')).toHaveCSS('color', 'rgb(37, 99, 235)');
+  await expect(progress.locator('.session-chat-progress-entry[data-active=false] .session-chat-progress-marker svg').first())
+    .toHaveCSS('color', 'rgb(22, 163, 74)');
+  await progress.screenshot({path:testInfo.outputPath('progress-colors.png')});
   await expect(ticker).toContainText('Run command · npm run build');await expect(chat.locator('.session-chat-progress-toggle')).not.toContainText(/npm run build|calling:/);
   await expect(chat.locator('.session-chat-progress-entry').getByText('Elapsed: 1m 46s',{exact:true})).toBeVisible();
   await expect(timing).not.toContainText('npm run build');

@@ -22,7 +22,6 @@
 /* Only the expanded timeline needs a gutter for its last node. */
 .session-chat-progress-disclosure[open] ~ .session-chat-message-final {margin-top:6px;padding-left:28px;}
 .session-chat-progress-disclosure:not([open]) ~ .session-chat-message-final :is(.session-chat-progress-marker,.session-chat-final-step) {display:none;}
-.session-chat-message-final .session-chat-progress-marker {color:var(--success,var(--accent));}
 .session-chat-progress-disclosure[open]:has(~ .session-chat-message-final) .session-chat-progress-entry:last-child::before {
   content:'';position:absolute;left:8px;top:20px;bottom:-8px;width:1px;background:var(--border);
 }
@@ -35,7 +34,11 @@
 .session-chat-progress-entry {position:relative;padding:0 0 6px 28px;}
 .session-chat-progress-entry:last-child {padding-bottom:0;}
 .session-chat-progress-entry:not(:last-child)::before {content:'';position:absolute;left:8px;top:20px;bottom:2px;width:1px;background:var(--border);}
-.session-chat-progress-marker {color:var(--text-muted);position:absolute;left:0;top:3px;display:grid;place-items:center;width:16px;height:16px;}
+.session-chat-progress-marker {color:var(--success,#16a34a);position:absolute;left:0;top:3px;display:grid;place-items:center;width:16px;height:16px;}
+.session-chat-progress-entry[data-active="true"] > .session-chat-progress-marker,
+.session-chat-progress-entry:has(.session-chat-tool[data-status="running"]) > .session-chat-progress-marker,
+.session-chat-message-final[data-streaming="true"] .session-chat-progress-marker {color:var(--progress-blue,#60a5fa);}
+:root[data-theme="light"] .session-chat-progress-marker {--progress-blue:var(--accent);}
 .session-chat-progress-updating {color:var(--accent);}
 .session-chat-progress-time-unknown {color:var(--text-muted);}
 .session-chat-progress .session-chat-message {margin-bottom:0;}
