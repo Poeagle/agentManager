@@ -372,4 +372,171 @@ export const diagramExamples = [
     Q -->|查询| T
     Q -->|仅返回给Runner 2| C
     C --> P[执行Python脚本]` },
+  { name: '批次通过量', source: `xychart-beta
+ x-axis ["第一批", "第二批", "第三批"]
+ y-axis "通过量（条）" 0 --> 250
+ bar [190, 230, 150]` },
+  { name: '复核比例', source: `pie showData
+ "通过" : 570
+ "待复核" : 30` },
+  { name: '折线图', source: `xychart-beta
+ title "两组趋势"
+ x-axis [1月,2月,3月,4月,5月,6月]
+ y-axis "数值" 0 --> 100
+ line [20,32,45,58,72,85]
+ line [80,68,55,43,30,18]` },
+  { name: '横向条形图', source: `xychart horizontal
+ x-axis ["上海", "成都", "北京"]
+ bar [3, 4, 7]` },
+  { name: '柱线组合', source: `xychart-beta
+ x-axis [A,B,C,D,E,F,G]
+ bar [10,50,25,70,38,45,75]
+ line [40,30,45,50,38,78,82]` },
+  { name: '甘特图', source: `gantt
+ title 交付计划
+ dateFormat YYYY-MM-DD
+ todayMarker off
+ section 开发
+ 方案 :done,a,2026-03-01,4d
+ 实现 :active,b,after a,6d
+ section 测试
+ 验收 :c,after b,4d` },
+  { name: '用户旅程', source: `journey
+ title 购物体验
+ section 下单
+ 选择商品: 5: 用户
+ 确认订单: 3: 用户, 商家
+ section 发货
+ 物流配送: 4: 商家` },
+  { name: '时间线', source: `timeline
+ title 版本发布
+ 2024 : 原型
+ 2025 : 测试 : 上线
+ 2026 : 推广` },
+  { name: '象限图', source: `quadrantChart
+ title Priority
+ x-axis Low --> High
+ y-axis Easy --> Hard
+ Alpha: [0.3,0.6]
+ Beta: [0.7,0.3]` },
+  { name: '雷达图', source: `radar-beta
+ axis a["速度"], b["质量"], c["成本"], d["体验"]
+ curve x["甲"]{3,4,2,5}
+ curve y["乙"]{5,2,3,4}` },
+  { name: '桑基图', source: `sankey-beta
+Input,Service,30
+Input,Cache,20
+Service,Store,30` },
+  { name: '矩形树图', source: `treemap-beta
+ "资源"
+  "计算": 60
+  "存储": 30
+  "网络": 10` },
+  { name: '思维导图', source: `mindmap
+ root((项目))
+  计划
+   方案
+   预算
+  执行
+   交付
+   测试` },
+  { name: '状态图', source: `stateDiagram-v2
+ [*] --> Ready
+ Ready --> Running: 启动
+ Running --> Done: 完成
+ Done --> [*]` },
+  { name: '类图', source: `classDiagram
+ class Product {
+ +String name
+ +getPrice()
+ }
+ Order "1" --> "*" Product : includes` },
+  { name: '实体关系图', source: `erDiagram
+ CUSTOMER ||--o{ ORDER : creates
+ ORDER ||--|{ ITEM : includes` },
+  { name: 'Git分支', source: `gitGraph
+ commit
+ branch feature
+ checkout feature
+ commit
+ checkout main
+ merge feature` },
+  { name: '看板', source: `kanban
+ todo[待办]
+  a[设计]
+ doing[进行中]
+  b[开发]
+ done[完成]
+  c[需求]` },
+  { name: '块图', source: `block-beta
+ columns 3
+ a["入口"] space b["服务"]
+ a --> b` },
+  { name: '报文', source: `packet-beta
+ 0-7: "Header"
+ 8-31: "Payload"` },
+  { name: '需求图', source: `requirementDiagram
+ requirement R1 {
+ id: 1
+ text: Loading
+ risk: low
+ verifymethod: test
+ }
+ element Service {
+ type: backend
+ }
+ Service - satisfies -> R1` },
+  { name: 'C4上下文', source: `C4Context
+ Person(user, "用户")
+ System(api, "系统")
+ Rel(user, api, "使用")` },
+  { name: '目录树', source: `treeView-beta
+ "项目"
+  "文档"
+  "代码"` },
+  { name: '鱼骨图', source: `ishikawa-beta
+ 交付延期
+  人员
+   培训
+  设备
+   故障` },
+  { name: '泳道图', source: `swimlane-beta
+ subgraph a[用户]
+ A[提交]
+ end
+ subgraph b[系统]
+ B[接收]
+ end
+ A --> B` },
+  { name: 'Agent流程', source: `agentflow-beta LR
+ A[入口] --> B[处理] --> C[结束]` },
+  { name: '韦恩图', source: `venn-beta
+ set A: 12
+ set B: 10
+ union A,B: 4` },
+  { name: '事件建模', source: `eventmodeling
+ tf 1 cmd Create
+ tf 2 evt Created` },
+  { name: '用例图', source: `usecase-beta
+ actor User
+ User --> Checkout` },
+  { name: 'Wardley地图', source: `wardley-beta
+ anchor User [0.95, 0.5]
+ component Service [0.5, 0.6]
+ User -> Service` },
+  { name: 'Cynefin决策框架', source: `cynefin-beta
+ clear
+ "Document"
+ complex
+ "Explore"` },
+  { name: '语法图', source: `railroad-beta
+ query = choice(terminal("read"),terminal("write"));` },
+  { name: 'EBNF语法图', source: `railroad-ebnf-beta
+ query = "read" | "write";` },
+  { name: 'ABNF语法图', source: `railroad-abnf-beta
+ query = "read" / "write";` },
+  { name: 'PEG语法图', source: `railroad-peg-beta
+ query <- "read" / "write";` },
+  { name: 'ELK流程', source: `flowchart-elk LR
+ A[开始] --> B[结束]` },
 ] as const;

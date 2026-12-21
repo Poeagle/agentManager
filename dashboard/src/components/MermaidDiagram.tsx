@@ -1,8 +1,9 @@
 import {Check, CodeXml, Copy, Maximize2} from 'lucide-react';
-import {useEffect,useMemo,useState} from 'react';
+import {useEffect,useMemo,useRef,useState} from 'react';
 import {ImagePreview,useConversationImagePreview} from './ConversationImagePreview';
 import {copyConversationText} from '../lib/conversation-clipboard';
 import {cleanMermaidSource,renderMermaid,MermaidLoadError,MermaidSourceError} from '../lib/mermaid-render';
+import { hasChartLayout } from '../lib/mermaid-charts';
 import type {ExportableImage} from '../lib/image-export';
 import './MermaidDiagram.css';
 
@@ -26,7 +27,7 @@ function describeFailure(error: unknown, source: string): Failure {
 }
 
 type RenderResult = {
-  request: { source: string; dark: boolean; streaming: boolean; attempt: number };
+  request: { source: string; dark: boolean; streaming: boolean; attempt: number; width: number };
   image?: ExportableImage;
   failure?: Failure;
 };
@@ -39,7 +40,21 @@ export function MermaidDiagram({ source, streaming = false }: { source: string; 
   const [copy, setCopy] = useState<{ source: string; ok: boolean }>();
   const [dark, setDark] = useState(() => document.documentElement.dataset.theme !== 'light');
   const preview = useConversationImagePreview();
-  const request = useMemo(() => ({ source, dark, streaming, attempt }), [source, dark, streaming, attempt]);
+  const body = useRef<HTMLDivElement>(null);
+  const [chartWidth, setChartWidth] = useState(800);
+  const responsive = useMemo(() => hasChartLayout(cleanMermaidSource(source)), [source]);
+  useEffect(() => {
+    if (!responsive || !body.current || typeof ResizeObserver === 'undefined') return;
+    // Use a few stable layouts so panel dragging doesn't enqueue a render per pixel.
+    const observer = new ResizeObserver(([entry]) => {
+      const space = entry.contentRect.width - 38; // Image padding and action rail.
+      if (space > 0) setChartWidth(space < 340 ? 280 : space < 450 ? 360 : space < 650 ? 480 : 800);
+    });
+    observer.observe(body.current);
+    return () => observer.disconnect();
+  }, [responsive]);
+  const width = responsive ? chartWidth : 800;
+  const request = useMemo(() => ({ source, dark, streaming, attempt, width }), [source, dark, streaming, attempt, width]);
   const current = result?.request === request ? result : undefined;
   const image = current?.image;
   const failure = !streaming && current?.failure;
@@ -55,7 +70,7 @@ export function MermaidDiagram({ source, streaming = false }: { source: string; 
     const { source, dark, streaming, attempt } = request;
     const timer = setTimeout(async () => {
       try {
-        const svg = await renderMermaid(source, dark, attempt > 0);
+        const svg = await renderMermaid(source, dark, attempt > 0, request.width);
         if (cancelled) return;
         url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
         setResult({ request, image: { src: url, name: 'Mermaid 图表', mimeType: 'image/svg+xml', mermaidSource: source } });
@@ -74,7 +89,7 @@ export function MermaidDiagram({ source, streaming = false }: { source: string; 
   const copied = copy?.source === source && copy.ok;
   const copyLabel = copied ? '已复制' : '复制源码';
   return <figure className="mermaid-diagram" aria-label="Mermaid 图表" contentEditable={false}>
-    <div className="mermaid-diagram-body">
+    <div className="mermaid-diagram-body" ref={body}>
       {image ? <button type="button" className="mermaid-diagram-image" data-chat-artifact="" data-chat-artifact-name="Mermaid 图表"
         aria-label="放大 Mermaid 图表" title="放大" onClick={() => preview ? preview(image) : setExpanded(true)}>
         <img src={image.src} alt="Mermaid 图表"/>

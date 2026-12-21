@@ -141,7 +141,9 @@ export async function imageExportBlob(image: ExportableImage, format: ImageExpor
   const url = URL.createObjectURL(source);
   try {
     const loaded = await loadImage(url, options.signal);
-    const width = loaded.naturalWidth, height = loaded.naturalHeight;
+    // Keep compact diagrams crisp in bitmap exports without enlarging the PDF page.
+    const scale = vector && image.mermaidSource && loaded.naturalWidth <= 2048 && loaded.naturalHeight <= 2048 ? 2 : 1;
+    const width = loaded.naturalWidth * scale, height = loaded.naturalHeight * scale;
     if (!width || !height || width > 16384 || height > 16384 || width * height > 32 * 1024 * 1024) throw new Error('图片尺寸过大，请下载原图或 SVG。');
     const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
     try {
@@ -161,7 +163,7 @@ export async function imageExportBlob(image: ExportableImage, format: ImageExpor
       const { PDFDocument } = await import('pdf-lib');
       const pdf = await PDFDocument.create();
       const embedded = await pdf.embedPng(await raster.arrayBuffer());
-      const points = Math.min(0.75, 14400 / Math.max(width, height));
+      const points = Math.min(0.75 / scale, 14400 / Math.max(width, height));
       const page = pdf.addPage([width * points, height * points]);
       page.drawImage(embedded, { x: 0, y: 0, width: width * points, height: height * points });
       options.signal?.throwIfAborted();

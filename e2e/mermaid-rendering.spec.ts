@@ -171,8 +171,8 @@ flowchart LR
   const appearance = await diagramAppearance(image);
   expect.soft(appearance).toMatchObject({
     fill: 'rgb(255, 255, 255)',
-    border: 'rgb(40, 37, 61)',
-    borderWidth: '2px',
+    border: 'rgb(129, 150, 175)',
+    borderWidth: '1.35px',
     corners: ['6px', '6px'],
     edge: 'rgb(83, 89, 108)',
     edgeWidth: '2px',
@@ -218,21 +218,21 @@ flowchart LR
  const sequenceSelectors = ['rect.actor', '.messageLine0'];
  const lightSequenceSource = await sequenceImage.getAttribute('src');
  const lightSequence = await diagramAppearance(sequenceImage, sequenceSelectors);
- expect.soft(lightSequence).toMatchObject({ fill: 'rgb(255, 255, 255)', border: 'rgb(40, 37, 61)', borderWidth: '2px', corners: ['6px', '6px'] });
+ expect.soft(lightSequence).toMatchObject({ fill: 'rgb(238, 245, 255)', border: 'rgb(129, 150, 175)', borderWidth: '1.35px', corners: ['6px', '6px'] });
  expect.soft(lightSequence.shadow).toContain('-drop-shadow');
  const lightSource = await chatImage.getAttribute('src');
  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
  await expect(chatImage).not.toHaveAttribute('src', lightSource!);
  expect.soft(await diagramAppearance(chatImage)).toMatchObject({
    fill: 'rgb(17, 17, 19)',
-   border: 'rgb(255, 255, 255)',
-   borderWidth: '2px',
+   border: 'rgb(129, 150, 180)',
+   borderWidth: '1.35px',
    edgeWidth: '2px',
    corners: ['6px', '6px'],
  });
  await expect(sequenceImage).not.toHaveAttribute('src', lightSequenceSource!);
  expect.soft(await diagramAppearance(sequenceImage, sequenceSelectors)).toMatchObject({
-   fill: 'rgb(17, 17, 19)', border: 'rgb(255, 255, 255)', borderWidth: '2px', corners: ['6px', '6px'],
+   fill: 'rgb(28, 41, 59)', border: 'rgb(129, 150, 180)', borderWidth: '1.35px', corners: ['6px', '6px'],
  });
  const darkSource = await chatImage.getAttribute('src');
  await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
@@ -358,7 +358,7 @@ flowchart LR
   const image=await createImageBitmap(await(await fetch(`data:image/png;base64,${base64}`)).blob());
   return {width:image.width,height:image.height};
  },png.toString('base64'));
- expect(decoded).toEqual(dimensions);
+ expect(decoded).toEqual({width:dimensions.width*2,height:dimensions.height*2});
  const svg=(await downloadFormat('SVG（矢量）','svg')).toString();
  expect(svg).toContain('<svg');
  expect(svg).toContain('viewBox=');
@@ -431,7 +431,7 @@ flowchart LR
   document.body.append(viewer);
   return {width:image.naturalWidth,height:image.naturalHeight};
  },{embedded,snapshot});
- expect(size).toEqual(dimensions);
+ expect(size).toEqual(decoded);
  expect(embedded).toContain('data:image/png;base64,');
  await expect(page.frameLocator('#drawio').locator('#diagram svg image').first()).toBeAttached();
  await preview.press('Escape');
@@ -516,7 +516,9 @@ async function routeDiagram(page: Page) {
       const { x, y } = edge.getPointAtLength(edge.getTotalLength());
       return { x, y };
     });
-    const centers = [...root.querySelectorAll<SVGGElement>('g.node')].map(node => {
+    // Compare arrow endpoints and node translations in local SVG coordinates.
+    // C4 wraps nodes in an extra group and has no translation on the node itself.
+    const centers = [...root.querySelectorAll<SVGGElement>('g.node[transform]')].map(node => {
       const { e: x, f: y } = node.transform.baseVal.getItem(0).matrix;
       return { x, y };
     });
@@ -2001,5 +2003,185 @@ test('Mermaid aligns equivalent callers and returns directly to the selected cal
     expect(reply[0].x).toBeLessThan(reply[1].x);
     expect(reply[0].y - poll[0].y).toBeGreaterThan(12);
     await checkChartExports(page, chart, kind, info.outputPath(kind));
+  }
+});
+
+const batchBars = diagramExamples.find(sample => sample.name === '批次通过量')!.source;
+const batchPie = diagramExamples.find(sample => sample.name === '复核比例')!.source;
+
+test('Mermaid batch bars use a zero baseline, sparse ticks and exact values', async ({page}, info) => {
+  const diagram = await routeDiagram(page);
+  await diagram(batchBars);
+  const svg = page.locator('body > svg');
+  await svg.screenshot({path:info.outputPath('bar.png')});
+  expect((await svg.boundingBox())!.height).toBeLessThanOrEqual(290);
+  await expect(svg.locator('.value')).toHaveText(['190','230','150']);
+  await expect(svg.locator('.tick')).toHaveText(['0','50','100','150','200','250']);
+  const heights = await svg.locator('.bar').evaluateAll(items => items.map(item => item.getBoundingClientRect().height));
+  expect(heights[0] / heights[1]).toBeCloseTo(190/230, 4);
+  expect(heights[2] / heights[1]).toBeCloseTo(150/230, 4);
+  expect((await svg.locator('.bar').first().boundingBox())!.width).toBeLessThanOrEqual(64);
+  await checkChartExports(page, batchBars, '通过量', info.outputPath('bar'));
+  await diagram('xychart\n x-axis [甲, 乙, 丙, 丁]\n bar [0, 0.25, 1.125, 2]', true);
+  await expect(svg.locator('.value')).toHaveText(['0','0.25','1.125','2']);
+  await diagram('xychart horizontal\n x-axis [甲, 乙, 丙]\n bar [-20, 0, 15]');
+  await expect(svg.locator('.value')).toHaveText(['-20','0','15']);
+  const bounds = await svg.locator('.bar').evaluateAll(items=>items.map(item=>item.getBoundingClientRect()));
+  expect(bounds[0].right).toBeCloseTo(bounds[2].left, 3);
+  expect(bounds[1].width).toBe(0);
+});
+
+test('Mermaid pie pairs each amount and share with its slice, including sub-percent values', async ({page}, info) => {
+  const diagram = await routeDiagram(page);
+  await diagram(batchPie);
+  const svg = page.locator('body > svg');
+  await svg.screenshot({path:info.outputPath('pie.png')});
+  expect((await svg.boundingBox())!.height).toBeLessThanOrEqual(260);
+  const rows = svg.locator('.legend');
+  await expect(rows).toHaveText([/通过\s*570\s*95%/,/待复核\s*30\s*5%/]);
+  const colors = await svg.locator('.pieCircle').evaluateAll(items => items.map(item => getComputedStyle(item).fill));
+  expect(new Set(colors).size).toBe(2);
+  expect(await rows.locator('rect').evaluateAll(items => items.map(item => getComputedStyle(item).fill))).toEqual(colors);
+  await checkChartExports(page, batchPie, '复核', info.outputPath('pie'));
+  await diagram('pie\n title 小比例\n "甲": 999\n "乙": 1\n "丙": 0', true);
+  await expect(svg.locator('.pieCircle')).toHaveCount(2);
+  await expect(rows).toHaveText([/甲\s*99.9%/,/乙\s*0.1%/,/丙\s*0%/]);
+});
+
+test('Mermaid shared themes distinguish series and keep reference labels legible', async ({page}) => {
+  const diagram = await routeDiagram(page);
+  const svg = page.locator('body > svg');
+  for (const dark of [false, true]) {
+    for (const name of ['雷达图','目录树','报文','甘特图','横向条形图','折线图','矩形树图','韦恩图','事件建模','Wardley地图','Cynefin决策框架']) {
+      await diagram(diagramExamples.find(sample => sample.name === name)!.source, dark);
+      const frame = (await svg.boundingBox())!;
+      expect.soft(frame.width, name).toBeLessThanOrEqual(860);
+      expect.soft(frame.height, name).toBeLessThanOrEqual(445);
+      if (name === 'Cynefin决策框架') {
+        await expect(svg.locator('.cynefinConfusion')).toHaveCSS('fill-opacity', '1');
+      }
+      if (name === '事件建模') {
+        const lane = svg.locator('.em-swimlane rect').first();
+        await expect(lane).toHaveCSS('fill', dark ? 'rgb(28, 41, 59)' : 'rgb(238, 245, 255)');
+      }
+      if (name === '雷达图') {
+        const colors = await svg.locator('path[class^="radarCurve-"]').evaluateAll(items => items.map(el=>getComputedStyle(el).stroke));
+        expect.soft(colors).toHaveLength(2);
+        expect.soft(colors.every(c => {
+          const rgb = c.match(/\d+/g)!.map(Number);
+          return Math.max(...rgb) - Math.min(...rgb) > 60;
+        })).toBe(true);
+      }
+      if (name === '横向条形图') {
+        const widths = await svg.locator('.bar').evaluateAll(items => items.map(item => item.getBoundingClientRect().width));
+        expect.soft(widths[0] / widths[2]).toBeCloseTo(3 / 7, 4);
+      }
+      if (dark) {
+        const faded = await svg.locator('.treeView-node-label,.packetByte,.radarAxisLabel,.venn-circle text,.wardley-node-label,.cynefinDomainLabel').evaluateAll(items =>
+          items.filter(item => Math.max(...getComputedStyle(item).fill.match(/\d+/g)!.map(Number)) < 150).map(item => item.textContent));
+        expect.soft(faded).toEqual([]);
+      }
+    }
+  }
+});
+
+test('Batch charts reflow in chat and Markdown preview and export at full resolution', async ({page}, info) => {
+  const dir = join(process.cwd(), 'dashboard/.test-data/batch-charts');
+  mkdirSync(dir, {recursive:true});
+  try {
+    const content = [batchBars,batchPie].map(source => '```mermaid\n' + source + '\n```').join('\n\n');
+    const fixture = join(dir, 'charts.tsx');
+    writeFileSync(fixture, `
+      import React from 'react';
+      import {createRoot} from 'react-dom/client';
+      import {ConversationMarkdown} from '../../src/components/ConversationMarkdown';
+      import {MarkdownDocument} from '../../src/components/MarkdownContent';
+      import '../../src/index.css';
+      const content = ${JSON.stringify(content)};
+      createRoot(document.getElementById('root')).render(<>
+        <section id="chat" className="session-chat-message session-chat-message-final">
+          <ConversationMarkdown content={content} messageId="chart" projectId={null} onNavigate={()=>{}}/>
+        </section>
+        <section id="preview"><MarkdownDocument content={content}/></section>
+      </>);`);
+    await page.route('**/batch-charts',route=>route.fulfill({contentType:'text/html',body:`<!doctype html>
+      <html data-theme="light"><script type="module">
+        import RefreshRuntime from '/@react-refresh';
+        RefreshRuntime.injectIntoGlobalHook(window);
+        window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;
+        window.__vite_plugin_react_preamble_installed__=true;
+      </script><body><main id="root" style="max-width:860px;margin:auto"></main>
+      <script type="module" src="/@fs${fixture}"></script></body></html>`}));
+    await page.goto('/batch-charts');
+    const images = page.locator('figure.mermaid-diagram img');
+    for (const theme of ['light','midnight']) {
+      const old = await images.evaluateAll((imgs:HTMLImageElement[])=>imgs.map(img=>img.src));
+      await page.evaluate(theme => {document.documentElement.dataset.theme=theme;}, theme);
+      if (theme !== 'light') await expect.poll(()=>images.evaluateAll((imgs: HTMLImageElement[],old)=>
+        imgs.filter(i=>!old.includes(i.src)).length,old)).toBe(4);
+      for (const width of [1100,320,390]) {
+        await page.setViewportSize({width,height:850});
+        await expect.poll(()=>images.evaluateAll((items:HTMLImageElement[], desktop) =>
+          items.filter(img => img.naturalWidth && (desktop ? img.naturalWidth > 420 : img.naturalWidth <= 360)).length,
+          width===1100)).toBe(4);
+        for (const id of ['chat','preview']) {
+          await page.locator('#'+id).screenshot({path:info.outputPath(id+'-'+theme+'-'+width+'.png')});
+        }
+        const reports = await images.evaluateAll(async (imgs:HTMLImageElement[])=>Promise.all(imgs.map(async img=>{
+          const frame=document.createElement('iframe');
+          frame.style.cssText='position:fixed;left:-10000px;top:0;border:none';
+          frame.width=String(img.naturalWidth);frame.height=String(img.naturalHeight);
+          frame.src=img.src;
+          const loaded=new Promise(resolve=>frame.onload=resolve);
+          document.body.append(frame);
+          try {
+            await loaded;
+            const svg=frame.contentDocument!.documentElement;
+            const labels=[...svg.querySelectorAll('text')].map(t=>t.getBoundingClientRect());
+            const clipped=labels.some(t=>t.left<0||t.top<0||t.right>img.naturalWidth||t.bottom>img.naturalHeight);
+            const overlaps=labels.some((a,i)=>labels.slice(0,i).some(b=>
+              Math.min(a.right,b.right)>Math.max(a.left,b.left)&&Math.min(a.bottom,b.bottom)>Math.max(a.top,b.top)));
+            return {clipped,overlaps, fits:img.getBoundingClientRect().right<=innerWidth};
+          } finally {frame.remove();}
+        })));
+        expect(reports).toEqual(Array(4).fill({clipped:false,overlaps:false,fits:true}));
+        for (const [index,source] of [batchBars,batchPie].entries()) {
+          const img=images.nth(index);
+          const files=await img.evaluate(async (image:HTMLImageElement,source)=>{
+            const path='/src/lib/image-export.ts';
+            const {imageExportBlob}=await import(path);
+            const input={src:image.src,name:'chart',mimeType:'image/svg+xml',mermaidSource:source};
+            const files: Record<string,string>={};
+            for(const format of ['svg','png','pdf']) {
+              const blob=await imageExportBlob(input,format);
+              const bytes=new Uint8Array(await blob.arrayBuffer());
+              let binary='';
+              for(const value of bytes) binary+=String.fromCharCode(value);
+              files[format]=btoa(binary);
+            }
+            return {files,width:image.naturalWidth,height:image.naturalHeight};
+          },source);
+          for(const [format,data] of Object.entries(files.files)) {
+            const bytes=Buffer.from(data,'base64');
+            if(format==='png') expect([bytes.readUInt32BE(16),bytes.readUInt32BE(20)]).toEqual([files.width*2,files.height*2]);
+            if(format==='pdf') expect(bytes.subarray(0,5).toString()).toBe('%PDF-');
+            if(format==='svg') expect(bytes.toString()).toContain(index===0?'>230<':'>95%<');
+            writeFileSync(info.outputPath((index===0?'bar':'pie')+'-'+theme+'-'+width+'.'+format),bytes);
+          }
+        }
+      }
+      for (let i=0;i<2;i++) {
+        await images.nth(i).click();
+        const preview=page.getByRole('dialog',{name:'图片预览 · Mermaid 图表'});
+        const enlarged=preview.getByRole('img');
+        await expect(enlarged).toBeVisible();
+        const before=await enlarged.boundingBox();
+        await preview.getByRole('button',{name:'放大图片',exact:true}).click();
+        await expect.poll(async()=>(await enlarged.boundingBox())!.width).toBeGreaterThan(before!.width);
+        await page.keyboard.press('Escape');
+      }
+    }
+  } finally {
+    rmSync(dir,{recursive:true,force:true});
   }
 });

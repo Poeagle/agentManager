@@ -1,3 +1,5 @@
+import { styleDiagram } from './mermaid-theme';
+import { chartTheme, hasChartLayout, renderChart } from './mermaid-charts';
 import { flowchartQuality } from './mermaid-quality';
 import { offsetFlowchartLabels } from './mermaid-labels';
 import type { Mermaid } from 'mermaid';
@@ -130,12 +132,13 @@ function centerStateLabels(diagram: SVGSVGElement) {
 /** SVG percentage dimensions behave differently when embedded as an image.
  * Keep the diagram's own viewBox dimensions so a narrow flowchart cannot grow
  * to the width of a document preview. */
-function intrinsicSvg(svg:string, container:HTMLElement, diagramType:string, tighten:boolean, direction?:string) {
+function intrinsicSvg(svg:string, container:HTMLElement, diagramType:string, dark:boolean, tighten:boolean, direction?:string) {
   const document=new DOMParser().parseFromString(svg,'image/svg+xml'),root=document.documentElement;
   const box=(root.getAttribute('viewBox')||'').trim().split(/[\s,]+/).map(Number);
   if(root.localName!=='svg'||box.length!==4||!box.every(Number.isFinite)||box[2]<=0||box[3]<=0)throw Error('图表尺寸无效');
   let blocked = { count: 0, width: 0 };
   const diagram = root as unknown as SVGSVGElement;
+  styleDiagram(diagram, diagramType, container, box, dark);
   const state = diagramType === 'stateDiagram' || diagramType === 'stateDiagram-v2';
   if (diagramType === 'sequence' || diagramType === 'flowchart-v2' || state) container.append(diagram);
   if (state) {
@@ -220,8 +223,9 @@ function quoteXYCategories(source: string): string {
 const compactWidth = 116;
 const wrapWidth = 140;
 
-async function layout(mermaid: Mermaid, source: string, dark: boolean, minNodeWidth: number, wrappingWidth = wrapWidth, variant = 0) {
+async function layout(mermaid: Mermaid, source: string, dark: boolean, minNodeWidth: number, wrappingWidth = wrapWidth, variant = 0, chartWidth = 800) {
   const line = dark ? '#b8c2d6' : '#53596c';
+  const theme = chartTheme(dark);
   mermaid.initialize({
     startOnLoad: false,
     securityLevel: 'strict',
@@ -230,9 +234,30 @@ async function layout(mermaid: Mermaid, source: string, dark: boolean, minNodeWi
     maxEdges,
     theme: dark ? 'redux-dark' : 'redux',
     look: 'neo',
-    themeVariables: { xyChart: { plotColorPalette: dark
-      ? '#75baff, #ffad66, #58d6ac, #c6a4ff, #f881ab, #efdc77'
-      : '#1865b5, #bf5312, #087f67, #814bb4, #bd3267, #90710c' } },
+    themeVariables: {
+      xyChart: { plotColorPalette: theme.series.join(', ') },
+      ...Object.fromEntries(theme.series.map((color,i) => ['venn' + (i+1), color])),
+      vennSetTextColor: theme.ink,
+      wardley: {
+        backgroundColor: theme.paper, axisColor: theme.border, axisTextColor: theme.muted,
+        componentFill: theme.panel, componentStroke: theme.series[0], componentLabelColor: theme.ink,
+        linkStroke: theme.muted, annotationStroke: theme.border,
+      },
+      quadrantPointFill: theme.series[0], quadrantPointTextFill: theme.ink,
+      quadrant1Fill: theme.panel, quadrant2Fill: theme.paper, quadrant3Fill: theme.panel, quadrant4Fill: theme.paper,
+      quadrantInternalBorderStrokeFill: theme.border, quadrantExternalBorderStrokeFill: theme.border,
+    },
+    venn: {width: 520, height: 300},
+    'wardley-beta': {width: 680, height: 380, axisFontSize: 14, labelFontSize: 13},
+    cynefin: {width: 640, height: 400, padding: 16, boundaryAmplitude: 2, seed: 1},
+    quadrantChart: {chartWidth: 400, chartHeight: 400, pointLabelFontSize: 14, pointRadius: 5},
+    radar: {width: 422, height: 334, marginRight: 100, marginLeft: 45, marginTop: 44, marginBottom: 40},
+    packet: {bitWidth: 21},
+    ...{treemap: {nodeWidth: 68, nodeHeight: 31}},
+    gantt: {fontSize: 14, sectionFontSize: 14, barHeight: 24, barGap: 6},
+    journey: {width: 125, taskMargin: 30, actorColours: theme.series},
+    timeline: {width: 130, padding: 30},
+    sankey: {width: 610, height: 300},
     // Mermaid's sequence renderer otherwise overwrites all three sizes with the global default.
     ...(/^\s*sequenceDiagram\b/m.test(source) && { fontSize: undefined }),
     sequence: {
@@ -252,6 +277,12 @@ async function layout(mermaid: Mermaid, source: string, dark: boolean, minNodeWi
       g:has(> .clusters > .cluster) > .nodes .node.default > .label-container {
         stroke: ${dark ? '#899ab3' : '#8294ad'}; stroke-width: 1.4px;
       }
+      .node.default[data-look="neo"] > rect.basic.label-container,
+      .node.default[data-look="neo"] > polygon.label-container,
+      rect.actor, rect.note {
+        stroke: ${theme.border}; stroke-width: 1.35px;
+      }
+      rect.actor { fill: ${theme.panel}; }
       .clusters .cluster > rect {
         fill: ${dark ? '#182337' : '#f0f6ff'}; stroke: ${dark ? '#5074a5' : '#a6c3eb'};
       }
@@ -267,13 +298,16 @@ async function layout(mermaid: Mermaid, source: string, dark: boolean, minNodeWi
   });
   const container = document.createElement('div');
   container.style.cssText = 'position:fixed;left:-100000px;top:0;width:1400px;visibility:hidden;pointer-events:none';
+  if (/^\s*gantt\b/im.test(source)) container.style.width = '820px';
   container.setAttribute('aria-hidden', 'true');
   document.body.append(container);
   try {
-    const result = await mermaid.render(`octoally-mermaid-${++sequence}`, source, container);
+    const chart = hasChartLayout(source) ? await renderChart(mermaid, source, dark, chartWidth) : undefined;
+    const result = chart ? { svg: chart, diagramType: 'chart' }
+      : await mermaid.render(`octoally-mermaid-${++sequence}`, source, container);
     if (result.svg.length > 2 * 1024 * 1024) throw new MermaidSourceError('图表过大，请拆分后查看。');
     const direction = source.match(/^\s*(?:flowchart|graph)\s+(LR|RL|TD|TB|BT)\b/im)?.[1].toUpperCase();
-    const rendered = intrinsicSvg(result.svg, container, result.diagramType, minNodeWidth === compactWidth, direction);
+    const rendered = intrinsicSvg(result.svg, container, result.diagramType, dark, minNodeWidth === compactWidth, direction);
     // A short numeric suffix may wrap one digit onto a line of its own.
     // Retry once with space for the suffix, leaving explicit breaks intact.
     let extra = 0;
@@ -346,8 +380,8 @@ function bundleDependencies(source: string) {
   return lines.join('\n');
 }
 
-async function draw(mermaid: Mermaid, source: string, dark: boolean) {
-  let best = await layout(mermaid, source, dark, compactWidth);
+async function draw(mermaid: Mermaid, source: string, dark: boolean, width: number) {
+  let best = await layout(mermaid, source, dark, compactWidth, wrapWidth, 0, width);
   const wrappingWidth = wrapWidth + Math.min(48, best.extra);
   if (best.extra) best = await layout(mermaid, source, dark, compactWidth, wrappingWidth).catch(() => best);
   // Use the existing two-retry budget for spacing or alternate layering.
@@ -366,31 +400,31 @@ async function draw(mermaid: Mermaid, source: string, dark: boolean) {
   return best.svg;
 }
 
-async function renderWithRecovery(source: string, dark: boolean, manual: boolean) {
-  if (standalone) return draw(standalone, source, dark);
+async function renderWithRecovery(source: string, dark: boolean, manual: boolean, width: number) {
+  if (standalone) return draw(standalone, source, dark, width);
   try {
     const mermaid = (await import('mermaid')).default;
-    return await draw(mermaid, source, dark);
+    return await draw(mermaid, source, dark, width);
   } catch (error) {
     if (!isDynamicModuleLoadError(error)) throw error;
-    return draw(await loadStandalone(manual), source, dark);
+    return draw(await loadStandalone(manual), source, dark, width);
   }
 }
 
-export function renderMermaid(source: string, dark: boolean, manual = false): Promise<string> {
+export function renderMermaid(source: string, dark: boolean, manual = false, width = 800): Promise<string> {
   if (source.length > 40000) return Promise.reject(new MermaidSourceError('图表源码超过 40 KB，请拆成较小的图表。'));
   if (/@\{[^}]*\bimg\s*:|<\s*(?:img|image)\b/i.test(source)) {
     return Promise.reject(new MermaidSourceError('图表不支持加载外部图片，请使用文字节点。'));
   }
   // Document directives must not override application security or inject CSS.
   const clean = bundleDependencies(quoteXYCategories(cleanMermaidSource(source)));
-  const key = JSON.stringify([clean, dark]);
+  const key = JSON.stringify([clean, dark, width]);
   const saved = cache.get(key);
   if (saved) return Promise.resolve(saved);
   const work = queue.catch(() => {}).then(async () => {
     const again = cache.get(key);
     if (again) return again;
-    const svg = await renderWithRecovery(clean, dark, manual);
+    const svg = await renderWithRecovery(clean, dark, manual, width);
     cache.set(key, svg);
     if (cache.size > 12) cache.delete(cache.keys().next().value!);
     return svg;
