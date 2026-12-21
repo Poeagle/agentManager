@@ -466,8 +466,8 @@
 .workspace-project-row .workspace-tab-button { flex: 1; max-width: none; height: 100%; }
 .workspace-project-row:has(> .workspace-project-history) { padding-right: 2px; gap: 0; }
 .workspace-project-row:has(> .workspace-project-history) .workspace-tab-button {
-  margin-inline: 4px;
-  font-size: 12px;
+  margin-inline: 4px 2px;
+  font-size: 13px;
   color: var(--project-name, color-mix(in srgb, var(--text-primary) 50%, var(--text-secondary)));
   &[aria-current="page"] { color: var(--project-name-active, var(--text-primary)); }
   & > .truncate { font-weight: 700; }

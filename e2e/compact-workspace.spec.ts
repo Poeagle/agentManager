@@ -135,6 +135,12 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await expect(inactiveName).toHaveCSS('color', 'rgb(55, 65, 81)');
   await expect(projectRows.getByRole('img')).toHaveCount(0);
   expect((await activeName.boundingBox())!.x).toBe((await inactiveName.boundingBox())!.x);
+  // Fractional overflow can trigger ellipsis even when the integer scrollWidth fits.
+  expect(await activeName.evaluate(label => {
+    const text = document.createRange();
+    text.selectNodeContents(label);
+    return text.getBoundingClientRect().width <= label.getBoundingClientRect().width;
+  })).toBe(true);
   const projectClip = { x: 0, y: 32, width: 232, height: 326 };
   await page.screenshot({ path: testInfo.outputPath('project-names.png'), clip: projectClip });
   await page.evaluate(() => { document.documentElement.dataset.theme = 'midnight'; });
@@ -264,7 +270,8 @@ test('compact workspace preserves readable labels, activity details and keyboard
   expect(scrollbar).toMatchObject({width: 10, visible: 4});
   expect(scrollbar.alpha).toBeCloseTo(0.3, 2);
   await expect(sessions.getByText('jira',{exact:true})).toHaveCSS('font-size','12px');
-  await expect(activeName).toHaveCSS('font-size','12px');
+  await expect(activeName).toHaveCSS('font-size','13px');
+  await expect(inactiveName).toHaveCSS('font-size','13px');
   await expect(activeName).toHaveCSS('font-weight','700');
   await expect(inactiveName).toHaveCSS('font-weight','700');
   await expect(sessions.getByText('jira',{exact:true})).toHaveCSS('font-weight','400');
@@ -491,6 +498,7 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await expect(projectDirectory).toBeHidden();
   await expect(projectTabs.getByRole('button', { name: 'dolphindb_manager', exact: true })).toBeVisible();
   await expect(activeName).toHaveCSS('font-weight','700');
+  await expect(activeName).toHaveCSS('font-size','13px');
   await expect(destination).toBeVisible();
   await expect(workspaceNav).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   await expect(sidebar).toHaveCSS('background-color', 'rgb(255, 255, 255)');
