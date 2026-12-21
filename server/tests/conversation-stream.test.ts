@@ -557,6 +557,20 @@ describe('native Codex conversation streaming',()=>{
     expect(requests).not.toContain('turn/interrupt');
     expect(submissions.map(turn => turn.input[0].text)).toEqual(['scheduled patrol', 'usual follow-up']);
   });
+  it('does not inject knowledge when another turn has started since the idle snapshot', async () => {
+    await configureStreamingPlatformSkills('busy-thread', 'Startup catalog', false);
+    requests.length = 0;
+    active = true;
+    await notifyStreamingKnowledge('busy-thread', 'Updated entry');
+    expect(requests).not.toContain('thread/inject_items');
+    active = false;
+    const load = vi.fn().mockResolvedValue('Updated catalog');
+    await submitStreamingCodexInput('busy-thread', 'continue', undefined, [], undefined, false, false, {load, recordGuidance:undefined});
+    expect(load).toHaveBeenCalledOnce();
+    expect(requests.indexOf('thread/inject_items')).toBeGreaterThan(-1);
+    expect(requests.indexOf('thread/inject_items')).toBeLessThan(requests.indexOf('turn/start'));
+    expect(submissions).toHaveLength(1);
+  });
   it('recovers a missed Codex notice before submitting the next user message', async () => {
     await configureStreamingPlatformSkills('retry-thread', 'Startup catalog', false);
     persistFailure = true;

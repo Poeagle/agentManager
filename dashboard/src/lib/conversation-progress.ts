@@ -107,7 +107,9 @@ export function groupConversationProgress(messages:TimelineMessage[]):Conversati
       if(scope&&!owner)byProgressId.set(scope,{group,input:lastInput});
       progressClosed=!!(message.phase==='final'||message.phase==='error'||message.presentation==='compaction_summary'||message.async_questions?.length);
     }else {
-      groups.push({kind:'message',id:message.id,message});
+      const answer = previous?.kind === 'progress' && message.phase === 'final'
+        ? withRevisedAnswerUsage(previous.messages, message) : message;
+      groups.push({kind:'message',id:message.id,message:answer});
       if(message.role==='user')lastInput=message;
       progressClosed=!(message.role==='assistant'&&message.phase==='error'&&message.error?.will_retry);
     }
@@ -156,6 +158,29 @@ function aggregateUsage(segments:Usage[]):Usage {
     ...(reasons.length?{reasons}:{}),
     cost:aggregateCost(segments),
   };
+}
+
+// A superseded answer remains a step with its own recorded conclusion.
+// Sum only contiguous, distinct billing intervals. Preserve each Item's usage.
+function withRevisedAnswerUsage(steps: ConversationMessage[], answer: ConversationMessage): ConversationMessage {
+  const last = answer.statistics?.conclusion;
+  if (!last || !answer.turn_id || answer.async_questions?.length) return answer;
+  const parts = [last];
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const step = steps[i];
+    if (step.turn_id !== answer.turn_id || step.async_questions?.length) break;
+    const prior = step.statistics?.conclusion;
+    if (!prior) continue;
+    if (!prior.end_at || prior.end_at !== parts.at(-1)!.start_at || prior.shared_messages > 1) break;
+    parts.push(prior);
+  }
+  if (parts.length === 1) return answer;
+  const start_at = parts.at(-1)!.start_at;
+  const elapsed_ms = parts.every(part => part.elapsed_ms != null)
+    ? parts.reduce((sum, part) => sum + part.elapsed_ms!, 0) : null;
+  return {...answer, statistics: {...answer.statistics!, conclusion: {
+    ...last, ...aggregateUsage(parts.reverse()), start_at, elapsed_ms,
+  }}};
 }
 
 function aggregateSegments(segments:ConversationProgressSegment[]):ConversationProgressSegment {

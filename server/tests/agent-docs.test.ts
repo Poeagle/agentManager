@@ -1734,9 +1734,16 @@ it('ranks frequently read entries in the bounded project memory and shared Skill
 });
 
 it('notifies authorized online agents with changed entry metadata and skips retried revisions', async () => {
+  let signalCodex!: (busy:boolean) => void;
   const refresh = ['claude', 'codex'].map(id => {
     const adapter = getAgent(id);
-    vi.spyOn(adapter.stream, 'observe').mockReturnValue(Object.assign(() => {}, { respond: () => false }));
+    vi.spyOn(adapter.stream, 'observe').mockImplementation((_context, emit) => {
+      const state = (busy:boolean) => emit({type:'snapshot', busy, connected:true, stage:busy?'finishing':'idle',
+        turn_id:'turn', started_at:null, completed_at:null, compaction:null, messages:[], activities:[], interactions:[]});
+      if (id === 'codex') signalCodex = state;
+      state(true);
+      return Object.assign(() => {}, { respond: () => false });
+    });
     vi.spyOn(adapter.runtime, 'read').mockResolvedValue({
       source: 'fixture', state: 'idle', session_id: native, last_activity_at: null,
       observed_at: new Date().toISOString(), reason: 'Isolated runtime',
@@ -1754,6 +1761,10 @@ it('notifies authorized online agents with changed entry metadata and skips retr
       title: 'Project publication rule', description: 'Fixture', content: 'Private fixture body', reason: 'Fixture' };
     const write = (scope: string, data: object) => app.inject({ method: 'POST', url: `${base}/knowledge/${scope}/revisions`, headers, payload: data });
     expect((await write('project', payload)).statusCode).toBe(200);
+    await vi.waitFor(() => expect(refresh[0]).toHaveBeenCalledTimes(2));
+    expect(refresh[1]).not.toHaveBeenCalled();
+    signalCodex(false);
+    signalCodex(false);
     await vi.waitFor(() => {
       expect(refresh[0]).toHaveBeenCalledTimes(2);
       expect(refresh[1]).toHaveBeenCalledTimes(1);

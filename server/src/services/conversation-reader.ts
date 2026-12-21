@@ -27,6 +27,7 @@ interface IndexedMessage extends Omit<ConversationMessage, "phase"> {
   length: number;
   recordType: string;
   userEchoIds?: Set<string>;
+  revisedAnswerOrder?: number;
   nativeItem: boolean;
   itemId?: string;
   declaredTurnId?: string;
@@ -689,7 +690,29 @@ function dedupe(messages: IndexedMessage[], boundaries: TurnBoundary[]): Indexed
       }
     }
   }
-  return result.filter((message) => !omit.has(message));
+  const visible = result.filter((message) => !omit.has(message));
+  // Older sessions could receive a platform notice between two answers to
+  // one input. Preserve the first item's identity and text as a readable step.
+  let answer: IndexedMessage | undefined;
+  let updated = false;
+  for (const message of visible) {
+    if (message.turn_id !== answer?.turn_id) answer = undefined;
+    if (message.recordType === 'shared_context' && answer &&
+        sessionContextParts(message.text).some(part => part.context.kind === 'knowledge_update')) {
+      updated = true;
+    } else if (message.role === 'user' || message.phase === 'error' ||
+               message.questionSignature || message.presentation) {
+      answer = undefined;
+    } else if (message.phase === 'final' && message.turn_id) {
+      if (updated && answer) {
+        answer.phase = 'commentary';
+        message.revisedAnswerOrder = answer.order;
+      }
+      answer = message;
+      updated = false;
+    }
+  }
+  return visible;
 }
 
 function contextRecords(items: IndexedMessage[]) {
@@ -984,6 +1007,12 @@ export async function readConversation(
           );
           reset ||= next < 0;
           selected = next < 0 ? index.messages.slice(-limit) : index.messages.slice(next, next + limit);
+          // A cursor at or beyond the draft has already seen it marked final.
+          if (after >= 0 && selected.some(item => item.revisedAnswerOrder !== undefined &&
+              item.revisedAnswerOrder <= index!.messages[after].order)) {
+            reset = true;
+            selected = index.messages.slice(-limit);
+          }
         } else {
           selected = index.messages.slice(
             Math.max(0, before - limit),

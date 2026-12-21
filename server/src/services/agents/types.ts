@@ -883,6 +883,8 @@ export interface AgentLaunchPort {
   transferEnvironments?(userId: string): Array<{id: string; name: string}>;
   supportsPlatformTools?: boolean;
   platformSkillDiscovery?: 'catalog' | 'directories';
+  /** Runtimes where developer input can continue an active turn must wait for idle. */
+  knowledgeDelivery?: 'idle';
   /** Deliver changed entries to the native runtime without rebuilding its discovery catalog. */
   notifyPlatformKnowledge?(context: AgentContext, update: import('../../shared/knowledge-notice.js').KnowledgeNoticeBatch): Promise<void>;
   /** Existing context may be stale after the managed runtime stops observing updates. */

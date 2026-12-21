@@ -237,7 +237,16 @@ export async function notifyStreamingKnowledge(threadId: string, notice: string)
   const key = platformSkillContextKey(threadId);
   await queuePlatformContextUpdate(key, async () => {
     try {
-      await withCodexConnection(request => injectDeveloperContext(request, threadId, notice));
+      await withCodexConnection(async request => {
+        // The idle snapshot can predate a queued turn. Injecting during generation
+        // can make Codex sample again even after it emitted a final answer.
+        const {thread} = await request('thread/read', {threadId});
+        if (thread?.status?.type !== 'idle') {
+          invalidateCodexPlatformSkills(threadId);
+          return;
+        }
+        await injectDeveloperContext(request, threadId, notice);
+      });
     } catch (error) {
       invalidateCodexPlatformSkills(threadId);
       throw error;

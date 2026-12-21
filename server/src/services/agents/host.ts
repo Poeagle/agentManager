@@ -16,7 +16,8 @@ export function isManagedAgentActive(id:string){return hosts.has(id);}
 function subscribeKnowledgeUpdates(session: AgentSession & { id: string }, nativeId: string) {
   const adapter = agentForSession(session);
   const notify = adapter.launch.notifyPlatformKnowledge;
-  if (!notify) return () => {};
+  if (!notify) return;
+  let ready = adapter.launch.knowledgeDelivery !== 'idle';
   let stopped = false, refreshing = false;
   const pending = new PendingKnowledgeNotices();
   function current() {
@@ -27,7 +28,7 @@ function subscribeKnowledgeUpdates(session: AgentSession & { id: string }, nativ
   }
   async function flush() {
     try {
-      while (!stopped) {
+      while (!stopped && ready) {
         const batch = pending.snapshot();
         if (!batch.changes.length && !batch.omitted) break;
         pending.acknowledge(batch);
@@ -46,6 +47,11 @@ function subscribeKnowledgeUpdates(session: AgentSession & { id: string }, nativ
       }
     } finally { refreshing = false; }
   }
+  function schedule() {
+    if (!ready || stopped || refreshing) return;
+    refreshing = true;
+    queueMicrotask(() => void flush().catch(() => {}));
+  }
   const unsubscribe = subscribe(event => {
     if (event.type !== 'knowledge.published' || !event.data) return;
     const { scope, project_id, user_id, kind, id, title, revision, operation, owner_id, entry_scope, merged_sources } = JSON.parse(event.data) as KnowledgeNotice & {
@@ -56,15 +62,24 @@ function subscribeKnowledgeUpdates(session: AgentSession & { id: string }, nativ
     const changes: KnowledgeNotice[] = [{ scope: entry_scope ?? scope, kind, id, title, revision, operation, owner_id }];
     for (const source of merged_sources ?? []) changes.push({ scope, kind, id: source.item_id, operation: 'archive', revision: source.revision + 1, owner_id });
     pending.add({ changes });
-    if (!refreshing) {
-      refreshing = true;
-      queueMicrotask(() => void flush().catch(() => {}));
-    }
+    schedule();
   });
-  return () => {
-    stopped = true;
-    unsubscribe();
-    void adapter.launch.invalidatePlatformKnowledge?.(sessionAgentContext(session, { nativeId })).catch(() => {});
+  return {
+    observe(frame: AgentStreamFrame) {
+      if (adapter.launch.knowledgeDelivery !== 'idle') return;
+      const state = frame.type === 'snapshot' ? frame : frame.type === 'patch' ? frame.state : undefined;
+      if (frame.type === 'unavailable') ready = false;
+      if (!state) return;
+      const idle = !state.busy && state.stage === 'idle';
+      if (idle === ready) return;
+      ready = idle;
+      if (ready) schedule();
+    },
+    stop() {
+      stopped = true;
+      unsubscribe();
+      void adapter.launch.invalidatePlatformKnowledge?.(sessionAgentContext(session, { nativeId })).catch(() => {});
+    },
   };
 }
 /** Keep one state-only lease while the managed runtime is active. The shared
@@ -82,13 +97,16 @@ export function attachManagedAgent(session:AgentSession&{id:string}):void {
   finally{reading=false;if(again&&!closed){again=false;changed();}}
  }
  function changed(){if(!closed&&!timer)timer=setTimeout(()=>void publish(),50);}
+ const knowledge=subscribeKnowledgeUpdates(session,context.nativeId);
  function notify(frame:AgentStreamFrame){if(closed)return;
+  knowledge?.observe(frame);
   const fingerprint=frame.type==='snapshot'?JSON.stringify([frame.busy,frame.turn_id,frame.stage,frame.interactions,frame.compaction]):frame.type==='queue'?JSON.stringify(frame.messages.map(message=>message.client_id)):null;
   if(fingerprint!==null&&scheduled!==fingerprint){scheduled=fingerprint;changed();}
  }
- const connection=adapter.stream.observe({...context,streamFormat:'state'},notify);
- const stopKnowledge=subscribeKnowledgeUpdates(session,context.nativeId);
- const stop=Object.assign(()=>{closed=true;clearTimeout(timer);stopKnowledge();connection();},{respond:connection.respond});
+ let connection:AgentConnection;
+ try{connection=adapter.stream.observe({...context,streamFormat:'state'},notify);}
+ catch(error){knowledge?.stop();throw error;}
+ const stop=Object.assign(()=>{closed=true;clearTimeout(timer);knowledge?.stop();connection();},{respond:connection.respond});
  hosts.set(session.id,{agentId:adapter.descriptor.id,nativeId:context.nativeId,stop});
  try{getDb().prepare("UPDATE sessions SET status='running',pid=NULL,started_at=COALESCE(started_at,datetime('now')),completed_at=NULL,exit_code=NULL,updated_at=datetime('now') WHERE id=?").run(session.id);}catch(error){detachManagedAgent(session.id);throw error;}
  void publish();

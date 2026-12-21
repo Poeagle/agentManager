@@ -19,6 +19,7 @@ npm run test:regression:accounts
 
 | 问题 / 触发条件 | 预期结果 | 自动化用例 |
 |---|---|---|
+| 生成期间发布知识变更导致同一轮出现两条 Final | Codex 空闲后再接收变更。旧记录的前一版可展开，最后一版只显示一次，合计包含两次生成，真实追问分开显示 | [投递时机](../server/tests/agent-docs.test.ts)、[状态复核](../server/tests/conversation-stream.test.ts)、[历史恢复](../server/tests/conversation-reader.test.ts)、[结论用量](../dashboard/tests/conversation-context.test.ts)、[浏览器刷新](../e2e/conversation-statistics-duplicates.spec.ts) |
 | 本地发送气泡与原生回执先后到达、HTTP 回应较晚 | 通过 client_id 合并为一个气泡，不清掉新草稿 | [SessionConversationSend.test.tsx](../dashboard/tests/SessionConversationSend.test.tsx) 的 delayed acknowledgement / native echo 用例 |
 | 用户有意连续发送相同文字 | 两条消息保留，不能按文字去重 | [conversation-timeline.test.ts](../dashboard/tests/conversation-timeline.test.ts) 的 intentional identical messages；[conversation-duplicate-input.spec.ts](../e2e/conversation-duplicate-input.spec.ts) |
 | 原生完成事件和 rollout 同时含同一输入或回答 | 依据原生 item 身份只显示一次 | [conversation-reader.test.ts](../server/tests/conversation-reader.test.ts) 的 completed Codex UserMessage identity / completed agent item 用例 |

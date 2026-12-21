@@ -238,7 +238,7 @@ export const codexAdapter: AgentAdapter = {
         interrupt: async (context) => { if (context.nativeId && (context.session.agent_session_host==='managed'||context.session.agent_environment_id||process.env.AGENTMANAGER_CODEX_STREAM_SOCKET))
             await inCodexThread(context.nativeId,async()=>(await import('./stream.js')).interruptStreamingCodexThread(context.nativeId!)); },
     },
-    launch: { supportsPlatformTools:true, platformSkillDiscovery:'catalog', collaborationEnvironmentId:sessionEnvironmentId, collaborationOptions:codexCollaborationOptions, validateCollaborationLaunch:validateCodexCollaborationLaunch, supportsInitialClientId:true, managedAvailable:canManageCodexSession,
+    launch: { knowledgeDelivery:'idle', supportsPlatformTools:true, platformSkillDiscovery:'catalog', collaborationEnvironmentId:sessionEnvironmentId, collaborationOptions:codexCollaborationOptions, validateCollaborationLaunch:validateCodexCollaborationLaunch, supportsInitialClientId:true, managedAvailable:canManageCodexSession,
         transferEnvironments: user => visibleCodexEnvironments(user, true).filter(env => env.enabled && env.can_control),
         canRecoverOnOpen: session => (session.status === 'completed' || session.status === 'failed') &&
             session.mode === 'terminal' && sessionEnvironmentId(session) !== 'native' &&

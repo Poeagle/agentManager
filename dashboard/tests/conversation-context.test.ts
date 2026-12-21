@@ -65,6 +65,24 @@ it('preserves the position of confirmed user input when later Items still carry 
    ['before'],'attachment',['after','next'],
  ]);
 });
+it('combines contiguous conclusion receipts on a revised answer but keeps real follow-ups and different turns separate',()=>{
+ const item=(id:string,phase:'commentary'|'final',start_at:string,end_at:string,amount:number)=>{
+  const usage={tokens:{total_tokens:100},requests:1,tool_calls:0,tool_rounds:0,complete:true,shared_messages:1,
+    cost:{unit:'USD',basis:'api',amount,complete:true}};
+  return {id,role:'assistant' as const,phase,text:id,timestamp:null,turn_id:'one',
+    statistics:{...usage,sequence:1,turn_id:'one',interval:usage,conclusion:{...usage,start_at,end_at,elapsed_ms:1000}}};
+ };
+ const draft=item('draft','commentary','a','b',0.25);
+ const answer=item('answer','final','b','c',0.5);
+ const input={id:'input',role:'user' as const,text:'next',timestamp:null};
+ expect(groupConversationProgress([draft,answer]).at(-1)).toMatchObject({message:{statistics:{
+   conclusion:{tokens:{total_tokens:200},requests:2,cost:{amount:0.75},start_at:'a',end_at:'c',elapsed_ms:2000},
+   interval:{tokens:{total_tokens:100},requests:1,cost:{amount:0.5}},
+ }}});
+ for(const rows of [[draft,input,answer],[draft,{...answer,turn_id:'two'}],[draft,item('other','final','a','c',0.5)]])
+  expect(groupConversationProgress(rows).at(-1)).toMatchObject({message:{statistics:{conclusion:{requests:1,cost:{amount:0.5}}}}});
+ expect(answer.statistics.conclusion.requests).toBe(1);
+});
 it('counts each receipt and its API cost once when one native segment spans two visible Progress groups',()=>{
  const usage=(total:number,amount:number,requests=1)=>({tokens:{total_tokens:total},requests,tool_calls:0,tool_rounds:0,complete:true,shared_messages:1,cost:{unit:'USD',basis:'api',amount,complete:true}});
  const segment={id:'native-segment',start_at:null,end_at:null,elapsed_ms:null,end_reason:null};

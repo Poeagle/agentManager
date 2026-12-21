@@ -36,6 +36,22 @@ beforeEach(async()=>{
 });
 afterEach(async()=>{await app.close();vi.unstubAllEnvs();cleanup();});
 describe('public conversation pages',()=>{
+  it('keeps a pre-update answer as a step only when the same turn actually answers again', async () => {
+    const answer = (id:string) => line('response_item',{type:'message',id,role:'assistant',phase:'final_answer',
+      content:[{type:'output_text',text:id}],internal_chat_message_metadata_passthrough:{turn_id:'turn'}});
+    const update = line('response_item',{type:'message',id:'notice',role:'developer',
+      content:[{type:'input_text',text:'<octoally_knowledge_update>changed</octoally_knowledge_update>'}]});
+    const start = line('event_msg',{type:'task_started',turn_id:'turn'}) + user('question') + answer('draft') + update;
+    const phases = async () => (await readConversation(binding)).messages.filter(m=>m.role==='assistant').map(m=>[m.text,m.phase]);
+    writeFileSync(file,start);
+    expect(await phases()).toEqual([['draft','final']]);
+    const cursor = (await readConversation(binding)).messages.at(-1)!.id;
+    appendFileSync(file,answer('revised')+final('revised'));
+    expect((await readConversation(binding,{after:cursor})).reset).toBe(true);
+    expect(await phases()).toEqual([['draft','commentary'],['revised','final']]);
+    writeFileSync(file,start+user('real follow-up')+answer('second')+final('second'));
+    expect(await phases()).toEqual([['draft','final'],['second','final']]);
+  });
   it('counts only receipts between successive native and archived boundaries',async()=>{
     const receipt=(n:number)=>line('token_usage_record',{thread_id:id,turn_id:'turn',response_id:'req'+n,
       usage:{input_tokens:n-10,cached_input_tokens:0,output_tokens:10,reasoning_output_tokens:0,total_tokens:n}});
