@@ -140,6 +140,24 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live'])test(
     page.on('websocket',socket=>{
       if (new URL(socket.url()).pathname==='/api/terminal/'+session.id) terminalConnections.push(socket.url());
     });
+    // While the source is recovering, a fresh hint cannot be used. Hold the
+    // initial stream and only accept hints after releasing its first snapshot.
+    let releaseStream:(()=>void)|undefined;
+    if(scenario==='brief')await page.routeWebSocket('**/conversation/stream*',socket=>{
+      const server=socket.connectToServer();
+      if(releaseStream)return;
+      const backlog:Array<string|Buffer>=[];
+      let ready=false;
+      server.onMessage(frame=>{if(ready)socket.send(frame);else backlog.push(frame);});
+      socket.onMessage(frame=>{
+        if(ready||JSON.parse(frame.toString()).type!=='fresh_interest')server.send(frame);
+      });
+      releaseStream=()=>{
+        ready=true;
+        for(const frame of backlog)socket.send(frame);
+        backlog.length=0;
+      };
+    });
     if(scenario==='live')await installAppRefresh(page);
     const workspace=scenario==='live'?page.waitForResponse(response=>{
       const url=new URL(response.url());
@@ -149,6 +167,15 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live'])test(
     await page.goto('/');
     const composer=page.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
     await composer.fill('新会话里的草稿');
+    let prewarmed:Set<string>|undefined;
+    if(scenario==='brief'){
+      await expect.poll(()=>!!releaseStream).toBe(true);
+      await composer.press('End');
+      releaseStream!();
+      await expect.poll(()=>blanks.size).toBeGreaterThan(0);
+      prewarmed=new Set(blanks);
+      expect(sent).toEqual([]);
+    }
     if(scenario==='live'){
       const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});
       await expect(chat.getByText('Event stream connected')).toBeVisible();
@@ -240,6 +267,7 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live'])test(
       await expect(chat.getByRole('separator',{name:scenario==='new'?'新开会话':'简要压缩'})).toBeVisible();
       if(scenario==='new')await chat.getByRole('button',{name:'发送消息',exact:true}).click();
       await expect.poll(()=>sent.length).toBe(1);
+      if(prewarmed)expect(prewarmed.has(sent[0].threadId)).toBe(true);
       const figure=scroll.locator('[data-archive-item] .mermaid-diagram');
       if (scenario === 'brief') {
         // The archive page omits one old question. A reader who scrolled up

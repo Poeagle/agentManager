@@ -42,6 +42,30 @@ function blocked(check:Partial<SendGuardCheck>) {
   return new ApiError('需要发送确认',409,'rejected',check as SendGuardCheck);
 }
 function input(value: string) { const editor = screen.getByRole('textbox', { name: '发送给当前 Agent 的消息' }); editor.textContent = value; fireEvent.input(editor); return editor; }
+it.each([0,1])('preserves foreground activity until the native stream is ready (socket state %i)',async state=>{
+  const view=await mount({...session,created_by_user_id:'local'},vi.fn());
+  const editor=screen.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
+  const reconnect=()=>{
+    fireEvent(window,new Event('online'));
+    return Socket.latest;
+  };
+  const socket=reconnect();
+  const hint=JSON.stringify({type:'fresh_interest',native_id:'native'});
+  const snapshot={type:'snapshot',messages:[],busy:false,stage:'idle'};
+  socket.readyState=state;
+  fireEvent.pointerMove(editor);
+  fireEvent.keyDown(editor,{key:'a'});
+  socket.readyState=1;
+  act(()=>{socket.onopen?.();socket.emit({type:'heartbeat'});});
+  expect(socket.send).not.toHaveBeenCalledWith(hint);
+  act(()=>{socket.emit(snapshot);socket.emit(snapshot);});
+  expect(socket.send).toHaveBeenCalledWith(hint);
+  expect(socket.send).toHaveBeenCalledTimes(1);
+  const next=reconnect();
+  act(()=>next.emit(snapshot));
+  expect(next.send).not.toHaveBeenCalledWith(hint);
+  view.unmount();
+});
 it('hints at a fresh switch only on foreground interaction and renews on a visible heartbeat',async()=>{
   const view=await mount({...session,created_by_user_id:'local'},vi.fn());
   const socket=Socket.latest;

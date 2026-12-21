@@ -393,15 +393,24 @@ export function SessionConversation({
   // Neither opening the socket nor receiving a snapshot creates a session.
   const supportsSwitch=!!onNewConversation;
   const interest=useRef<{socket:WebSocket;native:string;sent:number}|null>(null);
-  const renewInterest=useRef<()=>void>(()=>{});
+  const readyStream=useRef<WebSocket|null>(null);
+  const resumeInterest=useRef<(event:'ready'|'heartbeat')=>void>(()=>{});
   useEffect(()=>{
     if(!active||!canSend||!nativeId||!supportsSwitch||notificationView||
        userId!==session.created_by_user_id||session.mode==='terminal'||session.status!=='running')return;
     const root=chatLayout.current;
     if(!root)return;
+    // A socket can open while the native session is still recovering. Keep
+    // one interaction for this binding until its stream can accept a hint.
+    let pending=false;
     const hint=(renew:boolean)=>{
+      if(document.visibilityState!=='visible')return;
       const socket=liveSocket.current;
-      if(!socket||socket.readyState!==1||document.visibilityState!=='visible')return;
+      if(!socket||socket.readyState!==1||readyStream.current!==socket){
+        if(!renew)pending=true;
+        return;
+      }
+      pending=false;
       const last=interest.current;
       const same=last?.native===nativeId&&last.socket===socket;
       if(renew&&!same)return;
@@ -412,17 +421,20 @@ export function SessionConversation({
       }catch{ /* The switch itself remains independent of this hint. */ }
     };
     const interact=()=>hint(false);
-    renewInterest.current=()=>hint(true);
+    resumeInterest.current=event=>{
+      if(pending)hint(false);
+      else if(event==='heartbeat')hint(true);
+    };
     root.addEventListener('pointermove',interact,{passive:true});
     root.addEventListener('pointerdown',interact,{passive:true});
     root.addEventListener('keydown',interact);
     return ()=>{
-      renewInterest.current=()=>{};
+      resumeInterest.current=()=>{};
       root.removeEventListener('pointermove',interact);
       root.removeEventListener('pointerdown',interact);
       root.removeEventListener('keydown',interact);
     };
-  },[active,canSend,nativeId,supportsSwitch,notificationView,userId,session.created_by_user_id,session.mode,session.status]);
+  },[active,canSend,nativeId,supportsSwitch,notificationView,userId,session.id,session.created_by_user_id,session.mode,session.status]);
   const pushAvailable = useRef(false);
   const pendingAnswers = useRef(
     new Map<
@@ -1026,6 +1038,11 @@ export function SessionConversation({
       );
       const current = socket;
       liveSocket.current = current;
+      const streamReady = () => {
+        if (readyStream.current === current) return;
+        readyStream.current = current;
+        resumeInterest.current('ready');
+      };
       current.onopen = () => {
         if (!disposed && liveSocket.current === current) {
           lastMessageAt = performance.now();
@@ -1074,7 +1091,7 @@ export function SessionConversation({
         } catch {
           return;
         }
-        if (frame.type === "heartbeat") {renewInterest.current();return;}
+        if (frame.type === "heartbeat") {resumeInterest.current('heartbeat');return;}
         const order = delivery.observe(frame);
         if (order === "ignore") return;
         if (order === "resync") {
@@ -1112,6 +1129,7 @@ export function SessionConversation({
           else if (raf === undefined) raf = requestAnimationFrame(flushPatches);
           if (frame.state)
             observeState({ ...frame.state, messages: frame.upserts });
+          streamReady();
           pushAvailable.current = true;
           setLiveState("connected");
           setLiveRetrying(false);
@@ -1272,6 +1290,7 @@ export function SessionConversation({
           return;
         }
         if (frame.type === "unavailable") {
+          readyStream.current = null;
           setMessages(previous => previous.map(message => message.streaming ? {...message, streaming: false} : message));
           pushAvailable.current = false;
           setLiveRetrying(!!frame.retrying);
@@ -1282,6 +1301,7 @@ export function SessionConversation({
           return;
         }
         if (frame.type !== "snapshot" || !Array.isArray(frame.messages)) return;
+        streamReady();
         pushAvailable.current = true;
         observeState(frame);
         const incoming = frame.messages;
@@ -1363,6 +1383,7 @@ export function SessionConversation({
       document.removeEventListener("visibilitychange", visible);
       clearTimeout(retry);
       socket?.close();
+      readyStream.current = null;
       pushAvailable.current = false;
       liveSocket.current = null;
       for (const pending of pendingAnswers.current.values()) {
