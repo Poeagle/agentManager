@@ -917,3 +917,52 @@ test('shows dated cache drops with active progress and completed answer usage',a
   expect(layout.scrollWidth).toBeGreaterThan(layout.width);
   expect(layout.dateTop).toBe(layout.elapsedTop);
 });
+
+test('recovers a missed middle receipt on reconnect after a later step has settled',async({page})=>{
+  const session=await setup(page,'codex','detached');
+  const turn='replay-progress';
+  writeFileSync(session.log,record(0,'session_meta',{id:session.nativeId})+
+    event(1,'task_started',{turn_id:turn})+message(2,'input','user','核对用量')+
+    message(3,'one','assistant','第一步','commentary')+request(4,turn,'r1',1000,0)+
+    message(5,'two','assistant','中间步骤','commentary'));
+  const totals:number[]=[];
+  let disconnected=false;
+  await page.routeWebSocket('**/conversation/stream*',route=>{
+    const server=route.connectToServer();
+    server.onMessage(data=>{
+      if(!disconnected)return route.send(data);
+      const frame=JSON.parse(data.toString());
+      if(frame.type==='statistics')for(const stat of frame.statistics)totals.push(stat.interval?.tokens?.total_tokens);
+    });
+  });
+  await page.goto('/');
+  const group=session.chat.getByRole('region',{name:'Codex 进展'}).filter({hasText:'中间步骤'});
+  await expect(group).toBeVisible();
+  const expand=group.getByRole('button',{name:/展开进展/});
+  if(await expand.isVisible())await expand.click();
+  const item=(text:string)=>group.locator('.session-chat-progress-entry').filter({hasText:text}).locator('.session-chat-message-statistics');
+  await expect(item('中间步骤')).toHaveText('等待用量回执');
+
+  // A second viewer keeps the shared observer alive through the reconnect.
+  const viewer=await page.evaluateHandle(async api=>{
+    const socket=new WebSocket('ws://'+location.host+api+'/conversation/stream?protocol=2');
+    await new Promise<void>(resolve=>socket.onmessage=event=>{
+      if(JSON.parse(event.data).type==='statistics')resolve();
+    });
+    return socket;
+  },session.api);
+  try{
+    disconnected=true;
+    appendFileSync(session.log,request(6,turn,'r2',2000,0));
+    await expect.poll(()=>totals).toContain(2020);
+    appendFileSync(session.log,message(7,'three','assistant','下一步','commentary')+request(8,turn,'r3',3000,0));
+    await expect.poll(()=>totals).toContain(3020);
+    await expect(item('中间步骤')).toHaveText('等待用量回执');
+    disconnected=false;
+    await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+    await expect(item('下一步')).toHaveAttribute('title',/Total 3,020;/);
+    await expect(item('中间步骤')).toHaveAttribute('title',/Total 2,020;/);
+    await expect(item('第一步')).toHaveAttribute('title',/Total 1,020;/);
+    await expect(group.locator('summary .session-chat-message-statistics')).toHaveAttribute('title',/Total 6,060;/);
+  }finally{await viewer.evaluate(socket=>socket.close());}
+});

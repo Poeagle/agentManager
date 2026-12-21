@@ -72,3 +72,34 @@ it('shares file parsing and updates question metadata while the execution state 
   await vi.waitFor(()=>expect(second.flatMap(frame=>frame.messages||[]).some(message=>message.text==='remaining viewer')).toBe(true));expect(first).toHaveLength(count);
  }finally{stopSecond();syncQueuedCodexQuestionReplies(native,[]);}
 });
+
+it.each(['codex','claude'] as const)('replays settled %s item usage after later deltas on a shared stream',async agent=>{
+ dir=mkdtempSync(join(tmpdir(),'receipt-replay-'));
+ vi.stubEnv('HOME',dir);
+ vi.stubEnv('CODEX_HOME',dir);
+ const native='019ff001-1515-7151-8151-151515151515',codex=agent==='codex';
+ const binding={cli_type:agent,codex_session_id:codex?native:null,claude_session_id:codex?null:native,project_path:dir};
+ const folder=codex?join(dir,'sessions'):join(dir,'.claude','projects',dir.replace(/[^a-zA-Z0-9]/g,'-'));
+ mkdirSync(folder,{recursive:true});
+ const file=join(folder,(codex?'rollout-':'')+native+'.jsonl');
+ const line=(data:object)=>JSON.stringify({...data,timestamp:new Date().toISOString()})+'\n';
+ const step=(id:string,input:number)=>codex?
+   line({type:'response_item',payload:{type:'message',id,role:'assistant',phase:'commentary',content:[{type:'output_text',text:id}]}})+
+   line({type:'token_usage_record',payload:{turn_id:'work',response_id:id,usage:{input_tokens:input,cached_input_tokens:0,output_tokens:10,total_tokens:input+10}}}):
+   line({type:'assistant',uuid:id,message:{id,role:'assistant',model:'test',stop_reason:'end_turn',content:[{type:'text',text:id}],usage:{input_tokens:input,output_tokens:10}}});
+ const input=(id:string)=>codex?line({type:'event_msg',payload:{type:'task_started',turn_id:id}}):
+   line({type:'user',uuid:id,message:{role:'user',content:id}});
+ writeFileSync(file,input('work')+step('middle',2000));
+ const totals=(f:ConversationStatisticsFrame)=>f.statistics.map(s=>s.interval?.tokens?.total_tokens);
+ const live:ConversationStatisticsFrame[]=[];
+ close=observeConversationFile(binding,frame=>{if(frame.type==='statistics')live.push(frame);});
+ await vi.waitFor(()=>expect(live.flatMap(totals)).toContain(2010));
+ appendFileSync(file,(codex?'':input('next'))+step('later',3000));
+ await vi.waitFor(()=>expect(live.flatMap(totals)).toContain(3010));
+ const replay:ConversationStatisticsFrame[]=[];
+ const stop=observeConversationFile(binding,frame=>{if(frame.type==='statistics')replay.push(frame);});
+ try{
+   expect(replay.flatMap(totals)).toEqual([2010,3010]);
+   expect(live.at(-1)?.statistics).toHaveLength(1);
+ }finally{stop();}
+});

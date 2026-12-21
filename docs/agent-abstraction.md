@@ -534,6 +534,8 @@ Claude 的同一请求可能将思考和正文分行写入 JSONL，并在每行�
 
 `GET /api/sessions/:id/conversation/usage-intervals` 分页读取持久化的用量树。根页的 `kind: "final"` 行汇总前后两个 Final 之间的轮次，并包含已记录的未完成区间组。轮次展开后，`kind: "item", phase: "final"` 表示 Final 自身的用量，与 Progress 同级。用可展开行的 `id` 作为 `parent` 读取子级，用 `next_before` 作为同级的 `before` 读取下一页。Progress 汇总所属 Item，包括正在执行且已有回执的部分。可用的 `last_request_at` 记录段内最后一笔请求时间，供对话和详情显示。原生文件可读时，旧检查点按批次重放以补齐 Item 归属。时间缺失时保持未知。
 
+对话实时流按消息发送用量变化。页面首次连接或重连到已有的文件观察器时，服务端从当前绑定的持久化记录中补发最近最多 160 条包含区间的消息统计。即使消息正文已在历史游标之前，页面也能补齐这些步骤的迟到回执。已连接的页面仍只接收增量。
+
 浏览器在详情页使用 `?scope=tab`，先显示当前绑定，再分页读取同一 agent 内较早的原生绑定。已保存的历史区间不依赖旧原生文件。历史未完成答复带有 `historical: true` 和最后已知时间。展开和翻页继续传入 `scope=tab`，并使用本层响应中的 `id` 或 `next_before`。服务端按当前平台 agent 及其项目和所有者核对用量来源。账号切换复制的历史有原绑定可核对时，只显示其原绑定下的重复轮次。省略 `scope` 时按照当前原生会话读取。
 
 `GET /api/sessions/:id/conversation/usage-report` 为同一 agent 提供累计模型用量和多维统计。用 URL 编码的 `query` 传入 JSON，例如 `{"view":"day","timezone":"Asia/Taipei","from":"2026-11-01","sort":{"key":"total","direction":"desc"}}`。用 `view:"models"` 取得模型和速度平铺汇总。用 `view:"interval"` 查询支持过滤与排序的轮次树，展开时传对应行的 `parent` 标识。其余视图展开时传返回的 `group` 数组。使用本层的 `next_offset` 继续分页。日期范围和样本来源先确定，再计算组用量。数值筛选作用于根行。分组列的关键词先匹配原始请求的日期、模型和速度，再聚合。排序在各层分别应用。接口沿用平台已授权会话的只读访问边界。

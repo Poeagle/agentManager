@@ -16,8 +16,21 @@ const streams=new Map<string,{listeners:Set<(frame:Frame)=>void>;latest:Map<stri
 /** Share file parsing among viewers of the same binding. Personal projection
  * and attachment/input decoration remain in each authenticated API connection. */
 export function observeConversationFile(binding:PromptContextSession,emit:(frame:Frame)=>void){
- const adapter=agentForSession(binding),context=agentContext(binding),key=JSON.stringify([adapter.descriptor.id,context.nativeId,binding.project_path,(binding as {id?:string}).id]);
- const existing=streams.get(key);if(existing){existing.listeners.add(emit);for(const frame of existing.latest.values())emit(frame);return ()=>release(existing);}
+ const adapter=agentForSession(binding),context=agentContext(binding),key=JSON.stringify([adapter.descriptor.id,context.nativeId,binding.agent_environment_id,binding.project_path,(binding as {id?:string}).id]);
+ const existing=streams.get(key);
+ if(existing){
+  // Statistics frames are deltas. A reconnecting viewer may have missed a
+  // receipt for an item already behind its history cursor. Replay the same
+  // bounded snapshot as a fresh stream, without resending it to other viewers.
+  for(const frame of existing.latest.values()){
+   if(frame.type==='statistics' && existing.latest.has('session_metadata')){
+    const statistics=readChangedSessionStatistics(context,0);
+    if(statistics.length)emit({...frame,statistics});
+   }else emit(frame);
+  }
+  existing.listeners.add(emit);
+  return ()=>release(existing);
+ }
  const listeners=new Set([emit]),latest=new Map<string,Frame>();
  let closed=false,timer:ReturnType<typeof setTimeout>|undefined,reading=false,again=false,cursor:string|undefined,lastRuntime='',lastUsage='',lastProgress='',lastMetadata='',metadataRevision=0;
  const sentStatistics=new Map<number,string>();
