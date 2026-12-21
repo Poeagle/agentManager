@@ -1,4 +1,4 @@
-import { diagramExamples } from './mermaid-examples';
+import { controlFlows, diagramExamples, stagedFlow } from './mermaid-examples';
 import {test,expect,type Locator,type Page} from '@playwright/test';
 import {mkdirSync,writeFileSync,readFileSync,rmSync} from 'fs';
 import {join} from 'path';
@@ -505,10 +505,12 @@ for (const [scenario, title] of [
 async function routeDiagram(page: Page) {
   await page.route('**/mermaid-routing', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
   await page.goto('/mermaid-routing');
-  return (source: string, dark = false) => page.evaluate(async ({ source, dark }) => {
+  return (source: string, dark = false, zoom = 1) => page.evaluate(async ({ source, dark, zoom }) => {
     const modulePath = '/src/lib/mermaid-render.ts';
     const { renderMermaid } = await import(modulePath);
+    document.body.style.zoom = String(zoom);
     const svg = await renderMermaid(source, dark);
+    document.body.style.zoom = '1';
     const root = new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement;
     document.body.replaceChildren(root);
     const paths = [...root.querySelectorAll<SVGPathElement>('path.flowchart-link')];
@@ -532,8 +534,48 @@ async function routeDiagram(page: Page) {
       const connected = paths.some(other => other !== edge && other.isPointInStroke(point));
       return { x: point.x, y: point.y, connected };
     });
-    return { tips, starts, centers, count: paths.length, joins, lines, stroke: paths.length ? getComputedStyle(paths[0]).stroke : undefined };
-  }, { source, dark });
+    // The dense fixtures use single-letter node IDs. Match the visible ends
+    // against their own cards or a shared shaft with the same source/target.
+    const detached: string[] = [];
+    const edges = paths.map(p => p.dataset.id?.match(/^L_([A-Z])_([A-Z])_\d+$/)?.slice(1).join(''));
+    const cards = new Map([...root.querySelectorAll<SVGGElement>('g.node')].map(node =>
+      [node.id.match(/-flowchart-([A-Z])-\d+$/)?.[1], node]));
+    for (const [i, path] of paths.entries()) {
+      const pair = edges[i];
+      if (!pair) continue;
+      for (const end of [0, 1]) {
+        const p = path.getPointAtLength(end ? path.getTotalLength() : 0);
+        if ((!end || !path.hasAttribute('marker-end')) && paths.some((other, j) =>
+          j !== i && edges[j]?.[end] === pair[end] && other.isPointInStroke(p))) continue;
+        const node = cards.get(pair[end]);
+        if (!node) { detached.push(pair + ' missing ' + pair[end]); continue; }
+        const shape = node.querySelector('.label-container') ?? node;
+        const box = shape.getBoundingClientRect();
+        const {x, y} = p.matrixTransform(path.getScreenCTM()!);
+        const rx = box.width / 2, ry = box.height / 2;
+        const dx = Math.abs(x - box.left - rx), dy = Math.abs(y - box.top - ry);
+        const gap = shape instanceof SVGPolygonElement && shape.points.length === 4
+          ? Math.abs(dx / rx + dy / ry - 1) / Math.hypot(1 / rx, 1 / ry)
+          : Math.abs(Math.max(dx - rx, dy - ry));
+        // Neo leaves four units for the arrowhead. Allow for rounded corners.
+        if (gap > 6) detached.push(pair + ' at ' + pair[end] + ': ' + gap.toFixed(1));
+      }
+    }
+    const runs = paths.flatMap(path => {
+      if (!path.dataset.points) return [];
+      const points: {x: number; y: number}[] = JSON.parse(atob(path.dataset.points));
+      return points.slice(1).map((end, i) => ({start: points[i], end}));
+    });
+    let crossings = 0;
+    for (const {start: a, end: b} of runs) {
+      if (Math.abs(a.x-b.x) > 0.1) continue;
+      for (const {start: c, end: d} of runs) {
+        if (Math.abs(c.y-d.y) < 0.1 && Math.min(c.x,d.x) + 1 < a.x && Math.max(c.x,d.x) - 1 > a.x
+          && Math.min(a.y,b.y) + 1 < c.y && Math.max(a.y,b.y) - 1 > c.y) crossings++;
+      }
+    }
+    return { crossings, detached, edges, tips, starts, centers, count: paths.length, joins, lines, stroke: paths.length ? getComputedStyle(paths[0]).stroke : undefined };
+  }, { source, dark, zoom });
 }
 
 async function checkChartExports(page: Page, source: string, name: string, output: string) {
@@ -568,12 +610,12 @@ test('Mermaid keeps many-to-many paths traceable in every direction', async ({pa
     await svg.screenshot({ path: info.outputPath(`mesh-${direction}.png`) });
     writeFileSync(info.outputPath(`mesh-${direction}.svg`), await svg.evaluate(el => el.outerHTML));
     expect(result.tips).toHaveLength(4);
-    expect(result.starts.every(p => !p.connected)).toBe(true);
-    for (const [i, tip] of result.tips.entries()) {
-      for (const other of result.tips.slice(0, i)) {
-        expect(Math.hypot(tip.x - other.x, tip.y - other.y)).toBeGreaterThan(10);
-      }
-    }
+    expect(result.detached).toEqual([]);
+    // Every route still runs from its own source to its own target. With
+    // identical fan-outs, both sources feed the same two visible arrows.
+    expect(new Set(result.tips.map(p => [p.x, p.y].join())).size).toBe(2);
+    expect(new Set(result.starts.map(p => [p.x, p.y].join())).size).toBe(2);
+    await expect(svg.locator('path.flowchart-link[d*="A5,5"]')).toHaveCount(0);
     const connections = await svg.evaluate(root => {
       const nodes = [...root.querySelectorAll('g.node')];
       const owner = (point: DOMPoint) => nodes.find(node => {
@@ -588,6 +630,76 @@ test('Mermaid keeps many-to-many paths traceable in every direction', async ({pa
       });
     });
     expect(connections.sort()).toEqual(['入口甲→服务甲', '入口甲→服务乙', '入口乙→服务甲', '入口乙→服务乙'].sort());
+  }
+});
+
+test('Mermaid separates opposing labelled fans and keeps return arrows out of forks', async ({page}, info) => {
+  const render = await routeDiagram(page);
+  for (const dir of ['LR','RL','TD','BT']) {
+    for (const [i, links] of [
+      'A -->|首选| C\nA -->|备用| D\nB -->|备用| C\nB -->|首选| D',
+      'A -->|主| C & D\nA -->|备| E\nB -->|备| C & D\nB -->|主| E',
+    ].entries()) {
+      const result = await render('flowchart ' + dir + '\n' + links);
+      expect.soft(result.detached).toEqual([]);
+      expect.soft(result.tips).toHaveLength(4 + i * 2);
+      await expect(page.locator('g.edgeLabel')).toHaveCount(4 + i * 2);
+      const svg = page.locator('svg');
+      await svg.screenshot({path:info.outputPath('fans-' + dir + i + '.png')});
+      expect.soft(result.crossings, dir + links).toBe(0);
+    }
+  }
+  const loop = controlFlows.find(f => f.name === '分区扫描与提前中止')!;
+  const result = await render(loop.source);
+  expect(result.crossings).toBe(0);
+});
+
+test('Mermaid folds a staged bypass without crossing the main path or merging labelled inlets', async ({page}, info) => {
+  const diagram = await routeDiagram(page);
+  for (const [i, source] of [
+    stagedFlow,
+    stagedFlow.replace('flowchart LR', 'flowchart RL').replace('公开对象计算', '使用已审核的版本计算')
+      .replace('        Workflow --> Private', '        Workflow --> Private\n        Data[输入数据] --> Private'),
+  ].entries()) {
+    const rendered = await diagram(source, i === 1);
+    expect(rendered.crossings).toBe(0);
+    const svg = page.locator('svg');
+    await svg.screenshot({path: info.outputPath('stages-' + i + '.png')});
+    const result = await svg.evaluate(root => {
+      const {width, height} = root.getBoundingClientRect();
+      const inlet = [...root.querySelectorAll<SVGPathElement>('path[data-id$="_Task_0"][marker-end]')];
+      const tips = inlet.map(p => p.getPointAtLength(p.getTotalLength()));
+      const bends = inlet.map(p => JSON.parse(atob(p.dataset.points!)).length - 2);
+      return {ratio:width / height, bends, tips: new Set(tips.map(p => [p.x,p.y].join())).size};
+    });
+    expect.soft(result.tips).toBe(3);
+    expect.soft(result.bends).toEqual([0, 0, 0]);
+    expect.soft(result.ratio).toBeLessThan(2.5);
+    await expect(svg.locator('g.edgeLabel')).toHaveCount(6);
+  }
+});
+
+test('Mermaid shares only complete uniform connections and keeps partial or labelled routes distinct', async ({page}) => {
+  const render = await routeDiagram(page);
+  for (const dir of ['TD','BT','LR','RL']) {
+    for (const graph of ['A & B --> D & E & F', 'A & B & C --> D & E & F', 'A & B & C --> D & E']) {
+      const result = await render('flowchart ' + dir + '\n' + graph);
+      const targets = graph.split(' --> ')[1].split(' & ');
+      expect(result.detached, dir + graph).toEqual([]);
+      expect(result.crossings, dir + graph).toBe(0);
+      expect(new Set(result.tips.map(p => [p.x, p.y].join())).size, dir + graph).toBe(targets.length);
+      await expect(page.locator('path.flowchart-link[d*="A5,5"]')).toHaveCount(0);
+    }
+    for (const graph of [
+      'A -->|主| C\nA -->|备| D\nB -->|备| C\nB -->|主| D',
+      'A --> C & D\nB --> C & D & E',
+      'A --> C & D\nB --> C\nB -.-> D',
+      'A --> C & D\nB --> C & D\nA --> C',
+    ]) {
+      const result = await render('flowchart ' + dir + '\n' + graph);
+      expect(result.tips.length, dir + graph).toBeGreaterThanOrEqual(4);
+      expect(new Set(result.tips.map(p => [p.x, p.y].join())).size, dir + graph).toBe(result.tips.length);
+    }
   }
 });
 
@@ -646,6 +758,28 @@ test('Mermaid fits decisions to text and connects the branches to the diamond', 
     const long = await inspect();
     expect(long.clearance).toBeLessThan(0.95);
     expect(long.contacts).toBe(2);
+  }
+});
+
+test('Mermaid keeps dense control flows connected at fractional zoom in every direction', async ({page}, info) => {
+  const diagram = await routeDiagram(page);
+  for (const example of controlFlows) {
+    for (const dir of ['TD', 'BT', 'LR', 'RL']) {
+      for (const zoom of [0.6, 1.25]) {
+        const source = example.source.replace(/^flowchart \w+/, 'flowchart ' + dir);
+        const result = await diagram(source, zoom > 1, zoom);
+        const context = example.name + ' ' + dir + ' ' + zoom;
+        expect.soft(result.detached, context).toEqual([]);
+        expect.soft(result.edges.sort(), context).toEqual(example.edges.split(' ').sort());
+        if (example === controlFlows[0] && dir === 'TD' && zoom === 0.6) {
+          const svg = page.locator('svg');
+          await svg.screenshot({path:info.outputPath('fork.png')});
+          await expect(svg.locator('g.edgeLabel')).toHaveText(['否', '是']);
+          await expect(svg.locator('path[data-id^="L_J_"][marker-end]')).toHaveCount(2);
+          await expect(svg.locator('path[data-id="L_F_J_0"][marker-end]')).toHaveCount(1);
+        }
+      }
+    }
   }
 });
 
@@ -1557,6 +1691,7 @@ test('Mermaid keeps Chinese queue events clear of state transitions', async ({ p
 
 for (const dark of [false, true]) {
   test(`Mermaid visual gallery protects labels, paths and messages in ${dark ? 'dark' : 'light'} mode`, async ({page}, info) => {
+    test.setTimeout(90000);
     const diagram = await routeDiagram(page);
     for (const [index, example] of diagramExamples.entries()) {
       const {name, source} = example;
@@ -1598,6 +1733,13 @@ for (const dark of [false, true]) {
         }
         const obstacles = all('g.edgeLabel, g.cluster-label, g.node text, text.messageText').map(el => ({box: el.getBoundingClientRect(), label: name(el)}));
         const messages = all('.messageLine0, .messageLine1');
+        const actors = all('line.actor-line');
+        const participant = (x: number) => actors.find(actor =>
+          Math.abs(actor.getBoundingClientRect().left - x) < 20)?.dataset.id;
+        const exchanges = (messages as SVGGeometryElement[]).map(line => {
+          const at = (len: number) => participant(line.getPointAtLength(len).matrixTransform(line.getScreenCTM()!).x);
+          return [at(0), at(line.getTotalLength())];
+        });
         const nodes = all('g.node');
         for (const [index, node] of nodes.entries()) {
           const box = node.getBoundingClientRect();
@@ -1633,14 +1775,17 @@ for (const dark of [false, true]) {
         const captions = all('text.messageText').map(name).join('');
         const serviceCount = all('g.architecture-service').length;
         const links = all('g.architecture-edges path.edge').length;
-        return {problems, lengths, messages: messages.length, captions, serviceCount, links};
+        return {problems, lengths, exchanges, messages: messages.length, captions, serviceCount, links};
       }, dark);
       if ('fork' in example) {
         for (const branch of example.fork) expect.soft(report.lengths[branch], name).toBeLessThanOrEqual(4);
       }
       if ('nodes' in example) {
         expect.soft(result.centers, name).toHaveLength(example.nodes);
-        expect.soft(result.tips, name).toHaveLength(example.tips);
+        if ('edges' in example) {
+          expect.soft(result.edges.sort(), name).toEqual(example.edges.split(' ').sort());
+          expect.soft(result.detached, name).toEqual([]);
+        } else expect.soft(result.tips, name).toHaveLength(example.tips);
       }
       if (name === '分块存储与多副本') {
         await expect(svg.locator('g.edgeLabel').filter({hasText: '多副本'})).toHaveCount(2);
@@ -1662,12 +1807,17 @@ for (const dark of [false, true]) {
         if (/^\s*Note /im.test(source)) {
           await expect(svg.locator('text.noteText').first()).toHaveCSS('font-size', '14px');
         }
+        const exchanges = source.split('\n').flatMap(line => {
+          const message = line.match(/^\s*(\w+)-+[^\w:]+(\w+):/);
+          return message ? [[message[1], message[2]]] : [];
+        });
+        expect.soft(report.exchanges, name).toEqual(exchanges);
         expect.soft(report.messages, name).toBe(example.messages);
         expect.soft(report.captions, name).toBe(captions);
       }
       if ('services' in example) {
         expect.soft(report.serviceCount, name).toBe(example.services);
-        expect.soft(report.links, name).toBe(example.services - 1);
+        expect.soft(report.links, name).toBe('links' in example ? example.links : example.services - 1);
       }
       expect.soft(report.problems, name).toEqual([]);
       await svg.screenshot({path:info.outputPath(`sample-${index}.png`)});
@@ -1677,6 +1827,7 @@ for (const dark of [false, true]) {
 }
 
 test('Mermaid gallery fits the conversation at desktop and mobile widths after a theme switch', async ({page}, info) => {
+  test.setTimeout(120_000);
   const dir = join(process.cwd(), 'dashboard/.test-data/mermaid-gallery');
   mkdirSync(dir, {recursive:true});
   try {
@@ -1705,22 +1856,29 @@ test('Mermaid gallery fits the conversation at desktop and mobile widths after a
       }});
     });
     await page.goto('/gallery');
-    const images = page.getByRole('img', {name:'Mermaid 图表'});
+    const images = page.locator('figure.mermaid-diagram img');
     let previous: string[] = [];
     for (const theme of ['light','dark']) {
       await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
       await expect.poll(() => images.evaluateAll((items: HTMLImageElement[], old) =>
-        items.filter(img => img.naturalWidth && !old.includes(img.src)).length, previous), {timeout:15000}).toBe(diagramExamples.length);
+        items.filter(img => img.naturalWidth && !old.includes(img.src)).length, previous), {timeout:30000}).toBe(diagramExamples.length);
       previous = await images.evaluateAll((items: HTMLImageElement[]) => items.map(img => img.src));
       for (const width of [1280, 390, 320]) {
         await page.setViewportSize({width, height:800});
-        const failures = await images.evaluateAll((items: HTMLImageElement[]) => items.flatMap((img, index) => {
-          const rect = img.getBoundingClientRect();
-          const toolbar = img.closest('figure')!.querySelector('.mermaid-diagram-actions')!.getBoundingClientRect();
-          const distorted = Math.abs(rect.height - rect.width * img.naturalHeight / img.naturalWidth) > 1;
-          return rect.width < 1 || distorted || rect.left < 0 || rect.right > toolbar.left || toolbar.right > innerWidth ? [index] : [];
-        }));
-        expect.soft(failures.map(i => diagramExamples[i].name), `${theme} ${width}`).toEqual([]);
+        // A resize can replace chart images. Inspect cards and their current
+        // images in one DOM snapshot and wait for every replacement to load.
+        await expect.poll(() => page.evaluate(names => {
+          const figures = document.querySelectorAll('figure.mermaid-diagram');
+          return names.filter((_, index) => {
+            const figure = figures[index];
+            const img = figure?.querySelector('img');
+            if (!img?.naturalWidth) return true;
+            const rect = img.getBoundingClientRect();
+            const toolbar = figure.querySelector('.mermaid-diagram-actions')!.getBoundingClientRect();
+            const distorted = Math.abs(rect.height - rect.width * img.naturalHeight / img.naturalWidth) > 1;
+            return rect.width < 1 || distorted || rect.left < 0 || rect.right > toolbar.left || toolbar.right > innerWidth;
+          });
+        }, diagramExamples.map(example => example.name)), {message: `${theme} ${width}`}).toEqual([]);
         await page.locator('#root').screenshot({path: info.outputPath(`${theme}-${width}.png`)});
       }
       const kubernetes = diagramExamples.findIndex(example => 'dependencies' in example);

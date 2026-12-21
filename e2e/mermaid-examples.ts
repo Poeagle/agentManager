@@ -1,6 +1,392 @@
+// Each pair in edges is a directed source and target. Repeat the pair for
+// distinct operations. Shared segments must not change this edge multiset.
+export const controlFlows = [
+  { name: '调度器与并行心跳', nodes: 13, edges: 'AB BC CD DE DF DG EH FI FJ JK JL LM MI', source: `flowchart TD
+    A[执行 starfish-client run] --> B[读取 runner_config.toml]
+    B --> C[连接 DolphinDB]
+    C --> D[启动定时调度器]
+
+    D --> E[每60秒发送心跳]
+    D --> F[默认每2秒请求任务]
+    D --> G[每1秒检查运行中任务状态]
+
+    E --> H[(py_runner)]
+    F --> I[(py_task_history)]
+
+    F --> J{是否领取到任务}
+    J -->|否| K[等待下一轮]
+    J -->|是| L[启动Python子进程]
+    L --> M[回报执行状态]
+    M --> I` },
+  { name: '校验退回与补偿', nodes: 8, edges: 'AB BC BD CE DE EF EG FB GH', source: `flowchart TD
+    A[提交] --> B{资料完整}
+    B -->|是| C[核验]
+    B -->|否| D[补录]
+    C & D --> E{可提交}
+    E -->|退回| F[修订] --> B
+    E -->|通过| G[保存] --> H[通知]` },
+  { name: '双路审批与超时退出', nodes: 9, edges: 'AB AC BD CD DE DF FG FA EH GI', source: `flowchart LR
+    A[受理] --> B[初审] & C[复查]
+    B & C --> D{意见一致}
+    D -->|是| E[执行]
+    D -->|否| F{已超时}
+    F -->|是| G[撤销]
+    F -->|否| A
+    E --> H[完成]
+    G --> I[归档]` },
+  { name: '并行调度与条件旁路', nodes: 9, edges: 'AB AC BD BE DF DG FH GH EI', source: `flowchart BT
+    A[开始] --> B[调度] & C[监控]
+    B --> D{需要回填历史数据}
+    B --> E[当前批次]
+    D -->|回填| F[读历史]
+    D -->|跳过| G[读快照]
+    F & G --> H[重放]
+    E --> I[发布]` },
+  { name: '逆向多级降级', nodes: 8, edges: 'AB BC BD DE DF FG CG EG GH', source: `flowchart RL
+    A[查询] --> B{热缓存命中}
+    B -->|是| C[解析]
+    B -->|否| D{快照有效}
+    D -->|是| E[恢复]
+    D -->|否| F[拉取]
+    F & C & E --> G[组装] --> H[返回]` },
+  { name: '分区扫描与提前中止', nodes: 8, edges: 'AB BC BD CE CF EB FG GH DH', source: `flowchart TD
+    A[初始化] --> B{有下一块}
+    B -->|继续| C{格式正确}
+    B -->|结束| D[汇总]
+    C -->|正常| E[写入] --> B
+    C -->|异常| F[记录位置] --> G[回滚]
+    G & D --> H[释放资源]` },
+  { name: '双入口共享判断与独立回执', nodes: 9, edges: 'AC BC CD CE DF EF AG BH FI', source: `flowchart LR
+    A[批处理] & B[实时请求] --> C{额度充足}
+    C -->|是| D[立即执行]
+    C -->|否| E[延迟排队]
+    D & E --> F[保存状态]
+    A --> G[批次回执]
+    B --> H[请求回执]
+    F --> I[日志]` },
+  { name: '并行巡检与异常升级', nodes: 10, edges: 'AB AC AD BE CF EG EH FI FJ HI', source: `flowchart TD
+    A[巡检] --> B[存储] & C[网络] & D[心跳]
+    B --> E{空间不足}
+    C --> F{链路中断}
+    E -->|正常| G[记录容量]
+    E -->|不足| H[清理]
+    F -->|异常| I[通知管理员]
+    F -->|正常| J[记录延迟]
+    H --> I` },
+] as const;
+
+const dataFlows = [
+  { name: '三源三目标全连接', nodes: 7, edges: 'AD AE AF BD BE BF CD CE CF DG EG FG', source: `flowchart LR
+    A[采集一] & B[采集二] & C[采集三] --> D[统计] & E[归档] & F[索引]
+    D & E & F --> G[(结果)]` },
+  { name: '冷热双写与查询合并', nodes: 9, edges: 'AC AD BC BD CE DF EG FG EH FH GI', source: `flowchart TD
+    A[实时流] & B[导入文件] --> C[去重] & D[校时]
+    C --> E[(热表)]
+    D --> F[(历史库)]
+    E & F --> G[查询] & H[对账]
+    G --> I[报表]` },
+  { name: '流式窗口和迟到数据', nodes: 8, edges: 'AB BC BD CE DE FC EG EH', source: `flowchart LR
+    A[事件源] --> B[分区]
+    B -->|按时| C[窗口计算]
+    B -->|迟到| D[补算]
+    C & D --> E[合并]
+    F[(维度表)] --> C
+    E --> G[订阅] & H[(快照)]` },
+  { name: '多级血缘与交叉派生', nodes: 10, edges: 'AD AE BE BF CD CF DG EG EH FH FI GJ HJ IJ', source: `flowchart BT
+    A[订单] --> D[金额] & E[渠道]
+    B[客户] --> E & F[区域]
+    C[退款] --> D & F
+    D & E --> G[渠道收入]
+    E & F --> H[区域渠道]
+    F --> I[区域统计]
+    G & H & I --> J[指标集]` },
+  { name: '读写分离与双向同步', nodes: 6, edges: 'AB AB AC BD CE DE EF', source: `flowchart LR
+    A[工作台] -->|读| B[查询服务]
+    A -->|订阅| B
+    A -->|写| C[写入服务]
+    B --> D[(读库)]
+    C --> E[(主库)]
+    D <-->|同步| E
+    E -.-> F[备份]` },
+  { name: '事件回放与旁路审计', nodes: 8, edges: 'AB AC BD BE DF EF FG GH HB', source: `flowchart TD
+    A[日志] --> B[队列] & C[审计]
+    B --> D[转换] & E[清洗]
+    D & E --> F[校验] --> G[(数据仓)]
+    G --> H[回放]
+    H -.-> B` },
+  { name: '跨批次增量对账', nodes: 8, edges: 'AC BC AD BD CE DF EG FG FH', source: `flowchart RL
+    A[(昨日)] & B[(今日)] --> C[新增] & D[删除]
+    C --> E[写入明细]
+    D --> F[变更明细]
+    E & F --> G[核对总数]
+    F --> H[归档]` },
+  { name: '两个生产者与重复消费', nodes: 7, edges: 'AC BC CD CE CF DG EG FG', source: `flowchart LR
+    A[生产者甲] & B[生产者乙] --> C[总线]
+    C -->|订单| D[结算]
+    C -->|成交| E[行情]
+    C -->|全量| F[存档]
+    D & E & F --> G[(审计库)]` },
+] as const;
+
+export const stagedFlow = `flowchart LR
+    subgraph Research["研发阶段"]
+        Private[(private_db)]
+        Code[因子与策略代码]
+        Workflow[工作流定义]
+        Code --> Private
+        Workflow --> Private
+    end
+
+    subgraph Review["审批阶段"]
+        ReviewDB[(review_db)]
+        Approval[审批处理]
+        Approval --> ReviewDB
+    end
+
+    subgraph Publish["公开阶段"]
+        Public[(public_db)]
+    end
+
+    subgraph Execute["执行阶段"]
+        Task[计算与回测任务]
+        RunDB[(run_db)]
+        Task -->|运行记录| RunDB
+    end
+
+    Private -->|提审| Approval
+    Approval -->|通过发布| Public
+    Private -->|研发测试| Task
+    Public -->|公开对象计算| Task
+    Config[(config_db)] -->|执行配置| Task`;
+
+const architectures = [
+  { name: '研发审批公开与执行', nodes: 9, tips: 8, source: stagedFlow },
+  { name: '双区多活与交叉复制', nodes: 8, edges: 'AB AC BD BE CE CD DF EG FG FH GH', source: `flowchart TB
+    A[入口] --> B[北区] & C[南区]
+    subgraph North[北部集群]
+      B --> D[主服务] --> F[(北库)]
+    end
+    subgraph South[南部集群]
+      C --> E[备用服务] --> G[(南库)]
+    end
+    B --> E
+    C --> D
+    F <--> G
+    F & G --> H[监控]` },
+  { name: '边缘网关与三级服务', nodes: 9, edges: 'AC AD BC BD CE DF EG EH FG FH GI HI', source: `flowchart LR
+    subgraph Edge[边缘]
+      A[移动端] & B[桌面端]
+    end
+    subgraph Core[核心]
+      C[网关一] --> E[写服务]
+      D[网关二] --> F[读服务]
+    end
+    A & B --> C & D
+    E & F --> G[(缓存)] & H[(表)]
+    G & H --> I[巡检]` },
+  { name: '嵌套集群与定向回调', nodes: 8, edges: 'AB AC BD CE DF EF FG GA FH', source: `flowchart TB
+    A[控制器] --> B[调度] & C[广播]
+    subgraph Region[区域]
+      subgraph Pool[执行池]
+        D[节点一] & E[节点二]
+      end
+      D & E --> F[汇报]
+    end
+    B --> D
+    C --> E
+    F --> G[回调] --> A
+    F --> H[(日志)]` },
+  { name: '共享总线和独立反向通道', nodes: 7, edges: 'AC BC CD CE DF EG FA GB', source: `flowchart LR
+    subgraph Clients[客户端]
+      A[网页] & B[终端]
+    end
+    A & B --> C[消息总线]
+    C --> D[任务一] & E[任务二]
+    D --> F[结果一] --> A
+    E --> G[结果二] --> B` },
+  { name: '环形容灾', services: 4, links: 4, source: `architecture-beta
+    service a(server)[Primary]
+    service b(database)[Database]
+    service c(database)[Mirror]
+    service d(server)[Standby]
+    a:R --> L:b
+    b:B --> T:c
+    c:L --> R:d
+    d:T --> B:a` },
+  { name: '四向服务网关', services: 5, links: 4, source: `architecture-beta
+    service hub(server)[Gateway]
+    service api(internet)[Client]
+    service db(database)[Data]
+    service files(disk)[Files]
+    service edge(cloud)[Events]
+    api:R --> L:hub
+    hub:R --> L:db
+    hub:B --> T:files
+    edge:B --> T:hub` },
+  { name: '跨区双链路', services: 6, links: 6, source: `architecture-beta
+    group east(cloud)[East]
+    group west(cloud)[West]
+    service a(server)[API] in east
+    service b(database)[Source] in east
+    service c(disk)[Log] in east
+    service d(server)[Reader] in west
+    service e(database)[Replica] in west
+    service f(disk)[Backup] in west
+    a:B -- T:b
+    b:B -- T:c
+    d:B -- T:e
+    e:B -- T:f
+    b:R --> L:e
+    c:R --> L:f` },
+  { name: '分层存储集群', services: 7, links: 6, source: `architecture-beta
+    service api(internet)[Clients]
+    service hub(server)[Router]
+    service a(server)[Writer]
+    service b(server)[Reader]
+    service db(database)[Primary]
+    service replica(database)[Replica]
+    service disk(disk)[Backup]
+    api:B --> T:hub
+    a:R -- L:hub
+    hub:R -- L:b
+    a:B -- T:db
+    b:B -- T:replica
+    hub:B -- T:disk` },
+] as const;
+
+const sequences = [
+  { name: '跨服务超时与取消', messages: 8, source: `sequenceDiagram
+    participant A as 调用方
+    participant B as 网关
+    participant C as 任务队列
+    participant D as 工作进程
+    A->>B: 请求
+    B-)C: 投递
+    C-)D: 执行
+    alt 超时
+      A->>B: 取消
+      B-)D: 中止
+      D-->>C: 释放
+      C-->>A: 已取消
+    else 完成
+      D-->>A: 结果
+    end` },
+  { name: '两阶段提交与回滚', messages: 8, source: `sequenceDiagram
+    autonumber
+    participant A as 协调器
+    participant B as 节点甲
+    participant C as 节点乙
+    par 检查甲
+      A->>B: 准备
+      B-->>A: 就绪
+    and 检查乙
+      A->>C: 准备
+      C-->>A: 状态
+    end
+    alt 全部就绪
+      A->>B: 提交
+      A->>C: 提交
+    else 任一失败
+      A->>C: 回滚
+      A->>B: 回滚
+    end` },
+  { name: '跨列回调与嵌套激活', messages: 7, source: `sequenceDiagram
+    participant A as 浏览器
+    participant B as 接入层
+    participant C as 工作线程
+    participant D as 事件库
+    A->>+B: 启动
+    B->>+C: 分派
+    C->>+D: 写入
+    D-->>-C: 确认
+    C--)A: 通知
+    C-->>-B: 返回编号
+    B-->>-A: 完成` },
+  { name: '订阅推送与反向确认', messages: 7, source: `sequenceDiagram
+    participant A as 客户端
+    participant B as 消息总线
+    participant C as 行情服务
+    participant D as 审计
+    A->>B: 订阅
+    C-)B: 发布
+    loop 每个批次
+      B-)A: 推送
+      A-->>B: 确认
+      B-)D: 记录
+      D--)C: 通知
+    end
+    A->>B: 取消订阅` },
+  { name: '嵌套循环与死信转移', messages: 5, source: `sequenceDiagram
+    participant A as 队列
+    participant B as 消费者
+    participant C as 死信队列
+    loop 每批
+      A->>B: 拉取结果
+      loop 最多三次
+        B->>B: 重试
+      end
+      alt 耗尽
+        B->>C: 转存
+        C-->>A: 接管
+      else 成功
+        B-->>A: 确认
+      end
+    end` },
+  { name: '并行读与可选回填', messages: 8, source: `sequenceDiagram
+    participant A as 前端
+    participant B as 编排层
+    participant C as 缓存
+    participant D as 数据库
+    A->>B: 查询
+    par 快照
+      B->>C: 读
+      C-->>B: 命中信息
+    and 实时
+      B->>D: 读
+      D-->>B: 结果
+    end
+    opt 已过期
+      B->>C: 回填
+      C-->>B: 确认
+    end
+    B-->>A: 合并` },
+  { name: '多方重复请求与乱序应答', messages: 8, source: `sequenceDiagram
+    autonumber
+    participant A as 甲
+    participant B as 乙
+    participant C as 路由
+    participant D as 服务
+    A->>C: 提交
+    B->>C: 提交
+    A->>C: 提交
+    C->>D: 执行甲
+    C->>D: 执行乙
+    D-->>B: 完成乙
+    D-->>A: 完成甲
+    C-->>A: 去重` },
+  { name: '补偿事务与跨列说明', messages: 8, source: `sequenceDiagram
+    actor U as 用户
+    participant A as 订单
+    participant B as 库存
+    participant C as 支付
+    U->>A: 下单
+    A->>B: 锁定
+    B-->>A: 已锁定
+    A->>C: 扣款
+    Note over A,C: 同一订单号
+    alt 失败
+      C-->>A: 拒绝
+      A->>B: 解锁
+      A-->>U: 失败
+    else 成功
+      C-->>U: 返回凭证
+    end` },
+] as const;
+
 // Keep diagrams small enough to diagnose from one screenshot. Counts refer to
 // rendered arrows (including shared inlets), not the number of source edges.
 export const diagramExamples = [
+  ...controlFlows, ...dataFlows, ...architectures, ...sequences,
   { name: '分块存储与多副本', nodes: 10, tips: 14, source: `flowchart TB
     subgraph "客户端视角"
         FILE["large-file.zip<br/>30MB 文件"]

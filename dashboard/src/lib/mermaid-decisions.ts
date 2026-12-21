@@ -37,7 +37,9 @@ export function fitDecisions(root: SVGSVGElement, routes: Route[], direction: st
       const start = end === 'source';
       const p = route.points.at(start ? 0 : -1)!, next = route.points.at(start ? 1 : -2)!;
       const offset = Math.abs(p[cross] - c[cross]);
-      if (Math.abs(Math.abs(p[axis] - c[axis]) + offset - half) > 0.1) return [];
+      // ELK can round the port to an integer while the SVG center stays
+      // fractional. Include that subpixel offset before resizing the diamond.
+      if (Math.abs(Math.abs(p[axis] - c[axis]) + offset - half) > 1) return [];
       return [{route, end, start, p, next, offset, sign: Math.sign(p[axis] - c[axis])}];
     }));
     if (!ports.length || ports.some(({ p, next, offset, sign }) =>

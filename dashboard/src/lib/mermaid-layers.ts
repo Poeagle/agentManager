@@ -11,6 +11,39 @@ export function alignLayers(parent: Element, layout: ReturnType<typeof measureLa
   const size = horizontal ? 'width' : 'height', span = horizontal ? 'height' : 'width';
   const point = (u: number, v: number): Point => horizontal ? { x: sign * u, y: v } : { x: v, y: sign * u };
   const translate = (p: Point) => 'translate(' + p.x + ',' + p.y + ')';
+  // Two labelled publishers can reach the same targets from opposite sides.
+  // Keep each caption on its own final leg, with one rail per publisher.
+  if (!layout.frames.length && routes.length >= 4 && routes.length <= 16 &&
+    routes.every(r => r.label?.textContent) && layout.cards.every(c => c.group.querySelector(':scope > rect.basic'))) {
+    const cards = layout.cards;
+    const edges = routes.map(route => ({
+      route, label: route.label!.getBBox(),
+      from: cards.find(c => contains(c.box, route.points[0])),
+      to: cards.find(c => contains(c.box, route.points.at(-1)!)),
+    }));
+    const sources = cards.filter(c => edges.some(e => e.from === c));
+    const targets = cards.filter(c => !sources.includes(c));
+    if (sources.length !== 2 || targets.length * 2 !== routes.length || sources.some(from =>
+      targets.some(to => !edges.some(e => e.from === from && e.to === to)))) return false;
+    const rail = Math.max(...sources.map(s => s.box[span] / 2 + 16),
+      Math.max(...targets.map(t => t.box[span])) / 2 + Math.max(...edges.map(e => e.label[span])) + 38);
+    const step = Math.max(...targets.map(t => t.box[size] + 30), ...edges.map(e => e.label[size] * 2 + 36));
+    const lead = Math.max(...sources.map(s => s.box[size])) / 2 + step / 2 + 16;
+    targets.forEach((t,i) => t.group.setAttribute('transform', translate(point(lead + step*i, 0))));
+    for (const [i, from] of sources.entries()) {
+      const side = i ? 1 : -1;
+      const v = side * rail;
+      from.group.setAttribute('transform', translate(point(0, v)));
+      for (const [j, to] of targets.entries()) {
+        const {route} = edges.find(e => e.from === from && e.to === to)!;
+        const u = lead + step*j, end = side * to.box[span] / 2;
+        route.points = [point(from.box[size] / 2, v), point(u, v), point(u, end)];
+        route.label!.setAttribute('transform', translate(point(u, (v + end) / 2)));
+        route.changed = route.independent = true;
+      }
+    }
+    return true;
+  }
   const frames = [...parent.querySelectorAll<SVGRectElement>(':scope > g.clusters > g.cluster > rect')];
   if (!frames.length || frames.length !== layout.frames.length ||
     layout.cards.some(c => !c.group.querySelector(':scope > rect.basic') || c.group.transform.baseVal.numberOfItems !== 1)) return false;

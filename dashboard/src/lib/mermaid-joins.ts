@@ -19,6 +19,7 @@ export type Route = {
   separateInlet?: boolean;
   independent?: boolean;
   outside?: boolean;
+  bundled?: boolean;
   source?: Route;
   target?: Route;
 };
@@ -68,6 +69,69 @@ function preservePorts({ nodes }: Layout, routes: Route[]) {
         for (const route of [...fan.get(to)!, ...other.get(to)!]) route.independent = true;
       }
     }
+  }
+  // Only identical, complete fan-outs can share a trunk without adding
+  // a new connection. Leave repeated operations and annotated edges alone.
+  const bundles: Route[][] = [];
+  const seen = new Set<(typeof fans)[number]>();
+  for (const fan of fans) {
+    if (seen.has(fan)) continue;
+    const group = fans.filter(f => f.size === fan.size && [...f.keys()].every(to => fan.has(to)));
+    group.forEach(f => seen.add(f));
+    if (group.length < 2) continue;
+    const pairs = group.flatMap(f => [...f.values()]);
+    if (pairs.every(([r, ...rest]) => !rest.length && r.plain && !r.label?.textContent && !r.changed)) {
+      bundles.push(pairs.flat());
+    }
+  }
+  return bundles;
+}
+
+// Draw a collector and a distributor in the free space between adjacent
+// ranks. Each SVG path still runs all the way from its own source to its
+// own target, so selection and export retain the original connections.
+function bundleFan(parent: Element, layout: ReturnType<typeof measureLayout>, routes: Route[], bundle: Route[], horizontal: boolean) {
+  const along = horizontal ? 'x' : 'y', across = horizontal ? 'y' : 'x';
+  const size = horizontal ? 'width' : 'height';
+  const card = (p: Point) => layout.cards.find(c => contains(c.box, p));
+  const start = bundle[0].points[0][along], end = bundle[0].points.at(-1)![along];
+  const gap = end - start;
+  if (Math.abs(gap) < 40) return;
+  const plans = [];
+  for (const route of bundle) {
+    const a = route.points[0], b = route.points.at(-1)!;
+    const from = card(a), to = card(b);
+    if (!from || !to || route.source || route.target ||
+      ![from, to].every(c => c.group.querySelector(':scope > rect.basic, :scope > path.outer-path')) ||
+      Math.abs(from[along] + Math.sign(gap) * from.box[size] / 2 - start) > 1 ||
+      Math.abs(to[along] - Math.sign(gap) * to.box[size] / 2 - end) > 1 ||
+      !near(a[along], start) || !near(b[along], end)) return;
+    plans.push({route, u: from[across], v: to[across]});
+  }
+  const ports = plans.flatMap(p => [p.u, p.v]);
+  const low = Math.min(...ports), high = Math.max(...ports);
+  // Stagger a center port so the two T-junctions do not read as a crossing.
+  const center = (low + high) / 2;
+  const mid = [center, center + 16, center - 16].find(v =>
+    v > low && v < high && ports.every(port => Math.abs(port - v) >= 12));
+  if (mid === undefined) return;
+  const inset = Math.min(start, end) + 6, depth = Math.abs(gap) - 12;
+  const space = horizontal ? {x:inset, y:low, width:depth, height:high-low}
+    : {x:low, y:inset, width:high-low, height:depth};
+  if (layout.nodes.some(box => intersects(space, box))) return;
+  for (const title of parent.querySelectorAll<SVGGElement>('.cluster-label[transform]')) {
+    if (intersects(space, measure(title).box)) return;
+  }
+  for (const other of routes) {
+    if (bundle.includes(other)) continue;
+    if (other.label?.isConnected && intersects(space, measure(other.label).box)) return;
+    if (segments(other.points).some(line => intersects(space, line))) return;
+  }
+  const point = (a: number, b: number) => horizontal ? {x:a,y:b} : {x:b,y:a};
+  const left = start + gap * 0.3, right = end - gap * 0.3;
+  for (const {route, u, v} of plans) {
+    route.points = [point(start,u), point(left,u), point(left,mid), point(right,mid), point(right,v), point(end,v)];
+    route.changed = route.bundled = true;
   }
 }
 
@@ -129,6 +193,14 @@ function joinSide(layout: Layout, routes: Route[], endpoint: Endpoint, [horizont
       && near(end[across], prev[across]) && depth(prev) > 0;
   });
   if (branches.length < 2 || branches.some(r => r.independent) || (endpoint === 'target' && branches.some(r => r.separateInlet))) return;
+  // A return arriving between two outgoing ports must not pass through
+  // the new fork. Keep the two original approaches on either side of it.
+  if (endpoint === 'source') {
+    const ports = branches.map(r => r.points.at(-1)![across]);
+    const lo = Math.min(...ports), hi = Math.max(...ports);
+    if (routes.some(({points: [p, next]}) => near(depth(p), 0) && depth(next) > 0
+      && p[across] > lo && p[across] < hi)) return;
+  }
   const plain = branches.filter(r => r.plain);
   if (plain.length >= 2 && joinRank(layout, routes, plain, endpoint, horizontal, direction, face, center, halfSpan)) return;
   if (plain.length !== branches.length) return;
@@ -249,7 +321,7 @@ function draw(route: Route, segments: Segment[], redrawAll: boolean) {
   for (let i = 1; i < points.length; i++) {
     const p = points[i], next = points[i + 1];
     // Keep the junction square so the other branches meet the trunk exactly.
-    const corner = next && !(source === route && i === 1) && !(target === route && !route.outside && i === points.length - 2);
+    const corner = next && (!route.bundled || i === 1 || i === points.length - 2) && !(source === route && i === 1) && !(target === route && !route.outside && i === points.length - 2);
     const terminal = tip && i === points.length - 2;
     const radius = corner ? Math.min(7, length(points[i - 1], p) / 2,
       terminal ? Math.max(0, length(p, next) - 12) : length(p, next) / 2) : 0;
@@ -354,7 +426,7 @@ export function joinFlowchartArrows(root: SVGSVGElement, box: number[], tighten:
       && root.querySelectorAll('path.flowchart-link').length === routes.length;
     const horizontal = direction === 'LR' || direction === 'RL';
     if (grouped && !aligned) orderPeers(layout, routes, horizontal);
-    preservePorts(layout, routes);
+    const bundles = preservePorts(layout, routes);
     const rerouted = adjustable && !aligned && routeLongReturns(layer.parentElement!, layout, routes, direction);
     // Straighten labelled approaches before choosing a common fork.
     if (groupAligned) straighten(layout, routes, horizontal, true);
@@ -378,8 +450,10 @@ export function joinFlowchartArrows(root: SVGSVGElement, box: number[], tighten:
     if (adjustable && !aligned) shortenRoutes(layer.parentElement!, layout, routes);
     attach?.();
     const compact = !!attach || (tighten && compactFlowchart(root, routes, box));
-    if (simple && !outside && !attach && !layout.frames.length && routes.some(r => r.independent)) {
-      spreadCrossings(compact ? measureLayout(layer.parentElement!) : layout, routes, horizontal);
+    if (adjustable && routes.some(r => r.independent)) {
+      const finalLayout = compact ? measureLayout(layer.parentElement!) : layout;
+      for (const bundle of bundles) bundleFan(layer.parentElement!, finalLayout, routes, bundle, horizontal);
+      if (!layout.frames.length && !routes.some(r => r.bundled)) spreadCrossings(finalLayout, routes, horizontal);
     }
     if (!compact && !outside && !routes.some(route => route.changed || route.source || route.target)) continue;
     const segments = routes.flatMap(route => route.points.slice(1).map((to, i) => ({ route, from: route.points[i], to })));

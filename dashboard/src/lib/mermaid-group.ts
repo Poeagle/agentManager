@@ -10,6 +10,7 @@ type Card = ReturnType<typeof measureLayout>['cards'][number];
 // Only change a single flat group when every crossing can be accounted
 // for. Resolve membership before changing any card positions.
 export function alignGroup(parent: Element, layout: ReturnType<typeof measureLayout>, routes: Route[], direction: string) {
+  if (layout.frames.length === 4) return foldStages(parent, layout, routes, direction);
   if (layout.frames.length !== 1) return alignHub(parent, layout, routes, direction);
   if (!['TD', 'TB'].includes(direction)) return false;
   const frame = layout.frames[0];
@@ -293,6 +294,117 @@ function alignFork(cards: Card[], members: Card[], rect: SVGRectElement, title: 
     route.independent = true;
     const p = route.points[1];
     route.label!.setAttribute('transform', translate(p.x + right / 2, p.y - (i === 0 ? 5 : 0)));
+  }
+  return true;
+}
+
+// A -> B -> C -> D with a direct A -> D bypass forms a cycle in the
+// undirected layout. Put its four stages at the corners of a rectangle.
+// This leaves the outer faces free for local inputs, outputs and a caller.
+function foldStages(parent: Element, layout: ReturnType<typeof measureLayout>, routes: Route[], direction: string) {
+  const {cards, frames} = layout;
+  if (frames.length !== 4 || !['LR', 'RL'].includes(direction) || cards.length > 16 ||
+    cards.some(c => !c.group.querySelector(':scope > rect.basic, :scope > path.outer-path')
+      || frames.filter(frame => contains(frame, c)).length > 1)) return false;
+  const rects = [...parent.querySelectorAll<SVGRectElement>(':scope > g.clusters > g.cluster > rect')];
+  if (rects.length !== frames.length || parent.querySelectorAll('g.cluster').length !== frames.length) return false;
+  const group = (c: Card) => frames.findIndex(frame => contains(frame, c));
+  const edges: Required<GroupEdge>[] = [];
+  for (const route of routes) {
+    const from = cards.find(c => contains(c.box, route.points[0]));
+    const to = cards.find(c => contains(c.box, route.points.at(-1)!));
+    if (!from || !to || from === to) return false;
+    edges.push({from, to, route});
+  }
+  const external = edges.filter(e => group(e.from) !== group(e.to));
+  const chain = external.filter(e => group(e.from) >= 0);
+  const bypass = chain.find(e => chain.some(f => f !== e && f.from === e.from)
+    && chain.some(f => f !== e && f.to === e.to));
+  if (!bypass || chain.length !== 4) return false;
+  const {from: a, to: d} = bypass;
+  const first = chain.find(e => e !== bypass && e.from === a)!;
+  const last = chain.find(e => e !== bypass && e.to === d)!;
+  const b = first.to, c = last.from;
+  const core = [a,b,c,d];
+  if (new Set(core.map(group)).size !== 4 || core.some(node => group(node) < 0) ||
+    !chain.some(e => e.from === b && e.to === c)) return false;
+  const local = edges.filter(e => group(e.from) === group(e.to));
+  const inputs = local.filter(e => e.to === a);
+  const side = local.filter(e => e.from === b);
+  const results = local.filter(e => e.from === d);
+  const callers = external.filter(e => group(e.from) < 0);
+  if (side.length > 1 || results.length > 1 || callers.length > 1 || callers.some(e => e.to !== d) ||
+    inputs.some(e => e.route.label?.textContent) || local.length !== inputs.length + side.length + results.length ||
+    new Set([...core, ...inputs.map(e => e.from), ...callers.map(e => e.from), ...side.map(e => e.to),
+      ...results.map(e => e.to)]).size !== cards.length || edges.length !== cards.length) return false;
+
+  const headers = rects.map(rect => rect.parentElement!.querySelector<SVGGElement>(':scope > .cluster-label'));
+  if (headers.some(h => !h)) return false;
+  const sign = direction === 'LR' ? 1 : -1;
+  const pos = new Map<Card, Point>();
+  const put = (node: Card, x: number, y: number) => pos.set(node, {x: sign * x, y});
+  const width = (e: Required<GroupEdge>) => e.route.label?.getBBox().width ?? 0;
+  const half = (node: Card) => node.box.width / 2;
+  const header = Math.max(...headers.map(h => h!.getBBox().height)) + 22;
+  const pad = 20;
+  const margin = (node: Card) => Math.max(half(node), headers[group(node)]!.getBBox().width + 16);
+  const left = Math.max(margin(a), margin(d));
+  const right = Math.max(margin(b), margin(c));
+  const col = left + right + 2 * pad + Math.max(width(first), width(last)) + 40;
+  const pitch = Math.max(40, ...inputs.map(e => e.from.box.height)) + 22;
+  const spread = (inputs.length - 1) * pitch / 2;
+  const row = Math.max(spread + pitch / 2, a.box.height / 2, b.box.height / 2, ...side.map(e => e.to.box.height / 2))
+    + 2 * pad + header + Math.max(c.box.height, d.box.height) / 2 + 58;
+  put(a, 0, 0);
+  put(b, col, 0);
+  put(c, col, row);
+  put(d, 0, row);
+  const inputX = left + 60 + Math.max(0, ...inputs.map(e => half(e.from)));
+  inputs.forEach((e, i) => put(e.from, -inputX, i * pitch - spread));
+  for (const e of side) put(e.to, col + half(b) + width(e) + 42 + half(e.to), 0);
+  for (const e of callers) put(e.from, -Math.max(inputX, left + pad + width(e) + 36 + half(e.from)), row);
+  for (const e of results) put(e.to, 0, row + d.box.height / 2 + e.to.box.height / 2 + 56);
+
+  // Size frames from their members. Leave the center of each upper edge
+  // clear for vertical inputs, even with a long or translated heading.
+  const boxes = frames.map((_, i) => {
+    const members = cards.filter(node => group(node) === i);
+    const x = Math.min(...members.map(n => pos.get(n)!.x - margin(n))) - pad;
+    const y = Math.min(...members.map(n => pos.get(n)!.y - n.box.height / 2)) - header;
+    const end = Math.max(...members.map(n => pos.get(n)!.x + margin(n))) + pad;
+    const bottom = Math.max(...members.map(n => pos.get(n)!.y + n.box.height / 2)) + pad;
+    return {x, y, width:end-x, height:bottom-y};
+  });
+  for (const pair of [[a,b], [c,d]]) {
+    const rowBoxes = pair.map(node => boxes[group(node)]);
+    const top = Math.min(...rowBoxes.map(box => box.y));
+    for (const box of rowBoxes) {
+      box.height += box.y - top;
+      box.y = top;
+    }
+  }
+  if (boxes.some((box, i) => boxes.slice(0,i).some(other => intersects(box, other)))) return false;
+  for (const [i, rect] of rects.entries()) {
+    const box = boxes[i], title = headers[i]!, bounds = title.getBBox();
+    for (const [key, value] of Object.entries(box)) rect.setAttribute(key, String(value));
+    title.setAttribute('transform', translate(box.x + 12 - bounds.x, box.y + 10 - bounds.y));
+  }
+  for (const [node, p] of pos) node.group.setAttribute('transform', translate(p.x, p.y));
+  for (const {from, to, route} of edges) {
+    const p = pos.get(from)!, q = pos.get(to)!;
+    const vertical = p.x === q.x;
+    const start = vertical ? {x:p.x, y:p.y + from.box.height / 2} : {x:p.x + Math.sign(q.x-p.x) * half(from), y:p.y};
+    const end = vertical ? {x:q.x, y:q.y - to.box.height / 2} : {x:q.x - Math.sign(q.x-p.x) * half(to), y:q.y};
+    const x = (start.x + end.x) / 2;
+    route.points = start.y === end.y || vertical ? [start,end] : [start,{x,y:start.y},{x,y:end.y},end];
+    route.changed = true;
+    route.separateInlet = to === d;
+    let y = (start.y + end.y) / 2;
+    if (vertical && group(from) !== group(to)) {
+      const top = boxes[group(from)];
+      y = (top.y + top.height + boxes[group(to)].y) / 2;
+    }
+    route.label?.setAttribute('transform', translate(x,y));
   }
   return true;
 }
