@@ -13,7 +13,7 @@ const connect = (route: Route, ...points: Point[]) => {
 // Two parallel chains calling one hub. Put a chain on each side in
 // declaration order. Reserve separate ports for calls at different depths.
 export function alignHub(parent: Element, layout: ReturnType<typeof measureLayout>, routes: Route[], direction: string) {
-  if (!['TB', 'TD'].includes(direction) || ![2, 3].includes(layout.frames.length)) return false;
+  if (![2, 3].includes(layout.frames.length) || (layout.frames.length === 3 && !['TB', 'TD'].includes(direction))) return false;
   const {cards, frames} = layout;
   const rects = [...parent.querySelectorAll<SVGRectElement>(':scope > g.clusters > g.cluster > rect')];
   if (rects.length !== frames.length || cards.some(c => c.group.transform.baseVal.numberOfItems !== 1 ||
@@ -25,7 +25,7 @@ export function alignHub(parent: Element, layout: ReturnType<typeof measureLayou
     if (!from || !to || from === to) return false;
     edges.push({from, to, route});
   }
-  if (frames.length === 2) return alignExchanges(cards, edges, rects);
+  if (frames.length === 2) return alignExchanges(cards, edges, rects, direction);
   const groups = [];
   for (const [i, frame] of frames.entries()) {
     const rect = rects[i];
@@ -103,7 +103,7 @@ export function alignHub(parent: Element, layout: ReturnType<typeof measureLayou
 
 // When a node has two request/response pairs, reserve a different face
 // for each pair. Keep every operation on its own arrow in source order.
-function alignExchanges(cards: Card[], edges: Edge[], rects: SVGRectElement[]) {
+function alignExchanges(cards: Card[], edges: Edge[], rects: SVGRectElement[], direction: string) {
   const pair = (a: Card, b: Card) => edges.find(e => e.from === a && e.to === b);
   const exchanges = edges.filter(e => pair(e.to, e.from));
   const hub = cards.find(c => exchanges.filter(e => e.from === c).length === 2);
@@ -135,65 +135,86 @@ function alignExchanges(cards: Card[], edges: Edge[], rects: SVGRectElement[]) {
     results.length + leads.length + exchanges.length + 2 !== edges.length ||
     cards.some(c => c !== sink && !c.group.querySelector(':scope > rect.basic'))) return false;
 
+  // Reserve the two faces in reading coordinates. Rotate positions and
+  // connectors, never text, and allow for labels along the new axis.
+  const swap = direction === 'LR' || direction === 'RL';
+  const reverse = direction === 'BT' || direction === 'RL';
+  const point = (x: number, y: number) => {
+    const along = reverse ? -y : y;
+    return swap ? {x:along, y:x} : {x, y:along};
+  };
+  const anchor = (x: number, y: number) => {
+    const p = point(x,y);
+    return translate(p.x,p.y);
+  };
+  const position = (card: Card, x: number, y: number) => card.group.setAttribute('transform',anchor(x,y));
+  const across = (c: Card) => swap ? c.box.height : c.box.width;
+  const depth = (c: Card) => swap ? c.box.width : c.box.height;
+  const separation = Math.min(swap ? 9 : 24, across(hub) / 4, across(remote) / 4, depth(local) / 4, depth(hub) / 4);
   const label = (e: Edge) => e.route.label?.getBBox();
   const padding = 24;
-  const step = Math.max(...cards.map(c => c.box.width)) + Math.max(60,
-    ...[input, report, ...exchanges].map(e => (label(e)?.width ?? 0) + 32));
-  const width = 2 * step + Math.max(...cards.map(c => c.box.width)) + 2 * padding;
+  const step = Math.max(...cards.map(across)) + Math.max(swap ? 96 : 60,
+    ...[input, report, ...exchanges].map(e => (label(e)?.[swap ? 'height' : 'width'] ?? 0) + 32));
+  const width = 2 * step + Math.max(...cards.map(across)) + 2 * padding;
   const head = Math.max(first.getBBox().height, second.getBBox().height) + 24;
-  if (second.getBBox().width > width / 2 - 90 || first.getBBox().width > width - padding * 2) return false;
-  const mid = head + Math.max(hub.box.height, input.from.box.height, local.box.height) / 2 + 8;
+  const gap = swap ? Math.max(140, ...exchanges.map(e => (label(e)?.width ?? 0) * 1.5 + 48)) : 90;
+  const mid = head + Math.max(depth(hub), depth(input.from), depth(local)) / 2 + 8;
   const end = mid * 2 - head + padding;
-  const top = end + 90;
-  const row = top + head + Math.max(...leads.map(e => e.from.box.height + 36), 0) + Math.max(...clients.map(c => c.box.height)) / 2;
-  const base = row + Math.max(...clients.map(c => c.box.height)) / 2 + 84;
+  const top = end + gap;
+  const row = top + head + Math.max(...leads.map(e => depth(e.from) + 36), 0) + Math.max(...clients.map(depth)) / 2;
+  const base = row + Math.max(...clients.map(depth)) / 2 + Math.max(84,...results.map(e => (swap ? label(e)?.width ?? 0 : 0) + 48));
+  const lowerHeight = base + depth(sink) + padding - top;
+  if (second.getBBox().width > (swap ? lowerHeight - 48 : width / 2 - 90)
+    || first.getBBox().width > (swap ? end : width) - padding * 2) return false;
   const frame = (rect: SVGRectElement, title: SVGGElement, y: number, height: number) => {
-    rect.setAttribute('x', String(-width / 2));
-    rect.setAttribute('y', String(y));
-    rect.setAttribute('width', String(width));
-    rect.setAttribute('height', String(height));
+    const a = point(-width / 2, y), b = point(width / 2, y + height);
+    const left = Math.min(a.x, b.x), top = Math.min(a.y, b.y);
+    rect.setAttribute('x', String(left));
+    rect.setAttribute('y', String(top));
+    rect.setAttribute('width', String(Math.abs(a.x-b.x)));
+    rect.setAttribute('height', String(Math.abs(a.y-b.y)));
     const bounds = title.getBBox();
-    title.setAttribute('transform', translate(-width / 2 + padding - bounds.x, y + 10 - bounds.y));
+    title.setAttribute('transform', translate(left + padding - bounds.x, top + 10 - bounds.y));
   };
   frame(upper, first, 0, end);
-  frame(lower, second, top, base + sink.box.height + padding - top);
-  place(input.from, -step, mid);
-  place(hub, 0, mid);
-  place(local, step, mid);
+  frame(lower, second, top, lowerHeight);
+  position(input.from, -step, mid);
+  position(hub, 0, mid);
+  position(local, step, mid);
   const horizontal = (edge: Edge, x1: number, x2: number, y: number, side = -1) => {
-    connect(edge.route, {x:x1, y}, {x:x2, y});
-    edge.route.label?.setAttribute('transform', translate((x1 + x2) / 2, y + side * 5));
+    connect(edge.route, point(x1, y), point(x2, y));
+    edge.route.label?.setAttribute('transform', anchor((x1 + x2) / 2, y + side * 5));
   };
-  horizontal(input, -step + input.from.box.width / 2, -hub.box.width / 2, mid);
-  const a = hub.box.width / 2, b = step - local.box.width / 2;
-  horizontal(pair(hub, local)!, a, b, mid - 10);
-  horizontal(pair(local, hub)!, b, a, mid + 10, 1);
-  const start = mid + hub.box.height / 2;
-  const finish = row - remote.box.height / 2;
+  horizontal(input, -step + across(input.from) / 2, -across(hub) / 2, mid);
+  const a = across(hub) / 2, b = step - across(local) / 2;
+  horizontal(pair(hub, local)!, a, b, mid - separation);
+  horizontal(pair(local, hub)!, b, a, mid + separation, 1);
+  const start = mid + depth(hub) / 2;
+  const finish = row - depth(remote) / 2;
   for (const side of [-1, 1]) {
     const {route} = (side < 0 ? pair(hub, remote) : pair(remote, hub))!;
-    const x = side * 24;
-    connect(route, {x, y: start}, {x, y: finish});
+    const x = side * separation;
+    connect(route, point(x, start), point(x, finish));
     if (side > 0) route.points.reverse();
-    route.label?.setAttribute('transform', translate(x + side * 5, top - 24));
+    route.label?.setAttribute('transform', anchor(x + side * 5, top - gap / 3));
   }
   const bend = end + 26;
-  const port = hub.box.width / 2 - 16;
-  connect(report.route, {x:port, y:start}, {x:port, y:bend}, {x:step, y:bend}, {x:step, y:row - report.to.box.height / 2});
-  report.route.label?.setAttribute('transform', translate((step + port) / 2, bend + 5));
-  place(sink, 0, base + sink.box.height / 2);
+  const port = across(hub) / 2 - (swap ? 4 : 16);
+  connect(report.route, point(port,start), point(port,bend), point(step,bend), point(step,row - depth(report.to) / 2));
+  report.route.label?.setAttribute('transform', anchor((step + port) / 2, bend + 5));
+  position(sink, 0, base + depth(sink) / 2);
   for (const {from, route} of results) {
     const x = from === remote ? 0 : from === report.to ? step : -step;
-    place(from, x, row);
+    position(from, x, row);
     const lead = leads.find(e => e.to === from);
     if (lead) {
-      place(lead.from, x, top + head + lead.from.box.height / 2);
-      connect(lead.route, {x, y:top + head + lead.from.box.height}, {x, y:row - from.box.height / 2});
+      position(lead.from, x, top + head + depth(lead.from) / 2);
+      connect(lead.route, point(x, top + head + depth(lead.from)), point(x, row - depth(from) / 2));
     }
-    const p = {x, y: row + from.box.height / 2}, q = {x:0, y:base};
-    route.points = x ? [p, {x, y:base - 26}, {x:0, y:base - 26}, q] : [p, q];
+    const start = row + depth(from) / 2, p = point(x, start), q = point(0, base);
+    route.points = x ? [p, point(x, base - 26), point(0, base - 26), q] : [p, q];
     route.changed = true;
-    route.label?.setAttribute('transform', translate(x + (x > 0 ? -5 : 5), (p.y + base - 26) / 2));
+    route.label?.setAttribute('transform', anchor(x + (x > 0 ? -5 : 5), (start + base - 26) / 2));
   }
   return true;
 }

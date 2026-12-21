@@ -36,9 +36,10 @@ function connect(point: Position, edge: Edge, turn: number, a = edge.from.v, b =
   return a === b ? [start, end] : [start, point(turn, a), point(turn, b), end];
 }
 
-function lineage(rows: Card[][], edges: Edge[], point: Position) {
+function lineage(rows: Card[][], edges: Edge[], point: Position, feedback?: Edge) {
   if (rows.length !== 4 || edges.some(e => e.route.label?.textContent || e.route.twoWay)) return;
-  const [sources, fields, outputs, sinks] = rows;
+  const [sources, fields, allOutputs, sinks] = rows;
+  const outputs = allOutputs.filter(c => c !== feedback?.from);
   if (fields.length < 3 || sinks.length !== 1 || sources.length !== fields.length) return;
   const parents = (c: Card) => edges.filter(e => e.to === c).map(e => e.from);
   const children = (c: Card) => edges.filter(e => e.from === c).map(e => e.to);
@@ -89,7 +90,33 @@ function lineage(rows: Card[][], edges: Edge[], point: Position) {
       edge.route.points = connect(point, edge, from.u + pitch / 2, port(from, side), port(to, -side));
     }
   }
-  return true;
+  if (!feedback) return true;
+  // The last pair closes the chain. Its return to an interior field must
+  // pass the output collector. Put the sink off-centre so the two lines
+  // cross once, away from every arrowhead, card and branch junction.
+  const {from: loop, to: field, route} = feedback;
+  const inputs = parents(loop);
+  if (inputs.length !== 2 || !inputs.includes(order[0]) || !inputs.includes(order.at(-1)!) ||
+    !order.includes(field) || inputs.includes(field) || outputs.some(o => parents(o).length !== 2)) return;
+  loop.u = 4 * pitch;
+  loop.v = field.v;
+  const sink = sinks[0];
+  sink.v = loop.v - step / 2;
+  for (const e of edges) {
+    if (e.to === loop) {
+      const side = Math.sign(e.from.v - loop.v);
+      e.route.points = [point(exit(e.from), e.from.v), point(loop.u, e.from.v),
+        point(loop.u, loop.v + side * loop.span / 2)];
+    } else if (e.to === sink) {
+      if (e.from === loop) {
+        const x = port(loop,-1);
+        e.route.points = [point(entry(loop), x), point(3.5 * pitch,x),
+          point(3.5 * pitch,sink.v),point(exit(sink),sink.v)];
+      } else e.route.points = connect(point,e,2.5 * pitch);
+    }
+  }
+  route.points = [point(entry(loop),loop.v),point(exit(field),loop.v)];
+  return new Map([[route,point(3 * pitch,loop.v)]]);
 }
 
 function replicas(rows: Card[][], edges: Edge[], point: Position, header: number) {
@@ -227,10 +254,16 @@ export function alignParallel(parent: Element, layout: ReturnType<typeof measure
     if (!from || !to || from === to || edges.some(e => e.from === from && e.to === to)) return false;
     edges.push({ from, to, route: { ...route } });
   }
+  // A single annotated return can close an otherwise acyclic fan.
+  // Remove it only for ranking. The pair-chain validation below must
+  // account for both endpoints and every remaining dependency.
+  const annotated = edges.filter(e => e.route.label?.textContent);
+  const feedback = !frames.length && annotated.length === 1 && !annotated[0].route.twoWay ? annotated[0] : undefined;
+  const forward = feedback ? edges.filter(e => e !== feedback) : edges;
   const pending = new Set(cards);
   const rows: Card[][] = [];
   while (pending.size) {
-    const row = [...pending].filter(c => !edges.some(e => e.from === c && !e.route.twoWay && pending.has(e.to)));
+    const row = [...pending].filter(c => !forward.some(e => e.from === c && !e.route.twoWay && pending.has(e.to)));
     if (!row.length) return false;
     row.forEach(c => pending.delete(c));
     rows.unshift(row);
@@ -239,7 +272,8 @@ export function alignParallel(parent: Element, layout: ReturnType<typeof measure
   const titles = rects.map(rect => rect.parentElement!.querySelector<SVGGElement>(':scope > .cluster-label'));
   if (rects.length !== frames.length || titles.some(t => !t) || parent.querySelectorAll('g.cluster').length !== frames.length) return false;
   const header = Math.max(0, ...titles.map(t => t!.getBBox().height)) + 22;
-  const plan = !frames.length ? lineage(rows, edges, point)
+  if (feedback && (rows.length !== 4 || !rows[2].includes(feedback.from) || !rows[1].includes(feedback.to))) return false;
+  const plan = !frames.length ? lineage(rows, forward, point, feedback)
     : edges.some(e => e.route.twoWay) ? replicas(rows, edges, point, header)
       : broadcast(rows, edges, point, header, horizontal);
   if (!plan) return false;

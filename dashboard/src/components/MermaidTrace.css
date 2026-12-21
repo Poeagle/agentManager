@@ -1,0 +1,18 @@
+.mermaid-trace-image {position:relative;width:fit-content;max-width:100%;margin:auto;pointer-events:none;}
+.mermaid-trace-image>button {
+  position:absolute;pointer-events:auto;cursor:pointer;appearance:none;min-height:0;min-width:0;
+  background:transparent;border:0;padding:0;margin:0;border-radius:6px;
+}
+.mermaid-trace-image>button:hover {background:color-mix(in srgb,var(--accent) 8%,transparent);}
+.mermaid-trace-image>button:focus-visible {outline:2px solid var(--accent);outline-offset:2px;}
+.mermaid-trace {flex:none;max-height:25vh;overflow:auto;overscroll-behavior:contain;border-top:1px solid var(--border);padding:7px 12px 9px;
+  font:12px/1.5 var(--app-font-family,system-ui);color:var(--text-primary);background:var(--bg-primary);text-align:left;overflow-wrap:anywhere;}
+.mermaid-trace-title,.mermaid-trace-links,.mermaid-trace button {display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
+.mermaid-trace-title {justify-content:space-between;font-size:13px;flex-wrap:nowrap;}
+.mermaid-trace-title button {padding:5px;flex:none;}
+.mermaid-trace-links {margin-top:4px;}
+.mermaid-trace-links span {color:var(--text-secondary);min-width:42px;}
+.mermaid-trace-links button {cursor:pointer;max-width:100%;text-align:start;padding:3px 7px;border:1px solid var(--border);border-radius:6px;background:var(--bg-secondary);}
+.mermaid-trace-links small {font-size:inherit;color:var(--accent);}
+.mermaid-trace button:hover,.mermaid-trace button:focus-visible {background:var(--bg-tertiary);color:var(--accent);}
+.conversation-image-preview-canvas .mermaid-trace-image {flex-shrink:0;max-width:none;}

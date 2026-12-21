@@ -82,6 +82,17 @@ export function flowchartQuality(root: SVGSVGElement) {
   }
   // Prefer fewer intersections and detours. Minor length differences alone
   // should never trigger another render or displace the original layout.
-  return {collisions, retry: !!(collisions || crossings || excess),
-    cost: 5 * crowded + 8 * crossings + 4 * excess + turns + length / 240};
+  return {collisions, crossings, crowded, excess, turns, length, retry: !!(collisions || crossings || excess)};
+}
+
+type Quality = NonNullable<ReturnType<typeof flowchartQuality>>;
+
+// Compare only equally safe candidates. Neither line length nor a simpler
+// port layout can buy an extra crossing. For ties, retain the existing
+// trade-off between crowded arrowheads, repeated bends and ordinary turns.
+export function clearer(candidate: Quality, best: Quality) {
+  if (candidate.crossings !== best.crossings) return candidate.crossings < best.crossings;
+  const complexity = (q: Quality) => 5 * q.crowded + 4 * q.excess + q.turns;
+  const difference = complexity(candidate) - complexity(best);
+  return difference ? difference < 0 : candidate.length + 1 < best.length;
 }

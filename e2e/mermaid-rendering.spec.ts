@@ -1,4 +1,4 @@
-import { controlFlows, diagramExamples, parallelFlows, stagedFlow } from './mermaid-examples';
+import { controlFlows, diagramExamples, parallelFlows, routingStress, stagedFlow, workerPools } from './mermaid-examples';
 import {test,expect,type Locator,type Page} from '@playwright/test';
 import {mkdirSync,writeFileSync,readFileSync,rmSync} from 'fs';
 import {join} from 'path';
@@ -246,8 +246,8 @@ flowchart LR
  }
  await page.setViewportSize({width:640,height:480});
  for(const id of ['chat','platform','editor']){
-  const size=await page.locator(`#${id}`).getByRole('img',{name:'Mermaid 图表'}).evaluate((img:HTMLImageElement)=>({width:img.getBoundingClientRect().width,height:img.getBoundingClientRect().height,ratio:img.naturalWidth/img.naturalHeight,available:img.parentElement!.clientWidth-24}));
-  expect(size.height).toBeLessThanOrEqual(480*.55+1);expect(size.width).toBeLessThanOrEqual(size.available+1);expect(size.width/size.height).toBeCloseTo(size.ratio,2);
+  const size=await page.locator(`#${id}`).getByRole('img',{name:'Mermaid 图表'}).evaluate((img:HTMLImageElement)=>({width:img.getBoundingClientRect().width,height:img.getBoundingClientRect().height,ratio:img.naturalWidth/img.naturalHeight,available:img.closest('.mermaid-diagram-image')!.clientWidth-38,overlay:img.closest('.mermaid-trace-image')?.getBoundingClientRect().width}));
+  expect(size.height).toBeLessThanOrEqual(480*.55+1);expect(size.width).toBeLessThanOrEqual(size.available+1);if(size.overlay)expect(size.width).toBeCloseTo(size.overlay,1);expect(size.width/size.height).toBeCloseTo(size.ratio,2);
  }
  await page.setViewportSize({width:1280,height:720});
  expect(await page.evaluate(()=>(window as any).changes)).toEqual([]);
@@ -597,6 +597,123 @@ async function checkChartExports(page: Page, source: string, name: string, outpu
   for (const [format, data] of Object.entries(files)) writeFileSync(output+'.'+format, data);
   return files;
 }
+
+test('Mermaid keeps native nested group colors and honors explicit group styles', async ({page}, info) => {
+  const render = await routeDiagram(page);
+  const svg = page.locator('body > svg');
+  for (const dark of [false, true]) {
+    const result = await render(workerPools, dark);
+    expect(result.edges).toHaveLength(14);
+    await page.evaluate(dark => {document.body.style.background = dark ? '#111113' : '#fff';}, dark);
+    await svg.screenshot({path:info.outputPath(dark ? 'pools-dark.png' : 'pools-light.png')});
+    const palette = await svg.locator('g.cluster > rect').evaluateAll(rects => rects.map(rect =>
+      [getComputedStyle(rect).fill, getComputedStyle(rect).stroke,
+       getComputedStyle(rect.parentElement!.querySelector('.cluster-label text')!).fill]));
+    const native = dark
+      ? ['rgb(30, 26, 46)', 'rgb(255, 255, 255)', 'rgb(223, 224, 224)']
+      : ['rgb(249, 249, 251)', 'rgb(40, 37, 61)', 'rgb(0, 0, 0)'];
+    expect.soft(palette).toEqual([native, native]);
+    const rows = await svg.locator("g.node text > tspan").allTextContents();
+    expect.soft(rows).toContain("facplf_workflow_run_helper");
+  }
+  await render(workerPools+'\n style Pool fill:#ede8d0,stroke:#463410');
+  await expect(svg.locator('g.cluster[id$="-Pool"] > rect')).toHaveCSS('fill','rgb(237, 232, 208)');
+});
+
+test('Mermaid chooses clear routes and a single bridge in every reading direction', async ({page}, info) => {
+  const render = await routeDiagram(page);
+  const layouts = [diagramExamples[18], diagramExamples[66], ...routingStress];
+  for (const [i, sample] of layouts.entries()) {
+    for (const dir of ['LR','TB','RL','BT']) {
+      const result = await render(sample.source.replace(/^flowchart \w+/, 'flowchart '+dir),dir==='BT');
+      const context = sample.name+' '+dir;
+      const svg = page.locator('body > svg');
+      await svg.screenshot({path:info.outputPath('routes-'+i+'-'+dir+'.png')});
+      const minimum = 'minimumCrossings' in sample ? sample.minimumCrossings : 0;
+      expect.soft(result.crossings, context).toBe(minimum);
+      expect.soft(result.detached, context).toEqual([]);
+      if ('edges' in sample) expect.soft(result.edges.sort(),context).toEqual(sample.edges.split(' ').sort());
+      const jumps = await svg.locator('path.flowchart-link').evaluateAll(paths =>
+        paths.reduce((n,p)=>n+(p.getAttribute('d')?.match(/A[\d.]+,[\d.]+ 0 0 /g)?.length??0),0));
+      expect.soft(jumps, context).toBe(minimum);
+    }
+  }
+});
+
+test('Mermaid traces labelled neighbors without replacing the exported graph or changing zoom', async ({page},info) => {
+  const dir=join(process.cwd(),'dashboard/.test-data/mermaid-trace');
+  mkdirSync(dir,{recursive:true});
+  const src = [stagedFlow, workerPools, 'flowchart TB\n  db_one[同名] <-->|同步| db_two[同名]\n db_two -->|写入| s[(存储)]\n db_two -->|归档| s'];
+  writeFileSync(join(dir,'app.tsx'),`import React from 'react';import {createRoot} from 'react-dom/client';
+    import {MermaidDiagram} from '../../src/components/MermaidDiagram';
+    import '../../src/index.css';
+    createRoot(document.getElementById('root')).render(<>{${JSON.stringify(src)}.map(source=><MermaidDiagram key={source} source={source}/>)}</>)`);
+  try {
+    await page.route('**/mermaid-trace',r=>r.fulfill({contentType:'text/html',body:`<!doctype html><html data-theme="light"><head><script type="module">
+      import RefreshRuntime from '/@react-refresh';RefreshRuntime.injectIntoGlobalHook(window);
+      window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;window.__vite_plugin_react_preamble_installed__=true;
+      </script></head><body><div id="root" style="max-width:940px;margin:auto"></div><script type="module" src="/@fs${join(dir,'app.tsx')}"></script></body></html>`}));
+    await page.goto('/mermaid-trace');
+    const cards=page.locator('figure.mermaid-diagram');
+    const first=cards.first(), second=cards.last();
+    const task=first.getByRole('button',{name:'追踪 计算与回测任务'});
+    const img=first.getByRole('img');
+    await expect(img).toBeVisible();
+    const original=await img.getAttribute('src');
+    await task.click({timeout:4000});
+    const panel=first.getByRole('region',{name:'节点追踪'});
+    for(const text of ['private_db','public_db','config_db','研发测试','公开对象计算','执行配置','运行记录','run_db']){
+      await expect(panel).toContainText(text);
+    }
+    await expect(img).not.toHaveAttribute('src',original!);
+    await expect(second.getByRole('region')).toHaveCount(0);
+    const active = await img.evaluate(async (el:HTMLImageElement) => {
+      const xml = await (await fetch(el.src)).text();
+      const doc = new DOMParser().parseFromString(xml,'image/svg+xml');
+      return [...doc.querySelectorAll<SVGPathElement>('path.flowchart-link')].filter(p => !p.style.opacity).map(p=>p.dataset.id).sort();
+    });
+    expect(active).toEqual(['L_Config_Task_0','L_Private_Task_0','L_Public_Task_0','L_Task_RunDB_0']);
+    await first.screenshot({path:info.outputPath('trace-light.png')});
+    await panel.getByRole('button',{name:/private_db/}).click();
+    await expect(panel).toContainText('提审');
+    await first.getByRole('button',{name:'退出追踪'}).click();
+    await expect(img).toHaveAttribute('src',original!);
+    await task.press('Enter');
+    await expect(panel).toBeVisible();
+    await task.press('Escape');
+    await expect(panel).toHaveCount(0);
+    const pool = cards.nth(1);
+    await pool.getByRole('button',{name:'追踪 submitJob'}).click();
+    await expect(pool.getByRole('region')).toContainText('输出 1');
+    await expect(pool.getByRole('region')).toContainText('工作流调度器');
+    await expect.poll(()=>pool.getByRole('img').evaluate(async (el: HTMLImageElement) => {
+      const xml = await (await fetch(el.src)).text();
+      const doc = new DOMParser().parseFromString(xml,'image/svg+xml');
+      return [...doc.querySelectorAll<SVGPathElement>('path[marker-end]')].filter(p=>!p.style.opacity).length;
+    })).toBe(2);
+    await page.evaluate(()=>{ document.documentElement.dataset.theme='dark'; });
+    await expect(img).not.toHaveAttribute('src',original!);
+    await page.setViewportSize({width:390,height:844});
+    const size=await img.boundingBox();
+    await task.click();
+    await expect(panel).toBeVisible();
+    expect((await img.boundingBox())?.width).toBe(size?.width);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
+    await first.screenshot({path:info.outputPath('trace-dark.png')});
+    const peer=second.getByRole('button',{name:/追踪 同名.*db_two/});
+    await peer.click();
+    const details=second.getByRole('region',{name:'节点追踪'});
+    for(const text of ['双向','同步','写入','归档'])await expect(details).toContainText(text);
+    await first.getByRole('button',{name:'放大 Mermaid 图表'}).click();
+    const preview=page.getByRole('dialog');
+    const zoom=preview.getByLabel('图片缩放比例');
+    await expect(preview.getByRole('img')).toBeVisible();
+    const before=await zoom.innerText();
+    await preview.getByRole('button',{name:'追踪 计算与回测任务'}).click();
+    await expect(preview.getByRole('region',{name:'节点追踪'})).toContainText('执行配置');
+    await expect(zoom).toHaveText(before);
+  } finally {rmSync(dir,{recursive:true,force:true});}
+});
 
 test('Mermaid keeps many-to-many paths traceable in every direction', async ({page}, info) => {
   const render = await routeDiagram(page);
@@ -1836,7 +1953,7 @@ for (const dark of [false, true]) {
         for (const branch of example.fork) expect.soft(report.lengths[branch], name).toBeLessThanOrEqual(4);
       }
       if ('nodes' in example) {
-        expect.soft(result.crossings, name).toBe(0);
+        expect.soft(result.crossings, name).toBe('minimumCrossings' in example ? example.minimumCrossings : 0);
         expect.soft(result.centers, name).toHaveLength(example.nodes);
         if ('edges' in example) {
           expect.soft(result.edges.sort(), name).toEqual(example.edges.split(' ').sort());
@@ -1947,7 +2064,8 @@ test('Mermaid gallery fits the conversation at desktop and mobile widths after a
       await figure.getByRole('button', {name:'收起源码'}).click();
       for (const name of ['嵌套服务与独立通道', '重试与退出', '跨列异步消息', '服务组与共享存储', '常驻进程与任务记录', '两组进程访问同一服务器', '跨组调用与返回', '并行发起与定向返回']) {
         const index = diagramExamples.findIndex(example => example.name === name);
-        await images.nth(index).click();
+        // The centre can be an actionable node. Padding inside the SVG stays a zoom target.
+        await images.nth(index).click({position:{x:1,y:1}});
         const preview = page.getByRole('dialog', {name:'图片预览 · Mermaid 图表'});
         await expect(preview).toBeVisible();
         const enlarged = preview.getByRole('img');
@@ -2043,9 +2161,13 @@ test('Mermaid separates repeated calls from a labelled fork and preserves worker
   expect(workers[1]).toContain('子进程 2');
   expect(workers[2]).toContain('子进程 3');
   await expect(svg.locator('g.edgeLabel').filter({hasText:'启动'})).toHaveCount(1);
-  const history = (await svg.locator('g.node').filter({hasText:'py_task_history'}).boundingBox())!;
   // SVG paths attach to the center of the outline. Playwright's bounding
   // box includes the stroke, so compare the path to the SVG geometry.
+  const history = await svg.locator('g.node').filter({hasText:'py_task_history'}).locator('.label-container')
+    .evaluate(el => {
+      const {x, y, width, height} = el.getBoundingClientRect();
+      return {x, y, width, height};
+    });
   const runner = await svg.locator('g.node').filter({hasText:'Python Runner'}).locator('rect.basic')
     .evaluate(el => {
       const {x, y, width} = el.getBoundingClientRect();

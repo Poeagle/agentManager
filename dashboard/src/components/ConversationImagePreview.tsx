@@ -1,3 +1,5 @@
+import {useNodeTrace} from './MermaidTrace';
+import type {FlowTrace} from '../lib/mermaid-trace';
 import {createContext,useCallback,useContext,useEffect,useLayoutEffect,useRef,useState,useMemo,type ReactNode} from 'react';
 import {Copy,Download,Loader2,Minus,Plus,Scan} from 'lucide-react';
 import {createPortal} from 'react-dom';
@@ -10,7 +12,7 @@ import {imageExportBlob,imageExportFormats,imageExportMimeType,imageExportName,i
 import './ConversationImagePreview.css';
 
 type AttachmentLoader=(id:string,signal:AbortSignal)=>Promise<Response>;
-type PreviewImage=ExportableImage & {load?: (signal:AbortSignal)=>Promise<Response>};
+type PreviewImage=ExportableImage & {trace?:FlowTrace;load?: (signal:AbortSignal)=>Promise<Response>};
 type Selection=({kind:'image'}&PreviewImage)|({kind:'file'}&ConversationPreviewFile);
 // Switching tabs should notify dialogs, without invalidating every Markdown
 // segment and attachment that only consumes the preview actions.
@@ -247,6 +249,7 @@ export function ImagePreview({image,onClose,initiallyMaximized=false}:{image:Pre
     event.preventDefault();
     event.stopPropagation();
   }
+  const trace=useNodeTrace(image.trace);
   const exportDisabled=!natural.width||failed||!!exporting;
   const toolbar=(
     <div className="conversation-image-preview-toolbar" role="group" aria-label="图片缩放">
@@ -264,9 +267,12 @@ export function ImagePreview({image,onClose,initiallyMaximized=false}:{image:Pre
     className="conversation-image-dialog" actions={toolbar} maximized={maximized} onToggleMaximized={()=>setMaximized(value=>!value)}>
     <div ref={stage} className="conversation-image-preview-stage" style={maximized?{flex:1,minHeight:0}:{height}} tabIndex={0} aria-label="图片预览区域">
       {failed||source.failed?<p role="alert">图片加载失败，请关闭后重试。</p>:source.src?<div className="conversation-image-preview-canvas">
-        <img src={source.src} alt={image.name} draggable={false} onLoad={event=>setNatural({width:event.currentTarget.naturalWidth,height:event.currentTarget.naturalHeight})} onError={()=>setFailed(true)} style={{width:natural.width?natural.width*scale:undefined,height:natural.height?natural.height*scale:undefined}}/>
+        {trace.renderImage({src:source.src,alt:image.name,draggable:false,
+          onLoad:event=>setNatural({width:event.currentTarget.naturalWidth,height:event.currentTarget.naturalHeight}),
+          onError:()=>setFailed(true),style:{width:natural.width?natural.width*scale:undefined,height:natural.height?natural.height*scale:undefined}})}
       </div>:<p role="status">正在读取图片…</p>}
     </div>
+    {trace.details}
     {exportError&&<p role="alert" className="conversation-image-export-error">{exportError}</p>}
     <p role="status" className="conversation-image-preview-hint">{exportNotice}</p>
   </Dialog>;

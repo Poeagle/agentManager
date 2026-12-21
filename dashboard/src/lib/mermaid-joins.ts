@@ -5,6 +5,7 @@ import { alignParallel } from './mermaid-parallel';
 import { alignLayers } from './mermaid-layers';
 import { contains, joinRank, measureLayout, orderPeers, straighten, type Layout } from './mermaid-ranks';
 import { fitDecisions } from './mermaid-decisions';
+import { shortenBypasses } from './mermaid-bypasses';
 import { routeFeedback } from './mermaid-feedback';
 
 export type Point = { x: number; y: number };
@@ -120,19 +121,25 @@ function bundleFan(parent: Element, layout: ReturnType<typeof measureLayout>, ro
   const space = horizontal ? {x:inset, y:low, width:depth, height:high-low}
     : {x:low, y:inset, width:high-low, height:depth};
   if (layout.nodes.some(box => intersects(space, box))) return;
-  for (const title of parent.querySelectorAll<SVGGElement>('.cluster-label[transform]')) {
-    if (intersects(space, measure(title).box)) return;
-  }
+  const headings = [...parent.querySelectorAll<SVGGElement>('.cluster-label[transform]')].map(t => measure(t).box);
   for (const other of routes) {
     if (bundle.includes(other)) continue;
     if (other.label?.isConnected && intersects(space, measure(other.label).box)) return;
     if (segments(other.points).some(line => intersects(space, line))) return;
   }
   const point = (a: number, b: number) => horizontal ? {x:a,y:b} : {x:b,y:a};
-  const left = start + gap * 0.3, right = end - gap * 0.3;
-  for (const {route, u, v} of plans) {
-    route.points = [point(start,u), point(left,u), point(left,mid), point(right,mid), point(right,v), point(end,v)];
-    route.changed = route.bundled = true;
+  // Reserve only the actual tracks. A group title between the incoming
+  // ports need not disqualify the entire corridor.
+  for (const [a,b] of [[0.3,0.7],[0.18,0.44],[0.56,0.82]]) {
+    const left = start + gap * a, right = start + gap * b;
+    const paths = plans.map(({u,v}) =>
+      [point(start,u), point(left,u), point(left,mid), point(right,mid), point(right,v), point(end,v)]);
+    if (paths.some(p => segments(p).some(line => headings.some(h => intersects(line,h))))) continue;
+    plans.forEach(({route},i) => {
+      route.points = paths[i];
+      route.changed = route.bundled = true;
+    });
+    return;
   }
 }
 
@@ -275,7 +282,30 @@ function joinSide(layout: Layout, routes: Route[], endpoint: Endpoint, [horizont
   }
 }
 
-type Segment = { from: Point; to: Point; route: Route };
+type Segment = { from: Point; to: Point; route: Route; jumps?: number[] };
+
+// Choose a single carrier at each proper crossing. Prefer the horizontal
+// path, but use the vertical one near a corner. Never bridge a T or a
+// shared trunk. Coordinate comparisons stay local to this path layer.
+function reserveBridges(segments: Segment[]) {
+  const horizontal = segments.filter(s => near(s.from.y,s.to.y));
+  const vertical = segments.filter(s => near(s.from.x,s.to.x));
+  for (const h of horizontal) {
+    for (const v of vertical) {
+      const a = h.route, b = v.route;
+      if (a === b || (a.source && a.source === b.source) || (a.target && a.target === b.target)) continue;
+      const x = v.from.x, y = h.from.y;
+      const roomX = Math.min(x - Math.min(h.from.x,h.to.x), Math.max(h.from.x,h.to.x) - x);
+      if (roomX <= 4) continue;
+      const roomY = Math.min(y - Math.min(v.from.y,v.to.y), Math.max(v.from.y,v.to.y) - y);
+      if (roomY <= 4) continue;
+      const carrier = roomX >= 13 || roomX >= roomY ? h : v;
+      (carrier.jumps ??= []).push(carrier === h ? x : y);
+      a.changed = b.changed = true;
+    }
+  }
+}
+
 
 function towards(a: Point, b: Point, distance: number) {
   const t = distance / (length(a, b) || 1);
@@ -286,7 +316,7 @@ const coord = (p: Point) => p.x + ',' + p.y;
 
 // Rebuild jumps over unrelated lines from the final routes. Keeping Neo's
 // original arcs would leave jumps over removed lines and false junctions.
-function bridges(start: Point, end: Point, route: Route, segments: Segment[], redrawAll: boolean) {
+function bridges(start: Point, end: Point, route: Route, segments: Segment[], redrawAll: boolean, reserved?: number[]) {
   const horizontal = near(start.y, end.y);
   if (!horizontal && !near(start.x, end.x)) return '';
   const along = horizontal ? 'x' : 'y';
@@ -294,7 +324,9 @@ function bridges(start: Point, end: Point, route: Route, segments: Segment[], re
   const direction = Math.sign(end[along] - start[along]);
   const span = length(start, end);
   const jumps: number[] = [];
-  for (const { from, to, route: other } of segments) {
+  if (reserved) {
+    for (const x of reserved) jumps.push(direction * (x-start[along]));
+  } else for (const { from, to, route: other } of segments) {
     // When both paths change, put the arc only on the horizontal one.
     if ((route.source && other.source === route.source) || (route.target && other.target === route.target)) continue;
     if ((!horizontal && (redrawAll || other.source || other.target)) || !near(from[along], to[along])) continue;
@@ -306,17 +338,19 @@ function bridges(start: Point, end: Point, route: Route, segments: Segment[], re
   let d = '';
   let previous = -Infinity;
   for (const distance of jumps.sort((a, b) => a - b)) {
-    if (distance - previous < 10) continue;
-    d += 'L' + coord(towards(start, end, distance - 5))
-      + 'A5,5 0 0 ' + Number(direction > 0) + ' ' + coord(towards(start, end, distance + 5));
-    previous = distance;
+    const radius = Math.min(5, distance - 1, span - distance - 1, distance - previous - 1);
+    if (radius < 2) continue;
+    d += 'L' + coord(towards(start, end, distance - radius))
+      + 'A' + radius + ',' + radius + ' 0 0 ' + Number(direction > 0) + ' ' + coord(towards(start, end, distance + radius));
+    previous = distance + radius;
   }
   return d;
 }
 
-function draw(route: Route, segments: Segment[], redrawAll: boolean) {
+function draw(route: Route, segments: Segment[], redrawAll: boolean, planned: boolean) {
   const { points, path, source, target } = route;
   const tip = !target || target === route;
+  const runs = planned ? segments.filter(s => s.route === route) : undefined;
   let last = route.twoWay ? towards(points[0], points[1], 4) : points[0];
   let d = 'M' + coord(last);
   for (let i = 1; i < points.length; i++) {
@@ -327,15 +361,17 @@ function draw(route: Route, segments: Segment[], redrawAll: boolean) {
     const radius = corner ? Math.min(7, length(points[i - 1], p) / 2,
       terminal ? Math.max(0, length(p, next) - 12) : length(p, next) / 2) : 0;
     const end = towards(p, points[i - 1], !next && tip ? 4 : radius);
-    d += bridges(last, end, route, segments, redrawAll) + 'L' + coord(end);
+    d += bridges(last, end, route, segments, redrawAll, runs ? runs[i-1].jumps ?? [] : undefined) + 'L' + coord(end);
     last = radius ? towards(p, next, radius) : end;
     if (radius) d += 'Q' + coord(p) + ' ' + coord(last);
   }
   path.setAttribute('d', d);
   path.setAttribute('data-points', btoa(JSON.stringify(points)));
+  if (source && source !== route) path.dataset.sharedBase = source.path.dataset.id;
   if (route.twoWay) path.style.strokeDasharray = '0 4 ' + (path.getTotalLength() - 8) + ' 4';
   else if (tip) path.style.strokeDasharray = '0 0 ' + (path.getTotalLength() - 4) + ' 4';
   else {
+    path.dataset.sharedTip = target.path.dataset.id;
     path.removeAttribute('marker-end');
     path.style.removeProperty('stroke-dasharray');
   }
@@ -394,6 +430,7 @@ function compactFlowchart(root: SVGSVGElement, routes: Route[], box: number[]) {
 export function joinFlowchartArrows(root: SVGSVGElement, box: number[], tighten: boolean, direction?: string) {
   const labels = new Map([...root.querySelectorAll<SVGGElement>('g.edgeLabels > g.edgeLabel')]
     .map(label => [label.querySelector('g.label')?.getAttribute('data-id') ?? null, label]));
+  let fixed = false;
   // Match geometry in each layer's own coordinates, independent of node IDs.
   for (const layer of root.querySelectorAll('g.edgePaths')) {
     const paths = layer.querySelectorAll<SVGPathElement>('path.flowchart-link[data-points][data-look="neo"]');
@@ -458,13 +495,22 @@ export function joinFlowchartArrows(root: SVGSVGElement, box: number[], tighten:
       for (const bundle of bundles) bundleFan(layer.parentElement!, finalLayout, routes, bundle, horizontal);
       if (!layout.frames.length && !routes.some(r => r.bundled)) spreadCrossings(finalLayout, routes, horizontal);
     }
-    if (!compact && !outside && !routes.some(route => route.changed || route.source || route.target)) continue;
+    const bypass = simple && !aligned && !layout.frames.length && routes.some(r => r.target && r.target !== r)
+      && shortenBypasses(compact ? measureLayout(layer.parentElement!) : layout, routes);
     const segments = routes.flatMap(route => route.points.slice(1).map((to, i) => ({ route, from: route.points[i], to })));
-    for (const route of routes) if (compact || outside || rerouted || route.changed || route.source || route.target) draw(route, segments, compact || !!outside || !!rerouted);
-    if (outside || attach || aligned || rerouted) {
+    const planned = segments.length <= 600 && routes.every(r => r.plain || r.twoWay);
+    if (planned) reserveBridges(segments);
+    for (const route of routes) {
+      if (compact || outside || rerouted || route.changed || route.source || route.target) {
+        draw(route, segments, compact || !!outside || !!rerouted || !!parallel, planned);
+      }
+    }
+    if (parallel) fixed = true;
+    if (outside || attach || aligned || rerouted || bypass) {
       const bounds = root.getBBox();
       box.splice(0, 4, bounds.x - 12, bounds.y - 12, bounds.width + 24, bounds.height + 24);
       root.setAttribute('viewBox', box.join(' '));
     }
   }
+  return fixed;
 }

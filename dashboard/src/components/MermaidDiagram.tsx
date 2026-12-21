@@ -1,3 +1,5 @@
+import {useNodeTrace} from './MermaidTrace';
+import type {FlowTrace} from '../lib/mermaid-trace';
 import {Check, CodeXml, Copy, Maximize2} from 'lucide-react';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {ImagePreview,useConversationImagePreview} from './ConversationImagePreview';
@@ -28,7 +30,7 @@ function describeFailure(error: unknown, source: string): Failure {
 
 type RenderResult = {
   request: { source: string; dark: boolean; streaming: boolean; attempt: number; width: number };
-  image?: ExportableImage;
+  image?: ExportableImage & {trace?:FlowTrace};
   failure?: Failure;
 };
 
@@ -57,6 +59,7 @@ export function MermaidDiagram({ source, streaming = false }: { source: string; 
   const request = useMemo(() => ({ source, dark, streaming, attempt, width }), [source, dark, streaming, attempt, width]);
   const current = result?.request === request ? result : undefined;
   const image = current?.image;
+  const trace = useNodeTrace(image?.trace);
   const failure = !streaming && current?.failure;
   const visible = showSource ?? Boolean(failure);
   useEffect(() => {
@@ -70,10 +73,11 @@ export function MermaidDiagram({ source, streaming = false }: { source: string; 
     const { source, dark, streaming, attempt } = request;
     const timer = setTimeout(async () => {
       try {
-        const svg = await renderMermaid(source, dark, attempt > 0, request.width);
+        let trace: FlowTrace | undefined;
+        const svg = await renderMermaid(source, dark, attempt > 0, request.width, value=>{ trace=value; });
         if (cancelled) return;
         url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
-        setResult({ request, image: { src: url, name: 'Mermaid 图表', mimeType: 'image/svg+xml', mermaidSource: source } });
+        setResult({ request, image: { trace, src: url, name: 'Mermaid 图表', mimeType: 'image/svg+xml', mermaidSource: source } });
       } catch (error) {
         if (!cancelled) setResult({ request, failure: describeFailure(error, source) });
       }
@@ -85,16 +89,19 @@ export function MermaidDiagram({ source, streaming = false }: { source: string; 
     };
   }, [request]);
 
+  const zoom = () => image && (preview ? preview(image) : setExpanded(true));
   const sourceLabel = visible ? '收起源码' : '查看源码';
   const copied = copy?.source === source && copy.ok;
   const copyLabel = copied ? '已复制' : '复制源码';
   return <figure className="mermaid-diagram" aria-label="Mermaid 图表" contentEditable={false}>
     <div className="mermaid-diagram-body" ref={body}>
-      {image ? <button type="button" className="mermaid-diagram-image" data-chat-artifact="" data-chat-artifact-name="Mermaid 图表"
-        aria-label="放大 Mermaid 图表" title="放大" onClick={() => preview ? preview(image) : setExpanded(true)}>
-        <img src={image.src} alt="Mermaid 图表"/>
-        <span className="mermaid-diagram-zoom" aria-hidden="true"><Maximize2 size={14}/></span>
-      </button> : failure ? <p role="alert">
+      {image ? <div className="mermaid-diagram-image">
+        <button type="button" className="mermaid-diagram-zoom" data-chat-artifact="" data-chat-artifact-name="Mermaid 图表"
+        aria-label="放大 Mermaid 图表" title="放大" onClick={zoom}>
+          <Maximize2 size={14}/>
+        </button>
+        {trace.renderImage({src:image.src,alt:'Mermaid 图表',onClick:zoom})}
+      </div> : failure ? <p role="alert">
         {failure.message}
         {failure.retry && <button type="button" onClick={() => setAttempt(value => value + 1)}>重试绘图</button>}
       </p> : <p role="status">{streaming ? '正在接收图表…' : '正在绘制图表…'}</p>}
@@ -107,6 +114,7 @@ export function MermaidDiagram({ source, streaming = false }: { source: string; 
         )}>{copied ? <Check size={14}/> : <Copy size={14}/>}</button>
       </div>
     </div>
+    {trace.details}
     {copy?.source === source && !copy.ok && <p role="alert">复制失败，请展开源码手动复制。</p>}
     {visible && <pre className="mermaid-diagram-source source-code"><code>{source}</code></pre>}
     {expanded && image && <ImagePreview image={image} onClose={() => setExpanded(false)}/>}

@@ -449,6 +449,61 @@ export const parallelFlows = [
     J & K & L & M --> N[监控]` },
 ] as const;
 
+export const routingStress = [
+  { name:'冷链配送与质检回流', nodes:10, edges:'AB BC BD DC DE EA CF CG FG GH HI HG CJ DJ IJ', source:`flowchart LR
+ A[到货] --> B{温度达标}
+ B -->|是| C[入库]
+ B -->|否| D[隔离复检]
+ D -->|放行| C
+ D -->|退货| E[退回供应商]
+ E -->|补发| A
+ C --> F[冷藏] & G[拣货]
+ F --> G
+ G --> H{包装合格}
+ H -->|是| I[装车]
+ H -->|否| G
+ C & D & I --> J[(质检记录)]` },
+  { name:'双向对账与旁路核销', minimumCrossings:1, nodes:10, edges:'AD AE BF BD CF CE DG DH EG EI FH FI ID GJ HJ IJ', source:`flowchart TB
+ A[订单] --> D[应收] & E[核销]
+ B[退款] --> F[冲正] & D
+ C[支付] --> F & E
+ D --> G[(明细)] & H[汇总]
+ E --> G & I[差异]
+ F --> H & I
+ I -->|重算| D
+ G & H & I --> J[月报]` },
+  { name:'多中心订阅与分区备份', nodes:6, edges:'AD BD GH IH AI BG DG DI HB', source:`flowchart LR
+ subgraph East[华东中心]
+ A[订单服务] --> D[(本地日志)]
+ B[清算服务] --> D
+ end
+ subgraph West[西南中心]
+ G[(审计库)] --> H[核验]
+ I[(账本)] --> H
+ end
+ A -->|订单| I
+ B -->|快照| G
+ D --> G & I
+ H -->|核验异常| B` },
+] as const;
+
+// Reconstructed from the screenshot of the nested batch worker pools.
+export const workerPools = `flowchart TD
+ Web[Web 前端] --> Now & Delay
+ subgraph DB[DolphinDB Server]
+ Now[立即运行] --> Submit[submitJob]
+ Delay[定时运行] --> Schedule[scheduleJob]
+ Submit --> Runner[工作流调度器<br/>facplf_workflow_run_helper]
+ Schedule -->|到达指定时间| Runner
+ Runner --> Parse[解析工作流 DAG] --> Layer[按照依赖关系分层]
+ Runner -->|记录运行信息| Table[(作业运行记录表)]
+ Runner -->|查询执行状态| Queue
+ Layer -->|submitJob| Queue
+ subgraph Pool[DDB 批处理线程池]
+ Queue[批处理作业队列] --> W1[Batch Worker 1] & W2[Batch Worker 2] & W3[Batch Worker 3]
+ end
+ end`;
+
 export const diagramExamples = [
   ...controlFlows, ...dataFlows, ...architectures, ...sequences,
   { name: '分块存储与多副本', nodes: 10, tips: 14, source: `flowchart TB
@@ -990,4 +1045,29 @@ Service,Store,30` },
   { name: 'ELK流程', source: `flowchart-elk LR
  A[开始] --> B[结束]` },
   ...parallelFlows,
+  ...routingStress,
+  {name:'并发锁定与超时补偿', messages:11, source:`sequenceDiagram
+ participant U as 买家
+ participant A as 订单服务
+ participant S as 库存
+ participant P as 支付
+ participant L as 审计
+ U->>A: 提交订单
+ par 锁库存
+ A->>S: 预留
+ S-->>A: 有效期
+ and 预授权
+ A->>P: 申请冻结
+ P-->>A: 受理
+ end
+ alt 超时
+ A->>S: 释放
+ A->>P: 解冻
+ else 已支付
+ P-->>A: 扣款成功
+ A->>S: 扣减
+ end
+ A-)L: 异步存档
+ A-->>U: 订单状态`},
+  {name:'嵌套工作流与批处理线程池', nodes:13, tips:12, source:workerPools},
 ] as const;

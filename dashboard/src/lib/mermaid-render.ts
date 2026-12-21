@@ -1,6 +1,7 @@
+import { readTrace, type FlowTrace } from './mermaid-trace';
 import { styleDiagram } from './mermaid-theme';
 import { chartTheme, hasChartLayout, renderChart } from './mermaid-charts';
-import { flowchartQuality } from './mermaid-quality';
+import { clearer, flowchartQuality } from './mermaid-quality';
 import { offsetFlowchartLabels } from './mermaid-labels';
 import type { Mermaid } from 'mermaid';
 import { joinFlowchartArrows } from './mermaid-joins';
@@ -42,7 +43,7 @@ async function loadStandalone(manual: boolean): Promise<Mermaid> {
 
 let sequence=0;
 let queue:Promise<unknown>=Promise.resolve();
-const cache=new Map<string,string>();
+const cache=new Map<string,{svg:string; trace?: FlowTrace}>();
 const maxEdges = 300;
 export function isMermaidCode(source:string,language='') {
   const name=language.toLowerCase();if(name==='mermaid')return true;if(name&&!['text','txt','plaintext'].includes(name))return false;
@@ -136,6 +137,7 @@ function intrinsicSvg(svg:string, container:HTMLElement, diagramType:string, dar
   const document=new DOMParser().parseFromString(svg,'image/svg+xml'),root=document.documentElement;
   const box=(root.getAttribute('viewBox')||'').trim().split(/[\s,]+/).map(Number);
   if(root.localName!=='svg'||box.length!==4||!box.every(Number.isFinite)||box[2]<=0||box[3]<=0)throw Error('图表尺寸无效');
+  let fixed = false;
   let blocked = { count: 0, width: 0 };
   const diagram = root as unknown as SVGSVGElement;
   styleDiagram(diagram, diagramType, container, box, dark);
@@ -151,7 +153,7 @@ function intrinsicSvg(svg:string, container:HTMLElement, diagramType:string, dar
   }
   if (diagramType === 'sequence') compactSequence(diagram, box);
   if (diagramType === 'flowchart-v2') {
-    joinFlowchartArrows(diagram, box, tighten, direction);
+    fixed = joinFlowchartArrows(diagram, box, tighten, direction);
     blocked = offsetFlowchartLabels(diagram, box);
     for (const marker of diagram.querySelectorAll('marker[id$="_flowchart-v2-pointEnd-margin"]')) {
       marker.setAttribute('markerWidth', '9');
@@ -186,7 +188,9 @@ function intrinsicSvg(svg:string, container:HTMLElement, diagramType:string, dar
     rect.setAttribute('ry','6');
   }
   const quality = diagramType === 'flowchart-v2' ? flowchartQuality(diagram) : undefined;
-  return {svg:new XMLSerializer().serializeToString(root), blocked, quality};
+  const xml = new XMLSerializer().serializeToString(root);
+  const trace = diagramType === 'flowchart-v2' ? readTrace(diagram,xml) : undefined;
+  return {svg:xml, trace, blocked, quality, fixed};
 }
 export function cleanMermaidSource(source: string): string {
   const clean = source.replace(/^\s*---\r?\n[\s\S]*?\r?\n---\s*\r?\n/,'').replace(/%%\{[\s\S]*?\}%%/g,'');
@@ -222,6 +226,23 @@ function quoteXYCategories(source: string): string {
 
 const compactWidth = 116;
 const wrapWidth = 140;
+
+// Neo uses 14px Arial for flowchart labels. Measure unbroken identifiers
+// before layout so a small width increase doesn't require a second render.
+function initialWrap(source: string) {
+  if (!source.includes('_') || !/^\s*(?:flowchart|graph)\s/im.test(source)) return wrapWidth;
+  const words = source.match(/\b[A-Za-z]\w{15,37}\b/g)?.filter(word => word.includes('_'));
+  if (!words?.length) return wrapWidth;
+  const ctx = document.createElement('canvas').getContext('2d');
+  if (!ctx) return wrapWidth;
+  ctx.font = '14px Arial, sans-serif';
+  let width = wrapWidth;
+  for (const word of new Set(words)) {
+    const size = Math.ceil(ctx.measureText(word).width);
+    if (size > wrapWidth && size <= wrapWidth + 44) width = Math.max(width, size + 4);
+  }
+  return width;
+}
 
 async function layout(mermaid: Mermaid, source: string, dark: boolean, minNodeWidth: number, wrappingWidth = wrapWidth, variant = 0, chartWidth = 800) {
   const line = dark ? '#b8c2d6' : '#53596c';
@@ -274,20 +295,12 @@ async function layout(mermaid: Mermaid, source: string, dark: boolean, minNodeWi
     // Reduce the short-label minimum without wrapping long labels earlier.
     flowchart: { minNodeWidth, wrappingWidth, diagramPadding: 12 },
     themeCSS: `
-      g:has(> .clusters > .cluster) > .nodes .node.default > .label-container {
-        stroke: ${dark ? '#899ab3' : '#8294ad'}; stroke-width: 1.4px;
-      }
       .node.default[data-look="neo"] > rect.basic.label-container,
       .node.default[data-look="neo"] > polygon.label-container,
       rect.actor, rect.note {
         stroke: ${theme.border}; stroke-width: 1.35px;
       }
       rect.actor { fill: ${theme.panel}; }
-      .clusters .cluster > rect {
-        fill: ${dark ? '#182337' : '#f0f6ff'}; stroke: ${dark ? '#5074a5' : '#a6c3eb'};
-      }
-      .clusters .cluster-label text { fill: ${dark ? '#aacaff' : '#235590'}; }
-      .clusters .cluster-label .text-inner-tspan { font-weight: 600; }
       .flowchart-link { stroke: ${line}; }
       .marker.flowchart-v2 { stroke: ${line}; fill: ${line}; }
       text.messageText, text.loopText, text.sectionTitle {
@@ -381,23 +394,26 @@ function bundleDependencies(source: string) {
 }
 
 async function draw(mermaid: Mermaid, source: string, dark: boolean, width: number) {
-  let best = await layout(mermaid, source, dark, compactWidth, wrapWidth, 0, width);
-  const wrappingWidth = wrapWidth + Math.min(48, best.extra);
+  const preferred = initialWrap(source);
+  let best = await layout(mermaid, source, dark, compactWidth, preferred, 0, width);
+  const wrappingWidth = preferred + Math.min(48, best.extra);
   if (best.extra) best = await layout(mermaid, source, dark, compactWidth, wrappingWidth).catch(() => best);
   // Use the existing two-retry budget for spacing or alternate layering.
   // Resolve overlaps before comparing line complexity. Never change the
   // requested direction, graph source, labels or explicit styles.
   const faults = (r: typeof best) => r.blocked.count + (r.quality?.collisions ?? 0);
   for (const variant of [1, 2]) {
-    if (!best.blocked.count && !best.quality?.retry) break;
+    // A topology-driven layout has already replaced all ELK positions.
+    // Repeating ELK cannot improve its geometry unless text is obstructed.
+    if (!best.blocked.count && (!best.quality?.retry || (best.fixed && !best.quality.collisions))) break;
     const extra = Math.min(wrapWidth, Math.ceil(best.blocked.width));
     const width = best.blocked.count ? wrapWidth + (variant === 2 ? extra : 0) : compactWidth;
     const candidate = await layout(mermaid, source, dark, width, wrappingWidth, variant).catch(() => null);
     if (!candidate || (best.quality && !candidate.quality)) continue;
     if (faults(candidate) < faults(best) || (faults(candidate) === faults(best)
-      && candidate.quality && best.quality && candidate.quality.cost + 1 < best.quality.cost)) best = candidate;
+      && candidate.quality && best.quality && clearer(candidate.quality,best.quality))) best = candidate;
   }
-  return best.svg;
+  return {svg:best.svg, trace:best.trace};
 }
 
 async function renderWithRecovery(source: string, dark: boolean, manual: boolean, width: number) {
@@ -411,7 +427,7 @@ async function renderWithRecovery(source: string, dark: boolean, manual: boolean
   }
 }
 
-export function renderMermaid(source: string, dark: boolean, manual = false, width = 800): Promise<string> {
+export function renderMermaid(source: string, dark: boolean, manual = false, width = 800, onTrace?: (trace: FlowTrace) => void): Promise<string> {
   if (source.length > 40000) return Promise.reject(new MermaidSourceError('图表源码超过 40 KB，请拆成较小的图表。'));
   if (/@\{[^}]*\bimg\s*:|<\s*(?:img|image)\b/i.test(source)) {
     return Promise.reject(new MermaidSourceError('图表不支持加载外部图片，请使用文字节点。'));
@@ -419,8 +435,12 @@ export function renderMermaid(source: string, dark: boolean, manual = false, wid
   // Document directives must not override application security or inject CSS.
   const clean = bundleDependencies(quoteXYCategories(cleanMermaidSource(source)));
   const key = JSON.stringify([clean, dark, width]);
+  const result = ({svg,trace}: {svg:string; trace?: FlowTrace}) => {
+    if (trace) onTrace?.(trace);
+    return svg;
+  };
   const saved = cache.get(key);
-  if (saved) return Promise.resolve(saved);
+  if (saved) return Promise.resolve(result(saved));
   const work = queue.catch(() => {}).then(async () => {
     const again = cache.get(key);
     if (again) return again;
@@ -430,5 +450,5 @@ export function renderMermaid(source: string, dark: boolean, manual = false, wid
     return svg;
   });
   queue = work;
-  return work;
+  return work.then(result);
 }
