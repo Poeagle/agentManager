@@ -1729,7 +1729,7 @@ test('Mermaid gallery fits the conversation at desktop and mobile widths after a
       await figure.getByRole('button', {name:'查看源码'}).click();
       expect((await figure.locator('code').textContent())?.trim()).toBe(diagramExamples[kubernetes].source);
       await figure.getByRole('button', {name:'收起源码'}).click();
-      for (const name of ['嵌套服务与独立通道', '重试与退出', '跨列异步消息']) {
+      for (const name of ['嵌套服务与独立通道', '重试与退出', '跨列异步消息', '服务组与共享存储', '常驻进程与任务记录', '两组进程访问同一服务器', '跨组调用与返回', '并行发起与定向返回']) {
         const index = diagramExamples.findIndex(example => example.name === name);
         await images.nth(index).click();
         const preview = page.getByRole('dialog', {name:'图片预览 · Mermaid 图表'});
@@ -1762,5 +1762,244 @@ test('Mermaid preserves styled edges, implicit group members and repeated labell
     const result = await diagram(source);
     expect.soft(result.count, source).toBe(count);
     expect.soft(result.centers, source).toHaveLength(2);
+  }
+});
+
+test('Mermaid keeps service group connections clear and aligns storage clients', async ({page}, info) => {
+  const diagram = await routeDiagram(page);
+  const source = diagramExamples.find(e => e.name === '服务组与共享存储')!.source;
+  const result = await diagram(source);
+  expect(result.count).toBe(13);
+  expect(result.joins).toEqual([true, true]);
+  const svg = page.locator('body > svg');
+  await svg.screenshot({path:info.outputPath('services.png')});
+  await checkChartExports(page, source, 'services', info.outputPath('services'));
+  const node = async (name: string) => (await svg.locator('g.node').filter({hasText: name}).boundingBox())!;
+  const basic = await node('业务管理');
+  const mid = basic.y + basic.height / 2;
+  for (const label of ['登录认证', '计算与调度', '环境初始化', 'Django']) {
+    const box = await node(label);
+    expect(box.y + box.height / 2).toBeCloseTo(mid, 1);
+  }
+  const frame = (await svg.locator('.cluster > rect').boundingBox())!;
+  expect((await node('Django')).x).toBeGreaterThan(frame.x + frame.width);
+  const edge = (id: string) => svg.locator(`path.flowchart-link[data-id="L_${id}_0"]`);
+  // The group link ends directly over its border. It must not double back
+  // below the application services to reach an internal card.
+  const web = await edge('Web_DDB').evaluate((el: SVGPathElement) => {
+    const last = el.getPointAtLength(el.getTotalLength()).matrixTransform(el.getScreenCTM()!);
+    return {x: last.x, y: last.y, left: el.getBoundingClientRect().left};
+  });
+  expect(web.x).toBeCloseTo(web.left, 1);
+  expect(frame.y - web.y).toBeGreaterThan(0);
+  expect(frame.y - web.y).toBeLessThan(8);
+  const ports = [];
+  for (const id of ['AI_Basic', 'Runner_Basic']) {
+    const path = edge(id);
+    await expect(path).toHaveAttribute('marker-end', /pointEnd/);
+    const tip = await path.evaluate((el: SVGPathElement) => {
+      const p = el.getPointAtLength(el.getTotalLength()).matrixTransform(el.getScreenCTM()!);
+      return {x:p.x, y:p.y};
+    });
+    expect(tip.x).toBeGreaterThan(basic.x);
+    expect(tip.x).toBeLessThan(basic.x + basic.width);
+    expect(basic.y - tip.y).toBeGreaterThan(0);
+    expect(basic.y - tip.y).toBeLessThan(8);
+    ports.push(tip.x);
+  }
+  expect(ports[1] - ports[0]).toBeGreaterThan(12);
+  await expect(edge('Run_Basic')).toHaveAttribute('marker-end', /pointEnd/);
+  expect(await edge('Run_Basic').evaluate((path: SVGPathElement) => path.getBBox().height)).toBeLessThan(1);
+});
+
+test('Mermaid separates repeated calls from a labelled fork and preserves worker order', async ({page}, info) => {
+  const diagram = await routeDiagram(page);
+  const source = diagramExamples.find(e => e.name === '常驻进程与任务记录')!.source;
+  const result = await diagram(source);
+  expect(result.count).toBe(10);
+  expect(result.joins).toEqual([true]);
+  const svg = page.locator('body > svg');
+  await svg.screenshot({path:info.outputPath('workers.png')});
+  await checkChartExports(page, source, 'workers', info.outputPath('workers'));
+  const workers = await svg.locator('g.node').filter({hasText:'子进程'}).evaluateAll(nodes =>
+    nodes.sort((a,b) => a.getBoundingClientRect().x - b.getBoundingClientRect().x).map(n => n.textContent));
+  expect(workers[0]).toContain('子进程 1');
+  expect(workers[1]).toContain('子进程 2');
+  expect(workers[2]).toContain('子进程 3');
+  await expect(svg.locator('g.edgeLabel').filter({hasText:'启动'})).toHaveCount(1);
+  const history = (await svg.locator('g.node').filter({hasText:'py_task_history'}).boundingBox())!;
+  // SVG paths attach to the center of the outline. Playwright's bounding
+  // box includes the stroke, so compare the path to the SVG geometry.
+  const runner = await svg.locator('g.node').filter({hasText:'Python Runner'}).locator('rect.basic')
+    .evaluate(el => {
+      const {x, y, width} = el.getBoundingClientRect();
+      return {x, y, width};
+    });
+  const calls = svg.locator('path.flowchart-link[data-id^="L_D_C_"][marker-end]');
+  await expect(calls).toHaveCount(2);
+  const ports = await calls.evaluateAll((paths: SVGPathElement[]) => paths.map(path => {
+    const matrix = path.getScreenCTM()!;
+    const start = path.getPointAtLength(0).matrixTransform(matrix);
+    const end = path.getPointAtLength(path.getTotalLength()).matrixTransform(matrix);
+    return {x: start.x, y: start.y, endX: end.x, endY: end.y};
+  }));
+  for (const port of ports) {
+    expect(port.y).toBeCloseTo(runner.y, 1);
+    expect(port.x).toBeGreaterThan(runner.x);
+    expect(port.x).toBeLessThan(runner.x + runner.width);
+    expect(port.endX).toBeGreaterThan(history.x);
+    expect(port.endX).toBeLessThan(history.x + history.width);
+    expect(port.endY - history.y - history.height).toBeGreaterThan(0);
+    expect(port.endY - history.y - history.height).toBeLessThan(8);
+  }
+  expect(Math.abs(ports[0].endX - ports[1].endX)).toBeGreaterThan(12);
+  const model = (await svg.locator('g.node').filter({hasText:'模型文件'}).boundingBox())!;
+  const database = (await svg.locator('g.node').filter({hasText:'业务数据库'}).boundingBox())!;
+  expect(database.y).toBeGreaterThan(model.y + model.height);
+});
+
+test('Mermaid gives parallel groups direct links to a central server', async ({page}, info) => {
+  const diagram = await routeDiagram(page);
+  const source = diagramExamples.find(e => e.name === '两组进程访问同一服务器')!.source;
+  const {tips} = await diagram(source);
+  const svg = page.locator('body > svg');
+  await svg.screenshot({path:info.outputPath('servers.png')});
+  await checkChartExports(page, source, 'servers', info.outputPath('servers'));
+  expect(tips).toHaveLength(8);
+  const groups = await svg.locator('g.cluster').evaluateAll(nodes =>
+    nodes.sort((a,b) => a.getBoundingClientRect().x - b.getBoundingClientRect().x).map(n => n.textContent));
+  expect(groups[0]).toContain('服务器 B');
+  expect(groups[1]).toContain('服务器 A');
+  expect(groups[2]).toContain('服务器 C');
+  const direct = await svg.locator('path.flowchart-link').evaluateAll((paths: SVGPathElement[]) => paths.map(path => {
+    const length = path.getTotalLength();
+    const a = path.getPointAtLength(0), b = path.getPointAtLength(length);
+    return length - Math.hypot(a.x - b.x, a.y - b.y);
+  }));
+  for (const excess of direct) expect(excess).toBeLessThan(0.1);
+});
+
+test('Mermaid separates internal and cross-group request and return paths', async ({page}, info) => {
+  const diagram = await routeDiagram(page);
+  const source = diagramExamples.find(e => e.name === '跨组调用与返回')!.source;
+  await diagram(source);
+  const svg = page.locator('body > svg');
+  await svg.screenshot({path:info.outputPath('requests.png')});
+  await checkChartExports(page, source, 'requests', info.outputPath('requests'));
+  const paths = await svg.evaluate(root => Object.fromEntries(
+    [...root.querySelectorAll('g.edgeLabels > g.edgeLabel')].map(label => {
+      const id = label.querySelector('g.label')!.getAttribute('data-id');
+      const path = [...root.querySelectorAll<SVGPathElement>('path.flowchart-link')].find(p => p.dataset.id === id)!;
+      const length = path.getTotalLength(), a = path.getPointAtLength(0), b = path.getPointAtLength(length);
+      return [label.textContent, {dx:b.x-a.x, dy:b.y-a.y, x:a.x, y:a.y, tip:path.hasAttribute('marker-end')}];
+    })));
+  for (const key of ['启动','返回执行结果']) {
+    expect(paths[key].tip).toBe(true);
+    expect(Math.abs(paths[key].dy)).toBeLessThan(0.1);
+  }
+  expect(paths['启动'].dx).toBeGreaterThan(0);
+  expect(paths['返回执行结果'].dx).toBeLessThan(0);
+  expect(paths['返回执行结果'].y - paths['启动'].y).toBeGreaterThan(10);
+  for (const key of ['请求任务','返回 task_id']) {
+    expect(paths[key].tip).toBe(true);
+    expect(Math.abs(paths[key].dx)).toBeLessThan(0.1);
+  }
+  expect(paths['请求任务'].dy).toBeGreaterThan(0);
+  expect(paths['返回 task_id'].dy).toBeLessThan(0);
+  expect(paths['返回 task_id'].x - paths['请求任务'].x).toBeGreaterThan(12);
+});
+
+test('Mermaid keeps distinct parallel operations and limits unnecessary turns on unfamiliar graphs', async ({page}) => {
+  const diagram = await routeDiagram(page);
+  for (const direction of ['TB','BT','LR','RL']) {
+    const prefix = 'flowchart ' + direction + '\n';
+    await diagram(prefix + 'A -->|读取| B\nA -->|写入| B\nA -->|发布| C\nB --> D\nC --> D');
+    const calls = page.locator('path.flowchart-link[data-id^="L_A_B_"][marker-end]');
+    await expect(calls).toHaveCount(2);
+    // These graphs have no service groups, common node names or fixed card sizes.
+    for (const graph of [
+      'a --> b & c\nb --> d & e\nc --> f & g\nd --> f\ng --> e\ne --> a\nb --> g',
+      'a --> h & f\nb --> g & f\nc --> d & h\nf --> d\nd --> g\ne --> b & c\na --> c',
+    ]) {
+      const result = await diagram(prefix + graph);
+      expect(result.joins.every(Boolean)).toBe(true);
+      const turns = await page.locator('path.flowchart-link').evaluateAll(paths => paths.map(path => {
+        const points = JSON.parse(atob(path.getAttribute('data-points')!));
+        return points.length - 2;
+      }));
+      expect(Math.max(...turns), direction + ' ' + graph).toBeLessThanOrEqual(2);
+    }
+  }
+});
+
+test('Mermaid avoids repeated stair steps in grouped routes with bypass and feedback', async ({page}, info) => {
+  const diagram = await routeDiagram(page);
+  for (const direction of ['TD','BT','LR','RL']) {
+    const source = `flowchart ${direction}
+      subgraph S[接入]
+        a --> b & c
+      end
+      subgraph T[运行]
+        d --> e --> f
+      end
+      b --> d
+      c --> f
+      c --> e
+      a --> f
+      f -->|结果| a`;
+    const result = await diagram(source);
+    expect(result.count).toBe(9);
+    expect(result.joins.every(Boolean)).toBe(true);
+    const svg = page.locator('body > svg');
+    await svg.screenshot({path:info.outputPath('bypass-' + direction + '.png')});
+    const corners = await svg.locator('path.flowchart-link').evaluateAll(paths => paths.map(path => {
+      const points: {x:number;y:number}[] = JSON.parse(atob(path.getAttribute('data-points')!));
+      return points.filter((p,i) => i && i+1 < points.length &&
+        (points[i-1].x !== p.x) !== (p.x !== points[i+1].x)).length;
+    }));
+    expect.soft(Math.max(...corners), direction).toBeLessThanOrEqual(4);
+    const feedback = svg.locator('path[data-id^="L_f_a_"][marker-end]');
+    const bends = await feedback.evaluate(path => JSON.parse(atob(path.getAttribute('data-points')!)).length - 2);
+    expect.soft(bends, direction + ' feedback').toBeLessThanOrEqual(2);
+  }
+});
+
+test('Mermaid aligns equivalent callers and returns directly to the selected caller', async ({page}, info) => {
+  const diagram = await routeDiagram(page);
+  const source = diagramExamples.find(e => e.name === '并行发起与定向返回')!.source;
+  for (const [kind, chart] of [
+    ['selection', source],
+    ['variant', source.replace('仅返回给Runner 2', '授权').replaceAll('轮询', '验证').replace('DDB匹配Runner身份', '允许访问')
+      .replace('Q -->|查询|', 'X[服务器E<br/>Runner 4] -->|验证| Q\n    Q -->|查询|')],
+  ]) {
+    const result = await diagram(chart);
+    const svg = page.locator('body > svg');
+    await svg.screenshot({path:info.outputPath(kind + '.png')});
+    expect(result.tips).toHaveLength(kind === 'selection' ? 9 : 10);
+    const peers = await svg.locator('g.node').filter({hasText:'服务器'}).evaluateAll(nodes =>
+      nodes.map(n => n.getBoundingClientRect()).map(r => ({x:r.x+r.width/2, y:r.y+r.height/2})));
+    expect(new Set(peers.map(p => p.x)).size).toBe(1);
+    expect(peers[0].y).toBeLessThan(peers[1].y);
+    expect(peers[1].y).toBeLessThan(peers[2].y);
+    const paths = await svg.locator('path.flowchart-link').evaluateAll(paths => Object.fromEntries(paths.map(path =>
+      [path.getAttribute('data-id'), JSON.parse(atob(path.getAttribute('data-points')!))])));
+    for (const points of Object.values(paths)) expect(points).toHaveLength(2);
+    if (kind === 'variant') {
+      const crosses = await svg.evaluate(root => {
+        const card = root.querySelector<SVGGraphicsElement>('g.node path.outer-path')!.getBoundingClientRect();
+        const line = root.querySelector<SVGPathElement>('path[data-id="L_X_Q_0"]')!;
+        for (let i = 0; i < line.getTotalLength(); i++) {
+          const p = line.getPointAtLength(i).matrixTransform(line.getScreenCTM()!);
+          if (p.x > card.left && p.x < card.right && p.y > card.top && p.y < card.bottom) return true;
+        }
+        return false;
+      });
+      expect(crosses).toBe(false);
+    }
+    const poll = paths.L_C_Q_0, reply = paths.L_Q_C_0;
+    expect(poll[0].x).toBeGreaterThan(poll[1].x);
+    expect(reply[0].x).toBeLessThan(reply[1].x);
+    expect(reply[0].y - poll[0].y).toBeGreaterThan(12);
+    await checkChartExports(page, chart, kind, info.outputPath(kind));
   }
 });

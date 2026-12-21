@@ -259,4 +259,117 @@ export const diagramExamples = [
     A -->|备用| D[镜像]
     B[入口乙] -->|备用| C
     B -->|首选| D` },
+  { name: '服务组与共享存储', nodes: 13, tips: 11, source: `flowchart TB
+    User[平台用户] --> Web[Web 前端<br/>React + TypeScript]
+
+    Web -->|WebSocket| DDB
+    Web -->|HTTP| AI[Node.js AI 服务]
+    Web -->|iframe| Jupyter[JupyterHub]
+
+    subgraph DDB["DolphinDB 核心服务"]
+        Auth[facplf<br/>登录认证]
+        Basic[facplfBasic<br/>业务管理]
+        Run[facplfRun<br/>计算与调度]
+        Env[facplfEnv<br/>环境初始化]
+
+        Run --> Basic
+        Basic --> Storage
+        Run --> Storage
+        Env --> Storage
+
+        Storage[(DFS 分布式存储)]
+    end
+
+    AI --> LLM[大模型服务]
+    AI -->|查询任务| Basic
+
+    Runner[Python Runner] -->|领取任务与回报状态| Basic
+    Basic -->|提交容器池任务| Django[Django 管理服务]
+    Django --> Pool[Python 容器池]` },
+  { name: '常驻进程与任务记录', nodes: 9, tips: 9, source: `flowchart TD
+    A[DolphinDB 工作流调度器] --> B[创建 Python 任务]
+    B --> C[(py_task_history)]
+
+    subgraph Server["Python 执行服务器"]
+        D[Python Runner 常驻进程]
+        E[Python 子进程 1<br/>计算因子]
+        F[Python 子进程 2<br/>训练模型]
+        G[Python 子进程 3<br/>数据清洗]
+
+        D -->|启动| E
+        D -->|启动| F
+        D -->|启动| G
+    end
+
+    D -->|领取任务| C
+    D -->|回报任务状态| C
+
+    E --> H[(业务数据库)]
+    F --> I[模型文件]
+    G --> H` },
+  { name: '两组进程访问同一服务器', nodes: 7, tips: 8, source: `flowchart TB
+    Web[Web 前端]
+
+    subgraph A["服务器 A：数据库服务器"]
+        DDB[DolphinDB]
+        DB[(DFS 数据库)]
+        DDB --> DB
+    end
+
+    subgraph B["服务器 B：Python 计算服务器"]
+        R1[Python Runner 1]
+        P1[Python 子进程]
+        R1 -->|启动| P1
+    end
+
+    subgraph C["服务器 C：GPU 服务器"]
+        R2[Python Runner 2]
+        P2[Python 子进程]
+        R2 -->|启动| P2
+    end
+
+    Web --> DDB
+    R1 -->|领取任务与回报状态| DDB
+    R2 -->|领取任务与回报状态| DDB
+    P1 -->|读写数据| DDB
+    P2 -->|读写数据| DDB` },
+  { name: '跨组调用与返回', nodes: 8, tips: 8, source: `flowchart TB
+    subgraph DDB["DolphinDB 服务器"]
+        A[工作流调度器]
+        B[facplf_create_py_task]
+        C[(py_task_history 分布式表)]
+        D[facplf_request_python_task]
+        E[facplf_update_python_task_status]
+
+        A --> B
+        B -->|写入待执行任务| C
+        D -->|查询并领取任务| C
+        E -->|追加任务状态| C
+    end
+
+    subgraph Python["Python 服务器"]
+        F[Python Runner 常驻进程]
+        G[定时调度器]
+        H[Python 子进程]
+
+        G -->|默认每2秒| F
+        F -->|启动| H
+        H -->|返回执行结果| F
+    end
+
+    F -->|请求任务| D
+    D -->|返回 task_id| F
+    F -->|回报执行状态| E` },
+  { name: '并行发起与定向返回', nodes: 9, tips: 9, source: `flowchart TB
+    U[用户创建Python任务] --> W[Web页面选择启动器2]
+    W --> D[DolphinDB创建任务]
+    D --> T[(py_task_history<br/>runnerId = 2)]
+
+    B[服务器B<br/>Runner 1] -->|轮询| Q{DDB匹配Runner身份}
+    C[服务器C<br/>Runner 2] -->|轮询| Q
+    E[服务器D<br/>Runner 3] -->|轮询| Q
+
+    Q -->|查询| T
+    Q -->|仅返回给Runner 2| C
+    C --> P[执行Python脚本]` },
 ] as const;

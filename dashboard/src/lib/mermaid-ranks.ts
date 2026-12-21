@@ -177,12 +177,13 @@ export function joinRank(layout: Layout, routes: Route[], branches: Route[], end
 
 // Independent paths may use different ports on two overlapping card faces.
 // Slide the ports into alignment only inside an unobstructed corridor.
-export function straighten(layout: ReturnType<typeof measureLayout>, routes: Route[], horizontal: boolean) {
+export function straighten(layout: ReturnType<typeof measureLayout>, routes: Route[], horizontal: boolean, labelledOnly = false) {
   const axis = horizontal ? 'x' : 'y', cross = horizontal ? 'y' : 'x';
   const span = horizontal ? 'height' : 'width';
   const cards = layout.cards.filter(c => c.group.querySelector(':scope > rect.basic'));
   for (const route of routes) {
     const { points, label } = route;
+    if (labelledOnly && !label?.textContent) continue;
     if (route.source || route.target || (!route.plain && !route.twoWay) || points.length < 4) continue;
     const a = points[0], b = points.at(-1)!;
     const sign = Math.sign(b[axis] - a[axis]);

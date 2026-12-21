@@ -1,3 +1,5 @@
+import { routeLongReturns, shortenRoutes } from './mermaid-shortcuts';
+import { alignGroup } from './mermaid-group';
 import { intersects, measure, segments } from './mermaid-labels';
 import { alignLayers } from './mermaid-layers';
 import { contains, joinRank, measureLayout, orderPeers, straighten, type Layout } from './mermaid-ranks';
@@ -47,6 +49,15 @@ function preservePorts({ nodes }: Layout, routes: Route[]) {
     edges.push(route);
     targets.set(to, edges);
     outgoing.set(from, targets);
+  }
+  // Independent operations between the same endpoints must not collapse
+  // into a single arrow when another branch happens to share their port.
+  for (const targets of outgoing.values()) {
+    for (const edges of targets.values()) {
+      if (new Set(edges.map(e => e.label?.textContent)).size > 1) {
+        for (const edge of edges) edge.independent = true;
+      }
+    }
   }
   const fans = [...outgoing.values()].filter(targets => targets.size > 1);
   for (const [i, fan] of fans.entries()) {
@@ -152,8 +163,16 @@ function joinSide(layout: Layout, routes: Route[], endpoint: Endpoint, [horizont
         occupied.push(a[across]);
     }
   }
+  // Extending a branch to a shared port can run through an intervening
+  // card even when both original ELK paths are clear.
   const candidates = through ? [through.points[0][across]] : [center, center + halfSpan / 2, center - halfSpan / 2];
-  const port = candidates.find(v => occupied.every(offset => Math.abs(offset - v) >= 10));
+  const port = candidates.find(v => occupied.every(offset => Math.abs(offset - v) >= 10)
+    && !layout.nodes.some(node => {
+      const offset = node[across], distance = depth(node);
+      const inner = Math.min(distance, distance - direction * (horizontal ? node.width : node.height));
+      const outer = Math.max(distance, distance - direction * (horizontal ? node.width : node.height));
+      return v > offset && v < offset + (horizontal ? node.height : node.width) && outer > 0.1 && inner < start - 0.1;
+    }));
   if (port === undefined) return;
 
   const point = (u: number, v: number): Point => horizontal ? { x: u, y: v } : { x: v, y: u };
@@ -327,13 +346,18 @@ export function joinFlowchartArrows(root: SVGSVGElement, box: number[], tighten:
     const attach = simple && !root.querySelector('g.cluster') && root.querySelector('g.node polygon') ? fitDecisions(root, routes, direction) : undefined;
     const outside = simple && !attach && routeFeedback(root, routes, direction);
     let layout = measureLayout(layer.parentElement!);
-    const aligned = simple && !outside && !attach && alignLayers(layer.parentElement!, layout, routes, direction);
+    const adjustable = simple && !outside && !attach;
+    const groupAligned = adjustable && alignGroup(layer.parentElement!, layout, routes, direction);
+    const aligned = groupAligned || (adjustable && alignLayers(layer.parentElement!, layout, routes, direction));
     if (aligned) layout = measureLayout(layer.parentElement!);
     const grouped = direction && layout.frames.length && !outside && !attach
       && root.querySelectorAll('path.flowchart-link').length === routes.length;
     const horizontal = direction === 'LR' || direction === 'RL';
     if (grouped && !aligned) orderPeers(layout, routes, horizontal);
     preservePorts(layout, routes);
+    const rerouted = adjustable && !aligned && routeLongReturns(layer.parentElement!, layout, routes, direction);
+    // Straighten labelled approaches before choosing a common fork.
+    if (groupAligned) straighten(layout, routes, horizontal, true);
     const sides: Side[] = [];
     for (const { group: node } of layout.cards) {
       if (node.transform.baseVal.numberOfItems !== 1) continue;
@@ -351,6 +375,7 @@ export function joinFlowchartArrows(root: SVGSVGElement, box: number[], tighten:
       for (const route of routes) route.points.reverse();
     }
     if (grouped) straighten(layout, routes, horizontal);
+    if (adjustable && !aligned) shortenRoutes(layer.parentElement!, layout, routes);
     attach?.();
     const compact = !!attach || (tighten && compactFlowchart(root, routes, box));
     if (simple && !outside && !attach && !layout.frames.length && routes.some(r => r.independent)) {
@@ -358,8 +383,8 @@ export function joinFlowchartArrows(root: SVGSVGElement, box: number[], tighten:
     }
     if (!compact && !outside && !routes.some(route => route.changed || route.source || route.target)) continue;
     const segments = routes.flatMap(route => route.points.slice(1).map((to, i) => ({ route, from: route.points[i], to })));
-    for (const route of routes) if (compact || outside || route.changed || route.source || route.target) draw(route, segments, compact || !!outside);
-    if (outside || attach || aligned) {
+    for (const route of routes) if (compact || outside || rerouted || route.changed || route.source || route.target) draw(route, segments, compact || !!outside || !!rerouted);
+    if (outside || attach || aligned || rerouted) {
       const bounds = root.getBBox();
       box.splice(0, 4, bounds.x - 12, bounds.y - 12, bounds.width + 24, bounds.height + 24);
       root.setAttribute('viewBox', box.join(' '));

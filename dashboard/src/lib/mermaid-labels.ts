@@ -37,13 +37,15 @@ export function segments(points: Point[]) {
 
 // Neo rounds the bends between straight segments. Only offset a label beside
 // the segment at its own anchor, never onto a different branch.
-function anchorSegment(route: Box[], x: number, y: number) {
+function anchorSegment(route: Box[], x: number, y: number, box: Box) {
   let closest: Box | undefined;
-  let distance = 12;
+  // Merging a fork can move the line off the anchor yet leave it
+  // under the text. Include the full caption when finding that line.
+  let distance = Infinity;
   for (const line of route) {
     const delta = line.width < 0.1 && y > line.y && y < line.y + line.height ? Math.abs(line.x - x)
       : line.height < 0.1 && x > line.x && x < line.x + line.width ? Math.abs(line.y - y) : Infinity;
-    if (delta < distance) {
+    if (delta < distance && (delta < 12 || intersects(line, box))) {
       distance = delta;
       closest = line;
     }
@@ -68,7 +70,9 @@ function candidates(box: Box, line: Box) {
     if (center + distance < end) positions.push(center + distance);
   }
   if (start < end) positions.push(start, end);
-  return positions.flatMap(position => [line[across] + gap, line[across] - gap - size].map(side => ({
+  const sides = [line[across] + gap, line[across] - gap - size];
+  if (box[across] + size / 2 < line[across] - 2) sides.reverse();
+  return positions.flatMap(position => sides.map(side => ({
     ...box, [along]: position - box[span] / 2, [across]: side,
   })));
 }
@@ -169,9 +173,13 @@ export function offsetFlowchartLabels(root: SVGSVGElement, viewBox: number[]) {
     for (let pass = 0; pass < 2 && pending.length; pass++) {
       pending = pending.filter(({ group, box, x, y }) => {
         const route = routes.get(group.querySelector('g.label')?.getAttribute('data-id') ?? null);
-        const line = route && anchorSegment(route, x, y);
+        const line = route && anchorSegment(route, x, y, box);
         if (!line) return false;
-        const target = candidates(box, line).find(candidate =>
+        const options = candidates(box, line);
+        // Keep long labels on the inside of the outermost lanes if possible.
+        const outside = (b: Box) => Number(b.x < viewBox[0] || b.x + b.width > viewBox[0] + viewBox[2]);
+        if (line.width < 0.1) options.sort((a, b) => outside(a) - outside(b));
+        const target = options.find(candidate =>
           !obstacles.some(other => other !== box && intersects(candidate, other))
           && fitsFrame(candidate, line, box, pass > 0));
         if (!target) return true;

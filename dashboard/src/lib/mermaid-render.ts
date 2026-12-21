@@ -1,3 +1,4 @@
+import { flowchartQuality } from './mermaid-quality';
 import { offsetFlowchartLabels } from './mermaid-labels';
 import type { Mermaid } from 'mermaid';
 import { joinFlowchartArrows } from './mermaid-joins';
@@ -181,7 +182,8 @@ function intrinsicSvg(svg:string, container:HTMLElement, diagramType:string, tig
     rect.setAttribute('rx','6');
     rect.setAttribute('ry','6');
   }
-  return {svg:new XMLSerializer().serializeToString(root),blocked};
+  const quality = diagramType === 'flowchart-v2' ? flowchartQuality(diagram) : undefined;
+  return {svg:new XMLSerializer().serializeToString(root), blocked, quality};
 }
 export function cleanMermaidSource(source: string): string {
   const clean = source.replace(/^\s*---\r?\n[\s\S]*?\r?\n---\s*\r?\n/,'').replace(/%%\{[\s\S]*?\}%%/g,'');
@@ -218,7 +220,7 @@ function quoteXYCategories(source: string): string {
 const compactWidth = 116;
 const wrapWidth = 140;
 
-async function layout(mermaid: Mermaid, source: string, dark: boolean, minNodeWidth: number, wrappingWidth = wrapWidth) {
+async function layout(mermaid: Mermaid, source: string, dark: boolean, minNodeWidth: number, wrappingWidth = wrapWidth, variant = 0) {
   const line = dark ? '#b8c2d6' : '#53596c';
   mermaid.initialize({
     startOnLoad: false,
@@ -238,10 +240,23 @@ async function layout(mermaid: Mermaid, source: string, dark: boolean, minNodeWi
       actorFontSize: 16, messageFontSize: 14, noteFontSize: 14,
     },
     // Depth-first cycle breaking can send a whole fan-out backwards across a subgraph.
-    elk: { straightenEdges: true, cycleBreakingStrategy: /^\s*subgraph\s/im.test(source) ? 'GREEDY_MODEL_ORDER' : 'DEPTH_FIRST' },
+    elk: {
+      straightenEdges: true,
+      cycleBreakingStrategy: /^\s*subgraph\s/im.test(source) ? 'GREEDY_MODEL_ORDER' : 'DEPTH_FIRST',
+      ...(variant === 1 && {nodePlacementStrategy: 'NETWORK_SIMPLEX', considerModelOrder: 'NODES_AND_EDGES', orientFeedbackEdges: true} as const),
+      ...(variant === 2 && {nodePlacementStrategy: 'LINEAR_SEGMENTS', layeringStrategy: 'LONGEST_PATH_SOURCE', orientFeedbackEdges: true} as const),
+    },
     // Reduce the short-label minimum without wrapping long labels earlier.
     flowchart: { minNodeWidth, wrappingWidth, diagramPadding: 12 },
     themeCSS: `
+      g:has(> .clusters > .cluster) > .nodes .node.default > .label-container {
+        stroke: ${dark ? '#899ab3' : '#8294ad'}; stroke-width: 1.4px;
+      }
+      .clusters .cluster > rect {
+        fill: ${dark ? '#182337' : '#f0f6ff'}; stroke: ${dark ? '#5074a5' : '#a6c3eb'};
+      }
+      .clusters .cluster-label text { fill: ${dark ? '#aacaff' : '#235590'}; }
+      .clusters .cluster-label .text-inner-tspan { font-weight: 600; }
       .flowchart-link { stroke: ${line}; }
       .marker.flowchart-v2 { stroke: ${line}; fill: ${line}; }
       text.messageText, text.loopText, text.sectionTitle {
@@ -335,14 +350,18 @@ async function draw(mermaid: Mermaid, source: string, dark: boolean) {
   let best = await layout(mermaid, source, dark, compactWidth);
   const wrappingWidth = wrapWidth + Math.min(48, best.extra);
   if (best.extra) best = await layout(mermaid, source, dark, compactWidth, wrappingWidth).catch(() => best);
-  // If a label cannot move clear of a line, retry with standard spacing,
-  // then allow one extra label width. Prefer the smaller layout on ties.
-  const extra = Math.min(wrapWidth, Math.ceil(best.blocked.width));
-  for (const width of [wrapWidth, wrapWidth + extra]) {
-    if (!best.blocked.count) break;
-    const candidate = await layout(mermaid, source, dark, width, wrappingWidth).catch(() => null);
-    if (!candidate) break;
-    if (candidate.blocked.count < best.blocked.count) best = candidate;
+  // Use the existing two-retry budget for spacing or alternate layering.
+  // Resolve overlaps before comparing line complexity. Never change the
+  // requested direction, graph source, labels or explicit styles.
+  const faults = (r: typeof best) => r.blocked.count + (r.quality?.collisions ?? 0);
+  for (const variant of [1, 2]) {
+    if (!best.blocked.count && !best.quality?.retry) break;
+    const extra = Math.min(wrapWidth, Math.ceil(best.blocked.width));
+    const width = best.blocked.count ? wrapWidth + (variant === 2 ? extra : 0) : compactWidth;
+    const candidate = await layout(mermaid, source, dark, width, wrappingWidth, variant).catch(() => null);
+    if (!candidate || (best.quality && !candidate.quality)) continue;
+    if (faults(candidate) < faults(best) || (faults(candidate) === faults(best)
+      && candidate.quality && best.quality && candidate.quality.cost + 1 < best.quality.cost)) best = candidate;
   }
   return best.svg;
 }
