@@ -13,6 +13,7 @@ import * as conversationReader from '../src/services/conversation-reader.js';
 import { authHook, createSession, createUser, setProjectToolAccess } from '../src/auth.js';
 import { getDb } from '../src/db/index.js';
 import { registerApiRoutes, registerApiWebsocket } from '../src/routes/index.js';
+import {agentDescriptors} from '../src/services/agents/index.js';
 import { agentDocsLaunch } from '../src/services/agent-docs.js';
 import {saveFeatureLimits} from '../src/services/feature-permissions.js';
 import {setUserRoles} from '../src/services/rbac.js';
@@ -717,4 +718,49 @@ it('delivers socket events under the same user and closes when the source agent 
   } finally {
     socket.terminate();
   }
+});
+
+it.each(agentDescriptors().map(agent=>agent.id))('discovers diagram rendering and enforces ownership and live transfer permissions for %s', async agent => {
+  setProjectToolAccess({projectId:'fixture',userId:member.id,canSession:true,canTerminal:true,sessionClients:[agent],grantedBy:member.id});
+  getDb().prepare("UPDATE sessions SET agent_id=?,cli_type=? WHERE id='tab'").run(agent,agent);
+  memberToken = agentDocsLaunch(getSession('tab')!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION;
+  const endpoint_id = 'POST /api/diagrams/render';
+  const headers = {authorization:'Bearer '+memberToken};
+  for (const q of ['图表渲染', 'Markdown 表格转图片', 'Mermaid 高清 PNG']) {
+    const search = await app.inject({url:'/api/agent-docs/apis',query:{q,limit:'1'},headers});
+    expect(search.json().endpoints[0]).toMatchObject({endpoint_id,invoke:true});
+  }
+  const body = {type:'table',content:'|A|\n|---|\n|1|'};
+  expect((await app.inject({url:'/api/diagrams/render',method:'POST',payload:body})).statusCode).toBe(401);
+  const invalid = await invocation({endpoint_id,request_id:'invalid-chart',body:{...body,scale:9}});
+  expect(invalid.json().result).toMatchObject({status:'rejected',status_code:400});
+  const renderer = await import('../src/services/diagram-renderer.js');
+  const render = vi.spyOn(renderer,'renderDiagram').mockResolvedValue({png:Buffer.from('fixture'),width:640,height:200});
+  try {
+    const input = {endpoint_id,request_id:'fixture-chart',body};
+    const receipt = JSON.parse(await python(['call-api'],input)).result;
+    expect(receipt).toMatchObject({status:'responded',data:{items:[{type:'table',index:0,width:640,height:200}]}});
+    const {png,svg} = receipt.data.items[0];
+    expect(svg).toBeUndefined();
+    expect((await invocation(input)).json().result).toEqual(receipt);
+    expect(render).toHaveBeenCalledOnce();
+    const file = join(fixture.dir,'diagram.png');
+    await python(['call-transport','--output',file],png);
+    expect(await readFile(file,'utf8')).toBe('fixture');
+    const url='/api/diagrams/render/'+png.path_params.id+'/png';
+    const cookie='agentmanager_session='+createSession(member.id);
+    expect((await app.inject({url,headers:{cookie:'agentmanager_session='+createSession(other.id)}})).statusCode).toBe(404);
+    expect((await app.inject({url,headers:{cookie}})).headers['cache-control']).toContain('no-store');
+    expect((await app.inject({url:url.replace('/png','/svg'),headers:{cookie}})).statusCode).toBe(404);
+    const clock = vi.spyOn(Date,'now').mockReturnValue(receipt.data.expires_at+1);
+    try {expect((await app.inject({url,headers:{cookie}})).statusCode).toBe(404);}
+    finally {clock.mockRestore();}
+    render.mockRejectedValueOnce(new Error('private process detail'));
+    const failed = (await invocation({...input,request_id:'missing-worker'})).json().result;
+    expect(failed).toMatchObject({status:'rejected',status_code:503,error:expect.stringContaining('table[0]')});
+    expect(failed.error).not.toContain('private process detail');
+    saveFeatureLimits('user_id',member.id,{file_transfer:'none'});
+    expect((await app.inject({url,headers:{cookie}})).statusCode).toBe(403);
+    expect((await invocation({...input,request_id:'revoked-chart'})).statusCode).toBe(404);
+  } finally {render.mockRestore();}
 });

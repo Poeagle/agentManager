@@ -8,7 +8,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build && npm run build:renderer",
+    "build:renderer": "vite build --mode diagram-renderer",
     "lint": "eslint .",
     "test": "NODE_ENV=test vitest run",
     "test:watch": "NODE_ENV=test vitest",

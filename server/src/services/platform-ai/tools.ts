@@ -56,7 +56,7 @@ export const PLATFORM_TOOLS: ModelTool[] = [
 // Some persisted worker checkpoints still contain the old generic function names.
 function legacyPlatformCatalog(app?: FastifyInstance) {
   const excluded = new Set(['/api/auth/login', '/api/sessions', '/api/sessions/:id/execute', '/api/sessions/:id/input', '/api/sessions/:id/agent']);
-  const endpoints = getAgentApiContract().endpoints.filter(endpoint => endpoint.method !== 'WS' && !endpoint.path.startsWith('/api/agent-docs/')
+  const endpoints = getAgentApiContract().endpoints.filter(endpoint => endpoint.method !== 'WS' && !endpoint.path.startsWith('/api/diagrams/render/') && !endpoint.path.startsWith('/api/agent-docs/')
     && !/^\/api\/knowledge(?:\/|$)/.test(endpoint.path) && !('public' in endpoint && endpoint.public) && !(excluded.has(endpoint.path) && endpoint.method !== 'GET'));
   const documented = [
     ...endpoints, ...platformApiExtras,

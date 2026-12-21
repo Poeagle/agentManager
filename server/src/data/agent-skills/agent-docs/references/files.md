@@ -9,3 +9,30 @@ JSON
 ```
 
 通用请求格式见[平台 API](api.md)。长连接见 [WebSocket](socket.md)。
+
+## 图表渲染
+
+搜索「图表渲染」，用 `platform_api.call` 调用 `POST /api/diagrams/render`，或把同一请求交给 `call-api`。每次传入一个不带代码围栏的 `mermaid`、`svg` 或 `table` 源文。表格使用完整的 Markdown 表头、分隔行与数据行。只支持自包含内容。多图按原顺序逐项提交，每项用独立请求 ID。
+
+```sh
+python3 scripts/platform_api.py call-api <<'JSON' > receipt.json
+{"endpoint_id":"POST /api/diagrams/render","request_id":"chart-unique-001","body":{"type":"mermaid","content":"pie showData\n \"通过\" : 570\n \"待复核\" : 30","theme":"light","width":860,"scale":2}}
+JSON
+python3 - <<'PY'
+import json, subprocess, sys
+with open("receipt.json") as f:
+    result = json.load(f)["result"]
+if result["status"] != "responded":
+    raise SystemExit(result.get("error", "用原 request_id 核对回执"))
+item = result["data"]["items"][0]
+print(item["index"], item["type"], item["width"], item["height"])
+for fmt in ("png", "svg"):
+    if fmt in item:
+        subprocess.run([sys.executable, "scripts/platform_api.py", "call-transport",
+                        "--output", "chart." + fmt], input=json.dumps(item[fmt]), text=True, check=True)
+PY
+```
+
+默认浅色 `light`，深色用 `dark`。容器宽度 280–1600 CSS 像素，默认 860。倍率 1–3，默认 2。输出宽高是 PNG 实际像素。表格会展开滚动区域，可能超过指定宽度。安全的矢量版本可用时返回 `svg`。每项索引为 0。下载须使用原平台用户，五分钟内在同一服务实例完成。渲染需要 Agent API、文件、文件导出写权限，下载需要读权限。
+
+参数错误检查字段名，422 检查源文、大小及超时提示，429 等前一项完成或稍后重试，503 检查平台渲染部署。过期或实例重启后用新请求 ID 重新渲染。原请求状态不明时先按[回执规则](api.md#回执与重试边界)核对。

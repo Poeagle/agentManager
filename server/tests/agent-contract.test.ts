@@ -7,7 +7,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.168.0');
+    expect(contract.version).toBe('3.169.0');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation'&&e.method==='GET')?.description)
       .toContain('tokens, requests, tool_calls, costs[].breakdown');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/new-conversation')?.request)
@@ -198,6 +198,8 @@ describe('Agent API contract', () => {
       'GET /api/agent-docs/tabs/:id/controls',
       'POST /api/agent-docs/tabs/:id/controls',
       'GET /api/projects',
+      'POST /api/diagrams/render',
+      'GET /api/diagrams/render/:id/:format',
       'POST /api/files/upload-directory',
       'POST /api/files/upload',
       'POST /api/sessions',

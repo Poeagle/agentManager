@@ -1,3 +1,4 @@
+import {registerDiagramRoutes} from './diagrams.js';
 import { projectChannelInputs } from '../services/platform-ai/channel-inputs.js';
 import { recordChannelContinuation, recordChannelSubmission } from '../services/platform-ai/channel-session.js';
 import { prepareBriefPrefix } from '../shared/conversation-brief.js';
@@ -135,9 +136,9 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.168.0',
-    updatedAt:'2026-12-19',
-    scope: 'Supported external automation API for authentication, project discovery and management, project tasks, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
+    version:'3.169.0',
+    updatedAt:'2026-12-21',
+    scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
     authentication: {
       type: 'HttpOnly session cookie or scoped API Key',
@@ -482,6 +483,26 @@ export function getAgentApiContract() {
           cursorReset: 'boolean — true only when retained replay proves the cursor moved backwards; resync without since. Empty polls preserve the supplied cursor.',
           truncated: 'boolean — true if output was trimmed or more data exists',
         },
+      },
+      {
+        category:'Diagrams', method:'POST', path:'/api/diagrams/render',
+        keywords:['图表渲染','渲染图表','Markdown 表格转图片','柱状图 饼图','Mermaid 高清 PNG','SVG 导出','render diagram'],
+        description:'Render one Mermaid diagram, safe SVG or Markdown table with the chat layout. Requires agent_api, files and file_transfer write. Submit sequentially. Download immediately with call-transport.',
+        request:{
+          type:{type:'mermaid | svg | table',required:true,description:'One item, without a code fence'},
+          content:{type:'string',required:true,description:'Up to 12000 UTF-16 units for Mermaid, 65536 otherwise. No external resources, files or mixed documents.'},
+          theme:{type:'light | dark',required:false,description:'Default light'},
+          width:{type:'integer',required:false,description:'Container width in CSS pixels, 280–1600, default 860. Wide tables expand to fit.'},
+          scale:{type:'integer',required:false,description:'PNG scale 1–3, default 2'},
+        },
+        response:{items:'[{index:0,type,width,height,png,svg?}] Actual PNG pixels, png and optional safe svg are call-transport requests with endpoint_id and path_params.',expires_at:'Unix milliseconds, five minutes in this server process',theme:'light | dark',container_width:'CSS pixels',scale:'number'},
+        errors:{400:'Invalid field',422:'Invalid or unsafe content, size limit or 12s render timeout',429:'Busy or temporary storage full',503:'Renderer unavailable'},
+      },
+      {
+        category:'Diagrams', method:'GET', path:'/api/diagrams/render/:id/:format',
+        keywords:['下载图表','下载渲染结果','download rendered diagram'],
+        description:'Download temporary diagram bytes using the exact png or svg request from POST /api/diagrams/render. The same platform user needs agent_api, files and file_transfer read.',
+        response:{body:'image/png or image/svg+xml attachment'},errors:{404:'Missing, expired, unavailable format or another owner'},
       },
       {
         category: 'Files', method: 'POST', path: '/api/files/upload-directory',
@@ -1064,6 +1085,7 @@ export function getAgentApiContract() {
       'Read another project’s agent through the agents MCP tool. Use list with the target project_id, then read with the returned tab_id. The current user must own the target agent and have access to it.',
       'Knowledge: use scope=private-platform for personal knowledge across projects or scope=private-project for the current project. Owners can grant read access with memory.grant or skill.grant. Search GET /api/agent-docs/knowledge from a launched agent, then read the matching item with owner_id if returned. Search summaries include agent_read_count. Continue with offset=next_offset. For memory recovery read history=1, then restore the pre-merge revision with the current base_revision. Save a verified change with write-knowledge and inspect it in Skills → Shared Knowledge.',
       'Agent Docs dispatch: GET /api/agent-docs/tabs?children=true&include_ended=true, review cleanup_review entries and reuse suitable agents. Close finished agents with history retained or name the children being retained in retain_child_tab_ids. Create a child only if no existing agent fits.',
+      'Diagram export example: POST /api/diagrams/render with '+JSON.stringify({type:'mermaid',content:'pie showData\n "通过" : 570\n "待复核" : 30',theme:'light',width:860,scale:2})+'. Use items[0].png or items[0].svg with agent-docs call-transport within five minutes.',
       'Agent Docs send example: POST /api/agent-docs/messages with '+JSON.stringify({request_id:'send-review',target_tab_ids:['review-tab-id'],intent:'task',text:'Review the change and report the findings'})+'. A submitted receipt with guard_action=brief means the platform continued the target conversation with brief history and delivered the original message. Check the original request_id if the receipt is unknown. Report a single result per task.',
       'Feedback MCP example: call feedback with {"action":"record","happened":"The outer dialog scroll returned after switching views","impact":"The user repeated the same requirement","evidence":"Commit 2cfe6fa6 adds a regression test for outer overflow"}.',
       'Feedback: GET /api/agent-docs/feedback?time_field=updated_at&from=2026-12-01&to=2026-12-08 includes revisions to older records in the selected window.',
@@ -1192,6 +1214,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       reply.code(visible?403:404).send({error:visible?'agent 权限不足':'Session not found',...visible?{required}:{}});
     }
   });
+  registerDiagramRoutes(app);
   app.get('/agent/capabilities', async () => ({...getAgentApiContract(),agents:agentDescriptors()}));
   app.get('/agent/providers',async()=>({agents:agentDescriptors()}));
   app.get('/agent-management',async(req,reply)=>{

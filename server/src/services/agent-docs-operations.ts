@@ -127,6 +127,7 @@ const entries = [
     ['GET /api/files/read', '读取项目文本文件，按行号预览大日志附近内容',
       'Query: path, project_id?, line? (positive integer). Text over 5 MiB with line returns content and lineWindow {firstLine,lastLine,targetLine}, up to 1000 original lines per side and bounded text. Full read over 5 MiB returns 413, missing target in a large file returns 416.'],
     ['GET /api/files/preview', '下载项目文件预览内容', 'Query: path, project_id?', 'http'],
+    ['GET /api/diagrams/render/:id/:format', '下载临时图片文件', 'Path: id, format (png or svg). Pass the returned download object unchanged.', 'http'],
     ['GET /api/files/export', '下载导出的项目文件', 'Query: path, project_id?', 'http'],
     ['POST /api/files/upload', '上传文件到项目中央存储目录', 'Query: path, filename, project_id?. Body: raw file bytes', 'http'],
     ['POST /api/files/directory', '创建项目子目录', 'Query: project_id?. Body: path'],

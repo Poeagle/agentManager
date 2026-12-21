@@ -110,6 +110,7 @@ export function featureRequirement(method: string, path: string) {
   if (family === 'auth' && sub === 'daily-usage') features.push('usage');
   if (family === 'settings' && action === 'statusline') features.push('statusline');
   if (family === 'users' && sub === 'codex-environments') features.push('engine_access');
+  if (family === 'diagrams') features.push('files','file_transfer');
   if (family === 'files') {
     if (action === 'diff') level = 'read';
     if (action === 'delete') level = 'delete';

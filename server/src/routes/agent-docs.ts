@@ -901,7 +901,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       return mutate(scope, 'invoke', invocation, async () => {
         try { return { status: 'responded', ...result(await call()) }; }
         catch (error) {
-          if (error instanceof PlatformApiError && error.statusCode < 500)
+          if (error instanceof PlatformApiError && (error.statusCode < 500 || error.submission === 'rejected'))
             return { status: 'rejected', status_code: error.statusCode, error: error.response?.error || error.message };
           throw error;
         }

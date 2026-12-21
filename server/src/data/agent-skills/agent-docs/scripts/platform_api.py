@@ -73,7 +73,7 @@ def parse_args():
     feedback.add_argument("--base-revision", required=True)
     commands.add_parser("call-batch", help='Run Agent Docs calls from a JSON object with a "calls" array on stdin')
     commands.add_parser("call-api", help="Call a published API marked invoke=true with JSON arguments from stdin")
-    transfer = commands.add_parser("call-transport", help="Stream an HTTP operation to a new private output file")
+    transfer = commands.add_parser("call-transport", help="Stream an HTTP operation (including a diagram png or svg descriptor) to a new private output file")
     upload = transfer.add_mutually_exclusive_group()
     upload.add_argument("--upload", type=Path)
     upload.add_argument("--json", type=Path, help="Stream JSON from a local file")

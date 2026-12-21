@@ -65,6 +65,7 @@ export function buildAgentDocsApiSearch(app: FastifyInstance) {
       grant = ('userPermission' in definition ? definition.userPermission : undefined)
         ?? ['agent_api', method === 'GET' || agentDocsDispatcherPaths.has(path) ? 'read' : 'write'];
     }
+    if (path.startsWith('/api/diagrams/')) grant = ['agent_api',method === 'GET' ? 'read' : 'write'];
     if (path === '/api/users' && method === 'GET') grant = ['users', 'read'];
     if (path === '/api/rbac/roles' && method === 'GET') grant = ['roles', 'read'];
 

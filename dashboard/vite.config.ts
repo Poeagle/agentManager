@@ -5,7 +5,9 @@ import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig(({ command, mode }) => {
   const port = Number(process.env.VITE_PORT) || 42011;
+  const renderer = mode === 'diagram-renderer';
   return {
+    ...(renderer && {base: './', publicDir: false}),
     plugins: [react(), tailwindcss(), {
       name: 'watch-shared-server-sources',
       apply: 'serve',
@@ -30,7 +32,9 @@ export default defineConfig(({ command, mode }) => {
       ],
     },
     build: {
+      ...(renderer && {outDir: 'dist/diagram-renderer'}),
       rollupOptions: {
+        ...(renderer && {input: resolve(__dirname, 'diagram.html')}),
         output: {
           manualChunks(id) {
             if (!id.includes('/node_modules/')) return undefined;

@@ -1,5 +1,6 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'path';
+import { homedir } from 'node:os';
 import { fileURLToPath } from 'url';
 import { createE2eWorkspace } from './e2e-workspace.mjs';
 import { superviseE2eProcess } from './e2e-process.mjs';
@@ -42,6 +43,10 @@ async function startFixtureServer(testRoot, scratch) {
   // in browser tests that exercise draft input.
   writeFileSync(join(fakeHome, '.zshrc'), '');
   Object.assign(process.env, {
+    // The isolated home has no browser install. Keep the test bundle away from deployed assets.
+    PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH || join(process.platform === 'darwin'
+      ? join(homedir(), 'Library/Caches') : process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'ms-playwright'),
+    AGENTMANAGER_DIAGRAM_ASSETS: join(repoRoot, 'dashboard/.test-data', 'renderer-' + (process.env.E2E_API_PORT || '43110')),
     HOME: fakeHome,
     TMPDIR: scratch,
     XDG_CONFIG_HOME: join(scratch, 'config'),

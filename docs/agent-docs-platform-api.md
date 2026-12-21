@@ -101,6 +101,14 @@ agent 创建者和管理员可在其现有权限范围内管理链接。工具�
 
 网页对话阅读工具栏通过 `GET /api/auth/me/daily-usage` 读取当前用户在 IANA 时区中的当日汇总。只计入本人原始请求，排除继承记录。居中明细窗口使用 `group_by=model|project|engine` 获取三个层级的用量和按币种计价。历史归属优先使用原始绑定，归属缺失或访问权失效时计入未归属分组。`include_engines=true` 继续提供已授权 Engine 的平面汇总。订阅 Credits 按参考 USD 显示，单个 Engine 的预计周额度耗用按当天观察值及用户金额占比分摊。用户拥有多个订阅 Engine 的当日请求时，摘要的额度百分比为空。Engine 行的当前余额复用 Provider 的周额度或 API 钱包读数及其权限。仅向该用户的浏览器连接发布 `user.daily-usage` 更新通知。 [接口与界面入口](../server/src/data/agent-skills/agent-docs/references/usage.md#今日用量)
 
+## 图表与表格导出
+
+`POST /api/diagrams/render` 逐项接收 Mermaid、SVG 或 Markdown 表格，返回 PNG 的实际像素尺寸与临时下载请求。按[调用示例](../server/src/data/agent-skills/agent-docs/references/files.md#图表渲染)把请求原样交给 `call-transport`。只在 SVG 通过对话区独立图片校验时提供矢量文件。两条路由都校验当前用户的 Agent API、文件与文件传输权限，托管入口另查 Agent Docs 权限。渲染需要写权限，下载需要读权限且限原用户。无项目路径参数。
+
+- 平台侧安装与 server 的 Playwright Core 匹配的 Chromium，需支持沙箱。dashboard 构建会生成 `dist/diagram-renderer`，开发时可单独执行 `npm --prefix dashboard run build:renderer`。服务默认读取这个目录，可用 `AGENTMANAGER_DIAGRAM_ASSETS` 指向受信任的只读构建目录。组件或主题变化后必须重新构建该目录。调用端仅需平台客户端。
+- 每项使用独立工作线程和离线 Chromium，按白名单提供静态资源。请求异步等待结果。每用户同时一项，每服务进程两项，超额返回 429。启动 Chromium 限 5 秒，页面渲染限 12 秒，工作线程总时限 22 秒。
+- Mermaid 最长 12000 个 UTF-16 代码单元，SVG 与表格最长 65536。输出单边最多 8192 像素，面积最多 1600 万像素，PNG 最大 8 MiB。文件在进程内存中最多保留 5 分钟，总上限 128 项和 64 MiB。下载需命中同一实例，重启后需重新提交。
+
 ## 调用路径
 
 | 入口 | 使用方式 |
