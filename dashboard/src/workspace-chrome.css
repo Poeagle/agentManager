@@ -462,6 +462,7 @@
 .workspace-project-row:has(> .workspace-project-history) .workspace-tab-button {
   margin-inline: 4px;
   font-size: 12px;
+  & > .truncate { font-weight: 700; }
 }
 .workspace-project-row .workspace-project-create + .workspace-tab-close { position: static; flex: 0 0 22px; }
 :is(.workspace-project-create, .workspace-project-history) { width: 22px; height: 22px; }
