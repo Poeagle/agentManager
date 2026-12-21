@@ -1,4 +1,4 @@
-import { controlFlows, diagramExamples, stagedFlow } from './mermaid-examples';
+import { controlFlows, diagramExamples, parallelFlows, stagedFlow } from './mermaid-examples';
 import {test,expect,type Locator,type Page} from '@playwright/test';
 import {mkdirSync,writeFileSync,readFileSync,rmSync} from 'fs';
 import {join} from 'path';
@@ -534,19 +534,20 @@ async function routeDiagram(page: Page) {
       const connected = paths.some(other => other !== edge && other.isPointInStroke(point));
       return { x: point.x, y: point.y, connected };
     });
-    // The dense fixtures use single-letter node IDs. Match the visible ends
+    // Match the visible ends of both short and long alphanumeric node IDs
     // against their own cards or a shared shaft with the same source/target.
     const detached: string[] = [];
-    const edges = paths.map(p => p.dataset.id?.match(/^L_([A-Z])_([A-Z])_\d+$/)?.slice(1).join(''));
+    const pairs = paths.map(p => p.dataset.id?.match(/^L_([A-Z0-9]+)_([A-Z0-9]+)_\d+$/i)?.slice(1));
+    const edges = pairs.map(pair => pair?.join(''));
     const cards = new Map([...root.querySelectorAll<SVGGElement>('g.node')].map(node =>
-      [node.id.match(/-flowchart-([A-Z])-\d+$/)?.[1], node]));
+      [node.id.match(/-flowchart-([A-Z0-9]+)-\d+$/i)?.[1], node]));
     for (const [i, path] of paths.entries()) {
-      const pair = edges[i];
+      const pair = pairs[i];
       if (!pair) continue;
       for (const end of [0, 1]) {
         const p = path.getPointAtLength(end ? path.getTotalLength() : 0);
         if ((!end || !path.hasAttribute('marker-end')) && paths.some((other, j) =>
-          j !== i && edges[j]?.[end] === pair[end] && other.isPointInStroke(p))) continue;
+          j !== i && pairs[j]?.[end] === pair[end] && other.isPointInStroke(p))) continue;
         const node = cards.get(pair[end]);
         if (!node) { detached.push(pair + ' missing ' + pair[end]); continue; }
         const shape = node.querySelector('.label-container') ?? node;
@@ -630,6 +631,60 @@ test('Mermaid keeps many-to-many paths traceable in every direction', async ({pa
       });
     });
     expect(connections.sort()).toEqual(['入口甲→服务甲', '入口甲→服务乙', '入口乙→服务甲', '入口乙→服务乙'].sort());
+  }
+});
+
+test('Mermaid preserves connections with more fields, more clusters and fewer copies', async ({page}) => {
+  const render = await routeDiagram(page);
+  for (const sample of parallelFlows) {
+    for (const dir of ['TB', 'BT', 'LR', 'RL']) {
+      const context = sample.name + ' ' + dir;
+      const result = await render(sample.source.replace(/^flowchart \w+/, 'flowchart ' + dir));
+      expect.soft(result.crossings, context).toBe(0);
+      expect.soft(result.detached, context).toEqual([]);
+      expect.soft(result.edges.sort(), context).toEqual(sample.edges.split(' ').sort());
+      const peers = sample.source.match(/<-->/g)?.length ?? 0;
+      await expect(page.locator('path.flowchart-link[marker-start][marker-end]')).toHaveCount(peers);
+    }
+  }
+});
+
+test('Mermaid separates overlapping dependencies, replication links and broadcast traffic in every direction', async ({page}, info) => {
+  test.setTimeout(90000);
+  const render = await routeDiagram(page);
+  const examples = ['多级血缘与交叉派生', '双区多活与交叉复制', '分块存储与多副本'];
+  for (const [index, name] of examples.entries()) {
+    const sample = diagramExamples.find(e => e.name === name)!;
+    for (const dir of ['TB', 'BT', 'LR', 'RL']) {
+      const source = sample.source.replace(/^flowchart \w+/, 'flowchart ' + dir);
+      const result = await render(source, dir === 'RL', dir === 'LR' ? 1.25 : 1);
+      const svg = page.locator('svg');
+      const context = name + ' ' + dir;
+      await svg.screenshot({path:info.outputPath('parallel-' + index + '-' + dir + '.png')});
+      expect.soft(result.crossings, context).toBe(0);
+      expect.soft(result.detached, context).toEqual([]);
+      expect.soft(result.count, context).toBe([14,11,14][index]);
+      if ('edges' in sample) expect.soft(result.edges.sort(), context).toEqual(sample.edges.split(' ').sort());
+      if (index === 1) {
+        await expect(svg.locator('path[data-id="L_F_G_0"][marker-start][marker-end]')).toHaveCount(1);
+      }
+      if (index === 2) {
+        const links = await svg.locator('path.flowchart-link[marker-end]').evaluateAll(paths => paths.map(p => p.getAttribute('data-id')));
+        expect.soft(links.sort(), context).toEqual([
+          'FILE_PARTS','PARTS_CHUNK1','PARTS_CHUNK2','PARTS_CHUNK3',
+          'CHUNK1_NODE1','CHUNK1_NODE2','CHUNK2_NODE3','CHUNK2_NODE4','CHUNK3_NODE1','CHUNK3_NODE3',
+          'META_NODE1','META_NODE2','META_NODE3','META_NODE4',
+        ].map(pair => 'L_' + pair + '_0').sort());
+        await expect(svg.locator('g.edgeLabel')).toHaveCount(6);
+        const labels = svg.locator('g.edgeLabel').filter({hasText: '记录每个 Block 的位置和副本'});
+        const axes = await labels.evaluateAll((items, horizontal) => items.map(item => {
+          const box = item.getBoundingClientRect();
+          return horizontal ? box.x : box.y;
+        }), dir === 'LR' || dir === 'RL');
+        expect.soft(axes, context).toHaveLength(4);
+        expect.soft(Math.max(...axes) - Math.min(...axes), context).toBeLessThan(1);
+      }
+    }
   }
 });
 
@@ -1781,6 +1836,7 @@ for (const dark of [false, true]) {
         for (const branch of example.fork) expect.soft(report.lengths[branch], name).toBeLessThanOrEqual(4);
       }
       if ('nodes' in example) {
+        expect.soft(result.crossings, name).toBe(0);
         expect.soft(result.centers, name).toHaveLength(example.nodes);
         if ('edges' in example) {
           expect.soft(result.edges.sort(), name).toEqual(example.edges.split(' ').sort());

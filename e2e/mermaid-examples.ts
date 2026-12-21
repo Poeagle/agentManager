@@ -385,6 +385,70 @@ const sequences = [
 
 // Keep diagrams small enough to diagnose from one screenshot. Counts refer to
 // rendered arrows (including shared inlets), not the number of source edges.
+export const parallelFlows = [
+  { name: '四字段相邻派生', nodes: 12, edges: 'AE AF BF BG CG CH DH DE EI FI FJ GJ GK HK IL JL KL', source: `flowchart LR
+    A[下单] --> E[用户] & F[渠道]
+    B[曝光] --> F & G[商品]
+    C[出库] --> G & H[地区]
+    D[注册] --> H & E
+    E & F --> I[来源分析]
+    F & G --> J[渠道选品]
+    G & H --> K[区域销量]
+    I & J & K --> L[报表]` },
+  { name: '三区交叉转发与链式同步', nodes: 11, edges: 'AB AC AD BE EH CF FI DG GJ BF BG CE CG DE DF HI IJ HK IK JK', source: `flowchart BT
+    A[入口] --> B[西区] & C[东区] & D[南区]
+    subgraph West[西区集群]
+      B --> E[写入] --> H[(西库)]
+    end
+    subgraph East[东区集群]
+      C --> F[写入] --> I[(东库)]
+    end
+    subgraph South[南区集群]
+      D --> G[写入] --> J[(南库)]
+    end
+    B --> F & G
+    C --> E & G
+    D --> E & F
+    H <--> I <--> J
+    H & I & J --> K[监控]` },
+  { name: '成对订阅和配置广播', nodes: 8, edges: 'AB BC BD CG CH DG DI EG EH EI', source: `flowchart RL
+    A[事件] --> B[分流]
+    subgraph Producers[发布端]
+      C[订单]
+      D[日志]
+      E[配置]
+    end
+    subgraph Subscribers[订阅端]
+      G[审计]
+      H[交易]
+      I[告警]
+    end
+    B --> C & D
+    C --> G & H
+    D --> G & I
+    E -->|更新配置| G & H & I` },
+  { name: '四区全连接与跨区同步', nodes: 14, edges: 'AB AC AD AE BF CG DH EI BG BH BI CF CH CI DF DG DI EF EG EH FJ GK HL IM JL LK KM JN KN LN MN', source: `flowchart TB
+    A[全局入口] --> B[西区] & C[东区] & D[南区] & E[北区]
+    subgraph West[西区集群]
+      B --> F[写入] --> J[(西库)]
+    end
+    subgraph East[东区集群]
+      C --> G[写入] --> K[(东库)]
+    end
+    subgraph South[南区集群]
+      D --> H[写入] --> L[(南库)]
+    end
+    subgraph North[北区集群]
+      E --> I[写入] --> M[(北库)]
+    end
+    B --> G & H & I
+    C --> F & H & I
+    D --> F & G & I
+    E --> F & G & H
+    J <--> L <--> K <--> M
+    J & K & L & M --> N[监控]` },
+] as const;
+
 export const diagramExamples = [
   ...controlFlows, ...dataFlows, ...architectures, ...sequences,
   { name: '分块存储与多副本', nodes: 10, tips: 14, source: `flowchart TB
@@ -925,4 +989,5 @@ Service,Store,30` },
  query <- "read" / "write";` },
   { name: 'ELK流程', source: `flowchart-elk LR
  A[开始] --> B[结束]` },
+  ...parallelFlows,
 ] as const;

@@ -1,6 +1,7 @@
 import { routeLongReturns, shortenRoutes } from './mermaid-shortcuts';
 import { alignGroup } from './mermaid-group';
 import { intersects, measure, segments } from './mermaid-labels';
+import { alignParallel } from './mermaid-parallel';
 import { alignLayers } from './mermaid-layers';
 import { contains, joinRank, measureLayout, orderPeers, straighten, type Layout } from './mermaid-ranks';
 import { fitDecisions } from './mermaid-decisions';
@@ -413,14 +414,16 @@ export function joinFlowchartArrows(root: SVGSVGElement, box: number[], tighten:
           || (near(p.y,a.y) && near(p.y,b.y) && (p.x-a.x)*(p.x-b.x) <= 0));
       });
     }
-    const simple = direction && !root.querySelector('.flowchartTitleText') && routes.every(r => r.plain)
+    const complete = direction && !root.querySelector('.flowchartTitleText')
       && root.querySelectorAll('path.flowchart-link').length === routes.length;
+    const simple = complete && routes.every(r => r.plain);
     const attach = simple && !root.querySelector('g.cluster') && root.querySelector('g.node polygon') ? fitDecisions(root, routes, direction) : undefined;
     const outside = simple && !attach && routeFeedback(root, routes, direction);
     let layout = measureLayout(layer.parentElement!);
-    const adjustable = simple && !outside && !attach;
+    const parallel = complete && !outside && !attach && alignParallel(layer.parentElement!, layout, routes, direction);
+    const adjustable = simple && !outside && !attach && !parallel;
     const groupAligned = adjustable && alignGroup(layer.parentElement!, layout, routes, direction);
-    const aligned = groupAligned || (adjustable && alignLayers(layer.parentElement!, layout, routes, direction));
+    const aligned = parallel || groupAligned || (adjustable && alignLayers(layer.parentElement!, layout, routes, direction));
     if (aligned) layout = measureLayout(layer.parentElement!);
     const grouped = direction && layout.frames.length && !outside && !attach
       && root.querySelectorAll('path.flowchart-link').length === routes.length;
@@ -446,10 +449,10 @@ export function joinFlowchartArrows(root: SVGSVGElement, box: number[], tighten:
       for (const side of sides) joinSide(layout, routes, endpoint, side);
       for (const route of routes) route.points.reverse();
     }
-    if (grouped) straighten(layout, routes, horizontal);
+    if (grouped && !parallel) straighten(layout, routes, horizontal);
     if (adjustable && !aligned) shortenRoutes(layer.parentElement!, layout, routes);
     attach?.();
-    const compact = !!attach || (tighten && compactFlowchart(root, routes, box));
+    const compact = !!attach || (!parallel && tighten && compactFlowchart(root, routes, box));
     if (adjustable && routes.some(r => r.independent)) {
       const finalLayout = compact ? measureLayout(layer.parentElement!) : layout;
       for (const bundle of bundles) bundleFan(layer.parentElement!, finalLayout, routes, bundle, horizontal);
