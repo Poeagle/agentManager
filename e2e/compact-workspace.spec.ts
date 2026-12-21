@@ -1,7 +1,18 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+
+async function expectAgentOrder(row: Locator) {
+  const signal = (await row.locator('.workspace-tab-signal').boundingBox())!;
+  const title = (await row.locator('.workspace-tab-button > :is(.truncate, input)').boundingBox())!;
+  const icon = (await row.locator('.workspace-tab-icon').boundingBox())!;
+  expect(signal.x + signal.width).toBeLessThan(title.x);
+  expect(title.width).toBeGreaterThan(0);
+  expect(icon.x - title.x - title.width).toBeGreaterThanOrEqual(2);
+  expect(icon.x - title.x - title.width).toBeLessThanOrEqual(5);
+  return icon;
+}
 
 test('compact workspace preserves readable labels, activity details and keyboard controls', async ({page}, testInfo) => {
   await page.setViewportSize({width:1440,height:900});
@@ -131,6 +142,13 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await expect(inactiveName).not.toHaveCSS('color', 'rgb(55, 65, 81)');
   await page.screenshot({ path: testInfo.outputPath('project-names-dark.png'), clip: projectClip });
   await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+  const searchToggle = projectTabs.getByRole('button', { name: '搜索 agent', exact: true });
+  const desktopSearch = projectTabs.getByRole('searchbox', { name: '搜索 agent' });
+  await expect(searchToggle).toHaveCount(1);
+  const searchBounds = (await searchToggle.boundingBox())!;
+  const channelsBounds = (await projectTabs.getByRole('button', { name: 'Channels' }).boundingBox())!;
+  expect(searchBounds.x).toBeGreaterThanOrEqual(channelsBounds.x + channelsBounds.width);
+  expect(searchBounds.y + searchBounds.height / 2).toBe(channelsBounds.y + channelsBounds.height / 2);
   const firstProject = (await projectRows.nth(0).boundingBox())!;
   const secondProjectRow = (await projectRows.nth(1).boundingBox())!;
   expect(firstProject.x).toBe(secondProjectRow.x);
@@ -166,19 +184,19 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await expect(sessionRows).toHaveCount(36);
   for (const [index, count] of [[3, 12], [6, 1]]) {
     const row = sessions.locator('[data-session-id="compact-' + index + '"]');
-    const name = row.getByText(labels[index], {exact:true});
     const unread = row.locator('.notification-tab-count');
     await expect(unread).toHaveText(String(count));
     await expect(row.getByRole('button',{name:labels[index],exact:true})).toHaveAccessibleDescription(new RegExp(count + ' 条未读通知'));
-    const label = (await name.boundingBox())!;
+    const icon = await expectAgentOrder(row);
     const badge = (await unread.boundingBox())!;
-    expect(badge.x - label.x - label.width).toBeGreaterThanOrEqual(2);
-    expect(badge.x - label.x - label.width).toBeLessThanOrEqual(5);
+    expect(badge.x - icon.x - icon.width).toBeGreaterThanOrEqual(2);
+    expect(badge.x - icon.x - icon.width).toBeLessThanOrEqual(5);
     const edge = await row.evaluate(node => node.querySelector('.workspace-session-badges')?.getBoundingClientRect().left
       ?? node.getBoundingClientRect().right);
     expect(badge.x + badge.width).toBeLessThan(edge);
     await row.hover();
     await expect(unread).toBeVisible();
+    await expectAgentOrder(row);
     expect((await unread.boundingBox())!.x + badge.width).toBeLessThan((await row.locator('.workspace-tab-close').first().boundingBox())!.x);
     await page.mouse.move(700, 10);
   }
@@ -266,7 +284,8 @@ test('compact workspace preserves readable labels, activity details and keyboard
   const badgeBounds = (await badges.boundingBox())!;
   expect(bounds!.x + bounds!.width - badgeBounds.x - badgeBounds.width).toBeLessThanOrEqual(6);
   const titleBounds = await tab.getByText('jira', {exact:true}).boundingBox();
-  expect(titleBounds!.x - (await projectTabs.boundingBox())!.x).toBe(43);
+  const tabIcon = await expectAgentOrder(tab);
+  expect(tabIcon.x + tabIcon.width).toBeLessThan(badgeBounds.x);
   await tab.hover();
   expect(await tab.boundingBox()).toEqual(bounds);
   expect(await tab.getByText('jira', {exact:true}).boundingBox()).toEqual(titleBounds);
@@ -295,6 +314,8 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await expect(sessions.getByRole('button',{name:'UI',exact:true}).locator('..')).toHaveAttribute('data-active','true');
   await sessions.getByRole('button',{name:'UI',exact:true}).dblclick();
   const rename = sessions.getByRole('textbox');
+  await expect(rename).toBeVisible();
+  await expectAgentOrder(sessions.locator('[data-session-id="compact-1"]'));
   const renamed = page.waitForResponse(response => {
     const request = response.request();
     return request.method() === 'PUT'
@@ -309,13 +330,33 @@ test('compact workspace preserves readable labels, activity details and keyboard
     const url = new URL(response.url());
     return url.pathname === '/api/sessions' && url.searchParams.get('project_id') === projects[1].id;
   });
+  await searchToggle.click();
+  await expect(desktopSearch).toBeFocused();
+  await desktopSearch.fill('验证');
+  expect((await secondHistory).ok()).toBe(true);
+  await expect(projectRows.filter({visible:true})).toHaveCount(2);
+  await expect(sessions.getByRole('button',{name:labels[3],exact:true})).toBeVisible();
+  await expect(projectTabs.getByRole('button',{name:'备份验证',exact:true})).toBeVisible();
+  await expect(projectTabs.getByText('没有匹配的 agent')).toBeHidden();
+  expect(hiddenHomeRequests).toBe(0);
+  await page.screenshot({ path: testInfo.outputPath('project-search.png'), clip: { ...projectClip, height: 180 } });
+  await desktopSearch.fill('没有这个名称');
+  await expect(projectTabs.getByText('没有匹配的 agent')).toBeVisible();
+  await desktopSearch.press('Escape');
+  await expect(searchToggle).toBeFocused();
+  await expect(projectTabs.getByRole('button',{name:'展开 backuprestore 的 agent'})).toBeVisible();
+  await expect(sessionRows).toHaveCount(36);
   const secondBranch = projectTabs.locator('.workspace-project-item').filter({has:page.getByRole('button',{name:'backuprestore',exact:true})});
   const secondProjectButton = secondBranch.getByRole('button',{name:'backuprestore',exact:true});
   await secondBranch.getByRole('button',{name:'展开 backuprestore 的 agent'}).click();
-  expect((await secondHistory).ok()).toBe(true);
+  await expect(secondBranch.getByRole('button',{name:'备份验证',exact:true})).toBeVisible();
+  await secondBranch.getByRole('button',{name:'收起 backuprestore 的 agent'}).click();
+  await searchToggle.click();
+  await desktopSearch.fill('备份');
   await expect(secondProjectButton).not.toHaveAttribute('aria-current','page');
   const backupSession = secondBranch.getByRole('button',{name:'备份验证',exact:true});
   await backupSession.click();
+  await expect(desktopSearch).toBeHidden();
   await expect(secondProjectButton).toHaveAttribute('aria-current','page');
   await expect(backupSession).toHaveAttribute('aria-current','true');
   await expect(firstBranch.getByRole('button',{name:'收起 dolphindb_manager 的 agent'})).toHaveAttribute('aria-expanded','true');
@@ -333,7 +374,10 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await expect(projectDirectory).toBeHidden();
   await expect(backupSession).toHaveAttribute('aria-current','true');
 
+  await searchToggle.click();
+  await desktopSearch.fill('备份');
   await page.getByRole('button', { name: 'Channels', exact: true }).click();
+  await expect(page.getByRole('searchbox',{name:'搜索 agent'})).toHaveCount(0);
   await expect.poll(async () => {
     const { state } = await (await page.request.get('/api/user-state')).json();
     return state.app.activeTab;
@@ -392,9 +436,8 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await page.reload();
   await expect(separator).toHaveAttribute('aria-valuenow', String(savedWidth));
   await expect(sessionRows).toHaveCount(36);
-  const desktopSearch = sidebar.getByRole('searchbox', { name: '搜索 agent' });
   await expect(desktopSearch).toBeHidden();
-  await sidebar.getByRole('button', { name: '搜索 agent', exact: true }).click();
+  await searchToggle.click();
   await expect(desktopSearch).toBeFocused();
   await desktopSearch.fill('并行任务 28');
   await expect(sessionRows).toHaveCount(1);
@@ -451,6 +494,12 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await expect(destination).toBeVisible();
   await expect(workspaceNav).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   await expect(sidebar).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await searchToggle.click();
+  await desktopSearch.fill('界面设计');
+  await expect(sessionRows).toHaveCount(1);
+  await projectTabs.getByRole('button', { name: '关闭 agent 搜索' }).click();
+  await expect(desktopSearch).toBeHidden();
+  await expectAgentOrder(destination.locator('..'));
   await page.screenshot({path:testInfo.outputPath('compact-workspace-mobile.png')});
   await destination.click();
   await expect(projectTabs).toBeHidden();
@@ -614,7 +663,7 @@ test('toggles nested agents after refresh and keeps children visible when the pa
   await expect(childConversation.getByRole('button', { name: '发送消息' })).toBeDisabled();
   await expect(childConversation.getByText('请在协调 agent 发送')).toBeVisible();
   async function expectAligned(first: typeof parent, second: typeof parent) {
-    for (const selector of ['.workspace-tab-signal', '.workspace-tab-icon']) {
+    for (const selector of ['.workspace-tab-signal', '.workspace-tab-button > .truncate']) {
       const firstBox = (await first.locator(selector).boundingBox())!;
       const secondBox = (await second.locator(selector).boundingBox())!;
       expect(Math.abs(firstBox.x - secondBox.x)).toBeLessThan(1);
@@ -632,6 +681,7 @@ test('toggles nested agents after refresh and keeps children visible when the pa
   await expect(flat).toBeVisible();
   await expectAligned(peer, flat);
   await expectAligned(child, sibling);
+  await expectAgentOrder(child);
 
   const parentToggle = parent.getByRole('button', { name: /子会话/ });
   await expect(parentToggle).toHaveAttribute('aria-expanded', 'true');
@@ -819,6 +869,7 @@ test('shows only running and idle Codex native agents in the sidebar', async ({p
   sendEvent!();
   await expect(childButton.getByText('运行中', {exact: true})).toBeVisible();
   await expect(childButton).toHaveAccessibleDescription('运行中');
+  await expectAgentOrder(child);
   await expect(child).toHaveAttribute('data-parent-session-id', 'native-sidebar-parent');
   const bounds = (await child.boundingBox())!;
   const parentBounds = (await parent.boundingBox())!;

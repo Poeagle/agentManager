@@ -8,7 +8,7 @@ import { api, type AuthUser, type Session } from './lib/api';
 import { AuthGate } from './components/AuthGate';
 import { cleanupProjectStorage } from './lib/project-view-storage';
 import { confirmDiscardProject } from './lib/unsaved-files';
-import { X, LayoutGrid, ArrowUpCircle, Plus, Clock, Loader2, FolderOpen, PanelLeftClose, PanelLeftOpen, ChevronRight, UserRound, Radio, Monitor } from 'lucide-react';
+import { X, LayoutGrid, ArrowUpCircle, Plus, Clock, Loader2, FolderOpen, PanelLeftClose, PanelLeftOpen, ChevronRight, UserRound, Radio, Monitor, Search } from 'lucide-react';
 import { workspaceTools, workspaceToolFor, type WorkspaceTool } from './lib/workspace-tools';
 import { droppedFiles, isFileDrag, type FileUploadRequest } from './lib/file-upload';
 import { featureAllowed, hasPermission, usePermissions } from './lib/permissions';
@@ -168,6 +168,9 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const [createSessionProjectId, setCreateSessionProjectId] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileProjectsOpen, setMobileProjectsOpen] = useState(false);
+  const [agentSearch, setAgentSearch] = useState<string | null>(null);
+  const searchToggle = useRef<HTMLButtonElement>(null);
+  const projectList = useRef<HTMLDivElement>(null);
   const [projectToolbarHost, setProjectToolbarHost] = useState<HTMLDivElement | null>(null);
   const [sessionSwitcherHost, setSessionSwitcherHost] = useState<HTMLDivElement | null>(null);
   const [sessionNavigationHosts, setSessionNavigationHosts] = useState(() => new Map<string, HTMLDivElement>());
@@ -301,6 +304,8 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const [channelConversationIds, setChannelConversationIds] = useState<Map<string, string>>(() => new Map());
   const lastChannelTabId = useRef<string | undefined>(undefined);
   const channelsView = isChannelWorkspace(activeTabState) && (permissionsQuery.isPending || canReadChannels);
+  const searchOpen = !channelsView && agentSearch !== null && projectTabs.length > 0;
+  const agentFilter = searchOpen ? agentSearch.trim().toLocaleLowerCase() : '';
   const activeChannelTab = channelsView && canReadChannels
     ? channelTabs.data?.tabs.find(tab => channelWorkspaceTab(tab.id) === activeTabState) ?? channelTabs.data?.tabs[0]
     : undefined;
@@ -468,6 +473,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   }, [draggingProjectTabId]);
 
   const activateChannel = useCallback((id: string, chatId?: string) => {
+    setAgentSearch(null);
     if (chatId) {
       setChannelConversationIds(current => new Map(current).set(id, chatId));
       try { sessionStorage.setItem(channelConversationKey(id), chatId); }
@@ -514,6 +520,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   });
 
   function showChannels() {
+    setAgentSearch(null);
     if (!channelsView) {
       const last = channelTabs.data?.tabs.find(tab => tab.id === lastChannelTabId.current);
       setActiveTab(last ? channelWorkspaceTab(last.id) : CHANNELS_VIEW);
@@ -551,12 +558,20 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     setMobileProjectsOpen(false);
   }, []);
   const activateProject = useCallback((projectId: string) => {
+    setAgentSearch(null);
     setLastProjectId(projectId);
     setActiveTab(`project-${projectId}`);
     setChannelEditor(null);
     setPlatformSection(null);
     setMobileProjectsOpen(false);
   }, []);
+
+  const activateSearchResult = useCallback((projectId: string) => {
+    setProjectExpanded(projectId, true);
+    activateProject(projectId);
+  }, [activateProject, setProjectExpanded]);
+
+  const activateFromNavigation = agentFilter ? activateSearchResult : activateProject;
 
   const refreshWorkspaceState = useCallback(() => {
     void queryClient.invalidateQueries({
@@ -862,18 +877,43 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                   <span>Channels</span>
                 </button>}
               </div>
+              {!channelsView && projectTabs.length > 0 && <button ref={searchToggle} type="button"
+                className="workspace-subtab-action"
+                aria-label={searchOpen ? '关闭 agent 搜索' : '搜索 agent'} aria-expanded={searchOpen}
+                title={searchOpen ? '关闭 agent 搜索' : '搜索已打开项目中的 agent'}
+                onClick={() => setAgentSearch(searchOpen ? null : '')}>
+                {searchOpen ? <X size={14} aria-hidden="true" /> : <Search size={14} aria-hidden="true" />}
+              </button>}
               {channelsView && availableDirectories.length > 0 && <button type="button"
                 className="workspace-project-create flex shrink-0 items-center justify-center rounded-md"
                 aria-label="添加渠道目录" title="添加渠道目录" onClick={() => setChannelEditor({kind:'directory'})}>
                 <Plus size={16} aria-hidden="true" />
               </button>}
             </div>
-            <div className="workspace-project-tabs" hidden={channelsView}>
+            {searchOpen && <form className="workspace-session-search" onSubmit={event => {
+              event.preventDefault();
+              projectList.current?.querySelector<HTMLButtonElement>('button[data-search-match="true"]')?.click();
+            }}>
+              <input autoFocus type="search" aria-label="搜索 agent" placeholder="搜索已打开项目中的 agent"
+                value={agentSearch} onChange={event => setAgentSearch(event.target.value)}
+                onKeyDown={event => {
+                  if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+                  event.preventDefault();
+                  setAgentSearch(null);
+                  searchToggle.current?.focus();
+                }} />
+            </form>}
+            <div ref={projectList} className="workspace-project-tabs" hidden={channelsView} data-searching={!!agentFilter}>
+              {agentFilter && <div className="workspace-session-empty workspace-search-status" role="status">
+                <span>没有匹配的 agent</span>
+                <span className="search-pending">正在搜索…</span>
+                <span className="search-error">部分 agent 暂时无法加载</span>
+              </div>}
               {/* Project tabs */}
               {projectTabs.map((tab) => {
                 const tabId = `project-${tab.projectId}`;
                 const isActive = activeTab === tabId;
-                const expanded = projectExpanded(tab.projectId);
+                const expanded = !!agentFilter || projectExpanded(tab.projectId);
                 const label = tab.customName?.trim() || tab.projectName;
                 const saved = workspaceState.data?.state?.[`project:${tab.projectId}`] as {
                   terminalInstances?: Array<{ id: string }>; hiddenSessionIds?: string[];
@@ -888,7 +928,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                 return (
                   <div key={tab.projectId} className="workspace-project-item">
                     <div
-                      draggable={editingTabId !== tab.projectId}
+                      draggable={!agentFilter && editingTabId !== tab.projectId}
                       onDragStart={(event) => {
                         event.dataTransfer.effectAllowed = 'move';
                         event.dataTransfer.setData('text/plain', tab.projectId);
@@ -916,7 +956,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                         outline: projectTabDropTargetId === tab.projectId ? '1px solid var(--accent)' : '1px solid transparent',
                       }}
                     >
-                      <button
+                      {!agentFilter && <button
                         type="button"
                         className="workspace-project-disclosure"
                         aria-label={`${expanded ? '收起' : '展开'} ${label} 的 agent`}
@@ -928,7 +968,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                         }}
                       >
                         <ChevronRight size={13} aria-hidden="true" />
-                      </button>
+                      </button>}
                       {editingTabId === tab.projectId ? (
                         <div className="workspace-tab-button">
                           <input
@@ -950,7 +990,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                         </div>
                       ) : (
                         <button
-                          onClick={() => activateProject(tab.projectId)}
+                          onClick={() => activateFromNavigation(tab.projectId)}
                           aria-current={isActive ? 'page' : undefined}
                           onDoubleClick={() => beginTabRename(tab)}
                           className="workspace-tab-button"
@@ -1075,7 +1115,8 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
           const isActive = activeTab === tabId;
           const workspaceMode = tab.projectId === visibleToolProjectId ? fileTool : undefined;
           const expanded = projectExpanded(tab.projectId);
-          if (!isActive && !workspaceMode && !expanded && !visitedProjectIds.has(tab.projectId) && !toolProjectMounts.has(tab.projectId)) return null;
+          const searchOnly = !isActive && !workspaceMode && !expanded && !visitedProjectIds.has(tab.projectId) && !toolProjectMounts.has(tab.projectId);
+          if (searchOnly && (!agentFilter || !projectsLoaded)) return null;
           const project = projects.find((p) => p.id === tab.projectId);
           const projectPath = project?.path || '';
           const projectName = tab?.projectName || project?.name || 'Project';
@@ -1099,12 +1140,14 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                     fileTreeReveal={fileTreeReveal?.projectId === tab.projectId ? fileTreeReveal.key : undefined}
                     workspaceUpload={workspaceUpload?.projectId === tab.projectId ? workspaceUpload.request : undefined}
                     onOpenWorkspaceFiles={project?.owner_id === authUser.id ? openWorkspaceFiles : undefined}
-                    onSessionTabsChanged={handleSessionTabsChanged}
+                    onSessionTabsChanged={searchOnly ? undefined : handleSessionTabsChanged}
                     toolbarHost={isActive ? projectToolbarHost : null}
                     sessionSwitcherHost={isActive ? sessionSwitcherHost : null}
                     sessionNavigationHost={sessionNavigationHosts.get(tab.projectId) ?? null}
                     sessionNavigationExpanded={expanded}
-                    onActivateProject={activateProject}
+                    navigationFilter={agentFilter}
+                    navigationOnly={searchOnly}
+                    onActivateProject={activateFromNavigation}
                     conversationTarget={conversationTarget}
                     notificationUnread={notifications.data?.unread_by_session}
                     terminalsSuspended={showPlatformCenter}

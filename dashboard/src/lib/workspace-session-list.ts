@@ -1,6 +1,10 @@
 import { queryOptions, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { api } from './api';
 import { useStreamStore } from './websocket';
+import { createLimitedRead } from './limited-read';
+
+// One search may include every open project and their native child agents.
+export const readNavigation = createLimitedRead(6);
 
 /** Restore identities before enriching the list with native runtime and preview data. */
 function workspaceSessionListOptions(
@@ -12,7 +16,8 @@ function workspaceSessionListOptions(
     queryKey,
     queryFn: ({ signal }) => {
       const previous = client.getQueryData<Awaited<ReturnType<typeof api.sessions.list>>>(queryKey);
-      if (!projectId || !active || !previous) return api.sessions.list(undefined, projectId, signal, 'summary');
+      if (projectId && !active) return readNavigation(signal, () => api.sessions.list(undefined, projectId, signal, 'summary'));
+      if (!projectId || !previous) return api.sessions.list(undefined, projectId, signal, 'summary');
       if (previews || !connected && previous.view !== 'summary') return api.sessions.list(undefined, projectId, signal);
       return api.sessions.list(undefined, projectId, signal, 'workspace');
     },

@@ -54,9 +54,11 @@ describe('project workspace navigation', () => {
       activeTerminalId: 'row-29',
     } } });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const view = render(<QueryClientProvider client={client}>
-      <ProjectView currentUserId="u1" projectId="p1" projectPath="/workspace/p1" projectName="P1" sessionNavigationExpanded />
-    </QueryClientProvider>);
+    const project = (filter: string) => <QueryClientProvider client={client}>
+      <ProjectView currentUserId="u1" projectId="p1" projectPath="/workspace/p1" projectName="P1"
+        sessionNavigationExpanded navigationFilter={filter} />
+    </QueryClientProvider>;
+    const view = render(project(''));
     try {
       const requested = () => new Set(vi.mocked(api.sessions.nativeChildren).mock.calls.map(([id]) => id));
       const more = await screen.findByRole('button', { name: /展开其余/ });
@@ -65,8 +67,7 @@ describe('project workspace navigation', () => {
       if (mode === 'expansion') {
         fireEvent.click(more);
       } else {
-        fireEvent.click(screen.getByRole('button', { name: '搜索 agent' }));
-        fireEvent.change(screen.getByRole('searchbox', { name: '搜索 agent' }), { target: { value: 'Ada' } });
+        view.rerender(project('ada'));
       }
       await waitFor(() => expect(requested().size).toBe(sessions.length));
       fireEvent.click(await screen.findByRole('button', { name: 'Ada' }));
