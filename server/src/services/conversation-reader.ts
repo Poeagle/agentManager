@@ -16,9 +16,12 @@ import { sessionContextParts } from "../shared/conversation-context.js";
 
 import type { AgentStatistics as ConversationStatistics } from "./agents/types.js";
 
+// Keep the exact replacement link for server observers, outside the JSON transcript.
+export const supersededAnswerId = Symbol('supersededAnswerId');
 export type ConversationMessage = import("./agents/types.js").AgentMessage & {
   usage?: Record<string,number|null>;
   injected_context?: string;
+  [supersededAnswerId]?: string;
 };
 
 interface IndexedMessage extends Omit<ConversationMessage, "phase"> {
@@ -707,6 +710,7 @@ function dedupe(messages: IndexedMessage[], boundaries: TurnBoundary[]): Indexed
       if (updated && answer) {
         answer.phase = 'commentary';
         message.revisedAnswerOrder = answer.order;
+        message[supersededAnswerId] = answer.id;
       }
       answer = message;
       updated = false;
@@ -1082,6 +1086,7 @@ export async function readConversation(
               : undefined;
             messages.push({
               id: item.id,
+              ...(item[supersededAnswerId] ? { [supersededAnswerId]: item[supersededAnswerId] } : {}),
               role: item.role,
               text: restored?.text ?? parsed.message.text,
               ...(parsed.injectedContext ? {injected_context: parsed.injectedContext} : {}),

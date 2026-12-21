@@ -52,10 +52,16 @@ test('keeps right-side reminders actionable across closed projects without a bel
     await expect(page.getByRole('button',{name:/^消息通知/})).toHaveCount(0);
     await expect.poll(()=>wss.clients.size).toBeGreaterThan(0);
     expect((await(await page.request.get('/api/notifications')).json()).notifications).toHaveLength(0);
-    appendFileSync(log,record('response_item',{type:'message',id:'work-result',role:'assistant',phase:'final_answer',internal_chat_message_metadata_passthrough:{turn_id:'work'},content:[{type:'output_text',text:'兼容性检查完成，现有接口保持兼容。'}]})+record('event_msg',{type:'task_complete',turn_id:'work'}));
+    // The stream reports both as final, but durable history identifies the first as a step.
+    send('item/completed',{threadId:native,turnId:'work',item:{type:'agentMessage',id:'draft',phase:'final_answer',text:'第一版检查结果'}});
+    appendFileSync(log,record('response_item',{type:'message',id:'draft',role:'assistant',phase:'final_answer',internal_chat_message_metadata_passthrough:{turn_id:'work'},content:[{type:'output_text',text:'第一版检查结果'}]})+
+      record('response_item',{type:'message',role:'developer',content:[{type:'input_text',text:'<octoally_knowledge_update>updated</octoally_knowledge_update>'}]})+
+      record('response_item',{type:'message',id:'work-result',role:'assistant',phase:'final_answer',internal_chat_message_metadata_passthrough:{turn_id:'work'},content:[{type:'output_text',text:'兼容性检查完成，现有接口保持兼容。'}]})+record('event_msg',{type:'task_complete',turn_id:'work'}));
     send('item/completed',{threadId:native,turnId:'work',item:{type:'agentMessage',id:'work-result',phase:'final_answer',text:'兼容性检查完成，现有接口保持兼容。'}});
     active=false;send('turn/completed',{threadId:native,turn:{id:'work',status:'completed',completedAt:Date.now()/1000}});
-    await expect.poll(async()=>{const data=await(await page.request.get('/api/notifications')).json();return data.unread;}).toBe(1);
+    const notices=async()=>await(await page.request.get('/api/notifications')).json();
+    await expect.poll(notices).toMatchObject({unread:1,unread_by_project:{[project.id]:1},unread_by_session:{'notification-work':1},
+      notifications:[{kind:'result',body:'兼容性检查完成，现有接口保持兼容。'}]});
     const toast=page.getByRole('complementary',{name:'新消息通知'});
     await expect(toast).toHaveCount(0);
     expect(inputs).toHaveLength(0);
@@ -74,6 +80,8 @@ test('keeps right-side reminders actionable across closed projects without a bel
     const original=page.locator('.session-chat[data-session-id="notification-work"]').filter({visible:true});
     const card=original.getByRole('region',{name:'Codex 向你提问'});
     await expect(card).toContainText('需要继续兼容旧版接口吗？');
+    await expect.poll(notices).toMatchObject({unread:0,notifications:[]});
+    await expect(page.locator('.notification-tab-count')).toHaveCount(0);
     await page.screenshot({path:testInfo.outputPath('notification-question-desktop.png')});
     await page.setViewportSize({width:390,height:844});
     await expect(card).toBeVisible();

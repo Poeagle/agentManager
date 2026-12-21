@@ -5,6 +5,7 @@ import {sessionAgentContext} from './agents/session.js';
 import type {AgentMessage,AgentRuntime} from './agents/types.js';
 import type {AgentStreamFrame} from './agents/events.js';
 import type {ConversationRetry} from './conversation-retry.js';
+import {supersededAnswerId} from './conversation-reader.js';
 import {observeConversationFile} from './conversation-file-stream.js';
 import {nameCompletedConversation} from './conversation-title.js';
 import {activityResultPreview} from './conversation-activity.js';
@@ -106,6 +107,17 @@ export class NotificationObserver {
         try{
           const boundary=frame.messages.filter(message=>message.presentation==='compaction_summary').at(-1);
           if(boundary)this.archive(current,entry,`history:${boundary.id}`);
+          // History may arrive before or after the live completion. Retire only
+          // the replaced answer, never other results sharing its turn.
+          const superseded:string[]=[];
+          for(const message of frame.messages){
+            const id=message[supersededAnswerId];
+            if(!id)continue;
+            entry.outcomes.delete(id);
+            entry.seen.add(`outcome:${id}`);
+            superseded.push(id);
+          }
+          if(superseded.length)settleNotificationResults(current,superseded);
           this.runtime(current,frame.runtime,entry);this.messages(current,frame.messages,entry,false,true);
         }catch(error){this.onError(error);}
       }));

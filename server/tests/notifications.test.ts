@@ -1,4 +1,7 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
+import {mkdirSync,writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {readConversation} from '../src/services/conversation-reader.js';
 import Fastify from 'fastify';
 import websocket from '@fastify/websocket';
 import {createTestDatabase} from './helpers/database.js';
@@ -21,6 +24,7 @@ import {saveNativeSessionTitle} from '../src/services/native-session-titles.js';
 import {listNotifications,notificationSession,putNotification,pruneNotifications,notificationInputBoundary,settleNotificationsForInput} from '../src/services/notifications.js';
 
 vi.mock('../src/services/conversation-file-stream.js',()=>({observeConversationFile:vi.fn()}));
+let dbDir:string;
 let cleanup:()=>void,unregister:()=>void,app:ReturnType<typeof Fastify>,owner:string,other:string,cookie:string,otherCookie:string;
 const streams=new Map<string,(frame:AgentStreamFrame)=>void>(),files=new Map<string,Parameters<typeof observeConversationFile>[1]>();
 const stopped=vi.fn(),submit=vi.fn();
@@ -31,7 +35,7 @@ const snapshot=(extra:Partial<AgentStreamSnapshot>={}):AgentStreamSnapshot=>({ty
 const runtime=(extra:Partial<AgentRuntime>={}):AgentRuntime=>({source:'fixture',session_id:'opaque/thread',state:'idle',last_activity_at:null,observed_at:now(),reason:'native',pending_questions:[],...extra});
 function history(raw:AgentRuntime,messages:AgentMessage[]=[]) {files.get('s')!({type:'history',runtime:raw,messages});}
 beforeEach(async()=>{
-  cleanup=createTestDatabase().cleanup;streams.clear();files.clear();vi.clearAllMocks();
+  const db=createTestDatabase();dbDir=db.dir;cleanup=db.cleanup;streams.clear();files.clear();vi.clearAllMocks();
   unregister=registerAgent({descriptor:{id:'notice_fixture',label:'Fixture',sessionHost:'managed',presentation:{icon:'agent',color:'#123456'},capabilities:capabilities(['history','runtime','input','stream'])},
     history:{read:async()=>null},runtime:{read:async()=>runtime(),subscribe:()=>()=>{}},input:{submit},
     stream:{observe:(context,emit)=>{streams.set(context.session.id!,emit);return Object.assign(()=>stopped(context.session.id),{respond:vi.fn()});}},
@@ -45,7 +49,7 @@ beforeEach(async()=>{
   app=Fastify();await app.register(websocket);app.addHook('onRequest',authHook);
   await app.register(notificationRoutes,{prefix:'/api'});await app.register(streamRoutes,{prefix:'/api'});await app.ready();
 });
-afterEach(async()=>{await app.close();await getAgent('notice_fixture').stream.shutdown?.();unregister();cleanup();});
+afterEach(async()=>{await app.close();await getAgent('notice_fixture').stream.shutdown?.();unregister();vi.unstubAllEnvs();cleanup();});
 
 it('only notifies errors, questions and completed execution; quiet/open sessions and progress do not create entries',()=>{
   const emit=streams.get('s')!;
@@ -58,6 +62,44 @@ it('only notifies errors, questions and completed execution; quiet/open sessions
   emit(snapshot({messages:[message('result')],completed_at:now()}));
   expect(listNotifications(owner)).toMatchObject({unread:1,pending:0,notifications:[{kind:'result',title:'本轮运行完成',message_id:'result'}]});
   expect(submit).not.toHaveBeenCalled();
+});
+
+it.each(['live first','history first'])('retires only the superseded result when a knowledge update revises an answer (%s)',async order=>{
+  const id='019ff001-6666-7666-8666-666666666666';
+  vi.stubEnv('CODEX_HOME',dbDir);
+  mkdirSync(join(dbDir,'sessions'),{recursive:true});
+  const stamp='2020-01-01T00:00:00Z';
+  const record=(type:string,payload:unknown)=>JSON.stringify({type,timestamp:stamp,payload})+'\n';
+  const answer=(id:string)=>record('response_item',{type:'message',id,role:'assistant',phase:'final_answer',
+    content:[{type:'output_text',text:id}],internal_chat_message_metadata_passthrough:{turn_id:'turn'}});
+  writeFileSync(join(dbDir,'sessions',`rollout-test-${id}.jsonl`),
+    record('event_msg',{type:'task_started',turn_id:'turn'})+answer('first')+
+    record('event_msg',{type:'user_message',message:'follow up'})+answer('draft')+
+    record('response_item',{type:'message',role:'developer',content:[{type:'input_text',text:'<octoally_knowledge_update>changed</octoally_knowledge_update>'}]})+
+    answer('revised')+record('event_msg',{type:'task_complete',turn_id:'turn',last_agent_message:'revised'}));
+  const {messages}=await readConversation({cli_type:'codex',codex_session_id:id,claude_session_id:null,project_path:'/project'});
+  const answers=messages.filter(m=>m.role==='assistant');
+  expect(answers.map(m=>m.phase)).toEqual(['final','commentary','final']);
+  const [first,draft,revised]=answers;
+  const emit=()=>streams.get('s')!(snapshot({messages:answers.map(m=>message(m.id)),completed_at:now()}));
+  if(order==='live first'){
+    emit();
+    const read=await app.inject({method:'POST',url:'/api/notifications/read-visible',headers:{cookie},
+      payload:{session_id:'s',native_id:'opaque/thread',message_ids:[revised.id],question_ids:[]}});
+    expect(read.statusCode).toBe(200);
+    expect(listNotifications(owner).notifications.map(n=>n.message_id).sort()).toEqual([first.id,draft.id].sort());
+  }
+  history(runtime(),messages);
+  emit();
+  const remaining=order==='live first'?[first.id]:[first.id,revised.id];
+  expect(listNotifications(owner).notifications.map(n=>n.message_id).sort()).toEqual(remaining.sort());
+  const read=await app.inject({method:'POST',url:'/api/notifications/read-visible',headers:{cookie},
+    payload:{session_id:'s',native_id:'opaque/thread',message_ids:[first.id,revised.id],question_ids:[]}});
+  expect(read.statusCode).toBe(200);
+  history(runtime(),messages);
+  emit();
+  expect(listNotifications(owner)).toMatchObject({unread:0,unread_by_project:{},unread_by_session:{},notifications:[]});
+  expect(stored('result').some(n=>n.source_id===draft.id&&n.state==='info')).toBe(false);
 });
 
 it('keeps reading separate from answering and follows queued answers, cancellation and original-view answers',async()=>{
