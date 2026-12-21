@@ -1,37 +1,7 @@
 import { Lock } from 'lucide-react';
 import type { Session } from './api';
 import { useStreamStore } from './websocket';
-import {
-  rollupSignal,
-  signalForSession,
-  type Signal,
-} from './session-signal-model';
-
-let clockSnapshot = Date.now();
-let clockTimer: ReturnType<typeof setInterval> | null = null;
-const clockListeners = new Set<() => void>();
-
-export function subscribeSessionClock(listener: () => void): () => void {
-  clockListeners.add(listener);
-  if (!clockTimer) {
-    clockSnapshot = Date.now();
-    clockTimer = setInterval(() => {
-      clockSnapshot = Date.now();
-      for (const notify of clockListeners) notify();
-    }, 30_000);
-  }
-  return () => {
-    clockListeners.delete(listener);
-    if (clockListeners.size === 0 && clockTimer) {
-      clearInterval(clockTimer);
-      clockTimer = null;
-    }
-  };
-}
-
-export function sessionClockSnapshot(): number {
-  return clockSnapshot;
-}
+import { signalForSession, type Signal } from './session-signal-model';
 
 /**
  * A session signal dot that subscribes to ONLY its own session's live state.
@@ -53,31 +23,6 @@ export function LiveSessionSignalDot({
     ? { color: '#6b7280', pulse: true, attention: false, lock: false, title: '正在恢复会话' }
     : signalForSession(session, live);
   return <SessionSignalDot signal={signal} active={active} size={size} />;
-}
-
-/**
- * Aggregate signal dot for a project tab. Subscribes to the live-state map
- * itself (a cheap leaf) so it updates in real time without re-rendering the
- * whole Dashboard / its mounted ProjectViews. Renders nothing when no session
- * currently warrants attention.
- */
-export function ProjectRollupDot({
-  sessions, active, size = 6,
-}: {
-  sessions: Session[];
-  active?: boolean;
-  size?: number;
-}) {
-  const liveStates = useStreamStore((s) => s.liveStates);
-  const rollup = rollupSignal(sessions
-    .filter(session => session.status !== 'completed' && session.status !== 'cancelled')
-    .map(session => signalForSession(session, liveStates[session.id])));
-  if (!rollup) return null;
-  return (
-    <span className="workspace-tab-signal">
-      <SessionSignalDot signal={rollup} active={active} size={size} />
-    </span>
-  );
 }
 
 export function SessionSignalDot({

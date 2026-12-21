@@ -20,7 +20,6 @@ import { CHANNEL_DIRECTORIES, channelDirectoryFor, channelDirectoryKey, type Cha
 import { projectOpenModes } from './components/project-open-modes';
 import { applyTheme } from './lib/themes';
 import {applyAppFont} from './lib/app-font';
-import { ProjectRollupDot } from './lib/session-signal';
 import { ProjectTabLabel } from './lib/session-activity';
 import './workspace-chrome.css';
 import { ExportTransferOverlay } from './components/ExportTransferOverlay';
@@ -278,7 +277,6 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   );
   useEffect(() => {
     // Project tabs can hydrate or close outside the drag handlers; preserve mounted terminal DOM order.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setProjectMountOrder((current) => {
       const next = orderItemsByKeys(projectTabs, current, (tab) => tab.projectId)
         .map((tab) => tab.projectId);
@@ -931,11 +929,6 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                       >
                         <ChevronRight size={13} aria-hidden="true" />
                       </button>
-                      <ProjectRollupDot
-                        sessions={tabSessions}
-                        active={isActive}
-                        size={6}
-                      />
                       {editingTabId === tab.projectId ? (
                         <div className="workspace-tab-button">
                           <input
@@ -961,7 +954,6 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                           aria-current={isActive ? 'page' : undefined}
                           onDoubleClick={() => beginTabRename(tab)}
                           className="workspace-tab-button"
-                          style={{ color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)' }}
                           title="双击重命名"
                         >
                           <ProjectTabLabel label={label} sessions={tabSessions} fallbackAt={project?.updated_at ?? project?.created_at} />

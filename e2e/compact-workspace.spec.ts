@@ -118,6 +118,19 @@ test('compact workspace preserves readable labels, activity details and keyboard
   }
   expect((await header.boundingBox())!.height).toBe(32);
   const projectRows = projectTabs.locator('.workspace-project-row');
+  const activeName = projectTabs.getByText('dolphindb_manager', { exact: true });
+  const inactiveName = projectTabs.getByText('backuprestore', { exact: true });
+  await expect(activeName).toHaveCSS('color', 'rgb(24, 27, 37)');
+  await expect(inactiveName).toHaveCSS('color', 'rgb(55, 65, 81)');
+  await expect(projectRows.getByRole('img')).toHaveCount(0);
+  expect((await activeName.boundingBox())!.x).toBe((await inactiveName.boundingBox())!.x);
+  const projectClip = { x: 0, y: 32, width: 232, height: 326 };
+  await page.screenshot({ path: testInfo.outputPath('project-names.png'), clip: projectClip });
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'midnight'; });
+  await expect(activeName).toHaveCSS('color', 'rgb(245, 245, 245)');
+  await expect(inactiveName).not.toHaveCSS('color', 'rgb(55, 65, 81)');
+  await page.screenshot({ path: testInfo.outputPath('project-names-dark.png'), clip: projectClip });
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
   const firstProject = (await projectRows.nth(0).boundingBox())!;
   const secondProjectRow = (await projectRows.nth(1).boundingBox())!;
   expect(firstProject.x).toBe(secondProjectRow.x);
@@ -233,14 +246,14 @@ test('compact workspace preserves readable labels, activity details and keyboard
   expect(scrollbar).toMatchObject({width: 10, visible: 4});
   expect(scrollbar.alpha).toBeCloseTo(0.3, 2);
   await expect(sessions.getByText('jira',{exact:true})).toHaveCSS('font-size','12px');
-  await expect(projectTabs.getByText('dolphindb_manager',{exact:true})).toHaveCSS('font-size','12px');
-  await expect(projectTabs.getByText('dolphindb_manager',{exact:true})).toHaveCSS('font-weight','700');
-  await expect(projectTabs.getByText('backuprestore',{exact:true})).toHaveCSS('font-weight','700');
+  await expect(activeName).toHaveCSS('font-size','12px');
+  await expect(activeName).toHaveCSS('font-weight','700');
+  await expect(inactiveName).toHaveCSS('font-weight','700');
   await expect(sessions.getByText('jira',{exact:true})).toHaveCSS('font-weight','400');
   await expect(scheduledRow.getByText('界面审查账号',{exact:true})).toHaveCSS('font-size','10px');
   await expect(sessions.locator('.workspace-tab').first().locator('svg.workspace-tab-icon')).toBeVisible();
   await expect(sessions.getByText('jira',{exact:true})).toHaveAttribute('title',/最后活跃：/);
-  await expect(projectTabs.getByText('dolphindb_manager',{exact:true})).toHaveAttribute('title',/最后活跃：/);
+  await expect(activeName).toHaveAttribute('title',/最后活跃：/);
   await expect(sessions.locator('[data-session-id="compact-0"]').getByRole('img',{name:'已结束',exact:true})).toBeVisible();
   await expect(sessions.locator('[data-session-id="compact-2"]').getByRole('img',{name:'出错',exact:true})).toBeVisible();
   await expect(sessions.getByText(/· (刚刚|\d+[分时天])/)).toHaveCount(0);
@@ -434,7 +447,7 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await projectsView.click();
   await expect(projectDirectory).toBeHidden();
   await expect(projectTabs.getByRole('button', { name: 'dolphindb_manager', exact: true })).toBeVisible();
-  await expect(projectTabs.getByText('dolphindb_manager',{exact:true})).toHaveCSS('font-weight','700');
+  await expect(activeName).toHaveCSS('font-weight','700');
   await expect(destination).toBeVisible();
   await expect(workspaceNav).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   await expect(sidebar).toHaveCSS('background-color', 'rgb(255, 255, 255)');

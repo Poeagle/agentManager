@@ -5,7 +5,7 @@ import { SessionTabBadges } from '../src/lib/session-activity';
 import { formatActivityAge, sessionActivityMs } from '../src/lib/session-activity-model';
 import type { Session } from '../src/lib/api';
 import { useStreamStore } from '../src/lib/websocket';
-import {signalForSession,rollupSignal} from '../src/lib/session-signal-model';
+import { signalForSession } from '../src/lib/session-signal-model';
 import { sessionAgent } from '../src/lib/agents';
 
 describe('session activity time', () => {
@@ -45,7 +45,7 @@ describe('session activity time', () => {
     expect(working.agent_runtime.state).toBe('running');
     expect(signalForSession({...session,agent_runtime:{...session.agent_runtime!,pending_question_count:0}})).toMatchObject({color:'#22c55e',attention:false});
     const blue=signalForSession({...working,agent_runtime:{...working.agent_runtime,pending_question_count:0}});
-    expect(rollupSignal([blue,yellow])?.color).toBe('#eab308');
+    expect(blue).toMatchObject({color:'#3b82f6',attention:false});
   });
   it('uses only Codex native activity and state even if the terminal reports newer activity or becomes idle',()=>{
     const session={id:'codex',project_id:'p',task:'Work',status:'running',pid:null,started_at:null,completed_at:null,exit_code:null,created_at:'2099-01-01T00:00:00Z',cli_type:'codex',

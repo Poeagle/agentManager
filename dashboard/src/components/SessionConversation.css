@@ -10,7 +10,7 @@
 .session-chat-agent>svg {color:var(--accent);}
 .session-chat-agent .session-chat-writing {margin-left:2px;color:var(--text-muted);font-size:11px;font-weight:400;}
 .session-chat-progress {margin-bottom:10px;}
-.session-chat-progress {--chat-card-accent:var(--accent);}
+.session-chat-progress {--chat-card-accent:var(--accent);--progress-column-gap:5px;}
 .session-chat-message.assistant[data-phase="final"] {--chat-card-accent:var(--success,#169b72);}
 .session-chat-kind {display:inline-flex;align-items:center;flex-shrink:0;border:1px solid color-mix(in srgb,var(--chat-card-accent,var(--accent)) 35%,var(--border));border-radius:4px;padding:0 5px;background:color-mix(in srgb,var(--chat-card-accent,var(--accent)) 10%,var(--bg-primary));color:var(--chat-card-accent,var(--accent));font-size:11px;line-height:16px;font-weight:600;}
 .session-chat-progress-toggle {cursor:pointer;list-style:none;user-select:none;margin-bottom:0;flex-wrap:wrap;}
@@ -139,7 +139,7 @@
 .session-chat-message.user .session-chat-message-meta button:not(.conversation-action-button) {padding:2px;}
 .session-chat-message-meta time {white-space:nowrap;}
 .session-chat-metadata-row {margin-bottom:3px;}
-.session-chat-progress .session-chat-metadata-row .session-chat-message-meta {column-gap:8px;}
+.session-chat-progress .session-chat-metadata-row .session-chat-message-meta {column-gap:var(--progress-column-gap);}
 .session-chat-metadata-row .session-chat-message-meta {margin:0;min-height:22px;line-height:20px;font-size:11px;font-weight:400;gap:4px 12px;font-family:var(--app-font-family);font-variant-numeric:tabular-nums;color:var(--text-secondary);}
 .session-chat-metadata-row .session-chat-message-meta .session-chat-message-duration {margin-right:0;font:inherit;}
 .session-chat-metadata-row .session-chat-message-meta>button {margin-left:auto;}
@@ -169,7 +169,7 @@
 /* Keep the same gutter and column starts as the step rows, even as the timer ticks. */
 .session-chat-reply-info {
   position:relative;display:flex;flex:1;align-items:center;flex-wrap:wrap;min-width:0;min-height:22px;
-  padding-left:28px;gap:2px 8px;font-family:var(--app-font-family);font-size:11px;font-weight:400;line-height:20px;
+  padding-left:28px;gap:2px var(--progress-column-gap);font-family:var(--app-font-family);font-size:11px;font-weight:400;line-height:20px;
   font-variant-numeric:tabular-nums;color:var(--text-secondary);
 }
 .session-chat-reply-info>.session-chat-agent-icon {position:absolute;left:0;top:0;width:16px;justify-content:center;}

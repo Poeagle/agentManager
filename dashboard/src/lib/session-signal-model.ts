@@ -100,25 +100,3 @@ export function signalForSession(session: Session, live?: LiveSessionState): Sig
   }
   return sessionSignal(session.status, live ?? liveFromSession(session));
 }
-
-const RANK: Record<string, number> = {
-  [C.red]: 4,
-  [C.yellow]: 3,
-  [C.blue]: 2,
-  [C.green]: 1,
-  [C.grey]: 0,
-};
-
-export function rollupSignal(signals: Array<Signal | null>): Signal | null {
-  let best: Signal | null = null;
-  let bestRank = -1;
-  for (const signal of signals) {
-    if (!signal) continue;
-    const rank = RANK[signal.color] ?? 0;
-    if (rank > bestRank) {
-      bestRank = rank;
-      best = signal;
-    }
-  }
-  return best;
-}

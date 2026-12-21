@@ -73,7 +73,10 @@ test('live progress owns tool updates and result previews while public history s
   const usage=(await heading.locator('.session-chat-message-statistics').boundingBox())!;
   const steps=(await heading.locator('.session-chat-progress-count').boundingBox())!;
   const spinner=(await heading.getByRole('img',{name:'In progress'}).boundingBox())!;
-  expect(steps.x).toBeGreaterThan(usage.x+usage.width);
+  expect(steps.x-usage.x-usage.width).toBeCloseTo(5, 0);
+  const columnGaps = await progress.locator('.session-chat-reply-info, .session-chat-progress-entry .session-chat-message-meta')
+    .evaluateAll(rows => rows.map(row => getComputedStyle(row).columnGap));
+  expect([...new Set(columnGaps)]).toEqual(['5px']);
   expect(spinner.x).toBeGreaterThan(steps.x+steps.width);
   await progress.screenshot({path:testInfo.outputPath('running-columns.png')});
   await expect(timing.locator('time')).toHaveCount(2);

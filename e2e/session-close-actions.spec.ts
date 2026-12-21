@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 const Database = createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
 
-test('closes a running or failed tab permanently with one click and only rolls up open sessions', async ({ page }) => {
+test('closes a running or failed tab permanently with one click and shows status only on session rows', async ({ page }) => {
   const auth = await (await page.request.get('/api/auth/status')).json();
   expect((await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
     data: { username: 'e2e-admin', password: 'test-password' },
@@ -46,8 +46,10 @@ test('closes a running or failed tab permanently with one click and only rolls u
 
   await page.goto('/');
   const tabs = page.getByLabel('agent 列表', { exact: true });
-  const rollup = page.locator('.workspace-project-row').filter({ hasText: project.name }).getByRole('img', { name: '出错' });
-  await expect(rollup).toBeVisible();
+  const projectRow = page.locator('.workspace-project-row').filter({ hasText: project.name });
+  const failedSignal = tabs.getByRole('img', { name: '出错', exact: true });
+  await expect(failedSignal).toBeVisible();
+  await expect(projectRow.getByRole('img')).toHaveCount(0);
 
   for (const [session, label] of [[failed, '失败标签'], [running, '运行中 agent']] as const) {
     const close = tabs.getByRole('button', { name: `关闭并永久删除 ${label}` });
@@ -58,13 +60,15 @@ test('closes a running or failed tab permanently with one click and only rolls u
     expect((await accepted).status()).toBe(202);
     await expect(close).toHaveCount(0);
     await expect(page.getByRole('dialog')).toHaveCount(0);
-    await expect(rollup).toHaveCount(0);
+    await expect(failedSignal).toHaveCount(0);
     await expect.poll(async () => (await page.request.get(`/api/sessions/${session.id}`)).status()).toBe(404);
   }
 
   expect((await page.request.get(`/api/scheduled-tasks/${task.id}/runs`)).status()).toBe(404);
   await page.reload();
+  await expect(projectRow).toBeVisible();
+  await expect(projectRow.getByRole('img')).toHaveCount(0);
   await expect(tabs.getByTitle('关闭并永久删除')).toHaveCount(0);
-  await expect(rollup).toHaveCount(0);
+  await expect(failedSignal).toHaveCount(0);
   expect((await page.request.get(`/api/sessions/${historical.id}`)).ok()).toBeTruthy();
 });
