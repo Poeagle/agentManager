@@ -1,3 +1,6 @@
+import { getDb } from '../../../db/index.js';
+import { tokenColumns } from '../../../db/statistics-storage.js';
+import { usageRequestKey } from './usage-storage.js';
 import { createHash } from 'node:crypto';
 import { readFilePrefix } from '../file-prefix.js';
 import { statisticsFiles } from '../statistics-inventory.js';
@@ -52,6 +55,7 @@ const itemText = (content: unknown, types: string[]) => Array.isArray(content)
 
 export const codexSessionFacts: AgentSessionFactsPort = {
   revision: 7,
+  repairPrices: repairCodexPrices,
   async *discover() {
     const { allCodexEnvironments } = await import('./environments.js');
     const { localHome } = await import('./account-files.js');
@@ -319,6 +323,54 @@ export const codexSessionFacts: AgentSessionFactsPort = {
     return result();
   },
 };
+
+// Retained rollouts may be gone. A request ID alone cannot prove the provider or usage.
+async function repairCodexPrices(signal: AbortSignal) {
+  const db = getDb();
+  const read = db.prepare(`SELECT r.source,r.request_id,r.fact,s.environment,s.native_id
+    FROM statistics_request_details r JOIN session_statistics_sources s USING(source)
+    WHERE r.amount IS NULL AND r.inherited IS NOT 1 AND r.basis='api' AND r.complete=0
+      AND s.agent='codex' AND s.environment GLOB 'provider:*'
+      AND (r.source,r.request_id)>(?,?) ORDER BY r.source,r.request_id LIMIT 100`);
+  const ledger = db.prepare(`SELECT 1 FROM codex_usage_records WHERE account=@environment
+    AND event_id=unhex(@key) AND day IS NOT NULL AND json_extract(metadata,'$._session')=@nativeId
+    AND provider=@provider AND model=@model AND coalesce(tier,'default')=@tier
+    AND julianday(at)=julianday(@at) AND ${tokenColumns.map(k=>`${k} IS @${k}`).join(' AND ')}`);
+  const save = db.prepare(`UPDATE session_statistics_requests SET fact=?
+    WHERE source=? AND request_id=? AND fact=? RETURNING request_id`);
+  let source = '', request = '', changed = 0;
+  while (!signal.aborted) {
+    const rows = read.all(source, request) as Array<{
+      source:string; request_id:string; fact:string; environment:string; native_id:string;
+    }>;
+    const prices = new Map<string, ReturnType<typeof codexApiPricing>>();
+    db.transaction(() => {
+      for (const row of rows) {
+        source = row.source;
+        request = row.request_id;
+        const fact = JSON.parse(row.fact) as NativeRequestFact;
+        const {environment, model, speed} = fact.dimensions;
+        const {tokens, at} = fact;
+        if (environment !== row.environment || fact.evidence !== 'request' || !tokens || !consistentUsage(tokens)) continue;
+        if (!prices.has(environment)) prices.set(environment, codexApiPricing(environment));
+        const pricing = prices.get(environment);
+        if (!pricing || pricing.unit !== fact.cost?.unit || !ledger.get({
+          environment, key:usageRequestKey(request), nativeId:row.native_id, provider:pricing.provider,
+          model, tier:speed ?? 'default', at, ...tokens,
+        })) continue;
+        const cost = codexApiEstimate(pricing, pricing.provider, model, speed, at, tokens);
+        if (!cost.complete) continue;
+        fact.cost = cost;
+        fact.cache_input_pricing = cacheInputPricing(tokens, usage =>
+          codexApiEstimate(pricing, pricing.provider, model, speed, at, usage).breakdown);
+        if (save.get(JSON.stringify(fact), source, request, row.fact)) changed++;
+      }
+    })();
+    if (rows.length < 100) break;
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
+  return changed;
+}
 
 function receipt(
   id: string, tokens: NativeRequestFact['tokens'], evidence: NativeRequestFact['evidence'],

@@ -114,6 +114,8 @@ export function migrateSessionStatistics(db: Database.Database, backfillTabUsage
     ) WITHOUT ROWID;
     CREATE INDEX IF NOT EXISTS statistics_by_hour ON statistics_receipts(source,provider_hour)
       WHERE provider_hour IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS statistics_unpriced_requests ON statistics_receipts(source,request_id)
+      WHERE amount IS NULL AND inherited IS NOT 1;
     CREATE INDEX IF NOT EXISTS statistics_missing_price ON statistics_receipts(source,request_id)
       WHERE missing_price=1;
   `);

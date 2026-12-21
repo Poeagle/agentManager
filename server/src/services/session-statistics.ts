@@ -1,3 +1,4 @@
+import { refreshDailyStatistics } from '../db/statistics-daily.js';
 import { constants } from 'node:fs';
 import { open, lstat, type FileHandle } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
@@ -375,6 +376,17 @@ export async function stopSessionStatistics() {
 
 /** Called by the existing background usage clock. One bounded sweep advances
  * shared checkpoints for sessions with no observers. */
+export async function repairSessionPrices(signal: AbortSignal) {
+  let changed = 0;
+  for (const {id} of agentDescriptors()) {
+    if (signal.aborted) break;
+    const facts = getAgent(id).statistics.facts;
+    if (facts?.repairPrices) changed += await facts.repairPrices(signal);
+  }
+  if (changed && !signal.aborted) refreshDailyStatistics(getDb());
+  return changed;
+}
+
 export async function collectSessionStatisticsInventory(signal: AbortSignal) {
   const results:Record<string,Sweep>={};
   const agents=agentDescriptors();

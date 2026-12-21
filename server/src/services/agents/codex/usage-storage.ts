@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {tokenColumns} from '../../../db/statistics-storage.js';
 
@@ -12,6 +13,11 @@ export function createUsageStorage(db: Database.Database) {
     CHECK(seen_day IS NOT NULL OR day IS NOT NULL),
     CHECK(day IS NULL OR (cwd IS NOT NULL AND metadata IS NOT NULL))
   ) WITHOUT ROWID`);
+}
+
+export function usageRequestKey(requestId: unknown) {
+  return typeof requestId === 'string' && /^[!-~]{1,256}$/.test(requestId)
+    ? createHash('sha256').update(JSON.stringify(['request', requestId])).digest('hex') : null;
 }
 
 export function binaryKey(expr: string) {

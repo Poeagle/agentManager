@@ -2,10 +2,9 @@ import { initializeArchiveEncryption } from './services/archive-encryption-migra
 import {registerApiRoutes,registerApiWebsocket} from './routes/index.js';
 import {startAccountUsage,stopAccountUsage} from './services/agents/codex/usage-collector.js';
 import {refreshUsageReports,stopUsageReports} from './services/agents/codex/usage-reports.js';
-import {collectSessionStatisticsInventory,stopSessionStatistics} from './services/session-statistics.js';
+import {collectSessionStatisticsInventory,repairSessionPrices,stopSessionStatistics} from './services/session-statistics.js';
 import {startEngineBalance,stopEngineBalance} from './services/agents/codex/engine-balance.js';
 import {startModelPricing,stopModelPricing} from './services/agents/model-pricing.js';
-import {repairClaudePrices} from './services/agents/claude/session-facts.js';
 import {startProviderBillingSync,stopProviderBillingSync} from './services/agents/provider-billing-sync.js';
 import { installApiFallback } from './http-fallback.js';
 // Increase libuv thread pool for async execFile / fs operations
@@ -131,7 +130,7 @@ async function start() {
   startPendingSessionWatchdog();
   startScheduledTaskScheduler();
   startEngineBalance();
-  startModelPricing(repairClaudePrices);
+  startModelPricing(repairSessionPrices);
   startProviderBillingSync();
   serverResourceSampler.start();
   memorySessionReaper.start();

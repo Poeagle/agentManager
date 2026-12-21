@@ -1,5 +1,5 @@
 import { dailyFacts, dayRange } from './daily-usage-facts.js';
-import { createHash } from 'node:crypto';
+import { usageRequestKey } from './agents/codex/usage-storage.js';
 import type Database from 'better-sqlite3';
 import { userProjectIds } from '../auth.js';
 import { getDb } from '../db/index.js';
@@ -131,9 +131,7 @@ const usageRequestKeyRegistered = new WeakSet<Database.Database>();
 function codexLedgerProject(db: Database.Database) {
   if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='codex_usage_records'").get()) return 'NULL';
   if (!usageRequestKeyRegistered.has(db)) {
-    db.function('daily_usage_request_key', {deterministic:true}, (requestId: unknown) =>
-      typeof requestId === 'string' && /^[!-~]{1,256}$/.test(requestId)
-        ? createHash('sha256').update(JSON.stringify(['request', requestId])).digest('hex') : null);
+    db.function('daily_usage_request_key', {deterministic:true}, usageRequestKey);
     usageRequestKeyRegistered.add(db);
   }
   // Use the preserved usage receipt only when the original project binding is

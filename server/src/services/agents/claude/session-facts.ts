@@ -61,14 +61,14 @@ function pricingProvider(environment:string,access?:(id:string)=>boolean){
   catch{return null;}
 }
 
-export async function repairClaudePrices(signal?:AbortSignal){
+async function repairClaudePrices(signal: AbortSignal){
   const db=getDb();
   const read=db.prepare(`SELECT r.source,request_id,fact,environment FROM statistics_request_details r
     JOIN session_statistics_sources s USING(source) WHERE missing_price=1
     AND agent='claude' AND (r.source,request_id)>(?,?) ORDER BY r.source,request_id LIMIT 100`);
   const save=db.prepare('UPDATE session_statistics_requests SET fact=? WHERE source=? AND request_id=? AND fact=? RETURNING request_id');
   let source='',request='',changed=0;
-  while(!signal?.aborted){
+  while(!signal.aborted){
     const rows=read.all(source,request) as {source:string;request_id:string;fact:string;environment:string}[];
     if(!rows.length)break;
     const updated=new Set<string>();
@@ -96,6 +96,7 @@ export async function repairClaudePrices(signal?:AbortSignal){
 }
 export const claudeSessionFacts: AgentSessionFactsPort = {
   revision: 6,
+  repairPrices: repairClaudePrices,
   providerEnvironment:id=>['native','anthropic','claude-provider:anthropic'].includes(id)?'anthropic':id,
   async *discover() {
     const binding = getDb().prepare(`SELECT DISTINCT environment FROM (

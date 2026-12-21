@@ -1,11 +1,12 @@
+import { createHash } from 'node:crypto';
 import {createClaudeProvider} from '../src/services/agents/claude/providers.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { appendFile, mkdir, rename, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { closeDb, getDb, initDb } from '../src/db/index.js';
 import { agentContext, getAgent } from '../src/services/agents/index.js';
 import { nativeItemId } from '../src/services/agents/session-fact-values.js';
-import { beginSessionAction, collectSessionStatisticsInventory, readChangedSessionStatistics, readSessionCacheDrops, readSessionMetadata, readSessionMetadataDetails,
+import { repairSessionPrices, beginSessionAction, collectSessionStatisticsInventory, readChangedSessionStatistics, readSessionCacheDrops, readSessionMetadata, readSessionMetadataDetails,
   readSessionCacheMissCost, readSessionListUsage, readSessionProgress, readSessionUsageIntervals, stopSessionStatistics, updateSessionFacts, type SessionUsagePageQuery } from '../src/services/session-statistics.js';
 import type { AgentStatisticsInterval } from '../src/services/agents/types.js';
 import { createTestDatabase } from './helpers/database.js';
@@ -51,6 +52,40 @@ beforeEach(async()=>{
 afterEach(async()=>{await stopSessionStatistics();vi.restoreAllMocks();vi.unstubAllEnvs();fixture.cleanup();});
 
 describe('persisted session statistics',()=>{
+  it('repairs only ledger-confirmed missing API prices after the rollout is removed', async () => {
+    const model = 'deepseek-v4.1-flash-1214-uncensored';
+    const environment = 'provider:ds';
+    updateAgentManagement('codex', () => ({defaults:{}, providers:[{id:'ds', name:'DS', kind:'responses',
+      enabled:true, fields:{baseUrl:'https://gateway.example/v1', models:[model]}}]}));
+    const api = agentContext({...codex.session, agent_environment_id:environment});
+    const usage = tokens(10000,9000,40);
+    const ids = ['match','wrong-thread','wrong-tokens','wrong-provider','priced','absent'];
+    await writeFile(file, row(0,'session_meta',{id:'codex-session',model_provider:'ds'}) +
+      event(1,'task_started',{turn_id:'turn'}) + row(2,'turn_context',{turn_id:'turn',model}) +
+      ids.map((id,i)=>receipt(i+3,id,'turn',usage)).join(''));
+    await updateSessionFacts(api,file);
+    await unlink(file);
+    const db = getDb();
+    const amount = () => (db.prepare("SELECT amount FROM statistics_receipts WHERE request_id='match'").get() as {amount:number}).amount;
+    const expected = amount();
+    expect(expected).toBeGreaterThan(0);
+    db.exec(`UPDATE session_statistics_requests SET fact=json_remove(json_set(fact,'$.cost.amount',NULL,
+      '$.cost.complete',json('false')),'$.cost.breakdown','$.cache_input_pricing') WHERE request_id!='priced'`);
+    const insert = db.prepare(`INSERT INTO codex_usage_dedup_events(account,event_key,day,cwd,model,provider,tokens,at)
+      VALUES(?,?,'2026-11-20','/project',?,?,?,?)`);
+    ids.slice(0,-1).forEach((id,i)=>insert.run(environment,
+      createHash('sha256').update(JSON.stringify(['request',id])).digest('hex'),model,id==='wrong-provider'?'other':'ds',
+      JSON.stringify({...usage, reasoning_output_tokens:id==='wrong-tokens'?6:5,
+        _session:id==='wrong-thread'?'other':'codex-session'}),stamp(i+3)));
+    expect(amount()).toBeNull();
+    expect(await repairSessionPrices(AbortSignal.abort())).toBe(0);
+    expect(await repairSessionPrices(new AbortController().signal)).toBe(1);
+    expect(amount()).toBe(expected);
+    expect(await repairSessionPrices(new AbortController().signal)).toBe(0);
+    expect(db.prepare('SELECT sum(priced) priced,sum(requests) requests,sum(amount) amount FROM statistics_daily').get())
+      .toEqual({priced:2, requests:6, amount:expected*2});
+  });
+
   it('checks idle files by metadata, backs off and resumes without replaying either adapter',async()=>{
     await writeFile(file,'{}\n');
     for(const context of [claude,codex]){
@@ -387,9 +422,8 @@ describe('persisted session statistics',()=>{
     original.cost=null;
     original.pricing.reason='rate_unavailable';
     getDb().prepare(`UPDATE session_statistics_requests SET fact=? WHERE request_id='before'`).run(JSON.stringify(original));
-    const {repairClaudePrices}=await import('../src/services/agents/claude/session-facts.js');
-    expect(await repairClaudePrices()).toBe(1);
-    expect(await repairClaudePrices()).toBe(0);
+    expect(await repairSessionPrices(new AbortController().signal)).toBe(1);
+    expect(await repairSessionPrices(new AbortController().signal)).toBe(0);
     expect(getDb().prepare(`SELECT json_extract(fact,'$.cost.amount') amount FROM session_statistics_requests WHERE request_id='before'`).get()).toEqual({amount:price});
     const surcharge=readSessionCacheMissCost(context,4+21953+192,21953);
     expect(surcharge?.unit).toBe('USD');

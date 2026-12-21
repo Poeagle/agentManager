@@ -81,6 +81,7 @@ export interface NativeFactLocation {
   context: AgentContext;
 }
 export interface AgentSessionFactsPort {
+  repairPrices?(signal: AbortSignal): Promise<number>;
   /** Bump when checkpoints from a prior native interpretation need replay. */
   revision: number;
   recordLimit?(header: Buffer): number;
