@@ -54,8 +54,11 @@ export default defineConfig(({ command, mode }) => {
       },
     },
     server: {
-      // Browser fixtures exercise a fixed source tree and do not need HMR.
-      ...(mode === 'e2e' ? { watch: null, hmr: false } : {}),
+      // A checkout can briefly truncate a module. Wait for the write to settle
+      // before invalidating its cached exports. E2E uses a fixed source tree.
+      ...(mode === 'e2e'
+        ? { watch: null, hmr: false }
+        : { watch: { awaitWriteFinish: { stabilityThreshold: 100, pollInterval: 20 } } }),
       // dev server 端口;agentmanager-dev 用 VITE_PORT 覆盖。仅影响 dev——vite build 不读 server.*
       port,
       // 监听所有网卡，让局域网内的其他设备也能打开并登录 dev dashboard。

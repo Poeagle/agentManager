@@ -50,11 +50,11 @@ it('deduplicates React and prebundles the lazy Markdown editor with the renderer
   ]));
 });
 
-it('detects recreated shared modules and serves their new exports in a running dev server', async () => {
-  const workspace = await mkdtemp(join(await realpath(tmpdir()), 'vite-shared-'));
+async function runDevServerTest(scenario: string) {
+  const workspace = await mkdtemp(join(await realpath(tmpdir()), 'vite-watch-'));
   const script = `
     import assert from 'node:assert/strict';
-    import { mkdir, unlink, writeFile } from 'node:fs/promises';
+    import { mkdir, truncate, unlink, writeFile } from 'node:fs/promises';
     import { join } from 'node:path';
     import { setTimeout as delay } from 'node:timers/promises';
     import { createServer, loadConfigFromFile } from 'vite';
@@ -72,19 +72,39 @@ it('detects recreated shared modules and serves their new exports in a running d
     try {
       const root = join(workspace, 'dashboard');
       const shared = join(workspace, 'server', 'src', 'shared');
-      const importer = join(root, 'entry.ts');
-      const dependency = join(shared, 'conversation-context.ts');
       await mkdir(root);
       await mkdir(shared, { recursive: true });
+
+      async function startServer() {
+        const { config } = await loadConfigFromFile({ command: 'serve', mode: 'development' });
+        vite = await createServer({
+          ...config, configFile: false, root, logLevel: 'silent', cacheDir: join(root, '.vite'),
+          optimizeDeps: { noDiscovery: true, include: [] },
+          server: { watch: config.server.watch, middlewareMode: true, ws: false, fs: { allow: [workspace] } },
+        });
+      }
+      ${scenario}
+    } finally {
+      await vite?.close();
+    }
+  `;
+  try {
+    await promisify(execFile)(process.execPath, ['--input-type=module', '-e', script, workspace], {
+      cwd: process.cwd(), timeout: 12000,
+    });
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+}
+
+it('detects recreated shared modules and serves their new exports in a running dev server', async () => {
+  await runDevServerTest(`
+      const importer = join(root, 'entry.ts');
+      const dependency = join(shared, 'conversation-context.ts');
       await writeFile(importer, "export { existing } from '../server/src/shared/conversation-context';");
       await writeFile(dependency, 'export function existing() {}');
+      await startServer();
 
-      const { config } = await loadConfigFromFile({ command: 'serve', mode: 'development' });
-      vite = await createServer({
-        ...config, configFile: false, root, logLevel: 'silent', cacheDir: join(root, '.vite'),
-        optimizeDeps: { noDiscovery: true, include: [] },
-        server: { middlewareMode: true, ws: false, fs: { allow: [workspace] } },
-      });
       const readImporter = () => vite.transformRequest('/entry.ts');
       const dependencyUrl = result => result.code.match(/from "([^"]+)"/)[1];
       const watched = () => (vite.watcher.getWatched()[shared] ?? []).includes('conversation-context.ts');
@@ -106,15 +126,28 @@ it('detects recreated shared modules and serves their new exports in a running d
         if (!updated.code.includes('added') || url === oldUrl) return false;
         return (await vite.transformRequest(url)).code.includes('function added');
       }, 'The updated importer still points to a stale shared module');
-    } finally {
-      await vite?.close();
-    }
-  `;
-  try {
-    await promisify(execFile)(process.execPath, ['--input-type=module', '-e', script, workspace], {
-      cwd: process.cwd(), timeout: 12000,
-    });
-  } finally {
-    await rm(workspace, { recursive: true, force: true });
-  }
+    `);
+}, 15000);
+
+it('keeps serving the editor export during a short truncate-and-rewrite', async () => {
+  await runDevServerTest(`
+      const file = join(root, 'ProgramEditor.tsx');
+      await writeFile(file, 'export function ProgramEditor() { return "before"; }');
+      await startServer();
+
+      const readEditor = async () => (await vite.transformRequest('/ProgramEditor.tsx')).code;
+      assert.match(await readEditor(), /export function ProgramEditor/);
+      await waitFor(() => vite.watcher.getWatched()[root]?.includes('ProgramEditor.tsx'),
+        'Vite never watched the editor');
+
+      // A request between truncation and the final write must not cache an empty module.
+      await truncate(file);
+      await delay(15);
+      const duringWrite = await readEditor();
+      await writeFile(file, 'export function ProgramEditor() { return "after"; }');
+      assert.match(duringWrite, /export function ProgramEditor/);
+      await waitFor(async () => (await readEditor()).includes('after'),
+        'Vite did not serve the completed edit');
+      assert.match(await readEditor(), /export function ProgramEditor/);
+    `);
 }, 15000);
