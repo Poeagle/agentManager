@@ -9,7 +9,11 @@ import {relayChildAgentAttention} from './agent-docs.js';
 
 const querySchema=z.object({filter:z.enum(['pending','unread','all']).optional(),project_id:z.string().min(1).max(256).optional(),before:z.coerce.number().int().positive().optional()}).strict();
 const readSchema=z.object({ids:z.array(z.number().int().positive()).max(200).default([]),through_id:z.number().int().positive().optional(),project_id:z.string().min(1).max(256).optional()}).strict().refine(value=>value.ids.length||value.through_id,{message:'请选择要标记的通知'});
-const visibleSchema=z.object({session_id:z.string().min(1).max(256),native_id:z.string().min(1).max(1024),message_ids:z.array(z.string().min(1).max(1024)).max(200),question_ids:z.array(z.string().min(1).max(1024)).max(200)}).strict();
+const visibleIds=z.array(z.string().min(1).max(1024)).max(200);
+const visibleSchema=z.object({
+  session_id:z.string().min(1).max(256),native_id:z.string().min(1).max(1024).nullable(),
+  message_ids:visibleIds,question_ids:visibleIds,program_run_ids:visibleIds.optional(),
+}).strict().refine(v=>v.native_id!==null || (!!v.program_run_ids?.length && !v.message_ids.length && !v.question_ids.length));
 const preferencesSchema=z.object({muted_project_ids:z.array(z.string().min(1).max(256)).max(1000)}).strict();
 
 /** Personal dashboard routes. Sending input continues through the original
@@ -36,8 +40,8 @@ export const notificationRoutes:FastifyPluginAsync=async app=>{
     if(!requirePermission(req,reply,'agent_api'))return reply;
     const parsed=visibleSchema.safeParse(req.body);
     if(!parsed.success)return reply.code(400).send({error:'可见消息标识无效'});
-    const {session_id,native_id,message_ids,question_ids}=parsed.data;
-    if(!markVisibleNotifications(req.user!.id,session_id,native_id,message_ids,question_ids))return reply.code(404).send({error:'会话不存在或已变更'});
+    const {session_id,native_id,message_ids,question_ids,program_run_ids}=parsed.data;
+    if(!markVisibleNotifications(req.user!.id,session_id,native_id,message_ids,question_ids,program_run_ids))return reply.code(404).send({error:'会话不存在或已变更'});
     return {ok:true};
   });
   app.post('/notifications/dismiss',async(req,reply)=>{

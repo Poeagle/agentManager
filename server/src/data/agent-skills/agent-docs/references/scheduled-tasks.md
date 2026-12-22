@@ -88,7 +88,7 @@ Channels 用 `projects.list` 核对执行项目。设置 `program.execution_proj
 ```
 
 - 用 `script:"scripts/check.py"` 替代 source 运行项目文件。runtime 可选 python、node、shell（Bash），args 为字符串数组，cwd 和 interpreter 为项目相对路径，可用 .venv/bin/python。程序可写项目文件，允许网络，不继承服务凭据。超时 1–3600 秒，默认 300。同一任务不并发。更新时完整替换 program，执行方式及绑定不可更改。
-- 每次执行一张卡片，display 省略或填 each。notify 可选 never、alerts、always。用户明确指定同步通知时再开启 channel_notify，将同一摘要加入已订阅本项目完成通知的渠道队列，不向渠道发送文件和原始日志。analyze 可选 never、alerts、signal（输出 trigger_agent 为 true）、always。prompt 是可选分析指令。通知和分析默认关闭。
+- display 省略或填 each。每次执行都保留记录。对话中同一任务连续执行时只展示最新一条，其他任务或对话会分隔记录。notify 可选 never、alerts、always。用户明确指定同步通知时再开启 channel_notify，将同一摘要加入已订阅本项目完成通知的渠道队列，不向渠道发送文件和原始日志。analyze 可选 never、alerts、signal（输出 trigger_agent 为 true）、always。prompt 是可选分析指令。通知和分析默认关闭。
 - 单程序也支持纯文本和可选富文本 JSON。示例 `{"version":1,"level":"warning","summary":"负载偏高","content":[{"type":"metrics","items":[{"label":"CPU","value":92,"unit":"%"}]}]}`。支持 text、markdown、code、log 的 text 字段，table 的 columns 与 rows，chart 的 labels 与 values，file 或 image 的工作目录相对 path。输出总计最多 64 KiB，每次最多 12 个附件、合计 8 MiB。
 - `run` 使用 task_id 和新的 request_id，程序返回 running 与 runId。用 `runs` 查近期运行状态，传 `run_id` 只读一次。成功表示退出码为零，业务异常看 level，分析派发看 analysis。`GET /api/scheduled-tasks/:id/runs` 支持 offset 翻页。按“刚才的结果”查询时先用 `GET /api/scheduled-tasks/program-results`，query.session_id 填当前 agent，按 published_at 和任务名定位。附件用带身份的 HTTP GET `/api/scheduled-tasks/:id/files/:runId/:index`，index 取内容项的 index。按任务保留最近 2000 次且总计不超过 64 MiB 的详情和附件。
 - 停止当前程序用 `POST /api/scheduled-tasks/:id/stop` 和 body.run_id，附 request_id。读回 stopped。409 时核对该次是否已结束，停止运行不会暂停后续计划。重启后 unknown 不自动重跑。

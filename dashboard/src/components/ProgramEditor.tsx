@@ -112,7 +112,7 @@ export function ProgramEditor({
         )}
       </div>
       <p>
-        每次执行生成一张卡片。
+        同一任务连续执行时，对话只显示最新一次，历次结果可在执行记录中查看。
         {config.runtime === 'workflow'
           ? 'AI 阶段在绑定的 agent 中执行。'
           : !config.analyze || config.analyze === 'never'

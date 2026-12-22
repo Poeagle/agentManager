@@ -2115,8 +2115,10 @@ export function SessionConversation({
   const showKnowledgeChanges = active && canRead && !notificationView && !!session.project_id && session.mode === 'session';
   const showPrograms=active&&canRead&&!notificationView&&session.mode==='session';
   const programs=useProgramMessages(session.id,showPrograms);
-  const programRows=useMemo(()=>showPrograms&&!programs.isError?(programs.data?.pages.flatMap(page=>page.messages??[])??[])
-    .sort((a,b)=>a.published_at.localeCompare(b.published_at)):[],[programs.data,showPrograms,programs.isError]);
+  // Pages are newest first, including their tie-breaker for simultaneous runs.
+  const programRows=useMemo(()=>showPrograms&&!programs.isError
+    ? (programs.data?.pages.flatMap(page=>page.messages??[])??[]).reverse()
+    : [],[programs.data,showPrograms,programs.isError]);
   const latestProgram=programRows.at(-1)?.id;
   useLayoutEffect(()=>{if(latestProgram)followBottom();},[latestProgram,followBottom]);
   const { data: knowledgeUpdates } = useSessionKnowledgeChanges(session.id, agentNativeId(session), session.project_id, showKnowledgeChanges);
@@ -2358,8 +2360,6 @@ export function SessionConversation({
   const missingTarget = canRead && missingFocus === messageFocus && missingFocus?.nativeId === focusNativeId ? missingFocus : null;
   const focusVisible=useRef(onFocusTargetVisible);focusVisible.current=onFocusTargetVisible;
   const loadNotificationHistory=useRef(loadOlder);loadNotificationHistory.current=loadOlder;
-  useConversationNotificationVisibility(readingRoot,session.id,agentNativeId(session),active,
-    JSON.stringify([messages.map(m=>[m.id,m.phase]),requests.map(r=>r.id),pendingQuestion?.id,questionActive,missingTarget?.requestId]));
   useEffect(()=>{
     const focusTarget=messageFocus;
     if(!active||!canRead||!focusTarget||focusTarget.nativeId!==focusNativeId||loading)return;
@@ -2814,13 +2814,21 @@ export function SessionConversation({
   // diagram does not fall back to its loading placeholder during the swap.
   const feed: ReactNode[] = [];
   // Merge only at render time. Program output never enters native history or brief context.
+  const programGroups:string[][]=[];
   let programIndex=0;
   if(showPrograms&&programs.hasNextPage)feed.push(<button type="button" key="older-programs" disabled={programs.isFetchingNextPage}
     onClick={()=>void programs.fetchNextPage()}>加载更早的程序结果</button>);
   const appendPrograms=(until:number)=>{
     while(programIndex<programRows.length&&Date.parse(programRows[programIndex].published_at)<=until){
-      const run=programRows[programIndex++];
-      feed.push(<ProgramCard key={'program-'+run.id} run={run} manage={canWrite}
+      // A transcript row or a different task always starts a new group.
+      const runIds:string[]=[];
+      let run;
+      do {
+        run=programRows[programIndex++];
+        if(run.finished && !holding && (!loading || !nativeId))runIds.push(run.id);
+      } while(programRows[programIndex]?.task_id===run.task_id && Date.parse(programRows[programIndex].published_at)<=until);
+      programGroups.push(runIds);
+      feed.push(<ProgramCard key={'program-'+run.id} run={run} runIds={runIds} manage={canWrite}
         onQuote={canEditDraft&&!sending&&!questionActive?text=>{
           changeDraft((draftRef.current?draftRef.current+'\n':'')+text);
           readingRoot.current?.querySelector<HTMLElement>('.session-chat-editor')?.focus({preventScroll:true});
@@ -2851,6 +2859,9 @@ export function SessionConversation({
     appendRows(live);
   }
   appendPrograms(Infinity);
+  // Restored transcript rows can split a group even when no new program ran.
+  useConversationNotificationVisibility(readingRoot,session.id,agentNativeId(session),active,
+    JSON.stringify([messages.map(m=>[m.id,m.phase]),requests.map(r=>r.id),pendingQuestion?.id,questionActive,missingTarget?.requestId,programGroups]));
   const pendingSince=holding?.startedAt??preparing??nativePending;
   useLayoutEffect(()=>{
     if(pendingSince && active) followBottom();

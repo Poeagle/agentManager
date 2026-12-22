@@ -764,3 +764,18 @@ it.each(agentDescriptors().map(agent=>agent.id))('discovers diagram rendering an
     expect((await invocation({...input,request_id:'revoked-chart'})).statusCode).toBe(404);
   } finally {render.mockRestore();}
 });
+
+it('discovers visible program acknowledgements and limits them to the owner',async()=>{
+  const endpoint_id='POST /api/notifications/read-visible';
+  const headers={authorization:'Bearer '+memberToken};
+  const search=await app.inject({url:'/api/agent-docs/apis',query:{q:'程序结果已读'},headers});
+  expect(search.json().endpoints[0]).toMatchObject({endpoint_id,invoke:true});
+  const detail=await app.inject({url:'/api/agent-docs/apis',query:{endpoint_id},headers});
+  expect(detail.json().endpoint.parameters).toContain('program_run_ids');
+  const body={session_id:'tab',native_id:null,message_ids:[],question_ids:[],program_run_ids:['run']};
+  const allowed=await invocation({endpoint_id,request_id:'read-program',body});
+  expect(allowed.json()).toMatchObject({result:{status:'responded',data:{ok:true}}});
+  const denied=await app.inject({method:'POST',url:'/api/notifications/read-visible',payload:body,
+    headers:{cookie:'agentmanager_session='+createSession(other.id)}});
+  expect(denied.statusCode).toBe(404);
+});

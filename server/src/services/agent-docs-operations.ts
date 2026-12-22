@@ -257,7 +257,7 @@ const entries = [
     ['POST /api/settings/statusline/uninstall', '卸载平台命令行状态栏'],
     ['GET /api/notifications', '查看自己的平台通知列表', 'Query: filter=pending|unread|all, project_id?, before?'],
     ['POST /api/notifications/read', '标记指定平台通知已读', 'Body: ids[], through_id?, project_id?'],
-    ['POST /api/notifications/read-visible', '标记当前可见平台通知已读', 'Body: session_id, native_id, message_ids[], question_ids[]'],
+    ['POST /api/notifications/read-visible', '标记当前可见平台通知已读，含定时任务程序结果已读', 'Body: session_id, native_id (current binding, null only for unbound program-only reads), message_ids[], question_ids[], optional program_run_ids[] for the visible card and collapsed runs. Up to 200 IDs per array. Owner only. Returns {ok:true}, 400 invalid input, 404 inaccessible or stale session.'],
     ['POST /api/notifications/dismiss', '忽略指定平台通知', 'Body: ids[], through_id?, project_id?'],
     ['GET /api/notifications/preferences', '查看自己的平台通知偏好'],
     ['PUT /api/notifications/preferences', '保存自己的平台通知偏好', 'Body: muted_project_ids[]'],

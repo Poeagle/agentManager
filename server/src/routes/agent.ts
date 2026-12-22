@@ -137,7 +137,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.174.0',
+    version:'3.175.0',
     updatedAt:'2026-12-22',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -716,7 +716,7 @@ export function getAgentApiContract() {
         method: 'GET',
         path: '/api/scheduled-tasks/program-results',
         keywords:['查看程序执行结果','渠道程序结果','程序结果消息','程序卡片'],
-        description:'Read the program timeline for an owned project agent or Channels session. Requires target write access and terminal access to each execution project. One card per invocation, updated in place. Read stage logs by run_id.',
+        description:'Read the program timeline for an owned project agent or Channels session. Requires target write access and terminal access to each execution project. Returns every invocation, updated in place. The conversation shows only the newest of consecutive runs of the same task. Read stage logs by run_id.',
         request:{session_id:{type:'string',required:true},before:{type:'integer',required:false,description:'Cursor from the previous page.'}},
         response:{messages:'Up to 30 program results with task_id, id (run ID), trigger, scheduled_for, started_at, status, name, published_at, result, analysis',before:'Earlier page cursor or null'},
       },

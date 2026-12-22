@@ -146,18 +146,20 @@ export function markNotificationsRead(userId:string,ids:number[],throughId?:numb
   notificationChanged(userId);
 }
 
-/** Clear only exact visible identities in the user's current native session. */
-export function markVisibleNotifications(userId:string,sessionId:string,nativeId:string,messageIds:string[],questionIds:string[]):boolean {
+/** Native messages follow the current binding. Program runs stay on the agent across resets. */
+export function markVisibleNotifications(userId:string,sessionId:string,nativeId:string|null,messageIds:string[],questionIds:string[],programRunIds:string[]=[]):boolean {
   const session=notificationSession(sessionId);
   if(!session||nativeConversationId(session)!==nativeId||!canReadNotifications(session,userId))return false;
   const messages=[...new Set(messageIds)],questions=[...new Set(questionIds)].map(id=>'question:'+id);
-  if(!messages.length&&!questions.length)return true;
+  const programs=[...new Set(programRunIds)].map(id=>'program:'+id);
+  if(!messages.length&&!questions.length&&!programs.length)return true;
   const placeholders=(values:string[])=>values.length?values.map(()=>'?').join(','):'NULL';
   const now=new Date().toISOString();
   const result=getDb().prepare(`UPDATE notifications SET read_at=COALESCE(read_at,?),dismissed_at=COALESCE(dismissed_at,?),updated_at=?
-    WHERE user_id=? AND session_id=? AND native_id=? AND (read_at IS NULL OR dismissed_at IS NULL)
-    AND (message_id IN (${placeholders(messages)}) OR source_id IN (${placeholders(questions)}))`)
-    .run(now,now,now,userId,sessionId,nativeId,...messages,...questions);
+    WHERE user_id=? AND session_id=? AND (read_at IS NULL OR dismissed_at IS NULL)
+    AND ((native_id=? AND (message_id IN (${placeholders(messages)}) OR source_id IN (${placeholders(questions)})))
+      OR source_id IN (${placeholders(programs)}))`)
+    .run(now,now,now,userId,sessionId,nativeId,...messages,...questions,...programs);
   if(result.changes)notificationChanged(userId);
   return true;
 }

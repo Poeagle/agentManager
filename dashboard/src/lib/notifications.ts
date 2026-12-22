@@ -16,7 +16,7 @@ export interface NotificationPage {
 }
 export const notificationApi={
   list:()=>fetchJSON<NotificationPage>('/notifications'),
-  readVisible:(input:{session_id:string;native_id:string;message_ids:string[];question_ids:string[]})=>fetchJSON<{ok:boolean}>('/notifications/read-visible',{method:'POST',body:JSON.stringify(input)}),
+  readVisible:(input:{session_id:string;native_id:string|null;message_ids:string[];question_ids:string[];program_run_ids?:string[]})=>fetchJSON<{ok:boolean}>('/notifications/read-visible',{method:'POST',body:JSON.stringify(input)}),
   read:(input:{ids?:number[];through_id?:number;project_id?:string})=>fetchJSON<{ok:boolean}>('/notifications/read',{method:'POST',body:JSON.stringify(input)}),
 };
 export interface ConversationFocus {messageId?:string|null;sourceId?:string;nativeId:string;requestId:number;view?:'chat'|'terminal';errorBody?:string}

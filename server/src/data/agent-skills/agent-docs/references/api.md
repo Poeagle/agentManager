@@ -35,6 +35,18 @@ JSON
 
 写操作及其状态查询使用同一响应结构。外层有 `request_id`、`state` 和 `result`。超时先查原请求。请求还在进行或结论未知时等待证据。已找到同一请求时平台会返回已记录的结果。相同请求 ID 对应不同请求时返回 HTTP 409。权限、限额以及单个接收方拒绝的处理见相应操作参考。
 
+## 程序结果已读
+
+用 `GET /api/notifications` 和 `query.filter=unread` 核对本人未读。定时程序通知的 `source_id` 为 `program:<运行 ID>`。运行 ID 也可从 `GET /api/scheduled-tasks/program-results` 返回的 `messages[].id` 获取。对话只显示连续同一任务的最新卡片，接口仍逐次返回。
+
+页面在前台看到结果卡片时自动标记该组已完成的运行。需要按用户要求标记时，搜索「程序结果已读」，按实际看到的结果传入运行 ID。每个数组最多 200 个标识。使用当前原生绑定，只有尚未绑定的 agent 单独标记程序结果时才传 `native_id: null`。示例使用 `platform_api.call`。
+
+```json
+{"action":"call","endpoint_id":"POST /api/notifications/read-visible","request_id":"seen-runs-1","body":{"session_id":"agent ID","native_id":"当前原生 ID","message_ids":[],"question_ids":[],"program_run_ids":["运行 ID"]}}
+```
+
+返回 `ok: true` 后重新查询未读列表。参数不合法返回 400。非本人会话、不可访问或绑定已变更返回 404。
+
 ## 项目任务
 
 用 `projects.list` 确认项目 ID。`GET /api/tasks` 读取有权访问的最近 50 条待办。把 `project_id` 和可选的 `status` 放在 `query`，两者同时传入时都参与筛选。项目不可访问时返回空列表。

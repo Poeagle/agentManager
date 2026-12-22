@@ -443,3 +443,28 @@ describe('automatic conversation tab titles',()=>{
     } finally {model.mockRestore();}
   });
 });
+
+it('reads only visible scheduled program runs across native resets, including unbound agents',async()=>{
+  const session=notificationSession('s')!;
+  for(const run of ['failed','success','offscreen']){
+    putNotification(session,{kind:run==='failed'?'error':'result',state:'info',source_id:'program:'+run,title:'巡检',body:run});
+  }
+  putNotification(session,{kind:'question',state:'pending',source_id:'question:failed',title:'确认',body:'继续吗'});
+  const post=(token:string,payload:object)=>app.inject({method:'POST',url:'/api/notifications/read-visible',headers:{cookie:token},payload});
+  const payload={session_id:'s',native_id:'opaque/thread',message_ids:[],question_ids:[],program_run_ids:['failed','failed']};
+  expect((await post(otherCookie,payload)).statusCode).toBe(404);
+  expect((await post(cookie,{...payload,native_id:'stale'})).statusCode).toBe(404);
+  expect((await post(cookie,{...payload,program_run_ids:['']})).statusCode).toBe(400);
+  expect((await post(cookie,{...payload,program_run_ids:Array(201).fill('failed')})).statusCode).toBe(400);
+  expect(listNotifications(owner).unread).toBe(4);
+  expect((await post(cookie,payload)).statusCode).toBe(200);
+  expect(listNotifications(owner).notifications.map(n=>n.source_id)).toEqual(['question:failed','program:offscreen','program:success']);
+  getDb().prepare("UPDATE sessions SET native_session_id=NULL WHERE id='s'").run();
+  const unbound={...payload,native_id:null,program_run_ids:['success']};
+  expect((await post(cookie,{...unbound,question_ids:['failed']})).statusCode).toBe(400);
+  expect((await post(cookie,unbound)).statusCode).toBe(200);
+  expect(listNotifications(owner)).toMatchObject({unread_by_project:{p:1},unread_by_session:{s:1},notifications:[{source_id:'program:offscreen'}]});
+  getDb().prepare("UPDATE sessions SET native_session_id='new' WHERE id='s'").run();
+  expect((await post(cookie,{...payload,native_id:'new',program_run_ids:['offscreen']})).statusCode).toBe(200);
+  expect(listNotifications(owner)).toMatchObject({unread_by_session:{},unread_by_project:{}});
+});

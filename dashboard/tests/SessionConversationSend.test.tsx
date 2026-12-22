@@ -1498,3 +1498,21 @@ describe('conversation send transaction', () => {
     expect(editor.textContent?.replaceAll('\u200b', '')).toBe('前文note.txt后文'); expect(upload).toHaveBeenCalledOnce();
   });
 });
+
+it.each(['codex','claude'] as const)('shows only the last adjacent scheduled run per task in %s',async agent=>{
+  const at=(n:number)=>new Date(Date.UTC(2026,10,20,1,n)).toISOString();
+  const run=(n:number,task='A')=>({
+    id:'run-'+n,name:'巡检',task_id:task,started_at:at(n),published_at:at(n),finished:at(n),status:'success' as const,
+    result:{summary:'完成',content:[],level:'info',duration_ms:1,exit_code:0},
+  });
+  vi.spyOn(api.scheduledTasks,'results').mockResolvedValue({messages:[run(7),run(6),run(5,'B'),run(4),run(2),run(1)],before:null});
+  const baseline=await api.agent.conversation(session.id);
+  vi.mocked(api.agent.conversation).mockResolvedValue({...baseline,messages:[
+    {id:'split',role:'user',text:'正常对话',timestamp:at(3)},
+  ]});
+  const view=await mount({...session,mode:'session',cli_type:agent,native_session_id:'native'});
+  await screen.findByText('正常对话');
+  const cards=await screen.findAllByRole('article',{name:'程序结果 巡检'});
+  expect(cards.map(card=>card.querySelector('time')?.dateTime)).toEqual([2,4,5,7].map(at));
+  view.unmount();
+});

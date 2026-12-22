@@ -268,6 +268,7 @@ for (const agent of ['codex', 'claude']) {
       await create.getByLabel('任务名称').fill('自动检查');
       await create.getByLabel('执行方式').selectOption('program');
       await create.getByRole('tab',{name:'任务编排'}).click();
+      await create.getByLabel('站内通知').selectOption('always');
       await create.getByLabel('程序来源').selectOption('source');
       await create.getByRole('button',{name:'编辑代码'}).click();
       await page.getByLabel('程序代码').fill(`import json
@@ -301,10 +302,17 @@ print(json.dumps({
       const base='/api/scheduled-tasks/'+program.id;
       try {
         expect((await page.request.patch(base,{data:{enabled:false,start_conditions:null,daily_stop_conditions:null}})).ok()).toBeTruthy();
+        const notices=async()=> (await (await page.request.get('/api/notifications?project_id='+project.id)).json());
+        // Hold acknowledgements across both runs so the collapsed card has two unread receipts.
+        const readPath='**/api/notifications/read-visible';
+        await page.route(readPath,route=>route.request().postDataJSON().program_run_ids
+          ? route.fulfill({json:{ok:true}}) : route.continue());
         const executed=await page.request.post(base+'/run');
         expect(executed.ok(),await executed.text()).toBeTruthy();
         const result=chat.getByRole('article',{name:'程序结果 自动检查'});
         await expect(result.getByTitle('发现异常')).toBeVisible();
+        await expect.poll(notices).toMatchObject({unread_by_session:{[session.id]:1}});
+        const firstTime=await result.locator('time').getAttribute('datetime');
         await expect(result).not.toContainText('指标预警');
         await expect(result.getByRole('button')).toHaveCount(1);
         await expect(result.getByRole('cell',{name:'94'})).toHaveCount(0);
@@ -381,10 +389,19 @@ print(json.dumps({
         page.once('dialog', dialog => dialog.accept());
         await log.getByRole('button', { name: '重新执行' }).click();
         await expect(log).toHaveCount(0);
-        await expect(result).toHaveCount(2);
-        await expect(result.last().getByTitle('发现异常')).toBeVisible();
+        await expect(result.locator('time')).not.toHaveAttribute('datetime',firstTime!);
+        await expect(result).toHaveCount(1);
+        await expect(result.getByTitle('发现异常')).toBeVisible();
+        await expect.poll(notices).toMatchObject({unread_by_project:{[project.id]:2},unread_by_session:{[session.id]:2}});
+        const latestTime=await result.locator('time').getAttribute('datetime');
+        await page.unroute(readPath);
         await page.reload();
-        await expect(result).toHaveCount(2);
+        await expect(result).toHaveCount(1);
+        await expect(result.locator('time')).toHaveAttribute('datetime',latestTime!);
+        await result.scrollIntoViewIfNeeded();
+        await expect.poll(async()=> (await notices()).unread_by_session[session.id]??0).toBe(0);
+        expect((await notices()).unread_by_project[project.id]??0).toBe(0);
+        await expect(page.locator('.notification-tab-count')).toHaveCount(0);
         await expect(chat.getByLabel('程序运行历史')).toHaveCount(0);
         await scheduleButton.click();
         await schedules.getByRole('button', { name: '编辑 自动检查', exact: true }).click();

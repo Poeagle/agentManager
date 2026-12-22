@@ -512,10 +512,12 @@ function ResultBody({ run }: { run: ResultRun }) {
 
 export function ProgramCard({
   run,
+  runIds,
   onQuote,
   manage,
 }: {
   run: ProgramMessage;
+  runIds?: string[];
   onQuote?: (value: string) => void;
   manage: boolean;
 }) {
@@ -551,7 +553,7 @@ export function ProgramCard({
     onQuote?.((analyze ? '请分析以下程序结果，如需详情请按运行 ID 读取记录。\n' : '') + ref + '\n');
   }
   return (
-    <article className="session-chat-sourced" aria-label={'程序结果 ' + run.name}>
+    <article className="session-chat-sourced" aria-label={'程序结果 ' + run.name} data-program-run-ids={JSON.stringify(runIds)}>
       <ConversationDialogCard
         title={'执行日志 · ' + run.name}
         triggerLabel={`查看执行详情 ${run.name} · ${state} · ${timestamp}`}
