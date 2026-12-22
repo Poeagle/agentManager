@@ -37,6 +37,7 @@ import {getAgent} from '../src/services/agents/index.js';
 import {sessionPlatformTools} from '../src/services/agents/session.js';
 import {AgentAccountHandoffError,AgentQueueOccupiedError,AgentQuotaExhaustedError} from '../src/services/agents/submission.js';
 import { createTestDatabase } from './helpers/database.js';
+import {saveEngineHistory} from '../src/services/engine-transfer.js';
 import {parseBriefContext} from '../src/shared/conversation-brief.js';
 import {rememberInputSource} from '../src/services/conversation-input-links.js';
 
@@ -449,6 +450,36 @@ describe('scheduled task API', () => {
     }});
     expect(task.statusCode).toBe(200);
     expect(task.json().task).toMatchObject({project_id:'project-1',target_session_id:'schedule-tab',schedule_kind:'interval'});
+  });
+
+  it.each(['claude', 'codex'])('delivers the first scheduled input after transfer to %s before native history exists', async agent => {
+    const native = '019ff001-1111-7111-8111-111111111111';
+    const session = {id:'transfer-tab', project_id:'project-1', created_by_user_id:ownerId, status:'running',
+      mode:'session', cli_type:agent, native_session_id:native};
+    const db = getDb();
+    db.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,native_session_id,created_by_user_id)
+      VALUES ('transfer-tab','project-1','Work','running','session',?,?,?)`).run(agent, native, ownerId);
+    manager.getSession.mockReturnValue(session);
+    readHistory.mockResolvedValue({available:false, messages:[], has_more:false, reset:false, generation:null});
+    const submit = vi.spyOn(getAgent(agent).input, 'submit').mockResolvedValue(true);
+    const created = await app.inject({method:'POST', url:'/api/scheduled-tasks', headers:{cookie}, payload:{
+      project_id:'project-1', name:'巡检', prompt:'检查部署', schedule_kind:'daily', schedule_value:'09:00',
+      target_type:'existing', target_session_id:session.id,
+    }});
+    const run = async () => (await app.inject({method:'POST', url:`/api/scheduled-tasks/${created.json().task.id}/run`, headers:{cookie}})).json().run;
+    saveEngineHistory(session.id, native, JSON.stringify({role:'user', text:'上次巡检'}), 'Previous', 'full');
+    readHistory.mockResolvedValueOnce({available:true, has_more:true, reset:false, generation:'source',
+      messages:[{id:'later', role:'user', text:'后续输入', timestamp:null}]});
+    expect(await run()).toMatchObject({status:'failed', error:expect.stringContaining('无法读取原会话历史')});
+    expect(submit).not.toHaveBeenCalled();
+    expect(await run()).toMatchObject({status:'success', sessionId:session.id});
+    expect(submit.mock.calls[0][0].nativeId).toBe(native);
+    expect(submit.mock.calls[0][1]).toBe('检查部署');
+    db.prepare(`INSERT INTO conversation_input_links(session_id,native_id,client_id,input_hash,after_offset)
+      VALUES(?,?,?,?,0)`).run(session.id, native, 'accepted', 'hash');
+    expect(await run()).toMatchObject({status:'failed', error:expect.stringContaining('无法读取原会话历史')});
+    expect(submit).toHaveBeenCalledOnce();
+    expect(manager.newSessionConversation).not.toHaveBeenCalled();
   });
 
   it.each(['codex','claude'])('starts a fresh %s conversation with brief history before submitting a scheduled input',async(agent)=>{

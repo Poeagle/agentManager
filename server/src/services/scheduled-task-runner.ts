@@ -15,6 +15,7 @@ import * as sessionManager from './session-manager.js';
 import {isWithinDailyWindow,nextScheduledAt,type ScheduleKind} from './schedule.js';
 import {rememberConversationInput,rememberInputSource,bindInputSourceMessage,linkConversationInputs,rememberInputHandoffAccounts} from './conversation-input-links.js';
 import {decorateConversationAttachments} from './conversation-attachments.js';
+import {hasPendingEngineHistory} from './engine-transfer.js';
 import {readConversation} from './conversation-reader.js';
 import {prepareBriefSend} from '../shared/conversation-brief.js';
 import {readAgentRuntime,sessionAgentHost,sessionAgentContext} from './agents/session.js';
@@ -407,9 +408,14 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string): 
   if (task.project_id !== null && nativeId && !followUp) {
     const adapter=agentForSession(current);
     const binding={...current,cli_type:current.cli_type??null,codex_session_id:current.codex_session_id??null,claude_session_id:current.claude_session_id??null,project_path:sessionAgentContext(current).projectPath??null};
+    let firstPage = true;
     const prepared=await prepareBriefSend(session.id,nativeId,{input:prompt},async({before,limit})=>{
       const page=await readConversation(binding,{before,limit:Number(limit),plainText:true,includeGeneratedImages:true});
-      return {...page,session_id:session.id,native_id:nativeId,messages:decorateConversationAttachments(session.id,linkConversationInputs(session.id,nativeId,page.messages))};
+      // The target engine consumes imported context on its first input, before a transcript exists.
+      const pendingTransfer = firstPage && !page.available && !page.has_more && !page.messages.length &&
+        hasPendingEngineHistory(session.id, nativeId);
+      firstPage = false;
+      return {...page,available:page.available || pendingTransfer,session_id:session.id,native_id:nativeId,messages:decorateConversationAttachments(session.id,linkConversationInputs(session.id,nativeId,page.messages))};
     },{allowEmpty:true});
     if(prepared.input!==prompt){
       await assertStartConditions(task);

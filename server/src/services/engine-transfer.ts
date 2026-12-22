@@ -61,6 +61,11 @@ export function readEngineHistory(sessionId: string, nativeId: string) {
   return row && readArchiveSnapshot(row.history, `engine-transfer:${nativeId}`);
 }
 
+export function hasPendingEngineHistory(sessionId: string, nativeId: string, inherited = readEngineHistory(sessionId, nativeId)) {
+  return inherited !== undefined && !getDb().prepare(
+    'SELECT 1 FROM conversation_input_links WHERE session_id=? AND native_id=? LIMIT 1').get(sessionId, nativeId);
+}
+
 // A fresh managed session can have imported history before its first native message exists.
 function inheritedMessages(history: string): BriefMessage[] {
   const prefix = parseBriefContext(history);
@@ -84,8 +89,7 @@ export async function prepareEngineHistory(context: AgentContext, mode: EngineTr
       claude_session_id:session.claude_session_id ?? null, codex_session_id:session.codex_session_id ?? null},
       {before, limit: Number(limit), plainText: true, includeGeneratedImages: true });
     const messages = decorateConversationAttachments(sessionId, linkConversationInputs(sessionId, nativeId, page.messages));
-    if (!page.available && !before && inherited !== undefined && !getDb().prepare(
-      'SELECT 1 FROM conversation_input_links WHERE session_id=? AND native_id=? LIMIT 1').get(sessionId,nativeId)) {
+    if (!page.available && !before && inherited !== undefined && hasPendingEngineHistory(sessionId, nativeId, inherited)) {
       return {...page,available:true,session_id:sessionId,native_id:nativeId,messages};
     }
     return {...page, session_id: sessionId, native_id: nativeId, messages};
