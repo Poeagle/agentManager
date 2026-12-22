@@ -192,8 +192,9 @@ for (const agent of ['codex', 'claude']) {
         await expect(handoffCard).toBeVisible();
         const handoffBounds = (await handoffCard.boundingBox())!;
         const scheduledBounds = (await card.boundingBox())!;
-        expect(Math.abs(handoffBounds.x + handoffBounds.width - scheduledBounds.x - scheduledBounds.width)).toBeLessThan(2);
         const feedBounds = (await chat.locator('.session-chat-feed').boundingBox())!;
+        expect(Math.abs(scheduledBounds.x - feedBounds.x)).toBeLessThan(2);
+        expect(Math.abs(handoffBounds.x + handoffBounds.width - feedBounds.x - feedBounds.width)).toBeLessThan(2);
         expect(Math.max(handoffBounds.width, scheduledBounds.width)).toBeLessThan(feedBounds.width * 0.95);
         expect(await handoffCard.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
         expect(handoffBounds.height).toBeLessThan(34);
@@ -314,6 +315,9 @@ print(json.dumps({
           await page.setViewportSize({width,height:800});
           await result.scrollIntoViewIfNeeded();
           expect(await result.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+          const left = (await chat.locator('.session-chat-feed').boundingBox())!.x;
+          expect(Math.abs((await result.boundingBox())!.x - left)).toBeLessThan(2);
+          await chat.locator('.session-chat-feed').screenshot({path:test.info().outputPath('feed-'+width+'.png')});
           await result.screenshot({path:test.info().outputPath('program-'+width+'.png')});
           const trigger = result.getByRole('button', { name: '查看执行详情 自动检查' });
           await expect(result.getByText('历史记录')).toHaveCount(0);

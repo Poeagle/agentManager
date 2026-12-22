@@ -1031,6 +1031,12 @@ test('composes a timed program with a task-defined JSON result and a rendered AI
       const meta = card.locator('.conversation-card-meta');
       expect(await meta.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
       await expect(card.getByTitle('执行成功')).toBeInViewport({ratio:1});
+      const left = (await chat.locator('.session-chat-feed').boundingBox())!.x;
+      expect(Math.abs((await card.boundingBox())!.x - left)).toBeLessThan(2);
+      const aiStage = chat.locator('[data-input-source="scheduled"]').filter({hasText:'DolphinDB Manager 版本交付'});
+      await expect(aiStage).toBeVisible();
+      expect(Math.abs((await aiStage.boundingBox())!.x - left)).toBeLessThan(2);
+      await chat.locator('.session-chat-scroll').screenshot({path:test.info().outputPath('workflow-'+width+'.png')});
       await card.screenshot({path:test.info().outputPath('card-'+width+'.png')});
       await expect(card).not.toContainText('本次交付完成');
       await expect(card).not.toContainText('发布与交付');

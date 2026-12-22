@@ -786,6 +786,9 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
 .session-chat-sourced {
   width: fit-content;
   max-width: min(85%, 36rem);
+}
+/* Program results and scheduled AI messages share the reply side. */
+.session-chat-sourced[data-input-source]:not([data-input-source="scheduled"]) {
   margin-left: auto;
 }
 .session-chat-sourced .conversation-card-meta:has(time) {flex-shrink:0;}
