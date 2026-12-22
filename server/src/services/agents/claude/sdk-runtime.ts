@@ -42,6 +42,7 @@ import { PendingKnowledgeNotices, renderKnowledgeChanges, type KnowledgeNoticeBa
 
 type Listener = (frame: AgentStreamSnapshot) => void;
 type Pending = {
+  turnNotice?: import('../types.js').AgentTurnNotice;
   text: string;
   clientId?: string;
   attachments: ConversationAttachment[];
@@ -290,17 +291,19 @@ class ClaudeRuntime {
     this.sentPlatformNotices = platformTurnNotices(prefix);
   }
 
-  private appendKnowledgeUpdate(input: SDKUserMessage) {
+  private appendKnowledgeUpdate(input: SDKUserMessage, pending: Pending) {
+    const notice=pending.turnNotice?.();
     const notices = platformTurnNotices(this.platformInstructions ?? '');
     const batch = this.knowledgeUpdates.snapshot();
     const changes = renderKnowledgeChanges(batch);
     const snapshot = notices === this.sentPlatformNotices ? '' : notices;
-    if (!snapshot && !changes) return;
+    if (!snapshot && !changes && !notice) return;
     const text = [
       '<octoally_knowledge_update>',
       snapshot && 'Platform context update. This snapshot replaces the earlier shared memory and shared Skill catalogs. Read current entries before using saved knowledge.',
       snapshot,
       changes,
+      notice?.text,
       '</octoally_knowledge_update>',
     ].filter(Boolean).join('\n');
     const content = input.message.content;
@@ -311,6 +314,7 @@ class ClaudeRuntime {
     return () => {
       this.sentPlatformNotices = notices;
       this.knowledgeUpdates.acknowledge(batch);
+      notice?.acknowledge();
     };
   }
 
@@ -446,6 +450,7 @@ class ClaudeRuntime {
     userId?: string,
     afterCurrentTurn = false,
     immediate = false,
+    turnNotice?: import('../types.js').AgentTurnNotice,
   ): Promise<boolean | "queued"> {
     requireAcceptingWork();
     if (afterCurrentTurn && this.hasQueuedFollowUp()) throw new AgentQueueOccupiedError();
@@ -455,6 +460,7 @@ class ClaudeRuntime {
       : undefined;
     const resolvedUserId = userId ?? uuid ?? randomUUID();
     const pending: Pending = {
+      turnNotice,
       text,
       clientId,
       attachments,
@@ -472,7 +478,7 @@ class ClaudeRuntime {
         const message = await userMessage(pending, this.id);
         requireAcceptingWork();
         if (this.input !== input || this.active !== active) throw Error('Claude query changed');
-        const sent = this.appendKnowledgeUpdate(message);
+        const sent = this.appendKnowledgeUpdate(message,pending);
         input.push(message);
         sent?.();
         this.submitted.push(pending);
@@ -1397,7 +1403,7 @@ class ClaudeRuntime {
         ...(resume ? { resume: this.id } : { sessionId: this.id }),
       };
       this.currentInputUuid = currentInput.uuid;
-      const sent = this.appendKnowledgeUpdate(currentInput);
+      const sent = this.appendKnowledgeUpdate(currentInput,pending);
       input.push(currentInput);
       const conversation = query({ prompt: input, options });
       sent?.();

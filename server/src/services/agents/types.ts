@@ -298,6 +298,8 @@ export interface AgentSession {
   parent_session_id?: string | null;
   status?: string;
 }
+// Only acknowledge after the native context has accepted the notice.
+export type AgentTurnNotice = () => {text:string; acknowledge():void} | undefined;
 export interface AgentContext {
   /** State subscribers skip token-only updates; legacy snapshot consumers remain supported. */
   streamFormat?: "incremental" | "snapshot" | "state";

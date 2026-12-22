@@ -44,6 +44,8 @@ def parse_args():
     for command in ("read-scheduled-task", "scheduled-task-runs"):
         tasks = commands.add_parser(command)
         tasks.add_argument("task_id")
+        if command == "scheduled-task-runs":
+            tasks.add_argument("--run-id")
     commands.add_parser("write-scheduled-task", help="Read a create (prompt or program), update or run JSON request from stdin; omit target to use the sender, set program.execution_project_id for Channels programs. Daily schedule_value: 09:00,13:30,17:00. Weekly: 1,3@09:00,13:30")
     memory = commands.add_parser("read-tab-memory", help="Read archived public dialogue from the current agent")
     search_pattern = memory.add_mutually_exclusive_group()
@@ -213,6 +215,8 @@ def make_request(args):
         route = "/scheduled-tasks/" + quote(args.task_id, safe="")
         if command == "scheduled-task-runs":
             route += "/runs"
+            if args.run_id:
+                query = {"run_id": args.run_id}
     elif command == "read-tab-memory":
         route = "/memory"
         filters = {"q": args.query, "regex": args.regex, "from": args.from_date, "to": args.to_date,

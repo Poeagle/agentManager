@@ -124,7 +124,7 @@ describe('scheduled task API', () => {
   }
 
   it.each(['claude', 'codex'])('runs a project program for %s without dispatching any model input', async (agent) => {
-    const { request, run, feed } = await program(
+    const { id, request, run, feed } = await program(
       {
         source: `import sys,json,os
 assert "SSH_AUTH_SOCK" not in os.environ
@@ -143,6 +143,16 @@ print(json.dumps(dict(version=1,summary="report",level="warning",content=[dict(t
       content: [{ type: 'file' }, { type: 'text' }],
     });
     expect(await feed()).toMatchObject([{ id: receipt.runId, name: 'Monitor', result: { summary: 'report' } }]);
+    const {programTurnNotice}=await import('../src/services/program-results.js');
+    const context={session:{id:'monitor',created_by_user_id:ownerId,cli_type:agent},nativeId:null,projectPath:null};
+    const load=programTurnNotice(context)!;
+    const notice=load()!;
+    expect(notice.text).toContain('task_id='+id+' run_id='+receipt.runId);
+    expect(notice.text).not.toContain('report');
+    expect(notice.text).toContain('仅在用户提及');
+    expect(programTurnNotice({...context,actorUserId:otherId})).toBeUndefined();
+    notice.acknowledge();
+    expect(load()).toBeUndefined();
     const path = '/files/' + receipt.runId + '/0';
     expect((await request(path)).body).toBe('a b; echo x');
     const other = 'agentmanager_session=' + createAuthSession(otherId);
@@ -197,6 +207,190 @@ with tempfile.NamedTemporaryFile() as f:
     expect(await task.feed()).toMatchObject([{ result: { summary: 'done' } }]);
   });
 
+  it.each(['claude','codex'])('passes stdout to %s and only its completed answer to stdin',async agent=>{
+    const task=await program({runtime:'workflow',steps:[
+      {name:'交付',runtime:'shell',source:`echo '{"released":true,"区间":{"from":"release-facts"},"count":0}'`},
+      {name:'归纳',runtime:'ai',prompt:'写说明 {{previous.status}} {{previous.result}} 上个版本={{previous.result.区间.from}} 数量={{previous.result.count}}',timeout:5},
+      {name:'核验',runtime:'python',source:'import sys; print("checked "+sys.stdin.read())'},
+    ]},agent);
+    const db=getDb();
+    db.prepare("UPDATE sessions SET native_session_id='019ff001-1111-7111-8111-111111111111' WHERE id='monitor'").run();
+    manager.getSession.mockImplementation(id=>db.prepare('SELECT * FROM sessions WHERE id=?').get(id));
+    let emit!:(frame:any)=>void;
+    const close=vi.fn();
+    const adapter=getAgent(agent);
+    vi.spyOn(adapter.stream,'observe').mockImplementation((_,send)=>{emit=send;return Object.assign(close,{respond:vi.fn()});});
+    const submit=vi.spyOn(adapter.input,'submit').mockResolvedValue('queued');
+    const {runId}=(await task.request('/run?background=true','POST')).json().run;
+    await vi.waitFor(()=>expect(submit).toHaveBeenCalledTimes(1));
+    const [,prompt,client_id]=submit.mock.calls[0];
+    expect(prompt).toContain('写说明 success {');
+    expect(prompt).toContain('上个版本=release-facts 数量=0');
+    expect(prompt).toContain(runId);
+    const send=(id:string,busy:boolean,text:string)=>emit({type:'snapshot',busy,stage:busy?'answering':'idle',turn_id:id,
+      messages:[{role:'user',client_id:id,turn_id:id},{role:'assistant',phase:'final',turn_id:id,text}]});
+    send('foreign',false,'ignore');
+    expect((await task.feed())[0].result.steps[1].status).toBe('queued');
+    send(client_id!,true,'partial');
+    expect((await task.feed())[0].result.steps[2].status).toBe('pending');
+    send(client_id!,false,'{"note":"release notes"}');
+    await vi.waitFor(async()=>expect(await task.feed()).toMatchObject([{id:runId,status:'success',result:{
+      summary:'checked {"note":"release notes"}',steps:[{status:'success'},{status:'success'},{status:'success'}]
+    }}]));
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it('runs parallel branches, joins JSON by stage number and isolates failed dependencies', async () => {
+    const branch = (me:string, other:string) => ({
+      name:me, runtime:'shell', depends_on:[], timeout:6,
+      source:`touch ${me}; until test -e ${other}; do sleep .05; done; echo '{"id":"${me}"}'`,
+    });
+    const task=await program({runtime:'workflow',steps:[
+      branch('left','right'),branch('right','left'),
+      {name:'bad',runtime:'shell',depends_on:[],source:'exit 3'},
+      {name:'skip',runtime:'shell',source:'echo invalid'},
+      {name:'join',runtime:'python',depends_on:[1,2],source:`import sys,json; data=json.load(sys.stdin); print(data['1']['id']+data['2']['id'])`},
+    ]});
+    const {runId,status}=await task.run();
+    expect(status).toBe('failed');
+    const detail=(await task.request('/runs?run_id='+runId)).json().runs[0];
+    expect(detail.result.steps.map((s:any)=>s.status)).toEqual(['success','success','failed','skipped','success']);
+    expect(detail.result.steps[4].output.stdout.trim()).toBe('leftright');
+    expect(JSON.parse(detail.result.steps[4].input)).toEqual({1:{id:'left'},2:{id:'right'}});
+    expect((await task.feed())[0].result.steps[4]).not.toHaveProperty('input');
+  });
+
+  it('rejects a cyclic or repeated dependency and accepts long chains', async()=>{
+    const step={runtime:'shell',name:'step',source:'echo {}'};
+    const task=await program({runtime:'workflow',steps:Array(15).fill(step)});
+    for(const depends_on of [[2],[3],[1,1],[0]]){
+      const response=await task.request('','PATCH',{program:{runtime:'workflow',steps:[step,{...step,depends_on}]}});
+      expect(response.statusCode).toBe(400);
+    }
+  });
+
+  it('stops parallel child programs before starting the join',async()=>{
+    const step={runtime:'shell',name:'slow',source:'sleep 30',depends_on:[]};
+    const task=await program({runtime:'workflow',steps:[step,step,{...step,depends_on:[1,2],when:'always'}]});
+    const {runId}=(await task.request('/run?background=true','POST')).json().run;
+    await vi.waitFor(async()=>expect((await task.feed())[0].result.steps[1].status).toBe('running'));
+    expect((await task.request('/stop','POST',{run_id:runId})).statusCode).toBe(200);
+    await vi.waitFor(async()=>expect((await task.feed())[0].result.steps.map((s:any)=>s.status)).toEqual(['stopped','stopped','skipped']));
+  });
+
+  it('blocks non-JSON input to dependent steps',async()=>{
+    const task=await program({runtime:'workflow',steps:[
+      {name:'bad',runtime:'shell',source:'echo oops'},
+      {name:'dependent',runtime:'shell',source:'echo leaked'},
+    ]});
+    expect((await task.run()).status).toBe('failed');
+    expect((await task.feed())[0].result.steps[1].status).toBe('skipped');
+  });
+
+  it('alternates AI and programs and retains the input actually sent to the model',async()=>{
+    const task=await program({runtime:'workflow',steps:[
+      {name:'AI 1',runtime:'ai',prompt:'开始'},
+      {name:'double',runtime:'python',source:`import json,sys; print(json.dumps({'x':json.load(sys.stdin)['x']*2}))`},
+      {name:'AI 2',runtime:'ai',prompt:'收到 {{previous.result.x}}'},
+      {name:'end',runtime:'python',source:`import json,sys; print(json.load(sys.stdin)['x']+1)`},
+    ]});
+    const db=getDb();
+    db.prepare("UPDATE sessions SET native_session_id='019ff001-1111-7111-8111-111111111111' WHERE id='monitor'").run();
+    manager.getSession.mockImplementation(id=>db.prepare('SELECT * FROM sessions WHERE id=?').get(id));
+    let emit!:(frame:any)=>void;
+    const adapter=getAgent('claude');
+    vi.spyOn(adapter.stream,'observe').mockImplementation((_,send)=>{emit=send;return Object.assign(vi.fn(),{respond:vi.fn()});});
+    vi.spyOn(adapter.input,'submit').mockImplementation(async(_,prompt,client_id)=>{
+      emit({type:'snapshot',busy:false,stage:'idle',turn_id:client_id,messages:[
+        {turn_id:client_id,client_id,role:'user'},{turn_id:client_id,role:'assistant',phase:'final',text:prompt.includes('收到 6')?'{"x":7}':'{"x":3}'}
+      ]});
+      return true;
+    });
+    const {runId,status}=await task.run();
+    expect(status).toBe('success');
+    const detail=(await task.request('/runs?run_id='+runId)).json().runs[0];
+    expect(detail.result.steps[2].input).toContain('收到 6');
+    expect(detail.result.steps[3].output.stdout.trim()).toBe('8');
+    expect(JSON.stringify(await task.feed())).not.toContain('收到 6');
+  });
+
+  it('renders task-defined fields even if a business version is 1', async () => {
+    const task = await program({runtime:'workflow',steps:[
+      {name:'检查',runtime:'shell',source:`echo '{"version":1,"build":42}'`},
+    ]});
+    await task.run();
+    expect((await task.feed())[0].result.content).toMatchObject([{ type:'table', rows:[['version','1'],['build','42']] }]);
+  });
+
+  it('cancels only the queued workflow input when stopped', async () => {
+    const task = await program({runtime:'workflow',steps:[
+      {name:'检查',runtime:'ai',prompt:'检查',timeout:10},
+      {name:'结束',runtime:'shell',source:'echo done',when:'always'},
+    ]});
+    const db = getDb();
+    db.prepare("UPDATE sessions SET native_session_id='019ff001-1111-7111-8111-111111111111' WHERE id='monitor'").run();
+    manager.getSession.mockImplementation(id=>db.prepare('SELECT * FROM sessions WHERE id=?').get(id));
+    const adapter = getAgent('claude');
+    const close = vi.fn();
+    vi.spyOn(adapter.stream,'observe').mockReturnValue(Object.assign(close,{respond:vi.fn()}));
+    const submit = vi.spyOn(adapter.input,'submit').mockResolvedValue('queued');
+    const cancel = vi.spyOn(adapter.input,'cancelQueued').mockResolvedValue(undefined);
+    const {runId} = (await task.request('/run?background=true','POST')).json().run;
+    await vi.waitFor(()=>expect(submit).toHaveBeenCalledOnce());
+    expect((await task.request('/stop','POST',{run_id:runId})).statusCode).toBe(200);
+    await vi.waitFor(async()=>expect(await task.feed()).toMatchObject([{status:'stopped',result:{
+      steps:[{status:'stopped'},{status:'skipped'}],
+    }}]));
+    expect(cancel).toHaveBeenCalledWith(expect.anything(),submit.mock.calls[0][2]);
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it('lets the AI report program failure without losing the failed status or original logs',async()=>{
+    const task=await program({runtime:'workflow',steps:[
+      {name:'交付',runtime:'shell',source:`echo '{"version":1,"summary":"blocked","level":"error","trigger_agent":true}';echo private >&2;exit 7`},
+      {name:'汇报',runtime:'ai',when:'always',prompt:'{{previous.status}} {{previous.result}} {{previous.summary}}',timeout:2},
+    ]});
+    const db=getDb();
+    db.prepare("UPDATE sessions SET native_session_id='019ff001-1111-7111-8111-111111111111' WHERE id='monitor'").run();
+    manager.getSession.mockImplementation(id=>db.prepare('SELECT * FROM sessions WHERE id=?').get(id));
+    let emit!:(frame:any)=>void;
+    const adapter=getAgent('claude');
+    vi.spyOn(adapter.stream,'observe').mockImplementation((_,send)=>{emit=send;return Object.assign(vi.fn(),{respond:vi.fn()});});
+    const submit=vi.spyOn(adapter.input,'submit').mockImplementation(async(_,prompt,client_id)=>{
+      emit({type:'snapshot',busy:false,stage:'idle',turn_id:'x',messages:[
+        {turn_id:'x',client_id,role:'user'},{turn_id:'x',role:'assistant',phase:'final',text:'**未交付**'}
+      ]});
+      return true;
+    });
+    const {runId,status}=await task.run();
+    expect(status).toBe('failed');
+    expect(submit.mock.calls[0][1]).toContain('failed {"version":1,"summary":"blocked"');
+    expect(submit.mock.calls[0][1]).not.toContain('private');
+    const detail=(await task.request('/runs?run_id='+runId)).json().runs[0];
+    expect(detail.result.steps[0].output.stderr).toContain('private');
+    expect(detail.result.steps[1].output.content).toEqual([{type:'markdown',text:'**未交付**'}]);
+    expect(JSON.stringify(await task.feed())).not.toContain('private');
+  });
+
+  it('does not submit when a field is absent or a prerequisite fails',async()=>{
+    for(const source of ['echo "{}"','exit 7']){
+      const task=await program({runtime:'workflow',steps:[{name:'检查',runtime:'shell',source},{name:'AI',runtime:'ai',prompt:'{{previous.result.missing}}'}]});
+      expect((await task.run()).status).toBe('failed');
+      expect((await task.feed())[0].result.steps[1].status).toBe(source==='exit 7'?'skipped':'failed');
+      expect(manager.writeToSession).not.toHaveBeenCalled();
+    }
+  });
+
+  it('retains the business reason and rendered steps when release exits nonzero', async () => {
+    const report = {version:1,level:'error',summary:'发布中止，前置检查未通过',content:[
+      {type:'table',columns:['检查项目','状态','结果与依据'],rows:[['前置检查','失败','main 流水线未通过'],['Windows 交付','未执行','前置检查未通过']]}
+    ]};
+    const task = await program({runtime:'shell',source:`echo '${JSON.stringify(report)}'; echo diagnostic >&2; exit 7`});
+    const {runId} = await task.run();
+    expect(await task.feed()).toMatchObject([{id:runId,status:'failed',result:{summary:report.summary,exit_code:7,content:report.content}}]);
+    expect((await task.request('/runs?run_id='+runId)).json().runs[0].stderr).toContain('diagnostic');
+  });
+
   it('distinguishes normal exit, failure, timeout and intentional stop', async () => {
     const task = await program({ runtime: 'shell', source: 'echo failure >&2; exit 7' });
     expect(await task.run()).toMatchObject({ status: 'failed' });
@@ -205,6 +399,7 @@ with tempfile.NamedTemporaryFile() as f:
     expect(await slow.run()).toMatchObject({ status: 'failed', error: '执行超时' });
     const accepted = await slow.request('/run?background=true', 'POST');
     const run_id = accepted.json().run.runId;
+    expect(await slow.feed()).toContainEqual(expect.objectContaining({id:run_id,status:'running'}));
     expect((await slow.request('/run', 'POST')).statusCode).toBe(409);
     expect(
       (await slow.request('/stop', 'POST', { run_id }, 'agentmanager_session=' + createAuthSession(otherId))).statusCode,
@@ -212,11 +407,11 @@ with tempfile.NamedTemporaryFile() as f:
     expect((await slow.request('/stop', 'POST', { run_id })).statusCode).toBe(200);
     await vi.waitFor(async () => expect((await slow.request('/runs')).json().runs[0].status).toBe('stopped'));
   });
-  it('folds consecutive healthy checks, retains anomalies, recovery and full receipts', async () => {
+  it('shows separate cards for consecutive healthy checks, retains anomalies, recovery and full receipts', async () => {
     const task = await program({ runtime: 'node', source: "console.log('healthy')", display: 'merge' });
     await task.run();
     await task.run();
-    expect(await task.feed()).toMatchObject([{ result: { totals: { count: 2 }, summary: 'healthy' } }]);
+    expect(await task.feed()).toMatchObject([1,2].map(()=>({trigger:'manual',scheduled_for:expect.any(String),result:{summary:'healthy'}})));
     for (const level of ['warning', 'info']) {
       const changed = await app.inject({
         method: 'PATCH',
@@ -236,6 +431,7 @@ with tempfile.NamedTemporaryFile() as f:
     expect(await task.feed()).toMatchObject([
       { result: { recovery: true } },
       { result: { level: 'warning' } },
+      { result: { summary: 'healthy' } },
       { result: { summary: 'healthy' } },
     ]);
     expect((await task.request('/runs')).json().runs.length).toBe(4);
@@ -265,6 +461,7 @@ with tempfile.NamedTemporaryFile() as f:
       expect(first.status).toBe('success');
       expect(submit).toHaveBeenCalledTimes(1);
       expect(submit.mock.calls[0][1]).toContain(first.runId);
+      expect(submit.mock.calls[0][1]).not.toContain('review-123');
       expect((await task.feed())[0].analysis).toBe('分析已排队');
       expect(db.prepare('SELECT body FROM notifications WHERE user_id=?').get(ownerId)).toMatchObject({
         body: 'review-123',
@@ -276,20 +473,12 @@ with tempfile.NamedTemporaryFile() as f:
     },
   );
 
-  it('filters silent and healthy checks, releases a single digest at the local boundary and rejects path traversal', async () => {
+  it('publishes every run even for legacy display policies and rejects path traversal', async () => {
     const silent = await program({ source: 'print("hidden")', display: 'silent' });
     const alert = await program({ source: 'print("ok")', display: 'alerts' });
     const digest = await program({ source: 'print("hourly")', display: 'digest' });
     for (const task of [silent, alert, digest, digest]) expect((await task.run()).status).toBe('success');
-    expect(await digest.feed()).toEqual([]);
-    const row = getDb().prepare('SELECT visible_at FROM program_results WHERE visible_at IS NOT NULL').get() as {
-      visible_at: string;
-    };
-    expect(new Date(row.visible_at).getUTCMinutes()).toBe(0);
-    getDb()
-      .prepare("UPDATE program_results SET visible_at='2020-01-01T00:00:00.000Z' WHERE visible_at IS NOT NULL")
-      .run();
-    expect(await digest.feed()).toMatchObject([{ result: { digest: true, totals: { count: 2 } } }]);
+    expect((await digest.feed()).map((r: any) => r.result.summary)).toEqual(['hourly','hourly','ok','hidden']);
     for (const script of ['../escape.py', '/etc/hosts']) {
       expect(
         (

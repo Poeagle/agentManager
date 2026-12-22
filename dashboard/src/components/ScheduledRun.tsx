@@ -1,8 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type ScheduledTask } from '../lib/api';
-import { formatScheduledDate } from '../lib/scheduled-tasks';
-import { programLabels } from './ProgramResults';
+import { formatScheduledDate, programLabels } from '../lib/scheduled-tasks';
 
 export function useRunSchedule(setFormError: (message: string) => void) {
   const queryClient = useQueryClient();

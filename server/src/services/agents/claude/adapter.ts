@@ -175,13 +175,14 @@ export const claudeAdapter: AgentDefinition = {
       if (options?.afterCurrentTurn && !existing) return false;
       const platform = await sessionPlatformTools(context.session, !existing?.hasPlatformKnowledge(agentDocsRecordGuidance(context.session)));
       const prefix = managedPlatformPrefix(context.session.id, nativeId, platform.platformToolInstructions);
+      const notice = (await import('../../program-results.js')).programTurnNotice(context);
       const submit = (runtime: NonNullable<typeof existing>) => {
         saveManagedKnowledgeContext({ ...context, ...platform }, nativeId);
         // The first input can precede the JSONL file, including a queued channel message.
         const userId = clientId && (isUserUuid(clientId) ? clientId : randomUUID());
         if (context.session.id && clientId && userId)
           rememberConversationInputMessage(context.session.id, nativeId, clientId, conversationMessageId('', 'user', userId));
-        return runtime.submit(text, clientId, attachments, userId, options?.afterCurrentTurn, options?.immediate);
+        return runtime.submit(text, clientId, attachments, userId, options?.afterCurrentTurn, options?.immediate, options?.afterCurrentTurn ? undefined : notice);
       };
       if (options?.afterCurrentTurn) {
         existing!.configurePlatformContext(undefined, platform.platformToolEnvironment, platform.platformSkillDirectories ?? [], platform.platformToolInstructions, prefix);

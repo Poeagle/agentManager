@@ -107,7 +107,7 @@ const actionContracts = {
   scheduled_tasks: {
     list: actionFields([], ['project_id', ...Object.keys(listFields)]),
     read: actionFields(['task_id']),
-    runs: actionFields(['task_id']),
+    runs: actionFields(['task_id'], ['run_id']),
     create: actionFields(['request_id', 'task']),
     update: actionFields(['request_id', 'task_id', 'task']),
     run: actionFields(['request_id', 'task_id']),
@@ -206,7 +206,8 @@ const projects = z.strictObject({
   ...listFields,
 });
 const scheduledTasks = z.strictObject({
-  action: actionSchema('scheduled_tasks', 'list filters and paginates schedules. read returns full settings. runs accepts only task_id and returns recent run history. Create defaults to the current agent or bound Channels session. New agents require a project.'),
+  action: actionSchema('scheduled_tasks', 'list filters and paginates schedules. read returns full settings. runs requires task_id. Add run_id to inspect one execution including step results and logs. Create defaults to the current agent or bound Channels session. New agents require a project.'),
+  run_id: tabId.optional().describe('Exact run ID for runs. Omit for recent summaries.'),
   task_id: tabId.optional().describe('Task id from list, required for read, runs, update and run.'),
   project_id: tabId.optional().describe('Project filter for list. Use task.project_id when creating or updating.'),
   ...listFields,
@@ -552,15 +553,15 @@ function agentCapabilityRegistry(call: TabApi) {
     return project_id ? call('GET', `${root}/${project_id}`) : invalid('需要 project_id', ['project_id']);
   });
   register('scheduled_tasks', {
-    description: 'List, inspect or manage scheduled prompts and programs. Omit the target unless the user selects another agent. In Channels, program.execution_project_id selects the workspace without moving the task. Change enabled with update to pause or resume. Use runs for run history and operation to check a write receipt.',
+    description: 'List, inspect or manage scheduled prompts and programs. Omit the target unless the user selects another agent. In Channels, program.execution_project_id selects the workspace without moving the task. Change enabled with update to pause or resume. Use program.runtime=workflow and steps for sequential or parallel program and AI stages. Set depends_on for dependencies. Exchange task-defined JSON. Use runs with task_id and optional run_id for details, operation for a write receipt.',
     inputSchema: scheduledTasks,
     annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  }, ({ action, project_id, task_id, query, limit, offset, request_id, task }) => {
+  }, ({ action, project_id, task_id, run_id, query, limit, offset, request_id, task }) => {
     const root = `${agentDocsApiPath}/scheduled-tasks`;
     if (action === 'list') return call('GET', root, { project_id, q: query, limit, offset });
     if (action === 'operation') return request_id ? call('GET', `${agentDocsApiPath}/operations/${request_id}`) : invalid('需要 request_id', ['request_id']);
     if (action === 'read' || action === 'runs') {
-      return task_id ? call('GET', `${root}/${task_id}${action === 'runs' ? '/runs' : ''}`) : invalid('需要 task_id', ['task_id']);
+      return task_id ? call('GET', `${root}/${task_id}${action === 'runs' ? '/runs' : ''}`, run_id ? {run_id} : undefined) : invalid('需要 task_id', ['task_id']);
     }
     const parsed = scheduledWrite.safeParse({ action, request_id, ...(task_id && {task_id}), ...(task && {task}) });
     return parsed.success ? call('POST', root, undefined, parsed.data) : invalidSchema('定时任务操作参数无效', parsed.error);

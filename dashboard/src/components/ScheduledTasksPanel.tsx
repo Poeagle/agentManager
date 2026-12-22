@@ -1,5 +1,4 @@
 import { LastRun, useRunSchedule } from './ScheduledRun';
-import { ScriptPreview } from './ScriptPreview';
 import { useWorkspaceSessionList } from '../lib/workspace-session-list';
 import { TableActions, TableActionButton } from './table/TableActions';
 import { useTableModel } from './table/use-table-model';
@@ -84,7 +83,7 @@ export function ScheduledTasksPanel({
   };
 
   const visible = tasks.filter(task => [task.name, scopeLabel(task), tabNames.get(task.target_session_id ?? ''), task.program?.script,
-    scheduleDescription(task), scheduledTaskStatus(task)].some(value => value?.toLowerCase().includes(search.trim().toLowerCase())));
+    ...(task.program?.steps??[]).flatMap(s=>[s.name,s.runtime==='ai'?'':s.script]),scheduleDescription(task), scheduledTaskStatus(task)].some(value => value?.toLowerCase().includes(search.trim().toLowerCase())));
   const taskTable = useTableModel(visible, [
     ...(projects ? [{ key: 'project', title: '所属项目', filterMode: 'enum' as const, value: scopeLabel }] : []),
     { key: 'name', title: '任务名称', value: (task) => task.name },
@@ -133,7 +132,8 @@ export function ScheduledTasksPanel({
                 {taskTable.rows.map((task) => {
                   const failed = task.last_status === 'failed';
                   const stopped = !!task.stop_reason;
-                  const dailyPaused = !!task.daily_paused_until && Date.parse(task.daily_paused_until) > Date.now();
+                  const state = scheduledTaskStatus(task);
+                  const dailyPaused = state === '今日暂停';
                   const targetLabel = task.target_type === 'existing'
                     ? tabNames.get(task.target_session_id ?? '') ?? '现有 agent'
                     : `新建 ${task.new_mode === 'terminal' ? 'Terminal' : 'Session'}`;
@@ -142,16 +142,16 @@ export function ScheduledTasksPanel({
                       {projects && <td>{scopeLabel(task)}</td>}
                       <td >
                         <button onClick={() => openEditor(task)} className="block max-w-full truncate text-left font-medium hover:underline" style={{ color: 'var(--accent)' }} title={task.name} aria-label={`查看任务 ${task.name}`}>{task.program?'程序 · ':''}{task.name}</button>
-                        {task.program && <ScriptPreview dialog program={task.program} projectId={task.program.execution_project_id ?? task.project_id ?? undefined}/>}
-                        <LastRun task={task} runId={manual.runs[task.id]} />
-                        {(task.stop_reason || task.last_error || task.waiting_reason || dailyPaused) && <p className="mt-1 truncate text-[10px]" title={task.stop_reason || task.last_error || task.waiting_reason || task.daily_pause_reason || ''} style={{ color: stopped || dailyPaused ? '#f59e0b' : task.last_error ? 'var(--error)' : 'var(--text-muted)' }}>{task.stop_reason || task.last_error || task.waiting_reason || task.daily_pause_reason}</p>}
                       </td>
                       <td ><div className="text-[11px] leading-relaxed">{scheduleDescription(task)}</div><div className="mt-0.5 text-[10px]" style={{ color: 'var(--text-muted)' }}>{task.timezone}</div></td>
                       <td ><div className="truncate text-[11px]" title={targetLabel}>{targetLabel}</div></td>
                       <td >
                           <span className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-medium" style={{ color: task.enabled ? failed ? 'var(--error)' : 'var(--success)' : stopped ? '#f59e0b' : 'var(--text-muted)', background: 'var(--bg-tertiary)' }}>
-                            {scheduledTaskStatus(task)}
+                            {state}
                           </span>
+                        <LastRun task={task} runId={manual.runs[task.id]} />
+                        {(task.stop_reason || task.last_error || task.waiting_reason || dailyPaused) && <p className="mt-1 truncate text-[10px]" title={task.stop_reason || task.last_error || task.waiting_reason || task.daily_pause_reason || ''} style={{ color: stopped || dailyPaused ? '#f59e0b' : task.last_error ? 'var(--error)' : 'var(--text-muted)' }}>{task.stop_reason || task.last_error || task.waiting_reason || task.daily_pause_reason}</p>}
+
                       </td>
                       <td ><time className="whitespace-nowrap font-mono text-[11px] tabular-nums" style={{ color: task.enabled ? 'var(--accent)' : 'var(--text-muted)' }}>
                             {formatScheduledDate(task.next_run_at, task.timezone)}

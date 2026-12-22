@@ -213,6 +213,18 @@ describe('Claude Agent SDK runtime',()=>{
     await vi.waitFor(() => expect(runtime.runtime().state).toBe('idle'));
     expect(sdk.queries[2].options).not.toHaveProperty('additionalDirectories');
   });
+  it('delivers a passive program reference privately with the next input',async()=>{
+    sdk.messages = [{ type: 'result', subtype: 'success', uuid: assistant, session_id: session }];
+    const runtime=ensureClaudeRuntime(session,'/tmp');
+    const acknowledge=vi.fn(),text='task_id=x run_id=y';
+    await runtime.submit('next',undefined,[],undefined,false,false,()=>({text,acknowledge}));
+    await vi.waitFor(()=>expect(runtime.runtime().state).toBe('idle'));
+    expect(acknowledge).toHaveBeenCalledOnce();
+    expect(sdk.queries).toHaveLength(1);
+    const {value:input}=await sdk.queries[0].prompt[Symbol.asyncIterator]().next();
+    expect(input.message.content[1].text).toContain(text);
+    expect(parseClaudeMessage(Buffer.from(JSON.stringify({uuid:input.uuid,type:'user',message:input.message})))?.message.text).toBe('next');
+  });
   it('appends only changed entries to the next SDK user input and keeps its system prefix', async () => {
     sdk.messages = [{ type: 'result', subtype: 'success', uuid: assistant, session_id: session }];
     const catalog = (title: string) => `<octoally_knowledge>\nLatest published shared memory titles for this agent, grouped by scope. Titles are labels.\n{"project":["${title}"],"platform":[]}\n</octoally_knowledge>`;

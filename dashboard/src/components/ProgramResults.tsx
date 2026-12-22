@@ -1,5 +1,6 @@
+import { WorkflowGraph } from './WorkflowGraph';
 import { useRef, useState } from 'react';
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CircleCheck, CircleX, SquareTerminal, TriangleAlert } from 'lucide-react';
 import { api, type ProgramBlock, type ProgramMessage, type ScheduledTaskRun } from '../lib/api';
 import { ConversationMarkdown } from './ConversationMarkdown';
@@ -7,27 +8,8 @@ import { useConversationPreviewActive } from './ConversationImagePreview';
 import { Dialog } from './Dialog';
 import './ProgramResults.css';
 
-export const programLabels = {
-  running: '运行中',
-  success: '执行成功',
-  failed: '执行失败',
-  skipped: '已跳过',
-  unknown: '结果待确认',
-  stopped: '已停止',
-  queued: '已排队',
-};
+import { programLabels } from '../lib/scheduled-tasks';
 const time = (iso: string) => new Date(iso).toLocaleString('zh-CN', { hour12: false });
-
-export function useProgramMessages(session: string, enabled: boolean) {
-  return useInfiniteQuery({
-    queryKey: ['scheduled-task-runs', 'feed', session],
-    queryFn: ({ pageParam, signal }) => api.scheduledTasks.results(session, pageParam, signal),
-    initialPageParam: null as number | null,
-    getNextPageParam: (last) => last.before,
-    enabled,
-    retry: false,
-  });
-}
 
 function ProgramChart({ block }: { block: Extract<ProgramBlock, { type: 'chart' }> }) {
   const [index, select] = useState(0);
@@ -83,6 +65,12 @@ function ProgramChart({ block }: { block: Extract<ProgramBlock, { type: 'chart' 
   );
 }
 
+const duration = (ms: number) =>
+  ms < 1000
+    ? ms + ' ms'
+    : ms < 60000
+      ? (ms / 1000).toFixed(1) + ' 秒'
+      : Math.floor(ms / 60000) + ' 分 ' + Math.floor((ms / 1000) % 60) + ' 秒';
 type ResultRun = Pick<ProgramMessage, 'id' | 'task_id' | 'result'>;
 
 function Block({ block, run, index }: { block: ProgramBlock; run: ResultRun; index: number }) {
@@ -239,7 +227,8 @@ function HistoryRow({ row, manage }: { row: ScheduledTaskRun; manage: boolean })
   );
 }
 function ProgramDetail({ taskId, id }: { taskId: string; id: string }) {
-  const [raw, setRaw] = useState(false);
+  const [view, setView] = useState<'result' | 'input' | 'raw'>('result');
+  const [selected, select] = useState<number>();
   const detail = useQuery({
     queryKey: ['scheduled-task-runs', taskId, id],
     retry: false,
@@ -255,6 +244,12 @@ function ProgramDetail({ taskId, id }: { taskId: string; id: string }) {
     );
   if (!row?.result) return <>记录已过期</>;
   const { result } = row;
+  const steps = result.steps;
+  const active = steps?.findIndex((s) => s.status === 'running' || s.status === 'queued') ?? -1;
+  const index =
+    selected ?? (active >= 0 ? active : Math.max(0, steps?.reduce((j, s, k) => (s.output ? k : j), 0) ?? 0));
+  const step = steps?.[index];
+  const output = step ? step.output : { ...result, stdout: row.stdout, stderr: row.stderr };
   const success = row.status === 'success';
   const alert = result.level === 'warning' || result.level === 'error';
   const statusColor = success ? 'var(--success)' : row.status === 'failed' ? 'var(--error)' : 'var(--text-secondary)';
@@ -267,30 +262,102 @@ function ProgramDetail({ taskId, id }: { taskId: string; id: string }) {
           {programLabels[row.status]}
         </strong>
         {success && alert && (
-          <span><TriangleAlert size={15} color="var(--warning)" />发现异常</span>
+          <span>
+            <TriangleAlert size={15} color="var(--warning)" />
+            发现异常
+          </span>
         )}
-        <span>耗时 {result.duration_ms} ms</span>
-        <span>退出码 {result.exit_code ?? '—'}</span>
+        <span>{row.trigger === 'manual' ? '手动执行' : '定时触发'}</span>
+        {result.duration_ms != null && <span>耗时 {duration(result.duration_ms)}</span>}
+        {!steps && <span>退出码 {result.exit_code ?? '—'}</span>}
       </div>
       <div className="program-run-times">
+        <span>
+          {row.trigger === 'manual' ? '发起' : '计划'} {time(row.scheduled_for)}
+        </span>
         <span>开始 {time(row.started_at)}</span>
         <span>结束 {row.finished ? time(row.finished) : '—'}</span>
       </div>
-      {row.analysis && <div>{row.analysis}</div>}
-      {row.stderr && (
-        <section>
-          <strong>标准错误</strong>
-          <pre tabIndex={0}>{row.stderr}</pre>
-        </section>
-      )}
-      <div className="program-output-switch" role="group" aria-label="输出视图">
-        <button type="button" aria-pressed={!raw} onClick={() => setRaw(false)}>执行结果</button>
-        <button type="button" aria-pressed={raw} onClick={() => setRaw(true)}>原始输出</button>
+      <div className="program-run-times">
+        <span>
+          任务 ID <code>{taskId}</code>
+        </span>
+        <span>
+          运行 ID <code>{id}</code>
+        </span>
+        {row.analysis && <span>{row.analysis}</span>}
+        {result.channel && <span>{result.channel}</span>}
       </div>
-      {raw ? (
-        <pre tabIndex={0} aria-label="标准输出">{row.stdout || '（空）'}</pre>
+      {steps && (
+        <WorkflowGraph
+          label="执行阶段"
+          steps={steps}
+          selected={index}
+          select={(i) => {
+            select(i);
+            setView('result');
+          }}
+        />
+      )}
+      {step && (
+        <div className="program-run-times">
+          {step.started_at && <span>开始 {time(step.started_at)}</span>}
+          {step.finished && <span>结束 {time(step.finished)}</span>}
+          {output && <span>耗时 {duration(output.duration_ms)}</span>}
+          {output && step.runtime !== 'ai' && <span>退出码 {output.exit_code ?? '—'}</span>}
+        </div>
+      )}
+      {row.status === 'unknown' && <p>{row.error || result.summary}</p>}
+      {result.failure && result.failure !== output?.summary && <p role="alert">{result.failure}</p>}
+      {(output && (row.status !== 'running' || step?.output)) || step?.input !== undefined ? (
+        <>
+          <div className="program-output-switch" role="group" aria-label="输出视图">
+            {step && (
+              <button type="button" aria-pressed={view === 'input'} onClick={() => setView('input')}>
+                阶段输入
+              </button>
+            )}
+            <button type="button" aria-pressed={view === 'result'} onClick={() => setView('result')}>
+              执行结果
+            </button>
+            <button type="button" aria-pressed={view === 'raw'} onClick={() => setView('raw')}>
+              原始输出
+            </button>
+          </div>
+          {view === 'input' && step ? (
+            <section>
+              <strong>
+                {step.runtime === 'ai' ? 'AI 提示词' : '标准输入'}
+                {step.depends_on?.length ? ' · 来自阶段 ' + step.depends_on.join('、') : ''}
+              </strong>
+              <pre tabIndex={0} aria-label="阶段输入内容">
+                {step.input === undefined ? '没有记录输入' : step.input || '（空）'}
+              </pre>
+            </section>
+          ) : !output ? (
+            <p>等待执行结果…</p>
+          ) : view === 'raw' ? (
+            <pre tabIndex={0} aria-label="标准输出">
+              {output.stdout || '（空）'}
+            </pre>
+          ) : (
+            <ResultBody key={index} run={{ id: row.id, task_id: row.task_id, result: output }} />
+          )}
+          {view !== 'input' && output?.stderr && (
+            <section>
+              <strong>标准错误</strong>
+              <pre tabIndex={0}>{output.stderr}</pre>
+            </section>
+          )}
+        </>
       ) : (
-        <ResultBody run={{ id: row.id, task_id: row.task_id, result }} />
+        <p>
+          {step?.status === 'skipped'
+            ? '本阶段未执行'
+            : step?.status === 'pending'
+              ? '等待上一步完成'
+              : '等待执行结果…'}
+        </p>
       )}
     </div>
   );
@@ -299,7 +366,13 @@ function ProgramDetail({ taskId, id }: { taskId: string; id: string }) {
 function ResultBody({ run }: { run: ResultRun }) {
   return (
     <>
-      <div>{run.result.summary}</div>
+      {run.result.content[0]?.type !== 'markdown' ||
+      run.result.content[0].text
+        .split('\n')[0]
+        .replace(/^#+\s*/, '')
+        .trim() !== run.result.summary.trim() ? (
+        <strong>{run.result.summary}</strong>
+      ) : null}
       {run.result.content.map((block, i) => (
         <Block key={i} index={i} block={block} run={run} />
       ))}
@@ -317,6 +390,8 @@ export function ProgramCard({
   manage: boolean;
 }) {
   const active = useConversationPreviewActive();
+  const [open, setOpen] = useState(false);
+  const start = useRef<HTMLDivElement>(null);
   const client = useQueryClient();
   const again = useMutation({
     mutationFn: () => api.scheduledTasks.run(run.task_id, true),
@@ -333,39 +408,43 @@ export function ProgramCard({
     onQuote?.((analyze ? '请分析以下程序结果，如需详情请按运行 ID 读取记录。\n' : '') + ref + '\n');
   }
   return (
-    <article className="program-result" aria-label={'程序结果 ' + run.name}>
-      <header>
-        <SquareTerminal size={15} />
-        <strong>{run.name}</strong>
-        <span
-          style={{
-            color:
-              run.status === 'failed' ? 'var(--error)' : warning ? 'var(--warning, #b45309)' : 'var(--text-secondary)',
-          }}
-        >
-          {r.digest ? '定期汇总' : state}
+    <article className="program-result program-card" aria-label={'程序结果 ' + run.name}>
+      <button
+        type="button"
+        className="program-open"
+        aria-label={'查看执行详情 ' + run.name}
+        disabled={!active}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpen(true)}
+      >
+        <span className="program-heading">
+          <SquareTerminal size={15} />
+          <strong>{run.name}</strong>
+          <span data-state={warning ? 'failed' : run.status}>{state}</span>
+          {run.trigger && <span>{run.trigger === 'manual' ? '手动执行' : '定时触发'}</span>}
+          <time dateTime={run.started_at}>{time(run.started_at)}</time>
+          {r.duration_ms != null && <span>{duration(r.duration_ms)}</span>}
         </span>
-        <time dateTime={run.published_at}>{time(run.published_at)}</time>
-        {!r.digest && <span>{r.duration_ms} ms</span>}
+        {r.steps && (
+          <span className="program-progress">
+            {r.steps.map((step, i) => (
+              <span key={i} data-state={step.status}>
+                {i > 0 && (step.depends_on?.length===1 && step.depends_on[0]===i ? ' → ' : '　')}
+                {step.name} · {step.status === 'pending' ? '等待中' : programLabels[step.status]}
+              </span>
+            ))}
+          </span>
+        )}
+        {r.summary && <span className="program-summary">{r.summary}</span>}
         {run.analysis && <span>{run.analysis}</span>}
-      </header>
-      {r.channel && <small>{r.channel}</small>}
-      {r.totals && (
-        <div>
-          {r.digest ? '本期' : '连续检查'} {r.totals.count} 次 · 正常 {r.totals.count - r.totals.alerts} 次 · 异常{' '}
-          {r.totals.alerts} 次
-        </div>
-      )}
-      {r.digest ? (
-        <details>
-          <summary>最近一次 · {state}</summary>
-          <ResultBody run={run} />
-        </details>
-      ) : (
-        <ResultBody run={run} />
-      )}
+      </button>
       <footer>
-        {active && <ProgramLogButton run={run} />}
+        {active && (
+          <button type="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
+            查看日志
+          </button>
+        )}
         {onQuote && (
           <>
             <button type="button" onClick={() => quote(false)}>
@@ -379,7 +458,7 @@ export function ProgramCard({
         {manage && (
           <button
             type="button"
-            disabled={again.isPending}
+            disabled={again.isPending || run.status === 'running'}
             onClick={() => {
               if (window.confirm('按当前任务配置重新执行一次？')) again.mutate();
             }}
@@ -389,20 +468,7 @@ export function ProgramCard({
         )}
       </footer>
       {again.error && <p role="alert">{again.error.message}</p>}
-    </article>
-  );
-}
-
-function ProgramLogButton({ run }: { run: ProgramMessage }) {
-  // A cached report can contain a chart slider far below the start of the log.
-  const start = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <button type="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
-        查看日志
-      </button>
-      {open && (
+      {active && open && (
         <Dialog
           title={'执行日志 · ' + run.name}
           className="conversation-detail-dialog"
@@ -417,6 +483,6 @@ function ProgramLogButton({ run }: { run: ProgramMessage }) {
           </div>
         </Dialog>
       )}
-    </>
+    </article>
   );
 }

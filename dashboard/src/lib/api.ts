@@ -1053,12 +1053,21 @@ export interface ScheduledConditionGroup {
 
 export interface ScheduledProgram {
   execution_project_id?:string;
-  runtime:'python'|'node'|'shell';
+  runtime:'python'|'node'|'shell'|'workflow';
+  steps?:WorkflowStage[];
   script?:string;source?:string;args?:string[];cwd?:string;interpreter?:string;timeout?:number;
-  display?:'each'|'merge'|'alerts'|'digest'|'silent';
-  period?:'hour'|'day';
+  display?:'each';
   notify?:'never'|'alerts'|'always';channel_notify?:boolean;
   analyze?:'never'|'alerts'|'signal'|'always';
+}
+export type WorkflowStage = {name:string;depends_on?:number[];when?:'success'|'always';timeout?:number} & (
+  {runtime:'ai'; prompt:string} | (Pick<ScheduledProgram,'script'|'source'|'args'|'cwd'|'interpreter'> & {runtime:'python'|'node'|'shell'})
+);
+export interface StageReceipt {
+  input?:string;depends_on?:number[];
+  name:string;runtime:WorkflowStage['runtime'];status:'pending'|'running'|'queued'|'success'|'failed'|'stopped'|'skipped';
+  started_at?:string;finished?:string;
+  output?:ProgramResult & {stdout:string;stderr:string};
 }
 type ProgramCell=string|number|boolean|null;
 export type ProgramBlock=
@@ -1069,10 +1078,11 @@ export type ProgramBlock=
  | {type:'file'|'image';name:string;index:number};
 export interface ProgramResult {
   summary:string;level:string;content:ProgramBlock[];duration_ms:number;exit_code:number|null;
-  channel?:string;recovery?:boolean;digest?:boolean;totals?:{count:number;alerts:number};
+  channel?:string;recovery?:boolean;steps?:StageReceipt[];failure?:string;
 }
 export interface ProgramMessage {
   task_id:string;id:string;name:string;published_at:string;finished:string;started_at:string;
+  trigger?:ScheduledTaskRun['trigger'];scheduled_for?:string;
   status:ScheduledTaskRun['status'];analysis?:string;result:ProgramResult;
 }
 

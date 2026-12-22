@@ -1,6 +1,18 @@
+import { stageDependencies } from '../shared/schedule.js';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { mkdtempSync, rmSync, existsSync, closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
+import {
+  mkdtempSync,
+  rmSync,
+  existsSync,
+  closeSync,
+  constants,
+  fstatSync,
+  openSync,
+  readSync,
+  realpathSync,
+  statSync,
+} from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { userCanUseSessionTool, userCanUseToolForProject } from '../auth.js';
@@ -13,9 +25,7 @@ const pathField = z
   .min(1)
   .max(1024)
   .regex(/^[^\0]+$/);
-export const programSchema = z.strictObject({
-  execution_project_id: z.string().trim().min(1).max(256).optional()
-    .describe('Required for Channels programs. Select an authorized project for files and terminal access. Results stay in the sending conversation.'),
+const scriptSchema = z.strictObject({
   runtime: z.enum(['python', 'node', 'shell']),
   script: pathField.optional().describe('Project-relative script path. Use either script or source.'),
   source: z
@@ -38,7 +48,51 @@ export const programSchema = z.strictObject({
     .max(64)
     .optional(),
   timeout: z.number().int().min(1).max(3600).optional(),
-  display: z.enum(['each', 'merge', 'alerts', 'digest', 'silent']).optional(),
+});
+const stageFields = {
+  depends_on: z
+    .array(z.number().int().positive())
+    .optional()
+    .describe('Earlier stage numbers (1-based). Omit for previous, [] for independent, [1,2] to join.'),
+  name: z.string().trim().min(1).max(100),
+  when: z
+    .enum(['success', 'always'])
+    .optional()
+    .describe('Default success. always also handles failure without clearing it.'),
+};
+const stageSchema = z.union([
+  scriptSchema.extend(stageFields),
+  z.strictObject({
+    ...stageFields,
+    runtime: z.literal('ai'),
+    prompt: z.string().trim().min(1).max(16000),
+    timeout: scriptSchema.shape.timeout,
+  }),
+]);
+export type WorkflowStage = z.infer<typeof stageSchema>;
+export const programSchema = z.strictObject({
+  execution_project_id: z
+    .string()
+    .trim()
+    .min(1)
+    .max(256)
+    .optional()
+    .describe(
+      'Required for Channels programs. Select an authorized project for files and terminal access. Results stay in the sending conversation.',
+    ),
+  ...scriptSchema.shape,
+  runtime: z.enum(['python', 'node', 'shell', 'workflow']),
+  steps: z
+    .array(stageSchema)
+    .min(1)
+    .optional()
+    .describe(
+      'Programs and AI emit JSON for dependent stages. One input passes through, multiple inputs are keyed by stage number. A final stage can report in Markdown.',
+    ),
+  display: z
+    .enum(['each', 'merge', 'alerts', 'digest', 'silent'])
+    .optional()
+    .describe('Each execution creates one card. Legacy display and period values are ignored.'),
   period: z.enum(['hour', 'day']).optional(),
   channel_notify: z
     .boolean()
@@ -64,12 +118,24 @@ export function programRoot(user: string, target: ProgramTarget) {
   const projectId = executionProject(target);
   if (!projectId) throw Error('请在 program.execution_project_id 指定有终端权限的执行项目，结果仍在当前渠道会话展示');
   if (target.project_id !== null && target.project_id !== projectId) throw Error('项目 agent 只可在所属项目执行程序');
-  const project = id && getDb().prepare(`
+  const project =
+    id &&
+    (getDb()
+      .prepare(
+        `
     SELECT p.path FROM projects p JOIN sessions s ON s.id=?
     WHERE p.id=? AND s.project_id IS ? AND s.created_by_user_id=? AND s.mode='session'
-  `).get(id, projectId, target.project_id, user) as {path:string} | undefined;
-  if (!project || !id || !userCanUseToolForProject(user, projectId, 'terminal') ||
-      !(target.project_id === null ? canScheduleChannelSession(id, user) : userCanUseSessionTool(user, id, '', 'session', 'write'))) {
+  `,
+      )
+      .get(id, projectId, target.project_id, user) as { path: string } | undefined);
+  if (
+    !project ||
+    !id ||
+    !userCanUseToolForProject(user, projectId, 'terminal') ||
+    !(target.project_id === null
+      ? canScheduleChannelSession(id, user)
+      : userCanUseSessionTool(user, id, '', 'session', 'write'))
+  ) {
     throw Error('需要项目终端执行权限和本人可写的目标会话');
   }
   return project.path;
@@ -94,7 +160,45 @@ function projectPath(root: string, path: string, dir = false) {
   throw Error(dir ? '工作目录不存在或超出项目' : '脚本不存在或超出项目');
 }
 
+export function validateProgram(root: string, config: Program) {
+  if (config.runtime !== 'workflow') {
+    if (config.steps) throw Error('多阶段任务请选择任务编排');
+    prepareProgram(root, config);
+    return;
+  }
+  if (
+    !config.steps?.length ||
+    config.script ||
+    config.source ||
+    config.args ||
+    config.cwd ||
+    config.interpreter ||
+    config.timeout ||
+    (config.analyze && config.analyze !== 'never')
+  )
+    throw Error('请在编排的各个阶段设置程序或 AI 指令');
+  if (Buffer.byteLength(JSON.stringify(config)) > 256 * 1024) throw Error('编排配置超过 256 KiB');
+  for (const [i, stage] of config.steps.entries()) {
+    const deps = stageDependencies(stage, i);
+    if (new Set(deps).size !== deps.length || deps.some((n) => n > i))
+      throw Error('第 ' + (i + 1) + ' 阶段只能依赖之前的阶段，且不可重复');
+    if (stage.runtime !== 'ai') prepareProgram(root, stage);
+    else
+      for (const token of stage.prompt.matchAll(/\{\{\s*([\p{L}\p{N}_.-]+)\s*\}\}/gu)) {
+        if (
+          (!['task_id', 'run_id', 'previous.status', 'previous.result', 'previous.summary', 'previous.output'].includes(
+            token[1],
+          ) &&
+            !token[1].startsWith('previous.result.')) ||
+          (!deps.length && token[1].startsWith('previous.'))
+        )
+          throw Error('第 ' + (i + 1) + ' 阶段的占位符不可用 ' + token[0]);
+      }
+  }
+}
+
 export function prepareProgram(root: string, config: Program) {
+  if (config.runtime === 'workflow') throw Error('编排需逐阶段执行');
   root = realpathSync(root);
   if (root === '/') throw Error('程序工作目录必须在独立项目内');
   if (process.platform === 'darwin') {
@@ -201,11 +305,37 @@ export function parseOutput(stdout: string, root: string, cwd: string) {
   }
   const parsed = report.safeParse(raw);
   const files: Snapshot[] = [];
-  if (!parsed.success || !Object.keys(parsed.data).length) {
-    const invalid = !!raw && typeof raw === 'object' && 'version' in raw;
+  if (
+    raw &&
+    typeof raw === 'object' &&
+    !Array.isArray(raw) &&
+    !(parsed.success && parsed.data.content) &&
+    (!parsed.success ||
+      Object.keys(raw).some((k) => !Object.hasOwn(parsed.data, k)) ||
+      Object.keys(raw).every((k) => k === 'version' || k === 'trigger_agent'))
+  ) {
+    const entries = Object.entries(raw);
     return {
-      summary: invalid ? '结构化结果格式有误，请查看日志' : stdout.trim().split('\n')[0].slice(0, 200) || '执行完成',
-      level: invalid ? 'warning' : 'info',
+      summary: '程序返回 ' + entries.length + ' 个字段',
+      level: 'info',
+      files,
+      trigger_agent: parsed.success && parsed.data.trigger_agent === true,
+      content:
+        entries.length <= 100
+          ? [
+              {
+                type: 'table',
+                columns: ['字段', '值'],
+                rows: entries.map(([key, value]) => [key, typeof value === 'string' ? value : JSON.stringify(value)]),
+              },
+            ]
+          : [{ type: 'code', text: stdout }],
+    };
+  }
+  if (!parsed.success || !Object.keys(parsed.data).length) {
+    return {
+      summary: stdout.trim().split('\n')[0].slice(0, 200) || '执行完成',
+      level: 'info',
       content:
         stdout.trim().includes('\n') || stdout.trim().length > 200 ? [{ type: 'text', text: stdout.trim() }] : [],
       files,
@@ -234,6 +364,7 @@ export function parseOutput(stdout: string, root: string, cwd: string) {
   if (result.data !== undefined)
     content.push({ type: 'code', language: 'json', text: JSON.stringify(result.data).slice(0, 32768) });
   return {
+    structuredSummary: result.summary,
     summary: result.summary || '执行完成',
     level: incomplete ? 'warning' : result.level || 'info',
     content,
@@ -242,16 +373,41 @@ export function parseOutput(stdout: string, root: string, cwd: string) {
   };
 }
 
+const workflows = new Map<string, AbortController>();
+export async function withWorkflow(runId: string, work: (signal: AbortSignal) => Promise<Execution>) {
+  if (workflows.size >= 8) throw Error('编排并发已达上限');
+  const controller = new AbortController();
+  workflows.set(runId, controller);
+  try {
+    return await work(controller.signal);
+  } finally {
+    workflows.delete(runId);
+  }
+}
 const active = new Map<string, () => void>();
 export function stopProgram(runId: string) {
+  const flow = workflows.get(runId);
+  flow?.abort();
   const stop = active.get(runId);
   stop?.();
-  return !!stop;
+  return !!stop || !!flow;
 }
 export function shutdownPrograms() {
+  for (const flow of workflows.values()) flow.abort();
   for (const stop of active.values()) stop();
 }
+export interface StageReceipt {
+  depends_on: number[];
+  input?: string;
+  name: string;
+  runtime: WorkflowStage['runtime'];
+  status: 'pending' | 'running' | 'queued' | 'success' | 'failed' | 'stopped' | 'skipped';
+  started_at?: string;
+  finished?: string;
+  output?: Omit<Execution, 'steps' | 'files'>;
+}
 export interface Execution {
+  steps?: StageReceipt[];
   summary: string;
   level: string;
   content: unknown[];
@@ -329,12 +485,31 @@ function macProgram(root: string, { command, args }: Invocation) {
   const path = '/opt/homebrew/bin:/usr/local/bin:/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin';
   const runtime = command === 'node' ? process.execPath : command;
   return {
-    executable: '/usr/bin/sandbox-exec', home, path,
-    args: ['-D', `ROOT=${root}`, '-D', `TEMP=${home}`, '-D', `NODE=${process.execPath}`, '-p', macProfile, runtime, ...args],
+    executable: '/usr/bin/sandbox-exec',
+    home,
+    path,
+    args: [
+      '-D',
+      `ROOT=${root}`,
+      '-D',
+      `TEMP=${home}`,
+      '-D',
+      `NODE=${process.execPath}`,
+      '-p',
+      macProfile,
+      runtime,
+      ...args,
+    ],
   };
 }
 
-export async function executeProgram(runId: string, root: string, config: Program): Promise<Execution> {
+export async function executeProgram(
+  runId: string,
+  root: string,
+  config: Program,
+  stdin = '',
+  signal?: AbortSignal,
+): Promise<Execution> {
   root = realpathSync(root);
   const invocation = prepareProgram(root, config);
   const { cwd } = invocation;
@@ -343,18 +518,29 @@ export async function executeProgram(runId: string, root: string, config: Progra
   // Isolate host files, environment and descendant processes. Never fall back to a login shell.
   const mac = process.platform === 'darwin';
   const sandbox = mac ? macProgram(root, invocation) : linuxProgram(root, invocation);
-  const launch = () => spawn(sandbox.executable, sandbox.args, {
-    cwd: mac ? cwd : undefined,
-    detached: true,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: { PATH: sandbox.path, HOME: sandbox.home, ...(mac ? { TMPDIR: sandbox.home } : {}), LANG: 'C.UTF-8', PYTHONUNBUFFERED: '1' },
-  });
+  const launch = () =>
+    spawn(sandbox.executable, sandbox.args, {
+      cwd: mac ? cwd : undefined,
+      detached: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: {
+        PATH: sandbox.path,
+        HOME: sandbox.home,
+        ...(mac ? { TMPDIR: sandbox.home } : {}),
+        LANG: 'C.UTF-8',
+        PYTHONUNBUFFERED: '1',
+      },
+    });
   const cleanup = () => {
     if (mac) rmSync(sandbox.home, { recursive: true, force: true });
   };
   let child: ReturnType<typeof launch>;
   try {
     child = launch();
+    child.stdin.on('error', () => {
+      /* A program may finish without reading stdin. */
+    });
+    child.stdin.end(stdin);
   } catch (error) {
     cleanup();
     throw error;
@@ -375,10 +561,12 @@ export async function executeProgram(runId: string, root: string, config: Progra
     failure ??= reason;
     killGroup();
   };
-  active.set(runId, () => {
+  const cancel = () => {
     cancelled = true;
     kill('手动停止');
-  });
+  };
+  active.set(runId, cancel);
+  signal?.addEventListener('abort', cancel, { once: true });
   const timer = setTimeout(() => kill('执行超时'), (config.timeout ?? 300) * 1000);
   const stdout: Buffer[] = [],
     stderr: Buffer[] = [];
@@ -400,8 +588,10 @@ export async function executeProgram(runId: string, root: string, config: Progra
     const out = Buffer.concat(stdout).toString(),
       err = Buffer.concat(stderr).toString();
     if (code !== 0) failure ??= code === null ? '进程异常中止' : '程序退出码 ' + code;
-    const report = parseOutput(out, root, cwd);
-    const result = failure ? { ...report, summary: failure, level: 'error', trigger_agent: false } : report;
+    const { structuredSummary, ...report } = parseOutput(out, root, cwd);
+    const result = failure
+      ? { ...report, summary: structuredSummary || failure, level: 'error', trigger_agent: false }
+      : report;
     return {
       ...result,
       stdout: out,
@@ -413,6 +603,7 @@ export async function executeProgram(runId: string, root: string, config: Progra
     };
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', cancel);
     active.delete(runId);
     cleanup();
   }

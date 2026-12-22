@@ -219,9 +219,14 @@
     min-width: 0;
     width: auto;
   }
-  .manager-ui .session-scheduled-tasks-table .data-table > tbody > tr.schedule-row:not(.table-detail-row) > td:first-child { grid-column: 1; }
-  .manager-ui .session-scheduled-tasks-table .data-table > tbody > tr.schedule-row:not(.table-detail-row) > td:nth-child(3) { grid-column: 2; grid-row: 1; }
+  .manager-ui .session-scheduled-tasks-table .data-table > tbody > tr.schedule-row:not(.table-detail-row) > td:first-child { grid-column: 1 / -1; }
+  .manager-ui .session-scheduled-tasks-table .data-table > tbody > tr.schedule-row:not(.table-detail-row) > td:nth-child(3) { grid-column: 1 / -1; display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 10px; }
   .manager-ui .session-scheduled-tasks-table .schedule-row .table-actions { justify-content: start; gap: 6px; }
   .manager-ui .session-scheduled-tasks-table .schedule-row .table-button { padding-inline: 6px; height: 32px; }
   .schedule-main-table .schedule-row td:nth-last-child(2)::before { content: "下次 "; }
+}
+
+@media(max-width:660px){
+  .session-schedule-list > header:has(.schedule-search){ flex-wrap:wrap; gap:8px; }
+  .session-schedule-list > header .schedule-search { order:1; width:100%; flex-basis:100%; }
 }

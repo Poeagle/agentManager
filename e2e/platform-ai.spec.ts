@@ -22,7 +22,17 @@ async function fixtureNativeChannelEngine() {
   const finish = (params: any) => {
     turns.push(params);
     const turn = randomUUID();
-    const answer = '原生会话已接收';
+    const workflow=params.input[0].text.includes('编写本次发布报告');
+    const answer = workflow?'## 本次交付完成\n\n| 类别 | 更新内容 |\n| --- | --- |\n| 新功能 | 支持按日期导出 |\n| 修复 | 修复跨日统计 |\n\nWindows 累积日志已更新。':'原生会话已接收';
+    if(workflow){
+      const send=(method:string,body:object)=>{
+        for(const client of sockets.clients)client.send(JSON.stringify({method,params:{threadId:params.threadId,...body}}));
+      };
+      send('turn/started',{turn:{id:turn}});
+      send('item/completed',{turnId:turn,item:{id:randomUUID(),type:'userMessage',clientId:params.clientUserMessageId,content:params.input}});
+      send('item/completed',{turnId:turn,item:{id:randomUUID(),type:'agentMessage',phase:'final_answer',text:answer}});
+      send('turn/completed',{turn:{id:turn,status:'completed'}});
+    }
     record(params.threadId,'event_msg',{type:'task_started',turn_id:turn});
     record(params.threadId,'event_msg',{type:'user_message',turn_id:turn,message:params.input[0].text,client_user_message_id:params.clientUserMessageId});
     record(params.threadId,'response_item',{type:'message',role:'assistant',phase:'final_answer',content:[{type:'output_text',text:answer}]});
@@ -932,6 +942,92 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   } finally {await engine.close();}
 });
 
+test('composes a timed program with a task-defined JSON result and a rendered AI report',async({page})=>{
+  const engine=await fixtureNativeChannelEngine();
+  try{
+    const auth=await (await page.request.get('/api/auth/status')).json();
+    await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}});
+    await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true'}}});
+    const root=join(process.cwd(), '.test-data/e2e/workflow');
+    mkdirSync(root,{recursive:true});
+    const {project}=await (await page.request.post('/api/projects',{data:{name:'发布项目',path:root}})).json();
+    const {id}=await (await page.request.post('/api/platform-ai/channel-tabs',{data:{name:'发布'}})).json();
+    const {session_id}=await (await page.request.post('/api/platform-ai/channel-tabs/conversations/'+id+'/session')).json();
+    await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[],activeTab:'channel-workspace-'+id}}});
+    await page.setViewportSize({width:1440,height:1000});
+    await page.goto('/');
+    const chat=page.getByRole('region',{name:'发布 渠道工作区'});
+    await chat.getByRole('group',{name:'对话阅读工具'}).getByRole('button',{name:'定时任务',exact:true}).click();
+    await page.getByRole('button',{name:'新建定时任务',exact:true}).click();
+    const form=page.getByRole('dialog',{name:'新建定时任务'});
+    await form.getByLabel('任务名称').fill('DolphinDB Manager 版本交付');
+    await form.getByLabel('执行方式').selectOption('workflow');
+    await form.getByLabel('执行项目').selectOption(project.id);
+    await form.getByLabel('阶段名称').fill('发布与交付');
+    await form.getByLabel('程序来源').selectOption('source');
+    await form.getByLabel('程序代码').fill(`print('{"published":true,"from":"1.0","to":"1.1"}')`);
+    await form.getByRole('button',{name:/2 · 生成报告/}).click();
+    await form.getByLabel('阶段名称').fill('更新日志与汇报');
+    await form.getByLabel('AI 提示词').fill('编写本次发布报告。成功交付时更新 Windows 累积日志。\n执行状态 ');
+    await form.getByRole('button',{name:'上一步状态'}).click();
+    await form.getByRole('button',{name:'结构化结果'}).click();
+    await expect(form.getByLabel('AI 提示词')).toHaveValue(/previous.status.*previous.result/);
+    await form.getByLabel('AI 提示词').fill('编写本次发布报告。仅在交付成功时更新 Windows 累积日志。\n执行状态 {{previous.status}}\n版本范围 {{previous.result.from}} → {{previous.result.to}}\n已交付 {{previous.result.published}}');
+    await form.getByLabel('阶段执行条件',{exact:true}).selectOption('always');
+    await form.getByLabel('阶段超时（秒）').fill('15');
+    for(const width of [1440,390]){
+      await page.setViewportSize({width,height:1000});
+      await form.getByLabel('AI 提示词').scrollIntoViewIfNeeded();
+      expect(await form.locator(':scope > .overflow-y-auto').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+      await form.screenshot({path:test.info().outputPath('workflow-'+width+'.png')});
+    }
+    await form.getByRole('button',{name:/添加程序/}).click();
+    await form.getByLabel('阶段名称').fill('核对清单');
+    await form.getByRole('button',{name:'独立启动',exact:true}).click();
+    await form.getByRole('button',{name:/添加 AI/}).click();
+    await form.getByLabel('阶段名称').fill('汇总');
+    await form.getByLabel('AI 提示词').fill('根据 {{previous.result}} 汇总交付结果与清单核验情况。');
+    await form.getByRole('group',{name:'选择上游阶段'}).getByRole('button',{name:/2 · 更新日志与汇报/}).click();
+    for(const width of [1440,390]){
+      await page.setViewportSize({width,height:1050});
+      await expect(form.locator('.workflow-graph path[marker-end]')).toHaveCount(3);
+      await form.screenshot({path:test.info().outputPath('graph-'+width+'.png')});
+    }
+    await form.getByRole('button',{name:'删除阶段'}).click();
+    await form.getByRole('button',{name:'删除阶段'}).click();
+    await form.getByRole('button',{name:'创建任务'}).click();
+    await expect(form).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    const task=(await (await page.request.get('/api/scheduled-tasks')).json()).tasks.find((t:any)=>t.target_session_id===session_id);
+    const base='/api/scheduled-tasks/'+task.id;
+    await page.request.patch(base,{data:{enabled:false}});
+    const receipt=await page.request.post(base+'/run');
+    const run=(await receipt.json()).run;
+    expect(run,JSON.stringify(run)).toMatchObject({status:'success'});
+    expect(engine.turns.at(-1)?.input[0].text).toContain('版本范围 1.0 → 1.1');
+    await page.reload();
+    const card=chat.getByRole('article',{name:'程序结果 DolphinDB Manager 版本交付'});
+    await expect(card).toHaveCount(1);
+    for(const width of [1440,390]){
+      await page.setViewportSize({width,height:880});
+      await card.screenshot({path:test.info().outputPath('card-'+width+'.png')});
+      await card.getByText('本次交付完成',{exact:true}).click();
+      const log=page.getByRole('dialog',{name:/执行日志/});
+      await expect(log.getByRole('cell',{name:'新功能'})).toBeVisible();
+      await expect(log.getByText('本次交付完成',{exact:true})).toHaveCount(1);
+      await log.screenshot({path:test.info().outputPath('report-'+width+'.png')});
+      await log.getByRole('button',{name:'阶段输入'}).click();
+      await expect(log.getByLabel('阶段输入内容')).toContainText('版本范围 1.0 → 1.1');
+      await log.screenshot({path:test.info().outputPath('input-'+width+'.png')});
+      await log.getByRole('group',{name:'执行阶段'}).getByRole('button',{name:/1 · 发布与交付/}).click();
+      await expect(log.getByRole('cell',{name:'published'})).toBeVisible();
+      await page.keyboard.press('Escape');
+    }
+    await page.request.delete(base);
+    await page.request.delete('/api/projects/'+project.id);
+  }finally{await engine.close();}
+});
+
 test('manages only the current Channels session schedules from its conversation toolbar', async ({ page }) => {
   const engine = await fixtureNativeChannelEngine();
   try {
@@ -1142,11 +1238,15 @@ test('manages only the current Channels session schedules from its conversation 
       await expect(table.getByText('渠道程序检查')).toBeVisible();
       await expect(table.getByText('每天 09:00、13:30、17:00')).toBeVisible();
       await dialog.screenshot({path:test.info().outputPath('schedule-list-'+width+'.png')});
-      await table.getByRole('button',{name:/查看脚本.*check.py/}).click();
+      await expect(table.getByRole('button',{name:/查看脚本/})).toHaveCount(0);
+      await expect(dialog.locator('header').getByRole('button',{name:'新建定时任务'})).toBeVisible();
+      await table.getByRole('button',{name:'查看 渠道程序检查'}).click();
+      await page.getByRole('button',{name:/查看脚本.*check.py/}).click();
       const reader = page.getByRole('dialog',{name:'脚本 · check.py'});
       await expect(reader.locator('pre')).toContainText('channel-only-result');
       await reader.screenshot({path:test.info().outputPath('script-'+width+'.png')});
       await reader.getByRole('button',{name:'关闭脚本 · check.py'}).click();
+      await page.getByRole('button',{name:'返回任务列表'}).click();
       await expect(table).toBeVisible();
       await expect(table.getByText('其他会话的任务')).toHaveCount(0);
       await page.keyboard.press('Escape');

@@ -790,7 +790,10 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     scoped.get<{ Params: { id: string } }>('/scheduled-tasks/:id/runs', async (req, reply) => {
       const scope = readActor(req), task = accessibleTask(scope, req.params.id);
       if (!task) return reply.code(404).send({ error: '找不到定时任务' });
-      return platformApi(app, scope.userId, 'GET', `/api/scheduled-tasks/${encodeURIComponent(task.id)}/runs`);
+      const query=z.strictObject({run_id:z.string().min(1).max(256).optional()}).safeParse(req.query);
+      if(!query.success)return reply.code(400).send({error:'运行记录查询参数无效'});
+      const suffix=query.data.run_id?'?run_id='+encodeURIComponent(query.data.run_id):'';
+      return platformApi(app, scope.userId, 'GET', `/api/scheduled-tasks/${encodeURIComponent(task.id)}/runs${suffix}`);
     });
 
     scoped.post('/scheduled-tasks', async (req, reply) => {

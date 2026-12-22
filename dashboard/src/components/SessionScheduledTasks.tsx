@@ -47,7 +47,7 @@ function SessionScheduledTasksDialog({ session, projectPath, canManage, onNaviga
   const [search, setSearch] = useState('');
   const back = useRef<HTMLButtonElement>(null);
   const returnedEdit = useRef<HTMLButtonElement>(null);
-  const lastEdited = useRef<string | null>(null);
+  const [lastEdited,setLastEdited] = useState<string | null>(null);
   const list = useQuery({
     queryKey: ['scheduled-tasks', projectId],
     queryFn: ({ signal }) => api.scheduledTasks.list(projectId, signal),
@@ -70,7 +70,7 @@ function SessionScheduledTasksDialog({ session, projectPath, canManage, onNaviga
       void client.invalidateQueries({queryKey:['scheduled-tasks']});
     },
   });
-  const visible = tasks.filter(task => [task.name, task.program?.script, scheduleDescription(task), scheduledTaskStatus(task)]
+  const visible = tasks.filter(task => [task.name, task.program?.script, ...(task.program?.steps??[]).flatMap(s=>[s.name,s.runtime==='ai'?'':s.script]), scheduleDescription(task), scheduledTaskStatus(task)]
     .some(value => value?.toLowerCase().includes(search.trim().toLowerCase())));
   const table = useTableModel(visible, [
     { key: 'name', title: '任务名称', value: task => task.name },
@@ -88,12 +88,14 @@ function SessionScheduledTasksDialog({ session, projectPath, canManage, onNaviga
   }
 
   return <Dialog title={title} size="image" width={sessionScheduleDialogWidth} appearance="manager" onClose={onClose}
-    initialFocus={selected ? back : returnedEdit} busy={mutation.isPending}>
-    {!view && <div className="mb-3 flex items-center gap-2">
-      {canManage && session.mode !== 'terminal' && <TableActionButton onClick={() => setView({kind:'edit'})}>新建定时任务</TableActionButton>}
-      {(tasks.length > 1 || search) && <input type="search" aria-label="搜索定时任务" className="schedule-search"
+    className="session-schedule-list"
+    actions={!view && <>
+      {(tasks.length>1 || !!search) && <input type="search" aria-label="搜索定时任务" className="schedule-search"
         placeholder="搜索任务或脚本" value={search} onChange={e => setSearch(e.target.value)}/>}
-    </div>}
+      {canManage && session.mode !== 'terminal' &&
+        <button type="button" className="h-7 shrink-0 rounded-md bg-[var(--accent)] px-2.5 text-xs font-medium text-white hover:opacity-90" onClick={()=>setView({kind:'edit'})}>新建定时任务</button>}
+    </>}
+    initialFocus={selected ? back : returnedEdit} busy={mutation.isPending}>
     {selected ? isDeleting
       ? <div>
         <p className="text-sm leading-relaxed">删除「{selected.name}」也会移除该任务的运行记录。</p>
@@ -116,15 +118,12 @@ function SessionScheduledTasksDialog({ session, projectPath, canManage, onNaviga
         {selected.program && <ProgramHistory taskId={selected.id} manage={canManage}/>}
       </>
       : <DataTable label="当前 agent 定时任务列表" model={table} resetPageKey={search} fitWidth actions className="session-scheduled-tasks-table"
-        columnWidths={['w-[27%]', '', 'w-[12%]']}
+        columnWidths={['w-[30%]', '', 'w-[18%]']}
         loading={list.isPending} error={list.error?.message} onRetry={() => void list.refetch()}
         empty={!table.rows.length} emptyMessage={tasks.length ? '没有匹配的任务' : '此 agent 暂无定时任务'}>
         {table.rows.map(task => <tr className="schedule-row" key={task.id}>
           <td className="break-words" title={task.name}>
             <div className="font-medium">{task.name}</div>
-            {task.program && <ScriptPreview dialog program={task.program} projectId={task.program.execution_project_id ?? task.project_id ?? undefined}
-              root={task.project_id ? projectPath : undefined}/>}
-            <LastRun task={task} runId={manual.runs[task.id]}/>
           </td>
           <td className="break-words">
             <div>{scheduleDescription(task)}</div>
@@ -135,6 +134,7 @@ function SessionScheduledTasksDialog({ session, projectPath, canManage, onNaviga
           </td>
           <td>
             <div>{scheduledTaskStatus(task)}</div>
+            <LastRun task={task} runId={manual.runs[task.id]}/>
             {(task.last_error || task.stop_reason || task.waiting_reason || task.daily_pause_reason) &&
               <p className="line-clamp-2 text-xs text-[var(--text-secondary)]">{task.stop_reason || task.last_error || task.waiting_reason || task.daily_pause_reason}</p>}
           </td>
@@ -144,10 +144,10 @@ function SessionScheduledTasksDialog({ session, projectPath, canManage, onNaviga
             {canManage && <>
               <TableActionButton aria-label={`立即执行 ${task.name}`} disabled={manual.submitting.has(task.id) || !!task.stop_reason || mutation.isPending}
                 onClick={() => void manual.runNow(task)}>{manual.submitting.has(task.id) ? '提交中' : '立即执行'}</TableActionButton>
-              <TableActionButton ref={lastEdited.current === task.id ? returnedEdit : undefined}
+              <TableActionButton ref={lastEdited === task.id ? returnedEdit : undefined}
                 aria-label={`编辑 ${task.name}`} disabled={mutation.isPending}
                 onClick={() => {
-                  lastEdited.current = task.id;
+                  setLastEdited(task.id);
                   mutation.reset();
                   setView({ task, kind: 'edit' });
                 }}>编辑</TableActionButton>
@@ -179,8 +179,8 @@ function ScheduledTaskDetails({ task, projectPath, onNavigate }: {
     </dl>
     {reason && <p className="mb-3 text-sm text-[var(--text-secondary)]">{reason}</p>}
     <div className="border-t border-[var(--border)] pt-3">
-      {task.program&&<div className="program-result"><strong>程序执行 · {task.program.runtime}</strong>
-        <ScriptPreview program={task.program} projectId={task.program.execution_project_id ?? task.project_id ?? undefined}
+      {task.program&&<div className="program-result"><strong>{task.program.steps?'任务编排 · '+task.program.steps.length+' 个阶段':'程序执行 · '+task.program.runtime}</strong>
+        <ScriptPreview dialog program={task.program} projectId={task.program.execution_project_id ?? task.project_id ?? undefined}
           root={task.project_id ? projectPath : undefined}/></div>}
       {task.prompt&&<h3 className="mb-2 text-sm font-medium">提示词</h3>}
       <ConversationMarkdown content={task.prompt} messageId={`scheduled-plan:${task.id}`}

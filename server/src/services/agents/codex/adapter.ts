@@ -173,7 +173,7 @@ export const codexAdapter: AgentAdapter = {
                     managed ? () => {
                         const current = managedRecoveryBinding(session, threadId);
                         return current ? {toolEnvironment:agentDocsLaunch(current)?.environment} : null;
-                    } : undefined);
+                    } : undefined, (await import('../../program-results.js')).programTurnNotice(context));
             });
             let result = managed || session.agent_environment_id || process.env.AGENTMANAGER_CODEX_STREAM_SOCKET ? await submit() : false;
             if (!result && !managed && !options?.afterCurrentTurn && session.id && await manager.ensureCodexConversationStreaming(session.id))

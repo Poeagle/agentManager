@@ -301,7 +301,7 @@ async function readCodexSubmissionReceipt(threadId:string,clientId:string):Promi
   });
 }
 
-export function submitStreamingCodexInput(threadId:string,text:string,clientId?:string,attachments:ConversationAttachment[] = [], confirmReconnect?: () => void, afterCurrentTurn = false, immediate = false, skillInstructions?: PlatformSkillInstructions, recoverManagedThread?: ManagedThreadRecovery):Promise<SubmissionResult> {
+export function submitStreamingCodexInput(threadId:string,text:string,clientId?:string,attachments:ConversationAttachment[] = [], confirmReconnect?: () => void, afterCurrentTurn = false, immediate = false, skillInstructions?: PlatformSkillInstructions, recoverManagedThread?: ManagedThreadRecovery, turnNotice?: import('../types.js').AgentTurnNotice):Promise<SubmissionResult> {
   const identity=clientId||randomUUID(),key=JSON.stringify([currentCodexEngine().socket,threadId,identity]),fingerprint=JSON.stringify([text,attachments,afterCurrentTurn,immediate]);
   const existing=acceptedInputs.get(key);if(existing)return existing.fingerprint===fingerprint?existing.promise:Promise.reject(new CodexRpcError('Client input identity has different contents'));
   let dispatched=false;
@@ -337,6 +337,16 @@ export function submitStreamingCodexInput(threadId:string,text:string,clientId?:
     if (catalog) {
       confirmTarget?.();
       await injectCodexPlatformSkills(request, threadId, catalog);
+    }
+    // Never wake a busy thread or add a synthetic user turn for a passive notice.
+    if (turnNotice && current.thread?.status?.type==='idle' && !afterCurrentTurn) {
+      await queuePlatformContextUpdate(key,async()=>{
+        const notice=turnNotice();
+        if (!notice) return;
+        confirmTarget?.();
+        await injectDeveloperContext(request,threadId,notice.text);
+        notice.acknowledge();
+      });
     }
     const input=nativeConversationInput(text,attachments);
     const queue=async()=>{

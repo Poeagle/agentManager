@@ -7,7 +7,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.173.0');
+    expect(contract.version).toBe('3.174.0');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation'&&e.method==='GET')?.description)
       .toContain('tokens, requests, tool_calls, costs[].breakdown');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/new-conversation')?.request)
@@ -249,6 +249,8 @@ describe('Agent API contract', () => {
     expect(contract.authentication.usage).toContain('API Key');
     expect(contract.endpoints.find(e=>e.path==='/api/prompt-enhancer/enhance')?.request).toHaveProperty('attachments');
     expect(scheduledCreate?.request?.program.description).toContain('display');
+    expect(scheduledCreate?.request?.program.description).toContain('{{previous.result}}');
+    expect(scheduledCreate?.request?.program.description).toContain('depends_on');
     expect(scheduledCreate?.request?.program.description).toContain('macOS sandbox-exec');
     expect(scheduledCreate?.request?.schedule_value.description).toContain('1,3@09:00,13:30');
     expect(scheduledCreate?.request).toHaveProperty('daily_stop_time');

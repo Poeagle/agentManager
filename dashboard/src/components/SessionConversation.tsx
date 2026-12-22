@@ -1,4 +1,5 @@
-import {ProgramCard,useProgramMessages} from './ProgramResults';
+import {ProgramCard} from './ProgramResults';
+import {useProgramMessages} from '../lib/scheduled-tasks';
 import {useConversationArchive} from '../lib/use-conversation-archive';
 import {ConversationBoundary} from './ConversationBoundary';
 import {useConversationSendGuard} from '../lib/use-conversation-send-guard';

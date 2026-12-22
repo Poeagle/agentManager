@@ -1097,12 +1097,19 @@ it.each(['dev-one', 'dev-two'])('runs the published schedule example and checks 
     const receipt = await invoke({ action: 'operation', request_id: args.request_id });
     expect(receipt.structuredContent).toEqual(created.structuredContent);
     expect((await invoke({ action: 'list' })).structuredContent?.tasks).toHaveLength(1);
+    const workflowExample=String(guide.structuredContent?.content).match(/\x60{3}json\n([^\n]*"workflow-example"[^\n]*)\n\x60{3}/);
+    expect(workflowExample).not.toBeNull();
+    const flow=await invoke(JSON.parse(workflowExample![1]));
+    expect(flow).toMatchObject({structuredContent:{result:{status:'saved'}}});
     const program=await invoke({action:'create',request_id:'script-check',task:{name:'Script',program:{runtime:'python',source:'print(42)'},schedule_kind:'daily',schedule_value:'09:00',timezone:'UTC',enabled:false}});
     expect(program).toMatchObject({structuredContent:{result:{status:'saved',task:{target_session_id:sourceTab}}}});
     const task_id=(program.structuredContent!.result as {task:{id:string}}).task.id;
     const started=await invoke({action:'run',request_id:'run-script',task_id});
     expect(started).toMatchObject({structuredContent:{result:{status:'running'}}});
     await vi.waitFor(async()=>expect(await invoke({action:'runs',task_id})).toMatchObject({structuredContent:{runs:[{status:'success',summary:'42'}]}}),{timeout:3000});
+    const run_id=(started.structuredContent!.result as {run:{runId:string}}).run.runId;
+    expect(await invoke({action:'runs',task_id,run_id})).toMatchObject({structuredContent:{runs:[{id:run_id,stdout:'42\n'}]}});
+    expect(await invoke({action:'runs',task_id,run_id:'other'})).toMatchObject({structuredContent:{runs:[]}});
     expect(await invoke({ ...args, request_id: 'outside', task: { ...args.task, target_session_id: 'different-owner' } }))
       .toMatchObject({ isError: true, structuredContent: { status_code: 400 } });
   } finally {
@@ -1225,7 +1232,7 @@ it('publishes action-specific dispatch, settings and pagination guidance over MC
     const schema = (name: string) => tools.find(tool => tool.name === name)?.inputSchema.properties;
     expect(schema('agents')?.action).toMatchObject({description:expect.stringContaining('blocker')});
     expect(schema('agents')?.after_current_turn).toMatchObject({description:expect.stringContaining('send only')});
-    expect(schema('scheduled_tasks')?.action).toMatchObject({description:expect.stringContaining('runs accepts only task_id')});
+    expect(schema('scheduled_tasks')?.action).toMatchObject({description:expect.stringContaining('runs requires task_id')});
     expect(schema('feedback')?.action).toMatchObject({description:expect.stringContaining('Delete with record_id and base_revision')});
     expect(schema('feedback')?.scope).toMatchObject({description:expect.stringContaining('list and read only')});
     for (const name of ['history','feedback']) {

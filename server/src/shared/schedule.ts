@@ -254,3 +254,7 @@ export function nextScheduledAt(kind: ScheduleKind, value: string, timezone: str
       && calendarDayMatch;
   });
 }
+
+export function stageDependencies(stage: {depends_on?: number[]}, index: number) {
+  return stage.depends_on ?? (index ? [index] : []);
+}

@@ -435,6 +435,11 @@ describe('SessionScheduledTasks', () => {
     const user = userEvent.setup();
     renderSession(true);
     await user.click(screen.getByRole('button', {name:'定时任务'}));
+    const view = await screen.findByRole('button', {name:'查看 ' + task.name});
+    expect(screen.getByRole('button',{name:'新建定时任务'}).closest('header')).toBeTruthy();
+    expect(screen.queryByRole('button',{name:/查看脚本/})).toBeNull();
+    expect(view.closest('tr')?.querySelector('td')?.textContent).toBe(task.name);
+    await user.click(view);
     await user.click(await screen.findByRole('button', {name:/查看脚本/}));
     expect(await screen.findByRole('alert')).toHaveTextContent('无权读取文件');
     expect(api.files.read).toHaveBeenCalledTimes(1);
@@ -451,7 +456,7 @@ describe('SessionScheduledTasks', () => {
     await user.click(await screen.findByRole('button', {name:'查看 ' + task.name}));
     expect(api.files.read).not.toHaveBeenCalled();
     await user.click(editor().getByRole('button', {name:/查看脚本.*jobs/}));
-    expect(await editor().findByText('print(42)')).toBeVisible();
+    expect(await screen.findByText('print(42)')).toBeVisible();
     expect(api.files.read).toHaveBeenCalledWith('/demo/jobs/test.py', 'project-1', expect.anything());
     expect(api.scheduledTasks.run).not.toHaveBeenCalled();
   });
@@ -500,8 +505,11 @@ it('creates an independent program with an explicit analysis rule and result pol
   await user.type(editor().getByLabelText('任务名称'), '数据检查');
   await user.selectOptions(editor().getByLabelText('执行方式'), 'program');
   await user.type(editor().getByLabelText('脚本文件'), 'check.py');
-  await user.selectOptions(editor().getByLabelText('对话展示'), 'digest');
-  await user.selectOptions(editor().getByLabelText('汇总周期'), 'day');
+  await user.selectOptions(editor().getByLabelText('执行方式'), 'workflow');
+  expect(editor().getByLabelText('脚本文件')).toHaveValue('check.py');
+  await user.selectOptions(editor().getByLabelText('执行方式'), 'program');
+  expect(editor().getByLabelText('脚本文件')).toHaveValue('check.py');
+  expect(editor().queryByLabelText('对话展示')).toBeNull();
   await user.selectOptions(editor().getByLabelText('交给 AI 分析'), 'signal');
   await user.type(editor().getByLabelText('提示词'), '分析异常');
   await user.click(editor().getByRole('button', { name: '创建任务' }));
@@ -512,7 +520,7 @@ it('creates an independent program with an explicit analysis rule and result pol
       target_session_id: session.id,
       project_id: session.project_id,
       prompt: '分析异常',
-      program: expect.objectContaining({ script: 'check.py', display: 'digest', period: 'day', analyze: 'signal' }),
+      program: expect.objectContaining({ script: 'check.py', analyze: 'signal' }),
     }),
   );
 });
@@ -551,7 +559,10 @@ it('displays program blocks, keeps log details collapsed and quotes the exact ru
       <ProgramCard run={run} manage={false} onQuote={onQuote} />
     </QueryClientProvider>,
   );
-  expect(screen.getByText('结论').tagName).toBe('STRONG');
+  vi.mocked(api.scheduledTasks.result).mockResolvedValue({runs:[{...runDetail,...run}]});
+  expect(screen.queryByText('结论')).toBeNull();
+  fireEvent.click(screen.getByText('行情'));
+  expect((await screen.findByText('结论')).tagName).toBe('STRONG');
   expect(screen.getByAltText('趋势图.png')).toHaveAttribute('src', '/api/scheduled-tasks/task-3/files/run-6/1');
   expect(screen.getByText('下载 日报.pdf')).toHaveAttribute('download', '日报.pdf');
   expect(screen.getByText('普通文本')).toBeVisible();
@@ -561,6 +572,7 @@ it('displays program blocks, keeps log details collapsed and quotes the exact ru
   fireEvent.change(screen.getByRole('slider'), { target: { value: '1' } });
   expect(screen.getByText('2')).toBeVisible();
   expect(screen.queryByText('重新执行')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'关闭执行日志 · 行情'}));
   fireEvent.click(screen.getByText('交给 AI 分析'));
   expect(onQuote).toHaveBeenCalledWith(expect.stringContaining('task_id=task-3 run_id=run-6'));
   expect(api.scheduledTasks.run).not.toHaveBeenCalled();
@@ -606,6 +618,8 @@ it('opens one run in a dialog with rendered output first and raw stdout on deman
   const log = within(screen.getByRole('dialog', { name: '执行日志 · 待办检查' }));
   expect((await log.findByText('需要跟进')).tagName).toBe('STRONG');
   expect(api.scheduledTasks.result).toHaveBeenCalledWith(task.id, programRun.id);
+  expect(log.getByText('手动执行')).toBeVisible();
+  expect(log.getByText(programRun.id)).toBeVisible();
   expect(log.getByText('执行成功')).toBeVisible();
   expect(log.getByText('发现异常')).toBeVisible();
   expect(log.queryByText('标准错误')).toBeNull();

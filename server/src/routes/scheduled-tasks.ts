@@ -1,4 +1,4 @@
-import {executionProject,programRoot,programSchema,prepareProgram,stopProgram,type Program} from '../services/program-execution.js';
+import {executionProject,programRoot,programSchema,validateProgram,stopProgram,type Program} from '../services/program-execution.js';
 import {programFeed} from '../services/program-results.js';
 import {scheduleBusy} from '../services/scheduled-task-runner.js';
 import {assertEnvironmentUse} from '../services/agents/environment-access.js';
@@ -87,8 +87,13 @@ function dispatchReason(reason: string | null): string | null {
     .replace(/ agent (?=[，。！？：；、）]|$)/g, ' agent') ?? null;
 }
 
+function perRunProgram(program: Program): Program {
+  const {period, ...config} = program;
+  return { ...config, display: 'each' };
+}
+
 export function taskResponse(task: ScheduledTaskRow | undefined) {
-  return task && { ...task, program:task.program?JSON.parse(task.program):null, stop_reason: dispatchReason(task.stop_reason),
+  return task && { ...task, program:task.program?perRunProgram(JSON.parse(task.program)):null, stop_reason: dispatchReason(task.stop_reason),
     last_error: dispatchReason(task.last_error), waiting_reason: dispatchReason(task.waiting_reason), daily_pause_reason: dispatchReason(task.daily_pause_reason),
     new_model_preference: task.new_model_preference ? JSON.parse(task.new_model_preference) : null,
     start_conditions: parseTaskConditions(task.start_conditions), daily_stop_conditions: parseTaskConditions(task.daily_stop_conditions) };
@@ -134,7 +139,7 @@ function validateTarget(userId: string, input: ScheduledTaskInput): string | nul
 
 function normalizeInput(raw: Partial<ScheduledTaskInput>, base?: ScheduledTaskRow): ScheduledTaskInput {
   return {
-    program:raw.program!==undefined?raw.program:base?.program?JSON.parse(base.program):null,
+    program:raw.program!==undefined?(raw.program?perRunProgram(raw.program):null):base?.program?perRunProgram(JSON.parse(base.program)):null,
     project_id: raw.project_id !== undefined ? raw.project_id : base?.project_id ?? null,
     name: raw.name ?? base?.name ?? '',
     prompt: raw.prompt ?? base?.prompt ?? '',
@@ -170,7 +175,7 @@ function validateInput(userId: string, input: ScheduledTaskInput): string | null
   if(input.program) {
     if(input.target_type!=='existing')return '程序结果须绑定现有 agent 或渠道会话';
     if(input.quota_remaining_below)return '程序任务不使用模型额度条件';
-    try {prepareProgram(programRoot(userId,input),input.program);} catch(e){return e instanceof Error?e.message:'程序设置无效';}
+    try {validateProgram(programRoot(userId,input),input.program);} catch(e){return e instanceof Error?e.message:'程序设置无效';}
   }
   if ((!input.program&&!input.prompt.trim()) || input.prompt.length > 100_000) return '提示词必须为 1–100000 个字符';
   if (!scheduleKinds.has(input.schedule_kind)) return '周期类型无效';

@@ -23,6 +23,11 @@ class Builtins(unittest.TestCase):
         for skill in (GUIDE, WORKFLOW, SKILLS / "visualization-design", SKILLS / "ui-design"):
             with self.subTest(skill=skill.name):
                 issues, reachable, _ = workflow.check_documents(skill, skill / "SKILL.md", [])
+                # The workflow guide documents runtime variables. Keep checking other placeholders.
+                if skill == GUIDE:
+                    issues = [issue for issue in issues if not re.fullmatch(
+                        r"references/scheduled-tasks\.md:\d+: unfilled \{\{(?:previous\.(?:result(?:\.from)?|status|summary|output)|task_id|run_id)\}\}", issue
+                    )]
                 # The scaffold has intentional placeholders. Its links must still resolve.
                 self.assertEqual([issue for issue in issues if not re.match(
                     r"assets/workflow-entry\.md:\d+: unfilled ", issue

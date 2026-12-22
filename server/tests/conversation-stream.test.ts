@@ -507,6 +507,18 @@ describe('native Codex conversation streaming',()=>{
     expect(requestParams.indexOf(context[1])).toBeLessThan(requestParams.findIndex(frame => frame.method === 'turn/start' && frame.params.input[0].text === 'what skills can I use?'));
     expect(submissions.map(turn => turn.input[0].text)).toEqual(['first task', 'what skills can I use?', 'read a skill']);
   });
+  it('adds a passive run reference only at the next idle input without another model turn',async()=>{
+    const acknowledge=vi.fn(),text='task_id=x run_id=y';
+    const send=(id:string)=>submitStreamingCodexInput('notice-thread',id,id,[],undefined,false,false,undefined,undefined,()=>({text,acknowledge}));
+    active=true;
+    await send('busy');
+    expect(acknowledge).not.toHaveBeenCalled();
+    active=false;
+    await send('ready');
+    expect(acknowledge).toHaveBeenCalledOnce();
+    expect(requestParams.filter(f=>f.method==='thread/inject_items')).toMatchObject([{params:{items:[{role:'developer',content:[{text}]}]}}]);
+    expect(submissions.map(s=>s.input[0].text)).toEqual(['busy','ready']);
+  });
   it('refreshes the Skill catalog only on the reopened Codex thread without starting a turn', async () => {
     const catalog = '<octoally_platform_skills>\n- current skill\n</octoally_platform_skills>';
     await configureStreamingPlatformSkills('reopened-thread', catalog);

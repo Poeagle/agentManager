@@ -1,21 +1,27 @@
+import { programRoot } from './program-execution.js';
+import type { AgentContext, AgentTurnNotice } from './agents/types.js';
 import { getDb } from '../db/index.js';
-import { localDateKey, nextConditionDay } from './scheduled-task-conditions.js';
 import { notificationSession, putNotification } from './notifications.js';
 import type { ScheduledTaskRow } from './scheduled-task-runner.js';
 import type { Execution, Program } from './program-execution.js';
 
-interface Totals {
-  count: number;
-  alerts: number;
-}
-function periodEnd(time: number, zone: string, period: Program['period']) {
-  if (period === 'day') return nextConditionDay(zone, time);
-  const minute = Number(new Intl.DateTimeFormat('en-US', { minute: '2-digit', timeZone: zone }).format(time));
-  return new Date((Math.floor(time / 60000) + 60 - minute) * 60000).toISOString();
+// The run keeps its timeline position from launch through completion.
+export function startProgramCard(task: ScheduledTaskRow, id: string) {
+  getDb()
+    .prepare(
+      `INSERT INTO program_results
+    (run_id,task_id,session_id,name,finished,visible_at,alert,result,stdout,stderr,bytes)
+    SELECT id,task_id,?,?,'',started_at,0,?,'','',0 FROM scheduled_task_runs WHERE id=?`,
+    )
+    .run(
+      task.target_session_id,
+      task.name,
+      JSON.stringify({ summary: '', content: [], level: 'info', duration_ms: null, exit_code: null }),
+      id,
+    );
 }
 
-// Keep every receipt independent. Only the timeline projection folds consecutive results.
-export function recordProgram(task: ScheduledTaskRow, id: string, config: Program, execution: Execution) {
+export function recordProgram(task: ScheduledTaskRow, id: string, execution: Execution) {
   const db = getDb(),
     session = task.target_session_id!,
     now = Date.now(),
@@ -24,32 +30,18 @@ export function recordProgram(task: ScheduledTaskRow, id: string, config: Progra
   const alert = !execution.cancelled && ['warning', 'error'].includes(result.level);
   const previous = db
     .prepare(
-      'SELECT run_id,alert,bucket,result FROM program_results WHERE task_id=? ORDER BY finished DESC,rowid DESC LIMIT 1',
+      "SELECT alert FROM program_results WHERE task_id=? AND finished<>'' ORDER BY finished DESC,rowid DESC LIMIT 1",
     )
-    .get(task.id) as { run_id: string; alert: number; bucket: string | null; result: string } | undefined;
+    .get(task.id) as { alert: number } | undefined;
   const recovery = !!previous?.alert && !alert && !result.cancelled;
-  const display = config.display ?? 'each';
-  let visible: string | null = finished,
-    bucket: string | null = null;
-  if (display === 'silent' || (display === 'alerts' && !alert && !recovery)) visible = null;
-  if (display === 'digest' && !execution.cancelled) {
-    visible = periodEnd(now, task.timezone, config.period);
-    bucket = 'digest:' + visible;
-  } else if (display === 'merge' && !execution.cancelled && !alert && !recovery)
-    bucket = 'merge:' + localDateKey(now, task.timezone);
-  const totals: Totals = { count: 1, alerts: +alert };
-  if (bucket && previous?.bucket === bucket) {
-    const old = JSON.parse(previous.result).totals as Totals;
-    totals.count += old.count;
-    totals.alerts += old.alerts;
-    db.prepare('UPDATE program_results SET visible_at=NULL WHERE run_id=?').run(previous.run_id);
-  }
-  const body = JSON.stringify({ ...result, recovery, ...(bucket ? { totals, digest: display === 'digest' } : {}) });
+  const body = JSON.stringify({ ...result, recovery });
   const bytes = files.reduce((n, f) => n + f.bytes.length, Buffer.byteLength(body + stdout + stderr));
   db.prepare(
-    `INSERT INTO program_results(run_id,task_id,session_id,name,finished,visible_at,bucket,alert,result,stdout,stderr,bytes)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-  ).run(id, task.id, session, task.name, finished, visible, bucket, +alert, body, stdout, stderr, bytes);
+    `INSERT INTO program_results(run_id,task_id,session_id,name,finished,visible_at,alert,result,stdout,stderr,bytes,notice_pending)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,1)
+    ON CONFLICT(run_id) DO UPDATE SET finished=excluded.finished,alert=excluded.alert,result=excluded.result,
+      stdout=excluded.stdout,stderr=excluded.stderr,bytes=excluded.bytes,notice_pending=1`,
+  ).run(id, task.id, session, task.name, finished, finished, +alert, body, stdout, stderr, bytes);
   files.forEach((f, i) =>
     db.prepare('INSERT INTO program_files VALUES(?,?,?,?,?)').run(id, i, f.name, f.mime, f.bytes),
   );
@@ -102,19 +94,77 @@ export function programFeed(userId: string, session: string, before: number, pro
   const rows = getDb()
     .prepare(
       `SELECT p.rowid AS seq,p.run_id AS id,p.task_id,p.name,p.session_id,p.visible_at AS published_at,
-    p.finished,p.result,p.analysis,r.started_at,r.status FROM program_results p
+    p.finished,CASE WHEN json_type(p.result,'$.steps')='array' THEN
+    json_set(p.result,'$.steps',(SELECT json_group_array(json_remove(value,'$.output','$.input')) FROM json_each(p.result,'$.steps')))
+    ELSE p.result END result,p.analysis,r.trigger,r.scheduled_for,r.started_at,r.status FROM program_results p
     JOIN scheduled_tasks t ON p.task_id=t.id JOIN scheduled_task_runs r ON p.run_id=r.id
     WHERE t.user_id=? AND p.session_id=? AND p.visible_at<=?
     AND coalesce(json_extract(t.program,'$.execution_project_id'),t.project_id) IN (SELECT value FROM json_each(?))
     AND (p.visible_at,p.rowid)<(?,?)
     ORDER BY p.visible_at DESC,p.rowid DESC LIMIT 31`,
     )
-    .all(userId, session, new Date().toISOString(), JSON.stringify(projects), cursor?.visible_at ?? '9999', before) as Array<{
+    .all(
+      userId,
+      session,
+      new Date().toISOString(),
+      JSON.stringify(projects),
+      cursor?.visible_at ?? '9999',
+      before,
+    ) as Array<{
     seq: number;
     result: string;
   }>;
   return {
     messages: rows.slice(0, 30).map((r) => ({ ...r, result: JSON.parse(r.result) })),
     before: rows.length > 30 ? rows[29].seq : null,
+  };
+}
+
+// Read only opaque references. Check live permissions again at the point of delivery.
+export function programTurnNotice(context: AgentContext): AgentTurnNotice | undefined {
+  const { id, created_by_user_id: user } = context.session;
+  if (!id || !user || context.sharedAccess || (context.actorUserId && context.actorUserId !== user)) return;
+  return () => {
+    const db = getDb();
+    const rows = db
+      .prepare(
+        `SELECT p.task_id,p.run_id,t.project_id,json_extract(t.program,'$.execution_project_id') execution_project_id
+      FROM program_results p JOIN scheduled_tasks t ON t.id=p.task_id
+      WHERE p.session_id=? AND p.notice_pending=1 AND t.user_id=? AND t.target_session_id=p.session_id
+      ORDER BY p.finished DESC,p.rowid DESC LIMIT 3`,
+      )
+      .all(id, user) as {
+      task_id: string;
+      run_id: string;
+      project_id: string | null;
+      execution_project_id: string | null;
+    }[];
+    const visible = rows.filter((row) => {
+      try {
+        programRoot(user, {
+          target_session_id: id,
+          project_id: row.project_id,
+          program: { execution_project_id: row.execution_project_id ?? undefined },
+        });
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    if (!visible.length) return;
+    const refs = visible.map((r) => 'task_id=' + r.task_id + ' run_id=' + r.run_id).join('、');
+    return {
+      text: '定时任务已结束（' + refs + '），仅在用户提及时按需用 scheduled_tasks.runs 查询，否则忽略。',
+      acknowledge() {
+        // The native input may already be accepted. A failed receipt must not trigger resubmission.
+        try {
+          db.prepare(
+            'UPDATE program_results SET notice_pending=0 WHERE session_id=? AND run_id IN (SELECT value FROM json_each(?))',
+          ).run(id, JSON.stringify(visible.map((r) => r.run_id)));
+        } catch {
+          console.warn('Could not acknowledge scheduled program references');
+        }
+      },
+    };
   };
 }

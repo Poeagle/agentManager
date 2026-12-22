@@ -696,6 +696,8 @@ function runMigrations(): void {
         PRIMARY KEY(run_id,idx)
       );
     `);
+    addColumn('program_results','notice_pending','INTEGER NOT NULL DEFAULT 0');
+    db.exec('CREATE INDEX IF NOT EXISTS program_notices ON program_results(session_id,finished DESC) WHERE notice_pending=1');
     createCurrentIndexes();
     // Validate the whole database after an upgrade or schema repair. SQLite
     // already enforces foreign keys on every write during an ordinary restart.

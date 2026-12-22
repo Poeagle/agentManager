@@ -218,6 +218,7 @@ export function ScheduledTaskEditor({
   const blockedTimes = !error && (editor.scheduleKind === 'daily' || editor.scheduleKind === 'weekly')
     ? editor.times.filter(time => time.length === 5 && ((after && time < after) || (before && time >= before)))
     : [];
+  const savedWorkflow = useRef<ScheduledProgram | undefined>(undefined);
   const savedProgram = useRef<ScheduledProgram | undefined>(undefined);
   const promptInput = useRef<HTMLTextAreaElement>(null);
   const [program,setProgram]=useState<ScheduledProgram|undefined>(source?.program??undefined);
@@ -229,7 +230,7 @@ export function ScheduledTaskEditor({
   const executionId = channelTarget ? program?.execution_project_id : projectId;
   const executionRoot = channelTarget ? candidates.find(item => item.id === executionId)?.path
     : projectPath ?? projectMap.get(projectId ?? '')?.path;
-  const usesAgent=!program||!!program.analyze&&program.analyze!=='never';
+  const usesAgent=!program||program.steps?.some(s=>s.runtime==='ai')||!!program.analyze&&program.analyze!=='never';
   const tabs = [
     { id: 'settings', label: '任务设置' },
     ...(selectedTask ? [{ id: 'runs', label: '执行记录' }] : []),
@@ -312,10 +313,14 @@ export function ScheduledTaskEditor({
       const stopOnTargetUnavailable = conditions.has('target_unavailable');
       if (stopOnTargetUnavailable && editor.targetType !== 'existing') throw new Error('目标不可用条件只能用于现有 agent');
       if (showCodexSettings && (!editor.newEnvironmentId || !selectedModel || !selectedModel.efforts.some(e=>e.value===editor.newEffort))) throw new Error('请选择可用的 Engine、模型和推理强度');
+      for (const [i,stage] of (program?.steps??[]).entries()){
+        if(!stage.name.trim() || !(stage.runtime==='ai'?stage.prompt:stage.script||stage.source)?.trim())
+          throw Error('请补全第 '+(i+1)+' 阶段的名称和'+(stage.runtime==='ai'?'提示词':'程序'));
+      }
       const settings = {
         name: editor.name.trim(),
         ...(program?{program}:{}),
-        prompt: usesAgent?editor.prompt:'',
+        prompt: usesAgent&&!program?.steps?editor.prompt:'',
         schedule_kind: editor.scheduleKind,
         schedule_value: scheduleValue(editor),
         timezone: editor.timezone,
@@ -484,23 +489,23 @@ export function ScheduledTaskEditor({
                   <input required ref={nameInput} value={editor.name} onChange={(event) => setEditor({ ...editor, name: event.target.value })} maxLength={120} placeholder="例如：每日代码巡检" className={fieldClass} style={fieldStyle} />
                 </label>
                 {boundSession?.mode!=='terminal' && <label className="w-40 space-y-1 text-xs">执行方式
-                  <select aria-label="执行方式" disabled={!!editor.id} className={fieldClass} style={fieldStyle} value={program?'program':'agent'}
+                  <select aria-label="执行方式" disabled={!!editor.id && (!source?.program || !!source.program.steps)} className={fieldClass} style={fieldStyle} value={program?.steps?'workflow':program?'program':'agent'}
                     onChange={event=>{
-                      const enabled=event.target.value==='program';
-                      if (program) savedProgram.current = program;
-                      setProgram(enabled ? savedProgram.current ?? {runtime:'python',script:'',timeout:300} : undefined);
+                      const enabled=event.target.value!=='agent';
+                      if (program?.steps) savedWorkflow.current = program;
+                      else if (program) savedProgram.current = program;
+                      setProgram(event.target.value==='workflow'?savedWorkflow.current ?? initialWorkflow(savedProgram.current):enabled ? savedProgram.current ?? {runtime:'python',script:'',timeout:300} : undefined);
                       if(enabled)setEditor({...editor,targetType:'existing',targetSessionId:boundSession?.id??editor.targetSessionId,stopConditions:editor.stopConditions.filter(c=>c.type!=='quota_floor')});
-                    }}><option value="agent">Agent 执行</option><option value="program" disabled={(projectMap.get(projectId??'')??project)?.tool_access?.can_terminal===false}>程序执行</option></select>
+                    }}><option value="agent" disabled={!!editor.id}>Agent 执行</option><option value="program" disabled={(projectMap.get(projectId??'')??project)?.tool_access?.can_terminal===false}>程序执行</option><option value="workflow" disabled={(projectMap.get(projectId??'')??project)?.tool_access?.can_terminal===false}>任务编排</option></select>
                 </label>}
                 {projects && <label className="w-44 space-y-1 text-xs">
                   <span style={{ color: 'var(--text-secondary)' }}>所属项目</span>
                   <select className={fieldClass} style={fieldStyle} value={projectId ?? channelScope} disabled={!!editor.id} onChange={event => {
                     const channel = event.target.value === channelScope;
                     if (program) {
-                      const { execution_project_id: _, ...config } = program;
-                      setProgram({ ...config, script: config.source === undefined ? '' : undefined, cwd: undefined, interpreter: undefined });
+                      setProgram({ ...program, execution_project_id:undefined, script: program.source === undefined && !program.steps ? '' : undefined, cwd: undefined, interpreter: undefined });
                     }
-                    savedProgram.current = undefined;
+                    savedProgram.current = savedWorkflow.current = undefined;
                     setEditorProjectId(channel ? null : event.target.value);
                     setEditor(current => ({ ...current, targetType: channel ? 'existing' : current.targetType,
                       targetSessionId: '', newEnvironmentId: '', newModel: '', newProvider: '' }));
@@ -515,13 +520,14 @@ export function ScheduledTaskEditor({
                   <input value={editor.timezone} onChange={(event) => setEditor({ ...editor, timezone: event.target.value })} list={timezoneListId} className={fieldClass} style={fieldStyle} />
                 </label>
 
+                {boundSession && program && usesAgent && inactivePolicyField}
               </div>
               <ScheduleTiming timing={editor} error={error} guarded={!!conditionCount || !!editor.stopConditions.length}
                 change={patch => setEditor(current => ({...current, ...patch}))}/>
               {!!blockedTimes.length && <p role="status" className="text-xs text-[var(--error)]">
                 {blockedTimes.join('、')} 不在执行条件允许的时段内，请检查下方执行条件。
               </p>}
-              {!(boundSession && !usesAgent) && <div className="schedule-target">
+              {(!boundSession || !program) && <div className="schedule-target">
                 {boundSession && !program && <p className="schedule-destination">发送到 · 当前 agent</p>}
                 {boundSession ? (usesAgent?inactivePolicyField:null) : <>
                 {!program&&<>
@@ -555,11 +561,14 @@ export function ScheduledTaskEditor({
                 </>}
               </div>}
 
+            {program?.steps && source?.program?.analyze && source.program.analyze!=='never' && (
+              <p className="text-xs text-[var(--text-secondary)]">保存后由 AI 阶段接替原来的自动分析。请在阶段中确认触发条件和提示词。</p>
+            )}
             {program && <ProgramEditor key={executionId} config={program} change={setProgram}
               projectId={executionId ?? ''} root={executionRoot ?? (!channelTarget ? project?.path : undefined)}
               projects={channelTarget ? candidates : undefined} fixed={!!editor.id}
               projectStatus={executionProjects.isError ? '读取执行项目失败' : executionProjects.isFetching ? '正在加载项目' : undefined}/>}
-            {usesAgent && <label className="block text-xs text-[var(--text-secondary)]">
+            {usesAgent && !program?.steps && <label className="block text-xs text-[var(--text-secondary)]">
               {program ? '分析提示词（可选）' : '提示词'}
               <textarea ref={promptInput} aria-label="提示词" value={editor.prompt}
               onChange={event => {
@@ -663,4 +672,12 @@ export function ScheduledTaskEditor({
             </div>
           )}
   </Dialog>;
+}
+
+function initialWorkflow(program?:ScheduledProgram):ScheduledProgram {
+  const {runtime,script,source,timeout,args,cwd,interpreter,execution_project_id,notify,channel_notify} = program ?? {runtime:'python',script:''};
+  return {runtime:'workflow',execution_project_id,notify,channel_notify,steps:[
+    {name:'执行程序',runtime:runtime==='workflow'?'python':runtime,script,source,timeout,args,cwd,interpreter},
+    {name:'生成报告',runtime:'ai',prompt:'根据上一步状态 {{previous.status}} 和结果 {{previous.result}}，用 Markdown 汇报执行结论、关键数据及未完成事项。'}
+  ]};
 }

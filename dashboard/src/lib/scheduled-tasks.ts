@@ -1,3 +1,5 @@
+import {useInfiniteQuery} from '@tanstack/react-query';
+import {api} from './api';
 import {parseCalendar} from '../../../server/src/shared/schedule';
 import type { ScheduledTask } from './api';
 
@@ -55,4 +57,24 @@ export function scheduledTaskStatus(task: ScheduledTask): string {
   if (task.daily_paused_until && Date.parse(task.daily_paused_until) > Date.now()) return '今日暂停';
   if (task.waiting_reason) return '条件未满足';
   return task.last_status === 'failed' ? '执行失败' : '已启用';
+}
+
+export const programLabels = {
+  running: '运行中',
+  success: '执行成功',
+  failed: '执行失败',
+  skipped: '已跳过',
+  unknown: '结果待确认',
+  stopped: '已停止',
+  queued: '已排队',
+};
+export function useProgramMessages(session: string, enabled: boolean) {
+  return useInfiniteQuery({
+    queryKey: ['scheduled-task-runs', 'feed', session],
+    queryFn: ({ pageParam, signal }) => api.scheduledTasks.results(session, pageParam, signal),
+    initialPageParam: null as number | null,
+    getNextPageParam: (last) => last.before,
+    enabled,
+    retry: false,
+  });
 }
