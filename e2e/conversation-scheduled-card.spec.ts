@@ -268,7 +268,25 @@ for (const agent of ['codex', 'claude']) {
       await create.getByLabel('执行方式').selectOption('program');
       await create.getByLabel('程序来源').selectOption('source');
       await create.getByLabel('程序代码').fill(`import json
-print(json.dumps({"version":1,"level":"warning","summary":"指标预警","content":[{"type":"table","columns":["指标","值"],"rows":[["CPU",94]]},{"type":"chart","labels":["A","B"],"values":[1,2]}]},ensure_ascii=False))`);
+groups = [
+    ("待处理事项", ["检查测试环境的资源使用率", "确认周报数据范围", "更新项目依赖清单", "跟进导出失败的记录"]),
+    ("版本发布", ["整理版本说明", "更新安装指南", "复核客户端兼容性", "补充回归测试", "确认上线时间"]),
+    ("技术支持", ["核实连接超时原因", "整理日志采集步骤", "补充参数示例", "更新常见问题"]),
+]
+report = ""
+for group, tasks in groups:
+    report += f"### {group} · {len(tasks)} 项\\n\\n| 标题 | 状态 | 优先级 |\\n| --- | --- | --- |\\n"
+    for i, name in enumerate(tasks):
+        report += f"| {name} | {['进行中', '待处理', '待审核'][i % 3]} | {'高' if i == 0 else '中'} |\\n"
+    report += "\\n"
+print(json.dumps({
+    "version": 1, "level": "warning", "summary": "指标预警 · 未完成任务 13 项 · 3 个分组",
+    "content": [
+        {"type": "markdown", "text": report},
+        {"type": "table", "columns": ["指标", "值"], "rows": [["CPU", 94]]},
+        {"type": "chart", "title": "CPU 使用率 (%)", "labels": ["09:00", "10:00", "11:00", "12:00"], "values": [46, 65, 58, 94]},
+    ]
+}, ensure_ascii=False))`);
       await create.getByRole('button',{name:'创建任务'}).click();
       await expect(schedules).toContainText('自动检查');
       await page.keyboard.press('Escape');
@@ -285,10 +303,6 @@ print(json.dumps({"version":1,"level":"warning","summary":"指标预警","conten
         await expect(result).toContainText('发现异常');
         await expect(result.getByRole('cell',{name:'94'})).toBeVisible();
         await expect(result.getByRole('slider')).toBeVisible();
-        await result.getByText('查看日志').click();
-        await expect(result).toContainText('退出码 0');
-        await result.getByText('历史记录').click();
-        await expect(result.getByLabel('程序运行历史')).toContainText('执行成功');
         await page.reload();
         await expect(result).toHaveCount(1);
         for(const width of [390,1440]){
@@ -296,7 +310,49 @@ print(json.dumps({"version":1,"level":"warning","summary":"指标预警","conten
           await result.scrollIntoViewIfNeeded();
           expect(await result.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
           await result.screenshot({path:test.info().outputPath('program-'+width+'.png')});
+          const trigger = result.getByRole('button', { name: '查看日志' });
+          await expect(result.getByText('历史记录')).toHaveCount(0);
+          await trigger.scrollIntoViewIfNeeded();
+          const before = (await trigger.boundingBox())!;
+          await trigger.click();
+          const log = page.getByRole('dialog', { name: '执行日志 · 自动检查' });
+          await expect(log).toContainText('退出码 0');
+          await expect(log).toContainText('执行成功');
+          await expect(log).toContainText('发现异常');
+          await expect(log.getByRole('cell', { name: '94' })).toBeVisible();
+          await expect(log.getByRole('heading', { name: '待处理事项' })).toBeVisible();
+          await expect(log.getByRole('slider')).toBeVisible();
+          const box = (await log.boundingBox())!;
+          expect(Math.abs(box.x + box.width / 2 - width / 2)).toBeLessThan(2);
+          expect(Math.abs(box.y + box.height / 2 - 400)).toBeLessThan(2);
+          const body = log.locator(':scope > .overflow-y-auto');
+          expect(await body.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+          expect(await body.evaluate(el => el.scrollTop)).toBe(0);
+          await page.screenshot({ path: test.info().outputPath('log-' + width + '.png') });
+          if (width === 1440) {
+            await page.evaluate(() => { document.documentElement.dataset.theme = 'midnight'; });
+            await page.screenshot({ path: test.info().outputPath('log-dark.png') });
+            await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+          }
+          await body.hover();
+          await page.mouse.wheel(0, 360);
+          await expect.poll(() => body.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+          await expect(log.getByRole('button', { name: '关闭执行日志 · 自动检查' })).toBeInViewport();
+          await log.getByRole('button', { name: '原始输出' }).click();
+          await expect(log.getByLabel('标准输出')).toContainText('"version"');
+          await page.keyboard.press('Escape');
+          await expect(log).toHaveCount(0);
+          await expect(trigger).toBeFocused();
+          expect(Math.abs((await trigger.boundingBox())!.y - before.y)).toBeLessThan(2);
         }
+        page.once('dialog', dialog => dialog.accept());
+        await result.getByRole('button', { name: '重新执行' }).click();
+        await expect(result).toHaveCount(2);
+        await expect(chat.getByLabel('程序运行历史')).toHaveCount(0);
+        await scheduleButton.click();
+        await schedules.getByRole('button', { name: '查看 自动检查', exact: true }).click();
+        await expect(page.getByLabel('程序运行历史').getByRole('button', { name: /执行成功/ })).toHaveCount(2);
+        await page.keyboard.press('Escape');
         expect(await (await page.request.get('/api/sessions/'+session.id+'/conversation')).text()).not.toContain('指标预警');
       } finally {await page.request.delete(base);}
     } finally {

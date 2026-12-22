@@ -15,7 +15,7 @@ vi.mock('../src/lib/api', async () => {
       files: { ...actual.api.files, read: vi.fn() },
       scheduledTasks: {
         programFile: (id:string,run:string,index:number)=>'/api/scheduled-tasks/'+id+'/files/'+run+'/'+index,
-        list: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn(), run: vi.fn(), runs: vi.fn(), agentQuota: vi.fn(),
+        list: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn(), run: vi.fn(), runs: vi.fn(), result: vi.fn(), agentQuota: vi.fn(),
       },
       sessions: { ...actual.api.sessions, list: vi.fn() },
       codexEnvironments: { ...actual.api.codexEnvironments, list: vi.fn(), scheduledModels: vi.fn() },
@@ -564,4 +564,84 @@ it('displays program blocks, keeps log details collapsed and quotes the exact ru
   fireEvent.click(screen.getByText('交给 AI 分析'));
   expect(onQuote).toHaveBeenCalledWith(expect.stringContaining('task_id=task-3 run_id=run-6'));
   expect(api.scheduledTasks.run).not.toHaveBeenCalled();
+});
+
+const programRun = {
+  id: 'run-log',
+  task_id: task.id,
+  name: '待办检查',
+  published_at: task.created_at,
+  started_at: task.created_at,
+  finished: task.created_at,
+  status: 'success' as const,
+  result: {
+    summary: '待办 2 项',
+    level: 'warning',
+    duration_ms: 34,
+    exit_code: 0,
+    content: [
+      { type: 'markdown' as const, text: '**需要跟进**' },
+      { type: 'chart' as const, labels: ['周一', '周二'], values: [1, 2] },
+    ],
+  },
+};
+const runDetail = {
+  ...programRun, trigger: 'manual' as const, scheduled_for: task.created_at, session_id: session.id,
+  error: null, completed_at: task.created_at, stdout: JSON.stringify(programRun.result), stderr: '',
+};
+
+async function renderResult() {
+  const { ProgramCard } = await import('../src/components/ProgramResults');
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><ProgramCard run={programRun} manage /></QueryClientProvider>);
+  return userEvent.setup();
+}
+
+it('opens one run in a dialog with rendered output first and raw stdout on demand', async () => {
+  vi.mocked(api.scheduledTasks.result).mockResolvedValue({ runs: [runDetail] });
+  const user = await renderResult();
+  expect(api.scheduledTasks.result).not.toHaveBeenCalled();
+  const trigger = screen.getByRole('button', { name: '查看日志' });
+  await user.click(trigger);
+  const log = within(screen.getByRole('dialog', { name: '执行日志 · 待办检查' }));
+  expect((await log.findByText('需要跟进')).tagName).toBe('STRONG');
+  expect(api.scheduledTasks.result).toHaveBeenCalledWith(task.id, programRun.id);
+  expect(log.getByText('执行成功')).toBeVisible();
+  expect(log.getByText('发现异常')).toBeVisible();
+  expect(log.queryByText('标准错误')).toBeNull();
+  expect(log.queryByText(runDetail.stdout)).toBeNull();
+  await user.click(log.getByRole('button', { name: '原始输出' }));
+  expect(log.getByText(runDetail.stdout)).toBeVisible();
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(trigger).toHaveFocus();
+  await user.click(trigger);
+  expect(within(screen.getByRole('dialog')).getByRole('slider')).not.toHaveFocus();
+});
+
+it('keeps stderr visible on failed runs and supports retry after a read error', async () => {
+  vi.mocked(api.scheduledTasks.result).mockRejectedValueOnce(Error('读取失败')).mockResolvedValueOnce({
+    runs: [{ ...runDetail, status: 'failed', stderr: '无法读取配置', result: { ...runDetail.result, exit_code: 1, level: 'error' } }],
+  });
+  const user = await renderResult();
+  await user.click(screen.getByText('查看日志'));
+  await user.click(await screen.findByText('读取失败，重试'));
+  expect(await screen.findByText('无法读取配置')).toBeVisible();
+  expect(screen.getByText('执行失败')).toBeVisible();
+});
+
+it('keeps run history out of the conversation after a confirmed rerun', async () => {
+  const user = await renderResult();
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  try {
+    const again = screen.getByRole('button', { name: '重新执行' });
+    await user.click(again);
+    await waitFor(() => expect(api.scheduledTasks.run).toHaveBeenCalledWith(task.id, true));
+    await waitFor(() => expect(again).toBeEnabled());
+    expect(api.scheduledTasks.runs).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText('程序运行历史')).toBeNull();
+    expect(screen.queryByText('历史记录')).toBeNull();
+  } finally {
+    confirm.mockRestore();
+  }
 });

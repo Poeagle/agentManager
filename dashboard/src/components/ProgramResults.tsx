@@ -1,8 +1,10 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { SquareTerminal } from 'lucide-react';
+import { CircleCheck, CircleX, SquareTerminal, TriangleAlert } from 'lucide-react';
 import { api, type ProgramBlock, type ProgramMessage, type ScheduledTaskRun } from '../lib/api';
 import { ConversationMarkdown } from './ConversationMarkdown';
+import { useConversationPreviewActive } from './ConversationImagePreview';
+import { Dialog } from './Dialog';
 import './ProgramResults.css';
 
 export const programLabels = {
@@ -81,7 +83,9 @@ function ProgramChart({ block }: { block: Extract<ProgramBlock, { type: 'chart' 
   );
 }
 
-function Block({ block, run, index }: { block: ProgramBlock; run: ProgramMessage; index: number }) {
+type ResultRun = Pick<ProgramMessage, 'id' | 'task_id' | 'result'>;
+
+function Block({ block, run, index }: { block: ProgramBlock; run: ResultRun; index: number }) {
   switch (block.type) {
     case 'markdown':
       return (
@@ -234,9 +238,11 @@ function HistoryRow({ row, manage }: { row: ScheduledTaskRun; manage: boolean })
     </div>
   );
 }
-function ProgramDetail({ taskId, id, logOnly = false }: { taskId: string; id: string; logOnly?: boolean }) {
+function ProgramDetail({ taskId, id }: { taskId: string; id: string }) {
+  const [raw, setRaw] = useState(false);
   const detail = useQuery({
     queryKey: ['scheduled-task-runs', taskId, id],
+    retry: false,
     queryFn: () => api.scheduledTasks.result(taskId, id),
   });
   const row = detail.data?.runs[0];
@@ -248,31 +254,49 @@ function ProgramDetail({ taskId, id, logOnly = false }: { taskId: string; id: st
       </button>
     );
   if (!row?.result) return <>记录已过期</>;
+  const { result } = row;
+  const success = row.status === 'success';
+  const alert = result.level === 'warning' || result.level === 'error';
+  const statusColor = success ? 'var(--success)' : row.status === 'failed' ? 'var(--error)' : 'var(--text-secondary)';
+  const StatusIcon = success ? CircleCheck : row.status === 'failed' ? CircleX : TriangleAlert;
   return (
-    <div className="program-result">
-      {!logOnly && (
-        <ResultBody
-          run={{ ...row, result: row.result, published_at: row.finished!, finished: row.finished!, name: row.name! }}
-        />
-      )}
-      <div>
-        开始 {time(row.started_at)} · 结束 {time(row.finished!)} · 退出码 {row.result.exit_code ?? '—'} ·{' '}
-        {row.result.duration_ms} ms
+    <div className="program-result program-detail">
+      <div className="program-run-state">
+        <strong>
+          <StatusIcon size={16} color={statusColor} />
+          {programLabels[row.status]}
+        </strong>
+        {success && alert && (
+          <span><TriangleAlert size={15} color="var(--warning)" />发现异常</span>
+        )}
+        <span>耗时 {result.duration_ms} ms</span>
+        <span>退出码 {result.exit_code ?? '—'}</span>
+      </div>
+      <div className="program-run-times">
+        <span>开始 {time(row.started_at)}</span>
+        <span>结束 {row.finished ? time(row.finished) : '—'}</span>
       </div>
       {row.analysis && <div>{row.analysis}</div>}
-      <pre>
-        标准输出{'\n'}
-        {row.stdout || '（空）'}
-      </pre>
-      <pre>
-        标准错误{'\n'}
-        {row.stderr || '（空）'}
-      </pre>
+      {row.stderr && (
+        <section>
+          <strong>标准错误</strong>
+          <pre tabIndex={0}>{row.stderr}</pre>
+        </section>
+      )}
+      <div className="program-output-switch" role="group" aria-label="输出视图">
+        <button type="button" aria-pressed={!raw} onClick={() => setRaw(false)}>执行结果</button>
+        <button type="button" aria-pressed={raw} onClick={() => setRaw(true)}>原始输出</button>
+      </div>
+      {raw ? (
+        <pre tabIndex={0} aria-label="标准输出">{row.stdout || '（空）'}</pre>
+      ) : (
+        <ResultBody run={{ id: row.id, task_id: row.task_id, result }} />
+      )}
     </div>
   );
 }
 
-function ResultBody({ run }: { run: ProgramMessage }) {
+function ResultBody({ run }: { run: ResultRun }) {
   return (
     <>
       <div>{run.result.summary}</div>
@@ -292,12 +316,11 @@ export function ProgramCard({
   onQuote?: (value: string) => void;
   manage: boolean;
 }) {
-  const [pane, show] = useState('');
+  const active = useConversationPreviewActive();
   const client = useQueryClient();
   const again = useMutation({
     mutationFn: () => api.scheduledTasks.run(run.task_id, true),
     onSuccess: () => {
-      show('history');
       void client.invalidateQueries({ queryKey: ['scheduled-task-runs'] });
     },
   });
@@ -342,16 +365,7 @@ export function ProgramCard({
         <ResultBody run={run} />
       )}
       <footer>
-        <button type="button" aria-expanded={pane === 'logs'} onClick={() => show(pane === 'logs' ? '' : 'logs')}>
-          查看日志
-        </button>
-        <button
-          type="button"
-          aria-expanded={pane === 'history'}
-          onClick={() => show(pane === 'history' ? '' : 'history')}
-        >
-          历史记录
-        </button>
+        {active && <ProgramLogButton run={run} />}
         {onQuote && (
           <>
             <button type="button" onClick={() => quote(false)}>
@@ -375,8 +389,34 @@ export function ProgramCard({
         )}
       </footer>
       {again.error && <p role="alert">{again.error.message}</p>}
-      {pane === 'logs' && <ProgramDetail taskId={run.task_id} id={run.id} logOnly />}
-      {pane === 'history' && <ProgramHistory taskId={run.task_id} manage={manage} />}
     </article>
+  );
+}
+
+function ProgramLogButton({ run }: { run: ProgramMessage }) {
+  // A cached report can contain a chart slider far below the start of the log.
+  const start = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
+        查看日志
+      </button>
+      {open && (
+        <Dialog
+          title={'执行日志 · ' + run.name}
+          className="conversation-detail-dialog"
+          size="image"
+          width={960}
+          maxHeight="88dvh"
+          initialFocus={start}
+          onClose={() => setOpen(false)}
+        >
+          <div ref={start} tabIndex={-1} className="outline-none">
+            <ProgramDetail taskId={run.task_id} id={run.id} />
+          </div>
+        </Dialog>
+      )}
+    </>
   );
 }

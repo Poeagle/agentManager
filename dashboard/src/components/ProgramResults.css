@@ -133,3 +133,47 @@
 .program-editor summary { cursor: pointer; font-size: 12px; }
 .program-editor :is(select, input) { max-width: 100%; }
 .script-reader pre { max-height: 70dvh; font-size: 13px; }
+
+.program-result.program-detail {
+  margin: 0;
+  border: 0;
+  padding: 0;
+  white-space: normal;
+}
+.program-run-state,
+.program-run-times,
+.program-run-state > * {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.program-run-state,
+.program-run-times {
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-variant-numeric: tabular-nums;
+}
+.program-run-times {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.program-detail pre {
+  padding: 10px;
+  font: 12px/1.6 ui-monospace, monospace;
+}
+.program-output-switch {
+  display: flex;
+  gap: 18px;
+  border-bottom: 1px solid var(--border);
+}
+.program-detail .program-output-switch button {
+  padding-block: 7px;
+  border-bottom: 2px solid transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.program-detail .program-output-switch button[aria-pressed=true] {
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
