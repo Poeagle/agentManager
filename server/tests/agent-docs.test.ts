@@ -977,6 +977,28 @@ it('manages several schedules on the current Channels session through the manage
   expect(await tabCall({ action: 'update', request_id: 'pause-channel-schedule', task_id: ids[0], task: { enabled: false } }))
     .toMatchObject({ result: { status: 'saved', task: { enabled: false } } });
   expect((await app.inject({ url: base + '/scheduled-tasks/' + ids[0] + '/runs', headers })).json()).toEqual({ runs: [] });
+  expect(await tabCall({...create,request_id:'channel-with-project',task:{...task,project_id:'p'}}))
+    .toMatchObject({result:{status:'saved',task:{project_id:null,target_session_id:'channel-scheduler'}}});
+  const script = { runtime:'python', source:'print("sender-result")' };
+  const spec = { ...task, enabled:false, prompt:'', program:script, project_id:'p' };
+  const local = await tabCall({ ...create, request_id:'channel-script', task:spec });
+  expect(local.result).toMatchObject({status:'saved',task:{project_id:null,target_session_id:'channel-scheduler'}});
+  const task_id = local.result.task.id;
+  const read = await app.inject({url:base+'/scheduled-tasks/'+task_id, headers});
+  expect(read.json().task.program.execution_project_id).toBe('p');
+  expect(await channelCall({ ...create, request_id:'channel-script-tool', task:{
+    ...task, enabled:false, program:{...script, execution_project_id:'p'},
+  }})).toMatchObject({result:{status:'saved',task:{project_id:null,target_session_id:'channel-scheduler'}}});
+  expect(await tabCall({ ...create, request_id:'channel-explicit-project-agent', task:{...spec,target_session_id:'dev-one'} }))
+    .toMatchObject({result:{status:'saved',task:{project_id:'p',target_session_id:'dev-one'}}});
+  expect(await tabCall({ ...create, request_id:'channel-no-project', task:{...spec,project_id:null} }))
+    .toMatchObject({result:{status:'rejected',error:expect.stringContaining('执行项目')}});
+  await tabCall({ action:'run', request_id:'channel-script-start', task_id });
+  await vi.waitFor(async () => {
+    const runs = await app.inject({url:base+'/scheduled-tasks/'+task_id+'/runs',headers});
+    expect(runs.json().runs).toMatchObject([{status:'success',session_id:'channel-scheduler',summary:'sender-result'}]);
+  },{timeout:4000});
+
 });
 
 it.each([['claude', 'dev-one'], ['codex', 'dev-two']])('manages %s scheduled tasks through the bound agent with durable receipts', async (_agent, sourceTab) => {
@@ -1059,8 +1081,8 @@ it.each(['dev-one', 'dev-two'])('runs the published schedule example and checks 
     } });
     const example = String(guide.structuredContent?.content).match(/```json\n([\s\S]*?)\n```/);
     expect(example).not.toBeNull();
-    const identity = await client.callTool({ name: 'agents', arguments: { action: 'whoami' } });
-    const args = JSON.parse(example![1].replace('CURRENT_AGENT_ID', String(identity.structuredContent?.source_tab_id)));
+    const args = JSON.parse(example![1]);
+    expect(args.task.target_session_id).toBeUndefined();
     const invoke = (input: object) => client.callTool({ name: 'platform_api', arguments: {
       action: 'invoke_tool', tool: 'scheduled_tasks', arguments: input,
     } });

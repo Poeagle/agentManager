@@ -86,7 +86,7 @@ export async function notifyProgram(
     const { programProjectNotices } = await import('./platform-ai/project-notifications.js');
     const count = programProjectNotices(
       task.user_id,
-      task.project_id!,
+      task.project_id ?? config.execution_project_id!,
       session.id,
       id,
       title + '\n' + execution.summary,
@@ -95,7 +95,7 @@ export async function notifyProgram(
   }
 }
 
-export function programFeed(userId: string, session: string, before: number) {
+export function programFeed(userId: string, session: string, before: number, projects: string[]) {
   const cursor = getDb()
     .prepare('SELECT visible_at FROM program_results WHERE rowid=? AND session_id=?')
     .get(before, session) as { visible_at: string } | undefined;
@@ -104,10 +104,12 @@ export function programFeed(userId: string, session: string, before: number) {
       `SELECT p.rowid AS seq,p.run_id AS id,p.task_id,p.name,p.session_id,p.visible_at AS published_at,
     p.finished,p.result,p.analysis,r.started_at,r.status FROM program_results p
     JOIN scheduled_tasks t ON p.task_id=t.id JOIN scheduled_task_runs r ON p.run_id=r.id
-    WHERE t.user_id=? AND p.session_id=? AND p.visible_at<=? AND (p.visible_at,p.rowid)<(?,?)
+    WHERE t.user_id=? AND p.session_id=? AND p.visible_at<=?
+    AND coalesce(json_extract(t.program,'$.execution_project_id'),t.project_id) IN (SELECT value FROM json_each(?))
+    AND (p.visible_at,p.rowid)<(?,?)
     ORDER BY p.visible_at DESC,p.rowid DESC LIMIT 31`,
     )
-    .all(userId, session, new Date().toISOString(), cursor?.visible_at ?? '9999', before) as Array<{
+    .all(userId, session, new Date().toISOString(), JSON.stringify(projects), cursor?.visible_at ?? '9999', before) as Array<{
     seq: number;
     result: string;
   }>;

@@ -12,14 +12,13 @@ Use [`platform_api.invoke_tool`](mcp.md#按需加载工具) with `tool:"schedule
 
 ## Create or update a schedule
 
-为当前项目 agent 安排任务时，将示例中的 `CURRENT_AGENT_ID` 替换为 `source_tab_id`。省略目标时服务端默认使用当前 agent 或已绑定的 Channels 会话。创建后用 `read` 核对目标、时区和下次运行时间。
+用户未指定其他 agent 时，省略 `target_type` 和 `target_session_id`，普通任务和定时程序都绑定发消息的 agent。不要另建或另选结果会话。只有用户指定了其他 agent 或要求每次新建时才改目标。创建后用 `read` 核对目标、时区和下次运行时间。
 
 ```json
 {
   "action": "create",
   "request_id": "daily-status-20261129",
   "task": {
-    "target_session_id": "CURRENT_AGENT_ID",
     "name": "Check project status",
     "prompt": "Summarize the current project status.",
     "schedule_kind": "daily",
@@ -60,10 +59,16 @@ For `write-scheduled-task` pass the same `create`, `update` or `run` JSON shown 
 
 ## 定时运行程序与读取结果
 
-在 Linux 有 bubblewrap 的实例中，当前用户需具有项目终端执行权限及本人项目 agent 的写权限。仅在用户要求执行可信程序时创建。结果在该 agent 对话中独立展示，不自动进入模型上下文。指定已有项目 agent，不能绑定 Terminal 或 Channels。以下参数通过 `platform_api.invoke_tool` 传给 `scheduled_tasks`。示例先暂停，手动执行验收通过后再启用。
+在 Linux 有 bubblewrap 的实例中，当前用户需具有执行项目的终端权限及本人目标会话的写权限。仅在用户要求执行可信程序时创建。结果在该 agent 对话中独立展示，不自动进入模型上下文。支持项目 agent 和 Channels，不支持 Terminal。程序任务的执行项目和结果会话创建后固定。以下参数通过 `platform_api.invoke_tool` 传给 `scheduled_tasks`。示例先暂停，手动执行验收通过后再启用。
 
 ```json
 {"action":"create","request_id":"program-demo","task":{"name":"项目检查","schedule_kind":"interval","schedule_value":"15","timezone":"Asia/Taipei","enabled":false,"program":{"runtime":"python","source":"print('OK')","timeout":30,"display":"merge","notify":"alerts","analyze":"never"}}}
+```
+
+在 Channels 创建程序时，先用 `projects.list` 核对用户指定的项目或脚本所属项目。将下例的 `PROJECT_ID` 替换为该项目 ID。无法确定执行目录时只需确认执行项目。结果卡片与任务列表均留在原渠道会话。渠道程序创建时只传 `task.project_id` 也可指定执行项目，读回为 `project_id:null` 和 `program.execution_project_id`。
+
+```json
+{"action":"create","request_id":"channel-demo","task":{"name":"渠道巡检","schedule_kind":"daily","schedule_value":"09:00","timezone":"Asia/Taipei","enabled":false,"program":{"runtime":"python","execution_project_id":"PROJECT_ID","source":"print('OK')"}}}
 ```
 
 - 用 `script:"scripts/check.py"` 替代 source 运行项目文件。runtime 可选 python、node、shell（Bash），args 为字符串数组，cwd 和 interpreter 为项目相对路径，可用 .venv/bin/python。程序可写项目文件，允许网络，不继承服务凭据。超时 1–3600 秒，默认 300。同一任务不并发。更新时完整替换 program，执行方式及绑定不可更改。

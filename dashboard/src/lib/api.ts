@@ -1052,6 +1052,7 @@ export interface ScheduledConditionGroup {
 }
 
 export interface ScheduledProgram {
+  execution_project_id?:string;
   runtime:'python'|'node'|'shell';
   script?:string;source?:string;args?:string[];cwd?:string;interpreter?:string;timeout?:number;
   display?:'each'|'merge'|'alerts'|'digest'|'silent';

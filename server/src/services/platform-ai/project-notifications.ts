@@ -1,4 +1,5 @@
 import {deniedFeature,featureLimits} from '../feature-permissions.js';
+import {canScheduleChannelSession} from '../agents/scheduling.js';
 import {agentForSession} from '../agents/index.js';
 import type {FastifyInstance} from 'fastify';
 import Database from 'better-sqlite3';
@@ -163,22 +164,28 @@ export function replaceChannelProjects(userId: string, tabId: string, recipientI
   }
 }
 
-export function canNotifyProject(rule: ProjectNotificationRule, sessionId: string): boolean {
+export function canNotifyProject(rule: ProjectNotificationRule, sessionId: string, programRun?: string): boolean {
   const user = findUserById(rule.user_id);
   const session = getSession(sessionId);
   return !!(rule.enabled && user && !user.disabled && userHasPermission(user.id, 'agent_api') && session && !session.parent_session_id
-    && session.project_id === rule.project_id && session.created_by_user_id === rule.user_id
+    && session.created_by_user_id === rule.user_id
+    && (session.project_id === rule.project_id || (session.project_id === null && programRun
+      && canScheduleChannelSession(sessionId, user.id) && getDb().prepare(`
+        SELECT 1 FROM program_results p JOIN scheduled_tasks t ON t.id=p.task_id
+        WHERE p.run_id=? AND p.session_id=? AND t.user_id=? AND t.target_session_id=? AND t.project_id IS NULL
+          AND json_extract(t.program,'$.execution_project_id')=? AND json_extract(t.program,'$.channel_notify')=1
+      `).get(programRun, sessionId, user.id, sessionId, rule.project_id)))
     && userCanUseSessionTool(user.id, sessionId, agentForSession(session).descriptor.id, session.mode === 'terminal' ? 'terminal' : 'session'));
 }
 
 /** Recheck pending delivery authorization, including revocation after enqueue. */
 export function authorizeProjectNotice(key: string, conversationId: string) {
-  const [,ruleId,sessionId,kind,since] = key.split(':');
+  const [,ruleId,sessionId,kind,since,source,runId] = key.split(':');
   const rule = getDb().prepare('SELECT * FROM platform_ai_project_notifications WHERE id=? AND conversation_id=?').get(ruleId, conversationId) as ProjectNotificationRule | undefined;
-  if (!rule || String(rule.since_ms) !== since || !canNotifyProject(rule, sessionId) || !(kind === 'error' ? true : kind === 'complete' ? rule.on_complete : rule.on_input)) {
+  if (!rule || String(rule.since_ms) !== since || !canNotifyProject(rule, sessionId, source === 'program' ? runId : undefined) || !(kind === 'error' ? true : kind === 'complete' ? rule.on_complete : rule.on_input)) {
     throw new ChannelError('项目通知已停用或会话访问权限已失效', 403, true);
   }
-  if(key.split(':')[5]==='program' && (deniedFeature(featureLimits(rule.user_id),['channel_notifications','platform_ai'],'write') ||
+  if(source==='program' && (deniedFeature(featureLimits(rule.user_id),['channel_notifications','platform_ai'],'write') ||
       !userCanUseToolForProject(rule.user_id,rule.project_id,'terminal')))throw new ChannelError('无权发送程序通知',403,true);
   const recipient = notificationRecipients(rule.user_id).find(item => item.id === rule.recipient_id);
   if (!recipient) throw new ChannelError('通知渠道或用户绑定已失效', 403, true);

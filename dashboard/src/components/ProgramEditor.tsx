@@ -8,11 +8,15 @@ export function ProgramEditor({
   change,
   projectId,
   root,
+  projects, fixed, projectStatus,
 }: {
   config: ScheduledProgram;
   change: (program: ScheduledProgram) => void;
   projectId: string;
   root?: string;
+  projects?: readonly {id:string; name:string}[];
+  fixed?: boolean;
+  projectStatus?: string;
 }) {
   const [folder, setFolder] = useState<string | null>(null);
   const listing = useQuery({
@@ -24,8 +28,16 @@ export function ProgramEditor({
   const inline = config.source !== undefined;
   return (
     <section className="program-editor" aria-label="程序配置">
-      <p>在项目目录中独立运行，拥有项目读写权限。仅运行可信代码。上次未结束时跳过本次计划。</p>
+      <p>{projects && "结果留在目标渠道会话。"}在项目目录中独立运行，拥有项目读写权限。仅运行可信代码。上次未结束时跳过本次计划。</p>
       <div>
+        {projects && <label>执行项目
+          <select required value={projectId} disabled={fixed} onChange={e => set({
+            execution_project_id:e.target.value, script:inline ? undefined : '', cwd:undefined, interpreter:undefined,
+          })}>
+            <option value="">{projectStatus ?? (projects.length ? '请选择执行项目' : '没有可用终端权限的项目')}</option>
+            {projects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </label>}
         <label>
           程序类型
           <select

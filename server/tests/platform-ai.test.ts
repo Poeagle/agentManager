@@ -513,6 +513,30 @@ describe('project-wide automatic notifications', () => {
     await checkAndDeliver(); expect(notices()).toHaveLength(1);
   });
 
+  it('keeps a channel program on the sender when using a project and verifies the exact run for notification', async () => {
+    configure();
+    subscription();
+    provider();
+    const db = getDb();
+    db.prepare(`INSERT INTO sessions(id,task,status,mode,cli_type,created_by_user_id)
+      VALUES ('sender','Channel','running','session','codex',?)`).run(member);
+    db.prepare(`INSERT INTO platform_ai_conversations(id,user_id,session_id,external_chat_id,external_user_id)
+      VALUES ('channel-chat',?,'sender','manager:sender',?)`).run(member,member);
+    const sender = getConversation('channel-chat')!;
+    const result = await executePlatformTool(app,sender,'platform_request',JSON.stringify({
+      endpoint_id:'POST /api/scheduled-tasks',body:{name:'Check',project_id:'p',schedule_kind:'daily',schedule_value:'09:00',
+        timezone:'UTC',enabled:false,program:{runtime:'python',source:'print("sender report")',notify:'always',channel_notify:true}},
+    }),'channel-check') as {task:{id:string}};
+    expect(result.task).toMatchObject({target_session_id:'sender', project_id:null,program:{execution_project_id:'p'}});
+    expect(programProjectNotices(member,'p','sender','other-run','ignored')).toBe(0);
+    const run = await app.inject({method:'POST',url:'/api/scheduled-tasks/'+result.task.id+'/run',headers:{cookie}});
+    expect(run.json().run.status,run.body).toBe('success');
+    expect(notices()).toEqual([expect.objectContaining({content:expect.stringContaining('sender report')})]);
+    db.exec("UPDATE platform_ai_conversations SET session_id=NULL WHERE id='channel-chat'");
+    await checkAndDeliver();
+    expect(notices()[0].status).not.toBe('sent');
+  });
+
   it('delivers only opted-in program summaries without invoking a model and honors revocation', async()=>{
     configure();seedSession();
     expect(programProjectNotices(member,'p','session-1','first','ignored')).toBe(0);

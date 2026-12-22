@@ -126,7 +126,7 @@ const conditionGroup = scheduledConditionGroup(1);
 export const scheduledTaskFields = z.strictObject({
   project_id: tabId.nullable().describe('Project scope. Use null for an existing Channels session. On create, defaults to the target or current agent project.'),
   name: z.string().trim().min(1).max(120),
-  program:programSchema.nullable().describe('Run a sandboxed project program. Existing agent displays results. AI off unless analyze is set.'),
+  program:programSchema.nullable().describe('Run a sandboxed program. In Channels set execution_project_id for files and keep the current agent as target. AI off unless analyze is set.'),
   prompt: z.string().max(100_000).describe('Agent task instructions, or optional instructions for a program analysis.'),
   schedule_kind: z.enum(['interval', 'daily', 'weekly', 'cron']),
   schedule_value: z.string().trim().min(1).max(256).describe('Minutes for interval, HH:mm for daily, e.g. 1,3@09:00 for weekly (0 is Sunday), or five-field cron.'),

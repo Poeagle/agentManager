@@ -447,6 +447,46 @@ print(json.dumps(dict(version=1,summary="report",level="warning",content=[dict(t
     expect(getDb().prepare("SELECT count(*) n FROM conversation_input_sources WHERE session_id='unbound'").get()).toEqual({n:0});
   });
 
+  it('keeps channel results separate by execution project when access changes', async () => {
+    const db = getDb();
+    db.prepare(`INSERT INTO sessions(id,task,status,mode,cli_type,created_by_user_id)
+      VALUES ('sender','Channel','running','session','codex',?)`).run(ownerId);
+    db.prepare(`INSERT INTO platform_ai_conversations(id,user_id,session_id,external_chat_id,external_user_id)
+      VALUES ('chat',?,'sender','manager:sender',?)`).run(ownerId,ownerId);
+    db.exec("INSERT INTO projects(id,name,path,owner_id) SELECT 'second','Second',path||'/sub',owner_id FROM projects WHERE id='project-1'");
+    const {path,owner_id} = db.prepare("SELECT path,owner_id FROM projects WHERE id='second'").get() as {path:string;owner_id:string};
+    (await import('node:fs')).mkdirSync(path);
+    const grant = (canTerminal:boolean) => setProjectToolAccess({
+      projectId:'second',userId:ownerId,canSession:true,canTerminal,sessionClients:['codex'],grantedBy:owner_id,
+    });
+    const base = '/api/scheduled-tasks';
+    const create = (execution_project_id:string) => app.inject({method:'POST',url:base,headers:{cookie},
+      payload:{project_id:null,name:execution_project_id,target_type:'existing',target_session_id:'sender',enabled:false,
+        schedule_kind:'daily',schedule_value:'09:00',timezone:'UTC',
+        program:{runtime:'python',source:'print(42)',execution_project_id}}});
+    const feed = () => app.inject({url:base+'/program-results?session_id=sender',headers:{cookie}});
+    expect((await create('second')).statusCode).toBe(400);
+    grant(true);
+    const paths = [];
+    for(const project of ['project-1','second']){
+      const created = await create(project);
+      expect(created.statusCode,created.body).toBe(200);
+      const url = base+'/'+created.json().task.id;
+      paths.push(url);
+      const receipt = await app.inject({method:'POST',url:url+'/run',headers:{cookie}});
+      expect(receipt.json().run.status,receipt.body).toBe('success');
+    }
+    expect((await feed()).json().messages).toHaveLength(2);
+    expect((await app.inject({method:'PATCH',url:paths[1],headers:{cookie},payload:{
+      program:{runtime:'python',source:'print(42)',execution_project_id:'project-1'},
+    }})).statusCode).toBe(400);
+    grant(false);
+    expect((await feed()).json().messages).toMatchObject([{name:'project-1'}]);
+    expect((await app.inject({url:paths[1]+'/runs',headers:{cookie}})).statusCode).toBe(403);
+    db.exec("UPDATE platform_ai_conversations SET session_id=NULL WHERE id='chat'");
+    expect((await feed()).statusCode).toBe(403);
+  });
+
   it('delivers two simultaneously due schedules and correlates each reply to the original channel', async () => {
     const native = '019ff001-1111-7111-8111-111111111111';
     const session = { id: 'channel-tab', project_id: null, created_by_user_id: ownerId, status: 'running',

@@ -82,7 +82,7 @@ function SessionScheduledTasksDialog({ session, projectPath, canManage, onNaviga
 
   return <Dialog title={title} size="image" width={sessionScheduleDialogWidth} appearance="manager" onClose={onClose}
     initialFocus={selected ? back : returnedEdit} busy={mutation.isPending}>
-    {!view&&canManage&&projectId&&session.mode!=='terminal'&&<TableActionButton style={{marginBottom:10}} onClick={()=>setView({kind:'edit'})}>新建定时任务</TableActionButton>}
+    {!view&&canManage&&session.mode!=='terminal'&&<TableActionButton style={{marginBottom:10}} onClick={()=>setView({kind:'edit'})}>新建定时任务</TableActionButton>}
     {selected ? isDeleting
       ? <div>
         <p className="text-sm leading-relaxed">删除「{selected.name}」也会移除该任务的运行记录。</p>

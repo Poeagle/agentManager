@@ -215,7 +215,7 @@ export function ScheduledTaskEditor({
   const channelOnly = !scopedProjectId && !writableProjects.length && hasChannelTargets;
   const [editorProjectId, setEditorProjectId] = useState(() => selectedTask ? selectedTask.project_id
     : channelOnly ? null : writableProjects.length === 1 ? writableProjects[0].id : '');
-  const projectId = boundSession ? boundSession.project_id : scopedProjectId ?? editorProjectId;
+  const projectId = boundSession ? boundSession.project_id ?? null : scopedProjectId ?? editorProjectId;
   const channelTarget = projectId === null;
   const [initialEditor] = useState<EditorState>(() => selectedTask ? editorFromTask(selectedTask)
     : { ...emptyEditor(), targetSessionId:boundSession?.id??'',targetType: boundSession||channelOnly ? 'existing' : 'new' });
@@ -223,6 +223,14 @@ export function ScheduledTaskEditor({
   const [tab, setTab] = useState('settings');
   const promptInput = useRef<HTMLTextAreaElement>(null);
   const [program,setProgram]=useState<ScheduledProgram|undefined>(selectedTask?.program??undefined);
+  const executionProjects = useQuery({
+    queryKey: ['projects'], queryFn: api.projects.list, enabled: channelTarget && !!program && !projects,
+  });
+  const candidates = (projects ?? executionProjects.data?.projects ?? []).filter(item =>
+    item.tool_access !== null && item.tool_access?.access_level !== 'read' && item.tool_access?.can_terminal !== false);
+  const executionId = channelTarget ? program?.execution_project_id : projectId;
+  const executionRoot = channelTarget ? candidates.find(item => item.id === executionId)?.path
+    : projectPath ?? projectMap.get(projectId ?? '')?.path;
   const usesAgent=!program||!!program.analyze&&program.analyze!=='never';
   const tabs = [
     { id: 'settings', label: '设置与触发条件' },
@@ -470,7 +478,7 @@ export function ScheduledTaskEditor({
                   <span style={{ color: 'var(--text-secondary)' }}>任务名称</span>
                   <input ref={nameInput} value={editor.name} onChange={(event) => setEditor({ ...editor, name: event.target.value })} maxLength={120} placeholder="例如：每日代码巡检" className={fieldClass} style={fieldStyle} />
                 </label>
-                {!channelTarget && boundSession?.mode!=='terminal' && <label className="w-40 space-y-1 text-xs">执行方式
+                {boundSession?.mode!=='terminal' && <label className="w-40 space-y-1 text-xs">执行方式
                   <select aria-label="执行方式" disabled={!!editor.id} className={fieldClass} style={fieldStyle} value={program?'program':'agent'}
                     onChange={event=>{
                       const enabled=event.target.value==='program';
@@ -482,7 +490,7 @@ export function ScheduledTaskEditor({
                   <span style={{ color: 'var(--text-secondary)' }}>所属项目</span>
                   <select className={fieldClass} style={fieldStyle} value={projectId ?? channelScope} disabled={!!editor.id} onChange={event => {
                     const channel = event.target.value === channelScope;
-                    if(channel)setProgram(undefined);
+                    if(channel !== channelTarget)setProgram(undefined);
                     setEditorProjectId(channel ? null : event.target.value);
                     setEditor(current => ({ ...current, targetType: channel ? 'existing' : current.targetType,
                       targetSessionId: '', newEnvironmentId: '', newModel: '', newProvider: '' }));
@@ -619,7 +627,10 @@ export function ScheduledTaskEditor({
           </section>
           </div>
           <div role="tabpanel" id={`${formId}-prompt`} aria-labelledby={`${formId}-prompt-tab`} hidden={tab !== 'prompt'}>
-            {program&&<ProgramEditor key={projectId} config={program} change={setProgram} projectId={projectId??''} root={projectPath??(projectMap.get(projectId??'')??project)?.path}/>}
+            {program && <ProgramEditor key={executionId} config={program} change={setProgram}
+              projectId={executionId ?? ''} root={executionRoot ?? (!channelTarget ? project?.path : undefined)}
+              projects={channelTarget ? candidates : undefined} fixed={!!editor.id}
+              projectStatus={executionProjects.isError ? '读取执行项目失败' : executionProjects.isFetching ? '正在加载项目' : undefined}/>}
             {(usesAgent)&&<textarea ref={promptInput} aria-label="提示词" value={editor.prompt}
               onChange={event => {
                 event.target.setCustomValidity('');

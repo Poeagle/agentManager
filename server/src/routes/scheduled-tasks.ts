@@ -1,4 +1,4 @@
-import {programRoot,programSchema,prepareProgram,stopProgram,type Program} from '../services/program-execution.js';
+import {executionProject,programRoot,programSchema,prepareProgram,stopProgram,type Program} from '../services/program-execution.js';
 import {programFeed} from '../services/program-results.js';
 import {scheduleBusy} from '../services/scheduled-task-runner.js';
 import {assertEnvironmentUse} from '../services/agents/environment-access.js';
@@ -168,7 +168,7 @@ function normalizeInput(raw: Partial<ScheduledTaskInput>, base?: ScheduledTaskRo
 function validateInput(userId: string, input: ScheduledTaskInput): string | null {
   if (!input.name.trim() || input.name.trim().length > 120) return '任务名称必须为 1–120 个字符';
   if(input.program) {
-    if(input.target_type!=='existing'||!input.project_id)return '程序结果须绑定项目中的现有 agent';
+    if(input.target_type!=='existing')return '程序结果须绑定现有 agent 或渠道会话';
     if(input.quota_remaining_below)return '程序任务不使用模型额度条件';
     try {prepareProgram(programRoot(userId,input),input.program);} catch(e){return e instanceof Error?e.message:'程序设置无效';}
   }
@@ -255,16 +255,20 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
         before = Number(req.query.before ?? Number.MAX_SAFE_INTEGER);
       if (!id || typeof id !== 'string' || !Number.isSafeInteger(before) || before < 1)
         return reply.code(400).send({ error: '结果查询参数无效' });
-      const task = getDb()
-        .prepare('SELECT * FROM scheduled_tasks WHERE user_id=? AND program IS NOT NULL AND target_session_id=? LIMIT 1')
-        .get(user, id) as ScheduledTaskRow | undefined;
-      if (!task) return { messages: [], before: null };
-      try {
-        programRoot(user, task);
-      } catch {
-        return reply.code(403).send({ error: '无权读取程序结果' });
-      }
-      return programFeed(user, id, before);
+      // A channel can receive programs from several projects. Authorize each project before paging.
+      const projects = getDb().prepare(`
+        SELECT DISTINCT project_id, coalesce(json_extract(program,'$.execution_project_id'),project_id) execution_project_id
+        FROM scheduled_tasks WHERE user_id=? AND program IS NOT NULL AND target_session_id=?
+      `).all(user,id) as {project_id:string|null; execution_project_id:string}[];
+      if (!projects.length) return { messages: [], before: null };
+      const allowed = projects.flatMap(({project_id,execution_project_id}) => {
+        try {
+          programRoot(user,{project_id,target_session_id:id,program:{execution_project_id}});
+          return [execution_project_id];
+        } catch { return []; }
+      });
+      if (!allowed.length) return reply.code(403).send({ error: '无权读取程序结果' });
+      return programFeed(user, id, before, allowed);
     },
   );
 
@@ -409,7 +413,7 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
     const rawError = validateRawInput(req.body);
     if (rawError) return reply.status(400).send({ error: rawError });
     const input = normalizeInput(req.body || {}, current);
-    if (!!current.program!==!!input.program || current.program&&(current.project_id!==input.project_id||current.target_session_id!==input.target_session_id))
+    if (!!current.program!==!!input.program || current.program&&(executionProject(current)!==executionProject(input)||current.project_id!==input.project_id||current.target_session_id!==input.target_session_id))
       return reply.code(400).send({error:'如需更改执行方式或程序结果归属，请新建任务'});
     const pausing = (current.project_id === null || !!current.program) && req.body.enabled === false && Object.keys(req.body).length === 1;
     if(current.program&&!pausing&&scheduleBusy(current.id))return reply.code(409).send({error:'程序正在执行，请先停止或等待结束'});

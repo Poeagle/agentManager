@@ -552,7 +552,7 @@ function agentCapabilityRegistry(call: TabApi) {
     return project_id ? call('GET', `${root}/${project_id}`) : invalid('需要 project_id', ['project_id']);
   });
   register('scheduled_tasks', {
-    description: 'List, inspect or manage scheduled prompts and programs. Create defaults to this agent or bound Channels session. Change enabled with update to pause or resume. Use runs for run history and operation to check a write receipt.',
+    description: 'List, inspect or manage scheduled prompts and programs. Omit the target unless the user selects another agent. In Channels, program.execution_project_id selects the workspace without moving the task. Change enabled with update to pause or resume. Use runs for run history and operation to check a write receipt.',
     inputSchema: scheduledTasks,
     annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
   }, ({ action, project_id, task_id, query, limit, offset, request_id, task }) => {

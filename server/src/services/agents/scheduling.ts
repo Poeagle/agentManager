@@ -3,6 +3,32 @@ import {channelConversationForSession,nativeChannelConversation,notificationChan
 import {getDb} from '../../db/index.js';
 import {agentForSession,getAgent} from './index.js';
 import type {AgentSession} from './types.js';
+
+// Resolve only on creation. Updates keep the stored target, even when requested from another agent.
+export function scheduleForSender(task: Record<string, unknown>, sender?: string | null) {
+  if (task.target_type !== undefined && task.target_type !== 'existing') return task;
+  const id = task.target_session_id ?? sender;
+  const target = typeof id === 'string'
+    ? getDb().prepare('SELECT project_id FROM sessions WHERE id=?').get(id) as { project_id: string | null } | undefined
+    : undefined;
+  const useSender = task.target_session_id == null && !task.program;
+  const bound = {
+    ...task,
+    target_type: 'existing',
+    target_session_id: id,
+    project_id: useSender || task.project_id === undefined ? target?.project_id : task.project_id,
+  };
+  // A project argument for a Channels program selects the workspace, never a different conversation.
+  if (target?.project_id === null && typeof task.project_id === 'string' && task.program &&
+      typeof task.program === 'object' && !Array.isArray(task.program)) {
+    const config = task.program as Record<string, unknown>;
+    if (config.execution_project_id === undefined || config.execution_project_id === task.project_id) {
+      return { ...bound, project_id: null, program: { ...config, execution_project_id: task.project_id } };
+    }
+  }
+  return bound;
+}
+
 export interface AgentTaskTarget {
   target_type:string;
   new_cli_type?:string|null;

@@ -16,7 +16,7 @@ import { agentDocsDispatcherPaths } from '../services/agent-docs-mcp.js';
 import type { NotificationInput, NotificationSession } from '../services/notifications.js';
 import { agentDocsBatchScheduler, agentDocsBatchSnapshot, getAgentDocsBatch,
   initAgentDocsBatches, openAgentDocsBatch, rebindActiveAgentDocsBatches, reserveAgentDocsBatch, sealAgentDocsBatch, type AgentDocsBatch } from '../services/agent-docs-batches.js';
-import { canScheduleChannelSession } from '../services/agents/scheduling.js';
+import { canScheduleChannelSession, scheduleForSender } from '../services/agents/scheduling.js';
 import { agentForSession, getAgent } from '../services/agents/index.js';
 import { readAgentRuntime, sessionAgentContext, sessionWorkspacePath } from '../services/agents/session.js';
 import { canUseSessionEnvironment } from '../services/agents/environment-access.js';
@@ -803,13 +803,11 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const targetType = changes?.target_type ?? current?.target_type ?? 'existing';
       const channelSessionId = scope.conversationId ? getConversation(scope.conversationId)?.session_id : undefined;
       const source = scope.source ?? (channelSessionId ? getSession(channelSessionId) : undefined);
-      const targetId = changes?.target_session_id !== undefined ? changes.target_session_id
-        : current ? current.target_session_id
-        : changes?.project_id === undefined || changes.project_id === source?.project_id ? source?.id : undefined;
+      const binding = input.action === 'create' ? scheduleForSender(input.task, source?.id) as typeof input.task : changes;
+      const targetId = binding?.target_session_id !== undefined ? binding.target_session_id : current?.target_session_id;
       const target = targetId ? getSession(targetId) : undefined;
-      const projectId = changes?.project_id !== undefined ? changes.project_id
-        : current ? current.project_id
-        : targetType === 'existing' && target ? target.project_id : source?.project_id ?? scope.projectId ?? null;
+      const projectId = binding?.project_id !== undefined ? binding.project_id
+        : current ? current.project_id : source?.project_id ?? scope.projectId ?? null;
       const pausing = current?.project_id === null && changes?.enabled === false && Object.keys(changes).length === 1;
       if (projectId !== null && !userProjectIds(scope.userId).has(projectId)) return reply.code(404).send({ error: '找不到项目' });
       if (targetType === 'new' && projectId === null) {
@@ -825,7 +823,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
             const { run } = await platformApi(app, scope.userId, 'POST', path + (current?.program?'/run?background=true':'/run'));
             return { status: run.status, run };
           }
-          const body = input.action === 'create' ? { ...input.task, project_id: projectId, target_type: targetType,
+          const body = input.action === 'create' ? { ...binding, project_id: projectId, target_type: targetType,
             ...(targetType === 'existing' ? { target_session_id: targetId } : {}) } : input.task;
           const { task } = await platformApi(app, scope.userId, input.action === 'create' ? 'POST' : 'PATCH', path, body);
           return { status: 'saved', task: scheduledSummary(task) };
@@ -885,7 +883,10 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const query = new URLSearchParams(input.query).toString();
       if (query.length > 16384) return reply.code(400).send({ error: '接口查询参数过长', fields: ['query'] });
       const url = query ? `${path}?${query}` : path;
-      const call = () => platformApi(app, scope.userId, endpoint.method, url, input.body, endpoint.endpoint_id);
+      const body = endpoint.method === 'POST' && path === '/api/scheduled-tasks' && input.body
+        ? scheduleForSender(input.body, scope.source?.id ?? (scope.conversationId ? getConversation(scope.conversationId)?.session_id : undefined))
+        : input.body;
+      const call = () => platformApi(app, scope.userId, endpoint.method, url, body, endpoint.endpoint_id);
       const result = (data: unknown) => Buffer.byteLength(JSON.stringify(data)) <= 960 * 1024
         ? { data } : { truncated: true, guidance: '缩小查询范围或使用接口的分页参数' };
 

@@ -1,3 +1,4 @@
+import { scheduleForSender } from '../agents/scheduling.js';
 import { invokePlatformAgentCapability, platformAgentCapabilities } from '../../routes/agent-docs-mcp.js';
 import {agentDescriptors} from '../agents/index.js';
 import type { FastifyInstance } from 'fastify';
@@ -259,8 +260,10 @@ export async function executePlatformTool(app: FastifyInstance, conversation: Co
     });
     const query = new URLSearchParams(input.query).toString();
     if (query) path += '?' + query;
-    const result = await platformApi(app, userId, endpoint.method, path, input.body);
-    if (endpoint.method === 'POST' && endpoint.path === '/api/scheduled-tasks' && result.task?.id) {
+    const createSchedule = endpoint.method === 'POST' && endpoint.path === '/api/scheduled-tasks';
+    const body = createSchedule && input.body ? scheduleForSender(input.body, conversation.session_id) : input.body;
+    const result = await platformApi(app, userId, endpoint.method, path, body);
+    if (createSchedule && result.task?.id && result.task.project_id !== null) {
       getDb().prepare(`INSERT INTO platform_ai_schedule_links (schedule_id,conversation_id) VALUES (?,?)
         ON CONFLICT(schedule_id) DO UPDATE SET conversation_id=excluded.conversation_id,linked_at=datetime('now')`)
         .run(result.task.id, conversation.id);

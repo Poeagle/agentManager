@@ -7,7 +7,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.170.0');
+    expect(contract.version).toBe('3.171.0');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation'&&e.method==='GET')?.description)
       .toContain('tokens, requests, tool_calls, costs[].breakdown');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/new-conversation')?.request)
@@ -44,7 +44,7 @@ describe('Agent API contract', () => {
     expect(contract.endpoints.find(endpoint=>endpoint.method==='GET'&&endpoint.path==='/api/agent-docs/tabs/:id/environments')?.response?.environments)
       .toContain('system_username');
     expect(contract.endpoints.find(endpoint => endpoint.method === 'POST' && endpoint.path === '/api/agent-docs/scheduled-tasks'))
-      .toMatchObject({ request: { request_id: { required: true }, task: { type: 'object' } } });
+      .toMatchObject({ request: { request_id: { required: true }, task: { type: 'object', description: expect.stringContaining('program.execution_project_id') } } });
     expect(contract.endpoints.find(endpoint => endpoint.path === '/api/agent-docs/knowledge')?.request)
       .toMatchObject({project_id:expect.any(Object),read_match:{type:'1',required:false}});
     expect(contract.endpoints.find(endpoint => endpoint.path === '/api/agent-docs/knowledge')).toMatchObject({

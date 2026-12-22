@@ -1070,6 +1070,48 @@ test('manages only the current Channels session schedules from its conversation 
     await page.reload();
     await expect(inputCard).toBeVisible();
 
+    const programPath = join(process.cwd(), '.test-data/e2e/sender-check');
+    mkdirSync(programPath,{recursive:true});
+    const projectResponse = await page.request.post('/api/projects',{data:{name:'计划执行目录',path:programPath}});
+    expect(projectResponse.ok()).toBeTruthy();
+    const {project} = await projectResponse.json();
+    const turns = engine.turns.length;
+    await page.reload();
+    await scheduleButton.click();
+    await dialog.getByRole('button',{name:'新建定时任务',exact:true}).click();
+    const form = page.getByRole('dialog',{name:'新建定时任务'});
+    await form.getByLabel('任务名称').fill('渠道程序检查');
+    await form.getByLabel('执行方式').selectOption('program');
+    await form.getByRole('tab',{name:'程序与结果'}).click();
+    await form.getByLabel('执行项目').selectOption(project.id);
+    await form.getByLabel('程序来源').selectOption('source');
+    await form.getByLabel('程序代码').fill("print('channel-only-result')");
+    await form.getByRole('button',{name:'创建任务'}).click();
+    await expect(table).toContainText('渠道程序检查');
+    await page.keyboard.press('Escape');
+    const schedules = await (await page.request.get('/api/scheduled-tasks')).json();
+    const saved = schedules.tasks.find((t:{name:string}) => t.name === '渠道程序检查');
+    expect(saved).toMatchObject({project_id:null,target_session_id:tabs[0].session_id,program:{execution_project_id:project.id}});
+    const path = '/api/scheduled-tasks/'+saved.id;
+    expect((await page.request.patch(path,{data:{enabled:false,start_conditions:null,daily_stop_conditions:null}})).ok()).toBeTruthy();
+    expect((await page.request.post(path+'/run')).ok()).toBeTruthy();
+    const card = chat.getByRole('article',{name:'程序结果 渠道程序检查'});
+    await expect(card).toContainText('channel-only-result');
+    await page.reload();
+    await expect(card).toHaveCount(1);
+    for (const width of [390,1440]) {
+      await page.setViewportSize({width,height:800});
+      await card.scrollIntoViewIfNeeded();
+      expect(await card.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+      await scheduleButton.click();
+      await expect(table.getByText('渠道程序检查')).toBeVisible();
+      await expect(table.getByText('其他会话的任务')).toHaveCount(0);
+      await page.keyboard.press('Escape');
+    }
+    expect(engine.turns).toHaveLength(turns);
+    await page.request.delete(path);
+    await page.request.delete('/api/projects/'+project.id);
+
     // Older account switches retained the schedule only in the generated brief.
     const resumedClient = 'quota-handoff-scheduled-browser';
     const resumedThread = engine.turns.at(-1)!.threadId;

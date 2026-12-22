@@ -3,6 +3,7 @@ import { existsSync, closeSync, constants, fstatSync, openSync, readSync, realpa
 import { isAbsolute, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { userCanUseSessionTool, userCanUseToolForProject } from '../auth.js';
+import { canScheduleChannelSession } from './agents/scheduling.js';
 import { getDb } from '../db/index.js';
 
 const pathField = z
@@ -12,6 +13,8 @@ const pathField = z
   .max(1024)
   .regex(/^[^\0]+$/);
 export const programSchema = z.strictObject({
+  execution_project_id: z.string().trim().min(1).max(256).optional()
+    .describe('Required for Channels programs. Select an authorized project for files and terminal access. Results stay in the sending conversation.'),
   runtime: z.enum(['python', 'node', 'shell']),
   script: pathField.optional().describe('Project-relative script path. Use either script or source.'),
   source: z
@@ -47,28 +50,27 @@ export type Program = z.infer<typeof programSchema>;
 export interface ProgramTarget {
   project_id: string | null;
   target_session_id?: string | null;
+  program?: Pick<Program, 'execution_project_id'> | string | null;
+}
+
+export function executionProject(target: ProgramTarget): string | undefined {
+  const config = typeof target.program === 'string' ? JSON.parse(target.program) : target.program;
+  return config?.execution_project_id ?? target.project_id ?? undefined;
 }
 
 export function programRoot(user: string, target: ProgramTarget) {
   const id = target.target_session_id;
-  const project =
-    target.project_id &&
-    id &&
-    (getDb()
-      .prepare(
-        `
-    SELECT p.path FROM projects p JOIN sessions s ON p.id=s.project_id
-    WHERE p.id=? AND s.id=? AND s.created_by_user_id=? AND s.mode='session'
-  `,
-      )
-      .get(target.project_id, id, user) as { path: string } | undefined);
-  if (
-    !project ||
-    !id ||
-    !userCanUseToolForProject(user, target.project_id, 'terminal') ||
-    !userCanUseSessionTool(user, id, '', 'session', 'write')
-  )
-    throw Error('需要项目终端执行权限和本人可写的项目会话');
+  const projectId = executionProject(target);
+  if (!projectId) throw Error('请在 program.execution_project_id 指定有终端权限的执行项目，结果仍在当前渠道会话展示');
+  if (target.project_id !== null && target.project_id !== projectId) throw Error('项目 agent 只可在所属项目执行程序');
+  const project = id && getDb().prepare(`
+    SELECT p.path FROM projects p JOIN sessions s ON s.id=?
+    WHERE p.id=? AND s.project_id IS ? AND s.created_by_user_id=? AND s.mode='session'
+  `).get(id, projectId, target.project_id, user) as {path:string} | undefined;
+  if (!project || !id || !userCanUseToolForProject(user, projectId, 'terminal') ||
+      !(target.project_id === null ? canScheduleChannelSession(id, user) : userCanUseSessionTool(user, id, '', 'session', 'write'))) {
+    throw Error('需要项目终端执行权限和本人可写的目标会话');
+  }
   return project.path;
 }
 

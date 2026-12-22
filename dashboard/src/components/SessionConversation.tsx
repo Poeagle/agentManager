@@ -2112,7 +2112,7 @@ export function SessionConversation({
     duplicateImages.size ? displayed.filter(message=>!duplicateImages.has(message.id)) : displayed,
   ), [displayed, duplicateImages]);
   const showKnowledgeChanges = active && canRead && !notificationView && !!session.project_id && session.mode === 'session';
-  const showPrograms=active&&canRead&&!notificationView&&!!session.project_id&&session.mode==='session';
+  const showPrograms=active&&canRead&&!notificationView&&session.mode==='session';
   const programs=useProgramMessages(session.id,showPrograms);
   const programRows=useMemo(()=>showPrograms&&!programs.isError?(programs.data?.pages.flatMap(page=>page.messages??[])??[])
     .sort((a,b)=>a.published_at.localeCompare(b.published_at)):[],[programs.data,showPrograms,programs.isError]);

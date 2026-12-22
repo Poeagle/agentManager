@@ -619,7 +619,7 @@ async function runProgramTask(task: ScheduledTaskRow, runId: string): Promise<Sc
       user.disabled ||
       !sessionId ||
       sessionManager.isSessionRecordDeleting(sessionId) ||
-      isSessionTabHidden(sessionId, task.user_id, task.project_id!)
+      (task.project_id !== null && isSessionTabHidden(sessionId, task.user_id, task.project_id))
     )
       throw new TargetUnavailableError('程序任务目标不可用');
     let root: string;
