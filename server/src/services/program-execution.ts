@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
-import { existsSync, closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { mkdtempSync, rmSync, existsSync, closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { userCanUseSessionTool, userCanUseToolForProject } from '../auth.js';
@@ -96,7 +97,11 @@ function projectPath(root: string, path: string, dir = false) {
 export function prepareProgram(root: string, config: Program) {
   root = realpathSync(root);
   if (root === '/') throw Error('程序工作目录必须在独立项目内');
-  if (process.platform !== 'linux' || !existsSync('/usr/bin/bwrap')) throw Error('程序任务需要 Linux 和 bubblewrap');
+  if (process.platform === 'darwin') {
+    if (!existsSync('/usr/bin/sandbox-exec')) throw Error('macOS 程序任务需要 sandbox-exec');
+  } else if (process.platform !== 'linux' || !existsSync('/usr/bin/bwrap')) {
+    throw Error('程序任务需要 Linux bubblewrap 或 macOS sandbox-exec');
+  }
   if (!!config.script === !!config.source) throw Error('请选择一个项目脚本或填写一段代码');
   const cwd = projectPath(root, config.cwd || '.', true);
   const file = config.script && projectPath(root, config.script);
@@ -158,8 +163,16 @@ function snapshot(root: string, cwd: string, path: string, name: string | undefi
   inside(root, full);
   const fd = openSync(full, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    inside(root, realpathSync('/proc/self/fd/' + fd));
     const stat = fstatSync(fd);
+    if (process.platform === 'darwin') {
+      // macOS has no procfs. Match the opened file to the revalidated in-project path.
+      const current = realpathSync(full);
+      inside(root, current);
+      const named = statSync(current);
+      if (stat.dev !== named.dev || stat.ino !== named.ino || !named.isFile()) throw Error();
+    } else {
+      inside(root, realpathSync('/proc/self/fd/' + fd));
+    }
     if (!stat.isFile() || stat.size > remaining) throw Error();
     const bytes = Buffer.alloc(stat.size);
     if (readSync(fd, bytes, 0, stat.size, 0) !== stat.size) throw Error();
@@ -251,12 +264,9 @@ export interface Execution {
   failure?: string;
   cancelled?: boolean;
 }
-export async function executeProgram(runId: string, root: string, config: Program): Promise<Execution> {
-  root = realpathSync(root);
-  const { cwd, command, args } = prepareProgram(root, config);
-  if (active.size >= 8) throw Error('程序并发已达上限');
-  const start = Date.now();
-  // Isolate host files, environment and descendant processes. Never fall back to a login shell.
+type Invocation = ReturnType<typeof prepareProgram>;
+
+function linuxProgram(root: string, { cwd, command, args }: Invocation) {
   const sandbox = [
     '--unshare-pid',
     '--unshare-ipc',
@@ -291,21 +301,79 @@ export async function executeProgram(runId: string, root: string, config: Progra
     command,
     ...args,
   ];
-  const child = spawn('/usr/bin/bwrap', sandbox, {
+  return { executable: '/usr/bin/bwrap', args: sandbox, home: '/tmp', path: '/usr/local/bin:/usr/bin:/bin' };
+}
+
+// Pass paths as parameters so project names cannot inject sandbox rules.
+const macProfile = `
+(version 1)
+(deny default)
+(import "system.sb")
+(allow process-exec process-fork sysctl-read file-read-metadata)
+(allow signal (target self))
+(allow file-read* file-map-executable
+  (subpath "/System") (subpath "/usr/bin") (subpath "/usr/lib") (subpath "/usr/share")
+  (subpath "/bin") (subpath "/Library/Developer") (subpath "/Applications/Xcode.app")
+  (subpath "/opt/homebrew/Cellar") (subpath "/usr/local/Cellar")
+  (subpath "/Library/Frameworks/Python.framework") (literal (param "NODE"))
+  (subpath "/private/etc/ssl") (literal "/private/etc/hosts") (literal "/private/etc/resolv.conf")
+  (literal "/dev/random") (literal "/dev/urandom"))
+(allow file-read* file-write* file-map-executable (subpath (param "ROOT")) (subpath (param "TEMP")))
+(allow file-read* file-write* (literal "/dev/null"))
+(allow network-outbound (remote ip) (remote unix-socket (literal "/private/var/run/mDNSResponder")))
+(allow mach-lookup (global-name "com.apple.system.logger") (global-name "com.apple.system.opendirectoryd.libinfo")
+  (global-name "com.apple.bsd.dirhelper") (global-name "com.apple.dnssd.service"))`;
+
+function macProgram(root: string, { command, args }: Invocation) {
+  const home = mkdtempSync(resolve(realpathSync(tmpdir()), 'scheduled-program-'));
+  const path = '/opt/homebrew/bin:/usr/local/bin:/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin';
+  const runtime = command === 'node' ? process.execPath : command;
+  return {
+    executable: '/usr/bin/sandbox-exec', home, path,
+    args: ['-D', `ROOT=${root}`, '-D', `TEMP=${home}`, '-D', `NODE=${process.execPath}`, '-p', macProfile, runtime, ...args],
+  };
+}
+
+export async function executeProgram(runId: string, root: string, config: Program): Promise<Execution> {
+  root = realpathSync(root);
+  const invocation = prepareProgram(root, config);
+  const { cwd } = invocation;
+  if (active.size >= 8) throw Error('程序并发已达上限');
+  const start = Date.now();
+  // Isolate host files, environment and descendant processes. Never fall back to a login shell.
+  const mac = process.platform === 'darwin';
+  const sandbox = mac ? macProgram(root, invocation) : linuxProgram(root, invocation);
+  const launch = () => spawn(sandbox.executable, sandbox.args, {
+    cwd: mac ? cwd : undefined,
     detached: true,
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp', LANG: 'C.UTF-8', PYTHONUNBUFFERED: '1' },
+    env: { PATH: sandbox.path, HOME: sandbox.home, ...(mac ? { TMPDIR: sandbox.home } : {}), LANG: 'C.UTF-8', PYTHONUNBUFFERED: '1' },
   });
+  const cleanup = () => {
+    if (mac) rmSync(sandbox.home, { recursive: true, force: true });
+  };
+  let child: ReturnType<typeof launch>;
+  try {
+    child = launch();
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
   let failure: string | undefined,
     cancelled = false;
-  const kill = (reason: string) => {
-    failure ??= reason;
+  const killGroup = () => {
     if (child.pid)
       try {
         process.kill(-child.pid, 'SIGKILL');
       } catch {
         child.kill('SIGKILL');
       }
+  };
+  // A short-lived shell can leave background children holding the output pipes.
+  if (mac) child.once('exit', killGroup);
+  const kill = (reason: string) => {
+    failure ??= reason;
+    killGroup();
   };
   active.set(runId, () => {
     cancelled = true;
@@ -325,7 +393,7 @@ export async function executeProgram(runId: string, root: string, config: Progra
   try {
     const code = await new Promise<number | null>((done) => {
       child.once('error', () => {
-        failure = '无法启动程序，请检查 bubblewrap';
+        failure = `无法启动程序，请检查 ${sandbox.executable}`;
       });
       child.once('close', done);
     });
@@ -346,5 +414,6 @@ export async function executeProgram(runId: string, root: string, config: Progra
   } finally {
     clearTimeout(timer);
     active.delete(runId);
+    cleanup();
   }
 }

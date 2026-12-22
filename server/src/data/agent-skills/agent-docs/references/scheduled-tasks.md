@@ -61,7 +61,7 @@ For `write-scheduled-task` pass the same `create`, `update` or `run` JSON shown 
 
 ## 定时运行程序与读取结果
 
-在 Linux 有 bubblewrap 的实例中，当前用户需具有执行项目的终端权限及本人目标会话的写权限。仅在用户要求执行可信程序时创建。结果在该 agent 对话中独立展示，不自动进入模型上下文。支持项目 agent 和 Channels，不支持 Terminal。程序任务的执行项目和结果会话创建后固定。以下参数通过 `platform_api.invoke_tool` 传给 `scheduled_tasks`。示例先暂停，手动执行验收通过后再启用。
+程序支持 Linux（bubblewrap）和 macOS（sandbox-exec），需要安装所选运行时。macOS 的临时目录随运行结束清理，程序不能直接管理宿主服务。当前用户需具有执行项目的终端权限及本人目标会话的写权限。仅在用户要求执行可信程序时创建。结果在该 agent 对话中独立展示，不自动进入模型上下文。支持项目 agent 和 Channels，不支持 Terminal。程序任务的执行项目和结果会话创建后固定。以下参数通过 `platform_api.invoke_tool` 传给 `scheduled_tasks`。示例先暂停，手动执行验收通过后再启用。
 
 ```json
 {"action":"create","request_id":"program-demo","task":{"name":"项目检查","schedule_kind":"interval","schedule_value":"15","timezone":"Asia/Taipei","enabled":false,"program":{"runtime":"python","source":"print('OK')","timeout":30,"display":"merge","notify":"alerts","analyze":"never"}}}

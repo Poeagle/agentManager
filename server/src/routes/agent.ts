@@ -137,7 +137,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.172.0',
+    version:'3.173.0',
     updatedAt:'2026-12-22',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -748,7 +748,7 @@ export function getAgentApiContract() {
           project_id: { type: 'string | null', required: false, description: 'Required for project targets. Omit or pass null for an existing Channels session.' },
           name: { type: 'string', required: true },
           prompt: { type: 'string', required: false,description:'Required unless program is specified. For programs only used as analysis instructions.' },
-          program:{type:'object',required:false,description:'Run Python, Node or Bash in a Linux bubblewrap sandbox. Requires a writable owned project agent or Channels session and project terminal permission. For Channels, pass execution_project_id inside program. {runtime: python|node|shell, script?: project-relative path OR source?: inline code, cwd?, interpreter?, args?: string[], timeout?: 1..3600 seconds (300), display?: each|merge|alerts|digest|silent, period?: hour|day, notify?: never|alerts|always, channel_notify?: boolean (also enqueue summary for subscribed project channels), analyze?: never|alerts|signal|always}. Analysis off by default. Example {"runtime":"python","source":"print(42)","display":"merge"}.'},
+          program:{type:'object',required:false,description:'Run Python, Node or Bash in a Linux bubblewrap or macOS sandbox-exec sandbox. Requires a writable owned project agent or Channels session and project terminal permission. For Channels, pass execution_project_id inside program. {runtime: python|node|shell, script?: project-relative path OR source?: inline code, cwd?, interpreter?, args?: string[], timeout?: 1..3600 seconds (300), display?: each|merge|alerts|digest|silent, period?: hour|day, notify?: never|alerts|always, channel_notify?: boolean (also enqueue summary for subscribed project channels), analyze?: never|alerts|signal|always}. Analysis off by default. Example {"runtime":"python","source":"print(42)","display":"merge"}.'},
           schedule_kind: { type: 'interval | daily | weekly | cron', required: true },
           schedule_value: { type: 'string', required: true, description: scheduleValueHelp },
           timezone: { type: 'IANA timezone string', required: true },
@@ -953,7 +953,7 @@ export function getAgentApiContract() {
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/scheduled-tasks/:id/runs',keywords:['查看定时任务最近运行记录', '定时任务运行历史', '计划任务执行记录', 'scheduled task run history'],
         description:'Use scheduled_tasks.runs with only task_id or this agent-scoped endpoint to read the latest 50 runs of an owned task.',
         response:{runs:'Program success means exit 0. Agent dispatch IDs, times and status. success means sent, queued means accepted for a later turn, and unknown means acceptance could not be confirmed.'},errors:{404:'Unknown, foreign or inaccessible task'}},
-      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/scheduled-tasks',keywords:['创建定时任务', '添加计划任务', '立即运行定时任务', '启停定时任务', '渠道会话 定时任务', '当前会话创建定时程序', '渠道定时程序', '一个定时任务多个时间点', '每天执行多次', '每周多个时间点', 'Channels session schedule'],
+      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/scheduled-tasks',keywords:['创建定时任务', '添加计划任务', '立即运行定时任务', '启停定时任务', '渠道会话 定时任务', '当前会话创建定时程序', 'macOS 定时程序', '渠道定时程序', '一个定时任务多个时间点', '每天执行多次', '每周多个时间点', 'Channels session schedule'],
         description:'Create, update or run an owned scheduled task. For both prompts and programs, omit the target to keep the task and results in the sending agent or Channels session. Use task.program.execution_project_id for Channels programs. Set task.target_session_id for another writable owned agent; use task.project_id: null for a Channels target. New targets require a project. Tasks sent to a Channels session use its native conversation and existing reply route. A project task created from a channel links results to the source channel. Use update with task.enabled to pause or resume.',
         request:{action:{type:'create | update | run',required:true},request_id:{type:'string',required:true},
           task_id:{type:'string',required:false,description:'Required for update and run.'},

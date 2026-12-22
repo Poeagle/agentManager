@@ -162,6 +162,41 @@ print(json.dumps(dict(version=1,summary="report",level="warning",content=[dict(t
     expect((await run()).status).toBe('failed');
   });
 
+  it.runIf(process.platform === 'darwin')('isolates host files and removes the macOS program temp directory', async () => {
+    const { existsSync, mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const outside = mkdtempSync(tmpdir() + '/program-sibling-');
+    try {
+      writeFileSync(outside + '/fixture', 'private');
+      const task = await program({
+        args: [outside],
+        source: `import os, sys, tempfile
+from pathlib import Path
+other = Path(sys.argv[1])
+for attempt in [lambda: (other / 'fixture').read_text(), lambda: (other / 'new').touch()]:
+    try:
+        attempt()
+    except PermissionError:
+        continue
+    raise AssertionError('unexpected host file access')
+with tempfile.NamedTemporaryFile() as f:
+    print(os.path.dirname(f.name))`,
+      });
+      expect((await task.run()).status).toBe('success');
+      const directory = (await task.feed())[0].result.summary;
+      expect(directory).toContain('scheduled-program-');
+      expect(existsSync(directory)).toBe(false);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it.runIf(process.platform === 'darwin')('closes inherited pipes after the script exits', async () => {
+    const task = await program({ runtime: 'shell', source: 'sleep 10 & echo done', timeout: 2 });
+    expect((await task.run()).status).toBe('success');
+    expect(await task.feed()).toMatchObject([{ result: { summary: 'done' } }]);
+  });
+
   it('distinguishes normal exit, failure, timeout and intentional stop', async () => {
     const task = await program({ runtime: 'shell', source: 'echo failure >&2; exit 7' });
     expect(await task.run()).toMatchObject({ status: 'failed' });
