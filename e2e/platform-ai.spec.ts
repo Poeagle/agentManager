@@ -962,6 +962,9 @@ test('composes a timed program with a task-defined JSON result and a rendered AI
     const form=page.getByRole('dialog',{name:'新建定时任务'});
     await form.getByLabel('任务名称').fill('DolphinDB Manager 版本交付');
     await form.getByLabel('执行方式').selectOption('workflow');
+    await form.getByRole('tab',{name:'任务编排'}).click();
+    await expect(form.getByRole('tab',{name:'任务编排'})).toHaveAttribute('aria-selected','true');
+    await expect(form.getByRole('tab',{name:'执行记录'})).toHaveCount(0);
     await form.getByLabel('执行项目').selectOption(project.id);
     await form.getByLabel('阶段名称').fill('发布与交付');
     await form.getByLabel('程序来源').selectOption('source');
@@ -975,6 +978,12 @@ test('composes a timed program with a task-defined JSON result and a rendered AI
     await form.getByLabel('AI 提示词').fill('编写本次发布报告。仅在交付成功时更新 Windows 累积日志。\n执行状态 {{previous.status}}\n版本范围 {{previous.result.from}} → {{previous.result.to}}\n已交付 {{previous.result.published}}');
     await form.getByLabel('阶段执行条件',{exact:true}).selectOption('always');
     await form.getByLabel('阶段超时（秒）').fill('15');
+    await form.getByRole('tab',{name:'基本设置'}).click();
+    await expect(form.getByLabel('任务名称')).toHaveValue('DolphinDB Manager 版本交付');
+    await expect(form.getByLabel('AI 提示词')).toBeHidden();
+    await form.screenshot({path:test.info().outputPath('settings.png')});
+    await form.getByRole('tab',{name:'任务编排'}).click();
+    await expect(form.getByLabel('AI 提示词')).toHaveValue(/previous.result.from/);
     for(const width of [1440,390]){
       await page.setViewportSize({width,height:1000});
       await form.getByLabel('AI 提示词').scrollIntoViewIfNeeded();
@@ -1022,6 +1031,25 @@ test('composes a timed program with a task-defined JSON result and a rendered AI
       await log.getByRole('group',{name:'执行阶段'}).getByRole('button',{name:/1 · 发布与交付/}).click();
       await expect(log.getByRole('cell',{name:'published'})).toBeVisible();
       await page.keyboard.press('Escape');
+    }
+    await chat.getByRole('group',{name:'对话阅读工具'}).getByRole('button',{name:'定时任务',exact:true}).click();
+    await page.getByRole('button',{name:'编辑 DolphinDB Manager 版本交付'}).click();
+    const edit=page.getByRole('dialog',{name:'编辑定时任务'});
+    for(const width of [1440,390]){
+      await page.setViewportSize({width,height:900});
+      await edit.getByRole('tab',{name:'任务编排'}).click();
+      await edit.getByRole('button',{name:/2 · 更新日志与汇报/}).click();
+      await expect(edit.getByLabel('AI 提示词')).toHaveValue(/previous.result.from/);
+      await edit.screenshot({path:test.info().outputPath('tabs-'+width+'.png')});
+      await edit.getByRole('tab',{name:'执行记录'}).click();
+      const runs=edit.getByRole('table',{name:'定时任务执行记录'});
+      await expect(runs.getByRole('cell',{name:'执行成功'})).toBeVisible();
+      expect(await edit.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+      await edit.screenshot({path:test.info().outputPath('runs-'+width+'.png')});
+      await runs.getByRole('button',{name:/查看/}).click();
+      await expect(page.getByRole('dialog',{name:/执行日志/}).getByRole('cell',{name:'新功能'})).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(runs).toBeVisible();
     }
     await page.request.delete(base);
     await page.request.delete('/api/projects/'+project.id);
@@ -1105,6 +1133,7 @@ test('manages only the current Channels session schedules from its conversation 
     await expect(detail.getByText('每天 09:00')).toBeVisible();
     await expect(detail.getByText('Asia/Taipei')).toBeVisible();
     await expect(detail.getByText('尚未执行')).toBeVisible();
+    await detail.getByRole('tab',{name:'任务编排'}).click();
     await expect(detail.getByText('检查渠道反馈并汇报结果')).toBeVisible();
     await detail.getByRole('button', { name: '返回任务列表' }).click();
     await expect(first).toBeVisible();
@@ -1138,6 +1167,7 @@ test('manages only the current Channels session schedules from its conversation 
     await edit.getByRole('button',{name:'添加时间'}).click();
     await edit.getByLabel('执行时间 2').fill('13:30');
     await expect(edit.getByText('接下来 3 次计划')).toBeVisible();
+    await edit.getByRole('tab',{name:'任务编排'}).click();
     await expect(edit.getByRole('textbox', { name: '提示词' })).toHaveValue('检查渠道反馈并汇报结果');
     await edit.getByRole('textbox', { name: '提示词' }).fill('检查渠道反馈并汇报修复结果');
     await edit.getByRole('button', { name: '保存更改' }).click();
@@ -1185,6 +1215,7 @@ test('manages only the current Channels session schedules from its conversation 
       await form.getByLabel('执行时间 ' + (i + 2)).fill(time);
     }
     await form.getByLabel('执行方式').selectOption('program');
+    await form.getByRole('tab',{name:'任务编排'}).click();
     await form.getByLabel('执行项目').selectOption(project.id);
     await form.getByLabel('程序来源').selectOption('source');
     await form.getByLabel('程序代码').fill("print('保留在线草稿')");
@@ -1241,6 +1272,7 @@ test('manages only the current Channels session schedules from its conversation 
       await expect(table.getByRole('button',{name:/查看脚本/})).toHaveCount(0);
       await expect(dialog.locator('header').getByRole('button',{name:'新建定时任务'})).toBeVisible();
       await table.getByRole('button',{name:'查看 渠道程序检查'}).click();
+      await page.getByRole('tab',{name:'任务编排'}).click();
       await page.getByRole('button',{name:/查看脚本.*check.py/}).click();
       const reader = page.getByRole('dialog',{name:'脚本 · check.py'});
       await expect(reader.locator('pre')).toContainText('channel-only-result');

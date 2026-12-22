@@ -17,6 +17,11 @@ import { TableActionButton } from './table/TableActions';
 import { useTableModel } from './table/use-table-model';
 import './ScheduledTasksPanel.css';
 
+class MissingStageError extends Error {
+  readonly index: number;
+  constructor(index:number, message:string) { super(message); this.index=index; }
+}
+
 const scheduledTaskRunLabels: Record<ScheduledTaskRun['status'], string> = {
   running: '派发中', success: '已发送', queued: '已排队', unknown: '提交待确认',
   failed: '派发失败', stopped: '已停止', skipped: '已跳过',
@@ -231,10 +236,7 @@ export function ScheduledTaskEditor({
   const executionRoot = channelTarget ? candidates.find(item => item.id === executionId)?.path
     : projectPath ?? projectMap.get(projectId ?? '')?.path;
   const usesAgent=!program||program.steps?.some(s=>s.runtime==='ai')||!!program.analyze&&program.analyze!=='never';
-  const tabs = [
-    { id: 'settings', label: '任务设置' },
-    ...(selectedTask ? [{ id: 'runs', label: '执行记录' }] : []),
-  ];
+  const [activeStage,selectStage]=useState(0);
   const selectedTargetSession = boundSession ?? sessions.find(session => session.id === editor.targetSessionId);
   const project=queryClient.getQueryData<{projects:import('../lib/api').Project[]}>(['projects'])?.projects.find(project=>project.id===projectId);
   const providers=(project?.agent_catalog??builtinAgentDescriptors()).filter(agent=>agent.capabilities.launch&&(!project?.tool_access||project.tool_access.session_clients.includes(agent.id)));
@@ -253,13 +255,6 @@ export function ScheduledTaskEditor({
     staleTime: 30_000,
     retry: false,
   });
-  const runsQuery = useQuery({
-    queryKey: ['scheduled-task-runs', editor.id],
-    queryFn: () => api.scheduledTasks.runs(editor.id!),
-    enabled: tab === 'runs' && !!editor.id && !program,
-    refetchInterval: 15_000,
-  });
-
   const availableTargets = channelTarget
     ? channelSessions.filter(session => session.canSend || session.id === editor.targetSessionId)
     : [...tabNames].flatMap(([id, label]) => {
@@ -315,7 +310,7 @@ export function ScheduledTaskEditor({
       if (showCodexSettings && (!editor.newEnvironmentId || !selectedModel || !selectedModel.efforts.some(e=>e.value===editor.newEffort))) throw new Error('请选择可用的 Engine、模型和推理强度');
       for (const [i,stage] of (program?.steps??[]).entries()){
         if(!stage.name.trim() || !(stage.runtime==='ai'?stage.prompt:stage.script||stage.source)?.trim())
-          throw Error('请补全第 '+(i+1)+' 阶段的名称和'+(stage.runtime==='ai'?'提示词':'程序'));
+          throw new MissingStageError(i,'请补全第 '+(i+1)+' 阶段的名称和'+(stage.runtime==='ai'?'提示词':'程序'));
       }
       const settings = {
         name: editor.name.trim(),
@@ -368,8 +363,11 @@ export function ScheduledTaskEditor({
         ? api.scheduledTasks.update(editor.id, payload)
         : api.scheduledTasks.create(payload);
     },
-    onError: () => {
-      setTab('settings');
+    onError: (error) => {
+      if (error instanceof MissingStageError) {
+        setTab('workflow');
+        selectStage(error.index);
+      }
       requestAnimationFrame(() => document.getElementById(formId + '-error')?.focus());
     },
     onSuccess: ({task}) => {
@@ -408,14 +406,6 @@ export function ScheduledTaskEditor({
     }));
   };
 
-  const runTable = useTableModel(runsQuery.data?.runs ?? [], [
-    { key: 'started', title: '执行时间', value: (run) => run.started_at, kind: 'date', format: (value) => formatScheduledDate(value == null ? null : String(value), selectedTask?.timezone ?? editor.timezone) },
-    { key: 'trigger', title: '触发方式', value: (run) => run.trigger === 'manual' ? '手动执行' : '计划执行' },
-    { key: 'status', title: '派发状态', value: (run) => scheduledTaskRunLabels[run.status] },
-    { key: 'session', title: '目标 agent', value: (run) => run.session_id ? tabNames.get(run.session_id) || sessions.find((session) => session.id === run.session_id)?.task || 'agent' : null },
-    { key: 'content', title: '派发详情', value: scheduledRunDetails },
-  ]);
-
   const inactivePolicyField = <label className="block w-56 max-w-full space-y-1 text-xs">
     <span className="text-[var(--text-secondary)]">agent 未运行时</span>
     <select value={editor.inactivePolicy}
@@ -444,33 +434,24 @@ export function ScheduledTaskEditor({
           </button>
         </div>}
       >
-        {selectedTask && <div className="schedule-tabs" role="tablist" aria-label="定时任务编辑" onKeyDown={event => {
-          const index = tabs.findIndex(item => item.id === tab);
-          const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
-            : event.key === 'ArrowRight' ? (index + 1) % tabs.length
-            : event.key === 'ArrowLeft' ? (index + tabs.length - 1) % tabs.length : -1;
-          if (next < 0) return;
-          event.preventDefault();
-          setTab(tabs[next].id);
-          event.currentTarget.querySelectorAll('button')[next].focus();
-        }}>
-          {tabs.map(({ id, label }) => <button key={id} type="button" role="tab" id={`${formId}-${id}-tab`}
-            aria-selected={tab === id} aria-controls={`${formId}-${id}`} tabIndex={tab === id ? 0 : -1}
-            onClick={() => setTab(id)}>{label}</button>)}
-        </div>}
+        <ScheduleTabs formId={formId} tab={tab} setTab={setTab} hasRuns={!!selectedTask}/>
         {saveMutation.error && <p id={formId + '-error'} tabIndex={-1} role="alert" className="mb-3 text-xs text-[var(--error)]">{saveMutation.error.message}</p>}
         <form id={formId} className="schedule-editor" onInvalid={event => {
-          if (tab !== 'settings') flushSync(() => setTab('settings'));
-          (event.target as HTMLElement).closest('details')?.setAttribute('open', '');
+          const field=event.target as HTMLElement;
+          if (field!==event.currentTarget.querySelector('input:invalid,select:invalid,textarea:invalid')) return;
+          const page=field.closest('[role=tabpanel]')?.id===formId+'-workflow'?'workflow':'settings';
+          if(tab!==page)flushSync(()=>setTab(page));
+          field.closest('details')?.setAttribute('open','');
         }} onSubmit={event => {
           event.preventDefault();
           if (saveMutation.isPending) return;
-          if (tab !== 'settings') flushSync(() => setTab('settings'));
           if (error) {
+            if(tab!=='settings')flushSync(()=>setTab('settings'));
             event.currentTarget.querySelector<HTMLElement>('.schedule-cycle [role=alert]')?.focus();
             return;
           }
           if (!program && !editor.prompt.trim()) {
+            if(tab!=='workflow')flushSync(()=>setTab('workflow'));
             promptInput.current?.setCustomValidity('请输入提示词');
             promptInput.current?.reportValidity();
             return;
@@ -478,7 +459,7 @@ export function ScheduledTaskEditor({
           saveMutation.mutate();
         }}>
           <fieldset disabled={saveMutation.isPending} className="min-w-0">
-          <div role={selectedTask ? "tabpanel" : undefined} id={`${formId}-settings`} aria-labelledby={selectedTask ? `${formId}-settings-tab` : undefined} hidden={tab !== 'settings'}>
+          <div role="tabpanel" id={`${formId}-settings`} aria-labelledby={`${formId}-settings-tab`} hidden={tab !== 'settings'}>
           <section aria-label="定时任务设置" className="min-w-0">
             <div className="compact-form">
               <div className="min-w-0 space-y-3">
@@ -492,6 +473,7 @@ export function ScheduledTaskEditor({
                   <select aria-label="执行方式" disabled={!!editor.id && (!source?.program || !!source.program.steps)} className={fieldClass} style={fieldStyle} value={program?.steps?'workflow':program?'program':'agent'}
                     onChange={event=>{
                       const enabled=event.target.value!=='agent';
+                      selectStage(0);
                       if (program?.steps) savedWorkflow.current = program;
                       else if (program) savedProgram.current = program;
                       setProgram(event.target.value==='workflow'?savedWorkflow.current ?? initialWorkflow(savedProgram.current):enabled ? savedProgram.current ?? {runtime:'python',script:'',timeout:300} : undefined);
@@ -560,23 +542,6 @@ export function ScheduledTaskEditor({
                 )}
                 </>}
               </div>}
-
-            {program?.steps && source?.program?.analyze && source.program.analyze!=='never' && (
-              <p className="text-xs text-[var(--text-secondary)]">保存后由 AI 阶段接替原来的自动分析。请在阶段中确认触发条件和提示词。</p>
-            )}
-            {program && <ProgramEditor key={executionId} config={program} change={setProgram}
-              projectId={executionId ?? ''} root={executionRoot ?? (!channelTarget ? project?.path : undefined)}
-              projects={channelTarget ? candidates : undefined} fixed={!!editor.id}
-              projectStatus={executionProjects.isError ? '读取执行项目失败' : executionProjects.isFetching ? '正在加载项目' : undefined}/>}
-            {usesAgent && !program?.steps && <label className="block text-xs text-[var(--text-secondary)]">
-              {program ? '分析提示词（可选）' : '提示词'}
-              <textarea ref={promptInput} aria-label="提示词" value={editor.prompt}
-              onChange={event => {
-                event.target.setCustomValidity('');
-                setEditor({ ...editor, prompt: event.target.value });
-              }}
-              maxLength={100000} placeholder={program?"分析提示词（可选）":"到时间后发送给 agent 的完整指令…"}
-              className={`${fieldClass} block mt-1 resize-y leading-relaxed`} rows={program ? 3 : 5} style={fieldStyle} /></label>}
 
               <details className="schedule-cutoffs schedule-conditions" open={!!(initialEditor.startConditions.conditions.length || initialEditor.dailyStopConditions.conditions.length)}>
                 <summary>执行条件 · {conditionCount ? '已设置' : '无限制'}</summary>
@@ -647,28 +612,33 @@ export function ScheduledTaskEditor({
 
           </section>
           </div>
+          <div role="tabpanel" id={`${formId}-workflow`} aria-labelledby={`${formId}-workflow-tab`} hidden={tab !== 'workflow'}>
+            <div className="compact-form space-y-3">
+            {program?.steps && source?.program?.analyze && source.program.analyze!=='never' && (
+              <p className="text-xs text-[var(--text-secondary)]">保存后由 AI 阶段接替原来的自动分析。请在阶段中确认触发条件和提示词。</p>
+            )}
+            {program && <ProgramEditor active={activeStage} select={selectStage} key={executionId} config={program} change={setProgram}
+              projectId={executionId ?? ''} root={executionRoot ?? (!channelTarget ? project?.path : undefined)}
+              projects={channelTarget ? candidates : undefined} fixed={!!editor.id}
+              projectStatus={executionProjects.isError ? '读取执行项目失败' : executionProjects.isFetching ? '正在加载项目' : undefined}/>}
+            {usesAgent && !program?.steps && <label className="block text-xs text-[var(--text-secondary)]">
+              {program ? '分析提示词（可选）' : '提示词'}
+              <textarea ref={promptInput} aria-label="提示词" value={editor.prompt}
+              onChange={event => {
+                event.target.setCustomValidity('');
+                setEditor({ ...editor, prompt: event.target.value });
+              }}
+              maxLength={100000} placeholder={program?"分析提示词（可选）":"到时间后发送给 agent 的完整指令…"}
+              className={`${fieldClass} block mt-1 resize-y leading-relaxed`} rows={program ? 3 : 5} style={fieldStyle} /></label>}
+
+            </div>
+          </div>
           </fieldset>
           </form>
 
           {selectedTask && (
             <div role="tabpanel" id={`${formId}-runs`} aria-labelledby={`${formId}-runs-tab`} hidden={tab !== 'runs'}>
-              {tab==='runs'&&program&&<ProgramHistory taskId={selectedTask.id}/> }
-              {tab === 'runs' && !program && <section aria-label="任务运行情况">
-                <div className="mb-2 space-y-1">
-                  <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>下次触发：{formatScheduledDate(selectedTask.next_run_at, selectedTask.timezone)} · 上次派发：{selectedTask.last_run_at ? formatScheduledDate(selectedTask.last_run_at, selectedTask.timezone) : '尚未派发'} · {program?"执行成功":"成功派发"} {selectedTask.successful_runs} 次 · {program?"连续执行失败":"连续派发失败"} {selectedTask.consecutive_failures} 次</p>
-                  {(selectedTask.stop_reason || selectedTask.last_error || selectedTask.daily_pause_reason || selectedTask.waiting_reason) && <p className="text-xs" style={{ color: selectedTask.last_error ? 'var(--error)' : 'var(--text-secondary)' }}>{selectedTask.stop_reason || selectedTask.last_error || selectedTask.daily_pause_reason || selectedTask.waiting_reason}</p>}
-                </div>
-                <DataTable label="定时任务执行记录" model={runTable} minWidth={800} columnWidths={['w-[172px]', 'w-[124px]', 'w-[124px]', 'w-[140px]', 'auto']} className="max-h-[calc(100dvh-210px)]" loading={runsQuery.isLoading} error={runsQuery.isError ? '执行记录加载失败' : undefined}
-                  onRetry={() => { void runsQuery.refetch(); }} empty={runTable.rows.length === 0} emptyMessage={runTable.active ? '没有匹配的执行记录' : '还没有执行记录'}>
-                      {runTable.rows.map((run) => <tr key={run.id}  >
-                          <td className="font-mono tabular-nums">{formatScheduledDate(run.started_at, selectedTask.timezone, true)}</td>
-                          <td >{run.trigger === 'manual' ? '手动执行' : '计划执行'}</td>
-                          <td style={{ color: run.status === 'success' ? 'var(--success)' : run.status === 'failed' ? 'var(--error)' : 'var(--text-secondary)' }}>{scheduledTaskRunLabels[run.status]}</td>
-                          <td className="truncate">{run.session_id ? tabNames.get(run.session_id) || sessions.find((session) => session.id === run.session_id)?.task || 'agent' : '—'}</td>
-                          <td className="break-words leading-relaxed">{scheduledRunDetails(run)}</td>
-                        </tr>)}
-                    </DataTable>
-              </section>}
+              {tab==='runs'&&<ScheduleHistory task={selectedTask} sessions={sessions} tabNames={tabNames}/>}
             </div>
           )}
   </Dialog>;
@@ -680,4 +650,179 @@ function initialWorkflow(program?:ScheduledProgram):ScheduledProgram {
     {name:'执行程序',runtime:runtime==='workflow'?'python':runtime,script,source,timeout,args,cwd,interpreter},
     {name:'生成报告',runtime:'ai',prompt:'根据上一步状态 {{previous.status}} 和结果 {{previous.result}}，用 Markdown 汇报执行结论、关键数据及未完成事项。'}
   ]};
+}
+
+export function ScheduleTabs({
+  formId,
+  tab,
+  setTab,
+  hasRuns = true,
+}: {
+  formId: string;
+  tab: string;
+  setTab: (tab: string) => void;
+  hasRuns?: boolean;
+}) {
+  const tabs = [
+    { id: 'settings', label: '基本设置' },
+    { id: 'workflow', label: '任务编排' },
+    ...(hasRuns ? [{ id: 'runs', label: '执行记录' }] : []),
+  ];
+  return (
+    <div
+      className="schedule-tabs"
+      role="tablist"
+      aria-label="定时任务"
+      onKeyDown={(event) => {
+        const index = tabs.findIndex((item) => item.id === tab);
+        const next =
+          event.key === 'Home'
+            ? 0
+            : event.key === 'End'
+              ? tabs.length - 1
+              : event.key === 'ArrowRight'
+                ? (index + 1) % tabs.length
+                : event.key === 'ArrowLeft'
+                  ? (index + tabs.length - 1) % tabs.length
+                  : -1;
+        if (next < 0) return;
+        event.preventDefault();
+        setTab(tabs[next].id);
+        event.currentTarget.querySelectorAll('button')[next].focus();
+      }}
+    >
+      {tabs.map(({ id, label }) => (
+        <button
+          key={id}
+          type="button"
+          role="tab"
+          id={`${formId}-${id}-tab`}
+          aria-selected={tab === id}
+          aria-controls={`${formId}-${id}`}
+          tabIndex={tab === id ? 0 : -1}
+          onClick={() => setTab(id)}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function ScheduleHistory({
+  task,
+  manage = true,
+  sessions = [],
+  tabNames = new Map<string, string>(),
+}: {
+  task: ScheduledTask;
+  manage?: boolean;
+  sessions?: readonly Session[];
+  tabNames?: ReadonlyMap<string, string>;
+}) {
+  if (task.program) return <ProgramHistory taskId={task.id} name={task.name} manage={manage} />;
+  return <DispatchHistory task={task} sessions={sessions} tabNames={tabNames} />;
+}
+
+function DispatchHistory({
+  task: selectedTask,
+  sessions,
+  tabNames,
+}: {
+  task: ScheduledTask;
+  sessions: readonly Session[];
+  tabNames: ReadonlyMap<string, string>;
+}) {
+  const runsQuery = useQuery({
+    queryKey: ['scheduled-task-runs', selectedTask.id],
+    queryFn: () => api.scheduledTasks.runs(selectedTask.id),
+    refetchInterval: 15_000,
+  });
+
+  const runTable = useTableModel(runsQuery.data?.runs ?? [], [
+    {
+      key: 'started',
+      title: '执行时间',
+      value: (run) => run.started_at,
+      kind: 'date',
+      format: (value) => formatScheduledDate(value == null ? null : String(value), selectedTask.timezone),
+    },
+    { key: 'trigger', title: '触发方式', value: (run) => (run.trigger === 'manual' ? '手动执行' : '计划执行') },
+    { key: 'status', title: '派发状态', value: (run) => scheduledTaskRunLabels[run.status] },
+    {
+      key: 'session',
+      title: '目标 agent',
+      value: (run) =>
+        run.session_id
+          ? tabNames.get(run.session_id) || sessions.find((session) => session.id === run.session_id)?.task || 'agent'
+          : null,
+    },
+    { key: 'content', title: '派发详情', value: scheduledRunDetails },
+  ]);
+
+  return (
+    <section aria-label="任务运行情况">
+      <div className="mb-2 space-y-1">
+        <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+          下次触发：{formatScheduledDate(selectedTask.next_run_at, selectedTask.timezone)} · 上次派发：
+          {selectedTask.last_run_at ? formatScheduledDate(selectedTask.last_run_at, selectedTask.timezone) : '尚未派发'}{' '}
+          · 成功派发 {selectedTask.successful_runs} 次 · 连续派发失败 {selectedTask.consecutive_failures} 次
+        </p>
+        {(selectedTask.stop_reason ||
+          selectedTask.last_error ||
+          selectedTask.daily_pause_reason ||
+          selectedTask.waiting_reason) && (
+          <p className="text-xs" style={{ color: selectedTask.last_error ? 'var(--error)' : 'var(--text-secondary)' }}>
+            {selectedTask.stop_reason ||
+              selectedTask.last_error ||
+              selectedTask.daily_pause_reason ||
+              selectedTask.waiting_reason}
+          </p>
+        )}
+      </div>
+      <DataTable
+        label="定时任务执行记录"
+        model={runTable}
+        minWidth={800}
+        columnWidths={['w-[172px]', 'w-[124px]', 'w-[124px]', 'w-[140px]', 'auto']}
+        className="max-h-[calc(100dvh-210px)]"
+        loading={runsQuery.isLoading}
+        error={runsQuery.isError ? '执行记录加载失败' : undefined}
+        onRetry={() => {
+          void runsQuery.refetch();
+        }}
+        empty={runTable.rows.length === 0}
+        emptyMessage={runTable.active ? '没有匹配的执行记录' : '还没有执行记录'}
+      >
+        {runTable.rows.map((run) => (
+          <tr key={run.id}>
+            <td className="font-mono tabular-nums">
+              {formatScheduledDate(run.started_at, selectedTask.timezone, true)}
+            </td>
+            <td>{run.trigger === 'manual' ? '手动执行' : '计划执行'}</td>
+            <td
+              style={{
+                color:
+                  run.status === 'success'
+                    ? 'var(--success)'
+                    : run.status === 'failed'
+                      ? 'var(--error)'
+                      : 'var(--text-secondary)',
+              }}
+            >
+              {scheduledTaskRunLabels[run.status]}
+            </td>
+            <td className="truncate">
+              {run.session_id
+                ? tabNames.get(run.session_id) ||
+                  sessions.find((session) => session.id === run.session_id)?.task ||
+                  'agent'
+                : '—'}
+            </td>
+            <td className="break-words leading-relaxed">{scheduledRunDetails(run)}</td>
+          </tr>
+        ))}
+      </DataTable>
+    </section>
+  );
 }

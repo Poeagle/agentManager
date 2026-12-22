@@ -14,7 +14,11 @@ export function ProgramEditor({
   projects,
   fixed,
   projectStatus,
+  active,
+  select,
 }: {
+  active: number;
+  select: (index: number) => void;
   config: ScheduledProgram;
   change: (program: ScheduledProgram) => void;
   projectId: string;
@@ -57,6 +61,8 @@ export function ProgramEditor({
       )}
       {config.runtime === 'workflow' ? (
         <WorkflowEditor
+          active={active}
+          select={select}
           steps={config.steps ?? []}
           change={(steps) => set({ steps })}
           root={root}
@@ -344,17 +350,20 @@ function StagePrompt({
 }
 
 function WorkflowEditor({
+  active,
+  select,
   steps,
   change,
   root,
   projectId,
 }: {
+  active: number;
+  select: (index: number) => void;
   steps: WorkflowStage[];
   change: (list: WorkflowStage[]) => void;
   root?: string;
   projectId: string;
 }) {
-  const [active, select] = useState(0);
   const i = Math.min(active, steps.length - 1);
   const stage = steps[i];
   const deps = stageDependencies(stage, i);

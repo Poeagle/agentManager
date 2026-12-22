@@ -1,3 +1,4 @@
+import { TableFrame } from './table/DataTable';
 import { WorkflowGraph } from './WorkflowGraph';
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -155,7 +156,7 @@ function Block({ block, run, index }: { block: ProgramBlock; run: ResultRun; ind
       return <div className="whitespace-pre-wrap">{block.text}</div>;
   }
 }
-export function ProgramHistory({ taskId, manage = true }: { taskId: string; manage?: boolean }) {
+export function ProgramHistory({ taskId, name, manage = true }: { taskId: string; name: string; manage?: boolean }) {
   const [offset, setOffset] = useState(0);
   const run = useMutation({
     mutationFn: () => api.scheduledTasks.run(taskId, true),
@@ -171,35 +172,70 @@ export function ProgramHistory({ taskId, manage = true }: { taskId: string; mana
   const runs = history.data?.runs;
   return (
     <section className="program-history" aria-label="程序运行历史">
-      {manage && (
-        <button
-          type="button"
-          disabled={run.isPending || runs?.some((r) => r.status === 'running')}
-          onClick={() => run.mutate()}
-        >
-          立即执行
-        </button>
-      )}
+      <div className="run-toolbar">
+        <strong className="truncate" title={name}>
+          {name}
+        </strong>
+        {manage && (
+          <button
+            type="button"
+            className="shrink-0"
+            title="按已保存的设置立即执行"
+            disabled={run.isPending || runs?.some((r) => r.status === 'running')}
+            onClick={() => run.mutate()}
+          >
+            {run.isPending ? '提交中…' : '立即执行'}
+          </button>
+        )}
+      </div>
       {run.error && <p role="alert">{run.error.message}</p>}
-      {history.isError && (
-        <button type="button" onClick={() => void history.refetch()}>
-          读取失败，重试
-        </button>
-      )}
-      {history.isLoading
-        ? '加载中…'
-        : runs?.length === 0
-          ? '暂无记录'
-          : runs?.map((row) => <HistoryRow key={row.id} row={row} manage={manage} />)}
-      {!!offset && (
-        <button type="button" onClick={() => setOffset(offset - 50)}>
-          上一页
-        </button>
-      )}
-      {runs?.length === 50 && (
-        <button type="button" onClick={() => setOffset(offset + 50)}>
-          下一页
-        </button>
+      <TableFrame
+        label="定时任务执行记录"
+        fitWidth
+        pagination={false}
+        loading={history.isLoading}
+        className="run-table"
+        header={
+          <>
+            <th>执行时间</th>
+            <th>触发方式</th>
+            <th>状态</th>
+            <th>耗时</th>
+            <th>结果摘要</th>
+            <th>操作</th>
+          </>
+        }
+      >
+        {history.isError ? (
+          <tr>
+            <td colSpan={6}>
+              <button type="button" onClick={() => void history.refetch()}>
+                读取失败，重试
+              </button>
+            </td>
+          </tr>
+        ) : !runs?.length ? (
+          <tr>
+            <td colSpan={6}>{history.isLoading ? '加载中…' : '暂无记录'}</td>
+          </tr>
+        ) : (
+          runs.map((row) => <HistoryRow key={row.id} row={row} manage={manage} />)
+        )}
+      </TableFrame>
+      {(offset > 0 || runs?.length === 50) && (
+        <div className="run-toolbar">
+          <button type="button" disabled={!offset || history.isFetching} onClick={() => setOffset(offset - 50)}>
+            上一页
+          </button>
+          <span>第 {offset / 50 + 1} 页</span>
+          <button
+            type="button"
+            disabled={runs?.length !== 50 || history.isFetching}
+            onClick={() => setOffset(offset + 50)}
+          >
+            下一页
+          </button>
+        </div>
       )}
     </section>
   );
@@ -211,19 +247,84 @@ function HistoryRow({ row, manage }: { row: ScheduledTaskRun; manage: boolean })
     mutationFn: () => api.scheduledTasks.stop(row.task_id, row.id),
     onSuccess: () => void client.invalidateQueries({ queryKey: ['scheduled-task-runs', row.task_id] }),
   });
+  const elapsed = Date.parse(row.finished || row.completed_at || '') - Date.parse(row.started_at);
+  const summary = row.error || row.summary || (row.status === 'running' ? '运行中…' : '—');
+  const trigger = row.trigger === 'manual' ? '手动执行' : '定时触发';
+  const spent = Number.isFinite(elapsed) && elapsed >= 0 ? duration(elapsed) : '—';
   return (
-    <div>
-      <button type="button" disabled={!row.finished} aria-expanded={open} onClick={() => setOpen(!open)}>
-        {time(row.started_at)} · {programLabels[row.status]} · {row.summary || row.error || row.id}
-      </button>
-      {manage && row.status === 'running' && (
-        <button type="button" disabled={stop.isPending} onClick={() => stop.mutate()}>
-          停止运行
-        </button>
-      )}
-      {stop.error && <span role="alert">{stop.error.message}</span>}
-      {open && <ProgramDetail taskId={row.task_id} id={row.id} />}
-    </div>
+    <tr>
+      <td>
+        <time dateTime={row.started_at}>{time(row.started_at)}</time>
+        <small>{trigger}</small>
+      </td>
+      <td>{trigger}</td>
+      <td>
+        <span data-state={row.status}>{programLabels[row.status]}</span>
+        <small>{spent}</small>
+      </td>
+      <td>{spent}</td>
+      <td>
+        <span className="line-clamp-2" title={summary}>
+          {summary}
+        </span>
+      </td>
+      <td>
+        {row.finished != null ? (
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            aria-label={'查看 ' + time(row.started_at) + ' 执行详情'}
+            onClick={() => setOpen(true)}
+          >
+            查看
+          </button>
+        ) : (
+          '—'
+        )}
+        {manage && row.status === 'running' && (
+          <button type="button" disabled={stop.isPending} onClick={() => stop.mutate()}>
+            停止运行
+          </button>
+        )}
+        {stop.error && <span role="alert">{stop.error.message}</span>}
+        {open && (
+          <ProgramLogDialog
+            taskId={row.task_id}
+            id={row.id}
+            name={row.name || time(row.started_at)}
+            close={() => setOpen(false)}
+          />
+        )}
+      </td>
+    </tr>
+  );
+}
+function ProgramLogDialog({
+  taskId,
+  id,
+  name,
+  close,
+}: {
+  taskId: string;
+  id: string;
+  name: string;
+  close: () => void;
+}) {
+  const start = useRef<HTMLDivElement>(null);
+  return (
+    <Dialog
+      title={'执行日志 · ' + name}
+      className="conversation-detail-dialog"
+      size="image"
+      width={960}
+      maxHeight="88dvh"
+      initialFocus={start}
+      onClose={close}
+    >
+      <div ref={start} tabIndex={-1} className="outline-none">
+        <ProgramDetail taskId={taskId} id={id} />
+      </div>
+    </Dialog>
   );
 }
 function ProgramDetail({ taskId, id }: { taskId: string; id: string }) {
@@ -391,7 +492,6 @@ export function ProgramCard({
 }) {
   const active = useConversationPreviewActive();
   const [open, setOpen] = useState(false);
-  const start = useRef<HTMLDivElement>(null);
   const client = useQueryClient();
   const again = useMutation({
     mutationFn: () => api.scheduledTasks.run(run.task_id, true),
@@ -430,7 +530,7 @@ export function ProgramCard({
           <span className="program-progress">
             {r.steps.map((step, i) => (
               <span key={i} data-state={step.status}>
-                {i > 0 && (step.depends_on?.length===1 && step.depends_on[0]===i ? ' → ' : '　')}
+                {i > 0 && (step.depends_on?.length === 1 && step.depends_on[0] === i ? ' → ' : '　')}
                 {step.name} · {step.status === 'pending' ? '等待中' : programLabels[step.status]}
               </span>
             ))}
@@ -469,19 +569,7 @@ export function ProgramCard({
       </footer>
       {again.error && <p role="alert">{again.error.message}</p>}
       {active && open && (
-        <Dialog
-          title={'执行日志 · ' + run.name}
-          className="conversation-detail-dialog"
-          size="image"
-          width={960}
-          maxHeight="88dvh"
-          initialFocus={start}
-          onClose={() => setOpen(false)}
-        >
-          <div ref={start} tabIndex={-1} className="outline-none">
-            <ProgramDetail taskId={run.task_id} id={run.id} />
-          </div>
-        </Dialog>
+        <ProgramLogDialog taskId={run.task_id} id={run.id} name={run.name} close={() => setOpen(false)} />
       )}
     </article>
   );

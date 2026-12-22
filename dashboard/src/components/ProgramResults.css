@@ -56,8 +56,7 @@
   margin-block: 6px;
   max-width: 100%;
 }
-.program-result pre,
-.program-history {
+.program-result pre {
   max-height: 340px;
   overflow: auto;
   white-space: pre-wrap;
@@ -104,8 +103,28 @@
   color: var(--text-secondary);
   cursor: default;
 }
-.program-history button {
-  padding: 4px;
+.program-history {margin-top:8px;container-type:inline-size}
+.program-history button {padding:4px}
+.run-toolbar {display:flex;align-items:center;justify-content:space-between;gap:8px}
+.run-table {max-height:54dvh}
+.run-table table {width:100%;table-layout:fixed}
+.run-table th:nth-child(1){width:170px}
+.run-table th:nth-child(2),.run-table th:nth-child(3),.run-table th:nth-child(4){width:94px}
+.run-table th:last-child {width:112px}
+.run-table time,.run-table td:nth-child(4){font-variant-numeric:tabular-nums}
+.run-table td:nth-child(5){white-space:normal;overflow-wrap:anywhere}
+.run-table small {display:none}
+.run-table [data-state=success]{color:var(--success)}
+.run-table [data-state=failed]{color:var(--error)}
+.run-table [data-state=running]{color:var(--accent)}
+@container (max-width: 700px) {
+  .run-table tr > :is(th,td):is(:nth-child(2),:nth-child(4)){display:none}
+  .run-table small {display:block;color:var(--text-secondary);font-size:11px}
+  .run-table th:nth-child(1){width:30%}
+  .run-table th:nth-child(3){width:24%}
+  .run-table th:last-child{width:17%}
+  .run-table .data-table :is(th,td){padding-inline:4px;white-space:normal;overflow-wrap:anywhere}
+  .run-table time {white-space:normal}
 }
 
 .program-chart-range {

@@ -266,6 +266,7 @@ for (const agent of ['codex', 'claude']) {
       const create=page.getByRole('dialog',{name:'新建定时任务'});
       await create.getByLabel('任务名称').fill('自动检查');
       await create.getByLabel('执行方式').selectOption('program');
+      await create.getByRole('tab',{name:'任务编排'}).click();
       await create.getByLabel('程序来源').selectOption('source');
       await create.getByLabel('程序代码').fill(`import json
 groups = [
@@ -354,7 +355,8 @@ print(json.dumps({
         await expect(chat.getByLabel('程序运行历史')).toHaveCount(0);
         await scheduleButton.click();
         await schedules.getByRole('button', { name: '查看 自动检查', exact: true }).click();
-        await expect(page.getByLabel('程序运行历史').getByRole('button', { name: /执行成功/ })).toHaveCount(2);
+        await page.getByRole('tab',{name:'执行记录'}).click();
+        await expect(page.getByLabel('程序运行历史').getByRole('cell', { name: '执行成功' })).toHaveCount(2);
         await page.keyboard.press('Escape');
         expect(await (await page.request.get('/api/sessions/'+session.id+'/conversation')).text()).not.toContain('指标预警');
       } finally {await page.request.delete(base);}
