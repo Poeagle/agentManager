@@ -227,11 +227,12 @@ function quoteXYCategories(source: string): string {
 const compactWidth = 116;
 const wrapWidth = 140;
 
-// Neo uses 14px Arial for flowchart labels. Measure unbroken identifiers
+// Neo uses 14px Arial for flowchart labels. Measure short Chinese labels and identifiers
 // before layout so a small width increase doesn't require a second render.
 function initialWrap(source: string) {
-  if (!source.includes('_') || !/^\s*(?:flowchart|graph)\s/im.test(source)) return wrapWidth;
-  const words = source.match(/\b[A-Za-z]\w{15,37}\b/g)?.filter(word => word.includes('_'));
+  if (!/^\s*(?:flowchart|graph)\s/im.test(source)) return wrapWidth;
+  const words = source.match(/\b[A-Za-z]\w{15,37}\b|(?<!\p{Script=Han})\p{Script=Han}{11,13}(?!\p{Script=Han})/gu)
+    ?.filter(word => word.includes('_') || /\p{Script=Han}/u.test(word));
   if (!words?.length) return wrapWidth;
   const ctx = document.createElement('canvas').getContext('2d');
   if (!ctx) return wrapWidth;

@@ -232,11 +232,66 @@ const translate = (p: Point) => 'translate(' + p.x + ',' + p.y + ')';
 
 // Work in reading order, independent of the original coordinates and IDs.
 // Form ranks from the sinks backwards, ignoring only peer synchronization.
+// Follow the forward chain from its unique entry. A fork may have any
+// number of peers, but all must rejoin at the next card. Only a final
+// return to a single earlier card can be excluded from ranking.
+function feedbackChain(cards: Card[], edges: Edge[], point: Position, horizontal: boolean) {
+  if (edges.some(e => e.route.twoWay || e.route.label?.textContent) ||
+    cards.some(c => !c.group.querySelector(':scope > rect.basic.label-container'))) return false;
+  const roots = cards.filter(c => !edges.some(e => e.to === c));
+  if (roots.length !== 1) return false;
+  const rows: Card[][] = [];
+  const seen = new Set<Card>();
+  let row = roots;
+  let back: Edge;
+  while (true) {
+    rows.push(row);
+    row.forEach(c => seen.add(c));
+    const out = edges.filter(e => row.includes(e.from));
+    if (!out.length) return false;
+    const next = [...new Set(out.map(e => e.to))];
+    if (row.length > 1 && (next.length !== 1 || out.length !== row.length)) return false;
+    if (next.some(c => seen.has(c))) {
+      if (seen.size !== cards.length || out.length !== 1 ||
+        !rows.some(r => r.length === 1 && r[0] === next[0])) return false;
+      back = out[0];
+      break;
+    }
+    row = next;
+  }
+
+  const spine = rows.filter(r => r.length === 1).flat();
+  const width = maximum(spine, 'span');
+  let u = 0;
+  for (const [i, rank] of rows.entries()) {
+    const span = rank.length === 1 ? width : maximum(rank, 'span');
+    const depth = maximum(rank, 'depth');
+    if (i) u += rank.length > 1 || rows[i-1].length > 1 ? 48 : 36;
+    rank.forEach((c, j) => {
+      c.u = u + depth / 2;
+      c.v = (j - (rank.length - 1) / 2) * (span + 24);
+      if (!horizontal) {
+        c.span = span;
+        c.box.width = span;
+      }
+    });
+    u += depth;
+  }
+  const {from, to} = back;
+  const rail = Math.max(...cards.filter(c => c.u >= to.u).map(c => c.v + c.span / 2)) + 44;
+  for (const edge of edges) {
+    edge.route.points = edge === back
+      ? [point(from.u, from.span / 2), point(from.u, rail), point(to.u, rail), point(to.u, to.span / 2)]
+      : connect(point, edge, (exit(edge.from) + entry(edge.to)) / 2);
+  }
+  return true;
+}
+
 // Reject extra dependencies, nested frames and unsupported shapes before
 // touching the live paths. A declined layout leaves ELK's routes intact.
 export function alignParallel(parent: Element, layout: ReturnType<typeof measureLayout>, routes: Route[], direction: string) {
   const { frames } = layout;
-  if (routes.length < 7 || routes.length > 80 || layout.cards.length > 36 ||
+  if (routes.length < 3 || routes.length > 80 || layout.cards.length > 36 ||
     routes.some(r => !r.plain && !r.twoWay) || layout.cards.some(c => c.group.transform.baseVal.numberOfItems !== 1 ||
       !c.group.querySelector(':scope > rect.basic, :scope > path.outer-path') ||
       frames.filter(frame => contains(frame, c)).length > 1)) return false;
@@ -244,7 +299,7 @@ export function alignParallel(parent: Element, layout: ReturnType<typeof measure
   const sign = direction === 'RL' || direction === 'BT' ? -1 : 1;
   const point = (u: number, v: number) => horizontal ? { x: sign * u, y: v } : { x: v, y: sign * u };
   const cards = layout.cards.map(c => ({
-    ...c, u: 0, v: 0, frame: frames.findIndex(f => contains(f, c)),
+    ...c, box: { ...c.box }, u: 0, v: 0, frame: frames.findIndex(f => contains(f, c)),
     depth: horizontal ? c.box.width : c.box.height, span: horizontal ? c.box.height : c.box.width,
   }));
   const edges: Edge[] = [];
@@ -260,7 +315,8 @@ export function alignParallel(parent: Element, layout: ReturnType<typeof measure
   const annotated = edges.filter(e => e.route.label?.textContent);
   const feedback = !frames.length && annotated.length === 1 && !annotated[0].route.twoWay ? annotated[0] : undefined;
   const forward = feedback ? edges.filter(e => e !== feedback) : edges;
-  const pending = new Set(cards);
+  const centered = !frames.length && !annotated.length && feedbackChain(cards, edges, point, horizontal);
+  const pending = new Set(centered ? [] : cards);
   const rows: Card[][] = [];
   while (pending.size) {
     const row = [...pending].filter(c => !forward.some(e => e.from === c && !e.route.twoWay && pending.has(e.to)));
@@ -273,7 +329,7 @@ export function alignParallel(parent: Element, layout: ReturnType<typeof measure
   if (rects.length !== frames.length || titles.some(t => !t) || parent.querySelectorAll('g.cluster').length !== frames.length) return false;
   const header = Math.max(0, ...titles.map(t => t!.getBBox().height)) + 22;
   if (feedback && (rows.length !== 4 || !rows[2].includes(feedback.from) || !rows[1].includes(feedback.to))) return false;
-  const plan = !frames.length ? lineage(rows, forward, point, feedback)
+  const plan = !frames.length ? centered || lineage(rows, forward, point, feedback)
     : edges.some(e => e.route.twoWay) ? replicas(rows, edges, point, header)
       : broadcast(rows, edges, point, header, horizontal);
   if (!plan) return false;
@@ -295,7 +351,14 @@ export function alignParallel(parent: Element, layout: ReturnType<typeof measure
       groups.slice(0, i).some(other => intersects(g, other)) ||
       boxes.some((b, j) => cards[j].frame !== i && intersects(b, g)))) return false;
 
-  cards.forEach(c => c.group.setAttribute('transform', translate(point(c.u, c.v))));
+  cards.forEach(c => {
+    c.group.setAttribute('transform', translate(point(c.u, c.v)));
+    if (centered && !horizontal) {
+      const rect = c.group.querySelector<SVGRectElement>(':scope > rect.basic.label-container')!;
+      rect.setAttribute('width', String(c.span));
+      rect.setAttribute('x', String(-c.span / 2));
+    }
+  });
   rects.forEach((rect, i) => {
     const g = groups[i], title = titles[i]!, bounds = title.getBBox();
     for (const [key, value] of Object.entries(g)) rect.setAttribute(key, String(value));
@@ -304,7 +367,9 @@ export function alignParallel(parent: Element, layout: ReturnType<typeof measure
   edges.forEach(({ route }, i) => {
     routes[i].points = route.points;
     routes[i].bundled = route.bundled;
-    routes[i].changed = routes[i].independent = true;
+    routes[i].changed = true;
+    // Let joinRank combine the fork and collector on a centered chain.
+    routes[i].independent = !centered;
     const p = plan instanceof Map && plan.get(route);
     if (p) route.label?.setAttribute('transform', translate(p));
   });

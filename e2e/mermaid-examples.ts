@@ -505,6 +505,27 @@ export const workerPools = `flowchart TD
  end`;
 
 export const diagramExamples = [
+  { name: '协作与工具反馈', nodes: 9, edges: 'AB AC AD AE BF CF DF EF FG GH HI IF', source: `flowchart TD
+    A["个人的目标与判断"]
+
+    A --> B["AI 模型"]
+    A --> C["Agents 平台"]
+    A --> D["程序与自动化"]
+    A --> E["知识与经验"]
+
+    B --> F["多个 Agent 协作"]
+    C --> F
+    D --> F
+    E --> F
+
+    F --> G["持续生产产品与服务"]
+    G --> H["收入与新增知识"]
+    H --> I["更多算力与更完善的工具"]
+    I --> F
+
+    style A fill:#475569,color:#fff
+    style F fill:#dbeafe,color:#172554
+    style H fill:#dcfce7,color:#14532d` },
   ...controlFlows, ...dataFlows, ...architectures, ...sequences,
   { name: '分块存储与多副本', nodes: 10, tips: 14, source: `flowchart TB
     subgraph "客户端视角"

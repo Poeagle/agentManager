@@ -622,7 +622,11 @@ test('Mermaid keeps native nested group colors and honors explicit group styles'
 
 test('Mermaid chooses clear routes and a single bridge in every reading direction', async ({page}, info) => {
   const render = await routeDiagram(page);
-  const layouts = [diagramExamples[18], diagramExamples[66], ...routingStress];
+  const layouts = [
+    diagramExamples.find(e => e.name === '边缘网关与三级服务')!,
+    diagramExamples.find(e => e.name === '跨组调用与返回')!,
+    ...routingStress,
+  ];
   for (const [i, sample] of layouts.entries()) {
     for (const dir of ['LR','TB','RL','BT']) {
       const result = await render(sample.source.replace(/^flowchart \w+/, 'flowchart '+dir),dir==='BT');
@@ -2595,5 +2599,43 @@ test('Batch charts reflow in chat and Markdown preview and export at full resolu
     }
   } finally {
     rmSync(dir,{recursive:true,force:true});
+  }
+});
+
+test('Mermaid centers the main chain and keeps the feedback outside the fork', async ({page}, info) => {
+  const diagram = await routeDiagram(page);
+  const original = diagramExamples.find(e => e.name === '协作与工具反馈')!.source;
+  for (const [direction, source, branches] of [
+    ['TD', original, 'BCDE'],
+    ['TB', 'flowchart TB\nA --> B & C & D & E & J & K\nB & C & D & E & J & K --> F --> G --> H --> I --> F', 'BCDEJK'],
+    ['BT', 'graph BT\nA --> B & C & D\nB & C & D --> F --> G --> H --> I --> F', 'BCD'],
+    ['LR', 'graph LR\nA --> B & C\nB & C --> F --> G --> H --> I --> F', 'BC'],
+    ['RL', 'graph RL\nA --> B & C & D & E & J\nB & C & D & E & J --> F --> G --> H --> I --> F', 'BCDEJ'],
+  ]) {
+    const result = await diagram(source, direction === 'BT', direction === 'LR' ? 1.25 : 1);
+    const svg = page.locator('svg').first();
+    await svg.screenshot({path:info.outputPath(direction + '.png')});
+    const vertical = direction !== 'LR' && direction !== 'RL';
+    const axis = vertical ? 'x' : 'y';
+    const centers = await svg.locator('g.node').evaluateAll(nodes => Object.fromEntries(nodes.map(node => {
+      const box = node.getBoundingClientRect();
+      return [node.id.match(/-flowchart-(\w+)-\d+$/)![1], {x:box.x+box.width/2, y:box.y+box.height/2, width:box.width}];
+    })));
+    const middle = (centers[branches[0]][axis] + centers[branches.at(-1)!][axis]) / 2;
+    for (const id of 'AFGHI') expect.soft(centers[id][axis], direction + id).toBeCloseTo(middle, 1);
+    const points = await svg.locator('path[data-id^="L_I_F_"][marker-end]').evaluate(path =>
+      JSON.parse(atob(path.getAttribute('data-points')!)) as {x:number; y:number}[]);
+    expect.soft(points).toHaveLength(4);
+    expect.soft(points[1][axis]).toBeGreaterThan(Math.max(points[0][axis], points.at(-1)![axis]));
+    expect.soft(result.detached).toEqual([]);
+    expect.soft(result.joins).toEqual(Array(branches.length - 1).fill(true));
+    const direct = await svg.locator('path[data-id^="L_F_G_"], path[data-id^="L_G_H_"], path[data-id^="L_H_I_"]')
+      .evaluateAll(paths => paths.map(path => JSON.parse(atob(path.getAttribute('data-points')!)).length));
+    expect.soft(direct).toEqual([2, 2, 2]);
+    expect.soft(result.crossings).toBe(0);
+    if (direction === 'TD') {
+      expect.soft(result.lines.every(n => n === 1)).toBe(true);
+      expect.soft(new Set([...'AFGHI'].map(id => centers[id].width)).size).toBe(1);
+    }
   }
 });
