@@ -5,9 +5,10 @@ import { useId, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarClock } from 'lucide-react';
 import { api, type ScheduledTask, type Session } from '../lib/api';
-import { formatScheduledDate, scheduleDescription, scheduledTaskStatus, sessionScheduleDialogWidth } from '../lib/scheduled-tasks';
+import { formatScheduledDate, scheduleDescription, scheduledTaskStatus } from '../lib/scheduled-tasks';
 import { ConversationMarkdown } from './ConversationMarkdown';
 import { Dialog } from './Dialog';
+import { ScheduleDialog, ScheduleWindows } from './ScheduleDialog';
 import { ScheduledTaskEditor, ScheduleTabs, ScheduleHistory } from './ScheduledTaskEditor';
 import { DataTable } from './table/DataTable';
 import { TableActionButton, TableActions } from './table/TableActions';
@@ -26,7 +27,7 @@ export function SessionScheduledTasks(props: Props) {
   return <>
     <ReadingToolButton ref={trigger} className="conversation-scheduled-action" aria-label="定时任务"
       aria-haspopup="dialog" onClick={() => setOpen(true)}><CalendarClock size={14} aria-hidden="true" /></ReadingToolButton>
-    {open && <SessionScheduledTasksDialog {...props} onClose={() => { setOpen(false); trigger.current?.focus(); }} />}
+    {open && <ScheduleWindows><SessionScheduledTasksDialog {...props} onClose={() => { setOpen(false); trigger.current?.focus(); }} /></ScheduleWindows>}
   </>;
 }
 
@@ -86,7 +87,8 @@ function SessionScheduledTasksDialog({ session, projectPath, canManage, onNaviga
     return <ScheduledTaskEditor task={view.task} copyFrom={view.copyFrom} boundSession={session} projectPath={projectPath} onClose={backToList} />;
   }
 
-  return <Dialog title={title} size="image" width={sessionScheduleDialogWidth} appearance="manager" onClose={onClose}
+  const Frame = isDeleting ? Dialog : ScheduleDialog;
+  return <Frame title={title} appearance="manager" onClose={onClose}
     className="session-schedule-list"
     actions={!view && <>
       {(tasks.length>1 || !!search) && <input type="search" aria-label="搜索定时任务" className="schedule-search"
@@ -107,10 +109,6 @@ function SessionScheduledTasksDialog({ session, projectPath, canManage, onNaviga
       : <>
         <div className="mb-3 flex flex-wrap gap-2">
           <TableActionButton ref={back} onClick={backToList}>返回任务列表</TableActionButton>
-          {canManage && <>
-            <TableActionButton onClick={() => setView({kind:'edit',task:selected})}>编辑任务</TableActionButton>
-            <TableActionButton onClick={() => setView({kind:'edit',copyFrom:selected})}>复制任务</TableActionButton>
-          </>}
         </div>
         <ScheduledTaskDetails task={selected} manage={canManage} projectPath={projectPath} onNavigate={onNavigate} />
       </>
@@ -136,11 +134,9 @@ function SessionScheduledTasksDialog({ session, projectPath, canManage, onNaviga
               <p className="line-clamp-2 text-xs text-[var(--text-secondary)]">{task.stop_reason || task.last_error || task.waiting_reason || task.daily_pause_reason}</p>}
           </td>
           <td><TableActions>
-            <TableActionButton aria-label={`查看 ${task.name}`} disabled={mutation.isPending}
-              onClick={() => { mutation.reset(); setView({ taskId: task.id, kind: 'detail' }); }}>查看</TableActionButton>
+            {!canManage && <TableActionButton aria-label={`查看 ${task.name}`} disabled={mutation.isPending}
+              onClick={() => { mutation.reset(); setView({ taskId: task.id, kind: 'detail' }); }}>查看</TableActionButton>}
             {canManage && <>
-              <TableActionButton aria-label={`立即执行 ${task.name}`} disabled={manual.submitting.has(task.id) || !!task.stop_reason || mutation.isPending}
-                onClick={() => void manual.runNow(task)}>{manual.submitting.has(task.id) ? '提交中' : '立即执行'}</TableActionButton>
               <TableActionButton ref={lastEdited === task.id ? returnedEdit : undefined}
                 aria-label={`编辑 ${task.name}`} disabled={mutation.isPending}
                 onClick={() => {
@@ -148,6 +144,10 @@ function SessionScheduledTasksDialog({ session, projectPath, canManage, onNaviga
                   mutation.reset();
                   setView({ task, kind: 'edit' });
                 }}>编辑</TableActionButton>
+              <TableActionButton aria-label={`立即执行 ${task.name}`} disabled={manual.submitting.has(task.id) || !!task.stop_reason || mutation.isPending}
+                onClick={() => void manual.runNow(task)}>{manual.submitting.has(task.id) ? '提交中' : '立即执行'}</TableActionButton>
+              <TableActionButton aria-label={`复制 ${task.name}`} disabled={mutation.isPending}
+                onClick={() => { setLastEdited(task.id); mutation.reset(); setView({kind:'edit',copyFrom:task}); }}>复制</TableActionButton>
               <TableActionButton aria-label={`${task.enabled ? '停用' : '启用'} ${task.name}`} disabled={mutation.isPending}
                 onClick={() => mutation.mutate({ task, action: 'toggle' })}>{task.enabled ? '停用' : '启用'}</TableActionButton>
               <TableActionButton aria-label={`删除 ${task.name}`} disabled={mutation.isPending} style={{ color: 'var(--error)' }}
@@ -158,7 +158,7 @@ function SessionScheduledTasksDialog({ session, projectPath, canManage, onNaviga
       </DataTable>}
     {runError && !view && <p role="alert" className="text-xs text-[var(--error)]">{runError}</p>}
     {mutation.error && <p role="alert" className="mt-2 text-xs text-[var(--error)]">{mutation.error.message}</p>}
-  </Dialog>;
+  </Frame>;
 }
 
 function ScheduledTaskDetails({
@@ -222,7 +222,6 @@ function ScheduledTaskDetails({
                 : '程序执行 · ' + task.program.runtime}
             </strong>
             <ScriptPreview
-              dialog
               program={task.program}
               projectId={task.program.execution_project_id ?? task.project_id ?? undefined}
               root={task.project_id ? projectPath : undefined}

@@ -72,9 +72,15 @@ function renderPanel(sessionTabs: Array<{ id: string; label: string; customLabel
 }
 const editor = () => within(screen.getByRole('dialog'));
 
+async function setText(user: ReturnType<typeof userEvent.setup>, value: string, label = '提示词') {
+  await user.click(editor().getByRole('button', { name: label === 'AI 提示词' ? '编辑 AI 提示词' : '编辑' + label }));
+  fireEvent.change(screen.getByRole('textbox', { name: label }), { target: { value } });
+  await user.click(screen.getByRole('button', { name: '应用' }));
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[{id:'native',name:'本机',enabled:true} as any]});
+  vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[{id:'native',name:'本机',enabled:true,kind:'native',allowed_user_ids:null}]});
   vi.mocked(api.codexEnvironments.scheduledModels).mockResolvedValue({models:[{model:'test-model',name:'Test',provider:'test',description:'',defaultEffort:'high',efforts:[{value:'high',description:''}],service_tiers:[]}]});
   vi.mocked(api.scheduledTasks.list).mockResolvedValue({ tasks: [task] });
   vi.mocked(api.scheduledTasks.runs).mockResolvedValue({ runs: [] });
@@ -133,7 +139,7 @@ describe('ScheduledTasksPanel', () => {
     await user.selectOptions(kind, 'weekly');
     expect(editor().getByLabelText('每周执行时间 2')).toHaveValue('20:30');
     await user.click(editor().getByRole('tab',{name:'任务编排'}));
-    fireEvent.change(editor().getByLabelText('提示词'), {target:{value:'检查'}});
+    await setText(user, '检查');
     await user.click(editor().getByRole('button', { name:'创建任务' }));
     await waitFor(() => expect(api.scheduledTasks.create).toHaveBeenCalledWith(expect.objectContaining({
       schedule_kind:'weekly', schedule_value:'0,6@09:00,20:30', start_conditions:null, daily_stop_conditions:null,
@@ -155,7 +161,7 @@ describe('ScheduledTasksPanel', () => {
     expect(editor().getByLabelText('目标 agent')).toHaveValue('channel-session');
     await user.type(editor().getByPlaceholderText('例如：每日代码巡检'), '第二个渠道任务');
     await user.click(editor().getByRole('tab',{name:'任务编排'}));
-    await user.type(editor().getByRole('textbox', { name: '提示词' }), '检查回归结果');
+    await setText(user, '检查回归结果');
     await user.click(editor().getByRole('button', { name: '创建任务' }));
     await waitFor(() => expect(api.scheduledTasks.create).toHaveBeenCalledWith(expect.objectContaining({
       project_id: null, target_type: 'existing', target_session_id: 'channel-session',
@@ -163,7 +169,7 @@ describe('ScheduledTasksPanel', () => {
   });
 
   it('saves the selected engine, model and reasoning effort for a new Codex session', async () => {
-    vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[{id:'native',name:'本机',enabled:true} as any]});
+    vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[{id:'native',name:'本机',enabled:true,kind:'native',allowed_user_ids:null}]});
     vi.mocked(api.codexEnvironments.scheduledModels).mockResolvedValue({models:[{model:'test-model',name:'Test',provider:'test',description:'',defaultEffort:'high',efforts:[{value:'high',description:''}],service_tiers:[]}]});
     const user=userEvent.setup(); renderPanel();
     await screen.findByText('每日代码巡检');
@@ -173,7 +179,7 @@ describe('ScheduledTasksPanel', () => {
     await user.selectOptions(await editor().findByLabelText('模型'),JSON.stringify(['test-model','test']));
     await user.type(editor().getByPlaceholderText('例如：每日代码巡检'),'Codex 任务');
     await user.click(editor().getByRole('tab',{name:'任务编排'}));
-    await user.type(editor().getByRole('textbox', { name: '提示词' }),'执行检查');
+    await setText(user, '执行检查');
     await user.click(editor().getByRole('button',{name:'创建任务'}));
     await waitFor(()=>expect(api.scheduledTasks.create).toHaveBeenCalledWith(expect.objectContaining({new_environment_id:'native',new_model_preference:{model:'test-model',provider:'test',effort:'high'}})));
   });
@@ -233,7 +239,7 @@ describe('ScheduledTasksPanel', () => {
     await user.click(screen.getByRole('button', { name: '新建任务' }));
     await user.type(editor().getByPlaceholderText('例如：每日代码巡检'), '夜间测试');
     await user.click(editor().getByRole('tab',{name:'任务编排'}));
-    await user.type(editor().getByPlaceholderText('到时间后发送给 agent 的完整指令…'), '运行完整测试并总结失败项');
+    await setText(user, '运行完整测试并总结失败项');
     await user.click(screen.getByRole('button', { name: '创建任务' }));
 
     await waitFor(() => expect(api.scheduledTasks.create).toHaveBeenCalledWith(expect.objectContaining({
@@ -290,7 +296,7 @@ describe('ScheduledTasksPanel', () => {
     fireEvent.change(screen.getByLabelText('每天停止条件 1时间'), { target: { value: '18:30' } });
     await user.type(screen.getByPlaceholderText('例如：每日代码巡检'), '受保护任务');
     await user.click(editor().getByRole('tab',{name:'任务编排'}));
-    await user.type(screen.getByPlaceholderText('到时间后发送给 agent 的完整指令…'), '继续工作');
+    await setText(user, '继续工作');
     await user.click(screen.getByRole('button', { name: '创建任务' }));
 
     await waitFor(() => expect(api.scheduledTasks.create).toHaveBeenCalledWith(expect.objectContaining({
@@ -314,12 +320,11 @@ describe('ScheduledTasksPanel', () => {
     expect(editor().getByLabelText('任务名称')).toHaveValue(task.name);
     expect(api.scheduledTasks.runs).not.toHaveBeenCalled();
     await user.click(editor().getByRole('tab',{name:'任务编排'}));
-    await user.clear(editor().getByRole('textbox', { name: '提示词' }));
-    await user.type(editor().getByRole('textbox', { name: '提示词' }), '未保存的草稿');
+    await setText(user, '未保存的草稿');
     await user.click(editor().getByRole('tab', { name: '执行记录' }));
     expect(editor().getByLabelText('任务运行情况')).toBeVisible();
     await user.keyboard('{ArrowLeft}');
-    expect(editor().getByRole('textbox', { name: '提示词' })).toHaveValue('未保存的草稿');
+    expect(editor().getByText('未保存的草稿')).toBeVisible();
     await user.keyboard('{Home}');
     await user.selectOptions(editor().getByLabelText('执行周期'), 'interval');
     expect(editor().queryByLabelText('限定每天执行时段')).not.toBeInTheDocument();
@@ -337,7 +342,7 @@ describe('ScheduledTasksPanel', () => {
     await user.click(screen.getByRole('button', { name: '新建任务' }));
     await user.type(editor().getByLabelText('任务名称'), '白天巡检');
     await user.click(editor().getByRole('tab',{name:'任务编排'}));
-    await user.type(editor().getByRole('textbox', { name: '提示词' }), '继续检查');
+    await setText(user, '继续检查');
     await user.click(editor().getByRole('tab',{name:'基本设置'}));
     await user.selectOptions(editor().getByLabelText('执行周期'), 'interval');
     await withDaytime(user);
@@ -375,7 +380,7 @@ describe('ScheduledTasksPanel', () => {
     expect(operator('每天停止条件组合方式')).toHaveTextContent('且');
     await user.type(editor().getByLabelText('任务名称'), '条件巡检');
     await user.click(editor().getByRole('tab',{name:'任务编排'}));
-    await user.type(editor().getByRole('textbox', { name: '提示词' }), '继续检查');
+    await setText(user, '继续检查');
     await user.click(screen.getByRole('button', { name: '创建任务' }));
     await waitFor(() => expect(api.scheduledTasks.create).toHaveBeenCalledWith(expect.objectContaining({
       condition_unmet_policy: 'skip',
@@ -423,8 +428,7 @@ describe('SessionScheduledTasks', () => {
     const user = userEvent.setup();
     renderSession(true);
     await user.click(screen.getByRole('button', {name:'定时任务'}));
-    await user.click(await screen.findByRole('button', {name:'查看 ' + task.name}));
-    await user.click(editor().getByRole('button', {name:'复制任务'}));
+    await user.click(await screen.findByRole('button', {name:'复制 '+task.name}));
     expect(editor().getByLabelText('启用')).not.toBeChecked();
     expect(editor().queryByRole('tab', {name:'执行记录'})).toBeNull();
     const clock = editor().getByLabelText('执行时间');
@@ -444,7 +448,7 @@ describe('SessionScheduledTasks', () => {
     const user = userEvent.setup();
     renderSession(true);
     await user.click(screen.getByRole('button', {name:'定时任务'}));
-    const view = await screen.findByRole('button', {name:'查看 ' + task.name});
+    const view = await screen.findByRole('button', {name:'编辑 ' + task.name});
     expect(screen.getByRole('button',{name:'新建定时任务'}).closest('header')).toBeTruthy();
     expect(screen.queryByRole('button',{name:/查看脚本/})).toBeNull();
     expect(view.closest('tr')?.querySelector('td')?.textContent).toBe(task.name);
@@ -463,7 +467,7 @@ describe('SessionScheduledTasks', () => {
     const user = userEvent.setup();
     renderSession(true);
     await user.click(screen.getByRole('button', {name:'定时任务'}));
-    await user.click(await screen.findByRole('button', {name:'查看 ' + task.name}));
+    await user.click(await screen.findByRole('button', {name:'编辑 ' + task.name}));
     expect(api.files.read).not.toHaveBeenCalled();
     await user.click(editor().getByRole('tab',{name:'任务编排'}));
     await user.click(editor().getByRole('button', {name:/查看脚本.*jobs/}));
@@ -522,20 +526,33 @@ describe('SessionScheduledTasks', () => {
     ]}}]});
     renderSession(true);
     await user.click(screen.getByRole('button',{name:'定时任务'}));
-    await user.click(await screen.findByRole('button',{name:'编辑 '+task.name}));
+    const edit = await screen.findByRole('button',{name:'编辑 '+task.name});
+    expect(screen.queryByRole('button',{name:'查看 '+task.name})).toBeNull();
+    await user.click(edit);
     expect(editor().getAllByRole('tab').map(el=>el.textContent)).toEqual(['基本设置','任务编排','执行记录']);
     await user.click(editor().getByRole('tab',{name:'任务编排'}));
+    expect(editor().queryByLabelText('程序代码')).toBeNull();
+    const code = editor().getByRole('button',{name:'编辑代码'});
+    await user.click(code);
+    const text = screen.getByRole('textbox',{name:'程序代码'});
+    expect(text).toHaveValue('print(1)');
+    await user.clear(text);
+    await user.keyboard('{Escape}');
+    expect(code).toHaveFocus();
+    await user.click(code);
+    expect(screen.getByLabelText('程序代码')).toHaveValue('print(1)');
+    await user.click(screen.getByRole('button',{name:'应用'}));
     await user.click(editor().getByRole('button',{name:/2 · 归纳/}));
-    await user.type(editor().getByLabelText('AI 提示词'),'并解释');
+    await setText(user, '汇报结果并解释', 'AI 提示词');
     await user.click(editor().getByRole('tab',{name:'执行记录'}));
     await user.keyboard('{ArrowLeft}');
-    expect(editor().getByLabelText('AI 提示词')).toHaveValue('汇报结果并解释');
-    await user.clear(editor().getByLabelText('AI 提示词'));
+    expect(editor().getByText('汇报结果并解释')).toBeVisible();
+    await setText(user, '', 'AI 提示词');
     await user.click(within(editor().getByRole('group',{name:'选择阶段'})).getByRole('button',{name:/1 · 采集/}));
     await user.click(editor().getByRole('tab',{name:'基本设置'}));
     await user.click(editor().getByRole('button',{name:'保存更改'}));
     expect(await screen.findByRole('alert')).toHaveTextContent('第 2 阶段');
-    expect(editor().getByLabelText('AI 提示词')).toBeVisible();
+    expect(editor().getByRole('button',{name:'编辑 AI 提示词'})).toBeVisible();
     expect(api.scheduledTasks.update).not.toHaveBeenCalled();
   });
 
@@ -577,7 +594,7 @@ it('creates an independent program with an explicit analysis rule and result pol
   expect(editor().getByLabelText('脚本文件')).toHaveValue('check.py');
   expect(editor().queryByLabelText('对话展示')).toBeNull();
   await user.selectOptions(editor().getByLabelText('交给 AI 分析'), 'signal');
-  await user.type(editor().getByLabelText('提示词'), '分析异常');
+  await setText(user, '分析异常', '分析提示词');
   await user.click(editor().getByRole('button', { name: '创建任务' }));
   expect(api.scheduledTasks.create).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -685,7 +702,12 @@ it('opens one run in a dialog with rendered output first and raw stdout on deman
   expect((await log.findByText('需要跟进')).tagName).toBe('STRONG');
   expect(api.scheduledTasks.result).toHaveBeenCalledWith(task.id, programRun.id);
   expect(log.getByText('手动执行')).toBeVisible();
+  expect(log.queryByText(programRun.id)).toBeNull();
+  expect(log.getByText('执行成功').closest('header')).not.toBeNull();
+  const info = log.getByRole('button', {name:'运行信息'});
+  await user.click(info);
   expect(log.getByText(programRun.id)).toBeVisible();
+  await user.click(info);
   expect(log.getByText('执行成功')).toBeVisible();
   expect(log.getByText('发现异常')).toBeVisible();
   expect(log.queryByText('标准错误')).toBeNull();

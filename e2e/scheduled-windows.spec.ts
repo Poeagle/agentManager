@@ -53,6 +53,7 @@ test('aligns host telemetry and separates scheduled task display from daily wind
   const prompt = page.getByRole('textbox', { name: '提示词' });
   await expect(prompt).toBeFocused();
   await prompt.fill('检查最新 JIRA BUG，继续当前修复工作。');
+  await page.getByRole('button',{name:'应用',exact:true}).click();
   await page.getByRole('tab',{name:'基本设置'}).click();
   await page.getByText('任务截止 · 无限制').click();
   await page.getByRole('button', { name: '添加停止条件' }).click();
@@ -115,7 +116,9 @@ test('aligns host telemetry and separates scheduled task display from daily wind
   await expect(dialog.getByText('目标 agent 正在执行')).toBeVisible();
   await dialog.screenshot({ path: testInfo.outputPath('runs.png') });
   await dialog.getByRole('tab', { name: '任务编排' }).click();
+  await dialog.getByRole('button',{name:'编辑提示词'}).click();
   await expect(prompt).toHaveValue('检查最新 JIRA BUG，继续当前修复工作。');
+  await page.keyboard.press('Escape');
   await dialog.screenshot({ path: testInfo.outputPath('prompt.png') });
   await expect(save).toBeVisible();
   await page.setViewportSize({ width: 1800, height: 1000 });

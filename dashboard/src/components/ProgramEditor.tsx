@@ -1,7 +1,8 @@
 import { WorkflowGraph } from './WorkflowGraph';
 import { stageDependencies } from '../../../server/src/shared/schedule';
 import { ScriptPreview } from './ScriptPreview';
-import { useRef, useState } from 'react';
+import { ScheduleText } from './ScheduleText';
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type ScheduledProgram, type WorkflowStage } from '../lib/api';
 import './ProgramResults.css';
@@ -230,18 +231,7 @@ function ScriptEditor({
                   })}
         </div>
       )}
-      {inline && (
-        <label>
-          程序代码
-          <textarea
-            required
-            rows={6}
-            spellCheck={false}
-            value={config.source}
-            onChange={(e) => set({ source: e.target.value })}
-          />
-        </label>
-      )}
+      {inline && <ScheduleText label="代码" code value={config.source ?? ''} change={(source) => set({ source })} />}
       <details>
         <summary>运行参数、工作目录与超时 · {config.timeout ?? 300} 秒</summary>
         <div>
@@ -283,69 +273,6 @@ function ScriptEditor({
         </label>
       </details>
     </section>
-  );
-}
-
-const tokens = [
-  ['上一步状态', 'previous.status'],
-  ['结构化结果', 'previous.result'],
-  ['摘要', 'previous.summary'],
-  ['原始输出', 'previous.output'],
-  ['任务 ID', 'task_id'],
-  ['运行 ID', 'run_id'],
-];
-
-function StagePrompt({
-  stage,
-  first,
-  update,
-}: {
-  stage: Extract<WorkflowStage, { runtime: 'ai' }>;
-  first: boolean;
-  update: (s: WorkflowStage) => void;
-}) {
-  const input = useRef<HTMLTextAreaElement>(null);
-  function insert(token: string) {
-    const el = input.current!;
-    const pos = el.selectionStart;
-    update({ ...stage, prompt: stage.prompt.slice(0, pos) + token + stage.prompt.slice(el.selectionEnd) });
-    el.focus();
-    requestAnimationFrame(() => el.setSelectionRange(pos + token.length, pos + token.length));
-  }
-  return (
-    <>
-      <label>
-        AI 提示词
-        <textarea
-          required
-          ref={input}
-          rows={4}
-          maxLength={16000}
-          value={stage.prompt}
-          placeholder={
-            first ? '描述本阶段的任务和输出格式' : '根据 {{previous.status}} 和 {{previous.result}} 生成本次运行报告'
-          }
-          onChange={(e) => update({ ...stage, prompt: e.target.value })}
-        />
-      </label>
-      <div className="workflow-tokens">
-        插入
-        {tokens
-          .filter(([, key]) => !first || !key.startsWith('previous.'))
-          .map(([label, key]) => (
-            <button type="button" key={key} title={'{{' + key + '}}'} onClick={() => insert('{{' + key + '}}')}>
-              {label}
-            </button>
-          ))}
-      </div>
-      {!first && (
-        <p>
-          {stage.prompt.includes('previous.')
-            ? '只传入选中的字段，可用 {{previous.result.字段名}} 取值。'
-            : '未指定上一步字段时，自动附上上一步完整输出。'}
-        </p>
-      )}
-    </>
   );
 }
 
@@ -517,7 +444,19 @@ function WorkflowEditor({
       )}
       {passesResult && <p>有后续阶段，请只输出 JSON，字段由任务自行定义。</p>}
       {stage.runtime === 'ai' ? (
-        <StagePrompt key={i} first={!deps.length} stage={stage} update={update} />
+        <ScheduleText
+          key={i}
+          label="AI 提示词"
+          value={stage.prompt}
+          maxLength={16000}
+          stage={deps.length ? 'dependent' : 'first'}
+          change={(prompt) => update({ ...stage, prompt })}
+          placeholder={
+            deps.length
+              ? '根据 {{previous.status}} 和 {{previous.result}} 生成本次运行报告'
+              : '描述本阶段的任务和输出格式'
+          }
+        />
       ) : (
         <>
           {deps.length > 0 && <p>程序从标准输入（stdin）读取上游 JSON。</p>}

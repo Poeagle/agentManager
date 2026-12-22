@@ -268,7 +268,8 @@ for (const agent of ['codex', 'claude']) {
       await create.getByLabel('执行方式').selectOption('program');
       await create.getByRole('tab',{name:'任务编排'}).click();
       await create.getByLabel('程序来源').selectOption('source');
-      await create.getByLabel('程序代码').fill(`import json
+      await create.getByRole('button',{name:'编辑代码'}).click();
+      await page.getByLabel('程序代码').fill(`import json
 groups = [
     ("待处理事项", ["检查测试环境的资源使用率", "确认周报数据范围", "更新项目依赖清单", "跟进导出失败的记录"]),
     ("版本发布", ["整理版本说明", "更新安装指南", "复核客户端兼容性", "补充回归测试", "确认上线时间"]),
@@ -288,6 +289,8 @@ print(json.dumps({
         {"type": "chart", "title": "CPU 使用率 (%)", "labels": ["09:00", "10:00", "11:00", "12:00"], "values": [46, 65, 58, 94]},
     ]
 }, ensure_ascii=False))`);
+      await page.getByRole('dialog',{name:'编辑代码'}).screenshot({path:test.info().outputPath('code.png')});
+      await page.getByRole('button',{name:'应用',exact:true}).click();
       await create.getByRole('button',{name:'创建任务'}).click();
       await expect(schedules).toContainText('自动检查');
       await page.keyboard.press('Escape');
@@ -317,7 +320,10 @@ print(json.dumps({
           const before = (await trigger.boundingBox())!;
           await trigger.click();
           const log = page.getByRole('dialog', { name: '执行日志 · 自动检查' });
+          const info = log.getByRole('button', {name:'运行信息'});
+          await info.click();
           await expect(log).toContainText('退出码 0');
+          await info.click();
           await expect(log).toContainText('执行成功');
           await expect(log).toContainText('发现异常');
           await expect(log.getByRole('cell', { name: '94' })).toBeVisible();
@@ -354,7 +360,7 @@ print(json.dumps({
         await expect(result).toHaveCount(2);
         await expect(chat.getByLabel('程序运行历史')).toHaveCount(0);
         await scheduleButton.click();
-        await schedules.getByRole('button', { name: '查看 自动检查', exact: true }).click();
+        await schedules.getByRole('button', { name: '编辑 自动检查', exact: true }).click();
         await page.getByRole('tab',{name:'执行记录'}).click();
         await expect(page.getByLabel('程序运行历史').getByRole('cell', { name: '执行成功' })).toHaveCount(2);
         await page.keyboard.press('Escape');

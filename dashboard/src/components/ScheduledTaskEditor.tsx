@@ -9,8 +9,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Gauge, Loader2, Plus, XCircle } from 'lucide-react';
 import { agentSupports, builtinAgentDescriptors } from '../lib/agents';
 import { api, type Project, type ScheduledNewMode, type ScheduledTask, type ScheduledTaskInput, type ScheduledTaskRun, type ScheduledConditionGroup, type Session } from '../lib/api';
-import { formatScheduledDate, sessionScheduleDialogWidth } from '../lib/scheduled-tasks';
-import { Dialog } from './Dialog';
+import { formatScheduledDate } from '../lib/scheduled-tasks';
+import { ScheduleDialog } from './ScheduleDialog';
+import { ScheduleText } from './ScheduleText';
 import { ScheduleConditionsEditor } from './ScheduleConditionsEditor';
 import { DataTable } from './table/DataTable';
 import { TableActionButton } from './table/TableActions';
@@ -225,7 +226,7 @@ export function ScheduledTaskEditor({
     : [];
   const savedWorkflow = useRef<ScheduledProgram | undefined>(undefined);
   const savedProgram = useRef<ScheduledProgram | undefined>(undefined);
-  const promptInput = useRef<HTMLTextAreaElement>(null);
+  const promptButton = useRef<HTMLButtonElement>(null);
   const [program,setProgram]=useState<ScheduledProgram|undefined>(source?.program??undefined);
   const executionProjects = useQuery({
     queryKey: ['projects'], queryFn: api.projects.list, enabled: channelTarget && !!program && !projects,
@@ -416,10 +417,7 @@ export function ScheduledTaskEditor({
     </select>
   </label>;
 
-  return <Dialog
-        appearance="manager"
-        size="image"
-        width={boundSession ? sessionScheduleDialogWidth : 1180}
+  return <ScheduleDialog
         className="schedule-dialog"
         title={editor.id ? '编辑定时任务' : '新建定时任务'}
         onClose={onClose}
@@ -450,10 +448,11 @@ export function ScheduledTaskEditor({
             event.currentTarget.querySelector<HTMLElement>('.schedule-cycle [role=alert]')?.focus();
             return;
           }
-          if (!program && !editor.prompt.trim()) {
+          if ((!program && !editor.prompt.trim()) || (program?.source !== undefined && !program.source.trim())) {
             if(tab!=='workflow')flushSync(()=>setTab('workflow'));
-            promptInput.current?.setCustomValidity('请输入提示词');
-            promptInput.current?.reportValidity();
+            const button = program ? event.currentTarget.querySelector<HTMLButtonElement>('[data-code-editor]') : promptButton.current;
+            button?.focus();
+            button?.click();
             return;
           }
           saveMutation.mutate();
@@ -621,15 +620,14 @@ export function ScheduledTaskEditor({
               projectId={executionId ?? ''} root={executionRoot ?? (!channelTarget ? project?.path : undefined)}
               projects={channelTarget ? candidates : undefined} fixed={!!editor.id}
               projectStatus={executionProjects.isError ? '读取执行项目失败' : executionProjects.isFetching ? '正在加载项目' : undefined}/>}
-            {usesAgent && !program?.steps && <label className="block text-xs text-[var(--text-secondary)]">
-              {program ? '分析提示词（可选）' : '提示词'}
-              <textarea ref={promptInput} aria-label="提示词" value={editor.prompt}
-              onChange={event => {
-                event.target.setCustomValidity('');
-                setEditor({ ...editor, prompt: event.target.value });
-              }}
-              maxLength={100000} placeholder={program?"分析提示词（可选）":"到时间后发送给 agent 的完整指令…"}
-              className={`${fieldClass} block mt-1 resize-y leading-relaxed`} rows={program ? 3 : 5} style={fieldStyle} /></label>}
+            {usesAgent && !program?.steps && <ScheduleText
+              buttonRef={promptButton}
+              label={program ? '分析提示词' : '提示词'}
+              value={editor.prompt}
+              change={prompt => setEditor({ ...editor, prompt })}
+              maxLength={100000}
+              placeholder={program ? '分析提示词（可选）' : '到时间后发送给 agent 的完整指令…'}
+            />}
 
             </div>
           </div>
@@ -641,7 +639,7 @@ export function ScheduledTaskEditor({
               {tab==='runs'&&<ScheduleHistory task={selectedTask} sessions={sessions} tabNames={tabNames}/>}
             </div>
           )}
-  </Dialog>;
+  </ScheduleDialog>;
 }
 
 function initialWorkflow(program?:ScheduledProgram):ScheduledProgram {

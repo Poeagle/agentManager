@@ -1,13 +1,14 @@
 import { WorkflowGraph } from './WorkflowGraph';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronRight } from 'lucide-react';
-import { Dialog } from './Dialog';
+import { FileCode } from 'lucide-react';
+import { ScheduleText } from './ScheduleText';
+import { ScheduleDialog } from './ScheduleDialog';
 import { api, type ScheduledProgram } from '../lib/api';
 
 type Props = { program: ScheduledProgram; projectId?: string; root?: string };
 
-export function ScriptPreview({ program, projectId, root, dialog }: Props & { dialog?: boolean }) {
+export function ScriptPreview({ program, projectId, root }: Props) {
   const [open, setOpen] = useState(false);
   const path = program.script?.trim();
   const [index, select] = useState(0);
@@ -17,38 +18,26 @@ export function ScriptPreview({ program, projectId, root, dialog }: Props & { di
       <section className="program-editor">
         <WorkflowGraph steps={program.steps} selected={index} select={select} label="任务流程" />
         {step.runtime === 'ai' ? (
-          <>
-            <strong>AI 提示词</strong>
-            <pre>{step.prompt}</pre>
-          </>
+          <ScheduleText key={index} label="AI 提示词" value={step.prompt} />
         ) : (
-          <ScriptPreview key={index} program={step} projectId={projectId} root={root} dialog={dialog} />
+          <ScriptPreview key={index} program={step} projectId={projectId} root={root} />
         )}
       </section>
     );
   }
   if (!path && !program.source) return null;
-  const code =
-    open &&
-    (path ? (
-      <ProjectScript projectId={projectId} root={root} path={path} />
-    ) : (
-      <pre tabIndex={0}>
-        <code>{program.source}</code>
-      </pre>
-    ));
+  if (!path) return <ScheduleText label="代码" code value={program.source ?? ''} />;
   return (
     <section className="script-preview">
-      <button type="button" className="script-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <ChevronRight size={14} />
-        {open ? '收起脚本' : '查看脚本'} · {path || '在线代码'}
+      <button type="button" className="script-toggle" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        <FileCode size={14} /> 查看脚本 · {path}
       </button>
-      {open && dialog ? (
-        <Dialog title={'脚本 · ' + (path || '在线代码')} size="lg" appearance="manager" onClose={() => setOpen(false)}>
-          <section className="script-preview script-reader">{code}</section>
-        </Dialog>
-      ) : (
-        code
+      {open && (
+        <ScheduleDialog title={'脚本 · ' + path} onClose={() => setOpen(false)}>
+          <section className="script-preview script-reader">
+            <ProjectScript projectId={projectId} root={root} path={path} />
+          </section>
+        </ScheduleDialog>
       )}
     </section>
   );

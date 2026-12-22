@@ -136,7 +136,6 @@
 .script-preview button { color: var(--accent); }
 .script-toggle { display: flex; gap: 4px; align-items: center; text-align: left; overflow-wrap: anywhere; padding-block: 5px; }
 .script-toggle svg { flex-shrink: 0; }
-.script-toggle[aria-expanded=true] svg { transform: rotate(90deg); }
 .script-preview pre {
   font: 12px/1.65 ui-monospace, monospace;
   white-space: pre;
@@ -151,7 +150,6 @@
 .program-editor details > div { display: flex; gap: 8px; flex-wrap: wrap; margin-block: 8px; }
 .program-editor summary { cursor: pointer; font-size: 12px; }
 .program-editor :is(select, input) { max-width: 100%; }
-.script-reader pre { max-height: 70dvh; font-size: 13px; }
 
 .program-result.program-detail {
   margin: 0;
@@ -235,6 +233,37 @@
 .program-detail pre { overflow-wrap:anywhere; }
 
 .workflow-editor { padding-block:8px; border-block:1px solid var(--border); }
-.workflow-editor .workflow-tokens { font-size:12px; color:var(--text-secondary); align-items:center; gap:4px 8px; }
 .workflow-tokens button { border-radius:4px; background:var(--bg-secondary); padding:3px 7px; }
-.workflow-editor textarea {font:inherit;}
+
+.schedule-text { display:flex; align-items:center; gap:10px; min-width:0; color:var(--text-secondary); font-size:12px; }
+.schedule-text > button { display:inline-flex; align-items:center; gap:6px; flex:none; padding:6px 10px; border:1px solid var(--border); border-radius:6px; color:var(--accent-ink); }
+.schedule-text > button:hover { background:var(--bg-secondary); }
+.schedule-text-dialog > div, .script-reader { display:flex; flex-direction:column; gap:10px; }
+.script-reader { height:100%; }
+.script-reader pre { flex:1; min-height:0; max-height:none; margin:0; }
+.schedule-text-dialog.manager-ui textarea { flex:1; min-height:0; resize:none; width:100%; font-size:14px; line-height:1.7; padding:12px; color:var(--text-primary); background:var(--bg-primary); border:1px solid var(--border); tab-size:4; }
+.schedule-text-dialog footer, .workflow-tokens { display:flex; align-items:center; flex-wrap:wrap; gap:4px 8px; font-size:12px; color:var(--text-secondary); }
+.schedule-text-dialog footer span:last-child { margin-left:auto; }
+.workflow-tokens button { color:var(--accent-ink); }
+
+.program-log-dialog { font-size:13px; }
+.program-log-dialog .program-run-state {
+  flex-wrap:nowrap;
+  gap:14px;
+  font-size:12px;
+  white-space:nowrap;
+  color:var(--text-secondary);
+}
+.program-run-state strong { color:var(--text-primary); }
+.program-run-state button { padding:5px; color:var(--accent-ink); border-radius:5px; }
+.program-run-state button:is(:hover,[aria-expanded=true]) { background:var(--bg-secondary); }
+.program-run-info { display:grid; gap:5px; padding:8px 12px; border-radius:6px; background:var(--bg-secondary); }
+.program-detail pre { max-height:none; }
+@media (max-width: 880px) {
+  .program-run-state :is(time,.run-trigger) { display:none; }
+}
+@media (max-width: 640px) {
+  .program-log-dialog .program-run-state { gap:5px; }
+  .program-run-state :is(.run-duration,button span) { display:none; }
+  .program-run-state .run-warning { font-size:0; gap:0; }
+}

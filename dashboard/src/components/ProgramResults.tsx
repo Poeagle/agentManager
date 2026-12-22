@@ -1,12 +1,12 @@
 import { TableFrame } from './table/DataTable';
 import { WorkflowGraph } from './WorkflowGraph';
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CircleCheck, CircleX, SquareTerminal, TriangleAlert } from 'lucide-react';
+import { CircleCheck, CircleX, Info, SquareTerminal, TriangleAlert } from 'lucide-react';
 import { api, type ProgramBlock, type ProgramMessage, type ScheduledTaskRun } from '../lib/api';
 import { ConversationMarkdown } from './ConversationMarkdown';
 import { useConversationPreviewActive } from './ConversationImagePreview';
-import { Dialog } from './Dialog';
+import { ScheduleDialog } from './ScheduleDialog';
 import './ProgramResults.css';
 
 import { programLabels } from '../lib/scheduled-tasks';
@@ -311,23 +311,20 @@ function ProgramLogDialog({
   close: () => void;
 }) {
   const start = useRef<HTMLDivElement>(null);
-  return (
-    <Dialog
+  const [expanded, setExpanded] = useState(false);
+  const frame = (content: ReactNode, actions?: ReactNode) => (
+    <ScheduleDialog
       title={'执行日志 · ' + name}
-      className="conversation-detail-dialog"
-      size="image"
-      width={960}
-      maxHeight="88dvh"
+      className="program-log-dialog"
       initialFocus={start}
       onClose={close}
+      actions={actions}
     >
       <div ref={start} tabIndex={-1} className="outline-none">
-        <ProgramDetail taskId={taskId} id={id} />
+        {content}
       </div>
-    </Dialog>
+    </ScheduleDialog>
   );
-}
-function ProgramDetail({ taskId, id }: { taskId: string; id: string }) {
   const [view, setView] = useState<'result' | 'input' | 'raw'>('result');
   const [selected, select] = useState<number>();
   const detail = useQuery({
@@ -336,14 +333,14 @@ function ProgramDetail({ taskId, id }: { taskId: string; id: string }) {
     queryFn: () => api.scheduledTasks.result(taskId, id),
   });
   const row = detail.data?.runs[0];
-  if (detail.isLoading) return <>加载中…</>;
+  if (detail.isLoading) return frame('加载中…');
   if (detail.isError)
-    return (
+    return frame(
       <button type="button" onClick={() => void detail.refetch()}>
         读取失败，重试
-      </button>
+      </button>,
     );
-  if (!row?.result) return <>记录已过期</>;
+  if (!row?.result) return frame('记录已过期');
   const { result } = row;
   const steps = result.steps;
   const active = steps?.findIndex((s) => s.status === 'running' || s.status === 'queued') ?? -1;
@@ -355,40 +352,73 @@ function ProgramDetail({ taskId, id }: { taskId: string; id: string }) {
   const alert = result.level === 'warning' || result.level === 'error';
   const statusColor = success ? 'var(--success)' : row.status === 'failed' ? 'var(--error)' : 'var(--text-secondary)';
   const StatusIcon = success ? CircleCheck : row.status === 'failed' ? CircleX : TriangleAlert;
-  return (
+  const actions = (
+    <div className="program-run-state">
+      <strong>
+        <StatusIcon size={16} color={statusColor} />
+        {programLabels[row.status]}
+      </strong>
+      {success && alert && (
+        <span className="run-warning">
+          <TriangleAlert size={15} color="var(--warning)" />
+          发现异常
+        </span>
+      )}
+      <span className="run-trigger">{row.trigger === 'manual' ? '手动执行' : '定时触发'}</span>
+      <time dateTime={row.scheduled_for}>{time(row.scheduled_for)}</time>
+      {result.duration_ms != null && <span className="run-duration">耗时 {duration(result.duration_ms)}</span>}
+      <button
+        type="button"
+        aria-label="运行信息"
+        title="运行信息"
+        aria-expanded={expanded}
+        onClick={() => {
+          setExpanded(!expanded);
+          start.current?.parentElement?.scrollTo?.(0, 0);
+        }}
+      >
+        <Info size={16} />
+        <span>运行信息</span>
+      </button>
+    </div>
+  );
+  return frame(
     <div className="program-result program-detail">
-      <div className="program-run-state">
-        <strong>
-          <StatusIcon size={16} color={statusColor} />
-          {programLabels[row.status]}
-        </strong>
-        {success && alert && (
-          <span>
-            <TriangleAlert size={15} color="var(--warning)" />
-            发现异常
-          </span>
-        )}
-        <span>{row.trigger === 'manual' ? '手动执行' : '定时触发'}</span>
-        {result.duration_ms != null && <span>耗时 {duration(result.duration_ms)}</span>}
-        {!steps && <span>退出码 {result.exit_code ?? '—'}</span>}
-      </div>
-      <div className="program-run-times">
-        <span>
-          {row.trigger === 'manual' ? '发起' : '计划'} {time(row.scheduled_for)}
-        </span>
-        <span>开始 {time(row.started_at)}</span>
-        <span>结束 {row.finished ? time(row.finished) : '—'}</span>
-      </div>
-      <div className="program-run-times">
-        <span>
-          任务 ID <code>{taskId}</code>
-        </span>
-        <span>
-          运行 ID <code>{id}</code>
-        </span>
-        {row.analysis && <span>{row.analysis}</span>}
-        {result.channel && <span>{result.channel}</span>}
-      </div>
+      {expanded && (
+        <section className="program-run-info" aria-label="运行信息">
+          <div className="program-run-times">
+            <strong>{row.trigger === 'manual' ? '手动执行' : '定时触发'}</strong>
+            {result.duration_ms != null && <span>耗时 {duration(result.duration_ms)}</span>}
+            {!steps && <span>退出码 {result.exit_code ?? '—'}</span>}
+          </div>
+          <div className="program-run-times">
+            <span>
+              {row.trigger === 'manual' ? '发起' : '计划'} {time(row.scheduled_for)}
+            </span>
+            <span>开始 {time(row.started_at)}</span>
+            <span>结束 {row.finished ? time(row.finished) : '—'}</span>
+          </div>
+          <div className="program-run-times">
+            <span>
+              任务 ID <code>{taskId}</code>
+            </span>
+            <span>
+              运行 ID <code>{id}</code>
+            </span>
+            {row.analysis && <span>{row.analysis}</span>}
+            {result.channel && <span>{result.channel}</span>}
+          </div>
+          {step && (
+            <div className="program-run-times">
+              <strong>{step.name}</strong>
+              {step.started_at && <span>开始 {time(step.started_at)}</span>}
+              {step.finished && <span>结束 {time(step.finished)}</span>}
+              {output && <span>耗时 {duration(output.duration_ms)}</span>}
+              {output && step.runtime !== 'ai' && <span>退出码 {output.exit_code ?? '—'}</span>}
+            </div>
+          )}
+        </section>
+      )}
       {steps && (
         <WorkflowGraph
           label="执行阶段"
@@ -399,14 +429,6 @@ function ProgramDetail({ taskId, id }: { taskId: string; id: string }) {
             setView('result');
           }}
         />
-      )}
-      {step && (
-        <div className="program-run-times">
-          {step.started_at && <span>开始 {time(step.started_at)}</span>}
-          {step.finished && <span>结束 {time(step.finished)}</span>}
-          {output && <span>耗时 {duration(output.duration_ms)}</span>}
-          {output && step.runtime !== 'ai' && <span>退出码 {output.exit_code ?? '—'}</span>}
-        </div>
       )}
       {row.status === 'unknown' && <p>{row.error || result.summary}</p>}
       {result.failure && result.failure !== output?.summary && <p role="alert">{result.failure}</p>}
@@ -460,7 +482,8 @@ function ProgramDetail({ taskId, id }: { taskId: string; id: string }) {
               : '等待执行结果…'}
         </p>
       )}
-    </div>
+    </div>,
+    actions,
   );
 }
 

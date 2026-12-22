@@ -230,3 +230,13 @@
   .session-schedule-list > header:has(.schedule-search){ flex-wrap:wrap; gap:8px; }
   .session-schedule-list > header .schedule-search { order:1; width:100%; flex-basis:100%; }
 }
+
+/* Only the viewport and the maximize action resize the frame. */
+.schedule-window { height: min(86dvh, 840px); }
+.schedule-window > div { flex: 1; min-height: 0; }
+.schedule-window > header { gap: 10px; }
+@media (max-width: 640px) {
+  .schedule-window { height: calc(100dvh - 32px); }
+  .schedule-window > header { gap: 5px; padding-inline: 8px; }
+  .schedule-window > div { padding: 10px; }
+}
