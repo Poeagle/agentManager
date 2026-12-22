@@ -303,8 +303,9 @@ print(json.dumps({
         const executed=await page.request.post(base+'/run');
         expect(executed.ok(),await executed.text()).toBeTruthy();
         const result=chat.getByRole('article',{name:'程序结果 自动检查'});
-        await expect(result).toContainText('指标预警');
-        await expect(result).toContainText('发现异常');
+        await expect(result.getByTitle('发现异常')).toBeVisible();
+        await expect(result).not.toContainText('指标预警');
+        await expect(result.getByRole('button')).toHaveCount(1);
         await expect(result.getByRole('cell',{name:'94'})).toHaveCount(0);
         await expect(result.getByRole('slider')).toHaveCount(0);
         await page.reload();
@@ -316,6 +317,14 @@ print(json.dumps({
           await result.screenshot({path:test.info().outputPath('program-'+width+'.png')});
           const trigger = result.getByRole('button', { name: '查看执行详情 自动检查' });
           await expect(result.getByText('历史记录')).toHaveCount(0);
+          const style = (node: HTMLElement) => {
+            const {fontSize, padding, backgroundColor, border, height} = getComputedStyle(node);
+            return {fontSize, padding, backgroundColor, border, height};
+          };
+          await page.mouse.move(0, 0);
+          expect(await trigger.evaluate(style)).toEqual(await card.evaluate(style));
+          expect(await trigger.locator('.conversation-card-meta').evaluate(el => el.scrollWidth<=el.clientWidth)).toBe(true);
+          await expect(result.getByRole('button',{name:'重新执行'})).toHaveCount(0);
           await trigger.scrollIntoViewIfNeeded();
           const before = (await trigger.boundingBox())!;
           await trigger.click();
@@ -345,6 +354,9 @@ print(json.dumps({
           await page.mouse.wheel(0, 360);
           await expect.poll(() => body.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
           await expect(log.getByRole('button', { name: '关闭执行日志 · 自动检查' })).toBeInViewport();
+          for (const name of ['重新执行','引用结果','交给 AI 分析']) {
+            await expect(log.getByRole('button',{name})).toBeInViewport({ratio:1});
+          }
           await log.getByRole('button', { name: '原始输出' }).click();
           await expect(log.getByLabel('标准输出')).toContainText('"version"');
           await page.keyboard.press('Escape');
@@ -352,10 +364,21 @@ print(json.dumps({
           await expect(trigger).toBeFocused();
           expect(Math.abs((await trigger.boundingBox())!.y - before.y)).toBeLessThan(2);
         }
+        const trigger = result.getByRole('button');
+        const log = page.getByRole('dialog', {name:'执行日志 · 自动检查'});
+        await trigger.click();
+        await log.getByRole('button',{name:'引用结果'}).click();
+        await expect(log).toHaveCount(0);
+        const composer = chat.locator('.session-chat-editor');
+        await expect(composer).toBeFocused();
+        await expect(composer).toContainText('task_id='+program.id);
+        await composer.fill('');
+        await trigger.click();
         page.once('dialog', dialog => dialog.accept());
-        await result.getByRole('button', { name: '重新执行' }).click();
+        await log.getByRole('button', { name: '重新执行' }).click();
+        await expect(log).toHaveCount(0);
         await expect(result).toHaveCount(2);
-        await expect(result.last()).toContainText('发现异常');
+        await expect(result.last().getByTitle('发现异常')).toBeVisible();
         await page.reload();
         await expect(result).toHaveCount(2);
         await expect(chat.getByLabel('程序运行历史')).toHaveCount(0);

@@ -1026,8 +1026,17 @@ test('composes a timed program with a task-defined JSON result and a rendered AI
     await expect(card).toHaveCount(1);
     for(const width of [1440,390]){
       await page.setViewportSize({width,height:880});
+      await page.mouse.move(0,0);
+      await card.scrollIntoViewIfNeeded();
+      const meta = card.locator('.conversation-card-meta');
+      expect(await meta.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await expect(card.getByTitle('执行成功')).toBeInViewport({ratio:1});
       await card.screenshot({path:test.info().outputPath('card-'+width+'.png')});
-      await card.getByText('本次交付完成',{exact:true}).click();
+      await expect(card).not.toContainText('本次交付完成');
+      await expect(card).not.toContainText('发布与交付');
+      await expect(card.getByRole('button')).toHaveCount(1);
+      expect((await card.boundingBox())!.height).toBeLessThan(34);
+      await card.getByRole('button').click();
       const log=page.getByRole('dialog',{name:/执行日志/});
       await expect(log.getByRole('cell',{name:'新功能'})).toBeVisible();
       await expect(log.getByText('本次交付完成',{exact:true})).toHaveCount(1);
@@ -1285,8 +1294,13 @@ test('manages only the current Channels session schedules from its conversation 
     await table.getByRole('button',{name:'立即执行 渠道程序检查'}).click();
     await expect(table.getByRole('status')).toContainText('执行成功');
     await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
     const card = chat.getByRole('article',{name:'程序结果 渠道程序检查'});
-    await expect(card).toContainText('channel-only-result');
+    await expect(card.getByTitle('执行成功')).toBeVisible();
+    await expect(card).not.toContainText('channel-only-result');
+    await card.getByRole('button').click();
+    await expect(page.getByRole('dialog',{name:/执行日志/})).toContainText('channel-only-result');
+    await page.keyboard.press('Escape');
     await page.reload();
     await expect(card).toHaveCount(1);
     for (const width of [390,1440]) {

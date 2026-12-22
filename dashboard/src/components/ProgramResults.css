@@ -9,9 +9,7 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.program-editor > div,
-.program-heading,
-.program-result footer {
+.program-editor > div {
   display: flex;
   flex-wrap: wrap;
   gap: 5px 12px;
@@ -41,14 +39,9 @@
   resize: vertical;
 }
 .program-editor p,
-.program-heading,
 .program-result dt {
   color: var(--text-secondary);
   font-size: 12px;
-}
-.program-heading strong {
-  color: var(--text-primary);
-  font-size: 13px;
 }
 .program-result {
   padding: 8px 12px;
@@ -195,20 +188,27 @@
   font-weight: 600;
 }
 
-.program-result.program-card { position:relative; border:1px solid var(--border); border-radius:8px; padding:9px 12px; gap:5px; }
-.program-card:has(.program-open:is(:hover,:focus-visible)) {
-  border-color: var(--accent);
-  background: color-mix(in srgb,var(--accent) 3%,var(--bg-primary));
+.program-log-dialog > div:has(> .program-run-actions) {
+  display:flex;
+  flex-direction:column;
+  padding-bottom:0;
 }
-.program-card .program-open { display:grid; min-width:0; gap:4px; color:var(--text-secondary); }
-.program-open::after { content: ''; position: absolute; inset: 0; }
-.program-card footer button { position:relative; }
-.program-summary { font-size:13px; color:var(--text-primary); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
-.program-heading svg { flex:none; }
-.program-heading time { font-variant-numeric:tabular-nums; }
-.program-result [data-state=success] { color:var(--success); }
-.program-result [data-state=failed] { color:var(--error); }
-.program-result [data-state=running] { color:var(--accent); }
+.program-log-dialog > div > .outline-none { flex:1 0 auto; min-width:0; }
+.program-run-actions {
+  position:sticky;
+  bottom:0;
+  z-index:1;
+  display:flex;
+  align-items:center;
+  justify-content:flex-end;
+  flex-wrap:wrap;
+  gap:6px;
+  background:var(--bg-primary);
+  border-top:1px solid var(--border);
+  margin-top:10px;
+  padding-block:9px;
+}
+.program-run-actions [role=alert] { margin-right:auto; color:var(--error); overflow-wrap:anywhere; }
 .workflow-graph {
   position:relative; min-width:0; max-height:min(36vh,340px); overflow:auto; border-radius:9px;
   background-color:color-mix(in srgb,var(--bg-secondary) 72%,transparent);
@@ -226,7 +226,6 @@
 .workflow-editor .workflow-dependencies {display:flex;align-items:center;flex-wrap:wrap;gap:6px;}
 .workflow-dependencies button {border:1px solid var(--border);border-radius:5px;padding:3px 8px;max-width:100%;color:var(--text-secondary);}
 .workflow-dependencies button[aria-pressed=true] {border-color:var(--accent);color:var(--accent-ink);background:color-mix(in srgb,var(--accent) 6%,transparent);}
-.program-progress {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
 .program-detail .overflow-auto { max-height:none; }
 .program-detail table { min-width:100%; }
 .program-detail td { max-width:min(480px,65vw); white-space:normal; overflow-wrap:anywhere; }

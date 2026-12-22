@@ -2,10 +2,13 @@ import { TableFrame } from './table/DataTable';
 import { WorkflowGraph } from './WorkflowGraph';
 import { useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CircleCheck, CircleX, Info, SquareTerminal, TriangleAlert } from 'lucide-react';
+import { CalendarClock, Check, CircleCheck, CircleX, Clock3, Info, Loader2, TriangleAlert } from 'lucide-react';
 import { api, type ProgramBlock, type ProgramMessage, type ScheduledTaskRun } from '../lib/api';
 import { ConversationMarkdown } from './ConversationMarkdown';
-import { useConversationPreviewActive } from './ConversationImagePreview';
+import { flushSync } from 'react-dom';
+import { ConversationDialogCard } from './ConversationDialogCard';
+import { formatConversationTimestamp } from '../lib/conversation-timing';
+import { TableActionButton } from './table/TableActions';
 import { ScheduleDialog } from './ScheduleDialog';
 import './ProgramResults.css';
 
@@ -304,11 +307,13 @@ function ProgramLogDialog({
   id,
   name,
   close,
+  footer,
 }: {
   taskId: string;
   id: string;
   name: string;
   close: () => void;
+  footer?: ReactNode;
 }) {
   const start = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
@@ -323,6 +328,7 @@ function ProgramLogDialog({
       <div ref={start} tabIndex={-1} className="outline-none">
         {content}
       </div>
+      {footer}
     </ScheduleDialog>
   );
   const [view, setView] = useState<'result' | 'input' | 'raw'>('result');
@@ -513,8 +519,6 @@ export function ProgramCard({
   onQuote?: (value: string) => void;
   manage: boolean;
 }) {
-  const active = useConversationPreviewActive();
-  const [open, setOpen] = useState(false);
   const client = useQueryClient();
   const again = useMutation({
     mutationFn: () => api.scheduledTasks.run(run.task_id, true),
@@ -526,74 +530,81 @@ export function ProgramCard({
     warning = r.level === 'warning' || r.level === 'error';
   const state =
     run.status !== 'success' ? programLabels[run.status] : r.recovery ? '已恢复' : warning ? '发现异常' : '执行成功';
-  function quote(analyze: boolean) {
+  const timestamp = formatConversationTimestamp(run.started_at);
+  const statusIcon =
+    run.status === 'running' ? (
+      <Loader2 size={13} className="motion-safe:animate-spin text-[var(--accent)]" />
+    ) : run.status === 'failed' ? (
+      <CircleX size={13} color="var(--error)" />
+    ) : run.status !== 'success' ? (
+      <Clock3 size={13} />
+    ) : warning && !r.recovery ? (
+      <TriangleAlert size={13} color="var(--warning)" />
+    ) : (
+      <Check size={13} color="var(--success)" />
+    );
+
+  function quote(analyze: boolean, close: () => void) {
+    // Restore focus to the card before the composer takes focus.
+    flushSync(close);
     const ref = '程序结果「' + run.name + '」 task_id=' + run.task_id + ' run_id=' + run.id + '\n' + r.summary;
     onQuote?.((analyze ? '请分析以下程序结果，如需详情请按运行 ID 读取记录。\n' : '') + ref + '\n');
   }
   return (
-    <article className="program-result program-card" aria-label={'程序结果 ' + run.name}>
-      <button
-        type="button"
-        className="program-open"
-        aria-label={'查看执行详情 ' + run.name}
-        disabled={!active}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        onClick={() => setOpen(true)}
-      >
-        <span className="program-heading">
-          <SquareTerminal size={15} />
-          <strong>{run.name}</strong>
-          <span data-state={warning ? 'failed' : run.status}>{state}</span>
-          {run.trigger && <span>{run.trigger === 'manual' ? '手动执行' : '定时触发'}</span>}
-          <time dateTime={run.started_at}>{time(run.started_at)}</time>
-          {r.duration_ms != null && <span>{duration(r.duration_ms)}</span>}
-        </span>
-        {r.steps && (
-          <span className="program-progress">
-            {r.steps.map((step, i) => (
-              <span key={i} data-state={step.status}>
-                {i > 0 && (step.depends_on?.length === 1 && step.depends_on[0] === i ? ' → ' : '　')}
-                {step.name} · {step.status === 'pending' ? '等待中' : programLabels[step.status]}
+    <article className="session-chat-sourced" aria-label={'程序结果 ' + run.name}>
+      <ConversationDialogCard
+        title={'执行日志 · ' + run.name}
+        triggerLabel={`查看执行详情 ${run.name} · ${state} · ${timestamp}`}
+        summary={{
+          icon: <CalendarClock size={14} />,
+          label: '定时任务',
+          title: run.name,
+          meta: (
+            <>
+              <time dateTime={run.started_at} title="开始时间">
+                {timestamp}
+              </time>
+              <span role="img" aria-label={state} title={state} className="shrink-0">
+                {statusIcon}
               </span>
-            ))}
-          </span>
+            </>
+          ),
+        }}
+        renderDialog={(close) => (
+          <ProgramLogDialog
+            taskId={run.task_id}
+            id={run.id}
+            name={run.name}
+            close={close}
+            footer={
+              (onQuote || manage) && (
+                <footer className="program-run-actions">
+                  {again.error && <span role="alert">{again.error.message}</span>}
+                  {onQuote && (
+                    <>
+                      <TableActionButton onClick={() => quote(false, close)}>引用结果</TableActionButton>
+                      <TableActionButton title="填入输入框，确认发送后调用模型" onClick={() => quote(true, close)}>
+                        交给 AI 分析
+                      </TableActionButton>
+                    </>
+                  )}
+                  {manage && (
+                    <TableActionButton
+                      disabled={again.isPending || run.status === 'running'}
+                      onClick={() => {
+                        if (window.confirm('按当前任务配置重新执行一次？'))
+                          again.mutate(undefined, { onSuccess: close });
+                      }}
+                    >
+                      {again.isPending ? '提交中…' : '重新执行'}
+                    </TableActionButton>
+                  )}
+                </footer>
+              )
+            }
+          />
         )}
-        {r.summary && <span className="program-summary">{r.summary}</span>}
-        {run.analysis && <span>{run.analysis}</span>}
-      </button>
-      <footer>
-        {active && (
-          <button type="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
-            查看日志
-          </button>
-        )}
-        {onQuote && (
-          <>
-            <button type="button" onClick={() => quote(false)}>
-              引用结果
-            </button>
-            <button type="button" title="填入输入框，确认发送后调用模型" onClick={() => quote(true)}>
-              交给 AI 分析
-            </button>
-          </>
-        )}
-        {manage && (
-          <button
-            type="button"
-            disabled={again.isPending || run.status === 'running'}
-            onClick={() => {
-              if (window.confirm('按当前任务配置重新执行一次？')) again.mutate();
-            }}
-          >
-            重新执行
-          </button>
-        )}
-      </footer>
-      {again.error && <p role="alert">{again.error.message}</p>}
-      {active && open && (
-        <ProgramLogDialog taskId={run.task_id} id={run.id} name={run.name} close={() => setOpen(false)} />
-      )}
+      />
     </article>
   );
 }

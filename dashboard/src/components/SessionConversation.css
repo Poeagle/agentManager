@@ -788,7 +788,7 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
   max-width: min(85%, 36rem);
   margin-left: auto;
 }
-.session-chat-sourced .conversation-card-meta time {flex-shrink:0;}
+.session-chat-sourced .conversation-card-meta:has(time) {flex-shrink:0;}
 .conversation-auto-context[data-context-kind="compaction_summary"] {
   width: fit-content;
   max-width: min(85%, 36rem);

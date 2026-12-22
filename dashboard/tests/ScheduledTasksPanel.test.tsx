@@ -424,6 +424,28 @@ describe('SessionScheduledTasks', () => {
     </QueryClientProvider>);
   }
 
+  it('keeps focus and blocks a second launch while waiting for the run receipt', async () => {
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    vi.mocked(api.scheduledTasks.run).mockImplementationOnce(async () => {
+      await pending;
+      return {ok:true, run:{runId:'manual',status:'success',sessionId:session.id}};
+    });
+    const user = userEvent.setup();
+    renderSession(true);
+    await user.click(screen.getByRole('button', {name:'定时任务'}));
+    const run = await screen.findByRole('button', {name:'立即执行 '+task.name});
+    await user.click(run);
+    expect(run).toHaveFocus();
+    expect(run).toHaveAttribute('aria-disabled', 'true');
+    await user.keyboard('{Enter}');
+    expect(api.scheduledTasks.run).toHaveBeenCalledTimes(1);
+    release();
+    await waitFor(() => expect(run).toHaveAttribute('aria-disabled', 'false'));
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('pastes clock lists and creates an independent paused copy with a fresh history', async () => {
     const user = userEvent.setup();
     renderSession(true);
@@ -655,8 +677,8 @@ it('displays program blocks, keeps log details collapsed and quotes the exact ru
   fireEvent.change(screen.getByRole('slider'), { target: { value: '1' } });
   expect(screen.getByText('2')).toBeVisible();
   expect(screen.queryByText('重新执行')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button',{name:'关闭执行日志 · 行情'}));
-  fireEvent.click(screen.getByText('交给 AI 分析'));
+  fireEvent.click(within(screen.getByRole('dialog')).getByText('交给 AI 分析'));
+  expect(screen.queryByRole('dialog')).toBeNull();
   expect(onQuote).toHaveBeenCalledWith(expect.stringContaining('task_id=task-3 run_id=run-6'));
   expect(api.scheduledTasks.run).not.toHaveBeenCalled();
 });
@@ -696,7 +718,11 @@ it('opens one run in a dialog with rendered output first and raw stdout on deman
   vi.mocked(api.scheduledTasks.result).mockResolvedValue({ runs: [runDetail] });
   const user = await renderResult();
   expect(api.scheduledTasks.result).not.toHaveBeenCalled();
-  const trigger = screen.getByRole('button', { name: '查看日志' });
+  const card = within(screen.getByRole('article', { name: '程序结果 待办检查' }));
+  expect(card.getAllByRole('button')).toHaveLength(1);
+  expect(card.queryByText(programRun.result.summary)).toBeNull();
+  expect(card.queryByText('重新执行')).toBeNull();
+  const trigger = card.getByRole('button', { name: /查看执行详情 待办检查/ });
   await user.click(trigger);
   const log = within(screen.getByRole('dialog', { name: '执行日志 · 待办检查' }));
   expect((await log.findByText('需要跟进')).tagName).toBe('STRONG');
@@ -726,7 +752,7 @@ it('keeps stderr visible on failed runs and supports retry after a read error', 
     runs: [{ ...runDetail, status: 'failed', stderr: '无法读取配置', result: { ...runDetail.result, exit_code: 1, level: 'error' } }],
   });
   const user = await renderResult();
-  await user.click(screen.getByText('查看日志'));
+  await user.click(screen.getByRole('button', {name:/查看执行详情 待办检查/}));
   await user.click(await screen.findByText('读取失败，重试'));
   expect(await screen.findByText('无法读取配置')).toBeVisible();
   expect(screen.getByText('执行失败')).toBeVisible();
@@ -736,10 +762,12 @@ it('keeps run history out of the conversation after a confirmed rerun', async ()
   const user = await renderResult();
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
   try {
-    const again = screen.getByRole('button', { name: '重新执行' });
+    vi.mocked(api.scheduledTasks.result).mockResolvedValue({ runs: [runDetail] });
+    await user.click(screen.getByRole('button', {name:/查看执行详情 待办检查/}));
+    const again = within(screen.getByRole('dialog')).getByRole('button', { name: '重新执行' });
     await user.click(again);
     await waitFor(() => expect(api.scheduledTasks.run).toHaveBeenCalledWith(task.id, true));
-    await waitFor(() => expect(again).toBeEnabled());
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(api.scheduledTasks.runs).not.toHaveBeenCalled();
     expect(screen.queryByLabelText('程序运行历史')).toBeNull();
     expect(screen.queryByText('历史记录')).toBeNull();

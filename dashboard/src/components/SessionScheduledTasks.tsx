@@ -144,8 +144,12 @@ function SessionScheduledTasksDialog({ session, projectPath, canManage, onNaviga
                   mutation.reset();
                   setView({ task, kind: 'edit' });
                 }}>编辑</TableActionButton>
-              <TableActionButton aria-label={`立即执行 ${task.name}`} disabled={manual.submitting.has(task.id) || !!task.stop_reason || mutation.isPending}
-                onClick={() => void manual.runNow(task)}>{manual.submitting.has(task.id) ? '提交中' : '立即执行'}</TableActionButton>
+              {/* Keep keyboard focus in the dialog while the run request is pending. */}
+              <TableActionButton aria-label={`立即执行 ${task.name}`} disabled={!!task.stop_reason || mutation.isPending}
+                aria-disabled={manual.submitting.has(task.id)}
+                onClick={() => { if (!manual.submitting.has(task.id)) void manual.runNow(task); }}>
+                {manual.submitting.has(task.id) ? '提交中' : '立即执行'}
+              </TableActionButton>
               <TableActionButton aria-label={`复制 ${task.name}`} disabled={mutation.isPending}
                 onClick={() => { setLastEdited(task.id); mutation.reset(); setView({kind:'edit',copyFrom:task}); }}>复制</TableActionButton>
               <TableActionButton aria-label={`${task.enabled ? '停用' : '启用'} ${task.name}`} disabled={mutation.isPending}
