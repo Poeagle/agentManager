@@ -35,7 +35,7 @@ const scriptSchema = z.strictObject({
     .max(64000)
     .regex(/^[^\0]+$/)
     .optional()
-    .describe('Inline source, executed without an interactive terminal.'),
+    .describe('Inline source. Standalone Python or Bash may start with # agentmanager: resume to receive {run_id,resumed} on stdin. On restart only collect the existing result.'),
   interpreter: pathField.optional().describe('Project-relative interpreter, e.g. .venv/bin/python'),
   cwd: pathField.optional(),
   args: z
@@ -384,7 +384,7 @@ export async function withWorkflow(runId: string, work: (signal: AbortSignal) =>
     workflows.delete(runId);
   }
 }
-const active = new Map<string, () => void>();
+const active = new Map<string, (shutdown?: boolean) => void>();
 export function stopProgram(runId: string) {
   const flow = workflows.get(runId);
   flow?.abort();
@@ -394,7 +394,7 @@ export function stopProgram(runId: string) {
 }
 export function shutdownPrograms() {
   for (const flow of workflows.values()) flow.abort();
-  for (const stop of active.values()) stop();
+  for (const stop of active.values()) stop(true);
 }
 export interface StageReceipt {
   depends_on: number[];
@@ -419,6 +419,7 @@ export interface Execution {
   duration_ms: number;
   failure?: string;
   cancelled?: boolean;
+  suspended?: boolean;
 }
 type Invocation = ReturnType<typeof prepareProgram>;
 
@@ -509,6 +510,7 @@ export async function executeProgram(
   config: Program,
   stdin = '',
   signal?: AbortSignal,
+  resumable = false,
 ): Promise<Execution> {
   root = realpathSync(root);
   const invocation = prepareProgram(root, config);
@@ -565,7 +567,13 @@ export async function executeProgram(
     cancelled = true;
     kill('手动停止');
   };
-  active.set(runId, cancel);
+  let suspended = false;
+  active.set(runId, (shutdown) => {
+    if (shutdown && resumable && !failure) {
+      suspended = true;
+      killGroup();
+    } else cancel();
+  });
   signal?.addEventListener('abort', cancel, { once: true });
   const timer = setTimeout(() => kill('执行超时'), (config.timeout ?? 300) * 1000);
   const stdout: Buffer[] = [],
@@ -600,6 +608,7 @@ export async function executeProgram(
       duration_ms: Date.now() - start,
       failure,
       cancelled,
+      suspended: suspended || undefined,
     };
   } finally {
     clearTimeout(timer);

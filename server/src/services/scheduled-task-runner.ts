@@ -11,7 +11,7 @@ import {getAgent,agentForSession} from './agents/index.js';
 import {canScheduleChannelSession,taskAgent,targetSupportsQuota} from './agents/scheduling.js';
 import {captureScheduledBaseline,scheduledObservationPrompt} from './platform-ai/scheduled-observation.js';
 import {nanoid} from 'nanoid';
-import {randomUUID} from 'node:crypto';
+import {createHash, randomUUID} from 'node:crypto';
 import {getDb} from '../db/index.js';
 import {getUserTabUsage,userCanUseToolForProject} from '../auth.js';
 import * as sessionManager from './session-manager.js';
@@ -615,7 +615,12 @@ export function scheduleBusy(id: string) {
   return inFlight.has(id);
 }
 
-async function runProgramTask(task: ScheduledTaskRow, runId: string): Promise<ScheduledRunResult> {
+// Only explicitly resumable inline programs can re-enter in receipt-only mode.
+function resumeKey(task: ScheduledTaskRow) {
+  return createHash('sha256').update(task.program!).digest('hex');
+}
+
+async function runProgramTask(task: ScheduledTaskRow, runId: string, resumedAt?: number): Promise<ScheduledRunResult> {
   const config = programSchema.parse(JSON.parse(task.program!));
   const db = getDb(),
     sessionId = task.target_session_id!;
@@ -638,11 +643,18 @@ async function runProgramTask(task: ScheduledTaskRow, runId: string): Promise<Sc
     } catch {
       throw new TargetUnavailableError('程序任务目标或执行权限不可用');
     }
-    startProgramCard(task,runId);
+    const resumable = (config.runtime === 'python' || config.runtime === 'shell') && /^# agentmanager: resume\r?\n/.test(config.source ?? '');
+    if (!resumedAt) startProgramCard(task, runId, resumable ? resumeKey(task) : undefined);
     scheduledTasksChanged(task.user_id);
+    const elapsed = resumedAt ? Math.max(0, Date.now() - resumedAt) : 0;
+    const timeout = (config.timeout ?? 300) - elapsed / 1000;
+    if (timeout <= 0) throw Error('执行超时');
+    const input = resumable ? JSON.stringify({ run_id: runId, resumed: !!resumedAt }) : '';
     execution = config.runtime==='workflow'
       ? await executeWorkflow(task,runId,config,sendToExistingSession,()=>scheduledTasksChanged(task.user_id))
-      : await executeProgram(runId, root, config);
+      : await executeProgram(runId, root, { ...config, timeout }, input, undefined, resumable);
+    if (execution.suspended) return {runId, sessionId, status: 'unknown'};
+    execution.duration_ms += elapsed;
   } catch (e) {
     unavailable = e instanceof TargetUnavailableError;
     const failure = e instanceof Error ? e.message : '程序启动失败';
@@ -653,7 +665,7 @@ async function runProgramTask(task: ScheduledTaskRow, runId: string): Promise<Sc
       stdout: '',
       stderr: '',
       exit_code: null,
-      duration_ms: 0,
+      duration_ms: resumedAt ? Date.now() - resumedAt : 0,
       content: [],
       files: [],
     };
@@ -972,6 +984,22 @@ export async function tickScheduledTasks(now = Date.now()): Promise<void> {
 
 export function startScheduledTaskScheduler(intervalMs = 15_000): () => void {
   if (schedulerTimer) return stopScheduledTaskScheduler;
+  const waiting = getDb().prepare(`SELECT t.*,r.id runId,r.started_at startedAt,
+    json_extract(p.result,'$.resumeKey') resumeKey FROM scheduled_task_runs r
+    JOIN scheduled_tasks t ON t.id=r.task_id JOIN program_results p ON p.run_id=r.id
+    WHERE r.status='running' AND p.finished='' AND p.session_id=t.target_session_id
+      AND t.program IS NOT NULL AND json_extract(p.result,'$.resumeKey') IS NOT NULL`).all() as
+    (ScheduledTaskRow & {runId:string; startedAt:string; resumeKey:string})[];
+  for (const task of waiting) {
+    if (inFlight.has(task.id) || resumeKey(task) !== task.resumeKey) continue;
+    inFlight.add(task.id);
+    void runProgramTask(task, task.runId, Date.parse(task.startedAt)).catch((error) => {
+      console.error('[SCHEDULE] Resume failed:', error);
+    }).finally(() => {
+      inFlight.delete(task.id);
+      scheduledTasksChanged(task.user_id);
+    });
+  }
   getDb().prepare(`UPDATE scheduled_task_runs SET status='unknown',error=CASE WHEN task_id IN (SELECT id FROM scheduled_tasks WHERE program IS NOT NULL) THEN '服务重启，程序结果待确认' ELSE '服务重启，派发结果待确认' END,completed_at=datetime('now')
     WHERE status='running' AND task_id NOT IN (SELECT value FROM json_each(?))`).run(JSON.stringify([...inFlight]));
   getDb().prepare(`UPDATE program_results SET finished=?,notice_pending=1,

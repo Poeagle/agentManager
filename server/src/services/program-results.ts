@@ -6,7 +6,7 @@ import type { ScheduledTaskRow } from './scheduled-task-runner.js';
 import type { Execution, Program } from './program-execution.js';
 
 // The run keeps its timeline position from launch through completion.
-export function startProgramCard(task: ScheduledTaskRow, id: string) {
+export function startProgramCard(task: ScheduledTaskRow, id: string, resumeKey?: string) {
   getDb()
     .prepare(
       `INSERT INTO program_results
@@ -16,7 +16,7 @@ export function startProgramCard(task: ScheduledTaskRow, id: string) {
     .run(
       task.target_session_id,
       task.name,
-      JSON.stringify({ summary: '', content: [], level: 'info', duration_ms: null, exit_code: null }),
+      JSON.stringify({ resumeKey, summary: '', content: [], level: 'info', duration_ms: null, exit_code: null }),
       id,
     );
 }

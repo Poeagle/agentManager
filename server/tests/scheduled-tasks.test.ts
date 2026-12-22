@@ -32,7 +32,7 @@ import { authHook, createSession as createAuthSession, createUser, setProjectToo
 import { getDb } from '../src/db/index.js';
 import { scheduledTaskRoutes } from '../src/routes/scheduled-tasks.js';
 import { reconcileChannelSession } from '../src/services/platform-ai/channel-session.js';
-import { tickScheduledTasks } from '../src/services/scheduled-task-runner.js';
+import { scheduleBusy, startScheduledTaskScheduler, stopScheduledTaskScheduler, tickScheduledTasks } from '../src/services/scheduled-task-runner.js';
 import {getAgent} from '../src/services/agents/index.js';
 import {sessionPlatformTools} from '../src/services/agents/session.js';
 import {AgentAccountHandoffError,AgentQueueOccupiedError,AgentQuotaExhaustedError} from '../src/services/agents/submission.js';
@@ -389,6 +389,40 @@ with tempfile.NamedTemporaryFile() as f:
     const {runId} = await task.run();
     expect(await task.feed()).toMatchObject([{id:runId,status:'failed',result:{summary:report.summary,exit_code:7,content:report.content}}]);
     expect((await task.request('/runs?run_id='+runId)).json().runs[0].stderr).toContain('diagnostic');
+  });
+
+  it.each(['claude', 'codex'])('continues the same waiting run after restart for %s', async (agent) => {
+    const task = await program({source: `# agentmanager: resume
+import json, sys, time
+from pathlib import Path
+context = json.load(sys.stdin)
+if not context['resumed']:
+    Path('request').write_text(context['run_id'])
+    time.sleep(30)
+assert Path('request').read_text() == context['run_id']
+print('verified')`}, agent);
+    const run = (await task.request('/run?background=true', 'POST')).json().run;
+    const { existsSync } = await import('node:fs');
+    const root = getDb().prepare('SELECT path FROM projects WHERE id=?').get('project-1') as {path:string};
+    try {
+      await vi.waitFor(() => expect(existsSync(root.path + '/request')).toBe(true));
+      stopScheduledTaskScheduler();
+      await vi.waitFor(() => expect(scheduleBusy(task.id)).toBe(false));
+      expect(await task.feed()).toMatchObject([{id:run.runId,status:'running'}]);
+      startScheduledTaskScheduler();
+      await vi.waitFor(async () => expect(await task.feed()).toMatchObject([
+        {id:run.runId,status:'success',result:{summary:'verified'}},
+      ]));
+    } finally {
+      stopScheduledTaskScheduler();
+    }
+  });
+
+  it('preserves a manual stop for a resumable script', async () => {
+    const task = await program({source: '# agentmanager: resume\nimport time\ntime.sleep(30)'});
+    const {runId} = (await task.request('/run?background=true', 'POST')).json().run;
+    expect((await task.request('/stop', 'POST', {run_id: runId})).statusCode).toBe(200);
+    await vi.waitFor(async () => expect(await task.feed()).toMatchObject([{id:runId,status:'stopped'}]));
   });
 
   it('distinguishes normal exit, failure, timeout and intentional stop', async () => {
