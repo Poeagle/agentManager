@@ -1999,6 +1999,81 @@ for (const dark of [false, true]) {
   });
 }
 
+// An <img> hides the SVG text tree. Isolate its styles and let the browser
+// apply the viewBox and any nested transforms at the actual image dimensions.
+async function nodeFontSizes(image: Locator) {
+  return image.evaluate(async (img: HTMLImageElement) => {
+    await img.decode();
+    const xml = await (await fetch(img.src)).text();
+    const svg = new DOMParser().parseFromString(xml, 'image/svg+xml').documentElement;
+    const host = document.createElement('div');
+    host.style.cssText = 'position:fixed;visibility:hidden;inset:0;overflow:hidden';
+    host.attachShadow({mode:'closed'}).append(svg);
+    document.body.append(host);
+    try {
+      const {width, height} = img.getBoundingClientRect();
+      svg.style.width = width + 'px';
+      svg.style.height = height + 'px';
+      const labels = [...svg.querySelectorAll<SVGTextElement>('g.node text')].filter(t => t.textContent?.trim());
+      if (!labels.length) throw Error('Flowchart is missing node text');
+      const median = (values: number[]) => values.sort((a,b) => a-b)[Math.floor(values.length / 2)];
+      const fonts = labels.map(t => parseFloat(getComputedStyle(t).fontSize));
+      const displayed = labels.map((t, i) => {
+        const {c, d} = t.getScreenCTM()!;
+        return fonts[i] * Math.hypot(c, d);
+      });
+      return {sourcePx: median(fonts), displayedPx: median(displayed)};
+    } finally {
+      host.remove();
+    }
+  });
+}
+
+async function checkMobileFlowcharts(page: Page, images: Locator, output: string) {
+  const samples: {
+    number: number; name: string; sourcePx: number; displayedPx: number; detailPx?: number;
+  }[] = [];
+  for (const [index, example] of diagramExamples.entries()) {
+    if (!example.source.startsWith('flowchart ')) continue;
+    const sizes = await nodeFontSizes(images.nth(index));
+    expect(sizes.displayedPx, example.name).toBeGreaterThan(0);
+    samples.push({number: index + 1, name: example.name, ...sizes});
+  }
+  // Include the most compressed new example, the original routing cases and
+  // a compact graph. A thumbnail need not use a fixed minimum font size.
+  const smallest = samples.reduce((a,b) => a.displayedPx < b.displayedPx ? a : b);
+  for (const name of new Set([smallest.name, '边缘网关与三级服务', '跨组调用与返回', '冷链配送与质检回流', '双向对账与旁路核销', '旁路与降级'])) {
+    const sample = samples.find(s => s.name === name)!;
+    if (name === '旁路与降级') expect(sample.displayedPx).toBeCloseTo(sample.sourcePx, 1);
+    await images.nth(sample.number - 1).click({position:{x:1,y:1}});
+    const preview = page.getByRole('dialog', {name:'图片预览 · Mermaid 图表'});
+    const img = preview.getByRole('img');
+    await expect(img).toBeVisible();
+    let detail = await nodeFontSizes(img);
+    const zoom = preview.getByRole('button', {name:'放大图片', exact:true});
+    for (let i = 0; i < 16 && detail.displayedPx < sample.sourcePx - 0.1; i++) {
+      if (!await zoom.isEnabled()) break;
+      await zoom.click();
+      detail = await nodeFontSizes(img);
+    }
+    sample.detailPx = detail.displayedPx;
+    expect(sample.detailPx, name).toBeGreaterThanOrEqual(sample.sourcePx - 0.1);
+    const reachable = await preview.getByLabel('图片预览区域').evaluate(stage => {
+      const style = getComputedStyle(stage);
+      if (stage.scrollWidth > stage.clientWidth && !['auto','scroll'].includes(style.overflowX)) return false;
+      if (stage.scrollHeight > stage.clientHeight && !['auto','scroll'].includes(style.overflowY)) return false;
+      stage.scrollTo(stage.scrollWidth, stage.scrollHeight);
+      const image = stage.querySelector('img')!.getBoundingClientRect();
+      const bounds = stage.getBoundingClientRect();
+      return image.right <= bounds.right + 1 && image.bottom <= bounds.bottom + 1;
+    });
+    expect(reachable, name).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(preview).toBeHidden();
+  }
+  writeFileSync(output, JSON.stringify(samples, null, 2));
+}
+
 test('Mermaid gallery fits the conversation at desktop and mobile widths after a theme switch', async ({page}, info) => {
   test.setTimeout(120_000);
   const dir = join(process.cwd(), 'dashboard/.test-data/mermaid-gallery');
@@ -2037,7 +2112,7 @@ test('Mermaid gallery fits the conversation at desktop and mobile widths after a
         items.filter(img => img.naturalWidth && !old.includes(img.src)).length, previous), {timeout:30000}).toBe(diagramExamples.length);
       previous = await images.evaluateAll((items: HTMLImageElement[]) => items.map(img => img.src));
       for (const width of [1280, 390, 320]) {
-        await page.setViewportSize({width, height:800});
+        await page.setViewportSize({width, height:width === 390 ? 844 : 800});
         // A resize can replace chart images. Inspect cards and their current
         // images in one DOM snapshot and wait for every replacement to load.
         await expect.poll(() => page.evaluate(names => {
@@ -2052,6 +2127,7 @@ test('Mermaid gallery fits the conversation at desktop and mobile widths after a
             return rect.width < 1 || distorted || rect.left < 0 || rect.right > toolbar.left || toolbar.right > innerWidth;
           });
         }, diagramExamples.map(example => example.name)), {message: `${theme} ${width}`}).toEqual([]);
+        if (width === 390) await checkMobileFlowcharts(page, images, info.outputPath(theme + '-390-fonts.json'));
         await page.locator('#root').screenshot({path: info.outputPath(`${theme}-${width}.png`)});
       }
       const kubernetes = diagramExamples.findIndex(example => 'dependencies' in example);
