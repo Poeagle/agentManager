@@ -27,7 +27,7 @@ import * as agents from '../src/services/platform-ai/agents.js';
 import { getAgent } from '../src/services/agents/index.js';
 import { broadcastEphemeral } from '../src/services/event-store.js';
 import { executePlatformTool } from '../src/services/platform-ai/tools.js';
-import { ProjectNotifications, saveProjectNotification } from '../src/services/platform-ai/project-notifications.js';
+import { programProjectNotices, ProjectNotifications, saveProjectNotification } from '../src/services/platform-ai/project-notifications.js';
 import { saveNativeSessionTitle } from '../src/services/native-session-titles.js';
 
 const providerResponse = (message: Record<string, unknown>) => new Response(JSON.stringify({choices: [{message}]}), {status: 200});
@@ -511,6 +511,20 @@ describe('project-wide automatic notifications', () => {
     await worker.stop(); worker=new PlatformAiWorker(app);
     getDb().prepare('UPDATE platform_ai_project_notification_watches SET next_check_at=0').run();
     await checkAndDeliver(); expect(notices()).toHaveLength(1);
+  });
+
+  it('delivers only opted-in program summaries without invoking a model and honors revocation', async()=>{
+    configure();seedSession();
+    expect(programProjectNotices(member,'p','session-1','first','ignored')).toBe(0);
+    const {rule}=subscription();
+    const fetchMock=provider();
+    for(let i=0;i<2;i++)programProjectNotices(member,'p','session-1','run-one','程序摘要');
+    await checkAndDeliver();
+    expect(notices()).toEqual([expect.objectContaining({status:'sent',content:expect.stringContaining('程序摘要')})]);
+    expect(channelSession.readOrQueueChannelReport).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.filter(call=>String(call[0]).startsWith('https://model.example'))).toHaveLength(0);
+    getDb().prepare('UPDATE platform_ai_project_notifications SET enabled=0 WHERE id=?').run(rule.id);
+    expect(programProjectNotices(member,'p','session-1','run-two','revoked')).toBe(0);
   });
 
   it('sends manual results to a WeCom group while excluding scheduled outcomes', async () => {

@@ -677,6 +677,25 @@ function runMigrations(): void {
     migrateNotifications(db);
     migrateSessionStatistics(db, current < 31, current < 40);
     if (current < 37) migrateScheduledTaskProjectScope();
+    addColumn('scheduled_tasks','program','TEXT');
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS program_results (
+        run_id TEXT PRIMARY KEY REFERENCES scheduled_task_runs(id) ON DELETE CASCADE,
+        task_id TEXT NOT NULL REFERENCES scheduled_tasks(id) ON DELETE CASCADE,
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        name TEXT NOT NULL, finished TEXT NOT NULL, visible_at TEXT, bucket TEXT,
+        alert INTEGER NOT NULL, result TEXT NOT NULL, stdout TEXT NOT NULL, stderr TEXT NOT NULL,
+        analysis TEXT, bytes INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS program_history ON program_results(task_id,finished DESC);
+      CREATE INDEX IF NOT EXISTS program_feed ON program_results(session_id,visible_at DESC);
+      CREATE INDEX IF NOT EXISTS program_pending ON program_results(visible_at) WHERE bucket IS NOT NULL;
+      CREATE TABLE IF NOT EXISTS program_files (
+        run_id TEXT NOT NULL REFERENCES program_results(run_id) ON DELETE CASCADE,
+        idx INTEGER NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL,
+        PRIMARY KEY(run_id,idx)
+      );
+    `);
     createCurrentIndexes();
     // Validate the whole database after an upgrade or schema repair. SQLite
     // already enforces foreign keys on every write during an ordinary restart.

@@ -46,6 +46,7 @@ it('classifies every registered API route and rejects obsolete dashboard operati
       expect(catalog.describe(endpoint, { agent_api: 'write' })).toBeUndefined();
     }
     for (const [query, endpoint_id] of [
+      ['查看程序执行结果','GET /api/scheduled-tasks/program-results'],
       ['查看 Codex 周额度', 'GET /api/agent-quota/:agent'],
       ['查询定时任务 Codex 额度', 'GET /api/scheduled-tasks/agent-quota'],
       ['查看已投递正文', 'GET /api/platform-ai/conversations/:id'],

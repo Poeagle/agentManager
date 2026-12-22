@@ -1,0 +1,115 @@
+.program-editor,
+.program-result,
+.program-history {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.55;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.program-editor > div,
+.program-result header,
+.program-result footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  align-items: center;
+}
+.program-editor > div {
+  align-items: end;
+}
+.program-editor label {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  max-width: 100%;
+}
+.program-editor :is(input, select, textarea) {
+  display: block;
+  border: 1px solid var(--border);
+  padding: 5px 8px;
+  border-radius: 5px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  width: 100%;
+  min-width: 0;
+}
+.program-editor textarea {
+  font-family: monospace;
+  resize: vertical;
+}
+.program-editor p,
+.program-result header,
+.program-result dt {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.program-result header strong {
+  color: var(--text-primary);
+  font-size: 13px;
+}
+.program-result {
+  padding: 8px 12px;
+  border-left: 2px solid var(--border);
+  margin-block: 6px;
+  max-width: 100%;
+}
+.program-result pre,
+.program-history {
+  max-height: 340px;
+  overflow: auto;
+  white-space: pre-wrap;
+  background: var(--bg-secondary);
+  padding: 6px;
+  border-radius: 4px;
+}
+.program-result img {
+  max-height: 360px;
+  max-width: 100%;
+  object-fit: contain;
+}
+.program-result .overflow-auto {
+  max-height: 300px;
+}
+.program-result table {
+  width: max-content;
+  max-width: none;
+}
+.program-result th {
+  background: var(--bg-secondary);
+}
+.program-result :is(th, td) {
+  padding: 4px 14px;
+  text-align: left;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border);
+}
+.program-chart {
+  width: min(100%, 600px);
+  font-size: 12px;
+}
+.program-chart input,
+.program-chart svg {
+  width: 100%;
+}
+:is(.program-editor, .program-result, .program-history) :is(button, a, summary) {
+  color: var(--accent);
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+:is(.program-editor, .program-result, .program-history) button:disabled {
+  color: var(--text-secondary);
+  cursor: default;
+}
+.program-history button {
+  padding: 4px;
+}
+
+.program-chart-range {
+  height: 4px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}

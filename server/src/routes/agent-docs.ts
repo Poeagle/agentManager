@@ -822,7 +822,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         const path = '/api/scheduled-tasks' + (current ? `/${encodeURIComponent(current.id)}` : '');
         try {
           if (input.action === 'run') {
-            const { run } = await platformApi(app, scope.userId, 'POST', path + '/run');
+            const { run } = await platformApi(app, scope.userId, 'POST', path + (current?.program?'/run?background=true':'/run'));
             return { status: run.status, run };
           }
           const body = input.action === 'create' ? { ...input.task, project_id: projectId, target_type: targetType,

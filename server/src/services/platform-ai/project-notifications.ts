@@ -1,3 +1,4 @@
+import {deniedFeature,featureLimits} from '../feature-permissions.js';
 import {agentForSession} from '../agents/index.js';
 import type {FastifyInstance} from 'fastify';
 import Database from 'better-sqlite3';
@@ -5,7 +6,7 @@ import {createHash} from 'crypto';
 import {nanoid} from 'nanoid';
 import {z} from 'zod';
 import {getDb} from '../../db/index.js';
-import {findUserById,userCanUseSessionTool,userOwnsProject,userProjectIds} from '../../auth.js';
+import {findUserById,userCanUseToolForProject,userCanUseSessionTool,userOwnsProject,userProjectIds} from '../../auth.js';
 import {userHasPermission} from '../rbac.js';
 import {sessionPresenter} from '../session-labels.js';
 import {getSession} from '../session-manager.js';
@@ -177,6 +178,8 @@ export function authorizeProjectNotice(key: string, conversationId: string) {
   if (!rule || String(rule.since_ms) !== since || !canNotifyProject(rule, sessionId) || !(kind === 'error' ? true : kind === 'complete' ? rule.on_complete : rule.on_input)) {
     throw new ChannelError('项目通知已停用或会话访问权限已失效', 403, true);
   }
+  if(key.split(':')[5]==='program' && (deniedFeature(featureLimits(rule.user_id),['channel_notifications','platform_ai'],'write') ||
+      !userCanUseToolForProject(rule.user_id,rule.project_id,'terminal')))throw new ChannelError('无权发送程序通知',403,true);
   const recipient = notificationRecipients(rule.user_id).find(item => item.id === rule.recipient_id);
   if (!recipient) throw new ChannelError('通知渠道或用户绑定已失效', 403, true);
   if (recipient.group || recipient.local) return recipient;
@@ -187,6 +190,73 @@ export function authorizeProjectNotice(key: string, conversationId: string) {
   // Legacy binding-based subscriptions retain their original chat even if the
   // same account later starts using another chat with this bot.
   return {...recipient, chat_id: conversation.external_chat_id};
+}
+
+function enqueueProjectNotice(
+  rule: ProjectNotificationRule,
+  session: NonNullable<ReturnType<typeof getSession>>,
+  key: string,
+  kind: 'complete' | 'input' | 'error',
+  body: string,
+  turnKey: string | null,
+  personalId?: number | null,
+  completion?: CompletionNotice,
+) {
+  const dedupe = `project-notice:${rule.id}:${session.id}:${kind}:${rule.since_ms}:${key}`;
+  const recipient = authorizeProjectNotice(dedupe, rule.conversation_id);
+  const label = sessionPresenter(rule.user_id)(session);
+  const content = formatTaskNotification(`${label.project_name} | ${label.tab_name}`, body);
+  getDb()
+    .prepare(
+      `INSERT OR IGNORE INTO platform_ai_messages (id,conversation_id,external_id,role,content,status) VALUES (?,?,?,'notice',?,'done')`,
+    )
+    .run(nanoid(16), rule.conversation_id, dedupe, content);
+  getDb()
+    .prepare(
+      `INSERT OR IGNORE INTO platform_ai_outbox (id,conversation_id,dedupe_key,content,destination_channel_id,reply_context)
+        VALUES (?,?,?,?,?,?)`,
+    )
+    .run(
+      nanoid(16),
+      rule.conversation_id,
+      dedupe,
+      content,
+      recipient.group ? recipient.channel_id : null,
+      JSON.stringify({
+        notification_target: notificationReplyTarget(session.id, turnKey),
+        ...(personalId ? { personal_notification_id: personalId } : {}),
+        ...(completion ? { completion } : {}),
+      }),
+    );
+}
+
+// Explicitly opted-in summaries use the existing project subscriptions and delivery checks.
+export function programProjectNotices(
+  userId: string,
+  projectId: string,
+  sessionId: string,
+  runId: string,
+  body: string,
+) {
+  const session = getSession(sessionId);
+  if (!session) return 0;
+  const rules = getDb()
+    .prepare(
+      `SELECT * FROM platform_ai_project_notifications
+    WHERE user_id=? AND project_id=? AND enabled=1 AND on_complete=1`,
+    )
+    .all(userId, projectId) as ProjectNotificationRule[];
+  let count = 0;
+  for (const rule of rules) {
+    try {
+      getDb().transaction(() => enqueueProjectNotice(rule, session, 'program:' + runId, 'complete', body, null))();
+      refreshConversation(rule.conversation_id);
+      count++;
+    } catch (e) {
+      if (!(e instanceof ChannelError)) throw e;
+    }
+  }
+  return count;
 }
 
 export interface CompletionNotice {
@@ -310,15 +380,7 @@ export class ProjectNotifications {
       const inserted = getDb().prepare('INSERT OR IGNORE INTO platform_ai_project_notification_receipts (rule_id,session_id,event_key) VALUES (?,?,?)')
         .run(watch.id, watch.session_id, key);
       if (!inserted.changes || !kind || !(kind === 'error' ? true : kind === 'complete' ? rule.on_complete : rule.on_input)) return;
-      const dedupe = `project-notice:${rule.id}:${watch.session_id}:${kind}:${rule.since_ms}:${key}`;
-      const recipient = authorizeProjectNotice(dedupe, rule.conversation_id);
-      const label = sessionPresenter(watch.user_id)(session);
-      const content = formatTaskNotification(`${label.project_name} | ${label.tab_name}`, body);
-      getDb().prepare(`INSERT OR IGNORE INTO platform_ai_messages (id,conversation_id,external_id,role,content,status) VALUES (?,?,?,'notice',?,'done')`)
-        .run(nanoid(16), rule.conversation_id, dedupe, content);
-      getDb().prepare(`INSERT OR IGNORE INTO platform_ai_outbox (id,conversation_id,dedupe_key,content,destination_channel_id,reply_context)
-        VALUES (?,?,?,?,?,?)`).run(nanoid(16), rule.conversation_id, dedupe, content, recipient.group ? recipient.channel_id : null,
-        JSON.stringify({notification_target:notificationReplyTarget(watch.session_id,turnKey),...(personalId?{personal_notification_id:personalId}:{}),...(completion?{completion}:{})}));
+      enqueueProjectNotice(rule,session,key,kind,body,turnKey,personalId,completion);
     }).immediate());
     refreshConversation(watch.conversation_id);
   }

@@ -13,6 +13,7 @@ vi.mock('../src/lib/api', async () => {
     api: {
       ...actual.api,
       scheduledTasks: {
+        programFile: (id:string,run:string,index:number)=>'/api/scheduled-tasks/'+id+'/files/'+run+'/'+index,
         list: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn(), run: vi.fn(), runs: vi.fn(), agentQuota: vi.fn(),
       },
       sessions: { ...actual.api.sessions, list: vi.fn() },
@@ -396,4 +397,84 @@ describe('SessionScheduledTasks', () => {
     expect(await editor().findByRole('button', { name: `查看 ${task.name}` })).toBeVisible();
     expect(editor().queryByRole('button', { name: `编辑 ${task.name}` })).not.toBeInTheDocument();
   });
+});
+
+it('creates an independent program with an explicit analysis rule and result policy', async () => {
+  const user = userEvent.setup();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <SessionScheduledTasks session={session} canManage onNavigate={() => {}} />
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByRole('button', { name: '定时任务' }));
+  await user.click(await screen.findByRole('button', { name: '新建定时任务' }));
+  await user.type(editor().getByLabelText('任务名称'), '数据检查');
+  await user.selectOptions(editor().getByLabelText('执行方式'), 'program');
+  await user.click(editor().getByRole('tab', { name: '程序与结果' }));
+  await user.type(editor().getByLabelText('脚本文件'), 'check.py');
+  await user.selectOptions(editor().getByLabelText('对话展示'), 'digest');
+  await user.selectOptions(editor().getByLabelText('汇总周期'), 'day');
+  await user.selectOptions(editor().getByLabelText('交给 AI 分析'), 'signal');
+  await user.type(editor().getByLabelText('提示词'), '分析异常');
+  await user.click(editor().getByRole('button', { name: '创建任务' }));
+  expect(api.scheduledTasks.create).toHaveBeenCalledWith(
+    expect.objectContaining({
+      name: '数据检查',
+      target_type: 'existing',
+      target_session_id: session.id,
+      project_id: session.project_id,
+      prompt: '分析异常',
+      program: expect.objectContaining({ script: 'check.py', display: 'digest', period: 'day', analyze: 'signal' }),
+    }),
+  );
+});
+
+it('displays program blocks, keeps log details collapsed and quotes the exact run without running it again', async () => {
+  const { ProgramCard } = await import('../src/components/ProgramResults');
+  const onQuote = vi.fn(),
+    client = new QueryClient();
+  const run = {
+    id: 'run-6',
+    task_id: 'task-3',
+    name: '行情',
+    published_at: task.created_at,
+    started_at: task.created_at,
+    finished: task.created_at,
+    status: 'success' as const,
+    result: {
+      summary: '摘要',
+      level: 'info',
+      duration_ms: 34,
+      exit_code: 0,
+      content: [
+        { type: 'image' as const, index: 1, name: '趋势图.png' },
+        { type: 'file' as const, index: 0, name: '日报.pdf' },
+        { type: 'markdown' as const, text: '**结论**' },
+        { type: 'text' as const, text: '普通文本' },
+        { type: 'code' as const, text: 'print(1)' },
+        { type: 'log' as const, text: '详细日志' },
+        { type: 'metrics' as const, items: [{ label: '价格', value: 23, unit: '元' }] },
+        { type: 'chart' as const, labels: ['一', '二'], values: [1, 2] },
+      ],
+    },
+  };
+  render(
+    <QueryClientProvider client={client}>
+      <ProgramCard run={run} manage={false} onQuote={onQuote} />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByText('结论').tagName).toBe('STRONG');
+  expect(screen.getByAltText('趋势图.png')).toHaveAttribute('src', '/api/scheduled-tasks/task-3/files/run-6/1');
+  expect(screen.getByText('下载 日报.pdf')).toHaveAttribute('download', '日报.pdf');
+  expect(screen.getByText('普通文本')).toBeVisible();
+  expect(screen.getByText('print(1)')).toBeVisible();
+  expect(screen.getByText('详细日志')).not.toBeVisible();
+  expect(screen.getByText('23 元')).toBeVisible();
+  fireEvent.change(screen.getByRole('slider'), { target: { value: '1' } });
+  expect(screen.getByText('2')).toBeVisible();
+  expect(screen.queryByText('重新执行')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText('交给 AI 分析'));
+  expect(onQuote).toHaveBeenCalledWith(expect.stringContaining('task_id=task-3 run_id=run-6'));
+  expect(api.scheduledTasks.run).not.toHaveBeenCalled();
 });

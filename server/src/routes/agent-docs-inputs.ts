@@ -1,3 +1,4 @@
+import {programSchema} from '../services/program-execution.js';
 import { preferenceSignals } from '../shared/preference.js';
 import { knowledgeScopes } from '../services/shared-knowledge.js';
 import { z } from 'zod';
@@ -125,7 +126,8 @@ const conditionGroup = scheduledConditionGroup(1);
 export const scheduledTaskFields = z.strictObject({
   project_id: tabId.nullable().describe('Project scope. Use null for an existing Channels session. On create, defaults to the target or current agent project.'),
   name: z.string().trim().min(1).max(120),
-  prompt: z.string().min(1).max(100_000).describe('Task instructions sent on every run.'),
+  program:programSchema.nullable().describe('Run a sandboxed project program. Existing agent displays results. AI off unless analyze is set.'),
+  prompt: z.string().max(100_000).describe('Agent task instructions, or optional instructions for a program analysis.'),
   schedule_kind: z.enum(['interval', 'daily', 'weekly', 'cron']),
   schedule_value: z.string().trim().min(1).max(256).describe('Minutes for interval, HH:mm for daily, e.g. 1,3@09:00 for weekly (0 is Sunday), or five-field cron.'),
   timezone: z.string().min(1).max(100).describe('IANA time zone, such as Asia/Taipei.'),
@@ -152,8 +154,8 @@ export const scheduledTaskFields = z.strictObject({
 }).partial();
 export const scheduledWrite = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('create'), request_id: tabId, task: scheduledTaskFields.required({
-    name: true, prompt: true, schedule_kind: true, schedule_value: true, timezone: true,
-  }) }),
+    name: true, schedule_kind: true, schedule_value: true, timezone: true,
+  }).refine(t=>!!t?.program||typeof t?.prompt==='string'&&!!t.prompt.trim(),{path:['prompt'],when:()=>true}) }),
   z.strictObject({ action: z.literal('update'), request_id: tabId, task_id: tabId,
     task: scheduledTaskFields.refine(task => Object.keys(task).length > 0) }),
   z.strictObject({ action: z.literal('run'), request_id: tabId, task_id: tabId }),

@@ -1,3 +1,4 @@
+import {ProgramHistory} from './ProgramResults';
 import { ReadingToolButton } from './ReadingToolButton';
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -30,7 +31,7 @@ export function SessionScheduledTasks(props: Props) {
 
 type TaskView =
   | { kind: 'detail' | 'delete'; taskId: string }
-  | { kind: 'edit'; task: ScheduledTask };
+  | { kind: 'edit'; task?: ScheduledTask };
 type TaskChange = { task: ScheduledTask; action: 'toggle' | 'delete' };
 
 function SessionScheduledTasksDialog({ session, projectPath, canManage, onNavigate, onClose }: Props & {
@@ -76,11 +77,12 @@ function SessionScheduledTasksDialog({ session, projectPath, canManage, onNaviga
     : '当前 agent 定时任务';
 
   if (view?.kind === 'edit' && canManage) {
-    return <ScheduledTaskEditor task={view.task} boundSession={session} onClose={backToList} />;
+    return <ScheduledTaskEditor task={view.task} boundSession={session} projectPath={projectPath} onClose={backToList} />;
   }
 
   return <Dialog title={title} size="image" width={sessionScheduleDialogWidth} appearance="manager" onClose={onClose}
     initialFocus={selected ? back : returnedEdit} busy={mutation.isPending}>
+    {!view&&canManage&&projectId&&session.mode!=='terminal'&&<TableActionButton style={{marginBottom:10}} onClick={()=>setView({kind:'edit'})}>新建定时任务</TableActionButton>}
     {selected ? isDeleting
       ? <div>
         <p className="text-sm leading-relaxed">删除「{selected.name}」也会移除该任务的运行记录。</p>
@@ -92,6 +94,7 @@ function SessionScheduledTasksDialog({ session, projectPath, canManage, onNaviga
       </div>
       : <>
         <TableActionButton ref={back} style={{ marginBottom: '0.75rem' }} onClick={backToList}>返回任务列表</TableActionButton>
+        {selected.program&&<ProgramHistory taskId={selected.id} manage={canManage}/>}
         <ScheduledTaskDetails task={selected} projectPath={projectPath} onNavigate={onNavigate} />
       </>
       : <DataTable label="当前 agent 定时任务列表" model={table} fitWidth actions className="session-scheduled-tasks-table"
@@ -146,7 +149,9 @@ function ScheduledTaskDetails({ task, projectPath, onNavigate }: {
     </dl>
     {reason && <p className="mb-3 text-sm text-[var(--text-secondary)]">{reason}</p>}
     <div className="border-t border-[var(--border)] pt-3">
-      <h3 className="mb-2 text-sm font-medium">提示词</h3>
+      {task.program&&<div className="program-result"><strong>程序执行 · {task.program.runtime}</strong>
+        <pre>{task.program.script||task.program.source}</pre></div>}
+      {task.prompt&&<h3 className="mb-2 text-sm font-medium">提示词</h3>}
       <ConversationMarkdown content={task.prompt} messageId={`scheduled-plan:${task.id}`}
         projectId={task.project_id} projectPath={projectPath} onNavigate={onNavigate} />
     </div>

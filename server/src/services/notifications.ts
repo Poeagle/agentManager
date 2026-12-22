@@ -47,8 +47,9 @@ export function saveNotificationPreferences(userId:string,muted:string[]) {
 export function putNotification(session:NotificationSession,input:NotificationInput) {
   const cleanupNotice = input.source_id === tabDeletionNoticeSource;
   const userId = session.created_by_user_id;
+  const programNotice = input.source_id.startsWith('program:');
   const native = cleanupNotice ? '' : nativeConversationId(session);
-  if (!userId || (!cleanupNotice && (!native || session.parent_session_id)) || !canReadNotifications(session, userId, cleanupNotice)) return;
+  if (!userId || (!cleanupNotice && (!native&&!programNotice || session.parent_session_id)) || !canReadNotifications(session, userId, cleanupNotice)) return;
   const now=new Date().toISOString();
   const result=getDb().prepare(`INSERT INTO notifications(user_id,session_id,native_id,source_id,kind,state,title,body,message_id,turn_id,created_at,updated_at)
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,session_id,native_id,kind,source_id) DO UPDATE SET
@@ -58,7 +59,7 @@ export function putNotification(session:NotificationSession,input:NotificationIn
     read_at=CASE WHEN excluded.state='pending' AND (notifications.state!='pending' OR (notifications.kind='error' AND excluded.message_id IS NOT NULL AND notifications.message_id IS NOT excluded.message_id)) THEN NULL ELSE notifications.read_at END
     WHERE (notifications.state!=excluded.state AND NOT(notifications.kind='result' AND notifications.state='resolved')) OR notifications.title!=excluded.title OR notifications.body!=excluded.body
       OR (excluded.message_id IS NOT NULL AND notifications.message_id IS NOT excluded.message_id)`)
-    .run(userId,session.id,native,input.source_id,input.kind,input.state,input.title.slice(0,240),input.body.slice(0,12000),input.message_id||null,input.turn_id||null,now,now);
+    .run(userId,session.id,native??'',input.source_id,input.kind,input.state,input.title.slice(0,240),input.body.slice(0,12000),input.message_id||null,input.turn_id||null,now,now);
   if(result.changes)notificationChanged(userId,undefined,session.id);
 }
 export function updateNotificationState(session:NotificationSession,kind:NotificationKind,sourceId:string,state:NotificationState) {
@@ -111,7 +112,7 @@ export function listNotifications(userId:string,query:{filter?:string;project_id
     if(!access.has(accessKey))access.set(accessKey,canReadNotifications(session,userId,cleanupNotice));
     if(!access.get(accessKey))return [];
     if(!labels.has(session.id))labels.set(session.id,present(session));
-    const current=cleanupNotice || nativeConversationId(session)===row.native_id;
+    const current=cleanupNotice || row.source_id.startsWith('program:') || nativeConversationId(session)===row.native_id;
     const state=current?row.state:'resolved';
     const isMuted=!!session.project_id&&muted.has(session.project_id);
     throughId=Math.max(throughId,row.id);

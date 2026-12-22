@@ -255,6 +255,46 @@ for (const agent of ['codex', 'claude']) {
         await expect(card).toBeFocused();
         if (width === 1440) await page.reload();
       }
+      // A program result is platform history. It never becomes a native user input.
+      await scheduleButton.click();
+      await page.getByRole('button',{name:'新建定时任务',exact:true}).click();
+      const create=page.getByRole('dialog',{name:'新建定时任务'});
+      await create.getByLabel('任务名称').fill('自动检查');
+      await create.getByLabel('执行方式').selectOption('program');
+      await create.getByRole('tab',{name:'程序与结果'}).click();
+      await create.getByLabel('程序来源').selectOption('source');
+      await create.getByLabel('程序代码').fill(`import json
+print(json.dumps({"version":1,"level":"warning","summary":"指标预警","content":[{"type":"table","columns":["指标","值"],"rows":[["CPU",94]]},{"type":"chart","labels":["A","B"],"values":[1,2]}]},ensure_ascii=False))`);
+      await create.getByRole('button',{name:'创建任务'}).click();
+      await expect(schedules).toContainText('自动检查');
+      await page.keyboard.press('Escape');
+      const tasks=await (await page.request.get('/api/scheduled-tasks?project_id='+project.id)).json();
+      const program=tasks.tasks.find((task:{name:string})=>task.name==='自动检查');
+      expect(program.program.runtime).toBe('python');
+      const base='/api/scheduled-tasks/'+program.id;
+      try {
+        expect((await page.request.patch(base,{data:{enabled:false,start_conditions:null,daily_stop_conditions:null}})).ok()).toBeTruthy();
+        const executed=await page.request.post(base+'/run');
+        expect(executed.ok(),await executed.text()).toBeTruthy();
+        const result=chat.getByRole('article',{name:'程序结果 自动检查'});
+        await expect(result).toContainText('指标预警');
+        await expect(result).toContainText('发现异常');
+        await expect(result.getByRole('cell',{name:'94'})).toBeVisible();
+        await expect(result.getByRole('slider')).toBeVisible();
+        await result.getByText('查看日志').click();
+        await expect(result).toContainText('退出码 0');
+        await result.getByText('历史记录').click();
+        await expect(result.getByLabel('程序运行历史')).toContainText('执行成功');
+        await page.reload();
+        await expect(result).toHaveCount(1);
+        for(const width of [390,1440]){
+          await page.setViewportSize({width,height:800});
+          await result.scrollIntoViewIfNeeded();
+          expect(await result.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+          await result.screenshot({path:test.info().outputPath('program-'+width+'.png')});
+        }
+        expect(await (await page.request.get('/api/sessions/'+session.id+'/conversation')).text()).not.toContain('指标预警');
+      } finally {await page.request.delete(base);}
     } finally {
       await page.request.delete(`/api/sessions/${session.id}`);
       await page.request.delete(`/api/projects/${project.id}`);

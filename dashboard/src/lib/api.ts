@@ -578,8 +578,13 @@ export const api = {
       fetchJSON<{ ok: boolean; run: {runId:string;status:ScheduledTaskRun['status'];sessionId:string|null;error?:string} }>(
         `/scheduled-tasks/${id}/run${background ? '?background=true' : ''}`, { method: 'POST' },
       ),
-    runs: (id: string) =>
-      fetchJSON<{ runs: ScheduledTaskRun[] }>(`/scheduled-tasks/${id}/runs`),
+    runs: (id: string,offset=0) =>
+      fetchJSON<{ runs: ScheduledTaskRun[] }>(`/scheduled-tasks/${id}/runs`+(offset?'?offset='+offset:'')),
+    result: (id:string,run:string)=>fetchJSON<{runs:ScheduledTaskRun[]}>(`/scheduled-tasks/${id}/runs?run_id=${encodeURIComponent(run)}`),
+    results: (session:string,before:number|null,signal:AbortSignal)=>fetchJSON<{messages:ProgramMessage[];before:number|null}>(
+      '/scheduled-tasks/program-results?session_id='+encodeURIComponent(session)+(before?'&before='+before:''),{signal}),
+    programFile:(id:string,run:string,index:number)=>`${API_BASE}/scheduled-tasks/${id}/files/${run}/${index}`,
+    stop:(id:string,run_id:string)=>fetchJSON<{ok:boolean}>(`/scheduled-tasks/${id}/stop`,{method:'POST',body:JSON.stringify({run_id})}),
   },
   agentQuota:{read:(agentId:string,force=false)=>fetchJSON<AgentQuotaResponse>(`/agent-quota/${encodeURIComponent(agentId)}${force?'?refresh=true':''}`)},
   projects: {
@@ -1046,7 +1051,32 @@ export interface ScheduledConditionGroup {
   conditions: Array<ScheduledTaskCondition | ScheduledConditionGroup>;
 }
 
+export interface ScheduledProgram {
+  runtime:'python'|'node'|'shell';
+  script?:string;source?:string;args?:string[];cwd?:string;interpreter?:string;timeout?:number;
+  display?:'each'|'merge'|'alerts'|'digest'|'silent';
+  period?:'hour'|'day';
+  notify?:'never'|'alerts'|'always';channel_notify?:boolean;
+  analyze?:'never'|'alerts'|'signal'|'always';
+}
+type ProgramCell=string|number|boolean|null;
+export type ProgramBlock=
+ | {type:'markdown'|'text'|'code'|'log';text:string;language?:string}
+ | {type:'metrics';items:{label:string;value:ProgramCell;unit?:string}[]}
+ | {type:'table';columns:string[];rows:ProgramCell[][]}
+ | {type:'chart';title?:string;labels:string[];values:number[]}
+ | {type:'file'|'image';name:string;index:number};
+export interface ProgramResult {
+  summary:string;level:string;content:ProgramBlock[];duration_ms:number;exit_code:number|null;
+  channel?:string;recovery?:boolean;digest?:boolean;totals?:{count:number;alerts:number};
+}
+export interface ProgramMessage {
+  task_id:string;id:string;name:string;published_at:string;finished:string;started_at:string;
+  status:ScheduledTaskRun['status'];analysis?:string;result:ProgramResult;
+}
+
 export interface ScheduledTaskInput {
+  program?:ScheduledProgram|null;
   project_id: string | null;
   name: string;
   prompt: string;
@@ -1096,6 +1126,7 @@ export interface ScheduledTask extends Omit<ScheduledTaskInput, 'enabled'> {
 }
 
 export interface ScheduledTaskRun {
+  name?:string;summary?:string;result?:ProgramResult;stdout?:string;stderr?:string;analysis?:string;finished?:string;
   id: string;
   task_id: string;
   trigger: 'scheduled' | 'manual';

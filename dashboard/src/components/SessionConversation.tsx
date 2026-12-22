@@ -1,3 +1,4 @@
+import {ProgramCard,useProgramMessages} from './ProgramResults';
 import {useConversationArchive} from '../lib/use-conversation-archive';
 import {ConversationBoundary} from './ConversationBoundary';
 import {useConversationSendGuard} from '../lib/use-conversation-send-guard';
@@ -2111,6 +2112,12 @@ export function SessionConversation({
     duplicateImages.size ? displayed.filter(message=>!duplicateImages.has(message.id)) : displayed,
   ), [displayed, duplicateImages]);
   const showKnowledgeChanges = active && canRead && !notificationView && !!session.project_id && session.mode === 'session';
+  const showPrograms=active&&canRead&&!notificationView&&!!session.project_id&&session.mode==='session';
+  const programs=useProgramMessages(session.id,showPrograms);
+  const programRows=useMemo(()=>showPrograms&&!programs.isError?(programs.data?.pages.flatMap(page=>page.messages??[])??[])
+    .sort((a,b)=>a.published_at.localeCompare(b.published_at)):[],[programs.data,showPrograms,programs.isError]);
+  const latestProgram=programRows.at(-1)?.id;
+  useLayoutEffect(()=>{if(latestProgram)followBottom();},[latestProgram,followBottom]);
   const { data: knowledgeUpdates } = useSessionKnowledgeChanges(session.id, agentNativeId(session), session.project_id, showKnowledgeChanges);
   const feedbackNativeId = agentNativeId(session) ?? page?.native_id;
   const showFeedback = active && canRead && !notificationView && session.mode === 'session' && Boolean(feedbackNativeId);
@@ -2776,7 +2783,7 @@ export function SessionConversation({
         </div>
       </div>
     )}
-    {!loading && !holding && canRead && !messages.length && (imported || !archive.items.length) && !channelMessages?.length && (
+    {!loading && !holding && canRead && !programRows.length && !messages.length && (imported || !archive.items.length) && !channelMessages?.length && (
       <div className="session-chat-empty">
         {imported ? <p>已从 {imported.source_label} 切换到 {controls?.agent?.label}，{imported.history_bytes
           ? `已带入${imported.mode==='full'?'完整':'简要'}历史。` : '当前会话为空。'}</p> : <>
@@ -2805,8 +2812,24 @@ export function SessionConversation({
   // Keep live and archived messages under the same parent so a completed
   // diagram does not fall back to its loading placeholder during the swap.
   const feed: ReactNode[] = [];
+  // Merge only at render time. Program output never enters native history or brief context.
+  let programIndex=0;
+  if(showPrograms&&programs.hasNextPage)feed.push(<button type="button" key="older-programs" disabled={programs.isFetchingNextPage}
+    onClick={()=>void programs.fetchNextPage()}>加载更早的程序结果</button>);
+  const appendPrograms=(until:number)=>{
+    while(programIndex<programRows.length&&Date.parse(programRows[programIndex].published_at)<=until){
+      const run=programRows[programIndex++];
+      feed.push(<ProgramCard key={'program-'+run.id} run={run} manage={canWrite}
+        onQuote={canEditDraft&&!sending&&!questionActive?text=>{
+          changeDraft((draftRef.current?draftRef.current+'\n':'')+text);
+          readingRoot.current?.querySelector<HTMLElement>('.session-chat-editor')?.focus({preventScroll:true});
+        }:undefined}/>);
+    }
+  };
   const appendRows = (rows: TranscriptRow[], archived = false, frozen = false) => {
     for (const row of rows) {
+      if(row.message?.timestamp)appendPrograms(Date.parse(row.message.timestamp));
+      if(!frozen&&row.key.startsWith('pending-'))appendPrograms(Infinity);
       const archiveItem = archived && row.message;
       feed.push(<div key={row.key} inert={frozen} data-archive-item={archiveItem ? '' : undefined}
         style={archiveItem ? undefined : {display:'contents'}}>{row.node}</div>);
@@ -2826,6 +2849,7 @@ export function SessionConversation({
     feed.push(latestBoundary);
     appendRows(live);
   }
+  appendPrograms(Infinity);
   const pendingSince=holding?.startedAt??preparing??nativePending;
   useLayoutEffect(()=>{
     if(pendingSince && active) followBottom();

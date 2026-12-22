@@ -1,3 +1,6 @@
+import {programRoot,programSchema,prepareProgram,stopProgram,type Program} from '../services/program-execution.js';
+import {programFeed} from '../services/program-results.js';
+import {scheduleBusy} from '../services/scheduled-task-runner.js';
 import {assertEnvironmentUse} from '../services/agents/environment-access.js';
 import {readEngineModelsForEnvironment} from '../services/agents/codex/controls.js';
 import type {ModelPreference} from '../services/agents/types.js';
@@ -16,6 +19,7 @@ import {isSessionRecordDeleting} from '../services/session-manager.js';
 import {isSessionTabHidden} from '../services/session-tabs.js';
 
 interface ScheduledTaskInput {
+  program?: Program|null;
   project_id: string | null;
   name: string;
   prompt: string;
@@ -63,6 +67,7 @@ function validateRawInput(raw: unknown): string | null {
   for (const key of ['enabled', 'stop_on_target_unavailable']) {
     if (value[key] !== undefined && typeof value[key] !== 'boolean') return `${key} 必须是布尔值`;
   }
+  if(value.program!=null&&!programSchema.safeParse(value.program).success)return '程序参数无效，请检查语言、路径、参数及超时时间';
   const pref = value.new_model_preference;
   if (pref !== undefined && pref !== null) {
     if (typeof pref !== 'object' || Array.isArray(pref)) return '模型参数无效';
@@ -83,7 +88,7 @@ function dispatchReason(reason: string | null): string | null {
 }
 
 export function taskResponse(task: ScheduledTaskRow | undefined) {
-  return task && { ...task, stop_reason: dispatchReason(task.stop_reason),
+  return task && { ...task, program:task.program?JSON.parse(task.program):null, stop_reason: dispatchReason(task.stop_reason),
     last_error: dispatchReason(task.last_error), waiting_reason: dispatchReason(task.waiting_reason), daily_pause_reason: dispatchReason(task.daily_pause_reason),
     new_model_preference: task.new_model_preference ? JSON.parse(task.new_model_preference) : null,
     start_conditions: parseTaskConditions(task.start_conditions), daily_stop_conditions: parseTaskConditions(task.daily_stop_conditions) };
@@ -129,6 +134,7 @@ function validateTarget(userId: string, input: ScheduledTaskInput): string | nul
 
 function normalizeInput(raw: Partial<ScheduledTaskInput>, base?: ScheduledTaskRow): ScheduledTaskInput {
   return {
+    program:raw.program!==undefined?raw.program:base?.program?JSON.parse(base.program):null,
     project_id: raw.project_id !== undefined ? raw.project_id : base?.project_id ?? null,
     name: raw.name ?? base?.name ?? '',
     prompt: raw.prompt ?? base?.prompt ?? '',
@@ -161,7 +167,12 @@ function normalizeInput(raw: Partial<ScheduledTaskInput>, base?: ScheduledTaskRo
 
 function validateInput(userId: string, input: ScheduledTaskInput): string | null {
   if (!input.name.trim() || input.name.trim().length > 120) return '任务名称必须为 1–120 个字符';
-  if (!input.prompt.trim() || input.prompt.length > 100_000) return '提示词必须为 1–100000 个字符';
+  if(input.program) {
+    if(input.target_type!=='existing'||!input.project_id)return '程序结果须绑定项目中的现有 agent';
+    if(input.quota_remaining_below)return '程序任务不使用模型额度条件';
+    try {prepareProgram(programRoot(userId,input),input.program);} catch(e){return e instanceof Error?e.message:'程序设置无效';}
+  }
+  if ((!input.program&&!input.prompt.trim()) || input.prompt.length > 100_000) return '提示词必须为 1–100000 个字符';
   if (!scheduleKinds.has(input.schedule_kind)) return '周期类型无效';
   if (input.inactive_policy !== 'resume' && input.inactive_policy !== 'fail') return 'agent 失效策略无效';
   try {
@@ -175,7 +186,7 @@ function validateInput(userId: string, input: ScheduledTaskInput): string | null
   }
   const targetError = validateTarget(userId, input);
   if (targetError) return targetError;
-  if (flattenTaskConditions(input.daily_stop_conditions ?? null).some((condition) => condition.type === 'quota_below') && !targetSupportsQuota(input)) return '所选 Agent 不支持额度条件';
+  if (flattenTaskConditions(input.daily_stop_conditions ?? null).some((condition) => condition.type === 'quota_below') && (input.program||!targetSupportsQuota(input))) return '所选 Agent 不支持额度条件';
   if (input.stop_at != null) {
     const stopAt = Date.parse(input.stop_at);
     if (!Number.isFinite(stopAt)) return '截止时间无效';
@@ -236,14 +247,106 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
     return { tasks: tasks.map(taskResponse) };
   });
 
-  app.get<{ Params: { id: string } }>('/scheduled-tasks/:id/runs', async (req, reply) => {
-    if (!taskForUser(req.params.id, req.user!.id)) return reply.status(404).send({ error: '定时任务不存在' });
-    const runs = getDb().prepare(`
-      SELECT * FROM scheduled_task_runs WHERE task_id = ?
-      ORDER BY started_at DESC LIMIT 50
-    `).all(req.params.id) as Array<{ error: string | null }>;
-    return { runs: runs.map(run => ({ ...run, error: dispatchReason(run.error) })) };
+  app.get<{ Querystring: { session_id: string; before?: string } }>(
+    '/scheduled-tasks/program-results',
+    async (req, reply) => {
+      const user = req.user!.id,
+        id = req.query.session_id,
+        before = Number(req.query.before ?? Number.MAX_SAFE_INTEGER);
+      if (!id || typeof id !== 'string' || !Number.isSafeInteger(before) || before < 1)
+        return reply.code(400).send({ error: '结果查询参数无效' });
+      const task = getDb()
+        .prepare('SELECT * FROM scheduled_tasks WHERE user_id=? AND program IS NOT NULL AND target_session_id=? LIMIT 1')
+        .get(user, id) as ScheduledTaskRow | undefined;
+      if (!task) return { messages: [], before: null };
+      try {
+        programRoot(user, task);
+      } catch {
+        return reply.code(403).send({ error: '无权读取程序结果' });
+      }
+      return programFeed(user, id, before);
+    },
+  );
+
+  app.post<{ Params: { id: string }; Body: { run_id: string } }>('/scheduled-tasks/:id/stop', async (req, reply) => {
+    const task = taskForUser(req.params.id, req.user!.id);
+    if (!task?.program) return reply.code(404).send({ error: '程序任务不存在' });
+    const id = req.body?.run_id;
+    if (!id || typeof id !== 'string') return reply.code(400).send({ error: '请指定运行记录' });
+    if (
+      !getDb()
+        .prepare("SELECT 1 FROM scheduled_task_runs WHERE task_id=? AND id=? AND status='running'")
+        .get(task.id, id) ||
+      !stopProgram(id)
+    )
+      return reply.code(409).send({ error: '该程序当前未运行' });
+    return { ok: true };
   });
+
+  app.get<{ Params: { id: string; runId: string; index: string } }>(
+    '/scheduled-tasks/:id/files/:runId/:index',
+    async (req, reply) => {
+      const task = taskForUser(req.params.id, req.user!.id);
+      if (!task?.program) return reply.code(404).send({ error: '程序任务不存在' });
+      try {
+        programRoot(req.user!.id, task);
+      } catch {
+        return reply.code(403).send({ error: '无权读取附件' });
+      }
+      const file = getDb()
+        .prepare(
+          `SELECT f.name,f.mime,f.data FROM program_files f JOIN program_results p ON f.run_id=p.run_id
+        WHERE p.task_id=? AND f.run_id=? AND f.idx=?`,
+        )
+        .get(task.id, req.params.runId, req.params.index) as { name: string; mime: string; data: Buffer } | undefined;
+      if (!file) return reply.code(404).send({ error: '文件不存在或已过期' });
+      const disposition = file.mime.startsWith('image/') ? 'inline' : 'attachment';
+      return reply
+        .header('Cache-Control', 'private, no-store')
+        .header('X-Content-Type-Options', 'nosniff')
+        .header('Content-Disposition', disposition + "; filename*=UTF-8''" + encodeURIComponent(file.name))
+        .type(file.mime)
+        .send(file.data);
+    },
+  );
+
+  app.get<{ Params: { id: string }; Querystring: { run_id?: string; offset?: string } }>(
+    '/scheduled-tasks/:id/runs',
+    async (req, reply) => {
+      const task = taskForUser(req.params.id, req.user!.id);
+      if (!task) return reply.status(404).send({ error: '定时任务不存在' });
+      const id = req.query.run_id ?? null,
+        offset = Number(req.query.offset ?? 0);
+      if ((id !== null && typeof id !== 'string') || !Number.isSafeInteger(offset) || offset < 0)
+        return reply.code(400).send({ error: '运行记录查询参数无效' });
+      if (task.program) {
+        try {
+          programRoot(req.user!.id, task);
+        } catch {
+          return reply.code(403).send({ error: '无权读取程序结果' });
+        }
+      }
+      const runs = getDb()
+        .prepare(
+          `SELECT r.*,p.name,p.finished,p.analysis,
+        CASE WHEN @id IS NULL THEN json_extract(p.result,'$.summary') END summary,
+        CASE WHEN @id IS NOT NULL THEN p.result END result,
+        CASE WHEN @id IS NOT NULL THEN p.stdout END stdout,
+        CASE WHEN @id IS NOT NULL THEN p.stderr END stderr FROM scheduled_task_runs r
+        LEFT JOIN program_results p ON p.run_id=r.id
+        WHERE r.task_id=@task AND (@id IS NULL OR r.id=@id)
+        ORDER BY r.started_at DESC,r.rowid DESC LIMIT 50 OFFSET @offset`,
+        )
+        .all({ id, task: task.id, offset }) as Array<{ error: string | null; result: string | null }>;
+      return {
+        runs: runs.map((run) => ({
+          ...run,
+          result: run.result ? JSON.parse(run.result) : undefined,
+          error: dispatchReason(run.error),
+        })),
+      };
+    },
+  );
 
   app.post<{ Body: ScheduledTaskInput }>('/scheduled-tasks', async (req, reply) => {
     const rawError = validateRawInput(req.body);
@@ -263,8 +366,8 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
         id, user_id, project_id, name, prompt, schedule_kind, schedule_value, timezone,
         target_type, target_session_id, new_mode, new_cli_type, new_environment_id, new_model_preference,
         inactive_policy, stop_at, daily_stop_time, daily_stop_at, daily_start_time, daily_end_time, start_conditions, daily_stop_conditions, condition_unmet_policy, max_successful_runs, quota_remaining_below,
-        max_consecutive_failures, stop_on_target_unavailable, enabled, next_run_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        max_consecutive_failures, stop_on_target_unavailable, enabled, next_run_at, program
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
       req.user!.id,
@@ -294,7 +397,7 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
       input.max_consecutive_failures ?? null,
       input.target_type === 'existing' && input.stop_on_target_unavailable ? 1 : 0,
       input.enabled ? 1 : 0,
-      nextRun,
+      nextRun, input.program?JSON.stringify(input.program):null,
     );
     scheduledTasksChanged(req.user!.id);
     return { ok: true, task: taskResponse(taskForUser(id, req.user!.id)) };
@@ -306,7 +409,10 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
     const rawError = validateRawInput(req.body);
     if (rawError) return reply.status(400).send({ error: rawError });
     const input = normalizeInput(req.body || {}, current);
-    const pausing = current.project_id === null && req.body.enabled === false && Object.keys(req.body).length === 1;
+    if (!!current.program!==!!input.program || current.program&&(current.project_id!==input.project_id||current.target_session_id!==input.target_session_id))
+      return reply.code(400).send({error:'如需更改执行方式或程序结果归属，请新建任务'});
+    const pausing = (current.project_id === null || !!current.program) && req.body.enabled === false && Object.keys(req.body).length === 1;
+    if(current.program&&!pausing&&scheduleBusy(current.id))return reply.code(409).send({error:'程序正在执行，请先停止或等待结束'});
     const error = pausing ? null : validateInput(req.user!.id, input);
     if (error) return reply.status(400).send({ error });
     const scheduleChanged = input.schedule_kind !== current.schedule_kind
@@ -334,7 +440,7 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
     const restartingStoppedTask = !!input.enabled && !current.enabled && !!current.stopped_at;
     getDb().prepare(`
       UPDATE scheduled_tasks SET
-        project_id = ?, name = ?, prompt = ?, schedule_kind = ?, schedule_value = ?, timezone = ?,
+        program = ?, project_id = ?, name = ?, prompt = ?, schedule_kind = ?, schedule_value = ?, timezone = ?,
         target_type = ?, target_session_id = ?, new_mode = ?, new_cli_type = ?, new_environment_id = ?, new_model_preference = ?,
         inactive_policy = ?, stop_at = ?, daily_stop_time = ?, daily_stop_at = ?, daily_start_time = ?, daily_end_time = ?,
         start_conditions = ?, daily_stop_conditions = ?, condition_unmet_policy = ?,
@@ -345,7 +451,7 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
         updated_at = datetime('now')
       WHERE id = ? AND user_id = ?
     `).run(
-      input.project_id,
+      input.program?JSON.stringify(input.program):null, input.project_id,
       input.name.trim(),
       input.prompt,
       input.schedule_kind,
@@ -387,6 +493,7 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.delete<{ Params: { id: string } }>('/scheduled-tasks/:id', async (req, reply) => {
+    if(taskForUser(req.params.id,req.user!.id)?.program&&scheduleBusy(req.params.id))return reply.code(409).send({error:'程序正在执行，请先停止或等待结束'});
     const result = getDb().prepare('DELETE FROM scheduled_tasks WHERE id = ? AND user_id = ?')
       .run(req.params.id, req.user!.id);
     if (!result.changes) return reply.status(404).send({ error: '定时任务不存在' });

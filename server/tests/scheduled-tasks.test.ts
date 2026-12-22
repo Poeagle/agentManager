@@ -89,6 +89,210 @@ describe('scheduled task API', () => {
     vi.restoreAllMocks();
   });
 
+  async function program(program: Record<string, unknown>, agent = 'claude') {
+    getDb()
+      .prepare(
+        "INSERT OR IGNORE INTO sessions (id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES ('monitor','project-1','Work','running','session',?,?)",
+      )
+      .run(agent, ownerId);
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/scheduled-tasks',
+      headers: { cookie },
+      payload: {
+        project_id: 'project-1',
+        name: 'Monitor',
+        schedule_kind: 'interval',
+        schedule_value: '5',
+        timezone: 'UTC',
+        target_type: 'existing',
+        target_session_id: 'monitor',
+        enabled: false,
+        program: { runtime: 'python', ...program },
+      },
+    });
+    expect(created.statusCode, created.body).toBe(200);
+    const id = created.json().task.id,
+      base = '/api/scheduled-tasks/' + id;
+    const request = (path: string, method: 'GET' | 'POST' = 'GET', payload?: object, credentials = cookie) =>
+      app.inject({ url: base + path, method, headers: { cookie: credentials }, payload });
+    const run = async () => (await request('/run', 'POST')).json().run;
+    const feed = async () =>
+      (await app.inject({ url: '/api/scheduled-tasks/program-results?session_id=monitor', headers: { cookie } })).json()
+        .messages;
+    return { id, base, request, run, feed };
+  }
+
+  it.each(['claude', 'codex'])('runs a project program for %s without dispatching any model input', async (agent) => {
+    const { request, run, feed } = await program(
+      {
+        source: `import sys,json,os
+assert "SSH_AUTH_SOCK" not in os.environ
+open("file.txt","w").write(sys.argv[1])
+print(json.dumps(dict(version=1,summary="report",level="warning",content=[dict(type="file",path="file.txt"),dict(type="file",path="/etc/hosts")])))`,
+        args: ['a b; echo x'],
+      },
+      agent,
+    );
+    const receipt = await run();
+    const detail = (await request('/runs?run_id=' + receipt.runId)).json().runs[0];
+    expect(receipt.status, JSON.stringify(detail)).toBe('success');
+    expect(detail.result).toMatchObject({
+      exit_code: 0,
+      level: 'warning',
+      content: [{ type: 'file' }, { type: 'text' }],
+    });
+    expect(await feed()).toMatchObject([{ id: receipt.runId, name: 'Monitor', result: { summary: 'report' } }]);
+    const path = '/files/' + receipt.runId + '/0';
+    expect((await request(path)).body).toBe('a b; echo x');
+    const other = 'agentmanager_session=' + createAuthSession(otherId);
+    for (const url of ['/runs', path]) expect((await request(url, 'GET', undefined, other)).statusCode).toBe(404);
+    expect(manager.spawnSession).not.toHaveBeenCalled();
+    expect(manager.writeToSession).not.toHaveBeenCalled();
+    expect(manager.getSession).not.toHaveBeenCalled();
+    setProjectToolAccess({
+      projectId: 'project-1',
+      userId: ownerId,
+      canTerminal: false,
+      canSession: true,
+      sessionClients: [agent],
+      grantedBy: otherId,
+    });
+    expect((await request('/runs')).statusCode).toBe(403);
+    expect((await run()).status).toBe('failed');
+  });
+
+  it('distinguishes normal exit, failure, timeout and intentional stop', async () => {
+    const task = await program({ runtime: 'shell', source: 'echo failure >&2; exit 7' });
+    expect(await task.run()).toMatchObject({ status: 'failed' });
+    expect(await task.feed()).toMatchObject([{ result: { exit_code: 7 } }]);
+    const slow = await program({ runtime: 'shell', source: 'sleep 30 & wait', timeout: 1 });
+    expect(await slow.run()).toMatchObject({ status: 'failed', error: '执行超时' });
+    const accepted = await slow.request('/run?background=true', 'POST');
+    const run_id = accepted.json().run.runId;
+    expect((await slow.request('/run', 'POST')).statusCode).toBe(409);
+    expect(
+      (await slow.request('/stop', 'POST', { run_id }, 'agentmanager_session=' + createAuthSession(otherId))).statusCode,
+    ).toBe(404);
+    expect((await slow.request('/stop', 'POST', { run_id })).statusCode).toBe(200);
+    await vi.waitFor(async () => expect((await slow.request('/runs')).json().runs[0].status).toBe('stopped'));
+  });
+  it('folds consecutive healthy checks, retains anomalies, recovery and full receipts', async () => {
+    const task = await program({ runtime: 'node', source: "console.log('healthy')", display: 'merge' });
+    await task.run();
+    await task.run();
+    expect(await task.feed()).toMatchObject([{ result: { totals: { count: 2 }, summary: 'healthy' } }]);
+    for (const level of ['warning', 'info']) {
+      const changed = await app.inject({
+        method: 'PATCH',
+        url: task.base,
+        headers: { cookie },
+        payload: {
+          program: {
+            runtime: 'node',
+            source: 'console.log(JSON.stringify({version:1,level:"' + level + '"}))',
+            display: 'merge',
+          },
+        },
+      });
+      expect(changed.statusCode).toBe(200);
+      await task.run();
+    }
+    expect(await task.feed()).toMatchObject([
+      { result: { recovery: true } },
+      { result: { level: 'warning' } },
+      { result: { summary: 'healthy' } },
+    ]);
+    expect((await task.request('/runs')).json().runs.length).toBe(4);
+  });
+
+  it.each(['claude', 'codex'])(
+    'only forwards an opted-in program signal once to %s, retaining the independent exit status',
+    async (agent) => {
+      const task = await program(
+        {
+          runtime: 'shell',
+          source: `echo '{"trigger_agent":true,"summary":"review-123"}'`,
+          analyze: 'signal',
+          notify: 'always',
+        },
+        agent,
+      );
+      const db = getDb(),
+        native = '019ff001-1111-7111-8111-111111111111';
+      db.prepare("UPDATE sessions SET native_session_id=? WHERE id='monitor'").run(native);
+      manager.getSession.mockImplementation((id) => db.prepare('SELECT * FROM sessions WHERE id=?').get(id));
+      const submit = vi
+        .spyOn(getAgent(agent).input, 'submit')
+        .mockResolvedValueOnce('queued')
+        .mockRejectedValueOnce(new AgentQueueOccupiedError());
+      const first = await task.run();
+      expect(first.status).toBe('success');
+      expect(submit).toHaveBeenCalledTimes(1);
+      expect(submit.mock.calls[0][1]).toContain(first.runId);
+      expect((await task.feed())[0].analysis).toBe('分析已排队');
+      expect(db.prepare('SELECT body FROM notifications WHERE user_id=?').get(ownerId)).toMatchObject({
+        body: 'review-123',
+      });
+      expect((await task.run()).status).toBe('success');
+      expect((await task.feed())[0].analysis).toContain('未发送');
+      expect(manager.newSessionConversation).not.toHaveBeenCalled();
+      expect(submit).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('filters silent and healthy checks, releases a single digest at the local boundary and rejects path traversal', async () => {
+    const silent = await program({ source: 'print("hidden")', display: 'silent' });
+    const alert = await program({ source: 'print("ok")', display: 'alerts' });
+    const digest = await program({ source: 'print("hourly")', display: 'digest' });
+    for (const task of [silent, alert, digest, digest]) expect((await task.run()).status).toBe('success');
+    expect(await digest.feed()).toEqual([]);
+    const row = getDb().prepare('SELECT visible_at FROM program_results WHERE visible_at IS NOT NULL').get() as {
+      visible_at: string;
+    };
+    expect(new Date(row.visible_at).getUTCMinutes()).toBe(0);
+    getDb()
+      .prepare("UPDATE program_results SET visible_at='2020-01-01T00:00:00.000Z' WHERE visible_at IS NOT NULL")
+      .run();
+    expect(await digest.feed()).toMatchObject([{ result: { digest: true, totals: { count: 2 } } }]);
+    for (const script of ['../escape.py', '/etc/hosts']) {
+      expect(
+        (
+          await app.inject({
+            method: 'PATCH',
+            url: silent.base,
+            headers: { cookie },
+            payload: { program: { runtime: 'python', script } },
+          })
+        ).statusCode,
+      ).toBe(400);
+    }
+    expect((await silent.request('/runs')).json().runs[0].summary).toBe('hidden');
+  });
+
+  it('executes a saved script with its working directory and advances overlapping scheduled occurrences', async () => {
+    const { mkdirSync, writeFileSync } = await import('node:fs');
+    const root = (getDb().prepare("SELECT path FROM projects WHERE id='project-1'").get() as { path: string }).path;
+    mkdirSync(root + '/reports');
+    writeFileSync(root + '/check.py', 'import os,time; time.sleep(0.25); print(os.path.basename(os.getcwd()))');
+    const task = await program({ script: 'check.py', cwd: 'reports' });
+    const now = Date.now();
+    getDb()
+      .prepare('UPDATE scheduled_tasks SET next_run_at=?,enabled=1 WHERE id=?')
+      .run(new Date(now - 1000).toISOString(), task.id);
+    await tickScheduledTasks(now);
+    await tickScheduledTasks(now + 300000);
+    await vi.waitFor(async () => expect(await task.feed()).toMatchObject([{ result: { summary: 'reports' } }]), {
+      timeout: 3000,
+    });
+    expect(
+      (await task.request('/runs'))
+        .json()
+        .runs.map((r: { status: string }) => r.status)
+        .sort(),
+    ).toEqual(['skipped', 'success']);
+  });
+
   it('returns a durable manual receipt while the Agent is still starting', async () => {
     const created=await app.inject({method:'POST',url:'/api/scheduled-tasks',headers:{cookie},payload:{
       project_id:'project-1',name:'Manual background',prompt:'inspect',schedule_kind:'daily',schedule_value:'09:00',timezone:'UTC',

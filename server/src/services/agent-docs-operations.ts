@@ -15,6 +15,9 @@ function operations(category: string, rows: readonly Row[]) {
 // This augments the external API contract with workflows served by the dashboard.
 // Keep endpoint IDs exact so new routes require an explicit review of their boundary.
 const entries = [
+  ...operations('定时程序',[
+    ['GET /api/scheduled-tasks/:id/files/:runId/:index','下载程序结果附件','Use the task ID, run ID and file index with the authenticated binary transport.','http'],
+  ]),
   ...operations('身份与凭据', [
     ['GET /api/auth/status', '查看平台初始化和登录状态'],
     ['GET /api/auth/me', '确认当前平台用户身份'],

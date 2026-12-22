@@ -102,6 +102,7 @@ export function featureRequirement(method: string, path: string) {
   if (familyFeature) features.push(familyFeature);
   let level: PermissionLevel = ['GET','HEAD','WS'].includes(method) ? 'read' : method === 'DELETE' ? 'delete' : 'write';
   if (family === 'projects' && sub === 'access') features.pop();
+  if(family==='scheduled-tasks'&&sub==='files') features.push('files','file_transfer');
   if (family === 'terminal') {
     features.push('sessions');
     level = 'write';
@@ -132,7 +133,7 @@ export function featureRequirement(method: string, path: string) {
     if (sub === 'tab-usage' || detail?.startsWith('usage-')) features.push('usage');
     if (action === 'records' && sub === 'ended') level = 'delete';
   }
-  if (family === 'scheduled-tasks' && sub === 'run') features.push('scheduled_run');
+  if (family === 'scheduled-tasks' && (sub === 'run'||sub==='stop')) features.push('scheduled_run');
   if (family === 'knowledge' && action === 'access') features.push('knowledge_access');
   if (family === 'prompt-enhancer' && action === 'enhance') features.splice(0,1,'prompt_enhance');
   if (family === 'platform-ai') {

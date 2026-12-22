@@ -805,7 +805,8 @@ export class PlatformAiWorker {
         personalId??=resolved.personalId;
         destination=this.deliveryDestination(item);
       }
-      const evaluatesReport = !metadata.outbound_image && (isProjectNotice || isHandoffNotice || !!task) && nativeChannelConversation(destination.conversation);
+      const programSummary=isProjectNotice&&projectEvent==='program';
+      const evaluatesReport = !programSummary && !metadata.outbound_image && (isProjectNotice || isHandoffNotice || !!task) && nativeChannelConversation(destination.conversation);
       let resultReadOnWeb = false;
       const skipNotice=()=>{
         if(isProjectNotice && completionBindingChanged(completion)){cancel('结果所属对话已变更');return true;}
@@ -892,7 +893,7 @@ export class PlatformAiWorker {
         await transport.sendImage(destination.projectRecipient?.chat_id||destination.conversation.external_chat_id,image.media_id);
       }else if(destination.channel){
         let body=reportedBody;
-        if(destination.channel.kind==='wecom_bot'){
+        if(!programSummary&&destination.channel.kind==='wecom_bot'){
           body=await prepareOutboundImages({...item,content:body},destination.conversation.user_id,destination.projectPath);
           destination=this.deliveryDestination(item);
         }

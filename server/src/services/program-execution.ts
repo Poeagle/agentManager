@@ -1,0 +1,348 @@
+import { spawn } from 'node:child_process';
+import { existsSync, closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
+import { isAbsolute, relative, resolve } from 'node:path';
+import { z } from 'zod';
+import { userCanUseSessionTool, userCanUseToolForProject } from '../auth.js';
+import { getDb } from '../db/index.js';
+
+const pathField = z
+  .string()
+  .trim()
+  .min(1)
+  .max(1024)
+  .regex(/^[^\0]+$/);
+export const programSchema = z.strictObject({
+  runtime: z.enum(['python', 'node', 'shell']),
+  script: pathField.optional().describe('Project-relative script path. Use either script or source.'),
+  source: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64000)
+    .regex(/^[^\0]+$/)
+    .optional()
+    .describe('Inline source, executed without an interactive terminal.'),
+  interpreter: pathField.optional().describe('Project-relative interpreter, e.g. .venv/bin/python'),
+  cwd: pathField.optional(),
+  args: z
+    .array(
+      z
+        .string()
+        .max(2048)
+        .regex(/^[^\0]*$/),
+    )
+    .max(64)
+    .optional(),
+  timeout: z.number().int().min(1).max(3600).optional(),
+  display: z.enum(['each', 'merge', 'alerts', 'digest', 'silent']).optional(),
+  period: z.enum(['hour', 'day']).optional(),
+  channel_notify: z
+    .boolean()
+    .optional()
+    .describe('Also deliver the summary to authorized project completion subscriptions.'),
+  notify: z.enum(['never', 'alerts', 'always']).optional(),
+  analyze: z.enum(['never', 'alerts', 'signal', 'always']).optional(),
+});
+export type Program = z.infer<typeof programSchema>;
+export interface ProgramTarget {
+  project_id: string | null;
+  target_session_id?: string | null;
+}
+
+export function programRoot(user: string, target: ProgramTarget) {
+  const id = target.target_session_id;
+  const project =
+    target.project_id &&
+    id &&
+    (getDb()
+      .prepare(
+        `
+    SELECT p.path FROM projects p JOIN sessions s ON p.id=s.project_id
+    WHERE p.id=? AND s.id=? AND s.created_by_user_id=? AND s.mode='session'
+  `,
+      )
+      .get(target.project_id, id, user) as { path: string } | undefined);
+  if (
+    !project ||
+    !id ||
+    !userCanUseToolForProject(user, target.project_id, 'terminal') ||
+    !userCanUseSessionTool(user, id, '', 'session', 'write')
+  )
+    throw Error('需要项目终端执行权限和本人可写的项目会话');
+  return project.path;
+}
+
+function inside(root: string, file: string) {
+  const rel = relative(root, file);
+  if (rel === '..' || rel.startsWith('../') || isAbsolute(rel)) throw Error('路径必须位于项目内');
+  return rel;
+}
+
+function projectPath(root: string, path: string, dir = false) {
+  if (isAbsolute(path)) throw Error('请使用项目相对路径');
+  const full = resolve(root, path);
+  inside(root, full);
+  try {
+    inside(root, realpathSync(full));
+    if (dir ? statSync(full).isDirectory() : statSync(full).isFile()) return full;
+  } catch {
+    /* do not expose host paths */
+  }
+  throw Error(dir ? '工作目录不存在或超出项目' : '脚本不存在或超出项目');
+}
+
+export function prepareProgram(root: string, config: Program) {
+  root = realpathSync(root);
+  if (root === '/') throw Error('程序工作目录必须在独立项目内');
+  if (process.platform !== 'linux' || !existsSync('/usr/bin/bwrap')) throw Error('程序任务需要 Linux 和 bubblewrap');
+  if (!!config.script === !!config.source) throw Error('请选择一个项目脚本或填写一段代码');
+  const cwd = projectPath(root, config.cwd || '.', true);
+  const file = config.script && projectPath(root, config.script);
+  // Interpreter symlinks in a virtual environment are resolved inside the sandbox.
+  const interpreter = config.interpreter;
+  if (interpreter && (isAbsolute(interpreter) || !inside(root, resolve(root, interpreter))))
+    throw Error('解释器需为项目相对路径');
+  const command = interpreter
+    ? resolve(root, interpreter)
+    : { python: 'python3', node: 'node', shell: 'bash' }[config.runtime];
+  const args = file
+    ? [file]
+    : config.runtime === 'node'
+      ? ['-e', config.source!, '--']
+      : config.runtime === 'shell'
+        ? ['-c', config.source!, 'program']
+        : ['-c', config.source!];
+  return { cwd, command, args: [...args, ...(config.args ?? [])] };
+}
+
+const cell = z.union([z.string(), z.number(), z.boolean(), z.null()]);
+const block = z.discriminatedUnion('type', [
+  z.object({ type: z.enum(['text', 'markdown', 'code', 'log']), text: z.string(), language: z.string().optional() }),
+  z.object({
+    type: z.literal('table'),
+    columns: z.array(z.string()).max(64),
+    rows: z.array(z.array(cell).max(64)).max(500),
+  }),
+  z.object({
+    type: z.literal('metrics'),
+    items: z.array(z.object({ label: z.string(), value: cell, unit: z.string().optional() })).max(50),
+  }),
+  z
+    .object({
+      type: z.literal('chart'),
+      labels: z.array(z.string()).max(200),
+      values: z.array(z.number()).max(200),
+      title: z.string().optional(),
+    })
+    .refine((b) => b.values.length === b.labels.length),
+  z.object({ type: z.enum(['file', 'image']), path: pathField, name: z.string().max(200).optional() }),
+]);
+const report = z.object({
+  version: z.literal(1).optional(),
+  summary: z.string().max(1000).optional(),
+  level: z.enum(['info', 'success', 'warning', 'error']).optional(),
+  content: z.array(block).max(40).optional(),
+  trigger_agent: z.boolean().optional(),
+  data: z.unknown().optional(),
+});
+export interface Snapshot {
+  name: string;
+  bytes: Buffer;
+  mime: string;
+}
+function snapshot(root: string, cwd: string, path: string, name: string | undefined, remaining: number): Snapshot {
+  if (isAbsolute(path)) throw Error();
+  const full = realpathSync(resolve(cwd, path));
+  inside(root, full);
+  const fd = openSync(full, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    inside(root, realpathSync('/proc/self/fd/' + fd));
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size > remaining) throw Error();
+    const bytes = Buffer.alloc(stat.size);
+    if (readSync(fd, bytes, 0, stat.size, 0) !== stat.size) throw Error();
+    const head = bytes.subarray(0, 12).toString('hex');
+    const mime = head.startsWith('89504e470d0a1a0a')
+      ? 'image/png'
+      : head.startsWith('ffd8ff')
+        ? 'image/jpeg'
+        : head.startsWith('47494638')
+          ? 'image/gif'
+          : /^52494646.{8}57454250/.test(head)
+            ? 'image/webp'
+            : 'application/octet-stream';
+    return { name: (name || full.split('/').pop() || 'download').replace(/[\x00-\x1f/\\]/g, '_'), bytes, mime };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function parseOutput(stdout: string, root: string, cwd: string) {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(stdout);
+  } catch {
+    /* ordinary stdout */
+  }
+  const parsed = report.safeParse(raw);
+  const files: Snapshot[] = [];
+  if (!parsed.success || !Object.keys(parsed.data).length) {
+    const invalid = !!raw && typeof raw === 'object' && 'version' in raw;
+    return {
+      summary: invalid ? '结构化结果格式有误，请查看日志' : stdout.trim().split('\n')[0].slice(0, 200) || '执行完成',
+      level: invalid ? 'warning' : 'info',
+      content:
+        stdout.trim().includes('\n') || stdout.trim().length > 200 ? [{ type: 'text', text: stdout.trim() }] : [],
+      files,
+      trigger_agent: false,
+    };
+  }
+  let remaining = 8 * 1024 * 1024;
+  const result = parsed.data;
+  let incomplete = false;
+  const content: unknown[] = (result.content ?? []).map((b) => {
+    if (!('path' in b)) return b;
+    try {
+      if (files.length >= 12) throw Error();
+      const file = snapshot(root, cwd, b.path, b.name, remaining);
+      remaining -= file.bytes.length;
+      return {
+        type: b.type === 'image' && file.mime.startsWith('image/') ? 'image' : 'file',
+        name: file.name,
+        index: files.push(file) - 1,
+      };
+    } catch {
+      incomplete = true;
+      return { type: 'text', text: '附件不可用，请检查文件路径、大小及权限' };
+    }
+  });
+  if (result.data !== undefined)
+    content.push({ type: 'code', language: 'json', text: JSON.stringify(result.data).slice(0, 32768) });
+  return {
+    summary: result.summary || '执行完成',
+    level: incomplete ? 'warning' : result.level || 'info',
+    content,
+    files,
+    trigger_agent: result.trigger_agent,
+  };
+}
+
+const active = new Map<string, () => void>();
+export function stopProgram(runId: string) {
+  const stop = active.get(runId);
+  stop?.();
+  return !!stop;
+}
+export function shutdownPrograms() {
+  for (const stop of active.values()) stop();
+}
+export interface Execution {
+  summary: string;
+  level: string;
+  content: unknown[];
+  files: Snapshot[];
+  trigger_agent?: boolean;
+  stdout: string;
+  stderr: string;
+  exit_code: number | null;
+  duration_ms: number;
+  failure?: string;
+  cancelled?: boolean;
+}
+export async function executeProgram(runId: string, root: string, config: Program): Promise<Execution> {
+  root = realpathSync(root);
+  const { cwd, command, args } = prepareProgram(root, config);
+  if (active.size >= 8) throw Error('程序并发已达上限');
+  const start = Date.now();
+  // Isolate host files, environment and descendant processes. Never fall back to a login shell.
+  const sandbox = [
+    '--unshare-pid',
+    '--unshare-ipc',
+    '--unshare-uts',
+    '--die-with-parent',
+    '--ro-bind',
+    '/usr',
+    '/usr',
+    ...[
+      'bin',
+      'lib',
+      'lib64',
+      'sbin',
+      'etc/ssl',
+      'etc/hosts',
+      'etc/resolv.conf',
+      'etc/ld.so.cache',
+      'etc/localtime',
+    ].flatMap((p) => ['--ro-bind-try', '/' + p, '/' + p]),
+    '--dev',
+    '/dev',
+    '--proc',
+    '/proc',
+    '--tmpfs',
+    '/tmp',
+    '--bind',
+    root,
+    root,
+    '--chdir',
+    cwd,
+    '--',
+    command,
+    ...args,
+  ];
+  const child = spawn('/usr/bin/bwrap', sandbox, {
+    detached: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp', LANG: 'C.UTF-8', PYTHONUNBUFFERED: '1' },
+  });
+  let failure: string | undefined,
+    cancelled = false;
+  const kill = (reason: string) => {
+    failure ??= reason;
+    if (child.pid)
+      try {
+        process.kill(-child.pid, 'SIGKILL');
+      } catch {
+        child.kill('SIGKILL');
+      }
+  };
+  active.set(runId, () => {
+    cancelled = true;
+    kill('手动停止');
+  });
+  const timer = setTimeout(() => kill('执行超时'), (config.timeout ?? 300) * 1000);
+  const stdout: Buffer[] = [],
+    stderr: Buffer[] = [];
+  let left = 65536;
+  function collect(list: Buffer[], chunk: Buffer) {
+    if (left > 0) list.push(chunk.subarray(0, left));
+    left -= chunk.length;
+    if (left < 0 && !failure) kill('输出超过 64 KiB，较大结果请写入附件');
+  }
+  child.stdout.on('data', (chunk) => collect(stdout, chunk));
+  child.stderr.on('data', (chunk) => collect(stderr, chunk));
+  try {
+    const code = await new Promise<number | null>((done) => {
+      child.once('error', () => {
+        failure = '无法启动程序，请检查 bubblewrap';
+      });
+      child.once('close', done);
+    });
+    const out = Buffer.concat(stdout).toString(),
+      err = Buffer.concat(stderr).toString();
+    if (code !== 0) failure ??= code === null ? '进程异常中止' : '程序退出码 ' + code;
+    const report = parseOutput(out, root, cwd);
+    const result = failure ? { ...report, summary: failure, level: 'error', trigger_agent: false } : report;
+    return {
+      ...result,
+      stdout: out,
+      stderr: err,
+      exit_code: code,
+      duration_ms: Date.now() - start,
+      failure,
+      cancelled,
+    };
+  } finally {
+    clearTimeout(timer);
+    active.delete(runId);
+  }
+}

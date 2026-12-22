@@ -57,3 +57,17 @@ python3 scripts/platform_api.py operation -- "$request_id"
 ```
 
 For `write-scheduled-task` pass the same `create`, `update` or `run` JSON shown by the MCP tool. Inspect `result.status` and the run ID in the returned receipt.
+
+## 定时运行程序与读取结果
+
+在 Linux 有 bubblewrap 的实例中，当前用户需具有项目终端执行权限及本人项目 agent 的写权限。仅在用户要求执行可信程序时创建。结果在该 agent 对话中独立展示，不自动进入模型上下文。指定已有项目 agent，不能绑定 Terminal 或 Channels。以下参数通过 `platform_api.invoke_tool` 传给 `scheduled_tasks`。示例先暂停，手动执行验收通过后再启用。
+
+```json
+{"action":"create","request_id":"program-demo","task":{"name":"项目检查","schedule_kind":"interval","schedule_value":"15","timezone":"Asia/Taipei","enabled":false,"program":{"runtime":"python","source":"print('OK')","timeout":30,"display":"merge","notify":"alerts","analyze":"never"}}}
+```
+
+- 用 `script:"scripts/check.py"` 替代 source 运行项目文件。runtime 可选 python、node、shell（Bash），args 为字符串数组，cwd 和 interpreter 为项目相对路径，可用 .venv/bin/python。程序可写项目文件，允许网络，不继承服务凭据。超时 1–3600 秒，默认 300。同一任务不并发。更新时完整替换 program，执行方式及绑定不可更改。
+- display 可选 each、merge、alerts、digest（period 为 hour 或 day）、silent。notify 可选 never、alerts、always。用户明确指定同步通知时再开启 channel_notify，将同一摘要加入已订阅本项目完成通知的渠道队列，不向渠道发送文件和原始日志。analyze 可选 never、alerts、signal（输出 trigger_agent 为 true）、always。prompt 是可选分析指令。通知和分析默认关闭。
+- stdout 支持普通文本或一个版本 1 的 JSON 对象。示例 `{"version":1,"level":"warning","summary":"负载偏高","content":[{"type":"metrics","items":[{"label":"CPU","value":92,"unit":"%"}]}]}`。支持 text、markdown、code、log 的 text 字段，table 的 columns 与 rows，chart 的 labels 与 values，file 或 image 的工作目录相对 path。输出总计最多 64 KiB，每次最多 12 个附件、合计 8 MiB。
+- `run` 使用 task_id 和新的 request_id，程序返回 running 与 runId。用 `runs` 查近期运行状态。成功表示退出码为零，业务异常看 level，分析派发看 analysis。通过 `platform_api.call` 请求 `GET /api/scheduled-tasks/:id/runs`，path_params.id 指定任务，query.run_id 指定运行，读取 result、stdout、stderr。列表可用 offset 翻页。按“刚才的结果”查询时先用 `GET /api/scheduled-tasks/program-results`，query.session_id 填当前 agent，按 published_at 和任务名定位。附件用带身份的 HTTP GET `/api/scheduled-tasks/:id/files/:runId/:index`，index 取内容项的 index。按任务保留最近 2000 次且总计不超过 64 MiB 的详情和附件。
+- 停止当前程序用 `POST /api/scheduled-tasks/:id/stop` 和 body.run_id，附 request_id。读回 stopped。409 时核对该次是否已结束，停止运行不会暂停后续计划。重启后 unknown 不自动重跑。

@@ -1,3 +1,4 @@
+import {programLabels} from './ProgramResults';
 import { useWorkspaceSessionList } from '../lib/workspace-session-list';
 import { TableActions, TableActionButton } from './table/TableActions';
 import { useTableModel } from './table/use-table-model';
@@ -12,7 +13,7 @@ import { formatScheduledDate, scheduleDescription, scheduledTaskStatus } from '.
 import { ScheduledTaskEditor } from './ScheduledTaskEditor';
 import './ScheduledTasksPanel.css';
 
-function ScheduledRunReceipt({taskId, runId}: {taskId:string; runId:string}) {
+function ScheduledRunReceipt({taskId, runId,program}: {taskId:string; runId:string;program:boolean}) {
   const result = useQuery({
     queryKey:['scheduled-task-runs',taskId], queryFn:() => api.scheduledTasks.runs(taskId),
     refetchInterval:query => {
@@ -22,7 +23,7 @@ function ScheduledRunReceipt({taskId, runId}: {taskId:string; runId:string}) {
   });
   const run = result.data?.runs.find(row => row.id === runId);
   const status = result.error ? '暂时无法核对派发结果'
-    : !run || run.status === 'running' ? '已受理 · 派发中'
+    : program ? programLabels[run?.status??'running'] : !run || run.status === 'running' ? '已受理 · 派发中'
     : {success:'已派发',queued:'已排队',unknown:'派发结果待确认',failed:'派发失败',skipped:'已跳过',stopped:'已停止'}[run.status];
   return <p role="status" className="mt-1 text-[10px]" title={run?.error ?? undefined}>
     {status}{run?.error && ` · ${run.error}`}
@@ -168,8 +169,8 @@ export function ScheduledTasksPanel({
                     <tr key={task.id}>
                       {projects && <td>{scopeLabel(task)}</td>}
                       <td >
-                        <button onClick={() => openEditor(task)} className="block max-w-full truncate text-left font-medium hover:underline" style={{ color: 'var(--accent)' }} title={task.name} aria-label={`查看任务 ${task.name}`}>{task.name}</button>
-                        {manualRuns[task.id] && <ScheduledRunReceipt taskId={task.id} runId={manualRuns[task.id]} />}
+                        <button onClick={() => openEditor(task)} className="block max-w-full truncate text-left font-medium hover:underline" style={{ color: 'var(--accent)' }} title={task.name} aria-label={`查看任务 ${task.name}`}>{task.program?'程序 · ':''}{task.name}</button>
+                        {manualRuns[task.id] && <ScheduledRunReceipt program={!!task.program} taskId={task.id} runId={manualRuns[task.id]} />}
                         {(task.stop_reason || task.last_error || task.waiting_reason || dailyPaused) && <p className="mt-1 truncate text-[10px]" title={task.stop_reason || task.last_error || task.waiting_reason || task.daily_pause_reason || ''} style={{ color: stopped || dailyPaused ? '#f59e0b' : task.last_error ? 'var(--error)' : 'var(--text-muted)' }}>{task.stop_reason || task.last_error || task.waiting_reason || task.daily_pause_reason}</p>}
                       </td>
                       <td ><div className="text-[11px] leading-relaxed">{scheduleDescription(task)}</div><div className="mt-0.5 text-[10px]" style={{ color: 'var(--text-muted)' }}>{task.timezone}</div></td>
