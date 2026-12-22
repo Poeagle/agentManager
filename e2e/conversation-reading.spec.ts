@@ -13,11 +13,14 @@ test('conversation controls share the project toolbar and rich content remains n
   let ordinal=0;const entry=(type:string,payload:unknown)=>JSON.stringify({type,timestamp:new Date(Date.UTC(2026,9,29,10,0,ordinal++)).toISOString(),payload})+'\n';
   const code=`const result = ${JSON.stringify('长代码需要横向滚动'.repeat(20))};\nconsole.log(result);`;
   const wideTable=`| ${Array.from({length:9},(_,i)=>`配置列${i}`).join(' | ')} |\n| ${Array.from({length:9},()=>'---').join(' | ')} |\n| ${Array.from({length:9},()=> '项目配置内容需要独立水平滚动'.repeat(3)).join(' | ')} |`;
+  const fraction = String.raw`\[\frac{\partial R}{\partial D} = E \times A \times L\]`;
+  const wideFormula = `$$${'x + '.repeat(80)}y$$`;
   let fixture='';
   for(let index=1;index<=4;index++){
     fixture+=entry('event_msg',{type:'user_message',message:`问题 ${index}：分析第 ${index} 个部分`});
     const snippet=index===4?'text\n用户输入问题\n    ↓\n匹配评分与候选筛选\n    └── 明确匹配 → 注入调用模板':'ts\n'+code;
-    const answer=`## 第 ${index} 部分\n\n这是 **重点说明**，包含中文、列表与代码。\n\n${'这一段用于验证阅读定位和换行。'.repeat(18)}\n\n### 细节 ${index}\n\n- [x] 已检查\n- [ ] 待处理\n\n\`\`\`${snippet}\n\`\`\`\n\n${wideTable}\n\n[本地说明](README.md)\n\n> 这是一段引用。`;
+    const math = index === 3 ? `${fraction}\n\n${wideFormula}\n\n` : '';
+    const answer=`## 第 ${index} 部分\n\n这是 **重点说明**，包含中文、列表与代码。\n\n${'这一段用于验证阅读定位和换行。'.repeat(18)}\n\n### 细节 ${index}\n\n- [x] 已检查\n- [ ] 待处理\n\n\`\`\`${snippet}\n\`\`\`\n\n${wideTable}\n\n${math}[本地说明](README.md)\n\n> 这是一段引用。`;
     fixture+=entry('response_item',{type:'message',id:`answer-${index}`,role:'assistant',phase:'final_answer',internal_chat_message_metadata_passthrough:{turn_id:`turn-${index}`},content:[{type:'output_text',text:answer}]});
   }
   writeFileSync(log,fixture);
@@ -44,7 +47,22 @@ test('conversation controls share the project toolbar and rich content remains n
     expect((await chat.boundingBox())!.width - (await form.boundingBox())!.width).toBeLessThanOrEqual(32);
     return bounds.width;
   }
+  async function checkMath() {
+    const formulas = feed.locator('.katex-display');
+    await expect(formulas).toHaveCount(2);
+    await page.evaluate(() => document.fonts.ready);
+    await expect(formulas.first().locator('.mfrac')).toBeVisible();
+    expect(await formulas.first().evaluate(node => ({
+      x: node.scrollWidth - node.clientWidth,
+      y: node.scrollHeight - node.clientHeight,
+    }))).toEqual({x: 0, y: 0});
+    expect(await formulas.last().evaluate(node => {
+      node.scrollLeft = 100;
+      return node.scrollLeft;
+    })).toBeGreaterThan(0);
+  }
   const initial = await checkLayout();
+  await checkMath();
   await page.getByRole('button', {name:'收起侧栏',exact:true}).click();
   await expect.poll(async () => (await feed.boundingBox())!.width).toBeGreaterThan(initial + 100);
   await checkLayout();
@@ -71,6 +89,7 @@ test('conversation controls share the project toolbar and rich content remains n
   await expect(flow).toHaveCSS('font-size','13px');
   await expect(answer.locator('.tok-keyword').first()).toHaveCSS('font-size','13px');
   await setFontSize(20);
+  await checkMath();
   await expect(flow).toHaveCSS('font-size','16.25px');
   await setFontSize(14);
   const messages=(await(await page.request.get(`/api/sessions/${session.id}/conversation`)).json()).messages;const last=messages.filter((message:{role:string})=>message.role==='assistant').at(-1);
@@ -81,6 +100,7 @@ test('conversation controls share the project toolbar and rich content remains n
   await nav.getByRole('button',{name:/跳转到第 4 段对话/}).hover();await expect(nav.getByRole('button',{name:'流式新增章节',exact:true})).toBeVisible();
   await page.setViewportSize({width:390,height:844});await checkLayout();await expect(nav).not.toBeVisible();expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await expect(flow).toHaveCSS('font-size','13px');
+  await checkMath();
   await page.screenshot({path:testInfo.outputPath('reading-mobile.png')});
   await page.setViewportSize({width:1280,height:860});await expect(feed).toBeVisible();await checkLayout();
   await nav.getByRole('button',{name:/跳转到第 1 段对话/}).click();await chat.locator('.session-chat-message.assistant').first().getByRole('link',{name:'本地说明'}).click();

@@ -1116,8 +1116,10 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
 .conversation-math .katex-display {
   max-width: 100%;
   overflow-x: auto;
-  padding-block: .2em;
-  margin-block: .4em;
+  overflow-y: hidden;
+  /* Keep the bottom gap inside the scrollport for KaTeX denominator line boxes. */
+  padding-block: .2em .6em;
+  margin-block: .4em 0;
 }
 
 .session-chat-boundary {flex-wrap:nowrap;min-height:20px;line-height:20px;transition:color .18s ease;}
