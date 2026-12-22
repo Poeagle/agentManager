@@ -1,3 +1,5 @@
+import { LastRun, useRunSchedule } from './ScheduledRun';
+import { ScriptPreview } from './ScriptPreview';
 import {ProgramHistory} from './ProgramResults';
 import { ReadingToolButton } from './ReadingToolButton';
 import { useRef, useState } from 'react';
@@ -31,7 +33,7 @@ export function SessionScheduledTasks(props: Props) {
 
 type TaskView =
   | { kind: 'detail' | 'delete'; taskId: string }
-  | { kind: 'edit'; task?: ScheduledTask };
+  | { kind: 'edit'; task?: ScheduledTask; copyFrom?: ScheduledTask; showRuns?: boolean };
 type TaskChange = { task: ScheduledTask; action: 'toggle' | 'delete' };
 
 function SessionScheduledTasksDialog({ session, projectPath, canManage, onNavigate, onClose }: Props & {
@@ -40,6 +42,9 @@ function SessionScheduledTasksDialog({ session, projectPath, canManage, onNaviga
   const client = useQueryClient();
   const projectId = session.project_id ?? undefined;
   const [view, setView] = useState<TaskView | null>(null);
+  const [runError, setRunError] = useState('');
+  const manual = useRunSchedule(setRunError);
+  const [search, setSearch] = useState('');
   const back = useRef<HTMLButtonElement>(null);
   const returnedEdit = useRef<HTMLButtonElement>(null);
   const lastEdited = useRef<string | null>(null);
@@ -65,7 +70,9 @@ function SessionScheduledTasksDialog({ session, projectPath, canManage, onNaviga
       void client.invalidateQueries({queryKey:['scheduled-tasks']});
     },
   });
-  const table = useTableModel(tasks, [
+  const visible = tasks.filter(task => [task.name, task.program?.script, scheduleDescription(task), scheduledTaskStatus(task)]
+    .some(value => value?.toLowerCase().includes(search.trim().toLowerCase())));
+  const table = useTableModel(visible, [
     { key: 'name', title: '任务名称', value: task => task.name },
     { key: 'schedule', title: '执行计划', value: task => `${scheduleDescription(task)} ${task.timezone}` },
     { key: 'state', title: '状态', value: scheduledTaskStatus },
@@ -77,12 +84,16 @@ function SessionScheduledTasksDialog({ session, projectPath, canManage, onNaviga
     : '当前 agent 定时任务';
 
   if (view?.kind === 'edit' && canManage) {
-    return <ScheduledTaskEditor task={view.task} boundSession={session} projectPath={projectPath} onClose={backToList} />;
+    return <ScheduledTaskEditor task={view.task} copyFrom={view.copyFrom} showRuns={view.showRuns} boundSession={session} projectPath={projectPath} onClose={backToList} />;
   }
 
   return <Dialog title={title} size="image" width={sessionScheduleDialogWidth} appearance="manager" onClose={onClose}
     initialFocus={selected ? back : returnedEdit} busy={mutation.isPending}>
-    {!view&&canManage&&session.mode!=='terminal'&&<TableActionButton style={{marginBottom:10}} onClick={()=>setView({kind:'edit'})}>新建定时任务</TableActionButton>}
+    {!view && <div className="mb-3 flex items-center gap-2">
+      {canManage && session.mode !== 'terminal' && <TableActionButton onClick={() => setView({kind:'edit'})}>新建定时任务</TableActionButton>}
+      {(tasks.length > 1 || search) && <input type="search" aria-label="搜索定时任务" className="schedule-search"
+        placeholder="搜索任务或脚本" value={search} onChange={e => setSearch(e.target.value)}/>}
+    </div>}
     {selected ? isDeleting
       ? <div>
         <p className="text-sm leading-relaxed">删除「{selected.name}」也会移除该任务的运行记录。</p>
@@ -93,16 +104,28 @@ function SessionScheduledTasksDialog({ session, projectPath, canManage, onNaviga
         </footer>
       </div>
       : <>
-        <TableActionButton ref={back} style={{ marginBottom: '0.75rem' }} onClick={backToList}>返回任务列表</TableActionButton>
-        {selected.program&&<ProgramHistory taskId={selected.id} manage={canManage}/>}
+        <div className="mb-3 flex flex-wrap gap-2">
+          <TableActionButton ref={back} onClick={backToList}>返回任务列表</TableActionButton>
+          {canManage && <>
+            <TableActionButton onClick={() => setView({kind:'edit',task:selected})}>编辑任务</TableActionButton>
+            <TableActionButton onClick={() => setView({kind:'edit',copyFrom:selected})}>复制任务</TableActionButton>
+            {!selected.program && <TableActionButton onClick={() => setView({kind:'edit',task:selected,showRuns:true})}>执行记录</TableActionButton>}
+          </>}
+        </div>
         <ScheduledTaskDetails task={selected} projectPath={projectPath} onNavigate={onNavigate} />
+        {selected.program && <ProgramHistory taskId={selected.id} manage={canManage}/>}
       </>
-      : <DataTable label="当前 agent 定时任务列表" model={table} fitWidth actions className="session-scheduled-tasks-table"
-        columnWidths={['w-[30%]', '', 'w-[16%]']}
+      : <DataTable label="当前 agent 定时任务列表" model={table} resetPageKey={search} fitWidth actions className="session-scheduled-tasks-table"
+        columnWidths={['w-[27%]', '', 'w-[12%]']}
         loading={list.isPending} error={list.error?.message} onRetry={() => void list.refetch()}
         empty={!table.rows.length} emptyMessage={tasks.length ? '没有匹配的任务' : '此 agent 暂无定时任务'}>
-        {table.rows.map(task => <tr key={task.id}>
-          <td className="break-words" title={task.name}>{task.name}</td>
+        {table.rows.map(task => <tr className="schedule-row" key={task.id}>
+          <td className="break-words" title={task.name}>
+            <div className="font-medium">{task.name}</div>
+            {task.program && <ScriptPreview dialog program={task.program} projectId={task.program.execution_project_id ?? task.project_id ?? undefined}
+              root={task.project_id ? projectPath : undefined}/>}
+            <LastRun task={task} runId={manual.runs[task.id]}/>
+          </td>
           <td className="break-words">
             <div>{scheduleDescription(task)}</div>
             <div className="text-xs text-[var(--text-secondary)]">{task.timezone}</div>
@@ -110,11 +133,17 @@ function SessionScheduledTasksDialog({ session, projectPath, canManage, onNaviga
               下次 {formatScheduledDate(task.next_run_at, task.timezone)}
             </div>}
           </td>
-          <td>{scheduledTaskStatus(task)}</td>
+          <td>
+            <div>{scheduledTaskStatus(task)}</div>
+            {(task.last_error || task.stop_reason || task.waiting_reason || task.daily_pause_reason) &&
+              <p className="line-clamp-2 text-xs text-[var(--text-secondary)]">{task.stop_reason || task.last_error || task.waiting_reason || task.daily_pause_reason}</p>}
+          </td>
           <td><TableActions>
             <TableActionButton aria-label={`查看 ${task.name}`} disabled={mutation.isPending}
               onClick={() => { mutation.reset(); setView({ taskId: task.id, kind: 'detail' }); }}>查看</TableActionButton>
             {canManage && <>
+              <TableActionButton aria-label={`立即执行 ${task.name}`} disabled={manual.submitting.has(task.id) || !!task.stop_reason || mutation.isPending}
+                onClick={() => void manual.runNow(task)}>{manual.submitting.has(task.id) ? '提交中' : '立即执行'}</TableActionButton>
               <TableActionButton ref={lastEdited.current === task.id ? returnedEdit : undefined}
                 aria-label={`编辑 ${task.name}`} disabled={mutation.isPending}
                 onClick={() => {
@@ -130,6 +159,7 @@ function SessionScheduledTasksDialog({ session, projectPath, canManage, onNaviga
           </TableActions></td>
         </tr>)}
       </DataTable>}
+    {runError && !view && <p role="alert" className="text-xs text-[var(--error)]">{runError}</p>}
     {mutation.error && <p role="alert" className="mt-2 text-xs text-[var(--error)]">{mutation.error.message}</p>}
   </Dialog>;
 }
@@ -150,7 +180,8 @@ function ScheduledTaskDetails({ task, projectPath, onNavigate }: {
     {reason && <p className="mb-3 text-sm text-[var(--text-secondary)]">{reason}</p>}
     <div className="border-t border-[var(--border)] pt-3">
       {task.program&&<div className="program-result"><strong>程序执行 · {task.program.runtime}</strong>
-        <pre>{task.program.script||task.program.source}</pre></div>}
+        <ScriptPreview program={task.program} projectId={task.program.execution_project_id ?? task.project_id ?? undefined}
+          root={task.project_id ? projectPath : undefined}/></div>}
       {task.prompt&&<h3 className="mb-2 text-sm font-medium">提示词</h3>}
       <ConversationMarkdown content={task.prompt} messageId={`scheduled-plan:${task.id}`}
         projectId={task.project_id} projectPath={projectPath} onNavigate={onNavigate} />

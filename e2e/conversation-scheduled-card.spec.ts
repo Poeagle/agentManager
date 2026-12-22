@@ -124,8 +124,13 @@ for (const agent of ['codex', 'claude']) {
       await scheduleRow.getByRole('button', { name: '编辑 项目 agent 巡检计划' }).click();
       const scheduleEditor = page.getByRole('dialog', { name: '编辑定时任务' });
       await scheduleEditor.getByLabel('任务名称').fill('已更新的项目巡检');
+      await scheduleEditor.getByLabel('执行周期').selectOption('weekly');
+      await scheduleEditor.getByRole('button', { name: '周末' }).click();
+      await scheduleEditor.getByRole('button', { name:'添加时间' }).click();
+      await scheduleEditor.getByLabel('每周执行时间 2').fill('16:45');
       await scheduleEditor.getByRole('button', { name: '保存更改' }).click();
       await expect(schedules.getByRole('row').filter({ hasText: '已更新的项目巡检' })).toContainText('已暂停');
+      await expect(schedules).toContainText('每周六、日 09:00、16:45');
       await page.keyboard.press('Escape');
       await expect(chat.getByText('已更新的项目巡检', { exact: true })).toHaveCount(0);
       const handoffCard = chat.getByRole('button', { name: /^开发 A/ });
@@ -261,7 +266,6 @@ for (const agent of ['codex', 'claude']) {
       const create=page.getByRole('dialog',{name:'新建定时任务'});
       await create.getByLabel('任务名称').fill('自动检查');
       await create.getByLabel('执行方式').selectOption('program');
-      await create.getByRole('tab',{name:'程序与结果'}).click();
       await create.getByLabel('程序来源').selectOption('source');
       await create.getByLabel('程序代码').fill(`import json
 print(json.dumps({"version":1,"level":"warning","summary":"指标预警","content":[{"type":"table","columns":["指标","值"],"rows":[["CPU",94]]},{"type":"chart","labels":["A","B"],"values":[1,2]}]},ensure_ascii=False))`);

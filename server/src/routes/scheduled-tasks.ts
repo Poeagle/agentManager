@@ -11,7 +11,7 @@ import {FastifyPluginAsync} from 'fastify';
 import {nanoid} from 'nanoid';
 import {getDb} from '../db/index.js';
 import {userCanUseToolForProject,userOwnsProject} from '../auth.js';
-import {nextScheduledAt,validateSchedule,validateDailyWindow,type ScheduleKind} from '../services/schedule.js';
+import {nextScheduledAt,parseClock,validateSchedule,validateDailyWindow,type ScheduleKind} from '../shared/schedule.js';
 import {flattenTaskConditions,parseTaskConditions,validateTaskConditions,type TaskConditionGroup} from '../services/scheduled-task-conditions.js';
 import {runScheduledTask,scheduledTasksChanged,type ScheduledInactivePolicy,type ScheduledNewMode,type ScheduledTargetType,type ScheduledTaskRow,} from '../services/scheduled-task-runner.js';
 
@@ -176,7 +176,7 @@ function validateInput(userId: string, input: ScheduledTaskInput): string | null
   if (!scheduleKinds.has(input.schedule_kind)) return '周期类型无效';
   if (input.inactive_policy !== 'resume' && input.inactive_policy !== 'fail') return 'agent 失效策略无效';
   try {
-    validateSchedule(input.schedule_kind, input.schedule_value, input.timezone);
+    input.schedule_value = validateSchedule(input.schedule_kind, input.schedule_value, input.timezone);
     validateDailyWindow(input.schedule_kind, input);
     validateTaskConditions(input.start_conditions, input.timezone, 'start', input.target_type === 'existing');
     validateTaskConditions(input.daily_stop_conditions, input.timezone, 'stop', input.target_type === 'existing');
@@ -194,7 +194,7 @@ function validateInput(userId: string, input: ScheduledTaskInput): string | null
   }
   if (input.daily_stop_time != null) {
     try {
-      validateSchedule('daily', input.daily_stop_time, input.timezone);
+      parseClock(input.daily_stop_time);
     } catch {
       return '每日停止时间必须是有效的 HH:mm 时间';
     }

@@ -22,11 +22,13 @@ Use [`platform_api.invoke_tool`](mcp.md#按需加载工具) with `tool:"schedule
     "name": "Check project status",
     "prompt": "Summarize the current project status.",
     "schedule_kind": "daily",
-    "schedule_value": "09:00",
+    "schedule_value": "09:00,13:30,17:00",
     "timezone": "Asia/Taipei"
   }
 }
 ```
+
+同一任务每天执行多次时，只建一条计划。每天用 `09:00,13:30,17:00`，每周一至五用 `1,2,3,4,5@09:00,13:30,17:00`（周日为 0）。每个选中日共用 1–40 个不重复的 HH:mm 时间，按任务时区升序执行。修改时间时用 `update` 传完整的新 `schedule_value`，保留任务 ID 和历史。已有的开始和停止条件仍生效，单个条件的时间只填一个 HH:mm。
 
 To target a specific Channels session use its `session_id` from the Channels directory as `task.target_session_id`. Omit `task.project_id` or use `null` when creating a Channels task. For an existing project agent use its `target_session_id` with the matching project ID. When changing scope in an update send both fields. To create a project agent on each run set `task.target_type` to `new` and supply a project explicitly when outside a project agent.
 

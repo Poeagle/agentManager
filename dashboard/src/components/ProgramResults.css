@@ -113,3 +113,23 @@
   accent-color: var(--accent);
   cursor: pointer;
 }
+.script-preview { min-width: 0; font-size: 12px; color: var(--text-secondary); }
+.script-preview button { color: var(--accent); }
+.script-toggle { display: flex; gap: 4px; align-items: center; text-align: left; overflow-wrap: anywhere; padding-block: 5px; }
+.script-toggle svg { flex-shrink: 0; }
+.script-toggle[aria-expanded=true] svg { transform: rotate(90deg); }
+.script-preview pre {
+  font: 12px/1.65 ui-monospace, monospace;
+  white-space: pre;
+  max-height: min(40vh, 380px);
+  overflow: auto;
+  padding: 10px;
+  margin-top: 6px;
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  border-radius: 5px;
+}
+.program-editor details > div { display: flex; gap: 8px; flex-wrap: wrap; margin-block: 8px; }
+.program-editor summary { cursor: pointer; font-size: 12px; }
+.program-editor :is(select, input) { max-width: 100%; }
+.script-reader pre { max-height: 70dvh; font-size: 13px; }

@@ -767,6 +767,29 @@ print(json.dumps(dict(version=1,summary="report",level="warning",content=[dict(t
     expect(manager.writeToSession).not.toHaveBeenCalled();
   });
 
+  it('resumes at the next configured time after a daily pause, never an extra midnight run', async () => {
+    const now = Date.parse('2026-10-13T18:00Z');
+    vi.spyOn(Date, 'now').mockReturnValue(now);
+    const create = (extra = {}) => app.inject({ method: 'POST', url: '/api/scheduled-tasks', headers: { cookie }, payload: {
+      project_id: 'project-1', name: 'Clock', prompt: 'inspect', schedule_kind: 'daily', schedule_value: '09:00', timezone: 'UTC',
+      target_type: 'new', new_mode: 'session', new_cli_type: 'claude',
+      daily_stop_conditions: { operator: 'or', conditions: [{ type: 'time_after', value: '18:00' }] }, ...extra,
+    } });
+    expect((await create({ daily_stop_time: '18:00,19:00' })).statusCode).toBe(400);
+    expect((await create({ start_conditions: { operator: 'and', conditions: [{ type: 'time_after', value: '08:00,09:00' }] } })).statusCode).toBe(400);
+    const id = (await create()).json().task.id;
+    await tickScheduledTasks(now);
+    const next = () => getDb().prepare('SELECT next_run_at FROM scheduled_tasks WHERE id = ?').pluck().get(id);
+    expect(next()).toBe('2026-10-14T09:00:00.000Z');
+    const edit = await app.inject({ method: 'PATCH', url: '/api/scheduled-tasks/' + id, headers: { cookie },
+      payload: { schedule_value: '19:00,09:00,13:30' } });
+    expect(edit.json().task.schedule_value).toBe('09:00,13:30,19:00');
+    await tickScheduledTasks(now);
+    expect(next()).toBe('2026-10-14T09:00:00.000Z');
+    await tickScheduledTasks(Date.parse('2026-10-14T00:00Z'));
+    expect(manager.createSession).not.toHaveBeenCalled();
+  });
+
   it('pauses only the current day and resumes the next day without re-enabling', async () => {
     const now = Date.parse('2026-10-13T10:00:00Z'); // 18:00 Shanghai
     vi.spyOn(Date, 'now').mockReturnValue(now);

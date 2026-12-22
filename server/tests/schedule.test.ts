@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isWithinDailyWindow, nextScheduledAt, validateDailyWindow, validateSchedule } from '../src/services/schedule.js';
+import { isWithinDailyWindow, nextScheduledAt, validateDailyWindow, validateSchedule } from '../src/shared/schedule.js';
 
 describe('scheduled task recurrence', () => {
   const window = { daily_start_time: '09:00', daily_end_time: '18:00' };
@@ -44,6 +44,21 @@ describe('scheduled task recurrence', () => {
     // 2026-08-13 is Thursday (4); the next Monday at 09:00 Taipei time.
     expect(nextScheduledAt('weekly', '1@09:00', 'Asia/Taipei', Date.parse('2026-08-13T02:00:00Z')))
       .toBe('2026-08-17T01:00:00.000Z');
+  });
+
+  it('uses exact clock pairs across days, weekdays and DST gaps', () => {
+    const next = (from: string) => nextScheduledAt('daily', '17:00,09:00,13:30', 'Asia/Taipei', Date.parse(from));
+    expect(next('2026-08-13T01:00:00Z')).toBe('2026-08-13T05:30:00.000Z');
+    expect(next('2026-08-13T05:30:30Z')).toBe('2026-08-13T09:00:00.000Z');
+    expect(next('2026-08-13T09:00:00Z')).toBe('2026-08-14T01:00:00.000Z');
+    expect(nextScheduledAt('weekly', '0,4@08:00,15:15', 'UTC', Date.parse('2026-08-13T15:15Z')))
+      .toBe('2026-08-16T08:00:00.000Z');
+    expect(nextScheduledAt('daily', '02:30,03:15', 'America/New_York', Date.parse('2026-03-08T06:00Z')))
+      .toBe('2026-03-08T07:15:00.000Z');
+    for (const value of ['09:00,', '09:00,24:00', '09:00,09:00', '09:00,13:60', '9:00', '09:00,'.repeat(41)]) {
+      expect(() => validateSchedule('daily', value, 'UTC')).toThrow();
+      expect(() => validateSchedule('weekly', '1@' + value, 'UTC')).toThrow();
+    }
   });
 
   it('supports five-field cron lists, ranges, and steps', () => {

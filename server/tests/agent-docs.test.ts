@@ -951,8 +951,12 @@ it('manages several schedules on the current Channels session through the manage
     q: '渠道会话 定时任务', method: 'POST',
   }), headers });
   expect(search.json().endpoints[0]).toMatchObject({ endpoint_id: 'POST /api/agent-docs/scheduled-tasks' });
+  const multi = await app.inject({ url: base + '/apis?' + new URLSearchParams({
+    q: '一个定时任务多个时间点', method: 'POST',
+  }), headers });
+  expect(multi.json().endpoints[0].endpoint_id).toBe('POST /api/agent-docs/scheduled-tasks');
   const task = { name: 'Daily review', prompt: 'Review progress', schedule_kind: 'daily',
-    schedule_value: '09:00', timezone: 'Asia/Taipei' };
+    schedule_value: '09:00,13:30,17:00', timezone: 'Asia/Taipei' };
   const create = { action: 'create', request_id: 'manager-schedule-one', task };
   const first = await tabCall(create);
   const second = await channelCall({ ...create, request_id: 'manager-schedule-two', task: { ...task, name: 'Second review' } });
@@ -960,7 +964,7 @@ it('manages several schedules on the current Channels session through the manage
     task: { ...task, name: 'Explicit review', target_type: 'existing', target_session_id: 'channel-scheduler' } });
   const ids = [first, second, explicit].map(receipt => {
     expect(receipt).toMatchObject({ state: 'settled', result: {
-      status: 'saved', task: { project_id: null, target_session_id: 'channel-scheduler', schedule_value: '09:00', timezone: 'Asia/Taipei' },
+      status: 'saved', task: { project_id: null, target_session_id: 'channel-scheduler', schedule_value: '09:00,13:30,17:00', timezone: 'Asia/Taipei' },
     } });
     return receipt.result.task.id;
   });

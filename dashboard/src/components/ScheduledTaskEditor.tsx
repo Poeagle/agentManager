@@ -1,3 +1,4 @@
+import { ScheduleTiming, scheduleValue, timingError, timingFromTask, type Timing } from './ScheduleTiming';
 import {ProgramEditor} from './ProgramEditor';
 import {ProgramHistory} from './ProgramResults';
 import type {ScheduledProgram} from '../lib/api';
@@ -7,8 +8,8 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Gauge, Loader2, Plus, XCircle } from 'lucide-react';
 import { agentSupports, builtinAgentDescriptors } from '../lib/agents';
-import { api, type Project, type ScheduleKind, type ScheduledNewMode, type ScheduledTask, type ScheduledTaskInput, type ScheduledTaskRun, type ScheduledConditionGroup, type Session } from '../lib/api';
-import { DAYS, formatScheduledDate, sessionScheduleDialogWidth } from '../lib/scheduled-tasks';
+import { api, type Project, type ScheduledNewMode, type ScheduledTask, type ScheduledTaskInput, type ScheduledTaskRun, type ScheduledConditionGroup, type Session } from '../lib/api';
+import { formatScheduledDate, sessionScheduleDialogWidth } from '../lib/scheduled-tasks';
 import { Dialog } from './Dialog';
 import { ScheduleConditionsEditor } from './ScheduleConditionsEditor';
 import { DataTable } from './table/DataTable';
@@ -62,15 +63,10 @@ function newStopCondition(type: StopConditionType): StopCondition {
   return { id: `stop-condition-${stopConditionSequence}`, type, value: defaults[type] };
 }
 
-interface EditorState {
+interface EditorState extends Timing {
   id: string | null;
   name: string;
   prompt: string;
-  scheduleKind: ScheduleKind;
-  scheduleValue: string;
-  weeklyDays: number[];
-  weeklyTime: string;
-  timezone: string;
   startConditions: ScheduledConditionGroup;
   dailyStopConditions: ScheduledConditionGroup;
   conditionUnmetPolicy: 'wait' | 'skip';
@@ -88,22 +84,14 @@ interface EditorState {
   enabled: boolean;
 }
 
-function localTimezone() {
-  return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-}
-
 function emptyEditor(): EditorState {
   return {
     id: null,
     name: '',
     prompt: '',
-    scheduleKind: 'interval',
-    scheduleValue: '60',
-    weeklyDays: [1, 2, 3, 4, 5],
-    weeklyTime: '09:00',
-    timezone: localTimezone(),
-    startConditions: { operator: 'and', conditions: [{ type: 'time_after', value: '09:00' }] },
-    dailyStopConditions: { operator: 'or', conditions: [{ type: 'time_after', value: '18:00' }] },
+    ...timingFromTask(),
+    startConditions: { operator: 'and', conditions: [] },
+    dailyStopConditions: { operator: 'or', conditions: [] },
     conditionUnmetPolicy: 'skip',
     targetType: 'new',
     targetSessionId: '',
@@ -116,6 +104,11 @@ function emptyEditor(): EditorState {
   };
 }
 
+function singleTimeBoundary(group: ScheduledConditionGroup) {
+  const [item] = group.conditions;
+  return group.conditions.length === 1 && 'type' in item && item.type === 'time_after' ? item.value : null;
+}
+
 function isoToLocalInput(value: string | null | undefined): string {
   if (!value) return '';
   const date = new Date(value);
@@ -124,9 +117,6 @@ function isoToLocalInput(value: string | null | undefined): string {
 }
 
 function editorFromTask(task: ScheduledTask): EditorState {
-  const weekly = task.schedule_kind === 'weekly'
-    ? /^([0-6](?:,[0-6])*)@(\d{2}:\d{2})$/.exec(task.schedule_value)
-    : null;
   const stopConditions: StopCondition[] = [];
   if (task.stop_at) stopConditions.push({ ...newStopCondition('absolute_time'), value: isoToLocalInput(task.stop_at) });
   if (task.max_successful_runs) stopConditions.push({ ...newStopCondition('success_count'), value: task.max_successful_runs.toString() });
@@ -137,11 +127,7 @@ function editorFromTask(task: ScheduledTask): EditorState {
     id: task.id,
     name: task.name,
     prompt: task.prompt,
-    scheduleKind: task.schedule_kind,
-    scheduleValue: task.schedule_value,
-    weeklyDays: weekly ? weekly[1].split(',').map(Number) : [1, 2, 3, 4, 5],
-    weeklyTime: weekly?.[2] ?? '09:00',
-    timezone: task.timezone,
+    ...timingFromTask(task),
     startConditions: task.start_conditions ?? { operator: 'and', conditions: task.daily_start_time && task.daily_end_time ? [{ type: 'time_range', value: { start: task.daily_start_time, end: task.daily_end_time } }] : [] },
     dailyStopConditions: task.daily_stop_conditions ?? { operator: 'or', conditions: task.daily_stop_time ? [{ type: 'time_after', value: task.daily_stop_time }] : [] },
     conditionUnmetPolicy: task.condition_unmet_policy ?? 'skip',
@@ -192,10 +178,12 @@ const fieldStyle = { background: 'var(--bg-primary)', borderColor: 'var(--border
 type TargetTab = { id: string; label: string; canSend: boolean };
 
 export function ScheduledTaskEditor({
-  task: selectedTask, scopedProjectId, projects, sessions = [], channelSessions = [],
+  task: selectedTask, copyFrom, showRuns, scopedProjectId, projects, sessions = [], channelSessions = [],
   tabNames = new Map<string, string>(), boundSession, projectPath, onClose,
 }: {
   task?: ScheduledTask;
+  copyFrom?: ScheduledTask;
+  showRuns?: boolean;
   scopedProjectId?: string;
   projects?: readonly Project[];
   sessions?: readonly Session[];
@@ -209,20 +197,30 @@ export function ScheduledTaskEditor({
   const formId = useId();
   const timezoneListId = useId();
   const nameInput = useRef<HTMLInputElement>(null);
+  const source = selectedTask ?? copyFrom;
   const projectMap = new Map(projects?.map(project => [project.id, project]));
   const writableProjects = projects?.filter(project => project.tool_access?.access_level !== 'read' && project.tool_access !== null) ?? [];
   const hasChannelTargets = channelSessions.some(session => session.canSend);
   const channelOnly = !scopedProjectId && !writableProjects.length && hasChannelTargets;
-  const [editorProjectId, setEditorProjectId] = useState(() => selectedTask ? selectedTask.project_id
+  const [editorProjectId, setEditorProjectId] = useState(() => source ? source.project_id
     : channelOnly ? null : writableProjects.length === 1 ? writableProjects[0].id : '');
   const projectId = boundSession ? boundSession.project_id ?? null : scopedProjectId ?? editorProjectId;
   const channelTarget = projectId === null;
   const [initialEditor] = useState<EditorState>(() => selectedTask ? editorFromTask(selectedTask)
+    : copyFrom ? { ...editorFromTask(copyFrom), id: null, name: copyFrom.name.slice(0, 115) + ' · 副本', enabled: false }
     : { ...emptyEditor(), targetSessionId:boundSession?.id??'',targetType: boundSession||channelOnly ? 'existing' : 'new' });
   const [editor, setEditor] = useState(initialEditor);
-  const [tab, setTab] = useState('settings');
+  const [tab, setTab] = useState(showRuns ? 'runs' : 'settings');
+  const error = timingError(editor);
+  const conditionCount = editor.startConditions.conditions.length + editor.dailyStopConditions.conditions.length;
+  const after = singleTimeBoundary(editor.startConditions);
+  const before = singleTimeBoundary(editor.dailyStopConditions);
+  const blockedTimes = !error && (editor.scheduleKind === 'daily' || editor.scheduleKind === 'weekly')
+    ? editor.times.filter(time => time.length === 5 && ((after && time < after) || (before && time >= before)))
+    : [];
+  const savedProgram = useRef<ScheduledProgram | undefined>(undefined);
   const promptInput = useRef<HTMLTextAreaElement>(null);
-  const [program,setProgram]=useState<ScheduledProgram|undefined>(selectedTask?.program??undefined);
+  const [program,setProgram]=useState<ScheduledProgram|undefined>(source?.program??undefined);
   const executionProjects = useQuery({
     queryKey: ['projects'], queryFn: api.projects.list, enabled: channelTarget && !!program && !projects,
   });
@@ -233,8 +231,7 @@ export function ScheduledTaskEditor({
     : projectPath ?? projectMap.get(projectId ?? '')?.path;
   const usesAgent=!program||!!program.analyze&&program.analyze!=='never';
   const tabs = [
-    { id: 'settings', label: '设置与触发条件' },
-    { id: 'prompt', label: program?'程序与结果':'提示词' },
+    { id: 'settings', label: '任务设置' },
     ...(selectedTask ? [{ id: 'runs', label: '执行记录' }] : []),
   ];
   const selectedTargetSession = boundSession ?? sessions.find(session => session.id === editor.targetSessionId);
@@ -258,7 +255,7 @@ export function ScheduledTaskEditor({
   const runsQuery = useQuery({
     queryKey: ['scheduled-task-runs', editor.id],
     queryFn: () => api.scheduledTasks.runs(editor.id!),
-    enabled: tab === 'runs' && !!editor.id,
+    enabled: tab === 'runs' && !!editor.id && !program,
     refetchInterval: 15_000,
   });
 
@@ -314,16 +311,13 @@ export function ScheduledTaskEditor({
       }
       const stopOnTargetUnavailable = conditions.has('target_unavailable');
       if (stopOnTargetUnavailable && editor.targetType !== 'existing') throw new Error('目标不可用条件只能用于现有 agent');
-      const scheduleValue = editor.scheduleKind === 'weekly'
-        ? `${[...editor.weeklyDays].sort((a, b) => a - b).join(',')}@${editor.weeklyTime}`
-        : editor.scheduleValue;
       if (showCodexSettings && (!editor.newEnvironmentId || !selectedModel || !selectedModel.efforts.some(e=>e.value===editor.newEffort))) throw new Error('请选择可用的 Engine、模型和推理强度');
       const settings = {
         name: editor.name.trim(),
         ...(program?{program}:{}),
         prompt: usesAgent?editor.prompt:'',
         schedule_kind: editor.scheduleKind,
-        schedule_value: scheduleValue,
+        schedule_value: scheduleValue(editor),
         timezone: editor.timezone,
         inactive_policy: editor.inactivePolicy,
         stop_at: stopAt,
@@ -336,11 +330,15 @@ export function ScheduledTaskEditor({
         start: editor.startConditions !== initialEditor.startConditions,
         stop: editor.dailyStopConditions !== initialEditor.dailyStopConditions,
       };
+      const start = editor.startConditions.conditions.length ? editor.startConditions : null;
+      const stop = editor.dailyStopConditions.conditions.length ? editor.dailyStopConditions : null;
+      const preserveWindow = source && !conditionsChanged.start && editor.scheduleKind === 'interval';
+      const preserveStop = source && !conditionsChanged.stop;
       if (boundSession && selectedTask) {
         return api.scheduledTasks.update(selectedTask.id, {
           ...settings,
-          ...(conditionsChanged.start && { start_conditions: editor.startConditions, daily_start_time: null, daily_end_time: null }),
-          ...(conditionsChanged.stop && { daily_stop_conditions: editor.dailyStopConditions, daily_stop_time: null }),
+          ...((conditionsChanged.start || (selectedTask.daily_start_time && !preserveWindow)) && { start_conditions: start, daily_start_time: null, daily_end_time: null }),
+          ...(conditionsChanged.stop && { daily_stop_conditions: stop, daily_stop_time: null }),
           ...(editor.enabled !== initialEditor.enabled && { enabled: editor.enabled }),
         });
       }
@@ -353,11 +351,11 @@ export function ScheduledTaskEditor({
         new_cli_type: editor.targetType === 'new' ? editor.newCliType : null,
         new_environment_id: showCodexSettings ? editor.newEnvironmentId : null,
         new_model_preference: showCodexSettings ? {model:editor.newModel,effort:editor.newEffort,...editor.newProvider?{provider:editor.newProvider}:{},...editor.newTier?{service_tier:editor.newTier}:{}} : null,
-        daily_stop_time: null,
-        daily_start_time: null,
-        daily_end_time: null,
-        start_conditions: editor.startConditions,
-        daily_stop_conditions: editor.dailyStopConditions,
+        daily_stop_time: preserveStop ? source.daily_stop_time ?? null : null,
+        daily_start_time: preserveWindow ? source.daily_start_time ?? null : null,
+        daily_end_time: preserveWindow ? source.daily_end_time ?? null : null,
+        start_conditions: preserveWindow ? source.start_conditions ?? null : start,
+        daily_stop_conditions: preserveStop ? source.daily_stop_conditions ?? null : stop,
         condition_unmet_policy: editor.conditionUnmetPolicy,
         enabled: editor.enabled,
       };
@@ -365,7 +363,10 @@ export function ScheduledTaskEditor({
         ? api.scheduledTasks.update(editor.id, payload)
         : api.scheduledTasks.create(payload);
     },
-    onError: () => setTab(program?'prompt':'settings'),
+    onError: () => {
+      setTab('settings');
+      requestAnimationFrame(() => document.getElementById(formId + '-error')?.focus());
+    },
     onSuccess: ({task}) => {
       queryClient.setQueriesData<{tasks:ScheduledTask[]}>({queryKey:['scheduled-tasks']}, old => old && ({
         tasks:old.tasks.map(row => row.id === task.id ? task : row),
@@ -424,20 +425,21 @@ export function ScheduledTaskEditor({
         appearance="manager"
         size="image"
         width={boundSession ? sessionScheduleDialogWidth : 1180}
+        className="schedule-dialog"
         title={editor.id ? '编辑定时任务' : '新建定时任务'}
         onClose={onClose}
-        initialFocus={nameInput}
+        initialFocus={showRuns ? undefined : nameInput}
         busy={saveMutation.isPending}
         actions={<div className="flex shrink-0 items-center gap-3">
-          <label className="flex items-center gap-1.5 whitespace-nowrap text-xs"><StatusToggle aria-label="启用" checked={editor.enabled} onChange={(event) => setEditor({ ...editor, enabled: event.target.checked })} /></label>
+          <label className="flex items-center gap-1.5 whitespace-nowrap text-xs"><StatusToggle disabled={saveMutation.isPending} aria-label="启用" checked={editor.enabled} onChange={(event) => setEditor({ ...editor, enabled: event.target.checked })} /></label>
           {boundSession && <TableActionButton disabled={saveMutation.isPending} onClick={onClose}>取消</TableActionButton>}
-          <button type="submit" form={formId} disabled={saveMutation.isPending} className="flex h-8 items-center gap-1.5 rounded border px-3 text-xs font-medium disabled:opacity-50" style={{ background: 'var(--accent)', borderColor: 'var(--accent)', color: 'white' }}>
+          <button type="submit" form={formId} disabled={saveMutation.isPending} className="flex h-8 items-center gap-1.5 rounded border px-3 text-xs font-medium disabled:opacity-50">
             {saveMutation.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
             {editor.id ? '保存更改' : '创建任务'}
           </button>
         </div>}
       >
-        <div className="schedule-tabs" role="tablist" aria-label="定时任务编辑" onKeyDown={event => {
+        {selectedTask && <div className="schedule-tabs" role="tablist" aria-label="定时任务编辑" onKeyDown={event => {
           const index = tabs.findIndex(item => item.id === tab);
           const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
             : event.key === 'ArrowRight' ? (index + 1) % tabs.length
@@ -450,17 +452,20 @@ export function ScheduledTaskEditor({
           {tabs.map(({ id, label }) => <button key={id} type="button" role="tab" id={`${formId}-${id}-tab`}
             aria-selected={tab === id} aria-controls={`${formId}-${id}`} tabIndex={tab === id ? 0 : -1}
             onClick={() => setTab(id)}>{label}</button>)}
-        </div>
-        {saveMutation.error && <p role="alert" className="mb-3 text-xs text-[var(--error)]">{saveMutation.error.message}</p>}
+        </div>}
+        {saveMutation.error && <p id={formId + '-error'} tabIndex={-1} role="alert" className="mb-3 text-xs text-[var(--error)]">{saveMutation.error.message}</p>}
         <form id={formId} className="schedule-editor" onInvalid={event => {
-          const invalidTab = event.target === promptInput.current || (event.target as HTMLElement).closest('.program-editor') ? 'prompt' : 'settings';
-          if (tab !== invalidTab) flushSync(() => setTab(invalidTab));
+          if (tab !== 'settings') flushSync(() => setTab('settings'));
           (event.target as HTMLElement).closest('details')?.setAttribute('open', '');
         }} onSubmit={event => {
           event.preventDefault();
           if (saveMutation.isPending) return;
+          if (tab !== 'settings') flushSync(() => setTab('settings'));
+          if (error) {
+            event.currentTarget.querySelector<HTMLElement>('.schedule-cycle [role=alert]')?.focus();
+            return;
+          }
           if (!program && !editor.prompt.trim()) {
-            flushSync(() => setTab('prompt'));
             promptInput.current?.setCustomValidity('请输入提示词');
             promptInput.current?.reportValidity();
             return;
@@ -468,7 +473,7 @@ export function ScheduledTaskEditor({
           saveMutation.mutate();
         }}>
           <fieldset disabled={saveMutation.isPending} className="min-w-0">
-          <div role="tabpanel" id={`${formId}-settings`} aria-labelledby={`${formId}-settings-tab`} hidden={tab !== 'settings'}>
+          <div role={selectedTask ? "tabpanel" : undefined} id={`${formId}-settings`} aria-labelledby={selectedTask ? `${formId}-settings-tab` : undefined} hidden={tab !== 'settings'}>
           <section aria-label="定时任务设置" className="min-w-0">
             <div className="compact-form">
               <div className="min-w-0 space-y-3">
@@ -476,21 +481,26 @@ export function ScheduledTaskEditor({
               <div className="schedule-timing flex flex-wrap items-end gap-3">
                 <label className="w-[360px] max-w-full space-y-1 text-xs">
                   <span style={{ color: 'var(--text-secondary)' }}>任务名称</span>
-                  <input ref={nameInput} value={editor.name} onChange={(event) => setEditor({ ...editor, name: event.target.value })} maxLength={120} placeholder="例如：每日代码巡检" className={fieldClass} style={fieldStyle} />
+                  <input required ref={nameInput} value={editor.name} onChange={(event) => setEditor({ ...editor, name: event.target.value })} maxLength={120} placeholder="例如：每日代码巡检" className={fieldClass} style={fieldStyle} />
                 </label>
                 {boundSession?.mode!=='terminal' && <label className="w-40 space-y-1 text-xs">执行方式
                   <select aria-label="执行方式" disabled={!!editor.id} className={fieldClass} style={fieldStyle} value={program?'program':'agent'}
                     onChange={event=>{
                       const enabled=event.target.value==='program';
-                      setProgram(enabled?{runtime:'python',script:'',timeout:300}:undefined);
-                      if(enabled)setEditor({...editor,targetType:'existing',targetSessionId:boundSession?.id??'',stopConditions:editor.stopConditions.filter(c=>c.type!=='quota_floor')});
+                      if (program) savedProgram.current = program;
+                      setProgram(enabled ? savedProgram.current ?? {runtime:'python',script:'',timeout:300} : undefined);
+                      if(enabled)setEditor({...editor,targetType:'existing',targetSessionId:boundSession?.id??editor.targetSessionId,stopConditions:editor.stopConditions.filter(c=>c.type!=='quota_floor')});
                     }}><option value="agent">Agent 执行</option><option value="program" disabled={(projectMap.get(projectId??'')??project)?.tool_access?.can_terminal===false}>程序执行</option></select>
                 </label>}
                 {projects && <label className="w-44 space-y-1 text-xs">
                   <span style={{ color: 'var(--text-secondary)' }}>所属项目</span>
                   <select className={fieldClass} style={fieldStyle} value={projectId ?? channelScope} disabled={!!editor.id} onChange={event => {
                     const channel = event.target.value === channelScope;
-                    if(channel !== channelTarget)setProgram(undefined);
+                    if (program) {
+                      const { execution_project_id: _, ...config } = program;
+                      setProgram({ ...config, script: config.source === undefined ? '' : undefined, cwd: undefined, interpreter: undefined });
+                    }
+                    savedProgram.current = undefined;
                     setEditorProjectId(channel ? null : event.target.value);
                     setEditor(current => ({ ...current, targetType: channel ? 'existing' : current.targetType,
                       targetSessionId: '', newEnvironmentId: '', newModel: '', newProvider: '' }));
@@ -505,30 +515,14 @@ export function ScheduledTaskEditor({
                   <input value={editor.timezone} onChange={(event) => setEditor({ ...editor, timezone: event.target.value })} list={timezoneListId} className={fieldClass} style={fieldStyle} />
                 </label>
 
-                  <label className="block w-40 space-y-1 text-xs"><span style={{ color: 'var(--text-secondary)' }}>执行周期</span>
-                    <select aria-label="执行周期" value={editor.scheduleKind} onChange={(event) => {
-                      const kind = event.target.value as ScheduleKind;
-                      setEditor({ ...editor, scheduleKind: kind, scheduleValue: kind === 'interval' ? '60' : kind === 'cron' ? '0 9 * * 1-5' : '09:00' });
-                    }} className={fieldClass} style={fieldStyle}><option value="interval">按间隔</option><option value="daily">每天</option><option value="weekly">每周</option><option value="cron">Cron</option></select>
-                  </label>
-                  {editor.scheduleKind === 'interval' && <label className="block space-y-1 text-xs"><span style={{ color: 'var(--text-secondary)' }}>执行间隔</span><div className="flex items-center gap-2"><input aria-label="执行间隔" type="number" min={1} max={525600} value={editor.scheduleValue} onChange={(event) => setEditor({ ...editor, scheduleValue: event.target.value })} className={`${fieldClass} !w-24`} style={fieldStyle} /><span>分钟</span></div></label>}
-                  {editor.scheduleKind === 'daily' && <label className="block w-36 space-y-1 text-xs"><span>执行时间</span><input aria-label="执行时间" type="time" value={editor.scheduleValue} onChange={(event) => setEditor({ ...editor, scheduleValue: event.target.value })} className={fieldClass} style={fieldStyle} /></label>}
-                  {editor.scheduleKind === 'weekly' && (
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                      <div className="flex flex-wrap gap-1">
-                        {DAYS.map((day) => {
-                          const active = editor.weeklyDays.includes(day.value);
-                          return <button type="button" key={day.value} aria-label={`星期${day.label}`} aria-pressed={active} onClick={() => setEditor({ ...editor, weeklyDays: active ? editor.weeklyDays.filter((value) => value !== day.value) : [...editor.weeklyDays, day.value] })} className="h-8 w-8 rounded border text-xs" style={{ borderColor: active ? 'var(--accent)' : 'var(--border)', background: active ? 'var(--accent)' : 'transparent', color: active ? 'white' : 'var(--text-secondary)' }}>{day.label}</button>;
-                        })}
-                      </div>
-                      <input aria-label="每周执行时间" type="time" value={editor.weeklyTime} onChange={(event) => setEditor({ ...editor, weeklyTime: event.target.value })} className={`${fieldClass} sm:w-36`} style={fieldStyle} />
-                    </div>
-                  )}
-                  {editor.scheduleKind === 'cron' && <label className="block w-64 space-y-1 text-xs"><span>Cron 表达式</span><input value={editor.scheduleValue} onChange={(event) => setEditor({ ...editor, scheduleValue: event.target.value })} placeholder="0 9 * * 1-5" className={`${fieldClass} font-mono`} style={fieldStyle} /></label>}
               </div>
-
-              <div className="schedule-target">
-                {program&&<p className="text-xs">结果展示在绑定的 agent 中。<button type="button" style={{color:'var(--accent)'}} onClick={()=>setTab('prompt')}>配置程序与结果</button></p>}
+              <ScheduleTiming timing={editor} error={error} guarded={!!conditionCount || !!editor.stopConditions.length}
+                change={patch => setEditor(current => ({...current, ...patch}))}/>
+              {!!blockedTimes.length && <p role="status" className="text-xs text-[var(--error)]">
+                {blockedTimes.join('、')} 不在执行条件允许的时段内，请检查下方执行条件。
+              </p>}
+              {!(boundSession && !usesAgent) && <div className="schedule-target">
+                {boundSession && !program && <p className="schedule-destination">发送到 · 当前 agent</p>}
                 {boundSession ? (usesAgent?inactivePolicyField:null) : <>
                 {!program&&<>
                 <label className="block w-56 space-y-1 text-xs">
@@ -559,33 +553,51 @@ export function ScheduledTaskEditor({
                   </div>
                 )}
                 </>}
-              </div>
+              </div>}
 
+            {program && <ProgramEditor key={executionId} config={program} change={setProgram}
+              projectId={executionId ?? ''} root={executionRoot ?? (!channelTarget ? project?.path : undefined)}
+              projects={channelTarget ? candidates : undefined} fixed={!!editor.id}
+              projectStatus={executionProjects.isError ? '读取执行项目失败' : executionProjects.isFetching ? '正在加载项目' : undefined}/>}
+            {usesAgent && <label className="block text-xs text-[var(--text-secondary)]">
+              {program ? '分析提示词（可选）' : '提示词'}
+              <textarea ref={promptInput} aria-label="提示词" value={editor.prompt}
+              onChange={event => {
+                event.target.setCustomValidity('');
+                setEditor({ ...editor, prompt: event.target.value });
+              }}
+              maxLength={100000} placeholder={program?"分析提示词（可选）":"到时间后发送给 agent 的完整指令…"}
+              className={`${fieldClass} block mt-1 resize-y leading-relaxed`} rows={program ? 3 : 5} style={fieldStyle} /></label>}
+
+              <details className="schedule-cutoffs schedule-conditions" open={!!(initialEditor.startConditions.conditions.length || initialEditor.dailyStopConditions.conditions.length)}>
+                <summary>执行条件 · {conditionCount ? '已设置' : '无限制'}</summary>
               <section aria-label="执行配置" className="space-y-2">
+                {!conditionCount && <button type="button" className="mt-2 text-xs text-[var(--accent)]" onClick={() => setEditor({
+                  ...editor,
+                  startConditions: { operator: 'and', conditions: [{ type:'time_after', value:'09:00' }] },
+                  dailyStopConditions: { operator: 'or', conditions: [{ type:'time_after', value:'18:00' }] },
+                })}>仅在 09:00–18:00 执行</button>}
                 <div className="condition-workspace">
                   <ScheduleConditionsEditor phase="start" group={editor.startConditions} onChange={(startConditions) => setEditor({ ...editor, startConditions })} existingTarget={editor.targetType === 'existing'} usesCodex={usesAgentQuota} />
                   <ScheduleConditionsEditor phase="stop" group={editor.dailyStopConditions} onChange={(dailyStopConditions) => setEditor({ ...editor, dailyStopConditions })} existingTarget={editor.targetType === 'existing'} usesCodex={usesAgentQuota} />
                 </div>
               </section>
+              </details>
 
-              <details className="schedule-cutoffs" style={{ borderColor: 'var(--border)' }}>
-                <summary className="cursor-pointer text-xs" style={{ color: 'var(--text-secondary)' }}>任务截止限制（可选，到期后需手动重新启用）</summary>
+              <details className="schedule-cutoffs" open={initialEditor.stopConditions.length > 0} style={{ borderColor: 'var(--border)' }}>
+                <summary className="cursor-pointer text-xs" style={{ color: 'var(--text-secondary)' }}>任务截止 · {editor.stopConditions.length ? editor.stopConditions.length + ' 项限制' : '无限制'}</summary>
               <section className="mt-2" style={{ borderColor: 'var(--border)' }}>
                 <div className="mb-3 flex items-center justify-between gap-3">
                   <div>
                     <h3 className="text-xs font-semibold">停止条件</h3>
-                    <p className="mt-0.5 text-[10px]" style={{ color: 'var(--text-muted)' }}>满足任意一条即永久停止任务，不会关闭 agent。</p>
+                    <p className="mt-0.5 text-[10px]" style={{ color: 'var(--text-muted)' }}>满足任意一条即停止任务，需手动重新启用。日期时间按浏览器本地时区填写。</p>
                   </div>
                   <button type="button" onClick={addStopCondition} disabled={editor.stopConditions.length >= STOP_CONDITION_OPTIONS.length} className="flex shrink-0 items-center gap-1 rounded-md border px-2.5 py-1.5 text-[11px] font-medium disabled:cursor-not-allowed disabled:opacity-40" style={{ borderColor: 'color-mix(in srgb, var(--accent) 45%, var(--border))', color: 'var(--accent)', background: 'color-mix(in srgb, var(--accent) 7%, transparent)' }}>
                     <Plus className="h-3.5 w-3.5" />添加停止条件
                   </button>
                 </div>
 
-                {editor.stopConditions.length === 0 ? (
-                  <button type="button" onClick={addStopCondition} className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed py-3 text-[11px] transition-colors hover:border-orange-500/50" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>
-                    <Plus className="h-3.5 w-3.5" />未设置停止条件
-                  </button>
-                ) : (
+                {editor.stopConditions.length > 0 && (
                   <div className="space-y-2">
                     {editor.stopConditions.map((condition, index) => {
                       const usedTypes = new Set(editor.stopConditions.filter((item) => item.id !== condition.id).map((item) => item.type));
@@ -625,19 +637,6 @@ export function ScheduledTaskEditor({
             </div>
 
           </section>
-          </div>
-          <div role="tabpanel" id={`${formId}-prompt`} aria-labelledby={`${formId}-prompt-tab`} hidden={tab !== 'prompt'}>
-            {program && <ProgramEditor key={executionId} config={program} change={setProgram}
-              projectId={executionId ?? ''} root={executionRoot ?? (!channelTarget ? project?.path : undefined)}
-              projects={channelTarget ? candidates : undefined} fixed={!!editor.id}
-              projectStatus={executionProjects.isError ? '读取执行项目失败' : executionProjects.isFetching ? '正在加载项目' : undefined}/>}
-            {(usesAgent)&&<textarea ref={promptInput} aria-label="提示词" value={editor.prompt}
-              onChange={event => {
-                event.target.setCustomValidity('');
-                setEditor({ ...editor, prompt: event.target.value });
-              }}
-              maxLength={100000} placeholder={program?"分析提示词（可选）":"到时间后发送给 agent 的完整指令…"}
-              className={`${fieldClass} block ${program?"h-20 mt-2":"h-[min(55dvh,600px)]"} resize-y leading-relaxed`} style={fieldStyle} />}
           </div>
           </fieldset>
           </form>

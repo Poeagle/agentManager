@@ -1,3 +1,4 @@
+import { scheduleValueHelp } from '../shared/schedule.js';
 import {programSchema} from '../services/program-execution.js';
 import { preferenceSignals } from '../shared/preference.js';
 import { knowledgeScopes } from '../services/shared-knowledge.js';
@@ -129,7 +130,7 @@ export const scheduledTaskFields = z.strictObject({
   program:programSchema.nullable().describe('Run a sandboxed program. In Channels set execution_project_id for files and keep the current agent as target. AI off unless analyze is set.'),
   prompt: z.string().max(100_000).describe('Agent task instructions, or optional instructions for a program analysis.'),
   schedule_kind: z.enum(['interval', 'daily', 'weekly', 'cron']),
-  schedule_value: z.string().trim().min(1).max(256).describe('Minutes for interval, HH:mm for daily, e.g. 1,3@09:00 for weekly (0 is Sunday), or five-field cron.'),
+  schedule_value: z.string().trim().min(1).max(256).describe(scheduleValueHelp),
   timezone: z.string().min(1).max(100).describe('IANA time zone, such as Asia/Taipei.'),
   target_type: z.enum(['existing', 'new']).describe('Existing uses an agent ID. New creates an agent per run. Defaults to existing on create.'),
   target_session_id: tabId.nullable().describe('Defaults to the current agent or bound Channels session on create.'),

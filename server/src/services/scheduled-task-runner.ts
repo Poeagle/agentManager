@@ -14,7 +14,7 @@ import {randomUUID} from 'node:crypto';
 import {getDb} from '../db/index.js';
 import {getUserTabUsage,userCanUseToolForProject} from '../auth.js';
 import * as sessionManager from './session-manager.js';
-import {isWithinDailyWindow,nextScheduledAt,type ScheduleKind} from './schedule.js';
+import {isWithinDailyWindow,nextScheduledAt,type ScheduleKind} from '../shared/schedule.js';
 import {rememberConversationInput,rememberInputSource,bindInputSourceMessage,linkConversationInputs,rememberInputHandoffAccounts} from './conversation-input-links.js';
 import {decorateConversationAttachments} from './conversation-attachments.js';
 import {hasPendingEngineHistory} from './engine-transfer.js';
@@ -201,8 +201,14 @@ function nextTaskCheckAt(task: ScheduledTaskRow, now: number): string {
 
 function storeConditionDecision(task: ScheduledTaskRow, decision: ConditionDecision): void {
   if (decision.pausedUntil) {
+    // Midnight releases the guard. Only run then if the calendar also matches.
+    if (task.daily_paused_until === decision.pausedUntil && task.next_run_at && task.next_run_at > decision.pausedUntil) return;
+    const next = task.schedule_kind === 'interval' && !task.daily_start_time
+      ? decision.pausedUntil
+      : nextScheduledAt(task.schedule_kind, task.schedule_value, task.timezone, Date.parse(decision.pausedUntil) - 1, task);
+    if (task.daily_paused_until === decision.pausedUntil && task.next_run_at === next) return;
     getDb().prepare(`UPDATE scheduled_tasks SET daily_paused_until = ?, daily_pause_reason = ?, waiting_reason = NULL, next_run_at = ?, updated_at = datetime('now') WHERE id = ? AND enabled = 1`)
-      .run(decision.pausedUntil, decision.reason, decision.pausedUntil, task.id);
+      .run(decision.pausedUntil, decision.reason, next, task.id);
   } else {
     getDb().prepare(`UPDATE scheduled_tasks SET daily_paused_until = NULL, daily_pause_reason = NULL, waiting_reason = ? WHERE id = ?`)
       .run(decision.allowed ? null : decision.reason, task.id);

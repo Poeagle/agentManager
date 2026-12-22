@@ -1039,11 +1039,13 @@ test('manages only the current Channels session schedules from its conversation 
     await expect(edit.getByLabel('任务名称')).toHaveValue('每日渠道检查');
     await expect(edit.getByLabel('执行时间')).toHaveValue('09:00');
     await edit.getByLabel('执行时间').fill('10:15');
-    await edit.getByRole('tab', { name: '提示词' }).click();
+    await edit.getByRole('button',{name:'添加时间'}).click();
+    await edit.getByLabel('执行时间 2').fill('13:30');
+    await expect(edit.getByText('接下来 3 次计划')).toBeVisible();
     await expect(edit.getByRole('textbox', { name: '提示词' })).toHaveValue('检查渠道反馈并汇报结果');
     await edit.getByRole('textbox', { name: '提示词' }).fill('检查渠道反馈并汇报修复结果');
     await edit.getByRole('button', { name: '保存更改' }).click();
-    await expect(first).toContainText('每天 10:15');
+    await expect(first).toContainText('每天 10:15、13:30');
     await expect(second).toContainText('每天 09:00');
 
     await first.getByRole('button', { name: '停用 每日渠道检查' }).click();
@@ -1081,20 +1083,53 @@ test('manages only the current Channels session schedules from its conversation 
     await dialog.getByRole('button',{name:'新建定时任务',exact:true}).click();
     const form = page.getByRole('dialog',{name:'新建定时任务'});
     await form.getByLabel('任务名称').fill('渠道程序检查');
+    await form.getByLabel('时区', {exact:true}).fill('Asia/Taipei');
+    for (const [i,time] of ['13:30','17:00'].entries()) {
+      await form.getByRole('button',{name:'添加时间'}).click();
+      await form.getByLabel('执行时间 ' + (i + 2)).fill(time);
+    }
     await form.getByLabel('执行方式').selectOption('program');
-    await form.getByRole('tab',{name:'程序与结果'}).click();
     await form.getByLabel('执行项目').selectOption(project.id);
     await form.getByLabel('程序来源').selectOption('source');
-    await form.getByLabel('程序代码').fill("print('channel-only-result')");
+    await form.getByLabel('程序代码').fill("print('保留在线草稿')");
+    await form.getByLabel('程序来源').selectOption('script');
+    writeFileSync(join(programPath,'check.py'), "print('channel-only-result')");
+    await form.getByLabel('脚本文件').fill('check.py');
+    await form.getByRole('button',{name:/查看脚本/}).click();
+    await expect(form.locator('pre')).toContainText('channel-only-result');
+    await form.getByRole('button',{name:/收起脚本/}).click();
+    await form.getByLabel('程序来源').selectOption('source');
+    await expect(form.getByLabel('程序代码')).toHaveValue("print('保留在线草稿')");
+    await form.getByLabel('程序来源').selectOption('script');
+    await expect(form.getByLabel('脚本文件')).toHaveValue('check.py');
+    for (const width of [1440,390]) {
+      await page.setViewportSize({width,height:900});
+      await form.locator(':scope > .overflow-y-auto').evaluate(el => {el.scrollTop=0;});
+      expect(await form.locator(':scope > .overflow-y-auto').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+      await form.screenshot({path:test.info().outputPath('schedule-form-'+width+'.png')});
+      if (width === 1440) {
+        await page.evaluate(() => document.documentElement.dataset.theme = 'dark');
+        await expect(form.getByLabel('执行时间 2')).toHaveValue('13:30');
+        await form.screenshot({path:test.info().outputPath('schedule-dark.png')});
+        await page.evaluate(() => document.documentElement.dataset.theme = 'light');
+      }
+    }
+    await form.getByRole('button',{name:/查看脚本/}).click();
+    await expect(form.locator('pre')).toContainText('channel-only-result');
+    await form.getByRole('button',{name:/收起脚本/}).click();
     await form.getByRole('button',{name:'创建任务'}).click();
     await expect(table).toContainText('渠道程序检查');
     await page.keyboard.press('Escape');
     const schedules = await (await page.request.get('/api/scheduled-tasks')).json();
     const saved = schedules.tasks.find((t:{name:string}) => t.name === '渠道程序检查');
-    expect(saved).toMatchObject({project_id:null,target_session_id:tabs[0].session_id,program:{execution_project_id:project.id}});
+    expect(saved).toMatchObject({project_id:null,target_session_id:tabs[0].session_id,program:{execution_project_id:project.id},
+      schedule_kind:'daily',schedule_value:'09:00,13:30,17:00',start_conditions:null,daily_stop_conditions:null});
     const path = '/api/scheduled-tasks/'+saved.id;
     expect((await page.request.patch(path,{data:{enabled:false,start_conditions:null,daily_stop_conditions:null}})).ok()).toBeTruthy();
-    expect((await page.request.post(path+'/run')).ok()).toBeTruthy();
+    await scheduleButton.click();
+    await table.getByRole('button',{name:'立即执行 渠道程序检查'}).click();
+    await expect(table.getByRole('status')).toContainText('执行成功');
+    await page.keyboard.press('Escape');
     const card = chat.getByRole('article',{name:'程序结果 渠道程序检查'});
     await expect(card).toContainText('channel-only-result');
     await page.reload();
@@ -1105,6 +1140,14 @@ test('manages only the current Channels session schedules from its conversation 
       expect(await card.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
       await scheduleButton.click();
       await expect(table.getByText('渠道程序检查')).toBeVisible();
+      await expect(table.getByText('每天 09:00、13:30、17:00')).toBeVisible();
+      await dialog.screenshot({path:test.info().outputPath('schedule-list-'+width+'.png')});
+      await table.getByRole('button',{name:/查看脚本.*check.py/}).click();
+      const reader = page.getByRole('dialog',{name:'脚本 · check.py'});
+      await expect(reader.locator('pre')).toContainText('channel-only-result');
+      await reader.screenshot({path:test.info().outputPath('script-'+width+'.png')});
+      await reader.getByRole('button',{name:'关闭脚本 · check.py'}).click();
+      await expect(table).toBeVisible();
       await expect(table.getByText('其他会话的任务')).toHaveCount(0);
       await page.keyboard.press('Escape');
     }

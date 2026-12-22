@@ -1,3 +1,4 @@
+import { ScriptPreview } from './ScriptPreview';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type ScheduledProgram } from '../lib/api';
@@ -18,6 +19,8 @@ export function ProgramEditor({
   fixed?: boolean;
   projectStatus?: string;
 }) {
+  const [sourceDraft, setSourceDraft] = useState('');
+  const [scriptDraft, setScriptDraft] = useState('');
   const [folder, setFolder] = useState<string | null>(null);
   const listing = useQuery({
     queryKey: ['program-scripts', projectId, folder],
@@ -28,7 +31,7 @@ export function ProgramEditor({
   const inline = config.source !== undefined;
   return (
     <section className="program-editor" aria-label="程序配置">
-      <p>{projects && "结果留在目标渠道会话。"}在项目目录中独立运行，拥有项目读写权限。仅运行可信代码。上次未结束时跳过本次计划。</p>
+      <p>{projects ? '结果留在目标渠道会话。' : '结果留在目标 agent。'}程序可读写执行项目，仅运行可信代码。上次未结束时跳过本次。</p>
       <div>
         {projects && <label>执行项目
           <select required value={projectId} disabled={fixed} onChange={e => set({
@@ -53,9 +56,12 @@ export function ProgramEditor({
           程序来源
           <select
             value={inline ? 'source' : 'script'}
-            onChange={(e) =>
-              set(e.target.value === 'source' ? { script: undefined, source: '' } : { source: undefined, script: '' })
-            }
+            onChange={e => {
+              if (inline) setSourceDraft(config.source ?? '');
+              else setScriptDraft(config.script ?? '');
+              setFolder(null);
+              set(e.target.value === 'source' ? {script: undefined, source: sourceDraft} : {source: undefined, script: scriptDraft});
+            }}
           >
             <option value="script">项目脚本</option>
             <option value="source">在线编写</option>
@@ -80,6 +86,7 @@ export function ProgramEditor({
           </>
         )}
       </div>
+      {!inline && <ScriptPreview key={config.script} program={config} projectId={projectId} root={root}/>}
       {!inline && folder !== null && (
         <div className="max-h-40 overflow-auto">
           {folder && (
@@ -126,6 +133,8 @@ export function ProgramEditor({
           />
         </label>
       )}
+      <details>
+        <summary>运行参数、工作目录与超时 · {config.timeout ?? 300} 秒</summary>
       <div>
         <label className="grow">
           工作目录
@@ -163,6 +172,7 @@ export function ProgramEditor({
           onChange={(e) => set({ args: e.target.value ? e.target.value.split('\n') : [] })}
         />
       </label>
+      </details>
       <div>
         <label>
           对话展示
@@ -225,7 +235,8 @@ export function ProgramEditor({
           </select>
         </label>
       </div>
-      <p>普通输出直接展示。可输出 JSON 指定 summary、level、content 和 trigger_agent。展示策略不影响通知或 AI 调用。</p>
+      <p>{config.display === 'silent' ? '仅保留执行历史。' : '运行后可在任务中查看历史。'}
+        {!config.analyze || config.analyze === 'never' ? '独立运行，不调用模型。' : '满足分析规则时会调用模型。'}</p>
     </section>
   );
 }

@@ -42,6 +42,9 @@ test('aligns host telemetry and separates scheduled task display from daily wind
   await page.getByRole('dialog', { name: '新建定时任务' }).getByRole('combobox', { name: '所属项目', exact: true }).selectOption(project.id);
   await page.getByRole('textbox', { name:'任务名称', exact: true }).fill('定时 JIRA BUG 修复');
   await page.getByLabel('时区', { exact: true }).fill('Asia/Shanghai');
+  await page.getByLabel('执行周期').selectOption('interval');
+  await page.getByText('执行条件 · 无限制').click();
+  await page.getByRole('button', {name:'仅在 09:00–18:00 执行'}).click();
   await page.getByLabel('每次开始条件 1时间', { exact: true }).fill('09:00');
   await page.getByLabel('每天停止条件 1时间', { exact: true }).fill('18:00');
   await page.getByLabel('执行间隔', { exact: true }).fill('30');
@@ -50,8 +53,7 @@ test('aligns host telemetry and separates scheduled task display from daily wind
   const prompt = page.getByRole('textbox', { name: '提示词' });
   await expect(prompt).toBeFocused();
   await prompt.fill('检查最新 JIRA BUG，继续当前修复工作。');
-  await page.getByRole('tab', { name: '设置与触发条件' }).click();
-  await page.getByText('任务截止限制（可选，到期后需手动重新启用）').click();
+  await page.getByText('任务截止 · 无限制').click();
   await page.getByRole('button', { name: '添加停止条件' }).click();
   await page.getByLabel('停止条件 1', { exact: true }).selectOption({ label: '成功派发达到' });
   await page.getByLabel('成功派发次数', { exact: true }).fill('2');
@@ -62,7 +64,7 @@ test('aligns host telemetry and separates scheduled task display from daily wind
   await page.screenshot({ path: testInfo.outputPath('schedule-settings.png') });
   await page.getByRole('button', { name: '创建任务', exact: true }).click();
   await expect(page.getByLabel('定时任务展示', { exact: true })).toBeVisible();
-  await expect(page.getByRole('table', { name: '定时任务列表' }).getByText('每 30 分钟 · 按条件执行')).toBeVisible();
+  await expect(page.getByRole('table', { name: '定时任务列表' }).getByText('每天 09:00–18:00 · 每 30 分钟')).toBeVisible();
   const taskList = page.getByLabel('定时任务展示', { exact: true });
   const tableBounds = await taskList.getByRole('table', { name: '定时任务列表' }).boundingBox();
   const listBounds = await taskList.boundingBox();
@@ -103,7 +105,7 @@ test('aligns host telemetry and separates scheduled task display from daily wind
   await group.scrollIntoViewIfNeeded();
   expect(await group.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   await dialog.screenshot({ path: testInfo.outputPath('mobile.png') });
-  for (const name of ['设置与触发条件', '提示词', '执行记录']) {
+  for (const name of ['任务设置', '执行记录']) {
     await dialog.getByRole('tab', { name }).click();
     expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   }
@@ -111,7 +113,7 @@ test('aligns host telemetry and separates scheduled task display from daily wind
   await page.setViewportSize({ width: 900, height: 600 });
   await expect(dialog.getByText('目标 agent 正在执行')).toBeVisible();
   await dialog.screenshot({ path: testInfo.outputPath('runs.png') });
-  await dialog.getByRole('tab', { name: '提示词' }).click();
+  await dialog.getByRole('tab', { name: '任务设置' }).click();
   await expect(prompt).toHaveValue('检查最新 JIRA BUG，继续当前修复工作。');
   await dialog.screenshot({ path: testInfo.outputPath('prompt.png') });
   await expect(save).toBeVisible();

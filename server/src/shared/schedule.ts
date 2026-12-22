@@ -27,6 +27,7 @@ function formatter(timezone: string): Intl.DateTimeFormat {
     });
     // Force timezone validation now instead of during the scheduler tick.
     value.format(new Date());
+    if (formatterCache.size >= 128) formatterCache.delete(formatterCache.keys().next().value!);
     formatterCache.set(timezone, value);
   }
   return value;
@@ -42,7 +43,7 @@ export function isValidTimezone(timezone: string): boolean {
   }
 }
 
-function parseClock(value: string): { hour: number; minute: number } {
+export function parseClock(value: string): { hour: number; minute: number } {
   const match = /^(\d{2}):(\d{2})$/.exec(value);
   if (!match) throw new Error('时间格式必须为 HH:mm');
   const hour = Number(match[1]);
@@ -142,28 +143,40 @@ function findNextMinute(timezone: string, fromMs: number, matches: (parts: Retur
   throw new Error('无法在未来 370 天内找到下一次执行时间');
 }
 
-export function validateSchedule(kind: ScheduleKind, value: string, timezone: string): void {
+// 40 HH:mm values plus a full weekday prefix fit the 256-character tool field.
+export const MAX_SCHEDULE_TIMES = 40;
+export const scheduleValueHelp = 'Interval minutes, five-field cron, daily 09:00,13:30,17:00 or weekly 1,3@09:00,13:30 (0 = Sunday). Use 1–40 unique HH:mm times, returned in ascending order.';
+
+export function parseCalendar(kind: 'daily' | 'weekly', value: string) {
+  if (value.length > 256) throw new Error('执行计划过长');
+  const parts = value.split('@');
+  if (kind === 'weekly' && (parts.length !== 2 || !/^[0-6](?:,[0-6])*$/.test(parts[0]))) {
+    throw new Error('每周计划格式必须为 星期列表@HH:mm，多个时间用逗号分隔');
+  }
+  const days = kind === 'weekly' ? [...new Set(parts[0].split(',').map(Number))].sort() : [];
+  const times = (kind === 'weekly' ? parts[1] : value).split(',').map(time => time.trim());
+  if (times.length > MAX_SCHEDULE_TIMES) throw new Error(`最多设置 ${MAX_SCHEDULE_TIMES} 个执行时间`);
+  times.forEach(parseClock);
+  if (new Set(times).size !== times.length) throw new Error('执行时间重复，请修改或删除重复项');
+  return { days, times: times.sort() };
+}
+
+export function validateSchedule(kind: ScheduleKind, value: string, timezone: string): string {
   if (!isValidTimezone(timezone)) throw new Error('无效的时区');
   if (kind === 'interval') {
     const minutes = Number(value);
     if (!Number.isInteger(minutes) || minutes < 1 || minutes > 525_600) {
       throw new Error('执行间隔必须为 1–525600 分钟');
     }
-    return;
+    return value;
   }
-  if (kind === 'daily') {
-    parseClock(value);
-    return;
-  }
-  if (kind === 'weekly') {
-    const match = /^([0-6](?:,[0-6])*)@(\d{2}:\d{2})$/.exec(value);
-    if (!match) throw new Error('每周计划格式必须为 星期列表@HH:mm');
-    parseClock(match[2]);
-    return;
+  if (kind === 'daily' || kind === 'weekly') {
+    const { days, times } = parseCalendar(kind, value);
+    return (days.length ? days.join(',') + '@' : '') + times.join(',');
   }
   if (kind === 'cron') {
     parseCron(value);
-    return;
+    return value;
   }
   throw new Error('不支持的周期类型');
 }
@@ -199,7 +212,7 @@ export function isWithinDailyWindow(window: DailyExecutionWindow, timezone: stri
 }
 
 export function nextScheduledAt(kind: ScheduleKind, value: string, timezone: string, fromMs = Date.now(), window: DailyExecutionWindow = {}): string {
-  validateSchedule(kind, value, timezone);
+  const normalized = validateSchedule(kind, value, timezone);
   validateDailyWindow(kind, window);
   if (kind === 'interval' && window.daily_start_time && window.daily_end_time) {
     const start = parseClock(window.daily_start_time);
@@ -213,18 +226,15 @@ export function nextScheduledAt(kind: ScheduleKind, value: string, timezone: str
   }
   if (kind === 'interval') return new Date(fromMs + Number(value) * 60_000).toISOString();
 
-  if (kind === 'daily') {
-    const clock = parseClock(value);
-    return findNextMinute(timezone, fromMs, (parts) => parts.hour === clock.hour && parts.minute === clock.minute);
-  }
-
-  if (kind === 'weekly') {
-    const [daysRaw, clockRaw] = value.split('@');
-    const days = new Set(daysRaw.split(',').map(Number));
-    const clock = parseClock(clockRaw);
-    return findNextMinute(timezone, fromMs, (parts) => (
-      days.has(parts.weekday) && parts.hour === clock.hour && parts.minute === clock.minute
-    ));
+  if (kind === 'daily' || kind === 'weekly') {
+    const [first, second] = normalized.split('@');
+    const days = second ? new Set(first.split(',').map(Number)) : null;
+    const minutes = new Set((second ?? first).split(',').map(time => {
+      const { hour, minute } = parseClock(time);
+      return hour * 60 + minute;
+    }));
+    return findNextMinute(timezone, fromMs, parts =>
+      (!days || days.has(parts.weekday)) && minutes.has(parts.hour * 60 + parts.minute));
   }
 
   const cron = parseCron(value);

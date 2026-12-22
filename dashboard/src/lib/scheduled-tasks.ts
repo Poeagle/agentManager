@@ -1,3 +1,4 @@
+import {parseCalendar} from '../../../server/src/shared/schedule';
 import type { ScheduledTask } from './api';
 
 export const sessionScheduleDialogWidth = 1040;
@@ -13,16 +14,22 @@ export const DAYS = [
 ];
 
 export function scheduleDescription(task: Pick<ScheduledTask, 'schedule_kind' | 'schedule_value' | 'timezone' | 'daily_start_time' | 'daily_end_time' | 'start_conditions' | 'daily_stop_conditions'>): string {
-  if (task.schedule_kind === 'interval' && (task.start_conditions || task.daily_stop_conditions)) return `每 ${task.schedule_value} 分钟 · 按条件执行`;
+  const start = task.start_conditions?.conditions;
+  const stop = task.daily_stop_conditions?.conditions;
+  if (task.schedule_kind === 'interval' && (start?.length || stop?.length)) {
+    if (start?.length === 1 && stop?.length === 1 && 'type' in start[0] && 'type' in stop[0] &&
+        start[0].type === 'time_after' && stop[0].type === 'time_after' && start[0].value < stop[0].value) {
+      return `每天 ${start[0].value}–${stop[0].value} · 每 ${task.schedule_value} 分钟`;
+    }
+    return `每 ${task.schedule_value} 分钟 · 按条件执行`;
+  }
   if (task.schedule_kind === 'interval') return task.daily_start_time && task.daily_end_time
     ? `每天 ${task.daily_start_time}–${task.daily_end_time}${task.daily_end_time < task.daily_start_time ? '（次日）' : ''} · 每 ${task.schedule_value} 分钟`
     : `每 ${task.schedule_value} 分钟 · 全天`;
-  if (task.schedule_kind === 'daily') return `每天 ${task.schedule_value}`;
-  if (task.schedule_kind === 'weekly') {
-    const match = /^([0-6](?:,[0-6])*)@(\d{2}:\d{2})$/.exec(task.schedule_value);
-    if (!match) return task.schedule_value;
-    const labels = match[1].split(',').map((value) => DAYS.find((day) => day.value === Number(value))?.label).filter(Boolean);
-    return `每周${labels.join('、')} ${match[2]}`;
+  if (task.schedule_kind === 'daily' || task.schedule_kind === 'weekly') {
+    const { days, times } = parseCalendar(task.schedule_kind, task.schedule_value);
+    const labels = DAYS.filter(day => days.includes(day.value)).map(day => day.label);
+    return (days.length ? '每周' + labels.join('、') : '每天') + ' ' + times.join('、');
   }
   return `Cron · ${task.schedule_value}`;
 }

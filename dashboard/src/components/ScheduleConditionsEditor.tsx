@@ -10,8 +10,8 @@ const options: Array<{ type: ConditionType; label: string; stopOnly?: boolean }>
   { type: 'time_range', label: '当前时段' },
   { type: 'weekday', label: '日期类型' },
   { type: 'quota_below', label: 'Codex 周额度低于', stopOnly: true },
-  { type: 'successes_today', label: '今日成功派发 ≥', stopOnly: true },
-  { type: 'failures_today', label: '今日发送失败 ≥', stopOnly: true },
+  { type: 'successes_today', label: '今日成功次数 ≥', stopOnly: true },
+  { type: 'failures_today', label: '今日失败次数 ≥', stopOnly: true },
 ];
 
 function defaultCondition(type: ConditionType, phase: 'start' | 'stop'): ScheduledTaskCondition {
@@ -27,9 +27,9 @@ export function ScheduleConditionsEditor({ phase, group, onChange, existingTarge
   existingTarget: boolean; usesCodex: boolean; depth?: number; path?: string;
 }) {
   const title = path ?? (phase === 'start' ? '每次开始条件' : '每天停止条件');
-  return <ConditionGroupEditor phase={phase} group={group} onChange={onChange} depth={depth} title={title} heading={phase==='start'?'发送条件':'当日停止条件'}
+  return <ConditionGroupEditor phase={phase} group={group} onChange={onChange} depth={depth} title={title} heading={phase==='start'?'开始条件':'当日停止条件'}
     makeCondition={()=>defaultCondition(phase==='start'&&existingTarget?'target_idle':'time_after',phase)}
-    emptyText={phase==='start'?'不限制开始条件，按周期执行。':'不设置当日停止限制。'} help={phase==='start'?'不满足或状态未知时跳过本次，下个周期再检查。':'满足后仅停止当天发送，次日重判，不关闭 agent。'}
+    emptyText={phase==='start'?'不限制开始条件，按周期执行。':'不设置当日停止限制。'} help={phase==='start'?'不满足或状态未知时跳过本次，下个周期再检查。':'满足后暂停当天的计划，次日按计划继续。'}
     renderCondition={(condition,change,label)=><>
           <select aria-label={label} value={condition.type} onChange={(event) => change( defaultCondition(event.target.value as ConditionType, phase))} className={fields} style={fieldStyle}>
             {options.filter((option) => phase === 'stop' || !option.stopOnly).map((option) => <option key={option.type} value={option.type} disabled={(option.type === 'target_idle' && !existingTarget) || (option.type === 'quota_below' && !usesCodex)}>{option.label}</option>)}

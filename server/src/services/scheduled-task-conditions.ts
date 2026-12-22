@@ -1,4 +1,4 @@
-import { isWithinDailyWindow, nextScheduledAt, validateSchedule } from './schedule.js';
+import { isValidTimezone, isWithinDailyWindow, nextScheduledAt, parseClock } from '../shared/schedule.js';
 
 export type TaskCondition =
   | { type: 'time_after'; value: string }
@@ -25,6 +25,7 @@ export const taskConditionLimits = { depth: 4, perGroup: 20, total: 50, quota: 1
 
 export function validateTaskConditions(raw: unknown, timezone: string, phase: 'start' | 'stop', existingTarget: boolean): void {
   if (raw == null) return;
+  if (!isValidTimezone(timezone)) throw new Error('无效的时区');
   let count = 0;
   function validateGroup(raw: unknown, depth: number): void {
     if (depth > taskConditionLimits.depth) throw new Error(`条件分组最多支持 ${taskConditionLimits.depth} 层`);
@@ -40,11 +41,11 @@ export function validateTaskConditions(raw: unknown, timezone: string, phase: 's
       const condition = node as TaskCondition;
       if (condition.type === 'time_after') {
         if (typeof condition.value !== 'string') throw new Error('条件时间必须为 HH:mm');
-        validateSchedule('daily', condition.value, timezone);
+        parseClock(condition.value);
       } else if (condition.type === 'time_range') {
         if (!condition.value || typeof condition.value !== 'object') throw new Error('请设置条件的时间段');
-        validateSchedule('daily', condition.value.start, timezone);
-        validateSchedule('daily', condition.value.end, timezone);
+        parseClock(condition.value.start);
+        parseClock(condition.value.end);
         if (condition.value.start === condition.value.end) throw new Error('时段开始与结束时间不能相同');
       } else if (condition.type === 'weekday') {
         if (condition.value !== 'workday' && condition.value !== 'weekend') throw new Error('请选择工作日或非工作日');
