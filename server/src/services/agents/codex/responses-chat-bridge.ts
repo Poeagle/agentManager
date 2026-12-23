@@ -7,6 +7,9 @@ import { adaptXaiResponsesBody, createXaiRewriteState, isXaiResponsesHost, resto
 
 type JsonObject = Record<string, any>;
 
+// Codex posts the whole transcript. Fastify's default 1 MiB limit rejects it with 413.
+const CODEX_RESPONSES_BODY_LIMIT = 64 * 1024 * 1024;
+
 function isLoopback(address = ''): boolean {
   return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1'
     || address.startsWith('::ffff:127.');
@@ -279,7 +282,7 @@ async function rejectsUsageOption(response: Response): Promise<boolean> {
 }
 
 export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
-  app.post<{ Params: { providerId: string }; Body: JsonObject }>('/codex-providers/:providerId/v1/responses', async (request, reply) => {
+  app.post<{ Params: { providerId: string }; Body: JsonObject }>('/codex-providers/:providerId/v1/responses', { bodyLimit: CODEX_RESPONSES_BODY_LIMIT }, async (request, reply) => {
     if (!isLoopback(request.raw.socket.remoteAddress)) return reply.code(403).send({ error: { message: '本机 Provider 代理仅允许本机访问', type: 'invalid_request_error' } });
     const providerId = request.params.providerId;
     const expected = deriveAgentSecret(`codex-responses-bridge:${providerId}`);

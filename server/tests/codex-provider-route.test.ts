@@ -66,6 +66,12 @@ it('requires the local capability and bridges a Chat Completions response', asyn
   expect(rejected.json().error.message).toBe('上游 Chat Completions 请求失败 (403: qq_bind_required)');
 });
 
+it('accepts a Codex transcript larger than Fastify\'s default 1 MiB limit', async () => {
+  const { post } = await setupBridge();
+  const response = await post('x'.repeat(1024 * 1024 + 128));
+  expect(response.statusCode).toBe(200);
+});
+
 it('sends streamed parallel calls back as one assistant message followed by both results', async () => {
   const { fetchMock, post } = await setupBridge();
   const calls = ['first', 'second'].map((id, index) => ({
