@@ -7,6 +7,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, ApiError, type ConversationControlsData, type ConversationMessage, type ConversationPage, type ConversationStatistics, type SendGuardCheck, type Session } from '../src/lib/api';
 import { SessionConversation } from '../src/components/SessionConversation';
+import * as filePreview from '../src/components/ConversationFilePreview';
 import * as metadata from '../src/components/ConversationStatisticsLabel';
 import {CONVERSATION_HISTORY_HINT,parseBriefContext} from '../src/lib/conversation-brief-context';
 import {parseConversationQuote} from '../src/lib/conversation-quote';
@@ -430,6 +431,19 @@ describe('conversation send transaction', () => {
       target_account:'备用订阅',failed_turn_id:null,remaining_ms:30000,
     }}));
     expect(await screen.findByText('「现用订阅」不支持所选模型，正在整理简要历史，准备切换到「备用订阅」…')).toBeInTheDocument();
+  });
+
+  it.each(['claude','codex'] as const)('resolves %s channel report links under the session artifact directory', async agent => {
+    const target = {...session,agent_id:agent,cli_type:agent,native_session_id:'native',project_id:null};
+    const page = await api.agent.conversation(session.id);
+    const root = '/tabs/send-session/artifacts';
+    vi.spyOn(filePreview,'getConversationPathInfo').mockImplementation(async path => ({path,type:'file' as const}));
+    vi.mocked(api.agent.conversation).mockResolvedValue({...page,artifact_directory:root,messages:[
+      {id:'report',role:'assistant',phase:'final',text:'[最新验收报告](./reports/status-review.md)',timestamp:null},
+    ]});
+    await mount(target,undefined,false,[]);
+    const report = await screen.findByRole('link',{name:'最新验收报告'});
+    expect(report).toHaveAttribute('data-chat-artifact',root + '/reports/status-review.md');
   });
 
   it.each(['claude','codex'] as const)('keeps a QQ card beside its follow-up when the %s history page starts with the previous answer', async agent => {

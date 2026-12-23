@@ -1363,3 +1363,51 @@ test('manages only the current Channels session schedules from its conversation 
     await expect(page.getByRole('dialog', { name: '定时任务 · 历史接续巡检' })).toContainText('请接续原轮次。');
   } finally { await engine.close(); }
 });
+
+test('SuperAgent opens each chat’s relative report after switching and refreshing', async ({page}, info) => {
+  const engine = await fixtureNativeChannelEngine();
+  try {
+    const auth = await (await page.request.get('/api/auth/status')).json();
+    expect((await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+      data: {username: 'e2e-admin', password: 'test-password'},
+    })).ok()).toBeTruthy();
+    await page.request.put('/api/settings', {data:{settings:{statusline_prompted:'true',app_theme:'light'}}});
+    const file = '2026-12-23-status-review.md';
+    const chats = [];
+    for (const name of ['验收甲', '验收乙']) {
+      const {id} = await (await page.request.post('/api/platform-ai/channel-tabs', {data:{name}})).json();
+      const {session_id} = await (await page.request.post('/api/platform-ai/channel-tabs/conversations/' + id + '/session')).json();
+      const history = await page.request.get('/api/sessions/' + session_id + '/conversation');
+      expect(history.ok()).toBeTruthy();
+      const {native_id,artifact_directory} = await history.json();
+      expect(artifact_directory).toMatch(new RegExp('/tabs/' + session_id + '/artifacts$'));
+      writeFileSync(join(artifact_directory,file), '# ' + name + '检查结果');
+      engine.record(native_id,'response_item',{type:'message',role:'assistant',phase:'final_answer',
+        content:[{type:'output_text',text:'[最新验收报告](./' + file + ') · [缺失文件](./missing.md)'}]});
+      chats.push({id,name});
+    }
+    await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[],activeTab:'channel-workspace-' + chats[0].id}}});
+    await page.goto('/');
+    const preview = page.getByRole('dialog',{name:'文件预览 · ' + file});
+    const checkReport = async (name:string) => {
+      const chat = page.getByRole('region',{name:name + ' 渠道工作区'});
+      await expect(chat.getByText('最新验收报告',{exact:false})).toBeVisible();
+      const report = chat.getByRole('link',{name:'最新验收报告'});
+      await expect(report).toBeVisible({timeout:5000});
+      await expect(chat.getByRole('link',{name:'缺失文件'})).toHaveCount(0);
+      await report.click();
+      await expect(preview.getByRole('heading',{name:name + '检查结果'})).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(preview).toBeHidden();
+    };
+    await checkReport(chats[0].name);
+    await page.screenshot({path:info.outputPath('superagent.png'),clip:{x:0,y:0,width:232,height:62}});
+    await page.getByRole('navigation',{name:'渠道导航'}).getByRole('button',{name:chats[1].name,exact:true}).click();
+    await checkReport(chats[1].name);
+    await page.reload();
+    await checkReport(chats[1].name);
+    await page.getByRole('button',{name:'交付物索引',exact:true}).click();
+    await page.getByRole('button',{name:'打开 ' + file,exact:true}).click();
+    await expect(preview.getByRole('heading',{name:chats[1].name + '检查结果'})).toBeVisible();
+  } finally {await engine.close();}
+});

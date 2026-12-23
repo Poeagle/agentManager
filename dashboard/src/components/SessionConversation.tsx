@@ -298,6 +298,9 @@ export function SessionConversation({
     {if(summary)setMetadata(previous=>mergeCacheTimeline(previous,summary,drops));},[]);
   const [progressStatistics,setProgressStatistics]=useState<import('../lib/api').ConversationProgressStatistics|null>(null);
   const [page, setPage] = useState<ConversationPage | null>(null);
+  // Projectless channel sessions run in their own artifact directory.
+  const messageRoot = projectPath ?? (!session.project_id && page?.session_id === session.id
+    ? page.artifact_directory : undefined);
   useEffect(() => {
     const update = (event: Event) => {
       const detail = (
@@ -2548,7 +2551,7 @@ export function SessionConversation({
         durationLabel={timings.get(message.id)?.label}
         agent={sessionAgent(session)}
         agentName={agentName}
-        projectPath={projectPath}
+        projectPath={messageRoot}
         projectId={session.project_id}
         onOpenFile={onOpenFile}
         onNavigate={navigate}
@@ -2643,7 +2646,7 @@ export function SessionConversation({
     const flush=()=>{
       if (!messages.length) return;
       const rows=recordedConversationRows(messages,{
-        archived:true,agent:sessionAgent(session),agentName,projectPath,projectId:session.project_id,
+        archived:true,agent:sessionAgent(session),agentName,projectPath:messageRoot,projectId:session.project_id,
         onOpenFile,onNavigate:navigate,onQuoteJump:jumpToQuote,
       });
       for (const row of rows) history.push({...row,key:(transfer ?? retained).get(row.key) ?? row.key});
