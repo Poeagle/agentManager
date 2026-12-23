@@ -1,8 +1,10 @@
+import Database from 'better-sqlite3';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { EventEmitter } from 'events';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createUser, getUserCount, hashPassword, verifyPasswordAsync } from '../src/auth.js';
 import { config, resolveListenHost } from '../src/config.js';
+import { getDb } from '../src/db/index.js';
 import { authRoutes } from '../src/routes/auth.js';
 import { createTestDatabase } from './helpers/database.js';
 import { registerUserConnection } from '../src/services/user-connections.js';
@@ -136,13 +138,56 @@ describe('authentication security controls', () => {
     expect(resolveListenHost({ HOST: '0.0.0.0' })).toBe('0.0.0.0');
   });
 
-  it('atomically allows only one concurrent first-run setup request', async () => {
+  async function resetForSetup() {
     await app.close();
     cleanup();
     ({ cleanup } = createTestDatabase());
     app = Fastify({ logger: false });
     await app.register(authRoutes, { prefix: '/api' });
+  }
 
+  it('finishes first-run setup when another WAL writer races the admin insert', async () => {
+    await resetForSetup();
+    const status = await app.inject({ method: 'GET', url: '/api/auth/status' });
+    expect(status.statusCode).toBe(200);
+    expect(status.json().needsSetup).toBe(true);
+
+    // Interleave a real second connection between the empty check and the write.
+    // With a deferred transaction the reader cannot upgrade while this writer holds the lock.
+    const db = getDb();
+    const writer = new Database(db.name, { timeout: 0 });
+    const prepare = db.prepare.bind(db);
+    let contended = false;
+    const hook = vi.spyOn(db, 'prepare').mockImplementation(sql => {
+      const statement = prepare(sql);
+      if (db.inTransaction && !statement.readonly && !contended) {
+        try {
+          writer.exec('BEGIN IMMEDIATE');
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'SQLITE_BUSY') throw error;
+          contended = true;
+        }
+      }
+      return statement;
+    });
+    try {
+      const setup = await app.inject({
+        method: 'POST', url: '/api/auth/setup',
+        payload: { username: 'first-admin', password: 'first-password' },
+      });
+      expect(setup.statusCode, setup.json().code).toBe(200);
+      expect(setup.json().user.role).toBe('admin');
+      expect(setup.headers['set-cookie']).toBeDefined();
+      expect(getUserCount()).toBe(1);
+      expect(contended).toBe(true);
+    } finally {
+      hook.mockRestore();
+      writer.close();
+    }
+  });
+
+  it('atomically allows only one concurrent first-run setup request', async () => {
+    await resetForSetup();
     const oversized = await app.inject({
       method: 'POST', url: '/api/auth/setup',
       payload: { username: `oversized-admin-${userCounter++}`, password: 'x'.repeat(257) },

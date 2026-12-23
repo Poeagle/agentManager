@@ -199,10 +199,12 @@ export async function createInitialAdminAsync(opts: {
   display_name?: string;
 }): Promise<User | null> {
   const passwordHash = await hashPasswordAsync(opts.password);
+  // Reserve the WAL writer before reading. A deferred read cannot upgrade
+  // if a background worker starts writing between the count and the insert.
   return getDb().transaction(() => {
     if (getUserCount() !== 0) return null;
     return insertUser({ ...opts, role: 'admin' }, passwordHash);
-  })();
+  }).immediate();
 }
 
 function insertUser(opts: {
