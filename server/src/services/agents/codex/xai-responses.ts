@@ -140,6 +140,8 @@ function unwrapInput(value: unknown): string {
 }
 
 function rewriteInputItem(item: JsonObject, state: XaiRewriteState): JsonObject | null {
+  // Codex replays absent reasoning content as null. xAI accepts omission or an array.
+  if (item.type === 'reasoning' && item.content === null) delete item.content;
   if (item.type === 'additional_tools') return null;
   if (item.type === 'tool_search_call' && item.execution === 'client') {
     const { execution: _execution, arguments: args, ...rest } = item;

@@ -109,3 +109,17 @@ it('bridges client tool discovery and exposes discovered functions on subsequent
   expect(next.tools.slice(1)).toEqual([{ type: 'function', name: 'platform__lookup', parameters }]);
   expect(adaptXaiResponsesBody({ tools: [{ type: 'tool_search', execution: 'server' }] }).tools).toEqual([{ type: 'tool_search', execution: 'server' }]);
 });
+
+it('omits null reasoning content when replaying Codex history to xAI', () => {
+  const reasoning = { type: 'reasoning', id: 'rs_1', summary: [], encrypted_content: 'fixture' };
+  const history = [
+    { type: 'message', role: 'user', content: 'Remember this word' },
+    { ...reasoning, content: null },
+    { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'OK' }] },
+    { ...reasoning, id: 'rs_2', content: [{ type: 'reasoning_text', text: 'fixture' }] },
+    { type: 'message', role: 'user', content: 'Which word?' },
+  ];
+  const request = adaptXaiResponsesBody({ input: history });
+  expect(request.input).toStrictEqual([history[0], reasoning, ...history.slice(2)]);
+  expect(history[1].content).toBeNull();
+});

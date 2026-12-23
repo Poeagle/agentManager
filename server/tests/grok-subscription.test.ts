@@ -1,3 +1,6 @@
+import Fastify from 'fastify';
+import { deriveAgentSecret, updateAgentManagement } from '../src/services/agents/management-store.js';
+import { codexProviderProxyPlugin } from '../src/services/agents/codex/responses-chat-bridge.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createTestDatabase } from './helpers/database.js';
 import {
@@ -200,4 +203,62 @@ it('releases the listener on cancellation or expiry and leaves an occupied port 
   expect(next.automatic).toBe(true);
   await expect(previewGrokModels({...input,sessionId:next.sessionId,now:Date.now()+3600000})).rejects.toThrow('过期');
   await expect(fetch(`http://127.0.0.1:${login.port}/callback`)).rejects.toThrow();
+});
+
+it('replays completed Grok stream items across successive Codex turns', async () => {
+  const db = createTestDatabase();
+  const app = Fastify();
+  try {
+    updateAgentManagement('codex', current => ({
+      ...current,
+      providers: [{ id: 'grok', name: 'Grok', kind: 'responses', enabled: true, fields: {
+        baseUrl: 'https://cli-chat-proxy.grok.com/v1', protocol: 'responses', authMode: 'grok_subscription',
+      } }],
+    }));
+    saveGrokCredential('grok', { accessToken: 'fixture', refreshToken: 'fixture', expiresAt: Date.now() + 3600000, email: '' });
+    await app.register(codexProviderProxyPlugin, { prefix: '/api' });
+    const history: object[] = [];
+    const upstream = vi.fn<typeof fetch>(async (_, options) => {
+      const { input, tools } = JSON.parse(String(options?.body));
+      expect(tools).toMatchObject([{ type: 'function', name: 'tool_search' }]);
+      expect(input).toHaveLength(history.length);
+      for (let index = 1; index < input.length; index += 3) {
+        expect(input[index]).toStrictEqual({ type: 'reasoning', id: `rs_${index}`, summary: [], encrypted_content: 'fixture' });
+        expect(input[index + 1]).toMatchObject({ role: 'assistant', content: [{ text: 'PINE' }] });
+      }
+      const output = [
+        { type: 'reasoning', id: `rs_${input.length}`, summary: [], encrypted_content: 'fixture' },
+        { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'PINE' }] },
+      ];
+      const events = [
+        ...output.map(item => ({ type: 'response.output_item.done', item })),
+        { type: 'response.completed', response: { status: 'completed', output } },
+      ];
+      return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''), {
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    });
+    vi.stubGlobal('fetch', upstream);
+    for (const text of ['Remember PINE', 'Which word?', 'Repeat it']) {
+      history.push({ type: 'message', role: 'user', content: [{ type: 'input_text', text }] });
+      const response = await app.inject({
+        method: 'POST', url: '/api/codex-providers/grok/v1/responses',
+        headers: { authorization: `Bearer ${deriveAgentSecret('codex-responses-bridge:grok')}` },
+        payload: { model: 'grok-4.7', stream: true, input: history, tools: [{ type: 'tool_search', execution: 'client' }] },
+      });
+      expect(response.statusCode).toBe(200);
+      const events = response.body.split('\n').filter(line => line.startsWith('data: {')).map(line => JSON.parse(line.slice(6)));
+      expect(events.at(-1)?.type).toBe('response.completed');
+      for (const { type, item } of events) {
+        if (type !== 'response.output_item.done') continue;
+        // Codex serializes missing reasoning content as null when resuming.
+        history.push(item.type === 'reasoning' ? { ...item, content: null } : item);
+      }
+    }
+    expect(history).toHaveLength(9);
+    expect(upstream).toHaveBeenCalledTimes(3);
+  } finally {
+    await app.close();
+    db.cleanup();
+  }
 });
