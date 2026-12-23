@@ -7,7 +7,8 @@ import { config } from '../../../config.js';
 import { findExecutable } from '../management-cli.js';
 import type { AgentOperationReporter } from '../types.js';
 import { getDb } from '../../../db/index.js';
-import { openAgentSecret } from '../management-store.js';
+import { deriveAgentSecret, openAgentSecret } from '../management-store.js';
+import { codexXaiBridgeLaunchArgs, isXaiResponsesHost } from './xai-responses.js';
 import { nativeEngineConfig } from './native-engine-config.js';
 import { durableProcessCommand, resolveUnixSocketPath, terminateDetachedProcess } from './process-lifecycle.js';
 
@@ -267,6 +268,18 @@ async function terminateEngine(pid: number | null): Promise<void> {
   writeMetadata(null);
 }
 
+function configuredModelProvider(): { id: string; baseUrl: string } | null {
+  const home = process.env.CODEX_HOME?.trim() || join(homedir(), '.codex');
+  let text = '';
+  try { text = readFileSync(join(home, 'config.toml'), 'utf8'); } catch { return null; }
+  const id = text.match(/^\s*model_provider\s*=\s*"([^"]+)"/m)?.[1] || '';
+  if (!id) return null;
+  const pattern = new RegExp(`^\\s*\\[model_providers\\.${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\]\\s*$`, 'm');
+  const start = text.search(pattern);
+  const section = start < 0 ? '' : text.slice(start);
+  return { id, baseUrl: section.match(/^\s*base_url\s*=\s*"([^"]+)"/m)?.[1] || '' };
+}
+
 async function launchEngine(report?: AgentOperationReporter): Promise<NativeCodexEngineState> {
   const launch = nativeEngineConfig();
   report?.({ stage: 'command', message: `校验启动命令：${launch.command}`, progress: 15 });
@@ -279,6 +292,8 @@ async function launchEngine(report?: AgentOperationReporter): Promise<NativeCode
   report?.({ stage: 'prepare', message: '准备 socket、CODEX_HOME 与启动参数', progress: 30 });
   mkdirSync(engineDirectory(), { recursive: true, mode: 0o700 });
   const log = openSync(logPath(), 'a', 0o600);
+  const configured = configuredModelProvider();
+  const xaiProvider = configured && isXaiResponsesHost(configured.baseUrl) ? configured : null;
   const args = [
     'app-server',
     '--listen',
@@ -287,11 +302,12 @@ async function launchEngine(report?: AgentOperationReporter): Promise<NativeCode
     'plugins',
     '-c',
     'analytics.enabled=false',
+    ...(xaiProvider ? codexXaiBridgeLaunchArgs(xaiProvider.id, 'native', config.port) : []),
     ...launch.extraArgs,
   ];
   report?.({ stage: 'spawn', message: '启动 Codex app-server', progress: 50 });
   const launchCommand = durableProcessCommand(executable, args);
-  const apiKey=nativeProviderApiKey();
+  const apiKey = xaiProvider ? deriveAgentSecret('codex-responses-bridge:native') : nativeProviderApiKey();
   const child = (() => {
     try {
       return spawn(launchCommand.command, launchCommand.args, {

@@ -1,3 +1,6 @@
+import { mkdirSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
 import Fastify from 'fastify';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { authHook } from '../src/auth.js';
@@ -136,4 +139,175 @@ it('retries a stream once when the upstream explicitly rejects usage options', a
   expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body)).stream_options).toBeUndefined();
   expect(stream.body).toContain('event: response.completed');
   expect(stream.body).not.toContain('"usage"');
+});
+
+it('rewrites Codex custom tools before calling the official xAI Responses API', async () => {
+  const database = createTestDatabase();
+  const app = Fastify();
+  onTestFinished(async () => {
+    await app.close();
+    database.cleanup();
+  });
+  const providerId = 'xai-fixture';
+  updateAgentManagement('codex', current => ({
+    ...current,
+    providers: [{ id: providerId, name: 'xAI', kind: 'responses', enabled: true, fields: {
+      baseUrl: 'https://api.x.ai/v1', protocol: 'responses', models: ['grok-4.7'], envKey: 'XAI_FIXTURE_KEY',
+    } }],
+  }));
+  getDb().prepare('INSERT INTO settings (key,value) VALUES (?,?)').run(
+    `agent_management_codex_provider_secret:${providerId}`,
+    sealAgentSecret('xai-secret', `codex-provider:${providerId}`),
+  );
+  app.addHook('onRequest', authHook);
+  await app.register(codexProviderProxyRoutes, { prefix: '/api' });
+  await app.ready();
+  const fetchMock = vi.fn<typeof fetch>(async () => Response.json({
+    output: [{ type: 'function_call', name: 'exec', call_id: 'call-1', arguments: JSON.stringify({ input: 'ls' }) }],
+  }));
+  vi.stubGlobal('fetch', fetchMock);
+  const response = await app.inject({
+    method: 'POST',
+    url: `/api/codex-providers/${providerId}/v1/responses`,
+    headers: { authorization: `Bearer ${deriveAgentSecret(`codex-responses-bridge:${providerId}`)}` },
+    payload: {
+      model: 'grok-4.7',
+      tools: [
+        { type: 'function', name: 'list_dir', parameters: { type: 'object' } },
+        { type: 'web_search' },
+        { type: 'shell' },
+        { type: 'tool_search' },
+        { type: 'function', name: 'read_file', parameters: { type: 'object' } },
+        { type: 'custom', name: 'exec', description: 'Run a command' },
+      ],
+      input: '介绍你自己',
+    },
+  });
+  expect(response.statusCode).toBe(200);
+  expect(fetchMock).toHaveBeenCalledWith('https://api.x.ai/v1/responses', expect.objectContaining({
+    headers: expect.objectContaining({ authorization: 'Bearer xai-secret' }),
+  }));
+  const forwarded = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+  expect(forwarded.tools[5]).toMatchObject({ type: 'function', name: 'exec' });
+  expect(forwarded.tools.some((tool: { type: string }) => tool.type === 'custom')).toBe(false);
+  expect(response.json().output[0]).toMatchObject({ type: 'custom_tool_call', name: 'exec', input: 'ls' });
+});
+
+it('strips a duplicated responses suffix before calling xAI', async () => {
+  const database = createTestDatabase();
+  const app = Fastify();
+  onTestFinished(async () => {
+    await app.close();
+    database.cleanup();
+  });
+  const providerId = 'xai-suffix';
+  updateAgentManagement('codex', current => ({
+    ...current,
+    providers: [{ id: providerId, name: 'xAI', kind: 'responses', enabled: true, fields: {
+      baseUrl: 'https://api.x.ai/v1/responses', protocol: 'responses', models: ['grok-4.7'], envKey: 'XAI_SUFFIX_KEY',
+    } }],
+  }));
+  getDb().prepare('INSERT INTO settings (key,value) VALUES (?,?)').run(
+    `agent_management_codex_provider_secret:${providerId}`,
+    sealAgentSecret('suffix-secret', `codex-provider:${providerId}`),
+  );
+  app.addHook('onRequest', authHook);
+  await app.register(codexProviderProxyRoutes, { prefix: '/api' });
+  await app.ready();
+  const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ output: [] }));
+  vi.stubGlobal('fetch', fetchMock);
+  const response = await app.inject({
+    method: 'POST',
+    url: `/api/codex-providers/${providerId}/v1/responses`,
+    headers: { authorization: `Bearer ${deriveAgentSecret(`codex-responses-bridge:${providerId}`)}` },
+    payload: { model: 'grok-4.7', input: 'ping', tools: [{ type: 'custom', name: 'exec' }] },
+  });
+  expect(response.statusCode).toBe(200);
+  expect(fetchMock.mock.calls[0][0]).toBe('https://api.x.ai/v1/responses');
+  const forwarded = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+  expect(forwarded.tools[0].type).toBe('function');
+});
+
+it('restores a streamed xAI function call as the custom tool Codex executes', async () => {
+  const database = createTestDatabase();
+  const app = Fastify();
+  onTestFinished(async () => {
+    await app.close();
+    database.cleanup();
+  });
+  const providerId = 'xai-stream';
+  updateAgentManagement('codex', current => ({
+    ...current,
+    providers: [{ id: providerId, name: 'xAI', kind: 'responses', enabled: true, fields: {
+      baseUrl: 'https://api.x.ai/v1', protocol: 'responses', models: ['grok-4.7'], envKey: 'XAI_STREAM_KEY',
+    } }],
+  }));
+  getDb().prepare('INSERT INTO settings (key,value) VALUES (?,?)').run(
+    `agent_management_codex_provider_secret:${providerId}`,
+    sealAgentSecret('stream-secret', `codex-provider:${providerId}`),
+  );
+  app.addHook('onRequest', authHook);
+  await app.register(codexProviderProxyRoutes, { prefix: '/api' });
+  await app.ready();
+  const delta = JSON.stringify({ input: 'ls' });
+  const sse = [
+    'event: response.output_item.added',
+    'data: ' + JSON.stringify({ type: 'response.output_item.added', item: { id: 'fc_1', type: 'function_call', name: 'exec', call_id: 'call-1', arguments: '' } }),
+    '',
+    'event: response.function_call_arguments.delta',
+    'data: ' + JSON.stringify({ type: 'response.function_call_arguments.delta', item_id: 'fc_1', delta }),
+    '',
+    'event: response.output_item.done',
+    'data: ' + JSON.stringify({ type: 'response.output_item.done', item: { id: 'fc_1', type: 'function_call', name: 'exec', call_id: 'call-1', arguments: '' } }),
+    '',
+    '',
+  ].join('\n');
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => new Response(sse, { headers: { 'content-type': 'text/event-stream' } })));
+  const response = await app.inject({
+    method: 'POST',
+    url: `/api/codex-providers/${providerId}/v1/responses`,
+    headers: { authorization: `Bearer ${deriveAgentSecret(`codex-responses-bridge:${providerId}`)}` },
+    payload: { model: 'grok-4.7', stream: true, input: 'ping', tools: [{ type: 'custom', name: 'exec' }] },
+  });
+  expect(response.statusCode).toBe(200);
+  expect(response.body).toContain('"type":"custom_tool_call"');
+  expect(response.body).toContain('"input":"ls"');
+  expect(response.body).not.toContain('function_call_arguments');
+});
+
+it('uses the native Codex config host and env key for the official xAI bridge', async () => {
+  const database = createTestDatabase();
+  const home = join(database.dir, 'codex-home');
+  mkdirSync(home, { recursive: true });
+  writeFileSync(join(home, 'config.toml'), [
+    'model_provider = "xai"',
+    '[model_providers.xai]',
+    'base_url = "https://api.x.ai/v1/responses"',
+    'env_key = "XAI_NATIVE_FIXTURE_KEY"',
+    'wire_api = "responses"',
+    '',
+  ].join('\n'));
+  vi.stubEnv('CODEX_HOME', home);
+  vi.stubEnv('XAI_NATIVE_FIXTURE_KEY', 'native-upstream-fixture');
+  onTestFinished(() => vi.unstubAllEnvs());
+  const app = Fastify();
+  onTestFinished(async () => {
+    await app.close();
+    database.cleanup();
+  });
+  app.addHook('onRequest', authHook);
+  await app.register(codexProviderProxyRoutes, { prefix: '/api' });
+  await app.ready();
+  const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ output: [] }));
+  vi.stubGlobal('fetch', fetchMock);
+  const response = await app.inject({
+    method: 'POST',
+    url: '/api/codex-providers/native/v1/responses',
+    headers: { authorization: `Bearer ${deriveAgentSecret('codex-responses-bridge:native')}` },
+    payload: { model: 'grok-4.7', input: 'ping', tools: [{ type: 'custom', name: 'exec' }] },
+  });
+  expect(response.statusCode).toBe(200);
+  expect(fetchMock).toHaveBeenCalledWith('https://api.x.ai/v1/responses', expect.objectContaining({
+    headers: expect.objectContaining({ authorization: 'Bearer native-upstream-fixture' }),
+  }));
 });
