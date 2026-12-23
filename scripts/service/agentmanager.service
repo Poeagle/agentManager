@@ -1,5 +1,5 @@
 [Unit]
-Description=AgentManager Orchestration Dashboard
+Description=Agents Orchestration Dashboard
 After=network.target
 
 [Service]

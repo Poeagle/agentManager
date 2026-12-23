@@ -75,6 +75,7 @@ describe('AuthGate', () => {
       expect(timeoutSignal).toHaveBeenCalledWith(10_000);
       await act(async () => timeout.abort(new DOMException('Timed out', 'TimeoutError')));
       expect(await screen.findByRole('alert')).toHaveTextContent('无法读取登录状态');
+      expect(screen.getByRole('heading')).toHaveTextContent('Agents · 页面加载失败');
       await userEvent.click(screen.getByRole('button', { name: '重试' }));
       expect(await screen.findByRole('heading', { name: '登录 Agents' })).toBeInTheDocument();
     } finally {

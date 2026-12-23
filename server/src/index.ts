@@ -343,7 +343,7 @@ async function start() {
   void backfillTabConversationMemory(() => !shuttingDown).then(result => {
     if (result) app.log.info(result,'Agent conversation archive backfill');
   }, err => app.log.warn({err},'Agent conversation archive backfill failed'));
-  console.log(`\n🌊 AgentManager running at http://localhost:${config.port}`);
+  console.log(`\n🌊 Agents running at http://localhost:${config.port}`);
   console.log(`   API: http://localhost:${config.port}/api`);
   if (config.isDev) {
     console.log(`   Dashboard: http://localhost:${process.env.VITE_PORT || '42011'} (Vite dev server)`);
@@ -351,7 +351,7 @@ async function start() {
 }
 
 start().catch((err) => {
-  console.error('Failed to start AgentManager:', err);
+  console.error('Agents 启动失败:', err);
   void shutdown(1);
 });
 
@@ -362,7 +362,7 @@ async function shutdown(exitCode = 0): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
   await stopSkillWatcher?.();
-  console.log('\n🌊 Shutting down AgentManager...');
+  console.log('\n🌊 Shutting down Agents...');
   const recordFailure = (step: string, error: unknown) => {
     console.error(`Shutdown ${step} failed:`, error);
     exitCode ||= 1;

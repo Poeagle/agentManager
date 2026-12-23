@@ -26,7 +26,7 @@ function launchAgentLabel(): string {
  * XML escaping mistakes while preserving the existing LaunchAgent config. */
 function mutateLaunchAgent(values: Record<string, string>, clear: string[]): void {
   const path = launchAgentPath();
-  if (!existsSync(path)) throw Object.assign(Error('AgentManager LaunchAgent 未安装，无法持久化环境变量'), { statusCode: 409 });
+  if (!existsSync(path)) throw Object.assign(Error('Agents LaunchAgent 未安装，无法持久化环境变量'), { statusCode: 409 });
   const backup = `${path}.bak-env-${Date.now()}`;
   copyFileSync(path, backup);
   const script = [
@@ -77,7 +77,7 @@ export function updateManagedEnvironment(input: unknown): Record<string, string>
 
 export function restartAgentManagerForEnvironment(): void {
   const result = spawnSync('launchctl', ['kickstart', '-k', `gui/${process.getuid?.() ?? ''}/${launchAgentLabel()}`], { encoding: 'utf8' });
-  if (result.status !== 0) throw Object.assign(Error('环境变量已写入，但重启 AgentManager 失败'), { statusCode: 500 });
+  if (result.status !== 0) throw Object.assign(Error('环境变量已写入，但重启 Agents 失败'), { statusCode: 500 });
 }
 
 export function readManagedEnvironment(): Record<string, string> {

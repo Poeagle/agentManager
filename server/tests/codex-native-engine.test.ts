@@ -95,6 +95,7 @@ describe('AgentManager-managed Codex Engines', () => {
       pid: process.pid,
       startedAt: '2026-11-09T00:00:00.000Z',
       status: 'ready',
+      statusText: expect.stringContaining('由 Agents 管理'),
       managed: true,
     });
   });

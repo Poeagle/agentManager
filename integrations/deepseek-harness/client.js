@@ -222,7 +222,7 @@ window.__ModuleLoader__.load({
           stopRemembering?.();
           window.removeEventListener('message', receive);
         };
-      }, 'OctoAlly workspace binding');
+      }, 'Agents workspace binding');
     }
 
     return { inject: ['workspaces', 'sessions', 'uiWorkspace', 'remote', 'remote.settings', 'remote.credentials', 'remote.llm', 'remote.session'], apply };

@@ -197,7 +197,7 @@ export function GitPanel({ projectPath, isVisible = true, onFileSaved, onOpenInE
       }
     } catch {
       if (requestSequence === detailRequestSequence.current) {
-        setDiffContent('Failed to load diff');
+        setDiffContent('无法加载文件差异，请重试。');
         setDiffBaseContent(null);
       }
     } finally {
@@ -217,7 +217,7 @@ export function GitPanel({ projectPath, isVisible = true, onFileSaved, onOpenInE
     } catch {
       if (requestSequence !== detailRequestSequence.current) return;
       setCommitFiles([]);
-      setCommitDiff('Failed to load commit details');
+      setCommitDiff('无法加载提交详情，请重试。');
     } finally {
       if (requestSequence === detailRequestSequence.current) setDetailLoading(false);
     }

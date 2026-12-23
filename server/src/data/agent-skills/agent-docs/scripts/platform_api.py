@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Use AgentManager workflows from a managed tab."""
+"""Use Agents workflows from a managed tab."""
 import argparse
 import json
 import os

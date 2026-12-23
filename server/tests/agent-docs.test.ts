@@ -2219,7 +2219,7 @@ it('discovers agent-docs from the platform Skill catalog without a second launch
   expect(catalog).toMatch(/^<octoally_platform_skills>/);
   expect(catalog).toContain('Available platform skills');
   expect(catalog).toMatch(/source: builtin, id: agent-docs, entry:/);
-  expect(catalog).toContain('Use AgentManager tools for agents, Codex accounts');
+  expect(catalog).toContain('Use Agents tools for agents, Codex accounts');
   const path = catalog.match(/entry: "([^"]+project-workflow-bootstrap[\\/]SKILL\.md)"/)?.[1];
   expect(path).toBeDefined();
   const skill = await readFile(path!, 'utf8');

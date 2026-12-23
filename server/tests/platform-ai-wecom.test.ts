@@ -127,7 +127,7 @@ describe('WeCom outbound screenshot delivery',()=>{
   const result=await manager.testImageCard(channel.id,member,`binding:${channel.id}:wx-member`);
   expect(result.ok).toBe(true);
   const sends=frames.filter(frame=>frame.cmd==='aibot_send_msg');expect(sends).toHaveLength(1);
-  expect(sends[0].body).toMatchObject({chatid:'wx-member',msgtype:'template_card',template_card:{card_type:'news_notice',card_image:{url:expect.stringMatching(/^https:\/\/wwcdn\.weixin\.qq\.com\//)},vertical_content_list:expect.arrayContaining([expect.objectContaining({title:'正文示例'})])}});
+  expect(sends[0].body).toMatchObject({chatid:'wx-member',msgtype:'template_card',template_card:{card_type:'news_notice',source:{desc:'Agents 卡片试发'},card_image:{url:expect.stringMatching(/^https:\/\/wwcdn\.weixin\.qq\.com\//)},vertical_content_list:expect.arrayContaining([expect.objectContaining({title:'正文示例'})])}});
   expect(frames.filter(frame=>frame.cmd==='aibot_subscribe')).toHaveLength(1);
  });
  it('rejects a test-card recipient belonging to another user before sending',async()=>{
@@ -345,6 +345,11 @@ it('delivers a report when its managed WeCom conversation is unloaded and has no
   getDb().prepare("UPDATE platform_ai_tasks SET status='reported_complete' WHERE id=?").run(task.id);
   enqueueNotice(conversationId, `task:${task.id}:done`, '原始验收结果');
 
+  // An unloaded thread still needs an idle native record before a read-only report may start.
+  vi.stubEnv('CODEX_HOME', databaseDir);
+  mkdirSync(join(databaseDir, 'sessions'), {recursive:true});
+  writeFileSync(join(databaseDir, 'sessions', `rollout-test-${nativeId}.jsonl`),
+    JSON.stringify({type:'event_msg',timestamp:'2026-10-29T10:00:00Z',payload:{type:'task_complete'}}) + '\n');
   const socketPath = join(databaseDir, 'report.sock');
   vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET', socketPath);
   const engine = createServer();

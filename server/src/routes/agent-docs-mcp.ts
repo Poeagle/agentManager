@@ -495,7 +495,7 @@ function agentCapabilityRegistry(call: TabApi) {
     tools.set(name, { ...config, contract, invoke: input => validateAction(contract, input as Fields) ?? invoke(input as z.output<Schema>) });
   };
   register('agents', {
-    description: 'Manage authorized OctoAlly agents, messages, controls, Codex accounts and child tasks. Use list for status and agent IDs; set include_latest=true only for project-wide progress. Use read for a specific agent and has_unreturned_task before dispatch. Call controls alone for the full model catalog. For uncertain writes use operation with the original request_id.',
+    description: 'Manage authorized agents, messages, controls, Codex accounts and child tasks. Use list for status and agent IDs; set include_latest=true only for project-wide progress. Use read for a specific agent and has_unreturned_task before dispatch. Call controls alone for the full model catalog. For uncertain writes use operation with the original request_id.',
     inputSchema: agents,
     annotations: { openWorldHint: false },
   }, input => agentsAction(call, input));

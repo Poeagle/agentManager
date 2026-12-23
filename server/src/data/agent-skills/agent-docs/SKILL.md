@@ -1,9 +1,9 @@
 ---
 name: agent-docs
-description: Use AgentManager tools for agents, Codex accounts, collaboration, history, knowledge, schedules and platform APIs. Complete and check the delivery, then record evidence of reusable improvements. Review feedback on request.
+description: Use Agents tools for agents, Codex accounts, collaboration, history, knowledge, schedules and platform APIs. Complete and check the delivery, then record evidence of reusable improvements. Review feedback on request.
 ---
 
-# AgentManager 工具指引
+# Agents 工具指引
 
 ## 调用原则
 

@@ -26,7 +26,7 @@ BUILD_DIR="$(mktemp -d)"
 STAGE_DIR="$BUILD_DIR/$ARCHIVE_NAME"
 trap 'rm -rf "$BUILD_DIR"' EXIT
 
-echo "Building AgentManager v${VERSION} release..."
+echo "Building Agents v${VERSION} release..."
 
 # --- Build server ---
 echo "  [1/6] Building server..."

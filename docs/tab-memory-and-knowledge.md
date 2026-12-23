@@ -46,7 +46,7 @@ Projects 与 Channels 的 agent 所有者可以在同一对话中上翻此前的
 | 当前项目 | `project`，有项目权限的用户 | `private-project`，所有者和获授权的项目成员 |
 | 全平台 | `platform`，有 Agent API 权限的用户 | `private-platform`，所有者和获授权的用户 |
 
-个人知识以 AgentManager 用户 ID 归属。项目范围另按项目 ID 隔离。保存成功即生效，Agent API 写权限适用于个人范围。发布平台共享知识还需要平台设置写权限。
+个人知识以 Agents 用户 ID 归属。项目范围另按项目 ID 隔离。保存成功即生效，Agent API 写权限适用于个人范围。发布平台共享知识还需要平台设置写权限。
 
 个人记忆、个人发布的 Skill 和市场下载的「我的 Skills」默认只对所有者开放。所有者可从条目详情按人授予或撤销读取权。项目授权要求接收者已有项目访问权限。接收者在同一范围看到来源和条目，读取时使用所有者 ID，同名条目保留各自身份。授权适用于当前正文及 Skill 文件的读取，写入和转授由所有者管理。撤销阻止后续读取，原有对话与已下载文件保留。归档期间授权不可使用，恢复后重新生效。[Agent 调用](../server/src/data/agent-skills/agent-docs/references/knowledge-use.md#按人授权)
 

@@ -4,6 +4,8 @@ import { getAgentApiContract } from '../src/routes/agent.js';
 describe('Agent API contract', () => {
   it('documents the current supported automation surface without duplicate endpoints', () => {
     const contract = getAgentApiContract();
+    expect(contract.description).toContain('Agents');
+    expect(contract.description).not.toContain('AgentManager');
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);

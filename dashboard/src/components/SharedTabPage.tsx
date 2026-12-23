@@ -1,3 +1,4 @@
+import { PageError } from './ErrorBoundary';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link2 } from 'lucide-react';
@@ -141,12 +142,9 @@ function SharedConversation({ token }: { token: string }) {
   }
 
   if (invalid) return <p role="alert" className="py-10 text-center text-sm">{invalidLink}</p>;
-  if (!data) return <div className="py-10 text-center text-sm">
-    {latest.isPending ? <p role="status">正在打开共享对话…</p> : <>
-      <p role="alert">无法读取共享对话。</p>
-      <button type="button" onClick={() => void latest.refetch()} className="mt-2 underline">重试</button>
-    </>}
-  </div>;
+  if (!data) return latest.isPending
+    ? <p role="status" className="py-10 text-center text-sm">正在打开共享对话…</p>
+    : <PageError message="无法读取共享对话，请重试。" pending={latest.isFetching} retry={() => void latest.refetch()} />;
 
   const agent = builtinAgentDescriptors().find(agent => agent.label === data.agent)
     ?? sessionAgent({ agent_id: data.agent });

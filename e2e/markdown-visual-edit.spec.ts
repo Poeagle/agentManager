@@ -85,7 +85,7 @@ test('a failed visual editor keeps the project mounted and the complete Markdown
   await tree.getByRole('button', { name: 'README.md', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('当前文件内容已保留');
   await expect(tree).toBeVisible();
-  await expect(page.getByText(/failed to render/)).toHaveCount(0);
+  await expect(page.getByText(/Agents · 页面(显示异常|加载失败)/)).toHaveCount(0);
   await page.getByRole('button', { name: '切换到源码' }).click();
   await expect(page.locator('.cm-content')).toContainText('title: Keep metadata');
   await expect(page.locator('.cm-content')).toContainText('Keep all content.');

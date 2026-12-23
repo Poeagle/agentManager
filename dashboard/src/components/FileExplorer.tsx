@@ -888,7 +888,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
       setActiveTabPath(data.path);
     } catch (error) {
       if (requestSequence !== openFileRequestSequence.current || controller?.signal.aborted) return;
-      setFileError(getErrorMessage(error, 'Failed to read file'));
+      setFileError(getErrorMessage(error, '读取文件失败'));
     } finally {
       if (requestSequence === openFileRequestSequence.current && !controller?.signal.aborted) {
         positionedRead.current = null;
@@ -912,7 +912,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
         viewMode:defaultFileViewMode(data), needsRead:false,
       });
     }).catch(error => {
-      if (!controller.signal.aborted) setTabReadError({path:awaitingTab, message:getErrorMessage(error, 'Failed to read file')});
+      if (!controller.signal.aborted) setTabReadError({path:awaitingTab, message:getErrorMessage(error, '读取文件失败')});
     });
     return () => controller.abort();
   }, [awaitingTab, retryTabRead, filesApi, updateTab]);
@@ -1022,7 +1022,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
       });
       setCompareHunk(0);
     } catch (error) {
-      setFileError(getErrorMessage(error, 'Failed to compare files'));
+      setFileError(getErrorMessage(error, '比较文件失败'));
     } finally {
       setFileLoading(false);
     }
@@ -1308,7 +1308,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
         await Promise.all(nodes.map(restoreBranch));
       } catch (error) {
         if (current()) {
-          setFileError(getErrorMessage(error, 'Failed to load directory'));
+          setFileError(getErrorMessage(error, '加载目录失败'));
           setRootLoaded(true);
         }
       } finally {
@@ -1418,7 +1418,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
         });
       });
     } catch (error) {
-      setActionMessage({ kind: 'error', text: getErrorMessage(error, 'Failed to refresh directory') });
+      setActionMessage({ kind: 'error', text: getErrorMessage(error, '刷新目录失败') });
     }
   }, [currentPath, showHidden, filesApi]);
 
@@ -1611,7 +1611,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
       await refreshDirectory(getParentDir(path));
       setActionMessage({ kind: 'info', text: `Renamed to ${newName}` });
     } catch (error) {
-      setActionMessage({ kind: 'error', text: getErrorMessage(error, 'Failed to rename') });
+      setActionMessage({ kind: 'error', text: getErrorMessage(error, '重命名失败') });
     }
   }
 
@@ -1629,7 +1629,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
       await refreshDirectory(getParentDir(path));
       setActionMessage({ kind: 'info', text: `Deleted ${isDir ? 'folder' : 'file'}` });
     } catch (error) {
-      setActionMessage({ kind: 'error', text: getErrorMessage(error, 'Failed to delete') });
+      setActionMessage({ kind: 'error', text: getErrorMessage(error, '删除失败') });
     }
   }
 
@@ -1662,7 +1662,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
       await refreshDirectory(destDir);
       setActionMessage({ kind: 'info', text: kind === 'cut' ? 'Moved' : 'Copied' });
     } catch (error) {
-      setActionMessage({ kind: 'error', text: getErrorMessage(error, `Failed to ${kind === 'cut' ? 'move' : 'copy'}`) });
+      setActionMessage({ kind: 'error', text: getErrorMessage(error, kind === 'cut' ? '移动失败' : '复制失败') });
     }
   }
 

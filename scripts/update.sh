@@ -19,7 +19,7 @@ if [ -z "${AGENTMANAGER_DIR:-}" ]; then
 fi
 
 if [ -z "${AGENTMANAGER_DIR:-}" ] || [ ! -d "$AGENTMANAGER_DIR" ]; then
-  echo "[AgentManager] Error: Cannot find AgentManager installation directory"
+  echo "[Agents] Error: Cannot find Agents installation directory"
   exit 1
 fi
 
@@ -30,10 +30,10 @@ YELLOW='\033[1;33m'
 RED='\033[0;31m'
 NC='\033[0m'
 
-log_info()  { echo -e "${CYAN}[AgentManager]${NC} $1"; }
-log_ok()    { echo -e "${GREEN}[AgentManager]${NC} $1"; }
-log_warn()  { echo -e "${YELLOW}[AgentManager]${NC} $1"; }
-log_error() { echo -e "${RED}[AgentManager]${NC} $1"; }
+log_info()  { echo -e "${CYAN}[Agents]${NC} $1"; }
+log_ok()    { echo -e "${GREEN}[Agents]${NC} $1"; }
+log_warn()  { echo -e "${YELLOW}[Agents]${NC} $1"; }
+log_error() { echo -e "${RED}[Agents]${NC} $1"; }
 
 cd "$AGENTMANAGER_DIR"
 
@@ -41,7 +41,7 @@ cd "$AGENTMANAGER_DIR"
 CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD)
 CURRENT_HASH=$(git rev-parse --short HEAD)
 
-log_info "Updating AgentManager ($CURRENT_BRANCH @ $CURRENT_HASH)..."
+log_info "Updating Agents ($CURRENT_BRANCH @ $CURRENT_HASH)..."
 
 # Pull latest
 git fetch origin

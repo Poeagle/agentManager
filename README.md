@@ -1,4 +1,4 @@
-# AgentManager
+# Agents
 
 A self-hosted web dashboard for running and managing AI coding sessions with
 **Claude Code** and **OpenAI Codex**. Launch AI sessions and interactive
@@ -34,14 +34,14 @@ Key features:
 ## Why
 
 Running AI coding agents in raw terminals means output you can't get back, dead
-sessions when you disconnect, and no shared view across projects. AgentManager
+sessions when you disconnect, and no shared view across projects. Agents
 keeps every session alive with tmux, streams it live, and puts projects, git,
 files, and agents behind one UI you can reach from any browser on your network —
 shared across a team if you want.
 
 ## How it works
 
-AgentManager is a thin orchestration layer over the Claude Code and Codex CLIs:
+Agents is a thin orchestration layer over the Claude Code and Codex CLIs:
 
 - The **Fastify** server spawns each session as a local PTY inside tmux/dtach and
   streams it to the **React** dashboard over WebSocket. State lives in **SQLite**.
@@ -253,7 +253,7 @@ actual dispatch count and persist a reason such as new input, a newer turn,
 changed access, or an actual final answer. Historical records without a reason
 are identified explicitly.
 
-Codex terminals attached to a platform-managed isolated engine use `--disable plugins`, matching that engine. AgentManager starts and recovers the default Engine and every configured Provider Engine; production startup disables legacy `com.ymchen.codex-engine*` launchd jobs so two owners cannot race to restart the same socket. The process remains detached across an AgentManager restart and is adopted from its PID metadata when the platform returns. Embedded Codex terminals preserve the user daemon’s plugin and hook feature settings. An incompatible native startup menu is displayed as waiting for input, with an explanation in the conversation status. The default socket is `<database-directory>/codex-engine/codex.sock`; `AGENTMANAGER_CODEX_STREAM_SOCKET` can override it.
+Codex terminals attached to a platform-managed isolated engine use `--disable plugins`, matching that engine. Agents starts and recovers the default Engine and every configured Provider Engine; production startup disables legacy `com.ymchen.codex-engine*` launchd jobs so two owners cannot race to restart the same socket. The process remains detached across a restart of Agents and is adopted from its PID metadata when the platform returns. Embedded Codex terminals preserve the user daemon’s plugin and hook feature settings. An incompatible native startup menu is displayed as waiting for input, with an explanation in the conversation status. The default socket is `<database-directory>/codex-engine/codex.sock`; `AGENTMANAGER_CODEX_STREAM_SOCKET` can override it.
 
 The quota indicator refreshes every five minutes while visible and shares a
 five-minute server cache across browsers. Manual refresh uses the same dedicated
@@ -276,7 +276,7 @@ the configured model against the engine catalog before submitting a task.
 
 Codex 0.166 checks a thread’s provider against the engine configuration on input
 and resume; retaining a WebSocket does not bypass that check. To use multiple
-providers concurrently, AgentManager starts a separate
+providers concurrently, Agents starts a separate
 `codex app-server --listen unix:///…` for each provider stored in Agent
 Management. `AGENTMANAGER_CODEX_PROVIDER_ENGINES` remains an explicit fallback
 for externally provisioned routes, for example:
@@ -289,7 +289,7 @@ for externally provisioned routes, for example:
 ```
 
 Keep those sockets in an owner-only directory. A stored Provider always uses
-the AgentManager-owned socket and cannot be redirected back to an environment
+the Agents-owned socket and cannot be redirected back to an environment
 route. `AGENTMANAGER_CODEX_STREAM_SOCKET` identifies the default engine. Model allowlists are explicit:
 the platform never infers credential routing from a model name or description.
 Each route is checked against the engine’s reported provider. Provider changes
@@ -316,7 +316,7 @@ failures return structured HTTP 503 and retain previous successful data as stale
 
 The repository includes isolated server and dashboard tests, coverage gates,
 and Playwright browser tests. The E2E runner uses a repository-local test HOME
-and SQLite database, so it cannot touch normal AgentManager sessions.
+and SQLite database, so it cannot touch normal Agents sessions.
 
 ```bash
 npm test              # unit + integration
@@ -407,9 +407,9 @@ through the existing history views.
 
 ### Security model
 
-AgentManager runs local developer tools under the host account. On Linux,
+Agents runs local developer tools under the host account. On Linux,
 member terminals require a systemd sandbox and hide other registered projects,
-AgentManager state, host credentials, and shared temporary sockets. This is a
+Agents state, host credentials, and shared temporary sockets. This is a
 defense-in-depth boundary for a trusted team, not a substitute for separate OS
 users or containers against hostile tenants. Administrators run unsandboxed by
 design; grant access only to people trusted with the host and its configured AI

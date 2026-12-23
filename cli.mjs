@@ -35,7 +35,7 @@ const RED = "\x1b[31m";
 const NC = "\x1b[0m";
 
 function log(color, msg) {
-  console.log(`${color}[AgentManager]${NC} ${msg}`);
+  console.log(`${color}[Agents]${NC} ${msg}`);
 }
 
 function isInstalled() {
@@ -83,7 +83,7 @@ function assertSafeInstallDir(installDir) {
   if (existsSync(target) && (!existsSync(join(target, "version.json")) ||
       !existsSync(join(target, "bin", "agentmanager")) ||
       !existsSync(join(target, "server")))) {
-    throw new Error(`Refusing to replace a directory that is not an AgentManager installation: ${target}`);
+    throw new Error(`Refusing to replace a directory that is not an Agents installation: ${target}`);
   }
   return target;
 }
@@ -105,7 +105,7 @@ function acquireInstallLock(parentDir) {
         ownerAlive = true;
       }
     } catch { /* stale or malformed lock */ }
-    if (ownerAlive) throw new Error("Another AgentManager install or update is already running");
+    if (ownerAlive) throw new Error("Another Agents install or update is already running");
     rmSync(lockDir, { recursive: true, force: true });
     create();
   }
@@ -431,7 +431,7 @@ export function runInstallOrUpdate(version) {
       preserveWorkDir = true;
       log(YELLOW, `Could not remove update backup at ${previousDir}`);
     }
-    log(GREEN, `AgentManager v${version} installed!`);
+    log(GREEN, `Agents v${version} installed!`);
   } catch (error) {
     if (replaced || hadPrevious) {
       log(YELLOW, "Update failed after replacement; restoring the previous installation...");
@@ -508,7 +508,7 @@ async function main() {
   if (!isInstalled()) {
     const version = getPackageVersion();
     if (!version) throw new Error("Cannot determine version");
-    log(CYAN, `Installing AgentManager v${version}...`);
+    log(CYAN, `Installing Agents v${version}...`);
     runInstallOrUpdate(version);
     return;
   }

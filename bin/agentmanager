@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# AgentManager CLI launcher
+# Agents CLI launcher
 # Usage: agentmanager [start|stop|restart|status|update|channel|logs|install-service|uninstall-service]
 
 set -euo pipefail
@@ -29,10 +29,10 @@ CYAN='\033[0;36m'
 BOLD='\033[1m'
 NC='\033[0m'
 
-log_info()  { echo -e "${CYAN}[AgentManager]${NC} $1"; }
-log_ok()    { echo -e "${GREEN}[AgentManager]${NC} $1"; }
-log_warn()  { echo -e "${YELLOW}[AgentManager]${NC} $1"; }
-log_error() { echo -e "${RED}[AgentManager]${NC} $1"; }
+log_info()  { echo -e "${CYAN}[Agents]${NC} $1"; }
+log_ok()    { echo -e "${GREEN}[Agents]${NC} $1"; }
+log_warn()  { echo -e "${YELLOW}[Agents]${NC} $1"; }
+log_error() { echo -e "${RED}[Agents]${NC} $1"; }
 
 get_config_val() {
   local key="$1"
@@ -169,7 +169,7 @@ cmd_start() {
   port=$(_resolve_server_port)
 
   if [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
-    log_warn "AgentManager is already running (PID $(cat "$PID_FILE"))"
+    log_warn "Agents is already running (PID $(cat "$PID_FILE"))"
     return 0
   fi
   # Stale PID file — remove before starting
@@ -182,7 +182,7 @@ cmd_start() {
     exit 1
   fi
 
-  log_info "Starting AgentManager server..."
+  log_info "Starting Agents server..."
   mkdir -p "$AGENTMANAGER_DIR/logs"
   cd "$AGENTMANAGER_DIR/server"
 
@@ -202,7 +202,7 @@ cmd_start() {
   env NODE_ENV=production node dist/index.js >> "$AGENTMANAGER_DIR/logs/agentmanager.log" 2>&1 &
   local pid=$!
   echo "$pid" > "$PID_FILE"
-  log_ok "AgentManager started (PID $pid)"
+  log_ok "Agents started (PID $pid)"
   log_info "Dashboard: http://localhost:${port}"
 }
 
@@ -212,7 +212,7 @@ cmd_stop() {
     local pid
     pid=$(cat "$PID_FILE")
     if kill -0 "$pid" 2>/dev/null; then
-      log_info "Stopping AgentManager (PID $pid)..."
+      log_info "Stopping Agents (PID $pid)..."
       kill "$pid"
       for i in $(seq 1 140); do
         if ! kill -0 "$pid" 2>/dev/null; then break; fi
@@ -234,11 +234,11 @@ cmd_stop() {
   port=$(_resolve_server_port)
   if _port_in_use "$port"; then
     _force_kill_port "$port"
-    log_ok "AgentManager stopped (cleared port ${port})"
+    log_ok "Agents stopped (cleared port ${port})"
   elif [ "$stopped_via_pid" = true ]; then
-    log_ok "AgentManager stopped"
+    log_ok "Agents stopped"
   else
-    log_info "AgentManager is not running"
+    log_info "Agents is not running"
   fi
 }
 
@@ -255,7 +255,7 @@ cmd_restart() {
         sleep 0.5
       done
       if kill -0 "$pid" 2>/dev/null; then
-        log_error "Timed out waiting for AgentManager (PID $pid) to exit"
+        log_error "Timed out waiting for Agents (PID $pid) to exit"
         return 1
       fi
     fi
@@ -347,7 +347,7 @@ cmd_status() {
   version=$(get_local_version)
   channel=$(get_channel)
 
-  echo -e "${BOLD}AgentManager v${version}${NC}"
+  echo -e "${BOLD}Agents v${version}${NC}"
   echo "  Install dir:     $AGENTMANAGER_DIR"
   echo "  Channel:         $channel"
 
@@ -590,14 +590,14 @@ cmd_uninstall_service() {
 }
 
 cmd_help() {
-  echo -e "${BOLD}AgentManager CLI${NC}"
+  echo -e "${BOLD}Agents CLI${NC}"
   echo ""
   echo "Usage: agentmanager <command>"
   echo ""
   echo "Commands:"
-  echo "  start              Start the AgentManager server"
-  echo "  stop               Stop the AgentManager server"
-  echo "  restart            Restart the AgentManager server"
+  echo "  start              Start the Agents server"
+  echo "  stop               Stop the Agents server"
+  echo "  restart            Restart the Agents server"
   echo "  status             Show server status, version, and channel info"
   echo "  update             Check for and apply updates from current channel"
   echo "  channel [name]     Show or switch release channel (stable/beta/canary)"

@@ -1,4 +1,4 @@
-# AgentManager 开发流程
+# Agents 开发流程
 
 按 [工作入口](../AGENTS.md#工作入口) 判断任务范围。需要执行项目开发流程时，以本文件为准。架构原则、Agent 接入、测试和界面要求见 [AGENTS.md](../AGENTS.md)。
 

@@ -1176,7 +1176,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
   // Concise context summary for cross-session awareness (low token cost)
   app.get('/context', async (req) => {
     const running = sessionManager.listSessionsForUser(req.user!.id, 'running').filter((session) => canAccessSessionByRow(req.user!.id, session));
-    if (running.length === 0) return { active: false, summary: 'No active AgentManager sessions.' };
+    if (running.length === 0) return { active: false, summary: 'No active sessions in Agents.' };
 
     const sessions = running.map(s => {
       const tracker = getTracker(s.id);

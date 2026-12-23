@@ -46,10 +46,10 @@ CYAN='\033[0;36m'
 BOLD='\033[1m'
 NC='\033[0m'
 
-log_info()  { echo -e "${CYAN}[AgentManager]${NC} $1"; }
-log_ok()    { echo -e "${GREEN}[AgentManager]${NC} $1"; }
-log_warn()  { echo -e "${YELLOW}[AgentManager]${NC} $1"; }
-log_error() { echo -e "${RED}[AgentManager]${NC} $1"; }
+log_info()  { echo -e "${CYAN}[Agents]${NC} $1"; }
+log_ok()    { echo -e "${GREEN}[Agents]${NC} $1"; }
+log_warn()  { echo -e "${YELLOW}[Agents]${NC} $1"; }
+log_error() { echo -e "${RED}[Agents]${NC} $1"; }
 log_step()  { echo -e "\n${BOLD}[$1/$TOTAL_STEPS] $2${NC}"; }
 
 TOTAL_STEPS=5
@@ -101,7 +101,7 @@ fi
 if [ -e "$INSTALL_DIR" ] &&
    { [ ! -d "$INSTALL_DIR" ] || [ ! -f "$INSTALL_DIR/version.json" ] ||
      [ ! -f "$INSTALL_DIR/bin/agentmanager" ] || [ ! -d "$INSTALL_DIR/server" ]; }; then
-  echo "Refusing to replace a path that is not an AgentManager installation: $INSTALL_DIR" >&2
+  echo "Refusing to replace a path that is not an Agents installation: $INSTALL_DIR" >&2
   exit 1
 fi
 
@@ -226,7 +226,7 @@ fi
 if [ "$CLAUDE_INITIALIZED" = false ]; then
   log_warn "Claude Code has not been initialized yet."
   echo ""
-  echo "  AgentManager requires Claude Code to be set up with non-interactive permissions."
+  echo "  Agents requires Claude Code to be set up with non-interactive permissions."
   echo "  You need to run these commands (as your user, not root):"
   echo ""
   echo "    1. claude                              # Accept terms & sign in"
@@ -289,7 +289,7 @@ log_ok "Prerequisites met (Node ${NODE_VER}, Claude Code ${CLAUDE_VER})"
 
 # --- Step 2: Download release ------------------------------------------------
 
-log_step 2 "Downloading AgentManager..."
+log_step 2 "Downloading Agents..."
 
 ARCHIVE_URL="${AGENTMANAGER_ARCHIVE_URL:-}"
 CUSTOM_ARCHIVE=false
@@ -362,7 +362,7 @@ LOCK_DIR="$INSTALL_PARENT/.agentmanager-install.lock"
 if ! mkdir "$LOCK_DIR" 2>/dev/null; then
   LOCK_PID=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
   if [[ "$LOCK_PID" =~ ^[0-9]+$ ]] && kill -0 "$LOCK_PID" 2>/dev/null; then
-    log_error "Another AgentManager install or update is already running."
+    log_error "Another Agents install or update is already running."
     exit 1
   fi
   rm -f "$LOCK_DIR/pid" 2>/dev/null || true
@@ -630,7 +630,7 @@ rollback_install() {
     if ! _start_current_install; then
       log_error "Previous files were restored, but the previous server could not be restarted."
     else
-      log_warn "Previous AgentManager installation restored."
+      log_warn "Previous Agents installation restored."
     fi
   elif [ -e "$EXTRACTED" ] && [ -e "$INSTALL_DIR" ]; then
     # The old tree was never renamed; only the stop/preserve phase failed.
@@ -679,7 +679,7 @@ fi
 mv "$EXTRACTED" "$INSTALL_DIR"
 mkdir -p "$INSTALL_DIR/logs"
 
-log_ok "AgentManager v${VERSION} staged at $INSTALL_DIR"
+log_ok "Agents v${VERSION} staged at $INSTALL_DIR"
 
 # --- Step 4: Install CLI -----------------------------------------------------
 
@@ -740,7 +740,7 @@ log_ok "CLI: $LINK_DIR/agentmanager"
 
 # --- Step 5: Start server ----------------------------------------------------
 
-log_step 5 "Starting AgentManager..."
+log_step 5 "Starting Agents..."
 
 _start_current_install
 
@@ -823,7 +823,7 @@ _remove_shadowing_shell_func "$TARGET_HOME/.zshrc"
 
 echo ""
 echo -e "${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-echo -e "${GREEN}${BOLD}  AgentManager v${VERSION} installed successfully!${NC}"
+echo -e "${GREEN}${BOLD}  Agents v${VERSION} installed successfully!${NC}"
 echo -e "${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
 echo ""
 echo -e "  ${BOLD}Dashboard${NC}   http://localhost:42010"

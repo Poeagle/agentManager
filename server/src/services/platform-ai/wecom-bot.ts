@@ -285,7 +285,7 @@ export class WecomBotManager {
     const image='https://wwcdn.weixin.qq.com/node/wework/images/06.a954815a1f.png';
     try {
       await connection.client.sendMessage(current.chat_id,{msgtype:'template_card',template_card:{
-        card_type:'news_notice',source:{desc:'OctoAlly 卡片试发',desc_color:1},
+        card_type:'news_notice',source:{desc:'Agents 卡片试发',desc_color:1},
         main_title:{title:'文字 + 图片 · 同一张卡片',desc:'图文展示效果测试'},
         card_image:{url:image,aspect_ratio:648/369},
         vertical_content_list:[

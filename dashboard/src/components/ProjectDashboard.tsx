@@ -514,7 +514,7 @@ function ProjectForm({
                           queryClient.invalidateQueries({ queryKey: ['git-status', projectPath] });
                           setCreateRepo(false);
                         } catch (err: unknown) {
-                          setRepoResult({ ok: false, message: errorMessage(err, 'Failed to create repository') });
+                          setRepoResult({ ok: false, message: errorMessage(err, '创建仓库失败') });
                         } finally {
                           setRepoCreating(false);
                         }
@@ -928,7 +928,7 @@ function GitInfoBadge({ projectPath }: { projectPath: string }) {
               queryClient.invalidateQueries({ queryKey: ['git-status', projectPath] });
               queryClient.invalidateQueries({ queryKey: ['git-branches', projectPath] });
             } catch (err: unknown) {
-              alert('Branch switch failed: ' + errorMessage(err, 'Unknown error'));
+              alert('切换分支失败：' + errorMessage(err, '未知错误'));
             } finally {
               setSwitching(false);
               setSwitchTarget(null);
@@ -997,7 +997,7 @@ function CreateRepoModal({ projectPath, onClose, onCreated }: {
       });
       onCreated();
     } catch (err: unknown) {
-      setError(errorMessage(err, 'Failed to create repository'));
+      setError(errorMessage(err, '创建仓库失败'));
     } finally {
       setCreating(false);
     }
@@ -1228,7 +1228,7 @@ export function ProjectDashboard({ onOpenProject, onOpenSession, onOpenHarness, 
     },
     onError: (err: Error) => {
       console.error('Failed to delete project:', err.message);
-      alert(`Failed to remove project: ${err.message}`);
+      alert(`移除项目失败：${err.message}`);
     },
   });
 

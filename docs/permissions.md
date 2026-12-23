@@ -10,7 +10,7 @@
 
 `/api/users/:id/codex-environments` 返回已配置的 Codex 与 Claude 环境，使用响应中的 `agent_id` 和 `id` 区分条目。`PUT` 只提交变更的 `entries`，可选 `inherit`、`deny`、`use`（仅使用）、`allow`（使用和控制）。旧的允许记录保留控制权限。
 
-AgentManager 的授权在服务端按当前用户重新计算。平台功能、项目实例、agent 实例和 Agent 环境各有职责；通过某一层不会自动获得其他层的权限。
+Agents 的授权在服务端按当前用户重新计算。平台功能、项目实例、agent 实例和 Agent 环境各有职责；通过某一层不会自动获得其他层的权限。
 
 ```mermaid
 flowchart LR

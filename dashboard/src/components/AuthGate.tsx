@@ -1,3 +1,4 @@
+import { PageError } from './ErrorBoundary';
 import { useState, useCallback } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type AuthUser, type AuthStatus } from '../lib/api';
@@ -28,15 +29,7 @@ export function AuthGate({ children }: { children: (user: AuthUser, logout: () =
   }, []);
 
   if (!data && isError) {
-    return (
-      <div className="h-screen flex flex-col items-center justify-center gap-3" style={{ background: 'var(--bg-secondary)' }}>
-        <p role="alert" style={{ color: 'var(--text-primary)' }}>无法读取登录状态，正在自动重试。</p>
-        <button type="button" className="rounded-md px-3 py-2" style={{ background: 'var(--accent)', color: 'white' }}
-          disabled={isFetching} onClick={() => void refetch()}>
-          重试
-        </button>
-      </div>
-    );
+    return <PageError message="无法读取登录状态，正在自动重试。" pending={isFetching} retry={() => void refetch()} />;
   }
 
   if (!data) {
@@ -77,7 +70,7 @@ function AuthForm({ mode, onSuccess }: { mode: 'setup' | 'login'; onSuccess: () 
       }
       onSuccess();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed');
+      setError(err instanceof Error ? err.message : '操作失败，请重试。');
       setBusy(false);
     }
   };
