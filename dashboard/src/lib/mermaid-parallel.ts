@@ -238,6 +238,11 @@ function alignColumns(cards: Card[], edges: Edge[], point: Position, horizontal:
   if (edges.some(e => e.route.twoWay || e.route.label?.textContent) ||
     cards.some(c => !c.group.querySelector(':scope > rect.basic.label-container'))) return false;
   const roots = cards.filter(c => !edges.some(e => e.to === c));
+  // A simple cycle has no natural root. Start at the first card in model
+  // order. The traversal below still rejects disconnected cycles.
+  if (!roots.length && edges.length === cards.length && new Set(edges.map(e => e.from)).size === cards.length) {
+    roots.push(cards[0]);
+  }
   if (roots.length !== 1) return false;
   const visited = new Set<Card>(), active = new Set<Card>();
   const returns = new Set<Edge>();

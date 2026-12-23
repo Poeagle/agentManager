@@ -505,6 +505,13 @@ export const workerPools = `flowchart TD
  end`;
 
 export const diagramExamples = [
+  { name: '单列任务闭环', nodes: 8, edges: 'AB BC CD DE EF FG GH HA', source: `flowchart TD
+    A[执行真实任务] --> B[获得结果] --> C[发现问题或有效经验] --> D[记录反馈与证据]
+    D --> E[归纳原因] --> F[改进程序、提示词或工作流程] --> G[更新记忆与 Skill] --> H[下一次任务应用新经验]
+    H --> A
+    style D fill:#fef3c7,color:#78350f
+    style F fill:#dbeafe,color:#172554
+    style G fill:#dcfce7,color:#14532d` },
   { name: '效率提升与两种结果', nodes: 9, edges: 'AB BC CD DE EF FB AG GH HI', source: `flowchart TD
     A["AI 提高生产效率"] --> B["能够完成更多工作"]
     B --> C["个人与组织提高预期"]
