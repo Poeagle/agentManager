@@ -186,7 +186,22 @@
 .session-chat-agent.session-chat-progress-toggle {align-items:flex-start;line-height:20px;}
 .session-chat-message-statistics[tabindex] {cursor:help;display:inline-block;max-width:100%;vertical-align:top;}
 .session-chat-message-statistics[tabindex]:not(:hover,:focus,.session-chat-final-info *) .usage-detail {display:none;}
-.session-chat-message-final:has(.session-chat-final-meta .conversation-usage-slot):not(:has(.session-chat-final-meta .session-chat-message-statistics:is(:hover,:focus),.conversation-cache-drop-group:is(:hover,:focus-within))) .session-chat-body>:is(.conversation-cache-notice,.conversation-cache-drop-group,.session-chat-progress-cache-notices),
+.session-chat-final-meta:has(.conversation-usage-slot) {position:relative;}
+.session-chat-final-meta:has(.conversation-usage-slot) > .session-chat-final-cache {
+  position:absolute;
+  inset-inline:0;
+  bottom:100%;
+  z-index:2;
+  max-height:35vh;
+  overflow:auto;
+  padding:4px 6px;
+  border:1px solid var(--border);
+  border-radius:6px;
+  background:var(--bg-primary);
+  pointer-events:none;
+}
+.session-chat-final-cache .conversation-cache-drop-group {pointer-events:auto;}
+.session-chat-final-meta:has(.conversation-usage-slot):not(:hover,:focus-within) > .session-chat-final-cache,
 .session-chat-progress:has(.session-chat-progress-toggle .conversation-usage-slot):not(:has(.session-chat-progress-toggle .session-chat-message-statistics:is(:hover,:focus),.session-chat-progress-cache-notices:is(:hover,:focus-within))) .session-chat-progress-cache-notices {display:none;}
 .session-chat-progress:has(.conversation-cache-drop-group:is(:hover,:focus-within)) .session-chat-progress-toggle .session-chat-message-statistics .usage-detail {display:inline;}
 .session-chat-message-meta button:not(.conversation-action-button) {display:flex;align-items:center;padding:4px;border-radius:4px;}

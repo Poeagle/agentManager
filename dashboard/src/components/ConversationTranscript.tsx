@@ -660,9 +660,13 @@ export const ConversationBubble = memo(function ConversationBubble({
         )}
       {message.channel_record?.images && <AiMessageImages attachments={message.channel_record.images} />}
       {message.channel_record?.error && <p className="session-chat-error">{message.channel_record.error}</p>}
-      {isFinal && <footer className="session-chat-metadata-row session-chat-final-meta">{metadata}</footer>}
-      {steps?.cacheNotices}
-      {answerNotices}
+      {isFinal && <footer className="session-chat-metadata-row session-chat-final-meta">
+        {metadata}
+        {(steps?.cacheNotices || answerNotices) && <div className="session-chat-final-cache">
+          {steps?.cacheNotices}
+          {answerNotices}
+        </div>}
+      </footer>}
     </ConversationMessageFrame>;
   if (steps) {
     return <ConversationProgressSection agent={agent} agentName={agentName} count={stepCount}

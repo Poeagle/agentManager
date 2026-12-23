@@ -512,6 +512,36 @@ test('reconciles live Codex API Progress costs when a shared response crosses an
   await expect(step).toContainText('1 round | 1 call');
 });
 
+test('keeps final usage and scroll position stable while hovering at the bottom', async ({page}) => {
+  const session = await setup(page, 'codex', 'detached');
+  const turn = 'hover-cache';
+  writeFileSync(session.log, record(0, 'session_meta', {id:session.nativeId}) +
+    event(1, 'task_started', {turn_id:turn}) + message(2, 'input', 'user', '核对缓存') +
+    message(3, 'progress', 'assistant', '检查中', 'commentary') + request(4, turn, 'before', 10000, 9800) +
+    message(5, 'answer', 'assistant', '核对完成。\\n\\n'.repeat(50), 'final_answer') +
+    request(6, turn, 'after', 11000, 1000) + event(7, 'task_complete', {turn_id:turn}));
+  await page.goto('/');
+  const scroll = session.chat.locator('.session-chat-scroll');
+  const usage = session.chat.locator('footer.session-chat-final-meta .session-chat-message-statistics');
+  const notice = session.chat.locator('[data-cache-drop-id]');
+  await expect(usage).toBeInViewport();
+  await expect(notice).toHaveCount(1);
+  await expect(notice).toBeHidden();
+  const layout = () => scroll.evaluate(area => [area.scrollHeight, area.scrollTop]);
+  const before = await layout();
+  await usage.hover();
+  await expect(notice).toBeVisible();
+  for (let frame = 0; frame < 8; frame++) {
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    expect(await layout()).toEqual(before);
+    expect(await notice.isVisible()).toBe(true);
+  }
+  await page.mouse.move(0, 0);
+  await expect(notice).toBeHidden();
+  await usage.focus();
+  await expect(notice).toBeInViewport();
+});
+
 test('uses adjacent cached-input counts and ignores a ratio drop caused by new input tokens',async({page})=>{
   const session=await setup(page,'codex','detached');
   const turn='actual-hit-counts';
