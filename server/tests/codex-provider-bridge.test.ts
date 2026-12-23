@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { detectProviderProtocol, probeProviderModels, providerApiUrl } from '../src/services/agents/codex/provider-probe.js';
 import {
   chatCompletionToResponse,
+  chatUsageToResponsesUsage,
   forwardStream,
   responsesRequestToChat,
 } from '../src/services/agents/codex/responses-chat-bridge.js';
@@ -107,7 +108,7 @@ it('maps non-stream responses and preserves usage and tool calls', () => {
   expect(chatCompletionToResponse({
     id: 'chat-1', model: 'model-1', created: 42,
     choices: [{ message: { content: 'done', tool_calls: [{ id: 'call-1', function: { name: 'lookup', arguments: '{"q":"x"}' } }] } }],
-    usage: { prompt_tokens: 7, completion_tokens: 3, total_tokens: 10 },
+    usage: { prompt_tokens: 7, completion_tokens: 3, total_tokens: 10, prompt_tokens_details: { cached_tokens: 2 }, completion_tokens_details: { reasoning_tokens: 1 } },
   })).toMatchObject({
     id: 'resp_chat-1', status: 'completed', created_at: 42,
     output_text: 'done',
@@ -115,8 +116,42 @@ it('maps non-stream responses and preserves usage and tool calls', () => {
       { type: 'message', content: [{ type: 'output_text', text: 'done' }] },
       { type: 'function_call', call_id: 'call-1', name: 'lookup', arguments: '{"q":"x"}' },
     ],
-    usage: { input_tokens: 7, output_tokens: 3, total_tokens: 10 },
+    usage: {
+      input_tokens: 7, output_tokens: 3, total_tokens: 10,
+      input_tokens_details: { cached_tokens: 2 },
+      output_tokens_details: { reasoning_tokens: 1 },
+    },
   });
+});
+
+it('asks a streaming Chat Completions request for a usage receipt', () => {
+  expect(responsesRequestToChat({ model: 'grok-4.7', input: 'ok', stream: true })).toMatchObject({
+    stream: true,
+    stream_options: { include_usage: true },
+  });
+  expect(responsesRequestToChat({ model: 'grok-4.7', input: 'ok', stream: true }, false).stream_options).toBeUndefined();
+});
+
+it('keeps a trailing stream usage frame on response.completed', async () => {
+  const frames = [
+    { choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] },
+    { choices: [], usage: {
+      prompt_tokens: 1252, completion_tokens: 8, total_tokens: 1297,
+      prompt_tokens_details: { cached_tokens: 1152, cache_write_tokens: 4 },
+      completion_tokens_details: { reasoning_tokens: 37 },
+    } },
+  ].map(frame => `data: ${JSON.stringify(frame)}\n\n`).join('') + 'data: [DONE]\n\n';
+  const encoder = new TextEncoder();
+  const upstream = new Response(new ReadableStream({ start(controller) { controller.enqueue(encoder.encode(frames)); controller.close(); } }));
+  const writes: string[] = [];
+  const reply = { raw: { write: (value: string) => writes.push(value), end: (value?: string) => { if (value) writes.push(value); } } };
+  await forwardStream(upstream, reply, new AbortController().signal);
+  const completed = writes.join('').split('\n\n').find(event => event.startsWith('event: response.completed\n'))!;
+  expect(JSON.parse(completed.split('data: ')[1]).response.usage).toEqual(chatUsageToResponsesUsage({
+    prompt_tokens: 1252, completion_tokens: 8, total_tokens: 1297,
+    prompt_tokens_details: { cached_tokens: 1152, cache_write_tokens: 4 },
+    completion_tokens_details: { reasoning_tokens: 37 },
+  }));
 });
 
 it('emits tool item creation before argument deltas and completes once', async () => {

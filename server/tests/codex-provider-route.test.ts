@@ -101,3 +101,39 @@ it('reports only recognized validation categories on upstream 400 responses', as
     expect(badRequest.json().error).toEqual({ type: 'upstream_error', message: `上游 Chat Completions 请求失败 (${expected})` });
   }
 });
+
+it('forwards a trailing Chat Completions usage frame as a Responses receipt', async () => {
+  const { fetchMock, post } = await setupBridge();
+  const frames = [
+    { choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] },
+    { choices: [], usage: { prompt_tokens: 11, completion_tokens: 2, total_tokens: 13, prompt_tokens_details: { cached_tokens: 5 }, completion_tokens_details: { reasoning_tokens: 1 } } },
+  ].map(frame => `data: ${JSON.stringify(frame)}\n\n`).join('') + 'data: [DONE]\n\n';
+  fetchMock.mockResolvedValueOnce(new Response(frames, { headers: { 'content-type': 'text/event-stream' } }));
+  const stream = await post('hello', true);
+  expect(stream.statusCode).toBe(200);
+  expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toMatchObject({
+    stream: true,
+    stream_options: { include_usage: true },
+  });
+  const completed = stream.body.split('\n\n').find(event => event.startsWith('event: response.completed\n'))!;
+  expect(JSON.parse(completed.split('data: ')[1]).response.usage).toEqual({
+    input_tokens: 11,
+    output_tokens: 2,
+    total_tokens: 13,
+    input_tokens_details: { cached_tokens: 5 },
+    output_tokens_details: { reasoning_tokens: 1 },
+  });
+});
+
+it('retries a stream once when the upstream explicitly rejects usage options', async () => {
+  const { fetchMock, post } = await setupBridge();
+  fetchMock
+    .mockResolvedValueOnce(Response.json({ error: { message: 'unknown field stream_options.include_usage' } }, { status: 400 }))
+    .mockResolvedValueOnce(new Response('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n', { headers: { 'content-type': 'text/event-stream' } }));
+  const stream = await post('hello', true);
+  expect(stream.statusCode).toBe(200);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body)).stream_options).toBeUndefined();
+  expect(stream.body).toContain('event: response.completed');
+  expect(stream.body).not.toContain('"usage"');
+});

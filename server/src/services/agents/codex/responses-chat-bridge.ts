@@ -57,7 +57,7 @@ function toChatTools(tools: unknown): JsonObject[] | undefined {
   return mapped.length ? mapped : undefined;
 }
 
-export function responsesRequestToChat(body: JsonObject): JsonObject {
+export function responsesRequestToChat(body: JsonObject, includeUsage = true): JsonObject {
   const toolChoice = typeof body.tool_choice === 'object' && body.tool_choice?.type === 'function'
     ? { type: 'function', function: { name: body.tool_choice.name } }
     : body.tool_choice;
@@ -79,7 +79,7 @@ export function responsesRequestToChat(body: JsonObject): JsonObject {
     ...(body.reasoning?.effort ? { reasoning_effort: body.reasoning.effort } : {}),
     ...(textFormat?.type === 'json_schema' ? { response_format: { type: 'json_schema', json_schema: textFormat } }
       : textFormat?.type === 'json_object' ? { response_format: { type: 'json_object' } } : {}),
-    ...(body.stream === true ? { stream: true } : {}),
+    ...(body.stream === true ? { stream: true, ...(includeUsage ? { stream_options: { include_usage: true } } : {}) } : {}),
   };
 }
 
@@ -106,13 +106,24 @@ export function chatCompletionToResponse(chat: JsonObject): JsonObject {
     model: chat.model,
     output,
     output_text: typeof message.content === 'string' ? message.content : '',
-    usage: chat.usage ? {
-      input_tokens: chat.usage.prompt_tokens ?? 0,
-      output_tokens: chat.usage.completion_tokens ?? 0,
-      total_tokens: chat.usage.total_tokens ?? 0,
-      input_tokens_details: { cached_tokens: chat.usage.prompt_tokens_details?.cached_tokens ?? 0 },
-      output_tokens_details: { reasoning_tokens: chat.usage.completion_tokens_details?.reasoning_tokens ?? 0 },
-    } : null,
+    ...(chat.usage ? { usage: chatUsageToResponsesUsage(chat.usage) } : {}),
+  };
+}
+
+/** Map one Chat Completions usage object onto the Responses fields Codex records. */
+export function chatUsageToResponsesUsage(usage: JsonObject): JsonObject {
+  const promptDetails = usage.prompt_tokens_details ?? {};
+  const completionDetails = usage.completion_tokens_details ?? {};
+  const cacheWrite = promptDetails.cache_write_tokens ?? promptDetails.cache_creation_input_tokens;
+  return {
+    input_tokens: usage.prompt_tokens ?? 0,
+    output_tokens: usage.completion_tokens ?? 0,
+    total_tokens: usage.total_tokens ?? 0,
+    input_tokens_details: {
+      cached_tokens: promptDetails.cached_tokens ?? 0,
+      ...(cacheWrite != null ? { cache_write_tokens: cacheWrite } : {}),
+    },
+    output_tokens_details: { reasoning_tokens: completionDetails.reasoning_tokens ?? 0 },
   };
 }
 
@@ -131,6 +142,8 @@ export async function forwardStream(upstream: Response, reply: any, signal: Abor
   let textOutputIndex: number | null = null;
   let nextOutputIndex = 0;
   let finished = false;
+  let usage: JsonObject | null = null;
+  let completed: JsonObject | null = null;
   writeEvent(reply, 'response.created', { type: 'response.created', response: { id: responseId, object: 'response', status: 'in_progress', output: [] } });
   const reader = upstream.body.getReader();
   const decoder = new TextDecoder();
@@ -145,6 +158,7 @@ export async function forwardStream(upstream: Response, reply: any, signal: Abor
         if (!payload || payload === '[DONE]') continue;
         let chunk: JsonObject;
         try { chunk = JSON.parse(payload); } catch { continue; }
+        if (chunk.usage && typeof chunk.usage === 'object') usage = chunk.usage;
         for (const choice of chunk.choices ?? []) {
           const delta = choice.delta ?? {};
           if (typeof delta.content === 'string' && delta.content) {
@@ -196,7 +210,7 @@ export async function forwardStream(upstream: Response, reply: any, signal: Abor
               const rightIndex = right.type === 'message' ? textOutputIndex ?? 0 : [...toolCalls.entries()].find(([_, call]) => call.id === right.id)?.[0] ?? 0;
               return leftIndex - rightIndex;
             });
-            writeEvent(reply, 'response.completed', { type: 'response.completed', response: { id: responseId, object: 'response', status: 'completed', output } });
+            completed = { type: 'response.completed', response: { id: responseId, object: 'response', status: 'completed', output } };
           }
         }
       }
@@ -206,12 +220,23 @@ export async function forwardStream(upstream: Response, reply: any, signal: Abor
       const output: JsonObject[] = [];
       if (text) output.push({ id: `${responseId}_msg`, type: 'message', status: 'completed', role: 'assistant', content: [{ type: 'output_text', text, annotations: [] }] });
       for (const call of toolCalls.values()) output.push({ id: call.id, type: 'function_call', status: 'completed', call_id: call.id, name: call.name, arguments: call.arguments });
-      writeEvent(reply, 'response.completed', { type: 'response.completed', response: { id: responseId, object: 'response', status: 'completed', output } });
+      completed = { type: 'response.completed', response: { id: responseId, object: 'response', status: 'completed', output } };
+      finished = output.length > 0;
+    }
+    if (completed && !signal.aborted) {
+      if (usage) completed.response.usage = chatUsageToResponsesUsage(usage);
+      writeEvent(reply, 'response.completed', completed);
     }
   } finally {
     reader.releaseLock();
   }
   reply.raw.end(finished && !signal.aborted ? 'data: [DONE]\n\n' : undefined);
+}
+
+
+async function rejectsUsageOption(response: Response): Promise<boolean> {
+  const text = await response.text().catch(() => '');
+  return /stream_options|include_usage/i.test(text.slice(0, 2000));
 }
 
 export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
@@ -232,14 +257,26 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
     reply.raw.once('close', () => { if (!reply.raw.writableEnded) controller.abort(); });
     const timeout = setTimeout(() => controller.abort(), 120_000);
     timeout.unref();
+    let includeUsage = true;
+    const chatBody = () => responsesRequestToChat(request.body, includeUsage);
     try {
-      const upstream = await fetch(providerApiUrl(endpoint, 'chat/completions'), {
+      let upstream = await fetch(providerApiUrl(endpoint, 'chat/completions'), {
         method: 'POST',
         headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json', accept: request.body.stream ? 'text/event-stream' : 'application/json' },
-        body: JSON.stringify(responsesRequestToChat(request.body)),
+        body: JSON.stringify(chatBody()),
         redirect: 'error',
         signal: controller.signal,
       });
+      if (!upstream.ok && includeUsage && request.body.stream === true && [400, 422].includes(upstream.status) && await rejectsUsageOption(upstream.clone())) {
+        includeUsage = false;
+        upstream = await fetch(providerApiUrl(endpoint, 'chat/completions'), {
+          method: 'POST',
+          headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json', accept: 'text/event-stream' },
+          body: JSON.stringify(chatBody()),
+          redirect: 'error',
+          signal: controller.signal,
+        });
+      }
       if (!upstream.ok) {
         const detail = [400, 401, 403].includes(upstream.status)
           ? await providerErrorDetail(upstream)
