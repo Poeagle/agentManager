@@ -520,6 +520,14 @@ export const workerPools = `flowchart TD
  end`;
 
 export const diagramExamples = [
+  { name: '整理与日常工作', nodes: 6, edges: 'AB BC BD BE CF DF FA', source: `flowchart LR
+    A[日常积累记忆] --> B[梦境整理]
+    B --> C[精炼的长期记忆]
+    B --> D[可复用的 Skill]
+    B --> E[归档的旧知识]
+    C --> F[日常工作]
+    D --> F
+    F --> A` },
   { name: '单列任务闭环', nodes: 8, edges: 'AB BC CD DE EF FG GH HA', source: `flowchart TD
     A[执行真实任务] --> B[获得结果] --> C[发现问题或有效经验] --> D[记录反馈与证据]
     D --> E[归纳原因] --> F[改进程序、提示词或工作流程] --> G[更新记忆与 Skill] --> H[下一次任务应用新经验]

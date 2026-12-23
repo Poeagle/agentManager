@@ -1,6 +1,6 @@
-import { hierarchy, tree } from 'd3-hierarchy';
+import { planColumns } from './mermaid-columns';
 import type { Point, Route } from './mermaid-joins';
-import { contains, type measureLayout } from './mermaid-ranks';
+import { contains, flowAxes, resolveEdges, type measureLayout } from './mermaid-ranks';
 import { intersects, segments } from './mermaid-labels';
 
 type Card = ReturnType<typeof measureLayout>['cards'][number] & {
@@ -231,126 +231,75 @@ function broadcast(rows: Card[][], edges: Edge[], point: Position, header: numbe
 
 const translate = (p: Point) => 'translate(' + p.x + ',' + p.y + ')';
 
-// A column contains a chain of cards and any forks along it. Branches can
-// end independently or meet again. Only edges to an active ancestor are
-// returns, so a dependency between siblings cannot be mistaken for a loop.
+// Work on detached geometry. A declined plan cannot move a label or
+// partially resize a column before another layout is selected.
 function alignColumns(cards: Card[], edges: Edge[], point: Position, horizontal: boolean) {
-  if (edges.some(e => e.route.twoWay || e.route.label?.textContent) ||
-    cards.some(c => !c.group.querySelector(':scope > rect.basic.label-container'))) return false;
-  const roots = cards.filter(c => !edges.some(e => e.to === c));
-  // A simple cycle has no natural root. Start at the first card in model
-  // order. The traversal below still rejects disconnected cycles.
-  if (!roots.length && edges.length === cards.length && new Set(edges.map(e => e.from)).size === cards.length) {
-    roots.push(cards[0]);
-  }
-  if (roots.length !== 1) return false;
-  const visited = new Set<Card>(), active = new Set<Card>();
-  const returns = new Set<Edge>();
-  function visit(c: Card) {
-    visited.add(c);
-    active.add(c);
-    for (const e of edges) {
-      if (e.from !== c) continue;
-      if (active.has(e.to)) returns.add(e);
-      else if (!visited.has(e.to)) visit(e.to);
-    }
-    active.delete(c);
-  }
-  visit(roots[0]);
-  if (visited.size !== cards.length) return false;
-
-  const forward = edges.filter(e => !returns.has(e));
-  const children = (c: Card) => forward.filter(e => e.from === c).map(e => e.to);
-  const joins = new Set(cards.filter(c => forward.filter(e => e.to === c).length > 1));
-  // Split at joins so each D3 tree has exactly one parent per node.
-  // The continuation of a fork starts on its axis after the longest arm.
-  const anchors = new Map<Card, Card>();
-  const rows: Card[][] = [];
-  const span = new Map<Card, number>();
-  const lanes = new Map<Edge, number>();
-  const clearance = new Map<Card, number>();
-  const placed = new Set<Card>();
-  type Column = { chain: Card[]; next?: Card; end: number };
-  function column(start: Card, rank: number): Column | undefined {
-    const chain: Card[] = [];
-    let c: Card | undefined = start;
-    while (c) {
-      if (placed.has(c)) return;
-      placed.add(c);
-      chain.push(c);
-      (rows[rank++] ??= []).push(c);
-      const next = children(c);
-      if (next.length <= 1) {
-        c = next[0];
-        if (!c || joins.has(c)) break;
-        continue;
-      }
-      const branches: Column[] = [];
-      for (const child of next) {
-        if (joins.has(child)) return;
-        const branch = column(child, rank);
-        if (!branch || (branches.length && branch.next !== branches[0].next)) return;
-        branches.push(branch);
-      }
-      const width = Math.max(...branches.map(b => maximum(b.chain, 'span')));
-      for (const branch of branches) for (const card of branch.chain) span.set(card, width);
-      rank = Math.max(...branches.map(b => b.end));
-      const join = branches[0].next;
-      if (join) anchors.set(join, c);
-      c = join;
-    }
-    // Keep a local loop beside its own column. Cross-branch dependencies
-    // or two loops sharing a port need the general router.
-    const loops = [...returns].filter(e => chain.includes(e.from));
-    const distance = (e: Edge) => chain.indexOf(e.from) - chain.indexOf(e.to);
-    loops.sort((a, b) => distance(a) - distance(b));
-    for (const e of loops) {
-      if (!chain.includes(e.to)) return;
-      const path = chain.slice(chain.indexOf(e.to), chain.indexOf(e.from));
-      if (!path.length || path.some(n => children(n).length > 1) ||
-        loops.some(other => other !== e && (other.to === e.to || other.from === e.from))) return;
-      path.push(e.from);
-      const lane = 44 + 28 * loops.indexOf(e);
-      lanes.set(e, lane);
-      for (const node of path) clearance.set(node, 2 * lane);
-    }
-    return { chain, next: c, end: rank };
-  }
-  const root = column(roots[0], 0);
-  if (!root || root.next || placed.size !== cards.length ||
-    (!returns.size && rows.every(row => row.length === 1))) return false;
-  const width = maximum(root.chain, 'span');
-  for (const c of root.chain) span.set(c, width);
-  if (!horizontal) for (const c of cards) c.box.width = c.span = span.get(c)!;
-
-  // D3's tidy tree centers parents over the outermost children and
-  // separates neighboring subtree contours. Use actual card sizes and
-  // reserve the return corridor at every rank it passes.
-  const layout = tree<Card>().nodeSize([1, 1]).separation((a, b) =>
-    (a.data.span + b.data.span) / 2 + Math.max(24, clearance.get(a.data) ?? 0, clearance.get(b.data) ?? 0));
-  for (const row of rows) for (const start of row) {
-    const anchor = anchors.get(start);
-    if (start !== roots[0] && !anchor) continue;
-    const subtree = hierarchy(start, c => children(c).filter(child => !joins.has(child)));
-    for (const node of layout(subtree)) node.data.v = (anchor?.v ?? 0) + node.x;
-  }
-
-  let u = 0;
-  for (const [i, row] of rows.entries()) {
-    const depth = maximum(row, 'depth');
-    if (i) u += row.some(c => joins.has(c)) || rows[i-1].some(c => children(c).length > 1) ? 48 : 36;
-    for (const c of row) c.u = u + depth / 2;
-    u += depth;
+  if (edges.some(e => e.route.twoWay) ||
+    cards.some(c => !c.group.querySelector(':scope > rect.basic.label-container'))) return;
+  const size = horizontal ? 'width' : 'height';
+  const plan = planColumns(cards, edges, horizontal, e => e.route.label?.getBBox()[size] ?? 0);
+  if (!plan) return;
+  const labels = new Map<Route, Point>();
+  for (const c of cards) {
+    const {u, v, span} = plan.positions.get(c)!;
+    Object.assign(c, {u, v, span});
+    if (!horizontal) c.box.width = span;
   }
   for (const edge of edges) {
-    const { from, to } = edge;
-    const lane = lanes.get(edge);
-    const turn = joins.has(to) ? entry(to) - 24 : exit(from) + 24;
-    edge.route.points = lane === undefined ? connect(point, edge, turn)
-      : [point(from.u, from.v + from.span / 2), point(from.u, from.v + from.span / 2 + lane),
-         point(to.u, from.v + from.span / 2 + lane), point(to.u, to.v + to.span / 2)];
+    const { from, to, route } = edge;
+    const lane = plan.lanes.get(edge);
+    if (lane === undefined) {
+      const incoming = plan.joins.has(to);
+      const turn = incoming ? entry(to) - 24 : exit(from) + 24;
+      route.points = connect(point, edge, turn);
+      // Distinct captions belong on the branch, outside the common shaft.
+      if (route.label) labels.set(route, incoming
+        ? point((exit(from) + turn) / 2, from.v)
+        : point((turn + entry(to)) / 2, to.v));
+    } else {
+      route.points = [point(from.u, from.v + from.span / 2), point(from.u, lane),
+        point(to.u, lane), point(to.u, to.v + to.span / 2)];
+      if (route.label) labels.set(route, point((from.u + to.u) / 2, lane));
+    }
   }
-  return true;
+  return labels;
+}
+
+// A card with both inbound and outbound traffic can continue straight
+// while the other arms use its two transverse faces. Try both ends of
+// the fan as a unit. Keep a shared bar when a side is occupied or the
+// one-bend alternative would cross a different connection.
+function distributePorts(cards: Card[], edges: Edge[], point: Position, boxes: Card['box'][]) {
+  for (const card of cards) {
+    const incoming = edges.filter(e => e.to === card);
+    const outgoing = edges.filter(e => e.from === card);
+    if (!incoming.length || !outgoing.length || incoming.length + outgoing.length > 4) continue;
+    for (const fan of [incoming, outgoing]) {
+      if (fan.length < 2 || !fan.some(e => e.route.points.length === 2)) continue;
+      const receiving = fan === incoming;
+      // Preserve the common bar for subtrees already entering on a bend.
+      const opposite = receiving ? outgoing : incoming;
+      if (opposite.some(e => e.from.u < e.to.u && e.route.points.length > 2)) continue;
+      const arms = fan.filter(e => e.route.points.length !== 2);
+      const used = new Set<number>();
+      const alternatives: {route: Route; points: Point[]}[] = [];
+      for (const {from, to, route} of arms) {
+        const peer = receiving ? from : to;
+        const side = Math.sign(peer.v - card.v);
+        if (from.u >= to.u || !side || used.has(side) || Math.abs(peer.v - card.v) < card.span / 2 + 18) break;
+        const points = [point(card.u, card.v + side * card.span / 2), point(card.u, peer.v),
+          point(receiving ? exit(peer) : entry(peer), peer.v)];
+        if (segments(points).some(line =>
+          boxes.some((b, i) => cards[i] !== peer && cards[i] !== card && intersects(line, b)) ||
+          edges.some(e => !fan.includes(e) && segments(e.route.points).some(other => intersects(line, other))))) break;
+        used.add(side);
+        alternatives.push({route, points: receiving ? points.reverse() : points});
+      }
+      if (alternatives.length === arms.length) {
+        for (const {route, points} of alternatives) route.points = points;
+      }
+    }
+  }
 }
 
 // Reject extra dependencies, nested frames and unsupported shapes before
@@ -361,27 +310,21 @@ export function alignParallel(parent: Element, layout: ReturnType<typeof measure
     routes.some(r => !r.plain && !r.twoWay) || layout.cards.some(c => c.group.transform.baseVal.numberOfItems !== 1 ||
       !c.group.querySelector(':scope > rect.basic, :scope > path.outer-path') ||
       frames.filter(frame => contains(frame, c)).length > 1)) return false;
-  const horizontal = direction === 'LR' || direction === 'RL';
-  const sign = direction === 'RL' || direction === 'BT' ? -1 : 1;
-  const point = (u: number, v: number) => horizontal ? { x: sign * u, y: v } : { x: v, y: sign * u };
+  const {horizontal, point, size, span} = flowAxes(direction);
   const cards = layout.cards.map(c => ({
     ...c, box: { ...c.box }, u: 0, v: 0, frame: frames.findIndex(f => contains(f, c)),
-    depth: horizontal ? c.box.width : c.box.height, span: horizontal ? c.box.height : c.box.width,
+    depth: c.box[size], span: c.box[span],
   }));
-  const edges: Edge[] = [];
-  for (const route of routes) {
-    const from = cards.find(c => contains(c.box, route.points[0]));
-    const to = cards.find(c => contains(c.box, route.points.at(-1)!));
-    if (!from || !to || from === to || edges.some(e => e.from === from && e.to === to)) return false;
-    edges.push({ from, to, route: { ...route } });
-  }
+  const edges = resolveEdges(cards, routes.map(r => ({...r})), 1);
+  if (!edges || edges.some(({from, to}, i) =>
+    edges.slice(0, i).some(e => e.from === from && e.to === to))) return false;
+  const centered = !frames.length && alignColumns(cards, edges, point, horizontal);
   // A single annotated return can close an otherwise acyclic fan.
   // Remove it only for ranking. The pair-chain validation below must
   // account for both endpoints and every remaining dependency.
   const annotated = edges.filter(e => e.route.label?.textContent);
   const feedback = !frames.length && annotated.length === 1 && !annotated[0].route.twoWay ? annotated[0] : undefined;
   const forward = feedback ? edges.filter(e => e !== feedback) : edges;
-  const centered = !frames.length && !annotated.length && alignColumns(cards, edges, point, horizontal);
   const pending = new Set(centered ? [] : cards);
   const rows: Card[][] = [];
   while (pending.size) {
@@ -394,7 +337,7 @@ export function alignParallel(parent: Element, layout: ReturnType<typeof measure
   const titles = rects.map(rect => rect.parentElement!.querySelector<SVGGElement>(':scope > .cluster-label'));
   if (rects.length !== frames.length || titles.some(t => !t) || parent.querySelectorAll('g.cluster').length !== frames.length) return false;
   const header = Math.max(0, ...titles.map(t => t!.getBBox().height)) + 22;
-  if (feedback && (rows.length !== 4 || !rows[2].includes(feedback.from) || !rows[1].includes(feedback.to))) return false;
+  if (!centered && feedback && (rows.length !== 4 || !rows[2].includes(feedback.from) || !rows[1].includes(feedback.to))) return false;
   const plan = !frames.length ? centered || lineage(rows, forward, point, feedback)
     : edges.some(e => e.route.twoWay) ? replicas(rows, edges, point, header)
       : broadcast(rows, edges, point, header, horizontal);
@@ -403,6 +346,7 @@ export function alignParallel(parent: Element, layout: ReturnType<typeof measure
     const p = point(c.u, c.v);
     return { x: p.x - c.box.width / 2, y: p.y - c.box.height / 2, width: c.box.width, height: c.box.height };
   });
+  if (centered) distributePorts(cards, edges, point, boxes);
   const groups = frames.map((_, i) => {
     const members = boxes.filter((_, j) => cards[j].frame === i);
     const x = Math.min(...members.map(m => m.x)) - 22;

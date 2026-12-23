@@ -26,6 +26,7 @@ function cuts(a: Point, b: Point, box: Box) {
 // checks even on diagrams with hundreds of long, deeply nested paths.
 export function flowchartQuality(root: SVGSVGElement) {
   let collisions = 0, crowded = 0, crossings = 0, turns = 0, excess = 0, length = 0;
+  let opposed = 0;
   let budget = 750_000;
   const paths = root.querySelectorAll('path.flowchart-link');
   if (!paths.length || paths.length > 100 || root.querySelectorAll('g.node').length > 120) return;
@@ -43,10 +44,11 @@ export function flowchartQuality(root: SVGSVGElement) {
           a.y + 1 < b.y + b.height && b.y + 1 < a.y + a.height) collisions++;
       }
     }
-    const tips: Point[] = [];
+    const tips: Point[] = [], starts: Point[] = [];
     const runs: {a: Point; b: Point}[] = [];
     for (const path of layer.querySelectorAll(':scope > path.flowchart-link[data-points]')) {
       const points: Point[] = JSON.parse(atob(path.getAttribute('data-points')!));
+      if (points.length && !path.hasAttribute('data-shared-base')) starts.push(points[0]);
       // Nearby arrowheads on the same face can be harder to follow
       // than a shared inlet with a bend on each labelled branch.
       if (path.hasAttribute('marker-end') && points.length) {
@@ -79,10 +81,15 @@ export function flowchartQuality(root: SVGSVGElement) {
       turns += bends;
       excess += Math.max(0, bends - 2);
     }
+    // An exit within one arrowhead of an inlet reads as a junction even
+    // without a crossing. Shared branch bases are not card exits.
+    for (const tip of tips) {
+      if (starts.some(p => Math.hypot(p.x - tip.x, p.y - tip.y) < 12)) opposed++;
+    }
   }
   // Prefer fewer intersections and detours. Minor length differences alone
   // should never trigger another render or displace the original layout.
-  return {collisions, crossings, crowded, excess, turns, length, retry: !!(collisions || crossings || excess)};
+  return {collisions, crossings, opposed, crowded, excess, turns, length, retry: !!(collisions || crossings || opposed || excess)};
 }
 
 type Quality = NonNullable<ReturnType<typeof flowchartQuality>>;
@@ -92,6 +99,7 @@ type Quality = NonNullable<ReturnType<typeof flowchartQuality>>;
 // trade-off between crowded arrowheads, repeated bends and ordinary turns.
 export function clearer(candidate: Quality, best: Quality) {
   if (candidate.crossings !== best.crossings) return candidate.crossings < best.crossings;
+  if (candidate.opposed !== best.opposed) return candidate.opposed < best.opposed;
   const complexity = (q: Quality) => 5 * q.crowded + 4 * q.excess + q.turns;
   const difference = complexity(candidate) - complexity(best);
   return difference ? difference < 0 : candidate.length + 1 < best.length;

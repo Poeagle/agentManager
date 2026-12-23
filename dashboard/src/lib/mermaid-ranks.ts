@@ -4,6 +4,29 @@ import { intersects, measure, segments } from './mermaid-labels';
 type Box = Point & { width: number; height: number };
 export type Layout = { nodes: Box[]; frames: Box[] };
 
+// All routers measure downstream distance along the same signed axis.
+// The transverse axis stays in screen order, including for RL and BT.
+export function flowAxes(direction: string) {
+  const horizontal = direction === 'LR' || direction === 'RL';
+  const sign = direction === 'RL' || direction === 'BT' ? -1 : 1;
+  const point = (u: number, v: number) => horizontal ? { x: sign * u, y: v } : { x: v, y: sign * u };
+  return { horizontal, sign, point, axis: horizontal ? 'x' : 'y', cross: horizontal ? 'y' : 'x',
+    size: horizontal ? 'width' : 'height', span: horizontal ? 'height' : 'width' } as const;
+}
+
+// Only hand off a complete graph to a layout. Partial endpoint matches
+// could otherwise move a card while leaving one of its paths behind.
+export function resolveEdges<T extends {box: Box}>(cards: T[], routes: Route[], tolerance = 0.1) {
+  const edges: {from: T; to: T; route: Route}[] = [];
+  for (const route of routes) {
+    const from = cards.find(c => contains(c.box, route.points[0], tolerance));
+    const to = cards.find(c => contains(c.box, route.points.at(-1)!, tolerance));
+    if (!from || !to || from === to) return;
+    edges.push({from, to, route});
+  }
+  return edges;
+}
+
 export function measureLayout(parent: Element) {
   const cards = [...parent.querySelectorAll<SVGGElement>(':scope > g.nodes > g.node[transform]')].map(measure);
   const frames = [...parent.querySelectorAll<SVGRectElement>(':scope > g.clusters > g.cluster:not([transform]) > rect')]
