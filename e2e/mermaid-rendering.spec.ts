@@ -2639,3 +2639,58 @@ test('Mermaid centers the main chain and keeps the feedback outside the fork', a
     }
   }
 });
+
+test('Mermaid centers independent branches and routes each return beside its own column', async ({page}, info) => {
+  const diagram = await routeDiagram(page);
+  const original = diagramExamples.find(e => e.name === '效率提升与两种结果')!.source;
+  for (const direction of ['TD', 'BT', 'LR', 'RL']) {
+    const vertical = direction === 'TD' || direction === 'BT';
+    const axis = vertical ? 'x' : 'y';
+    const along = vertical ? 'y' : 'x';
+    const dual = direction !== 'TD';
+    const source = original.replace('flowchart TD', 'flowchart ' + direction) + (dual ? '\nI --> G' : '');
+    const result = await diagram(source, direction === 'BT', direction === 'LR' ? 1.25 : 1);
+    const svg = page.locator('body > svg');
+    await svg.screenshot({path: info.outputPath('columns-' + direction + '.png')});
+    expect.soft(result.detached).toEqual([]);
+    expect.soft(result.crossings).toBe(0);
+    expect.soft(result.lines.every(n => n === 1)).toBe(true);
+    const nodes = await svg.locator('g.node').evaluateAll(groups => Object.fromEntries(groups.map(node => {
+      const {e:x, f:y} = (node as SVGGElement).transform.baseVal.getItem(0).matrix;
+      return [node.id.match(/-flowchart-(\w+)-\d+$/)![1], {x, y}];
+    })));
+    expect.soft(nodes.A[axis]).toBeCloseTo((nodes.B[axis] + nodes.G[axis])/2);
+    expect.soft(nodes.B[axis]).toBeLessThan(nodes.G[axis]);
+    for (const [left,right] of ['BG','CH','DI']) expect.soft(nodes[left][along]).toBeCloseTo(nodes[right][along]);
+    for (const chain of ['BCDEF', 'GHI']) {
+      for (const id of chain) expect.soft(nodes[id][axis]).toBeCloseTo(nodes[chain[0]][axis]);
+    }
+    for (const edge of dual ? ['F_B','I_G'] : ['F_B']) {
+      const points = await svg.locator('path[data-id^="L_' + edge + '_"][marker-end]').evaluate(path =>
+        JSON.parse(atob(path.getAttribute('data-points')!)) as {x:number; y:number}[]);
+      expect.soft(points).toHaveLength(4);
+      expect.soft(points[0][along]).toBeCloseTo(nodes[edge[0]][along]);
+      expect.soft(points.at(-1)![along]).toBeCloseTo(nodes[edge[2]][along]);
+      expect.soft(points[1][axis]).toBeGreaterThan(points[0][axis]);
+      if (edge === 'F_B') expect.soft(points[1][axis]).toBeLessThan(nodes.G[axis]);
+    }
+  }
+});
+
+test('Mermaid centers nested forks, unequal joins and independent exits without inventing links', async ({page}) => {
+  const diagram = await routeDiagram(page);
+  for (const [graph, edges, axes] of [
+    ['A --> B & C\nB --> D & E\nC --> F --> G\nD --> H --> J --> D', 'AB AC BD BE CF FG DH HJ JD', ['CFG','DHJ']],
+    ['A --> B & C\nB --> D --> E\nC --> E\nE --> F --> G --> E', 'AB AC BD DE CE EF FG GE', ['AEFG','BD']],
+    ['A --> B & C & D\nB --> E\nC --> F --> G --> H\nD --> I', 'AB AC AD BE CF FG GH DI', ['BE','ACFGH','DI']],
+  ] as const) {
+    const result = await diagram('flowchart TD\n' + graph);
+    expect.soft(result.edges.sort(), graph).toEqual(edges.split(' ').sort());
+    expect.soft(result.detached, graph).toEqual([]);
+    expect.soft(result.crossings, graph).toBe(0);
+    const x = await page.locator('g.node').evaluateAll(nodes => Object.fromEntries(nodes.map(node =>
+      [node.id.match(/-flowchart-(\w+)-\d+$/)![1], (node as SVGGElement).transform.baseVal.getItem(0).matrix.e])));
+    for (const ids of axes) for (const id of ids) expect.soft(x[id], graph).toBeCloseTo(x[ids[0]]);
+    if (graph.includes('D & E')) expect.soft(x.B).toBeCloseTo((x.D + x.E) / 2);
+  }
+});

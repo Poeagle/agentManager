@@ -231,16 +231,20 @@ const wrapWidth = 140;
 // before layout so a small width increase doesn't require a second render.
 function initialWrap(source: string) {
   if (!/^\s*(?:flowchart|graph)\s/im.test(source)) return wrapWidth;
-  const words = source.match(/\b[A-Za-z]\w{15,37}\b|(?<!\p{Script=Han})\p{Script=Han}{11,13}(?!\p{Script=Han})/gu)
-    ?.filter(word => word.includes('_') || /\p{Script=Han}/u.test(word));
-  if (!words?.length) return wrapWidth;
+  const words = source.match(/\b[A-Za-z]\w{15,37}\b/g)?.filter(word => word.includes('_')) ?? [];
+  // Measure the entire label, including punctuation and Latin words.
+  // Do not join lines across a manual break or a node boundary.
+  for (const [, label] of source.matchAll(/[[({]"?([^"[\](){}<>\r\n]{1,48})"?[\])}]/gu)) {
+    if (/\p{Script=Han}/u.test(label)) words.push(label);
+  }
+  if (!words.length) return wrapWidth;
   const ctx = document.createElement('canvas').getContext('2d');
   if (!ctx) return wrapWidth;
   ctx.font = '14px Arial, sans-serif';
   let width = wrapWidth;
   for (const word of new Set(words)) {
     const size = Math.ceil(ctx.measureText(word).width);
-    if (size > wrapWidth && size <= wrapWidth + 44) width = Math.max(width, size + 4);
+    if (size > wrapWidth && size <= wrapWidth + 44) width = Math.max(width, size + (/\p{Script=Han}/u.test(word) ? 8 : 4));
   }
   return width;
 }

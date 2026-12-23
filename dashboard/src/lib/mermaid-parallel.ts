@@ -1,3 +1,4 @@
+import { hierarchy, tree } from 'd3-hierarchy';
 import type { Point, Route } from './mermaid-joins';
 import { contains, type measureLayout } from './mermaid-ranks';
 import { intersects, segments } from './mermaid-labels';
@@ -230,59 +231,119 @@ function broadcast(rows: Card[][], edges: Edge[], point: Position, header: numbe
 
 const translate = (p: Point) => 'translate(' + p.x + ',' + p.y + ')';
 
-// Work in reading order, independent of the original coordinates and IDs.
-// Form ranks from the sinks backwards, ignoring only peer synchronization.
-// Follow the forward chain from its unique entry. A fork may have any
-// number of peers, but all must rejoin at the next card. Only a final
-// return to a single earlier card can be excluded from ranking.
-function feedbackChain(cards: Card[], edges: Edge[], point: Position, horizontal: boolean) {
+// A column contains a chain of cards and any forks along it. Branches can
+// end independently or meet again. Only edges to an active ancestor are
+// returns, so a dependency between siblings cannot be mistaken for a loop.
+function alignColumns(cards: Card[], edges: Edge[], point: Position, horizontal: boolean) {
   if (edges.some(e => e.route.twoWay || e.route.label?.textContent) ||
     cards.some(c => !c.group.querySelector(':scope > rect.basic.label-container'))) return false;
   const roots = cards.filter(c => !edges.some(e => e.to === c));
   if (roots.length !== 1) return false;
-  const rows: Card[][] = [];
-  const seen = new Set<Card>();
-  let row = roots;
-  let back: Edge;
-  while (true) {
-    rows.push(row);
-    row.forEach(c => seen.add(c));
-    const out = edges.filter(e => row.includes(e.from));
-    if (!out.length) return false;
-    const next = [...new Set(out.map(e => e.to))];
-    if (row.length > 1 && (next.length !== 1 || out.length !== row.length)) return false;
-    if (next.some(c => seen.has(c))) {
-      if (seen.size !== cards.length || out.length !== 1 ||
-        !rows.some(r => r.length === 1 && r[0] === next[0])) return false;
-      back = out[0];
-      break;
+  const visited = new Set<Card>(), active = new Set<Card>();
+  const returns = new Set<Edge>();
+  function visit(c: Card) {
+    visited.add(c);
+    active.add(c);
+    for (const e of edges) {
+      if (e.from !== c) continue;
+      if (active.has(e.to)) returns.add(e);
+      else if (!visited.has(e.to)) visit(e.to);
     }
-    row = next;
+    active.delete(c);
+  }
+  visit(roots[0]);
+  if (visited.size !== cards.length) return false;
+
+  const forward = edges.filter(e => !returns.has(e));
+  const children = (c: Card) => forward.filter(e => e.from === c).map(e => e.to);
+  const joins = new Set(cards.filter(c => forward.filter(e => e.to === c).length > 1));
+  // Split at joins so each D3 tree has exactly one parent per node.
+  // The continuation of a fork starts on its axis after the longest arm.
+  const anchors = new Map<Card, Card>();
+  const rows: Card[][] = [];
+  const span = new Map<Card, number>();
+  const lanes = new Map<Edge, number>();
+  const clearance = new Map<Card, number>();
+  const placed = new Set<Card>();
+  type Column = { chain: Card[]; next?: Card; end: number };
+  function column(start: Card, rank: number): Column | undefined {
+    const chain: Card[] = [];
+    let c: Card | undefined = start;
+    while (c) {
+      if (placed.has(c)) return;
+      placed.add(c);
+      chain.push(c);
+      (rows[rank++] ??= []).push(c);
+      const next = children(c);
+      if (next.length <= 1) {
+        c = next[0];
+        if (!c || joins.has(c)) break;
+        continue;
+      }
+      const branches: Column[] = [];
+      for (const child of next) {
+        if (joins.has(child)) return;
+        const branch = column(child, rank);
+        if (!branch || (branches.length && branch.next !== branches[0].next)) return;
+        branches.push(branch);
+      }
+      const width = Math.max(...branches.map(b => maximum(b.chain, 'span')));
+      for (const branch of branches) for (const card of branch.chain) span.set(card, width);
+      rank = Math.max(...branches.map(b => b.end));
+      const join = branches[0].next;
+      if (join) anchors.set(join, c);
+      c = join;
+    }
+    // Keep a local loop beside its own column. Cross-branch dependencies
+    // or two loops sharing a port need the general router.
+    const loops = [...returns].filter(e => chain.includes(e.from));
+    const distance = (e: Edge) => chain.indexOf(e.from) - chain.indexOf(e.to);
+    loops.sort((a, b) => distance(a) - distance(b));
+    for (const e of loops) {
+      if (!chain.includes(e.to)) return;
+      const path = chain.slice(chain.indexOf(e.to), chain.indexOf(e.from));
+      if (!path.length || path.some(n => children(n).length > 1) ||
+        loops.some(other => other !== e && (other.to === e.to || other.from === e.from))) return;
+      path.push(e.from);
+      const lane = 44 + 28 * loops.indexOf(e);
+      lanes.set(e, lane);
+      for (const node of path) clearance.set(node, 2 * lane);
+    }
+    return { chain, next: c, end: rank };
+  }
+  const root = column(roots[0], 0);
+  if (!root || root.next || placed.size !== cards.length ||
+    (!returns.size && rows.every(row => row.length === 1))) return false;
+  const width = maximum(root.chain, 'span');
+  for (const c of root.chain) span.set(c, width);
+  if (!horizontal) for (const c of cards) c.box.width = c.span = span.get(c)!;
+
+  // D3's tidy tree centers parents over the outermost children and
+  // separates neighboring subtree contours. Use actual card sizes and
+  // reserve the return corridor at every rank it passes.
+  const layout = tree<Card>().nodeSize([1, 1]).separation((a, b) =>
+    (a.data.span + b.data.span) / 2 + Math.max(24, clearance.get(a.data) ?? 0, clearance.get(b.data) ?? 0));
+  for (const row of rows) for (const start of row) {
+    const anchor = anchors.get(start);
+    if (start !== roots[0] && !anchor) continue;
+    const subtree = hierarchy(start, c => children(c).filter(child => !joins.has(child)));
+    for (const node of layout(subtree)) node.data.v = (anchor?.v ?? 0) + node.x;
   }
 
-  const spine = rows.filter(r => r.length === 1).flat();
-  const width = maximum(spine, 'span');
   let u = 0;
-  for (const [i, rank] of rows.entries()) {
-    const span = rank.length === 1 ? width : maximum(rank, 'span');
-    const depth = maximum(rank, 'depth');
-    if (i) u += rank.length > 1 || rows[i-1].length > 1 ? 48 : 36;
-    rank.forEach((c, j) => {
-      c.u = u + depth / 2;
-      c.v = (j - (rank.length - 1) / 2) * (span + 24);
-      if (!horizontal) {
-        c.span = span;
-        c.box.width = span;
-      }
-    });
+  for (const [i, row] of rows.entries()) {
+    const depth = maximum(row, 'depth');
+    if (i) u += row.some(c => joins.has(c)) || rows[i-1].some(c => children(c).length > 1) ? 48 : 36;
+    for (const c of row) c.u = u + depth / 2;
     u += depth;
   }
-  const {from, to} = back;
-  const rail = Math.max(...cards.filter(c => c.u >= to.u).map(c => c.v + c.span / 2)) + 44;
   for (const edge of edges) {
-    edge.route.points = edge === back
-      ? [point(from.u, from.span / 2), point(from.u, rail), point(to.u, rail), point(to.u, to.span / 2)]
-      : connect(point, edge, (exit(edge.from) + entry(edge.to)) / 2);
+    const { from, to } = edge;
+    const lane = lanes.get(edge);
+    const turn = joins.has(to) ? entry(to) - 24 : exit(from) + 24;
+    edge.route.points = lane === undefined ? connect(point, edge, turn)
+      : [point(from.u, from.v + from.span / 2), point(from.u, from.v + from.span / 2 + lane),
+         point(to.u, from.v + from.span / 2 + lane), point(to.u, to.v + to.span / 2)];
   }
   return true;
 }
@@ -315,7 +376,7 @@ export function alignParallel(parent: Element, layout: ReturnType<typeof measure
   const annotated = edges.filter(e => e.route.label?.textContent);
   const feedback = !frames.length && annotated.length === 1 && !annotated[0].route.twoWay ? annotated[0] : undefined;
   const forward = feedback ? edges.filter(e => e !== feedback) : edges;
-  const centered = !frames.length && !annotated.length && feedbackChain(cards, edges, point, horizontal);
+  const centered = !frames.length && !annotated.length && alignColumns(cards, edges, point, horizontal);
   const pending = new Set(centered ? [] : cards);
   const rows: Card[][] = [];
   while (pending.size) {

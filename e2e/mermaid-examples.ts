@@ -505,6 +505,20 @@ export const workerPools = `flowchart TD
  end`;
 
 export const diagramExamples = [
+  { name: '效率提升与两种结果', nodes: 9, edges: 'AB BC CD DE EF FB AG GH HI', source: `flowchart TD
+    A["AI 提高生产效率"] --> B["能够完成更多工作"]
+    B --> C["个人与组织提高预期"]
+    C --> D["竞争标准提高"]
+    D --> E["产生新的工作压力"]
+    E --> F["投入更多时间使用 AI"]
+    F --> B
+
+    A --> G["减少必要劳动时间"]
+    G --> H["获得更多自由时间"]
+    H --> I["生活、思考、体验与创造"]
+
+    style E fill:#fee2e2,color:#7f1d1d
+    style I fill:#dcfce7,color:#14532d` },
   { name: '协作与工具反馈', nodes: 9, edges: 'AB AC AD AE BF CF DF EF FG GH HI IF', source: `flowchart TD
     A["个人的目标与判断"]
 
