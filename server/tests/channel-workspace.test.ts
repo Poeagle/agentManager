@@ -70,6 +70,7 @@ afterEach(async () => {
   await worker.stop();
   if (managedSession) detachManagedAgent(managedSession);
   await app.close();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   cleanup();
@@ -86,6 +87,13 @@ function incoming(channel: ReturnType<typeof boundChannel>, chatId: string, cont
   const result=acceptChannelMessage({...channel,secrets:{}}, {chatId,externalUserId:'external-owner',messageId:'original-'+chatId,content,replyContext:{received_at:Date.now()}});
   getDb().prepare("UPDATE platform_ai_messages SET status='done' WHERE id=?").run(result.message_id);
   return result;
+}
+function mockIdleChannel() {
+  const adapter = getAgent('codex');
+  vi.spyOn(adapter.runtime,'read').mockImplementation(async context => ({
+    source:'fixture',session_id:context.nativeId,state:'idle',observed_at:new Date().toISOString(),last_activity_at:null,reason:'',
+  }));
+  vi.spyOn(adapter.input,'hasQueuedFollowUp').mockResolvedValue(false);
 }
 function createProject() {
   getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('p-channel','研发','/test/channel',?)").run(userId);
@@ -530,8 +538,9 @@ describe('persistent channel workspace', () => {
     expect(details.json().endpoint.parameters).toContain(old.json().error);
   });
 
-  it.each(['complete','deadline','revoked'])('settles a Channels batch once through the %s path', async scenario => {
+  it.each(['complete','deadline','revoked','switched','lost-write'])('settles a Channels batch once through the %s path', async scenario => {
     const channel = boundChannel();
+    mockIdleChannel();
     const chat = incoming(channel, 'batch-chat', '核对两项交付');
     createProject();
     vi.spyOn(manager,'spawnSession').mockImplementation(async id => {
@@ -542,12 +551,17 @@ describe('persistent channel workspace', () => {
     const credentials = (id:string) => ({authorization:'Bearer '+agentDocsLaunch(manager.getSession(id)!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION});
     const post = (id:string, path:string, payload:object) => app.inject({method:'POST',url:'/api/agent-docs'+path,headers:credentials(id),payload});
     const submit = vi.spyOn(getAgent('codex').input,'submit').mockResolvedValue(true);
+    if (scenario === 'lost-write') vi.useFakeTimers({toFake:['setTimeout','clearTimeout','Date']});
     const {batch_id} = (await post(managerId, '/batches', {request_id:'batch-open'})).json().result;
     const dispatch = async (request_id:string) => (await post(managerId, '/messages', {
       request_id, target_tab_ids:['s-channel'], batch_id, intent:'task', text:request_id,
     })).json().result.results[0].message_id;
     const first = await dispatch('task-one');
     const second = await dispatch('task-two');
+    const extra = [];
+    if (scenario === 'switched') {
+      for (let i=0; i<4; i++) extra.push(await dispatch('extra-'+i));
+    }
     const send = (reply_to:string, intent:string, text:string) => post('s-channel','/messages',{
       request_id:reply_to+'-'+intent, reply_to, intent, text,
     });
@@ -565,6 +579,25 @@ describe('persistent channel workspace', () => {
       getDb().prepare('UPDATE agent_docs_batches SET deadline=? WHERE id=?').run(Date.now()-1, batch_id);
       await send(second, 'progress', '等待最后一项');
       expect(reports()).toMatchObject([{dedupe_key:'channel-handoff-batch:'+batch_id,content:expect.stringContaining('待回传 1 项')}]);
+    }
+    if (scenario === 'switched' || scenario === 'lost-write') {
+      if (scenario === 'switched') {
+        for (const id of extra) expect((await send(id,'result','已验收')).json().result.results[0].status).toBe('stored');
+        getDb().prepare("UPDATE sessions SET native_session_id='other' WHERE id=?").run(managerId);
+        expect((await send(second,'result','第二项已经验收')).json().result.results[0].status).toBe('stored');
+        const batch = (await app.inject({url:'/api/agent-docs/batches/'+batch_id,headers:credentials(managerId)})).json();
+        expect(batch.tasks.map((task:{state:string}) => task.state)).toEqual(Array(6).fill('result'));
+      } else {
+        getDb().prepare("UPDATE users SET role='member' WHERE id=?").run(userId);
+        getDb().prepare("INSERT INTO rbac_roles(id,name) VALUES ('reviewer','Reviewer')").run();
+        setRoleGrants('reviewer',{agent_api:'read'});
+        setUserRoles(userId,['reviewer']);
+        await vi.advanceTimersByTimeAsync(1800_001);
+      }
+      expect(getAgentDocsBatch(batch_id,managerId)).toMatchObject({wake_status:'rejected',
+        wake_error:scenario==='switched'?'批次所属渠道原生会话已切换':'批次所属渠道访问权限已变化'});
+      expect(reports()).toHaveLength(0);
+      return;
     }
     const two = await send(second, 'result', '第二项已经验收');
     expect((await send(second, 'result', '第二项已经验收')).json()).toEqual(two.json());
@@ -1162,10 +1195,69 @@ describe('persistent channel workspace', () => {
     }
   });
 
+  it.each(['codex','claude'])('defers a read-only report behind writable %s work without sharing permissions', async agent => {
+    const {id} = (await app.inject({url:endpoint+'/channel-tabs',method:'POST',headers:{cookie},payload:{name:'superAgent'}})).json();
+    vi.spyOn(manager,'spawnSession').mockImplementation(async sessionId => {
+      getDb().prepare("UPDATE sessions SET native_session_id='native-report',status='running' WHERE id=?").run(sessionId);
+    });
+    const session = await ensureChannelSession(getConversation(id)!,userId);
+    const db = getDb();
+    db.prepare("UPDATE sessions SET agent_id=?,cli_type=? WHERE id=?")
+      .run(agent,agent,session.id);
+    vi.spyOn(reader,'readConversation').mockResolvedValue({messages:[],metadata:null,cache_drops:[],statistics:[],available:true,has_more:false,reset:false,generation:'test'});
+    const adapter = getAgent(agent);
+    let state:'running'|'idle' = 'running', queued = false;
+    vi.spyOn(adapter.runtime,'read').mockImplementation(async context => ({
+      source:'fixture',session_id:context.nativeId,state,observed_at:new Date().toISOString(),last_activity_at:null,reason:'',
+    }));
+    vi.spyOn(adapter.input,'hasQueuedFollowUp').mockImplementation(async () => queued);
+    const submit = vi.spyOn(adapter.input,'submit').mockResolvedValue(true);
+    const headers = {authorization:'Bearer '+agentDocsLaunch(manager.getSession(session.id)!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION};
+    const write = (request_id:string) => app.inject({method:'POST',url:'/api/agent-docs/feedback',headers,
+      payload:{request_id,happened:'隔离巡检',impact:'验证写权限',evidence:'隔离回执'}});
+    const operations = async () => (await app.inject({url:'/api/agent-docs/capabilities',headers})).json().operations;
+    createProject();
+    const task = trackTask(getConversation(id)!,'s-channel','协调',0,'ref');
+    db.prepare("UPDATE platform_ai_tasks SET status='reported_complete' WHERE id=?").run(task.id);
+    enqueueNotice(id,'task:'+task.id+':done','项目结果',{completion:completionNotice('s-channel','项目结果',null)});
+    const tick = async () => {worker.tick(); await worker.drain();};
+    expect((await write('before')).statusCode).toBe(200);
+    await tick(); await tick();
+    expect((await write('during')).statusCode).toBe(200);
+    expect(await operations()).toContain('delete-feedback');
+    expect(submit).not.toHaveBeenCalled();
+    state='idle'; queued=true;
+    wakeChannelSession(session.id); await tick();
+    expect(submit).not.toHaveBeenCalled();
+    queued=false;
+    wakeChannelSession(session.id); await tick();
+    expect(submit).toHaveBeenCalledOnce();
+    expect(await operations()).not.toContain('record-feedback');
+    const peer = agentDocsLaunch(manager.getSession('s-channel')!)!;
+    expect((await app.inject({method:'POST',url:'/api/agent-docs/feedback',
+      headers:{authorization:'Bearer '+peer.environment.AGENT_MANAGER_COLLABORATION_SESSION},
+      payload:{request_id:'peer',happened:'隔离',impact:'另一会话仍可写',evidence:'隔离回执'}})).statusCode).toBe(200);
+    expect((await write('assessment')).statusCode).toBe(403);
+    const [,,client_id] = submit.mock.calls[0];
+    vi.mocked(reader.readConversation).mockResolvedValue({messages:[
+      {id:'report-input',role:'user',client_id,turn_id:'review',text:'评估',timestamp:null},
+      {id:'report-final',role:'assistant',phase:'final',turn_id:'review',text:'{"action":"hold","content":""}',timestamp:null},
+    ],metadata:null,cache_drops:[],statistics:[],available:true,has_more:false,reset:false,generation:'test'});
+    await reconcileChannelSession(session.id, Date.now()+5000);
+    expect((await write('after')).statusCode).toBe(200);
+    expect(submit).toHaveBeenCalledOnce();
+    db.prepare("UPDATE users SET role='member' WHERE id=?").run(userId);
+    db.prepare("INSERT INTO rbac_roles(id,name) VALUES ('readonly','Read only')").run();
+    setRoleGrants('readonly',{agent_api:'read'});
+    setUserRoles(userId,['readonly']);
+    expect((await write('revoked')).statusCode).toBe(403);
+  });
+
   it.each([
     {verdict:'{"action":"hold","content":""}', status:'cancelled', error:'superAgent 已保留在网页'},
     {verdict:'格式无法识别', status:'failed', error:'superAgent 的汇报格式无效'},
   ])('records $status from the native assessment of an already-read result', async ({verdict,status,error}) => {
+    mockIdleChannel();
     const response = await app.inject({url:endpoint+'/channel-tabs',method:'POST',headers:{cookie},payload:{name:'superAgent'}});
     const {id} = response.json();
     vi.spyOn(manager,'spawnSession').mockImplementation(async sessionId => {

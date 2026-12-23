@@ -177,6 +177,26 @@ function hasUnreturnedTask(tabId: string, exceptMessageId: string | null = null)
   `).get(tabId, exceptMessageId);
 }
 
+// A reply to a progress check can be a separate note thread. Only carry a
+// unique, accepted assignment from the same sender across a guarded brief.
+function continuationTask(targetId:string, senderId:string, messageId:string) {
+  const db = getDb();
+  const tasks = db.prepare(`SELECT task.id,task.rowid AS position,task.source_tab_id,task.status
+    FROM agent_docs_handoffs task WHERE ${trackedTask} AND NOT EXISTS (${matchingTaskResult}) LIMIT 2`)
+    .all(targetId) as {id:string;position:number;source_tab_id:string;status:string}[];
+  const [task] = tasks;
+  if (tasks.length !== 1 || task.source_tab_id !== senderId || !['submitted','queued'].includes(task.status)) return;
+  const reply = db.prepare(`SELECT 1 FROM agent_docs_handoffs outgoing
+    JOIN agent_docs_handoffs incoming ON incoming.id=outgoing.reply_to
+    WHERE outgoing.id=? AND outgoing.intent='note' AND outgoing.source_tab_id=? AND outgoing.target_tab_id=?
+      AND incoming.source_tab_id=outgoing.target_tab_id AND incoming.target_tab_id=outgoing.source_tab_id
+      AND incoming.intent IN ('note','progress','blocker') AND incoming.status IN ('submitted','queued','stored')
+      AND incoming.rowid>? AND NOT EXISTS (
+        SELECT 1 FROM agent_docs_handoffs WHERE reply_to=? AND intent='result' AND status='unknown'
+      )`).get(messageId,senderId,targetId,task.position,task.id);
+  return reply ? task.id : undefined;
+}
+
 function channelCleanupReview(scope: Scope, tab: Session, locked = false) {
   const db = getDb();
   if (tab.created_by_user_id !== scope.userId || !tab.project_id ||
@@ -465,9 +485,12 @@ function queueChannelBatchReport(batch: AgentDocsBatch, snapshot: ReturnType<typ
   if (!channel) return;
   const target = getSession(batch.tab_id);
   if (!target || !agentDocsTabAccessible(target, 'write') || !canReadChannelConversation(channel, channel.user_id)
-      || channel.user_id !== target.created_by_user_id || nativeConversationId(target) !== batch.native_id
-      || (target.agent_environment_id || 'native') !== batch.environment_id)
-    return { status:'rejected' as const, reason:'批次所属渠道会话或访问权限已变化' };
+      || channel.user_id !== target.created_by_user_id)
+    return { status:'rejected' as const, reason:'批次所属渠道访问权限已变化' };
+  if ((target.agent_environment_id || 'native') !== batch.environment_id)
+    return { status:'rejected' as const, reason:'批次所属渠道账号环境已切换' };
+  if (nativeConversationId(target) !== batch.native_id)
+    return { status:'rejected' as const, reason:'批次所属渠道原生会话已切换' };
   const results = snapshot.tasks.flatMap(task => task.result_message_id ? [task.result_message_id] : []);
   const pending = snapshot.tasks.filter(task => task.state === 'pending').length;
   const unavailable = snapshot.task_count - results.length - pending;
@@ -504,13 +527,21 @@ async function prepareGuardedHandoff(app: Parameters<typeof platformApi>[0], inp
   const agent = agentForSession(target);
   if (!(input.afterCurrentTurn ? agent.input.supportsFollowUp : agent.input.supportsImmediate))
     throw rejectHandoff('目标 Agent 不支持本次投递方式，消息尚未发送');
+  const continuation = scope && continuationTask(target.id, scope.source.id, input.clientId);
   const assertNoOtherTasks = () => {
-    if (hasUnreturnedTask(target.id, input.clientId)) throw rejectHandoff('目标已有任务待回传，暂缓简要压缩，消息尚未发送');
+    if (continuation && scope) {
+      if (continuationTask(target.id, scope.source.id, input.clientId) !== continuation)
+        throw rejectHandoff('原委派状态已变化，消息尚未发送');
+    } else if (hasUnreturnedTask(target.id, input.clientId)) {
+      throw rejectHandoff('目标已有任务待回传，暂缓简要压缩，消息尚未发送');
+    }
   };
   assertNoOtherTasks();
   const policy = sendGuardPolicy();
   const path = `/api/sessions/${encodeURIComponent(target.id)}`;
-  let text = input.text;
+  let text = continuation
+    ? input.text + '\n\n原委派仍待回传。用 agents.read_message 核对原任务，完成后以 reply_to=' + continuation + ' 回传一次 result。'
+    : input.text;
   try {
     const prepared = await prepareBriefSend(target.id, input.native, { input: text }, query =>
       platformApi(app, input.userId, 'GET', `${path}/conversation?${new URLSearchParams(query)}`));
@@ -945,14 +976,14 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const user = findUserById(scope.userId);
       const operations = ['list-tabs', 'read-tab', 'tab-controls', 'tab-environments', 'inbox', 'read-message', 'execution-options', 'operation', 'read-batch', 'search-api', 'describe-api', 'call-api', 'call-batch', 'call-transport', 'call-socket', 'channel-notices', 'read-tab-memory', 'find-knowledge', 'read-knowledge', 'list-feedback', 'read-feedback', 'list-projects', 'read-project', 'list-scheduled-tasks', 'read-scheduled-task', 'scheduled-task-runs'];
       if (!scope.source) return {
-        version: '1.23.0', conversation_id: scope.conversationId, project_id: null, source_tab_id: null,
+        version: '1.24.0', conversation_id: scope.conversationId, project_id: null, source_tab_id: null,
         user: { id: user?.id, display_name: user?.display_name || user?.username },
         capabilities: 'Use context_tab_id when an operation needs the context of an active managed agent.',
       };
       if (agentDocsAllowed(scope.source, 'write')) operations.push('create-tab', 'update-tab-controls', 'switch-tab-environment', 'send-message', 'delete-tab', 'stop-child-turn', 'open-batch', 'seal-batch', 'continue-channel-notice', 'write-knowledge', 'write-scheduled-task', 'record-feedback', 'delete-feedback');
       if (userHasPermission(scope.userId, 'agent_api', 'write') && scope.privateKnowledgeAllowed !== false)
         operations.push('list-knowledge-access', 'set-knowledge-access');
-      return { version: '1.23.0', source_tab_id: scope.source.id, parent_tab_id: scope.source.parent_session_id ?? null, project_id: scope.projectId,
+      return { version: '1.24.0', source_tab_id: scope.source.id, parent_tab_id: scope.source.parent_session_id ?? null, project_id: scope.projectId,
         user: { id: user?.id, display_name: user?.display_name || user?.username }, operations, limits: { ...LIMITS, tab_memory: tabMemoryLimits } };
     });
 

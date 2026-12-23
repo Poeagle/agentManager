@@ -132,6 +132,23 @@ export function ensureChannelSession(conversation: Conversation, userId: string,
   return launch;
 }
 
+export function isChannelReportInput(clientId: unknown) {
+  const current = ingress.getStore();
+  return !!current && current.id === clientId && !!JSON.parse(current.reply_context).report_id;
+}
+
+// The managed credential is shared by turns on this tab. Marking a queued
+// assessment native_pending would make the preceding writable turn read-only.
+// Call inside withConversationInput, before registering the transport receipt.
+export async function assertChannelReportReady(session: Session) {
+  const context = sessionAgentContext(session);
+  const adapter = agentForSession(session);
+  const runtime = await adapter.runtime.read(context).catch(() => null);
+  if (!canReplaceAgentConversation(runtime) || runtime?.session_id !== context.nativeId ||
+      await adapter.input.hasQueuedFollowUp?.(context).catch(() => true) || channelRecoveryActive(session.id))
+    throw new AgentSubmissionError('等待当前渠道任务结束后再进行只读评估', 'rejected');
+}
+
 /** Register the transport receipt before the shared input path crosses the
  * native boundary. An uncertain acceptance is reconciled from native identity. */
 export function recordChannelSubmission(session: Session, clientId: string, text: string) {

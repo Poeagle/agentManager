@@ -1363,7 +1363,8 @@ it('advertises the actual collaboration limits and rejects the same oversized in
 
 it('discovers recovery, pagination, revised feedback and duplicate result handling by task', async () => {
   for (const [q, endpoint] of [['恢复合并前记忆', 'POST /knowledge/:scope/revisions'], ['分页检索技能', 'GET /knowledge'],
-    ['按更新时间查询反馈', 'GET /feedback'], ['提交反馈线索', 'POST /feedback'], ['重复回传结果', 'POST /messages']]) {
+    ['按更新时间查询反馈', 'GET /feedback'], ['提交反馈线索', 'POST /feedback'], ['重复回传结果', 'POST /messages'],
+    ['待回传任务补充通知', 'POST /messages'], ['批次唤醒被拒绝', 'GET /batches/:id']]) {
     const response = await app.inject({ url: base + '/apis', headers: header('dev-one'), query: { q } });
     expect(response.json().endpoints).toContainEqual(expect.objectContaining({ endpoint_id: endpoint.replace(' /', ` ${base}/`) }));
   }
@@ -1481,6 +1482,7 @@ it('creates, reuses, collects results from and closes a child via the agents MCP
       reply_to: { description: expect.stringContaining('original task handoff message ID') },
       reviewed_result_id: { description: expect.stringContaining('result message ID') },
     });
+    expect(agentsTool?.inputSchema.properties?.reply_to).toMatchObject({description:expect.stringContaining('intent=note')});
     const call = async (client: McpClient, action: string, args: Record<string, unknown> = {}) =>
       client.callTool({ name: 'agents', arguments: { action, ...args } });
     const create = { request_id: 'child-create', name: 'Review work', initial_message: 'Check the fixture.' };
@@ -3129,7 +3131,7 @@ it('reviews a returned child whose ended agent is still visible and excludes it 
 });
 
 it.each(['claude', 'codex'].flatMap(agent => ([
-  [agent, 'remind', 'child'], [agent, 'remind', 'peer'], [agent, 'remind', 'reply'],
+  [agent, 'remind', 'child'], [agent, 'remind', 'peer'], [agent, 'remind', 'reply'], [agent, 'brief', 'continuation'],
   [agent, 'brief', 'child'], [agent, 'new', 'child'], [agent, 'compact', 'child'],
 ] as const)))('automatically carries brief history for a %s %s rule (%s)', async (agent, action, relation) => {
   const parent = agent === 'codex' ? 'dev-two' : 'dev-one';
@@ -3145,6 +3147,15 @@ it.each(['claude', 'codex'].flatMap(agent => ([
     method: 'POST', url: base + '/messages', headers: header(source), payload,
   });
   let replyTo: string | undefined;
+  let pendingId: string | undefined;
+  if (relation === 'continuation') {
+    const send = async (source:string, payload:object) => (await post(source, payload)).json().result.results[0].message_id;
+    pendingId = await send(parent, {request_id:'prepare', intent:'task', target_tab_ids:[target], text:'准备并等待上线'});
+    const inquiry = await send(parent, {request_id:'check', intent:'note', target_tab_ids:[target], text:'确认准备进展'});
+    replyTo = await send(target, {request_id:'ready', intent:'note', reply_to:inquiry, text:'已准备，等待通知'});
+    expect(replyTo).toBeTruthy();
+    submit.mockClear();
+  }
   if (relation === 'reply') {
     const first = (await post(target, { request_id: 'first', intent: 'task', target_tab_ids: [parent], text: '复验结果如何？' })).json();
     expect(first.result.results[0]).toMatchObject({ status: 'submitted', message_id: expect.any(String) });
@@ -3175,7 +3186,7 @@ it.each(['claude', 'codex'].flatMap(agent => ([
   });
   const request = () => post(parent, {
     request_id: 'guarded-task', text: '复验窄屏',
-    ...(replyTo ? { intent: 'result', reply_to: replyTo } : { intent: child ? 'task' : 'note', target_tab_ids: [target] }),
+    ...(replyTo ? { intent: pendingId ? 'note' : 'result', reply_to: replyTo } : { intent: child ? 'task' : 'note', target_tab_ids: [target] }),
   });
   expect(manager.getSession(target)).toMatchObject({ agent_id: agent, native_session_id: oldId, parent_session_id: child ? parent : null, status: 'running' });
   const result = await request();
@@ -3193,6 +3204,19 @@ it.each(['claude', 'codex'].flatMap(agent => ([
   }
   const visible = linkConversationInputs(target, freshId, [{id: 'guard-echo', role: 'user', text, timestamp: null, client_id: receipt.message_id}])[0];
   expect(visible.input_source).toEqual({ kind: 'agent_handoff', label: parent });
+  if (pendingId) {
+    expect(text).toContain(pendingId);
+    const status = async () => (await app.inject({url:base+'/tabs/'+target,headers:header(parent)})).json().has_unreturned_task;
+    expect(await status()).toBe(true);
+    expect((await request()).json()).toEqual(result.json());
+    expect(submit).toHaveBeenCalledOnce();
+    const finish = (request_id:string) => post(target,{request_id,intent:'result',reply_to:pendingId,text:'完成复验'});
+    expect((await finish('finish')).json().result.results[0].status).toBe('submitted');
+    expect(await status()).toBe(false);
+    expect((await finish('duplicate')).json().result.results[0].code).toBe('result_already_reported');
+    expect(submit).toHaveBeenCalledTimes(2);
+    return;
+  }
   expect(parseBriefContext(visible.text)).toMatchObject({ input: '复验窄屏', context: { turns: [{ input: '检查候选版本', conclusion: '已有验收证据' }] } });
   expect(read).toHaveBeenCalledTimes(1);
   expect((await request()).json()).toEqual(result.json());
@@ -3211,7 +3235,15 @@ it('keeps the old child conversation when protected dispatch encounters outstand
   const read = (tabId: string) => app.inject({url:base + '/tabs/' + tabId,headers:header('dev-one')});
   expect((await read(child)).json()).toMatchObject({has_unreturned_task:false});
   expect((await read('different-owner')).statusCode).toBe(404);
-  expect((await post('outstanding')).json().result.results[0].status).toBe('submitted');
+  const original = (await post('outstanding')).json().result.results[0];
+  expect(original.status).toBe('submitted');
+  const reply = async (reply_to:string,request_id:string) => (await app.inject({
+    method:'POST',url:base+'/messages',headers:header('dev-one'),payload:{request_id,reply_to,intent:'note',text:'上线通知'},
+  })).json().result.results[0];
+  const incoming = (await app.inject({method:'POST',url:base+'/messages',headers:header(child),
+    payload:{request_id:'waiting',reply_to:original.message_id,intent:'note',text:'等待上线'}})).json().result.results[0];
+  expect(incoming.status).toBe('submitted');
+  submit.mockClear();
   db.prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY, JSON.stringify({
     enabled: true, rules: [{ action: 'new', conditions: { operator: 'and', conditions: [{ type: 'context_percent', value: 50 }] } }],
   }));
@@ -3227,8 +3259,14 @@ it('keeps the old child conversation when protected dispatch encounters outstand
   expect(receipt).toMatchObject({status: 'rejected', reason: expect.stringContaining('已有任务待回传')});
   expect((await post('note-while-awaiting','note')).json().result.results[0])
     .toMatchObject({status:'rejected',reason:expect.stringContaining('已有任务待回传')});
+  db.prepare("UPDATE agent_docs_handoffs SET status='unknown' WHERE id=?").run(original.message_id);
+  expect(await reply(incoming.message_id,'unconfirmed')).toMatchObject({status:'rejected',reason:expect.stringContaining('待回传')});
+  db.prepare("UPDATE agent_docs_handoffs SET status='submitted' WHERE id=?").run(original.message_id);
+  db.prepare(`INSERT INTO agent_docs_handoffs(id,target_tab_id,source_tab_id,source_label,request_id,status,content,intent)
+    VALUES ('other-task',?,'dev-two','peer','other','submitted','other','task')`).run(child);
+  expect(await reply(incoming.message_id,'ambiguous')).toMatchObject({status:'rejected',reason:expect.stringContaining('待回传')});
   expect(replace).not.toHaveBeenCalled();
-  expect(submit).toHaveBeenCalledTimes(1);
+  expect(submit).not.toHaveBeenCalled();
   expect(manager.getSession(child)?.native_session_id).toBe(native);
   db.prepare("UPDATE users SET role='member' WHERE id=?").run(owner);
   db.prepare("INSERT INTO rbac_roles(id,name) VALUES ('handoff-reader','Fixture Reader')").run();
