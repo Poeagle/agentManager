@@ -1,4 +1,4 @@
-import { controlFlows, diagramExamples, parallelFlows, routingStress, stagedFlow, workerPools } from './mermaid-examples';
+import { controlFlows, diagramExamples, parallelFlows, releaseFlow, routingStress, stagedFlow, workerPools } from './mermaid-examples';
 import {test,expect,type Locator,type Page} from '@playwright/test';
 import {mkdirSync,writeFileSync,readFileSync,rmSync} from 'fs';
 import {join} from 'path';
@@ -937,6 +937,57 @@ test('Mermaid fits decisions to text and connects the branches to the diamond', 
   }
 });
 
+test('Mermaid separates decision exits and keeps conditions near the source on long branches', async ({page}, info) => {
+  const diagram = await routeDiagram(page);
+  for (const [i, source] of [releaseFlow, `flowchart TB
+    P[本地缓存] --> Q{命中？}
+    R[远程查询] --> S{查询成功？}
+    S -->|通过| T[清洗] --> U[入库] --> V[通知]
+    Q -->|命中| U
+    S -->|失败| W[记录失败]
+    Q -->|未命中| W`, `flowchart TD
+    D{格式正确？} -->|接受| A[转换] --> B[复核] --> C[归档]
+    E{签名有效？} -->|通过| F[登记] --> C
+    D -->|格式错误| G[退回]
+    E -->|签名无效| G`].entries()) {
+    const result = await diagram(source, i === 1, i ? 0.8 : 1);
+    expect(result.detached).toEqual([]);
+    expect(result.crossings).toBe(0);
+    const svg = page.locator('svg');
+    await svg.screenshot({path:info.outputPath('paired-' + i + '.png')});
+    const branches = await svg.evaluate(root => {
+      const paths = [...root.querySelectorAll<SVGPathElement>('path.flowchart-link')];
+      return [...root.querySelectorAll<SVGGElement>('g.edgeLabel g.label[data-id]')].map(label => {
+        const path = paths.find(p => p.dataset.id === label.dataset.id)!;
+        const start = path.getPointAtLength(0).matrixTransform(path.getScreenCTM()!);
+        const box = label.getBoundingClientRect();
+        return { text:label.textContent, independent: !path.dataset.sharedBase && path.hasAttribute('marker-end'),
+          distance: Math.hypot(Math.max(0,box.left-start.x,start.x-box.right), Math.max(0,box.top-start.y,start.y-box.bottom)) };
+      });
+    });
+    expect(branches).toHaveLength(4);
+    for (const b of branches) {
+      expect.soft(b.independent, b.text!).toBe(true);
+      expect.soft(b.distance, b.text!).toBeLessThan(48);
+    }
+    if (!i) {
+      expect(result.tips).toHaveLength(11);
+      expect(Math.max(...result.lines)).toBe(1);
+      const widths = await svg.locator('g.node').evaluateAll(nodes => nodes
+        .filter(n => /-flowchart-[DEFGHK]-/.test(n.id)).map(n => n.getBoundingClientRect().width));
+      expect(Math.max(...widths) - Math.min(...widths)).toBeLessThan(1);
+      const positions = await svg.locator('g.node').evaluateAll(nodes => Object.fromEntries(nodes.map(n => {
+        const box = n.getBoundingClientRect();
+        return [n.id.match(/-flowchart-(\w+)-\d+$/)![1], box.left + box.width / 2];
+      })));
+      for (const id of 'BDEFGHK') expect(positions[id]).toBeCloseTo(positions.A, 0);
+      expect(positions.I).toBeCloseTo(positions.J, 0);
+      expect(positions.C).toBeGreaterThan(positions.B);
+      expect(positions.C).toBeLessThan(positions.J);
+    }
+  }
+});
+
 test('Mermaid keeps dense control flows connected at fractional zoom in every direction', async ({page}, info) => {
   const diagram = await routeDiagram(page);
   for (const example of controlFlows) {
@@ -946,6 +997,10 @@ test('Mermaid keeps dense control flows connected at fractional zoom in every di
         const result = await diagram(source, zoom > 1, zoom);
         const context = example.name + ' ' + dir + ' ' + zoom;
         expect.soft(result.detached, context).toEqual([]);
+        if (example.source === releaseFlow) {
+          expect.soft(result.tips, context).toHaveLength(11);
+          expect.soft(result.crossings, context).toBe(0);
+        }
         expect.soft(result.edges.sort(), context).toEqual(example.edges.split(' ').sort());
         if (example === controlFlows[0] && dir === 'TD' && zoom === 0.6) {
           const svg = page.locator('svg');

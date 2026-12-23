@@ -244,7 +244,9 @@ function initialWrap(source: string) {
   let width = wrapWidth;
   for (const word of new Set(words)) {
     const size = Math.ceil(ctx.measureText(word).width);
-    if (size > wrapWidth && size <= wrapWidth + 44) width = Math.max(width, size + (/\p{Script=Han}/u.test(word) ? 8 : 4));
+    // A short Latin suffix can leave the last Chinese character on its own line.
+    const limit = /\p{Script=Han}.* [A-Z]+$/u.test(word) ? 224 : wrapWidth + 44;
+    if (size > wrapWidth && size <= limit) width = Math.max(width, size + (/\p{Script=Han}/u.test(word) ? 8 : 4));
   }
   return width;
 }

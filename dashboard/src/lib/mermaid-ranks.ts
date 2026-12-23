@@ -11,9 +11,9 @@ export function measureLayout(parent: Element) {
   return { cards, nodes: cards.map(card => card.box), frames };
 }
 
-export function contains(box: Box, p: Point) {
-  return p.x >= box.x - 0.1 && p.x <= box.x + box.width + 0.1
-    && p.y >= box.y - 0.1 && p.y <= box.y + box.height + 0.1;
+export function contains(box: Box, p: Point, tolerance = 0.1) {
+  return p.x >= box.x - tolerance && p.x <= box.x + box.width + tolerance
+    && p.y >= box.y - tolerance && p.y <= box.y + box.height + tolerance;
 }
 
 // ELK may rotate a rank of interchangeable siblings inside a subgraph.

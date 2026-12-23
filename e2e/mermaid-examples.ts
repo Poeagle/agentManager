@@ -1,3 +1,17 @@
+export const releaseFlow = `flowchart TD
+    A[手动发起正式发布] --> B{有可发布的更新？}
+    B -->|否且已交付| C[直接结束]
+    B -->|是| D[构建完整包和更新包]
+    D --> E[AI 分析工单及代码变更]
+    E --> F[判断收录内容并写入 CHANGELOG]
+    F --> G[生成用户手册及部署指南 PDF]
+    G --> H[同步至 44 下载中心]
+
+    I[每天 17:00 定时任务] --> J{有尚未同步的正式版？}
+    J -->|否| C
+    J -->|是| H
+    H --> K[校验文件及下载链接]`;
+
 // Each pair in edges is a directed source and target. Repeat the pair for
 // distinct operations. Shared segments must not change this edge multiset.
 export const controlFlows = [
@@ -73,6 +87,7 @@ export const controlFlows = [
     F -->|异常| I[通知管理员]
     F -->|正常| J[记录延迟]
     H --> I` },
+  { name: '手动发布与定时补同步', nodes: 11, edges: 'AB BC BD DE EF FG GH IJ JC JH HK', source: releaseFlow },
 ] as const;
 
 const dataFlows = [

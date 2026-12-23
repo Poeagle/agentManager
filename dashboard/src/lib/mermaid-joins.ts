@@ -28,14 +28,17 @@ export type Route = {
 const near = (a: number, b: number) => Math.abs(a - b) < 0.1;
 const length = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 
-function plainArrow({ path, points }: Route, bidirectional = false) {
+function plainStyle(path: SVGPathElement, bidirectional = false) {
   // Neo uses a length-dependent dash pattern even on solid lines. Preserve
   // custom styles, animations, bidirectional edges and special markers.
   return (bidirectional ? path.getAttribute('marker-start')?.endsWith('_flowchart-v2-pointStart-margin)') : !path.hasAttribute('marker-start'))
     && path.getAttribute('marker-end')?.endsWith('_flowchart-v2-pointEnd-margin)')
     && [...path.classList].every(name => ['flowchart-link', 'edge-thickness-normal', 'edge-pattern-solid'].includes(name))
-    && /^stroke-dasharray: 0 [04] [\d.]+ 4; stroke-dashoffset: 0;+$/.test(path.getAttribute('style') ?? '')
-    && points.every((p, i) => !i || near(points[i - 1].x, p.x) || near(points[i - 1].y, p.y));
+    && /^stroke-dasharray: 0 [04] [\d.]+ 4; stroke-dashoffset: 0;+$/.test(path.getAttribute('style') ?? '');
+}
+
+function plainArrow({ path, points }: Route, bidirectional = false) {
+  return plainStyle(path, bidirectional) && points.every((p, i) => !i || near(points[i - 1].x, p.x) || near(points[i - 1].y, p.y));
 }
 
 // Joining both ends of a many-to-many edge makes an unrelated crossing
@@ -454,7 +457,10 @@ export function joinFlowchartArrows(root: SVGSVGElement, box: number[], tighten:
     const complete = direction && !root.querySelector('.flowchartTitleText')
       && root.querySelectorAll('path.flowchart-link').length === routes.length;
     const simple = complete && routes.every(r => r.plain);
-    const attach = simple && !root.querySelector('g.cluster') && root.querySelector('g.node polygon') ? fitDecisions(root, routes, direction) : undefined;
+    // Neo may add a diagonal stub at a diamond. A complete reroute can
+    // replace it, but custom line styles and markers must stay untouched.
+    const attach = complete && !root.querySelector('g.cluster') && root.querySelector('g.node polygon')
+      && routes.every(r => r.plain || plainStyle(r.path)) ? fitDecisions(root, routes, direction) : undefined;
     const outside = simple && !attach && routeFeedback(root, routes, direction);
     let layout = measureLayout(layer.parentElement!);
     const parallel = complete && !outside && !attach && alignParallel(layer.parentElement!, layout, routes, direction);
