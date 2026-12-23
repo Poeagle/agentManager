@@ -92,8 +92,8 @@ it('refreshes only inside the skew and keeps the previous refresh token', async 
 it('attaches CLI identity only when a sealed subscription calls the CLI proxy', async () => {
   const db = createTestDatabase();
   try {
-    expect(grokCliIdentityHeaders({ XAI_GROK_CLI_VERSION: '0.2.90' })['x-grok-client-version']).toBe('0.2.120');
-    expect(grokCliIdentityHeaders({ XAI_GROK_CLI_VERSION: '0.2.130' })['User-Agent']).toBe('xai-grok-workspace/0.2.130');
+    expect(grokCliIdentityHeaders({ XAI_GROK_CLI_VERSION: '0.2.130' })['x-grok-client-version']).toBe('1.0.46');
+    expect(grokCliIdentityHeaders({ XAI_GROK_CLI_VERSION: '1.0.50' })['User-Agent']).toBe('xai-grok-workspace/1.0.50');
     saveGrokCredential('grok', { accessToken: 'access-1', refreshToken: 'refresh-1', expiresAt: Date.now() + 60 * 60 * 1000, email: '' });
     await expect(grokSubscriptionUpstream('grok', 'https://api.x.ai/v1')).resolves.toBeNull();
     await expect(grokSubscriptionUpstream('other', 'https://cli-chat-proxy.grok.com/v1')).resolves.toBeNull();
