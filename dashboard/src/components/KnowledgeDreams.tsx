@@ -112,7 +112,7 @@ export function KnowledgeDreams({scope,projectId,userId}:{scope:KnowledgeScope;p
   const time = (v:string)=>new Date(v).toLocaleString('zh-CN',{timeZone:data.timezone,hour12:false,month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
   const busy = mutation.isPending;
   const send = mutation.mutate;
-  return <div className="mx-auto max-w-5xl space-y-3 text-xs">
+  return <div className="w-full min-w-0 space-y-3 text-xs">
     <section className="space-y-3 rounded-lg border border-[var(--border)] bg-[var(--bg-primary)] p-3 sm:p-4">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="flex items-center gap-1.5 text-sm font-semibold"><Moon size={16}/>梦境</h3>

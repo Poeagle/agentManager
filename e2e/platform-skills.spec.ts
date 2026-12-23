@@ -879,6 +879,15 @@ test('梦境 saves daily time, isolates scopes and undoes consolidation on narro
   };
   await open();
   const clock = panel.getByLabel('每日整理时间');
+  const expectFullWidth = async (control: Locator) => {
+    const area = (await panel.boundingBox())!;
+    const card = (await control.locator('xpath=ancestor::section[1]').boundingBox())!;
+    expect(card.x-area.x).toBeLessThanOrEqual(24);
+    expect(area.x+area.width-card.x-card.width).toBeLessThanOrEqual(24);
+  };
+  await page.setViewportSize({width:1600,height:850});
+  await expect(panel.getByText(/暂无整理记录/)).toBeVisible();
+  await expectFullWidth(clock);
   await expect(clock).toHaveValue('03:00');
   await clock.fill('04:37');
   await panel.getByRole('button',{name:'保存设置'}).click();
@@ -896,6 +905,8 @@ test('梦境 saves daily time, isolates scopes and undoes consolidation on narro
   for (const width of [1440,390]){
     await page.setViewportSize({width,height:850});
     await expect(clock).toBeInViewport();
+    await expectFullWidth(clock);
+    await expectFullWidth(panel.getByRole('button',{name:'撤销本次整理'}));
     expect(await panel.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
     await panel.screenshot({path:testInfo.outputPath('dream-'+width+'.png')});
   }
