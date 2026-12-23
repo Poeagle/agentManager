@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { createTestDatabase } from './helpers/database.js';
 import {
+  beginGrokLogin,
+  previewGrokModels,
   buildGrokAuthorizeUrl,
   connectGrokProvider,
   deleteGrokCredential,
@@ -154,4 +156,48 @@ it('allocates the next unused Grok provider id', () => {
   expect(nextGrokProviderId(['grok', 'other'])).toBe('grok-2');
   expect(grokProviderName('grok')).toBe('Grok');
   expect(grokProviderName('grok-2')).toBe('Grok 2');
+});
+
+it('receives only this login on loopback, previews once and saves only selected models', async () => {
+  const db = createTestDatabase();
+  try {
+    const login = await beginGrokLogin('owner', true, 0);
+    const url = `http://127.0.0.1:${login.port}/callback?code=example&state=`;
+    expect((await fetch(url + 'other')).status).toBe(400);
+    expect((await fetch(url + login.state)).status).toBe(200);
+    await expect(fetch(url + login.state)).rejects.toThrow();
+    const fetchImpl = vi.fn(async (path: string | URL | Request) => String(path).endsWith('/models')
+      ? Response.json({ data: [{id:'a'}, {id:'b'}, {id:'c'}] })
+      : Response.json({access_token:'test',refresh_token:'fixture'}));
+    const input = {sessionId:login.sessionId,owner:'owner',fetchImpl};
+    await expect(previewGrokModels({...input,owner:'another'})).rejects.toThrow();
+    expect(await previewGrokModels(input)).toEqual({models:['a','b','c']});
+    expect(readGrokCredential('grok')).toBeNull();
+    const writer = {exists:false,createProvider:vi.fn(),updateProvider:vi.fn()};
+    const save = {...input,providerId:'grok',writer,defaultModel:'b'};
+    await expect(connectGrokProvider({...save,models:['unknown']})).rejects.toThrow();
+    await expect(connectGrokProvider({...save,models:['a']})).rejects.toThrow();
+    expect(writer.createProvider).not.toHaveBeenCalled();
+    writer.createProvider.mockRejectedValueOnce(Error('save failed'));
+    await expect(connectGrokProvider({...save,models:['a','b']})).rejects.toThrow('save failed');
+    expect(readGrokCredential('grok')).toBeNull();
+    await connectGrokProvider({...save,models:['a','b']});
+    expect(writer.createProvider.mock.calls[0][0].fields).toMatchObject({models:['a','b'],defaultModel:'b'});
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    await expect(connectGrokProvider({...save,models:['b']})).rejects.toThrow();
+  } finally { db.cleanup(); }
+});
+
+it('releases the listener on cancellation or expiry and leaves an occupied port alone', async () => {
+  const login = await beginGrokLogin('owner', true, 0);
+  const other = await beginGrokLogin('owner', true, login.port);
+  expect(other.automatic).toBe(false);
+  const input = {sessionId:login.sessionId,owner:'owner'};
+  const waiting = previewGrokModels(input);
+  await previewGrokModels({...input,cancel:true});
+  await expect(waiting).rejects.toThrow('过期');
+  const next = await beginGrokLogin('owner', true, login.port);
+  expect(next.automatic).toBe(true);
+  await expect(previewGrokModels({...input,sessionId:next.sessionId,now:Date.now()+3600000})).rejects.toThrow('过期');
+  await expect(fetch(`http://127.0.0.1:${login.port}/callback`)).rejects.toThrow();
 });

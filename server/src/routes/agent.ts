@@ -18,7 +18,8 @@ import {withTerminalInput} from '../services/agents/terminal-input.js';
 import {withConversationInput} from '../services/conversation-input-queue.js';
 import {observeAgentConversation} from '../services/agents/host.js';
 import {readModelPreference,saveModelPreference,modelPreferenceSubmittedAt,inPlaceControlUpdate,mergeExecutionSettings} from '../services/agents/model-preferences.js';
-import { connectGrokProvider, grokProviderName, nextGrokProviderId, startGrokOAuth } from '../services/agents/codex/grok-subscription.js';
+import { providerModelMetadata as grokModelMetadata } from '../services/agents/provider-pricing.js';
+import { grokCliBaseUrl, connectGrokProvider, grokProviderName, nextGrokProviderId, beginGrokLogin, previewGrokModels } from '../services/agents/codex/grok-subscription.js';
 import { readAgentManagement } from '../services/agents/management-store.js';
 import {agentForSession,agentDescriptors,getAgent} from '../services/agents/index.js';
 import {readAgentModelCatalog} from '../services/agents/model-catalog.js';
@@ -1337,12 +1338,25 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     catch(error){return reply.code((error as any)?.statusCode||400).send({error:error instanceof Error?error.message:'Agent 操作失败'});}
   });
 
-  app.post<{Params:{agentId:string}}>('/agent-management/:agentId/grok-subscription/start', async (req, reply) => {
+  app.post<{Params:{agentId:string};Body:{automatic?:boolean}}>('/agent-management/:agentId/grok-subscription/start', async (req, reply) => {
     if (!requirePermission(req, reply, 'settings', 'write')) return;
     if (req.params.agentId !== 'codex') return reply.code(409).send({ error: '只有 Codex Provider 支持 Grok 订阅登录' });
-    return startGrokOAuth();
+    const local = ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.raw.socket.remoteAddress ?? '');
+    const { authUrl, sessionId, state, automatic } = await beginGrokLogin(req.user!.id, local && req.body?.automatic === true);
+    return { authUrl, sessionId, state, automatic };
   });
-  app.post<{Params:{agentId:string};Body:{sessionId?:string;callback?:string;providerId?:string;name?:string}}>('/agent-management/:agentId/grok-subscription/complete', async (req, reply) => {
+  app.post<{Params:{agentId:string};Body:{sessionId:string;callback?:string;cancel?:boolean}}>('/agent-management/:agentId/grok-subscription/models', async (req, reply) => {
+    if (!requirePermission(req, reply, 'settings', 'write')) return;
+    if (req.params.agentId !== 'codex') return reply.code(409).send({ error: '只有 Codex Provider 支持 Grok 订阅登录' });
+    if (typeof req.body?.sessionId !== 'string' || (req.body.callback !== undefined && typeof req.body.callback !== 'string')) {
+      return reply.code(400).send({error:'登录参数无效'});
+    }
+    const result = await previewGrokModels({owner:req.user!.id, sessionId:req.body.sessionId, callback:req.body.callback, cancel:req.body.cancel === true});
+    if (!result.models) return result;
+    const metadata = result.models.map(model => grokModelMetadata(model, grokCliBaseUrl));
+    return { ...result, metadata };
+  });
+  app.post<{Params:{agentId:string};Body:{sessionId?:string;callback?:string;providerId?:string;name?:string;models?:string[];defaultModel?:string}}>('/agent-management/:agentId/grok-subscription/complete', async (req, reply) => {
     if (!requirePermission(req, reply, 'settings', 'write')) return;
     if (req.params.agentId !== 'codex') return reply.code(409).send({ error: '只有 Codex Provider 支持 Grok 订阅登录' });
     const requestedId = req.body?.providerId?.trim() || '';
@@ -1350,6 +1364,9 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     const management = getAgent('codex').management;
     try {
       const result = await connectGrokProvider({
+        owner: req.user!.id,
+        models: req.body?.models,
+        defaultModel: req.body?.defaultModel,
         sessionId: req.body?.sessionId ?? '',
         callback: req.body?.callback ?? '',
         providerId,

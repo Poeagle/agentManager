@@ -34,6 +34,19 @@ describe('platform RBAC', () => {
   });
   afterEach(async () => { await app.close(); cleanup(); });
 
+  it('restricts Grok authorization, preview and save to settings writers', async () => {
+    const url = '/api/agent-management/codex/grok-subscription/';
+    for (const action of ['start','models','complete']) {
+      const denied = await app.inject({ method:'POST', url:url+action, headers:memberHeaders, payload:{} });
+      expect(denied.statusCode).toBe(403);
+    }
+    const started = await app.inject({ method:'POST', url:url+'start', headers:adminHeaders, payload:{} });
+    const sessionId = started.json().sessionId;
+    expect(sessionId).toBeTruthy();
+    const canceled = await app.inject({method:'POST',url:url+'models',headers:adminHeaders,payload:{sessionId,cancel:true}});
+    expect(canceled.json()).toEqual({cancelled:true});
+  });
+
   async function customRole(permissions: Record<string, string>, name = 'Custom role') {
     const response = await app.inject({ method: 'POST', url: '/api/rbac/roles', headers: adminHeaders, payload: { name, permissions } });
     expect(response.statusCode).toBe(201);

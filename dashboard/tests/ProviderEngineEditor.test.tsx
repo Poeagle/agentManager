@@ -287,6 +287,7 @@ it('shows official image support even when stored model capability metadata is i
  expect(within(table).getByRole('row',{name:/model-a/})).toHaveTextContent('支持');
 });
 it('opens Grok authorization once when that access type is selected', async () => {
+  vi.spyOn(api.agentManagement, 'previewGrokModels').mockResolvedValue({cancelled:true});
   const openPage = vi.fn(() => null);
   vi.stubGlobal('open', openPage);
   const start = vi.spyOn(api.agentManagement, 'startGrokSubscription').mockResolvedValue({

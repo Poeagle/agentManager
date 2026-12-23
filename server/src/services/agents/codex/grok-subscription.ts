@@ -1,3 +1,4 @@
+import { listenForGrokLogin } from './grok-loopback.js';
 import { createHash, randomBytes } from 'crypto';
 import { getDb } from '../../../db/index.js';
 import { openAgentSecret, sealAgentSecret } from '../management-store.js';
@@ -25,6 +26,14 @@ export type GrokSubscriptionCredential = {
 type OAuthSession = {
   state: string;
   verifier: string;
+  owner?: string;
+  listener?: Awaited<ReturnType<typeof listenForGrokLogin>>;
+  timer?: NodeJS.Timeout;
+  callback?: string;
+  wake?: () => void;
+  credential?: GrokSubscriptionCredential;
+  models?: string[];
+  busy?: boolean;
   createdAt: number;
 };
 
@@ -39,7 +48,7 @@ type TokenResponse = {
 const sessions = new Map<string, OAuthSession>();
 
 export function resetGrokOAuthSessions(): void {
-  sessions.clear();
+  for (const id of sessions.keys()) closeLogin(id);
 }
 
 export function grokCredentialKey(providerId: string): string {
@@ -60,7 +69,7 @@ function randomToken(bytes: number): string {
 
 function pruneSessions(now: number): void {
   for (const [id, session] of sessions) {
-    if (now - session.createdAt > sessionTtlMs) sessions.delete(id);
+    if (now - session.createdAt > sessionTtlMs) closeLogin(id);
   }
 }
 
@@ -117,11 +126,14 @@ export function buildGrokAuthorizeUrl(input: { state: string; challenge: string;
 
 export function startGrokOAuth(now = Date.now()): { authUrl: string; sessionId: string; state: string } {
   pruneSessions(now);
+  if (sessions.size >= 64) throw oauthError(429, '登录请求过多，请稍后重试');
   const verifier = randomToken(32);
   const challenge = createHash('sha256').update(verifier).digest('base64url');
   const state = randomToken(16);
   const sessionId = randomToken(16);
-  sessions.set(sessionId, { state, verifier, createdAt: now });
+  const timer = setTimeout(() => closeLogin(sessionId), sessionTtlMs);
+  timer.unref();
+  sessions.set(sessionId, { state, verifier, createdAt: now, timer });
   return {
     authUrl: buildGrokAuthorizeUrl({ state, challenge, nonce: randomToken(16) }),
     sessionId,
@@ -201,31 +213,99 @@ function credentialFromToken(payload: TokenResponse, previousRefresh: string, no
   };
 }
 
-export async function exchangeGrokCallback(input: {
+function closeLogin(id: string) {
+  const session = sessions.get(id);
+  if (!session) return;
+  sessions.delete(id);
+  clearTimeout(session.timer);
+  session.listener?.close();
+  session.wake?.();
+}
+
+export async function beginGrokLogin(owner: string, automatic: boolean, port = Number(new URL(grokRedirectUri).port)) {
+  const login = startGrokOAuth();
+  const session = sessions.get(login.sessionId)!;
+  session.owner = owner;
+  if (automatic) {
+    session.listener = await listenForGrokLogin(session.state, port, callback => {
+      session.callback = callback;
+      session.wake?.();
+    });
+  }
+  return { ...login, automatic: !!session.listener, port: session.listener?.port };
+}
+
+type LoginInput = {
   sessionId: string;
-  callback: string;
+  owner?: string;
+  callback?: string;
   fetchImpl?: typeof fetch;
   now?: number;
-}): Promise<GrokSubscriptionCredential> {
-  const now = input.now ?? Date.now();
-  pruneSessions(now);
+};
+
+function loginFor(input: LoginInput) {
+  pruneSessions(input.now ?? Date.now());
   const session = sessions.get(input.sessionId);
-  if (!session || now - session.createdAt > sessionTtlMs) {
-    sessions.delete(input.sessionId);
-    throw oauthError(400, '登录会话已过期，请重新生成链接');
-  }
-  const parsed = parseGrokCallback(input.callback);
+  if (!session || session.owner !== input.owner) throw oauthError(400, '登录已过期，请重新开始');
+  return session;
+}
+
+async function redeem(input: LoginInput, session: OAuthSession) {
+  const now = input.now ?? Date.now();
+  const callback = session.callback || input.callback || '';
+  if (session.callback && new URL(session.callback).searchParams.has('error')) throw oauthError(400, '授权已取消，请重新开始');
+  const parsed = parseGrokCallback(callback);
   if (!parsed) throw oauthError(400, '请粘贴完整回调地址，其中需要包含 code 和 state');
   if (parsed.state !== session.state) throw oauthError(400, '回调 state 与本次登录不一致');
-  const credential = credentialFromToken(await requestToken(new URLSearchParams({
+  return credentialFromToken(await requestToken(new URLSearchParams({
     grant_type: 'authorization_code',
     code: parsed.code,
     redirect_uri: grokRedirectUri,
     client_id: grokClientId,
     code_verifier: session.verifier,
   }), input.fetchImpl ?? fetch), '', now);
-  sessions.delete(input.sessionId);
+}
+
+export async function exchangeGrokCallback(input: LoginInput) {
+  const session = loginFor(input);
+  const credential = await redeem(input, session);
+  closeLogin(input.sessionId);
   return credential;
+}
+
+export async function previewGrokModels(input: LoginInput & {cancel?: boolean}) {
+  const session = loginFor(input);
+  if (input.cancel) {
+    closeLogin(input.sessionId);
+    return { cancelled: true };
+  }
+  if (session.busy || session.wake) throw oauthError(409, '正在处理登录');
+  if (!session.callback && !input.callback && !session.credential) {
+    if (!session.listener) throw oauthError(400, '请先完成授权');
+    await new Promise<void>(resolve => {
+      const timer = setTimeout(resolve, 12000);
+      session.wake = () => { clearTimeout(timer); resolve(); };
+    });
+    session.wake = undefined;
+    loginFor(input);
+    if (!session.callback) return { pending: true };
+  }
+  session.busy = true;
+  try {
+    session.credential ??= await redeem(input, session);
+    loginFor(input);
+    session.listener?.close();
+    session.callback = undefined;
+    if (!session.models) {
+      const models = await listGrokModels(session.credential.accessToken, input.fetchImpl);
+      if (!models.length) throw oauthError(502, 'Grok 订阅账号没有返回可用模型');
+      loginFor(input);
+      session.models = models;
+    }
+    return { models: session.models };
+  } finally {
+    session.busy = false;
+  }
 }
 
 export function saveGrokCredential(providerId: string, credential: GrokSubscriptionCredential): void {
@@ -312,19 +392,30 @@ type ProviderWriter = {
   updateProvider: (providerId: string, input: AgentProviderInput) => Promise<unknown>;
 };
 
-export async function connectGrokProvider(input: {
-  sessionId: string;
-  callback: string;
+export async function connectGrokProvider(input: LoginInput & {
+  models?: string[];
+  defaultModel?: string;
   providerId: string;
   name?: string;
   writer: ProviderWriter;
-  fetchImpl?: typeof fetch;
 }): Promise<{ email: string; models: string[]; restarted: boolean; warning?: string }> {
   const providerId = input.providerId.trim();
   if (!validGrokProviderId(providerId)) throw oauthError(400, 'Provider ID 必须以小写字母开头，只能包含字母、数字、点、横线和下划线');
-  const credential = await exchangeGrokCallback({ sessionId: input.sessionId, callback: input.callback, fetchImpl: input.fetchImpl });
-  const models = await listGrokModels(credential.accessToken, input.fetchImpl);
-  if (!models.length) throw oauthError(502, 'Grok 订阅账号没有返回可用模型');
+  const session = loginFor(input);
+  if (!session.models && input.callback) {
+    await previewGrokModels(input);
+    loginFor(input);
+  }
+  if (session.busy || !session.credential || !session.models) throw oauthError(409, '请先完成授权并获取模型');
+  const credential = session.credential;
+  const available = session.models;
+  const models = input.models === undefined ? available : input.models;
+  if (!Array.isArray(models) || !models.length || models.length > available.length ||
+      new Set(models).size !== models.length || models.some(model => !available.includes(model))) {
+    throw oauthError(400, '请选择账号可用的模型');
+  }
+  const defaultModel = input.defaultModel ?? models[0];
+  if (!models.includes(defaultModel)) throw oauthError(400, '默认模型必须已启用');
   const fields = {
     baseUrl: grokCliBaseUrl,
     protocol: 'responses',
@@ -332,10 +423,11 @@ export async function connectGrokProvider(input: {
     grokEmail: credential.email,
     envKey: '',
     models,
-    defaultModel: models[0],
+    defaultModel,
     codexHome: `~/.codex-agentmanager/${providerId}`,
   };
   const name = input.name?.trim();
+  session.busy = true;
   try {
     if (input.writer.exists) {
       await input.writer.updateProvider(providerId, { ...(name ? { name } : {}), fields });
@@ -345,11 +437,14 @@ export async function connectGrokProvider(input: {
   } catch (error) {
     const status = (error as { statusCode?: number })?.statusCode;
     if ((input.writer.exists && status === 409) || input.writer.persisted?.()) {
+      closeLogin(input.sessionId);
       saveGrokCredential(providerId, credential);
       return { email: credential.email, models, restarted: false, warning: error instanceof Error ? error.message : '凭证已保存，Engine 尚未重启' };
     }
+    session.busy = false;
     throw error;
   }
+  closeLogin(input.sessionId);
   saveGrokCredential(providerId, credential);
   return { email: credential.email, models, restarted: true };
 }

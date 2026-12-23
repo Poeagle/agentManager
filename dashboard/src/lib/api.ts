@@ -859,8 +859,14 @@ export const api = {
         method: 'POST', body: JSON.stringify({ action }),
       }),
     startGrokSubscription: (agentId: string) =>
-      fetchJSON<{ authUrl: string; sessionId: string; state: string }>(`/agent-management/${encodeURIComponent(agentId)}/grok-subscription/start`, { method: 'POST' }),
-    completeGrokSubscription: (agentId: string, input: { sessionId: string; callback: string; providerId?: string; name?: string }) =>
+      fetchJSON<{ authUrl: string; sessionId: string; state: string; automatic?: boolean }>(`/agent-management/${encodeURIComponent(agentId)}/grok-subscription/start`, {
+        method: 'POST', body: JSON.stringify({ automatic: ['localhost','127.0.0.1','[::1]'].includes(location.hostname) }),
+      }),
+    previewGrokModels: (agentId: string, input: { sessionId: string; callback?: string; cancel?: boolean }) =>
+      fetchJSON<{ pending?: boolean; models?: string[]; metadata?: AgentModelMetadata[]; cancelled?: boolean }>(`/agent-management/${encodeURIComponent(agentId)}/grok-subscription/models`, {
+        method: 'POST', body: JSON.stringify(input),
+      }),
+    completeGrokSubscription: (agentId: string, input: { sessionId: string; models: string[]; defaultModel: string; providerId?: string }) =>
       fetchJSON<{ email: string; models: string[]; restarted: boolean; warning?: string; provider: AgentProviderState | null }>(`/agent-management/${encodeURIComponent(agentId)}/grok-subscription/complete`, {
         method: 'POST', body: JSON.stringify(input),
       }),

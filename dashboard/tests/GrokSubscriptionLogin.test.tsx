@@ -14,6 +14,7 @@ vi.mock('../src/lib/api', async original => {
       agentManagement: {
         ...actual.api.agentManagement,
         startGrokSubscription: vi.fn(),
+        previewGrokModels: vi.fn(),
         completeGrokSubscription: vi.fn(),
       },
     },
@@ -24,6 +25,7 @@ let client: QueryClient;
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   vi.clearAllMocks();
+  vi.mocked(api.agentManagement.previewGrokModels).mockResolvedValue({models:['grok-4.7']});
   vi.stubGlobal('open', vi.fn(() => null));
 });
 
@@ -65,11 +67,12 @@ it('opens the login page and completes without asking for provider fields', asyn
   expect(api.agentManagement.completeGrokSubscription).not.toHaveBeenCalled();
   fireEvent.change(callback, { target: { value: 'http://127.0.0.1:56121/callback?code=abc&state=s' } });
 
-  await waitFor(() => expect(api.agentManagement.completeGrokSubscription).toHaveBeenCalledWith('codex', {
+  fireEvent.click(await screen.findByRole('button', {name:'添加 Provider'}));
+  await waitFor(() => expect(api.agentManagement.previewGrokModels).toHaveBeenCalledWith('codex', {
     sessionId: 'session-1',
     callback: 'http://127.0.0.1:56121/callback?code=abc&state=s',
   }));
-  expect(await screen.findByRole('status')).toHaveTextContent('已接入 user@example.com');
+  expect(await screen.findByText('已接入 user@example.com')).toBeVisible();
 });
 
 it('keeps read-only settings inactive', () => {
@@ -86,4 +89,23 @@ it('requires an explicit action to reauthorize an existing provider', async () =
   expect(api.agentManagement.startGrokSubscription).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: '打开登录页' }));
   await waitFor(() => expect(api.agentManagement.startGrokSubscription).toHaveBeenCalledTimes(1));
+});
+
+it('waits for local consent, previews before saving and limits the default to selected models', async () => {
+  vi.mocked(api.agentManagement.startGrokSubscription).mockResolvedValue({
+    authUrl:'https://auth.x.ai/oauth2/authorize',sessionId:'local',state:'s',automatic:true,
+  });
+  vi.mocked(api.agentManagement.previewGrokModels).mockResolvedValueOnce({pending:true}).mockResolvedValueOnce({models:['a','b','c']});
+  vi.mocked(api.agentManagement.completeGrokSubscription).mockResolvedValue({models:['a','c'],email:'',provider:null,restarted:true});
+  mount();
+  const save = await screen.findByRole('button',{name:'添加 Provider'});
+  expect(screen.queryByLabelText('Grok 回调地址')).toBeNull();
+  expect(api.agentManagement.completeGrokSubscription).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByLabelText('启用 b'));
+  fireEvent.change(screen.getByLabelText('默认模型'),{target:{value:'c'}});
+  fireEvent.click(save);
+  await waitFor(() => expect(api.agentManagement.completeGrokSubscription).toHaveBeenCalledWith('codex',{
+    sessionId:'local',models:['a','c'],defaultModel:'c',
+  }));
+  expect(await screen.findByText('Grok 订阅已接入')).toBeVisible();
 });

@@ -1603,7 +1603,7 @@ export function AgentManagementPanel({readOnly = false}: {readOnly?:boolean}) {
             </div>)
           : dialog.agentId==='claude' ? <ClaudeProviderEditor readOnly={readOnly} inDialog onSaved={finish} onDirtyChange={setDirty} onBusyChange={setBusy}/>
           : dialog.kind==='account' ? <CodexAccountProviderEditor inDialog onSaved={finish} onDirtyChange={setDirty} onBusyChange={setBusy}/>
-          : dialog.kind==='grok' ? <GrokSubscriptionLogin agentId={dialog.agentId} readOnly={readOnly} onConnected={finish}/>
+          : dialog.kind==='grok' ? <GrokSubscriptionLogin agentId={dialog.agentId} readOnly={readOnly} onConnected={finish} onBusyChange={setBusy}/>
           : <AddCodexProvider key={dialog.agentId} agentId={dialog.agentId} readOnly={readOnly} onClose={finish} onEditingChange={setDirty} onBusyChange={setBusy}/>}
       </> : editRow && (editRow.state ? <>
         {editRow.state.agent.id==='claude' && editProvider ?

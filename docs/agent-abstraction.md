@@ -21,6 +21,10 @@ flowchart TB
 
 DeepSeek Harness 网页 agent 通过浏览器桥接连接独立的 Harness 实例。Agent Manager 的 Provider 表格复用上游与模型的展示形式，Harness 插件负责读写其原生 Provider、凭据和模型选择，Agent Manager 保存与当前实例绑定的默认 Provider 和模型标识。此能力由网页 agent 使用，运行在 Harness 的对话由其自身管理。[DeepSeek Harness 网页 agent](deepseek-harness-web.md)
 
+### Codex 的 Grok 订阅接入
+
+在本机通过 localhost 或 127.0.0.1 打开管理页，新增 Codex Provider 并选择 Grok 订阅。平台临时监听本机授权回调，收到匹配的授权结果后关闭监听。远程浏览器或端口被占用时可手动粘贴授权后的完整地址。取消登录、关闭对话框或会话超时会释放临时资源。只有发起授权的设置写入者可以预览与保存。预览使用上游返回的模型列表，保存时校验启用范围和默认模型，再创建 Provider、启动 Engine 并密封保存凭证。
+
 ## 功能边界
 
 | 接口 | 责任 | 接入要求 |

@@ -813,3 +813,11 @@ it('discovers dream scheduling and enforces project and feature permissions',asy
   saveFeatureLimits('user_id',member.id,{knowledge:'read'});
   expect((await app.inject({method:'POST',url,query,payload,headers})).statusCode).toBe(403);
 });
+
+it('discovers the browser-only Grok model preview', async () => {
+  const endpoint_id = 'POST /api/agent-management/:agentId/grok-subscription/models';
+  const headers = {authorization:'Bearer ' + memberToken};
+  const search = await app.inject({url:'/api/agent-docs/apis?' + new URLSearchParams({q:'Grok 授权后预览可用模型',limit:'1'}),headers});
+  expect(search.json()).toMatchObject({endpoints:[{endpoint_id,access:'user',transport:'user'}]});
+  expect((await invocation({endpoint_id,path_params:{agentId:'codex'},body:{sessionId:'example'}})).statusCode).toBe(422);
+});
