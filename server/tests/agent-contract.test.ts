@@ -7,7 +7,9 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.177.0');
+    expect(contract.version).toBe('3.177.1');
+    expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation'&&e.method==='GET')?.response)
+      .toMatchObject({artifact_directory:expect.stringContaining('absolute file links')});
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/messages')?.description).toContain('original task remains open');
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/batches/:id')?.description).toContain('wake_error');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation'&&e.method==='GET')?.description)

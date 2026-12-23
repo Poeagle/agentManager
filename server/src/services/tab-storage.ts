@@ -55,16 +55,24 @@ export function tabArtifactDirectory(id: string, create = false): string | undef
   } catch { return undefined; }
 }
 
-export function tabUserFile(path: string): { id: string; kind: 'attachments' | 'artifacts'; path: string } | undefined {
+/** Lexical identity only. Never use this to grant file access. */
+export function tabUserFileLocation(path: string): { id: string; kind: 'attachments' | 'artifacts'; path: string } | undefined {
   const absolute = resolve(path);
   const root = tabStorageRoot();
   if (!contains(root, absolute)) return;
   const [id, kind, ...parts] = relative(root, absolute).split(sep);
   if (!/^[\w-]{1,100}$/.test(id) || kind !== 'attachments' && kind !== 'artifacts' || !parts.length) return;
+  return { id, kind, path: absolute };
+}
+
+export function tabUserFile(path: string) {
+  const location = tabUserFileLocation(path);
+  if (!location) return;
+  const absolute = location.path;
   try {
     // The platform never follows links out of an Agent-writable directory.
     if (realpathSync(absolute) !== absolute || !lstatSync(absolute).isFile()) return;
-    return { id, kind, path: absolute };
+    return location;
   } catch { return undefined; }
 }
 

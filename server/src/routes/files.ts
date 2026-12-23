@@ -6,7 +6,7 @@ import { join, resolve, extname, dirname, basename, relative, isAbsolute, sep } 
 import { execFile } from 'child_process';
 import { userOwnsFilesystemPath, userOwnsProject, userHasProjectLevel, userProjectIds, userCanUseSessionTool,userCanReadArchivedOwnedSession } from '../auth.js';
 import { getSession } from '../services/session-manager.js';
-import { tabFileAlias, tabFileAliasOwners, tabUserFile } from '../services/tab-storage.js';
+import { tabFileAlias, tabFileAliasOwners, tabStorageRoot, tabUserFile, tabUserFileLocation } from '../services/tab-storage.js';
 import { getDb } from '../db/index.js';
 import { isProjectAttachment, isProjectUploadPath, projectUploadDirectory } from '../services/attachment-storage.js';
 import { privateResourcePath } from '../services/shared-resources/path-guard.js';
@@ -52,6 +52,28 @@ function withinDirectory(path: string, root: string): boolean {
   return !isAbsolute(child) && child !== '..' && !child.startsWith('..' + sep);
 }
 
+// Only classify a missing stat target. Never authorize a read or write on
+// the strength of an ancestor. A dangling or escaping symlink stays denied.
+async function missingPathAncestor(path: string, root: string, realRoot = root, noLinks = false) {
+  const absolute = resolve(path);
+  if (!withinDirectory(absolute, root) && !withinDirectory(absolute, realRoot)) return null;
+  let current = absolute;
+  while (current !== root && current !== realRoot) {
+    try {
+      await lstat(current);
+    } catch (error: any) {
+      if (error.code !== 'ENOENT' || dirname(current) === current) return null;
+      current = dirname(current);
+      continue;
+    }
+    break;
+  }
+  if (current === absolute) return null;
+  const canonical = await realpath(current).catch(() => null);
+  if (!canonical || (noLinks ? canonical !== current : !withinDirectory(canonical, realRoot))) return null;
+  return canonical;
+}
+
 async function withinProjectScope(path: string, scope: ProjectFileScope): Promise<boolean> {
   const absolute = resolve(path);
   // Uploads are returned under the canonical project root. Permit that path
@@ -93,6 +115,8 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
       .filter((value): value is string => typeof value === 'string' && value.length > 0);
     if (typeof query.path === 'string' && typeof query.filename === 'string' && !req.routeOptions.url?.endsWith('/files/upload')) paths.push(join(query.path, query.filename));
     if (typeof body.path === 'string' && typeof body.newName === 'string') paths.push(join(dirname(resolve(body.path)), body.newName));
+    const checkingStat = req.method === 'GET' && req.routeOptions.url?.endsWith('/files/stat');
+    const missing = () => reply.code(404).send({error:'路径不存在或已被删除'});
     const recursiveOperation = /\/files\/(?:export|copy|move|delete|rename)$/.test(req.routeOptions.url || '');
     if (req.method === 'GET' && /\/files\/(?:read|preview|stat|export)$/.test(req.routeOptions.url || '')
       && typeof query.path === 'string') {
@@ -103,11 +127,18 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
         const file = tabUserFile(tabFileAlias(id, original));
         return file ? [file] : [];
       });
+      const absent = checkingStat && !direct && !aliases.length ? tabUserFileLocation(original) : undefined;
+      if (absent) candidates.push(absent);
       for (const candidate of candidates) {
         const session = getSession(candidate.id);
         if (!session || query.project_id !== undefined && session.project_id !== query.project_id
           || !userCanUseSessionTool(req.user!.id, session.id, session.agent_id || session.cli_type || 'claude', session.mode === 'terminal' ? 'terminal' : 'session')
             && !userCanReadArchivedOwnedSession(req.user!.id,session.id)) continue;
+        if (candidate === absent) {
+          const root = tabStorageRoot();
+          if (await missingPathAncestor(candidate.path, root, root, true)) return missing();
+          continue;
+        }
         let file: FileHandle | undefined;
         try {
           file = await open(candidate.path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -158,6 +189,10 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
       if (typeof query.path === 'string' && typeof query.filename === 'string' && !req.routeOptions.url?.endsWith('/files/upload')) checkedPaths.push(join(query.path, query.filename));
       for (const path of checkedPaths) {
         if (!(await withinProjectScope(path, scope)) && !isProjectUploadPath(path, scope.realRoot)) {
+          if (checkingStat) {
+            const ancestor = await missingPathAncestor(path, scope.root, scope.realRoot);
+            if (ancestor && userOwnsFilesystemPath(req.user!.id, ancestor, required)) return missing();
+          }
           return reply.status(403).send({ error: '只能访问当前项目目录及其子目录' });
         }
       }

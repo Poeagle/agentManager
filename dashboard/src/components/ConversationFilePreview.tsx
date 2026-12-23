@@ -10,7 +10,7 @@ import {MarkdownFileView} from './MarkdownFileView';
 import './ConversationFilePreview.css';
 const FileExplorer=lazy(()=>import('./FileExplorer').then(module=>({default:module.FileExplorer})));
 const PdfPreview=lazy(()=>import('./PdfPreview').then(module=>({default:module.PdfPreview})));
-export interface ConversationPreviewFile {path:string;rootPath:string;projectId:string|null;name:string;fileOnly?:boolean;position?:FileSourcePosition;fragment?:string;load?:(signal:AbortSignal)=>Promise<Response>}
+export interface ConversationPreviewFile {path:string;source?:string;rootPath:string;projectId:string|null;name:string;fileOnly?:boolean;position?:FileSourcePosition;fragment?:string;load?:(signal:AbortSignal)=>Promise<Response>}
 interface PathInfo {path:string;type:'file'|'directory'|'other'}
 
 export function getConversationPathInfo(path:string,projectId:string|null,signal:AbortSignal) {
@@ -135,7 +135,7 @@ function ScopedFilePreview({file,onClose,dock,onDock,canDock=true}:PreviewProps)
     </>}>
     <div className={`conversation-file-preview-stage${directory?' conversation-directory-preview':''}`} style={{height:fillPreview?undefined:'min(74dvh,950px)',flex:fillPreview?1:undefined,minHeight:0,position:'relative',overflow:'hidden'}}>
       {!current&&<p role="status" className="flex items-center gap-2 p-4 text-sm"><Loader2 size={16} className="animate-spin"/>正在读取路径信息…</p>}
-      {current?.error&&<div role="alert" className="p-4 text-sm"><p>{current.error}</p><button type="button" className="mt-3 hover:underline" style={{color:'var(--accent)'}} onClick={()=>setRevision(value=>value+1)}>重新加载</button></div>}
+      {current?.error&&<div role="alert" className="p-4 text-sm"><p>{current.error}</p><code style={{overflowWrap:'anywhere'}}>{file.source||file.path}</code><br/><button type="button" className="mt-3 hover:underline" style={{color:'var(--accent)'}} onClick={()=>setRevision(value=>value+1)}>重新加载</button></div>}
       {current?.info&&<Suspense fallback={<p role="status" className="p-4">正在加载预览…</p>}><FileExplorer key={`${directory?'directory':'file'}:${directory?current.info.path:rootPath}`} rootPath={directory?current.info.path:rootPath} projectId={file.projectId||undefined} readOnly inPreviewDialog openFileRequest={request}
         workspace={directory?undefined:{treeHost:null,tabsHost,previewToolbarHost,editorActive:true,onActivate:()=>{},onEmpty:onClose}}/></Suspense>}
     </div>

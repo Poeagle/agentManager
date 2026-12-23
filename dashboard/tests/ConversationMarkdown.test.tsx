@@ -1,6 +1,6 @@
 import {fireEvent,render,screen,waitFor,within} from '@testing-library/react';
 import {beforeEach,describe,expect,it,vi} from 'vitest';
-import {ConversationMarkdown,conversationLocalPath,conversationFileLink} from '../src/components/ConversationMarkdown';
+import {ConversationArtifactDirectory,ConversationMarkdown,conversationLocalPath,conversationFileLink} from '../src/components/ConversationMarkdown';
 import {ConversationImagePreviewRoot} from '../src/components/ConversationImagePreview';
 import {MarkdownDocument} from '../src/components/MarkdownContent';
 import {ConversationAutomaticContext} from '../src/components/ConversationAutomaticContext';
@@ -258,7 +258,7 @@ describe('conversation Markdown',()=>{
     expect(dialog.getByRole('list')).toHaveTextContent(inaccessible);
     expect(dialog.queryByRole('link',{name:inaccessible})).not.toBeInTheDocument();
   });
-  it('renders unavailable file references as their original text',async()=>{
+  it('keeps unavailable automatic paths as text and explains explicit links on click',async()=>{
     const stat=vi.spyOn(apiModule,'fetchJSON').mockImplementation(async url=>{
       const path=new URL(url,'http://test').searchParams.get('path');
       if(path==='/work/project/README.md')return {path,type:'file'} as never;
@@ -271,10 +271,71 @@ describe('conversation Markdown',()=>{
     expect(screen.getByText('/tmp/libExample.so')).toBeVisible();
     expect(screen.getByText(/源码：\/tmp\/missing\.ts:24/)).toBeVisible();
     expect(screen.getByText('受限文档').tagName).toBe('STRONG');
-    expect(screen.getByText(/· 特殊路径 ·/)).toBeVisible();
-    expect(screen.getAllByRole('link')).toHaveLength(1);
+    expect(screen.getByRole('link',{name:'特殊路径'})).not.toHaveAttribute('data-chat-artifact');
+    const denied=screen.getByRole('link',{name:'受限文档'});
+    expect(denied).not.toHaveAttribute('data-chat-artifact');
+    fireEvent.click(denied);
+    const alert=await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('没有权限访问此路径');
+    expect(alert).toHaveTextContent('/restricted/notes.txt');
     expect(stat).toHaveBeenCalledWith('/files/stat?path=%2Ftmp%2FlibExample.so',expect.anything());
     expect(stat).toHaveBeenCalledWith('/files/stat?path=%2Fwork%2Fproject%2FREADME.md&project_id=project',expect.anything());
+  });
+  it('checks only the current artifact directory for relative filenames and prefixed paths',async()=>{
+    const paths:string[]=[];
+    vi.spyOn(apiModule,'fetchJSON').mockImplementation(async url=>{
+      const query=new URL(url,'http://test').searchParams;
+      const path=query.get('path')!;
+      paths.push(path);
+      if(path.startsWith('/tabs/')||path==='/work/project/artifacts/same.md')return {path,type:'file'} as never;
+      throw new apiModule.ApiError('unavailable',path.endsWith('private.pdf')?403:path.endsWith('error.pdf')?500:404);
+    });
+    const links='[原件](artifacts/same.md) [网页](./index.html) [报告](report.pdf) [分组](artifacts/sub/a%20b.md#L3) '
+      +'[受限](./private.pdf) [失败](error.pdf) [代码](./src/main.ts) [绝对](/work/project/abs.md) '
+      +'[跳出](artifacts/%2e%2e/%2e%2e/other.md) [外链](https://example.org)';
+    const view=(directory:string)=><ConversationArtifactDirectory.Provider value={directory}>
+      <ConversationMarkdown {...props} streaming content={links}/>
+    </ConversationArtifactDirectory.Provider>;
+    const rendered=render(view('/tabs/a/artifacts'));
+    expect(await screen.findByRole('link',{name:'网页'})).toHaveAttribute('data-chat-artifact','/tabs/a/artifacts/index.html');
+    expect(screen.getByRole('link',{name:'报告'})).toHaveAttribute('data-chat-artifact','/tabs/a/artifacts/report.pdf');
+    expect(screen.getByRole('link',{name:'分组'})).toHaveAttribute('data-chat-artifact','/tabs/a/artifacts/sub/a b.md');
+    expect(screen.getByRole('link',{name:'原件'})).toHaveAttribute('data-chat-artifact','/work/project/artifacts/same.md');
+    expect(screen.getByRole('link',{name:'外链'})).toHaveAttribute('href','https://example.org');
+    expect(paths.filter(path=>path.startsWith('/tabs/')).sort()).toEqual([
+      '/tabs/a/artifacts/index.html','/tabs/a/artifacts/report.pdf','/tabs/a/artifacts/sub/a b.md',
+    ]);
+    expect(paths).not.toContain('/work/other.md');
+    rendered.rerender(view('/tabs/b/artifacts'));
+    expect(await screen.findByRole('link',{name:'报告'})).toHaveAttribute('data-chat-artifact','/tabs/b/artifacts/report.pdf');
+  });
+  it('reports the original missing relative path without adding a deliverable',async()=>{
+    vi.spyOn(apiModule,'fetchJSON').mockRejectedValue(new apiModule.ApiError('missing',404));
+    render(<ConversationArtifactDirectory.Provider value="/tabs/example/artifacts">
+      <ConversationMarkdown {...props} content="[报告](./artifacts/gone.pdf)"/>
+    </ConversationArtifactDirectory.Provider>);
+    const link=await screen.findByRole('link',{name:'报告'});
+    expect(link).not.toHaveAttribute('data-chat-artifact');
+    fireEvent.click(link);
+    const alert=await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('路径不存在或已被删除');
+    expect(alert).toHaveTextContent('./artifacts/gone.pdf');
+  });
+  it('resolves inline and linked image previews to the same agent as the download',async()=>{
+    vi.spyOn(apiModule,'fetchJSON').mockImplementation(async url=>{
+      const path=new URL(url,'http://test').searchParams.get('path')!;
+      if(path.startsWith('/work/'))throw new apiModule.ApiError('missing',404);
+      return {path,type:'file'} as never;
+    });
+    const preview=vi.spyOn(apiModule.api.files,'preview').mockResolvedValue(new Blob(['png']));
+    vi.spyOn(URL,'createObjectURL').mockReturnValue('blob:image');
+    render(<ConversationArtifactDirectory.Provider value="/tabs/example/artifacts">
+      <ConversationMarkdown {...props} content="![图片](artifacts/photo.png) [截图](./chart.png)"/>
+    </ConversationArtifactDirectory.Provider>);
+    const path='/tabs/example/artifacts/';
+    expect(await screen.findByRole('link',{name:'截图'})).toHaveAttribute('data-chat-artifact',path+'chart.png');
+    for(const file of ['photo.png','chart.png'])expect(preview).toHaveBeenCalledWith(path+file,expect.any(AbortSignal),'project');
+    expect(await screen.findByRole('button',{name:'预览图片 图片'})).toHaveAttribute('data-chat-artifact',path+'photo.png');
   });
   it('opens external absolute paths and file URLs through the authorized file preview',async()=>{
     render(<ConversationMarkdown {...props} content={'[脚本](/data/ymchen/dolphindb_exporter/scripts/export_cpu_metrics.py)\n\n[截图](file:///tmp/ops945.png)'}/>);
@@ -317,7 +378,7 @@ describe('conversation Markdown',()=>{
     expect(conversationFileLink('/data/project/x.py:24','/work/project')).toBe('/data/project/x.py');
     expect(conversationFileLink('file:///tmp/a%20b.png','/work/project')).toBe('/tmp/a b.png');
     expect(conversationFileLink('/tmp/100%.py','/work/project')).toBe('/tmp/100%.py');
-    expect(conversationFileLink('../../other/file.md','/work/project')).toBe('/other/file.md');
+    expect(conversationFileLink('../../other/file.md','/work/project')).toBeNull();
     for(const value of ['javascript:alert(1)','file://otherhost/private','//example.com/path','#section','%00bad'])expect(conversationFileLink(value,'/work/project')).toBeNull();
   });
   it('repairs incomplete tables and resolves document-wide reference links and footnotes',()=>{

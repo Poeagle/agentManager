@@ -85,10 +85,10 @@ it('hints at a fresh switch only on foreground interaction and renews on a visib
     expect(socket.send).toHaveBeenCalledTimes(2);
   }finally{time.mockRestore();view.unmount();}
 });
-async function mount(target:Session=session,onNewConversation?:(preference?:import('../src/lib/api').AgentModelPreference,expectedNativeId?:string)=>Promise<string|void>,resuming=false, channelMessages?:ConversationMessage[]) {
+async function mount(target:Session=session,onNewConversation?:(preference?:import('../src/lib/api').AgentModelPreference,expectedNativeId?:string)=>Promise<string|void>,resuming=false, channelMessages?:ConversationMessage[],projectPath?:string) {
   Socket.latest=undefined as unknown as Socket;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  const view=render(<QueryClientProvider client={client}><SessionConversation session={target} active onRaw={() => {}} onNewConversation={onNewConversation} resuming={resuming} channelMessages={channelMessages}/></QueryClientProvider>);
+  const view=render(<QueryClientProvider client={client}><SessionConversation session={target} projectPath={projectPath} active onRaw={() => {}} onNewConversation={onNewConversation} resuming={resuming} channelMessages={channelMessages}/></QueryClientProvider>);
   await waitFor(() => expect(Socket.latest?.onmessage).toBeTruthy());
   act(() => Socket.latest.emit({ type: 'snapshot', messages: [], busy: false, stage: 'idle' }));
   if (!target.parent_session_id) await waitFor(() => expect(screen.getByText('Event stream connected')).toBeInTheDocument());
@@ -431,6 +431,26 @@ describe('conversation send transaction', () => {
       target_account:'备用订阅',failed_turn_id:null,remaining_ms:30000,
     }}));
     expect(await screen.findByText('「现用订阅」不支持所选模型，正在整理简要历史，准备切换到「备用订阅」…')).toBeInTheDocument();
+  });
+
+  it.each(['claude','codex'] as const)('resolves %s project report links in this agent after a project miss',async agent=>{
+    const target={...session,agent_id:agent,cli_type:agent,native_session_id:'native',project_id:'project'};
+    const page=await api.agent.conversation(session.id);
+    const root='/tabs/send-session/artifacts';
+    const filename='OPS-example-20261223.xlsx';
+    const stat=vi.spyOn(filePreview,'getConversationPathInfo').mockImplementation(async path=>{
+      if(path!==root+'/'+filename)throw new ApiError('missing',404);
+      return {path,type:'file' as const};
+    });
+    vi.mocked(api.agent.conversation).mockResolvedValue({...page,artifact_directory:root,messages:[
+      {id:'report',role:'assistant',phase:'final',text:'[下载仅分配给你的 Jira 清单](./artifacts/'+filename+')',timestamp:null},
+    ]});
+    await mount(target,undefined,false,undefined,'/work/project');
+    const report=await screen.findByRole('link',{name:'下载仅分配给你的 Jira 清单'});
+    expect(stat).toHaveBeenCalledWith('/work/project/artifacts/'+filename,'project',expect.any(AbortSignal));
+    expect(report).toHaveAttribute('data-chat-artifact',root+'/'+filename);
+    fireEvent.click(report);
+    expect(await screen.findByRole('dialog',{name:'文件预览 · '+filename})).toBeVisible();
   });
 
   it.each(['claude','codex'] as const)('resolves %s channel report links under the session artifact directory', async agent => {

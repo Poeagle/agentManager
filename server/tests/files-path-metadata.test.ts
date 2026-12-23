@@ -3,6 +3,7 @@ import {mkdirSync,symlinkSync,writeFileSync} from 'fs';
 import {join} from 'path';
 import {afterEach,beforeEach,describe,expect,it} from 'vitest';
 import {authHook,createUser,createSession} from '../src/auth.js';
+import {tabFileDirectory} from '../src/services/tab-storage.js';
 import {getDb} from '../src/db/index.js';
 import {fileRoutes} from '../src/routes/files.js';
 import {createTestDatabase} from './helpers/database.js';
@@ -45,5 +46,32 @@ describe('preview path metadata',()=>{
   const path=join(root,'.env');writeFileSync(path,'PRIVATE_SECRET=must-not-leak');getDb().prepare('INSERT INTO user_shared_resources (user_id,directory,scope_path,env_file) VALUES (?,?,?,?)').run(owner,root,root,path);const response=await get(path);expect(response.statusCode).toBe(403);expect(response.body).not.toContain('must-not-leak');
  });
  it('requires project access and authentication',async()=>{expect((await get(root,memberCookie)).statusCode).toBe(403);expect((await get(root,'')).statusCode).toBe(401);});
+ it('distinguishes missing nested files from inaccessible project and agent paths',async()=>{
+  getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES ('report','project','Report','running','session','codex',?)").run(owner);
+  const artifacts=tabFileDirectory('report','artifacts',true);
+  for(const directory of [root,artifacts]){
+    const target=join(directory,'artifacts','nested','report.xlsx');
+    expect((await get(target,memberCookie)).statusCode).toBe(403);
+    expect((await get(target)).statusCode).toBe(404);
+    symlinkSync(outside,join(directory,'escape'));
+    symlinkSync(join(outside,'missing'),join(directory,'dangling'));
+    for(const name of ['escape','dangling']){
+      expect((await get(join(directory,name,'absent','report.xlsx'))).statusCode).toBe(403);
+    }
+  }
+  const file=join(artifacts,'report.xlsx');
+  writeFileSync(file,'report');
+  expect((await get(file)).json()).toEqual({path:file,type:'file'});
+  expect((await get(file,memberCookie)).statusCode).toBe(403);
+ });
+ it('keeps missing descendants of a restricted nested project private',async()=>{
+  const member=createUser({username:'outer-owner',password:'password2'}).id;
+  const auth='agentmanager_session='+createSession(member);
+  getDb().prepare('UPDATE projects SET owner_id=? WHERE id=?').run(member,'project');
+  const nested=join(root,'restricted');mkdirSync(nested);
+  getDb().prepare('INSERT INTO projects(id,name,path,owner_id) VALUES (?,?,?,?)').run('nested','Nested',nested,owner);
+  expect((await get(join(root,'artifacts','missing.pdf'),auth)).statusCode).toBe(404);
+  expect((await get(join(nested,'artifacts','missing.pdf'),auth)).statusCode).toBe(403);
+ });
  it('reports missing paths',async()=>{expect((await get(join(root,'gone'))).statusCode).toBe(404);expect((await get('')).statusCode).toBe(400);});
 });

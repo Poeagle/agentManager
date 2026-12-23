@@ -10,6 +10,16 @@ JSON
 
 通用请求格式见[平台 API](api.md)。长连接见 [WebSocket](socket.md)。
 
+## 交付文件
+
+将文件写入当前 agent 的 `artifact_directory`，用实际绝对路径生成 Markdown 链接，例如 `[下载清单](/workspace/agent/artifacts/report.xlsx)`。交付前用 `platform_api.call` 核对文件类型，将示例路径和项目 ID 换成实际值。
+
+```json
+{"endpoint_id":"GET /api/files/stat","query":{"path":"/workspace/agent/artifacts/report.xlsx","project_id":"项目 ID"}}
+```
+
+无项目会话省略 `project_id`。返回的 `type` 应为 `file`。核对旧链接时，项目相对路径返回 404 才可检查当前 agent 产物目录下的对应文件。403 表示无权访问，停止查找。
+
 ## 图表渲染
 
 搜索「图表渲染」，用 `platform_api.call` 调用 `POST /api/diagrams/render`，或把同一请求交给 `call-api`。每次传入一个不带代码围栏的 `mermaid`、`svg` 或 `table` 源文。表格使用完整的 Markdown 表头、分隔行与数据行。只支持自包含内容。多图按原顺序逐项提交，每项用独立请求 ID。

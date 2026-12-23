@@ -1,5 +1,6 @@
 import {expect,test} from '@playwright/test';
-import {appendFileSync,mkdirSync,writeFileSync} from 'node:fs';
+import {xlsxFixture} from '../server/tests/helpers/office-fixtures';
+import {appendFileSync,readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {join} from 'node:path';
 
@@ -20,12 +21,18 @@ test('conversation controls share the project toolbar and rich content remains n
     fixture+=entry('event_msg',{type:'user_message',message:`问题 ${index}：分析第 ${index} 个部分`});
     const snippet=index===4?'text\n用户输入问题\n    ↓\n匹配评分与候选筛选\n    └── 明确匹配 → 注入调用模板':'ts\n'+code;
     const math = index === 3 ? `${fraction}\n\n${wideFormula}\n\n` : '';
-    const answer=`## 第 ${index} 部分\n\n这是 **重点说明**，包含中文、列表与代码。\n\n${'这一段用于验证阅读定位和换行。'.repeat(18)}\n\n### 细节 ${index}\n\n- [x] 已检查\n- [ ] 待处理\n\n\`\`\`${snippet}\n\`\`\`\n\n${wideTable}\n\n${math}[本地说明](README.md)\n\n> 这是一段引用。`;
+    const answer=`## 第 ${index} 部分\n\n这是 **重点说明**，包含中文、列表与代码。\n\n${'这一段用于验证阅读定位和换行。'.repeat(18)}\n\n### 细节 ${index}\n\n- [x] 已检查\n- [ ] 待处理\n\n\`\`\`${snippet}\n\`\`\`\n\n${wideTable}\n\n${math}[本地说明](README.md)\n\n> 这是一段引用。`+(index===4?'\n\n[下载仅分配给你的 Jira 清单](./artifacts/OPS-example.xlsx)':'');
     fixture+=entry('response_item',{type:'message',id:`answer-${index}`,role:'assistant',phase:'final_answer',internal_chat_message_metadata_passthrough:{turn_id:`turn-${index}`},content:[{type:'output_text',text:answer}]});
   }
   writeFileSync(log,fixture);
   const require=createRequire(import.meta.url),Database=require('../server/node_modules/better-sqlite3');const db=new Database(join(root,'agentmanager.db'));
-  try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,session.id);}finally{db.close();}
+  try{db.prepare("UPDATE sessions SET mode='session',cli_type=?,codex_session_id=? WHERE id=?").run('codex',native,session.id);}finally{db.close();}
+  const {artifact_directory}=await (await page.request.get(`/api/sessions/${session.id}/conversation`)).json();
+  expect(artifact_directory).toMatch(new RegExp('/tabs/'+session.id+'/artifacts$'));
+  mkdirSync(artifact_directory,{recursive:true});
+  const workbook=xlsxFixture(),reportPath=join(artifact_directory,'OPS-example.xlsx');
+  writeFileSync(reportPath,workbook);
+  await page.addInitScript(()=>Object.defineProperty(window,'showSaveFilePicker',{value:undefined,configurable:true}));
   let push:((data:string)=>void)|undefined;
   await page.routeWebSocket('**/conversation/stream*',socket=>{push=data=>socket.send(data);socket.send(JSON.stringify({type:'snapshot',messages:[],busy:false,stage:'idle'}));});
   await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});
@@ -61,6 +68,16 @@ test('conversation controls share the project toolbar and rich content remains n
       return node.scrollLeft;
     })).toBeGreaterThan(0);
   }
+  const report=feed.getByRole('link',{name:'下载仅分配给你的 Jira 清单'});
+  await expect(report).toHaveAttribute('data-chat-artifact',reportPath);
+  await report.click();
+  const dialog=page.getByRole('dialog',{name:'文件预览 · OPS-example.xlsx'});
+  const downloadEvent=page.waitForEvent('download');
+  await dialog.getByRole('button',{name:'下载原文件'}).click();
+  const download=await downloadEvent;
+  expect(download.suggestedFilename()).toBe('OPS-example.xlsx');
+  expect(readFileSync((await download.path())!)).toEqual(workbook);
+  await dialog.getByRole('button',{name:'关闭文件预览 · OPS-example.xlsx'}).click();
   const initial = await checkLayout();
   await checkMath();
   await page.getByRole('button', {name:'收起侧栏',exact:true}).click();
@@ -82,6 +99,7 @@ test('conversation controls share the project toolbar and rich content remains n
   await context.grantPermissions(['clipboard-read','clipboard-write']);await answer.getByRole('button',{name:'复制代码',exact:true}).click();expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(code);
   await page.screenshot({path:testInfo.outputPath('reading-tools.png')});
   await page.reload();await expect(feed).toBeVisible();await checkLayout();await expect(chat.getByText('Event stream connected',{exact:true})).toBeVisible();
+  await expect(report).toHaveAttribute('data-chat-artifact',reportPath);
   const flow=chat.locator('pre code').filter({hasText:'用户输入问题'});
   await expect(flow).toBeVisible();
   const setFontSize=(size:number)=>page.evaluate(px=>document.documentElement.style.setProperty('--app-font-size',px),size+'px');
@@ -101,6 +119,7 @@ test('conversation controls share the project toolbar and rich content remains n
   await page.setViewportSize({width:390,height:844});await checkLayout();await expect(nav).not.toBeVisible();expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await expect(flow).toHaveCSS('font-size','13px');
   await checkMath();
+  await expect(report).toHaveAttribute('data-chat-artifact',reportPath);
   await page.screenshot({path:testInfo.outputPath('reading-mobile.png')});
   await page.setViewportSize({width:1280,height:860});await expect(feed).toBeVisible();await checkLayout();
   await nav.getByRole('button',{name:/跳转到第 1 段对话/}).click();await chat.locator('.session-chat-message.assistant').first().getByRole('link',{name:'本地说明'}).click();

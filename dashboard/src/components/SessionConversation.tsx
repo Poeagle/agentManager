@@ -93,7 +93,7 @@ import {ConversationMessageAttachments} from "./ConversationAttachments";
 import {useConversationAttachments} from '../lib/use-conversation-attachments';
 import type {DraftAttachment} from '../lib/conversation-attachments';
 import {ConversationBatchResizeHandle} from "./ConversationBatchResizeHandle";
-import { MarkdownImage } from "./ConversationMarkdown";
+import { ConversationArtifactDirectory, MarkdownImage } from "./ConversationMarkdown";
 import { ActiveSessionAccountStatus } from "./SessionAccountStatus";
 import { DailyUserUsageLabel } from './DailyUserUsageLabel';
 import { ConversationReadingWorkspace } from "./ConversationReadingTools";
@@ -299,8 +299,8 @@ export function SessionConversation({
   const [progressStatistics,setProgressStatistics]=useState<import('../lib/api').ConversationProgressStatistics|null>(null);
   const [page, setPage] = useState<ConversationPage | null>(null);
   // Projectless channel sessions run in their own artifact directory.
-  const messageRoot = projectPath ?? (!session.project_id && page?.session_id === session.id
-    ? page.artifact_directory : undefined);
+  const artifactDirectory = page?.session_id === session.id ? page.artifact_directory : undefined;
+  const messageRoot = projectPath ?? (!session.project_id ? artifactDirectory : undefined);
   useEffect(() => {
     const update = (event: Event) => {
       const detail = (
@@ -2878,6 +2878,7 @@ export function SessionConversation({
   );
   const bindingPending = !!holding && (!page?.native_id || page.native_id !== nativeId);
   return (
+    <ConversationArtifactDirectory.Provider value={artifactDirectory}>
     <ConversationImagePreviewRoot active={active} onOpen={navigate}>
       {selectedTool && <ToolCallDialog name={selectedTool.tool_name}
         status={selectedTool.status} input={selectedTool.arguments_preview ?? selectedTool.input_preview}
@@ -3404,5 +3405,6 @@ export function SessionConversation({
       </div></div>
       {sendGuard.dialog}
     </ConversationImagePreviewRoot>
+    </ConversationArtifactDirectory.Provider>
   );
 }

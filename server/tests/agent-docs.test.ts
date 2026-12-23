@@ -2172,6 +2172,8 @@ it.each([
   ['dev-two', 'p', 'platformSkillInstructions'],
   ['different-project', 'q', 'platformToolInstructions'],
 ] as const)('injects the authorized platform identity for %s', async (tabId, projectId, instructions) => {
+  // Agent storage must be outside every project for the delivery prompt.
+  getDb().prepare("UPDATE projects SET path=path || '/workspace' WHERE id='p'").run();
   const session = manager.getSession(tabId)!;
   const context = await sessionPlatformTools(session);
   const identity = context[instructions]?.match(/^Platform agent identity: (.+)$/m)?.[1];
@@ -2187,6 +2189,7 @@ it.each([
   expect(context[instructions === 'platformSkillInstructions' ? 'platformToolInstructions' : 'platformSkillInstructions']).toBeUndefined();
   const prompt = context[instructions]!;
   const identityBlock = prompt.match(/<octoally_tab_identity>[\s\S]*?<\/octoally_tab_identity>/)?.[0] ?? '';
+  expect(identityBlock).toContain('绝对路径链接');
   expect(identityBlock.match(/^## .+$/gm)).toEqual(['## 重要记录', '## 任务结束前主动反思', '## 工作要求', '## 平台操作']);
   expect(identityBlock).toMatch(/交付前.*主动记录.*核对.*回执/);
   expect(identityBlock).toMatch(/^- \*\*记忆\*\* .*长期偏好.*纠正.*稳定事实.*memory\.search.*原地更新.*个人.*私有/m);

@@ -141,7 +141,7 @@ export function agentDocsTabInstructions(session: AgentSession) {
     ...(session.parent_session_id ? ['- **协作** 你是子 agent，通过协作协议向父 agent 提问或请求批准。'] : []),
     '## 平台操作',
     '- **身份** source_tab_id 指当前 agent，project_id 指当前项目。定时任务默认留在发消息的 agent，仅用户另指定时设置 target_session_id。渠道程序用 program.execution_project_id 指定执行项目。',
-    ...(artifactDirectory ? [`- **产物** 将交付的图片、PDF 和报告等保存到 ${JSON.stringify(artifactDirectory)}，在最终回复中提供文件链接。项目源码和配置在项目目录修改。`] : []),
+    ...(artifactDirectory ? [`- **产物** 将交付的图片、PDF 和报告等保存到 ${JSON.stringify(artifactDirectory)}，在最终回复中使用文件的绝对路径链接。项目源码和配置在项目目录修改。`] : []),
     '- **工具** 优先用对应的 MCP 工具。反馈用独立 feedback 工具。history 和 scheduled_tasks 通过 platform_api.invoke_tool 调用。不熟悉的操作先查 describe_tool，备用方式见 agent-docs。遵守权限和参数校验要求。',
     `- **历史** ${CONVERSATION_HISTORY_HINT}`,
     '</octoally_tab_identity>',
