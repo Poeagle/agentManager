@@ -23,7 +23,7 @@ let client: QueryClient;
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   vi.clearAllMocks();
-  vi.stubGlobal('open', vi.fn(() => ({ closed: false, location: { href: '' }, close: vi.fn() })));
+  vi.stubGlobal('open', vi.fn(() => ({ closed: false })));
 });
 
 const mount = (props: Partial<Parameters<typeof GrokSubscriptionLogin>[0]> = {}) => render(
@@ -47,6 +47,13 @@ it('opens the login page and completes without asking for provider fields', asyn
   mount();
   expect(screen.queryByLabelText('Grok Provider ID')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '打开登录页' }));
+  await waitFor(() => expect(window.open).toHaveBeenCalledWith(
+    'https://auth.x.ai/oauth2/authorize?state=s',
+    '_blank',
+    'noopener,noreferrer',
+  ));
+  expect(window.open).not.toHaveBeenCalledWith('about:blank', '_blank', 'noopener,noreferrer');
+  expect(screen.getByRole('link', { name: /登录页/ })).toHaveAttribute('href', 'https://auth.x.ai/oauth2/authorize?state=s');
   const callback = await screen.findByLabelText('Grok 回调地址');
   expect(callback).toBeEnabled();
   fireEvent.change(callback, { target: { value: 'http://127.0.0.1:56121/callback?code=abc&state=s' } });

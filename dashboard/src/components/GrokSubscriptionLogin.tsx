@@ -43,13 +43,11 @@ export function GrokSubscriptionLogin({
   });
   const error = start.error || complete.error;
   const openLogin = () => {
-    const popup = window.open('about:blank', '_blank', 'noopener,noreferrer');
     start.mutate(undefined, {
       onSuccess: result => {
-        if (popup && !popup.closed) popup.location.href = result.authUrl;
-        else window.open(result.authUrl, '_blank', 'noopener,noreferrer');
+        const opened = window.open(result.authUrl, '_blank', 'noopener,noreferrer');
+        if (!opened) setMessage('浏览器拦截了新窗口，请点登录页');
       },
-      onError: () => popup?.close(),
     });
   };
   return (
@@ -59,6 +57,7 @@ export function GrokSubscriptionLogin({
           {start.isPending ? <Loader2 size={13} className="animate-spin" /> : <ExternalLink size={13} />}
           {authUrl ? '重新打开登录页' : '打开登录页'}
         </button>
+        {authUrl && <a className="agent-management-button" href={authUrl} target="_blank" rel="noopener noreferrer">登录页<ExternalLink size={13} /></a>}
         <label className="agent-management-field grok-subscription-callback">
           <span>浏览器地址栏</span>
           <textarea aria-label="Grok 回调地址" rows={1} value={callback} disabled={readOnly || complete.isPending || !sessionId} onChange={event => setCallback(event.target.value)} placeholder="登录后页面打不开，把地址栏整段地址贴到这里" />
