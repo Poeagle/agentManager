@@ -24,7 +24,8 @@ const inputSchema = {
 export type XaiRewriteState = {
   custom: Set<string>;
   namespaces: Map<string, { namespace: string; name: string }>;
-  customItems: Set<string>;
+  clientSearch?: string;
+  convertedItems: Set<string>;
   arguments: Map<string, string>;
 };
 
@@ -64,7 +65,7 @@ export function codexXaiBridgeLaunchArgs(configProviderId: string, routeProvider
 }
 
 export function createXaiRewriteState(): XaiRewriteState {
-  return { custom: new Set(), namespaces: new Map(), customItems: new Set(), arguments: new Map() };
+  return { custom: new Set(), namespaces: new Map(), convertedItems: new Set(), arguments: new Map() };
 }
 
 function flatName(namespace: string, name: string): string {
@@ -140,6 +141,10 @@ function unwrapInput(value: unknown): string {
 
 function rewriteInputItem(item: JsonObject, state: XaiRewriteState): JsonObject | null {
   if (item.type === 'additional_tools') return null;
+  if (item.type === 'tool_search_call' && item.execution === 'client') {
+    const { execution: _execution, arguments: args, ...rest } = item;
+    return { ...rest, type: 'function_call', name: state.clientSearch ?? 'tool_search', arguments: JSON.stringify(args ?? {}) };
+  }
   if (item.type === 'custom_tool_call' && typeof item.name === 'string') {
     const name = typeof item.namespace === 'string' && item.namespace
       ? flatName(item.namespace, item.name)
@@ -167,10 +172,33 @@ function rewriteInputItem(item: JsonObject, state: XaiRewriteState): JsonObject 
 /** Rewrite a Codex Responses request into the tool dialect xAI accepts. */
 export function adaptXaiResponsesBody(body: JsonObject, state = createXaiRewriteState()): JsonObject {
   const next: JsonObject = structuredClone(body);
-  const extras = Array.isArray(next.input)
-    ? next.input.flatMap((item: JsonObject) => item?.type === 'additional_tools' && Array.isArray(item.tools) ? item.tools : [])
-    : [];
-  const tools = lowerTools([...(Array.isArray(next.tools) ? next.tools : []), ...extras], state);
+  const tools = lowerTools(next.tools, state);
+  const names = new Set(tools.map(tool => tool.name));
+  // Codex may repeat the same discovery results in additional_tools and in history.
+  for (const [index, item] of (Array.isArray(next.input) ? next.input : []).entries()) {
+    if (item?.type !== 'additional_tools' && !(item?.type === 'tool_search_output' && item.execution === 'client')) continue;
+    const discovered = lowerTools(item.tools, state);
+    if (item.type === 'tool_search_output') {
+      const output = JSON.stringify(discovered.map(tool => tool.name).filter(Boolean));
+      next.input[index] = { type: 'function_call_output', call_id: item.call_id, output };
+    }
+    for (const tool of discovered) {
+      if (tool.name && names.has(tool.name)) continue;
+      if (tool.name) names.add(tool.name);
+      tools.push(tool);
+    }
+  }
+  // xAI only executes native search server-side. Keep discovery in Codex via a function call.
+  const search = tools.find(tool => tool.type === 'tool_search' && tool.execution === 'client');
+  if (search) {
+    let name = 'tool_search';
+    while (names.has(name)) name = `_${name}`;
+    state.clientSearch = name;
+    delete search.execution;
+    Object.assign(search, { type: 'function', name });
+    if (next.tool_choice?.type === 'tool_search') next.tool_choice = { type: 'function', name };
+    for (const tool of tools) delete tool.defer_loading;
+  }
   if (tools.length) next.tools = tools;
   else delete next.tools;
   if (Array.isArray(next.input)) next.input = next.input.flatMap((item: JsonObject) => {
@@ -196,6 +224,15 @@ function callArguments(item: JsonObject, state: XaiRewriteState): unknown {
 
 function restoreCall(item: JsonObject, state: XaiRewriteState): JsonObject {
   if (item.type !== 'function_call' || typeof item.name !== 'string') return item;
+  if (item.name === state.clientSearch) {
+    const { name: _name, arguments: _args, ...rest } = item;
+    const args = callArguments(item, state);
+    let parsed = {};
+    if (args) {
+      try { parsed = JSON.parse(String(args)); } catch { /* Incomplete streamed arguments. */ }
+    }
+    return { ...rest, type: 'tool_search_call', execution: 'client', arguments: parsed };
+  }
   const mapped = state.namespaces.get(item.name);
   const name = mapped?.name ?? item.name;
   if (!state.custom.has(item.name)) {
@@ -211,8 +248,8 @@ function restoreCall(item: JsonObject, state: XaiRewriteState): JsonObject {
   };
 }
 
-function rememberCustomItem(item: JsonObject | undefined, state: XaiRewriteState): void {
-  if (item?.type === 'custom_tool_call' && typeof item.id === 'string') state.customItems.add(item.id);
+function rememberConvertedItem(item: JsonObject | undefined, state: XaiRewriteState): void {
+  if ((item?.type === 'custom_tool_call' || item?.type === 'tool_search_call') && typeof item.id === 'string') state.convertedItems.add(item.id);
 }
 
 /** Restore one streamed or completed Responses payload for Codex. */
@@ -220,7 +257,7 @@ export function restoreXaiResponsesPayload(payload: JsonObject, state: XaiRewrit
   const next = { ...payload };
   if (next.item && typeof next.item === 'object') {
     next.item = restoreCall(next.item, state);
-    rememberCustomItem(next.item, state);
+    rememberConvertedItem(next.item, state);
   }
   if (Array.isArray(next.output)) next.output = next.output.map((item: JsonObject) => restoreCall(item, state));
   if (next.response && typeof next.response === 'object') next.response = restoreXaiResponsesPayload(next.response, state);
@@ -230,7 +267,7 @@ export function restoreXaiResponsesPayload(payload: JsonObject, state: XaiRewrit
 export function rewriteXaiEvent(payload: JsonObject, state: XaiRewriteState): JsonObject[] {
   const type = payload.type;
   const itemId = typeof payload.item_id === 'string' ? payload.item_id : '';
-  if ((type === 'response.function_call_arguments.delta' || type === 'response.function_call_arguments.done') && state.customItems.has(itemId)) {
+  if ((type === 'response.function_call_arguments.delta' || type === 'response.function_call_arguments.done') && state.convertedItems.has(itemId)) {
     const accumulated = `${state.arguments.get(itemId) ?? ''}${payload.delta ?? ''}`;
     state.arguments.set(itemId, type.endsWith('.done') ? String(payload.arguments ?? accumulated) : accumulated);
     return [];

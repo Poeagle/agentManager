@@ -88,3 +88,24 @@ it('points a native xAI engine at the local bridge without changing its stored h
     '-c', 'model_providers.xai.supports_websockets=false',
   ]);
 });
+
+it('bridges client tool discovery and exposes discovered functions on subsequent requests', () => {
+  const state = createXaiRewriteState();
+  const parameters = { type: 'object', properties: { query: { type: 'string' } } };
+  const search = { type: 'tool_search', execution: 'client', description: 'Find tools', parameters };
+  const first = adaptXaiResponsesBody({ tools: [search], tool_choice: { type: 'tool_search' } }, state);
+  expect(first.tools).toEqual([{ type: 'function', name: 'tool_search', description: 'Find tools', parameters }]);
+  expect(first.tool_choice).toEqual({ type: 'function', name: 'tool_search' });
+  const call = { type: 'function_call', id: 'fc', call_id: 'c', name: 'tool_search', arguments: '' };
+  const added = rewriteXaiEvent({ type: 'response.output_item.added', item: call }, state);
+  expect(added[0].item.type).toBe('tool_search_call');
+  expect(rewriteXaiEvent({ type: 'response.function_call_arguments.delta', item_id: 'fc', delta: '{"query":"lookup"}' }, state)).toEqual([]);
+  const done = rewriteXaiEvent({ type: 'response.output_item.done', item: call }, state)[0].item;
+  expect(done).toEqual({ type: 'tool_search_call', execution: 'client', id: 'fc', call_id: 'c', arguments: { query: 'lookup' } });
+  const found = { type: 'namespace', name: 'platform', tools: [{ type: 'function', name: 'lookup', defer_loading: true, parameters }] };
+  const output = { type: 'tool_search_output', execution: 'client', call_id: 'c', tools: [found] };
+  const next = adaptXaiResponsesBody({ tools: [search], input: [done, output, { type: 'additional_tools', tools: [found] }] });
+  expect(next.input).toEqual([{ ...call, arguments: '{"query":"lookup"}' }, { type: 'function_call_output', call_id: 'c', output: '["platform__lookup"]' }]);
+  expect(next.tools.slice(1)).toEqual([{ type: 'function', name: 'platform__lookup', parameters }]);
+  expect(adaptXaiResponsesBody({ tools: [{ type: 'tool_search', execution: 'server' }] }).tools).toEqual([{ type: 'tool_search', execution: 'server' }]);
+});
