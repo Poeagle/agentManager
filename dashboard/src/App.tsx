@@ -871,10 +871,10 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                   <span>Projects</span>
                 </button>
                 {canReadChannels && <button type="button" className="workspace-tab-button workspace-tab-standalone rounded"
-                  aria-label="Channels" title="Channels"
+                  aria-label="SuperAgent" title="SuperAgent"
                   aria-current={channelsView ? 'page' : undefined} onClick={showChannels}>
                   <Radio size={14} aria-hidden="true" />
-                  <span>Channels</span>
+                  <span>SuperAgent</span>
                 </button>}
               </div>
               {!channelsView && projectTabs.length > 0 && <button ref={searchToggle} type="button"

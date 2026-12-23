@@ -14,7 +14,7 @@
 
 ## 连接和绑定
 
-网页 Channels 侧栏按渠道目录、机器人、会话展开。顶部「＋」在个人侧栏保存目录，目录行的「＋」创建连接，机器人齿轮管理连接参数，机器人行的「＋」添加绑定。管理员可在「权限管理 → 角色定义」授予「管理自己的渠道连接」（`channels:write`）。获授权的用户可以创建和管理自己的企微、QQ、微信公众号等平台连接，绑定自己的平台身份。跨用户身份映射、共享连接和自定义出站地址的通用 Webhook 由具备平台设置与角色写权限的渠道管理员配置。
+在网页左侧点击「SuperAgent」进入 Channels 工作区。侧栏按渠道目录、机器人、会话展开。顶部「＋」在个人侧栏保存目录，目录行的「＋」创建连接，机器人齿轮管理连接参数，机器人行的「＋」添加绑定。管理员可在「权限管理 → 角色定义」授予「管理自己的渠道连接」（`channels:write`）。获授权的用户可以创建和管理自己的企微、QQ、微信公众号等平台连接，绑定自己的平台身份。跨用户身份映射、共享连接和自定义出站地址的通用 Webhook 由具备平台设置与角色写权限的渠道管理员配置。
 
 在网页保存连接后通过 `GET /api/platform-ai/channels` 传 `query: {"channel_id":"<id>"}` 核对当前管理范围内的连接及绑定。网页通过 `POST /api/platform-ai/bindings` 提交 `{channel_id, external_user_id, user_id}` 保存身份。选择最近消息来源时同时传该发送者的 `senders[].last_chat_id` 为 `chat_id`，创建或复用对应群聊或私聊。来源变化时返回 409，请刷新后重新选择。个人渠道的 `user_id` 取当前用户。`conversation_id` 只返回给会话归属用户。旧客户端可显式传 `open_conversation:true` 开启私聊，与 `chat_id` 互斥。群通知订阅用 `POST /api/platform-ai/notification-targets` 提交 `{channel_id,user_id}`。Bot Secret 仅由有相应管理权限的网页登录用户按需查看。
 
@@ -26,7 +26,7 @@ QQ WebSocket 和签名 Webhook 都支持单聊及已有群 @ 消息的语音附�
 
 网页平台 AI 输入与追问用 `POST /api/platform-ai/messages`，提交 `content` 和 `request_id`，追问时带网页对话的 `conversation_id`。传入 Channels 原生对话 ID 会收到 `409` 和「请在 Channels 的原生对话中发送」。
 
-QQ、企微普通消息从已绑定的原聊天进线，网页 Channels 打开的原生对话按会话输入流程发送。普通进线和后台项目汇报命中发送提醒时平台自动简要压缩，以原消息 ID 继续投递。等待空闲或暂时无法读取历史时保留在队列。用 `GET /api/platform-ai/conversations/:id` 查看普通消息的 `messages[].status`、`error` 和 `native_client_id`，以及后台汇报的 `messages[].report`。拿到 `native_client_id` 后可在相应原生会话历史匹配用户消息的 `client_id`。普通渠道每个原生轮次投递一条 Final answer。需要分段展示时把段落写进同一份最终回复。QQ 正文超过 1850 字节时平台优先按换行分条，逐条编号发送，全部确认后才记为 `sent`。若分条中断，先核对原聊天已收到的编号，再补发缺失内容。
+QQ、企微普通消息从已绑定的原聊天进线，网页「SuperAgent」打开的原生对话按会话输入流程发送。普通进线和后台项目汇报命中发送提醒时平台自动简要压缩，以原消息 ID 继续投递。等待空闲或暂时无法读取历史时保留在队列。用 `GET /api/platform-ai/conversations/:id` 查看普通消息的 `messages[].status`、`error` 和 `native_client_id`，以及后台汇报的 `messages[].report`。拿到 `native_client_id` 后可在相应原生会话历史匹配用户消息的 `client_id`。普通渠道每个原生轮次投递一条 Final answer。需要分段展示时把段落写进同一份最终回复。QQ 正文超过 1850 字节时平台优先按换行分条，逐条编号发送，全部确认后才记为 `sent`。若分条中断，先核对原聊天已收到的编号，再补发缺失内容。
 
 ## 追问通知
 

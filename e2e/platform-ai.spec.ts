@@ -193,7 +193,7 @@ test('Platform AI chats through real platform tools and a signed external gatewa
     await expect(dialog.getByRole('button',{name:'渠道与用户映射',exact:true})).toHaveCount(0);
     await expect(dialog.getByRole('button',{name:'项目通知',exact:true})).toHaveCount(0);
     await page.getByRole('button',{name:'关闭平台管理'}).click();
-    await page.getByRole('button',{name:'Channels',exact:true}).click();
+    await page.getByRole('button',{name:'SuperAgent',exact:true}).click();
     await page.getByRole('button',{name:'添加渠道目录'}).click();
     const directory = page.getByRole('dialog',{name:'添加渠道目录'});
     await directory.getByRole('combobox',{name:'渠道目录'}).selectOption('webhook');
@@ -298,7 +298,7 @@ test('Channels lets members pin directories and grants personal connection setup
     await expect(await page.request.post('/api/auth/login',{data:login})).toBeOK();
     await page.goto('/');
     const sidebar = page.getByRole('complementary',{name:'工作区导航'});
-    await sidebar.getByRole('button',{name:'Channels',exact:true}).click();
+    await sidebar.getByRole('button',{name:'SuperAgent',exact:true}).click();
     const pinDirectory = async (id:string) => {
       await sidebar.getByRole('button',{name:'添加渠道目录'}).click();
       const dialog = page.getByRole('dialog',{name:'添加渠道目录'});
@@ -320,7 +320,7 @@ test('Channels lets members pin directories and grants personal connection setup
     const {role} = await roleResponse.json();
     await expect(await admin.put('/api/rbac/users/'+user.id+'/roles',{data:{role_ids:['member',role.id]}})).toBeOK();
     await page.reload();
-    await sidebar.getByRole('button',{name:'Channels',exact:true}).click();
+    await sidebar.getByRole('button',{name:'SuperAgent',exact:true}).click();
     await expect(sidebar.getByRole('button',{name:'企微',exact:true})).toBeVisible();
     await sidebar.getByRole('button',{name:'添加企微渠道'}).click();
     const form = page.getByRole('dialog',{name:'添加企微渠道'});
@@ -353,7 +353,7 @@ test('Channels guides QQ robot setup and shows its saved callback on a narrow sc
     data: {username:'e2e-admin', password:'test-password'},
   })).ok()).toBeTruthy();
   await page.goto('/');
-  await page.getByRole('button',{name:'Channels',exact:true}).click();
+  await page.getByRole('button',{name:'SuperAgent',exact:true}).click();
   await page.getByRole('button',{name:'添加渠道目录'}).click();
   const directory = page.getByRole('dialog',{name:'添加渠道目录'});
   await directory.getByRole('combobox',{name:'渠道目录'}).selectOption('qq');
@@ -515,7 +515,7 @@ test('Native Channels displays persisted channel images through the authenticate
   });
   await page.goto('/');
   const sidebar = page.getByRole('complementary',{name:'工作区导航'});
-  await sidebar.getByRole('button',{name:'Channels',exact:true}).click();
+  await sidebar.getByRole('button',{name:'SuperAgent',exact:true}).click();
   try {
     await sidebar.getByRole('button',{name:'机器人截图需求',exact:true}).click();
     await expect(page.getByLabel('渠道消息历史').getByText('请按截图修复这个问题')).toBeVisible();
@@ -684,7 +684,7 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await page.goto('/');
   const sidebar = page.getByRole('complementary',{name:'工作区导航'});
   const projects = sidebar.getByRole('button',{name:'Projects',exact:true});
-  const channels = sidebar.getByRole('button',{name:'Channels',exact:true});
+  const channels = sidebar.getByRole('button',{name:'SuperAgent',exact:true});
   const nav = sidebar.getByRole('navigation',{name:'渠道导航'});
   await expect(projects).toBeVisible();
   await expect(channels).toBeVisible();

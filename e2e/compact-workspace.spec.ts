@@ -152,7 +152,12 @@ test('compact workspace preserves readable labels, activity details and keyboard
   const desktopSearch = projectTabs.getByRole('searchbox', { name: '搜索 agent' });
   await expect(searchToggle).toHaveCount(1);
   const searchBounds = (await searchToggle.boundingBox())!;
-  const channelsBounds = (await projectTabs.getByRole('button', { name: 'Channels' }).boundingBox())!;
+  const superAgentView = projectTabs.getByRole('button', { name: 'SuperAgent', exact: true });
+  await expect(superAgentView).toHaveAttribute('title', 'SuperAgent');
+  await expect(superAgentView.locator('svg')).toHaveCSS('width', '14px');
+  await expect(superAgentView.getByText('SuperAgent', { exact: true })).toBeVisible();
+  const channelsBounds = (await superAgentView.boundingBox())!;
+  expect(await superAgentView.evaluate(button => button.scrollWidth <= button.clientWidth)).toBe(true);
   expect(searchBounds.x).toBeGreaterThanOrEqual(channelsBounds.x + channelsBounds.width);
   expect(searchBounds.y + searchBounds.height / 2).toBe(channelsBounds.y + channelsBounds.height / 2);
   const firstProject = (await projectRows.nth(0).boundingBox())!;
@@ -383,7 +388,7 @@ test('compact workspace preserves readable labels, activity details and keyboard
 
   await searchToggle.click();
   await desktopSearch.fill('备份');
-  await page.getByRole('button', { name: 'Channels', exact: true }).click();
+  await superAgentView.click();
   await expect(page.getByRole('searchbox',{name:'搜索 agent'})).toHaveCount(0);
   await expect.poll(async () => {
     const { state } = await (await page.request.get('/api/user-state')).json();
@@ -391,7 +396,7 @@ test('compact workspace preserves readable labels, activity details and keyboard
   }).toMatch(/^channel-workspace(?:-|$)/);
   await page.evaluate(userId => localStorage.removeItem(`agentmanager-app-state-v2:${userId}`), user.id);
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Channels', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('button', { name: 'SuperAgent', exact: true })).toHaveAttribute('aria-current', 'page');
   await page.getByRole('button', { name: 'Projects', exact: true }).click();
   await expect(backupSession).toHaveAttribute('aria-current','true');
   await expect(projectDirectory).toBeHidden();
@@ -490,6 +495,7 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await mobileProjects.click();
   await expect(sidebarToggle).toBeHidden();
   await expect(mobileProjects).toHaveAttribute('aria-expanded', 'true');
+  await expect(superAgentView.getByText('SuperAgent', { exact: true })).toBeInViewport();
   await mobileProjects.click();
   await expect(projectTabs).toBeHidden();
   await expect(mobileProjects).toHaveAttribute('aria-expanded', 'false');

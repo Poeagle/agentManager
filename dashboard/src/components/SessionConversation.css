@@ -599,7 +599,7 @@
 [data-reading-focus] > .conversation-card-trigger,
 [data-reading-focus] > .conversation-card > .conversation-card-trigger {outline:2px solid color-mix(in srgb,var(--accent) 55%,transparent);outline-offset:-2px;}
 @media (max-width: 759px) {
-  .channel-reading-toolbar:has(.conversation-active-account:not(:empty)) {flex-basis:min(220px, 100%);}
+  .channel-reading-toolbar:has(.conversation-active-account:not(:empty)) {flex-basis:min(272px, 100%);}
   .conversation-reading-toolbar:has(.conversation-active-account:not(:empty)) {flex-wrap:wrap;row-gap:4px;}
   .conversation-reading-toolbar > .conversation-daily-usage {flex:1 1 44px;min-width:44px;}
   .conversation-reading-toolbar:not(:where(.channel-reading-toolbar *)) .conversation-reading-actions:not(:has(.conversation-share-action,.conversation-scheduled-action)),

@@ -43,7 +43,7 @@ test('edits a channel in a centered dialog and selects only owned projects', asy
   }})).ok()).toBeTruthy();
 
   await page.goto('/');
-  await page.getByRole('button',{name:'Channels',exact:true}).click();
+  await page.getByRole('button',{name:'SuperAgent',exact:true}).click();
   const main = page.getByRole('main');
   await page.getByRole('group',{name:'Webhook渠道目录'}).getByRole('button',{name:'企微测试渠道',exact:true}).click();
   await main.getByRole('button',{name:'会话设置'}).click();

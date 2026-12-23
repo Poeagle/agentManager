@@ -314,7 +314,7 @@ test('daily use groups in a centered dialog and updates from another project', a
     await route.fulfill({response,json:data});
   });
   await page.setViewportSize({width:1600,height:900});
-  await page.getByRole('button',{name:'Channels',exact:true}).click();
+  await page.getByRole('button',{name:'SuperAgent',exact:true}).click();
   await page.getByLabel('企微渠道目录').getByRole('button',{name:'Usage Chat',exact:true}).click();
   const channel = page.getByRole('region',{name:'Usage Bot 渠道工作区'});
   const channelTrigger = channel.getByRole('button',{name:'查看今日 Token 用量',exact:true});
@@ -415,7 +415,7 @@ test('Claude wallet follows the bound session in Projects and Channels', async (
   await page.setViewportSize({width:1600,height:900});
   await page.reload();
   await expect(chat.getByText('(余额 8.11)')).toBeVisible();
-  await page.getByRole('button',{name:'Channels',exact:true}).click();
+  await page.getByRole('button',{name:'SuperAgent',exact:true}).click();
   await page.getByLabel('企微渠道目录').getByRole('button',{name:'Wallet Chat',exact:true}).click();
   await checkWallet(page.getByRole('region',{name:'Wallet Bot 渠道工作区'}),'channels');
 });
