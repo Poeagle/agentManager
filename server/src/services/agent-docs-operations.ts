@@ -182,6 +182,8 @@ const entries = [
   ]),
   ...operations('共享资料与 Skill', [
     ['GET /api/integrations/agent-docs', '读取内置 Agent Docs Skill 或指定文件', 'Query: file?'],
+    ['GET /api/knowledge/dreams', '网页查看梦境记录', 'Query: scope, project_id?; Agents use memory.dream', 'user'],
+    ['POST /api/knowledge/dreams', '网页配置和执行梦境', 'Query: scope, project_id?; Body: version, command. Agents use memory.dream', 'user'],
     ['GET /api/knowledge', '查找共享记忆和 Skill', 'Query: scope?, project_id?, kind?, q?, preview?, offset?, limit?'],
     ['GET /api/knowledge/items/:kind/:id', '读取共享记忆或 Skill 内容', 'Query: scope?, project_id?, owner_id?, revision?'],
     ['GET /api/knowledge/items/skill/:id/files', '读取或下载共享 Skill 文件', 'Query: scope?, project_id?, owner_id?, revision?, file?, download?', 'http'],

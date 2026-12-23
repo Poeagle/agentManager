@@ -1,3 +1,4 @@
+import type { DreamState, DreamCommand } from '../../../server/src/shared/knowledge-dreams';
 import type { Preference, PreferenceSignal } from '../../../server/src/shared/preference';
 import { fetchJSON } from './api';
 
@@ -71,6 +72,10 @@ function tabRevisionEndpoint(tabId: string, change: TabKnowledgeChange) {
 }
 
 export const knowledgeApi = {
+  dreams: (scope:KnowledgeScope, projectId:string, signal:AbortSignal) =>
+    fetchJSON<DreamState>(endpoint(scope,projectId,'/dreams'),{signal}),
+  changeDream: (scope:KnowledgeScope, projectId:string, version:number, command:DreamCommand) =>
+    post<DreamState>(endpoint(scope,projectId,'/dreams'),{version,command}),
   purgeMemory(scope: KnowledgeScope, projectId: string, input: {
     item_id: string; base_revision: number; request_id: string; reason: string;
   }) {

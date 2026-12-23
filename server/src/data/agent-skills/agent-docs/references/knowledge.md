@@ -41,3 +41,13 @@ Skill 保存且验收通过、完全覆盖原记忆的适用场景、原读者�
 成功返回 `id` 和 `deleted: true`。删除移除平台管理的正文、条目和授权。原 ID 留作不可复用的删除回执。既有独立备份、导出和对话里的引用遵循各自的存储规则。结果未知时用相同参数重试。收到 409 时重新确认当前条目和版本。
 
 Python 备用为 `write-knowledge --scope <scope>`，标准 JSON 用 `operation: "purge"`、`kind: "memory"`、`item_id`、`base_revision`、`request_id` 和 `reason`。
+
+## 梦境
+
+管理现有记忆的周期整理时，先调用 memory，传 `{"action":"dream","scope":"project"}` 读取 version、settings、timezone、next 和 runs。项目范围使用当前项目，个人范围仅限本人。需要对应范围写权限。默认按服务器时区每天 03:00 智能整理。
+
+保存新时间时沿用其他设置。示例 `{"action":"dream","scope":"project","base_revision":2,"dream_command":{"action":"settings","settings":{"enabled":true,"time":"04:30","mode":"smart","ai":false,"onChanges":false}}}`。以实际 version 替换 2。mode 可用 suggest、smart、auto。ai 会把本范围符合条件的正文交给平台 AI，按用户选择开启。onChanges 允许在日程外按变化量提前检查。
+
+立即整理用 `{"action":"run"}` 作为 dream_command。按 runs 中的 id 和 proposals 从零开始的 index 提交 apply、dismiss 或 undo，如 `{"action":"undo","run":"运行 ID","index":0}`。整次撤销省略 index。核对冲突后 apply 传 content，升级或归档必须提供代表性任务和覆盖验证的 verification。升级时用 retain 保留独立约定，省略时归档原记忆。每次使用最新版本，核对回执中的设置和方案状态。409 或结果不明时先读回核对，切勿用新版覆盖后续编辑。
+
+备用命令 `python3 scripts/platform_api.py dream project`，写入加 `--write` 并从标准输入传 `{"version":2,"command":{"action":"run"}}`。

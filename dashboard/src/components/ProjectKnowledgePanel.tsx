@@ -1,3 +1,4 @@
+import { KnowledgeDreams } from './KnowledgeDreams';
 import type { Project } from '../lib/api';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -42,6 +43,8 @@ export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
   const [range, setRange] = useState<'project' | 'platform'>('project');
   const [privateOnly, setPrivateOnly] = useState(false);
   const scope: KnowledgeScope = privateOnly ? `private-${range}` : range;
+  const [dreams,setDreams] = useState(false);
+  const [dreamProject,setDreamProject] = useState('');
   const [kind, setKind] = useState<KnowledgeKind>('memory');
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
@@ -63,6 +66,7 @@ export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
   })) });
   const results = locations.map((project, index) => ({ project, query: queries[index] }));
   const writableProjects = results.filter(result => result.query.data?.can_write).map(result => result.project);
+  const selectedDream = writableProjects.find(p=>p.id===dreamProject) ?? writableProjects[0];
   const items = results.flatMap(({ project, query }): ProjectKnowledgeEntry[] => (query.data?.items ?? []).map(item => ({
     ...item, projectId: project.id, projectName: project.name, canWrite: !!query.data?.can_write,
   })));
@@ -203,29 +207,36 @@ export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
           <ArrowLeft size={14} aria-hidden="true" />返回 Skills
         </button>
         <h2 className="flex-1 whitespace-nowrap text-sm font-semibold">共享知识</h2>
-        {writableProjects.length > 0 && <button type="button" className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-[var(--accent)] px-2.5 text-xs font-medium text-white" title={knowledgeScopeLabels[scope]} onClick={() => { resetSelection(); setProjectId(writableProjects.length === 1 ? writableProjects[0].id : ''); start(makeDraft(kind)); }}>
+        {!dreams && writableProjects.length > 0 && <button type="button" className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-[var(--accent)] px-2.5 text-xs font-medium text-white" title={knowledgeScopeLabels[scope]} onClick={() => { resetSelection(); setProjectId(writableProjects.length === 1 ? writableProjects[0].id : ''); start(makeDraft(kind)); }}>
           <Plus size={14} aria-hidden="true" />{kind === 'memory' ? '新建记忆' : '新建 Skill'}
         </button>}
       </div>
       <div className="flex flex-wrap items-center gap-2 px-3 pt-1 pb-2.5">
         <div role="group" aria-label="知识类型" className="inline-flex shrink-0 rounded-md bg-[var(--bg-secondary)] p-0.5">
-          {([{ value: 'memory', label: '记忆' }, { value: 'skill', label: 'Skills' }] as const).map(({ value, label }) =>
-            <button key={value} type="button" aria-pressed={kind === value} onClick={() => { if (kind !== value) { resetSelection(); model.reset(); setKind(value); } }}
+          {([{ value: 'memory', label: '记忆' }, { value: 'skill', label: 'Skills' }, { value: 'dreams', label: '梦境' }] as const).map(({ value, label }) =>
+            <button key={value} type="button" aria-pressed={(dreams ? 'dreams' : kind) === value} onClick={() => {
+              resetSelection(); model.reset(); setDreams(value==='dreams');
+              if (value !== 'dreams') setKind(value);
+            }}
               className="rounded px-2.5 py-1 text-xs whitespace-nowrap aria-pressed:bg-[var(--bg-primary)] aria-pressed:font-semibold aria-pressed:shadow-sm">{label}</button>)}
         </div>
         <select aria-label="知识作用域" className={buttonClass + ' h-8 shrink-0 bg-[var(--bg-primary)]'} value={range} onChange={event => {
           resetSelection(); model.reset(); setRange(event.target.value === 'platform' ? 'platform' : 'project');
-        }}><option value="project">所有项目</option><option value="platform">全平台</option></select>
+        }}><option value="project">{dreams ? '项目' : '所有项目'}</option><option value="platform">全平台</option></select>
         <select aria-label="知识可见性" className={buttonClass + ' h-8 shrink-0 bg-[var(--bg-primary)]'} value={privateOnly ? 'private' : 'shared'} onChange={event => {
           resetSelection(); model.reset(); setPrivateOnly(event.target.value === 'private');
         }}><option value="shared">共享</option><option value="private">个人</option></select>
-        <form role="search" className="flex h-8 min-w-[140px] flex-1 max-w-md items-center rounded-md border border-[var(--border)] focus-within:ring-1 focus-within:ring-[var(--accent)]"
+        {dreams && range === 'project' && selectedDream && <select className={buttonClass+' h-8 min-w-0 max-w-full bg-[var(--bg-primary)]'}
+          aria-label="梦境项目" value={selectedDream.id} onChange={e=>setDreamProject(e.target.value)}>
+          {writableProjects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>}
+        {!dreams && <form role="search" className="flex h-8 min-w-[140px] flex-1 max-w-md items-center rounded-md border border-[var(--border)] focus-within:ring-1 focus-within:ring-[var(--accent)]"
           onSubmit={event => { event.preventDefault(); resetSelection(); setQuery(search.trim()); }}>
           <input aria-label="搜索共享知识" placeholder="搜索标题或关键词" className="w-full min-w-0 bg-transparent px-2 text-xs outline-none" maxLength={160} value={search} onChange={event => setSearch(event.target.value)} />
           {!!(search || query) && <button type="button" className="shrink-0 rounded p-1 hover:bg-[var(--bg-tertiary)]" aria-label="清除共享知识搜索"
             onClick={() => { resetSelection(); setSearch(''); setQuery(''); }}><X size={13} aria-hidden="true" /></button>}
           <button type="submit" className="mr-0.5 shrink-0 rounded p-1 hover:bg-[var(--bg-tertiary)]" aria-label="搜索"><Search size={15} aria-hidden="true" /></button>
-        </form>
+        </form>}
         <button className={buttonClass + ' h-8 shrink-0'} type="button" aria-label="刷新共享知识" title="刷新共享知识" onClick={() => { void refresh(); }}>
           <RefreshCw size={14} aria-hidden="true" className={queries.some(result => result.isFetching) ? 'animate-spin' : ''} />
         </button>
@@ -233,6 +244,9 @@ export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
     </header>
     {notice && <p role="status" className="px-3 py-1.5 text-xs">{notice}</p>}
     <div className="min-h-0 flex-1 overflow-auto bg-[var(--bg-secondary)] p-3 sm:p-5">
+      {dreams ? (selectedDream ? <KnowledgeDreams key={JSON.stringify([scope,selectedDream.id,currentUserId])}
+        scope={scope} projectId={selectedDream.id} userId={currentUserId} /> :
+        <p className="text-xs">{queries.some(q=>q.isLoading) ? '正在读取权限…' : tableError?.message ?? '请选择有知识写权限的范围。'}</p>) : <>
       {tableError && items.length > 0 && <p role="alert" className="mb-2 text-xs">部分项目知识加载失败：{tableError.message}</p>}
       <DataTable label={kind === 'memory' ? '共享记忆' : '共享 Skills'} model={model} resetPageKey={JSON.stringify([query,kind,privateOnly])} actions actionsWidth={156} minWidth={1040}
         className="bg-[var(--bg-primary)]" columnWidths={['w-[124px]', 'w-[22%]', '', 'w-36', 'w-40', 'w-[92px]']}
@@ -267,6 +281,7 @@ export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
             className="w-full rounded px-2 py-2 text-left text-xs hover:bg-[var(--bg-tertiary)] aria-[current=true]:bg-[var(--bg-tertiary)]"
             onClick={() => { resetSelection(); setProjectId(item.projectId); setLegacyDraftId(item.id); }}>{item.projectName} · {item.title} · {item.kind === 'skill' ? 'Skill' : '记忆'}</button>)}
         </div>}
+      </>}
     </div>
     {archive && <KnowledgeArchiveDialog projectId={archive.projectId} scope={scope} item={archive.item} permanent={archive.permanent}
       onArchive={() => setNotice(archive.permanent ? '记忆已永久删除。' : '已归档。')} onClose={() => setArchive(undefined)} />}

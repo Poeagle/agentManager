@@ -4146,3 +4146,16 @@ it('declines to auto-read ambiguous titles even when the result page holds only 
   expect(result.json()).toMatchObject({items:[{agent_read_count:0}],next_offset:1});
   expect(result.json().items[0]).not.toHaveProperty('content');
 });
+
+it('reads and changes the dream schedule through the scoped memory tool',async()=>{
+  const clients=mcpClients(await app.listen({host:'127.0.0.1',port:0}));
+  try {
+    const client=await clients.connect('dev-two');
+    const call=(args:object)=>client.callTool({name:'memory',arguments:{action:'dream',scope:'private-project',...args}});
+    const first=await call({});
+    expect(first.structuredContent).toMatchObject({version:0,settings:{time:'03:00'}});
+    const command={action:'settings',settings:{enabled:false,time:'07:12',mode:'suggest',ai:false,onChanges:false}};
+    expect((await call({base_revision:0,dream_command:command})).structuredContent).toMatchObject({version:1,next:null});
+    expect((await call({})).structuredContent).toMatchObject({settings:{time:'07:12'}});
+  } finally {await clients.close();}
+});

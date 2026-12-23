@@ -849,3 +849,58 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   await page.getByRole('dialog', { name: '删除共享知识' }).getByRole('button', { name: '删除', exact: true }).click();
   await expect(skillRow).toHaveCount(0);
 }
+
+test('梦境 saves daily time, isolates scopes and undoes consolidation on narrow screens', async ({page},testInfo)=>{
+  const status = await (await page.request.get('/api/auth/status')).json();
+  const auth = await page.request.post(status.needsSetup?'/api/auth/setup':'/api/auth/login',{
+    data:{username:'e2e-admin',password:'test-password'},
+  });
+  expect(auth.ok()).toBeTruthy();
+  await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});
+  await page.route('**/api/skills/marketplace/search?**', route=>route.fulfill({json:{query:'',skills:[],providers:[]}}));
+  const path=join(process.cwd(),'.test-data','e2e','Dream project');
+  mkdirSync(path,{recursive:true});
+  const {project}=await (await page.request.post('/api/projects',{data:{name:'Dream project',path}})).json();
+  await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:'project-'+project.id}}});
+  for (const id of ['a','b']) {
+    const saved=await page.request.post('/api/knowledge/revisions?scope=project&project_id='+project.id,{data:{
+      request_id:'dream-'+id,item_id:id,kind:'memory',base_revision:0,operation:'write',reason:'测试',title:'代码检查',
+      description:'修改界面时',content:'检查长历史和输入栏的相对位置。',keywords:[],
+    }});
+    expect(saved.ok()).toBeTruthy();
+  }
+  const panel=page.getByRole('region',{name:'共享知识'});
+  const open=async()=>{
+    await page.goto('/');
+    await page.getByTitle('Skills',{exact:true}).click();
+    await page.getByRole('button',{name:'共享知识',exact:true}).click();
+    await panel.getByRole('button',{name:'梦境',exact:true}).click();
+    await panel.getByLabel('梦境项目').selectOption(project.id);
+  };
+  await open();
+  const clock = panel.getByLabel('每日整理时间');
+  await expect(clock).toHaveValue('03:00');
+  await clock.fill('04:37');
+  await panel.getByRole('button',{name:'保存设置'}).click();
+  await expect(panel.getByText('设置已保存')).toBeVisible();
+  await open();
+  await expect(clock).toHaveValue('04:37');
+  await panel.getByLabel('知识可见性').selectOption('private');
+  await expect(clock).toHaveValue('03:00');
+  await panel.getByLabel('知识可见性').selectOption('shared');
+  await expect(clock).toHaveValue('04:37');
+  await panel.getByRole('button',{name:'立即整理'}).click();
+  await expect(panel.getByText('已应用',{exact:true})).toBeVisible();
+  await panel.getByText('已应用',{exact:true}).click();
+  await expect(panel.getByText('整理前',{exact:true})).toBeVisible();
+  for (const width of [1440,390]){
+    await page.setViewportSize({width,height:850});
+    await expect(clock).toBeInViewport();
+    expect(await panel.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+    await panel.screenshot({path:testInfo.outputPath('dream-'+width+'.png')});
+  }
+  await panel.getByRole('button',{name:'撤销本次整理'}).click();
+  await expect(panel.getByText('已撤销',{exact:true})).toBeVisible();
+  await panel.getByRole('button',{name:'记忆',exact:true}).click();
+  await expect(panel.getByText('代码检查',{exact:true})).toHaveCount(2);
+});

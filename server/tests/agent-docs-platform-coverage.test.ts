@@ -793,3 +793,23 @@ it('discovers visible program acknowledgements and limits them to the owner',asy
     headers:{cookie:'agentmanager_session='+createSession(other.id)}});
   expect(denied.statusCode).toBe(404);
 });
+
+it('discovers dream scheduling and enforces project and feature permissions',async()=>{
+  const headers={authorization:'Bearer '+memberToken};
+  const url='/api/agent-docs/knowledge/dreams';
+  const query={scope:'project'};
+  const catalog=await app.inject({url:'/api/agent-docs/apis',query:{q:'设置梦境时间'},headers});
+  expect(catalog.json().endpoints[0]).toMatchObject({endpoint_id:'POST '+url,access:'tab'});
+  const detail=await app.inject({url:'/api/agent-docs/apis',query:{endpoint_id:'POST '+url},headers});
+  expect(detail.json().endpoint.request.command.description).toContain('settings');
+  const read=await app.inject({url,headers,query});
+  expect(read.json()).toMatchObject({version:0,settings:{enabled:true,time:'03:00'}});
+  const payload={version:0,command:{action:'settings',settings:{...read.json().settings,time:'01:08'}}};
+  expect((await app.inject({method:'POST',url,query,payload,headers})).json()).toMatchObject({version:1,settings:{time:'01:08'}});
+  expect((await app.inject({method:'POST',url,query,payload,headers})).statusCode).toBe(409);
+  expect((await app.inject({url,query:{...query,project_id:'other'},headers})).statusCode).toBe(403);
+  const web={cookie:'agentmanager_session='+createSession(other.id)};
+  expect((await app.inject({url:'/api/knowledge/dreams?scope=project&project_id=fixture',headers:web})).statusCode).toBe(404);
+  saveFeatureLimits('user_id',member.id,{knowledge:'read'});
+  expect((await app.inject({method:'POST',url,query,payload,headers})).statusCode).toBe(403);
+});

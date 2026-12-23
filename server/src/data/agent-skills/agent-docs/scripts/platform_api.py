@@ -83,6 +83,9 @@ def parse_args():
     transfer.add_argument("--lines", type=int, help="Stop after collecting this many lines from an event stream")
     transfer.add_argument("--timeout", type=int, default=30)
     commands.add_parser("call-socket", help="Run a bounded managed WebSocket operation")
+    dream = commands.add_parser("dream", help="Read dream settings and runs, or send version and command from JSON stdin with --write")
+    dream.add_argument("scope", choices=["project", "platform", "private-project", "private-platform"])
+    dream.add_argument("--write", action="store_true")
     knowledge = commands.add_parser("find-knowledge", help="Search shared or personal memory and Skills")
     knowledge.add_argument("query", nargs="?")
     knowledge.add_argument("--scope", choices=["project", "platform", "private-project", "private-platform"])
@@ -244,6 +247,9 @@ def make_request(args):
     elif command == "delete-feedback":
         route = "/feedback/" + quote(args.record_id, safe="") + "/delete"
         return route, "", json.dumps({"base_revision": args.base_revision}).encode()
+    elif command == "dream" and not args.write:
+        route = "/knowledge/dreams"
+        query = {"scope": args.scope}
     elif command == "find-knowledge":
         route = "/knowledge"
         query = {key: value for key, value in {"read_match": 1 if args.read_match else None, "q": args.query, "scope": args.scope, "kind": args.kind, "limit": args.limit,
@@ -347,6 +353,8 @@ def make_request(args):
             value = json.loads(body)
         except (ValueError, RecursionError):
             raise ValueError("请求正文必须是 JSON 对象") from None
+        if command == "dream":
+            return "/knowledge/dreams", urlencode({"scope": args.scope}), body
         if command == "call-batch":
             if not isinstance(value, dict) or not isinstance(value.get("calls"), list):
                 raise ValueError("请求正文必须包含 calls 数组")
@@ -508,6 +516,8 @@ def report_unconfirmed(command, body):
         message = "平台 API 暂时无法连接，查询未完成。"
     elif command == "record-feedback":
         message = "提交结果待确认。请沿用同一来源和原参数重试。"
+    elif command == "dream":
+        message = "请读取梦境版本和记录，核实执行结果。"
     elif command == "write-knowledge":
         message = "提交结果待确认。请用原 request_id 和相同参数重试。"
     elif command == "delete-feedback":

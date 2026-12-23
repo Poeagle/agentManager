@@ -1,3 +1,4 @@
+import type { DreamLog } from './knowledge-dreams.js';
 import { confirmedPreference, type Preference, type PreferenceSignal } from '../shared/preference.js';
 import { archiveCiphertext, archiveEncryptionEnabled, openArchive, sealArchive } from './archive-encryption.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -93,9 +94,9 @@ type LegacyDraft = Summary & Partial<Body> & {
 type Receipt = { id: string; fingerprint: string; revision: number; memory_maintenance?: MemoryMaintenance };
 type PurgedMemory = { itemId: string; key: string; fingerprint: string };
 type MemoryRemoval = { itemId: string; references: string[] };
-type Catalog = { layout?: 2; items: Item[]; changes?: Receipt[]; proposals?: LegacyDraft[]; memory_threshold?: ThresholdChange;
+type Catalog = { dreams?: DreamLog; layout?: 2; items: Item[]; changes?: Receipt[]; proposals?: LegacyDraft[]; memory_threshold?: ThresholdChange;
   purged_memories?: PurgedMemory[] };
-type KnowledgeFileChange = { body: CurrentBody } | { removeMemory: MemoryRemoval };
+type KnowledgeFileChange = { bodies: CurrentBody[] } | { body: CurrentBody } | { removeMemory: MemoryRemoval };
 type PendingWrite = { data: Catalog } & KnowledgeFileChange;
 export type KnowledgeFilter = { kind?: KnowledgeKind; q?: string; limit: number };
 
@@ -421,9 +422,10 @@ async function removeMemoryFiles(scope: KnowledgeScope, data: Catalog, { itemId,
 }
 
 async function finishWrite(scope: KnowledgeScope, pendingPath: string, pending: PendingWrite) {
-  if ('body' in pending) {
-    const { body } = pending;
-    await atomicWrite(await bodyPath(scope, body.kind, body.id, true), body.content);
+  if ('body' in pending || 'bodies' in pending) {
+    for (const body of 'body' in pending ? [pending.body] : pending.bodies) {
+      await atomicWrite(await bodyPath(scope, body.kind, body.id, true), body.content);
+    }
   } else await removeMemoryFiles(scope, pending.data, pending.removeMemory);
   await atomicWrite(join(location(scope), 'index.json'), JSON.stringify(pending.data) + '\n');
   await rm(pendingPath, { force: true });
@@ -645,6 +647,12 @@ export async function permanentlyDeleteMemory(scope: KnowledgeScope, input: {
     const current = itemFor(data, 'memory', id)?.versions.at(-1);
     if (!current) throw new KnowledgeError(404, '找不到要删除的记忆');
     if (current.revision !== input.base_revision) throw new KnowledgeError(409, '记忆已更新，请查看最新版再删除');
+    if (data.dreams) {
+      data.dreams.runs = data.dreams.runs.filter(run => !run.proposals.some(p =>
+        [...p.before,...p.after].some(d => d.kind === 'memory' && d.id === id)));
+      delete data.dreams.seen['memory:'+id];
+      data.dreams.version++;
+    }
     const { references } = detachMemory(data, id);
     (data.purged_memories ??= []).push({ itemId: id, key, fingerprint });
     stage({ removeMemory: { itemId: id, references } });
@@ -686,112 +694,204 @@ function updatePreference(scope: KnowledgeScope, input: Extract<Change, {operati
 
 export async function writeKnowledge(scope: KnowledgeScope, input: KnowledgeChange, source: KnowledgeSource,
   conversationStartedAt?: string, includeMaintenance = false) {
+  const notices: KnowledgeNoticeInput[] = [];
+  const result = await mutate(scope, (data, stage) => stageKnowledge(scope, data, stage, notices, input, source, conversationStartedAt, includeMaintenance));
+  for (const notice of notices) publishKnowledgeChange(scope, notice);
+  if (notices.length && input.kind === 'memory') onMemoryWritten?.(scope);
+  return result;
+}
+
+type KnowledgeNoticeInput = Parameters<typeof publishKnowledgeChange>[1];
+async function stageKnowledge(scope: KnowledgeScope, data: Catalog, stage: (change: {body: CurrentBody}) => void,
+  notices: KnowledgeNoticeInput[], input: KnowledgeChange, source: KnowledgeSource,
+  conversationStartedAt?: string, includeMaintenance = false) {
   if ('userId' in scope && scope.userId !== source.user_id) throw new KnowledgeError(403, '只能修改自己的个人知识');
   if (!itemName.test(input.item_id)) throw new KnowledgeError(400, '条目标识无效');
   if (input.kind === 'skill' && input.item_id === 'agent-docs') throw new KnowledgeError(409, '平台内置 agent-docs 随代码发布更新');
   const id = createHash('sha256').update(JSON.stringify([source.user_id, input.request_id])).digest('hex').slice(0, 32);
   const fingerprint = createHash('sha256').update(JSON.stringify([input, source])).digest('hex');
-  let changed = false;
-  const result = await mutate(scope, async (data, stage) => {
-    if (data.purged_memories?.some(record => record.key === id)) throw new KnowledgeError(409, '请求 ID 对应另一项变更');
-    if (input.kind === 'memory' && data.purged_memories?.some(record => record.itemId === input.item_id)) {
-      throw new KnowledgeError(409, '记忆已永久删除，请为新记忆选择新的标识');
+  if (data.purged_memories?.some(record => record.key === id)) throw new KnowledgeError(409, '请求 ID 对应另一项变更');
+  if (input.kind === 'memory' && data.purged_memories?.some(record => record.itemId === input.item_id)) {
+    throw new KnowledgeError(409, '记忆已永久删除，请为新记忆选择新的标识');
+  }
+  let item = itemFor(data, input.kind, input.item_id);
+  const current = item?.versions.at(-1);
+  const previous = data.changes?.find(change => change.id === id);
+  if (previous) {
+    if (previous.fingerprint !== fingerprint) throw new KnowledgeError(409, '请求 ID 对应另一项变更');
+    const version = item?.versions.find(entry => entry.revision === previous.revision);
+    if (!item || !version) throw Error('共享知识变更的版本丢失');
+    return { scope: scope.scope, id: item.id, kind: item.kind, ...publicRevision(version),
+      ...(includeMaintenance && previous.memory_maintenance && { memory_maintenance: previous.memory_maintenance }) };
+  }
+  if (data.proposals?.some(draft => draft.id === id)) throw new KnowledgeError(409, '请求 ID 已用于旧版草稿');
+  if ((current?.revision ?? 0) !== input.base_revision) throw new KnowledgeError(409, '条目已更新，请查看最新版再提交');
+  let summary: Summary;
+  let preferenceFields: Pick<Revision,'preference'|'evidence_key'> = {};
+  let marks: ChangeMarks | undefined;
+  const merging = input.operation === 'merge' ? await mergeInputs(scope, data, item, input.merge_sources, input.content) : undefined;
+  if (input.operation === 'observe') {
+    if (!current?.preference) throw new KnowledgeError(409, '需要已有个人偏好');
+    const { title, description, keywords, startup } = current;
+    summary = {title, description, keywords, startup};
+    preferenceFields = updatePreference(scope, input, source, item, true);
+  } else if (input.operation === 'write' || input.operation === 'merge') {
+    let content = input.content.trim();
+    if (input.kind === 'skill') content = skillDocument(input.item_id, input.description, content);
+    if (Buffer.byteLength(content) > sharedKnowledgeMaxBodyBytes || (input.kind === 'memory' && content.length > 2400)) {
+      throw new KnowledgeError(400, '正文超过限制，请将知识拆成可独立使用的条目');
     }
-    let item = itemFor(data, input.kind, input.item_id);
-    const current = item?.versions.at(-1);
-    const previous = data.changes?.find(change => change.id === id);
-    if (previous) {
-      if (previous.fingerprint !== fingerprint) throw new KnowledgeError(409, '请求 ID 对应另一项变更');
-      const version = item?.versions.find(entry => entry.revision === previous.revision);
-      if (!item || !version) throw Error('共享知识变更的版本丢失');
-      return { scope: scope.scope, id: item.id, kind: item.kind, ...publicRevision(version),
-        ...(includeMaintenance && previous.memory_maintenance && { memory_maintenance: previous.memory_maintenance }) };
-    }
-    if (data.proposals?.some(draft => draft.id === id)) throw new KnowledgeError(409, '请求 ID 已用于旧版草稿');
-    if ((current?.revision ?? 0) !== input.base_revision) throw new KnowledgeError(409, '条目已更新，请查看最新版再提交');
-    let summary: Summary;
-    let preferenceFields: Pick<Revision,'preference'|'evidence_key'> = {};
-    let marks: ChangeMarks | undefined;
-    const merging = input.operation === 'merge' ? await mergeInputs(scope, data, item, input.merge_sources, input.content) : undefined;
-    if (input.operation === 'observe') {
-      if (!current?.preference) throw new KnowledgeError(409, '需要已有个人偏好');
-      const { title, description, keywords, startup } = current;
-      summary = {title, description, keywords, startup};
-      preferenceFields = updatePreference(scope, input, source, item, true);
-    } else if (input.operation === 'write' || input.operation === 'merge') {
-      let content = input.content.trim();
-      if (input.kind === 'skill') content = skillDocument(input.item_id, input.description, content);
-      if (Buffer.byteLength(content) > sharedKnowledgeMaxBodyBytes || (input.kind === 'memory' && content.length > 2400)) {
-        throw new KnowledgeError(400, '正文超过限制，请将知识拆成可独立使用的条目');
+    summary = { title: input.title, description: input.description, keywords: input.keywords,
+      startup: input.kind === 'memory' && input.startup };
+    if (!content.endsWith('\n')) content += '\n';
+    const before = merging?.before ?? (current && !current.archived && (source.tab_id || current.preference)
+      ? await readText(await bodyPath(scope, input.kind, input.item_id)) : '');
+    preferenceFields = updatePreference(scope, input, source, item, current?.title === input.title &&
+      current.description === input.description && before.trim() === content.trim());
+    if (source.tab_id) marks = { body: bodyMarks(before, content),
+      keywords: markChanges(diffArrays(current?.archived ? [] : current?.keywords ?? [], input.keywords), words => words.length) };
+    stage({ body: { id: input.item_id, kind: input.kind, content } });
+  } else {
+    if (!current) throw new KnowledgeError(404, '找不到要变更的条目');
+    let selected = current;
+    if (input.operation === 'restore' && input.revision !== current.revision) {
+      const backup = item?.beforeMerge;
+      const previous = item?.versions.find(version => version.revision === input.revision);
+      if (input.kind !== 'memory' || !previous || backup?.revision !== input.revision) {
+        throw new KnowledgeError(400, '找不到可恢复的合并前记忆版本');
       }
-      summary = { title: input.title, description: input.description, keywords: input.keywords,
-        startup: input.kind === 'memory' && input.startup };
-      if (!content.endsWith('\n')) content += '\n';
-      const before = merging?.before ?? (current && !current.archived && (source.tab_id || current.preference)
-        ? await readText(await bodyPath(scope, input.kind, input.item_id)) : '');
-      preferenceFields = updatePreference(scope, input, source, item, current?.title === input.title &&
-        current.description === input.description && before.trim() === content.trim());
-      if (source.tab_id) marks = { body: bodyMarks(before, content),
-        keywords: markChanges(diffArrays(current?.archived ? [] : current?.keywords ?? [], input.keywords), words => words.length) };
-      stage({ body: { id: input.item_id, kind: input.kind, content } });
-    } else {
-      if (!current) throw new KnowledgeError(404, '找不到要变更的条目');
-      let selected = current;
-      if (input.operation === 'restore' && input.revision !== current.revision) {
-        const backup = item?.beforeMerge;
-        const previous = item?.versions.find(version => version.revision === input.revision);
-        if (input.kind !== 'memory' || !previous || backup?.revision !== input.revision) {
-          throw new KnowledgeError(400, '找不到可恢复的合并前记忆版本');
-        }
-        if (memoryRecipients(scope, input.item_id)?.some(id => !backup.recipients?.includes(id))) {
-          throw new KnowledgeError(409, '合并后新增了授权对象，请先核对个人记忆授权');
-        }
-        selected = previous;
-        if (source.tab_id) {
-          const before = await readText(await bodyPath(scope, input.kind, input.item_id));
-          marks = { body: bodyMarks(before, backup.content),
-            keywords: markChanges(diffArrays(current.keywords, previous.keywords), words => words.length) };
-        }
-        stage({ body: { id: input.item_id, kind: input.kind, content: backup.content } });
-      } else if (input.operation === 'restore' && !current.archived) {
-        throw new KnowledgeError(400, '只能恢复当前归档或保留的合并前版本');
+      if (memoryRecipients(scope, input.item_id)?.some(id => !backup.recipients?.includes(id))) {
+        throw new KnowledgeError(409, '合并后新增了授权对象，请先核对个人记忆授权');
       }
-      if (input.operation === 'archive' && current.archived) throw new KnowledgeError(409, '条目已归档');
-      const { title, description, keywords, startup } = selected;
-      summary = { title, description, keywords, startup, ...(selected.preference && { preference:selected.preference }) };
+      selected = previous;
+      if (source.tab_id) {
+        const before = await readText(await bodyPath(scope, input.kind, input.item_id));
+        marks = { body: bodyMarks(before, backup.content),
+          keywords: markChanges(diffArrays(current.keywords, previous.keywords), words => words.length) };
+      }
+      stage({ body: { id: input.item_id, kind: input.kind, content: backup.content } });
+    } else if (input.operation === 'restore' && !current.archived) {
+      throw new KnowledgeError(400, '只能恢复当前归档或保留的合并前版本');
     }
-    if (!item) {
-      item = { id: input.item_id, kind: input.kind, versions: [] };
-      data.items.push(item);
-    }
-    const publishedAt = new Date().toISOString();
-    for (const other of merging?.items ?? []) {
-      const version: Revision = { ...other.version, revision: other.version.revision + 1, archived: true, operation: 'archive',
-        reason: input.reason, source: { ...source, item_id: input.item_id, item_revision: input.base_revision + 1 },
-        published_by: source.user_id, published_at: publishedAt, conversation_started_at: conversationStartedAt };
-      delete version.merged_sources;
-      other.item.versions.push(version);
-      other.item.marks = undefined;
-    }
-    const version: Revision = { ...summary, ...preferenceFields, revision: input.base_revision + 1, archived: input.operation === 'archive',
-      operation: input.operation === 'observe' ? 'write' : input.operation,
-      reason: input.reason, source, published_at: publishedAt, published_by: source.user_id,
-      ...(input.operation === 'merge' && { merged_sources: input.merge_sources }),
-      ...(conversationStartedAt && { conversation_started_at: conversationStartedAt }) };
-    item.versions.push(version);
-    item.marks = marks;
-    // Evidence-only adjustments cannot create new duplicates. Conflict and
-    // expiry affect this entry immediately, without a full-scope review.
-    const evidenceOnly = input.operation === 'observe' || (current && input.operation === 'write' &&
-      (input.preference_signal === 'support' || input.preference_signal === 'conflict'));
-    const count = includeMaintenance && !evidenceOnly && input.kind === 'memory' && !version.archived ? memoryMaintenance(data) : undefined;
-    const maintenance = count && count.active_count >= count.threshold ? { memory_maintenance: count } : {};
-    (data.changes ??= []).push({ id, fingerprint, revision: version.revision, ...maintenance });
-    changed = true;
-    return { scope: scope.scope, id: item.id, kind: item.kind, ...publicRevision(version), ...maintenance };
-  });
-  if (changed) publishKnowledgeChange(scope, result);
+    if (input.operation === 'archive' && current.archived) throw new KnowledgeError(409, '条目已归档');
+    const { title, description, keywords, startup } = selected;
+    summary = { title, description, keywords, startup, ...(selected.preference && { preference:selected.preference }) };
+  }
+  if (!item) {
+    item = { id: input.item_id, kind: input.kind, versions: [] };
+    data.items.push(item);
+  }
+  const publishedAt = new Date().toISOString();
+  for (const other of merging?.items ?? []) {
+    const version: Revision = { ...other.version, revision: other.version.revision + 1, archived: true, operation: 'archive',
+      reason: input.reason, source: { ...source, item_id: input.item_id, item_revision: input.base_revision + 1 },
+      published_by: source.user_id, published_at: publishedAt, conversation_started_at: conversationStartedAt };
+    delete version.merged_sources;
+    other.item.versions.push(version);
+    other.item.marks = undefined;
+  }
+  const version: Revision = { ...summary, ...preferenceFields, revision: input.base_revision + 1, archived: input.operation === 'archive',
+    operation: input.operation === 'observe' ? 'write' : input.operation,
+    reason: input.reason, source, published_at: publishedAt, published_by: source.user_id,
+    ...(input.operation === 'merge' && { merged_sources: input.merge_sources }),
+    ...(conversationStartedAt && { conversation_started_at: conversationStartedAt }) };
+  item.versions.push(version);
+  item.marks = marks;
+  // Evidence-only adjustments cannot create new duplicates. Conflict and
+  // expiry affect this entry immediately, without a full-scope review.
+  const evidenceOnly = input.operation === 'observe' || (current && input.operation === 'write' &&
+    (input.preference_signal === 'support' || input.preference_signal === 'conflict'));
+  const count = includeMaintenance && !evidenceOnly && input.kind === 'memory' && !version.archived ? memoryMaintenance(data) : undefined;
+  const maintenance = count && count.active_count >= count.threshold ? { memory_maintenance: count } : {};
+  (data.changes ??= []).push({ id, fingerprint, revision: version.revision, ...maintenance });
+  const result = { scope: scope.scope, id: item.id, kind: item.kind, ...publicRevision(version), ...maintenance };
+  notices.push(result);
   return result;
+}
+
+let onMemoryWritten: ((scope: KnowledgeScope) => void) | undefined;
+export function watchKnowledgeWrites(handler?: typeof onMemoryWritten) { onMemoryWritten = handler; }
+
+export async function* knowledgeLocations(): AsyncGenerator<KnowledgeScope> {
+  if (!await directory(root())) return;
+  const projects = join(root(), 'projects');
+  const shared: KnowledgeScope[] = [{scope:'platform'}];
+  if (await directory(projects)) {
+    for (const entry of await readdir(projects, {withFileTypes:true})) {
+      if (entry.isDirectory() && safeName.test(entry.name)) shared.push({scope:'project',projectId:entry.name});
+    }
+  }
+  for (const scope of shared) {
+    if (!await scopeDirectory(scope)) continue;
+    yield scope;
+    for (const entry of await readdir(location(scope), {withFileTypes:true})) {
+      if (entry.isDirectory() && safeName.test(entry.name) && !['memory','skills'].includes(entry.name.toLowerCase())) {
+        yield 'projectId' in scope ? {scope:'private-project',projectId:scope.projectId,userId:entry.name}
+          : {scope:'private-platform',userId:entry.name};
+      }
+    }
+  }
+}
+
+export function readDreamLog(scope: KnowledgeScope) {
+  return withCatalog(scope, async data => data.dreams);
+}
+
+// Planning runs outside the write lock. Verify the same catalog and recipient set again before commit.
+function dreamEntries(scope: KnowledgeScope, data: Catalog) {
+  return data.items.flatMap(item => {
+    const v = item.versions.at(-1);
+    if (!v || v.archived || v.preference || item.id === 'agent-docs') return [];
+    if ('userId' in scope && personalKnowledgeGrantRecipients(scope.userId, {
+      scope:scope.scope, kind:item.kind, itemId:item.id, projectId:'projectId' in scope ? scope.projectId : undefined,
+    }).length) return [];
+    const {title,description,keywords,startup,revision} = v;
+    return [{id:item.id,kind:item.kind,title,description,keywords,startup,revision}];
+  });
+}
+
+export function dreamSnapshot(scope: KnowledgeScope) {
+  return withCatalog(scope, async data => {
+    const entries = dreamEntries(scope,data);
+    if (entries.length > 2000) throw new KnowledgeError(413,'当前范围超过 2000 条，请先分批整理');
+    const docs = [];
+    let bytes = 0;
+    for (const entry of entries) {
+      const content = (await readText(await bodyPath(scope,entry.kind,entry.id))).trim();
+      bytes += Buffer.byteLength(content);
+      if (bytes > 8*1024*1024) throw new KnowledgeError(413,'整理正文超过 8 MiB');
+      docs.push({...entry,content});
+    }
+    return {docs, token: JSON.stringify(entries), log:data.dreams};
+  });
+}
+
+export async function commitDream(scope: KnowledgeScope, userId: string, version: number, authorize: () => void,
+  update: (log: DreamLog | undefined, write: (input: KnowledgeChange | {operation:'verify';kind:KnowledgeKind;item_id:string;base_revision:number}) => Promise<void>) => Promise<DreamLog>,
+  token?: string) {
+  const notices: KnowledgeNoticeInput[] = [];
+  const log = await mutate(scope, async (data, stage) => {
+    authorize();
+    if ((data.dreams?.version ?? 0) !== version || (token && JSON.stringify(dreamEntries(scope,data)) !== token))
+      throw new KnowledgeError(409,'知识或梦境已更新，请刷新重试');
+    const bodies: CurrentBody[] = [];
+    data.dreams = await update(data.dreams, async input => {
+      const item = itemFor(data,input.kind,input.item_id);
+      if (item && (item.versions.at(-1)?.preference || ('userId' in scope && personalKnowledgeGrantRecipients(scope.userId,{
+        scope:scope.scope,kind:item.kind,itemId:item.id,projectId:'projectId' in scope ? scope.projectId : undefined,
+      }).length))) throw new KnowledgeError(409,'条目偏好或授权已变更，请重新整理');
+      if (input.operation === 'verify') {
+        if (item?.versions.at(-1)?.revision !== input.base_revision) throw new KnowledgeError(409,'关联 Skill 已更新，请重新整理');
+        return;
+      }
+      await stageKnowledge(scope,data,change => bodies.push(change.body),notices,input,{user_id:userId});
+    });
+    authorize();
+    if (bodies.length) stage({bodies});
+    return data.dreams;
+  });
+  for (const notice of notices) publishKnowledgeChange(scope,notice);
+  return log;
 }
 
 export async function saveLegacyKnowledgeDraft(scope: KnowledgeScope, id: string, userId: string) {

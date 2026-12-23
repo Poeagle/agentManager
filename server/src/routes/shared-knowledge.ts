@@ -1,3 +1,5 @@
+import { changeDream, readDream } from '../services/knowledge-dreams.js';
+import { dreamCommand } from './dream-inputs.js';
 import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { isAdmin, userHasProjectLevel, userOwnsProject, userProjectIds } from '../auth.js';
@@ -136,7 +138,29 @@ function registerPersonalKnowledgeAccess(app: FastifyInstance, accessActor: (req
   }));
 }
 
+function registerDreams(app: FastifyInstance, actorFor: (req: FastifyRequest) => SourceScope) {
+  const body = z.strictObject({version:z.number().int().nonnegative(), command:dreamCommand});
+  const handle = (req:FastifyRequest, reply:FastifyReply) => respond(reply,async () => {
+    const actor = actorFor(req);
+    const query = parse(projectQuery,req.query);
+    if (actor.source && isProjectKnowledge(query.scope)) {
+      if (query.project_id && actor.projectId !== query.project_id) throw new KnowledgeError(403,'仅能整理当前项目');
+      query.project_id = actor.projectId ?? undefined;
+    }
+    const {scope,canWrite} = browserAccess(actor.userId,query);
+    if (!canWrite) throw new KnowledgeError(403,'缺少知识写权限');
+    if (isPrivateKnowledge(query.scope) && (actor.privateKnowledgeAllowed === false ||
+      (actor.source && !claimPrivateKnowledgeTab(actor.source.id,actor.userId)))) throw new KnowledgeError(403,'无法整理个人知识');
+    if (req.method !== 'POST') return readDream(scope,actor.userId);
+    const {version,command} = parse(body,req.body);
+    return changeDream(scope,actor.userId,version,command);
+  });
+  app.get('/knowledge/dreams',handle);
+  app.post('/knowledge/dreams',handle);
+}
+
 export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
+  registerDreams(app,req => ({userId:req.user!.id}));
   registerPersonalKnowledgeAccess(app, (req, reply) => requirePermission(req, reply, 'agent_api', 'write') ? { userId: req.user!.id } : undefined);
 
   function sourceTab(req: FastifyRequest, tabId: string) {
@@ -277,6 +301,7 @@ function knowledgeReadProject(scope: SourceScope, projectId?: string, selection?
 }
 
 export function registerAgentKnowledgeRoutes(app: FastifyInstance, scopeFor: (req: FastifyRequest) => SourceScope) {
+  registerDreams(app,scopeFor);
   registerPersonalKnowledgeAccess(app, req => {
     const actor = scopeFor(req);
     if (!userHasPermission(actor.userId, 'agent_api', 'write') || actor.privateKnowledgeAllowed === false) {

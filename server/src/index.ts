@@ -25,6 +25,7 @@ import {closeDb,initDb,getDb} from './db/index.js';
 import {startWalCheckpointWorker} from './db/wal-checkpoint.js';
 import {initProjects} from './routes/projects.js';
 import {installPlatformApiRegistry} from './services/platform-ai/api-registry.js';
+import {startDreamScheduler} from './services/knowledge-dreams.js';
 import {startScheduledTaskScheduler,stopScheduledTaskScheduler} from './services/scheduled-task-runner.js';
 import {initializePlatformSkills, watchBuiltinSkills} from './services/platform-skills.js';
 import {migrateLegacyPromptSettings} from './services/legacy-prompt-migration.js';
@@ -48,6 +49,7 @@ const tlog = (message: string) => {
 const __dirname = dirname(fileURLToPath(import.meta.url));
 let server: FastifyInstance | null = null;
 let shuttingDown = false;
+let stopDreams: (() => Promise<void>) | undefined;
 let stopSkillWatcher: (() => Promise<void>) | undefined;
 let stopWalCheckpoint: (() => Promise<void>) | undefined;
 const identityRecovery = new AbortController();
@@ -129,6 +131,7 @@ async function start() {
   // before WebSocket connected, or spawn command hangs on registry check/npm install)
   startPendingSessionWatchdog();
   startScheduledTaskScheduler();
+  stopDreams = startDreamScheduler();
   startEngineBalance();
   startModelPricing(repairSessionPrices);
   startProviderBillingSync();
@@ -367,6 +370,7 @@ async function shutdown(exitCode = 0): Promise<void> {
 
   // Local SDK turns still need their tools and live connections while draining.
   stopScheduledTaskScheduler();
+  await stopDreams?.();
   if (exitCode === 0) {
     const deadline = AbortSignal.timeout(60_000);
     const drained = agentDescriptors().map(async ({id}) => {

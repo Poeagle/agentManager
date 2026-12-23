@@ -7,7 +7,9 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.177.2');
+    expect(contract.version).toBe('3.178.0');
+    for (const prefix of ['','/agent-docs']) for (const method of ['GET','POST'])
+      expect(keys).toContain(method+' /api'+prefix+'/knowledge/dreams');
     for (const path of ['/api/scheduled-tasks/:id/runs','/api/agent-docs/scheduled-tasks/:id/runs']) {
       expect(contract.endpoints.find(e=>e.path===path)?.response?.runs).toContain('result.interrupted=true');
     }

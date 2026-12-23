@@ -1,3 +1,4 @@
+import { dreamCommand } from './dream-inputs.js';
 import { feedbackClueFields, feedbackFilters, feedbackId, feedbackWriteFields } from './agent-feedback.js';
 import { isProjectKnowledge } from '../services/shared-knowledge.js';
 import type { FastifyInstance } from 'fastify';
@@ -64,6 +65,7 @@ const actionContracts = {
     seal_batch: actionFields(['batch_id', 'request_id']),
   },
   memory: {
+    dream: actionFields(['scope'], ['dream_command','base_revision']),
     search: actionFields([], [...knowledgeSearch.optional, 'read_match']),
     read: actionFields(['item_id'], knowledgeRead),
     add: actionFields([...knowledgeWrite, ...knowledgeBody], [...knowledgeWriteOptions, 'base_revision', 'startup', 'preference_signal']),
@@ -149,6 +151,7 @@ const metadata = {
   content: knowledgeWriteFields.content.optional().describe('Full Markdown body for add, create or update.'),
 };
 const memory = z.strictObject({
+  dream_command: dreamCommand.optional().describe('For dream, omit to read. To change, pass base_revision from version and settings, run, apply, dismiss or undo.'),
   action: actionSchema('memory', 'search uses query. delete archives, purge requires explicit user approval for permanent deletion. restore uses archive or retained pre-merge revision. defer uses maintenance receipt. access lists eligible recipients.'),
   ...metadata,
   revision: positiveRevision.optional().describe('Restore archive or retained pre-merge revision. Read retained revision with history=true.'),
@@ -293,6 +296,11 @@ function tabApi(app: FastifyInstance, authorization?: string, scope?: PlatformCo
 function knowledgeAction(call: TabApi, kind: 'memory' | 'skill', input: z.infer<typeof memory> | z.infer<typeof skill>) {
   const { action, item_id, project_id, owner_id, request_id, base_revision, revision, reason, message_id, title, description, content, keywords } = input;
   const root = `${agentDocsApiPath}/knowledge`;
+  if (action === 'dream' && 'dream_command' in input && input.dream_command) {
+    if (base_revision === undefined) return invalid('请提供梦境版本',['base_revision']);
+    return call('POST',root+'/dreams',{scope:input.scope},{version:base_revision,command:input.dream_command});
+  }
+  if (action === 'dream') return call('GET',root+'/dreams',{scope:input.scope});
   const selectedScope = input.scope ?? 'project';
   if (owner_id && action !== 'read') return invalid('owner_id 仅用于读取获授权的条目', ['owner_id']);
   if (action === 'access' || action === 'grant' || action === 'revoke') return personalKnowledgeAction(call, kind, input);
