@@ -373,6 +373,7 @@ export function parseOutput(stdout: string, root: string, cwd: string) {
   };
 }
 
+export const restartReason = '服务重启，程序结果待确认';
 const workflows = new Map<string, AbortController>();
 export async function withWorkflow(runId: string, work: (signal: AbortSignal) => Promise<Execution>) {
   if (workflows.size >= 8) throw Error('编排并发已达上限');
@@ -393,7 +394,7 @@ export function stopProgram(runId: string) {
   return !!stop || !!flow;
 }
 export function shutdownPrograms() {
-  for (const flow of workflows.values()) flow.abort();
+  for (const flow of workflows.values()) flow.abort(restartReason);
   for (const stop of active.values()) stop(true);
 }
 export interface StageReceipt {
@@ -420,6 +421,7 @@ export interface Execution {
   failure?: string;
   cancelled?: boolean;
   suspended?: boolean;
+  interrupted?: boolean;
 }
 type Invocation = ReturnType<typeof prepareProgram>;
 
@@ -563,17 +565,21 @@ export async function executeProgram(
     failure ??= reason;
     killGroup();
   };
-  const cancel = () => {
-    cancelled = true;
-    kill('手动停止');
-  };
-  let suspended = false;
-  active.set(runId, (shutdown) => {
-    if (shutdown && resumable && !failure) {
+  let suspended = false, interrupted = false;
+  const stop = (shutdown = false) => {
+    // The first termination request owns the outcome, including across repeated shutdown signals.
+    if (failure || suspended) return;
+    if (shutdown && resumable) {
       suspended = true;
       killGroup();
-    } else cancel();
-  });
+      return;
+    }
+    interrupted = shutdown;
+    cancelled = !shutdown;
+    kill(shutdown ? restartReason : '手动停止');
+  };
+  const cancel = () => stop(signal?.reason === restartReason);
+  active.set(runId, stop);
   signal?.addEventListener('abort', cancel, { once: true });
   const timer = setTimeout(() => kill('执行超时'), (config.timeout ?? 300) * 1000);
   const stdout: Buffer[] = [],
@@ -598,7 +604,7 @@ export async function executeProgram(
     if (code !== 0) failure ??= code === null ? '进程异常中止' : '程序退出码 ' + code;
     const { structuredSummary, ...report } = parseOutput(out, root, cwd);
     const result = failure
-      ? { ...report, summary: structuredSummary || failure, level: 'error', trigger_agent: false }
+      ? { ...report, summary: interrupted || cancelled ? failure : structuredSummary || failure, level: 'error', trigger_agent: false }
       : report;
     return {
       ...result,
@@ -609,6 +615,7 @@ export async function executeProgram(
       failure,
       cancelled,
       suspended: suspended || undefined,
+      interrupted: interrupted || undefined,
     };
   } finally {
     clearTimeout(timer);

@@ -6,6 +6,7 @@ import { nativeConversationId } from './session-identity.js';
 import {
   executeProgram,
   programRoot,
+  restartReason,
   withWorkflow,
   type Program,
   type Execution,
@@ -266,8 +267,11 @@ export function executeWorkflow(
         const reason = signal.aborted ? '编排已停止' : e instanceof Error ? e.message : '阶段执行失败';
         result = { ...empty(reason), failure: reason, level: 'error', duration_ms: Date.now() - began };
       }
-      if (signal.aborted) result.cancelled = true;
-      row.status = result.cancelled ? 'stopped' : result.failure ? 'failed' : 'success';
+      if (signal.reason === restartReason) {
+        result.interrupted = true;
+        result.summary = result.failure = restartReason;
+      } else if (signal.aborted) result.cancelled = true;
+      row.status = signal.aborted ? 'stopped' : result.failure ? 'failed' : 'success';
       row.finished = new Date().toISOString();
       const { files: stageFiles, ...output } = result;
       row.output = output;
@@ -308,8 +312,9 @@ export function executeWorkflow(
     }
     for (const i of pending) steps[i].status = 'skipped';
     const bad = steps.find((s) => s.status === 'failed');
+    const interrupted = signal.reason === restartReason;
     const failure = signal.aborted
-      ? '编排已停止'
+      ? interrupted ? restartReason : '编排已停止'
       : pending.size
         ? '编排执行记录超过 8 MiB'
         : bad
@@ -321,7 +326,8 @@ export function executeWorkflow(
       files,
       steps,
       duration_ms: Date.now() - start,
-      cancelled: signal.aborted,
+      cancelled: signal.aborted && !interrupted,
+      ...(interrupted ? { interrupted, summary: restartReason, trigger_agent: false } : {}),
       ...(failure ? { failure, level: 'error' } : {}),
     };
   });

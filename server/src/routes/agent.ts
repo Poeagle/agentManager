@@ -137,7 +137,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.177.1',
+    version:'3.177.2',
     updatedAt:'2026-12-23',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -734,10 +734,10 @@ export function getAgentApiContract() {
       {
         category:'Scheduled tasks',method:'GET',
         path: '/api/scheduled-tasks/:id/runs',
-        keywords: ['查看阶段日志','按运行 ID 查询结果','查看定时任务最近运行记录', '定时任务运行历史', '计划任务执行记录', 'scheduled task run history'],
+        keywords: ['查看阶段日志','定时程序重启中断','按运行 ID 查询结果','查看定时任务最近运行记录', '定时任务运行历史', '计划任务执行记录', 'scheduled task run history'],
         description: 'List the latest 50 runs for one scheduled task owned by the logged-in user. For a program use run_id for structured result, stdout, stderr, analysis and exit code. Single program success means exit 0, independent of result.level. Workflow result.steps contains per-stage depends_on, status, timestamps, input (stdin or expanded prompt) and output with rendered blocks and logs. A failed stage fails the run even when a later report succeeds.',
         request:{run_id:{type:'string',required:false},offset:{type:'integer',required:false}},
-        response: { runs: 'For programs success means exit 0. For Agent dispatch records, success means sent, queued means accepted for a later turn, and unknown means acceptance could not be confirmed. Agent completion is reported in the target conversation.' },
+        response: { runs: 'For programs success means exit 0. A stopped program may indicate manual cancellation. On service restart only opted-in receipt collectors resume the same run. Unconfirmed program outcomes are unknown (result.interrupted=true), never automatically replayed. For Agent dispatch records, success means sent, queued means accepted for a later turn, and unknown means acceptance could not be confirmed. Agent completion is reported in the target conversation.' },
       },
       {
         category: 'Scheduled tasks',
@@ -951,10 +951,10 @@ export function getAgentApiContract() {
         response:{tasks:'Task summaries with id, schedule, state and next_run_at. Channels tasks have project_id: null.',next_offset:'Offset for the next page or null'}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/scheduled-tasks/:id',description:'Use scheduled_tasks.read or this agent-scoped endpoint to inspect an owned Channels or accessible project task.',
         response:{task:'Full task settings and status'},errors:{404:'Unknown, foreign or inaccessible task'}},
-      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/scheduled-tasks/:id/runs',keywords:['查看定时任务最近运行记录', '定时任务运行历史', '计划任务执行记录', 'scheduled task run history'],
+      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/scheduled-tasks/:id/runs',keywords:['定时任务重启恢复','查看定时任务最近运行记录', '定时任务运行历史', '计划任务执行记录', 'scheduled task run history'],
         description:'Use scheduled_tasks.runs with task_id for the latest 50 runs of an owned task. Include run_id for a single result with stage outputs and logs.',
         request:{run_id:{type:'string',required:false}},
-        response:{runs:'Program success means exit 0. Agent dispatch IDs, times and status. success means sent, queued means accepted for a later turn, and unknown means acceptance could not be confirmed.'},errors:{404:'Unknown, foreign or inaccessible task'}},
+        response:{runs:'Program success means exit 0. A stopped program may indicate manual cancellation. On service restart only opted-in receipt collectors resume the same run. Unconfirmed program outcomes are unknown (result.interrupted=true), never automatically replayed. Agent dispatch IDs, times and status. success means sent, queued means accepted for a later turn, and unknown means acceptance could not be confirmed.'},errors:{404:'Unknown, foreign or inaccessible task'}},
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/scheduled-tasks',keywords:['定时任务编排','创建定时任务', '添加计划任务', '立即运行定时任务', '启停定时任务', '渠道会话 定时任务', '当前会话创建定时程序', 'macOS 定时程序', '渠道定时程序', '一个定时任务多个时间点', '每天执行多次', '每周多个时间点', 'Channels session schedule'],
         description:'Create, update or run an owned scheduled task. For both prompts and programs, omit the target to keep the task and results in the sending agent or Channels session. Use task.program.execution_project_id for Channels programs. Set task.target_session_id for another writable owned agent; use task.project_id: null for a Channels target. New targets require a project. Tasks sent to a Channels session use its native conversation and existing reply route. A project task created from a channel links results to the source channel. Use update with task.enabled to pause or resume.',
         request:{action:{type:'create | update | run',required:true},request_id:{type:'string',required:true},

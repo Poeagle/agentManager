@@ -2358,7 +2358,7 @@ it('finds the intended API from a task and reads only the selected definition', 
   const headers = header('dev-one');
   const request = (query: Record<string, string>) => app.inject({ url, query, headers });
   const runs = 'GET /api/agent-docs/scheduled-tasks/:id/runs';
-  for (const q of ['查看定时任务最近运行记录', '定时任务 运行历史', '计划任务执行记录', 'scheduled task run history']) {
+  for (const q of ['定时任务重启恢复', '查看定时任务最近运行记录', '定时任务 运行历史', '计划任务执行记录', 'scheduled task run history']) {
     const response = await request({ q, method: 'GET' });
     expect(response.statusCode).toBe(200);
     expect(response.json().endpoints.length).toBeLessThanOrEqual(5);

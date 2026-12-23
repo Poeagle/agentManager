@@ -747,6 +747,25 @@ it.each([
   expect(card).not.toHaveTextContent(/手动执行|业务未判定|正常.*次|异常.*次/);
 });
 
+it('shows one restart reason and keeps the receipt visible without replaying a scheduled program', async () => {
+  const reason = '服务重启，程序结果待确认';
+  const run = {
+    ...runDetail, trigger: 'scheduled' as const, status: 'unknown' as const, error: reason, stdout: '',
+    result: { ...runDetail.result, summary: reason, failure: reason, level: 'error', exit_code: null, content: [] },
+  };
+  vi.mocked(api.scheduledTasks.result).mockResolvedValue({ runs: [run] });
+  const user = await renderResult(run);
+  const card = within(screen.getByRole('article'));
+  await user.click(card.getByRole('button', { name: /查看执行详情.*结果待确认/ }));
+  const log = within(screen.getByRole('dialog'));
+  expect(await log.findByText('执行结果')).toBeVisible();
+  expect(log.getAllByText(reason)).toHaveLength(1);
+  expect(log.queryByText('手动停止')).toBeNull();
+  await user.click(log.getByRole('button', { name: '原始输出' }));
+  expect(log.getByText(reason)).toBeVisible();
+  expect(api.scheduledTasks.run).not.toHaveBeenCalled();
+});
+
 it('opens one run in a dialog with rendered output first and raw stdout on demand', async () => {
   vi.mocked(api.scheduledTasks.result).mockResolvedValue({ runs: [runDetail] });
   const user = await renderResult();

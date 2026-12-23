@@ -391,28 +391,122 @@ with tempfile.NamedTemporaryFile() as f:
     expect((await task.request('/runs?run_id='+runId)).json().runs[0].stderr).toContain('diagnostic');
   });
 
+  it.each(['python', 'workflow'])('marks a shutdown during %s as unknown without replay or analysis', async (runtime) => {
+    const source = 'import time\ntime.sleep(30)';
+    const task = await program(runtime === 'workflow'
+      ? {runtime, steps: [{name:'prepare', runtime:'python', source}, {name:'publish', runtime:'shell', source:'echo done'}]}
+      : {runtime, source, analyze:'always', notify:'always'});
+    const {runId} = (await task.request('/run?background=true', 'POST')).json().run;
+    const db = getDb();
+    try {
+      await vi.waitFor(async () => expect(await task.feed()).toMatchObject([{status:'running'}]));
+      stopScheduledTaskScheduler();
+      await vi.waitFor(() => expect(scheduleBusy(task.id)).toBe(false));
+      startScheduledTaskScheduler();
+      const reason = '服务重启，程序结果待确认';
+      expect(await task.feed()).toMatchObject([{id:runId, status:'unknown', analysis:null, result:{summary:reason}}]);
+      const rows = (await task.request('/runs?run_id=' + runId)).json().runs;
+      expect(rows).toMatchObject([{status:'unknown', error:reason, result:{interrupted:true}}]);
+      expect((await task.request('/runs?run_id=' + runId,'GET',undefined,
+        'agentmanager_session=' + createAuthSession(otherId))).statusCode).toBe(404);
+      expect(JSON.stringify(rows)).not.toContain('手动停止');
+      if (runtime === 'workflow') {
+        expect(rows[0].result.steps).toMatchObject([{status:'stopped',output:{summary:reason}}, {status:'skipped'}]);
+      }
+      expect(db.prepare('SELECT last_status,last_error,successful_runs,consecutive_failures FROM scheduled_tasks WHERE id=?')
+        .get(task.id)).toEqual({last_status:'unknown',last_error:reason,successful_runs:0,consecutive_failures:0});
+      expect(db.prepare('SELECT count(*) n FROM notifications WHERE user_id=?').get(ownerId)).toEqual({n:0});
+      expect(scheduleBusy(task.id)).toBe(false);
+    } finally {
+      stopScheduledTaskScheduler();
+    }
+  });
+
+  it.each(['expired','revoked'])('checks the original deadline and permissions before resume (%s)', async (condition) => {
+    const task = await program({
+      timeout: 60,
+      source: '# agentmanager: resume\nimport json,sys,time\nif not json.load(sys.stdin)["resumed"]: time.sleep(30)\nprint("unexpected")',
+    });
+    const db = getDb();
+    const {runId} = (await task.request('/run?background=true','POST')).json().run;
+    try {
+      stopScheduledTaskScheduler();
+      await vi.waitFor(() => expect(scheduleBusy(task.id)).toBe(false));
+      if (condition === 'expired') {
+        db.prepare('UPDATE scheduled_task_runs SET started_at=? WHERE id=?')
+          .run(new Date(Date.now() - 61_000).toISOString(), runId);
+      } else {
+        db.prepare('UPDATE users SET disabled=1 WHERE id=?').run(ownerId);
+      }
+      startScheduledTaskScheduler();
+      await vi.waitFor(() => expect(scheduleBusy(task.id)).toBe(false));
+      expect(db.prepare('SELECT status,error FROM scheduled_task_runs WHERE id=?').get(runId))
+        .toEqual({status:'failed',error:condition === 'expired' ? '执行超时' : '程序任务目标不可用'});
+    } finally {
+      stopScheduledTaskScheduler();
+    }
+  });
+
+  it('does not resume a different program after a configuration change', async () => {
+    const task = await program({source: '# agentmanager: resume\nimport time\ntime.sleep(30)'});
+    const {runId} = (await task.request('/run?background=true', 'POST')).json().run;
+    try {
+      stopScheduledTaskScheduler();
+      await vi.waitFor(() => expect(scheduleBusy(task.id)).toBe(false));
+      getDb().prepare('UPDATE scheduled_tasks SET program=? WHERE id=?')
+        .run(JSON.stringify({runtime:'python',source:'print("changed")'}), task.id);
+      startScheduledTaskScheduler();
+      expect(await task.feed()).toMatchObject([{id:runId,status:'unknown',result:{summary:'服务重启，程序结果待确认'}}]);
+      expect(getDb().prepare('SELECT last_status FROM scheduled_tasks WHERE id=?').get(task.id))
+        .toEqual({last_status:'unknown'});
+      expect(scheduleBusy(task.id)).toBe(false);
+    } finally {
+      stopScheduledTaskScheduler();
+    }
+  });
+
   it.each(['claude', 'codex'])('continues the same waiting run after restart for %s', async (agent) => {
-    const task = await program({source: `# agentmanager: resume
+    const task = await program({analyze:'signal', source: `# agentmanager: resume
 import json, sys, time
 from pathlib import Path
 context = json.load(sys.stdin)
 if not context['resumed']:
-    Path('request').write_text(context['run_id'])
+    with open('request', 'x') as f:
+        f.write(context['run_id'])
     time.sleep(30)
 assert Path('request').read_text() == context['run_id']
-print('verified')`}, agent);
+if not Path('receipt').exists():
+    Path('waiting').touch()
+    time.sleep(30)
+assert Path('receipt').read_text() == context['run_id']
+print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
+    const db = getDb();
+    db.prepare("UPDATE sessions SET native_session_id='019ff001-1111-7111-8111-111111111111' WHERE id='monitor'").run();
+    manager.getSession.mockImplementation(id=>db.prepare('SELECT * FROM sessions WHERE id=?').get(id));
+    const submit = vi.spyOn(getAgent(agent).input,'submit').mockResolvedValue('queued');
     const run = (await task.request('/run?background=true', 'POST')).json().run;
-    const { existsSync } = await import('node:fs');
-    const root = getDb().prepare('SELECT path FROM projects WHERE id=?').get('project-1') as {path:string};
+    const { existsSync, readFileSync, writeFileSync } = await import('node:fs');
+    const root = db.prepare('SELECT path FROM projects WHERE id=?').get('project-1') as {path:string};
     try {
-      await vi.waitFor(() => expect(existsSync(root.path + '/request')).toBe(true));
+      await vi.waitFor(() => expect(readFileSync(root.path + '/request', 'utf8')).toBe(run.runId));
+      stopScheduledTaskScheduler();
+      await vi.waitFor(() => expect(scheduleBusy(task.id)).toBe(false));
+      startScheduledTaskScheduler();
+      await vi.waitFor(() => expect(existsSync(root.path + '/waiting')).toBe(true));
+      expect(submit).not.toHaveBeenCalled();
+      writeFileSync(root.path + '/receipt', run.runId);
       stopScheduledTaskScheduler();
       await vi.waitFor(() => expect(scheduleBusy(task.id)).toBe(false));
       expect(await task.feed()).toMatchObject([{id:run.runId,status:'running'}]);
       startScheduledTaskScheduler();
       await vi.waitFor(async () => expect(await task.feed()).toMatchObject([
-        {id:run.runId,status:'success',result:{summary:'verified'}},
+        {id:run.runId,status:'success',analysis:'分析已排队',result:{summary:'verified'}},
       ]));
+      stopScheduledTaskScheduler();
+      startScheduledTaskScheduler();
+      expect(submit).toHaveBeenCalledOnce();
+      expect(submit.mock.calls[0][1]).toContain(run.runId);
+      expect((await task.request('/runs')).json().runs).toHaveLength(1);
     } finally {
       stopScheduledTaskScheduler();
     }
@@ -422,7 +516,10 @@ print('verified')`}, agent);
     const task = await program({source: '# agentmanager: resume\nimport time\ntime.sleep(30)'});
     const {runId} = (await task.request('/run?background=true', 'POST')).json().run;
     expect((await task.request('/stop', 'POST', {run_id: runId})).statusCode).toBe(200);
-    await vi.waitFor(async () => expect(await task.feed()).toMatchObject([{id:runId,status:'stopped'}]));
+    stopScheduledTaskScheduler();
+    await vi.waitFor(async () => expect(await task.feed()).toMatchObject([
+      {id:runId,status:'stopped',result:{summary:'手动停止',cancelled:true}},
+    ]));
   });
 
   it('distinguishes normal exit, failure, timeout and intentional stop', async () => {

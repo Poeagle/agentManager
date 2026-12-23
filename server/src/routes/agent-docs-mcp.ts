@@ -206,7 +206,7 @@ const projects = z.strictObject({
   ...listFields,
 });
 const scheduledTasks = z.strictObject({
-  action: actionSchema('scheduled_tasks', 'list filters and paginates schedules. read returns full settings. runs requires task_id. Add run_id to inspect one execution including step results and logs. Create defaults to the current agent or bound Channels session. New agents require a project.'),
+  action: actionSchema('scheduled_tasks', 'list filters and paginates schedules. read returns full settings. runs requires task_id. Add run_id to inspect one execution including step results and logs. For unknown after restart, verify external effects before retrying. Create defaults to the current agent or bound Channels session. New agents require a project.'),
   run_id: tabId.optional().describe('Exact run ID for runs. Omit for recent summaries.'),
   task_id: tabId.optional().describe('Task id from list, required for read, runs, update and run.'),
   project_id: tabId.optional().describe('Project filter for list. Use task.project_id when creating or updating.'),

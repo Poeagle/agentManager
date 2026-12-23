@@ -1,5 +1,5 @@
 import {executeWorkflow} from './program-workflow.js';
-import {executeProgram,programRoot,programSchema,shutdownPrograms,type Execution} from './program-execution.js';
+import {executeProgram,programRoot,programSchema,restartReason,shutdownPrograms,type Execution} from './program-execution.js';
 import {notifyProgram,recordProgram,startProgramCard} from './program-results.js';
 import {broadcastEphemeral} from './event-store.js';
 import {assertEnvironmentUse,canUseSessionEnvironment} from './agents/environment-access.js';
@@ -670,7 +670,7 @@ async function runProgramTask(task: ScheduledTaskRow, runId: string, resumedAt?:
       files: [],
     };
   }
-  const status = execution.cancelled ? 'stopped' : execution.failure ? 'failed' : 'success';
+  const status = execution.interrupted ? 'unknown' : execution.cancelled ? 'stopped' : execution.failure ? 'failed' : 'success';
   const result = { runId, status, sessionId, error: execution.failure } as ScheduledRunResult;
   if (!db.prepare('SELECT 1 FROM scheduled_tasks WHERE id=?').get(task.id)) return result;
   const { alert, recovery } = db.transaction(() => {
@@ -697,7 +697,7 @@ async function runProgramTask(task: ScheduledTaskRow, runId: string, resumedAt?:
     return projection;
   })();
   // A rejected or ambiguous analysis submission must never retry the program or change its outcome.
-  if (!execution.cancelled) {
+  if (!execution.cancelled && !execution.interrupted) {
     if (config.notify && config.notify !== 'never') {
       try {
         programRoot(task.user_id, task);
@@ -1000,11 +1000,27 @@ export function startScheduledTaskScheduler(intervalMs = 15_000): () => void {
       scheduledTasksChanged(task.user_id);
     });
   }
-  getDb().prepare(`UPDATE scheduled_task_runs SET status='unknown',error=CASE WHEN task_id IN (SELECT id FROM scheduled_tasks WHERE program IS NOT NULL) THEN '服务重启，程序结果待确认' ELSE '服务重启，派发结果待确认' END,completed_at=datetime('now')
-    WHERE status='running' AND task_id NOT IN (SELECT value FROM json_each(?))`).run(JSON.stringify([...inFlight]));
-  getDb().prepare(`UPDATE program_results SET finished=?,notice_pending=1,
-    result=json_set(result,'$.summary','服务重启，程序结果待确认') WHERE finished='' AND
-    run_id IN (SELECT id FROM scheduled_task_runs WHERE status='unknown')`).run(new Date().toISOString());
+  // A crash or changed configuration can leave an unfinished card. Reconcile it
+  // with the run and task atomically, without replaying side effects.
+  const db = getDb();
+  db.transaction(() => {
+    const now = new Date().toISOString();
+    const orphaned = db.prepare(`UPDATE scheduled_task_runs SET status='unknown',error=CASE
+      WHEN task_id IN (SELECT id FROM scheduled_tasks WHERE program IS NOT NULL) THEN ?
+      ELSE '服务重启，派发结果待确认' END,completed_at=?
+      WHERE status='running' AND task_id NOT IN (SELECT value FROM json_each(?))
+      RETURNING id,task_id,started_at,error`).all(restartReason, now, JSON.stringify([...inFlight])) as
+      { id: string; task_id: string; started_at: string; error: string }[];
+    const task = db.prepare(`UPDATE scheduled_tasks SET last_status='unknown',last_error=?,last_run_at=?,updated_at=datetime('now')
+      WHERE id=? AND (last_run_at IS NULL OR last_run_at<=?)`);
+    const card = db.prepare(`UPDATE program_results SET finished=?,notice_pending=1,
+      result=json_set(json_remove(result,'$.resumeKey'),'$.summary',?,'$.interrupted',json('true'))
+      WHERE finished='' AND run_id=?`);
+    for (const run of orphaned) {
+      task.run(run.error, now, run.task_id, run.started_at);
+      card.run(now, restartReason, run.id);
+    }
+  })();
   void tickScheduledTasks().catch((error) => console.error('[SCHEDULE] Tick failed:', error));
   schedulerTimer = setInterval(() => {
     void tickScheduledTasks().catch((error) => console.error('[SCHEDULE] Tick failed:', error));

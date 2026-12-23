@@ -27,13 +27,13 @@ export function recordProgram(task: ScheduledTaskRow, id: string, execution: Exe
     now = Date.now(),
     finished = new Date(now).toISOString();
   const { files, stdout, stderr, ...result } = execution;
-  const alert = !execution.cancelled && ['warning', 'error'].includes(result.level);
+  const alert = !execution.cancelled && !execution.interrupted && ['warning', 'error'].includes(result.level);
   const previous = db
     .prepare(
       "SELECT alert FROM program_results WHERE task_id=? AND finished<>'' ORDER BY finished DESC,rowid DESC LIMIT 1",
     )
     .get(task.id) as { alert: number } | undefined;
-  const recovery = !!previous?.alert && !alert && !result.cancelled;
+  const recovery = !!previous?.alert && !alert && !result.cancelled && !result.interrupted;
   const body = JSON.stringify({ ...result, recovery });
   const bytes = files.reduce((n, f) => n + f.bytes.length, Buffer.byteLength(body + stdout + stderr));
   db.prepare(

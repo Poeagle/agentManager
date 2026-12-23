@@ -359,6 +359,7 @@ function ProgramLogDialog({
     selected ?? (active >= 0 ? active : Math.max(0, steps?.reduce((j, s, k) => (s.output ? k : j), 0) ?? 0));
   const step = steps?.[index];
   const output = step ? step.output : { ...result, stdout: row.stdout, stderr: row.stderr };
+  const pendingReason = row.status === 'unknown' ? row.error || result.summary : undefined;
   const success = row.status === 'success';
   const alert = result.level === 'warning' || result.level === 'error';
   const statusColor = success ? 'var(--success)' : row.status === 'failed' ? 'var(--error)' : 'var(--text-secondary)';
@@ -444,8 +445,10 @@ function ProgramLogDialog({
       {businessUndetermined(row.status, result.level) && (
         <p className="text-[var(--text-secondary)]">业务未判定，程序未返回明确的业务状态。</p>
       )}
-      {row.status === 'unknown' && <p>{row.error || result.summary}</p>}
-      {result.failure && result.failure !== output?.summary && <p role="alert">{result.failure}</p>}
+      {pendingReason && (view !== 'result' || pendingReason !== output?.summary) && <p>{pendingReason}</p>}
+      {result.failure && result.failure !== pendingReason && result.failure !== output?.summary && (
+        <p role="alert">{result.failure}</p>
+      )}
       {(output && (row.status !== 'running' || step?.output)) || step?.input !== undefined ? (
         <>
           <div className="program-output-switch" role="group" aria-label="输出视图">
