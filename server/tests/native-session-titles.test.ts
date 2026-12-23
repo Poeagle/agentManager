@@ -1,3 +1,4 @@
+import Database from 'better-sqlite3';
 import {beforeEach,afterEach,it,expect} from 'vitest';
 import {createTestDatabase} from './helpers/database.js';
 import {getDb} from '../src/db/index.js';
@@ -26,4 +27,24 @@ it('uses a neutral fallback for old automatic placeholders and keeps intentional
  db.prepare('INSERT INTO user_ui_state(user_id,key,value) VALUES(?,?,?)').run('viewer','project:p',
    JSON.stringify({terminalInstances:[{id:'a',label:'新会话',customLabel:'新会话'}]}));
  expect(sessionPresenter('viewer')({id:'a',project_id:'p',task:'新会话'}).tab_name).toBe('新会话');
+});
+
+it('keeps the Engine callback alive while a background writer owns SQLite, then accepts the next title',()=>{
+ const db=getDb();
+ rememberCodexTitle('same','Before replay','one');
+ const writer=new Database(fixture.path);
+ const timeout=db.pragma('busy_timeout',{simple:true});
+ try{
+  db.pragma('busy_timeout = 0');
+  writer.exec('BEGIN IMMEDIATE');
+  expect(()=>rememberCodexTitle('same','Before replay','one')).not.toThrow();
+  expect(()=>rememberCodexTitle('same','During replay','one')).not.toThrow();
+  expect(nativeSessionTitle('a')).toBe('Before replay');
+ }finally{
+  writer.close();
+  db.pragma('busy_timeout = '+timeout);
+ }
+ rememberCodexTitle('same','After replay','one');
+ expect(nativeSessionTitle('a')).toBe('After replay');
+ expect(nativeSessionTitle('b')).toBeNull();
 });
