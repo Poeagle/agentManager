@@ -38,6 +38,7 @@ import { nativeEngineConfig, updateNativeEngineConfig } from './native-engine-co
 import { displayEngineCommand, normalizeEngineArgs, normalizeEngineCommand } from './engine-command.js';
 import { durableProcessCommand, processAlive, resolveUnixSocketPath, terminateDetachedProcess, waitForSocketReady } from './process-lifecycle.js';
 import { detectProviderProtocol } from './provider-probe.js';
+import { codexEngineBaseUrl, codexEngineUsesLocalBridge, isXaiResponsesHost } from './xai-responses.js';
 import { deriveAgentSecret } from '../management-store.js';
 
 const processes = new Map<string, { pid: number; startedAt: string }>();
@@ -648,10 +649,7 @@ function providerLaunch(provider: StoredProvider): { command: string; args: stri
   const socket = managedCodexSocket(provider.id);
   const defaultModel = stringField(provider, 'defaultModel') || listField(provider, 'models')[0];
   const envKey = 'AGENTMANAGER_PROVIDER_API_KEY';
-  const chatBridge = provider.fields.protocol === 'chat_completions';
-  const baseUrl = chatBridge
-    ? `http://127.0.0.1:${config.port}/api/codex-providers/${encodeURIComponent(provider.id)}/v1`
-    : stringField(provider, 'baseUrl');
+  const baseUrl = codexEngineBaseUrl(provider.id, provider.fields, config.port);
   const base = [
     'app-server', '--listen', `unix://${socket}`,
     '-c', `model_provider=${JSON.stringify(provider.id)}`,
@@ -710,7 +708,11 @@ function managedProviderState(provider: StoredProvider): AgentProviderState {
       { key: 'baseUrl', label: 'Provider API 地址', type: 'text', value: stringField(provider, 'baseUrl'), required: true },
       { key: 'protocol', label: '上游协议', type: 'select', value: provider.fields.protocol === 'chat_completions' ? 'chat_completions' : 'responses', readOnly: true,
         options: [{ value: 'responses', label: 'OpenAI Responses' }, { value: 'chat_completions', label: 'OpenAI Chat Completions' }],
-        description: provider.fields.protocol === 'chat_completions' ? 'Codex 通过 AgentManager 本机兼容桥接访问 Chat Completions 上游。' : '创建或重新探测时自动识别。' },
+        description: provider.fields.protocol === 'chat_completions'
+          ? 'Codex 通过 AgentManager 本机兼容桥接访问 Chat Completions 上游。'
+          : isXaiResponsesHost(stringField(provider, 'baseUrl'))
+            ? 'Codex 仍走 Responses。发往 xAI 前，本机桥接会把 custom 工具改成 function，并把调用结果改回 Codex 能执行的 custom_tool_call。'
+            : '创建或重新探测时自动识别。' },
       { key: 'envKey', label: 'API Key', type: 'password', value: '', configured: !!effectiveApiKey,
         placeholder: effectiveApiKey ? '已安全保存；输入新值可替换' : '输入 API Key',
         description: storedApiKey ? '密钥加密保存在本机平台凭据。' : environmentApiKey ? '由独立 Engine 的启动环境提供。' : '密钥加密保存到本机平台凭据，仅用于启动该 Provider。' },
@@ -835,7 +837,7 @@ async function launchProvider(provider: StoredProvider, report: AgentOperationRe
   const apiKey = providerApiKey(provider.id)
     || (credentialName && process.env[credentialName])
     || '';
-  const engineCredential = provider.fields.protocol === 'chat_completions'
+  const engineCredential = codexEngineUsesLocalBridge(provider.fields)
     ? deriveAgentSecret(`codex-responses-bridge:${provider.id}`)
     : apiKey;
   const configFile = join(codexHome, 'config.toml');
@@ -845,9 +847,7 @@ async function launchProvider(provider: StoredProvider, report: AgentOperationRe
       `model = ${JSON.stringify(defaultModel)}`,
       `[model_providers.${provider.id}]`,
       `name = ${JSON.stringify(provider.name)}`,
-      `base_url = ${JSON.stringify(provider.fields.protocol === 'chat_completions'
-        ? `http://127.0.0.1:${config.port}/api/codex-providers/${encodeURIComponent(provider.id)}/v1`
-        : stringField(provider, 'baseUrl'))}`,
+      `base_url = ${JSON.stringify(codexEngineBaseUrl(provider.id, provider.fields, config.port))}`,
       'wire_api = "responses"',
       'requires_openai_auth = false',
       'supports_websockets = false',
@@ -974,7 +974,7 @@ async function writeProviderConfigFile(provider: StoredProvider, resetImageModel
     ...(webSearch ? [`web_search = ${JSON.stringify(webSearch)}`] : []),
     `[model_providers.${provider.id}]`,
     `name = ${JSON.stringify(provider.name)}`,
-    `base_url = ${JSON.stringify(stringField(provider, 'baseUrl'))}`,
+    `base_url = ${JSON.stringify(codexEngineBaseUrl(provider.id, provider.fields, config.port))}`,
     'wire_api = "responses"',
     'requires_openai_auth = false',
     'supports_websockets = false',

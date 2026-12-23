@@ -1,7 +1,8 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { deriveAgentSecret, readAgentManagement } from '../management-store.js';
-import { providerApiKey } from './management.js';
+import { nativeCodexConnectionConfig, providerApiKey } from './management.js';
 import { providerApiUrl, providerErrorDetail } from './provider-probe.js';
+import { adaptXaiResponsesBody, createXaiRewriteState, isXaiResponsesHost, restoreXaiResponsesPayload, rewriteXaiEvent } from './xai-responses.js';
 
 type JsonObject = Record<string, any>;
 
@@ -234,6 +235,43 @@ export async function forwardStream(upstream: Response, reply: any, signal: Abor
 }
 
 
+function rewriteSseFrame(frame: string, state: ReturnType<typeof createXaiRewriteState>): string[] {
+  const data = frame.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5).trim()).join('\n');
+  if (!data) return [`${frame.replace(/\s*$/, '')}\n\n`];
+  if (data === '[DONE]') return ['data: [DONE]\n\n'];
+  let payload: JsonObject;
+  try { payload = JSON.parse(data); } catch { return [`${frame.replace(/\s*$/, '')}\n\n`]; }
+  return rewriteXaiEvent(payload, state).map(event => {
+    const type = typeof event.type === 'string' ? event.type : '';
+    return type ? `event: ${type}\ndata: ${JSON.stringify(event)}\n\n` : `data: ${JSON.stringify(event)}\n\n`;
+  });
+}
+
+export async function forwardXaiStream(upstream: Response, reply: any, signal: AbortSignal, state: ReturnType<typeof createXaiRewriteState>): Promise<void> {
+  if (!upstream.body) throw Error('上游未返回流式响应');
+  const reader = upstream.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    while (!signal.aborted) {
+      const { value, done } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      const frames = buffer.split(/\r?\n\r?\n/);
+      buffer = frames.pop() ?? '';
+      for (const frame of frames) {
+        for (const rewritten of rewriteSseFrame(frame, state)) reply.raw.write(rewritten);
+      }
+      if (done) break;
+    }
+    if (buffer.trim() && !signal.aborted) {
+      for (const rewritten of rewriteSseFrame(buffer, state)) reply.raw.write(rewritten);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  reply.raw.end();
+}
+
 async function rejectsUsageOption(response: Response): Promise<boolean> {
   const text = await response.text().catch(() => '');
   return /stream_options|include_usage/i.test(text.slice(0, 2000));
@@ -247,19 +285,52 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
     const authorization = request.headers.authorization ?? '';
     if (authorization !== `Bearer ${expected}`) return reply.code(401).send({ error: { message: 'Provider 代理凭证无效', type: 'authentication_error' } });
     const provider = readAgentManagement('codex').providers.find(item => item.id === providerId);
-    if (!provider || provider.fields.protocol !== 'chat_completions') return reply.code(404).send({ error: { message: 'Provider 不存在或不需要协议转换', type: 'invalid_request_error' } });
-    const envKey = typeof provider.fields.envKey === 'string' ? provider.fields.envKey : '';
+    const storedEndpoint = typeof provider?.fields.baseUrl === 'string' ? provider.fields.baseUrl : '';
+    const native = providerId === 'native'
+      ? (() => { try { return nativeCodexConnectionConfig(); } catch { return null; } })()
+      : null;
+    const nativeEndpoint = native?.baseUrl || '';
+    const endpoint = isXaiResponsesHost(nativeEndpoint) ? nativeEndpoint : storedEndpoint;
+    const xaiResponses = provider?.fields.protocol !== 'chat_completions' && isXaiResponsesHost(endpoint);
+    if (!xaiResponses && (!provider || provider.fields.protocol !== 'chat_completions')) return reply.code(404).send({ error: { message: 'Provider 不存在或不需要协议转换', type: 'invalid_request_error' } });
+    const envField = provider?.fields.envKey;
+    const envKey = typeof envField === 'string' && envField
+      ? envField
+      : native?.envKey || '';
     const apiKey = providerApiKey(providerId) || (envKey ? process.env[envKey] ?? '' : '');
     if (!apiKey) return reply.code(502).send({ error: { message: 'Provider API Key 不可用', type: 'server_error' } });
-    const endpoint = typeof provider.fields.baseUrl === 'string' ? provider.fields.baseUrl : '';
     const controller = new AbortController();
     request.raw.socket.on('close', () => controller.abort());
     reply.raw.once('close', () => { if (!reply.raw.writableEnded) controller.abort(); });
-    const timeout = setTimeout(() => controller.abort(), 120_000);
+    const timeout = setTimeout(() => controller.abort(), xaiResponses ? 600_000 : 120_000);
     timeout.unref();
     let includeUsage = true;
     const chatBody = () => responsesRequestToChat(request.body, includeUsage);
     try {
+      if (xaiResponses) {
+        const state = createXaiRewriteState();
+        const upstream = await fetch(providerApiUrl(endpoint, 'responses'), {
+          method: 'POST',
+          headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json', accept: request.body.stream ? 'text/event-stream' : 'application/json' },
+          body: JSON.stringify(adaptXaiResponsesBody(request.body, state)),
+          redirect: 'error',
+          signal: controller.signal,
+        });
+        if (!upstream.ok) {
+          const detail = upstream.status >= 400 && upstream.status < 500 ? await providerErrorDetail(upstream) : null;
+          return reply.code(upstream.status).send({ error: {
+            message: `上游 Responses 请求失败 (${upstream.status}${detail ? `: ${detail}` : ''})`,
+            type: 'upstream_error',
+          } });
+        }
+        if (request.body.stream) {
+          reply.hijack();
+          reply.raw.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-transform', connection: 'keep-alive', 'x-accel-buffering': 'no' });
+          await forwardXaiStream(upstream, reply, controller.signal, state);
+          return reply;
+        }
+        return restoreXaiResponsesPayload(await upstream.json() as JsonObject, state);
+      }
       let upstream = await fetch(providerApiUrl(endpoint, 'chat/completions'), {
         method: 'POST',
         headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json', accept: request.body.stream ? 'text/event-stream' : 'application/json' },
@@ -301,7 +372,7 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
         return reply;
       }
       request.log.warn({ err: error, providerId }, 'Codex Provider protocol bridge failed');
-      return reply.code(502).send({ error: { message: '上游 Chat Completions 请求失败', type: 'upstream_error' } });
+      return reply.code(502).send({ error: { message: xaiResponses ? '上游 Responses 请求失败' : '上游 Chat Completions 请求失败', type: 'upstream_error' } });
     } finally {
       clearTimeout(timeout);
     }
