@@ -2694,3 +2694,36 @@ test('Mermaid centers nested forks, unequal joins and independent exits without 
     if (graph.includes('D & E')) expect.soft(x.B).toBeCloseTo((x.D + x.E) / 2);
   }
 });
+
+test('Mermaid keeps a single closed cycle on axis with one outer return in every direction', async ({page}, info) => {
+  const diagram = await routeDiagram(page);
+  const original = diagramExamples.find(e => e.name === '单列任务闭环')!.source;
+  for (const direction of ['TD', 'BT', 'LR', 'RL']) {
+    const source = original.replace('flowchart TD', 'flowchart ' + direction);
+    const result = await diagram(source, direction === 'BT', direction === 'LR' ? 1.25 : 1);
+    const svg = page.locator('body > svg');
+    await svg.screenshot({path: info.outputPath('cycle-' + direction + '.png')});
+    expect.soft(result.edges.sort(), direction).toEqual(['AB','BC','CD','DE','EF','FG','GH','HA']);
+    expect.soft(result.tips, direction).toHaveLength(8);
+    expect.soft(result.detached, direction).toEqual([]);
+    expect.soft(result.crossings, direction).toBe(0);
+    const axis = direction === 'LR' || direction === 'RL' ? 'y' : 'x';
+    const along = axis === 'x' ? 'y' : 'x';
+    const sign = direction === 'BT' || direction === 'RL' ? -1 : 1;
+    const centers = result.centers.map(p => p[axis]);
+    expect.soft(Math.max(...centers) - Math.min(...centers), direction).toBeLessThan(0.1);
+    const paths = await svg.locator('path.flowchart-link').evaluateAll(paths => paths.map(path => ({
+      back: path.getAttribute('data-id')!.startsWith('L_H_A_'),
+      points: JSON.parse(atob(path.getAttribute('data-points')!)) as {x:number; y:number}[],
+    })));
+    const forward = paths.filter(p => !p.back);
+    expect.soft(forward.map(p => p.points.length), direction).toEqual([2,2,2,2,2,2,2]);
+    expect.soft(forward.every(({points:[a,b]}) => Math.abs(a[axis]-b[axis]) < 0.1 &&
+      sign * (b[along]-a[along]) > 0), direction).toBe(true);
+    const loop = paths.find(p => p.back)!.points;
+    expect.soft(loop, direction).toHaveLength(4);
+    expect.soft(loop[1][axis], direction).toBeCloseTo(loop[2][axis]);
+    expect.soft(loop[1][axis], direction).toBeGreaterThan(Math.max(loop[0][axis], loop.at(-1)![axis]));
+    expect.soft(sign * (loop.at(-1)![along] - loop[0][along]), direction).toBeLessThan(0);
+  }
+});
