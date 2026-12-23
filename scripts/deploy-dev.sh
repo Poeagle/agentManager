@@ -19,7 +19,7 @@ log_ok()    { echo -e "${GREEN}[deploy]${NC} $1"; }
 log_error() { echo -e "${RED}[deploy]${NC} $1"; }
 
 if [ ! -x "$INSTALL_DIR/bin/agentmanager" ]; then
-  log_error "AgentManager installation not found at $INSTALL_DIR"
+  log_error "Agents installation not found at $INSTALL_DIR"
   exit 1
 fi
 

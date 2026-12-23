@@ -29,7 +29,7 @@ it('contains a Markdown runtime failure and preserves the full document when swi
   render(<FileExplorer rootPath="/project" />);
   await user.click(await screen.findByRole('button', { name: 'README.md', exact: true }));
   expect(await screen.findByRole('alert')).toHaveTextContent('当前文件内容已保留');
-  expect(screen.queryByText(/failed to render/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Agents · 页面(显示异常|加载失败)/)).not.toBeInTheDocument();
   expect(within(screen.getByLabelText('文件上传区域')).getByRole('button', { name: 'README.md', exact: true })).toBeVisible();
   await user.click(screen.getByRole('button', { name: '切换到源码' }));
   expect(await screen.findByRole('textbox', { name: '源码内容' })).toHaveValue('---\ntitle: Keep metadata\n---\n# Draft\n\nKeep all content.\n');

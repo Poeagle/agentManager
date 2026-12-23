@@ -43,6 +43,7 @@ async function configure(page: Page, url: string) {
   await page.getByRole('button', { name: '新增 Provider' }).click();
   await page.getByRole('combobox', { name: 'Agent', exact: true }).selectOption('deepseek-harness');
   const dialog = page.getByRole('dialog', { name: 'DeepSeek Harness 接入' });
+  await expect(dialog.getByText(/启用 Agents 工作区插件/)).toBeVisible();
   await dialog.getByLabel('Harness 网页地址').fill(url);
   await dialog.getByRole('button', { name: '保存', exact: true }).click();
   await expect(dialog).toHaveCount(0);
@@ -208,6 +209,7 @@ test('configures Harness and restores its workspace, custom agent name and order
     await page.reload();
     await expect(visibleHarness(page).getByLabel('Project path')).toHaveText(paths[1]);
     const closeHarness = projectBranch(projects[1]).getByRole('button', { name: '关闭 DeepSeek Harness' });
+    await projectBranch(projects[1]).getByRole('button', { name: 'DeepSeek Harness', exact: true }).hover();
     await closeHarness.click();
     await page.reload();
     await expect(page.locator('iframe[title="DeepSeek Harness"]:visible')).toHaveCount(0);

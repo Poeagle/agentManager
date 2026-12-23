@@ -40,7 +40,7 @@ function HarnessConnection({ url, origin, path, model, onRetry }: {
         requested = true;
         window.clearInterval(ping);
         if (initialModel && data.modelSelection !== true) {
-          finish({ phase: 'failed', message: '当前 Harness 插件不支持 Agent Manager 的默认模型，请更新插件后重试。' });
+          finish({ phase: 'failed', message: '当前 Harness 插件不支持 Agents 设置的默认模型，请更新插件后重试。' });
           return;
         }
         send('open', { path, model: initialModel });
@@ -58,7 +58,7 @@ function HarnessConnection({ url, origin, path, model, onRetry }: {
     const ping = window.setInterval(() => send('hello'), 300);
     const timeout = window.setTimeout(() => finish({
       phase: 'failed',
-      message: requested ? 'Harness 打开工作区超时。' : '未连接到 Harness，请先登录实例，并检查 OctoAlly 插件和来源配置。',
+      message: requested ? 'Harness 打开工作区超时。' : '未连接到 Harness，请先登录实例，并检查 Agents 工作区插件和来源配置。',
     }), 20_000);
     send('hello');
     return () => {

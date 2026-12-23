@@ -187,7 +187,7 @@ Codex 适配器因此为终端客户端使用本地兼容通道：请求逐字�
 
 Codex Engine 使用权限在权限管理的用户详情中配置。现有 Engine 默认授权策略保持不变；管理员可对单个用户设置继承、允许或禁止。单用户覆盖不修改其他用户和默认策略，停用的 Engine 不因覆盖而启用；管理员不受单用户覆盖限制。授权变化会通知现有会话监听器，创建和恢复时再次校验。
 
-Codex Engine 属于平台管理资源。默认 Engine 和各 Provider Engine 由 AgentManager
+Codex Engine 属于平台管理资源。默认 Engine 和各 Provider Engine 由 Agents
 启动，Socket、PID、日志和启动元数据保存在数据库专属目录；Web 服务重启只重新验证并附着，
 不会创建第二个所有者。生产启动会解除旧的 `com.ymchen.codex-engine*` launchd 作业，
 保存的 Provider 路由优先于环境变量中的外部路由。模型目录在 Engine 启动时读取，

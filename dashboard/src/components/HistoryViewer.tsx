@@ -126,7 +126,7 @@ export function HistoryViewer({ sessionId, onClose, ended = false, stopReason, t
         }).catch((err) => {
           if (controller.signal.aborted) return;
           console.error('Failed to load rendered history:', err);
-          term.write(`\x1b[31mFailed to load history: ${err.message}\x1b[0m`);
+          term.write(`\x1b[31m加载历史记录失败：${err.message}\x1b[0m`);
           setLoading(false);
         });
       };

@@ -143,7 +143,7 @@ export function getAgentApiContract() {
     version:'3.178.0',
     updatedAt:'2026-12-23',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
-    description: 'Authenticated automation API for permitted AgentManager projects, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
+    description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
     authentication: {
       type: 'HttpOnly session cookie or scoped API Key',
       cookieName: sessionCookieName(),
@@ -1142,7 +1142,7 @@ export function getAgentApiContract() {
     ],
     operationalGuidance: {
       responsiveness: {
-        description: 'Agents controlling AgentManager sessions should run a periodic health check to avoid getting stuck on long-running commands or unresponsive sessions.',
+        description: 'Clients controlling sessions in Agents should run a periodic health check to avoid getting stuck on long-running commands or unresponsive sessions.',
         recommendation: 'Run a 30-second cron/interval that polls GET /api/sessions to check for stuck sessions and GET /api/sessions/:id/state for any session you are actively managing.',
         checkLogic: [
           'If an execute request has waited too long, POST /api/sessions/:id/cancel cancels that wait only; it does not interrupt the CLI process.',
@@ -1157,7 +1157,7 @@ export function getAgentApiContract() {
         forSlowCommands: { timeout: 120000, quiescenceMs: 5000 },
       },
       crashRecovery: {
-        description: 'AgentManager automatically resumes crashed native sessions that have a captured native conversation ID.',
+        description: 'Agents automatically resumes crashed native sessions that have a captured native conversation ID.',
         agentAction: 'After a server restart, poll GET /api/sessions?status=running to discover auto-resumed sessions. Your session IDs remain stable.',
       },
     },

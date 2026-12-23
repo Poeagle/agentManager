@@ -2,7 +2,7 @@
   "name": "@agentmanager/dashboard",
   "private": true,
   "version": "1.0.84",
-  "description": "AgentManager dashboard — React + Vite frontend",
+  "description": "Agents dashboard — React + Vite frontend",
   "author": "AI Genius Automations <support@aigeniusautomations.com>",
   "license": "Apache-2.0 WITH Commons-Clause",
   "type": "module",

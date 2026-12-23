@@ -71,7 +71,7 @@ function request<T>(
     const ping = window.setInterval(() => send('hello'), 300);
     const timeout = window.setTimeout(() => fail(sent
       ? (type === 'save' ? errors.unknown : errors.read)
-      : '未连接到 Harness Provider 配置。请登录 Harness 所有者账号，并确认 OctoAlly 插件已更新。'), 12_000);
+      : '未连接到 Harness Provider 配置。请登录 Harness 所有者账号，并确认 Agents 工作区插件已更新。'), 12_000);
     window.addEventListener('message', receive);
     signal?.addEventListener('abort', abort, { once: true });
     send('hello');

@@ -1,6 +1,6 @@
 # Testing
 
-AgentManager uses three isolated test layers. None of them reads or writes the
+Agents uses three isolated test layers. None of them reads or writes the
 normal `~/.agentmanager` or `~/.agentmanager-dev` databases.
 
 ## Commands

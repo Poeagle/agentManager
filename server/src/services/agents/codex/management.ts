@@ -609,7 +609,7 @@ async function nativeProviders(): Promise<AgentProviderState[]> {
         type: 'text',
         value: codexHome,
         readOnly: true,
-        description: '原生 Provider 共用 AgentManager 当前 CODEX_HOME；独立目录请使用 API Provider。',
+        description: '原生 Provider 共用 Agents 当前 CODEX_HOME；独立目录请使用 API Provider。',
       },
       {
         key: 'models',
@@ -640,7 +640,7 @@ async function nativeProviders(): Promise<AgentProviderState[]> {
         label: '附加启动参数',
         type: 'string-list',
         value: launchConfig.extraArgs,
-        description: '每行一个 argv；追加到 AgentManager 生成的基础 app-server 参数之后，重启 Engine 后生效。',
+        description: '每行一个 argv；追加到 Agents 生成的基础 app-server 参数之后，重启 Engine 后生效。',
       },
     ],
   }];
@@ -713,7 +713,7 @@ function managedProviderState(provider: StoredProvider): AgentProviderState {
       { key: 'protocol', label: '上游协议', type: 'select', value: provider.fields.protocol === 'chat_completions' ? 'chat_completions' : 'responses', readOnly: true,
         options: [{ value: 'responses', label: 'OpenAI Responses' }, { value: 'chat_completions', label: 'OpenAI Chat Completions' }],
         description: provider.fields.protocol === 'chat_completions'
-          ? 'Codex 通过 AgentManager 本机兼容桥接访问 Chat Completions 上游。'
+          ? 'Codex 通过 Agents 本机兼容桥接访问 Chat Completions 上游。'
           : isXaiResponsesHost(stringField(provider, 'baseUrl'))
             ? 'Codex 仍走 Responses。发往 xAI 前，本机桥接会把 custom 工具改成 function，并把调用结果改回 Codex 能执行的 custom_tool_call。'
             : '创建或重新探测时自动识别。' },
@@ -737,7 +737,7 @@ function managedProviderState(provider: StoredProvider): AgentProviderState {
         label: '附加启动参数',
         type: 'string-list',
         value: normalizeEngineArgs(provider.fields.launchArgs),
-        description: '每行一个 argv；追加到 AgentManager 生成的 Provider 参数之后，重启 Engine 后生效。',
+        description: '每行一个 argv；追加到 Agents 生成的 Provider 参数之后，重启 Engine 后生效。',
       },
     ],
   };
@@ -1055,7 +1055,7 @@ async function removeProviderDirectory(providerId: string): Promise<void> {
   const expected = defaultHomes.includes(home) || home.includes(`.codex-agentmanager/${providerId}`)
     || home === join(process.env.CODEX_HOME || '', `../.codex-${providerId}`)
     || home.startsWith(join(dirname(getDb().name || '' ), 'codex-agentmanager'));
-  if (!expected) throw Object.assign(Error('拒绝删除非 AgentManager 管理的 Provider 目录'), { statusCode: 409 });
+  if (!expected) throw Object.assign(Error('拒绝删除非 Agents 管理的 Provider 目录'), { statusCode: 409 });
   if (!existsSync(home)) return;
   await rm(home, { recursive: true, force: true });
 }
@@ -1297,7 +1297,7 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
       applySemantics: {
         settings: 'new_session',
         providers: 'immediate',
-        detail: 'Engine 命令、参数与启停由 AgentManager 即时管理；模型默认值用于新开或恢复的会话。正在运行的会话请在对话底部控制条切换。',
+        detail: 'Engine 命令、参数与启停由 Agents 即时管理；模型默认值用于新开或恢复的会话。正在运行的会话请在对话底部控制条切换。',
       },
       checkedAt: new Date().toISOString(),
     };

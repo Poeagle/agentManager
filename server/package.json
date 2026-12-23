@@ -1,7 +1,7 @@
 {
   "name": "@agentmanager/server",
   "version": "1.0.84",
-  "description": "AgentManager backend server — Fastify + SQLite + WebSocket",
+  "description": "Agents backend server — Fastify + SQLite + WebSocket",
   "author": "AI Genius Automations <support@aigeniusautomations.com>",
   "license": "Apache-2.0 WITH Commons-Clause",
   "type": "module",

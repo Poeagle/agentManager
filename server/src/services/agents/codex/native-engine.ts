@@ -198,7 +198,7 @@ function stateFromProcess(pid: number | null, metadata: EngineMetadata | null): 
     startedAt,
     status: 'ready',
     statusText: pid === null ? 'Engine 可连接 · 进程身份未知'
-      : `Engine 运行中 · PID ${pid} · ${managed ? '由 AgentManager 管理' : '等待 AgentManager 接管'}`,
+      : `Engine 运行中 · PID ${pid} · ${managed ? '由 Agents 管理' : '等待 Agents 接管'}`,
     managed,
   };
 }
@@ -214,7 +214,7 @@ export async function inspectNativeCodexEngine(): Promise<NativeCodexEngineState
       pid,
       startedAt: null,
       status: 'warning',
-      statusText: '检测到旧的 Codex LaunchAgent，AgentManager 启动时将接管 Engine',
+      statusText: '检测到旧的 Codex LaunchAgent，Agents 启动时将接管 Engine',
       managed: false,
     };
   }

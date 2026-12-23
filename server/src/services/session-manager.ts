@@ -1494,7 +1494,7 @@ function wireWorker(sessionId: string, worker: ChildProcess, projectPath?: strin
         const taskSnippet = (() => {
           try { return (getDb().prepare('SELECT task FROM sessions WHERE id = ?').get(sessionId) as any)?.task?.slice(0, 60) ?? ''; } catch { return ''; }
         })();
-        pushSystemEvent(`[AgentManager] Session ${sessionId} ${status} (exit ${msg.exitCode}): ${taskSnippet}`);
+        pushSystemEvent(`[Agents] Session ${sessionId} ${status} (exit ${msg.exitCode}): ${taskSnippet}`);
 
         for (const ws of active.subscribers) {
           try {
@@ -1725,7 +1725,7 @@ async function spawnSessionUnlocked(sessionId: string, projectPath: string, task
     data: { task, projectPath, tmux: config.useTmux, dtach: config.useDtach },
   });
 
-  pushSystemEvent(`[AgentManager] Session ${sessionId} started: ${task.slice(0, 60)}`);
+  pushSystemEvent(`[Agents] Session ${sessionId} started: ${task.slice(0, 60)}`);
 }
 
 export function spawnSession(sessionId: string, projectPath: string, task: string, cols = 180, rows = 40, cliType: string = 'claude',initialClientId?:string): Promise<void> {
@@ -2954,7 +2954,7 @@ async function resumeCrashedSessionUnlocked(staleSession: Session, projectPath: 
     data: { task, projectPath, cliType: sessionCliType, nativeSessionId, via: 'native-resume' },
   });
 
-  pushSystemEvent(`[AgentManager] Session ${sessionId} resumed after crash: ${task.slice(0, 60)}`);
+  pushSystemEvent(`[Agents] Session ${sessionId} resumed after crash: ${task.slice(0, 60)}`);
 }
 
 export function resumeCrashedSession(staleSession: Session, projectPath: string, skipCircuitBreaker = false, fresh = false): Promise<void> {
@@ -3934,7 +3934,7 @@ async function spawnAdoptUnlocked(sessionId: string, socketPath: string, project
     data: { task, projectPath, externalSocket: socketPath, tmux: config.useTmux },
   });
 
-  pushSystemEvent(`[AgentManager] Adopted external session ${sessionId}: ${task.slice(0, 60)}`);
+  pushSystemEvent(`[Agents] Adopted external session ${sessionId}: ${task.slice(0, 60)}`);
 }
 
 export function spawnAdopt(sessionId: string, socketPath: string, projectPath: string, task: string, cols: number, rows: number): Promise<void> {

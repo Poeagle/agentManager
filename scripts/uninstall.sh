@@ -20,9 +20,9 @@ CYAN='\033[0;36m'
 BOLD='\033[1m'
 NC='\033[0m'
 
-log_info()  { echo -e "${CYAN}[AgentManager]${NC} $1"; }
-log_ok()    { echo -e "${GREEN}[AgentManager]${NC} $1"; }
-log_warn()  { echo -e "${YELLOW}[AgentManager]${NC} $1"; }
+log_info()  { echo -e "${CYAN}[Agents]${NC} $1"; }
+log_ok()    { echo -e "${GREEN}[Agents]${NC} $1"; }
+log_warn()  { echo -e "${YELLOW}[Agents]${NC} $1"; }
 
 KEEP_DATA=false
 SKIP_CONFIRM=false
@@ -52,7 +52,7 @@ INSTALL_DIR="${AGENTMANAGER_INSTALL_DIR:-$TARGET_HOME/agentmanager}"
 CONFIG_DIR="$TARGET_HOME/.agentmanager"
 
 echo ""
-echo -e "${BOLD}AgentManager Uninstaller${NC}"
+echo -e "${BOLD}Agents Uninstaller${NC}"
 echo ""
 echo "This will remove:"
 echo "  - Install directory: $INSTALL_DIR"
@@ -64,7 +64,7 @@ fi
 echo "  - CLI symlink"
 echo "  - Shell function from .bashrc/.zshrc"
 echo "  - Desktop app (if installed)"
-echo "  - Espanso config for AgentManager (if present)"
+echo "  - Espanso config for Agents (if present)"
 echo ""
 
 if [ "$SKIP_CONFIRM" = false ] && [ -e /dev/tty ]; then
@@ -125,7 +125,7 @@ remove_shell_func() {
     else
       sed -i "/$FUNC_MARKER_AGENTMANAGER/,/^}/d" "$rc_file"
     fi
-    log_ok "Removed AgentManager shell function from $(basename "$rc_file")"
+    log_ok "Removed Agents shell function from $(basename "$rc_file")"
   fi
 
   # Remove old AgentManager hivemind function
@@ -135,7 +135,7 @@ remove_shell_func() {
     else
       sed -i "/$FUNC_MARKER_AGENTMANAGER_OLD/,/^}/d" "$rc_file"
     fi
-    log_ok "Removed old AgentManager hivemind function from $(basename "$rc_file")"
+    log_ok "Removed old Agents hivemind function from $(basename "$rc_file")"
   fi
 
   # Remove orphaned end marker
@@ -214,7 +214,7 @@ _remove_config_dir "$CONFIG_DIR" "config & database"
 # --- Done ----------------------------------------------------------------------
 
 echo ""
-echo -e "${GREEN}${BOLD}AgentManager has been uninstalled.${NC}"
+echo -e "${GREEN}${BOLD}Agents has been uninstalled.${NC}"
 if [ "$KEEP_DATA" = true ]; then
   echo ""
   echo "  Your data is preserved at: $CONFIG_DIR"

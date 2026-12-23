@@ -100,13 +100,13 @@ flowchart LR
 ### 接入 QQ 官方机器人
 
 1. 在 [QQ 机器人管理后台](https://q.qq.com/qqbot/) 创建机器人，从「开发设置」复制 App ID 和 App Secret。机器人未上线时，先添加沙箱成员。按 QQ 后台要求配置服务器公网出口 IP 白名单。 [QQ 官方接入示例](https://github.com/tencent-connect/botgo#一quick-start)
-2. 在 AgentManager 的「SuperAgent → QQ → ＋」填写渠道名称、App ID 和 App Secret，然后选择接入方式、勾选「启用此渠道」并保存。编辑已有机器人时，从机器人旁的齿轮切换接入方式，当前凭据在 Secret 留空时保留。
+2. 在 Agents 的「SuperAgent → QQ → ＋」填写渠道名称、App ID 和 App Secret，然后选择接入方式、勾选「启用此渠道」并保存。编辑已有机器人时，从机器人旁的齿轮切换接入方式，当前凭据在 Secret 留空时保留。
 3. 在 QQ 后台的「开发设置 → 事件订阅与回调」选择相同的接入方式。 [QQ 官方事件订阅文档](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/interface-framework/event-emit.html)
-4. 给机器人发一条文字，然后在 AgentManager 点击机器人旁的「＋」，从「最近消息来源」选中对应 OpenID 和聊天 并绑定平台用户。再发一条文字确认收到回复。
+4. 给机器人发一条文字，然后在 Agents 点击机器人旁的「＋」，从「最近消息来源」选中对应 OpenID 和聊天 并绑定平台用户。再发一条文字确认收到回复。
 
 | 接入方式 | 收消息 | 测试连接 |
 | --- | --- | --- |
-| WebSocket | AgentManager 从内网主动连接 QQ 网关，订阅单聊消息和群内 @，断线时自动重连并尝试恢复会话 | 查看连接状态。通过认证后显示「已连接 QQ WebSocket 并通过认证」 |
+| WebSocket | Agents 从内网主动连接 QQ 网关，订阅单聊消息和群内 @，断线时自动重连并尝试恢复会话 | 查看连接状态。通过认证后显示「已连接 QQ WebSocket 并通过认证」 |
 | Webhook | QQ 向公网 HTTPS 地址推送。把公网域名与机器人设置中的完整回调路径拼接，订阅 `C2C_MESSAGE_CREATE` 或 `GROUP_AT_MESSAGE_CREATE` | 核对应用凭据，回调地址由 QQ 后台验证 |
 
 既有 QQ 渠道沿用原来的 Webhook 配置。两种接入方式都通过 QQ 消息 API 发送原生 Markdown 回复和主动通知，单聊和群聊均无需配置 Markdown 模板。 [QQ 官方 Markdown 格式说明](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/type/markdown.html)

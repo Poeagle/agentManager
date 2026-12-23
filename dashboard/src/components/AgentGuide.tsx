@@ -1,9 +1,10 @@
+import { PageError } from './ErrorBoundary';
 import { useTableModel } from './table/use-table-model';
 import { DataTable, TableStateRow, TableExpandButton, TableDetailRow } from './table/DataTable';
 import { PlainCodeBlock } from './MarkdownContent';
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { AlertCircle, Bot, Check, Copy, Loader2, Play, RefreshCw, X } from 'lucide-react';
+import { Bot, Check, Copy, Loader2, Play, X } from 'lucide-react';
 import { api, type AgentApiContract, type AgentApiEndpoint } from '../lib/api';
 
 export function AgentGuideButton() {
@@ -139,7 +140,8 @@ export function AgentGuideModal({
 
         <div className="page-content flex-1 overflow-y-auto py-4 sm:py-6">
           {isLoading && <LoadingState />}
-          {error && !contract && <ErrorState message={error instanceof Error ? error.message : 'Failed to load Agent API contract'} retry={() => refetch()} loading={isFetching} />}
+          {error && !contract && <PageError message="无法加载 Agent API 说明，请重试。"
+            detail={error.message} retry={() => void refetch()} pending={isFetching} />}
           {contract && (
             <div className="space-y-4">
               {context && <ProjectContextBanner context={context} />}
@@ -235,28 +237,7 @@ function LoadingState() {
   return (
     <div className="h-64 flex flex-col items-center justify-center gap-3" style={{ color: 'var(--text-secondary)' }}>
       <Loader2 className="w-5 h-5 animate-spin" />
-      <span className="text-sm">Loading the live backend contract…</span>
-    </div>
-  );
-}
-
-function ErrorState({ message, retry, loading }: { message: string; retry: () => void; loading: boolean }) {
-  return (
-    <div className="h-64 flex flex-col items-center justify-center gap-3 text-center">
-      <AlertCircle className="w-6 h-6" style={{ color: 'var(--error)' }} />
-      <div>
-        <p className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>The current Agent API contract could not be loaded.</p>
-        <p className="text-xs mt-1" style={{ color: 'var(--text-secondary)' }}>{message}</p>
-      </div>
-      <button
-        onClick={retry}
-        disabled={loading}
-        className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs"
-        style={{ background: 'var(--bg-tertiary)', color: 'var(--text-primary)' }}
-      >
-        <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-        Retry
-      </button>
+      <span className="text-sm">正在加载 Agent API 说明…</span>
     </div>
   );
 }
@@ -388,7 +369,7 @@ function contextSessionCurl(baseUrl: string, context: GuideContext): string {
 // eslint-disable-next-line react-refresh/only-export-components -- Preserve the public guide formatter used by contract consumers.
 export function generateGuide(contract: AgentApiContract, baseUrl: string, context?: GuideContext): string {
   const lines = [
-    `# ${contract.name}`,
+    '# Agents · Agent API',
     '',
     `Contract version: ${contract.version}`,
     `Updated: ${contract.updatedAt}`,

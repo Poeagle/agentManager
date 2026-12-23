@@ -23,7 +23,7 @@ import {applyAppFont} from './lib/app-font';
 import { ProjectTabLabel } from './lib/session-activity';
 import './workspace-chrome.css';
 import { ExportTransferOverlay } from './components/ExportTransferOverlay';
-import { ErrorBoundary } from './components/ErrorBoundary';
+import { ErrorBoundary, PageError } from './components/ErrorBoundary';
 import { NavigationResizeHandle } from './components/WorkspaceNavigationResizeHandle';
 import { WorkspaceProjectPicker } from './components/WorkspaceProjectPicker';
 import {AgentProviderStatuses} from './components/AgentProviderStatuses';
@@ -1065,7 +1065,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
         )}
         {(projectDirectoryVisited || showProjectDirectory) && (serverHydrated || workspaceState.isError) && (
           <div className="h-full" hidden={!showProjectDirectory}>
-            <ErrorBoundary label="Projects">
+            <ErrorBoundary label="项目列表">
               <Suspense fallback={<div className="h-full" style={{ background: 'var(--bg-primary)' }} />}>
                 <ProjectDashboard
                   onOpenProject={handleOpenProject}
@@ -1083,19 +1083,21 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
             </ErrorBoundary>
           </div>
         )}
-        {activeChannelTab && <Suspense fallback={<div className="h-full" />}><ChannelWorkspace key={activeChannelTab.id} tab={activeChannelTab} selected={activeChannelConversation} canWrite={canWriteChannels} userId={authUser.id}
+        {activeChannelTab && <ErrorBoundary key={activeChannelTab.id} label="渠道工作区">
+          <Suspense fallback={<div className="h-full" />}><ChannelWorkspace tab={activeChannelTab} selected={activeChannelConversation} canWrite={canWriteChannels} userId={authUser.id}
           onRenameChat={canWriteChannels ? (chatId, name) => renameChannel(activeChannelTab.id, name, chatId) : undefined}
           onEdit={canEditChannelChat ? () => setChannelEditor({kind:'conversation', tabId:activeChannelTab.id, chatId:activeChannelConversation?.id})
-            : undefined} /></Suspense>}
-        {channelsView && !activeChannelTab && <div className="p-4 text-sm" style={{color:'var(--text-secondary)'}}>
-          {channelTabs.isError ? <button type="button" className="underline" onClick={() => void channelTabs.refetch()}>渠道加载失败，重试</button>
-            : channelTabs.isPending ? <p role="status">正在加载渠道…</p>
-            : <p>还没有 superAgent 或渠道。</p>}
-        </div>}
+            : undefined} /></Suspense>
+        </ErrorBoundary>}
+        {channelsView && !activeChannelTab && (channelTabs.isError
+          ? <PageError message="无法加载渠道列表，请重试。" pending={channelTabs.isFetching} retry={() => void channelTabs.refetch()} />
+          : <div className="p-4 text-sm" style={{color:'var(--text-secondary)'}}>
+              {channelTabs.isPending ? <p role="status">正在加载渠道…</p> : <p>还没有 superAgent 或渠道。</p>}
+            </div>)}
         {activeTool && !fileTool && <div className="h-full">
-          <ErrorBoundary label={workspaceTools.find(tool => tool.id === activeTool)?.title ?? 'Workspace'}>
+          <ErrorBoundary key={activeTool} label={workspaceTools.find(tool => tool.id === activeTool)?.title ?? '工作区工具'}>
             <Suspense fallback={<div role="status" className="p-3 text-xs">正在加载工具…</div>}>
-              <WorkspaceToolsPanel key={activeTool} tool={activeTool} projects={projects} userId={authUser.id}
+              <WorkspaceToolsPanel tool={activeTool} projects={projects} userId={authUser.id}
                 workspaceState={workspaceState.data?.state} channelTabs={channelTabs.data?.tabs} onOpenSession={openWorkspaceSession} />
             </Suspense>
           </ErrorBoundary>
@@ -1127,7 +1129,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
               className={workspaceMode ? 'workspace-tool-project' : 'h-full'}
               style={{ display: isActive || workspaceMode ? 'block' : 'none' }}
             >
-              <ErrorBoundary label={projectName}>
+              <ErrorBoundary label={`项目「${projectName}」`}>
                 <Suspense fallback={<div className="h-full" style={{ background: 'var(--bg-primary)' }} />}>
                   <ProjectView
                     currentUserId={authUser.id}
@@ -1235,7 +1237,7 @@ export default function App() {
   const [queryClient] = useState(createQueryClient);
   return (
     <QueryClientProvider client={queryClient}>
-      <ErrorBoundary label="Agents">
+      <ErrorBoundary label={window.location.pathname === '/share' ? '共享对话' : undefined}>
         {window.location.pathname === '/share'
           ? <Suspense fallback={<p role="status" className="p-4 text-sm">正在打开共享对话…</p>}><SharedTabPage /></Suspense>
           : <AuthGate>{(user, logout) => <Dashboard authUser={user} onLogout={logout} />}</AuthGate>}

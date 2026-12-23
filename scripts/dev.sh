@@ -12,9 +12,9 @@ YELLOW='\033[1;33m'
 GREEN='\033[0;32m'
 NC='\033[0m'
 
-log_info() { echo -e "${CYAN}[AgentManager dev]${NC} $1"; }
-log_warn() { echo -e "${YELLOW}[AgentManager dev]${NC} $1"; }
-log_ok()   { echo -e "${GREEN}[AgentManager dev]${NC} $1"; }
+log_info() { echo -e "${CYAN}[Agents dev]${NC} $1"; }
+log_warn() { echo -e "${YELLOW}[Agents dev]${NC} $1"; }
+log_ok()   { echo -e "${GREEN}[Agents dev]${NC} $1"; }
 
 SERVICE_WAS_RUNNING=""
 PID_WAS_RUNNING=""

@@ -41,6 +41,8 @@ describe('Agent guide generation', () => {
   it('renders endpoint and authentication data from the supplied backend contract', () => {
     const guide = generateGuide(contract, 'https://agent.example');
 
+    expect(guide).toContain('# Agents · Agent API');
+    expect(guide).not.toContain('AgentManager');
     expect(guide).toContain('Contract version: 9.9.9');
     expect(guide).toContain('https://agent.example/api/custom-login');
     expect(guide).toContain('PATCH  /api/new-feature — Added by the backend contract.');
