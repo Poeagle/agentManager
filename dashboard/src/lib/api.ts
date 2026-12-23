@@ -858,6 +858,12 @@ export const api = {
       fetchJSON<{ state: AgentManagementState }>(`/agent-management/${encodeURIComponent(agentId)}/action`, {
         method: 'POST', body: JSON.stringify({ action }),
       }),
+    startGrokSubscription: (agentId: string) =>
+      fetchJSON<{ authUrl: string; sessionId: string; state: string }>(`/agent-management/${encodeURIComponent(agentId)}/grok-subscription/start`, { method: 'POST' }),
+    completeGrokSubscription: (agentId: string, input: { sessionId: string; callback: string; providerId?: string; name?: string }) =>
+      fetchJSON<{ email: string; models: string[]; restarted: boolean; warning?: string; provider: AgentProviderState | null }>(`/agent-management/${encodeURIComponent(agentId)}/grok-subscription/complete`, {
+        method: 'POST', body: JSON.stringify(input),
+      }),
     createProvider: (agentId: string, input: { id?: string; name?: string; kind?: string; enabled?: boolean; apiKey?: string; fields?: Record<string, string | boolean | string[] | null> }) =>
       fetchJSON<{ state: AgentManagementState }>(`/agent-management/${encodeURIComponent(agentId)}/providers`, {
         method: 'POST', body: JSON.stringify(input),

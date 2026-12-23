@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { deriveAgentSecret, readAgentManagement } from '../management-store.js';
 import { nativeCodexConnectionConfig, providerApiKey } from './management.js';
+import { grokSubscriptionUpstream, refreshGrokCredential } from './grok-subscription.js';
 import { providerApiUrl, providerErrorDetail } from './provider-probe.js';
 import { adaptXaiResponsesBody, createXaiRewriteState, isXaiResponsesHost, restoreXaiResponsesPayload, rewriteXaiEvent } from './xai-responses.js';
 
@@ -297,11 +298,43 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
     const envKey = typeof envField === 'string' && envField
       ? envField
       : native?.envKey || '';
-    const apiKey = providerApiKey(providerId) || (envKey ? process.env[envKey] ?? '' : '');
+    let grokAuth: { token: string; headers: Record<string, string> } | null = null;
+    try {
+      grokAuth = await grokSubscriptionUpstream(providerId, endpoint);
+    } catch (error) {
+      return reply.code(502).send({ error: { message: error instanceof Error ? error.message : 'Grok 订阅凭证不可用', type: 'authentication_error' } });
+    }
+    let apiKey = grokAuth?.token || providerApiKey(providerId) || (envKey ? process.env[envKey] ?? '' : '');
     if (!apiKey) return reply.code(502).send({ error: { message: 'Provider API Key 不可用', type: 'server_error' } });
     const controller = new AbortController();
     request.raw.socket.on('close', () => controller.abort());
     reply.raw.once('close', () => { if (!reply.raw.writableEnded) controller.abort(); });
+    const upstreamHeaders = (accept: string, token = apiKey) => ({
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+      accept,
+      ...(grokAuth?.headers ?? {}),
+    });
+    const fetchUpstream = async (url: string, body: string, accept: string) => {
+      let response = await fetch(url, {
+        method: 'POST',
+        headers: upstreamHeaders(accept),
+        body,
+        redirect: 'error',
+        signal: controller.signal,
+      });
+      if (grokAuth && response.status === 401) {
+        apiKey = (await refreshGrokCredential(providerId, { force: true })).accessToken;
+        response = await fetch(url, {
+          method: 'POST',
+          headers: upstreamHeaders(accept, apiKey),
+          body,
+          redirect: 'error',
+          signal: controller.signal,
+        });
+      }
+      return response;
+    };
     const timeout = setTimeout(() => controller.abort(), xaiResponses ? 600_000 : 120_000);
     timeout.unref();
     let includeUsage = true;
@@ -309,13 +342,11 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
     try {
       if (xaiResponses) {
         const state = createXaiRewriteState();
-        const upstream = await fetch(providerApiUrl(endpoint, 'responses'), {
-          method: 'POST',
-          headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json', accept: request.body.stream ? 'text/event-stream' : 'application/json' },
-          body: JSON.stringify(adaptXaiResponsesBody(request.body, state)),
-          redirect: 'error',
-          signal: controller.signal,
-        });
+        const upstream = await fetchUpstream(
+          providerApiUrl(endpoint, 'responses'),
+          JSON.stringify(adaptXaiResponsesBody(request.body, state)),
+          request.body.stream ? 'text/event-stream' : 'application/json',
+        );
         if (!upstream.ok) {
           const detail = upstream.status >= 400 && upstream.status < 500 ? await providerErrorDetail(upstream) : null;
           return reply.code(upstream.status).send({ error: {
@@ -331,22 +362,18 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
         }
         return restoreXaiResponsesPayload(await upstream.json() as JsonObject, state);
       }
-      let upstream = await fetch(providerApiUrl(endpoint, 'chat/completions'), {
-        method: 'POST',
-        headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json', accept: request.body.stream ? 'text/event-stream' : 'application/json' },
-        body: JSON.stringify(chatBody()),
-        redirect: 'error',
-        signal: controller.signal,
-      });
+      let upstream = await fetchUpstream(
+        providerApiUrl(endpoint, 'chat/completions'),
+        JSON.stringify(chatBody()),
+        request.body.stream ? 'text/event-stream' : 'application/json',
+      );
       if (!upstream.ok && includeUsage && request.body.stream === true && [400, 422].includes(upstream.status) && await rejectsUsageOption(upstream.clone())) {
         includeUsage = false;
-        upstream = await fetch(providerApiUrl(endpoint, 'chat/completions'), {
-          method: 'POST',
-          headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json', accept: 'text/event-stream' },
-          body: JSON.stringify(chatBody()),
-          redirect: 'error',
-          signal: controller.signal,
-        });
+        upstream = await fetchUpstream(
+          providerApiUrl(endpoint, 'chat/completions'),
+          JSON.stringify(chatBody()),
+          'text/event-stream',
+        );
       }
       if (!upstream.ok) {
         const detail = [400, 401, 403].includes(upstream.status)

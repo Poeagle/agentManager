@@ -8,6 +8,7 @@ import {ModelCatalogTable,ProviderModelActions} from './ModelCatalogTable';
 import {modelCapabilitiesPayload,modelImageOverridesPayload} from './ModelPricing';
 import {ImageInputToggle,StatusToggle} from './StatusToggle';
 import {ProviderAdvancedSettings,ProviderConnectionFields} from './ProviderConnectionFields';
+import {GrokSubscriptionLogin} from './GrokSubscriptionLogin';
 import {useProviderUsage} from '../lib/use-provider-usage';
 import {CodexAccountModelExpansion,CodexAccountProvider,useCodexAccountQuota} from './CodexAccountProvider';
 import {ConfigFileTable} from './ConfigFileTable';
@@ -1027,6 +1028,7 @@ function ProviderEditor({
       <section className="agent-management-section agent-management-engine-settings">
         {!readOnly&&!accountMode&&<p className="codex-account-description">钱包余额：<BalanceSummary id={provider.id==='native'?'native':'provider:'+provider.id}/></p>}
         <div className="agent-management-section-title"><h4>连接配置</h4><button type="button" className="agent-management-button" onClick={()=>setRuntimeOpen(true)}><FileCode2 size={13}/>运行信息</button></div>
+        {provider.id!=='native'&&agentId==='codex'&&<GrokSubscriptionLogin agentId={agentId} providerId={provider.id} readOnly={readOnly} onConnected={()=>queryClient.invalidateQueries({queryKey:['agent-provider',agentId,provider.id]})}/>}
         {!accountMode&&provider.id==='native'&&provider.authentication.mode==='uninitialized'&&!readOnly&&<div className="agent-management-uninitialized-guide">
           <p className="agent-management-uninitialized-title">原生 Codex Provider 尚未初始化</p>
           <p className="agent-management-uninitialized-description">请选择认证方式以开始配置：</p>
@@ -1267,6 +1269,7 @@ function AddCodexProvider({
       event.preventDefault();
       if (canCreate) create.mutate();
     }}>
+      {agentId==='codex'&&<GrokSubscriptionLogin agentId={agentId} readOnly={readOnly} onConnected={onClose}/>}
       <ProviderConnectionFields id={id} name={name} endpoint={baseUrl} apiKey={apiKey} endpointLabel="OpenAI 兼容 API 地址" disabled={readOnly||create.isPending}
         onChange={(field,value)=>{
           if(field==='id')setId(value);
