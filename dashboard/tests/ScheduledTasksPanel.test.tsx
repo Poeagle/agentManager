@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SessionScheduledTasks } from '../src/components/SessionScheduledTasks';
 import { ScheduledTasksPanel } from '../src/components/ScheduledTasksPanel';
-import { ApiError, api, type ScheduledTask, type Session } from '../src/lib/api';
+import { ApiError, api, type ProgramMessage, type ScheduledTask, type Session } from '../src/lib/api';
 
 vi.mock('../src/lib/api', async () => {
   const actual = await vi.importActual<typeof import('../src/lib/api')>('../src/lib/api');
@@ -707,12 +707,45 @@ const runDetail = {
   error: null, completed_at: task.created_at, stdout: JSON.stringify(programRun.result), stderr: '',
 };
 
-async function renderResult() {
+async function renderResult(run: ProgramMessage = programRun) {
   const { ProgramCard } = await import('../src/components/ProgramResults');
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><ProgramCard run={programRun} manage /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><ProgramCard run={run} manage /></QueryClientProvider>);
   return userEvent.setup();
 }
+
+it('distinguishes a manual plain report from a business verdict in the card and log', async () => {
+  const summary = '环境检查：两项不可读';
+  const run = { ...runDetail, stdout: summary, result: {
+    ...runDetail.result, summary, level: 'info', content: [],
+  } };
+  vi.mocked(api.scheduledTasks.result).mockResolvedValue({ runs: [run] });
+  const user = await renderResult(run);
+  const card = screen.getByRole('article', { name: '程序结果 待办检查' });
+  expect(card).toHaveTextContent('手动执行');
+  expect(card).toHaveTextContent('业务未判定');
+  expect(card).not.toHaveTextContent(/连续检查|正常.*次|异常.*次/);
+  await user.click(within(card).getByRole('button', { name: /手动执行.*业务未判定/ }));
+  const log = within(screen.getByRole('dialog'));
+  expect(await log.findByText(summary)).toBeVisible();
+  expect(log.getByText('执行成功')).toBeVisible();
+  expect(log.getByText(/业务未判定/)).toBeVisible();
+});
+
+it.each([
+  ['success', 'success', '执行成功'],
+  ['success', 'warning', '发现异常'],
+  ['success', 'error', '发现异常'],
+  ['failed', 'error', '执行失败'],
+  ['stopped', 'info', '已停止'],
+] as const)('keeps scheduled %s / %s separate from unclassified runs', async (status, level, state) => {
+  await renderResult({ ...programRun, status, trigger: 'scheduled', result: {
+    ...programRun.result, level, exit_code: status === 'failed' ? 1 : 0,
+  } });
+  const card = screen.getByRole('article');
+  expect(within(card).getByRole('img', { name: state })).toBeVisible();
+  expect(card).not.toHaveTextContent(/手动执行|业务未判定|正常.*次|异常.*次/);
+});
 
 it('opens one run in a dialog with rendered output first and raw stdout on demand', async () => {
   vi.mocked(api.scheduledTasks.result).mockResolvedValue({ runs: [runDetail] });

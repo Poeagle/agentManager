@@ -13,6 +13,11 @@ import { ScheduleDialog } from './ScheduleDialog';
 import './ProgramResults.css';
 
 import { programLabels } from '../lib/scheduled-tasks';
+// Plain stdout and reports without a verdict default to info, even on exit 0.
+function businessUndetermined(status: ScheduledTaskRun['status'], level: string) {
+  return status === 'success' && level === 'info';
+}
+
 const time = (iso: string) => new Date(iso).toLocaleString('zh-CN', { hour12: false });
 
 function ProgramChart({ block }: { block: Extract<ProgramBlock, { type: 'chart' }> }) {
@@ -436,6 +441,9 @@ function ProgramLogDialog({
           }}
         />
       )}
+      {businessUndetermined(row.status, result.level) && (
+        <p className="text-[var(--text-secondary)]">业务未判定，程序未返回明确的业务状态。</p>
+      )}
       {row.status === 'unknown' && <p>{row.error || result.summary}</p>}
       {result.failure && result.failure !== output?.summary && <p role="alert">{result.failure}</p>}
       {(output && (row.status !== 'running' || step?.output)) || step?.input !== undefined ? (
@@ -528,11 +536,14 @@ export function ProgramCard({
       void client.invalidateQueries({ queryKey: ['scheduled-task-runs'] });
     },
   });
+  const manual = run.trigger === 'manual';
+  const unclassified = businessUndetermined(run.status, run.result.level);
   const r = run.result,
     warning = r.level === 'warning' || r.level === 'error';
   const state =
     run.status !== 'success' ? programLabels[run.status] : r.recovery ? '已恢复' : warning ? '发现异常' : '执行成功';
   const timestamp = formatConversationTimestamp(run.started_at);
+  const dateEnd = timestamp.indexOf(' ') + 1;
   const statusIcon =
     run.status === 'running' ? (
       <Loader2 size={13} className="motion-safe:animate-spin text-[var(--accent)]" />
@@ -556,19 +567,23 @@ export function ProgramCard({
     <article className="session-chat-sourced" aria-label={'程序结果 ' + run.name} data-program-run-ids={JSON.stringify(runIds)}>
       <ConversationDialogCard
         title={'执行日志 · ' + run.name}
-        triggerLabel={`查看执行详情 ${run.name} · ${state} · ${timestamp}`}
+        triggerLabel={`查看执行详情 ${run.name} · ${manual ? '手动执行 · ' : ''}${state}${unclassified ? ' · 业务未判定' : ''} · ${timestamp}`}
         summary={{
           icon: <CalendarClock size={14} />,
-          label: '定时任务',
+          label: manual ? '手动执行' : '定时任务',
           title: run.name,
           meta: (
             <>
-              <time dateTime={run.started_at} title="开始时间">
-                {timestamp}
+              <time dateTime={run.started_at} title={'开始时间 ' + timestamp}>
+                <span className="program-card-date">{timestamp.slice(0, dateEnd)}</span>{timestamp.slice(dateEnd)}
               </time>
-              <span role="img" aria-label={state} title={state} className="shrink-0">
-                {statusIcon}
-              </span>
+              {unclassified ? (
+                <span className="shrink-0" title={state}>业务未判定</span>
+              ) : (
+                <span role="img" aria-label={state} title={state} className="shrink-0">
+                  {statusIcon}
+                </span>
+              )}
             </>
           ),
         }}

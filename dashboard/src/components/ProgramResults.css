@@ -266,3 +266,7 @@
   .program-run-state :is(.run-duration,button span) { display:none; }
   .program-run-state .run-warning { font-size:0; gap:0; }
 }
+
+@container (max-width: 480px) {
+  .program-card-date { display:none; }
+}

@@ -441,6 +441,35 @@ print('verified')`}, agent);
     expect((await slow.request('/stop', 'POST', { run_id })).statusCode).toBe(200);
     await vi.waitFor(async () => expect((await slow.request('/runs')).json().runs[0].status).toBe('stopped'));
   });
+  it('counts manual program exits independently of missing verdicts and business alerts', async () => {
+    const task = await program({ display: 'merge', source: "print('两项不可读')" });
+    const counts = () => getDb().prepare(
+      'SELECT enabled,successful_runs,consecutive_failures FROM scheduled_tasks WHERE id=?',
+    ).get(task.id);
+    expect((await task.run()).status).toBe('success');
+    expect(await task.feed()).toMatchObject([{
+      trigger: 'manual', status: 'success', result: { exit_code: 0, level: 'info', summary: '两项不可读' },
+    }]);
+    expect(counts()).toEqual({ enabled: 0, successful_runs: 1, consecutive_failures: 0 });
+    const replace = async (source: string) => {
+      const changed = await app.inject({ method: 'PATCH', url: task.base, headers: { cookie },
+        payload: { program: { runtime: 'python', display: 'merge', source } },
+      });
+      expect(changed.statusCode, changed.body).toBe(200);
+    };
+    await replace(`print('{"version":1,"level":"error","summary":"检查未通过"}')`);
+    expect((await task.run()).status).toBe('success');
+    expect(counts()).toEqual({ enabled: 0, successful_runs: 2, consecutive_failures: 0 });
+    await replace('raise SystemExit(7)');
+    expect((await task.run()).status).toBe('failed');
+    expect(counts()).toEqual({ enabled: 0, successful_runs: 2, consecutive_failures: 1 });
+    expect(await task.feed()).toMatchObject([
+      { status: 'failed', result: { exit_code: 7, level: 'error' } },
+      { status: 'success', result: { exit_code: 0, level: 'error' } },
+      { status: 'success', result: { exit_code: 0, level: 'info' } },
+    ]);
+  });
+
   it('shows separate cards for consecutive healthy checks, retains anomalies, recovery and full receipts', async () => {
     const task = await program({ runtime: 'node', source: "console.log('healthy')", display: 'merge' });
     await task.run();

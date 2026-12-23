@@ -416,3 +416,77 @@ print(json.dumps({
     }
   });
 }
+
+test('isolates manual plain reports and failure badges across two agents', async ({ page }) => {
+  const auth = await (await page.request.get('/api/auth/status')).json();
+  await expect(page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+    data: { username: 'e2e-admin', password: 'test-password' },
+  })).resolves.toBeOK();
+  const { user } = await (await page.request.get('/api/auth/status')).json();
+  const root = join(process.cwd(), '.test-data/e2e');
+  const path = join(root, 'manual-' + randomUUID());
+  mkdirSync(path);
+  const { project } = await (await page.request.post('/api/projects', { data: { name: '发布检查', path } })).json();
+  const ids = [randomUUID(), randomUUID()];
+  const tasks: string[] = [];
+  const notices = async () => (await (await page.request.get('/api/notifications?project_id=' + project.id)).json());
+  try {
+    // Both agents lack native history. Only the isolated test server runs these disabled fixtures.
+    const Database = createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
+    const db = new Database(join(root, 'agentmanager.db'));
+    try {
+      const insert = db.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id)
+        VALUES (?,?,'环境检查','running','session',?,?)`);
+      insert.run(ids[0], project.id, 'codex', user.id);
+      insert.run(ids[1], project.id, 'claude', user.id);
+    } finally { db.close(); }
+    for (const [i, id] of ids.entries()) {
+      const created = await page.request.post('/api/scheduled-tasks', { data: {
+        name: '发包检查', target_type: 'existing', target_session_id: id, project_id: project.id, enabled: false,
+        schedule_kind: 'daily', schedule_value: '09:00', timezone: 'Asia/Taipei',
+        program: { runtime: 'python', source: i ? 'raise SystemExit(7)' : "print('两项不可读')", display: 'merge', notify: 'always' },
+      } });
+      await expect(created).toBeOK();
+      const task = (await created.json()).task;
+      tasks.push(task.id);
+      const receipt = await page.request.post('/api/scheduled-tasks/' + task.id + '/run');
+      expect((await receipt.json()).run.status).toBe(i ? 'failed' : 'success');
+    }
+    expect(await notices()).toMatchObject({ unread_by_project: { [project.id]: 2 }, unread_by_session: { [ids[0]]: 1, [ids[1]]: 1 } });
+    await page.request.put('/api/settings', { data: { settings: { statusline_prompted: 'true' } } });
+    await page.request.put('/api/user-state/app', { data: { value: {
+      projectTabs: [{ projectId: project.id, projectName: project.name }], activeTab: 'project-' + project.id,
+    } } });
+    await page.request.put('/api/user-state/' + encodeURIComponent('project:' + project.id), { data: { value: {
+      terminalInstances: ids.map((id, i) => ({ id, label: '检查' + i })), activeTerminalId: ids[0], explorerInstances: [],
+    } } });
+    await page.routeWebSocket('**/conversation/stream*', socket => {
+      socket.send(JSON.stringify({ type: 'snapshot', messages: [], busy: false, stage: 'idle' }));
+    });
+    await page.goto('/');
+    const card = page.getByRole('article', { name: '程序结果 发包检查' }).filter({ visible: true });
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect(card).toHaveCount(1);
+      await expect(card.getByText('手动执行')).toBeInViewport();
+      await expect(card.getByText('业务未判定')).toBeInViewport();
+      expect(await card.locator('button, .conversation-card-meta').evaluateAll(nodes =>
+        nodes.every(el => el.scrollWidth <= el.clientWidth && el.clientHeight < 34))).toBe(true);
+    }
+    await expect.poll(notices).toMatchObject({ unread_by_project: { [project.id]: 1 }, unread_by_session: { [ids[1]]: 1 } });
+    await card.getByRole('button').click();
+    const log = page.getByRole('dialog', { name: '执行日志 · 发包检查' });
+    await expect(log).toContainText('两项不可读');
+    await expect(log).toContainText('业务未判定');
+    await page.keyboard.press('Escape');
+    await page.locator(`[data-session-id="${ids[1]}"]`).filter({ visible: true }).first().click();
+    await expect(card.getByTitle('执行失败')).toBeInViewport();
+    await expect(card).not.toContainText('业务未判定');
+    await expect.poll(async () => (await notices()).unread_by_project[project.id] ?? 0).toBe(0);
+    expect((await notices()).unread_by_session[ids[1]] ?? 0).toBe(0);
+  } finally {
+    for (const id of tasks) await page.request.delete('/api/scheduled-tasks/' + id);
+    for (const id of ids) await page.request.delete('/api/sessions/' + id);
+    await page.request.delete('/api/projects/' + project.id);
+  }
+});

@@ -468,3 +468,24 @@ it('reads only visible scheduled program runs across native resets, including un
   expect((await post(cookie,{...payload,native_id:'new',program_run_ids:['offscreen']})).statusCode).toBe(200);
   expect(listNotifications(owner)).toMatchObject({unread_by_session:{},unread_by_project:{}});
 });
+
+it('isolates visible program acknowledgements between two agents in the same project', async () => {
+  getDb().prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,native_session_id,created_by_user_id)
+    VALUES('peer','p','另一个巡检','running','session','notice_fixture','other/thread',?)`).run(owner);
+  for (const id of ['s', 'peer']) {
+    putNotification(notificationSession(id)!, {
+      kind:'error', state:'info', source_id:'program:'+id, title:'巡检失败', body:'退出码 1',
+    });
+  }
+  const read = (session_id:string,native_id:string,program_run_ids:string[]) => app.inject({
+    method:'POST',url:'/api/notifications/read-visible',headers:{cookie},
+    payload:{session_id,native_id,program_run_ids,message_ids:[],question_ids:[]},
+  });
+  expect(listNotifications(owner)).toMatchObject({unread_by_project:{p:2},unread_by_session:{s:1,peer:1}});
+  expect((await read('s','opaque/thread',['s','peer'])).statusCode).toBe(200);
+  expect(listNotifications(owner)).toMatchObject({
+    unread:1,unread_by_project:{p:1},unread_by_session:{peer:1},notifications:[{source_id:'program:peer'}],
+  });
+  expect((await read('peer','other/thread',['peer'])).statusCode).toBe(200);
+  expect(listNotifications(owner)).toMatchObject({unread:0,unread_by_project:{},unread_by_session:{}});
+});
