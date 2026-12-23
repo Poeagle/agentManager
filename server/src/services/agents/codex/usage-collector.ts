@@ -8,14 +8,15 @@ const interval = 300_000;
 let controller: AbortController | undefined;
 let stopCollections: (() => Promise<void>) | undefined;
 
-function scheduleCollection(signal: AbortSignal, collect: () => Promise<void>) {
+function scheduleCollection(signal: AbortSignal, collect: () => Promise<void | boolean>) {
   let active: Promise<void> | undefined;
   const tick = () => {
     const started = Date.now();
-    active = collect().catch(() => {
+    let more = false;
+    active = collect().then(result => { more = result === true; }).catch(() => {
       // Retry on the next cycle without overlapping the current one.
     }).finally(() => {
-      if (!signal.aborted) timer = setTimeout(tick, Math.max(1_000, interval - (Date.now() - started))).unref();
+      if (!signal.aborted) timer = setTimeout(tick, more ? 1_000 : Math.max(1_000, interval - (Date.now() - started))).unref();
     });
   };
   let timer = setTimeout(tick, 1_000).unref();
@@ -25,7 +26,7 @@ function scheduleCollection(signal: AbortSignal, collect: () => Promise<void>) {
   };
 }
 
-export function startAccountUsage(afterCollection?: (signal: AbortSignal) => Promise<void>, inventory?: (signal:AbortSignal)=>Promise<unknown>) {
+export function startAccountUsage(afterCollection?: (signal: AbortSignal) => Promise<void>, inventory?: (signal:AbortSignal)=>Promise<Record<string,{limited:boolean}>>) {
   if (controller) return;
   initAccountUsage();
   initAccountStatus();
@@ -38,7 +39,10 @@ export function startAccountUsage(afterCollection?: (signal: AbortSignal) => Pro
     }
   });
   const stopCatalog = scheduleCollection(signal, () => refreshCodexLaunchCatalogs(signal));
-  const stopInventory = inventory && scheduleCollection(signal, async () => { await inventory(signal); });
+  // Finish a bounded inventory pass between collection ticks. Waiting a full
+  // interval per page leaves unopened children hours behind on large histories.
+  const stopInventory = inventory && scheduleCollection(signal, async () =>
+    Object.values(await inventory(signal)).some(sweep => sweep.limited));
   const stopUsage = scheduleCollection(signal, async () => {
     const environments = allCodexEnvironments();
     for (const { id, enabled } of environments) {

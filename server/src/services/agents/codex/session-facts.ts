@@ -32,6 +32,7 @@ interface CodexFactsState {
   turn: string | null;
   started: boolean;
   inherited: boolean;
+  childBoundary?: number;
   forkAfter: string | null;
   forkOrdinal: number | null;
   previousTotal: ReturnType<typeof parsedUsage>;
@@ -54,7 +55,17 @@ const itemText = (content: unknown, types: string[]) => Array.isArray(content)
   : '';
 
 export const codexSessionFacts: AgentSessionFactsPort = {
-  revision: 7,
+  revision: 8,
+  canReuseCheckpoint(previousRevision,path) {
+    if (previousRevision !== 7) return false;
+    // v8 changes only the interpretation of a native spawn at byte zero.
+    // Avoid projecting every ordinary conversation again on large installations.
+    const header = readFilePrefix(path,64*1024).split('\n',1)[0];
+    try {
+      const row = JSON.parse(header);
+      return row?.type === 'session_meta' && !row.payload?.source?.subagent;
+    } catch { return false; }
+  },
   repairPrices: repairCodexPrices,
   async *discover() {
     const { allCodexEnvironments } = await import('./environments.js');
@@ -108,7 +119,8 @@ export const codexSessionFacts: AgentSessionFactsPort = {
       previousTotal: null, primarySinceCount: false, recentReceipts: [], requestContexts: [],
     };
     const facts: NativeSessionFact[] = [];
-    const result = () => ({state, facts});
+    let usageParentId: string | undefined;
+    const result = () => ({state, facts, usageParentId});
     if ((kind === 'event_msg' || kind === 'response_item' || kind === 'token_usage_record' ||
       kind === 'session_meta' || kind === 'turn_context') && (!payload || typeof payload !== 'object')) {
       facts.push({kind: 'gap', reason: 'unreadable_record'});
@@ -138,6 +150,22 @@ export const codexSessionFacts: AgentSessionFactsPort = {
       (responseTurn === context.nativeId ? null : responseTurn) ?? state.turn;
     if (kind === 'session_meta') {
       const id = factString(payload.id);
+      // A native child's own header is followed by a replay of its ancestors'
+      // headers. Only the first header can establish the spawn and boundary.
+      if (state.childBoundary !== undefined) return result();
+      const parent = factString(payload.source?.subagent?.thread_spawn?.parent_thread_id);
+      const boundary = payload.subagent_history_start_ordinal;
+      if (offset === 0 && id && id === context.nativeId && parent && parent !== id &&
+          (payload.parent_thread_id == null || payload.parent_thread_id === parent) &&
+          (payload.forked_from_id == null || payload.forked_from_id === parent)) {
+        if (Number.isSafeInteger(boundary) && boundary >= 0) {
+          state.childBoundary = boundary;
+          usageParentId = parent;
+        } else if (boundary == null && !payload.forked_from_id) {
+          // A fresh spawn with no copied prefix.
+          usageParentId = parent;
+        }
+      }
       const inherited = !!id && !!context.nativeId && id !== context.nativeId;
       state.inherited = inherited;
       state.forkAfter = payload.forked_from_id ? factTime(payload.timestamp) ?? at : null;
@@ -377,6 +405,7 @@ function receipt(
   turn: string | null, {at, context}: NativeFactLocation, state: CodexFactsState, ordinal: unknown, payload: Record<string, unknown>,
 ): NativeRequestFact {
   const inherited = state.inherited ||
+    (state.childBoundary !== undefined && (typeof ordinal !== 'number' || !Number.isSafeInteger(ordinal) || ordinal < state.childBoundary)) ||
     !!(at && state.forkAfter && at <= state.forkAfter) ||
     !!(state.forkOrdinal !== null && typeof ordinal === 'number' && ordinal < state.forkOrdinal);
   const requestContext = state.requestContexts.find(candidate=>candidate.turn===turn);

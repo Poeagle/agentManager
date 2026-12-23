@@ -214,6 +214,7 @@ it('discovers personal daily usage with a browser-only calling boundary', async 
   expect(detail.json().endpoint).toMatchObject({transport:'user',parameters:expect.stringContaining('include_engines')});
   expect(detail.json().endpoint.parameters).toContain('claude-provider:');
   expect(detail.json().endpoint.parameters).toContain('estimated_quota_percent');
+  expect(detail.json().endpoint.parameters).toContain('verified native children');
   expect(detail.json().endpoint.parameters).toContain('group_by');
   expect((await invocation({endpoint_id:endpoint,query:{timezone:'UTC',group_by:'model'}})).statusCode).toBe(422);
   const browser = await app.inject({url:'/api/auth/me/daily-usage?timezone=UTC&group_by=model&include_engines=true',headers:{cookie:'agentmanager_session='+createSession(member.id)}});

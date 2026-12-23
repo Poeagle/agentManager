@@ -7,7 +7,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.176.0');
+    expect(contract.version).toBe('3.177.0');
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/messages')?.description).toContain('original task remains open');
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/batches/:id')?.description).toContain('wake_error');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation'&&e.method==='GET')?.description)
@@ -74,6 +74,7 @@ describe('Agent API contract', () => {
     const closeChild = contract.endpoints.find(e=>e.path==='/api/agent-docs/tabs/:id/delete')?.description;
     expect(closeChild).toContain('reviewed_result_id');
     expect(closeChild).toContain('child_close_not_ready');
+    expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/tab-usage')?.description).toContain('verified native children');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/tab-usage'&&e.method==='GET')?.description).toContain('descendant agents');
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/tabs'&&e.method==='POST')?.description).toContain('same Agent, Provider and account');
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/execution-options')?.description).toContain('source_execution');

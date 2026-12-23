@@ -137,7 +137,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.176.0',
+    version:'3.177.0',
     updatedAt:'2026-12-22',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -334,7 +334,8 @@ export function getAgentApiContract() {
       },
       {
         category: 'Sessions', method: 'GET', path: '/api/sessions/:id/tab-usage',
-        description: 'Read recorded usage for this agent and its descendant agents across native conversations. Transferred historical receipts are counted once. Estimates preserve their original units and pricing basis.',
+        keywords: ['子代理用量','原生子 Agent 用量','agent 累计用量'],
+        description: 'Read recorded usage for this agent and its descendant agents across native conversations, including new requests from verified native children in the same Engine. Transferred historical receipts are counted once. Estimates preserve their original units and pricing basis.',
         response: {usage:'{total_tokens: number | null, costs: AgentCostEstimate[], complete: boolean} | null'},
         errors: {404:'Session not found or not accessible'},
       },

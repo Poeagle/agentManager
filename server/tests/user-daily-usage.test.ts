@@ -1,6 +1,8 @@
+import {refreshDailyStatistics} from '../src/db/statistics-daily.js';
+import {readTabUsage} from '../src/services/session-tab-usage.js';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
+import { appendFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import Fastify from 'fastify';
 import websocket from '@fastify/websocket';
@@ -15,7 +17,7 @@ import { updateAgentManagement } from '../src/services/agents/management-store.j
 import { sessionAgentContext } from '../src/services/agents/session.js';
 import { broadcastEphemeral } from '../src/services/event-store.js';
 import { getSession } from '../src/services/session-manager.js';
-import { recordSessionBinding, stopSessionStatistics, updateSessionFacts } from '../src/services/session-statistics.js';
+import { collectSessionStatisticsInventory, recordSessionBinding, stopSessionStatistics, updateSessionFacts } from '../src/services/session-statistics.js';
 import { readDailyUserUsage } from '../src/services/user-daily-usage.js';
 import { initAccountUsage } from '../src/services/agents/codex/account-usage.js';
 import * as usageReports from '../src/services/agents/codex/usage-reports.js';
@@ -324,7 +326,7 @@ it('shows only the signed-in user’s recorded use per permitted Engine, includi
   }
 });
 
-it.each(['codex','claude'])('publishes committed %s usage once to the signed-in owner and serves their summary', async agent => {
+it.each(['codex','claude','native child'])('publishes committed %s usage once to the signed-in owner and serves their summary', async agent => {
   const app = Fastify();
   const sockets: WebSocket[] = [];
   try {
@@ -343,7 +345,7 @@ it.each(['codex','claude'])('publishes committed %s usage once to the signed-in 
       return types;
     }
     const ownerEvents = await connect(owner), otherEvents = await connect(other);
-    const current = tab('tab', 'native', owner, agent);
+    const current = tab('tab', 'native', owner, agent === 'native child' ? 'codex' : agent);
     const now = new Date().toISOString();
     const path = join(fixture.dir, 'native.jsonl');
     const records = agent === 'codex' ? [
@@ -358,6 +360,17 @@ it.each(['codex','claude'])('publishes committed %s usage once to the signed-in 
     ];
     await writeFile(path, records.map(record => JSON.stringify(record)).join('\n')+'\n');
     const context = sessionAgentContext(current);
+    if (agent === 'native child') {
+      const header = {id:'spawn',parent_thread_id:'native',source:{subagent:{thread_spawn:{parent_thread_id:'native'}}},
+        forked_from_id:'native',subagent_history_start_ordinal:2,timestamp:new Date(Date.now()-1000).toISOString()};
+      await writeFile(path,[
+        {type:'session_meta',payload:header},{type:'session_meta',payload:{id:'native'}},
+        {type:'event_msg',payload:{type:'task_started',turn_id:'turn'}},
+        {type:'token_usage_record',payload:{response_id:'request',turn_id:'turn',model:'gpt-6.2-sol',
+          usage:{input_tokens:100_000,cached_input_tokens:20_000,output_tokens:10_000,total_tokens:110_000}}},
+      ].map((row,ordinal)=>JSON.stringify({...row,ordinal,timestamp:now})).join('\n')+'\n');
+      context.nativeId='spawn';
+    }
     await updateSessionFacts(context, path);
     await updateSessionFacts(context, path);
     broadcastEphemeral({type:'test.barrier'});
@@ -370,7 +383,7 @@ it.each(['codex','claude'])('publishes committed %s usage once to the signed-in 
     expect(own.statusCode).toBe(200);
     expect(own.headers['cache-control']).toBe('private, no-store');
     expect(own.json()).toMatchObject({usage:{requests:1,tokens:{total_tokens:110_000}}});
-    if (agent === 'codex') expect(own.json().estimated_credits).toBeGreaterThan(0);
+    if (agent !== 'claude') expect(own.json().estimated_credits).toBeGreaterThan(0);
     else expect(own.json().estimated_credits).toBeNull();
     expect((await app.inject({url:endpoint+'&user_id='+owner,headers:headers(other)})).json().usage.requests).toBe(0);
     expect((await app.inject({url:endpoint})).statusCode).toBe(401);
@@ -437,4 +450,99 @@ it('upgrades an existing v41 daily table without charging inherited receipts or 
  expect(report.usage.requests).toBe(17);
  expect(refreshDailyStatistics(db)).toBe(1);
  expect(await readDailyUserUsage(owner,'UTC',{now:Date.parse(at)})).toEqual(report);
+});
+
+// Native children are not platform tabs. Codex embeds the parent header and
+// re-stamps the copied prefix, so timestamps alone cannot separate the two.
+async function childLog(id:string, parent:string, options:{environment?:string; header?:object; append?:boolean}={}) {
+  const context = {nativeId:id,projectPath:null,session:{agent_id:'codex',agent_environment_id:options.environment??'native'}};
+  const file=join(fixture.dir,id+'.jsonl');
+  const row=(ordinal:number,type:string,payload:object)=>JSON.stringify({
+    ordinal,type,payload,timestamp:'2026-12-23T01:32:00.000Z',
+  })+'\n';
+  const request=(ordinal:number,key:string)=>row(ordinal,'token_usage_record',{
+    response_id:key,turn_id:'turn',model:'gpt-6.2-sol',service_tier:'default',
+    usage:{input_tokens:90,cached_input_tokens:80,output_tokens:10,reasoning_output_tokens:1,total_tokens:100},
+  });
+  const content=row(0,'session_meta',{id,timestamp:'2026-12-23T01:31:00Z',parent_thread_id:parent,
+    forked_from_id:parent,source:{subagent:{thread_spawn:{parent_thread_id:parent}}},subagent_history_start_ordinal:3,
+    ...options.header})+row(1,'session_meta',{id:parent})+request(2,'copied')+
+    row(3,'event_msg',{type:'task_started',turn_id:'turn'})+request(4,id);
+  await writeFile(file,content);
+  await updateSessionFacts(context,file);
+  if(options.append){
+    await appendFile(file,request(5,id)+request(6,id+'-next'));
+    await updateSessionFacts(context,file);
+  }
+  await updateSessionFacts(context,file);
+  return {context,file};
+}
+const childDay={now:Date.parse('2026-12-23T04:00:00Z'),groupBy:'project',admin:true} as const;
+
+it('counts only the new receipts of native children after a copied parent header, append and replay',async()=>{
+  const root=tab('parent','root',owner);
+  recordSessionBinding(root,'root',null);
+  const rootFile=join(fixture.dir,'root.jsonl');
+  await writeFile(rootFile,JSON.stringify({type:'session_meta',payload:{id:'root'}})+'\n');
+  const rootContext=sessionAgentContext(root);
+  await updateSessionFacts(rootContext,rootFile);
+  const {context,file}=await childLog('first','root',{append:true});
+  const db=getDb();
+  const read=()=>readDailyUserUsage(owner,'UTC',childDay);
+  const check=async()=>{
+    const result=await read();
+    expect(result.usage).toMatchObject({requests:2,tokens:{total_tokens:200,cached_input_tokens:160}});
+    expect(result.usage.cost?.amount).toBeGreaterThan(0);
+    expect(readTabUsage(root)).toMatchObject({total_tokens:200});
+    const engine=await readDailyUserUsage(owner,'UTC',{...childDay,groupBy:'engine'});
+    expect(engine.breakdown?.rows.find(row=>row.key==='native')?.children).toMatchObject([{key:'one',usage:{requests:2}}]);
+    expect(result.breakdown?.rows).toMatchObject([{key:'one',usage:{requests:2}}]);
+    expect(result.reconciliation).toMatchObject({assigned:2,unassigned:0,inherited:1,missing_project:0});
+    expect((await readDailyUserUsage(other,'UTC',childDay)).usage.requests).toBe(0);
+  };
+  await check();
+  // Previously checkpointed with every child receipt incorrectly marked inherited.
+  db.prepare('UPDATE statistics_receipts SET inherited=1 WHERE source=?').run(factId('codex','native','first'));
+  db.prepare('UPDATE session_statistics_sources SET codec_version=709').run();
+  db.prepare('DELETE FROM statistics_native_parents').run();
+  refreshDailyStatistics(db);
+  expect((await read()).usage.requests).toBe(0);
+  const {getAgent}=await import('../src/services/agents/index.js');
+  const codex=vi.spyOn(getAgent('codex').statistics.facts!,'discover').mockImplementation(async function*(){
+    yield {context:rootContext,path:rootFile};
+    yield {context,path:file};
+  });
+  const claude=vi.spyOn(getAgent('claude').statistics.facts!,'discover').mockImplementation(async function*(){});
+  try {
+    const sweep=()=>collectSessionStatisticsInventory(new AbortController().signal);
+    expect((await sweep()).codex).toMatchObject({checked:2,changed:1,failed:0});
+    expect((await sweep()).codex).toMatchObject({checked:2,changed:0,bytes:0});
+  } finally { codex.mockRestore(); claude.mockRestore(); }
+  refreshDailyStatistics(db);
+  await check();
+  const {retainTabUsage}=await import('../src/services/session-tab-usage.js');
+  retainTabUsage(root);
+  db.prepare("UPDATE sessions SET native_session_id='new' WHERE id='parent'").run();
+  await check();
+});
+
+it('resolves nested native children and late bindings without treating ordinary forks as children',async()=>{
+  await childLog('grandchild','child');
+  await childLog('child','root');
+  await childLog('fork','root',{header:{source:'vscode'}});
+  await childLog('conflict','root',{header:{parent_thread_id:'different'}});
+  await childLog('elsewhere','root',{environment:'account:other'});
+  await childLog('loop-a','loop-b');
+  await childLog('loop-b','loop-a');
+  const read=()=>readDailyUserUsage(owner,'UTC',childDay);
+  expect((await read()).usage.requests).toBe(0);
+  const session=tab('parent','root',owner);
+  recordSessionBinding(session,'root',null);
+  expect((await read()).usage.requests).toBe(2);
+  expect(readTabUsage(session)).toMatchObject({total_tokens:200});
+  const independent=tab('separate','child',other,'codex','second');
+  recordSessionBinding(independent,'child',null);
+  expect(readTabUsage(session)).toBeNull();
+  expect((await read()).usage.requests).toBe(0);
+  expect((await readDailyUserUsage(other,'UTC',childDay)).breakdown?.rows).toMatchObject([{key:'second',usage:{requests:2}}]);
 });

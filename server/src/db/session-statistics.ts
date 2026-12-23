@@ -26,6 +26,12 @@ export function migrateSessionStatistics(db: Database.Database, backfillTabUsage
   `);
   installStatisticsStorage(db);
   db.exec(`
+    CREATE TABLE IF NOT EXISTS statistics_native_parents (
+      source TEXT PRIMARY KEY REFERENCES session_statistics_sources(source) ON DELETE CASCADE,
+      parent_source TEXT NOT NULL, parent_native_id TEXT NOT NULL,
+      CHECK(source<>parent_source)
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS statistics_native_children ON statistics_native_parents(parent_source);
     CREATE INDEX IF NOT EXISTS session_statistics_source_scope ON session_statistics_sources(agent,environment,native_id);
     CREATE INDEX IF NOT EXISTS session_statistics_timeline ON statistics_messages(source, position);
     CREATE INDEX IF NOT EXISTS session_statistics_live ON statistics_messages(source, revision, position);

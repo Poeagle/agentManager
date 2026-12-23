@@ -274,6 +274,19 @@ test('daily use groups in a centered dialog and updates from another project', a
   const apiDb = new Database(join(root, 'agentmanager.db'));
   try {
     registerStatisticsCodec(apiDb);
+    // An unopened native child has no platform tab. Only its own receipt
+    // contributes to the parent project in the shared daily usage dialog.
+    const parent=apiDb.prepare("SELECT source FROM session_statistics_sources WHERE native_id=?").get(other.native);
+    apiDb.prepare(`INSERT INTO session_statistics_sources
+      VALUES('child-source','codex','child-thread','native',100,'file',0,0,'','','',0,1,1,'null','{}','{}')`).run();
+    apiDb.prepare("INSERT INTO statistics_native_parents VALUES('child-source',?,?)").run(parent.source,other.native);
+    for(const inherited of [true,false]){
+      const id=inherited?'copied-receipt':'new-receipt';
+      apiDb.prepare(`INSERT INTO session_statistics_requests VALUES('child-source',?,'generation',0,NULL,1,?)`)
+        .run(id,JSON.stringify({id,inherited,at:new Date().toISOString(),dimensions:{model:'gpt-6.2-sol'},
+          tokens:{input_tokens:1000,cached_input_tokens:100,output_tokens:200,reasoning_output_tokens:20,total_tokens:1200},
+          cost:{unit:'USD',basis:'public_usd_reference',amount:0.25,complete:true}}));
+    }
     apiDb.prepare(`INSERT INTO settings(key,value) VALUES('agent_management_claude',?)
       ON CONFLICT(key) DO UPDATE SET value=json_insert(settings.value, '$.providers[#]', json_extract(excluded.value, '$.providers[0]'))`).run(JSON.stringify({
       defaults:{},providers:[{id:'gateway-usage',name:'Claude Gateway',kind:'anthropic-compatible',enabled:true,fields:{}}],
@@ -332,9 +345,10 @@ test('daily use groups in a centered dialog and updates from another project', a
     await expect(claude).toContainText('702,960');
     await expect(claude.getByRole('cell',{name:'0.04',exact:true})).toBeVisible();
     await expect(channelTable.getByText('未归属 Engine')).toHaveCount(0);
-    await expect(channelTable.getByRole('row',{name:nativeName}).getByRole('cell',{name:'0.86 (1.9%)',exact:true})).toBeVisible();
+    await expect(channelTable.getByRole('row',{name:nativeName}).getByRole('cell',{name:'1.11 (1.9%)',exact:true})).toBeVisible();
     await channelTable.getByRole('button',{name:`展开 ${nativeName}`,exact:true}).click();
-    await expect(channelTable.getByRole('row',{name:/Background work/}).getByRole('cell',{name:'0.06 (0.13%)',exact:true})).toBeVisible();
+    await expect(channelTable.getByRole('row',{name:/Background work/})).toContainText('34,200');
+    await expect(channelTable.getByRole('row',{name:/Background work/}).getByRole('cell',{name:'0.31 (0.13%)',exact:true})).toBeVisible();
     await expect.poll(() => dialog.evaluate(node => {
       const bounds = node.getBoundingClientRect();
       return bounds.left >= 0 && bounds.right <= innerWidth;

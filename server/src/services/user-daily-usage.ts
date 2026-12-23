@@ -1,3 +1,4 @@
+import {nativeUsageRoots} from './native-usage.js';
 import { dailyFacts, dayRange } from './daily-usage-facts.js';
 import { usageRequestKey } from './agents/codex/usage-storage.js';
 import type Database from 'better-sqlite3';
@@ -64,14 +65,23 @@ const amount = "r.amount";
 const reference = `${unit}='USD' AND r.basis='public_usd_reference'`;
 const creditReceipt = `${unit}='credits' OR (${reference})`;
 const receiptUsage = "tab_usage_aggregate(json_set(r.fact,'$.report_tools',r.tool_calls),r.requests,r.tool_rounds)";
+// Keep the original source for receipt joins, resolve only the binding through
+// the ancestor. Both the admin audit and the user's totals use this mapping.
+const dailyBindings = `${nativeUsageRoots}, origins AS (
+    SELECT s.source AS receipt_source, s.native_id AS receipt_native_id, s.agent, s.environment,
+      coalesce(r.root,s.source) AS source, coalesce(r.root_id,s.native_id) AS native_id
+    FROM today JOIN session_statistics_sources s USING(source) LEFT JOIN native_roots r USING(source)
+  ), bindings AS MATERIALIZED (
+    SELECT n.*, ${sourceOwner} AS binding_owner, ${firstBinding('fact')} AS binding FROM origins n
+  )`;
 const ownedToday = `
   WITH today AS MATERIALIZED (
     SELECT DISTINCT source FROM statistics_daily
     WHERE day BETWEEN CAST(@start/86400000 AS INTEGER) AND CAST((@end-1)/86400000 AS INTEGER) AND last_ms>=@start AND first_ms<@end
     UNION SELECT source FROM statistics_day_changes WHERE day ${dayRange}
   ),
-  owned AS MATERIALIZED (
-    SELECT n.source,n.agent,n.environment,n.native_id FROM today JOIN session_statistics_sources n USING(source) WHERE ${sourceOwner}=@owner
+  ${dailyBindings}, owned AS MATERIALIZED (
+    SELECT receipt_source AS source,agent,environment,receipt_native_id AS native_id FROM bindings WHERE binding_owner=@owner
   )
 `;
 const usageTotals = `
@@ -150,11 +160,10 @@ function readBreakdown(db: Database.Database, params: {owner:string;start:number
   const [first, second, third] = order;
   const allowedProjects = [...userProjectIds(params.owner)];
   const engineNames = new Map(engines.map(row => [row.environment_id, row]));
-  const rows = db.prepare(`${attributedToday}, bindings AS (
-    SELECT n.*, ${firstBinding('fact')} AS binding FROM engine_sources n
-  ), source_projects AS MATERIALIZED (
-    SELECT source, ${sourceProject('@owner')} AS project, agent, environment, native_id, engine
+  const rows = db.prepare(`${attributedToday}, source_projects AS MATERIALIZED (
+    SELECT receipt_source AS source, ${sourceProject('@owner')} AS project, b.agent, b.environment, receipt_native_id AS native_id, engine
     FROM (SELECT *, json_extract(binding,'$.platform_session_id') AS binding_tab FROM bindings) b
+    JOIN engine_sources e ON e.source=b.receipt_source
   )${dailyFacts(true)}, receipts AS (
     SELECT r.requests,r.tool_rounds,r.fact,r.tool_calls,r.unit,r.amount,r.basis,r.complete,COALESCE(p.project, ${codexLedgerProject(db)}) AS project,
       p.engine
@@ -196,14 +205,11 @@ function readBreakdown(db: Database.Database, params: {owner:string;start:number
 }
 
 function readReconciliation(db: Database.Database, params:{start:number;end:number}){
-  return db.prepare(`WITH active AS MATERIALIZED (
+  return db.prepare(`WITH today AS MATERIALIZED (
     SELECT source FROM statistics_daily WHERE day ${dayRange} AND last_ms>=@start AND first_ms<@end
     UNION SELECT source FROM statistics_day_changes WHERE day ${dayRange}
-  ), bindings AS MATERIALIZED (
-    SELECT n.source,n.agent,n.environment,n.native_id,${sourceOwner} binding_owner,${firstBinding('fact')} binding
-    FROM active JOIN session_statistics_sources n USING(source)
-  ), attributed AS MATERIALIZED (
-    SELECT b.*,${sourceProject('b.binding_owner')} project FROM
+  ), ${dailyBindings}, attributed AS MATERIALIZED (
+    SELECT receipt_source AS source,agent,binding_owner,${sourceProject('b.binding_owner')} project FROM
       (SELECT *,json_extract(binding,'$.platform_session_id') binding_tab FROM bindings) b
   ), matches AS (
     SELECT count(binding_owner) assigned,count(*)-count(binding_owner) unbound,
@@ -267,7 +273,12 @@ export async function readDailyUserUsage(owner: string, timezone: string, {now =
 export const dailyUsageEvent = 'user.daily-usage';
 
 export function notifyDailyUserUsage(db: Database.Database, source: string) {
-  const row = db.prepare(`SELECT ${sourceOwner} AS owner FROM session_statistics_sources n WHERE source=?`)
-    .get(source) as {owner:string|null}|undefined;
+  // A binding can arrive after the child receipts and before the parent's
+  // rollout. Resolve the root even when it has no projected rows of its own.
+  const row = db.prepare(`WITH today(source) AS (
+      SELECT @source UNION SELECT source FROM statistics_native_parents WHERE parent_source=@source
+    ), ${dailyBindings}
+    SELECT binding_owner AS owner FROM bindings WHERE (receipt_source=@source OR source=@source) AND binding_owner IS NOT NULL LIMIT 1`)
+    .get({source}) as {owner:string|null}|undefined;
   if (row?.owner) broadcastEphemeral({type:dailyUsageEvent, data:{user_id:row.owner}});
 }

@@ -340,6 +340,19 @@ it('schedules one pass every five minutes without batch loops',async()=>{
  await vi.advanceTimersByTimeAsync(1);expect(localCommandInput).toHaveBeenCalledTimes(2);expect(JSON.parse(vi.mocked(localCommandInput).mock.calls[1][1]).mode).toBe('daily');expect(quotaRequest.mock.calls.filter(([method])=>method==='account/rateLimits/read')).toHaveLength(2);
  const {readUsageCsv}=await import('../src/services/agents/codex/usage-csv.js');expect(readUsageCsv('native')?.quota).toHaveLength(2);
 });
+it('continues limited inventory pages without accelerating quota or account collection',async()=>{
+ vi.useFakeTimers();
+ respond([]);
+ vi.spyOn(stream,'withCodexConnection').mockImplementation(async callback=>callback(async()=>({})));
+ const inventory=vi.fn().mockResolvedValueOnce({codex:{limited:true}}).mockResolvedValue({codex:{limited:false}});
+ startAccountUsage(undefined,inventory);
+ await vi.advanceTimersByTimeAsync(10_000);
+ expect(inventory).toHaveBeenCalledTimes(2);
+ expect(localCommandInput).toHaveBeenCalledTimes(1);
+ await stopAccountUsage();
+ await vi.advanceTimersByTimeAsync(300_000);
+ expect(inventory).toHaveBeenCalledTimes(2);
+});
 it('refreshes every enabled account while an earlier account is still scanning usage', async () => {
  vi.useFakeTimers();
  const account = 'account:second';

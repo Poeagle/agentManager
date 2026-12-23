@@ -267,6 +267,7 @@ async function scan(source: Source, context: AgentContext, path: string,sweep?:S
         // Keep already observed receipts for lifetime consumption. Mutable
         // view projections are rebuilt from the new source generation.
         if (old) {
+          db.prepare('DELETE FROM statistics_native_parents WHERE source=?').run(key);
           for (const table of ['items','identities','models','cache_drops'])
             db.prepare(`DELETE FROM session_statistics_${table} WHERE source=?`).run(key);
         } else {
@@ -294,6 +295,10 @@ async function scan(source: Source, context: AgentContext, path: string,sweep?:S
         }
         const decoded = codec.decode(parsed, {offset: record.offset, at: factTime(parsed.timestamp), context}, adapterState);
         adapterState = decoded.state;
+        if (record.offset === 0 && decoded.usageParentId && decoded.usageParentId !== id) {
+          const parent = factId(source.agent, source.environment, decoded.usageParentId);
+          db.prepare('INSERT INTO statistics_native_parents VALUES(?,?,?)').run(key,parent,decoded.usageParentId);
+        }
         for (const fact of decoded.facts) projection.accept(fact, fact.source_offset ?? record.offset);
       }
       sink.flush();
@@ -391,6 +396,7 @@ export async function collectSessionStatisticsInventory(signal: AbortSignal) {
   const results:Record<string,Sweep>={};
   const agents=agentDescriptors();
   const db=getDb();
+  const upgrade=db.prepare('UPDATE session_statistics_sources SET codec_version=? WHERE source=? AND codec_version=?');
   const checkpoint=db.prepare('SELECT codec_version,file_id,stamp,length,caught_up FROM session_statistics_sources WHERE source=?');
   for (const {id} of agents) {
     const codec=getAgent(id).statistics.facts;
@@ -400,13 +406,13 @@ export async function collectSessionStatisticsInventory(signal: AbortSignal) {
     inventory.set(id,state);
     const sweep:Sweep=results[id]={checked:0,changed:0,failed:0,limited:true,bytes:0};
     const deadline=Date.now()+Math.floor(15_000/agents.length);
-    const queued=[...state.pending.values()].slice(0,1);
+    const queued=[...state.pending.values()];
     const visited=new Set<string>();
     try {
       state.iterator??=codec.discover()[Symbol.asyncIterator]();
       while (!signal.aborted && Date.now()<deadline && sweep.checked<400 && sweep.bytes<4*BATCH) {
         const next=queued.length?{value:queued.shift(),done:false}:await state.iterator.next();
-        if (next.done) {state.iterator=undefined;sweep.limited=false;break;}
+        if (next.done) {state.iterator=undefined;sweep.limited=state.pending.size>0;break;}
         const file=next.value;
         if (!file) break;
         if (visited.has(file.path)) continue;
@@ -419,16 +425,22 @@ export async function collectSessionStatisticsInventory(signal: AbortSignal) {
           const stat=await lstat(file.path);
           if(!stat.isFile())continue;
           const old=checkpoint.get(source.key) as SourceRow|undefined;
-          if(old?.caught_up && old.codec_version===checkpointVersion(codec) && old.length===stat.size &&
-            old.file_id===json([stat.dev,stat.ino]) && old.stamp===json([stat.mtimeMs,stat.ctimeMs]))continue;
+          const unchanged=old?.caught_up && old.length===stat.size &&
+            old.file_id===json([stat.dev,stat.ino]) && old.stamp===json([stat.mtimeMs,stat.ctimeMs]);
+          if(unchanged && old.codec_version===checkpointVersion(codec))continue;
           if(codec.acceptInventoryFile && !codec.acceptInventoryFile(file.path))continue;
+          if(unchanged && old.codec_version%100===CHECKPOINT_PROJECTION_VERSION &&
+              codec.canReuseCheckpoint?.(Math.floor(old.codec_version/100),file.path)){
+            upgrade.run(checkpointVersion(codec),source.key,old.codec_version);
+            continue;
+          }
           sweep.changed++;
           await updateSessionFacts(file.context,file.path,false,sweep);
           if(!(checkpoint.get(source.key) as SourceRow|undefined)?.caught_up && state.pending.size<128)
             state.pending.set(file.path,file);
         } catch { sweep.failed++; }
       }
-    } catch { state.iterator=undefined;sweep.failed++; }
+    } catch { state.iterator=undefined;sweep.limited=false;sweep.failed++; }
     if(signal.aborted)break;
     state.busy ||= !!(sweep.changed || sweep.failed || state.pending.size);
     if(!sweep.limited){
@@ -923,7 +935,8 @@ export function recordSessionBinding(session: AgentSession, nativeId: string, pr
     ...(previous ? {related_native_id: previous} : {}),
   };
   insertPlatformFact(source, fact);
-  if (rowFor(source)) notifyDailyUserUsage(source.db, source.key);
+  if (rowFor(source) || source.db.prepare('SELECT 1 FROM statistics_native_parents WHERE parent_source=?').get(source.key))
+    notifyDailyUserUsage(source.db, source.key);
 }
 
 function insertPlatformFact(source: Source, fact: SessionLifecycleFact) {

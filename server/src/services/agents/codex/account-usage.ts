@@ -6,7 +6,7 @@ import {getDb} from '../../../db/index.js';
 import {openUsageReplay,ReplayFailure} from './usage-replay.js';
 import {annotateUsageIssues,assertUsageRebuildPreserves,RetainedUsage} from './usage-rule-guard.js';
 // Increment when persisted interpretation of native usage records changes.
-export const USAGE_RULE_VERSION=7;
+export const USAGE_RULE_VERSION=8;
 import {quotaSamples} from './account-status.js';
 import {allocateQuota} from './quota-allocation.js';
 import {quotaHours} from './quota-periods.js';

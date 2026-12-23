@@ -99,7 +99,7 @@ agent 创建者和管理员可在其现有权限范围内管理链接。工具�
 
 ## 今日用量
 
-网页对话阅读工具栏通过 `GET /api/auth/me/daily-usage` 读取当前用户在 IANA 时区中的当日汇总。只计入本人原始请求，排除继承记录。居中明细窗口使用 `group_by=model|project|engine` 获取三个层级的用量和按币种计价。历史归属优先使用原始绑定，归属缺失或访问权失效时计入未归属分组。`include_engines=true` 继续提供已授权 Engine 的平面汇总。订阅 Credits 按参考 USD 显示，单个 Engine 的预计周额度耗用按当天观察值及用户金额占比分摊。用户拥有多个订阅 Engine 的当日请求时，摘要的额度百分比为空。Engine 行的当前余额复用 Provider 的周额度或 API 钱包读数及其权限。仅向该用户的浏览器连接发布 `user.daily-usage` 更新通知。 [接口与界面入口](../server/src/data/agent-skills/agent-docs/references/usage.md#今日用量)
+网页对话阅读工具栏通过 `GET /api/auth/me/daily-usage` 读取当前用户在 IANA 时区中的当日汇总。计入本人原始请求和同一 Engine 内可追溯到本人绑定的原生子代理新增请求，排除继承记录。查询单个 agent 及下属累计用量使用 `GET /api/sessions/:id/tab-usage`，包含已确认的原生子代理。居中明细窗口使用 `group_by=model|project|engine` 获取三个层级的用量和按币种计价。历史归属优先使用原始绑定，归属缺失或访问权失效时计入未归属分组。`include_engines=true` 继续提供已授权 Engine 的平面汇总。订阅 Credits 按参考 USD 显示，单个 Engine 的预计周额度耗用按当天观察值及用户金额占比分摊。用户拥有多个订阅 Engine 的当日请求时，摘要的额度百分比为空。Engine 行的当前余额复用 Provider 的周额度或 API 钱包读数及其权限。仅向该用户的浏览器连接发布 `user.daily-usage` 更新通知。 [接口与界面入口](../server/src/data/agent-skills/agent-docs/references/usage.md#今日用量)
 
 ## 图表与表格导出
 

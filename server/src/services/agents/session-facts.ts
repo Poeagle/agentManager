@@ -88,12 +88,16 @@ export interface AgentSessionFactsPort {
   decode(record: Record<string, any>, location: NativeFactLocation, prior: unknown): {
     state: unknown;
     facts: NativeSessionFact[];
+    /** Verified native spawn, for usage only. Ordinary forks never confer ownership. */
+    usageParentId?: string;
   };
   /** Oversized records are skipped without storing transcript contents. */
   oversized?(header: Buffer, context: AgentContext): NativeSessionFact[];
   /** Inventory of authorized local native sessions, including those without tabs. */
   discover?(): AsyncIterable<{ path: string; context: AgentContext } | null>;
   acceptInventoryFile?(path:string):boolean;
+  /** True only if the previous decoder would produce identical facts for this file. */
+  canReuseCheckpoint?(previousRevision:number, path:string):boolean;
   providerEnvironment?(environment:string):string;
   /** A provider may retain usage in its existing account ledger before deletion. */
   preserveAccountUsage?(context: AgentContext): Promise<void>;

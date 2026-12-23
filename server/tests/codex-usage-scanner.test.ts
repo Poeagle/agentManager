@@ -219,3 +219,16 @@ it('skips a legacy zero breakdown with a positive total on initial scan and repl
  expect(page.progress.issues).toEqual({invalid_counters:1});
  expect(page.candidates).toMatchObject([{tokens:{total_tokens:30}}]);
 });
+
+it('keeps the child identity and ordinal boundary across replayed headers and incremental collection',async()=>{
+ const row=(ordinal:number,type:string,payload:object)=>JSON.stringify({ordinal,type,payload,timestamp:'2026-01-02T12:00:01Z'})+'\n';
+ const receipt=(ordinal:number,id:string)=>row(ordinal,'token_usage_record',{response_id:id,usage:{total_tokens:100}});
+ const header=row(0,'session_meta',{id:'child',forked_from_id:'parent',parent_thread_id:'parent',cwd:'/child',
+   source:{subagent:{thread_spawn:{parent_thread_id:'parent'}}},subagent_history_start_ordinal:3,timestamp:'2026-01-02T12:00:00Z'});
+ await writeFile(file,header+row(1,'session_meta',{id:'parent',cwd:'/parent'})+receipt(2,'copy')+receipt(3,'new'));
+ const first=await scan('full','2026-01-02',{includeEvents:true,save_checkpoints:true});
+ expect(first.events).toMatchObject([{session:'child',cwd:'/child',tokens:{total_tokens:100}}]);
+ await appendFile(file,receipt(4,'next'));
+ const next=await scan('full','2026-01-02',{includeEvents:true,checkpoints:first.checkpoints});
+ expect(next.events).toMatchObject([{session:'child',cwd:'/child',tokens:{total_tokens:100}}]);
+});

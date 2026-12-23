@@ -172,6 +172,17 @@ def emit(candidate,echo=None):
  group['requests']+=1
  for k in fields:group['tokens'][k]=None if group['tokens'][k] is None or tokens[k] is None else group['tokens'][k]+tokens[k]
 
+def child_boundary(p):
+ source=p.get('source')
+ sub=source.get('subagent') if isinstance(source,dict) else None
+ spawn=sub.get('thread_spawn') if isinstance(sub,dict) else None
+ parent=spawn.get('parent_thread_id') if isinstance(spawn,dict) else None
+ boundary=p.get('subagent_history_start_ordinal')
+ if (isinstance(parent,str) and parent and parent!=p.get('id') and p.get('parent_thread_id') in (None,parent)
+     and p.get('forked_from_id') in (None,parent) and type(boundary)==int and 0<=boundary<=9007199254740991):
+  return boundary
+ return None
+
 def sampled(f,pos,length):
  cur=f.tell();f.seek(pos);buffer=f.read(length);f.seek(cur);return hashlib.sha256(buffer).hexdigest()
 def file_stamp(st):return (st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns)
@@ -179,6 +190,10 @@ def verified_scope(st,session):return [str(st.st_ctime_ns),o.get('checkpoint_ver
 for path,st in paths:
  size=st.st_size;identity=fingerprint([st.st_dev,st.st_ino]).hex()
  previous_file=saved.get(identity)
+ # Pre-v8 checkpoints could retain a copied parent's ID instead of the filename's child.
+ if previous_file and not previous_file.get('child_checked') and previous_file['settings'][8] and not path.name.lower().endswith(str(previous_file['settings'][8]).lower()+'.jsonl'):
+  previous_file=None
+ child_start=None
  if incremental and (read>=budget or page_full()):
   incomplete=True;more=True;break
  file_errors=errors;file_issues.clear()
@@ -199,6 +214,7 @@ for path,st in paths:
    appended=previous_file['length']<size and previous_file['head']==sampled(f,0,min(128,offset)) and previous_file['tail']==sampled(f,max(0,offset-128),min(128,offset))
    if unchanged or appended:
     cwd,model,tier,provider,previous,turn,after,inherited_ordinal,session,sent_primary,closed=previous_file['settings']
+    child_start=previous_file.get('child_start')
     recent=previous_file.get('recent',[])
     pending=previous_file.get('pending')
     carry(previous_file)
@@ -225,6 +241,8 @@ for path,st in paths:
    try:
     r=json.loads(line);p=r.get('payload') or {};kind=r.get('type')
     if kind=='session_meta':
+     if child_start is not None:continue
+     if position==0:child_start=child_boundary(p)
      session=p.get('id') if isinstance(p.get('id'),str) else None
      origin=origins.get(p.get('id')) or {}
      if origin.get('exclude') or '.agentmanager-imports' in path.relative_to(home).parts:closed=True;break
@@ -239,6 +257,9 @@ for path,st in paths:
       verified=False
       try:previous=inherited_snapshot(p['history_base'])
       except (OSError,ValueError,TypeError,KeyError):issue('lineage');closed=True;break
+    if child_start is not None and (kind=='token_usage_record' or kind=='event_msg' and p.get('type')=='token_count'):
+     if type(r.get('ordinal'))!=int:issue('unknown_fork');continue
+     if r['ordinal']<child_start:continue
     settings=p if kind in ['session_meta','turn_context'] else p.get('thread_settings') if kind=='event_msg' and p.get('type')=='thread_settings_applied' else None
     if isinstance(settings,dict):
      if isinstance(settings.get('cwd'),str):cwd=settings['cwd'][:4096]
@@ -294,6 +315,8 @@ for path,st in paths:
   if incremental or o.get('save_checkpoints') or target_candidates:
    offset=f.tell()
    checkpoints[identity]={'offset':offset,'length':size,'modified':str(st.st_mtime_ns),'head':sampled(f,0,min(128,offset)),'tail':sampled(f,max(0,offset-128),min(128,offset)),'eof':eof,'errors':errors-file_errors,'recent':recent,'settings':[cwd,model,tier,provider,previous,turn,after,inherited_ordinal,session,sent_primary,closed]}
+   checkpoints[identity]['child_checked']=True
+   if child_start is not None:checkpoints[identity]['child_start']=child_start
    if o.get('replay'):checkpoints[identity]['ctime']=str(st.st_ctime_ns)
    if o.get('replay') and previous_file and previous_file['offset']<=size and (unchanged or appended):checkpoints[identity]['resumed']=True
    if file_issues:checkpoints[identity]['issues']=dict(file_issues)
