@@ -23,6 +23,7 @@ let client: QueryClient;
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   vi.clearAllMocks();
+  vi.stubGlobal('open', vi.fn(() => ({ closed: false, location: { href: '' }, close: vi.fn() })));
 });
 
 const mount = (props: Partial<Parameters<typeof GrokSubscriptionLogin>[0]> = {}) => render(
@@ -31,7 +32,7 @@ const mount = (props: Partial<Parameters<typeof GrokSubscriptionLogin>[0]> = {})
   </QueryClientProvider>,
 );
 
-it('keeps login actions on one row and submits the pasted callback', async () => {
+it('opens the login page and completes without asking for provider fields', async () => {
   vi.mocked(api.agentManagement.startGrokSubscription).mockResolvedValue({
     authUrl: 'https://auth.x.ai/oauth2/authorize?state=s',
     sessionId: 'session-1',
@@ -44,23 +45,21 @@ it('keeps login actions on one row and submits the pasted callback', async () =>
     provider: null,
   });
   mount();
-  fireEvent.click(screen.getByRole('button', { name: '用 Grok 订阅登录' }));
-  expect(screen.getByRole('region', { name: 'Grok 订阅登录' })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '生成登录链接' }));
+  expect(screen.queryByLabelText('Grok Provider ID')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '打开登录页' }));
   const callback = await screen.findByLabelText('Grok 回调地址');
-  expect(callback.closest('.grok-subscription-login-row')).toContainElement(screen.getByRole('link', { name: /打开登录页/ }));
+  expect(callback).toBeEnabled();
   fireEvent.change(callback, { target: { value: 'http://127.0.0.1:56121/callback?code=abc&state=s' } });
   fireEvent.click(screen.getByRole('button', { name: '完成登录' }));
   await waitFor(() => expect(api.agentManagement.completeGrokSubscription).toHaveBeenCalledWith('codex', {
     sessionId: 'session-1',
     callback: 'http://127.0.0.1:56121/callback?code=abc&state=s',
-    providerId: 'grok',
-    name: 'Grok',
   }));
   expect(await screen.findByRole('status')).toHaveTextContent('已接入 user@example.com');
 });
 
-it('disables subscription login when the provider form is read only', () => {
+it('keeps the callback disabled until a login page exists', () => {
   mount({ readOnly: true, providerId: 'grok' });
-  expect(screen.getByRole('button', { name: '重新登录 Grok 订阅' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: '打开登录页' })).toBeDisabled();
+  expect(screen.getByLabelText('Grok 回调地址')).toBeDisabled();
 });

@@ -6,6 +6,8 @@ import {
   deleteGrokCredential,
   exchangeGrokCallback,
   grokCliIdentityHeaders,
+  grokProviderName,
+  nextGrokProviderId,
   grokCredentialKey,
   grokRedirectUri,
   grokSubscriptionUpstream,
@@ -145,4 +147,11 @@ it('rejects a callback that does not match the login session', async () => {
     callback: `${grokRedirectUri}?code=code-1&state=other`,
     fetchImpl: vi.fn(),
   })).rejects.toThrow('回调 state 与本次登录不一致');
+});
+
+it('allocates the next unused Grok provider id', () => {
+  expect(nextGrokProviderId([])).toBe('grok');
+  expect(nextGrokProviderId(['grok', 'other'])).toBe('grok-2');
+  expect(grokProviderName('grok')).toBe('Grok');
+  expect(grokProviderName('grok-2')).toBe('Grok 2');
 });

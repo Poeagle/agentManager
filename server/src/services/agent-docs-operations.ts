@@ -172,7 +172,7 @@ const entries = [
     ['POST /api/agent-management/:agentId/action', '执行 Agent 运行时管理动作', 'Body: action'],
     ['POST /api/agent-management/:agentId/providers', '添加 Agent Provider', 'Body: id?, name?, kind?, enabled?, apiKey?, fields?'],
     ['POST /api/agent-management/:agentId/grok-subscription/start', '生成 Grok 订阅登录链接。浏览器确认后由用户把回调地址贴回平台', 'Codex only. Returns authUrl, sessionId, state. Does not return tokens.', 'user'],
-    ['POST /api/agent-management/:agentId/grok-subscription/complete', '用用户粘贴的 Grok 回调地址完成订阅登录并保存 Provider', 'Body: sessionId, callback, providerId?, name?. Requires settings write. Browser login stays with the user.', 'user'],
+    ['POST /api/agent-management/:agentId/grok-subscription/complete', '用用户粘贴的 Grok 回调地址完成订阅登录并保存 Provider', 'Body: sessionId, callback, providerId?, name?. Omitted providerId allocates grok, then grok-2. Requires settings write. Browser login stays with the user.', 'user'],
     ['PUT /api/agent-management/:agentId/providers/:providerId', '修改 Agent Provider 和原生 Codex API 模型目录', 'Body: name?, kind?, enabled?, apiKey?, fields? (models, availableModels, defaultModel, modelContextOverrides, modelImageOverrides). Codex native 账号模式模型只读，API 模式保存目录并重启 Engine。'],
     ['GET /api/agent-management/:agentId/providers/:providerId', '读取指定 Agent Provider 配置与 Engine 连接状态，Codex Engine 通过初始化握手确认就绪'],
     ['PUT /api/agent-management/:agentId/providers/:providerId/update-stream', '更新 Agent Provider 并读取进度流', 'Body: name?, kind?, enabled?, apiKey?, fields?. 与 PUT Provider 的模型目录和认证模式限制一致。', 'http'],

@@ -694,6 +694,7 @@ function managedProviderState(provider: StoredProvider): AgentProviderState {
     authentication: {
       status: effectiveApiKey ? 'authenticated' : 'missing',
       method: grokSubscription ? (grokEmail ? `Grok 订阅 · ${grokEmail}` : 'Grok 订阅') : storedApiKey ? '加密 API Key' : environmentApiKey || '缺少认证',
+      ...(grokSubscription ? { mode: 'grok' as const } : {}),
     },
     models: listField(provider, 'models'),
     defaultModel: stringField(provider, 'defaultModel') || null,

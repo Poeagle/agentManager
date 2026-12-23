@@ -18,7 +18,7 @@ import {withTerminalInput} from '../services/agents/terminal-input.js';
 import {withConversationInput} from '../services/conversation-input-queue.js';
 import {observeAgentConversation} from '../services/agents/host.js';
 import {readModelPreference,saveModelPreference,modelPreferenceSubmittedAt,inPlaceControlUpdate,mergeExecutionSettings} from '../services/agents/model-preferences.js';
-import { connectGrokProvider, startGrokOAuth } from '../services/agents/codex/grok-subscription.js';
+import { connectGrokProvider, grokProviderName, nextGrokProviderId, startGrokOAuth } from '../services/agents/codex/grok-subscription.js';
 import { readAgentManagement } from '../services/agents/management-store.js';
 import {agentForSession,agentDescriptors,getAgent} from '../services/agents/index.js';
 import {readAgentModelCatalog} from '../services/agents/model-catalog.js';
@@ -1345,14 +1345,15 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
   app.post<{Params:{agentId:string};Body:{sessionId?:string;callback?:string;providerId?:string;name?:string}}>('/agent-management/:agentId/grok-subscription/complete', async (req, reply) => {
     if (!requirePermission(req, reply, 'settings', 'write')) return;
     if (req.params.agentId !== 'codex') return reply.code(409).send({ error: '只有 Codex Provider 支持 Grok 订阅登录' });
-    const providerId = req.body?.providerId?.trim() || 'grok';
+    const requestedId = req.body?.providerId?.trim() || '';
+    const providerId = requestedId || nextGrokProviderId(readAgentManagement('codex').providers.map(item => item.id));
     const management = getAgent('codex').management;
     try {
       const result = await connectGrokProvider({
         sessionId: req.body?.sessionId ?? '',
         callback: req.body?.callback ?? '',
         providerId,
-        name: req.body?.name,
+        name: req.body?.name?.trim() || (requestedId ? undefined : grokProviderName(providerId)),
         writer: {
           exists: readAgentManagement('codex').providers.some(item => item.id === providerId),
           persisted: () => readAgentManagement('codex').providers.some(item => item.id === providerId),

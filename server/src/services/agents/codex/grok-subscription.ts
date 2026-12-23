@@ -335,12 +335,12 @@ export async function connectGrokProvider(input: {
     defaultModel: models[0],
     codexHome: `~/.codex-agentmanager/${providerId}`,
   };
-  const name = input.name?.trim() || 'Grok';
+  const name = input.name?.trim();
   try {
     if (input.writer.exists) {
-      await input.writer.updateProvider(providerId, { name, fields });
+      await input.writer.updateProvider(providerId, { ...(name ? { name } : {}), fields });
     } else {
-      await input.writer.createProvider({ id: providerId, name, kind: 'responses', enabled: true, fields });
+      await input.writer.createProvider({ id: providerId, name: name || grokProviderName(providerId), kind: 'responses', enabled: true, fields });
     }
   } catch (error) {
     const status = (error as { statusCode?: number })?.statusCode;
@@ -356,4 +356,18 @@ export async function connectGrokProvider(input: {
 
 export function validGrokProviderId(id: string): boolean {
   return /^[a-z][a-z0-9_.-]{0,63}$/.test(id);
+}
+
+export function nextGrokProviderId(existing: readonly string[]): string {
+  if (!existing.includes('grok')) return 'grok';
+  for (let index = 2; index < 100; index += 1) {
+    const id = `grok-${index}`;
+    if (!existing.includes(id)) return id;
+  }
+  throw oauthError(409, 'Grok Provider 数量已达上限');
+}
+
+export function grokProviderName(providerId: string): string {
+  const suffix = /^grok-(\d+)$/.exec(providerId);
+  return suffix ? `Grok ${suffix[1]}` : 'Grok';
 }

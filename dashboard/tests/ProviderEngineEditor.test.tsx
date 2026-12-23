@@ -286,6 +286,18 @@ it('shows official image support even when stored model capability metadata is i
  await within(table).findByText('model-a');
  expect(within(table).getByRole('row',{name:/model-a/})).toHaveTextContent('支持');
 });
+it('shows only the Grok login when that access type is selected', async () => {
+  mount();
+  fireEvent.click(await screen.findByRole('button', { name: '新增 Provider' }));
+  const dialog = within(screen.getByRole('dialog', { name: '新增 Provider' }));
+  expect(dialog.getByLabelText('API Key')).toBeVisible();
+  fireEvent.change(dialog.getByLabelText('Provider 接入类型'), { target: { value: 'grok' } });
+  expect(dialog.getByRole('button', { name: '打开登录页' })).toBeVisible();
+  expect(dialog.queryByLabelText('API Key')).toBeNull();
+  expect(dialog.queryByLabelText('OpenAI 兼容 API 地址')).toBeNull();
+  expect(dialog.queryByLabelText('Provider ID')).toBeNull();
+});
+
 it('discards detected models whenever the endpoint or key changes, including late responses',async()=>{
  mount();fireEvent.click(await screen.findByRole('button',{name:'新增 Provider'}));
  const dialog=within(screen.getByRole('dialog',{name:'新增 Provider'}));
