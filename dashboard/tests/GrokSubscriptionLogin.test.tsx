@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -23,12 +24,12 @@ let client: QueryClient;
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   vi.clearAllMocks();
-  vi.stubGlobal('open', vi.fn(() => ({ closed: false })));
+  vi.stubGlobal('open', vi.fn(() => null));
 });
 
 const mount = (props: Partial<Parameters<typeof GrokSubscriptionLogin>[0]> = {}) => render(
   <QueryClientProvider client={client}>
-    <GrokSubscriptionLogin agentId="codex" {...props} />
+    <StrictMode><GrokSubscriptionLogin agentId="codex" {...props} /></StrictMode>
   </QueryClientProvider>,
 );
 
@@ -46,7 +47,7 @@ it('opens the login page and completes without asking for provider fields', asyn
   });
   mount();
   expect(screen.queryByLabelText('Grok Provider ID')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: '打开登录页' }));
+
   await waitFor(() => expect(window.open).toHaveBeenCalledWith(
     'https://auth.x.ai/oauth2/authorize?state=s',
     '_blank',
@@ -56,8 +57,14 @@ it('opens the login page and completes without asking for provider fields', asyn
   expect(screen.getByRole('link', { name: /登录页/ })).toHaveAttribute('href', 'https://auth.x.ai/oauth2/authorize?state=s');
   const callback = await screen.findByLabelText('Grok 回调地址');
   expect(callback).toBeEnabled();
+  expect(screen.queryByText(/浏览器拦截/)).toBeNull();
+  fireEvent.change(callback, { target: { value: 'https://accounts.x.ai/login?state=s' } });
+  expect(screen.getByRole('alert')).toHaveTextContent('登录页');
+  fireEvent.change(callback, { target: { value: 'http://127.0.0.1:56121/callback?code=abc&state=old' } });
+  expect(screen.getByRole('alert')).toHaveTextContent('本次');
+  expect(api.agentManagement.completeGrokSubscription).not.toHaveBeenCalled();
   fireEvent.change(callback, { target: { value: 'http://127.0.0.1:56121/callback?code=abc&state=s' } });
-  fireEvent.click(screen.getByRole('button', { name: '完成登录' }));
+
   await waitFor(() => expect(api.agentManagement.completeGrokSubscription).toHaveBeenCalledWith('codex', {
     sessionId: 'session-1',
     callback: 'http://127.0.0.1:56121/callback?code=abc&state=s',
@@ -65,8 +72,18 @@ it('opens the login page and completes without asking for provider fields', asyn
   expect(await screen.findByRole('status')).toHaveTextContent('已接入 user@example.com');
 });
 
-it('keeps the callback disabled until a login page exists', () => {
+it('keeps read-only settings inactive', () => {
   mount({ readOnly: true, providerId: 'grok' });
   expect(screen.getByRole('button', { name: '打开登录页' })).toBeDisabled();
-  expect(screen.getByLabelText('Grok 回调地址')).toBeDisabled();
+  expect(screen.queryByLabelText('Grok 回调地址')).toBeNull();
+});
+
+it('requires an explicit action to reauthorize an existing provider', async () => {
+  vi.mocked(api.agentManagement.startGrokSubscription).mockResolvedValue({
+    authUrl: 'https://auth.x.ai/oauth2/authorize?state=s', sessionId: 'session-2', state: 's',
+  });
+  mount({ providerId: 'grok' });
+  expect(api.agentManagement.startGrokSubscription).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '打开登录页' }));
+  await waitFor(() => expect(api.agentManagement.startGrokSubscription).toHaveBeenCalledTimes(1));
 });

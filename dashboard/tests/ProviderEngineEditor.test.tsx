@@ -286,13 +286,20 @@ it('shows official image support even when stored model capability metadata is i
  await within(table).findByText('model-a');
  expect(within(table).getByRole('row',{name:/model-a/})).toHaveTextContent('支持');
 });
-it('shows only the Grok login when that access type is selected', async () => {
+it('opens Grok authorization once when that access type is selected', async () => {
+  const openPage = vi.fn(() => null);
+  vi.stubGlobal('open', openPage);
+  const start = vi.spyOn(api.agentManagement, 'startGrokSubscription').mockResolvedValue({
+    authUrl: 'https://auth.x.ai/oauth2/authorize?state=s', sessionId: 'session-1', state: 's',
+  });
   mount();
   fireEvent.click(await screen.findByRole('button', { name: '新增 Provider' }));
   const dialog = within(screen.getByRole('dialog', { name: '新增 Provider' }));
   expect(dialog.getByLabelText('API Key')).toBeVisible();
   fireEvent.change(dialog.getByLabelText('Provider 接入类型'), { target: { value: 'grok' } });
-  expect(dialog.getByRole('button', { name: '打开登录页' })).toBeVisible();
+  expect(await dialog.findByLabelText('Grok 回调地址')).toBeVisible();
+  expect(start).toHaveBeenCalledTimes(1);
+  expect(openPage).toHaveBeenCalledTimes(1);
   expect(dialog.queryByLabelText('API Key')).toBeNull();
   expect(dialog.queryByLabelText('OpenAI 兼容 API 地址')).toBeNull();
   expect(dialog.queryByLabelText('Provider ID')).toBeNull();

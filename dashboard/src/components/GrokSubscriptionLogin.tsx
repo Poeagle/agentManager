@@ -1,7 +1,12 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ExternalLink, Loader2 } from 'lucide-react';
 import { api } from '../lib/api';
+
+function openAuthorization({ authUrl }: { authUrl: string }) {
+  // noopener can return null even when the new tab opens successfully.
+  window.open(authUrl, '_blank', 'noopener,noreferrer');
+}
 
 export function GrokSubscriptionLogin({
   agentId,
@@ -15,60 +20,118 @@ export function GrokSubscriptionLogin({
   onConnected?: () => void;
 }) {
   const queryClient = useQueryClient();
-  const [sessionId, setSessionId] = useState('');
-  const [authUrl, setAuthUrl] = useState('');
-  const [callback, setCallback] = useState('');
-  const [message, setMessage] = useState('');
-  const start = useMutation({
-    mutationFn: () => api.agentManagement.startGrokSubscription(agentId),
-    onSuccess: result => {
-      setSessionId(result.sessionId);
-      setAuthUrl(result.authUrl);
-      setMessage('');
-    },
-  });
+  const [hint, setHint] = useState('');
+  const submitting = useRef(false);
+  const [login, setLogin] = useState<Awaited<ReturnType<typeof api.agentManagement.startGrokSubscription>>>();
+  const [startError, setStartError] = useState('');
+  const [opening, setOpening] = useState(false);
+  const active = useRef(false);
+  const begin = useCallback(async () => {
+    setOpening(true);
+    setLogin(undefined);
+    setStartError('');
+    try {
+      const result = await api.agentManagement.startGrokSubscription(agentId);
+      if (!active.current) return;
+      setLogin(result);
+      openAuthorization(result);
+    } catch (error) {
+      if (active.current) setStartError(error instanceof Error ? error.message : '无法打开登录页');
+    } finally {
+      if (active.current) setOpening(false);
+    }
+  }, [agentId]);
   const complete = useMutation({
-    mutationFn: () => api.agentManagement.completeGrokSubscription(agentId, {
-      sessionId,
-      callback,
-      ...(providerId ? { providerId } : {}),
-    }),
-    onSuccess: async result => {
-      await queryClient.invalidateQueries({ queryKey: ['agent-management', agentId] });
-      await queryClient.invalidateQueries({ queryKey: ['agent-management-list'] });
-      await queryClient.invalidateQueries({ queryKey: ['conversation-controls'] });
-      setMessage(result.warning || (result.email ? `已接入 ${result.email}` : 'Grok 订阅已接入'));
+    gcTime: 0,
+    mutationFn: (input: { sessionId: string; callback: string }) =>
+      api.agentManagement.completeGrokSubscription(agentId, {
+        ...input,
+        ...(providerId ? { providerId } : {}),
+      }),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['agent-management', agentId] }),
+        queryClient.invalidateQueries({ queryKey: ['agent-management-list'] }),
+        queryClient.invalidateQueries({ queryKey: ['conversation-controls'] }),
+      ]);
+      setLogin(undefined);
       onConnected?.();
     },
+    onSettled: () => { submitting.current = false; },
   });
-  const error = start.error || complete.error;
   const openLogin = () => {
-    start.mutate(undefined, {
-      onSuccess: result => {
-        const opened = window.open(result.authUrl, '_blank', 'noopener,noreferrer');
-        if (!opened) setMessage('浏览器拦截了新窗口，请点登录页');
-      },
-    });
+    if (submitting.current) return;
+    complete.reset();
+    setHint('');
+    void begin();
   };
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    active.current = !readOnly;
+    if (!providerId && !readOnly && !autoStarted.current) {
+      autoStarted.current = true;
+      void begin();
+    }
+    return () => { active.current = false; };
+  }, [providerId, readOnly, begin]);
+  const acceptAddress = (value: string) => {
+    if (!login || readOnly || submitting.current) return;
+    setHint('');
+    complete.reset();
+    const callback = value.trim();
+    if (!callback) return;
+    let url: URL;
+    try {
+      url = new URL(callback);
+    } catch {
+      setHint('请复制授权后浏览器地址栏里的完整地址。');
+      return;
+    }
+    if (url.origin !== 'http://127.0.0.1:56121' || url.pathname !== '/callback') {
+      setHint('请在登录页完成授权，等地址变成 127.0.0.1 开头后再复制。');
+      return;
+    }
+    if (url.searchParams.has('error')) {
+      setHint('授权未完成，请打开登录页并确认授权。');
+      return;
+    }
+    if (!url.searchParams.get('code') || !url.searchParams.get('state')) {
+      setHint('地址不完整，请选中地址栏里的全部内容再复制。');
+      return;
+    }
+    if (url.searchParams.get('state') !== login.state) {
+      setHint('这个地址来自其他登录，请使用本次登录页授权后的地址。');
+      return;
+    }
+    submitting.current = true;
+    complete.mutate({ sessionId: login.sessionId, callback });
+  };
+  const error = startError || complete.error?.message;
+  const result = complete.data;
   return (
     <section className="grok-subscription-login" aria-label="Grok 订阅登录">
       <div className="grok-subscription-login-row">
-        <button type="button" className="agent-management-button" disabled={readOnly || start.isPending} onClick={openLogin}>
-          {start.isPending ? <Loader2 size={13} className="animate-spin" /> : <ExternalLink size={13} />}
-          {authUrl ? '重新打开登录页' : '打开登录页'}
-        </button>
-        {authUrl && <a className="agent-management-button" href={authUrl} target="_blank" rel="noopener noreferrer">登录页<ExternalLink size={13} /></a>}
-        <label className="agent-management-field grok-subscription-callback">
-          <span>浏览器地址栏</span>
-          <textarea aria-label="Grok 回调地址" rows={1} value={callback} disabled={readOnly || complete.isPending || !sessionId} onChange={event => setCallback(event.target.value)} placeholder="登录后页面打不开，把地址栏整段地址贴到这里" />
-        </label>
-        <button type="button" className="agent-management-button agent-management-button-primary" disabled={readOnly || complete.isPending || !callback.trim() || !sessionId} onClick={() => complete.mutate()}>
-          {complete.isPending ? <Loader2 size={13} className="animate-spin" /> : null}
-          完成登录
+        {login && !readOnly && !complete.isPending && (
+          <a className="agent-management-button" href={login.authUrl} target="_blank" rel="noopener noreferrer">
+            <ExternalLink size={13} />打开登录页
+          </a>
+        )}
+        <button type="button" className="agent-management-button" disabled={readOnly || opening || complete.isPending} onClick={openLogin}>
+          {opening ? <Loader2 size={13} className="animate-spin" /> : !login && <ExternalLink size={13} />}
+          {opening ? '正在打开…' : login ? '重新开始' : '打开登录页'}
         </button>
       </div>
-      {message && <p role="status">{message}</p>}
-      {error && <p role="alert">{error instanceof Error ? error.message : 'Grok 订阅登录失败'}</p>}
+      {login && !readOnly && !complete.isPending && (
+        <label className="agent-management-field grok-subscription-callback">
+          <span>在新标签页登录并授权。跳转到 127.0.0.1 后，即使页面打不开，也请复制地址栏里的完整地址。</span>
+          <input aria-label="Grok 回调地址" autoComplete="off" spellCheck={false} value=""
+            onChange={event => acceptAddress(event.target.value)} placeholder="在这里粘贴地址，自动完成登录" />
+        </label>
+      )}
+      {complete.isPending && <p role="status">正在接入 Grok 订阅…</p>}
+      {result && <p role="status">{result.warning || (result.email ? `已接入 ${result.email}` : 'Grok 订阅已接入')}</p>}
+      {hint && <p role="alert">{hint}</p>}
+      {error && <p role="alert">{error}</p>}
     </section>
   );
 }

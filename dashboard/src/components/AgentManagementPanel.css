@@ -687,6 +687,5 @@
 .grok-subscription-login { display: flex; flex-direction: column; gap: 8px; }
 .grok-subscription-login-row { display: flex; align-items: end; gap: 8px; flex-wrap: wrap; width: 100%; }
 .grok-subscription-login p { margin: 0; color: var(--text-secondary); font-size: 12px; line-height: 1.45; }
-.grok-subscription-callback { flex: 1; min-width: 16rem; }
-.grok-subscription-callback textarea { min-height: 2rem; resize: vertical; }
+.grok-subscription-callback { min-width: 0; line-height: 1.5; }
 .grok-subscription-login [role="alert"] { color: var(--error); }
