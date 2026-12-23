@@ -319,3 +319,20 @@ it('uses only the official authenticated WSS endpoint returned by QQ', async () 
   }));
   await expect(channels.qqGateway(channel, signal)).rejects.toThrow('官方 WSS 网关地址');
 });
+
+it('preserves QQ Unicode and exact byte boundaries even without line breaks', async () => {
+  const channel = channels.getChannel(channels.saveChannel({...channelInput,config:{app_id:'unicode'}}).id)!;
+  const parts:string[] = [];
+  vi.stubGlobal('fetch', async (url:string, options:RequestInit) => {
+    if (url.includes('getAppAccessToken')) return Response.json({access_token:'test-token'});
+    parts.push(JSON.parse(options.body as string).markdown.content);
+    return Response.json({id:'ok'});
+  });
+  for (const body of ['a'.repeat(1850), '中文😀'.repeat(2000)]) {
+    parts.length = 0;
+    await expect(channels.deliverMessage(channel,'group','user',body,{kind:'group'},'test')).resolves.toBe(body);
+    expect(parts.every(part => Buffer.byteLength(part) <= 1850)).toBe(true);
+    if (body.length === 1850) expect(parts).toEqual([body]);
+    else expect(parts.map(part => part.replace(/^（\d+\/\d+）\n/, '')).join('')).toBe(body);
+  }
+});

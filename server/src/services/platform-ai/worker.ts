@@ -776,6 +776,9 @@ export class PlatformAiWorker {
         cancel('本轮来源为定时任务');return;
       }
       const metadata=JSON.parse(item.reply_context);
+      if (metadata.qq_part_started) {
+        throw new ChannelError(`QQ 分条投递中断，第 ${metadata.qq_part_started} 条结果待核对，已停止重发`, 409, true);
+      }
       const completion=metadata.completion as CompletionNotice|undefined;
       const completionSessionId=noticeType==='project-notice'&&projectKind==='complete'?projectSessionId:completion?.session_id;
       const isHandoffResult = noticeType === 'channel-handoff';
@@ -904,7 +907,17 @@ export class PlatformAiWorker {
         const target=metadata.notification_target;
         const content=channel.kind==='wecom_bot'&&target?prepareReplyNotification({noticeId:item.id,noticeKey:item.dedupe_key,target,userId:conversation.user_id,channelId:channel.id,externalUserId:projectRecipient?.external_user_id||conversation.external_user_id,chatId:projectRecipient?.chat_id||conversation.external_chat_id,content:body}):body;
         if(skipNotice())return;
-        const deliveredText = await deliverMessage(channel, projectRecipient?.chat_id || conversation.external_chat_id, projectRecipient?.external_user_id || conversation.external_user_id, content, context, item.id, this.abort.signal);
+        const deliveredText = await deliverMessage(channel, projectRecipient?.chat_id || conversation.external_chat_id, projectRecipient?.external_user_id || conversation.external_user_id, content, context, item.id, this.abort.signal, part => {
+          // Persist the send boundary before I/O so lease recovery cannot replay an uncertain part.
+          const current = this.deliveryDestination(item);
+          if (!current.channel?.enabled || current.channel.id !== channel.id || current.channel.config.app_id !== channel.config.app_id) {
+            throw new ChannelError('QQ 渠道已变更，已停止分条投递', 409, true);
+          }
+          const updated = getDb().prepare(`UPDATE platform_ai_outbox SET lease_until=?,
+            reply_context=json_set(reply_context,'$.qq_part_started',?) WHERE id=? AND status='sending'`)
+            .run(Date.now() + 60000, part, item.id);
+          if (!updated.changes) throw new ChannelError('QQ 投递已停止', 409, true);
+        });
         if (isProjectNotice || isHandoffNotice || task || noticeType === 'observation-error') deliveredContent = deliveredText;
       }
       getDb().prepare(`UPDATE platform_ai_outbox SET status='sent',error=NULL,lease_until=0,

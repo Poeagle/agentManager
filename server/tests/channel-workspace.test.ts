@@ -93,6 +93,32 @@ function createProject() {
 }
 
 describe('persistent channel workspace', () => {
+  it.each(['complete', 'interrupted', 'recovered'])('delivers long QQ text in order (%s)', async scenario => {
+    const {conversation_id, message_id} = incoming(boundChannel('qq'), 'receiver', '设计稿');
+    const content = '中'.repeat(420) + '\n\n' + '文'.repeat(419) + '第六节';
+    const context = {kind:'c2c', msg_id:'original', received_at:Date.now(),
+      qq_part_started: scenario === 'recovered' ? 1 : undefined};
+    const db = getDb();
+    db.prepare(`INSERT INTO platform_ai_outbox(id,conversation_id,dedupe_key,content,reply_context)
+      VALUES('long',?,?,?,?)`).run(conversation_id,'reply:'+message_id,content,JSON.stringify(context));
+    const parts: string[] = [];
+    const sequences = new Set<number>();
+    vi.stubGlobal('fetch', async (url:string, options:RequestInit) => {
+      if (url.includes('getAppAccessToken')) return Response.json({access_token:'test-token'});
+      const payload = JSON.parse(options.body as string);
+      parts.push(payload.markdown.content);
+      sequences.add(payload.msg_seq);
+      if (scenario === 'interrupted' && parts.length === 2) throw new Error('connection lost');
+      return Response.json({id:'sent'});
+    });
+    worker.tick(); await worker.drain();
+    const row = db.prepare("SELECT status FROM platform_ai_outbox WHERE id='long'").get();
+    expect(row).toEqual({status:scenario === 'complete' ? 'sent' : 'failed'});
+    if (scenario === 'recovered') return expect(parts).toEqual([]);
+    expect(parts).toEqual(['（1/2）\n' + content.slice(0,422), '（2/2）\n' + content.slice(422)]);
+    expect(sequences.size).toBe(2);
+  });
+
   it.each(['first','legacy','ambiguous'] as const)('returns the first Claude answer to QQ after an Engine switch (%s)', async scenario => {
     const channel = boundChannel('qq');
     const {conversation_id, message_id} = acceptChannelMessage(channel, {

@@ -349,7 +349,37 @@ export async function testChannelConnection(channel: Channel): Promise<{ok: bool
   return {ok: true, message: '应用凭据有效；消息回调和真实收发仍需发送文字验证'};
 }
 
-export function compactText(content: string, limit = 1850): string {
+const textByteLimit = 1850;
+
+function qqParts(content: string): string[] {
+  if (Buffer.byteLength(content) <= textByteLimit) return [content];
+  // Even one part per UTF-16 unit would fit this numbering budget.
+  const budget = textByteLimit - Buffer.byteLength(`（${content.length}/${content.length}）\n`);
+  const parts: string[] = [];
+  let current = '';
+  let bytes = 0;
+  for (const line of content.split(/(?<=\n)/)) {
+    if (current && bytes + Buffer.byteLength(line) > budget) {
+      parts.push(current);
+      current = '';
+      bytes = 0;
+    }
+    for (const character of line) {
+      const size = Buffer.byteLength(character);
+      if (bytes + size > budget) {
+        parts.push(current);
+        current = '';
+        bytes = 0;
+      }
+      current += character;
+      bytes += size;
+    }
+  }
+  if (current) parts.push(current);
+  return parts.map((part, index) => `（${index + 1}/${parts.length}）\n${part}`);
+}
+
+export function compactText(content: string, limit = textByteLimit): string {
   if (Buffer.byteLength(content) <= limit) return content;
   let result = '';
   let bytes = 0;
@@ -361,7 +391,7 @@ export function compactText(content: string, limit = 1850): string {
   return result + '\n…完整内容请在平台 AI 中查看。';
 }
 
-export async function deliverMessage(channel: Channel, chatId: string, externalUserId: string, content: string, replyContext: Record<string, unknown>, deliveryId: string, signal?: AbortSignal): Promise<string> {
+export async function deliverMessage(channel: Channel, chatId: string, externalUserId: string, content: string, replyContext: Record<string, unknown>, deliveryId: string, signal?: AbortSignal, beforeQqPart?: (part: number) => void): Promise<string> {
   if (!channel.enabled) throw new ChannelError('渠道已停用', 403, true);
   if (channel.kind === 'wecom_bot') {
     const transport = getBotTransport(channel.id);
@@ -390,7 +420,7 @@ export async function deliverMessage(channel: Channel, chatId: string, externalU
   }
   const token = await accessToken(channel, signal);
   let url: string; let payload: Record<string, unknown>;
-  const text = compactText(content);
+  const text = channel.kind === 'qq' ? content : compactText(content);
   if (channel.kind === 'wecom') {
     url = `https://qyapi.weixin.qq.com/cgi-bin/message/send?access_token=${encodeURIComponent(token)}`;
     payload = { touser: externalUserId, agentid: Number(channel.config.agent_id), msgtype: 'markdown', markdown: { content: text } };
@@ -400,15 +430,31 @@ export async function deliverMessage(channel: Channel, chatId: string, externalU
   } else {
     const group = replyContext.kind === 'group';
     url = `https://api.sgroup.qq.com/v2/${group ? 'groups' : 'users'}/${encodeURIComponent(chatId)}/messages`;
-    const age = Date.now() - Number(replyContext.received_at || 0);
-    payload = { msg_type: 2, markdown: { content: text } };
-    if (replyContext.msg_id && age >= 0 && age < (group ? 5 : 60) * 60_000) {
-      payload.msg_id = replyContext.msg_id;
-      payload.msg_seq = parseInt(createHash('sha256').update(deliveryId).digest('hex').slice(0, 7), 16) + 1;
+    const parts = qqParts(content);
+    const sequence = parseInt(createHash('sha256').update(deliveryId).digest('hex').slice(0, 7), 16) + 1;
+    for (const [index, part] of parts.entries()) {
+      const age = Date.now() - Number(replyContext.received_at || 0);
+      payload = { msg_type: 2, markdown: { content: part } };
+      if (replyContext.msg_id && age >= 0 && age < (group ? 5 : 60) * 60_000) {
+        payload.msg_id = replyContext.msg_id;
+        payload.msg_seq = sequence + index;
+      }
+      if (parts.length > 1) beforeQqPart?.(index + 1);
+      try {
+        await requestJson(url, { method: 'POST', signal, headers: {
+          'Content-Type': 'application/json', Authorization: `QQBot ${token}`, 'X-Union-Appid': channel.config.app_id,
+        }, body: JSON.stringify(payload) });
+      } catch (error) {
+        tokenCache.delete(channel.id);
+        if (parts.length === 1) throw error;
+        const reason = error instanceof ChannelError ? error.message : '请求异常';
+        throw new ChannelError(`QQ 第 ${index + 1}/${parts.length} 条未确认，已停止发送：${reason}`, 502, true);
+      }
     }
+    return content;
   }
   try {
-    const result = await requestJson(url, { method: 'POST', signal, headers: { 'Content-Type': 'application/json', ...(channel.kind === 'qq' ? { Authorization: `QQBot ${token}`, 'X-Union-Appid': channel.config.app_id } : {}) }, body: JSON.stringify(payload) });
+    const result = await requestJson(url, { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
     if (result.invaliduser) throw new ChannelError('接收用户不在应用可见范围内', 403, true);
   } catch (error) { tokenCache.delete(channel.id); throw error; }
   return text;
