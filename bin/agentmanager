@@ -363,7 +363,7 @@ cmd_status() {
 
   # Check for updates via GitHub releases
   local latest_info latest_version release_name desktop_version
-  latest_info=$(get_latest_github_version)
+  latest_info=$(get_latest_github_version) || latest_info=""
   desktop_version=$(get_desktop_version)
   if [ -n "$latest_info" ]; then
     latest_version=$(echo "$latest_info" | cut -d'|' -f1)

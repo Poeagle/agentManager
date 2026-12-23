@@ -162,3 +162,19 @@ test('documented disconnect diagnostics isolate the target session and public po
     db.close();
   }
 });
+
+test('status succeeds when the optional release check is offline', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'agentmanager-status-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, 'bin'));
+  const script = join(dir, 'bin', 'agentmanager');
+  writeFileSync(script, readFileSync(join(rootDir, 'bin', 'agentmanager')));
+  const output = execFileSync('bash', ['-c', `
+    uname() { echo Darwin; }
+    launchctl() { return 0; }
+    curl() { return 7; }
+    source "$1" status
+  `, 'test', script], { encoding: 'utf8' });
+  assert.match(output, /running.*launchd/);
+  assert.doesNotMatch(output, /up to date/);
+});
