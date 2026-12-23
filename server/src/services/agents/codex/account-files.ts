@@ -11,7 +11,7 @@ import {shellSingleQuote} from '../shell.js';
 import {sshArguments,sshEnvironment,type AccountConnection,accountCommand} from './account-transport.js';
 import {getCodexEnvironment,environmentConnection,type CodexEnvironment} from './environments.js';
 import {readAgentManagement} from '../management-store.js';
-import {runInCodexEngine,engineForThread} from './engine-context.js';
+import {runInCodexEngine,engineForThread,type CodexEngine} from './engine-context.js';
 import {findCodexRollout} from '../../prompt-context.js';
 import {statisticsFiles} from '../statistics-inventory.js';
 import type {HistoryExtension} from './history-compatibility.js';
@@ -99,9 +99,9 @@ export async function publishHistoryMirror(temporary:string,destination:string):
 }
 /** Account files remain private to the OS user. The platform reads only an
  * explicitly bound rollout through that user's authenticated local SSH path. */
-export async function environmentRollout(context:{nativeId:string|null;session:{agent_environment_id?:string|null}}):Promise<string|null> {
+export async function environmentRollout(context:{nativeId:string|null;session:{agent_environment_id?:string|null}},boundEngine?:CodexEngine):Promise<string|null> {
  if(!context.nativeId)return null;
- const engine=await engineForThread(context.nativeId);
+ const engine=boundEngine??await engineForThread(context.nativeId);
  const environmentId=engine.environmentId??(context.session.agent_environment_id||'native');
  const key=JSON.stringify([config.dbPath,environmentId,context.nativeId]);
  const prior=cached.get(key);if(prior&&prior.until>Date.now())return prior.path;

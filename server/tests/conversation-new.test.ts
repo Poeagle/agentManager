@@ -80,7 +80,7 @@ function observeRecordDeletion(id: string) {
   return { receipt, stop };
 }
 const saved={useTmux:config.useTmux,useDtach:config.useDtach},native='019ff001-3434-7434-8434-343434343434';
-beforeEach(()=>{vi.useFakeTimers({toFake:['setTimeout','clearTimeout','setInterval','clearInterval']});vi.clearAllMocks();const db=createTestDatabase();cleanup=db.cleanup;vi.stubEnv('CODEX_HOME',db.dir);historyDir=join(db.dir,'sessions');mkdirSync(historyDir);config.useTmux=false;config.useDtach=false;vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/fake');getDb().prepare("INSERT INTO projects(id,name,path) VALUES('new-project','New',?)").run(db.dir);getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id) VALUES('new-test','new-project','Do not submit old task','running','session','codex',?)").run(native);getDb().prepare("INSERT INTO conversation_attachments(session_id,client_id,input_key,input_text,attachments) VALUES('new-test','attachment','k','text','[]')").run();getDb().prepare("INSERT INTO pty_output(session_id,seq,data) VALUES('new-test',1,'old output')").run();initAccountUsage();});
+beforeEach(()=>{vi.useFakeTimers({toFake:['setTimeout','clearTimeout','setInterval','clearInterval']});vi.clearAllMocks();vi.mocked(withCodexConnection).mockReset();const db=createTestDatabase();cleanup=db.cleanup;vi.stubEnv('CODEX_HOME',db.dir);historyDir=join(db.dir,'sessions');mkdirSync(historyDir);config.useTmux=false;config.useDtach=false;vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/fake');getDb().prepare("INSERT INTO projects(id,name,path) VALUES('new-project','New',?)").run(db.dir);getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id) VALUES('new-test','new-project','Do not submit old task','running','session','codex',?)").run(native);getDb().prepare("INSERT INTO conversation_attachments(session_id,client_id,input_key,input_text,attachments) VALUES('new-test','attachment','k','text','[]')").run();getDb().prepare("INSERT INTO pty_output(session_id,seq,data) VALUES('new-test',1,'old output')").run();initAccountUsage();});
 afterEach(async()=>{await stopUsageJobs();await killSession('new-test');vi.clearAllTimers();vi.useRealTimers();vi.unstubAllEnvs();Object.assign(config,saved);cleanup();});
 describe('fresh conversation in the same agent',()=>{
  it('looks up the engine and checks fresh identities without scanning unrelated sessions',()=>{
@@ -1115,7 +1115,7 @@ it.each(['quota', 'unsupported model'])('resumes the latest %s failure on a back
  let firstRead=true;
  vi.mocked(withCodexConnection).mockImplementation(action=>action(async method=>{
    if(method==='thread/read')return {thread:{status:{type:'systemError'}}};
-   if(method==='thread/queue/list')return {data:[]};
+   if(method==='thread/queue/list'||method==='thread/list')return {data:[]};
    if(method==='thread/turns/list'){
      const turn=firstRead?{...latest,error:undefined}:latest;
      firstRead=false;
@@ -1149,7 +1149,7 @@ it.each(['quota', 'unsupported model'])('resumes the latest %s failure on a back
   expect(prepare).toHaveBeenCalledOnce();
   expect(prepare.mock.calls[0][0].platformSkillInstructions).toContain('<octoally_platform_skills>');
   expect(submitStreamingCodexInput).toHaveBeenCalledExactlyOnceWith(defaultFresh,expect.any(String),job.client_id,undefined,expect.any(Function),undefined,true,
-    expect.objectContaining({load:expect.any(Function),recordGuidance:expect.stringContaining('<octoally_record_guidance>')}),expect.any(Function));
+    expect.objectContaining({load:expect.any(Function),recordGuidance:expect.stringContaining('<octoally_record_guidance>')}),expect.any(Function),expect.any(Function));
   expect((await previousTabConversations(sessionAgentContext(getSession('new-test')!)))?.rows.at(-1)?.kind).toBe('brief');
   expect(parseBriefContext(vi.mocked(submitStreamingCodexInput).mock.calls[0][1])).toMatchObject({
     context:{turns:[{input:'执行已排队的检查'}]},input:expect.stringContaining(reason==='quota'?'避免重复执行':'当前模型'),

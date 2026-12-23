@@ -12,13 +12,22 @@ export function signalCodexNativeChildren(socket: string, threadId: string) {
 const statusByTurn = {inProgress: 'unknown', completed: 'completed', failed: 'failed', interrupted: 'interrupted'} as const;
 const childLabel = (value: unknown) => activityResultPreview(value)?.replace(/\s+/g, ' ').slice(0, 160) || null;
 
-async function codexNativeChildTree(request: Request, root: string): Promise<AgentNativeChild[]> {
-  const response = await request('thread/list', {
-    ancestorThreadId: root, limit: 100, sortDirection: 'asc', useStateDbOnly: true,
-  });
-  if (!Array.isArray(response?.data)) throw Error('Codex 未返回子线程列表');
+export async function codexNativeChildTree(request: Request, root: string, allPages = false): Promise<AgentNativeChild[]> {
+  const threads = [];
+  let cursor: string | undefined;
+  for (let page = 0; ; page++) {
+    if (page >= 10) throw Error('子线程列表超过安全上限，已保留历史');
+    const response = await request('thread/list', {
+      ancestorThreadId: root, limit: 100, sortDirection: 'asc', useStateDbOnly: true, ...(cursor ? {cursor} : {}),
+    });
+    if (!Array.isArray(response?.data) || response.data.length > 100) throw Error('Codex 未返回完整子线程列表');
+    threads.push(...response.data);
+    if (!allPages || !response.nextCursor) break;
+    if (typeof response.nextCursor !== 'string' || response.nextCursor === cursor) throw Error('子线程分页异常，已保留历史');
+    cursor = response.nextCursor;
+  }
   const candidates = new Map<string, AgentNativeChild>();
-  for (const thread of response.data.slice(0, 100)) {
+  for (const thread of threads) {
     const spawn = thread?.source?.subagent?.thread_spawn;
     const parent = thread?.parentThreadId ?? spawn?.parent_thread_id;
     if (typeof thread?.id !== 'string' || !thread.id || thread.id.length > 200 || thread.id === root ||

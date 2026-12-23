@@ -555,3 +555,48 @@ it('uses indexed ancestry lookups for a single usage notification even with unre
   // Only the bounded input and recursive rows may be scanned, never the source or parent tables.
   expect(plan.map(step=>step.detail).filter(detail=>/^SCAN (n|p|session_statistics_sources|statistics_native_parents)\b/.test(detail))).toEqual([]);
 });
+
+it('repairs verified retained v7 child receipts only with matching ledger evidence and only once', async()=>{
+  initAccountUsage();
+  const db=getDb();
+  const root=tab('root-tab','parent',owner);
+  source('codex','parent');
+  recordSessionBinding(root,'parent',null);
+  const id='verified-child', child=source('codex',id);
+  const at=new Date().toISOString();
+  db.prepare("UPDATE session_statistics_sources SET codec_version=709,adapter_state=? WHERE source=?")
+    .run(JSON.stringify({inherited:true}),child);
+  db.prepare("INSERT INTO session_statistics_events VALUES(?,?,?,0,'native',NULL,?)")
+    .run(child,factId('create',id),new Date(Date.now()-5000).toISOString(),JSON.stringify({
+      action:'create',state:'completed',related_native_id:'parent',
+    }));
+  const tokens={input_tokens:50,cached_input_tokens:25,output_tokens:10,reasoning_output_tokens:2,total_tokens:60};
+  for(const request of ['first','last']){
+    receipt(child,at,request,{inherited:true});
+    db.prepare("UPDATE session_statistics_requests SET fact=json_set(fact,'$.evidence','request') WHERE source=? AND request_id=?")
+      .run(child,request);
+    db.prepare('INSERT INTO codex_usage_dedup_events(account,event_key,day,cwd,tokens,at) VALUES(?,?,?,?,?,?)')
+      .run('native',createHash('sha256').update(JSON.stringify(['request',request])).digest('hex'),at.slice(0,10),
+        join(fixture.dir,'one'),JSON.stringify({_session:'parent',...tokens}),at);
+  }
+  const {restoreVerifiedChildUsage}=await import('../src/services/agents/codex/retained-child-usage.js');
+  const verified={environment:'native',parent:'parent',child:id,owner,project:'one',requests:2,totalTokens:120};
+  const read=async()=> (await readDailyUserUsage(owner,'UTC',{now:Date.parse(at)})).usage.requests;
+  expect(await read()).toBe(0);
+  expect(()=>restoreVerifiedChildUsage({...verified,owner:other},true)).toThrow();
+  expect(()=>restoreVerifiedChildUsage({...verified,requests:1},true)).toThrow();
+  db.prepare('UPDATE codex_usage_records SET cached_input_tokens=24 WHERE account=?').run('native');
+  expect(()=>restoreVerifiedChildUsage(verified,true)).toThrow();
+  expect(await read()).toBe(0);
+  db.prepare('UPDATE codex_usage_records SET cached_input_tokens=25 WHERE account=?').run('native');
+  tab('foreign-child',id,other);
+  expect(()=>restoreVerifiedChildUsage(verified,false)).toThrow('independently bound');
+  db.prepare('DELETE FROM sessions WHERE id=?').run('foreign-child');
+  expect(restoreVerifiedChildUsage(verified,false)).toBe(2);
+  expect(await read()).toBe(0);
+  expect(restoreVerifiedChildUsage(verified,true)).toBe(2);
+  expect(restoreVerifiedChildUsage(verified,true)).toBe(0);
+  expect(await read()).toBe(2);
+  expect((await readDailyUserUsage(other,'UTC',{now:Date.parse(at)})).usage.requests).toBe(0);
+  expect(db.prepare('SELECT count(*) FROM codex_usage_records').pluck().get()).toBe(2);
+});

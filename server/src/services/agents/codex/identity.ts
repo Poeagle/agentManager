@@ -28,10 +28,35 @@ export async function purgeCodexHistory(context: {session: {agent_environment_id
     if (!nativeId || !CODEX_SESSION_ID_RE.test(nativeId)) return;
     const environmentId = context.session.agent_environment_id || 'native';
     const environment = getCodexEnvironment(environmentId);
+    let preservingChildren = false;
     try {
         const engine = await engineForEnvironment(environmentId, { history: true });
-        await runInCodexEngine(engine, () => withCodexConnection(request => request('thread/delete', { threadId: nativeId })));
-    } catch {
+        await runInCodexEngine(engine, () => withCodexConnection(async request => {
+            // thread/delete can remove the entire spawn tree before the next
+            // inventory tick. Unlike a failed delete, a failed flush must not
+            // fall through to the file-only cleanup.
+            preservingChildren = true;
+            const { codexNativeChildTree } = await import('./native-children.js');
+            const children = await codexNativeChildTree(request, nativeId, true);
+            if (children.length) {
+                const { environmentRollout } = await import('./account-files.js');
+                const { flushSessionFactsBeforeDelete } = await import('../../session-statistics.js');
+                const { codexSessionFacts } = await import('./session-facts.js');
+                for (const child of children) {
+                    if (!CODEX_SESSION_ID_RE.test(child.id) || child.status === 'running')
+                        throw Error('子线程尚不能安全清理，已保留历史');
+                    const childContext = { nativeId: child.id, projectPath: null,
+                        session: { agent_id: 'codex', agent_environment_id: environmentId } };
+                    const path = await environmentRollout(childContext, engine);
+                    if (path) await flushSessionFactsBeforeDelete(childContext, path);
+                    await codexSessionFacts.preserveAccountUsage!(childContext);
+                }
+            }
+            preservingChildren = false;
+            await request('thread/delete', { threadId: nativeId });
+        }));
+    } catch (error) {
+        if (preservingChildren) throw error;
         // An ended thread may already be unloaded or unavailable. File cleanup
         // below remains the fallback and must not resurrect it in the UI.
     }

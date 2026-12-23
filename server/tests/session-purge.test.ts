@@ -60,7 +60,7 @@ describe('session record purge safety', () => {
           const request = JSON.parse(raw.toString());
           if (request.id === undefined) return;
           if (request.method === 'thread/delete') calls.push({ environment: session.environment, threadId: request.params.threadId });
-          socket.send(JSON.stringify({ id: request.id, result: {} }));
+          socket.send(JSON.stringify({ id: request.id, result: request.method === 'thread/list' ? {data:[]} : {} }));
         }));
         await new Promise<void>((resolve, reject) => server.once('error', reject).listen(session.socket, resolve));
       }
@@ -79,6 +79,47 @@ describe('session record purge safety', () => {
     }
   });
 
+  it('flushes verified descendants before cascading thread deletion and retains originals on collection failure', async () => {
+    const database=createTestDatabase();
+    cleanup=database.cleanup;
+    const home=join(database.dir,'codex-home'), dir=join(home,'sessions');
+    mkdirSync(dir,{recursive:true});
+    vi.stubEnv('CODEX_HOME',home);
+    const root='019ff001-9999-7999-8999-999999999999', child='019ff001-9999-7999-8999-999999999998';
+    const file=join(dir,'rollout-'+root+'.jsonl'), childFile=join(dir,'rollout-'+child+'.jsonl');
+    writeFileSync(file,'{}\n');
+    writeFileSync(childFile,[
+      {type:'session_meta',ordinal:0,payload:{id:child,source:{subagent:{thread_spawn:{parent_thread_id:root}}},subagent_history_start_ordinal:2}},
+      {type:'session_meta',ordinal:1,payload:{id:root}},
+      {type:'token_usage_record',ordinal:2,timestamp:'2026-12-23T01:32:00Z',payload:{response_id:'new',turn_id:'t',model:'gpt-6.2-sol',
+        usage:{input_tokens:90,cached_input_tokens:80,output_tokens:10,reasoning_output_tokens:1,total_tokens:100}}},
+    ].map(row=>JSON.stringify(row)+'\n').join(''));
+    const context={session:{agent_environment_id:'native'},nativeId:root};
+    const preserved=vi.spyOn(codexAdapter.statistics.facts!,'preserveAccountUsage')
+      .mockRejectedValueOnce(Error('ledger unavailable')).mockResolvedValue();
+    const deleted=vi.fn();
+    const request=vi.fn(async(method:string,params:any)=>{
+      if(method==='thread/list') return params.cursor
+        ? {data:[{id:child,parentThreadId:root,status:{type:'idle'}}]}
+        : {data:[{id:'unrelated',parentThreadId:'other'}],nextCursor:'page2'};
+      if(method==='thread/delete') {
+        deleted(getDb().prepare('SELECT SUM(total_tokens) FROM statistics_receipts WHERE inherited IS NOT 1').pluck().get());
+        rmSync(childFile);
+      }
+      return {};
+    });
+    vi.spyOn(stream,'withCodexConnection').mockImplementation(async action=>action(request as never,{userAgent:null}));
+    try {
+      await expect(purgeCodexHistory(context)).rejects.toThrow('ledger unavailable');
+      expect(deleted).not.toHaveBeenCalled();
+      expect(readFileSync(file,'utf8')).toBe('{}\n');
+      await purgeCodexHistory(context);
+      expect(deleted).toHaveBeenCalledWith(100);
+      expect(preserved.mock.calls.map(([ctx])=>ctx.nativeId)).toEqual([child,child]);
+      expect(getDb().prepare('SELECT parent_native_id FROM statistics_native_parents').pluck().get()).toBe(root);
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it('deletes the native thread before removing an ended Codex record', async () => {
     ({ cleanup } = createTestDatabase());
     const home=join(tmpdir(),'codex-purge-'+Math.random().toString(36).slice(2));
@@ -86,7 +127,7 @@ describe('session record purge safety', () => {
     const file=join(home,'sessions','rollout-019ff001-9999-7999-8999-999999999999.jsonl');
     writeFileSync(file,'{}\n');
     vi.stubEnv('CODEX_HOME',home);
-    const request=vi.fn().mockResolvedValue({});
+    const request=vi.fn().mockResolvedValue({data:[]});
     const connection=vi.spyOn(stream,'withCodexConnection').mockImplementation(async action=>action(request as never,{userAgent:null}));
     try {
       await purgeCodexHistory({session:{agent_environment_id:'native'},nativeId:'019ff001-9999-7999-8999-999999999999'});

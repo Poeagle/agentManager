@@ -957,10 +957,10 @@ function insertPlatformFact(source: Source, fact: SessionLifecycleFact) {
 
 /** Stop/flush callers advance all complete records before they allow a native
  * history deletion. A missing source has no new records to publish. */
-export async function flushSessionFactsBeforeDelete(context: AgentContext) {
+export async function flushSessionFactsBeforeDelete(context: AgentContext, locatedPath?: string) {
   const source = sourceFor(context);
   if (!source) return;
-  const path = await agentForSession(context.session).history.file?.locate(context);
+  const path = locatedPath ?? await agentForSession(context.session).history.file?.locate(context);
   if (!path) return;
   const expiry = Date.now() + 30_000;
   const key = workKey(source);
