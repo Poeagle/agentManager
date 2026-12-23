@@ -546,3 +546,12 @@ it('resolves nested native children and late bindings without treating ordinary 
   expect((await read()).usage.requests).toBe(0);
   expect((await readDailyUserUsage(other,'UTC',childDay)).breakdown?.rows).toMatchObject([{key:'second',usage:{requests:2}}]);
 });
+
+it('uses indexed ancestry lookups for a single usage notification even with unrelated history',async()=>{
+  const {nativeUsageRoots}=await import('../src/services/native-usage.js');
+  const db=getDb();
+  const plan=db.prepare(`EXPLAIN QUERY PLAN WITH today(source) AS (VALUES (?)), ${nativeUsageRoots}
+    SELECT root FROM native_roots WHERE source=?`).all('child','child') as {detail:string}[];
+  // Only the bounded input and recursive rows may be scanned, never the source or parent tables.
+  expect(plan.map(step=>step.detail).filter(detail=>/^SCAN (n|p|session_statistics_sources|statistics_native_parents)\b/.test(detail))).toEqual([]);
+});

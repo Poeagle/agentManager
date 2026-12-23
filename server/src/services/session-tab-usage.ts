@@ -1,4 +1,4 @@
-import {nativeUsageRoots} from './native-usage.js';
+import {nativeUsageLinks,nativeUsageRoots} from './native-usage.js';
 import { getDb } from '../db/index.js';
 import { nativeConversationId } from './session-identity.js';
 import { agentForSession } from './agents/index.js';
@@ -37,6 +37,8 @@ const environmentSql = "COALESCE(agent_environment_id,'native')";
 
 export function readTabUsage(tab: Tab): TabUsage | null {
   const db = getDb();
+  const native = nativeConversationId(tab);
+  const current = native && factId(agentForSession(tab).descriptor.id, tab.agent_environment_id || 'native', native);
   const sources = db.prepare(`
     WITH RECURSIVE tabs(id) AS (
       VALUES (@id)
@@ -52,20 +54,18 @@ export function readTabUsage(tab: Tab): TabUsage | null {
       UNION
       SELECT n.source FROM tabs t JOIN sessions s ON s.id=t.id
         JOIN session_statistics_sources n ON n.agent=${agentIdSql} AND n.environment=${environmentSql} AND n.native_id=${nativeIdSql}
-    ), ${nativeUsageRoots}, sources(source) AS (
+    ), ${nativeUsageLinks}, sources(source) AS (
       SELECT source FROM direct
       UNION
-      SELECT r.source FROM native_roots r JOIN direct d ON d.source=r.root
+      SELECT source FROM native_links WHERE parent_source=@current
       UNION
-      SELECT r.source FROM native_roots r JOIN session_statistics_sources child ON child.source=r.source
-        JOIN sessions s ON s.agent_id=child.agent AND COALESCE(s.agent_environment_id,'native')=child.environment
-          AND s.native_session_id=r.root_id JOIN tabs t ON t.id=s.id
+      SELECT l.source FROM sources s CROSS JOIN native_links l ON l.parent_source=s.source
     )
     SELECT a.source,a.summary,EXISTS (
       SELECT 1 FROM statistics_receipts r WHERE r.source=a.source AND r.inherited=1
     ) AS inherited
     FROM sources s LEFT JOIN session_statistics_sources a ON a.source=s.source
-  `).all({id:tab.id, project:tab.project_id ?? null, owner:tab.created_by_user_id ?? null}) as
+  `).all({id:tab.id, current:current ?? null, project:tab.project_id ?? null, owner:tab.created_by_user_id ?? null}) as
     Array<{source:string|null; summary:string|null; inherited:number}>;
   let tokens:number|null = null, complete = true;
   const costs = new Map<string,AgentCostEstimate>();
@@ -109,8 +109,8 @@ export function readTabUsage(tab: Tab): TabUsage | null {
 /** Invalidate only the affected tab and its ancestors, without polling models. */
 export function notifyTabUsage(source: string, agent: string, environment: string, native: string) {
   const db=getDb();
-  const origin = db.prepare(`WITH RECURSIVE ${nativeUsageRoots}
-    SELECT root,root_id FROM native_roots WHERE source=?`).get(source) as {root:string;root_id:string}|undefined;
+  const origin = db.prepare(`WITH RECURSIVE today(source) AS (VALUES (?)), ${nativeUsageRoots}
+    SELECT root,root_id FROM native_roots`).get(source) as {root:string;root_id:string}|undefined;
   const tabs = db.prepare(`
     WITH RECURSIVE affected(id, parent_id, project_id, owner_id) AS (
       SELECT id,parent_session_id,project_id,created_by_user_id FROM sessions
