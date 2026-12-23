@@ -1,6 +1,6 @@
 import type { Point, Route } from './mermaid-joins';
 import { intersects, measure, segments } from './mermaid-labels';
-import { contains, type measureLayout, type Layout } from './mermaid-ranks';
+import { contains, flowAxes, type measureLayout, type Layout } from './mermaid-ranks';
 
 const axis = (a: Point, b: Point) => Math.abs(a.x - b.x) < 0.1 ? 'y' : 'x';
 const span = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -72,11 +72,8 @@ export function shortenRoutes(parent: Element, layout: Layout, routes: Route[]) 
 // If a return crosses several ranks, try both outer sides before
 // merging its ports into the forward flow. Keep the shorter clear path.
 export function routeLongReturns(parent: Element, layout: ReturnType<typeof measureLayout>, routes: Route[], direction: string) {
-  if (!layout.frames.length || routes.length > 100 || layout.nodes.length > 120) return false;
-  const horizontal = direction === 'LR' || direction === 'RL';
-  const along = horizontal ? 'x' : 'y', across = horizontal ? 'y' : 'x';
-  const size = horizontal ? 'height' : 'width';
-  const sign = direction === 'BT' || direction === 'RL' ? -1 : 1;
+  if (routes.length > 100 || layout.nodes.length > 120) return false;
+  const {horizontal, axis: along, cross: across, span: size, sign} = flowAxes(direction);
   const cards = layout.cards.filter(c => c.group.querySelector(':scope > rect.basic'));
   const titles = [...parent.querySelectorAll<SVGGElement>('.cluster-label[transform]')].map(g => measure(g).box);
   const boxes = [...layout.nodes, ...layout.frames];
@@ -85,7 +82,12 @@ export function routeLongReturns(parent: Element, layout: ReturnType<typeof meas
   let moved = false;
   for (const route of routes) {
     const {points} = route;
-    if (route.independent || points.length < 5 || sign * (points[0][along] - points.at(-1)![along]) < 64) continue;
+    if (route.independent || sign * (points[0][along] - points.at(-1)![along]) < 64) continue;
+    // Also rescue short returns whose exit competes with an arrow on
+    // the same face. Ordinary short links should keep their ELK ports.
+    const crowded = routes.some(r => r !== route && (span(r.points.at(-1)!, points[0]) < 12
+      || span(r.points[0], points.at(-1)!) < 12));
+    if (!crowded && (!layout.frames.length || points.length < 5)) continue;
     const from = cards.find(c => contains(c.box, points[0]));
     const to = cards.find(c => contains(c.box, points.at(-1)!));
     if (!from || !to || from === to) continue;

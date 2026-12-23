@@ -1,15 +1,11 @@
 import type { Point, Route } from './mermaid-joins';
-import { contains, type measureLayout } from './mermaid-ranks';
+import { contains, flowAxes, resolveEdges, type measureLayout } from './mermaid-ranks';
 
 // ELK can give a caption an entire rank, staggering otherwise parallel
 // columns. Recover a grid only when every rank belongs to one container
 // and its branches can be read in model order without new crossings.
 export function alignLayers(parent: Element, layout: ReturnType<typeof measureLayout>, routes: Route[], direction: string) {
-  const horizontal = direction === 'LR' || direction === 'RL';
-  const sign = direction === 'RL' || direction === 'BT' ? -1 : 1;
-  const axis = horizontal ? 'x' : 'y', cross = horizontal ? 'y' : 'x';
-  const size = horizontal ? 'width' : 'height', span = horizontal ? 'height' : 'width';
-  const point = (u: number, v: number): Point => horizontal ? { x: sign * u, y: v } : { x: v, y: sign * u };
+  const {horizontal, sign, axis, cross, size, span, point} = flowAxes(direction);
   const translate = (p: Point) => 'translate(' + p.x + ',' + p.y + ')';
   // Two labelled publishers can reach the same targets from opposite sides.
   // Keep each caption on its own final leg, with one rail per publisher.
@@ -52,14 +48,9 @@ export function alignLayers(parent: Element, layout: ReturnType<typeof measureLa
     containers: layout.frames.flatMap((f, i) => contains(f, card) ? [i] : []).join(','), rank: 0,
   }));
   type Card = typeof cards[number];
-  const edges: { from: Card; to: Card; route: Route }[] = [];
-  for (const route of routes) {
-    const from = cards.find(c => contains(c.box, route.points[0]));
-    const to = cards.find(c => contains(c.box, route.points.at(-1)!));
-    if (!from || !to || from === to || Math.abs(from.u - to.u) <= from.half + to.half ||
-      edges.some(e => e.from === from && e.to === to)) return false;
-    edges.push({from, to, route});
-  }
+  const edges = resolveEdges(cards, routes);
+  if (!edges || edges.some(({from, to}, i) => Math.abs(from.u - to.u) <= from.half + to.half ||
+    edges.slice(0, i).some(e => e.from === from && e.to === to))) return false;
   const levels: number[] = [];
   for (const c of [...cards].sort((a, b) => a.u - b.u)) {
     if (!levels.length || c.u - levels.at(-1)! > c.half) levels.push(c.u);

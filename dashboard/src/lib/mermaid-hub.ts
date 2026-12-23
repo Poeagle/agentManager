@@ -1,5 +1,5 @@
 import type { Point, Route } from './mermaid-joins';
-import { contains, type measureLayout } from './mermaid-ranks';
+import { contains, resolveEdges, type measureLayout } from './mermaid-ranks';
 
 type Card = ReturnType<typeof measureLayout>['cards'][number];
 type Edge = {from: Card; to: Card; route: Route};
@@ -18,13 +18,8 @@ export function alignHub(parent: Element, layout: ReturnType<typeof measureLayou
   const rects = [...parent.querySelectorAll<SVGRectElement>(':scope > g.clusters > g.cluster > rect')];
   if (rects.length !== frames.length || cards.some(c => c.group.transform.baseVal.numberOfItems !== 1 ||
     !c.group.querySelector(':scope > rect.basic, :scope > path.outer-path'))) return false;
-  const edges: Edge[] = [];
-  for (const route of routes) {
-    const from = cards.find(c => contains(c.box, route.points[0]));
-    const to = cards.find(c => contains(c.box, route.points.at(-1)!));
-    if (!from || !to || from === to) return false;
-    edges.push({from, to, route});
-  }
+  const edges = resolveEdges(cards, routes);
+  if (!edges) return false;
   if (frames.length === 2) return alignExchanges(cards, edges, rects, direction);
   const groups = [];
   for (const [i, frame] of frames.entries()) {

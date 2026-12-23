@@ -3,7 +3,7 @@ import { alignGroup } from './mermaid-group';
 import { intersects, measure, segments } from './mermaid-labels';
 import { alignParallel } from './mermaid-parallel';
 import { alignLayers } from './mermaid-layers';
-import { contains, joinRank, measureLayout, orderPeers, straighten, type Layout } from './mermaid-ranks';
+import { contains, flowAxes, joinRank, measureLayout, orderPeers, straighten, type Layout } from './mermaid-ranks';
 import { fitDecisions } from './mermaid-decisions';
 import { shortenBypasses } from './mermaid-bypasses';
 import { routeFeedback } from './mermaid-feedback';
@@ -430,6 +430,21 @@ function compactFlowchart(root: SVGSVGElement, routes: Route[], box: number[]) {
   return true;
 }
 
+// Pick exactly one placement strategy for a complete layer. Only the
+// default ELK geometry needs generic shortcuts after port sharing.
+function placeLayer(root: SVGSVGElement, parent: Element, layout: ReturnType<typeof measureLayout>,
+  routes: Route[], direction: string, simple: boolean) {
+  if (!root.querySelector('g.cluster') && root.querySelector('g.node polygon')
+    && routes.every(r => r.plain || plainStyle(r.path))) {
+    const attach = fitDecisions(root, routes, direction);
+    if (attach) return {kind: 'decision', attach} as const;
+  }
+  if (simple && routeFeedback(root, layout, routes, direction)) return {kind: 'feedback'} as const;
+  if (alignParallel(parent, layout, routes, direction)) return {kind: 'parallel'} as const;
+  if (simple && alignGroup(parent, layout, routes, direction)) return {kind: 'group'} as const;
+  if (simple && alignLayers(parent, layout, routes, direction)) return {kind: 'layers'} as const;
+}
+
 export function joinFlowchartArrows(root: SVGSVGElement, box: number[], tighten: boolean, direction?: string) {
   const labels = new Map([...root.querySelectorAll<SVGGElement>('g.edgeLabels > g.edgeLabel')]
     .map(label => [label.querySelector('g.label')?.getAttribute('data-id') ?? null, label]));
@@ -454,36 +469,28 @@ export function joinFlowchartArrows(root: SVGSVGElement, box: number[], tighten:
           || (near(p.y,a.y) && near(p.y,b.y) && (p.x-a.x)*(p.x-b.x) <= 0));
       });
     }
+    const parent = layer.parentElement!;
     const complete = direction && !root.querySelector('.flowchartTitleText')
       && root.querySelectorAll('path.flowchart-link').length === routes.length;
-    const simple = complete && routes.every(r => r.plain);
-    // Neo may add a diagonal stub at a diamond. A complete reroute can
-    // replace it, but custom line styles and markers must stay untouched.
-    const attach = complete && !root.querySelector('g.cluster') && root.querySelector('g.node polygon')
-      && routes.every(r => r.plain || plainStyle(r.path)) ? fitDecisions(root, routes, direction) : undefined;
-    const outside = simple && !attach && routeFeedback(root, routes, direction);
-    let layout = measureLayout(layer.parentElement!);
-    const parallel = complete && !outside && !attach && alignParallel(layer.parentElement!, layout, routes, direction);
-    const adjustable = simple && !outside && !attach && !parallel;
-    const groupAligned = adjustable && alignGroup(layer.parentElement!, layout, routes, direction);
-    const aligned = parallel || groupAligned || (adjustable && alignLayers(layer.parentElement!, layout, routes, direction));
-    if (aligned) layout = measureLayout(layer.parentElement!);
-    const grouped = direction && layout.frames.length && !outside && !attach
-      && root.querySelectorAll('path.flowchart-link').length === routes.length;
-    const horizontal = direction === 'LR' || direction === 'RL';
-    if (grouped && !aligned) orderPeers(layout, routes, horizontal);
+    const simple = routes.every(r => r.plain);
+    let layout = measureLayout(parent);
+    const placement = complete ? placeLayer(root, parent, layout, routes, direction, simple) : undefined;
+    const parallel = placement?.kind === 'parallel';
+    const adjustable = complete && simple && !placement;
+    if (placement) layout = measureLayout(parent);
+    const grouped = complete && layout.frames.length && placement?.kind !== 'feedback';
+    const {horizontal} = flowAxes(direction ?? 'TD');
+    if (grouped && !placement) orderPeers(layout, routes, horizontal);
     const bundles = preservePorts(layout, routes);
-    const rerouted = adjustable && !aligned && routeLongReturns(layer.parentElement!, layout, routes, direction);
+    const rerouted = adjustable && routeLongReturns(parent, layout, routes, direction);
     // Straighten labelled approaches before choosing a common fork.
-    if (groupAligned) straighten(layout, routes, horizontal, true);
+    if (placement?.kind === 'group') straighten(layout, routes, horizontal, true);
     const sides: Side[] = [];
-    for (const { group: node } of layout.cards) {
-      if (node.transform.baseVal.numberOfItems !== 1) continue;
-      const { e: x, f: y } = node.transform.baseVal.getItem(0).matrix;
-      const box = node.getBBox();
+    for (const {group, box} of layout.cards) {
+      if (group.transform.baseVal.numberOfItems !== 1) continue;
       for (const direction of [1, -1]) {
-        sides.push([true, direction, x + box.x + (direction < 0 ? box.width : 0), y + box.y + box.height / 2, box.height / 2]);
-        sides.push([false, direction, y + box.y + (direction < 0 ? box.height : 0), x + box.x + box.width / 2, box.width / 2]);
+        sides.push([true, direction, box.x + (direction < 0 ? box.width : 0), box.y + box.height / 2, box.height / 2]);
+        sides.push([false, direction, box.y + (direction < 0 ? box.height : 0), box.x + box.width / 2, box.width / 2]);
       }
     }
     // Both ends use the same geometry. Plan incoming arrows first, then
@@ -493,26 +500,26 @@ export function joinFlowchartArrows(root: SVGSVGElement, box: number[], tighten:
       for (const route of routes) route.points.reverse();
     }
     if (grouped && !parallel) straighten(layout, routes, horizontal);
-    if (adjustable && !aligned) shortenRoutes(layer.parentElement!, layout, routes);
-    attach?.();
-    const compact = !!attach || (!parallel && tighten && compactFlowchart(root, routes, box));
+    if (adjustable) shortenRoutes(parent, layout, routes);
+    if (placement?.kind === 'decision') placement.attach();
+    const compact = placement?.kind === 'decision' || (!parallel && tighten && compactFlowchart(root, routes, box));
     if (adjustable && routes.some(r => r.independent)) {
       const finalLayout = compact ? measureLayout(layer.parentElement!) : layout;
       for (const bundle of bundles) bundleFan(layer.parentElement!, finalLayout, routes, bundle, horizontal);
       if (!layout.frames.length && !routes.some(r => r.bundled)) spreadCrossings(finalLayout, routes, horizontal);
     }
-    const bypass = simple && !aligned && !layout.frames.length && routes.some(r => r.target && r.target !== r)
+    // Decision fitting moves the tips, but leaves ELK bypasses in place.
+    const bypass = (adjustable || (simple && placement?.kind === 'decision')) && !layout.frames.length && routes.some(r => r.target && r.target !== r)
       && shortenBypasses(compact ? measureLayout(layer.parentElement!) : layout, routes);
     const segments = routes.flatMap(route => route.points.slice(1).map((to, i) => ({ route, from: route.points[i], to })));
     const planned = segments.length <= 600 && routes.every(r => r.plain || r.twoWay);
     if (planned) reserveBridges(segments);
+    const redraw = compact || placement?.kind === 'feedback' || !!rerouted || parallel;
     for (const route of routes) {
-      if (compact || outside || rerouted || route.changed || route.source || route.target) {
-        draw(route, segments, compact || !!outside || !!rerouted || !!parallel, planned);
-      }
+      if (redraw || route.changed || route.source || route.target) draw(route, segments, redraw, planned);
     }
     if (parallel) fixed = true;
-    if (outside || attach || aligned || rerouted || bypass) {
+    if (placement || rerouted || bypass) {
       const bounds = root.getBBox();
       box.splice(0, 4, bounds.x - 12, bounds.y - 12, bounds.width + 24, bounds.height + 24);
       root.setAttribute('viewBox', box.join(' '));

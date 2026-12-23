@@ -2782,3 +2782,127 @@ test('Mermaid keeps a single closed cycle on axis with one outer return in every
     expect.soft(sign * (loop.at(-1)![along] - loop[0][along]), direction).toBeLessThan(0);
   }
 });
+
+test('Mermaid keeps partial joins and terminal branches distinct from perimeter returns', async ({page}, info) => {
+  const diagram = await routeDiagram(page);
+  const original = diagramExamples.find(e => e.name === '整理与日常工作')!;
+  for (const direction of ['LR', 'RL', 'TD', 'BT']) {
+    const across = direction === 'LR' || direction === 'RL' ? 'y' : 'x';
+    const along = across === 'x' ? 'y' : 'x';
+    for (const [name, source, edges, chain, loop] of [
+      ['partial', original.source, original.edges, 'ABF', 'FA'],
+      ['labelled', original.source.replace('C --> F', 'C -->|读取| F').replace('D --> F', 'D -->|执行| F'),
+        original.edges, 'ABF', 'FA'],
+      ['full', original.source + '\nE --> F', original.edges + ' EF', 'ABF', 'FA'],
+      ['nested', 'flowchart LR\nA --> B & C\nB --> D & E\nD & E --> G --> H\nC --> H --> I --> A',
+        'AB AC BD BE DG EG GH CH HI IA', 'AHI', 'IA'],
+      ['local', 'flowchart LR\nX --> A --> B & C & D\nB --> E --> F\nC --> F --> G -->|重试| A',
+        'XA AB AC AD BE EF CF FG GA', 'XAFG', 'GA'],
+    ]) {
+      const result = await diagram(source.replace('flowchart LR', 'flowchart ' + direction),
+        direction === 'BT', direction === 'RL' ? 1.25 : 1);
+      const svg = page.locator('body > svg');
+      await svg.screenshot({path: info.outputPath(name + '-' + direction + '.png')});
+      const key = name + ' ' + direction;
+      expect.soft(result.edges.sort(), key).toEqual(edges.split(' ').sort());
+      expect.soft(result.detached, key).toEqual([]);
+      expect.soft(result.crossings, key).toBe(0);
+      expect.soft(result.joins.every(Boolean), key).toBe(true);
+      const cards = await svg.locator('g.node').evaluateAll(nodes => Object.fromEntries(nodes.map(node => {
+        const {e:x, f:y} = (node as SVGGElement).transform.baseVal.getItem(0).matrix;
+        const {width, height} = (node as SVGGElement).getBBox();
+        return [node.id.match(/-flowchart-(\w+)-\d+$/)![1], {x, y, width, height}];
+      })));
+      for (const id of chain) expect.soft(cards[id][across], key).toBeCloseTo(cards.A[across], 1);
+      const path = svg.locator('path[data-id^="L_' + loop[0] + '_' + loop[1] + '_"][marker-end]');
+      const points = await path.evaluate(p => JSON.parse(atob(p.getAttribute('data-points')!)) as {x:number;y:number}[]);
+      expect.soft(points, key).toHaveLength(4);
+      expect.soft(points[0][along], key).toBeCloseTo(cards[loop[0]][along], 1);
+      expect.soft(points.at(-1)![along], key).toBeCloseTo(cards.A[along], 1);
+      const boundary = Math.max(...Object.values(cards).map(c => c[across] + (across === 'y' ? c.height : c.width)/2));
+      expect.soft(points[1][across], key).toBeGreaterThan(boundary + 18);
+      expect.soft(points[2][across], key).toBeCloseTo(points[1][across], 1);
+      if (name === 'partial' || name === 'labelled') {
+        expect.soft(cards.B[across], key).toBeCloseTo(cards.D[across], 1);
+        expect.soft(result.tips, key).toHaveLength(7);
+        // Measure the stroke at each end. A count of arrowheads alone
+        // cannot tell a clean side entry from a near-coincident return.
+        const faces = await svg.evaluate(root => {
+          const sides: Record<string, string[]> = {B: [], F: []};
+          for (const path of root.querySelectorAll<SVGPathElement>('path.flowchart-link')) {
+            const [, from, to] = path.dataset.id!.split('_');
+            for (const id of [from, to]) {
+              if (!sides[id]) continue;
+              const node = root.querySelector<SVGGElement>('g.node[id*="-flowchart-' + id + '-"]')!;
+              const {e:x, f:y} = node.transform.baseVal.getItem(0).matrix;
+              const {width, height} = node.getBBox();
+              const p = path.getPointAtLength(id === from ? 0 : path.getTotalLength());
+              sides[id].push(Math.abs(p.x - x) / width > Math.abs(p.y - y) / height
+                ? (p.x > x ? 'right' : 'left') : (p.y > y ? 'bottom' : 'top'));
+            }
+          }
+          return sides;
+        });
+        expect.soft(new Set(faces.B).size, key).toBe(4);
+        expect.soft(new Set(faces.F).size, key).toBe(3);
+        await expect(svg.locator('path[data-id^="L_E_"]')).toHaveCount(0);
+      }
+      if (name === 'labelled') await expect(svg.locator('g.edgeLabel')).toHaveText(['读取', '执行']);
+      if (name === 'local') await expect(svg.locator('g.edgeLabel')).toHaveText('重试');
+    }
+  }
+});
+
+// Cover families of graphs without enumerating screenshots. Every case
+// includes unequal depths, at least one terminal, and a different subset
+// of the remaining arms feeding the continuation.
+test('Mermaid preserves generated branch membership and separates incoming and outgoing ports', async ({page}) => {
+  test.setTimeout(90_000);
+  const diagram = await routeDiagram(page);
+  for (const direction of ['LR', 'RL', 'TB', 'BT']) {
+    for (let count = 3; count <= 6; count++) {
+      for (const mode of ['open', 'closed', 'inner']) {
+        const links = ['AB'];
+        const arms = 'CDEFGH'.slice(0, count);
+        for (const [i, arm] of [...arms].entries()) {
+          links.push('B' + arm);
+          let tail = arm;
+          for (let step = 0; step < (i + count) % 3; step++) {
+            const next = 'IJKLMNOPQRST'[2*i + step];
+            links.push(tail + next);
+            tail = next;
+          }
+          if (i % 3 !== (count % 3)) links.push(tail + 'Y');
+        }
+        links.push('YZ');
+        if (mode !== 'open') links.push(mode === 'closed' ? 'ZA' : 'ZB');
+        const source = ['flowchart ' + direction, ...links.map(([a, b]) =>
+          a + ' --> ' + (b === 'D' ? 'D[一个更长的分支节点名称]' : b))].join('\n');
+        const result = await diagram(source, count % 2 === 0, count === 4 ? 1.25 : 1);
+        const key = direction + ' ' + count + ' ' + mode;
+        expect.soft(result.edges.sort(), key).toEqual(links.sort());
+        expect.soft(result.crossings, key).toBe(0);
+        expect.soft(result.detached, key).toEqual([]);
+        // Compare the actual stroked endpoints at every card, even if
+        // there is no crossing or missing arrow in the rendered diagram.
+        const closePorts = await page.locator('path.flowchart-link').evaluateAll(paths => {
+          const ends = paths.map(p => {
+            const path = p as SVGPathElement;
+            return {id: path.dataset.id!, start: path.getPointAtLength(0),
+              end: path.getPointAtLength(path.getTotalLength()), tip: path.hasAttribute('marker-end')};
+          });
+          return ends.flatMap(a => ends.filter(b => a.tip && a !== b &&
+            a.id.split('_')[2] === b.id.split('_')[1] && Math.hypot(a.end.x-b.start.x, a.end.y-b.start.y) < 12)
+            .map(b => [a.id, b.id]));
+        });
+        expect.soft(closePorts, key).toEqual([]);
+        const axis = direction === 'LR' || direction === 'RL' ? 'y' : 'x';
+        const centers = await page.locator('g.node').evaluateAll(nodes => Object.fromEntries(nodes.map(node => {
+          const {e:x, f:y} = (node as SVGGElement).transform.baseVal.getItem(0).matrix;
+          return [node.id.match(/-flowchart-(\w+)-\d+$/)![1], {x, y}];
+        })));
+        for (const id of 'BYZ') expect.soft(centers[id][axis], key).toBeCloseTo(centers.A[axis], 1);
+      }
+    }
+  }
+});

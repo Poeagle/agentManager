@@ -1,5 +1,5 @@
 import { measure } from './mermaid-labels';
-import { contains } from './mermaid-ranks';
+import { flowAxes, resolveEdges } from './mermaid-ranks';
 import type { Point, Route } from './mermaid-joins';
 
 function diamond(group: SVGGElement) {
@@ -17,24 +17,17 @@ type Edge = {from: Card; to: Card; route: Route};
 
 function decisionGraph(root: SVGSVGElement, routes: Route[], tolerance = 0.1) {
   const cards = [...root.querySelectorAll<SVGGElement>('g.nodes > g.node')].map(measure);
-  const edges: Edge[] = [];
-  for (const route of routes) {
-    const from = cards.find(c => contains(c.box, route.points[0], tolerance));
-    const to = cards.find(c => contains(c.box, route.points.at(-1)!, tolerance));
-    if (!from || !to || from === to) return;
-    edges.push({from, to, route});
-  }
-  return {cards, edges};
+  const edges = resolveEdges(cards, routes, tolerance);
+  if (edges) return {cards, edges};
 }
 
 // Neo sizes a decision as a square using the sum of both padded dimensions.
 // Fit the label corners inside |x| / rx + |y| / ry = 1 without scaling text.
 export function fitDecisions(root: SVGSVGElement, routes: Route[], direction: string) {
-  const horizontal = direction === 'LR' || direction === 'RL';
-  const axis = horizontal ? 'x' : 'y', cross = horizontal ? 'y' : 'x';
+  const {horizontal, axis, cross, sign} = flowAxes(direction);
   const groups = [...root.querySelectorAll<SVGGElement>('g.nodes > g.node, g.edgeLabels > g.edgeLabel')];
   if (groups.some(g => g.transform.baseVal.numberOfItems !== 1 || g.transform.baseVal.getItem(0).type !== SVGTransform.SVG_TRANSFORM_TRANSLATE)) return;
-  const paired = alignDecisions(root, routes, horizontal, direction === 'BT' || direction === 'RL' ? -1 : 1);
+  const paired = alignDecisions(root, routes, horizontal, sign);
   if (paired || routes.some(r => !r.plain)) return paired;
   const center = (g: SVGGElement) => {
     const { e: x, f: y } = g.transform.baseVal.getItem(0).matrix;

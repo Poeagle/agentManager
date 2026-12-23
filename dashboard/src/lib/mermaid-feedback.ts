@@ -1,22 +1,19 @@
+import { flowAxes, type measureLayout } from './mermaid-ranks';
 import type { Point, Route } from './mermaid-joins';
 
 // Work in the chart's reading direction (u) and its perpendicular (v).
 // Resolve endpoints before joining branches, while they still touch cards.
-export function routeFeedback(root: SVGSVGElement, routes: Route[], direction: string) {
-  const horizontal = direction === 'LR' || direction === 'RL';
-  const sign = direction === 'RL' || direction === 'BT' ? -1 : 1;
-  const u = (p: Point) => sign * (horizontal ? p.x : p.y);
-  const v = (p: Point) => horizontal ? p.y : p.x;
-  const point = (a: number, b: number) => horizontal ? { x: sign * a, y: b } : { x: b, y: sign * a };
+export function routeFeedback(root: SVGSVGElement, layout: ReturnType<typeof measureLayout>, routes: Route[], direction: string) {
+  const { horizontal, sign, axis, cross, point } = flowAxes(direction);
+  const u = (p: Point) => sign * p[axis];
+  const v = (p: Point) => p[cross];
   const translate = (a: number, b: number) => {
     const { x, y } = point(a, b);
     return 'translate(' + x + ',' + y + ')';
   };
-  const groups = [...root.querySelectorAll<SVGGElement>('g.nodes > g.node')];
-  if (!groups.length || groups.some(g => !g.querySelector(':scope > rect.basic') || g.transform.baseVal.numberOfItems !== 1)) return false;
-  const nodes = groups.map(group => {
-    const { e: x, f: y } = group.transform.baseVal.getItem(0).matrix;
-    const { width, height } = group.getBBox();
+  if (!layout.cards.length || layout.cards.some(({group}) =>
+    !group.querySelector(':scope > rect.basic') || group.transform.baseVal.numberOfItems !== 1)) return false;
+  const nodes = layout.cards.map(({group, x, y, box: {width, height}}) => {
     const half = (horizontal ? width : height) / 2;
     const center = u({ x, y });
     return { group, start: center - half, end: center + half, center, row: v({ x, y }), radius: (horizontal ? height : width) / 2 };
