@@ -238,7 +238,7 @@ const agents = z.strictObject({
   name: create.shape.name.optional().describe('Required name for a new child agent.'),
   initial_message: create.shape.initial_message.describe('Optional first task for create. Required to create in a batch.'),
   target_tab_ids: send.shape.target_tab_ids.describe('Required for send. One to eight distinct agent IDs from list.'),
-  reply_to: send.shape.reply_to.describe('Required for reply. Use the original task handoff message ID returned by the inbox.'),
+  reply_to: send.shape.reply_to.describe('Required for reply. Use the original task handoff message ID for a result. To continue a single outstanding assignment, reply with intent=note to the target’s later note, progress or blocker.'),
   intent: send.shape.intent.describe('Use task for dispatch, note for information and result, blocker or progress for a reply. A batch dispatch requires task. Send one result per task. On result_already_reported check the original receipt. Use blocker for urgent corrections.'),
   text: send.shape.text.optional().describe('Required nonempty message body for send or reply.'),
   after_current_turn: send.shape.after_current_turn.describe('Use with send only to queue after the target’s active turn when supported. Advisory context reminders allow queueing while the target is running. Automatic send rules still apply.'),

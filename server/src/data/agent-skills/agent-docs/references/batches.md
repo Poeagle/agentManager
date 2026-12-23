@@ -33,4 +33,4 @@ python3 scripts/platform_api.py read-batch -- "$batch_id"
 python3 scripts/platform_api.py read-message -- "$result_message_id"
 ```
 
-`read-batch` 返回每项的委派 `message_id`、目标、状态和可用的 `result_message_id`。读取结果正文可核对来源及证据。若批次到期按读到的状态汇报。若唤醒被拒绝或结果不明用 `wake_status`、`wake_error` 及收件箱核对，避免重复派发。父 agent 核对每项结果在汇总前[关闭已验收且无后续工作的空闲直属子 agent](lifecycle.md#验收后关闭)。待回传或待复验的 agent 继续保留。
+`read-batch` 返回每项的委派 `message_id`、目标、状态和可用的 `result_message_id`。读取结果正文可核对来源及证据。若批次到期按读到的状态汇报。若唤醒被拒绝或结果不明用 `wake_status`、`wake_error` 及收件箱核对，避免重复派发。渠道唤醒会分别提示访问权限变化、账号环境切换或原生会话切换。已入箱的结果仍按原批次核对，平台不会向切换后的会话补发旧汇总。父 agent 核对每项结果在汇总前[关闭已验收且无后续工作的空闲直属子 agent](lifecycle.md#验收后关闭)。待回传或待复验的 agent 继续保留。
