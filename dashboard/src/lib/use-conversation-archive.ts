@@ -8,7 +8,7 @@ type HistoryItem = ConversationMessage | Exclude<ArchiveRow, {text:string}>;
 function asHistory(row: ArchiveRow): HistoryItem {
   const id = 'archive-' + row.id;
   if (!('text' in row)) return {...row,id};
-  return {id, text:row.text, timestamp:row.timestamp, client_id:row.client_id,
+  return {id, text:row.text, timestamp:row.timestamp, client_id:row.client_id, statistics:row.statistics,
     role:row.kind === 'user' ? 'user' : 'assistant',
     phase:row.kind === 'progress' ? 'commentary' : row.kind === 'final' ? 'final' : undefined};
 }

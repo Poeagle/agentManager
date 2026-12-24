@@ -132,6 +132,11 @@ test('daily use groups in a centered dialog and updates from another project', a
   await expect(daily.getByText(/预计消耗额度/)).toHaveCount(0);
   const finalUsage = chat.locator('footer.session-chat-final-meta .session-chat-message-statistics');
   await page.mouse.move(0,0);
+  for (const usage of [statistics, finalUsage]) {
+    const total = usage.locator('.session-chat-estimated-cost--total');
+    await expect(total).toHaveCSS('color', 'rgb(220, 38, 38)');
+    await expect(total).toHaveCSS('font-weight', '700');
+  }
   await expect(finalUsage.locator('.session-chat-cache-hit')).toBeVisible();
   await expect(finalUsage.locator('.session-chat-tool-counts')).toBeVisible();
   await chat.locator('footer.session-chat-final-meta').screenshot({path:info.outputPath('full-final-usage.png')});

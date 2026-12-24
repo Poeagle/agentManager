@@ -142,7 +142,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.183.0',
+    version:'3.184.0',
     updatedAt:'2026-12-24',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -162,6 +162,7 @@ export function getAgentApiContract() {
       channels: 'Agent API permissions cover channel conversations. The Channels browser connection settings use the separate channels write grant for personal provider connections. Shared connections and custom outbound gateways require platform settings and role-management write grants.',
       projects: 'GET /api/projects returns visible projects plus tool_access. Project instance levels are read, write and delete. The project level caps any direct agent grant; session and terminal creation remain separate flags.',
       sessions: 'An agent creator with project write access may also delete their own agent; project read access makes it read-only. A direct agent grant gives read, write or delete within the project ceiling. Unshared peer agents remain private. Agent grants do not confer account control or project-wide access. Administrators can monitor and interact with permitted sessions, but DELETE /api/sessions/:id may kill only their own session.',
+      conversationArchive: 'GET /api/sessions/:id/conversation/archive is browser-only for the signed-in agent owner. A final row may include statistics.conclusion for that answer. Boundary usage covers the whole segment. Agents read public text through history.',
       scheduledTasks: 'Scheduled tasks, their run history, and existing-session targets are always restricted to the logged-in user.',
       promptEnhancer: 'Prompt enhancement can target only an agent created by the logged-in user. Its LLM configuration and API key require platform settings write permission and are never exposed by this API.',
       createSession: 'The project must already be registered. Supply project_id and its matching project_path; project_path alone is resolved only when it exactly matches a registered project. Codex Engine access is checked against the current user, including per-user overrides.',

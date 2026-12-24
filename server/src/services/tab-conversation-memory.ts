@@ -8,7 +8,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { legacyTabStorageRoot, preserveReferencedTabAttachments, tabFileDirectory, tabStoragePath, tabStorageRoot, tabUserFile } from './tab-storage.js';
 import { parseBriefContext } from '../shared/conversation-brief.js';
 import { automaticConversationContext } from '../shared/conversation-context.js';
-import type { AgentContext, AgentMessage } from './agents/types.js';
+import type { AgentContext, AgentMessage, AgentStatistics } from './agents/types.js';
 import { canonicalStoragePath } from './attachment-storage.js';
 import { decorateConversationAttachments } from './conversation-attachments.js';
 import { sessionAgentContext } from './agents/session.js';
@@ -16,8 +16,8 @@ import { getDb } from '../db/index.js';
 import { nativeConversationId } from './session-identity.js';
 import { projectChannelInputs } from './platform-ai/channel-inputs.js';
 import { linkConversationInputs } from './conversation-input-links.js';
-import { archivedBoundaryUsage } from './conversation-boundary-usage.js';
-import { readConversation } from './conversation-reader.js';
+import { archivedBoundaryUsage, retainedArchiveSource } from './conversation-boundary-usage.js';
+import { conversationMessageId, readConversation } from './conversation-reader.js';
 
 type Kind = 'user' | 'progress' | 'final';
 type Boundary = { action: 'new' | 'brief'; timestamp: string; duration_ms?:number };
@@ -419,8 +419,7 @@ async function captureDialogue(context: AgentContext, path: string, current: () 
           if (message.turn_id) hiddenTurns.add(message.turn_id);
           continue;
         }
-        const hash = createHash('sha256').update(message.id).digest('hex').slice(0, 32);
-        const id = source.number + '-' + hash;
+        const id = archiveMessageId(source.number, message.id);
         if (seen.has(id)) continue;
         if(message.presentation==='compaction_summary'&&message.compaction&&message.sequence!=null){
           const {before_tokens,after_tokens,duration_ms}=message.compaction;
@@ -567,7 +566,35 @@ function applyBoundaries(index: Index, rows: ReturnType<typeof pendingBoundaries
   }
 }
 
+function archiveMessageId(source:number, id:string) {
+  return source + '-' + createHash('sha256').update(id).digest('hex').slice(0, 32);
+}
+
+// Archived IDs are digests. Walk only the retained source's Final index and
+// decode just the requested answers, even for archives made before this change.
+function archivedAnswerStatistics(context:AgentContext, source:Source, ids:string[]) {
+  const result = new Map<string,AgentStatistics>();
+  const key = retainedArchiveSource(context, source.key);
+  if (!key) return result;
+  const db = getDb();
+  const wanted = new Set(ids);
+  const finals = db.prepare(`SELECT item_id,position FROM statistics_messages
+    WHERE source=? AND is_final=1 ORDER BY position DESC,item_id DESC`);
+  const lookup = db.prepare('SELECT facts FROM statistics_message_details WHERE source=? AND item_id=?');
+  for (const item of finals.iterate(key) as Iterable<{item_id:string;position:number}>) {
+    // The history reader uses the record offset when no native item ID exists.
+    let id = archiveMessageId(source.number, item.item_id);
+    if (!wanted.has(id)) id = archiveMessageId(source.number, conversationMessageId('', 'assistant', String(item.position)));
+    if (!wanted.delete(id)) continue;
+    const row = lookup.get(key,item.item_id) as {facts:string};
+    result.set(id, JSON.parse(row.facts));
+    if (!wanted.size) break;
+  }
+  return result;
+}
+
 type ArchivedRow = {
+  statistics?:AgentStatistics;
   duration_ms?:number|null;
   before_tokens?:number|null;after_tokens?:number|null;
   usage?:import('./agents/types.js').BoundaryUsage;
@@ -590,6 +617,7 @@ export async function previousTabConversations(context: AgentContext, before?: s
   for (const source of index.sources) if (source.key !== current) segments.set(source.number, []);
   for (const entry of index.entries) segments.get(parseInt(entry.id, 10))?.push(entry);
 
+  const pageSize = 40;
   const rows: ArchivedRow[] = [];
   let skipping = !!before, bytes = 0;
   let file: FileHandle | undefined;
@@ -607,6 +635,7 @@ export async function previousTabConversations(context: AgentContext, before?: s
           if(at<publicRows.length)entries.push(publicRows[at]);
         }
       }
+      let answers:Map<string,AgentStatistics>|undefined;
       let measurements:Awaited<ReturnType<typeof archivedBoundaryUsage>>;
       for (let j = entries.length; j >= 0; j--) {
         const entry = entries[j];
@@ -615,12 +644,13 @@ export async function previousTabConversations(context: AgentContext, before?: s
           if (id === before) skipping = false;
           continue;
         }
-        if (rows.length >= 40 || (entry && 'bytes' in entry && bytes && bytes + entry.bytes > 512 * 1024))
+        const remaining = pageSize - rows.length;
+        if (!remaining || (entry && 'bytes' in entry && bytes && bytes + entry.bytes > 512 * 1024))
           return {before:rows.at(-1)!.id, rows:rows.reverse()};
         if (!entry || entry.kind==='compact') {
           const next = index.sources[i+1]?.key ?? current;
           if(source.end&&!measurements)measurements=await archivedBoundaryUsage(context,source.key,next,current,
-            entries.slice(Math.max(0,j-40),j+1).flatMap(item=>item.kind==='compact'?[item.position]:[]));
+            entries.slice(Math.max(0,j-remaining+1),j+1).flatMap(item=>item.kind==='compact'?[item.position]:[]));
           const usage=measurements?.get(entry?.position??Number.MAX_SAFE_INTEGER);
           rows.push({id,kind:entry?.kind??source.end?.action??'switch',
             timestamp:entry?entry.timestamp:source.end?.timestamp??null,
@@ -633,7 +663,12 @@ export async function previousTabConversations(context: AgentContext, before?: s
         const body = index.encrypted ? await readEncryptedEntry(file, path, 'body', entry)
           : await readAt(file, entry.start, entry.bytes);
         bytes += entry.bytes;
+        if (entry.kind === 'final' && !answers) {
+          const page = entries.slice(Math.max(0, j - remaining + 1), j + 1);
+          answers = archivedAnswerStatistics(context, source, page.filter(item => item.kind === 'final').map(item => item.id));
+        }
         rows.push({id, kind:entry.kind, timestamp:entry.timestamp, text:body.toString('utf8'),
+          ...(answers?.has(id) ? {statistics:answers.get(id)} : {}),
           ...(entry.clientId ? {client_id:entry.clientId} : {})});
       }
     }

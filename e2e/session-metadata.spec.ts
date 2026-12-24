@@ -156,7 +156,7 @@ test('shows the same persisted Codex estimates, request intervals and dated cach
   await expect(incident).toContainText('2026-11-20');
   const estimatedAmount=session.chat.locator('.conversation-total-credits');
   await expect(estimatedAmount).toHaveText(/^Est\. [\d,]+\.\d\d(?:\*)?$/);
-  await expect(estimatedAmount).toHaveCSS('color','rgb(91, 100, 114)');
+  await expect(estimatedAmount).toHaveCSS('color','rgb(126, 34, 206)');
   const final=session.chat.locator('[data-phase=final]').filter({hasText:'第二问答复'});
   await expect(final.locator('.session-chat-message-statistics')).toContainText('1 round | 0 calls');
   await expect(incident.locator('button')).toHaveCount(0);
@@ -778,7 +778,7 @@ test('shows complete estimates with default speed and uses native Fast settings 
   const finalAmount=(text:string)=>session.chat.locator('[data-phase="final"]').filter({hasText:text})
     .getByTitle('Estimated total (USD)',{exact:true});
   await expect(finalAmount('默认速度答复')).toHaveText('<0.01');
-  await expect(finalAmount('默认速度答复')).toHaveCSS('font-weight','400');
+  await expect(finalAmount('默认速度答复')).toHaveCSS('font-weight','700');
   appendFileSync(session.log,event(7,'thread_settings_applied',{thread_settings:{model:'gpt-6-luna',service_tier:'priority'}})+
     round(8,'fast','Fast 速度答复'));
   await expect(finalAmount('Fast 速度答复')).toHaveText('<0.01');

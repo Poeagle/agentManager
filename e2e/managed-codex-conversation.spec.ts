@@ -82,9 +82,17 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live'])test(
       })+'\n'+(scenario==='transfer' && created.length===1 ? ['user_message','task_complete'].map(type=>JSON.stringify({
         type:'event_msg',timestamp:new Date().toISOString(),payload:{type,message:'Earlier request',last_agent_message:'Earlier response'},
       })+'\n').join(''):(follow||scenario==='managed'||scenario==='live') && created.length===1
-        ? Array.from({length:25},(_,i)=>['user_message','task_complete'].map(type=>JSON.stringify({
+        ? Array.from({length:25},(_,i)=>follow && i===24 ? [
+          ['event_msg',{type:'task_started',turn_id:'chart'}],
+          ['event_msg',{type:'user_message',message:'归档前的问题 24'}],
+          ['turn_context',{turn_id:'chart',model:'gpt-6.1-sol',service_tier:'default'}],
+          ['response_item',{type:'message',id:'chart-final',role:'assistant',phase:'final_answer',content:[{type:'output_text',text:chart}]}],
+          ['token_usage_record',{turn_id:'chart',response_id:'chart-bill',usage:{input_tokens:10000,cached_input_tokens:9000,output_tokens:200,reasoning_output_tokens:20,total_tokens:10200}}],
+          ['event_msg',{type:'task_complete',turn_id:'chart',last_agent_message:chart}],
+        ].map(([type,payload],index)=>JSON.stringify({type,payload,timestamp:new Date(Date.now()-(5-index)*1000).toISOString()})+'\n').join('')
+          : ['user_message','task_complete'].map(type=>JSON.stringify({
           type:'event_msg',timestamp:new Date().toISOString(),
-          payload:{type,message:'归档前的问题 '+i,last_agent_message:follow&&i===24?chart:'归档前的回答 '+i},
+          payload:{type,message:'归档前的问题 '+i,last_agent_message:'归档前的回答 '+i},
         })+'\n').join('')).join(''):''));
     }
     if(method==='thread/fork'){
@@ -258,6 +266,11 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live'])test(
       const distance=()=>scroll.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop);
       await scroll.locator('.mermaid-diagram-image img').evaluate(img=>(img as HTMLImageElement).decode());
       const diagram=await scroll.locator('.mermaid-diagram').elementHandle();
+      const footer=scroll.locator('.session-chat-message[data-phase="final"]').filter({has:page.locator('.mermaid-diagram')}).locator('footer.session-chat-final-meta');
+      await expect(footer).toContainText('10.2K');
+      const usage=await footer.locator('.session-chat-final-info').innerText();
+      expect(usage).toContain('2s');
+      expect(usage).toContain('1 round | 0 calls');
       let release!: () => void;
       const gate = new Promise<void>(resolve => { release = resolve; });
       if (scenario === 'brief') await page.route('**/conversation/archive?**', async route => {
@@ -303,6 +316,11 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live'])test(
         return result.max;
       })).toBeLessThanOrEqual(1);
       expect(await figure.evaluate((node,original)=>node===original,diagram)).toBe(true);
+      await expect(footer.locator('.session-chat-final-info')).toHaveText(usage,{useInnerText:true});
+      const boundary = chat.getByRole('separator',{name:scenario==='new'?'新开会话':'简要压缩'});
+      const amount = boundary.locator('.session-chat-estimated-cost--total');
+      await expect(amount).toHaveCSS('font-weight','700');
+      await expect(amount).toHaveCSS('color','rgb(220, 38, 38)');
       // Simulate a late resize after the archive has taken over.
       const placeholder=await page.addStyleTag({content:'[data-archive-item] .mermaid-diagram{max-height:48px!important;overflow:hidden}'});
       const before=await scroll.evaluate(el=>el.scrollHeight);
@@ -317,6 +335,10 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live'])test(
         await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));
       });
       expect(await scroll.evaluate(el=>el.scrollTop)).toBeCloseTo(top,0);
+      await page.reload();
+      await expect(footer.locator('.session-chat-final-info')).toHaveText(usage,{useInnerText:true});
+      await footer.screenshot({path:testInfo.outputPath('archived-answer.png')});
+      await boundary.screenshot({path:testInfo.outputPath('archive-boundary.png')});
       return;
     }
     const open=page.getByRole('button',{name:'新开',exact:true});

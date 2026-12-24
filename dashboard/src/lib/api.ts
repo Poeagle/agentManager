@@ -1553,7 +1553,7 @@ export interface ConversationArchivePage {
   state:'ready'|'pending'|'failed';
   before:string|null;
   rows:Array<{id:string;timestamp:string|null} & (
-    {kind:'new'|'brief'|'switch'|'compact';duration_ms?:number|null;before_tokens?:number|null;after_tokens?:number|null;usage?:BoundaryUsage} | {kind:'user'|'progress'|'final';text:string;client_id?:string}
+    {kind:'new'|'brief'|'switch'|'compact';duration_ms?:number|null;before_tokens?:number|null;after_tokens?:number|null;usage?:BoundaryUsage} | {kind:'user'|'progress'|'final';text:string;client_id?:string;statistics?:ConversationStatistics}
   )>;
 }
 

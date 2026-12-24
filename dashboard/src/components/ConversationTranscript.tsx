@@ -682,10 +682,10 @@ export function recordedConversationRows(messages:ConversationMessage[], {archiv
   archived?: boolean;
 } & Pick<ComponentProps<typeof ConversationBubble>, 'agent'|'agentName'|'projectId'|'projectPath'|'onOpenFile'|'onNavigate'|'onQuoteJump'>) {
   const groups=groupConversationProgress(messages);
-  const timings=archived ? null : conversationTimings(messages,0,false);
+  const timings=conversationTimings(messages,0,false);
   const bubble=(message:ConversationMessage,compact=false,steps?:ReplySteps) =>
     <ConversationBubble key={archived && !compact ? 'answer' : message.id} {...props} message={message} compact={compact} streaming={false}
-      steps={steps} allowRaw={false} showStatistics={!archived} durationLabel={timings?.get(message.id)?.label}/>;
+      steps={steps} allowRaw={false} showStatistics={!archived || message.phase==='final'} durationLabel={timings.get(message.id)?.label}/>;
 
   const rows:{key:string;node:ReactNode;message:ConversationMessage}[]=[];
   groups.forEach((group,index) => {

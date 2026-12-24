@@ -705,7 +705,7 @@ describe('fresh conversation in the same agent',()=>{
    +line({type:'assistant',uuid:'claude-progress',parentUuid:'claude-input',message:{role:'assistant',id:'api-progress',stop_reason:'tool_use',content:[
     {type:'thinking',thinking:'internal_thinking_omit'},{type:'text',text:'开始检查'},
     {type:'tool_use',id:'api-tool',name:'Bash',input:{command:'internal_command_omit'}}]}})
-   +line({type:'assistant',uuid:'claude-final',parentUuid:'claude-input',message:{role:'assistant',id:'api-final',stop_reason:'end_turn',content:[{type:'text',text:'键盘操作通过'}]}}));
+   +line({type:'assistant',uuid:'claude-final',parentUuid:'claude-input',message:{role:'assistant',id:'api-final',stop_reason:'end_turn',usage:{input_tokens:120,output_tokens:10,cache_read_input_tokens:0,cache_creation_input_tokens:0},content:[{type:'text',text:'键盘操作通过'}]}}));
   writeFileSync(newFile,'{}\n');
   vi.spyOn(claudeArchive,'resolveClaudeDir').mockReturnValue(historyDir);
   const adapter=getAgent('claude');
@@ -733,6 +733,7 @@ describe('fresh conversation in the same agent',()=>{
    expect(readFileSync(archivePath(),'utf8')).not.toMatch(/internal_thinking_omit|internal_command_omit/);
    const timeline=await previousTabConversations(sessionAgentContext(getSession('new-test')!));
    expect(timeline?.rows.map(row=>row.kind)).toEqual(['user','progress','final','new']);
+   expect(timeline?.rows.find(row=>row.kind==='final')?.statistics?.conclusion?.tokens?.total_tokens).toBe(130);
    expect(JSON.stringify(timeline)).not.toMatch(/internal_thinking_omit|internal_command_omit/);
   }finally{await worker.close();}
  });

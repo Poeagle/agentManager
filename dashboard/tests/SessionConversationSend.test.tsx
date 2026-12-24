@@ -357,9 +357,12 @@ describe('conversation send transaction', () => {
   it.each(['claude','codex'] as const)('keeps %s archived turns outside the current send and live stream',async agent=>{
     const target:Session={...session,created_by_user_id:'local',cli_type:agent,native_session_id:'native'};
     const read=vi.spyOn(api.agent,'previousConversations').mockResolvedValueOnce({state:'ready',before:'end-1',rows:[
-      {id:'2-a',timestamp:null,kind:'user',text:'上一个问题'},
+      {id:'2-a',timestamp:'2026-12-24T14:02:00Z',kind:'user',text:'上一个问题'},
       {id:'2-step',timestamp:null,kind:'progress',text:'上一步检查'},
-      {id:'2-b',timestamp:null,kind:'final',text:'上一个答案'},
+      {id:'2-b',timestamp:'2026-12-24T14:03:12Z',kind:'final',text:'上一个答案',
+        statistics:{sequence:14,turn_id:'old',tokens:null,requests:8,tool_calls:5,tool_rounds:4,complete:true,
+          conclusion:{start_at:null,end_at:null,elapsed_ms:null,tokens:{total_tokens:36000000},requests:3,
+            tool_calls:2,tool_rounds:1,shared_messages:1,complete:true,cost:{unit:'USD',amount:19.83,complete:true}}}},
       {id:'end-2',timestamp:null,kind:'brief'},
     ]}).mockResolvedValue({state:'ready',before:null,rows:[
       {id:'1-a',timestamp:null,kind:'user',text:'最早的问题'},
@@ -373,6 +376,10 @@ describe('conversation send transaction', () => {
     expect(read.mock.calls[1][2]).toBe('end-1');
     expect(screen.getAllByText('上一个答案')).toHaveLength(1);
     const archived=screen.getByText('上一个答案').closest('.session-chat-progress')!;
+    const footer=archived.querySelector('footer.session-chat-final-meta');
+    expect(footer).toHaveTextContent('1m 12s');
+    expect(footer).toHaveTextContent('36M (19.83)');
+    expect(footer).toHaveTextContent('3 rounds | 2 calls');
     expect(archived.querySelector('summary')).toHaveTextContent('2 steps');
     expect(archived.querySelectorAll('.session-chat-agent-icon')).toHaveLength(1);
     expect(screen.getByText('上一步检查')).not.toBeVisible();

@@ -104,20 +104,27 @@ export function nativeBoundaryUsage(context:AgentContext, offsets:number[]){
   return current && segments(context,current,offsets);
 }
 
-export async function archivedBoundaryUsage(context:AgentContext,key:string,next:string,current:string,offsets:number[]){
-  const {session}=context;
-  const retained=(source:string)=>getDb().prepare(`SELECT 1 FROM session_tab_usage_sources
+function retained({session}:AgentContext,source:string){
+  return getDb().prepare(`SELECT 1 FROM session_tab_usage_sources
     WHERE tab_id=? AND source=? AND owner_id IS ? AND project_id IS ?`)
     .get(session.id,source,session.created_by_user_id,session.project_id??null);
+}
+
+export function retainedArchiveSource(context:AgentContext,key:string){
   // Archive source keys are JSON tuples of agent, environment and native identity.
   const source=factId(...JSON.parse(key));
-  if(!retained(source))return;
+  return retained(context,source) ? source : undefined;
+}
+
+export async function archivedBoundaryUsage(context:AgentContext,key:string,next:string,current:string,offsets:number[]){
+  const source=retainedArchiveSource(context,key);
+  if(!source)return;
   const previous=binding(source);
   if(!previous)return;
   const end=Number.MAX_SAFE_INTEGER;
   const measurements=await segments(context,previous,[...offsets,end]);
   const usage=measurements.get(end);
   const following=factId(...JSON.parse(next));
-  if(usage && (next===current || retained(following)))usage.after_tokens=firstInput(following);
+  if(usage && (next===current || retained(context,following)))usage.after_tokens=firstInput(following);
   return measurements;
 }

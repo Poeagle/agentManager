@@ -1,5 +1,5 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
-import {appendFileSync,mkdirSync,readFileSync,writeFileSync,renameSync} from 'fs';
+import {appendFileSync,mkdirSync,readFileSync,writeFileSync,renameSync,unlinkSync} from 'fs';
 import {join} from 'path';
 import {open} from 'fs/promises';
 import {captureTabConversationMemory,finishTabConversation} from '../src/services/tab-conversation-memory.js';
@@ -52,6 +52,31 @@ describe('public conversation pages',()=>{
     expect(await phases()).toEqual([['draft','commentary'],['revised','final']]);
     writeFileSync(file,start+user('real follow-up')+answer('second')+final('second'));
     expect(await phases()).toEqual([['draft','final'],['second','final']]);
+  });
+  it('restores separate answer totals from retained statistics after brief and native log deletion',async()=>{
+    const turn=(key:string,total:number,native:boolean)=>
+      line('event_msg',{type:'task_started',turn_id:key})+user('同样的问题')+
+      line('response_item',{type:'message',role:'assistant',...(native?{id:key}:{}),phase:'final_answer',
+        content:[{type:'output_text',text:'重复回答'}]})+
+      line('token_usage_record',{thread_id:id,turn_id:key,response_id:key,
+        usage:{input_tokens:total-10,cached_input_tokens:0,output_tokens:10,reasoning_output_tokens:0,total_tokens:total}})+
+      line('event_msg',{type:'task_complete',turn_id:key,last_agent_message:'重复回答'});
+    writeFileSync(file,line('session_meta',{id})+turn('one',120,true)+turn('two',210,false));
+    const source=agentSession.sessionAgentContext(getSession('chat')!);
+    await statistics.updateSessionFacts(source,file);
+    await captureTabConversationMemory(source);
+    await finishTabConversation(source,'brief',230);
+    const {retainTabUsage}=await import('../src/services/session-tab-usage.js');
+    retainTabUsage(getSession('chat')!);
+    const next='019ff001-7777-7777-8777-777777777777';
+    getDb().prepare("UPDATE sessions SET codex_session_id=?,native_session_id=? WHERE id='chat'").run(next,next);
+    const url='/api/sessions/chat/conversation/archive?expected_native_id='+next;
+    const history=async()=>(await app.inject({url,headers:{cookie}})).json().rows as {kind:string;statistics?:{conclusion?:{tokens:{total_tokens:number}}}}[];
+    unlinkSync(file);
+    const totals=async()=>(await history()).filter(row=>row.kind==='final').map(row=>row.statistics?.conclusion?.tokens.total_tokens);
+    expect(await totals()).toEqual([120,210]);
+    getDb().prepare("DELETE FROM session_tab_usage_sources WHERE tab_id='chat'").run();
+    expect(await totals()).toEqual([undefined,undefined]);
   });
   it('counts only receipts between successive native and archived boundaries',async()=>{
     const receipt=(n:number)=>line('token_usage_record',{thread_id:id,turn_id:'turn',response_id:'req'+n,
