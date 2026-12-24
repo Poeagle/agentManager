@@ -9,7 +9,7 @@
 - 普通 JSON 接口返回 `transport: json` 和 `invoke: true`。优先用 MCP `platform_api.call`，也可用 `call-api`。文件、事件流以及敏感结果使用 [文件传输](files.md)，WebSocket 使用 [call-socket](socket.md)。
 - `tab` 对应 Skill 的专用命令，`public` 只需访问公开地址。`user` 需要用户在浏览器中操作。`internal` 是运行时上报或协议处理入口。
 - `POST /api/codex-providers/:providerId/v1/responses` 仅供本机 Codex 运行时使用。Chat Completions 桥接返回 `400: 工具调用与结果未配对` 时核对同批调用是否共用一条 `assistant` 消息，以及每个 `tool_call_id` 是否有对应结果。
-- `POST /api/claude-providers/:providerId/v1/messages` 仅供本机 Claude Code 运行时使用。两个本机路由按 Provider 派生凭据鉴权，并继承来源 Provider 的启用状态和用户访问授权，不能作为 Agent 或浏览器调用的通用上游代理。
+- `POST /api/claude-providers/:providerId/v1/messages` 仅供本机 Claude Code 运行时使用。共享的 xAI Responses Provider 通过 Codex 本机桥接处理 Grok 订阅。两个本机路由按 Provider 派生凭据鉴权，并继承来源 Provider 的启用状态和用户访问授权，不能作为 Agent 或浏览器调用的通用上游代理。
 - Codex 与 Claude 环境列表会显示另一 Agent 中已启用且当前用户有权使用的 Provider。Claude Code 的 Anthropic Messages 请求可经 Responses 或 Chat Completions 上游运行，Codex Responses 请求可经 Anthropic Messages Provider 运行。流式文本、工具调用和工具结果会映射回目标协议。
 - 上游是 `api.x.ai` 或 `cli-chat-proxy.grok.com` 且协议为 Responses 时，同一入口会改写 `tools[].type=custom`，并把返回的 `function_call` 恢复成 `custom_tool_call`。保存的地址以 `/responses` 结尾时不会再拼一次。
 - Grok 订阅由有设置写权限的用户在 Codex 新增 Provider 页授权。网页在 `/api/agent-management/codex/grok-subscription/` 下依次 POST `start`（`automatic:true`，返回 `sessionId`、`authUrl`、`state`、`automatic`）、`models`（同一用户的 `sessionId`，等待时返回 `pending`，手动授权可附 `callback`，取消传 `cancel:true`）和 `complete`（如 `{"sessionId":"…","models":["grok-4.7"],"defaultModel":"grok-4.7"}`，可附 `providerId`、`name`）。预览后由用户选择并保存，默认模型须在已选列表中。旧客户端仍可直接传 `callback` 完成登录。过期后重新开始，保存后检查 `restarted` 和 `warning`。

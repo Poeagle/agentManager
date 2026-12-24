@@ -5,7 +5,7 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import {configureTransferTarget} from './engine-transfer';
+import {configureTransferTarget, expectSharedProvider, selectSharedProvider} from './engine-transfer';
 
 async function fixtureNativeChannelEngine() {
   const root = join(process.cwd(), '.test-data/e2e');
@@ -928,16 +928,26 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   expect(JSON.stringify(native.startup_context)).toContain('只汇报已交付的结论');
   const managerEngine = manager.getByRole('combobox',{name:'选择 Engine'});
   await managerEngine.selectOption('claude');
+  await selectSharedProvider(transferDialog);
   const changed = page.waitForResponse(response=>response.url().endsWith(`/sessions/${sessionId}/engine`));
   await transferDialog.getByRole('button',{name:'切换 Engine',exact:true}).click();
   const transferReceipt = await changed;
   expect(transferReceipt.status(),await transferReceipt.text()).toBe(200);
   await expect(managerEngine).toHaveValue('claude');
+  await expectSharedProvider(manager);
   await page.reload();
   await expect(managerEngine).toHaveValue('claude');
+  await expectSharedProvider(manager);
   const controls = await (await page.request.get(`/api/sessions/${sessionId}/controls`)).json();
   expect(controls.engine_transfer).toMatchObject({mode:'brief',source_label:'Codex'});
   expect(controls.engine_transfer.history_bytes).toBeGreaterThan(0);
+  expect(controls).toMatchObject({provider:'_codex_transfer-grok',model:'grok-4.7'});
+  await nav.getByRole('button',{name:'研发企微群',exact:true}).click();
+  const renamedWorkspace=page.getByRole('region',{name:'研发汇报渠道 渠道工作区'});
+  await expect(renamedWorkspace.getByRole('combobox',{name:'选择 Engine'})).toHaveValue('codex');
+  await nav.getByRole('button',{name:'研发协调',exact:true}).click();
+  await page.setViewportSize({width:390,height:844});
+  await expectSharedProvider(manager);
   expect(engine.turns).toHaveLength(1);
   } finally {await engine.close();}
 });

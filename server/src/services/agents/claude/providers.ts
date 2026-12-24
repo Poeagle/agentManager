@@ -79,6 +79,7 @@ export function claudeProviderEnvironment(
 ): Record<string, string> | undefined {
   if (!provider) return undefined;
   const selected = model || provider.defaultModel || '';
+  const localBridge = provider.id.startsWith('_codex_');
   const contextWindow = claudeContextWindow(provider, selected);
   const capabilities = provider.adaptiveThinking
     ? 'adaptive_thinking'
@@ -88,8 +89,9 @@ export function claudeProviderEnvironment(
     // Send the tool definitions in the initial request instead.
     ...(provider.id !== 'anthropic' ? { ENABLE_TOOL_SEARCH: 'false' } : {}),
     ANTHROPIC_BASE_URL: provider.baseUrl,
-    ANTHROPIC_AUTH_TOKEN: provider.authToken,
-    ANTHROPIC_API_KEY: '',
+    // The local Messages bridge authenticates the SDK's x-api-key header.
+    ANTHROPIC_AUTH_TOKEN: localBridge ? '' : provider.authToken,
+    ANTHROPIC_API_KEY: localBridge ? provider.authToken : '',
     ANTHROPIC_MODEL: selected,
     ANTHROPIC_DEFAULT_OPUS_MODEL: selected,
     ANTHROPIC_DEFAULT_SONNET_MODEL: selected,
@@ -957,8 +959,10 @@ export function claudeRuntimeProvider(
   if (options.materializeNative !== false) ensureNativeClaudeProvider();
   const providerId = claudeProviderIdForSession(session);
   if (!providerId) return null;
-  if (environmentAccess && !environmentAccess(`claude-provider:${providerId}`))
-    return null;
+  // The session callback accepts Claude IDs. canUseClaudeEnvironment resolves
+  // shared aliases against the source Codex grant within that check.
+  if (environmentAccess && !environmentAccess(claudeEnvironmentName(providerId)))
+    throw Object.assign(Error('无权使用该 Claude Provider，或环境已停用'), { statusCode: 403 });
   const provider = configuredProviders().find(
     (item) => item.id === providerId && item.enabled,
   );
@@ -967,11 +971,6 @@ export function claudeRuntimeProvider(
       statusCode: 409,
     });
   const shared = providerId.startsWith('_codex_');
-  if (shared && environmentAccess) {
-    const sourceId = providerId.slice('_codex_'.length);
-    const sourceEnvironmentId = sourceId === 'native' ? 'native' : `provider:${sourceId}`;
-    if (!environmentAccess(sourceEnvironmentId)) return null;
-  }
   const authToken = shared ? deriveAgentSecret(`claude-messages-bridge:${providerId}`) : providerId==='anthropic'
     ? nativeClaudeProviderApiKey()
     : claudeProviderApiKey(providerId);

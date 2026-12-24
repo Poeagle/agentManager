@@ -9,7 +9,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.180.0');
+    expect(contract.version).toBe('3.180.1');
     for (const prefix of ['','/agent-docs']) for (const method of ['GET','POST'])
       expect(keys).toContain(method+' /api'+prefix+'/knowledge/dreams');
     for (const path of ['/api/scheduled-tasks/:id/runs','/api/agent-docs/scheduled-tasks/:id/runs']) {
@@ -125,7 +125,9 @@ describe('Agent API contract', () => {
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/new-conversation')?.request).toHaveProperty('environment_id');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/new-conversation')?.response).toHaveProperty('previous_conversation_deletion');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/new-conversation')?.response).toHaveProperty('account_handoff');
-    expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/controls')?.response).toHaveProperty('engine_targets');
+    expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/controls')?.response).toMatchObject({
+      engine_targets:expect.any(String),provider:expect.stringContaining('_codex_'),model:expect.any(String),
+    });
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/engine-models')?.request).toHaveProperty('environment_id');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/engine')?.request).toMatchObject({
       expected_native_id:{required:true},mode:{type:'full | brief | empty',required:true},

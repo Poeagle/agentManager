@@ -25,6 +25,30 @@ describe('compact conversation controls',()=>{
   await act(async()=>finish());
   expect(controls).toHaveBeenCalledTimes(2);
  });
+ it.each(['codex','claude'])('shows the current use-only environment without granting control for %s',async agent=>{
+  data.agent=sessionAgent({cli_type:agent});
+  vi.mocked(api.codexEnvironments.forSession).mockResolvedValueOnce({current:'shared',environments:[
+   {id:'native',name:'Native',kind:'native',enabled:true,allowed_user_ids:null,can_control:true},
+   {id:'shared',name:'Grok 2',kind:'provider',enabled:true,allowed_user_ids:null,can_control:false},
+   {id:'other',name:'Other',kind:'provider',enabled:true,allowed_user_ids:null,can_control:false},
+  ]});
+  mount();
+  const select=await screen.findByRole('combobox',{name:/选择 .+ (Provider|账号环境)/});
+  expect(select).toHaveDisplayValue('Grok 2');
+  expect(within(select).getByRole('option',{name:'Grok 2'})).toBeDisabled();
+  expect(within(select).queryByRole('option',{name:'Other'})).toBeNull();
+  expect(within(select).getByRole('option',{name:'Native'})).toBeEnabled();
+ });
+ it('never displays the first alternative as the current provider when its binding is unavailable',async()=>{
+  data.agent=sessionAgent({cli_type:'claude'});
+  vi.mocked(api.codexEnvironments.forSession).mockResolvedValueOnce({current:'missing',environments:[
+   {id:'native',name:'Anthropic',kind:'native',enabled:true,allowed_user_ids:null,can_control:true},
+  ]});
+  mount();
+  const select=await screen.findByRole('combobox',{name:'选择 Claude Provider'});
+  expect(select).toHaveDisplayValue('当前环境不可用');
+  expect(select).toBeEnabled();
+ });
  it('uses the provider selector even when the native environment is unavailable',async()=>{
   data.agent=sessionAgent({cli_type:'claude'});
   const transfer=vi.mocked(api.codexEnvironments.transfer).mockClear();

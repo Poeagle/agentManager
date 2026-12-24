@@ -111,16 +111,19 @@ export function ConversationEnvironmentSelector({
   }, [active, busy, onRequestHandled, query.data, requested, transfer]);
 
   if (!query.data) return null;
-  const environments = query.data.environments.filter(environment => environment.can_control);
+  const { current } = query.data;
+  const environments = query.data.environments.filter(environment => environment.can_control || environment.id === current);
+  const canSwitch = environments.some(environment => environment.id !== current && environment.can_control && environment.enabled !== false);
   const destination = environments.find(environment => environment.id === target);
   return <>
     <label className="conversation-control-select">
       <span>{providerSelector ? 'Provider' : '账号'}</span>
       <select aria-label={`选择 ${agent.label} ${providerSelector ? 'Provider' : '账号环境'}`}
-        disabled={busy || !!target || environments.length < 2} value={target || query.data.current}
+        disabled={busy || !!target || !canSwitch} value={target || current}
         onChange={event => void transfer(event.target.value)}>
+        {!environments.some(environment => environment.id === current) && <option value={current} disabled>当前环境不可用</option>}
         {environments.map(environment => <option key={environment.id} value={environment.id}
-          disabled={environment.enabled === false}>{environment.name}</option>)}
+          disabled={!environment.can_control || environment.enabled === false}>{environment.name}</option>)}
       </select>
       <ChevronDown size={12} />
     </label>

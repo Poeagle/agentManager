@@ -6,7 +6,10 @@ import { getDb } from '../src/db/index.js';
 import { codexProviderProxyRoutes } from '../src/routes/codex-provider-proxy.js';
 import { protocolProxyRoutes } from '../src/routes/protocol-proxy.js';
 import { deriveAgentSecret, sealAgentSecret, updateAgentManagement } from '../src/services/agents/management-store.js';
-import { visibleClaudeEnvironments, claudeRuntimeProvider } from '../src/services/agents/claude/providers.js';
+import { config } from '../src/config.js';
+import { grokCliBaseUrl, saveGrokCredential } from '../src/services/agents/codex/grok-subscription.js';
+import { sessionAgentContext } from '../src/services/agents/session.js';
+import { visibleClaudeEnvironments, claudeRuntimeProvider, claudeProviderEnvironment } from '../src/services/agents/claude/providers.js';
 import { visibleCodexEnvironments } from '../src/services/agents/codex/environments.js';
 import { createTestDatabase } from './helpers/database.js';
 
@@ -69,6 +72,57 @@ it('bridges Anthropic Messages to a Codex Responses Provider with its scoped cre
       store: false, max_output_tokens: 64, stream: false,
     }),
   }));
+});
+
+it('uses the Claude SDK environment and the Codex subscription bridge for Grok 2', async () => {
+  const localFetch = globalThis.fetch;
+  const { app, fetchMock } = await setup();
+  const origin = await app.listen({ host: '127.0.0.1', port: 0 });
+  const port = config.port;
+  onTestFinished(() => { config.port = port; });
+  config.port = Number(new URL(origin).port);
+  const model = 'grok-4.7';
+  updateAgentManagement('codex', current => ({ ...current, providers: [{
+    id: 'grok-2', name: 'Grok 2', kind: 'responses', enabled: true,
+    fields: { baseUrl: grokCliBaseUrl, protocol: 'responses', authMode: 'grok_subscription', models: [model] },
+  }] }));
+  saveGrokCredential('grok-2', { accessToken: 'fixture', refreshToken: 'fixture', expiresAt: Date.now() + 3600000, email: '' });
+  const provider = claudeRuntimeProvider({ agent_environment_id: 'claude-provider:_codex_grok-2' });
+  const env = claudeProviderEnvironment(provider, model)!;
+  const url = `${env.ANTHROPIC_BASE_URL}/v1/messages`;
+  expect(new URL(url).origin).toBe(origin);
+  const payload = { model: env.ANTHROPIC_MODEL, stream: true, max_tokens: 32, messages: [{role: 'user', content: 'hello'}] };
+  const denied = await app.inject({ method: 'POST', url: new URL(url).pathname, payload });
+  expect(denied.statusCode).toBe(401);
+  expect(fetchMock).not.toHaveBeenCalled();
+  const upstream = vi.fn();
+  fetchMock.mockImplementation(async (input, init) => {
+    if (new URL(String(input)).origin === origin) return localFetch(input, init);
+    upstream(input, init);
+    const events = [
+      { type: 'response.output_text.delta', delta: 'ready' },
+      { type: 'response.completed', response: { id: 'ok', model, status: 'completed', output: [
+        { type: 'message', content: [{ type: 'output_text', text: 'ready' }] },
+      ] } },
+    ];
+    return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } });
+  });
+  const response = await localFetch(url, {
+    method: 'POST', body: JSON.stringify(payload), headers: {
+      'content-type': 'application/json',
+      ...(env.ANTHROPIC_API_KEY && { 'x-api-key': env.ANTHROPIC_API_KEY }),
+      ...(env.ANTHROPIC_AUTH_TOKEN && { authorization: `Bearer ${env.ANTHROPIC_AUTH_TOKEN}` }),
+    },
+  });
+  const body = await response.text();
+  expect(response.status, body).toBe(200);
+  expect(body).toContain('ready');
+  expect(body).toContain('event: message_stop');
+  expect(upstream).toHaveBeenCalledOnce();
+  expect(upstream).toHaveBeenCalledWith(`${grokCliBaseUrl}/responses`, expect.objectContaining({
+    headers: expect.objectContaining({ authorization: 'Bearer fixture' }),
+  }));
+  expect(JSON.parse(upstream.mock.calls[0][1].body)).toMatchObject({ model, stream: true });
 });
 
 it('bridges Codex Responses to an Anthropic Messages Provider and preserves tool output', async () => {
@@ -184,6 +238,10 @@ it('exposes shared models through each Agent environment using the source Provid
   );
   getDb().prepare(`INSERT INTO agent_environment_user_access(environment_id,user_id,allowed,can_control) VALUES(?,?,0,0)`).run(`claude-provider:${claudeId}`, member.id);
   const { canUseEnvironment } = await import('../src/services/agents/environment-access.js');
+  const session = { agent_id: 'claude', agent_environment_id: `claude-provider:${claudeAlias}` };
+  const resolve = (actorUserId: string) => claudeRuntimeProvider(session, sessionAgentContext(session, { actorUserId }).environmentAccess);
+  expect(() => resolve(member.id)).toThrow(/无权/);
+  expect(resolve(owner.id)?.id).toBe(claudeAlias);
   expect(canUseEnvironment('codex', `provider:${codexAlias}`, owner.id)).toBe(true);
   expect(canUseEnvironment('codex', `provider:${codexAlias}`, member.id)).toBe(false);
 });

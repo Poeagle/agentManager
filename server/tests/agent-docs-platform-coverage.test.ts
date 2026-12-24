@@ -123,8 +123,10 @@ it('discovers context occupancy and enforces access to the bound session',async(
 it('discovers engine switching and applies the invoking user’s agent permissions', async()=>{
   const headers = {authorization:'Bearer '+memberToken};
   const endpoint_id = 'POST /api/sessions/:id/engine';
-  const catalog = await app.inject({url:'/api/agent-docs/apis',query:{q:'切换 Engine'},headers});
-  expect(catalog.json().endpoints[0]).toMatchObject({endpoint_id,invoke:true});
+  for (const q of ['切换 Engine','Claude 共享 Codex Provider','Grok 订阅切换 Engine']) {
+    const catalog = await app.inject({url:'/api/agent-docs/apis',query:{q},headers});
+    expect(catalog.json().endpoints[0]).toMatchObject({endpoint_id,invoke:true});
+  }
   getDb().prepare("UPDATE sessions SET claude_session_id='original' WHERE id='tab'").run();
   const query = {agent_id:'codex',environment_id:'native'};
   const path_params = {id:'tab'};

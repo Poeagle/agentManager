@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 const require=createRequire(import.meta.url);
 const {WebSocketServer}=require('../server/node_modules/ws') as typeof import('../server/node_modules/ws');
 
-import {configureTransferTarget} from './engine-transfer';
+import {configureTransferTarget, expectSharedProvider, selectSharedProvider} from './engine-transfer';
 
 // Exercise Fast Refresh in one browser without enabling file watches or
 // changing the dev server for the rest of the suite.
@@ -211,6 +211,7 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live'])test(
         await picker.selectOption(target);
         const dialog=page.getByRole('dialog',{name:/→/});
         await expect(dialog.getByLabel('目标模型')).toBeEnabled();
+        if (target==='claude') await selectSharedProvider(dialog);
         await dialog.getByLabel('完整迁移').check();
         await expect(dialog).toBeInViewport({ratio:1});
         await page.screenshot({path:testInfo.outputPath(`engine-${target}.png`)});
@@ -219,8 +220,10 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live'])test(
         const receipt=await response;
         expect(receipt.status(),await receipt.text()).toBe(200);
         await expect(picker).toHaveValue(target);
+        if (target==='claude') await expectSharedProvider(page);
         await page.reload();
         await expect(picker).toHaveValue(target);
+        if (target==='claude') await expectSharedProvider(page);
         await expect(page.getByText(/已带入完整历史/)).toBeVisible();
         await expect(composer).toHaveText('新会话里的草稿');
         expect(sent).toEqual([]);

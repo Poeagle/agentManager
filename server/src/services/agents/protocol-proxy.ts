@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { config } from '../../config.js';
 import { deriveAgentSecret, readAgentManagement } from './management-store.js';
+import { codexEngineBaseUrl, isXaiResponsesHost } from './codex/xai-responses.js';
 import { providerApiKey } from './codex/management.js';
 import { chatToMessages, messagesToChat, messagesToResponse, responseToMessages, toClaudeStream } from './protocol-bridge.js';
 
@@ -31,10 +32,13 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
     if (!alias.startsWith('_codex_')) return reply.code(404).send({ error: { type: 'invalid_request_error', message: '共享 Provider 不存在' } });
     const id = alias.slice(7);
     const source = readAgentManagement('codex').providers.find(item => item.id === id && item.enabled);
-    const baseUrl = source?.fields.baseUrl;
-    const apiKey = providerApiKey(id);
-    if (!source || typeof baseUrl !== 'string' || !apiKey) return reply.code(404).send({ error: { type: 'invalid_request_error', message: 'Codex Provider 不可用' } });
+    if (!source || typeof source.fields.baseUrl !== 'string') return reply.code(404).send({ error: { type: 'invalid_request_error', message: 'Codex Provider 不可用' } });
     const protocol = source.fields.protocol === 'chat_completions' ? 'chat_completions' : 'responses';
+    // Reuse Codex's xAI request conversion, subscription refresh and stream handling.
+    const useCodexBridge = protocol === 'responses' && isXaiResponsesHost(source.fields.baseUrl);
+    const baseUrl = useCodexBridge ? codexEngineBaseUrl(id, source.fields, config.port) : source.fields.baseUrl;
+    const apiKey = useCodexBridge ? deriveAgentSecret(`codex-responses-bridge:${id}`) : providerApiKey(id);
+    if (!apiKey) return reply.code(404).send({ error: { type: 'invalid_request_error', message: 'Codex Provider 不可用' } });
     let body: Json;
     try {
       if (!request.body || typeof request.body.model !== 'string' || !Array.isArray(request.body.messages)) throw Error('Anthropic Messages 请求无效');
@@ -43,10 +47,9 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
       return reply.code(400).send({ type: 'error', error: { type: 'invalid_request_error', message: error instanceof Error ? error.message : 'Anthropic Messages 请求无效' } });
     }
     const controller = new AbortController();
-    request.raw.socket.on('close', () => controller.abort());
     reply.raw.once('close', () => { if (!reply.raw.writableEnded) controller.abort(); });
     let timedOut = false;
-    const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, 120_000);
+    const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, useCodexBridge ? 600_000 : 120_000);
     timeout.unref();
     try {
       const response = await fetch(endpoint(baseUrl, protocol === 'responses' ? '/responses' : '/chat/completions'), {

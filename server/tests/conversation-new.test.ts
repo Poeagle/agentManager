@@ -14,6 +14,7 @@ import {EventEmitter} from 'node:events';
 import {appendFileSync,existsSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import Fastify from 'fastify';
+import * as claudeSdk from '../src/services/agents/claude/sdk-runtime.js';
 import * as claudeArchive from '../src/services/agents/claude/archive.js';
 import {createClaudeProvider} from '../src/services/agents/claude/providers.js';
 import {sessionRoutes} from '../src/routes/sessions.js';
@@ -148,7 +149,7 @@ describe('fresh conversation in the same agent',()=>{
    environment_id:'claude-provider:_codex_gateway',model_id:'existing-model',
   })).toMatchObject({preference:{model:'existing-model'}});
  });
- it.each(['full','brief','empty','rollback','denied','queued','stale'])('transfers an idle agent across engines: %s',async scenario=>{
+ it.each(['full','brief','empty','rollback','denied','queued','stale','shared-codex-provider'])('transfers an idle agent across engines: %s',async scenario=>{
   const owner=createUser({username:'engine-owner',password:'password1',role:'admin'});
   const other=createUser({username:'engine-other',password:'password1',role:'admin'});
   const db=getDb();
@@ -159,7 +160,10 @@ describe('fresh conversation in the same agent',()=>{
   createClaudeProvider({id:'switch-fixture',name:'Test',apiKey:'fixture',fields:{
    models:['selected'],baseUrl:'https://example.invalid',
   }});
-  const environment='claude-provider:switch-fixture';
+  const sharedCodexProvider=scenario==='shared-codex-provider';
+  if(sharedCodexProvider) updateAgentManagement('codex',()=>({defaults:{},providers:[{id:'grok',name:'Grok 2',kind:'responses',enabled:true,
+   fields:{baseUrl:'https://example.invalid/v1',models:['selected']}}]}));
+  const environment=sharedCodexProvider?'claude-provider:_codex_grok':'claude-provider:switch-fixture';
   const spies=[
    vi.spyOn(source.runtime,'read').mockResolvedValue({state:'idle'} as any),
    vi.spyOn(source.input,'hasQueuedFollowUp').mockResolvedValue(scenario==='queued'),
@@ -168,7 +172,9 @@ describe('fresh conversation in the same agent',()=>{
    vi.spyOn(target.stream,'observe').mockReturnValue(Object.assign(()=>{}, {respond:()=>{}})),
    vi.spyOn(target.lifecycle,'preflight').mockResolvedValue(null),
   ];
-  const prepare=vi.spyOn(target.launch,'prepare').mockImplementation(async(context,task,resume)=>{
+  const ensure=vi.spyOn(claudeSdk,'ensureClaudeRuntime');
+  const prepare=vi.spyOn(target.launch,'prepare');
+  if (!sharedCodexProvider) prepare.mockImplementation(async(context,task,resume)=>{
    if (scenario==='rollback' && resume) throw Error('fixture failed activation');
    return {nativeId:defaultFresh,sessionHost:'managed'};
   });
@@ -193,9 +199,10 @@ describe('fresh conversation in the same agent',()=>{
     return;
    }
    expect(response.statusCode,response.body).toBe(200);
+   const freshId=sharedCodexProvider ? ensure.mock.calls[0][0] : defaultFresh;
    expect(response.json().session).toMatchObject({id:'new-test',agent_id:'claude',cli_type:'claude',agent_environment_id:environment,
-    native_session_id:defaultFresh,claude_session_id:defaultFresh,codex_session_id:null,status:'running'});
-   if (scenario==='full') {
+    native_session_id:freshId,claude_session_id:freshId,codex_session_id:null,status:'running'});
+   if (scenario==='full' || sharedCodexProvider) {
     expect(getSession(response.json().history_id)).toMatchObject({agent_id:'codex',codex_session_id:native});
    } else {
     expect(response.json().previous_conversation_deletion).toBe('pending');
@@ -210,7 +217,23 @@ describe('fresh conversation in the same agent',()=>{
    const [context,task]=prepare.mock.calls[0];
    expect(task).toBe('');
    expect(context.engineTransfer?.preference.model).toBe('selected');
-   const history=readEngineHistory('new-test',defaultFresh);
+   if (sharedCodexProvider) {
+    const current=sessionAgentContext(getSession('new-test')!);
+    expect(await target.controls.read(current)).toMatchObject({provider:'_codex_grok',model:'selected'});
+    for (const resume of [false,true]) {
+     if (resume) {
+      claudeSdk.releaseClaudeRuntime(freshId);
+      await target.launch.prepare(current,'',true);
+     }
+     const runtime=claudeSdk.claudeRuntime(freshId)!;
+     const submit=vi.spyOn(runtime,'submit').mockResolvedValue(true);
+     expect(await target.input.submit(current,'hello')).toBe(true);
+     expect(submit).toHaveBeenCalledOnce();
+     expect(ensure.mock.calls.at(-1)?.[5]?.id).toBe('_codex_grok');
+    }
+    expect(ensure.mock.calls.every(call=>call[5]?.id==='_codex_grok')).toBe(true);
+   }
+   const history=readEngineHistory('new-test',freshId);
    expect(history).toBe(context.engineTransfer?.history);
    if (scenario==='empty') expect(history).toBe('');
    else {
@@ -235,6 +258,8 @@ describe('fresh conversation in the same agent',()=>{
    }
   } finally {
    await app.close();
+   if (sharedCodexProvider && ensure.mock.calls.length) claudeSdk.releaseClaudeRuntime(ensure.mock.calls[0][0]);
+   ensure.mockRestore();
    prepare.mockRestore();
    for (const spy of spies) spy.mockRestore();
   }

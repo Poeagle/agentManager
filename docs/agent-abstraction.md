@@ -589,7 +589,7 @@ Codex 适配器根据源与目标模型、接入协议及已记录的明确拒�
 
 ### 同一 agent 跨 Engine 切换
 
-Projects 和 Channels 共用会话工具栏。`launch.transferEnvironments` 声明支持跨 Engine 转换的账号，平台结合项目、会话和目标账号使用权限生成 `controls.engine_targets`。Claude Code 的目标账号包括已启用且当前用户获准使用的共享 Codex API Provider，并通过本机 Anthropic Messages 桥接到其 Codex 上游。创建该 agent 的管理员可在普通对话空闲且无排队输入时切换。`GET /api/sessions/:id/engine-models` 和 `POST /api/sessions/:id/engine` 复用目标适配器的模型目录和启动校验。提交携带来源 Engine 和原生 ID，生命周期锁内再次核对来源、权限和运行状态。
+Projects 和 Channels 共用会话工具栏。`launch.transferEnvironments` 声明支持跨 Engine 转换的账号，平台结合项目、会话和目标账号使用权限生成 `controls.engine_targets`。Claude Code 的目标账号包括已启用且当前用户获准使用的共享 Codex API Provider，并通过本机 Anthropic Messages 桥接到其 Codex 上游。共享绑定在启动、恢复和发送时按 Claude 环境 ID 解析，由适配器校验来源 Codex 账号的使用权限。失去授权时拒绝启动。工具栏显示当前绑定，只有使用权限的当前项只读。xAI Responses 请求复用 Codex 本机桥接处理 Grok 订阅认证、续期和流式事件。创建该 agent 的管理员可在普通对话空闲且无排队输入时切换。`GET /api/sessions/:id/engine-models` 和 `POST /api/sessions/:id/engine` 复用目标适配器的模型目录和启动校验。提交携带来源 Engine 和原生 ID，生命周期锁内再次核对来源、权限和运行状态。
 
 `brief` 默认带入最近 5 轮节选，`full` 按时间顺序序列化平台可读的对话、可用工具记录和附件引用，跳过自动注入内容与内部推理。完整迁移上限为 256 KiB 和 100 页，超限时保留原会话并提示重新选择。`empty` 使用空白上下文。转换结果随原生绑定按平台归档策略保存，支持连续切换和首次输入前恢复。
 

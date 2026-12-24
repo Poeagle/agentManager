@@ -64,7 +64,7 @@ test('model controls use native capabilities and a docked file stays readable wh
  try {
   const auth=await(await page.request.get('/api/auth/status')).json();expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
   const {project}=await(await page.request.post('/api/projects',{data:{name:'会话控制与侧边预览',path}})).json();const {session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:path,mode:'terminal'}})).json();sessionId=session.id;
-  const db=new Database(join(root,'agentmanager.db'));try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,session.id);}finally{db.close();}
+  const db=new Database(join(root,'agentmanager.db'));try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=?,status=? WHERE id=?').run('codex',native,'running',session.id);}finally{db.close();}
   await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{terminalInstances:[{id:session.id,label:'控制验证'}],activeTerminalId:session.id,explorerInstances:[],hiddenSessionIds:[]}}});
   await page.route(`**/api/sessions/${session.id}/environments`, route => route.fulfill({ json: {
    current: 'native', environments: [
