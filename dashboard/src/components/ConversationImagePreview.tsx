@@ -1,9 +1,8 @@
 import {useNodeTrace} from './MermaidTrace';
 import type {FlowTrace} from '../lib/mermaid-trace';
 import {createContext,useCallback,useContext,useEffect,useLayoutEffect,useRef,useState,useMemo,type ReactNode} from 'react';
-import {Copy,Download,Loader2,Minus,Plus,Scan} from 'lucide-react';
+import {Copy,Download,Loader2,Minus,Plus,Scan,X} from 'lucide-react';
 import {createPortal} from 'react-dom';
-import {Dialog} from './Dialog';
 import {api} from '../lib/api';
 import {ConversationFilePreview,type ConversationPreviewFile} from './ConversationFilePreview';
 import {ImageExportFormatPicker} from './ImageExportFormatPicker';
@@ -230,7 +229,7 @@ export function ImagePreview({image,onClose,initiallyMaximized=false}:{image:Pre
   },[]);
   useLayoutEffect(()=>{
     // The toolbar can wrap on narrow screens. Measure it independently of the image.
-    const header=stage.current?.closest('[role="dialog"]')?.querySelector('header');
+    const header=stage.current?.parentElement?.querySelector<HTMLElement>('.conversation-image-preview-toolbar');
     if(!header)return;
     const measure=()=>setHeaderHeight(header.offsetHeight||36);
     measure();
@@ -261,6 +260,8 @@ export function ImagePreview({image,onClose,initiallyMaximized=false}:{image:Pre
     setZoom({value,detail:value>fullFit});
   }
   function previewKey(event:React.KeyboardEvent<HTMLDivElement>) {
+    if(event.key==='Escape'){event.preventDefault();if(!exporting)onClose();return;}
+    if(event.key.toLowerCase()==='f'&&!event.repeat){event.preventDefault();setMaximized(value=>!value);return;}
     if(event.defaultPrevented||event.ctrlKey||event.metaKey||event.altKey||event.nativeEvent.isComposing||
       !(event.target instanceof Element)||event.target.closest('input,textarea,select,[contenteditable],[role="combobox"],[role="listbox"]')||
       event.target.closest('[role="dialog"]')!==event.currentTarget)return;
@@ -277,6 +278,7 @@ export function ImagePreview({image,onClose,initiallyMaximized=false}:{image:Pre
   const exportDisabled=!natural.width||failed||!!exporting;
   const toolbar=(
     <div className="conversation-image-preview-toolbar" role="group" aria-label="图片缩放">
+      <strong title={image.name}>{image.name}</strong>
       <span>{natural.width?`${natural.width} × ${natural.height}`:'正在加载…'}</span>
       <button type="button" disabled={!natural.width||scale<=Math.min(.1,fit)} aria-label="缩小图片" aria-keyshortcuts="-" title="缩小图片（-）" onClick={()=>changeZoom(-1)}><Minus size={15}/></button>
       <output aria-label="图片缩放比例">{Math.round(scale*100)}%</output>
@@ -285,10 +287,13 @@ export function ImagePreview({image,onClose,initiallyMaximized=false}:{image:Pre
       <ImageExportFormatPicker formats={formats} value={selectedFormat} disabled={!!exporting} onChange={value=>{setFormat(value);setExportNotice('');setExportError('');}}/>
       <button type="button" aria-label="复制图片" title="按原始尺寸复制" disabled={exportDisabled} onClick={()=>void exportImageTo('copy')}>{exporting==='copy'?<Loader2 size={15} className="animate-spin"/>:<Copy size={15}/>}复制</button>
       <button type="button" aria-label="下载图片" title="按原始尺寸下载" disabled={exportDisabled} onClick={()=>void exportImageTo('download')}>{exporting==='download'?<Loader2 size={15} className="animate-spin"/>:<Download size={15}/>}下载</button>
+      <button type="button" aria-label={`关闭图片预览 · ${image.name}`} disabled={!!exporting} onClick={onClose}><X size={15}/>关闭</button>
     </div>
   );
-  return <Dialog title={`图片预览 · ${image.name}`} size="image" onKeyDown={previewKey} maxWidth={`${width}px`} onClose={onClose} busy={!!exporting}
-    className="conversation-image-dialog" actions={toolbar} maximized={maximized} onToggleMaximized={()=>setMaximized(value=>!value)}>
+  return createPortal(<div className="conversation-image-lightbox" onMouseDown={event=>{if(event.target===event.currentTarget&&!exporting)onClose();}}>
+    <div role="dialog" aria-modal="true" aria-label={`图片预览 · ${image.name}`} tabIndex={-1} onKeyDown={previewKey}
+      className={`conversation-image-lightbox-frame${maximized?' maximized':''}`} style={maximized?undefined:{width,maxWidth:'calc(100vw - 32px)'}}>
+    {toolbar}
     <div ref={stage} className="conversation-image-preview-stage" style={maximized?{flex:1,minHeight:0}:{height}} tabIndex={0} aria-label="图片预览区域">
       {failed||source.failed?<p role="alert">图片加载失败，请关闭后重试。</p>:source.src?<div className="conversation-image-preview-canvas">
         {trace.renderImage({src:source.src,alt:image.name,draggable:false,
@@ -299,5 +304,6 @@ export function ImagePreview({image,onClose,initiallyMaximized=false}:{image:Pre
     {trace.details}
     {exportError&&<p role="alert" className="conversation-image-export-error">{exportError}</p>}
     <p role="status" className="conversation-image-preview-hint">{exportNotice}</p>
-  </Dialog>;
+    </div>
+  </div>, document.body);
 }

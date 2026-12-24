@@ -82,9 +82,9 @@ describe('conversation image preview',()=>{
     expect(ratio.textContent).toBe(initial);
     fireEvent.keyDown(dialog,{key:'f'});
     fireEvent.keyDown(dialog,{key:'f',repeat:true});
-    expect(within(dialog).getByRole('button',{name:'还原预览窗口'})).toHaveAttribute('aria-keyshortcuts','F');
+    expect(dialog).toHaveClass('maximized');
     fireEvent.keyDown(dialog,{key:'F'});
-    expect(within(dialog).getByRole('button',{name:'最大化预览窗口'})).toBeVisible();
+    expect(dialog).not.toHaveClass('maximized');
   });
   it('grows the preview for a wide diagram, stops at a whole-image step, then allows detail zoom',()=>{
     vi.stubGlobal('innerWidth',1244);
@@ -97,22 +97,21 @@ describe('conversation image preview',()=>{
       fireEvent.load(picture);
       const stage=within(dialog).getByLabelText('图片预览区域');
       const grow=within(dialog).getByRole('button',{name:'放大图片'});
-      const original=dialog.style.maxWidth;
+      const original=picture.style.width;
       fireEvent.click(grow);
-      expect(parseFloat(dialog.style.maxWidth)).toBeGreaterThan(parseFloat(original));
+      expect(parseFloat(picture.style.width)).toBeGreaterThan(parseFloat(original));
       fireEvent.click(grow);
-      expect(parseFloat(dialog.style.maxWidth)).toBeLessThanOrEqual(1244-32);
-      expect(parseFloat(picture.style.width)).toBeLessThan(parseFloat(dialog.style.maxWidth));
+      expect(parseFloat(picture.style.width)).toBeLessThanOrEqual(1244-32);
       expect(parseFloat(picture.style.height)).toBeLessThanOrEqual(parseFloat(stage.style.height));
       fireEvent.click(grow);
       expect(parseFloat(picture.style.width)).toBeGreaterThan(1244);
       fireEvent.click(within(dialog).getByRole('button',{name:'适应窗口'}));
-      expect(dialog.style.maxWidth).toBe(original);
+      expect(picture.style.width).toBe(original);
     }finally{vi.unstubAllGlobals();}
   });
   it('keeps a small image in a roomy dialog before and after it loads',()=>{
     render(<ConversationMessageAttachments items={[image]} projectId="p"/>);fireEvent.click(screen.getByRole('button',{name:'打开附件 截图.png'}));
-    const dialog=screen.getByRole('dialog');expect(within(dialog).getByRole('group',{name:'图片缩放'}).closest('header')).toBe(within(dialog).getByRole('heading').closest('header'));expect(within(dialog).getByLabelText('图片预览区域')).toHaveStyle({height:'240px'});
+    const dialog=screen.getByRole('dialog');expect(within(dialog).getByRole('group',{name:'图片缩放'})).toHaveTextContent('截图.png');expect(within(dialog).getByLabelText('图片预览区域')).toHaveStyle({height:'240px'});
     const full=within(dialog).getByRole('img');Object.defineProperties(full,{naturalWidth:{value:312},naturalHeight:{value:171}});fireEvent.load(full);
     expect(within(dialog).getByLabelText('图片预览区域')).toHaveStyle({height:'240px'});
     expect(full).toHaveStyle({width:'312px',height:'171px'});
