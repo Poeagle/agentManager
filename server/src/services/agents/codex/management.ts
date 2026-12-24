@@ -1066,7 +1066,7 @@ function launchProviderHome(provider: StoredProvider): string {
   return expandHome(stringField(provider, 'codexHome', `~/.codex-agentmanager/${provider.id}`));
 }
 
-function providerCodexHome(provider: StoredProvider): string {
+export function providerCodexHome(provider: StoredProvider): string {
   if (provider.kind === 'shared') return launchProviderHome(provider);
   return externalProviderCodexHome(provider);
 }

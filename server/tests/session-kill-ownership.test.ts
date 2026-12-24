@@ -14,7 +14,8 @@ import * as agentHost from '../src/services/agents/host.js';
 import { listNotifications } from '../src/services/notifications.js';
 import { createTabShareLink, resolveTabShareLink } from '../src/services/tab-share-links.js';
 import { createTestDatabase } from './helpers/database.js';
-import { initAccountUsage } from '../src/services/agents/codex/account-usage.js';
+import { writeAgentManagement } from '../src/services/agents/management-store.js';
+import { accountUsageSources, initAccountUsage } from '../src/services/agents/codex/account-usage.js';
 import { stopUsageJobs } from '../src/services/agents/codex/usage-collection-jobs.js';
 
 describe('session kill ownership', () => {
@@ -120,6 +121,50 @@ describe('session kill ownership', () => {
     } finally {
       finishStop();
     }
+  });
+
+  it.each(['first close', 'retry after an empty source'])('cleans a shared Claude Provider through the Codex usage worker on %s', async scenario => {
+    vi.stubEnv('HOME', fixtureDir);
+    const id = 'shared-close';
+    const account = 'provider:_claude_fixture';
+    const native = '019ff001-3434-7434-8434-343434343434';
+    const db = getDb();
+    writeAgentManagement('claude', { defaults: {}, providers: [{
+      id: 'fixture', name: 'Fixture', enabled: true, kind: 'anthropic',
+      fields: { baseUrl: 'https://fixture.invalid/v1', models: ['fixture-model'] },
+    }] });
+    const home = join(fixtureDir, '.codex-agentmanager', '_claude_fixture');
+    const directory = join(home, 'sessions');
+    const history = join(directory, `rollout-${native}.jsonl`);
+    const sibling = join(directory, 'rollout-019ff001-3434-7434-8434-343434343435.jsonl');
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(sibling, '{}\n');
+    const records: Array<{ type: string; payload: object }> = [{ type: 'session_meta', payload: { id: native, cwd: fixtureDir } },
+      { type: 'event_msg', payload: { type: 'task_started', turn_id: 'turn' } },
+      { type: 'event_msg', payload: { type: 'turn_aborted', turn_id: 'turn' } }];
+    const retry = scenario !== 'first close';
+    if (retry) {
+      db.prepare('INSERT INTO codex_usage_sources(account,identity) VALUES(?,?)').run(account, JSON.stringify(['provider', '', null]));
+      db.prepare("INSERT INTO codex_usage_status(account,partial,error) VALUES(?,1,'unknown directory')").run(account);
+    } else {
+      records.splice(2, 0, { type: 'token_usage_record', payload: { turn_id: 'turn', response_id: 'last',
+        usage: { input_tokens: 90, cached_input_tokens: 0, output_tokens: 10, reasoning_output_tokens: 0, total_tokens: 100 } } });
+    }
+    writeFileSync(history, records.map(record => JSON.stringify({ ...record, timestamp: '2026-12-24T12:00:00Z' }) + '\n').join(''));
+    db.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,agent_id,cli_type,native_session_id,codex_session_id,agent_environment_id,created_by_user_id)
+      VALUES(?,'project-1','Fixture','cancelled','session','codex','codex',?,?,?,?)`).run(id, native, native, account, ownerId);
+    if (retry) db.prepare("INSERT INTO session_record_deletions(session_id,state,close_tab) VALUES(?,'failed',1)").run(id);
+    const purge = vi.spyOn(sessionManager, 'purgeSessionRecord');
+    const response = await app.inject({ method: 'DELETE', url: `/api/sessions/${id}/record?close_tab=true`, headers: { cookie: ownerCookie } });
+    expect(response.statusCode, response.body).toBe(202);
+    await vi.waitFor(() => expect(purge).toHaveBeenCalledOnce());
+    await expect(purge.mock.results[0].value).resolves.toEqual({ ok: true });
+    expect(accountUsageSources(account).history).toEqual([directory, join(home, 'archived_sessions')]);
+    expect(db.prepare('SELECT count(*) FROM codex_usage_dedup_events WHERE account=?').pluck().get(account)).toBe(retry ? 0 : 1);
+    expect(sessionManager.getSession(id)).toBeNull();
+    expect(listNotifications(ownerId).notifications).toHaveLength(0);
+    expect(existsSync(history)).toBe(false);
+    expect(existsSync(sibling)).toBe(true);
   });
 
   it('retains a running record when its native interrupt fails for an unknown reason',async()=>{

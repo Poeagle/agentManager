@@ -29,8 +29,8 @@ import {initUsageProvenance,usageOrigins} from './usage-provenance.js';
 import {realpathSync} from 'fs';
 import {resolve,join} from 'path';
 import {homedir,userInfo} from 'os';
-import {providerRemoved,readAgentManagement} from '../management-store.js';
-import {externalProviderCodexHome} from './management.js';
+import {providerRemoved,runtimeProviders} from '../management-store.js';
+import {providerCodexHome} from './management.js';
 import {cachedEngineBalance} from './engine-balance.js';
 import {usageTimezone,usageDay} from './usage-time.js';
 import {initUsageTimeStorage,usageStoredTimezone,planUnassignedUsage,unassignedUsage,type MatchedUsage} from './usage-time-migration.js';
@@ -45,7 +45,11 @@ function pendingUsageProjection(id:string):UsageCsvSnapshot|null|undefined {
  if(!pending)return undefined;
  try{return projectUsageCsv(id,{fromDay:pending.from_day,timezone:usageStoredTimezone(id)});}catch{return null;}
 }
-function usageHome(e:ReturnType<typeof getCodexEnvironment>){if(e.kind!=='provider')return localHome(e);const provider=readAgentManagement('codex').providers.find(p=>p.id===e.provider);return provider?externalProviderCodexHome(provider):'';}
+function usageHome(environment:ReturnType<typeof getCodexEnvironment>) {
+ if(environment.kind!=='provider')return localHome(environment);
+ const provider=runtimeProviders('codex').find(item=>item.id===environment.provider);
+ return provider ? providerCodexHome(provider) : '';
+}
 /** Resolve aliases only for report grouping. Raw event paths and fingerprints
  * remain unchanged so normalization cannot merge distinct request identities. */
 function usageDirectoryPresenter(){
@@ -98,6 +102,14 @@ export function initAccountUsage(){initUsageProvenance();getDb().exec(`
  if(!(db.prepare('PRAGMA table_info(codex_usage_rule_versions)').all() as {name:string}[]).some(column=>column.name==='reason'))db.exec('ALTER TABLE codex_usage_rule_versions ADD COLUMN reason TEXT');
  if(!(db.prepare('PRAGMA table_info(codex_usage_dedup_status)').all() as {name:string}[]).some(column=>column.name==='hour_backfilled'))db.exec('ALTER TABLE codex_usage_dedup_status ADD COLUMN hour_backfilled INTEGER NOT NULL DEFAULT 0');
 }
+function matchesLegacyProviderSource(id:string,stored:string,identity:string):boolean {
+ try {
+  const old=JSON.parse(stored),current=JSON.parse(identity);
+  return Array.isArray(old[2]) && old[0]===current[0] && old[1]===current[1]
+   && old[2].some((row:unknown)=>Array.isArray(row) && row[0]===id && row[1]===current[1] && row[2]===current[2]);
+ } catch {return false;}
+}
+
 export async function collectAccountUsage(id:string,options:{rebuild?:boolean;preserveExisting?:boolean;nativeId?:string;deferExport?:boolean}={}):Promise<void>{
  if(!options.rebuild&&!options.nativeId&&pending.has(id))return pending.get(id)!;
  while(pending.has(id))await pending.get(id)!.catch(()=>{});
@@ -106,8 +118,16 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
   const db=getDb(),e=getCodexEnvironment(id);if(!e.enabled&&!options.rebuild&&!options.nativeId)return;
   const identity=usageIdentity(e);
   let source=db.prepare('SELECT identity FROM codex_usage_sources WHERE account=?').get(id) as {identity:string}|undefined;
-  if(source&&e.kind==='provider'){
-   try{const old=JSON.parse(source.identity),current=JSON.parse(identity);if(Array.isArray(old[2])&&old[0]===current[0]&&old[1]===current[1]&&old[2].some((r:unknown)=>Array.isArray(r)&&r[0]===id&&r[1]===current[1]&&r[2]===current[2])){db.prepare('UPDATE codex_usage_sources SET identity=? WHERE account=?').run(identity,id);source={identity};}}catch{/* An incompatible source requires a fresh baseline. */}
+  if(source&&source.identity!==identity&&e.kind==='provider'){
+   // Older shared Claude aliases recorded an empty home before the first scan failed.
+   // Repair only that placeholder, without erasing provenance or accepting a moved source.
+   const emptyAlias=e.provider?.startsWith('_claude_') && source.identity===JSON.stringify(['provider','',null])
+    && !db.prepare('SELECT 1 FROM codex_usage_records WHERE account=? LIMIT 1').get(id)
+    && !db.prepare('SELECT 1 FROM codex_usage_ledger WHERE account=?').get(id);
+   if(emptyAlias || matchesLegacyProviderSource(id,source.identity,identity)) {
+    db.prepare('UPDATE codex_usage_sources SET identity=? WHERE account=?').run(identity,id);
+    source={identity};
+   }
   }
   if(!options.rebuild&&source?.identity!==identity){
    if(source&&options.nativeId)throw Error('账号历史来源已变化，原始历史已保留');

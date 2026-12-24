@@ -208,6 +208,23 @@ it('keeps existing account usage when a targeted flush sees a different history 
  expect(cachedAccountUsage('native').rows).toEqual(original);
 });
 
+it('keeps an existing ledger when a shared provider has an empty legacy source', async () => {
+ vi.stubEnv('HOME', fixture.dir);
+ updateAgentManagement('claude', () => ({ defaults: {}, providers: [{
+  id: 'fixture', name: 'Fixture', kind: 'anthropic', enabled: true,
+  fields: { baseUrl: 'https://fixture.invalid/v1', models: ['fixture'] },
+ }] }));
+ const account = 'provider:_claude_fixture';
+ const original = JSON.stringify(['provider', '', null]);
+ const db = getDb();
+ db.prepare('INSERT INTO codex_usage_sources(account,identity) VALUES(?,?)').run(account, original);
+ db.prepare('INSERT INTO codex_usage_ledger(account,last_day) VALUES(?,?)').run(account, '2026-12-24');
+ await expect(collectAccountUsage(account, { nativeId: 'target' })).rejects.toThrow('账号历史来源已变化');
+ expect(localCommandInput).not.toHaveBeenCalled();
+ expect(db.prepare('SELECT identity FROM codex_usage_sources WHERE account=?').pluck().get(account)).toBe(original);
+ expect(db.prepare('SELECT last_day FROM codex_usage_ledger WHERE account=?').pluck().get(account)).toBe('2026-12-24');
+});
+
 it('uses the original deduplication scan when the target response exceeds its bound', async () => {
  vi.stubEnv('CODEX_HOME', join(fixture.dir, 'fallback-home'));
  await collectAccountUsage('native');
