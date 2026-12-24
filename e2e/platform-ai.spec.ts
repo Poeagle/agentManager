@@ -1372,7 +1372,7 @@ test('SuperAgent opens each chat’s relative report after switching and refresh
       data: {username: 'e2e-admin', password: 'test-password'},
     })).ok()).toBeTruthy();
     await page.request.put('/api/settings', {data:{settings:{statusline_prompted:'true',app_theme:'light'}}});
-    const file = '2026-12-23-status-review.md';
+    const file = '报告.md';
     const chats = [];
     for (const name of ['验收甲', '验收乙']) {
       const {id} = await (await page.request.post('/api/platform-ai/channel-tabs', {data:{name}})).json();
@@ -1383,7 +1383,7 @@ test('SuperAgent opens each chat’s relative report after switching and refresh
       expect(artifact_directory).toMatch(new RegExp('/tabs/' + session_id + '/artifacts$'));
       writeFileSync(join(artifact_directory,file), '# ' + name + '检查结果');
       engine.record(native_id,'response_item',{type:'message',role:'assistant',phase:'final_answer',
-        content:[{type:'output_text',text:'[最新验收报告](./' + file + ') · [缺失文件](./missing.md)'}]});
+        content:[{type:'output_text',text:'[最新验收报告](./' + file + ') · [缺失文件](./missing.md) · [越界文件](../outside.md)'}]});
       chats.push({id,name});
     }
     await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[],activeTab:'channel-workspace-' + chats[0].id}}});
@@ -1394,7 +1394,16 @@ test('SuperAgent opens each chat’s relative report after switching and refresh
       await expect(chat.getByText('最新验收报告',{exact:false})).toBeVisible();
       const report = chat.getByRole('link',{name:'最新验收报告'});
       await expect(report).toBeVisible({timeout:5000});
-      await expect(chat.getByRole('link',{name:'缺失文件'})).toHaveCount(0);
+      await expect(chat.getByRole('link',{name:'越界文件'})).toHaveCount(0);
+      const missing = chat.getByRole('link',{name:'缺失文件'});
+      await expect(missing).toHaveAttribute('href','#');
+      await expect(missing).not.toHaveAttribute('data-chat-artifact');
+      await missing.click();
+      const error = page.getByRole('dialog',{name:'文件预览 · missing.md'}).getByRole('alert');
+      await expect(error).toContainText('路径不存在或已被删除');
+      await expect(error).toContainText('./missing.md');
+      await page.keyboard.press('Escape');
+      await expect(error).toBeHidden();
       await report.click();
       await expect(preview.getByRole('heading',{name:name + '检查结果'})).toBeVisible();
       await page.keyboard.press('Escape');
@@ -1407,7 +1416,10 @@ test('SuperAgent opens each chat’s relative report after switching and refresh
     await page.reload();
     await checkReport(chats[1].name);
     await page.getByRole('button',{name:'交付物索引',exact:true}).click();
-    await page.getByRole('button',{name:'打开 ' + file,exact:true}).click();
+    const indexed = page.getByRole('button',{name:'打开 ' + file,exact:true});
+    await expect(indexed).toBeVisible();
+    await expect(page.getByRole('button',{name:/^打开 (missing|outside)\.md$/})).toHaveCount(0);
+    await indexed.click();
     await expect(preview.getByRole('heading',{name:chats[1].name + '检查结果'})).toBeVisible();
   } finally {await engine.close();}
 });
