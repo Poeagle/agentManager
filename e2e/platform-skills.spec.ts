@@ -862,10 +862,11 @@ test('梦境 saves daily time, isolates scopes and undoes consolidation on narro
   mkdirSync(path,{recursive:true});
   const {project}=await (await page.request.post('/api/projects',{data:{name:'Dream project',path}})).json();
   await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:'project-'+project.id}}});
-  for (const id of ['a','b']) {
+  for (const id of ['a','b','manual']) {
     const saved=await page.request.post('/api/knowledge/revisions?scope=project&project_id='+project.id,{data:{
-      request_id:'dream-'+id,item_id:id,kind:'memory',base_revision:0,operation:'write',reason:'测试',title:'代码检查',
-      description:'修改界面时',content:'检查长历史和输入栏的相对位置。',keywords:[],
+      request_id:'dream-'+id,item_id:id,kind:'memory',base_revision:0,operation:'write',reason:'测试',
+      title:id==='manual'?'手册导出验收要打开实际下载文件':'代码检查',
+      description:'修改界面时',content:id==='manual'?'先执行导出，再打开文件，最后核对结果。':'检查长历史和输入栏的相对位置。',keywords:[],
     }});
     expect(saved.ok()).toBeTruthy();
   }
@@ -900,6 +901,8 @@ test('梦境 saves daily time, isolates scopes and undoes consolidation on narro
   await expect(clock).toHaveValue('04:37');
   await panel.getByRole('button',{name:'立即整理'}).click();
   await expect(panel.getByText('已应用',{exact:true})).toBeVisible();
+  await expect(panel.getByText(/记忆 3 → 2 · Skill 0 · 应用 1 · 保留原文 1/)).toBeVisible();
+  await expect(panel.getByText(/待处理|待确认|待复验|升级 Skill|逐项确认|应用建议/)).toHaveCount(0);
   await panel.getByText('已应用',{exact:true}).click();
   await expect(panel.getByText('整理前',{exact:true})).toBeVisible();
   for (const width of [1440,390]){

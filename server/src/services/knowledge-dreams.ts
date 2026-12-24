@@ -55,26 +55,23 @@ function body(doc: DreamDocument) {
 
 async function apply(p: DreamProposal, write: Write) {
   const [original,second] = p.before;
-  const reason = '梦境整理 · ' + p.reason + (p.verification ? ' 复验依据：' + p.verification : '');
-  if (p.action === 'merge' || p.action === 'review') {
+  const reason = '梦境整理 · ' + p.reason;
+  if (p.action === 'merge') {
     await write({...base(original,reason), operation:'merge',...body(p.after[0]),
-      merge_sources:[{item_id:second.id,revision:second.revision}]});
-  } else {
-    if (p.action === 'skill' || p.action === 'archive') {
-      if (!p.verification) throw new KnowledgeError(400,'请先复验代表性任务、完整覆盖及访问权限，填写复验依据');
-      if (p.action === 'archive') await write({operation:'verify',kind:'skill',item_id:second.id,base_revision:second.revision});
-      if (p.action === 'skill') {
-        const skill = p.after[0];
-        if (!skill.content.includes(original.content) || !skill.content.includes('## 操作与验收') ||
-          (second && !skill.content.includes(second.content))) throw new KnowledgeError(400,'Skill 草稿未完整保留原有内容');
-      }
-      if (!p.after.some(d=>d.kind==='memory')) await write({...base(original,reason),operation:'archive'});
-    }
-    if (p.action !== 'archive') {
-      for (const doc of p.after) await write({...base(doc,reason),operation:'write',...body(doc)});
-    }
+      merge_sources:p.before.slice(1).map(d=>({item_id:d.id,revision:d.revision}))});
+    return;
   }
-  p.status = 'applied';
+  if (p.action === 'archive') {
+    await write({operation:'verify',kind:'skill',item_id:second.id,base_revision:second.revision});
+    await write({...base(original,reason),operation:'archive'});
+    return;
+  }
+  if (p.action === 'skill') {
+    const [skill] = p.after;
+    if (skill.kind !== 'skill' || skill.revision || skill.content !== original.content) throw stale();
+    await write({...base(original,reason),operation:'archive'});
+  }
+  for (const doc of p.after) await write({...base(doc,reason),operation:'write',...body(doc)});
 }
 
 // Check every resulting revision. New documents are archived, never permanently deleted.
@@ -88,36 +85,17 @@ async function undo(p: DreamProposal, write: Write) {
   p.status = 'undone';
 }
 
-async function decide(log: DreamLog, cmd: Exclude<DreamCommand,{action:'run'|'settings'}>, write: Write) {
+async function undoRun(log: DreamLog, cmd: Extract<DreamCommand,{action:'undo'}>, write: Write) {
   const run = log.runs.find(r => r.id === cmd.run);
   if (!run) throw stale();
-  if (cmd.action === 'undo') {
-    const applied = run.proposals.filter((p,i) => (cmd.index === undefined || i === cmd.index) && p.status === 'applied');
-    if (!applied.length) throw stale();
-    for (const p of applied) {
-      await undo(p,write);
-      // Preserve an explicit undo across later automatic checks of this scope.
-      for (const d of p.after) if (!d.revision) delete log.seen[key(d)];
-      for (const d of p.before) log.seen[key(d)] = d.revision + (p.action==='archive' && d.kind==='skill' ? 0 : 2);
-    }
-    return;
+  const applied = run.proposals.filter((p,i) => (cmd.index === undefined || i === cmd.index) && p.status === 'applied');
+  if (!applied.length) throw stale();
+  for (const p of applied) {
+    await undo(p,write);
+    // Preserve an explicit undo across later automatic checks of this scope.
+    for (const d of p.after) if (!d.revision) delete log.seen[key(d)];
+    for (const d of p.before) log.seen[key(d)] = d.revision + (p.action==='archive' && d.kind==='skill' ? 0 : 2);
   }
-  const p = run.proposals[cmd.index];
-  if (!p || p.status !== 'pending') throw stale();
-  if (cmd.action === 'dismiss') { p.status = 'dismissed'; return; }
-  if (cmd.content && ['simplify','merge','review','skill'].includes(p.action)) {
-    p.after = [{...(p.after[0] ?? p.before[0]),content:cmd.content}];
-  }
-  if (!p.after.length || (p.action === 'simplify' && p.after[0].content.length >= p.before[0].content.length))
-    throw new KnowledgeError(400,'请填写精简后的正文');
-  if (cmd.retain) {
-    if (p.action !== 'skill') throw new KnowledgeError(400,'仅升级 Skill 时可保留独立约定');
-    p.after.push({...p.before[0],content:cmd.retain});
-  }
-  p.verification = cmd.verification;
-  await apply(p,write);
-  for (const d of p.before) delete log.seen[key(d)];
-  for (const d of p.after) log.seen[key(d)] = d.revision + (p.action==='archive' ? 0 : 1);
 }
 
 const busy = new Set<string>();
@@ -151,7 +129,7 @@ export async function changeDream(scope: KnowledgeScope, userId: string, version
         run = {id:randomUUID(),at:new Date(now).toISOString(),mode:settings.mode,trigger,count:memories.length,skipped:0,proposals:[]};
         const incremental = trigger !== 'manual' && !changed.some(d=>d.kind==='skill')
           ? new Set(changed.map(d => d.id)) : undefined;
-        planDream(docs,run,incremental);
+        planDream(docs,run,incremental,snapshot.validated);
         if (settings.ai && memories.length) {
           authorize();
           await refineDream(docs,run,userId,incremental);
@@ -172,12 +150,13 @@ export async function changeDream(scope: KnowledgeScope, userId: string, version
           for (const p of run.proposals) if (p.status === 'applied') {
             await apply(p,write);
             for (const d of p.before) delete seen[key(d)];
-            for (const d of p.after) seen[key(d)] = d.revision+1;
+            for (const d of p.after) seen[key(d)] = d.revision + (p.action==='archive' ? 0 : 1);
           }
           log.runs.unshift(run);
         }
         log.seen = run?.warning ? {} : seen;
-      } else await decide(log,cmd,write);
+      } else if (cmd.action === 'undo') await undoRun(log,cmd,write);
+      else throw new KnowledgeError(400,'不支持此梦境操作');
       log.version++;
       while (log.runs.length > 20 || (log.runs.length > 1 && Buffer.byteLength(JSON.stringify(log.runs)) > 900000)) log.runs.pop();
       return log;

@@ -4152,6 +4152,10 @@ it('reads and changes the dream schedule through the scoped memory tool',async()
   try {
     const client=await clients.connect('dev-two');
     const call=(args:object)=>client.callTool({name:'memory',arguments:{action:'dream',scope:'private-project',...args}});
+    const tools=await client.listTools();
+    const schema=JSON.stringify(tools.tools.find(t=>t.name==='memory')!.inputSchema.properties!.dream_command);
+    expect(schema).toContain('undo');
+    expect(schema).not.toMatch(/verification|apply|dismiss/);
     const first=await call({});
     expect(first.structuredContent).toMatchObject({version:0,settings:{time:'03:00'}});
     const command={action:'settings',settings:{enabled:false,time:'07:12',mode:'suggest',ai:false,onChanges:false}};
