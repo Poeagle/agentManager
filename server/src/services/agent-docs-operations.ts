@@ -80,6 +80,7 @@ const entries = [
     ['GET /api/codex/environments/:id/balance', '查询 Codex 账号余额与认证模式'],
     ['GET /api/codex/balance-groups/:group/insights', '读取后台生成的 Codex 余额分组用量报表'],
     ['GET /api/codex/environments/:id/quota', '查询指定 Codex 账号剩余额度'],
+    ['GET /api/codex/environments/:id/grok-allowance', '查询 Grok 订阅每周额度剩余百分比和重置时间', 'Path: id 为 provider:<providerId>。需要 agent_api 读取权限和该 Provider 的使用权限。返回 allowance.remainingPercent、usedPercent、resetsAt（Unix 秒）和 checkedAt。无订阅凭证返回 404，上游失败返回 502。'],
     ['GET /api/codex/environments/:id/config-files', '列出或读取 Codex 账号配置文件', 'Query: file?', 'secret'],
     ['PUT /api/codex/environments/:id/config-files', '按版本保存 Codex 账号配置文件', 'Body: file, content, revision', 'secret'],
     ['GET /api/codex/environments/:id/details', '查看 Codex 账号连接详情和运行环境'],

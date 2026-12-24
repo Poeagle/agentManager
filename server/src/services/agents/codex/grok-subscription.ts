@@ -366,6 +366,75 @@ export async function grokSubscriptionUpstream(providerId: string, endpoint: str
   return { token: credential.accessToken, headers: grokCliIdentityHeaders() };
 }
 
+export type GrokAllowance = {
+  usedPercent: number;
+  remainingPercent: number;
+  resetsAt: number;
+  checkedAt: string;
+};
+
+export function parseGrokAllowance(value: unknown, checkedAt: string): GrokAllowance {
+  const config = value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as { config?: unknown }).config : undefined;
+  const body = config && typeof config === 'object' && !Array.isArray(config) ? config as {
+    creditUsagePercent?: unknown;
+    currentPeriod?: { end?: unknown };
+  } : {};
+  const used = body.creditUsagePercent;
+  const end = body.currentPeriod?.end;
+  const resetsAt = typeof end === 'string' ? Math.floor(Date.parse(end) / 1000) : NaN;
+  if (typeof used !== 'number' || !Number.isFinite(used) || used < 0 || used > 100 || !Number.isFinite(resetsAt)) {
+    throw oauthError(502, 'Grok 订阅额度响应无法识别');
+  }
+  return {
+    usedPercent: Math.round(used),
+    remainingPercent: Math.max(0, 100 - Math.round(used)),
+    resetsAt,
+    checkedAt,
+  };
+}
+
+const allowanceReads = new Map<string, Promise<GrokAllowance>>();
+
+export async function readGrokAllowance(providerId: string, fetchImpl: typeof fetch = fetch): Promise<GrokAllowance> {
+  const pending = allowanceReads.get(providerId);
+  if (pending) return pending;
+  const read = readGrokAllowanceOnce(providerId, fetchImpl).finally(() => allowanceReads.delete(providerId));
+  allowanceReads.set(providerId, read);
+  return read;
+}
+
+async function readGrokAllowanceOnce(providerId: string, fetchImpl: typeof fetch): Promise<GrokAllowance> {
+  const load = (force = false) => refreshGrokCredential(providerId, { force, fetchImpl }).then(credential => ({
+    token: credential.accessToken,
+    headers: grokCliIdentityHeaders(),
+  }));
+  let upstream = await load();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), oauthTimeoutMs);
+  timeout.unref?.();
+  const request = (token: string, headers: Record<string, string>) => fetchImpl(`${grokCliBaseUrl}/billing?format=credits`, {
+    headers: { authorization: `Bearer ${token}`, accept: 'application/json', ...headers },
+    redirect: 'error',
+    signal: controller.signal,
+  });
+  try {
+    let response = await request(upstream.token, upstream.headers);
+    if (response.status === 401) {
+      upstream = await load(true);
+      response = await request(upstream.token, upstream.headers);
+    }
+    if (response.status === 401 || response.status === 403) throw oauthError(502, 'Grok 订阅额度无权读取');
+    if (!response.ok) throw oauthError(502, `读取 Grok 订阅额度失败 (${response.status})`);
+    return parseGrokAllowance(await response.json(), new Date().toISOString());
+  } catch (error) {
+    if (error instanceof Error && 'statusCode' in error) throw error;
+    throw oauthError(502, controller.signal.aborted ? '读取 Grok 订阅额度超时' : '读取 Grok 订阅额度失败');
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export async function listGrokModels(accessToken: string, fetchImpl: typeof fetch = fetch): Promise<string[]> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), oauthTimeoutMs);

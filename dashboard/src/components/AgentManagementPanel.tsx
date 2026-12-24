@@ -1027,7 +1027,8 @@ function ProviderEditor({
         onDirtyChange={setDefaultsDirty}
       />}
       <section className="agent-management-section agent-management-engine-settings">
-        {!readOnly&&!accountMode&&<p className="codex-account-description">钱包余额：<BalanceSummary id={provider.id==='native'?'native':'provider:'+provider.id}/></p>}
+        {!readOnly&&!accountMode&&!grokMode&&<p className="codex-account-description">钱包余额：<BalanceSummary id={provider.id==='native'?'native':'provider:'+provider.id}/></p>}
+        {!readOnly&&grokMode&&<p className="codex-account-description">每周额度剩余：<GrokAllowanceSummary id={provider.id==='native'?'native':'provider:'+provider.id}/></p>}
         <div className="agent-management-section-title"><h4>连接配置</h4><button type="button" className="agent-management-button" onClick={()=>setRuntimeOpen(true)}><FileCode2 size={13}/>运行信息</button></div>
         {grokMode&&<GrokSubscriptionLogin agentId={agentId} providerId={provider.id} readOnly={readOnly} onConnected={()=>queryClient.invalidateQueries({queryKey:['agent-provider',agentId,provider.id]})}/>}
         {!accountMode&&provider.id==='native'&&provider.authentication.mode==='uninitialized'&&!readOnly&&<div className="agent-management-uninitialized-guide">
@@ -1366,6 +1367,23 @@ function CodexQuotaSummary({id}:{id:string}) {
   </span>;
 }
 
+function GrokAllowanceSummary({id}:{id:string}) {
+  const query=useQuery({
+    queryKey:['grok-allowance',id],
+    queryFn:()=>api.codexEnvironments.grokAllowance(id),
+    retry:false,
+    staleTime:300_000,
+    refetchInterval:300_000,
+  });
+  const allowance=query.data?.allowance;
+  if(!allowance) return <span>{query.isPending?'读取中…':'暂不可用'}</span>;
+  const stale=query.isError||allowance.resetsAt*1000<=Date.now();
+  const reset=new Date(allowance.resetsAt*1000).toLocaleString();
+  return <span title={`Grok 每周额度剩余 · 已用 ${allowance.usedPercent}% · 重置于 ${reset}`}>
+    {allowance.remainingPercent}%{stale?'（上次）':''}
+  </span>;
+}
+
 function ProviderTableRow({row, readOnly, expanded, onToggle, onOpen, onChanged, modelExpansion}: {
   row: ProviderRow;
   readOnly: boolean;
@@ -1394,6 +1412,7 @@ function ProviderTableRow({row, readOnly, expanded, onToggle, onOpen, onChanged,
       <span className={`agent-management-dot ${enabled ? statusTone(provider?.status ?? (row.environment?.auth_mode ? 'ready' : 'unknown')) : 'unknown'}`} />{status}
     </span></td>
     <td className="agent-provider-balance">{enabled && quotaId ? <CodexQuotaSummary id={quotaId}/>
+      : enabled && row.auth==='Grok 订阅' && row.environment ? <GrokAllowanceSummary id={row.environment.id}/>
       : !readOnly && enabled && row.balanceId ? <BalanceSummary id={row.balanceId}/> : '—'}</td>
     <td className="agent-provider-actions"><TableActions>
       <TableActionButton onClick={onOpen} aria-label={`${readOnly || row.harnessProvider?.editable === false ? '查看' : '编辑'} ${provider?.name ?? row.name}${row.state?.agent.label ? ` · ${row.state.agent.label}` : ''}`}>

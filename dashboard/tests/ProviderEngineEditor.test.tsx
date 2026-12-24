@@ -3,7 +3,7 @@ import {render,screen,fireEvent,waitFor,within,act} from '@testing-library/react
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {AgentManagementPanel} from '../src/components/AgentManagementPanel';
 import {api,type AgentManagementState,type AgentProviderState,type AgentModelConfig,type CodexAccountDetails} from '../src/lib/api';
-vi.mock('../src/lib/api',async original=>{const actual=await original<typeof import('../src/lib/api')>();return {...actual,api:{...actual.api,agentManagement:{...actual.api.agentManagement,list:vi.fn(),get:vi.fn(),provider:vi.fn(),modelCatalog:vi.fn(),modelConfigs:vi.fn(),updateModelConfigs:vi.fn(),updateProvider:vi.fn(),updateProviderStream:vi.fn(),providerActionStream:vi.fn(),detectModels:vi.fn(),detectProvider:vi.fn()},codexEnvironments:{...actual.api.codexEnvironments,management:vi.fn(),usage:vi.fn(),details:vi.fn(),configFiles:vi.fn(async()=>({files:[]})),quota:vi.fn(async()=>({quota:null,reason:'not_applicable'}))}}};});
+vi.mock('../src/lib/api',async original=>{const actual=await original<typeof import('../src/lib/api')>();return {...actual,api:{...actual.api,agentManagement:{...actual.api.agentManagement,list:vi.fn(),get:vi.fn(),provider:vi.fn(),modelCatalog:vi.fn(),modelConfigs:vi.fn(),updateModelConfigs:vi.fn(),updateProvider:vi.fn(),updateProviderStream:vi.fn(),providerActionStream:vi.fn(),detectModels:vi.fn(),detectProvider:vi.fn()},codexEnvironments:{...actual.api.codexEnvironments,management:vi.fn(),usage:vi.fn(),details:vi.fn(),configFiles:vi.fn(async()=>({files:[]})),quota:vi.fn(async()=>({quota:null,reason:'not_applicable'})),grokAllowance:vi.fn(async()=>({allowance:{usedPercent:37,remainingPercent:63,resetsAt:4_102_444_800,checkedAt:'2026-12-24T00:00:00.000Z'}}))}}};});
 let client:QueryClient,provider:AgentProviderState,state:AgentManagementState,configs:AgentModelConfig[];
 const createFixture=()=>({
  provider:{id:'fixture',name:'Fixture API',kind:'responses',enabled:true,managed:true,status:'ready',statusText:'Engine 运行中 · PID 123',authentication:{status:'authenticated',method:'加密 API Key'},models:['model-a','model-b'],defaultModel:'model-a',codexHome:'/fixture/codex',pid:123,launchCommand:'codex app-server --fixture',configFiles:[{path:'/fixture/config.toml',exists:true,format:'TOML',writable:true}],fields:[{key:'baseUrl',label:'OpenAI 兼容 API 地址',type:'text',value:'https://fixture.invalid/v1',required:true},{key:'envKey',label:'API Key',type:'password',value:'',configured:true,description:'密钥安全保存'},{key:'codexHome',label:'独立 CODEX_HOME',type:'text',value:'/fixture/codex'},{key:'command',label:'启动命令',type:'text',value:'codex'},{key:'launchArgs',label:'附加启动参数',type:'string-list',value:[]},{key:'models',label:'模型',type:'string-list',value:['model-a','model-b']},{key:'defaultModel',label:'默认模型',type:'text',value:'model-a'}]} as AgentProviderState,
@@ -406,4 +406,20 @@ it('edits saved model rows and confirms the restart in a centered dialog', async
  expect(operation.getByText('Provider 已保存，Engine 已重启')).toBeVisible();
  fireEvent.click(operation.getByRole('button', { name: '确定' }));
  expect(screen.queryByRole('dialog', { name: 'Provider 保存进度' })).not.toBeInTheDocument();
+});
+
+it('shows the remaining weekly Grok allowance instead of an API wallet', async () => {
+  provider = {...provider, id:'grok-2', name:'Grok 2', authentication:{status:'authenticated', method:'Grok 订阅 · owner@example.invalid', mode:'grok'},
+    fields:provider.fields.map(field => field.key==='baseUrl' ? {...field, value:'https://cli-chat-proxy.grok.com/v1'} : field)};
+  state = {...state, providers:[provider]};
+  vi.mocked(api.codexEnvironments.management).mockResolvedValue({environments:[{id:'provider:grok-2', name:'Grok 2', kind:'provider', enabled:true, auth_mode:null, allowed_user_ids:null}], users:[]});
+  mount();
+  const table = await screen.findByRole('table', {name:'Agent Provider'});
+  const row = await within(table).findByRole('row', {name:/Grok 2/});
+  expect(await within(row).findByText((_, node) => node?.classList.contains('agent-provider-balance') === true && node.textContent === '63%')).toBeVisible();
+  expect(within(row).queryByText('暂不可用')).toBeNull();
+  expect(api.codexEnvironments.grokAllowance).toHaveBeenCalledWith('provider:grok-2');
+  fireEvent.click(screen.getByRole('button', {name:'编辑 Grok 2 · Codex'}));
+  expect(await screen.findByText('每周额度剩余：')).toBeVisible();
+  expect(screen.queryByText('钱包余额：')).toBeNull();
 });

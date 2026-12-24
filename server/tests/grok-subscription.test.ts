@@ -16,7 +16,9 @@ import {
   grokCredentialKey,
   grokRedirectUri,
   grokSubscriptionUpstream,
+  parseGrokAllowance,
   parseGrokCallback,
+  readGrokAllowance,
   readGrokCredential,
   refreshGrokCredential,
   resetGrokOAuthSessions,
@@ -259,6 +261,36 @@ it('replays completed Grok stream items across successive Codex turns', async ()
     expect(upstream).toHaveBeenCalledTimes(3);
   } finally {
     await app.close();
+    db.cleanup();
+  }
+});
+
+it('reads the weekly Grok allowance and refreshes a rejected token once', async () => {
+  expect(parseGrokAllowance({
+    config: { creditUsagePercent: 37.2, currentPeriod: { type: 'USAGE_PERIOD_TYPE_WEEKLY', end: '2026-12-31T00:00:00Z' } },
+  }, '2026-12-24T00:00:00.000Z')).toEqual({
+    usedPercent: 37, remainingPercent: 63, resetsAt: Date.parse('2026-12-31T00:00:00Z') / 1000, checkedAt: '2026-12-24T00:00:00.000Z',
+  });
+  expect(() => parseGrokAllowance({ config: { creditUsagePercent: 120, currentPeriod: { end: '2026-12-31T00:00:00Z' } } }, 'now')).toThrow('无法识别');
+  const db = createTestDatabase();
+  try {
+    saveGrokCredential('grok', { accessToken: 'expired', refreshToken: 'refresh-1', expiresAt: Date.now() + 60 * 60 * 1000, email: '' });
+    const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).endsWith('/token')) return Response.json({ access_token: 'fresh', expires_in: 3600 });
+      const token = new Headers(init?.headers).get('authorization');
+      if (token === 'Bearer expired') return new Response(null, { status: 401 });
+      expect(token).toBe('Bearer fresh');
+      expect(new Headers(init?.headers).get('x-xai-token-auth')).toBe('xai-grok-cli');
+      return Response.json({ config: { creditUsagePercent: 0, currentPeriod: { end: '2026-12-31T00:00:00Z' } } });
+    });
+    await expect(readGrokAllowance('grok', fetchImpl)).resolves.toMatchObject({ usedPercent: 0, remainingPercent: 100 });
+    expect(fetchImpl.mock.calls.map(call => String(call[0]))).toEqual([
+      'https://cli-chat-proxy.grok.com/v1/billing?format=credits',
+      'https://auth.x.ai/oauth2/token',
+      'https://cli-chat-proxy.grok.com/v1/billing?format=credits',
+    ]);
+    await expect(readGrokAllowance('missing', fetchImpl)).rejects.toThrow('凭证不可用');
+  } finally {
     db.cleanup();
   }
 });

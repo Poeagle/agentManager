@@ -4,6 +4,7 @@ import {accountUsageSources,initAccountUsage} from '../services/agents/codex/acc
 import {readUsageReport,refreshUsageReports,usageReportPageSize,usageReportTarget} from '../services/agents/codex/usage-reports.js';
 import {cachedAccountStatus,initAccountStatus,publicAccountStatus,redeemAccountReset} from '../services/agents/codex/account-status.js';
 import {cachedEngineBalance,cachedEngineModelCatalog,initEngineBalance} from '../services/agents/codex/engine-balance.js';
+import {readGrokAllowance} from '../services/agents/codex/grok-subscription.js';
 import {readCodexAccountDetails} from '../services/agents/codex/account-details.js';
 import {environmentUsage,closeEnvironmentTabs} from '../services/agents/codex/environment-usage.js';
 import { promisify } from 'node:util';
@@ -237,6 +238,17 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   if(!members.length||members.length>100)return reply.code(404).send({error:'上游不存在或无权访问'});
   const usage = readUsageReport(usageReportTarget(members.map(e=>e.id), true), req.query.granularity==='hour'?'hour':'day');
   reply.header('Cache-Control','private, no-store');return {sources:members.map(e=>accountUsageSources(e.id)),usage};
+ });
+ app.get<{Params:{id:string}}>('/codex/environments/:id/grok-allowance',async(req,reply)=>{
+  if(!requirePermission(req,reply,'agent_api','read'))return;
+  const environment=visibleCodexEnvironments(req.user!.id).find(item=>item.id===req.params.id&&item.kind==='provider'&&item.enabled);
+  if(!environment?.provider)return reply.code(404).send({error:'Grok 订阅不存在或无权访问'});
+  reply.header('Cache-Control','private, no-store');
+  try{return {allowance:await readGrokAllowance(environment.provider)};}
+  catch(error){
+   const status=Number((error as {statusCode?:number}).statusCode);
+   return reply.code(status===404?404:502).send({error:error instanceof Error?error.message:'读取 Grok 订阅额度失败'});
+  }
  });
  app.get<{Params:{id:string}}>('/codex/environments/:id/quota',async(req,reply)=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;

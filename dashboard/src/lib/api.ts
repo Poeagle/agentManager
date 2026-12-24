@@ -360,6 +360,7 @@ export const api = {
   codexEnvironments: {
     scheduledModels:(project:string,environment:string)=>fetchJSON<{models:ConversationControlsData['models']}>(`/scheduled-tasks/codex-models?project_id=${encodeURIComponent(project)}&environment_id=${encodeURIComponent(environment)}`),
     quota:(id:string)=>fetchJSON<AgentQuotaResponse>('/codex/environments/'+encodeURIComponent(id)+'/quota'),
+    grokAllowance:(id:string)=>fetchJSON<GrokAllowanceResponse>('/codex/environments/'+encodeURIComponent(id)+'/grok-allowance'),
     configFiles:(id:string)=>fetchJSON<{files:Array<{id:string;path:string;exists:boolean;label:string;description:string;format:string;sensitive?:boolean}>}>('/codex/environments/'+encodeURIComponent(id)+'/config-files'),
     readConfigFile:(id:string,file:string)=>fetchJSON<{content:string;revision:string;exists:boolean}>('/codex/environments/'+encodeURIComponent(id)+'/config-files?file='+encodeURIComponent(file)),
     writeConfigFile:(id:string,file:string,content:string,revision:string)=>fetchJSON<{content:string;revision:string;exists:boolean}>('/codex/environments/'+encodeURIComponent(id)+'/config-files',{method:'PUT',body:JSON.stringify({file,content,revision})}),
@@ -1171,6 +1172,7 @@ export interface ScheduledTaskRun {
   completed_at: string | null;
 }
 
+export interface GrokAllowanceResponse {allowance:{usedPercent:number;remainingPercent:number;resetsAt:number;checkedAt:string}}
 export interface AgentQuotaResponse {quota:AgentWeeklyQuota|null;reason?:'not_applicable';message?:string}
 export interface AgentWeeklyQuota {
   stale?: boolean;
