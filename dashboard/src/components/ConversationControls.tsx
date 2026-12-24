@@ -187,7 +187,7 @@ const detailTabs = [
   {id:'usage',label:'会话详情'},
 ] as const;
 
-function ControlDetails({sessionId,metadata,billingMode,data,onClose,onRefresh,refreshing}:{sessionId:string;metadata:SessionMetadata|null;billingMode?:'api'|'account'|null;data:ConversationControlsData;onClose:()=>void;onRefresh:()=>void;refreshing:boolean}) {
+function ControlDetails({sessionId,metadata,billingMode,data,onClose,onRefresh,refreshing}:{sessionId:string;metadata:SessionMetadata|null;billingMode?:'api'|'account'|'grok'|null;data:ConversationControlsData;onClose:()=>void;onRefresh:()=>void;refreshing:boolean}) {
   const [tab,setTab]=useState<(typeof detailTabs)[number]['id']>('overview');
   const id=useId();
   const initialTab=useRef<HTMLButtonElement>(null);

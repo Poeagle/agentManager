@@ -4,7 +4,7 @@ import {accountUsageSources,initAccountUsage} from '../services/agents/codex/acc
 import {readUsageReport,refreshUsageReports,usageReportPageSize,usageReportTarget} from '../services/agents/codex/usage-reports.js';
 import {cachedAccountStatus,initAccountStatus,publicAccountStatus,redeemAccountReset} from '../services/agents/codex/account-status.js';
 import {cachedEngineBalance,cachedEngineModelCatalog,initEngineBalance} from '../services/agents/codex/engine-balance.js';
-import {readGrokAllowance} from '../services/agents/codex/grok-subscription.js';
+import {grokCredentialConfigured, readGrokAllowance} from '../services/agents/codex/grok-subscription.js';
 import {readCodexAccountDetails} from '../services/agents/codex/account-details.js';
 import {environmentUsage,closeEnvironmentTabs} from '../services/agents/codex/environment-usage.js';
 import { promisify } from 'node:util';
@@ -93,9 +93,10 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
  initAccountUsage();
  initAccountStatus();
  initEngineBalance();
- const describe=<Environment extends Pick<ReturnType<typeof allCodexEnvironments>[number],'id'|'kind'>>(environment:Environment)=>{
+ const describe=<Environment extends Pick<ReturnType<typeof allCodexEnvironments>[number],'id'|'kind'|'provider'>>(environment:Environment)=>{
   const balance=cachedEngineBalance(environment.id);
-  return {...environment,auth_mode:balance.auth_mode,balance_group:balance.groupKey??null,
+  const grok=environment.kind==='provider'&&environment.provider?grokCredentialConfigured(environment.provider):false;
+  return {...environment,auth_mode:grok?'grok':balance.auth_mode,balance_group:balance.groupKey??null,
    source:environment.kind==='native'?'managed_host':environment.kind==='provider'?'managed_provider':'system_user'};
  };
  app.get('/claude/environments',async(req,reply)=>{
@@ -355,7 +356,7 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
    const {claudeEnvironmentId,visibleClaudeEnvironments}=await import('../services/agents/claude/providers.js');
    return {current:claudeEnvironmentId(s.agent_environment_id || 'anthropic'),environments:visibleClaudeEnvironments(req.user!.id)};
   }
-  return {current:sessionEnvironmentId(s),environments:visibleCodexEnvironments(req.user!.id,true).map(e=>({...e,auth_mode:cachedEngineBalance(e.id).auth_mode,source:e.kind==='native'?'managed_host':e.kind==='provider'?'managed_provider':'system_user'}))};
+  return {current:sessionEnvironmentId(s),environments:visibleCodexEnvironments(req.user!.id,true).map(describe)};
  });
  app.get<{Params:{id:string;environment:string}}>('/sessions/:id/environments/:environment/models',async(req,reply)=>{
   if(!own(req.params.id,req.user!.id))return reply.code(404).send({error:'Session not found'});

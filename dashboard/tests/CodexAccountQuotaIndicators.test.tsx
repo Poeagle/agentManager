@@ -12,7 +12,7 @@ vi.mock('../src/lib/api', async original => {
     fetchJSON: vi.fn(async (path: string) => path.endsWith('/reset-credits')
       ? {account: {email: 'fixture@example.invalid', plan: 'pro'}, resets: null}
       : {usage: {rows: [], timezone: 'UTC'}}),
-    api: {...actual.api, codexEnvironments: {list: vi.fn(), quota: vi.fn()},
+    api: {...actual.api, codexEnvironments: {list: vi.fn(), quota: vi.fn(), grokAllowance: vi.fn()},
       claudeEnvironments:{list:vi.fn()},agentQuota: {read: vi.fn()}, agentManagement: {get: vi.fn()}},
   };
 });
@@ -248,4 +248,26 @@ it('refreshes the session wallet from the Claude dialog and hides it on permissi
   ]);
   act(() => { client.setQueryData(['rbac-me'], {permissions:{}}); });
   await waitFor(() => expect(header.container).toHaveTextContent(/^team$/));
+});
+
+it('shows the remaining Grok allowance in the provider dialog and session header', async () => {
+  const resetsAt = Math.floor(Date.now() / 1000) + 7 * 24 * 60 * 60;
+  vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments: [
+    provider('provider:grok-2', {name:'Grok 2', kind:'provider', auth_mode:'grok', balance_group:'shared'}),
+  ]});
+  vi.mocked(api.codexEnvironments.grokAllowance).mockResolvedValue({allowance:{
+    usedPercent:37, remainingPercent:63, resetsAt, checkedAt:'2026-12-24T00:00:00.000Z',
+  }});
+  client.setQueryData(['auth-status'], {user:{role:'admin'}});
+  mount();
+  openCodex();
+  expect(await screen.findByRole('tab', {name:'Grok 2 (63%)'})).toBeVisible();
+  expect(await screen.findByRole('columnheader', {name:'每周剩余'})).toBeVisible();
+  expect(screen.getAllByText('63%').length).toBeGreaterThan(0);
+  expect(screen.queryByText('暂不可用')).toBeNull();
+
+  const session = {cli_type:'codex', agent_account_label:'Grok 2', agent_environment_id:'provider:grok-2'} as Session;
+  const header = render(<QueryClientProvider client={client}><ActiveSessionAccountStatus session={session} /></QueryClientProvider>);
+  expect(await within(header.container).findByText('(63%)')).toBeVisible();
+  expect(header.container.textContent).not.toContain('余额');
 });

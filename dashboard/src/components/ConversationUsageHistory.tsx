@@ -294,7 +294,7 @@ function UsageRow({scope,row,depth}: {
 
 export function ConversationUsageHistory({sessionId,nativeId,cost,billingMode,generation,revision,active,supported}: {
   sessionId:string; nativeId:string; generation?:string; revision?:number;
-  cost?:ConversationCostEstimate|null; billingMode?:'api'|'account'|null; active:boolean; supported:boolean;
+  cost?:ConversationCostEstimate|null; billingMode?:'api'|'account'|'grok'|null; active:boolean; supported:boolean;
 }) {
   const [view,setView]=useState<UsageView>('interval');
   const [from,setFrom]=useState(''),[to,setTo]=useState('');

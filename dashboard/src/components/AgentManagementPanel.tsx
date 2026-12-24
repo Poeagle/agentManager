@@ -1412,7 +1412,7 @@ function ProviderTableRow({row, readOnly, expanded, onToggle, onOpen, onChanged,
       <span className={`agent-management-dot ${enabled ? statusTone(provider?.status ?? (row.environment?.auth_mode ? 'ready' : 'unknown')) : 'unknown'}`} />{status}
     </span></td>
     <td className="agent-provider-balance">{enabled && quotaId ? <CodexQuotaSummary id={quotaId}/>
-      : enabled && row.auth==='Grok 订阅' && row.environment ? <GrokAllowanceSummary id={row.environment.id}/>
+      : enabled && row.auth==='Grok 订阅' && row.provider ? <GrokAllowanceSummary id={'provider:'+row.provider.id}/>
       : !readOnly && enabled && row.balanceId ? <BalanceSummary id={row.balanceId}/> : '—'}</td>
     <td className="agent-provider-actions"><TableActions>
       <TableActionButton onClick={onOpen} aria-label={`${readOnly || row.harnessProvider?.editable === false ? '查看' : '编辑'} ${provider?.name ?? row.name}${row.state?.agent.label ? ` · ${row.state.agent.label}` : ''}`}>

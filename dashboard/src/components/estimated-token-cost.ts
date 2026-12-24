@@ -37,7 +37,7 @@ export function formatEstimatedTokenCost(amount:number|null|undefined,unit:strin
  return value+(partial?'*':'');
 }
 
-export function conversationCostHeading(cost: ConversationCostEstimate | null | undefined, billingMode?: 'api' | 'account' | null) {
+export function conversationCostHeading(cost: ConversationCostEstimate | null | undefined, billingMode?: 'api' | 'account' | 'grok' | null) {
   if (cost) return '预估金额';
   if (billingMode === 'api') return '预估金额';
   if (billingMode === 'account') return '预估金额';

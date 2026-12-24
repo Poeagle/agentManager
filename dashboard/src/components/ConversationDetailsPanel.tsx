@@ -34,7 +34,7 @@ export function ConversationDetailsPanel({usage, model, state, statusTitle, meta
   state?: string | null;
   statusTitle?: string | null;
   metadata?: SessionMetadata | null;
-  billingMode?: 'api' | 'account' | null;
+  billingMode?: 'api' | 'account' | 'grok' | null;
 }) {
   const recent = metadata ? metadata.latest?.tokens : usage?.last;
   const total = metadata ? metadata.totals?.tokens : usage?.total;

@@ -2,7 +2,7 @@ import { skipToken, useQuery } from '@tanstack/react-query';
 import { agentNativeId, sessionAgent } from '../lib/agents';
 import type { AuthStatus, Session } from '../lib/api';
 import { useClaudeSessionStatus } from './ClaudeProviderDialog';
-import { AccountQuotaTime, codexProviderPlan, codexProviderStatus, useCodexProviderStatuses } from './CodexProviderPages';
+import { AccountQuotaTime, codexProviderPlan, codexProviderStatus, grokStatus, useCodexProviderStatuses } from './CodexProviderPages';
 
 type AccountStatus = {
   name: string;
@@ -15,13 +15,18 @@ type AccountStatus = {
 
 function CodexAccount({session, isAdmin}: {session:Session; isAdmin:boolean}) {
   const id = session.agent_environment_id || 'native';
-  const {providers, quotas, balances} = useCodexProviderStatuses(isAdmin, new Set([id]));
+  const {providers, quotas, balances, grokAllowances} = useCodexProviderStatuses(isAdmin, new Set([id]));
   const provider = providers[0];
   if (!provider) return <SessionAccountStatus session={session} />;
   const quota = quotas.get(id);
   const balance = balances.get(id);
-  const status = codexProviderStatus(provider.name, quota, balance);
-  const value = balance ? '余额 ' + (status.value ?? (balance.isPending ? '…' : '暂不可用')) : status.value;
+  const allowance = grokAllowances.get(id);
+  const status = provider.auth_mode === 'grok'
+    ? grokStatus(provider.name, allowance)
+    : codexProviderStatus(provider.name, quota, balance);
+  const value = provider.auth_mode === 'grok'
+    ? (status.value ?? (allowance?.isPending ? '…' : '暂不可用'))
+    : balance ? '余额 ' + (status.value ?? (balance.isPending ? '…' : '暂不可用')) : status.value;
   return <SessionAccountStatus session={session} status={{
     ...status, value, name:provider.name, plan:codexProviderPlan(provider, quota?.data?.quota),
   }} />;
