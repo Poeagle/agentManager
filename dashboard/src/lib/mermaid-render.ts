@@ -1,10 +1,8 @@
 import { readTrace, type FlowTrace } from './mermaid-trace';
 import { styleDiagram } from './mermaid-theme';
 import { chartTheme, hasChartLayout, renderChart } from './mermaid-charts';
-import { clearer, flowchartQuality } from './mermaid-quality';
-import { offsetFlowchartLabels } from './mermaid-labels';
+import { offsetDiagramLabels } from './mermaid-labels';
 import type { Mermaid } from 'mermaid';
-import { joinFlowchartArrows } from './mermaid-joins';
 import { isDynamicModuleLoadError } from './module-load-error';
 
 export class MermaidLoadError extends Error {}
@@ -133,19 +131,17 @@ function centerStateLabels(diagram: SVGSVGElement) {
 /** SVG percentage dimensions behave differently when embedded as an image.
  * Keep the diagram's own viewBox dimensions so a narrow flowchart cannot grow
  * to the width of a document preview. */
-function intrinsicSvg(svg:string, container:HTMLElement, diagramType:string, dark:boolean, tighten:boolean, direction?:string) {
+function intrinsicSvg(svg:string, container:HTMLElement, diagramType:string, dark:boolean) {
   const document=new DOMParser().parseFromString(svg,'image/svg+xml'),root=document.documentElement;
   const box=(root.getAttribute('viewBox')||'').trim().split(/[\s,]+/).map(Number);
   if(root.localName!=='svg'||box.length!==4||!box.every(Number.isFinite)||box[2]<=0||box[3]<=0)throw Error('图表尺寸无效');
-  let fixed = false;
-  let blocked = { count: 0, width: 0 };
   const diagram = root as unknown as SVGSVGElement;
   styleDiagram(diagram, diagramType, container, box, dark);
   const state = diagramType === 'stateDiagram' || diagramType === 'stateDiagram-v2';
   if (diagramType === 'sequence' || diagramType === 'flowchart-v2' || state) container.append(diagram);
   if (state) {
     centerStateLabels(diagram);
-    offsetFlowchartLabels(diagram, box);
+    offsetDiagramLabels(diagram, box);
   }
   if (diagramType === 'architecture') {
     container.append(diagram);
@@ -153,8 +149,15 @@ function intrinsicSvg(svg:string, container:HTMLElement, diagramType:string, dar
   }
   if (diagramType === 'sequence') compactSequence(diagram, box);
   if (diagramType === 'flowchart-v2') {
-    fixed = joinFlowchartArrows(diagram, box, tighten, direction);
-    blocked = offsetFlowchartLabels(diagram, box);
+    offsetDiagramLabels(diagram, box);
+    // When no adjacent space is free, keep the original inline caption
+    // and fully mask the stroke behind its text in standalone SVGs too.
+    for (const background of diagram.querySelectorAll<SVGRectElement>('g.edgeLabel rect.background')) {
+      background.style.setProperty('fill', chartTheme(dark).paper, 'important');
+      background.style.setProperty('fill-opacity', '1', 'important');
+      background.style.setProperty('opacity', '1', 'important');
+      background.setAttribute('rx', '4');
+    }
     for (const marker of diagram.querySelectorAll('marker[id$="_flowchart-v2-pointEnd-margin"]')) {
       marker.setAttribute('markerWidth', '9');
       marker.setAttribute('markerHeight', '9');
@@ -187,10 +190,9 @@ function intrinsicSvg(svg:string, container:HTMLElement, diagramType:string, dar
     rect.setAttribute('rx','6');
     rect.setAttribute('ry','6');
   }
-  const quality = diagramType === 'flowchart-v2' ? flowchartQuality(diagram) : undefined;
   const xml = new XMLSerializer().serializeToString(root);
   const trace = diagramType === 'flowchart-v2' ? readTrace(diagram,xml) : undefined;
-  return {svg:xml, trace, blocked, quality, fixed};
+  return {svg:xml, trace};
 }
 export function cleanMermaidSource(source: string): string {
   const clean = source.replace(/^\s*---\r?\n[\s\S]*?\r?\n---\s*\r?\n/,'').replace(/%%\{[\s\S]*?\}%%/g,'');
@@ -251,7 +253,7 @@ function initialWrap(source: string) {
   return width;
 }
 
-async function layout(mermaid: Mermaid, source: string, dark: boolean, minNodeWidth: number, wrappingWidth = wrapWidth, variant = 0, chartWidth = 800) {
+async function layout(mermaid: Mermaid, source: string, dark: boolean, wrappingWidth: number, chartWidth: number) {
   const line = dark ? '#b8c2d6' : '#53596c';
   const theme = chartTheme(dark);
   mermaid.initialize({
@@ -294,13 +296,11 @@ async function layout(mermaid: Mermaid, source: string, dark: boolean, minNodeWi
     },
     // Depth-first cycle breaking can send a whole fan-out backwards across a subgraph.
     elk: {
-      straightenEdges: true,
+      straightenEdges: true, lineHops: false, mergeEdges: false, keepEntryNodeOnTop: true,
       cycleBreakingStrategy: /^\s*subgraph\s/im.test(source) ? 'GREEDY_MODEL_ORDER' : 'DEPTH_FIRST',
-      ...(variant === 1 && {nodePlacementStrategy: 'NETWORK_SIMPLEX', considerModelOrder: 'NODES_AND_EDGES', orientFeedbackEdges: true} as const),
-      ...(variant === 2 && {nodePlacementStrategy: 'LINEAR_SEGMENTS', layeringStrategy: 'LONGEST_PATH_SOURCE', orientFeedbackEdges: true} as const),
     },
-    // Reduce the short-label minimum without wrapping long labels earlier.
-    flowchart: { minNodeWidth, wrappingWidth, diagramPadding: 12 },
+    ...(/^\s*(?:flowchart|graph)\s/im.test(source) && { layout: 'elk' }),
+    flowchart: { curve: 'rounded', minNodeWidth: compactWidth, wrappingWidth, diagramPadding: 12 },
     themeCSS: `
       .node.default[data-look="neo"] > rect.basic.label-container,
       .node.default[data-look="neo"] > polygon.label-container,
@@ -327,7 +327,7 @@ async function layout(mermaid: Mermaid, source: string, dark: boolean, minNodeWi
       : await mermaid.render(`octoally-mermaid-${++sequence}`, source, container);
     if (result.svg.length > 2 * 1024 * 1024) throw new MermaidSourceError('图表过大，请拆分后查看。');
     const direction = source.match(/^\s*(?:flowchart|graph)\s+(LR|RL|TD|TB|BT)\b/im)?.[1].toUpperCase();
-    const rendered = intrinsicSvg(result.svg, container, result.diagramType, dark, minNodeWidth === compactWidth, direction);
+    const rendered = intrinsicSvg(result.svg, container, result.diagramType, dark);
     // A short numeric suffix may wrap one digit onto a line of its own.
     // Retry once with space for the suffix, leaving explicit breaks intact.
     let extra = 0;
@@ -346,81 +346,12 @@ async function layout(mermaid: Mermaid, source: string, dark: boolean, minNodeWi
   }
 }
 
-// A grouped architecture often declares a dependency inside its subgraph
-// and describes the same dependency again below. Bundle only plain arrows
-// between named nodes. Preserve edge indices for styled or complex syntax.
-function bundleDependencies(source: string) {
-  if (!/^(?:flowchart|graph)\s+(?:TD|TB|BT|LR|RL)\b/.test(source.trimStart()) || !/^\s*subgraph\s/m.test(source)) return source;
-  const lines = source.split('\n');
-  const nodes = new Set<string>();
-  const edges = new Map<string, {index: number; label?: string; nested: boolean}[]>();
-  let depth = 0;
-  let count = 0;
-  for (const [index, raw] of lines.entries()) {
-    const line = raw.trim();
-    if (!line || line.startsWith('%%')) continue;
-    if (/^subgraph\s+[^;]+$/.test(line)) {
-      depth++;
-      continue;
-    }
-    if (line === 'end') {
-      depth--;
-      continue;
-    }
-    if (/^(?:flowchart|graph|direction)\s+\w+$/.test(line)) continue;
-    const node = line.match(/^([\w-]+)\[(?:"[^"]*"|[^"\]]*)\]$/);
-    if (node) {
-      nodes.add(node[1]);
-      continue;
-    }
-    const match = line.match(/^([\w-]+)\s*-->\s*(?:\|([^|<>"`]+)\|\s*)?([\w-]+)$/);
-    count++;
-    if (!match || count > maxEdges) return source;
-    const [, from, label, to] = match;
-    // Removing an implicit node declaration could move it out of its group.
-    if (from === to || !nodes.has(from) || !nodes.has(to)) continue;
-    const key = from + ' --> ' + to;
-    const group = edges.get(key) ?? [];
-    group.push({index, label, nested: depth > 0});
-    edges.set(key, group);
-  }
-  if (depth !== 0) return source;
-  for (const group of edges.values()) {
-    const declarations = group.filter(edge => edge.nested && !edge.label);
-    const descriptions = group.filter(edge => !edge.nested && edge.label);
-    if (declarations.length !== 1 || !descriptions.length || group.length !== descriptions.length + 1) continue;
-    const labels = descriptions.map(edge => edge.label!);
-    // A tall combined label can cover the adjacent rank.
-    if (new Set(labels).size !== labels.length || labels.length > 4) continue;
-    lines[declarations[0].index] = '';
-    const first = descriptions[0].index;
-    lines[first] = lines[first].replace(/\|[^|]+\|/, () => `|${labels.join('<br/>')}|`);
-    for (const edge of descriptions.slice(1)) lines[edge.index] = '';
-  }
-  return lines.join('\n');
-}
-
 async function draw(mermaid: Mermaid, source: string, dark: boolean, width: number) {
   const preferred = initialWrap(source);
-  let best = await layout(mermaid, source, dark, compactWidth, preferred, 0, width);
-  const wrappingWidth = preferred + Math.min(48, best.extra);
-  if (best.extra) best = await layout(mermaid, source, dark, compactWidth, wrappingWidth).catch(() => best);
-  // Use the existing two-retry budget for spacing or alternate layering.
-  // Resolve overlaps before comparing line complexity. Never change the
-  // requested direction, graph source, labels or explicit styles.
-  const faults = (r: typeof best) => r.blocked.count + (r.quality?.collisions ?? 0);
-  for (const variant of [1, 2]) {
-    // A topology-driven layout has already replaced all ELK positions.
-    // Repeating ELK cannot improve its geometry unless text is obstructed.
-    if (!best.blocked.count && (!best.quality?.retry || (best.fixed && !best.quality.collisions))) break;
-    const extra = Math.min(wrapWidth, Math.ceil(best.blocked.width));
-    const width = best.blocked.count ? wrapWidth + (variant === 2 ? extra : 0) : compactWidth;
-    const candidate = await layout(mermaid, source, dark, width, wrappingWidth, variant).catch(() => null);
-    if (!candidate || (best.quality && !candidate.quality)) continue;
-    if (faults(candidate) < faults(best) || (faults(candidate) === faults(best)
-      && candidate.quality && best.quality && clearer(candidate.quality,best.quality))) best = candidate;
-  }
-  return {svg:best.svg, trace:best.trace};
+  const first = await layout(mermaid, source, dark, preferred, width);
+  if (!first.extra) return first;
+  const wrappingWidth = preferred + Math.min(48, first.extra);
+  return layout(mermaid, source, dark, wrappingWidth, width).catch(() => first);
 }
 
 async function renderWithRecovery(source: string, dark: boolean, manual: boolean, width: number) {
@@ -440,7 +371,7 @@ export function renderMermaid(source: string, dark: boolean, manual = false, wid
     return Promise.reject(new MermaidSourceError('图表不支持加载外部图片，请使用文字节点。'));
   }
   // Document directives must not override application security or inject CSS.
-  const clean = bundleDependencies(quoteXYCategories(cleanMermaidSource(source)));
+  const clean = quoteXYCategories(cleanMermaidSource(source));
   const key = JSON.stringify([clean, dark, width]);
   const result = ({svg,trace}: {svg:string; trace?: FlowTrace}) => {
     if (trace) onTrace?.(trace);

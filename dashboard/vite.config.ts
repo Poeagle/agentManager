@@ -21,7 +21,11 @@ export default defineConfig(({ command, mode }) => {
     // Sharing optimized files lets one server overwrite another server's React
     // chunks while its transform cache still points at the previous graph.
     cacheDir: process.env.VITE_CACHE_DIR || (command === 'serve' ? `node_modules/.vite-dev-${port}` : 'node_modules/.vite-build'),
-    resolve: { dedupe: ['react', 'react-dom'] },
+    resolve: {
+      dedupe: ['react', 'react-dom'],
+      // Mermaid's ELK loader doesn't expose port constraints through initialize().
+      alias: [{ find: /^elkjs\/lib\/elk\.bundled\.js$/, replacement: resolve(__dirname, 'src/lib/mermaid-elk.ts') }],
+    },
     optimizeDeps: {
       // Prebundle the lazy Markdown editor alongside the application's runtime.
       include: [

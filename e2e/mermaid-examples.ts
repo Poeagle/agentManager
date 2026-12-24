@@ -175,7 +175,7 @@ export const stagedFlow = `flowchart LR
     Config[(config_db)] -->|执行配置| Task`;
 
 const architectures = [
-  { name: '研发审批公开与执行', nodes: 9, tips: 8, source: stagedFlow },
+  { name: '研发审批公开与执行', nodes: 9, tips: 9, source: stagedFlow },
   { name: '双区多活与交叉复制', nodes: 8, edges: 'AB AC BD BE CE CD DF EG FG FH GH', source: `flowchart TB
     A[入口] --> B[北区] & C[南区]
     subgraph North[北部集群]
@@ -398,8 +398,7 @@ const sequences = [
     end` },
 ] as const;
 
-// Keep diagrams small enough to diagnose from one screenshot. Counts refer to
-// rendered arrows (including shared inlets), not the number of source edges.
+// Keep diagrams small enough to diagnose from one screenshot. Count every original arrow.
 export const parallelFlows = [
   { name: '四字段相邻派生', nodes: 12, edges: 'AE AF BF BG CG CH DH DE EI FI FJ GJ GK HK IL JL KL', source: `flowchart LR
     A[下单] --> E[用户] & F[渠道]
@@ -478,7 +477,7 @@ export const routingStress = [
  H -->|是| I[装车]
  H -->|否| G
  C & D & I --> J[(质检记录)]` },
-  { name:'双向对账与旁路核销', minimumCrossings:1, nodes:10, edges:'AD AE BF BD CF CE DG DH EG EI FH FI ID GJ HJ IJ', source:`flowchart TB
+  { name:'双向对账与旁路核销', nodes:10, edges:'AD AE BF BD CF CE DG DH EG EI FH FI ID GJ HJ IJ', source:`flowchart TB
  A[订单] --> D[应收] & E[核销]
  B[退款] --> F[冲正] & D
  C[支付] --> F & E
@@ -520,6 +519,14 @@ export const workerPools = `flowchart TD
  end`;
 
 export const diagramExamples = [
+  { name: '左侧退回与并行通知', nodes: 7, edges: 'AB BC CD DB DE AF FG', source: `flowchart TD
+A[开始] --> B[接收任务]
+B --> C[执行检查]
+C --> D[校验结果]
+D -->|退回| B
+D --> E[提交结果]
+A --> F[同步文档]
+F --> G[发送通知]` },
   { name: '整理与日常工作', nodes: 6, edges: 'AB BC BD BE CF DF FA', source: `flowchart LR
     A[日常积累记忆] --> B[梦境整理]
     B --> C[精炼的长期记忆]
@@ -597,7 +604,7 @@ export const diagramExamples = [
     CHUNK2 --> NODE3 & NODE4
     CHUNK3 --> NODE1 & NODE3
     META -->|"记录每个 Block 的位置和副本"| NODE1 & NODE2 & NODE3 & NODE4` },
-  { name: '跨层调用与共享存储', nodes: 5, tips: 4, source: `flowchart TD
+  { name: '跨层调用与共享存储', nodes: 5, tips: 6, source: `flowchart TD
     subgraph Front[接入层]
       A[API 网关]
     end
@@ -625,10 +632,10 @@ export const diagramExamples = [
     B -->|任务| C
     B -->|操作记录| D
     C --> E[(结果库)]` },
-  { name: '五路分发与汇合', nodes: 7, tips: 6, source: `flowchart TD
+  { name: '五路分发与汇合', nodes: 7, tips: 10, source: `flowchart TD
     A[分区调度] --> B[华东] & C[华南] & D[华北] & E[西南] & F[西北]
     B & C & D & E & F --> G[聚合结果]` },
-  { name: '多源汇入与并行订阅', nodes: 6, tips: 3, source: `flowchart LR
+  { name: '多源汇入与并行订阅', nodes: 6, tips: 5, source: `flowchart LR
     A[交易事件] & B[行情快照] & C[系统日志] -->|发布| D[消息总线]
     D -->|消费| E[指标计算] & F[数据归档]` },
   { name: '云端存储拓扑', services: 3, source: `architecture-beta
@@ -648,7 +655,7 @@ export const diagramExamples = [
     app:B -- T:db
     db:R --> L:mirror
     mirror:T -- B:reader` },
-  { name: '跨组异高节点', nodes: 4, tips: 3, fork: [0, 1], source: `flowchart TD
+  { name: '跨组异高节点', nodes: 4, tips: 4, source: `flowchart TD
     subgraph Source[编排层]
       A[任务编排]
     end
@@ -661,12 +668,12 @@ export const diagramExamples = [
     end
     A -->|分配任务| B & C
     B & C --> D` },
-  { name: '条件分支与合流', nodes: 5, tips: 4, source: `flowchart TD
+  { name: '条件分支与合流', nodes: 5, tips: 5, source: `flowchart TD
     A([提交]) --> B{已缓存?}
     B -->|是| C[读取缓存]
     B -->|否| D[查询数据库]
     C & D --> E([返回])` },
-  { name: '重试与退出', fork: [1, 2], nodes: 5, tips: 5, source: `flowchart LR
+  { name: '重试与退出', nodes: 5, tips: 5, source: `flowchart LR
     A[发送] --> B{成功?}
     B -->|是| C[完成]
     B -->|否| D{还有次数?}
@@ -679,7 +686,7 @@ export const diagramExamples = [
     A[申请] --> B{金额超过限额?}
     B -->|超过| C[人工审批]
     B -->|未超过| D[自动通过]` },
-  { name: '自下而上汇报', nodes: 4, tips: 2, source: `flowchart BT
+  { name: '自下而上汇报', nodes: 4, tips: 3, source: `flowchart BT
     A[监控] & B[巡检] -->|异常| C[告警中心]
     C --> D[值班人员]` },
   { name: '旁路与降级', nodes: 4, tips: 4, source: `flowchart TD
@@ -687,14 +694,14 @@ export const diagramExamples = [
     B --> C[校验]
     C --> D[返回]
     A -.->|快速降级| D` },
-  { name: '多层分支与嵌套合流', nodes: 7, tips: 6, source: `flowchart TD
+  { name: '多层分支与嵌套合流', nodes: 7, tips: 7, source: `flowchart TD
     A[导入] --> B{格式有效?}
     B -->|是| C{存在记录?}
     B -->|否| D[拒绝]
     C -->|是| E[更新]
     C -->|否| F[新增]
     E & F --> G[提交]` },
-  { name: '并行校验与独立出口', nodes: 6, tips: 5, source: `flowchart LR
+  { name: '并行校验与独立出口', nodes: 6, tips: 6, source: `flowchart LR
     A[接收数据] --> B[校验格式] & C[校验权限]
     B --> D[格式报告]
     C --> E[权限报告]
@@ -776,7 +783,7 @@ export const diagramExamples = [
     C->>D: 持久化
     D-->>C: 确认
     C--)A: 直接通知客户端` },
-  { name: 'Kubernetes 控制平面', nodes: 8, tips: 3, dependencies: 6, source: `flowchart TB
+  { name: 'Kubernetes 控制平面', nodes: 8, tips: 11, dependencies: 11, source: `flowchart TB
     subgraph "用户"
         USER["kubectl apply"]
     end
@@ -829,7 +836,7 @@ export const diagramExamples = [
     A -->|备用| D[镜像]
     B[入口乙] -->|备用| C
     B -->|首选| D` },
-  { name: '服务组与共享存储', nodes: 13, tips: 11, source: `flowchart TB
+  { name: '服务组与共享存储', nodes: 13, tips: 13, source: `flowchart TB
     User[平台用户] --> Web[Web 前端<br/>React + TypeScript]
 
     Web -->|WebSocket| DDB
@@ -856,7 +863,7 @@ export const diagramExamples = [
     Runner[Python Runner] -->|领取任务与回报状态| Basic
     Basic -->|提交容器池任务| Django[Django 管理服务]
     Django --> Pool[Python 容器池]` },
-  { name: '常驻进程与任务记录', nodes: 9, tips: 9, source: `flowchart TD
+  { name: '常驻进程与任务记录', nodes: 9, tips: 10, source: `flowchart TD
     A[DolphinDB 工作流调度器] --> B[创建 Python 任务]
     B --> C[(py_task_history)]
 
@@ -903,7 +910,7 @@ export const diagramExamples = [
     R2 -->|领取任务与回报状态| DDB
     P1 -->|读写数据| DDB
     P2 -->|读写数据| DDB` },
-  { name: '跨组调用与返回', nodes: 8, tips: 8, source: `flowchart TB
+  { name: '跨组调用与返回', nodes: 8, tips: 10, source: `flowchart TB
     subgraph DDB["DolphinDB 服务器"]
         A[工作流调度器]
         B[facplf_create_py_task]
@@ -1134,5 +1141,5 @@ Service,Store,30` },
  end
  A-)L: 异步存档
  A-->>U: 订单状态`},
-  {name:'嵌套工作流与批处理线程池', nodes:13, tips:12, source:workerPools},
+  {name:'嵌套工作流与批处理线程池', nodes:13, tips:14, source:workerPools},
 ] as const;

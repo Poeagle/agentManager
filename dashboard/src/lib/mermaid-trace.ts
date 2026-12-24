@@ -37,8 +37,7 @@ export function readTrace(root: SVGSVGElement, svg: string): FlowTrace | undefin
     if (sources.length !== 1) return;
     const from = sources[0].id, to = pair.slice(from.length+1);
     const reverse = path.hasAttribute('marker-start');
-    // The renderer may omit the marker on a branch joining a common tip.
-    const forward = path.hasAttribute('marker-end') || path.hasAttribute('data-shared-tip');
+    const forward = path.hasAttribute('marker-end');
     links.push({id, from:reverse && !forward ? to : from, to:reverse && !forward ? from : to,
       label:labels.get(id) || path.getAttribute('aria-label') || '', relation:reverse && forward ? '双向' : !reverse && !forward ? '连接' : '单向'});
   }
@@ -67,44 +66,12 @@ export function highlight(trace: FlowTrace, selected: string) {
       shape.style.setProperty('stroke-width', node.id === selected ? '3px' : '2px','important');
     }
   }
-  const paths = new Map([...doc.querySelectorAll<SVGPathElement>('path.flowchart-link')].map(p=>[p.dataset.id,p]));
-  for (const [id,p] of paths) {
-    if (!id || !active.has(id)) {
-      fade(p);
-      continue;
-    }
-    p.style.setProperty('stroke-width','3px','important');
-    for (const [end,owner] of [[true,p.dataset.sharedTip],[false,p.dataset.sharedBase]] as const) {
-      if (!owner || active.has(owner)) continue;
-      const trunk = paths.get(owner);
-      if (trunk) showSharedPort(p,trunk,end);
-    }
+  for (const p of doc.querySelectorAll<SVGPathElement>('path.flowchart-link')) {
+    if (active.has(p.dataset.id ?? '')) p.style.setProperty('stroke-width','3px','important');
+    else fade(p);
   }
   for (const label of doc.querySelectorAll<SVGGElement>('g.edgeLabel')) {
     if (!active.has(label.querySelector('g.label')?.getAttribute('data-id') ?? '')) fade(label);
   }
   return new XMLSerializer().serializeToString(doc.documentElement);
-}
-
-// A branch can end at a T on another edge. Emphasize just the shared
-// portion of a straight port, never the unrelated half of the owner.
-function showSharedPort(branch: SVGPathElement, trunk: SVGPathElement, end: boolean) {
-  if (!branch.dataset.points || !trunk.dataset.points) return;
-  const points = (path: SVGPathElement): {x:number; y:number}[] => JSON.parse(atob(path.dataset.points!));
-  const junction = points(branch).at(end ? -1 : 0)!;
-  const line = points(trunk);
-  const port = line.at(end ? -1 : 0)!, bend = line.at(end ? -2 : 1)!;
-  const length = Math.hypot(port.x-bend.x,port.y-bend.y);
-  const run = Math.hypot(port.x-junction.x,port.y-junction.y);
-  if (run <= 8 || Math.abs(length-run-Math.hypot(bend.x-junction.x,bend.y-junction.y)) > 0.01) return;
-  const copy = trunk.cloneNode(false) as SVGPathElement;
-  for (const key of ['id','data-id','data-points','data-shared-base','data-shared-tip']) copy.removeAttribute(key);
-  copy.style.removeProperty('opacity');
-  copy.style.setProperty('stroke-width','3px','important');
-  const start = junction.x+','+junction.y;
-  const tip = [port.x+4*(junction.x-port.x)/run,port.y+4*(junction.y-port.y)/run].join(',');
-  if (!end) copy.removeAttribute('marker-end');
-  copy.style.strokeDasharray = end ? '0 0 '+(run-8)+' 4' : 'none';
-  copy.setAttribute('d',end ? 'M'+start+'L'+tip : 'M'+port.x+','+port.y+'L'+start);
-  branch.after(copy);
 }

@@ -4,12 +4,12 @@ type Box = Point & { width: number; height: number };
 const gap = 5;
 const clearance = 3;
 
-export function intersects(a: Box, b: Box) {
+function intersects(a: Box, b: Box) {
   return a.x < b.x + b.width + clearance && b.x < a.x + a.width + clearance
     && a.y < b.y + b.height + clearance && b.y < a.y + a.height + clearance;
 }
 
-export function measure(group: SVGGElement) {
+function measure(group: SVGGElement) {
   const { e: x, f: y } = group.transform.baseVal.getItem(0).matrix;
   const bounds = group.getBBox();
   // Include the background even when the browser underestimates the text
@@ -25,7 +25,7 @@ export function measure(group: SVGGElement) {
   return { group, x, y, box };
 }
 
-export function segments(points: Point[]) {
+function segments(points: Point[]) {
   return points.slice(1).map((end, i) => {
     const start = points[i];
     return {
@@ -39,8 +39,7 @@ export function segments(points: Point[]) {
 // the segment at its own anchor, never onto a different branch.
 function anchorSegment(route: Box[], x: number, y: number, box: Box) {
   let closest: Box | undefined;
-  // Merging a fork can move the line off the anchor yet leave it
-  // under the text. Include the full caption when finding that line.
+  // Include the full caption when finding a line under the text.
   let distance = Infinity;
   for (const line of route) {
     const delta = line.width < 0.1 && y > line.y && y < line.y + line.height ? Math.abs(line.x - x)
@@ -77,9 +76,8 @@ function candidates(box: Box, line: Box) {
   })));
 }
 
-export function offsetFlowchartLabels(root: SVGSVGElement, viewBox: number[]) {
+export function offsetDiagramLabels(root: SVGSVGElement, viewBox: number[]) {
   let moved = false;
-  const blocked = { count: 0, width: 0 };
   for (const layer of root.querySelectorAll('g.edgeLabels')) {
     // Each subgraph has its own coordinate system. Reserve even the original
     // label boxes so a later label can always keep Mermaid's inline placement.
@@ -130,12 +128,17 @@ export function offsetFlowchartLabels(root: SVGSVGElement, viewBox: number[]) {
         return available.length ? [Math.min(...available), Math.max(...available)] : [];
       };
       let slots = positions(0);
-      // A single central inlet can leave neither half wide enough for
-      // the title. Grow only this frame into unused space before relayout.
+      // With several incoming ports the whole middle of a frame can be
+      // occupied. Keep expansion in empty space and try a small inset first.
       if (!free(box.x) && !slots.length) {
-        const extra = Math.ceil(box.width + 22 - frame.width / 2);
-        const wider = positions(extra);
-        if (extra > 0 && wider.length && expand(rect, extra, extra)) slots = wider;
+        for (const extra of [Math.ceil(box.width + 22 - frame.width / 2), Math.ceil(box.width + 22)]) {
+          if (extra <= 0) continue;
+          const wider = positions(extra);
+          if (wider.length && expand(rect, extra, extra)) {
+            slots = wider;
+            break;
+          }
+        }
       }
       return [{ title, x, y, box, slots, blocked: !free(box.x) }];
     });
@@ -145,9 +148,6 @@ export function offsetFlowchartLabels(root: SVGSVGElement, viewBox: number[]) {
       if (target !== undefined) {
         title.setAttribute('transform', 'translate(' + (x + target - box.x) + ',' + y + ')');
         box.x = target;
-      } else if (obstructed) {
-        blocked.count++;
-        blocked.width = Math.max(blocked.width, box.width);
       }
       obstacles.push(box);
     }
@@ -192,10 +192,8 @@ export function offsetFlowchartLabels(root: SVGSVGElement, viewBox: number[]) {
         return false;
       });
     }
-    blocked.count += pending.length;
-    for (const { box } of pending) blocked.width = Math.max(blocked.width, box.width);
   }
-  if (!moved) return blocked;
+  if (!moved) return;
   const bounds = root.getBBox();
   for (const [i, origin, size] of [[0, bounds.x, bounds.width], [1, bounds.y, bounds.height]]) {
     const end = Math.max(viewBox[i] + viewBox[i + 2], origin + size + gap);
@@ -203,5 +201,4 @@ export function offsetFlowchartLabels(root: SVGSVGElement, viewBox: number[]) {
     viewBox[i + 2] = end - viewBox[i];
   }
   root.setAttribute('viewBox', viewBox.join(' '));
-  return blocked;
 }
