@@ -123,6 +123,10 @@
 .session-chat-thinking-chevron {margin-inline-start:auto;}
 .session-chat-thinking-block[open] .session-chat-thinking-chevron {transform:rotate(90deg);}
 .session-chat-thinking-body {max-height:400px;padding:2px 0 3px 20px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.5;}
+.session-chat-thinking-block[open] {text-align:center;}
+.session-chat-thinking-block[open] > summary {display:inline-flex;width:auto;max-width:100%;text-align:start;}
+.session-chat-thinking-block[open] .session-chat-thinking-chevron {margin-inline-start:4px;}
+.session-chat-thinking-block[open] .session-chat-thinking-body {display:inline-block;width:fit-content;max-width:min(40rem,100%);padding:2px 0 3px;text-align:start;vertical-align:top;}
 .session-chat-thinking-caret {display:inline-block;width:2px;height:1em;margin-left:3px;border-radius:1px;background:var(--accent);vertical-align:-.12em;animation:chat-pulse 1.1s ease-in-out infinite;}
 @media(prefers-reduced-motion:reduce){.session-chat-thinking-caret{animation:none}}
 .session-chat-user-text {white-space:pre-wrap;overflow-wrap:anywhere;}

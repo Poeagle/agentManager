@@ -248,9 +248,12 @@ export function ImagePreview({image,onClose,initiallyMaximized=false}:{image:Pre
   const fullFit=fitWithin(availableWidth,availableHeight);
   const fit=Math.min(1,maximized?fullFit:fitWithin(baseWidth,baseHeight));
   const scale=zoom?.detail?zoom.value:Math.min(zoom?.value??fit,fullFit);
-  const width=Math.min(availableWidth,Math.max(baseWidth,Math.ceil(natural.width*scale)+frameSides+imageInset));
-  const initialHeight=Math.min(baseHeight,Math.max(240,natural.height*fit+imageInset));
-  const height=Math.min(availableHeight,Math.max(initialHeight,natural.height*scale+imageInset));
+  // The stage hugs the image. A wide dialog frame leaves empty sides around a tall picture.
+  const displayedWidth=natural.width?Math.ceil(natural.width*scale):0;
+  const displayedHeight=natural.height?Math.ceil(natural.height*scale):0;
+  const stageWidth=displayedWidth?Math.min(displayedWidth,availableWidth):undefined;
+  const stageHeight=displayedHeight?Math.min(displayedHeight,availableHeight):undefined;
+  const stageScrolls=!!displayedWidth&&(displayedWidth>availableWidth+.5||displayedHeight>availableHeight+.5);
 
   function changeZoom(direction:1|-1) {
     let value=direction===1?Math.min(4,scale*1.25):Math.max(Math.min(.1,fit),scale/1.25);
@@ -292,9 +295,9 @@ export function ImagePreview({image,onClose,initiallyMaximized=false}:{image:Pre
   );
   return createPortal(<div className="conversation-image-lightbox" onMouseDown={event=>{if(event.target===event.currentTarget&&!exporting)onClose();}}>
     <div role="dialog" aria-modal="true" aria-label={`图片预览 · ${image.name}`} tabIndex={-1} onKeyDown={previewKey}
-      className={`conversation-image-lightbox-frame${maximized?' maximized':''}`} style={maximized?undefined:{width,maxWidth:'calc(100vw - 32px)'}}>
+      className={`conversation-image-lightbox-frame${maximized?' maximized':''}`}>
     {toolbar}
-    <div ref={stage} className="conversation-image-preview-stage" style={maximized?{flex:1,minHeight:0}:{height}} tabIndex={0} aria-label="图片预览区域">
+    <div ref={stage} className="conversation-image-preview-stage" style={stageWidth?{width:stageWidth,height:stageHeight,overflow:stageScrolls?'auto':'hidden'}:undefined} tabIndex={0} aria-label="图片预览区域">
       {failed||source.failed?<p role="alert">图片加载失败，请关闭后重试。</p>:source.src?<div className="conversation-image-preview-canvas">
         {trace.renderImage({src:source.src,alt:image.name,draggable:false,
           onLoad:event=>setNatural({width:event.currentTarget.naturalWidth,height:event.currentTarget.naturalHeight}),

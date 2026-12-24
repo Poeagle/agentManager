@@ -109,12 +109,30 @@ describe('conversation image preview',()=>{
       expect(picture.style.width).toBe(original);
     }finally{vi.unstubAllGlobals();}
   });
-  it('keeps a small image in a roomy dialog before and after it loads',()=>{
+  it('hugs a small image instead of reserving a wide preview frame',()=>{
     render(<ConversationMessageAttachments items={[image]} projectId="p"/>);fireEvent.click(screen.getByRole('button',{name:'打开附件 截图.png'}));
-    const dialog=screen.getByRole('dialog');expect(within(dialog).getByRole('group',{name:'图片缩放'})).toHaveTextContent('截图.png');expect(within(dialog).getByLabelText('图片预览区域')).toHaveStyle({height:'240px'});
+    const dialog=screen.getByRole('dialog');expect(within(dialog).getByRole('group',{name:'图片缩放'})).toHaveTextContent('截图.png');
+    const stage=within(dialog).getByLabelText('图片预览区域');
+    expect(stage.style.width).toBe('');expect(stage.style.height).toBe('');
     const full=within(dialog).getByRole('img');Object.defineProperties(full,{naturalWidth:{value:312},naturalHeight:{value:171}});fireEvent.load(full);
-    expect(within(dialog).getByLabelText('图片预览区域')).toHaveStyle({height:'240px'});
+    expect(stage).toHaveStyle({width:'312px',height:'171px'});
     expect(full).toHaveStyle({width:'312px',height:'171px'});
+    expect(dialog.style.width).toBe('');
+  });
+  it('does not leave side gutters around a tall image',()=>{
+    vi.stubGlobal('innerWidth',1440);
+    vi.stubGlobal('innerHeight',900);
+    try {
+      render(<ImagePreview image={{name:'晚礼服写真',src:'/portrait.jpg'}} onClose={()=>{}}/>);
+      const dialog=screen.getByRole('dialog');
+      const picture=within(dialog).getByRole('img');
+      Object.defineProperties(picture,{naturalWidth:{value:1280},naturalHeight:{value:1920}});
+      fireEvent.load(picture);
+      const stage=within(dialog).getByLabelText('图片预览区域');
+      expect(parseFloat(stage.style.width)).toBeLessThan(500);
+      expect(Math.abs(parseFloat(stage.style.width)-parseFloat(picture.style.width))).toBeLessThan(1);
+      expect(Math.abs(parseFloat(stage.style.height)-parseFloat(picture.style.height))).toBeLessThan(1);
+    } finally {vi.unstubAllGlobals();}
   });
   it('previews files without changing agents, closes on the backdrop and releases the modal when switching sessions',async()=>{
     const open=vi.fn();const view=render(<ConversationImagePreviewRoot active><ConversationMessageAttachments items={[image,{kind:'file',name:'说明.txt',path:'/project/note.txt'}]} projectId="p" onOpenFile={open}/></ConversationImagePreviewRoot>);
