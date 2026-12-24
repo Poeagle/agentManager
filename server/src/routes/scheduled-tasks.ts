@@ -87,6 +87,10 @@ function dispatchReason(reason: string | null): string | null {
     .replace(/ agent (?=[，。！？：；、）]|$)/g, ' agent') ?? null;
 }
 
+function usesPlatformApi(program?: Program | null) {
+  return program?.platform_api || program?.steps?.some(step => step.runtime !== 'ai' && step.platform_api);
+}
+
 function perRunProgram(program: Program): Program {
   const {period, ...config} = program;
   return { ...config, display: 'each' };
@@ -361,6 +365,8 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
     const rawError = validateRawInput(req.body);
     if (rawError) return reply.status(400).send({ error: rawError });
     const input = normalizeInput(req.body || {});
+    if (req.apiKeyGrants && usesPlatformApi(input.program))
+      return reply.code(403).send({error:'API Key 不能为程序委托用户身份'});
     const error = validateInput(req.user!.id, input);
     if (error) return reply.status(400).send({ error });
     const id = nanoid(12);
@@ -418,6 +424,8 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
     const rawError = validateRawInput(req.body);
     if (rawError) return reply.status(400).send({ error: rawError });
     const input = normalizeInput(req.body || {}, current);
+    if (req.apiKeyGrants && usesPlatformApi(input.program))
+      return reply.code(403).send({error:'API Key 不能为程序委托用户身份'});
     if (!!current.program!==!!input.program || current.program&&(executionProject(current)!==executionProject(input)||current.project_id!==input.project_id||current.target_session_id!==input.target_session_id))
       return reply.code(400).send({error:'如需更改执行方式或程序结果归属，请新建任务'});
     const pausing = (current.project_id === null || !!current.program) && req.body.enabled === false && Object.keys(req.body).length === 1;
@@ -511,7 +519,10 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.post<{ Params: { id: string }; Querystring: { background?: string } }>('/scheduled-tasks/:id/run', async (req, reply) => {
-    if (!taskForUser(req.params.id, req.user!.id)) return reply.status(404).send({ error: '定时任务不存在' });
+    const task = taskForUser(req.params.id, req.user!.id);
+    if (!task) return reply.status(404).send({ error: '定时任务不存在' });
+    if (req.apiKeyGrants && task.program && usesPlatformApi(JSON.parse(task.program)))
+      return reply.code(403).send({error:'API Key 不能以用户身份启动程序'});
     if (req.query.background !== undefined && !['true','false'].includes(req.query.background)) {
       return reply.code(400).send({error:'background must be true or false'});
     }

@@ -245,7 +245,7 @@ export function executeWorkflow(
           }
         } else {
           row.input = input;
-          result = await executeProgram(runId + ':' + i, root, stage, input, signal);
+          result = await executeProgram(runId + ':' + i, root, stage, input, signal, false, task);
           for (const block of result.content) {
             if (block && typeof block === 'object' && 'index' in block && typeof block.index === 'number')
               block.index += files.length;

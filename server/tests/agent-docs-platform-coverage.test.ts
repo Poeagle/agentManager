@@ -11,6 +11,7 @@ import WebSocket from 'ws';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as conversationReader from '../src/services/conversation-reader.js';
 import { authHook, createSession, createUser, setProjectToolAccess } from '../src/auth.js';
+import { config } from '../src/config.js';
 import { getDb } from '../src/db/index.js';
 import { registerApiRoutes, registerApiWebsocket } from '../src/routes/index.js';
 import {agentDescriptors} from '../src/services/agents/index.js';
@@ -582,6 +583,36 @@ it('finds and pages account usage for a date range through MCP when full history
       rows: [expect.objectContaining({ cwd: '/fixture/project-a' }), expect.objectContaining({ cwd: '/fixture/project-b' })],
       quota_hours: [{ quota: 4 }],
     } } });
+    // Run the same report from an isolated Python program without dispatching a model turn.
+    const source = `import json, os, subprocess, sys
+payload = {"endpoint_id": "${endpoint_id}", "path_params": {"id": "native"}, "query": ${JSON.stringify(query)}}
+total = 0
+while True:
+    raw = subprocess.check_output([sys.executable, os.environ["AGENT_MANAGER_PLATFORM_API"], "call-api"],
+                                  input=json.dumps(payload), text=True, timeout=5)
+    usage = json.loads(raw)["data"]["usage"]
+    total += sum(row["tokens"]["total_tokens"] for row in usage["rows"])
+    if usage["next_offset"] is None:
+        break
+    payload["query"]["offset"] = str(usage["next_offset"])
+quota = sum(sample["quota"] for sample in usage["quota_hours"])
+print(f"Daily usage: {total} tokens, {quota}% quota")`;
+    const created = await app.inject({method:'POST',url:'/api/scheduled-tasks',headers:{cookie},payload:{
+      name:'Daily usage', project_id:'fixture', target_type:'existing', target_session_id:'usage-tab',
+      enabled:false, program:{runtime:'python',platform_api:true,timeout:15,source},
+    }});
+    expect(created.statusCode,created.body).toBe(200);
+    const task = '/api/scheduled-tasks/' + created.json().task.id;
+    const previous = config.port;
+    try {
+      config.port = Number(new URL(base).port);
+      const run = await app.inject({method:'POST',url:task+'/run',headers:{cookie}});
+      const history = await app.inject({url:task+'/runs?run_id='+run.json().run.runId,headers:{cookie}});
+      const report = history.json().runs[0];
+      expect(report.status,report.stderr).toBe('success');
+      expect(report.result.summary).toBe('Daily usage: 300 tokens, 4% quota');
+    } finally { config.port = previous; }
+
     // A newly published disk generation is only visible after a background rebuild.
     publishUsageCsv('native', { day, timezone, checkpoint, quota: [], observed: [],
       history: [], current: [row(day, at, '/fixture/next-project')] });

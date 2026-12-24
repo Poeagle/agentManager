@@ -1,4 +1,10 @@
 import { stageDependencies } from '../shared/schedule.js';
+import { fileURLToPath } from 'node:url';
+import { deniedFeature, featureLimits } from './feature-permissions.js';
+import { randomBytes } from 'node:crypto';
+import { config as serverConfig } from '../config.js';
+import { agentDocsApiPath } from './agent-docs-mcp.js';
+import { userHasPermission } from './rbac.js';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import {
@@ -26,6 +32,9 @@ const pathField = z
   .max(1024)
   .regex(/^[^\0]+$/);
 const scriptSchema = z.strictObject({
+  platform_api: z.boolean().optional().describe(
+    'Enable only for trusted code. Inject temporary owner credentials for the platform JSON API catalog and invocation during this program or workflow step. Off by default.',
+  ),
   runtime: z.enum(['python', 'node', 'shell']),
   script: pathField.optional().describe('Project-relative script path. Use either script or source.'),
   source: z
@@ -108,7 +117,7 @@ export const programSchema = z.strictObject({
   analyze: z.enum(['never', 'alerts', 'signal', 'always']).optional(),
 }).meta({
   // Publish the same restriction as validateProgram while preserving rejected write receipts.
-  not: { properties: { runtime: { const: 'workflow' } }, required: ['runtime', 'timeout'] },
+  not: { properties: { runtime: { const: 'workflow' } }, required: ['runtime'], anyOf: [{ required: ['timeout'] }, { required: ['platform_api'] }] },
 });
 export type Program = z.infer<typeof programSchema>;
 export interface ProgramTarget {
@@ -179,6 +188,7 @@ export function validateProgram(root: string, config: Program) {
     throw Error('workflow 不支持 program.timeout，请移除该字段，在各阶段用 program.steps[].timeout 设置超时（1–3600 秒）');
   if (
     !config.steps?.length ||
+    config.platform_api !== undefined ||
     config.script ||
     config.source ||
     config.args ||
@@ -306,7 +316,7 @@ function snapshot(root: string, cwd: string, path: string, name: string | undefi
   }
 }
 
-export function parseOutput(stdout: string, root: string, cwd: string) {
+export function parseOutput(stdout: string, root: string, cwd: string, credential?: string) {
   let raw: unknown;
   try {
     raw = JSON.parse(stdout);
@@ -360,6 +370,7 @@ export function parseOutput(stdout: string, root: string, cwd: string) {
     try {
       if (files.length >= 12) throw Error();
       const file = snapshot(root, cwd, b.path, b.name, remaining);
+      if (credential && file.bytes.includes(credential)) throw Error();
       remaining -= file.bytes.length;
       return {
         type: b.type === 'image' && file.mime.startsWith('image/') ? 'image' : 'file',
@@ -435,7 +446,9 @@ export interface Execution {
 }
 type Invocation = ReturnType<typeof prepareProgram>;
 
-function linuxProgram(root: string, { cwd, command, args }: Invocation) {
+const apiClient = fileURLToPath(new URL('../data/agent-skills/agent-docs/scripts/platform_api.py', import.meta.url));
+
+function linuxProgram(root: string, { cwd, command, args }: Invocation, api: boolean) {
   const sandbox = [
     '--unshare-pid',
     '--unshare-ipc',
@@ -464,6 +477,7 @@ function linuxProgram(root: string, { cwd, command, args }: Invocation) {
     '--bind',
     root,
     root,
+    ...(api ? ['--ro-bind', apiClient, '/tmp/platform_api.py'] : []),
     '--chdir',
     cwd,
     '--',
@@ -484,7 +498,7 @@ const macProfile = `
   (subpath "/System") (subpath "/usr/bin") (subpath "/usr/lib") (subpath "/usr/share")
   (subpath "/bin") (subpath "/Library/Developer") (subpath "/Applications/Xcode.app")
   (subpath "/opt/homebrew/Cellar") (subpath "/usr/local/Cellar")
-  (subpath "/Library/Frameworks/Python.framework") (literal (param "NODE"))
+  (subpath "/Library/Frameworks/Python.framework") (literal (param "NODE")) (literal (param "CLIENT"))
   (subpath "/private/etc/ssl") (literal "/private/etc/hosts") (literal "/private/etc/resolv.conf")
   (literal "/dev/random") (literal "/dev/urandom"))
 (allow file-read* file-write* file-map-executable (subpath (param "ROOT")) (subpath (param "TEMP")))
@@ -493,7 +507,7 @@ const macProfile = `
 (allow mach-lookup (global-name "com.apple.system.logger") (global-name "com.apple.system.opendirectoryd.libinfo")
   (global-name "com.apple.bsd.dirhelper") (global-name "com.apple.dnssd.service"))`;
 
-function macProgram(root: string, { command, args }: Invocation) {
+function macProgram(root: string, { command, args }: Invocation, api: boolean) {
   const home = mkdtempSync(resolve(realpathSync(tmpdir()), 'scheduled-program-'));
   const path = '/opt/homebrew/bin:/usr/local/bin:/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin';
   const runtime = command === 'node' ? process.execPath : command;
@@ -508,12 +522,47 @@ function macProgram(root: string, { command, args }: Invocation) {
       `TEMP=${home}`,
       '-D',
       `NODE=${process.execPath}`,
+      '-D',
+      `CLIENT=${api ? apiClient : process.execPath}`,
       '-p',
       macProfile,
       runtime,
       ...args,
     ],
   };
+}
+
+type ProgramOwner = ProgramTarget & { user_id: string };
+const programSessions = new Map<string, { task: ProgramOwner; root: string; expires: number }>();
+
+// Never give a script a reusable agent credential. A grant lives only as long as its child process.
+function programConnection(task: ProgramOwner, root: string, timeout: number) {
+  const token = 'sp1.' + randomBytes(32).toString('base64url');
+  const host = serverConfig.host.includes(':') && serverConfig.host !== '::' ? '[::1]' : '127.0.0.1';
+  programSessions.set(token, { task, root, expires: Date.now() + timeout * 1000 });
+  return {
+    environment: {
+      AGENT_MANAGER_PLATFORM_API: process.platform === 'darwin' ? apiClient : '/tmp/platform_api.py',
+      AGENT_MANAGER_COLLABORATION_URL: `http://${host}:${serverConfig.port}${agentDocsApiPath}`,
+      AGENT_MANAGER_COLLABORATION_SESSION: token,
+    },
+    revoke: () => programSessions.delete(token),
+  };
+}
+
+export function scheduledProgramActor(header: string) {
+  const grant = programSessions.get(header.slice(7));
+  if (!grant || Date.now() >= grant.expires) return;
+  const { task, root } = grant;
+  try {
+    if (task.target_session_id && userHasPermission(task.user_id, 'agent_api') &&
+        !deniedFeature(featureLimits(task.user_id), ['scheduled', 'scheduled_run'], 'write') &&
+        realpathSync(programRoot(task.user_id, task)) === root)
+      return { userId: task.user_id, sessionId: task.target_session_id };
+  } catch {
+    // Project, terminal, channel or session authorization changed while the child was running.
+  }
+  throw Object.assign(Error('定时程序的平台访问权限已失效'), { statusCode: 403 });
 }
 
 export async function executeProgram(
@@ -523,6 +572,7 @@ export async function executeProgram(
   stdin = '',
   signal?: AbortSignal,
   resumable = false,
+  owner?: ProgramOwner,
 ): Promise<Execution> {
   root = realpathSync(root);
   const invocation = prepareProgram(root, config);
@@ -531,13 +581,16 @@ export async function executeProgram(
   const start = Date.now();
   // Isolate host files, environment and descendant processes. Never fall back to a login shell.
   const mac = process.platform === 'darwin';
-  const sandbox = mac ? macProgram(root, invocation) : linuxProgram(root, invocation);
+  if (config.platform_api && !owner) throw Error('缺少定时任务身份');
+  const sandbox = mac ? macProgram(root, invocation, !!config.platform_api) : linuxProgram(root, invocation, !!config.platform_api);
+  const connection = config.platform_api && owner ? programConnection(owner, root, config.timeout ?? 300) : undefined;
   const launch = () =>
     spawn(sandbox.executable, sandbox.args, {
       cwd: mac ? cwd : undefined,
       detached: true,
       stdio: ['pipe', 'pipe', 'pipe'],
       env: {
+        ...connection?.environment,
         PATH: sandbox.path,
         HOME: sandbox.home,
         ...(mac ? { TMPDIR: sandbox.home } : {}),
@@ -546,11 +599,13 @@ export async function executeProgram(
       },
     });
   const cleanup = () => {
+    connection?.revoke();
     if (mac) rmSync(sandbox.home, { recursive: true, force: true });
   };
   let child: ReturnType<typeof launch>;
   try {
     child = launch();
+    if (connection) child.once('exit', connection.revoke);
     child.stdin.on('error', () => {
       /* A program may finish without reading stdin. */
     });
@@ -562,6 +617,7 @@ export async function executeProgram(
   let failure: string | undefined,
     cancelled = false;
   const killGroup = () => {
+    connection?.revoke();
     if (child.pid)
       try {
         process.kill(-child.pid, 'SIGKILL');
@@ -609,10 +665,14 @@ export async function executeProgram(
       });
       child.once('close', done);
     });
-    const out = Buffer.concat(stdout).toString(),
-      err = Buffer.concat(stderr).toString();
+    const credential = connection?.environment.AGENT_MANAGER_COLLABORATION_SESSION;
+    const output = (chunks: Buffer[]) => {
+      const text = Buffer.concat(chunks).toString();
+      return credential ? text.replaceAll(credential, '[redacted]') : text;
+    };
+    const out = output(stdout), err = output(stderr);
     if (code !== 0) failure ??= code === null ? '进程异常中止' : '程序退出码 ' + code;
-    const { structuredSummary, ...report } = parseOutput(out, root, cwd);
+    const { structuredSummary, ...report } = parseOutput(out, root, cwd, credential);
     const result = failure
       ? { ...report, summary: interrupted || cancelled ? failure : structuredSummary || failure, level: 'error', trigger_agent: false }
       : report;

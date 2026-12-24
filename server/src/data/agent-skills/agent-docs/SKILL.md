@@ -24,7 +24,7 @@ description: Use Agents tools for agents, Codex accounts, collaboration, history
 | 切换 Codex 账号或调整模型 | `agents.switch_environment` 或 `agents.update_controls`。[配置与换号](references/allocation.md) | 读回绑定和生效设置，换号核对历史连续性 |
 | 切换 Engine | 搜索「切换 Engine」，按用户选择[迁移历史](references/engine.md) | 核对目标引擎、模型和对话 |
 | 查询渠道、发消息到 QQ 私聊或接续企微通知 | [渠道发信与回执](references/channels.md) | 项目 agent 无法主动直发 QQ，已有回复和通知查投递回执 |
-| 管理定时任务、程序与 AI 多阶段编排 | `scheduled_tasks.create / update / runs`。[多时间点、目标与运行记录](references/scheduled-tasks.md) · [程序结果已读](references/api.md#程序结果已读) | 默认绑定发消息的 agent，核对目标与时区、实际轮次和最终答复或程序结果 |
+| 管理定时任务、程序调用平台 API 与 AI 多阶段编排 | `scheduled_tasks.create / update / runs`。[多时间点、目标与运行记录](references/scheduled-tasks.md) · [程序授权](references/program-api.md) · [程序结果已读](references/api.md#程序结果已读) | 默认绑定发消息的 agent，核对目标与时区、实际轮次和最终答复或程序结果 |
 | 查对话或核对旧交付 | [归档](references/memory.md)用 `history.search / read`。[只读验收](references/mcp.md#核对已有交付) | 对照原需求、最终消息和实际文件 |
 | 记忆和 Skill | [查找与授权](references/knowledge-use.md) · [下载 Skill 文件](references/knowledge-use.md#下载-skill-资源) · [写入](references/knowledge-write.md) · [长期偏好与纠正](references/knowledge-write.md#长期偏好与纠正) · [梦境自动整理与撤销](references/knowledge.md) | 核对作用域、版本和读者权限 |
 | 记录、查询或清理反馈 | [反馈操作](references/agent-feedback.md)先补齐并复核交付，按触发条件提交三项线索，按授权查询和清理 | 核对记录 ID 与版本 |

@@ -605,15 +605,19 @@ it('creates an independent program with an explicit analysis rule and result pol
   await user.selectOptions(editor().getByLabelText('执行方式'), 'program');
   await user.click(editor().getByRole('tab',{name:'任务编排'}));
   await user.type(editor().getByLabelText('脚本文件'), 'check.py');
+  expect(editor().getByLabelText('允许调用平台 API')).not.toBeChecked();
+  await user.click(editor().getByLabelText('允许调用平台 API'));
   await user.click(editor().getByRole('tab',{name:'基本设置'}));
   await user.selectOptions(editor().getByLabelText('执行方式'), 'workflow');
   await user.click(editor().getByRole('tab',{name:'任务编排'}));
   expect(editor().getByRole('tab',{name:'任务编排'})).toHaveAttribute('aria-selected','true');
   expect(editor().getByLabelText('脚本文件')).toHaveValue('check.py');
+  expect(editor().getByLabelText('允许调用平台 API')).toBeChecked();
   await user.click(editor().getByRole('tab',{name:'基本设置'}));
   await user.selectOptions(editor().getByLabelText('执行方式'), 'program');
   await user.click(editor().getByRole('tab',{name:'任务编排'}));
   expect(editor().getByLabelText('脚本文件')).toHaveValue('check.py');
+  expect(editor().getByLabelText('允许调用平台 API')).toBeChecked();
   expect(editor().queryByLabelText('对话展示')).toBeNull();
   await user.selectOptions(editor().getByLabelText('交给 AI 分析'), 'signal');
   await setText(user, '分析异常', '分析提示词');
@@ -625,7 +629,7 @@ it('creates an independent program with an explicit analysis rule and result pol
       target_session_id: session.id,
       project_id: session.project_id,
       prompt: '分析异常',
-      program: expect.objectContaining({ script: 'check.py', analyze: 'signal' }),
+      program: expect.objectContaining({ script: 'check.py', analyze: 'signal', platform_api: true }),
     }),
   );
 });

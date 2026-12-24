@@ -270,8 +270,22 @@ for (const agent of ['codex', 'claude']) {
       await create.getByRole('tab',{name:'任务编排'}).click();
       await create.getByLabel('站内通知').selectOption('always');
       await create.getByLabel('程序来源').selectOption('source');
+      const access = create.getByRole('checkbox',{name:'允许调用平台 API'});
+      await expect(access).not.toBeChecked();
+      await access.check();
+      for (const width of [1440,390]) {
+        await page.setViewportSize({width,height:800});
+        await expect(create.getByText(/按你的当前权限读写平台数据/)).toBeVisible();
+        expect(await create.evaluate(el=>el.scrollWidth <= el.clientWidth+1)).toBe(true);
+        await create.screenshot({path:test.info().outputPath('platform-api-'+width+'.png')});
+      }
       await create.getByRole('button',{name:'编辑代码'}).click();
-      await page.getByLabel('程序代码').fill(`import json
+      await page.getByLabel('程序代码').fill(`import json, os, urllib.request
+req = urllib.request.Request(os.environ['AGENT_MANAGER_COLLABORATION_URL']+'/invoke',
+    json.dumps({'endpoint_id':'GET /api/projects'}).encode(),
+    {'Authorization':'Bearer '+os.environ['AGENT_MANAGER_COLLABORATION_SESSION'], 'Content-Type':'application/json'})
+with urllib.request.urlopen(req, timeout=5) as response:
+    assert any(p['id'] == '${project.id}' for p in json.load(response)['data']['projects'])
 groups = [
     ("待处理事项", ["检查测试环境的资源使用率", "确认周报数据范围", "更新项目依赖清单", "跟进导出失败的记录"]),
     ("版本发布", ["整理版本说明", "更新安装指南", "复核客户端兼容性", "补充回归测试", "确认上线时间"]),
@@ -299,6 +313,7 @@ print(json.dumps({
       const tasks=await (await page.request.get('/api/scheduled-tasks?project_id='+project.id)).json();
       const program=tasks.tasks.find((task:{name:string})=>task.name==='自动检查');
       expect(program.program.runtime).toBe('python');
+      expect(program.program.platform_api).toBe(true);
       const base='/api/scheduled-tasks/'+program.id;
       try {
         expect((await page.request.patch(base,{data:{enabled:false,start_conditions:null,daily_stop_conditions:null}})).ok()).toBeTruthy();

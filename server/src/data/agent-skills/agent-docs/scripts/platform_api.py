@@ -49,6 +49,7 @@ def parse_args():
     schedule_help = (
         "Read a create (prompt or program), update or run JSON request from stdin. "
         "Omit target to use the sender. Set program.execution_project_id for Channels programs. "
+        "For trusted code only, set platform_api=true per program or program step to use JSON APIs as the task owner. "
         "For workflow create/update, omit program.timeout and set program.steps[].timeout per step. "
         "Daily schedule_value: 09:00,13:30,17:00. Weekly: 1,3@09:00,13:30"
     )
@@ -546,6 +547,8 @@ def main():
     body = None
     try:
         base, token = platform_connection()
+        if token.startswith("sp1.") and args.command not in ("search-api", "describe-api", "call-api"):
+            raise ValueError("定时程序只支持 search-api、describe-api 和 call-api")
         if args.command in ("call-transport", "call-socket"):
             return call_transport(args, base, token)
         route, query, body = make_request(args)

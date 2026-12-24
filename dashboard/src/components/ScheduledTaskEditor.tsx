@@ -643,9 +643,9 @@ export function ScheduledTaskEditor({
 }
 
 function initialWorkflow(program?:ScheduledProgram):ScheduledProgram {
-  const {runtime,script,source,timeout,args,cwd,interpreter,execution_project_id,notify,channel_notify} = program ?? {runtime:'python',script:''};
+  const {runtime,script,source,timeout,args,cwd,interpreter,platform_api,execution_project_id,notify,channel_notify} = program ?? {runtime:'python',script:''};
   return {runtime:'workflow',execution_project_id,notify,channel_notify,steps:[
-    {name:'执行程序',runtime:runtime==='workflow'?'python':runtime,script,source,timeout,args,cwd,interpreter},
+    {name:'执行程序',runtime:runtime==='workflow'?'python':runtime,script,source,timeout,args,cwd,interpreter,platform_api},
     {name:'生成报告',runtime:'ai',prompt:'根据上一步状态 {{previous.status}} 和结果 {{previous.result}}，用 Markdown 汇报执行结论、关键数据及未完成事项。'}
   ]};
 }

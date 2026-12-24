@@ -9,7 +9,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.180.1');
+    expect(contract.version).toBe('3.181.0');
     for (const prefix of ['','/agent-docs']) for (const method of ['GET','POST'])
       expect(keys).toContain(method+' /api'+prefix+'/knowledge/dreams');
     for (const path of ['/api/scheduled-tasks/:id/runs','/api/agent-docs/scheduled-tasks/:id/runs']) {
@@ -267,6 +267,8 @@ describe('Agent API contract', () => {
       .toContain('program.steps[].timeout');
     expect(contract.endpoints.find(e => e.method === 'POST' && e.path === '/api/agent-docs/scheduled-tasks')?.request?.task.description)
       .toContain('program.steps[].timeout');
+    expect(scheduledCreate?.request?.program.description).toContain('platform_api:true');
+    expect(scheduledCreate?.request?.program.description).toContain('AGENT_MANAGER_COLLABORATION_SESSION');
     expect(scheduledCreate?.request?.program.description).toContain('display');
     expect(scheduledCreate?.request?.program.description).toContain('{{previous.result}}');
     expect(scheduledCreate?.request?.program.description).toContain('depends_on');

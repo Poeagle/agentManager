@@ -1064,6 +1064,7 @@ export interface ScheduledConditionGroup {
 }
 
 export interface ScheduledProgram {
+  platform_api?:boolean;
   execution_project_id?:string;
   runtime:'python'|'node'|'shell'|'workflow';
   steps?:WorkflowStage[];
@@ -1073,7 +1074,7 @@ export interface ScheduledProgram {
   analyze?:'never'|'alerts'|'signal'|'always';
 }
 export type WorkflowStage = {name:string;depends_on?:number[];when?:'success'|'always';timeout?:number} & (
-  {runtime:'ai'; prompt:string} | (Pick<ScheduledProgram,'script'|'source'|'args'|'cwd'|'interpreter'> & {runtime:'python'|'node'|'shell'})
+  {runtime:'ai'; prompt:string} | (Pick<ScheduledProgram,'platform_api'|'script'|'source'|'args'|'cwd'|'interpreter'> & {runtime:'python'|'node'|'shell'})
 );
 export interface StageReceipt {
   input?:string;depends_on?:number[];

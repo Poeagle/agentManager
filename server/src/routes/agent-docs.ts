@@ -12,7 +12,7 @@ import { z } from 'zod';
 import { findUserById, userCanUseSessionTool, userCanUseToolForProject, userProjectIds, type SessionAccessLevel } from '../auth.js';
 import { getDb } from '../db/index.js';
 import { agentDocsAllowed, agentDocsLiveStates, channelReportPending, agentDocsTabAccessible, childAgentInstructions, authenticatedPlatformTab, withAgentDocsCreation, withAgentDocsHandoff } from '../services/agent-docs.js';
-import { agentDocsDispatcherPaths } from '../services/agent-docs-mcp.js';
+import { agentDocsApiPath, agentDocsInvokePath, agentDocsDispatcherPaths } from '../services/agent-docs-mcp.js';
 import type { NotificationInput, NotificationSession } from '../services/notifications.js';
 import { agentDocsBatchScheduler, agentDocsBatchSnapshot, getAgentDocsBatch,
   initAgentDocsBatches, openAgentDocsBatch, rebindActiveAgentDocsBatches, reserveAgentDocsBatch, sealAgentDocsBatch, type AgentDocsBatch } from '../services/agent-docs-batches.js';
@@ -33,6 +33,7 @@ import { readSessionExecutionState, sessionExecutionState, unknownSessionExecuti
 import { canQueueSessionRecordDeletion, consumePendingSpawn, getSession, killSession, newSessionConversation, spawnSession, waitForSessionLifecycle, waitForStoppedSessionLifecycle, type Session } from '../services/session-manager.js';
 import { listPlatformConversationHistory, readPlatformConversationHistory } from '../services/platform-ai/capability-history.js';
 import { takePlatformCapabilityScope, type PlatformConversationScope } from '../services/platform-ai/capability-scope.js';
+import { scheduledProgramActor } from '../services/program-execution.js';
 import { platformApi, PlatformApiError } from '../services/platform-ai/tools.js';
 import { hasEnabledScheduledTasks, removeSessionTabs, scheduledTabCloseConflict } from '../services/session-tabs.js';
 import { sessionRecordDeletionState } from '../services/session-record-deletion.js';
@@ -101,6 +102,17 @@ function canScheduleInTab(userId: string, projectId: string | null, target: Sess
 }
 
 function scopeFor(req: FastifyRequest): Scope | undefined {
+  if (req.headers.authorization?.startsWith('Bearer sp1.')) {
+    const route = req.routeOptions.url;
+    if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '') ||
+        !['127.0.0.1', 'localhost', '::1', '[::1]'].includes(req.hostname) || req.headers.origin ||
+        !(route === agentDocsApiPath + '/apis' || route === agentDocsInvokePath)) return;
+    const actor = scheduledProgramActor(req.headers.authorization);
+    if (!actor) return;
+    const source = getSession(actor.sessionId);
+    if (!source || source.created_by_user_id !== actor.userId) return;
+    return {source, userId: actor.userId, projectId: source.project_id, privateKnowledgeAllowed: false};
+  }
   const source = authenticatedPlatformTab(req.headers.authorization, getSession);
   if (source) return { source, userId: source.created_by_user_id!, projectId: source.project_id, privateKnowledgeAllowed: privateKnowledgeAllowedForTab(source) };
 }
@@ -892,6 +904,9 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     });
 
     scoped.post('/invoke', { bodyLimit: 384 * 1024 }, async (req, reply) => {
+      // Do not honor a request body that arrived after the program stopped or lost access.
+      if (req.headers.authorization?.startsWith('Bearer sp1.') && !scopeFor(req))
+        return reply.code(401).send({error:'定时程序身份已失效'});
       const parsed = platformInvocation.safeParse(req.body);
       if (!parsed.success) return reply.code(400).send({ error: '接口调用参数无效', fields: inputErrorFields(parsed.error) });
       const input = parsed.data, scope = readActor(req);

@@ -11,7 +11,7 @@ import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { authHook, createSession, createUser, sessionCookieName, setProjectToolAccess } from '../src/auth.js';
+import { authHook, hashApiKey, createSession, createUser, sessionCookieName, setProjectToolAccess } from '../src/auth.js';
 import { closeDb, getDb, initDb } from '../src/db/index.js';
 import { agentDocsRoutes } from '../src/routes/agent-docs.js';
 import { agentRoutes } from '../src/routes/agent.js';
@@ -108,6 +108,165 @@ async function testApp() {
   app.get('/api/projects/static-fixture', async () => ({ private_fixture: true }));
   return app.ready();
 }
+
+const scheduledClient = `import json, os, sys, urllib.request, urllib.error
+base = os.environ["AGENT_MANAGER_COLLABORATION_URL"]
+auth = os.environ["AGENT_MANAGER_COLLABORATION_SESSION"]
+def request(path, payload=None):
+    req = urllib.request.Request(base + path, None if payload is None else json.dumps(payload).encode(),
+        {"Authorization": "Bearer " + auth, "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return r.status, json.load(r)
+    except urllib.error.HTTPError as error:
+        return error.code, {}
+`;
+
+async function createApiProgram(program: object, session: string) {
+  const parent = dirname(config.dbPath);
+  const root = join(parent, 'workspace');
+  await mkdir(root, {recursive:true});
+  await symlink(root, join(parent,'project-link'), 'dir');
+  getDb().prepare('UPDATE projects SET path=? WHERE id=?').run(join(parent,'project-link'),'p');
+  const headers = {cookie: sessionCookieName() + '=' + createSession(owner)};
+  const created = await app.inject({method:'POST',url:'/api/scheduled-tasks',headers,payload:{
+    name:'Usage report', schedule_kind:'daily', schedule_value:'09:00', timezone:'UTC', enabled:false,
+    project_id:'p', target_type:'existing', target_session_id:session, program,
+  }});
+  expect(created.statusCode,created.body).toBe(200);
+  return {url:'/api/scheduled-tasks/' + created.json().task.id, headers};
+}
+
+async function runApiProgram(program: object, session: string) {
+  const {url,headers} = await createApiProgram(program, session);
+  const run = await app.inject({method:'POST',url:url+'/run',headers});
+  const detail = (await app.inject({url:url+'/runs?run_id='+run.json().run.runId,headers})).json().runs[0];
+  expect(run.statusCode, detail.stderr || run.body).toBe(200);
+  return detail;
+}
+
+it.each(['dev-one','dev-two'])('delegates only live scheduled program API requests for %s', async session => {
+  const address = await app.listen({host:'127.0.0.1',port:0});
+  const previous = config.port;
+  config.port = Number(new URL(address).port);
+  let credential: string | undefined;
+  app.server.prependListener('request',req=>{
+    if (req.url === base+'/invoke') credential = req.headers.authorization;
+  });
+  try {
+    const detail = await runApiProgram({runtime:'python',platform_api:true,source:scheduledClient+`
+assert request("/projects")[0] == 401
+assert request("/apis?q=usage")[0] == 200
+assert request("/invoke", {"endpoint_id":"GET /api/codex/environments/:id/config-files"})[0] == 422
+status, result = request("/invoke", {"endpoint_id":"GET /api/codex/environments/:id/insights",
+    "path_params":{"id":"native"}, "query":{"granularity":"hour","from":"2026-12-01","to":"2026-12-01"}})
+assert status == 200 and "rows" in result["data"]["usage"], status
+print(auth, file=sys.stderr)
+print("Usage report")`},session);
+    expect(detail.result.summary).toBe('Usage report');
+    expect(detail.stderr.trim()).toBe('[redacted]');
+    expect(!!credential).toBe(true);
+    expect(JSON.stringify(detail).includes(credential!.slice(7))).toBe(false);
+    expect((await app.inject({url:base+'/apis?q=usage',headers:{authorization:credential!}})).statusCode).toBe(401);
+  } finally { config.port = previous; }
+});
+
+it('revokes the program credential immediately when stopped', async () => {
+  const {url,headers} = await createApiProgram({runtime:'python',platform_api:true,timeout:10,
+    source:scheduledClient+'\nimport time\nassert request("/apis?q=usage")[0] == 200\ntime.sleep(9)'},'dev-one');
+  const address = await app.listen({host:'127.0.0.1',port:0});
+  const previous = config.port;
+  config.port = Number(new URL(address).port);
+  let authorization: string | undefined;
+  app.server.prependListener('request',(req,res)=>{
+    if (req.url === base+'/apis?q=usage') res.on('finish',()=>{
+      if (res.statusCode === 200) authorization = req.headers.authorization;
+    });
+  });
+  try {
+    const launched = await app.inject({method:'POST',url:url+'/run?background=true',headers});
+    const run_id = launched.json().run.runId;
+    try {
+      await vi.waitFor(()=>expect(!!authorization).toBe(true),{timeout:4000});
+    } finally {
+      await app.inject({method:'POST',url:url+'/stop',headers,payload:{run_id}});
+      await vi.waitFor(async()=>{
+        const result = await app.inject({url:url+'/runs?run_id='+run_id,headers});
+        expect(result.json().runs[0].status).toBe('stopped');
+      },{timeout:4000});
+    }
+    expect((await app.inject({url:base+'/apis?q=usage',headers:{authorization:authorization!}})).statusCode).toBe(401);
+  } finally { config.port = previous; }
+});
+
+it('limits delegated writes to the current role and reuses the original receipt', async () => {
+  const address = await app.listen({host:'127.0.0.1',port:0});
+  const previous = config.port;
+  config.port = Number(new URL(address).port);
+  getDb().prepare("UPDATE users SET role='member' WHERE id=?").run(owner);
+  getDb().prepare("INSERT INTO rbac_roles(id,name) VALUES ('scheduled-member','Scheduled member')").run();
+  setRoleGrants('scheduled-member', {agent_api:'write',settings:'write'});
+  setUserRoles(owner, ['scheduled-member']);
+  app.server.prependListener('request',(req,res)=>{
+    if (req.url === base+'/apis?q=settings') res.on('finish',()=>{
+      setRoleGrants('scheduled-member',{agent_api:'write',settings:'read'});
+    });
+  });
+  try {
+    const detail = await runApiProgram({runtime:'python',platform_api:true,source:scheduledClient+`
+put = {"endpoint_id":"PUT /api/settings","body":{"settings":{"app_font_family":"Scheduled font"}}}
+assert request("/invoke", put)[0] == 400
+put["request_id"] = "scheduled-font"
+first = request("/invoke", put)[1]
+assert first["result"]["status"] == "responded"
+assert request("/invoke", put)[1] == first
+assert request("/apis?q=settings")[0] == 200
+put["request_id"] = "scheduled-revoked"
+put["body"]["settings"]["app_font_family"] = "Denied font"
+assert request("/invoke", put)[1]["result"]["status_code"] == 403
+assert request("/invoke", {"endpoint_id":"GET /api/users"})[0] == 404
+print(request("/invoke", {"endpoint_id":"GET /api/settings"})[1]["data"]["settings"]["app_font_family"])`},'dev-one');
+    expect(detail.result.summary).toBe('Scheduled font');
+  } finally { config.port = previous; }
+});
+
+it('prevents external API keys from turning their grants into the full owner identity', async () => {
+  const key='amk_'+Buffer.alloc(32,7).toString('base64url');
+  getDb().prepare('INSERT INTO api_keys(id,user_id,name,token_hash,grants,created_at,expires_at) VALUES(?,?,?,?,?,?,?)')
+    .run('key',owner,'fixture',hashApiKey(key),JSON.stringify({agent_api:'write'}),new Date().toISOString(),new Date(Date.now()+3600000).toISOString());
+  const headers = {authorization:'Bearer '+key};
+  const program = {runtime:'workflow',steps:[{runtime:'python',name:'Check',source:'print(1)',platform_api:true}]};
+  const payload = {name:'Test',project_id:'p',target_type:'existing',target_session_id:'dev-one',enabled:false,program};
+  const url = '/api/scheduled-tasks';
+  expect((await app.inject({method:'POST',url,headers,payload})).statusCode).toBe(403);
+  const saved = await app.inject({method:'POST',url,headers:{cookie:sessionCookieName()+'='+createSession(owner)},payload});
+  expect(saved.statusCode,saved.body).toBe(200);
+  const path = url+'/'+saved.json().task.id;
+  expect((await app.inject({method:'PATCH',url:path,headers,payload:{enabled:true}})).statusCode).toBe(403);
+  expect((await app.inject({method:'POST',url:path+'/run',headers})).statusCode).toBe(403);
+});
+
+it('rechecks the owner during a workflow and does not pass authorization to the next program', async () => {
+  const address = await app.listen({host:'127.0.0.1',port:0});
+  const previous = config.port;
+  config.port = Number(new URL(address).port);
+  app.server.prependListener('request',(req,res)=>{
+    if (req.url === base+'/invoke') res.on('finish',()=>{
+      getDb().prepare('UPDATE users SET disabled=0 WHERE id=?').run(owner);
+    });
+    if (req.url === base+'/apis?q=usage') res.on('finish',()=>{
+      getDb().prepare('UPDATE users SET disabled=1 WHERE id=?').run(owner);
+    });
+  });
+  try {
+    const detail = await runApiProgram({runtime:'workflow',steps:[
+      {runtime:'python',name:'Collect',platform_api:true,source:scheduledClient+`
+print(json.dumps([request("/apis?q=usage")[0], request("/invoke", {"endpoint_id":"GET /api/projects"})[0]]))`},
+      {runtime:'python',name:'Check',source:'import os,sys; assert "AGENT_MANAGER_COLLABORATION_SESSION" not in os.environ; print(sys.stdin.read())'},
+    ]},'dev-one');
+    expect(JSON.parse(detail.result.steps[1].output.stdout)).toEqual([200,403]);
+  } finally { config.port = previous; }
+});
 
 it('uses the managed tab contracts and authorization from a platform AI conversation', async () => {
   getDb().prepare("INSERT INTO platform_ai_channels(id,name,kind,enabled) VALUES('parity','Fixture','webhook',1)").run();
@@ -984,7 +1143,12 @@ it('manages several schedules on the current Channels session through the manage
   expect((await app.inject({ url: base + '/scheduled-tasks/' + ids[0] + '/runs', headers })).json()).toEqual({ runs: [] });
   expect(await tabCall({...create,request_id:'channel-with-project',task:{...task,project_id:'p'}}))
     .toMatchObject({result:{status:'saved',task:{project_id:null,target_session_id:'channel-scheduler'}}});
-  const script = { runtime:'python', source:'print("sender-result")' };
+  const address = await app.listen({host:'127.0.0.1',port:0});
+  const script = { runtime:'shell', platform_api:true, source:`set -e
+python3 "$AGENT_MANAGER_PLATFORM_API" call-api <<'JSON' >/dev/null
+{"endpoint_id":"GET /api/projects/:id","path_params":{"id":"p"}}
+JSON
+echo sender-result` };
   const spec = { ...task, enabled:false, prompt:'', program:script, project_id:'p' };
   const local = await tabCall({ ...create, request_id:'channel-script', task:spec });
   expect(local.result).toMatchObject({status:'saved',task:{project_id:null,target_session_id:'channel-scheduler'}});
@@ -998,12 +1162,15 @@ it('manages several schedules on the current Channels session through the manage
     .toMatchObject({result:{status:'saved',task:{project_id:'p',target_session_id:'dev-one'}}});
   expect(await tabCall({ ...create, request_id:'channel-no-project', task:{...spec,project_id:null} }))
     .toMatchObject({result:{status:'rejected',error:expect.stringContaining('执行项目')}});
-  await tabCall({ action:'run', request_id:'channel-script-start', task_id });
-  await vi.waitFor(async () => {
-    const runs = await app.inject({url:base+'/scheduled-tasks/'+task_id+'/runs',headers});
-    expect(runs.json().runs).toMatchObject([{status:'success',session_id:'channel-scheduler',summary:'sender-result'}]);
-  },{timeout:4000});
-
+  const originalPort = config.port;
+  config.port = Number(new URL(address).port);
+  try {
+    await tabCall({ action:'run', request_id:'channel-script-start', task_id });
+    await vi.waitFor(async () => {
+      const runs = await app.inject({url:base+'/scheduled-tasks/'+task_id+'/runs',headers});
+      expect(runs.json().runs).toMatchObject([{status:'success',session_id:'channel-scheduler',summary:'sender-result'}]);
+    },{timeout:4000});
+  } finally { config.port = originalPort; }
 });
 
 it.each([['claude', 'dev-one'], ['codex', 'dev-two']])('manages %s scheduled tasks through the bound agent with durable receipts', async (_agent, sourceTab) => {
@@ -2189,6 +2356,7 @@ it('routes platform tasks to a focused guide with evidence and recovery steps', 
     ['汇总进展', 'tabs', '待验收', 'state_observed_at'],
     ['切换 Codex 账号', 'allocation', '历史连续性', 'expected_native_id'],
     ['定时任务', 'scheduled-tasks', '最终答复', 'input_source'],
+    ['程序调用平台 API', 'program-api', '程序结果', 'AGENT_MANAGER_PLATFORM_API'],
     ['派工', 'messages', '交付物', 'unknown'],
     ['QQ 私聊', 'channels', '投递回执', 'GET /api/platform-ai/deliveries'],
     ['权限与分享', 'access', '有效权限', 'requires_review'],
@@ -2436,6 +2604,8 @@ it('finds the intended API from a task and reads only the selected definition', 
     .toMatchObject([{ endpoint_id: 'GET /api/agent-docs/tabs/:id', access: 'tab' }]);
   expect((await request({ q: '按名称找项目', method: 'GET', limit: '1' })).json().endpoints)
     .toMatchObject([{ endpoint_id: 'GET /api/agent-docs/projects', access: 'tab' }]);
+  expect((await request({ q: '定时程序调用平台 API', method: 'POST' })).json().endpoints)
+    .toContainEqual(expect.objectContaining({endpoint_id:'POST /api/scheduled-tasks'}));
   expect((await request({ q: '创建定时任务', method: 'POST', limit: '1' })).json().endpoints)
     .toMatchObject([{ endpoint_id: 'POST /api/agent-docs/scheduled-tasks', access: 'tab' }]);
   const imageHistory = 'GET /api/sessions/:id/conversation';

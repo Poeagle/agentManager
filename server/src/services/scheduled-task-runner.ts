@@ -652,7 +652,7 @@ async function runProgramTask(task: ScheduledTaskRow, runId: string, resumedAt?:
     const input = resumable ? JSON.stringify({ run_id: runId, resumed: !!resumedAt }) : '';
     execution = config.runtime==='workflow'
       ? await executeWorkflow(task,runId,config,sendToExistingSession,()=>scheduledTasksChanged(task.user_id))
-      : await executeProgram(runId, root, { ...config, timeout }, input, undefined, resumable);
+      : await executeProgram(runId, root, { ...config, timeout }, input, undefined, resumable, task);
     if (execution.suspended) return {runId, sessionId, status: 'unknown'};
     execution.duration_ms += elapsed;
   } catch (e) {
