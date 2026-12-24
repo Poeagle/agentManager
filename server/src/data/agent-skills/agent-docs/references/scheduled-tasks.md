@@ -1,6 +1,6 @@
 # Scheduled tasks
 
-Use [`platform_api.invoke_tool`](mcp.md#按需加载工具) with `tool:"scheduled_tasks"`. Supply the action and its fields inside `arguments`. Use `describe_tool` to inspect a single action.
+[`platform_api.invoke_tool`](mcp.md#按需加载工具) 用 `tool:"scheduled_tasks"`，动作和参数放入 `arguments`。用 `describe_tool` 查单个动作。
 
 ## Find or run a schedule
 
@@ -12,7 +12,7 @@ Use [`platform_api.invoke_tool`](mcp.md#按需加载工具) with `tool:"schedule
 
 ## Create or update a schedule
 
-用户未指定其他 agent 时，省略 `target_type` 和 `target_session_id`，普通任务和定时程序都绑定发消息的 agent。不要另建或另选结果会话。只有用户指定了其他 agent 或要求每次新建时才改目标。创建后用 `read` 核对目标、时区和下次运行时间。
+默认省略 `target_type` 和 `target_session_id`，提示词和程序都绑定发消息的 agent。仅用户指定其他 agent 或要求每次新建时改目标。创建后用 `read` 核对目标、时区和下次运行时间。
 
 ```json
 {
@@ -59,11 +59,13 @@ python3 scripts/platform_api.py write-scheduled-task < scheduled-task.json
 python3 scripts/platform_api.py operation -- "$request_id"
 ```
 
-For `write-scheduled-task` pass the same `create`, `update` or `run` JSON shown by the MCP tool. Inspect `result.status` and the run ID in the returned receipt.
+`write-scheduled-task` uses the MCP `create`, `update` or `run` JSON. Verify `result.status` and run ID.
 
 ## 定时任务编排
 
-`program.runtime="workflow"`，`steps` 中每步选程序或 AI。`depends_on` 省略时接上一步，`[]` 独立启动，`[1,2]` 等第 1、2 步完成。只引用前面的编号。同一会话的 AI 轮次依次执行。
+`program.runtime="workflow"` 每步选程序或 AI。`create` 和 `update` 只在 `program.steps[].timeout` 设置超时（每步 1–3600 秒，默认 300），不要填写顶层 `program.timeout`。修改时先 `read`，再提交完整 `program`。
+
+`depends_on` 省略时接上一步，`[]` 独立启动，`[1,2]` 等第 1、2 步完成。只引用前面的编号。同一会话的 AI 轮次依次执行。
 
 有下游时，程序 stdout 或 AI 最终答复仅输出一个 JSON 值。字段和语义由任务约定。单路直接传，多路按阶段编号组成对象。程序从 stdin 读取，诊断写 stderr。末步可直接输出报告。
 
@@ -72,12 +74,12 @@ AI 的 `prompt` 用 `{{previous.status}}` 取执行状态（success 或 failed�
 默认所有依赖成功后继续。`when:"always"` 允许失败后汇报，整次仍失败。AI 可用 `[FAILED]` 开头报告失败。`runs` 带 task_id 和 run_id 查 `result.steps` 的 `input` 和 `output`。仅收到 ID 提示且用户没提到时无需查询。
 
 ```json
-{"action":"create","request_id":"workflow-example","task":{"name":"版本检查","schedule_kind":"daily","schedule_value":"09:00","timezone":"Asia/Taipei","enabled":false,"program":{"runtime":"workflow","steps":[{"name":"查版本","runtime":"python","source":"import json; print(json.dumps({'from':'1.0','to':'1.1'}))"},{"name":"汇报","runtime":"ai","prompt":"from 为上次版本，to 为当前版本。根据 {{previous.result}} 用一行 Markdown 汇报版本变化。"}]}}}
+{"action":"create","request_id":"workflow-example","task":{"name":"用量日报示例","schedule_kind":"daily","schedule_value":"09:00","timezone":"Asia/Taipei","enabled":false,"program":{"runtime":"workflow","steps":[{"name":"统计","runtime":"python","timeout":30,"source":"print(42)"},{"name":"汇报","runtime":"ai","timeout":120,"prompt":"用示例数据 {{previous.result}} 写一行用量日报。"}]}}}
 ```
 
 ## 定时运行程序与读取结果
 
-程序支持 Linux（bubblewrap）和 macOS（sandbox-exec），需要安装所选运行时。macOS 的临时目录随运行结束清理，程序不能直接管理宿主服务。当前用户需具有执行项目的终端权限及本人目标会话的写权限。仅在用户要求执行可信程序时创建。结果在该 agent 对话中独立展示。默认仅在后续输入附上 ID 提示。支持项目 agent 和 Channels，不支持 Terminal。程序任务的执行项目和结果会话创建后固定。以下参数通过 `platform_api.invoke_tool` 传给 `scheduled_tasks`。示例先暂停，手动执行验收通过后再启用。
+Linux 需 bubblewrap，macOS 需 sandbox-exec，均需所选运行时。macOS 运行后清理临时目录，禁止直接管理宿主服务。仅按用户要求创建可信程序，需执行项目终端权限和本人目标会话写权限。支持项目 agent 和 Channels，不支持 Terminal。创建后执行项目和结果会话固定。结果在对话中独立展示，默认仅向后续输入附加 ID。示例默认暂停，手动验收后再启用。
 
 ```json
 {"action":"create","request_id":"program-demo","task":{"name":"项目检查","schedule_kind":"interval","schedule_value":"15","timezone":"Asia/Taipei","enabled":false,"program":{"runtime":"python","source":"print('OK')","timeout":30,"display":"each","notify":"alerts","analyze":"never"}}}
@@ -89,7 +91,7 @@ Channels 用 `projects.list` 核对执行项目。设置 `program.execution_proj
 {"action":"create","request_id":"channel-demo","task":{"name":"渠道巡检","schedule_kind":"daily","schedule_value":"09:00","timezone":"Asia/Taipei","enabled":false,"program":{"runtime":"python","execution_project_id":"PROJECT_ID","source":"print('OK')"}}}
 ```
 
-- 用 `script:"scripts/check.py"` 替代 source 运行项目文件。runtime 可选 python、node、shell（Bash），args 为字符串数组，cwd 和 interpreter 为项目相对路径，可用 .venv/bin/python。程序可写项目文件，允许网络，不继承服务凭据。超时 1–3600 秒，默认 300。同一任务不并发。更新时完整替换 program，执行方式及绑定不可更改。
+- 普通程序用 `program.timeout` 设置超时（1–3600 秒，默认 300）。runtime 可选 python、node、shell（Bash）。用 `script:"scripts/check.py"` 代替 source 运行项目文件。args 为字符串数组，cwd 和 interpreter 用项目相对路径，如 .venv/bin/python。程序可写项目文件、联网，不继承服务凭据。同一任务不并发。更新需完整替换 program，执行方式及绑定固定。
 - display 省略或填 each。每次执行都保留记录。对话中同一任务连续执行时只展示最新一条，其他任务或对话会分隔记录。notify 可选 never、alerts、always。用户明确指定同步通知时再开启 channel_notify，将同一摘要加入已订阅本项目完成通知的渠道队列，不向渠道发送文件和原始日志。analyze 可选 never、alerts、signal（输出 trigger_agent 为 true）、always。prompt 是可选分析指令。通知和分析默认关闭。
 - 单程序也支持纯文本和可选富文本 JSON。示例 `{"version":1,"level":"warning","summary":"负载偏高","content":[{"type":"metrics","items":[{"label":"CPU","value":92,"unit":"%"}]}]}`。支持 text、markdown、code、log 的 text 字段，table 的 columns 与 rows，chart 的 labels 与 values，file 或 image 的工作目录相对 path。输出总计最多 64 KiB，每次最多 12 个附件、合计 8 MiB。
 - `run` 使用 task_id 和新的 request_id，程序返回 running 与 runId。用 `runs` 查近期运行状态，传 `run_id` 只读一次。成功表示退出码为零，业务异常看 level，分析派发看 analysis。`GET /api/scheduled-tasks/:id/runs` 支持 offset 翻页。按“刚才的结果”查询时先用 `GET /api/scheduled-tasks/program-results`，query.session_id 填当前 agent，按 published_at 和任务名定位。附件用带身份的 HTTP GET `/api/scheduled-tasks/:id/files/:runId/:index`，index 取内容项的 index。按任务保留最近 2000 次且总计不超过 64 MiB 的详情和附件。

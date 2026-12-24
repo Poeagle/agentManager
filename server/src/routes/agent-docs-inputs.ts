@@ -1,4 +1,4 @@
-import { scheduleValueHelp } from '../shared/schedule.js';
+import { programTimeoutHelp, scheduleValueHelp } from '../shared/schedule.js';
 import {programSchema} from '../services/program-execution.js';
 import { preferenceSignals } from '../shared/preference.js';
 import { knowledgeScopes } from '../services/shared-knowledge.js';
@@ -127,7 +127,7 @@ const conditionGroup = scheduledConditionGroup(1);
 export const scheduledTaskFields = z.strictObject({
   project_id: tabId.nullable().describe('Project scope. Use null for an existing Channels session. On create, defaults to the target or current agent project.'),
   name: z.string().trim().min(1).max(120),
-  program:programSchema.nullable().describe('Run a sandboxed program. In Channels set execution_project_id for files and keep the current agent as target. Use runtime=workflow with steps. depends_on lists earlier stage numbers (1-based), defaults to the previous step, [] starts independently. Join waits for all and keys inputs by stage number. Intermediate AI final answers and program stdout are JSON with task-defined fields. Programs read stdin. Final output may be Markdown. Diagnostics go to stderr. AI prompts accept {{previous.result.key}} (nested paths, missing fields fail), {{previous.status}}, {{previous.result}}, {{previous.summary}}, {{previous.output}}, {{task_id}}, {{run_id}}. No AI unless explicitly configured.'),
+  program:programSchema.nullable().describe(programTimeoutHelp + ' Run a sandboxed program. In Channels set execution_project_id for files and keep the current agent as target. Use runtime=workflow with steps. depends_on lists earlier stage numbers (1-based), defaults to the previous step, [] starts independently. Join waits for all and keys inputs by stage number. Intermediate AI final answers and program stdout are JSON with task-defined fields. Programs read stdin. Final output may be Markdown. Diagnostics go to stderr. AI prompts accept {{previous.result.key}} (nested paths, missing fields fail), {{previous.status}}, {{previous.result}}, {{previous.summary}}, {{previous.output}}, {{task_id}}, {{run_id}}. No AI unless explicitly configured.'),
   prompt: z.string().max(100_000).describe('Agent task instructions, or optional instructions for a program analysis.'),
   schedule_kind: z.enum(['interval', 'daily', 'weekly', 'cron']),
   schedule_value: z.string().trim().min(1).max(256).describe(scheduleValueHelp),

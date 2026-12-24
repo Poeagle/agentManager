@@ -47,7 +47,13 @@ const scriptSchema = z.strictObject({
     )
     .max(64)
     .optional(),
-  timeout: z.number().int().min(1).max(3600).optional(),
+  timeout: z
+    .number()
+    .int()
+    .min(1)
+    .max(3600)
+    .optional()
+    .describe('Seconds for a standalone program or one workflow step. Default 300.'),
 });
 const stageFields = {
   depends_on: z
@@ -100,6 +106,9 @@ export const programSchema = z.strictObject({
     .describe('Also deliver the summary to authorized project completion subscriptions.'),
   notify: z.enum(['never', 'alerts', 'always']).optional(),
   analyze: z.enum(['never', 'alerts', 'signal', 'always']).optional(),
+}).meta({
+  // Publish the same restriction as validateProgram while preserving rejected write receipts.
+  not: { properties: { runtime: { const: 'workflow' } }, required: ['runtime', 'timeout'] },
 });
 export type Program = z.infer<typeof programSchema>;
 export interface ProgramTarget {
@@ -166,6 +175,8 @@ export function validateProgram(root: string, config: Program) {
     prepareProgram(root, config);
     return;
   }
+  if (config.timeout !== undefined)
+    throw Error('workflow 不支持 program.timeout，请移除该字段，在各阶段用 program.steps[].timeout 设置超时（1–3600 秒）');
   if (
     !config.steps?.length ||
     config.script ||
@@ -173,7 +184,6 @@ export function validateProgram(root: string, config: Program) {
     config.args ||
     config.cwd ||
     config.interpreter ||
-    config.timeout ||
     (config.analyze && config.analyze !== 'never')
   )
     throw Error('请在编排的各个阶段设置程序或 AI 指令');

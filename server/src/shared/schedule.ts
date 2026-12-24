@@ -145,6 +145,7 @@ function findNextMinute(timezone: string, fromMs: number, matches: (parts: Retur
 
 // 40 HH:mm values plus a full weekday prefix fit the 256-character tool field.
 export const MAX_SCHEDULE_TIMES = 40;
+export const programTimeoutHelp = 'For runtime=workflow, set timeouts only at program.steps[].timeout. Omit program.timeout. Standalone programs use program.timeout. Values are 1–3600 seconds, default 300.';
 export const scheduleValueHelp = 'Interval minutes, five-field cron, daily 09:00,13:30,17:00 or weekly 1,3@09:00,13:30 (0 = Sunday). Use 1–40 unique HH:mm times, returned in ascending order.';
 
 export function parseCalendar(kind: 'daily' | 'weekly', value: string) {

@@ -1,3 +1,4 @@
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import Fastify, { type FastifyInstance } from 'fastify';
 import websocket from '@fastify/websocket';
 import { mkdir, readFile, readdir, symlink, truncate, writeFile } from 'node:fs/promises';
@@ -1076,6 +1077,53 @@ it.each([['claude', 'dev-one'], ['codex', 'dev-two']])('manages %s scheduled tas
   } finally { await clients.close(); }
 });
 
+it('restricts workflow timeout to steps in both published schedule contracts and write receipts', async () => {
+  const clients = mcpClients(await app.listen({ host: '127.0.0.1', port: 0 }));
+  try {
+    const client = await clients.connect('dev-one');
+    const invoke = (input: object) => client.callTool({ name: 'platform_api', arguments: {
+      action: 'invoke_tool', tool: 'scheduled_tasks', arguments: input,
+    } });
+    const task = { name: 'Report', schedule_kind: 'daily', schedule_value: '09:00', timezone: 'UTC', enabled: false };
+    const steps = [
+      { name: 'Collect', runtime: 'python', source: 'print(42)', timeout: 30 },
+      { name: 'Report', runtime: 'ai', prompt: 'Summarize {{previous.result}}', timeout: 120 },
+    ];
+    let task_id = '';
+    for (const action of ['create', 'update']) {
+      const described = await client.callTool({ name: 'platform_api', arguments: {
+        action: 'describe_tool', tool: 'scheduled_tasks', tool_action: action,
+      } });
+      const schema = described.structuredContent!.inputSchema as object;
+      expect(JSON.stringify(schema)).toContain('program.steps[].timeout');
+      const validate = new AjvJsonSchemaValidator().getValidator(schema);
+      const program = { runtime: 'workflow', steps };
+      const write = (config: object, suffix: string) => ({
+        action, request_id: action + suffix, ...(action === 'update' && { task_id }),
+        task: { ...(action === 'create' && task), program: config },
+      });
+      const bad = write({ ...program, timeout: 400 }, '-bad');
+      expect(validate(write({ runtime: 'python', source: 'print(42)', timeout: 400 }, '-script')).valid).toBe(true);
+      expect.soft(validate(bad).valid).toBe(false);
+      expect.soft(await invoke(bad)).toMatchObject({ structuredContent: { result: {
+        status: 'rejected', status_code: 400, error: expect.stringMatching(/program\.timeout.*program\.steps\[\]\.timeout/),
+      } } });
+      if (task_id) {
+        expect(await invoke({ action: 'read', task_id })).toMatchObject({ structuredContent: { task: { program } } });
+        steps[1].timeout = 180;
+      } else {
+        expect((await invoke({ action: 'list' })).structuredContent?.tasks).toHaveLength(0);
+      }
+      const good = write(program, '-steps');
+      expect(validate(good).valid).toBe(true);
+      const saved = await invoke(good);
+      expect(saved).toMatchObject({ structuredContent: { result: { status: 'saved' } } });
+      task_id = (saved.structuredContent!.result as { task: { id: string } }).task.id;
+      expect(await invoke({ action: 'read', task_id })).toMatchObject({ structuredContent: { task: { program } } });
+    }
+  } finally { await clients.close(); }
+});
+
 it.each(['dev-one', 'dev-two'])('runs the published schedule example and checks its original receipt for %s', async sourceTab => {
   const clients = mcpClients(await app.listen({ host: '127.0.0.1', port: 0 }));
   try {
@@ -1099,11 +1147,18 @@ it.each(['dev-one', 'dev-two'])('runs the published schedule example and checks 
     expect((await invoke({ action: 'list' })).structuredContent?.tasks).toHaveLength(1);
     const workflowExample=String(guide.structuredContent?.content).match(/\x60{3}json\n([^\n]*"workflow-example"[^\n]*)\n\x60{3}/);
     expect(workflowExample).not.toBeNull();
-    const flow=await invoke(JSON.parse(workflowExample![1]));
+    const workflow = JSON.parse(workflowExample![1]);
+    expect(workflow.task.program).not.toHaveProperty('timeout');
+    expect(workflow.task.program.steps).toMatchObject([{ timeout: 30 }, { timeout: 120 }]);
+    const flow = await invoke(workflow);
     expect(flow).toMatchObject({structuredContent:{result:{status:'saved'}}});
-    const program=await invoke({action:'create',request_id:'script-check',task:{name:'Script',program:{runtime:'python',source:'print(42)'},schedule_kind:'daily',schedule_value:'09:00',timezone:'UTC',enabled:false}});
+    const program=await invoke({action:'create',request_id:'script-check',task:{name:'Script',program:{runtime:'python',source:'print(42)',timeout:400},schedule_kind:'daily',schedule_value:'09:00',timezone:'UTC',enabled:false}});
     expect(program).toMatchObject({structuredContent:{result:{status:'saved',task:{target_session_id:sourceTab}}}});
     const task_id=(program.structuredContent!.result as {task:{id:string}}).task.id;
+    expect(await invoke({ action: 'update', request_id: 'update-script', task_id,
+      task: { program: { runtime: 'python', source: 'print(42)', timeout: 60 } } }))
+      .toMatchObject({ structuredContent: { result: { status: 'saved' } } });
+    expect(await invoke({ action: 'read', task_id })).toMatchObject({ structuredContent: { task: { program: { timeout: 60 } } } });
     const started=await invoke({action:'run',request_id:'run-script',task_id});
     expect(started).toMatchObject({structuredContent:{result:{status:'running'}}});
     await vi.waitFor(async()=>expect(await invoke({action:'runs',task_id})).toMatchObject({structuredContent:{runs:[{status:'success',summary:'42'}]}}),{timeout:3000});

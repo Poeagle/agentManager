@@ -57,6 +57,10 @@ it('classifies every registered API route and rejects obsolete dashboard operati
     ]) {
       expect(catalog.search(query, { agent_api: 'read' }, 1, 'GET')).toMatchObject([{ endpoint_id, invoke: true }]);
     }
+    expect(catalog.search('定时任务阶段超时', { agent_api: 'write' }, 3, 'POST').map(row => row.endpoint_id))
+      .toContain('POST /api/scheduled-tasks');
+    expect(catalog.search('修改定时任务阶段超时', { agent_api: 'write' }, 1, 'PATCH'))
+      .toMatchObject([{ endpoint_id: 'PATCH /api/scheduled-tasks/:id' }]);
     expect(catalog.search('定时任务编排',{agent_api:'write'},3,'POST').map(row=>row.endpoint_id))
       .toContain('POST /api/scheduled-tasks');
     expect(catalog.search('Channels agent 多选项目绑定', {agent_api:'write'}, 1, 'PUT'))

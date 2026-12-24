@@ -1,4 +1,4 @@
-import { scheduleValueHelp } from '../shared/schedule.js';
+import { programTimeoutHelp, scheduleValueHelp } from '../shared/schedule.js';
 import {registerDiagramRoutes} from './diagrams.js';
 import { projectChannelInputs } from '../services/platform-ai/channel-inputs.js';
 import { assertChannelReportReady, isChannelReportInput, recordChannelContinuation, recordChannelSubmission } from '../services/platform-ai/channel-session.js';
@@ -140,7 +140,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.179.0',
+    version:'3.180.0',
     updatedAt:'2026-12-24',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -746,13 +746,13 @@ export function getAgentApiContract() {
         category: 'Scheduled tasks',
         method: 'POST',
         path: '/api/scheduled-tasks',
-        keywords: ['定时任务编排','并行依赖','多阶段任务','程序执行后交给 AI','创建定时任务', '添加计划任务', '设置定时运行','每天多个时间点','每周多时间点','定时执行程序','定时运行 Python 脚本'],
+        keywords: ['定时任务编排','定时任务阶段超时','并行依赖','多阶段任务','程序执行后交给 AI','创建定时任务', '添加计划任务', '设置定时运行','每天多个时间点','每周多时间点','定时执行程序','定时运行 Python 脚本'],
         description: 'Create a periodic task for an existing project agent, an existing Channels session, or a permitted new project agent.',
         request: {
           project_id: { type: 'string | null', required: false, description: 'Required for project targets. Omit or pass null for an existing Channels session.' },
           name: { type: 'string', required: true },
           prompt: { type: 'string', required: false,description:'Required unless program is specified. For programs only used as analysis instructions.' },
-          program:{type:'object',required:false,description:'Run Python, Node or Bash in a Linux bubblewrap or macOS sandbox-exec sandbox. Requires a writable owned project agent or Channels session and project terminal permission. For Channels, pass execution_project_id inside program. {runtime: python|node|shell, script?: project-relative path OR source?: inline code, cwd?, interpreter?, args?: string[], timeout?: 1..3600 seconds (300), display?: each (legacy settings ignored), notify?: never|alerts|always, channel_notify?: boolean (also enqueue summary for subscribed project channels), analyze?: never|alerts|signal|always}. Analysis off by default. For orchestration use {runtime:"workflow", steps:[{name:"Collect",runtime:"python",source:"import json; print(json.dumps({\\"count\\":42}))"},{name:"Report" ,runtime:"ai",prompt:"Summarize {{previous.result}}"}]}. Each step accepts timeout, when (success or always) and depends_on (earlier stage numbers starting at 1). Omit for previous, [] for independent, [1,2] to wait for both. Same-session AI turns are serialized. Intermediate program stdout and AI final answers must be JSON. A single input passes through unchanged. Joins key inputs by stage number. Scripts read stdin. A final step may report in Markdown. All keys and meanings are task-defined. Write diagnostics to stderr. AI accepts {{previous.status}} (success or failed), {{previous.result}} (whole JSON), {{previous.result.key}} (nested paths allowed, missing fields fail before dispatch), {{previous.summary}}, {{previous.output}}, {{task_id}} and {{run_id}}. Failure is retained across reporting steps.'},
+          program:{type:'object',required:false,description:programTimeoutHelp + ' Run Python, Node or Bash in a Linux bubblewrap or macOS sandbox-exec sandbox. Requires a writable owned project agent or Channels session and project terminal permission. For Channels, pass execution_project_id inside program. {runtime: python|node|shell, script?: project-relative path OR source?: inline code, cwd?, interpreter?, args?: string[], timeout?: 1..3600 seconds (300), display?: each (legacy settings ignored), notify?: never|alerts|always, channel_notify?: boolean (also enqueue summary for subscribed project channels), analyze?: never|alerts|signal|always}. Analysis off by default. For orchestration use {runtime:"workflow", steps:[{name:"Collect",runtime:"python",timeout:30,source:"import json; print(json.dumps({\\"count\\":42}))"},{name:"Report",runtime:"ai",timeout:120,prompt:"Summarize {{previous.result}}"}]}. Each step accepts timeout, when (success or always) and depends_on (earlier stage numbers starting at 1). Omit for previous, [] for independent, [1,2] to wait for both. Same-session AI turns are serialized. Intermediate program stdout and AI final answers must be JSON. A single input passes through unchanged. Joins key inputs by stage number. Scripts read stdin. A final step may report in Markdown. All keys and meanings are task-defined. Write diagnostics to stderr. AI accepts {{previous.status}} (success or failed), {{previous.result}} (whole JSON), {{previous.result.key}} (nested paths allowed, missing fields fail before dispatch), {{previous.summary}}, {{previous.output}}, {{task_id}} and {{run_id}}. Failure is retained across reporting steps.'},
           schedule_kind: { type: 'interval | daily | weekly | cron', required: true },
           schedule_value: { type: 'string', required: true, description: scheduleValueHelp },
           timezone: { type: 'IANA timezone string', required: true },
@@ -781,7 +781,8 @@ export function getAgentApiContract() {
         category: 'Scheduled tasks',
         method: 'PATCH',
         path: '/api/scheduled-tasks/:id',
-        description: scheduleValueHelp + ' Update an owned scheduled task. Accepts any subset of the creation fields. Replace program in full. Execution type, execution_project_id and program binding are immutable. Enabled tasks cannot target a closed tab or a tab whose record is being deleted.',
+        keywords: ['修改定时任务阶段超时'],
+        description: programTimeoutHelp + ' ' + scheduleValueHelp + ' Update an owned scheduled task. Accepts any subset of the creation fields. Replace program in full. Execution type, execution_project_id and program binding are immutable. Enabled tasks cannot target a closed tab or a tab whose record is being deleted.',
       },
       {
         category: 'Scheduled tasks',
@@ -968,11 +969,11 @@ export function getAgentApiContract() {
         description:'Use scheduled_tasks.runs with task_id for the latest 50 runs of an owned task. Include run_id for a single result with stage outputs and logs.',
         request:{run_id:{type:'string',required:false}},
         response:{runs:'Program success means exit 0. A stopped program may indicate manual cancellation. On service restart only opted-in receipt collectors resume the same run. Unconfirmed program outcomes are unknown (result.interrupted=true), never automatically replayed. Agent dispatch IDs, times and status. success means sent, queued means accepted for a later turn, and unknown means acceptance could not be confirmed.'},errors:{404:'Unknown, foreign or inaccessible task'}},
-      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/scheduled-tasks',keywords:['定时任务编排','创建定时任务', '添加计划任务', '立即运行定时任务', '启停定时任务', '渠道会话 定时任务', '当前会话创建定时程序', 'macOS 定时程序', '渠道定时程序', '一个定时任务多个时间点', '每天执行多次', '每周多个时间点', 'Channels session schedule'],
+      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/scheduled-tasks',keywords:['定时任务编排','定时任务阶段超时','创建定时任务', '添加计划任务', '立即运行定时任务', '启停定时任务', '渠道会话 定时任务', '当前会话创建定时程序', 'macOS 定时程序', '渠道定时程序', '一个定时任务多个时间点', '每天执行多次', '每周多个时间点', 'Channels session schedule'],
         description:'Create, update or run an owned scheduled task. For both prompts and programs, omit the target to keep the task and results in the sending agent or Channels session. Use task.program.execution_project_id for Channels programs. Set task.target_session_id for another writable owned agent; use task.project_id: null for a Channels target. New targets require a project. Tasks sent to a Channels session use its native conversation and existing reply route. A project task created from a channel links results to the source channel. Use update with task.enabled to pause or resume.',
         request:{action:{type:'create | update | run',required:true},request_id:{type:'string',required:true},
           task_id:{type:'string',required:false,description:'Required for update and run.'},
-          task:{type:'object',required:false,description:scheduleValueHelp + ' Create requires name, prompt or program (see POST /api/scheduled-tasks), schedule_kind, schedule_value and timezone. Update supplies changed scheduled-task fields. For Channels programs use project_id:null and program.execution_project_id. On create, supplying only task.project_id with a program in Channels also selects that execution project.'}},
+          task:{type:'object',required:false,description:programTimeoutHelp + ' ' + scheduleValueHelp + ' Create requires name, prompt or program (see POST /api/scheduled-tasks), schedule_kind, schedule_value and timezone. Update supplies changed fields and replaces program in full when provided. For Channels programs use project_id:null and program.execution_project_id. On create, supplying only task.project_id with a program in Channels also selects that execution project.'}},
         response:{request_id:'Use the same ID for retries and operation lookup',state:'pending or settled',result:'Save or run receipt, including queued, skipped, failed, stopped or unknown status when applicable.'},
         errors:{400:'Invalid request or agent target',403:'Agent is read-only',404:'Unknown or inaccessible task or project',409:'Request ID reused with different arguments'}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs',keywords:['列出协作 agent', '查找直属子 agent', '查找子 Agent', '跨项目查找 agent', '项目概览', '汇总项目 agent 状态与近期结果', '哪些 agent 正在执行', 'Agent live execution state'],

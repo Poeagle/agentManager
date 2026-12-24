@@ -46,7 +46,13 @@ def parse_args():
         tasks.add_argument("task_id")
         if command == "scheduled-task-runs":
             tasks.add_argument("--run-id")
-    commands.add_parser("write-scheduled-task", help="Read a create (prompt or program), update or run JSON request from stdin; omit target to use the sender, set program.execution_project_id for Channels programs. Daily schedule_value: 09:00,13:30,17:00. Weekly: 1,3@09:00,13:30")
+    schedule_help = (
+        "Read a create (prompt or program), update or run JSON request from stdin. "
+        "Omit target to use the sender. Set program.execution_project_id for Channels programs. "
+        "For workflow create/update, omit program.timeout and set program.steps[].timeout per step. "
+        "Daily schedule_value: 09:00,13:30,17:00. Weekly: 1,3@09:00,13:30"
+    )
+    commands.add_parser("write-scheduled-task", help=schedule_help, description=schedule_help)
     memory = commands.add_parser("read-tab-memory", help="Read archived public dialogue from the current agent")
     search_pattern = memory.add_mutually_exclusive_group()
     search_pattern.add_argument("--query")
