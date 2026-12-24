@@ -78,8 +78,8 @@ export function CodexEngineBalancePage({id, name}: Provider) {
   </div>;
 }
 
-export function CodexEngineBalanceGroupPage({group, provider, members}: {
-  group: string; provider: Provider; members: Provider[];
+export function CodexEngineBalanceGroupPage({group, provider, members, allowance}: {
+  group: string; provider: Provider; members: Provider[]; allowance?: string;
 }) {
   const snapshots = useQueries({queries: members.map(member => engineBalanceOptions(member.id))});
   const wallet = snapshots.reduce(preferredWallet);
@@ -92,13 +92,13 @@ export function CodexEngineBalanceGroupPage({group, provider, members}: {
   }).join('\n');
   const overview = (estimate:React.ReactNode) => <section className="ci-section ci-api-overview">
     <TableFrame label="Provider 钱包与实际扣费" className="ci-table-scroll" tableClassName="ci-table"
-      style={{minWidth: 960}} header={<><th>Provider</th><th>URL</th><th>Provider 数量</th><th>钱包余额</th><th>今日实际扣费</th><th>今日预估费用</th><th>Key 状态</th><th>读取时间</th></>}>
+      style={{minWidth: 960}} header={<><th>Provider</th><th>URL</th><th>Provider 数量</th><th>{allowance === undefined ? '钱包余额' : '每周剩余'}</th><th>今日实际扣费</th><th>今日预估费用</th><th>Key 状态</th><th>读取时间</th></>}>
       <tr>
         <td>{members.map(member => member.name).join('、')}</td>
         <td><ProviderUrl value={data?.origin ?? snapshots.find(query => query.data?.origin)?.data?.origin} /></td>
         <td>{members.length}</td>
-        <td>{data?.amount == null ? (wallet.isPending ? '读取中…' : '暂不可用') : formatWalletBalance(data.amount, data.currency)}
-          {data?.amount != null && (wallet.isError || data.status === 'stale') && ' · 已过期'}</td>
+        <td>{allowance ?? (data?.amount == null ? (wallet.isPending ? '读取中…' : '暂不可用') : formatWalletBalance(data.amount, data.currency)
+          + (data?.amount != null && (wallet.isError || data.status === 'stale') ? ' · 已过期' : ''))}</td>
         <td>{formatWalletBalance(data?.todayActualCost, data?.currency)}</td>
         <td>{estimate}</td>
         <td title={details}>{valid === members.length ? '有效' : `${valid}/${members.length} 有效`}</td>

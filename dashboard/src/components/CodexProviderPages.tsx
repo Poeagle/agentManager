@@ -1,5 +1,5 @@
 import {useQueries, useQuery, type UseQueryResult} from '@tanstack/react-query';
-import {api, type AgentQuotaResponse, type CodexEngineBalance, type CodexEnvironment} from '../lib/api';
+import {api, type AgentQuotaResponse, type CodexEngineBalance, type CodexEnvironment, type GrokAllowanceResponse} from '../lib/api';
 import type {AgentDescriptor} from '../lib/agents';
 import {formatDisplayTimestamp} from '../lib/display-clock';
 import {quotaColor} from '../lib/quota-color';
@@ -63,6 +63,7 @@ function CodexProviderPage({provider, providers, isAdmin, quotaQuery}: {
       {quota ? formatQuotaResetTime(quota.resetsAt) ?? '周额度重置时间未知' : quotaStatusMessage(quotaQuery)}
     </p>;
   }
+  if (provider.auth_mode === 'grok') return <GrokAllowancePage provider={provider} providers={providers} isAdmin={isAdmin} />;
   if (provider.auth_mode !== 'api') return <p role="status">等待确认认证方式。</p>;
   if (!isAdmin) return <p>API 余额与用量仅管理员可查看。</p>;
 
@@ -71,6 +72,33 @@ function CodexProviderPage({provider, providers, isAdmin, quotaQuery}: {
 
   const members = providers.filter(option => option.auth_mode === 'api' && option.balance_group === group);
   return <CodexEngineBalanceGroupPage group={group} provider={provider} members={members} />;
+}
+
+function grokAllowanceOptions(id: string) {
+  return {
+    queryKey: ['grok-allowance', id],
+    queryFn: () => api.codexEnvironments.grokAllowance(id),
+    retry: false,
+    staleTime: 300_000,
+    refetchInterval: 300_000,
+  };
+}
+
+function GrokAllowancePage({provider, providers, isAdmin}: {
+  provider: CodexEnvironment; providers: CodexEnvironment[]; isAdmin: boolean;
+}) {
+  const members = providers.filter(item => item.auth_mode === 'grok' && item.balance_group === provider.balance_group);
+  const selected = members.length ? members : [provider];
+  const queries = useQueries({queries: selected.map(item => grokAllowanceOptions(item.id))});
+  const value = (query: UseQueryResult<GrokAllowanceResponse>) => {
+    const allowance = query.data?.allowance;
+    if (!allowance) return query.isPending ? '读取中…' : '暂不可用';
+    const stale = query.isError || allowance.resetsAt * 1000 <= Date.now();
+    return allowance.remainingPercent + '%' + (stale ? ' · 已过期' : '');
+  };
+  if (!isAdmin) return <p role="status">{selected.map(entry => entry.name).join('、')} · 每周剩余 {value(queries[0])}</p>;
+  return <CodexEngineBalanceGroupPage group={provider.balance_group ?? provider.id} provider={provider} members={selected}
+    allowance={selected.map((_, index) => value(queries[index])).join('、')} />;
 }
 
 export function useCodexProviderStatuses(isAdmin: boolean, engineIds?: ReadonlySet<string>) {
@@ -86,6 +114,9 @@ export function useCodexProviderStatuses(isAdmin: boolean, engineIds?: ReadonlyS
   const enabled = query.data?.environments.filter(provider => provider.enabled) ?? [];
   const providers = engineIds ? enabled.filter(provider => engineIds.has(provider.id)) : enabled;
   const accounts = providers.filter(provider => provider.auth_mode === 'account');
+  const grokProviders = providers.filter(provider => provider.auth_mode === 'grok');
+  const grokQueries = useQueries({queries: grokProviders.map(({id}) => grokAllowanceOptions(id))});
+  const grokAllowances = new Map(grokProviders.map(({id}, index) => [id, grokQueries[index]] as const));
   const groups = new Set(providers.filter(provider => provider.auth_mode === 'api').map(provider => provider.balance_group));
   const apiProviders = isAdmin ? enabled.filter(provider => provider.auth_mode === 'api' &&
     (!engineIds || engineIds.has(provider.id) || (provider.balance_group && groups.has(provider.balance_group)))) : [];
@@ -103,7 +134,20 @@ export function useCodexProviderStatuses(isAdmin: boolean, engineIds?: ReadonlyS
   });
   const balances = new Map(apiProviders.map(({id, balance_group}, index) =>
     [id, wallets.get(balance_group ?? '') ?? balanceQueries[index]] as const));
-  return {query, providers, quotas, balances};
+  return {query, providers, quotas, balances, grokAllowances};
+}
+
+
+export function grokStatus(name: string, query?: UseQueryResult<GrokAllowanceResponse>) {
+  const allowance = query?.data?.allowance;
+  if (!allowance) return {title: name + (query?.isPending ? ' · 正在读取每周额度' : ' · 每周额度暂不可用')};
+  const stale = query?.isError || allowance.resetsAt * 1000 <= Date.now();
+  return {
+    value: allowance.remainingPercent + '%',
+    color: quotaColor(allowance.remainingPercent),
+    checkedAt: allowance.checkedAt,
+    title: name + ' · 每周剩余 ' + allowance.remainingPercent + '% · 已用 ' + allowance.usedPercent + '%' + (stale ? ' · 已过期' : ''),
+  };
 }
 
 export function CodexProviderDialog({agent, isAdmin, onClose}: {
@@ -111,8 +155,10 @@ export function CodexProviderDialog({agent, isAdmin, onClose}: {
   isAdmin: boolean;
   onClose: () => void;
 }) {
-  const {query, providers, quotas, balances} = useCodexProviderStatuses(isAdmin);
+  const {query, providers, quotas, balances, grokAllowances} = useCodexProviderStatuses(isAdmin);
   return <ProviderDialog agent={agent} providers={providers} query={query} onClose={onClose}
-    statusFor={provider => codexProviderStatus(provider.name, quotas.get(provider.id), balances.get(provider.id))}
+    statusFor={provider => provider.auth_mode === 'grok'
+      ? grokStatus(provider.name, grokAllowances.get(provider.id))
+      : codexProviderStatus(provider.name, quotas.get(provider.id), balances.get(provider.id))}
     renderPage={provider => <CodexProviderPage provider={provider} providers={providers} isAdmin={isAdmin} quotaQuery={quotas.get(provider.id)} />} />;
 }
