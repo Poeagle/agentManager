@@ -1,4 +1,14 @@
-import {expect,test} from '@playwright/test';
+import {expect,test,type Locator} from '@playwright/test';
+
+async function expectCentered(dialog: Locator) {
+  await expect(dialog).toBeVisible();
+  const rect = await dialog.boundingBox();
+  const viewport = dialog.page().viewportSize()!;
+  expect(Math.abs(rect!.x + rect!.width / 2 - viewport.width / 2)).toBeLessThan(1);
+  expect(Math.abs(rect!.y + rect!.height / 2 - viewport.height / 2)).toBeLessThan(1);
+  expect(rect!.x).toBeGreaterThan(0);
+  expect(rect!.y).toBeGreaterThan(0);
+}
 
 for(const agent of ['claude','codex'] as const)test(`renders ${agent} streaming thinking and tool output in the transcript`,async({page},testInfo)=>{
   const agentLabel=agent==='claude'?'Claude':'codex';
@@ -145,16 +155,25 @@ for(const agent of ['claude','codex'] as const)test(`renders ${agent} streaming 
   const answer=final.getByText('Inspection complete.',{exact:true});
   expect((await summary.boundingBox())!.y).toBeLessThan((await answer.boundingBox())!.y);
   await expect(summary).toHaveCSS('color','rgb(129, 133, 140)');
-  const reasoningBody=final.locator('.session-chat-thinking-body');
+  const dialog=page.getByRole('dialog',{name:`${agentLabel} 的思考过程`});
+  const reasoningBody=dialog.locator('.session-chat-thinking-body');
   await expect(reasoningBody).not.toBeVisible();
-  await final.getByLabel(`${agentLabel} 的思考过程`).click();
+  await summary.focus();
+  const originalPosition=await answer.boundingBox();
+  await summary.press('Enter');
+  await expectCentered(dialog);
+  expect(await answer.boundingBox()).toEqual(originalPosition);
+  await page.screenshot({path:testInfo.outputPath('thinking-dialog.png')});
   await expect(reasoningBody).toBeVisible();
   expect(await reasoningBody.textContent()).toBe('I should read the README before changing anything.\nThen verify the project.');
-  await expect(reasoningBody).toHaveCSS('color','rgb(129, 133, 140)');
+  await expect(reasoningBody).toHaveCSS('color',await dialog.evaluate(el=>getComputedStyle(el).color));
   await page.mouse.move(0,0);
   await page.evaluate(()=>{document.documentElement.dataset.theme='midnight';});
   await expect(summary).toHaveCSS('color','rgb(173, 178, 184)');
-  await expect(reasoningBody).toHaveCSS('color','rgb(173, 178, 184)');
+  await expect(reasoningBody).toHaveCSS('color',await dialog.evaluate(el=>getComputedStyle(el).color));
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(summary).toBeFocused();
   await expect(answer).not.toHaveCSS('color','rgb(173, 178, 184)');
   await final.locator('.session-chat-tool button').click();
   const toolDetails=page.getByRole('dialog',{name:'工具调用详情'});
@@ -351,8 +370,26 @@ test('refreshes the active Claude thinking row within its request item',async({p
   expect(await preview.evaluate(el=>el.scrollLeft)).toBeGreaterThan(0);
   expect(await row.evaluate(el=>el.previousElementSibling?.classList.contains('session-chat-metadata-row'))).toBe(true);
   await expect(row.locator('.session-chat-thinking-caret')).toBeVisible();
-  send('First paragraph.\n\n'+summary,'The checks passed.');
-  await expect(row.getByLabel('Claude 的思考过程')).toBeVisible();
+  await progress.getByLabel('Claude 正在思考').click();
+  const dialog=page.getByRole('dialog',{name:'Claude 正在思考'});
+  await expectCentered(dialog);
+  const longText='First paragraph.\n\n'+summary+'\n'+'继续检查输出。'.repeat(500)+'完成核对。';
+  send(longText);
+  const body=dialog.locator('.session-chat-thinking-body');
+  await expect(body).toContainText('完成核对。');
+  await expectCentered(dialog);
+  const header=dialog.locator('header');
+  const headerPosition=await header.boundingBox();
+  await page.screenshot({path:testInfo.outputPath('thinking-dialog-narrow.png')});
+  const scrollArea=body.locator('..');
+  await scrollArea.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+  expect(await scrollArea.evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
+  expect(await scrollArea.evaluate(el=>el.scrollWidth)).toBe(await scrollArea.evaluate(el=>el.clientWidth));
+  expect(await header.boundingBox()).toEqual(headerPosition);
+  await header.getByRole('button',{name:'关闭Claude 正在思考'}).click();
+  await expect(dialog).toBeHidden();
+  send(longText,'The checks passed.');
+  await expect(row).toHaveAccessibleName('Claude 的思考过程');
   await expect(steps.nth(1).getByText('The checks passed.')).toBeVisible();
   await expect(row.locator('.session-chat-thinking-caret')).toHaveCount(0);
   await page.screenshot({path:testInfo.outputPath('claude-thinking-live-row.png'),fullPage:true});

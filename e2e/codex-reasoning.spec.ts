@@ -85,7 +85,7 @@ test('keeps native Codex thinking inside its Progress step and Final after reloa
     active=false;
     await expect(chat.getByText(answer,{exact:true})).toBeVisible();
     const final=chat.locator('[data-phase="final"]');
-    const finalSummary=final.locator('.session-chat-thinking-block > summary');
+    const finalSummary=final.getByRole('button',{name:'codex 的思考过程'});
     const verifyPlacement=async()=>{
       const toggle=progress.locator('.session-chat-progress-toggle');
       await expect(toggle).toContainText('2 steps');
@@ -99,7 +99,10 @@ test('keeps native Codex thinking inside its Progress step and Final after reloa
       expect((await heading.boundingBox())!.y).toBeLessThan((await finalSummary.boundingBox())!.y);
       expect((await finalSummary.boundingBox())!.y).toBeLessThan((await final.getByText(answer,{exact:true}).boundingBox())!.y);
       await finalSummary.click();
-      await expect(final.locator('.session-chat-thinking-body')).toHaveText(second);
+      const dialog=page.getByRole('dialog',{name:'codex 的思考过程'});
+      await expect(dialog.locator('.session-chat-thinking-body')).toHaveText(second);
+      await dialog.getByRole('button',{name:'关闭codex 的思考过程'}).click();
+      await expect(dialog).toBeHidden();
     };
     await verifyPlacement();
     const reasoningRecord=(id:string,text:string)=>record('response_item',{

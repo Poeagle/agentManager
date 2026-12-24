@@ -1,5 +1,7 @@
 import { Brain, ChevronRight } from "lucide-react";
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { useConversationPreviewActive } from "./ConversationImagePreview";
+import { Dialog } from "./Dialog";
 
 export function ConversationThinking({
   agentName,
@@ -12,6 +14,8 @@ export function ConversationThinking({
   streaming: boolean;
   previewText?: string;
 }) {
+  const active = useConversationPreviewActive();
+  const [open, setOpen] = useState(false);
   const preview = useRef<HTMLSpanElement>(null);
   const body = text.trim().replace(/\r\n?/g, "\n").replace(/\n(?:[^\S\n]*\n)+/g, "\n");
   const previewBody = previewText.trim().replace(/\r\n?/g, "\n");
@@ -22,11 +26,20 @@ export function ConversationThinking({
     const node = preview.current;
     if (node) node.scrollLeft = streaming ? node.scrollWidth : 0;
   }, [streaming, summary]);
+  if (open && (!active || !body)) setOpen(false);
   if (!body) return null;
 
   return (
-    <details className="session-chat-thinking-block" data-streaming={streaming}>
-      <summary aria-label={label}>
+    <>
+      <button
+        type="button"
+        className="session-chat-thinking-block"
+        data-streaming={streaming}
+        aria-label={label}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpen(true)}
+      >
         <Brain size={14} aria-hidden="true" />
         <span>思考</span>
         <span className="session-chat-thinking-preview" ref={preview} aria-hidden="true">
@@ -34,8 +47,12 @@ export function ConversationThinking({
           {streaming && <span className="session-chat-thinking-caret" />}
         </span>
         <ChevronRight className="session-chat-thinking-chevron" size={13} aria-hidden="true" />
-      </summary>
-      <div className="session-chat-thinking-body">{body}</div>
-    </details>
+      </button>
+      {open && (
+        <Dialog title={label} size="lg" className="conversation-detail-dialog" onClose={() => setOpen(false)}>
+          <div className="session-chat-thinking-body">{body}</div>
+        </Dialog>
+      )}
+    </>
   );
 }

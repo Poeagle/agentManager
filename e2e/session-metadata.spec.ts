@@ -91,10 +91,11 @@ test('restores split Claude thinking after reload and uses secondary text colors
   expect((await summary.boundingBox())!.y).toBeLessThan((await answer.boundingBox())!.y);
   await expect(summary).toHaveCSS('color','rgb(129, 133, 140)');
   await summary.click();
-  const body=final.locator('.session-chat-thinking-body');
+  const dialog=page.getByRole('dialog',{name:'Claude 的思考过程'});
+  const body=dialog.locator('.session-chat-thinking-body');
   await expect(body).toBeVisible();
   expect(await body.textContent()).toBe('先核对文件。\n再看输出。');
-  await expect(body).toHaveCSS('color','rgb(129, 133, 140)');
+  await expect(body).toHaveCSS('color',await dialog.evaluate(el=>getComputedStyle(el).color));
   await page.reload();
   await expect(summary).toBeVisible();
   await expect(body).toBeHidden();
@@ -102,6 +103,10 @@ test('restores split Claude thinking after reload and uses secondary text colors
   await page.evaluate(()=>{document.documentElement.dataset.theme='midnight';});
   await expect(summary).toHaveCSS('color','rgb(173, 178, 184)');
   await expect(answer).not.toHaveCSS('color','rgb(173, 178, 184)');
+  await summary.click();
+  await expect(body).toHaveText('先核对文件。 再看输出。');
+  await page.mouse.click(5,5);
+  await expect(dialog).toBeHidden();
 });
 
 test('streams per-part USD-equivalent estimates as Codex token usage grows',async({page})=>{

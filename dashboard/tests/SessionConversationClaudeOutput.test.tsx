@@ -4,6 +4,8 @@ import {beforeEach,expect,it,vi} from 'vitest';
 import {api,type ConversationPage,type Session} from '../src/lib/api';
 import {sessionAgent} from '../src/lib/agents';
 import {SessionConversation} from '../src/components/SessionConversation';
+import {ConversationImagePreviewRoot} from '../src/components/ConversationImagePreview';
+import {ConversationThinking} from '../src/components/ConversationThinking';
 type ConvMessage=NonNullable<ConversationPage['messages']>[number];
 
 vi.mock('../src/lib/permissions',()=>({usePermissions:()=>({data:{},isPending:false}),hasPermission:()=>true}));
@@ -251,10 +253,10 @@ it.each(['claude','codex'] as const)('keeps %s thinking inside its numbered step
   push('Checking files.\n\nReview');
   const progress=await screen.findByLabelText(`${name} 进展`);
   const reasoning=within(progress).getByLabelText(`${name} 正在思考`);
-  const row=reasoning.closest('details')!;
-  const preview=row.querySelector('.session-chat-thinking-preview');
+  const preview=reasoning.querySelector('.session-chat-thinking-preview');
   expect(preview).toHaveTextContent('Review');
-  expect(row).not.toHaveAttribute('open');
+  expect(reasoning).toHaveAttribute('aria-haspopup','dialog');
+  expect(reasoning).toHaveAttribute('aria-expanded','false');
   const step=reasoning.closest('.session-chat-progress-entry')! as HTMLElement;
   expect(within(step).getByLabelText('进展序号 2')).toBeVisible();
   expect(within(step).queryByText('Previous reasoning.')).not.toBeInTheDocument();
@@ -263,13 +265,35 @@ it.each(['claude','codex'] as const)('keeps %s thinking inside its numbered step
   push('Checking files.\n\nReviewing the output.');
   expect(within(progress).getByLabelText(`${name} 正在思考`)).toBe(reasoning);
   expect(preview).toHaveTextContent('Reviewing the output.');
+  reasoning.focus();
   fireEvent.click(reasoning);
-  expect(row).toHaveAttribute('open');
-  expect(row.querySelector('.session-chat-thinking-body')?.textContent).toBe('Checking files.\nReviewing the output.');
-  push('Checking files.\n\nReviewing the output.','Response starts here.');
+  const dialog=screen.getByRole('dialog',{name:`${name} 正在思考`});
+  expect(reasoning).toHaveAttribute('aria-expanded','true');
+  expect(progress).not.toContainElement(dialog);
+  expect(dialog.querySelector('.session-chat-thinking-body')?.textContent).toBe('Checking files.\nReviewing the output.');
+  push('Checking files.\n\nReviewing the output.\nDone.');
+  expect(dialog).toHaveTextContent('Done.');
+  push('Checking files.\n\nReviewing the output.\nDone.','Response starts here.');
   expect(within(step).getByLabelText(`${name} 的思考过程`)).toBe(reasoning);
-  expect(row).toHaveAttribute('open');
+  expect(screen.getByRole('dialog',{name:`${name} 的思考过程`})).toBe(dialog);
   expect(within(step).getByText('Response starts here.')).toBeVisible();
+  fireEvent.keyDown(dialog,{key:'Escape'});
+  expect(dialog).not.toBeInTheDocument();
+  expect(reasoning).toHaveFocus();
+});
+it('dismisses a thinking dialog when its conversation becomes inactive',()=>{
+  const conversation=(active:boolean)=>(
+    <ConversationImagePreviewRoot active={active}>
+      <ConversationThinking agentName="Claude" text="Reviewing files." streaming={false}/>
+    </ConversationImagePreviewRoot>
+  );
+  const view=render(conversation(true));
+  fireEvent.click(screen.getByRole('button',{name:'Claude 的思考过程'}));
+  expect(screen.getByRole('dialog')).toBeVisible();
+  view.rerender(conversation(false));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  view.rerender(conversation(true));
+  expect(screen.getByRole('button',{name:'Claude 的思考过程'})).toHaveAttribute('aria-expanded','false');
 });
 it('does not reserve numbered items for Claude thinking-only request snapshots',async()=>{
   const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
@@ -340,13 +364,15 @@ it('renders Claude through the same conversation structure as every other agent'
       ]},
     ],
   }));
-  const thinking=screen.getByLabelText('Claude 的思考过程').closest('details')!;
-  expect(thinking).not.toHaveAttribute('open');
+  const thinking=screen.getByRole('button',{name:'Claude 的思考过程'});
+  expect(thinking).toHaveAttribute('aria-expanded','false');
   expect(thinking.parentElement?.firstElementChild).toBe(thinking);
-  fireEvent.click(screen.getByLabelText('Claude 的思考过程'));
-  expect(thinking).toHaveAttribute('open');
-  expect(within(thinking).getByText('I should inspect the repository first.',{selector:'.session-chat-thinking-body'})).toBeVisible();
-  expect(screen.getByText('Read')).toBeVisible();
+  fireEvent.click(thinking);
+  const dialog=screen.getByRole('dialog',{name:'Claude 的思考过程'});
+  expect(within(dialog).getByText('I should inspect the repository first.')).toBeVisible();
+  fireEvent.click(within(dialog).getByRole('button',{name:'关闭Claude 的思考过程'}));
+  expect(thinking).toHaveAttribute('aria-expanded','false');
+  expect(dialog).not.toBeInTheDocument();
   expect(screen.getByText('Read')).toBeVisible();
   expect(screen.getByText('The project is ready.')).toBeVisible();
   expect(screen.getAllByRole('img',{name:'Claude'})[0]).toBeVisible();
