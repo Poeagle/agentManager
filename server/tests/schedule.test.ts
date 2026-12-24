@@ -69,3 +69,10 @@ describe('scheduled task recurrence', () => {
     expect(() => validateSchedule('interval', '0', 'UTC')).toThrow(/1–525600/);
   });
 });
+
+it('uses the task zone for a single local date and rejects clock gaps or past triggers',()=>{
+  expect(nextScheduledAt('once','2030-01-02T09:30','Asia/Taipei',0)).toBe('2030-01-02T01:30:00.000Z');
+  expect(()=>nextScheduledAt('once','2026-03-08T02:30','America/New_York',0)).toThrow();
+  expect(nextScheduledAt('once','2026-11-01T01:30','America/New_York',0)).toBe('2026-11-01T05:30:00.000Z');
+  expect(()=>nextScheduledAt('once','2000-01-01T00:00','UTC',Date.parse('2001-01-01'))).toThrow();
+});

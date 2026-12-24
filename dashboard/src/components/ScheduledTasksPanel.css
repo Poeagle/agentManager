@@ -240,3 +240,17 @@
   .schedule-window > header { gap: 5px; padding-inline: 8px; }
   .schedule-window > div { padding: 10px; }
 }
+
+.schedule-summary {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-bottom: 12px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.schedule-summary > span { flex: 1 1 210px; }
+.schedule-summary button { font-weight: 500; }
+.schedule-summary button:hover { text-decoration: underline; }

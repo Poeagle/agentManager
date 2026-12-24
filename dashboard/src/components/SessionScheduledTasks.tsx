@@ -145,7 +145,7 @@ function SessionScheduledTasksDialog({ session, projectPath, canManage, onNaviga
                   setView({ task, kind: 'edit' });
                 }}>编辑</TableActionButton>
               {/* Keep keyboard focus in the dialog while the run request is pending. */}
-              <TableActionButton aria-label={`立即执行 ${task.name}`} disabled={!!task.stop_reason || mutation.isPending}
+              <TableActionButton title="按已保存的设置真实运行并计数，可能写入数据或通知" aria-label={`立即执行 ${task.name}`} disabled={!!task.stop_reason || mutation.isPending}
                 aria-disabled={manual.submitting.has(task.id)}
                 onClick={() => { if (!manual.submitting.has(task.id)) void manual.runNow(task); }}>
                 {manual.submitting.has(task.id) ? '提交中' : '立即执行'}

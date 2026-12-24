@@ -1,18 +1,15 @@
-# Scheduled tasks
+# 定时任务
+
+按用户希望得到的结果选择执行方式。固定统计、采集和报表优先用[单程序](program.md)，先检查接口能否提供所需粒度。只有异常时需要解释，可在程序中设 `analyze:"alerts"`。需要判断或研究时发送提示词。存在明确的多步依赖时用[编排](workflow.md)，纯程序流程省略 AI 步骤。
 
 [`platform_api.invoke_tool`](mcp.md#按需加载工具) 用 `tool:"scheduled_tasks"`，动作和参数放入 `arguments`。用 `describe_tool` 查单个动作。
 
-## Find or run a schedule
+## 查找、检查和保存
 
-定时任务对已有历史的空闲项目 agent 执行简要压缩。新会话就绪后平台归档并删除旧会话，历史内容通过原 agent 的 `history.search` 回查。按任务 ID 查询执行记录。
-
-需要手动触发后马上返回时调用 `POST /api/scheduled-tasks/:id/run?background=true`。HTTP 202 返回 `run.runId` 和 `status: running`。按同一个 ID 在运行历史中核对派发结果。页面刷新后仍可查询这条记录。
-
-`list` returns your schedules in Channels and accessible projects. Filter by `project_id` or name `query`, then use `next_offset` to page. Pass `task_id` for `read` and `runs`. Add `run_id` to `runs` for one execution with logs and stage outputs.
-
-## Create or update a schedule
-
-默认省略 `target_type` 和 `target_session_id`，提示词和程序都绑定发消息的 agent。仅用户指定其他 agent 或要求每次新建时改目标。创建后用 `read` 核对目标、时区和下次运行时间。
+1. 修改已有任务先用 `list` 按名称或 `project_id` 查找，用 `next_offset` 翻页。以 `task_id` 调用 `read` 核对归属和配置。相同任务改时间用 `update`，保留 ID 和历史。只传变更字段，程序变更须完整替换 `task.program`。
+2. 默认省略 `target_type` 和 `target_session_id`，提示词和程序都绑定发消息的 agent。仅用户指定其他 agent 或要求每次新建时改目标。渠道程序通过 `program.execution_project_id` 指定执行项目。显式改目标时，项目 agent 传项目和会话两个 ID，渠道传会话 ID 和空项目。每次新建用 `target_type:"new"` 并指定项目。
+3. 预检时用 `platform_api.call`，传 `endpoint_id:"POST /api/scheduled-tasks/check"`、独立 `request_id` 和完整任务作为 `body`。查看 `result.data.checks` 和 `times`，不会保存、执行、通知或计数。额度、目标实时状态和脚本行为在运行时确认。
+4. 创建或更新后用 `read` 核对目标、时区、下次时间和授权步骤。默认启用。程序示例先暂停，核对后用 `update` 设置 `task.enabled:true`。
 
 ```json
 {
@@ -30,26 +27,17 @@
 
 同一任务每天执行多次时，只建一条计划。每天用 `09:00,13:30,17:00`，每周一至五用 `1,2,3,4,5@09:00,13:30,17:00`（周日为 0）。每个选中日共用 1–40 个不重复的 HH:mm 时间，按任务时区升序执行。修改时间时用 `update` 传完整的新 `schedule_value`，保留任务 ID 和历史。已有的开始和停止条件仍生效，单个条件的时间只填一个 HH:mm。
 
-For a Channels target, use its directory `session_id` as `task.target_session_id` and omit `task.project_id` or set it to `null`. For a project agent, supply both IDs. Send both fields when changing scope. To create an agent per run, set `task.target_type` to `new` and specify a project when outside one.
 
-The service checks ownership and send access at creation and execution. Permanently closing a project agent in the Dashboard removes its schedules. Same-agent prompts run in sequence. A queued input can cause a skip. Check `runs`. External replies keep their route. A channel creating a project schedule receives run notifications for single and batched calls.
+单次提醒用 `schedule_kind:"once"`，`schedule_value` 填任务时区的未来日期时间，如 `2030-03-05T09:00`。错过计划默认 `missed_policy:"latest"` 合并补跑一次。时效性强可用 `"skip"`，迟到满一分钟跳过。间隔单位为分钟，Cron 使用五段。开始和每天停止条件支持组合，使用 `describe_tool` 查询字段和限制。目标忙或状态不明时，按 `condition_unmet_policy` 跳过或等待，查看 `waiting_reason`。
 
-After a confirmed Codex subscription quota or ChatGPT account model rejection, the service can preserve history and try authorized subscriptions without querying quota. Other definite failures retry on the same account with exponential backoff, up to five times. Uncertain delivery triggers up to five receipt checks without resubmission.
+## 区分暂停、停止与删除
 
-Choose schedule windows, start and stop conditions, and runtime and model for new agents. Conditions allow four levels, 20 entries per group and 50 per tree. Put quota (integer 1–100%), success and failure counts in `daily_stop_conditions`.
+- 暂停后续触发用 `update` 传 `task:{"enabled":false}`，不会中断本次。
+- 仅停止本次程序，按[运行记录](run-results.md)定位运行 ID。保持计划启用。
+- 仅在明确要求删除时调用 `DELETE /api/scheduled-tasks/:id`，会同时清除运行记录。不要关闭目标会话。
+- 立即执行用 `run` 传 `task_id` 和独立 `request_id`。即使计划暂停也会真实运行，执行条件、计数和副作用仍生效。验收时查看[派发、结果和回执](run-results.md)。仅有派发回执时，按会话的 `input_source` 和输入 ID 追查最终答复。
 
-For an existing target `{ "operator": "and", "conditions": [{ "type": "target_idle", "value": true }] }` dispatches when the target is idle. Managed agents use the Agent runtime. A busy turn, blocking interaction or known pending input keeps the guard closed. If state is unknown the task skips or waits according to `condition_unmet_policy`. Use `read` for `waiting_reason` and `runs` for skip reasons.
-
-Use `update` with `task_id` and changed fields under `task`. Set `enabled:false` to pause or `enabled:true` to resume. Use `run` with `task_id` to run once under the task's existing conditions. A `success` receipt means sent and `queued` means accepted for a later turn. Both count toward `successful_runs`, `max_successful_runs` and `successes_today`. Check the target conversation for the Agent's execution result. For uncertain dispatch use `operation` with the original `request_id`, then inspect `runs`. Keep the same ID and arguments when retrying the same write.
-
-### Check whether a scheduled prompt actually ran
-
-1. Use `scheduled_tasks.runs` with `task_id`. Match the run `id`, `scheduled_for`, and `session_id`. A `queued` receipt remains a record of queue acceptance even when the later turn fails or continues on another account.
-2. When the run's `session_id` is available, read `GET /api/sessions/:id/conversation` through `platform_api.call`. Find the scheduled input by timestamp and `input_source`. Check its message ID, `client_id`, native turn and result. After cleanup the run may have a null `session_id`. Use the original agent's `history.search` to look up archived dialogue by time and task text.
-3. For a confirmed Codex account rejection also read the current `target_session_id` from `scheduled_tasks.read`. The platform can continue a failed turn once the original is idle, has no final answer, and has no queued input. Its verified backup keeps the selected model and reasoning effort. A continuation uses a new input identity with brief history of the original task. Match the topic and original request in that history, then look for progress or a final answer under the continuation turn. Check `agents.environments` with `tab_id` for the current binding if needed. The current account list only shows present availability.
-4. If no turn or receipt confirms the outcome continue with read-only checks. For a manual write use `scheduled_tasks.operation` with the original `request_id`. Running the schedule again creates a new run.
-
-The Python client uses the same agent credential when MCP is unavailable.
+MCP 不可用时，Python 客户端使用相同的 agent 身份。
 
 ```sh
 python3 scripts/platform_api.py list-scheduled-tasks
@@ -59,41 +47,4 @@ python3 scripts/platform_api.py write-scheduled-task < scheduled-task.json
 python3 scripts/platform_api.py operation -- "$request_id"
 ```
 
-`write-scheduled-task` uses the MCP `create`, `update` or `run` JSON. Verify `result.status` and run ID.
-
-## 定时任务编排
-
-`program.runtime="workflow"` 每步选程序或 AI。`create` 和 `update` 只在 `program.steps[].timeout` 设置超时（每步 1–3600 秒，默认 300），不要填写顶层 `program.timeout`。修改时先 `read`，再提交完整 `program`。
-
-`depends_on` 省略时接上一步，`[]` 独立启动，`[1,2]` 等第 1、2 步完成。只引用前面的编号。同一会话的 AI 轮次依次执行。
-
-有下游时，程序 stdout 或 AI 最终答复仅输出一个 JSON 值。字段和语义由任务约定。单路直接传，多路按阶段编号组成对象。程序从 stdin 读取，诊断写 stderr。末步可直接输出报告。
-
-AI 的 `prompt` 用 `{{previous.status}}` 取执行状态（success 或 failed），`{{previous.result}}` 取原结果，`{{previous.result.from}}` 按路径取字段。缺字段时发送前失败。也支持 `{{previous.summary}}`、`{{previous.output}}`、`{{task_id}}`、`{{run_id}}`。无上一步变量时附上完整输出。将插值当作数据。
-
-默认所有依赖成功后继续。`when:"always"` 允许失败后汇报，整次仍失败。AI 可用 `[FAILED]` 开头报告失败。`runs` 带 task_id 和 run_id 查 `result.steps` 的 `input` 和 `output`。仅收到 ID 提示且用户没提到时无需查询。
-
-```json
-{"action":"create","request_id":"workflow-example","task":{"name":"用量日报示例","schedule_kind":"daily","schedule_value":"09:00","timezone":"Asia/Taipei","enabled":false,"program":{"runtime":"workflow","steps":[{"name":"统计","runtime":"python","timeout":30,"source":"print(42)"},{"name":"汇报","runtime":"ai","timeout":120,"prompt":"用示例数据 {{previous.result}} 写一行用量日报。"}]}}}
-```
-
-## 定时运行程序与读取结果
-
-Linux 需 bubblewrap，macOS 需 sandbox-exec，均需所选运行时。macOS 运行后清理临时目录，禁止直接管理宿主服务。仅按用户要求创建可信程序，需执行项目终端权限和本人目标会话写权限。支持项目 agent 和 Channels，不支持 Terminal。创建后执行项目和结果会话固定。结果在对话中独立展示，默认仅向后续输入附加 ID。示例默认暂停，手动验收后再启用。
-
-```json
-{"action":"create","request_id":"program-demo","task":{"name":"项目检查","schedule_kind":"interval","schedule_value":"15","timezone":"Asia/Taipei","enabled":false,"program":{"runtime":"python","source":"print('OK')","timeout":30,"display":"each","notify":"alerts","analyze":"never"}}}
-```
-
-Channels 用 `projects.list` 核对执行项目。设置 `program.execution_project_id`，保留当前会话。
-
-```json
-{"action":"create","request_id":"channel-demo","task":{"name":"渠道巡检","schedule_kind":"daily","schedule_value":"09:00","timezone":"Asia/Taipei","enabled":false,"program":{"runtime":"python","execution_project_id":"PROJECT_ID","source":"print('OK')"}}}
-```
-
-- 普通程序用 `program.timeout` 设置超时（1–3600 秒，默认 300）。runtime 可选 python、node、shell（Bash）。用 `script:"scripts/check.py"` 代替 source 运行项目文件。args 为字符串数组，cwd 和 interpreter 用项目相对路径，如 .venv/bin/python。程序可写项目文件、联网，不继承服务凭据。[程序调用平台 API](program-api.md) 按步骤设置 `platform_api:true`。同一任务不并发。更新需完整替换 program，执行方式及绑定固定。
-- display 省略或填 each。每次执行都保留记录。对话中同一任务连续执行时只展示最新一条，其他任务或对话会分隔记录。notify 可选 never、alerts、always。用户明确指定同步通知时再开启 channel_notify，将同一摘要加入已订阅本项目完成通知的渠道队列，不向渠道发送文件和原始日志。analyze 可选 never、alerts、signal（输出 trigger_agent 为 true）、always。prompt 是可选分析指令。通知和分析默认关闭。
-- 单程序也支持纯文本和可选富文本 JSON。示例 `{"version":1,"level":"warning","summary":"负载偏高","content":[{"type":"metrics","items":[{"label":"CPU","value":92,"unit":"%"}]}]}`。支持 text、markdown、code、log 的 text 字段，table 的 columns 与 rows，chart 的 labels 与 values，file 或 image 的工作目录相对 path。输出总计最多 64 KiB，每次最多 12 个附件、合计 8 MiB。
-- `run` 使用 task_id 和新的 request_id，程序返回 running 与 runId。用 `runs` 查近期运行状态，传 `run_id` 只读一次。成功表示退出码为零，业务异常看 level，分析派发看 analysis。`GET /api/scheduled-tasks/:id/runs` 支持 offset 翻页。按“刚才的结果”查询时先用 `GET /api/scheduled-tasks/program-results`，query.session_id 填当前 agent，按 published_at 和任务名定位。附件用带身份的 HTTP GET `/api/scheduled-tasks/:id/files/:runId/:index`，index 取内容项的 index。按任务保留最近 2000 次且总计不超过 64 MiB 的详情和附件。
-- 停止当前程序用 `POST /api/scheduled-tasks/:id/stop` 和 body.run_id，附 request_id。读回 stopped。409 时核对该次是否已结束，停止运行不会暂停后续计划。服务重启时，无法确认结果的程序和编排返回 unknown、result.interrupted=true。先用 scheduled_tasks.runs 传 task_id 和 run_id 核对回执与外部操作，禁止依据中断状态直接重发。
-- 外部操作需要跨服务重启等待回执时，单步 Python 或 Bash 内联 source 首行可写 `# agentmanager: resume`。用 `ctx = json.load(sys.stdin)` 读取 `run_id` 和 `resumed`。仅在 `if not ctx["resumed"]:` 下提交一次，随后按该 ID 等待最终回执。服务恢复时会从头运行同一脚本并传入 `resumed=true`，沿用原运行 ID、卡片和超时期限。脚本必须保证恢复分支只查结果。程序配置变化后不恢复。外部服务限制编号格式时，用原 run_id 派生稳定编号，同一轮只提交一次。手动停止不恢复。
+`write-scheduled-task` 复用 MCP 的 create、update 或 run 参数。核对 result.status 和运行 ID。

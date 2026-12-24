@@ -586,6 +586,10 @@ it('finds and pages account usage for a date range through MCP when full history
     // Run the same report from an isolated Python program without dispatching a model turn.
     const source = `import json, os, subprocess, sys
 payload = {"endpoint_id": "${endpoint_id}", "path_params": {"id": "native"}, "query": ${JSON.stringify(query)}}
+for denied in [{"endpoint_id":"POST /api/tasks","request_id":"blocked","body":{}},{"endpoint_id":"GET /api/settings"}]:
+    attempt = subprocess.run([sys.executable, os.environ["AGENT_MANAGER_PLATFORM_API"], "call-api"],
+                             input=json.dumps(denied), text=True, capture_output=True, timeout=5)
+    assert attempt.returncode != 0 and "403" in attempt.stderr, attempt.stderr
 total = 0
 while True:
     raw = subprocess.check_output([sys.executable, os.environ["AGENT_MANAGER_PLATFORM_API"], "call-api"],
@@ -599,7 +603,7 @@ quota = sum(sample["quota"] for sample in usage["quota_hours"])
 print(f"Daily usage: {total} tokens, {quota}% quota")`;
     const created = await app.inject({method:'POST',url:'/api/scheduled-tasks',headers:{cookie},payload:{
       name:'Daily usage', project_id:'fixture', target_type:'existing', target_session_id:'usage-tab',
-      enabled:false, program:{runtime:'python',platform_api:true,timeout:15,source},
+      enabled:false, program:{runtime:'python',platform_api:'read',timeout:15,source},
     }});
     expect(created.statusCode,created.body).toBe(200);
     const task = '/api/scheduled-tasks/' + created.json().task.id;
@@ -870,4 +874,18 @@ it('describes Claude Code system messages while restricting the bridge to local 
   const detail = await app.inject({ url, query: { endpoint_id }, headers });
   expect(detail.json().endpoint).toMatchObject({ access: 'internal', parameters: expect.stringContaining('inline system messages') });
   expect((await invocation({ endpoint_id, path_params: { providerId: 'fixture' }, body: {} })).statusCode).toBe(422);
+});
+
+it('discovers and checks a schedule in the sending agent without creating a run', async () => {
+  const endpoint_id = 'POST /api/scheduled-tasks/check';
+  const headers = {authorization:'Bearer '+memberToken};
+  const catalog = await app.inject({url:'/api/agent-docs/apis', query:{q:'检查定时任务配置'}, headers});
+  expect(catalog.json().endpoints[0].endpoint_id).toBe(endpoint_id);
+  const body = {name:'Preview', prompt:'check',schedule_kind:'once',schedule_value:'2099-02-03T08:15',timezone:'Asia/Taipei'};
+  const check = await invocation({endpoint_id, request_id:'preview-id',body});
+  expect(check.json()).toMatchObject({result:{status:'responded',data:{times:['2099-02-03T00:15:00.000Z']}}});
+  saveFeatureLimits('user_id',member.id,{scheduled_run:'read'});
+  const denied = await invocation({endpoint_id, request_id:'preview-denied',body});
+  expect([denied.statusCode,denied.json().result?.status_code]).toContain(403);
+  expect(getDb().prepare('SELECT id FROM scheduled_tasks').all()).toEqual([]);
 });

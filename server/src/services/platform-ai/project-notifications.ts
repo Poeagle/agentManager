@@ -220,8 +220,8 @@ function enqueueProjectNotice(
     .run(nanoid(16), rule.conversation_id, dedupe, content);
   getDb()
     .prepare(
-      `INSERT OR IGNORE INTO platform_ai_outbox (id,conversation_id,dedupe_key,content,destination_channel_id,reply_context)
-        VALUES (?,?,?,?,?,?)`,
+      `INSERT OR IGNORE INTO platform_ai_outbox (id,conversation_id,dedupe_key,content,destination_channel_id,reply_context,schedule_run_id)
+        VALUES (?,?,?,?,?,?,?)`,
     )
     .run(
       nanoid(16),
@@ -234,6 +234,7 @@ function enqueueProjectNotice(
         ...(personalId ? { personal_notification_id: personalId } : {}),
         ...(completion ? { completion } : {}),
       }),
+      key.startsWith('program:') ? key.slice(8) : null,
     );
 }
 

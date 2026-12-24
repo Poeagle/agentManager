@@ -1134,6 +1134,8 @@ it('manages several schedules on the current Channels session through the manage
   expect(await tabCall(create)).toEqual(first);
   expect((await app.inject({ url: base + '/scheduled-tasks', headers })).json().tasks.map((item: { id: string }) => item.id))
     .toEqual(expect.arrayContaining(ids));
+  const listed = (await app.inject({url:base+'/scheduled-tasks',headers})).json().tasks;
+  expect(listed).toContainEqual(expect.objectContaining({id:ids[0],missed_policy:'latest',latest_run:null}));
   expect((await app.inject({ url: base + '/scheduled-tasks?project_id=p', headers })).json().tasks).toEqual([]);
   expect((await app.inject({ url: base + '/scheduled-tasks/' + ids[0], headers: header('different-owner') })).statusCode).toBe(404);
   expect(await channelCall({ ...create, request_id: 'foreign-target', task: { ...task, target_session_id: 'different-owner' } }))
@@ -1312,7 +1314,11 @@ it.each(['dev-one', 'dev-two'])('runs the published schedule example and checks 
     const receipt = await invoke({ action: 'operation', request_id: args.request_id });
     expect(receipt.structuredContent).toEqual(created.structuredContent);
     expect((await invoke({ action: 'list' })).structuredContent?.tasks).toHaveLength(1);
-    const workflowExample=String(guide.structuredContent?.content).match(/\x60{3}json\n([^\n]*"workflow-example"[^\n]*)\n\x60{3}/);
+    expect(String(guide.structuredContent?.content)).toContain('workflow.md');
+    const flowGuide = await client.callTool({name:'skill',arguments:{
+      action:'read',source:'builtin',skill_id:'agent-docs',file:'references/workflow.md',
+    }});
+    const workflowExample=String(flowGuide.structuredContent?.content).match(/\x60{3}json\n([^\n]*"workflow-example"[^\n]*)\n\x60{3}/);
     expect(workflowExample).not.toBeNull();
     const workflow = JSON.parse(workflowExample![1]);
     expect(workflow.task.program).not.toHaveProperty('timeout');
@@ -4394,4 +4400,44 @@ it('reads and changes the dream schedule through the scoped memory tool',async()
     expect((await call({base_revision:0,dream_command:command})).structuredContent).toMatchObject({version:1,next:null});
     expect((await call({})).structuredContent).toMatchObject({settings:{time:'07:12'}});
   } finally {await clients.close();}
+});
+
+it('publishes independently usable action schemas for schedule receipts and lookup', async () => {
+  const clients = mcpClients(await app.listen({ host: '127.0.0.1', port: 0 }));
+  try {
+    const client = await clients.connect('dev-one');
+    for (const action of ['list','read','runs','run','operation']) {
+      const detail = await client.callTool({ name:'platform_api', arguments:{
+        action:'describe_tool',tool:'scheduled_tasks',tool_action:action,
+      } });
+      const validate = new AjvJsonSchemaValidator().getValidator(detail.structuredContent!.inputSchema as object);
+      expect(validate({action, ...(['read','runs','run'].includes(action) && {task_id:'example'}),
+        ...(['run','operation'].includes(action) && {request_id:'example'})}).valid).toBe(true);
+      expect(validate({action,extra:true}).valid).toBe(false);
+    }
+  } finally { await clients.close(); }
+});
+
+it('keeps schedule discovery on the requested object across Chinese word order', async () => {
+  for (const [q,expected] of [
+    ['定时任务暂停','PATCH /api/scheduled-tasks/:id'],['暂停定时任务','PATCH /api/scheduled-tasks/:id'],
+    ['停止正在运行的定时程序','POST /api/scheduled-tasks/:id/stop'],['停止定时程序','POST /api/scheduled-tasks/:id/stop'],
+    ['删除定时任务','DELETE /api/scheduled-tasks/:id'],
+  ]) {
+    const response = await app.inject({url:base+'/apis',query:{q},headers:header('dev-one')});
+    const ids = response.json().endpoints.map((e:{endpoint_id:string})=>e.endpoint_id);
+    expect.soft(ids[0],q).toBe(expected);
+    expect.soft(ids,q).not.toContain('DELETE /api/sessions/:id');
+  }
+});
+
+it('gives scheduled programs usable recovery guidance on an uncertain write', async () => {
+  const script = fileURLToPath(new URL('../src/data/agent-skills/agent-docs/scripts/platform_api.py', import.meta.url));
+  const {stderr} = await promisify(execFile)('python3',['-c',`
+import runpy,sys
+runpy.run_path(sys.argv[1])["report_unconfirmed"]("call-api", '{"endpoint_id":"POST /api/tasks","request_id":"example-42"}')
+`,script],{env:{...process.env,AGENT_MANAGER_COLLABORATION_SESSION:'sp1.test'}});
+  expect(stderr).toContain('example-42');
+  expect(stderr).toContain('目标 agent');
+  expect(stderr).not.toContain('请用 operation');
 });

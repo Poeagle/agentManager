@@ -36,21 +36,29 @@ export async function precedingScheduledInput(session:PromptContextSession&{id:s
   }
 }
 
-export function rememberInputSource(sessionId:string,clientId:string,source:{kind:string;label:string}) {
-  getDb().prepare('INSERT INTO conversation_input_sources(session_id,client_id,kind,label) VALUES(?,?,?,?)').run(sessionId,clientId,source.kind,source.label);
+export function rememberInputSource(sessionId:string,clientId:string,source:{kind:string;label:string},runId?:string) {
+  getDb().prepare('INSERT INTO conversation_input_sources(session_id,client_id,kind,label,schedule_run_id) VALUES(?,?,?,?,?)').run(sessionId,clientId,source.kind,source.label,runId??null);
+  if (runId) getDb().prepare('UPDATE scheduled_task_runs SET execution=? WHERE id=?')
+    .run(JSON.stringify({state:'unconfirmed',client_id:clientId}),runId);
 }
 // Capture the failed input before a replacement moves it into history.
 export function prepareScheduledInputContinuation(sessionId:string,sourceClients:Array<string|null>,clientId:string|null) {
   const sourceClient=sourceClients[0];
   if(!clientId||!sourceClient||sourceClients.some(id=>id!==sourceClient))return;
   const db=getDb();
-  const source=db.prepare("SELECT label FROM conversation_input_sources WHERE session_id=? AND client_id=? AND kind='scheduled'")
-    .get(sessionId,sourceClient) as {label:string}|undefined;
+  const source=db.prepare("SELECT label,schedule_run_id FROM conversation_input_sources WHERE session_id=? AND client_id=? AND kind='scheduled'")
+    .get(sessionId,sourceClient) as {label:string;schedule_run_id:string|null}|undefined;
   if(!source)return;
   return ()=>{
-    const recorded=db.prepare("INSERT OR IGNORE INTO conversation_input_sources(session_id,client_id,kind,label) VALUES(?,?,'scheduled',?)")
-      .run(sessionId,clientId,source.label);
+    const recorded=db.prepare("INSERT OR IGNORE INTO conversation_input_sources(session_id,client_id,kind,label,schedule_run_id) VALUES(?,?,'scheduled',?,?)")
+      .run(sessionId,clientId,source.label,source.schedule_run_id);
+    const prior = source.schedule_run_id && db.prepare('SELECT execution FROM scheduled_task_runs WHERE id=?')
+      .get(source.schedule_run_id) as {execution:string|null}|undefined;
+    if(recorded.changes && prior) db.prepare('UPDATE scheduled_task_runs SET execution=? WHERE id=?')
+      .run(JSON.stringify({state:'retrying',client_id:clientId}),source.schedule_run_id);
     if(recorded.changes)return ()=>{
+      if(prior) db.prepare("UPDATE scheduled_task_runs SET execution=? WHERE id=? AND json_extract(execution,'$.client_id')=?")
+        .run(prior.execution,source.schedule_run_id,clientId);
       db.prepare("DELETE FROM conversation_input_sources WHERE session_id=? AND client_id=? AND message_id IS NULL")
         .run(sessionId,clientId);
     };

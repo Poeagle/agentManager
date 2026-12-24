@@ -1,4 +1,4 @@
-export type ScheduleKind = 'interval' | 'daily' | 'weekly' | 'cron';
+export type ScheduleKind = 'interval' | 'daily' | 'weekly' | 'cron' | 'once';
 
 export interface DailyExecutionWindow {
   daily_start_time?: string | null;
@@ -31,6 +31,25 @@ function formatter(timezone: string): Intl.DateTimeFormat {
     formatterCache.set(timezone, value);
   }
   return value;
+}
+
+export function localScheduleTime(instant: string | number, timezone: string): string {
+  const parts: Record<string, string> = {};
+  for (const part of formatter(timezone).formatToParts(new Date(instant))) parts[part.type] = part.value;
+  return parts.year + '-' + parts.month + '-' + parts.day + 'T' + parts.hour + ':' + parts.minute;
+}
+
+/** Check both offsets around a clock change. Never silently shift a nonexistent local time. */
+export function scheduleInstant(value: string, timezone: string): string {
+  const wall = Date.parse(value + ':00Z');
+  if (/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(value) && Number.isFinite(wall)) {
+    for (const probe of [wall - 86400000, wall, wall + 86400000]) {
+      const offset = Date.parse(localScheduleTime(probe, timezone) + ':00Z') - probe;
+      const instant = wall - offset;
+      if (localScheduleTime(instant, timezone) === value) return new Date(instant).toISOString();
+    }
+  }
+  throw Error('请填写任务时区内有效的日期和时间');
 }
 
 export function isValidTimezone(timezone: string): boolean {
@@ -146,7 +165,7 @@ function findNextMinute(timezone: string, fromMs: number, matches: (parts: Retur
 // 40 HH:mm values plus a full weekday prefix fit the 256-character tool field.
 export const MAX_SCHEDULE_TIMES = 40;
 export const programTimeoutHelp = 'For runtime=workflow, set timeouts only at program.steps[].timeout. Omit program.timeout. Standalone programs use program.timeout. Values are 1–3600 seconds, default 300.';
-export const scheduleValueHelp = 'Interval minutes, five-field cron, daily 09:00,13:30,17:00 or weekly 1,3@09:00,13:30 (0 = Sunday). Use 1–40 unique HH:mm times, returned in ascending order.';
+export const scheduleValueHelp = 'Once YYYY-MM-DDTHH:mm in task timezone, interval minutes, five-field cron, daily 09:00,13:30,17:00 or weekly 1,3@09:00,13:30 (0 = Sunday). Use 1–40 unique HH:mm times, returned in ascending order.';
 
 export function parseCalendar(kind: 'daily' | 'weekly', value: string) {
   if (value.length > 256) throw new Error('执行计划过长');
@@ -164,6 +183,10 @@ export function parseCalendar(kind: 'daily' | 'weekly', value: string) {
 
 export function validateSchedule(kind: ScheduleKind, value: string, timezone: string): string {
   if (!isValidTimezone(timezone)) throw new Error('无效的时区');
+  if (kind === 'once') {
+    scheduleInstant(value, timezone);
+    return value;
+  }
   if (kind === 'interval') {
     const minutes = Number(value);
     if (!Number.isInteger(minutes) || minutes < 1 || minutes > 525_600) {
@@ -215,6 +238,11 @@ export function isWithinDailyWindow(window: DailyExecutionWindow, timezone: stri
 export function nextScheduledAt(kind: ScheduleKind, value: string, timezone: string, fromMs = Date.now(), window: DailyExecutionWindow = {}): string {
   const normalized = validateSchedule(kind, value, timezone);
   validateDailyWindow(kind, window);
+  if (kind === 'once') {
+    const instant = scheduleInstant(value, timezone);
+    if (Date.parse(instant) <= fromMs) throw Error('单次执行时间必须晚于当前时间');
+    return instant;
+  }
   if (kind === 'interval' && window.daily_start_time && window.daily_end_time) {
     const start = parseClock(window.daily_start_time);
     const end = parseClock(window.daily_end_time);

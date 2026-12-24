@@ -24,7 +24,7 @@ import {userHasPermission} from '../rbac.js';
 import {deniedFeature,featureLimits} from '../feature-permissions.js';
 import {assertLiveUser,claimMessage,enqueueNotice,formatTaskNotification,getConversation,trackTask,type Conversation,type InboxMessage,type TrackedTask} from './store.js';
 import {onInboxArrival,publishMessage,refreshConversation} from './live.js';
-import {subscribe,type Event as PlatformEvent} from '../event-store.js';
+import {broadcastEphemeral,subscribe,type Event as PlatformEvent} from '../event-store.js';
 import {getSession} from '../session-manager.js';
 import {nativeConversationId} from '../session-identity.js';
 import type {Notification} from '../notifications.js';
@@ -697,8 +697,11 @@ export class PlatformAiWorker {
         const key = createHash('sha256').update(JSON.stringify([assessment.status, assessment.summary.replace(/\s+/g, ' ').trim()])).digest('hex').slice(0, 24);
         const question = assessment.status === 'blocked' && assessment.evidence && !finalAnswer ? `\n\n### 需要你处理的内容\n\n${assessment.evidence}\n` : '';
         const body = finalAnswer || `${assessment.summary}${question}`;
-        enqueueNotice(task.conversation_id, `task:${task.id}:${key}`, formatTaskNotification(taskLocation(task), body),
+        const noticeKey = `task:${task.id}:${key}`;
+        enqueueNotice(task.conversation_id, noticeKey, formatTaskNotification(taskLocation(task), body),
           {notification_target:notificationReplyTarget(task.session_id,task.source_ref?'ref:'+task.source_ref:null),...(personalId?{personal_notification_id:personalId}:{}),...(completion?{completion}:{})});
+        if (task.source_ref) getDb().prepare('UPDATE platform_ai_outbox SET schedule_run_id=? WHERE dedupe_key=? AND EXISTS (SELECT 1 FROM platform_ai_schedule_receipts WHERE task_id=? AND run_id=?)')
+          .run(task.source_ref,noticeKey,task.id,task.source_ref);
       }
     })();
     if (notify) refreshConversation(task.conversation_id);
@@ -957,6 +960,11 @@ export class PlatformAiWorker {
         }catch{this.app.log.warn({notice_id:item.id},'Could not queue image failure notice');}
       }
     } finally {
+      if (item.schedule_run_id) {
+        const owner = getDb().prepare('SELECT t.user_id FROM scheduled_task_runs r JOIN scheduled_tasks t ON t.id=r.task_id WHERE r.id=?')
+          .get(item.schedule_run_id) as {user_id:string}|undefined;
+        if (owner) broadcastEphemeral({type:'scheduled-task.changed', data:{user_id:owner.user_id}});
+      }
       if (/^(project-notice|channel-handoff|channel-handoff-blocker|channel-handoff-batch|task|observation-error):/.test(item.dedupe_key))
         refreshConversation(item.conversation_id);
     }

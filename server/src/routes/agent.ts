@@ -129,7 +129,7 @@ export function validateExecuteRequest(value: unknown): { ok: true; request: Val
   };
 }
 
-const programApiHelp = 'Set platform_api:true only on a trusted standalone program or individual program step (default off). Run python3 "$AGENT_MANAGER_PLATFORM_API" call-api with JSON on stdin. The sandbox receives AGENT_MANAGER_COLLABORATION_URL and AGENT_MANAGER_COLLABORATION_SESSION for GET /apis and POST /invoke (Bearer, invoke=true JSON only). Each call checks current task owner permissions. Writes require request_id. Expires on step exit or stop. External API keys cannot delegate owner identity. ';
+const programApiHelp = 'Prefer platform_api:"read" for read-only reporting GET endpoints. Set platform_api:true only on a trusted standalone program or individual program step (default off). Run python3 "$AGENT_MANAGER_PLATFORM_API" call-api with JSON on stdin. The sandbox receives AGENT_MANAGER_COLLABORATION_URL and AGENT_MANAGER_COLLABORATION_SESSION for GET /apis and POST /invoke (Bearer, invoke=true JSON only). Each call checks current task owner permissions. Writes require request_id. Expires on step exit or stop. External API keys cannot delegate owner identity. ';
 
 /**
  * The single source of truth for the supported external Agent API surface.
@@ -142,7 +142,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.182.0',
+    version:'3.183.0',
     updatedAt:'2026-12-24',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -716,7 +716,7 @@ export function getAgentApiContract() {
         method: 'GET',
         path: '/api/scheduled-tasks?project_id=:projectId',
         keywords: ['查看定时任务列表', '查找计划任务', '列出定时任务'],
-        description: 'List the user’s project and Channels schedules. An optional project filter excludes Channels schedules. successful_runs counts accepted dispatches, including queued prompts, or successful program exits.',
+        description: 'List the user’s project and Channels schedules. An optional project filter excludes Channels schedules. successful_runs counts accepted dispatches, including queued prompts, or successful program exits. latest_run reports the most recent run ID, time, dispatch or program status and any observed execution state, business_level and channel deliveries.',
       },
       {
         category: 'Scheduled tasks',
@@ -728,7 +728,7 @@ export function getAgentApiContract() {
         response:{messages:'Up to 30 program results with task_id, id (run ID), trigger, scheduled_for, started_at, status, name, published_at, result, analysis',before:'Earlier page cursor or null'},
       },
       {
-        category:'Scheduled tasks',method:'POST',path:'/api/scheduled-tasks/:id/stop',keywords:['停止程序运行','终止定时脚本'],
+        category:'Scheduled tasks',method:'POST',path:'/api/scheduled-tasks/:id/stop',keywords:['停止定时程序','停止正在运行的定时程序','停止程序运行','终止定时脚本'],
         description:'Terminate the exact running program of an owned schedule. Does not pause future runs.',
         request:{run_id:{type:'string',required:true}},response:{ok:'Termination requested. Read the receipt until stopped.'},errors:{409:'No such active execution'},
       },
@@ -743,20 +743,21 @@ export function getAgentApiContract() {
         keywords: ['查看阶段日志','定时程序重启中断','按运行 ID 查询结果','查看定时任务最近运行记录', '定时任务运行历史', '计划任务执行记录', 'scheduled task run history'],
         description: 'List the latest 50 runs for one scheduled task owned by the logged-in user. For a program use run_id for structured result, stdout, stderr, analysis and exit code. Single program success means exit 0, independent of result.level. Workflow result.steps contains per-stage depends_on, status, timestamps, input (stdin or expanded prompt) and output with rendered blocks and logs. A failed stage fails the run even when a later report succeeds.',
         request:{run_id:{type:'string',required:false},offset:{type:'integer',required:false}},
-        response: { runs: 'For programs success means exit 0. A stopped program may indicate manual cancellation. On service restart only opted-in receipt collectors resume the same run. Unconfirmed program outcomes are unknown (result.interrupted=true), never automatically replayed. For Agent dispatch records, success means sent, queued means accepted for a later turn, and unknown means acceptance could not be confirmed. Agent completion is reported in the target conversation.' },
+        response: { runs: 'For programs success means exit 0. A stopped program may indicate manual cancellation. On service restart only opted-in receipt collectors resume the same run. Unconfirmed program outcomes are unknown (result.interrupted=true), never automatically replayed. For Agent dispatch records, success means sent, queued means accepted for a later turn, and unknown means acceptance could not be confirmed. Use execution.state and matching turn and message IDs to confirm a final answer. Missing evidence is unconfirmed. Program business_level is separate from exit status. deliveries lists channel outbox states, sent does not confirm receipt by a person.' },
       },
       {
         category: 'Scheduled tasks',
         method: 'POST',
         path: '/api/scheduled-tasks',
         keywords: ['定时任务编排','定时任务阶段超时','定时程序调用平台 API','自动注入用户身份','Python 用量日报','并行依赖','多阶段任务','程序执行后交给 AI','创建定时任务', '添加计划任务', '设置定时运行','每天多个时间点','每周多时间点','定时执行程序','定时运行 Python 脚本'],
-        description: 'Create a periodic task for an existing project agent, an existing Channels session, or a permitted new project agent.',
+        description: 'Create a one-time or periodic task for an existing project agent, an existing Channels session, or a permitted new project agent.',
         request: {
           project_id: { type: 'string | null', required: false, description: 'Required for project targets. Omit or pass null for an existing Channels session.' },
           name: { type: 'string', required: true },
           prompt: { type: 'string', required: false,description:'Required unless program is specified. For programs only used as analysis instructions.' },
           program:{type:'object',required:false,description:programApiHelp + programTimeoutHelp + ' Run Python, Node or Bash in a Linux bubblewrap or macOS sandbox-exec sandbox. Requires a writable owned project agent or Channels session and project terminal permission. For Channels, pass execution_project_id inside program. {runtime: python|node|shell, script?: project-relative path OR source?: inline code, cwd?, interpreter?, args?: string[], timeout?: 1..3600 seconds (300), display?: each (legacy settings ignored), notify?: never|alerts|always, channel_notify?: boolean (also enqueue summary for subscribed project channels), analyze?: never|alerts|signal|always}. Analysis off by default. For orchestration use {runtime:"workflow", steps:[{name:"Collect",runtime:"python",timeout:30,source:"import json; print(json.dumps({\\"count\\":42}))"},{name:"Report",runtime:"ai",timeout:120,prompt:"Summarize {{previous.result}}"}]}. Each step accepts timeout, when (success or always) and depends_on (earlier stage numbers starting at 1). Omit for previous, [] for independent, [1,2] to wait for both. Same-session AI turns are serialized. Intermediate program stdout and AI final answers must be JSON. A single input passes through unchanged. Joins key inputs by stage number. Scripts read stdin. A final step may report in Markdown. All keys and meanings are task-defined. Write diagnostics to stderr. AI accepts {{previous.status}} (success or failed), {{previous.result}} (whole JSON), {{previous.result.key}} (nested paths allowed, missing fields fail before dispatch), {{previous.summary}}, {{previous.output}}, {{task_id}} and {{run_id}}. Failure is retained across reporting steps.'},
-          schedule_kind: { type: 'interval | daily | weekly | cron', required: true },
+          schedule_kind: { type: 'interval | daily | weekly | cron | once', required: true },
+          missed_policy: { type:'latest | skip', required:false, description:'Catch up once (default) or skip when late by at least 60 seconds.' },
           schedule_value: { type: 'string', required: true, description: scheduleValueHelp },
           timezone: { type: 'IANA timezone string', required: true },
           target_type: { type: 'existing | new', required: true },
@@ -781,16 +782,24 @@ export function getAgentApiContract() {
         },
       },
       {
+        category:'Scheduled tasks', method:'POST', path:'/api/scheduled-tasks/check',
+        keywords:['检查定时任务配置','预检定时程序','定时任务试运行'],
+        description:'Validate a full schedule draft using creation fields, including target, permissions and program dependencies. No dispatch, notifications, save or run counters. For agent calls omit target to use sender. Pass request_id for generic POST.',
+        request:{body:{type:'ScheduledTaskInput',required:true,description:'Same JSON as POST /api/scheduled-tasks.'}},
+        response:{times:'Up to three UTC planned times in ISO format',checks:'Static checks and runtime limitations'},
+      },
+      {
         category: 'Scheduled tasks',
         method: 'PATCH',
         path: '/api/scheduled-tasks/:id',
-        keywords: ['修改定时任务阶段超时'],
+        keywords: ['定时任务暂停','暂停定时任务','恢复定时任务','修改定时任务阶段超时'],
         description: programApiHelp + programTimeoutHelp + ' ' + scheduleValueHelp + ' Update an owned scheduled task. Accepts any subset of the creation fields. Replace program in full. Execution type, execution_project_id and program binding are immutable. Enabled tasks cannot target a closed tab or a tab whose record is being deleted.',
       },
       {
         category: 'Scheduled tasks',
         method: 'DELETE',
         path: '/api/scheduled-tasks/:id',
+        keywords: ['删除定时任务','删除计划任务'],
         description: 'Delete a scheduled task owned by the logged-in user.',
       },
       {
@@ -963,13 +972,13 @@ export function getAgentApiContract() {
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/projects/:id',description:'Use projects.read or this agent-scoped endpoint to read an accessible project by ID.',
         response:{project:'Project id, name and description'},errors:{404:'Unknown or inaccessible project'}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/scheduled-tasks',keywords:['查看定时任务列表', '定时任务 下次执行'],
-        description:'Use scheduled_tasks.list or this agent-scoped endpoint to list owned Channels tasks and tasks in accessible projects.',
+        description:'Use scheduled_tasks.list or this agent-scoped endpoint to list owned Channels tasks and tasks in accessible projects. Includes missed_policy and latest_run. Read runs for execution details.',
         request:{project_id:{type:'string',required:false},q:{type:'string',required:false},limit:{type:'integer',required:false,default:20},offset:{type:'integer',required:false,default:0}},
         response:{tasks:'Task summaries with id, schedule, state and next_run_at. Channels tasks have project_id: null.',next_offset:'Offset for the next page or null'}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/scheduled-tasks/:id',description:'Use scheduled_tasks.read or this agent-scoped endpoint to inspect an owned Channels or accessible project task.',
         response:{task:'Full task settings and status'},errors:{404:'Unknown, foreign or inaccessible task'}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/scheduled-tasks/:id/runs',keywords:['定时任务重启恢复','查看定时任务最近运行记录', '定时任务运行历史', '计划任务执行记录', 'scheduled task run history'],
-        description:'Use scheduled_tasks.runs with task_id for the latest 50 runs of an owned task. Include run_id for a single result with stage outputs and logs.',
+        description:'Each run includes dispatch status, optional execution (state, client_id, turn_id, message_id), business_level and deliveries. Unknown stays unconfirmed. Use scheduled_tasks.runs with task_id for the latest 50 runs of an owned task. Include run_id for a single result with stage outputs and logs.',
         request:{run_id:{type:'string',required:false}},
         response:{runs:'Program success means exit 0. A stopped program may indicate manual cancellation. On service restart only opted-in receipt collectors resume the same run. Unconfirmed program outcomes are unknown (result.interrupted=true), never automatically replayed. Agent dispatch IDs, times and status. success means sent, queued means accepted for a later turn, and unknown means acceptance could not be confirmed.'},errors:{404:'Unknown, foreign or inaccessible task'}},
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/scheduled-tasks',keywords:['定时任务编排','定时任务阶段超时','定时程序调用平台 API','创建定时任务', '添加计划任务', '立即运行定时任务', '启停定时任务', '渠道会话 定时任务', '当前会话创建定时程序', 'macOS 定时程序', '渠道定时程序', '一个定时任务多个时间点', '每天执行多次', '每周多个时间点', 'Channels session schedule'],

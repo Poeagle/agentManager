@@ -89,6 +89,63 @@ describe('scheduled task API', () => {
     vi.restoreAllMocks();
   });
 
+  it('checks a full program draft without running, persisting or exposing other targets', async () => {
+    const base = await program({source:"print('ok')"});
+    const draft = {name:'Draft',project_id:'project-1',target_type:'existing',target_session_id:'monitor',
+      schedule_kind:'once',schedule_value:'2099-02-03T08:15',timezone:'Asia/Taipei',
+      program:{runtime:'python',source:"raise Exception('must not run')",platform_api:'read'}};
+    const check = (body:object,identity=cookie) => app.inject({method:'POST',url:'/api/scheduled-tasks/check',headers:{cookie:identity},payload:body});
+    const valid = await check(draft);
+    expect(valid.json()).toMatchObject({ok:true,times:['2099-02-03T00:15:00.000Z']});
+    expect((await check(draft,'agentmanager_session='+createAuthSession(otherId))).statusCode).toBe(400);
+    expect((await check({...draft,program:{runtime:'python',script:'absent.py'}})).statusCode).toBe(400);
+    expect((await check({...draft,program:{runtime:'workflow',steps:[{name:'bad',runtime:'ai',depends_on:[1],prompt:'bad'}]}})).statusCode).toBe(400);
+    expect((await check({...draft,program:{...draft.program,interpreter:'absent'}})).statusCode).toBe(400);
+    expect((await check({...draft,missed_policy:'bad'})).statusCode).toBe(400);
+    expect(getDb().prepare('SELECT id,successful_runs FROM scheduled_tasks').all()).toEqual([{id:base.id,successful_runs:0}]);
+    expect(getDb().prepare('SELECT id FROM scheduled_task_runs').all()).toEqual([]);
+  });
+
+  it.each(['skip','latest'])('consumes a one-shot schedule once under missed policy %s', async policy => {
+    const task = await program({source:"print('ok')"});
+    const changed = await app.inject({method:'PATCH',url:task.base,headers:{cookie},payload:{
+      schedule_kind:'once',schedule_value:'2099-02-03T08:15',timezone:'Asia/Taipei',enabled:true,missed_policy:policy}});
+    expect(changed.json().task).toMatchObject({next_run_at:'2099-02-03T00:15:00.000Z',missed_policy:policy});
+    const late = Date.parse('2099-02-03T00:17Z');
+    await tickScheduledTasks(late);
+    await vi.waitFor(()=>expect(scheduleBusy(task.id)).toBe(false));
+    await tickScheduledTasks(late+60000);
+    expect((await task.request('/runs')).json().runs).toMatchObject([{status:policy==='skip'?'skipped':'success'}]);
+    expect(getDb().prepare('SELECT enabled,next_run_at FROM scheduled_tasks WHERE id=?').get(task.id)).toEqual({enabled:0,next_run_at:null});
+  });
+
+  it.each(['claude','codex'])('keeps the final turn separate from queue acceptance on %s',async agent=>{
+    const task = await program({source:"print('ok')"},agent);
+    getDb().prepare("UPDATE scheduled_tasks SET program=NULL,prompt='review' WHERE id=?").run(task.id);
+    getDb().prepare("INSERT INTO scheduled_task_runs(id,task_id,trigger,scheduled_for,status,session_id) VALUES('run',?,'manual','now','queued','monitor')").run(task.id);
+    rememberInputSource('monitor','expected',{kind:'scheduled',label:'review'},'run');
+    const {ScheduledOutcomes} = await import('../src/services/scheduled-outcomes.js');
+    const observer = new ScheduledOutcomes();
+    const input = {role:'user' as const,client_id:'expected',id:'i',turn_id:'t',text:'review',timestamp:null,input_source:{kind:'scheduled' as const,label:'review'}};
+    const final = {role:'assistant' as const,id:'f',turn_id:'t',text:'done',timestamp:null,phase:'final' as const};
+    const read = async ()=>(await task.request('/runs')).json().runs[0];
+    observer.observe('monitor','thread',[input,{...final,turn_id:'unrelated'}],true);
+    expect(await read()).toMatchObject({status:'queued',execution:{state:'running'}});
+    observer.observe('monitor','thread',[{...final,phase:'error'}],true);
+    expect(await read()).toMatchObject({status:'queued',execution:{state:'failed'}});
+    const {prepareScheduledInputContinuation} = await import('../src/services/conversation-input-links.js');
+    const rollback = prepareScheduledInputContinuation('monitor',['expected'],'retry')!();
+    observer.observe('monitor','thread',[final],true);
+    expect(await read()).toMatchObject({execution:{state:'retrying',client_id:'retry'}});
+    rollback!();
+    expect(await read()).toMatchObject({execution:{state:'failed',client_id:'expected'}});
+    observer.observe('monitor','thread',[final],true);
+    observer.observe('monitor','thread',[input,{...final,id:'stale',phase:'error'}],true);
+    expect(await read()).toMatchObject({status:'queued',execution:{state:'completed',message_id:'f',turn_id:'t',input_id:'i'}});
+    const list = await app.inject({url:'/api/scheduled-tasks',headers:{cookie}});
+    expect(list.json().tasks[0].latest_run).toMatchObject({id:'run',status:'queued',state:'completed'});
+  });
+
   async function program(program: Record<string, unknown>, agent = 'claude') {
     getDb()
       .prepare(

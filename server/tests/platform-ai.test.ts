@@ -545,6 +545,7 @@ describe('project-wide automatic notifications', () => {
     for(let i=0;i<2;i++)programProjectNotices(member,'p','session-1','run-one','程序摘要');
     await checkAndDeliver();
     expect(notices()).toEqual([expect.objectContaining({status:'sent',content:expect.stringContaining('程序摘要')})]);
+    expect(getDb().prepare("SELECT status FROM platform_ai_outbox WHERE schedule_run_id='run-one'").all()).toEqual([{status:'sent'}]);
     expect(channelSession.readOrQueueChannelReport).not.toHaveBeenCalled();
     expect(fetchMock.mock.calls.filter(call=>String(call[0]).startsWith('https://model.example'))).toHaveLength(0);
     getDb().prepare('UPDATE platform_ai_project_notifications SET enabled=0 WHERE id=?').run(rule.id);

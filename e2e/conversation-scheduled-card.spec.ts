@@ -267,17 +267,22 @@ for (const agent of ['codex', 'claude']) {
       const create=page.getByRole('dialog',{name:'新建定时任务'});
       await create.getByLabel('任务名称').fill('自动检查');
       await create.getByLabel('执行方式').selectOption('program');
-      await create.getByRole('tab',{name:'任务编排'}).click();
+      await expect(create.getByRole('tab',{name:'任务编排'})).toHaveCount(0);
       await create.getByLabel('站内通知').selectOption('always');
       await create.getByLabel('程序来源').selectOption('source');
-      const access = create.getByRole('checkbox',{name:'允许调用平台 API'});
-      await expect(access).not.toBeChecked();
-      await access.check();
+      const access = create.getByLabel('平台 API');
+      await expect(access).toHaveValue('off');
+      await access.selectOption('read');
+      await expect(create.getByText(/仅可查询指定报表/)).toBeVisible();
+      await access.selectOption('write');
       for (const width of [1440,390]) {
         await page.setViewportSize({width,height:800});
         await expect(create.getByText(/按你的当前权限读写平台数据/)).toBeVisible();
         expect(await create.evaluate(el=>el.scrollWidth <= el.clientWidth+1)).toBe(true);
+        await access.selectOption('read');
+        await expect(create.getByText(/平台只读/)).toBeVisible();
         await create.screenshot({path:test.info().outputPath('platform-api-'+width+'.png')});
+        await access.selectOption('write');
       }
       await create.getByRole('button',{name:'编辑代码'}).click();
       await page.getByLabel('程序代码').fill(`import json, os, urllib.request
@@ -307,6 +312,8 @@ print(json.dumps({
 }, ensure_ascii=False))`);
       await page.getByRole('dialog',{name:'编辑代码'}).screenshot({path:test.info().outputPath('code.png')});
       await page.getByRole('button',{name:'应用',exact:true}).click();
+      await create.getByRole('button',{name:'检查配置'}).click();
+      await expect(create.getByText(/已检查目标、程序路径/)).toBeVisible();
       await create.getByRole('button',{name:'创建任务'}).click();
       await expect(schedules).toContainText('自动检查');
       await page.keyboard.press('Escape');

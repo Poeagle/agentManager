@@ -1,7 +1,7 @@
 import {useInfiniteQuery} from '@tanstack/react-query';
 import {api} from './api';
 import {parseCalendar} from '../../../server/src/shared/schedule';
-import type { ScheduledTask } from './api';
+import type { ScheduledTask, ScheduledTaskRun } from './api';
 
 
 export const DAYS = [
@@ -15,6 +15,7 @@ export const DAYS = [
 ];
 
 export function scheduleDescription(task: Pick<ScheduledTask, 'schedule_kind' | 'schedule_value' | 'timezone' | 'daily_start_time' | 'daily_end_time' | 'start_conditions' | 'daily_stop_conditions'>): string {
+  if (task.schedule_kind === 'once') return '仅一次 · ' + task.schedule_value.replace('T',' ');
   const start = task.start_conditions?.conditions;
   const stop = task.daily_stop_conditions?.conditions;
   if (task.schedule_kind === 'interval' && (start?.length || stop?.length)) {
@@ -76,4 +77,20 @@ export function useProgramMessages(session: string, enabled: boolean) {
     enabled,
     retry: false,
   });
+}
+
+export const executionLabels = {
+  unconfirmed:'执行待确认',running:'已开始执行',retrying:'等待重试',completed:'已收到最终答复',failed:'后续执行失败',
+};
+export function outcomeText(run: Pick<ScheduledTaskRun, 'status'|'business_level'|'execution'|'deliveries'|'observation'>) {
+  const labels:string[] = [];
+  if (run.execution && (run.execution.state !== 'unconfirmed' || (!run.observation && ['success','queued','unknown'].includes(run.status))))
+    labels.push(executionLabels[run.execution.state]);
+  else if(run.observation) labels.push(({reported_complete:'已报告完成',failed:'后续执行失败',blocked:'等待处理',running:'跟踪中'} as Record<string,string>)[run.observation] ?? '结果待确认');
+  if (run.business_level && run.status === 'success') labels.push(({warning:'业务预警',error:'业务异常',success:'业务通过',info:'业务未判定'} as Record<string,string>)[run.business_level]);
+  for (const state of new Set(run.deliveries)) {
+    const count = run.deliveries!.filter(item=>item===state).length;
+    labels.push('渠道'+(({sent:'已发送',pending:'排队中',sending:'发送中',failed:'发送失败',cancelled:'已取消'} as Record<string,string>)[state] ?? '待确认')+' × '+count);
+  }
+  return labels.filter(Boolean).join(' · ');
 }

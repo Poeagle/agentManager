@@ -1,6 +1,6 @@
 import {executionProject,programRoot,programSchema,validateProgram,stopProgram,type Program} from '../services/program-execution.js';
 import {programFeed} from '../services/program-results.js';
-import {scheduleBusy} from '../services/scheduled-task-runner.js';
+import {canExecuteSchedule,scheduleBusy} from '../services/scheduled-task-runner.js';
 import {assertEnvironmentUse} from '../services/agents/environment-access.js';
 import {readEngineModelsForEnvironment} from '../services/agents/codex/controls.js';
 import type {ModelPreference} from '../services/agents/types.js';
@@ -10,7 +10,7 @@ import {canScheduleChannelSession,targetSupportsQuota} from '../services/agents/
 import {FastifyPluginAsync} from 'fastify';
 import {nanoid} from 'nanoid';
 import {getDb} from '../db/index.js';
-import {userCanUseToolForProject,userOwnsProject} from '../auth.js';
+import {userCanUseSessionTool,userCanUseToolForProject,userOwnsProject} from '../auth.js';
 import {nextScheduledAt,parseClock,validateSchedule,validateDailyWindow,type ScheduleKind} from '../shared/schedule.js';
 import {flattenTaskConditions,parseTaskConditions,validateTaskConditions,type TaskConditionGroup} from '../services/scheduled-task-conditions.js';
 import {runScheduledTask,scheduledTasksChanged,type ScheduledInactivePolicy,type ScheduledNewMode,type ScheduledTargetType,type ScheduledTaskRow,} from '../services/scheduled-task-runner.js';
@@ -24,6 +24,7 @@ interface ScheduledTaskInput {
   name: string;
   prompt: string;
   schedule_kind: ScheduleKind;
+  missed_policy?: 'latest' | 'skip';
   schedule_value: string;
   timezone: string;
   target_type: ScheduledTargetType;
@@ -47,7 +48,7 @@ interface ScheduledTaskInput {
   enabled?: boolean;
 }
 
-const scheduleKinds = new Set(['interval', 'daily', 'weekly', 'cron']);
+const scheduleKinds = new Set(['interval', 'daily', 'weekly', 'cron', 'once']);
 const targetTypes = new Set(['existing', 'new']);
 const newModes = new Set(['session', 'terminal']);
 
@@ -55,6 +56,7 @@ const newModes = new Set(['session', 'terminal']);
 function validateRawInput(raw: unknown): string | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return '请求内容必须是对象';
   const value = raw as Record<string, unknown>;
+  if (value.missed_policy !== undefined && value.missed_policy !== 'latest' && value.missed_policy !== 'skip') return '错过计划策略无效';
   for (const key of ['name', 'prompt', 'schedule_kind', 'schedule_value', 'timezone', 'target_type', 'inactive_policy', 'condition_unmet_policy']) {
     if (value[key] !== undefined && typeof value[key] !== 'string') return `${key} 必须是字符串`;
   }
@@ -147,6 +149,7 @@ function normalizeInput(raw: Partial<ScheduledTaskInput>, base?: ScheduledTaskRo
     project_id: raw.project_id !== undefined ? raw.project_id : base?.project_id ?? null,
     name: raw.name ?? base?.name ?? '',
     prompt: raw.prompt ?? base?.prompt ?? '',
+    missed_policy: raw.missed_policy ?? base?.missed_policy ?? 'latest',
     schedule_kind: raw.schedule_kind ?? base?.schedule_kind ?? 'daily',
     schedule_value: raw.schedule_value ?? base?.schedule_value ?? '09:00',
     timezone: raw.timezone ?? base?.timezone ?? 'UTC',
@@ -187,6 +190,10 @@ function validateInput(userId: string, input: ScheduledTaskInput): string | null
   try {
     input.schedule_value = validateSchedule(input.schedule_kind, input.schedule_value, input.timezone);
     validateDailyWindow(input.schedule_kind, input);
+    if (input.enabled && input.schedule_kind === 'once') {
+      const at = nextScheduledAt('once', input.schedule_value, input.timezone);
+      if (input.stop_at && Date.parse(input.stop_at) <= Date.parse(at)) return '截止时间必须晚于单次执行时间';
+    }
     validateTaskConditions(input.start_conditions, input.timezone, 'start', input.target_type === 'existing');
     validateTaskConditions(input.daily_stop_conditions, input.timezone, 'stop', input.target_type === 'existing');
     if (!['wait', 'skip'].includes(input.condition_unmet_policy ?? 'wait')) throw new Error('请选择等待条件满足或跳过本次执行');
@@ -249,11 +256,27 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
       params.push(req.query.project_id);
     }
     const tasks = getDb().prepare(`
-      SELECT * FROM scheduled_tasks
-      WHERE user_id = ?${projectFilter}
+      SELECT *, (SELECT json_object('id',r.id,'status',r.status,'started_at',r.started_at,
+        'state',json_extract(r.execution,'$.state'),
+        'business_level',json_extract(p.result,'$.level'),
+        'deliveries',(SELECT json_group_array(o.status) FROM platform_ai_outbox o WHERE o.schedule_run_id=r.id))
+        FROM scheduled_task_runs r LEFT JOIN program_results p ON p.run_id=r.id WHERE r.task_id=scheduled_tasks.id
+        ORDER BY r.started_at DESC,r.rowid DESC LIMIT 1) AS latest
+      FROM scheduled_tasks WHERE user_id = ?${projectFilter}
       ORDER BY enabled DESC, next_run_at ASC, created_at DESC
-    `).all(...params) as ScheduledTaskRow[];
-    return { tasks: tasks.map(taskResponse) };
+    `).all(...params) as (ScheduledTaskRow & {latest:string|null})[];
+    return {tasks: tasks.map(({latest,...task}) => {
+      const latest_run = latest ? JSON.parse(latest) : null;
+      if (task.program && latest_run) {
+        try { programRoot(req.user!.id,task); }
+        catch {
+          // A task owner can lose access to the execution project after a run.
+          delete latest_run.business_level;
+          delete latest_run.deliveries;
+        }
+      }
+      return {...taskResponse(task), latest_run};
+    })};
   });
 
   app.get<{ Querystring: { session_id: string; before?: string } }>(
@@ -342,6 +365,9 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
       const runs = getDb()
         .prepare(
           `SELECT r.*,p.name,p.finished,p.analysis,
+        json_extract(p.result,'$.level') business_level,
+        (SELECT json_group_array(o.status) FROM platform_ai_outbox o WHERE o.schedule_run_id=r.id) deliveries,
+        (SELECT a.status FROM platform_ai_schedule_receipts x JOIN platform_ai_tasks a ON a.id=x.task_id WHERE x.run_id=r.id) observation,
         CASE WHEN @id IS NULL THEN json_extract(p.result,'$.summary') END summary,
         CASE WHEN @id IS NOT NULL THEN p.result END result,
         CASE WHEN @id IS NOT NULL THEN p.stdout END stdout,
@@ -350,16 +376,52 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
         WHERE r.task_id=@task AND (@id IS NULL OR r.id=@id)
         ORDER BY r.started_at DESC,r.rowid DESC LIMIT 50 OFFSET @offset`,
         )
-        .all({ id, task: task.id, offset }) as Array<{ error: string | null; result: string | null }>;
+        .all({ id, task: task.id, offset }) as Array<{ error: string | null; result: string | null; execution:string|null; deliveries:string }>;
       return {
         runs: runs.map((run) => ({
           ...run,
+          execution: run.execution ? JSON.parse(run.execution) : undefined,
+          deliveries: JSON.parse(run.deliveries),
           result: run.result ? JSON.parse(run.result) : undefined,
           error: dispatchReason(run.error),
         })),
       };
     },
   );
+
+  app.post<{ Body: ScheduledTaskInput }>('/scheduled-tasks/check', async (req,reply) => {
+    const invalid = validateRawInput(req.body);
+    if (invalid) return reply.code(400).send({error: invalid});
+    const draft = normalizeInput(req.body);
+    if (req.apiKeyGrants && usesPlatformApi(draft.program))
+      return reply.code(403).send({error:'API Key 不能为程序委托用户身份'});
+    const error = validateInput(req.user!.id, draft);
+    if (error) return reply.code(400).send({error});
+    if (!canExecuteSchedule(req.user!.id) || (draft.project_id && draft.target_type === 'existing' &&
+        !userCanUseSessionTool(req.user!.id,draft.target_session_id!,'','session','write')))
+      return reply.code(403).send({error:'当前用户没有执行定时任务的权限'});
+    const times: string[] = [];
+    let cursor = Date.now();
+    try {
+      for (let i = 0; i < (draft.schedule_kind === 'once' ? 1 : 3); i++) {
+        const time = nextScheduledAt(draft.schedule_kind, draft.schedule_value, draft.timezone, cursor, draft);
+        cursor = Date.parse(time);
+        if (draft.stop_at && cursor >= Date.parse(draft.stop_at)) break;
+        times.push(time);
+      }
+    } catch (e) { return reply.code(400).send({error:(e as Error).message}); }
+    const checks = [draft.program ? '已检查目标、程序路径、参数与阶段依赖' : '已检查目标权限和指令'];
+    if (draft.program) {
+      const grants = (draft.program.steps ?? [draft.program]).map(s => s.runtime === 'ai' ? undefined : s.platform_api);
+      checks.push(grants.includes(true) ? '平台 API 可按本人权限读写' : grants.includes('read') ? '平台 API 只读' : '平台 API 关闭');
+    }
+    const count = flattenTaskConditions(draft.start_conditions ?? null).length + flattenTaskConditions(draft.daily_stop_conditions ?? null).length;
+    if (count) checks.push('已校验 '+count+' 项触发与每日停止条件');
+    checks.push(draft.target_type === 'new' ? '每次新建 agent' : '结果保留在目标会话');
+    checks.push('未执行，实时权限、运行条件和结果需在触发时确认');
+    if (!times.length) checks.push('截止前没有计划时间');
+    return {ok:true, times, checks};
+  });
 
   app.post<{ Body: ScheduledTaskInput }>('/scheduled-tasks', async (req, reply) => {
     const rawError = validateRawInput(req.body);
@@ -381,8 +443,8 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
         id, user_id, project_id, name, prompt, schedule_kind, schedule_value, timezone,
         target_type, target_session_id, new_mode, new_cli_type, new_environment_id, new_model_preference,
         inactive_policy, stop_at, daily_stop_time, daily_stop_at, daily_start_time, daily_end_time, start_conditions, daily_stop_conditions, condition_unmet_policy, max_successful_runs, quota_remaining_below,
-        max_consecutive_failures, stop_on_target_unavailable, enabled, next_run_at, program
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        max_consecutive_failures, stop_on_target_unavailable, enabled, next_run_at, program, missed_policy
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
       req.user!.id,
@@ -412,7 +474,7 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
       input.max_consecutive_failures ?? null,
       input.target_type === 'existing' && input.stop_on_target_unavailable ? 1 : 0,
       input.enabled ? 1 : 0,
-      nextRun, input.program?JSON.stringify(input.program):null,
+      nextRun, input.program?JSON.stringify(input.program):null, input.missed_policy,
     );
     scheduledTasksChanged(req.user!.id);
     return { ok: true, task: taskResponse(taskForUser(id, req.user!.id)) };
@@ -457,7 +519,7 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
     const restartingStoppedTask = !!input.enabled && !current.enabled && !!current.stopped_at;
     getDb().prepare(`
       UPDATE scheduled_tasks SET
-        program = ?, project_id = ?, name = ?, prompt = ?, schedule_kind = ?, schedule_value = ?, timezone = ?,
+        missed_policy = ?, program = ?, project_id = ?, name = ?, prompt = ?, schedule_kind = ?, schedule_value = ?, timezone = ?,
         target_type = ?, target_session_id = ?, new_mode = ?, new_cli_type = ?, new_environment_id = ?, new_model_preference = ?,
         inactive_policy = ?, stop_at = ?, daily_stop_time = ?, daily_stop_at = ?, daily_start_time = ?, daily_end_time = ?,
         start_conditions = ?, daily_stop_conditions = ?, condition_unmet_policy = ?,
@@ -468,7 +530,7 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
         updated_at = datetime('now')
       WHERE id = ? AND user_id = ?
     `).run(
-      input.program?JSON.stringify(input.program):null, input.project_id,
+      input.missed_policy, input.program?JSON.stringify(input.program):null, input.project_id,
       input.name.trim(),
       input.prompt,
       input.schedule_kind,

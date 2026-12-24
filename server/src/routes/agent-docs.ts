@@ -67,7 +67,7 @@ const memoryOffset = z.strictObject({ offset: z.string().regex(/^\d{1,9}$/).tran
 const projectDirectoryQuery = z.strictObject(workspacePageFields);
 const scheduledDirectoryQuery = projectDirectoryQuery.extend({ project_id: tabId.optional() });
 
-interface Scope { source: Session; userId: string; projectId: string | null; privateKnowledgeAllowed?: boolean; messageId?: string; conversationId?: string }
+interface Scope { programReadOnly?:boolean; source: Session; userId: string; projectId: string | null; privateKnowledgeAllowed?: boolean; messageId?: string; conversationId?: string }
 type RequestScope = Scope | (PlatformConversationScope & { source?: undefined; projectId?: undefined });
 interface Handoff { id: string; target_tab_id: string; source_tab_id: string; source_label: string; request_id: string; reply_to: string | null; batch_id: string | null; status: string; preview: string; intent: string; result_replied: number; created_at: string; cursor: number }
 interface Operation { fingerprint: string; state: 'pending' | 'settled'; result: string | null }
@@ -85,9 +85,9 @@ function projectSummary({ id, name, description }: Project) {
 }
 
 function scheduledSummary({ id, project_id, name, enabled, schedule_kind, schedule_value, timezone, target_type,
-  target_session_id, next_run_at, last_run_at, last_status }: ScheduledTaskRow) {
+  target_session_id, next_run_at, last_run_at, last_status, missed_policy, latest_run }: ScheduledTaskRow & {latest_run?:unknown}) {
   return { id, project_id, name, enabled: !!enabled, schedule_kind, schedule_value, timezone, target_type,
-    target_session_id, next_run_at, last_run_at, last_status };
+    target_session_id, next_run_at, last_run_at, last_status, missed_policy, latest_run };
 }
 
 function accessibleTask(scope: Pick<Scope, 'userId'>, id: string) {
@@ -101,6 +101,15 @@ function canScheduleInTab(userId: string, projectId: string | null, target: Sess
   return userCanUseSessionTool(userId, target.id, agentForSession(target).descriptor.id, target.mode === 'terminal' ? 'terminal' : 'session', 'write');
 }
 
+// Explicitly opt in side-effect-free JSON reads. Some GET routes can restart services or refresh external state.
+const programReports = new Set([
+  'GET /api/codex/environments/:id/insights', 'GET /api/codex/balance-groups/:group/insights',
+  'GET /api/claude/environments/:id/insights',
+  'GET /api/projects', 'GET /api/projects/:id', 'GET /api/tasks',
+  'GET /api/sessions/:id/tab-usage', 'GET /api/sessions/:id/conversation/usage-report',
+  'GET /api/scheduled-tasks', 'GET /api/scheduled-tasks/:id/runs',
+]);
+
 function scopeFor(req: FastifyRequest): Scope | undefined {
   if (req.headers.authorization?.startsWith('Bearer sp1.')) {
     const route = req.routeOptions.url;
@@ -111,7 +120,7 @@ function scopeFor(req: FastifyRequest): Scope | undefined {
     if (!actor) return;
     const source = getSession(actor.sessionId);
     if (!source || source.created_by_user_id !== actor.userId) return;
-    return {source, userId: actor.userId, projectId: source.project_id, privateKnowledgeAllowed: false};
+    return {source, programReadOnly:actor.readOnly, userId: actor.userId, projectId: source.project_id, privateKnowledgeAllowed: false};
   }
   const source = authenticatedPlatformTab(req.headers.authorization, getSession);
   if (source) return { source, userId: source.created_by_user_id!, projectId: source.project_id, privateKnowledgeAllowed: privateKnowledgeAllowedForTab(source) };
@@ -895,17 +904,22 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const grants = effectivePermissions(readActor(req).userId);
       const limits = featureLimits(readActor(req).userId);
       const catalog_version = apiSearch.version;
+      const actor = readActor(req);
+      const allowed = (item:{endpoint_id:string}) =>
+        !('programReadOnly' in actor && actor.programReadOnly) || programReports.has(item.endpoint_id);
       if ('q' in query.data) {
         const { q, limit, method } = query.data;
-        return { catalog_version, endpoints: apiSearch.search(q, grants, limit, method, limits) };
+        return { catalog_version, endpoints: apiSearch.search(q, grants, limit, method, limits, allowed) };
       }
       const endpoint = apiSearch.describe(query.data.endpoint_id, grants, limits);
-      return endpoint ? { catalog_version, endpoint } : reply.code(404).send({ error: '当前身份下找不到该接口' });
+      return endpoint && allowed(endpoint) ? { catalog_version, endpoint } : reply.code(404).send({ error: '当前身份下找不到该接口' });
     });
 
     scoped.post('/invoke', { bodyLimit: 384 * 1024 }, async (req, reply) => {
       // Do not honor a request body that arrived after the program stopped or lost access.
-      if (req.headers.authorization?.startsWith('Bearer sp1.') && !scopeFor(req))
+      const token = req.headers.authorization;
+      const program = token?.startsWith('Bearer sp1.') ? scopeFor(req) : undefined;
+      if (token?.startsWith('Bearer sp1.') && !program)
         return reply.code(401).send({error:'定时程序身份已失效'});
       const parsed = platformInvocation.safeParse(req.body);
       if (!parsed.success) return reply.code(400).send({ error: '接口调用参数无效', fields: inputErrorFields(parsed.error) });
@@ -913,6 +927,8 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const endpoint = apiSearch.describe(input.endpoint_id, effectivePermissions(scope.userId), featureLimits(scope.userId));
       if (!endpoint) return reply.code(404).send({ error: '当前身份下找不到该接口' });
       if (!endpoint.invoke) return reply.code(422).send({ error: '此接口使用其专用入口' });
+      if (program?.programReadOnly && !programReports.has(endpoint.endpoint_id))
+        return reply.code(403).send({ error: '程序仅获准查询只读报表，当前接口不在授权范围内' });
       const writes = endpoint.method !== 'GET';
       if (writes && scope.source && channelReportPending(scope.source))
         return reply.code(403).send({error:'Agent 协作写权限不足'});
@@ -932,7 +948,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const query = new URLSearchParams(input.query).toString();
       if (query.length > 16384) return reply.code(400).send({ error: '接口查询参数过长', fields: ['query'] });
       const url = query ? `${path}?${query}` : path;
-      const body = endpoint.method === 'POST' && path === '/api/scheduled-tasks' && input.body
+      const body = endpoint.method === 'POST' && ['/api/scheduled-tasks','/api/scheduled-tasks/check'].includes(path) && input.body
         ? scheduleForSender(input.body, scope.source?.id ?? (scope.conversationId ? getConversation(scope.conversationId)?.session_id : undefined))
         : input.body;
       const call = () => platformApi(app, scope.userId, endpoint.method, url, body, endpoint.endpoint_id);

@@ -678,6 +678,11 @@ function runMigrations(): void {
     migrateSessionStatistics(db, current < 31, current < 40);
     if (current < 37) migrateScheduledTaskProjectScope();
     addColumn('scheduled_tasks','program','TEXT');
+    addColumn('scheduled_tasks','missed_policy',"TEXT NOT NULL DEFAULT 'latest'");
+    addColumn('scheduled_task_runs','execution','TEXT');
+    addColumn('platform_ai_outbox','schedule_run_id','TEXT');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_schedule_delivery ON platform_ai_outbox(schedule_run_id) WHERE schedule_run_id IS NOT NULL');
+    addColumn('conversation_input_sources','schedule_run_id','TEXT');
     db.exec(`
       CREATE TABLE IF NOT EXISTS program_results (
         run_id TEXT PRIMARY KEY REFERENCES scheduled_task_runs(id) ON DELETE CASCADE,

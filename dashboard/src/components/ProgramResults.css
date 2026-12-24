@@ -34,15 +34,6 @@
   width: 100%;
   min-width: 0;
 }
-.program-editor .program-api-access {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-}
-.program-editor .program-api-access input {
-  width: auto;
-}
 .program-editor textarea {
   font-family: monospace;
   resize: vertical;

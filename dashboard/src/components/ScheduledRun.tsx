@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type ScheduledTask } from '../lib/api';
-import { formatScheduledDate, programLabels } from '../lib/scheduled-tasks';
+import { executionLabels, formatScheduledDate, programLabels, outcomeText } from '../lib/scheduled-tasks';
 
 export function useRunSchedule(setFormError: (message: string) => void) {
   const queryClient = useQueryClient();
@@ -27,20 +27,27 @@ export function useRunSchedule(setFormError: (message: string) => void) {
 
 export function LastRun({ task, runId }: { task: ScheduledTask; runId?: string }) {
   if (runId) return <ScheduledRunReceipt taskId={task.id} runId={runId} program={!!task.program} />;
-  if (!task.last_status || !task.last_run_at) return null;
+  const latest = task.latest_run;
+  const status = latest?.status ?? task.last_status;
+  const time = latest?.started_at ?? task.last_run_at;
+  if (!status || !time) return null;
   const label = task.program
-    ? programLabels[task.last_status]
+    ? programLabels[status]
     : {
+        running: '派发中',
         success: '已发送',
         queued: '已排队',
         unknown: '待确认',
         failed: '派发失败',
         skipped: '已跳过',
         stopped: '已停止',
-      }[task.last_status];
+      }[status];
+  const detail = latest && outcomeText(latest);
   return (
     <p className="text-xs text-[var(--text-secondary)]">
-      上次 {formatScheduledDate(task.last_run_at, task.timezone)} · {label}
+      上次 {formatScheduledDate(time, task.timezone)} · {label}
+      {latest?.state && (latest.state !== 'unconfirmed' || ['success','queued','unknown'].includes(status)) && ' · '+executionLabels[latest.state]}
+      {detail && ' · '+detail}
     </p>
   );
 }
@@ -57,7 +64,9 @@ function ScheduledRunReceipt({ taskId, runId, program }: { taskId: string; runId
         : false;
     },
   });
-  const run = result.data?.runs.find((row) => row.id === runId);
+  const rows = result.data?.runs;
+  // Only replace a manual receipt when the ordered page proves a newer run exists.
+  const run = rows?.some(row=>row.id===runId) ? rows[0] : undefined;
   const status = result.error
     ? '暂时无法核对派发结果'
     : result.data && !run
@@ -77,6 +86,7 @@ function ScheduledRunReceipt({ taskId, runId, program }: { taskId: string; runId
   return (
     <p role="status" className="mt-1 text-xs" title={run?.error ?? undefined}>
       {status}
+      {run && outcomeText(run) && ' · '+outcomeText(run)}
       {run?.error && ` · ${run.error}`}
       {result.error && (
         <button type="button" className="ml-2 underline" onClick={() => void result.refetch()}>

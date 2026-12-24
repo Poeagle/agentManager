@@ -1214,7 +1214,6 @@ test('manages only the current Channels session schedules from its conversation 
     await edit.getByRole('button',{name:'添加时间'}).click();
     await edit.getByLabel('执行时间 2').fill('13:30');
     await expect(edit.getByText('接下来 3 次计划')).toBeVisible();
-    await edit.getByRole('tab',{name:'任务编排'}).click();
     await edit.getByRole('button',{name:'编辑提示词'}).click();
     await expect(page.getByRole('textbox', { name: '提示词' })).toHaveValue('检查渠道反馈并汇报结果');
     await page.getByRole('textbox', { name: '提示词' }).fill('检查渠道反馈并汇报修复结果');
@@ -1264,7 +1263,6 @@ test('manages only the current Channels session schedules from its conversation 
       await form.getByLabel('执行时间 ' + (i + 2)).fill(time);
     }
     await form.getByLabel('执行方式').selectOption('program');
-    await form.getByRole('tab',{name:'任务编排'}).click();
     await form.getByLabel('执行项目').selectOption(project.id);
     await form.getByLabel('程序来源').selectOption('source');
     await form.getByRole('button',{name:'编辑代码'}).click();
@@ -1330,7 +1328,6 @@ test('manages only the current Channels session schedules from its conversation 
       await expect(table.getByRole('button',{name:/查看脚本/})).toHaveCount(0);
       await expect(dialog.locator('header').getByRole('button',{name:'新建定时任务'})).toBeVisible();
       await table.getByRole('button',{name:'编辑 渠道程序检查'}).click();
-      await page.getByRole('tab',{name:'任务编排'}).click();
       await page.getByRole('button',{name:/查看脚本.*check.py/}).click();
       const reader = page.getByRole('dialog',{name:'脚本 · check.py'});
       await expect(reader.locator('pre')).toContainText('channel-only-result');

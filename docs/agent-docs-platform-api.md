@@ -51,7 +51,9 @@ agent 协作和近期进展、项目与平台记忆、Skill 目录与文件、�
 
 打开项目或 Channels agent 对话工具栏的「定时任务」，可查看当前 agent 的任务表格。每行可查看计划、最近结果和脚本。程序使用 Linux bubblewrap 或 macOS sandbox-exec 隔离。每天和每周可设置多个时间，示例见[定时程序](scheduled-programs.md)。具备写权限时可在弹窗内执行、复制、编辑、启用、停用或删除任务，保存后返回任务表格。agent 内编辑的投递目标固定为当前会话。已发送的定时输入显示为对话卡片。WebSocket 的 `scheduled-task.changed` 仅通知任务所有者刷新任务资料和运行记录。
 
-定时任务运行记录保存派发结果。`success` 表示已发送，`queued` 表示已进入后续队列，两者均计入成功派发次数。查看 Agent 执行结果时打开目标会话。
+定时任务运行记录保存派发结果。`success` 表示已发送，`queued` 表示已进入后续队列，两者均计入成功派发次数。原始派发与后续执行证据分开保留。按运行 ID 查看 `execution`（输入、轮次与最终消息标识）、平台 AI 的 `observation`、程序的 `business_level` 及渠道发送状态 `deliveries`。旧记录或暂时没有可靠关联时，回查目标会话，不推断已完成。
+
+`POST /api/scheduled-tasks/check` 校验完整草稿并预览计划时间，沿用创建时的目标规则和权限。通用 POST 带独立请求 ID。参见[定时任务](../server/src/data/agent-skills/agent-docs/references/scheduled-tasks.md)及[恢复路径](../server/src/data/agent-skills/agent-docs/references/run-results.md)。
 
 开始条件「目标 agent 空闲」在托管会话中读取 Agent 运行状态，在有状态追踪器的终端会话中沿用终端状态。目标正在执行、等待交互或有已知待处理输入时，空闲条件不成立。状态无法确认时暂缓派发，按该任务的跳过或等待配置处理，并在任务详情中说明原因。
 
@@ -118,7 +120,7 @@ agent 创建者和管理员可在其现有权限范围内管理链接。工具�
 | `call-transport` 或 `call-socket` | 文件和事件流直接走网页使用的 HTTP 或 WebSocket 协议。敏感 HTTP 结果由客户端写入私有文件。 |
 | 用户交互与运行时事件 | 目录记录初次设置、网页登录与退出以及运行时签名回调各自的入口。 |
 
-[定时程序](scheduled-programs.md#用任务所有者身份访问平台)可按程序步骤开启 `platform_api`。服务端只在运行期间维护该步骤的随机凭据与任务归属关系，仅在回环地址的 `GET /api/agent-docs/apis` 和 `POST /api/agent-docs/invoke` 接受。每次从任务归属确定用户，复查 Agent API、定时任务、项目终端、目标会话和实际接口权限。恢复执行时重新签发。原有受管 agent 凭据、浏览器凭据和数据库均不注入沙箱。
+[定时程序](scheduled-programs.md#用任务所有者身份访问平台)可按程序步骤选择 `platform_api`，默认关闭，`read` 只允许明确列出的报表和项目查询，`true` 按本人权限读写。服务端只在运行期间维护该步骤的随机凭据与任务归属关系，仅在回环地址的 `GET /api/agent-docs/apis` 和 `POST /api/agent-docs/invoke` 接受。每次从任务归属确定用户，复查 Agent API、定时任务、项目终端、目标会话和实际接口权限。恢复执行时重新签发。原有受管 agent 凭据、浏览器凭据和数据库均不注入沙箱。
 
 JSON 通用调用使用 Fastify 内部请求，把 agent 创建人的身份限定到一个目录接口。服务端执行真实路由的用户和资源校验，调用无需创建临时登录记录。直接传输仅接受本机受管 agent 凭据，核对目录中的方法和路由模板。长连接重新确认来源 agent 权限，授权撤销会关闭连接。`agent_api:read` 是受管 agent 凭据的基础权限。具体操作沿用网页路由本身需要的权限。
 

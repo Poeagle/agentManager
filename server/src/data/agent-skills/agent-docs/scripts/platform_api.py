@@ -49,7 +49,7 @@ def parse_args():
     schedule_help = (
         "Read a create (prompt or program), update or run JSON request from stdin. "
         "Omit target to use the sender. Set program.execution_project_id for Channels programs. "
-        "For trusted code only, set platform_api=true per program or program step to use JSON APIs as the task owner. "
+        "Use POST /api/scheduled-tasks/check via call-api for a draft. Once: YYYY-MM-DDTHH:mm in task timezone. missed_policy: latest or skip. For trusted code only, use platform_api=read for reports or set platform_api=true per program or program step to use JSON APIs as the task owner. "
         "For workflow create/update, omit program.timeout and set program.steps[].timeout per step. "
         "Daily schedule_value: 09:00,13:30,17:00. Weekly: 1,3@09:00,13:30"
     )
@@ -537,6 +537,11 @@ def report_unconfirmed(command, body):
         message = "批量结果待确认。请逐项核对原请求的回执或目标状态。"
     elif command == "call-api" and re.match(r"^GET\s", json.loads(body)["endpoint_id"].lstrip(), re.IGNORECASE):
         message = "平台读取未完成，请重试读取。"
+    elif command == "call-api" and os.environ.get("AGENT_MANAGER_COLLABORATION_SESSION", "").startswith("sp1."):
+        request_id = json.loads(body).get("request_id", "")
+        if not isinstance(request_id, str) or not re.fullmatch(r"[\w-]{1,100}", request_id):
+            request_id = "请核对原请求编号"
+        message = f"提交结果待确认。请由原目标 agent 核对回执及业务结果，request_id={request_id}。不要自动重发。"
     else:
         message = "提交结果待确认。请用 operation 和原 request_id 查询回执。"
     print(message, file=sys.stderr)

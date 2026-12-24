@@ -12,7 +12,7 @@ import { TableActionButton } from './table/TableActions';
 import { ScheduleDialog } from './ScheduleDialog';
 import './ProgramResults.css';
 
-import { programLabels } from '../lib/scheduled-tasks';
+import { outcomeText, programLabels } from '../lib/scheduled-tasks';
 // Plain stdout and reports without a verdict default to info, even on exit 0.
 function businessUndetermined(status: ScheduledTaskRun['status'], level: string) {
   return status === 'success' && level === 'info';
@@ -196,6 +196,7 @@ export function ProgramHistory({ taskId, name, manage = true }: { taskId: string
           </button>
         )}
       </div>
+      {manage && <p className="text-xs text-[var(--text-secondary)]">立即执行会按已保存配置运行并计数，可能写入数据或发出通知。</p>}
       {run.error && <p role="alert">{run.error.message}</p>}
       <TableFrame
         label="定时任务执行记录"
@@ -268,6 +269,7 @@ function HistoryRow({ row, manage }: { row: ScheduledTaskRun; manage: boolean })
       <td>{trigger}</td>
       <td>
         <span data-state={row.status}>{programLabels[row.status]}</span>
+        {outcomeText(row) && <div className="text-xs">{outcomeText(row)}</div>}
         <small>{spent}</small>
       </td>
       <td>{spent}</td>
@@ -612,7 +614,7 @@ export function ProgramCard({
                     <TableActionButton
                       disabled={again.isPending || run.status === 'running'}
                       onClick={() => {
-                        if (window.confirm('按当前任务配置重新执行一次？'))
+                        if (window.confirm('按当前保存的配置重新执行并计数，可能重复写入或发送通知。继续吗？'))
                           again.mutate(undefined, { onSuccess: close });
                       }}
                     >

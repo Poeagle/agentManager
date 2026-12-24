@@ -20,7 +20,8 @@ import {
 
 const ACTIVE=new Set(['pending','launching','running','detached','released']);
 const MAX_WATCHES=512;
-type Watch={native:string;stop:()=>void;questions:Set<string>;interactions:Set<string>;seen:Set<string>;checkingOutcomes:Set<string>;running:boolean;completed:boolean;outcomes:Map<string,AgentMessage>;titleInputs:Map<string,AgentMessage>;turnInputs:Map<string,boolean>;archiveSignals:Set<string>;archivePending:Set<string>;archiving?:Promise<void>;endTimer?:ReturnType<typeof setTimeout>};
+import {ScheduledOutcomes} from './scheduled-outcomes.js';
+type Watch={schedule:ScheduledOutcomes;native:string;stop:()=>void;questions:Set<string>;interactions:Set<string>;seen:Set<string>;checkingOutcomes:Set<string>;running:boolean;completed:boolean;outcomes:Map<string,AgentMessage>;titleInputs:Map<string,AgentMessage>;turnInputs:Map<string,boolean>;archiveSignals:Set<string>;archivePending:Set<string>;archiving?:Promise<void>;endTimer?:ReturnType<typeof setTimeout>};
 
 /** Shared stream leases observe native events regardless of the selected tab. */
 export class NotificationObserver {
@@ -97,7 +98,7 @@ export class NotificationObserver {
     // A changed native identity makes old pending actions historical.
     const changed=getDb().prepare("UPDATE notifications SET state='resolved',updated_at=? WHERE session_id=? AND native_id!=? AND state!='info' AND state!='resolved'").run(new Date().toISOString(),id,native);
     if(changed.changes)notificationChanged(session.created_by_user_id);
-    const entry:Watch={native,stop:()=>{},questions:new Set(),interactions:new Set(),seen:new Set(),checkingOutcomes:new Set(),running:false,completed:false,outcomes:new Map(),titleInputs:new Map(),turnInputs:new Map(),archiveSignals:new Set(),archivePending:new Set()};
+    const entry:Watch={schedule:new ScheduledOutcomes(),native,stop:()=>{},questions:new Set(),interactions:new Set(),seen:new Set(),checkingOutcomes:new Set(),running:false,completed:false,outcomes:new Map(),titleInputs:new Map(),turnInputs:new Map(),archiveSignals:new Set(),archivePending:new Set()};
     this.watches.set(id,entry);
     const context=sessionAgentContext(session),stops:Array<()=>void>=[];
     try {
@@ -179,6 +180,7 @@ export class NotificationObserver {
   }
   private messages(session:NotificationSession,messages:AgentMessage[],entry:Watch,live=false,durable=false) {
     messages=linkConversationInputs(session.id,entry.native,messages);
+    entry.schedule.observe(session.id,entry.native,messages,durable);
     const reportTurns = new Set(messages.flatMap(message =>
       message.turn_id && message.input_source?.kind==='channel_report' ? [message.turn_id] : []));
     const outcomeInputs=new Map<string,boolean>();

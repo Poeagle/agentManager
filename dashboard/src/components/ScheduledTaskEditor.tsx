@@ -1,3 +1,5 @@
+import {localScheduleTime, scheduleInstant} from '../../../server/src/shared/schedule';
+import {outcomeText,scheduleDescription} from '../lib/scheduled-tasks';
 import { ScheduleTiming, scheduleValue, timingError, timingFromTask, type Timing } from './ScheduleTiming';
 import {ProgramEditor} from './ProgramEditor';
 import {ProgramHistory} from './ProgramResults';
@@ -115,16 +117,9 @@ function singleTimeBoundary(group: ScheduledConditionGroup) {
   return group.conditions.length === 1 && 'type' in item && item.type === 'time_after' ? item.value : null;
 }
 
-function isoToLocalInput(value: string | null | undefined): string {
-  if (!value) return '';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
-}
-
 function editorFromTask(task: ScheduledTask): EditorState {
   const stopConditions: StopCondition[] = [];
-  if (task.stop_at) stopConditions.push({ ...newStopCondition('absolute_time'), value: isoToLocalInput(task.stop_at) });
+  if (task.stop_at) stopConditions.push({ ...newStopCondition('absolute_time'), value: localScheduleTime(task.stop_at,task.timezone) });
   if (task.max_successful_runs) stopConditions.push({ ...newStopCondition('success_count'), value: task.max_successful_runs.toString() });
   if (task.max_consecutive_failures) stopConditions.push({ ...newStopCondition('failure_count'), value: task.max_consecutive_failures.toString() });
   if (task.quota_remaining_below) stopConditions.push({ ...newStopCondition('quota_floor'), value: task.quota_remaining_below.toString() });
@@ -224,6 +219,7 @@ export function ScheduledTaskEditor({
   const blockedTimes = !error && (editor.scheduleKind === 'daily' || editor.scheduleKind === 'weekly')
     ? editor.times.filter(time => time.length === 5 && ((after && time < after) || (before && time >= before)))
     : [];
+  const savedScripts = useRef<ScheduledProgram | undefined>(undefined);
   const savedWorkflow = useRef<ScheduledProgram | undefined>(undefined);
   const savedProgram = useRef<ScheduledProgram | undefined>(undefined);
   const promptButton = useRef<HTMLButtonElement>(null);
@@ -237,6 +233,17 @@ export function ScheduledTaskEditor({
   const executionRoot = channelTarget ? candidates.find(item => item.id === executionId)?.path
     : projectPath ?? projectMap.get(projectId ?? '')?.path;
   const usesAgent=!program||program.steps?.some(s=>s.runtime==='ai')||!!program.analyze&&program.analyze!=='never';
+  const stages = program?.steps ?? (program ? [program] : []);
+  const access = stages.map(stage=>stage.runtime==='ai'?undefined:stage.platform_api);
+  const label = program?.steps ? program.steps.length+' 步编排' : program ? {python:'Python',node:'Node.js',shell:'Bash',workflow:'编排'}[program.runtime] : 'Agent';
+  const summary = [
+    !error && scheduleDescription({schedule_kind:editor.scheduleKind,schedule_value:scheduleValue(editor),timezone:editor.timezone}),
+    editor.timezone,label,access.includes(true)?'平台读写':access.includes('read')?'平台只读':null,
+    program && (usesAgent ? program.steps ? '含 AI 阶段' : program.analyze==='always'?'每次 AI 分析':'按条件调用 AI' : '不调用 AI'),
+    editor.targetType==='new'?'每次新建 agent':boundSession?'当前 agent':tabNames.get(editor.targetSessionId),
+    editor.stopConditions.some(c=>c.type==='success_count') && '成功计数上限 '+editor.stopConditions.find(c=>c.type==='success_count')?.value,
+    program && (program.channel_notify && program.notify && program.notify!=='never'?'同步订阅渠道':'不向渠道同步'),
+  ].filter(Boolean).join(' · ');
   const [activeStage,selectStage]=useState(0);
   const selectedTargetSession = boundSession ?? sessions.find(session => session.id === editor.targetSessionId);
   const project=queryClient.getQueryData<{projects:import('../lib/api').Project[]}>(['projects'])?.projects.find(project=>project.id===projectId);
@@ -274,8 +281,25 @@ export function ScheduledTaskEditor({
     if (editor.id) void queryClient.invalidateQueries({queryKey:['scheduled-task-runs',editor.id],exact:true});
   };
 
+  // Preserve the absolute deadline, including seconds, until the user edits the local time.
+  const lastValidZone = useRef(initialEditor.timezone);
+  function changeTimezone(timezone:string) {
+    let stopConditions = editor.stopConditions;
+    try {
+      if (selectedTask?.stop_at) {
+        const previous = localScheduleTime(selectedTask.stop_at,lastValidZone.current);
+        const value = localScheduleTime(selectedTask.stop_at,timezone);
+        stopConditions = stopConditions.map(c => c.type === 'absolute_time' && c.value === previous ? {...c,value} : c);
+      }
+      lastValidZone.current = timezone;
+    } catch { /* The user may still be typing the zone name. */ }
+    setEditor({...editor, timezone, stopConditions});
+  }
+  const [checked,setChecked] = useState('');
+  useEffect(()=>setChecked(''),[editor,program,projectId]);
   const saveMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (check: boolean) => {
+      setChecked('');
       if (!channelTarget && (!projectId || projects && !projectMap.has(projectId))) throw new Error('请选择有权操作的项目');
       if (!editor.name.trim()) throw new Error('请输入任务名称');
       if (editor.targetType === 'existing' && !editor.targetSessionId) throw new Error('请选择目标 agent');
@@ -301,10 +325,9 @@ export function ScheduledTaskEditor({
       }
       let stopAt: string | null = null;
       if (conditions.has('absolute_time')) {
-        const date = new Date(conditions.get('absolute_time')!);
-        if (Number.isNaN(date.getTime())) throw new Error('截止时间无效');
-        stopAt = selectedTask?.stop_at && isoToLocalInput(selectedTask.stop_at) === conditions.get('absolute_time')
-          ? selectedTask.stop_at : date.toISOString();
+        const local = conditions.get('absolute_time')!;
+        stopAt = selectedTask?.stop_at && localScheduleTime(selectedTask.stop_at,editor.timezone) === local
+          ? selectedTask.stop_at : scheduleInstant(local, editor.timezone);
       }
       const stopOnTargetUnavailable = conditions.has('target_unavailable');
       if (stopOnTargetUnavailable && editor.targetType !== 'existing') throw new Error('目标不可用条件只能用于现有 agent');
@@ -318,6 +341,7 @@ export function ScheduledTaskEditor({
         ...(program?{program}:{}),
         prompt: usesAgent&&!program?.steps?editor.prompt:'',
         schedule_kind: editor.scheduleKind,
+        missed_policy:editor.missedPolicy,
         schedule_value: scheduleValue(editor),
         timezone: editor.timezone,
         inactive_policy: editor.inactivePolicy,
@@ -335,7 +359,7 @@ export function ScheduledTaskEditor({
       const stop = editor.dailyStopConditions.conditions.length ? editor.dailyStopConditions : null;
       const preserveWindow = source && !conditionsChanged.start && editor.scheduleKind === 'interval';
       const preserveStop = source && !conditionsChanged.stop;
-      if (boundSession && selectedTask) {
+      if (!check && boundSession && selectedTask) {
         return api.scheduledTasks.update(selectedTask.id, {
           ...settings,
           ...((conditionsChanged.start || (selectedTask.daily_start_time && !preserveWindow)) && { start_conditions: start, daily_start_time: null, daily_end_time: null }),
@@ -360,6 +384,14 @@ export function ScheduledTaskEditor({
         condition_unmet_policy: editor.conditionUnmetPolicy,
         enabled: editor.enabled,
       };
+      if (check) {
+        const {checks,times} = await api.scheduledTasks.check(payload);
+        const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        const preview = times.map(t=>formatScheduledDate(t,editor.timezone,true));
+        if (local && local !== editor.timezone && times.length) preview.push('首次对应本机 '+local+' '+formatScheduledDate(times[0],local,true));
+        setChecked([...checks, ...preview].join(' · '));
+        return;
+      }
       return editor.id
         ? api.scheduledTasks.update(editor.id, payload)
         : api.scheduledTasks.create(payload);
@@ -371,7 +403,9 @@ export function ScheduledTaskEditor({
       }
       requestAnimationFrame(() => document.getElementById(formId + '-error')?.focus());
     },
-    onSuccess: ({task}) => {
+    onSuccess: result => {
+      if (!result) return;
+      const {task}=result;
       queryClient.setQueriesData<{tasks:ScheduledTask[]}>({queryKey:['scheduled-tasks']}, old => old && ({
         tasks:old.tasks.map(row => row.id === task.id ? task : row),
       }));
@@ -432,7 +466,7 @@ export function ScheduledTaskEditor({
           </button>
         </div>}
       >
-        <ScheduleTabs formId={formId} tab={tab} setTab={setTab} hasRuns={!!selectedTask}/>
+        {(selectedTask || program?.steps) && <ScheduleTabs formId={formId} tab={tab} setTab={setTab} hasRuns={!!selectedTask} workflow={!!program?.steps}/>}
         {saveMutation.error && <p id={formId + '-error'} tabIndex={-1} role="alert" className="mb-3 text-xs text-[var(--error)]">{saveMutation.error.message}</p>}
         <form id={formId} className="schedule-editor" onInvalid={event => {
           const field=event.target as HTMLElement;
@@ -449,16 +483,21 @@ export function ScheduledTaskEditor({
             return;
           }
           if ((!program && !editor.prompt.trim()) || (program?.source !== undefined && !program.source.trim())) {
-            if(tab!=='workflow')flushSync(()=>setTab('workflow'));
+            if(tab!=='settings')flushSync(()=>setTab('settings'));
             const button = program ? event.currentTarget.querySelector<HTMLButtonElement>('[data-code-editor]') : promptButton.current;
             button?.focus();
             button?.click();
             return;
           }
-          saveMutation.mutate();
+          saveMutation.mutate((event.nativeEvent as SubmitEvent).submitter?.getAttribute('value')==='check');
         }}>
           <fieldset disabled={saveMutation.isPending} className="min-w-0">
-          <div role="tabpanel" id={`${formId}-settings`} aria-labelledby={`${formId}-settings-tab`} hidden={tab !== 'settings'}>
+          {tab !== 'runs' && <div className="schedule-summary">
+            <span>{summary}</span>
+            <button type="submit" value="check" className="shrink-0 text-[var(--accent)]" title="仅检查配置，不执行或计数">检查配置</button>
+            {checked && <p role="status" className="w-full">{checked}</p>}
+          </div>}
+          <div role={selectedTask||program?.steps?'tabpanel':undefined} id={`${formId}-settings`} aria-labelledby={selectedTask||program?.steps?`${formId}-settings-tab`:undefined} hidden={tab !== 'settings'}>
           <section aria-label="定时任务设置" className="min-w-0">
             <div className="compact-form">
               <div className="min-w-0 space-y-3">
@@ -469,15 +508,15 @@ export function ScheduledTaskEditor({
                   <input required ref={nameInput} value={editor.name} onChange={(event) => setEditor({ ...editor, name: event.target.value })} maxLength={120} placeholder="例如：每日代码巡检" className={fieldClass} style={fieldStyle} />
                 </label>
                 {boundSession?.mode!=='terminal' && <label className="w-40 space-y-1 text-xs">执行方式
-                  <select aria-label="执行方式" disabled={!!editor.id && (!source?.program || !!source.program.steps)} className={fieldClass} style={fieldStyle} value={program?.steps?'workflow':program?'program':'agent'}
+                  <select aria-label="执行方式" disabled={!!editor.id && (!source?.program || !!source.program.steps)} className={fieldClass} style={fieldStyle} value={program?.steps?(usesAgent?'workflow':'scripts'):program?'program':'agent'}
                     onChange={event=>{
                       const enabled=event.target.value!=='agent';
                       selectStage(0);
-                      if (program?.steps) savedWorkflow.current = program;
+                      if (program?.steps) (usesAgent ? savedWorkflow : savedScripts).current = program;
                       else if (program) savedProgram.current = program;
-                      setProgram(event.target.value==='workflow'?savedWorkflow.current ?? initialWorkflow(savedProgram.current):enabled ? savedProgram.current ?? {runtime:'python',script:'',timeout:300} : undefined);
+                      setProgram(event.target.value==='scripts'?savedScripts.current ?? initialWorkflow(savedProgram.current,true):event.target.value==='workflow'?savedWorkflow.current ?? initialWorkflow(savedProgram.current):enabled ? savedProgram.current ?? {runtime:'python',script:'',timeout:300} : undefined);
                       if(enabled)setEditor({...editor,targetType:'existing',targetSessionId:boundSession?.id??editor.targetSessionId,stopConditions:editor.stopConditions.filter(c=>c.type!=='quota_floor')});
-                    }}><option value="agent" disabled={!!editor.id}>Agent 执行</option><option value="program" disabled={(projectMap.get(projectId??'')??project)?.tool_access?.can_terminal===false}>程序执行</option><option value="workflow" disabled={(projectMap.get(projectId??'')??project)?.tool_access?.can_terminal===false}>任务编排</option></select>
+                    }}><option value="agent" disabled={!!editor.id}>Agent 执行</option><option value="program" disabled={(projectMap.get(projectId??'')??project)?.tool_access?.can_terminal===false}>程序执行</option><option value="workflow" disabled={(projectMap.get(projectId??'')??project)?.tool_access?.can_terminal===false}>程序 + AI 编排</option><option value="scripts" disabled={!!editor.id || (projectMap.get(projectId??'')??project)?.tool_access?.can_terminal===false}>纯程序编排</option></select>
                 </label>}
                 {projects && <label className="w-44 space-y-1 text-xs">
                   <span style={{ color: 'var(--text-secondary)' }}>所属项目</span>
@@ -486,7 +525,7 @@ export function ScheduledTaskEditor({
                     if (program) {
                       setProgram({ ...program, execution_project_id:undefined, script: program.source === undefined && !program.steps ? '' : undefined, cwd: undefined, interpreter: undefined });
                     }
-                    savedProgram.current = savedWorkflow.current = undefined;
+                    savedProgram.current = savedWorkflow.current = savedScripts.current = undefined;
                     setEditorProjectId(channel ? null : event.target.value);
                     setEditor(current => ({ ...current, targetType: channel ? 'existing' : current.targetType,
                       targetSessionId: '', newEnvironmentId: '', newModel: '', newProvider: '' }));
@@ -498,7 +537,7 @@ export function ScheduledTaskEditor({
                 </label>}
                 <label className="w-56 max-w-full space-y-1 text-xs">
                   <span style={{ color: 'var(--text-secondary)' }}>时区</span>
-                  <input value={editor.timezone} onChange={(event) => setEditor({ ...editor, timezone: event.target.value })} list={timezoneListId} className={fieldClass} style={fieldStyle} />
+                  <input value={editor.timezone} onChange={event=>changeTimezone(event.target.value)} list={timezoneListId} className={fieldClass} style={fieldStyle} />
                 </label>
 
                 {boundSession && program && usesAgent && inactivePolicyField}
@@ -563,7 +602,7 @@ export function ScheduledTaskEditor({
                 <div className="mb-3 flex items-center justify-between gap-3">
                   <div>
                     <h3 className="text-xs font-semibold">停止条件</h3>
-                    <p className="mt-0.5 text-[10px]" style={{ color: 'var(--text-muted)' }}>满足任意一条即停止任务，需手动重新启用。日期时间按浏览器本地时区填写。</p>
+                    <p className="mt-0.5 text-[10px]" style={{ color: 'var(--text-muted)' }}>满足任意一条即停止任务，需手动重新启用。日期时间按任务时区 {editor.timezone} 填写。</p>
                   </div>
                   <button type="button" onClick={addStopCondition} disabled={editor.stopConditions.length >= STOP_CONDITION_OPTIONS.length} className="flex shrink-0 items-center gap-1 rounded-md border px-2.5 py-1.5 text-[11px] font-medium disabled:cursor-not-allowed disabled:opacity-40" style={{ borderColor: 'color-mix(in srgb, var(--accent) 45%, var(--border))', color: 'var(--accent)', background: 'color-mix(in srgb, var(--accent) 7%, transparent)' }}>
                     <Plus className="h-3.5 w-3.5" />添加停止条件
@@ -611,7 +650,7 @@ export function ScheduledTaskEditor({
 
           </section>
           </div>
-          <div role="tabpanel" id={`${formId}-workflow`} aria-labelledby={`${formId}-workflow-tab`} hidden={tab !== 'workflow'}>
+          <div className="mt-3" role={program?.steps?'tabpanel':undefined} id={program?.steps?`${formId}-workflow`:undefined} aria-labelledby={program?.steps?`${formId}-workflow-tab`:undefined} hidden={tab !== (program?.steps?'workflow':'settings')}>
             <div className="compact-form space-y-3">
             {program?.steps && source?.program?.analyze && source.program.analyze!=='never' && (
               <p className="text-xs text-[var(--text-secondary)]">保存后由 AI 阶段接替原来的自动分析。请在阶段中确认触发条件和提示词。</p>
@@ -642,11 +681,11 @@ export function ScheduledTaskEditor({
   </ScheduleDialog>;
 }
 
-function initialWorkflow(program?:ScheduledProgram):ScheduledProgram {
+function initialWorkflow(program?:ScheduledProgram, scriptsOnly=false):ScheduledProgram {
   const {runtime,script,source,timeout,args,cwd,interpreter,platform_api,execution_project_id,notify,channel_notify} = program ?? {runtime:'python',script:''};
   return {runtime:'workflow',execution_project_id,notify,channel_notify,steps:[
     {name:'执行程序',runtime:runtime==='workflow'?'python':runtime,script,source,timeout,args,cwd,interpreter,platform_api},
-    {name:'生成报告',runtime:'ai',prompt:'根据上一步状态 {{previous.status}} 和结果 {{previous.result}}，用 Markdown 汇报执行结论、关键数据及未完成事项。'}
+    scriptsOnly?{name:'处理结果',runtime:'python',source:'import sys\nprint(sys.stdin.read())'}:{name:'生成报告',runtime:'ai',prompt:'根据上一步状态 {{previous.status}} 和结果 {{previous.result}}，用 Markdown 汇报执行结论、关键数据及未完成事项。'}
   ]};
 }
 
@@ -655,15 +694,17 @@ export function ScheduleTabs({
   tab,
   setTab,
   hasRuns = true,
+  workflow = true,
 }: {
   formId: string;
   tab: string;
   setTab: (tab: string) => void;
   hasRuns?: boolean;
+  workflow?: boolean;
 }) {
   const tabs = [
     { id: 'settings', label: '基本设置' },
-    { id: 'workflow', label: '任务编排' },
+    ...(workflow ? [{ id: 'workflow', label: '任务编排' }] : []),
     ...(hasRuns ? [{ id: 'runs', label: '执行记录' }] : []),
   ];
   return (
@@ -809,6 +850,7 @@ function DispatchHistory({
               }}
             >
               {scheduledTaskRunLabels[run.status]}
+              {outcomeText(run) && <div className="text-xs text-[var(--text-secondary)]">{outcomeText(run)}</div>}
             </td>
             <td className="truncate">
               {run.session_id
@@ -817,7 +859,12 @@ function DispatchHistory({
                   'agent'
                 : '—'}
             </td>
-            <td className="break-words leading-relaxed">{scheduledRunDetails(run)}</td>
+            <td className="break-words leading-relaxed">{scheduledRunDetails(run)}
+              <details><summary className="cursor-pointer">运行信息</summary>
+                <div>运行 ID · {run.id}</div>
+                {run.execution?.turn_id && <div>轮次 · {run.execution.turn_id}</div>}
+                {run.execution?.message_id && <div>结果消息 · {run.execution.message_id}</div>}
+              </details></td>
           </tr>
         ))}
       </DataTable>

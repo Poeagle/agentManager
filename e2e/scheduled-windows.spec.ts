@@ -54,7 +54,7 @@ test('aligns host telemetry and separates scheduled task display from daily wind
   await expect(prompt).toBeFocused();
   await prompt.fill('检查最新 JIRA BUG，继续当前修复工作。');
   await page.getByRole('button',{name:'应用',exact:true}).click();
-  await page.getByRole('tab',{name:'基本设置'}).click();
+  await expect(page.getByRole('button',{name:'编辑提示词'})).toBeVisible();
   await page.getByText('任务截止 · 无限制').click();
   await page.getByRole('button', { name: '添加停止条件' }).click();
   await page.getByLabel('停止条件 1', { exact: true }).selectOption({ label: '成功派发达到' });
@@ -107,7 +107,7 @@ test('aligns host telemetry and separates scheduled task display from daily wind
   await group.scrollIntoViewIfNeeded();
   expect(await group.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   await dialog.screenshot({ path: testInfo.outputPath('mobile.png') });
-  for (const name of ['基本设置', '任务编排', '执行记录']) {
+  for (const name of ['基本设置', '执行记录']) {
     await dialog.getByRole('tab', { name }).click();
     expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   }
@@ -115,7 +115,7 @@ test('aligns host telemetry and separates scheduled task display from daily wind
   await page.setViewportSize({ width: 900, height: 600 });
   await expect(dialog.getByText('目标 agent 正在执行')).toBeVisible();
   await dialog.screenshot({ path: testInfo.outputPath('runs.png') });
-  await dialog.getByRole('tab', { name: '任务编排' }).click();
+  await dialog.getByRole('tab', { name: '基本设置' }).click();
   await dialog.getByRole('button',{name:'编辑提示词'}).click();
   await expect(prompt).toHaveValue('检查最新 JIRA BUG，继续当前修复工作。');
   await page.keyboard.press('Escape');

@@ -557,6 +557,9 @@ export const api = {
       }),
   },
   scheduledTasks: {
+    check:(draft: ScheduledTaskInput)=>fetchJSON<{checks:string[];times:string[]}>('/scheduled-tasks/check',{
+      method:'POST',body:JSON.stringify(draft),
+    }),
     agentQuota:(projectId:string,agentId:string)=>fetchJSON<AgentQuotaResponse>(`/scheduled-tasks/agent-quota?project_id=${encodeURIComponent(projectId)}&agent_id=${encodeURIComponent(agentId)}`),
     list: (projectId?: string, signal?: AbortSignal) => {
       const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : '';
@@ -1048,7 +1051,7 @@ export interface Session {
   isPermission?: boolean;
 }
 
-export type ScheduleKind = 'interval' | 'daily' | 'weekly' | 'cron';
+export type ScheduleKind = import('../../../server/src/shared/schedule').ScheduleKind;
 export type ScheduledTargetType = 'existing' | 'new';
 export type ScheduledNewMode = 'session' | 'terminal';
 
@@ -1064,7 +1067,7 @@ export interface ScheduledConditionGroup {
 }
 
 export interface ScheduledProgram {
-  platform_api?:boolean;
+  platform_api?:boolean|'read';
   execution_project_id?:string;
   runtime:'python'|'node'|'shell'|'workflow';
   steps?:WorkflowStage[];
@@ -1105,6 +1108,7 @@ export interface ScheduledTaskInput {
   name: string;
   prompt: string;
   schedule_kind: ScheduleKind;
+  missed_policy?: 'latest'|'skip';
   schedule_value: string;
   timezone: string;
   target_type: ScheduledTargetType;
@@ -1142,6 +1146,7 @@ export interface ScheduledTask extends Omit<ScheduledTaskInput, 'enabled'> {
   last_quota_remaining: number | null;
   stopped_at: string | null;
   stop_reason: string | null;
+  latest_run?: {business_level?:string|null;deliveries?:string[];id:string;status:ScheduledTaskRun['status'];started_at:string;state:NonNullable<ScheduledTaskRun['execution']>['state']|null}|null;
   last_run_at: string | null;
   last_status: 'success' | 'queued' | 'unknown' | 'failed' | 'stopped' | 'skipped' | null;
   last_error: string | null;
@@ -1150,6 +1155,10 @@ export interface ScheduledTask extends Omit<ScheduledTaskInput, 'enabled'> {
 }
 
 export interface ScheduledTaskRun {
+  execution?:{state:'unconfirmed'|'running'|'retrying'|'completed'|'failed';client_id:string;native_id?:string;turn_id?:string;message_id?:string;input_id?:string};
+  deliveries?:string[];
+  observation?:string|null;
+  business_level?:string|null;
   name?:string;summary?:string;result?:ProgramResult;stdout?:string;stderr?:string;analysis?:string;finished?:string;
   id: string;
   task_id: string;

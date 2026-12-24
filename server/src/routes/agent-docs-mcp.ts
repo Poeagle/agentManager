@@ -561,7 +561,7 @@ function agentCapabilityRegistry(call: TabApi) {
     return project_id ? call('GET', `${root}/${project_id}`) : invalid('需要 project_id', ['project_id']);
   });
   register('scheduled_tasks', {
-    description: 'List, inspect or manage scheduled prompts and programs. Omit the target unless the user selects another agent. In Channels, program.execution_project_id selects the workspace without moving the task. Set platform_api=true on trusted programs or individual program steps for temporary owner access to JSON APIs. Change enabled with update to pause or resume. Use program.runtime=workflow and steps for sequential or parallel program and AI stages. Set depends_on for dependencies. Exchange task-defined JSON. Use runs with task_id and optional run_id for details, operation for a write receipt.',
+    description: 'List, inspect or manage scheduled prompts and programs. Omit the target unless the user selects another agent. In Channels, program.execution_project_id selects the workspace without moving the task. Use platform_api="read" for reports or set platform_api=true on trusted programs or individual program steps for temporary owner access to JSON APIs. Change enabled with update to pause or resume. Use program.runtime=workflow and steps for sequential or parallel program and AI stages. Set depends_on for dependencies. Exchange task-defined JSON. Use runs with task_id and optional run_id for details, operation for a write receipt.',
     inputSchema: scheduledTasks,
     annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
   }, ({ action, project_id, task_id, run_id, query, limit, offset, request_id, task }) => {
@@ -690,9 +690,25 @@ function toolInputSchema(tool: AgentCapability, channel = false, action?: string
   if (action) {
     const fields = tool.contract[action];
     const selected = Object.fromEntries([...fields.required, ...fields.optional].map(field => [field, properties[field]]));
-    const { $defs, definitions, ...base } = parameters;
-    // The schedule mutation's task field is the only deferred input that references definitions.
-    const schemaBase = Object.hasOwn(selected, 'task') ? parameters : base;
+    // Keep the transitive closure of local draft-7 references, including shared IDs.
+    const { definitions, ...schemaBase } = parameters;
+    if (definitions) {
+      const needed: Record<string, unknown> = {};
+      function visit(value: unknown) {
+        if (!value || typeof value !== 'object') return;
+        const ref = (value as { $ref?: string }).$ref;
+        if (ref?.startsWith('#/definitions/')) {
+          const key = ref.slice('#/definitions/'.length);
+          if (!Object.hasOwn(needed, key)) {
+            needed[key] = (definitions as Record<string, unknown>)[key];
+            visit(needed[key]);
+          }
+        }
+        Object.values(value).forEach(visit);
+      }
+      visit(selected);
+      if (Object.keys(needed).length) Object.assign(schemaBase, { definitions: needed });
+    }
     return { ...schemaBase, type:'object', required:['action', ...fields.required],
       properties:{action:{type:'string', const:action}, ...selected} };
   }

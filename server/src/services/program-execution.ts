@@ -8,6 +8,7 @@ import { userHasPermission } from './rbac.js';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import {
+  accessSync,
   mkdtempSync,
   rmSync,
   existsSync,
@@ -32,8 +33,8 @@ const pathField = z
   .max(1024)
   .regex(/^[^\0]+$/);
 const scriptSchema = z.strictObject({
-  platform_api: z.boolean().optional().describe(
-    'Enable only for trusted code. Inject temporary owner credentials for the platform JSON API catalog and invocation during this program or workflow step. Off by default.',
+  platform_api: z.union([z.boolean(), z.literal('read')]).optional().describe(
+    'Use read for report queries, true for owner read/write. Enable only for trusted code. Inject temporary owner credentials for the platform JSON API catalog and invocation during this program or workflow step. Off by default.',
   ),
   runtime: z.enum(['python', 'node', 'shell']),
   script: pathField.optional().describe('Project-relative script path. Use either script or source.'),
@@ -236,6 +237,14 @@ export function prepareProgram(root: string, config: Program) {
   const command = interpreter
     ? resolve(root, interpreter)
     : { python: 'python3', node: 'node', shell: 'bash' }[config.runtime];
+  try {
+    if (file) accessSync(file, constants.R_OK);
+    accessSync(cwd, constants.X_OK);
+    if (interpreter) {
+      if (!statSync(command).isFile()) throw Error();
+      accessSync(command, constants.X_OK);
+    }
+  } catch { throw Error('工作目录、脚本或解释器不可访问，请检查路径和权限'); }
   const args = file
     ? [file]
     : config.runtime === 'node'
@@ -533,13 +542,13 @@ function macProgram(root: string, { command, args }: Invocation, api: boolean) {
 }
 
 type ProgramOwner = ProgramTarget & { user_id: string };
-const programSessions = new Map<string, { task: ProgramOwner; root: string; expires: number }>();
+const programSessions = new Map<string, { task: ProgramOwner; root: string; readOnly: boolean; expires: number }>();
 
 // Never give a script a reusable agent credential. A grant lives only as long as its child process.
-function programConnection(task: ProgramOwner, root: string, timeout: number) {
+function programConnection(task: ProgramOwner, root: string, timeout: number, readOnly: boolean) {
   const token = 'sp1.' + randomBytes(32).toString('base64url');
   const host = serverConfig.host.includes(':') && serverConfig.host !== '::' ? '[::1]' : '127.0.0.1';
-  programSessions.set(token, { task, root, expires: Date.now() + timeout * 1000 });
+  programSessions.set(token, { task, root, readOnly, expires: Date.now() + timeout * 1000 });
   return {
     environment: {
       AGENT_MANAGER_PLATFORM_API: process.platform === 'darwin' ? apiClient : '/tmp/platform_api.py',
@@ -558,7 +567,7 @@ export function scheduledProgramActor(header: string) {
     if (task.target_session_id && userHasPermission(task.user_id, 'agent_api') &&
         !deniedFeature(featureLimits(task.user_id), ['scheduled', 'scheduled_run'], 'write') &&
         realpathSync(programRoot(task.user_id, task)) === root)
-      return { userId: task.user_id, sessionId: task.target_session_id };
+      return { userId: task.user_id, sessionId: task.target_session_id, readOnly: grant.readOnly };
   } catch {
     // Project, terminal, channel or session authorization changed while the child was running.
   }
@@ -583,7 +592,7 @@ export async function executeProgram(
   const mac = process.platform === 'darwin';
   if (config.platform_api && !owner) throw Error('缺少定时任务身份');
   const sandbox = mac ? macProgram(root, invocation, !!config.platform_api) : linuxProgram(root, invocation, !!config.platform_api);
-  const connection = config.platform_api && owner ? programConnection(owner, root, config.timeout ?? 300) : undefined;
+  const connection = config.platform_api && owner ? programConnection(owner, root, config.timeout ?? 300, config.platform_api === 'read') : undefined;
   const launch = () =>
     spawn(sandbox.executable, sandbox.args, {
       cwd: mac ? cwd : undefined,

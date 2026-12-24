@@ -99,7 +99,7 @@ export function ScheduledTasksPanel({
           <div>
             <h1 className="workspace-page-title text-base">定时任务</h1>
             <p className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
-              服务端按任务时区执行，浏览器关闭后仍生效。
+              服务端按任务时区执行，浏览器关闭后仍生效。暂停期间点「立即执行」也会真实运行并计数。
             </p>
           </div>
           <button

@@ -177,6 +177,15 @@ function ScriptEditor({
             <option value="source">在线编写</option>
           </select>
         </label>
+        <label>
+          平台 API
+          <select aria-label="平台 API" value={config.platform_api===true?'write':config.platform_api||'off'}
+            onChange={e=>set({platform_api:e.target.value==='write'?true:e.target.value==='read'?'read':undefined})}>
+            <option value="off">关闭</option>
+            <option value="read">只读查询</option>
+            <option value="write">按本人权限读写</option>
+          </select>
+        </label>
         {!inline && (
           <>
             <label className="grow">
@@ -232,17 +241,9 @@ function ScriptEditor({
         </div>
       )}
       {inline && <ScheduleText label="代码" code value={config.source ?? ''} change={(source) => set({ source })} />}
-      <label className="program-api-access">
-        <input
-          type="checkbox"
-          checked={config.platform_api ?? false}
-          onChange={(event) => set({ platform_api: event.target.checked || undefined })}
-        />
-        允许调用平台 API
-      </label>
-      {config.platform_api && (
-        <p>运行期间可按你的当前权限读写平台数据。仅对可信代码和依赖开启，尤其是其他人可修改的项目脚本。</p>
-      )}
+      {config.platform_api && <p>{config.platform_api==='read'
+        ? '仅可查询指定报表与项目数据。程序仍能联网和读写项目文件。'
+        : '运行期间可按你的当前权限读写平台数据。'}仅对可信代码和依赖开启，尤其是其他人可修改的项目脚本。</p>}
       <details>
         <summary>运行参数、工作目录与超时 · {config.timeout ?? 300} 秒</summary>
         <div>

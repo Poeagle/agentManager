@@ -11,6 +11,8 @@ import { DAYS, formatScheduledDate } from '../lib/scheduled-tasks';
 
 export interface Timing {
   scheduleKind: ScheduleKind;
+  once: string;
+  missedPolicy:'latest'|'skip';
   intervalMinutes: string;
   cron: string;
   weeklyDays: number[];
@@ -24,6 +26,8 @@ export function timingFromTask(task?: ScheduledTask): Timing {
   const calendar = kind === 'daily' || kind === 'weekly' ? parseCalendar(kind, value) : null;
   return {
     scheduleKind: kind,
+    once: kind === 'once' ? value : '',
+    missedPolicy:task?.missed_policy ?? 'latest',
     intervalMinutes: kind === 'interval' ? value : '60',
     cron: kind === 'cron' ? value : '0 9 * * 1-5',
     weeklyDays: calendar?.days.length ? calendar.days : [1, 2, 3, 4, 5],
@@ -37,7 +41,8 @@ function clockText(input: string) {
   return match ? match[1].padStart(2, '0') + ':' + match[2] : input;
 }
 
-export function scheduleValue({ scheduleKind, intervalMinutes, cron, weeklyDays, times }: Timing) {
+export function scheduleValue({ scheduleKind, once, intervalMinutes, cron, weeklyDays, times }: Timing) {
+  if (scheduleKind === 'once') return once;
   if (scheduleKind === 'interval') return intervalMinutes;
   if (scheduleKind === 'cron') return cron;
   return (
@@ -104,12 +109,16 @@ export function ScheduleTiming({
             value={kind}
             onChange={(e) => change({ scheduleKind: e.target.value as ScheduleKind })}
           >
+            <option value="once">仅一次</option>
             <option value="interval">按间隔</option>
             <option value="daily">每天</option>
             <option value="weekly">每周</option>
             <option value="cron">Cron</option>
           </select>
         </label>
+        {kind === 'once' && <label>执行日期时间
+          <input type="datetime-local" required value={value} onChange={e=>change({once:e.target.value})}/>
+        </label>}
         {kind === 'interval' && (
           <>
             <label className="inline-flex items-center gap-2">
@@ -140,6 +149,12 @@ export function ScheduleTiming({
             </div>
           </>
         )}
+        <label className="inline-flex items-center gap-2">错过计划
+          <select value={timing.missedPolicy} onChange={e=>change({missedPolicy:e.target.value as Timing['missedPolicy']})}>
+            <option value="latest">合并补跑一次</option>
+            <option value="skip">迟到满 1 分钟跳过</option>
+          </select>
+        </label>
         {kind === 'cron' && (
           <>
             <label className="inline-flex items-center gap-2">

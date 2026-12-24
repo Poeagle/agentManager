@@ -26,7 +26,7 @@ class Builtins(unittest.TestCase):
                 # The workflow guide documents runtime variables. Keep checking other placeholders.
                 if skill == GUIDE:
                     issues = [issue for issue in issues if not re.fullmatch(
-                        r"references/scheduled-tasks\.md:\d+: unfilled \{\{(?:previous\.(?:result(?:\.from)?|status|summary|output)|task_id|run_id)\}\}", issue
+                        r"references/workflow\.md:\d+: unfilled \{\{(?:previous\.(?:result(?:\.from)?|status|summary|output)|task_id|run_id)\}\}", issue
                     )]
                 # The scaffold has intentional placeholders. Its links must still resolve.
                 self.assertEqual([issue for issue in issues if not re.match(

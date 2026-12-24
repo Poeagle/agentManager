@@ -277,13 +277,16 @@ it('settles older stored results from a confirmed human reply while excluding pl
 });
 
 it('uses the nearest preceding input for each final in a mixed scheduled and manual conversation',()=>{
-  rememberInputSource('s','scheduler',{kind:'scheduled',label:'定时巡检'});
+  getDb().prepare("INSERT INTO scheduled_tasks(id,user_id,project_id,name,prompt,schedule_kind,schedule_value,target_type,target_session_id) VALUES('sched',?,'p','定时巡检','test','daily','09:00','existing','s')").run(owner);
+  getDb().prepare("INSERT INTO scheduled_task_runs(id,task_id,trigger,scheduled_for,status,session_id) VALUES('scheduled-run','sched','scheduled','now','queued','s')").run();
+  rememberInputSource('s','scheduler',{kind:'scheduled',label:'定时巡检'},'scheduled-run');
   const scheduled=message('scheduled-input',{role:'user',phase:undefined,client_id:'scheduler',text:'开始定时巡检'});
   const manual=message('manual-input',{role:'user',phase:undefined,text:'请补充核对这项'});
   const queued=message('queued-input',{role:'user',phase:undefined,queued:true,text:'下一轮'});
   const metadata=message('metadata',{role:'user',phase:undefined,text:'<task_notification>background</task_notification>'});
   history(runtime({last_turn_ended_at:now()}),[scheduled,queued,metadata,message('scheduled-final'),manual,message('manual-final')]);
   expect(stored('result').map(row=>row.source_id)).toEqual(['manual-final']);
+  expect(getDb().prepare("SELECT json_extract(execution,'$.message_id') AS answer FROM scheduled_task_runs WHERE id='scheduled-run'").get()).toEqual({answer:'scheduled-final'});
   history(runtime({last_turn_ended_at:now()}),[scheduled,message('scheduled-final')]);
   expect(stored('result').map(row=>row.source_id)).toEqual(['manual-final']);
   history(runtime(),[scheduled,message('schedule-error',{phase:'error',turn_id:'scheduled-turn'}),
