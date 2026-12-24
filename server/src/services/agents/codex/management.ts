@@ -40,7 +40,7 @@ import { displayEngineCommand, normalizeEngineArgs, normalizeEngineCommand } fro
 import { durableProcessCommand, processAlive, resolveUnixSocketPath, terminateDetachedProcess, waitForSocketReady } from './process-lifecycle.js';
 import { detectProviderProtocol } from './provider-probe.js';
 import { codexEngineBaseUrl, codexEngineUsesLocalBridge, isXaiResponsesHost } from './xai-responses.js';
-import { deriveAgentSecret } from '../management-store.js';
+import { runtimeProviders, deriveAgentSecret } from '../management-store.js';
 
 const processes = new Map<string, { pid: number; startedAt: string }>();
 const startupErrors = new Map<string, string>();
@@ -221,7 +221,7 @@ function saveProviderApiKey(providerId: string, apiKey?: string): void {
 async function externalProviders(): Promise<AgentProviderState[]> {
   const stored = readAgentManagement('codex');
   const routes = configuredCodexEngines();
-  const known = new Set(stored.providers.map(provider => provider.id));
+  const known = new Set(runtimeProviders('codex').map(provider => provider.id));
   const discovered: StoredProvider[] = [];
   await Promise.all(stored.providers.map(provider => ensureManagedProviderCatalog(provider).catch(() => {})));
   for (const engine of routes.filter(item => item.provider && !known.has(item.provider))) {
@@ -232,9 +232,9 @@ async function externalProviders(): Promise<AgentProviderState[]> {
     discovered.push(provider); known.add(provider.id);
   }
   if (discovered.length) writeAgentManagement('codex', { ...stored, providers: [...stored.providers, ...discovered] });
-  return Promise.all(stored.providers.flatMap(provider => {
+  return Promise.all(runtimeProviders('codex').flatMap(provider => {
     const engine = routes.find(item => item.provider === provider.id);
-    if (!engine || provider.id === 'native') return [];
+    if (!engine || provider.id === 'native' || provider.kind === 'shared') return [];
     return [socketPid(engine.socket).then(pid => {
       const recovered = recoverRuntimeProviderState(provider.id);
       if (recovered) return {
@@ -785,6 +785,13 @@ function saveProviderModelSettings(fields:StoredProvider['fields'],prior:StoredP
   saveModelCapabilities(fields,prior?.fields,input.fields?.modelCapabilities,available);
   saveModelImageOverrides(fields,prior?.fields,input.fields?.modelImageOverrides,available);
   saveModelCapabilities(fields,prior?.fields,input.fields?.modelContextOverrides,available,'modelContextOverrides');
+}
+
+export async function ensureSharedEngine(id: string) {
+  const provider = runtimeProviders('codex').find(p => p.id === id && p.kind === 'shared' && p.enabled);
+  if (!provider) throw Object.assign(Error('共享 Provider 已停用'), {statusCode: 409});
+  if (!processes.has(id)) await ensureManagedProviderCatalog(provider);
+  await startProvider(provider, undefined, true);
 }
 
 function startProvider(provider: StoredProvider, report?: AgentOperationReporter, preserveRunning = false): Promise<void> {

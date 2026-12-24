@@ -420,7 +420,7 @@ export async function authHook(req: FastifyRequest, reply: FastifyReply) {
       req.routeOptions.url === '/api/skills/tab' || req.routeOptions.url === '/api/skills/tab/:source/:id') return;
   // Codex's local Chat Completions compatibility route validates its own
   // per-Provider capability and loopback peer before forwarding any request.
-  if (req.routeOptions.url?.startsWith('/api/codex-providers/')) return;
+  if (req.routeOptions.url?.startsWith('/api/codex-providers/') || req.routeOptions.url?.startsWith('/api/claude-providers/')) return;
 
   // Claude Code hooks POST events with no session cookie — allow ingest.
   // (Reads of /api/events still require login + owner filtering in the route.)

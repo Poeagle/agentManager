@@ -4,6 +4,8 @@ import { nativeCodexConnectionConfig, providerApiKey } from './management.js';
 import { grokSubscriptionUpstream, refreshGrokCredential } from './grok-subscription.js';
 import { providerApiUrl, providerErrorDetail } from './provider-probe.js';
 import { adaptXaiResponsesBody, createXaiRewriteState, isXaiResponsesHost, restoreXaiResponsesPayload, rewriteXaiEvent } from './xai-responses.js';
+import { claudeProviderApiKey } from '../claude/providers.js';
+import { responseToMessages, responsesToMessages, messagesResult, toCodexStream } from '../protocol-bridge.js';
 
 type JsonObject = Record<string, any>;
 
@@ -289,6 +291,50 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
     const authorization = request.headers.authorization ?? '';
     if (authorization !== `Bearer ${expected}`) return reply.code(401).send({ error: { message: 'Provider 代理凭证无效', type: 'authentication_error' } });
     const provider = readAgentManagement('codex').providers.find(item => item.id === providerId);
+    if (providerId.startsWith('_claude_')) {
+      const sourceId = providerId.slice(8);
+      const source = readAgentManagement('claude').providers.find(item => item.id === sourceId && item.enabled);
+      const apiKey = claudeProviderApiKey(sourceId);
+      if (!source || typeof source.fields.baseUrl !== 'string' || !apiKey) return reply.code(404).send({ error: { message: 'Claude Provider 不可用', type: 'invalid_request_error' } });
+      let body: JsonObject;
+      try {
+        if (!request.body || typeof request.body.model !== 'string' || (typeof request.body.input !== 'string' && !Array.isArray(request.body.input))) throw Error('Responses 请求无效');
+        body = responsesToMessages(request.body);
+      } catch (error) {
+        return reply.code(400).send({ error: { message: error instanceof Error ? error.message : 'Responses 请求无效', type: 'invalid_request_error' } });
+      }
+      const controller = new AbortController();
+      request.raw.socket.on('close', () => controller.abort());
+      reply.raw.once('close', () => { if (!reply.raw.writableEnded) controller.abort(); });
+      let timedOut = false;
+      const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, 120_000);
+      timeout.unref();
+      try {
+        const response = await fetch(providerApiUrl(String(source.fields.baseUrl), 'models').replace(/\/models$/, '/messages'), {
+          method: 'POST', headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json', accept: body.stream ? 'text/event-stream' : 'application/json' },
+          body: JSON.stringify(body), redirect: 'error', signal: controller.signal,
+        });
+        if (!response.ok) return reply.code(response.status).send({ error: { message: `Claude 上游请求失败 (${response.status})`, type: 'upstream_error' } });
+        if (body.stream) {
+          if (!response.body) return reply.code(502).send({ error: { message: 'Claude 上游未返回流', type: 'upstream_error' } });
+          reply.hijack();
+          reply.raw.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-transform', connection: 'keep-alive', 'x-accel-buffering': 'no' });
+          for await (const event of toCodexStream(response)) reply.raw.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+          reply.raw.end('data: [DONE]\n\n');
+          return reply;
+        }
+        return messagesResult(await response.json() as JsonObject);
+      } catch (error) {
+        if (controller.signal.aborted && !timedOut) return reply;
+        request.log.warn({ err: error, providerId }, 'Codex to Claude protocol bridge failed');
+        if (reply.raw.headersSent) {
+          reply.raw.write(`event: response.failed\ndata: ${JSON.stringify({ type: 'response.failed', response: { object: 'response', status: 'failed', error: { code: timedOut ? 'upstream_timeout' : 'upstream_error', message: timedOut ? 'Claude 上游请求超时' : 'Claude 上游请求失败' } } })}\n\n`);
+          reply.raw.end('data: [DONE]\n\n');
+          return reply;
+        }
+        return reply.code(timedOut ? 504 : 502).send({ error: { message: timedOut ? 'Claude 上游请求超时' : 'Claude 上游请求失败', type: 'upstream_error' } });
+      } finally { clearTimeout(timeout); }
+    }
     const storedEndpoint = typeof provider?.fields.baseUrl === 'string' ? provider.fields.baseUrl : '';
     const native = providerId === 'native'
       ? (() => { try { return nativeCodexConnectionConfig(); } catch { return null; } })()

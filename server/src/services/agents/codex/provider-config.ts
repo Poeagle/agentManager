@@ -1,6 +1,6 @@
 import { dirname, join } from 'path';
 import { config } from '../../../config.js';
-import { readAgentManagement } from '../management-store.js';
+import { runtimeProviders } from '../management-store.js';
 import type { CodexEngine } from './engine-context.js';
 
 const runtimeSockets = new Map<string, string>();
@@ -25,7 +25,7 @@ export function managedCodexEngines(): CodexEngine[] {
   // The native Provider runs on the Engine owned by ensureNativeCodexEngine().
   // Treating it as a stored-Provider Engine would spin up a second app-server
   // on a different socket and reintroduce a duplicate Provider entry.
-  return readAgentManagement('codex').providers
+  return runtimeProviders('codex')
     .filter(provider => provider.enabled && provider.id !== 'native')
     .map(provider => ({
       provider: provider.id,

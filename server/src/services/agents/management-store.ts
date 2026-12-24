@@ -61,7 +61,23 @@ export function deriveAgentSecret(scope: string): string {
 }
 
 /** Only a readable provider list can establish that a binding has been removed. */
+// Stored IDs start with a letter. Runtime aliases cannot shadow a saved provider.
+export function runtimeProviders(target: 'claude' | 'codex'): StoredProvider[] {
+  const source = target === 'claude' ? 'codex' : 'claude';
+  const shared = readAgentManagement(source).providers.flatMap(provider => {
+    const { baseUrl, models, defaultModel, modelCapabilities, modelRateVersions, modelImageOverrides } = provider.fields;
+    if (!baseUrl || !Array.isArray(models) || !models.length) return [];
+    if (source === 'codex' && provider.id === 'native' && provider.fields.authMode === 'account') return [];
+    return [{ id: `_${source}_${provider.id}`, name: provider.name, enabled: provider.enabled, kind: 'shared',
+      fields: { baseUrl, models, defaultModel, modelCapabilities, modelRateVersions, modelImageOverrides,
+        protocol: source === 'claude' ? 'anthropic_messages' : provider.fields.protocol } }];
+  });
+  return [...readAgentManagement(target).providers, ...shared];
+}
+
 export function providerRemoved(agentId: string, providerId: string): boolean {
+  if (agentId === 'claude' && providerId.startsWith('_codex_')) return providerRemoved('codex', providerId.slice(7));
+  if (agentId === 'codex' && providerId.startsWith('_claude_')) return providerRemoved('claude', providerId.slice(8));
   if (!providerId || providerId === 'native') return false;
   const row = getDb().prepare('SELECT value FROM settings WHERE key = ?').get(key(agentId)) as {value:string} | undefined;
   if (!row) return true;

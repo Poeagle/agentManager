@@ -25,6 +25,7 @@ import {userStateRoutes} from './user-state.js';
 import {scheduledTaskRoutes} from './scheduled-tasks.js';
 import {notificationRoutes} from './notifications.js';
 import {codexProviderProxyRoutes} from './codex-provider-proxy.js';
+import {protocolProxyRoutes} from './protocol-proxy.js';
 
 export async function registerApiWebsocket(app: FastifyInstance): Promise<void> {
   const existingListeners = app.server.listeners('upgrade');
@@ -45,7 +46,7 @@ export async function registerApiWebsocket(app: FastifyInstance): Promise<void> 
 }
 
 /** Explicit route inventory shared by startup and reachability checks. */
-export const apiRoutePlugins = {codexEnvironmentRoutes,authRoutes, userRoutes, rbacRoutes, eventRoutes, hooksRoutes, sessionRoutes, tabShareRoutes, taskRoutes, streamRoutes, projectRoutes, terminalRoutes, fileRoutes, gitRoutes, agentRoutes, agentDocsRoutes, sharedKnowledgeRoutes, settingsRoutes, promptEnhancerRoutes, platformAiRoutes, skillsRoutes, userStateRoutes, scheduledTaskRoutes,notificationRoutes,codexProviderProxyRoutes};
+export const apiRoutePlugins = {codexEnvironmentRoutes,authRoutes, userRoutes, rbacRoutes, eventRoutes, hooksRoutes, sessionRoutes, tabShareRoutes, taskRoutes, streamRoutes, projectRoutes, terminalRoutes, fileRoutes, gitRoutes, agentRoutes, agentDocsRoutes, sharedKnowledgeRoutes, settingsRoutes, promptEnhancerRoutes, platformAiRoutes, skillsRoutes, userStateRoutes, scheduledTaskRoutes,notificationRoutes,codexProviderProxyRoutes,protocolProxyRoutes};
 export async function registerApiRoutes(app:FastifyInstance):Promise<void> {
  for(const plugin of Object.values(apiRoutePlugins))await app.register(plugin,{prefix:'/api'});
 }

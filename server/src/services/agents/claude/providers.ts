@@ -1,3 +1,6 @@
+import { config } from '../../../config.js';
+import { deriveAgentSecret, runtimeProviders } from '../management-store.js';
+import { canUseEnvironment, environmentRecord } from '../environment-access.js';
 import { getDb } from '../../../db/index.js';
 import {
   openAgentSecret,
@@ -190,7 +193,7 @@ function adaptiveThinkingField(
 }
 
 function configuredProviders(): StoredProvider[] {
-  return readAgentManagement('claude').providers;
+  return runtimeProviders('claude');
 }
 
 /** Native Anthropic uses the same encrypted provider store after migration. */
@@ -245,7 +248,7 @@ function nativeProviderState(): AgentProviderState {
 }
 
 function providerOrThrow(providerId: string): StoredProvider {
-  const provider = configuredProviders().find((item) => item.id === providerId);
+  const provider = readAgentManagement('claude').providers.find((item) => item.id === providerId);
   if (!provider)
     throw Object.assign(Error('Claude Provider 不存在'), {
       statusCode: 404,
@@ -505,7 +508,7 @@ function validateFields(
 
 export function enabledClaudeProviders(): AgentProviderState[] {
   ensureNativeClaudeProvider();
-  const stored=configuredProviders();
+  const stored=readAgentManagement('claude').providers;
   return [stored.some(provider=>provider.id==='anthropic')?claudeProviderState(stored.find(provider=>provider.id==='anthropic')!):nativeProviderState(), ...stored
     .filter(provider=>provider.id!=='anthropic')
     .filter((provider) => provider.enabled)
@@ -810,15 +813,27 @@ export function claudeSessionAccountLabel(session: { agent_environment_id?: stri
 }
 
 export function visibleClaudeEnvironments(userId: string) {
-  return enabledClaudeProviders().flatMap(provider => {
+  const shared = configuredProviders().filter(p => p.id.startsWith('_codex_')).map(p => ({
+    ...p, status: 'ready', authentication: { status: 'authenticated' },
+  }));
+  return [...enabledClaudeProviders(), ...shared].flatMap(provider => {
     const id = claudeEnvironmentName(provider.id);
     if (provider.id === 'anthropic' && provider.status !== 'ready') return [];
-    if (!provider.enabled || !hasClaudeAccess(id, userId)) return [];
+    if (!provider.enabled || !claudeProviderAccess(provider.id, userId)) return [];
     const native = provider.id === 'anthropic';
     return [{id, name:native ? 'Anthropic 原生' : provider.name,
       kind:native ? 'native' : 'provider', enabled:true, provider:provider.id,
-      auth_mode:provider.authentication.status === 'authenticated' ? 'api' : null, can_control:canControlClaudeEnvironment(id,userId)}];
+      auth_mode:provider.authentication.status === 'authenticated' ? 'api' : null,
+      can_control:provider.id.startsWith('_codex_') ? false : canControlClaudeEnvironment(id,userId)}];
   });
+}
+
+export function claudeProviderAccess(providerId: string, userId: string): boolean {
+  if (providerId.startsWith('_codex_')) {
+    const sourceId = providerId.slice('_codex_'.length);
+    return canUseEnvironment('codex', sourceId === 'native' ? 'native' : `provider:${sourceId}`, userId);
+  }
+  return hasClaudeAccess(claudeEnvironmentName(providerId), userId);
 }
 
 type Wallet=WalletResult & {checkedAt:string;origin?:string;lastSuccessAt?:string;stale?:boolean;error?:string};
@@ -888,6 +903,11 @@ export function claudeUsageEngines(userId: string) {
 }
 
 function hasClaudeAccess(environmentId: string, userId: string) {
+  if (environmentId.startsWith('claude-provider:_codex_')) {
+    const id = environmentId.slice('claude-provider:_codex_'.length);
+    const source = id === 'native' ? id : `provider:${id}`;
+    return environmentRecord(source)?.enabled !== 0 && canUseEnvironment('codex', source, userId);
+  }
   const user = getDb().prepare('SELECT role FROM users WHERE id=? AND disabled=0').get(userId) as {role:string}|undefined;
   return !!user && (user.role === 'admin' || environmentUserOverride(environmentId, userId) !== false);
 }
@@ -910,6 +930,7 @@ export function canUseClaudeEnvironment(
     statusCode: 409,
   });
   if (!provider.enabled) return false;
+  if (providerId.startsWith('_codex_')) return claudeProviderAccess(providerId, userId);
   return hasClaudeAccess(environmentId, userId);
 }
 
@@ -918,6 +939,7 @@ export function canControlClaudeEnvironment(
   userId: string,
 ): boolean {
   environmentId = claudeEnvironmentId(environmentId);
+  if (environmentId.startsWith('claude-provider:_codex_')) return false;
   if (!canUseClaudeEnvironment(environmentId, userId)) return false;
   const user = getDb().prepare('SELECT role FROM users WHERE id=? AND disabled=0').get(userId) as {role:string}|undefined;
   if (user?.role==='admin') return true;
@@ -942,10 +964,16 @@ export function claudeRuntimeProvider(
     throw Object.assign(Error('Claude Provider 不存在或已停用'), {
       statusCode: 409,
     });
-  const authToken = providerId==='anthropic'
+  const shared = providerId.startsWith('_codex_');
+  if (shared && environmentAccess) {
+    const sourceId = providerId.slice('_codex_'.length);
+    const sourceEnvironmentId = sourceId === 'native' ? 'native' : `provider:${sourceId}`;
+    if (!environmentAccess(sourceEnvironmentId)) return null;
+  }
+  const authToken = shared ? deriveAgentSecret(`claude-messages-bridge:${providerId}`) : providerId==='anthropic'
     ? nativeClaudeProviderApiKey()
     : claudeProviderApiKey(providerId);
-  const baseUrl = stringField(provider, 'baseUrl');
+  const baseUrl = shared ? `http://127.0.0.1:${config.port}/api/claude-providers/${encodeURIComponent(providerId)}` : stringField(provider, 'baseUrl');
   if (!authToken || !baseUrl)
     throw Object.assign(Error('Claude Provider 缺少 API 地址或密钥'), {
       statusCode: 409,

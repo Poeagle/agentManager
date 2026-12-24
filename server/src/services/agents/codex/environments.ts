@@ -2,7 +2,7 @@ import {assertEnvironmentIdle,assertEnvironmentUnused} from './environment-usage
 import {randomUUID} from 'crypto';
 import {getDb} from '../../../db/index.js';
 import {config} from '../../../config.js';
-import {readAgentManagement,updateAgentManagement,sealAgentSecret,openAgentSecret} from '../management-store.js';
+import {runtimeProviders,readAgentManagement,updateAgentManagement,sealAgentSecret,openAgentSecret} from '../management-store.js';
 import {assertEnvironmentUse,canControlEnvironment,canUseEnvironment,environmentRecord,validateEnvironmentUsers,environmentAccessChanged} from '../environment-access.js';
 import {ensureAccountTransport,validateAccountConnection,closeAccountTransport,checkAccountProject,type AccountConnection} from './account-transport.js';
 import {configuredCodexEngines,defaultCodexEngine,runInCodexEngine,type CodexEngine} from './engine-context.js';
@@ -24,7 +24,7 @@ export function allCodexEnvironments():CodexEnvironment[] {
  const management=readAgentManagement('codex');
  const nativeName=typeof management.defaults.nativeDisplayName==='string'?management.defaults.nativeDisplayName.trim():'';
  const result:CodexEnvironment[]=[{id:'native',name:nativeName||overrides.get('native')?.name||'本机默认 Codex',kind:'native',...permissions('native')}];
- for(const p of management.providers.filter(provider=>provider.id!=='native'))result.push({id:'provider:'+p.id,name:p.name||overrides.get('provider:'+p.id)?.name||p.id,kind:'provider',provider:p.id,...permissions('provider:'+p.id),enabled:p.enabled&&permissions('provider:'+p.id).enabled});
+ for(const p of runtimeProviders('codex').filter(provider=>provider.id!=='native'))result.push({id:'provider:'+p.id,name:p.name||overrides.get('provider:'+p.id)?.name||p.id,kind:'provider',provider:p.id,...permissions('provider:'+p.id),enabled:p.enabled&&permissions('provider:'+p.id).enabled});
  for(const r of records.filter(r=>r.kind==='account'&&!JSON.parse(r.config).retired))result.push({id:r.id,name:r.name,kind:'account',enabled:!!r.enabled,allowed_user_ids:r.allowed_user_ids?JSON.parse(r.allowed_user_ids):[],connection:publicAccountConnection(JSON.parse(r.config))});
  return result;
 }
@@ -91,6 +91,9 @@ export async function restoreActiveTerminalTransports():Promise<void> {
 export async function engineForEnvironment(id:string,options:{history?:boolean}={}):Promise<CodexEngine> {
  const e=getCodexEnvironment(id);if(e.retired&&!options.history)throw Object.assign(Error('Provider 已删除，仅保留历史记录'),{statusCode:410});if(!e.enabled&&!e.retired)throw Object.assign(Error('Codex 环境已停用'),{statusCode:403});
  if(e.kind==='account'){const transport=await ensureAccountTransport(e.id,environmentConnection(e));return {socket:transport.socket,environmentId:id,accountHome:transport.home};}
+ if(e.kind==='provider' && e.provider?.startsWith('_claude_') && !options.history) {
+   await (await import('./management.js')).ensureSharedEngine(e.provider);
+ }
  if(e.kind==='provider') {const engine=configuredCodexEngines().find(item=>item.provider===e.provider);if(!engine)throw Object.assign(Error('Provider 尚未配置引擎'),{statusCode:409});return {...engine,environmentId:id};}
  return {...defaultCodexEngine(),environmentId:'native'};
 }

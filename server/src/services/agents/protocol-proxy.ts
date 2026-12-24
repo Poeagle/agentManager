@@ -1,0 +1,73 @@
+import type { FastifyPluginAsync } from 'fastify';
+import { config } from '../../config.js';
+import { deriveAgentSecret, readAgentManagement } from './management-store.js';
+import { providerApiKey } from './codex/management.js';
+import { chatToMessages, messagesToChat, messagesToResponse, responseToMessages, toClaudeStream } from './protocol-bridge.js';
+
+type Json = Record<string, any>;
+const limit = 64 * 1024 * 1024;
+const loopback = (address = '') => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(address) || address.startsWith('::ffff:127.');
+
+function endpoint(value: string, suffix: string) {
+  const url = new URL(value);
+  url.pathname = `${url.pathname.replace(/\/+$/, '').replace(/\/(messages|responses|chat\/completions|models)$/i, '')}${suffix}`;
+  return url.toString();
+}
+
+function failure(reply: any, statusCode: number, message: string, streaming = false) {
+  if (streaming) {
+    reply.raw.write(`event: error\ndata: ${JSON.stringify({ type: 'error', error: { type: 'upstream_error', message } })}\n\n`);
+    reply.raw.end();
+    return reply;
+  }
+  return reply.code(statusCode).send({ type: 'error', error: { type: 'upstream_error', message } });
+}
+
+export const protocolProxyPlugin: FastifyPluginAsync = async app => {
+  app.post<{ Params: { providerId: string }; Body: Json }>('/claude-providers/:providerId/v1/messages', { bodyLimit: limit }, async (request, reply) => {
+    const alias = request.params.providerId;
+    if (!loopback(request.raw.socket.remoteAddress)) return reply.code(403).send({ error: { type: 'invalid_request_error', message: 'Provider 代理仅允许本机访问' } });
+    if (request.headers['x-api-key'] !== deriveAgentSecret(`claude-messages-bridge:${alias}`)) return reply.code(401).send({ error: { type: 'authentication_error', message: 'Provider 代理凭证无效' } });
+    if (!alias.startsWith('_codex_')) return reply.code(404).send({ error: { type: 'invalid_request_error', message: '共享 Provider 不存在' } });
+    const id = alias.slice(7);
+    const source = readAgentManagement('codex').providers.find(item => item.id === id && item.enabled);
+    const baseUrl = source?.fields.baseUrl;
+    const apiKey = providerApiKey(id);
+    if (!source || typeof baseUrl !== 'string' || !apiKey) return reply.code(404).send({ error: { type: 'invalid_request_error', message: 'Codex Provider 不可用' } });
+    const protocol = source.fields.protocol === 'chat_completions' ? 'chat_completions' : 'responses';
+    let body: Json;
+    try {
+      if (!request.body || typeof request.body.model !== 'string' || !Array.isArray(request.body.messages)) throw Error('Anthropic Messages 请求无效');
+      body = protocol === 'chat_completions' ? messagesToChat(request.body) : messagesToResponse(request.body);
+    } catch (error) {
+      return reply.code(400).send({ type: 'error', error: { type: 'invalid_request_error', message: error instanceof Error ? error.message : 'Anthropic Messages 请求无效' } });
+    }
+    const controller = new AbortController();
+    request.raw.socket.on('close', () => controller.abort());
+    reply.raw.once('close', () => { if (!reply.raw.writableEnded) controller.abort(); });
+    let timedOut = false;
+    const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, 120_000);
+    timeout.unref();
+    try {
+      const response = await fetch(endpoint(baseUrl, protocol === 'responses' ? '/responses' : '/chat/completions'), {
+        method: 'POST', headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json', accept: body.stream ? 'text/event-stream' : 'application/json' },
+        body: JSON.stringify(body), redirect: 'error', signal: controller.signal,
+      });
+      if (!response.ok) return reply.code(response.status).send({ error: { type: 'upstream_error', message: `Codex 上游请求失败 (${response.status})` } });
+      if (body.stream) {
+        if (!response.body) return reply.code(502).send({ error: { type: 'upstream_error', message: 'Codex 上游未返回流' } });
+        reply.hijack();
+        reply.raw.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-transform', connection: 'keep-alive' });
+        for await (const event of toClaudeStream(response, String(request.body.model), protocol === 'chat_completions')) reply.raw.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+        reply.raw.end();
+        return reply;
+      }
+      const payload = await response.json() as Json;
+      return protocol === 'responses' ? responseToMessages(payload, String(request.body.model)) : chatToMessages(payload, String(request.body.model));
+    } catch (error) {
+        if (controller.signal.aborted && !timedOut) return reply;
+      request.log.warn({ err: error, providerId: id }, 'Claude to Codex protocol bridge failed');
+        return failure(reply, timedOut ? 504 : 502, timedOut ? 'Codex 上游请求超时' : 'Codex 上游请求失败', reply.raw.headersSent);
+    } finally { clearTimeout(timeout); }
+  });
+};

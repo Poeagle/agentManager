@@ -28,6 +28,17 @@ export function canUseEnvironment(agentId:string,id:string|null|undefined,userId
 function canUseAdapterEnvironment(agentId:string,id:string|null|undefined,userId:string,operation:'use'|'control'):boolean {
   if(!id)return true;
   if(isRetiredEnvironment(id))return false;
+  if(agentId==='codex' && id.startsWith('provider:_claude_')) {
+    const sourceId = id.slice('provider:_claude_'.length);
+    const sourceProvider = readAgentManagement('claude').providers.find(provider => provider.id === sourceId);
+    if (!sourceProvider?.enabled) return false;
+    try {
+      const environment = getAgent('claude').environment;
+      return operation === 'use'
+        ? !!environment?.canUse(`claude-provider:${sourceProvider.id}`, userId)
+        : !!environment?.canControl(`claude-provider:${sourceProvider.id}`, userId);
+    } catch { return false; }
+  }
   let environment:ReturnType<typeof getAgent>['environment'];
   try { environment=getAgent(agentId).environment; } catch { return false; }
   if(environment)try {
@@ -56,6 +67,7 @@ function canUseAdapterEnvironment(agentId:string,id:string|null|undefined,userId
   }
   return row?.kind!=='account';
 }
+
 export function assertEnvironmentUse(agentId:string,id:string,userId:string):void {
   if(!canUseEnvironment(agentId,id,userId))throw Object.assign(Error('无权使用该环境，或环境已停用'),{statusCode:403});
 }
