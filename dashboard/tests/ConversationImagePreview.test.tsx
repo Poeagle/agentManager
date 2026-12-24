@@ -132,6 +132,12 @@ describe('conversation image preview',()=>{
       const stage=within(dialog).getByLabelText('图片预览区域');
       expect(parseFloat(stage.style.width)).toBeLessThan(500);
       expect(Math.abs(parseFloat(stage.style.width)-parseFloat(picture.style.width))).toBeLessThan(1);
+      const ratio=within(dialog).getByLabelText('图片缩放比例').textContent;
+      fireEvent.click(within(dialog).getByRole('button',{name:'放大图片'}));
+      expect(within(dialog).getByLabelText('图片缩放比例').textContent).not.toBe(ratio);
+      expect(parseFloat(picture.style.width)).toBeGreaterThan(parseFloat(stage.style.width)-1);
+      fireEvent.click(within(dialog).getByRole('button',{name:'缩小图片'}));
+      expect(within(dialog).getByLabelText('图片缩放比例')).toHaveTextContent(ratio!);
       expect(Math.abs(parseFloat(stage.style.height)-parseFloat(picture.style.height))).toBeLessThan(1);
     } finally {vi.unstubAllGlobals();}
   });

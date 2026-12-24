@@ -164,7 +164,7 @@ const frameSides=18,frameBottom=10; // Dialog border and image body padding.
 
 export function ImagePreview({image,onClose,initiallyMaximized=false}:{image:PreviewImage;onClose:()=>void;initiallyMaximized?:boolean}) {
   const source=usePreviewImageSource(image);
-  const stage=useRef<HTMLDivElement>(null),[natural,setNatural]=useState({width:0,height:0});
+  const stage=useRef<HTMLDivElement>(null),frame=useRef<HTMLDivElement>(null),[natural,setNatural]=useState({width:0,height:0});
   const [viewport,setViewport]=useState(()=>({width:window.innerWidth,height:window.innerHeight}));
   const [maximized,setMaximized]=useState(initiallyMaximized);
   const [headerHeight,setHeaderHeight]=useState(36);
@@ -174,6 +174,11 @@ export function ImagePreview({image,onClose,initiallyMaximized=false}:{image:Pre
   const selectedFormat=formats.some(option=>option.value===format)?format:'png';
   const exportController=useRef<AbortController|null>(null);
   useEffect(()=>()=>exportController.current?.abort(),[]);
+  useEffect(()=>{
+    const previous=document.activeElement instanceof HTMLElement?document.activeElement:null;
+    frame.current?.focus({preventScroll:true});
+    return ()=>{previous?.focus({preventScroll:true});};
+  },[]);
   useEffect(() => {
     if (!exportNotice) return;
     const timer = window.setTimeout(() => setExportNotice(''), 3000);
@@ -294,9 +299,9 @@ export function ImagePreview({image,onClose,initiallyMaximized=false}:{image:Pre
     </div>
   );
   return createPortal(<div className="conversation-image-lightbox" onMouseDown={event=>{if(event.target===event.currentTarget&&!exporting)onClose();}}>
-    <div role="dialog" aria-modal="true" aria-label={`图片预览 · ${image.name}`} tabIndex={-1} onKeyDown={previewKey}
+    <div ref={frame} role="dialog" aria-modal="true" aria-label={`图片预览 · ${image.name}`} tabIndex={-1} onKeyDown={previewKey}
       className={`conversation-image-lightbox-frame${maximized?' maximized':''}`}>
-    <div ref={stage} className="conversation-image-preview-stage" style={stageWidth?{width:stageWidth,height:stageHeight,overflow:stageScrolls?'auto':'hidden'}:undefined} tabIndex={0} aria-label="图片预览区域" onMouseDown={event=>{if(event.button===0&&!stageScrolls)event.preventDefault();}}>
+    <div ref={stage} className="conversation-image-preview-stage" style={stageWidth?{width:stageWidth,height:stageHeight,overflow:stageScrolls?'auto':'hidden'}:undefined} tabIndex={0} aria-label="图片预览区域">
       {failed||source.failed?<p role="alert">图片加载失败，请关闭后重试。</p>:source.src?<div className="conversation-image-preview-canvas">
         {trace.renderImage({src:source.src,alt:image.name,draggable:false,
           onLoad:event=>setNatural({width:event.currentTarget.naturalWidth,height:event.currentTarget.naturalHeight}),
