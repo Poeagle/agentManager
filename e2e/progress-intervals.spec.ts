@@ -43,7 +43,7 @@ test('progress badges and folding keep metadata separate from the message conten
     };
   });
   expect(geometry).toEqual({header:32, sidebar:232, project:26, session:24, label:'',
-    toolWidths:[28], toolGap:2, mode:24, messageGap:'12px', userPadding:'4px 0px'});
+    toolWidths:[28], toolGap:2, mode:24, messageGap:'16px', userPadding:'4px 0px'});
   await expect(header).toHaveCSS('background-color','rgb(255, 255, 255)');
   const brand = header.getByRole('heading', {name: 'Agents', exact: true});
   await expect(brand).toHaveText('Agents');
@@ -62,8 +62,10 @@ test('progress badges and folding keep metadata separate from the message conten
       modes: [...new Set(sizes('.session-pane-switch button'))]};
   });
   expect(fontSizes).toEqual({brand:['13px'], modes:['11px']});
-  await expect(chat.locator('.session-chat-editor')).toHaveCSS('font-size', '13px');
-  await expect(chat.locator('.conversation-user-card .session-chat-user-text').first()).toHaveCSS('font-size','12px');
+  await expect(chat.locator('.session-chat-editor')).toHaveCSS('font-size', '14px');
+  await expect(chat.locator('.conversation-user-card .session-chat-user-text').first()).toHaveCSS('font-size','14px');
+  await expect(chat.locator('.session-chat-message.user time').first()).toHaveCSS('font-size','11px');
+  await expect(chat.locator('.session-chat-feed')).toHaveCSS('margin-left','20px');
   await header.screenshot({path:info.outputPath('compact-header.png')});
   await page.screenshot({path:info.outputPath('brand.png'), clip:{x:0, y:0, width:87, height:32}});
   const composer = chat.locator('.session-chat-input-tools');
@@ -100,12 +102,14 @@ test('progress badges and folding keep metadata separate from the message conten
   await expect(stepUsage).toHaveText('100 (—)',{useInnerText:true});
   const headings = chat.locator('.conversation-markdown').getByRole('heading');
   await expect(headings).toHaveCount(6);
-  for (const heading of await headings.all()) {
-    await expect(heading).toHaveCSS('font-size','14px');
-    await expect(heading).toHaveCSS('font-weight','700');
+  const sizes = ['18px','16px','15px','14px','14px','14px'];
+  for (const [index,heading] of (await headings.all()).entries()) {
+    await expect(heading).toHaveCSS('font-size',sizes[index]);
+    await expect(heading).toHaveCSS('font-weight','600');
   }
   const checkRows=async()=>{for(const article of await chat.locator('.session-chat-message.assistant').all()){
-    await expect(article.locator('.conversation-markdown')).toHaveCSS('font-size','13px');
+    await expect(article.locator('.conversation-markdown')).toHaveCSS('font-size','14px');
+    await expect(article.locator('.conversation-markdown')).toHaveCSS('line-height','23.8px');
     expect(await article.evaluate(node=>{
       const content=node.querySelector('.conversation-markdown')!.getBoundingClientRect();
       const footer=node.querySelector('footer');

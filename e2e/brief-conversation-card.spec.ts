@@ -96,7 +96,7 @@ test('restores the brief-history card and current request after a reload',async(
     }
     for (const text of ['用户输入','上一轮需求','确认了问题','上一轮结论']) {
       for (const field of await dialog.getByText(text,{exact:true}).all()) {
-        await expect(field).toHaveCSS('font-size','13px');
+        await expect(field).toHaveCSS('font-size','14px');
       }
     }
   };

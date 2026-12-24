@@ -330,8 +330,12 @@ test('docked files and split widths belong to each conversation and refresh on r
     async function dock(name: string, key: string) {
       await page.getByRole('link', {name: '查看' + name}).click();
       await page.getByRole('button', {name: '显示到侧边'}).click();
-      await expect(side.getByRole('heading', {name: name + '初稿'})).toBeVisible();
+      const heading = side.getByRole('heading', {name: name + '初稿'});
+      await expect(heading).toBeVisible();
       await separator.press(key);
+      await expect(heading).toHaveCSS('font-size', '18px');
+      const scroll = page.locator('.session-chat-scroll:visible');
+      expect(await scroll.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
       return widths();
     }
     const second = await dock('报告乙', 'End');
