@@ -297,7 +297,7 @@ export function ImagePreview({image,onClose,initiallyMaximized=false}:{image:Pre
     <div role="dialog" aria-modal="true" aria-label={`图片预览 · ${image.name}`} tabIndex={-1} onKeyDown={previewKey}
       className={`conversation-image-lightbox-frame${maximized?' maximized':''}`}>
     {toolbar}
-    <div ref={stage} className="conversation-image-preview-stage" style={stageWidth?{width:stageWidth,height:stageHeight,overflow:stageScrolls?'auto':'hidden'}:undefined} tabIndex={0} aria-label="图片预览区域">
+    <div ref={stage} className="conversation-image-preview-stage" style={stageWidth?{width:stageWidth,height:stageHeight,overflow:stageScrolls?'auto':'hidden'}:undefined} tabIndex={0} aria-label="图片预览区域" onMouseDown={event=>{if(event.button===0&&!stageScrolls)event.preventDefault();}}>
       {failed||source.failed?<p role="alert">图片加载失败，请关闭后重试。</p>:source.src?<div className="conversation-image-preview-canvas">
         {trace.renderImage({src:source.src,alt:image.name,draggable:false,
           onLoad:event=>setNatural({width:event.currentTarget.naturalWidth,height:event.currentTarget.naturalHeight}),
