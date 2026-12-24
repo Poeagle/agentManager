@@ -100,6 +100,12 @@ test('conversation controls share the project toolbar and rich content remains n
   await page.screenshot({path:testInfo.outputPath('reading-tools.png')});
   await page.reload();await expect(feed).toBeVisible();await checkLayout();await expect(chat.getByText('Event stream connected',{exact:true})).toBeVisible();
   await expect(report).toHaveAttribute('data-chat-artifact',reportPath);
+  await page.getByRole('button',{name:'交付物索引',exact:true}).click();
+  await expect(page.getByRole('button',{name:'OPS-example.xlsx',exact:true})).toHaveAttribute('title',reportPath);
+  await page.getByRole('button',{name:'打开 OPS-example.xlsx',exact:true}).click();
+  await expect(dialog.getByRole('button',{name:'下载原文件'})).toBeVisible();
+  await dialog.getByRole('button',{name:'关闭文件预览 · OPS-example.xlsx'}).click();
+  await page.getByRole('button',{name:'关闭交付物索引',exact:true}).click();
   const flow=chat.locator('pre code').filter({hasText:'用户输入问题'});
   await expect(flow).toBeVisible();
   const setFontSize=(size:number)=>page.evaluate(px=>document.documentElement.style.setProperty('--app-font-size',px),size+'px');
