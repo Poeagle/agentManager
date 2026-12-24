@@ -1,7 +1,8 @@
 import {lazy,Suspense,useEffect,useMemo,useRef,useState} from 'react';
 import {Dialog} from './Dialog';
 import {PanelRight,Maximize2,Loader2,Download} from 'lucide-react';
-import {ApiError,fetchJSON} from '../lib/api';
+import {ApiError} from '../lib/api';
+import {getConversationPathInfo,type PathInfo} from '../lib/file-preview';
 import type {FileSourcePosition} from '../lib/document-links';
 import {isWithinExplorerRoot} from '../lib/explorer-path';
 import {exportBlobToLocalFolder} from '../lib/file-export';
@@ -11,14 +12,10 @@ import './ConversationFilePreview.css';
 const FileExplorer=lazy(()=>import('./FileExplorer').then(module=>({default:module.FileExplorer})));
 const PdfPreview=lazy(()=>import('./PdfPreview').then(module=>({default:module.PdfPreview})));
 export interface ConversationPreviewFile {path:string;source?:string;rootPath:string;projectId:string|null;name:string;fileOnly?:boolean;position?:FileSourcePosition;fragment?:string;load?:(signal:AbortSignal)=>Promise<Response>}
-interface PathInfo {path:string;type:'file'|'directory'|'other'}
-
-export function getConversationPathInfo(path:string,projectId:string|null,signal:AbortSignal) {
-  const query=new URLSearchParams({path});
-  if(projectId)query.set('project_id',projectId);
-  return fetchJSON<PathInfo>(`/files/stat?${query}`,{signal});
-}
-interface PreviewProps {file:ConversationPreviewFile;onClose:()=>void;dock?:{left:number;top:number;width:number;height:number};onDock?:()=>void;canDock?:boolean}
+interface PreviewProps {
+  initialPath?:string|null;
+  onPathChange?:(path:string|null)=>void;
+  file:ConversationPreviewFile;onClose:()=>void;dock?:{left:number;top:number;width:number;height:number};onDock?:()=>void;canDock?:boolean}
 /** Reuse the workspace's read-only tree and renderers without changing its tabs. */
 export function ConversationFilePreview(props:PreviewProps) {
   const {file}=props;
@@ -85,7 +82,9 @@ function SharedFilePreview({name,load,onClose}:{name:string;load:(signal:AbortSi
   </Dialog>;
 }
 
-function ScopedFilePreview({file,onClose,dock,onDock,canDock=true}:PreviewProps) {
+function ScopedFilePreview({file,onClose,dock,onDock,canDock=true,initialPath,onPathChange}:PreviewProps) {
+  // Capture only on mount. Following a link in the reader must not trigger a second open.
+  const [resumePath]=useState(initialPath);
   const rootPath=file.fileOnly?file.path:file.rootPath;
   const [tabsHost,setTabsHost]=useState<HTMLDivElement|null>(null);
   const [previewToolbarHost,setPreviewToolbarHost]=useState<HTMLDivElement|null>(null);
@@ -107,7 +106,14 @@ function ScopedFilePreview({file,onClose,dock,onDock,canDock=true}:PreviewProps)
   const current=!allowed?{error:'只能访问当前项目目录及其子目录',info:undefined}:result?.requestKey===requestKey?result:null;
   const directory=current?.info?.type==='directory';
   const info=current?.info;
-  const request=useMemo(()=>info?.type==='file'?{path:info.path,key:Symbol(),position:file.position,fragment:file.fragment}:null,[info,file.position,file.fragment]);
+  const request=useMemo(()=>{
+    if(!info)return null;
+    const root=info.type==='directory'?info.path:rootPath;
+    if(resumePath&&resumePath!==info.path&&isWithinExplorerRoot(resumePath,root)){
+      return {path:resumePath,key:Symbol()};
+    }
+    return info.type==='file'?{path:info.path,key:Symbol(),position:file.position,fragment:file.fragment}:null;
+  },[info,rootPath,resumePath,file.position,file.fragment]);
   const dockLabel=dock?'居中显示':'显示到侧边';
   const maximized=maximizedFrom!==null;
   const fillPreview=dock||maximized;
@@ -136,7 +142,7 @@ function ScopedFilePreview({file,onClose,dock,onDock,canDock=true}:PreviewProps)
     <div className={`conversation-file-preview-stage${directory?' conversation-directory-preview':''}`} style={{height:fillPreview?undefined:'min(74dvh,950px)',flex:fillPreview?1:undefined,minHeight:0,position:'relative',overflow:'hidden'}}>
       {!current&&<p role="status" className="flex items-center gap-2 p-4 text-sm"><Loader2 size={16} className="animate-spin"/>正在读取路径信息…</p>}
       {current?.error&&<div role="alert" className="p-4 text-sm"><p>{current.error}</p><code style={{overflowWrap:'anywhere'}}>{file.source||file.path}</code><br/><button type="button" className="mt-3 hover:underline" style={{color:'var(--accent)'}} onClick={()=>setRevision(value=>value+1)}>重新加载</button></div>}
-      {current?.info&&<Suspense fallback={<p role="status" className="p-4">正在加载预览…</p>}><FileExplorer key={`${directory?'directory':'file'}:${directory?current.info.path:rootPath}`} rootPath={directory?current.info.path:rootPath} projectId={file.projectId||undefined} readOnly inPreviewDialog openFileRequest={request}
+      {current?.info&&<Suspense fallback={<p role="status" className="p-4">正在加载预览…</p>}><FileExplorer key={`${directory?'directory':'file'}:${directory?current.info.path:rootPath}`} rootPath={directory?current.info.path:rootPath} projectId={file.projectId||undefined} readOnly inPreviewDialog dockedPreview={!!dock} openFileRequest={request} onPathChange={onPathChange}
         workspace={directory?undefined:{treeHost:null,tabsHost,previewToolbarHost,editorActive:true,onActivate:()=>{},onEmpty:onClose}}/></Suspense>}
     </div>
   </Dialog>;

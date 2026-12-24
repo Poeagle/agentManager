@@ -18,7 +18,7 @@ JSON
 {"endpoint_id":"GET /api/files/stat","query":{"path":"/workspace/agent/artifacts/report.xlsx","project_id":"项目 ID"}}
 ```
 
-无项目会话省略 `project_id`。返回的 `type` 应为 `file`。核对旧链接时，项目相对路径返回 404 才可检查当前 agent 产物目录下的对应文件。403 表示无权访问，停止查找。
+无项目会话省略 `project_id`。返回的 `type` 应为 `file`。普通文件还返回 `version`。检查文档是否更新时，将它与同一路径上次 `GET /api/files/read` 返回的 `version` 比较。该值来自文件元数据，只用于判断是否需要重新读取。核对旧链接时，项目相对路径返回 404 才可检查当前 agent 产物目录下的对应文件。403 表示无权访问，停止查找。
 
 ## 图表渲染
 

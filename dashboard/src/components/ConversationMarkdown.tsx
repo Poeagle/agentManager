@@ -9,7 +9,7 @@ import {api,ApiError} from '../lib/api';
 import type {FileSourcePosition} from '../lib/document-links';
 import {isWithinExplorerRoot,normalizeExplorerPath} from '../lib/explorer-path';
 import {ConversationMarkdownBlocks} from '../lib/conversation-markdown-blocks';
-import {getConversationPathInfo} from './ConversationFilePreview';
+import {getConversationPathInfo} from '../lib/file-preview';
 
 export const ConversationArtifactDirectory=createContext<string|undefined>(undefined);
 const InsideLink=createContext(false);

@@ -389,13 +389,15 @@ it('discovers artifact link checks and distinguishes a missing file from a denie
   const endpoint_id='GET /api/files/stat';
   const catalog=await app.inject({url:'/api/agent-docs/apis',query:{q:'产物链接',limit:'5'},headers:{authorization:'Bearer '+memberToken}});
   expect(catalog.json().endpoints.map((item:any)=>item.endpoint_id)).toContain(endpoint_id);
+  const versions=await app.inject({url:'/api/agent-docs/apis',query:{q:'文件版本',limit:'5'},headers:{authorization:'Bearer '+memberToken}});
+  expect(versions.json().endpoints.map((item:any)=>item.endpoint_id)).toContain(endpoint_id);
   const check=(path:string)=>invocation({endpoint_id,query:{path,project_id:'fixture'}});
   const file=join(fixture.dir,'project','artifacts','report.pdf');
   expect((await check(file)).statusCode).toBe(404);
   expect((await check(join(fixture.dir,'other','report.pdf'))).statusCode).toBe(403);
   await mkdir(join(fixture.dir,'project','artifacts'));
   await writeFile(file,'fixture');
-  expect((await check(file)).json()).toMatchObject({data:{path:file,type:'file'}});
+  expect((await check(file)).json()).toMatchObject({data:{path:file,type:'file',version:expect.any(String)}});
 });
 
 it('discovers and reads a large project log by line under the current agent identity', async () => {

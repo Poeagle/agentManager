@@ -721,7 +721,7 @@
 .conversation-code pre code {font:inherit;white-space:inherit;}
 .conversation-code pre.conversation-code-wrap,.conversation-code .conversation-code-wrap code {white-space:pre-wrap;overflow-wrap:anywhere;}
 .conversation-code-expanded {margin:0;}
-.conversation-code-expanded pre {max-height:calc(100dvh - 110px);}
+.conversation-code-expanded pre {max-height:min(80dvh,calc(100dvh - 110px));}
 .conversation-code-maximized {display:flex;flex:1;min-height:0;flex-direction:column;}
 .conversation-code-maximized > pre {flex:1;min-height:0;max-height:none;}
 .conversation-code .tok-keyword,.conversation-code .tok-operator {color:color-mix(in srgb,#9455d8 85%,var(--text-primary));}

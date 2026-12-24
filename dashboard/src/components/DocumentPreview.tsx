@@ -17,16 +17,20 @@ interface Props {
   onDownload: () => void;
   renderToolbar?: (details?: ReactNode) => ReactNode;
   expandImage?: boolean;
+  fitWidth?: boolean;
+  revision?: number;
 }
 
-export function DocumentPreview({ path, type, content, filesApi, onDownload, renderToolbar, expandImage = false }: Props) {
+export function DocumentPreview({ path, type, content, filesApi, onDownload, renderToolbar, expandImage = false, fitWidth, revision }: Props) {
   const [preview, setPreview] = useState<{ url?: string; pdfData?: Uint8Array; html?: string; sheets?: PreviewSheet[]; error?: string } | null>(null);
   const [fonts,setFonts]=useState<PreviewFontReport|null>(null);
   const [expandedImage,setExpandedImage]=useState<string|null>(null);
   useEffect(() => { if (!expandImage) setExpandedImage(null); }, [expandImage]);
   const office = ['word', 'spreadsheet', 'presentation'].includes(type);
   useEffect(() => {
-    setPreview(null);setFonts(null);
+    // Keep the PDF reader (including its zoom and scroll position) during conversion.
+    setPreview(previous => previous?.pdfData ? previous : null);
+    setFonts(null);
     const controller = new AbortController();
     let url: string | undefined;
     let cancelled = false;
@@ -66,7 +70,7 @@ export function DocumentPreview({ path, type, content, filesApi, onDownload, ren
       controller.abort();
       if (url) URL.revokeObjectURL(url);
     };
-  }, [path, type, content, filesApi]);
+  }, [path, type, content, filesApi, revision]);
 
   const fontDetails = office && fonts && (fonts.substitutions.length > 0 || !fonts.checked) && (
     <details aria-label="文档字体提示" className="document-preview-fonts shrink-0">
@@ -104,7 +108,7 @@ export function DocumentPreview({ path, type, content, filesApi, onDownload, ren
       {preview?.url&&type==='audio'&&<div className="flex flex-1 items-center justify-center p-6"><audio aria-label="音频预览" src={preview.url} controls preload="metadata" onError={()=>setPreview({error:'浏览器无法解码此音频，请下载后查看'})}/></div>}
       {preview?.html && <iframe title="draw.io 图表预览" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={preview.html} className="w-full flex-1 min-h-0 border-0 bg-white" />}
       {preview?.sheets && <SpreadsheetPreview sheets={preview.sheets} />}
-      {preview?.pdfData && <Suspense fallback={<div role="status" className="p-6 text-sm">正在加载 PDF 渲染器…</div>}><PdfPreview data={preview.pdfData} /></Suspense>}
+      {preview?.pdfData && <Suspense fallback={<div role="status" className="p-6 text-sm">正在加载 PDF 渲染器…</div>}><PdfPreview data={preview.pdfData} fitWidth={fitWidth} /></Suspense>}
     </div>}
     {expandImage && imageUrl && imageUrl === expandedImage && <ImageDialog image={{src:imageUrl,name}} initiallyMaximized onClose={()=>setExpandedImage(null)}/>}
   </>;

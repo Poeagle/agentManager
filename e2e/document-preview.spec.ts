@@ -1,6 +1,7 @@
 import {test,expect} from '@playwright/test';
 import {createRequire} from 'module';
-import {mkdirSync,mkdtempSync,readFileSync,writeFileSync} from 'fs';
+import {docxFixture} from '../server/tests/helpers/office-fixtures';
+import {existsSync,mkdirSync,mkdtempSync,readFileSync,writeFileSync} from 'fs';
 import {join} from 'path';
 const require=createRequire(import.meta.url),Database=require('../server/node_modules/better-sqlite3');
 
@@ -134,7 +135,7 @@ test('document previews fit SVG, retain images and render local HTML with assets
  }finally{await page.request.delete(`/api/sessions/${session.id}`).catch(()=>{});}
 });
 
-test('Word preview keeps its file tab and actions on one row at desktop and mobile widths', async ({page}) => {
+test('Word keeps a compact toolbar, fits the split and reloads saved revisions in place', async ({page}) => {
   const root = join(process.cwd(), '.test-data/e2e');
   const directory = join(root, 'compact-word-preview');
   const native = '019ff001-4141-7414-8414-414141414143';
@@ -152,7 +153,9 @@ test('Word preview keeps its file tab and actions on one row at desktop and mobi
   const {PDFDocument} = createRequire(join(process.cwd(), 'dashboard/package.json'))('pdf-lib');
   const pdf = await PDFDocument.create();
   pdf.addPage();
-  await page.route(url => url.pathname === '/api/files/preview' && url.searchParams.get('path') === path, async route => {
+  pdf.addPage();
+  const previewUrl = (url: URL) => url.pathname === '/api/files/preview' && url.searchParams.get('path') === path;
+  await page.route(previewUrl, async route => {
     await route.fulfill({
       contentType: 'application/pdf',
       headers: {'X-Preview-Fonts': encodeURIComponent(JSON.stringify({
@@ -215,7 +218,151 @@ test('Word preview keeps its file tab and actions on one row at desktop and mobi
     const downloaded = page.waitForEvent('download');
     await download.click();
     expect((await downloaded).suggestedFilename()).toBe(name);
+
+    await page.setViewportSize({width: 1600, height: 900});
+    await dock.click();
+    const side = page.getByRole('complementary', {name: '文件预览 · ' + name});
+    await expect(side.getByText('2 页 · 连续滚动')).toBeVisible();
+    const reader = side.getByLabel('PDF 预览').locator('.overflow-auto');
+    const separator = page.getByRole('separator', {name: '调整文件预览宽度'});
+    const sheet = side.locator('[data-pdf-page="1"]');
+    async function expectFit() {
+      await expect.poll(async () => Math.abs(
+        await reader.evaluate(node => node.clientWidth - 16) - (await sheet.boundingBox())!.width
+      )).toBeLessThan(2);
+      await expect(side.getByLabel('PDF 页面')).toHaveAttribute('data-columns', '1');
+    }
+    await expectFit();
+    const initial = (await sheet.boundingBox())!.width;
+    await side.getByLabel('放大 PDF').click();
+    const grip = (await separator.boundingBox())!;
+    await page.mouse.move(grip.x + 6, grip.y + 80);
+    await page.mouse.down();
+    await page.mouse.move(grip.x - 114, grip.y + 80, {steps: 8});
+    await page.mouse.up();
+    await expectFit();
+    expect((await sheet.boundingBox())!.width).toBeGreaterThan(initial + 100);
+    await separator.press('Home');
+    await expectFit();
+    expect((await sheet.boundingBox())!.width).toBeLessThan(initial);
+    await separator.press('End');
+    await expectFit();
+    await side.getByLabel('放大 PDF').click();
+    await side.getByLabel('放大 PDF').click();
+    await reader.evaluate(node => { node.scrollTop = 600; });
+    pdf.addPage();
+    writeFileSync(path, 'next document');
+    await expect(side.getByText('3 页 · 连续滚动')).toBeVisible({timeout: 6000});
+    await expect(side.getByText('150%', {exact: true})).toBeVisible();
+    await expect.poll(() => reader.evaluate(node => node.scrollTop)).toBeGreaterThan(500);
+    await separator.press('ArrowRight');
+    await expectFit();
+    await expect.poll(() => reader.evaluate(node => node.scrollTop)).toBeGreaterThan(300);
+    if (existsSync('/usr/lib/libreoffice/program/libswlo.so') && existsSync('/usr/bin/bwrap')) {
+      await page.unroute(previewUrl);
+      writeFileSync(path, docxFixture());
+      await expect(side.getByText('1 页 · 连续滚动')).toBeVisible();
+      await expect(side.locator('canvas[aria-label="PDF 第 1 页"]')).toHaveAttribute('data-rendered', 'true');
+    }
   } finally {
     await page.request.delete('/api/sessions/' + session.id).catch(() => {});
+  }
+});
+
+test('docked files and split widths belong to each conversation and refresh on return', async ({page}) => {
+  const status = await (await page.request.get('/api/auth/status')).json();
+  expect((await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+    data: { username: 'e2e-admin', password: 'test-password' },
+  })).ok()).toBe(true);
+
+  const root = join(process.cwd(), '.test-data', 'e2e');
+  const projectPath = join(root, 'docked-reports');
+  const logs = join(root, 'home', '.codex', 'sessions');
+  mkdirSync(projectPath, { recursive: true });
+  mkdirSync(logs, { recursive: true });
+  const { project } = await (await page.request.post('/api/projects', {
+    data: { name: '并排查看报告', path: projectPath },
+  })).json();
+
+  const db = new Database(join(root, 'agentmanager.db'));
+  const tabs: { id: string; label: string; customLabel: string }[] = [];
+  try {
+    for (const [index, text] of ['报告甲', '报告乙'].entries()) {
+      const created = await page.request.post('/api/sessions', {
+        data: { project_id: project.id, project_path: projectPath, mode: 'terminal' },
+      });
+      expect(created.ok()).toBe(true);
+      const { session } = await created.json();
+      const native = `019ff001-4765-7282-8282-28282828282${index}`;
+      db.prepare("UPDATE sessions SET cli_type='codex', codex_session_id=? WHERE id=?").run(native, session.id);
+      writeFileSync(join(projectPath, text + '.md'), '# ' + text + '初稿');
+      const records = Array.from({ length: 20 }, (_, turn) => [
+        { type: 'user_message', message: '问题 ' + turn },
+        { type: 'task_complete', last_agent_message: turn === 19 ? '[查看' + text + '](' + text + '.md)' : '回答 ' + turn },
+      ]).flat().map((payload, i) => JSON.stringify({
+        timestamp: new Date(Date.UTC(2026, 10, 30, 0, i)).toISOString(), type: 'event_msg', payload,
+      }));
+      writeFileSync(join(logs, `rollout-${native}.jsonl`), records.join('\n') + '\n');
+      tabs.push({ id: session.id, label: text, customLabel: text });
+    }
+  } finally {
+    db.close();
+  }
+  expect((await page.request.put('/api/settings', { data: { settings: { statusline_prompted: 'true' } } })).ok()).toBe(true);
+  expect((await page.request.put('/api/user-state/app', { data: {
+    value: { projectTabs: [{ projectId: project.id, projectName: project.name }], activeTab: `project-${project.id}` },
+  } })).ok()).toBe(true);
+  expect((await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`, { data: {
+    value: { terminalInstances: tabs, activeTerminalId: tabs[1].id, explorerInstances: [] },
+  } })).ok()).toBe(true);
+
+  try {
+    await page.setViewportSize({width: 1600, height: 900});
+    await page.goto('/');
+    const navigation = page.locator('#project-session-branch-' + project.id).getByRole('navigation', {name: 'agent 列表'});
+    const select = (name: string) => navigation.getByRole('button', {name, exact: true}).click();
+    const separator = page.getByRole('separator', {name: '调整文件预览宽度'});
+    const side = page.getByRole('complementary', {name: /^文件预览/});
+    const widths = async () => [
+      (await side.boundingBox())!.width,
+      (await page.locator('.conversation-preview-main:visible').filter({has: page.getByRole('region', {name: '会话对话'})}).boundingBox())!.width,
+    ];
+    async function dock(name: string, key: string) {
+      await page.getByRole('link', {name: '查看' + name}).click();
+      await page.getByRole('button', {name: '显示到侧边'}).click();
+      await expect(side.getByRole('heading', {name: name + '初稿'})).toBeVisible();
+      await separator.press(key);
+      return widths();
+    }
+    const second = await dock('报告乙', 'End');
+    await select('报告甲');
+    await expect(side).toHaveCount(0);
+    const first = await dock('报告甲', 'Home');
+    expect(first[0]).toBeLessThan(second[0]);
+    writeFileSync(join(projectPath, '报告乙.md'), '# 报告乙修订');
+    await select('报告乙');
+    await expect(side.getByRole('heading', {name: '报告乙修订'})).toBeVisible({timeout: 6000});
+    await expect.poll(widths).toEqual(second);
+    await page.setViewportSize({width: 390, height: 850});
+    await expect(page.getByRole('dialog', {name: '文件预览 · 报告乙.md'})).toBeVisible();
+    await page.setViewportSize({width: 1600, height: 900});
+    await expect(side).toBeVisible();
+    await expect.poll(widths).toEqual(second);
+    await side.getByRole('button', {name: /关闭文件预览/}).click();
+    await select('报告甲');
+    await expect(side.getByRole('heading', {name: '报告甲初稿'})).toBeVisible();
+    await expect.poll(widths).toEqual(first);
+    writeFileSync(join(projectPath, '报告甲.md'), '# 报告甲修订');
+    await expect(side.getByRole('heading', {name: '报告甲修订'})).toBeVisible();
+    writeFileSync(join(projectPath, '附录.md'), '# 附录内容');
+    writeFileSync(join(projectPath, '报告甲.md'), '[打开附录](附录.md)');
+    await side.getByRole('link', {name: '打开附录'}).click();
+    await expect(side.getByRole('heading', {name: '附录内容'})).toBeVisible();
+    await select('报告乙');
+    await expect(side).toHaveCount(0);
+    await select('报告甲');
+    await expect(side.getByRole('heading', {name: '附录内容'})).toBeVisible({timeout: 4000});
+  } finally {
+    for (const tab of tabs) await page.request.delete('/api/sessions/' + tab.id);
   }
 });

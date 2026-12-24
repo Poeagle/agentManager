@@ -118,7 +118,10 @@ test('previews diagrams, tables, images, PDF, and readable wrapped text locally'
   await tree.getByRole('button', { name: 'sheet.xlsx', exact: true }).click();
   if (existsSync('/usr/lib/libreoffice/program/libsclo.so') && existsSync('/usr/bin/bwrap')) {
     await expect(page.getByRole('cell', { name: '42', exact: true })).toBeVisible();
-    await page.getByLabel('工作表', { exact: true }).selectOption({ label: 'Costs' });
+    // LibreOffice may prefix sheet titles with their ordinal, e.g. "Sheet 2: Costs".
+    const costs = page.getByRole('option', { name: /(?:^|: )Costs$/ });
+    await expect(costs).toHaveCount(1);
+    await page.getByLabel('工作表', { exact: true }).selectOption({label: await costs.innerText()});
     await expect(page.getByRole('cell', { name: '10', exact: true })).toBeVisible();
   } else await expect(page.getByRole('alert')).toContainText('LibreOffice');
 

@@ -18,6 +18,38 @@ beforeEach(()=>{
  vi.mocked(api.files.read).mockImplementation(async path=>({path,content:'# 目录中的说明',extension:'md',size:25}));
 });
 describe('directory conversation previews',()=>{
+ it('checks only the visible dock, stops late reads and hides files after access is revoked',async()=>{
+  const path='/project/README.md';
+  const props={file:{...file,path,name:'README.md'},onClose:()=>{}};
+  const dock={left:0,top:0,width:500,height:650};
+  vi.mocked(fetchJSON).mockResolvedValue({path,type:'file',version:'a'});
+  vi.mocked(api.files.read).mockResolvedValue({path,content:'# 初稿',extension:'md',size:10,version:'a'});
+  const view=render(<ConversationFilePreview {...props} dock={dock}/>);
+  expect(await screen.findByRole('heading',{name:'初稿'})).toBeVisible();
+  await waitFor(()=>expect(fetchJSON).toHaveBeenCalledTimes(2));
+  expect(api.files.read).toHaveBeenCalledTimes(1);
+  const visibility=vi.spyOn(document,'hidden','get').mockReturnValue(true);
+  try {
+    fireEvent(document,new Event('visibilitychange'));
+    expect(fetchJSON).toHaveBeenCalledTimes(2);
+    vi.mocked(fetchJSON).mockResolvedValue({path,type:'file',version:'b'});
+    let resolveRead!:(data:Awaited<ReturnType<typeof api.files.read>>)=>void;
+    vi.mocked(api.files.read).mockImplementationOnce(()=>new Promise(resolve=>{resolveRead=resolve;}));
+    visibility.mockReturnValue(false);
+    fireEvent(document,new Event('visibilitychange'));
+    await waitFor(()=>expect(api.files.read).toHaveBeenCalledTimes(2));
+    const [target,project,options]=vi.mocked(api.files.read).mock.calls[1];
+    expect([target,project]).toEqual([path,'project-1']);
+    view.rerender(<ConversationFilePreview {...props}/>);
+    expect(options?.signal?.aborted).toBe(true);
+    await act(async()=>resolveRead({path,content:'# 过期读取',extension:'md',size:15,version:'b'}));
+    expect(screen.getByRole('heading',{name:'初稿'})).toBeVisible();
+    vi.mocked(fetchJSON).mockRejectedValueOnce(new ApiError('Forbidden',403));
+    view.rerender(<ConversationFilePreview {...props} dock={dock}/>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('没有权限');
+    expect(screen.queryByRole('heading',{name:'初稿'})).toBeNull();
+  } finally {visibility.mockRestore();}
+ });
  it('clears the visible file immediately when its authorization scope changes',async()=>{
   const path='/project/README.md';vi.mocked(fetchJSON).mockResolvedValue({path,type:'file'});
   const props={file:{...file,path,name:'README.md'},onClose:()=>{}};

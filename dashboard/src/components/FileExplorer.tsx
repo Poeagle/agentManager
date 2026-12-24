@@ -1,3 +1,4 @@
+import {observePreviewFile, type FileReadResult} from '../lib/file-preview';
 import {HtmlPreview} from './HtmlPreview';
 import {ImagePreview} from './ConversationImagePreview';
 import {MarkdownDocument} from './MarkdownContent';
@@ -83,6 +84,8 @@ interface FileExplorerProps {
   uploadRequest?: FileUploadRequest | null;
   stackOnNarrow?: boolean;
   inPreviewDialog?: boolean;
+  dockedPreview?: boolean;
+  onPathChange?: (path: string | null) => void;
   workspace?: {
     treeHost: HTMLElement | null;
     tabsHost: HTMLElement | null;
@@ -167,7 +170,16 @@ interface FileTab {
   previewType?: FilePreviewType;
   lineWindow?: FileLineWindow;
   previewRevision?: number;
+  version?: string;
   needsRead?: boolean;
+}
+
+function refreshedTab(tab: FileTab, data: FileReadResult): FileTab {
+  return {
+    ...tab, content:data.content, editedContent:data.content, size:data.size, extension:data.extension,
+    version:data.version, previewType:data.previewType, lineWindow:data.lineWindow,
+    previewRevision:(tab.previewRevision || 0)+1,
+  };
 }
 
 interface CompareState {
@@ -624,7 +636,7 @@ function FilePreviewCopyButton({ content, partial }: { content: string; partial:
   );
 }
 
-export function FileExplorer({ rootPath, projectId, instanceId, active = true, refreshFileRequest, openFileRequest, onFileSaved, readOnly = false, uploadRequest, workspace, stackOnNarrow = false, inPreviewDialog = false }: FileExplorerProps) {
+export function FileExplorer({ rootPath, projectId, instanceId, active = true, refreshFileRequest, openFileRequest, onFileSaved, readOnly = false, uploadRequest, workspace, stackOnNarrow = false, inPreviewDialog = false, dockedPreview = false, onPathChange }: FileExplorerProps) {
   const fileOnly=readOnly && workspace?.treeHost===null;
   const filesApi = useMemo(() => scopeProjectFiles(api.files, projectId), [projectId]);
   // Resolve initial path from persisted state or prop
@@ -663,6 +675,9 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
   const [tabs, setTabs] = useState<FileTab[]>([]);
   const tabsRef=useRef(tabs); tabsRef.current=tabs;
   const [activeTabPath, setActiveTabPath] = useState<string | null>(null);
+  useEffect(()=>{
+    if(activeTabPath)onPathChange?.(activeTabPath);
+  },[activeTabPath,onPathChange]);
   const [sourceEditor,setSourceEditor]=useState<{path:string;view:EditorView}|null>(null);
   const [documentAnchor,setDocumentAnchor]=useState<{path:string;fragment:string}|null>(null);
 
@@ -756,6 +771,16 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
   const updateTab = useCallback((path: string, updates: Partial<FileTab>) => {
     setTabs(prev => prev.map(t => t.path === path ? { ...t, ...updates } : t));
   }, []);
+
+  const [previewError,setPreviewError]=useState<string|null>(null);
+  const watchedTab=active && dockedPreview && readOnly && !isDirty ? activeTab : null;
+  const linkedLine=openFileRequest?.path===activeTabPath ? openFileRequest?.position?.line : undefined;
+  useEffect(()=>{
+    setPreviewError(null);
+    if (!watchedTab?.version) return;
+    return observePreviewFile(watchedTab.path,projectId,watchedTab.version,watchedTab.lineWindow?.targetLine ?? linkedLine,
+      filesApi,data=>setTabs(current=>current.map(tab=>tab===watchedTab ? refreshedTab(tab,data) : tab)),setPreviewError);
+  },[watchedTab,projectId,linkedLine,filesApi]);
 
   // Reveal a file in the tree: expand ancestor folders and scroll to it
   async function revealFileInTree(filePath: string) {
@@ -861,6 +886,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
         editedContent: data.content,
         extension: data.extension,
         size: data.size,
+        version: data.version,
         previewType: data.previewType,
         lineWindow: data.lineWindow,
         viewMode: defaultFileViewMode(data),
@@ -958,6 +984,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
         setActiveTabPath(remaining[newIdx].path);
       } else {
         setActiveTabPath(null);
+        onPathChange?.(null);
         if(workspace?.editorActive) workspace.onEmpty();
       }
     }
@@ -1443,10 +1470,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
         const latest=tabsRef.current.find(tab=>tab.path===snapshot.path);
         if (latest && latest.lineWindow === snapshot.lineWindow &&
           (latest.editedContent !== latest.content || latest.content !== snapshot.content)) keptDraft = true;
-        setTabs(current=>current.map(tab=>tab.path!==snapshot.path || tab.content!==snapshot.content || tab.editedContent!==tab.content || tab.lineWindow!==snapshot.lineWindow ? tab : {
-          ...tab,content:data.content,editedContent:data.content,size:data.size,extension:data.extension,previewType:data.previewType,
-          lineWindow:data.lineWindow,previewRevision:(tab.previewRevision || 0)+1,
-        }));
+        setTabs(current=>current.map(tab=>tab.path!==snapshot.path || tab.content!==snapshot.content || tab.editedContent!==tab.content || tab.lineWindow!==snapshot.lineWindow || tab.version!==snapshot.version ? tab : refreshedTab(tab,data)));
       }
       setActionMessage({kind:'info',text:keptDraft ? '目录已刷新；当前文件有未保存修改，已保留编辑内容' : '目录和当前文件已刷新'});
       requestAnimationFrame(()=>{if(treeScrollRef.current && sequence===rootLoadSequence.current) treeScrollRef.current.scrollTop=scrollTop;});
@@ -2114,12 +2138,15 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
         )}
 
         {/* Active tab file info bar + editor (hidden during compare) */}
-        {!compareState && activeTab && !activeTab.needsRead && (
+        {previewError && <div role="alert" className="p-4 text-xs">{previewError}，正在重试…</div>}
+        {!previewError && !compareState && activeTab && !activeTab.needsRead && (
           <>
             {activePreviewType === 'text' && renderFileToolbar()}
             {activePreviewType !== 'text' ? (
               <DocumentPreview
-                key={`${activeTab.path}:${activeTab.previewRevision || 0}`}
+                key={activeTab.path}
+                revision={activeTab.previewRevision}
+                fitWidth={dockedPreview}
                 path={activeTab.path}
                 type={activePreviewType}
                 content={activeTab.content}

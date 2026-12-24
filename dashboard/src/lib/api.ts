@@ -658,7 +658,7 @@ export const api = {
     list: (path: string, showHidden?: boolean, projectId?: string, signal?: AbortSignal) =>
       fetchJSON<{ path: string; files: FileEntry[] }>(fileEndpoint(`/files?path=${encodeURIComponent(path)}${showHidden ? '&showHidden=true' : ''}`, projectId), {signal}),
     read: (path: string, projectId?: string, options?: { line?: number; signal?: AbortSignal }) =>
-      fetchJSON<{ path: string; content: string; extension: string; size: number; previewType?: FilePreviewType; lineWindow?: FileLineWindow }>(
+      fetchJSON<{ path: string; content: string; extension: string; size: number; version?: string; previewType?: FilePreviewType; lineWindow?: FileLineWindow }>(
         fileEndpoint(`/files/read?path=${encodeURIComponent(path)}${options?.line === undefined ? '' : '&line=' + options.line}`, projectId),
         options?.signal ? { signal: options.signal } : undefined,
       ),

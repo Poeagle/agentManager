@@ -73,6 +73,7 @@ export function ConversationImagePreviewRoot(props:PreviewRootProps) {
 
 function PreviewProvider({children,active=true,allowLocalFiles=true,onOpen,loadAttachment}:PreviewRootProps) {
   const [selected,setSelected]=useState<Selection|null>(null);
+  const [viewedPath,setViewedPath]=useState<string|null>(null);
   const [hovered,setHovered]=useState<(PreviewImage&{anchor:DOMRect})|null>(null);
   const hoverTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
   const hideHover=useCallback(()=>{if(hoverTimer.current)clearTimeout(hoverTimer.current);hoverTimer.current=null;setHovered(null);},[]);
@@ -89,32 +90,55 @@ function PreviewProvider({children,active=true,allowLocalFiles=true,onOpen,loadA
     const ratio=Math.max(300,Math.min(total*.7,total-328,pixels))/total;
     setSidebarWidth(ratio);try{localStorage.setItem(sidebarWidthKey,String(ratio));}catch{/* Keep in-memory sizing. */}
   };
-  useEffect(()=>{if(!active||!docked||!selected){drag.current=null;setDragging(false);}},[active,docked,!!selected]);
+  useEffect(()=>{if(!active||!canDock||!docked||!selected){drag.current=null;setDragging(false);}},[active,canDock,docked,!!selected]);
   useEffect(()=>{
     if(!dragging)return;
     const cursor=document.body.style.cursor,selection=document.body.style.userSelect;
     document.body.style.cursor='col-resize';document.body.style.userSelect='none';
     return()=>{document.body.style.cursor=cursor;document.body.style.userSelect=selection;};
   },[dragging]);
-  useEffect(()=>{
-    const measure=()=>{const root=layout.current,side=sidebar.current;if(root){setCanDock(root.clientWidth>=720);if(root.clientWidth>0&&root.clientWidth<720)setDocked(false);}if(side){const r=side.getBoundingClientRect();setDock({left:r.left,top:r.top,width:r.width,height:r.height});}};measure();
+  const showSide=docked&&canDock;
+  useLayoutEffect(()=>{
+    if(!active)return;
+    const measure=()=>{
+      const root=layout.current,side=sidebar.current;
+      if(root&&root.clientWidth>0)setCanDock(root.clientWidth>=720);
+      if(side){
+        const {left,top,width,height}=side.getBoundingClientRect();
+        setDock(previous=>previous&&previous.left===left&&previous.top===top&&previous.width===width&&previous.height===height
+          ?previous:{left,top,width,height});
+      }
+    };
+    measure();
     const observer=typeof ResizeObserver==='undefined'?null:new ResizeObserver(measure);if(layout.current)observer?.observe(layout.current);if(sidebar.current)observer?.observe(sidebar.current);window.addEventListener('resize',measure);window.addEventListener('scroll',measure,true);
     return()=>{observer?.disconnect();window.removeEventListener('resize',measure);window.removeEventListener('scroll',measure,true);};
-  },[docked,!!selected]);
+  },[active,showSide,!!selected]);
   const position=useRef<{node:HTMLElement;top:number;left:number}|null>(null);
   const open=useCallback((image:Selection)=>{
     hideHover();
     const node=document.activeElement instanceof HTMLElement?document.activeElement.closest<HTMLElement>('.session-chat-scroll'):null;
     position.current=node?{node,top:node.scrollTop,left:node.scrollLeft}:null;
+    setViewedPath(null);
     onOpen?.();if(image.kind==='image')setDocked(false);setSelected(image);
   },[onOpen,hideHover]);
   const actions=useMemo(()=>({allowLocalFiles,loadAttachment,image:(image:PreviewImage)=>open({...image,kind:'image'}),file:(file:ConversationPreviewFile)=>open({...file,kind:'file'}),hover}),[allowLocalFiles,loadAttachment,open,hover]);
-  const close=()=>{setSelected(null);setDocked(false);const saved=position.current;position.current=null;if(saved)requestAnimationFrame(()=>{if(saved.node.isConnected){saved.node.scrollTop=saved.top;saved.node.scrollLeft=saved.left;}});};
-  useEffect(()=>{if(!active)setSelected(null);},[active]);
-  useEffect(()=>{if(!selected||!active||docked)return;const before=document.body.style.overflow;document.body.style.overflow='hidden';return()=>{document.body.style.overflow=before;};},[!!selected,active,docked]);
-  return <PreviewActive.Provider value={active}><Preview.Provider value={actions}><div ref={layout} className="conversation-preview-layout"><div className="conversation-preview-main">{children}</div>{active&&docked&&selected?.kind==='file'&&<div ref={sidebar} className="conversation-preview-sidebar" style={{width:`${sidebarWidth*100}%`}} aria-hidden="true"/>}</div>{active&&selected&&(selected.kind==='image'?<ImagePreview key={selected.src} image={selected} onClose={close}/>:<ConversationFilePreview key={selected.path} file={selected} onClose={close} dock={docked?dock:undefined} canDock={canDock} onDock={()=>setDocked(value=>!value)}/>)}
+  const close=()=>{setViewedPath(null);setSelected(null);setDocked(false);const saved=position.current;position.current=null;if(saved)requestAnimationFrame(()=>{if(saved.node.isConnected){saved.node.scrollTop=saved.top;saved.node.scrollLeft=saved.left;}});};
+  // Keep just the docked selection and split ratio in this conversation.
+  // Its reader unmounts while hidden and rechecks access and contents on return.
+  useEffect(()=>{if(!active&&!docked){setSelected(null);setViewedPath(null);}},[active,docked]);
+  useEffect(()=>{if(!selected||!active||showSide)return;const before=document.body.style.overflow;document.body.style.overflow='hidden';return()=>{document.body.style.overflow=before;};},[!!selected,active,showSide]);
+  return <PreviewActive.Provider value={active}><Preview.Provider value={actions}>
+    <div ref={layout} className="conversation-preview-layout">
+      <div className="conversation-preview-main">{children}</div>
+      {active&&showSide&&selected?.kind==='file'&&<div ref={sidebar} className="conversation-preview-sidebar" style={{width:`${sidebarWidth*100}%`}} aria-hidden="true"/>}
+    </div>
+    {active&&selected&&(selected.kind==='image'
+      ?<ImagePreview key={selected.src} image={selected} onClose={close}/>
+      :<ConversationFilePreview key={selected.path} file={selected} onClose={close}
+          initialPath={viewedPath} onPathChange={setViewedPath}
+          dock={showSide?dock:undefined} canDock={canDock} onDock={()=>setDocked(value=>!value)}/>)}
     {active&&hovered&&createPortal(<HoverImagePreview key={hovered.src} image={hovered}/>,document.body)}
-    {active&&docked&&selected?.kind==='file'&&dock&&createPortal(<>
+    {active&&showSide&&selected?.kind==='file'&&dock&&createPortal(<>
       {dragging&&<div className="conversation-preview-resize-shield"/>}
       <div className="conversation-preview-resizer" role="separator" aria-label="调整文件预览宽度" aria-orientation="vertical" tabIndex={0} aria-valuemin={300} aria-valuemax={Math.round(Math.min((layout.current?.clientWidth||0)*.7,(layout.current?.clientWidth||0)-328))} aria-valuenow={Math.round(dock.width)} title="左右拖动调整宽度，双击恢复默认"
         style={{left:dock.left-8,top:dock.top,height:dock.height}}

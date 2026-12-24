@@ -21,6 +21,11 @@ describe('adaptive PDF page layout',()=>{
     expect(pdfLayout({width:1100,height:700},portrait,10,1.5).columns).toBe(1);
     const phone=pdfLayout({width:322,height:600},portrait,10,1);expect(phone.pageWidth).toBeLessThanOrEqual(322);
   });
+  it('fills the entire available sidebar width even on short screens',()=>{
+    for (const width of [300,760,1260]) {
+      expect(pdfLayout({width,height:600},portrait,6,1,true)).toEqual({columns:1,pageWidth:width});
+    }
+  });
   it('waits for measured sizes instead of creating invalid canvases',()=>{
     expect(pdfLayout({width:0,height:0},portrait,10,1)).toEqual({columns:1,pageWidth:0});
   });

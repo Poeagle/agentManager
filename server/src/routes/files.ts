@@ -1,6 +1,7 @@
 import { FastifyPluginAsync, type FastifyRequest } from 'fastify';
 import { readdir, stat, lstat, open, readFile, writeFile, rm, rename, cp, realpath, mkdir, type FileHandle } from 'fs/promises';
-import { constants, createReadStream, realpathSync } from 'fs';
+import { createHash } from 'node:crypto';
+import { type Stats, constants, createReadStream, realpathSync } from 'fs';
 import { Readable } from 'node:stream';
 import { join, resolve, extname, dirname, basename, relative, isAbsolute, sep } from 'path';
 import { execFile } from 'child_process';
@@ -29,6 +30,13 @@ function filePreviewType(extension: string): string {
   if (OFFICE_EXTENSIONS.has(extension)) return 'word';
   if (['csv', 'tsv'].includes(extension)) return 'csv';
   return 'text';
+}
+
+// Covers in-place saves and rename-over saves without opening or hashing file contents.
+function fileVersion(info: Stats) {
+  return createHash('sha256')
+    .update([info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs].join(':'))
+    .digest('base64url');
 }
 
 interface FileEntry {
@@ -356,7 +364,9 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
     if(typeof path!=='string'||!path||path.includes('\0'))return reply.code(400).send({error:'有效的路径参数不能为空'});
     try {
       const resolved=resolve(path),info=await (tabFiles.get(req)?.stat() ?? stat(resolved));
-      return {path:resolved,type:info.isDirectory()?'directory':info.isFile()?'file':'other'};
+      reply.header('Cache-Control','no-store');
+      if(info.isFile())return {path:resolved,type:'file',version:fileVersion(info)};
+      return {path:resolved,type:info.isDirectory()?'directory':'other'};
     } catch(error:any) {
       if(error.code==='ENOENT'||error.code==='ENOTDIR')return reply.code(404).send({error:'路径不存在或已被删除'});
       if(error.code==='EACCES'||error.code==='EPERM')return reply.code(403).send({error:'没有权限访问此路径'});
@@ -384,7 +394,8 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
       if (!stats.isFile()) return reply.status(400).send({ error: 'Path is not a file' });
       const ext = extname(resolved).slice(1).toLowerCase();
       const kind = filePreviewType(ext);
-      const info = { path: resolved, extension: ext, size: stats.size };
+      reply.header('Cache-Control', 'no-store');
+      const info = { path: resolved, extension: ext, size: stats.size, version: fileVersion(stats) };
       if (kind !== 'text' && kind !== 'csv') {
         return { ...info, content: '', previewType: kind };
       }

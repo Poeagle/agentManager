@@ -1,5 +1,5 @@
 import Fastify,{type FastifyInstance} from 'fastify';
-import {mkdirSync,symlinkSync,writeFileSync} from 'fs';
+import {mkdirSync,renameSync,utimesSync,symlinkSync,writeFileSync} from 'fs';
 import {join} from 'path';
 import {afterEach,beforeEach,describe,expect,it} from 'vitest';
 import {authHook,createUser,createSession} from '../src/auth.js';
@@ -19,7 +19,19 @@ afterEach(async()=>{await app.close();cleanup();});
 const get=(path:string,auth=cookie)=>app.inject({url:`/api/files/stat?project_id=project&path=${encodeURIComponent(path)}`,headers:{cookie:auth}});
 describe('preview path metadata',()=>{
  it('recognizes dotted directories and classifies files without reading their bytes',async()=>{
-  const dir=join(root,'reports.md'),file=join(root,'binary');mkdirSync(dir);writeFileSync(file,Buffer.from([0,255,1]));expect((await get(dir)).json()).toEqual({path:dir,type:'directory'});expect((await get(file)).json()).toEqual({path:file,type:'file'});
+  const dir=join(root,'reports.md'),file=join(root,'binary');mkdirSync(dir);writeFileSync(file,Buffer.from([0,255,1]));expect((await get(dir)).json()).toEqual({path:dir,type:'directory'});expect((await get(file)).json()).toEqual({path:file,type:'file',version:expect.any(String)});
+ });
+ it('matches the read version and detects same-size atomic replacement with preserved mtime',async()=>{
+  const path=join(root,'draft.md'),temp=join(root,'next.md');
+  const read=async()=> (await app.inject({url:'/api/files/read?'+new URLSearchParams({path,project_id:'project'}),headers:{cookie}})).json();
+  writeFileSync(path,'one');utimesSync(path,100,100);
+  const before=(await get(path)).json().version;
+  expect(before).toEqual(expect.any(String));
+  expect(await read()).toMatchObject({version:before,content:'one'});
+  writeFileSync(temp,'two');utimesSync(temp,100,100);renameSync(temp,path);
+  const after=(await get(path)).json().version;
+  expect(after).not.toBe(before);
+  expect(await read()).toMatchObject({version:after,content:'two'});
  });
  it('exposes allowed symlinks as expandable directories',async()=>{
   mkdirSync(join(root,'reports'));symlinkSync(join(root,'reports'),join(root,'linked'));expect((await get(join(root,'linked'))).json().type).toBe('directory');const listing=await app.inject({url:`/api/files?project_id=project&path=${encodeURIComponent(root)}`,headers:{cookie}});expect(listing.json().files.find((entry:any)=>entry.name==='linked').type).toBe('directory');
@@ -30,7 +42,7 @@ describe('preview path metadata',()=>{
  it('allows unscoped authorized files while rejecting unassigned paths and private resources',async()=>{
   const path=join(outside,'external.py');writeFileSync(path,'print(42)');
   const request=(route:string,target:string,auth=cookie)=>app.inject({url:`/api${route}?path=${encodeURIComponent(target)}`,headers:{cookie:auth}});
-  expect((await request('/files/stat',path)).json()).toEqual({path,type:'file'});
+  expect((await request('/files/stat',path)).json()).toEqual({path,type:'file',version:expect.any(String)});
   expect((await request('/files/read',path)).json().content).toBe('print(42)');
   expect((await request('/files/stat',path,memberCookie)).statusCode).toBe(403);expect((await request('/files/stat',path,'')).statusCode).toBe(401);
   const secret=join(outside,'.env');writeFileSync(secret,'secret');getDb().prepare('INSERT INTO user_shared_resources (user_id,directory,scope_path,env_file) VALUES (?,?,?,?)').run(owner,outside,outside,secret);expect((await request('/files/stat',secret)).statusCode).toBe(403);
@@ -61,7 +73,7 @@ describe('preview path metadata',()=>{
   }
   const file=join(artifacts,'report.xlsx');
   writeFileSync(file,'report');
-  expect((await get(file)).json()).toEqual({path:file,type:'file'});
+  expect((await get(file)).json()).toEqual({path:file,type:'file',version:expect.any(String)});
   expect((await get(file,memberCookie)).statusCode).toBe(403);
  });
  it('keeps missing descendants of a restricted nested project private',async()=>{

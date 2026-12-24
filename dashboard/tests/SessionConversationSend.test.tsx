@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, ApiError, type ConversationControlsData, type ConversationMessage, type ConversationPage, type ConversationStatistics, type SendGuardCheck, type Session } from '../src/lib/api';
 import { SessionConversation } from '../src/components/SessionConversation';
-import * as filePreview from '../src/components/ConversationFilePreview';
+import * as filePreview from '../src/lib/file-preview';
 import * as metadata from '../src/components/ConversationStatisticsLabel';
 import {CONVERSATION_HISTORY_HINT,parseBriefContext} from '../src/lib/conversation-brief-context';
 import {parseConversationQuote} from '../src/lib/conversation-quote';

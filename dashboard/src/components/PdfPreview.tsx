@@ -7,6 +7,7 @@ GlobalWorkerOptions.workerSrc = workerUrl;
 
 interface Props {
   data: Uint8Array;
+  fitWidth?: boolean;
 }
 
 function PdfPage({ document, number, width, scrollRoot }: {
@@ -116,9 +117,9 @@ function PdfPage({ document, number, width, scrollRoot }: {
   </div>;
 }
 
-export function PdfPreview({ data }: Props) {
+export function PdfPreview({ data, fitWidth = false }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [loaded, setLoaded] = useState<{ source: Uint8Array; document: PDFDocumentProxy; pageSize:PdfPageSize } | null>(null);
+  const [loaded, setLoaded] = useState<{ document: PDFDocumentProxy; pageSize:PdfPageSize } | null>(null);
   const [loadError, setLoadError] = useState<{ source: Uint8Array; message: string } | null>(null);
   const [zoom, setZoom] = useState(1);
   const [size,setSize]=useState<PdfPageSize>({width:0,height:0});
@@ -148,52 +149,63 @@ export function PdfPreview({ data }: Props) {
     task.promise.then(async document => {
       const firstPage=await document.getPage(1);
       const viewport=firstPage.getViewport({scale:1});
-      if (!cancelled) setLoaded({ source: data, document, pageSize:{width:viewport.width,height:viewport.height} });
+      if (!cancelled) {
+        captureAnchor();
+        setLoadError(null);
+        setLoaded({ document, pageSize:{width:viewport.width,height:viewport.height} });
+      }
     }).catch(error => {
-      if (!cancelled) setLoadError({ source: data, message: error instanceof Error ? error.message : 'PDF 加载失败' });
+      if (!cancelled) {
+        setLoaded(null);
+        setLoadError({ source: data, message: error instanceof Error ? error.message : 'PDF 加载失败' });
+      }
     });
     return () => {
       cancelled = true;
       void task.destroy();
     };
-  }, [data]);
+  }, [data, captureAnchor]);
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
+    if(fitWidth) setZoom(1);
     const measure=(bounds?:{width:number;height:number})=>{
-      const next=bounds?{width:bounds.width,height:bounds.height}:{width:Math.max(0,container.clientWidth-32),height:Math.max(0,container.clientHeight-32)};
+      const next=bounds?{width:bounds.width,height:bounds.height}:{width:Math.max(0,container.clientWidth-(fitWidth?16:32)),height:Math.max(0,container.clientHeight-32)};
       if(next.width===sizeRef.current.width && next.height===sizeRef.current.height)return;
-      captureAnchor();sizeRef.current=next;setSize(next);
+      captureAnchor();
+      if(fitWidth && next.width!==sizeRef.current.width)setZoom(1);
+      sizeRef.current=next;setSize(next);
     };
     measure();
     const observer = new ResizeObserver(entries => measure(entries[0]?.contentRect));
     observer.observe(container);
     return () => observer.disconnect();
-  }, [captureAnchor]);
+  }, [captureAnchor,fitWidth]);
 
-  const document = loaded?.source === data ? loaded.document : null;
-  const layout=pdfLayout(size,loaded?.pageSize||{width:595,height:842},document?.numPages||0,zoom);
+  // Keep the existing page geometry until the replacement has been parsed.
+  const document = loaded?.document;
+  const layout=pdfLayout(size,loaded?.pageSize||{width:595,height:842},document?.numPages||0,zoom,fitWidth);
   useLayoutEffect(()=>{
     const container=containerRef.current;const saved=anchor.current;
-    if(!container || !saved)return;
-    const page=container.querySelector<HTMLElement>(`[data-pdf-page="${saved.page}"]`);
+    if(!container || !saved || !document)return;
+    const page=container.querySelector<HTMLElement>(`[data-pdf-page="${Math.min(saved.page,document.numPages)}"]`);
     if(page) {
       const rect=page.getBoundingClientRect();
       container.scrollTop+=rect.top-container.getBoundingClientRect().top-16+rect.height*saved.fraction;
       anchor.current=null;
     }
-  },[layout.columns,layout.pageWidth]);
+  },[layout.columns,layout.pageWidth,document]);
 
   return <div className="flex min-h-0 flex-1 flex-col bg-white text-slate-900" aria-label="PDF 预览">
     {document && <div className="flex shrink-0 items-center justify-center gap-2 border-b border-slate-200 px-3 py-1.5 text-xs">
       <span>{document.numPages} 页 · 连续滚动</span>
-      <span className="text-slate-500" aria-live="polite">{layout.columns===2?'自动双页':'自动单页'}</span>
+      <span className="text-slate-500" aria-live="polite">{fitWidth?'适合宽度':layout.columns===2?'自动双页':'自动单页'}</span>
       <button type="button" onClick={() => changeZoom(-0.25)} disabled={zoom <= 0.5} className="rounded px-2 py-1 hover:bg-slate-100 disabled:opacity-40" aria-label="缩小 PDF">−</button>
-      <span title="以适合窗口大小为 100%">{Math.round(zoom * 100)}%</span>
+      <span title={fitWidth?'以适合栏宽为 100%':'以适合窗口大小为 100%'}>{Math.round(zoom * 100)}%</span>
       <button type="button" onClick={() => changeZoom(0.25)} disabled={zoom >= 2.5} className="rounded px-2 py-1 hover:bg-slate-100 disabled:opacity-40" aria-label="放大 PDF">+</button>
     </div>}
-    <div ref={containerRef} className="relative min-h-0 flex-1 overflow-auto bg-slate-200 p-4">
+    <div ref={containerRef} className={`relative min-h-0 flex-1 overflow-auto bg-slate-200 py-4 ${fitWidth?'px-2':'px-4'}`}>
       {!document && loadError?.source !== data && <div role="status" className="py-8 text-center text-sm">正在解析 PDF…</div>}
       {loadError?.source === data && <div role="alert" className="py-8 text-center text-sm text-red-700">PDF 加载失败：{loadError.message}</div>}
       {document && layout.pageWidth>0 && <div className="grid gap-4" aria-label="PDF 页面" data-columns={layout.columns} style={{width:'max-content',minWidth:'100%',gridTemplateColumns:`repeat(${layout.columns}, max-content)`,justifyContent:'center',alignItems:'start'}}>
