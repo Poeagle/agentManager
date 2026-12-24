@@ -22,20 +22,22 @@ export function ImageExportFormatPicker({ formats, value, disabled, onChange }: 
     const dialog = button.closest('[role="dialog"]')!;
     const place = () => {
       const anchor = button.getBoundingClientRect();
-      const frame = dialog.getBoundingClientRect();
-      const top = anchor.bottom + 4;
-      const left = Math.max(4, frame.left + 4);
-      const right = Math.min(document.documentElement.clientWidth - 4, frame.right - 4);
-      const width = Math.min(204, right - left);
+      const gap = 4;
+      const width = Math.min(204, document.documentElement.clientWidth - 2 * gap);
+      const above = anchor.top - gap;
+      const below = window.innerHeight - anchor.bottom - gap;
+      const openAbove = above >= below;
       menu.style.width = `${width}px`;
-      menu.style.left = `${Math.max(left, Math.min(anchor.left, right - width))}px`;
-      menu.style.top = `${top}px`;
-      menu.style.maxHeight = `${Math.max(0, Math.min(window.innerHeight - 4, frame.bottom - 4) - top)}px`;
+      menu.style.left = `${Math.max(gap, Math.min(anchor.left, document.documentElement.clientWidth - gap - width))}px`;
+      menu.style.top = openAbove ? 'auto' : `${anchor.bottom + gap}px`;
+      menu.style.bottom = openAbove ? `${window.innerHeight - above}px` : 'auto';
+      menu.style.maxHeight = `${Math.max(0, above - gap, below - gap)}px`;
     };
     place();
     menu.showPopover?.();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);
     observer?.observe(dialog);
+    observer?.observe(button);
     window.addEventListener('scroll', place, true);
     window.addEventListener('resize', place);
     const dismiss = (event: PointerEvent) => {

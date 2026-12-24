@@ -258,17 +258,15 @@ flowchart LR
  await expect.poll(()=>diagram.evaluate((img:HTMLImageElement)=>img.naturalWidth)).toBeGreaterThan(0);
  const frame=await preview.boundingBox();
  const image=await diagram.boundingBox();
- const maximize=preview.getByRole('button',{name:'最大化预览窗口'});
- const restore=preview.getByRole('button',{name:'还原预览窗口'});
  const close=preview.getByRole('button',{name:'关闭图片预览 · Mermaid 图表'});
  const zoomIn=preview.getByRole('button',{name:'放大图片',exact:true});
  const zoomOut=preview.getByRole('button',{name:'缩小图片',exact:true});
  const stage=preview.getByLabel('图片预览区域');
  const overflow=()=>stage.evaluate(node=>[node.scrollWidth-node.clientWidth,node.scrollHeight-node.clientHeight]);
  await page.keyboard.press('f');
- await expect(restore).toBeVisible();
+ await expect(preview).toHaveClass(/maximized/);
  await page.keyboard.press('f');
- await expect(maximize).toBeVisible();
+ await expect(preview).not.toHaveClass(/maximized/);
  await page.keyboard.press('=');
  expect((await diagram.boundingBox())!.height).toBeGreaterThan(image!.height);
  await page.keyboard.press('-');
@@ -283,41 +281,36 @@ flowchart LR
  await expect.poll(overflow).toEqual([0,0]);
  await zoomOut.click();
  await expect.poll(()=>preview.boundingBox()).toEqual(frame);
- await maximize.click();
- await expect(restore).toBeFocused();
+ await preview.press('f');
+ await expect(preview).toHaveClass(/maximized/);
  const expanded=await preview.boundingBox();
- expect(expanded!.width).toBeGreaterThan(frame!.width);
+ expect((await diagram.boundingBox())!.width).toBeGreaterThan(image!.width);
  expect(expanded!.height).toBeGreaterThan(frame!.height);
  await expect.poll(async()=>(await diagram.boundingBox())!.height).toBeGreaterThan(image!.height);
 
  const scale=preview.getByLabel('图片缩放比例');
  await preview.getByRole('button',{name:'放大图片',exact:true}).click();
  const manualScale=await scale.textContent();
- expect(await preview.boundingBox()).toEqual(expanded);
- await restore.click();
+ expect((await diagram.boundingBox())!.height).toBeGreaterThan(expanded!.height);
+ await preview.press('f');
  await expect(scale).toHaveText(manualScale!);
- expect((await preview.boundingBox())!.width).toBeLessThan(expanded!.width);
  await preview.getByRole('button',{name:'适应窗口'}).click();
  await expect.poll(()=>preview.boundingBox()).toEqual(frame);
- await maximize.click();
+ await preview.press('f');
 
  const desktop=page.viewportSize()!;
- await page.setViewportSize({width:390,height:300});
- const mobileRestore=await restore.boundingBox(),mobileClose=await close.boundingBox();
- expect(mobileRestore!.y).toBe(mobileClose!.y);
- expect(mobileRestore!.x+mobileRestore!.width).toBeLessThanOrEqual(mobileClose!.x);
+ await page.setViewportSize({width:390,height:260});
+ await expect(close).toBeInViewport({ratio:1});
  await expect.poll(overflow).toEqual([0,0]);
  const picker=preview.getByRole('combobox',{name:'图片下载格式'});
  const options=preview.getByRole('listbox');
  await picker.click();
  await expect(options).toBeVisible();
  await picker.press('f');
- await expect(restore).toBeVisible();
- const buttonBounds=await picker.boundingBox(), menuBounds=await options.boundingBox(), dialogBounds=await preview.boundingBox();
- expect(menuBounds!.y).toBeGreaterThanOrEqual(buttonBounds!.y+buttonBounds!.height);
- expect(menuBounds!.x).toBeGreaterThanOrEqual(dialogBounds!.x);
- expect(menuBounds!.x+menuBounds!.width).toBeLessThanOrEqual(dialogBounds!.x+dialogBounds!.width);
- expect(menuBounds!.y+menuBounds!.height).toBeLessThanOrEqual(dialogBounds!.y+dialogBounds!.height);
+ await expect(preview).toHaveClass(/maximized/);
+ const buttonBounds=await picker.boundingBox(), menuBounds=await options.boundingBox();
+ expect(menuBounds!.y+menuBounds!.height).toBeLessThanOrEqual(buttonBounds!.y);
+ await expect(options).toBeInViewport({ratio:1});
  expect(await options.evaluate(menu=>menu.scrollHeight>menu.clientHeight)).toBe(true);
  await expect(options.getByRole('option')).toHaveText([
   'PNG','SVG（矢量）','PDF','draw.io（可编辑）','Visio（VSDX）','Excalidraw（可编辑）','LibreOffice Draw（FODG）','Mermaid 源码',
@@ -332,11 +325,11 @@ flowchart LR
  await expect(preview).toBeVisible();
  await expect(picker).toBeFocused();
  await picker.click();
- await preview.getByRole('heading').click();
+ await preview.getByRole('button',{name:'适应窗口'}).click({timeout:3000});
  await expect(options).toBeHidden();
- await restore.click();
+ await preview.press('f');
  await page.setViewportSize(desktop);
- await expect.poll(()=>preview.boundingBox()).toEqual(frame);
+ await expect.poll(()=>diagram.boundingBox()).toEqual(image);
 
  const dimensions=await preview.getByRole('img').evaluate((img:HTMLImageElement)=>({width:img.naturalWidth,height:img.naturalHeight}));
  await preview.getByRole('button',{name:'放大图片',exact:true}).click();

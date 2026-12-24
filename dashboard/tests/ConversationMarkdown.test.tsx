@@ -20,8 +20,16 @@ describe('conversation Markdown',()=>{
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     fireEvent.keyDown(screen.getByRole('img',{name:'交付图片'}),{key:'Enter'});
     const preview=screen.getByRole('dialog',{name:'图片预览 · 交付图片'});
-    fireEvent.click(within(preview).getByRole('button',{name:'最大化预览窗口'}));
-    expect(within(preview).getByRole('button',{name:'还原预览窗口'})).toBeVisible();
+    fireEvent.keyDown(preview,{key:'f'});
+    expect(preview).toHaveClass('maximized');
+    const picture=within(preview).getByRole('img');
+    Object.defineProperties(picture,{naturalWidth:{value:1280},naturalHeight:{value:1920}});
+    fireEvent.load(picture);
+    const picker=within(preview).getByRole('combobox',{name:'图片下载格式'});
+    fireEvent.click(picker);
+    fireEvent.keyDown(picker,{key:'End'});
+    fireEvent.keyDown(picker,{key:'Enter'});
+    expect(picker).toHaveTextContent('原图');
   });
 
   it.each([['\\[','\\]'],['$$','$$']])('keeps display math %s intact across Markdown block boundaries', (open,close)=>{

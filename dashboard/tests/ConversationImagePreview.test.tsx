@@ -141,6 +141,24 @@ describe('conversation image preview',()=>{
       expect(Math.abs(parseFloat(stage.style.height)-parseFloat(picture.style.height))).toBeLessThan(1);
     } finally {vi.unstubAllGlobals();}
   });
+  it('shrinks past the whole-image step on consecutive clicks',()=>{
+    vi.stubGlobal('innerWidth',1280);
+    vi.stubGlobal('innerHeight',690);
+    try {
+      render(<ImagePreview image={{name:'portrait.png',src:'/portrait.png'}} onClose={()=>{}}/>);
+      const picture=screen.getByRole('img');
+      Object.defineProperties(picture,{naturalWidth:{value:1280},naturalHeight:{value:1920}});
+      fireEvent.load(picture);
+      const grow=screen.getByRole('button',{name:'放大图片'});
+      const shrink=screen.getByRole('button',{name:'缩小图片'});
+      for(let i=0;i<5;i++)fireEvent.click(grow);
+      for(let i=0;i<5;i++){
+        const height=parseFloat(picture.style.height);
+        fireEvent.click(shrink);
+        expect(parseFloat(picture.style.height)).toBeLessThan(height-1);
+      }
+    } finally {vi.unstubAllGlobals();}
+  });
   it('previews files without changing agents, closes on the backdrop and releases the modal when switching sessions',async()=>{
     const open=vi.fn();const view=render(<ConversationImagePreviewRoot active><ConversationMessageAttachments items={[image,{kind:'file',name:'说明.txt',path:'/project/note.txt'}]} projectId="p" onOpenFile={open}/></ConversationImagePreviewRoot>);
     fireEvent.click(screen.getByRole('button',{name:'打开附件 说明.txt'}));expect(open).not.toHaveBeenCalled();expect(await screen.findByTestId('preview-file')).toHaveTextContent('/project/note.txt');expect(screen.getByTestId('preview-file')).toHaveAttribute('data-readonly','true');fireEvent.keyDown(screen.getByRole('dialog'),{key:'Escape'});

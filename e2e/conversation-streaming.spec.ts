@@ -151,6 +151,17 @@ test('publishes generated Codex images during an active stream and after reload'
   const generated=chat.getByRole('img',{name:imageName,exact:true});
   await expect(generated).toBeVisible();
   await expect.poll(()=>generated.evaluate((img:HTMLImageElement)=>img.naturalWidth)).toBe(1);
+  const portrait=await page.evaluate(()=>{
+    const canvas=document.createElement('canvas');
+    canvas.width=1280;
+    canvas.height=1920;
+    const context=canvas.getContext('2d')!;
+    context.fillStyle='#3184bf';
+    context.fillRect(0,0,1280,960);
+    context.fillStyle='#fba143';
+    context.fillRect(0,960,1280,960);
+    return canvas.toDataURL().split(',')[1];
+  });
   const original=Buffer.from(png,'base64');
   function distinctImage(index:number){
    const data=Buffer.from(`tEXtPreview\0${index}`);
@@ -161,7 +172,7 @@ test('publishes generated Codex images during an active stream and after reload'
   appendFileSync(log, Array.from({length:15},(_,index)=>record({
    type:'item_completed',turn_id:imageTurn,item:{
     type:'Extension',kind:'image_gen.generation',id:`generated-image-${index+2}`,status:'completed',
-    savedPath:`/native/.codex/generated_images/thread/studio-preview-${index+2}.png`,result:distinctImage(index+2),
+    savedPath:`/native/.codex/generated_images/thread/studio-preview-${index+2}.png`,result:index===0?portrait:distinctImage(index+2),
    },
   })).join(''));
   const imageAnswer=`图片已生成。\n\n![重复预览](${sourcePath})\n\n[打开原图](${sourcePath})`;
@@ -198,9 +209,69 @@ test('publishes generated Codex images during an active stream and after reload'
 
 async function galleryPreview(page:import('@playwright/test').Page,chat:import('@playwright/test').Locator){
  const gallery=chat.getByRole('group',{name:'图片缩略图'});
- await gallery.getByRole('button',{name:'预览图片 studio-preview-2.png'}).click();
+ await page.setViewportSize({width:1280,height:690});
+ const trigger=gallery.getByRole('button',{name:'预览图片 studio-preview-2.png'});
+ await trigger.click();
  const dialog=page.getByRole('dialog',{name:'studio-preview-2.png'});
- await expect(dialog.getByRole('img')).toBeVisible();
+ const stage=dialog.getByLabel('图片预览区域');
+ const zoomIn=dialog.getByRole('button',{name:'放大图片'});
+ const zoomOut=dialog.getByRole('button',{name:'缩小图片'});
+ await expect(dialog.getByText('1280 × 1920')).toBeVisible();
+ const picture=dialog.getByRole('img');
+ const toolbar=dialog.getByRole('group',{name:'图片缩放'});
+ const picker=dialog.getByRole('combobox',{name:'图片下载格式'});
+ const menu=dialog.getByRole('listbox');
+ await expect(dialog.getByLabel('图片缩放比例')).toHaveText('22%');
+ await picker.click();
+ await expect(menu).toBeVisible();
+ const bounds=await menu.boundingBox();
+ await page.screenshot({path:test.info().outputPath('portrait-format.png')});
+ expect(bounds!.y+bounds!.height).toBeLessThanOrEqual((await picker.boundingBox())!.y);
+ expect(await menu.evaluate(el=>el.scrollHeight-el.clientHeight)).toBe(0);
+ await menu.getByRole('option',{name:'原图'}).click();
+ await expect(picker).toHaveText('原图');
+ await expect(menu).toBeHidden();
+ await page.evaluate(()=>Reflect.deleteProperty(window,'showSaveFilePicker'));
+ const download=page.waitForEvent('download',{timeout:5000});
+ await dialog.getByRole('button',{name:'下载图片'}).click();
+ expect((await download).suggestedFilename()).toBe('studio-preview-2.png');
+ for(let i=0;i<4;i++)await zoomIn.click();
+ const scrollToBottom=async()=>{
+   await stage.hover();
+   await page.mouse.wheel(0,3500);
+   await expect.poll(()=>stage.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop)).toBe(0);
+   const box=(await stage.boundingBox())!;
+   const img=(await picture.boundingBox())!;
+   expect(Math.abs(img.y+img.height-box.y-box.height)).toBeLessThan(1);
+   expect(Math.abs(img.width-box.width)).toBeLessThan(1);
+   expect((await toolbar.boundingBox())!.y).toBeGreaterThan(box.y+box.height);
+ };
+ await scrollToBottom();
+ expect(await stage.evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
+ await dialog.getByRole('button',{name:'适应窗口'}).click();
+ await zoomOut.click();
+ await scrollToBottom();
+ expect(await stage.evaluate(el=>el.scrollTop)).toBe(0);
+ const box=(await stage.boundingBox())!;
+ await page.mouse.click(box.x-15,box.y+40);
+ await expect(dialog).toBeHidden();
+ await trigger.click();
+ await page.setViewportSize({width:390,height:210});
+ await picker.click();
+ await expect(menu).toBeInViewport({ratio:1});
+ await picker.press('Home');
+ await expect(menu.getByRole('option',{name:'PNG'})).toBeInViewport({ratio:1});
+ expect(await menu.evaluate(el=>el.scrollHeight>el.clientHeight)).toBe(true);
+ await page.screenshot({path:test.info().outputPath('short-window-format.png')});
+ await menu.hover();
+ await page.mouse.wheel(0,500);
+ await expect.poll(()=>menu.evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
+ await menu.getByRole('option',{name:'draw.io（整图）'}).click();
+ await expect(picker).toHaveText('draw.io（整图）');
+ await picker.click();
+ await picker.press('Home');
+ await picker.press('Enter');
+ await expect(picker).toHaveText('PNG');
  await page.keyboard.press('Escape');
  await expect(dialog).toHaveCount(0);
  await page.setViewportSize({width:540,height:850});

@@ -263,17 +263,17 @@ export function ImagePreview({image,onClose,initiallyMaximized=false}:{image:Pre
   function changeZoom(direction:1|-1) {
     let value=direction===1?Math.min(4,scale*1.25):Math.max(Math.min(.1,fit),scale/1.25);
     // Stop once at the last whole-image size before entering scrollable detail zoom.
-    if((scale<fullFit&&value>fullFit)||(scale>fullFit&&value<fullFit))value=fullFit;
+    if(Math.abs(value-fullFit)<1e-9||(scale<fullFit&&value>fullFit)||(scale>fullFit&&value<fullFit))value=fullFit;
     if(direction===-1&&scale>fit&&value<=fit+1e-9)return setZoom(null);
     setZoom({value,detail:value>fullFit});
   }
   function previewKey(event:React.KeyboardEvent<HTMLDivElement>) {
     if(event.key==='Escape'){event.preventDefault();if(!exporting)onClose();return;}
-    if(event.key.toLowerCase()==='f'&&!event.repeat){event.preventDefault();setMaximized(value=>!value);return;}
     if(event.defaultPrevented||event.ctrlKey||event.metaKey||event.altKey||event.nativeEvent.isComposing||
       !(event.target instanceof Element)||event.target.closest('input,textarea,select,[contenteditable],[role="combobox"],[role="listbox"]')||
       event.target.closest('[role="dialog"]')!==event.currentTarget)return;
     const key=event.key.toLowerCase();
+    if(key==='f'&&!event.repeat){event.preventDefault();setMaximized(value=>!value);return;}
     if(!natural.width||failed)return;
     if(key==='+'||key==='=')changeZoom(1);
     else if(key==='-')changeZoom(-1);
@@ -298,7 +298,7 @@ export function ImagePreview({image,onClose,initiallyMaximized=false}:{image:Pre
       <button type="button" aria-label={`关闭图片预览 · ${image.name}`} disabled={!!exporting} onClick={onClose}><X size={15}/>关闭</button>
     </div>
   );
-  return createPortal(<div className="conversation-image-lightbox" onMouseDown={event=>{if(event.target===event.currentTarget&&!exporting)onClose();}}>
+  return createPortal(<div className="conversation-image-lightbox" onMouseDown={event=>{if(!exporting&&(event.target===event.currentTarget||event.target===frame.current))onClose();}}>
     <div ref={frame} role="dialog" aria-modal="true" aria-label={`图片预览 · ${image.name}`} tabIndex={-1} onKeyDown={previewKey}
       className={`conversation-image-lightbox-frame${maximized?' maximized':''}`}>
     <div ref={stage} className="conversation-image-preview-stage" style={stageWidth?{width:stageWidth,height:stageHeight,overflow:stageScrolls?'auto':'hidden'}:undefined} tabIndex={0} aria-label="图片预览区域">
