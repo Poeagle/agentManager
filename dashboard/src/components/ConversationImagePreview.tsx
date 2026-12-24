@@ -296,7 +296,6 @@ export function ImagePreview({image,onClose,initiallyMaximized=false}:{image:Pre
   return createPortal(<div className="conversation-image-lightbox" onMouseDown={event=>{if(event.target===event.currentTarget&&!exporting)onClose();}}>
     <div role="dialog" aria-modal="true" aria-label={`图片预览 · ${image.name}`} tabIndex={-1} onKeyDown={previewKey}
       className={`conversation-image-lightbox-frame${maximized?' maximized':''}`}>
-    {toolbar}
     <div ref={stage} className="conversation-image-preview-stage" style={stageWidth?{width:stageWidth,height:stageHeight,overflow:stageScrolls?'auto':'hidden'}:undefined} tabIndex={0} aria-label="图片预览区域" onMouseDown={event=>{if(event.button===0&&!stageScrolls)event.preventDefault();}}>
       {failed||source.failed?<p role="alert">图片加载失败，请关闭后重试。</p>:source.src?<div className="conversation-image-preview-canvas">
         {trace.renderImage({src:source.src,alt:image.name,draggable:false,
@@ -304,6 +303,7 @@ export function ImagePreview({image,onClose,initiallyMaximized=false}:{image:Pre
           onError:()=>setFailed(true),style:{width:natural.width?natural.width*scale:undefined,height:natural.height?natural.height*scale:undefined}})}
       </div>:<p role="status">正在读取图片…</p>}
     </div>
+    {toolbar}
     {trace.details}
     {exportError&&<p role="alert" className="conversation-image-export-error">{exportError}</p>}
     <p role="status" className="conversation-image-preview-hint">{exportNotice}</p>

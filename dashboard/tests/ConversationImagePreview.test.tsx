@@ -112,6 +112,7 @@ describe('conversation image preview',()=>{
   it('hugs a small image instead of reserving a wide preview frame',()=>{
     render(<ConversationMessageAttachments items={[image]} projectId="p"/>);fireEvent.click(screen.getByRole('button',{name:'打开附件 截图.png'}));
     const dialog=screen.getByRole('dialog');expect(within(dialog).getByRole('group',{name:'图片缩放'})).toHaveTextContent('截图.png');
+    expect(within(dialog).getByLabelText('图片预览区域').compareDocumentPosition(within(dialog).getByRole('group',{name:'图片缩放'}))&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const stage=within(dialog).getByLabelText('图片预览区域');
     expect(stage.style.width).toBe('');expect(stage.style.height).toBe('');
     const full=within(dialog).getByRole('img');Object.defineProperties(full,{naturalWidth:{value:312},naturalHeight:{value:171}});fireEvent.load(full);
