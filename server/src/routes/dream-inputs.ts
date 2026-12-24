@@ -8,8 +8,5 @@ export const dreamCommand = z.discriminatedUnion('action', [
     mode:z.enum(['suggest','smart','auto']),ai:z.boolean(),onChanges:z.boolean(),
   })}),
   z.strictObject({action:z.literal('run')}),
-  z.strictObject({action:z.literal('apply'),run,index,verification:z.string().trim().min(1).max(300).optional(),
-    retain:z.string().trim().min(1).max(2400).optional(),content:z.string().trim().min(1).max(48000).optional()}),
-  z.strictObject({action:z.literal('dismiss'),run,index}),
   z.strictObject({action:z.literal('undo'),run,index:index.optional()}),
 ]);

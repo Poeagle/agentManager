@@ -22,7 +22,7 @@ export type DreamProposal = {
   reason: string;
   before: DreamDocument[];
   after: DreamDocument[];
-  status: 'pending' | 'applied' | 'dismissed' | 'undone';
+  status: 'preview' | 'applied' | 'undone';
   verification?: string;
 };
 
@@ -49,6 +49,4 @@ export type DreamState = {
 export type DreamCommand =
   | { action: 'settings'; settings: DreamSettings }
   | { action: 'run' }
-  | { action: 'apply'; run: string; index: number; verification?: string; content?: string; retain?: string }
-  | { action: 'dismiss'; run: string; index: number }
   | { action: 'undo'; run: string; index?: number };

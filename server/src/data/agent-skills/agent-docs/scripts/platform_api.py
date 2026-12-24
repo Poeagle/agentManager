@@ -83,7 +83,7 @@ def parse_args():
     transfer.add_argument("--lines", type=int, help="Stop after collecting this many lines from an event stream")
     transfer.add_argument("--timeout", type=int, default=30)
     commands.add_parser("call-socket", help="Run a bounded managed WebSocket operation")
-    dream = commands.add_parser("dream", help="Read dream settings and runs, or send version and command from JSON stdin with --write")
+    dream = commands.add_parser("dream", help="Read dream settings and results, or send version and command (settings, run, undo) from JSON stdin with --write")
     dream.add_argument("scope", choices=["project", "platform", "private-project", "private-platform"])
     dream.add_argument("--write", action="store_true")
     knowledge = commands.add_parser("find-knowledge", help="Search shared or personal memory and Skills")

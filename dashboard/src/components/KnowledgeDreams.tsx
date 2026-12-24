@@ -4,10 +4,10 @@ import { ChevronRight, Moon, RotateCcw } from 'lucide-react';
 import type { DreamCommand, DreamProposal, DreamRun, DreamSettings } from '../../../server/src/shared/knowledge-dreams';
 import { knowledgeApi, type KnowledgeScope } from '../lib/shared-knowledge';
 
-const labels = { simplify:'精简', merge:'合并', split:'拆分', skill:'升级 Skill', archive:'归档', review:'核对冲突' };
-const modes = { suggest:'仅建议', smart:'智能整理', auto:'自动整理' };
+const labels = { simplify:'精简', merge:'合并', split:'拆分', skill:'升级 Skill', archive:'归档', review:'合并' };
+const modes = { suggest:'仅预览', smart:'智能整理', auto:'自动整理' };
 const triggers = { manual:'手动整理', daily:'每日整理', changes:'变更触发' };
-const status = { pending:'待确认', dismissed:'已保留', applied:'已应用', undone:'已撤销' };
+const status = { preview:'预览', applied:'已应用', undone:'已撤销' };
 const field = 'min-w-0 rounded border border-[var(--border)] bg-[var(--bg-primary)] px-2 py-1.5 disabled:opacity-50';
 const button = field + ' hover:bg-[var(--bg-tertiary)] whitespace-nowrap';
 const primary = 'rounded bg-[var(--accent)] px-3 py-1.5 text-white disabled:opacity-50 whitespace-nowrap';
@@ -34,23 +34,18 @@ function Settings({value,save,busy}: {value:DreamSettings;save:Send;busy:boolean
       <button className={button+' text-[var(--accent)]'} disabled={!changed || busy}>保存设置</button>
     </fieldset>
     <div className={muted+' leading-relaxed'}>
-      <p>{draft.mode==='suggest' ? '仅生成建议，逐项确认后生效。' : draft.mode==='smart' ?
-        '自动合并用途与正文完全一致的记忆，精简全文重复的段落。其他建议逐项确认。' :
-        '在智能整理基础上，自动去除混合正文中的重复段落与多余空行。冲突、拆分、Skill 和归档仍需确认。'}</p>
+      <p>{draft.mode==='suggest' ? '仅预览整理效果，不修改记忆或 Skill。' : draft.mode==='smart' ?
+        '自动合并同用途、内容重复的记忆，精简整篇重复的段落。' :
+        '自动合并同用途、内容重复的记忆，并清理正文中的重复段落和多余空行。'}有冲突或依据不足时保留原文。</p>
+      <p>普通工作步骤保留为记忆。只有多个任务验证过、复用收益明确的完整流程才升级为 Skill。</p>
       {draft.onChanges && <p>开启自动整理后，累计 10 条变化、首次达到 40 条或新增及更新的正文超过 1,000 字时提前检查。</p>}
-      {draft.ai && <p>将本范围内符合条件的记忆和 Skill 正文发给已配置的平台 AI。模型只提供建议。</p>}
+      {draft.ai && <p>将本范围待分析的记忆发给平台 AI，辅助识别同义标题和独立章节。只采用通过原文校验的结果。</p>}
       {changed && <p role="status">尚未保存，立即整理仍使用已保存设置。</p>}
     </div>
   </form>;
 }
 
 function Proposal({p,index,run,send,busy}: {p:DreamProposal;index:number;run:string;send:Send;busy:boolean}) {
-  const [retain,setRetain] = useState('');
-  const [verification,verify] = useState('');
-  const [content,edit] = useState(p.after[0]?.content ?? '');
-  const pending = p.status==='pending';
-  const needsProof = ['skill','archive'].includes(p.action);
-  const editable = pending && !['split','archive'].includes(p.action);
   const documents = (docs:DreamProposal['before']) => docs.map(doc=><div key={doc.kind+doc.id}>
     <p className="mb-1 font-medium">{doc.title} <span className={muted}>{doc.kind==='skill'?'Skill':'记忆'} · {doc.id}</span></p>
     <pre className="whitespace-pre-wrap font-sans leading-relaxed">{doc.content}</pre>
@@ -60,35 +55,18 @@ function Proposal({p,index,run,send,busy}: {p:DreamProposal;index:number;run:str
       <ChevronRight className="shrink-0 group-open:rotate-90" size={13}/>
       <span className="w-16 shrink-0 font-medium">{labels[p.action]}</span>
       <span className="min-w-0 flex-1">{[...new Set(p.before.map(d=>d.title))].join('、')}</span>
-      <span className={pending ? 'text-[var(--accent)]' : muted}>{pending && needsProof ? '待复验' : status[p.status]}</span>
+      <span className={muted}>{status[p.status]}</span>
     </summary>
     <div className="space-y-3 pb-4">
       <p>{p.reason}</p>
       <div className="grid gap-2 md:grid-cols-2">
         <div className="min-w-0 space-y-2 rounded bg-[var(--bg-secondary)] p-3"><p className={muted}>整理前</p>{documents(p.before)}</div>
         <div className="min-w-0 space-y-2 rounded bg-[var(--bg-secondary)] p-3">
-          <p className={muted}>{pending?'建议内容':'整理方案'}{needsProof && !retain && !p.after.some(d=>d.kind==='memory') && ' · 复验通过后归档来源记忆'}</p>
-          {editable ? <>
-            <p>{p.after[0]?.title ?? p.before[0].title}</p>
-            <textarea className={field+' w-full leading-relaxed'} aria-label="建议正文" rows={8} value={content}
-              placeholder="核实规则后填写合并正文，也可保留原文" onChange={e=>edit(e.target.value)}/>
-          </> : documents(p.after)}
+          <p className={muted}>{p.status==='preview'?'预览结果':'整理后'}</p>
+          {documents(p.after)}
         </div>
       </div>
-      {p.verification && <p>复验依据 · {p.verification}</p>}
-      {pending && p.action==='skill' && <label className="block">保留为记忆的独立约定（选填，留空将归档原记忆）
-        <textarea className={field+' mt-1 w-full'} value={retain} onChange={e=>setRetain(e.target.value)} maxLength={2400}/>
-      </label>}
-      {pending && needsProof && <label className="block">确认代表性任务通过、原文完整覆盖、原读者均可访问
-        <input className={field+' mt-1 w-full'} placeholder="填写复验任务与结果" value={verification} maxLength={300}
-          onChange={e=>verify(e.target.value)}/></label>}
       <div className="flex flex-wrap gap-2">
-        {pending && <>
-          <button className={primary} disabled={busy || (needsProof && !verification.trim()) || (editable && !content.trim())}
-            onClick={()=>send({action:'apply',index,run,...(needsProof && {verification}),...(retain.trim() && {retain}),...(editable && {content})})}>
-            {needsProof?(retain.trim()?'发布并保留约定':'确认复验并归档来源'):p.action==='review'?'确认合并':'应用建议'}</button>
-          <button className={button} disabled={busy} onClick={()=>send({action:'dismiss',index,run})}>保留原文</button>
-        </>}
         {p.status==='applied' && <button className={button} disabled={busy} onClick={()=>send({action:'undo',run,index})}>撤销此项</button>}
       </div>
     </div>
@@ -142,14 +120,14 @@ function Run({run,first,time,send,busy}:{run:DreamRun;first:boolean;time:string;
       <button aria-expanded={open} className="flex flex-1 flex-wrap items-center gap-2 text-left" onClick={()=>setOpen(!open)}>
         <ChevronRight size={14} className={open?'rotate-90':''}/>
         <span className="font-semibold">{time} · {triggers[run.trigger]}</span>
-        <span className={muted}>{modes[run.mode]} · 记忆 {run.count} → {run.count+delta} · Skill {applied.filter(p=>p.action==='skill').length} · 应用 {applied.length} · 待处理 {run.proposals.filter(p=>p.status==='pending').length}</span>
+        <span className={muted}>{modes[run.mode]} · 记忆 {run.count} → {run.count+delta} · Skill {applied.filter(p=>p.action==='skill').length} · 应用 {applied.length} · {run.mode==='suggest'?'预览 '+run.proposals.length:'保留原文 '+run.skipped}</span>
       </button>
       {!!applied.length && <button disabled={busy} className={button+' inline-flex items-center gap-1'}
         onClick={()=>send({action:'undo',run:run.id})}><RotateCcw size={12}/>撤销本次整理</button>}
     </div>
     {open && <>
       {run.warning && <p className="pb-3 text-[var(--error)]">{run.warning}</p>}
-      {!run.proposals.length && <p className={'pb-3 '+muted}>未发现需要处理的条目。</p>}
+      {!run.proposals.length && <p className={'pb-3 '+muted}>本次保留原文，未作变更。</p>}
       {run.proposals.map((p,index)=><Proposal key={index+p.status} p={p} index={index} run={run.id} send={send} busy={busy}/>)}
     </>}
   </section>;

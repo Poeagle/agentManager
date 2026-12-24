@@ -833,8 +833,43 @@ export async function* knowledgeLocations(): AsyncGenerator<KnowledgeScope> {
   }
 }
 
+// Retire unaccepted drafts without executing them. Shift the version because undo
+// indexes may move. Reads are side-effect free; the next mutation stores the result.
+function currentDreamLog(log?: DreamLog): DreamLog | undefined {
+  if (!log || !log.runs.some(r => r.proposals.some(p => ['pending','dismissed'].includes(p.status)))) return log;
+  const seen = {...log.seen};
+  const runs = log.runs.map(run => {
+    const proposals = run.proposals.filter(p => {
+      if (String(p.status) === 'pending') {
+        for (const d of p.before) {
+          if (d.kind === 'memory' && seen['memory:'+d.id] === d.revision) delete seen['memory:'+d.id];
+        }
+        return false;
+      }
+      return String(p.status) !== 'dismissed';
+    });
+    const skipped = run.count - proposals.reduce((n,p) => n+p.before.filter(d=>d.kind==='memory').length,0);
+    return {...run,proposals,skipped};
+  });
+  return {...log,runs,seen,version:log.version+1};
+}
+
 export function readDreamLog(scope: KnowledgeScope) {
-  return withCatalog(scope, async data => data.dreams);
+  return withCatalog(scope, async data => currentDreamLog(data.dreams));
+}
+
+// Only the latest comparison retains a body diff. Require two separate
+// successful reports about that same text, never two reads or a dream rewrite.
+function hasRepeatedValidation(item: Item) {
+  const [prior,current] = item.versions.slice(-2);
+  if (!current || item.marks?.body.length !== 0 || prior.title !== current.title ||
+      prior.description !== current.description || prior.archived) return false;
+  const task = (v: Revision) => v.source.tab_id && (v.source.message_id || v.conversation_started_at || v.source.tab_id);
+  const report = (v: Revision) => v.reason.replace(/\s+/g,'');
+  return task(prior) !== task(current) && report(prior) !== report(current) &&
+    [prior,current].every(v=>v.operation === 'write' && task(v) &&
+      !/未通过|未验证|待验证|失败|未完成|不通过|未复验|failed|pending/i.test(report(v)) &&
+      /(?:实测|验收|复验|验证|回归|演练)(?:已)?通过|tests?passed/i.test(report(v)));
 }
 
 // Planning runs outside the write lock. Verify the same catalog and recipient set again before commit.
@@ -862,7 +897,10 @@ export function dreamSnapshot(scope: KnowledgeScope) {
       if (bytes > 8*1024*1024) throw new KnowledgeError(413,'整理正文超过 8 MiB');
       docs.push({...entry,content});
     }
-    return {docs, token: JSON.stringify(entries), log:data.dreams};
+    const eligible = new Set(entries.filter(d=>d.kind==='memory').map(d=>d.id));
+    const validated = new Set(data.items.filter(item => item.kind === 'memory' && eligible.has(item.id) &&
+      hasRepeatedValidation(item)).map(item => item.id));
+    return {docs, validated, token: JSON.stringify(entries), log:currentDreamLog(data.dreams)};
   });
 }
 
@@ -872,6 +910,7 @@ export async function commitDream(scope: KnowledgeScope, userId: string, version
   const notices: KnowledgeNoticeInput[] = [];
   const log = await mutate(scope, async (data, stage) => {
     authorize();
+    data.dreams = currentDreamLog(data.dreams);
     if ((data.dreams?.version ?? 0) !== version || (token && JSON.stringify(dreamEntries(scope,data)) !== token))
       throw new KnowledgeError(409,'知识或梦境已更新，请刷新重试');
     const bodies: CurrentBody[] = [];

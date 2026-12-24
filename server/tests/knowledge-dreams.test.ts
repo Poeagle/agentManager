@@ -2,7 +2,7 @@ import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {randomUUID} from 'node:crypto';
 import {createTestDatabase} from './helpers/database.js';
 import {createUser} from '../src/auth.js';
-import {changeManagedPersonalKnowledgeGrant,getKnowledge,permanentlyDeleteMemory,writeKnowledge} from '../src/services/shared-knowledge.js';
+import {commitDream,changeManagedPersonalKnowledgeGrant,getKnowledge,permanentlyDeleteMemory,writeKnowledge} from '../src/services/shared-knowledge.js';
 import {changeDream,scheduledDream,readDream,startDreamScheduler} from '../src/services/knowledge-dreams.js';
 import * as model from '../src/services/platform-ai/model.js';
 import type {DreamCommand} from '../src/shared/knowledge-dreams.js';
@@ -40,7 +40,7 @@ it('runs at 03:00 once, skips unchanged input and honors saved time and disablin
   await tick(3,3);
   expect((await read()).runs).toHaveLength(1);
   await tick(3,23,59);
-  expect((await read()).runs[0].proposals[0].status).toBe('pending');
+  expect((await read()).runs[0].proposals[0].status).toBe('preview');
   expect(await get('c')).not.toBeNull();
   await act({action:'settings',settings:{...settings,enabled:false}});
   await save('d','新增');
@@ -78,62 +78,85 @@ it('keeps preferences out, restores batches and prevents stale rollback even aft
   expect(JSON.stringify(await read())).not.toContain('原文');
 });
 
-it('requires verification before upgrading and rolls back Skill plus memory together',async()=>{
-  await save('test','先启动，再执行用例，最后停止服务，核对端口释放。','测试流程');
+const workflow = [
+  '适用场景：对多个环境批量发布配置时，减少手工操作错误。',
+  '1. 导出当前配置作为可恢复快照。',
+  '2. 对照目标清单检查版本和权限。',
+  '3. 先在隔离实例导入并回读所有配置。',
+  '4. 分批切换流量并核对错误率。',
+  '异常处理：立即撤回流量并用快照恢复原配置。',
+  '验收标准：所有实例版本一致，错误率没有上升。',
+].join('\n');
+const report=(revision:number,task:string,reason:string,content=workflow)=>writeKnowledge(scope,{
+  kind:'memory',operation:'write',request_id:randomUUID(),item_id:'deploy',reason,base_revision:revision,startup:false,
+  content,title:'多环境配置发布',description:'批量发布配置',keywords:[],
+},{user_id:scope.userId,tab_id:task});
+
+it('requires repeated successful use, concrete benefits and a complete workflow, then upgrades and undoes atomically',async()=>{
+  await report(0,'a','实例 A 验收通过');
+  expect((await run()).proposals).toEqual([]);
+  await report(1,'a','实例 B 复验通过');
+  expect((await run()).proposals).toEqual([]);
+  await report(2,'b','实例 C 验收通过');
   const first=await run();
-  const p=first.proposals[0];
-  expect(p.action).toBe('skill');
-  const cmd={action:'apply' as const,run:first.id,index:0};
-  await expect(act(cmd)).rejects.toMatchObject({statusCode:400});
-  expect(await get('test')).not.toBeNull();
-  await act({...cmd,verification:'隔离项目代表性流程复验通过'});
-  expect(await get('test')).toBeNull();
-  const skill=()=>getKnowledge(scope,'skill',p.after[0].id);
-  expect((await skill())?.content).toContain('端口释放');
+  expect(first.proposals).toMatchObject([{action:'skill',status:'applied'}]);
+  expect(await get('deploy')).toBeNull();
+  const skill=()=>getKnowledge(scope,'skill',first.proposals[0].after[0].id);
+  expect((await skill())?.content).toContain(workflow);
   await act({action:'undo',run:first.id});
   expect(await skill()).toBeNull();
-  expect(await get('test')).not.toBeNull();
+  expect((await get('deploy'))?.content.trim()).toBe(workflow);
 });
 
-it('splits independent paragraphs, flags conflicting rules and restores the entire run',async()=>{
-  await save('one','## 甲\n部署\n\n## 乙\n验证');
-  await save('left','按活跃时间排序','项目侧栏按最后活跃排序，每分钟更新顺序');
-  await save('right','按保存顺序排序','项目侧栏按保存的会话顺序显示');
+it('does not infer reusable value from repeated reports, headings or changed instructions',async()=>{
+  const simple='先启动，再执行用例，最后停止服务，核对端口释放。';
+  await report(0,'a','实例 A 验收通过',simple);
+  await report(1,'b','实例 B 验收通过',simple);
+  expect((await run()).proposals).toEqual([]);
+  await report(2,'c','实例 C 验收通过');
+  expect((await run()).proposals).toEqual([]);
+  await report(3,'d','实例 D 验收未通过');
+  expect((await run()).proposals).toEqual([]);
+  const noBenefit=workflow.replace('减少手工操作错误','无法减少手工操作错误');
+  await report(4,'e','实例 E 验收通过',noBenefit);
+  await report(5,'f','实例 F 验收通过',noBenefit);
+  expect((await run()).proposals).toEqual([]);
+});
+
+it('automatically splits only independently scoped original sections and can undo',async()=>{
+  await save('one','## 本地部署\n适用条件：本地服务\n启动\n\n## 远程验证\n适用场景：远程实例\n检查结果');
+  await save('two','## 甲\n部署\n\n## 乙\n验证');
+  const call=vi.spyOn(model,'callModel').mockResolvedValue({role:'assistant',content:JSON.stringify([
+    {action:'split',ids:['one']},{action:'split',ids:['two']},
+  ])});
+  expect((await run()).proposals).toEqual([]);
+  expect(call).not.toHaveBeenCalled();
+  await act({action:'settings',settings:{...(await read()).settings,ai:true}});
   const first=await run();
-  expect(first.proposals.map(p=>p.action)).toEqual(['split','review']);
-  await act({action:'apply',run:first.id,index:0});
+  expect(first.proposals).toMatchObject([{action:'split',status:'applied'}]);
   const id=first.proposals[0].after[1].id;
   expect((await get(id))?.content).toContain('验证');
-  await act({action:'apply',index:1,run:first.id,content:'按活跃排序'});
-  expect(await get('right')).toBeNull();
   await act({action:'undo',run:first.id});
-  expect((await get('one'))?.content).toContain('## 乙');
+  expect((await get('one'))?.content).toContain('## 远程验证');
   expect(await get(id)).toBeNull();
-  expect(await get('right')).not.toBeNull();
 });
 
-it('uses opted-in AI suggestions without applying them automatically',async()=>{
-  const call=vi.spyOn(model,'callModel').mockResolvedValue({role:'assistant',content:JSON.stringify([
-    {action:'simplify',ids:['brief'],reason:'压缩描述',parts:[{title:'格式',content:'正文'}]},
+it('rejects model-generated Skill and text, and only combines covered aliases',async()=>{
+  const call=vi.spyOn(model,'callModel').mockResolvedValueOnce({role:'assistant',content:JSON.stringify([
+    {action:'skill',ids:['brief'],parts:[{title:'任意技能',content:'写入任意内容'}]},
+  ])}).mockResolvedValue({role:'assistant',content:JSON.stringify([
+    {action:'merge',ids:['brief','conflict']},{action:'merge',ids:['brief','alias']},
   ])});
-  await save('brief','很长的正文');
-  await run();
-  expect(call).not.toHaveBeenCalled();
+  await save('brief','先保存，再打开，最后核对结果。','手册导出验收');
+  await save('alias','先保存，再打开，最后核对结果。','手册导出验收步骤');
+  await save('conflict','禁止导出','手册导出验收规则');
   await act({action:'settings',settings:{...(await read()).settings,mode:'auto',ai:true}});
-  const first=await run();
-  expect(first.proposals[0].status).toBe('pending');
-  expect((await get('brief'))?.content).toContain('很长');
+  expect(await run()).toMatchObject({proposals:[],warning:expect.any(String)});
+  expect((await run()).proposals).toMatchObject([{action:'merge',status:'applied'}]);
+  expect(await get('alias')).toBeNull();
+  expect(await get('conflict')).not.toBeNull();
+  expect((await get('brief'))?.item.keywords).toContain('手册导出验收步骤');
   expect(call.mock.calls[0][2]).toBeUndefined();
-});
-
-it('keeps a short independent rule after partial Skill promotion and restores the source',async()=>{
-  await save('task','先启动服务，再执行回归，最后核对结果。');
-  const original=await get('task');
-  const first=await run();
-  await act({action:'apply',index:0,run:first.id,verification:'隔离验证完成',retain:'测试必须通过'});
-  expect((await get('task'))?.content).toBe('测试必须通过\n');
-  await act({action:'undo',run:first.id});
-  expect((await get('task'))?.content).toBe(original?.content);
 });
 
 it('does not automatically repeat an undo or cross the personal ownership boundary',async()=>{
@@ -157,34 +180,84 @@ it('runs on a long entry only if early review is enabled',async()=>{
   expect((await read()).runs[0].trigger).toBe('changes');
 });
 
-it('excludes granted memories and prevents applying a draft after a new grant',async()=>{
+it('excludes granted memories and refuses to undo after a new grant',async()=>{
   const other=createUser({username:'reader-dream',password:'example-password'}).id;
   await save('grant','同一段\n\n同一段');
-  await act({action:'settings',settings:{...(await read()).settings,mode:'suggest'}});
   const first=await run();
-  expect(first.proposals[0].action).toBe('simplify');
-  await changeManagedPersonalKnowledgeGrant(scope,'memory','grant',other,true,1);
-  await expect(act({action:'apply',run:first.id,index:0})).rejects.toMatchObject({statusCode:409});
+  await changeManagedPersonalKnowledgeGrant(scope,'memory','grant',other,true,2);
+  await expect(act({action:'undo',run:first.id})).rejects.toMatchObject({statusCode:409});
   expect((await run()).count).toBe(0);
-  expect((await get('grant'))?.item.revision).toBe(1);
+  expect((await get('grant'))?.item.revision).toBe(2);
 });
 
-it('requires a current covering Skill before archiving a memory and can restore the memory alone',async()=>{
-  await save('rule','上线前检查','发布');
+it('archives a validated exact Skill duplicate and restores only its source',async()=>{
+  await report(0,'a','实例 A 验收通过');
+  await report(1,'b','实例 B 复验通过');
   const skill=(base_revision:number,content:string)=>writeKnowledge(scope,{
-    operation:'write',kind:'skill',title:'发布',description:'发布',item_id:'publish',base_revision,
+    operation:'write',kind:'skill',title:'多环境配置发布',description:'批量发布配置',item_id:'publish',base_revision,
     reason:'示例',request_id:randomUUID(),content,keywords:[],startup:false,
   },{user_id:scope.userId});
-  await skill(0,'上线前检查');
+  await skill(0,workflow+'\n另有条件');
+  expect((await run()).proposals).toEqual([]);
+  await skill(1,workflow);
   const first=await run();
-  const cmd={action:'apply' as const,run:first.id,index:0,verification:'演练通过'};
-  expect(first.proposals[0].action).toBe('archive');
-  await skill(1,'先上线前检查，再发布');
-  await expect(act(cmd)).rejects.toMatchObject({statusCode:409});
-  const latest=await run();
-  await act({...cmd,run:latest.id});
-  expect(await get('rule')).toBeNull();
-  await act({action:'undo',run:latest.id});
-  expect((await get('rule'))?.content).toContain('上线前检查');
+  expect(first.proposals).toMatchObject([{action:'archive',status:'applied'}]);
+  expect(await get('deploy')).toBeNull();
+  await act({action:'undo',run:first.id});
+  expect((await get('deploy'))?.content.trim()).toBe(workflow);
   expect((await getKnowledge(scope,'skill','publish'))?.item.revision).toBe(2);
+});
+
+it('retires old pending drafts without applying them, rechecks sources and protects undo indices',async()=>{
+  await save('a','原文\n\n原文');
+  await save('b','其他');
+  const first=await run();
+  const state=await read();
+  await commitDream(scope,scope.userId,state.version,()=>{},async log=>{
+    const {proposals}=log!.runs[0];
+    const original={...proposals[0].before[0],id:'b',content:'其他'};
+    proposals.unshift({action:'skill',reason:'旧建议',before:[original],after:[],status:'pending' as never});
+    return log!;
+  });
+  const migrated=await read();
+  expect(migrated.runs[0]).toMatchObject({skipped:1,proposals:[{action:'simplify'}]});
+  await expect(changeDream(scope,scope.userId,state.version,{action:'undo',run:first.id,index:0})).rejects.toMatchObject({statusCode:409});
+  await act({action:'undo',run:first.id,index:0});
+  await scheduledDream(scope,'daily',new Date(2026,11,2,3).getTime());
+  expect((await read()).runs[0]).toMatchObject({trigger:'daily',proposals:[]});
+  expect((await get('b'))?.item.revision).toBe(1);
+  expect((await get('a'))?.content).toBe('原文\n\n原文\n');
+});
+
+it('keeps ordinary work instructions and never asks for a decision',async()=>{
+  await save('export','先执行导出，再打开实际下载文件，检查数据，核对预期结果。','手册导出验收要打开实际下载文件');
+  await save('preferences','先保存账号，再刷新，最后检查指标组是否共享，核对结果。','监控大盘按账号保存，指标组全局共享');
+  await save('left','按活跃时间排序','项目侧栏按最后活跃排序，每分钟更新顺序');
+  await save('right','按保存顺序排序','项目侧栏按保存的会话顺序显示');
+  await scheduledDream(scope,'daily',new Date(2026,11,2,3).getTime());
+  const daily=(await read()).runs[0];
+  expect.soft(daily.proposals.filter(p=>p.action==='skill')).toHaveLength(0);
+  expect.soft(daily.proposals.filter(p=>String(p.status)==='pending')).toHaveLength(0);
+  expect((await run()).skipped).toBe(4);
+});
+
+it('merges covered working steps before considering Skill creation',async()=>{
+  const steps='先导出文件，再下载，最后打开核对结果。';
+  await save('short',steps,'导出验收');
+  await save('long',steps+'\n\n失败时保留原文件。','导出验收');
+  await save('copy',steps,'导出验收');
+  const first=await run();
+  expect(first.proposals).toMatchObject([{action:'merge',status:'applied',before:[{},{},{}]}]);
+  expect((await get(first.proposals[0].after[0].id))?.content).toContain('失败时保留原文件');
+  await act({action:'undo',run:first.id});
+  for (const id of ['short','long','copy']) expect(await get(id)).not.toBeNull();
+});
+
+it('preserves conflicting and differently scoped work memories even with overlapping wording',async()=>{
+  const title='导出规则';
+  await save('first','先导出。\n\n保存结果。',title);
+  await save('second','保存结果。\n\n先导出。',title);
+  await save('third','禁止先导出。\n\n保存结果。',title);
+  await save('fourth','先导出。\n\n保存结果。','生产环境限制');
+  expect((await run()).proposals).toEqual([]);
 });

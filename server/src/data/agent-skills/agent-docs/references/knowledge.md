@@ -22,7 +22,7 @@ Python 备用使用 `write-knowledge --scope <scope>`。合并 JSON 的 `operati
 
 ## 判断记忆是否值得写成 Skill
 
-执行任务时 Agent 读到一条或几条成熟记忆即可主动评估。合并后也可以评估。只有同时满足以下条件才整理成 Skill，并在写入的 `reason` 里简述依据。
+普通工作步骤、产品约定和一次性经验保留为记忆，优先合并同用途的重复内容。多个独立任务已验证同一方法时再评估。只有同时满足以下条件才整理成 Skill，并在写入的 `reason` 里简述依据。
 
 1. **重要。** 服务一个值得重复处理的任务，或遗漏步骤会造成明显返工、质量问题或风险。
 2. **可标准化。** 有明确适用条件、可重复执行的步骤和可观察的验收结果，能用代表性任务复验。
@@ -46,8 +46,10 @@ Python 备用为 `write-knowledge --scope <scope>`，标准 JSON 用 `operation:
 
 管理现有记忆的周期整理时，先调用 memory，传 `{"action":"dream","scope":"project"}` 读取 version、settings、timezone、next 和 runs。项目范围使用当前项目，个人范围仅限本人。需要对应范围写权限。默认按服务器时区每天 03:00 智能整理。
 
-保存新时间时沿用其他设置。示例 `{"action":"dream","scope":"project","base_revision":2,"dream_command":{"action":"settings","settings":{"enabled":true,"time":"04:30","mode":"smart","ai":false,"onChanges":false}}}`。以实际 version 替换 2。mode 可用 suggest、smart、auto。ai 会把本范围符合条件的正文交给平台 AI，按用户选择开启。onChanges 允许在日程外按变化量提前检查。
+保存新时间时沿用其他设置。示例 `{"action":"dream","scope":"project","base_revision":2,"dream_command":{"action":"settings","settings":{"enabled":true,"time":"04:30","mode":"smart","ai":false,"onChanges":false}}}`。以实际 version 替换 2。mode 用 smart 智能整理或 auto 自动整理，suggest 仅预览。ai 按用户选择开启，只向平台 AI 提交待分析的记忆。onChanges 允许在日程外按变化量提前检查。
 
-立即整理用 `{"action":"run"}` 作为 dream_command。按 runs 中的 id 和 proposals 从零开始的 index 提交 apply、dismiss 或 undo，如 `{"action":"undo","run":"运行 ID","index":0}`。整次撤销省略 index。核对冲突后 apply 传 content，升级或归档必须提供代表性任务和覆盖验证的 verification。升级时用 retain 保留独立约定，省略时归档原记忆。每次使用最新版本，核对回执中的设置和方案状态。409 或结果不明时先读回核对，切勿用新版覆盖后续编辑。
+立即整理用 `{"action":"run"}` 作为 dream_command。系统直接完成合并和精简，冲突或证据不足时保留原文。只有不同任务验证过、适用条件、步骤、异常处理、验收和复用收益清楚的流程才升级。旧版未执行的建议失效，无需复验或确认。
+
+按 runs 中的 id 和 proposals 从零开始的 index 撤销已生效的变更，如 `{"action":"undo","run":"运行 ID","index":0}`。整次撤销省略 index。状态为 applied、undone 或 preview。每次使用最新版本，409 或结果不明时先读回核对，切勿用新版覆盖后续编辑。
 
 备用命令 `python3 scripts/platform_api.py dream project`，写入加 `--write` 并从标准输入传 `{"version":2,"command":{"action":"run"}}`。

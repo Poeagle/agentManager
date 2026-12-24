@@ -151,7 +151,7 @@ const metadata = {
   content: knowledgeWriteFields.content.optional().describe('Full Markdown body for add, create or update.'),
 };
 const memory = z.strictObject({
-  dream_command: dreamCommand.optional().describe('For dream, omit to read. To change, pass base_revision from version and settings, run, apply, dismiss or undo.'),
+  dream_command: dreamCommand.optional().describe('For dream, omit to read. To change, pass base_revision from version and settings, run or undo. Runs complete automatically. suggest is preview only.'),
   action: actionSchema('memory', 'search uses query. delete archives, purge requires explicit user approval for permanent deletion. restore uses archive or retained pre-merge revision. defer uses maintenance receipt. access lists eligible recipients.'),
   ...metadata,
   revision: positiveRevision.optional().describe('Restore archive or retained pre-merge revision. Read retained revision with history=true.'),

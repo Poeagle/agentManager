@@ -26,7 +26,7 @@ description: Use Agents tools for agents, Codex accounts, collaboration, history
 | 查询渠道或接续企微通知 | [Channels 与通知](references/channels.md) | 核对原消息、路由和实际回传 |
 | 管理定时任务、程序与 AI 多阶段编排 | `scheduled_tasks.create / update / runs`。[多时间点、目标与运行记录](references/scheduled-tasks.md) · [程序结果已读](references/api.md#程序结果已读) | 默认绑定发消息的 agent，核对目标与时区、实际轮次和最终答复或程序结果 |
 | 查对话或核对旧交付 | [归档](references/memory.md)用 `history.search / read`。[只读验收](references/mcp.md#核对已有交付) | 对照原需求、最终消息和实际文件 |
-| 记忆和 Skill | [查找与授权](references/knowledge-use.md) · [下载 Skill 文件](references/knowledge-use.md#下载-skill-资源) · [写入](references/knowledge-write.md) · [长期偏好与纠正](references/knowledge-write.md#长期偏好与纠正) · [梦境、整理与恢复](references/knowledge.md) | 核对作用域、版本和读者权限 |
+| 记忆和 Skill | [查找与授权](references/knowledge-use.md) · [下载 Skill 文件](references/knowledge-use.md#下载-skill-资源) · [写入](references/knowledge-write.md) · [长期偏好与纠正](references/knowledge-write.md#长期偏好与纠正) · [梦境自动整理与撤销](references/knowledge.md) | 核对作用域、版本和读者权限 |
 | 记录、查询或清理反馈 | [反馈操作](references/agent-feedback.md)先补齐并复核交付，按触发条件提交三项线索，按授权查询和清理 | 核对记录 ID 与版本 |
 | 权限与分享 | 搜索「用户功能权限上限」或「分享有个人记忆的 agent」。[分层授权](references/access.md#分层权限与分享) | 读回有效权限和共享范围 |
 | 余额、额度和用量 | [Codex 消费 Credits 和重置卡](references/credits.md) · [今日用量、Claude 钱包与账号报表](references/usage.md) | 核对账号、时间范围和采集状态 |
