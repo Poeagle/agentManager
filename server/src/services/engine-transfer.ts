@@ -4,7 +4,7 @@ import { userCanUseToolForProject, userCanAccessSession } from '../auth.js';
 import { automaticConversationContext } from '../shared/conversation-context.js';
 import { parseBriefContext, prepareBriefPrefix, type BriefMessage } from '../shared/conversation-brief.js';
 import { agentDescriptors, agentForSession, getAgent, type AgentContext } from './agents/index.js';
-import { canControlEnvironment } from './agents/environment-access.js';
+import { canUseEnvironment } from './agents/environment-access.js';
 import { canHandoffSessionAccount } from './agents/session.js';
 import { readArchiveSnapshot, writeArchiveSnapshot } from './archive-encryption.js';
 import { readConversation } from './conversation-reader.js';
@@ -34,7 +34,7 @@ export function engineTargets(session: Session, userId: string) {
     if (source.descriptor.id === id || !launch.transferEnvironments || !launch.validateCollaborationLaunch ||
         !launch.collaborationOptions || session.project_id && !userCanUseToolForProject(userId, session.project_id, 'session', id)) return [];
     const environments = launch.transferEnvironments(userId)
-      .filter(env => canControlEnvironment(env.id, userId, id))
+      .filter(env => canUseEnvironment(id, env.id, userId))
       .map(({id, name}) => ({id, name}));
     return environments.length ? [{id, label, environments}] : [];
   });

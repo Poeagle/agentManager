@@ -317,8 +317,8 @@ export const claudeAdapter: AgentDefinition = {
     },
   },
   launch: {
-    transferEnvironments: () => enabledClaudeProviders()
-      .filter(provider => provider.status === 'ready' && provider.models.length)
+    transferEnvironments: () => enabledClaudeProviders({includeSharedCodex:true})
+      .filter(provider => (provider.status === 'ready' || provider.id.startsWith('_codex_')) && provider.models.length)
       .map(provider => ({id:claudeEnvironmentName(provider.id), name:provider.name})),
     supportsPlatformTools: true,
     platformSkillDiscovery: 'directories',
