@@ -575,7 +575,7 @@ test('uses adjacent cached-input counts and ignores a ratio drop caused by new i
   await expect(details.getByRole('table',{name:'缓存命中输入减少明细'})).toContainText('请求间隔 2.484秒');
 });
 
-test('aligns scheduled inputs on the right and the compaction summary on the left', async ({ page },testInfo) => {
+test('aligns scheduled inputs and compaction summaries with replies and keeps manual inputs on the right', async ({ page },testInfo) => {
   const session = await setup(page, 'codex', 'detached');
   writeFileSync(session.log, record(0, 'session_meta', { id: session.nativeId }));
   let emit: ((frame: unknown) => void) | undefined;
@@ -605,7 +605,7 @@ test('aligns scheduled inputs on the right and the compaction summary on the lef
   await expect(queued).toContainText('已排队');
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 860 });
-    const [left, right, queuedBox, user, assistant] = await Promise.all(
+    const [left, scheduledBox, queuedBox, user, assistant] = await Promise.all(
       [summary, scheduled, queued, input, output].map(locator => locator.boundingBox()),
     );
     expect(left!.x).toBeCloseTo(assistant!.x, 0);
@@ -642,9 +642,10 @@ test('aligns scheduled inputs on the right and the compaction summary on the lef
     expect(left!.y).toBeGreaterThanOrEqual(line.y+line.height);
     expect(after!.y).toBeGreaterThanOrEqual(left!.y+left!.height);
     expect(await divider.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
-    for (const box of [right!, queuedBox!]) {
+    expect(user!.x + user!.width).toBeCloseTo(assistant!.x + assistant!.width, 0);
+    for (const box of [scheduledBox!, queuedBox!]) {
       expect(box.width).toBeLessThan(assistant!.width * 0.95);
-      expect(box.x + box.width).toBeCloseTo(user!.x + user!.width, 0);
+      expect(box.x).toBeCloseTo(assistant!.x, 0);
     }
   }
   await scheduled.click();
