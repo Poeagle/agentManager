@@ -506,13 +506,15 @@ function validateFields(
   return next;
 }
 
-export function enabledClaudeProviders(): AgentProviderState[] {
+export function enabledClaudeProviders(options: { includeSharedCodex?: boolean } = {}): AgentProviderState[] {
   ensureNativeClaudeProvider();
   const stored=readAgentManagement('claude').providers;
   return [stored.some(provider=>provider.id==='anthropic')?claudeProviderState(stored.find(provider=>provider.id==='anthropic')!):nativeProviderState(), ...stored
     .filter(provider=>provider.id!=='anthropic')
     .filter((provider) => provider.enabled)
-    .map((provider) => claudeProviderState(provider))];
+    .map((provider) => claudeProviderState(provider)), ...(options.includeSharedCodex ? configuredProviders()
+      .filter(provider=>provider.id.startsWith('_codex_')&&provider.enabled)
+      .map(provider=>claudeProviderState(provider)) : [])];
 }
 
 export function claudeProviderState(

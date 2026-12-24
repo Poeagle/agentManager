@@ -17,7 +17,7 @@ import Fastify from 'fastify';
 import * as claudeArchive from '../src/services/agents/claude/archive.js';
 import {createClaudeProvider} from '../src/services/agents/claude/providers.js';
 import {sessionRoutes} from '../src/routes/sessions.js';
-import {prepareEngineHistory,readEngineHistory,saveEngineHistory} from '../src/services/engine-transfer.js';
+import {engineTargets,prepareEngineHistory,readEngineHistory,saveEngineHistory} from '../src/services/engine-transfer.js';
 import {agentDocsRoutes} from '../src/routes/agent-docs.js';
 import {sharedKnowledgeRoutes} from '../src/routes/shared-knowledge.js';
 import {agentDocsLaunch} from '../src/services/agent-docs.js';
@@ -39,6 +39,7 @@ import {AgentAccountHandoffError,AgentSubmissionError} from '../src/services/age
 import {currentCodexEngine} from '../src/services/agents/codex/engine-context.js';
 import {prepareCodexModelRecovery,readConversationControls,validateModelPreference} from '../src/services/agents/codex/controls.js';
 import {getAgent} from '../src/services/agents/index.js';
+import {updateAgentManagement} from '../src/services/agents/management-store.js';
 import {sessionAgentContext,sessionPlatformTools} from '../src/services/agents/session.js';
 import {readTabUsageIntervals, updateSessionFacts} from '../src/services/session-statistics.js';
 import {withCodexConnection,submitStreamingCodexInput,configureStreamingPlatformSkills} from '../src/services/agents/codex/stream.js';
@@ -130,6 +131,22 @@ describe('fresh conversation in the same agent',()=>{
    reader.mockResolvedValue({...page,messages:[{...page.messages[0],text:'字'.repeat(90000)}]} as any);
    await expect(prepareEngineHistory(context,'full')).rejects.toThrow('256 KiB');
   } finally {reader.mockRestore();}
+ });
+ it('offers an enabled Codex API Provider and its models as a Claude target',async()=>{
+  const owner=createUser({username:'shared-provider-owner',password:'password1',role:'admin'});
+  setProjectToolAccess({projectId:'new-project',userId:owner.id,canSession:true,canTerminal:false,sessionClients:['claude'],grantedBy:owner.id});
+  getDb().prepare("UPDATE sessions SET created_by_user_id=?,agent_session_host='managed',agent_id='codex' WHERE id='new-test'").run(owner.id);
+  updateAgentManagement('codex',()=>({defaults:{},providers:[{id:'gateway',name:'Codex Gateway',kind:'responses',enabled:true,
+   fields:{baseUrl:'https://example.invalid/v1',models:['existing-model']}}]}));
+
+  expect(getAgent('claude').launch.transferEnvironments?.(owner.id)).toContainEqual({id:'claude-provider:_codex_gateway',name:'Codex Gateway'});
+  expect(engineTargets(getSession('new-test')!,owner.id).find(target=>target.id==='claude')?.environments)
+   .toContainEqual({id:'claude-provider:_codex_gateway',name:'Codex Gateway'});
+  const options=await getAgent('claude').launch.collaborationOptions!(owner.id,'new-project',false,'claude-provider:_codex_gateway');
+  expect(options[0]?.models).toContainEqual({model_id:'existing-model',reasoning_efforts:[],service_tiers:[]});
+  expect(await getAgent('claude').launch.validateCollaborationLaunch!(owner.id,'new-project',{
+   environment_id:'claude-provider:_codex_gateway',model_id:'existing-model',
+  })).toMatchObject({preference:{model:'existing-model'}});
  });
  it.each(['full','brief','empty','rollback','denied','queued','stale'])('transfers an idle agent across engines: %s',async scenario=>{
   const owner=createUser({username:'engine-owner',password:'password1',role:'admin'});
