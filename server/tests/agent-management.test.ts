@@ -1,8 +1,8 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
-import { openAgentSecret, readAgentManagement, sealAgentSecret, updateAgentManagement } from '../src/services/agents/management-store.js';
-import { codexManagement, ensureManagedProviderCatalog, removeManagedProviderStorage, renameCodexProvider } from '../src/services/agents/codex/management.js';
+import { openAgentSecret, readAgentManagement, runtimeProviders, sealAgentSecret, updateAgentManagement } from '../src/services/agents/management-store.js';
+import { codexManagement, ensureManagedProviderCatalog, ensureSharedEngine, readModelConfigsForProvider, removeManagedProviderStorage, renameCodexProvider } from '../src/services/agents/codex/management.js';
 import { delimiter, join } from 'path';
 import { tmpdir } from 'os';
 import { authHook, createSession, createUser, hashApiKey } from '../src/auth.js';
@@ -262,6 +262,63 @@ describe('codex provider deletion', () => {
 });
 
 describe('codex provider catalog migration', () => {
+  it('prepares a shared Claude model catalog in the existing Codex runtime home', async () => {
+    const database = createTestDatabase();
+    vi.stubEnv('HOME', database.dir);
+    try {
+      updateAgentManagement('claude', current => ({ ...current, providers: [{
+        id: 'fixture', name: 'Fixture', enabled: true, kind: 'anthropic',
+        fields: { baseUrl: 'https://claude.example/v1', models: ['fixture-model'] },
+      }] }));
+      const provider = runtimeProviders('codex').find(item => item.id === '_claude_fixture')!;
+      const home = join(database.dir, '.codex-agentmanager', provider.id);
+      mkdirSync(home, { recursive: true });
+      writeFileSync(join(home, 'config.toml'), 'model = "fixture-model"\n');
+      await ensureManagedProviderCatalog(provider);
+      expect(readFileSync(join(home, 'config.toml'), 'utf8')).toContain(`model_catalog_json = "${join(home, 'model-catalog.json')}"`);
+      expect(await readModelConfigsForProvider(provider.id)).toMatchObject([{ model: 'fixture-model' }]);
+      expect(existsSync(join(database.dir, `.codex-${provider.id}`))).toBe(false);
+    } finally { database.cleanup(); }
+  });
+
+  it('waits for an idle legacy shared Engine before replacing its unconfigured catalog', async () => {
+    const database = createTestDatabase();
+    vi.stubEnv('HOME', database.dir);
+    const id = '_claude_legacy';
+    const home = join(database.dir, '.codex-agentmanager', id);
+    const socket = join(database.dir, 'codex-providers', `${id}.sock`);
+    const lifecycle = await import('../src/services/agents/codex/process-lifecycle.js');
+    const usage = await import('../src/services/agents/codex/environment-usage.js');
+    const native = await import('../src/services/agents/codex/native-engine.js');
+    const stop = vi.spyOn(lifecycle, 'terminateDetachedProcess').mockResolvedValue(undefined);
+    const idle = vi.spyOn(usage, 'assertEnvironmentIdle').mockRejectedValueOnce(Error('busy'));
+    const probe = vi.spyOn(native, 'probeCodexEngineSocket').mockResolvedValue('ready');
+    try {
+      updateAgentManagement('claude', current => ({ ...current, providers: [{
+        id: 'legacy', name: 'Legacy', enabled: true, kind: 'anthropic',
+        fields: { baseUrl: 'https://claude.example/v1', models: ['legacy-model'] },
+      }] }));
+      mkdirSync(home, { recursive: true });
+      writeFileSync(join(home, 'config.toml'), 'model = "legacy-model"\n');
+      // A partial upgrade can leave the catalog on disk without a config entry.
+      writeFileSync(join(home, 'model-catalog.json'), JSON.stringify({ models: [{ slug: 'legacy-model' }] }));
+      writeFileSync(join(codexFixture, 'ps'), `#!/bin/sh
+printf '%s\\n' '99999999 codex app-server --listen unix://${socket} -c model_provider="${id}"'
+`, { mode: 0o700 });
+      await expect(ensureSharedEngine(id)).rejects.toThrow('busy');
+      expect(stop).not.toHaveBeenCalled();
+      await ensureSharedEngine(id);
+      expect(stop).toHaveBeenCalledTimes(1);
+      expect(readFileSync(join(home, 'config.toml'), 'utf8')).toContain(`model_catalog_json = "${join(home, 'model-catalog.json')}"`);
+    } finally {
+      stop.mockRestore();
+      idle.mockRestore();
+      probe.mockRestore();
+      (await import('../src/services/agents/codex/provider-config.js')).clearManagedCodexRuntimeSocket(id);
+      database.cleanup();
+    }
+  });
+
   it('fills fields required by the installed Codex while preserving model capabilities', async () => {
     const database = createTestDatabase();
     const home = join(database.dir, 'catalog-provider');

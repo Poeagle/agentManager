@@ -3,7 +3,7 @@ import {registerDiagramRoutes} from './diagrams.js';
 import { projectChannelInputs } from '../services/platform-ai/channel-inputs.js';
 import { assertChannelReportReady, isChannelReportInput, recordChannelContinuation, recordChannelSubmission } from '../services/platform-ai/channel-session.js';
 import { prepareBriefPrefix } from '../shared/conversation-brief.js';
-import { engineTargets, engineTransferInfo } from '../services/engine-transfer.js';
+import { engineTargets, engineTransferInfo, pendingTransferBrief } from '../services/engine-transfer.js';
 import {tabArtifactDirectory} from '../services/tab-storage.js';
 import {agentDocsHandoff,CHILD_AGENT_INPUT_ERROR} from '../services/agent-docs.js';
 import {inspectSendGuard,checkSendGuardSubmission} from '../services/conversation-send-guard.js';
@@ -142,7 +142,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.181.0',
+    version:'3.182.0',
     updatedAt:'2026-12-24',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -348,7 +348,7 @@ export function getAgentApiContract() {
       {
         category: 'Sessions', method: 'GET', path: '/api/sessions/:id/conversation/brief',
         keywords: ['整理简要压缩上下文', '准备简要历史', 'prepare brief conversation history'],
-        description: 'Prepare the recent conversation excerpt for brief compaction in a single read. Does not send input or change the session.',
+        description: 'Prepare the recent conversation excerpt for brief compaction in a single read. Before the first linked input after an Engine switch, include transferred history even when only startup context is present. Does not send input or change the session.',
         request: {
           expected_native_id: { type: 'string', required: true, description: 'Current native conversation ID from session details.' },
           draft_bytes: { type: 'integer', required: true, description: 'UTF-8 length of the draft, from 0 to 65536 bytes. The server does not need the draft itself.' },
@@ -2242,8 +2242,10 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       const prefix = await prepareBriefPrefix(id, native, Number(size), async ({ before, limit }) => {
         if (req.raw.aborted || reply.raw.destroyed) throw Error('简要历史读取已取消');
         const page = await readConversation(binding, { before, limit: Number(limit), plainText: true, includeGeneratedImages: true });
-        return { ...page, session_id: id, native_id: native,
-          messages: presentConversationMessages(id, native, page.messages) };
+        const transferred = page.has_more ? [] : pendingTransferBrief(id, native);
+        const messages = presentConversationMessages(id, native, page.messages);
+        return { ...page, session_id: id, native_id: native, available: page.available || (!before && transferred.length > 0),
+          messages: [...transferred, ...messages] };
       });
       const current = getSession(id);
       if (!current || !canAccessAgentSession(req.user!.id, id)) return reply.code(404).send({ error: 'Session not found' });

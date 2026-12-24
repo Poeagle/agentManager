@@ -2,10 +2,12 @@ type Json = Record<string, any>;
 
 export type ProviderProtocol = 'anthropic_messages' | 'chat_completions' | 'responses';
 
-function textContent(value: unknown): string {
+function systemText(value: unknown): string {
   if (typeof value === 'string') return value;
-  if (!Array.isArray(value)) return '';
-  return value.flatMap((part: Json) => part?.type === 'text' && typeof part.text === 'string' ? [part.text] : []).join('');
+  if (!Array.isArray(value) || value.some(part => part?.type !== 'text' || typeof part.text !== 'string')) {
+    throw Error('Anthropic 系统消息必须是文本');
+  }
+  return value.map(part => part.text).join('\n\n');
 }
 
 function parseArguments(value: unknown): Json {
@@ -17,20 +19,6 @@ function parseArguments(value: unknown): Json {
   return parsed as Json;
 }
 
-export function normalizeMessages(body: Json): Json {
-  const blocks = (value: any) => typeof value === 'string' ? [{ type: 'text', text: value }] : value ?? [];
-  const system = [...blocks(body.system)];
-  const messages = body.messages.filter((message: Json) => {
-    if (message.role !== 'system') return true;
-    system.push(...blocks(message.content));
-    return false;
-  });
-  const tools = body.tools?.map((tool: Json) => ({ ...tool, input_schema: {
-    ...tool.input_schema, required: tool.input_schema?.required ?? [],
-  } }));
-  return { ...body, messages, ...(system.length ? {system} : {}), tools };
-}
-
 function toolChoice(value: Json) {
   if (value.type === 'tool') return { type: 'function', function: {name: value.name} };
   return value.type === 'any' ? 'required' : value.type;
@@ -38,9 +26,13 @@ function toolChoice(value: Json) {
 
 export function messagesToChat(body: Json): Json {
   const messages: Json[] = [];
-  const system = typeof body.system === 'string' ? body.system : textContent(body.system);
-  if (system) messages.push({ role: 'system', content: system });
+  // Claude Code can append system reminders after user turns, including on resume.
+  const system = body.system == null ? [] : [systemText(body.system)];
   for (const source of body.messages ?? []) {
+    if (source?.role === 'system') {
+      system.push(systemText(source.content));
+      continue;
+    }
     if (!source || !['user', 'assistant'].includes(source.role)) throw Error('Anthropic 消息角色无效');
     if (!Array.isArray(source.content)) {
       messages.push({ role: source.role, content: source.content });
@@ -68,6 +60,8 @@ export function messagesToChat(body: Json): Json {
       if (regular.length) messages.push({ role: 'user', content: regular });
     }
   }
+  const prompt = system.filter(Boolean).join('\n\n');
+  if (prompt) messages.unshift({ role: 'system', content: prompt });
   const tools = (body.tools ?? []).map((tool: Json) => ({ type: 'function', function: {
     name: tool.name, description: tool.description,
     parameters: { ...(tool.input_schema ?? { type: 'object', properties: {} }), required: tool.input_schema?.required ?? [] },

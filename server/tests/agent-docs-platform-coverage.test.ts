@@ -860,3 +860,14 @@ it('discovers the browser-only Grok model preview', async () => {
   expect(search.json()).toMatchObject({endpoints:[{endpoint_id,access:'user',transport:'user'}]});
   expect((await invocation({endpoint_id,path_params:{agentId:'codex'},body:{sessionId:'example'}})).statusCode).toBe(422);
 });
+
+it('describes Claude Code system messages while restricting the bridge to local runtimes', async () => {
+  const endpoint_id = 'POST /api/claude-providers/:providerId/v1/messages';
+  const headers = { authorization: 'Bearer ' + memberToken };
+  const url = '/api/agent-docs/apis';
+  const search = await app.inject({ url, query: { q: endpoint_id }, headers });
+  expect(search.json().endpoints).toEqual([]);
+  const detail = await app.inject({ url, query: { endpoint_id }, headers });
+  expect(detail.json().endpoint).toMatchObject({ access: 'internal', parameters: expect.stringContaining('inline system messages') });
+  expect((await invocation({ endpoint_id, path_params: { providerId: 'fixture' }, body: {} })).statusCode).toBe(422);
+});

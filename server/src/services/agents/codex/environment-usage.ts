@@ -16,7 +16,8 @@ export async function environmentUsage(id:string):Promise<{tabs:EnvironmentTab[]
  const bound=tabs.filter(tab=>tab.native_id);
  if(!bound.length)return {tabs,busy:tabs.some(tab=>tab.busy===true),verified:true};
  try{
-  const engine=await engineForEnvironment(id);
+  // Inspect the current socket without starting an engine during its own upgrade.
+  const engine=await engineForEnvironment(id,{history:true});
   await runInCodexEngine(engine,()=>withCodexConnection(async request=>{
    for(const tab of bound){
     try{const result=await request('thread/read',{threadId:tab.native_id});tab.busy=result.thread?.status?.type==='active';tab.model=result.thread?.model||null;}catch{tab.busy=null;}

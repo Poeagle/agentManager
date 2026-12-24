@@ -78,6 +78,12 @@ function inheritedMessages(history: string): BriefMessage[] {
   return messages;
 }
 
+export function pendingTransferBrief(sessionId: string, nativeId: string) {
+  const history = readEngineHistory(sessionId, nativeId);
+  if (!history || !hasPendingEngineHistory(sessionId, nativeId, history)) return [];
+  return inheritedMessages(history);
+}
+
 export async function prepareEngineHistory(context: AgentContext, mode: EngineTransfer['mode']) {
   if (mode === 'empty') return '';
   const {session, projectPath, nativeId} = context;

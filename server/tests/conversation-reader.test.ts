@@ -3,6 +3,7 @@ import {appendFileSync,mkdirSync,readFileSync,writeFileSync,renameSync} from 'fs
 import {join} from 'path';
 import {open} from 'fs/promises';
 import {captureTabConversationMemory,finishTabConversation} from '../src/services/tab-conversation-memory.js';
+import {saveEngineHistory} from '../src/services/engine-transfer.js';
 import {getSession} from '../src/services/session-manager.js';
 import * as statistics from '../src/services/session-statistics.js';
 import Fastify,{type FastifyInstance} from 'fastify';
@@ -156,6 +157,23 @@ describe('public conversation pages',()=>{
       expect(ranges).toHaveLength(3);
       for(const [buffer] of ranges)expect((buffer as Buffer).length).toBeLessThan(300000);
     }finally{reads.mockRestore();}
+  });
+
+  it.each(['claude', 'codex'])('prepares a brief before the first native %s turn after Engine transfer', async agent => {
+    getDb().prepare(`UPDATE sessions SET cli_type=?,agent_id=?,native_session_id=?,claude_session_id=?,codex_session_id=? WHERE id='chat'`)
+      .run(agent, agent, id, agent === 'claude' ? id : null, agent === 'codex' ? id : null);
+    const history = [
+      { role: 'user', text: 'previous input' },
+      { role: 'assistant', phase: 'final', text: 'previous answer' },
+    ].map(message => JSON.stringify(message)).join('\n');
+    saveEngineHistory('chat', id, history, 'Previous', 'full');
+    const request = () => app.inject({ url: `/api/sessions/chat/conversation/brief?draft_bytes=7&expected_native_id=${id}`, headers: { cookie } });
+    const response = await request();
+    expect(response.statusCode, response.body).toBe(200);
+    expect(parseBriefContext(response.json().prefix)?.context.turns).toEqual([{ input: 'previous input', conclusion: 'previous answer' }]);
+    getDb().prepare('INSERT INTO conversation_input_links(session_id,native_id,client_id,input_hash,after_offset) VALUES(?,?,?,?,0)')
+      .run('chat', id, 'later-input', 'hash');
+    expect((await request()).statusCode).toBe(409);
   });
 
   it('prepares a brief without refreshing usage facts and still checks the native binding',async()=>{

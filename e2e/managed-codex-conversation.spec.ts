@@ -226,6 +226,14 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live'])test(
         if (target==='claude') await expectSharedProvider(page);
         await expect(page.getByText(/已带入完整历史/)).toBeVisible();
         await expect(composer).toHaveText('新会话里的草稿');
+        const nativeId = (await receipt.json()).session.native_session_id;
+        const brief = await page.request.get(`/api/sessions/${sessionId}/conversation/brief`, {
+          params: { expected_native_id: nativeId, draft_bytes: 0 },
+        });
+        await expect(brief).toBeOK();
+        const { prefix } = await brief.json();
+        expect(prefix).toContain('Earlier request');
+        expect(prefix).toContain('Earlier response');
         expect(sent).toEqual([]);
       }
       await page.getByRole('button',{name:'发送消息',exact:true}).click();

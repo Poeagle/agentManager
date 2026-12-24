@@ -25,7 +25,7 @@ DeepSeek Harness 网页 agent 通过浏览器桥接连接独立的 Harness 实�
 
 xAI Responses 仅支持服务端原生工具搜索。桥接器把 Codex 的客户端 `tool_search` 转成普通函数，收到调用后恢复为 Codex 搜索事件。后续请求携带已发现的工具定义和配对的调用结果。
 
-Claude 和 Codex 可复用对方已启用的 API Provider。Claude Code 发出的 Anthropic Messages 请求通过本机 Claude Provider 路由转换为 Codex Provider 的 OpenAI Responses 或 Chat Completions 请求；Codex Responses 请求通过本机 Codex Provider 路由转换为 Claude Provider 的 Anthropic Messages 请求。双方都保留文本、图片输入、工具声明、工具调用、工具结果、停止原因和可用用量。流式桥接将文本增量和工具调用转换成目标协议事件，拒绝无效工具参数，并在请求中断或超时后停止上游读取。共享环境继承来源 Provider 的启用状态和使用授权，来源 Provider 不可用于控制共享 Engine。代理路由只接受回环地址和本机派生的 Provider 凭据，属于运行时协议入口，不提供给平台 API 调用目录。
+Claude 和 Codex 可复用对方已启用的 API Provider。Claude Code 发出的 Anthropic Messages 请求通过本机 Claude Provider 路由转换为 Codex Provider 的 OpenAI Responses 或 Chat Completions 请求；Codex Responses 请求通过本机 Codex Provider 路由转换为 Claude Provider 的 Anthropic Messages 请求。Claude Code 可在顶层 `system` 外追加 `role: system` 消息，首轮和恢复时分别可能为文本块数组和字符串。本机桥接将系统文本按出现顺序分段合并为一条 Responses `developer` 或 Chat Completions `system` 消息，保持对话和工具调用顺序。未知角色和非文本系统块在本机返回 400。双方都保留文本、图片输入、工具声明、工具调用、工具结果、停止原因和可用用量。流式桥接将文本增量和工具调用转换成目标协议事件，拒绝无效工具参数，并在请求中断或超时后停止上游读取。共享环境继承来源 Provider 的启用状态和使用授权，来源 Provider 不可用于控制共享 Engine。代理路由只接受回环地址和本机派生的 Provider 凭据，属于运行时协议入口，不提供给平台 API 调用目录。
 
 回传多轮历史时，桥接器省略 `reasoning` 条目中值为 `null` 的 `content` 字段，保留数组内容、摘要和加密推理数据。
 
@@ -591,7 +591,9 @@ Codex 适配器根据源与目标模型、接入协议及已记录的明确拒�
 
 Projects 和 Channels 共用会话工具栏。`launch.transferEnvironments` 声明支持跨 Engine 转换的账号，平台结合项目、会话和目标账号使用权限生成 `controls.engine_targets`。Claude Code 的目标账号包括已启用且当前用户获准使用的共享 Codex API Provider，并通过本机 Anthropic Messages 桥接到其 Codex 上游。共享绑定在启动、恢复和发送时按 Claude 环境 ID 解析，由适配器校验来源 Codex 账号的使用权限。失去授权时拒绝启动。工具栏显示当前绑定，只有使用权限的当前项只读。xAI Responses 请求复用 Codex 本机桥接处理 Grok 订阅认证、续期和流式事件。创建该 agent 的管理员可在普通对话空闲且无排队输入时切换。`GET /api/sessions/:id/engine-models` 和 `POST /api/sessions/:id/engine` 复用目标适配器的模型目录和启动校验。提交携带来源 Engine 和原生 ID，生命周期锁内再次核对来源、权限和运行状态。
 
-`brief` 默认带入最近 5 轮节选，`full` 按时间顺序序列化平台可读的对话、可用工具记录和附件引用，跳过自动注入内容与内部推理。完整迁移上限为 256 KiB 和 100 页，超限时保留原会话并提示重新选择。`empty` 使用空白上下文。转换结果随原生绑定按平台归档策略保存，支持连续切换和首次输入前恢复。
+Codex 使用共享 Claude Provider 时，在受管 Engine 实际启动的 `CODEX_HOME` 中生成模型目录。旧版共享进程缺少目录时，首次使用先检查占用状态，确认空闲后重启。任务仍在运行或无法确认状态时保留进程并提示稍后重试。
+
+`brief` 默认带入最近 5 轮节选，`full` 按时间顺序序列化平台可读的对话、可用工具记录和附件引用，跳过自动注入内容与内部推理。完整迁移上限为 256 KiB 和 100 页，超限时保留原会话并提示重新选择。`empty` 使用空白上下文。转换结果随原生绑定按平台归档策略保存，支持连续切换和首次输入前恢复。切换后直接简要压缩时，若尚未关联首条输入，平台会将迁移记录放在原生历史之前，兼容只有自动启动上下文的会话。
 
 目标适配器按 `engineTransfer` 准备空闲受管会话。Codex 注入历史并验证线程可恢复，Claude Code 在首次用户输入前附加独立的历史文本块。原生历史解析时过滤这些引用。切换本身不触发推理。平台保留 agent ID、草稿、记忆和累计用量，将原会话保存在 `history_id`。激活失败时恢复原绑定，结果未知时先复查当前身份。
 

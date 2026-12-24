@@ -74,7 +74,7 @@ it('bridges Anthropic Messages to a Codex Responses Provider with its scoped cre
   }));
 });
 
-it('uses the Claude SDK environment and the Codex subscription bridge for Grok 2', async () => {
+it('bridges Claude Code system reminders and tool history through the Grok 2 subscription route', async () => {
   const localFetch = globalThis.fetch;
   const { app, fetchMock } = await setup();
   const origin = await app.listen({ host: '127.0.0.1', port: 0 });
@@ -91,7 +91,15 @@ it('uses the Claude SDK environment and the Codex subscription bridge for Grok 2
   const env = claudeProviderEnvironment(provider, model)!;
   const url = `${env.ANTHROPIC_BASE_URL}/v1/messages`;
   expect(new URL(url).origin).toBe(origin);
-  const payload = { model: env.ANTHROPIC_MODEL, stream: true, max_tokens: 32, messages: [{role: 'user', content: 'hello'}] };
+  // Claude Code appends a system message even when the top-level prompt is present.
+  const payload = {
+    model: env.ANTHROPIC_MODEL, stream: true, max_tokens: 32,
+    system: [{ type: 'text', text: 'Platform instructions' }],
+    messages: [
+      { role: 'user', content: [{ type: 'text', text: 'Brief context' }, { type: 'text', text: '你好?' }] },
+      { role: 'system', content: [{ type: 'text', text: 'SDK reminder', cache_control: { type: 'ephemeral' } }] },
+    ],
+  };
   const denied = await app.inject({ method: 'POST', url: new URL(url).pathname, payload });
   expect(denied.statusCode).toBe(401);
   expect(fetchMock).not.toHaveBeenCalled();
@@ -122,7 +130,30 @@ it('uses the Claude SDK environment and the Codex subscription bridge for Grok 2
   expect(upstream).toHaveBeenCalledWith(`${grokCliBaseUrl}/responses`, expect.objectContaining({
     headers: expect.objectContaining({ authorization: 'Bearer fixture' }),
   }));
-  expect(JSON.parse(upstream.mock.calls[0][1].body)).toMatchObject({ model, stream: true });
+  const first = JSON.parse(upstream.mock.calls[0][1].body);
+  expect(first).toMatchObject({ model, stream: true, input: [
+    { role: 'developer', content: [{ type: 'input_text', text: 'Platform instructions\n\nSDK reminder' }] },
+    { role: 'user', content: [{ type: 'input_text', text: 'Brief context' }, { type: 'input_text', text: '你好?' }] },
+  ] });
+  const followUp = await localFetch(url, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': env.ANTHROPIC_API_KEY },
+    body: JSON.stringify({ ...payload, messages: [
+      payload.messages[0],
+      { role: 'system', content: 'SDK reminder' },
+      { role: 'assistant', content: [{ type: 'text', text: 'ready' }] },
+      { role: 'user', content: 'read file' },
+      { role: 'assistant', content: [{ type: 'tool_use', id: 'read-1', name: 'Read', input: { file_path: 'file' } }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'read-1', content: 'file contents' }] },
+    ] }),
+  });
+  expect(await followUp.text()).toContain('event: message_stop');
+  expect(JSON.parse(upstream.mock.calls[1][1].body).input).toEqual([
+    ...first.input,
+    { type: 'message', role: 'assistant', content: 'ready' },
+    { type: 'message', role: 'user', content: 'read file' },
+    { type: 'function_call', call_id: 'read-1', name: 'Read', arguments: '{"file_path":"file"}' },
+    { type: 'function_call_output', call_id: 'read-1', output: 'file contents' },
+  ]);
 });
 
 it('bridges Codex Responses to an Anthropic Messages Provider and preserves tool output', async () => {
@@ -152,6 +183,51 @@ it('bridges Codex Responses to an Anthropic Messages Provider and preserves tool
       tool_choice: { type: 'auto' },
     }),
   }));
+});
+
+it('replays Codex instructions, answers and tool results on a resumed Claude Provider turn', async () => {
+  const { app, fetchMock, claudeId } = await setup();
+  const alias = `_claude_${claudeId}`;
+  const url = `/api/codex-providers/${alias}/v1/responses`;
+  const headers = { authorization: `Bearer ${deriveAgentSecret(`codex-responses-bridge:${alias}`)}` };
+  const payload = {
+    model: 'claude-model', instructions: 'Base', stream: true,
+    input: [
+      { type: 'message', role: 'developer', content: [{ type: 'input_text', text: 'Project instructions' }] },
+      { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'hello' }] },
+      { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'ready' }] },
+      { type: 'message', role: 'user', content: 'read file' },
+      { type: 'function_call', name: 'exec_command', call_id: 'call-1', arguments: '{"cmd":"cat fixture.txt"}' },
+      { type: 'function_call_output', call_id: 'call-1', output: 'file contents' },
+    ],
+    tools: [{ type: 'function', name: 'exec_command', parameters: { type: 'object', properties: { cmd: { type: 'string' } } } }],
+  };
+  expect((await app.inject({ method: 'POST', url, payload })).statusCode).toBe(401);
+  expect(fetchMock).not.toHaveBeenCalled();
+  const events = [
+    { type: 'message_start', message: { id: 'msg-2', role: 'assistant', model: payload.model, usage: { input_tokens: 15 } } },
+    { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'done' } },
+    { type: 'content_block_stop', index: 0 },
+    { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 1 } },
+    { type: 'message_stop' },
+  ];
+  fetchMock.mockResolvedValueOnce(new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join('')));
+  const response = await app.inject({ method: 'POST', url, headers, payload });
+  expect(response.statusCode).toBe(200);
+  expect(response.body).toContain('event: response.completed');
+  expect(response.body).toContain('"delta":"done"');
+  const request = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+  expect(request).toMatchObject({
+    system: [{ type: 'text', text: 'Base' }, { type: 'text', text: 'Project instructions' }],
+    messages: [
+      { role: 'user', content: [{ type: 'text', text: 'hello' }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'ready' }] },
+      { role: 'user', content: [{ type: 'text', text: 'read file' }] },
+      { role: 'assistant', content: [{ type: 'tool_use', id: 'call-1', name: 'exec_command', input: { cmd: 'cat fixture.txt' } }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call-1', content: [{ type: 'text', text: 'file contents' }] }] },
+    ],
+  });
 });
 
 it('bridges streamed Codex Responses events into Anthropic Messages events', async () => {
@@ -205,6 +281,13 @@ it('rejects invalid and disabled shared providers before contacting an upstream'
   const headers = { 'x-api-key': deriveAgentSecret(`claude-messages-bridge:${alias}`) };
   const invalid = await app.inject({ method: 'POST', url: `/api/claude-providers/${alias}/v1/messages`, headers, payload: { model: 'codex-model' } });
   expect(invalid.statusCode).toBe(400);
+  for (const message of [null, { role: 'other', content: 'unknown' }, { role: 'system', content: [{ type: 'tool_use' }] }]) {
+    const rejected = await app.inject({
+      method: 'POST', url: `/api/claude-providers/${alias}/v1/messages`, headers,
+      payload: { model: 'codex-model', messages: [{ role: 'user', content: 'hello' }, message] },
+    });
+    expect(rejected.statusCode).toBe(400);
+  }
   updateAgentManagement('codex', current => ({ ...current, providers: current.providers.map(provider => ({ ...provider, enabled: false })) }));
   const disabled = await app.inject({
     method: 'POST', url: `/api/claude-providers/${alias}/v1/messages`, headers,

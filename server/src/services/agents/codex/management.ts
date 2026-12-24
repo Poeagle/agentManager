@@ -121,7 +121,7 @@ async function providerCatalogPath(providerId: string): Promise<{path:string;con
     if (path) return { path, content: await readFile(path, 'utf8') };
     return null;
   }
-  const provider = readAgentManagement('codex').providers.find(item => item.id === providerId);
+  const provider = runtimeProviders('codex').find(item => item.id === providerId);
   if (!provider) return null;
   const configFile = join(providerCodexHome(provider), 'config.toml');
   const config = existsSync(configFile) ? await readFile(configFile, 'utf8') : '';
@@ -790,7 +790,6 @@ function saveProviderModelSettings(fields:StoredProvider['fields'],prior:StoredP
 export async function ensureSharedEngine(id: string) {
   const provider = runtimeProviders('codex').find(p => p.id === id && p.kind === 'shared' && p.enabled);
   if (!provider) throw Object.assign(Error('共享 Provider 已停用'), {statusCode: 409});
-  if (!processes.has(id)) await ensureManagedProviderCatalog(provider);
   await startProvider(provider, undefined, true);
 }
 
@@ -809,10 +808,19 @@ async function launchProvider(provider: StoredProvider, report: AgentOperationRe
   const socket = managedCodexSocket(provider.id);
   const cached = processes.get(provider.id);
   if (cached && !processAlive(cached.pid)) processes.delete(provider.id);
-  const orphan = processes.get(provider.id) || (() => {
+  let orphan = processes.get(provider.id) || (() => {
     recoverRuntimeProviderState(provider.id);
     return processes.get(provider.id);
   })();
+  if (provider.kind === 'shared') {
+    // Older shared engines started without a catalog and cannot reload it in place.
+    if (orphan && !await sharedCatalogConfigured(provider)) {
+      await assertEnvironmentIdle('provider:' + provider.id);
+      await stopProvider(provider.id);
+      orphan = undefined;
+    }
+    if (!orphan) await ensureManagedProviderCatalog(provider);
+  }
   const route = engineForStoredProvider(provider.id)?.socket || socket;
   let unresponsive = false;
   // Check both the registered route and the configured socket before touching a live Engine.
@@ -839,7 +847,7 @@ async function launchProvider(provider: StoredProvider, report: AgentOperationRe
   const executable = await findExecutable(launch.command);
   if (!executable) throw Object.assign(Error(`Engine 命令不可执行：${launch.command}`), { statusCode: 409 });
   report?.({ stage: 'prepare', message: '准备 CODEX_HOME、socket 与启动参数', progress: 25 });
-  const codexHome = expandHome(stringField(provider, 'codexHome', `~/.codex-agentmanager/${provider.id}`));
+  const codexHome = launchProviderHome(provider);
   mkdirSync(dirname(socket), { recursive: true, mode: 0o700 });
   mkdirSync(codexHome, { recursive: true, mode: 0o700 });
   const defaultModel = stringField(provider, 'defaultModel') || listField(provider, 'models')[0];
@@ -994,12 +1002,19 @@ async function writeProviderConfigFile(provider: StoredProvider, resetImageModel
   ].join('\n'), { encoding: 'utf8', mode: 0o600 });
 }
 
+async function sharedCatalogConfigured(provider: StoredProvider): Promise<boolean> {
+  const home = providerCodexHome(provider);
+  const catalog = join(home, 'model-catalog.json');
+  const file = join(home, 'config.toml');
+  return existsSync(catalog) && existsSync(file) && catalogPathFromConfig(await readFile(file, 'utf8')) === catalog;
+}
+
 /** Fill fields introduced by a newer Codex without discarding user-managed
  * model context, modality, or instruction customization. */
 export async function ensureManagedProviderCatalog(provider: StoredProvider): Promise<boolean> {
   const home = providerCodexHome(provider);
   const catalogPath = join(home, 'model-catalog.json');
-  if (!existsSync(catalogPath)) {
+  if (!existsSync(catalogPath) || (provider.kind === 'shared' && !await sharedCatalogConfigured(provider))) {
     await writeProviderConfigFile(provider);
     return true;
   }
@@ -1047,7 +1062,12 @@ export async function ensureManagedProviderCatalog(provider: StoredProvider): Pr
   return true;
 }
 
+function launchProviderHome(provider: StoredProvider): string {
+  return expandHome(stringField(provider, 'codexHome', `~/.codex-agentmanager/${provider.id}`));
+}
+
 function providerCodexHome(provider: StoredProvider): string {
+  if (provider.kind === 'shared') return launchProviderHome(provider);
   return externalProviderCodexHome(provider);
 }
 

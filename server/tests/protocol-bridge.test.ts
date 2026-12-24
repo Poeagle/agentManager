@@ -2,6 +2,27 @@ import { describe, expect, it } from 'vitest';
 import { chatToMessages, messagesToChat, messagesToResponse, responseToMessages, toCodexStream } from '../src/services/agents/protocol-bridge.js';
 
 describe('provider protocol conversion', () => {
+  it('keeps Claude Code system text separate from user and assistant turns in both protocols', () => {
+    const body = { model: 'model', system: 'Base', messages: [
+      { role: 'user', content: 'hello' },
+      { role: 'system', content: [{ type: 'text', text: 'First' }, { type: 'text', text: 'Second' }] },
+      { role: 'assistant', content: 'ready' },
+      { role: 'user', content: 'again' },
+      { role: 'system', content: 'Last' },
+    ] };
+    const prompt = 'Base\n\nFirst\n\nSecond\n\nLast';
+    expect(messagesToChat(body).messages).toEqual([
+      { role: 'system', content: prompt }, body.messages[0], body.messages[2], body.messages[3],
+    ]);
+    expect(messagesToResponse(body).input).toEqual([
+      { type: 'message', role: 'developer', content: [{ type: 'input_text', text: prompt }] },
+      ...[0, 2, 3].map(index => ({ type: 'message', ...body.messages[index] })),
+    ]);
+    expect(messagesToChat({ messages: body.messages.slice(0, 2) }).messages).toEqual([
+      { role: 'system', content: 'First\n\nSecond' }, body.messages[0],
+    ]);
+  });
+
   it('preserves Anthropic tool calls and results through Chat Completions', () => {
     const request = messagesToChat({ model: 'grok', max_tokens: 300, system: 'Be concise', tools: [{ name: 'read', input_schema: { type: 'object', properties: { path: { type: 'string' } } } }], messages: [
       { role: 'assistant', content: [{ type: 'tool_use', id: 'call_1', name: 'read', input: { path: '/tmp/a' } }] },
