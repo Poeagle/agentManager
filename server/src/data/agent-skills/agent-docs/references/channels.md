@@ -1,10 +1,18 @@
 # 渠道 agent
 
+## 渠道发信与回执
+
+项目 agent 当前不支持主动将指定正文原样发到已绑定的 QQ 私聊。通过 `platform_api.call` 调用的 `GET /api/platform-ai/channel-tabs` 仅查询当前用户可见的机器人和会话。`binding_id` 和 `can_send: true` 都不授予主动外发权限。`agents.send`、`agents.reply` 和会话输入用于平台内协作。
+
+例如要求「把设计稿发到我的 QQ」时，说明当前工具无法直发，提供可复制的正文。未发起投递就说明未发送，已有尝试但缺回执则说明送达情况未知。禁止用本机脚本、机器人凭据、内部接口或写入出站队列绕过限制。用户可从已绑定的 QQ 原聊天提问，由渠道 agent 在该聊天回复。已授权的项目通知按订阅规则触发，可能只发摘要。
+
+用 `GET /api/platform-ai/deliveries` 查本人最近 100 条投递，在结果中按 `conversation_id` 和投递 `id` 核对 `status`、`error`。QQ 的 `sent` 表示渠道已接受，不能证明已读。排队、失败或未确认对应回执时不得声称送达，结果不明时不要重发。
+
 ## 会话与原生回执
 
 需要快速创建一个空白托管 agent 时可在 `POST /api/sessions` 请求中传 `background_start: true`。HTTP 202 返回启动中的 `session.id`。通过会话记录后续确认运行状态，带初始任务的创建继续使用默认请求。
 
-使用 `platform_api.call` 调用 `GET /api/platform-ai/channel-tabs` 查询当前用户可见的机器人和已授权会话。外部会话返回适用的 `binding_id`。使用聊天的 `session_id` 调用 `GET /api/sessions/:id/conversation`（`query: {"include_context":"true"}`）读取原生历史和上下文。聊天旧历史和项目结果用聊天 ID 调用 `GET /api/platform-ai/conversations/:id`。投递原文在 `messages[].report.delivered_content`，值为 `null` 时可查看 `report.content` 中留存的汇报正文。企微引用正文在 `messages[].quoted_text`，`quoted_image_count` 为该消息 `attachments` 尾部的引用图片数量。查看群聊引用时读取同一条消息的 `content`、`quoted_text` 和这些图片；字段为 `null` 表示没有对应的留存信息。
+使用聊天的 `session_id` 调用 `GET /api/sessions/:id/conversation`（`query: {"include_context":"true"}`）读取原生历史和上下文。聊天旧历史和项目结果用聊天 ID 调用 `GET /api/platform-ai/conversations/:id`。项目通知核对 `messages[].report.status` 和 `report.delivered_content`。后者为 `null` 时，不能用 `report.content` 推断实际投递正文。企微引用正文在 `messages[].quoted_text`，`quoted_image_count` 为该消息 `attachments` 尾部的引用图片数量。查看群聊引用时读取同一条消息的 `content`、`quoted_text` 和这些图片；字段为 `null` 表示没有对应的留存信息。
 
 后台评估命中自动发送保护时具备会话新开权限的渠道 agent 会自动简要压缩并继续评估。当前轮或排队输入尚未结束、运行状态未确认时，评估保留在队列中，`report.status` 保持 `pending`。原生评估开始后该渠道 agent 只读，收齐评估回执后按当前授权重新判定写权限。失败详情可查 `report.error`，原始项目结果仍可在会话记录中读取。
 
@@ -26,7 +34,7 @@ QQ WebSocket 和签名 Webhook 都支持单聊及已有群 @ 消息的语音附�
 
 网页平台 AI 输入与追问用 `POST /api/platform-ai/messages`，提交 `content` 和 `request_id`，追问时带网页对话的 `conversation_id`。传入 Channels 原生对话 ID 会收到 `409` 和「请在 Channels 的原生对话中发送」。
 
-QQ、企微普通消息从已绑定的原聊天进线，网页「SuperAgent」打开的原生对话按会话输入流程发送。普通进线和后台项目汇报命中发送提醒时平台自动简要压缩，以原消息 ID 继续投递。等待空闲或暂时无法读取历史时保留在队列。用 `GET /api/platform-ai/conversations/:id` 查看普通消息的 `messages[].status`、`error` 和 `native_client_id`，以及后台汇报的 `messages[].report`。拿到 `native_client_id` 后可在相应原生会话历史匹配用户消息的 `client_id`。普通渠道每个原生轮次投递一条 Final answer。需要分段展示时把段落写进同一份最终回复。QQ 正文超过 1850 字节时平台优先按换行分条，逐条编号发送，全部确认后才记为 `sent`。若分条中断，先核对原聊天已收到的编号，再补发缺失内容。
+QQ、企微从已绑定的原聊天进线。网页「SuperAgent」输入走原生会话流程。普通进线和后台项目汇报命中发送提醒时平台自动简要压缩，以原消息 ID 继续投递。等待空闲或暂时无法读取历史时保留在队列。用 `native_client_id` 匹配原生历史中的 `client_id`，仅确认输入。每个普通渠道轮次投递一条最终回复，分段写在同一份回复中。QQ 正文超过 1850 字节时优先按换行分条编号，全部确认才记为 `sent`。中断时先核对原聊天已收到的编号。
 
 ## 追问通知
 

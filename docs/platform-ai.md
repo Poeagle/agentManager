@@ -99,6 +99,8 @@ flowchart LR
 
 ### 接入 QQ 官方机器人
 
+QQ 主动通知按已授权的项目订阅等规则触发。项目 agent 可以查询绑定的私聊，当前没有将任意正文原样发到该私聊的公开工具。需要对话时，从已绑定的 QQ 私聊向机器人提问。详见[渠道发信与回执](../server/src/data/agent-skills/agent-docs/references/channels.md#渠道发信与回执)。
+
 1. 在 [QQ 机器人管理后台](https://q.qq.com/qqbot/) 创建机器人，从「开发设置」复制 App ID 和 App Secret。机器人未上线时，先添加沙箱成员。按 QQ 后台要求配置服务器公网出口 IP 白名单。 [QQ 官方接入示例](https://github.com/tencent-connect/botgo#一quick-start)
 2. 在 Agents 的「SuperAgent → QQ → ＋」填写渠道名称、App ID 和 App Secret，然后选择接入方式、勾选「启用此渠道」并保存。编辑已有机器人时，从机器人旁的齿轮切换接入方式，当前凭据在 Secret 留空时保留。
 3. 在 QQ 后台的「开发设置 → 事件订阅与回调」选择相同的接入方式。 [QQ 官方事件订阅文档](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/interface-framework/event-emit.html)

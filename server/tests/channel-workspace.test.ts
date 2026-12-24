@@ -101,6 +101,25 @@ function createProject() {
 }
 
 describe('persistent channel workspace', () => {
+  it('keeps a visible QQ private chat separate from web message submission', async () => {
+    const {conversation_id} = incoming(boundChannel('qq'), 'external-owner', '查看设计稿');
+    const tabs = await app.inject({url: endpoint + '/channel-tabs', headers: {cookie}});
+    expect(tabs.json().tabs).toMatchObject([{kind: 'qq', conversations: [
+      {id: conversation_id, kind: 'single', binding_id: 'binding1', can_send: true},
+    ]}]);
+
+    const submit = (actor: string) => app.inject({
+      method: 'POST', url: endpoint + '/messages', headers: {cookie: actor},
+      payload: {conversation_id, request_id: 'qq-direct', content: '指定的设计稿正文'},
+    });
+    expect((await submit(otherCookie)).statusCode).toBe(404);
+    expect((await submit(cookie)).statusCode).toBe(409);
+    const history = await app.inject({url: endpoint + '/conversations/' + conversation_id, headers: {cookie}});
+    expect(history.json().messages).toMatchObject([{content: '查看设计稿'}]);
+    const deliveries = await app.inject({url: endpoint + '/deliveries', headers: {cookie}});
+    expect(deliveries.json().deliveries).toEqual([]);
+  });
+
   it.each(['complete', 'interrupted', 'recovered'])('delivers long QQ text in order (%s)', async scenario => {
     const {conversation_id, message_id} = incoming(boundChannel('qq'), 'receiver', '设计稿');
     const content = '中'.repeat(420) + '\n\n' + '文'.repeat(419) + '第六节';

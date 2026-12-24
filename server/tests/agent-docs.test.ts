@@ -2135,6 +2135,7 @@ it('routes platform tasks to a focused guide with evidence and recovery steps', 
     ['切换 Codex 账号', 'allocation', '历史连续性', 'expected_native_id'],
     ['定时任务', 'scheduled-tasks', '最终答复', 'input_source'],
     ['派工', 'messages', '交付物', 'unknown'],
+    ['QQ 私聊', 'channels', '投递回执', 'GET /api/platform-ai/deliveries'],
     ['权限与分享', 'access', '有效权限', 'requires_review'],
     ['余额', 'credits', '采集状态', 'usageCredits.balance'],
     ['平台配置', 'api', '生效状态', 'request_id'],
@@ -2148,6 +2149,12 @@ it('routes platform tasks to a focused guide with evidence and recovery steps', 
     const guide = await read(file);
     expect(guide, task).toContain(field);
     expect(Buffer.byteLength(guide), task).toBeLessThan(12 * 1024);
+    if (topic === 'channels') {
+      expect(guide).toMatch(/项目 agent.*不支持.*原样.*QQ 私聊/);
+      expect(guide).toMatch(/禁止.*本机脚本.*出站队列/);
+      expect(guide).toMatch(/原聊天.*回复.*项目通知/);
+      expect(guide).toMatch(/sent.*未确认.*不得声称送达/);
+    }
   }
 });
 
