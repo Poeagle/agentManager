@@ -27,7 +27,17 @@ function badRequestDetail(code: unknown, message: unknown): string | null {
   return null;
 }
 
-export async function providerErrorDetail(response: Response): Promise<string | null> {
+type ProviderErrorFields = {
+  code: unknown;
+  message: unknown;
+  param: unknown;
+};
+
+function safeErrorCode(code: unknown): string | null {
+  return typeof code === 'string' && /^[a-z0-9_-]{1,64}$/i.test(code) ? code : null;
+}
+
+async function readProviderErrorFields(response: Response): Promise<ProviderErrorFields | null> {
   if (!response.body) return null;
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -35,11 +45,13 @@ export async function providerErrorDetail(response: Response): Promise<string | 
   try {
     while (size < 4096) {
       const { value, done } = await reader.read();
-      if (done) break;
-      const chunk = value.subarray(0, 4096 - size);
-      chunks.push(chunk);
-      size += chunk.byteLength;
-      if (chunk.byteLength !== value.byteLength) break;
+      if (value?.byteLength) {
+        const chunk = value.subarray(0, 4096 - size);
+        chunks.push(chunk);
+        size += chunk.byteLength;
+        if (chunk.byteLength !== value.byteLength) break;
+      }
+      if (done || !value?.byteLength) break;
     }
   } catch {
     return null;
@@ -48,19 +60,27 @@ export async function providerErrorDetail(response: Response): Promise<string | 
   }
   try {
     const body = JSON.parse(new TextDecoder().decode(Buffer.concat(chunks))) as {
-      error?: { code?: unknown; message?: unknown } | string;
+      error?: { code?: unknown; message?: unknown; param?: unknown } | string;
       code?: unknown;
       message?: unknown;
+      param?: unknown;
     };
     const error = typeof body.error === 'object' && body.error ? body.error : body;
-    const code = error.code;
-    if (response.status === 400) {
-      return badRequestDetail(code, typeof body.error === 'string' ? body.error : error.message);
-    }
-    return typeof code === 'string' && /^[a-z0-9_-]{1,64}$/i.test(code) ? code : null;
+    return {
+      code: error.code,
+      message: typeof body.error === 'string' ? body.error : error.message,
+      param: error.param,
+    };
   } catch {
     return null;
   }
+}
+
+export async function providerErrorDetail(response: Response): Promise<string | null> {
+  const error = await readProviderErrorFields(response);
+  if (!error) return null;
+  if (response.status === 400) return badRequestDetail(error.code, error.message);
+  return safeErrorCode(error.code);
 }
 
 export function providerWireApi(value: unknown): ProviderWireApi {
@@ -130,38 +150,104 @@ export async function probeProviderModels(
     : []);
 }
 
+const PROBE_OUTPUT_TOKENS = 8;
+const PROBE_OUTPUT_TOKEN_CEILING = 64;
+const OUTPUT_TOKEN_PARAM = /^(max_output_tokens|max_tokens|max_completion_tokens)$/;
+
+type ProbeFailure = { status: number; code: string | null; reason?: string };
+type ProbeRouteResult = { ok: boolean; failure: ProbeFailure | null };
+
+function probeRequestBody(chat: boolean, model: string, tokens: number) {
+  return chat
+    ? { model, messages: [{ role: 'user', content: 'Reply with OK.' }], max_tokens: tokens, stream: false }
+    : { model, input: 'Reply with OK.', max_output_tokens: tokens, stream: false };
+}
+
+function outputTokenFloor(error: ProviderErrorFields, sent: number): number | null {
+  const message = typeof error.message === 'string' ? error.message : '';
+  const param = typeof error.param === 'string' ? error.param : '';
+  if (param && !OUTPUT_TOKEN_PARAM.test(param)) return null;
+  const namesTokenField = OUTPUT_TOKEN_PARAM.test(param) || /\bmax_(?:output_|completion_)?tokens\b/.test(message);
+  if (!namesTokenField) return null;
+  const minimumSignal = error.code === 'integer_below_min_value'
+    || /below minimum|too small|at least|不少于|至少|不能小于|大于等于/.test(message);
+  if (!minimumSignal) return null;
+  const match = message.match(/(?:>=|至少为?|不少于|不能小于|大于等于|at least|minimum(?:\s+(?:value|is))?(?:\s+of)?)\s*(\d{1,6})/i);
+  if (!match) return null;
+  const value = Number(match[1]);
+  if (!Number.isInteger(value) || value <= sent) return null;
+  return value;
+}
+
+function describeProbeFailure(route: 'Responses' | 'Chat Completions', failure: ProbeFailure | null): string {
+  if (!failure || failure.status === 0) return `${route} 请求未完成`;
+  const code = failure.code ? `: ${failure.code}` : '';
+  const reason = failure.reason ? `，${failure.reason}` : '';
+  return `${route} ${failure.status}${code}${reason}`;
+}
+
 async function probeGenerationRoute(
   endpoint: string,
   apiKey: string,
   model: string,
   protocol: ProviderWireApi,
-): Promise<boolean> {
+): Promise<ProbeRouteResult> {
   const chat = protocol === 'chat_completions';
-  const response = await fetch(providerApiUrl(endpoint, chat ? 'chat/completions' : 'responses'), {
-    method: 'POST',
-    headers: {
-      authorization: `Bearer ${apiKey}`,
-      'content-type': 'application/json',
-    },
-    body: JSON.stringify(chat
-      ? { model, messages: [{ role: 'user', content: 'Reply with OK.' }], max_tokens: 8, stream: false }
-      : { model, input: 'Reply with OK.', max_output_tokens: 8, stream: false }),
-    redirect: 'error',
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (response.ok) {
-    await response.body?.cancel().catch(() => {});
-    return true;
+  let tokens = PROBE_OUTPUT_TOKENS;
+  let failure: ProbeFailure = { status: 0, code: null };
+  // Some providers reject 8 output tokens. Retry once at the stated floor, and never above the ceiling.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    let response: Response;
+    try {
+      response = await fetch(providerApiUrl(endpoint, chat ? 'chat/completions' : 'responses'), {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${apiKey}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(probeRequestBody(chat, model, tokens)),
+        redirect: 'error',
+        signal: AbortSignal.timeout(30_000),
+      });
+    } catch {
+      return { ok: false, failure: { status: 0, code: null } };
+    }
+    if (response.ok) {
+      await response.body?.cancel().catch(() => {});
+      return { ok: true, failure: null };
+    }
+    if (response.status === 401 || response.status === 403) {
+      const code = await providerErrorDetail(response);
+      throw Object.assign(
+        Error(`模型请求被上游拒绝 (${response.status}${code ? `: ${code}` : ''})`),
+        { statusCode: 502 },
+      );
+    }
+    const errorBody = response.status === 400 || response.status === 422
+      ? await readProviderErrorFields(response)
+      : null;
+    if (!errorBody) await response.body?.cancel().catch(() => {});
+    const floor = errorBody ? outputTokenFloor(errorBody, tokens) : null;
+    const code = safeErrorCode(errorBody?.code)
+      ?? (response.status === 400 && errorBody ? badRequestDetail(errorBody.code, errorBody.message) : null);
+    if (floor && floor > PROBE_OUTPUT_TOKEN_CEILING) {
+      return {
+        ok: false,
+        failure: {
+          status: response.status,
+          code,
+          reason: `输出下限 ${floor} 超过探测上限 ${PROBE_OUTPUT_TOKEN_CEILING}`,
+        },
+      };
+    }
+    failure = { status: response.status, code };
+    if (floor && attempt === 0) {
+      tokens = floor;
+      continue;
+    }
+    return { ok: false, failure };
   }
-  if (response.status === 401 || response.status === 403) {
-    const code = await providerErrorDetail(response);
-    throw Object.assign(
-      Error(`模型请求被上游拒绝 (${response.status}${code ? `: ${code}` : ''})`),
-      { statusCode: 502 },
-    );
-  }
-  await response.body?.cancel().catch(() => {});
-  return false;
+  return { ok: false, failure };
 }
 
 /** Verify the model directory and one generation route with a bounded request. */
@@ -172,23 +258,22 @@ export async function detectProviderProtocol(
   const models = await probeProviderModels(endpoint, apiKey);
   if (!models.length) throw Error('Provider 未返回可用模型，无法确认接口模式');
   const model = models[0].model;
-  let responses = false;
+  let responses: ProbeRouteResult = { ok: false, failure: { status: 0, code: null } };
   try {
     responses = await probeGenerationRoute(endpoint, apiKey, model, 'responses');
   } catch (error) {
     if (error && typeof error === 'object' && 'statusCode' in error) throw error;
   }
-  if (!responses) {
-    try {
-      const chatCompletions = await probeGenerationRoute(endpoint, apiKey, model, 'chat_completions');
-      if (chatCompletions) return { protocol: 'chat_completions', models };
-    } catch (error) {
-      if (error && typeof error === 'object' && 'statusCode' in error) throw error;
-    }
-    throw Object.assign(
-      Error(`模型 ${model} 已列出，但 Responses 与 Chat Completions 均无法完成最小生成请求`),
-      { statusCode: 409 },
-    );
+  if (responses.ok) return { protocol: 'responses', models };
+  let chatCompletions: ProbeRouteResult = { ok: false, failure: { status: 0, code: null } };
+  try {
+    chatCompletions = await probeGenerationRoute(endpoint, apiKey, model, 'chat_completions');
+  } catch (error) {
+    if (error && typeof error === 'object' && 'statusCode' in error) throw error;
   }
-  return { protocol: 'responses', models };
+  if (chatCompletions.ok) return { protocol: 'chat_completions', models };
+  throw Object.assign(
+    Error(`模型 ${model} 已列出，但 Responses 与 Chat Completions 均无法完成最小生成请求（${describeProbeFailure('Responses', responses.failure)}，${describeProbeFailure('Chat Completions', chatCompletions.failure)}）`),
+    { statusCode: 409 },
+  );
 }

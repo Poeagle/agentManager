@@ -56,6 +56,116 @@ it('reports a denied generation probe without claiming that the API key is inval
     .rejects.toThrow('模型请求被上游拒绝 (403: qq_bind_required)');
 });
 
+it('retries Responses once when the provider rejects an output token floor of 8', async () => {
+  const fetchMock = vi.fn(async (url: string, options?: RequestInit) => {
+    if (String(url).endsWith('/models')) return Response.json({ data: [{ id: 'gpt-6.3-astra' }] });
+    const body = JSON.parse(String(options?.body)) as { max_output_tokens?: number };
+    if (body.max_output_tokens === 8) {
+      return Response.json({
+        error: {
+          code: 'integer_below_min_value',
+          message: "Invalid 'max_output_tokens': integer below minimum value. Expected a value >= 16, but got 8 instead.",
+          param: 'max_output_tokens',
+          type: 'invalid_request_error',
+        },
+      }, { status: 400 });
+    }
+    if (body.max_output_tokens === 16) return Response.json({ output_text: 'OK' });
+    return Response.json({ error: { message: 'unexpected probe' } }, { status: 500 });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+
+  const result = await detectProviderProtocol('https://gateway.example/v1', 'fixture-key');
+
+  expect(result.protocol).toBe('responses');
+  expect(result.models.map(model => model.model)).toEqual(['gpt-6.3-astra']);
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+    'https://gateway.example/v1/models',
+    'https://gateway.example/v1/responses',
+    'https://gateway.example/v1/responses',
+  ]);
+  expect(fetchMock.mock.calls.slice(1).map(([, options]) => JSON.parse(String(options?.body)).max_output_tokens)).toEqual([8, 16]);
+});
+
+it('retries Chat Completions at the stated token floor when Responses is unavailable', async () => {
+  const fetchMock = vi.fn(async (url: string, options?: RequestInit) => {
+    if (String(url).endsWith('/models')) return Response.json({ data: [{ id: 'chat-model' }] });
+    if (String(url).endsWith('/responses')) return new Response('not found', { status: 404 });
+    const body = JSON.parse(String(options?.body)) as { max_tokens?: number };
+    if (body.max_tokens === 8) {
+      return Response.json({
+        error: { code: 'integer_below_min_value', message: 'max_tokens 不能小于 32', param: 'max_tokens' },
+      }, { status: 422 });
+    }
+    if (body.max_tokens === 32) return Response.json({ choices: [{ message: { content: 'OK' } }] });
+    return Response.json({ error: { message: 'unexpected probe' } }, { status: 500 });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+
+  const result = await detectProviderProtocol('https://gateway.example/v1', 'fixture-key');
+
+  expect(result.protocol).toBe('chat_completions');
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+    'https://gateway.example/v1/models',
+    'https://gateway.example/v1/responses',
+    'https://gateway.example/v1/chat/completions',
+    'https://gateway.example/v1/chat/completions',
+  ]);
+  expect(fetchMock.mock.calls.slice(2).map(([, options]) => JSON.parse(String(options?.body)).max_tokens)).toEqual([8, 32]);
+});
+
+it('does not enlarge a probe for an unrelated minimum or a floor above 64', async () => {
+  const privateMessage = '本站当前仅开放 Responses，密钥 sk-secret 不应出现';
+  const fetchMock = vi.fn(async (url: string, options?: RequestInit) => {
+    if (String(url).endsWith('/models')) return Response.json({ data: [{ id: 'gpt-6.3-astra' }] });
+    const body = JSON.parse(String(options?.body)) as { max_output_tokens?: number; max_tokens?: number };
+    if (String(url).endsWith('/responses')) {
+      expect(body.max_output_tokens).toBe(8);
+      return Response.json({
+        error: {
+          code: 'integer_below_min_value',
+          message: "Invalid 'max_output_tokens': integer below minimum value. Expected a value >= 128, but got 8 instead.",
+          param: 'max_output_tokens',
+        },
+      }, { status: 400 });
+    }
+    expect(body.max_tokens).toBe(8);
+    return Response.json({
+      error: { code: 'invalid_request_error', message: privateMessage },
+    }, { status: 400 });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+
+  await expect(detectProviderProtocol('https://gateway.example/v1', 'fixture-key')).rejects.toThrow(
+    '模型 gpt-6.3-astra 已列出，但 Responses 与 Chat Completions 均无法完成最小生成请求（Responses 400: integer_below_min_value，输出下限 128 超过探测上限 64，Chat Completions 400: invalid_request_error）',
+  );
+  expect(String(await detectProviderProtocol('https://gateway.example/v1', 'fixture-key').catch(error => error))).not.toContain('sk-secret');
+  expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/responses')).map(([, options]) => JSON.parse(String(options?.body)).max_output_tokens)).toEqual([8, 8]);
+});
+
+it('ignores a non-token minimum and keeps the original 8-token Responses probe', async () => {
+  const fetchMock = vi.fn(async (url: string, options?: RequestInit) => {
+    if (String(url).endsWith('/models')) return Response.json({ data: [{ id: 'model-a' }] });
+    if (String(url).endsWith('/responses')) {
+      return Response.json({
+        error: { code: 'integer_below_min_value', message: 'Expected a value >= 16, but got 0 instead.', param: 'temperature' },
+      }, { status: 400 });
+    }
+    return Response.json({ choices: [{ message: { content: 'OK' } }] });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+
+  const result = await detectProviderProtocol('https://gateway.example/v1', 'fixture-key');
+
+  expect(result.protocol).toBe('chat_completions');
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+    'https://gateway.example/v1/models',
+    'https://gateway.example/v1/responses',
+    'https://gateway.example/v1/chat/completions',
+  ]);
+  expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body)).max_output_tokens).toBe(8);
+});
+
 it('lowers Responses instructions, messages, tools and generation settings to Chat Completions', () => {
   expect(responsesRequestToChat({
     model: 'deepseek-v4.1-flash',
