@@ -137,7 +137,7 @@ it('renders long token counts compactly while retaining exact counts in titles',
  expect(within(summary).getByText('424.22M (—)')).toHaveAttribute('title', expect.stringContaining('总量'));
  expect(within(summary).getByText('423.20M (—)')).toHaveAttribute('title', expect.stringContaining('输入'));
  expect(within(summary).getByText('340.92K (—)')).toHaveAttribute('title', expect.stringContaining('推理'));
- expect(within(summary).getByText('总量')).toHaveClass('sr-only');
+ expect(within(summary).getByText('总量')).not.toHaveClass('sr-only');
 
 });
 it('loads and groups precise UTC hourly records without changing daily statistics',async()=>{
@@ -152,20 +152,22 @@ it('shows local-day usage, formats collection time in the same zone and explicit
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="local" name="Local"/></QueryClientProvider>);
  expect(await screen.findByText('/local')).toBeVisible();
  expect(screen.getByText('数据不完整')).toBeVisible();
- expect(screen.getByText(/用量报表采集：/)).not.toBeVisible();
+ expect(screen.queryByText(/用量报表采集：/)).toBeNull();
  fireEvent.click(screen.getByText('采集详情'));
  expect(screen.getByText('原始计数不一致 93 · 累计变化与本次用量不符 64 · 解析失败 2')).toBeVisible();
  expect(screen.getByText(/已采集 · 历史校验受阻/)).toBeVisible();
  expect(screen.getByText(/用量报表采集：/)).toHaveTextContent('2026/11/12 00:34:39');
  expect(screen.getByText(/Asia\/Taipei/)).toBeVisible();
- expect(screen.getByText('2026-11-12')).toBeVisible();expect(screen.queryByText(/已保留 100 Token/)).toBeNull();expect(screen.getByText(/金额按/)).toBeVisible();
+ expect(screen.getByText('2026-11-12')).toBeVisible();expect(screen.queryByText(/已保留 100 Token/)).toBeNull();fireEvent.click(screen.getByRole('button',{name:'关闭采集详情'}));
+ fireEvent.click(screen.getByRole('button',{name:'统计说明'}));
+ expect(within(screen.getByRole('dialog',{name:'统计说明'})).getByText(/金额按/)).toBeVisible();
 });
 it('orders dollar estimates before spend share and uses amounts rather than Token ratios at each level',async()=>{
  const item=(cwd:string,model:string,n:number,amount:number)=>({date:'2026-11-11',cwd,project_name:cwd.slice(1),estimated_usd:amount,tokens:{input_tokens:n,cached_input_tokens:0,output_tokens:0,total_tokens:n},models:[{model,estimated_usd:amount,usd_coverage:{covered:1,total:1},actual_quota:0.25,tokens:{input_tokens:n,cached_input_tokens:0,output_tokens:0,total_tokens:n}}]});
  vi.mocked(fetchJSON).mockImplementation(async path=>path.endsWith('insights')?{usage:{initialized:true,partial:false,timezone:'UTC',rows:[item('/Alpha','cheap',900,1),item('/Beta','expensive',100,9),item('/Zero','free',0,0)]}}:{account:{},resets:null} as any);
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><div className="manager-ui"><CodexAccountInsights id="credit-share" name="Credits"/></div></QueryClientProvider>);
  await screen.findByText('/Alpha');const headers=screen.getAllByRole('columnheader').map(h=>h.textContent);expect(headers.slice(-2)).toEqual(['预估金额 | 额度','占比']);for(const header of screen.getAllByRole('columnheader'))expect(header).toHaveAttribute('title',expect.any(String));expect(screen.getByRole('columnheader',{name:'预估金额 | 额度'})).toHaveAttribute('title',expect.stringContaining('百分点'));const inputCell=within(screen.getByText('/Alpha').closest('tr')!).getAllByRole('cell')[2];fireEvent.mouseOver(inputCell);expect(inputCell).toHaveAttribute('title',expect.stringContaining('输入 Token'));
- expect(within(screen.getByText('/Alpha').closest('tr')!).getByText('1.00 | 0.25 (4)')).toBeVisible();expect(screen.getByText('/Alpha').closest('tr')!.lastElementChild).toHaveTextContent('10.0%');expect(screen.getByText('/Beta').closest('tr')!.lastElementChild).toHaveTextContent('90.0%');expect(screen.getByText('/Zero').closest('tr')!.lastElementChild).toHaveTextContent('0.0%');
+ expect(within(screen.getByText('/Alpha').closest('tr')!).getAllByRole('cell')[9]).toHaveTextContent('1.00 | 0.25 (4)');expect(screen.getByText('/Alpha').closest('tr')!.lastElementChild).toHaveTextContent('10.0%');expect(screen.getByText('/Beta').closest('tr')!.lastElementChild).toHaveTextContent('90.0%');expect(screen.getByText('/Zero').closest('tr')!.lastElementChild).toHaveTextContent('0.0%');
  fireEvent.click(screen.getByRole('button',{name:'展开 Alpha 模型'}));expect(screen.getByText('cheap').closest('tr')!.lastElementChild).toHaveTextContent('10.0%');
  fireEvent.change(screen.getByRole('combobox',{name:'统计维度'}),{target:{value:'model'}});expect(screen.getByText('expensive').closest('tr')!.lastElementChild).toHaveTextContent('90.0%');
  fireEvent.change(screen.getByLabelText('搜索项目或目录'),{target:{value:'Zero'}});expect(screen.getByText('free').closest('tr')!.lastElementChild).toHaveTextContent('0.0%');
@@ -275,7 +277,7 @@ it.each(['csv','database'] as const)('hides %s storage paths even when expanding
   fireEvent.click(screen.getByText('采集详情'));
   expect(screen.getByText(/用量报表采集：/)).toBeVisible();
   expect(screen.getByText(/用量报表采集：/)).toHaveTextContent('2026/11/14 08:00:00');
-  expect(view.container.innerHTML).not.toContain(path);
+  expect(screen.getByRole('dialog',{name:'采集详情'}).innerHTML).not.toContain(path);
  }finally{view.unmount();client.clear();}
 });
 
@@ -392,9 +394,9 @@ it('separates carried scan warnings from an account whose older receipts cannot 
  }}:{account:{},resets:null} as any);
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="retained" name="Retained"/></QueryClientProvider>);
  await screen.findByText('数据不完整');
- const history=screen.getByText('已采集，含历史异常 · 历史部分可核对，已保留旧账');
- expect(history).not.toBeVisible();
+ expect(screen.queryByRole('dialog')).toBeNull();
  fireEvent.click(screen.getByText('采集详情'));
+ const history=within(screen.getByRole('dialog',{name:'采集详情'})).getByText('已采集，含历史异常 · 历史部分可核对，已保留旧账');
  expect(history).toBeVisible();
  expect(history).not.toHaveAttribute('title');
 });
@@ -417,11 +419,13 @@ it('charts the full filtered report, keeps daily quota allocation before search 
  fireEvent.change(screen.getByLabelText('搜索项目或目录'),{target:{value:'Alpha'}});
  fireEvent.click(screen.getByRole('button',{name:/分摊额度/}));
  expect(screen.getByRole('button',{name:/分摊额度/})).toHaveTextContent('3 点');
- expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext',expect.stringContaining('暂无数据'));
+ expect(screen.getByRole('slider')).toHaveAttribute('aria-valuemax','1');
+ expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext','2026-11-01 · 3 点');
  fireEvent.keyDown(screen.getByRole('slider'),{key:'Home'});
  expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext',expect.stringContaining('3 点'));
  fireEvent.change(screen.getByLabelText('开始日期'),{target:{value:'2026-11-03'}});
- expect(screen.getByText('此范围暂无可分摊的额度数据')).toBeVisible();
+ expect(screen.queryByRole('button',{name:/分摊额度/})).toBeNull();
+ expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext','2026-11-03 · $20.00');
  fireEvent.click(screen.getByRole('button',{name:'每日项目用量'}));
  expect(screen.getByLabelText('搜索项目或目录')).toHaveValue('Alpha');
  expect(screen.getByRole('table',{name:'用量统计'})).not.toHaveTextContent('2026-11-01');
@@ -440,11 +444,64 @@ it('distinguishes zero, partial and missing consumption without including unplac
  fireEvent.click(screen.getByRole('button',{name:'用量分析'}));
  fireEvent.click(screen.getByRole('button',{name:'按小时'}));
  const slider=await screen.findByRole('slider');
- expect(screen.getByRole('button',{name:/预估金额/})).toHaveTextContent('预估金额 *$2.00小时均值 $0.00');
- expect(screen.getByText(/时间未知的记录仅计入总量和占比/)).toBeVisible();
- expect(slider).toHaveAttribute('aria-valuetext','2026-11-10 03:00 · 暂无数据');
+ expect(screen.getByRole('button',{name:/预估金额/})).toHaveTextContent('预估金额 *$0.00小时均值 $0.00');
+ expect(screen.getByText(/已排除时间未知的记录/)).toBeVisible();
+ expect(slider).toHaveAttribute('aria-valuemax','1');
  fireEvent.keyDown(slider,{key:'Home'});
  expect(slider).toHaveAttribute('aria-valuetext','2026-11-10 02:00 · $0.00');
  fireEvent.change(screen.getByLabelText('搜索项目或目录'),{target:{value:'/zero'}});
  expect(screen.getAllByText('暂无可计算的占比')).toHaveLength(2);
+});
+
+it('uses API wallet pricing, measured hours and known model shares only',async()=>{
+ const row=(hour:string,amount:number|null,model:string)=>{
+  const tokens={total_tokens:12};
+  const api_cost={amount,coverage:{covered:amount==null?0:1,total:1}};
+  return {date:'2026-11-10',hour:'2026-11-10T'+hour+':00:00Z',cwd:'/'+model,tokens,
+   models:[{model,tokens,api_cost,estimated_usd:999,actual_quota:3}]};
+ };
+ const rows=[row('01',3,'Alpha'),row('08',null,'Missing'),row('17',1,'Beta')];
+ vi.mocked(fetchJSON).mockResolvedValue({usage:{rows,timezone:'UTC',api_pricing:{currency:'CNY',today:{amount:4}}}});
+ render(<QueryClientProvider client={new QueryClient()}><CodexAccountInsights id="api" groupId="wallet" name="API"/></QueryClientProvider>);
+ fireEvent.click(screen.getByRole('button',{name:'用量分析'}));
+ expect(await screen.findByRole('slider')).toHaveAttribute('aria-valuetext','2026-11-10 · ¥4.00');
+ expect(screen.queryByRole('button',{name:/分摊额度|重置卡/})).toBeNull();
+ fireEvent.click(screen.getByRole('button',{name:'按小时'}));
+ const slider=await screen.findByRole('slider');
+ expect(slider).toHaveAttribute('aria-valuemax','2');
+ expect(screen.getByRole('button',{name:/预估金额/})).toHaveTextContent('小时均值 ¥2.00');
+ expect(screen.getByRole('region',{name:'模型占比'})).toHaveTextContent('75.0%');
+ expect(screen.getByRole('region',{name:'项目占比'})).not.toHaveTextContent('Missing');
+ fireEvent.keyDown(slider,{key:'ArrowLeft'});
+ expect(slider).toHaveAttribute('aria-valuetext','2026-11-10 01:00 · ¥3.00');
+ fireEvent.click(screen.getByRole('button',{name:/Token 总量/}));
+ expect(screen.getByRole('slider')).toHaveAttribute('aria-valuemax','3');
+ expect(screen.getByRole('region',{name:'项目占比'})).toHaveTextContent('Missing');
+});
+
+it('pages project and model rankings in centered dialogs without changing the six previews',async()=>{
+ const rows=Array.from({length:51},(_,i)=>{
+  const metrics={estimated_usd:51-i,tokens:{total_tokens:51-i}};
+  return {date:'2026-12-01',cwd:'/project-'+i,...metrics,models:[{model:'model-'+i,...metrics}]};
+ });
+ vi.mocked(fetchJSON).mockImplementation(async url=>String(url).includes('/insights')
+  ?{usage:{rows,timezone:'UTC'}}:{account:{},resets:null});
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ const view=render(<QueryClientProvider client={client}><CodexAccountInsights id="rankings" name="Fixture"/></QueryClientProvider>);
+ try {
+  fireEvent.click(screen.getByRole('button',{name:'用量分析'}));
+  for (const [title,prefix] of [['项目占比','project'],['模型占比','model']]) {
+   const preview=within(await screen.findByRole('region',{name:title}));
+   fireEvent.click(preview.getByRole('button',{name:'查看全部 51 项'}));
+   const panel=within(screen.getByRole('dialog',{name:title}));
+   expect(panel.getByText(prefix+'-49')).toBeVisible();
+   expect(panel.queryByText(prefix+'-50')).toBeNull();
+   fireEvent.click(panel.getByRole('button',{name:'下一页'}));
+   expect(panel.getByText(prefix+'-50')).toBeVisible();
+   expect(panel.getByRole('button',{name:'下一页'})).toBeDisabled();
+   expect(preview.queryByText(prefix+'-6')).toBeNull();
+   fireEvent.click(panel.getByRole('button',{name:'关闭'+title}));
+   expect(screen.queryByRole('dialog')).toBeNull();
+  }
+ } finally {view.unmount();client.clear();}
 });

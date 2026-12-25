@@ -1,5 +1,5 @@
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
-import {render,screen,within} from '@testing-library/react';
+import {fireEvent,render,screen,within} from '@testing-library/react';
 import {it,expect,vi} from 'vitest';
 import {CodexEngineBalanceGroupPage,CodexEngineBalancePage} from '../src/components/CodexEngineBalance';
 import {fetchJSON} from '../src/lib/api';
@@ -54,4 +54,21 @@ it('shows the Beijing daily estimate and coverage alongside the official wallet'
  expect(within(table).queryByRole('columnheader',{name:'预估 Token 费用'})).toBeNull();
  expect(within(table).getAllByText(/2\.73\*/)).toHaveLength(2);
  view.unmount();client.clear();vi.restoreAllMocks();
+});
+
+it('offers hourly analysis for API providers without a wallet group',async()=>{
+ const rows=[{date:'2026-11-12',hour:'2026-11-12T10:00:00Z',cwd:'/project',tokens:{total_tokens:50},
+  models:[{model:'demo',tokens:{total_tokens:50},api_cost:{amount:2,coverage:{covered:1,total:1}}}]}];
+ vi.mocked(fetchJSON).mockImplementation(async url=>String(url).endsWith('/balance')
+  ?{status:'available',amount:10}:{usage:{timezone:'UTC',rows}});
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ const view=render(<QueryClientProvider client={client}><CodexEngineBalancePage id="solo" name="Solo"/></QueryClientProvider>);
+ try {
+  fireEvent.click(screen.getByRole('button',{name:'用量分析'}));
+  fireEvent.click(screen.getByRole('button',{name:'按小时'}));
+  expect(await screen.findByRole('slider')).toHaveAttribute('aria-valuetext','2026-11-12 10:00 · 2.00');
+  expect(screen.getByRole('region',{name:'消耗趋势'})).toHaveTextContent('币种未提供');
+  expect(screen.queryByRole('button',{name:/重置卡|分摊额度/})).toBeNull();
+  expect(fetchJSON).toHaveBeenCalledWith('/codex/environments/solo/insights?granularity=hour',expect.anything());
+ } finally {view.unmount();client.clear();}
 });

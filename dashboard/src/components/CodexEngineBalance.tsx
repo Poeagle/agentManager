@@ -39,13 +39,6 @@ export function BalanceSummary({id}:{id:string}){
  const balance=useEngineBalance(id),data=balance.data;
  return <span>{balance.isPending?'读取中…':balance.isError?'读取失败':data?.amount!==undefined?`${formatWalletBalance(data.amount,data.currency)}${data.status==='stale'?' · 已过期':''}`:errors[data?.error||'']||'暂不可用'}</span>;
 }
-function ApiTokenHistory({id}:{id:string}){
- const query=useQuery({queryKey:['codex-insights',id],queryFn:()=>fetchJSON<{usage:{initialized?:boolean;partial:boolean;error?:string|null;rows:Array<{date:string;project_name:string;cwd:string;tokens:Record<string,number|null>}>}}>('/codex/environments/'+encodeURIComponent(id)+'/insights'),retry:false,staleTime:300000});
- if(query.isPending)return <p>正在读取历史 Token…</p>;
- if(query.isError)return <p role="status">历史 Token 读取失败。</p>;
- const rows=query.data?.usage.rows||[];
- return <section className="ci-section" aria-label="历史 Token"><h4>历史 Token</h4>{query.data?.usage.partial&&<p className="ci-notice">{query.data.usage.error||'历史统计可能不完整。'}</p>}{rows.length?<TableFrame label="API 历史 Token" className="ci-table-scroll" tableClassName="ci-table" style={{minWidth:1000}} header={<><th>日期</th><th>项目</th><th>工作目录</th><th>输入 Token</th><th>输出 Token</th><th>总 Token</th></>}>{rows.map((row,i)=><tr key={`${row.date}-${row.cwd}-${i}`}><td>{row.date}</td><td>{row.project_name}</td><td title={row.cwd} style={{maxWidth:280,overflow:'hidden',textOverflow:'ellipsis'}}>{row.cwd}</td>{['input_tokens','output_tokens','total_tokens'].map(field=><td key={field}>{row.tokens[field]?.toLocaleString()??'未提供'}</td>)}</tr>)}</TableFrame>:<p>尚无历史 Token 数据。</p>}</section>;
-}
 type Provider = {id: string; name: string};
 
 function balanceTime(data?: Balance) {
@@ -55,7 +48,7 @@ function balanceTime(data?: Balance) {
 export function CodexEngineBalancePage({id, name}: Provider) {
   const query = useEngineBalance(id);
   const data = query.data;
-  return <div className="codex-insights">
+  const overview=()=> <section className="ci-api-overview">
     <p className="ci-observation">
       <span>当前上游余额 <strong>{formatWalletBalance(data?.amount, data?.currency)}</strong></span>
       <span>{query.isPending ? '读取中…' : query.isError ? '读取失败'
@@ -73,9 +66,8 @@ export function CodexEngineBalancePage({id, name}: Provider) {
         </tr>
       </TableFrame>
     </section>
-    <ApiTokenHistory id={id} />
-    <p className="ci-footnote">余额与实际扣费来自上游。历史 Token 来自本地会话记录。</p>
-  </div>;
+  </section>;
+  return <CodexAccountInsights id={id} name={name} apiOverview={overview}/>;
 }
 
 export function CodexEngineBalanceGroupPage({group, provider, members, allowance}: {

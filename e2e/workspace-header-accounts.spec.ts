@@ -219,7 +219,7 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   await expect(dialog.getByRole('tab', {name: names[0] + ' (63.17)', exact: true})).toBeVisible();
   const wallet = dialog.getByRole('table', {name:'Provider 钱包与实际扣费'});
   await expect(wallet.getByRole('row')).toHaveCount(2);
-  await expect(dialog.getByRole('button',{name:'用量分析'})).toHaveCount(0);
+  await expect(dialog.getByRole('button',{name:'用量分析'})).toBeVisible();
   await expect(wallet.getByText('63.17', {exact:true})).toHaveCount(1);
   await expect(wallet.getByText('2/3 有效')).toHaveAttribute('title', /xindu.*没有余额查询权限/);
   await expect.poll(() => [...balanceRequests].sort()).toEqual(names.map((_, index) => 'provider:' + index));
@@ -267,6 +267,7 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
     await page.keyboard.press('ArrowLeft');
     await expect(longProvider).toBeFocused();
     await expect(longProvider).toBeInViewport();
+    await expect(dialog.getByRole('button',{name:'用量分析'})).toBeVisible();
     await expect(dialog.getByRole('table', {name: 'Provider 钱包与实际扣费'})).toBeVisible();
     expect(await dialog.boundingBox()).toEqual(bounds);
 
@@ -278,7 +279,7 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   await dialog.getByRole('button',{name:'用量分析'}).click();
   await expect(dialog.getByRole('region',{name:'用量分析'})).toContainText('所选范围暂无用量记录');
   await dialog.getByText('采集详情').click();
-  const collected = dialog.getByText(/用量报表采集：/);
+  const collected = page.getByRole('dialog',{name:'采集详情'}).getByText(/用量报表采集：/);
   await expect(collected).toContainText('2026/01/01');
   await expect.poll(() => Boolean(publish)).toBe(true);
   remainingPercent = 70;
@@ -289,6 +290,8 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   reportCheckpoint = '2026-01-02T00:02:00.000Z';
   publish?.('codex.insights.updated');
   await expect(collected).toContainText('2026/01/02');
+  await page.keyboard.press('Escape');
+  await expect(dialog.getByRole('button',{name:'采集详情'})).toBeFocused();
 
   await expect(page.getByRole('dialog')).toHaveCount(1);
   await page.keyboard.press('Escape');

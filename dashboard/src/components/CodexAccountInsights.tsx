@@ -4,7 +4,8 @@ import {RefreshCw} from 'lucide-react';
 import {fetchJSON,type AgentQuotaResponse} from '../lib/api';
 import './CodexAccountInsights.css';
 import {TableFrame} from './table/DataTable';
-import {useProviderUsage,numeric,type Usage,type UsageRebuild} from './ProviderUsageReport';
+import {numeric} from './usage-report-data';
+import {useProviderUsage,type Usage,type UsageRebuild} from './ProviderUsageReport';
 import {usageFieldDescriptions} from './use-usage-table';
 type AccountStatus={collection_started_at?:string|null;checked_at?:string|null;error?:string|null;stale?:boolean;pending?:boolean;account:{email:string|null;plan:string|null};windows?:Array<{usedPercent:number;windowDurationMins:number|null;resetsAt:number|null}>;usageCredits?:{balance:string|null;unlimited:boolean}|null;resets:{availableCount:number;credits:Array<{expiresAt:number|null;grantedAt:number|null;status:string|null}>|null}|null};
 type ResetResult={
@@ -33,12 +34,12 @@ const summaryTokenCount=new Intl.NumberFormat('en-US',{notation:'compact',minimu
 const summaryNumber=new Intl.NumberFormat('en-US',{useGrouping:false,minimumFractionDigits:2,maximumFractionDigits:2});
 const time=(value:number|null)=>value===null?'未提供':new Date(value*1000).toLocaleString();
 export function CodexAccountInsights({id,name,groupId,apiOverview,quotaQuery,canRebuild=false}:{id:string;name:string;groupId?:string;apiOverview?:(estimate:React.ReactNode)=>React.ReactNode;quotaQuery?:UseQueryResult<AgentQuotaResponse>;canRebuild?:boolean}){
- const apiMode=!!groupId;
+ const apiMode=!!groupId||!!apiOverview;
  const [tab,setTab]=useState<'usage'|'analysis'|'cards'>('usage');
  const base='/codex/environments/'+encodeURIComponent(id);
  const {usage,cacheRate,summaryMetrics,estimate,tableContent}=useProviderUsage(
    groupId?['codex-group-insights',groupId]:['codex-insights',id],
-   groupId?'/codex/balance-groups/'+encodeURIComponent(groupId)+'/insights':base+'/insights',apiMode,{analysis:!apiMode&&tab==='analysis'},
+   groupId?'/codex/balance-groups/'+encodeURIComponent(groupId)+'/insights':base+'/insights',apiMode,{analysis:tab==='analysis'},
  );
  const client=useQueryClient();
  const rebuild=useMutation({
@@ -98,7 +99,7 @@ export function CodexAccountInsights({id,name,groupId,apiOverview,quotaQuery,can
  };
  const tabs=<nav className="ci-tabs" aria-label="账号详情栏目"><button aria-selected={tab==='usage'} onClick={()=>setTab('usage')}>每日项目用量</button>
   <button aria-selected={tab==='analysis'} onClick={()=>setTab('analysis')}>用量分析</button>
-  <button aria-selected={tab==='cards'} onClick={()=>setTab('cards')}>重置卡{cards?` (${cards.availableCount})`:''}</button></nav>;
+  {!apiMode&&<button aria-selected={tab==='cards'} onClick={()=>setTab('cards')}>重置卡{cards?` (${cards.availableCount})`:''}</button>}</nav>;
  const weeklyQuota=quotaQuery?.data?.quota;
  const header=!apiMode&&<div className="ci-header-details">
   <div className="ci-header-summary" role="region" aria-label="账号额度与用量" tabIndex={0}>
@@ -121,9 +122,9 @@ export function CodexAccountInsights({id,name,groupId,apiOverview,quotaQuery,can
    <section>
     <span className="ci-token-summary" role="group" aria-label="Token 用量">
      {summaryMetrics.map(({label,key,count,cost},index)=><Fragment key={key}>
-      {index>0&&<span aria-hidden="true"> ｜ </span>}
+      {index>0&&<span className="ci-divider" aria-hidden="true"> ｜ </span>}
       <span title={`${label} · ${usageFieldDescriptions[key]} ${numeric(count)} Token · 预估金额 ${cost}`}>
-       <span className="sr-only">{label} </span>{count==null?'—':summaryTokenCount.format(count)} ({cost})
+       <span className="ci-summary-label">{label} </span>{count==null?'—':summaryTokenCount.format(count)} ({cost})
       </span>
      </Fragment>)}
     </span>
@@ -144,12 +145,9 @@ export function CodexAccountInsights({id,name,groupId,apiOverview,quotaQuery,can
  </>;
  return <div className="codex-insights">
    {header}
-   {apiMode?apiOverview?.(estimate):<>
-   {resets.data?.error&&<p className="ci-notice" role="status">{resets.data.error}</p>}
-   {tab==='cards'&&tabs}
-</>}
+   {apiMode?apiOverview?.(estimate):resets.data?.error&&<p className="ci-notice" role="status">{resets.data.error}</p>}
    {tab==='cards'?<section aria-label="重置卡" className="ci-section">
-    <div className="ci-reset-actions">
+    <div className="ci-toolbar ci-reset-actions">{tabs}
      <h4>重置卡：{resets.isPending?'读取中…':cards?`${cards.availableCount} 张`:'未提供'}</h4>
      <button type="button" className="ci-button" onClick={redeem} disabled={redemption.isPending||!accountEmail||(!pendingAttempt&&!cards?.availableCount)}>
       {redemption.isPending?'重置并更新额度中…':pendingAttempt?'核对重置结果':'重置额度'}
@@ -159,7 +157,8 @@ export function CodexAccountInsights({id,name,groupId,apiOverview,quotaQuery,can
     {resetMessage&&<p className="ci-notice" role="status">{resetMessage}</p>}
     {resets.isError&&<p className="ci-notice" role="alert">重置卡读取失败，请刷新重试。</p>}
     {cards?.credits===null&&<p className="ci-muted">服务仅返回数量，未提供到期明细。</p>}
-    {cards?.credits&&<TableFrame label="重置卡列表" className="ci-table-scroll" tableClassName="ci-table" header={<><th>卡片</th><th>状态</th><th>发放时间</th><th>到期时间</th></>}>{cards.credits.map((c,i)=><tr key={i}><td>重置卡 {i+1}</td><td><span className="ci-tag">{c.status==='available'?'可用':c.status||'未提供'}</span></td><td>{time(c.grantedAt)}</td><td>{time(c.expiresAt)}</td></tr>)}</TableFrame>}
+    {cards?.credits?.length===0&&cards.availableCount===0&&<p className="ci-no-cards">暂无重置卡</p>}
+    {!!cards?.credits?.length&&<TableFrame label="重置卡列表" className="ci-table-scroll" tableClassName="ci-table" header={<><th>卡片</th><th>状态</th><th>发放时间</th><th>到期时间</th></>}>{cards.credits.map((c,i)=><tr key={i}><td>重置卡 {i+1}</td><td><span className="ci-tag">{c.status==='available'?'可用':c.status||'未提供'}</span></td><td>{time(c.grantedAt)}</td><td>{time(c.expiresAt)}</td></tr>)}</TableFrame>}
     {cards?.credits&&cards.credits.length<cards.availableCount&&<p className="ci-muted">服务未返回全部卡片明细。</p>}
    </section>:tableContent({tabs,actions,refresh})}
  </div>;
