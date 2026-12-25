@@ -109,11 +109,18 @@
 .ci-header-details .ci-refresh-action:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
 
 .ci-observation{flex-wrap:nowrap;min-width:0;white-space:nowrap;overflow:hidden;}
-.ci-source{min-width:0;overflow:hidden;text-overflow:ellipsis;}
 
 .ci-observation{overflow-x:auto;overflow-y:hidden;}
 .ci-observation>span{flex-shrink:0;}
-.ci-observation .ci-source{flex:0 0 auto;overflow:visible;text-overflow:clip;}
+.ci-report-status{margin-bottom:4px;font-size:11px;line-height:20px;color:var(--text-secondary);}
+.ci-report-status summary,.ci-report-status>div{display:flex;align-items:center;flex-wrap:wrap;gap:0 8px;overflow-wrap:anywhere;}
+.ci-report-status summary{width:fit-content;max-width:100%;cursor:pointer;list-style:none;}
+.ci-report-status summary::-webkit-details-marker{display:none;}
+.ci-report-status summary:focus-visible{outline:2px solid var(--accent);}
+.ci-status-toggle{display:inline-flex;align-items:center;white-space:nowrap;}
+.ci-report-status summary:hover .ci-status-toggle{color:var(--accent);}
+.ci-report-status[open] svg{transform:rotate(90deg);}
+.ci-report-status>div{padding:3px 8px;background:var(--bg-secondary);}
 
 .ci-usage-cost{white-space:nowrap;}
 .ci-token-cost{white-space:nowrap;color:var(--text-secondary);}

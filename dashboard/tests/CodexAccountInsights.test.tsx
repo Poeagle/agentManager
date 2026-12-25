@@ -151,9 +151,14 @@ it('shows local-day usage, formats collection time in the same zone and explicit
  vi.mocked(fetchJSON).mockImplementation(async path=>path.endsWith('insights')?{usage:{initialized:true,partial:true,timezone:'Asia/Taipei',progress:{issues:{invalid_counters:93,delta_mismatch:64,parse:2},history_state:'blocked',history_error:'tokens 2026-11-11 ×1 #ABCD'},quota_range:{start:'2026-11-11T16:00:00Z',end:'2026-11-11T16:30:00Z'},checked_at:'2026-11-11T16:34:39Z',unassigned:{tokens:{total_tokens:100},requests:1,estimated_credits:1},rows:[{date:'2026-11-12',cwd:'/local',estimated_credits:2,tokens:{input_tokens:20,cached_input_tokens:10,output_tokens:0,total_tokens:20}}]}}:{account:{},resets:null} as any);
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="local" name="Local"/></QueryClientProvider>);
  expect(await screen.findByText('/local')).toBeVisible();
- expect(screen.getByText('数据不完整').closest('.ci-observation')).toHaveAttribute('title',expect.stringContaining('原始计数不一致 93 · 累计变化与本次用量不符 64 · 解析失败 2'));
- expect(screen.getByText(/已采集 · 历史校验受阻/)).toHaveAttribute('title','tokens 2026-11-11 ×1 #ABCD');
- expect(screen.getByText(/用量报表采集：/)).toHaveTextContent('2026/11/12 00:34:39');expect(screen.getByText('数据不完整').closest('.ci-observation')).toHaveAttribute('title',expect.stringContaining('Asia/Taipei'));expect(screen.getByText('2026-11-12')).toBeVisible();expect(screen.queryByText(/已保留 100 Token/)).toBeNull();expect(screen.getByText(/金额按/)).toBeVisible();
+ expect(screen.getByText('数据不完整')).toBeVisible();
+ expect(screen.getByText(/用量报表采集：/)).not.toBeVisible();
+ fireEvent.click(screen.getByText('采集详情'));
+ expect(screen.getByText('原始计数不一致 93 · 累计变化与本次用量不符 64 · 解析失败 2')).toBeVisible();
+ expect(screen.getByText(/已采集 · 历史校验受阻/)).toBeVisible();
+ expect(screen.getByText(/用量报表采集：/)).toHaveTextContent('2026/11/12 00:34:39');
+ expect(screen.getByText(/Asia\/Taipei/)).toBeVisible();
+ expect(screen.getByText('2026-11-12')).toBeVisible();expect(screen.queryByText(/已保留 100 Token/)).toBeNull();expect(screen.getByText(/金额按/)).toBeVisible();
 });
 it('orders dollar estimates before spend share and uses amounts rather than Token ratios at each level',async()=>{
  const item=(cwd:string,model:string,n:number,amount:number)=>({date:'2026-11-11',cwd,project_name:cwd.slice(1),estimated_usd:amount,tokens:{input_tokens:n,cached_input_tokens:0,output_tokens:0,total_tokens:n},models:[{model,estimated_usd:amount,usd_coverage:{covered:1,total:1},actual_quota:0.25,tokens:{input_tokens:n,cached_input_tokens:0,output_tokens:0,total_tokens:n}}]});
@@ -253,18 +258,25 @@ it('omits the partial historical rule-refresh banner requested by the user',asyn
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="partial-banner" name="Partial"/></QueryClientProvider>);await screen.findByText('所选范围暂无用量记录');expect(screen.queryByText('历史部分记录不可读取；已核对的数据已按新规则更新')).toBeNull();
 });
 
-it('shows source paths compactly and keeps full log and cache paths available',async()=>{
+it('keeps logs and cache identifiers out of report text and tooltips',async()=>{
  vi.mocked(fetchJSON).mockImplementation(async path=>path.endsWith('insights')?{sources:[{environment:'Fixture',history:['/fixture/.codex/sessions','/fixture/.codex/archived_sessions'],cache:'/fixture/usage-csv/account'}],usage:{storage:{kind:'csv',path:'/fixture/usage-csv/account'},progress:{files_complete:6},initialized:true,partial:false,checked_at:null,timezone:'UTC',rows:[]}}:{account:{},resets:null} as any);
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  const view=render(<QueryClientProvider client={client}><CodexAccountInsights id="sources" name="Sources"/></QueryClientProvider>);
- try{const source=await screen.findByText(/CSV 目录：/);expect(source).toHaveTextContent('CSV 目录：/fixture/usage-csv/account');expect(source).toHaveAttribute('title','/fixture/usage-csv/account');expect(screen.queryByText(/读取 6 个文件/)).toBeNull();expect(screen.queryByRole('progressbar')).toBeNull();}finally{view.unmount();client.clear();}
+ try{await screen.findByText('已更新');expect(view.container.innerHTML).not.toContain('/fixture/');expect(screen.queryByText(/读取 6 个文件/)).toBeNull();expect(screen.queryByRole('progressbar')).toBeNull();}finally{view.unmount();client.clear();}
 });
 
-it.each(['csv','database'] as const)('shows the actual %s storage path and latest successful collection time',async kind=>{
+it.each(['csv','database'] as const)('hides %s storage paths even when expanding the collection timestamp',async kind=>{
  const path=kind==='csv'?'/data/usage-csv/account':'/data/agentmanager.db';
  vi.mocked(fetchJSON).mockImplementation(async <T,>(url:string)=>(url.includes('/insights')?{usage:{storage:{kind,path},initialized:true,partial:false,checked_at:'2026-11-14T08:00:00Z',timezone:'UTC',rows:[]}}:{account:{},resets:null}) as T);
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});const view=render(<QueryClientProvider client={client}><CodexAccountInsights id="storage" name="Storage"/></QueryClientProvider>);
- try{const source=await screen.findByText(kind==='csv'?/CSV 目录：/:/数据库：/);expect(source).toHaveTextContent(`${kind==='csv'?'CSV 目录':'数据库'}：${path}`);expect(screen.getByText(/用量报表采集：/)).toHaveTextContent('2026/11/14 08:00:00');expect(source.closest('.ci-observation')).toContainElement(screen.getByText(/用量报表采集：/));}finally{view.unmount();client.clear();}
+ try{
+  await screen.findByText('已更新');
+  expect(view.container.innerHTML).not.toContain(path);
+  fireEvent.click(screen.getByText('采集详情'));
+  expect(screen.getByText(/用量报表采集：/)).toBeVisible();
+  expect(screen.getByText(/用量报表采集：/)).toHaveTextContent('2026/11/14 08:00:00');
+  expect(view.container.innerHTML).not.toContain(path);
+ }finally{view.unmount();client.clear();}
 });
 
 it.each([
@@ -379,5 +391,60 @@ it('separates carried scan warnings from an account whose older receipts cannot 
    rows:[{date:'2026-11-11',cwd:'/retained',tokens:{total_tokens:10}}],
  }}:{account:{},resets:null} as any);
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="retained" name="Retained"/></QueryClientProvider>);
- expect(await screen.findByText('已采集，含历史异常 · 历史部分可核对，已保留旧账')).toHaveAttribute('title',history_error);
+ await screen.findByText('数据不完整');
+ const history=screen.getByText('已采集，含历史异常 · 历史部分可核对，已保留旧账');
+ expect(history).not.toBeVisible();
+ fireEvent.click(screen.getByText('采集详情'));
+ expect(history).toBeVisible();
+ expect(history).not.toHaveAttribute('title');
+});
+
+it('charts the full filtered report, keeps daily quota allocation before search and restores the table', async () => {
+ const row = (date:string, name:string, amount:number) => {
+  const metrics = {estimated_usd:amount,tokens:{total_tokens:amount*10}};
+  return {date,cwd:'/'+name,project_name:name,...metrics,models:[{model:'test-model',...metrics}]};
+ };
+ const rows = [row('2026-11-01','Alpha',30),row('2026-11-01','Beta',70),row('2026-11-03','Alpha',20)];
+ vi.mocked(fetchJSON).mockImplementation(async path=>path.endsWith('/insights')
+  ? {usage:{rows,timezone:'UTC',quota_hours:[{hour:'2026-11-01T01:00:00Z',quota:10}]}}
+  : {account:{},resets:null});
+ render(<QueryClientProvider client={new QueryClient()}><CodexAccountInsights id="analysis" name="Fixture"/></QueryClientProvider>);
+ await screen.findByText('2026-11-03');
+ fireEvent.click(screen.getByRole('button',{name:'用量分析'}));
+ expect(screen.getByRole('button',{name:/预估金额/})).toHaveTextContent('$120.00');
+ expect(screen.getByRole('button',{name:/预估金额/})).toHaveTextContent('日均 $60.00');
+ expect(within(screen.getByRole('region',{name:'项目占比'})).getByText('58.3%')).toBeVisible();
+ fireEvent.change(screen.getByLabelText('搜索项目或目录'),{target:{value:'Alpha'}});
+ fireEvent.click(screen.getByRole('button',{name:/分摊额度/}));
+ expect(screen.getByRole('button',{name:/分摊额度/})).toHaveTextContent('3 点');
+ expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext',expect.stringContaining('暂无数据'));
+ fireEvent.keyDown(screen.getByRole('slider'),{key:'Home'});
+ expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext',expect.stringContaining('3 点'));
+ fireEvent.change(screen.getByLabelText('开始日期'),{target:{value:'2026-11-03'}});
+ expect(screen.getByText('此范围暂无可分摊的额度数据')).toBeVisible();
+ fireEvent.click(screen.getByRole('button',{name:'每日项目用量'}));
+ expect(screen.getByLabelText('搜索项目或目录')).toHaveValue('Alpha');
+ expect(screen.getByRole('table',{name:'用量统计'})).not.toHaveTextContent('2026-11-01');
+});
+
+it('distinguishes zero, partial and missing consumption without including unplaced hours in the mean',async()=>{
+ const rows=[
+  {date:'2026-11-10',hour:'2026-11-10T02:00:00Z',cwd:'/zero',tokens:{total_tokens:0},estimated_usd:0},
+  {date:'2026-11-10',hour:'2026-11-10T03:00:00Z',cwd:'/missing',tokens:{total_tokens:null},estimated_usd:null},
+  {date:'2026-11-10',hour:null,cwd:'/unknown',tokens:{total_tokens:120},estimated_usd:2,usd_coverage:{covered:1,total:3}},
+ ];
+ vi.mocked(fetchJSON).mockImplementation(async path=>path.includes('/insights')
+  ? {usage:{rows,timezone:'UTC',quota_hours:[],partial:true}}
+  : {account:{},resets:null});
+ render(<QueryClientProvider client={new QueryClient()}><CodexAccountInsights id="partial-analysis" name="Fixture"/></QueryClientProvider>);
+ fireEvent.click(screen.getByRole('button',{name:'用量分析'}));
+ fireEvent.click(screen.getByRole('button',{name:'按小时'}));
+ const slider=await screen.findByRole('slider');
+ expect(screen.getByRole('button',{name:/预估金额/})).toHaveTextContent('预估金额 *$2.00小时均值 $0.00');
+ expect(screen.getByText(/时间未知的记录仅计入总量和占比/)).toBeVisible();
+ expect(slider).toHaveAttribute('aria-valuetext','2026-11-10 03:00 · 暂无数据');
+ fireEvent.keyDown(slider,{key:'Home'});
+ expect(slider).toHaveAttribute('aria-valuetext','2026-11-10 02:00 · $0.00');
+ fireEvent.change(screen.getByLabelText('搜索项目或目录'),{target:{value:'/zero'}});
+ expect(screen.getAllByText('暂无可计算的占比')).toHaveLength(2);
 });

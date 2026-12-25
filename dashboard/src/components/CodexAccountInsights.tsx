@@ -34,11 +34,11 @@ const summaryNumber=new Intl.NumberFormat('en-US',{useGrouping:false,minimumFrac
 const time=(value:number|null)=>value===null?'未提供':new Date(value*1000).toLocaleString();
 export function CodexAccountInsights({id,name,groupId,apiOverview,quotaQuery,canRebuild=false}:{id:string;name:string;groupId?:string;apiOverview?:(estimate:React.ReactNode)=>React.ReactNode;quotaQuery?:UseQueryResult<AgentQuotaResponse>;canRebuild?:boolean}){
  const apiMode=!!groupId;
- const [tab,setTab]=useState<'usage'|'cards'>('usage');
+ const [tab,setTab]=useState<'usage'|'analysis'|'cards'>('usage');
  const base='/codex/environments/'+encodeURIComponent(id);
  const {usage,cacheRate,summaryMetrics,estimate,tableContent}=useProviderUsage(
    groupId?['codex-group-insights',groupId]:['codex-insights',id],
-   groupId?'/codex/balance-groups/'+encodeURIComponent(groupId)+'/insights':base+'/insights',apiMode,
+   groupId?'/codex/balance-groups/'+encodeURIComponent(groupId)+'/insights':base+'/insights',apiMode,{analysis:!apiMode&&tab==='analysis'},
  );
  const client=useQueryClient();
  const rebuild=useMutation({
@@ -96,7 +96,9 @@ export function CodexAccountInsights({id,name,groupId,apiOverview,quotaQuery,can
    void quotaQuery?.refetch();
   }
  };
- const tabs=<nav className="ci-tabs" aria-label="账号详情栏目"><button aria-selected={tab==='usage'} onClick={()=>setTab('usage')}>每日项目用量</button><button aria-selected={tab==='cards'} onClick={()=>setTab('cards')}>重置卡{cards?` (${cards.availableCount})`:''}</button></nav>;
+ const tabs=<nav className="ci-tabs" aria-label="账号详情栏目"><button aria-selected={tab==='usage'} onClick={()=>setTab('usage')}>每日项目用量</button>
+  <button aria-selected={tab==='analysis'} onClick={()=>setTab('analysis')}>用量分析</button>
+  <button aria-selected={tab==='cards'} onClick={()=>setTab('cards')}>重置卡{cards?` (${cards.availableCount})`:''}</button></nav>;
  const weeklyQuota=quotaQuery?.data?.quota;
  const header=!apiMode&&<div className="ci-header-details">
   <div className="ci-header-summary" role="region" aria-label="账号额度与用量" tabIndex={0}>

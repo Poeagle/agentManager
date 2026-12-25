@@ -23,7 +23,7 @@ test('keeps account actions on one line directly above the API key table', async
     const boxes = await Promise.all(actions.map(async action=>(await action.boundingBox())!));
     const centers = boxes.map(box=>box.y+box.height/2);
     expect(Math.max(...centers)-Math.min(...centers)).toBeLessThan(2);
-    expect(boxes.map(box=>box.height)).toEqual([28,28,28]);
+    for (const box of boxes) expect(box.height).toBeCloseTo(28, 3);
     await expect(table.getByText('暂无 API Key')).toBeInViewport({ratio:1,timeout:2000});
     if (width>=900) {
       const identity = (await dialog.getByText(/e2e-admin/).first().boundingBox())!;
@@ -219,6 +219,7 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   await expect(dialog.getByRole('tab', {name: names[0] + ' (63.17)', exact: true})).toBeVisible();
   const wallet = dialog.getByRole('table', {name:'Provider 钱包与实际扣费'});
   await expect(wallet.getByRole('row')).toHaveCount(2);
+  await expect(dialog.getByRole('button',{name:'用量分析'})).toHaveCount(0);
   await expect(wallet.getByText('63.17', {exact:true})).toHaveCount(1);
   await expect(wallet.getByText('2/3 有效')).toHaveAttribute('title', /xindu.*没有余额查询权限/);
   await expect.poll(() => [...balanceRequests].sort()).toEqual(names.map((_, index) => 'provider:' + index));
@@ -258,6 +259,7 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
     await first.focus();
     await page.keyboard.press('End');
     await expect(subscription).toBeFocused();
+    await expect(dialog.getByRole('button',{name:'用量分析'})).toBeInViewport();
     await expect(summary.getByRole('group', {name: 'Token 用量'})).toBeVisible();
     await expect(summary.getByText('剩余 75.00%', {exact: true})).toHaveCount(0);
     expect(await dialog.boundingBox()).toEqual(bounds);
@@ -273,6 +275,9 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   }
 
   await subscription.click();
+  await dialog.getByRole('button',{name:'用量分析'}).click();
+  await expect(dialog.getByRole('region',{name:'用量分析'})).toContainText('所选范围暂无用量记录');
+  await dialog.getByText('采集详情').click();
   const collected = dialog.getByText(/用量报表采集：/);
   await expect(collected).toContainText('2026/01/01');
   await expect.poll(() => Boolean(publish)).toBe(true);

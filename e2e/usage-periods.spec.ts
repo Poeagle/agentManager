@@ -50,9 +50,13 @@ test('period allocations remain coherent across dimensions, expansion and search
  const item=(date:string,cwd:string,n:number)=>({date,hour:`${date}T01:00:00+00:00`,cwd,project_name:cwd.slice(1),estimated_credits:1,estimated_usd:n/25,tokens:{input_tokens:n,cached_input_tokens:0,output_tokens:0,total_tokens:n},models:[{model:'fixture-model',estimated_credits:1,estimated_usd:n/25,tokens:{input_tokens:n,cached_input_tokens:0,output_tokens:0,total_tokens:n}}]});
  await page.route('**/api/codex/**',route=>route.fulfill({json:route.request().url().includes('/insights')?{usage:{storage:{kind:'csv',path:'/fixture/usage-csv/account'},checked_at:'2026-11-14T08:00:00Z',initialized:true,partial:false,timezone:'UTC',quota_hours:[{hour:'2026-11-09T01:00:00+00:00',quota:1},{hour:'2026-11-10T01:00:00+00:00',quota:3}],rows:[item('2026-11-09','/A',90),item('2026-11-09','/B',10),item('2026-11-10','/A',10),item('2026-11-10','/B',90)]}}:{account:{email:'fixture@example.invalid',plan:'pro'},resets:null}}));
  await page.goto('/tests/fixtures/usage-insights.html');const project=()=>page.getByRole('row').filter({has:page.getByText('/A',{exact:true})});
- await expect(page.getByText('CSV 目录：/fixture/usage-csv/account')).toBeVisible();
+ const status=page.locator('.ci-report-status');
+ await expect(status.getByText('已更新')).toBeVisible();
+ await expect(page.getByText(/用量报表采集：/)).toBeHidden();
+ await status.getByText('采集详情').click();
+ expect(await status.innerHTML()).not.toContain('/fixture/usage-csv/account');
  await expect(page.getByText('用量报表采集：2026/11/14 08:00:00')).toBeVisible();
- await expect(page.locator('.ci-observation')).toHaveCSS('flex-wrap','nowrap');
+ await status.getByText('采集详情').click();
  await expect(project().locator('td').nth(9)).toHaveText('0.40 | 0.3 (1.33)');await page.getByLabel('统计维度').selectOption('week');await expect(project().locator('td').nth(9)).toHaveText('4.00 | 2 (2)');
  await page.getByLabel('搜索项目或目录').fill('A');await expect(project().locator('td').nth(9)).toHaveText('4.00 | 2 (2)');await expect(project().locator('td').nth(10)).toHaveText('50.0%');await page.getByRole('button',{name:'展开 A 模型'}).click();await expect(page.getByRole('row').filter({has:page.getByText('fixture-model',{exact:true})}).locator('td').nth(9)).toHaveText('4.00 | 2 (2)');
  await page.getByLabel('统计维度').selectOption('hour');await expect(project().locator('td').nth(9)).toHaveText('0.40 | 0.3 (1.33)');await page.getByLabel('统计维度').selectOption('month');await expect(project().locator('td').nth(9)).toHaveText('4.00 | 2 (2)');
@@ -114,4 +118,76 @@ test('allocates one line to project names, paths and numeric values at desktop a
  expect(await cost.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  await page.screenshot({path:info.outputPath('combined-usage-cost-mobile.png')});
+});
+
+test('compares daily and hourly consumption, shares and missing periods on desktop and mobile',async({page},info)=>{
+ const projects=['数据平台','research-lab','应用开发','文档中心','报表服务','测试环境','资料整理'];
+ const dates=Array.from({length:30},(_,i)=>'2026-11-'+String(i+1).padStart(2,'0'));
+ const costs=[58,74,47,65,52,24,18,39,69,93,82,61,20,34,77,102,86,68,71,25,18,71,93,135,128,95,42,31,52,72];
+ const rows=dates.flatMap((date,i)=>projects.map((name,j)=>{
+  const estimated_usd=costs[i]*[.32,.24,.15,.12,.09,.06,.02][j];
+  const total_tokens=Math.round(estimated_usd*1500000);
+  const metrics={estimated_usd,tokens:{total_tokens,input_tokens:total_tokens-100,cached_input_tokens:total_tokens-250,output_tokens:100,reasoning_output_tokens:50}};
+  return {date,cwd:'/work/'+name,project_name:name,...metrics,models:[{...metrics,model:['gpt-5.4','gpt-5.3-codex','gpt-5.2','gpt-5.1'][j%4]}]};
+ }));
+ const hour=(date:string,n:number)=>date+'T'+String(n).padStart(2,'0')+':00:00+08:00';
+ const quota_hours=dates.flatMap((date,i)=>[8,11,14,17].map(n=>({hour:hour(date,n),quota:(i%6+1)*0.25})));
+ await page.route('**/api/codex/**',route=>{
+  const url=new URL(route.request().url());
+  const hourly=url.searchParams.get('granularity')==='hour';
+  return route.fulfill({json:url.pathname.endsWith('/insights')?{usage:{
+   storage:{kind:'csv',path:'/fixture/usage-csv/account'},checked_at:'2026-11-30T12:00:00Z',timezone:'Asia/Taipei',initialized:true,partial:false,quota_hours,
+   rows:hourly?rows.map((row,i)=>({...row,hour:hour(row.date,[8,11,14,17][i%4])})):rows,
+  }}:{account:{email:'demo@example.invalid',plan:'Pro'},windows:[{windowDurationMins:10080,usedPercent:35,resetsAt:1796256000}],resets:{availableCount:0,credits:null}}});
+ });
+ await page.setViewportSize({width:1490,height:850});
+ await page.goto('/tests/fixtures/usage-insights.html');
+ await page.addStyleTag({url:'/src/index.css?direct'});
+ await page.evaluate(()=>{document.documentElement.dataset.theme='light';});
+ const summary=page.locator('.ci-report-status summary');
+ await expect(summary).toContainText('已更新');
+ await expect(summary).toContainText('统计范围');
+ await summary.screenshot({path:info.outputPath('usage-status.png')});
+ await page.getByRole('button',{name:'用量分析'}).click();
+ const slider=page.getByRole('slider');
+ await expect(slider).toHaveAttribute('aria-valuemax','30');
+ await expect(slider).toHaveAttribute('aria-valuetext','2026-11-30 · $72.00');
+ await expect(page.getByRole('region',{name:'项目占比'})).toContainText('32.0%');
+ await expect(page.getByRole('region',{name:'模型占比'})).toContainText('41.0%');
+ await slider.press('Home');
+ await expect(slider).toHaveAttribute('aria-valuetext','2026-11-01 · $58.00');
+ await slider.hover({position:{x:5,y:18}});
+ await slider.press('End');
+ await page.getByRole('button',{name:'用量分析'}).click();
+ await page.mouse.move(10,10);
+ await page.locator('.codex-insights').screenshot({path:info.outputPath('usage-analysis.png')});
+ await page.getByRole('button',{name:/分摊额度/}).click();
+ await expect(slider).toHaveAttribute('aria-valuetext','2026-11-30 · 6 点');
+ await page.getByRole('button',{name:'近 7 天'}).click();
+ await expect(slider).toHaveAttribute('aria-valuemax','7');
+ await page.getByRole('button',{name:'按小时'}).click();
+ await expect(slider).toHaveAttribute('aria-valuetext','2026-11-30 17:00 · 1.5 点');
+ await slider.press('ArrowLeft');
+ await expect(slider).toHaveAttribute('aria-valuetext','2026-11-30 16:00 · 暂无数据');
+ await page.getByRole('button',{name:'上一段时间'}).click();
+ await expect(page.getByRole('button',{name:'下一段时间'})).toBeEnabled();
+ await page.getByRole('button',{name:'下一段时间'}).click();
+ await page.evaluate(()=>{document.documentElement.dataset.theme='midnight';});
+ await page.locator('.codex-insights').screenshot({path:info.outputPath('usage-hourly.png')});
+ await page.setViewportSize({width:390,height:844});
+ await page.evaluate(()=>{document.documentElement.dataset.theme='light';});
+ await page.getByRole('button',{name:'按日'}).click();
+ await page.getByRole('button',{name:/Token 总量/}).click();
+ await expect(slider).toHaveAttribute('aria-valuemax','7');
+ await expect(page.locator('.ci-analysis')).toBeVisible();
+ expect(await page.locator('.codex-insights').evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBe(true);
+ const status=page.locator('.ci-report-status');
+ expect(await status.innerHTML()).not.toContain('/fixture/');
+ expect(await status.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+ await page.screenshot({path:info.outputPath('usage-mobile.png')});
+ await page.getByRole('region',{name:'模型占比'}).scrollIntoViewIfNeeded();
+ await expect(page.getByRole('region',{name:'模型占比'})).toBeInViewport();
+ await page.getByRole('button',{name:'每日项目用量'}).click();
+ await expect(page.getByLabel('开始日期')).toHaveValue('2026-11-24');
+ await expect(page.getByRole('table',{name:'用量统计'})).toBeVisible();
 });

@@ -21,7 +21,7 @@ function sortGroups(groups:UsageGroup[],sort:{key:string;direction:'asc'|'desc'}
  const result=groups.map(group=>({...group,children:sortGroups(group.children,sort)}));if(!sort)return result;
  return result.map((group,index)=>({group,index})).sort((a,b)=>{const x=value(a.group,sort.key),y=value(b.group,sort.key);if(x==null)return y==null?a.index-b.index:1;if(y==null)return -1;const n=typeof x==='number'&&typeof y==='number'?x-y:collator.compare(String(x),String(y));return (sort.direction==='asc'?n:-n)||a.index-b.index;}).map(x=>x.group);
 }
-export function useUsageTable(rows:UsageRow[],dimension:Dimension,referenceRows:UsageRow[]=rows,range?:UsageDateRange){
+export function useUsageTable(rows:UsageRow[],dimension:Dimension,referenceRows:UsageRow[]=rows,range?:UsageDateRange,buildGroups=true){
  const groupRange=useMemo(()=>range??usageDateRange('','',dimension,referenceRows.map(row=>row.date)),[range,referenceRows,dimension]);
  const [sort,setSort]=useState<{key:string;direction:'asc'|'desc'}|null>(null);
  const leaves=useMemo<Leaf[]>(()=>rows.flatMap<Leaf>(row=>row.models?.length?row.models.map(m=>({...row,...m,modelName:m.model,models:[m],missing:false})): [{...row,modelName:null,missing:true}]),[rows]);
@@ -46,10 +46,10 @@ export function useUsageTable(rows:UsageRow[],dimension:Dimension,referenceRows:
  const shareColumns=useMemo<TableColumn<Leaf>[]>(()=>[{key:'share',description:usageFieldDescriptions.share,title:'占比',kind:'number',filterMode:'range',value:r=>{const denominator=denominators.get(periodKey(r,dimension));return denominator&&r.estimated_usd!=null?100*r.estimated_usd/denominator:null;}}],[denominators,dimension]);
  const share=useTableModel(base.rows,shareColumns);
  const selected=useMemo<UsageRow[]>(()=>share.rows.map(({modelName:_,missing:__,...row})=>row),[share.rows]);
- const groups=useMemo(()=>sortGroups(groupUsage(selected,dimension,groupRange),sort),[selected,dimension,groupRange,sort]);
+ const groups=useMemo(()=>buildGroups?sortGroups(groupUsage(selected,dimension,groupRange),sort):[],[selected,dimension,groupRange,sort,buildGroups]);
  const table:TableModel<Leaf>={...base,columns:[...columns,...shareColumns],sort,filters:{...base.filters,...share.filters},active:base.active||share.active||!!sort,
   toggleSort(key){setSort(current=>current?.key!==key?{key,direction:'asc'}:current.direction==='asc'?{key,direction:'desc'}:null);},
   setFilter(key,filter){(key==='share'?share:base).setFilter(key,filter);},options(key){return (key==='share'?share:base).options(key);},reset(){base.reset();share.reset();setSort(null);},rows:share.rows};
- const amountTotals=useMemo(()=>new Map(groupUsage(referenceRows,dimension,groupRange).map(group=>[group.key,group.metrics.estimated_usd??null])),[referenceRows,dimension,groupRange]);
+ const amountTotals=useMemo(()=>new Map(buildGroups?groupUsage(referenceRows,dimension,groupRange).map(group=>[group.key,group.metrics.estimated_usd??null]):[]),[referenceRows,dimension,groupRange,buildGroups]);
  return {rows:selected,groups,table,amountTotals};
 }

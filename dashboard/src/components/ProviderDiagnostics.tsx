@@ -35,6 +35,5 @@ export function ProviderDiagnostics({data,time}:{data:Usage&ProviderPage;time:(v
     <div>所选范围 · 计量有效 {summary.valid}/{total} · 原生来源待确认 {summary.native} · {counts(summary.reasons)}</div>
     <div>普通输入 {n(tokens.ordinary)} · 缓存读取 {n(tokens.cached_input_tokens)} · 写入 5 分钟 {n(tokens.write_5m)} · 写入 1 小时 {n(tokens.write_1h)}</div>
     <div>估价按 USD 和 CNY 原值合计 · {counts(summary.units)}　{counts(summary.rates)}</div>
-    <div>数据库 {data.storage?.path}</div>
   </details>;
 }
