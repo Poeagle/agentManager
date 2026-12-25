@@ -32,21 +32,12 @@
 .session-chat {
   --prose-font: var(--custom-app-font, "Times New Roman", "Songti SC", STSong, SimSun, "Noto Serif CJK SC", serif);
   --prose-size: max(15px, .9375rem);
-  --prose-width: 39em;
 }
-/* Constrain only prose. Code, math, tables and diagrams use the available pane. */
 .session-chat .session-chat-message.assistant > .session-chat-body > :is(.conversation-markdown, .conversation-text),
 .session-chat .session-chat-message.user :is(.session-chat-user-text, .conversation-card-title),
 .session-chat :is(.session-chat-editor, .session-chat-composer textarea) {
   font: var(--prose-size)/1.72 var(--prose-font);
   font-kerning: normal;
-}
-.session-chat .session-chat-message.assistant .conversation-markdown > :is(p:not(.conversation-image-paragraph), h1, h2, h3, h4, h5, h6, blockquote, hr),
-.session-chat .session-chat-message.assistant .conversation-text {
-  max-inline-size: var(--prose-width);
-}
-.session-chat .conversation-markdown :is(ul, ol) > li:not(:has(pre, table, figure, .katex-display)) {
-  max-inline-size: calc(var(--prose-width) - 1.6em);
 }
 .session-chat .conversation-markdown :is(h1, h2, h3, h4, h5, h6) {
   font-weight: 700;

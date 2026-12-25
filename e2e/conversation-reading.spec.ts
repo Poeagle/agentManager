@@ -52,6 +52,11 @@ test('conversation controls share the project toolbar and rich content remains n
     expect(available - bounds.width).toBeLessThanOrEqual(64);
     expect(await scroll.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
     expect((await chat.boundingBox())!.width - (await form.boundingBox())!.width).toBeLessThanOrEqual(32);
+    const paragraph = feed.locator('.conversation-markdown > p').first();
+    expect((await paragraph.boundingBox())!.width).toBeCloseTo(bounds.width, 0);
+    const item = feed.locator('.conversation-markdown li').first();
+    const listBox = (await item.boundingBox())!;
+    expect(listBox.x + listBox.width).toBeCloseTo(bounds.x + bounds.width, 0);
     return bounds.width;
   }
   async function checkMath() {
@@ -99,7 +104,6 @@ test('conversation controls share the project toolbar and rich content remains n
   await expect(feed.locator('blockquote p').first()).toHaveCSS('text-wrap-style', 'balance');
   await expect(feed.locator('pre code').first()).toHaveCSS('font-family', /monospace/);
   const initial = await checkLayout();
-  expect((await prose.boundingBox())!.width).toBeLessThan(initial);
   expect((await feed.locator('.conversation-code').first().boundingBox())!.width).toBeCloseTo(initial, 0);
   await checkMath();
   await page.getByRole('button', {name:'收起侧栏',exact:true}).click();
