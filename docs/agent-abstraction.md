@@ -16,7 +16,6 @@ flowchart TB
   Registry --> Ports[按功能组合的接口]
   Ports --> Codex[Codex 适配器：app-server、rollout、CLI]
   Ports --> Claude[Claude 适配器：Agent SDK、原生历史]
-  Ports --> Antigravity[Antigravity 适配器：agy acp]
   Ports --> Remote[后续 Agent：SDK、HTTP 或 WebSocket]
 ```
 
@@ -338,17 +337,6 @@ Claude 桌面会话仍使用通用的项目授权、会话锁、输入关联和�
 Claude 尚未提供统一的问题交互、逐进展统计、自动重试或额度驱动，相应能力不展示为可用。
 验证使用临时目录中的 Claude JSONL 夹具、模拟 SDK 事件和 Provider 协议夹具；兼容网关只做
 发布前的人工连通检查，不把凭据写入仓库或测试数据。
-
-### Antigravity
-
-Antigravity 以受管会话接入，入口是本机 `agy acp --process-per-session --disable-telemetry`。每个会话对应一个子进程，双方用标准输入输出上的 JSON-RPC 通信。平台发送协议版本 1 的 `initialize`，再按场景调用 `session/new`、`session/resume` 或 `session/load`。恢复优先使用 `session/resume`，只重连原来的 `sessionId`，不重放用户输入。进程没有声明恢复能力时才使用会回放历史的 `session/load`。
-
-用户文本走 `session/prompt`。请求被接受后，HTTP 才返回已提交。明确的协议拒绝按未提交处理。连接中断或超时按结果未知处理，平台不会因此自动再发一次。`session/update` 中的正文、思考和工具调用投影到现有消息与活动。停止当前轮次发送 `session/cancel`，并取消尚未回答的权限请求。文件修改和命令执行的许可进入现有提问卡。允许按钮只提交 `allow_once`。该选项不存在时，操作返回错误，用户可以取消，或在对话给出的选项里自行选择。执行模式保持 CLI 返回的当前值。启动参数不包含跳过权限的开关。
-
-模型与思考档位来自会话配置项 `model` 和 `thought_level`。账号没有返回的选项不会由平台补齐。对话投影保存在实例数据目录的 `antigravity` 下，服务重启后按原 `sessionId` 接回。图片、平台 MCP、额度和子会话不在这一版。测试使用假的 ACP 进程，不依赖真实 Google 账号。未登录时 `initialize` 或后续请求返回 `-32000`，界面直接说明需要登录或配置 `GEMINI_API_KEY`。
-
-新增测试用第三种 Agent 验证独立历史格式、不透明 ID、统一 API/权限、服务宿主及共享连接；
-同时回归 Codex 的增量流式、排队回答、模型/压缩控制、重载和结论区间统计。
 
 Codex 压缩记录中的 `replacement_history` 是模型后续使用的上下文，不是完整的用户对话历史。对话视图保留原始问答，并将可读取的压缩摘要显示为独立卡片；压缩内容只有加密数据或没有摘要正文时，卡片说明正文不可用，不展示密文。
 不增加按 token 的轮询：使用事件/文件通知、合并状态推送、有界缓存和增量文件读取。

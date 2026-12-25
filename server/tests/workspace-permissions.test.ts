@@ -41,8 +41,8 @@ describe('Session clients and Terminal authorization', () => {
     const projects = await app.inject({ url: '/api/projects', headers: adminHeaders });
     expect(projects.json().projects[0].owner).toEqual({ id: adminId, username: 'owner', display_name: 'Project owner' });
     const response = await app.inject({ url: '/api/projects/project-1/access', headers: adminHeaders });
-    expect(response.json().clients).toEqual([{ id: 'claude', label: 'Claude' }, { id: 'codex', label: 'Codex' }, { id: 'antigravity', label: 'Antigravity' }]);
-    expect(projects.json().projects[0].tool_access).toEqual({ access_level: 'delete', can_session: true, can_terminal: true, session_clients: ['claude', 'codex', 'antigravity'] });
+    expect(response.json().clients).toEqual([{ id: 'claude', label: 'Claude' }, { id: 'codex', label: 'Codex' }]);
+    expect(projects.json().projects[0].tool_access).toEqual({ access_level: 'delete', can_session: true, can_terminal: true, session_clients: ['claude', 'codex'] });
   });
 
   it('enforces a Codex-only Session grant while Terminal remains independently available', async () => {
@@ -62,7 +62,7 @@ describe('Session clients and Terminal authorization', () => {
 
   it('rejects empty or unknown client selections before changing the grant', async () => {
     setProjectToolAccess({ projectId: 'project-1', userId: memberId, canSession: true, canTerminal: false, sessionClients: ['claude'], grantedBy: adminId });
-    for (const session_clients of [[], ['unknown'], 'claude']) {
+    for (const session_clients of [[], ['unknown'], ['antigravity'], 'claude']) {
       const result = await app.inject({ method: 'PUT', url: `/api/projects/project-1/access/${memberId}`, headers: adminHeaders, payload: { can_session: true, can_terminal: false, session_clients } });
       expect(result.statusCode).toBe(400);
     }
