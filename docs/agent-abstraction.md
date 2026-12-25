@@ -31,6 +31,14 @@ Claude 和 Codex 可复用对方已启用的 API Provider。Claude Code 发出�
 
 在本机通过 localhost 或 127.0.0.1 打开管理页，新增 Codex Provider 并选择 Grok 订阅。平台临时监听本机授权回调，收到匹配的授权结果后关闭监听。远程浏览器或端口被占用时可手动粘贴授权后的完整地址。取消登录、关闭对话框或会话超时会释放临时资源。只有发起授权的设置写入者可以预览与保存。预览使用上游返回的模型列表，保存时校验启用范围和默认模型，再创建 Provider、启动 Engine 并密封保存凭证。
 
+### Codex 的 Gemini 订阅接入
+
+Google One 和 Gemini Code Assist 共用一次 Google 登录。登录客户端从本机已安装的 Gemini CLI 读取，也可以用 GEMINI_OAUTH_CLIENT_ID 和 GEMINI_OAUTH_CLIENT_SECRET 覆盖。这两项不写入仓库。授权回调是本机 `127.0.0.1:56122/oauth2callback`。平台密封保存刷新令牌、Code Assist 项目和等级。模型优先来自 `fetchAvailableModels`。该接口拒绝时，改用账号配额里的模型标识。
+
+Codex 仍提交 Responses。订阅 Provider 的地址是 `https://cloudcode-pa.googleapis.com/v1internal`。本机桥把 generateContent 请求放进带 `project` 的外层，用访问令牌发往 `generateContent` 或 `streamGenerateContent`，再把内层候选映回 Responses。Claude 共用这个 Provider 时先把 Messages 转成 Responses。AI Studio 的 API Key 仍发往 `generativelanguage.googleapis.com`，使用 `x-goog-api-key`，不走这次登录。
+
+新增 Codex Provider 时选择 Gemini 订阅。授权、预览、保存和权限与 Grok 订阅相同。页面标明订阅已登录，不把 Google 额度显示成钱包余额。
+
 ## 功能边界
 
 | 接口 | 责任 | 接入要求 |
@@ -509,7 +517,7 @@ Agent 配置分为 Provider 和模型资料两个页面。模型资料由随构�
 
 Agent 配置页按 Provider 父行和模型子表展示。连接列显示账号邮箱或 API 地址，倍率列只读。支持手动倍率的 API Provider 在编辑表单中调整倍率。仅保存倍率时，现有会话中保存后的请求也会立即采用新的费率版本，已产生的请求继续使用当时的费率，无需重启 Agent 或探测模型。官方 API 固定展示 1×，默认模型随所选模型自动维护。展开的子表默认只读呈现模型名、上下文窗口、图片输入和发布时间；显式进入模型编辑后才可调整启用状态、上下文窗口和图片能力。已保存的 Provider 凭据只在服务端解密用于探测，不在前端回显，也不需要重复输入。编辑独立 Codex Provider 时直接加载已保存的模型，可逐项调整启用状态、图片输入和上下文长度。停用的模型及其配置留在编辑页，运行目录只包含已启用的模型。至少保留一个启用模型，默认模型被停用时改用首个启用模型。探测入口位于编辑页，结果先加入草稿，再由保存操作应用。仅修改模型时直接保存，连接地址或密钥改变时先验证连接。保存启用的 Provider 会重启对应 Engine，并在独立弹窗显示进度和结果。Agent 适配器提供探测、保存和运行参数，各自的设置区在需要时展开。
 
-创建 Codex API Provider、验证连接变更或手动探测时，通过实际生成路由识别协议，并同时读取模型目录。最小生成先请求 8 个输出 token。上游以 400 或 422 给出不超过 64 的输出 token 下限时，按该下限重试一次。下限更高时不放大请求。两条路由都失败时，错误说明附带各自的 HTTP 状态和已核对的错误码，不回显上游原文。Responses 上游由 Codex 直接访问；仅支持 Chat Completions 的上游由 Codex Responses 请求经本机受限桥接转换为 Chat Completions，再把 JSON 或 SSE 结果映射回 Responses 事件。Gemini generateContent 上游同样经本机桥接。Codex 仍提交 Responses。桥接把系统提示、对话、data URL 图片、function 与 custom 工具及调用结果写成 Gemini contents，再把候选文本、函数调用和 usageMetadata 映射回 Responses 事件。文本流按增量片段转发。官方主机使用 x-goog-api-key，其他地址使用 Bearer。模型目录读取 Gemini 的 /models。Claude 共享该 Provider 时先把 Messages 转成 Responses，再进入同一条桥。流式请求会带上 `stream_options.include_usage`，并把上游最后一次 `usage` 写入 `response.completed` 的 Responses 用量字段，包括缓存和推理计数。上游若明确拒绝该参数，桥接在尚未转发正文时重试一次不带该参数的请求。上游没有用量时不补零、不编造回执。本机 Codex Responses 桥接路由允许最多 64 MiB 的请求体，以容纳完整对话。桥接只监听本机请求、校验按 Provider 派生的凭据，并从服务端加密凭据读取上游 API Key。创建页与编辑页共用模型目录选择及能力编辑；编辑器针对当前地址和凭据探测，地址或密钥变化会清除旧结果。协议转换参考 Sub2API `backend/internal/pkg/apicompat/chatcompletions_responses_bridge.go` 的 Responses 请求到 Chat Completions 映射设计。
+创建 Codex API Provider、验证连接变更或手动探测时，通过实际生成路由识别协议，并同时读取模型目录。最小生成先请求 8 个输出 token。上游以 400 或 422 给出不超过 64 的输出 token 下限时，按该下限重试一次。下限更高时不放大请求。两条路由都失败时，错误说明附带各自的 HTTP 状态和已核对的错误码，不回显上游原文。Responses 上游由 Codex 直接访问；仅支持 Chat Completions 的上游由 Codex Responses 请求经本机受限桥接转换为 Chat Completions，再把 JSON 或 SSE 结果映射回 Responses 事件。Gemini generateContent 上游同样经本机桥接。Codex 仍提交 Responses。桥接把系统提示、对话、data URL 图片、function 与 custom 工具及调用结果写成 Gemini contents，再把候选文本、函数调用和 usageMetadata 映射回 Responses 事件。文本流按增量片段转发。官方主机使用 x-goog-api-key，其他兼容地址使用 Bearer。Google 订阅登录后的请求发往 cloudcode-pa.googleapis.com，外层携带项目，内层仍是 generateContent。模型目录读取 Gemini 的 /models。Claude 共享该 Provider 时先把 Messages 转成 Responses，再进入同一条桥。流式请求会带上 `stream_options.include_usage`，并把上游最后一次 `usage` 写入 `response.completed` 的 Responses 用量字段，包括缓存和推理计数。上游若明确拒绝该参数，桥接在尚未转发正文时重试一次不带该参数的请求。上游没有用量时不补零、不编造回执。本机 Codex Responses 桥接路由允许最多 64 MiB 的请求体，以容纳完整对话。桥接只监听本机请求、校验按 Provider 派生的凭据，并从服务端加密凭据读取上游 API Key。创建页与编辑页共用模型目录选择及能力编辑；编辑器针对当前地址和凭据探测，地址或密钥变化会清除旧结果。协议转换参考 Sub2API `backend/internal/pkg/apicompat/chatcompletions_responses_bridge.go` 的 Responses 请求到 Chat Completions 映射设计。
 
 桥接将连续的 `function_call` 合并到一条 `assistant` 消息的 `tool_calls` 数组，按 `call_id` 关联各条工具结果。工具结果或新消息会结束当前批次。上游 HTTP 400 保留状态码，仅附加已识别的错误类别，原始错误正文可能含有私有输入，禁止回显。
 

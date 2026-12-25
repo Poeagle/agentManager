@@ -901,6 +901,14 @@ it('discovers the browser-only Grok model preview', async () => {
   expect((await invocation({endpoint_id,path_params:{agentId:'codex'},body:{sessionId:'example'}})).statusCode).toBe(422);
 });
 
+it('discovers the browser-only Gemini subscription model preview', async () => {
+  const endpoint_id = 'POST /api/agent-management/:agentId/gemini-subscription/models';
+  const headers = {authorization:'Bearer ' + memberToken};
+  const search = await app.inject({url:'/api/agent-docs/apis?' + new URLSearchParams({q:'Gemini 授权后预览可用模型',limit:'1'}),headers});
+  expect(search.json()).toMatchObject({endpoints:[{endpoint_id,access:'user',transport:'user'}]});
+  expect((await invocation({endpoint_id,path_params:{agentId:'codex'},body:{sessionId:'example'}})).statusCode).toBe(422);
+});
+
 it('describes Claude Code system messages while restricting the bridge to local runtimes', async () => {
   const endpoint_id = 'POST /api/claude-providers/:providerId/v1/messages';
   const headers = { authorization: 'Bearer ' + memberToken };

@@ -21,6 +21,7 @@ import { findExecutable, firstVersion, redactOutput, runCli } from '../managemen
 import { expandHome } from '../management-common.js';
 import { managedLaunchCommand, openAgentSecret, readAgentManagement, sealAgentSecret, updateAgentManagement, writeAgentManagement, type StoredProvider } from '../management-store.js';
 import { deleteGrokCredential, grokCredentialConfigured } from './grok-subscription.js';
+import { deleteGeminiCredential, geminiCredentialConfigured } from './gemini-subscription.js';
 import {detectedModelMetadata,providerRateFields,providerModelMetadata,saveModelRates} from '../provider-pricing.js';
 import {refreshStoredProviderBilling} from '../provider-billing.js';
 import {applyImageOverride,modelImageOverride,saveModelCapabilities,saveModelImageOverrides,storedModelImageOverrides,storedModelCapabilities} from '../model-capabilities.js';
@@ -677,7 +678,9 @@ function managedProviderState(provider: StoredProvider): AgentProviderState {
   const environmentApiKey = envKey && process.env[envKey] ? `环境变量 ${envKey}` : '';
   const grokSubscription = grokCredentialConfigured(provider.id);
   const grokEmail = typeof provider.fields.grokEmail === 'string' ? provider.fields.grokEmail : '';
-  const effectiveApiKey = storedApiKey || environmentApiKey || (grokSubscription ? 'grok-subscription' : '');
+  const geminiSubscription = geminiCredentialConfigured(provider.id);
+  const geminiEmail = typeof provider.fields.geminiEmail === 'string' ? provider.fields.geminiEmail : '';
+  const effectiveApiKey = storedApiKey || environmentApiKey || (grokSubscription ? 'grok-subscription' : geminiSubscription ? 'gemini-subscription' : '');
   const running = !!processInfo;
   const startupError = startupErrors.get(provider.id);
   const launch = providerLaunch(provider);
@@ -693,8 +696,10 @@ function managedProviderState(provider: StoredProvider): AgentProviderState {
       : '已启用，Engine 尚未运行',
     authentication: {
       status: effectiveApiKey ? 'authenticated' : 'missing',
-      method: grokSubscription ? (grokEmail ? `Grok 订阅 · ${grokEmail}` : 'Grok 订阅') : storedApiKey ? '加密 API Key' : environmentApiKey || '缺少认证',
-      ...(grokSubscription ? { mode: 'grok' as const } : {}),
+      method: grokSubscription ? (grokEmail ? `Grok 订阅 · ${grokEmail}` : 'Grok 订阅')
+        : geminiSubscription ? (geminiEmail ? `Gemini 订阅 · ${geminiEmail}` : 'Gemini 订阅')
+        : storedApiKey ? '加密 API Key' : environmentApiKey || '缺少认证',
+      ...(grokSubscription ? { mode: 'grok' as const } : geminiSubscription ? { mode: 'gemini' as const } : {}),
     },
     models: listField(provider, 'models'),
     defaultModel: stringField(provider, 'defaultModel') || null,
@@ -1096,6 +1101,7 @@ export async function removeManagedProviderStorage(providerId: string): Promise<
   db.transaction(()=>{
     db.prepare('DELETE FROM settings WHERE key = ?').run(secretKeyName(providerId));
     deleteGrokCredential(providerId);
+    deleteGeminiCredential(providerId);
     db.prepare('DELETE FROM agent_environment_user_access WHERE environment_id = ?').run('provider:'+providerId);
     if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='codex_usage_csv_pending'").get()){
       db.prepare('DELETE FROM codex_usage_csv_pending WHERE account=?').run('provider:'+providerId);

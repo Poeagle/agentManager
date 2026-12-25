@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 
 /** A single, short-lived PKCE redirect for an interactive login on this machine. */
-export async function listenForGrokLogin(state: string, port: number, receive: (callback: string) => void) {
+export async function listenForGrokLogin(state: string, port: number, receive: (callback: string) => void, callbackPath = '/callback') {
   const server = createServer({ requestTimeout: 5000, headersTimeout: 5000, maxHeaderSize: 8192 }, (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -9,8 +9,9 @@ export async function listenForGrokLogin(state: string, port: number, receive: (
     res.setHeader('Connection', 'close');
     const origin = `http://127.0.0.1:${port}`;
     const raw = req.url ?? '';
-    const params = new URLSearchParams(raw.slice('/callback?'.length));
-    if (req.method !== 'GET' || req.headers.host !== `127.0.0.1:${port}` || !raw.startsWith('/callback?') ||
+    const prefix = `${callbackPath}?`;
+    const params = new URLSearchParams(raw.startsWith(prefix) ? raw.slice(prefix.length) : '');
+    if (req.method !== 'GET' || req.headers.host !== `127.0.0.1:${port}` || !raw.startsWith(prefix) ||
         params.get('state') !== state || (!params.get('code') && !params.has('error')) || !server.listening) {
       res.writeHead(400).end('登录请求无效，请返回 Agents。');
       return;

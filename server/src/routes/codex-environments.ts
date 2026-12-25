@@ -5,6 +5,7 @@ import {readUsageReport,refreshUsageReports,usageReportPageSize,usageReportTarge
 import {cachedAccountStatus,initAccountStatus,publicAccountStatus,redeemAccountReset} from '../services/agents/codex/account-status.js';
 import {cachedEngineBalance,cachedEngineModelCatalog,initEngineBalance} from '../services/agents/codex/engine-balance.js';
 import {grokCredentialConfigured, readGrokAllowance} from '../services/agents/codex/grok-subscription.js';
+import {geminiCredentialConfigured} from '../services/agents/codex/gemini-subscription.js';
 import {readCodexAccountDetails} from '../services/agents/codex/account-details.js';
 import {environmentUsage,closeEnvironmentTabs} from '../services/agents/codex/environment-usage.js';
 import { promisify } from 'node:util';
@@ -95,8 +96,10 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
  initEngineBalance();
  const describe=<Environment extends Pick<ReturnType<typeof allCodexEnvironments>[number],'id'|'kind'|'provider'>>(environment:Environment)=>{
   const balance=cachedEngineBalance(environment.id);
-  const grok=environment.kind==='provider'&&environment.provider?grokCredentialConfigured(environment.provider):false;
-  return {...environment,auth_mode:grok?'grok':balance.auth_mode,balance_group:balance.groupKey??null,
+  const providerId=environment.kind==='provider'?environment.provider:undefined;
+  const grok=providerId?grokCredentialConfigured(providerId):false;
+  const gemini=providerId?geminiCredentialConfigured(providerId):false;
+  return {...environment,auth_mode:grok?'grok':gemini?'gemini':balance.auth_mode,balance_group:balance.groupKey??null,
    source:environment.kind==='native'?'managed_host':environment.kind==='provider'?'managed_provider':'system_user'};
  };
  app.get('/claude/environments',async(req,reply)=>{

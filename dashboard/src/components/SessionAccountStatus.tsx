@@ -23,10 +23,14 @@ function CodexAccount({session, isAdmin}: {session:Session; isAdmin:boolean}) {
   const allowance = grokAllowances.get(id);
   const status = provider.auth_mode === 'grok'
     ? grokStatus(provider.name, allowance)
-    : codexProviderStatus(provider.name, quota, balance);
+    : provider.auth_mode === 'gemini'
+      ? {title: provider.name + ' · Gemini 订阅', value: '订阅'}
+      : codexProviderStatus(provider.name, quota, balance);
   const value = provider.auth_mode === 'grok'
     ? (status.value ?? (allowance?.isPending ? '…' : '暂不可用'))
-    : balance ? '余额 ' + (status.value ?? (balance.isPending ? '…' : '暂不可用')) : status.value;
+    : provider.auth_mode === 'gemini'
+      ? '订阅'
+      : balance ? '余额 ' + (status.value ?? (balance.isPending ? '…' : '暂不可用')) : status.value;
   return <SessionAccountStatus session={session} status={{
     ...status, value, name:provider.name, plan:codexProviderPlan(provider, quota?.data?.quota),
   }} />;

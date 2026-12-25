@@ -9,6 +9,7 @@ import {modelCapabilitiesPayload,modelImageOverridesPayload} from './ModelPricin
 import {ImageInputToggle,StatusToggle} from './StatusToggle';
 import {ProviderAdvancedSettings,ProviderConnectionFields} from './ProviderConnectionFields';
 import {GrokSubscriptionLogin} from './GrokSubscriptionLogin';
+import {GeminiSubscriptionLogin} from './GeminiSubscriptionLogin';
 import {useProviderUsage} from '../lib/use-provider-usage';
 import {CodexAccountModelExpansion,CodexAccountProvider,useCodexAccountQuota} from './CodexAccountProvider';
 import {ConfigFileTable} from './ConfigFileTable';
@@ -606,6 +607,7 @@ function ProviderEditor({
   const usage=useProviderUsage(initialProvider.id==='native'?'native':'provider:'+initialProvider.id);
   const [provider,setProvider]=useState(initialProvider);
   const grokMode = provider.authentication.mode === 'grok' || provider.authentication.method.startsWith('Grok 订阅');
+  const geminiMode = provider.authentication.mode === 'gemini' || provider.authentication.method.startsWith('Gemini 订阅');
   const [renameOpen,setRenameOpen]=useState(false);
   const [renameValue,setRenameValue]=useState(initialProvider.name);
   const [renameError,setRenameError]=useState('');
@@ -1031,6 +1033,7 @@ function ProviderEditor({
         {!readOnly&&grokMode&&<p className="codex-account-description">每周额度剩余：<GrokAllowanceSummary id={provider.id==='native'?'native':'provider:'+provider.id}/></p>}
         <div className="agent-management-section-title"><h4>连接配置</h4><button type="button" className="agent-management-button" onClick={()=>setRuntimeOpen(true)}><FileCode2 size={13}/>运行信息</button></div>
         {grokMode&&<GrokSubscriptionLogin agentId={agentId} providerId={provider.id} readOnly={readOnly} onConnected={()=>queryClient.invalidateQueries({queryKey:['agent-provider',agentId,provider.id]})}/>}
+        {geminiMode&&<GeminiSubscriptionLogin agentId={agentId} providerId={provider.id} readOnly={readOnly} onConnected={()=>queryClient.invalidateQueries({queryKey:['agent-provider',agentId,provider.id]})}/>}
         {!accountMode&&provider.id==='native'&&provider.authentication.mode==='uninitialized'&&!readOnly&&<div className="agent-management-uninitialized-guide">
           <p className="agent-management-uninitialized-title">原生 Codex Provider 尚未初始化</p>
           <p className="agent-management-uninitialized-description">请选择认证方式以开始配置：</p>
@@ -1057,7 +1060,7 @@ function ProviderEditor({
           error={error} success={saved||detect.isSuccess}
           successMessage={saved?'Provider 已保存':'Provider 模型探测完成'}/>}
 
-          {managedModels&&!grokMode&&<ProviderConnectionFields name={displayName} endpoint={fields.baseUrl||''} apiKey={fields.envKey||''}
+          {managedModels&&!grokMode&&!geminiMode&&<ProviderConnectionFields name={displayName} endpoint={fields.baseUrl||''} apiKey={fields.envKey||''}
             endpointLabel="OpenAI 兼容 API 地址" configured={provider.fields.some(field=>field.key==='envKey'&&field.configured)} disabled={readOnly||busy}
             onChange={(field,value)=>{
               if(field==='name'){setDisplayName(value);return;}
@@ -1330,7 +1333,7 @@ interface ProviderRow {
   name: string;
   connection: string | undefined;
   auth: string;
-  authMode?: 'api'|'account'|'grok'|null;
+  authMode?: 'api'|'account'|'grok'|'gemini'|null;
   balanceId?: string;
   provider?: AgentProviderState;
   environment?: CodexEnvironment;
@@ -1419,6 +1422,7 @@ function ProviderTableRow({row, readOnly, expanded, onToggle, onOpen, onChanged,
     </span></td>
     <td className="agent-provider-balance">{enabled && quotaId ? <CodexQuotaSummary id={quotaId}/>
       : enabled && row.auth==='Grok 订阅' && row.provider ? <GrokAllowanceSummary id={'provider:'+row.provider.id}/>
+      : enabled && row.auth==='Gemini 订阅' ? '订阅' 
       : !readOnly && enabled && row.balanceId ? <BalanceSummary id={row.balanceId}/> : '—'}</td>
     <td className="agent-provider-actions"><TableActions>
       <TableActionButton onClick={onOpen} aria-label={`${readOnly || row.harnessProvider?.editable === false ? '查看' : '编辑'} ${provider?.name ?? row.name}${row.state?.agent.label ? ` · ${row.state.agent.label}` : ''}`}>
@@ -1432,7 +1436,7 @@ function ProviderTableRow({row, readOnly, expanded, onToggle, onOpen, onChanged,
   </TableDetailRow>}</Fragment>;
 }
 
-type ProviderDialog = {type:'add'; agentId:string; kind:'api'|'account'|'grok'} |
+type ProviderDialog = {type:'add'; agentId:string; kind:'api'|'account'|'grok'|'gemini'} |
   {type:'edit'; row:ProviderRow; accountDetails:boolean};
 
 export function AgentManagementPanel({readOnly = false}: {readOnly?:boolean}) {
@@ -1478,13 +1482,14 @@ export function AgentManagementPanel({readOnly = false}: {readOnly?:boolean}) {
       const environment = codex ? environments.find(item=>item.id===(provider.id==='native'?'native':`provider:${provider.id}`)) : undefined;
       const liveProvider = codex ? providerStates.get(provider.id) ?? provider : provider;
       const grok = liveProvider.authentication.mode === 'grok' || liveProvider.authentication.method.startsWith('Grok 订阅');
-      const mode = grok ? 'grok' : environment?.auth_mode
+      const gemini = liveProvider.authentication.mode === 'gemini' || liveProvider.authentication.method.startsWith('Gemini 订阅') || environment?.auth_mode === 'gemini';
+      const mode = grok ? 'grok' : gemini ? 'gemini' : environment?.auth_mode
         ?? (nativeApiConfigured(liveProvider) || liveProvider.authentication.mode==='api' || provider.managed && !['native','official'].includes(provider.kind) ? 'api'
           : liveProvider.authentication.mode==='account' ? 'account' : null);
       return {
         key:`${state.agent.id}:${provider.id}`, state, provider:liveProvider, environment, name:liveProvider.name,
         connection:valueText(liveProvider.fields.find(field=>field.key==='baseUrl')?.value),
-        auth:mode==='grok'?'Grok 订阅':mode==='api'?'API Key':mode==='account'?'账号':liveProvider.authentication.mode==='api'?'API Key':provider.kind==='native'||provider.kind==='official'?'原生':'待检测',
+        auth:mode==='grok'?'Grok 订阅':mode==='gemini'?'Gemini 订阅':mode==='api'?'API Key':mode==='account'?'账号':liveProvider.authentication.mode==='api'?'API Key':provider.kind==='native'||provider.kind==='official'?'原生':'待检测',
         authMode:mode,
         balanceId:codex && mode==='api' ? environment?.id ?? (provider.id==='native'?'native':`provider:${provider.id}`) : undefined,
       };
@@ -1613,8 +1618,8 @@ export function AgentManagementPanel({readOnly = false}: {readOnly?:boolean}) {
             if (confirmDiscard()) { setDirty(false); setDialog({type:'add',agentId:event.target.value,kind:'api'}); }
           }}>{creatable.map(state=><option key={state.agent.id} value={state.agent.id}>{state.agent.label}</option>)}<option value={harnessAgent.id}>{harnessAgent.label}</option></select></label>
           {dialog.agentId==='codex' && <label className="agent-management-field"><span>接入类型</span><select aria-label="Provider 接入类型" value={dialog.kind} disabled={busy} onChange={event=>{
-            if (confirmDiscard()) { setDirty(false); setDialog({...dialog,kind:event.target.value as 'api'|'account'|'grok'}); }
-          }}><option value="api">API Key</option><option value="account">Codex 登录账号</option><option value="grok">Grok 订阅</option></select></label>}
+            if (confirmDiscard()) { setDirty(false); setDialog({...dialog,kind:event.target.value as 'api'|'account'|'grok'|'gemini'}); }
+          }}><option value="api">API Key</option><option value="account">Codex 登录账号</option><option value="grok">Grok 订阅</option><option value="gemini">Gemini 订阅</option></select></label>}
         </div>
         {dialog.agentId===harnessAgent.id ? (!harnessUrl
           ? <DeepSeekHarnessSettings url={harnessUrl} onSaved={finish} onDirtyChange={setDirty} onBusyChange={setBusy}/>
@@ -1629,6 +1634,7 @@ export function AgentManagementPanel({readOnly = false}: {readOnly?:boolean}) {
           : dialog.agentId==='claude' ? <ClaudeProviderEditor readOnly={readOnly} inDialog onSaved={finish} onDirtyChange={setDirty} onBusyChange={setBusy}/>
           : dialog.kind==='account' ? <CodexAccountProviderEditor inDialog onSaved={finish} onDirtyChange={setDirty} onBusyChange={setBusy}/>
           : dialog.kind==='grok' ? <GrokSubscriptionLogin agentId={dialog.agentId} readOnly={readOnly} onConnected={finish} onBusyChange={setBusy}/>
+          : dialog.kind==='gemini' ? <GeminiSubscriptionLogin agentId={dialog.agentId} readOnly={readOnly} onConnected={finish} onBusyChange={setBusy}/>
           : <AddCodexProvider key={dialog.agentId} agentId={dialog.agentId} readOnly={readOnly} onClose={finish} onEditingChange={setDirty} onBusyChange={setBusy}/>}
       </> : editRow && (editRow.state ? <>
         {editRow.state.agent.id==='claude' && editProvider ?

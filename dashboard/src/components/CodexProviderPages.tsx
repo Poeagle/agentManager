@@ -64,6 +64,7 @@ function CodexProviderPage({provider, providers, isAdmin, quotaQuery}: {
     </p>;
   }
   if (provider.auth_mode === 'grok') return <GrokAllowancePage provider={provider} providers={providers} isAdmin={isAdmin} />;
+  if (provider.auth_mode === 'gemini') return <p role="status">Gemini 订阅已登录。额度由 Google 账号决定，这里不显示钱包余额。</p>;
   if (provider.auth_mode !== 'api') return <p role="status">等待确认认证方式。</p>;
   if (!isAdmin) return <p>API 余额与用量仅管理员可查看。</p>;
 
@@ -159,6 +160,8 @@ export function CodexProviderDialog({agent, isAdmin, onClose}: {
   return <ProviderDialog agent={agent} providers={providers} query={query} onClose={onClose}
     statusFor={provider => provider.auth_mode === 'grok'
       ? grokStatus(provider.name, grokAllowances.get(provider.id))
-      : codexProviderStatus(provider.name, quotas.get(provider.id), balances.get(provider.id))}
+      : provider.auth_mode === 'gemini'
+        ? {title: provider.name + ' · Gemini 订阅', value: '订阅'}
+        : codexProviderStatus(provider.name, quotas.get(provider.id), balances.get(provider.id))}
     renderPage={provider => <CodexProviderPage provider={provider} providers={providers} isAdmin={isAdmin} quotaQuery={quotas.get(provider.id)} />} />;
 }

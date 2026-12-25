@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { deriveAgentSecret, readAgentManagement } from '../management-store.js';
 import { nativeCodexConnectionConfig, providerApiKey } from './management.js';
 import { grokSubscriptionUpstream, refreshGrokCredential } from './grok-subscription.js';
+import { codeAssistRequest, codeAssistUrl, geminiSubscriptionUpstream, isGeminiCodeAssist, refreshGeminiCredential, unwrapCodeAssistPayload, unwrapCodeAssistStream } from './gemini-subscription.js';
 import { providerApiUrl, providerErrorDetail } from './provider-probe.js';
 import { adaptXaiResponsesBody, createXaiRewriteState, isXaiResponsesHost, restoreXaiResponsesPayload, rewriteXaiEvent } from './xai-responses.js';
 import { forwardGeminiStream, geminiErrorDetail, geminiGenerateUrl, geminiHeaders, geminiResultToResponse, responsesRequestToGemini } from './gemini-bridge.js';
@@ -350,12 +351,15 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
       ? envField
       : native?.envKey || '';
     let grokAuth: { token: string; headers: Record<string, string> } | null = null;
+    let geminiAuth: { token: string; projectId: string } | null = null;
     try {
       grokAuth = await grokSubscriptionUpstream(providerId, endpoint);
+      if (gemini && isGeminiCodeAssist(endpoint)) geminiAuth = await geminiSubscriptionUpstream(providerId, endpoint);
     } catch (error) {
-      return reply.code(502).send({ error: { message: error instanceof Error ? error.message : 'Grok 订阅凭证不可用', type: 'authentication_error' } });
+      return reply.code(502).send({ error: { message: error instanceof Error ? error.message : '订阅凭证不可用', type: 'authentication_error' } });
     }
-    let apiKey = grokAuth?.token || providerApiKey(providerId) || (envKey ? process.env[envKey] ?? '' : '');
+    if (gemini && isGeminiCodeAssist(endpoint) && !geminiAuth) return reply.code(502).send({ error: { message: 'Gemini 订阅凭证不可用', type: 'authentication_error' } });
+    let apiKey = grokAuth?.token || geminiAuth?.token || providerApiKey(providerId) || (envKey ? process.env[envKey] ?? '' : '');
     if (!apiKey) return reply.code(502).send({ error: { message: 'Provider API Key 不可用', type: 'server_error' } });
     const controller = new AbortController();
     request.raw.socket.on('close', () => controller.abort());
@@ -398,13 +402,21 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
           return reply.code(400).send({ error: { message: error instanceof Error ? error.message : 'Responses 请求无效', type: 'invalid_request_error' } });
         }
         const stream = request.body.stream === true;
-        const upstream = await fetch(geminiGenerateUrl(endpoint, String(request.body.model), stream), {
+        const model = String(request.body.model);
+        const sendGemini = async (token: string) => fetch(geminiAuth ? codeAssistUrl(stream ? 'streamGenerateContent' : 'generateContent', stream) : geminiGenerateUrl(endpoint, model, stream), {
           method: 'POST',
-          headers: geminiHeaders(endpoint, apiKey, stream ? 'text/event-stream' : 'application/json'),
-          body: JSON.stringify(geminiBody),
+          headers: geminiAuth
+            ? { authorization: `Bearer ${token}`, accept: stream ? 'text/event-stream' : 'application/json', 'content-type': 'application/json' }
+            : geminiHeaders(endpoint, token, stream ? 'text/event-stream' : 'application/json'),
+          body: JSON.stringify(geminiAuth ? codeAssistRequest(model, geminiAuth.projectId, geminiBody) : geminiBody),
           redirect: 'error',
           signal: controller.signal,
         });
+        let upstream = await sendGemini(apiKey);
+        if (geminiAuth && upstream.status === 401) {
+          apiKey = (await refreshGeminiCredential(providerId, { force: true })).accessToken;
+          upstream = await sendGemini(apiKey);
+        }
         if (!upstream.ok) {
           const detail = await geminiErrorDetail(upstream);
           return reply.code(upstream.status).send({ error: {
@@ -415,11 +427,12 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
         if (stream) {
           reply.hijack();
           reply.raw.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-transform', connection: 'keep-alive', 'x-accel-buffering': 'no' });
-          await forwardGeminiStream(upstream, reply, controller.signal, String(request.body.model));
+          await forwardGeminiStream(geminiAuth ? unwrapCodeAssistStream(upstream) : upstream, reply, controller.signal, model);
           return reply;
         }
         try {
-          return geminiResultToResponse(await upstream.json() as JsonObject, String(request.body.model));
+          const payload = await upstream.json() as JsonObject;
+          return geminiResultToResponse(geminiAuth ? unwrapCodeAssistPayload(payload) : payload, model);
         } catch (error) {
           return reply.code(502).send({ error: { message: error instanceof Error ? error.message : '上游 Gemini 请求失败', type: 'upstream_error' } });
         }

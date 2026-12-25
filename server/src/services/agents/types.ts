@@ -131,7 +131,7 @@ export interface AgentProviderState {
   authentication: {
     status: "authenticated" | "missing" | "unknown";
     method: string;
-    mode?: "api" | "account" | "grok" | "unknown" | "uninitialized";
+    mode?: "api" | "account" | "grok" | "gemini" | "unknown" | "uninitialized";
   };
   models: string[];
   defaultModel: string | null;
