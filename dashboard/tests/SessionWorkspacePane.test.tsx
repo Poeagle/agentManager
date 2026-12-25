@@ -401,14 +401,24 @@ describe('chat/raw terminal display',()=>{
     const view=mount();fireEvent.click(await screen.findByRole('radio',{name:/A/}));await act(async()=>fireEvent.click(screen.getByRole('button',{name:'提交回答',exact:true})));expect(await screen.findByRole('alert')).toHaveTextContent('回答被拒绝');expect(screen.getByRole('button',{name:'提交回答',exact:true})).toBeEnabled();view.unmount();
     page.messages=[...page.messages,{id:'next-user',role:'user',text:'下一个问题',timestamp:null}];mount();expect(await screen.findByRole('button',{name:'提交回答',exact:true})).toBeEnabled();expect(screen.queryByText('已继续对话')).not.toBeInTheDocument();
   });
-  it('shows the answer in its question card without a duplicate user bubble',async()=>{
+  it.each(['codex','claude'] as const)('opens %s answers in a dialog without duplicating or resending the reply',async agent=>{
+    const row={...session,cli_type:agent,agent:sessionAgent({cli_type:agent})};
     const question='安装目录是否需要递归列出全部文件？',answer='只说明一级目录，保留完整解释。';
     page.messages=[{id:'question',role:'assistant',text:question,timestamp:null,phase:'final',async_questions:[{id:'q',title:question,options:['只处理一级','递归全部']}]},{id:'reply',role:'user',text:`回复你的提问：\n1. ${question}\n我的回答：${answer}`,timestamp:null,question_replies:[{question_id:'q',question,answer}]}];
-    mount();await screen.findByText('已回答');
+    render(<QueryClientProvider client={client}><SessionWorkspacePane session={row} userId="u" active renderTerminal={()=>null}/></QueryClientProvider>);
+    await screen.findByText('已回答');
     expect(document.querySelector('[data-chat-message-id="reply"]')).toBeNull();
     const summary=document.querySelector('.session-chat-question-summary')!;
     expect(summary).toHaveTextContent(question);
-    fireEvent.click(summary.querySelector('summary')!);expect(summary.querySelector('dt')).toHaveTextContent(question);expect(summary).toHaveTextContent(answer);
+    const trigger=screen.getByRole('button',{name:/已回答/});
+    expect(trigger).toHaveAttribute('aria-haspopup','dialog');
+    fireEvent.click(trigger);
+    const dialog=screen.getByRole('dialog',{name:'问答详情'});
+    expect(dialog.querySelector('dt')).toHaveTextContent(question);
+    expect(dialog).toHaveTextContent(answer);
+    expect(summary).not.toHaveTextContent(answer);
+    fireEvent.click(within(dialog).getByRole('button',{name:'关闭问答详情'}));
+    expect(dialog).not.toBeInTheDocument();
     expect(api.agent.sendInput).not.toHaveBeenCalled();
   });
   it('keeps the answer visible when its question card is not in the loaded history',async()=>{

@@ -887,8 +887,8 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
 .session-chat-sourced-content {overflow-wrap:anywhere;}
 .session-chat-sourced-content>.conversation-markdown p {white-space:pre-line;}
 .session-chat-question-summary dl {margin:0;padding:4px 14px 12px;}
-.session-chat-question-summary dt {font-weight:500;line-height:1.7;}
-.session-chat-question-summary dd {margin:3px 0 10px;color:var(--text-secondary);white-space:pre-wrap;overflow-wrap:anywhere;}
+.conversation-question-details dt {font-weight:500;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere;}
+.conversation-question-details dd {margin:3px 0 10px;color:var(--text-secondary);white-space:pre-wrap;overflow-wrap:anywhere;}
 .session-chat-question-summary details>button {margin:0 14px 12px;color:var(--accent);}
 .session-chat-composer form[hidden] {display:none;}
 .session-chat-composer .conversation-interaction form {border:0;padding:0;border-radius:0;box-shadow:none;}
