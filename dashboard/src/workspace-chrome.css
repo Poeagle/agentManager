@@ -446,21 +446,9 @@
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--text-secondary) 30%, transparent) transparent;
+  scrollbar-width: none;
 }
-@supports selector(::-webkit-scrollbar) {
-  .workspace-project-tabs { scrollbar-width: auto; scrollbar-color: auto; }
-  .workspace-project-tabs::-webkit-scrollbar { width: 10px; }
-  .workspace-project-tabs::-webkit-scrollbar-thumb {
-    /* Leave the outer 4px clear for the navigation resize handle. */
-    border: solid transparent;
-    border-width: 2px 4px 2px 2px;
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--text-secondary) 30%, transparent) padding-box;
-  }
-  .workspace-project-tabs::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--text-secondary) 48%, transparent); }
-}
+.workspace-project-tabs::-webkit-scrollbar { display: none; }
 .workspace-project-item { flex-shrink: 0; min-width: 0; }
 .workspace-project-row { min-width: 0; height: 26px; gap: 4px; padding-left: 2px; }
 .workspace-project-row .workspace-tab-button { flex: 1; max-width: none; height: 100%; }
@@ -558,10 +546,17 @@
   position: absolute;
   inset: 0 -4px;
   content: '';
-  background: linear-gradient(to right, transparent, color-mix(in srgb, var(--border) 30%, transparent), transparent);
 }
-.workspace-navigation-resize:hover,
-.workspace-navigation-resize:focus-visible { background: var(--accent); outline: none; }
+.workspace-navigation-resize:focus-visible { outline: none; }
+.workspace-navigation-resize:focus-visible::after {
+  content: '';
+  position: absolute;
+  inset: 0 -1px;
+  margin-block: auto;
+  height: 32px;
+  border-radius: 2px;
+  background: var(--accent);
+}
 .workspace-header button:focus-visible,
 .workspace-project-navigation button:focus-visible,
 .workspace-session-list button:focus-visible,

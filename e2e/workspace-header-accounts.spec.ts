@@ -127,7 +127,7 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   const resize = page.locator('.workspace-navigation-resize');
   await expect(resize).toHaveCSS('width','1px');
   await expect(resize).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
-  expect(await resize.evaluate(node=>getComputedStyle(node,'::before').backgroundImage)).toContain('linear-gradient');
+  expect(await resize.evaluate(node=>getComputedStyle(node,'::before').backgroundImage)).toBe('none');
   expect(await resize.evaluate(node=>parseFloat(getComputedStyle(node,'::before').width))).toBeGreaterThanOrEqual(9);
   for (const button of [codex,claude]) {
     await expect(button.locator('svg')).toBeVisible();
