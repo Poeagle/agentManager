@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>字与字之间 · 对话排印实验</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --paper: #faf9f5;
+    --ink: #212320;
+    --quiet: #60635f;
+    --rule: #d8d8cf;
+    --accent: #a6381d;
+    --wash: #eeede5;
+    --serif: 'Times New Roman', 'Songti SC', SimSun, serif;
+    --sans: system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #191b1a;
+      --ink: #f7f5ec;
+      --quiet: #babeb8;
+      --rule: #444741;
+      --accent: #ffa187;
+      --wash: #2b2e2a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: var(--ink); background: var(--paper); font: 1rem/1.65 var(--sans); }
+  main { width: min(66rem, 90%); margin: 2rem auto 4rem; }
+  header, .row, .settings, footer { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem 1rem; }
+  header, .row { justify-content: space-between; }
+  header { border-bottom: 2px solid; padding-bottom: .8rem; }
+  h1, h2, h3, p { margin: 0; }
+  h1 { font: 700 clamp(1.75rem, 4vw, 2.6rem)/1.35 var(--serif); }
+  h2 { font-size: 1.125rem; }
+  header p, .hint, footer { font-size: .875rem; color: var(--quiet); }
+  section { padding-top: 1.25rem; }
+  button {
+    min-height: 44px; padding: .35rem .2rem; background: transparent; color: var(--quiet);
+    font: 500 .9375rem/1.45 var(--sans); border: 0; border-bottom: 2px solid var(--rule); cursor: pointer;
+  }
+  button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+  button::before { content: '○ '; }
+  button[aria-pressed="true"]::before { content: '● '; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .specimen {
+    display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-evenly;
+    padding: .12em 0 .2em; gap: 0 .25em; font: clamp(2.3rem, 10vw, 8rem)/1.2 var(--serif);
+    font-kerning: normal;
+  }
+  .specimen.sans { font-family: Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif; }
+  .specimen.unpaired { font-kerning: none; }
+  .specimen.spread { letter-spacing: .08em; }
+  .specimen span:first-child { color: var(--accent); }
+  .specimen span:last-child { font-size: .78em; }
+  .hint { max-width: 50em; }
+  section + section { margin-top: 1.4rem; border-top: 1px solid var(--rule); }
+  .question { width: fit-content; margin: 1rem 0 1rem auto; background: var(--wash); padding: .35rem .9rem; border-radius: 1rem 1rem .3rem 1rem; font-size: .9375rem; }
+  article { font-size: max(14px, .875rem); line-height: 1.7; }
+  article p { margin-bottom: 8px; }
+  article h3 { margin: 8px 0; font: inherit; }
+  .measure :is(h3, p) { max-inline-size: 40em; }
+  .hierarchy h3 { margin: 20px 0 6px; font-size: max(16px, 1rem); line-height: 1.45; font-weight: 600; }
+  .hierarchy strong { font-weight: 650; color: var(--accent); }
+  article strong { font-weight: inherit; }
+  .leading { line-height: 1.35; }
+  code { font: .95em ui-monospace, monospace; overflow-wrap: anywhere; }
+  footer { margin-top: 1.25rem; padding-top: .8rem; border-top: 1px solid var(--rule); font-variant-numeric: tabular-nums; }
+  footer span { white-space: nowrap; }
+  @media (max-width: 40rem) {
+    main { margin-top: 1rem; }
+    .settings { gap: .25rem .75rem; }
+    .row { gap: .2rem; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>字与字之间</h1><p>对话排印实验 · 点击选项，比较同一段文字</p></header>
+  <section aria-labelledby="letters">
+    <div class="row">
+      <h2 id="letters">看字形，也看空白</h2>
+      <div class="settings">
+        <button aria-pressed="true" data-off="sans">衬线字体</button>
+        <button aria-pressed="true" data-off="unpaired">字偶距</button>
+        <button aria-pressed="false" data-on="spread">加宽字距</button>
+      </div>
+    </div>
+    <div class="specimen" lang="en"><span>AV</span><span>To</span><span>Taste</span><span lang="zh-CN">品味</span></div>
+    <p class="hint">先看 A 的斜边与 V 的斜边，再看 T 的横笔下方。切换「字偶距」只调整字体里有配对信息的组合。「加宽字距」会拉开整串字。实际差异随设备字体变化。</p>
+  </section>
+  <section aria-labelledby="reading">
+    <div class="row">
+      <h2 id="reading">在长回复里找一句话</h2>
+      <div class="settings">
+        <button aria-pressed="true" data-on="measure">限制行宽</button>
+        <button aria-pressed="true" data-on="hierarchy">突出层级</button>
+        <button aria-pressed="false" data-on="leading">收紧行距</button>
+      </div>
+    </div>
+    <p class="hint">找找钥匙上系着什么，再关掉「突出层级」试试。窄屏下行宽可能相同。</p>
+    <p class="question">怎样才能看出一个设计好在哪里？</p>
+    <article class="measure hierarchy">
+      <p>把同一段文字排两遍，每次只改一个地方。读完以后，试着说出刚才在哪个地方停顿了，哪里需要回头再看一眼。</p>
+      <h3>乔布斯与字体</h3>
+      <p>假如一个人只见过一种电脑字体，看到屏幕上能显示出英文，他也许已经满意了。等他见过书页上精心安排的字母，再回来看屏幕，可能就会问，为什么 Taste 开头的 T 和 a 离得那么远？</p>
+      <p>这个问题很具体。把 <code>font-kerning</code> 设为 normal，看看小写字母能否靠近 T 的横笔。再观察其他字母之间的空白，判断整个词读起来是否更连贯。</p>
+      <h3>休谟的两个品酒师</h3>
+      <p>两位品酒师尝了同一桶酒。一位说有皮革味，另一位说有铁味。旁人听了觉得好笑，直到酒桶空了，大家才看见桶底有一把系着皮带的铁钥匙。</p>
+      <p>品酒师能分辨出混在酒里的两种味道。你刚才也试着从一个单词里，分辨出一对字母之间的距离。</p>
+      <p><strong>留给你的问题</strong>　现在再看 Taste，你会先动哪两个字母？</p>
+    </article>
+    <footer><span>对话样例</span><span>用时 1 分 18 秒</span><span>2,048 Token</span><span>费用 ¥0.18</span></footer>
+  </section>
+</main>
+<script>
+  for (const button of document.querySelectorAll('button')) {
+    const target = button.closest('section').querySelector('.specimen, article');
+    button.addEventListener('click', () => {
+      const enabled = button.getAttribute('aria-pressed') !== 'true';
+      button.setAttribute('aria-pressed', String(enabled));
+      const {on, off} = button.dataset;
+      target.classList.toggle(on || off, on ? enabled : !enabled);
+    });
+  }
+</script>
+</body>
+</html>

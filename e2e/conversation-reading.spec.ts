@@ -80,7 +80,27 @@ test('conversation controls share the project toolbar and rich content remains n
   await dialog.getByRole('button',{name:'关闭文件预览 · OPS-example.xlsx'}).click();
   await expect(feed.locator('.conversation-markdown > p').first()).toHaveCSS('margin-bottom','8px');
   await expect(feed.locator('.conversation-markdown li').first()).toHaveCSS('margin-bottom','4px');
+  const prose = feed.locator('.conversation-markdown > p').first();
+  await expect(chat).toHaveCSS('background-color', 'rgb(250, 249, 245)');
+  await expect(prose).toHaveCSS('font-size', '15px');
+  await expect(prose).toHaveCSS('line-height', '25.8px');
+  await expect(prose).toHaveCSS('color', 'rgb(35, 36, 33)');
+  await expect(prose).toHaveCSS('font-family', /Songti SC/);
+  await expect(prose).toHaveCSS('font-kerning', 'normal');
+  await expect(chat.locator('.session-chat-editor')).toHaveCSS('font-kerning', 'normal');
+  const setFont = (font: string) => page.evaluate(async name => {
+    const modulePath = '/src/lib/app-font.ts';
+    (await import(modulePath)).applyAppFont(name);
+  }, font);
+  await setFont('Arial');
+  await expect(prose).toHaveCSS('font-family', /^"?Arial"?,/);
+  await setFont('');
+  await expect(prose).toHaveCSS('font-family', /Songti SC/);
+  await expect(feed.locator('blockquote p').first()).toHaveCSS('text-wrap-style', 'balance');
+  await expect(feed.locator('pre code').first()).toHaveCSS('font-family', /monospace/);
   const initial = await checkLayout();
+  expect((await prose.boundingBox())!.width).toBeLessThan(initial);
+  expect((await feed.locator('.conversation-code').first().boundingBox())!.width).toBeCloseTo(initial, 0);
   await checkMath();
   await page.getByRole('button', {name:'收起侧栏',exact:true}).click();
   await expect.poll(async () => (await feed.boundingBox())!.width).toBeGreaterThan(initial + 100);
@@ -115,8 +135,8 @@ test('conversation controls share the project toolbar and rich content remains n
   await expect(flow).toHaveCSS('font-size','13px');
   await expect(answer.locator('.tok-keyword').first()).toHaveCSS('font-size','13px');
   await setFontSize(20);
-  await expect(answer.locator('h2')).toHaveCSS('font-size','20px');
-  await expect(answer.locator('p').first()).toHaveCSS('font-size','17.5px');
+  await expect(answer.locator('h2')).toHaveCSS('font-size','22.5px');
+  await expect(answer.locator('p').first()).toHaveCSS('font-size','18.75px');
   await checkMath();
   await expect(flow).toHaveCSS('font-size','16.25px');
   await setFontSize(14);
@@ -128,7 +148,7 @@ test('conversation controls share the project toolbar and rich content remains n
   await nav.getByRole('button',{name:/跳转到第 4 段对话/}).hover();await expect(nav.getByRole('button',{name:'流式新增章节',exact:true})).toBeVisible();
   await page.setViewportSize({width:390,height:844});await checkLayout();await expect(nav).not.toBeVisible();expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await expect(flow).toHaveCSS('font-size','13px');
-  await expect(feed).toHaveCSS('margin-left','12px');
+  await expect(feed).toHaveCSS('margin-left','16px');
   await checkMath();
   await expect(report).toHaveAttribute('data-chat-artifact',reportPath);
   await page.screenshot({path:testInfo.outputPath('reading-mobile.png')});

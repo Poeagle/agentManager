@@ -1,5 +1,5 @@
 import { readTrace, type FlowTrace } from './mermaid-trace';
-import { styleDiagram } from './mermaid-theme';
+import { emphasizeFlowchartArrows, flowchartStyles, styleDiagram } from './mermaid-theme';
 import { chartTheme, hasChartLayout, renderChart } from './mermaid-charts';
 import { offsetDiagramLabels } from './mermaid-labels';
 import type { Mermaid } from 'mermaid';
@@ -175,11 +175,12 @@ function intrinsicSvg(svg:string, container:HTMLElement, diagramType:string, dar
         start.replaceChildren(mirrored);
       }
     }
+    emphasizeFlowchartArrows(diagram);
     for (const shadow of diagram.querySelectorAll('filter[id$="-drop-shadow"] feDropShadow')) {
       shadow.setAttribute('dx', '0');
       shadow.setAttribute('dy', '2');
       shadow.setAttribute('stdDeviation', '2');
-      shadow.setAttribute('flood-opacity', '0.1');
+      shadow.setAttribute('flood-opacity', '0.05');
     }
   }
   root.setAttribute('width',String(Math.ceil(box[2])));root.setAttribute('height',String(Math.ceil(box[3])));
@@ -242,19 +243,23 @@ function initialWrap(source: string) {
   if (!words.length) return wrapWidth;
   const ctx = document.createElement('canvas').getContext('2d');
   if (!ctx) return wrapWidth;
-  ctx.font = '14px Arial, sans-serif';
+  ctx.font = '600 14px Arial, sans-serif';
   let width = wrapWidth;
   for (const word of new Set(words)) {
     const size = Math.ceil(ctx.measureText(word).width);
     // A short Latin suffix can leave the last Chinese character on its own line.
-    const limit = /\p{Script=Han}.* [A-Z]+$/u.test(word) ? 224 : wrapWidth + 44;
+    const limit = /\p{Script=Han}.* [A-Z]+$/u.test(word) ? 224 : wrapWidth + 60;
     if (size > wrapWidth && size <= limit) width = Math.max(width, size + (/\p{Script=Han}/u.test(word) ? 8 : 4));
   }
   return width;
 }
 
 async function layout(mermaid: Mermaid, source: string, dark: boolean, wrappingWidth: number, chartWidth: number) {
-  const line = dark ? '#b8c2d6' : '#53596c';
+  const flowchart = /^\s*(?:flowchart|graph)\s/im.test(source);
+  const direction = source.match(/^\s*(?:flowchart|graph)\s+(LR|RL|TD|TB|BT)\b/im)?.[1].toUpperCase();
+  const grouped = /^\s*subgraph\s/im.test(source);
+  // Vertical groups need room beside the inlet for the group title.
+  const horizontalGroup = grouped && (direction === 'LR' || direction === 'RL');
   const theme = chartTheme(dark);
   mermaid.initialize({
     startOnLoad: false,
@@ -297,19 +302,19 @@ async function layout(mermaid: Mermaid, source: string, dark: boolean, wrappingW
     // Depth-first cycle breaking can send a whole fan-out backwards across a subgraph.
     elk: {
       straightenEdges: true, lineHops: false, mergeEdges: false, keepEntryNodeOnTop: true,
-      cycleBreakingStrategy: /^\s*subgraph\s/im.test(source) ? 'GREEDY_MODEL_ORDER' : 'DEPTH_FIRST',
+      cycleBreakingStrategy: grouped ? 'GREEDY_MODEL_ORDER' : 'DEPTH_FIRST',
     },
-    ...(/^\s*(?:flowchart|graph)\s/im.test(source) && { layout: 'elk' }),
-    flowchart: { curve: 'rounded', minNodeWidth: compactWidth, wrappingWidth, diagramPadding: 12 },
+    ...(flowchart && { layout: 'elk' }),
+    flowchart: {
+      curve: 'rounded', minNodeWidth: horizontalGroup ? 72 : compactWidth, wrappingWidth, diagramPadding: 12,
+      subGraphTitleMargin: {top: 8, bottom: 2},
+    },
     themeCSS: `
-      .node.default[data-look="neo"] > rect.basic.label-container,
-      .node.default[data-look="neo"] > polygon.label-container,
+      ${flowchart ? flowchartStyles(dark) : ''}
       rect.actor, rect.note {
         stroke: ${theme.border}; stroke-width: 1.35px;
       }
       rect.actor { fill: ${theme.panel}; }
-      .flowchart-link { stroke: ${line}; }
-      .marker.flowchart-v2 { stroke: ${line}; fill: ${line}; }
       text.messageText, text.loopText, text.sectionTitle {
         paint-order: stroke; stroke: ${dark ? '#111113' : '#fff'}; stroke-width: 3px; stroke-linejoin: round;
       }`,
@@ -326,7 +331,6 @@ async function layout(mermaid: Mermaid, source: string, dark: boolean, wrappingW
     const result = chart ? { svg: chart, diagramType: 'chart' }
       : await mermaid.render(`octoally-mermaid-${++sequence}`, source, container);
     if (result.svg.length > 2 * 1024 * 1024) throw new MermaidSourceError('图表过大，请拆分后查看。');
-    const direction = source.match(/^\s*(?:flowchart|graph)\s+(LR|RL|TD|TB|BT)\b/im)?.[1].toUpperCase();
     const rendered = intrinsicSvg(result.svg, container, result.diagramType, dark);
     // A short numeric suffix may wrap one digit onto a line of its own.
     // Retry once with space for the suffix, leaving explicit breaks intact.

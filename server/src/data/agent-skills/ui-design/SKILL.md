@@ -1,6 +1,6 @@
 ---
 name: ui-design
-description: 设计、审查和优化 UI、网页、报表与交互图表。含苹果风格、Apple HIG、Liquid Glass、深浅色样式及可读性验证。
+description: 设计、审查和优化 UI、网页、报表与交互图表。含字体排印、中西文混排、苹果风格、Apple HIG、Liquid Glass 与深浅色可读性。
 ---
 
 # 界面设计
@@ -12,6 +12,7 @@ description: 设计、审查和优化 UI、网页、报表与交互图表。含�
 | 任务 | 怎么做 |
 |---|---|
 | 看截图、评代码、解释哪里难用 | 沿操作路径做[设计审查](references/review.md)，区分实测、推断和待验项 |
+| 选字体、调字距、长文阅读或对话排版 | 用[字体与排印](references/typography.md)逐项比较字形、空白与阅读节奏 |
 | “改高级”、精简、重做 | 先审查，再找出本页最重要的内容。对照[样式与组件](references/apple.md)调整层级和操作，保留有效的原设计 |
 | 新建网页、做苹果风界面 | 用[样式与组件](references/apple.md)规划宽窄布局、字体、颜色和状态。可复用[样式表](assets/apple.css)和[交互示例](assets/activity.html) |
 | 把 HIG 落到具体框架 | 查[平台与来源](references/apple.md#平台与来源)，给出目标框架的组件、属性和降级行为 |

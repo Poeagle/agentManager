@@ -171,11 +171,11 @@ flowchart LR
   const appearance = await diagramAppearance(image);
   expect.soft(appearance).toMatchObject({
     fill: 'rgb(255, 255, 255)',
-    border: 'rgb(129, 150, 175)',
-    borderWidth: '1.35px',
+    border: 'rgb(200, 194, 183)',
+    borderWidth: '1.2px',
     corners: ['6px', '6px'],
-    edge: 'rgb(83, 89, 108)',
-    edgeWidth: '2px',
+    edge: 'rgb(35, 36, 33)',
+    edgeWidth: '1.4px',
   });
   expect.soft(appearance.shadow).toContain('-drop-shadow');
  }
@@ -224,10 +224,10 @@ flowchart LR
  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
  await expect(chatImage).not.toHaveAttribute('src', lightSource!);
  expect.soft(await diagramAppearance(chatImage)).toMatchObject({
-   fill: 'rgb(17, 17, 19)',
-   border: 'rgb(129, 150, 180)',
-   borderWidth: '1.35px',
-   edgeWidth: '2px',
+   fill: 'rgb(36, 35, 31)',
+   border: 'rgb(131, 121, 107)',
+   borderWidth: '1.2px',
+   edgeWidth: '1.4px',
    corners: ['6px', '6px'],
  });
  await expect(sequenceImage).not.toHaveAttribute('src', lightSequenceSource!);
@@ -584,7 +584,37 @@ async function checkChartExports(page: Page, source: string, name: string, outpu
   return files;
 }
 
-test('Mermaid keeps native nested group colors and honors explicit group styles', async ({page}, info) => {
+test('flowchart emphasis follows explicit arrows in both themes and preserves author colors', async ({page}) => {
+  const render = await routeDiagram(page);
+  const source = `flowchart LR
+    A[事件] ==> B[运行]:::highlight
+    B --> C[记忆]
+    B ==> D[回执]
+    linkStyle 2 stroke:#663399
+    style A fill:#ffe9d9,stroke:#be5100,color:#7d3000`;
+  for (const dark of [false, true]) {
+    await render(source, dark);
+    const edges = await page.locator('path.flowchart-link').evaluateAll(paths => paths.map(edge => {
+      const id = edge.getAttribute('marker-end')!.slice(5, -1);
+      const tip = document.getElementById(id)!.querySelector('path')!;
+      const {stroke, strokeWidth} = getComputedStyle(edge);
+      return [edge.getAttribute('data-id'), stroke, strokeWidth, getComputedStyle(tip).fill];
+    }));
+    const orange = dark ? 'rgb(255, 173, 112)' : 'rgb(182, 75, 6)';
+    const ink = dark ? 'rgb(244, 239, 229)' : 'rgb(35, 36, 33)';
+    const focus = page.locator('g.node').filter({hasText:'运行'}).locator('rect.label-container');
+    await expect(focus).toHaveCSS('stroke', orange);
+    await expect(focus).toHaveCSS('fill', dark ? 'rgb(74, 44, 28)' : 'rgb(255, 234, 219)');
+    expect(edges).toEqual(expect.arrayContaining([
+      ['L_A_B_0', orange, '2.5px', orange],
+      ['L_B_C_0', ink, '1.4px', ink],
+      ['L_B_D_0', 'rgb(102, 51, 153)', '2.5px', 'rgb(102, 51, 153)'],
+    ]));
+    await expect(page.locator('g.node').filter({hasText:'事件'}).locator('text')).toHaveCSS('fill', 'rgb(125, 48, 0)');
+  }
+});
+
+test('Mermaid renders warm groups and honors explicit group styles', async ({page}, info) => {
   const render = await routeDiagram(page);
   const svg = page.locator('body > svg');
   for (const dark of [false, true]) {
@@ -595,10 +625,10 @@ test('Mermaid keeps native nested group colors and honors explicit group styles'
     const palette = await svg.locator('g.cluster > rect').evaluateAll(rects => rects.map(rect =>
       [getComputedStyle(rect).fill, getComputedStyle(rect).stroke,
        getComputedStyle(rect.parentElement!.querySelector('.cluster-label text')!).fill]));
-    const native = dark
-      ? ['rgb(30, 26, 46)', 'rgb(255, 255, 255)', 'rgb(223, 224, 224)']
-      : ['rgb(249, 249, 251)', 'rgb(40, 37, 61)', 'rgb(0, 0, 0)'];
-    expect.soft(palette).toEqual([native, native]);
+    const group = dark
+      ? ['rgb(53, 49, 43)', 'rgb(81, 75, 66)', 'rgb(244, 239, 229)']
+      : ['rgb(239, 237, 230)', 'rgb(227, 223, 214)', 'rgb(35, 36, 33)'];
+    expect.soft(palette).toEqual([group, group]);
     const rows = await svg.locator("g.node text > tspan").allTextContents();
     expect.soft(rows).toContain("facplf_workflow_run_helper");
   }

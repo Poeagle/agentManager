@@ -1,5 +1,59 @@
 import { chartTheme } from './mermaid-charts';
 
+// Apply these rules during layout so label measurements match the exported SVG.
+export function flowchartStyles(dark: boolean) {
+  const ink = dark ? '#f4efe5' : '#232421';
+  const accent = dark ? '#ffad70' : '#b64b06';
+  return `
+    .cluster[data-look="neo"] > rect {
+      fill: ${dark ? '#35312b' : '#efede6'};
+      stroke: ${dark ? '#514b42' : '#e3dfd6'};
+      filter: none;
+    }
+    .cluster .cluster-label text { fill: ${ink}; }
+    .node.default[data-look="neo"] > .label-container {
+      fill: ${dark ? '#24231f' : '#ffffff'};
+      stroke: ${dark ? '#83796b' : '#c8c2b7'};
+      stroke-width: 1.2px;
+    }
+    .node.highlight[data-look="neo"] > .label-container {
+      fill: ${dark ? '#4a2c1c' : '#ffeadb'};
+      stroke: ${accent};
+      stroke-width: 2.5px;
+    }
+    .node.default .label text, .node.highlight .label text { fill: ${accent}; }
+    .node.default .label tspan[font-weight="normal"], .node.highlight .label tspan[font-weight="normal"],
+    .cluster-label tspan[font-weight="normal"] { font-weight: 600; }
+    .edgeLabel .label text { fill: ${dark ? '#d2cbc0' : '#655f56'}; }
+    .flowchart-link { stroke: ${ink}; }
+    .flowchart-link.edge-thickness-normal:not(.edge-thickness-invisible, .edge-thickness-thick) { stroke-width: 1.4px; }
+    .flowchart-link.edge-thickness-thick { stroke: ${accent}; stroke-width: 2.5px; }
+    .marker.flowchart-v2 { stroke: ${ink}; fill: ${ink}; }
+    .marker.flowchart-v2.emphasis { stroke: ${accent}; fill: ${accent}; }`;
+}
+
+// Mermaid shares marker definitions between normal and thick arrows. A separate
+// marker keeps the arrowhead matched to ==> without recoloring neighboring edges.
+export function emphasizeFlowchartArrows(svg: SVGSVGElement) {
+  for (const edge of svg.querySelectorAll<SVGPathElement>('path.flowchart-link.edge-thickness-thick')) {
+    if (edge.style.stroke) continue;
+    for (const attr of ['marker-start', 'marker-end']) {
+      const id = edge.getAttribute(attr)?.match(/^url\(#(.+)\)$/)?.[1];
+      if (!id) continue;
+      const marker = svg.getElementById(id);
+      if (marker?.localName !== 'marker') continue;
+      const emphasisId = `${id}-emphasis`;
+      if (!svg.getElementById(emphasisId)) {
+        const copy = marker.cloneNode(true) as SVGMarkerElement;
+        copy.id = emphasisId;
+        copy.classList.add('emphasis');
+        marker.after(copy);
+      }
+      edge.setAttribute(attr, `url(#${emphasisId})`);
+    }
+  }
+}
+
 // SVGs are opened as standalone images and files. Keep theme overrides in the
 // SVG, scoped to the diagram type (e.g. "task" means different things in Gantt and journey).
 export function styleDiagram(svg: SVGSVGElement, type: string, container: HTMLElement, box: number[], dark: boolean) {
@@ -11,7 +65,7 @@ export function styleDiagram(svg: SVGSVGElement, type: string, container: HTMLEl
       if (stroke) item.style.stroke = stroke;
     }
   }
-  if (dark) svg.style.backgroundColor = paper;
+  if (dark) svg.style.backgroundColor = type === 'flowchart-v2' ? '#1e1d1b' : paper;
   switch (type) {
     case 'wardley':
       paint('.wardley-node-label[fill="#000"]', ink);
