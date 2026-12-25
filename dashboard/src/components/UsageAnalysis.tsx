@@ -1,6 +1,7 @@
-import {useMemo, useState, type MouseEvent, type ReactNode} from 'react';
-import {ChevronLeft, ChevronRight} from 'lucide-react';
+import {useId, useMemo, useRef, useState, type PointerEvent, type ReactNode} from 'react';
+import {ChevronLeft, ChevronRight, X} from 'lucide-react';
 import type {UsageRow} from './codex-usage-groups';
+import {usageTimestamp,type UsageSelection} from './usage-date-range';
 import {Dialog} from './Dialog';
 import './UsageAnalysis.css';
 
@@ -42,7 +43,7 @@ function summarize(rows:UsageRow[], hourly:boolean, apiMode:boolean) {
  let undated=false;
  for (const row of rows) {
   const values:Totals={amount:(apiMode?row.api_cost?.amount:row.estimated_usd)??null,quota:row.actual_quota??null,tokens:row.tokens.total_tokens??null};
-  const stamp=Date.parse(hourly?row.hour??'':row.date+'T00:00:00Z');
+  const stamp=usageTimestamp(row,hourly);
   if (!Number.isFinite(stamp)) {undated=true;continue;}
   const model=row.models?.[0]?.model;
   const project=row.project_name||row.cwd.split(/[\\/]/).filter(Boolean).pop()||'未归属';
@@ -111,12 +112,21 @@ function Ranking({title,entries,metric,total,currency}:{currency?:string;title:s
 }
 
 type Rate=ReturnType<typeof summarize>['rates'][number];
-function Trend({rate,hourly,timezone,currency}:{currency?:string;rate:Rate;hourly:boolean;timezone:string}) {
- const {key:metric,points,peak,mean}=rate;
+type RangeProps={selection:UsageSelection|null;onSelect:(range:UsageSelection|null)=>void};
+type Drag={pointer:number;anchor:number;offsetX:number;previous:UsageSelection|null};
+function Trend({rate,overview,hourly,timezone,currency,selection,onSelect}:RangeProps&{
+ rate:Rate;overview:Rate;currency?:string;hourly:boolean;timezone:string;
+}) {
+ const {key:metric,peak,mean}=rate;
+ const {points}=overview;
  const count=points.length;
- const [cursor,setCursor]=useState<number|null>(null);
- const [offset,setOffset]=useState(0);
  const capacity=hourly?72:180;
+ const instructions=useId();
+ const drag=useRef<Drag|null>(null);
+ const [cursor,setCursor]=useState<number|null>(null);
+ // When switching metrics, sparse samples may put the same date on a different page.
+ const [offset,setOffset]=useState(()=>selection
+  ?Math.floor(points.filter(p=>p.at>selection.to).length/capacity):0);
  const date=useMemo(()=>new Intl.DateTimeFormat('sv-SE',{
   timeZone:hourly?timezone:'UTC',year:'numeric',month:'2-digit',day:'2-digit',
   ...(hourly?{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}:{}),
@@ -126,44 +136,108 @@ function Trend({rate,hourly,timezone,currency}:{currency?:string;rate:Rate;hourl
  const start=Math.max(0,end-capacity);
  const visible=points.slice(start,end);
  const size=visible.length;
- const index=Math.min(size-1,cursor??size-1);
+ const first=selection?visible.findIndex(p=>p.at>=selection.from):-1;
+ let last=selection?size-1:-1;
+ while (selection&&last>=0&&visible[last].at>selection.to) last--;
+ const highlighted=first>=0&&last>=first;
+ const index=Math.min(size-1,cursor??(highlighted?last:size-1));
  const {at,value}=visible[index];
- const maximum=peak.value;
+ // Keep the original scale and bars fixed while the brush changes the statistics.
+ const maximum=overview.peak.value;
  const scale=10**Math.floor(Math.log10(maximum||1));
  const top=Math.ceil((maximum||1)/scale*2)/2*scale;
  const label=date.format(at)+' · '+format(metric,value,currency);
  const ticks=Math.min(size,5);
- const selectPeriod=(event:MouseEvent<HTMLDivElement>)=>{
+ const clamp=(slot:number)=>Math.max(0,Math.min(size-1,slot));
+ function slotAt(event:PointerEvent<HTMLDivElement>) {
   const rect=event.currentTarget.getBoundingClientRect();
-  setCursor(Math.max(0,Math.min(size-1,Math.floor((event.clientX-rect.left)*size/rect.width))));
- };
- const move=(n:number)=>{setOffset(page+n);setCursor(null);};
+  return clamp(Math.floor((event.clientX+(drag.current?.offsetX??0)-rect.left)*size/rect.width));
+ }
+ function select(anchor:number,slot:number) {
+  const target=visible[slot].at;
+  setCursor(slot);
+  onSelect({from:Math.min(anchor,target),to:Math.max(anchor,target)});
+ }
+ function startDrag(event:PointerEvent<HTMLDivElement>) {
+  if (!event.isPrimary||event.button!==0||drag.current) return;
+  const slot=slotAt(event);
+  const edge=(event.target as HTMLElement).dataset.edge;
+  const anchor=selection&&edge?edge==='start'?selection.to:selection.from:visible[slot].at;
+  event.currentTarget.setPointerCapture(event.pointerId);
+  // Grab a handle anywhere across its width without nudging a dense chart by a day.
+  const rect=event.currentTarget.getBoundingClientRect();
+  const offsetX=edge?rect.left+((edge==='start'?first:last)+.5)*rect.width/size-event.clientX:0;
+  drag.current={pointer:event.pointerId,anchor,offsetX,previous:selection};
+  setCursor(slot);
+ }
+ function cancelDrag(event:PointerEvent<HTMLDivElement>) {
+  if (drag.current?.pointer!==event.pointerId) return;
+  onSelect(drag.current.previous);
+  drag.current=null;
+ }
+ function move(n:number) {
+  setOffset(page+n);
+  setCursor(null);
+  onSelect(null);
+ }
+ const rangeLabel=selection&&(selection.from===selection.to?date.format(selection.from)
+  :date.format(selection.from)+' 至 '+date.format(selection.to));
  return <section className="ci-trend" aria-label="消耗趋势">
   <header><h4>{hourly?'每小时':'每日'}消耗 · {metric==='quota'?'百分点':metric==='amount'?(currency||'币种未提供'):'Token'}</h4>
-   <span className="ci-average">均值 {format(metric,mean,currency)} · {count} {hourly?'小时':'天'}</span>
-   <span>峰值 {format(metric,maximum,currency)} · {date.format(peak.at)}</span>
+   <span className="ci-average">均值 {format(metric,mean,currency)} · {rate.points.length} {hourly?'小时':'天'}</span>
+   <span>峰值 {format(metric,peak.value,currency)} · {date.format(peak.at)}</span>
    {count>capacity&&<div className="ci-period">
     <button aria-label="上一段时间" disabled={start===0} onClick={()=>move(1)}><ChevronLeft size={15}/></button>
     {date.format(visible[0].at)} 至 {date.format(visible[size-1].at)}
     <button aria-label="下一段时间" disabled={!page} onClick={()=>move(-1)}><ChevronRight size={15}/></button>
    </div>}
-   {count<=capacity&&size>1&&<span>{date.format(visible[0].at)} 至 {date.format(visible[size-1].at)}</span>}
+   {!selection&&count<=capacity&&size>1&&<span>{date.format(visible[0].at)} 至 {date.format(visible[size-1].at)}</span>}
+   {selection?<span className="ci-selected-time">
+    <span role="status">已选 {rangeLabel}</span>
+    <button type="button" aria-label="清除选区" title="清除选区" onClick={()=>onSelect(null)}><X size={14}/></button>
+   </span>:<span className="ci-select-hint">拖动选择时段</span>}
    <strong>{label}</strong>
   </header>
+  <span className="sr-only" id={instructions}>拖动选择时段，点击或按回车选择单个时段。按住 Shift 并按方向键扩展选区，按 Esc 清除选区。</span>
   <div className="ci-chart">
    <div className="ci-scale">{[1,.75,.5,.25,0].map(n=><span key={n}>{axis.format(top*n)}</span>)}</div>
    <div className="ci-plot" role="slider" tabIndex={0} aria-label="选择时段查看消耗" aria-valuemin={1} aria-valuemax={size}
-    aria-valuenow={index+1} aria-valuetext={label}
-    onPointerMove={selectPeriod} onClick={selectPeriod}
+    aria-valuenow={index+1} aria-valuetext={label} aria-describedby={instructions}
+    onPointerDown={startDrag}
+    onPointerMove={event=>{
+     const slot=slotAt(event);
+     if (!drag.current) setCursor(slot);
+     else if (drag.current.pointer===event.pointerId) select(drag.current.anchor,slot);
+    }}
+    onPointerUp={event=>{
+     if (drag.current?.pointer!==event.pointerId) return;
+     select(drag.current.anchor,slotAt(event));
+     drag.current=null;
+    }}
+    onPointerCancel={cancelDrag} onLostPointerCapture={cancelDrag}
     onKeyDown={e=>{
+     if (e.key==='Escape'&&(selection||drag.current)) {
+      e.preventDefault();e.stopPropagation();drag.current=null;onSelect(null);return;
+     }
+     if (e.key==='Enter'||e.key===' ') {e.preventDefault();select(at,index);return;}
      const target=({ArrowRight:index+1,ArrowUp:index+1,ArrowLeft:index-1,ArrowDown:index-1,Home:0,End:size-1} as Record<string,number>)[e.key];
-     if(target!=null){e.preventDefault();setCursor(Math.max(0,Math.min(size-1,target)));}
+     if(target==null)return;
+     e.preventDefault();
+     if (!e.shiftKey) setCursor(clamp(target));
+     else {
+      const anchor=at===selection?.from?selection.to:at===selection?.to?selection.from:at;
+      select(anchor,clamp(target));
+     }
     }}>
     {[0,25,50,75,100].map(n=><i key={n} style={{bottom:n+'%'}}/>)}
     {visible.map(({at,value},slot)=>
-     <b key={at} data-current={slot===index} data-zero={value===0} style={{left:100*(slot+.5)/size+'%',width:76/size+'%',height:100*value/top+'%'}}/>
+     <b key={at} data-current={slot===index} data-muted={highlighted&&(slot<first||slot>last)} data-zero={value===0} style={{left:100*(slot+.5)/size+'%',width:76/size+'%',height:100*value/top+'%'}}/>
     )}
-    <div className="ci-mean" style={{bottom:100*mean/top+'%'}}/>
+    {highlighted&&<div className="ci-brush" aria-hidden="true"
+     style={{left:100*first/size+'%',width:100*(last-first+1)/size+'%'}}>
+     <i data-edge="start"/><i data-edge="end"/>
+    </div>}
+    <div className="ci-mean" style={{bottom:100*mean/top+'%',left:highlighted?100*first/size+'%':0,right:highlighted?100*(size-last-1)/size+'%':0}}/>
     <div className="ci-crosshair" style={{left:100*(index+.5)/size+'%'}}/>
     <div className="ci-ticks" data-dense={size>10||hourly&&size>4}>{Array.from({length:ticks},(_,i)=>{
      const slot=Math.round(i*(size-1)/Math.max(ticks-1,1));
@@ -175,17 +249,22 @@ function Trend({rate,hourly,timezone,currency}:{currency?:string;rate:Rate;hourl
  </section>;
 }
 
-export function UsageAnalysis({rows,hourly,timezone,gaps,partial,empty,apiMode,currency}:{
+export function UsageAnalysis({rows,summaryRows,selection,onSelect,hourly,timezone,gaps,partial,empty,apiMode,currency}:RangeProps&{
+ summaryRows:UsageRow[];
  apiMode:boolean;currency?:string;
  rows:UsageRow[];hourly:boolean;timezone:string;gaps?:number;partial?:boolean;empty:ReactNode;
 }) {
- const summary=useMemo(()=>summarize(rows,hourly,apiMode),[rows,hourly,apiMode]);
+ const overview=useMemo(()=>summarize(rows,hourly,apiMode),[rows,hourly,apiMode]);
+ const summary=useMemo(()=>summaryRows===rows?overview:summarize(summaryRows,hourly,apiMode),
+  [summaryRows,rows,overview,hourly,apiMode]);
  const [selected,setMetric]=useState<Metric>('amount');
  if (!rows.length) return <p className="ci-muted">{empty}</p>;
  const {rates,totals,incomplete}=summary;
  const rate=rates.find(item=>item.key===selected)??rates[0];
- if (!rate) return <p className="ci-no-chart">此范围暂无可统计的用量数据</p>;
+ if (!rate) return <p className="ci-no-chart">此范围暂无可统计的用量数据
+  {selection&&<button className="ci-button" onClick={()=>onSelect(null)}>清除选区</button>}</p>;
  const metric=rate.key;
+ const fullRate=overview.rates.find(item=>item.key===metric)!;
  const hasPartial=rates.some(({key})=>incomplete.has(key));
  const hasGaps=!apiMode&&!!gaps;
  return <div className="ci-analysis" data-metric={metric}>
@@ -199,11 +278,12 @@ export function UsageAnalysis({rows,hourly,timezone,gaps,partial,empty,apiMode,c
   {(partial||hasPartial||hasGaps||summary.undated)&&<div className="ci-muted" role="status">
    {partial&&'报表不完整。'}{hasPartial&&'部分指标缺失，* 仅统计已知用量。'}{hasGaps&&'部分额度时段未覆盖。'}{summary.undated&&'已排除时间未知的记录。'}
   </div>}
-  <Trend key={[metric,hourly,rate.points[0]?.at,rate.points.at(-1)?.at].join('-')} rate={rate} currency={currency} hourly={hourly} timezone={timezone}/>
+  <Trend selection={selection} onSelect={onSelect} overview={fullRate}
+   key={[metric,hourly,fullRate.points[0]?.at,fullRate.points.at(-1)?.at].join('-')} rate={rate} currency={currency} hourly={hourly} timezone={timezone}/>
   <div className="ci-rankings">
    <Ranking currency={currency} title="项目占比" entries={summary.projects} metric={metric} total={totals[metric]}/>
    <Ranking currency={currency} title="模型占比" entries={summary.models} metric={metric} total={totals[metric]}/>
   </div>
-  <p className="ci-muted">按 {timezone} 统计。横轴和统计只包含有读数的{hourly?'小时':'日期'}，含未结束时段。占比以筛选后该指标的已知总量为基数。{apiMode?'金额按 API 报表费率估算，实际扣费以钱包为准。':'金额按 API 费率估算，非实际账单。周额度按同期预估金额分摊，1 点为 1 个百分点。'}</p>
+  <p className="ci-muted">按 {timezone} 统计。横轴和统计只包含有读数的{hourly?'小时':'日期'}，含未结束时段。占比以{selection?'选区内':'筛选后'}该指标的已知总量为基数。{apiMode?'金额按 API 报表费率估算，实际扣费以钱包为准。':'金额按 API 费率估算，非实际账单。周额度按同期预估金额分摊，1 点为 1 个百分点。'}</p>
  </div>;
 }

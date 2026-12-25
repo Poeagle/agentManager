@@ -505,3 +505,43 @@ it('pages project and model rankings in centered dialogs without changing the si
   }
  } finally {view.unmount();client.clear();}
 });
+
+it('links a brushed time range to measured periods, account totals and shares across sparse metrics',async()=>{
+ const item=(day:string,name:string,amount:number,cached:number)=>{
+  const metrics={estimated_usd:amount,tokens:{total_tokens:amount*10,input_tokens:100,cached_input_tokens:cached}};
+  return {date:'2026-11-'+day,cwd:'/'+name,...metrics,models:[{model:name+'-model',...metrics}]};
+ };
+ const rows=[item('01','Before',100,0),item('03','Alpha',12,90),item('04','Beta',6,30),item('07','Alpha',2,60),item('08','After',40,20)];
+ const quota_hours=[{hour:'2026-11-03T01:00:00Z',quota:3},{hour:'2026-11-07T01:00:00Z',quota:1}];
+ vi.mocked(fetchJSON).mockImplementation(async url=>String(url).includes('/insights')
+  ?{usage:{rows,quota_hours,timezone:'UTC'}}:{account:{},resets:null});
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ const view=render(<QueryClientProvider client={client}><CodexAccountInsights id="brush" name="Fixture"/></QueryClientProvider>);
+ try {
+  fireEvent.click(screen.getByRole('button',{name:'用量分析'}));
+  const slider=await screen.findByRole('slider');
+  fireEvent.keyDown(slider,{key:'End'});
+  fireEvent.keyDown(slider,{key:'ArrowLeft'});
+  fireEvent.keyDown(slider,{key:'ArrowLeft',shiftKey:true});
+  fireEvent.keyDown(slider,{key:'ArrowLeft',shiftKey:true});
+  expect(slider).toHaveAttribute('aria-valuemax','5');
+  expect(screen.getByRole('button',{name:/预估金额/})).toHaveTextContent('$20.00日均 $6.67');
+  expect(screen.getByRole('button',{name:/分摊额度/})).toHaveTextContent('4 点日均 2 点');
+  expect(screen.getByRole('button',{name:/Token 总量/})).toHaveTextContent('200日均 66.67');
+  expect(screen.getByRole('group',{name:'Token 用量'})).toHaveTextContent('总量 200.00 (20.00)');
+  expect(screen.getByLabelText('缓存率 60.00%')).toBeVisible();
+  expect(screen.getByRole('region',{name:'消耗趋势'})).toHaveTextContent('峰值 $12.00 · 2026-11-03');
+  expect(screen.getByRole('region',{name:'项目占比'})).toHaveTextContent('70.0%');
+  expect(screen.getByRole('region',{name:'模型占比'})).not.toHaveTextContent('Before');
+  fireEvent.click(screen.getByRole('button',{name:/分摊额度/}));
+  expect(screen.getByRole('region',{name:'模型占比'})).toHaveTextContent('Alpha-model4 点100.0%');
+  expect(screen.getByRole('region',{name:'消耗趋势'})).toHaveTextContent('均值 2 点 · 2 天');
+  fireEvent.keyDown(screen.getByRole('slider'),{key:'Escape'});
+  expect(screen.getByRole('button',{name:/预估金额/})).toHaveTextContent('$160.00');
+  fireEvent.keyDown(screen.getByRole('slider'),{key:'Enter'});
+  expect(screen.getByRole('button',{name:/预估金额/})).toHaveTextContent('$2.00');
+  fireEvent.change(screen.getByLabelText('搜索项目或目录'),{target:{value:'Alpha'}});
+  expect(screen.queryByRole('button',{name:'清除选区'})).toBeNull();
+  expect(screen.getByRole('button',{name:/预估金额/})).toHaveTextContent('$14.00');
+ } finally {view.unmount();client.clear();}
+});

@@ -10,7 +10,7 @@ import {TableFrame,TableStateRow,TableHeaders} from './table/DataTable';
 import {TablePagination,tablePageCount,tablePageRows,useTablePagination,type TablePageSize} from './table/TablePagination';
 import {aggregateMetrics,dimensionLabels,type ApiCost,type Metrics,type UsageRow as Row,type Dimension,type UsageGroup} from './codex-usage-groups';
 import {useUsageTable} from './use-usage-table';
-import {usageDateRange,usageRangeLabel} from './usage-date-range';
+import {usageDateRange,usageRangeLabel,usageTimestamp,type UsageSelection} from './usage-date-range';
 import {allocateUsagePeriods} from './usage-period-allocation';
 import {ProviderDiagnostics, type ProviderPage} from './ProviderDiagnostics';
 export type UsageRebuild={state:'running'|'completed'|'failed';error?:string};
@@ -85,6 +85,18 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
  const filteredRows=useMemo(()=>{const dated=datedRows;const hours=(data?.quota_hours||[]).filter(h=>(!reportRange.from||h.hour.slice(0,10)>=reportRange.from)&&(!reportRange.to||h.hour.slice(0,10)<=reportRange.to));const allocated=!apiMode&&(data?.quota_hours||dimension==='total')?allocateUsagePeriods(dated,hours,dimension):dated;return allocated.filter(r=>!search||`${r.cwd} ${r.project_name||''}`.toLowerCase().includes(search.toLowerCase()));},[data,datedRows,reportRange,search,apiMode,dimension]);
  const local=useUsageTable(filteredRows,dimension,datedRows,reportRange,!analysis);
  const {rows,amountTotals}=local;
+ // A brush narrows the analysis only, after allocation and the report filters.
+ const scope=JSON.stringify([path,analysis,chartInterval,timezone,from,to,search]);
+ const [brush,setBrush]=useState<(UsageSelection&{scope:string})|null>(null);
+ if (brush&&brush.scope!==scope) setBrush(null);
+ const selection=brush?.scope===scope?brush:null;
+ function selectRange(next:UsageSelection|null) {
+  if (next?.from!==selection?.from||next?.to!==selection?.to) setBrush(next&&{...next,scope});
+ }
+ const stamps=useMemo(()=>analysis?rows.map(row=>usageTimestamp(row,hourly)):[],[analysis,rows,hourly]);
+ const summaryRows=useMemo(()=>selection
+  ?rows.filter((_,index)=>stamps[index]>=selection.from&&stamps[index]<=selection.to)
+  :rows,[rows,stamps,selection]);
  const model=live?remote.table:local.table;
  const table={...model,
    toggleSort(key:string){setPage(0);model.toggleSort(key);},
@@ -102,13 +114,14 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
    setPage(next:number){setVersion(data?.version??'');setPage(next);setExpansion({});},
    setPageSize(size:TablePageSize){pagination.setPageSize(size);setExpansion({});},
  };
- const input=sum(rows,'input_tokens'),cached=sum(rows,'cached_input_tokens'),cacheRate=input!==null&&input>0&&cached!==null&&cached<=input?cached/input*100:null;
+ const input=sum(summaryRows,'input_tokens'),cached=sum(summaryRows,'cached_input_tokens'),cacheRate=input!==null&&input>0&&cached!==null&&cached<=input?cached/input*100:null;
  const incompletePricing=!!data?.rows.some(row=>row.models?.length?row.models.some(model=>model.estimated_usd==null||!!model.usd_coverage&&model.usd_coverage.covered<model.usd_coverage.total):row.estimated_usd==null||!!row.usd_coverage&&row.usd_coverage.covered<row.usd_coverage.total);
  const summaryMetrics=useMemo(()=>{
-  const metrics=tokenMetrics(aggregateMetrics(rows),apiMode,currency);
+  const metrics=tokenMetrics(aggregateMetrics(summaryRows),apiMode,currency);
   return [5,0,1,3,4].map((index,i)=>({...metrics[index],label:['总量','输入','缓存','推理','输出'][i]}));
- },[rows,apiMode,currency]);
- const rangeTotal=estimatedMoney(datedRows),byPeriod=['hour','day','week','month','total'].includes(dimension);
+ },[summaryRows,apiMode,currency]);
+ const rangeTotal=useMemo(()=>analysis?null:estimatedMoney(datedRows),[analysis,datedRows]);
+ const byPeriod=['hour','day','week','month','total'].includes(dimension);
  const narrow=useSyncExternalStore(subscribeWidth,isNarrow,()=>false);
  const columns=table.columns.filter(column=>!apiMode||!['cost','share'].includes(column.key));
  if (narrow&&!live) {
@@ -132,7 +145,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
    if(!end)return;
    const start=new Date(end+'T00:00:00Z');
    start.setUTCDate(start.getUTCDate()-days+1);
-   setFrom(start.toISOString().slice(0,10));setTo(end);setPage(0);
+   setBrush(null);setFrom(start.toISOString().slice(0,10));setTo(end);setPage(0);
   }
   const empty=usage.isPending?'正在读取缓存…':usage.isError?<span role="alert">读取用量报表失败。<button className="ci-button ml-2" onClick={()=>refresh()}>重试</button></span>:reportError??(data?.report_pending?'后台报表生成后自动显示':'所选范围暂无用量记录');
   return <section aria-label={analysis?'用量分析':'每日项目用量'} className="ci-section">
@@ -143,7 +156,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
      <label className="ci-search"><Search size={14} aria-hidden="true"/><input aria-label="搜索项目或目录" placeholder="搜索项目名称或工作目录" value={search} onChange={e=>{setSearch(e.target.value);setPage(0);}}/></label>
      {analysis&&[7,30].map(days=><button key={days} className="ci-button" disabled={!data?.rows.length} title="截至报表最后有记录的日期" onClick={()=>recent(days)}>近 {days} 天</button>)}
      <label className="ci-dates">日期 <input type="date" aria-label="开始日期" value={from} onChange={e=>{setFrom(e.target.value);setPage(0);}}/>—<input type="date" aria-label="结束日期" value={to} onChange={e=>{setTo(e.target.value);setPage(0);}}/></label>
-     <button className="ci-button" onClick={()=>{table.reset();setSearch('');setFrom('');setTo('');setPage(0);}}>清除全部</button>
+     <button className="ci-button" onClick={()=>{table.reset();setBrush(null);setSearch('');setFrom('');setTo('');setPage(0);}}>清除全部</button>
      {!analysis&&<><button className="ci-button" onClick={()=>setExpansion(Object.fromEntries(treeKeys(shown).map(key=>[key,true])))}>展开本页</button><button className="ci-button" onClick={()=>setExpansion(Object.fromEntries(treeKeys(groups).map(key=>[key,false])))}>收起全部</button>
       {actions}</>}
     </div>
@@ -170,7 +183,8 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
     {rows.some(row=>!row.models?.length)&&<p className="ci-notice" role="status">部分项目的模型明细未返回，请刷新；若仍未恢复，请检查后台服务版本。</p>}
     {analysis?<>
       {Object.keys(table.filters).length>0&&<p className="ci-muted">已应用明细表列筛选</p>}
-      <UsageAnalysis apiMode={apiMode} currency={apiMode?currency:'USD'} rows={rows} hourly={hourly} timezone={timezone} gaps={data?.quota_range?.gaps} partial={data?.partial} empty={empty}/>
+      <UsageAnalysis selection={selection} onSelect={selectRange} summaryRows={summaryRows}
+       apiMode={apiMode} currency={apiMode?currency:'USD'} rows={rows} hourly={hourly} timezone={timezone} gaps={data?.quota_range?.gaps} partial={data?.partial} empty={empty}/>
     </>:<>
     <TableFrame label="用量统计" className="ci-table-scroll ci-usage-table-scroll" tableClassName={`ci-table ci-usage-table${apiMode?' ci-usage-table-api':''}`} columns={usageColumns} header={<TableHeaders model={displayTable}/>} pagination={false}
       footer={<div className="ci-pagination"><span>{live?`${numeric(data?.summary?.tokens.total_tokens)} Token`:`${new Set(rows.map(row=>JSON.stringify([row.date,row.cwd]))).size} 条日期｜项目记录`}</span>
