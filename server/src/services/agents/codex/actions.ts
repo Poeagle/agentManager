@@ -1,3 +1,4 @@
+import {realpathSync} from 'node:fs';
 import {forgetFreshCodexConversation,reserveFresh,takeFresh,type StartParams} from './fresh-reservation.js';
 import {submissionFailure,AgentAccountHandoffError,AgentSubmissionError} from '../submission.js';
 import {runInCodexEngine,engineForProvider,currentCodexEngine,type CodexEngine} from './engine-context.js';
@@ -22,7 +23,7 @@ export async function compactCodexConversation(threadId:string) {
 
 async function withFreshPlan<T>(threadId:string,cwd:string,preference:ModelPreference|undefined,
   environmentEngine:CodexEngine|undefined,toolEnvironment:Record<string,string>|undefined,
-  prepare:(request:CodexRequest,params:StartParams)=>Promise<T>,background=false) {
+  prepare:(request:CodexRequest,params:StartParams)=>Promise<T>,background=false,moving=false) {
   return withCodexConnection(async request=>{
     const current=await request('thread/read',{threadId});
     if(background&&(current.thread?.id!==threadId||current.thread.status?.type==='notLoaded'))throw Error('源会话未加载');
@@ -58,9 +59,9 @@ async function withFreshPlan<T>(threadId:string,cwd:string,preference:ModelPrefe
     const params:StartParams={
       cwd,model:chosen?.model||current.thread.model,modelProvider:chosen?.provider||current.thread.modelProvider,
       approvalPolicy:settings.approvalPolicy,sandbox,...settings.approvalsReviewer?{approvalsReviewer:settings.approvalsReviewer}:{},...serviceTier?{serviceTier}:{},
-      ...(settings.runtimeWorkspaceRoots?{runtimeWorkspaceRoots:settings.runtimeWorkspaceRoots}:{}),
+      ...(!moving && settings.runtimeWorkspaceRoots?{runtimeWorkspaceRoots:settings.runtimeWorkspaceRoots}:{}),
       config:{...codexPlatformToolConfig(toolEnvironment),...(effort?{model_reasoning_effort:effort}:{}),
-        ...(sandbox==='workspace-write'?{sandbox_workspace_write:{writable_roots:settings.sandbox.writableRoots||[],network_access:settings.sandbox.networkAccess===true,exclude_tmpdir_env_var:settings.sandbox.excludeTmpdirEnvVar===true,exclude_slash_tmp:settings.sandbox.excludeSlashTmp===true}}:{})},
+        ...(sandbox==='workspace-write'?{sandbox_workspace_write:{writable_roots:moving?[]:settings.sandbox.writableRoots||[],network_access:settings.sandbox.networkAccess===true,exclude_tmpdir_env_var:settings.sandbox.excludeTmpdirEnvVar===true,exclude_slash_tmp:settings.sandbox.excludeSlashTmp===true}}:{})},
     };
     const create=(target:CodexRequest)=>prepare(target,params);
     // Source and target often share an engine. Reuse the existing initialized
@@ -75,11 +76,12 @@ export function warmFreshCodexConversation(threadId:string,cwd:string,tools:Reco
 }
 
 /** Persist and verify the new thread before the old binding may be stopped. */
-export async function prepareFreshCodexConversation(threadId:string,cwd:string,preference?:ModelPreference,environmentEngine?:CodexEngine,toolEnvironment?:Record<string,string>,skillInstructions?:string) {
+export async function prepareFreshCodexConversation(threadId:string,cwd:string,preference?:ModelPreference,environmentEngine?:CodexEngine,toolEnvironment?:Record<string,string>,skillInstructions?:string,projectMoveBrief?:string) {
   const started=performance.now();
   return withFreshPlan(threadId,cwd,preference,environmentEngine,toolEnvironment,async(target,params)=>{
     const prepared=performance.now();
-    const warm=environmentEngine?undefined:await takeFresh(threadId,target,params);
+    // Source-specific roots and prewarmed threads cannot cross project boundaries.
+    const warm=environmentEngine||projectMoveBrief!==undefined?undefined:await takeFresh(threadId,target,params);
     const result=warm?{thread:{id:warm}}:await target('thread/start',params).catch(error=>{
       if(error instanceof CodexRpcError){
         if(error.handoffReason)throw new AgentAccountHandoffError(error.handoffReason,error.message);
@@ -92,7 +94,15 @@ export async function prepareFreshCodexConversation(threadId:string,cwd:string,p
       throw new AgentSubmissionError('新原生会话是否创建尚未确认，原会话已保留','unknown');
     try {
       const ready=performance.now();
-      await persistIdleCodexThread(target,id,undefined,skillInstructions,settings=>{
+      await persistIdleCodexThread(target,id,projectMoveBrief,skillInstructions,settings=>{
+        const actualCwd = settings.cwd ?? settings.thread.cwd;
+        if (projectMoveBrief !== undefined && actualCwd !== cwd) {
+          try {
+            if (typeof actualCwd !== 'string' || realpathSync(actualCwd) !== realpathSync(cwd)) throw Error();
+          } catch {
+            throw Error('目标工作目录校验失败，原会话已保留');
+          }
+        }
         const model=settings.model??settings.thread.model;
         const provider=settings.modelProvider??settings.thread.modelProvider;
         const effort=settings.reasoningEffort??settings.thread.reasoningEffort;
@@ -113,7 +123,7 @@ export async function prepareFreshCodexConversation(threadId:string,cwd:string,p
       catch{throw new AgentSubmissionError('新原生会话清理尚未确认，原会话已保留','unknown');}
       throw error;
     }
-  });
+  },false,projectMoveBrief!==undefined);
 }
 
 /** Stop old background shells and release our subscription. Native app-server

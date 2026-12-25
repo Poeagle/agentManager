@@ -13,6 +13,7 @@ import { workspaceTools, workspaceToolFor, type WorkspaceTool } from './lib/work
 import { droppedFiles, isFileDrag, type FileUploadRequest } from './lib/file-upload';
 import { featureAllowed, hasPermission, usePermissions } from './lib/permissions';
 import type { PlatformSection } from './components/PlatformCenter';
+import { MoveAgentsDialog, type AgentMove } from './components/MoveAgentsDialog';
 import { ConfirmModal } from './components/ConfirmModal';
 import { CloseTabModal } from './components/CloseTabModal';
 import { ChannelNavigation } from './components/ChannelNavigation';
@@ -221,6 +222,12 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   });
   const [projectOrder, setProjectOrder] = useState<string[]>(() => normalizeOrder(savedState?.projectOrder));
   const initialAppStateRef = useRef({ activeTab: activeTabState, projectTabs: projectTabsState, projectOrder, lastProjectId });
+  const [draggingAgents,setDraggingAgents] = useState<AgentMove|null>(null);
+  const [agentMove,setAgentMove] = useState<AgentMove|null>(null);
+  const dragAgents = useCallback((move:AgentMove|null)=>{
+    setDraggingAgents(move);
+    setProjectTabDropTargetId(null);
+  },[]);
   const [draggingProjectTabId, setDraggingProjectTabId] = useState<string | null>(null);
   const [projectTabDropTargetId, setProjectTabDropTargetId] = useState<string | null>(null);
 
@@ -938,14 +945,18 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                       className="workspace-tab workspace-project-row group"
                       data-active={isActive}
                       onDragOver={(event) => {
-                        if (!draggingProjectTabId || draggingProjectTabId === tab.projectId) return;
+                        const source = draggingAgents?.source ?? draggingProjectTabId;
+                        if (!source || source === tab.projectId) return;
                         event.preventDefault();
                         event.dataTransfer.dropEffect = 'move';
                         setProjectTabDropTargetId(tab.projectId);
                       }}
                       onDrop={(event) => {
                         event.preventDefault();
-                        reorderProjectTabs(tab.projectId);
+                        if (draggingAgents && draggingAgents.source!==tab.projectId) {
+                          setAgentMove({...draggingAgents,target:tab.projectId});
+                          setDraggingAgents(null);
+                        } else reorderProjectTabs(tab.projectId);
                         setDraggingProjectTabId(null);
                         setProjectTabDropTargetId(null);
                       }}
@@ -1142,6 +1153,8 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                     fileTreeReveal={fileTreeReveal?.projectId === tab.projectId ? fileTreeReveal.key : undefined}
                     workspaceUpload={workspaceUpload?.projectId === tab.projectId ? workspaceUpload.request : undefined}
                     onOpenWorkspaceFiles={project?.owner_id === authUser.id ? openWorkspaceFiles : undefined}
+                    onDragAgents={authUser.role==='admin' ? dragAgents : undefined}
+                    onMoveAgents={authUser.role==='admin' ? setAgentMove : undefined}
                     onSessionTabsChanged={searchOnly ? undefined : handleSessionTabsChanged}
                     toolbarHost={isActive ? projectToolbarHost : null}
                     sessionSwitcherHost={isActive ? sessionSwitcherHost : null}
@@ -1191,6 +1204,16 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
         {deleteChannelChat.error && <p role="alert" className="mt-2 text-xs text-[var(--error)]">{deleteChannelChat.error.message}</p>}
       </ConfirmModal>}
 
+      {agentMove && <MoveAgentsDialog move={agentMove} projects={projects} onClose={()=>setAgentMove(null)}
+        onFinish={async (last,target)=>{
+          const refresh = [['sessions'],['project-sessions',agentMove.source],WORKSPACE_STATE_QUERY_KEY];
+          refresh.push(['project-sessions',target]);
+          await Promise.all(refresh.map(queryKey=>queryClient.invalidateQueries({queryKey})));
+          if (last?.project_id) {
+            setProjectExpanded(last.project_id,true);
+            openWorkspaceSession(last);
+          }
+        }}/>}
       {confirmClose && (
         <CloseTabModal
           label={projectTabs.find((t) => t.projectId === confirmClose.projectId)?.projectName || 'Project'}

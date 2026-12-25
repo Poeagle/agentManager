@@ -87,7 +87,9 @@ export async function platformApi(app: FastifyInstance, userId: string, method: 
   }
   const cookie = expectedEndpoint ? null : createAuthSession(userId,{ip:null,userAgent:null,kind:'internal'});
   try {
-    const response = await platformInvocationRoute.run(expectedEndpoint ? { endpoint: expectedEndpoint, userId } : undefined, () => app.inject({ method: method as 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url,
+    // Fastify inject returns a lazy thenable. Start it inside the delegated
+    // identity scope even when the caller runs in a Promise microtask.
+    const response = await platformInvocationRoute.run(expectedEndpoint ? { endpoint: expectedEndpoint, userId } : undefined, async () => await app.inject({ method: method as 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url,
       headers: { ...(cookie && { cookie: `${sessionCookieName()}=${cookie}` }), ...(body === null && { 'content-type': 'application/json' }) },
       ...(body === undefined ? {} : { payload: body === null ? 'null' : body }) }));
     if (response.statusCode >= 400) {

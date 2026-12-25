@@ -28,7 +28,7 @@ beforeEach(async()=>{
    // Simulate a mixed catalog: explicit engine allowlists must scope it.
    if(m.method==='model/list')result={data:['a-model','b-model'].map(model=>({model,displayName:model,supportedReasoningEfforts:[{reasoningEffort:'high'}],defaultReasoningEffort:'high'}))};
    if(m.method==='thread/read')result={thread};
-   if(m.method==='thread/resume'){if(writerLocked){ws.send(JSON.stringify({id:m.id,error:{message:'thread already has an active writer'}}));return;}loaded=true;if(m.params.model)model=m.params.model;result={thread:{...thread,status:{type:'idle'},model:provider==='provider-a'?model:'b-model'},approvalPolicy:'on-request',sandbox:{type:'readOnly',networkAccess:false}};}
+   if(m.method==='thread/resume'){if(writerLocked){ws.send(JSON.stringify({id:m.id,error:{message:'thread already has an active writer'}}));return;}loaded=true;if(m.params.model)model=m.params.model;result={cwd:'/target',runtimeWorkspaceRoots:['/source'],thread:{...thread,status:{type:'idle'},model:provider==='provider-a'?model:'b-model'},approvalPolicy:'on-request',sandbox:{type:'readOnly',networkAccess:false}};}
    if(m.method==='thread/settings/update')model=m.params.model;
    if(m.method==='thread/start')result={thread:{...thread,id:fresh,model:m.params.model}};
    ws.send(JSON.stringify({id:m.id,result}));
@@ -37,6 +37,16 @@ beforeEach(async()=>{
  }
 });
 afterEach(async()=>{for(const wss of sockets){for(const ws of wss.clients)ws.terminate();await new Promise<void>(r=>wss.close(()=>r()));}for(const server of servers)await new Promise<void>(r=>server.close(()=>r()));vi.unstubAllEnvs();rmSync(dir,{recursive:true,force:true});});
+it('creates a project handoff in the target directory without inheriting source roots or starting a turn',async()=>{
+ await prepareFreshCodexConversation(native,'/target',undefined,undefined,undefined,'target skills','past answer');
+ const start=calls.find(c=>c.method==='thread/start')!.params;
+ expect(start.cwd).toBe('/target');
+ expect(start.runtimeWorkspaceRoots).toBeUndefined();
+ expect(JSON.stringify(calls.find(c=>c.method==='thread/inject_items')!.params)).toContain('past answer');
+ expect(calls.some(c=>c.method==='turn/start')).toBe(false);
+ await expect(prepareFreshCodexConversation(native,'/different',undefined,undefined,undefined,undefined,'past answer')).rejects.toThrow('目标工作目录');
+ expect(calls.at(-1)?.method).toBe('thread/archive');
+});
 it('keeps conversation model choices and validation within its current engine',async()=>{
  const result=await inCodexThread(native,()=>readConversationControls(native,true,true));
  expect(result.models.map(m=>m.model)).toEqual(['a-model']);

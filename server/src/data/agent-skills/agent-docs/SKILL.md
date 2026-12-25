@@ -22,6 +22,7 @@ description: Use Agents tools for agents, Codex accounts, collaboration, history
 | 多项任务集中验收 | [开批、派工、封批](references/batches.md) | `agents.read_batch` 逐项查结果和未完成项 |
 | 创建、停止或关闭 agent | [生命周期](references/lifecycle.md) | 分别确认首条任务、轮次停止或历史保留状态 |
 | 切换 Codex 账号或调整模型 | `agents.switch_environment` 或 `agents.update_controls`。[配置与换号](references/allocation.md) | 读回绑定和生效设置，换号核对历史连续性 |
+| 跨项目移动 agent | 搜索「跨项目移动 agent」，核对目标项目和当前原生标识。[移动与验收](references/engine.md#移动到项目) |
 | 切换 Engine | 搜索「切换 Engine」，按用户选择[迁移历史](references/engine.md) | 核对目标引擎、模型和对话 |
 | 查询渠道、发消息到 QQ 私聊或接续企微通知 | [渠道发信与回执](references/channels.md) | 项目 agent 无法主动直发 QQ，已有回复和通知查投递回执 |
 | 管理定时任务、程序调用平台 API 与 AI 多阶段编排 | `scheduled_tasks.create / update / runs`。[选择方式与检查配置](references/scheduled-tasks.md) · [程序授权](references/program-api.md) · [编排](references/workflow.md) · [核对运行](references/run-results.md) | 默认绑定发消息的 agent，核对目标与时区、实际轮次和最终答复或程序结果 |

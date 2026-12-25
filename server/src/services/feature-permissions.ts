@@ -120,7 +120,7 @@ export function featureRequirement(method: string, path: string) {
   if (family === 'git' && ['push','create-repo'].includes(action)) features.push('git_push');
   if (family === 'sessions') {
     if ((!action && method === 'POST') || ['adopt','resume-claude','recover-terminals'].includes(action) ||
-      ['resume','new-conversation','reload','engine'].includes(sub)) features.push('session_create');
+      ['resume','new-conversation','reload','engine','move-project'].includes(sub)) features.push('session_create');
     if (['controls','environments','environment','engine-models','engine'].includes(sub)) features.push('session_controls');
     if (sub === 'access') {
       features.push('session_access');

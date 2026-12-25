@@ -2789,7 +2789,7 @@ export function SessionConversation({
     )}
     {!loading && !holding && canRead && !programRows.length && !messages.length && (imported || !archive.items.length) && !channelMessages?.length && (
       <div className="session-chat-empty">
-        {imported ? <p>已从 {imported.source_label} 切换到 {controls?.agent?.label}，{imported.history_bytes
+        {imported ? <p>来源为 {imported.source_label}，{imported.history_bytes
           ? `已带入${imported.mode==='full'?'完整':'简要'}历史。` : '当前会话为空。'}</p> : <>
         <p>这里显示你的消息、Agent 的进展说明和回答。</p>
         <p>

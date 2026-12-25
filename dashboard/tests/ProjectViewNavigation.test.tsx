@@ -3,7 +3,8 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProjectView } from '../src/components/ProjectView';
-import { api, type Session } from '../src/lib/api';
+import { MoveAgentsDialog } from '../src/components/MoveAgentsDialog';
+import { api, ApiError, type Project, type Session } from '../src/lib/api';
 import { useStreamStore } from '../src/lib/websocket';
 import { sessionAgent } from '../src/lib/agents';
 
@@ -38,6 +39,23 @@ beforeEach(() => {
 });
 
 describe('project workspace navigation', () => {
+  it('continues after one blocked move and reports uncertain delivery without retrying',async()=>{
+    const moved={...oldSession,project_id:'target'};
+    const finish=vi.fn(async()=>{});
+    const call=vi.spyOn(api.sessions,'moveProject')
+      .mockRejectedValueOnce(new ApiError('任务正在运行',409))
+      .mockResolvedValueOnce({session:moved})
+      .mockRejectedValueOnce(new TypeError('offline'));
+    try {
+      render(<MoveAgentsDialog move={{source:'p1',target:'target',items:['A','B','C'].map(id=>({id,label:id,native:id}))}}
+        projects={[{id:'target',name:'目标',path:'/work'} as Project]} onFinish={finish} onClose={()=>{}}/>);
+      await userEvent.click(screen.getByText('确认移动'));
+      expect(await screen.findByRole('alert')).toHaveTextContent('A · 任务正在运行');
+      expect(screen.getByRole('alert')).toHaveTextContent('C · 结果待确认');
+      expect(call.mock.calls.map(args=>args[0])).toEqual(['A','B','C']);
+      expect(finish).toHaveBeenCalledWith(moved,'target');
+    }finally{call.mockRestore();}
+  });
   it.each(['expansion', 'search'])('loads native children for preview branches and discovers the rest on %s', async mode => {
     const agent = sessionAgent(oldSession);
     const sessions = Array.from({ length: 30 }, (_, i) => ({

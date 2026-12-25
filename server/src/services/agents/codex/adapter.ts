@@ -224,7 +224,18 @@ export const codexAdapter: AgentAdapter = {
             return prepare();
         },
         compact: async (context) => inCodexThread(requireNative(context),async()=>(await import('./actions.js')).compactCodexConversation(requireNative(context))),
-        prepareFresh: async (context, preference) => inCodexThread(requireNative(context),async()=>(await import('./actions.js')).prepareFreshCodexConversation(requireNative(context), context.projectPath!, preference,undefined,context.platformToolEnvironment,context.platformSkillInstructions)),
+        prepareFresh: async (context, preference) => {
+            if (context.projectMoveBrief !== undefined && context.session.agent_environment_id) {
+                const target = getCodexEnvironment(context.session.agent_environment_id);
+                if (target.kind === 'account') {
+                    const {environmentConnection} = await import('./environments.js');
+                    await (await import('./account-transport.js')).checkAccountProject(environmentConnection(target),context.projectPath!);
+                }
+            }
+            return inCodexThread(requireNative(context),async()=>(await import('./actions.js')).prepareFreshCodexConversation(
+                requireNative(context),context.projectPath!,preference,undefined,context.platformToolEnvironment,
+                context.platformSkillInstructions,context.projectMoveBrief));
+        },
         prepareFreshInEnvironment: async (context, environmentId, preference) => {
             const environments=await import('./environments.js');
             const target=environments.getCodexEnvironment(environmentId);

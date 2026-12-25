@@ -271,7 +271,7 @@ export const claudeAdapter: AgentDefinition = {
     prepareFresh: async (context,preference) => {
       if(!context.projectPath)throw Error("Claude managed session is missing project context");
       if(!preference){
-        const current=await (await import('./controls.js')).readClaudeControls(context);
+        const current=await (await import('./controls.js')).readClaudeControls({...context,projectPath:context.sourceProjectPath ?? context.projectPath});
         if(!current.model)throw Error('无法确认当前模型，请选择新会话模型');
         preference={model:current.model,effort:''};
       }
@@ -279,7 +279,7 @@ export const claudeAdapter: AgentDefinition = {
       let provider=(await import("./providers.js")).claudeRuntimeProvider(context.session,context.environmentAccess);
       if(!provider&&!context.session.agent_environment_id)provider=(await import("./providers.js")).claudeNativeRuntimeProvider(context.environmentAccess);
       const runtime=(await import("./sdk-runtime.js")).ensureClaudeRuntime(nativeId,context.projectPath,undefined,
-        provider?{model:runtimeModel(provider,preference),effort:""}:preference,false,provider,context.platformToolEnvironment,context.platformSkillDirectories,context.platformToolInstructions);
+        provider?{model:runtimeModel(provider,preference),effort:""}:preference,false,provider,context.platformToolEnvironment,context.platformSkillDirectories,context.platformToolInstructions,undefined,context.projectMoveBrief);
       if(preference)
         (await import("./controls.js")).saveClaudeSessionModelPreference(
           {...context,nativeId},

@@ -149,6 +149,121 @@ describe('fresh conversation in the same agent',()=>{
    environment_id:'claude-provider:_codex_gateway',model_id:'existing-model',
   })).toMatchObject({preference:{model:'existing-model'}});
  });
+ it('moves a Claude agent with the original model and public brief in the target runtime',async()=>{
+  const owner=createUser({username:'move-claude',password:'password1',role:'admin'});
+  const db=getDb(),target=join(historyDir,'claude-target');
+  mkdirSync(target);
+  db.prepare("INSERT INTO projects(id,name,path) VALUES('target','Target',?)").run(target);
+  db.prepare("UPDATE sessions SET cli_type='claude',codex_session_id=NULL,claude_session_id=?,created_by_user_id=? WHERE id='new-test'").run(native,owner.id);
+  const ts='2026-11-26T10:00:00Z';
+  writeFileSync(join(historyDir,native+'.jsonl'),[
+   {type:'user',uuid:'input',message:{role:'user',content:'检查键盘操作'}},
+   {type:'assistant',uuid:'answer',parentUuid:'input',message:{model:'sonnet',role:'assistant',id:'api-final',stop_reason:'end_turn',content:[{type:'text',text:'键盘操作通过'}]}},
+  ].map(row=>JSON.stringify({...row,timestamp:ts})).join('\n')+'\n');
+  const agent=getAgent('claude');
+  const ensure=vi.spyOn(claudeSdk,'ensureClaudeRuntime');
+  const spies=[
+   vi.spyOn(claudeArchive,'resolveClaudeDir').mockImplementation(path=>path===target ? target : historyDir),
+   vi.spyOn(agent.runtime,'read').mockResolvedValue({state:'idle'} as any),
+   vi.spyOn(agent.lifecycle,'preflight').mockResolvedValue(null),
+   vi.spyOn(agent.stream,'observe').mockReturnValue(Object.assign(()=>{}, {respond:()=>{}})),
+  ];
+  const app=Fastify();
+  app.addHook('onRequest',authHook);
+  try {
+   await app.register(sessionRoutes,{prefix:'/api'});
+   const response=await app.inject({method:'POST',url:'/api/sessions/new-test/move-project',
+    headers:{cookie:'agentmanager_session='+createAuthSession(owner.id)},
+    payload:{source_project_id:'new-project',target_project_id:'target',expected_native_id:native}});
+   expect(response.statusCode,response.body).toBe(200);
+   const args=ensure.mock.calls[0];
+   expect(args[1]).toBe(target);
+   expect(args[3]?.model).toBe('sonnet');
+   expect(args[10]).toContain('键盘操作通过');
+   expect(response.json().session).toMatchObject({project_id:'target',claude_session_id:args[0]});
+   expect(readFileSync(archivePath(),'utf8')).toContain('检查键盘操作');
+  }finally{
+   await app.close();
+   if(ensure.mock.calls.length)claudeSdk.releaseClaudeRuntime(ensure.mock.calls[0][0]);
+   ensure.mockRestore();
+   for(const spy of spies)spy.mockRestore();
+  }
+ });
+ it.each(['success','rollback','denied','busy','queued','shared','scheduled','stale','missing'])('moves a project agent with brief history: %s',async scenario=>{
+  const owner=createUser({username:'move-owner',password:'password1',role:'admin'});
+  const db=getDb(), target=join(historyDir,'target');
+  if(scenario!=='missing')mkdirSync(target);
+  db.prepare("INSERT INTO projects(id,name,path) VALUES('target','Target',?)").run(target);
+  db.prepare("UPDATE sessions SET created_by_user_id=?,agent_session_host='managed',agent_id='codex' WHERE id='new-test'").run(owner.id);
+  db.prepare("INSERT INTO user_ui_state(user_id,key,value) VALUES(?,'project:new-project',?)").run(owner.id,JSON.stringify({terminalInstances:[{id:'new-test',customLabel:'修表格'}]}));
+  if(scenario==='shared')db.prepare("INSERT INTO session_share_links(id,session_id,created_by,token_hash,permission,created_at,expires_at) VALUES('link','new-test',?,'fake','read',1,?)").run(owner.id,Date.now()+50000);
+  if(scenario==='scheduled')db.prepare("INSERT INTO scheduled_tasks(id,user_id,project_id,name,prompt,schedule_kind,schedule_value,target_type,target_session_id) VALUES('job',?,'new-project','test','test','daily','12:00','existing','new-test')").run(owner.id);
+  writeFileSync(rollout(native),codexRecord('event_msg',{type:'user_message',message:'Old prompt'})+
+    codexMessage('answer','final_answer','Old answer'));
+  const agent=getAgent('codex');
+  const spies=[
+   vi.spyOn(agent.runtime,'read').mockResolvedValue({state:scenario==='busy'?'running':'idle'} as any),
+   vi.spyOn(agent.input,'hasQueuedFollowUp').mockResolvedValue(scenario==='queued'),
+   vi.spyOn(agent.launch,'prepare').mockImplementation(async context=>{
+     if(context.projectPath===target && scenario==='rollback')throw Error('fixture failed activation');
+     return {nativeId:context.nativeId!,sessionHost:'managed'};
+   }),
+   vi.spyOn(agent.stream,'observe').mockReturnValue(Object.assign(()=>{}, {respond:()=>{}})),
+  ];
+  const app=Fastify();
+  app.addHook('onRequest',authHook);
+  try {
+   await app.register(sessionRoutes,{prefix:'/api'});
+   await app.register(agentDocsRoutes,{prefix:'/api'});
+   let initializing=0, premature=0, earlyTool=0;
+   const before=agentDocsLaunch(getSession('new-test')!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION;
+   const capabilities=(token:string)=>app.inject({url:'/api/agent-docs/capabilities',headers:{authorization:'Bearer '+token}});
+   if(scenario==='success')vi.mocked(prepareFreshCodexConversation).mockImplementationOnce(async (_id,_cwd,_model,_engine,env)=>{
+    const token=env!.AGENT_MANAGER_COLLABORATION_SESSION;
+    const handshake=await app.inject({method:'POST',url:'/api/agent-docs/mcp',
+     headers:{authorization:'Bearer '+token,accept:'application/json, text/event-stream'},
+     payload:{jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'move-fixture',version:'1'}}}});
+    initializing=handshake.statusCode;
+    premature=(await capabilities(token)).statusCode;
+    earlyTool=(await app.inject({method:'POST',url:'/api/agent-docs/mcp',
+     headers:{authorization:'Bearer '+token,accept:'application/json, text/event-stream'},
+     payload:{jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'agents',arguments:{action:'whoami'}}}})).statusCode;
+    return defaultFresh;
+   });
+   const actor=scenario==='denied'?createUser({username:'other-owner',password:'password1',role:'admin'}):owner;
+   const headers={cookie:'agentmanager_session='+createAuthSession(actor.id)};
+   const request={method:'POST' as const,url:'/api/sessions/new-test/move-project',headers,payload:{
+    source_project_id:'new-project',target_project_id:'target',expected_native_id:scenario==='stale'?'old':native,
+   }};
+   const response=await app.inject(request);
+   if(scenario!=='success'){
+    expect(response.statusCode,response.body).toBe(scenario==='denied'?403:409);
+    if(scenario==='rollback')expect(response.json().error).toContain('fixture failed activation');
+    else expect(prepareFreshCodexConversation).not.toHaveBeenCalled();
+    expect(getSession('new-test')).toMatchObject({project_id:'new-project',codex_session_id:native});
+    expect(readEngineHistory('new-test',defaultFresh)).toBeUndefined();
+    return;
+   }
+   expect(response.statusCode,response.body).toBe(200);
+   expect(response.json()).toMatchObject({previous_conversation_deletion:'pending',session:{
+    id:'new-test',project_id:'target',codex_session_id:defaultFresh,status:'running'}});
+   const args=vi.mocked(prepareFreshCodexConversation).mock.calls[0];
+   expect(initializing).toBe(200);
+   expect(premature).toBe(401);
+   expect(earlyTool).toBe(401);
+   expect((await capabilities(before)).statusCode).toBe(401);
+   expect((await capabilities(args[4]!.AGENT_MANAGER_COLLABORATION_SESSION)).json()).toMatchObject({project_id:'target'});
+   expect(args[1]).toBe(target);
+   expect(args[5]).toContain('"project_id":"target"');
+   expect(args[6]).toContain('Old prompt');
+   expect(readEngineHistory('new-test',defaultFresh)).toContain('Old answer');
+   expect(readFileSync(archivePath(),'utf8')).toContain('Old answer');
+   const tabs=(key:string)=>JSON.parse((db.prepare('SELECT value FROM user_ui_state WHERE user_id=? AND key=?').get(owner.id,'project:'+key) as {value:string}).value).terminalInstances;
+   expect(tabs('new-project')).toEqual([]);
+   expect(tabs('target')).toMatchObject([{id:'new-test',customLabel:'修表格'}]);
+   expect((await app.inject(request)).statusCode).toBe(409);
+  }finally{await app.close();for(const spy of spies)spy.mockRestore();}
+ });
  it.each(['full','brief','empty','rollback','denied','queued','stale','shared-codex-provider'])('transfers an idle agent across engines: %s',async scenario=>{
   const owner=createUser({username:'engine-owner',password:'password1',role:'admin'});
   const other=createUser({username:'engine-other',password:'password1',role:'admin'});

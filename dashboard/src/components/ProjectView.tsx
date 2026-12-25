@@ -2,6 +2,7 @@ import { ReadingToolButton } from './ReadingToolButton';
 import { useWorkspaceState } from '../lib/workspace-state';
 import { readNavigation, useWorkspaceSessionList } from '../lib/workspace-session-list';
 import {AgentIcon} from './AgentIcon';
+import type {AgentMove} from './MoveAgentsDialog';
 import {sessionAgent,agentNativeId,agentSupports} from '../lib/agents';
 import { lazy, Suspense, useState, useEffect, useCallback, useRef, useMemo, memo } from 'react';
 import { createPortal } from 'react-dom';
@@ -62,6 +63,8 @@ interface ProjectViewProps {
   fileToolbarHost?: HTMLElement | null;
   workspaceUpload?: FileUploadRequest;
   onOpenWorkspaceFiles?: (projectId: string) => void;
+  onDragAgents?: (move:AgentMove|null)=>void;
+  onMoveAgents?: (move:AgentMove)=>void;
   onSessionTabsChanged?: (projectId: string, ids: string[]) => void;
   sessionNavigationHost?: HTMLElement | null;
   sessionNavigationExpanded?: boolean;
@@ -196,7 +199,7 @@ function isLiveSessionStatus(status: string) {
 // handlers), so the shallow compare holds.
 export const ProjectView = memo(ProjectViewImpl);
 
-function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true, terminalsSuspended = false, focusSessionId, onFocusSessionHandled, configuredHarnessUrl = '', configuredHarnessModel, focusHarness, onFocusHarnessHandled, conversationTarget, notificationUnread, toolbarHost, sessionSwitcherHost, fileTreeReveal, workspaceMode, fileToolbarHost, workspaceUpload, onOpenWorkspaceFiles, onSessionTabsChanged, sessionNavigationHost, sessionNavigationExpanded, navigationFilter = '', navigationOnly, onActivateProject }: ProjectViewProps) {
+function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true, terminalsSuspended = false, focusSessionId, onFocusSessionHandled, configuredHarnessUrl = '', configuredHarnessModel, focusHarness, onFocusHarnessHandled, conversationTarget, notificationUnread, toolbarHost, sessionSwitcherHost, fileTreeReveal, workspaceMode, fileToolbarHost, workspaceUpload, onOpenWorkspaceFiles, onDragAgents, onMoveAgents, onSessionTabsChanged, sessionNavigationHost, sessionNavigationExpanded, navigationFilter = '', navigationOnly, onActivateProject }: ProjectViewProps) {
   const queryClient = useQueryClient();
   const sessionResume = useSessionResume(projectId);
   const [terminalConnectionVersions, setTerminalConnectionVersions] = useState<Record<string, number>>({});
@@ -384,6 +387,8 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   // cancel = Escape.
   const [editingTabId, setEditingTabId] = useState<string | null>(null);
   const [editingTabValue, setEditingTabValue] = useState('');
+  const [selectedAgents,setSelectedAgents] = useState<string[]>([]);
+  const selectionAnchor = useRef<string|null>(null);
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
   const [tabDropTargetId, setTabDropTargetId] = useState<string | null>(null);
   const [sharingTab,setSharingTab]=useState<{id:string;label:string}|null>(null);
@@ -546,12 +551,16 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
         targetUserId?: string;
         projectId?: string;
         sessionId?: string;
-        action?: 'rename' | 'delete';
+        action?: 'rename' | 'delete' | 'move';
         name?: string;
         automatic?: boolean;
       }>).detail;
       if (detail?.targetUserId !== currentUserId || detail.projectId !== projectId || !detail.sessionId) return;
-      if (detail.action === 'rename' && detail.name) {
+      if (detail.action === 'move' && detail.name) {
+        closedSessionIds.current.delete(detail.sessionId);
+        setClosedIdsVersion(version=>version+1);
+      }
+      if ((detail.action === 'rename' || detail.action === 'move') && detail.name) {
         if (detail.automatic && terminalLabelsRef.current[detail.sessionId]) return;
         terminalLabelsRef.current[detail.sessionId] = detail.name;
         setTerminalInstances((prev) => prev.map((tab) => (
@@ -560,6 +569,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
         return;
       }
       if (detail.action === 'delete') {
+        setSelectedAgents([]);
         closedSessionIds.current.add(detail.sessionId);
         locallyOpenedSessionIds.current.delete(detail.sessionId);
         delete terminalLabelsRef.current[detail.sessionId];
@@ -1115,6 +1125,27 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
         return true;
       });
     });
+  const moveRows = onMoveAgents && !navigationFilter ? visibleWorkspaceTabs.flatMap(({tab})=>{
+    const session = allSessionLookup.get(tab.id);
+    if (!session || session.project_id!==projectId || session.mode==='terminal' ||
+        session.created_by_user_id!==currentUserId || !agentSupports(session,'newConversation')) return [];
+    return [{id:tab.id,label:tab.customLabel||tab.label,native:agentNativeId(session)}];
+  }) : [];
+  const movableIds = new Set(moveRows.map(row=>row.id));
+  function moveSelection(id:string):AgentMove {
+    const ids=selectedAgents.includes(id)?selectedAgents:[id];
+    return {source:projectId,items:moveRows.filter(row=>ids.includes(row.id))};
+  }
+  function selectForMove(id:string,range:boolean) {
+    const start=moveRows.findIndex(row=>row.id===selectionAnchor.current);
+    const end=moveRows.findIndex(row=>row.id===id);
+    if (range && start>=0) {
+      setSelectedAgents(moveRows.slice(Math.min(start,end),Math.max(start,end)+1).map(row=>row.id));
+    } else {
+      selectionAnchor.current=id;
+      setSelectedAgents(previous=>previous.includes(id)?previous.filter(key=>key!==id):[...previous,id]);
+    }
+  }
   const { scheduleForSession, scheduledToggleError } = useSessionSchedules(
     projectId, (active || !!sessionNavigationExpanded) && workspaceTabs.length > 0,
   );
@@ -1232,6 +1263,8 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
           const schedule = isHarness ? undefined : scheduleForSession(inst.id, label);
           const parentLabel = depth ? '由上级 agent 创建' : '由其他 agent 创建，上级当前未打开';
           const session = sessionLookup.get(inst.id) || allSessionLookup.get(inst.id);
+          const movable = movableIds.has(inst.id);
+          const selected = movable && selectedAgents.includes(inst.id);
           const account = session?.agent_account_label;
           const unread = session && notificationUnread?.[inst.id];
           const closeLabel = isHarness ? '关闭' : session?.my_access_level === 'read' || session?.my_access_level === 'write'
@@ -1250,12 +1283,19 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
             <div
               key={inst.id}
               draggable={!navigationFilter && editingTabId !== inst.id}
+              data-move-selected={selected || undefined}
+              onContextMenu={movable && editingTabId!==inst.id ? event=>{
+                event.preventDefault();
+                onMoveAgents?.(moveSelection(inst.id));
+              }:undefined}
               onDragStart={(event) => {
                 event.dataTransfer.effectAllowed = 'move';
                 event.dataTransfer.setData('text/plain', inst.id);
+                if (movable) onDragAgents?.(moveSelection(inst.id));
                 setDraggingTabId(inst.id);
               }}
               onDragEnd={() => {
+                onDragAgents?.(null);
                 setDraggingTabId(null);
                 setTabDropTargetId(null);
               }}
@@ -1326,21 +1366,34 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                 <button
                   type="button"
                   data-search-match={searchMatch}
+                  aria-pressed={movable ? selected : undefined}
                   aria-current={isActive ? true : undefined}
                   aria-description={[account && `账号：${account}`, unread && `${unread} 条未读通知`].filter(Boolean).join('，') || undefined}
                   onClick={(e) => {
                     if (e.detail > 1) return; // 2nd click of a double-click → that's a rename
+                    if (movable && (e.ctrlKey || e.metaKey || e.shiftKey)) {
+                      selectForMove(inst.id,e.shiftKey);
+                      return;
+                    }
+                    setSelectedAgents([]);
+                    selectionAnchor.current=inst.id;
                     selectWorkspaceTab(inst.id);
                   }}
                   onDoubleClick={navigationFilter ? undefined : () => beginTabRename(inst)}
                   onKeyDown={(event) => {
+                    if (event.key==='Escape') setSelectedAgents([]);
+                    if (movable && event.shiftKey && event.key==='F10') {
+                      event.preventDefault();
+                      onMoveAgents?.(moveSelection(inst.id));
+                      return;
+                    }
                     if (navigationFilter || event.key !== 'F2') return;
                     event.preventDefault();
                     beginTabRename(inst);
                   }}
                   className="workspace-tab-button"
                   style={{ color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)' }}
-                  title={navigationFilter ? label : isHarness ? `${label} · 双击或按 F2 重命名` : '双击重命名'}
+                  title={navigationFilter ? label : isHarness ? `${label} · 双击或按 F2 重命名` : movable ? '双击重命名 · 拖到项目或右键移动 · Ctrl/⌘ 多选 · Shift 连选' : '双击重命名'}
                 >
                   {tabIcon}
                   {isHarness ? <span className="truncate">{label}</span>

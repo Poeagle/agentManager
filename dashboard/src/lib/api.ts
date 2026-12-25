@@ -501,6 +501,10 @@ export const api = {
       }),
     engineModels:(id:string,agent_id:string,environment_id:string) => fetchJSON<{models:EngineModel[]}>(`/sessions/${encodeURIComponent(id)}/engine-models?${new URLSearchParams({agent_id,environment_id})}`),
     switchEngine:(id:string,input:EngineTransfer) => fetchJSON<{session:Session;history_id:string;warning?:string}>(`/sessions/${encodeURIComponent(id)}/engine`,{method:'POST',body:JSON.stringify(input)}),
+    moveProject:(id:string,source:string,target:string,native:string)=>fetchJSON<{session:Session;warning?:string}>(
+      `/sessions/${encodeURIComponent(id)}/move-project`,{method:'POST',body:JSON.stringify({
+        source_project_id:source,target_project_id:target,expected_native_id:native,
+      })}),
     newConversation:(id:string,preference?:AgentModelPreference,expectedNativeId?:string,environmentId?:string,brief?:boolean,preparationMs?:number)=>fetchJSON<{ok:boolean;session:Session;previous_conversation_deletion:'pending'|'failed';history_id?:string;warning?:string;account_handoff?:{native_id:string;environment_id:string}}>(`/sessions/${encodeURIComponent(id)}/new-conversation`,{method:'POST',body:JSON.stringify({preference,expected_native_id:expectedNativeId,environment_id:environmentId,brief,preparation_ms:preparationMs})}),
     compactConversation:(id:string,expectedNativeId?:string)=>fetchJSON<{ok:boolean}>(`/sessions/${encodeURIComponent(id)}/compact`,{
       method:'POST',...(expectedNativeId?{body:JSON.stringify({expected_native_id:expectedNativeId})}:{}),

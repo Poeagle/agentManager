@@ -43,7 +43,8 @@ async function refreshApp(page:Page) {
   })()`);
 }
 
-for(const scenario of ['managed','legacy','transfer','new','brief','live'])test(scenario==='live' ?
+for(const scenario of ['managed','legacy','transfer','new','brief','live','move'])test(scenario==='move' ?
+  'Moves selected agents across projects with a brief handoff and retains history on reload' : scenario==='live' ?
   'shows the first brief input and live answer after an app hot update without reloading' :scenario==='new'||scenario==='brief' ?
   'follows the sent message as archived diagrams finish rendering after '+scenario :scenario==='transfer' ? 'Switch engines twice in a project, retaining the draft on reload' : scenario==='legacy'
   ?'One reload converts a legacy Codex terminal to chat and keeps its draft'
@@ -59,6 +60,8 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live'])test(
   const sockets=new WebSocketServer({server:engine});
   // Native thread/start alone does not create a rollout. Count only durable
   // conversations and separately verify that the browser can use a standby.
+  const workspaces=new Map<string,string>();
+  const extra:string[]=[];
   const blanks=new Set<string>();
   const created:string[]=[], sent:Array<{threadId:string;input:Array<{text:string}>}>=[];
   let forkHasPlatformTools=false;
@@ -68,7 +71,7 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live'])test(
     let result:unknown={};
     let threadId=params?.threadId;
     if (method==='thread/start') {
-      threadId=randomUUID();blanks.add(threadId);
+      threadId=randomUUID();blanks.add(threadId);workspaces.set(threadId,params.cwd);
     }
     if(method==='thread/delete')blanks.delete(threadId);
     if(method==='thread/turns/list'&&blanks.has(threadId)){
@@ -78,8 +81,8 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live'])test(
     if((method==='thread/inject_items'||method==='turn/start')&&blanks.delete(threadId)){
       created.push(threadId);
       writeFileSync(join(historyPath,'rollout-'+threadId+'.jsonl'),JSON.stringify({
-        type:'session_meta',timestamp:new Date().toISOString(),payload:{id:threadId,cwd:projectPath,model_provider:'openai'},
-      })+'\n'+(scenario==='transfer' && created.length===1 ? ['user_message','task_complete'].map(type=>JSON.stringify({
+        type:'session_meta',timestamp:new Date().toISOString(),payload:{id:threadId,cwd:workspaces.get(threadId)??projectPath,model_provider:'openai'},
+      })+'\n'+((scenario==='transfer'||scenario==='move') && created.length===1 ? ['user_message','task_complete'].map(type=>JSON.stringify({
         type:'event_msg',timestamp:new Date().toISOString(),payload:{type,message:'Earlier request',last_agent_message:'Earlier response'},
       })+'\n').join(''):(follow||scenario==='managed'||scenario==='live') && created.length===1
         ? Array.from({length:25},(_,i)=>follow && i===24 ? [
@@ -101,7 +104,7 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live'])test(
       copyFileSync(join(historyPath,'rollout-'+params.threadId+'.jsonl'),join(historyPath,'rollout-'+threadId+'.jsonl'));
       forkHasPlatformTools=!!params.config?.['mcp_servers.agent_manager']&&!!params.config?.shell_environment_policy?.set?.AGENT_MANAGER_COLLABORATION_SESSION;
     }
-    const thread={id:threadId,model:'model-a',reasoningEffort:'high',modelProvider:'openai',status:{type:'idle'},cwd:projectPath};
+    const thread={id:threadId,model:'model-a',reasoningEffort:'high',modelProvider:'openai',status:{type:'idle'},cwd:workspaces.get(threadId)??projectPath};
     if (method==='initialize') result={userAgent:'codex/0.166.0'};
     if (method==='config/read') result={config:{model:'model-a',model_provider:'openai'}};
     if (method==='model/list') result={data:[{model:'model-a',displayName:'Fixture model',
@@ -144,6 +147,65 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live'])test(
     await page.request.put('/api/user-state/'+encodeURIComponent('project:'+project.id),{data:{value:{
       terminalInstances:[{id:session.id,label:'Managed Codex'}],activeTerminalId:session.id,explorerInstances:[],hiddenSessionIds:[],
     }}});
+    if(scenario==='move'){
+      const path=join(root,'move-destination'+suffix);
+      mkdirSync(path,{recursive:true});
+      const {project:target}=await(await page.request.post('/api/projects',{data:{name:'Destination'+suffix,path}})).json();
+      for(let i=0;i<2;i++){
+        const other=await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:projectPath,mode:'session',cli_type:'codex'}});
+        extra.push((await other.json()).session.id);
+      }
+      const ids=[session.id,...extra];
+      await page.request.put('/api/user-state/app',{data:{value:{
+        projectTabs:[project,target].map(p=>({projectId:p.id,projectName:p.name})),activeTab:'project-'+project.id,
+      }}});
+      await page.request.put('/api/user-state/'+encodeURIComponent('project:'+project.id),{data:{value:{
+        terminalInstances:ids.map((id,i)=>({id,label:'Work '+i,customLabel:'Work '+i})),activeTerminalId:session.id,explorerInstances:[],hiddenSessionIds:[],
+      }}});
+      await page.goto('/');
+      const group=(name:string)=>page.locator('.workspace-project-item').filter({has:page.locator('.workspace-project-row',{hasText:name})});
+      const source=group(project.name), dest=group(target.name);
+      const rows=source.locator('[data-session-id]');
+      const header=dest.locator('.workspace-project-row');
+      await expect(rows).toHaveCount(3);
+      await rows.first().dragTo(header);
+      const dialog=page.getByRole('dialog');
+      await expect(dialog).toContainText('1 个 agent');
+      await dialog.getByText('取消').click();
+      await rows.first().locator('.workspace-tab-button').click({modifiers:['Control']});
+      await expect(source.locator('[data-move-selected=true]')).toHaveCount(1);
+      await rows.last().locator('.workspace-tab-button').click({modifiers:['Shift']});
+      await rows.nth(1).locator('.workspace-tab-button').click({modifiers:['Control']});
+      await expect(source.locator('[data-move-selected=true]')).toHaveCount(2);
+      await rows.nth(1).locator('.workspace-tab-button').click({modifiers:['Meta']});
+      await expect(source.locator('[data-move-selected=true]')).toHaveCount(3);
+      await rows.first().dragTo(header);
+      await expect(dialog).toContainText('3 个 agent');
+      await expect(dialog.getByLabel('目标项目')).toHaveValue(target.id);
+      await dialog.getByText('确认移动').click();
+      await expect(dialog).toBeHidden({timeout:20000});
+      await expect(dest.locator('[data-session-id]')).toHaveCount(3);
+      await expect(rows).toHaveCount(0);
+      expect(created.slice(3).map(id=>workspaces.get(id))).toEqual([path,path,path]);
+      expect(sent).toEqual([]);
+      await page.reload();
+      await expect(dest.locator('[data-session-id]')).toHaveCount(3);
+      await dest.locator('[data-session-id="'+session.id+'"] .workspace-tab-button').click();
+      await expect(page.getByText('Earlier response',{exact:true}).first()).toBeVisible();
+      await expect(dest.locator('[data-session-id="'+session.id+'"]')).toContainText('Work 0');
+      const input=page.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
+      await input.fill('在新项目继续');
+      await page.getByRole('button',{name:'发送消息',exact:true}).click();
+      await expect.poll(()=>sent).toMatchObject([{threadId:created[3],input:[{text:'在新项目继续'}]}]);
+      await page.setViewportSize({width:390,height:760});
+      const open=page.getByRole('button',{name:'项目导航',exact:true});
+      if(!await dest.isVisible())await open.click();
+      await dest.locator('[data-session-id="'+session.id+'"] .workspace-tab-button').click({button:'right'});
+      await expect(dialog).toContainText('1 个 agent');
+      expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth)).toBe(true);
+      await dialog.getByText('取消').click();
+      return;
+    }
     const terminalConnections:string[]=[];
     page.on('websocket',socket=>{
       if (new URL(socket.url()).pathname==='/api/terminal/'+session.id) terminalConnections.push(socket.url());
@@ -381,6 +443,7 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live'])test(
     await expect.poll(()=>sent).toMatchObject([{threadId:created[1],input:[{text:'新会话里的草稿'}]}]);
     expect(terminalConnections).toEqual([]);
   } finally {
+    for(const id of extra)await page.request.delete('/api/sessions/'+id,{timeout:5000}).catch(()=>{});
     if (sessionId) await page.request.delete('/api/sessions/'+sessionId,{timeout:5000}).catch(()=>{});
     for (const ws of sockets.clients) ws.terminate();
     await new Promise<void>(resolve=>sockets.close(()=>resolve()));

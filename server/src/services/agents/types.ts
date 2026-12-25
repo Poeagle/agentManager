@@ -317,6 +317,9 @@ export interface AgentContext {
   platformToolInstructions?: string;
   platformSkillInstructions?: string;
   /** Prepare an idle managed conversation on a different engine. */
+  /** Carry a bounded public handoff when starting in another project. */
+  projectMoveBrief?: string;
+  sourceProjectPath?: string;
   engineTransfer?: { preference: ModelPreference; history: string };
   /** Session-scoped roots an adapter can pass to native Skill discovery. */
   platformSkillDirectories?: string[];

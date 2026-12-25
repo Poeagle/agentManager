@@ -31,3 +31,13 @@
 独立 Codex Provider 的 Engine 离线时，把环境 ID `provider:<id>` 中的 `<id>` 填入 `providerId`。先用同一 GET 接口核对 Socket 握手状态。经用户授权并具备 Agent API 和设置写权限后调用 `POST /api/agent-management/:agentId/providers/:providerId/action`，请求体为 `{"action":"start"}`。启动保留原 Provider 的配置和会话绑定，已有可连接的 Engine 会继续运行。仍有进程但握手失败时返回 409，先查对应 Provider 的运行信息。停止或重启需要确认绑定 agent 的任务均已结束。需要读取进度时使用同路径下的 `action-stream` 端点和文件传输工具。
 
 提交后读回当前绑定、模型和迁移后的对话。需要在同一引擎内更换账号时用[切换账号](allocation.md#切换已有-codex-agent-的账号)。
+
+## 移动到项目
+
+创建者需为管理员，有来源会话写入权限、目标项目同类 agent 创建权限和账号使用权。用 `projects.list` 核对目录，通过 `agents.list` 和 `GET /api/sessions/:id/controls` 确认来源项目和当前 `native_id`。在另一个 agent 调用，逐个处理空闲且没有排队消息的独立项目 agent。先核实共享授权、有效分享链接、父子关联和定时任务绑定。存在这些关联时无法移动，勿自动解除。
+
+```json
+{"action":"call","endpoint_id":"POST /api/sessions/:id/move-project","request_id":"move-1","path_params":{"id":"agent-id"},"body":{"source_project_id":"source","target_project_id":"target","expected_native_id":"native-id"}}
+```
+
+每项使用独立请求 ID。成功后核对原 agent ID、目标 `session.project_id`、新的原生标识和可回查的历史。平台简要压缩后在目标目录继续，原项目文件留在原处。检查清理状态和 `warning`。403 检查权限，409 按提示核对关联、空闲状态或最新归属。503 或断线先核对原请求回执及当前归属，勿重新提交。

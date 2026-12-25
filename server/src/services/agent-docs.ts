@@ -12,6 +12,7 @@ import { userCanUseSessionTool, userCanUseToolForProject } from '../auth.js';
 import { isRetiredEnvironment } from './agents/environment-access.js';
 import { deniedFeature, featureLimits } from './feature-permissions.js';
 import { userHasPermission } from './rbac.js';
+import type { Session } from './session-manager.js';
 import type { AgentSession } from './agents/types.js';
 import { agentDocsApiPath, agentDocsMcpPath } from './agent-docs-mcp.js';
 import { nativeConversationId } from './session-identity.js';
@@ -56,13 +57,24 @@ function installationSecret() {
   return secret;
 }
 
-const preparingConversation = new Map<string, AgentSession>();
+const preparingConversation = new Map<string, Session>();
 
 /** Permit the new runtime to initialize MCP before the replacement is committed. */
-export async function withAgentDocsConversationPromotion<T>(source: AgentSession & {id:string}, prepare: () => Promise<T>) {
+export async function withPreparingConversation<T>(source: Session, prepare: () => Promise<T>) {
   preparingConversation.set(source.id, source);
   try { return await prepare(); }
   finally { preparingConversation.delete(source.id); }
+}
+
+// Only used for the local MCP initialization handshake. Data and tool calls
+// must continue to authenticate against the committed session row.
+export function preparingProjectTab(header: string | undefined) {
+  return authenticatedPlatformTab(header,id=>{
+    const target=preparingConversation.get(id);
+    if (target?.mode==='session' && target.project_id && target.created_by_user_id &&
+        userCanUseToolForProject(target.created_by_user_id,target.project_id,'session',target.agent_id||target.cli_type||'claude'))
+      return target;
+  });
 }
 
 export function agentDocsTabAccessible(session: AgentSession, level: 'read' | 'write' = 'read') {

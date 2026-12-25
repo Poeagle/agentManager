@@ -2,6 +2,7 @@ import { registerConversationFeedback } from './agent-feedback.js';
 import { sessionWorkspacePath } from '../services/agents/session.js';
 import {readArchiveSnapshot,writeArchiveSnapshot} from '../services/archive-encryption.js';
 import { saveModelPreference } from '../services/agents/model-preferences.js';
+import {canMoveAgent,projectMovePlan,projectMoveRequest} from '../services/project-move.js';
 import {engineTransferRequest, engineTargets, canTransferTo} from '../services/engine-transfer.js';
 import {canUseSessionEnvironment,assertEnvironmentUse,isRetiredEnvironment} from '../services/agents/environment-access.js';
 import {detachManagedAgents,observeAgentConversation} from '../services/agents/host.js';
@@ -682,6 +683,24 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     if (!checked.preference) return reply.code(409).send({error:checked.error || '目标模型不可用'});
     const result = await sessionManager.newSessionConversation(session.id,checked.preference,undefined,transfer.expected_native_id,
       undefined,{transfer});
+    if (!result.ok) return reply.code(result.submission==='unknown'?503:409).send(result);
+    return {...result,session:sessionManager.getSession(session.id)};
+  });
+
+  app.post<{Params:{id:string}}>('/sessions/:id/move-project',async(req,reply)=>{
+    if (!requirePermission(req,reply,'agent_api','write')) return reply;
+    const body = projectMoveRequest.safeParse(req.body);
+    if (!body.success) return reply.code(400).send({error:'请指定来源项目、目标项目和当前会话标识'});
+    const {source_project_id:source,target_project_id:target,expected_native_id:expected} = body.data;
+    const session = sessionManager.getSession(req.params.id);
+    const user = req.user!.id;
+    if (!session || !canAccessSessionByRow(user,session)) return reply.code(404).send({error:'找不到此 agent'});
+    if (!canMoveAgent(session,user,target)) return reply.code(403).send({error:'仅限有目标项目创建权限的管理员移动自己的 agent'});
+    if (source === target || session.project_id !== source || nativeConversationId(session) !== expected)
+      return reply.code(409).send({error:'项目或会话已变化，请刷新后重试'});
+    const move = projectMovePlan(session,user,target);
+    if (!move) return reply.code(404).send({error:'找不到目标项目'});
+    const result = await sessionManager.newSessionConversation(session.id,undefined,undefined,expected,undefined,{move,brief:true});
     if (!result.ok) return reply.code(result.submission==='unknown'?503:409).send(result);
     return {...result,session:sessionManager.getSession(session.id)};
   });

@@ -3,6 +3,7 @@ import {userInfo as hostUserInfo} from 'os';
 import {isManagedAgentActive,attachManagedAgent,detachManagedAgent} from './agents/host.js';
 import {storeAgentNativeId} from './agents/identity-store.js';
 import {agentForSession,getAgent,agentDescriptors} from './agents/index.js';
+import {checkProjectMove, finishProjectMove, type ProjectMove} from './project-move.js';
 import {canTransferTo, prepareEngineHistory, saveEngineHistory, type EngineTransfer} from './engine-transfer.js';
 import {
   canHandoffSessionAccount,canReplaceAgentConversation,presentAgentSession,saveManagedKnowledgeContext,sessionAgentContext,
@@ -24,7 +25,7 @@ import {nanoid} from 'nanoid';
 import type {WebSocket} from 'ws';
 import {getOrCreateTracker,getTracker,removeTracker,recoverFromBuffer} from './session-state.js';
 import {inaccessibleProjectPaths,readOnlyProjectPaths,isAdmin,sessionAccessChanged,userCanUseSessionTool,userCanUseToolForProject} from '../auth.js';
-import {withAgentDocsConversationPromotion} from './agent-docs.js';
+import {withPreparingConversation} from './agent-docs.js';
 import {tmuxCursorRestoreSequence} from '../lib/terminal-cursor.js';
 import {tmuxClientArgs} from '../lib/terminal-environment.js';
 
@@ -3169,6 +3170,7 @@ export function newSessionConversation(
     preparationMs?:number;
     autoHandoffUserId?:string;
     transfer?: EngineTransfer;
+    move?: ProjectMove;
   },
 ):Promise<SessionReloadResult&{
   history_id?:string;
@@ -3185,6 +3187,7 @@ export function newSessionConversation(
     const adapter=agentForSession(session),context=sessionAgentContext(session,{sharedAccess:!session.created_by_user_id||isAdmin(session.created_by_user_id)});
     const sourceEnvironment=session.agent_environment_id||'native';
     const transfer = options?.transfer;
+    const move = options?.move;
     if (transfer && (!preference || expectedNativeId !== transfer.expected_native_id))
       return {ok:false,error:'缺少目标模型或来源会话信息'};
     const target = transfer ? getAgent(transfer.agent_id) : adapter;
@@ -3220,7 +3223,7 @@ export function newSessionConversation(
       if(!expectedNativeId||!adapter.lifecycle.prepareFreshInEnvironment)return {ok:false,error:'此 Agent 不支持在目标账号创建独立会话'};
       try{checkTarget();}catch(error){return {ok:false,error:error instanceof Error?error.message:'目标账号不可用'};}
     }
-    const checkFollowUps = options?.automated || transfer;
+    const checkFollowUps = options?.automated || transfer || move;
     if(expectedNativeId){
       try{
         if(!canReplaceAgentConversation(await adapter.runtime.read(context)) ||
@@ -3242,16 +3245,23 @@ export function newSessionConversation(
     let accountHandoff:{native_id:string;environment_id:string}|undefined;
     try {
       checkTransfer();
-      const destination = targetSession ? sessionAgentContext(targetSession, {sharedAccess:true}) : context;
+      if (move) {
+        checkProjectMove(checkSource(),move);
+        imported = await prepareEngineHistory(context,'brief');
+        checkProjectMove(checkSource(),move);
+      }
+      const movingSession = move && {...session,project_id:move.target,status:'launching' as const};
+      const destination = movingSession ? sessionAgentContext(movingSession,{sharedAccess:true,projectMoveBrief:imported,sourceProjectPath:project.path})
+        : targetSession ? sessionAgentContext(targetSession, {sharedAccess:true}) : context;
       restoreFresh=target.lifecycle.freshRollback?.(destination);
       await target.lifecycle.preflight(destination);
       const promote=replacement?.promoteToConversation===true;
       const preparingSession=replacement?.copiesHistory&&!sessionStatusMayHaveProcess(session.status)
         ?{...session,status:'launching'}:session;
-      const launchSession=targetSession ?? (promote?{...preparingSession,mode:'session' as const}:preparingSession);
+      const launchSession=movingSession ?? targetSession ?? (promote?{...preparingSession,mode:'session' as const}:preparingSession);
       const platformTools=await sessionPlatformTools(launchSession);
-      if(promote&&!platformTools.platformToolEnvironment)throw Error('无法配置平台身份，原会话已保留');
-      const launchContext={...destination,session:launchSession,projectPath:project.path,...platformTools};
+      if((promote||move)&&!platformTools.platformToolEnvironment)throw Error('无法配置平台身份，原会话已保留');
+      const launchContext={...destination,session:launchSession,projectPath:move?.path ?? project.path,...platformTools};
       // Codex connects to MCP during the fork, before the new binding is active.
       const setLaunchStatus=preparingSession!==session&&platformTools.platformToolEnvironment
         ?getDb().prepare(`UPDATE sessions SET status=? WHERE id=? AND status=?
@@ -3273,7 +3283,9 @@ export function newSessionConversation(
           const plan = await target.launch.prepare({...launchContext, engineTransfer:{preference, history:imported}}, '', false);
           if (!plan.nativeId || (plan.sessionHost ?? target.descriptor.sessionHost) !== 'managed') throw Error('目标 Engine 未就绪');
           prepared = plan.nativeId;
-        } else prepared=replacement?await (promote?withAgentDocsConversationPromotion(session,()=>replacement.prepare(launchContext)):replacement.prepare(launchContext)):environmentChange
+        } else if (movingSession) {
+          prepared=await withPreparingConversation(movingSession,()=>adapter.lifecycle.prepareFresh(launchContext,preference));
+        } else prepared=replacement?await (promote?withPreparingConversation(session,()=>replacement.prepare(launchContext)):replacement.prepare(launchContext)):environmentChange
           ?await adapter.lifecycle.prepareFreshInEnvironment!(launchContext,targetEnvironmentId!,preference)
           :await adapter.lifecycle.prepareFresh(launchContext,preference);
       }catch(error){
@@ -3342,6 +3354,7 @@ export function newSessionConversation(
       await waitForSessionReplayFinalization(sessionId);
       checkSource();
       if (!replacement?.copiesHistory && !archiveInBackground) memoryUnavailable = await captureTabConversationMemory(context) === 'unavailable';
+      if (move && memoryUnavailable) throw Error('无法归档原会话，已取消移动');
       if (keepSource || options?.automated || transfer) {
         await flushSessionFactsBeforeDelete(context).catch(() => { usageIncomplete = true; });
       }
@@ -3351,15 +3364,21 @@ export function newSessionConversation(
       if(environmentChange)checkTarget();
       checkTransfer();
       getDb().prepare('DELETE FROM session_snapshots WHERE session_id=?').run(sessionId);
+      if (move) checkProjectMove(checkSource(),move);
       getDb().transaction(()=>{
         activateFreshConversation(sessionId,history!,fresh!,targetSession);
+        if (move) {
+          getDb().prepare("UPDATE sessions SET project_id=?,created_at=?,status='launching' WHERE id=?")
+            .run(move.target,session.created_at,sessionId);
+          saveEngineHistory(sessionId,fresh!,imported,move.sourceLabel,'brief');
+        }
         if (targetSession && transfer) {
           getDb().prepare(`UPDATE sessions SET agent_environment_id=?, agent_session_host='managed', task=?, created_at=?, status='launching' WHERE id=?`)
             .run(targetSession.agent_environment_id,session.task,session.created_at,sessionId);
           saveEngineHistory(sessionId,fresh!,imported,adapter.descriptor.label,transfer.mode);
         }
         if(environmentChange)getDb().prepare('UPDATE sessions SET agent_environment_id=? WHERE id=?').run(targetEnvironmentId==='native'?null:targetEnvironmentId,sessionId);
-        if(!transfer && (options?.automated||promote)){
+        if(!transfer && (options?.automated||promote||move)){
           getDb().prepare('UPDATE sessions SET task=? WHERE id=?').run(session.task,sessionId);
           getDb().prepare(`INSERT OR IGNORE INTO user_ui_state(user_id,key,value,updated_at)
             SELECT user_id,?,value,updated_at FROM user_ui_state WHERE key=?`).run(`session-control:${sessionId}`,`session-control:${history}`);
@@ -3375,11 +3394,14 @@ export function newSessionConversation(
           getDb().prepare('UPDATE conversation_input_links SET native_id=? WHERE session_id=?').run(fresh,sessionId);
         }
       })();activated=true;
-      if (targetSession) await target.lifecycle.bind(destination, fresh);
+      if (targetSession || move) await target.lifecycle.bind(destination, fresh);
       else await binding(fresh);
-      await resumeCrashedSessionUnlocked(getSession(sessionId)!,project.path,true,true);
+      await resumeCrashedSessionUnlocked(getSession(sessionId)!,move?.path ?? project.path,true,true);
       const current=getSession(sessionId);
       if(!current||nativeConversationId(current)!==fresh||!isSessionActive(sessionId))throw Error('新会话尚未就绪');
+      if (move) {
+        checkProjectMove(current,move,true);
+      }
       if (transfer) {
         sessionAccessChanged(sessionId);
         broadcastEphemeral({type:'session.environment', session_id:sessionId, project_id:session.project_id??undefined});
@@ -3392,6 +3414,12 @@ export function newSessionConversation(
       recordSessionBinding(current,fresh,context.nativeId);
       if(replacement)beginSessionAction(sessionAgentContext(current),'environment',{related_native_id:context.nativeId??undefined})('completed');
       if(replacement?.copiesHistory)await transferTabConversationMemory(context,fresh,replacement.environmentId??'native');
+      if (move) {
+        checkProjectMove(current,move,true);
+        finishProjectMove(sessionId,move);
+        sessionAccessChanged(sessionId);
+        broadcastEphemeral({type:'session.environment',session_id:sessionId,project_id:move.target});
+      }
       if(checkHandoffAccess){
         accountHandoff={native_id:fresh,environment_id:targetEnvironmentId!};
         broadcastEphemeral({type:'session.environment',session_id:sessionId,project_id:session.project_id??undefined});
@@ -3414,7 +3442,7 @@ export function newSessionConversation(
         if(stopped&&!cancelledSessionLifecycles.has(sessionId))await resumeCrashedSessionUnlocked(getSession(sessionId)!,project.path,true).catch(()=>{});
       }
       if(fresh){
-        const failed = targetSession ? sessionAgentContext({...targetSession,native_session_id:fresh}) : {...context,nativeId:fresh};
+        const failed = move ? sessionAgentContext({...session,project_id:move.target,native_session_id:fresh}) : targetSession ? sessionAgentContext({...targetSession,native_session_id:fresh}) : {...context,nativeId:fresh};
         const discard = (environmentChange||expectedNativeId) && target.lifecycle.discardFresh || target.lifecycle.release;
         await discard(failed).catch(()=>{});
       }

@@ -142,7 +142,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.185.0',
+    version:'3.186.0',
     updatedAt:'2026-12-25',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -312,6 +312,14 @@ export function getAgentApiContract() {
         description:'List target models for an authorized engine_targets entry from session controls. Requires the administrator owner of a writable agent.',
         request:{agent_id:{type:'string',required:true},environment_id:{type:'string',required:true}},
         response:{models:'Array of model_id, reasoning_efforts and optional default_reasoning_effort'},
+      },
+      {
+        category:'Session control', method:'POST', path:'/api/sessions/:id/move-project',
+        keywords:['跨项目移动 agent','移动到项目','迁移会话','批量移动 agent','move agent to another project'],
+        description:'Move one idle project agent to another project with a brief handoff. Requires administrator owner, source write and target creation rights. Keeps agent ID, public archive and tab files. Changes workspace and project tools. Rejects shared, linked, scheduled or busy agents. Process batches sequentially with separate request IDs.',
+        request:{source_project_id:{type:'string',required:true},target_project_id:{type:'string',required:true},expected_native_id:{type:'string',required:true}},
+        response:{session:'Moved agent with target project and fresh native identity',history_id:'Source cleanup record',previous_conversation_deletion:'pending or failed',warning:'Optional cleanup warning'},
+        errors:{400:'Missing or invalid parameters',403:'Access denied',404:'Session unavailable',409:'Busy, linked, stale or failed move',503:'Unknown result. Verify project and native binding before retrying.'},
       },
       {
         category:'Session control', method:'POST', path:'/api/sessions/:id/engine',

@@ -121,6 +121,42 @@ it('discovers context occupancy and enforces access to the bound session',async(
   expect(denied.statusCode).toBe(404);
 });
 
+it('dispatches one authorized move under the agent owner and replays its receipt',async()=>{
+  const owner=createUser({username:'move-admin',password:'fixture-password',role:'admin'});
+  const db=getDb();
+  const target=join(fixture.dir,'destination');
+  await mkdir(target);
+  db.prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('target','Target',?,?)").run(target,owner.id);
+  db.prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('caller','fixture','caller','running','session','claude',?)").run(owner.id);
+  db.prepare("UPDATE sessions SET created_by_user_id=?,claude_session_id='source' WHERE id='tab'").run(owner.id);
+  const token=agentDocsLaunch(getSession('caller')!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION;
+  const catalog=await app.inject({url:'/api/agent-docs/apis',query:{q:'跨项目移动 agent'},headers:{authorization:'Bearer '+token}});
+  expect(catalog.json().endpoints[0]).toMatchObject({endpoint_id:'POST /api/sessions/:id/move-project',invoke:true});
+  const invoke=()=>app.inject({method:'POST',url:'/api/agent-docs/invoke',headers:{authorization:'Bearer '+token},
+    payload:{endpoint_id:'POST /api/sessions/:id/move-project',request_id:'move-once',path_params:{id:'tab'},
+      body:{source_project_id:'fixture',target_project_id:'target',expected_native_id:'source'}}});
+  const manager=await import('../src/services/session-manager.js');
+  const replace=vi.spyOn(manager,'newSessionConversation').mockResolvedValue({ok:true});
+  try {
+    for(let i=0;i<2;i++){
+      const response=(await invoke()).json();
+      expect(response,response.result?.error).toMatchObject({result:{status:'responded',data:{ok:true}}});
+    }
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(replace.mock.calls[0][5]).toMatchObject({move:{userId:owner.id,target:'target',path:target},brief:true});
+  }finally{replace.mockRestore();}
+});
+
+it('discovers project moves and rejects an unauthorized caller',async()=>{
+  const endpoint_id='POST /api/sessions/:id/move-project';
+  const catalog=await app.inject({url:'/api/agent-docs/apis',query:{q:'跨项目移动 agent'},headers:{authorization:'Bearer '+memberToken}});
+  expect(catalog.json().endpoints[0]).toMatchObject({endpoint_id,invoke:true});
+  const move=await invocation({endpoint_id,path_params:{id:'tab'},request_id:'move-denied',body:{
+    source_project_id:'source',target_project_id:'target',expected_native_id:'original',
+  }});
+  expect(move.json()).toMatchObject({result:{status:'rejected',status_code:403}});
+});
+
 it('discovers engine switching and applies the invoking user’s agent permissions', async()=>{
   const headers = {authorization:'Bearer '+memberToken};
   const endpoint_id = 'POST /api/sessions/:id/engine';
