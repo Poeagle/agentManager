@@ -614,6 +614,41 @@ test('flowchart emphasis follows explicit arrows in both themes and preserves au
   }
 });
 
+test('grouped flowchart keeps the outgoing and return lines straight across the inbox boundary', async ({page}) => {
+  const render = await routeDiagram(page);
+  const result = await render(`flowchart LR
+  subgraph input[消息来源]
+    A[事件收件箱]:::highlight
+  end
+  subgraph work[任务执行]
+    B[处理请求] <-->|读写| M[记忆]
+    B -->|检查| P[权限]
+  end
+  subgraph output[输出]
+    C[发件箱]
+  end
+  A ==>|触发| B
+  B ==>|发送| C
+  C ==> U[用户]
+  U -->|继续提问| A`);
+  expect(result.detached).toEqual([]);
+  expect(result.count).toBe(6);
+  const heights = await page.evaluate(() => {
+    const inbox = document.querySelector('g.cluster[id$="-input"] > rect')!.getBoundingClientRect();
+    return ['L_A_B_0', 'L_U_A_0'].map((id, index) => {
+      const edge = document.querySelector<SVGPathElement>(`path[data-id="${id}"][marker-end]`)!;
+      const length = edge.getTotalLength();
+      const at = (offset: number) => edge.getPointAtLength(index ? length - offset : offset)
+        .matrixTransform(edge.getScreenCTM()!);
+      const start = at(0);
+      const outside = at(inbox.right - start.x + 16);
+      return {start: start.y, outside: outside.y};
+    });
+  });
+  for (const line of heights) expect.soft(line.outside).toBeCloseTo(line.start, 1);
+  expect(heights[1].start - heights[0].start).toBeGreaterThan(8);
+});
+
 test('Mermaid renders warm groups and honors explicit group styles', async ({page}, info) => {
   const render = await routeDiagram(page);
   const svg = page.locator('body > svg');

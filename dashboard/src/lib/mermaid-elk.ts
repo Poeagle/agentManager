@@ -1,13 +1,41 @@
 // Use the extensionless entry here to bypass the exact alias for Mermaid's import.
 import ELK, { type ElkNode, type ElkLayoutArguments } from 'elkjs/lib/elk.bundled';
 
+// A pair of routes crossing a group boundary can be closer together at the
+// card than at the frame. Center the pair at ELK's port spacing so the router
+// can take both lines straight through the frame without a small dogleg.
+function alignGroupedPairs(graph: ElkNode) {
+  const connections = new Map<string, number>();
+  for (const edge of graph.edges ?? []) {
+    for (const id of [...edge.sources, ...edge.targets]) {
+      connections.set(id, (connections.get(id) ?? 0) + 1);
+    }
+  }
+  // In multi-card groups ELK needs freedom to route around neighboring cards.
+  const visit = (group: ElkNode) => {
+    const children = group.children;
+    if (!children?.length) return;
+    const card = children[0];
+    if (children.length === 1 && !card.children?.length && !card.ports?.length
+      && connections.get(card.id) === 2) {
+      card.layoutOptions = { 'elk.portAlignment.default': 'CENTER', ...card.layoutOptions };
+    }
+    children.forEach(visit);
+  };
+  graph.children?.forEach(visit);
+}
+
 export default class MermaidElk {
   private readonly engine = new ELK();
 
   async layout(graph: ElkNode, options?: ElkLayoutArguments) {
     const { children, edges } = graph;
     if (!children?.length || !edges?.some(edge => edge.id.startsWith('L_'))
-      || children.some(node => node.children?.length || node.ports?.length)) {
+      || children.some(node => node.ports?.length)) {
+      return this.engine.layout(graph, options);
+    }
+    if (children.some(node => node.children?.length)) {
+      alignGroupedPairs(graph);
       return this.engine.layout(graph, options);
     }
 
