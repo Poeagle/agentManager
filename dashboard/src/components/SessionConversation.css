@@ -62,6 +62,9 @@
   font-family: var(--app-font-family);
   font-variant-numeric: tabular-nums;
 }
+:root[data-windows] .session-chat .conversation-markdown table {
+  font-family: var(--prose-font);
+}
 .session-chat .conversation-markdown a {color: var(--accent-ink);}
 .session-chat .conversation-markdown a:hover {text-decoration: underline;}
 .session-chat .session-chat-final-meta .session-chat-message-meta {font-size: 12px;}

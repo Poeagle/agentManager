@@ -93,6 +93,10 @@ test('conversation controls share the project toolbar and rich content remains n
   await expect(prose).toHaveCSS('line-height', '25.8px');
   await expect(prose).toHaveCSS('color', 'rgb(35, 36, 33)');
   await expect(prose).toHaveCSS('font-family', /Songti SC/);
+  const tableHeader = feed.locator('table th').first();
+  const tableCell = feed.locator('table td').first();
+  await expect(tableHeader).toHaveCSS('font-family', /^Inter,/);
+  await expect(tableCell).toHaveCSS('font-family', /^Inter,/);
   await expect(prose).toHaveCSS('font-kerning', 'normal');
   await expect(chat.locator('.session-chat-editor')).toHaveCSS('font-kerning', 'normal');
   const setFont = (font: string) => page.evaluate(async name => {
@@ -133,7 +137,7 @@ test('conversation controls share the project toolbar and rich content remains n
   await page.reload();await expect(feed).toBeVisible();await checkLayout();await expect(chat.getByText('Event stream connected',{exact:true})).toBeVisible();
   await expect(report).toHaveAttribute('data-chat-artifact',reportPath);
   const windowsFont = /^"?Segoe UI"?, "?Microsoft YaHei"?, sans-serif$/;
-  for (const text of [prose, feed.locator('.session-chat-user-text').first(), chat.locator('.session-chat-editor')]) {
+  for (const text of [prose, tableHeader, tableCell, feed.locator('.session-chat-user-text').first(), chat.locator('.session-chat-editor')]) {
     await expect(text).toHaveCSS('font-family', windowsFont);
   }
   await expect(prose).toHaveCSS('font-size', '15px');
@@ -141,8 +145,11 @@ test('conversation controls share the project toolbar and rich content remains n
   await expect(feed.locator('pre code').first()).toHaveCSS('font-family', /monospace/);
   await setFont('Arial');
   await expect(prose).toHaveCSS('font-family', /^"?Arial"?,/);
+  await expect(tableCell).toHaveCSS('font-family', /^"?Arial"?,/);
   await setFont('');
   await expect(prose).toHaveCSS('font-family', windowsFont);
+  await expect(tableCell).toHaveCSS('font-family', windowsFont);
+  await expect(tableCell).toHaveCSS('font-variant-numeric', 'tabular-nums');
   await page.getByRole('button',{name:'交付物索引',exact:true}).click();
   await expect(page.getByRole('button',{name:'OPS-example.xlsx',exact:true})).toHaveAttribute('title',reportPath);
   await page.getByRole('button',{name:'打开 OPS-example.xlsx',exact:true}).click();

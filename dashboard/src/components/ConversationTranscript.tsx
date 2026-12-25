@@ -1,5 +1,5 @@
 import { memo, useState, type ComponentProps, type ReactNode } from 'react';
-import { AlertTriangle, CalendarClock, Check, ChevronDown, ChevronRight, Clock3, Copy, FileText, Loader2, MessageSquareText, MessagesSquare, Quote, RotateCw, TerminalSquare } from 'lucide-react';
+import { AlertTriangle, CalendarClock, Check, ChevronDown, ChevronRight, Clock3, Copy, FileText, Loader2, MessagesSquare, Quote, RotateCw, TerminalSquare } from 'lucide-react';
 import type { QuotaHandoffProgress } from '../../../server/src/shared/quota-handoff-progress';
 import type { AgentDescriptor } from '../lib/agents';
 import type { ConversationMessage } from '../lib/api';
@@ -185,7 +185,6 @@ function UserMessageCard({sentAt, ...content}: ComponentProps<typeof Conversatio
   if(!active && open)setOpen(false);
   return <>
     <div className="conversation-card-trigger conversation-user-card">
-      <MessageSquareText className="conversation-card-icon" size={14} aria-hidden="true"/>
       <strong className="conversation-card-title session-chat-user-text"><ConversationMessageAttachments {...content}/></strong>
       {/* Keep the full-message action separate from inline attachment buttons. */}
       <button className="conversation-card-chevron" type="button" aria-label="查看消息全文" title="查看消息全文"

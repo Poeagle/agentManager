@@ -252,7 +252,10 @@ describe('chat/raw terminal display',()=>{
     const answer=await screen.findByText('检查已完成。');
     const quotes=()=>screen.queryAllByRole('button',{name:'引用这条消息'});
     expect(quotes()).toHaveLength(2);
-    fireEvent.click(screen.getByRole('button',{name:'查看消息全文'}));
+    const openMessage = screen.getByRole('button',{name:'查看消息全文'});
+    const card = openMessage.closest('.conversation-user-card')!;
+    expect(card.firstElementChild).toHaveClass('session-chat-user-text');
+    fireEvent.click(openMessage);
     view.rerender(pane(false));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(quotes()).toHaveLength(0);
