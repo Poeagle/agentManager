@@ -540,6 +540,10 @@ it('links a brushed time range to measured periods, account totals and shares ac
   expect(screen.getByRole('button',{name:/预估金额/})).toHaveTextContent('$160.00');
   fireEvent.keyDown(screen.getByRole('slider'),{key:'Enter'});
   expect(screen.getByRole('button',{name:/预估金额/})).toHaveTextContent('$2.00');
+  fireEvent.click(screen.getByRole('region',{name:'模型占比'}));
+  expect(screen.queryByRole('button',{name:'清除选区'})).toBeNull();
+  expect(screen.getByRole('button',{name:/预估金额/})).toHaveTextContent('$160.00');
+  fireEvent.keyDown(screen.getByRole('slider'),{key:'Enter'});
   fireEvent.change(screen.getByLabelText('搜索项目或目录'),{target:{value:'Alpha'}});
   expect(screen.queryByRole('button',{name:'清除选区'})).toBeNull();
   expect(screen.getByRole('button',{name:/预估金额/})).toHaveTextContent('$14.00');

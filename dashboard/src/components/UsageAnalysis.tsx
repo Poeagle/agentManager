@@ -1,4 +1,4 @@
-import {useId, useMemo, useRef, useState, type PointerEvent, type ReactNode} from 'react';
+import {useEffect, useId, useMemo, useRef, useState, type PointerEvent, type ReactNode} from 'react';
 import {ChevronLeft, ChevronRight, X} from 'lucide-react';
 import type {UsageRow} from './codex-usage-groups';
 import {usageTimestamp,type UsageSelection} from './usage-date-range';
@@ -128,8 +128,22 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect}:Range
  const count=points.length;
  const capacity=hourly?72:180;
  const instructions=useId();
+ const plot=useRef<HTMLDivElement>(null);
  const drag=useRef<Drag|null>(null);
  const [cursor,setCursor]=useState<number|null>(null);
+ useEffect(()=>{
+  if (!selection) return;
+  function clearOutside(event:MouseEvent) {
+   const target=event.target;
+   if (event.button!==0||drag.current||!(target instanceof Element)||plot.current?.contains(target)) return;
+   // Switching metrics and inspecting a ranking both use the selected range.
+   if (target.closest('.ci-analysis button, .ci-ranking-dialog')) return;
+   setCursor(null);
+   onSelect(null);
+  }
+  document.addEventListener('click',clearOutside,true);
+  return ()=>document.removeEventListener('click',clearOutside,true);
+ },[selection,onSelect]);
  // When switching metrics, sparse samples may put the same date on a different page.
  const [offset,setOffset]=useState(()=>selection
   ?Math.floor(points.filter(p=>p.at>selection.to).length/capacity):0);
@@ -200,14 +214,14 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect}:Range
    {!selection&&count<=capacity&&size>1&&<span>{date.format(visible[0].at)} 至 {date.format(visible[size-1].at)}</span>}
    {selection?<span className="ci-selected-time">
     <span role="status">已选 {rangeLabel}</span>
-    <button type="button" aria-label="清除选区" title="清除选区" onClick={()=>onSelect(null)}><X size={14}/></button>
+    <button type="button" aria-label="清除选区" title="清除选区" onClick={()=>{setCursor(null);onSelect(null);}}><X size={14}/></button>
    </span>:<span className="ci-select-hint">拖动选择时段</span>}
    <strong>{label}</strong>
   </header>
-  <span className="sr-only" id={instructions}>拖动选择时段，点击或按回车选择单个时段。按住 Shift 并按方向键扩展选区，按 Esc 清除选区。</span>
+  <span className="sr-only" id={instructions}>拖动选择时段，点击或按回车选择单个时段。按住 Shift 并按方向键扩展选区，点击图表外或按 Esc 清除选区。</span>
   <div className="ci-chart">
    <div className="ci-scale">{[1,.75,.5,.25,0].map(n=><span key={n}>{axis.format(top*n)}</span>)}</div>
-   <div className="ci-plot" role="slider" tabIndex={0} aria-label="选择时段查看消耗" aria-valuemin={1} aria-valuemax={size}
+   <div ref={plot} className="ci-plot" role="slider" tabIndex={0} aria-label="选择时段查看消耗" aria-valuemin={1} aria-valuemax={size}
     aria-valuenow={index+1} aria-valuetext={label} aria-describedby={instructions}
     onPointerDown={startDrag}
     onPointerMove={event=>{

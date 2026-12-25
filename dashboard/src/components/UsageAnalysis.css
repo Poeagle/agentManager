@@ -51,9 +51,9 @@
 .ci-period button {padding:4px; color:var(--accent);}
 .ci-period button:disabled {color:var(--text-secondary);opacity:.4;}
 .ci-select-hint {color:var(--text-secondary); font-size:11px;}
-.ci-selected-time {display:inline-flex; align-items:center; gap:4px; color:var(--series);}
-.ci-selected-time button {display:grid; place-items:center; width:22px; height:22px; color:inherit; border-radius:50%; background:color-mix(in srgb,var(--series) 9%,transparent);}
-.ci-selected-time button:hover {background:color-mix(in srgb,var(--series) 18%,transparent);}
+.ci-selected-time {display:inline-flex; align-items:center; gap:4px; color:var(--text-secondary);}
+.ci-selected-time button {display:grid; place-items:center; width:22px; height:22px; color:inherit; border-radius:50%;}
+.ci-selected-time button:hover {color:var(--series); background:var(--bg-secondary);}
 .ci-trend header {min-height:22px;}
 .ci-chart { display:flex; gap:10px; margin:21px 0 32px; font-size:11px; color:var(--text-secondary); }
 .ci-scale { display:flex; flex-direction:column; justify-content:space-between; text-align:right; line-height:0; }
@@ -65,11 +65,11 @@
 }
 .ci-plot>b[data-current=true] {background:var(--series);}
 .ci-plot>b[data-zero=true] {width:4px!important;height:4px!important;bottom:-2px;border-radius:50%;}
-.ci-plot>b[data-muted=true] {opacity:.25;}
+.ci-plot>b[data-muted=true] {opacity:.4;}
 .ci-brush {
  position:absolute; inset-block:0; pointer-events:none; container-type:inline-size;
- background:color-mix(in srgb,var(--series) 8%,transparent);
- border-inline:1px solid var(--series);
+ background:color-mix(in srgb,var(--series) 3%,transparent);
+ border-inline:1px solid color-mix(in srgb,var(--series) 35%,transparent);
 }
 .ci-brush i {
  position:absolute; top:50%; transform:translateY(-50%); width:16px; height:36px;
@@ -82,10 +82,8 @@
  .ci-brush i[data-edge=end] {top:65%;}
 }
 .ci-brush i::before {
- content:''; width:7px; height:24px; border-radius:4px; background:var(--series);
- box-shadow:0 0 0 1px var(--bg-primary);
+ content:''; width:3px; height:16px; border-radius:2px; background:var(--series);
 }
-.ci-brush i::after {content:'';position:absolute;height:12px;border-left:1px solid var(--bg-primary);}
 .ci-mean,.ci-crosshair {pointer-events:none;}
 .ci-mean {border-top:1.5px dashed var(--text-secondary);}
 .ci-crosshair {position:absolute; inset-block:0; border-left:1px dotted var(--series);}
