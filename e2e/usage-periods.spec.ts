@@ -320,3 +320,47 @@ test('analyzes a shared API wallet with sparse periods and switches to Token whe
  await expect(page.getByRole('button',{name:'清除选区'})).toHaveCount(0);
  await expect(page.getByRole('slider')).toHaveAttribute('aria-valuetext','2026-11-30 08:00 · 60K');
 });
+
+test('keeps title, totals, pagination and close together in both ranking dialogs',async({page},info)=>{
+ const rows=Array.from({length:155},(_,i)=>{
+  const metrics={tokens:{total_tokens:(155-i)*5995000}};
+  return {date:'2026-11-30',cwd:'/project-'+i,...metrics,models:[{model:'model-'+i,...metrics}]};
+ });
+ await page.route('**/api/codex/**',route=>route.fulfill({json:route.request().url().includes('/insights')
+  ?{usage:{rows,initialized:true,timezone:'UTC'}}:{account:{},resets:null}}));
+ await page.goto('/tests/fixtures/usage-insights.html');
+ await page.addStyleTag({url:'/src/index.css?direct'});
+ await page.evaluate(()=>{document.documentElement.dataset.theme='light';});
+ await page.getByRole('button',{name:'用量分析'}).click();
+ await page.getByRole('button',{name:/Token 总量/}).click();
+ for(const title of ['项目占比','模型占比']){
+  await page.setViewportSize({width:1080,height:800});
+  await page.getByRole('region',{name:title}).getByRole('button',{name:'查看全部 155 项'}).click();
+  const dialog=page.getByRole('dialog',{name:title});
+  const summary=dialog.getByText(/Token 总量.*155 项/);
+  const next=dialog.getByRole('button',{name:'下一页'});
+  const close=dialog.getByRole('button',{name:'关闭'+title});
+  const controls=[dialog.getByRole('heading',{name:title}),summary,dialog.getByRole('button',{name:'上一页'}),next,close];
+  const checkRow=async()=>{
+   const centers=await Promise.all(controls.map(async item=>{
+    const box=(await item.boundingBox())!;
+    return box.y+box.height/2;
+   }));
+   expect(Math.max(...centers)-Math.min(...centers)).toBeLessThan(2);
+  };
+  await checkRow();
+  await dialog.screenshot({path:info.outputPath(title+'-desktop.png')});
+  await dialog.locator('.ci-share').last().scrollIntoViewIfNeeded();
+  await expect(next).toBeInViewport();
+  await next.click();
+  await expect(dialog.locator('.ci-share').first()).toBeInViewport();
+  await expect(dialog).toContainText('51 – 100');
+  await page.setViewportSize({width:390,height:800});
+  await checkRow();
+  await dialog.screenshot({path:info.outputPath(title+'-mobile.png')});
+  await page.setViewportSize({width:320,height:700});
+  for(const control of controls) await expect(control).toBeInViewport();
+  expect(await dialog.evaluate(node=>[node,node.querySelector('header')!].every(el=>el.scrollWidth<=el.clientWidth+1))).toBe(true);
+  await close.click();
+ }
+});

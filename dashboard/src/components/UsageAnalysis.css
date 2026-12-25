@@ -13,8 +13,19 @@
  font-variant-numeric:tabular-nums;
  padding:2px 1px;
 }
-.ci-ranking-detail p{color:var(--text-secondary);margin-bottom:8px;}
-.ci-ranking-detail .ci-period{justify-content:flex-end;gap:6px;margin-bottom:6px;}
+.ci-ranking-dialog > header h3 {flex:none;}
+.ci-ranking-dialog > header + div {padding-block:4px 8px;}
+.ci-ranking-summary {display:flex;flex:1;min-width:0;align-items:center;flex-wrap:wrap;gap:2px 8px;font-variant-numeric:tabular-nums;}
+.ci-ranking-summary > span {color:var(--text-secondary);overflow-wrap:anywhere;}
+.ci-ranking-summary .ci-period {margin-left:auto;gap:4px;white-space:nowrap;}
+.ci-ranking-summary .ci-period button {padding:6px;border-radius:5px;}
+.ci-ranking-summary .ci-period button:enabled:hover {background:var(--bg-tertiary);}
+@media (max-width:480px) {
+ .ci-ranking-dialog.manager-dialog > header {padding:6px;gap:4px;}
+ .ci-ranking-summary {column-gap:4px;font-size:11px;}
+ .ci-ranking-summary .ci-period {gap:1px;}
+ .ci-ranking-summary .ci-period button {padding:5px 3px;}
+}
 :is(.ci-analysis,.ci-ranking-detail)[data-metric=quota] {--series:light-dark(#08766e,#40cbb9);}
 :is(.ci-analysis,.ci-ranking-detail)[data-metric=tokens] {--series:light-dark(#7551bf,#b9a1ff);}
 .ci-metrics { display:flex;flex-wrap:wrap;gap:4px;border-bottom:1px solid var(--border); }

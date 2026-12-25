@@ -76,6 +76,11 @@ function Ranking({title,entries,metric,total,currency}:{currency?:string;title:s
  const ranked=useMemo(()=>Array.from(entries.entries()).filter(([,item])=>item.totals[metric]!=null)
   .sort(([,a],[,b])=>b.totals[metric]!-a.totals[metric]!),[entries,metric]);
  const [offset,setOffset]=useState<number|null>(null);
+ const list=useRef<HTMLDivElement>(null);
+ function changePage(next:number) {
+  setOffset(next);
+  if (list.current?.parentElement) list.current.parentElement.scrollTop=0;
+ }
  const pageSize=50;
  const start=Math.min(offset??0,Math.max(0,Math.ceil(ranked.length/pageSize)-1)*pageSize);
  function shares(limit:number,from=0) {
@@ -97,16 +102,17 @@ function Ranking({title,entries,metric,total,currency}:{currency?:string;title:s
    </button>}
   </header>
   {shares(6)}
-  {offset!==null&&<Dialog title={title} appearance="manager" size="image" width={640} maxHeight="80dvh" onClose={()=>setOffset(null)}>
-   <div className="ci-ranking-detail" data-metric={metric}>
-    <p>{labels[metric]} · {format(metric,total,currency)} · 共 {ranked.length} 项</p>
+  {offset!==null&&<Dialog title={title} appearance="manager" size="image" width={640} maxHeight="80dvh"
+   className="ci-ranking-dialog" onClose={()=>setOffset(null)}
+   actions={<div className="ci-ranking-summary">
+    <span>{labels[metric]} {format(metric,total,currency)} · {ranked.length} 项</span>
     {ranked.length>pageSize&&<div className="ci-period">
-     <button aria-label="上一页" disabled={!start} onClick={()=>setOffset(start-pageSize)}><ChevronLeft size={15}/></button>
-     {start+1} – {Math.min(start+pageSize,ranked.length)}
-     <button aria-label="下一页" disabled={start+pageSize>=ranked.length} onClick={()=>setOffset(start+pageSize)}><ChevronRight size={15}/></button>
+     <button aria-label="上一页" disabled={!start} onClick={()=>changePage(start-pageSize)}><ChevronLeft size={15}/></button>
+     <span aria-live="polite">{start+1} – {Math.min(start+pageSize,ranked.length)}</span>
+     <button aria-label="下一页" disabled={start+pageSize>=ranked.length} onClick={()=>changePage(start+pageSize)}><ChevronRight size={15}/></button>
     </div>}
-    {shares(pageSize,start)}
-   </div>
+   </div>}>
+   <div className="ci-ranking-detail" data-metric={metric} ref={list}>{shares(pageSize,start)}</div>
   </Dialog>}
  </section>;
 }
