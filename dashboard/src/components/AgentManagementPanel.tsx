@@ -655,7 +655,7 @@ function ProviderEditor({
     queryFn:()=>api.agentManagement.modelConfigs(agentId),enabled:managedModels,retry:false});
   const [modelEdits,setModelEdits]=useState<Record<string,{contextWindow?:string;supportsImages?:boolean}>>({});
   const modelEditsDirty=Object.keys(modelEdits).length>0;
-  type ProviderProbeResult = {models:DetectedAgentModel[];protocol?:'responses'|'chat_completions'};
+  type ProviderProbeResult = {models:DetectedAgentModel[];protocol?:'responses'|'chat_completions'|'gemini'};
   const [probeResult,setProbeResult]=useState<ProviderProbeResult>();
   const connectionChanged=fields.baseUrl?.trim()!==initialFields.baseUrl?.trim()||saveApiKey;
   const rateOnly = rateChanged && !modelEditsDirty && !probeResult && !saveApiKey && displayName.trim()===provider.name &&
@@ -1069,7 +1069,7 @@ function ProviderEditor({
           {managedModels&&<section className="provider-models" aria-label="Provider 模型配置">
             <ProviderModelActions selected={selectedModels.length} total={modelRows.length} detecting={detect.isPending} disabled={readOnly||busy||!fields.baseUrl}
               onDetect={readOnly?undefined:()=>detect.mutate()}/>
-            {displayedProtocol&&<p role="status">已识别为 {displayedProtocol==='chat_completions'?'OpenAI Chat Completions，将通过兼容桥接接入 Codex':'OpenAI Responses'}。</p>}
+            {displayedProtocol&&<p role="status">已识别为 {recognizedProtocol(displayedProtocol)}。</p>}
             <ModelCatalogTable rows={modelRows} selected={selectedModels} locked={readOnly||busy}
               loading={modelConfigs.isPending} error={modelConfigs.error?.message} onRetry={()=>void modelConfigs.refetch()}
               onSelectedChange={readOnly?undefined:setSelectedModels}
@@ -1174,6 +1174,12 @@ function ProviderEditor({
   );
 }
 
+function recognizedProtocol(protocol: 'responses' | 'chat_completions' | 'gemini') {
+  if (protocol === 'chat_completions') return 'OpenAI Chat Completions，将通过兼容桥接接入 Codex';
+  if (protocol === 'gemini') return 'Gemini generateContent，将通过兼容桥接接入 Codex';
+  return 'OpenAI Responses';
+}
+
 function AddCodexProvider({
   agentId,
   readOnly,
@@ -1193,7 +1199,7 @@ function AddCodexProvider({
   const [baseUrl, setBaseUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [models, setModels] = useState<Array<DetectedAgentModel & {supportsImages?:boolean}>>([]);
-  const [protocol, setProtocol] = useState<'responses'|'chat_completions'|null>(null);
+  const [protocol, setProtocol] = useState<'responses'|'chat_completions'|'gemini'|null>(null);
   const [selectedModels, setSelectedModels] = useState<string[]>([]);
   const [defaultModel, setDefaultModel] = useState("");
   const probeVersion=useRef(0);
@@ -1288,7 +1294,7 @@ function AddCodexProvider({
           renderImages={row=><ImageInputToggle model={row.model} value={row.images} disabled={readOnly||busy}
             onChange={supportsImages=>setModels(current=>current.map(model=>model.model===row.model?{...model,supportsImages}:model))}/>}
         />
-        {protocol&&<p role="status">已识别为 {protocol==='chat_completions'?'OpenAI Chat Completions，将通过兼容桥接接入 Codex':'OpenAI Responses'}。</p>}
+        {protocol&&<p role="status">已识别为 {recognizedProtocol(protocol)}。</p>}
         {detect.isError&&probeRequestVersion.current===probeVersion.current&&<OperationStatus busy={false} message="正在探测 Provider 模型…" error={detect.error}/>}
       </section>
       <OperationStatus

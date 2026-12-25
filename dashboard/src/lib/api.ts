@@ -287,7 +287,7 @@ export interface DetectedAgentModel extends AgentModelMetadata {
   service_tiers?: Array<{ id: string; name: string; description: string }>;
 }
 export interface DetectedAgentProvider {
-  protocol: 'responses' | 'chat_completions';
+  protocol: 'responses' | 'chat_completions' | 'gemini';
   models: DetectedAgentModel[];
 }
 export interface AgentConfigFileContent { path: string; content: string; exists: boolean; format: string; restarted?: boolean; }

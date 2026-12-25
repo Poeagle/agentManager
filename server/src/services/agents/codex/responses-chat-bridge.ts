@@ -4,6 +4,7 @@ import { nativeCodexConnectionConfig, providerApiKey } from './management.js';
 import { grokSubscriptionUpstream, refreshGrokCredential } from './grok-subscription.js';
 import { providerApiUrl, providerErrorDetail } from './provider-probe.js';
 import { adaptXaiResponsesBody, createXaiRewriteState, isXaiResponsesHost, restoreXaiResponsesPayload, rewriteXaiEvent } from './xai-responses.js';
+import { forwardGeminiStream, geminiErrorDetail, geminiGenerateUrl, geminiHeaders, geminiResultToResponse, responsesRequestToGemini } from './gemini-bridge.js';
 import { claudeProviderApiKey } from '../claude/providers.js';
 import { responseToMessages, responsesToMessages, messagesResult, toCodexStream } from '../protocol-bridge.js';
 
@@ -341,8 +342,9 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
       : null;
     const nativeEndpoint = native?.baseUrl || '';
     const endpoint = isXaiResponsesHost(nativeEndpoint) ? nativeEndpoint : storedEndpoint;
-    const xaiResponses = provider?.fields.protocol !== 'chat_completions' && isXaiResponsesHost(endpoint);
-    if (!xaiResponses && (!provider || provider.fields.protocol !== 'chat_completions')) return reply.code(404).send({ error: { message: 'Provider 不存在或不需要协议转换', type: 'invalid_request_error' } });
+    const gemini = provider?.fields.protocol === 'gemini';
+    const xaiResponses = !gemini && provider?.fields.protocol !== 'chat_completions' && isXaiResponsesHost(endpoint);
+    if (!xaiResponses && !gemini && (!provider || provider.fields.protocol !== 'chat_completions')) return reply.code(404).send({ error: { message: 'Provider 不存在或不需要协议转换', type: 'invalid_request_error' } });
     const envField = provider?.fields.envKey;
     const envKey = typeof envField === 'string' && envField
       ? envField
@@ -384,11 +386,44 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
       }
       return response;
     };
-    const timeout = setTimeout(() => controller.abort(), xaiResponses ? 600_000 : 120_000);
+    const timeout = setTimeout(() => controller.abort(), xaiResponses || gemini ? 600_000 : 120_000);
     timeout.unref();
     let includeUsage = true;
     const chatBody = () => responsesRequestToChat(request.body, includeUsage);
     try {
+      if (gemini) {
+        let geminiBody: JsonObject;
+        try { geminiBody = responsesRequestToGemini(request.body); }
+        catch (error) {
+          return reply.code(400).send({ error: { message: error instanceof Error ? error.message : 'Responses 请求无效', type: 'invalid_request_error' } });
+        }
+        const stream = request.body.stream === true;
+        const upstream = await fetch(geminiGenerateUrl(endpoint, String(request.body.model), stream), {
+          method: 'POST',
+          headers: geminiHeaders(endpoint, apiKey, stream ? 'text/event-stream' : 'application/json'),
+          body: JSON.stringify(geminiBody),
+          redirect: 'error',
+          signal: controller.signal,
+        });
+        if (!upstream.ok) {
+          const detail = await geminiErrorDetail(upstream);
+          return reply.code(upstream.status).send({ error: {
+            message: `上游 Gemini 请求失败 (${upstream.status}${detail ? `: ${detail}` : ''})`,
+            type: 'upstream_error',
+          } });
+        }
+        if (stream) {
+          reply.hijack();
+          reply.raw.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-transform', connection: 'keep-alive', 'x-accel-buffering': 'no' });
+          await forwardGeminiStream(upstream, reply, controller.signal, String(request.body.model));
+          return reply;
+        }
+        try {
+          return geminiResultToResponse(await upstream.json() as JsonObject, String(request.body.model));
+        } catch (error) {
+          return reply.code(502).send({ error: { message: error instanceof Error ? error.message : '上游 Gemini 请求失败', type: 'upstream_error' } });
+        }
+      }
       if (xaiResponses) {
         const state = createXaiRewriteState();
         const upstream = await fetchUpstream(
@@ -448,7 +483,7 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
         return reply;
       }
       request.log.warn({ err: error, providerId }, 'Codex Provider protocol bridge failed');
-      return reply.code(502).send({ error: { message: xaiResponses ? '上游 Responses 请求失败' : '上游 Chat Completions 请求失败', type: 'upstream_error' } });
+      return reply.code(502).send({ error: { message: gemini ? '上游 Gemini 请求失败' : xaiResponses ? '上游 Responses 请求失败' : '上游 Chat Completions 请求失败', type: 'upstream_error' } });
     } finally {
       clearTimeout(timeout);
     }

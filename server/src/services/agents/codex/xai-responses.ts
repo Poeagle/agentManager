@@ -40,7 +40,7 @@ export function isXaiResponsesHost(endpoint: string): boolean {
 
 export function codexEngineUsesLocalBridge(fields: { protocol?: unknown; baseUrl?: unknown }): boolean {
   const baseUrl = typeof fields.baseUrl === 'string' ? fields.baseUrl : '';
-  return fields.protocol === 'anthropic_messages' || fields.protocol === 'chat_completions' || isXaiResponsesHost(baseUrl);
+  return fields.protocol === 'anthropic_messages' || fields.protocol === 'chat_completions' || fields.protocol === 'gemini' || isXaiResponsesHost(baseUrl);
 }
 
 export function codexEngineBaseUrl(providerId: string, fields: { protocol?: unknown; baseUrl?: unknown }, port: number): string {

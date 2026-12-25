@@ -33,9 +33,9 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
     const id = alias.slice(7);
     const source = readAgentManagement('codex').providers.find(item => item.id === id && item.enabled);
     if (!source || typeof source.fields.baseUrl !== 'string') return reply.code(404).send({ error: { type: 'invalid_request_error', message: 'Codex Provider 不可用' } });
-    const protocol = source.fields.protocol === 'chat_completions' ? 'chat_completions' : 'responses';
-    // Reuse Codex's xAI request conversion, subscription refresh and stream handling.
-    const useCodexBridge = protocol === 'responses' && isXaiResponsesHost(source.fields.baseUrl);
+    const protocol = source.fields.protocol === 'chat_completions' ? 'chat_completions' : source.fields.protocol === 'gemini' ? 'gemini' : 'responses';
+    // Gemini and xAI both enter Codex's local Responses bridge, which owns upstream auth and stream conversion.
+    const useCodexBridge = protocol === 'gemini' || (protocol === 'responses' && isXaiResponsesHost(source.fields.baseUrl));
     const baseUrl = useCodexBridge ? codexEngineBaseUrl(id, source.fields, config.port) : source.fields.baseUrl;
     const apiKey = useCodexBridge ? deriveAgentSecret(`codex-responses-bridge:${id}`) : providerApiKey(id);
     if (!apiKey) return reply.code(404).send({ error: { type: 'invalid_request_error', message: 'Codex Provider 不可用' } });
@@ -52,7 +52,7 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
     const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, useCodexBridge ? 600_000 : 120_000);
     timeout.unref();
     try {
-      const response = await fetch(endpoint(baseUrl, protocol === 'responses' ? '/responses' : '/chat/completions'), {
+      const response = await fetch(endpoint(baseUrl, protocol === 'chat_completions' ? '/chat/completions' : '/responses'), {
         method: 'POST', headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json', accept: body.stream ? 'text/event-stream' : 'application/json' },
         body: JSON.stringify(body), redirect: 'error', signal: controller.signal,
       });
@@ -66,7 +66,7 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
         return reply;
       }
       const payload = await response.json() as Json;
-      return protocol === 'responses' ? responseToMessages(payload, String(request.body.model)) : chatToMessages(payload, String(request.body.model));
+      return protocol === 'chat_completions' ? chatToMessages(payload, String(request.body.model)) : responseToMessages(payload, String(request.body.model));
     } catch (error) {
         if (controller.signal.aborted && !timedOut) return reply;
       request.log.warn({ err: error, providerId: id }, 'Claude to Codex protocol bridge failed');

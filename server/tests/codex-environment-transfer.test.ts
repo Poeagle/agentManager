@@ -103,6 +103,7 @@ describe('full native environment transfer preparation',()=>{
   const restored=historyTarget('provider:gateway','gateway',preference.model);
   expect(omittedHistoryItems(restored,false)).toEqual(['reasoning']);
   expect(omittedHistoryItems(configure(endpoint,'chat_completions'),true)).toEqual(['reasoning_text']);
+  expect(omittedHistoryItems(configure(endpoint,'gemini'),true)).toEqual(['reasoning_text']);
   expect(omittedHistoryItems(configure('https://other.invalid/v1','responses'),false)).toEqual([]);
  });
  it.each(['legacy','paginated'])('switches a %s conversation to a new Responses provider with portable history',async mode=>{

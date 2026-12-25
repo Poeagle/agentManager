@@ -710,10 +710,12 @@ function managedProviderState(provider: StoredProvider): AgentProviderState {
     ],
     fields: [
       { key: 'baseUrl', label: 'Provider API 地址', type: 'text', value: stringField(provider, 'baseUrl'), required: true },
-      { key: 'protocol', label: '上游协议', type: 'select', value: provider.fields.protocol === 'chat_completions' ? 'chat_completions' : 'responses', readOnly: true,
-        options: [{ value: 'responses', label: 'OpenAI Responses' }, { value: 'chat_completions', label: 'OpenAI Chat Completions' }],
+      { key: 'protocol', label: '上游协议', type: 'select', value: provider.fields.protocol === 'chat_completions' || provider.fields.protocol === 'gemini' ? provider.fields.protocol : 'responses', readOnly: true,
+        options: [{ value: 'responses', label: 'OpenAI Responses' }, { value: 'chat_completions', label: 'OpenAI Chat Completions' }, { value: 'gemini', label: 'Gemini generateContent' }],
         description: provider.fields.protocol === 'chat_completions'
           ? 'Codex 通过 Agents 本机兼容桥接访问 Chat Completions 上游。'
+          : provider.fields.protocol === 'gemini'
+            ? 'Codex 通过 Agents 本机兼容桥接访问 Gemini generateContent。Claude 共享此 Provider 时先转成 Responses，再进入同一条桥。'
           : isXaiResponsesHost(stringField(provider, 'baseUrl'))
             ? 'Codex 仍走 Responses。发往 xAI 前，本机桥接会把 custom 工具改成 function，并把调用结果改回 Codex 能执行的 custom_tool_call。'
             : '创建或重新探测时自动识别。' },
@@ -747,7 +749,7 @@ function validateProvider(input: AgentProviderInput, prior?: StoredProvider): St
   const id = (input.id || prior?.id || '').trim();
   if (!validId(id)) throw Object.assign(Error('Provider ID 必须以小写字母开头，只能包含字母、数字、点、横线和下划线'), { statusCode: 400 });
   const fields = { ...(prior?.fields || {}), ...(input.fields || {}) };
-  fields.protocol = fields.protocol === 'chat_completions' ? 'chat_completions' : 'responses';
+  fields.protocol = fields.protocol === 'chat_completions' || fields.protocol === 'gemini' ? fields.protocol : 'responses';
   const baseUrl = typeof fields.baseUrl === 'string' ? fields.baseUrl.trim() : '';
   const models = Array.isArray(fields.models)
     ? fields.models.filter(value => typeof value === 'string' && value.trim()).slice(0, 100).map(value => String(value).trim())

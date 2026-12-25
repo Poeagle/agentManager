@@ -226,7 +226,7 @@ export interface AgentProviderDetectionInput {
   providerId?: string;
 }
 export interface AgentProviderDetection {
-  protocol: "responses" | "chat_completions";
+  protocol: "responses" | "chat_completions" | "gemini";
   models: Array<AgentModelMetadata & {
     provider?: string;
     model: string;

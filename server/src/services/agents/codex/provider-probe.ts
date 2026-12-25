@@ -1,10 +1,11 @@
 import { detectedModelMetadata } from '../provider-pricing.js';
+import { geminiCollectionUrl, geminiErrorDetail, geminiGenerateUrl, geminiHeaders, geminiModelId, isGeminiHost } from './gemini-bridge.js';
 import type {
   AgentModelMetadata,
   AgentProviderDetection,
 } from '../types.js';
 
-export type ProviderWireApi = 'responses' | 'chat_completions';
+export type ProviderWireApi = 'responses' | 'chat_completions' | 'gemini';
 
 type DetectedModel = AgentModelMetadata & {
   provider?: string;
@@ -84,7 +85,7 @@ export async function providerErrorDetail(response: Response): Promise<string | 
 }
 
 export function providerWireApi(value: unknown): ProviderWireApi {
-  return value === 'chat_completions' ? 'chat_completions' : 'responses';
+  return value === 'chat_completions' || value === 'gemini' ? value : 'responses';
 }
 
 export function providerApiUrl(
@@ -179,7 +180,7 @@ function outputTokenFloor(error: ProviderErrorFields, sent: number): number | nu
   return value;
 }
 
-function describeProbeFailure(route: 'Responses' | 'Chat Completions', failure: ProbeFailure | null): string {
+function describeProbeFailure(route: 'Responses' | 'Chat Completions' | 'Gemini', failure: ProbeFailure | null): string {
   if (!failure || failure.status === 0) return `${route} 请求未完成`;
   const code = failure.code ? `: ${failure.code}` : '';
   const reason = failure.reason ? `，${failure.reason}` : '';
@@ -250,12 +251,121 @@ async function probeGenerationRoute(
   return { ok: false, failure };
 }
 
+function geminiTokenFloor(message: string, sent: number): number | null {
+  if (!/maxOutputTokens|output tokens/i.test(message)) return null;
+  const values = [...message.matchAll(/\d{1,6}/g)].map(match => Number(match[0])).filter(value => value > sent);
+  return values.length ? values[0] : null;
+}
+
+async function readGeminiMessage(response: Response): Promise<string> {
+  const text = await response.text().catch(() => '');
+  try {
+    const body = JSON.parse(text.slice(0, 4096)) as { error?: { message?: unknown } };
+    return typeof body.error?.message === 'string' ? body.error.message : '';
+  } catch {
+    return '';
+  }
+}
+
+export async function probeGeminiModels(endpoint: string, apiKey: string): Promise<DetectedModel[]> {
+  const response = await fetch(geminiCollectionUrl(endpoint), {
+    headers: geminiHeaders(endpoint, apiKey, 'application/json'),
+    redirect: 'error',
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!response.ok) {
+    const code = response.status === 401 || response.status === 403 ? await geminiErrorDetail(response) : null;
+    throw Error(`模型探测失败 (${response.status}${code ? `: ${code}` : ''})`);
+  }
+  const body = await response.json() as { models?: Array<Record<string, unknown>> };
+  if (!Array.isArray(body.models)) throw Error('模型列表格式无效');
+  return body.models.flatMap(item => {
+    if (typeof item?.name !== 'string') return [];
+    const methods = item.supportedGenerationMethods;
+    if (Array.isArray(methods) && !methods.includes('generateContent')) return [];
+    let model = '';
+    try { model = geminiModelId(item.name); } catch { return []; }
+    return [{
+      model,
+      name: typeof item.displayName === 'string' && item.displayName.trim() ? item.displayName : model,
+      ...detectedModelMetadata(model, endpoint, item),
+    }];
+  });
+}
+
+async function probeGeminiGeneration(endpoint: string, apiKey: string, model: string): Promise<ProbeRouteResult> {
+  let tokens = PROBE_OUTPUT_TOKENS;
+  let failure: ProbeFailure = { status: 0, code: null };
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    let response: Response;
+    try {
+      response = await fetch(geminiGenerateUrl(endpoint, model, false), {
+        method: 'POST',
+        headers: geminiHeaders(endpoint, apiKey, 'application/json'),
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: 'Reply with OK.' }] }],
+          generationConfig: { maxOutputTokens: tokens },
+        }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(30_000),
+      });
+    } catch {
+      return { ok: false, failure: { status: 0, code: null } };
+    }
+    if (response.ok) {
+      await response.body?.cancel().catch(() => {});
+      return { ok: true, failure: null };
+    }
+    if (response.status === 401 || response.status === 403) {
+      const code = await geminiErrorDetail(response);
+      throw Object.assign(Error(`模型请求被上游拒绝 (${response.status}${code ? `: ${code}` : ''})`), { statusCode: 502 });
+    }
+    const message = response.status === 400 ? await readGeminiMessage(response) : '';
+    const floor = message ? geminiTokenFloor(message, tokens) : null;
+    if (floor && floor > PROBE_OUTPUT_TOKEN_CEILING) {
+      return { ok: false, failure: { status: response.status, code: 'max_output_tokens', reason: `输出下限 ${floor} 超过探测上限 ${PROBE_OUTPUT_TOKEN_CEILING}` } };
+    }
+    failure = { status: response.status, code: floor ? 'max_output_tokens' : null };
+    if (floor && attempt === 0) {
+      tokens = floor;
+      continue;
+    }
+    return { ok: false, failure };
+  }
+  return { ok: false, failure };
+}
+
+export async function detectGeminiProtocol(endpoint: string, apiKey: string): Promise<AgentProviderDetection> {
+  const models = await probeGeminiModels(endpoint, apiKey);
+  if (!models.length) throw Error('Provider 未返回可用模型，无法确认接口模式');
+  const model = models[0].model;
+  const generated = await probeGeminiGeneration(endpoint, apiKey, model);
+  if (!generated.ok) {
+    throw Object.assign(
+      Error(`模型 ${model} 已列出，但 Gemini generateContent 无法完成最小生成请求（${describeProbeFailure('Gemini', generated.failure)}）`),
+      { statusCode: 409 },
+    );
+  }
+  return { protocol: 'gemini', models };
+}
+
+function canTryGemini(error: unknown): boolean {
+  return error instanceof Error && /模型列表格式无效|模型探测失败 \(404\)/.test(error.message);
+}
+
 /** Verify the model directory and one generation route with a bounded request. */
 export async function detectProviderProtocol(
   endpoint: string,
   apiKey: string,
 ): Promise<AgentProviderDetection> {
-  const models = await probeProviderModels(endpoint, apiKey);
+  if (isGeminiHost(endpoint)) return detectGeminiProtocol(endpoint, apiKey);
+  let models: DetectedModel[];
+  try {
+    models = await probeProviderModels(endpoint, apiKey);
+  } catch (error) {
+    if (canTryGemini(error)) return detectGeminiProtocol(endpoint, apiKey);
+    throw error;
+  }
   if (!models.length) throw Error('Provider 未返回可用模型，无法确认接口模式');
   const model = models[0].model;
   let responses: ProbeRouteResult = { ok: false, failure: { status: 0, code: null } };

@@ -12,7 +12,7 @@ const maxTargets = 256;
 export function historyTarget(environmentId: string, provider: string | undefined, model: string) {
   const managed = environmentId.startsWith('provider:') ? environmentId.slice('provider:'.length) : undefined;
   const fields = managed ? readAgentManagement('codex').providers.find(item => item.id === managed)?.fields : undefined;
-  const protocol = fields?.protocol === 'chat_completions' ? 'chat_completions' : 'responses';
+  const protocol = fields?.protocol === 'chat_completions' || fields?.protocol === 'gemini' ? fields.protocol : 'responses';
   const identity = JSON.stringify([environmentId, managed || provider, fields?.baseUrl, protocol, model]);
   return {key: createHash('sha256').update(identity).digest('hex'), protocol};
 }
