@@ -87,8 +87,15 @@ describe('server memory cleanup settings', () => {
   });
 
   it('restores the persisted font if saving a preview fails',async()=>{
-    vi.mocked(api.settings.get).mockResolvedValue({settings:{app_font_family:'Arial'}});vi.mocked(api.settings.update).mockRejectedValueOnce(new Error('保存字体失败'));applyAppFont('Arial');
+    vi.mocked(api.settings.get).mockResolvedValue({settings:{app_font_family:'Arial',app_font_size:'15'}});vi.mocked(api.settings.update).mockRejectedValueOnce(new Error('保存字体失败'));applyAppFont('Arial');
     const view=render(<QueryClientProvider client={client}><SettingsModal onClose={vi.fn()}/></QueryClientProvider>);await waitFor(()=>expect(screen.getByLabelText('平台字体')).toHaveValue('arial'));
-    fireEvent.change(screen.getByLabelText('平台字体'),{target:{value:'yahei'}});fireEvent.click(screen.getByRole('button',{name:'保存设置'}));expect(await screen.findByRole('alert')).toHaveTextContent('保存字体失败');view.unmount();expect(document.documentElement.style.getPropertyValue('--app-font-family')).toBe(appFontStack('Arial'));
+    fireEvent.change(screen.getByLabelText('平台字体'),{target:{value:'yahei'}});
+    fireEvent.change(screen.getByLabelText('应用字体大小'),{target:{value:'13'}});
+    expect(document.documentElement.style.getPropertyValue('--app-font-size')).toBe('13px');
+    fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
+    expect(await screen.findByRole('alert')).toHaveTextContent('保存字体失败');
+    view.unmount();
+    expect(document.documentElement.style.getPropertyValue('--app-font-family')).toBe(appFontStack('Arial'));
+    expect(document.documentElement.style.getPropertyValue('--app-font-size')).toBe('15px');
   });
 });

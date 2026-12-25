@@ -108,8 +108,8 @@
 .manager-dialog>div {padding:12px;}
 .manager-platform .settings-panel-workbench {display:flex;flex-direction:column;}
 .manager-platform .settings-panel-navigation {flex:none;padding:0 16px;border:0;border-bottom:1px solid var(--border);background:var(--bg-primary);}
-.manager-platform .settings-panel-navigation nav {display:flex;gap:8px;overflow:auto;}
-.manager-platform .settings-panel-navigation button {width:auto;flex:none;height:32px;margin:6px 0;padding:0 12px;box-shadow:none!important;border-radius:10px;font-size:13px;}
+.manager-platform .settings-panel-navigation nav {display:flex;align-items:center;gap:8px;overflow:auto;}
+.manager-platform .settings-panel-navigation button {width:auto;flex:none;height:32px;min-height:32px;margin:6px 0;padding:0 12px;box-shadow:none!important;border-radius:10px;font-size:13px;}
 .manager-platform .settings-panel-navigation button[aria-current] {background:var(--ops-primary-soft);color:var(--text-primary);font-weight:600;}
 .manager-ui .settings-panel-content {padding:20px;flex:1;}
 .manager-platform .settings-panel-form-grid,.manager-platform .settings-panel-commands {grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:16px;}

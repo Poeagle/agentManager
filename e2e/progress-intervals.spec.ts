@@ -62,8 +62,8 @@ test('progress badges and folding keep metadata separate from the message conten
       modes: [...new Set(sizes('.session-pane-switch button'))]};
   });
   expect(fontSizes).toEqual({brand:['13px'], modes:['11px']});
-  await expect(chat.locator('.session-chat-editor')).toHaveCSS('font-size', '14px');
-  await expect(chat.locator('.conversation-user-card .session-chat-user-text').first()).toHaveCSS('font-size','14px');
+  await expect(chat.locator('.session-chat-editor')).toHaveCSS('font-size', '16px');
+  await expect(chat.locator('.conversation-user-card .session-chat-user-text').first()).toHaveCSS('font-size','16px');
   await expect(chat.locator('.session-chat-message.user time').first()).toHaveCSS('font-size','11px');
   await expect(chat.locator('.session-chat-feed')).toHaveCSS('margin-left','20px');
   await header.screenshot({path:info.outputPath('compact-header.png')});
@@ -102,14 +102,14 @@ test('progress badges and folding keep metadata separate from the message conten
   await expect(stepUsage).toHaveText('100 (—)',{useInnerText:true});
   const headings = chat.locator('.conversation-markdown').getByRole('heading');
   await expect(headings).toHaveCount(6);
-  const sizes = ['18px','16px','15px','14px','14px','14px'];
+  const sizes = ['22px','18px','16px','14px','14px','14px'];
   for (const [index,heading] of (await headings.all()).entries()) {
     await expect(heading).toHaveCSS('font-size',sizes[index]);
-    await expect(heading).toHaveCSS('font-weight','600');
+    await expect(heading).toHaveCSS('font-weight','700');
   }
   const checkRows=async()=>{for(const article of await chat.locator('.session-chat-message.assistant').all()){
-    await expect(article.locator('.conversation-markdown')).toHaveCSS('font-size','14px');
-    await expect(article.locator('.conversation-markdown')).toHaveCSS('line-height','23.8px');
+    await expect(article.locator('.conversation-markdown')).toHaveCSS('font-size','16px');
+    await expect(article.locator('.conversation-markdown')).toHaveCSS('line-height','27.52px');
     expect(await article.evaluate(node=>{
       const content=node.querySelector('.conversation-markdown')!.getBoundingClientRect();
       const footer=node.querySelector('footer');

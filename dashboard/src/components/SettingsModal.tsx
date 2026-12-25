@@ -8,7 +8,7 @@ import { api, type PromptEnhancerMode } from '../lib/api';
 import { X, Settings, Check, Loader2, Zap, Type, Globe, Palette, Sparkles, PlugZap, Search, LockKeyhole } from 'lucide-react';
 import { ClaudeIcon, CodexIcon } from './CliIcons';
 import { THEMES, applyTheme, DEFAULT_THEME } from '../lib/themes';
-import {APP_FONT_OPTIONS,applyAppFont,validAppFont} from '../lib/app-font';
+import {APP_FONT_OPTIONS,applyAppFont,applyAppFontSize,validAppFont} from '../lib/app-font';
 import './SettingsPanel.css';
 
 interface SettingsModalProps {
@@ -96,6 +96,7 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
   // Appearance previews revert to the last successfully persisted settings.
   const persistedThemeRef = useRef(DEFAULT_THEME);
   const persistedFontRef=useRef('');
+  const persistedSizeRef=useRef('16');
 
   useEffect(() => {
     if (data?.settings) {
@@ -105,7 +106,8 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
       setSessionClaudeCmd(s.session_claude_command || '');
       setSessionCodexCmd(s.session_codex_command || '');
       setFontSize(s.terminal_font_size || '12');
-      setAppFontSize(s.app_font_size || '16');
+      persistedSizeRef.current = s.app_font_size || '16';
+      setAppFontSize(persistedSizeRef.current);
       setAppFont(APP_FONT_OPTIONS.find(option=>option.family===(s.app_font_family||''))?.id||'custom');
       setCustomFont(s.app_font_family||'');
       persistedFontRef.current=s.app_font_family||'';
@@ -122,6 +124,7 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
     return () => {
       applyTheme(persistedThemeRef.current);
       applyAppFont(persistedFontRef.current);
+      applyAppFontSize(persistedSizeRef.current);
     };
   }, []);
 
@@ -140,6 +143,7 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
     onSuccess: (result,settings) => {
       persistedThemeRef.current=settings.app_theme||DEFAULT_THEME;
       persistedFontRef.current=settings.app_font_family||'';
+      persistedSizeRef.current=settings.app_font_size||'16';
       queryClient.setQueryData(['settings'],{settings:result.settings});
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
@@ -231,7 +235,7 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
                     type="button"
                     onClick={() => setActivePage(item.id)}
                     aria-current={active ? 'page' : undefined}
-                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-xs font-medium transition-colors"
+                    className="flex w-full items-center gap-2 rounded-md text-left font-medium transition-colors"
                     style={{
                       color: active ? 'var(--accent)' : 'var(--text-secondary)',
                       background: active ? 'var(--bg-primary)' : 'transparent',
@@ -337,9 +341,9 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
                         <option value="custom">自定义字体</option>
                       </select>
                       {appFont==='custom'&&<label className="settings-panel-field"><span>自定义字体名称</span><input className="settings-panel-control" value={customFont} maxLength={100} placeholder="例如：LXGW WenKai 或 思源宋体" onChange={event=>{setCustomFont(event.target.value);if(validAppFont(event.target.value))applyAppFont(event.target.value);}}/></label>}
-                      <p className="text-xs leading-5" style={{color:'var(--text-secondary)'}}>使用当前设备已安装的字体，未安装时自动回退。界面和对话使用此字体，代码及终端保持等宽字体。</p>
+                      <p className="text-xs leading-5" style={{color:'var(--text-secondary)'}}>界面和对话优先使用所选字体。缺少字形时会自动回退，例如 Arial 的中文使用系统中文字体。代码和终端仍使用等宽字体。</p>
                       {appFontError&&<p role="alert" className="text-xs" style={{color:'var(--error)'}}>{appFontError}</p>}
-                      <div aria-label="字体预览" className="rounded-md border p-3 text-sm leading-7" style={{borderColor:'var(--border)',background:'var(--bg-secondary)'}}><p>字体预览：项目、对话与任务进展</p><p>The quick brown fox · 0123456789</p></div>
+                      <div aria-label="字体预览" className="rounded-md border p-3" style={{font:'var(--prose-text)',overflowWrap:'anywhere',borderColor:'var(--border)',background:'var(--bg-secondary)'}}><p>字体预览：项目、对话与任务进展</p><p>The quick brown fox · 0123456789</p></div>
                     </div>
 
                     {/* App Font Size */}
@@ -355,13 +359,14 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
                       </label>
                       <input
                         type="range"
+                        aria-label="应用字体大小"
                         min="10"
                         max="32"
                         step="1"
                         value={appFontSize}
                         onChange={(e) => {
                           setAppFontSize(e.target.value);
-                          document.documentElement.style.setProperty('--app-font-size', `${e.target.value}px`);
+                          applyAppFontSize(e.target.value);
                         }}
                         className="w-full accent-purple-500"
                         style={{ height: '4px' }}
@@ -385,6 +390,7 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
                       </label>
                       <input
                         type="range"
+                        aria-label="终端字体大小"
                         min="8"
                         max="24"
                         step="1"

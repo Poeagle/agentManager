@@ -90,8 +90,8 @@ test('conversation controls share the project toolbar and rich content remains n
   const prose = feed.locator('.conversation-markdown > p').first();
   await expect(chat).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   await expect(form).toHaveCSS('background-color', 'rgb(255, 255, 255)');
-  await expect(prose).toHaveCSS('font-size', '15px');
-  await expect(prose).toHaveCSS('line-height', '25.8px');
+  await expect(prose).toHaveCSS('font-size', '16px');
+  await expect(prose).toHaveCSS('line-height', '27.52px');
   await expect(prose).toHaveCSS('color', 'rgb(35, 36, 33)');
   await expect(prose).toHaveCSS('font-family', /Songti SC/);
   const tableHeader = feed.locator('table th').first();
@@ -152,8 +152,8 @@ test('conversation controls share the project toolbar and rich content remains n
   for (const text of [prose, tableHeader, tableCell, feed.locator('.session-chat-user-text').first(), chat.locator('.session-chat-editor')]) {
     await expect(text).toHaveCSS('font-family', windowsFont);
   }
-  await expect(prose).toHaveCSS('font-size', '15px');
-  await expect(prose).toHaveCSS('line-height', '25.8px');
+  await expect(prose).toHaveCSS('font-size', '16px');
+  await expect(prose).toHaveCSS('line-height', '27.52px');
   await expect(feed.locator('pre code').first()).toHaveCSS('font-family', /monospace/);
   await setFont('Arial');
   await expect(prose).toHaveCSS('font-family', /^"?Arial"?,/);
@@ -171,13 +171,28 @@ test('conversation controls share the project toolbar and rich content remains n
   await page.getByRole('button',{name:'关闭交付物索引',exact:true}).click();
   const flow=chat.locator('pre code').filter({hasText:'用户输入问题'});
   await expect(flow).toBeVisible();
+  await page.getByTitle('My account').click();
+  const settings=page.getByRole('dialog',{name:'平台管理'});
+  await settings.getByRole('navigation',{name:'平台管理分类'}).getByRole('button',{name:'平台设置',exact:true}).click();
+  await settings.getByRole('button',{name:'外观',exact:true}).click();
+  await settings.getByLabel('平台字体',{exact:true}).selectOption('arial');
+  await settings.getByRole('slider',{name:'应用字体大小'}).fill('13');
+  await page.screenshot({path:testInfo.outputPath('appearance-13.png')});
+  for (const text of [prose, feed.locator('.session-chat-user-text').first(), chat.locator('.session-chat-editor'), settings.getByLabel('字体预览')]) {
+    await expect(text).toHaveCSS('font-family', /^"?Arial"?,/);
+    await expect(text).toHaveCSS('font-size','13px',{timeout:2000});
+  }
+  await expect(tableCell).toHaveCSS('font-family', /^"?Arial"?,/);
+  await settings.getByRole('button',{name:'关闭平台管理'}).click();
+  await expect(prose).toHaveCSS('font-family',windowsFont);
+  await expect(prose).toHaveCSS('font-size','16px');
   const setFontSize=(size:number)=>page.evaluate(px=>document.documentElement.style.setProperty('--app-font-size',px),size+'px');
   await setFontSize(14);
   await expect(flow).toHaveCSS('font-size','13px');
   await expect(answer.locator('.tok-keyword').first()).toHaveCSS('font-size','13px');
   await setFontSize(20);
   await expect(answer.locator('h2')).toHaveCSS('font-size','22.5px');
-  await expect(answer.locator('p').first()).toHaveCSS('font-size','18.75px');
+  await expect(answer.locator('p').first()).toHaveCSS('font-size','20px');
   await checkMath();
   await expect(flow).toHaveCSS('font-size','16.25px');
   await setFontSize(14);

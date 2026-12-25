@@ -26,17 +26,10 @@
   color: var(--text-primary);
   background-color: var(--bg-primary);
 }
-.session-chat {
-  --prose-font: var(--custom-app-font, "Times New Roman", "Songti SC", STSong, SimSun, "Noto Serif CJK SC", serif);
-  --prose-size: max(15px, .9375rem);
-}
-:root[data-windows] .session-chat {
-  --prose-font: var(--custom-app-font, "Segoe UI", "Microsoft YaHei", sans-serif);
-}
 .session-chat .session-chat-message.assistant > .session-chat-body > :is(.conversation-markdown, .conversation-text),
 .session-chat .session-chat-message.user :is(.session-chat-user-text, .conversation-card-title),
 .session-chat :is(.session-chat-editor, .session-chat-composer textarea) {
-  font: var(--prose-size)/1.72 var(--prose-font);
+  font: var(--prose-text);
   font-kerning: normal;
 }
 .session-chat .conversation-markdown :is(h1, h2, h3, h4, h5, h6) {

@@ -24,3 +24,7 @@ export function applyAppFont(value:string|null|undefined):void {
   if (font === DEFAULT_APP_FONT) style.removeProperty('--custom-app-font');
   else style.setProperty('--custom-app-font', font);
 }
+
+export function applyAppFontSize(value?:string) {
+  document.documentElement.style.setProperty('--app-font-size', `${value || '16'}px`);
+}

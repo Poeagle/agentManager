@@ -19,7 +19,7 @@ import { ChannelNavigation } from './components/ChannelNavigation';
 import { CHANNEL_DIRECTORIES, channelDirectoryFor, channelDirectoryKey, type ChannelDirectory, type ChannelDirectoryId } from './lib/channel-directories';
 import { projectOpenModes } from './components/project-open-modes';
 import { applyTheme } from './lib/themes';
-import {applyAppFont} from './lib/app-font';
+import {applyAppFont,applyAppFontSize} from './lib/app-font';
 import { ProjectTabLabel } from './lib/session-activity';
 import './workspace-chrome.css';
 import { ExportTransferOverlay } from './components/ExportTransferOverlay';
@@ -231,10 +231,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     staleTime: 30_000,
   });
   useEffect(() => {
-    const size = appSettings?.settings?.app_font_size;
-    if (size) {
-      document.documentElement.style.setProperty('--app-font-size', `${size}px`);
-    }
+    applyAppFontSize(appSettings?.settings?.app_font_size);
     // Apply the saved UI theme (falls back to the default for unknown/empty)
     applyTheme(appSettings?.settings?.app_theme);
     applyAppFont(appSettings?.settings?.app_font_family);
