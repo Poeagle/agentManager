@@ -9,13 +9,14 @@ import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest';
 import { authHook,createSession,createUser } from '../src/auth.js';
 import { getDb } from '../src/db/index.js';
 import { platformAiRoutes } from '../src/routes/platform-ai.js';
+import { saveFeatureLimits } from '../src/services/feature-permissions.js';
 import { setRoleGrants, setUserRoles } from '../src/services/rbac.js';
 import { updateAiConfig } from '../src/services/platform-ai/config.js';
 import { saveChannel } from '../src/services/platform-ai/channels.js';
 import { setBotTransport } from '../src/services/platform-ai/channel-runtime.js';
 import { SEND_GUARD_KEY } from '../src/services/send-guard-policy.js';
 import { acceptChannelMessage } from '../src/services/platform-ai/ingress.js';
-import { authorizeProjectNotice, completionNotice, saveProjectNotification } from '../src/services/platform-ai/project-notifications.js';
+import { authorizeProjectNotice, completionNotice, notificationRecipients, saveProjectNotification } from '../src/services/platform-ai/project-notifications.js';
 import { installPlatformApiRegistry } from '../src/services/platform-ai/api-registry.js';
 import websocket from '@fastify/websocket';
 import { agentRoutes } from '../src/routes/agent.js';
@@ -32,7 +33,7 @@ import * as manager from '../src/services/session-manager.js';
 import * as reader from '../src/services/conversation-reader.js';
 import { PlatformAiWorker } from '../src/services/platform-ai/worker.js';
 import { ensureChannelSession, recordChannelContinuation, reconcileChannelSession, wakeChannelSession } from '../src/services/platform-ai/channel-session.js';
-import { getConversation, enqueueNotice, trackTask } from '../src/services/platform-ai/store.js';
+import { findOrCreateConversation, getConversation, enqueueNotice, trackTask } from '../src/services/platform-ai/store.js';
 import { createTestDatabase } from './helpers/database.js';
 import { displayablePlatformDeveloperContext } from '../src/shared/conversation-context.js';
 import { parseBriefContext } from '../src/shared/conversation-brief.js';
@@ -199,6 +200,80 @@ describe('persistent channel workspace', () => {
         expect(db.prepare('SELECT status FROM platform_ai_messages WHERE id=?').get(message_id)).toEqual({status:'done'});
       }
     } finally {releaseClaudeRuntime(native);}
+  });
+
+  async function createWebAgent(name:string) {
+    const result = await app.inject({method:'POST',url:endpoint+'/channel-tabs',headers:{cookie},payload:{name}});
+    expect(result.statusCode).toBe(201);
+    return result.json().id as string;
+  }
+
+  const deleteChat = (id:string, auth=cookie) => app.inject({
+    method:'DELETE',url:endpoint+'/conversations/'+id,headers:{cookie:auth},
+  });
+
+  it('deletes only a web agent owned by the signed-in browser user, even before first open', async () => {
+    const id = await createWebAgent('用量');
+    const other = await createWebAgent('用量');
+    const unrelated = findOrCreateConversation({userId,externalUserId:userId,chatId:'web:other'},'普通对话');
+    expect((await deleteChat(unrelated.id)).statusCode).toBe(404);
+    expect((await deleteChat(id,otherCookie)).statusCode).toBe(404);
+    const internal = createSession(userId,{kind:'internal',ip:null,userAgent:null});
+    expect((await deleteChat(id,'agentmanager_session='+internal)).statusCode).toBe(403);
+    expect((await deleteChat(id)).statusCode).toBe(200);
+    expect((await deleteChat(id)).statusCode).toBe(404);
+    expect(getConversation(id,true)).toBeUndefined();
+    expect(getConversation(unrelated.id)).toBeDefined();
+    expect((await app.inject({url:endpoint+'/channel-tabs',headers:{cookie}})).json().tabs).toMatchObject([{id:other}]);
+
+    getDb().prepare("UPDATE users SET role='member' WHERE id=?").run(userId);
+    getDb().prepare("INSERT INTO rbac_roles(id,name) VALUES ('reviewer','Reviewer')").run();
+    setRoleGrants('reviewer',{agent_api:'read'});
+    setUserRoles(userId,['reviewer']);
+    expect((await deleteChat(other)).statusCode).toBe(403);
+    setRoleGrants('reviewer',{agent_api:'write'});
+    saveFeatureLimits('user_id',userId,{platform_ai:'write'});
+    expect((await deleteChat(other)).json()).toMatchObject({permission:'platform_ai',required:'delete'});
+    expect(getConversation(other)).toBeDefined();
+    saveFeatureLimits('user_id',userId,{});
+    expect((await deleteChat(other)).statusCode).toBe(200);
+  });
+
+  it('keeps a closed web agent hidden through failure and retry, removing only its tasks and subscriptions', async () => {
+    const id = await createWebAgent('用量');
+    const kept = await createWebAgent('JIRA');
+    const open = (target:string) => app.inject({method:'POST',url:endpoint+'/channel-tabs/conversations/'+target+'/session',
+      headers:{cookie},payload:{activate:false}});
+    const session = (await open(id)).json().session_id;
+    const retained = (await open(kept)).json().session_id;
+    createProject();
+    const subscribe = (target:string) => saveProjectNotification(userId,{
+      project_id:'p-channel',recipient_id:'manager:'+target,enabled:true,on_complete:true,on_input:true,
+    });
+    subscribe(id);
+    subscribe(kept);
+    const db = getDb();
+    for (const target of [session,retained]) db.prepare(`INSERT INTO scheduled_tasks(id,user_id,target_type,target_session_id,name,prompt,schedule_kind,schedule_value)
+      VALUES(?,?,'existing',?,'定时任务','执行','interval','10')`).run(target,userId,target);
+    const tabs = async () => (await app.inject({url:endpoint+'/channel-tabs',headers:{cookie}})).json().tabs;
+    const recipients = () => notificationRecipients(userId).map(r=>r.id);
+    expect(recipients()).toContain('manager:'+id);
+    vi.spyOn(manager,'waitForStoppedSessionLifecycle').mockRejectedValueOnce(Error('stop failed'));
+    expect((await deleteChat(id)).statusCode).toBe(202);
+    expect(await tabs()).toMatchObject([{id:kept}]);
+    expect(recipients()).toEqual(['manager:'+kept]);
+    expect(db.prepare('SELECT target_session_id FROM scheduled_tasks').all()).toEqual([{target_session_id:retained}]);
+    await expect.poll(() => db.prepare("SELECT 1 FROM notifications WHERE session_id=? AND source_id='tab:deletion-failed'").get(session)).toBeDefined();
+    expect((await open(id)).statusCode).toBe(404);
+    expect(await tabs()).toMatchObject([{id:kept}]);
+    const retry = (auth:string) => app.inject({method:'DELETE',url:'/api/sessions/'+session+'/record?close_tab=true',headers:{cookie:auth}});
+    expect((await retry(otherCookie)).statusCode).toBe(404);
+    expect((await retry(cookie)).statusCode).toBe(202);
+    await expect.poll(() => manager.getSession(session)).toBeNull();
+    expect(getConversation(id,true)).toBeUndefined();
+    expect(db.prepare('SELECT id FROM platform_ai_channel_tabs').all()).toEqual([{id:kept}]);
+    expect(db.prepare('SELECT conversation_id FROM platform_ai_project_notifications').all()).toEqual([{conversation_id:kept}]);
+    expect(getConversation(kept)?.session_id).toBe(retained);
   });
 
   it('deletes one unopened channel chat without removing its binding or another chat', async () => {

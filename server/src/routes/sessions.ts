@@ -44,7 +44,7 @@ import {canManageTabShareLinks, createTabShareLink, listTabShareLinks, MAX_SHARE
   revokeTabShareLink, supportsTabShareQuestions} from '../services/tab-share-links.js';
 import {BinaryUploadError,binaryUploadLength,binaryUploadParser,saveBinaryUpload} from '../services/file-upload.js';
 import {notificationSession,putNotification} from '../services/notifications.js';
-import {canReadChannelConversation,channelConversationForSession} from '../services/platform-ai/channel-tabs.js';
+import {canReadChannelConversation,channelConversationForSession,isChannelTabConversation} from '../services/platform-ai/channel-tabs.js';
 import {getConversation} from '../services/platform-ai/store.js';
 
 const MAX_PASTED_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -123,7 +123,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     if (!sessionRecordDeletion(sessionId)?.close_tab || !userHasPermission(userId,'agent_api','write')) return false;
     const session = sessionManager.getSession(sessionId);
     const chat = channelConversationForSession(sessionId);
-    return !!chat?.channel_id && chat.user_id === userId && session?.project_id === null && session.created_by_user_id === userId;
+    return !!chat && chat.user_id === userId && isChannelTabConversation(chat) && session?.project_id === null && session.created_by_user_id === userId;
   }
 
   app.addHook('preHandler', async (req,reply) => {
@@ -707,11 +707,11 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.delete<{Params: {id: string}}>('/platform-ai/conversations/:id', {
-    schema: {description:'Browser-only close and delete for a single external channel conversation.'},
+    schema: {description:'Browser-only close and delete for one owned web agent or external channel conversation.'},
   }, async (req, reply) => {
     if (!browserCanCloseTab(req)) return reply.code(403).send({error:'删除渠道会话需要浏览器登录'});
     const chat = getConversation(req.params.id,true);
-    if (!chat?.channel_id || !canReadChannelConversation(chat,req.user!.id))
+    if (!chat || !canReadChannelConversation(chat,req.user!.id) || !isChannelTabConversation(chat))
       return reply.code(404).send({error:'渠道会话不可访问'});
     if (!chat.session_id) {
       getDb().prepare('DELETE FROM platform_ai_conversations WHERE id=?').run(chat.id);

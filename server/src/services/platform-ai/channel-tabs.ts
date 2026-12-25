@@ -78,9 +78,27 @@ export function canReadChannelConversation(conversation: Conversation, userId: s
   `).get(conversation.channel_id, userId, conversation.external_user_id);
 }
 
+// Other channel-less conversations (e.g. platform AI history) are not sidebar agents.
+export function isChannelTabConversation(chat: Conversation): boolean {
+  return !!chat.channel_id || !!getDb().prepare(`
+    SELECT 1 FROM platform_ai_channel_tabs WHERE user_id=? AND conversation_id=? AND channel_id IS NULL
+  `).get(chat.user_id, chat.id);
+}
+
+export function activeWebChannelTabs(userId: string) {
+  return getDb().prepare(`
+    SELECT t.id,t.name,t.prompt,t.conversation_id,c.session_id
+    FROM platform_ai_channel_tabs t JOIN platform_ai_conversations c ON c.id=t.conversation_id AND c.user_id=t.user_id
+    WHERE t.user_id=? AND t.channel_id IS NULL AND c.channel_id IS NULL AND NOT EXISTS (
+      SELECT 1 FROM session_record_deletions d WHERE d.session_id=c.session_id AND d.close_tab=1
+    )
+    ORDER BY t.rowid
+  `).all(userId) as Array<{id:string;name:string;prompt:string;conversation_id:string;session_id:string|null}>;
+}
+
 export function channelTabs(userId: string) {
   const db = getDb();
-  const profiles = db.prepare('SELECT * FROM platform_ai_channel_tabs WHERE user_id=? ORDER BY rowid').all(userId) as TabProfile[];
+  const profiles = db.prepare('SELECT * FROM platform_ai_channel_tabs WHERE user_id=? AND channel_id IS NOT NULL').all(userId) as TabProfile[];
   const byChannel = new Map(profiles.map(profile => [profile.channel_id, profile]));
   const externalConversations = db.prepare(`
     SELECT c.id,c.title,c.channel_id,c.updated_at,c.external_chat_id,c.external_user_id,c.session_id,b.id AS binding_id
@@ -113,10 +131,9 @@ export function channelTabs(userId: string) {
         ...groupConversationIds.map(row => ({...row, address: '', kind: 'notification', can_send: false})),
       ]};
   });
-  const sessionFor = db.prepare('SELECT session_id FROM platform_ai_conversations WHERE id=?');
-  const local = profiles.filter(profile => !profile.channel_id && profile.conversation_id).map(profile => ({
+  const local = activeWebChannelTabs(userId).map(profile => ({
     id: profile.id, name: profile.name, channel_id: null, kind: null, enabled: true, prompt: profile.prompt,
-    conversations: [{id: profile.conversation_id!, session_id: (sessionFor.get(profile.conversation_id) as {session_id:string|null}|undefined)?.session_id ?? null, title: profile.name, updated_at: '', address: '', kind: 'web', can_send: true}],
+    conversations: [{id: profile.conversation_id, session_id: profile.session_id, title: profile.name, updated_at: '', address: '', kind: 'web', can_send: true}],
   }));
   const preferred = preferredChannelCodexAccount(userId);
   return [...external, ...local].map(tab => ({...tab, preferred_account: preferred?.name ?? null}));

@@ -85,6 +85,9 @@ it('classifies every registered API route and rejects obsolete dashboard operati
     const deleteChat = 'DELETE /api/platform-ai/conversations/:id';
     expect(catalog.search('删除外部渠道会话', {agent_api:'write'}, 1, 'DELETE'))
       .toMatchObject([{endpoint_id:deleteChat,transport:'user'}]);
+    expect(catalog.search('删除平台 agent', {agent_api:'write'}, 1, 'DELETE'))
+      .toMatchObject([{endpoint_id:deleteChat,transport:'user'}]);
+    expect(catalog.describe(deleteChat, {agent_api:'write'})?.parameters).toContain('web agent');
     expect(catalog.describe(deleteChat, {agent_api:'write'})?.invoke).toBeUndefined();
     const bindingGrants = {settings:'write',roles:'write'} as const;
     expect(catalog.search('绑定机器人会话与平台用户', bindingGrants, 1, 'POST'))

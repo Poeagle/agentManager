@@ -19,7 +19,7 @@ export function ChannelNavigation({directories, tabs, activeTab, activeChatId, c
   canManageConnection: (tab: ChannelTab) => boolean;
   onSettings: (tabId: string) => void;
   onBind: (tabId: string) => void;
-  onDelete: (tabId: string, chat: ChannelTabConversation) => void;
+  onDelete?: (tabId: string, chat: ChannelTabConversation) => void;
 }) {
   const [expansion, setExpansion] = useState<Map<string, boolean>>(() => new Map());
   const setExpanded = (id: string, expanded: boolean) =>
@@ -28,6 +28,15 @@ export function ChannelNavigation({directories, tabs, activeTab, activeChatId, c
   const { scheduleForSession, scheduledToggleError } = useSessionSchedules(
     undefined, tabs.some(tab => tab.conversations.some(chat => !!chat.session_id)),
   );
+
+  function deleteButton(tab: ChannelTab, chat: ChannelTabConversation) {
+    if (!canWrite || !onDelete || (chat.kind !== 'web' && !chat.binding_id)) return null;
+    const label = chat.kind === 'web' ? '删除 agent' : '删除会话';
+    return <button type="button" className="workspace-subtab-action workspace-project-create shrink-0"
+      aria-label={label+'：'+chat.title} title={label} onClick={() => onDelete(tab.id,chat)}>
+      <Trash2 size={13} aria-hidden="true" />
+    </button>;
+  }
 
   return <div className="workspace-project-tabs workspace-channel-tabs">
     {scheduledToggleError && <p role="alert" className="px-2 text-xs text-[var(--error)]">{scheduledToggleError}</p>}
@@ -81,6 +90,7 @@ export function ChannelNavigation({directories, tabs, activeTab, activeChatId, c
                   icon={external ? <span className="workspace-channel-dot" data-enabled={tab.enabled} aria-hidden="true" />
                     : <Bot size={13} className="workspace-channel-icon" aria-hidden="true" />} />
                 {schedule && <SessionScheduleButton {...schedule} />}
+                {webChat && deleteButton(tab, {...webChat,title:tab.name})}
                 {external && (canWrite || canManageConnection(tab)) && <button type="button" className="workspace-subtab-action workspace-project-create"
                   aria-label={settingsLabel} title={settingsLabel + '（连接参数、测试和提示词）'} onClick={() => onSettings(tab.id)}>
                   <Settings2 size={13} aria-hidden="true" />
@@ -103,10 +113,7 @@ export function ChannelNavigation({directories, tabs, activeTab, activeChatId, c
                       icon={<MessageCircle size={12} className="workspace-channel-icon" aria-hidden="true" />} />
                     {chatSchedule && <SessionScheduleButton {...chatSchedule} />}
                     {hasSameName && chat.address && <span className="workspace-channel-address truncate" title={chat.address}>{chat.address}</span>}
-                    {canWrite && chat.binding_id && <button type="button" className="workspace-subtab-action workspace-project-create shrink-0"
-                      aria-label={'删除会话：'+chat.title} title="删除会话" onClick={() => onDelete(tab.id,chat)}>
-                      <Trash2 size={13} aria-hidden="true" />
-                    </button>}
+                    {deleteButton(tab, chat)}
                   </div>;
                 })}
               </div>}

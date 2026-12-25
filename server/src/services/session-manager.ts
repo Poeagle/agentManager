@@ -3603,7 +3603,8 @@ export async function purgeSessionRecord(sessionId: string, options?: {backgroun
       db.prepare('UPDATE tasks SET session_id = NULL WHERE session_id = ?').run(sessionId);
       retainDeletedChildUsage(session);
       if (options?.closeTab && !session.project_id) {
-        db.prepare('DELETE FROM platform_ai_conversations WHERE session_id=? AND user_id=? AND channel_id IS NOT NULL')
+        // Delete before sessions sets the link to NULL, so the web tab and subscriptions cascade too.
+        db.prepare('DELETE FROM platform_ai_conversations WHERE session_id=? AND user_id=?')
           .run(sessionId,session.created_by_user_id);
       }
       db.prepare('DELETE FROM sessions WHERE id = ?').run(sessionId);

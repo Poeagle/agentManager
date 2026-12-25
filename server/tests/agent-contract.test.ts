@@ -9,7 +9,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.184.1');
+    expect(contract.version).toBe('3.185.0');
     expect(contract.authorization.conversationArchive).toContain('statistics.conclusion');
     for (const prefix of ['','/agent-docs']) for (const method of ['GET','POST'])
       expect(keys).toContain(method+' /api'+prefix+'/knowledge/dreams');

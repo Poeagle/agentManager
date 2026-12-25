@@ -1435,3 +1435,67 @@ test('SuperAgent opens each chat’s relative report after switching and refresh
     await expect(preview.getByRole('heading',{name:chats[1].name + '检查结果'})).toBeVisible();
   } finally {await engine.close();}
 });
+
+test('deletes a platform web agent from the sidebar without deleting its neighbor', async ({page}, info) => {
+  const engine = await fixtureNativeChannelEngine();
+  try {
+    const auth = await (await page.request.get('/api/auth/status')).json();
+    expect((await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+      data:{username:'e2e-admin',password:'test-password'},
+    })).ok()).toBeTruthy();
+    await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});
+    const path = '/api/platform-ai/channel-tabs';
+    const create = async (name:string) => (await (await page.request.post(path,{data:{name}})).json()).id;
+    const kept = await create('保留的工作');
+    const id = await create('用量');
+    const {session_id} = await (await page.request.post(path+'/conversations/'+id+'/session')).json();
+    expect((await page.request.post('/api/scheduled-tasks',{data:{
+      name:'统计用量',prompt:'检查用量',target_type:'existing',target_session_id:session_id,
+      schedule_kind:'daily',schedule_value:'09:00',timezone:'Asia/Taipei',
+    }})).ok()).toBeTruthy();
+    await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[],activeTab:'channel-workspace-'+id}}});
+    await page.goto('/');
+    const nav = page.getByRole('navigation',{name:'渠道导航'});
+    const remove = nav.getByRole('button',{name:'删除 agent：用量'});
+    const schedule = nav.getByRole('button',{name:'停用定时任务 · 用量'});
+    const dialog = page.getByRole('dialog',{name:'删除「用量」？'});
+    await expect(nav.getByRole('button',{name:'用量',exact:true})).toHaveAttribute('aria-current','page');
+    for (const width of [1280,390]) {
+      await page.setViewportSize({width,height:844});
+      if (width===390) await page.getByRole('button',{name:'项目导航',exact:true}).click();
+      await remove.scrollIntoViewIfNeeded();
+      await expect(remove).toBeInViewport();
+      await expect(schedule).toBeInViewport();
+      const a = (await schedule.boundingBox())!;
+      const b = (await remove.boundingBox())!;
+      expect(Math.abs(a.y+a.height/2-b.y-b.height/2)).toBeLessThan(2);
+      expect(a.x+a.width).toBeLessThanOrEqual(b.x);
+      await nav.screenshot({path:info.outputPath('web-agent-'+width+'.png')});
+      await remove.click();
+      await expect(dialog).toContainText('定时任务');
+      if (width===1280) {
+        await dialog.getByRole('button',{name:'取消'}).click();
+        await expect(schedule).toBeVisible();
+      }
+    }
+    await dialog.screenshot({path:info.outputPath('delete-confirm.png')});
+    const confirm = dialog.getByRole('button',{name:'删除 agent',exact:true});
+    await page.route('**/api/platform-ai/conversations/'+id, route => route.fulfill({
+      status:503,json:{error:'删除请求较多，请稍后重试'},
+    }),{times:1});
+    await confirm.click();
+    await expect(dialog.getByRole('alert')).toContainText('请稍后重试');
+    await expect(remove).toHaveCount(1);
+    await confirm.click();
+    await expect(dialog).toBeHidden();
+    await expect(remove).toHaveCount(0);
+    await expect(nav.getByRole('button',{name:'保留的工作',exact:true})).toBeVisible();
+    await page.reload();
+    await page.getByRole('button',{name:'项目导航',exact:true}).click();
+    await expect(nav.getByRole('button',{name:'保留的工作',exact:true})).toBeVisible();
+    await expect(remove).toHaveCount(0);
+    const ids = (await (await page.request.get(path)).json()).tabs.map((tab:{id:string})=>tab.id);
+    expect(ids).toContain(kept);
+    expect(ids).not.toContain(id);
+  } finally { await engine.close(); }
+});

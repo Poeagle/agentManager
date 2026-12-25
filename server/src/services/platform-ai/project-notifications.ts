@@ -18,7 +18,7 @@ import {type AiConfig,publicFailure} from './config.js';
 import {platformApi} from './tools.js';
 import {refreshConversation} from './live.js';
 import {notificationReplyTarget,replyTurnKey} from './quoted-replies.js';
-import {channelChatDisplayName} from './channel-tabs.js';
+import {activeWebChannelTabs, channelChatDisplayName} from './channel-tabs.js';
 import {formatTaskNotification,getConversation} from './store.js';
 import {nativeConversationId} from '../session-identity.js';
 import {readConversation} from '../conversation-reader.js';
@@ -54,9 +54,7 @@ export function notificationRecipients(userId: string): NotificationRecipient[] 
     )
     ORDER BY c.updated_at DESC,c.rowid DESC
   `).all(userId) as Array<{id: string; channel_id: string; external_user_id: string; chat_id: string; title: string; channel_name: string}>;
-  const local = getDb().prepare(`
-    SELECT id,name,conversation_id FROM platform_ai_channel_tabs WHERE user_id=? AND channel_id IS NULL
-  `).all(userId) as Array<{id: string; name: string; conversation_id: string}>;
+  const local = activeWebChannelTabs(userId);
   const groups = getDb().prepare(`SELECT n.id,n.channel_id,ch.name FROM platform_ai_notification_targets n
     JOIN platform_ai_channels ch ON ch.id=n.channel_id WHERE n.user_id=? AND ch.enabled=1 AND ch.kind='wecom_webhook'`)
     .all(userId) as Array<{id: string; channel_id: string; name: string}>;
