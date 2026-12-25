@@ -1,3 +1,4 @@
+import {useState} from 'react';
 import {AlertCircle,CheckCircle2,LoaderCircle,Search,SquareTerminal} from 'lucide-react';
 import type {ConversationMessage} from '../lib/api';
 import {ConversationDialogCard} from './ConversationDialogCard';
@@ -16,12 +17,16 @@ interface ToolDetails {
 }
 
 export function ToolCallDialog({name, status, input, result, summary, onClose}: ToolDetails & {onClose:()=>void}) {
+  const [maximized,setMaximized]=useState(false);
+  const StatusIcon=status==='running'?LoaderCircle:status==='failed'?AlertCircle:CheckCircle2;
   const toolName = name || '工具名未记录';
-  return <Dialog title="工具调用详情" size="image" width={760} className="conversation-detail-dialog session-chat-tool-dialog"
-    maxHeight="calc(100dvh - 2 * clamp(24px, 6dvh, 64px))" onClose={onClose}
+  return <Dialog title="工具调用详情" size="image" width={840} maximized={maximized} onToggleMaximized={()=>setMaximized(!maximized)} className="conversation-detail-dialog session-chat-tool-dialog"
+    maxHeight={maximized?"calc(100dvh - 32px)":"min(90dvh, 960px)"} onClose={onClose}
     actions={<div className="session-chat-tool-heading">
       <span className="session-chat-tool-name" title={name}>{toolName}</span>
-      <span className="session-chat-tool-status" data-status={status} aria-live="polite">{toolStatuses[status]}</span>
+      <span className="session-chat-tool-status" data-status={status} aria-live="polite">
+        <StatusIcon size={13} aria-hidden="true" className={status==='running'?'motion-safe:animate-spin':undefined}/>
+        {toolStatuses[status]}</span>
     </div>}>
     <div className="session-chat-tool-detail">
       <ToolPayload title="传入参数" value={input} summary={summary} empty="暂无参数记录"/>

@@ -1,5 +1,5 @@
 import {memo,useEffect,useState} from 'react';
-import {AlertCircle,ArrowRightToLine,Check,CheckCircle2,ChevronRight,Copy,ListFilter,WrapText} from 'lucide-react';
+import {AlertCircle,Check,ChevronRight,Copy,FolderOpen,ListFilter,SquareTerminal,TextAlignStart,WrapText} from 'lucide-react';
 import {copyConversationText} from '../lib/conversation-clipboard';
 import {ScrollableTable} from './MarkdownContent';
 import {HighlightedCode} from './HighlightedCode';
@@ -60,11 +60,27 @@ function codeLanguage(key:string,text:string,path:unknown) {
   return ext==='svg'?'xml':ext==='htm'?'html':ext||'';
 }
 
+function lineCount(text:string) {
+  return (text.match(/\n/g)?.length??0)+Number(!text.endsWith('\n'));
+}
+
+function WrapButton({wrap,onToggle}:{wrap:boolean;onToggle:()=>void}) {
+  return <button type="button" title="自动换行" aria-label="自动换行" aria-pressed={wrap} onClick={onToggle}><WrapText size={15}/></button>;
+}
+
+function CodeView({text,language,wrap}:{text:string;language:string;wrap:boolean}) {
+  const lines=lineCount(text);
+  const numbered=lines>1 && lines<=2000 && text.length<=100000;
+  return <pre className={wrap?'conversation-code-wrap':undefined} data-numbered={numbered}>
+    <HighlightedCode code={text} language={language} numbered={numbered}/>
+  </pre>;
+}
+
 function TextField({name,text,path}:{name:string;text:string;path:unknown}) {
   const [open,setOpen]=useState(true);
   const [wrap,setWrap]=useState(true);
   const language=codeLanguage(name,text,path);
-  const lines=(text.match(/\n/g)?.length??0)+Number(!text.endsWith('\n'));
+  const lines=lineCount(text);
   return <div className="conversation-code">
     <div className="conversation-code-toolbar">
       <button type="button" className="tool-field-toggle" title={name} aria-expanded={open} onClick={()=>setOpen(!open)}>
@@ -72,13 +88,11 @@ function TextField({name,text,path}:{name:string;text:string;path:unknown}) {
         {language && <span>{language.toUpperCase()}</span>}<span>{lines} 行</span>
       </button>
       <div>
-        <button type="button" title="自动换行" aria-label="自动换行" aria-pressed={wrap} onClick={()=>setWrap(!wrap)}><WrapText size={14}/></button>
+        <WrapButton wrap={wrap} onToggle={()=>setWrap(!wrap)}/>
         <CopyButton label={'复制'+(labels.get(name)??name)} text={text}/>
       </div>
     </div>
-    {open && <pre tabIndex={0} className={wrap?'conversation-code-wrap':undefined}>
-      <HighlightedCode code={text} language={language}/>
-    </pre>}
+    {open && <CodeView text={text} language={language} wrap={wrap}/>}
   </div>;
 }
 
@@ -126,7 +140,7 @@ function FieldList({fields,depth=0,hint}:{fields:Fields|unknown[];depth?:number;
     {entries.map(([key,value])=>{
       const name=array?'['+key+']':key||'""';
       if (isGroup(value)) return <GroupField key={key} name={name} value={value} depth={depth}/>;
-      if (typeof value==='string' && value && (value.includes('\n') || value.length>180 || ['content','old_string','new_string'].includes(key)))
+      if (typeof value==='string' && value && (value.includes('\n') || value.length>180 || ['content','old_string','new_string','cmd','command'].includes(key)))
         return <TextField key={key} name={name} text={value} path={path??hint}/>;
       return <div key={key} className="tool-row">
         <span title={key}>{labels.get(key)??name}</span>{scalar(value)}
@@ -135,25 +149,54 @@ function FieldList({fields,depth=0,hint}:{fields:Fields|unknown[];depth?:number;
   </div>;
 }
 
+// Only fold the toolbar into the section heading if every argument is still visible.
+function commandView(fields:Fields|unknown[]|undefined) {
+  if (!fields || Array.isArray(fields)) return;
+  const command=fields.command??fields.cmd;
+  const directory=fields.workdir??fields.cwd;
+  if (!command || typeof command!=='string') return;
+  if (Object.keys(fields).length!==1+Number(directory!==undefined)) return;
+  if (directory===undefined || (typeof directory==='string' && directory)) return {command,directory};
+}
+
 export const ToolPayload=memo(function ToolPayload({title,value,summary,empty,status}:{
   title:string;value:unknown;summary?:string;empty:string;status?:'completed'|'failed'|'running';
 }) {
   const [raw,setRaw]=useState(false);
   const {fields,clipped}=parsePayload(value);
   const text=typeof value==='string'?value:JSON.stringify(value,null,2);
-  const Icon=status==='failed'?AlertCircle:status==='completed'?CheckCircle2:status?ArrowRightToLine:ListFilter;
+  const [open,setOpen]=useState(true);
+  const [wrap,setWrap]=useState(true);
+  const command=!status && !raw && !clipped ? commandView(fields) : undefined;
+  const code=command?.command??(raw || !fields ? text : undefined);
+  const language=command?'shell':raw && fields?'json':code && /^[ \t]*"[^"\n]+"[ \t]*:/m.test(code)?'json':'';
+  const Icon=command?SquareTerminal:status?TextAlignStart:ListFilter;
+  const heading=command?'命令':title;
   return <section aria-label={title} data-status={status}>
     <div className="tool-section-heading">
-      <h4><Icon size={15}/>{title}</h4>
+      <h4>
+        <button type="button" aria-expanded={open} onClick={()=>setOpen(!open)}>
+          <Icon size={16}/>{heading}
+          {command && <span>Shell</span>}
+          {code && <span>{lineCount(code)} 行</span>}
+          <ChevronRight size={13}/>
+        </button>
+      </h4>
       {clipped && <span className="tool-clipped">预览已截断</span>}
       <div className="conversation-code-actions">
-        {fields && <button type="button" className="tool-mode" onClick={()=>setRaw(!raw)}>{raw?'结构化':'原文'}</button>}
-        {text && <CopyButton label={'复制'+title} text={text}/>}
+        {fields && <button type="button" className="tool-mode" onClick={()=>{setRaw(!raw);setOpen(true);}}>{raw?'结构化':'原文'}</button>}
+        {code && <WrapButton wrap={wrap} onToggle={()=>setWrap(!wrap)}/>}
+        {text && <CopyButton label={'复制'+heading} text={command?.command??text}/>}
       </div>
     </div>
-    <div className="tool-payload">
-      {text===undefined ? <p>{empty}</p> : fields && !raw ? <FieldList fields={fields} hint={clipped?summary:undefined}/>
-        : <pre>{text || (status?'无输出':'空文本')}</pre>}
-    </div>
+    {open && <div className="tool-payload" tabIndex={0}>
+      {command?.directory && <div className="tool-directory">
+        <FolderOpen size={14} aria-label="工作目录"/><span>{command.directory}</span>
+        <div className="conversation-code-actions"><CopyButton label="复制工作目录" text={command.directory}/></div>
+      </div>}
+      {text===undefined ? <p>{empty}</p> : fields && !raw && !command ? <FieldList fields={fields} hint={clipped?summary:undefined}/>
+        : code ? <div className="conversation-code"><CodeView text={code} language={language} wrap={wrap}/></div>
+        : <p>{status?'无输出':'空文本'}</p>}
+    </div>}
   </section>;
 });

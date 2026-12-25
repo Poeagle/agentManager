@@ -107,3 +107,36 @@ it('keeps mixed rows and malformed output readable and updates the same dialog',
   fireEvent.click(within(output).getByRole('button',{name:'原文'}));
   expect(output.querySelector('pre')?.textContent).toBe(result);
 });
+
+it.each(['command','cmd'])('keeps %s, working directory and numbered mixed output independently readable',async key=>{
+  const command="/bin/zsh -lc \"python3 - <<'PY'\nimport json\nprint('{}')\nPY\nrg --files | head\"";
+  const input=JSON.stringify({[key]:command,cwd:'/project/worktree'});
+  const result='FILE tsconfig.json\n{\n  "strict": true\n}\n';
+  render(<ToolCallDialog input={input} status="completed" result={result} onClose={()=>{}}/>);
+  const args=screen.getByRole('region',{name:'传入参数'});
+  const output=screen.getByRole('region',{name:'输出结果'});
+  expect(args).toHaveTextContent('/project/worktree');
+  expect(args.querySelector('code')?.textContent).toBe(command);
+  expect(output).toHaveTextContent('4 行');
+  expect(output.querySelector('code')?.textContent).toBe(result);
+  const wrap=within(output).getByRole('button',{name:'自动换行'});
+  fireEvent.click(wrap);
+  expect(wrap).toHaveAttribute('aria-pressed','false');
+  expect(within(args).getByRole('button',{name:'自动换行'})).toHaveAttribute('aria-pressed','true');
+  expect(await within(args).findByText('import')).toBeVisible();
+  expect(await within(output).findByText('"strict"')).toBeVisible();
+  expect(output.querySelector('code')?.textContent).toBe(result);
+  fireEvent.click(within(args).getByRole('button',{name:/命令.*5 行/}));
+  expect(args.querySelector('code')).toBeNull();
+  expect(output.querySelector('code')).toBeVisible();
+  fireEvent.click(within(args).getByRole('button',{name:'原文'}));
+  expect(args.querySelector('pre')?.textContent).toBe(input);
+  expect(within(args).getByRole('button',{name:'复制传入参数'})).toBeVisible();
+});
+
+it('keeps extra command options and stderr accessible',()=>{
+  render(<ToolCallDialog input={{cmd:'pwd',timeout:250}} status="failed"
+    result={'{"stderr":"missing","exit_code":1}'} onClose={()=>{}}/>);
+  expect(screen.getByRole('region',{name:'传入参数'})).toHaveTextContent('250');
+  expect(screen.getByRole('region',{name:'输出结果'})).toHaveTextContent('missing');
+});

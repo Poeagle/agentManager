@@ -17,9 +17,36 @@ async function parser(language:string):Promise<Parser|null> {
     default:return null;
   }
 }
+// Keep shell quotes local to a line so an outer shell wrapper does not obscure a whole script.
+function shellTokens(source:string,offset=0) {
+  const pattern=/"[^"\r\n]*"|'[^'\r\n]*'|#[^\r\n]*|(?:^|(?<=[|;&]))[ \t]*[./\w-]+|\$\w+|[|;&<>]+|(?<=\s)--?[\w-]+/gm;
+  return Array.from(source.matchAll(pattern),match=>{
+    const value=match[0].trimStart();
+    const to=offset+match.index+match[0].length;
+    const className=/^['"]/.test(value)?'tok-string':value.startsWith('#')?'tok-comment':
+      /^[|;&<>]/.test(value)?'tok-operator':/^[-$]/.test(value)?'tok-keyword':'tok-definition';
+    return {from:to-value.length,to,className};
+  });
+}
+
+async function highlightShell(source:string):Promise<CodeToken[]> {
+  const start=/\bpython(?:3(?:\.\d+)?)?[ \t]+(?:-[ \t]*)?<<[ \t]*['"]?(\w+)['"]?[ \t]*\r?\n/.exec(source);
+  if (!start) return shellTokens(source);
+  const from=start.index+start[0].length;
+  // The captured delimiter contains only word characters.
+  const end=new RegExp('^'+start[1]+'[ \\t]*\\r?$','m').exec(source.slice(from));
+  if (!end) return shellTokens(source);
+  const to=from+end.index;
+  const python=await highlightConversationCode(source.slice(from,to),'python');
+  return [...shellTokens(source.slice(0,from)),...python.map(t=>({...t,from:from+t.from,to:from+t.to})),
+    ...shellTokens(source.slice(to),to)];
+}
+
 export async function highlightConversationCode(source:string,language:string):Promise<CodeToken[]> {
   if(source.length>100000)return [];
-  const key=language.toLowerCase();let grammar=cache.get(key);if(!grammar){grammar=parser(key).catch(()=>null);cache.set(key,grammar);}
+  const key=language.toLowerCase();
+  if (key==='shell') return highlightShell(source);
+  let grammar=cache.get(key);if(!grammar){grammar=parser(key).catch(()=>null);cache.set(key,grammar);}
   const loaded=await grammar;if(!loaded)return [];
   const tokens:CodeToken[]=[];
   highlightTree(loaded.parse(source),classHighlighter,(from,to,className)=>tokens.push({from,to,className}));

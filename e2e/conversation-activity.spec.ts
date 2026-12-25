@@ -97,7 +97,7 @@ test('live progress owns tool updates and result previews while public history s
   await composer.screenshot({path:testInfo.outputPath('live-timing-mobile.png')});
   await page.setViewportSize({width:1280,height:720});
   const ticker=chat.locator('.session-chat-progress-pending');
-  await expect(ticker.locator('.session-chat-progress-marker svg')).toHaveCSS('color', 'rgb(37, 99, 235)');
+  await expect(ticker.locator('.session-chat-progress-marker svg')).toHaveCSS('color', 'rgb(166, 56, 29)');
   await expect(progress.locator('.session-chat-progress-entry[data-active=false] .session-chat-progress-marker svg').first())
     .toHaveCSS('color', 'rgb(22, 163, 74)');
   await progress.screenshot({path:testInfo.outputPath('progress-colors.png')});
@@ -176,10 +176,52 @@ test('live progress owns tool updates and result previews while public history s
   const copied=await page.evaluate(()=>navigator.clipboard.readText());
   expect(copied).toBe(await args.locator('code').textContent());
   expect(content.startsWith(copied)).toBe(true);
+  const foldArgs=args.getByRole('button',{name:'传入参数',exact:true});
+  await foldArgs.click();
+  expect((await args.boundingBox())!.height).toBeLessThan(50);
+  await foldArgs.click();
   await args.getByRole('button',{name:/内容.*HTML/}).click();
   await expect(args.locator('code')).toBeHidden();
   await args.getByRole('button',{name:'原文'}).click();
   expect(await args.locator('pre').textContent()).toBe(write.arguments_preview);
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({width:1280,height:720});
+  const cwd='/Users/demo/sources/agentManager-worktrees/provider-probe-min-tokens';
+  const command=["/bin/zsh -lc \"python3 - <<'PY'",'import json','from pathlib import Path',
+    "for p in ['server/tsconfig.json', 'server/tsconfig.test.json']:",'    path = Path(p)',
+    "    print('FILE', p, path.exists())",'    if path.exists():','        print(path.read_text()[:1500])',
+    'PY','rg \\"noUnused\\" server/tsconfig*.json | head"'].join('\n');
+  const config={compilerOptions:{target:'ES2022',module:'ESNext',moduleResolution:'Bundler',outDir:'dist',rootDir:'src',
+    strict:true,esModuleInterop:true,skipLibCheck:true,forceConsistentCasingInFileNames:true,sourceMap:true},
+    include:['src'],exclude:['dist','node_modules']};
+  const result=['tsconfig','tsconfig.test'].map(file=>'FILE server/'+file+'.json True\n'+JSON.stringify(config,null,2)).join('\n');
+  push?.(frame([{...activity('config','检查编译配置'),tool_name:'exec_command',status:'completed',completed_at:stamp(0),
+    arguments_preview:JSON.stringify({command,cwd}),result_preview:result}]));
+  await ticker.getByRole('button',{name:/检查编译配置/}).click();
+  const output=details.getByRole('region',{name:'输出结果'});
+  await expect(args.getByText('import',{exact:true}).first()).toBeVisible();
+  await expect(output.getByText('"strict"',{exact:true}).first()).toBeVisible();
+  for (const width of [960,390]) {
+    await page.setViewportSize({width,height:820});
+    await expect(output.getByText('"target"',{exact:true}).first()).toBeInViewport();
+    expect(await details.evaluate(node=>[node,...node.querySelectorAll('pre,section')].every(el=>el.scrollWidth<=el.clientWidth+1))).toBe(true);
+    if(width===960) await expect(args.getByText('head',{exact:true})).toBeInViewport();
+    await details.screenshot({path:testInfo.outputPath('tool-command-'+width+'.png')});
+  }
+  await page.mouse.move(0,0);
+  await args.getByRole('button',{name:'复制命令'}).click();
+  expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(command);
+  await output.getByRole('button',{name:'复制输出结果'}).click();
+  expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(result);
+  await page.setViewportSize({width:1280,height:820});
+  await expect(output.getByRole('button',{name:'复制输出结果'})).toBeVisible();
+  await page.evaluate(()=>document.documentElement.dataset.theme='midnight');
+  await details.screenshot({path:testInfo.outputPath('tool-command-dark.png')});
+  await page.evaluate(()=>document.documentElement.dataset.theme='light');
+  await page.keyboard.press('f');
+  await expect(details.getByRole('button',{name:'还原预览窗口'})).toBeVisible();
+  await args.getByRole('button',{name:/命令.*10 行/}).click();
+  await expect(output.locator('code')).toHaveText(result);
   await page.keyboard.press('Escape');
   await page.setViewportSize({width:1280,height:720});
   const files=[{name:'index.html',size:1024,modified:'2026-12-14'},{name:'style.css',size:512,modified:'2026-12-13'},
