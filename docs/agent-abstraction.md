@@ -16,7 +16,8 @@ flowchart TB
   Registry --> Ports[按功能组合的接口]
   Ports --> Codex[Codex 适配器：app-server、rollout、CLI]
   Ports --> Claude[Claude 适配器：Agent SDK、原生历史]
-  Ports --> Remote[后续 Agent：SDK、ACP、HTTP 或 WebSocket]
+  Ports --> Antigravity[Antigravity 适配器：agy acp]
+  Ports --> Remote[后续 Agent：SDK、HTTP 或 WebSocket]
 ```
 
 DeepSeek Harness 网页 agent 通过浏览器桥接连接独立的 Harness 实例。Agent Manager 的 Provider 表格复用上游与模型的展示形式，Harness 插件负责读写其原生 Provider、凭据和模型选择，Agent Manager 保存与当前实例绑定的默认 Provider 和模型标识。此能力由网页 agent 使用，运行在 Harness 的对话由其自身管理。[DeepSeek Harness 网页 agent](deepseek-harness-web.md)
@@ -337,6 +338,14 @@ Claude 桌面会话仍使用通用的项目授权、会话锁、输入关联和�
 Claude 尚未提供统一的问题交互、逐进展统计、自动重试或额度驱动，相应能力不展示为可用。
 验证使用临时目录中的 Claude JSONL 夹具、模拟 SDK 事件和 Provider 协议夹具；兼容网关只做
 发布前的人工连通检查，不把凭据写入仓库或测试数据。
+
+### Antigravity
+
+Antigravity 以受管会话接入，入口是本机 `agy acp --process-per-session --disable-telemetry`。每个会话对应一个子进程，双方用标准输入输出上的 JSON-RPC 通信。平台发送协议版本 1 的 `initialize`，再按场景调用 `session/new`、`session/resume` 或 `session/load`。恢复优先使用 `session/resume`，只重连原来的 `sessionId`，不重放用户输入。进程没有声明恢复能力时才使用会回放历史的 `session/load`。
+
+用户文本走 `session/prompt`。请求被接受后，HTTP 才返回已提交。明确的协议拒绝按未提交处理。连接中断或超时按结果未知处理，平台不会因此自动再发一次。`session/update` 中的正文、思考和工具调用投影到现有消息与活动。停止当前轮次发送 `session/cancel`，并取消尚未回答的权限请求。文件修改和命令执行的许可进入现有提问卡。允许按钮只提交 `allow_once`。该选项不存在时，操作返回错误，用户可以取消，或在对话给出的选项里自行选择。执行模式保持 CLI 返回的当前值。启动参数不包含跳过权限的开关。
+
+模型与思考档位来自会话配置项 `model` 和 `thought_level`。账号没有返回的选项不会由平台补齐。对话投影保存在实例数据目录的 `antigravity` 下，服务重启后按原 `sessionId` 接回。图片、平台 MCP、额度和子会话不在这一版。测试使用假的 ACP 进程，不依赖真实 Google 账号。未登录时 `initialize` 或后续请求返回 `-32000`，界面直接说明需要登录或配置 `GEMINI_API_KEY`。
 
 新增测试用第三种 Agent 验证独立历史格式、不透明 ID、统一 API/权限、服务宿主及共享连接；
 同时回归 Codex 的增量流式、排队回答、模型/压缩控制、重载和结论区间统计。

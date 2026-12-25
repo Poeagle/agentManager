@@ -37,12 +37,12 @@ describe('Session clients and Terminal authorization', () => {
     expect(getAgentApiContract().endpoints.some((endpoint) => endpoint.path.endsWith('/agents'))).toBe(false);
   });
 
-  it('returns owner metadata and a data-driven client catalog with only two tool grants', async () => {
+  it('returns owner metadata and a data-driven client catalog for every launchable agent', async () => {
     const projects = await app.inject({ url: '/api/projects', headers: adminHeaders });
     expect(projects.json().projects[0].owner).toEqual({ id: adminId, username: 'owner', display_name: 'Project owner' });
     const response = await app.inject({ url: '/api/projects/project-1/access', headers: adminHeaders });
-    expect(response.json().clients).toEqual([{ id: 'claude', label: 'Claude' }, { id: 'codex', label: 'Codex' }]);
-    expect(projects.json().projects[0].tool_access).toEqual({ access_level: 'delete', can_session: true, can_terminal: true, session_clients: ['claude', 'codex'] });
+    expect(response.json().clients).toEqual([{ id: 'claude', label: 'Claude' }, { id: 'codex', label: 'Codex' }, { id: 'antigravity', label: 'Antigravity' }]);
+    expect(projects.json().projects[0].tool_access).toEqual({ access_level: 'delete', can_session: true, can_terminal: true, session_clients: ['claude', 'codex', 'antigravity'] });
   });
 
   it('enforces a Codex-only Session grant while Terminal remains independently available', async () => {
