@@ -131,8 +131,9 @@ test('compact workspace preserves readable labels, activity details and keyboard
   const projectRows = projectTabs.locator('.workspace-project-row');
   const activeName = projectTabs.getByText('dolphindb_manager', { exact: true });
   const inactiveName = projectTabs.getByText('backuprestore', { exact: true });
-  await expect(activeName).toHaveCSS('color', 'rgb(24, 27, 37)');
-  await expect(inactiveName).toHaveCSS('color', 'rgb(55, 65, 81)');
+  const lightProjectColor = 'rgb(166, 56, 29)';
+  await expect(activeName).toHaveCSS('color', lightProjectColor);
+  await expect(inactiveName).toHaveCSS('color', lightProjectColor);
   await expect(projectRows.getByRole('img')).toHaveCount(0);
   expect((await activeName.boundingBox())!.x).toBe((await inactiveName.boundingBox())!.x);
   // Fractional overflow can trigger ellipsis even when the integer scrollWidth fits.
@@ -145,7 +146,7 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await page.screenshot({ path: testInfo.outputPath('project-names.png'), clip: projectClip });
   await page.evaluate(() => { document.documentElement.dataset.theme = 'midnight'; });
   await expect(activeName).toHaveCSS('color', 'rgb(245, 245, 245)');
-  await expect(inactiveName).not.toHaveCSS('color', 'rgb(55, 65, 81)');
+  await expect(inactiveName).not.toHaveCSS('color', lightProjectColor);
   await page.screenshot({ path: testInfo.outputPath('project-names-dark.png'), clip: projectClip });
   await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
   const searchToggle = projectTabs.getByRole('button', { name: '搜索 agent', exact: true });
@@ -501,6 +502,7 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await projectsView.click();
   await expect(projectDirectory).toBeHidden();
   await expect(projectTabs.getByRole('button', { name: 'dolphindb_manager', exact: true })).toBeVisible();
+  await expect(activeName).toHaveCSS('color', lightProjectColor);
   await expect(activeName).toHaveCSS('font-weight','700');
   await expect(activeName).toHaveCSS('font-size','13px');
   await expect(destination).toBeVisible();

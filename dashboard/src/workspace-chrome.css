@@ -419,8 +419,7 @@
 }
 .workspace-project-tabs .workspace-tab-button { font-weight: 400; }
 :root[data-theme="light"] .workspace-project-tabs {
-  --project-name: #374151;
-  --project-name-active: #181b25;
+  --project-name: #a6381d;
 }
 :root[data-theme="light"] .workspace-project-tabs .workspace-tab[data-active="true"] { background: #f3f4f7; }
 :root[data-theme="light"] .workspace-project-tabs .workspace-tab:not([data-active="true"]):hover { background: #f8f8fa; }
@@ -457,7 +456,7 @@
   margin-inline: 4px 2px;
   font-size: 13px;
   color: var(--project-name, color-mix(in srgb, var(--text-primary) 50%, var(--text-secondary)));
-  &[aria-current="page"] { color: var(--project-name-active, var(--text-primary)); }
+  &[aria-current="page"] { color: var(--project-name, var(--text-primary)); }
   & > .truncate { font-weight: 700; }
 }
 .workspace-project-row .workspace-project-create + .workspace-tab-close { position: static; flex: 0 0 22px; }
