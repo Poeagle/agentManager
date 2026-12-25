@@ -99,3 +99,28 @@ it('keeps terminal branches independent and feedback on the requested side in 46
   }
   expect(tested).toBe(466);
 }, 60000);
+
+it.each(['DOWN','UP','RIGHT','LEFT'])('aligns the middle arm of unequal splits and joins in %s', async direction => {
+  const engine = new MermaidElk();
+  const vertical = direction === 'DOWN' || direction === 'UP';
+  for (const reverse of [false,true]) {
+    for (const size of [3,5,7]) {
+      const arms = 'FGHIJKL'.slice(0,size);
+      const pairs = [...'ABCD'].map(id => id+'E').concat([...arms].map(id => 'E'+id));
+      const input = graph(direction, reverse ? pairs.map(([a,b]) => b+a) : pairs);
+      Object.assign(input.layoutOptions!, {
+        'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',
+        'elk.layered.nodePlacement.bk.fixedAlignment': 'BALANCED',
+        'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
+        'spacing.baseValue': '40',
+      });
+      input.children = [...'ABCDE'+arms].map(id => ({
+        id, width: 148 + (vertical && id === arms.at(-1) ? 11 : 0),
+        height: 40 + (!vertical && id === arms.at(-1) ? 13 : 0),
+      }));
+      const result = await engine.layout(input);
+      const middle = result.edges![4 + Math.floor(size / 2)];
+      expect.soft(middle.sections![0].bendPoints ?? [], middle.id).toEqual([]);
+    }
+  }
+});

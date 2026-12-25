@@ -151,3 +151,9 @@ it('keeps serving the editor export during a short truncate-and-rewrite', async 
       assert.match(await readEditor(), /export function ProgramEditor/);
     `);
 }, 15000);
+
+it('keeps the editable Mermaid adapter out of the cached ELK dependency', async () => {
+  const config = await resolveConfig('42011');
+  expect(config.optimizeDeps?.exclude).toContain('elkjs/lib/elk.bundled.js');
+  expect(config.optimizeDeps?.include).toContain('elkjs/lib/elk.bundled');
+});

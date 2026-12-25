@@ -27,9 +27,12 @@ export default defineConfig(({ command, mode }) => {
       alias: [{ find: /^elkjs\/lib\/elk\.bundled\.js$/, replacement: resolve(__dirname, 'src/lib/mermaid-elk.ts') }],
     },
     optimizeDeps: {
+      // Mermaid imports the local adapter via this alias. Keep it live even
+      // when Vite reuses the prebundled CommonJS engine across checkouts.
+      exclude: ['elkjs/lib/elk.bundled.js'],
       // Prebundle the lazy Markdown editor alongside the application's runtime.
       include: [
-        'fflate',
+        'elkjs/lib/elk.bundled', 'fflate',
         'react', 'react-dom', 'react-dom/client', 'react/jsx-runtime', 'react/jsx-dev-runtime',
         '@tiptap/react', '@tiptap/starter-kit', '@tiptap/markdown', '@tiptap/extension-image',
         '@tiptap/extension-table', '@tiptap/extension-task-list', '@tiptap/extension-task-item',

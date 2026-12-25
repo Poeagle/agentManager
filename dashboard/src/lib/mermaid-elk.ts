@@ -46,6 +46,9 @@ export default class MermaidElk {
     const reverse = direction === 'UP' || direction === 'LEFT';
     graph.layoutOptions = {
       ...graph.layoutOptions,
+      // Balanced BK averages four placements. Unequal sibling sizes can then
+      // move a central port a few pixels off axis, forcing two tiny turns.
+      'elk.layered.nodePlacement.strategy': 'NETWORK_SIMPLEX',
       'elk.spacing.portsSurrounding': '[top=0,left=0,bottom=0,right=0]',
       'elk.layered.unnecessaryBendpoints': 'false',
       'elk.spacing.edgeNode': '36',

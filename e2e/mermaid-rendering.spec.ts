@@ -1,4 +1,4 @@
-import { controlFlows, diagramExamples, parallelFlows, releaseFlow, routingStress, stagedFlow, workerPools } from './mermaid-examples';
+import { usageFork, controlFlows, diagramExamples, parallelFlows, releaseFlow, routingStress, stagedFlow, workerPools } from './mermaid-examples';
 import {test,expect,type Locator,type Page} from '@playwright/test';
 import {mkdirSync,writeFileSync,readFileSync,rmSync} from 'fs';
 import {join} from 'path';
@@ -612,6 +612,17 @@ test('flowchart emphasis follows explicit arrows in both themes and preserves au
     ]));
     await expect(page.locator('g.node').filter({hasText:'事件'}).locator('text')).toHaveCSS('fill', 'rgb(125, 48, 0)');
   }
+});
+
+test('Mermaid keeps the central branch straight through unequal sibling widths', async ({page}, info) => {
+  const render = await routeDiagram(page);
+  const result = await render(usageFork);
+  expect(result.detached).toEqual([]);
+  expect(result.crossings).toBe(0);
+  await page.locator('svg').first().screenshot({path:info.outputPath('usage-fork.png')});
+  const path = page.locator('path.flowchart-link[data-id="L_E_G_0"][marker-end]');
+  const span = await path.evaluate(edge => (edge as SVGPathElement).getBBox().width);
+  expect(span).toBeLessThan(0.1);
 });
 
 test('grouped flowchart keeps the outgoing and return lines straight across the inbox boundary', async ({page}) => {

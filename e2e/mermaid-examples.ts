@@ -518,7 +518,17 @@ export const workerPools = `flowchart TD
  end
  end`;
 
+export const usageFork = `flowchart TD
+  A[账号记录] --> E[增量统计与核对]
+  B[用量记录] --> E
+  C[项目记录] --> E
+  D[额度记录] --> E
+  E --> F[账号用量]
+  E --> G[个人与项目用量]
+  E --> H[趋势分析与异常监控]`;
+
 export const diagramExamples = [
+  { name: '用量分支中线', nodes: 8, edges: 'AE BE CE DE EF EG EH', source: usageFork },
   { name: '左侧退回与并行通知', nodes: 7, edges: 'AB BC CD DB DE AF FG', source: `flowchart TD
 A[开始] --> B[接收任务]
 B --> C[执行检查]
