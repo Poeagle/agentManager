@@ -4,6 +4,8 @@ import {appendFileSync,readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {join} from 'node:path';
 
+test.use({userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36'});
+
 test('conversation controls share the project toolbar and rich content remains navigable',async({page,context},testInfo)=>{
   const authStatus=await(await page.request.get('/api/auth/status')).json();
   expect((await page.request.post(authStatus.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
@@ -124,8 +126,23 @@ test('conversation controls share the project toolbar and rich content remains n
   await answer.getByRole('button',{name:'代码自动换行'}).click();await expect(answer.locator('pre')).toHaveCSS('white-space','pre-wrap');
   await context.grantPermissions(['clipboard-read','clipboard-write']);await answer.getByRole('button',{name:'复制代码',exact:true}).click();expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(code);
   await page.screenshot({path:testInfo.outputPath('reading-tools.png')});
+  // Reopen the same conversation with Windows defaults.
+  await page.addInitScript(() => Object.defineProperty(navigator, 'userAgent', {
+    value: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36',
+  }));
   await page.reload();await expect(feed).toBeVisible();await checkLayout();await expect(chat.getByText('Event stream connected',{exact:true})).toBeVisible();
   await expect(report).toHaveAttribute('data-chat-artifact',reportPath);
+  const windowsFont = /^"?Segoe UI"?, "?Microsoft YaHei"?, sans-serif$/;
+  for (const text of [prose, feed.locator('.session-chat-user-text').first(), chat.locator('.session-chat-editor')]) {
+    await expect(text).toHaveCSS('font-family', windowsFont);
+  }
+  await expect(prose).toHaveCSS('font-size', '15px');
+  await expect(prose).toHaveCSS('line-height', '25.8px');
+  await expect(feed.locator('pre code').first()).toHaveCSS('font-family', /monospace/);
+  await setFont('Arial');
+  await expect(prose).toHaveCSS('font-family', /^"?Arial"?,/);
+  await setFont('');
+  await expect(prose).toHaveCSS('font-family', windowsFont);
   await page.getByRole('button',{name:'交付物索引',exact:true}).click();
   await expect(page.getByRole('button',{name:'OPS-example.xlsx',exact:true})).toHaveAttribute('title',reportPath);
   await page.getByRole('button',{name:'打开 OPS-example.xlsx',exact:true}).click();

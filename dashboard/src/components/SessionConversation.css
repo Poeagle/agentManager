@@ -33,6 +33,9 @@
   --prose-font: var(--custom-app-font, "Times New Roman", "Songti SC", STSong, SimSun, "Noto Serif CJK SC", serif);
   --prose-size: max(15px, .9375rem);
 }
+:root[data-windows] .session-chat {
+  --prose-font: var(--custom-app-font, "Segoe UI", "Microsoft YaHei", sans-serif);
+}
 .session-chat .session-chat-message.assistant > .session-chat-body > :is(.conversation-markdown, .conversation-text),
 .session-chat .session-chat-message.user :is(.session-chat-user-text, .conversation-card-title),
 .session-chat :is(.session-chat-editor, .session-chat-composer textarea) {
