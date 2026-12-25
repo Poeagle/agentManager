@@ -509,6 +509,22 @@ describe('SessionScheduledTasks', () => {
     expect(editor().getByText(task.name)).toBeVisible();
   });
 
+  it('distinguishes failed program runs with the same exit code and falls back to the error', async () => {
+    const { ProgramHistory } = await import('../src/components/ProgramResults');
+    const client = new QueryClient();
+    const summaries = ['Working tree has local changes', 'Local commits ahead', '   '];
+    vi.mocked(api.scheduledTasks.runs).mockResolvedValue({
+      runs: summaries.map((summary, index) => ({
+        ...runDetail, id: String(index), status: 'failed' as const, summary, error: '程序退出码 1',
+      })),
+    });
+    render(<QueryClientProvider client={client}><ProgramHistory taskId={task.id} name={task.name} /></QueryClientProvider>);
+    const table = within(screen.getByRole('table', { name: '定时任务执行记录' }));
+    expect(await table.findByText('Working tree has local changes')).toBeVisible();
+    expect(table.getByText('Local commits ahead')).toBeVisible();
+    expect(table.getByText('程序退出码 1')).toBeVisible();
+  });
+
   it('lists program runs as a table and reads details only for the selected run',async()=>{
     const user=userEvent.setup();
     vi.mocked(api.scheduledTasks.list).mockResolvedValue({tasks:[{...task,program:{runtime:'python',script:'job.py'}}]});

@@ -257,7 +257,7 @@ function HistoryRow({ row, manage }: { row: ScheduledTaskRun; manage: boolean })
     onSuccess: () => void client.invalidateQueries({ queryKey: ['scheduled-task-runs', row.task_id] }),
   });
   const elapsed = Date.parse(row.finished || row.completed_at || '') - Date.parse(row.started_at);
-  const summary = row.error || row.summary || (row.status === 'running' ? '运行中…' : '—');
+  const summary = row.summary?.trim() || row.error || (row.status === 'running' ? '运行中…' : '—');
   const trigger = row.trigger === 'manual' ? '手动执行' : '定时触发';
   const spent = Number.isFinite(elapsed) && elapsed >= 0 ? duration(elapsed) : '—';
   return (
