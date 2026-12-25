@@ -201,8 +201,12 @@ test('live progress owns tool updates and result previews while public history s
   const output=details.getByRole('region',{name:'输出结果'});
   await expect(args.getByText('import',{exact:true}).first()).toBeVisible();
   await expect(output.getByText('"strict"',{exact:true}).first()).toBeVisible();
-  for (const width of [960,390]) {
+  for (const width of [1440,1060,960,390]) {
     await page.setViewportSize({width,height:820});
+    const box=(await details.boundingBox())!;
+    if (width>=960) expect(box.width).toBeCloseTo(Math.min(width*0.96,1200),0);
+    expect(box.x).toBeGreaterThan(0);
+    expect(box.x+box.width).toBeLessThan(width);
     await expect(output.getByText('"target"',{exact:true}).first()).toBeInViewport();
     expect(await details.evaluate(node=>[node,...node.querySelectorAll('pre,section')].every(el=>el.scrollWidth<=el.clientWidth+1))).toBe(true);
     if(width===960) await expect(args.getByText('head',{exact:true})).toBeInViewport();
