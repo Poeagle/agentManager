@@ -4419,16 +4419,26 @@ it('publishes independently usable action schemas for schedule receipts and look
 });
 
 it('keeps schedule discovery on the requested object across Chinese word order', async () => {
-  for (const [q,expected] of [
-    ['定时任务暂停','PATCH /api/scheduled-tasks/:id'],['暂停定时任务','PATCH /api/scheduled-tasks/:id'],
-    ['停止正在运行的定时程序','POST /api/scheduled-tasks/:id/stop'],['停止定时程序','POST /api/scheduled-tasks/:id/stop'],
-    ['删除定时任务','DELETE /api/scheduled-tasks/:id'],
-  ]) {
-    const response = await app.inject({url:base+'/apis',query:{q},headers:header('dev-one')});
-    const ids = response.json().endpoints.map((e:{endpoint_id:string})=>e.endpoint_id);
-    expect.soft(ids[0],q).toBe(expected);
-    expect.soft(ids,q).not.toContain('DELETE /api/sessions/:id');
+  const search = async (q:string) => {
+    const response = await app.inject({url:base+'/apis',query:{q,limit:'10'},headers:header('dev-one')});
+    expect(response.statusCode).toBe(200);
+    const endpoints = response.json().endpoints;
+    if (q === '定时任务暂停') expect(endpoints[0].description).toContain('enabled=false');
+    return endpoints.map((e:{endpoint_id:string})=>e.endpoint_id) as string[];
+  };
+  const pause = ['定时任务暂停','暂停定时任务','停用定时任务','禁用定时任务','暂停计划任务','计划任务暂停','暂停定时程序','停用计划任务'];
+  const stop = ['停止正在运行的定时程序','定时程序停止','停止定时程序','终止正在执行的定时程序',
+    '停止正在运行的定时任务','中止定时程序','停止计划任务'];
+  for (const q of [...pause,...stop]) {
+    const ids = await search(q);
+    expect.soft(ids[0],q).toBe(pause.includes(q) ? 'PATCH /api/scheduled-tasks/:id' : 'POST /api/scheduled-tasks/:id/stop');
+    expect.soft(ids.filter(id=>id.startsWith('DELETE ') || id.endsWith('/delete')),q).toEqual([]);
   }
+  for (const [q,expected] of [
+    ['删除定时任务','DELETE /api/scheduled-tasks/:id'],['删除计划任务','DELETE /api/scheduled-tasks/:id'],
+    ['定时任务列表','GET /api/agent-docs/scheduled-tasks'],['账号用量','GET /api/codex/environments/:id/insights'],
+    ['DELETE /api/sessions/:id/record','DELETE /api/sessions/:id/record'],
+  ]) expect.soft((await search(q))[0],q).toBe(expected);
 });
 
 it('gives scheduled programs usable recovery guidance on an uncertain write', async () => {

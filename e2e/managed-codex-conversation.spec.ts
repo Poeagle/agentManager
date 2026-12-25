@@ -264,13 +264,16 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live'])test(
       const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});
       const scroll=chat.locator('.session-chat-scroll');
       const distance=()=>scroll.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop);
-      await scroll.locator('.mermaid-diagram-image img').evaluate(img=>(img as HTMLImageElement).decode());
-      const diagram=await scroll.locator('.mermaid-diagram').elementHandle();
       const footer=scroll.locator('.session-chat-message[data-phase="final"]').filter({has:page.locator('.mermaid-diagram')}).locator('footer.session-chat-final-meta');
       await expect(footer).toContainText('10.2K');
       const usage=await footer.locator('.session-chat-final-info').innerText();
       expect(usage).toContain('2s');
       expect(usage).toContain('1 round | 0 calls');
+      await page.reload();
+      await expect(footer.locator('.session-chat-final-info')).toHaveText(usage,{useInnerText:true});
+      await composer.fill('新会话里的草稿');
+      await scroll.locator('.mermaid-diagram-image img').evaluate(img=>(img as HTMLImageElement).decode());
+      const diagram=await scroll.locator('.mermaid-diagram').elementHandle();
       let release!: () => void;
       const gate = new Promise<void>(resolve => { release = resolve; });
       if (scenario === 'brief') await page.route('**/conversation/archive?**', async route => {
@@ -337,6 +340,8 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live'])test(
       expect(await scroll.evaluate(el=>el.scrollTop)).toBeCloseTo(top,0);
       await page.reload();
       await expect(footer.locator('.session-chat-final-info')).toHaveText(usage,{useInnerText:true});
+      await expect(footer.locator('.session-chat-estimated-cost--total')).toHaveCSS('color','rgb(220, 38, 38)');
+      await expect(footer.locator('.session-chat-tool-counts')).toHaveCSS('color','rgb(29, 78, 216)');
       await footer.screenshot({path:testInfo.outputPath('archived-answer.png')});
       await boundary.screenshot({path:testInfo.outputPath('archive-boundary.png')});
       return;
