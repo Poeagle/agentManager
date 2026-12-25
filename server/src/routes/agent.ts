@@ -142,8 +142,8 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.184.0',
-    updatedAt:'2026-12-24',
+    version:'3.184.1',
+    updatedAt:'2026-12-25',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
     authentication: {
@@ -729,7 +729,7 @@ export function getAgentApiContract() {
         response:{messages:'Up to 30 program results with task_id, id (run ID), trigger, scheduled_for, started_at, status, name, published_at, result, analysis',before:'Earlier page cursor or null'},
       },
       {
-        category:'Scheduled tasks',method:'POST',path:'/api/scheduled-tasks/:id/stop',keywords:['停止定时程序','停止正在运行的定时程序','停止程序运行','终止定时脚本'],
+        category:'Scheduled tasks',method:'POST',path:'/api/scheduled-tasks/:id/stop',keywords:['停止定时程序','停止正在运行的定时程序','停止程序运行','终止定时脚本','停止定时任务','停止计划任务','终止定时程序','中止定时程序'],
         description:'Terminate the exact running program of an owned schedule. Does not pause future runs.',
         request:{run_id:{type:'string',required:true}},response:{ok:'Termination requested. Read the receipt until stopped.'},errors:{409:'No such active execution'},
       },
@@ -793,8 +793,8 @@ export function getAgentApiContract() {
         category: 'Scheduled tasks',
         method: 'PATCH',
         path: '/api/scheduled-tasks/:id',
-        keywords: ['定时任务暂停','暂停定时任务','恢复定时任务','修改定时任务阶段超时'],
-        description: programApiHelp + programTimeoutHelp + ' ' + scheduleValueHelp + ' Update an owned scheduled task. Accepts any subset of the creation fields. Replace program in full. Execution type, execution_project_id and program binding are immutable. Enabled tasks cannot target a closed tab or a tab whose record is being deleted.',
+        keywords: ['定时任务暂停','暂停定时任务','暂停计划任务','暂停定时程序','停用定时任务','禁用定时任务','恢复定时任务','修改定时任务阶段超时'],
+        description: 'Set enabled=false to pause future runs without interrupting an active program. Set enabled=true to resume. ' + programApiHelp + programTimeoutHelp + ' ' + scheduleValueHelp + ' Update an owned scheduled task. Accepts any subset of the creation fields. Replace program in full. Execution type, execution_project_id and program binding are immutable. Enabled tasks cannot target a closed tab or a tab whose record is being deleted.',
       },
       {
         category: 'Scheduled tasks',

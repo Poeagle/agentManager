@@ -32,8 +32,8 @@
 
 ## 区分暂停、停止与删除
 
-- 暂停后续触发用 `update` 传 `task:{"enabled":false}`，不会中断本次。
-- 仅停止本次程序，按[运行记录](run-results.md)定位运行 ID。保持计划启用。
+- 暂停或停用后续计划用 `update` 传 `task:{"enabled":false}`，不会中断本次。
+- 停止正在运行的定时程序，按[运行记录](run-results.md)定位运行 ID 并请求停止。后续计划保持原状。
 - 仅在明确要求删除时调用 `DELETE /api/scheduled-tasks/:id`，会同时清除运行记录。不要关闭目标会话。
 - 立即执行用 `run` 传 `task_id` 和独立 `request_id`。即使计划暂停也会真实运行，执行条件、计数和副作用仍生效。验收时查看[派发、结果和回执](run-results.md)。仅有派发回执时，按会话的 `input_source` 和输入 ID 追查最终答复。
 

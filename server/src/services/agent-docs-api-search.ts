@@ -118,6 +118,8 @@ export function buildAgentDocsApiSearch(app: FastifyInstance) {
       if (exact) return allowed(exact) ? [summarize(exact)] : [];
       // Session cleanup mentions schedules as a side effect, never as the target.
       const scheduleOnly = /定时任务|定时程序|计划任务/.test(query) && !/会话|标签页|关闭前|agent|session/i.test(query);
+      // Matching the schedule noun alone is insufficient to suggest deleting it.
+      const wantsDelete = method === 'DELETE' || /删除|移除|清除|delete|remove/i.test(query);
       const tokens = terms(query.replace(/正在运行的|正在执行的/g, ''));
       const candidates = new Map<Entry, { entry: Entry; hits: number; score: number }>();
       for (const token of tokens) {
@@ -131,7 +133,7 @@ export function buildAgentDocsApiSearch(app: FastifyInstance) {
       const minimum = Math.max(1, Math.ceil(tokens.length / 2));
       return [...candidates.values()]
         .filter(({ entry, hits }) => hits >= minimum && allowed(entry) &&
-          !(scheduleOnly && (entry.endpoint.method === 'DELETE' && entry.endpoint.category !== 'Scheduled tasks' ||
+          !(scheduleOnly && (entry.endpoint.method === 'DELETE' && (!wantsDelete || entry.endpoint.category !== 'Scheduled tasks') ||
             entry.endpoint.path.endsWith('/delete'))))
         .sort((a, b) => b.hits - a.hits || b.score - a.score || a.entry.endpoint.endpoint_id.localeCompare(b.entry.endpoint.endpoint_id))
         .slice(0, limit)
