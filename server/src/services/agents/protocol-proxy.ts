@@ -3,7 +3,7 @@ import { config } from '../../config.js';
 import { deriveAgentSecret, readAgentManagement } from './management-store.js';
 import { codexEngineBaseUrl, isXaiResponsesHost } from './codex/xai-responses.js';
 import { providerApiKey } from './codex/management.js';
-import { chatToMessages, messagesToChat, messagesToResponse, responseToMessages, toClaudeStream } from './protocol-bridge.js';
+import { rejectsUsageOption, chatToMessages, messagesToChat, messagesToResponse, responseToMessages, toClaudeStream } from './protocol-bridge.js';
 
 type Json = Record<string, any>;
 const limit = 64 * 1024 * 1024;
@@ -52,10 +52,15 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
     const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, useCodexBridge ? 600_000 : 120_000);
     timeout.unref();
     try {
-      const response = await fetch(endpoint(baseUrl, protocol === 'chat_completions' ? '/chat/completions' : '/responses'), {
+      const send = () => fetch(endpoint(baseUrl, protocol === 'chat_completions' ? '/chat/completions' : '/responses'), {
         method: 'POST', headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json', accept: body.stream ? 'text/event-stream' : 'application/json' },
         body: JSON.stringify(body), redirect: 'error', signal: controller.signal,
       });
+      let response = await send();
+      if (body.stream_options && [400, 422].includes(response.status) && await rejectsUsageOption(response)) {
+        delete body.stream_options;
+        response = await send();
+      }
       if (!response.ok) return reply.code(response.status).send({ error: { type: 'upstream_error', message: `Codex 上游请求失败 (${response.status})` } });
       if (body.stream) {
         if (!response.body) return reply.code(502).send({ error: { type: 'upstream_error', message: 'Codex 上游未返回流' } });

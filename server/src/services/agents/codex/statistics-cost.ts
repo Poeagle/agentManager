@@ -1,5 +1,5 @@
 import type {AgentCostEstimate,TokenCostBreakdown} from '../types.js';
-import {readAgentManagement,type StoredProvider} from '../management-store.js';
+import {readAgentManagement,runtimeProviders,type StoredProvider} from '../management-store.js';
 import {apiPricingCurrency,estimateProviderApiCost} from '../provider-pricing.js';
 import {usdReferenceRateDate,estimateUsageUsd,estimateUsageUsdBreakdown} from './usage-credits.js';
 
@@ -9,7 +9,8 @@ export function codexApiPricing(environment:string|null|undefined,authMode:Codex
  if(environment==='native'&&authMode!=='api')return null;
  if(!environment?.startsWith('provider:')&&environment!=='native')return null;
  const id=environment==='native'?'native':environment.slice('provider:'.length);
- const provider=readAgentManagement('codex').providers.find(entry=>entry.id===id);
+ const providers=id.startsWith('_claude_')?runtimeProviders('codex'):readAgentManagement('codex').providers;
+ const provider=providers.find(entry=>entry.id===id);
  if(!provider)return null;
  const base=provider.fields.baseUrl;
  if(typeof base!=='string'||!base)return null;
@@ -17,7 +18,9 @@ export function codexApiPricing(environment:string|null|undefined,authMode:Codex
 }
 export function codexApiEstimate(pricing:CodexPricing,provider:string|null,model:string|null,tier:string|null,at:string|null,tokens:Record<string,number|null>|null):AgentCostEstimate{
  let breakdown:TokenCostBreakdown|null=null;
- if(tokens&&at&&(provider===pricing.provider||pricing.provider==='native')){
+ // Codex retains the aggregate write count but loses the Claude 5m/1h split.
+ const unknownWriteRate=pricing.fields.protocol==='anthropic_messages' && !!tokens?.cache_write_input_tokens;
+ if(!unknownWriteRate&&tokens&&at&&(provider===pricing.provider||pricing.provider==='native')){
   if(!tier||tier==='default'||tier==='standard'){
    const estimate=estimateProviderApiCost(pricing.fields.baseUrl,pricing.fields,model,at,tokens);
    if(estimate?.unit===pricing.unit)breakdown=estimate.breakdown;

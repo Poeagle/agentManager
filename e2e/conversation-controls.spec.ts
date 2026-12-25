@@ -44,7 +44,7 @@ test('model controls use native capabilities and a docked file stays readable wh
   if(f.method==='config/read')result={config:{model_provider:'openai',model:'model-a'}};
   if(f.method==='thread/resume')result={serviceTier:tier};
   if(f.method==='thread/read')result={thread:{id:native,status:{type:compacting||working?'active':'idle'},model,reasoningEffort:effort,modelProvider:'openai',cwd:path,cliVersion:'0.test'}};
-  if(f.method==='model/list')result={data:[{model:'model-a',displayName:'Model A',supportedReasoningEfforts:[{reasoningEffort:'high'}],defaultReasoningEffort:'high',serviceTiers:[{id:'priority',name:'Fast',description:'Faster requests'}]},{model:'model-b',displayName:'Model B',supportedReasoningEfforts:[{reasoningEffort:'low'},{reasoningEffort:'medium'}],defaultReasoningEffort:'low'}]};
+  if(f.method==='model/list')result={data:[{model:'model-a',displayName:'Model A',contextWindow:1050000,supportedReasoningEfforts:[{reasoningEffort:'high'}],defaultReasoningEffort:'high',serviceTiers:[{id:'priority',name:'Fast',description:'Faster requests'}]},{model:'model-b',displayName:'Model B',supportedReasoningEfforts:[{reasoningEffort:'low'},{reasoningEffort:'medium'}],defaultReasoningEffort:'low'}]};
   if(f.method==='account/rateLimits/read')result={rateLimits:{primary:{usedPercent:25,windowDurationMins:10080,resetsAt:1900000000}}};
   if(f.method==='turn/steer'){if(compacting){socket.send(JSON.stringify({id:f.id,error:{message:'cannot steer a compact turn',code:-32600}}));return;}steered.push(f.params);result={turnId:workTurn};}
   if(f.method==='thread/turns/list')result={data:working?[{id:workTurn,status:'inProgress',itemsView:'summary',items:[]}]:compacting?[{id:'compact-turn',status:'inProgress',items:[{id:'compact-item',type:'contextCompaction'}]}]:[]};
@@ -81,6 +81,9 @@ test('model controls use native capabilities and a docked file stays readable wh
    '目标系统用户无法访问历史附件。','历史附件：'+attachmentPath,'原会话已保留。',
   ].join('\n')}}));
   await page.goto('/');const modelSelect=page.getByRole('combobox',{name:'选择模型'}),strength=page.getByRole('combobox',{name:'选择推理强度'}),input=page.getByRole('textbox',{name:'发送给当前 Agent 的消息'});await expect(modelSelect).toHaveValue(modelKey('model-a'));await expect(page.getByText('Context 40K | 30%',{exact:true})).toBeVisible();await expect(page.getByLabel('Weekly remaining 75%')).toHaveCount(0);
+  await modelSelect.hover();
+  await expect(page.getByRole('tooltip')).toContainText('当前可用上下文40,000 tokens');
+  await expect(page.getByRole('tooltip')).toContainText('模型目录窗口1,050,000 tokens');
   await page.getByRole('button',{name:'开启 Fast 模式'}).click();await expect(page.getByRole('button',{name:'关闭 Fast 模式'})).toHaveAttribute('aria-pressed','true');expect(tier).toBe('priority');
   await page.getByRole('button',{name:'关闭 Fast 模式'}).click();await expect(page.getByRole('button',{name:'开启 Fast 模式'})).toHaveAttribute('aria-pressed','false');expect(tier).toBe('default');expect(inputs).toHaveLength(0);
   // A remote settings edit must refresh the open tab even without an Engine settings frame.

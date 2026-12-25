@@ -1,3 +1,5 @@
+import { claudeRequestUsage, tokenCount } from './claude/usage.js';
+
 type Json = Record<string, any>;
 
 export type ProviderProtocol = 'anthropic_messages' | 'chat_completions' | 'responses';
@@ -67,10 +69,41 @@ export function messagesToChat(body: Json): Json {
     parameters: { ...(tool.input_schema ?? { type: 'object', properties: {} }), required: tool.input_schema?.required ?? [] },
   } }));
   return { model: body.model, messages, max_tokens: body.max_tokens, stream: body.stream === true,
+    ...(body.stream === true ? { stream_options: { include_usage: true } } : {}),
     ...(tools.length ? { tools, ...(body.tool_choice ? { tool_choice: toolChoice(body.tool_choice) } : {}) } : {}),
     ...(typeof body.temperature === 'number' ? { temperature: body.temperature } : {}),
     ...(typeof body.top_p === 'number' ? { top_p: body.top_p } : {}),
     ...(Array.isArray(body.stop_sequences) ? { stop: body.stop_sequences } : {}) };
+}
+
+// Both OpenAI protocols include cache reads/writes in input and reasoning in output.
+function messagesUsage(input: unknown, output: unknown, inputDetails?: Json, outputDetails?: Json): Json {
+  const totalInput = tokenCount(input);
+  const totalOutput = tokenCount(output);
+  const cached = tokenCount(inputDetails?.cached_tokens);
+  const written = tokenCount(inputDetails?.cache_write_tokens ?? inputDetails?.cache_creation_input_tokens ?? 0);
+  const reasoning = tokenCount(outputDetails?.reasoning_tokens);
+  const validSplit = totalInput !== null && written !== null && (cached ?? 0) + written <= totalInput;
+  const read = validSplit ? cached : null;
+  const write = validSplit ? written : 0;
+  const details = reasoning !== null && totalOutput !== null && reasoning <= totalOutput
+    ? { thinking_tokens: reasoning } : null;
+  const usage = {
+    input_tokens: totalInput === null ? null : totalInput - (read ?? 0) - write,
+    cache_read_input_tokens: read,
+    cache_creation_input_tokens: write,
+    output_tokens: totalOutput,
+    output_tokens_details: details,
+  };
+  // Claude Code fills missing top-level counters with zero in JSONL. Its per-iteration
+  // record preserves the upstream nulls, including an entirely absent receipt.
+  if (read === null || details === null) return { ...usage, iterations: [{ type: 'message', agentmanager_bridge: true, ...usage }] };
+  return usage;
+}
+
+export async function rejectsUsageOption(response: Response): Promise<boolean> {
+  const text = await response.text().catch(() => '');
+  return /stream_options|include_usage/i.test(text.slice(0, 2000));
 }
 
 export function chatToMessages(chat: Json, model: string): Json {
@@ -86,7 +119,8 @@ export function chatToMessages(chat: Json, model: string): Json {
   const stop = choice.finish_reason;
   return { id: chat.id ?? `msg_${Date.now()}`, type: 'message', role: 'assistant', model: chat.model ?? model,
     content, stop_reason: message.tool_calls?.length ? 'tool_use' : stop === 'length' ? 'max_tokens' : stop === 'stop' ? 'end_turn' : null,
-    stop_sequence: null, usage: { input_tokens: chat.usage?.prompt_tokens ?? 0, output_tokens: chat.usage?.completion_tokens ?? 0 } };
+    stop_sequence: null, usage: messagesUsage(chat.usage?.prompt_tokens, chat.usage?.completion_tokens,
+      chat.usage?.prompt_tokens_details, chat.usage?.completion_tokens_details) };
 }
 
 export function messagesToResponse(body: Json): Json {
@@ -117,7 +151,7 @@ export function responseToMessages(response: Json, model: string): Json {
   const usage = response.usage ?? {};
   return { id: response.id ?? `msg_${Date.now()}`, type: 'message', role: 'assistant', model: response.model ?? model,
     content, stop_reason: content.some(part => part.type === 'tool_use') ? 'tool_use' : response.status === 'incomplete' ? 'max_tokens' : 'end_turn', stop_sequence: null,
-    usage: { input_tokens: usage.input_tokens ?? 0, output_tokens: usage.output_tokens ?? 0 } };
+    usage: messagesUsage(usage.input_tokens, usage.output_tokens, usage.input_tokens_details, usage.output_tokens_details) };
 }
 
 function inputBlocks(value: any): Json[] {
@@ -164,11 +198,21 @@ export function messagesResult(message: Json): Json {
     if (block.type === 'tool_use') output.push({id:block.id,type:'function_call',status:'completed',call_id:block.id,name:block.name,arguments:JSON.stringify(parseArguments(block.input))});
   }
   const incomplete = message.stop_reason === 'max_tokens';
-  const usage = message.usage;
-  const input = usage && usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
+  const tokens = claudeRequestUsage(message.usage);
+  const written = tokenCount(message.usage?.cache_creation_input_tokens);
+  const usage = tokens && tokens.total_tokens !== null ? {
+    input_tokens: tokens.input_tokens,
+    output_tokens: tokens.output_tokens,
+    total_tokens: tokens.total_tokens,
+    input_tokens_details: {
+      cached_tokens: tokens.cached_input_tokens,
+      ...(written !== null ? { cache_write_tokens: written } : {}),
+    },
+    ...(tokens.reasoning_output_tokens !== null
+      ? { output_tokens_details: { reasoning_tokens: tokens.reasoning_output_tokens } } : {}),
+  } : undefined;
   return {id:`resp_${message.id}`,object:'response',model:message.model,output,status:incomplete?'incomplete':'completed',
-    incomplete_details:incomplete?{reason:'max_output_tokens'}:null,
-    usage:usage && {input_tokens:input,output_tokens:usage.output_tokens,total_tokens:input+usage.output_tokens,input_tokens_details:{cached_tokens:usage.cache_read_input_tokens ?? 0}}};
+    incomplete_details:incomplete?{reason:'max_output_tokens'}:null, usage};
 }
 
 export async function* frames(response: Response): AsyncGenerator<Json> {
@@ -279,7 +323,9 @@ export async function* toCodexStream(response: Response): AsyncGenerator<Json> {
       activeBlock = undefined;
     } else if (event.type === 'message_delta') {
       message.stop_reason = event.delta.stop_reason;
-      message.usage = {...message.usage,...event.usage};
+      // Delta counts are cumulative. Nullable fields may only be present at message_start.
+      const updates = Object.entries(event.usage ?? {}).filter(([, value]) => value != null);
+      message.usage = { ...message.usage, ...Object.fromEntries(updates) };
     } else if (event.type === 'message_stop' && message.stop_reason && !activeBlock) {
       const result = messagesResult(message);
       yield {type:`response.${result.status}`,response:result};

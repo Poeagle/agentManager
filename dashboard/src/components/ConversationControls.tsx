@@ -100,8 +100,9 @@ export function ConversationControls({sessionId,active,busy=false,replacing=fals
   const referenceCredits=modelEnvironment?.auth_mode==='account'?model?.reference_credits:null;
   const apiPricing=model?.api_pricing;
   const providerMultiplier=apiPricing?.provider_multiplier;
-  const modelContext=model?.context_window??(model?.model===data?.model&&(!model?.provider||model.provider===data?.provider)?usage?.window:null);
-  useLayoutEffect(()=>{const node=tooltipRef.current;if(!node||!modelInfo)return;const rect=node.getBoundingClientRect();if(rect.bottom>window.innerHeight-8){node.style.bottom='auto';node.style.top=`${Math.max(8,window.innerHeight-8-rect.height)}px`;}if(rect.top<8){node.style.bottom='auto';node.style.top='8px';}},[modelInfo,model]);
+  const activeWindow=model?.model===data?.model&&(!model?.provider||model.provider===data?.provider)?usage?.window:null;
+  const modelContext=activeWindow||model?.context_window;
+  useLayoutEffect(()=>{const node=tooltipRef.current;if(!node||!modelInfo)return;const rect=node.getBoundingClientRect();if(rect.bottom>window.innerHeight-8){node.style.bottom='auto';node.style.top=`${Math.max(8,window.innerHeight-8-rect.height)}px`;}if(rect.top<8){node.style.bottom='auto';node.style.top='8px';}},[modelInfo,model,activeWindow]);
   const fastTier=model?.service_tiers?.find(tier=>tier.name.trim().toLowerCase()==='fast');
   const fastEnabled=!!fastTier&&(data?.pending?.service_tier??data?.service_tier??model?.default_service_tier)===fastTier.id;
   const limits=selector==='account'&&currentEnvironment?.auth_mode!=='account'?[]:data?.limits||[];
@@ -167,7 +168,8 @@ export function ConversationControls({sessionId,active,busy=false,replacing=fals
         {apiPricing?.reference_only&&!referenceCredits&&<><dt>服务商倍率</dt><dd>{modelMultiplierLabel(model)}</dd></>}
         {model.provider_billing?.source==='sub2api'&&model.provider_billing.peakEnabled&&<><dt>峰时倍率</dt><dd>{model.provider_billing.peakMultiplier}× · {model.provider_billing.peakStart}–{model.provider_billing.peakEnd} {model.provider_billing.timeZone}</dd></>}
         {providerMultiplier!=null&&<><dt>折算单价</dt><dd><ModelPricing pricing={apiPricing} multiplier={providerMultiplier}/></dd></>}
-        <dt>上下文长度</dt><dd>{modelContext!=null?`${modelContext.toLocaleString()} tokens`:'未提供'}</dd>
+        <dt>{activeWindow?'当前可用上下文':'上下文长度'}</dt><dd>{modelContext!=null?`${modelContext.toLocaleString()} tokens`:'未提供'}</dd>
+        {model.context_window!=null&&model.context_window!==modelContext&&model.context_window!==model.official_context_window&&<><dt>模型目录窗口</dt><dd>{model.context_window.toLocaleString()} tokens</dd></>}
         {model.official_context_window!=null&&model.official_context_window!==modelContext&&<><dt>官方上下文</dt><dd>{model.official_context_window.toLocaleString()} tokens</dd></>}
         {model.max_output_tokens!=null&&<><dt>最大输出</dt><dd>{model.max_output_tokens.toLocaleString()} tokens</dd></>}
         {model.description&&<><dt>模型说明</dt><dd>{model.description}</dd></>}

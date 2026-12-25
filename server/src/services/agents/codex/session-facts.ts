@@ -380,6 +380,7 @@ async function repairCodexPrices(signal: AbortSignal) {
         const {environment, model, speed} = fact.dimensions;
         const {tokens, at} = fact;
         if (environment !== row.environment || fact.evidence !== 'request' || !tokens || !consistentUsage(tokens)) continue;
+        if (environment.startsWith('provider:_claude_') && !fact.cache_write_tokens) continue;
         if (!prices.has(environment)) prices.set(environment, codexApiPricing(environment));
         const pricing = prices.get(environment);
         if (!pricing || pricing.unit !== fact.cost?.unit || !ledger.get({
@@ -423,7 +424,10 @@ function receipt(
   const nativeAuth = environment === 'native' ? cachedEngineBalance('native').auth_mode : null;
   const apiMode = environment?.startsWith('provider:') || nativeAuth === 'api';
   const credits = !apiMode;
-  const pricedTokens=tokens&&consistentUsage(tokens)?tokens:null;
+  const nativeUsage = evidence === 'request' ? payload.usage : (payload.info as {last_token_usage?: unknown})?.last_token_usage;
+  const hasWrites = !!(nativeUsage as {cache_write_input_tokens?: number})?.cache_write_input_tokens;
+  const unknownWriteRate = hasWrites && environment?.startsWith('provider:_claude_');
+  const pricedTokens=tokens&&consistentUsage(tokens)&&!unknownWriteRate?tokens:null;
   if (credits && pricedTokens) recordCost(total, dimensions.model, dimensions.speed, pricedTokens);
   const pricing=!credits&&!inherited?codexApiPricing(environment,nativeAuth):null;
   const provider=Object.hasOwn(payload,'model_provider')?factString(payload.model_provider,120):requestContext?requestContext.provider??null:state.provider??null;
@@ -432,7 +436,7 @@ function receipt(
     ? codexApiEstimate(pricing,provider,dimensions.model,dimensions.speed,at,usage).breakdown
     : credits ? estimateUsageUsdBreakdown(dimensions.model,dimensions.speed,usage) : null) : undefined;
   return {id, turn_id: turn, at, tokens, evidence, dimensions, ...(inherited ? {inherited} : {}), cost,
-    cache_write_tokens:[0,0], ...(inputPricing ? {cache_input_pricing:inputPricing} : {})};
+    cache_write_tokens:hasWrites ? undefined : [0,0], ...(inputPricing ? {cache_input_pricing:inputPricing} : {})};
 }
 
 function captureRequestContext(state: CodexFactsState, turn: string) {

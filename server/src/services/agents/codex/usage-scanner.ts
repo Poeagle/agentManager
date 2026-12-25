@@ -103,7 +103,10 @@ def inherited_snapshot(base,visited=None):
  baseline_cache[cache_key]=answers[0]
  return answers[0]
 def token_values(value):
- return {k:value.get(k) if type(value.get(k))==int and 0<=value[k]<=10**15 else None for k in fields}
+ tokens={k:value.get(k) if type(value.get(k))==int and 0<=value[k]<=10**15 else None for k in fields}
+ writes=value.get('cache_write_input_tokens')
+ if type(writes)==int and 0<writes<=10**15:tokens['cache_write_input_tokens']=writes
+ return tokens
 def fingerprint(value):
  return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(',',':')).encode()).digest()
 def emit(candidate,echo=None):

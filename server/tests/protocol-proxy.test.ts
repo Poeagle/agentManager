@@ -88,7 +88,7 @@ it('bridges Claude Code system reminders and tool history through the Grok 2 sub
   }] }));
   saveGrokCredential('grok-2', { accessToken: 'fixture', refreshToken: 'fixture', expiresAt: Date.now() + 3600000, email: '' });
   const provider = claudeRuntimeProvider({ agent_environment_id: 'claude-provider:_codex_grok-2' });
-  const env = claudeProviderEnvironment(provider, model)!;
+  const env = (await claudeProviderEnvironment(provider, model))!;
   const url = `${env.ANTHROPIC_BASE_URL}/v1/messages`;
   expect(new URL(url).origin).toBe(origin);
   // Claude Code appends a system message even when the top-level prompt is present.
@@ -327,4 +327,25 @@ it('exposes shared models through each Agent environment using the source Provid
   expect(resolve(owner.id)?.id).toBe(claudeAlias);
   expect(canUseEnvironment('codex', `provider:${codexAlias}`, owner.id)).toBe(true);
   expect(canUseEnvironment('codex', `provider:${codexAlias}`, member.id)).toBe(false);
+});
+
+it.each([200,400,422,429])('requests streamed Chat usage and retries only unsupported options (%s)', async status => {
+  const {app,fetchMock,codexId}=await setup();
+  updateAgentManagement('codex', current=>({...current,providers:current.providers.map(provider=>({
+    ...provider,fields:{...provider.fields,protocol:'chat_completions'},
+  }))}));
+  if(status!==200) fetchMock.mockResolvedValueOnce(new Response('Unsupported stream_options',{status}));
+  const frames=[{choices:[{delta:{content:'ready'},finish_reason:'stop'}]},
+    {choices:[],usage:{prompt_tokens:28425,prompt_tokens_details:{cached_tokens:24000},completion_tokens:643,completion_tokens_details:{reasoning_tokens:13}}}];
+  fetchMock.mockResolvedValueOnce(new Response(frames.map(frame=>`data: ${JSON.stringify(frame)}\n\n`).join('')));
+  const alias=`_codex_${codexId}`;
+  const response=await app.inject({method:'POST',url:`/api/claude-providers/${alias}/v1/messages`,
+    headers:{'x-api-key':deriveAgentSecret(`claude-messages-bridge:${alias}`)},
+    payload:{model:'codex-model',stream:true,messages:[{role:'user',content:'hello'}]}});
+  expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).stream_options).toEqual({include_usage:true});
+  const retry=status===400||status===422;
+  expect(fetchMock).toHaveBeenCalledTimes(retry?2:1);
+  if(retry) expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).not.toHaveProperty('stream_options');
+  expect(response.statusCode).toBe(status===429?429:200);
+  if(status!==429) expect(response.body).toContain('"cache_read_input_tokens":24000');
 });

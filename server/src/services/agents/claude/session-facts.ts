@@ -1,3 +1,4 @@
+import { claudeRequestUsage, tokenCount as count } from './usage.js';
 import type { AgentSessionFactsPort, CacheWriteTokens, NativeRequestFact, NativeSessionFact } from '../session-facts.js';
 import { factId, factString, nativeItemId, recordType } from '../session-fact-values.js';
 import { statisticsFiles } from '../statistics-inventory.js';
@@ -35,29 +36,13 @@ interface ClaudeFactsState {
   lastSettledAssistant?: string;
 }
 
-const count = (value: unknown): number | null =>
-  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
-
-export function claudeRequestUsage(usage: Record<string, unknown> | null | undefined): NativeRequestFact['tokens'] {
-  if (!usage || typeof usage !== 'object') return null;
-  const input = count(usage.input_tokens);
-  const read = Object.hasOwn(usage, 'cache_read_input_tokens') ? count(usage.cache_read_input_tokens) : 0;
-  const write = Object.hasOwn(usage, 'cache_creation_input_tokens') ? count(usage.cache_creation_input_tokens) : 0;
-  const output = count(usage.output_tokens);
-  const fullInput = input === null || read === null || write === null ? null : input + read + write;
-  if (fullInput === null && output === null) return null;
-  return {
-    input_tokens: fullInput,
-    cached_input_tokens: read,
-    output_tokens: output,
-    reasoning_output_tokens: null,
-    total_tokens: fullInput === null || output === null ? null : fullInput + output,
-  };
-}
-
 const pricingIdentity=(provider:ClaudeProviderRuntime)=>factId(provider.id,provider.baseUrl,provider.billingFields,provider.models);
 function pricingProvider(environment:string,access?:(id:string)=>boolean){
-  try{return readClaudeRuntimeProvider({agent_environment_id:environment},access);}
+  try {
+    const provider = readClaudeRuntimeProvider({agent_environment_id:environment}, access);
+    // The loopback proxy URL identifies the transport, not the pricing catalog.
+    return provider?.billingBaseUrl ? {...provider, baseUrl:provider.billingBaseUrl} : provider;
+  }
   catch{return null;}
 }
 

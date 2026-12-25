@@ -937,3 +937,45 @@ it('excludes legacy counts with a zero breakdown and positive total from session
   expect(JSON.parse(getDb().prepare('SELECT summary FROM session_statistics_sources').pluck().get() as string).totals)
     .toMatchObject({requests:1,tokens:{total_tokens:30}});
 });
+
+it('prices two Claude requests through the shared provider once, including cache hits and reasoning',async()=>{
+  initModelPricing();
+  const model='gpt-6.3-astra';
+  const table=`### Standard pricing data\n| ${model} | $0.80 | $4 | $0.08 |`;
+  await refreshModelPricing(async url=>String(url)===pricingSources.openai?new Response(table):new Response(null,{status:404}),undefined,base);
+  updateAgentManagement('codex',current=>({...current,providers:[{id:'native',name:'Fixture',kind:'native',enabled:true,
+    fields:{baseUrl:'https://fixture.example/v1',models:[model],providerRateMultiplier:'0.5'}}]}));
+  const context=agentContext({...claude.session,agent_environment_id:'claude-provider:_codex_native'});
+  const reply=(time:number,usage:object)=>JSON.stringify({timestamp:stamp(time),type:'assistant',message:{id:`a-${time}`,role:'assistant',model,
+    stop_reason:'end_turn',content:[{type:'text',text:'ok'}],usage}})+'\n';
+  await writeFile(file,reply(1,{input_tokens:28387,cache_read_input_tokens:0,output_tokens:23,output_tokens_details:{thinking_tokens:0}}));
+  await updateSessionFacts(context,file);
+  expect(readSessionMetadata(context)?.latest?.cost?.amount).toBeCloseTo(0.0228016 * 0.5,10);
+  await appendFile(file,reply(2,{input_tokens:4425,cache_read_input_tokens:24000,output_tokens:643,output_tokens_details:{thinking_tokens:13}}));
+  await updateSessionFacts(context,file);
+  await updateSessionFacts(context,file);
+  const metadata=readSessionMetadata(context)!;
+  expect(metadata.latest?.cost?.amount).toBeCloseTo(0.008032 * 0.5,10);
+  expect(metadata.latest?.cost?.breakdown?.reasoning).toBeCloseTo(0.000052 * 0.5,10);
+  expect(metadata.totals).toMatchObject({requests:2,tokens:{input_tokens:56812,cached_input_tokens:24000,output_tokens:666,reasoning_output_tokens:13,total_tokens:57478}});
+  expect(metadata.totals.cost?.amount).toBeCloseTo(0.0308336 * 0.5,10);
+});
+
+it('prices a shared Claude provider in Codex and leaves writes with unknown TTL unpriced',async()=>{
+  initModelPricing();
+  const model='claude-sonnet-5-5';
+  const table='| Model | Base input tokens | 5m cache writes | 1h cache writes | Cache hits and refreshes | Output tokens |\n'+
+    '| Claude Sonnet 5.5 | $2 / MTok | $2.50 / MTok | $4 / MTok | $0.10 / MTok | $10 / MTok |';
+  await refreshModelPricing(async url=>String(url)===pricingSources.claude?new Response(table):new Response(null,{status:404}),undefined,base);
+  createClaudeProvider({id:'fixture',apiKey:'fixture',fields:{baseUrl:'https://api.anthropic.com',models:[model]}});
+  const provider='_claude_fixture';
+  const context=agentContext({...codex.session,agent_environment_id:`provider:${provider}`});
+  await writeFile(file,row(0,'session_meta',{id:'codex-session',model_provider:provider})+
+    event(1,'task_started',{turn_id:'turn'})+row(2,'turn_context',{turn_id:'turn',model})+
+    receipt(3,'first','turn',tokens(10000,9000,40)));
+  await updateSessionFacts(context,file);
+  expect(readSessionMetadata(context)?.latest?.cost?.amount).toBeCloseTo(0.0033,10);
+  await appendFile(file,row(4,'token_usage_record',{response_id:'second',turn_id:'turn',usage:{...tokens(10000,9000,40),cache_write_input_tokens:100}}));
+  await updateSessionFacts(context,file);
+  expect(readSessionMetadata(context)?.latest).toMatchObject({tokens:{total_tokens:10040},cost:{complete:false,amount:null}});
+});

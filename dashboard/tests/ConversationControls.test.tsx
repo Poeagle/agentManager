@@ -133,6 +133,20 @@ describe('compact conversation controls',()=>{
   expect(screen.queryByLabelText('Cumulative token usage')).not.toBeInTheDocument();
  });
 
+ it.each(['codex','claude'])('distinguishes the active window from the model limit for %s',async agent=>{
+  data.agent=sessionAgent({cli_type:agent});
+  data.models[0]={...data.models[0],context_window:1050000,official_context_window:1050000};
+  data.usage={total:{total_tokens:57478},last:{total_tokens:29068},window:237500};
+  mount();
+  expect(await screen.findByText('Context 237.5K | 12%')).toBeVisible();
+  fireEvent.mouseEnter(screen.getByRole('combobox',{name:'选择模型'}).closest('label')!);
+  const tooltip=screen.getByRole('tooltip');
+  expect(tooltip).toHaveTextContent('当前可用上下文237,500 tokens');
+  expect(tooltip).toHaveTextContent('官方上下文1,050,000 tokens');
+  await act(async()=>{client.setQueryData(['conversation-usage','s'],{native_id:'native',observed_at:'2026-11-16T01:00:00Z',usage:{total:{},last:{total_tokens:40000},window:80000}});});
+  expect(await screen.findByText('Context 80K | 50%')).toBeVisible();
+  expect(tooltip).toHaveTextContent('当前可用上下文80,000 tokens');
+ });
  it('shows window capacity beside context usage and updates both from live events',async()=>{
   data={...data,usage:{total:{total_tokens:9999999},last:{total_tokens:166250},window:475000}};
   mount();expect(await screen.findByText('Context 475K | 35%')).toBeVisible();

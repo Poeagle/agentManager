@@ -59,7 +59,7 @@ export function openUsageReplay(db:Database.Database, account:string, signature:
           const id=hash(event.key);
           const result=record.run(account,id,event.day,timezone,event.day,event.cwd,event.model||null,event.tier||null,
             event.provider||null,event.hour,event.at??null,...tokenColumns.map(k=>event.tokens[k]),
-            JSON.stringify({_timezone:timezone,_session:typeof event.session==='string'?event.session.slice(0,200):null}),
+            JSON.stringify({cache_write_input_tokens:event.tokens.cache_write_input_tokens,_timezone:timezone,_session:typeof event.session==='string'?event.session.slice(0,200):null}),
             hash(event.legacy_key),hash(event.request_key));
           if(result.changes && event.previous_day && (event.previously_seen || event.before_baseline)){
             const legacy=!event.previously_seen;

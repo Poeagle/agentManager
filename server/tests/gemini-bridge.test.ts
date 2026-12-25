@@ -215,7 +215,7 @@ it('bridges Codex Responses and shared Claude Messages through one Gemini upstre
   config.port = Number(new URL(origin).port);
   const model = 'gemini-2.5-flash';
   const provider = claudeRuntimeProvider({ agent_environment_id: `claude-provider:_codex_${providerId}` });
-  const env = claudeProviderEnvironment(provider, model)!;
+  const env = (await claudeProviderEnvironment(provider, model))!;
   const url = `${env.ANTHROPIC_BASE_URL}/v1/messages`;
   expect(new URL(url).origin).toBe(origin);
   fetchMock.mockImplementation(async (input, init) => {

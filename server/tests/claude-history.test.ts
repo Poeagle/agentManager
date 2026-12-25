@@ -341,7 +341,7 @@ describe("Claude durable conversation projection", () => {
           input_tokens: 30,
           cached_input_tokens: 20,
           output_tokens: 3,
-          reasoning_output_tokens: 0,
+          reasoning_output_tokens: null,
           total_tokens: 33,
         },
       }),

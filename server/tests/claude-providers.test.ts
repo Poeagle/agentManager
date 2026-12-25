@@ -37,7 +37,7 @@ const create=(id='gateway')=>createClaudeProvider({
  id,name:'Gateway',kind:'anthropic-compatible',apiKey:'secret-token',
  fields:{baseUrl:'https://gateway.example',models:['claude-a','claude-b'],defaultModel:'claude-a',contextWindow:'200000'},
 });
-it('keeps bracketed models and exposes official Claude Code routing controls',()=>{
+it('keeps bracketed models and exposes official Claude Code routing controls',async()=>{
   createClaudeProvider({
     id:'deepseek',apiKey:'secret',
     fields:{
@@ -59,7 +59,7 @@ it('keeps bracketed models and exposes official Claude Code routing controls',()
     effort:'max',
     autoCompactWindow:786432,
   });
-  expect(claudeProviderEnvironment(provider,provider.defaultModel)).toMatchObject({
+  expect(await claudeProviderEnvironment(provider,provider.defaultModel)).toMatchObject({
     ANTHROPIC_BASE_URL:'https://api.deepseek.com/anthropic',
     ANTHROPIC_MODEL:'deepseek-flash[1m]',
     ANTHROPIC_DEFAULT_OPUS_MODEL:'deepseek-flash[1m]',
@@ -155,7 +155,7 @@ describe('Claude managed providers',()=>{
     expect.objectContaining({key:'adaptiveThinking',type:'toggle'}),
    );
  });
- it('stores native Anthropic in the encrypted provider runtime instead of stale LaunchAgent aliases',()=>{
+ it('stores native Anthropic in the encrypted provider runtime instead of stale LaunchAgent aliases',async()=>{
   updateNativeClaudeProvider({
    apiKey:'native-token',
    fields:{
@@ -170,7 +170,7 @@ describe('Claude managed providers',()=>{
   expect(nativeClaudeProviderState()).toMatchObject({status:'ready',authentication:{status:'authenticated',mode:'api'}});
   const native = claudeProviderForEnvironment('claude-provider:anthropic');
   expect(native).toMatchObject({authToken:'native-token',defaultModel:'claude-fable-5'});
-  expect(claudeProviderEnvironment(native)).not.toHaveProperty('ENABLE_TOOL_SEARCH');
+  expect(await claudeProviderEnvironment(native)).not.toHaveProperty('ENABLE_TOOL_SEARCH');
   expect(ensureNativeClaudeProvider()).toBeUndefined();
  });
  it('applies row edits to the stored native gateway without replacing its credentials or settings',()=>{
@@ -244,7 +244,7 @@ describe('Claude managed providers',()=>{
    adaptiveThinking:true,
   });
   const {claudeProviderEnvironment}=await import('../src/services/agents/claude/providers.js');
-  expect(claudeProviderEnvironment(claudeProviderForEnvironment('claude-provider:gateway'),'claude-sonnet-5-5')).toMatchObject({
+  expect(await claudeProviderEnvironment(claudeProviderForEnvironment('claude-provider:gateway'),'claude-sonnet-5-5')).toMatchObject({
    ANTHROPIC_MODEL:'claude-sonnet-5-5',
    CLAUDE_CODE_SUBAGENT_MODEL:'claude-sonnet-5-5',
    CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL:'claude-sonnet-5-5',
@@ -288,10 +288,10 @@ describe('Claude managed providers',()=>{
   expect(model).toMatchObject({model:'claude-a',name:'Claude A',description:'由 Claude 兼容网关返回',context_window:500000,input_modalities:['text','image']});
   updateClaudeProvider('gateway',{fields:{contextWindow:'',modelCapabilities:JSON.stringify({'claude-a':model})}});
   const saved=claudeProviderForEnvironment('claude-provider:gateway');
-  expect(claudeProviderEnvironment(saved,'claude-a')?.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe('500000');
-  expect(claudeProviderEnvironment(saved,'claude-b')?.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBeUndefined();
+  expect((await claudeProviderEnvironment(saved,'claude-a'))?.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe('500000');
+  expect((await claudeProviderEnvironment(saved,'claude-b'))?.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBeUndefined();
   updateClaudeProvider('gateway',{fields:{baseUrl:'https://other.example'}});
-  expect(claudeProviderEnvironment(claudeProviderForEnvironment('claude-provider:gateway'),'claude-a')?.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBeUndefined();
+  expect((await claudeProviderEnvironment(claudeProviderForEnvironment('claude-provider:gateway'),'claude-a'))?.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBeUndefined();
   expect(fetchMock).toHaveBeenCalledWith('https://gateway.example/models',expect.objectContaining({headers:expect.objectContaining({Authorization:'Bearer secret-token','anthropic-version':'2023-06-01'})}));
   fetchMock.mockResolvedValueOnce(new Response('private upstream body',{status:502}));
   await expect(detectClaudeProviderModels({providerId:'gateway'})).rejects.toThrow('502');
@@ -329,16 +329,16 @@ it('falls back from a Claude prefix to its origin model catalog without naming a
   'https://api.deepseek.com/models',
  ]);
 });
-it('isolates two Provider bindings that share a native ID, owner and project',()=>{
+it('isolates two Provider bindings that share a native ID, owner and project',async()=>{
   createClaudeProvider({id:'deepseek',name:'DeepSeek',apiKey:'deepseek-token',fields:{baseUrl:'https://api.deepseek.com/anthropic',models:['deepseek-flash[1m]'],defaultModel:'deepseek-flash[1m]'}});
   createClaudeProvider({id:'other',name:'Other',apiKey:'other-token',fields:{baseUrl:'https://other.example',models:['other-model'],defaultModel:'other-model'}});
   const deepseek=claudeRuntimeProvider({agent_environment_id:'claude-provider:deepseek'},undefined,{materializeNative:false})!;
   const other=claudeRuntimeProvider({agent_environment_id:'claude-provider:other'},undefined,{materializeNative:false})!;
-  expect(claudeProviderEnvironment(deepseek,deepseek.defaultModel)).toMatchObject({
+  expect(await claudeProviderEnvironment(deepseek,deepseek.defaultModel)).toMatchObject({
     ANTHROPIC_BASE_URL:'https://api.deepseek.com/anthropic',
     ANTHROPIC_MODEL:'deepseek-flash[1m]',
   });
-  expect(claudeProviderEnvironment(other,other.defaultModel)).toMatchObject({
+  expect(await claudeProviderEnvironment(other,other.defaultModel)).toMatchObject({
     ANTHROPIC_BASE_URL:'https://other.example',
     ANTHROPIC_MODEL:'other-model',
   });

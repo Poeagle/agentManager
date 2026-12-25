@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { chatToMessages, messagesToChat, messagesToResponse, responseToMessages, toCodexStream } from '../src/services/agents/protocol-bridge.js';
+import { claudeRequestUsage } from '../src/services/agents/claude/usage.js';
+import { messagesResult, toClaudeStream, chatToMessages, messagesToChat, messagesToResponse, responseToMessages, toCodexStream } from '../src/services/agents/protocol-bridge.js';
 
 describe('provider protocol conversion', () => {
   it('keeps Claude Code system text separate from user and assistant turns in both protocols', () => {
@@ -83,4 +84,66 @@ describe('provider protocol conversion', () => {
       { type: 'function_call', call_id: 'call-1', name: 'lookup', arguments: '{"key":"x"}' },
     ], usage: { input_tokens: 7, output_tokens: 3 } } });
   });
+});
+
+const inputDetails = { cached_tokens: 24000, cache_write_tokens: 125 };
+const outputDetails = { reasoning_tokens: 13 };
+const responsesUsage = { input_tokens: 28425, input_tokens_details: inputDetails,
+  output_tokens: 643, output_tokens_details: outputDetails, total_tokens: 29068 };
+const chatUsage = { prompt_tokens: 28425, prompt_tokens_details: inputDetails,
+  completion_tokens: 643, completion_tokens_details: outputDetails, total_tokens: 29068 };
+const messagesUsage = { input_tokens: 4300, cache_read_input_tokens: 24000, cache_creation_input_tokens: 125,
+  output_tokens: 643, output_tokens_details: { thinking_tokens: 13 } };
+const sse = (events: object[]) => new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join('') + 'data: [DONE]\n\n');
+
+it('splits inclusive input and preserves reasoning inside output in both directions', () => {
+  expect(responseToMessages({usage: responsesUsage}, 'model').usage).toMatchObject(messagesUsage);
+  expect(chatToMessages({choices:[{message:{}}], usage: chatUsage}, 'model').usage).toMatchObject(messagesUsage);
+  expect(messagesResult({content: [], usage: messagesUsage}).usage).toEqual(responsesUsage);
+  expect(claudeRequestUsage(messagesUsage)).toEqual({input_tokens:28425, cached_input_tokens:24000,
+    output_tokens:643, reasoning_output_tokens:13, total_tokens:29068});
+});
+
+it.each([true, false])('streams text before the final usage receipt (chat=%s)', async chat => {
+  const events = chat ? [
+    {choices:[{delta:{content:'ok'},finish_reason:'stop'}]}, {choices:[],usage:chatUsage},
+  ] : [
+    {type:'response.output_text.delta',delta:'ok'},
+    {type:'response.completed',response:{usage:responsesUsage}},
+  ];
+  const result = [];
+  for await (const event of toClaudeStream(sse(events), 'model', chat)) result.push(event);
+  expect(result[2]).toMatchObject({type:'content_block_delta',delta:{text:'ok'}});
+  expect(result.at(-2)).toMatchObject({type:'message_delta',usage:messagesUsage});
+  expect(result.at(-1)?.type).toBe('message_stop');
+});
+
+it('preserves initial Claude counters through partial usage updates on the final frame', async () => {
+  const events = [
+    {type:'message_start',message:{id:'a',model:'m',usage:{...messagesUsage,output_tokens:1}}},
+    {type:'message_delta',delta:{stop_reason:'end_turn'},usage:{input_tokens:null,cache_read_input_tokens:null,output_tokens:643}},
+    {type:'message_stop'},
+  ];
+  const result = [];
+  for await (const event of toCodexStream(sse(events))) result.push(event);
+  expect(result.at(-1)?.response.usage).toEqual(responsesUsage);
+});
+
+it('distinguishes explicit zero, full cache hits and unknown or malformed detail after CLI zero filling', () => {
+  const project = (usage:object) => claudeRequestUsage({input_tokens:0,output_tokens:0,cache_read_input_tokens:0,
+    output_tokens_details:{thinking_tokens:0},...responseToMessages({usage}, 'model').usage});
+  for (const cached of [0,10]) {
+    expect(project({input_tokens:10,input_tokens_details:{cached_tokens:cached},output_tokens:2,output_tokens_details:{reasoning_tokens:0}}))
+      .toMatchObject({input_tokens:10,cached_input_tokens:cached,reasoning_output_tokens:0,total_tokens:12});
+  }
+  for (const invalid of [undefined,-1,2.5,11,'1']) {
+    expect(project({input_tokens:10,input_tokens_details:{cached_tokens:invalid},output_tokens:2,output_tokens_details:{reasoning_tokens:invalid}}))
+      .toEqual({input_tokens:10,cached_input_tokens:null,output_tokens:2,reasoning_output_tokens:null,total_tokens:12});
+  }
+  expect(project({})).toBeNull();
+});
+
+it('uses native aggregate counters when Claude includes a sampling iteration', () => {
+  const usage = {...messagesUsage, iterations:[{type:'message',...messagesUsage,output_tokens:1}]};
+  expect(claudeRequestUsage(usage)).toMatchObject({output_tokens:643,reasoning_output_tokens:13,total_tokens:29068});
 });

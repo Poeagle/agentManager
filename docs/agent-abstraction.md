@@ -73,7 +73,11 @@ Codex 将原生历史里已经成功完成的生图事件映射为助手图片�
 
 ### 发送前上下文保护
 
-Claude 的启动参数、会话控件和 `telemetry.read` 共用窗口取值顺序，依次读取 Provider 显式窗口、所选模型的配置和模型目录。窗口未知时保留空值。`telemetry.liveUsageFromFile` 允许适配器在原生消息流连接期间继续从文件推送 `usage` 帧。Claude 从原生记录读取最近请求和累计用量，切换模型后重新解析窗口。Codex 优先使用原生流的用量事件，断开时由文件补充。
+Claude 的启动参数、会话控件和 `telemetry.read` 共用窗口取值顺序，依次读取 Provider 显式窗口、所选模型的配置和模型目录。窗口未知时保留空值。Claude 使用共享 Codex Provider 时，依次读取 `config.toml` 的 `model_context_window`、模型手动覆盖或 Codex 运行目录中的 `context_window`，乘以该模型的 `effective_context_window_percent` 后取整。Codex 使用共享 Claude Provider 时，优先采用 Claude 显式窗口，其次采用模型配置，已确认的可用窗口按 100% 写入共享目录。当前模型浮层和底栏以同一会话的 `usage.window` 展示可用窗口，模型目录和官方上限有差异时单列。
+
+共享 Provider 在 Messages 与 Responses 或 Chat Completions 之间转换时，平台输入合计包含缓存读取和写入，输出合计包含推理。流式转换保留末帧用量，Claude Code 补零时通过代理标记的单次采样记录保留缺失项。Codex 使用共享 Claude Provider 时按来源费率计价，缓存写入仅有总量且缺少 5 分钟和 1 小时拆分时保留费用未知。
+
+`telemetry.liveUsageFromFile` 允许适配器在原生消息流连接期间继续从文件推送 `usage` 帧。Claude 从原生记录读取最近请求和累计用量，切换模型后重新解析窗口。Codex 优先使用原生流的用量事件，断开时由文件补充。
 
 平台使用适配器的可选 `management.providerForSession` 从会话绑定解析已配置的 Provider，与 Agent ID 一起匹配规则范围。平台统一评估管理员配置的且／或规则，使用 `telemetry.read` 的最近原生上下文用量和 `runtime.read` 的可选 `last_turn_ended_at`。适配器无法提供的指标保持未知。首条明确命中的自动规则可要求在当前账号原生压缩、新开或简要压缩。操作完成后复核目标会话，再提交原草稿。[发送保护](conversation-send-guard.md)
 

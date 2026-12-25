@@ -154,3 +154,38 @@ describe('Claude feature implementation without starting a CLI',()=>{
   finally{releaseClaudeRuntime(fresh);}
  });
 });
+
+it('uses the effective source catalog window on Claude launch, control reads, live updates and model switches', async () => {
+  database = createTestDatabase();
+  const {updateAgentManagement} = await import('../src/services/agents/management-store.js');
+  const {claudeProviderEnvironment, claudeRuntimeProvider} = await import('../src/services/agents/claude/providers.js');
+  const catalog = join(paths.directory, 'catalog.json');
+  vi.stubEnv('CODEX_HOME', paths.directory);
+  try {
+    writeFileSync(join(paths.directory, 'config.toml'), `model_catalog_json = "${catalog}"\n`);
+    writeFileSync(catalog, JSON.stringify({models:[
+      {slug:'model-a',context_window:250000,max_context_window:1050000,effective_context_window_percent:95},
+      {slug:'model-b',context_window:128000,effective_context_window_percent:90},
+    ]}));
+    updateAgentManagement('codex', current => ({...current,providers:[{
+      id:'native',name:'Fixture',kind:'native',enabled:true,fields:{baseUrl:'https://example.test',models:['model-a','model-b'],
+        modelCapabilities:JSON.stringify({'model-a':{context_window:1050000}}),
+        modelContextOverrides:JSON.stringify({'model-b':{context_window:100000}})},
+    }]}));
+    context.session.agent_environment_id='claude-provider:_codex_native';
+    const provider=claudeRuntimeProvider(context.session);
+    const file=join(paths.directory,`${native}.jsonl`);
+    const usage={input_tokens:4425,cache_read_input_tokens:24000,output_tokens:643,output_tokens_details:{thinking_tokens:13}};
+    writeFileSync(file,record({type:'assistant',message:{id:'first',model:'model-a',usage}}));
+    for(const [model,window] of [['model-a',237500],['model-b',90000]] as const){
+      saveClaudeSessionModelPreference(context,{model,effort:''});
+      expect((await claudeProviderEnvironment(provider,model))?.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe(String(window));
+      const controls=await readClaudeControls(context);
+      expect(controls.models.find(item=>item.model===model)?.context_window).toBe(window);
+      expect(controls.usage).toMatchObject({window,last:{total_tokens:29068,reasoning_output_tokens:13}});
+      expect((await readClaudeTelemetry(context)).usage).toEqual(controls.usage);
+    }
+    writeFileSync(join(paths.directory, 'config.toml'), `model_context_window = 200_000\nmodel_catalog_json = "${catalog}"\n`);
+    expect((await claudeProviderEnvironment(provider,'model-a'))?.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe('190000');
+  } finally {vi.unstubAllEnvs();}
+});

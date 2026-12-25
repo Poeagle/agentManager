@@ -115,21 +115,22 @@ function catalogPathFromConfig(config: string): string | null {
   return config.match(/^\s*model_catalog_json\s*=\s*"([^"]+)"/m)?.[1] || null;
 }
 
+async function providerCatalogSettings(providerId: string) {
+  const native = providerId === 'native';
+  const provider = native ? undefined : runtimeProviders('codex').find(item => item.id === providerId);
+  if (!native && !provider) return null;
+  const file = provider ? join(providerCodexHome(provider), 'config.toml') : configPath();
+  const config = existsSync(file) ? await readFile(file, 'utf8') : '';
+  const path = catalogPathFromConfig(config) ?? (provider ? join(dirname(file), 'model-catalog.json') : null);
+  const root = config.split(/^\s*\[/m, 1)[0];
+  const override = /^\s*model_context_window\s*=\s*(\d[\d_]*)\s*(?:#.*)?$/m.exec(root)?.[1];
+  return {path, window: override ? Number(override.replaceAll('_', '')) : undefined};
+}
+
 async function providerCatalogPath(providerId: string): Promise<{path:string;content:string}|null> {
-  if (providerId === 'native') {
-    const config = existsSync(configPath()) ? await readFile(configPath(), 'utf8') : '';
-    const path = catalogPathFromConfig(config);
-    if (path) return { path, content: await readFile(path, 'utf8') };
-    return null;
-  }
-  const provider = runtimeProviders('codex').find(item => item.id === providerId);
-  if (!provider) return null;
-  const configFile = join(providerCodexHome(provider), 'config.toml');
-  const config = existsSync(configFile) ? await readFile(configFile, 'utf8') : '';
-  const configuredPath = catalogPathFromConfig(config);
-  const path = configuredPath || join(providerCodexHome(provider), 'model-catalog.json');
-  if (!existsSync(path)) return null;
-  return { path, content: await readFile(path, 'utf8') };
+  const path = (await providerCatalogSettings(providerId))?.path;
+  if (!path || (providerId !== 'native' && !existsSync(path))) return null;
+  return {path, content: await readFile(path, 'utf8')};
 }
 
 function modelConfigsFromCatalog(content: string, sourceFile: string, provider?: string): AgentModelConfig[] {
@@ -153,6 +154,30 @@ function modelConfigsFromCatalog(content: string, sourceFile: string, provider?:
 export async function readModelConfigsForProvider(providerId: string): Promise<AgentModelConfig[]> {
   const target = await providerCatalogPath(providerId);
   return target ? modelConfigsFromCatalog(target.content, target.path, providerId) : [];
+}
+
+/** The gateway advertises a maximum. A shared client needs the budget that the
+ * source engine actually uses for this model, including its reserved space. */
+export async function codexProviderWindows(providerId: string): Promise<Map<string, number>> {
+  const windows = new Map<string, number>();
+  const provider = readAgentManagement('codex').providers.find(item => item.id === providerId);
+  if (!provider) return windows;
+  const settings = await providerCatalogSettings(providerId).catch(() => null);
+  const path = settings?.path;
+  const catalog = path ? await readFile(path, 'utf8').then(text => modelConfigsFromCatalog(text, path)).catch(() => []) : [];
+  const models = new Map(catalog.map(row => [row.model, row]));
+  const overrides = storedModelCapabilities(provider.fields.modelContextOverrides);
+  for (const model of listField(provider, 'models')) {
+    const row = models.get(model);
+    const window = settings?.window ?? overrides[model]?.context_window ?? row?.contextWindow;
+    const percent = row?.effectiveContextWindowPercent ?? 95;
+    if (window && Number.isSafeInteger(window) && window <= 10_000_000 &&
+        Number.isSafeInteger(percent) && percent > 0 && percent <= 100) {
+      const effective = Math.floor(window * percent / 100);
+      if (effective > 0) windows.set(model, effective);
+    }
+  }
+  return windows;
 }
 
 async function readModelSettings(providerId:string,fields?:StoredProvider['fields']):Promise<AgentModelConfig[]> {
@@ -938,6 +963,15 @@ function providerStartupLog(codexHome: string): string {
   return (result.stdout || '').trim().replace(/\s+/g, ' ').slice(0, 500);
 }
 
+// Claude's configured limit is already the usable window. Applying Codex's
+// default reserve again would give the same shared model two different budgets.
+function sharedWindow(provider: StoredProvider, model: string): number | undefined {
+  if (provider.kind !== 'shared') return undefined;
+  const configured = Number(provider.fields.contextWindow);
+  if (Number.isSafeInteger(configured) && configured > 0 && configured <= 10_000_000) return configured;
+  return providerModelMetadata(model, provider.fields.baseUrl, provider.fields).context_window ?? undefined;
+}
+
 /** Persist provider config into its own CODEX_HOME before a restart. */
 async function writeProviderConfigFile(provider: StoredProvider, resetImageModels: ReadonlySet<string> = new Set(),
   resetContextModels: ReadonlySet<string> = new Set()): Promise<void> {
@@ -961,7 +995,8 @@ async function writeProviderConfigFile(provider: StoredProvider, resetImageModel
   const windows=new Map(Object.entries(storedModelCapabilities(provider.fields.modelContextOverrides)));
   const modelConfig = (model: string) => {
     const details=providerModelMetadata(model,provider.fields.baseUrl,provider.fields);
-    const contextOverride=windows.get(model)?.context_window;
+    const shared = sharedWindow(provider, model);
+    const contextOverride=shared ?? windows.get(model)?.context_window;
     const window=contextOverride??details.context_window??200000;
     // Codex's catalog accepts its native text and image modalities.
     const inputs=details.input_modalities?.includes('image')?['text','image']:['text'];
@@ -985,6 +1020,7 @@ async function writeProviderConfigFile(provider: StoredProvider, resetImageModel
     ...instructions,
     // Legacy catalogs can contain manually edited context and modalities.
     ...previous,
+    ...(shared !== undefined ? { effective_context_window_percent: 100 } : {}),
     ...(resetImageModels.has(model)?{input_modalities:inputs}:{}),
     ...(contextOverride!==undefined||resetContextModels.has(model)?{context_window:window,max_context_window:window}:{}),
     ...(imageInputOverride===undefined?{}:{input_modalities:applyImageOverride(previous?.input_modalities??inputs,imageInputOverride)}),
@@ -1013,7 +1049,13 @@ async function sharedCatalogConfigured(provider: StoredProvider): Promise<boolea
   const home = providerCodexHome(provider);
   const catalog = join(home, 'model-catalog.json');
   const file = join(home, 'config.toml');
-  return existsSync(catalog) && existsSync(file) && catalogPathFromConfig(await readFile(file, 'utf8')) === catalog;
+  if (!existsSync(catalog) || !existsSync(file) || catalogPathFromConfig(await readFile(file, 'utf8')) !== catalog) return false;
+  const rows = await readFile(catalog, 'utf8').then(value => modelConfigsFromCatalog(value, catalog)).catch(() => []);
+  return listField(provider, 'models').every(model => {
+    const row = rows.find(item => item.model === model);
+    const window = sharedWindow(provider, model);
+    return row && (window === undefined || (row.contextWindow === window && row.maxContextWindow === window && row.effectiveContextWindowPercent === 100));
+  });
 }
 
 /** Fill fields introduced by a newer Codex without discarding user-managed

@@ -1,3 +1,4 @@
+import { claudeRequestUsage } from './usage.js';
 import { engineHistoryStart } from '../../../shared/conversation-context.js';
 import { claudeKnowledgeUpdate, decodeClaudeText } from "./text.js";
 import { createHash } from "node:crypto";
@@ -158,7 +159,7 @@ export function parseClaudeMessage(line: Buffer, _questionCallId?: string, optio
       : typeof entry.uuid === "string"
         ? entry.uuid
         : undefined;
-  const usage = extracted.role === "assistant" ? claudeUsage(message.usage) : null;
+  const usage = extracted.role === "assistant" ? claudeRequestUsage(message.usage) : null;
   const imageDigests = options?.attachmentDigests && images.length && images.length <= 8 && images.every(
     block => block.source?.type === 'base64' && typeof block.source.data === 'string' && block.source.data.length > 0,
   ) ? images.map(block => createHash('sha256').update(block.source.data, 'base64').digest('hex')) : undefined;
@@ -180,20 +181,6 @@ export function parseClaudeMessage(line: Buffer, _questionCallId?: string, optio
           : undefined,
     ...(contentBlocks?.length ? { contentBlocks } : {}),
     ...(usage ? { usage } : {}),
-  };
-}
-
-function claudeUsage(value: unknown): Record<string,number|null>|null {
-  if (!value || typeof value !== "object") return null;
-  const usage=value as Record<string,unknown>;
-  const number=(key:string)=>typeof usage[key]==="number"&&Number.isFinite(usage[key])?usage[key] as number:null;
-  const input=number("input_tokens"),read=number("cache_read_input_tokens")??0,write=number("cache_creation_input_tokens")??0,output=number("output_tokens");
-  if(input===null&&output===null)return null;
-  return {
-    input_tokens:input===null?null:input+read+write,
-    cached_input_tokens:read,
-    output_tokens:output,
-    total_tokens:input===null&&output===null?null:(input??0)+read+write+(output??0),
   };
 }
 

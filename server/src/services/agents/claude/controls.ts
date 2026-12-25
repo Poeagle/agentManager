@@ -3,14 +3,16 @@ import { getDb } from '../../../db/index.js';
 import { open } from 'fs/promises';
 import { join } from 'path';
 import { resolveClaudeDir } from './archive.js';
-import { publicTokenCounters } from '../../conversation-usage.js';
+import { publicTokenCounters, tokenFields } from '../../conversation-usage.js';
+import { claudeRequestUsage } from './usage.js';
+import type { SessionTokens as Usage } from '../session-facts.js';
 import type { AgentCompaction } from '../events.js';
 import type { AgentContext, AgentControls, AgentRuntime, ModelPreference } from '../types.js';
 import { managedEnv } from '../environment-store.js';
-import { claudeContextWindow, claudeProviderChoiceForEnvironment, readClaudeRuntimeProvider, type ClaudeModelConfig } from './providers.js';
+import { claudeContextWindows, claudeProviderChoiceForEnvironment, readClaudeRuntimeProvider, type ClaudeModelConfig } from './providers.js';
 import { providerModelMetadata } from '../provider-pricing.js';
 import { runtimeEvents } from './notifications.js';
-type Usage = {input_tokens:number;cached_input_tokens:number;output_tokens:number;total_tokens:number};
+const emptyUsage = () => ({input_tokens:0, cached_input_tokens:0, output_tokens:0, reasoning_output_tokens:0, total_tokens:0});
 const cache = new Map<string, {
     size: number;
     inode: number;
@@ -21,6 +23,7 @@ const cache = new Map<string, {
     requestCount: number;
     lastUsage: Usage;
     totalUsage: Usage;
+    missing: ReturnType<typeof emptyUsage>;
     requests: Map<string, Usage>;
     endedAt:string|null;
     last: string | null;
@@ -84,7 +87,7 @@ export function saveClaudeSessionModelPreference(
 }
 async function metadata(context: AgentContext) {
     const directory = context.projectPath ? resolveClaudeDir(context.projectPath) : null;
-    const empty = { endedAt:null as string|null, compaction: null as AgentCompaction | null, compactionAt:null as string|null, model: null as string | null, modelAt: null as string | null, requestCount:0, lastUsage:{input_tokens:0,cached_input_tokens:0,output_tokens:0,total_tokens:0}, totalUsage:{input_tokens:0,cached_input_tokens:0,output_tokens:0,total_tokens:0}, last: null as string | null, state: 'unknown' as AgentRuntime['state'], usage: null as AgentControls['usage'] };
+    const empty = { endedAt:null as string|null, compaction: null as AgentCompaction | null, compactionAt:null as string|null, model: null as string | null, modelAt: null as string | null, requestCount:0, lastUsage:publicTokenCounters(null), totalUsage:emptyUsage(), missing:emptyUsage(), last: null as string | null, state: 'unknown' as AgentRuntime['state'], usage: null as AgentControls['usage'] };
     if (!directory || !context.nativeId || !NATIVE_SESSION_ID_RE.test(context.nativeId))
         return empty;
     const path = join(directory, `${context.nativeId}.jsonl`);
@@ -97,7 +100,7 @@ async function metadata(context: AgentContext) {
             return previous;
         const resume = previous && previous.inode === stat.ino && previous.size < stat.size;
         const start = resume ? Math.max(previous.size, stat.size - 2 * 1024 * 1024) : Math.max(0, stat.size - 2 * 1024 * 1024);
-        const state = resume ? { ...previous, totalUsage:{...previous.totalUsage}, requests:new Map(previous.requests) }
+        const state = resume ? { ...previous, totalUsage:{...previous.totalUsage}, missing:{...previous.missing}, requests:new Map(previous.requests) }
             : { ...empty, requests:new Map<string, Usage>() };
         const bytes = Buffer.alloc(stat.size - start);
         await file.read(bytes, 0, bytes.length, start);
@@ -124,15 +127,15 @@ async function metadata(context: AgentContext) {
                     state.model = model;
                     state.modelAt = record.timestamp || null;
                 }
-                const usage = record.message?.usage;
+                const usage = claudeRequestUsage(record.message?.usage);
                 if (usage) {
-                    const input = Number(usage.input_tokens) || 0, read = Number(usage.cache_read_input_tokens) || 0, write = Number(usage.cache_creation_input_tokens) || 0, output = Number(usage.output_tokens) || 0;
                     const id = record.message.id || record.uuid;
                     const prior = state.requests.get(id);
                     if (!prior) state.requestCount++;
-                    state.lastUsage = {input_tokens: input + read + write, cached_input_tokens: read, output_tokens: output, total_tokens: input + read + write + output};
-                    for (const key of Object.keys(state.lastUsage) as Array<keyof Usage>) {
-                        state.totalUsage[key] += state.lastUsage[key] - (prior?.[key] ?? 0);
+                    state.lastUsage = usage;
+                    for (const key of tokenFields) {
+                        state.totalUsage[key] = (state.totalUsage[key] ?? 0) + (usage[key] ?? 0) - (prior?.[key] ?? 0);
+                        state.missing[key] += Number(usage[key] === null) - Number(prior?.[key] === null);
                     }
                     if (typeof id === 'string' && id) {
                         state.requests.set(id, state.lastUsage);
@@ -151,8 +154,10 @@ async function metadata(context: AgentContext) {
                 state.compactionAt = record.timestamp || null;
             }
         }
+        const total = publicTokenCounters(state.totalUsage);
+        for (const key of tokenFields) if (state.missing[key]) total[key] = null;
         state.usage = state.requestCount ? {
-            total: publicTokenCounters(state.totalUsage),
+            total,
             last: publicTokenCounters(state.lastUsage),
             window: null as number | null,
         } : null;
@@ -205,12 +210,13 @@ async function sessionUsage(context: AgentContext, provider: ClaudeModelConfig |
     const selected=persisted&&(!provider||provider.models.includes(persisted.model))
         ? persisted.model : runtime?.selectedModel() || provider?.defaultModel || value.model;
     // A model change can update capacity without appending to the transcript.
-    const usage = value.usage && {...value.usage, window: claudeContextWindow(provider, selected)};
-    return {value, runtime, selected, usage};
+    const windowFor = await claudeContextWindows(provider);
+    const usage = value.usage && {...value.usage, window: windowFor(selected)};
+    return {value, runtime, selected, usage, windowFor};
 }
 export async function readClaudeControls(context: AgentContext): Promise<AgentControls> {
     const provider=readClaudeRuntimeProvider(context.session,context.environmentAccess);
-    const {value, runtime, selected, usage} = await sessionUsage(context, provider);
+    const {value, runtime, selected, usage, windowFor} = await sessionUsage(context, provider);
     const loaded=!!runtime;
     const seen = new Set<string>();
     const providerModels=provider?.models||[];
@@ -220,8 +226,8 @@ export async function readClaudeControls(context: AgentContext): Promise<AgentCo
     if (!provider&&value.model && !models.some(model => model.model === value.model))
         models.unshift({ model: value.model, name: value.model, description: '当前原生模型', context_window:null, max_output_tokens:null, input_modalities:['text','image'], efforts: [{ value: '', description: '由原生客户端决定' }], defaultEffort: '' });
     for(const model of models){
-        const details=providerModelMetadata(model.model,provider?.baseUrl,provider?.billingFields);
-        Object.assign(model,details,{context_window:model.context_window??details.context_window,input_modalities:details.input_modalities??(!provider?['text','image']:undefined)});
+        const details=providerModelMetadata(model.model,provider?.billingBaseUrl ?? provider?.baseUrl,provider?.billingFields);
+        Object.assign(model,details,{context_window:windowFor(model.model),input_modalities:details.input_modalities??(!provider?['text','image']:undefined)});
     }
     return { supports_fresh_model:true, model_observed_at: value.modelAt, model: selected, effort: '', provider: provider?.id||'anthropic', cwd: context.projectPath, cli_version: null, engine_version: null, installed_cli_version: null, git: null, state: loaded ? runtime!.runtime().state : 'notLoaded', permission: 'bypassPermissions', approval: null, service_tier: null, usage, limits: [], usage_observed_at: value.last, models, loaded, warning: loaded ? null : 'Claude managed runtime is not connected; durable history remains available.', native_id: context.nativeId || '', checked_at: new Date().toISOString() };
 }

@@ -54,15 +54,21 @@ export interface ClaudeProviderRuntime {
   adaptiveThinking: boolean;
   contextWindow: number | null;
   maxOutputTokens: number | null;
-  billingFields?: Pick<StoredProvider['fields'],'modelRateVersions'|'modelCapabilities'>;
+  billingBaseUrl?: string;
+  billingFields?: Partial<Pick<StoredProvider['fields'],'modelRateVersions'|'modelCapabilities'|'providerRateMultiplier'>>;
 }
 
-export type ClaudeModelConfig = Pick<ClaudeProviderRuntime, 'models' | 'defaultModel' | 'baseUrl' | 'contextWindow' | 'billingFields'>;
+export type ClaudeModelConfig = Pick<ClaudeProviderRuntime, 'id' | 'models' | 'defaultModel' | 'baseUrl' | 'contextWindow' | 'billingBaseUrl' | 'billingFields'>;
 
-export function claudeContextWindow(provider: ClaudeModelConfig | null, model: string | null) {
-  if (provider?.contextWindow) return provider.contextWindow;
-  if (!model) return null;
-  return providerModelMetadata(model, provider?.baseUrl, provider?.billingFields).context_window ?? null;
+export async function claudeContextWindows(provider: ClaudeModelConfig | null) {
+  const windows = provider?.id.startsWith('_codex_')
+    ? await import('../codex/management.js').then(({codexProviderWindows}) => codexProviderWindows(provider.id.slice('_codex_'.length)))
+    : new Map<string, number>();
+  return (model: string | null) => {
+    if (provider?.contextWindow) return provider.contextWindow;
+    if (!model) return null;
+    return windows.get(model) ?? providerModelMetadata(model, provider?.billingBaseUrl ?? provider?.baseUrl, provider?.billingFields).context_window ?? null;
+  };
 }
 
 // SDK env replaces the whole child environment. Preserve the shell's execution
@@ -73,14 +79,15 @@ const inheritedEnvironmentKeys = [
   'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy',
 ] as const;
 
-export function claudeProviderEnvironment(
+export async function claudeProviderEnvironment(
   provider: ClaudeProviderRuntime | null,
   model?: string,
-): Record<string, string> | undefined {
+): Promise<Record<string, string> | undefined> {
   if (!provider) return undefined;
   const selected = model || provider.defaultModel || '';
   const localBridge = provider.id.startsWith('_codex_');
-  const contextWindow = claudeContextWindow(provider, selected);
+  const windowFor = await claudeContextWindows(provider);
+  const contextWindow = windowFor(selected);
   const capabilities = provider.adaptiveThinking
     ? 'adaptive_thinking'
     : undefined;
@@ -987,7 +994,12 @@ export function claudeRuntimeProvider(
     name: provider.name,
     baseUrl,
     authToken,
-    billingFields: {modelRateVersions:provider.fields.modelRateVersions??null,modelCapabilities:provider.fields.modelCapabilities},
+    ...(shared ? {billingBaseUrl: stringField(provider, 'baseUrl')} : {}),
+    billingFields: {
+      modelRateVersions: provider.fields.modelRateVersions ?? null,
+      modelCapabilities: provider.fields.modelCapabilities,
+      providerRateMultiplier: provider.fields.providerRateMultiplier,
+    },
     models,
     defaultModel: models.includes(requested) ? requested : models[0] || null,
     ...providerOptions,

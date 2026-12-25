@@ -1355,7 +1355,7 @@ class ClaudeRuntime {
       }
       const model = this.queryModel = this.model;
       const providerEnvironment = this.provider
-        ? (await import("./providers.js")).claudeProviderEnvironment(
+        ? await (await import("./providers.js")).claudeProviderEnvironment(
             this.provider,
             model,
           )

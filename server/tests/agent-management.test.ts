@@ -268,7 +268,7 @@ describe('codex provider catalog migration', () => {
     try {
       updateAgentManagement('claude', current => ({ ...current, providers: [{
         id: 'fixture', name: 'Fixture', enabled: true, kind: 'anthropic',
-        fields: { baseUrl: 'https://claude.example/v1', models: ['fixture-model'] },
+        fields: { baseUrl: 'https://claude.example/v1', models: ['fixture-model'], contextWindow:'180000' },
       }] }));
       const provider = runtimeProviders('codex').find(item => item.id === '_claude_fixture')!;
       const home = join(database.dir, '.codex-agentmanager', provider.id);
@@ -276,7 +276,13 @@ describe('codex provider catalog migration', () => {
       writeFileSync(join(home, 'config.toml'), 'model = "fixture-model"\n');
       await ensureManagedProviderCatalog(provider);
       expect(readFileSync(join(home, 'config.toml'), 'utf8')).toContain(`model_catalog_json = "${join(home, 'model-catalog.json')}"`);
-      expect(await readModelConfigsForProvider(provider.id)).toMatchObject([{ model: 'fixture-model' }]);
+      expect(await readModelConfigsForProvider(provider.id)).toMatchObject([{
+        model:'fixture-model',contextWindow:180000,maxContextWindow:180000,effectiveContextWindowPercent:100,
+      }]);
+      await ensureManagedProviderCatalog({...provider,fields:{...provider.fields,contextWindow:'160000'}});
+      expect(await readModelConfigsForProvider(provider.id)).toMatchObject([{
+        model:'fixture-model',contextWindow:160000,maxContextWindow:160000,effectiveContextWindowPercent:100,
+      }]);
       expect(existsSync(join(database.dir, `.codex-${provider.id}`))).toBe(false);
     } finally { database.cleanup(); }
   });

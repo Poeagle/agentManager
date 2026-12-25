@@ -144,7 +144,7 @@ function consume(state:State,line:Buffer,sequence:number){
     const fingerprint=JSON.stringify(total);if(fingerprint===state.fingerprint)return;
     state.fingerprint=fingerprint;
     const current=state.turn;if(!current)return;
-    const api=state.pricing?codexApiEstimate(state.pricing,state.provider,state.model,state.tier,timestamp(record.timestamp),last):undefined;
+    const api=state.pricing?codexApiEstimate(state.pricing,state.provider,state.model,state.tier,timestamp(record.timestamp),p.info.last_token_usage):undefined;
     const part=state.segment;
     if(part&&!part.closed){
       if(part.skipUsage){part.skipUsage=false;part.complete=false;}

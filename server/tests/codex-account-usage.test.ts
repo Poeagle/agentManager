@@ -787,3 +787,26 @@ it('distinguishes archival gaps and isolated model differences from actual token
  expect(rule()).toMatchObject({state:'blocked',reason:expect.stringContaining('tokens')});
  expect(before()).toEqual(old);
 });
+
+it('keeps shared Claude writes unpriced in daily and hourly usage after CSV publication', async () => {
+  vi.stubEnv('HOME',fixture.dir);
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-12-24T08:00:00Z'));
+  initModelPricing();
+  const model='claude-sonnet-5-5';
+  const table='| Model | Base input tokens | 5m cache writes | 1h cache writes | Cache hits and refreshes | Output tokens |\n'+
+    '| Claude Sonnet 5.5 | $2 / MTok | $2.50 / MTok | $4 / MTok | $0.10 / MTok | $10 / MTok |';
+  await refreshModelPricing(async url=>String(url)===pricingSources.claude?new Response(table):new Response(null,{status:404}));
+  updateAgentManagement('claude',()=>({defaults:{},providers:[{id:'fixture',name:'Fixture',kind:'anthropic',enabled:true,
+    fields:{baseUrl:'https://api.anthropic.com',models:[model]}}]}));
+  const account='provider:_claude_fixture';
+  const events=['a','b'].map((key,i)=>({key:key.repeat(64),day:'2026-12-24',hour:'2026-12-24T08:00:00+00:00',
+    at:`2026-12-24T08:00:0${i}.000Z`,cwd:'/project',model,provider:'_claude_fixture',tier:null,
+    tokens:{input_tokens:10000,cached_input_tokens:9000,output_tokens:40,reasoning_output_tokens:0,total_tokens:10040,cache_write_input_tokens:i*100}}));
+  respond([],{events});
+  await collectAccountUsage(account);
+  exportUsageCsv(account);
+  const expected={coverage:{covered:1,total:2},amount:expect.closeTo(0.0033,8)};
+  expect(cachedAccountUsage(account).rows[0].models[0].api_cost).toMatchObject(expected);
+  expect(cachedGroupUsage([account],'hour',true).rows[0].api_cost).toMatchObject(expected);
+});

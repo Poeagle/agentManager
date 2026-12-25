@@ -1,6 +1,8 @@
 import { open } from "fs/promises";
 import { isClaudeInterruption } from "./text.js";
-import { publicTokenCounters } from "../../conversation-usage.js";
+import { tokenFields } from "../../conversation-usage.js";
+import type { SessionTokens } from "../session-facts.js";
+import { claudeRequestUsage } from "./usage.js";
 import { conversationMessageId } from "../../conversation-reader.js";
 import type {
   AgentProgressStatistics,
@@ -94,7 +96,7 @@ export async function readClaudeStatistics(
         : 0;
       const usage =
         entry.type === "assistant"
-          ? claudeUsage(entry.message?.usage)
+          ? claudeRequestUsage(entry.message?.usage)
           : null;
       const key =
         entry.type === "assistant" && typeof entry.message?.id === "string"
@@ -108,7 +110,7 @@ export async function readClaudeStatistics(
       if (entry.type === "assistant" && typeof entry.message?.id === "string") {
         const previous = byMessage.get(key);
         if (previous) {
-          if (!previous.usage && usage) {
+          if (usage) {
             previous.usage = usage;
             previous.timestamp =
               typeof entry.timestamp === "string" ? entry.timestamp : previous.timestamp;
@@ -158,7 +160,7 @@ export async function readClaudeStatistics(
 }
 
 function project(state: State): AgentStatistics[] {
-  const totals = {
+  const totals: SessionTokens = {
     input_tokens: 0,
     cached_input_tokens: 0,
     output_tokens: 0,
@@ -171,8 +173,10 @@ function project(state: State): AgentStatistics[] {
     if (record.usage) {
       requests++;
       tools += record.tools;
-      for (const key of Object.keys(totals) as Array<keyof typeof totals>)
-        totals[key] += record.usage[key] ?? 0;
+      for (const key of tokenFields) {
+        const value = record.usage[key];
+        totals[key] = totals[key] === null || value == null ? null : totals[key] + value;
+      }
     }
     if (record.role !== "assistant") return [];
     return [
@@ -206,26 +210,5 @@ export async function readClaudeProgress(
     tool_calls: last.tool_calls,
     tool_rounds: last.tool_rounds,
     complete: true,
-  };
-}
-
-function claudeUsage(value: unknown): Record<string, number | null> | null {
-  if (!value || typeof value !== "object") return null;
-  const usage = value as Record<string, unknown>;
-  const number = (key: string) =>
-    typeof usage[key] === "number" && Number.isFinite(usage[key])
-      ? (usage[key] as number)
-      : null;
-  const input = number("input_tokens");
-  const read = number("cache_read_input_tokens") ?? 0;
-  const write = number("cache_creation_input_tokens") ?? 0;
-  const output = number("output_tokens");
-  if (input === null && output === null) return null;
-  return {
-    input_tokens: input === null ? null : input + read + write,
-    cached_input_tokens: read,
-    output_tokens: output,
-    reasoning_output_tokens: null,
-    total_tokens: (input ?? 0) + read + write + (output ?? 0),
   };
 }

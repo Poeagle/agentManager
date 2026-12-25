@@ -7,7 +7,7 @@ import { providerApiUrl, providerErrorDetail } from './provider-probe.js';
 import { adaptXaiResponsesBody, createXaiRewriteState, isXaiResponsesHost, restoreXaiResponsesPayload, rewriteXaiEvent } from './xai-responses.js';
 import { forwardGeminiStream, geminiErrorDetail, geminiGenerateUrl, geminiHeaders, geminiResultToResponse, responsesRequestToGemini } from './gemini-bridge.js';
 import { claudeProviderApiKey } from '../claude/providers.js';
-import { responseToMessages, responsesToMessages, messagesResult, toCodexStream } from '../protocol-bridge.js';
+import { rejectsUsageOption, responseToMessages, responsesToMessages, messagesResult, toCodexStream } from '../protocol-bridge.js';
 
 type JsonObject = Record<string, any>;
 
@@ -278,11 +278,6 @@ export async function forwardXaiStream(upstream: Response, reply: any, signal: A
     reader.releaseLock();
   }
   reply.raw.end();
-}
-
-async function rejectsUsageOption(response: Response): Promise<boolean> {
-  const text = await response.text().catch(() => '');
-  return /stream_options|include_usage/i.test(text.slice(0, 2000));
 }
 
 export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {

@@ -232,3 +232,12 @@ it('keeps the child identity and ordinal boundary across replayed headers and in
  const next=await scan('full','2026-01-02',{includeEvents:true,checkpoints:first.checkpoints});
  expect(next.events).toMatchObject([{session:'child',cwd:'/child',tokens:{total_tokens:100}}]);
 });
+
+it('keeps cache writes on request receipts without adding them to totals',async()=>{
+  const usage={input_tokens:100,cached_input_tokens:80,cache_write_input_tokens:5,output_tokens:20,reasoning_output_tokens:4,total_tokens:120};
+  await writeFile(file,meta+context+JSON.stringify({type:'token_usage_record',timestamp:'2026-01-02T12:00:00Z',
+    payload:{response_id:'resp_shared',usage}})+'\n');
+  const result=await scan('full','2026-01-02',{includeEvents:true});
+  expect(result.events).toMatchObject([{tokens:usage}]);
+  expect(result.rows).toMatchObject([{requests:1,tokens:{total_tokens:120}}]);
+});

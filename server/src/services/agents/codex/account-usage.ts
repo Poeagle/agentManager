@@ -699,14 +699,15 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sin
   if(single)singleAccountUsage=snapshot;
   const ready=db.prepare('SELECT ready FROM codex_usage_dedup_status WHERE account=?').get(id) as {ready:number}|undefined;
   if(!snapshot.initialized||!ready?.ready||snapshot.timezone!==timezone){partial=true;continue;}if(snapshot.partial)partial=true;if(snapshot.checked_at)checked.push(snapshot.checked_at);
-  const fileRows=input&&snapshot.checked_at?csvHourlyEvents(id,snapshot.checked_at,timezone,input.csv):null;
+  // Shared Messages billing needs each request and its cache-write count, which the hourly CSV aggregates away.
+  const fileRows=input&&snapshot.checked_at&&!id.startsWith('provider:_claude_')?csvHourlyEvents(id,snapshot.checked_at,timezone,input.csv):null;
   if(fileRows!==null&&input?.published)storage=csvStorage(id);
   const rows=fileRows??db.prepare('SELECT event_key,day,hour,at,cwd,model,tier,provider,tokens FROM codex_usage_dedup_events WHERE account=?').iterate(id) as Iterable<GroupEvent&{event_key:string}>;
   for(const {event_key,...raw} of rows){
    if(!single&&!raw.provider){partial=true;continue;}if(!single&&raw.provider!==providerId)continue;
    const parsed=JSON.parse(raw.tokens),legacyKey=typeof parsed._legacy_key==='string'?parsed._legacy_key:null;
    const requestKey=typeof parsed._request_key==='string'?parsed._request_key:null;
-   const event={...raw,tokens:JSON.stringify({...Object.fromEntries(tokenFields.map(k=>[k,parsed[k]??null])),requests:parsed.requests??1})};
+   const event={...raw,tokens:JSON.stringify({...Object.fromEntries(tokenFields.map(k=>[k,parsed[k]??null])),cache_write_input_tokens:parsed.cache_write_input_tokens,requests:parsed.requests??1})};
    const unassigned=(parsed._timezone??'UTC')!==timezone;
    const canonical=requestKey??event_key;
    if(requestKey)aliases.set(event_key,canonical);
