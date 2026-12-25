@@ -23,7 +23,7 @@ test('conversation controls share the project toolbar and rich content remains n
     fixture+=entry('event_msg',{type:'user_message',message:`问题 ${index}：分析第 ${index} 个部分`});
     const snippet=index===4?'text\n用户输入问题\n    ↓\n匹配评分与候选筛选\n    └── 明确匹配 → 注入调用模板':'ts\n'+code;
     const math = index === 3 ? `${fraction}\n\n${wideFormula}\n\n` : '';
-    const answer=`## 第 ${index} 部分\n\n这是 **重点说明**，包含中文、列表与代码。\n\n${'这一段用于验证阅读定位和换行。'.repeat(18)}\n\n### 细节 ${index}\n\n- [x] 已检查\n- [ ] 待处理\n\n\`\`\`${snippet}\n\`\`\`\n\n${wideTable}\n\n${math}[本地说明](README.md)\n\n> 这是一段引用。`+(index===4?'\n\n[下载仅分配给你的 Jira 清单](./artifacts/OPS-example.xlsx)':'');
+    const answer=`## 第 ${index} 部分\n\n这是 **重点说明**，包含中文、列表与代码。\n\n${'这一段用于验证阅读定位和换行。'.repeat(18)}\n\n### 细节 ${index}\n\n- [x] 已检查\n- [ ] 待处理\n\n\`\`\`${snippet}\n\`\`\`\n\n${wideTable}\n| 备用配置 |\n\n${math}[本地说明](README.md)\n\n> 这是一段引用。`+(index===4?'\n\n[下载仅分配给你的 Jira 清单](./artifacts/OPS-example.xlsx)':'');
     fixture+=entry('response_item',{type:'message',id:`answer-${index}`,role:'assistant',phase:'final_answer',internal_chat_message_metadata_passthrough:{turn_id:`turn-${index}`},content:[{type:'output_text',text:answer}]});
   }
   writeFileSync(log,fixture);
@@ -88,13 +88,23 @@ test('conversation controls share the project toolbar and rich content remains n
   await expect(feed.locator('.conversation-markdown > p').first()).toHaveCSS('margin-bottom','8px');
   await expect(feed.locator('.conversation-markdown li').first()).toHaveCSS('margin-bottom','4px');
   const prose = feed.locator('.conversation-markdown > p').first();
-  await expect(chat).toHaveCSS('background-color', 'rgb(250, 249, 245)');
+  await expect(chat).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(form).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   await expect(prose).toHaveCSS('font-size', '15px');
   await expect(prose).toHaveCSS('line-height', '25.8px');
   await expect(prose).toHaveCSS('color', 'rgb(35, 36, 33)');
   await expect(prose).toHaveCSS('font-family', /Songti SC/);
   const tableHeader = feed.locator('table th').first();
   const tableCell = feed.locator('table td').first();
+  await expect(tableHeader).toHaveCSS('background-color', 'rgb(243, 244, 246)');
+  const stripe = feed.locator('table tbody tr:nth-child(2)').first();
+  // Read the mixed background as sRGB bytes regardless of CSS serialization.
+  expect(await stripe.evaluate(row => {
+    const context = new OffscreenCanvas(1, 1).getContext('2d')!;
+    context.fillStyle = getComputedStyle(row).backgroundColor;
+    context.fillRect(0, 0, 1, 1);
+    return Array.from(context.getImageData(0, 0, 1, 1).data);
+  })).toEqual([249, 249, 250, 255]);
   await expect(tableHeader).toHaveCSS('font-family', /^Inter,/);
   await expect(tableCell).toHaveCSS('font-family', /^Inter,/);
   await expect(prose).toHaveCSS('font-kerning', 'normal');
@@ -136,6 +146,8 @@ test('conversation controls share the project toolbar and rich content remains n
   }));
   await page.reload();await expect(feed).toBeVisible();await checkLayout();await expect(chat.getByText('Event stream connected',{exact:true})).toBeVisible();
   await expect(report).toHaveAttribute('data-chat-artifact',reportPath);
+  await expect(chat).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(tableHeader).toHaveCSS('background-color', 'rgb(243, 244, 246)');
   const windowsFont = /^"?Segoe UI"?, "?Microsoft YaHei"?, sans-serif$/;
   for (const text of [prose, tableHeader, tableCell, feed.locator('.session-chat-user-text').first(), chat.locator('.session-chat-editor')]) {
     await expect(text).toHaveCSS('font-family', windowsFont);
@@ -150,6 +162,7 @@ test('conversation controls share the project toolbar and rich content remains n
   await expect(prose).toHaveCSS('font-family', windowsFont);
   await expect(tableCell).toHaveCSS('font-family', windowsFont);
   await expect(tableCell).toHaveCSS('font-variant-numeric', 'tabular-nums');
+  await page.screenshot({path:testInfo.outputPath('reading-desktop.png')});
   await page.getByRole('button',{name:'交付物索引',exact:true}).click();
   await expect(page.getByRole('button',{name:'OPS-example.xlsx',exact:true})).toHaveAttribute('title',reportPath);
   await page.getByRole('button',{name:'打开 OPS-example.xlsx',exact:true}).click();
@@ -179,6 +192,7 @@ test('conversation controls share the project toolbar and rich content remains n
   await expect(feed).toHaveCSS('margin-left','16px');
   await checkMath();
   await expect(report).toHaveAttribute('data-chat-artifact',reportPath);
+  await expect(chat).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   await page.screenshot({path:testInfo.outputPath('reading-mobile.png')});
   await page.setViewportSize({width:1280,height:860});await expect(feed).toBeVisible();await checkLayout();
   await nav.getByRole('button',{name:/跳转到第 1 段对话/}).click();await chat.locator('.session-chat-message.assistant').first().getByRole('link',{name:'本地说明'}).click();

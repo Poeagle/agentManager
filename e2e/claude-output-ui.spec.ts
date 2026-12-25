@@ -105,7 +105,7 @@ for(const agent of ['claude','codex'] as const)test(`renders ${agent} streaming 
   await expect(live.locator('.session-chat-thinking-preview')).toHaveText('I am checking the current files.');
   await expect(live.getByText('Read',{exact:true})).toBeVisible();
   await expect(live.locator('.session-chat-progress-entry').filter({hasText:'Read'}).locator('.session-chat-progress-marker svg'))
-    .toHaveCSS('color', 'rgb(37, 99, 235)');
+    .toHaveCSS('color', 'rgb(166, 56, 29)');
   push({type:'snapshot',messages:[
     {id:'u',role:'user',text:'Inspect the project',timestamp:new Date(Date.now()-5000).toISOString()},
     {id:'a',role:'assistant',text:'Inspection complete.',timestamp:new Date().toISOString(),
@@ -154,7 +154,7 @@ for(const agent of ['claude','codex'] as const)test(`renders ${agent} streaming 
   const summary=final.getByLabel(`${agentLabel} 的思考过程`);
   const answer=final.getByText('Inspection complete.',{exact:true});
   expect((await summary.boundingBox())!.y).toBeLessThan((await answer.boundingBox())!.y);
-  await expect(summary).toHaveCSS('color','rgb(129, 133, 140)');
+  await expect(summary).toHaveCSS('color','rgb(101, 95, 86)');
   const dialog=page.getByRole('dialog',{name:`${agentLabel} 的思考过程`});
   const reasoningBody=dialog.locator('.session-chat-thinking-body');
   await expect(reasoningBody).not.toBeVisible();
@@ -169,12 +169,12 @@ for(const agent of ['claude','codex'] as const)test(`renders ${agent} streaming 
   await expect(reasoningBody).toHaveCSS('color',await dialog.evaluate(el=>getComputedStyle(el).color));
   await page.mouse.move(0,0);
   await page.evaluate(()=>{document.documentElement.dataset.theme='midnight';});
-  await expect(summary).toHaveCSS('color','rgb(173, 178, 184)');
+  await expect(summary).toHaveCSS('color','rgb(195, 187, 176)');
   await expect(reasoningBody).toHaveCSS('color',await dialog.evaluate(el=>getComputedStyle(el).color));
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
   await expect(summary).toBeFocused();
-  await expect(answer).not.toHaveCSS('color','rgb(173, 178, 184)');
+  await expect(answer).not.toHaveCSS('color','rgb(195, 187, 176)');
   await final.locator('.session-chat-tool button').click();
   const toolDetails=page.getByRole('dialog',{name:'工具调用详情'});
   await expect(toolDetails.locator('header').getByText('Read',{exact:true})).toBeVisible();

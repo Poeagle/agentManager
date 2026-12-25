@@ -1,10 +1,7 @@
 .session-chat {position:relative;display:flex;height:100%;min-height:0;flex-direction:column;background:var(--bg-primary);color:var(--text-primary);font-size:14px;}
 
-/* Keep paper and ink local to the conversation, including the detached channel toolbar. */
+/* Light conversations share the workspace backgrounds, including the channel toolbar. */
 :root[data-theme="light"] :is(.session-chat, .session-chat-container, header:has(> .channel-reading-toolbar)) {
-  --bg-primary: #faf9f5;
-  --bg-secondary: #f0ede6;
-  --bg-tertiary: #e8e3d9;
   --border: #d9d5cb;
   --text-primary: #232421;
   --text-secondary: #655f56;

@@ -89,7 +89,7 @@ test('restores split Claude thinking after reload and uses secondary text colors
   await expect(summary).toBeVisible();
   await expect(answer).toBeVisible();
   expect((await summary.boundingBox())!.y).toBeLessThan((await answer.boundingBox())!.y);
-  await expect(summary).toHaveCSS('color','rgb(129, 133, 140)');
+  await expect(summary).toHaveCSS('color','rgb(101, 95, 86)');
   await summary.click();
   const dialog=page.getByRole('dialog',{name:'Claude 的思考过程'});
   const body=dialog.locator('.session-chat-thinking-body');
@@ -101,8 +101,9 @@ test('restores split Claude thinking after reload and uses secondary text colors
   await expect(body).toBeHidden();
   await page.mouse.move(0,0);
   await page.evaluate(()=>{document.documentElement.dataset.theme='midnight';});
-  await expect(summary).toHaveCSS('color','rgb(173, 178, 184)');
-  await expect(answer).not.toHaveCSS('color','rgb(173, 178, 184)');
+  await expect(session.chat).toHaveCSS('background-color', 'rgb(30, 29, 27)');
+  await expect(summary).toHaveCSS('color','rgb(195, 187, 176)');
+  await expect(answer).not.toHaveCSS('color','rgb(195, 187, 176)');
   await summary.click();
   await expect(body).toHaveText('先核对文件。 再看输出。');
   await page.mouse.click(5,5);

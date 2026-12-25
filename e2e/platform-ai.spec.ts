@@ -663,7 +663,7 @@ test('Channels has one persistent workspace per bot and can switch chats and add
         `**fixture\\_project / 工作 agent ${index+1}**\n\n最新结果 ${index+1}`);
     }
   } finally {db.close();}
-  await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true'}}});
+  await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});
   const fixtureProjectPath = join(resolve(dirname(fileURLToPath(import.meta.url)), '..'), '.test-data', 'e2e', 'channel-switcher-project');
   mkdirSync(fixtureProjectPath, {recursive:true});
   const projectResponse = await page.request.post('/api/projects',{data:{name:'视图切换项目',path:fixtureProjectPath}});
@@ -734,6 +734,8 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await chatName.press('Enter');
   const renamedChat = chatBranch.getByRole('button',{name:'研发企微群',exact:true});
   await expect(renamedChat).toHaveAttribute('aria-current','page');
+  const channelHeader = workspace.locator('header:has(> .channel-reading-toolbar)');
+  await expect(channelHeader).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   const currentMessage = workspace.getByText('仅研发群可见的消息',{exact:true});
   await expect(currentMessage).toBeVisible();
   const sidebarToggle = sidebar.getByRole('button', {name:/^(收起|展开)侧栏$/});
@@ -863,6 +865,7 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await expect(nav.getByRole('button',{name:'验收企微',exact:true})).toBeVisible();
   await renamedChat.click();
   await expect(sidebar).toBeHidden();
+  await expect(channelHeader).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   const mobileScroll = workspace.locator('.session-chat-scroll');
   await expect(mobileScroll).toBeVisible();
   expect(await mobileScroll.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
