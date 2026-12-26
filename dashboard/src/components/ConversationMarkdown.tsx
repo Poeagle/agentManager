@@ -54,7 +54,7 @@ const pathPosition= /:(\d+)(?::(\d+))?$/;
 const anchorPosition= /^#L(\d+)(?:C(\d+))?(?:-L\d+(?:C\d+)?)?$/i;
 
 /** Resolve the file separately from its editor position. */
-function conversationFileLocation(source:string|undefined,root:string|undefined):{path:string;position?:FileSourcePosition}|null {
+export function conversationFileLocation(source:string|undefined,root:string|undefined):{path:string;position?:FileSourcePosition}|null {
   if(!source||source.startsWith('#')||source.startsWith('?')||source.startsWith('//'))return null;
   try {
     let raw=source;
@@ -99,7 +99,7 @@ export function artifactCandidate(source:string|undefined,directory:string|undef
 export async function resolveReference(path:string,scope:string|null,alternate:string|undefined,signal:AbortSignal) {
   try{
     const info=await getConversationPathInfo(path,scope,signal);
-    return {path,available:info.type==='file'||info.type==='directory'};
+    return {path,available:info.type==='file'||info.type==='directory',directory:info.type==='directory'};
   }catch(error){
     if(!signal.aborted&&alternate&&alternate!==path&&error instanceof ApiError&&error.status===404){
       const info=await getConversationPathInfo(alternate,scope,signal).catch(()=>null);
@@ -141,7 +141,7 @@ function FileReference({path:primary,source,explicit,position,href,projectPath,p
     {referenceText ?? name+suffix}
   </span>;
   const rootPath=inProject&&path===primary?projectPath:path.slice(0,path.lastIndexOf('/'))||'/';
-  return <a href={available?(path===primary&&href||path):'#'} data-chat-artifact={available?path:undefined} data-chat-artifact-name={available?name:undefined} title={title?`${path}${suffix} · ${title}`:`${path}${suffix}`} onClick={event=>{
+  return <a href={available?(path===primary&&href||path):'#'} data-chat-artifact={available?path:undefined} data-chat-artifact-project={available?scope:undefined} data-chat-artifact-name={available?name:undefined} title={title?`${path}${suffix} · ${title}`:`${path}${suffix}`} onClick={event=>{
     event.preventDefault();
     if(previewFile)previewFile({path,position,rootPath,projectId:scope,name,source});
     else if(available&&inProject&&path===primary)onOpenFile?.(path);

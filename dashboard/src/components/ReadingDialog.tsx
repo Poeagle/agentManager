@@ -16,7 +16,8 @@ import {
 } from 'lucide-react';
 import { type AgentArtifact, type ConversationMessage } from '../lib/api';
 import { WorkspaceSearch, plain, readableText, readingMatch, searchTerms, type Match } from '../lib/reading-index';
-import { useConversationFilePreview } from './ConversationImagePreview';
+import { ConversationFilePreview, type ConversationPreviewFile } from './ConversationFilePreview';
+import { conversationFileLocation } from './ConversationMarkdown';
 import { linkedFiles } from './reading-links';
 import { useConversationLocalFiles } from './ConversationImagePreview';
 import { Dialog } from './Dialog';
@@ -187,7 +188,8 @@ export function ReadingDialog({
 }) {
   const { stored, history, pending, problem, retry } = useIndex(scope, panel === 'artifacts');
   const [draft, setDraft] = useState('');
-  const preview = useConversationFilePreview();
+  // An index preview stays above the results, independent of any docked conversation file.
+  const [selected, preview] = useState<ConversationPreviewFile | null>(null);
   const allowLinks = useConversationLocalFiles();
   const [links, setLinks] = useState<Item[]>([]);
   useEffect(() => {
@@ -201,7 +203,7 @@ export function ReadingDialog({
         if (controller.signal.aborted || visited.size >= 500) return;
         if (visited.has(f.path)) continue;
         visited.add(f.path);
-        const { available, path } = await f.read(controller.signal);
+        const { available, path, directory } = await f.read(controller.signal);
         if (!available || controller.signal.aborted) continue;
         const name = f.name;
         linked.push({
@@ -211,17 +213,7 @@ export function ReadingDialog({
           category: category(name),
           meta: '历史对话',
           timestamp: f.message.timestamp,
-          message: f.message.id,
-          open: preview
-            ? () =>
-                preview({
-                  path,
-                  name,
-                  projectId: f.project,
-                  rootPath: path.slice(0, path.lastIndexOf('/')),
-                  fileOnly: true,
-                })
-            : undefined,
+          open: () => preview({ path, name, projectId: f.project, rootPath: path, fileOnly: !directory, position: f.position }),
         });
         if (linked.length % 10 === 1) setLinks([...linked]);
       }
@@ -246,23 +238,10 @@ export function ReadingDialog({
           category: category(f.name),
           timestamp: f.modified,
           meta: [size(f.size), directory === 'artifacts' ? '交付目录' : directory].join(' · '),
-          open: preview
-            ? () =>
-                preview({
-                  path: f.path,
-                  name: f.name,
-                  rootPath: f.path.slice(0, f.path.lastIndexOf('/')),
-                  projectId: scope?.project ?? null,
-                  fileOnly: true,
-                })
-            : undefined,
+          open: () => preview({ path: f.path, name: f.name, rootPath: f.path, projectId: scope?.project ?? null, fileOnly: true }),
         });
       }
-      for (const link of links) {
-        const file = files.get(link.id);
-        if (file) file.message = link.message;
-        else files.set(link.id, link);
-      }
+      for (const link of links) if (!files.has(link.id)) files.set(link.id, link);
       for (const node of scroll.current?.querySelectorAll<HTMLElement>(
         'article.assistant[data-chat-message-id] [data-chat-artifact]',
       ) ?? []) {
@@ -272,16 +251,24 @@ export function ReadingDialog({
         const key = path || 'diagram:' + message + ':' + files.size;
         const file = files.get(key);
         const meta = path?.startsWith('/') ? path.slice(0, path.lastIndexOf('/')).split('/').at(-1) : undefined;
+        if (node instanceof HTMLButtonElement && node.disabled) continue;
+        const anchor = node instanceof HTMLAnchorElement;
+        const position = anchor
+          ? conversationFileLocation(node.getAttribute('href') ?? undefined, scope?.root)?.position
+          : undefined;
         files.set(key, {
           id: key,
           name: file?.name ?? name,
           path,
-          message,
-          node,
+          // Only a rendered diagram offers a separate shortcut to its source.
+          message: path ? undefined : message,
+          node: path ? undefined : node,
           category: file?.category ?? (path ? category(name) : '图表'),
           meta: file?.meta ?? (meta || '对话中生成'),
           timestamp: file?.timestamp ?? unique.get(message ?? '')?.timestamp,
-          open: node instanceof HTMLButtonElement && node.disabled ? file?.open : () => node.click(),
+          open: anchor
+            ? () => preview({ path, name, rootPath: path, projectId: node.dataset.chatArtifactProject ?? null, position })
+            : () => node.click(),
         });
       }
       return [...files.values()].sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
@@ -330,8 +317,13 @@ export function ReadingDialog({
       }
     }
     return panel === 'outline' ? groups.reverse().flat() : items.reverse();
-  }, [history, messages, stored, links, revision, scroll, panel, preview, scope?.project]);
-  return <ReadingPalette {...{ panel, jump, onClose, draft, setDraft, rows, pending, problem, retry }} />;
+  }, [history, messages, stored, links, revision, scroll, panel, preview, scope?.project, scope?.root]);
+  return (
+    <>
+      <ReadingPalette {...{ panel, jump, onClose, draft, setDraft, rows, pending, problem, retry }} />
+      {selected && <ConversationFilePreview file={selected} onClose={() => preview(null)} />}
+    </>
+  );
 }
 
 export function ReadingPalette({
@@ -391,16 +383,13 @@ export function ReadingPalette({
     setError('');
     if (list.current) list.current.scrollTop = 0;
   }
-  async function choose(item: Item, open = false) {
+  async function choose(item: Item, source = false) {
     if (locating) return;
-    if (open && item.open) {
+    if (!source && item.open) {
       item.open();
       return;
     }
-    if (!item.message) {
-      item.open?.();
-      return;
-    }
+    if (!item.message || (panel === 'artifacts' && !source)) return;
     setLocating(true);
     if (await jump?.(item.message, item.node, item.heading)) onClose();
     else {
@@ -428,7 +417,7 @@ export function ReadingPalette({
         }
         if (e.key === 'Enter' && shown[active]) {
           e.preventDefault();
-          void choose(shown[active].item, panel === 'artifacts' && !e.shiftKey);
+          void choose(shown[active].item);
         }
       }}
     >
@@ -497,9 +486,8 @@ export function ReadingPalette({
                 type="button"
                 aria-current={i===active?'true':undefined}
                 title={item.path || item.name.slice(0,1000)}
-                aria-label={
-                  panel === 'artifacts' && !item.path ? '定位 ' + item.name + '出处' : item.name.slice(0, 200)
-                }
+                aria-haspopup={panel === 'artifacts' ? 'dialog' : undefined}
+                aria-label={item.name.slice(0, 200)}
                 onFocus={() => setIndex(i)}
                 onClick={() => void choose(item)}
               >
@@ -511,15 +499,15 @@ export function ReadingPalette({
                   {item.category!=='章节'&&<small>{detail}</small>}
                 </span>
               </button>
-              {panel === 'artifacts' && item.open && (
+              {panel === 'artifacts' && item.node && item.message && (
                 <button
-                  className="reading-open"
+                  className="reading-source"
                   type="button"
-                  aria-label={'打开 ' + item.name}
-                  title="打开预览"
+                  aria-label={'定位 ' + item.name + '出处'}
+                  title="定位图表出处"
                   onClick={() => void choose(item, true)}
                 >
-                  <FolderOpen size={17} />
+                  <MessageSquare size={17} />
                 </button>
               )}
             </div>

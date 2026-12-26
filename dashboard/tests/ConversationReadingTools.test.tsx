@@ -1,10 +1,25 @@
 import {createRef} from 'react';
+import {ReadingPalette} from '../src/components/ReadingDialog';
 import {fireEvent,render,screen} from '@testing-library/react';
 import {describe,expect,it,vi} from 'vitest';
 import {ConversationNavigator,ConversationReadingWorkspace,conversationOutline} from '../src/components/ConversationReadingTools';
 import type {ConversationMessage} from '../src/lib/api';
 
 describe('conversation reading controls',()=>{
+  it('opens an older deliverable in place by click or Enter without loading the source message',()=>{
+    const open=vi.fn(),jump=vi.fn(),close=vi.fn();
+    render(<ReadingPalette panel="artifacts" rows={[{
+      id:'old',path:'/docs/report.md',name:'report.md',category:'文档',meta:'历史对话',message:'unloaded',open,
+    }]} draft="" setDraft={vi.fn()} onClose={close} jump={jump} pending={false} problem="" retry={vi.fn()}/>);
+    fireEvent.click(screen.getByRole('button',{name:'report.md'}));
+    expect(open).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(screen.getByRole('searchbox'),{key:'Enter'});
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(jump).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+    expect(screen.queryByText('正在定位原消息…')).toBeNull();
+  });
+
   it('shows the hovered reading action and dismisses the label without opening a panel',()=>{
     render(<ConversationReadingWorkspace enabled active messages={[]} scroll={createRef<HTMLDivElement>()}
       hasMore={false} loadingOlder={false} onLoadOlder={vi.fn()} onNavigate={vi.fn()}>{null}</ConversationReadingWorkspace>);

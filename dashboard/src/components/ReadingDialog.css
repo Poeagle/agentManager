@@ -46,12 +46,12 @@
   opacity: 0.75;
 }
 .reading-query button,
-.reading-open {
+.reading-source {
   padding: 6px;
   border-radius: 8px;
 }
 .reading-query button:hover,
-.reading-open:hover {
+.reading-source:hover {
   background: var(--bg-tertiary);
 }
 .reading-filter {
@@ -90,6 +90,9 @@
   padding-right: 10px;
   gap: 6px;
   min-width: 0;
+}
+.reading-artifacts .reading-result:has(> button:only-child) {
+  padding-right: 0;
 }
 .reading-result[data-current='true'] {
   background: color-mix(in srgb, var(--text-primary) 9%, var(--bg-primary));
@@ -186,7 +189,7 @@
   font-size: 14px;
   color: var(--text-secondary);
 }
-.reading-open {
+.reading-source {
   color: var(--text-secondary);
 }
 .reading-dialog button:focus-visible {

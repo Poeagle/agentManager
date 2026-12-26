@@ -1428,11 +1428,17 @@ test('SuperAgent opens each chat’s relative report after switching and refresh
     await page.reload();
     await checkReport(chats[1].name);
     await page.getByRole('button',{name:'交付物索引',exact:true}).click();
-    const indexed = page.getByRole('button',{name:'打开 ' + file,exact:true});
-    await expect(indexed).toBeVisible();
-    await expect(page.getByRole('button',{name:/^打开 (missing|outside)\.md$/})).toHaveCount(0);
-    await indexed.click();
-    await expect(preview.getByRole('heading',{name:chats[1].name + '检查结果'})).toBeVisible();
+    const index=page.getByRole('dialog',{name:'交付物索引'});
+    const indexed = index.getByRole('button',{name:file,exact:true});
+    for(const width of [1440,390]){
+      await page.setViewportSize({width,height:850});
+      await expect(indexed).toBeVisible();
+      await expect(index.getByRole('button',{name:/^(missing|outside)\.md$/})).toHaveCount(0);
+      await indexed.click();
+      await expect(preview.getByRole('heading',{name:chats[1].name + '检查结果'})).toBeInViewport();
+      await page.keyboard.press('Escape');
+      await expect(indexed).toBeFocused();
+    }
   } finally {await engine.close();}
 });
 

@@ -1,4 +1,4 @@
-import { conversationFileLink, artifactCandidate, resolveReference } from './ConversationMarkdown';
+import { conversationFileLocation, artifactCandidate, resolveReference } from './ConversationMarkdown';
 import type { ConversationMessage } from '../lib/api';
 import type { ReadingScope } from '../lib/reading-pages';
 
@@ -9,8 +9,9 @@ export function* linkedFiles(messages: ConversationMessage[], scope: ReadingScop
     if (message.role !== 'assistant' || message.presentation || message.startup_kind) continue;
     for (const match of message.text.matchAll(/\]\(([^)\n]{1,2048})\)/g)) {
       const source = match[1];
-      const path = conversationFileLink(source, scope.root);
-      if (!path) continue;
+      const location = conversationFileLocation(source, scope.root);
+      if (!location) continue;
+      const { path, position } = location;
       const project = scope.root && path.startsWith(scope.root + '/') ? scope.project : null;
       const alternate = artifactCandidate(source, scope.artifacts);
       const name = path.split('/').at(-1);
@@ -18,6 +19,7 @@ export function* linkedFiles(messages: ConversationMessage[], scope: ReadingScop
         yield {
           message,
           path,
+          position,
           name,
           project,
           alternate,

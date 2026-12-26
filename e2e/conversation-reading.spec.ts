@@ -170,7 +170,7 @@ test('conversation controls share the project toolbar and rich content remains n
   const files=page.getByRole('dialog',{name:'交付物索引'});
   await expect(files.getByRole('button',{name:'服务部署验收报告.md',exact:true})).toBeVisible();
   await page.screenshot({path:testInfo.outputPath('artifact-list.png')});
-  await page.getByRole('button',{name:'打开 OPS-example.xlsx',exact:true}).click();
+  await files.getByRole('button',{name:'OPS-example.xlsx',exact:true}).click();
   await expect(dialog.getByRole('button',{name:'下载原文件'})).toBeVisible();
   await dialog.getByRole('button',{name:'关闭文件预览 · OPS-example.xlsx'}).click();
   await page.getByRole('button',{name:'关闭交付物索引',exact:true}).click();

@@ -196,7 +196,7 @@ function SearchResults(props: Props & { loading: boolean; failures: number; refr
           for (const file of linkedFiles(page.messages, scope)) {
             if (signal.aborted) return;
             if (!readingMatch(file.name, terms) || seen.has(file.path)) continue;
-            const { available, path } = await file.read(signal);
+            const { available, path, directory } = await file.read(signal);
             if (available && !seen.has(path)) {
               seen.add(path);
               rows.push({
@@ -212,7 +212,8 @@ function SearchResults(props: Props & { loading: boolean; failures: number; refr
                     name: file.name,
                     rootPath: path.slice(0, path.lastIndexOf('/')),
                     projectId: file.project,
-                    fileOnly: true,
+                    position: file.position,
+                    fileOnly: !directory,
                   }),
               });
             }

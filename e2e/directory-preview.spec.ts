@@ -25,9 +25,17 @@ test('directory links open a navigable readonly tree with file previews and reta
   '```mermaid\nflowchart TD\nA[提交] --> B[验收]\n```',
   '```ts\n'+code+'\n```',
  ].join('\n\n');
+ writeFileSync(join(docs,'旧版交付说明.md'),[
+  '# 交付物预览验收记录',
+  '这份文件来自较早的对话。打开预览无需离开当前阅读位置。',
+  '## 操作与结果',
+  '| 操作 | 预期结果 |\n| --- | --- |\n| 单击文件名 | 居中打开文件 |\n| 按回车 | 打开选中的文件 |\n| 按 Esc | 返回原来的筛选结果 |',
+  '## 阅读位置',
+  '浏览其他文件时，原对话和已停靠的文件都保留在原位置。',
+ ].join('\n\n'));
  const logs=join(root,'home/.codex/sessions');mkdirSync(logs,{recursive:true});const record=(type:string,payload:unknown)=>JSON.stringify({timestamp:new Date().toISOString(),type,payload})+'\n';const olderHistory=Array.from({length:48},(_,i)=>
   record('event_msg',{type:'user_message',message:`历史问题 ${i+1}`})+
-  record('event_msg',{type:'task_complete',last_agent_message:i===0?'隔离的历史检索词早期验收':'历史回复 '+(i+1)})).join('');
+  record('event_msg',{type:'task_complete',last_agent_message:i===0?'隔离的历史检索词早期验收':i===1?'[旧版交付说明](docs/旧版交付说明.md)':'历史回复 '+(i+1)})).join('');
  writeFileSync(join(logs,`rollout-${native}.jsonl`),olderHistory+record('event_msg',{type:'user_message',message:'浏览目录'})+record('event_msg',{type:'task_complete',last_agent_message:content}));
  const auth=await(await page.request.get('/api/auth/status')).json();expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
  const {project}=await(await page.request.post('/api/projects',{data:{name:'目录预览验证',path:directory}})).json();const {session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:directory,mode:'terminal'}})).json();
@@ -87,6 +95,17 @@ test('directory links open a navigable readonly tree with file previews and reta
   await page.getByRole('link',{name:'第二个源码位置'}).click();
   await expect(dockedSource.locator('.cm-line.cm-linkedLine')).toHaveText('export const line150 = 150;');
   await expect(dockedSource.locator('.cm-line.cm-linkedLine')).toBeInViewport();
+  // Opening an indexed link must leave the docked file and its line intact.
+  await page.getByRole('button',{name:'交付物索引',exact:true}).click();
+  const dockIndex=page.getByRole('dialog',{name:'交付物索引'});
+  await dockIndex.getByRole('button',{name:'server.log',exact:true}).click();
+  const centeredLog=page.getByRole('dialog',{name:'文件预览 · server.log'});
+  await expect(centeredLog.locator('.cm-line.cm-linkedLine')).toHaveText('日志记录 4200');
+  await page.keyboard.press('Escape');
+  await expect(centeredLog).toBeHidden();
+  await expect(dockIndex).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dockedSource.locator('.cm-line.cm-linkedLine')).toHaveText('export const line150 = 150;');
   await dockedSource.getByRole('button',{name:'关闭文件预览 · source.ts'}).click();
   await page.getByRole('link',{name:'定位大日志'}).click();
   const log=page.getByRole('dialog',{name:'文件预览 · server.log'});
@@ -160,6 +179,42 @@ test('directory links open a navigable readonly tree with file previews and reta
 
   await page.setViewportSize({width:1600,height:950});
   await expect(feed.getByText('隔离的历史检索词早期验收',{exact:true})).toHaveCount(0);
+  await page.getByRole('button',{name:'交付物索引',exact:true}).click();
+  const artifacts=page.getByRole('dialog',{name:'交付物索引'});
+  const archiveQuery=artifacts.getByRole('searchbox');
+  await archiveQuery.fill('旧版说明');
+  const oldFile=artifacts.getByRole('button',{name:'旧版交付说明.md',exact:true});
+  await expect(oldFile).toBeVisible();
+  await expect(oldFile).toContainText('历史对话');
+  const archivePreview=page.getByRole('dialog',{name:'文件预览 · 旧版交付说明.md'});
+  const beforePreview=await feed.evaluate(el=>el.scrollTop);
+  const olderRequests:string[]=[];
+  page.on('request',req=>{
+    const url=new URL(req.url());
+    if(url.pathname.endsWith('/conversation')&&url.searchParams.has('before'))olderRequests.push(url.pathname);
+  });
+  await oldFile.click();
+  await expect(archivePreview.getByRole('heading',{name:'交付物预览验收记录'})).toBeVisible({timeout:5000});
+  const box=await archivePreview.boundingBox();
+  expect(Math.abs(box!.x+box!.width/2-800)).toBeLessThan(2);
+  expect(Math.abs(box!.y+box!.height/2-475)).toBeLessThan(2);
+  await page.screenshot({path:info.outputPath('direct-preview.png')});
+  await page.keyboard.press('Escape');
+  await expect(archivePreview).toBeHidden();
+  await expect(archiveQuery).toHaveValue('旧版说明');
+  await expect(oldFile).toBeFocused();
+  expect(await feed.evaluate(el=>el.scrollTop)).toBe(beforePreview);
+  expect(olderRequests).toEqual([]);
+  await expect(feed.getByText('隔离的历史检索词早期验收',{exact:true})).toHaveCount(0);
+  await page.setViewportSize({width:390,height:850});
+  await archiveQuery.press('Enter');
+  await expect(archivePreview.getByRole('heading',{name:'交付物预览验收记录'})).toBeInViewport();
+  await page.screenshot({path:info.outputPath('direct-preview-390.png')});
+  await page.keyboard.press('Escape');
+  await expect(archiveQuery).toBeFocused();
+  expect(olderRequests).toEqual([]);
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({width:1600,height:950});
   await page.getByRole('button',{name:'搜索对话',exact:true}).click();
   const searchPanel=page.getByRole('dialog',{name:'搜索对话'});
   const query=searchPanel.getByRole('searchbox');
@@ -175,7 +230,7 @@ test('directory links open a navigable readonly tree with file previews and reta
   const diagram=feed.getByRole('button',{name:'放大 Mermaid 图表'});
   await expect(diagram).toBeInViewport();
   await page.getByRole('button',{name:'交付物索引',exact:true}).click();
-  await index.getByRole('button',{name:'打开 Mermaid 图表'}).click();
+  await index.getByRole('button',{name:'Mermaid 图表',exact:true}).click();
   const chart=page.getByRole('dialog',{name:'图片预览 · Mermaid 图表'});
   await expect(chart).toBeVisible();
   await page.keyboard.press('Escape');
