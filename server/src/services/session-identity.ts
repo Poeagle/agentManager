@@ -23,3 +23,8 @@ export function cliTypeFromArgv(args: string[]): CliType | null {
   const command = basename(args[0] || '').toLowerCase();
   return agentDescriptors().find(agent=>agentForSession({agent_id:agent.id}).identity.matchesProcess?.(args)??agent.id===command)?.id??null;
 }
+
+export function sessionReadBinding(tab:import('./agents/types.js').AgentSession) {
+  return JSON.stringify([tab.id,tab.project_id,tab.created_by_user_id,tab.agent_id,tab.cli_type,
+    tab.agent_environment_id,nativeConversationId(tab)]);
+}

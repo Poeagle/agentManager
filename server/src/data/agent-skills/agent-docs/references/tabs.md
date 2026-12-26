@@ -4,6 +4,8 @@
 
 排查账号占用时用 `codex_account.usage`，传 `path_params.id`，可选取 `verified`、`busy`、`tabs.id`、`tabs.busy`。只有 verified 为 true 且 busy 为 false 才确认空闲，单项 null 表示未知。查询项目活动优先用运行概览。终端 `session.state` 依赖活动终端跟踪器，托管 agent 可能返回 404。
 
+查看一个 agent 的最近公开消息用 `session.messages`，只需要最后一组已完成的用户提问和最终答复用 `session.completed_turn`。两者传 `path_params.id`，返回前复核权限和原生绑定。404 表示会话已变更或无权访问，503 表示暂时无法读取。空结果不能证明任务已完成。
+
 ## 查找现有 agent
 
 `GET /tabs` 对应 `list-tabs`。结果包含 `tabs`，每个条目提供 `tab_id`、`name`、`agent_id`、`can_receive`、`can_queue_follow_up`、`can_delete` 和 `parent_tab_id`。默认查找活跃 agent。用 `--children` 只查当前 agent 创建的直属子 agent，可与 `--include-ended` 一起使用。用 `--include-ended` 同时查找已经结束的 agent，适合按名称定位要清理的历史会话。直接由用户创建的 agent 其父级为空。子 agent 的 `parent_tab_id` 指向创建者，关闭父级后这个 ID 仍保留。结果中的 `next_cursor` 非空时传入 `cursor` 读取下一页。

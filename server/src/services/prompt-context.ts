@@ -1,3 +1,4 @@
+import {createServiceReader} from './service-reader.js';
 import {getDb} from '../db/index.js';
 import {clipped} from './agents/history-text.js';
 import {getAgent,agentForSession,agentContext} from './agents/index.js';
@@ -105,8 +106,13 @@ async function relevantTailEntries(filePath: string, kind: CliType, maxBytes: nu
   const buffer = Buffer.allocUnsafe(length);
   const file = await open(filePath, 'r');
   try {
-    await file.read(buffer, 0, length, offset);
-    const lines = buffer.toString('utf8').split('\n');
+    let used=0;
+    while(used<length){
+      const {bytesRead}=await file.read(buffer,used,length-used,offset+used);
+      if(!bytesRead)break;
+      used+=bytesRead;
+    }
+    const lines = buffer.toString('utf8',0,used).split('\n');
     // The first line begins before this tail window and may be a multi-megabyte
     // tool result. Discard it instead of attempting to parse a partial record.
     if (offset > 0) lines.shift();
@@ -121,14 +127,65 @@ async function relevantTailEntries(filePath: string, kind: CliType, maxBytes: nu
   return { entries, reachedStart: offset === 0 };
 }
 
-export async function loadPromptContextFromFile(filePath: string, kind: CliType, rounds: number): Promise<PromptContextTurn[]> {
-  let latest: PromptContextTurn[] = [];
-  for (const budget of CONTEXT_TAIL_BUDGETS) {
-    const { entries, reachedStart } = await relevantTailEntries(filePath, kind, budget);
-    latest=getAgent(kind).history.file!.turns(entries,rounds);
-    if (latest.length >= rounds || reachedStart) return latest;
+export type HistoryQuery = {filePath:string;kind:CliType;rounds?:number};
+type HistoryResult = {messages:AgentTextMessage[]} | {turns:PromptContextTurn[]};
+let historyReader:ReturnType<typeof createServiceReader<HistoryQuery,HistoryResult>>|undefined;
+
+export function startHistoryReads(){
+  if(historyReader)throw new Error('History reader already running');
+  const reader=historyReader=createServiceReader<HistoryQuery,HistoryResult>('history-tail-worker',512);
+  return async()=>{
+    if(historyReader===reader)historyReader=undefined;
+    await reader.stop();
+  };
+}
+
+// Resolve the authorized native path before looking up any summary. Concurrent
+// readers can only share the same file revision and the same decoding policy.
+export async function historyKey(query:HistoryQuery) {
+  const info=await stat(query.filePath,{bigint:true});
+  return JSON.stringify([query.kind,query.filePath,query.rounds,
+    String(info.dev),String(info.ino),String(info.size),String(info.mtimeNs),String(info.ctimeNs)]);
+}
+
+async function readHistory(query:HistoryQuery):Promise<HistoryResult>{
+  const reader=historyReader;
+  if(!reader)return decodeHistoryTail(query);
+  return reader.run(await historyKey(query),query);
+}
+
+export async function loadPromptContextFromFile(filePath:string,kind:CliType,rounds:number):Promise<PromptContextTurn[]> {
+  const result=await readHistory({filePath,kind,rounds});
+  return 'turns' in result?result.turns:[];
+}
+
+export async function loadAgentMessagesFromFile(filePath:string,kind:CliType):Promise<AgentTextMessage[]> {
+  const result=await readHistory({filePath,kind});
+  return 'messages' in result?result.messages:[];
+}
+
+export async function decodeHistoryTail({filePath,kind,rounds}:HistoryQuery):Promise<HistoryResult> {
+  for(const budget of CONTEXT_TAIL_BUDGETS){
+    const {entries,reachedStart}=await relevantTailEntries(filePath,kind,budget);
+    const done=reachedStart||budget===CONTEXT_TAIL_BUDGETS.at(-1);
+    if(rounds!==undefined){
+      const turns=getAgent(kind).history.file!.turns(entries,rounds);
+      if(done||turns.length>=rounds)return {turns};
+      continue;
+    }
+    const messages=extractAgentMessages(entries,kind);
+    if(!done&&!messages.some(message=>message.role==='user'))continue;
+    const selected:AgentTextMessage[]=[];
+    let remaining=MAX_PROMPT_CONTEXT_CHARS;
+    for(const message of messages.reverse()){
+      if(selected.length>=30||remaining<=0)break;
+      const text=message.text.slice(-remaining);
+      selected.push({...message,text});
+      remaining-=text.length;
+    }
+    return {messages:selected.reverse()};
   }
-  return latest;
+  return rounds===undefined?{messages:[]}:{turns:[]};
 }
 
 export async function findCodexRollout(sessionId: string): Promise<string | null> {
@@ -171,23 +228,9 @@ export async function loadRecentAgentMessages(session: PromptContextSession): Pr
   try {
     const native=await nativeConversationFile(session);
     if(!native){const page=await agentForSession(session).history.read(agentContext(session),{limit:30});return (page?.messages||[]).map(message=>({role:message.role,phase:message.role==='user'?'user' as const:message.phase==='commentary'?'commentary' as const:'final' as const,text:message.text.slice(-MAX_PROMPT_CONTEXT_CHARS),timestamp:message.timestamp}));}
-    const file=native.path,kind=native.kind;
-    let messages: AgentTextMessage[] = [];
-    for (const budget of CONTEXT_TAIL_BUDGETS) {
-      const {entries,reachedStart} = await relevantTailEntries(file, kind, budget);
-      messages = extractAgentMessages(entries, kind);
-      if (messages.some(message => message.role === 'user') || reachedStart) break;
-    }
-    const selected: AgentTextMessage[] = [];
-    let remaining = MAX_PROMPT_CONTEXT_CHARS;
-    for (const message of messages.reverse()) {
-      if (selected.length >= 30 || remaining <= 0) break;
-      const text = message.text.slice(-remaining);
-      selected.push({...message, text});
-      remaining -= text.length;
-    }
-    return selected.reverse();
-  } catch {
+    return await loadAgentMessagesFromFile(native.path,native.kind);
+  } catch(error) {
+    if((error as {statusCode?:number})?.statusCode===503)throw error;
     return [];
   }
 }
@@ -202,11 +245,12 @@ export async function loadRecentPromptContext(
   if (!Number.isInteger(rounds) || rounds <= 0) return [];
   try {
     const adapter=agentForSession(session),context=agentContext(session);if(adapter.history.context)return adapter.history.context(context,rounds);
-    const native=await nativeConversationFile(session);if(native)return loadPromptContextFromFile(native.path,native.kind,rounds);
+    const native=await nativeConversationFile(session);if(native)return await loadPromptContextFromFile(native.path,native.kind,rounds);
     const page=await adapter.history.read(context,{limit:Math.min(80,rounds*6)}),turns:PromptContextTurn[]=[];let user='';
     for(const message of page?.messages||[]){if(message.role==='user')user=message.text;else if(message.phase==='final'&&user){turns.push({user,assistant:message.text});user='';}}
     return limitPromptContext(turns,rounds);
-  } catch {
+  } catch(error) {
+    if((error as {statusCode?:number})?.statusCode===503)throw error;
     // Missing, rotated, or concurrently-written history must never prevent the
     // user from enhancing the current draft without context.
   }

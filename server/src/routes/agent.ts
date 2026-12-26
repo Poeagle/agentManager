@@ -25,7 +25,7 @@ import { readAgentManagement } from '../services/agents/management-store.js';
 import {agentForSession,agentDescriptors,getAgent} from '../services/agents/index.js';
 import {readAgentModelCatalog} from '../services/agents/model-catalog.js';
 import {sessionWorkspacePath,sessionAgentContext,sessionAgentHost,canReplaceAgentConversation,readAgentRuntime,presentAgentSession,managedKnowledgeContext} from '../services/agents/session.js';
-import {nativeConversationId} from '../services/session-identity.js';
+import {nativeConversationId,sessionReadBinding} from '../services/session-identity.js';
 import {rememberConversationInput,linkConversationInputs,boundConversationInputs,rememberInputSource,bindInputSourceMessage,rememberInputHandoffAccounts,prepareScheduledInputContinuation} from '../services/conversation-input-links.js';
 import {FastifyPluginAsync} from 'fastify';
 import {createRequire} from 'module';
@@ -61,7 +61,7 @@ import {beginSessionAction, readSessionMetadataDetails, readSessionUsageInterval
 import { tabUsageReportQuery } from '../services/session-usage-report.js';
 import {previousTabConversations} from '../services/tab-conversation-memory.js';
 import {sessionRecordArchiveState} from '../services/session-record-deletion.js';
-import {queryTabUsage,usageBinding} from '../services/usage-queries.js';
+import {queryTabUsage} from '../services/usage-queries.js';
 
 
 function presentConversationMessages(id:string,nativeId:string|null,messages:ConversationMessage[]) {
@@ -81,6 +81,12 @@ function canAccessAgentSession(userId: string, sessionId: string): boolean {
   const session = getSession(sessionId);
   if (!session) return false;
   return userCanUseSessionTool(userId, sessionId, normalizeCliType(session.cli_type), normalizeMode(session.mode));
+}
+
+function canReturnSessionRead(req:import('fastify').FastifyRequest,session:NonNullable<ReturnType<typeof getSession>>){
+  const current=getSession(session.id);
+  return !!current && stillAuthorizedRead(req) && sessionReadBinding(current)===sessionReadBinding(session)
+    && userCanUseSessionTool(req.user!.id,current.id,normalizeCliType(current.cli_type),normalizeMode(current.mode));
 }
 
 const DEFAULT_TIMEOUT = 30_000;
@@ -469,6 +475,7 @@ export function getAgentApiContract() {
         method: 'GET',
         path: '/api/sessions/:id/agent-messages', resource: 'session', operations: ['messages'],
         description: 'Read recent public user/assistant messages, including progress commentary and final replies, from this exact agent native conversation. Excludes tool calls, tool results and reasoning; terminal agents with a bound agent are supported.',
+        errors: {404:'Session inaccessible or binding changed',503:'History temporarily unavailable'},
         response: { messages: 'Array<{role,phase,text,timestamp}>; empty when native history is unavailable.', available: 'boolean', tab_name: 'Dashboard agent name', project_name: 'Project name' },
       },
       {
@@ -476,6 +483,7 @@ export function getAgentApiContract() {
         method: 'GET',
         path: '/api/sessions/:id/completed-turn', resource: 'session', operations: ['completed_turn'],
         description: 'Read the latest completed native user/final-answer pair for this exact session. A completed turn is not independent proof that all business acceptance criteria passed.',
+        errors: {404:'Session inaccessible or binding changed',503:'History temporarily unavailable'},
         response: { turns: 'Array<{user: string, assistant: string}>; empty when native history is unavailable or the turn has not completed.' },
       },
       {
@@ -1629,9 +1637,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     if(!session||!canAccessAgentSession(req.user!.id,session.id)||!canUseSessionEnvironment(session,req.user!.id))
       return reply.code(404).send({error:'Session not found'});
     const usage=await queryTabUsage(session);
-    const current=getSession(session.id);
-    if(!current||!stillAuthorizedRead(req)||usageBinding(current)!==usageBinding(session)||!canAccessAgentSession(req.user!.id,current.id)
-        ||!canUseSessionEnvironment(current,req.user!.id))
+    if(!canReturnSessionRead(req,session))
       return reply.code(404).send({error:'Session not found'});
     return reply.header('Cache-Control','private, no-store').send({usage});
   });
@@ -2412,6 +2418,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     const project = session.project_id ? getDb().prepare('SELECT path FROM projects WHERE id=?').get(session.project_id) as {path: string} | undefined : undefined;
     const messages = await loadRecentAgentMessages({...session,cli_type: session.cli_type || 'claude', codex_session_id: session.codex_session_id || null,
       claude_session_id: session.claude_session_id || null, project_path: project?.path || null});
+    if(!canReturnSessionRead(req,session))return reply.status(404).send({error:'Session not found'});
     return {session_id: session.id, ...sessionPresenter(req.user!.id)(session), messages, available: messages.length > 0};
   });
 
@@ -2426,6 +2433,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       claude_session_id: session.claude_session_id || null,
       project_path: project?.path || null,
     }, 1);
+    if(!canReturnSessionRead(req,session))return reply.status(404).send({error:'Session not found'});
     return { turns };
   });
 

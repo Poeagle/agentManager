@@ -45,6 +45,16 @@ describe('native completed-turn observation API',()=>{
     expect((await app.inject({url:'/api/sessions/other/agent-messages',headers:{cookie}})).statusCode).toBe(404);
     expect(load).toHaveBeenCalledTimes(1);
   });
+  it.each(['agent-messages','completed-turn'])('discards %s results after a native rebind',async route=>{
+    const rebind=async()=>{
+      getDb().prepare("UPDATE sessions SET native_session_id='new-thread' WHERE id='own'").run();
+      return [];
+    };
+    vi.spyOn(context,'loadRecentAgentMessages').mockImplementation(rebind);
+    vi.spyOn(context,'loadRecentPromptContext').mockImplementation(rebind);
+    const result=await app.inject({url:'/api/sessions/own/'+route,headers:{cookie}});
+    expect(result.statusCode).toBe(404);
+  });
   it('renders an ended session snapshot for monitoring after replay has been archived',async()=>{
     getDb().prepare("UPDATE sessions SET status='completed',exit_code=0 WHERE id='own'").run();
     getDb().prepare("INSERT INTO session_snapshots(session_id,cols,rows,rendered) VALUES ('own',120,40,?)").run('zsh:1: command not found: codex\u001b[1B');

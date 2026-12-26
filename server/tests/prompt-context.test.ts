@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { describe, expect, it, vi } from 'vitest';
+import { appendFileSync, renameSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import {
@@ -7,7 +7,7 @@ import {
   extractAgentMessages,
   extractCodexPromptContext,
   limitPromptContext,
-  loadPromptContextFromFile,
+  loadPromptContextFromFile, loadAgentMessagesFromFile, startHistoryReads,
   MAX_PROMPT_CONTEXT_CHARS,
 } from '../src/services/prompt-context.js';
 
@@ -158,3 +158,29 @@ describe('prompt enhancement conversation context', () => {
     }
   });
 });
+
+it.each(['codex','claude'])('reads %s public history off thread, never reusing appended or replaced files',async kind=>{
+  const root=mkdtempSync(join(tmpdir(),'history-worker-'));
+  const path=join(root,'conversation.jsonl');
+  const user=(text:string)=>JSON.stringify(kind==='codex'
+    ?{type:'event_msg',payload:{type:'user_message',message:text}}
+    :{type:'user',message:{role:'user',content:text}})+'\n';
+  const {getAgent}=await import('../src/services/agents/index.js');
+  const scan=vi.spyOn(getAgent(kind).history.file!,'relevant');
+  const stop=startHistoryReads();
+  const read=async()=>(await loadAgentMessagesFromFile(path,kind)).map(item=>item.text);
+  try{
+    writeFileSync(path,user('first'));
+    expect(await Promise.all([read(),read()])).toEqual([['first'],['first']]);
+    appendFileSync(path,user('second'));
+    expect(await read()).toEqual(['first','second']);
+    writeFileSync(path+'.new',user('third')+user('fourth'));
+    renameSync(path+'.new',path);
+    expect(await read()).toEqual(['third','fourth']);
+    expect(scan).not.toHaveBeenCalled();
+  }finally{
+    scan.mockRestore();
+    await stop();
+    rmSync(root,{recursive:true,force:true});
+  }
+},15000);
