@@ -51,6 +51,28 @@ beforeEach(async()=>{
 });
 afterEach(async()=>{await app.close();await getAgent('notice_fixture').stream.shutdown?.();unregister();vi.unstubAllEnvs();cleanup();});
 
+it('batches authorization for personal notifications and rechecks when the user is disabled',()=>{
+  const db=getDb();
+  for(let i=0;i<55;i++){
+    const id='batch-'+i;
+    db.prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,native_session_id,created_by_user_id) VALUES(?,'p','Test','running','session','notice_fixture',?,?)").run(id,id,owner);
+    putNotification(notificationSession(id)!,{kind:'question',state:'pending',source_id:id,title:'Question',body:id});
+  }
+  const sql=vi.spyOn(db,'prepare');
+  let result;
+  try{
+    result=listNotifications(owner);
+    const perSession=sql.mock.calls.filter(([s])=>String(s).includes('SELECT * FROM sessions WHERE id=?'));
+    expect(perSession.length).toBeLessThan(3);
+  }finally{sql.mockRestore();}
+  expect(result).toMatchObject({pending:55,unread:55,has_more:true});
+  expect(result.notifications).toHaveLength(50);
+  expect(result.notifications[0].body).toBe('batch-54');
+  expect(listNotifications(owner,{before:result.notifications[49].id}).notifications).toHaveLength(5);
+  db.prepare("UPDATE users SET disabled=1 WHERE id=?").run(owner);
+  expect(listNotifications(owner)).toMatchObject({notifications:[],unread:0,pending:0});
+});
+
 it('only notifies errors, questions and completed execution; quiet/open sessions and progress do not create entries',()=>{
   const emit=streams.get('s')!;
   emit(snapshot({messages:[message('old',{timestamp:'2020-01-01T00:00:00Z'})]}));

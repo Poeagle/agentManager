@@ -1188,9 +1188,9 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const includeLatest = req.query.include_latest === 'true';
       const width = running ? 8 : 6;
       const observe = async (target: Session) => {
-        const [execution, progress] = await Promise.all([
-          readSessionExecutionState(target,{runningOnly:running}), includeLatest ? tabProgress(target) : undefined,
-        ]);
+        const state=readSessionExecutionState(target,{runningOnly:running});
+        if(!includeLatest)return {target,execution:await state,progress:undefined};
+        const [execution, progress] = await Promise.all([state,tabProgress(target)]);
         return {target,execution,progress};
       };
       const observations: Awaited<ReturnType<typeof observe>>[] = [];

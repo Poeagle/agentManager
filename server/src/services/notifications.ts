@@ -1,5 +1,5 @@
 import {getDb} from '../db/index.js';
-import {findUserById,userCanAccessSession,userCanUseSessionTool} from '../auth.js';
+import {findUserById,sessionToolAccessLookup,userCanAccessSession,userCanUseSessionTool} from '../auth.js';
 import {userHasPermission} from './rbac.js';
 import {broadcastEphemeral} from './event-store.js';
 import {sessionPresenter} from './session-labels.js';
@@ -16,7 +16,7 @@ export interface Notification {
   message_id:string|null;turn_id:string|null;kind:NotificationKind;state:NotificationState;
   title:string;body:string;read_at:string|null;dismissed_at:string|null;created_at:string;updated_at:string;
 }
-export type NotificationSession=AgentSession&{id:string;project_id:string|null;created_by_user_id:string|null;parent_session_id?:string|null;mode:string;status:string;task?:string|null};
+export type NotificationSession=AgentSession&{id:string;project_id:string|null;created_by_user_id:string|null;parent_session_id?:string|null;mode:string|null;status:string;task?:string|null};
 export type NotificationInput=Pick<Notification,'source_id'|'kind'|'state'|'title'|'body'>&Partial<Pick<Notification,'message_id'|'turn_id'>>;
 
 
@@ -24,11 +24,15 @@ export function notificationSession(id:string):NotificationSession|undefined {
   return getDb().prepare('SELECT * FROM sessions WHERE id=?').get(id) as NotificationSession|undefined;
 }
 /** Notifications are personal, even for administrators, and recheck current access. */
-export function canReadNotifications(session:NotificationSession,userId:string,cleanupNotice = false):boolean {
+function notificationReader(userId:string,canUse=userCanUseSessionTool) {
   const user=findUserById(userId);
-  return !!(user&&!user.disabled&&session.created_by_user_id===userId&&userHasPermission(userId,'agent_api')
-    && (cleanupNotice ? userCanAccessSession(userId, session.id)
-      : userCanUseSessionTool(userId,session.id,agentForSession(session).descriptor.id,session.mode==='terminal'?'terminal':'session')));
+  const allowed=!!user&&!user.disabled&&userHasPermission(userId,'agent_api');
+  return (session:NotificationSession,cleanupNotice:boolean)=>allowed&&session.created_by_user_id===userId&&
+    (cleanupNotice ? userCanAccessSession(userId,session.id)
+      : canUse(userId,session.id,agentForSession(session).descriptor.id,session.mode==='terminal'?'terminal':'session'));
+}
+export function canReadNotifications(session:NotificationSession,userId:string,cleanupNotice = false):boolean {
+  return notificationReader(userId)(session,cleanupNotice);
 }
 export function notificationChanged(userId:string,id?:number,sessionId?:string) {
   broadcastEphemeral({session_id:sessionId,type:'notification.changed',data:{user_id:userId,...id?{id}:{}}});
@@ -98,20 +102,24 @@ export function listNotifications(userId:string,query:{filter?:string;project_id
   // Counts inspect metadata only; large bodies are read for this page alone.
   const rows=getDb().prepare(`SELECT id,user_id,session_id,native_id,source_id,message_id,turn_id,kind,state,title,
     '' AS body,read_at,dismissed_at,created_at,updated_at FROM notifications WHERE user_id=? ORDER BY id DESC`).all(userId) as Notification[];
-  const sessions=new Map<string,NotificationSession|undefined>(),present=sessionPresenter(userId);
+  const ids=[...new Set(rows.map(row=>row.session_id))];
+  const check=sessionToolAccessLookup(ids);
+  const canRead=notificationReader(userId,check);
+  const sessions=new Map<string,NotificationSession>(),present=sessionPresenter(userId);
   const access=new Map<string,boolean>(),labels=new Map<string,ReturnType<typeof present>>();
   const preferences=notificationPreferences(userId),muted=new Set(preferences.muted_project_ids);
   let unread=0,pending=0,throughId=0;
   const byProject:Record<string,number>={},bySession:Record<string,number>={};
   const visible=rows.flatMap(row=>{
-    if(!sessions.has(row.session_id))sessions.set(row.session_id,notificationSession(row.session_id));
-    const session=sessions.get(row.session_id);
     const cleanupNotice = row.source_id === tabDeletionNoticeSource;
+    // A failed cleanup remains visible to the owner even when the regular
+    // session lookup has excluded a tab pending deletion.
+    const session=check.session(row.session_id)??(cleanupNotice?notificationSession(row.session_id):undefined);
     if(!session||(!cleanupNotice && session.parent_session_id))return [];
     const accessKey = cleanupNotice ? `cleanup:${session.id}` : session.id;
-    if(!access.has(accessKey))access.set(accessKey,canReadNotifications(session,userId,cleanupNotice));
+    if(!access.has(accessKey))access.set(accessKey,canRead(session,cleanupNotice));
     if(!access.get(accessKey))return [];
-    if(!labels.has(session.id))labels.set(session.id,present(session));
+    sessions.set(session.id,session);
     const current=cleanupNotice || row.source_id.startsWith('program:') || nativeConversationId(session)===row.native_id;
     const state=current?row.state:'resolved';
     const isMuted=!!session.project_id&&muted.has(session.project_id);
@@ -125,14 +133,18 @@ export function listNotifications(userId:string,query:{filter?:string;project_id
       }
     }
     if(!isMuted&&state==='pending')pending++;
-    return [{...row,state,project_id:session.project_id,parent_session_id:session.parent_session_id??null,...labels.get(session.id)!,muted:isMuted,current_binding:current}];
+    return [{...row,state,project_id:session.project_id,parent_session_id:session.parent_session_id??null,muted:isMuted,current_binding:current}];
   });
   const filtered=visible.filter(row=>(!query.project_id||row.project_id===query.project_id)
     &&(!query.before||row.id<query.before)
     &&(query.filter==='pending'?row.state==='pending':query.filter==='unread'?!row.read_at&&row.state!=='recovering':true));
   const page=filtered.slice(0,50);
   const bodies=new Map(page.length?(getDb().prepare(`SELECT id,body FROM notifications WHERE id IN (${page.map(()=>'?').join(',')})`).all(...page.map(row=>row.id)) as Pick<Notification,'id'|'body'>[]).map(row=>[row.id,row.body]):[]);
-  return {notifications:page.map(row=>({...row,body:bodies.get(row.id)||''})),has_more:filtered.length>50,unread,pending,through_id:throughId,
+  const notifications=page.map(row=>{
+    if(!labels.has(row.session_id))labels.set(row.session_id,present(sessions.get(row.session_id)!));
+    return {...row,...labels.get(row.session_id)!,body:bodies.get(row.id)||''};
+  });
+  return {notifications,has_more:filtered.length>50,unread,pending,through_id:throughId,
     unread_by_project:byProject,unread_by_session:bySession,preferences};
 }
 export function markNotificationsRead(userId:string,ids:number[],throughId?:number,projectId?:string) {

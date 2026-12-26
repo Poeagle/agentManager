@@ -1,4 +1,5 @@
-import {open,stat} from 'fs/promises';
+import {open} from 'fs/promises';
+import {stat,type Stats} from 'fs';
 import {join,sep} from 'path';
 import {homedir} from 'os';
 import {boundCodexEnvironment} from './engine-context.js';
@@ -41,7 +42,7 @@ export async function unchangedCodexExecution(native:string, environment:string)
     if(!binding || !environment.startsWith('account:') || currentAccountRollout(environment,native)!==path)return;
   }
   const state=cursor.state;
-  const info=await stat(path).catch(()=>null);
+  const info=await new Promise<Stats|undefined>(resolve=>stat(path,(error,info)=>resolve(error?undefined:info)));
   if(!info||info.ino!==cursor.inode||info.mtimeMs!==cursor.mtime||info.size!==cursor.offset||
      cursors.get(path)!==cursor||cursor.state!==state||inFlight.has(path))return;
   return projectCodexRuntime({source:'codex_rollout',session_id:native,state:cursor.state,

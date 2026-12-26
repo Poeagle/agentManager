@@ -117,6 +117,29 @@ export async function publishHistoryMirror(temporary:string,destination:string):
  finally{await previous?.close();await incoming?.close();}
  if(appended)await unlink(temporary);else await rename(temporary,destination);
 }
+// History ancestry is declared on the first JSONL line. Avoid decoding an
+// entire MiB of messages on every read, without truncating long headers.
+async function hasHistoryBase(path:string){
+ const handle=await open(path,'r');
+ try{
+  const blocks:Buffer[]=[];
+  const limit=1024*1024;
+  let offset=0;
+  while(offset<limit){
+   const block=Buffer.allocUnsafe(Math.min(offset?64*1024:16*1024,limit-offset));
+   const {bytesRead}=await handle.read(block,0,block.length,offset);
+   if(!bytesRead)break;
+   const bytes=block.subarray(0,bytesRead);
+   const end=bytes.indexOf(10);
+   blocks.push(end<0?bytes:bytes.subarray(0,end));
+   if(end>=0)break;
+   offset+=bytesRead;
+  }
+  try{return !!JSON.parse((blocks.length===1?blocks[0]:Buffer.concat(blocks)).toString()).payload?.history_base;}
+  catch{return false;}
+ }finally{await handle.close();}
+}
+
 /** Account files remain private to the OS user. The platform reads only an
  * explicitly bound rollout through that user's authenticated local SSH path. */
 export async function environmentRollout(context:{nativeId:string|null;session:{agent_environment_id?:string|null}},boundEngine?:CodexEngine):Promise<string|null> {
@@ -169,8 +192,7 @@ export async function environmentRollout(context:{nativeId:string|null;session:{
     }
    }
    if(authorized){
-    const handle=await open(file,'r');let base=false;
-    try{const buffer=Buffer.alloc(1024*1024);const {bytesRead}=await handle.read(buffer,0,buffer.length,0);try{base=!!JSON.parse(buffer.subarray(0,bytesRead).toString().split('\n')[0]).payload?.history_base;}catch{}}finally{await handle.close();}
+    const base=await hasHistoryBase(file);
     if(!base){
      await access(file);
      if(binding){

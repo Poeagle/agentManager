@@ -1,4 +1,4 @@
-import {mkdir,writeFile,readFile,stat,access,symlink,truncate} from 'fs/promises';
+import {open,mkdir,writeFile,readFile,stat,access,symlink,truncate} from 'fs/promises';
 import {join} from 'path';
 import {beforeEach,afterEach,describe,it,expect,vi} from 'vitest';
 import {createTestDatabase} from './helpers/database.js';
@@ -14,6 +14,21 @@ const native='019ff001-9999-7999-8999-999999999999',context={nativeId:native,ses
 beforeEach(async()=>{vi.clearAllMocks();fixture.native=false;fixture.error=null;db=createTestDatabase();fixture.home=join(db.dir,'home');vi.stubEnv('CODEX_HOME',fixture.home);await mkdir(join(fixture.home,'sessions'),{recursive:true});fixture.path=join(fixture.home,'sessions','rollout-'+native+'.jsonl');await writeFile(fixture.path,'FULL NATIVE HISTORY\n');fixture.command.mockRejectedValue(Error('history_access: history outside target sessions'));});
 afterEach(()=>{vi.unstubAllEnvs();db.cleanup();});
 describe('account history file boundaries',()=>{
+ it('reads only the header block of large local rollouts and handles metadata spanning blocks',async()=>{
+  const file=await open(fixture.path,'r');
+  const spy=vi.spyOn(Object.getPrototypeOf(file),'read');
+  try{
+   await writeFile(fixture.path,'{"payload":{}}\n'+'x'.repeat(2*1024*1024));
+   expect(await environmentRollout(context)).toBe(fixture.path);
+   const bytes=spy.mock.calls.reduce((n,call)=>n+Number(call[2]),0);
+   expect(bytes).toBeGreaterThan(0);
+   expect(bytes).toBeLessThanOrEqual(16384);
+   spy.mockClear();
+   await writeFile(fixture.path,JSON.stringify({payload:{prefix:'x'.repeat(50000)}})+'\n');
+   expect(await environmentRollout(context)).toBe(fixture.path);
+   expect(spy.mock.calls.length).toBeGreaterThan(1);
+  }finally{spy.mockRestore();await file.close();}
+ });
  it('remembers a directly accessible account rollout for status checks only while the same account is enabled and bound',async()=>{
   getDb().prepare("INSERT INTO agent_environments(id,agent_id,name,kind) VALUES ('account:fixture','codex','Account','account')").run();
   expect(await environmentRollout(context)).toBe(fixture.path);
