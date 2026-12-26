@@ -32,7 +32,7 @@ import {migrateLegacyPromptSettings} from './services/legacy-prompt-migration.js
 import {memorySessionReaper} from './services/memory-session-reaper.js';
 import {serverResourceSampler} from './services/server-resources.js';
 import {backfillTabConversationMemory} from './services/tab-conversation-memory.js';
-import {migrateTabStorage} from './services/tab-storage.js';
+import {migrateTabStorage,prepareSuperAgentWorkspaces} from './services/tab-storage.js';
 import {sweepAllPastes} from './services/paste-cleanup.js';
 import {killAllSessions,cleanupStaleRunningSessions,autoReconnectDetachedSessions,flushPendingPtyOutputWithRetry,getReconnectStatus,startPendingSessionWatchdog,} from './services/session-manager.js';
 import {agentDescriptors,getAgent} from './services/agents/index.js';
@@ -117,6 +117,8 @@ async function start() {
   await cleanupStaleRunningSessions();
   tlog(`[STARTUP] cleanupStale: ${Date.now() - t}ms`);
   t = Date.now();
+  const failedWorkspaces = prepareSuperAgentWorkspaces();
+  if (failedWorkspaces) app.log.warn({failedWorkspaces}, 'Some superAgent workspaces need attention');
   const migrated = await migrateTabStorage();
   tlog(`[STARTUP] migrateTabStorage: ${Date.now() - t}ms`);
   if (Object.values(migrated).some(Boolean)) app.log.info(migrated, 'Agent storage migration');

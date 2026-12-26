@@ -1,6 +1,6 @@
 import { readArchiveSnapshot, snapshotIdentity, writeArchiveSnapshot } from '../archive-encryption.js';
 import { channelConversationForSession, superAgentPrompt, privateKnowledgeAllowedForTab } from '../platform-ai/channel-tabs.js';
-import { tabArtifactDirectory } from '../tab-storage.js';
+import { ensureSuperAgentWorkspace } from '../tab-storage.js';
 import { getDb } from '../../db/index.js';
 import { platformSkillCatalog, platformSkillDirectories } from '../platform-skills.js';
 import { agentContext, agentForSession } from './index.js';
@@ -10,7 +10,7 @@ import { userHasPermission } from '../rbac.js';
 import type { AgentSession, AgentContext, AgentRuntime } from './types.js';
 import { knowledgeStartupCatalog } from '../shared-knowledge.js';
 import { MEMORY_TITLE_NOTICE, platformKnowledgeNotices, sessionContextParts } from '../../shared/conversation-context.js';
-export function sessionWorkspacePath(session: AgentSession): string | null {
+export function sessionWorkspacePath(session: AgentSession, requireChannelWorkspace = false): string | null {
     let projectPath = session.project_path ?? null;
     if (!projectPath && session.project_id)
         try {
@@ -20,15 +20,22 @@ export function sessionWorkspacePath(session: AgentSession): string | null {
         }
         catch { /* File-only adapter callers need no application database. */ }
     if (!projectPath && !session.project_id && session.id) {
-        try {
-            if (channelConversationForSession(session.id)) return tabArtifactDirectory(session.id, true) ?? null;
-        } catch { /* File-only adapter callers need no application database. */ }
+        let channel;
+        try { channel = channelConversationForSession(session.id); }
+        catch { /* File-only adapter callers need no application database. */ }
+        if (channel) {
+            try { return ensureSuperAgentWorkspace(session.id); }
+            catch {
+                // Never let a managed engine fall back to a previous or default directory.
+                if (requireChannelWorkspace) throw Error('渠道会话目录不可用');
+            }
+        }
     }
     return projectPath;
 }
 
 export function sessionAgentContext(session: AgentSession, options: Partial<AgentContext> = {}): AgentContext {
-    const projectPath = sessionWorkspacePath(session);
+    const projectPath = sessionWorkspacePath(session, true);
     const actor=options.actorUserId||session.created_by_user_id||undefined;
     return agentContext(session, {
         projectPath,

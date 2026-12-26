@@ -9,7 +9,10 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.190.0');
+    expect(contract.version).toBe('3.191.0');
+    for(const path of ['/api/codex/environments/:id/insights','/api/codex/balance-groups/:group/insights']){
+      expect(contract.endpoints.find(e=>e.path===path)?.response?.usage).toContain('super_agent');
+    }
     expect(contract.authorization.conversationArchive).toContain('statistics.conclusion');
     for (const prefix of ['','/agent-docs']) for (const method of ['GET','POST'])
       expect(keys).toContain(method+' /api'+prefix+'/knowledge/dreams');

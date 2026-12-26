@@ -1628,9 +1628,9 @@ export function createSession(
   createdByUserId?: string,
   mode: 'session' | 'terminal' = 'session',
   parentSessionId?: string,
+  id = nanoid(12),
 ): Session {
   const db = getDb();
-  const id = nanoid(12);
 
   db.prepare(`
     INSERT INTO sessions (id, project_id, task, status, cli_type, created_by_user_id, mode, parent_session_id)

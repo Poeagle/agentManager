@@ -85,6 +85,22 @@ const saved={useTmux:config.useTmux,useDtach:config.useDtach},native='019ff001-3
 beforeEach(()=>{vi.useFakeTimers({toFake:['setTimeout','clearTimeout','setInterval','clearInterval']});vi.clearAllMocks();vi.mocked(withCodexConnection).mockReset();const db=createTestDatabase();cleanup=db.cleanup;vi.stubEnv('CODEX_HOME',db.dir);historyDir=join(db.dir,'sessions');mkdirSync(historyDir);config.useTmux=false;config.useDtach=false;vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/fake');getDb().prepare("INSERT INTO projects(id,name,path) VALUES('new-project','New',?)").run(db.dir);getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id) VALUES('new-test','new-project','Do not submit old task','running','session','codex',?)").run(native);getDb().prepare("INSERT INTO conversation_attachments(session_id,client_id,input_key,input_text,attachments) VALUES('new-test','attachment','k','text','[]')").run();getDb().prepare("INSERT INTO pty_output(session_id,seq,data) VALUES('new-test',1,'old output')").run();initAccountUsage();});
 afterEach(async()=>{await stopUsageJobs();await killSession('new-test');vi.clearAllTimers();vi.useRealTimers();vi.unstubAllEnvs();Object.assign(config,saved);cleanup();});
 describe('fresh conversation in the same agent',()=>{
+ it('keeps an existing channel agent workspace through native conversation replacement',async()=>{
+  const db=getDb();
+  const owner=createUser({username:'workspace-owner',password:'password1',role:'admin'});
+  db.prepare("UPDATE projects SET path=? WHERE id='new-project'").run(join(historyDir,'project'));
+  db.prepare("UPDATE sessions SET project_id=NULL,created_by_user_id=? WHERE id='new-test'").run(owner.id);
+  db.prepare("INSERT INTO platform_ai_conversations(id,user_id,external_chat_id,external_user_id,session_id) VALUES('web',?,'manager:web','user','new-test')").run(owner.id);
+  const expected=join(config.dbPath,'..','workspaces','new-test');
+  const {prepareSuperAgentWorkspaces}=await import('../src/services/tab-storage.js');
+  expect(prepareSuperAgentWorkspaces()).toBe(0);
+  writeFileSync(join(expected,'work.txt'),'in progress');
+  expect(await newSessionConversation('new-test')).toMatchObject({ok:true});
+  expect(vi.mocked(prepareFreshCodexConversation).mock.calls[0][1]).toBe(expected);
+  expect(sessionAgentContext(getSession('new-test')!).projectPath).toBe(expected);
+  expect(readFileSync(join(expected,'work.txt'),'utf8')).toBe('in progress');
+ });
+
  it('looks up the engine and checks fresh identities without scanning unrelated sessions',()=>{
   const db=getDb();
   for(const [predicate,args] of [
@@ -1307,7 +1323,7 @@ it.each(['quota', 'unsupported model'])('resumes the latest %s failure on a back
   expect(prepare).toHaveBeenCalledOnce();
   expect(prepare.mock.calls[0][0].platformSkillInstructions).toContain('<octoally_platform_skills>');
   expect(submitStreamingCodexInput).toHaveBeenCalledExactlyOnceWith(defaultFresh,expect.any(String),job.client_id,undefined,expect.any(Function),undefined,true,
-    expect.objectContaining({load:expect.any(Function),recordGuidance:expect.stringContaining('<octoally_record_guidance>')}),expect.any(Function),expect.any(Function));
+    expect.objectContaining({load:expect.any(Function),recordGuidance:expect.stringContaining('<octoally_record_guidance>')}),expect.any(Function),expect.any(Function),undefined);
   expect((await previousTabConversations(sessionAgentContext(getSession('new-test')!)))?.rows.at(-1)?.kind).toBe('brief');
   expect(parseBriefContext(vi.mocked(submitStreamingCodexInput).mock.calls[0][1])).toMatchObject({
     context:{turns:[{input:'执行已排队的检查'}]},input:expect.stringContaining(reason==='quota'?'避免重复执行':'当前模型'),

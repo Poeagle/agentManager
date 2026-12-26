@@ -1,6 +1,6 @@
 import {useEffect, useId, useMemo, useRef, useState, type PointerEvent, type ReactNode} from 'react';
 import {ChevronLeft, ChevronRight, X} from 'lucide-react';
-import type {UsageRow} from './codex-usage-groups';
+import {usageProjectKey,type UsageRow} from './codex-usage-groups';
 import {usageTimestamp,type UsageSelection} from './usage-date-range';
 import {Dialog} from './Dialog';
 import './UsageAnalysis.css';
@@ -47,7 +47,7 @@ function summarize(rows:UsageRow[], hourly:boolean, apiMode:boolean) {
   if (!Number.isFinite(stamp)) {undated=true;continue;}
   const model=row.models?.[0]?.model;
   const project=row.project_name||row.cwd.split(/[\\/]/).filter(Boolean).pop()||'未归属';
-  const targets=[totals,entry(projects,row.cwd,project,row.cwd),entry(models,model??'',model||'未知模型')];
+  const targets=[totals,entry(projects,usageProjectKey(row),project,row.super_agent?undefined:row.cwd),entry(models,model??'',model||'未知模型')];
   if (!series.has(stamp)) series.set(stamp,blank());
   targets.push(series.get(stamp)!);
   const coverage=apiMode?row.api_cost?.coverage:row.usd_coverage;

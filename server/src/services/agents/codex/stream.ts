@@ -301,7 +301,7 @@ async function readCodexSubmissionReceipt(threadId:string,clientId:string):Promi
   });
 }
 
-export function submitStreamingCodexInput(threadId:string,text:string,clientId?:string,attachments:ConversationAttachment[] = [], confirmReconnect?: () => void, afterCurrentTurn = false, immediate = false, skillInstructions?: PlatformSkillInstructions, recoverManagedThread?: ManagedThreadRecovery, turnNotice?: import('../types.js').AgentTurnNotice):Promise<SubmissionResult> {
+export function submitStreamingCodexInput(threadId:string,text:string,clientId?:string,attachments:ConversationAttachment[] = [], confirmReconnect?: () => void, afterCurrentTurn = false, immediate = false, skillInstructions?: PlatformSkillInstructions, recoverManagedThread?: ManagedThreadRecovery, turnNotice?: import('../types.js').AgentTurnNotice, workspace?: string|null):Promise<SubmissionResult> {
   const identity=clientId||randomUUID(),key=JSON.stringify([currentCodexEngine().socket,threadId,identity]),fingerprint=JSON.stringify([text,attachments,afterCurrentTurn,immediate]);
   const existing=acceptedInputs.get(key);if(existing)return existing.fingerprint===fingerprint?existing.promise:Promise.reject(new CodexRpcError('Client input identity has different contents'));
   let dispatched=false;
@@ -372,7 +372,8 @@ export function submitStreamingCodexInput(threadId:string,text:string,clientId?:
     };
     if(afterCurrentTurn)return queue();
     const submit=async()=>{
-      try {await dispatch('turn/start',{threadId,clientUserMessageId:identity,input});}
+      // Already-loaded channel threads may still point to their old artifact directory.
+      try {await dispatch('turn/start',{threadId,clientUserMessageId:identity,input,...workspace?{cwd:workspace}:{}});}
       catch(error){
         if(error instanceof CodexRpcError && current.thread?.model){
           const engine=currentCodexEngine();

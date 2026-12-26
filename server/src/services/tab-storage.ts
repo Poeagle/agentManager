@@ -30,10 +30,41 @@ function ensureDirectory(path: string, mode: number, recursive = false) {
   mkdirSync(path, { mode, recursive });
 }
 
-function ensureChildDirectory(path: string) {
-  try { ensureDirectory(path, 0o770); }
+function ensureChildDirectory(path: string, mode = 0o770) {
+  try { ensureDirectory(path, mode); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
   if (!lstatSync(path).isDirectory()) throw Error('agent 存储目录无效');
+}
+
+// Platform workspaces are independent of the configurable attachment/archive store.
+export function superAgentWorkspaceRoot(): string {
+  return join(realpathSync(dirname(resolve(config.dbPath))), 'workspaces');
+}
+
+export function ensureSuperAgentWorkspace(id: string): string {
+  const root = superAgentWorkspaceRoot();
+  const path = join(root, tabPathComponent(id));
+  const storage = tabStorageRoot();
+  if (contains(root, storage) || contains(storage, root)) throw Error('工作目录与 agent 存储目录必须独立');
+  ensureChildDirectory(root, 0o710);
+  ensureChildDirectory(path);
+  if (realpathSync(path) !== path) throw Error('工作目录不可用');
+  return path;
+}
+
+// Existing agents keep their platform IDs and files. Never move older deliverables.
+export function prepareSuperAgentWorkspaces() {
+  const rows = getDb().prepare(`
+    SELECT COALESCE(c.session_id, c.id) AS id FROM platform_ai_conversations c
+    LEFT JOIN sessions s ON s.id=c.session_id
+    WHERE s.project_id IS NULL AND (c.session_id IS NOT NULL OR c.external_chat_id GLOB 'manager:*')
+    AND NOT EXISTS (SELECT 1 FROM session_record_deletions d WHERE d.session_id=c.session_id AND d.close_tab=1)
+  `).iterate() as Iterable<{id:string}>;
+  let failed = 0;
+  for (const {id} of rows) {
+    try { ensureSuperAgentWorkspace(id); } catch { failed++; }
+  }
+  return failed;
 }
 
 export function tabFileDirectory(id: string, kind: 'attachments' | 'artifacts', create = false): string {

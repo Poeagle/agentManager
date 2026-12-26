@@ -35,3 +35,23 @@ it('hides offsets visually while preserving distinct repeated local hours',()=>{
  expect(groups.map(group=>group.title)).toEqual(expect.arrayContaining(['2026-11-01 01:00 UTC-04:00','2026-11-01 01:00 UTC-05:00']));
  expect(new Set(groups.map(group=>group.key)).size).toBe(2);
 });
+
+it('preserves superAgent shares in every dimension and separates same-channel agents',()=>{
+ const entries=['one','two','one'].map((id,i)=>{
+  const base=row('2026-12-26','/example/'+i,'model',100,10);
+  return {...base,project_name:'superAgent',hour:'2026-12-26T10:00:00+08:00',super_agent:{id,name:'QQ'},
+   models:base.models!.map(model=>({...model,actual_quota:i+1}))};
+ });
+ for(const dimension of ['hour','day','week','month','total','project','model'] as const){
+  const tree=groupUsage(entries,dimension);
+  verify(tree);
+  const project=dimension==='project'?tree[0]:tree[0].children[0];
+  expect(project).toMatchObject({kind:'project',label:'superAgent',metrics:{actual_quota:6,tokens:{total_tokens:300}}});
+  expect(project.children.map(child=>[child.label,child.metrics.actual_quota])).toEqual([['QQ · one',4],['QQ · two',2]]);
+ }
+});
+
+it('keeps separate dates when the exact hour is unknown',()=>{
+ const entries=rows.slice(0,2).map(entry=>({...entry,super_agent:{id:'web',name:'网页 superAgent'}}));
+ expect(groupUsage(entries,'hour').map(group=>group.label)).toEqual(['2027-01-01 time unknown','2026-12-31 time unknown']);
+});

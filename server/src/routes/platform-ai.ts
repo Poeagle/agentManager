@@ -1,3 +1,4 @@
+import { ensureSuperAgentWorkspace } from '../services/tab-storage.js';
 import { ensureChannelSession } from '../services/platform-ai/channel-session.js';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { nanoid } from 'nanoid';
@@ -45,6 +46,10 @@ function saveChannelWorkspace(userId: string, body: unknown, tabId?: string) {
     }
     if (projects) replaceChannelProjects(userId, id, projects.recipient_id, projects.project_ids);
     if(projects?.overrides?.length)updateChatAgents(userId,id.startsWith('channel:')?projects.recipient_id!:'manager:'+id,projects.overrides);
+    if (!tabId && !channel_id) {
+      try { ensureSuperAgentWorkspace(id); }
+      catch { throw new ChannelError('无法创建 superAgent 工作目录',503); }
+    }
     return {id};
   })();
 }

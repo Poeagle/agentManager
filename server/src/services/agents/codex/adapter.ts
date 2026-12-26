@@ -163,6 +163,7 @@ export const codexAdapter: AgentAdapter = {
                 assertSessionEnvironment(current, context.actorUserId);
             };
             const managed = session.agent_session_host === 'managed';
+            const workspace = managed && !session.project_id ? context.projectPath : undefined;
             const submit = () => inCodexThread(threadId, async () => {
                 const observing = session.id && (await import('../host.js')).isManagedAgentActive(session.id);
                 const instructions = managed && observing
@@ -173,7 +174,7 @@ export const codexAdapter: AgentAdapter = {
                     managed ? () => {
                         const current = managedRecoveryBinding(session, threadId);
                         return current ? {toolEnvironment:agentDocsLaunch(current)?.environment} : null;
-                    } : undefined, (await import('../../program-results.js')).programTurnNotice(context));
+                    } : undefined, (await import('../../program-results.js')).programTurnNotice(context),workspace);
             });
             let result = managed || session.agent_environment_id || process.env.AGENTMANAGER_CODEX_STREAM_SOCKET ? await submit() : false;
             if (!result && !managed && !options?.afterCurrentTurn && session.id && await manager.ensureCodexConversationStreaming(session.id))

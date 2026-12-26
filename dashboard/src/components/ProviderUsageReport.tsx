@@ -8,7 +8,7 @@ import './CodexAccountInsights.css';
 import {UsageAnalysis} from './UsageAnalysis';
 import {TableFrame,TableStateRow,TableHeaders} from './table/DataTable';
 import {TablePagination,tablePageCount,tablePageRows,useTablePagination,type TablePageSize} from './table/TablePagination';
-import {aggregateMetrics,dimensionLabels,type ApiCost,type Metrics,type UsageRow as Row,type Dimension,type UsageGroup} from './codex-usage-groups';
+import {aggregateMetrics,dimensionLabels,usageProjectKey,type ApiCost,type Metrics,type UsageRow as Row,type Dimension,type UsageGroup} from './codex-usage-groups';
 import {useUsageTable} from './use-usage-table';
 import {usageDateRange,usageRangeLabel,usageTimestamp,type UsageSelection} from './usage-date-range';
 import {allocateUsagePeriods} from './usage-period-allocation';
@@ -119,7 +119,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
    const hours=(data?.quota_hours||[]).filter(h=>(!reportRange.from||h.hour.slice(0,10)>=reportRange.from)&&(!reportRange.to||h.hour.slice(0,10)<=reportRange.to));
    allocated=allocateUsagePeriods(datedRows,hours,dimension);
   }
-  return allocated.filter(r=>!search||`${r.cwd} ${r.project_name||''}`.toLowerCase().includes(search.toLowerCase()));
+  return allocated.filter(r=>!search||`${r.cwd} ${r.project_name||''} ${r.super_agent?.name||''}`.toLowerCase().includes(search.toLowerCase()));
  },[data,datedRows,reportRange,search,apiMode,dimension]);
  const local=useUsageTable(filteredRows,dimension,datedRows,reportRange,!analysis);
  const {rows,amountTotals}=local;
@@ -231,7 +231,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
        apiMode={apiMode} currency={apiMode?currency:'USD'} rows={rows} hourly={hourly} timezone={timezone} gaps={data?.quota_range?.gaps} partial={data?.partial} empty={empty}/>
     </>:<>
     <TableFrame label="用量统计" className="ci-table-scroll ci-usage-table-scroll" tableClassName={`ci-table ci-usage-table${apiMode?' ci-usage-table-api':''}`} columns={usageColumns} header={<TableHeaders model={displayTable}/>} pagination={false}
-      footer={<div className="ci-pagination"><span>{live?`${numeric(data?.summary?.tokens.total_tokens)} Token`:`${new Set(rows.map(row=>JSON.stringify([row.date,row.cwd]))).size} 条日期｜项目记录`}</span>
+      footer={<div className="ci-pagination"><span>{live?`${numeric(data?.summary?.tokens.total_tokens)} Token`:`${new Set(rows.map(row=>JSON.stringify([row.date,usageProjectKey(row)]))).size} 条日期｜项目记录`}</span>
         {!apiMode&&<ReportDetails title="统计说明">
          <p>金额按 {data?.usd_rate_date||'当前'} 官方模型 API 费率、逐请求上下文档位及 Token 用量估算为美元等值，实际账单以服务商为准。Codex Credits 另行统计。</p>
          <p>带 * 的金额只覆盖可估价的请求。无法估价时显示 —。</p>

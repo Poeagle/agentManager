@@ -68,7 +68,7 @@ async function fixtureNativeChannelEngine() {
     socket.send(JSON.stringify({id,result}));
   }));
   await new Promise<void>(resolveListen => engine.listen(join(root,'codex.sock'),resolveListen));
-  return {turns, record, close:async () => {
+  return {turns, record, directories, close:async () => {
     for (const socket of sockets.clients) socket.terminate();
     await new Promise<void>(resolveClose => sockets.close(() => resolveClose()));
     await new Promise<void>(resolveClose => engine.close(() => resolveClose()));
@@ -1392,6 +1392,10 @@ test('SuperAgent opens each chat’s relative report after switching and refresh
       const history = await page.request.get('/api/sessions/' + session_id + '/conversation');
       expect(history.ok()).toBeTruthy();
       const {native_id,artifact_directory} = await history.json();
+      const workspace = join(process.cwd(), '.test-data/e2e/workspaces',session_id);
+      expect(engine.directories.get(native_id)).toBe(workspace);
+      writeFileSync(join(workspace,'private.txt'),'private');
+      expect((await page.request.get('/api/files/read',{params:{path:join(workspace,'private.txt')}})).status()).toBe(403);
       expect(artifact_directory).toMatch(new RegExp('/tabs/' + session_id + '/artifacts$'));
       writeFileSync(join(artifact_directory,file), '# ' + name + '检查结果');
       engine.record(native_id,'response_item',{type:'message',role:'assistant',phase:'final_answer',

@@ -1,6 +1,8 @@
 import Fastify, { type FastifyInstance } from 'fastify';
-import {writeFileSync} from 'node:fs';
+import {mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {sessionWorkspacePath} from '../src/services/agents/session.js';
+import {privateResourcePath} from '../src/services/shared-resources/path-guard.js';
 import * as claudeArchive from '../src/services/agents/claude/archive.js';
 import {ensureClaudeRuntime, releaseClaudeRuntime} from '../src/services/agents/claude/sdk-runtime.js';
 import {saveEngineHistory} from '../src/services/engine-transfer.js';
@@ -590,6 +592,51 @@ describe('persistent channel workspace', () => {
   });
 
 
+  it('reserves an empty workspace before opening and isolates it from files and other agents', async () => {
+    const id=await createWebAgent('协调');
+    const workspace=join(directory,'workspaces',id);
+    expect(readdirSync(workspace)).toEqual([]);
+    expect(privateResourcePath(join(workspace,'private.txt'))).toBe(true);
+    const session=await ensureChannelSession(getConversation(id)!,userId,false);
+    expect(session.id).toBe(id);
+    writeFileSync(join(workspace,'keep'),'preserved');
+    const rename=await app.inject({method:'PUT',url:endpoint+'/channel-tabs/'+id,headers:{cookie},payload:{name:'新名字'}});
+    expect(rename.statusCode).toBe(200);
+    for(const agent_id of ['codex','claude']){
+      expect(sessionWorkspacePath({...session,agent_id,native_session_id:'replacement'})).toBe(workspace);
+    }
+    expect(readFileSync(join(workspace,'keep'),'utf8')).toBe('preserved');
+    const other=await createWebAgent('新名字');
+    expect(readdirSync(join(directory,'workspaces',other))).toEqual([]);
+    const chat=incoming(boundChannel('qq'),'receiver','test');
+    const qq=await ensureChannelSession(getConversation(chat.conversation_id)!,userId,false);
+    expect(sessionWorkspacePath(qq)).toBe(join(directory,'workspaces',qq.id));
+    expect(sessionWorkspacePath({project_path:'/project',project_id:'p',id:'p-agent'})).toBe('/project');
+  });
+
+  it('blocks an existing agent context when its workspace is redirected', async () => {
+    const id=await createWebAgent('协调');
+    const session=await ensureChannelSession(getConversation(id)!,userId,false);
+    const path=join(directory,'workspaces',session.id);
+    renameSync(path,path+'-old');
+    symlinkSync(path+'-old',path,'dir');
+    const {sessionAgentContext}=await import('../src/services/agents/session.js');
+    expect(sessionWorkspacePath(session)).toBeNull();
+    for(const agent_id of ['codex','claude']){
+      expect(()=>sessionAgentContext({...session,agent_id})).toThrow('渠道会话目录不可用');
+    }
+  });
+
+  it('rejects a redirected workspace root and rolls back web agent creation', async () => {
+    const outside=join(directory,'outside');
+    mkdirSync(outside);
+    symlinkSync(outside,join(directory,'workspaces'),'dir');
+    const response=await app.inject({url:endpoint+'/channel-tabs',method:'POST',headers:{cookie},payload:{name:'拒绝'}});
+    expect(response.statusCode).toBe(503);
+    expect(readdirSync(outside)).toEqual([]);
+    expect(getDb().prepare('SELECT count(*) FROM platform_ai_channel_tabs').pluck().get()).toBe(0);
+  });
+
   it('binds a durable native session, uses standard scope and injects the superAgent role', async () => {
     const launch = vi.spyOn(manager,'spawnSession').mockImplementation(async id => {
       getDb().prepare("UPDATE sessions SET native_session_id='native-fixture',status='running' WHERE id=?").run(id);
@@ -605,6 +652,7 @@ describe('persistent channel workspace', () => {
     expect(launch).toHaveBeenCalledOnce();
     const session = manager.getSession(first.json().session_id)!;
     expect(session).toMatchObject({project_id:null,agent_id:'codex',agent_session_host:'managed',native_session_id:'native-fixture'});
+    expect(launch.mock.calls[0][1]).toBe(join(directory,'workspaces',session.id));
     const authorization = 'Bearer '+agentDocsLaunch(session)!.environment.AGENT_MANAGER_COLLABORATION_SESSION;
     expect((await app.inject({url:'/api/agent-docs/capabilities',headers:{authorization}})).json()).toMatchObject({source_tab_id:session.id,project_id:null});
     expect((await app.inject({url:'/api/skills/tab',headers:{authorization}})).json().skills).toContainEqual(expect.objectContaining({id:'agent-docs'}));
@@ -612,6 +660,7 @@ describe('persistent channel workspace', () => {
       VALUES ('migrated-fixture',?,'archived','user','仅在旧渠道出现的内容','done')`).run(id);
     const instructions = (await (await import('../src/services/agents/session.js')).sessionPlatformTools(session)).platformSkillInstructions!;
     expect(instructions).toContain('只汇报已交付的结论');
+    expect(instructions).toContain(join(directory,'tab-memory',session.id,'artifacts'));
     expect(instructions).toContain('你的角色是平台级 superAgent');
     expect(instructions).toContain('相应项目 agent');
     expect(instructions).toContain('优先用 platform_api.batch');

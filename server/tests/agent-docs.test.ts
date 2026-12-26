@@ -4442,6 +4442,7 @@ it('keeps schedule discovery on the requested object across Chinese word order',
   for (const [q,expected] of [
     ['删除定时任务','DELETE /api/scheduled-tasks/:id'],['删除计划任务','DELETE /api/scheduled-tasks/:id'],
     ['定时任务列表','GET /api/agent-docs/scheduled-tasks'],['账号用量','GET /api/codex/environments/:id/insights'],
+    ['Codex 渠道用量归属','GET /api/codex/environments/:id/insights'],
     ['DELETE /api/sessions/:id/record','DELETE /api/sessions/:id/record'],
   ]) expect.soft((await search(q))[0],q).toBe(expected);
 });

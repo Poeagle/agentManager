@@ -22,6 +22,8 @@
 
 ## Codex 账号项目用量
 
+查询「Codex 渠道用量归属」时，账号和余额分组报表都保留工作目录 `cwd`。带 `super_agent` 的行统一归入虚拟项目 `superAgent`，再按 `super_agent.id` 合并，显示 `super_agent.name`。例如同一个 agent 的旧产物目录和新工作目录只占一个明细分组，两个 QQ 会话的 ID 不同就分开统计。其余行按工作目录分组。平台专属目录缺少绑定时显示「未归属」。工作目录归类不能认定请求发起人或被委派的项目。
+
 查询某个 Codex 账号近期的项目消耗时把同一个请求对象用于 `platform_api.call` 或 `call-api`。日期按响应的 `usage.timezone` 解释，包含开始与结束日。下一页将 `usage.next_offset` 和 `usage.version` 分别传给 `offset` 和 `version`，保留日期与粒度，直到偏移为 null。收到 409 丢弃全部旧页并从头查。默认首页最多 5,000 行，指定日期、offset 或 limit 后每页最多 100 行。以 `next_offset` 判定是否继续，末页实收累计行数应等于 `total_rows`。行数不符时停止汇总并重新查询。任一页 `partial=true` 时，即使末页 `next_offset=null`，也只能报告已覆盖部分。仅累计服务端已给出的份额，不能用可见项目金额重新分配全部观测额度。`summary.total_tokens` 覆盖本次查询的全部快照行，未知为 null。收到 `partial_reason=snapshot_limit` 表示仅覆盖快照内的记录。每页的 `quota_hours` 都覆盖同一日期范围，汇总时只计一次。项目和模型的 `actual_quota` 是按采样区间内全部已知请求参考金额分摊的百分点，按日或小时直接相加。缺乏依据为 null。
 
 `quota_basis=interval` 时，`quota_range` 为全部历史区间汇总。重置时刻允许 1 秒取整差，末次采样必须早于两个重置时刻。observed 是有效观测，unallocated 是其中未分摊部分，seconds 是有效秒数，gaps 是无效区间数，identity_changes 表示登录身份变化次数（出现时停止该来源的项目分摊），legacy 是只有小时观测的旧档。未限定日期且账本完整时可查 `source_tokens` 的 platform、pending 与 external。external 为 null 代表缺少独立证据，不把 pending 全算作平台外。

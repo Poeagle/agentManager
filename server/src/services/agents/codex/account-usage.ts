@@ -28,7 +28,8 @@ import {codexApiEstimate,codexApiPricing} from './statistics-cost.js';
 import type {TokenCostBreakdown} from '../types.js';
 import {initUsageProvenance,usageOrigins} from './usage-provenance.js';
 import {realpathSync} from 'fs';
-import {resolve,join} from 'path';
+import {resolve,join,sep} from 'path';
+import {legacyTabStorageRoot,tabStorageRoot,superAgentWorkspaceRoot} from '../../tab-storage.js';
 import {homedir,userInfo} from 'os';
 import {providerRemoved,runtimeProviders} from '../management-store.js';
 import {providerCodexHome} from './management.js';
@@ -51,13 +52,58 @@ function usageHome(environment:ReturnType<typeof getCodexEnvironment>) {
  const provider=runtimeProviders('codex').find(item=>item.id===environment.provider);
  return provider ? providerCodexHome(provider) : '';
 }
+// Resolve both current workspaces and historical artifact directories. Match only
+// bound platform agents and expose no private chat titles, contacts or prompts.
+function channelWorkspaceLabels(){
+ const workspace=superAgentWorkspaceRoot()+sep;
+ const roots=[legacyTabStorageRoot()+sep];
+ try{
+  const current=tabStorageRoot()+sep;
+  if(current!==roots[0])roots.unshift(current);
+ }catch{ /* An unavailable custom root must not block regular project reports. */ }
+ const lookup=getDb().prepare(`
+   SELECT CASE WHEN c.channel_id IS NULL AND c.external_chat_id GLOB 'manager:*' THEN 'web'
+     WHEN c.channel_id IS NULL AND EXISTS (
+       SELECT 1 FROM platform_ai_project_notifications r
+       JOIN platform_ai_notification_targets t ON r.recipient_id='target:'||t.id AND r.user_id=t.user_id
+       JOIN platform_ai_channels dest ON dest.id=t.channel_id AND dest.kind='wecom_webhook'
+       WHERE r.conversation_id=c.id AND r.user_id=c.user_id
+     ) THEN 'wecom'
+     WHEN ch.kind IN ('wecom','wecom_bot','wecom_webhook') THEN 'wecom'
+     ELSE ch.kind END
+   FROM platform_ai_conversations c JOIN sessions s ON s.id=c.session_id
+   LEFT JOIN platform_ai_channels ch ON ch.id=c.channel_id
+   WHERE c.session_id=? AND s.project_id IS NULL
+ `).pluck();
+ const names=new Map([['web','网页 superAgent'],['qq','QQ'],['wecom','企微'],['wechat','微信'],['webhook','Webhook']]);
+ const cache=new Map<string,{id:string;name:string}|undefined>();
+ return (cwd:string)=>{
+  const root=cwd.startsWith(workspace)?workspace:roots.find(prefix=>cwd.startsWith(prefix));
+  if(!root)return;
+  const parts=cwd.slice(root.length).split(sep),[id,kind]=parts;
+  if(!/^[\w-]{1,100}$/.test(id)||parts.includes('..')||(root!==workspace&&kind!=='artifacts'))return;
+  if(!cache.has(id)){
+   const name=names.get(String(lookup.get(id)??''));
+   cache.set(id,name?{id,name}:undefined);
+  }
+  const super_agent=cache.get(id);
+  return {project_name:super_agent?'superAgent':'未归属',super_agent};
+ };
+}
 /** Resolve aliases only for report grouping. Raw event paths and fingerprints
  * remain unchanged so normalization cannot merge distinct request identities. */
 function usageDirectoryPresenter(){
+ const channelLabel=channelWorkspaceLabels();
  const resolved=new Map<string,string>();
  const canonical=(path:string)=>{if(resolved.has(path))return resolved.get(path)!;let value=path;if(path.startsWith('/'))try{value=realpathSync(path);}catch{}resolved.set(path,value);return value;};
  const projects=(getDb().prepare('SELECT name,path FROM projects').all() as {name:string;path:string}[]).map(project=>({...project,canonical:canonical(project.path)})).sort((a,b)=>b.canonical.length-a.canonical.length);
- return (path:string)=>{const value=canonical(path),project=projects.find(project=>value===project.canonical||value.startsWith(project.canonical.replace(/\/$/,'')+'/'));return {cwd:project&&value===project.canonical?project.path:value,project_name:project?.name??(value.split('/').filter(Boolean).pop()||'未归属')};};
+ return (path:string):{cwd:string;project_name:string;super_agent?:{id:string;name:string}}=>{
+  const value=canonical(path);
+  const label=channelLabel(value);
+  if(label)return {cwd:value,...label};
+  const project=projects.find(project=>value===project.canonical||value.startsWith(project.canonical.replace(/\/$/,'')+'/'));
+  return {cwd:project&&value===project.canonical?project.path:value,project_name:project?.name??(value.split('/').filter(Boolean).pop()||'未归属')};
+ };
 }
 /** Source locations only; never return account credentials or source identities. */
 export function accountUsageSources(id:string){
@@ -792,7 +838,7 @@ export function buildAccountUsageReports(id:string,rowLimit:number,previous?:imp
  const versions=db.prepare('SELECT day,revision FROM codex_usage_day_versions WHERE account=?').all(id) as {day:string;revision:string}[];
  const revisions:Record<string,string>=Object.fromEntries(versions.map(row=>[row.day,row.revision]));
  revisions.context=createHash('sha256').update(JSON.stringify([usageIdentity(getCodexEnvironment(id)),timezone,
-   usageDay(Date.now(),timezone),USAGE_RULE_VERSION,creditRateDate(),usdReferenceRateDate(),
+   usageDay(Date.now(),timezone),process.env.AGENTMANAGER_TAB_STORAGE_DIR,USAGE_RULE_VERSION,creditRateDate(),usdReferenceRateDate(),
    db.prepare('SELECT name,path FROM projects ORDER BY id').all()])).digest('hex');
  const prior=previous?.revisions;
  const reuse=!!previous&&!!prior&&!!revisions['*']&&prior['*']===revisions['*']&&prior.context===revisions.context
@@ -811,6 +857,8 @@ export function buildAccountUsageReports(id:string,rowLimit:number,previous?:imp
  const recalculated=day.rows.length;
  if(incremental&&previous&&day.initialized&&hour.initialized){
    const allocation=quotaAllocations.get(day)!;
+   // Channel bindings may change without a new request on the original day.
+   const channelLabel=channelWorkspaceLabels();
    for(const unit of ['day','hour'] as const){
     const next=unit==='day'?day:hour;
     const output:import('./usage-reports.js').UsageReport['rows'][number][]=next.rows;
@@ -818,7 +866,8 @@ export function buildAccountUsageReports(id:string,rowLimit:number,previous?:imp
       if(changed.has(row.date))continue;
       const models=row.models.map(m=>({...m,
         actual_quota:quotaByModel(allocation,row.date,row.cwd,m.model,'hour' in row?row.hour:null)}));
-      output.push({...row,models});
+      const label=channelLabel(row.cwd);
+      output.push({...row,...label,models});
     }
     next.rows.sort((a,b)=>b.date.localeCompare(a.date)||String(('hour' in b?b.hour:null)||'').localeCompare(String(('hour' in a?a.hour:null)||''))||a.cwd.localeCompare(b.cwd));
     if(next.rows.length>rowLimit){next.partial=true;next.rows.length=rowLimit;}

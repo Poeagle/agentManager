@@ -605,3 +605,31 @@ it('appends row 5001 from the default continuation without repeating hourly obse
  expect(usage.quota_hours).toEqual(quota_hours);
  expect(usage.next_offset).toBeNull();
 });
+
+it('groups channel usage by agent under superAgent without merging a namesake project',async()=>{
+ const makeRow=(cwd:string,amount:number,id?:string)=>{
+  const metrics={tokens:{total_tokens:amount*10},estimated_usd:amount,actual_quota:amount/10};
+  return {date:'2026-12-26',cwd,project_name:'superAgent',super_agent:id?{id,name:id==='a'?'QQ':'企微'}:undefined,...metrics,models:[{model:'test',...metrics}]};
+ };
+ const rows=[makeRow('/tabs/a/artifacts',2,'a'),makeRow('/workspaces/a',1,'a'),makeRow('/workspaces/b',4,'b'),makeRow('/project/superAgent',3)];
+ vi.mocked(fetchJSON).mockImplementation(async path=>path.endsWith('/insights')
+  ? {usage:{rows,timezone:'UTC',quota_basis:'interval'}} : {account:{},resets:null});
+ render(<QueryClientProvider client={new QueryClient()}><CodexAccountInsights id="channels" name="Fixture"/></QueryClientProvider>);
+ await screen.findByText('2026-12-26');
+ expect(screen.getAllByText('superAgent')).toHaveLength(2);
+ const group=screen.getByText('3 个工作目录').closest('tr')!;
+ expect(group).toHaveTextContent('70.0%');
+ expect(screen.getByText('2 条日期｜项目记录')).toBeVisible();
+ fireEvent.click(within(group).getByRole('button'));
+ expect(screen.getByText('QQ').closest('tr')).toHaveTextContent('30.0%');
+ expect(screen.getByText('企微').closest('tr')).toHaveTextContent('40.0%');
+ fireEvent.change(screen.getByRole('combobox',{name:'统计维度'}),{target:{value:'project'}});
+ expect(screen.getAllByText('superAgent')).toHaveLength(2);
+ fireEvent.click(screen.getByRole('button',{name:'用量分析'}));
+ const ranking=within(screen.getByRole('region',{name:'项目占比'}));
+ expect(ranking.getByText('70.0%')).toBeVisible();
+ expect(ranking.getByText('30.0%')).toBeVisible();
+ fireEvent.change(screen.getByLabelText('搜索项目或目录'),{target:{value:'QQ'}});
+ fireEvent.click(screen.getByRole('button',{name:/分摊额度/}));
+ expect(screen.getByRole('button',{name:/分摊额度/})).toHaveTextContent('0.3 点');
+});

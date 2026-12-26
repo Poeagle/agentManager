@@ -63,7 +63,9 @@ export function ensureChannelSession(conversation: Conversation, userId: string,
       if (!canReadChannelConversation(current,userId)) throw new ChannelError('渠道会话不可访问', 404, true);
       if (activate) assertChannelWrite(current, userId);
       if (current.session_id) return getSession(current.session_id)!;
-      const created = createSession('', current.title, undefined, 'codex', userId);
+      // Web agents reserve the workspace with their server-generated ID before first open.
+      const reserved = !current.channel_id && current.external_chat_id === 'manager:'+current.id ? current.id : undefined;
+      const created = createSession('', current.title, undefined, 'codex', userId, 'session', undefined, reserved);
       const account = preferredChannelCodexAccount(userId);
       db.prepare("UPDATE sessions SET agent_id='codex', agent_session_host='managed', agent_environment_id=? WHERE id=?")
         .run(account?.id ?? null, created.id);
@@ -71,13 +73,13 @@ export function ensureChannelSession(conversation: Conversation, userId: string,
       db.prepare('UPDATE platform_ai_conversations SET session_id=? WHERE id=?').run(created.id, current.id);
       return getSession(created.id)!;
     })();
+    const workspace = sessionWorkspacePath(session);
+    if (!workspace) throw new ChannelError('渠道会话目录不可用', 503);
     if (!activate) return session;
     const engine = agentForSession(session).descriptor.id;
     if (!userCanUseSessionTool(userId, session.id, engine, 'session', 'write'))
       throw new ChannelError('没有渠道会话或账号的使用权限', 403, true);
     if (nativeConversationId(session)) return session;
-    const workspace = sessionWorkspacePath(session);
-    if (!workspace) throw new ChannelError('渠道会话目录不可用', 503);
     const setEnvironment=db.prepare('UPDATE sessions SET agent_environment_id=? WHERE id=? AND native_session_id IS NULL');
     const start=async()=>{
       db.prepare("UPDATE sessions SET status='launching' WHERE id=?").run(session.id);

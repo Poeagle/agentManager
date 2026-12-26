@@ -1,6 +1,6 @@
 import {useEffect,useEffectEvent,useState,type ReactNode} from 'react';
 import {useQuery} from '@tanstack/react-query';
-import {ChevronRight,Folder,Cpu} from 'lucide-react';
+import {ChevronRight,Folder,Cpu,Bot} from 'lucide-react';
 import {Dialog} from './Dialog';
 import {cacheHitColor} from '../lib/session-metadata';
 import {TableStateRow,TableDetailRow} from './table/DataTable';
@@ -50,7 +50,7 @@ function MetricCells({node,fields,amountTotal,apiMode,currency}:GroupProps){
  return fields.map(key=>{
   const description=usageFieldDescriptions[key];
   if (key==='cwd') return <td key={key} data-field-description={description} className="ci-directory-cell"
-   title={node.kind==='project'?node.detail:undefined}>{node.kind==='project'?node.detail||'':null}</td>;
+   title={node.kind==='project'||node.kind==='agent'?node.detail:undefined}>{node.kind==='project'||node.kind==='agent'?node.detail||'':null}</td>;
   if (key==='hit') return <td key={key} data-field-description={description} style={{color:cacheHitColor(hit)}}>
    {hit!==null&&hit.toFixed(1)+'%'}
   </td>;
@@ -97,11 +97,11 @@ export function Group(props:GroupProps){
  const {node,depth,defaultOpen=false,expansion,setExpansion,remote}=props;
  const open=expansion[node.key]??defaultOpen,childKind=node.childKind??node.children[0]?.kind;
  const size=node.childCount??node.children.length;
- const count=node.missingModels&&childKind==='model'?'模型明细不可用':size?`${size} ${childKind==='project'?'项目':childKind==='model'?'模型':'日期'}`:'';
+ const count=node.missingModels&&childKind==='model'?'模型明细不可用':size?`${size} ${childKind==='project'?'项目':childKind==='agent'?'agent':childKind==='model'?'模型':'日期'}`:'';
  return <><tr className={depth===0?'ci-day':node.kind==='model'?'ci-model':'ci-project'}>
    <td data-field-description={usageFieldDescriptions.label}><div className="ci-group-label" style={{paddingLeft:depth*14}}>
     {size>0?<button className="ci-model-toggle" aria-label={`${open?'收起':'展开'} ${node.label}${node.kind==='project'&&childKind==='model'?' 模型':''}`} aria-expanded={open} onClick={()=>setExpansion(p=>({...p,[node.key]:!open}))}><ChevronRight size={13} style={{transform:open?'rotate(90deg)':undefined}}/></button>:<span className="ci-model-toggle-spacer" aria-hidden="true"/>}
-    {node.kind==='project'?<Folder size={14}/>:node.kind==='model'?<Cpu size={14}/>:null}<span className="ci-group-title" title={node.title||node.label}>{node.label}</span>{count&&<span className="ci-count">{count}</span>}
+    {node.kind==='agent'?<Bot size={14}/>:node.kind==='project'?<Folder size={14}/>:node.kind==='model'?<Cpu size={14}/>:null}<span className="ci-group-title" title={node.title||node.label}>{node.label}</span>{count&&<span className="ci-count">{count}</span>}
    </div></td>
    <MetricCells {...props}/></tr>
    {open&&size>0&&(remote?<ChildPage {...props} remote={remote} key={remote.root+remote.version}/>:node.children.map(child=><Group {...props} key={child.key} node={child} defaultOpen={false} depth={depth+1}/>))}</>;

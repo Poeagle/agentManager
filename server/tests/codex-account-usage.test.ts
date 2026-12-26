@@ -905,3 +905,51 @@ it('does not restore stale token totals from the previous generation after quota
  exportUsageCsv(account,{scheduled:true});
  expect(readUsageCsv(account)?.current).toHaveLength(2);
 });
+
+it('labels channel workspaces without changing request paths, totals or interval shares',async()=>{
+ const {buildAccountUsageReports}=await import('../src/services/agents/codex/account-usage.js');
+ const db=getDb(),root=join(fixture.dir,'custom-tabs');
+ vi.stubEnv('AGENTMANAGER_TAB_STORAGE_DIR',root);
+ db.exec(`
+   INSERT INTO users(id,username,password_hash,role) VALUES('owner','tester','unused','member');
+   INSERT INTO platform_ai_channels(id,name,kind) VALUES('bot','private name','qq'),('other','other bot','wecom_bot'),('group','group','wecom_webhook');
+   INSERT INTO projects(id,name,path) VALUES('p','Real artifacts','/workspace/artifacts');
+ `);
+ const channels=[['web',null],['chat','bot'],['chat2','bot'],['work','other'],['notice',null]] as const;
+ for(const [id,channel] of channels){
+  db.prepare("INSERT INTO sessions(id,task,status,agent_id) VALUES(?,'test','running','codex')").run(id);
+  db.prepare("INSERT INTO platform_ai_conversations(id,user_id,channel_id,external_chat_id,external_user_id,session_id) VALUES(?,'owner',?,?,'test',?)").run(id,channel,id==='web'?'manager:'+id:id,id);
+ }
+ db.exec(`
+   INSERT INTO platform_ai_notification_targets(id,channel_id,user_id) VALUES('target','group','owner');
+   INSERT INTO platform_ai_project_notifications(id,user_id,project_id,recipient_id,conversation_id,since_ms)
+     VALUES('rule','owner','p','target:target','notice',0);
+ `);
+ const paths=[...channels.map(([id])=>join(root,id,'artifacts')),join(root,'removed','artifacts'),'/workspace/artifacts','/other/tab-memory/chat/artifacts',join(fixture.dir,'workspaces','chat','src')];
+ const hour='2026-01-01T10:00:00+00:00';
+ respond(paths.map(cwd=>({...row,cwd,hour,at:'2026-01-01T10:00:10Z'})));
+ await collectAccountUsage('native',{deferExport:true});
+ exportUsageCsv('native',{scheduled:true});
+ const source=db.prepare("SELECT identity FROM codex_usage_sources WHERE account='native'").pluck().get();
+ const start='2026-01-01T09:59:00Z',end='2026-01-01T10:04:00Z';
+ db.prepare('INSERT INTO codex_usage_intervals VALUES(?,?,?,?,?)').run('native',source,end,start,JSON.stringify({
+  start,end,change:paths.length,reason:null,hours:[[hour,paths.length]],shares:paths.map(path=>[JSON.stringify([row.day,hour,path,null]),1])
+ }));
+ const initial=buildAccountUsageReports('native',100);
+ for(const report of [initial.day,initial.hour]){
+  expect(report.rows).toHaveLength(paths.length);
+  expect(paths.map(path=>report.rows.find(r=>r.cwd===path)?.project_name))
+   .toEqual([...Array(5).fill('superAgent'),'未归属','Real artifacts','artifacts','superAgent']);
+  expect(report.rows.find(r=>r.cwd===paths[1])).toMatchObject({super_agent:{id:'chat',name:'QQ'}});
+  expect(report.rows.find(r=>r.cwd===paths[4])).toMatchObject({super_agent:{id:'notice',name:'企微'}});
+  expect(report.rows.find(r=>r.cwd===paths.at(-1))).toMatchObject({super_agent:{id:'chat',name:'QQ'}});
+  expect(report.rows.reduce((sum,r)=>sum+r.tokens.total_tokens!,0)).toBe(paths.length*10);
+  for(const item of report.rows)expect(item.models[0].actual_quota).toBe(1);
+ }
+ db.prepare("UPDATE platform_ai_conversations SET session_id=NULL WHERE id='chat'").run();
+ const next=buildAccountUsageReports('native',100,{...initial,key:'fixture',bytes:0,generatedAt:end});
+ for(const report of [next.day,next.hour]){
+  expect(report.rows.find(r=>r.cwd===paths[1])).toMatchObject({project_name:'未归属'});
+  expect(report.rows.find(r=>r.cwd===paths[2])).toMatchObject({project_name:'superAgent',super_agent:{id:'chat2',name:'QQ'}});
+ }
+});

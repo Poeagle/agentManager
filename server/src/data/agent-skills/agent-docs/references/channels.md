@@ -30,6 +30,8 @@ QQ 机器人接入方式须与 QQ 后台一致。网页用 `POST /api/platform-a
 
 QQ WebSocket 和签名 Webhook 都支持单聊及已有群 @ 消息的语音附件转写。有效的 `asr_refer_text` 按附件顺序追加到正文。企微智能机器人只读取长连接单聊直接语音的 `voice.content`。缺少有效转写或合计超过 24000 字符时平台记录 `messages[].status=failed`，原因见 `messages[].error`，并在原聊天提示改发文字或重发。回调 `POST /api/platform-ai/callbacks/:id` 由渠道服务验签调用，Agent 通过已有会话接口核对结果。
 
+网页创建 superAgent、外部聊天绑定 agent 时分配 `workspaces/<agent ID>/`。新开、改名、换 Engine 保留目录，附件和交付物位置不变。目录不可用返回 503。[用量归属](usage.md#codex-账号项目用量)
+
 双击机器人名或会话名可改显示名。「会话设置」管理当前用户映射和项目订阅。网页使用 `POST /api/platform-ai/channel-tabs` 或 `PUT /api/platform-ai/channel-tabs/:id` 保存 `{channel_id, name, prompt, conversation?: {id, title}, projects: {recipient_id, project_ids}}`，编辑仅提交改动字段。可选的 `conversation` 只修改已授权会话的显示名称。平台网页会话使用 `channel_id: null` 并省略 `recipient_id`。查询当前用户拥有的项目和接收目标使用 `GET /api/platform-ai/project-notifications`，传 `query: {"scope":"owned"}`。网页通过 `POST /api/platform-ai/channel-tabs/conversations/:id/session` 连接原生会话，传 `activate:false` 仅准备只读记录。访问按 `agent_api` 权限、聊天归属和当前绑定校验。
 
 删除平台 agent 时，在 SuperAgent 的平台目录点对应行的「删除 agent」。外部群聊和私聊点「删除会话」。仅归属用户可在网页确认，需 `agent_api` 写权限及 `platform_ai` 删除权限，外部聊天还需有效绑定。网页用 `GET /api/platform-ai/channel-tabs` 返回的 `conversations[].id` 调用 `DELETE /api/platform-ai/conversations/:id`。未关联原生会话时返回 `200`，已关联时返回 `202`，表示已关闭并排队清理。核对侧栏、项目订阅和指向它的定时任务，清理失败从网页通知重试。其他 agent、机器人连接和用户绑定保留。

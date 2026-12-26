@@ -47,6 +47,13 @@ afterEach(async()=>{stop?.();stop=undefined;for(const client of wss.clients) cli
 let baselineFailureCompletedAt = 1793340000;
 const send=(method:string,params:unknown)=>peer.send(JSON.stringify({method,params}));
 describe('native Codex conversation streaming',()=>{
+  it('updates the workspace of a loaded channel thread on the next turn without changing regular threads',async()=>{
+    const cwd=join(dir,'workspaces','web');
+    await submitStreamingCodexInput('thread','test','channel',[],undefined,false,false,undefined,undefined,undefined,cwd);
+    await submitStreamingCodexInput('another','test','regular');
+    expect(submissions[0]).toMatchObject({threadId:'thread',cwd});
+    expect(submissions[1]).not.toHaveProperty('cwd');
+  });
   it('learns a definitive rejection for the original turn model exactly once without resubmitting',async()=>{
     const db=createTestDatabase();
     try {
