@@ -17,7 +17,7 @@ import { extractCodexPromptContext } from './prompt-context.js';
 import { decodeCodexText } from './text.js';
 import { codexContextSample, parseCodexMessage, codexRecordLimitWithCompaction, codexQuestionCall,codexTurnBoundary,codexHistoryReplacementIndexes } from './history.js';
 import { getTracker } from '../../session-state.js';
-import { codexStartupConflict, readCodexRuntime } from './runtime.js';
+import { codexStartupConflict, readCodexRuntime, unchangedCodexExecution } from './runtime.js';
 import { liveCodexState, subscribeCodexRuntimeSignals } from './runtime-signals.js';
 import { shellSingleQuote } from '../shell.js';
 import { codexCommand, codexPermissions, codexInstructions } from './commands.js';
@@ -97,6 +97,8 @@ export const codexAdapter: AgentAdapter = {
                     source:'codex_stream',state,session_id:context.nativeId,last_activity_at:null,
                     observed_at:new Date().toISOString(),reason:'依据 Codex 实时执行事件',
                 };
+                const unchanged=await unchangedCodexExecution(context.nativeId,sessionEnvironmentId(context.session));
+                if(unchanged)return unchanged;
             }
             const runtime = context.nativeId?await inCodexThread(requireNative(context),()=>readCodexRuntime(context.nativeId)):await readCodexRuntime(null);
             if (context.verifyProcess && context.session.id && runtime.source === 'codex_rollout' && ['running', 'waiting_for_input'].includes(runtime.state) && await (await import('../../session-manager.js')).getLiveWorkAgent(context.session.id) !== 'codex')

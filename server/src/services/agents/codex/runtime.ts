@@ -1,4 +1,9 @@
-import {open} from 'fs/promises';
+import {open,stat} from 'fs/promises';
+import {join,sep} from 'path';
+import {homedir} from 'os';
+import {boundCodexEnvironment} from './engine-context.js';
+import {currentAccountMirror} from './account-files.js';
+import {environmentRecord} from '../environment-access.js';
 import {findCodexRollout} from '../../prompt-context.js';
 import {readPendingQuestions,type PendingQuestionGroup} from './pending-questions.js';
 import {projectCodexRuntime} from './runtime-signals.js';
@@ -13,10 +18,39 @@ interface RuntimeCursor {
   completedTurn?:string;
   completedAt?:string;
 }
+// Only a hint to locate an existing cursor. Never treat the last stream
+// signal as a file observation or retain permission decisions.
+const paths=new Map<string,string>();
 const MAX_READ = 4 * 1024 * 1024;
 const cursors = new Map<string, RuntimeCursor>();
 const inFlight = new Map<string, Promise<CodexRuntime>>();
 const freshCursor = (): RuntimeCursor => ({offset:0,inode:0,mtime:0,partial:Buffer.alloc(0),last:null,state:'unknown',activeTurns:new Set(),waitingCall:null});
+
+/** Skip engine discovery and reopening an idle rollout. Always recheck the
+ * binding and file identity. Active states still require process verification. */
+export async function unchangedCodexExecution(native:string, environment:string):Promise<CodexRuntime|undefined> {
+  const path=paths.get(native);
+  if(!path)return;
+  const cursor=cursors.get(path);
+  if(!cursor || !['idle','ready','interrupted','failed'].includes(cursor.state) || inFlight.has(path))return;
+  const binding=boundCodexEnvironment(native);
+  if((binding??'native')!==environment)return;
+  if(environment==='native'){
+    const home=process.env.CODEX_HOME||join(homedir(),'.codex');
+    if(!['sessions','archived_sessions'].some(dir=>path.startsWith(join(home,dir)+sep)))return;
+  }else{
+    if(!binding || !environment.startsWith('account:') || currentAccountMirror(environment,native)!==path)return;
+    const account=environmentRecord(environment);
+    if(account?.kind!=='account'||account.agent_id!=='codex'||!account.enabled)return;
+  }
+  const state=cursor.state;
+  const info=await stat(path).catch(()=>null);
+  if(!info||info.ino!==cursor.inode||info.mtimeMs!==cursor.mtime||info.size!==cursor.offset||
+     cursors.get(path)!==cursor||cursor.state!==state||inFlight.has(path))return;
+  return projectCodexRuntime({source:'codex_rollout',session_id:native,state:cursor.state,
+    last_activity_at:cursor.last,observed_at:new Date().toISOString(),completed_turn_id:cursor.completedTurn,
+    reason:'原生执行记录未变化'});
+}
 
 /** Only native execution records affect this clock. Reading/repainting a PTY cannot update it. */
 function applyRecord(cursor: RuntimeCursor, entry: any, sessionId: string): void {
@@ -67,6 +101,8 @@ export async function readCodexRuntime(sessionId: string | null | undefined): Pr
       const stats = await file.stat();
       let cursor = cursors.get(filePath);
       if (!cursor || cursor.inode !== stats.ino || stats.size < cursor.offset || (stats.size === cursor.offset && stats.mtimeMs !== cursor.mtime)) cursor=freshCursor();
+      paths.set(sessionId,filePath);
+      if(paths.size>256)paths.delete(paths.keys().next().value!);
       const changed=stats.size!==cursor.offset;
       if (changed) {
         const start = Math.max(cursor.offset,stats.size-MAX_READ);

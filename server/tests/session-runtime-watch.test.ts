@@ -1,7 +1,8 @@
+import {getDb} from '../src/db/index.js';
 import {readSessionExecutionState} from '../src/services/session-execution-state.js';
 import type {Session} from '../src/services/session-manager.js';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
-import {mkdtempSync,mkdirSync,writeFileSync,appendFileSync,rmSync} from 'fs';
+import {renameSync,mkdtempSync,mkdirSync,writeFileSync,appendFileSync,rmSync} from 'fs';
 import {tmpdir} from 'os';
 import {join} from 'path';
 import {watchSessionRuntime,stopSessionRuntimeWatches} from '../src/services/session-runtime-watch.js';
@@ -80,6 +81,31 @@ it('subscribes to native lifecycle before the rollout file exists and attaches w
   clearLiveCodexRuntime(native,'missing-file');writeFileSync(file,record('task_complete',5));
   await vi.waitFor(()=>expect(events.at(-1)?.runtime).toMatchObject({source:'codex_rollout',state:'idle'}),{timeout:1500,interval:20});
  }finally{clearLiveCodexRuntime(native,'missing-file');}
+});
+
+it('checks unchanged idle rollouts by metadata only, invalidating on append, replacement, deletion and conflicting bindings',async()=>{
+ const session={id:'s',status:'running',mode:'session',project_id:'p',agent_id:'codex',codex_session_id:native} as Session;
+ const read=()=>readSessionExecutionState(session,{runningOnly:true});
+ writeFileSync(file,record('task_complete',1));
+ const locate=vi.spyOn(promptContext,'findCodexRollout');
+ expect((await read()).state).toBe('idle');
+ locate.mockClear();
+ expect((await read()).state).toBe('idle');
+ expect(locate).not.toHaveBeenCalled();
+ appendFileSync(file,record('task_started',2));
+ expect((await read()).state).toBe('running');
+ vi.mocked(manager.getLiveWorkAgent).mockResolvedValue(null);
+ expect((await read()).state).toBe('unknown');
+ writeFileSync(file+'.new',record('task_complete',3));
+ renameSync(file+'.new',file);
+ expect((await read()).state).toBe('idle');
+ const db=getDb();
+ db.prepare("INSERT INTO sessions(id,task,status,mode,cli_type,codex_session_id,agent_environment_id) VALUES(?, 'Test','running','session','codex',?,?)")
+   .run('conflicting',native,'account:missing');
+ expect((await read()).state).toBe('unknown');
+ db.prepare("DELETE FROM sessions WHERE id='conflicting'").run();
+ rmSync(file);
+ expect((await read()).state).toBe('unknown');
 });
 
 it('reads a live execution without fetching history and returns to native verification after disconnect',async()=>{

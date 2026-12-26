@@ -17,6 +17,11 @@ import {statisticsFiles} from '../statistics-inventory.js';
 import type {HistoryExtension} from './history-compatibility.js';
 const MAX_BYTES=1024*1024*1024;
 const cached=new Map<string,{until:number;path:string;signature:string}>();
+/** A status check may reuse a still-valid mirror, but must never extend its lease. */
+export function currentAccountMirror(environmentId:string,nativeId:string) {
+ const item=cached.get(JSON.stringify([config.dbPath,environmentId,nativeId]));
+ return item && item.until>Date.now() ? item.path : undefined;
+}
 const pending=new Map<string,Promise<string|null>>();
 /** Drop a private history mirror after its source Codex rollout is deleted. */
 export async function forgetEnvironmentRollout(environmentId:string,nativeId:string):Promise<void> {

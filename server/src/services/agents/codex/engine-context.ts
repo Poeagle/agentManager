@@ -92,14 +92,18 @@ export function engineForProvider(provider?:string):CodexEngine {
  if(provider===native.provider)return native;
  throw Error(`模型服务 ${provider} 尚未接入独立引擎；请配置 provider engine，原会话已保留`);
 }
-export async function engineForThread(threadId:string):Promise<CodexEngine> {
+export function boundCodexEnvironment(threadId:string) {
  let ids:string[]=[];
  // A persisted NULL environment is the platform's native Engine, as shown by
  // the session selector and enforced by access checks. Never let a stale
  // thread cache silently redirect that session into a different account.
  try {ids=(getDb().prepare("SELECT DISTINCT COALESCE(agent_environment_id,'native') AS id FROM sessions WHERE native_session_id=? OR codex_session_id=?").all(threadId,threadId) as Array<{id:string}>).map(row=>row.id);}catch{/* File-only callers have no application database. */}
  if(ids.length>1)throw Error('会话同时绑定多个 Codex 环境，已拒绝猜测账号');
- if(ids.length===1)return ids[0]==='native'?defaultCodexEngine():(await import('./environments.js')).engineForEnvironment(ids[0],{history:true});
+ return ids[0] as string|undefined;
+}
+export async function engineForThread(threadId:string):Promise<CodexEngine> {
+ const id=boundCodexEnvironment(threadId);
+ if(id)return id==='native'?defaultCodexEngine():(await import('./environments.js')).engineForEnvironment(id,{history:true});
  const saved=threads.get(threadKey(threadId));if(saved?.environmentId)return (await import('./environments.js')).engineForEnvironment(saved.environmentId,{history:true});if(saved)return {...saved,...configuredCodexEngines().find(e=>e.provider===saved.provider)};
  loadPersistedRoutes();
  const persisted=persistedRoutes.get(threadId);
