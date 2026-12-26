@@ -817,7 +817,7 @@
   touch-action: pan-y pinch-zoom;
 }
 .phone-swipe-row > button {
-  translate: var(--reveal) 0;
+  translate: calc(-1 * var(--reveal)) 0;
 }
 @media (prefers-reduced-motion: no-preference) {
   .phone-swipe-row[data-moving='false'] > button {
@@ -826,7 +826,7 @@
 }
 .phone-home .phone-directory ul li > button.phone-row-delete {
   position: absolute;
-  inset: 0 auto 0 calc(-1 * var(--action-width));
+  inset: 0 calc(-1 * var(--action-width)) 0 auto;
   width: var(--action-width);
   padding: 0;
   justify-content: center;

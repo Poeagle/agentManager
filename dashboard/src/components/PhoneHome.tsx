@@ -287,7 +287,7 @@ export function PhoneHome({
     );
   const shown = projectGroups.filter(({ items }) => items.length);
   const renderRow = (row: Conversation, activeRow=false) => (
-    <PhoneRow key={row.key} row={row} readOnly={activeRow} open={revealed === row.key} reveal={setRevealed}
+    <PhoneRow key={row.key} row={row} open={revealed === row.key} reveal={setRevealed}
       pending={deletion.isPending} onDelete={session => deletion.mutate(session)}>
       <button
         aria-label={row.group + ' · ' + row.name + (row.unread ? '，' + row.unread + ' 条未读通知' : '')}
@@ -355,7 +355,7 @@ export function PhoneHome({
             </label>
             <button type="button" onClick={search}>全局搜索</button>
           </div>
-          {page === 'agents' && deletion.isError && (
+          {(page === 'agents' || page === 'active') && deletion.isError && (
             <div role="alert" className="phone-delete-error">
               <span>删除失败 · {deletion.error.message}</span>
               <button type="button" aria-label="关闭提示" onClick={() => deletion.reset()}><X size={16} /></button>
@@ -525,11 +525,10 @@ function ActiveAgents({rows,visible,term,loading,error,renderRow}:{
   </ul>;
 }
 
-const deleteWidth = 76;
+const deleteWidth = 60;
 
-function PhoneRow({ row, readOnly, open, reveal, pending, onDelete, children }: {
+function PhoneRow({ row, open, reveal, pending, onDelete, children }: {
   row: Conversation;
-  readOnly: boolean;
   open: boolean;
   reveal: (id: string | null) => void;
   pending: boolean;
@@ -551,10 +550,10 @@ function PhoneRow({ row, readOnly, open, reveal, pending, onDelete, children }: 
   const client = useQueryClient();
   useQuery({...phoneRuntime(client,signal), enabled:needsRuntime && inView});
 
-  const origin = useRef<{ x: number; y: number } | null>(null);
+  const origin = useRef<{ x: number; y: number; dragging: boolean } | null>(null);
   const [offset, setOffset] = useState<number | null>(null);
   const session = row.session;
-  if (readOnly || session?.my_access_level !== 'delete') return <li ref={rowRef} className="phone-agent-row">{children}</li>;
+  if (session?.my_access_level !== 'delete') return <li ref={rowRef} className="phone-agent-row">{children}</li>;
 
   const rest = open ? deleteWidth : 0;
   function cancel() {
@@ -567,33 +566,36 @@ function PhoneRow({ row, readOnly, open, reveal, pending, onDelete, children }: 
       onTouchStart={event => {
         if (event.touches.length !== 1 || pending) return cancel();
         const touch = event.touches[0];
-        origin.current = { x: touch.clientX, y: touch.clientY };
+        origin.current = { x: touch.clientX, y: touch.clientY, dragging: false };
       }}
       onTouchMove={event => {
         if (!origin.current || event.touches.length !== 1) return cancel();
         const dx = event.touches[0].clientX - origin.current.x;
         const dy = event.touches[0].clientY - origin.current.y;
-        if (offset === null) {
+        if (!origin.current.dragging) {
           if (Math.max(Math.abs(dx), Math.abs(dy)) < 8) return;
-          if (Math.abs(dx) < Math.abs(dy) * 1.4) return cancel();
+          if (Math.abs(dy) > Math.abs(dx) * 1.2) return cancel();
+          if (Math.abs(dx) < Math.abs(dy) * 1.2) return;
+          origin.current.dragging = true;
         }
-        setOffset(Math.max(0, Math.min(deleteWidth, rest + dx)));
+        setOffset(Math.max(0, Math.min(deleteWidth, rest - dx)));
       }}
       onTouchCancel={cancel}
       onTouchEnd={event => {
         const start = origin.current;
         const end = event.changedTouches[0];
-        if (offset !== null) {
+        if (start?.dragging && end) {
           if (event.cancelable) event.preventDefault();
-          reveal(offset >= deleteWidth / 2 ? row.key : null);
-        } else if (open && start && end && event.cancelable && !pending) {
+          reveal(rest + start.x - end.clientX >= deleteWidth / 2 ? row.key : null);
+        } else if (start && end && event.cancelable && !pending) {
           // Some browsers suppress the synthetic click right after a swipe. Only accept
           // a separate, stationary tap that starts and ends on the same exposed button.
           event.preventDefault();
-          const action = (event.target as Element).closest('.phone-row-delete');
-          if (Math.hypot(end.clientX - start.x, end.clientY - start.y) < 8) {
-            if (!action) reveal(null);
-            else if (action === document.elementFromPoint(end.clientX, end.clientY)) onDelete(session);
+          const button = (event.target as Element).closest('button');
+          if (button && Math.hypot(end.clientX - start.x, end.clientY - start.y) < 8 &&
+              button === document.elementFromPoint(end.clientX, end.clientY)?.closest('button')) {
+            if (!open || button.classList.contains('phone-row-delete')) button.click();
+            else reveal(null);
           }
         }
         cancel();
@@ -601,7 +603,7 @@ function PhoneRow({ row, readOnly, open, reveal, pending, onDelete, children }: 
       onKeyDown={event => {
         if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
           event.preventDefault();
-          reveal(event.key === 'ArrowRight' ? row.key : null);
+          reveal(event.key === 'ArrowLeft' ? row.key : null);
         }
       }}
       onClickCapture={event => {

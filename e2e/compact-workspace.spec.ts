@@ -1095,13 +1095,34 @@ test.describe('mobile workspace', () => {
     await page.screenshot({path:info.outputPath('agents.png')});
     await group.tap();
     await expect(children).toBeHidden();
+    async function drag(row:Locator, distance:number) {
+      await row.scrollIntoViewIfNeeded();
+      const box=(await row.boundingBox())!;
+      const y=box.y+box.height/2;
+      const swipe = touchScreen(page);
+      try {
+        await swipe.start([150,y]);
+        await swipe.move([150+distance/2,y]);
+        await swipe.move([150+distance,y]);
+        await swipe.end();
+      } finally { await swipe.detach(); }
+    }
     const activeTab=tabs.getByRole('button',{name:'活跃',exact:true});
     await activeTab.tap();
     const running=page.getByRole('list',{name:'运行中',exact:true});
     await expect(running.getByRole('button')).toHaveCount(2);
     await expect(page.getByRole('list',{name:'近 5 分钟'})).toContainText('版本计划');
     await page.screenshot({path:info.outputPath('active-agents.png')});
-    await running.getByRole('button',{name:'研发工作台 · 日志分析'}).tap();
+    const activeLog = running.getByRole('button',{name:'研发工作台 · 日志分析'});
+    const activeRemove = running.getByRole('button',{name:'删除 日志分析'});
+    await drag(activeLog, -96);
+    await expect(activeRemove).toBeInViewport({ratio:1,timeout:1800});
+    expect((await activeLog.locator('strong').boundingBox())!.x).toBeGreaterThanOrEqual(6);
+    await page.screenshot({path:info.outputPath('active-delete.png')});
+    await drag(activeLog, 96);
+    await expect(activeRemove).toBeHidden();
+    await expect.poll(async () => (await activeLog.boundingBox())!.x).toBe(0);
+    await activeLog.tap();
     await expect(page.getByRole('button',{name:'返回活跃'})).toBeAttached();
     await backFromChat(page);
     await expect(activeTab).toHaveAttribute('aria-current','page');
@@ -1394,38 +1415,33 @@ test.describe('mobile workspace', () => {
     const attempts:string[]=[];
     page.on('request',req=>{if(req.method()==='DELETE') attempts.push(new URL(req.url()).pathname);});
     const swipe=touchScreen(page);
-    async function drag(row:Locator, distance:number) {
-      await row.scrollIntoViewIfNeeded();
-      const box=(await row.boundingBox())!;
-      const y=box.y+box.height/2;
-      await swipe.start([150,y]);
-      await swipe.move([150+distance/2,y]);
-      await swipe.move([150+distance,y]);
-      await swipe.end();
-    }
     try {
-      await drag(children.getByRole('button',{name:/数据质量检查/}),105);
+      await drag(children.getByRole('button',{name:/数据质量检查/}),-105);
       await expect(children.getByRole('button',{name:/^删除 /})).toHaveCount(0);
-      await drag(target,20);
+      await drag(target,100);
       await expect(remove).toBeHidden();
-      await drag(target,105);
+      await drag(target,-20);
+      await expect(remove).toBeHidden();
+      await drag(target,-105);
       await expect(remove).toBeInViewport({ratio:1,timeout:1800});
+      expect((await target.locator('strong').boundingBox())!.x).toBeGreaterThanOrEqual(6);
       await page.screenshot({path:info.outputPath('phone-delete.png')});
       await target.tap();
       await expect(remove).toBeHidden();
       await expect(tabs).toBeVisible();
-      await drag(target,105);
+      await drag(target,-105);
       await expect(remove).toBeInViewport({ratio:1});
-      await drag(target,-100);
-      await expect(remove).toBeHidden();
-      await drag(firstChat,100);
-      await expect(children.getByRole('button',{name:'删除 版本计划'})).toBeVisible();
       await drag(target,100);
+      await expect(remove).toBeHidden();
+      await drag(firstChat,-100);
+      await expect(children.getByRole('button',{name:'删除 版本计划'})).toBeVisible();
+      await drag(target,-100);
       await expect(children.getByRole('button',{name:/^删除 /})).toHaveCount(1);
       await expect(remove).toBeInViewport({ratio:1});
       const action=(await remove.boundingBox())!;
       await swipe.start([action.x+30,action.y+24]);
-      await swipe.move([action.x+140,action.y+24]);
+      expect(action.x).toBeGreaterThan(200);
+      await swipe.move([action.x-80,action.y+24]);
       await swipe.end();
       await expect(remove).toBeInViewport({ratio:1});
       expect(attempts).toEqual([]);
@@ -1433,7 +1449,7 @@ test.describe('mobile workspace', () => {
       await remove.tap();
       await expect(page.getByRole('alert').filter({hasText:'没有删除权限'})).toBeVisible();
       await expect(target).toBeVisible();
-      await drag(target,110);
+      await drag(target,-110);
       const accepted=page.waitForResponse(res=>res.url().endsWith(path)&&res.status()===202);
       await remove.tap();
       await accepted;
