@@ -53,10 +53,10 @@ test('restores the brief-history card and current request after a reload',async(
   await expect(card.locator('.conversation-card-chevron')).toBeVisible();
   await expect(chat.getByText('继续新的工作',{exact:true})).toBeVisible();
   await expect(chat.getByText('上一轮需求',{exact:true})).toHaveCount(0);
-  const automaticTitle='系统提示词 · 其他';
+  const automaticTitle='系统提示词 · AGENTS.md';
   const context=chat.getByText('会话上下文',{exact:true});
   const panel=chat.getByRole('list',{name:'已注入的上下文'});
-  const automatic=panel.getByRole('button',{name:/^其他/});
+  const automatic=panel.getByRole('button',{name:/^AGENTS\.md/});
   await expect(context).toBeVisible();
   await context.click();
   await expect(automatic).toBeVisible();

@@ -295,8 +295,24 @@ describe('chat/raw terminal display',()=>{
     expect(context.closest('details')).not.toHaveAttribute('open');
     fireEvent.click(context);
     expect(context.closest('details')).toHaveAttribute('open');
-    fireEvent.click(await screen.findByRole('button',{name:/^其他/}));
-    expect(screen.getByRole('dialog',{name:'系统提示词 · 其他'})).toHaveTextContent('项目规则');
+    fireEvent.click(await screen.findByRole('button',{name:/^AGENTS\.md/}));
+    expect(screen.getByRole('dialog',{name:'系统提示词 · AGENTS.md'})).toHaveTextContent('项目规则');
+  });
+  it('counts the most recent recorded role once across the Agents tag rename and preserves both originals',async()=>{
+    const legacy='<octoally_channel_role>\n旧版角色\n</octoally_channel_role>';
+    const role='<agents_channel_role>\n平台直接查办\n</agents_channel_role>';
+    page.startup_context=[legacy,role].map((text,i)=>({id:'role-'+i,role:'user' as const,text,timestamp:null}));
+    mount();
+    fireEvent.click(await screen.findByText('会话上下文'));
+    const button=await screen.findByRole('button',{name:/^superAgent 提示词/});
+    expect(button).toHaveTextContent(Math.ceil(role.length/3)+' tokens');
+    fireEvent.click(button);
+    const dialog=screen.getByRole('dialog',{name:'系统提示词 · superAgent 提示词'});
+    expect(dialog).toHaveTextContent('平台直接查办');
+    expect(dialog).not.toHaveTextContent('旧版角色');
+    fireEvent.click(within(dialog).getByRole('button',{name:'关闭系统提示词 · superAgent 提示词'}));
+    fireEvent.click(screen.getByRole('button',{name:'启动原文'}));
+    expect(screen.getByRole('dialog',{name:'启动原文'}).querySelector('pre')?.textContent).toBe(legacy+'\n\n'+role);
   });
   it('counts unwrapped native prompts and retains the exact original for each source', async()=>{
     const native = '本机指令🌱';
@@ -341,7 +357,7 @@ describe('chat/raw terminal display',()=>{
     expect(buttons).toHaveLength(3);
     const estimates = [Math.ceil(platform.length/3),Math.ceil(environment.text.length/3)+Math.ceil(skills.length/3),Math.ceil(rules.length/3)];
     const total = estimates.reduce((sum,count)=>sum+count,0);
-    for (const [index,label] of ['平台','agent 自带','其他'].entries()) {
+    for (const [index,label] of ['平台','agent 自带','AGENTS.md'].entries()) {
       expect(buttons[index]).toHaveTextContent(label);
       expect(buttons[index]).toHaveTextContent(estimates[index]+' tokens');
       expect(buttons[index]).toHaveTextContent((estimates[index]*100/total).toFixed(1)+'%');

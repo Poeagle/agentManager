@@ -224,7 +224,7 @@ Platform agent identity: {}
     await header.press('Enter');
     await expect(panel).toBeVisible();
     await expect(panel.getByRole('button')).toHaveText([
-      /^平台约 [\d,]+ tokens[\d.]+%$/, /^agent 自带约 [\d,]+ tokens[\d.]+%$/, /^其他约 [\d,]+ tokens[\d.]+%$/,
+      /^平台约 [\d,]+ tokens[\d.]+%$/, /^agent 自带约 [\d,]+ tokens[\d.]+%$/, /^AGENTS\.md约 [\d,]+ tokens[\d.]+%$/,
     ]);
     const platformInfo = panel.getByRole('button',{name:/^平台/});
     await platformInfo.click();
@@ -293,8 +293,8 @@ Platform agent identity: {}
     await expect(environment.locator('pre')).toContainText('<permission_profile type="disabled">');
     await page.keyboard.press('Escape');
 
-    const rulesCard = panel.getByRole('button', { name: /^其他/ });
-    const dialog = page.getByRole('dialog', { name: '系统提示词 · 其他' });
+    const rulesCard = panel.getByRole('button', { name: /^AGENTS\.md/ });
+    const dialog = page.getByRole('dialog', { name: '系统提示词 · AGENTS.md' });
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 680 });
       expect((await header.boundingBox())!.height).toBeLessThanOrEqual(30);
@@ -305,7 +305,7 @@ Platform agent identity: {}
       await chat.locator('.session-chat-context-list').screenshot({path:testInfo.outputPath(`prompt-groups-${width}.png`)});
       await rulesCard.click();
       const dialogHeader=dialog.locator('header');
-      const title=dialogHeader.getByRole('heading',{name:'系统提示词 · 其他',exact:true});
+      const title=dialogHeader.getByRole('heading',{name:'系统提示词 · AGENTS.md',exact:true});
       const source=dialog.getByText('AGENTS.md · '+projectPath,{exact:true});
       const time=dialog.locator('time');
       const copy=dialogHeader.getByRole('button',{name:'复制原文'});

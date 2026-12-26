@@ -83,7 +83,7 @@ async function platformSkillContext(session: AgentSession, tabInstructions: stri
 
 function knowledgeNotice(heading: string, data: unknown) {
     const json = JSON.stringify(data).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
-    return `\n\n<octoally_knowledge>\n${heading}\n${json}\n</octoally_knowledge>`;
+    return `\n\n<agents_knowledge>\n${heading}\n${json}\n</agents_knowledge>`;
 }
 
 export async function knowledgeMemoryContext(projectId?: string | null, userId?: string, tabId?: string, canMaintainProject = false) {
@@ -141,7 +141,7 @@ export function channelRoleContext(session: AgentSession) {
     const channel = !session.project_id && session.id ? channelConversationForSession(session.id) : undefined;
     const role = channel ? superAgentPrompt(channel) : undefined;
     if (!channel || !role) return '';
-    return `<octoally_channel_role>\n${role.replace(/<\/?octoally_[a-z_]+>/gi, '')}\n</octoally_channel_role>`;
+    return `<agents_channel_role>\n${role.replace(/<\/?(?:agents|octoally)_[a-z_]+>/gi, '')}\n</agents_channel_role>`;
 }
 
 export async function sessionPlatformSkills(session: AgentSession, localEntries = false) {

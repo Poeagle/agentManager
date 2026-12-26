@@ -1754,7 +1754,7 @@ it('writes project and platform knowledge immediately and exposes the source age
   for (const id of ['dev-one', 'dev-two']) {
     const details = await sessionPlatformTools(manager.getSession(id)!);
     const instructions = details.platformSkillInstructions ?? details.platformToolInstructions;
-    expect(instructions).toContain('<octoally_platform_skills>');
+    expect(instructions).toContain('<agents_platform_skills>');
     expect(instructions).toContain('id: agent-docs,');
     expect(instructions).toContain('id: project-design,');
     expect(instructions).not.toContain('id: visualization-design,');
@@ -2324,7 +2324,7 @@ it.each([
   expect(context[instructions]).not.toContain(context.platformToolEnvironment!.AGENT_MANAGER_COLLABORATION_SESSION);
   expect(context[instructions === 'platformSkillInstructions' ? 'platformToolInstructions' : 'platformSkillInstructions']).toBeUndefined();
   const prompt = context[instructions]!;
-  const identityBlock = prompt.match(/<octoally_tab_identity>[\s\S]*?<\/octoally_tab_identity>/)?.[0] ?? '';
+  const identityBlock = prompt.match(/<agents_tab_identity>[\s\S]*?<\/agents_tab_identity>/)?.[0] ?? '';
   expect(identityBlock).toContain('绝对路径链接');
   expect(identityBlock.match(/^## .+$/gm)).toEqual(['## 重要记录', '## 任务结束前主动反思', '## 工作要求', '## 平台操作']);
   expect(identityBlock).toMatch(/交付前.*主动记录.*核对.*回执/);
@@ -2342,7 +2342,7 @@ it.each([
   expect(identityBlock).toContain('8–12 个这个领域专家会用的专业词，再重述需求');
   expect(identityBlock).toContain('完整覆盖且原读者可访问时归档冗余记忆');
   expect(identityBlock).toContain('memory.defer');
-  const memoryNotice = prompt.match(/<octoally_knowledge>\nLatest published shared memory titles[\s\S]*?<\/octoally_knowledge>/)?.[0];
+  const memoryNotice = prompt.match(/<agents_knowledge>\nLatest published shared memory titles[\s\S]*?<\/agents_knowledge>/)?.[0];
   expect(memoryNotice).toContain('then read the matching item_id, scope and owner_id if returned');
   expect(identityBlock).toContain('memory.purge');
   expect(await sessionPlatformTools({ ...session, mode: 'terminal' })).toEqual({});
@@ -2352,7 +2352,7 @@ it('discovers agent-docs from the platform Skill catalog without a second launch
   const context = await sessionPlatformTools(manager.getSession('dev-two')!);
   expect(context.platformToolInstructions).toBeUndefined();
   const catalog = context.platformSkillInstructions!;
-  expect(catalog).toMatch(/^<octoally_platform_skills>/);
+  expect(catalog).toMatch(/^<agents_platform_skills>/);
   expect(catalog).toContain('Available platform skills');
   expect(catalog).toMatch(/source: builtin, id: agent-docs, entry:/);
   expect(catalog).toMatch(/"agent-docs": "[^"\n]*Codex accounts[^"\n]*定时任务/);
@@ -2363,7 +2363,7 @@ it('discovers agent-docs from the platform Skill catalog without a second launch
   const skill = await readFile(path!, 'utf8');
   expect(skill).toMatch(/^name: project-design$/m);
   expect(catalog).not.toContain('scripts/workflow.py');
-  expect(catalog.match(/<octoally_tab_identity>/g)).toHaveLength(1);
+  expect(catalog.match(/<agents_tab_identity>/g)).toHaveLength(1);
   expect(catalog.match(/id: agent-docs, entry:/g)).toHaveLength(1);
   expect(catalog).not.toContain(context.platformToolEnvironment!.AGENT_MANAGER_COLLABORATION_SESSION);
 });
@@ -2390,7 +2390,7 @@ it('bounds Codex and Claude startup memory titles while keeping all entries sear
   const check = async (tabId: string, instructions: 'platformSkillInstructions' | 'platformToolInstructions',
     expectedTitles: string[], maintenance?: { active_count: number; threshold: number }) => {
     const context = await sessionPlatformTools(manager.getSession(tabId)!);
-    const notice = context[instructions]?.match(/<octoally_knowledge>\nLatest published shared memory titles[\s\S]*?<\/octoally_knowledge>/)?.[0];
+    const notice = context[instructions]?.match(/<agents_knowledge>\nLatest published shared memory titles[\s\S]*?<\/agents_knowledge>/)?.[0];
     expect(notice).toBeDefined();
     const catalog = JSON.parse(notice!.split('\n').at(-2)!);
     expect(catalog.project.length).toBeLessThanOrEqual(20);
@@ -2759,7 +2759,7 @@ it.each(['claude', 'codex'])('reads %s tab progress across entitled projects and
     available: true, generation: 'fixture', has_more: false, reset: false, statistics: [], metadata: null, cache_drops: [],
     messages: [
       { id: 'question', role: 'user', text: '检查项目 UI 的进展', timestamp: null },
-      { id: 'private-context', role: 'user', text: '<octoally_platform_skills>\ninternal\n</octoally_platform_skills>', timestamp: null },
+      { id: 'private-context', role: 'user', text: '<agents_platform_skills>\ninternal\n</agents_platform_skills>', timestamp: null },
       { id: 'progress', role: 'assistant', phase:'commentary', text: '正在验证列表和详情', timestamp: '2026-12-02T13:06:00.000Z' },
     ],
   });

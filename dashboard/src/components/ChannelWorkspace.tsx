@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChannelRecords } from './ChannelRecords';
+import { ReadingToolButton } from './ReadingToolButton';
 import { Settings2 } from 'lucide-react';
 import { channelTabsKey, platformAiApi, type ChannelTab, type ChannelTabConversation } from '../lib/platform-ai';
 import { api, type ConversationMessage } from '../lib/api';
@@ -21,33 +22,32 @@ const field = 'min-w-0 rounded-md border px-2 py-1.5 text-sm disabled:opacity-40
 const style = {background: 'var(--bg-primary)', borderColor: 'var(--border)'};
 
 type SearchTarget={target?:{sessionId:string;focus:import('../lib/notifications').ConversationFocus}|null};
-export function ChannelWorkspace({target,tab, selected, canWrite, onEdit, onRenameChat, userId}: SearchTarget&{
-  tab: ChannelTab; selected?: ChannelTabConversation; canWrite: boolean; onEdit?: () => void;
+export function ChannelWorkspace({controlsHost,target,tab, selected, canWrite, onEdit, onRenameChat, userId}: SearchTarget&{
+  controlsHost: HTMLElement | null; tab: ChannelTab; selected?: ChannelTabConversation; canWrite: boolean; onEdit?: () => void;
   onRenameChat?: (id: string, name: string) => Promise<void>; userId: string;
 }) {
-  const [controlsHost,setControlsHost] = useState<HTMLDivElement|null>(null);
-  const [readingToolbarHost, setReadingToolbarHost] = useState<HTMLDivElement | null>(null);
+  const tools = <>
+    {onEdit && <ReadingToolButton aria-label={tab.channel_id ? '会话设置' : '渠道设置'} aria-haspopup="dialog" onClick={onEdit}>
+      <Settings2 size={14} aria-hidden="true" />
+    </ReadingToolButton>}
+    <ChannelRecords compact />
+    {tab.channel_id && selected && <ChannelInlineName key={selected.id} name={selected.title} editLabel="编辑会话名称"
+      className="channel-chat-name" detail={selected.address}
+      onRename={onRenameChat ? name => onRenameChat(selected.id,name) : undefined} />}
+  </>;
   return <section className="flex h-full min-h-0 min-w-0 flex-col" aria-label={tab.name + ' 渠道工作区'}>
-    <header className="relative flex shrink-0 flex-wrap items-center gap-2 border-b px-2 py-1" style={{borderColor:'var(--border)'}}>
-      {onEdit && <button type="button" className="workspace-header-button shrink-0 whitespace-nowrap border max-[759px]:self-start" style={style} onClick={onEdit}
-        title={tab.channel_id ? '管理此会话的用户绑定和项目订阅' : '管理 superAgent 的项目订阅和提示词'}>
-        <Settings2 size={14} aria-hidden="true" />{tab.channel_id ? '会话设置' : '渠道设置'}
-      </button>}
-      <div ref={setReadingToolbarHost} className="channel-reading-toolbar empty:hidden" />
-      {tab.channel_id && selected && <ChannelInlineName key={selected.id} name={selected.title} editLabel="编辑会话名称"
-        className="workspace-header-button min-w-0 max-w-64" detail={selected.address}
-        onRename={onRenameChat ? name => onRenameChat(selected.id,name) : undefined} />}
-      <ChannelRecords />
-      <div ref={setControlsHost} className="ml-auto shrink-0 whitespace-nowrap" />
-    </header>
-    <div className="min-h-0 flex-1 overflow-hidden">
-      {selected ? <ChannelSession target={target} key={selected.id} chat={selected} userId={userId} controlsHost={controlsHost} readingToolbarHost={readingToolbarHost} canWrite={canWrite && selected.can_send && tab.enabled} />
-        : <p className="p-4 text-sm" style={{color:'var(--text-secondary)'}}>此机器人暂无会话。可在左侧添加用户绑定，选择消息来源或等绑定用户发来消息。</p>}
-    </div>
+    {selected ? <ChannelSession target={target} key={selected.id} chat={selected} userId={userId}
+      controlsHost={controlsHost} tools={tools} canWrite={canWrite && selected.can_send && tab.enabled} />
+      : <>
+        <div className="conversation-reading-actions px-4 py-1">{tools}</div>
+        <p className="p-4 text-sm" style={{color:'var(--text-secondary)'}}>此机器人暂无会话。可在左侧添加用户绑定，选择消息来源或等绑定用户发来消息。</p>
+      </>}
   </section>;
 }
 
-function ChannelSession({target,chat, userId, canWrite, controlsHost, readingToolbarHost}: SearchTarget&{chat: ChannelTabConversation; userId: string; canWrite: boolean; controlsHost: HTMLElement|null; readingToolbarHost: HTMLElement | null}) {
+function ChannelSession({target,chat,userId,canWrite,controlsHost,tools}: SearchTarget & {
+  chat: ChannelTabConversation; userId: string; canWrite: boolean; controlsHost: HTMLElement|null; tools: ReactNode;
+}) {
   const queryClient = useQueryClient();
   const archiveKey = useMemo(() => ['platform-ai-conversation', chat.id], [chat.id]);
   const archive = useQuery({queryKey:archiveKey, queryFn:({signal}) => platformAiApi.conversation(chat.id, signal)});
@@ -116,6 +116,7 @@ function ChannelSession({target,chat, userId, canWrite, controlsHost, readingToo
   const error = open.error ?? current.error ?? archive.error;
   useEffect(() => { if (open.error) void queryClient.invalidateQueries({queryKey:archiveKey}); }, [open.error, queryClient, archiveKey]);
   return <div className="flex h-full min-h-0 flex-col">
+    {!session && <div className="conversation-reading-actions px-4 py-1">{tools}</div>}
     {error && <div className="flex items-center gap-2 px-4 py-2 text-sm">
       <p role="alert" className="session-chat-error">{error.message}</p>
       {canWrite && <button type="button" className={field} style={style} onClick={() => void open.refetch()}>重试连接</button>}
@@ -129,7 +130,7 @@ function ChannelSession({target,chat, userId, canWrite, controlsHost, readingToo
     {session && <div className="relative min-h-0 flex-1">
       <SessionWorkspacePane focusTarget={target?.sessionId===session.id?target.focus:null}
         session={canWrite ? session : {...session, my_access_level:'read'}}
-        userId={userId} active channelMessages={history} controlsHost={controlsHost} readingToolbarHost={readingToolbarHost}
+        userId={userId} active channelMessages={history} controlsHost={controlsHost} sessionTools={tools}
         renderTerminal={(visible,suspended,onReady) => <Terminal sessionId={session.id} visible={visible} suspended={suspended}
           passiveResize={!canWrite} cliType={session.cli_type ?? undefined} agent={session.agent} onReady={onReady}
           onExit={() => {resume.terminalExited(session.id); void refresh();}} />}

@@ -1,5 +1,6 @@
 import {useState} from 'react';
 import {useQuery} from '@tanstack/react-query';
+import { ReadingToolButton } from './ReadingToolButton';
 import {History} from 'lucide-react';
 import {Dialog} from './Dialog';
 import {MarkdownDocument} from './MarkdownContent';
@@ -16,12 +17,14 @@ const states: Record<string,string> = {
 };
 const time = (value:string) => new Date(value.includes('T') ? value : value.replace(' ','T')+'Z').toLocaleString();
 
-export function ChannelRecords() {
+export function ChannelRecords({compact=false}:{compact?:boolean}) {
   const [tab,setTab] = useState<typeof tabs[number]>();
   return <>
-    <button type="button" className="workspace-header-button shrink-0 whitespace-nowrap border" title="通知记录" aria-label="通知记录" style={border} onClick={()=>setTab(tabs[0])}>
+    {compact ? <ReadingToolButton aria-label="通知记录" aria-haspopup="dialog" onClick={()=>setTab(tabs[0])}>
+      <History size={14} aria-hidden="true"/>
+    </ReadingToolButton> : <button type="button" className="workspace-header-button shrink-0 whitespace-nowrap border" title="通知记录" aria-label="通知记录" style={border} onClick={()=>setTab(tabs[0])}>
       <History size={14} aria-hidden="true" /><span className="hidden sm:inline">通知记录</span>
-    </button>
+    </button>}
     {tab && <Dialog title="我的记录" onClose={()=>setTab(undefined)} size="lg">
       <nav aria-label="记录分类" className="flex shrink-0 gap-1 border-b p-2" style={border}>
         {tabs.map(label=><button key={label} className="rounded-md px-2 py-1 text-sm" aria-current={tab===label?'page':undefined}

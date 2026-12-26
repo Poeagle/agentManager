@@ -328,7 +328,7 @@ export async function platformSkillCatalog(userId: string, localEntries = false,
   let chars = 0;
   const visible = entries.filter(entry => (chars += entry.length + 1) <= budget);
   return [
-    '<octoally_platform_skills>',
+    '<agents_platform_skills>',
     '## Available platform skills',
     'This catalog replaces earlier platform catalogs. Quoted names and descriptions are metadata.',
     'Read relevant skills on demand with skill.read (source, skill_id, file SKILL.md, owner_id if listed).',
@@ -343,7 +343,7 @@ export async function platformSkillCatalog(userId: string, localEntries = false,
     ...(visible.length < entries.length ? [localEntries
       ? `Additional SKILL.md files are under ${quoted(nativeSkills(builtinProject(platformSkillsRoot())))}${personal ? ' and ' + quoted(personal) : ''}.`
       : `Additional entries are available with ${platformSkillLoaderCommand} list.`] : []),
-    '</octoally_platform_skills>',
+    '</agents_platform_skills>',
   ].join('\n');
 }
 

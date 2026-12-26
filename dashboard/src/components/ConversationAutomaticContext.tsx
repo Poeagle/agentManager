@@ -107,28 +107,30 @@ export function ConversationAutomaticContext({message,context,copied,onCopy,proj
 
 const platformKinds = new Set([
   'platform_info', 'platform_skills', 'agent_docs', 'shared_resources', 'memory_titles',
-  'shared_skill_catalog', 'knowledge', 'channel_role',
+  'shared_skill_catalog', 'knowledge',
 ]);
 const nativeKinds = new Set(['system', 'skills', 'permissions', 'environment', 'agents', 'model', 'date', 'workspace']);
-const groupNames = ['平台', 'agent 自带', '其他'] as const;
+const groupNames = ['superAgent 提示词', '平台', 'agent 自带', 'AGENTS.md', '其他'] as const;
 type GroupName = typeof groupNames[number];
 type PromptSection = ContextEntry & { tokens: number };
 const formatTokens = (tokens: number) => `约 ${tokens.toLocaleString('zh-CN')} tokens`;
 
 function groupPrompts(entries: ContextEntry[]) {
   const groups = groupNames.map(name => ({name, sections: [] as PromptSection[], tokens: 0}));
-  const [platform, native, other] = groups;
+  const [role, platform, native, agentsFile, other] = groups;
   let total = 0;
   for (const entry of entries) {
     const kind = entry.context.kind;
-    const group = platformKinds.has(kind) ? platform : nativeKinds.has(kind) ? native : other;
+    const group = kind === 'channel_role' ? role
+      : kind === 'project_rules' && entry.context.source.startsWith('AGENTS.md') ? agentsFile
+      : platformKinds.has(kind) ? platform : nativeKinds.has(kind) ? native : other;
     // Match the context breakdown's character estimate. Display-only session metadata costs no prompt tokens.
     const tokens = entry.original ? Math.ceil(Array.from(entry.original).length / 3) : 0;
     group.sections.push({...entry, tokens});
     group.tokens += tokens;
     total += tokens;
   }
-  return { groups, total };
+  return { groups: groups.filter(group => group.sections.length), total };
 }
 
 function PromptContent({entry, ...location}: ContextLocation & {entry: PromptSection}) {
@@ -211,7 +213,7 @@ export function ConversationSessionContext({entries, records, status, ...locatio
         <ul aria-label="已注入的上下文">
           {groups.map(({name, sections, tokens}) => {
             const percentage = total ? tokens / total * 100 : 0;
-            return <li key={name}>
+            return <li key={name} className={name==='superAgent 提示词' ? 'prompt-role' : undefined}>
               <button type="button" disabled={!sections.length} aria-haspopup="dialog" onClick={() => setSelected(name)}>
                 <strong>{name}</strong>
                 {tokens ? <>

@@ -8,7 +8,7 @@ export function platformInstructionSections(body: string) {
   const sections = new Map<string, string[]>();
   let heading = '平台指令';
   const rules = body.replace(/^Platform (?:agent|tab) identity: .*\n?/, '')
-    .replace(/^<(octoally_(?:feedback|record)_guidance)>\n([\s\S]*?)\n<\/\1>$/gm, '$2');
+    .replace(/^<((?:agents|octoally)_(?:feedback|record)_guidance)>\n([\s\S]*?)\n<\/\1>$/gm, '$2');
   for (const line of rules.split('\n')) {
     if (!line.trim()) continue;
     if (line.startsWith('## ')) {

@@ -200,6 +200,8 @@ test('retires web dispatch, preserves records and runs a signed channel without 
     expect(engine.turns).toHaveLength(1);
     const originalThread = engine.turns[0].threadId;
     const context = readFileSync(join(process.cwd(),'.test-data/e2e/home/.codex/sessions','rollout-'+originalThread+'.jsonl'),'utf8');
+    expect(context).toContain('<agents_channel_role>');
+    expect(context).not.toContain('<octoally_');
     expect(context).toContain('平台已有信息或 API 能解决的事');
     expect(context).not.toContain('明确任务直接做');
     const usage = {input_tokens:850,output_tokens:50,total_tokens:900};
@@ -659,7 +661,14 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   let blockHistory = true;
   await page.route(url => /^\/api\/sessions\/[^/]+\/conversation$/.test(url.pathname) && url.searchParams.get('include_context') === 'true', route => blockHistory
     ? route.fulfill({status:503,json:{error:'模拟会话历史暂时不可用'}})
-    : route.continue());
+    : route.fetch().then(async response=>{
+        const body=await response.json();
+        body.startup_context=[
+          {id:'project',role:'user',timestamp:null,text:'# AGENTS.md instructions\n<INSTRUCTIONS>\n遵守工作目录约定\n</INSTRUCTIONS>'},
+          {id:'startup',role:'user',timestamp:null,text:'<agents_tab_identity>\n## 平台操作\n查询进度\n</agents_tab_identity>\n\n<agents_channel_role>\n## 职责\n直接查办平台事项\n</agents_channel_role>\n\n<environment_context>linux</environment_context>'},
+        ];
+        return route.fulfill({response,json:body});
+      }));
   await page.route('**/api/auth/me/daily-usage?*', route => route.fulfill({json:{
     estimated_credits:1260.23, estimated_credits_complete:true,
     usage:{
@@ -720,7 +729,10 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await chatName.press('Enter');
   const renamedChat = chatBranch.getByRole('button',{name:'研发企微群',exact:true});
   await expect(renamedChat).toHaveAttribute('aria-current','page');
-  const channelHeader = workspace.locator('header:has(> .channel-reading-toolbar)');
+  const displayMode = page.locator('.workspace-header').getByRole('group',{name:'会话显示方式'});
+  await expect(displayMode.getByRole('button',{name:'对话',exact:true})).toBeVisible();
+  await expect(workspace.getByRole('group',{name:'会话显示方式'})).toHaveCount(0);
+  const channelHeader = workspace.locator('.session-chat').filter({visible:true}).first();
   await expect(channelHeader).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   const currentMessage = workspace.getByText('仅研发群可见的消息',{exact:true});
   await expect(currentMessage).toBeVisible();
@@ -741,7 +753,17 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await expect(retryContext).toBeVisible();
   blockHistory = false;
   await retryContext.click();
-  await expect(workspace.getByRole('list',{name:'已注入的上下文'}).getByRole('button',{name:/^平台/})).toBeVisible();
+  const promptList=workspace.getByRole('list',{name:'已注入的上下文'});
+  await expect(promptList.getByRole('button',{name:/^平台/})).toBeVisible();
+  await expect(promptList.getByRole('button',{name:/^AGENTS/})).toBeVisible();
+  await page.screenshot({path:testInfo.outputPath('context-desktop.png')});
+  await promptList.getByRole('button',{name:/^superAgent 提示词/}).click();
+  const roleDialog=page.getByRole('dialog',{name:'系统提示词 · superAgent 提示词'});
+  await expect(roleDialog).toContainText('直接查办平台事项');
+  await expect(roleDialog).not.toContainText('查询进度');
+  await roleDialog.getByRole('button',{name:'本组原文'}).click();
+  await expect(roleDialog).toContainText('<agents_channel_role>');
+  await page.keyboard.press('Escape');
   const composer = workspace.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
   await composer.click();
   await expect(workspace.getByRole('list',{name:'已注入的上下文'})).toBeHidden();
@@ -755,8 +777,23 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   const userCard = workspace.locator('.session-chat-message.user .session-chat-body');
   await expect(userCard).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
   await expect(userCard.getByRole('button',{name:'查看消息全文'})).toBeVisible();
-  await expect(workspace.getByRole('group',{name:'会话显示方式'}).getByRole('button',{name:'对话',exact:true})).toBeVisible();
-  const displayMode = workspace.getByRole('group',{name:'会话显示方式'});
+  const icons = workspace.getByRole('group',{name:'对话阅读工具'});
+  const iconOrder = ['搜索对话','交付物索引','固定章节目录','任务跟踪','定时任务','会话设置','通知记录'];
+  const checkToolbar = async () => {
+    await expect(displayMode).toBeInViewport();
+    const tools = iconOrder.map(name=>icons.getByRole('button',{name,exact:true}));
+    const positions = [];
+    for (const tool of tools) {
+      await expect(tool).toBeInViewport();
+      await expect(tool).toHaveText('');
+      positions.push((await tool.boundingBox())!.x);
+    }
+    expect(positions).toEqual([...positions].sort((a,b)=>a-b));
+    expect((await displayMode.boundingBox())!.y).toBeLessThan((await icons.boundingBox())!.y);
+  };
+  await checkToolbar();
+  await icons.getByRole('button',{name:'通知记录'}).click();
+  await page.getByRole('button',{name:'关闭我的记录'}).click();
   const daily = workspace.getByRole('group',{name:'当前用户今日用量'});
   const estimatedCost = daily.getByText('50.41',{exact:true});
   const rounds = daily.getByText('2144 rounds | 1965 calls');
@@ -767,14 +804,17 @@ test('Channels has one persistent workspace per bot and can switch chats and add
     await page.setViewportSize({width,height:viewport.height});
     const row = await Promise.all([
       workspace.getByRole('button',{name:'会话设置'}), workspace.getByRole('button',{name:'搜索对话'}),
-      daily, contextSummary, workspace.getByRole('button',{name:/研发企微群/}), displayMode,
+      daily, contextSummary, workspace.getByRole('button',{name:/研发企微群/}),
     ].map(control => control.boundingBox()));
     const centers = row.map(box => box!.y + box!.height / 2);
     expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(3);
     expect((await estimatedCost.boundingBox())!.x + (await estimatedCost.boundingBox())!.width)
       .toBeLessThanOrEqual(row[3]!.x);
     expect(await daily.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
-    if (width === 1800) await expect(rounds).toBeInViewport({ratio:1});
+    if (width === 1800) {
+      await expect(rounds).toBeInViewport({ratio:1});
+      await page.screenshot({path:testInfo.outputPath('toolbar-desktop.png'),clip:{x:0,y:0,width,height:128}});
+    }
     else await expect(rounds).not.toBeInViewport({ratio:1});
   }
   await page.setViewportSize(viewport);
@@ -852,6 +892,8 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await renamedChat.click();
   await expect(sidebar).toBeHidden();
   await expect(channelHeader).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await checkToolbar();
+  await page.screenshot({path:testInfo.outputPath('toolbar-mobile.png')});
   const mobileScroll = workspace.locator('.session-chat-scroll');
   await expect(mobileScroll).toBeVisible();
   expect(await mobileScroll.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
@@ -861,7 +903,10 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   const scroll = workspace.locator('.session-chat-scroll');
   await expect(composer).toBeInViewport();
   await contextSummary.click();
-  await expect(workspace.getByRole('list',{name:'已注入的上下文'})).toBeVisible();
+  await expect(promptList).toBeVisible();
+  await expect(promptList.getByRole('button',{name:/^superAgent 提示词/})).toBeInViewport({ratio:1});
+  expect(await promptList.evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBe(true);
+  await page.screenshot({path:testInfo.outputPath('context-mobile.png')});
   await composer.click();
   await expect(workspace.getByRole('list',{name:'已注入的上下文'})).toBeHidden();
   await expect(composer).toBeFocused();
@@ -902,8 +947,8 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await expect(nav.getByRole('button',{name:'研发协调',exact:true})).toHaveAttribute('aria-current','page');
   await expect(nav.getByRole('button',{name:/研发协调 的会话/})).toHaveCount(0);
   const settingsButton = manager.getByRole('button',{name:'渠道设置'});
-  const [workspaceBounds, settingsBounds] = await Promise.all([manager.boundingBox(),settingsButton.boundingBox()]);
-  expect(settingsBounds!.x - workspaceBounds!.x).toBeLessThan(16);
+  await expect(manager.getByRole('group',{name:'对话阅读工具'}).getByRole('button',{name:'渠道设置'})).toBeVisible();
+  await expect(displayMode).toBeVisible();
   await expect(manager.getByText(/Luna Max Fast · 优先|使用 Codex Engine 默认模型/)).toHaveCount(0);
   await settingsButton.click();
   const settings = page.getByRole('dialog',{name:'渠道设置'});

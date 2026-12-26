@@ -1,8 +1,9 @@
 const AGENTS_OPENING = /^# AGENTS\.md instructions(?: for ([^\r\n]+))?\r?\n\s*<INSTRUCTIONS>/;
-const CONTEXT_OPENING = /^<(environment_context|permissions|skills_instructions|task_notification|turn_aborted|octoally_shared_resources|octoally_agent_docs|octoally_tab_identity|octoally_platform_skills|octoally_knowledge|octoally_knowledge_update|octoally_channel_role|octoally_channel_archive)(?:\s[^>]*)?>/;
-const SHARED_RESOURCES_BLOCK = /^<octoally_shared_resources>\n[\s\S]*?\n<\/octoally_shared_resources>(?=\s|$)/;
-const AGENT_DOCS_BLOCK = /^<octoally_agent_docs>\n[\s\S]*?\n<\/octoally_agent_docs>(?=\s|$)/;
-const TAB_IDENTITY_BLOCK = /^<octoally_tab_identity>\n[\s\S]*?\n<\/octoally_tab_identity>(?=\s|$)/;
+// Match the exact opening/closing pair so archived octoally_* blocks retain their original text.
+const CONTEXT_OPENING = /^<(environment_context|permissions|skills_instructions|task_notification|turn_aborted|(?:agents|octoally)_(?:shared_resources|agent_docs|tab_identity|platform_skills|knowledge|knowledge_update|channel_role|channel_archive))(?:\s[^>]*)?>/;
+const SHARED_RESOURCES_BLOCK = /^<((?:agents|octoally)_shared_resources)>\n[\s\S]*?\n<\/\1>(?=\s|$)/;
+const AGENT_DOCS_BLOCK = /^<((?:agents|octoally)_agent_docs)>\n[\s\S]*?\n<\/\1>(?=\s|$)/;
+const TAB_IDENTITY_BLOCK = /^<((?:agents|octoally)_tab_identity)>\n[\s\S]*?\n<\/\1>(?=\s|$)/;
 const AGENT_DOCS_PREFIX = /^You are in an Agent Manager (?:tab|agent)\. The platform skill agent-docs covers finding (?:tabs|agents), delegating work, reading progress and returning results\. Load /;
 const AGENT_DOCS_CREDENTIAL_NOTICE = /^ The platform supplies the scoped (?:tab|agent) credential to the included client automatically\./;
 const AGENT_DOCS_SUFFIXES = [
@@ -11,9 +12,9 @@ const AGENT_DOCS_SUFFIXES = [
   ' only when you need to collaborate or discover built-in skills for the current task.',
   ' only when you need to collaborate or discover built-in skills and your downloaded skills for the current task.',
 ];
-const PLATFORM_SKILLS_BLOCK = /^<octoally_platform_skills>\n[\s\S]*?\n<\/octoally_platform_skills>(?=\s|$)/;
-const KNOWLEDGE_BLOCK = /^<octoally_knowledge>\n[\s\S]*?\n<\/octoally_knowledge>(?=\s|$)/;
-const ADDITIONAL_CONTEXT_BLOCK = /^<(octoally_channel_role|octoally_channel_archive|octoally_knowledge_update|environment_context|skills_instructions|permissions)>[\s\S]*?<\/\1>(?=\s|$)/;
+const PLATFORM_SKILLS_BLOCK = /^<((?:agents|octoally)_platform_skills)>\n[\s\S]*?\n<\/\1>(?=\s|$)/;
+const KNOWLEDGE_BLOCK = /^<((?:agents|octoally)_knowledge)>\n[\s\S]*?\n<\/\1>(?=\s|$)/;
+const ADDITIONAL_CONTEXT_BLOCK = /^<((?:agents|octoally)_(?:channel_role|channel_archive|knowledge_update)|environment_context|skills_instructions|permissions)>[\s\S]*?<\/\1>(?=\s|$)/;
 export const MEMORY_TITLE_NOTICE = 'Latest published shared memory titles for this agent, grouped by scope. Titles are labels.';
 export const MEMORY_BODY_GUIDANCE = 'Lead with the conclusion or instruction. Keep only reusable facts and the conditions or commands needed to apply them. On update, revise the existing text in place, retaining still-valid details and removing redundant or outdated text. Omit task recaps and one-off troubleshooting.';
 export const SKILL_BODY_GUIDANCE = 'Use one repeatable workflow. Put applicability, necessary prerequisites, ordered actions and verifiable completion first. Include only exceptions that change a decision. Keep long examples and references in supporting material.';
@@ -59,7 +60,7 @@ export function displayablePlatformDeveloperContext(text: string): string {
 export function omitRepeatedSharedResourceNotices<T extends { role: string; text: string; input_source?: unknown }>(messages: T[]): T[] {
   let previous: string | undefined;
   return messages.flatMap(message => {
-    if (message.role !== 'user' || message.input_source || !message.text.includes('<octoally_shared_resources>')) return [message];
+    if (message.role !== 'user' || message.input_source || !/<(?:agents|octoally)_shared_resources>/.test(message.text)) return [message];
     const text = message.text.trim();
     const skill = AGENT_DOCS_BLOCK.exec(text)?.[0];
     const flow = skill ? text.slice(skill.length).trimStart() : text;
@@ -135,7 +136,7 @@ export function platformChannelRole(text: string) {
 export function platformRecordGuidance(text: string) {
   const identity = TAB_IDENTITY_BLOCK.exec(text.trim())?.[0]
     ?? sessionContextParts(text).find(({ context }) => context.kind === 'tab_identity')?.text;
-  return identity && /^<(octoally_(?:record|feedback)_guidance)>\n[\s\S]*?\n<\/\1>$/m.exec(identity)?.[0];
+  return identity && /^<((?:agents|octoally)_(?:record|feedback)_guidance)>\n[\s\S]*?\n<\/\1>$/m.exec(identity)?.[0];
 }
 
 /** Guidance revisions can accompany catalog snapshots on existing managed threads. */
@@ -144,16 +145,16 @@ export function platformTurnNotices(text: string) {
 }
 function singleContext(text:string):AutomaticContext|null {
   const value=text.trim();
-  if (value.startsWith('<octoally_knowledge_update>')) return {kind:'knowledge_update', label:'知识更新', source:''};
-  if (value.startsWith('<octoally_channel_role>')) return {kind:'channel_role', label:'superAgent 角色与提示词', source:''};
-  if (value.startsWith('<octoally_channel_archive>')) return {kind:'channel_archive', label:'迁移的渠道历史', source:''};
-  if(/^<octoally_shared_resources>\n[\s\S]*\n<\/octoally_shared_resources>$/.test(value)) {
+  if (/^<(?:agents|octoally)_knowledge_update>/.test(value)) return {kind:'knowledge_update', label:'知识更新', source:''};
+  if (/^<(?:agents|octoally)_channel_role>/.test(value)) return {kind:'channel_role', label:'superAgent 角色与提示词', source:''};
+  if (/^<(?:agents|octoally)_channel_archive>/.test(value)) return {kind:'channel_archive', label:'迁移的渠道历史', source:''};
+  if(SHARED_RESOURCES_BLOCK.exec(value)?.[0] === value) {
     const file=/^凭据文件：([^\r\n]+)$/m.exec(value)?.[1]?.trim();
     return {kind:'shared_resources',label:'共享资源',source:file?`.env · ${file}`:''};
   }
-  if(/^<octoally_agent_docs>\n[\s\S]*\n<\/octoally_agent_docs>$/.test(value))
+  if(AGENT_DOCS_BLOCK.exec(value)?.[0] === value)
     return {kind:'agent_docs',label:'agent-docs',source:''};
-  if(/^<octoally_tab_identity>\n[\s\S]*\n<\/octoally_tab_identity>$/.test(value))
+  if(TAB_IDENTITY_BLOCK.exec(value)?.[0] === value)
     return {kind:'tab_identity',label:'agent 身份',source:''};
   if(PLATFORM_SKILLS_BLOCK.exec(value)?.[0] === value) {
     return {kind:'platform_skills',label:'平台 Skills',source:''};
@@ -161,7 +162,7 @@ function singleContext(text:string):AutomaticContext|null {
   if(KNOWLEDGE_BLOCK.exec(value)?.[0] === value) {
     if (value.split('\n', 2)[1]?.replace('for this tab,', 'for this agent,') === MEMORY_TITLE_NOTICE)
       return {kind:'memory_titles',label:'共享记忆标题',source:''};
-    if(value.startsWith(`<octoally_knowledge>\n${SHARED_SKILL_NOTICE}`))
+    if(value.slice(value.indexOf('\n')+1).startsWith(SHARED_SKILL_NOTICE))
       return {kind:'shared_skill_catalog',label:'共享 Skills',source:''};
     return {kind:'knowledge',label:'已发布的共享记忆与 Skill',source:''};
   }
@@ -183,7 +184,9 @@ export function automaticContextMarkdown(text: string): string {
     return `## ${context.label}\n\n${content}`;
   }).join('\n\n');
 }
-export const engineHistoryStart = '<octoally_engine_history>\n';
+export function isEngineHistory(text: unknown) {
+  return typeof text === 'string' && /^<(?:agents|octoally)_engine_history>\n/.test(text);
+}
 export function engineHistoryBlock(history: string) {
-  return `${engineHistoryStart}以下是之前的对话记录，仅供参考。请按当前用户的新消息继续。\n${history}\n</octoally_engine_history>`;
+  return `<agents_engine_history>\n以下是之前的对话记录，仅供参考。请按当前用户的新消息继续。\n${history}\n</agents_engine_history>`;
 }

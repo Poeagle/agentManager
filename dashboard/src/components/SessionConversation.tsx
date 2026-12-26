@@ -216,7 +216,7 @@ export function SessionConversation({
   draftScope,
   channelMessages: channelReceipts,
   readingActions,
-  readingToolbarHost,
+  sessionTools,
   presentation="full",
 }: {
   session: Session;
@@ -241,7 +241,7 @@ export function SessionConversation({
   draftScope?:string;
   channelMessages?: ConversationMessage[];
   readingActions?: ReactNode;
-  readingToolbarHost?: HTMLElement | null;
+  sessionTools?: ReactNode;
   presentation?:"full"|"notification";
 }) {
   const compaction = useConversationCompaction(
@@ -2958,7 +2958,6 @@ export function SessionConversation({
             loadingOlder={older}
             onLoadOlder={loadOlder}
             onNavigate={navigate}
-            toolbarHost={readingToolbarHost}
             usage={active && canRead && !notificationView && userId !== "local" &&
               <DailyUserUsageLabel key={userId} userId={userId}/>}
             actions={active && canRead && !notificationView ? <>
@@ -2967,7 +2966,8 @@ export function SessionConversation({
                 canManage={canWrite} onNavigate={navigate} />
               {session.project_id&&session.created_by_user_id===userId&&canWrite&&!session.parent_session_id&&
                 <NoticeBell key={session.id} id={session.id} project={session.project_id}/>}
-            </> : readingActions}
+              {sessionTools}
+            </> : sessionTools ?? readingActions}
             context={active && canRead && (!notificationView || contextEntries.length > 0) &&
               <div className="conversation-session-info">
                 {!notificationView && userId !== "local" && (

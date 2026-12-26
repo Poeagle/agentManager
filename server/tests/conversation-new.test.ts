@@ -1122,7 +1122,7 @@ describe('environment replacement lifecycle',()=>{
   expect(await reloadCodexSessionById('new-test',{promoteForUser:owner})).toMatchObject({ok:true});
   expect(prepare).toHaveBeenCalledOnce();
   expect(prepare.mock.calls[0][0]).toMatchObject({nativeId:native,session:{mode:'session'},
-   platformToolInstructions:expect.stringContaining('<octoally_tab_identity>'),
+   platformToolInstructions:expect.stringContaining('<agents_tab_identity>'),
    platformToolEnvironment:{AGENT_MANAGER_COLLABORATION_SESSION:expect.any(String)}});
   expect(getSession('new-test')).toMatchObject({id:'new-test',mode:'session',native_session_id:native,status:'running',agent:{sessionHost:'managed'}});
  });
@@ -1328,9 +1328,9 @@ it.each(['quota', 'unsupported model'])('resumes the latest %s failure on a back
   expect(db.prepare('SELECT 1 FROM agent_queued_inputs').all()).toEqual([]);
   expect(existsSync(rollout(native))).toBe(true);
   expect(prepare).toHaveBeenCalledOnce();
-  expect(prepare.mock.calls[0][0].platformSkillInstructions).toContain('<octoally_platform_skills>');
+  expect(prepare.mock.calls[0][0].platformSkillInstructions).toContain('<agents_platform_skills>');
   expect(submitStreamingCodexInput).toHaveBeenCalledExactlyOnceWith(defaultFresh,expect.any(String),job.client_id,undefined,expect.any(Function),undefined,true,
-    expect.objectContaining({load:expect.any(Function),recordGuidance:expect.stringContaining('<octoally_record_guidance>')}),expect.any(Function),expect.any(Function),undefined);
+    expect.objectContaining({load:expect.any(Function),recordGuidance:expect.stringContaining('<agents_record_guidance>')}),expect.any(Function),expect.any(Function),undefined);
   expect((await previousTabConversations(sessionAgentContext(getSession('new-test')!)))?.rows.at(-1)?.kind).toBe('brief');
   expect(parseBriefContext(vi.mocked(submitStreamingCodexInput).mock.calls[0][1])).toMatchObject({
     context:{turns:[{input:'执行已排队的检查'}]},input:expect.stringContaining(reason==='quota'?'避免重复执行':'当前模型'),

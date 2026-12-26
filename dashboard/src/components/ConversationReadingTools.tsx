@@ -2,7 +2,6 @@ import { ReadingToolButton } from './ReadingToolButton';
 import {readableText} from '../lib/reading-index';
 import {ReadingDialog,type ReadingScope,type ReadingPanel} from './ReadingDialog';
 import {memo,useEffect,useId,useMemo,useRef,useState,type RefObject,type ReactNode} from 'react';
-import {createPortal} from 'react-dom';
 import {WorkTracking} from './WorkTracking';
 import {ListChecks,ChevronUp,FolderOpen,ListTree,Search} from 'lucide-react';
 
@@ -48,10 +47,10 @@ const readingPanels = {
   artifacts: { name: '交付物索引', action: '交付物索引', icon: FolderOpen },
   outline: { name: '章节目录', action: '固定章节目录', icon: ListTree },
 } as const;
-export function ConversationReadingWorkspace({ scope,enabled, active, messages, scroll, hasMore, loadingOlder, onLoadOlder, onNavigate, actions, usage, context, toolbarHost, children }: {
+export function ConversationReadingWorkspace({ scope,enabled, active, messages, scroll, hasMore, loadingOlder, onLoadOlder, onNavigate, actions, usage, context, children }: {
   scope?:ReadingScope;enabled: boolean; active: boolean; messages: ConversationMessage[]; scroll: RefObject<HTMLDivElement | null>;
   hasMore: boolean; loadingOlder: boolean; onLoadOlder: () => Promise<boolean | undefined>; onNavigate: () => void;
-  actions?: ReactNode; usage?: ReactNode; context?: ReactNode; toolbarHost?: HTMLElement | null; children: ReactNode;
+  actions?: ReactNode; usage?: ReactNode; context?: ReactNode; children: ReactNode;
 }) {
   const [panel, setPanel] = useState<ReadingPanel | null>(null);
   const [tracking,setTracking]=useState<string>();
@@ -121,8 +120,8 @@ export function ConversationReadingWorkspace({ scope,enabled, active, messages, 
     </div>;
 
   return <>
-    {toolbarHost === undefined ? toolbar : toolbarHost && active && createPortal(toolbar, toolbarHost)}
-    <div className="conversation-reading-layout" data-external-toolbar={toolbarHost ? '' : undefined}>
+    {toolbar}
+    <div className="conversation-reading-layout">
       <div className="conversation-reading-main">
         {children}
         {enabled && <ConversationNavigator messages={messages} scroll={scroll} active={active}

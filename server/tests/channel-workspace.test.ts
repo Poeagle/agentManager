@@ -653,7 +653,7 @@ describe('persistent channel workspace', () => {
     expect(instructions).not.toContain('明确任务直接做');
     const project=await sessionPlatformSkills(manager.getSession('s-channel')!);
     expect(project).toContain('明确任务直接做');
-    expect(project).not.toContain('<octoally_channel_role>');
+    expect(project).not.toMatch(/<(agents|octoally)_channel_role>/);
     const authorization='Bearer '+agentDocsLaunch(manager.getSession(session.id)!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION;
     const submit=vi.spyOn(getAgent('codex').input,'submit');
     const calls=[
@@ -698,6 +698,10 @@ describe('persistent channel workspace', () => {
     expect(instructions).toContain('只汇报已交付的结论');
     expect(instructions).toContain(join(directory,'tab-memory',session.id,'artifacts'));
     expect(instructions).toContain('你的角色是平台级 superAgent');
+    expect(instructions).toContain('<agents_channel_role>');
+    expect(instructions).toContain('<agents_tab_identity>');
+    expect(instructions).toContain('<agents_platform_skills>');
+    expect(instructions).not.toContain('<octoally_');
     expect(instructions).toContain('相应项目 agent')
     expect(instructions).toContain('结束当前轮');
     expect(instructions).toContain('平台已有信息或 API 能解决的事');

@@ -302,12 +302,12 @@ class ClaudeRuntime {
     const snapshot = notices === this.sentPlatformNotices ? '' : notices;
     if (!snapshot && !changes && !notice) return;
     const text = [
-      '<octoally_knowledge_update>',
+      '<agents_knowledge_update>',
       snapshot && 'Platform context update. This snapshot replaces the earlier shared memory and shared Skill catalogs. Read current entries before using saved knowledge.',
       snapshot,
       changes,
       notice?.text,
-      '</octoally_knowledge_update>',
+      '</agents_knowledge_update>',
     ].filter(Boolean).join('\n');
     const content = input.message.content;
     input.message.content = [

@@ -280,7 +280,7 @@ export const codexAdapter: AgentAdapter = {
             const {renderKnowledgeChanges} = await import('../../../shared/knowledge-notice.js');
             await inCodexThread(nativeId, async () => {
                 const { notifyStreamingKnowledge } = await import('./stream.js');
-                await notifyStreamingKnowledge(nativeId, `<octoally_knowledge_update>\n${renderKnowledgeChanges(update)}\n</octoally_knowledge_update>`);
+                await notifyStreamingKnowledge(nativeId, `<agents_knowledge_update>\n${renderKnowledgeChanges(update)}\n</agents_knowledge_update>`);
             });
         }, invalidatePlatformKnowledge: async context => {
             const nativeId = requireNative(context);

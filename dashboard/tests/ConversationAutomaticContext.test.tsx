@@ -1,7 +1,7 @@
 import {cleanup,render,screen,within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {afterEach,expect,it,vi} from 'vitest';
-import {ConversationAutomaticContext} from '../src/components/ConversationAutomaticContext';
+import {ConversationAutomaticContext, ConversationSessionContext} from '../src/components/ConversationAutomaticContext';
 afterEach(cleanup);
 it('opens the compaction summary in a centered dialog and restores focus',async()=>{
  const user=userEvent.setup(),copy=vi.fn(),message={id:'summary',role:'assistant' as const,text:'## Summary\n\n- **关键内容**',timestamp:null,presentation:'compaction_summary' as const,compaction:{before_tokens:141965,after_tokens:7212,duration_ms:2300}};
@@ -29,4 +29,22 @@ it('closes a dialog when its conversation becomes inactive and keeps it closed o
  const renderCard=(active:boolean)=><ConversationAutomaticContext active={active} message={message} context={{kind:'environment',label:'运行环境',source:''}} copied={false} onCopy={()=>{}} projectId={null} onNavigate={()=>{}}/>;
  const view=render(renderCard(true));await user.click(screen.getByRole('button',{name:/自动信息\s*运行环境/}));expect(screen.getByRole('dialog')).toBeVisible();
  view.rerender(renderCard(false));expect(screen.queryByRole('dialog')).toBeNull();view.rerender(renderCard(true));expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('separates the coordinator and AGENTS.md from common instructions without double counting',async()=>{
+ const user=userEvent.setup();
+ const entries=['platform_skills','channel_role','project_rules','environment'].map((kind,i)=>({
+   id:kind,role:'user' as const,timestamp:null,original:'abc'.repeat(i+1),text:'正文 '+kind,
+   context:{kind,label:kind,source:kind==='project_rules'?'AGENTS.md':''},
+ }));
+ render(<ConversationSessionContext entries={entries} projectId={null} onNavigate={()=>{}}/>);
+ await user.click(screen.getByText('会话上下文'));
+ const list=within(screen.getByRole('list',{name:'已注入的上下文'}));
+ expect(list.getAllByRole('button').map(b=>b.textContent)).toEqual([
+   'superAgent 提示词约 2 tokens20.0%','平台约 1 tokens10.0%','agent 自带约 4 tokens40.0%','AGENTS.md约 3 tokens30.0%',
+ ]);
+ await user.click(list.getByRole('button',{name:/superAgent/}));
+ const dialog=screen.getByRole('dialog');
+ expect(dialog).toHaveTextContent('正文 channel_role');
+ expect(dialog).not.toHaveTextContent('正文 platform_skills');
 });

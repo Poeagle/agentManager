@@ -1,6 +1,6 @@
 import { isRecord, contentText, textCollector } from '../history-text.js';
 
-const knowledgeUpdate = /^<octoally_knowledge_update>\n[\s\S]+\n<\/octoally_knowledge_update>$/;
+const knowledgeUpdate = /^<((?:agents|octoally)_knowledge_update)>\n[\s\S]+\n<\/\1>$/;
 
 export function claudeKnowledgeUpdate(content: unknown): string | undefined {
     if (Array.isArray(content) && content.length > 1) {

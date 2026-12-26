@@ -43,7 +43,7 @@ function launchText(row: LaunchRecord, kind: StartupKind) {
     if (!Array.isArray(sections) || !sections.every(section => typeof section === 'string')) return;
     // The SDK appends platform instructions in a separate block. The managed
     // snapshot already provides the public prefix, including its original tags.
-    return sections.filter(section => !section.includes('<octoally_')).join('\n\n');
+    return sections.filter(section => !/<(?:agents|octoally)_/.test(section)).join('\n\n');
   }
   const rendered = row.rendered;
   if (!Array.isArray(rendered) || !rendered.every(part => typeof part?.content === 'string')) return;

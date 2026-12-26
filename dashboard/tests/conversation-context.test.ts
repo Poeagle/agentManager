@@ -199,3 +199,11 @@ it('separates owner preference summaries from titles and escapes embedded Markdo
   expect(result).toContain('安全规则');
   expect(result).not.toContain('13');
 });
+
+it('reads the Agents role alongside older startup blocks without rewriting user text',()=>{
+ const old='<octoally_channel_role>\n旧职责\n</octoally_channel_role>';
+ const role='<agents_channel_role>\n管理 octoally_project\n</agents_channel_role>';
+ for(const text of [old,role]) expect(automaticConversationContext(text)?.kind).toBe('channel_role');
+ expect(automaticContextMarkdown(old+'\n\n'+role)).toContain('管理 octoally_project');
+ expect(automaticConversationContext('<agents_channel_role>角色</octoally_channel_role>')).toBeNull();
+});

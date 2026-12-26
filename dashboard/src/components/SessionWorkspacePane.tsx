@@ -11,13 +11,13 @@ import { isSessionEnded } from '../lib/session-signal-model';
 
 const WorkspaceConversation = memo(SessionConversation);
 
-export function SessionWorkspacePane({session,userId,active,renderTerminal,onResume,onRecoverOnOpen,onNewConversation,onClose,resuming,resumeFailed,controlsHost,readingToolbarHost,shareAction,projectPath,onOpenFile,focusTarget,channelMessages}: {
+export function SessionWorkspacePane({session,userId,active,renderTerminal,onResume,onRecoverOnOpen,onNewConversation,onClose,resuming,resumeFailed,controlsHost,sessionTools,shareAction,projectPath,onOpenFile,focusTarget,channelMessages}: {
   session:Session;userId:string;active:boolean;
   renderTerminal:(visible:boolean,suspend:boolean,onReady:()=>void)=>ReactNode;
   onResume?:()=>void;onNewConversation?:(preference?:import('../lib/api').AgentModelPreference,expectedNativeId?:string,environmentId?:string,brief?:boolean,preparationMs?:number)=>Promise<string|void>;onClose?:()=>void;resuming?:boolean;resumeFailed?:boolean;
   onRecoverOnOpen?:(id:string,nativeId:string)=>Promise<unknown>;
   controlsHost?:HTMLElement|null;
-  readingToolbarHost?: HTMLElement | null;
+  sessionTools?: ReactNode;
   shareAction?:ReactNode;
   projectPath?:string;onOpenFile?:(path:string)=>void;
   focusTarget?:ConversationFocus|null;
@@ -98,13 +98,14 @@ export function SessionWorkspacePane({session,userId,active,renderTerminal,onRes
   </div>;
   return <div className="session-pane">
     {controlsHost ? active && createPortal(controls,controlsHost) : controlsHost===undefined && <div className="session-pane-inline-controls">{controls}</div>}
+    {(raw || !canChat) && sessionTools && <div className="conversation-reading-actions px-4 py-1">{sessionTools}</div>}
     {switchError && <p role="alert" className="session-pane-warning">{switchError}</p>}
     <div className="session-pane-content">
       <div className="absolute inset-0" style={{visibility:active&&raw?'visible':'hidden',pointerEvents:active&&raw?'auto':'none'}} aria-hidden={!raw}>
         {terminalAvailable&&(managed?raw:!ended||openedRaw||raw) && renderTerminal(active&&raw,!raw&&ready,terminalReady)}
       </div>
       {canChat && <div className="absolute inset-0" style={{display:raw?'none':'block'}}><WorkspaceConversation session={session} userId={userId} projectPath={projectPath} onOpenFile={onOpenFile} active={active&&!raw} onRaw={showRaw} onResume={onResume && resume} onNewConversation={onNewConversation && replace} onClose={onClose && close} resuming={resuming} resumeFailed={resumeFailed} focusTarget={focusTarget} channelMessages={channelMessages}
-        readingActions={raw ? undefined : shareAction} readingToolbarHost={readingToolbarHost}/></div>}
+        readingActions={raw ? undefined : shareAction} sessionTools={sessionTools}/></div>}
     </div>
   </div>;
 }
