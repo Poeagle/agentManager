@@ -1193,7 +1193,10 @@ test.describe('mobile workspace', () => {
       await expect(tokens).toHaveCSS('font-size', '12px');
       expect((await daily.boundingBox())!.width).toBeLessThan(width * 0.4);
       const amount = daily.getByText('229.95',{exact:true});
-      await expect(amount).toHaveCSS('font-weight','700');
+      for (const value of [projects.locator('strong'), agents.locator('strong'), tokens, amount,
+        daily.getByText('10.61%'), notices.locator('b')]) {
+        await expect(value).toHaveCSS('font-weight','400',{timeout:1800});
+      }
       await expect(daily.getByText('10.61%')).toBeInViewport({ratio:1});
       for (const field of [remaining,tokens,amount]) {
         await expect(field).toBeInViewport({ratio:1});
