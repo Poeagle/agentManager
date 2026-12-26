@@ -20,41 +20,111 @@
 .project-open-error {margin:8px 0 0;color:var(--error);font-size:12px;}
 .project-open-footer {display:flex;justify-content:flex-end;gap:8px;margin-top:22px;padding-top:14px;border-top:1px solid var(--border);}
 
-.project-open-form[data-phone-create] :is(.project-open-mode, .project-open-environment) {
-  display:grid;
-  grid-template-columns:66px minmax(0,1fr);
-  gap:8px;
-  margin:0 0 12px;
-  align-items:center;
-}
-.project-open-form[data-phone-create] .project-open-environment > :not(label,.project-open-environment-controls) {
-  grid-column:1/-1;
-}
-.project-open-form[data-phone-create] .project-open-environment-label {margin:0;}
-.project-open-form[data-phone-create] .project-open-hint {display:none;}
-.project-open-form[data-phone-create] :is(select,input[type=text],textarea) {
-  font-size:16px;
-  width:100%;
-  min-width:0;
-  height:42px;
-  border-radius:10px;
-  border:1px solid var(--border);
-  padding-left:10px;
-  background:var(--bg-primary);
-}
-.project-open-form[data-phone-create] .project-open-preflight {padding:0 8px;}
-.project-open-form[data-phone-create] .project-open-footer {margin-top:14px;}
-.project-open-form[data-phone-create] .project-open-footer button {min-height:42px;flex:1;justify-content:center;}
 .dialog-backdrop:has(> .phone-create-dialog) {
   inset:var(--phone-top,0px) auto auto var(--phone-left,0px);
   width:var(--phone-width,100%);
   height:var(--phone-height,100dvh);
   padding-block:max(8px,calc(env(safe-area-inset-top) - var(--phone-top,0px))) 8px;
 }
-.phone-create-dialog textarea {resize:none;overflow:auto;padding:8px 10px;line-height:24px;}
-.phone-create-dialog:has(textarea:focus,input[type=text]:focus) {
-  > header {padding-block:8px;}
-  > header + div {padding-bottom:8px;}
-  .project-open-form[data-phone-create] :is(.project-open-mode, .project-open-environment) {margin-bottom:6px;}
-  .project-open-form[data-phone-create] .project-open-footer {margin-top:6px;padding-top:6px;}
+[data-dialog-frame].phone-create-dialog {
+  max-width:336px;
+  > header {display:grid;grid-template-columns:54px minmax(0,1fr) 54px;gap:4px;padding:5px 12px;}
+  > header + div {padding:0 16px 5px;}
+  > header > button:last-child {
+    order:-1;
+    width:44px;
+    height:44px;
+    margin-left:-8px;
+    background:transparent;
+    color:var(--text-secondary);
+    svg {width:18px;height:18px;}
+  }
+}
+.phone-create-title {
+  min-width:0;
+  font-size:15px;
+  font-weight:500;
+  line-height:20px;
+  text-align:center;
+  small {
+    display:block;
+    overflow:hidden;
+    white-space:nowrap;
+    text-overflow:ellipsis;
+    color:var(--text-secondary);
+    font-size:12px;
+    font-weight:400;
+    line-height:16px;
+  }
+}
+.phone-create-confirm {
+  display:grid;
+  place-items:center;
+  min-height:44px;
+  position:relative;
+  isolation:isolate;
+  color:white;
+  font-size:14px;
+  &::before {content:"";position:absolute;inset:6px 0;z-index:-1;background:var(--accent);border-radius:20px;}
+  &:disabled {opacity:.55;}
+  &:active:not(:disabled) {opacity:.8;}
+}
+.project-open-form[data-phone-create] {
+  .project-open-mode, .project-open-environment {
+    display:grid;
+    grid-template-columns:42px minmax(0,1fr);
+    column-gap:8px;
+    align-items:center;
+    margin:0;
+    border-bottom:1px solid var(--border);
+  }
+  .project-open-mode label, .project-open-environment-label {
+    color:var(--text-secondary);
+    font-size:14px;
+    font-weight:400;
+    margin:0;
+  }
+  .project-open-environment > :not(label,.project-open-environment-controls) {grid-column:1/-1;}
+  .project-open-hint {display:none;}
+  :is(select,input[type=text],textarea) {
+    font-size:16px;
+    width:100%;
+    min-width:0;
+    height:42px;
+    padding:9px 0;
+    line-height:24px;
+    border:none;
+    border-radius:0;
+    resize:none;
+    background:transparent;
+    color:var(--text-primary);
+    &:focus-visible {outline:none;box-shadow:inset 0 -2px var(--accent-ink);}
+  }
+  select {padding-right:22px;text-overflow:ellipsis;}
+  .project-open-select-wrap svg {right:0;}
+  .project-open-preflight {
+    border:0;
+    background:transparent;
+    color:var(--accent-ink);
+    padding:0 0 0 8px;
+  }
+  .phone-create-memory {
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    min-height:44px;
+    font-size:14px;
+    input {
+      appearance:none;
+      margin:0;
+      width:38px;
+      height:23px;
+      background:var(--text-secondary);
+      border-radius:20px;
+      cursor:pointer;
+      &:checked {background:var(--accent);}
+      &::before {content:"";display:block;width:19px;height:19px;margin:2px;background:white;border-radius:50%;}
+      &:checked::before {transform:translateX(15px);}
+    }
+  }
 }

@@ -107,8 +107,8 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
     }}
     renderOptions={(mode, cli) => mode === 'session' && <>
       {phone && <div className="project-open-mode">
-        <label htmlFor="phone-agent-name">agent 名称</label>
-        <textarea ref={nameField} id="phone-agent-name" rows={1} wrap="off" maxLength={120}
+        <label htmlFor="phone-agent-name">名称</label>
+        <textarea ref={nameField} id="phone-agent-name" aria-label="agent 名称" rows={1} wrap="off" maxLength={120}
           inputMode="text" enterKeyHint="done" autoCorrect="on" placeholder="留空自动命名"
           onBlur={()=>{composing.current=false;}}
           onCompositionStart={()=>{composing.current=true;}}
@@ -123,8 +123,12 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
         : cli === 'claude' ? <ClaudeCreateEnvironment phone={!!phone} onChange={chooseEnvironment} onReady={markEnvironmentReady} /> : null}
       {phone && cli && environmentId && environmentReady && <LaunchModel key={cli+':'+environmentId}
         phone={phone} projectId={project.id} cli={cli} account={environmentId} value={model} onChange={setModel}/>}
-      <label className="flex items-center gap-2 text-sm">
-        使用个人记忆与 Skill<StatusToggle aria-label="使用个人记忆与 Skill" checked={allowPrivateKnowledge} onChange={event => setAllowPrivateKnowledge(event.target.checked)} /></label>
+      {phone ? <label className="phone-create-memory">
+        个人记忆与 Skill
+        <input type="checkbox" aria-label="使用个人记忆与 Skill" checked={allowPrivateKnowledge}
+          onChange={event=>setAllowPrivateKnowledge(event.target.checked)} />
+      </label> : <label className="flex items-center gap-2 text-sm">
+        使用个人记忆与 Skill<StatusToggle aria-label="使用个人记忆与 Skill" checked={allowPrivateKnowledge} onChange={event => setAllowPrivateKnowledge(event.target.checked)} /></label>}
     </>}
     isChoiceReady={(mode,cli)=>
       mode!=='session'||(cli!=='codex'&&cli!=='claude')||environmentReady}

@@ -1534,6 +1534,16 @@ test.describe('mobile workspace', () => {
       await ime.send('Input.insertText',{text:'计划'});
       await expect(nameField).toHaveValue('本周计划');
       await page.screenshot({path:info.outputPath('create-ime.png')});
+      const dialogBox=(await create.boundingBox())!;
+      const actionBox=(await create.getByRole('button',{name:'新建 agent',exact:true}).boundingBox())!;
+      expect(dialogBox.height).toBeLessThanOrEqual(280);
+      expect(actionBox.y-dialogBox.y).toBeLessThan(15);
+      expect(actionBox.height).toBeGreaterThanOrEqual(42);
+      expect(await create.locator('form').evaluate(el=>el.parentElement!.scrollHeight-el.parentElement!.clientHeight)).toBe(0);
+      await page.evaluate(()=>document.documentElement.setAttribute('data-theme','light'));
+      await page.setViewportSize({width:393,height:852});
+      await page.screenshot({path:info.outputPath('create-light.png')});
+      expect((await create.boundingBox())!.width).toBeLessThanOrEqual(336);
       await nameField.press('Enter');
       await expect(create).toBeVisible();
       await expect(nameField).toHaveValue('本周计划');
@@ -1546,6 +1556,12 @@ test.describe('mobile workspace', () => {
         viewport.dispatchEvent(new Event('resize'));
       });
     }
+    const memory=create.getByRole('checkbox',{name:'使用个人记忆与 Skill'});
+    await expect(memory).toBeChecked();
+    await memory.tap();
+    await expect(memory).not.toBeChecked();
+    await memory.tap();
+    await expect(memory).toBeChecked();
     await create.getByLabel('模型').selectOption('sample-high');
     const confirm=create.getByRole('button',{name:'新建 agent',exact:true});
     await expect(confirm).toBeInViewport({ratio:1});
