@@ -255,6 +255,10 @@ async function shutdown(exitCode = 0): Promise<void> {
       }, {once:true});
     })]);
   }
+  const started = performance.now();
+  let phase = 'stop background tasks';
+  const slowShutdown = setTimeout(() => console.warn('Shutdown still waiting for', phase), 2000);
+  slowShutdown.unref();
   const forceExit = setTimeout(() => process.exit(exitCode || 1), 5000);
   forceExit.unref();
 
@@ -272,16 +276,21 @@ async function shutdown(exitCode = 0): Promise<void> {
   try { await Promise.all([stopAccountUsage(),stopUsageReports(),stopEngineBalance(),stopModelPricing(),stopProviderBillingSync()]); } catch (error) { recordFailure('scheduler stop', error); }
   try { killAllSessions(); } catch (error) { recordFailure('session detach', error); }
   try { detachManagedAgents();for(const descriptor of agentDescriptors())await getAgent(descriptor.id).quota.shutdown?.(); } catch (error) { recordFailure('quota reader stop', error); }
+  phase = 'server connections and close hooks';
   if (closeServer) await closeServer;
+  phase = 'workers and identity recovery';
   try { await stopSessionStatistics(); } catch (error) { recordFailure('session statistics stop', error); }
   await backgroundIdentityRecovery;
   try { await stopHistoryReads?.(); } catch (error) { recordFailure('history reader stop', error); }
   try { await stopUsageQueries?.(); } catch (error) { recordFailure('usage reader stop', error); }
   try { await stopWalCheckpoint?.(); } catch (error) { recordFailure('WAL checkpoint worker stop', error); }
+  phase = 'database checkpoint';
   try { getDb().pragma('wal_checkpoint(TRUNCATE)'); } catch (error) { recordFailure('database checkpoint', error); }
   try { closeDb(); } catch (error) { recordFailure('database close', error); }
 
+  clearTimeout(slowShutdown);
   clearTimeout(forceExit);
+  console.log('Shutdown cleanup completed in', Math.round(performance.now() - started), 'ms');
   process.exit(exitCode);
 }
 

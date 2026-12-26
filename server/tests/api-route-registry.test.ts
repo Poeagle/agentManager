@@ -194,3 +194,35 @@ it('closes active sockets and removes the API upgrade listener on shutdown',asyn
   await app.close();
  }
 });
+
+it('finishes shutdown even when a connected peer never answers the close handshake',async()=>{
+  const app=Fastify();
+  await registerApiWebsocket(app);
+  app.get('/fixture',{websocket:true},()=>{});
+  const address=await app.listen({host:'127.0.0.1',port:0});
+  const url=address.replace(/^http:/,'ws:')+'/fixture';
+  const stalled=new WebSocket(url), active=new WebSocket(url);
+  let timeout:NodeJS.Timeout|undefined;
+  let closing:Promise<void>|undefined;
+  try {
+    await Promise.all([once(stalled,'open'),once(active,'open')]);
+    stalled.pause();
+    const normal=once(active,'close');
+    closing=app.close();
+    await Promise.race([
+      Promise.all([closing,normal]),
+      new Promise<never>((_,reject)=>{
+        timeout=setTimeout(()=>reject(Error('Unresponsive peer prevented shutdown')),2000);
+      }),
+    ]);
+    expect((await normal)[0]).not.toBe(1006);
+    expect(app.websocketServer.clients.size).toBe(0);
+    expect(app.server.listenerCount('upgrade')).toBe(0);
+  } finally {
+    clearTimeout(timeout);
+    stalled.resume();
+    stalled.terminate();
+    active.terminate();
+    await (closing??app.close());
+  }
+});

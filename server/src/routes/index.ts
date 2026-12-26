@@ -40,7 +40,18 @@ export async function registerApiWebsocket(app: FastifyInstance): Promise<void> 
         app.server.removeListener('upgrade', listener as Parameters<typeof app.server.removeListener>[1]);
       }
       for (const client of app.websocketServer.clients) client.close();
-      app.websocketServer.close(done);
+      // Only during shutdown. A suspended peer may never read the close
+      // frame. Leave time for the remaining hooks before the 5s dev restart.
+      const deadline = setTimeout(() => {
+        const remaining = app.websocketServer.clients;
+        if (remaining.size) app.log.warn({ count: remaining.size }, 'Closing unresponsive WebSocket peers during shutdown');
+        for (const client of remaining) client.terminate();
+      }, 500);
+      deadline.unref();
+      app.websocketServer.close(error => {
+        clearTimeout(deadline);
+        done(error);
+      });
     },
   });
   websocketListeners.push(...app.server.listeners('upgrade').filter(listener => !existingListeners.includes(listener)));
