@@ -1,5 +1,5 @@
 import { dreamCommand } from './dream-inputs.js';
-import { feedbackClueFields, feedbackFilters, feedbackId, feedbackWriteFields } from './agent-feedback.js';
+import { feedbackClueFields, feedbackFilters, feedbackId, feedbackWriteFields } from './agent-feedback-inputs.js';
 import { isProjectKnowledge } from '../services/shared-knowledge.js';
 import type { FastifyInstance } from 'fastify';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
