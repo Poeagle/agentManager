@@ -1,6 +1,6 @@
 import { useTouchPhone } from '../lib/phone-workspace';
 import { memo, useState, type ComponentProps, type ReactNode } from 'react';
-import { AlertTriangle, CalendarClock, Check, ChevronDown, ChevronRight, Clock3, Copy, FileText, Loader2, MessagesSquare, Quote, RotateCw, TerminalSquare } from 'lucide-react';
+import { AlertTriangle, CalendarClock, Check, ChevronDown, ChevronRight, Clock3, Copy, FileText, Loader2, MessagesSquare, Quote, RotateCw, TerminalSquare, UserRound } from 'lucide-react';
 import type { QuotaHandoffProgress } from '../../../server/src/shared/quota-handoff-progress';
 import type { AgentDescriptor } from '../lib/agents';
 import type { ConversationMessage } from '../lib/api';
@@ -614,6 +614,9 @@ export const ConversationBubble = memo(function ConversationBubble({
         ? agentHeading
         : undefined}
       bodyClass={message.role==='user' && !phone ? 'session-chat-body session-chat-body--card' : undefined}>
+        {phone && <span className="phone-message-avatar" role="img" aria-label={message.role === 'user' ? '我' : 'Agent'}>
+          {message.role === 'user' ? <UserRound size={20}/> : <AgentIcon session={{agent}} className="size-5"/>}
+        </span>}
         {steps && <ProgressMarker agent={agent} number={stepCount}/>}
         {steps && showStatistics && !streaming && !message.streaming &&
           <FinalStepMetadata message={message} previousStep={steps.previousStep}/>}

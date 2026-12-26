@@ -345,8 +345,8 @@
   flex-direction: column;
   min-width: 0;
   border-radius: 23px;
-  padding: 10px 8px 6px;
-  gap: 4px;
+  padding: 8px 8px 2px;
+  gap: 0;
   background: var(--bg-secondary);
   box-shadow: none;
 }
@@ -364,21 +364,44 @@
   flex-wrap: nowrap;
 }
 .workspace-root[data-handset='true'] .session-chat-input-tools > .session-chat-attach {
-  width: 44px;
-  height: 44px;
   color: var(--text-primary);
-  background: var(--bg-tertiary);
+  background-color: var(--bg-tertiary);
 }
 .workspace-root[data-handset='true'] .session-chat-input-tools .session-chat-send-actions {
-  gap: 7px;
+  gap: 0;
   min-width: 0;
 }
-.workspace-root[data-handset='true'] .session-chat-send-actions > button {
+/* Paint a 32px circle inside the full 44px touch target. */
+.workspace-root[data-handset='true'] .session-chat-input-tools :is(.session-chat-attach, .session-chat-send-actions > button) {
   flex: 0 0 44px;
+  width: 44px;
   height: 44px;
+  padding: 0;
+  border: 6px solid transparent;
+  background-clip: padding-box;
+}
+.workspace-root[data-handset='true'] .session-chat-input-tools > .session-chat-attach svg {
+  width: 18px;
+  height: 18px;
+}
+.workspace-root[data-handset='true'] .session-chat-send-actions > button[type='submit'] svg {
+  width: 16px;
+  height: 16px;
+}
+/* A left swipe invokes this action. Keep it reachable by keyboard and VoiceOver. */
+.workspace-root[data-handset='true'] .session-chat-quote-action:not(:focus-visible) {
+  position: absolute;
+  clip-path: inset(50%);
+  pointer-events: none;
+}
+.workspace-root[data-handset='true'] .session-chat-quote-action:not(:focus-visible) svg {
+  display: none;
+}
+.workspace-root[data-handset='true'] .session-chat-metadata-row .session-chat-message-meta {
+  min-height: 0;
 }
 .workspace-root[data-handset='true'] form > .session-chat-quote {
-  margin: 0;
+  margin: 0 0 4px;
   padding: 0 0 0 8px;
   align-items: center;
   border: none;
@@ -487,22 +510,77 @@
 .workspace-root[data-handset='true'] .session-chat-progress-entry::before {
   display: none;
 }
-.workspace-root[data-handset='true'] .session-chat-message.user {
-  max-width: 100%;
-  overflow-wrap: anywhere;
+/* Keep a little space opposite each speaker, even when both messages wrap. */
+.phone-message-avatar {
+  display: none;
 }
-.workspace-root[data-handset='true'] .session-chat-message.user .session-chat-body {
+.workspace-root[data-handset='true'] .session-chat-message:is(.user, .assistant) {
+  --avatar-space: 40px;
+  width: fit-content;
+  max-width: calc(100% - var(--avatar-space) - 16px);
+}
+.workspace-root[data-handset='true'] .session-chat-message:is(.user, .assistant) > .session-chat-body {
+  position: relative;
   display: block;
-  background: transparent;
-  padding: 0;
+  min-height: 40px;
+  padding: 8px 11px;
+  background: var(--bg-secondary);
+  border-radius: 12px;
+}
+.workspace-root[data-handset='true'] .session-chat-message.assistant > .session-chat-body {
+  margin-left: var(--avatar-space);
+}
+.workspace-root[data-handset='true'] .session-chat-message.user > .session-chat-body {
+  margin-right: var(--avatar-space);
+  background: color-mix(in srgb, #408aff 15%, var(--bg-primary));
+}
+.workspace-root[data-handset='true'] .phone-message-avatar {
+  position: absolute;
+  top: 0;
+  left: calc(-1 * var(--avatar-space));
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--bg-tertiary);
+}
+.workspace-root[data-handset='true'] .user .phone-message-avatar {
+  left: 100%;
+  margin-left: calc(var(--avatar-space) - 32px);
+  color: white;
+  background: #3476ec;
+}
+.workspace-root[data-handset='true'] .session-chat-message:not([data-streaming='true']) > .session-chat-agent,
+.workspace-root[data-handset='true'] .session-chat-message .session-chat-final-info:empty {
+  display: none;
+}
+/* Keep the delivery receipt and copy action in the outer gutter. */
+.workspace-root[data-handset='true'] .session-chat-message.user .session-chat-input-delivery.delivered {
+  position: absolute;
+  right: 100%;
+  bottom: 4px;
+  margin-right: 4px;
+}
+.workspace-root[data-handset='true'] .session-chat-message.user .session-chat-message-meta {
+  justify-content: flex-end;
+  min-height: 0;
+}
+.workspace-root[data-handset='true'] .session-chat-message .session-chat-metadata-row {
+  margin: 0;
+}
+.workspace-root[data-handset='true'] .session-chat-message.assistant .session-chat-message-meta > button:not(.session-chat-quote-action) {
+  position: absolute;
+  left: 100%;
+  bottom: 0;
+  justify-content: center;
+  width: 32px;
+  height: 36px;
 }
 .workspace-root[data-handset='true'] .session-chat-user-content {
   white-space: pre-wrap;
   font-size: 16px;
   line-height: 1.55;
-}
-.workspace-root[data-handset='true'] .session-chat-message.user .session-chat-message-meta {
-  justify-content: flex-end;
 }
 .workspace-root[data-handset='true'] .session-chat-guard-status[role='status'] > span {
   display: none;

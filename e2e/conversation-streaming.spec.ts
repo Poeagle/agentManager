@@ -44,13 +44,16 @@ test('renders each native delta before the item completes and keeps one progress
   await groups.getByRole('list',{name:project.name+'的 agent'}).getByRole('button',{name:/逐段流式回归/}).first().tap();
   const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});await expect(chat.getByText('等待开始。',{exact:true})).toBeVisible();await expect(chat.locator('.session-chat-live-label[data-state=connected]')).toBeAttached();const editor = chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
   await expect(chat.locator('.session-chat-message-statistics:visible,.session-chat-boundary:visible,.conversation-brief-context:visible,.conversation-status-metrics:visible')).toHaveCount(0,{timeout:2000});
+  await expect.soft(chat.locator('.session-chat-quote-action svg:visible')).toHaveCount(0,{timeout:700});
+  await expect(chat.getByRole('button',{name:'复制Agent 回复'}).first()).toBeVisible();
   const replyTarget=chat.getByText('等待开始。',{exact:true});
   const finger=touchScreen(page);
   const rect=(await replyTarget.boundingBox())!;
   const y=rect.y+rect.height/2;
-  await finger.start([215,y]);
-  await finger.move([215-35,y]);
-  await finger.move([215-86,y]);
+  const x=rect.x+rect.width-4;
+  await finger.start([x,y]);
+  await finger.move([x-35,y]);
+  await finger.move([x-86,y]);
   await finger.end();
   await finger.detach();
   const quote=chat.getByRole('group',{name:'待发送引用'});
@@ -91,7 +94,7 @@ test('renders each native delta before the item completes and keeps one progress
   await expect(quote).toHaveCount(0);
   await editor.fill('');
   const form=editor.locator('xpath=ancestor::form[1]');
-  expect((await form.boundingBox())!.height).toBeLessThanOrEqual(100);
+  expect.soft((await form.boundingBox())!.height).toBeLessThanOrEqual(80);
   expect.soft((await editor.boundingBox())!.width).toBeGreaterThan(330);
   await expect(chat.getByRole('button',{name:/语音输入|麦克风/})).toHaveCount(0);
   expect(submitted).toHaveLength(0);
@@ -106,11 +109,28 @@ test('renders each native delta before the item completes and keeps one progress
   await page.screenshot({path:info.outputPath('phone-compose.png')});
   const photo = chat.getByRole('button',{name:'添加图片', exact:true});
   await expect(photo).toBeInViewport({ratio:1});
+  for (const button of [photo, send]) {
+    const metrics=await button.evaluate(el=>{
+      const style=getComputedStyle(el);
+      const box=el.getBoundingClientRect();
+      return {
+        width:box.width, height:box.height,
+        circle:box.width - (style.backgroundClip==='padding-box'
+          ? parseFloat(style.borderLeftWidth)+parseFloat(style.borderRightWidth) : 0),
+        icon:el.querySelector('svg')!.getBoundingClientRect().width,
+      };
+    });
+    expect(metrics.width).toBeGreaterThanOrEqual(44);
+    expect(metrics.height).toBeGreaterThanOrEqual(44);
+    expect.soft(metrics.circle).toBeLessThanOrEqual(34);
+    expect.soft(metrics.icon).toBeLessThanOrEqual(button===photo ? 18 : 16);
+  }
   const choosing = page.waitForEvent('filechooser');
   expect((await photo.boundingBox())!.y).toBeGreaterThan((await editor.boundingBox())!.y);
   await expect(chat.getByRole('button',{name:/发送选项|批量发送|优化当前输入/})).toHaveCount(0);
   await expect(chat.locator('.conversation-controls-wrap, .session-chat-controls-slot')).toHaveCount(0);
-  await photo.tap();
+  // The clear margin around the visible circle is also a tap target.
+  await photo.tap({position:{x:3,y:22}});
   const imageData=await page.evaluate(()=>{
     const canvas=document.createElement('canvas');
     canvas.width=240;
@@ -182,6 +202,7 @@ test('renders each native delta before the item completes and keeps one progress
   await expect(chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'})).toBeInViewport({ratio:1});
   await page.screenshot({path:info.outputPath('phone-reply.png')});
   await page.setViewportSize(desktop);
+  await expect(chat.getByRole('button',{name:'引用这条消息'}).first()).toBeVisible();
   emit('item/completed',{threadId,turnId,completedAtMs:Date.now(),item:{type:'agentMessage',id:itemId,phase:'commentary',text:'第一段已经到达。第二段继续到达。'}});await expect(bubble).toHaveAttribute('data-streaming','false');await expect(bubble.getByLabel('进展完成时间')).toBeVisible();const toolRow=chat.locator('.session-chat-live-tool');
   let dispatched=performance.now();emit('item/started',{threadId,turnId,item:{type:'commandExecution',id:'live-command',command:'npm run live-check',source:'unifiedExecStartup'}});
   await expect(toolRow).toContainText('npm run live-check',{timeout:1000});expect(performance.now()-dispatched).toBeLessThan(1000);

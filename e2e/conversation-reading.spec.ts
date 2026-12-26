@@ -193,8 +193,10 @@ test('conversation controls share the project toolbar and rich content remains n
       const paragraph=mobile.getByText(text,{exact:true});
       await expect(paragraph).toBeVisible({timeout:2000});
       const box=(await paragraph.boundingBox())!;
-      expect(box.x).toBeCloseTo(12,0);
-      expect(box.x+box.width).toBeCloseTo(378,0);
+      // Use the full line inside the bubble, without the desktop timeline indent.
+      expect(box.x).toBeCloseTo(63,0);
+      expect(box.x+box.width).toBeLessThanOrEqual(311);
+      if(text===progress.text) expect(box.x+box.width).toBeCloseTo(311,0);
       // WebKit shortens all lines with text-wrap:pretty, even on a full-width paragraph.
       await expect(paragraph).toHaveCSS('text-wrap-style','auto');
       if(text===progress.text){
@@ -203,7 +205,7 @@ test('conversation controls share the project toolbar and rich content remains n
           range.selectNodeContents(el);
           return Math.max(...Array.from(range.getClientRects(),rect=>rect.right));
         });
-        expect(right).toBeGreaterThan(354);
+        expect(right).toBeGreaterThan(box.x+box.width-24);
       }
     }
     await expect.soft(times).toHaveCount(2,{timeout:600});
@@ -233,6 +235,38 @@ test('conversation controls share the project toolbar and rich content remains n
     await expect(opened).toBeHidden({timeout:1500});
     await expect(thumbnail).toBeInViewport();
     await expect.poll(()=>area.evaluate(el=>el.scrollTop)).toBeCloseTo(topBeforeTap,0);
+    // Long messages should still have an unmistakable sender on narrow screens.
+    const question='我出门前想先在手机上过一下今天的改动。帮我整理一下进度，再列出明天要确认的两件事。';
+    const answer='今天已经完成项目切换和图片预览。明天需要确认键盘弹出时的布局，以及网络重连后能否回到原来的阅读位置。';
+    deliver!(JSON.stringify({type:'history',busy:false,messages:[
+      {...more,id:'phone-short',text:'图片可以正常打开。',timestamp:'2026-10-30T00:01:30Z'},
+      {id:'phone-speaker',role:'user',text:question,timestamp:'2026-10-30T00:07:00Z'},
+      {...more,id:'phone-answer',text:answer,timestamp:'2026-10-30T00:07:10Z'},
+    ]}));
+    const mine=area.locator('.session-chat-message.user').filter({hasText:question});
+    const theirs=area.locator('.session-chat-message.assistant').filter({hasText:answer});
+    await expect(theirs).toBeInViewport();
+    for(const [scheme,width] of [['dark',390],['light',390],['light',320]] as const){
+      await mobile.emulateMedia({colorScheme:scheme});
+      await expect(mobile.locator('html')).toHaveAttribute('data-theme',scheme==='dark'?'midnight':'light');
+      await mobile.setViewportSize({width,height:844});
+      await expect.poll(atEnd).toBeLessThan(2);
+      await mobile.screenshot({path:testInfo.outputPath('speaker-'+scheme+'-'+width+'.png'),animations:'disabled'});
+      const me=(await mine.locator('.session-chat-body').boundingBox())!;
+      const agent=(await theirs.locator('.session-chat-body').boundingBox())!;
+      expect.soft(me.x-agent.x).toBeGreaterThanOrEqual(16);
+      expect.soft(me.x+me.width-agent.x-agent.width).toBeGreaterThanOrEqual(16);
+      for(const row of [mine,theirs]){
+        const body=row.locator('.session-chat-body');
+        await expect(body).not.toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+        const avatar=(await row.getByRole('img',{name:row===mine?'我':'Agent',exact:true}).boundingBox())!;
+        if(row===mine) expect(avatar.x).toBeGreaterThan(me.x+me.width);
+        if(row===theirs) expect(avatar.x+avatar.width).toBeLessThan(agent.x);
+        const content=body.locator(row===mine?'.session-chat-user-content':'.conversation-markdown');
+        expect(await content.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+      }
+      expect(await area.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+    }
   } finally { await phone.close(); await page.bringToFront(); }
   await page.goto('/');
   const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});await expect(chat.getByRole('heading',{name:'第 4 部分',exact:true})).toBeVisible();
