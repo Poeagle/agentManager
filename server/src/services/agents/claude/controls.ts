@@ -1,4 +1,5 @@
 import { NATIVE_SESSION_ID_RE } from '../native-identifiers.js';
+import {scopedExecutionIndex,executionCheckpoint,saveExecutionCheckpoint,fileMetadata,settledExecution} from '../execution-checkpoints.js';
 import { getDb } from '../../../db/index.js';
 import { open } from 'fs/promises';
 import { join } from 'path';
@@ -11,11 +12,13 @@ import type { AgentContext, AgentControls, AgentRuntime, ModelPreference } from 
 import { managedEnv } from '../environment-store.js';
 import { claudeContextWindows, claudeProviderChoiceForEnvironment, readClaudeRuntimeProvider, type ClaudeModelConfig } from './providers.js';
 import { providerModelMetadata } from '../provider-pricing.js';
-import { runtimeEvents } from './notifications.js';
+import { runtimeEvents, claudeRuntimes } from './notifications.js';
 const emptyUsage = () => ({input_tokens:0, cached_input_tokens:0, output_tokens:0, reasoning_output_tokens:0, total_tokens:0});
-const cache = new Map<string, {
+const metadataIndex = scopedExecutionIndex(()=>new Map<string, {
     size: number;
     inode: number;
+    device: number;
+    ctime: number;
     mtime: number;
     partial: Buffer;
     model: string | null;
@@ -31,7 +34,7 @@ const cache = new Map<string, {
     usage: AgentControls['usage'];
     compaction: AgentCompaction | null;
     compactionAt:string|null;
-}>();
+}>());
 const sessionModelKey = (sessionId: string) =>
     `claude_session_model:${sessionId}`;
 export function captureClaudeFreshRollback(context: AgentContext): () => void {
@@ -85,6 +88,22 @@ export function saveClaudeSessionModelPreference(
         // File-only adapter fixtures do not have a database.
     }
 }
+export async function indexedClaudeExecution(project:string,native:string) {
+    if(!NATIVE_SESSION_ID_RE.test(native))return;
+    const directory=resolveClaudeDir(project,true);
+    if(!directory)return;
+    const path=join(directory,native+'.jsonl');
+    const info=await fileMetadata(path);
+    if(!info)return;
+    const live=claudeRuntimes.get(native);
+    if(live)return live.executionState();
+    const previous=metadataIndex().get(path);
+    if(previous?.size===info.size && previous.inode===info.ino && previous.device===info.dev &&
+        previous.mtime===info.mtimeMs && previous.ctime===info.ctimeMs)
+        return settledExecution(previous.state)?previous.state:undefined;
+    return executionCheckpoint('claude',native,path,info)?.state;
+}
+
 async function metadata(context: AgentContext) {
     const directory = context.projectPath ? resolveClaudeDir(context.projectPath) : null;
     const empty = { endedAt:null as string|null, compaction: null as AgentCompaction | null, compactionAt:null as string|null, model: null as string | null, modelAt: null as string | null, requestCount:0, lastUsage:publicTokenCounters(null), totalUsage:emptyUsage(), missing:emptyUsage(), last: null as string | null, state: 'unknown' as AgentRuntime['state'], usage: null as AgentControls['usage'] };
@@ -95,10 +114,11 @@ async function metadata(context: AgentContext) {
     if (!file)
         return empty;
     try {
+        const cache=metadataIndex();
         const stat = await file.stat(), previous = cache.get(path);
-        if (previous?.size === stat.size && previous.inode === stat.ino && previous.mtime === stat.mtimeMs)
+        if (previous?.size === stat.size && previous.inode === stat.ino && previous.device === stat.dev && previous.ctime === stat.ctimeMs && previous.mtime === stat.mtimeMs)
             return previous;
-        const resume = previous && previous.inode === stat.ino && previous.size < stat.size;
+        const resume = previous && previous.inode === stat.ino && previous.device === stat.dev && previous.size < stat.size;
         const start = resume ? Math.max(previous.size, stat.size - 2 * 1024 * 1024) : Math.max(0, stat.size - 2 * 1024 * 1024);
         const state = resume ? { ...previous, totalUsage:{...previous.totalUsage}, missing:{...previous.missing}, requests:new Map(previous.requests) }
             : { ...empty, requests:new Map<string, Usage>() };
@@ -161,7 +181,9 @@ async function metadata(context: AgentContext) {
             last: publicTokenCounters(state.lastUsage),
             window: null as number | null,
         } : null;
-        const value = { ...state, size: stat.size, inode: stat.ino, mtime: stat.mtimeMs, partial: Buffer.from(combined.subarray(last)) };
+        const value = { ...state, size: stat.size, inode: stat.ino, device:stat.dev, ctime:stat.ctimeMs, mtime: stat.mtimeMs, partial: Buffer.from(combined.subarray(last)) };
+        if(!value.partial.length && value.state==='idle')
+            saveExecutionCheckpoint('claude',context.nativeId,path,stat,{state:value.state,last:null});
         cache.set(path, value);
         if (cache.size > 64)
             cache.delete(cache.keys().next().value!);

@@ -36,7 +36,7 @@ import type { AgentCompaction, AgentStreamSnapshot } from "../events.js";
 import type { ClaudeProviderRuntime } from "./providers.js";
 import { claudeErrorCode, isClaudeExecutionDiagnostic } from "./errors.js";
 import { withoutClaudeKnowledgeUpdate } from "./text.js";
-import { childEvents, runtimeEvents } from './notifications.js';
+import { childEvents, runtimeEvents, claudeRuntimes as runtimes } from './notifications.js';
 import { ClaudeQuestions } from './questions.js';
 import { platformChannelRole, platformRecordGuidance, platformTurnNotices } from "../../../shared/conversation-context.js";
 import { PendingKnowledgeNotices, renderKnowledgeChanges, type KnowledgeNoticeBatch } from '../../../shared/knowledge-notice.js';
@@ -199,7 +199,7 @@ class ClaudeInputStream {
   }
 }
 
-class ClaudeRuntime {
+export class ClaudeRuntime {
   private readonly children = new Map<string, AgentNativeChild>();
   private readonly questions = new ClaudeQuestions(() => {
     this.publish();
@@ -1671,12 +1671,15 @@ class ClaudeRuntime {
     }
     this.model = preference.model || undefined;
   }
+  executionState(): AgentRuntime['state'] {
+    return this.questions.hasPending ? 'waiting_for_input' : this.busy ? 'running' : 'idle';
+  }
   runtime(): AgentRuntime {
     const questions = this.questions.summary();
     return {
       source: "claude_agent_sdk",
       session_id: this.id,
-      state: questions.length ? 'waiting_for_input' : this.busy ? "running" : "idle",
+      state: this.executionState(),
       last_activity_at: this.lastActivity,
       last_turn_ended_at: this.completedAt,
       ...(this.completedTurnId ? { completed_turn_id: this.completedTurnId } : {}),
@@ -1691,7 +1694,6 @@ class ClaudeRuntime {
   }
 }
 
-const runtimes = new Map<string, ClaudeRuntime>();
 const waitingKnowledge = new Map<string, PendingKnowledgeNotices>();
 let draining = false;
 

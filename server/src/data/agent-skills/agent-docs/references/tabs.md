@@ -1,6 +1,6 @@
 # 查询 agent 与派工前核查
 
-问哪些项目在跑，直接用 `projects.running`，可传 `project_id`。每页最多检查 100 个项目 agent，按项目分组返回确认执行中的 agent。返回 `checked_count`、`running_count`、`unknown_count`。有 `next_cursor` 时即使本页为空也传 `cursor` 继续，同一项目可能跨页，按 ID 合并。备用命令 `running-projects [--project-id ID] [--cursor CURSOR]`。不读取历史。需要具体工作内容再按目标查进度。
+问哪些项目在跑，直接用 `projects.running`，可传 `project_id`。每页最多检查 100 个项目 agent，按项目分组返回确认执行中的 agent。返回 `checked_count`、`running_count`、`unknown_count`。有 `next_cursor` 时即使本页为空也传 `cursor` 继续，同一项目可能跨页，按 ID 合并。备用命令 `running-projects [--project-id ID] [--cursor CURSOR]`。一次调用返回执行概览，无需逐个读取会话。状态来自实时事件或已核验的原生记录，断连且无法核验时计入 `unknown_count`，不要据此断言全部空闲。只关心一个项目时传 `project_id`。需要具体工作内容再按目标查进度。
 
 排查账号占用时用 `codex_account.usage`，传 `path_params.id`，可选取 `verified`、`busy`、`tabs.id`、`tabs.busy`。只有 verified 为 true 且 busy 为 false 才确认空闲，单项 null 表示未知。查询项目活动优先用运行概览。终端 `session.state` 依赖活动终端跟踪器，托管 agent 可能返回 404。
 

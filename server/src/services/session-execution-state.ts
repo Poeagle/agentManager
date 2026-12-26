@@ -28,7 +28,32 @@ export async function sessionExecutionState(session: Session, runtime?: RuntimeO
     state_source: 'terminal', state_observed_at: new Date().toISOString()};
 }
 
+function indexedState(state?:AgentRuntime['state']):ExecutionState|undefined {
+  if(!state || state==='unknown')return;
+  return {state,state_source:'agent_runtime',state_observed_at:new Date().toISOString()};
+}
+
+export function liveSessionExecution(session: Session, runningOnly: boolean) {
+  if(!sessionStatusMayHaveProcess(session.status))return unknownSessionExecutionState;
+  const native=nativeConversationId(session);
+  if(!native)return;
+  return indexedState(agentForSession(session).runtime.liveExecution?.(session,native,runningOnly));
+}
+
+export function indexedSessionExecution(session: Session) {
+  const native=nativeConversationId(session);
+  if(!native)return;
+  try {
+    return agentForSession(session).runtime.indexedExecution?.(session,native)?.then(indexedState,()=>undefined);
+  } catch { return undefined; }
+}
+
 export async function readSessionExecutionState(session: Session, options: {runningOnly?:boolean} = {}): Promise<ExecutionState> {
+  return liveSessionExecution(session,!!options.runningOnly) ?? await indexedSessionExecution(session) ??
+    probeSessionExecution(session,options);
+}
+
+export async function probeSessionExecution(session: Session, options: {runningOnly?:boolean} = {}): Promise<ExecutionState> {
   const runtime = sessionStatusMayHaveProcess(session.status) && nativeConversationId(session)
     ? await agentForSession(session).runtime.read(sessionAgentContext(session,{verifyProcess:true,executionOnly:true,runningOnly:options.runningOnly})).catch(() => null)
     : null;

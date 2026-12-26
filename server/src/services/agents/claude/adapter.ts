@@ -27,6 +27,7 @@ import {
 import {
   readClaudeControls,
   readClaudeRuntime,
+  indexedClaudeExecution,
   applyClaudeControls,
   validateClaudeControls,
   compactClaudeConversation,
@@ -36,7 +37,7 @@ import {
   captureClaudeFreshRollback,
 } from "./controls.js";
 import { claudeManagement } from "./management.js";
-import { runtimeEvents } from './notifications.js';
+import { runtimeEvents, claudeRuntimes } from './notifications.js';
 import { claudeNativeChildren } from './native-children.js';
 import { managedModelPreference, providerRemoved } from "../management-store.js";
 import {
@@ -126,6 +127,8 @@ export const claudeAdapter: AgentDefinition = {
     },
   },
   runtime: {
+    liveExecution: (_session, native) => claudeRuntimes.get(native)?.executionState(),
+    indexedExecution: (session, native) => session.project_path ? indexedClaudeExecution(session.project_path,native) : undefined,
     read: async (context) =>
       (await import("./sdk-runtime.js"))
         .claudeRuntime(requireNative(context))

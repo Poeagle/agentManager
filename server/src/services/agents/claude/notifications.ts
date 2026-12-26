@@ -14,5 +14,7 @@ function notifications() {
   };
 }
 
+// Shared with the lazy SDK module. Importing the adapter must not load the SDK.
+export const claudeRuntimes = new Map<string, import('./sdk-runtime.js').ClaudeRuntime>();
 export const runtimeEvents = notifications();
 export const childEvents = notifications();

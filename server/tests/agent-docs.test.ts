@@ -55,6 +55,48 @@ import { changeManagedPersonalKnowledgeGrant, getKnowledge } from '../src/servic
 import { createTestDatabase } from './helpers/database.js';
 
 const base = '/api/agent-docs';
+
+it('drops stale execution index signals and respects an external commit during a missing probe',async()=>{
+  const {setLiveCodexRuntime,clearLiveCodexRuntime}=await import('../src/services/agents/codex/runtime-signals.js');
+  const {default:Database}=await import('better-sqlite3');
+  const external=new Database(config.dbPath);
+  const headers=header('dev-one');
+  const read=async()=> (await app.inject({url:base+'/tabs?view=running&project_id=p',headers})).json();
+  let revoke=false;
+  vi.spyOn(getAgent('claude').runtime,'read').mockImplementation(async context=>{
+    if(context.session.id==='test'){
+      if(revoke)external.prepare("UPDATE sessions SET created_by_user_id=? WHERE id='dev-two'").run(other);
+      else clearLiveCodexRuntime(native,'index');
+    }
+    return {state:'idle',source:'fixture',session_id:context.nativeId,observed_at:'2026-12-01T00:00:00Z',last_activity_at:null,reason:''};
+  });
+  try{
+    setLiveCodexRuntime(native,'index','running');
+    expect(await read()).toMatchObject({checked_count:3,running_count:0,unknown_count:1});
+    revoke=true;
+    setLiveCodexRuntime(native,'index','running');
+    expect(await read()).toMatchObject({checked_count:2,running_count:0,unknown_count:0});
+  } finally {external.close();clearLiveCodexRuntime(native,'index');}
+});
+
+it('reads the execution index of both adapters and discards signals on detach',async()=>{
+  const {setLiveCodexRuntime,clearLiveCodexRuntime}=await import('../src/services/agents/codex/runtime-signals.js');
+  const headers=header('dev-one');
+  const read=async()=> (await app.inject({url:base+'/tabs?view=running&project_id=p',headers})).json();
+  const probes=['claude','codex'].map(agent=>vi.spyOn(getAgent(agent).runtime,'read').mockRejectedValue(Error('detached')));
+  ensureClaudeRuntime(native,process.cwd());
+  try {
+    setLiveCodexRuntime(native,'index','running');
+    expect(await read()).toMatchObject({checked_count:3,unknown_count:0,running_count:1,projects:[{agents:[{tab_id:'dev-two'}]}]});
+    setLiveCodexRuntime(native,'index','waiting_for_input');
+    expect(await read()).toMatchObject({checked_count:3,unknown_count:0,running_count:0});
+    for(const probe of probes)expect(probe).not.toHaveBeenCalled();
+  } finally {
+    clearLiveCodexRuntime(native,'index');
+    releaseClaudeRuntime(native);
+  }
+  expect(await read()).toMatchObject({checked_count:3,unknown_count:3,running_count:0});
+});
 const native = '019ff001-8888-7888-8888-888888888888';
 let app: FastifyInstance;
 let cleanup: () => void;

@@ -39,6 +39,17 @@ export const MAX_PROMPT_CONTEXT_CHARS = 16_000;
 const MAX_CONTEXT_MESSAGE_CHARS = 8_000;
 const CONTEXT_TAIL_BUDGETS = [4, 32, 128].map((megabytes) => megabytes * 1024 * 1024);
 const codexRolloutCache = new Map<string, string>();
+const scanRollouts = (root:string) => readdir(root, {recursive:true, withFileTypes:true});
+const scans = new Map<string,ReturnType<typeof scanRollouts>>();
+// Coalesce only concurrent cold lookups. Never retain an old directory
+// listing after completion, including on failed or missing roots.
+function rolloutEntries(root:string) {
+  const pending=scans.get(root);
+  if(pending)return pending;
+  const work=scanRollouts(root).finally(()=>scans.delete(root));
+  scans.set(root,work);
+  return work;
+}
 
 function codexSessionRoots(): string[] {
   const roots = new Set<string>([process.env.CODEX_HOME || join(homedir(), '.codex')]);
@@ -142,7 +153,7 @@ export async function findCodexRollout(sessionId: string): Promise<string | null
   for (const root of roots) {
     let entries;
     try {
-      entries = await readdir(root, { recursive: true, withFileTypes: true });
+      entries = await rolloutEntries(root);
     } catch {
       continue;
     }
@@ -150,6 +161,7 @@ export async function findCodexRollout(sessionId: string): Promise<string | null
     if (!match) continue;
     const path = join(match.parentPath, match.name);
     codexRolloutCache.set(cacheKey, path);
+    if(codexRolloutCache.size>512)codexRolloutCache.delete(codexRolloutCache.keys().next().value!);
     return path;
   }
   return null;

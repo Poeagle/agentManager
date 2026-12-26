@@ -13,6 +13,10 @@ import * as manager from '../src/services/session-manager.js';
 import * as questionIndex from '../src/services/agents/codex/pending-questions.js';
 import {readConversation} from '../src/services/conversation-reader.js';
 
+vi.mock('fs/promises',async importOriginal=>{
+  const fs=await importOriginal<typeof import('fs/promises')>();
+  return {...fs,readdir:vi.fn(fs.readdir)};
+});
 const id='019ff001-1111-7111-8111-111111111111';
 let dir:string; let file:string;
 function event(type:string,second:number,extra:Record<string,unknown>={}) {
@@ -25,6 +29,43 @@ beforeEach(()=>{
 afterEach(()=>{vi.restoreAllMocks();vi.unstubAllEnvs();rmSync(dir,{recursive:true,force:true});});
 
 describe('Codex native execution status',()=>{
+  it('shares one directory walk across simultaneous cold execution reads',async()=>{
+    const scan=vi.mocked((await import('fs/promises')).readdir);
+    const ids=Array.from({length:8},(_,i)=>id.slice(0,-1)+i);
+    for(const native of ids)writeFileSync(join(dir,'sessions','rollout-'+native+'.jsonl'),event('task_complete',1));
+    const states=await Promise.all(ids.map(native=>readCodexRuntime(native,{executionOnly:true})));
+    expect(states.every(s=>s.state==='idle')).toBe(true);
+    expect(scan.mock.calls.filter(([path])=>path===join(dir,'sessions'))).toHaveLength(1);
+  });
+  it('restores an unchanged execution checkpoint after restart without replay and rejects rewritten files',async()=>{
+    const database=createTestDatabase();
+    const {open}=await import('fs/promises');
+    writeFileSync(file,event('task_complete',1,{turn_id:'first'}));
+    const handle=await open(file,'r');
+    const reads=vi.spyOn(Object.getPrototypeOf(handle),'read');
+    const {closeDb,initDb}=await import('../src/db/index.js');
+    try{
+      const read=()=>readCodexRuntime(id,{executionOnly:true});
+      expect((await read()).state).toBe('idle');
+      expect(reads).toHaveBeenCalled();
+      reads.mockClear();
+      closeDb();initDb();
+      expect(await read()).toMatchObject({state:'idle',completed_turn_id:'first'});
+      expect(reads).not.toHaveBeenCalled();
+      const stamp=new Date(1720000000000);
+      writeFileSync(file,event('task_complete',2,{turn_id:'other'}));utimesSync(file,stamp,stamp);
+      expect((await read()).completed_turn_id).toBe('other');
+      closeDb();initDb();
+      writeFileSync(file,event('task_complete',3,{turn_id:'third'}));utimesSync(file,stamp,stamp);
+      expect((await read()).completed_turn_id).toBe('third');
+      appendFileSync(file,event('task_started',4));
+      expect((await read()).state).toBe('running');
+      closeDb();initDb();
+      reads.mockClear();
+      expect((await read()).state).toBe('running');
+      expect(reads).toHaveBeenCalled();
+    }finally{reads.mockRestore();await handle.close();database.cleanup();}
+  });
   it('checks execution only without indexing questions, including when the next full read needs fresh questions',async()=>{
     const index=vi.spyOn(questionIndex,'readPendingQuestions');
     writeFileSync(file,event('task_complete',1));

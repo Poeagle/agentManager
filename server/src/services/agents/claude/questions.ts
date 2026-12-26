@@ -13,6 +13,7 @@ export class ClaudeQuestions {
 
   constructor(private readonly changed: () => void) {}
 
+  get hasPending() { return this.pending.size > 0; }
   cards() { return Array.from(this.pending.values(), item => item.card); }
 
   summary() {

@@ -1,38 +1,52 @@
+import {scopedExecutionIndex,executionCheckpoint,saveExecutionCheckpoint,settledExecution,fileMetadata} from '../execution-checkpoints.js';
 import {open} from 'fs/promises';
-import {stat,type Stats} from 'fs';
+import type {Stats} from 'fs';
 import {join,sep} from 'path';
 import {homedir} from 'os';
 import {boundCodexEnvironment} from './engine-context.js';
 import {currentAccountRollout} from './account-files.js';
 import {findCodexRollout} from '../../prompt-context.js';
 import {readPendingQuestions,type PendingQuestionGroup} from './pending-questions.js';
-import {projectCodexRuntime} from './runtime-signals.js';
+import {liveCodexState,projectCodexRuntime} from './runtime-signals.js';
 
 export type CodexState = 'ready' | 'running' | 'idle' | 'waiting_for_input' | 'interrupted' | 'failed' | 'unknown';
 export type CodexRuntime=import('../types.js').AgentRuntime;
 
 interface RuntimeCursor {
-  offset: number; inode: number; mtime: number; partial: Buffer;
+  offset: number; inode: number; device:number; mtime: number; ctime:number; partial: Buffer;
   last: string | null; state: CodexState; activeTurns: Set<string>; waitingCall: string | null;
   questions?:PendingQuestionGroup[];
   completedTurn?:string;
   completedAt?:string;
 }
-// Only a hint to locate an existing cursor. Never treat the last stream
-// signal as a file observation or retain permission decisions.
-const paths=new Map<string,string>();
 const MAX_READ = 4 * 1024 * 1024;
-const cursors = new Map<string, RuntimeCursor>();
-const inFlight = new Map<string,{work:Promise<CodexRuntime>;executionOnly:boolean}>();
-const freshCursor = (): RuntimeCursor => ({offset:0,inode:0,mtime:0,partial:Buffer.alloc(0),last:null,state:'unknown',activeTurns:new Set(),waitingCall:null});
+const executionIndex=scopedExecutionIndex(db=>({
+    db,
+    paths:new Map<string,string>(),
+    cursors:new Map<string,RuntimeCursor>(),
+    inFlight:new Map<string,{work:Promise<CodexRuntime>;executionOnly:boolean}>(),
+}));
+const freshCursor = (): RuntimeCursor => ({offset:0,inode:0,device:0,mtime:0,ctime:0,partial:Buffer.alloc(0),last:null,state:'unknown',activeTurns:new Set(),waitingCall:null});
+function unchanged(cursor:RuntimeCursor,info:Stats){
+  return info.dev===cursor.device && info.ino===cursor.inode && info.size===cursor.offset &&
+    info.mtimeMs===cursor.mtime && info.ctimeMs===cursor.ctime;
+}
+
+function restoreCursor(native:string,path:string,stats:Stats):RuntimeCursor|undefined{
+  const row=executionCheckpoint('codex',native,path,stats);
+  if(!row)return;
+  return {...freshCursor(),inode:stats.ino,device:stats.dev,offset:stats.size,mtime:stats.mtimeMs,ctime:stats.ctimeMs,
+    last:row.last,state:row.state,completedTurn:row.turn??undefined,completedAt:row.ended??undefined};
+}
 
 /** Skip engine discovery and reopening an idle rollout. Always recheck the
  * binding and file identity. Active states still require process verification. */
-export async function unchangedCodexExecution(native:string, environment:string):Promise<CodexRuntime|undefined> {
+export async function unchangedCodexExecution(native:string, environment:string):Promise<CodexState|undefined> {
+  const {paths,cursors,inFlight}=executionIndex();
   const path=paths.get(native);
   if(!path)return;
   const cursor=cursors.get(path);
-  if(!cursor || !['idle','ready','interrupted','failed'].includes(cursor.state) || inFlight.has(path))return;
+  if(!cursor || !settledExecution(cursor.state) || inFlight.has(path))return;
   const binding=boundCodexEnvironment(native);
   if((binding??'native')!==environment)return;
   if(environment==='native'){
@@ -42,12 +56,10 @@ export async function unchangedCodexExecution(native:string, environment:string)
     if(!binding || !environment.startsWith('account:') || currentAccountRollout(environment,native)!==path)return;
   }
   const state=cursor.state;
-  const info=await new Promise<Stats|undefined>(resolve=>stat(path,(error,info)=>resolve(error?undefined:info)));
-  if(!info||info.ino!==cursor.inode||info.mtimeMs!==cursor.mtime||info.size!==cursor.offset||
+  const info=await fileMetadata(path);
+  if(!info||!unchanged(cursor,info)||
      cursors.get(path)!==cursor||cursor.state!==state||inFlight.has(path))return;
-  return projectCodexRuntime({source:'codex_rollout',session_id:native,state:cursor.state,
-    last_activity_at:cursor.last,observed_at:new Date().toISOString(),completed_turn_id:cursor.completedTurn,
-    reason:'原生执行记录未变化'});
+  return liveCodexState(native)??cursor.state;
 }
 
 /** Only native execution records affect this clock. Reading/repainting a PTY cannot update it. */
@@ -91,6 +103,7 @@ export async function readCodexRuntime(sessionId: string | null | undefined, {ex
   if (!sessionId) return unavailable('尚未绑定 Codex 原生会话');
   const filePath = await findCodexRollout(sessionId);
   if (!filePath) return unavailable('未找到绑定的 Codex 原生记录');
+  const {db,paths,cursors,inFlight}=executionIndex();
   const pending = inFlight.get(filePath);
   if (pending) {
     if(executionOnly || !pending.executionOnly)return pending.work;
@@ -104,7 +117,10 @@ export async function readCodexRuntime(sessionId: string | null | undefined, {ex
     try {
       const stats = await file.stat();
       let cursor = cursors.get(filePath);
-      if (!cursor || cursor.inode !== stats.ino || stats.size < cursor.offset || (stats.size === cursor.offset && stats.mtimeMs !== cursor.mtime)) cursor=freshCursor();
+      if (!cursor || cursor.inode!==stats.ino || cursor.device!==stats.dev || stats.size<cursor.offset ||
+          (stats.size===cursor.offset && !unchanged(cursor,stats))) {
+        cursor=(db && restoreCursor(sessionId,filePath,stats))??freshCursor();
+      }
       paths.set(sessionId,filePath);
       if(paths.size>256)paths.delete(paths.keys().next().value!);
       const changed=stats.size!==cursor.offset;
@@ -122,10 +138,16 @@ export async function readCodexRuntime(sessionId: string | null | undefined, {ex
         }
         if (cursor.partial.length > 256 * 1024) cursor.partial=Buffer.alloc(0);
         cursor.offset=start+bytesRead; cursor.inode=stats.ino; cursor.mtime=stats.mtimeMs;
-        if (cursors.size >= 256 && !cursors.has(filePath)) cursors.delete(cursors.keys().next().value!);
-        cursors.set(filePath,cursor);
+        cursor.device=stats.dev; cursor.ctime=stats.ctimeMs;
+        cursor.questions=undefined;
+        if(db?.open && cursor.offset===stats.size && !cursor.partial.length && !cursor.waitingCall && !cursor.activeTurns.size) {
+          saveExecutionCheckpoint('codex',sessionId,filePath,stats,{
+            state:cursor.state,last:cursor.last,turn:cursor.completedTurn,ended:cursor.completedAt,
+          });
+        }
       }
-      if(changed)cursor.questions=undefined;
+      if (cursors.size >= 256 && !cursors.has(filePath)) cursors.delete(cursors.keys().next().value!);
+      cursors.set(filePath,cursor);
       if(executionOnly)return projectCodexRuntime({source:'codex_rollout',session_id:sessionId,state:cursor.state,
         last_activity_at:cursor.last,observed_at:new Date().toISOString(),completed_turn_id:cursor.completedTurn,
         reason:'依据 Codex 原生执行事件'});

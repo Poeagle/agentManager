@@ -30,7 +30,7 @@ import { prepareBriefSend } from '../shared/conversation-brief.js';
 import { automaticConversationContext } from '../shared/conversation-context.js';
 import { broadcastEphemeral } from '../services/event-store.js';
 import { getTracker } from '../services/session-state.js';
-import { readSessionExecutionState, sessionExecutionState, unknownSessionExecutionState } from '../services/session-execution-state.js';
+import { liveSessionExecution, indexedSessionExecution, probeSessionExecution, readSessionExecutionState, sessionExecutionState, unknownSessionExecutionState } from '../services/session-execution-state.js';
 import { canQueueSessionRecordDeletion, consumePendingSpawn, getSession, killSession, newSessionConversation, spawnSession, waitForSessionLifecycle, waitForStoppedSessionLifecycle, type Session } from '../services/session-manager.js';
 import { scheduledProgramActor } from '../services/program-execution.js';
 import { selectResult } from '../services/agent-docs-selection.js';
@@ -1161,6 +1161,9 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const parent = req.query.children === 'true' ? scope.source?.id : null;
       let requestedProject = req.query.project_id;
       if (requestedProject !== undefined && !tabId.safeParse(requestedProject).success) return reply.code(400).send({ error: '项目标识无效' });
+      // total_changes tracks local writes, data_version covers external commits.
+      const version=getDb().prepare("SELECT total_changes() || '/' || data_version FROM pragma_data_version").pluck();
+      const stamp=version.get();
       const accessibleProjects = [...userProjectIds(scope.userId)];
       if (req.query.project_name !== undefined) {
         const name = searchText.safeParse(req.query.project_name);
@@ -1187,38 +1190,54 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       // A late revocation must also remove observations from earlier groups.
       const includeLatest = req.query.include_latest === 'true';
       const width = running ? 8 : 6;
-      const observe = async (target: Session) => {
-        const state=readSessionExecutionState(target,{runningOnly:running});
-        if(!includeLatest)return {target,execution:await state,progress:undefined};
-        const [execution, progress] = await Promise.all([state,tabProgress(target)]);
-        return {target,execution,progress};
-      };
-      const observations: Awaited<ReturnType<typeof observe>>[] = [];
-      // Batch the immutable portion of the page. A write on this connection
-      // or an external commit invalidates it before observing the next group.
-      // The final check below always reads current grants and bindings.
-      const version=getDb().prepare("SELECT total_changes() || '/' || data_version FROM pragma_data_version").pluck();
-      let stamp:unknown;
-      let before:ReturnType<typeof sessionToolAccessLookup>|undefined;
-      for (let offset=0; offset<page.length; offset+=width) {
-        const group = page.slice(offset,offset+width);
-        const current=version.get();
-        if(!before||stamp!==current){
-          before=sessionToolAccessLookup(page.slice(offset).map(row=>row.id));
-          stamp=current;
-        }
-        const targets = group.map(row =>
-          accessibleOwnedTab(scope.userId,row.id,includeEnded,'read',before))
-          .filter((tab): tab is Session => !!tab);
-        observations.push(...await Promise.all(targets.map(observe)));
+      const initial=sessionToolAccessLookup(page.map(row=>row.id));
+      const targets = page.map(row => accessibleOwnedTab(scope.userId,row.id,includeEnded,'read',initial))
+        .filter((tab): tab is Session => !!tab);
+      // Index reads are bounded by the page size. No engine/SSH probes here.
+      // Coalesce file metadata checks into one wave instead of serial groups.
+      const live = targets.map(target=>liveSessionExecution(target,running));
+      const states = live.every(Boolean) ? live :
+        await Promise.all(targets.map((target,i)=>live[i]??indexedSessionExecution(target)));
+      type Execution=Awaited<ReturnType<typeof readSessionExecutionState>>;
+      type Observation={target:Session;execution:Execution;progress?:Awaited<ReturnType<typeof tabProgress>>};
+      const observations:Observation[]=[];
+      const missing:number[]=[];
+      for(let i=0;i<targets.length;i++){
+        const execution=states[i];
+        if(execution && !includeLatest)observations[i]={target:targets[i],execution};
+        else missing.push(i);
       }
-      const check = sessionToolAccessLookup(observations.map(({target})=>target.id));
-      const allowed = userProjectIds(scope.userId);
-      const visible = observations.flatMap(({target,execution,progress}) => {
-        const current = accessibleOwnedTab(scope.userId,target.id,includeEnded,'read',check);
-        if (!current?.project_id || !allowed.has(current.project_id) || !sameTabBinding(current,target)) return [];
+      // Slow readers retain the existing concurrency limit. Recheck permissions
+      // before starting a group whenever another operation changed the database.
+      for(let offset=0;offset<missing.length;offset+=width){
+        const group=missing.slice(offset,offset+width);
+        const changed=stamp!==version.get();
+        const fresh=changed?sessionToolAccessLookup(group.map(i=>targets[i].id)):undefined;
+        await Promise.all(group.map(async i=>{
+          const target=targets[i];
+          if(fresh){
+            const current=accessibleOwnedTab(scope.userId,target.id,includeEnded,'read',fresh);
+            if(!current||!sameTabBinding(current,target))return;
+          }
+          const [execution,progress]=await Promise.all([
+            states[i]??probeSessionExecution(target,{runningOnly:running}),
+            includeLatest?tabProgress(target):undefined,
+          ]);
+          observations[i]={target,execution,progress};
+        }));
+      }
+      // A matching revision proves that every grant and binding checked above
+      // still holds. Never reuse that decision outside the current request.
+      const unchanged=running && stamp===version.get();
+      const check=unchanged?initial:sessionToolAccessLookup(targets.map(target=>target.id));
+      const allowed=unchanged?new Set(accessibleProjects):userProjectIds(scope.userId);
+      const visible = observations.flatMap(({target,execution,progress},i) => {
+        const current = unchanged?target:accessibleOwnedTab(scope.userId,target.id,includeEnded,'read',check);
+        if (!current?.project_id || !allowed.has(current.project_id) || (!unchanged&&!sameTabBinding(current,target))) return [];
+        // A slow peer may have outlived another target's subscription.
+        const latest=liveSessionExecution(current,running) ?? (live[i]?unknownSessionExecutionState:execution);
         return [{current,project_id:current.project_id,progress,
-          execution:current.status===target.status ? execution : unknownSessionExecutionState}];
+          execution:current.status===target.status ? latest : unknownSessionExecutionState}];
       });
       const next_cursor = rows.length>pageSize && (!requestedProject || allowed.has(requestedProject))
         ? String(page[pageSize-1].cursor) : null;

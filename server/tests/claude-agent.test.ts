@@ -19,6 +19,23 @@ beforeEach(()=>{paths.directory=mkdtempSync(join(tmpdir(),'claude-adapter-'));co
 afterEach(()=>{releaseClaudeRuntime(native);database?.cleanup();database=undefined;vi.restoreAllMocks();rmSync(paths.directory,{recursive:true,force:true});});
 const record=(value:unknown)=>JSON.stringify(value)+'\n';
 describe('Claude feature implementation without starting a CLI',()=>{
+ it('only reuses a settled execution checkpoint while the native file is unchanged',async()=>{
+  database=createTestDatabase();
+  const {getAgent}=await import('../src/services/agents/index.js');
+  const {closeDb,initDb}=await import('../src/db/index.js');
+  const session={...context.session,project_path:context.projectPath};
+  const indexed=()=>getAgent('claude').runtime.indexedExecution!(session,native);
+  const path=join(paths.directory,native+'.jsonl');
+  writeFileSync(path,record({type:'system',subtype:'turn_duration'}));
+  expect((await readClaudeRuntime(context)).state).toBe('idle');
+  closeDb();initDb();
+  expect(await indexed()).toBe('idle');
+  appendFileSync(path,record({type:'user',message:{content:'next'}}));
+  expect(await indexed()).toBeUndefined();
+  expect((await readClaudeRuntime(context)).state).toBe('running');
+  closeDb();initDb();
+  expect(await indexed()).toBeUndefined();
+ });
  it.each([['controls',readClaudeControls],['telemetry',readClaudeTelemetry]] as const)('resolves the selected model window for %s on restore and updates',async(_,read)=>{
   database=createTestDatabase();
   const model='claude-sonnet-5-5';

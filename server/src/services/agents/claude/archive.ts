@@ -65,13 +65,14 @@ function readCwd(filePath: string): string | null {
 }
 
 /** Locate the Claude log dir for a project path (direct encode, else scan+match cwd). */
-export function resolveClaudeDir(projectPath: string): string | null {
+export function resolveClaudeDir(projectPath: string, directOnly = false): string | null {
   const normalizedProjectPath = resolve(projectPath);
   for (const root of projectRoots()) {
     const direct = join(root, encodeDir(normalizedProjectPath));
     if (existsSync(direct)) return direct;
     const configured = join(root, encodeDir(projectPath));
     if (configured !== direct && existsSync(configured)) return configured;
+    if (directOnly) return null;
     // Fallback for any encoding edge case: match by the cwd recorded inside.
     try {
       for (const name of readdirSync(root)) {
