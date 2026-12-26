@@ -2050,7 +2050,7 @@ export function SessionConversation({
       // and tie order even when only part of the native history is loaded.
       const record = receipt.channel_record;
       if (record?.channel_time_ms != null) {
-        history.push({...native, timestamp:receipt.timestamp, channel_record:{channel_time_ms:record.channel_time_ms}});
+        history.push({...native, timestamp:receipt.timestamp, channel_record:{channel_time_ms:record.channel_time_ms,quote:record.quote}});
       } else if (record?.quote) {
         history.push({...native, channel_record:record, attachments:[]});
       } else history.push(native);

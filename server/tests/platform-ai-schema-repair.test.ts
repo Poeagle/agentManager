@@ -39,3 +39,22 @@ it('adds the notification reply mapping to an existing current-version database 
  expect(getDb().prepare('PRAGMA table_info(platform_ai_reply_routes)').all()).toEqual(expect.arrayContaining([expect.objectContaining({name:'native_id'}),expect.objectContaining({name:'turn_key'})]));
  closeDb();initDb();expect(getDb().prepare('SELECT count(*) n FROM platform_ai_messages').get()).toEqual({n:1});
 });
+
+it('installs the QQ reference index on existing stores and removes links with their source receipts',()=>{
+  const fixture=createTestDatabase();cleanup=fixture.cleanup;
+  const user=createUser({username:'owner',password:'password1',role:'admin'}).id;
+  getDb().prepare("INSERT INTO platform_ai_conversations(id,user_id,external_chat_id,external_user_id) VALUES('kept',?,'chat','user')").run(user);
+  getDb().exec(`INSERT INTO platform_ai_messages(id,conversation_id,external_id,role,content) VALUES('message','kept','external','user','preserved');
+    INSERT INTO platform_ai_outbox(id,conversation_id,dedupe_key,content) VALUES('out','kept','reply:message','answer');
+    DROP TABLE platform_ai_qq_refs`);
+  closeDb();initDb();
+  expect(getDb().prepare('SELECT count(*) n FROM platform_ai_qq_refs').get()).toEqual({n:0});
+  getDb().exec(`INSERT INTO platform_ai_qq_refs(conversation_id,ref_idx,message_id) VALUES('kept','src','message');
+    INSERT INTO platform_ai_qq_refs(conversation_id,ref_idx,outbox_id,sent_part) VALUES('kept','sent','out','answer')`);
+  closeDb();initDb();
+  expect(getDb().prepare('SELECT count(*) n FROM platform_ai_qq_refs').get()).toEqual({n:2});
+  getDb().exec("DELETE FROM platform_ai_outbox WHERE id='out'");
+  expect(getDb().prepare('SELECT ref_idx FROM platform_ai_qq_refs').all()).toEqual([{ref_idx:'src'}]);
+  getDb().exec("DELETE FROM platform_ai_messages WHERE id='message'");
+  expect(getDb().prepare('SELECT count(*) n FROM platform_ai_qq_refs').get()).toEqual({n:0});
+});

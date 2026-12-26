@@ -18,7 +18,7 @@ import { PLATFORM_TOOLS } from '../services/platform-ai/tools.js';
 import { PlatformAiWorker } from '../services/platform-ai/worker.js';
 import { discoverModels, testModelConnection } from '../services/platform-ai/model-probes.js';
 import { detectWorkAgents } from '../services/platform-ai/agents.js';
-import { publicMessageColumns, subscribeConversation, type LiveEvent } from '../services/platform-ai/live.js';
+import { publicMessageColumns, publicQuote, subscribeConversation, type LiveEvent } from '../services/platform-ai/live.js';
 import { MAX_IMAGES, MAX_IMAGE_BYTES, messageAttachments, ownedImage } from '../services/platform-ai/attachments.js';
 import { canReadChannelConversation, nativeChannelConversation, notificationChannelId, channelTabId, channelTabs, saveChannelTab } from '../services/platform-ai/channel-tabs.js';
 import { noticeSelection,setNoticeSelection,chatOverrides,updateChatAgents,removeDefault,projectNotificationSettings, replaceChannelProjects, saveProjectNotification } from '../services/platform-ai/project-notifications.js';
@@ -364,7 +364,7 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
       LEFT JOIN platform_ai_outbox o ON m.role='notice' AND o.dedupe_key=m.external_id AND o.conversation_id=?
       ORDER BY COALESCE(m.channel_time_ms, unixepoch(m.created_at)*1000), m.sequence
     `).all(conversation.id, conversation.id) as Array<{id: string; role: string; content: string; sequence: number; external_id: string; native_client_id: string | null;
-      quoted_text: string|null; quoted_image_count: number|null;
+      quoted_text: string|null; quote_unavailable:number; quoted_image_count: number|null;
       report_status: string|null; report_error: string|null; report_content: string|null; delivered_content: string|null}>;
     // Preserve the audit rows, but show identical historical notices once.
     const notices = new Set<string>();
@@ -376,7 +376,7 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
     return {
       conversation: { id: conversation.id, title: conversation.title, channel_id: conversation.channel_id, session_id:conversation.session_id ?? null },
       messages: visible.map(({id, sequence: _sequence, external_id: _externalId, report_status, report_error, report_content, delivered_content, ...message}) => ({
-        id, ...message, attachments: messageAttachments(id), ...(report_status ? {report: {status: report_status, error: report_error, content: report_content, delivered_content}} : {}),
+        id, ...publicQuote(message), attachments: messageAttachments(id), ...(report_status ? {report: {status: report_status, error: report_error, content: report_content, delivered_content}} : {}),
       })),
     };
   });

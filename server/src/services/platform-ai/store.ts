@@ -56,6 +56,14 @@ export function assertLiveUser(userId: string): void {
   if (!user || user.disabled) throw new Error('平台用户不存在或已停用');
 }
 
+// A QQ reference is opaque and only meaningful inside the authorized chat.
+function qqQuote(conversationId: string, ref: string) {
+  const row = getDb().prepare(`SELECT COALESCE(m.content,r.sent_part) AS text FROM platform_ai_qq_refs r
+    LEFT JOIN platform_ai_messages m ON m.id=r.message_id AND m.conversation_id=r.conversation_id
+    WHERE r.conversation_id=? AND r.ref_idx=?`).get(conversationId,ref) as {text:string|null}|undefined;
+  return row?.text ? {quoted_text:row.text} : {quote_unavailable:true};
+}
+
 export function receiveMessage(input: Omit<InboundMessage, 'replyContext'> & {
   userId: string; channelId?: string; replyContext?: Record<string, unknown>; uploads?: string[];
 }) {
@@ -66,13 +74,18 @@ export function receiveMessage(input: Omit<InboundMessage, 'replyContext'> & {
     // A share can arrive just after the text sent in response to it. Persist
     // both immediately, but let the inbox order them before starting a turn.
     const availableAt = input.sentAt == null ? 0 : Date.now() + 250;
-    const replyContext = JSON.stringify({...input.replyContext, channel_time_ms:input.sentAt});
-    const {quoted_text:_quotedText, quoted_image_count:_quotedImages, ...conversationContext} = input.replyContext ?? {};
+    const {qq_msg_idx,qq_ref_idx,quote_unavailable,quoted_text,quoted_image_count,...conversationContext} = input.replyContext ?? {};
+    const quote = typeof qq_ref_idx === 'string' ? qqQuote(conversation.id,qq_ref_idx) : {quoted_text,quote_unavailable};
+    const replyContext = JSON.stringify({...conversationContext,channel_time_ms:input.sentAt,quoted_image_count,qq_ref_idx,...quote});
     const inserted = getDb().prepare(`INSERT OR IGNORE INTO platform_ai_messages
       (id,conversation_id,external_id,role,content,reply_context,status,error,available_at) VALUES (?,?,?,'user',?,?,?,?,?)`)
       .run(id, conversation.id, input.messageId, input.content, replyContext,
         input.rejection ? 'failed' : 'queued', input.rejection ?? null, availableAt);
     if (inserted.changes) {
+      if (typeof qq_msg_idx === 'string' && !input.rejection) {
+        getDb().prepare('INSERT OR IGNORE INTO platform_ai_qq_refs(conversation_id,ref_idx,message_id) VALUES (?,?,?)')
+          .run(conversation.id,qq_msg_idx,id);
+      }
       if (input.rejection && !input.replyInCallback) enqueueChannelReply(conversation.id, id, input.rejection, replyContext);
       else {
         if (input.images?.length) storeImageSources(id, input.images);
@@ -134,7 +147,8 @@ export function trackTask(conversation: Conversation, sessionId: string, require
 
 /** FIFO within each conversation and lane; model work must not block quoted replies. */
 export function claimMessage(now: number, leaseMs: number, direct = false, lane: 'all'|'channel'|'platform' = 'all'): InboxMessage | undefined {
-  return getDb().transaction(() => {
+  let quoteUpdated = false;
+  const claimed = getDb().transaction(() => {
     const row = getDb().prepare(`SELECT m.* FROM platform_ai_messages m
       WHERE m.role='user' AND m.status='queued' AND json_extract(m.reply_context,'$.direct_route') IS ${direct?'NOT NULL':'NULL'} AND m.available_at<=@now
       AND (@lane='all' OR EXISTS (SELECT 1 FROM platform_ai_conversations c WHERE c.id=m.conversation_id
@@ -151,8 +165,21 @@ export function claimMessage(now: number, leaseMs: number, direct = false, lane:
             OR (json_extract(prior.reply_context,'$.report_id') IS NULL AND json_extract(m.reply_context,'$.report_id') IS NOT NULL)))))
       ORDER BY (json_extract(m.reply_context,'$.report_id') IS NOT NULL), m.rowid LIMIT 1`).get({now,lane}) as InboxMessage | undefined;
     if (!row) return undefined;
+    // The original may have arrived during the existing QQ reorder window.
+    const context = JSON.parse(row.reply_context);
+    if (context.qq_ref_idx && context.quote_unavailable) {
+      const quote = qqQuote(row.conversation_id,context.qq_ref_idx);
+      if (quote.quoted_text) {
+        quoteUpdated = true;
+        delete context.quote_unavailable;
+        row.reply_context = JSON.stringify({...context,...quote});
+        getDb().prepare('UPDATE platform_ai_messages SET reply_context=? WHERE id=?').run(row.reply_context,row.id);
+      }
+    }
     getDb().prepare("UPDATE platform_ai_messages SET status='processing',attempts=attempts+1,lease_until=? WHERE id=?")
       .run(now + leaseMs, row.id);
     return { ...row, status: 'processing', attempts: row.attempts + 1, lease_until: now + leaseMs };
   })();
+  if (claimed && quoteUpdated) publishMessage(claimed.id);
+  return claimed;
 }

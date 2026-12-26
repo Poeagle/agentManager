@@ -125,6 +125,16 @@ export function migratePlatformAi(db: Database.Database): void {
     native_id TEXT NOT NULL, environment_id TEXT NOT NULL, turn_key TEXT,
     expires_at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS idx_platform_ai_reply_routes_expiry ON platform_ai_reply_routes(expires_at);`);
+  db.exec(`CREATE TABLE IF NOT EXISTS platform_ai_qq_refs (
+    conversation_id TEXT NOT NULL REFERENCES platform_ai_conversations(id) ON DELETE CASCADE,
+    ref_idx TEXT NOT NULL,
+    message_id TEXT REFERENCES platform_ai_messages(id) ON DELETE CASCADE,
+    outbox_id TEXT REFERENCES platform_ai_outbox(id) ON DELETE CASCADE,
+    sent_part TEXT,
+    PRIMARY KEY(conversation_id,ref_idx)
+  );
+  CREATE INDEX IF NOT EXISTS idx_qq_ref_input ON platform_ai_qq_refs(message_id) WHERE message_id IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS idx_qq_ref_output ON platform_ai_qq_refs(outbox_id) WHERE outbox_id IS NOT NULL;`);
   db.exec(`CREATE TABLE IF NOT EXISTS platform_ai_channel_tabs (
     id TEXT NOT NULL, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     channel_id TEXT REFERENCES platform_ai_channels(id) ON DELETE CASCADE,

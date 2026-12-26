@@ -18,6 +18,8 @@
 
 企微群聊 @机器人时普通引用的文字、图片和新指令会一起提交给该群聊的 AI 会话。引用可匹配的任务通知时平台按通知关联接续原 agent。受管 Codex 渠道会话尚未加载时平台先恢复原线程。普通入站和企微引用回复执行已配置的自动原生压缩、简要压缩或新开。明确的订阅拒绝可触发自动切号。普通入站遇到确认尚未提交的暂时故障时保持 `queued`，平台沿用原消息标识自动重试。用 `GET /api/platform-ai/conversations/:id` 查看 `messages[].status` 与 `messages[].error`。`native_pending` 表示等待原生回执；轮次重试或换号接续时 `native_client_id` 跟随当前待核对的原生输入。
 
+核对 QQ 引用时，用 `GET /api/platform-ai/conversations/:id` 查对应追问。例如用户引用通知后发送「具体」，`messages[].content` 是「具体」，`quoted_text` 是本聊天匹配到的原文。`quote_unavailable: true` 表示有引用但缺少原文，需按用户提供的信息确认。旧记录缺少引用标识时无法回填。事件流使用相同字段。引用不会自动转派任务。
+
 排查 QQ 分享卡片和追问错位时，用 `GET /api/platform-ai/conversations/:id` 按 `messages[].channel_time_ms` 核对正文和顺序，再用 `native_client_id` 匹配原生输入。例如卡片在 08:41 收到、08:42 才启动轮次时，渠道仍在 08:41 显示。该字段为 Unix 毫秒，优先使用 QQ 发送时间，旧记录回退到接收时间，缺失时为 `null`。事件流沿用此字段。WebSocket 和签名回调的 QQ 消息先入库，预留 250 毫秒按发送时间排序，同一时间按到达顺序处理。
 
 ## 连接和绑定

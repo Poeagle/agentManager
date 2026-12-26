@@ -29,7 +29,7 @@ import { ChannelError, getChannel } from './channels.js';
 import { announceInboxArrival, publishMessage, refreshConversation } from './live.js';
 import { authorizeProjectNotice } from './project-notifications.js';
 import { dispatchQuotedReply, recentWecomNotices } from './quoted-replies.js';
-import { channelQuoteSuffix } from './channel-inputs.js';
+import { inputQuote, type InputQuote } from './channel-inputs.js';
 import { enqueueChannelReply, getConversation, type Conversation, type InboxMessage } from './store.js';
 import { PlatformApiError, platformApi } from './tools.js';
 import type { Session } from '../session-manager.js';
@@ -335,13 +335,12 @@ async function prepareChannelInputReplacement(app: FastifyInstance, conversation
 
 export async function submitChannelIngress(app: FastifyInstance, conversation: Conversation, message: InboxMessage,
   signal: AbortSignal, verifyReport: (reportId: string) => void) {
-  const {report_id:reportId, send_reminder_native_id:reminderNativeId, send_guard_payload:preparedInput,
-    quoted_text:quotedText} = JSON.parse(message.reply_context) as {
+  const context = JSON.parse(message.reply_context) as InputQuote & {
     report_id?: string;
-    quoted_text?: string;
     send_reminder_native_id?: string;
     send_guard_payload?: {native_id:string;input:string};
   };
+  const {report_id:reportId, send_reminder_native_id:reminderNativeId, send_guard_payload:preparedInput} = context;
   try {
     const assertReportSource = () => { if (reportId) verifyReport(reportId); };
     assertChannelWrite(conversation, conversation.user_id);
@@ -370,7 +369,7 @@ export async function submitChannelIngress(app: FastifyInstance, conversation: C
     const nativeId = nativeConversationId(session);
     if (!nativeId) throw new ChannelInputRetry('渠道原生会话尚未就绪');
     const retained = preparedInput?.native_id === nativeId ? preparedInput : undefined;
-    const input = message.content + (quotedText ? channelQuoteSuffix(quotedText) : '');
+    const input = message.content + inputQuote(context);
     const payload = {input:retained?.input ?? input, attachments};
     const submitInput = async (content: BriefPayload,expectedNative: string,expectedEnvironment: string,confirmReminder: boolean) => {
       const body = {...content, source:'conversation', client_id:message.id, after_current_turn:true,

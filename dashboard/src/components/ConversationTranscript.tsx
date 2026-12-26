@@ -179,7 +179,7 @@ function ActiveQuote({children}: {children: ReactNode}) {
   return useConversationPreviewActive() ? children : null;
 }
 
-function UserMessageCard({sentAt, ...content}: ComponentProps<typeof ConversationMessageAttachments> & {sentAt?:string|null}) {
+function UserMessageCard({sentAt, qqQuote, ...content}: ComponentProps<typeof ConversationMessageAttachments> & {sentAt?:string|null;qqQuote?:string|null}) {
   const active = useConversationPreviewActive();
   const [open,setOpen] = useState(false);
   if(!active && open)setOpen(false);
@@ -193,6 +193,9 @@ function UserMessageCard({sentAt, ...content}: ComponentProps<typeof Conversatio
     {open && <Dialog title="消息详情" size="lg" className="conversation-message-dialog" onClose={()=>setOpen(false)}
       actions={sentAt && Number.isFinite(Date.parse(sentAt)) && <time dateTime={sentAt}>{formatConversationTimestamp(sentAt)}</time>}>
       <div className="conversation-batch-details"><section className="conversation-text">
+        {qqQuote && <div className="session-chat-quote session-chat-user-text" role="group" aria-label="QQ 引用">
+          <div><strong>QQ 引用</strong>{'\n'}{qqQuote}</div>
+        </div>}
         <ConversationMessageAttachments {...content} detail/>
       </section></div>
     </Dialog>}
@@ -581,19 +584,20 @@ export const ConversationBubble = memo(function ConversationBubble({
     );
   }
   const channelQuote = message.channel_record?.quote;
+  const quoteLabel = message.channel_record?.channel_time_ms != null ? 'QQ 引用' : '企微引用';
   const userContent = message.role === 'user' && (
     <div className={displayBatch?.length ? 'session-chat-user-text' : 'session-chat-user-content'}>
       {quoteCard}
-      {channelQuote && <div className="session-chat-quote" role="group" aria-label="企微引用">
+      {channelQuote && <div className="session-chat-quote" role="group" aria-label={quoteLabel}>
         <div className="session-chat-quote-text">
-          <strong>企微引用</strong>
+          <strong>{quoteLabel}</strong>
           {channelQuote.text && <span>{channelQuote.text}</span>}
           <AiMessageImages attachments={channelQuote.images} quoted/>
         </div>
       </div>}
       {displayBatch?.length ? <ConversationBatchCard sentAt={message.timestamp} parts={displayBatch} projectId={projectId}
         projectPath={projectPath} onOpenFile={onOpenFile} agentName={agentName} onQuoteJump={onQuoteJump}/> :
-        <UserMessageCard sentAt={observedAt}
+        <UserMessageCard sentAt={observedAt} qqQuote={message.channel_record?.channel_time_ms != null ? channelQuote?.text : undefined}
             text={parsed.attachments.length && !parsed.attachments.some(item=>item.offset!==undefined) ? parsed.text.trimEnd() : parsed.text}
             items={parsed.attachments} projectId={projectId} projectPath={projectPath} onOpenFile={onOpenFile}/>}
     </div>

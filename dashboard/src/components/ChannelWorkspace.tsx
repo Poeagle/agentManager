@@ -58,8 +58,8 @@ function ChannelSession({target,chat, userId, canWrite, controlsHost, readingToo
       : message.created_at.includes('T') ? message.created_at : message.created_at.replace(' ','T') + 'Z';
     const clientId = message.native_client_id ?? (message.channel_time_ms != null ? message.id : undefined);
     const quotedImageCount = message.quoted_image_count || 0;
-    const quote = message.quoted_text || quotedImageCount ? {
-      text:message.quoted_text,
+    const quote = message.quoted_text || quotedImageCount || message.quote_unavailable ? {
+      text:message.quote_unavailable ? '引用原文不可用' : message.quoted_text,
       images:quotedImageCount ? message.attachments?.slice(-quotedImageCount) : undefined,
     } : undefined;
     const images = quotedImageCount ? message.attachments?.slice(0, -quotedImageCount) : message.attachments;

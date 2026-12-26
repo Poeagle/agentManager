@@ -117,6 +117,8 @@ QQ 主动通知按已授权的项目订阅等规则触发。项目 agent 可以�
 
 绑定后可在 QQ 单聊发送原生语音。WebSocket 和 Webhook 都读取本条消息语音附件的参考转写 `asr_refer_text`，按正文在前、转写按附件顺序在后的方式提交给原对话。每条最多 24000 字符。任何语音附件缺少转写，或合计超长时，平台记录「失败」并在原聊天提示改发文字或重新发送，整条消息不会提交给 Agent。平台只读取 QQ 提供的文字，不下载或识别音频。群聊只处理已有的 `GROUP_AT_MESSAGE_CREATE` 事件，语音能否与 @ 一起触发该事件需用 QQ 客户端确认。 [QQ 单聊事件](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/c2c_message_create.html) · [QQ 群 @ 事件](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/group_at_message_create.html)
 
+QQ 私聊和群聊的引用按当前绑定会话隔离。平台记录消息自身的 `msg_idx` 和每条已确认投递的 `ext_info.ref_idx`，按 `ref_msg_idx` 或 103 型消息的 `msg_elements[].msg_idx` 查找原文。分条投递仅引用对应片段。网页在追问旁显示「QQ 引用」，当前轮次也收到引用正文。历史和事件中的 `quoted_text` 保存匹配结果。只有引用标识、没有可用原文时返回 `quote_unavailable: true`，网页显示「引用原文不可用」。不按相邻消息推断旧引用。引用不改变消息路由。
+
 QQ 分享卡片和后续文字可能乱序到达。两种接入方式都立即保存消息并通知会话，预留 250 毫秒后由现有队列按 `d.timestamp` 处理同一聊天的待投递消息。相同时间按入库顺序处理。已提交的输入沿用原轮次。发送时间缺失、格式无效、晚于接收时间或早于接收时间超过五分钟时使用接收时间。会话历史和消息事件的 `channel_time_ms` 为该时间的 Unix 毫秒值，旧记录使用已保存的接收时间，无法确定时为 `null`。网页合并原生回执后保留渠道消息时间，排队期间也可查看卡片正文。
 
 QQ Webhook 继续以时间戳和原始请求体验证 Ed25519 签名。已接收或忽略的事件以 `{"op":12,"d":0}` 确认，绑定和权限校验失败沿用 HTTP 拒绝。转写失败的提示使用原事件的 `d.id` 回复，事件重送不会重复提交或重复入队提示。

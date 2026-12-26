@@ -242,6 +242,35 @@ export function decodeCallback(channel: Channel, method: string, query: Record<s
   return { response: 'success', message };
 }
 
+function qqIndex(value: unknown) {
+  if (typeof value !== 'string') return;
+  const index = value.trim();
+  return index.length && index.length <= 512 && !/[\x00-\x1f]/.test(index) ? index : undefined;
+}
+
+function qqReferences(event: {message_scene?: {ext?: unknown}; message_type?: unknown; msg_elements?: unknown}) {
+  let self: string | undefined, quoted: string | undefined;
+  let hasQuote = event.message_type === 103;
+  const ext = event.message_scene?.ext;
+  if (Array.isArray(ext)) for (const entry of ext) {
+    if (typeof entry !== 'string') continue;
+    const split = entry.indexOf('=');
+    if (split < 0) continue;
+    const key = entry.slice(0, split).trim();
+    if (key === 'msg_idx') self = qqIndex(entry.slice(split + 1));
+    if (key === 'ref_msg_idx') {
+      hasQuote = true;
+      quoted = qqIndex(entry.slice(split + 1));
+    }
+  }
+  if (event.message_type === 103 && Array.isArray(event.msg_elements)) {
+    const element = event.msg_elements.find(item => qqIndex(item?.msg_idx));
+    quoted = qqIndex(element?.msg_idx) ?? quoted;
+  }
+  if (quoted === self) quoted = undefined;
+  return {qq_msg_idx:self, qq_ref_idx:quoted, ...(hasQuote && !quoted ? {quote_unavailable:true} : {})};
+}
+
 const qqTimestamp = z.iso.datetime({offset:true});
 
 export function decodeQqMessage(data: {op?: unknown; t?: unknown; d?: any}): InboundMessage | undefined {
@@ -271,7 +300,7 @@ export function decodeQqMessage(data: {op?: unknown; t?: unknown; d?: any}): Inb
   const message = { externalUserId, chatId: isGroup ? d.group_openid : externalUserId, messageId: d.id,
     sentAt: sentAt <= receivedAt && receivedAt - sentAt <= 300_000 ? sentAt : receivedAt,
     content: rejection ? '语音消息' : content, rejection,
-    replyContext: { kind: isGroup ? 'group' : 'c2c', msg_id: d.id, received_at: receivedAt } };
+    replyContext: { kind: isGroup ? 'group' : 'c2c', msg_id: d.id, received_at: receivedAt, ...qqReferences(d) } };
   if (!message.content) return;
   validateInbound(message);
   return message;
@@ -391,7 +420,7 @@ export function compactText(content: string, limit = textByteLimit): string {
   return result + '\n…完整内容请在平台 AI 中查看。';
 }
 
-export async function deliverMessage(channel: Channel, chatId: string, externalUserId: string, content: string, replyContext: Record<string, unknown>, deliveryId: string, signal?: AbortSignal, beforeQqPart?: (part: number) => void): Promise<string> {
+export async function deliverMessage(channel: Channel, chatId: string, externalUserId: string, content: string, replyContext: Record<string, unknown>, deliveryId: string, signal?: AbortSignal, beforeQqPart?: (part: number) => void, onQqSent?: (index:string, text:string) => void): Promise<string> {
   if (!channel.enabled) throw new ChannelError('渠道已停用', 403, true);
   if (channel.kind === 'wecom_bot') {
     const transport = getBotTransport(channel.id);
@@ -440,8 +469,9 @@ export async function deliverMessage(channel: Channel, chatId: string, externalU
         payload.msg_seq = sequence + index;
       }
       if (parts.length > 1) beforeQqPart?.(index + 1);
+      let result;
       try {
-        await requestJson(url, { method: 'POST', signal, headers: {
+        result = await requestJson(url, { method: 'POST', signal, headers: {
           'Content-Type': 'application/json', Authorization: `QQBot ${token}`, 'X-Union-Appid': channel.config.app_id,
         }, body: JSON.stringify(payload) });
       } catch (error) {
@@ -450,6 +480,8 @@ export async function deliverMessage(channel: Channel, chatId: string, externalU
         const reason = error instanceof ChannelError ? error.message : '请求异常';
         throw new ChannelError(`QQ 第 ${index + 1}/${parts.length} 条未确认，已停止发送：${reason}`, 502, true);
       }
+      const ref = qqIndex(result.ext_info?.ref_idx);
+      if (ref) onQqSent?.(ref, part);
     }
     return content;
   }

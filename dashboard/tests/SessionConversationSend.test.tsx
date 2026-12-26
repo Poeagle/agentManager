@@ -478,7 +478,7 @@ describe('conversation send transaction', () => {
     const page = await api.agent.conversation(session.id);
     const received = '2026-12-19T00:41:35.672Z';
     const card = {id:'card',client_id:'card',role:'user',text:'[卡片消息] 图文H5\n摘要: 推荐系统的记忆',timestamp:received,
-      channel_record:{status:'done',channel_time_ms:Date.parse(received)}} as const;
+      channel_record:{status:'done',channel_time_ms:Date.parse(received),quote:{text:'原消息内容'}}} as const;
     const followUp = {id:'follow-up',client_id:'follow-up',role:'user',text:'调研一下',timestamp:'2026-12-19T00:41:35.590Z',
       channel_record:{status:'done',channel_time_ms:Date.parse(received)-82}} as const;
     const native = {id:'native-card',role:'user',client_id:'card',text:card.text,timestamp:'2026-12-19T00:42:02.627Z',sequence:3} as const;
@@ -488,6 +488,8 @@ describe('conversation send transaction', () => {
     const check = () => {
       const cards = screen.getAllByText(/推荐系统的记忆/);
       expect(cards).toHaveLength(1);
+      expect(screen.getByRole('group',{name:'QQ 引用'})).toHaveTextContent('原消息内容');
+      expect(screen.getAllByText('原消息内容')).toHaveLength(1);
       expect(cards[0].closest('article')?.querySelector('time')).toHaveAttribute('datetime',received);
       const rows = [...document.querySelectorAll('article.session-chat-message')];
       expect(rows.map(row=>row.querySelector('time')?.dateTime)).toEqual([followUp.timestamp,received,answer.timestamp]);

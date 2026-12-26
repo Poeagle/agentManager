@@ -14,6 +14,7 @@ import { platformAiRoutes } from '../src/routes/platform-ai.js';
 import { saveFeatureLimits } from '../src/services/feature-permissions.js';
 import { setRoleGrants, setUserRoles } from '../src/services/rbac.js';
 import { updateAiConfig } from '../src/services/platform-ai/config.js';
+import { projectChannelInputs } from '../src/services/platform-ai/channel-inputs.js';
 import { saveChannel } from '../src/services/platform-ai/channels.js';
 import { setBotTransport } from '../src/services/platform-ai/channel-runtime.js';
 import { SEND_GUARD_KEY } from '../src/services/send-guard-policy.js';
@@ -955,6 +956,28 @@ describe('persistent channel workspace', () => {
     expect(launch).toHaveBeenCalledTimes(2);
     expect(verify).toHaveBeenCalledWith(expect.objectContaining({actorUserId:userId}),backup);
     expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({nativeId:'backup-native'}),'你好',message_id,[],{afterCurrentTurn:true});
+  });
+
+  it('submits the QQ quote as context once and keeps the visible follow-up separate', async () => {
+    const channel = {...boundChannel('qq'),secrets:{}};
+    const source = {chatId:'qq-chat',externalUserId:'external-owner',messageId:'src',content:'项目通知\n第二行'};
+    const first = acceptChannelMessage(channel,{...source,replyContext:{msg_id:'src',qq_msg_idx:'ref1'}});
+    getDb().prepare("UPDATE platform_ai_messages SET status='done' WHERE id=?").run(first.message_id);
+    vi.spyOn(manager,'spawnSession').mockImplementation(async id => {
+      getDb().prepare("UPDATE sessions SET native_session_id='original',status='running' WHERE id=?").run(id);
+    });
+    const submit=vi.spyOn(getAgent('codex').input,'submit').mockResolvedValue(true);
+    const {conversation_id,message_id}=acceptChannelMessage(channel,{...source,messageId:'reply',content:'具体',
+      replyContext:{msg_id:'reply',qq_ref_idx:'ref1',received_at:Date.now()}});
+    worker.tick(); await worker.drain();
+    const sessionId=getConversation(conversation_id)!.session_id!;
+    const text='具体\n\nQQ 引用原文（供本次回复参考）：\n> 项目通知\n> 第二行';
+    expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({nativeId:'original'}),text,message_id,[],{afterCurrentTurn:true});
+    const input={id:'input',role:'user',text,timestamp:null,client_id:message_id,
+      content_blocks:[{type:'text',index:0,text}]} as const;
+    const messages=[{...input,content_blocks:[...input.content_blocks]}];
+    expect(projectChannelInputs(sessionId,'original',messages)).toMatchObject([{text:'具体',content_blocks:[{text:'具体'}]}]);
+    expect(projectChannelInputs(sessionId,'other',messages)[0].text).toBe(text);
   });
 
   it.each(['capacity','account switch'] as const)('sends only the recovered answer after %s', async recovery => {

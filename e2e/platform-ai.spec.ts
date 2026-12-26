@@ -418,7 +418,9 @@ test('Channels keeps an older QQ share with its follow-up across reload and narr
         VALUES(?,?,?,'user',?,'done',?)`);
       const now = Date.now(), cardId = randomUUID();
       for (const [id,text,received] of [[randomUUID(),'调研一下',now-27082],[cardId,share,now-27000]] as const) {
-        insert.run(id,conversation_id,id,text,JSON.stringify({msg_id:id,received_at:received,native_submission:{client_id:id,native_id:thread}}));
+        insert.run(id,conversation_id,id,text,JSON.stringify({msg_id:id,received_at:received,
+          ...id===cardId ? {quoted_text:'请核对实际投递的通知\n第一条\n第二条\n最后一条验收信息'} : {quote_unavailable:true},
+          native_submission:{client_id:id,native_id:thread}}));
       }
       engine.record(thread,'response_item',{type:'message',role:'assistant',phase:'commentary',content:[{type:'output_text',text:'正在读取分享内容'}]});
       engine.record(thread,'response_item',{type:'message',role:'assistant',phase:'final_answer',content:[{type:'output_text',text:'更早一轮的答复'}]});
@@ -431,6 +433,15 @@ test('Channels keeps an older QQ share with its follow-up across reload and narr
     const chat = page.getByRole('region',{name:'QQ 分享记录 渠道工作区'});
     await expect(chat.getByText('更早一轮的答复',{exact:true})).toHaveCount(1);
     await expect(chat.locator('article.session-chat-message')).toContainText(['调研一下','分层记忆与推荐系统','更早一轮的答复']);
+    const checkQuotes=async()=>{
+      const cards=chat.getByRole('group',{name:'QQ 引用'});
+      await expect(cards).toHaveCount(2);
+      await expect(cards.first()).toContainText('引用原文不可用');
+      await expect(cards.last()).toContainText('请核对实际投递的通知');
+      await expect(chat.getByText(/请核对实际投递的通知/)).toHaveCount(1);
+      await expect(chat.getByRole('group',{name:'企微引用'})).toHaveCount(0);
+    };
+    await checkQuotes();
     const reply=chat.locator('.session-chat-progress').filter({hasText:'正在读取分享内容'});
     const checkReply=async()=>{
       await expect(reply.locator('.session-chat-agent-icon')).toHaveCount(1);
@@ -475,9 +486,11 @@ test('Channels keeps an older QQ share with its follow-up across reload and narr
       await expect(chat.getByRole('separator',{name:'简要压缩'})).toHaveCount(1);
       await expect(chat.getByText('更早一轮的答复',{exact:true})).toHaveCount(1);
       await checkReply();
+      await checkQuotes();
       await page.screenshot({path:testInfo.outputPath('continuous-channel-'+width+'.png')});
       await card.getByRole('button',{name:'查看消息全文'}).click();
       await expect(page.getByRole('dialog',{name:'消息详情'})).toContainText('https://example.org/article');
+      await expect(page.getByRole('dialog',{name:'消息详情'}).getByRole('group',{name:'QQ 引用'})).toContainText('最后一条验收信息');
       await page.keyboard.press('Escape');
     }
   } finally {await engine.close();}

@@ -926,6 +926,15 @@ export class PlatformAiWorker {
             reply_context=json_set(reply_context,'$.qq_part_started',?) WHERE id=? AND status='sending'`)
             .run(Date.now() + 60000, part, item.id);
           if (!updated.changes) throw new ChannelError('QQ 投递已停止', 409, true);
+        }, (index, part) => {
+          // QQ has accepted this part. An indexing failure must never cause a resend.
+          try {
+            getDb().prepare(`INSERT OR IGNORE INTO platform_ai_qq_refs(conversation_id,ref_idx,outbox_id,sent_part)
+              SELECT conversation_id,?,id,? FROM platform_ai_outbox WHERE id=? AND conversation_id=?`)
+              .run(index,part,item.id,conversation.id);
+          } catch {
+            this.app.log.warn({delivery_id:item.id},'Could not index a confirmed QQ message');
+          }
         });
         if (isProjectNotice || isHandoffNotice || task || noticeType === 'observation-error') deliveredContent = deliveredText;
       }
