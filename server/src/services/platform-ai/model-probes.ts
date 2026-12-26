@@ -1,5 +1,4 @@
 import {aiSourceSchema,isClientSource} from '../ai-source.js';
-import { randomBytes } from 'crypto';
 import { z } from 'zod';
 import { readAiConfig, validateHttpUrl, type AiConfig } from './config.js';
 import { callModel, ModelRequestError, modelApiUrl, requestModelJson } from './model.js';
@@ -42,7 +41,7 @@ export async function discoverModels(input: unknown) {
 export interface ProbeCheck { status: 'passed' | 'failed' | 'skipped'; message: string }
 export interface ModelProbeResult {
   ok: boolean; model: string; elapsed_ms: number;
-  checks: {connection: ProbeCheck; response: ProbeCheck; tools: ProbeCheck};
+  checks: {connection: ProbeCheck; response: ProbeCheck};
 }
 
 export async function testModelConnection(input: unknown): Promise<ModelProbeResult> {
@@ -51,7 +50,6 @@ export async function testModelConnection(input: unknown): Promise<ModelProbeRes
   const checks: ModelProbeResult['checks'] = {
     connection: {status: 'skipped', message: '尚未请求'},
     response: {status: 'skipped', message: '未测试'},
-    tools: {status: 'skipped', message: '模型响应通过后测试'},
   };
   try {
     const message = await callModel(config, [{role: 'user', content: 'This is a connectivity test. Reply with OK.'}], undefined, undefined, {maxTokens: 128});
@@ -65,21 +63,5 @@ export async function testModelConnection(input: unknown): Promise<ModelProbeRes
     checks.response = {status: 'failed', message};
     return {ok: false, model: config.model, elapsed_ms: Date.now() - started, checks};
   }
-  try {
-    const challenge = randomBytes(12).toString('hex');
-    const name = 'platform_connection_probe';
-    const message = await callModel(config, [{role: 'user', content: `Call ${name} with token exactly "${challenge}". This is a test only.`}], [{
-      type: 'function', function: {name, description: 'Return the supplied connectivity test token. No actions are performed.',
-        parameters: {type: 'object', properties: {token: {type: 'string'}}, required: ['token'], additionalProperties: false}},
-    }], undefined, {maxTokens: 256});
-    const calls = message.tool_calls || [];
-    let valid = false;
-    try { valid = calls.length === 1 && calls[0].function.name === name && JSON.parse(calls[0].function.arguments).token === challenge; }
-    catch { /* Invalid function arguments do not prove tool support. */ }
-    checks.tools = valid ? {status: 'passed', message: '模型返回了有效的结构化工具调用；测试工具未执行平台操作'}
-      : {status: 'failed', message: '未收到预期的结构化工具调用，请更换支持工具调用的模型或检查网关配置'};
-  } catch (error) {
-    checks.tools = {status: 'failed', message: error instanceof ModelRequestError ? error.message : '工具调用测试失败'};
-  }
-  return {ok: checks.tools.status === 'passed', model: config.model, elapsed_ms: Date.now() - started, checks};
+  return {ok:true, model:config.model, elapsed_ms:Date.now()-started, checks};
 }

@@ -241,7 +241,7 @@ test('management navigation fits desktop and phone in both themes', async ({page
   await page.getByTitle('My account').click();
   const nav = page.getByRole('navigation',{name:'平台管理分类'});
   const content = page.locator('.manager-content');
-  for (const [index,name] of ['我的账户','权限管理','用户监控','平台 AI','Agent 配置','平台设置','Agent API','agent-docs'].entries()) {
+  for (const [index,name] of ['我的账户','权限管理','用户监控','Agent 配置','平台设置','Agent API','agent-docs'].entries()) {
     await nav.getByRole('button',{name,exact:true}).click();
     await expect(content.getByText('正在加载…',{exact:true})).toHaveCount(0);
     await expect(content).not.toBeEmpty();

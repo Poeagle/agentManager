@@ -144,7 +144,7 @@ export const codexAdapter: AgentAdapter = {
         submit: async (context, text, clientId, attachments, options) => {
             assertSessionEnvironment(context.session,context.actorUserId);
             const stream = await import('./stream.js');
-            const { sessionPlatformSkills } = await import('../session.js');
+            const { sessionPlatformSkills, channelRoleContext } = await import('../session.js');
             const { agentDocsLaunch, agentDocsRecordGuidance } = await import('../../agent-docs.js');
             const manager = await import('../../session-manager.js');
             const threadId = requireNative(context);
@@ -167,7 +167,7 @@ export const codexAdapter: AgentAdapter = {
             const submit = () => inCodexThread(threadId, async () => {
                 const observing = session.id && (await import('../host.js')).isManagedAgentActive(session.id);
                 const instructions = managed && observing
-                    ? { load: () => sessionPlatformSkills(session), recordGuidance: agentDocsRecordGuidance(session) }
+                    ? { load: () => sessionPlatformSkills(session), recordGuidance: agentDocsRecordGuidance(session), channelRole: channelRoleContext(session) || undefined }
                     : await sessionPlatformSkills(session);
                 return stream.submitStreamingCodexInput(threadId, text, clientId, attachments, confirmReconnect,
                     options?.afterCurrentTurn, options?.immediate, instructions,

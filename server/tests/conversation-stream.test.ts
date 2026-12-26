@@ -554,6 +554,18 @@ describe('native Codex conversation streaming',()=>{
     expect(requests.filter(method => method === 'thread/inject_items')).toHaveLength(1);
     expect(submissions).toHaveLength(1);
   });
+  it('refreshes a changed superAgent role once without changing the project guidance', async () => {
+    const role = (name:string) => `<octoally_channel_role>
+` + name + '\n</octoally_channel_role>';
+    await configureStreamingPlatformSkills('connected-thread', role('old'), false);
+    requestParams.length = requests.length = 0;
+    const load = vi.fn().mockResolvedValue(role('new'));
+    for (const input of ['scheduled patrol','follow-up'])
+      await submitStreamingCodexInput('connected-thread', input, undefined, [], undefined, false, false,
+        {load, recordGuidance:undefined, channelRole:role('new')});
+    expect(load).toHaveBeenCalledOnce();
+    expect(requestParams.find(frame => frame.method === 'thread/inject_items')?.params.items[0].content[0].text).toBe(role('new'));
+  });
   it('refreshes recording guidance before the next managed turn on a loaded thread', async () => {
     const identity = '<octoally_tab_identity>\nPlatform agent identity: {}\n';
     const guidance = '<octoally_record_guidance>\n' + AGENT_FEEDBACK_PROMPT + '\n</octoally_record_guidance>';

@@ -30,7 +30,7 @@ function Settings({value,save,busy}: {value:DreamSettings;save:Send;busy:boolean
       <label className="flex items-center gap-1.5"><input type="checkbox" checked={draft.onChanges}
         onChange={e=>set({...draft,onChanges:e.target.checked})}/>变更时提前整理</label>
       <label className="flex items-center gap-1.5"><input type="checkbox" checked={draft.ai}
-        onChange={e=>set({...draft,ai:e.target.checked})}/>平台 AI 辅助</label>
+        onChange={e=>set({...draft,ai:e.target.checked})}/>辅助模型</label>
       <button className={button+' text-[var(--accent)]'} disabled={!changed || busy}>保存设置</button>
     </fieldset>
     <div className={muted+' leading-relaxed'}>
@@ -39,7 +39,7 @@ function Settings({value,save,busy}: {value:DreamSettings;save:Send;busy:boolean
         '自动合并同用途、内容重复的记忆，并清理正文中的重复段落和多余空行。'}有冲突或依据不足时保留原文。</p>
       <p>普通工作步骤保留为记忆。只有多个任务验证过、复用收益明确的完整流程才升级为 Skill。</p>
       {draft.onChanges && <p>开启自动整理后，累计 10 条变化、首次达到 40 条或新增及更新的正文超过 1,000 字时提前检查。</p>}
-      {draft.ai && <p>将本范围待分析的记忆发给平台 AI，辅助识别同义标题和独立章节。只采用通过原文校验的结果。</p>}
+      {draft.ai && <p>将本范围待分析的记忆发给辅助模型，辅助识别同义标题和独立章节。只采用通过原文校验的结果。</p>}
       {changed && <p role="status">尚未保存，立即整理仍使用已保存设置。</p>}
     </div>
   </form>;

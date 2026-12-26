@@ -6,7 +6,6 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult, type Tool, type ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
-import { platformCapabilityInvocation, type PlatformConversationScope } from '../services/platform-ai/capability-scope.js';
 import { agentDocsApiPath } from '../services/agent-docs-mcp.js';
 import { tabMemoryLimits } from '../services/tab-conversation-memory.js';
 import { isValidSkillName, platformSkillSources } from '../services/platform-skills.js';
@@ -14,8 +13,6 @@ import { MEMORY_BODY_GUIDANCE, SKILL_BODY_GUIDANCE } from '../shared/conversatio
 import { batchCreation, dispatchIntent, environmentSelection, missingEnvironmentFields, apiLimit, apiMethod, apiName, apiOffset, archiveSelector, discoverySelector, archiveOffset, archiveSearchConflict, archiveSearchFields, collaborationInputs, inputErrorFields, knowledgeChangeFields, knowledgePageSize,
   knowledgeScope, knowledgeWriteFields, preferenceSignal, searchText, memoryDeferFields, memoryMergeSources, memoryId, platformInvocation, positiveRevision, requiredScheduleFields, runDetailConflict, runListOptions, scheduledTaskFields, scheduledWrite, searchTextOrEmpty, tabId } from './agent-docs-inputs.js';
 
-const contextTab = tabId.optional().describe('For actions requiring a source agent, use an active agent owned by this platform user. Find it with agents.list. Keep the same context when looking up receipts.');
-const channelContext = z.looseObject({ context_tab_id: contextTab });
 
 // Keep a flat input object per tool for both MCP and channel function calling.
 // The action contracts supply discovery hints and validate which fields are used.
@@ -322,12 +319,12 @@ function invalidSchema(error: string, details: z.ZodError) {
 }
 
 /** Dispatch only fixed tab routes with the original credential, so every action goes through its usual authorization. */
-function tabApi(app: FastifyInstance, authorization?: string, scope?: PlatformConversationScope): TabApi {
+function tabApi(app: FastifyInstance, authorization?: string): TabApi {
   return async (method, path, query, body) => {
     const entries = Object.entries(query ?? {}).flatMap(([key, value]) => value === undefined ? [] : [[key, String(value)]]);
     const send = () => app.inject({ method, url: path, query: Object.fromEntries(entries),
       ...(authorization && { headers: { authorization } }), ...(body && { payload: body }) });
-    const response = await (scope ? platformCapabilityInvocation.run({ ...scope, method, path }, async () => await send()) : send());
+    const response = await send();
     if (response.statusCode >= 500) {
       const recovery = method === 'GET' || path === agentDocsApiPath + '/invoke' && /^GET\s/i.test(String(body?.endpoint_id).trim())
         ? '读取未完成，请重试读取。'
@@ -527,7 +524,7 @@ const platform = platformInvocation.partial().extend({
   limit: apiLimit.optional(),
   tool: invocablePlatformTool.optional(),
   tool_action: tabId.optional().describe('Optional specific action for describe_tool.'),
-  arguments: z.record(z.string(), z.unknown()).optional().describe('For invoke_tool, include action and its arguments. Supply channel context_tab_id outside this object.'),
+  arguments: z.record(z.string(), z.unknown()).optional().describe('For invoke_tool, include action and its arguments.'),
 });
 
 function supplied(input: Fields, keys: readonly string[]) {
@@ -617,7 +614,7 @@ function agentCapabilityRegistry(call: TabApi) {
       const description = input.tool === 'scheduled_tasks' && action && Object.hasOwn(scheduleLookups,action)
         ? scheduleLookups[action as keyof typeof scheduleLookups]
         : tool.description;
-      return toolResult({name:input.tool, description, inputSchema:toolInputSchema(tool, false, action)});
+      return toolResult({name:input.tool, description, inputSchema:toolInputSchema(tool, action)});
     }
     if (input.action === 'discover') return call('GET', root + '/apis', {
       resource:input.resource, operation:input.operation, method:input.method, limit:input.limit, offset:input.offset,
@@ -777,25 +774,24 @@ async function runBatchCalls(tools: Map<string, AgentCapability>, input: z.infer
   return toolResult({results});
 }
 
-const channelDefinitions = agentCapabilityRegistry(async () => invalid('需要会话身份'));
 
 // Only static tool definitions are reusable. The registry, authorization
 // closures, requests and results remain local to the caller.
 const schemas = new WeakMap<AgentCapability['inputSchema'], Map<string,Tool['inputSchema']>>();
-function toolInputSchema(tool: AgentCapability, channel = false, action?: string): Tool['inputSchema'] {
+function toolInputSchema(tool: AgentCapability, action?: string): Tool['inputSchema'] {
   let cached=schemas.get(tool.inputSchema);
   if(!cached)schemas.set(tool.inputSchema,cached=new Map());
-  const key=(channel?'channel:':'agent:')+(action??'');
+  const key=action??'';
   let schema=cached.get(key);
   if(!schema){
-    schema=buildInputSchema(tool,channel,action);
+    schema=buildInputSchema(tool,action);
     cached.set(key,schema);
   }
   return schema;
 }
 
-function buildInputSchema(tool: AgentCapability, channel: boolean, action?: string): Tool['inputSchema'] {
-  const schema = channel ? tool.inputSchema.extend({ context_tab_id: contextTab }) : tool.inputSchema;
+function buildInputSchema(tool: AgentCapability, action?: string): Tool['inputSchema'] {
+  const schema = tool.inputSchema;
   const { $schema: _schema, ...parameters } = z.toJSONSchema(schema, {
     io: 'input', target: 'draft-7', unrepresentable: 'any',
     // The schedule schema reuses condition nodes across four nesting levels.
@@ -876,40 +872,24 @@ function buildInputSchema(tool: AgentCapability, channel: boolean, action?: stri
       ...extra,
       properties:{action:{const:name},...extra.properties},
       required:['action',...fields.required],
-      propertyNames:{enum:['action',...new Set([...fields.required,...fields.optional]),...(channel?['context_tab_id']:[])]},
+      propertyNames:{enum:['action',...new Set([...fields.required,...fields.optional])]},
     };
   });
   return { ...parameters, type: 'object', properties, dependencies:{action:{oneOf:rules}} };
 }
 
-// Channel recovery and parallel dispatch must classify the same action that will run.
+// Nested calls use the same write classification as the public action contract.
 export function capabilityWrites(name: string, args: Fields): boolean {
-  const contract = channelDefinitions.get(name)?.contract;
+  const contract: Record<string,ActionFields> | undefined = Object.hasOwn(actionContracts,name)
+    ? actionContracts[name as keyof typeof actionContracts] : undefined;
   const action = String(args?.action);
   if (!contract || !Object.hasOwn(contract, action)) return true;
   const {writes} = contract[action];
   return typeof writes === 'function' ? writes(args) : writes;
 }
 
-export function platformAgentCapabilities() {
-  return visibleTools(channelDefinitions).map(([name, tool]) => ({
-    type: 'function' as const,
-    function: { name, description: tool.description, parameters: toolInputSchema(tool, true) },
-  }));
-}
-
 function visibleTools(tools: Map<string, AgentCapability>) {
   return [...tools].filter(([name]) => name !== 'history' && name !== 'scheduled_tasks');
-}
-
-export async function invokePlatformAgentCapability(app: FastifyInstance, scope: PlatformConversationScope, name: string, raw: unknown) {
-  if (!channelDefinitions.has(name)) return undefined;
-  const context = channelContext.safeParse(raw);
-  if (!context.success) return invalidSchema('平台工具参数无效', context.error).structuredContent;
-  const { context_tab_id, ...input } = context.data;
-  const registry = agentCapabilityRegistry(tabApi(app, undefined, { ...scope, contextTabId: context_tab_id }));
-  const result = await invokeCapability(registry.get(name)!, input);
-  return result.structuredContent;
 }
 
 export function registerAgentDocsMcp(app: FastifyInstance) {

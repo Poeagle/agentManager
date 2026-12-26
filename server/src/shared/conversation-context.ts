@@ -128,6 +128,10 @@ export function platformKnowledgeNotices(text: string) {
     .filter(({ context }) => ['memory_titles', 'shared_skill_catalog', 'platform_skills'].includes(context.kind))
     .map(part => part.text).join('\n\n');
 }
+export function platformChannelRole(text: string) {
+  return sessionContextParts(text).find(({context}) => context.kind === 'channel_role')?.text;
+}
+
 export function platformRecordGuidance(text: string) {
   const identity = TAB_IDENTITY_BLOCK.exec(text.trim())?.[0]
     ?? sessionContextParts(text).find(({ context }) => context.kind === 'tab_identity')?.text;
@@ -136,7 +140,7 @@ export function platformRecordGuidance(text: string) {
 
 /** Guidance revisions can accompany catalog snapshots on existing managed threads. */
 export function platformTurnNotices(text: string) {
-  return [platformKnowledgeNotices(text), platformRecordGuidance(text)].filter(Boolean).join('\n\n');
+  return [platformKnowledgeNotices(text), platformRecordGuidance(text), platformChannelRole(text)].filter(Boolean).join('\n\n');
 }
 function singleContext(text:string):AutomaticContext|null {
   const value=text.trim();

@@ -145,15 +145,15 @@ export function trackTask(conversation: Conversation, sessionId: string, require
   return getDb().prepare('SELECT * FROM platform_ai_tasks WHERE id=?').get(id) as TrackedTask;
 }
 
-/** FIFO within each conversation and lane; model work must not block quoted replies. */
-export function claimMessage(now: number, leaseMs: number, direct = false, lane: 'all'|'channel'|'platform' = 'all'): InboxMessage | undefined {
+/** FIFO within each conversation and lane; native inputs must not block quoted replies. */
+export function claimMessage(now: number, leaseMs: number, direct = false): InboxMessage | undefined {
   let quoteUpdated = false;
   const claimed = getDb().transaction(() => {
     const row = getDb().prepare(`SELECT m.* FROM platform_ai_messages m
       WHERE m.role='user' AND m.status='queued' AND json_extract(m.reply_context,'$.direct_route') IS ${direct?'NOT NULL':'NULL'} AND m.available_at<=@now
-      AND (@lane='all' OR EXISTS (SELECT 1 FROM platform_ai_conversations c WHERE c.id=m.conversation_id
+      AND EXISTS (SELECT 1 FROM platform_ai_conversations c WHERE c.id=m.conversation_id
         AND (c.channel_id IS NOT NULL OR c.external_chat_id LIKE 'manager:%'
-          OR json_extract(m.reply_context,'$.report_id') IS NOT NULL)=(@lane='channel')))
+          OR json_extract(m.reply_context,'$.report_id') IS NOT NULL))
       AND NOT EXISTS (SELECT 1 FROM platform_ai_messages prior WHERE prior.conversation_id=m.conversation_id
         AND prior.role='user' AND (json_extract(prior.reply_context,'$.direct_route') IS NOT NULL) = ${direct?1:0}
         AND (prior.status='processing'
@@ -163,7 +163,7 @@ export function claimMessage(now: number, leaseMs: number, direct = false, lane:
               AND (COALESCE(json_extract(prior.reply_context,'$.channel_time_ms'),0),prior.rowid)
                 < (COALESCE(json_extract(m.reply_context,'$.channel_time_ms'),0),m.rowid))
             OR (json_extract(prior.reply_context,'$.report_id') IS NULL AND json_extract(m.reply_context,'$.report_id') IS NOT NULL)))))
-      ORDER BY (json_extract(m.reply_context,'$.report_id') IS NOT NULL), m.rowid LIMIT 1`).get({now,lane}) as InboxMessage | undefined;
+      ORDER BY (json_extract(m.reply_context,'$.report_id') IS NOT NULL), m.rowid LIMIT 1`).get({now}) as InboxMessage | undefined;
     if (!row) return undefined;
     // The original may have arrived during the existing QQ reorder window.
     const context = JSON.parse(row.reply_context);

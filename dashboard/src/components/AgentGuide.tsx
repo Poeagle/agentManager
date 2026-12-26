@@ -1,3 +1,4 @@
+import {platformAiApi} from '../lib/platform-ai';
 import { PageError } from './ErrorBoundary';
 import { useTableModel } from './table/use-table-model';
 import { DataTable, TableStateRow, TableExpandButton, TableDetailRow } from './table/DataTable';
@@ -27,6 +28,7 @@ export function AgentGuideButton() {
 }
 
 interface AgentGuideModalProps {
+  showCatalog?: boolean;
   onClose: () => void;
   embedded?: boolean;
   projectId?: string;
@@ -47,6 +49,7 @@ interface GuideContext {
 export function AgentGuideModal({
   onClose,
   embedded = false,
+  showCatalog = false,
   projectId,
   projectName,
   projectPath,
@@ -146,6 +149,7 @@ export function AgentGuideModal({
             <div className="space-y-4">
               {context && <ProjectContextBanner context={context} />}
 
+              {showCatalog && <CapabilityCatalog />}
               <Section title="Live contract">
                 <p>{contract.description}</p>
                 <p className="mt-2 text-xs">{contract.scope}</p>
@@ -447,4 +451,26 @@ export function generateGuide(contract: AgentApiContract, baseUrl: string, conte
   );
 
   return lines.join('\n');
+}
+
+function CapabilityCatalog() {
+  const [open, setOpen] = useState(false);
+  const [filter, setFilter] = useState('');
+  const query = useQuery({queryKey:['agent-api-catalog'],queryFn:platformAiApi.catalog,enabled:open,staleTime:60000});
+  const matches = query.data?.endpoints.filter(item =>
+    (item.endpoint_id + ' ' + item.description).toLowerCase().includes(filter.trim().toLowerCase()));
+  return <details className="rounded-md border p-3 text-sm" style={{borderColor:'var(--border)'}} onToggle={event=>setOpen(event.currentTarget.open)}>
+    <summary className="cursor-pointer font-medium">平台能力目录</summary>
+    {open && <>
+      <input type="search" aria-label="搜索平台能力" placeholder="搜索接口路径或用途" value={filter} onChange={event=>setFilter(event.target.value)}
+        className="my-3 w-full rounded-md border px-3 py-2" style={{borderColor:'var(--border)',background:'var(--bg-primary)'}} />
+      {query.isLoading && <p role="status">加载中…</p>}
+      {query.error && <p role="alert">{query.error.message}</p>}
+      {matches?.length===0 && <p>没有匹配的接口</p>}
+      {matches?.map(item=><div key={item.endpoint_id} className="py-1.5">
+        <code className="break-all text-xs">{item.endpoint_id}</code>
+        <p className="text-xs" style={{color:'var(--text-secondary)'}}>{item.description}</p>
+      </div>)}
+    </>}
+  </details>;
 }

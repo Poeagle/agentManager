@@ -3,7 +3,7 @@ import { enqueueChannelUpdate, channelNoticesForInput, continueChannelNotice } f
 import { readConversation, type ConversationMessage } from '../services/conversation-reader.js';
 import { progressExcerpt } from '../services/platform-ai/tab-progress.js';
 import { canReadChannelConversation, channelConversationForSession } from '../services/platform-ai/channel-tabs.js';
-import { enqueueNotice, formatTaskNotification, getConversation } from '../services/platform-ai/store.js';
+import { enqueueNotice, formatTaskNotification} from '../services/platform-ai/store.js';
 import { getChannel } from '../services/platform-ai/channels.js';
 import { refreshConversation } from '../services/platform-ai/live.js';
 import { sessionRecordArchiveState } from '../services/session-record-deletion.js';
@@ -32,8 +32,6 @@ import { broadcastEphemeral } from '../services/event-store.js';
 import { getTracker } from '../services/session-state.js';
 import { readSessionExecutionState, sessionExecutionState, unknownSessionExecutionState } from '../services/session-execution-state.js';
 import { canQueueSessionRecordDeletion, consumePendingSpawn, getSession, killSession, newSessionConversation, spawnSession, waitForSessionLifecycle, waitForStoppedSessionLifecycle, type Session } from '../services/session-manager.js';
-import { listPlatformConversationHistory, readPlatformConversationHistory } from '../services/platform-ai/capability-history.js';
-import { takePlatformCapabilityScope, type PlatformConversationScope } from '../services/platform-ai/capability-scope.js';
 import { scheduledProgramActor } from '../services/program-execution.js';
 import { platformApi, PlatformApiError } from '../services/platform-ai/tools.js';
 import { hasEnabledScheduledTasks, removeSessionTabs, scheduledTabCloseConflict } from '../services/session-tabs.js';
@@ -72,8 +70,7 @@ const memoryOffset = z.strictObject({ offset: z.string().regex(/^\d{1,9}$/).tran
 const projectDirectoryQuery = z.strictObject(workspacePageFields);
 const scheduledDirectoryQuery = projectDirectoryQuery.extend({ project_id: tabId.optional() });
 
-interface Scope { programReadOnly?:boolean; source: Session; userId: string; projectId: string | null; privateKnowledgeAllowed?: boolean; messageId?: string; conversationId?: string }
-type RequestScope = Scope | (PlatformConversationScope & { source?: undefined; projectId?: undefined });
+interface Scope { programReadOnly?:boolean; source: Session; userId: string; projectId: string | null; privateKnowledgeAllowed?: boolean }
 interface Handoff { id: string; target_tab_id: string; source_tab_id: string; source_label: string; request_id: string; reply_to: string | null; batch_id: string | null; status: string; preview: string; intent: string; result_replied: number; created_at: string; cursor: number }
 interface Operation { fingerprint: string; state: 'pending' | 'settled'; result: string | null }
 type Json = Record<string, unknown>;
@@ -310,8 +307,8 @@ function childCleanupCandidates(scope: Scope, options: ChildCleanupOptions = {})
   return candidates;
 }
 
-function canControlTab(scope: RequestScope, target: Session) {
-  const canWrite = scope.source ? agentDocsAllowed(scope.source,'write') : userHasPermission(scope.userId,'agent_api','write');
+function canControlTab(scope: Scope, target: Session) {
+  const canWrite = agentDocsAllowed(scope.source,'write');
   return canWrite && agentDocsAllowed(target, 'write') && !!accessibleOwnedTab(scope.userId,target.id,false,'write') &&
     ['running', 'detached', 'released'].includes(target.status);
 }
@@ -323,17 +320,7 @@ function executionSelection(value: {model?: string | null; effort?: string | nul
 type SessionControls = AgentControls & {can_edit: boolean; pending: ModelPreference | null; pending_status: string | null};
 type SessionControlUpdate = Partial<ModelPreference> & {pending: ModelPreference | null; pending_status: 'saved' | 'submitted' | null};
 
-function channelOperationId(scope: PlatformConversationScope, requestId: string) {
-  return 'capability:' + createHash('sha256').update(JSON.stringify([scope.conversationId, requestId])).digest('hex');
-}
-
-function operation(scope: RequestScope, requestId: string): Operation | undefined {
-  if (!scope.source) {
-    return getDb().prepare(`SELECT arguments AS fingerprint,
-      CASE WHEN status='started' THEN 'pending' ELSE 'settled' END AS state,result
-      FROM platform_ai_operations WHERE id=? AND created_at>=datetime('now','-7 days')`)
-      .get(channelOperationId(scope, requestId)) as Operation | undefined;
-  }
+function operation(scope: Scope, requestId: string): Operation | undefined {
   return getDb().prepare(`SELECT fingerprint,state,result FROM agent_docs_operations AS o WHERE tab_id=? AND request_id=? AND
     (created_at>=datetime('now','-7 days') OR (created_at>=datetime('now','-90 days') AND (batch_id IS NOT NULL OR EXISTS
     (SELECT 1 FROM agent_docs_handoffs h WHERE h.source_tab_id=o.tab_id AND h.request_id=o.request_id AND h.intent IN ('task','result')))))`)
@@ -349,17 +336,12 @@ function operationView(requestId: string, row: Operation) {
   return { request_id: requestId, state: row.state, result };
 }
 
-function recordResult(scope: RequestScope, requestId: string, result: Json, settled = false) {
-  if (!scope.source) {
-    getDb().prepare('UPDATE platform_ai_operations SET status=?,result=? WHERE id=?')
-      .run(settled ? 'done' : 'started', JSON.stringify(result), channelOperationId(scope, requestId));
-    return;
-  }
+function recordResult(scope: Scope, requestId: string, result: Json, settled = false) {
   getDb().prepare('UPDATE agent_docs_operations SET state=?,result=? WHERE tab_id=? AND request_id=?')
     .run(settled ? 'settled' : 'pending', JSON.stringify(result), scope.source.id, requestId);
 }
 
-async function mutate(scope: RequestScope, kind: string, input: { request_id: string }, work: () => Promise<Json>,
+async function mutate(scope: Scope, kind: string, input: { request_id: string }, work: () => Promise<Json>,
   options?: { dispatch?: { batchId: string; size: number }; childReview?: ChildCleanupOptions }) {
   const db = getDb(), dispatch = options?.dispatch;
   const requestId = input.request_id;
@@ -380,12 +362,6 @@ async function mutate(scope: RequestScope, kind: string, input: { request_id: st
     return operationView(requestId, previous);
   }
   const blocked = db.transaction(() => {
-    if (!scope.source) {
-      db.prepare("DELETE FROM platform_ai_operations WHERE id LIKE 'capability:%' AND created_at < datetime('now','-7 days')").run();
-      db.prepare("INSERT INTO platform_ai_operations(id,message_id,tool_name,arguments,status) VALUES(?,?,?,?,'started')")
-        .run(channelOperationId(scope, requestId), scope.messageId, kind, fingerprint);
-      return;
-    }
     if (options?.childReview) {
       const candidates = childCleanupCandidates(scope, options.childReview);
       if (candidates.length) return {
@@ -799,7 +775,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
   app.register(async scoped => {
     const collaborationRoutes = new Set(['/messages','/tabs','/batches','/batches/:id/seal','/channel-update']
       .map(path => agentDocsApiPath + path));
-    const scopes = new WeakMap<FastifyRequest, RequestScope>();
+    const scopes = new WeakMap<FastifyRequest, Scope>();
     const preparing = new WeakSet<FastifyRequest>();
     scoped.addHook('preHandler', async (req,reply)=>{
       if (!preparing.has(req)) return;
@@ -808,8 +784,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         return reply.code(401).send({error:'请等待项目移动完成'});
     });
     scoped.addHook('onRequest', async (req, reply) => {
-      const channel = takePlatformCapabilityScope(req);
-      let scope: RequestScope | undefined = scopeFor(req);
+      let scope: Scope | undefined = scopeFor(req);
       if (!scope && req.method==='POST' && req.routeOptions.url===agentDocsMcpPath) {
         const target=preparingProjectTab(req.headers.authorization);
         if (target?.created_by_user_id) {
@@ -817,29 +792,19 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
           scope={source:target,userId:target.created_by_user_id,projectId:target.project_id,privateKnowledgeAllowed:false};
         }
       }
-      if (channel?.contextTabId) {
-        const source = getSession(channel.contextTabId);
-        if (!source || source.created_by_user_id !== channel.userId || !source.project_id || !agentDocsAllowed(source))
-          return reply.code(404).send({ error: '找不到当前用户有权使用的活动 agent' });
-        scope = { source, userId: channel.userId, projectId: source.project_id, privateKnowledgeAllowed: channel.privateKnowledgeAllowed, messageId: channel.messageId, conversationId: channel.conversationId };
-      } else if (channel) scope = channel;
       if (!scope) return reply.code(401).send({ error: 'Agent 协作凭据无效' });
       const {features,level} = featureRequirement(req.method,req.routeOptions.url ?? '');
       const denied = deniedFeature(featureLimits(scope.userId),features,level);
       if (denied) return reply.code(403).send({error:'功能权限不足',permission:denied,required:level});
       if (req.method === 'POST' && !agentDocsDispatcherPaths.has(req.routeOptions.url ?? '') &&
-        !(scope.source ? agentDocsAllowed(scope.source, collaborationRoutes.has(req.routeOptions.url ?? '') ? 'collaborate' : 'write') : userHasPermission(scope.userId, 'agent_api', 'write'))) {
+        !agentDocsAllowed(scope.source, collaborationRoutes.has(req.routeOptions.url ?? '') ? 'collaborate' : 'write')) {
         return reply.code(403).send({ error: 'Agent 协作写权限不足' });
       }
       reply.header('Cache-Control', 'private, no-store');
       scopes.set(req, scope);
     });
     const readActor = (req: FastifyRequest) => scopes.get(req)!;
-    const readScope = (req: FastifyRequest): Scope => {
-      const scope = readActor(req);
-      if (!scope.source) throw Object.assign(new Error('此操作需要 context_tab_id，请选择当前用户的活动 agent'), { statusCode: 422 });
-      return scope;
-    };
+    const readScope = readActor;
     registerAgentKnowledgeRoutes(scoped, readActor);
     registerAgentFeedbackRoutes(scoped, readActor);
     registerAgentDocsMcp(scoped);
@@ -947,8 +912,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       if (input.action !== 'create' && !current) return reply.code(404).send({ error: '找不到定时任务' });
       const changes = input.action === 'run' ? undefined : input.task;
       const targetType = changes?.target_type ?? current?.target_type ?? 'existing';
-      const channelSessionId = scope.conversationId ? getConversation(scope.conversationId)?.session_id : undefined;
-      const source = scope.source ?? (channelSessionId ? getSession(channelSessionId) : undefined);
+      const source = scope.source;
       const binding = input.action === 'create' ? scheduleForSender(input.task, source?.id) as typeof input.task : changes;
       const targetId = binding?.target_session_id !== undefined ? binding.target_session_id : current?.target_session_id;
       const target = targetId ? getSession(targetId) : undefined;
@@ -981,11 +945,6 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
           return { status: 'rejected', status_code: error.statusCode, error: error.response?.error || error.message };
         }
       });
-      const saved = 'result' in receipt ? receipt.result as { status?: string; task?: { id: string; project_id: string | null } } | null : null;
-      if (input.action === 'create' && scope.conversationId && saved?.status === 'saved' && saved.task?.id && saved.task.project_id !== null) {
-        getDb().prepare('INSERT OR IGNORE INTO platform_ai_schedule_links(schedule_id,conversation_id) VALUES(?,?)')
-          .run(saved.task.id, scope.conversationId);
-      }
       return receipt;
     });
 
@@ -1048,7 +1007,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       if (query.length > 16384) return reply.code(400).send({ error: '接口查询参数过长', fields: ['query'] });
       const url = query ? `${path}?${query}` : path;
       const body = endpoint.method === 'POST' && ['/api/scheduled-tasks','/api/scheduled-tasks/check'].includes(path) && input.body
-        ? scheduleForSender(input.body, scope.source?.id ?? (scope.conversationId ? getConversation(scope.conversationId)?.session_id : undefined))
+        ? scheduleForSender(input.body, scope.source.id)
         : input.body;
       const call = () => platformApi(app, scope.userId, endpoint.method, url, body, endpoint.endpoint_id);
       const result = (data: unknown) => Buffer.byteLength(JSON.stringify(data)) <= 960 * 1024
@@ -1081,8 +1040,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       if (conflict) return reply.code(400).send(conflict);
       try {
         const actor = readActor(req);
-        const result = actor.source ? await listTabConversationMemory(actor.source.id, query.data)
-          : await listPlatformConversationHistory(actor.conversationId, query.data);
+        const result = await listTabConversationMemory(actor.source.id, query.data);
         const archiveState = actor.source && sessionRecordArchiveState(actor.source.id);
         if (!result) return reply.code(404).send({ error: '找不到归档分页位置' });
         return archiveState ? { ...result, archive_state: archiveState } : result;
@@ -1098,8 +1056,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       if (!id.success || !query.success) return reply.code(400).send({ error: '无效的归档消息参数',
         fields:[...(!id.success?['message_id']:[]),...(!query.success?inputErrorFields(query.error):[])] });
       const actor = readActor(req);
-      const result = actor.source ? await readTabConversationMemory(actor.source.id, id.data, query.data.offset)
-        : readPlatformConversationHistory(actor.conversationId, id.data, query.data.offset);
+      const result = await readTabConversationMemory(actor.source.id, id.data, query.data.offset);
       return result ?? reply.code(404).send({ error: '找不到归档消息' });
     });
 
@@ -1107,11 +1064,6 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const scope = readActor(req);
       const user = findUserById(scope.userId);
       const operations = ['list-tabs', 'read-tab', 'tab-controls', 'tab-environments', 'inbox', 'read-message', 'execution-options', 'operation', 'read-batch', 'search-api', 'describe-api', 'call-api', 'call-batch', 'call-transport', 'call-socket', 'channel-notices', 'read-tab-memory', 'find-knowledge', 'read-knowledge', 'dream', 'list-feedback', 'read-feedback', 'list-projects', 'read-project', 'list-scheduled-tasks', 'read-scheduled-task', 'scheduled-task-runs'];
-      if (!scope.source) return {
-        version: apiSearch.version, conversation_id: scope.conversationId, project_id: null, source_tab_id: null,
-        user: { id: user?.id, display_name: user?.display_name || user?.username },
-        capabilities: 'Use context_tab_id when an operation needs the context of an active managed agent.',
-      };
       if (agentDocsAllowed(scope.source, 'write')) operations.push('create-tab', 'update-tab-controls', 'switch-tab-environment', 'send-message', 'delete-tab', 'stop-child-turn', 'open-batch', 'seal-batch', 'continue-channel-notice', 'write-knowledge', 'write-scheduled-task', 'record-feedback', 'delete-feedback');
       else if (agentDocsAllowed(scope.source,'collaborate')) operations.push('create-tab','send-message','open-batch','seal-batch');
       if (agentDocsAllowed(scope.source,'collaborate') && channelConversationForSession(scope.source.id)?.channel_id)
@@ -1160,7 +1112,6 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const scope = readActor(req);
       const cursor = Number(req.query.cursor || 0);
       if (!Number.isSafeInteger(cursor) || cursor < 0) return reply.code(400).send({ error: '分页游标无效', fields: ['cursor'] });
-      if (req.query.children === 'true' && !scope.source) return reply.code(422).send({ error: '列出直属子 agent 需要 context_tab_id' });
       const parent = req.query.children === 'true' ? scope.source?.id : null;
       let requestedProject = req.query.project_id;
       if (requestedProject !== undefined && !tabId.safeParse(requestedProject).success) return reply.code(400).send({ error: '项目标识无效' });

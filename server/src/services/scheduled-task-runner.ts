@@ -10,7 +10,6 @@ import {readEngineModelsForEnvironment} from './agents/codex/controls.js';
 import {saveModelPreference} from './agents/model-preferences.js';
 import {getAgent,agentForSession} from './agents/index.js';
 import {canScheduleChannelSession,taskAgent,targetSupportsQuota} from './agents/scheduling.js';
-import {captureScheduledBaseline,scheduledObservationPrompt} from './platform-ai/scheduled-observation.js';
 import {nanoid} from 'nanoid';
 import {createHash, randomUUID} from 'node:crypto';
 import {getDb} from '../db/index.js';
@@ -837,8 +836,7 @@ export async function runScheduledTask(
       if (task.program) return { program:await runProgramTask(task,runId) };
       task.dispatchRunId = runId;
       if (task.project_id === null) return { dispatch: await executeTask(task) };
-      captureScheduledBaseline(taskId, runId, task.target_session_id);
-      return { dispatch: await executeTask({ ...task, prompt: scheduledObservationPrompt(taskId, runId, task.prompt) }) };
+      return { dispatch: await executeTask(task) };
     };
     const result = !task.program && task.target_type === 'existing' && task.target_session_id
       ? await withConversationInput(task.target_session_id, perform)

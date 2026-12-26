@@ -292,6 +292,17 @@ describe('Claude Agent SDK runtime',()=>{
     const { value: next } = await sdk.queries[1].prompt[Symbol.asyncIterator]().next();
     expect(next.message.content).toBe('next task');
   });
+  it('replaces project work instructions and stale superAgent preferences on resume', async () => {
+    sdk.messages = [{ type: 'result', subtype: 'success', uuid: assistant, session_id: session }];
+    const prefix = '<octoally_tab_identity>\nPlatform agent identity: {}\n';
+    const role = (name:string) => '</octoally_tab_identity>\n\n<octoally_channel_role>\n'+name+'\n</octoally_channel_role>';
+    const oldPrompt = prefix + '明确任务直接做\n' + role('old');
+    const current = prefix + role('new');
+    const runtime = ensureClaudeRuntime(session, '/tmp', undefined, undefined, true, null, undefined, undefined, current, oldPrompt);
+    await runtime.submit('continue work');
+    await vi.waitFor(() => expect(runtime.runtime().state).toBe('idle'));
+    expect(sdk.queries[0].options.systemPrompt.append).toBe(current);
+  });
   it('replaces obsolete feedback rules in the actual system prompt of a resumed session', async () => {
     sdk.messages = [{ type: 'result', subtype: 'success', uuid: assistant, session_id: session }];
     const prefix = '<octoally_tab_identity>\nPlatform agent identity: {}\n<octoally_record_guidance>\n';

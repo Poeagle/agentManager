@@ -39,6 +39,7 @@ import {notificationApi,notificationFocus,type Notification,type ConversationFoc
 
 const GlobalSearch = lazy(() => import('./components/GlobalSearch').then(module => ({default:module.GlobalSearch})));
 const SharedTabPage = lazy(() => import('./components/SharedTabPage'));
+const ChannelRecords = lazy(() => import('./components/ChannelRecords').then(module => ({default:module.ChannelRecords})));
 const ChannelWorkspace = lazy(() => import('./components/ChannelWorkspace').then(module => ({default:module.ChannelWorkspace})));
 const ChannelSettings = lazy(() => import('./components/ChannelSettings').then(module => ({default:module.ChannelSettings})));
 const ChannelDirectoryDialog = lazy(() => import('./components/ChannelSettings').then(module => ({default:module.ChannelDirectoryDialog})));
@@ -1124,7 +1125,8 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
         {channelsView && !activeChannelTab && (channelTabs.isError
           ? <PageError message="无法加载渠道列表，请重试。" pending={channelTabs.isFetching} retry={() => void channelTabs.refetch()} />
           : <div className="p-4 text-sm" style={{color:'var(--text-secondary)'}}>
-              {channelTabs.isPending ? <p role="status">正在加载渠道…</p> : <p>还没有 superAgent 或渠道。</p>}
+              {channelTabs.isPending ? <p role="status">正在加载渠道…</p> : <><p className="mb-2">还没有 superAgent 或渠道。</p>
+                {canReadChannels && <Suspense><ChannelRecords /></Suspense>}</>}
             </div>)}
         {activeTool && !fileTool && <div className="h-full">
           <ErrorBoundary key={activeTool} label={workspaceTools.find(tool => tool.id === activeTool)?.title ?? '工作区工具'}>

@@ -160,5 +160,5 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
       }
       before.forEach(d=>used.add(d));
     }
-  } catch { run.warning = '平台 AI 不可用或返回内容未通过校验，已保留本地整理结果。'; }
+  } catch { run.warning = '辅助模型 不可用或返回内容未通过校验，已保留本地整理结果。'; }
 }

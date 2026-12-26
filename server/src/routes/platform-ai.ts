@@ -6,22 +6,20 @@ import { z, ZodError } from 'zod';
 import { getDb } from '../db/index.js';
 import { findUserById, managedTabTransport, requestSessionUser, sessionAccessChanged } from '../auth.js';
 import { effectivePermissions, grantsAllow, requirePermission, userHasPermission, type PermissionKey } from '../services/rbac.js';
-import { readAiConfig, safeAiConfig, updateAiConfig, publicFailure } from '../services/platform-ai/config.js';
+import { safeAiConfig, updateAiConfig, publicFailure } from '../services/platform-ai/config.js';
 import { ChannelError, personalChannelIds, decodeCallback, getChannel, listChannels, isQqWebSocket, safeChannel, saveChannel, testChannelConnection } from '../services/platform-ai/channels.js';
 import { acceptChannelMessage } from '../services/platform-ai/ingress.js';
 import { QqBotManager } from '../services/platform-ai/qq-bot.js';
 import { WecomBotManager } from '../services/platform-ai/wecom-bot.js';
 import { channelsChanged } from '../services/platform-ai/channel-runtime.js';
-import { findOrCreateConversation, getConversation, receiveMessage } from '../services/platform-ai/store.js';
+import { findOrCreateConversation, getConversation } from '../services/platform-ai/store.js';
 import { featureLimits } from '../services/feature-permissions.js';
 import { buildAgentDocsApiSearch } from '../services/agent-docs-api-search.js';
-import { PLATFORM_TOOLS } from '../services/platform-ai/tools.js';
 import { PlatformAiWorker } from '../services/platform-ai/worker.js';
 import { discoverModels, testModelConnection } from '../services/platform-ai/model-probes.js';
-import { detectWorkAgents } from '../services/platform-ai/agents.js';
 import { publicMessageColumns, publicQuote, subscribeConversation, type LiveEvent } from '../services/platform-ai/live.js';
-import { MAX_IMAGES, MAX_IMAGE_BYTES, messageAttachments, ownedImage } from '../services/platform-ai/attachments.js';
-import { canReadChannelConversation, nativeChannelConversation, notificationChannelId, channelTabId, channelTabs, saveChannelTab } from '../services/platform-ai/channel-tabs.js';
+import { messageAttachments, ownedImage } from '../services/platform-ai/attachments.js';
+import { canReadChannelConversation, notificationChannelId, channelTabId, channelTabs, saveChannelTab } from '../services/platform-ai/channel-tabs.js';
 import { noticeSelection,setNoticeSelection,chatOverrides,updateChatAgents,removeDefault,projectNotificationSettings, replaceChannelProjects, saveProjectNotification } from '../services/platform-ai/project-notifications.js';
 
 const idSchema = z.string().min(1).max(256);
@@ -117,14 +115,6 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
     if (!requirePermission(req, reply, 'settings', 'write')) return;
     return testModelConnection(req.body);
   });
-  app.get('/platform-ai/status', async (req, reply) => {
-    if (!requirePermission(req, reply, 'agent_api')) return;
-    return { enabled: readAiConfig().enabled };
-  });
-  app.get('/platform-ai/agents', async (req, reply) => {
-    if (!requirePermission(req, reply, 'agent_api')) return;
-    return {agents: await detectWorkAgents()};
-  });
   app.get('/platform-ai/project-notifications', async (req, reply) => {
     if (!requirePermission(req, reply, 'agent_api')) return;
     const {scope,agents} = z.object({agents:z.enum(['true','false']).optional(),scope: z.enum(['accessible', 'owned']).optional()}).parse(req.query);
@@ -152,7 +142,7 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
   app.get('/platform-ai/tools', async (req, reply) => {
     if (!requirePermission(req, reply, 'agent_api')) return;
     const catalog = buildAgentDocsApiSearch(app);
-    return { tools: PLATFORM_TOOLS, catalog_version: catalog.version,
+    return { catalog_version: catalog.version,
       endpoints: catalog.list(effectivePermissions(req.user!.id), featureLimits(req.user!.id)) };
   });
 
@@ -420,31 +410,11 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
     reply.raw.on('close', close);
     send({type: 'refresh'});
   });
-  app.post('/platform-ai/messages', {bodyLimit: Math.ceil(MAX_IMAGE_BYTES * 4 / 3) + 100_000}, async (req, reply) => {
-    if (!requirePermission(req, reply, 'agent_api', 'write')) return;
-    if (!readAiConfig().enabled) return reply.code(503).send({ error: '平台 AI 尚未启用，请先配置模型' });
-    const input = z.object({content: z.string().trim().max(24000), request_id: idSchema, conversation_id: idSchema.optional(),
-      images: z.array(z.string().min(1).max(Math.ceil(MAX_IMAGE_BYTES * 4 / 3) + 4)).max(MAX_IMAGES).optional(),
-    }).strict().refine(value => !!value.content || !!value.images?.length, {message: '请输入消息或选择图片'}).parse(req.body);
-    const conversation = input.conversation_id ? getConversation(input.conversation_id) : undefined;
-    if (input.conversation_id && (!conversation || !canReadChannelConversation(conversation, req.user!.id))) return reply.code(404).send({ error: '对话不存在' });
-    if (conversation && nativeChannelConversation(conversation)) return reply.code(409).send({error:'请在 Channels 的原生对话中发送'});
-    const result = receiveMessage({ userId: req.user!.id,
-      externalUserId: req.user!.id, chatId: conversation?.external_chat_id || `web:${input.request_id}`,
-      messageId: `web:${input.request_id}`, content: input.content || '请查看我发送的图片。', uploads: input.images });
-    return reply.code(202).send(result);
-  });
   app.get('/platform-ai/tasks', async (req, reply) => {
     if (!requirePermission(req, reply, 'agent_api')) return;
     return { tasks: getDb().prepare(`SELECT t.id,t.conversation_id,t.session_id,t.requirement,t.status,t.summary,t.evidence,t.updated_at,s.project_id
-      FROM platform_ai_tasks t LEFT JOIN sessions s ON s.id=t.session_id WHERE t.user_id=? ORDER BY t.rowid DESC LIMIT 100`).all(req.user!.id) };
-  });
-  app.post<{Params: {id: string}}>('/platform-ai/tasks/:id/stop-tracking', async (req, reply) => {
-    if (!requirePermission(req, reply, 'agent_api', 'write')) return;
-    const result = getDb().prepare("UPDATE platform_ai_tasks SET status='cancelled',summary='用户已停止跟踪；Agent 会话保持原状态',updated_at=datetime('now') WHERE id=? AND user_id=?")
-      .run(req.params.id, req.user!.id);
-    if (!result.changes) return reply.code(404).send({ error: '任务不存在' });
-    return { ok: true };
+      FROM platform_ai_tasks t LEFT JOIN sessions s ON s.id=t.session_id WHERE t.user_id=?
+        AND t.status NOT IN ('running','blocked','uncertain') ORDER BY t.rowid DESC LIMIT 100`).all(req.user!.id) };
   });
   app.get('/platform-ai/deliveries', async (req, reply) => {
     if (!requirePermission(req, reply, 'agent_api')) return;

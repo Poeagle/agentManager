@@ -24,7 +24,7 @@ import {codexMessagePhase} from './text.js';
 import {CODEX_REASONING_LIMIT,CODEX_REASONING_PARTS,codexReasoningParts,codexReasoningText} from './reasoning.js';
 import {codexPlatformToolConfig} from './commands.js';
 import {getDb} from '../../../db/index.js';
-import {platformRecordGuidance} from '../../../shared/conversation-context.js';
+import {platformRecordGuidance, platformChannelRole} from '../../../shared/conversation-context.js';
 import {setLiveCodexRuntime,clearLiveCodexRuntime,rememberLiveCodexInput,liveCodexInput,rememberCodexQuestionReply,syncQueuedCodexQuestionReplies} from './runtime-signals.js';
 import type {CodexState} from './runtime.js';
 
@@ -168,7 +168,7 @@ export async function createStreamingCodexThread(cwd:string,task:string,preferen
   });
 }
 
-const platformContextFingerprints = new Map<string, {hash: string; recordGuidance: string | undefined}>();
+const platformContextFingerprints = new Map<string, {hash: string; recordGuidance: string | undefined; channelRole?: string}>();
 const platformContextUpdates = new Map<string, Promise<void>>();
 const contextHash = (text: string) => createHash('sha256').update(text).digest('hex');
 
@@ -181,7 +181,7 @@ function storedContextHash(key: string) {
 }
 
 function rememberContextHash(key: string, hash: string, instructions: string) {
-  platformContextFingerprints.set(key, {hash, recordGuidance: platformRecordGuidance(instructions)});
+  platformContextFingerprints.set(key, {hash, recordGuidance: platformRecordGuidance(instructions), channelRole: platformChannelRole(instructions)});
   if (platformContextFingerprints.size > 1000) platformContextFingerprints.delete(platformContextFingerprints.keys().next().value!);
   try {
     getDb().prepare('INSERT INTO shared_resource_injections(scope_key,content_hash) VALUES(?,?) ON CONFLICT(scope_key) DO UPDATE SET content_hash=excluded.content_hash').run(key, hash);
@@ -286,7 +286,7 @@ export async function stopStreamingCodexTurn(threadId:string,turnId:string):Prom
 /** Conversation text goes to the same engine, independently of terminal UI
  * menus, focus, and transport suspension. Embedded CLIs retain their PTY path. */
 type SubmissionResult=boolean|'queued';
-type PlatformSkillInstructions = string | {load: () => Promise<string | undefined>; recordGuidance: string | undefined};
+type PlatformSkillInstructions = string | {load: () => Promise<string | undefined>; recordGuidance: string | undefined; channelRole?: string};
 const acceptedInputs=new Map<string,{promise:Promise<SubmissionResult>;fingerprint:string}>();
 const submissionRetryDelays=[100,200,400,800,1600] as const;
 
@@ -329,7 +329,7 @@ export function submitStreamingCodexInput(threadId:string,text:string,clientId?:
     if (typeof skillInstructions === 'object') {
       const cached = platformContextFingerprints.get(key);
       // A loaded thread can outlive a release or a read-only channel report.
-      if (!cached || cached.recordGuidance !== skillInstructions.recordGuidance)
+      if (!cached || cached.recordGuidance !== skillInstructions.recordGuidance || cached.channelRole !== skillInstructions.channelRole)
         catalog = await skillInstructions.load();
     } else {
       catalog = skillInstructions;

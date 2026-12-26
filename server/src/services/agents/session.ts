@@ -137,11 +137,11 @@ export function managedKnowledgeContext(sessionId: string, nativeId: string | nu
       startup: prefix ? { id: `platform-prefix:${nativeId}`, role: 'user' as const, text: prefix, timestamp: null, sequence: -1 } : undefined };
 }
 
-function channelRoleContext(session: AgentSession) {
+export function channelRoleContext(session: AgentSession) {
     const channel = !session.project_id && session.id ? channelConversationForSession(session.id) : undefined;
     const role = channel ? superAgentPrompt(channel) : undefined;
     if (!channel || !role) return '';
-    return `\n\n<octoally_channel_role>\n${role.replace(/<\/?octoally_[a-z_]+>/gi, '')}\n</octoally_channel_role>`;
+    return `<octoally_channel_role>\n${role.replace(/<\/?octoally_[a-z_]+>/gi, '')}\n</octoally_channel_role>`;
 }
 
 export async function sessionPlatformSkills(session: AgentSession, localEntries = false) {
@@ -151,7 +151,7 @@ export async function sessionPlatformSkills(session: AgentSession, localEntries 
         const channelRole = channelRoleContext(session);
         const userId = privateKnowledgeAllowedForTab(session) ? session.created_by_user_id ?? undefined : undefined;
         const memory = !channelRole || userId ? await knowledgeMemoryContext(session.project_id, userId, session.id, !!session.project_id && agentDocsAllowed(session, 'write')) : '';
-        return platformSkillContext(session, tabInstructions + channelRole + memory, localEntries);
+        return platformSkillContext(session, tabInstructions + (channelRole ? '\n\n' + channelRole : '') + memory, localEntries);
     }
 }
 
@@ -170,7 +170,7 @@ export async function sessionPlatformTools(session: AgentSession, includeCatalog
     if (!includeCatalog) return { platformToolEnvironment: docs.environment, ...directories };
     const channelRole = channelRoleContext(session);
     const memory = !channelRole || privateUserId ? await knowledgeMemoryContext(session.project_id, privateUserId, session.id, !!session.project_id && agentDocsAllowed(session, 'write')) : '';
-    const instructions = await platformSkillContext(session, docs.instructions + channelRole + memory);
+    const instructions = await platformSkillContext(session, docs.instructions + (channelRole ? '\n\n' + channelRole : '') + memory);
     return {
         platformToolEnvironment: docs.environment,
         ...(nativeSkills

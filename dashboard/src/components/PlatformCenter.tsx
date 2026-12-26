@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Activity, BookOpen, Bot, KeyRound, Settings, Users, X, Loader2, SlidersHorizontal, LayoutGrid, Braces, ChevronRight } from 'lucide-react';
+import { Activity, BookOpen, KeyRound, Settings, Users, X, Loader2, SlidersHorizontal, LayoutGrid, Braces, ChevronRight } from 'lucide-react';
 import type { AuthUser } from '../lib/api';
 import { featureAllowed, hasPermission, usePermissions } from '../lib/permissions';
 import { ChangePassword } from './AccountModal';
@@ -8,8 +8,6 @@ import { ApiKeys } from './ApiKeys';
 import { Dialog } from './Dialog';
 import './PlatformCenter.css';
 import './ManagerUI.css';
-
-const PlatformAi = lazy(() => import('./PlatformAiPanel').then((module) => ({ default: module.PlatformAiPanel })));
 
 const SettingsPanel = lazy(() => import('./SettingsModal').then((module) => ({ default: module.SettingsModal })));
 const CollaborationSkill = lazy(() => import('./CollaborationSkillPanel').then(module => ({ default: module.CollaborationSkillPanel })));
@@ -21,7 +19,6 @@ const sections = [
   { id: 'account', label: '我的账户', group: '个人', icon: KeyRound, permission: null },
   { id: 'users', label: '权限管理', group: '权限中心', icon: Users, permission: 'users' },
   { id: 'monitor', label: '用户监控', group: '平台', icon: Activity, permission: 'monitor' },
-  { id: 'assistant', label: '平台 AI', group: '平台', icon: Bot, permission: 'agent_api' },
   { id: 'agents', label: 'Agent 配置', group: '平台', icon: SlidersHorizontal, permission: 'settings' },
   { id: 'settings', label: '平台设置', group: '平台', icon: Settings, permission: 'settings' },
   { id: 'agent', label: 'Agent API', group: '集成', icon: Braces, permission: 'agent_api' },
@@ -39,7 +36,7 @@ export function PlatformCenter({ currentUser, initialSection = 'account', onClos
   const [passwordSaved, setPasswordSaved] = useState(false);
   const dialogRef = useRef<HTMLElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
-  const features:Partial<Record<PlatformSection,string>> = {assistant:'platform_ai', agents:'agent_config', 'collaboration-skill':'agent_docs'};
+  const features:Partial<Record<PlatformSection,string>> = {agents:'agent_config', 'collaboration-skill':'agent_docs'};
   const allowed = sections.filter(section=>{
     if (section.permission===null) return true;
     if (section.id==='users') return ['users','roles','project_access','agent_api'].some(key=>hasPermission(query.data,key));
@@ -107,10 +104,9 @@ export function PlatformCenter({ currentUser, initialSection = 'account', onClos
                     {passwordOpen&&<Dialog title="修改密码" appearance="manager" onClose={()=>setPasswordOpen(false)}><ChangePassword inDialog onSuccess={()=>{setPasswordOpen(false);setPasswordSaved(true);}}/></Dialog>}
                   </div>}
                   {current.id === 'users' && query.data && <PermissionCenter currentUser={currentUser} permissions={query.data} />}
-                  {current.id === 'settings' && <SettingsPanel administrator={currentUser.role==='admin'} embedded onClose={onClose} readOnly={!hasPermission(query.data, 'settings', 'write')} />}
+                  {current.id === 'settings' && <SettingsPanel auxiliary={hasPermission(query.data,'settings','write') && featureAllowed(query.data,'platform_ai','write') && featureAllowed(query.data,'ai_sources','write')} administrator={currentUser.role==='admin'} embedded onClose={onClose} readOnly={!hasPermission(query.data, 'settings', 'write')} />}
                   {current.id === 'agents' && <AgentManagement readOnly={!hasPermission(query.data, 'settings', 'write') || !featureAllowed(query.data,'agent_config','write')} />}
-                  {current.id === 'assistant' && query.data && <PlatformAi permissions={query.data} onOpenSession={onOpenSession} />}
-                  {current.id === 'agent' && <AgentGuide embedded onClose={onClose} />}
+                  {current.id === 'agent' && <AgentGuide showCatalog={featureAllowed(query.data, "platform_ai", "read")} embedded onClose={onClose} />}
                   {current.id === 'collaboration-skill' && <CollaborationSkill />}
                   {current.id === 'monitor' && <Monitor onBack={onClose} onOpenSession={onOpenSession} canWrite={hasPermission(query.data, 'monitor', 'write')} canDelete={hasPermission(query.data, 'monitor', 'delete')} canOpenSessions={currentUser.role === 'admin'} />}
                 </Suspense>

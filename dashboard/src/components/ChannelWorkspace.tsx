@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ChannelRecords } from './ChannelRecords';
 import { Settings2 } from 'lucide-react';
 import { channelTabsKey, platformAiApi, type ChannelTab, type ChannelTabConversation } from '../lib/platform-ai';
 import { api, type ConversationMessage } from '../lib/api';
@@ -36,6 +37,7 @@ export function ChannelWorkspace({target,tab, selected, canWrite, onEdit, onRena
       {tab.channel_id && selected && <ChannelInlineName key={selected.id} name={selected.title} editLabel="编辑会话名称"
         className="workspace-header-button min-w-0 max-w-64" detail={selected.address}
         onRename={onRenameChat ? name => onRenameChat(selected.id,name) : undefined} />}
+      <ChannelRecords />
       <div ref={setControlsHost} className="ml-auto shrink-0 whitespace-nowrap" />
     </header>
     <div className="min-h-0 flex-1 overflow-hidden">

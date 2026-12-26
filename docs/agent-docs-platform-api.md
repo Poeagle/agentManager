@@ -14,7 +14,7 @@ MCP 按 Agent 需要完成的任务开放操作，例如查 agent 进展或读�
 
 受管 MCP 和渠道使用同一套工具说明。工具以 `action` 选择操作，每个动作的必填字段和可用字段在同一处定义，用于生成公开参数说明并校验 MCP、渠道与批量调用。字段说明标注 ID 的来源和取值条件。带批次或 `direct_reply=true` 创建 agent 必须提供首条消息，带这两项之一派工必须使用 `intent=task`。切换环境的模型和推理强度成对传入。反馈线索与完整记录使用互斥字段。动作分发复用路由的业务参数校验。工具参数校验失败时返回结构化的 `fields`。具体业务接口的 400 可能只有 `error`。通用读请求只传路径和查询参数，结果在 `data`。写请求带独立 `request_id`，按 `result.status` 核对，创建待办成功后取 `result.data.task.id`。Skill 入口按用户任务索引动作，参考文件保存完整示例，Python 备用客户端复用同一个请求契约。
 
-常用平台工具直接声明，包括 `feedback`。归档和定时任务可用 `platform_api.describe_tool` 读取动作定义，再用 `invoke_tool` 传原工具名和参数。渠道需要源 agent 时把 `context_tab_id` 放在外层。独立调用、按需调用和批量调用共用动作校验和业务权限。 [调用示例](../server/src/data/agent-skills/agent-docs/references/mcp.md#按需加载工具)
+常用平台工具直接声明，包括 `feedback`。归档和定时任务可用 `platform_api.describe_tool` 读取动作定义，再用 `invoke_tool` 传原工具名和参数。独立调用、按需调用和批量调用共用动作校验和业务权限。 [调用示例](../server/src/data/agent-skills/agent-docs/references/mcp.md#按需加载工具)
 
 | 场景 | 调用约定 |
 |---|---|
@@ -24,16 +24,17 @@ MCP 按 Agent 需要完成的任务开放操作，例如查 agent 进展或读�
 
 ## 消息渠道 AI
 
-网页平台 AI 和外部消息渠道使用受管 agent MCP 的同一组工具定义、参数校验和执行路由。渠道收到消息后核对绑定的用户，每次工具调用再次校验用户、绑定和所需权限。工具调用来源由服务端传递，网页请求不能声明自己是渠道对话。
+网页 superAgent 和外部消息渠道使用受管 agent MCP 的同一组工具定义、参数校验和执行路由。渠道收到消息后核对绑定的用户，每次工具调用再次校验用户、绑定和所需权限。工具调用来源由服务端传递，网页请求不能声明自己是渠道对话。
 
 - `projects`、`platform_api`、`scheduled_tasks` 查询和执行平台操作。定时任务默认发送到当前项目 agent 或当前绑定的渠道会话。任务可以用会话 ID 指定本人可写的其他目标。渠道任务的 `project_id` 为 `null`，在同一个原生会话执行并沿用回复路由。通过渠道创建的项目任务在单项和批量调用中都关联发起对话，用于结果通知。
 - `skill` 可读取内置、平台和个人 Skills。读取某个项目的已发布 Skill 或记忆时可明确传入可访问的 `project_id`。文件预览返回 `content:null` 时，按 [Skill 下载回执](../server/src/data/agent-skills/agent-docs/references/knowledge-use.md#下载-skill-资源) 使用现有的受管原字节下载入口。
 - `memory` 与 `skill` 使用 `access`、`grant`、`revoke` 管理自己个人条目的读取授权。获授权的条目通过搜索或目录返回 `owner_id`，读取时带回该值。浏览器和 Agent 接口使用相同的条目归属与项目权限校验。
-- 渠道的 `history` 默认查询本渠道对话。需要活动 agent 上下文的动作使用 `context_tab_id`。例如创建子 agent、查询直属收件箱、回查选中 agent 的归档和写入共享知识。服务端验证该活动 agent 归当前用户所有，并执行同一套项目和目标资源权限校验。
-- 平台 AI 的模型凭据、渠道连接和身份绑定由用户在平台页面配置。个人连接管理需要 `channels:write`，服务端检查所有权和绑定归属。共享渠道与跨用户绑定仍检查平台设置及角色写权限。原话转发、图片送达、进展摘要和结果订阅沿用渠道投递流程。已有渠道回合中记录的旧工具名仍可恢复回执。新模型回合通过 `platform_api` 查找通用接口并执行。
+- `history` 默认查询当前 agent 的归档。服务端按绑定的会话身份执行权限校验。旧网页对话和任务在 SuperAgent 的「通知记录」只读展示。`GET /api/platform-ai/conversations?scope=platform` 列出历史，`GET /api/platform-ai/tasks` 返回历史任务，`GET /api/platform-ai/deliveries` 返回当前用户的投递状态。旧网页输入与停止跟踪接口已移除。
+- 「Agent API」中的能力目录使用 `GET /api/platform-ai/tools` 返回的 `catalog_version` 和 `endpoints`。新请求通过原生会话和 MCP 处理。
+- 辅助模型的凭据、渠道连接和身份绑定由用户在平台页面配置。个人连接管理需要 `channels:write`，服务端检查所有权和绑定归属。共享渠道与跨用户绑定仍检查平台设置及角色写权限。原话转发、图片送达、进展摘要和结果订阅沿用渠道投递流程。已有渠道回合中记录的旧工具名仍可恢复回执。新模型回合通过 `platform_api` 查找通用接口并执行。
 - 渠道 superAgent 用 `GET /api/agent-docs/channel-notices` 获取当前输入 ID，用 `POST /api/agent-docs/channel-update` 提交 request_id、message_id、text。仅允许当前 QQ 或企微输入，返回排队回执。派工 messages 和带初始任务的 tabs 可按用户要求指定 `direct_reply:true`。项目回传与智能定时事件送入同一个 superAgent。它可直接调用授权的派工、创建、批次和原聊天回复工具，其他后台写入继续受限。事件最终答复直接面向用户，静默用 `NO_REPLY`，已用 channel-update 发出的事件不会再发一次。后台评估收到明确的发送保护拒绝时，具备会话新开权限的渠道 agent 可在简要压缩后以原汇报标识继续评估。评估失败时协调 agent 保留原结果和失败原因。
 - 批次进展及阻塞可提前触发协调，结果直接入收件箱。批次收齐或到达时限后以批次 ID 串联一份汇报和一次评估，超时项在这次汇报中注明，到期汇报排队后的迟到结果单独协调。需要立即决策的阻塞单独优先排队。评估和送达前均检查批次结果来源的访问权限。 [渠道批次](../server/src/data/agent-skills/agent-docs/references/batches.md#回传与汇总)
-- 网页平台 AI 输入、原生渠道普通进线和直发已有项目会话各有入口。核对目标会话的发送保护和原生接收见 [渠道工作流](../server/src/data/agent-skills/agent-docs/references/channels.md#渠道-agent)。
+- 网页 superAgent 输入、原生渠道普通进线和直发已有项目会话各有入口。核对目标会话的发送保护和原生接收见 [渠道工作流](../server/src/data/agent-skills/agent-docs/references/channels.md#渠道-agent)。
 - 企微引用项目提问时，以通知的原生会话、轮次和问题 ID 核对待答问题，通过会话输入路径提交结构化回答。旧通知缺少路由轮次时，只有原通知记录与当前待答问题匹配才可恢复投递。
 
 
@@ -57,7 +58,7 @@ agent 协作和近期进展、项目与平台记忆、Skill 目录与文件、�
 
 打开项目或 Channels agent 对话工具栏的「定时任务」，可查看当前 agent 的任务表格。每行可查看计划、最近结果和脚本。程序使用 Linux bubblewrap 或 macOS sandbox-exec 隔离。每天和每周可设置多个时间，示例见[定时程序](scheduled-programs.md)。具备写权限时可在弹窗内执行、复制、编辑、启用、停用或删除任务，保存后返回任务表格。agent 内编辑的投递目标固定为当前会话。已发送的定时输入显示为对话卡片。WebSocket 的 `scheduled-task.changed` 仅通知任务所有者刷新任务资料和运行记录。
 
-定时任务运行记录保存派发结果。`success` 表示已发送，`queued` 表示已进入后续队列，两者均计入成功派发次数。原始派发与后续执行证据分开保留。按运行 ID 查看 `execution`（输入、轮次与最终消息标识）、平台 AI 的 `observation`、程序的 `business_level` 及渠道发送状态 `deliveries`。旧记录或暂时没有可靠关联时，回查目标会话，不推断已完成。
+定时任务运行记录保存派发结果。`success` 表示已发送，`queued` 表示已进入后续队列，两者均计入成功派发次数。原始派发与后续执行证据分开保留。按运行 ID 查看 `execution`（输入、轮次与最终消息标识）、旧版历史 `observation`、程序的 `business_level` 及渠道发送状态 `deliveries`。旧记录或暂时没有可靠关联时，回查目标会话，不推断已完成。
 
 `POST /api/scheduled-tasks/check` 校验完整草稿并预览计划时间，沿用创建时的目标规则和权限。通用 POST 带独立请求 ID。参见[定时任务](../server/src/data/agent-skills/agent-docs/references/scheduled-tasks.md)及[恢复路径](../server/src/data/agent-skills/agent-docs/references/run-results.md)。
 
@@ -83,7 +84,7 @@ Dashboard 一键永久关闭 agent 时，服务端在受理请求时删除其目
 
 ## Agent 改进反馈
 
-`feedback` 通过 MCP `tools/list` 和平台 AI 的函数工具表公开。`record` 提交 `happened`、`impact`、`evidence`。主动反馈前先补齐并复核交付，再依据[反馈触发条件](../server/src/data/agent-skills/agent-docs/references/agent-feedback.md#任务结束前主动反思)判断是否有可复用改进的证据。未传 `request_id` 时用来源和三项正文生成可重试的键。完整 `entry` 仍可用 `request_id` 创建，或用 `record_id` 和 `base_revision` 补充本人可访问的记录。
+`feedback` 通过 MCP `tools/list`公开。`record` 提交 `happened`、`impact`、`evidence`。主动反馈前先补齐并复核交付，再依据[反馈触发条件](../server/src/data/agent-skills/agent-docs/references/agent-feedback.md#任务结束前主动反思)判断是否有可复用改进的证据。未传 `request_id` 时用来源和三项正文生成可重试的键。完整 `entry` 仍可用 `request_id` 创建，或用 `record_id` 和 `base_revision` 补充本人可访问的记录。
 
 用户请求或用户配置的定时任务决定查询范围、处理动作和交付要求。`feedback.list` 默认按创建时间筛选，传 `time_field: "updated_at"` 可按最近变更时间筛选并分页。`feedback.read` 读取正文与版本，`feedback.record` 可补充复验证据。用户授权清理时，使用本人记录的当前版本调用 `feedback.delete`。参见[反馈操作](../server/src/data/agent-skills/agent-docs/references/agent-feedback.md)。
 
@@ -150,9 +151,9 @@ flowchart LR
     authorize --> handler[现有路由处理器]
 ```
 
-平台 AI 与受管 agent 共用 Fastify 路由登记和操作目录。每个实际注册的 API 都有目录归属。框架派生的 `HEAD`、`OPTIONS` 与内部回调也应按明确规则归类。接口标识采用现有 `METHOD /api/path` 形式，WebSocket 按对应协议区分。接口详情复用路由定义里的参数、响应和错误信息，为用户操作补充简短的中英文意图关键词、权限条件及调用方式。
+superAgent 与项目 agent 共用 Fastify 路由登记和操作目录。每个实际注册的 API 都有目录归属。框架派生的 `HEAD`、`OPTIONS` 与内部回调也应按明确规则归类。接口标识采用现有 `METHOD /api/path` 形式，WebSocket 按对应协议区分。接口详情复用路由定义里的参数、响应和错误信息，为用户操作补充简短的中英文意图关键词、权限条件及调用方式。
 
-目录合并外部 Agent API 契约与网页操作元数据，只提供 Fastify 已注册的接口。外部 API Key、平台 AI 和受管 agent 沿用各自的认证及调用入口。Skill 维护调用方式、参数示例与专用工作流。路由覆盖测试同时检测漏登记和旧登记。
+目录合并外部 Agent API 契约与网页操作元数据，只提供 Fastify 已注册的接口。外部 API Key 和受管 agent 沿用各自的认证及调用入口。Skill 维护调用方式、参数示例与专用工作流。路由覆盖测试同时检测漏登记和旧登记。
 
 | 调用方式 | 目录如何表达 |
 |---|---|

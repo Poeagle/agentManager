@@ -14,10 +14,6 @@ const configSchema = z.object({
   api_key: z.string().max(4096).optional(),
   clear_api_key: z.boolean().optional(),
   timeout_ms: z.number().int().min(1000).max(120000).default(45000),
-  max_tool_rounds: z.number().int().min(1).max(16).default(8),
-  observation_interval_seconds: z.number().int().min(5).max(300).default(15),
-  assessment_interval_seconds: z.number().int().min(30).max(1800).default(90),
-  notification_interval_seconds: z.number().int().min(60).max(3600).default(300),
 }).strict();
 
 export type AiConfig = Omit<z.infer<typeof configSchema>, 'clear_api_key'> & { api_key: string };
@@ -74,7 +70,8 @@ export function validateHttpUrl(value: string): string {
 export function readAiConfig(): AiConfig {
   const rows = getDb().prepare("SELECT key,value FROM settings WHERE key IN ('platform_ai_config','platform_ai_api_key')").all() as Array<{key: string; value: string}>;
   const values = new Map(rows.map(row => [row.key, row.value]));
-  const config = configSchema.parse(JSON.parse(values.get('platform_ai_config') || '{}'));
+  // Stored configs may still include retired dispatch and observation intervals.
+  const config = configSchema.strip().parse(JSON.parse(values.get('platform_ai_config') || '{}'));
   return { ...config, api_key: openSecret(values.get('platform_ai_api_key') || '', 'model-api-key') };
 }
 
@@ -90,7 +87,7 @@ export function updateAiConfig(input: unknown) {
   if (next.endpoint) next.endpoint = validateHttpUrl(next.endpoint);
   const apiKey = patch.clear_api_key ? '' : patch.api_key || previous.api_key;
   if (next.enabled && !isClientSource(next.source) && (!next.endpoint || !next.model || !apiKey)) {
-    throw new Error('启用平台 AI 前，请配置模型地址、模型名称和 API Key');
+    throw new Error('启用辅助模型 前，请配置模型地址、模型名称和 API Key');
   }
   const { api_key: _key, clear_api_key: _clear, ...publicConfig } = next;
   const sealed = sealSecret(apiKey, 'model-api-key');

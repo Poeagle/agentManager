@@ -1,43 +1,44 @@
 import { useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChannelConnections, ChannelUserBinding } from '../src/components/ChannelConnections';
 import { CHANNEL_DIRECTORIES } from '../src/lib/channel-directories';
-import { PlatformAiPanel } from '../src/components/PlatformAiPanel';
+import {AuxiliaryModel} from '../src/components/AuxiliaryModel';
+import {ChannelRecords} from '../src/components/ChannelRecords';
 import { platformAiApi } from '../src/lib/platform-ai';
-import { api, type MyPermissions } from '../src/lib/api';
+import { api} from '../src/lib/api';
 
 vi.mock('../src/lib/platform-ai', () => ({channelTabsKey: ['platform-ai-channel-tabs'], platformAiApi: {
-  status: vi.fn(), agents: vi.fn(), config: vi.fn(), saveConfig: vi.fn(), conversations: vi.fn(), conversation: vi.fn(), send: vi.fn(),
-  tasks: vi.fn(), stopTracking: vi.fn(), deliveries: vi.fn(), channels: vi.fn(), saveChannel: vi.fn(), saveBinding: vi.fn(), deleteBinding: vi.fn(), tools: vi.fn(),
+  config: vi.fn(), saveConfig: vi.fn(), conversations: vi.fn(), conversation: vi.fn(),
+  tasks: vi.fn(), deliveries: vi.fn(), channels: vi.fn(), saveChannel: vi.fn(), saveBinding: vi.fn(), deleteBinding: vi.fn(),
   discoverModels: vi.fn(), testConnection: vi.fn(),
   testChannel: vi.fn(), revealBotSecret: vi.fn(), reconnectChannel: vi.fn(), saveNotificationTarget: vi.fn(), deleteNotificationTarget: vi.fn(), deleteChannel: vi.fn(),
   projectNotifications: vi.fn(),
 }}));
 vi.mock('../src/lib/api', () => ({fetchJSON:vi.fn().mockResolvedValue({clients:[]}),api: {users: {list: vi.fn()}}}));
 let client: QueryClient;
-const adminPermissions: MyPermissions = {permissions: {settings:'write',agent_api:'write',roles:'write'},roles:[],catalog:[]};
 
 beforeEach(() => {
   vi.clearAllMocks();
   client = new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});
-  vi.mocked(platformAiApi.status).mockResolvedValue({enabled:true});
-  vi.mocked(platformAiApi.agents).mockResolvedValue({agents:[{cli_type:'codex',label:'Codex',status:'available',reason:'命令可找到'},{cli_type:'claude',label:'Claude',status:'unavailable',reason:'未找到命令'}]});
   vi.mocked(platformAiApi.conversations).mockResolvedValue({conversations:[]});
   vi.mocked(platformAiApi.conversation).mockResolvedValue({conversation:{id:'chat-1',title:'项目查询',channel_id:null},messages:[{id:'m1',role:'assistant',content:'有一个项目可供访问。',status:'done',error:null,created_at:'2026-10-19'}]});
-  vi.mocked(platformAiApi.config).mockResolvedValue({config:{enabled:true,endpoint:'https://model.example/v1',model:'test-model',api_key_configured:true,timeout_ms:45000,max_tool_rounds:8,observation_interval_seconds:15,assessment_interval_seconds:90,notification_interval_seconds:300}});
+  vi.mocked(platformAiApi.config).mockResolvedValue({config:{enabled:true,endpoint:'https://model.example/v1',model:'test-model',api_key_configured:true,timeout_ms:45000}});
   vi.mocked(platformAiApi.tasks).mockResolvedValue({tasks:[]});
   vi.mocked(platformAiApi.deliveries).mockResolvedValue({deliveries:[]});
   vi.mocked(platformAiApi.channels).mockResolvedValue({channels:[],bindings:[]});
   vi.mocked(api.users.list).mockResolvedValue({users:[{id:'u1',username:'member',display_name:'成员',role:'member'}]});
-  vi.mocked(platformAiApi.tools).mockResolvedValue({tools:[],endpoints:[]});
 });
 afterEach(() => { client.clear(); vi.unstubAllGlobals(); });
-function mount(permissions = adminPermissions) {
-  const onOpenSession = vi.fn();
-  render(<QueryClientProvider client={client}><PlatformAiPanel permissions={permissions} onOpenSession={onOpenSession} /></QueryClientProvider>);
-  return {onOpenSession};
+function mount() {
+  render(<QueryClientProvider client={client}><AuxiliaryModel /></QueryClientProvider>);
+}
+function records(label:string) {
+  render(<QueryClientProvider client={client}><ChannelRecords /></QueryClientProvider>);
+  fireEvent.click(screen.getByRole('button',{name:'通知记录'}));
+  fireEvent.click(screen.getByRole('button',{name:label}));
+  expect(screen.queryByRole('textbox')).toBeNull();
 }
 
 function ConnectionsFixture({initialId, initialSection, canBindOtherUsers}: {
@@ -63,7 +64,7 @@ function mountConnections(channelId?: string, section: 'connection' | 'access' =
     canBindOtherUsers={canBindOtherUsers} /></QueryClientProvider>);
 }
 
-describe('platform AI user flows', () => {
+describe('auxiliary model and channel records', () => {
   it('shows received images, pending downloads and failed media while keeping image URLs authenticated', async () => {
     vi.mocked(platformAiApi.conversations).mockResolvedValue({conversations: [{id: 'chat-1', title: '截图需求', channel_id: 'bot-1'}]});
     vi.mocked(platformAiApi.conversation).mockResolvedValue({conversation: {id: 'chat-1', title: '截图需求', channel_id: 'bot-1'}, messages: [{
@@ -73,7 +74,7 @@ describe('platform AI user flows', () => {
         {id: 'image-3', status: 'failed', mime: '', bytes: 0, error: '图片下载失败，请重新发送'},
       ],
     }]});
-    mount(); fireEvent.click(await screen.findByRole('button', {name: /截图需求/}));
+    records('历史对话');
     const image = await screen.findByRole('img', {name: '用户发送的图片 1'});
     expect(image).toHaveAttribute('src', '/api/platform-ai/attachments/image-1');
     expect(screen.getByRole('link', {name: '查看原图 1'})).toHaveAttribute('href', '/api/platform-ai/attachments/image-1');
@@ -89,7 +90,7 @@ describe('platform AI user flows', () => {
       {id:'u1',role:'user',content:'保留原文 **项目**',status:'done',error:null,created_at:'2026-10-19'},
       {id:'a1',role:'assistant',content,status:'done',error:null,created_at:'2026-10-19'},
     ]});
-    mount();fireEvent.click(await screen.findByRole('button',{name:/项目列表/}));
+    records('历史对话');
     expect(await screen.findByRole('table')).toBeVisible();
     expect(screen.getByRole('columnheader',{name:'项目'})).toBeVisible();
     expect(screen.getByRole('cell',{name:'xeleQuote'})).toBeVisible();
@@ -100,92 +101,9 @@ describe('platform AI user flows', () => {
     expect(screen.getByRole('button',{name:'复制代码'})).toBeVisible();
     expect(screen.getByText('保留原文 **项目**')).toBeVisible();
   });
-  it('shows discovered agents and streams progress and partial text into the current conversation', async () => {
-    const sources: Array<{url: string; onopen: (()=>void) | null; onerror: (()=>void) | null; onmessage: ((event: {data: string})=>void) | null; close: ReturnType<typeof vi.fn>}> = [];
-    vi.stubGlobal('EventSource', class {
-      url: string;
-      onopen: (()=>void) | null = null;
-      onerror: (()=>void) | null = null;
-      onmessage: ((event: {data: string})=>void) | null = null;
-      close = vi.fn();
-      constructor(url: string) {this.url=url;sources.push(this);}
-    });
-    const userMessage={id:'user-1',role:'user' as const,content:'列出项目',status:'processing',error:null,created_at:'2026-10-19',progress:'正在等待模型回复…',partial_content:''};
-    vi.mocked(platformAiApi.conversation).mockResolvedValue({conversation:{id:'chat-1',title:'项目查询',channel_id:null},messages:[userMessage]});
-    vi.mocked(platformAiApi.send).mockResolvedValue({conversation_id:'chat-1',message_id:'user-1',duplicate:false});
-    mount();
-    expect(await screen.findByText('Codex · 命令可用')).toBeVisible();
-    expect(screen.getByText('Claude · 未找到')).toBeVisible();
-    fireEvent.change(screen.getByLabelText('发送给平台 AI 的消息'),{target:{value:'列出项目'}});
-    fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
-    await screen.findByText('正在等待模型回复…');
-    expect(sources[0].url).toBe('/api/platform-ai/conversations/chat-1/events');
-    act(()=>{
-      sources[0].onopen?.();
-      sources[0].onmessage?.({data:JSON.stringify({type:'message',message:{...userMessage,progress:'正在生成回复…',partial_content:'**当前有两个**'}})});
-    });
-    expect(await screen.findByText('当前有两个')).toBeVisible();
-    expect(screen.getByText('当前有两个').tagName).toBe('STRONG');
-    expect(screen.getByText('实时更新中')).toBeVisible();
-    act(()=>{sources[0].onerror?.();});
-    expect(screen.getByText('连接恢复中，暂用定时更新')).toBeVisible();
-    fireEvent.click(screen.getByRole('button',{name:'任务跟踪'}));
-    expect(sources[0].close).toHaveBeenCalledTimes(1);
-  });
-  it('sends a natural-language request and opens the persisted conversation', async () => {
-    vi.mocked(platformAiApi.send).mockResolvedValue({conversation_id:'chat-1',message_id:'m1',duplicate:false});
-    mount();
-    fireEvent.change(screen.getByLabelText('发送给平台 AI 的消息'),{target:{value:'列出我能访问的项目'}});
-    await waitFor(() => expect(screen.getByRole('button',{name:'发送消息'})).toBeEnabled());
-    fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
-    await screen.findByText('有一个项目可供访问。');
-    expect(platformAiApi.send).toHaveBeenCalledWith(expect.objectContaining({content:'列出我能访问的项目',request_id:expect.any(String)}));
-    expect(screen.getByLabelText('发送给平台 AI 的消息')).toHaveValue('');
-  });
-  it('reuses the same request id after an ambiguous network failure', async () => {
-    vi.mocked(platformAiApi.send).mockRejectedValueOnce(new Error('Network failure')).mockResolvedValueOnce({conversation_id:'chat-1',message_id:'m1',duplicate:true});
-    mount();
-    fireEvent.change(screen.getByLabelText('发送给平台 AI 的消息'),{target:{value:'实现一个功能'}});
-    await waitFor(() => expect(screen.getByRole('button',{name:'发送消息'})).toBeEnabled());
-    fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
-    await screen.findByRole('alert');
-    fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
-    await screen.findByText('有一个项目可供访问。');
-    expect(vi.mocked(platformAiApi.send).mock.calls[0][0].request_id).toBe(vi.mocked(platformAiApi.send).mock.calls[1][0].request_id);
-  });
-  it('sends on a LAN HTTP origin where randomUUID is unavailable', async () => {
-    vi.stubGlobal('crypto', {getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto)});
-    expect(typeof crypto.randomUUID).toBe('undefined');
-    vi.mocked(platformAiApi.send).mockResolvedValue({conversation_id:'chat-1',message_id:'m1',duplicate:false});
-    mount();
-    fireEvent.change(screen.getByLabelText('发送给平台 AI 的消息'),{target:{value:'你好'}});
-    await waitFor(() => expect(screen.getByRole('button',{name:'发送消息'})).toBeEnabled());
-    fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
-    await screen.findByText('有一个项目可供访问。');
-    expect(platformAiApi.send).toHaveBeenCalledWith(expect.objectContaining({content:'你好',request_id:expect.stringMatching(/^[a-f0-9]{32}$/)}));
-    expect(screen.getByLabelText('发送给平台 AI 的消息')).toHaveValue('');
-    expect(screen.getByLabelText('发送给平台 AI 的消息')).toBeEnabled();
-  });
-  it('recovers the send button and preserves the draft if request preparation fails', async () => {
-    vi.spyOn(crypto,'getRandomValues').mockImplementationOnce(() => {throw new Error('生成请求编号失败');});
-    mount();
-    fireEvent.change(screen.getByLabelText('发送给平台 AI 的消息'),{target:{value:'保留这条消息'}});
-    await waitFor(() => expect(screen.getByRole('button',{name:'发送消息'})).toBeEnabled());
-    fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
-    expect(await screen.findByRole('alert')).toHaveTextContent('生成请求编号失败');
-    expect(platformAiApi.send).not.toHaveBeenCalled();
-    expect(screen.getByRole('button',{name:'发送消息'})).toBeEnabled();
-    expect(screen.getByLabelText('发送给平台 AI 的消息')).toHaveValue('保留这条消息');
-  });
-  it('hides configuration and blocks sending for a read-only user', async () => {
-    mount({permissions:{agent_api:'read'},roles:[],catalog:[]});
-    expect(screen.queryByRole('button',{name:'模型配置'})).not.toBeInTheDocument();
-    expect(screen.queryByRole('button',{name:'渠道与用户映射'})).not.toBeInTheDocument();
-    expect(screen.getByLabelText('发送给平台 AI 的消息')).toBeDisabled();
-  });
   it('saves model changes without resubmitting or exposing a saved API key', async () => {
-    vi.mocked(platformAiApi.saveConfig).mockResolvedValue({config:{enabled:true,endpoint:'https://model.example/v1',model:'changed-model',api_key_configured:true,timeout_ms:45000,max_tool_rounds:8,observation_interval_seconds:15,assessment_interval_seconds:90,notification_interval_seconds:300}});
-    mount();fireEvent.click(screen.getByRole('button',{name:'模型配置'}));
+    vi.mocked(platformAiApi.saveConfig).mockResolvedValue({config:{enabled:true,endpoint:'https://model.example/v1',model:'changed-model',api_key_configured:true,timeout_ms:45000}});
+    mount();
     const model=await screen.findByLabelText('模型名称');
     fireEvent.change(model,{target:{value:'changed-model'}});
     expect(screen.getByLabelText('API Key')).toHaveValue('');
@@ -197,7 +115,7 @@ describe('platform AI user flows', () => {
   });
   it('discovers models from the current draft and selects one without saving first', async () => {
     vi.mocked(platformAiApi.discoverModels).mockResolvedValue({models:['alpha-model','tools-model']});
-    mount();fireEvent.click(screen.getByRole('button',{name:'模型配置'}));
+    mount();
     fireEvent.change(await screen.findByLabelText('模型 API 地址'),{target:{value:'https://new.example/v1'}});
     fireEvent.change(screen.getByLabelText('API Key'),{target:{value:'unsaved-key'}});
     fireEvent.click(screen.getByRole('button',{name:'获取模型列表'}));
@@ -211,37 +129,28 @@ describe('platform AI user flows', () => {
   });
   it('keeps manual model input available if the provider has no model listing endpoint', async () => {
     vi.mocked(platformAiApi.discoverModels).mockRejectedValue(new Error('模型请求失败 (HTTP 404)'));
-    mount();fireEvent.click(screen.getByRole('button',{name:'模型配置'}));
+    mount();
     fireEvent.click(await screen.findByRole('button',{name:'获取模型列表'}));
     expect(await screen.findByRole('alert')).toHaveTextContent('可手动填写模型名称');
     fireEvent.change(screen.getByLabelText('模型名称'),{target:{value:'manual-model'}});
     expect(screen.getByRole('button',{name:'测试连通性'})).toBeEnabled();
   });
   it('tests with a stored key, displays each check and clears stale results when the model changes', async () => {
-    vi.mocked(platformAiApi.testConnection).mockResolvedValue({ok:true,model:'test-model',elapsed_ms:250,checks:{connection:{status:'passed',message:'接口可达'},response:{status:'passed',message:'回复有效'},tools:{status:'passed',message:'结构化调用有效'}}});
-    mount();fireEvent.click(screen.getByRole('button',{name:'模型配置'}));
+    vi.mocked(platformAiApi.testConnection).mockResolvedValue({ok:true,model:'test-model',elapsed_ms:250,checks:{connection:{status:'passed',message:'接口可达'},response:{status:'passed',message:'回复有效'}}});
+    mount();
     fireEvent.click(await screen.findByRole('button',{name:'测试连通性'}));
     expect(await screen.findByRole('status')).toHaveTextContent('测试通过');
     expect(screen.getByText('接口连接：通过')).toBeVisible();
     expect(screen.getByText('模型响应：通过')).toBeVisible();
-    expect(screen.getByText('工具调用：通过')).toBeVisible();
     expect(platformAiApi.testConnection).toHaveBeenCalledWith({endpoint:'https://model.example/v1',model:'test-model',timeout_ms:45000});
     expect(platformAiApi.saveConfig).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText('模型名称'),{target:{value:'other-model'}});
     expect(screen.queryByRole('region',{name:'模型连通性测试结果'})).not.toBeInTheDocument();
   });
-  it('reports unsupported tools separately and does not claim the model is ready', async () => {
-    vi.mocked(platformAiApi.testConnection).mockResolvedValue({ok:false,model:'test-model',elapsed_ms:250,checks:{connection:{status:'passed',message:'接口可达'},response:{status:'passed',message:'回复有效'},tools:{status:'failed',message:'不支持工具调用'}}});
-    mount();fireEvent.click(screen.getByRole('button',{name:'模型配置'}));
-    fireEvent.click(await screen.findByRole('button',{name:'测试连通性'}));
-    expect(await screen.findByRole('status')).toHaveTextContent('测试未全部通过');
-    expect(screen.getByText('模型响应：通过')).toBeVisible();
-    expect(screen.getByText('工具调用：失败')).toBeVisible();
-  });
   it('prevents duplicate requests and configuration changes while a test is running', async () => {
     let finish!: () => void;
     vi.mocked(platformAiApi.discoverModels).mockImplementation(() => new Promise(resolve => {finish = () => resolve({models:[]});}));
-    mount();fireEvent.click(screen.getByRole('button',{name:'模型配置'}));
+    mount();
     fireEvent.click(await screen.findByRole('button',{name:'获取模型列表'}));
     expect(screen.getByRole('button',{name:'正在获取模型…'})).toBeDisabled();
     expect(screen.getByLabelText('模型 API 地址')).toBeDisabled();
@@ -375,14 +284,12 @@ describe('platform AI user flows', () => {
     fireEvent.click(await screen.findByRole('button', {name: '发送测试通知'}));
     expect(await screen.findByRole('status')).toHaveTextContent('测试通知已获确认');
   });
-  it('shows completion evidence and opens the corresponding project session', async () => {
+  it('shows historical evidence without changing task status', async () => {
     vi.mocked(platformAiApi.tasks).mockResolvedValue({tasks:[{id:'task-1',conversation_id:'chat-1',session_id:'session-1',project_id:'p1',requirement:'实现导出',status:'reported_complete',summary:'实现完成，测试未执行。',evidence:'已完成导出功能',updated_at:'2026-10-19'}]});
-    const {onOpenSession}=mount();fireEvent.click(screen.getByRole('button',{name:'任务跟踪'}));
+    records('历史任务');
     await screen.findByText('实现完成，测试未执行。');
-    expect(screen.getByText(/task-1.*Agent 已回复/)).toBeVisible();
-    fireEvent.click(screen.getByText('查看判断依据'));
+    expect(screen.queryByRole('button',{name:'停止跟踪'})).toBeNull();
+    fireEvent.click(screen.getByText('结果依据'));
     expect(screen.getByText('已完成导出功能')).toBeVisible();
-    fireEvent.click(screen.getByRole('button',{name:'打开会话'}));
-    expect(onOpenSession).toHaveBeenCalledWith('p1','session-1');
   });
 });

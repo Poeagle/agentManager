@@ -29,15 +29,7 @@
   align-self:stretch; overflow:auto; scrollbar-width:thin;
   background:var(--bg-secondary);
 }
-.manager-content[data-section="assistant"] nav[aria-label="平台 AI 功能"] {
-  flex-wrap:nowrap; gap:4px; overflow:auto; scrollbar-width:thin;
-}
-.manager-content[data-section="assistant"] nav[aria-label="平台 AI 功能"] button {
-  white-space:nowrap; padding-inline:10px; border-radius:10px; font-size:13px;
-}
-.manager-content[data-section="assistant"] nav[aria-label="平台 AI 功能"] button[aria-current] {font-weight:600}
 @media(max-width:767px) {
   .manager-content[data-section="collaboration-skill"] nav {max-height:24dvh}
   .manager-content[data-section="agent"] .px-6 {padding-inline:12px}
-  .manager-content[data-section="assistant"] nav[aria-label="平台 AI 功能"] {width:100%}
 }

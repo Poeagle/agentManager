@@ -46,7 +46,7 @@ Python 备用为 `write-knowledge --scope <scope>`，标准 JSON 用 `operation:
 
 管理现有记忆的周期整理时，先调用 memory，传 `{"action":"dream","scope":"project"}` 读取 version、settings、timezone、next 和 runs。项目范围使用当前项目，个人范围仅限本人。需要对应范围写权限。默认按服务器时区每天 03:00 智能整理。
 
-保存新时间时沿用其他设置。示例 `{"action":"dream","scope":"project","base_revision":2,"dream_command":{"action":"settings","settings":{"enabled":true,"time":"04:30","mode":"smart","ai":false,"onChanges":false}}}`。以实际 version 替换 2。mode 用 smart 智能整理或 auto 自动整理，suggest 仅预览。ai 按用户选择开启，只向平台 AI 提交待分析的记忆。onChanges 允许在日程外按变化量提前检查。
+保存新时间时沿用其他设置。示例 `{"action":"dream","scope":"project","base_revision":2,"dream_command":{"action":"settings","settings":{"enabled":true,"time":"04:30","mode":"smart","ai":false,"onChanges":false}}}`。以实际 version 替换 2。mode 用 smart 智能整理或 auto 自动整理，suggest 仅预览。ai 按用户选择开启，只向辅助模型提交待分析的记忆。onChanges 允许在日程外按变化量提前检查。
 
 立即整理用 `{"action":"run"}` 作为 dream_command。系统直接完成合并和精简，冲突或证据不足时保留原文。只有不同任务验证过、适用条件、步骤、异常处理、验收和复用收益清楚的流程才升级。旧版未执行的建议失效，无需复验或确认。
 

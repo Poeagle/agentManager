@@ -38,7 +38,7 @@ QQ WebSocket 和签名 Webhook 都支持单聊及已有群 @ 消息的语音附�
 
 删除平台 agent 时，在 SuperAgent 的平台目录点对应行的「删除 agent」。外部群聊和私聊点「删除会话」。仅归属用户可在网页确认，需 `agent_api` 写权限及 `platform_ai` 删除权限，外部聊天还需有效绑定。网页用 `GET /api/platform-ai/channel-tabs` 返回的 `conversations[].id` 调用 `DELETE /api/platform-ai/conversations/:id`。未关联原生会话时返回 `200`，已关联时返回 `202`，表示已关闭并排队清理。核对侧栏、项目订阅和指向它的定时任务，清理失败从网页通知重试。其他 agent、机器人连接和用户绑定保留。
 
-网页平台 AI 输入与追问用 `POST /api/platform-ai/messages`，提交 `content` 和 `request_id`，追问时带网页对话的 `conversation_id`。传入 Channels 原生对话 ID 会收到 `409` 和「请在 Channels 的原生对话中发送」。
+SuperAgent 的「通知记录」可查本人历史。旧网页对话只读，`GET /api/platform-ai/conversations` 传 `query:{"scope":"platform"}`。旧任务用 `GET /api/platform-ai/tasks`。用户在「平台设置 → 辅助模型」测试文本响应和配置自动命名、记忆整理。
 
 QQ、企微从已绑定的原聊天进线。网页「SuperAgent」输入走原生会话流程。普通进线和后台项目汇报命中发送提醒时平台自动简要压缩，以原消息 ID 继续投递。等待空闲或暂时无法读取历史时保留在队列。用 `native_client_id` 匹配原生历史中的 `client_id`，仅确认输入。每个普通渠道轮次投递一条最终回复，分段写在同一份回复中。QQ 正文超过 1850 字节时优先按换行分条编号，全部确认才记为 `sent`。中断时先核对原聊天已收到的编号。
 
@@ -50,7 +50,7 @@ QQ、企微中途回复用 `agents.channel_update`。仅用户指定直发时派
 
 ## 派工与汇报
 
-superAgent 缺少领域数据时直接委派给目标项目。用 `agents.send` 发送 `intent:task` 给可复用 agent，或用 `agents.create` 传 `project_id` 和 `initial_message` 启动独立工作 agent。项目 agent 用 `agents.reply` 回传关键进展 progress、阻塞 blocker 或结论 result，内部备注用 note。与智能定时通知一样，superAgent 结合用户目标选择继续派工、向原 agent 追问、询问用户、通知或静默。需要后续交互的 agent 保持打开。已验收的空闲临时 agent 可用 `agents.close` 回收，传 `tab_id`、该 agent 的 `cleanup_review.result_message_id` 和独立 `request_id`。平台只允许回收该渠道创建且没有未完成任务的 agent，保留其历史。
+平台可直接查办的请求由 superAgent 完成，需项目实施时才派工。用 `agents.send` 发送 `intent:task` 给可复用 agent，或用 `agents.create` 传 `project_id` 和 `initial_message` 启动独立工作 agent。项目 agent 用 `agents.reply` 回传关键进展 progress、阻塞 blocker 或结论 result，内部备注用 note。与智能定时通知一样，superAgent 结合用户目标选择继续派工、向原 agent 追问、询问用户、通知或静默。需要后续交互的 agent 保持打开。已验收的空闲临时 agent 可用 `agents.close` 回收，传 `tab_id`、该 agent 的 `cleanup_review.result_message_id` 和独立 `request_id`。平台只允许回收该渠道创建且没有未完成任务的 agent，保留其历史。
 
 需合并结果时走[批次流程](batches.md)。派工或封批后立即确认，结束本轮。
 

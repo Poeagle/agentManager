@@ -371,7 +371,7 @@ export async function testChannelConnection(channel: Channel): Promise<{ok: bool
   if (!channel.enabled) throw new ChannelError('请先补齐配置并启用渠道');
   if (channel.kind === 'wecom_bot' || isQqWebSocket(channel)) throw new ChannelError('此机器人需要通过长连接测试');
   if (channel.kind === 'wecom_webhook' || channel.kind === 'webhook') {
-    await deliverMessage(channel, 'connection-test', 'connection-test', '平台 AI 渠道测试通知：消息投递成功。', {}, `test-${nanoid(16)}`);
+    await deliverMessage(channel, 'connection-test', 'connection-test', 'superAgent 渠道测试通知：消息投递成功。', {}, `test-${nanoid(16)}`);
     return {ok: true, message: '测试通知已获渠道确认，请在目标会话检查接收情况'};
   }
   await accessToken(channel);
@@ -417,7 +417,7 @@ export function compactText(content: string, limit = textByteLimit): string {
     if (bytes > limit - 100) break;
     result += character;
   }
-  return result + '\n…完整内容请在平台 AI 中查看。';
+  return result + '\n…完整内容请在 superAgent 中查看。';
 }
 
 export async function deliverMessage(channel: Channel, chatId: string, externalUserId: string, content: string, replyContext: Record<string, unknown>, deliveryId: string, signal?: AbortSignal, beforeQqPart?: (part: number) => void, onQqSent?: (index:string, text:string) => void): Promise<string> {

@@ -1126,19 +1126,6 @@ it('checks project existence even for an administrator during schedule discovery
   expect(result.statusCode).toBe(404);
 });
 
-it('rejects retired channel dispatchers and applies live grants to the shared channel directory',async()=>{
-  const {executePlatformTool}=await import('../src/services/platform-ai/tools.js');
-  const {getConversation}=await import('../src/services/platform-ai/store.js');
-  const message=receiveMessage({userId:member.id,externalUserId:member.id,chatId:'catalog',messageId:'first',content:'查询项目待办'});
-  const chat=getConversation(message.conversation_id)!;
-  const call=(name:string)=>executePlatformTool(app,chat,name,
-    JSON.stringify({action:'discover',resource:'project_task',operation:'list'}),'read',message.message_id);
-  for (const name of ['platform_capabilities','platform_request','list_projects']) await expect(call(name)).rejects.toThrow('未知的平台 AI 工具');
-  expect(await call('platform_api')).toMatchObject({endpoints:[{endpoint_id:'GET /api/tasks'}]});
-  saveFeatureLimits('user_id',member.id,{tasks:'none'});
-  expect(await call('platform_api')).toMatchObject({endpoints:[]});
-});
-
 it('separates unknown engines and agents from denied access to a registered agent',async()=>{
   setUserRoles(member.id,['admin']);
   const project_id='fixture';

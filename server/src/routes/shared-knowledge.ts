@@ -292,7 +292,7 @@ type SourceScope = { userId: string; privateKnowledgeAllowed?: boolean; projectI
 
 function knowledgeReadProject(scope: SourceScope, projectId?: string, selection?: KnowledgeScopeName) {
   if (!projectId) {
-    if (!scope.projectId && selection && isProjectKnowledge(selection)) throw new KnowledgeError(422, '项目共享知识需要 project_id 或 context_tab_id');
+    if (!scope.projectId && selection && isProjectKnowledge(selection)) throw new KnowledgeError(422, '项目共享知识需要指定 project_id 或在项目 agent 内查询');
     return scope.projectId ?? undefined;
   }
   if (selection && !isProjectKnowledge(selection)) throw new KnowledgeError(400, '平台共享知识无需指定项目');
@@ -362,7 +362,7 @@ export function registerAgentKnowledgeRoutes(app: FastifyInstance, scopeFor: (re
     const { scope } = parse(z.object({ scope: selector.scope }), req.params);
     const { userId, projectId, source, privateKnowledgeAllowed } = scopeFor(req);
     if (scope !== 'private-platform' && (!source || !projectId)) {
-      throw new KnowledgeError(422, '写入此范围的知识需要 context_tab_id');
+      throw new KnowledgeError(422, '写入此范围的知识需要在项目 agent 内操作');
     }
     if (scope === 'platform' && !userHasPermission(userId, 'settings', 'write')) throw new KnowledgeError(403, '缺少平台共享知识写权限');
     const parsed = parse(agentChange, req.body);

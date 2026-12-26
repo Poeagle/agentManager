@@ -230,7 +230,7 @@ describe('quoted notification quick replies',()=>{
   const original=await notice(),received=reply(original,'不用');await process();
   const task=getDb().prepare("SELECT * FROM platform_ai_tasks WHERE session_id='a' AND status='running'").get() as any;
   currentRef.a='quoted_'+received.message_id;finalText='好的。';
-  await worker.observe(task,readAiConfig());await deliverAfterGrace();
+  await worker.reconcileQuotedResult(task);await deliverAfterGrace();
   expect(delivered.at(-1)).toBe('**Project | a**\n\n好的。');
   expect(fetch).not.toHaveBeenCalled();
  });
@@ -271,7 +271,7 @@ describe('quoted notification quick replies',()=>{
   await process();expect(inputs).toHaveLength(2);expect(newCalls).toBe(1);
   const task=getDb().prepare("SELECT * FROM platform_ai_tasks WHERE session_id='a' AND status='running'").get() as any;
   currentRef.a='quoted_'+received.message_id;finalText='新的答复。';
-  await worker.observe(task,readAiConfig());await deliverAfterGrace();
+  await worker.reconcileQuotedResult(task);await deliverAfterGrace();
   const next=delivered.at(-1)!;expect(next).toContain('新的答复。');
   finalText=null;reply(next,'再继续','next-reply');await process();
   expect(inputs).toHaveLength(3);expect(inputs[2].body.expected_native_id).toBe('fresh-a');
@@ -383,7 +383,7 @@ describe('quoted notification quick replies',()=>{
   db.prepare("UPDATE platform_ai_messages SET status='queued' WHERE id=?").run(received.message_id);
   await process();expect(inputs).toHaveLength(3);
   currentRef.a=reference;finalText='原引用恢复后的最终结果。';
-  await worker.observe(task,readAiConfig());await deliverAfterGrace();
+  await worker.reconcileQuotedResult(task);await deliverAfterGrace();
   expect(delivered.filter(item=>item.includes(finalText!))).toHaveLength(1);
   expect(delivered).toHaveLength(2);
  });
@@ -392,7 +392,7 @@ describe('quoted notification quick replies',()=>{
   const task=getDb().prepare("SELECT * FROM platform_ai_tasks WHERE session_id='a' AND status='running'").get() as any;
   currentRef.a='quoted_'+received.message_id;finalText='处理完成，已使用独立环境。';
   vi.mocked(fetch).mockImplementation(async()=>new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({status:'reported_complete',summary:'处理完成',evidence:'处理完成'})}}]}),{status:200}));
-  await worker.observe(task,readAiConfig());expect(getDb().prepare('SELECT status FROM platform_ai_tasks WHERE id=?').get(task.id)).toEqual({status:'reported_complete'});
+  await worker.reconcileQuotedResult(task);expect(getDb().prepare('SELECT status FROM platform_ai_tasks WHERE id=?').get(task.id)).toEqual({status:'reported_complete'});
   await deliverAfterGrace();const next=delivered.at(-1)!;expect(next).toContain(finalText);expect(quotedReplyRoute(next)).not.toBe(quotedReplyRoute(original));
   finalText=null;reply(next,'再补充测试','second-reply');await process();expect(inputs).toHaveLength(2);expect(inputs[1].id).toBe('a');expect(inputs[1].body.input).toMatch(/^再补充测试/);
  });

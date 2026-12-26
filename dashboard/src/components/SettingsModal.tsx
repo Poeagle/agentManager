@@ -1,3 +1,4 @@
+import {AuxiliaryModel} from './AuxiliaryModel';
 import {StatusToggle} from './StatusToggle';
 import {SendGuardSettings} from './SendGuardSettings';
 import {AiSourceFields} from './AiSourceFields';
@@ -12,6 +13,7 @@ import {APP_FONT_OPTIONS,applyAppFont,applyAppFontSize,validAppFont} from '../li
 import './SettingsPanel.css';
 
 interface SettingsModalProps {
+  auxiliary?: boolean;
   onClose: () => void;
   embedded?: boolean;
   administrator?:boolean;
@@ -73,7 +75,7 @@ function SettingsSection({
   );
 }
 
-export function SettingsModal({ onClose, readOnly = false, embedded = false, administrator=false }: SettingsModalProps) {
+export function SettingsModal({ onClose, readOnly = false, embedded = false, administrator=false, auxiliary=false }: SettingsModalProps) {
   const queryClient = useQueryClient();
   const { data, isLoading } = useQuery({
     queryKey: ['settings'],
@@ -91,7 +93,7 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
   const [memoryCleanupThreshold, setMemoryCleanupThreshold] = useState('85');
   const [memoryCleanupIdleMinutes, setMemoryCleanupIdleMinutes] = useState('10');
   const [saved, setSaved] = useState(false);
-  const [activePage, setActivePage] = useState<'session' | 'appearance' | 'enhancer' | 'server' | 'guard'>('session');
+  const [activePage, setActivePage] = useState<'session' | 'appearance' | 'enhancer' | 'server' | 'guard' | 'auxiliary'>('session');
 
   // Appearance previews revert to the last successfully persisted settings.
   const persistedThemeRef = useRef(DEFAULT_THEME);
@@ -178,6 +180,7 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
   const navigation = [
     { id: 'session' as const, label: '普通会话', icon: Zap },
     { id: 'appearance' as const, label: '外观', icon: Type },
+    ...(auxiliary && !readOnly ? [{id:'auxiliary' as const,label:'辅助模型',icon:PlugZap}] : []),
     { id: 'enhancer' as const, label: '提示词增强', icon: Sparkles },
     { id:'guard' as const,label:'发送保护',icon:LockKeyhole },
     { id: 'server' as const, label: '服务器', icon: Globe },
@@ -256,6 +259,7 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
               当前为只读模式，需要平台设置的修改权限。
             </div>
           )}
+          {activePage==='auxiliary' && auxiliary && !readOnly && <AuxiliaryModel />}
           {activePage==='guard'&&data?.settings&&<SendGuardSettings value={data.settings.conversation_send_guard} canEdit={administrator&&!readOnly}/>}
           <fieldset disabled={readOnly} className="block">
           {isLoading ? (
@@ -418,7 +422,7 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
         </div>
 
         {/* Footer */}
-        {activePage !== 'enhancer' && activePage!=='guard' && (!embedded || !readOnly) && <div className="settings-panel-footer">
+        {activePage !== 'auxiliary' && activePage !== 'enhancer' && activePage!=='guard' && (!embedded || !readOnly) && <div className="settings-panel-footer">
           {mutation.isError && <p role="alert" className="mr-auto text-xs" style={{ color: 'var(--error)' }}>{mutation.error.message}</p>}
           {!embedded && <button
             onClick={onClose}

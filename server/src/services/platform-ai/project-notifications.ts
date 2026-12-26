@@ -15,7 +15,7 @@ import {getSession} from '../session-manager.js';
 import {getTracker} from '../session-state.js';
 import type {AgentTextMessage} from '../prompt-context.js';
 import {ChannelError} from './channels.js';
-import {type AiConfig,publicFailure} from './config.js';
+import {publicFailure} from './config.js';
 import {refreshConversation} from './live.js';
 import {notificationReplyTarget,replyTurnKey} from './quoted-replies.js';
 import {activeWebChannelTabs, channelChatDisplayName} from './channel-tabs.js';
@@ -351,7 +351,7 @@ export class ProjectNotifications {
       WHERE failures=0`).run(now + 250, urgent ? 3 : 0, sessionId));
   }
 
-  tick(config: AiConfig): void {
+  tick(): void {
     const now = Date.now();
     if (this.signal.aborted || now < this.retryAt) return;
     if (now - this.lastDiscovery >= 30000) {
@@ -368,7 +368,7 @@ export class ProjectNotifications {
       if (this.pending.size >= 2) break;
       const key = `${watch.id}:${watch.session_id}`;
       if (this.pending.has(key)) continue;
-      const work = this.observe(watch, config).catch(error => {
+      const work = this.observe(watch).catch(error => {
         if (this.retryAt <= Date.now()) this.app.log.warn({error: publicFailure(error)}, 'Project notification check deferred');
         this.retryAt = Date.now() + 5_000;
       }).finally(() => this.pending.delete(key));
@@ -406,7 +406,7 @@ export class ProjectNotifications {
     return !!getDb().prepare('SELECT 1 FROM platform_ai_project_notification_receipts WHERE rule_id=? AND session_id=? AND event_key=?').get(watch.id, watch.session_id, key);
   }
 
-  private async observe(watch: Watch, _config: AiConfig): Promise<void> {
+  private async observe(watch: Watch): Promise<void> {
     const update = (delay: number, failures = 0, error: string | null = null) => writeObservation(db => db.prepare(`UPDATE platform_ai_project_notification_watches
       SET next_check_at=?,failures=?,error=? WHERE rule_id=? AND session_id=?`).run(Date.now() + delay, failures, error, watch.id, watch.session_id));
     update(30000);
@@ -427,7 +427,7 @@ export class ProjectNotifications {
       if (!structuredInteraction && watch.on_input && display.processState === 'waiting_for_input'
         && (state?.isPermission || ['choice','confirmation'].includes(display.promptType))) {
         const key = hash(['prompt', latestUser?.task_reference || latestUser?.timestamp || watch.since_ms, state?.choices || display.choices || [], display.promptType]);
-        if (!this.seen(watch, key) && !this.alreadyTracked(watch, latestUser)) {
+        if (!this.seen(watch, key)) {
           const choices: string[] = state?.choices || display.choices || [];
           this.record(watch, key, 'input', `工作 Agent 正在等待${state?.isPermission ? '授权' : '交互'}确认，请打开对应 agent 处理。${choices.length ? '\n\n' + choices.join('\n') : ''}`,replyTurnKey(latestUser));
         }

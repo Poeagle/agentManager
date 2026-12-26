@@ -7,7 +7,7 @@ description: Use Agents tools for agents, Codex accounts, history and platform A
 
 ## 调用原则
 
-处理平台任务时按当前用户权限操作。核对身份用 `agents.whoami`，备用命令为 `capabilities`。渠道操作需要源 agent 时使用本人活动 agent 的 `context_tab_id`。
+处理平台任务时按当前用户权限操作。核对身份用 `agents.whoami`，备用命令为 `capabilities`。网页和渠道 superAgent 都沿用当前会话身份。能通过平台直接处理的请求先查办，需项目实施时再派工。
 
 按运行时工具声明传参。通用接口先用 `platform_api.discover`，如 `session.move_project` 拆成 `resource=session` 和 `operation=move_project`。反馈直接用 `feedback`，归档和定时任务用 `platform_api.invoke_tool`。[按需调用](references/mcp.md#按需加载工具)。先查少量摘要，凭返回的 ID 取详情。查定时状态用 `runs` 加 `view: "summary"` 和 `limit`，跨页沿用原筛选条件。
 

@@ -75,20 +75,12 @@ async function fixtureNativeChannelEngine() {
   }};
 }
 
-test('Platform AI chats through real platform tools and a signed external gateway', async ({page},testInfo) => {
+test('retires web dispatch, preserves records and runs a signed channel without an auxiliary model', async ({page},testInfo) => {
   test.setTimeout(90000);
-  // Match the crypto API available when the dashboard is opened over LAN HTTP.
-  await page.addInitScript(() => {
-    Object.defineProperty(globalThis.crypto, 'randomUUID', {value: undefined, configurable: true});
-  });
   const engine = await fixtureNativeChannelEngine();
   const deliveries: Array<{body: string; headers: Record<string, unknown>}> = [];
   const modelRequests: any[] = [];
   const probeRequests: any[] = [];
-  let projectId='';
-  let releaseFirstReply: (()=>void) | undefined;
-  let pauseFirstReply = true;
-  const replyText='当前可访问项目包含：平台 AI 验证项目。你可以指定项目并下发开发需求。\n\n当前可见 **1 个**项目：\n\n| 项目 | ID | 路径 | 可用客户端 | 会话权限 |\n| --- | --- | --- | --- | --- |\n| 平台 AI 验证项目 | project-test | `/workspace/'+ 'nested-project/'.repeat(12) +'src/index.ts` | **Codex** | 可创建会话、可开终端 |';
   const server=createServer(async (request,response) => {
     let body='';for await (const chunk of request) body+=chunk;
     response.setHeader('Content-Type','application/json');
@@ -103,29 +95,8 @@ test('Platform AI chats through real platform tools and a signed external gatewa
     if (payload.messages[0]?.content==='This is a connectivity test. Reply with OK.') {
       probeRequests.push(payload);response.end(JSON.stringify({choices:[{message:{content:'OK'}}]}));return;
     }
-    if (payload.tools?.[0]?.function?.name==='platform_connection_probe') {
-      probeRequests.push(payload);
-      const token=payload.messages[0].content.match(/exactly "([a-f0-9]+)"/)[1];
-      response.end(JSON.stringify({choices:[{message:{content:null,tool_calls:[{id:'probe',type:'function',function:{name:'platform_connection_probe',arguments:JSON.stringify({token})}}]}}]}));return;
-    }
     modelRequests.push(payload);
-    const last=payload.messages.at(-1);
-    const message=last.role==='tool'
-      ? {content:replyText}
-      : {content:null,tool_calls:[{id:'list-projects',type:'function',function:{name:'platform_api',arguments:JSON.stringify({action:'call',endpoint_id:'GET /api/projects/:id',path_params:{id:projectId}})}}]};
-    if (payload.stream) {
-      response.setHeader('Content-Type','text/event-stream');
-      const emit=(delta: unknown,finish_reason: string | null=null)=>response.write(`data: ${JSON.stringify({choices:[{delta,finish_reason}]})}\n\n`);
-      if (message.tool_calls) {
-        emit({tool_calls:message.tool_calls.map((call,index)=>({...call,index}))});emit({},'tool_calls');
-      } else {
-        emit({content:'当前可访问项目包含：'});
-        if (pauseFirstReply) {pauseFirstReply=false;await new Promise<void>(resolveReply=>{releaseFirstReply=resolveReply;});}
-        emit({content:message.content.slice('当前可访问项目包含：'.length)});emit({},'stop');
-      }
-      response.end('data: [DONE]\n\n');return;
-    }
-    response.end(JSON.stringify({choices:[{message}]}));
+    response.end(JSON.stringify({choices:[{message:{content:'unexpected'}}]}));
   });
   await new Promise<void>(resolveListen => server.listen(0,'127.0.0.1',resolveListen));
   const address=server.address();
@@ -135,62 +106,37 @@ test('Platform AI chats through real platform tools and a signed external gatewa
     const auth=await (await page.request.get('/api/auth/status')).json();
     expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
     expect((await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true'}}})).ok()).toBe(true);
-    const projectPath=join(resolve(dirname(fileURLToPath(import.meta.url)),'..'),'.test-data','e2e','platform-ai-project');
-    mkdirSync(projectPath,{recursive:true});
-    const created=await page.request.post('/api/projects',{data:{name:'平台 AI 验证项目',path:projectPath}});
-    expect(created.ok()).toBeTruthy();projectId=(await created.json()).project.id;
     await page.goto('/');
-    await page.getByTitle('My account').click();await page.getByRole('navigation',{name:'平台管理分类'}).getByRole('button',{name:'平台 AI',exact:true}).click();
+    await page.getByTitle('My account').click();
+    const navigation=page.getByRole('navigation',{name:'平台管理分类'});
+    await expect(navigation.getByRole('button',{name:'平台 AI',exact:true})).toHaveCount(0);
+    expect((await page.request.post('/api/platform-ai/messages',{data:{content:'test',request_id:'removed'}})).status()).toBe(404);
+    await navigation.getByRole('button',{name:'Agent API',exact:true}).click();
+    await page.getByText('平台能力目录',{exact:true}).click();
+    await page.getByLabel('搜索平台能力').fill('platform-ai/deliveries');
+    await expect(page.getByText('GET /api/platform-ai/deliveries',{exact:true})).toBeVisible();
+    await navigation.getByRole('button',{name:'平台设置',exact:true}).click();
     const dialog=page.getByRole('dialog',{name:'平台管理'});
-    await dialog.getByRole('button',{name:'模型配置',exact:true}).click();
+    await dialog.getByRole('button',{name:'辅助模型',exact:true}).click();
     await dialog.getByRole('radio',{name:/外部 API/}).check();
     const beforeProbe=await (await page.request.get('/api/platform-ai/config')).json();
     await dialog.getByLabel('模型 API 地址',{exact:true}).fill(provider+'/v1');
-    await dialog.getByLabel('API Key',{exact:true}).fill('e2e-platform-ai-secret');
+    await dialog.getByRole('form',{name:'辅助模型配置'}).getByLabel('API Key',{exact:true}).fill('e2e-platform-ai-secret');
     await dialog.getByRole('button',{name:'获取模型列表',exact:true}).click();
     await expect(dialog.getByLabel('选择探测到的模型')).toBeVisible();
     await dialog.getByLabel('选择探测到的模型').selectOption('e2e-tools-model');
     await expect(dialog.getByLabel('模型名称',{exact:true})).toHaveValue('e2e-tools-model');
     await dialog.getByRole('button',{name:'测试连通性',exact:true}).click();
-    await expect(dialog.getByRole('status')).toContainText('测试通过，可用于平台 AI');
-    await expect(dialog.getByText('工具调用：通过',{exact:true})).toBeVisible();
-    expect(probeRequests.length).toBe(2);
+    await expect(dialog.getByRole('status')).toContainText('测试通过，可用于辅助模型');
+    expect(probeRequests).toHaveLength(1);
     expect(await (await page.request.get('/api/platform-ai/config')).json()).toEqual(beforeProbe);
     await page.screenshot({path:testInfo.outputPath('platform-ai-model-probes.png')});
-    await dialog.getByLabel('启用平台 AI',{exact:true}).check();
+    await dialog.getByLabel('启用辅助模型',{exact:true}).check();
     await dialog.getByRole('button',{name:'保存模型配置',exact:true}).click();
     await expect(dialog.getByRole('status')).toHaveText('配置已保存');
-    await dialog.getByRole('button',{name:'对话',exact:true}).click();
-    await dialog.getByLabel('发送给平台 AI 的消息').fill('列出我能访问的项目');
-    await dialog.getByRole('button',{name:'发送消息'}).click();
-    await expect(dialog.getByText('当前可访问项目包含：',{exact:true})).toBeVisible();
-    await expect(dialog.getByText('正在生成回复…',{exact:true})).toBeVisible();
-    await expect(dialog.getByText('实时更新中',{exact:true})).toBeVisible();
-    await page.screenshot({path:testInfo.outputPath('platform-ai-streaming-reply.png')});
-    expect(releaseFirstReply).toBeDefined();releaseFirstReply!();
-    await expect(dialog.getByText('当前可访问项目包含：平台 AI 验证项目。你可以指定项目并下发开发需求。',{exact:true})).toBeVisible();
-    const table=dialog.getByRole('table');
-    await expect(table.getByRole('columnheader',{name:'项目',exact:true})).toBeVisible();
-    await expect(table.getByRole('cell',{name:'Codex',exact:true})).toBeVisible();
-    expect(await dialog.getByText('1 个',{exact:true}).evaluate(element=>element.tagName)).toBe('STRONG');
-    expect(modelRequests.length).toBe(2);
-    const tool=JSON.parse(modelRequests[1].messages.find((message: any) => message.role==='tool').content);
-    expect(modelRequests[0].tools.map((row:any)=>row.function.name)).toContain('platform_api');
-    expect(tool.data.project).toMatchObject({id:projectId,name:'平台 AI 验证项目'});
-    expect(JSON.stringify(modelRequests)).not.toContain('agentmanager_session');
-    await page.screenshot({path:testInfo.outputPath('platform-ai-chat.png')});
-    await dialog.getByLabel('发送给平台 AI 的消息').fill('你是什么模型');await dialog.getByRole('button',{name:'发送消息'}).click();await expect(dialog.getByText('e2e-tools-model',{exact:true})).toBeVisible();expect(modelRequests.length).toBe(2);await dialog.getByLabel('发送给平台 AI 的消息').fill('现在有哪些项目');await dialog.getByRole('button',{name:'发送消息'}).click();await expect(dialog.getByText(/^当前可访问的项目共有/)).toBeVisible();expect(modelRequests.length).toBe(2);
-    await page.setViewportSize({width:390,height:844});
-    await table.scrollIntoViewIfNeeded();
-    const overflow=await table.evaluate(element=>{
-      const parent=element.parentElement!;
-      return {scrolls:parent.scrollWidth>parent.clientWidth,overflow:getComputedStyle(parent).overflowX};
-    });
-    expect(overflow).toEqual({scrolls:true,overflow:'auto'});
-    expect(await dialog.evaluate(element=>element.scrollWidth<=element.clientWidth+1)).toBe(true);
-    await page.screenshot({path:testInfo.outputPath('platform-ai-mobile-markdown.png')});
-    await page.setViewportSize({width:1280,height:720});
-
+    await dialog.getByLabel('启用辅助模型',{exact:true}).uncheck();
+    await dialog.getByRole('button',{name:'保存模型配置',exact:true}).click();
+    await expect(dialog.getByRole('status')).toHaveText('配置已保存');
     await expect(dialog.getByRole('button',{name:'渠道与用户映射',exact:true})).toHaveCount(0);
     await expect(dialog.getByRole('button',{name:'项目通知',exact:true})).toHaveCount(0);
     await page.getByRole('button',{name:'关闭平台管理'}).click();
@@ -253,6 +199,9 @@ test('Platform AI chats through real platform tools and a signed external gatewa
     expect(JSON.parse(delivered.body)).toMatchObject({user_id:'external-admin',chat_id:'external-chat',content:'原生会话已接收'});
     expect(engine.turns).toHaveLength(1);
     const originalThread = engine.turns[0].threadId;
+    const context = readFileSync(join(process.cwd(),'.test-data/e2e/home/.codex/sessions','rollout-'+originalThread+'.jsonl'),'utf8');
+    expect(context).toContain('平台已有信息或 API 能解决的事');
+    expect(context).not.toContain('明确任务直接做');
     const usage = {input_tokens:850,output_tokens:50,total_tokens:900};
     engine.record(originalThread,'event_msg',{type:'token_count',info:{
       total_token_usage:usage,last_token_usage:usage,model_context_window:1000,
@@ -276,9 +225,26 @@ test('Platform AI chats through real platform tools and a signed external gatewa
     expect(content).toContain(followup);
     expect(await readFollowup()).toEqual([expect.objectContaining({id:next.clientUserMessageId,native_client_id:next.clientUserMessageId})]);
     await expect(page.getByRole('dialog',{name:'发送前检查'})).toHaveCount(0);
-
+    expect(modelRequests).toHaveLength(0);
+    const Database = createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
+    const db = new Database(join(process.cwd(), '.test-data/e2e/agentmanager.db'));
+    try {
+      db.prepare("INSERT INTO platform_ai_conversations(id,user_id,external_chat_id,external_user_id,title) VALUES ('legacy-chat',?,'web:archived',?,'上次巡检')").run(admin.id,admin.id);
+      db.exec("INSERT INTO platform_ai_messages(id,conversation_id,external_id,role,content,status) VALUES ('old-result','legacy-chat','result','assistant','历史巡检已完成','done')");
+    } finally {db.close();}
+    await page.getByRole('button',{name:'通知记录',exact:true}).click();
+    const records=page.getByRole('dialog',{name:'我的记录'});
+    await expect(records.getByText(/E2E 外部网关 · 已投递/).first()).toBeVisible();
+    await page.screenshot({path:testInfo.outputPath('deliveries.png')});
+    await page.setViewportSize({width:390,height:844});
+    await records.getByRole('button',{name:'历史对话'}).click();
+    await expect(records.getByText('历史巡检已完成')).toBeVisible();
+    await expect(records.getByRole('textbox')).toHaveCount(0);
+    expect(await records.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+    await page.screenshot({path:testInfo.outputPath('archive-mobile.png')});
+    await records.getByRole('button',{name:'历史任务'}).click();
+    await expect(records.getByText(/仅供查阅/)).toBeVisible();
   } finally {
-    releaseFirstReply?.();
     await page.request.put('/api/platform-ai/config',{data:{enabled:false}}).catch(()=>{});
     await new Promise<void>(resolveClose=>server.close(()=>resolveClose()));
     await engine.close();

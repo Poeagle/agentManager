@@ -29,9 +29,8 @@ import { config } from '../src/config.js';
 import { projectRoutes } from '../src/routes/projects.js';
 import { scheduledTaskRoutes } from '../src/routes/scheduled-tasks.js';
 import { userRoutes } from '../src/routes/users.js';
-import { executePlatformTool, PLATFORM_TOOLS } from '../src/services/platform-ai/tools.js';
 import * as channelSession from '../src/services/platform-ai/channel-session.js';
-import { getConversation, receiveMessage } from '../src/services/platform-ai/store.js';
+import { receiveMessage } from '../src/services/platform-ai/store.js';
 import { installPlatformApiRegistry } from '../src/services/platform-ai/api-registry.js';
 import { agentDocsLaunch } from '../src/services/agent-docs.js';
 import { saveManagedKnowledgeContext, sessionAgentContext, sessionPlatformTools } from '../src/services/agents/session.js';
@@ -270,92 +269,6 @@ print(json.dumps([request("/apis?q=usage")[0], request("/invoke", {"endpoint_id"
   } finally { config.port = previous; }
 });
 
-it('uses the managed tab contracts and authorization from a platform AI conversation', async () => {
-  getDb().prepare("INSERT INTO platform_ai_channels(id,name,kind,enabled) VALUES('parity','Fixture','webhook',1)").run();
-  getDb().prepare("INSERT INTO platform_ai_bindings(id,channel_id,external_user_id,user_id) VALUES('parity-binding','parity','parity-fixture',?)").run(owner);
-  const received = receiveMessage({ userId: owner, channelId: 'parity', chatId: 'parity-fixture',
-    messageId: 'notice-1', externalUserId: 'parity-fixture', content: 'Compare platform capabilities' });
-  const conversation = getConversation(received.conversation_id)!;
-  const invoke = (name: string, input: object) => executePlatformTool(app, conversation, name,
-    JSON.stringify(input), 'fixture-operation', received.message_id);
-  expect(PLATFORM_TOOLS.map(tool => tool.function.name)).toEqual(expect.arrayContaining([
-    'agents', 'projects', 'platform_api', 'memory', 'skill',
-  ]));
-  expect(PLATFORM_TOOLS.map(tool => tool.function.name)).not.toContain('scheduled_tasks');
-  const deferred = await invoke('platform_api', {action:'describe_tool', tool:'scheduled_tasks', tool_action:'read'});
-  expect(deferred).toMatchObject({name:'scheduled_tasks',inputSchema:{required:['action','task_id']}});
-  expect(deferred.inputSchema.properties).not.toHaveProperty('task');
-  expect(deferred.inputSchema).not.toHaveProperty('$defs');
-  expect(await invoke('platform_api', {action:'invoke_tool', tool:'scheduled_tasks', arguments:{action:'list'}}))
-    .toEqual(await invoke('scheduled_tasks', {action:'list'}));
-  expect(await invoke('platform_api', {action:'invoke_tool', tool:'history', arguments:{action:'search',context_tab_id:'different-owner'}}))
-    .toMatchObject({status_code:400,fields:['context_tab_id']});
-  const tab = await app.inject({ url: base + '/apis?q=scheduled+tasks', headers: header('dev-one') });
-  expect(tab.statusCode).toBe(200);
-  expect(await invoke('platform_api', { action: 'search', query_text: 'scheduled tasks' })).toEqual(tab.json());
-  expect(await invoke('agents', { action: 'list', include_latest: 'true' })).toMatchObject({ status_code: 400, fields: ['include_latest'] });
-  expect(await invoke('projects', { action: 'list' })).toMatchObject({ projects: expect.arrayContaining([
-    expect.objectContaining({ id: 'p' }),
-  ]) });
-  expect(await invoke('skill', { action: 'read', source: 'builtin', skill_id: 'agent-docs', file: 'SKILL.md' }))
-    .toMatchObject({ content: expect.stringContaining('agent-docs') });
-  expect(await invoke('agents', { action: 'whoami', context_tab_id: 'dev-one' })).toMatchObject({ source_tab_id: 'dev-one', project_id: 'p' });
-  expect(await invoke('agents', { action: 'whoami', context_tab_id: 'different-owner' })).toMatchObject({ status_code: 404 });
-  const history = await invoke('history', { action: 'search', regex: 'Compare.*capabilities' });
-  expect(history.messages).toEqual([expect.objectContaining({ role: 'user', text: 'Compare platform capabilities' })]);
-  const id = (history.messages as {id:string}[])[0].id;
-  expect(await invoke('history', { action: 'read', message_id: id })).toMatchObject({ text: 'Compare platform capabilities' });
-  const task = { action: 'create', request_id: 'shared-schedule-receipt', task: { name: 'Channel schedule',
-    prompt: 'Check progress', project_id: 'p', target_session_id: 'dev-one', schedule_kind: 'interval', schedule_value: '600', timezone: 'UTC', enabled: false } };
-  const created = await invoke('scheduled_tasks', task);
-  expect(created).toMatchObject({ state: 'settled', result: { status: 'saved', task: { name: 'Channel schedule' } } });
-  expect(await invoke('scheduled_tasks', task)).toEqual(created);
-  expect(await invoke('scheduled_tasks', { action: 'operation', request_id: task.request_id })).toEqual(created);
-  expect(getDb().prepare('SELECT COUNT(*) AS count FROM platform_ai_schedule_links WHERE conversation_id=?').get(conversation.id)).toEqual({ count: 1 });
-  const batchedTask = { ...task, request_id: 'batched-schedule', task: { ...task.task, name: 'Batched channel schedule' } };
-  const batched = await invoke('platform_api', { action: 'batch', calls: [{ tool: 'scheduled_tasks', arguments: batchedTask }] });
-  expect(batched.results).toMatchObject([{ status: 'returned', result: { result: { status: 'saved' } } }]);
-  const saved = batched.results[0].result.result.task.id;
-  expect(getDb().prepare('SELECT conversation_id FROM platform_ai_schedule_links WHERE schedule_id=?').get(saved))
-    .toEqual({ conversation_id: conversation.id });
-  expect(await invoke('scheduled_tasks', batchedTask)).toMatchObject({ result: { status: 'saved', task: { id: saved } } });
-  getDb().prepare(`INSERT INTO scheduled_task_runs (id,task_id,trigger,scheduled_for,status)
-    VALUES ('fixture-queued',?,'scheduled','2026-12-06T01:00:00Z','queued')`).run(saved);
-  expect(await invoke('scheduled_tasks', {action:'runs',task_id:saved})).toMatchObject({
-    runs:[{id:'fixture-queued',status:'queued'}],
-  });
-  const addRun=getDb().prepare("INSERT INTO scheduled_task_runs(id,task_id,trigger,scheduled_for,status) VALUES (?,?,'scheduled','now','success')");
-  for(let i=0;i<50;i++)addRun.run('new-'+i,saved);
-  const summaryPage=await invoke('scheduled_tasks',{action:'runs',task_id:saved});
-  expect(summaryPage.runs).toHaveLength(10);
-  expect(summaryPage.runs[0]).not.toHaveProperty('trigger');
-  const page=await invoke('scheduled_tasks',{action:'runs',task_id:saved,view:'full'});
-  expect(page.next_before).toBeTruthy();
-  const small=await invoke('scheduled_tasks',{action:'runs',task_id:saved,view:'summary',limit:2});
-  expect(small.runs).toHaveLength(2);
-  expect(small.next_before).toBe(small.runs[1].id);
-  expect(small.runs[0]).toMatchObject({id:'new-49',status:'success'});
-  expect(small.runs[0]).not.toHaveProperty('stdout');
-  expect((await invoke('scheduled_tasks',{action:'runs',task_id:saved,view:'summary',before:small.next_before,limit:1})).runs[0].id).toBe('new-47');
-  addRun.run('newer',saved);
-  expect(await invoke('scheduled_tasks',{action:'runs',task_id:saved,view:'full',before:page.next_before})).toMatchObject({runs:[{id:'fixture-queued'}]});
-
-  expect(getDb().prepare('SELECT COUNT(*) AS count FROM platform_ai_schedule_links WHERE conversation_id=?').get(conversation.id)).toEqual({ count: 2 });
-
-  expect((await app.inject({ url: base + '/projects', headers: { 'x-platform-conversation': conversation.id } })).statusCode).toBe(401);
-  getDb().prepare("UPDATE users SET role='member' WHERE id=?").run(owner);
-  getDb().prepare("INSERT INTO rbac_roles(id,name) VALUES ('channel-reader','Channel reader')").run();
-  setRoleGrants('channel-reader', { agent_api: 'read', settings: 'write' });
-  setUserRoles(owner, ['channel-reader']);
-  const settings = { action: 'call', endpoint_id: 'PUT /api/settings', body: { settings: { app_font_family: 'Fixture Font' } } };
-  expect(await invoke('platform_api', { ...settings, request_id: 'channel-settings-write' })).toMatchObject({ result: { status: 'responded' } });
-  setRoleGrants('channel-reader', { agent_api: 'read', settings: 'read' });
-  expect(await invoke('platform_api', { ...settings, request_id: 'channel-settings-denied' }))
-    .toMatchObject({ result: { status: 'rejected', status_code: 403 } });
-  getDb().prepare("DELETE FROM platform_ai_bindings WHERE id='parity-binding'").run();
-  expect(await invoke('projects', { action: 'list' })).toMatchObject({ status_code: 401 });
-});
-
 function mcpClients(address: string) {
   const clients: McpClient[] = [];
   return {
@@ -405,7 +318,10 @@ it('discovers feedback over MCP and reviews resolved and repeated clues with the
       happened: { type: 'string' }, impact: { type: 'string' }, evidence: { type: 'string' },
     });
     expect((await claude.listTools()).tools).toContainEqual(definition);
-    expect(agentDocsLaunch(manager.getSession('feedback-limited')!)?.instructions).not.toContain('任务结束前主动反思');
+    const instructions = agentDocsLaunch(manager.getSession('feedback-limited')!)!.instructions;
+    expect(instructions).toContain('明确任务直接做');
+    expect(instructions).not.toContain('superAgent');
+    expect(instructions).not.toContain('任务结束前主动反思');
     const call = (client: McpClient, action: string, args: object) =>
       client.callTool({ name: 'feedback', arguments: { action, ...args } });
     const { evidence: _evidence, ...withoutEvidence } = scrollbarClue;
@@ -801,36 +717,6 @@ it('upgrades v38 feedback and preserves Channels review, ownership and revision 
   } finally { await clients.close(); }
 });
 
-it('uses the bound platform sender for feedback with or without a tab and protects shared chat reviews', async () => {
-  getDb().prepare("INSERT INTO platform_ai_channels(id,name,kind,enabled) VALUES('feedback-channel','Fixture','webhook',1)").run();
-  getDb().prepare("INSERT INTO platform_ai_bindings(id,channel_id,external_user_id,user_id) VALUES('feedback-binding','feedback-channel','fixture',?)").run(owner);
-  const receive = (chatId: string, messageId: string) => receiveMessage({ userId: owner, channelId: 'feedback-channel',
-    chatId, messageId, externalUserId: 'fixture', content: 'Fixture review' });
-  const invoke = (received: ReturnType<typeof receive>, input: object) => executePlatformTool(app, getConversation(received.conversation_id)!,
-    'feedback', JSON.stringify(input), 'fixture-feedback-operation', received.message_id);
-  const direct = receive('fixture', 'feedback-direct');
-  const grouped = receive('fixture-group', 'feedback-group');
-  const input = { action: 'record', request_id: 'platform-issue', entry: { ...feedbackEntry, source_message_id: 'claimed' } };
-  const scoped = await invoke(direct, input);
-  expect(scoped).toMatchObject({ record: { filename: expect.stringMatching(/^none_.+_none_/), user_id: owner, project_id: null, tab_id: null } });
-  const id = (scoped.record as {id: string}).id;
-  expect(await invoke(direct, { action: 'read', record_id: id })).toMatchObject({ content: expect.stringContaining(direct.message_id) });
-  expect(await invoke(direct, { ...input, context_tab_id: 'dev-one' })).toMatchObject({ record: { project_id: 'p', tab_id: 'dev-one' } });
-  expect(await invoke(direct, { ...input, context_tab_id: 'different-owner' })).toMatchObject({ status_code: 404 });
-  expect(await invoke(grouped, { ...input, request_id: 'group-issue' })).toMatchObject({ record: { user_id: owner } });
-  const firstClue = await invoke(direct, { action: 'record', ...scrollbarClue });
-  expect(await invoke(direct, { action: 'record', ...scrollbarClue })).toEqual(firstClue);
-  const nextMessage = receive('fixture', 'another-reminder');
-  const secondClue = await invoke(nextMessage, { action: 'record', ...scrollbarClue });
-  const firstId = (firstClue.record as { id: string }).id;
-  const secondId = (secondClue.record as { id: string }).id;
-  expect(firstId).not.toBe(secondId);
-  expect(await invoke(direct, { action: 'read', record_id: firstId })).toMatchObject({ content: expect.stringContaining(direct.message_id) });
-  expect(await invoke(nextMessage, { action: 'read', record_id: secondId })).toMatchObject({ content: expect.stringContaining(nextMessage.message_id) });
-  expect(await invoke(grouped, { action: 'list' })).toMatchObject({ status_code: 403 });
-  expect(await invoke(grouped, { action: 'read', record_id: id, context_tab_id: 'dev-one' })).toMatchObject({ status_code: 403 });
-});
-
 it('shares only the selected personal item with approved users across Claude, Codex and browser reads', async () => {
   const recipient = createUser({ username: 'knowledge-recipient', password: 'isolated-password' }).id;
   const outsider = createUser({ username: 'knowledge-outsider', password: 'isolated-password' }).id;
@@ -938,7 +824,7 @@ it('shares only the selected personal item with approved users across Claude, Co
       .toMatchObject({ structuredContent: { grants: [
         { id: outsider, active: true }, { id: recipient, active: true },
       ] } });
-    expect(await python('dev-one', 'agent-docs/scripts/platform_api.py', 'set-knowledge-access', 'private-platform', 'memory', 'handoff', recipient, '--revoke'))
+    expect(await python('dev-one', 'agent-docs/scripts/platform_api.py', 'set-knowledge-access', '--revoke', '--', 'private-platform', 'memory', 'handoff', recipient))
       .toMatchObject({ grants: [{ id: outsider }] });
     expect((await app.inject({ url: memoryUrl, headers: allowed })).statusCode).toBe(404);
     expect((await app.inject({ url: memoryUrl, headers: denied })).statusCode).toBe(200);
@@ -1113,15 +999,16 @@ it('manages several schedules on the current Channels session through the manage
     messageId: 'schedule-request', externalUserId: owner, content: '在当前会话创建定时任务' });
   getDb().prepare('UPDATE platform_ai_conversations SET session_id=? WHERE id=?')
     .run('channel-scheduler', received.conversation_id);
-  const conversation = getConversation(received.conversation_id)!;
   const headers = header('channel-scheduler');
   const tabCall = async (payload: object) => {
     const response = await app.inject({ method: 'POST', url: base + '/scheduled-tasks', headers, payload });
     expect(response.statusCode, response.body).toBe(200);
     return response.json();
   };
-  const channelCall = (payload: object) => executePlatformTool(app, conversation, 'scheduled_tasks',
-    JSON.stringify(payload), 'channel-schedule-fixture', received.message_id);
+  const channelCall = async (payload: object) => {
+    const response = await app.inject({ method:'POST',url:base+'/scheduled-tasks',headers,payload });
+    return response.statusCode===200 ? response.json() : {status_code:response.statusCode};
+  };
   const search = await app.inject({ url: base + '/apis?' + new URLSearchParams({
     q: '渠道会话 定时任务', method: 'POST',
   }), headers });
@@ -1391,10 +1278,6 @@ it('uses the same search results and live project permissions through MCP', asyn
     expect(memoryTool.inputSchema.properties?.content).toMatchObject({
       description: expect.stringMatching(/Lead with the conclusion.*revise the existing text in place.*redundant or outdated text/),
     });
-    const channelMemoryTool = PLATFORM_TOOLS.find(tool => tool.function.name === 'memory')!.function;
-    expect(channelMemoryTool).toMatchObject({ description: memoryTool.description,
-      parameters: { properties: { content: memoryTool.inputSchema.properties?.content, keywords: memoryTool.inputSchema.properties?.keywords } },
-    });
     const overview = await first.callTool({ name: 'memory', arguments: { action: 'search', scope: 'project' } });
     expect(overview.structuredContent).toMatchObject({ items: [expect.objectContaining({ id: 'fixture-rule' })] });
     for (const query of ['', '  ']) {
@@ -1412,11 +1295,6 @@ it('uses the same search results and live project permissions through MCP', asyn
       ['platform_api', expect.objectContaining({ description: expect.stringContaining('search: query_text') })],
       ['projects', expect.objectContaining({ description: expect.stringContaining('read: project_id') })],
     ]);
-    for (const tool of tools) {
-      const channel = PLATFORM_TOOLS.find(entry => entry.function.name === tool.name)!.function;
-      expect(channel.description).toBe(tool.description);
-      expect((channel.parameters as typeof tool.inputSchema).properties?.action).toEqual(tool.inputSchema.properties?.action);
-    }
     const expected = await app.inject({ url: `${base}/knowledge`, headers: header('mcp-reader-tab'),
       query: { kind: 'memory', scope: 'project', q: '推送' } });
     expect(expected.statusCode).toBe(200);
@@ -2177,17 +2055,14 @@ it('limits personal memory and Skill files to their owner across projects and ma
     const restorePrivate = await app.inject({ method: 'POST', url: '/api/sessions/resume-claude', headers: { cookie: otherCookie },
       payload: { project_id: 'p', claude_session_id: native } });
     expect(restorePrivate.statusCode).toBe(404);
-    const platformChat = receiveMessage({ userId: member, chatId: 'web:private-fixture',
-      messageId: 'private-fixture', externalUserId: member, content: 'Read platform memory' });
-    const args = JSON.stringify({ action: 'read', scope: 'private-platform', item_id: 'personal-note' });
-    expect(await executePlatformTool(app, getConversation(platformChat.conversation_id)!, 'memory',
-      args, 'private-fixture', platformChat.message_id)).toMatchObject({ content: 'Only the owner can read this fixture\n' });
     getDb().prepare("INSERT INTO platform_ai_channels(id,name,kind,enabled) VALUES('private-group','Fixture','webhook',1)").run();
     getDb().prepare("INSERT INTO platform_ai_bindings(id,channel_id,external_user_id,user_id) VALUES('private-binding','private-group','fixture-account',?)").run(member);
     const groupChat = receiveMessage({ userId: member, channelId: 'private-group', chatId: 'fixture-group',
       messageId: 'private-group-message', externalUserId: 'fixture-account', content: 'Read platform memory' });
-    await expect(executePlatformTool(app, getConversation(groupChat.conversation_id)!, 'memory',
-      args, 'private-group', groupChat.message_id)).resolves.toMatchObject({ status_code: 404 });
+    tab('group-private-read',member,null,'codex');
+    getDb().prepare("UPDATE platform_ai_conversations SET session_id='group-private-read' WHERE id=?").run(groupChat.conversation_id);
+    const deniedGroup = await app.inject({url:base+'/knowledge/private-platform/memory/personal-note',headers:header('group-private-read')});
+    expect(deniedGroup.statusCode).toBe(404);
     expect((await app.inject({ url: '/api/sessions/private-writer-codex', headers: { cookie: otherCookie } })).statusCode).toBe(404);
     const link = (id: string) => app.inject({ method: 'POST', url: '/api/sessions/' + id + '/share-links', headers: { cookie },
       payload: { permission: 'read', expires_at: Date.now() + 10_000 } });
@@ -3099,9 +2974,9 @@ it('runs independent account switches concurrently and serializes operations on 
     tab('channel-batch-first',owner,'p','codex');
     tab('channel-batch-second',owner,'q','codex');
     const inbox = receiveMessage({userId:owner,externalUserId:owner,chatId:'batch-channel',messageId:'batch-msg',content:'批量换号'});
-    const channel = getConversation(inbox.conversation_id)!;
-    const channelBatch = (calls: object[]) => executePlatformTool(app,channel,'platform_api',
-      JSON.stringify({action:'batch',calls}),'batch',inbox.message_id);
+    tab('batch-source',owner,null,'codex');
+    getDb().prepare("UPDATE platform_ai_conversations SET session_id='batch-source' WHERE id=?").run(inbox.conversation_id);
+    const channelBatch = async (calls:object[]) => (await app.inject({method:'POST',url:base+'/invoke-batch',headers:header('batch-source'),payload:{calls}})).json();
     const inspection = await channelBatch(['channel-batch-first','channel-batch-second'].map(tab_id => ({
       tool:'agents',arguments:{action:'environments',tab_id},
     })));
@@ -4686,8 +4561,8 @@ it('matches conditional selectors, read/write arguments and blank strings in pub
         {action:'call',endpoint_id:'PATCH /api/scheduled-tasks/:id'},
       ],[{action:'call',endpoint_id:'get /api/scheduled-tasks'}, {action:'call',endpoint_id:'PATCH /api/scheduled-tasks/:id',request_id:'write'}]],
     ] as const) {
-      const schemas=[tools.find(t=>t.name===name)!.inputSchema, PLATFORM_TOOLS.find(t=>t.function.name===name)!.function.parameters];
-      for(const schema of schemas){
+      {
+        const schema=tools.find(t=>t.name===name)!.inputSchema;
         const check=new AjvJsonSchemaValidator().getValidator(schema);
         for(const sample of bad) expect.soft(check(sample).valid,JSON.stringify(sample)).toBe(false);
         for(const sample of good) expect.soft(check(sample).valid,JSON.stringify(sample)).toBe(true);

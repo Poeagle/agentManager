@@ -2,7 +2,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {callModel, type ModelMessage} from '../src/services/platform-ai/model.js';
 import type {AiConfig} from '../src/services/platform-ai/config.js';
 
-const config: AiConfig = {enabled:true,endpoint:'https://gateway.example/v1',model:'test',api_key:'secret',timeout_ms:1000,max_tool_rounds:8,observation_interval_seconds:15,assessment_interval_seconds:90,notification_interval_seconds:300};
+const config: AiConfig = {enabled:true,endpoint:'https://gateway.example/v1',model:'test',api_key:'secret',timeout_ms:1000};
 const messages: ModelMessage[] = [{role:'user',content:'你好'}];
 const frame = (delta: unknown, finish_reason: string | null = null) => `data: ${JSON.stringify({choices:[{delta,finish_reason}]})}\r\n\r\n`;
 const streamed = (text: string, fragment = false) => new Response(new ReadableStream({start(controller) {

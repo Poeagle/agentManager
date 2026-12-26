@@ -1,7 +1,5 @@
 import { privateKnowledgeAllowedForTab } from '../services/platform-ai/channel-tabs.js';
 import { isProjectKnowledge, resolveKnowledgeScope, type KnowledgeScopeName } from '../services/shared-knowledge.js';
-import { takePlatformCapabilityScope } from '../services/platform-ai/capability-scope.js';
-import { agentDocsAllowed } from '../services/agent-docs.js';
 import { deniedFeature, featureLimits } from '../services/feature-permissions.js';
 import { FastifyPluginAsync, type FastifyReply } from 'fastify';
 import { readdir, readFile, writeFile, mkdir, rm, mkdtemp, rename, stat } from 'fs/promises';
@@ -608,15 +606,8 @@ export function sendSkillPackageResult(reply: FastifyReply, result: Awaited<Retu
 }
 
 function skillContext(req: import('fastify').FastifyRequest) {
-  const channel = takePlatformCapabilityScope(req);
-  if (!channel) {
-    const tab = authenticatedPlatformTab(req.headers.authorization, getSession);
-    return tab ? { userId: tab.created_by_user_id!, projectId: tab.project_id, tabId: tab.id, privateAllowed: privateKnowledgeAllowedForTab(tab) } : undefined;
-  }
-  if (!channel.contextTabId) return { userId: channel.userId, tabId: undefined, privateAllowed: channel.privateKnowledgeAllowed };
-  const tab = getSession(channel.contextTabId);
-  if (tab?.created_by_user_id === channel.userId && agentDocsAllowed(tab))
-    return { userId: channel.userId, projectId: tab.project_id, tabId: tab.id, privateAllowed: channel.privateKnowledgeAllowed };
+  const tab = authenticatedPlatformTab(req.headers.authorization, getSession);
+  return tab ? { userId: tab.created_by_user_id!, projectId: tab.project_id, tabId: tab.id, privateAllowed: privateKnowledgeAllowedForTab(tab) } : undefined;
 }
 
 export const skillsRoutes: FastifyPluginAsync = async (app) => {

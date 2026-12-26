@@ -117,7 +117,7 @@ describe('persistent channel workspace', () => {
       payload: {conversation_id, request_id: 'qq-direct', content: '指定的设计稿正文'},
     });
     expect((await submit(otherCookie)).statusCode).toBe(404);
-    expect((await submit(cookie)).statusCode).toBe(409);
+    expect((await submit(cookie)).statusCode).toBe(404);
     const history = await app.inject({url: endpoint + '/conversations/' + conversation_id, headers: {cookie}});
     expect(history.json().messages).toMatchObject([{content: '查看设计稿'}]);
     const deliveries = await app.inject({url: endpoint + '/deliveries', headers: {cookie}});
@@ -639,6 +639,40 @@ describe('persistent channel workspace', () => {
     expect(getDb().prepare('SELECT count(*) FROM platform_ai_channel_tabs').pluck().get()).toBe(0);
   });
 
+  it.each(['qq','wecom_bot'] as const)('keeps %s coordinator queries scoped and separate from project execution',async kind=>{
+    const chat = incoming(boundChannel(kind),'external-owner','查看项目进展');
+    createProject();
+    vi.spyOn(manager,'spawnSession').mockImplementation(async id=>{
+      getDb().prepare("UPDATE sessions SET native_session_id='coordinator-test',status='running' WHERE id=?").run(id);
+    });
+    const session = await ensureChannelSession(getConversation(chat.conversation_id)!,userId,true);
+    const {sessionPlatformSkills}=await import('../src/services/agents/session.js');
+    const instructions=await sessionPlatformSkills(manager.getSession(session.id)!);
+    expect(instructions).toContain('platform_api.discover');
+    expect(instructions).toContain('agents.channel_update');
+    expect(instructions).not.toContain('明确任务直接做');
+    const project=await sessionPlatformSkills(manager.getSession('s-channel')!);
+    expect(project).toContain('明确任务直接做');
+    expect(project).not.toContain('<octoally_channel_role>');
+    const authorization='Bearer '+agentDocsLaunch(manager.getSession(session.id)!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION;
+    const submit=vi.spyOn(getAgent('codex').input,'submit');
+    const calls=[
+      {tool:'projects',arguments:{action:'list',query:'研发'}},
+      {tool:'agents',arguments:{action:'list',project_id:'p-channel'}},
+      {tool:'scheduled_tasks',arguments:{action:'list',limit:5}},
+      {tool:'platform_api',arguments:{action:'discover',resource:'channel',operation:'deliveries'}},
+    ];
+    const result=await app.inject({method:'POST',url:'/api/agent-docs/invoke-batch',headers:{authorization},payload:{calls}});
+    expect(result.statusCode).toBe(200);
+    expect(result.json().results).toMatchObject([
+      {result:{projects:[{id:'p-channel'}]}},
+      {result:{tabs:[{tab_id:'s-channel'}]}},
+      {result:{tasks:[]}},
+      {result:{endpoints:[{endpoint_id:'GET /api/platform-ai/deliveries'}]}},
+    ]);
+    expect(submit).not.toHaveBeenCalled();
+  });
+
   it('binds a durable native session, uses standard scope and injects the superAgent role', async () => {
     const launch = vi.spyOn(manager,'spawnSession').mockImplementation(async id => {
       getDb().prepare("UPDATE sessions SET native_session_id='native-fixture',status='running' WHERE id=?").run(id);
@@ -665,24 +699,34 @@ describe('persistent channel workspace', () => {
     expect(instructions).toContain(join(directory,'tab-memory',session.id,'artifacts'));
     expect(instructions).toContain('你的角色是平台级 superAgent');
     expect(instructions).toContain('相应项目 agent')
-    expect(instructions).toContain('结束当前轮')
+    expect(instructions).toContain('结束当前轮');
+    expect(instructions).toContain('平台已有信息或 API 能解决的事');
+    expect(instructions).toContain('混合请求先答已知部分');
+    for (const parameter of ['query_text','endpoint_id','target_tab_ids','initial_message','message_id','task_id','request_id'])
+      expect(instructions).toContain(parameter);
     expect(instructions).toContain('channel_update');
     expect(instructions).toContain('优先用 platform_api.batch');
-    expect(instructions.match(/影响决策或验收的结论[^。]*证据/g)).toHaveLength(1);
+    expect(instructions).not.toContain('明确任务直接做');
+    expect(instructions).not.toContain('项目源码和配置在项目目录修改');
+    expect(instructions).toContain('通知用户或保持静默');
+    const {sessionPlatformSkills} = await import('../src/services/agents/session.js');
+    expect(await sessionPlatformSkills(session)).toBe(instructions);
+    const changed = await app.inject({url:endpoint+'/channel-tabs/'+id,method:'PUT',headers:{cookie},payload:{prompt:'只在阻塞时通知'}});
+    expect(changed.statusCode).toBe(200);
+    const fresh = await sessionPlatformSkills(session);
+    expect(fresh).toContain('只在阻塞时通知');
+    expect(fresh).not.toContain('只汇报已交付的结论');
     expect(instructions).not.toContain('仅在旧渠道出现的内容');
     const historical = '<octoally_channel_archive>\n旧正文\n</octoally_channel_archive>\n\n<octoally_channel_role>\n角色\n</octoally_channel_role>';
     expect(displayablePlatformDeveloperContext(historical)).toBe(historical);
     const old = await app.inject({url:endpoint+'/messages',method:'POST',headers:{cookie},payload:{conversation_id:id,request_id:'removed-path',content:'你好'}});
-    expect(old.statusCode).toBe(409);
-    expect(old.json()).toEqual({error:'请在 Channels 的原生对话中发送'});
+    expect(old.statusCode).toBe(404);
     const catalog = (query: string) => app.inject({url:'/api/agent-docs/apis',headers:{authorization},query:{q:query,method:'POST'}});
-    const match = await catalog('网页平台 AI 输入');
-    expect(match.json().endpoints).toEqual(expect.arrayContaining([
-      expect.objectContaining({endpoint_id:'POST /api/platform-ai/messages',description:expect.stringContaining('网页平台 AI')}),
-    ]));
+    expect((await catalog('网页平台 AI 输入')).json().endpoints).not.toContainEqual(
+      expect.objectContaining({endpoint_id:'POST /api/platform-ai/messages'}));
     expect((await catalog('渠道跟进项目会话')).json().endpoints[0]).toMatchObject({endpoint_id:'POST /api/sessions/:id/input'});
     const details = await app.inject({url:'/api/agent-docs/apis',headers:{authorization},query:{endpoint_id:'POST /api/platform-ai/messages'}});
-    expect(details.json().endpoint.parameters).toContain(old.json().error);
+    expect(details.statusCode).toBe(404);
   });
 
   it.each(['complete','deadline','revoked','switched','lost-write'])('settles a Channels batch once through the %s path', async scenario => {

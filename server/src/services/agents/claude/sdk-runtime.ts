@@ -38,7 +38,7 @@ import { claudeErrorCode, isClaudeExecutionDiagnostic } from "./errors.js";
 import { withoutClaudeKnowledgeUpdate } from "./text.js";
 import { childEvents, runtimeEvents } from './notifications.js';
 import { ClaudeQuestions } from './questions.js';
-import { platformRecordGuidance, platformTurnNotices } from "../../../shared/conversation-context.js";
+import { platformChannelRole, platformRecordGuidance, platformTurnNotices } from "../../../shared/conversation-context.js";
 import { PendingKnowledgeNotices, renderKnowledgeChanges, type KnowledgeNoticeBatch } from '../../../shared/knowledge-notice.js';
 
 type Listener = (frame: AgentStreamSnapshot) => void;
@@ -274,9 +274,10 @@ class ClaudeRuntime {
     this.setPlatformPrefix(systemPlatformInstructions);
   }
 
-  hasPlatformKnowledge(recordGuidance: string | undefined) {
+  hasPlatformKnowledge(recordGuidance: string | undefined, channelRole?: string) {
     return this.platformInstructions !== undefined && this.sentPlatformNotices !== undefined &&
-      platformRecordGuidance(this.platformInstructions) === recordGuidance;
+      platformRecordGuidance(this.platformInstructions) === recordGuidance &&
+      platformChannelRole(this.platformInstructions) === channelRole;
   }
 
   notifyPlatformKnowledge(update: KnowledgeNoticeBatch) {
@@ -1373,6 +1374,9 @@ class ClaudeRuntime {
       if (abort.signal.aborted) return;
       this.setPlatformPrefix('');
       let platformPrefix = this.systemPlatformInstructions ?? '';
+      // A resumed coordinator can have an older project execution brief in its saved prefix.
+      if (this.platformInstructions && platformChannelRole(this.platformInstructions))
+        platformPrefix = this.platformInstructions;
       const savedGuidance = platformRecordGuidance(platformPrefix);
       if (savedGuidance && this.platformInstructions !== undefined) {
         // Historical catalogs keep their original prefix. Current policy supersedes the saved rules.

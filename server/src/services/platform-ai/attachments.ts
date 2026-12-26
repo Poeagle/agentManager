@@ -130,12 +130,3 @@ export function ownedImage(id: string, userId: string, conversationId?: string):
     AND NOT EXISTS (SELECT 1 FROM session_record_deletions d WHERE d.session_id=c.session_id AND d.close_tab=1)
     ${conversationId ? 'AND c.id=?' : ''}`).get(...(conversationId ? [id,userId,conversationId] : [id,userId])) as {id: string; mime: string; data: Buffer} | undefined;
 }
-
-/** Keep binary payloads out of checkpoints/history; expand only at model transport. */
-export function modelImageContent(ids: string[], userId: string): Array<{type: 'image_url'; image_url: {url: string}}> {
-  return ids.slice(0, MAX_IMAGES).map(id => {
-    const image = ownedImage(id, userId);
-    if (!image) throw new Error('图片附件不可用或无访问权限');
-    return {type: 'image_url', image_url: {url: `data:${image.mime};base64,${image.data.toString('base64')}`}};
-  });
-}

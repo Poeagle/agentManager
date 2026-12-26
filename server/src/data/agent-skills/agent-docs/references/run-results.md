@@ -27,7 +27,7 @@ python3 scripts/platform_api.py scheduled-task-runs --before="$cursor" --view su
 
 手动请求回执用 `operation` 查原 `request_id`，避免创建重复运行。
 
-- 提示词的 `status:success` 或 `queued` 只证明发送或排队，均计入成功派发。查看 `execution.state`、`input_id`、`turn_id`、`message_id`。只有 completed 有对应最终答复，failed 表示后续出错。平台 AI 关联的观察结果另见 `observation`。未关联时按下文核对。
+- 提示词的 `status:success` 或 `queued` 只证明发送或排队，均计入成功派发。查看 `execution.state`、`input_id`、`turn_id`、`message_id`。只有 completed 有对应最终答复，failed 表示后续出错。旧记录的 `observation` 仅供历史参考。缺失执行证据时按下文核对。
 - 程序看实际退出状态和 `business_level`。退出码 0 仍可能有业务预警。`deliveries` 按渠道发送队列返回状态，pending 尚未发送，sent 仅表示渠道发送成功。空数组不能证明送达。站内通知另见[程序结果已读](api.md#程序结果已读)。
 
 ## 提示词与会话
