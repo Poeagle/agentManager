@@ -1,5 +1,5 @@
 import {expect,it} from 'vitest';
-import {activityResultPreview} from '../src/services/conversation-activity.js';
+import {ActivityCommands,readActivityCommand,activityResultPreview} from '../src/services/conversation-activity.js';
 import {codexConversationActivity as conversationActivity} from '../src/services/agents/codex/activity.js';
 it('shows bounded tool labels and real elapsed time without output, reasoning or credentials',()=>{
   const item={id:'tool',type:'commandExecution',command:'curl --token my-private-token https://example.test',output:'PRIVATE_OUTPUT'};
@@ -58,4 +58,29 @@ it.each([
   const started=conversationActivity(item,false)!;
   expect(started.tool_name).toBe(name);
   expect(conversationActivity({...item,source:undefined},true,started)?.tool_name).toBe(name);
+});
+
+it('provides a bounded redacted long command only on demand, keeping its reference across completion',()=>{
+  const command='echo first\n'+'a'.repeat(2500)+'\ntoken=sample-value\necho middle\n'+'b'.repeat(2500)+'\necho last';
+  const item={id:'call',type:'commandExecution',command,cwd:'/project'};
+  const started=conversationActivity(item,false)!;
+  expect(started.command_preview).toMatchObject({head:expect.stringContaining('first'),tail:expect.stringContaining('last'),ref:expect.any(String),cwd:'/project'});
+  expect(JSON.stringify(started)).not.toMatch(/middle|sample-value/);
+  const done=conversationActivity({id:'call',type:'commandExecution'},true,started)!;
+  expect(done.command_preview).toEqual(started.command_preview);
+});
+
+it('expires command text on eviction and turn changes and never retains oversized or partial Unicode text',()=>{
+  const buffer=new ActivityCommands();
+  const lines=buffer.preview('echo first\n'+'a'.repeat(2200)+'\necho last',undefined);
+  expect(lines).toMatchObject({head:'echo first',tail:'echo last'});
+  const first=buffer.preview('a'.repeat(419)+'🚀'+'z'.repeat(2100),undefined);
+  expect(first.head).toHaveLength(419);
+  expect(readActivityCommand(first)).toContain('🚀');
+  for(let i=0;i<8;i++)buffer.preview(i+'x'.repeat(2100),undefined);
+  expect(readActivityCommand(first)).toBeUndefined();
+  const last=buffer.preview('z'.repeat(2100),undefined);
+  expect(buffer.preview('大'.repeat(45000),undefined).ref).toBeUndefined();
+  buffer.clear();
+  expect(readActivityCommand(last)).toBeUndefined();
 });

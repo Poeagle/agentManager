@@ -1,3 +1,4 @@
+import {codexConversationActivity} from '../src/services/agents/codex/activity.js';
 import {decorateBatches} from '../src/services/conversation-batches.js';
 import Fastify, {type FastifyInstance} from 'fastify';
 import websocket from '@fastify/websocket';
@@ -83,6 +84,44 @@ describe('immediate session input',()=>{
         expect(warm).toHaveBeenCalledWith(expect.objectContaining({nativeId:native}),'active');
       }finally{admin.close();}
     }finally{socket.close();detachManagedAgent('own');}
+  });
+  it('reads only the redacted command delivered on this browser socket while the binding is current',async()=>{
+    const native='019ff001-8888-7888-8888-888888888888';
+    getDb().prepare("UPDATE sessions SET codex_session_id=? WHERE id='own'").run(native);
+    const command='echo start\\n'+'x'.repeat(2500)+' token=fixture-secret echo middle '+'z'.repeat(2500);
+    const activity=codexConversationActivity({type:'commandExecution',id:'a',command},false)!;
+    const ref=activity.command_preview!.ref;
+    let publish!:(frame:any)=>void;
+    vi.spyOn(getAgent('codex').stream,'observe').mockImplementation((_context,emit)=>{
+      publish=emit;
+      return Object.assign(vi.fn(),{respond:vi.fn()});
+    });
+    const frames:any[]=[];
+    const socket=await app.injectWS('/api/sessions/own/conversation/stream?protocol=2',{headers:{cookie}},
+      {onInit:ws=>ws.on('message',bytes=>frames.push(JSON.parse(bytes.toString())))});
+    const read=async(request_id:string,reference=ref)=>{
+      socket.send(JSON.stringify({type:'tool_command',request_id,ref:reference}));
+      return vi.waitFor(()=>{
+        const result=frames.find(frame=>frame.type==='tool_command_result'&&frame.request_id===request_id);
+        expect(result).toBeDefined();return result;
+      });
+    };
+    try {
+      await vi.waitFor(()=>expect(publish).toBeTypeOf('function'));
+      expect(await read('unseen')).toMatchObject({error:'unavailable'});
+      publish({type:'snapshot',messages:[],interactions:[],activities:[activity],compaction:null,busy:true,connected:true,turn_id:'turn',started_at:null,completed_at:null,stage:'tools'});
+      await vi.waitFor(()=>expect(frames.some(f=>f.type==='snapshot')).toBe(true));
+      expect(JSON.stringify(frames)).not.toContain('middle');
+      expect(await read('invalid','another-ref')).toMatchObject({error:'unavailable'});
+      expect(await read('valid')).toMatchObject({command:command.replace('fixture-secret','[隐藏]')});
+      expect(JSON.stringify(frames)).not.toContain('fixture-secret');
+      getDb().prepare("UPDATE sessions SET codex_session_id='different' WHERE id='own'").run();
+      expect(await read('changed')).toMatchObject({error:'unavailable'});
+      getDb().prepare("UPDATE sessions SET codex_session_id=? WHERE id='own'").run(native);
+      getDb().prepare("DELETE FROM auth_sessions WHERE user_id=(SELECT created_by_user_id FROM sessions WHERE id='own')").run();
+      expect(await read('revoked')).toMatchObject({error:'unavailable'});
+      expect(manager.writeToSession).not.toHaveBeenCalled();
+    }finally{socket.close();}
   });
   it('pushes a journal-verified terminal echo as an input reconciliation',async()=>{
     getDb().prepare("UPDATE sessions SET codex_session_id='native' WHERE id='own'").run();

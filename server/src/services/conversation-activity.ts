@@ -1,3 +1,5 @@
+import {randomUUID} from 'node:crypto';
+
 export interface ConversationActivity {
   id: string; label: string; status: 'running' | 'completed' | 'failed';
   started_at: string | null; completed_at: string | null; duration_ms: number | null;
@@ -9,6 +11,7 @@ export interface ConversationActivity {
   arguments_preview?: string;
   result_preview?: string;
   input_preview?: string;
+  command_preview?: CommandPreview;
 }
 
 const PREVIEW_LIMIT = 2000;
@@ -65,4 +68,51 @@ export function activityResultPreview(value: unknown): string | undefined {
   }
   const text = redactText(value).trim();
   return text.length <= PREVIEW_LIMIT ? text : '…' + text.slice(1 - PREVIEW_LIMIT);
+}
+
+interface CommandPreview {
+  head: string;
+  tail?: string;
+  cwd?: string;
+  ref?: string;
+}
+
+// Only the exact preview objects delivered to a socket can resolve a command.
+// Full text is never an enumerable property of a stream frame.
+const commands = new WeakMap<CommandPreview, string>();
+export function readActivityCommand(preview: CommandPreview | undefined) {
+  return preview && commands.get(preview);
+}
+
+export class ActivityCommands {
+  private recent: CommandPreview[] = [];
+
+  clear() {
+    for (const preview of this.recent) commands.delete(preview);
+    this.recent = [];
+  }
+
+  preview(value: string, directory: unknown, previous?: CommandPreview): CommandPreview {
+    const command = redactText(value);
+    const cwd = typeof directory === 'string' && directory.length <= 1024 ? redactText(directory) : undefined;
+    if (previous && previous.cwd === cwd && commands.get(previous) === command) return previous;
+    if (command.length <= PREVIEW_LIMIT) return {head: command, cwd};
+
+    // Split before serializing JSON, without cutting a surrogate pair.
+    const start = command.slice(0, 420).replace(/[\uD800-\uDBFF]$/, '');
+    const end = command.slice(-320).replace(/^[\uDC00-\uDFFF]/, '');
+    const firstLines = start.split('\n');
+    const lastLines = end.split('\n');
+    // Prefer whole lines. A single long shell line still needs both ends.
+    const head = firstLines.slice(0, -1).slice(0, 7).join('\n') || start;
+    const tail = lastLines.slice(1).slice(-5).join('\n') || end;
+    const preview: CommandPreview = {head, tail, cwd};
+    if (Buffer.byteLength(command) <= 128 * 1024) {
+      preview.ref = randomUUID();
+      commands.set(preview, command);
+      this.recent.push(preview);
+      if (this.recent.length > 8) commands.delete(this.recent.shift()!);
+    }
+    return preview;
+  }
 }

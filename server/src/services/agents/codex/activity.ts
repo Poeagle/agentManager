@@ -1,4 +1,5 @@
 import {
+  ActivityCommands,
   activityArgumentsPreview,
   activityLabelPreview,
   activityResultPreview,
@@ -20,7 +21,7 @@ function commandToolName(source: unknown): string | undefined {
 }
 
 /** Activity details stay in the authorized UI stream. */
-export function codexConversationActivity(item: any, completed: boolean, previous?: ConversationActivity, observedAt: number | null = Date.now()): ConversationActivity | null {
+export function codexConversationActivity(item: any, completed: boolean, previous?: ConversationActivity, observedAt: number | null = Date.now(), commands = new ActivityCommands()): ConversationActivity | null {
   if (typeof item?.id !== 'string') return null;
   let label: string;
   let toolName = previous?.tool_name;
@@ -55,11 +56,15 @@ export function codexConversationActivity(item: any, completed: boolean, previou
     ?? previous?.result_preview;
   const input = (item.type === 'commandExecution' ? activityResultPreview(item.command) : undefined) ?? previous?.input_preview;
   const argumentsPreview = activityArgumentsPreview(args) ?? previous?.arguments_preview;
+  const command = item.type === 'commandExecution' ? item.command : undefined;
+  const commandPreview = typeof command !== 'string' ? previous?.command_preview
+    : argumentsPreview?.endsWith('\n…') ? commands.preview(command, item.cwd, previous?.command_preview) : undefined;
   const failed = ['failed','declined'].includes(item.status) || item.success === false || item.result?.isError === true;
   return {id: item.id, label, status: completed ? failed ? 'failed' : 'completed' : 'running',
     ...(toolName ? {tool_name:toolName} : {}),
     ...(preview !== undefined ? {result_preview:preview} : {}),
-    ...(input !== undefined ? {input_preview:input} : {}),
+    ...(commandPreview ? {command_preview:commandPreview,input_preview:commandPreview.head+(commandPreview.tail?'…':'')}
+      : input !== undefined ? {input_preview:input} : {}),
     ...(argumentsPreview !== undefined ? {arguments_preview:argumentsPreview} : {}),
     started_at: started === null ? null : new Date(started).toISOString(), completed_at: ended === null ? null : new Date(ended).toISOString(),
     duration_ms: typeof item.durationMs === 'number' && item.durationMs >= 0 ? item.durationMs : started !== null && ended !== null ? Math.max(0, ended - started) : null};

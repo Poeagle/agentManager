@@ -1,4 +1,4 @@
-import {activityArgumentsPreview} from '../server/src/services/conversation-activity';
+import {ActivityCommands,activityArgumentsPreview,readActivityCommand} from '../server/src/services/conversation-activity';
 import {expect,test} from '@playwright/test';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
@@ -22,7 +22,26 @@ test('live progress owns tool updates and result previews while public history s
   const activity=(id:string,label:string)=>({id,label,status:'running',started_at:stamp(-5000),completed_at:null,duration_ms:null,turn_id:'turn',after_message_id:'tool-only-message'});
   const runningBuild={...activity('one','运行命令 · npm run build'),started_at:stamp(-100000)};
   const frame=(activities:unknown[],busy=true)=>({type:'snapshot',messages:[],activities,busy,stage:busy?'tools':'idle',turn_id:'turn',started_at:stamp(-180000)});
-  await page.routeWebSocket('**/conversation/stream*',socket=>{push=value=>socket.send(JSON.stringify(value));});
+  const longCommand=[
+    "python3 - <<'PY'",'from pathlib import Path','import json','',
+    'root = Path("src")','files = sorted(root.rglob("*.ts"))','checks = []',
+    ...Array.from({length:64},(_,n)=>'checks.append(("module-'+(n+1)+'", root / "feature-'+(n+1)+'.ts"))'),
+    'for name, path in checks:','    if path.exists():','        print(name, path.stat().st_size)',
+    'print(json.dumps({"files": len(files)}))','PY','npm run build'
+  ].join('\n');
+  const preview=new ActivityCommands().preview(longCommand,'/project/dashboard');
+  let reads=0;
+  await page.routeWebSocket('**/conversation/stream*',socket=>{
+    push=value=>socket.send(JSON.stringify(value));
+    socket.onMessage(data=>{
+      const request=JSON.parse(String(data));
+      if(request.type!=='tool_command')return;
+      expect(request.ref).toBe(preview.ref);
+      reads++;
+      socket.send(JSON.stringify({type:'tool_command_result',request_id:request.request_id,
+        ...(reads===1?{error:'unavailable'}:{command:readActivityCommand(preview)})}));
+    });
+  });
   await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});
   await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});
   await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{terminalInstances:[{id:session.id,label:'部署状态'}],activeTerminalId:session.id,explorerInstances:[],hiddenSessionIds:[]}}});
@@ -245,6 +264,37 @@ test('live progress owns tool updates and result previews while public history s
   await expect(output.locator('code')).toHaveText(result);
   await page.keyboard.press('Escape');
   await page.setViewportSize({width:1280,height:720});
+  const longTool={...activity('cmd-long','运行命令 · 检查源码'),tool_name:'exec_command',
+    input_preview:preview.head+'…',command_preview:preview,arguments_preview:activityArgumentsPreview({command:longCommand})};
+  push?.(frame([longTool]));
+  await ticker.getByRole('button',{name:/python3/}).click();
+  await expect(args).toContainText('中间部分已省略');
+  await expect(args).not.toContainText('调用摘要');
+  await expect(args).not.toContainText('feature-32');
+  await expect(args.getByRole('button',{name:'复制命令'})).toHaveCount(0);
+  await expect(args.locator('code')).toHaveText([preview.head,preview.tail!]);
+  push?.(frame([{...longTool,status:'completed',completed_at:stamp(0),result_preview:result}]));
+  await expect(output.locator('code')).toHaveText(result);
+  for(const width of [1440,390,320]){
+    await page.setViewportSize({width,height:820});
+    await expect(args.getByRole('button',{name:'加载完整命令'})).toBeInViewport();
+    expect((await args.locator('.tool-section-heading').boundingBox())!.height).toBeLessThan(50);
+    await expect(args.getByText('中间部分已省略')).toBeInViewport();
+    expect(await details.evaluate(node=>[node,...node.querySelectorAll('pre,section')].every(el=>el.scrollWidth<=el.clientWidth+1))).toBe(true);
+    await details.screenshot({path:testInfo.outputPath('command-preview-'+width+'.png')});
+  }
+  expect(reads).toBe(0);
+  await args.getByRole('button',{name:'加载完整命令'}).click();
+  await expect(args.getByRole('alert')).toContainText('不可用');
+  await args.getByRole('button',{name:'重新加载'}).click();
+  await expect(args.locator('code')).toHaveText(longCommand);
+  await args.getByRole('button',{name:'复制命令'}).click();
+  expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(longCommand);
+  await page.setViewportSize({width:1280,height:720});
+  await page.evaluate(()=>document.documentElement.dataset.theme='midnight');
+  await details.screenshot({path:testInfo.outputPath('command-full-dark.png')});
+  await page.evaluate(()=>document.documentElement.dataset.theme='light');
+  await page.keyboard.press('Escape');
   const files=[{name:'index.html',size:1024,modified:'2026-12-14'},{name:'style.css',size:512,modified:'2026-12-13'},
     {name:'main.js',size:2048,modified:'2026-12-12'}];
   push?.(frame([{...activity('list','列出文件'),tool_name:'list_files',arguments_preview:'{"path":"/project/public"}',

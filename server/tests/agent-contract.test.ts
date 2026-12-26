@@ -9,7 +9,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.193.1');
+    expect(contract.version).toBe('3.194.0');
     const quota=contract.endpoints.find(e=>e.path==='/api/codex/environments/:id/insights')?.response?.usage;
     expect(quota).toContain('unallocated_reasons');
     expect(quota).toContain('gap_reasons');
@@ -160,6 +160,7 @@ describe('Agent API contract', () => {
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation/stream')?.description).toContain('cost.breakdown');
     const stream=contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation/stream');
     expect(stream?.description).toContain('Browser-only optional fresh_interest');
+    expect(stream?.description).toContain('tool_command_result');
     expect(stream?.keywords).toContain('新开预热');
     expect(stream?.description).toContain('after_message_id');
     expect(stream?.description).toContain('tool_name, input_preview, arguments_preview and result_preview');

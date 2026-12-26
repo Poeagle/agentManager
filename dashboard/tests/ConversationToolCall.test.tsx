@@ -140,3 +140,41 @@ it('keeps extra command options and stderr accessible',()=>{
   expect(screen.getByRole('region',{name:'传入参数'})).toHaveTextContent('250');
   expect(screen.getByRole('region',{name:'输出结果'})).toHaveTextContent('missing');
 });
+
+it('keeps the start and end in execution order for old clipped commands without offering a partial command copy',()=>{
+  const input=JSON.stringify({command:'echo "first"\necho interrupted'},null,2).slice(0,-3)+'\n…';
+  render(<ToolCallDialog input={input} summary={'…last line'} status="completed" onClose={()=>{}}/>);
+  const args=screen.getByRole('region',{name:'传入参数'});
+  expect(args).not.toHaveTextContent('调用摘要');
+  expect(args.textContent).toMatch(/first[\s\S]*中间部分[\s\S]*last line/);
+  expect(within(args).queryByRole('button',{name:'复制命令'})).toBeNull();
+  expect(within(args).queryByRole('button',{name:'加载完整命令'})).toBeNull();
+  fireEvent.click(within(args).getByRole('button',{name:'参数预览'}));
+  expect(args.querySelector('pre')?.textContent).toBe(input);
+});
+
+it('discards an in-flight command when the reference changes and keeps a preview for oversized commands',async()=>{
+  const input='{"command":"echo first\n…';
+  let signal:AbortSignal|undefined;
+  let finish!:(value:string)=>void;
+  const loadCommand=(_ref:string,abort:AbortSignal)=>new Promise<string>(resolve=>{signal=abort;finish=resolve;});
+  const dialog=(ref?:string)=><ToolCallDialog input={input} status="running" preview={{head:'echo first',tail:'echo last',ref}} loadCommand={loadCommand} onClose={()=>{}}/>;
+  const view=render(dialog('old'));
+  fireEvent.click(screen.getByRole('button',{name:'加载完整命令'}));
+  expect(screen.getByRole('button',{name:'加载中…'})).toBeDisabled();
+  view.rerender(dialog());
+  expect(signal?.aborted).toBe(true);
+  finish('old command');
+  await Promise.resolve();
+  expect(screen.queryByText('old command')).toBeNull();
+  expect(screen.getByText('仅有预览')).toBeVisible();
+  expect(screen.queryByRole('button',{name:'复制命令'})).toBeNull();
+});
+
+it('keeps complete quoted shell text when only its serialized JSON was clipped',()=>{
+  const head='echo "quoted"\n'.repeat(130);
+  render(<ToolCallDialog input={'{"command":"echo \\\n…'} status="completed" preview={{head}} onClose={()=>{}}/>);
+  expect(screen.getByRole('button',{name:'复制命令'})).toBeVisible();
+  expect(screen.getByRole('region',{name:'传入参数'}).querySelector('code')?.textContent).toBe(head);
+  expect(screen.queryByRole('button',{name:'加载完整命令'})).toBeNull();
+});

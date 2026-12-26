@@ -17,7 +17,7 @@ import {extractAgentMessages} from '../../prompt-context.js';
 import {conversationMessageId,type ConversationMessage} from '../../conversation-reader.js';
 import {codexAccountHandoffReason} from './quota-error.js';
 import {conversationErrorMessage,retryableConversationError} from '../../conversation-error.js';
-import {activityResultPreview,type ConversationActivity} from '../../conversation-activity.js';
+import {ActivityCommands,activityResultPreview,type ConversationActivity} from '../../conversation-activity.js';
 import {codexConversationActivity} from './activity.js';
 import {nativeUsageFrame} from '../../conversation-usage.js';
 import {codexMessagePhase} from './text.js';
@@ -473,6 +473,7 @@ export function observeCodexConversation(threadId:string,emit:(frame:Conversatio
   const pending=new Map<number,{resolve:(value:any)=>void;reject:(error:Error)=>void;timer:ReturnType<typeof setTimeout>}>();
   const items=new Map<string,StreamItem>();
   const activities=new Map<string,ConversationActivity>();
+  const commands=new ActivityCommands();
   const interactions=new Map<string,{card:ConversationInteraction;nativeId:number|string;params:any}>();
   let next=0,closed=false,busy=false;
   const runtimeSource=randomUUID();let finishedState:CodexState='unknown';
@@ -548,7 +549,7 @@ export function observeCodexConversation(threadId:string,emit:(frame:Conversatio
   }
   function acceptActivity(item:any,completed:boolean,baseline=false) {
     const previous=activities.get(item?.id);
-    const activity=codexConversationActivity(item,completed,previous,baseline?null:Date.now());
+    const activity=codexConversationActivity(item,completed,previous,baseline?null:Date.now(),commands);
     if(!activity)return;
     activity.turn_id=turnId;
     activity.after_message_id=previous && Object.hasOwn(previous,'after_message_id')?previous.after_message_id:[...items.values()].reverse().find(entry=>!entry.reasoning)?.message.id??null;
@@ -770,7 +771,7 @@ export function observeCodexConversation(threadId:string,emit:(frame:Conversatio
       // A queued next turn can start before the text batch is emitted. Flush
       // the prior turn first so its accepted user message cannot disappear.
       if(flush){clearTimeout(flush);snapshot();}
-      items.clear();publicItems.clear();dirty.clear();deltas.clear();full=true;activities.clear();compaction=null;interactions.clear();busy=true;completedAt=null;turnId=data.turn?.id||null;
+      items.clear();publicItems.clear();dirty.clear();deltas.clear();full=true;activities.clear();commands.clear();compaction=null;interactions.clear();busy=true;completedAt=null;turnId=data.turn?.id||null;
       endNativeRetry();
       finishedState='unknown';
       startedAt=typeof data.turn?.startedAt==='number'?new Date(data.turn.startedAt*1000).toISOString():new Date().toISOString();

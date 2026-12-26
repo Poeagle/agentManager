@@ -1,4 +1,5 @@
-import {memo,useEffect,useState} from 'react';
+import type {CommandPreview,CommandLoader} from '../lib/tool-command';
+import {memo,useEffect,useRef,useState} from 'react';
 import {AlertCircle,Check,ChevronRight,Copy,FolderOpen,ListFilter,SquareTerminal,TextAlignStart,WrapText} from 'lucide-react';
 import {copyConversationText} from '../lib/conversation-clipboard';
 import {ScrollableTable} from './MarkdownContent';
@@ -68,9 +69,9 @@ function WrapButton({wrap,onToggle}:{wrap:boolean;onToggle:()=>void}) {
   return <button type="button" title="自动换行" aria-label="自动换行" aria-pressed={wrap} onClick={onToggle}><WrapText size={15}/></button>;
 }
 
-function CodeView({text,language,wrap}:{text:string;language:string;wrap:boolean}) {
+function CodeView({text,language,wrap,fragment=false}:{text:string;language:string;wrap:boolean;fragment?:boolean}) {
   const lines=lineCount(text);
-  const numbered=lines>1 && lines<=2000 && text.length<=100000;
+  const numbered=!fragment && lines>1 && lines<=2000 && text.length<=100000;
   return <pre className={wrap?'conversation-code-wrap':undefined} data-numbered={numbered}>
     <HighlightedCode code={text} language={language} numbered={numbered}/>
   </pre>;
@@ -136,7 +137,7 @@ function FieldList({fields,depth=0,hint}:{fields:Fields|unknown[];depth?:number;
   const priority=(key:string)=>['file_path','path','cwd','workdir'].includes(key)?0:1;
   if (!array) entries.sort(([a],[b])=>priority(a)-priority(b));
   return <div className="tool-fields">
-    {hint && !entries.some(([,value])=>value===hint) && <div className="tool-row"><span>调用摘要</span>{scalar(hint)}</div>}
+    {hint && !entries.some(([,value])=>value===hint) && <div className="tool-row"><span>{!array && typeof fields.content==='string' && /^(?:[./~]|[A-Za-z]:)/.test(hint)?'文件路径':'补充信息'}</span>{scalar(hint)}</div>}
     {entries.map(([key,value])=>{
       const name=array?'['+key+']':key||'""';
       if (isGroup(value)) return <GroupField key={key} name={name} value={value} depth={depth}/>;
@@ -159,42 +160,87 @@ function commandView(fields:Fields|unknown[]|undefined) {
   if (directory===undefined || (typeof directory==='string' && directory)) return {command,directory};
 }
 
-export const ToolPayload=memo(function ToolPayload({title,value,summary,empty,status}:{
+// Older servers supplied a separate, sometimes overlapping tail. Never join
+// fragments into a runnable string or infer a missing range from matching text.
+function legacyPreview(fields:Fields|unknown[]|undefined,summary?:string):CommandPreview|undefined {
+  const parsed=commandView(fields);
+  if(!parsed)return;
+  return {head:parsed.command,tail:summary?.startsWith('…')?summary.slice(1):''};
+}
+
+export const ToolPayload=memo(function ToolPayload({title,value,summary,empty,status,preview,loadCommand}:{
   title:string;value:unknown;summary?:string;empty:string;status?:'completed'|'failed'|'running';
+  preview?:CommandPreview;loadCommand?:CommandLoader;
 }) {
   const [raw,setRaw]=useState(false);
   const {fields,clipped}=parsePayload(value);
   const text=typeof value==='string'?value:JSON.stringify(value,null,2);
   const [open,setOpen]=useState(true);
   const [wrap,setWrap]=useState(true);
-  const command=!status && !raw && !clipped ? commandView(fields) : undefined;
+  const [full,setFull]=useState<string>();
+  const [loading,setLoading]=useState(false);
+  const [error,setError]=useState('');
+  const pending=useRef<AbortController|null>(null);
+  useEffect(()=>()=>pending.current?.abort(),[]);
+  const detail=preview??(!status&&clipped?legacyPreview(fields,summary):undefined);
+  const split=detail?.tail!==undefined&&full===undefined&&!raw;
+  const command=status||raw?undefined:
+    detail?{command:full??detail.head,directory:detail.cwd}:clipped?undefined:commandView(fields);
+  const canLoad=split && !!detail?.ref && !!loadCommand;
+  const modeLabel=detail?(raw?'命令':'参数预览'):(raw?'结构化':'原文');
   const code=command?.command??(raw || !fields ? text : undefined);
   const language=command?'shell':raw && fields?'json':code && /^[ \t]*"[^"\n]+"[ \t]*:/m.test(code)?'json':'';
   const Icon=command?SquareTerminal:status?TextAlignStart:ListFilter;
   const heading=command?'命令':title;
+  const showRaw=Boolean(fields||detail);
+  const load=async()=>{
+    if(!detail?.ref||!loadCommand||pending.current)return;
+    const controller=new AbortController();
+    pending.current=controller;
+    setLoading(true);setError('');setOpen(true);
+    try{
+      const result=await loadCommand(detail.ref,controller.signal);
+      if(!controller.signal.aborted)setFull(result);
+    }catch(failure){
+      if(!controller.signal.aborted)setError(failure instanceof Error?failure.message:'命令读取失败');
+    }finally{
+      pending.current=null;
+      if(!controller.signal.aborted)setLoading(false);
+    }
+  };
   return <section aria-label={title} data-status={status}>
     <div className="tool-section-heading">
       <h4>
         <button type="button" aria-expanded={open} onClick={()=>setOpen(!open)}>
           <Icon size={16}/>{heading}
           {command && <span>Shell</span>}
-          {code && <span>{lineCount(code)} 行</span>}
+          {code && !split && <span>{lineCount(code)} 行</span>}
           <ChevronRight size={13}/>
         </button>
       </h4>
-      {clipped && <span className="tool-clipped">预览已截断</span>}
+      {clipped && !command && <span className="tool-clipped">预览已截断</span>}
+      {split && !canLoad && <span className="tool-clipped">仅有预览</span>}
+      {canLoad && <button type="button" className="tool-load-command" onClick={load} disabled={loading}>
+        {loading?'加载中…':error?'重新加载':'加载完整命令'}
+      </button>}
       <div className="conversation-code-actions">
-        {fields && <button type="button" className="tool-mode" onClick={()=>{setRaw(!raw);setOpen(true);}}>{raw?'结构化':'原文'}</button>}
+        {showRaw && <button type="button" className="tool-mode" onClick={()=>{setRaw(!raw);setOpen(true);}}>{modeLabel}</button>}
         {code && <WrapButton wrap={wrap} onToggle={()=>setWrap(!wrap)}/>}
-        {text && <CopyButton label={'复制'+heading} text={command?.command??text}/>}
+        {text && !split && <CopyButton label={raw&&clipped?'复制参数预览':'复制'+heading} text={command?.command??text}/>}
       </div>
     </div>
     {open && <div className="tool-payload" tabIndex={0}>
+      {error && split && <p role="alert">{error}，已保留预览。</p>}
       {command?.directory && <div className="tool-directory">
         <FolderOpen size={14} aria-label="工作目录"/><span>{command.directory}</span>
         <div className="conversation-code-actions"><CopyButton label="复制工作目录" text={command.directory}/></div>
       </div>}
       {text===undefined ? <p>{empty}</p> : fields && !raw && !command ? <FieldList fields={fields} hint={clipped?summary:undefined}/>
+        : split && detail ? <div className="conversation-code">
+          <CodeView text={detail.head} language="shell" wrap={wrap} fragment/>
+          <div className="tool-command-gap">{detail.tail?'中间部分已省略':'后续内容已省略'}</div>
+          {detail.tail && <CodeView text={detail.tail} language="shell" wrap={wrap} fragment/>}
+        </div>
         : code ? <div className="conversation-code"><CodeView text={code} language={language} wrap={wrap}/></div>
         : <p>{status?'无输出':'空文本'}</p>}
     </div>}

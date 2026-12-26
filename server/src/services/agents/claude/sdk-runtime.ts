@@ -18,6 +18,7 @@ import {
 } from "../../conversation-attachments.js";
 import type { ConversationActivity } from "../../conversation-activity.js";
 import {
+  ActivityCommands,
   activityArgumentsPreview,
   activityLabelPreview,
   activityResultPreview,
@@ -207,6 +208,7 @@ class ClaudeRuntime {
   private listeners = new Set<Listener>();
   private messages: AgentMessage[] = [];
   private activities = new Map<string, ConversationActivity>();
+  private commands = new ActivityCommands();
   /** Latest native activity by ID; tool updates replace this state rather than
    * accumulating another visible item. */
   private liveActivities = new Map<string, AgentActivity>();
@@ -786,6 +788,10 @@ class ClaudeRuntime {
       message.turn_id === this.turnId && message.role === "assistant" && !!message.text.trim(),
     );
     const requestId = conversationMessageId("", "assistant", this.textBlock(envelope));
+    const args = activityArgumentsPreview(input);
+    const command = name === "Bash" && typeof detail === "string" && args?.endsWith("\n…")
+      ? this.commands.preview(detail, value.cwd ?? value.workdir, previous?.command_preview)
+      : undefined;
     this.liveActivities.set(id, {
       id,
       status: "running",
@@ -798,8 +804,10 @@ class ClaudeRuntime {
       ...previous,
       label: activityResultPreview(toolLabel(name, input)) ?? '调用工具',
       tool_name: activityLabelPreview(name) || previous?.tool_name,
-      arguments_preview: activityArgumentsPreview(input),
-      ...(typeof detail === "string" && detail.trim()
+      arguments_preview: args,
+      command_preview: command,
+      ...(command ? {input_preview:command.head+(command.tail?"…":"")} :
+      typeof detail === "string" && detail.trim()
         ? { input_preview: activityResultPreview(detail.trim()) }
         : {}),
     });
@@ -1316,6 +1324,7 @@ class ClaudeRuntime {
     this.assistantIds.clear();
     this.activities.clear();
     this.liveActivities.clear();
+    this.commands.clear();
     this.assistantOrdinal = 0;
     this.currentAssistant = null;
     this.completedAssistants = [];

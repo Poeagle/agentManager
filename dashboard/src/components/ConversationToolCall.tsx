@@ -1,3 +1,4 @@
+import type {CommandLoader,CommandPreview} from '../lib/tool-command';
 import {useState} from 'react';
 import {AlertCircle,CheckCircle2,LoaderCircle,Search,SquareTerminal} from 'lucide-react';
 import type {ConversationMessage} from '../lib/api';
@@ -14,9 +15,11 @@ interface ToolDetails {
   input?: unknown;
   result?: string;
   summary?: string;
+  preview?: CommandPreview;
+  loadCommand?: CommandLoader;
 }
 
-export function ToolCallDialog({name, status, input, result, summary, onClose}: ToolDetails & {onClose:()=>void}) {
+export function ToolCallDialog({name, status, input, result, summary, preview, loadCommand, onClose}: ToolDetails & {onClose:()=>void}) {
   const [maximized,setMaximized]=useState(false);
   const StatusIcon=status==='running'?LoaderCircle:status==='failed'?AlertCircle:CheckCircle2;
   const toolName = name || '工具名未记录';
@@ -29,7 +32,7 @@ export function ToolCallDialog({name, status, input, result, summary, onClose}: 
         {toolStatuses[status]}</span>
     </div>}>
     <div className="session-chat-tool-detail">
-      <ToolPayload title="传入参数" value={input} summary={summary} empty="暂无参数记录"/>
+      <ToolPayload key={preview?.ref} preview={preview} loadCommand={loadCommand} title="传入参数" value={input} summary={summary} empty="暂无参数记录"/>
       <ToolPayload title="输出结果" value={status==='running' && !result ? undefined : result}
         empty={status==='running' ? '等待工具输出…' : '暂无结果记录'} status={status}/>
     </div>

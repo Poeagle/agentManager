@@ -25,3 +25,7 @@ python3 scripts/platform_api.py call-socket <<'JSON'
 {"endpoint_id":"WS /api/sessions/:id/conversation/stream","path_params":{"id":"agent ID"},"query":{"protocol":"2"},"max_messages":20,"timeout_ms":10000}
 JSON
 ```
+
+## 查看长命令
+
+仅网页在当前已授权会话的对话流中使用。参数过长时，活动的 `command_preview` 提供开头 head，可选末尾 tail、工作目录 cwd 和引用 ref。没有 tail 时命令已显示完整。用户点击加载后，网页把收到的 ref 原样放进同一连接的 `{"type":"tool_command","request_id":"read-1","ref":"…"}`。按 request_id 匹配 tool_command_result 的 command。只有最近保留的 8 条长命令可读，每条脱敏后最多 128 KiB。没有 ref、收到 unavailable、切换会话或断开连接时保留预览，不推测缺失内容。读取不会执行命令或写入公开历史。

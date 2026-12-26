@@ -1,3 +1,4 @@
+import {readActivityCommand} from '../src/services/conversation-activity.js';
 import {afterEach,describe,expect,it,vi} from 'vitest';
 import {AGENT_FEEDBACK_PROMPT} from '../src/services/agent-feedback.js';
 
@@ -1051,6 +1052,22 @@ describe('Claude Agent SDK runtime',()=>{
         after_message_id:conversationMessageId('','assistant','late-native-message'),
       }),
     ]);
+  });
+  it('exposes a redacted Bash command on demand without putting it in public history',async()=>{
+    const command='echo first\\n'+'a'.repeat(2500)+' token=fixture-secret echo middle '+'b'.repeat(2500)+' echo last';
+    sdk.messages=[
+      stream({type:'message_start',message:{id:'long-bash'}}),
+      stream({type:'content_block_start',index:0,content_block:{type:'tool_use',id:'first',name:'Bash',input:{command}}}),
+      {type:'result',subtype:'success',uuid:'019ff001-1212-7212-8212-121212121215',session_id:session},
+    ];
+    const runtime=ensureClaudeRuntime(session,'/tmp');
+    await runtime.submit('Inspect');
+    await vi.waitFor(()=>expect(runtime.runtime().state).toBe('idle'));
+    const snapshot=runtime.snapshot();
+    const preview=snapshot.activities[0].command_preview;
+    expect(preview).toMatchObject({head:expect.stringContaining('first'),tail:expect.stringContaining('last'),ref:expect.any(String)});
+    expect(readActivityCommand(preview)).toBe(command.replace('fixture-secret','[隐藏]'));
+    expect(JSON.stringify(snapshot)).not.toMatch(/fixture-secret|echo middle/);
   });
   it('keeps all tool activities in one progress slot for the current input',async()=>{
     sdk.messages=[

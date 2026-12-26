@@ -125,6 +125,7 @@ import {
 } from "./ConversationActivityLine";
 import { ConversationProgressPending, ProgressMarker } from "./ConversationProgressPending";
 import { Dialog } from "./Dialog";
+import {readToolCommand} from '../lib/tool-command';
 import { ToolCallDialog } from "./ConversationToolCall";
 import { conversationHistoryCursor } from '../../../server/src/shared/conversation-history-cursor';
 import { ConversationThinking } from "./ConversationThinking";
@@ -1100,6 +1101,7 @@ export function SessionConversation({
           return;
         }
         if (frame.type === "heartbeat") {resumeInterest.current('heartbeat');return;}
+        if (frame.type === 'tool_command_result') return;
         const order = delivery.observe(frame);
         if (order === "ignore") return;
         if (order === "resync") {
@@ -2912,7 +2914,8 @@ export function SessionConversation({
   return (
     <ConversationArtifactDirectory.Provider value={artifactDirectory}>
     <ConversationImagePreviewRoot active={active} onOpen={navigate}>
-      {selectedTool && <ToolCallDialog name={selectedTool.tool_name}
+      {selectedTool && <ToolCallDialog key={selectedTool.id} preview={selectedTool.command_preview}
+        loadCommand={(ref,signal)=>readToolCommand(liveSocket.current,ref,signal)} name={selectedTool.tool_name}
         status={selectedTool.status} input={selectedTool.arguments_preview ?? selectedTool.input_preview}
         summary={selectedTool.arguments_preview ? selectedTool.input_preview : undefined}
         result={selectedTool.result_preview} onClose={()=>setToolSelection(null)}/>}

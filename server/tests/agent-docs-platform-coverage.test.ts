@@ -73,6 +73,9 @@ it('finds live tool details through the authorized conversation socket', async (
   expect(catalog.json().endpoints[0]).toMatchObject({endpoint_id, transport:'socket'});
   const detail = await app.inject({url:'/api/agent-docs/apis',query:{endpoint_id},headers});
   expect(JSON.stringify(detail.json().endpoint)).toContain('arguments_preview');
+  const commands=await app.inject({url:'/api/agent-docs/apis',query:{q:'加载完整命令'},headers});
+  expect(commands.json().endpoints[0]).toMatchObject({endpoint_id,transport:'socket'});
+  expect(JSON.stringify(detail.json().endpoint)).toContain('tool_command_result');
   const hint=await app.inject({url:'/api/agent-docs/apis',query:{q:'新开预热'},headers});
   expect(hint.json().endpoints[0]).toMatchObject({endpoint_id,transport:'socket'});
   expect(JSON.stringify(detail.json().endpoint)).toContain('fresh_interest');
