@@ -97,19 +97,21 @@ export function ScheduledTasksPanel({
       <div className="page-content py-3" aria-hidden={!!editor} inert={!!editor}>
         <header className="schedule-page-header mb-3 flex flex-wrap items-center justify-between gap-2 border-b py-2" style={{ borderColor: 'var(--border)' }}>
           <div>
-            <h1 className="workspace-page-title text-base">定时任务</h1>
+            <div className="flex flex-wrap items-center gap-3">
+              <h1 className="workspace-page-title text-base">定时任务</h1>
+              <button
+                onClick={() => openEditor()}
+                disabled={!!projects && !writableProjects.length && !hasChannelTargets}
+                className="flex items-center gap-1.5 rounded border px-3 py-1.5 text-xs font-medium"
+                style={{ borderColor: 'var(--border)', color: 'var(--text-primary)' }}
+              >
+                <Plus className="h-3.5 w-3.5" /> 新建任务
+              </button>
+            </div>
             <p className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
               服务端按任务时区执行，浏览器关闭后仍生效。暂停期间点「立即执行」也会真实运行并计数。
             </p>
           </div>
-          <button
-            onClick={() => openEditor()}
-            disabled={!!projects && !writableProjects.length && !hasChannelTargets}
-            className="flex items-center gap-1.5 rounded border px-3 py-1.5 text-xs font-medium"
-            style={{ borderColor: 'var(--border)', color: 'var(--text-primary)' }}
-          >
-            <Plus className="h-3.5 w-3.5" /> 新建任务
-          </button>
         </header>
 
         {formError && !editor && (
