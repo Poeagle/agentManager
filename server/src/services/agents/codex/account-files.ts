@@ -9,6 +9,7 @@ import {Transform} from 'node:stream';
 import {config} from '../../../config.js';
 import {shellSingleQuote} from '../shell.js';
 import {sshArguments,sshEnvironment,type AccountConnection,accountCommand} from './account-transport.js';
+import {environmentRecord} from '../environment-access.js';
 import {getCodexEnvironment,environmentConnection,type CodexEnvironment} from './environments.js';
 import {readAgentManagement} from '../management-store.js';
 import {runInCodexEngine,engineForThread,type CodexEngine} from './engine-context.js';
@@ -17,9 +18,22 @@ import {statisticsFiles} from '../statistics-inventory.js';
 import type {HistoryExtension} from './history-compatibility.js';
 const MAX_BYTES=1024*1024*1024;
 const cached=new Map<string,{until:number;path:string;signature:string}>();
-/** A status check may reuse a still-valid mirror, but must never extend its lease. */
-export function currentAccountMirror(environmentId:string,nativeId:string) {
- const item=cached.get(JSON.stringify([config.dbPath,environmentId,nativeId]));
+// Direct rollouts are owned by the account. Keep them separate from private
+// mirrors so eviction and deletion never unlink the original. This hint is
+// only for unchanged execution cursors, never for reading history contents.
+const direct=new Map<string,{path:string;binding:string}>();
+function accountBinding(id:string) {
+ const account=environmentRecord(id);
+ if(account?.kind!=='account'||account.agent_id!=='codex'||!account.enabled)return;
+ return createHash('sha256').update(account.config).digest('hex');
+}
+export function currentAccountRollout(environmentId:string,nativeId:string) {
+ const key=JSON.stringify([config.dbPath,environmentId,nativeId]);
+ const binding=accountBinding(environmentId);
+ if(!binding)return;
+ const local=direct.get(key);
+ if(local)return local.binding===binding?local.path:undefined;
+ const item=cached.get(key);
  return item && item.until>Date.now() ? item.path : undefined;
 }
 const pending=new Map<string,Promise<string|null>>();
@@ -27,6 +41,7 @@ const pending=new Map<string,Promise<string|null>>();
 export async function forgetEnvironmentRollout(environmentId:string,nativeId:string):Promise<void> {
  const key=JSON.stringify([config.dbPath,environmentId,nativeId]);
  await pending.get(key)?.catch(()=>null);
+ direct.delete(key);
  const previous=cached.get(key);cached.delete(key);
  const directory=join(dirname(config.dbPath),'account-history',createHash('sha256').update(environmentId).digest('hex').slice(0,12));
  await unlink(previous?.path||join(directory,nativeId+'.jsonl')).catch(error=>{if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;});
@@ -113,6 +128,8 @@ export async function environmentRollout(context:{nativeId:string|null;session:{
  if(pending.has(key))return pending.get(key)!;
  const work=(async()=>{
   const e=getCodexEnvironment(environmentId);
+  const binding=e.kind==='account'?accountBinding(environmentId):undefined;
+  direct.delete(key);
   let path:string|null=null;
   if(e.kind==='native')path=await findCodexRollout(context.nativeId!);
   else {
@@ -154,7 +171,14 @@ export async function environmentRollout(context:{nativeId:string|null;session:{
    if(authorized){
     const handle=await open(file,'r');let base=false;
     try{const buffer=Buffer.alloc(1024*1024);const {bytesRead}=await handle.read(buffer,0,buffer.length,0);try{base=!!JSON.parse(buffer.subarray(0,bytesRead).toString().split('\n')[0]).payload?.history_base;}catch{}}finally{await handle.close();}
-    if(!base){await access(file);return file;}
+    if(!base){
+     await access(file);
+     if(binding){
+      direct.set(key,{path:file,binding});
+      if(direct.size>256)direct.delete(direct.keys().next().value!);
+     }
+     return file;
+    }
     const info=await stat(file);metadata={size:info.size,mtime:info.mtimeMs,base};
    }
   }catch{/* Read as the target user without broadening filesystem ACLs. */}

@@ -7,12 +7,26 @@ vi.mock('../src/services/agents/codex/engine-context.js',()=>({engineForThread:v
 vi.mock(import('../src/services/agents/codex/environments.js'),async importOriginal=>({...await importOriginal(),environmentConnection:(e:any)=>e.connection,getCodexEnvironment:(id:string)=>id==='native'?{id,kind:'native'}:{id,kind:'account',connection:{username:'fixture',port:22,identityFile:'',codexCommand:'codex',codexHome:fixture.home}}}));
 vi.mock('../src/services/agents/codex/stream.js',()=>({CodexRpcError:class extends Error{nativeMessage:string;constructor(message:string){super(message);this.nativeMessage=message;}},withCodexConnection:async(action:any)=>action(async()=>{if(fixture.error)throw fixture.error;return {thread:{path:fixture.path}};})}));
 vi.mock('../src/services/agents/codex/account-transport.js',()=>({accountCommand:fixture.command,sshArguments:vi.fn()}));
-import {environmentRollout,stageEnvironmentHistory,publishHistoryMirror} from '../src/services/agents/codex/account-files.js';
+import {getDb} from '../src/db/index.js';
+import {currentAccountRollout,forgetEnvironmentRollout,environmentRollout,stageEnvironmentHistory,publishHistoryMirror} from '../src/services/agents/codex/account-files.js';
 let db:ReturnType<typeof createTestDatabase>;
 const native='019ff001-9999-7999-8999-999999999999',context={nativeId:native,session:{agent_environment_id:'account:fixture'}};
 beforeEach(async()=>{vi.clearAllMocks();fixture.native=false;fixture.error=null;db=createTestDatabase();fixture.home=join(db.dir,'home');vi.stubEnv('CODEX_HOME',fixture.home);await mkdir(join(fixture.home,'sessions'),{recursive:true});fixture.path=join(fixture.home,'sessions','rollout-'+native+'.jsonl');await writeFile(fixture.path,'FULL NATIVE HISTORY\n');fixture.command.mockRejectedValue(Error('history_access: history outside target sessions'));});
 afterEach(()=>{vi.unstubAllEnvs();db.cleanup();});
 describe('account history file boundaries',()=>{
+ it('remembers a directly accessible account rollout for status checks only while the same account is enabled and bound',async()=>{
+  getDb().prepare("INSERT INTO agent_environments(id,agent_id,name,kind) VALUES ('account:fixture','codex','Account','account')").run();
+  expect(await environmentRollout(context)).toBe(fixture.path);
+  const hint=()=>currentAccountRollout('account:fixture',native);
+  expect(hint()).toBe(fixture.path);
+  expect(currentAccountRollout('account:other',native)).toBeUndefined();
+  getDb().prepare("UPDATE agent_environments SET enabled=0 WHERE id='account:fixture'").run();
+  expect(hint()).toBeUndefined();
+  getDb().prepare("UPDATE agent_environments SET enabled=1,config=? WHERE id='account:fixture'").run('{"codexHome":"/fixture/moved"}');
+  expect(hint()).toBeUndefined();
+  await forgetEnvironmentRollout('account:fixture',native);
+  await expect(access(fixture.path)).resolves.toBeUndefined();
+ });
  it('filters incompatible reasoning only in the legacy copy',async()=>{
   const reasoning={type:'response_item',payload:{type:'reasoning',content:[{type:'reasoning_text',text:'private'}]}};
   const reply={type:'response_item',payload:{type:'message',role:'assistant',content:[{type:'output_text',text:'answer'}]}};

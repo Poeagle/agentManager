@@ -2,8 +2,7 @@ import {open,stat} from 'fs/promises';
 import {join,sep} from 'path';
 import {homedir} from 'os';
 import {boundCodexEnvironment} from './engine-context.js';
-import {currentAccountMirror} from './account-files.js';
-import {environmentRecord} from '../environment-access.js';
+import {currentAccountRollout} from './account-files.js';
 import {findCodexRollout} from '../../prompt-context.js';
 import {readPendingQuestions,type PendingQuestionGroup} from './pending-questions.js';
 import {projectCodexRuntime} from './runtime-signals.js';
@@ -39,9 +38,7 @@ export async function unchangedCodexExecution(native:string, environment:string)
     const home=process.env.CODEX_HOME||join(homedir(),'.codex');
     if(!['sessions','archived_sessions'].some(dir=>path.startsWith(join(home,dir)+sep)))return;
   }else{
-    if(!binding || !environment.startsWith('account:') || currentAccountMirror(environment,native)!==path)return;
-    const account=environmentRecord(environment);
-    if(account?.kind!=='account'||account.agent_id!=='codex'||!account.enabled)return;
+    if(!binding || !environment.startsWith('account:') || currentAccountRollout(environment,native)!==path)return;
   }
   const state=cursor.state;
   const info=await stat(path).catch(()=>null);
