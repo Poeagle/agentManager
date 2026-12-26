@@ -1353,6 +1353,8 @@ it('publishes explicit input locations for every JSON action, including paramete
     for (const endpoint_id of ids) {
       const {endpoint:e}=await api('endpoint_id='+encodeURIComponent(endpoint_id));
       const path_params=Object.fromEntries(e.call.path_params.map((key:string)=>[key,'fixture']));
+      const anonymous=await app.inject({method:'POST',url:'/api/agent-docs/invoke',payload:{endpoint_id,path_params}});
+      expect(anonymous.statusCode,endpoint_id).toBe(401);
       for(const selector of [{endpoint_id},{resource:e.resource,operation:e.operations[0]}]) {
         const write=e.call.request_id_required;
         const response=await app.inject({method:'POST',url:'/api/agent-docs/invoke',headers,
@@ -1376,7 +1378,7 @@ it('projects only requested JSON data, preserves pagination and rejects invalid 
   for(let i=0;i<3;i++)db.prepare("INSERT INTO tasks(id,project_id,title,status,description) VALUES(?,'fixture',?,'queued','not requested')").run('task'+i,'Work '+i);
   const args={resource:'project_task',operation:'list',query:{limit:1},select:['tasks.title']};
   const miss=await invocation({resource:'project',operation:'read',path_params:{id:'fixture'},query:{limti:5}});
-  expect.soft(miss.json()).toMatchObject({fields:['query.limti']});
+  expect.soft(miss.json()).toMatchObject({fields:['limti']});
   const first=await invocation(args);
   expect(first.statusCode).toBe(200);
   expect(first.json()).toEqual({data:{tasks:[{title:'Work 2'}],next_before:expect.any(String)}});

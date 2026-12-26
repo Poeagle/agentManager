@@ -1287,14 +1287,16 @@ it('uses the same search results and live project permissions through MCP', asyn
       .toEqual({ items: [] });
     expect((await app.inject({ url: `${base}/knowledge`, headers: header('mcp-reader-tab'),
       query: { kind: 'memory', scope: 'project', q: '' } })).json()).toEqual(overview.structuredContent);
-    expect(tools.map(({ name, inputSchema }) => [name, inputSchema.properties?.action])).toEqual([
-      ['agents', expect.objectContaining({ description: expect.stringContaining('switch_environment: tab_id, request_id, environment_id, expected_native_id') })],
-      ['memory', expect.objectContaining({ description: expect.stringContaining('read: item_id') })],
-      ['skill', expect.objectContaining({ description: expect.stringContaining('catalog Skill with source and skill_id') })],
-      ['feedback', expect.objectContaining({ description: expect.stringContaining('happened, impact and evidence') })],
-      ['platform_api', expect.objectContaining({ description: expect.stringContaining('search: query_text') })],
-      ['projects', expect.objectContaining({ description: expect.stringContaining('read: project_id') })],
-    ]);
+    // Check the executable schema rather than duplicating its rules in prose.
+    for(const [name,action,required] of [
+      ['agents','switch_environment',['tab_id','request_id','environment_id','expected_native_id']],
+      ['memory','read',['item_id']],['platform_api','search',['query_text']],['projects','read',['project_id']],
+    ] as const) {
+      const rules=tools.find(tool=>tool.name===name)!.inputSchema.dependencies as {action:{oneOf:Array<{properties:{action:{const:string}};required?:string[]}>}};
+      expect(rules.action.oneOf.find(rule=>rule.properties.action.const===action)?.required).toEqual(required);
+    }
+    expect(tools.find(t=>t.name==='skill')!.inputSchema.properties?.action).toMatchObject({description:expect.stringContaining('catalog Skill with source and skill_id')});
+    expect(tools.find(t=>t.name==='feedback')!.inputSchema.properties?.action).toMatchObject({description:expect.stringContaining('happened, impact and evidence')});
     const expected = await app.inject({ url: `${base}/knowledge`, headers: header('mcp-reader-tab'),
       query: { kind: 'memory', scope: 'project', q: '推送' } });
     expect(expected.statusCode).toBe(200);

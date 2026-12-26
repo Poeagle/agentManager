@@ -37,7 +37,7 @@ function actionFields(writes: ActionFields['writes']) {
   return (required: readonly string[] = [], optional: readonly string[] = [], condition?: Condition): ActionFields =>
     ({required, optional, condition, writes});
 }
-const readSelection = selection.optional().describe('Read only. Up to 16 result paths, e.g. projects.name. Keeps page cursors.');
+const readSelection = selection.optional().describe('Read paths, e.g. projects.name. Keeps cursors.');
 const readAction = (required:readonly string[]=[], optional:readonly string[]=[], condition?:Condition) =>
   actionFields(false)(required,required.includes('request_id') ? optional : [...new Set([...optional,'select'])],condition);
 const writeAction = actionFields(true);
@@ -819,8 +819,8 @@ function buildInputSchema(tool: AgentCapability, action?: string): Tool['inputSc
   const schema = tool.inputSchema;
   const { $schema: _schema, ...parameters } = z.toJSONSchema(schema, {
     io: 'input', target: 'draft-7', unrepresentable: 'any',
-    // The schedule schema reuses condition nodes across four nesting levels.
-    reused: tool.inputSchema === scheduledTasks ? 'ref' : 'inline',
+    // Keep field constraints inline for clients except recursive schedule conditions.
+    reused: schema === scheduledTasks ? 'ref' : 'inline',
   });
   const properties = parameters.properties as Record<string, { description?: string }>;
   // Draft 7 dependencies keep the root object flat for function-calling clients.

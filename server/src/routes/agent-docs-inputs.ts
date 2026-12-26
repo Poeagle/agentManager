@@ -118,7 +118,7 @@ export const discoverySelector = z.union([
   z.looseObject({resource: z.never().optional(), operation: z.never().optional()}),
 ]);
 
-export const selection = z.array(z.string().max(160).regex(/^[a-zA-Z_][a-zA-Z_0-9]*(?:\.[a-zA-Z_][a-zA-Z_0-9]*){0,5}$/))
+export const selection = z.array(z.string().max(160).regex(/^[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*){0,5}$/))
   .min(1).max(16).refine(paths => paths.every((path,i) =>
     !path.split('.').some(key => ['constructor','__proto__','prototype'].includes(key)) &&
     !paths.some((other,j) => i !== j && (path === other || path.startsWith(other+'.')))));

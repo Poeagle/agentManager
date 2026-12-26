@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { authHook, createUser, readSessionCookie, sessionCookieName } from '../src/auth.js';
 import type { FastifyRequest } from 'fastify';
 import { authRoutes } from '../src/routes/auth.js';
+import { installPlatformApiRegistry } from '../src/services/platform-ai/api-registry.js';
 import { getDb } from '../src/db/index.js';
 import { platformApi } from '../src/services/platform-ai/tools.js';
 import { createTestDatabase } from './helpers/database.js';
@@ -25,9 +26,11 @@ it('isolates browser login, logout and internal AI calls from another instance',
   ({ cleanup } = createTestDatabase());
   const user = createUser({ username: 'preview-admin', password: 'preview-password', role: 'admin' });
   app = Fastify();
+  installPlatformApiRegistry(app);
   app.addHook('onRequest', authHook);
   await app.register(authRoutes, { prefix: '/api' });
   app.get('/api/probe', async (req) => ({ userId: req.user!.id }));
+  app.get('/api/outer', async () => ({inner:(await app!.inject({url:'/api/probe'})).statusCode}));
 
   const login = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { username: user.username, password: 'preview-password' } });
   expect(login.statusCode).toBe(200);
@@ -42,6 +45,7 @@ it('isolates browser login, logout and internal AI calls from another instance',
   // An internal call must never create a browser credential, even transiently.
   getDb().exec("CREATE TEMP TRIGGER no_internal_login BEFORE INSERT ON auth_sessions BEGIN SELECT RAISE(ABORT,'unexpected session write'); END");
   expect(await platformApi(app, user.id, 'GET', '/api/probe')).toEqual({ userId: user.id });
+  expect(await platformApi(app,user.id,'GET','/api/outer')).toEqual({inner:401});
   getDb().exec('DROP TRIGGER no_internal_login');
   const logout = await app.inject({ method: 'POST', url: '/api/auth/logout', headers: { cookie: both } });
   expect(logout.statusCode).toBe(200);

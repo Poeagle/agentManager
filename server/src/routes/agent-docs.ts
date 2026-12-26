@@ -1036,7 +1036,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const invalidQuery = Object.keys(input.query ?? {}).filter(key =>
         !Object.hasOwn(endpoint.request,key) || endpoint.request[key].in !== 'query');
       if (invalidQuery.length) return reply.code(400).send({
-        error:'未声明的查询参数，请按 request 中的 in 填写', fields:invalidQuery.slice(0,8).map(key=>'query.'+key.slice(0,150)),
+        error:'未声明的查询参数，请按 request 中的 in 填写', fields:invalidQuery.slice(0,8).map(key=>key.slice(0,160)),
       });
       const paramsQuery = new URLSearchParams(input.query);
       const query = paramsQuery.toString();

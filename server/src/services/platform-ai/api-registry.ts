@@ -18,8 +18,14 @@ type Invocation = { userId:string; consumed?:boolean } & (
 );
 export const platformInvocationRoute = new AsyncLocalStorage<Invocation | undefined>();
 
+// Independently authenticated callbacks may run in the same async chain.
+// They must neither inherit nor be rejected by an already consumed identity.
+export function pendingInvocation() {
+  const target = platformInvocationRoute.getStore();
+  return target?.consumed ? undefined : target;
+}
+
 export function matchesInvocation(target:Invocation, request:import('fastify').FastifyRequest) {
-  if (target.consumed) return false;
   return target.endpoint !== undefined
     ? target.endpoint === request.method+' '+request.routeOptions.url
     : target.internalUrl === request.method+' '+request.url;
@@ -35,7 +41,7 @@ export function installPlatformApiRegistry(app: FastifyInstance): void {
   const registry = new Set<string>();
   app.decorate('platformAiApiRegistry', registry);
   app.addHook('onRequest', async (request, reply) => {
-    const expected = platformInvocationRoute.getStore();
+    const expected = pendingInvocation();
     if (expected && !matchesInvocation(expected,request))
       return reply.code(404).send({ error: '请求没有匹配目录接口' });
   });

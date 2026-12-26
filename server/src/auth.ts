@@ -23,7 +23,7 @@ import {requestLoginMetadata,type LoginMetadata} from './services/login-metadata
 import {privateResourcePath} from './services/shared-resources/path-guard.js';
 import {authenticatedPlatformTab} from './services/agent-docs.js';
 import {dashboardOperations, directOperation} from './services/agent-docs-operations.js';
-import {matchesInvocation,platformInvocationRoute} from './services/platform-ai/api-registry.js';
+import {matchesInvocation,pendingInvocation} from './services/platform-ai/api-registry.js';
 import type {AgentSession} from './services/agents/types.js';
 
 export interface User {
@@ -395,7 +395,7 @@ export async function authHook(req: FastifyRequest, reply: FastifyReply) {
       (req.method === 'POST' && req.routeOptions.url === '/api/tab-share/input')) return;
   const authorization = req.headers.authorization;
   const direct = typeof req.headers[transportHeader] === 'string' && authorization?.startsWith('Bearer ad1.');
-  const invocation = platformInvocationRoute.getStore();
+  const invocation = pendingInvocation();
   if (invocation && !matchesInvocation(invocation,req))
     return reply.code(404).send({ error: '请求没有匹配目录接口' });
   if (invocation) invocation.consumed = true;
