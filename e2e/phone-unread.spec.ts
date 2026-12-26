@@ -30,11 +30,27 @@ test('phone tabs always show agents without aggregate or orphan unread badges', 
   for (const name of ['Agent', 'Super Agent', 'Agent']) {
     const tab = tabs.getByRole('button', { name, exact: true });
     await tab.tap();
-    await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+    await expect(tab).toHaveAttribute('aria-current', 'page');
+    await expect.soft(page.getByRole('heading', { name, exact: true })).toHaveCount(0, { timeout: 400 });
+    const filter = page.getByRole('searchbox', { name: '筛选消息或项目' });
+    const globalSearch = page.getByRole('button', { name: '全局搜索', exact: true });
+    const field = (await filter.boundingBox())!;
+    const action = (await globalSearch.boundingBox())!;
+    expect.soft(field.y).toBeLessThan(32);
+    expect.soft(Math.abs(field.y + field.height / 2 - action.y - action.height / 2)).toBeLessThan(2);
+    expect.soft(action.x).toBeGreaterThan(field.x + field.width);
+    await expect(page.getByRole('list', { name: name === 'Agent' ? '我的项目' : 'Super Agent 会话' })).toBeVisible();
     await expect(tabs.locator('b')).toHaveCount(0, { timeout: 1000 });
     await expect(page.getByRole('button', { name: /未读|全部消息/ })).toHaveCount(0);
     await expect(page.getByRole('list', { name: '未读消息' })).toHaveCount(0);
   }
+  await page.setViewportSize({ width: 320, height: 700 });
+  const search = page.getByRole('button', { name: '全局搜索', exact: true });
+  await expect(search).toBeInViewport({ ratio: 1 });
+  await search.tap();
+  await expect(page.getByLabel('全局关键词')).toBeVisible();
+  await page.getByRole('button', { name: '关闭全局搜索' }).tap();
+  await expect(tabs).toBeVisible();
 });
 
 test('reopening a Super Agent archive starts at its latest message without an active session', async ({

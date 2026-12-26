@@ -27,17 +27,18 @@
 .phone-home [hidden] {
   display: none;
 }
-.phone-main > header {
+.phone-search-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 6px 12px 4px 20px;
+  gap: 12px;
+  padding: 8px 16px;
 }
-.phone-main h1 {
-  font-size: 25px;
-  font-weight: 700;
+.phone-search-row > button {
+  flex: none;
+  font-size: 14px;
+  font-weight: 500;
 }
-.phone-main > header button,
+.phone-search-row > button,
 .phone-empty button {
   min-height: 44px;
   min-width: 44px;
@@ -48,7 +49,8 @@
 .phone-filter {
   display: flex;
   align-items: center;
-  margin: 4px 16px 10px;
+  flex: 1;
+  min-width: 0;
   padding: 0 12px;
   gap: 8px;
   min-height: 42px;
@@ -431,9 +433,6 @@
 }
 .workspace-root[data-handset='true'] .session-chat-quote-text strong::after {
   content: '：';
-}
-.phone-main h1 {
-  margin-right: auto;
 }
 .phone-home .phone-directory > li > button.phone-group {
   min-height: 56px;
