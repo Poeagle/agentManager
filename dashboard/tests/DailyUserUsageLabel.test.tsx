@@ -1,3 +1,4 @@
+import { PhoneDailyUsage } from '../src/components/PhoneHome';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -99,4 +100,27 @@ it.each([[0,'0.00%'],[0.003,'<0.01%'],[1.25,'1.25%']] as const)('shows the match
  try{
   expect(await screen.findByText(label)).toHaveAttribute('title',expect.stringContaining('已匹配请求'));
  }finally{view.unmount();client.clear();}
+});
+
+it('keeps personal totals separate on a phone and leaves missing estimates unknown', async () => {
+  const client = new QueryClient();
+  vi.mocked(api.auth.dailyUsage)
+    .mockResolvedValueOnce({ ...report, usage: { ...report.usage, tokens: { total_tokens: 447300000 },
+      costs: [{unit:'credits',amount:250,complete:true},{unit:'USD',amount:219.95,complete:true}] },
+      estimated_quota_percent: 10.61 })
+    .mockResolvedValueOnce({ ...report, usage: { ...report.usage, requests:0 }, estimated_quota_percent: null });
+  const show = (id:string) => <QueryClientProvider client={client}><PhoneDailyUsage userId={id}/></QueryClientProvider>;
+  const view = render(show('first'));
+  try {
+    await screen.findByText('447.3M');
+    expect(screen.getByText('229.95 | 10.61%')).toBeVisible();
+    view.rerender(show('second'));
+    expect(screen.queryByText('447.3M')).toBeNull();
+    await screen.findByText('0');
+    expect(screen.getByText('— | —')).toBeVisible();
+    expect(vi.mocked(api.auth.dailyUsage).mock.calls.map(args => args[0])).toEqual(['Asia/Shanghai','Asia/Shanghai']);
+  } finally {
+    view.unmount();
+    client.clear();
+  }
 });

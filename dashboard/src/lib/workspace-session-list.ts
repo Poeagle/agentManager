@@ -1,4 +1,5 @@
 import { queryOptions, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { composerKey } from './batch-composer';
 import { api } from './api';
 import { useStreamStore } from './websocket';
 import { createLimitedRead } from './limited-read';
@@ -46,4 +47,13 @@ export function useWorkspaceSessionList(projectId?: string, options?: { backgrou
   const client = useQueryClient();
   const connected = useStreamStore(state => state.connected);
   return useQuery(workspaceSessionListOptions(client, connected, projectId, options));
+}
+
+// A rejected close must leave both drafts intact, including the notification reply.
+export async function queueProjectAgentDeletion(userId: string | undefined, id: string) {
+  await api.sessions.queueRecordDeletion(id);
+  try {
+    localStorage.removeItem(composerKey(userId, id));
+    localStorage.removeItem(composerKey(`${userId}:notifications`, id));
+  } catch { /* Browser storage may be unavailable. */ }
 }

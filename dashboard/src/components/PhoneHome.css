@@ -203,14 +203,30 @@
   display: none;
 }
 .phone-account {
-  max-width: 38%;
+  max-width: 20%;
   min-width: 0;
-  margin-inline: 4px;
+  margin-inline: 2px;
   text-align: end;
   font-size: 13px;
   font-weight: 500;
   line-height: 18px;
   font-variant-numeric: tabular-nums;
+}
+.phone-daily {
+  flex: 0 0 auto;
+  padding-inline: 8px 4px;
+  border-inline-start: 1px solid var(--border);
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+.phone-daily span {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
 }
 .phone-account span {
   display: block;
@@ -627,4 +643,45 @@
   height: 52px;
   border-radius: 50%;
   background: transparent;
+}
+
+.phone-swipe-row {
+  overflow: hidden;
+  touch-action: pan-y pinch-zoom;
+}
+.phone-swipe-row > button {
+  translate: var(--reveal) 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .phone-swipe-row[data-moving='false'] > button {
+    transition: translate 160ms ease-out;
+  }
+}
+.phone-home .phone-directory ul li > button.phone-row-delete {
+  position: absolute;
+  inset: 0 auto 0 calc(-1 * var(--action-width));
+  width: var(--action-width);
+  padding: 0;
+  justify-content: center;
+  color: white;
+  background: #cf2d36;
+  font-size: 15px;
+  font-weight: 600;
+}
+.phone-home .phone-directory ul li > button.phone-row-delete:active {
+  background: #a11c26;
+}
+.phone-delete-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: 16px;
+  color: var(--error);
+  font-size: 14px;
+}
+.phone-delete-error button {
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  height: 44px;
 }
