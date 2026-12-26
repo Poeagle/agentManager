@@ -10,6 +10,8 @@ npm test                 # server + dashboard unit/integration tests
 npm run test:coverage    # same tests with enforced coverage thresholds
 npm run test:e2e         # Chromium end-to-end tests
 npm run test:all         # coverage + production builds + E2E
+npm --prefix dashboard run check:account-usage  # lint and type-check the usage report and account test fixtures
+npm run test:regression:accounts      # includes check:account-usage
 npm run test:regression:conversation  # targeted Claude and Codex conversation regressions
 ```
 

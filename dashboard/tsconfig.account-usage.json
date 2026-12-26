@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.account-usage.tsbuildinfo"
+  },
+  "include": ["tests/setup.ts", "tests/CodexAccountInsights.test.tsx"]
+}

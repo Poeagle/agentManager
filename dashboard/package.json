@@ -11,6 +11,7 @@
     "build": "tsc -b && vite build && npm run build:renderer",
     "build:renderer": "vite build --mode diagram-renderer",
     "lint": "eslint .",
+    "check:account-usage": "eslint src/components/ProviderUsageReport.tsx src/components/ProviderDiagnostics.tsx src/components/UsageReportRows.tsx tests/CodexAccountInsights.test.tsx && tsc -p tsconfig.account-usage.json",
     "test": "NODE_ENV=test vitest run",
     "test:watch": "NODE_ENV=test vitest",
     "test:coverage": "vitest run --coverage",
