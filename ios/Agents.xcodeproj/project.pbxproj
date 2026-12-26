@@ -1,0 +1,262 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+/* Begin PBXBuildFile section */
+		A00000000000000000000002 /* AgentsApp.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A00000000000000000000001 /* AgentsApp.swift */;
+		};
+		A00000000000000000000004 /* Assets.xcassets in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = A00000000000000000000003 /* Assets.xcassets */;
+		};
+		A00000000000000000000006 /* ChatView.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A00000000000000000000005 /* ChatView.swift */;
+		};
+		A00000000000000000000009 /* Workspace.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A00000000000000000000008 /* Workspace.swift */;
+		};
+		A0000000000000000000000C /* Client.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A0000000000000000000000B /* Client.swift */;
+		};
+		A0000000000000000000000E /* Conversation.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A0000000000000000000000D /* Conversation.swift */;
+		};
+		A00000000000000000000010 /* Protocol.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A0000000000000000000000F /* Protocol.swift */;
+		};
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		A00000000000000000000001 /* AgentsApp.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = AgentsApp.swift;
+			sourceTree = "<group>";
+		};
+		A00000000000000000000003 /* Assets.xcassets */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = folder.assetcatalog;
+			path = Assets.xcassets;
+			sourceTree = "<group>";
+		};
+		A00000000000000000000005 /* ChatView.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = ChatView.swift;
+			sourceTree = "<group>";
+		};
+		A00000000000000000000007 /* Info.plist */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.xml;
+			path = Info.plist;
+			sourceTree = "<group>";
+		};
+		A00000000000000000000008 /* Workspace.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Workspace.swift;
+			sourceTree = "<group>";
+		};
+		A0000000000000000000000B /* Client.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Client.swift;
+			sourceTree = "<group>";
+		};
+		A0000000000000000000000D /* Conversation.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Conversation.swift;
+			sourceTree = "<group>";
+		};
+		A0000000000000000000000F /* Protocol.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Protocol.swift;
+			sourceTree = "<group>";
+		};
+		A00000000000000000000012 /* Agents.app */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = Agents.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A00000000000000000000016 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		A0000000000000000000000A /* Agents */ = {
+			isa = PBXGroup;
+			children = (A00000000000000000000001 /* AgentsApp.swift */, A00000000000000000000003 /* Assets.xcassets */, A00000000000000000000005 /* ChatView.swift */, A00000000000000000000007 /* Info.plist */, A00000000000000000000008 /* Workspace.swift */, );
+			path = Agents;
+			sourceTree = "<group>";
+		};
+		A00000000000000000000011 /* Core */ = {
+			isa = PBXGroup;
+			children = (A0000000000000000000000B /* Client.swift */, A0000000000000000000000D /* Conversation.swift */, A0000000000000000000000F /* Protocol.swift */, );
+			path = Core;
+			sourceTree = "<group>";
+		};
+		A00000000000000000000013 /* Products */ = {
+			isa = PBXGroup;
+			children = (A00000000000000000000012 /* Agents.app */,);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		A00000000000000000000014 /* Group */ = {
+			isa = PBXGroup;
+			children = (A0000000000000000000000A /* Agents */, A00000000000000000000011 /* Core */, A00000000000000000000013 /* Products */, );
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		A0000000000000000000001E /* Agents */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A0000000000000000000001D /* XCConfigurationList */;
+			buildPhases = (A00000000000000000000015 /* Sources */, A00000000000000000000016 /* Frameworks */, A00000000000000000000017 /* Resources */, );
+			buildRules = ();
+			dependencies = ();
+			name = Agents;
+			productName = Agents;
+			productReference = A00000000000000000000012 /* Agents.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A0000000000000000000001F /* Project */ = {
+			isa = PBXProject;
+			buildConfigurationList = A0000000000000000000001A /* XCConfigurationList */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = "zh-Hans";
+			knownRegions = ("zh-Hans", Base,);
+			mainGroup = A00000000000000000000014 /* Group */;
+			productRefGroup = A00000000000000000000013 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (A0000000000000000000001E /* Agents */,);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A00000000000000000000017 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (A00000000000000000000004 /* Assets.xcassets in Resources */, );
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A00000000000000000000015 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (A00000000000000000000002 /* AgentsApp.swift in Sources */, A00000000000000000000006 /* ChatView.swift in Sources */, A00000000000000000000009 /* Workspace.swift in Sources */, A0000000000000000000000C /* Client.swift in Sources */, A0000000000000000000000E /* Conversation.swift in Sources */, A00000000000000000000010 /* Protocol.swift in Sources */, );
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		A00000000000000000000018 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = iphoneos;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SWIFT_VERSION = 5.0;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				ENABLE_TESTABILITY = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+			};
+			name = Debug;
+		};
+		A00000000000000000000019 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = iphoneos;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SWIFT_VERSION = 5.0;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		A0000000000000000000001B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Agents/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Agents;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.AgentsMobile;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		A0000000000000000000001C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Agents/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Agents;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.AgentsMobile;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A0000000000000000000001A /* XCConfigurationList */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (A00000000000000000000018 /* Debug */, A00000000000000000000019 /* Release */, );
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A0000000000000000000001D /* XCConfigurationList */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (A0000000000000000000001B /* Debug */, A0000000000000000000001C /* Release */, );
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = A0000000000000000000001F /* Project */;
+}
