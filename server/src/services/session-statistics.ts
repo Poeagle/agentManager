@@ -1,4 +1,5 @@
-import { refreshDailyStatistics } from '../db/statistics-daily.js';
+import { createServiceWorker } from './service-worker.js';
+import type { PriceRepairReply } from './price-repair-worker.js';
 import { constants } from 'node:fs';
 import { open, lstat, type FileHandle } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
@@ -379,17 +380,38 @@ export async function stopSessionStatistics() {
   stopping = false;
 }
 
-/** Called by the existing background usage clock. One bounded sweep advances
- * shared checkpoints for sessions with no observers. */
-export async function repairSessionPrices(signal: AbortSignal) {
-  let changed = 0;
-  for (const {id} of agentDescriptors()) {
-    if (signal.aborted) break;
-    const facts = getAgent(id).statistics.facts;
-    if (facts?.repairPrices) changed += await facts.repairPrices(signal);
-  }
-  if (changed && !signal.aborted) refreshDailyStatistics(getDb());
-  return changed;
+// The pricing scheduler awaits this one-shot worker before scheduling its next
+// refresh. Wait for exit, including on cancellation, before closing the main DB.
+export async function repairSessionPrices(signal: AbortSignal): Promise<number> {
+  if (signal.aborted) return 0;
+  const worker = createServiceWorker(import.meta.url, 'price-repair-worker', {}, 256);
+  return new Promise<number>((resolve, reject) => {
+    let changed: number | undefined;
+    let failure: Error | undefined;
+    let timer: NodeJS.Timeout;
+    function cancel() {
+      worker.postMessage('stop');
+      clearTimeout(timer);
+      timer = setTimeout(() => void worker.terminate(), 1500).unref();
+    }
+    timer = setTimeout(() => {
+      failure = Object.assign(new Error('Price repair timed out'), {code:'PRICE_REPAIR_TIMEOUT'});
+      cancel();
+    }, 10 * 60_000).unref();
+    signal.addEventListener('abort', cancel, {once:true});
+    worker.on('message', (reply: PriceRepairReply) => {
+      if ('changed' in reply) changed = reply.changed;
+      else broadcastEphemeral({type:providerUsageEvent, data:reply});
+    });
+    worker.once('error', error => { failure = error; });
+    worker.once('exit', code => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', cancel);
+      if (signal.aborted) resolve(changed ?? 0);
+      else if (failure || code !== 0 || changed === undefined) reject(failure ?? new Error('Price repair interrupted'));
+      else resolve(changed);
+    });
+  });
 }
 
 export async function collectSessionStatisticsInventory(signal: AbortSignal) {

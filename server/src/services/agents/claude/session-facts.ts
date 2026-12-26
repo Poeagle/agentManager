@@ -1,6 +1,6 @@
 import { claudeRequestUsage, tokenCount as count } from './usage.js';
 import type { AgentSessionFactsPort, CacheWriteTokens, NativeRequestFact, NativeSessionFact } from '../session-facts.js';
-import { factId, factString, nativeItemId, recordType } from '../session-fact-values.js';
+import { factId, factString, nativeItemId, recordType, priceRepairBatchSize, yieldPriceRepair } from '../session-fact-values.js';
 import { statisticsFiles } from '../statistics-inventory.js';
 import { NATIVE_SESSION_ID_RE } from '../native-identifiers.js';
 import { getDb } from '../../../db/index.js';
@@ -10,7 +10,6 @@ import { readClaudeRuntimeProvider,type ClaudeProviderRuntime } from './provider
 import {apiPricingCurrency,estimateProviderApiCost} from '../provider-pricing.js';
 import {cacheInputPricing} from '../cache-read-pricing.js';
 import {isClaudeInterruption} from './text.js';
-import {broadcastEphemeral,providerUsageEvent} from '../../event-store.js';
 
 interface Assistant {
   id: string;
@@ -46,11 +45,14 @@ function pricingProvider(environment:string,access?:(id:string)=>boolean){
   catch{return null;}
 }
 
-async function repairClaudePrices(signal: AbortSignal){
+// Keep the missing-price index in cursor order across batches.
+export const priceRepairBatch = `SELECT r.source,request_id,fact,environment FROM statistics_request_details r
+    CROSS JOIN session_statistics_sources s USING(source) WHERE missing_price=1
+    AND agent='claude' AND (r.source,request_id)>(?,?) ORDER BY r.source,request_id LIMIT ${priceRepairBatchSize}`;
+
+async function repairClaudePrices(signal: AbortSignal, notifyProvider: (environment: string) => void){
   const db=getDb();
-  const read=db.prepare(`SELECT r.source,request_id,fact,environment FROM statistics_request_details r
-    JOIN session_statistics_sources s USING(source) WHERE missing_price=1
-    AND agent='claude' AND (r.source,request_id)>(?,?) ORDER BY r.source,request_id LIMIT 100`);
+  const read=db.prepare(priceRepairBatch);
   const save=db.prepare('UPDATE session_statistics_requests SET fact=? WHERE source=? AND request_id=? AND fact=? RETURNING request_id');
   let source='',request='',changed=0;
   while(!signal.aborted){
@@ -72,10 +74,10 @@ async function repairClaudePrices(signal: AbortSignal){
         f.pricing={version:price.rateVersion,multiplier:price.multiplier,configuration:f.pricing.configuration};
         if(save.get(JSON.stringify(f),source,request,row.fact)){changed++;updated.add(row.environment);}
       }
-    })();
-    for(const id of updated)broadcastEphemeral({type:providerUsageEvent,data:{agent:'claude',environment:claudeSessionFacts.providerEnvironment!(id)}});
-    if(rows.length<100)break;
-    await new Promise<void>(resolve=>setImmediate(resolve));
+    }).immediate();
+    for(const id of updated)notifyProvider(claudeSessionFacts.providerEnvironment!(id));
+    if(rows.length<priceRepairBatchSize)break;
+    await yieldPriceRepair(updated.size > 0);
   }
   return changed;
 }

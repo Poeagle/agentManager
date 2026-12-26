@@ -1,3 +1,4 @@
+import {providerUsageEvent, subscribe} from '../src/services/event-store.js';
 import { createHash } from 'node:crypto';
 import {createClaudeProvider} from '../src/services/agents/claude/providers.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -52,7 +53,21 @@ beforeEach(async()=>{
 afterEach(async()=>{await stopSessionStatistics();vi.restoreAllMocks();vi.unstubAllEnvs();fixture.cleanup();});
 
 describe('persisted session statistics',()=>{
+  it('stops an in-flight price worker and recovers from a failed price snapshot on the next run', async () => {
+    initModelPricing();
+    const db=getDb();
+    const controller=new AbortController();
+    const pending=repairSessionPrices(controller.signal);
+    controller.abort();
+    expect(await pending).toBe(0);
+    db.prepare('INSERT INTO agent_model_pricing VALUES(?,?,?,?)').run('openai',1,1,'invalid');
+    await expect(repairSessionPrices(new AbortController().signal)).rejects.toMatchObject({name:'SyntaxError'});
+    db.exec("DELETE FROM agent_model_pricing WHERE catalog='openai'");
+    expect(await repairSessionPrices(new AbortController().signal)).toBe(0);
+  });
+
   it('repairs only ledger-confirmed missing API prices after the rollout is removed', async () => {
+    initModelPricing();
     const model = 'deepseek-v4.1-flash-1214-uncensored';
     const environment = 'provider:ds';
     updateAgentManagement('codex', () => ({defaults:{}, providers:[{id:'ds', name:'DS', kind:'responses',
@@ -422,8 +437,15 @@ describe('persisted session statistics',()=>{
     original.cost=null;
     original.pricing.reason='rate_unavailable';
     getDb().prepare(`UPDATE session_statistics_requests SET fact=? WHERE request_id='before'`).run(JSON.stringify(original));
-    expect(await repairSessionPrices(new AbortController().signal)).toBe(1);
-    expect(await repairSessionPrices(new AbortController().signal)).toBe(0);
+    const notifications: unknown[] = [];
+    const unsubscribe = subscribe(event => {
+      if (event.type === providerUsageEvent) notifications.push(JSON.parse(event.data!));
+    });
+    try {
+      expect(await repairSessionPrices(new AbortController().signal)).toBe(1);
+      expect(await repairSessionPrices(new AbortController().signal)).toBe(0);
+      expect(notifications).toEqual([{agent:'claude',environment:'claude-provider:official-fixture'}]);
+    } finally {unsubscribe();}
     expect(getDb().prepare(`SELECT json_extract(fact,'$.cost.amount') amount FROM session_statistics_requests WHERE request_id='before'`).get()).toEqual({amount:price});
     const surcharge=readSessionCacheMissCost(context,4+21953+192,21953);
     expect(surcharge?.unit).toBe('USD');

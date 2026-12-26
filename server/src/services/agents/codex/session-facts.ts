@@ -7,7 +7,7 @@ import { statisticsFiles } from '../statistics-inventory.js';
 import { basename, join } from 'node:path';
 import { realpath } from 'node:fs/promises';
 import type { AgentSessionFactsPort, NativeFactLocation, NativeRequestFact, NativeSessionFact, RequestDimensions } from '../session-facts.js';
-import { consistentUsage, factId, factString, factTime, nativeItemId, parsedUsage, recordType } from '../session-fact-values.js';
+import { consistentUsage, factId, factString, factTime, nativeItemId, parsedUsage, recordType, priceRepairBatchSize, yieldPriceRepair } from '../session-fact-values.js';
 import { recordedPricingSettings } from './statistics-settings.js';
 import { codexMessagePhase, codexUserText } from './text.js';
 import { codexCompactionSummaryBody } from './compaction.js';
@@ -355,13 +355,13 @@ export const codexSessionFacts: AgentSessionFactsPort = {
 };
 
 // Keep the cursor on the receipt primary key. Starting from the agent
-// index would rescan and sort the remaining history every 100 receipts.
+// index would rescan and sort the remaining history on every batch.
 export const priceRepairBatch = `SELECT r.source,r.request_id,r.fact,s.environment,s.native_id
     FROM statistics_request_details r CROSS JOIN session_statistics_sources s USING(source)
     WHERE r.inherited IS NOT 1 AND s.agent='codex' AND (
       (r.amount IS NULL AND r.basis='api' AND r.complete=0 AND s.environment GLOB 'provider:*')
       OR (r.input_tokens>=? AND r.basis='public_usd_reference' AND r.unit='USD' AND r.complete=1))
-      AND (r.source,r.request_id)>(?,?) ORDER BY r.source,r.request_id LIMIT 100`;
+      AND (r.source,r.request_id)>(?,?) ORDER BY r.source,r.request_id LIMIT ${priceRepairBatchSize}`;
 
 // Retained rollouts may be gone. A request ID alone cannot prove the provider or usage.
 async function repairCodexPrices(signal: AbortSignal) {
@@ -384,8 +384,10 @@ async function repairCodexPrices(signal: AbortSignal) {
     const rows = read.all(minLong, source, request) as Array<{
       source:string; request_id:string; fact:string; environment:string; native_id:string;
     }>;
+    if (!rows.length) break;
     const prices = new Map<string, ReturnType<typeof codexApiPricing>>();
-    db.transaction(() => {
+    const before = changed;
+    const apply = db.transaction(() => {
       for (const row of rows) {
         source = row.source;
         request = row.request_id;
@@ -421,9 +423,13 @@ async function repairCodexPrices(signal: AbortSignal) {
           codexApiEstimate(pricing, pricing.provider, model, speed, at, usage).breakdown);
         if (save.get(JSON.stringify(fact), source, request, row.fact)) changed++;
       }
-    })();
-    if (rows.length < 100) break;
-    await new Promise<void>(resolve => setImmediate(resolve));
+    });
+    // Provider checks read the ledger before writing. Reserve the writer for
+    // those batches to avoid a stale snapshot when another connection commits.
+    if (rows.some(row => row.environment.startsWith('provider:'))) apply.immediate();
+    else apply();
+    if (rows.length < priceRepairBatchSize) break;
+    await yieldPriceRepair(changed !== before);
   }
   return changed;
 }

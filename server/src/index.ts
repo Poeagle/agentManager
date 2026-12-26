@@ -140,7 +140,11 @@ async function start() {
   startScheduledTaskScheduler();
   stopDreams = startDreamScheduler();
   startEngineBalance();
-  startModelPricing(repairSessionPrices);
+  startModelPricing(async signal => {
+    const started = performance.now();
+    const changed = await repairSessionPrices(signal);
+    if (!signal.aborted) app.log.info({changed, elapsedMs:Math.round(performance.now()-started)}, 'Price repair worker finished');
+  });
   stopUsageQueries=startUsageQueries();
   stopHistoryReads=startHistoryReads();
   startProviderBillingSync();
