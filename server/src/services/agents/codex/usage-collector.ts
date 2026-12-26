@@ -1,14 +1,15 @@
-import { collectAccountStatus, initAccountStatus, stopAccountStatus } from './account-status.js';
+import { collectAccountStatus, notifyAccountStatus, initAccountStatus, stopAccountStatus } from './account-status.js';
 import { initAccountUsage } from './account-usage.js';
 import { refreshCodexLaunchCatalogs } from './controls.js';
 import { allCodexEnvironments } from './environments.js';
 import { runUsageJob, stopUsageJobs } from './usage-collection-jobs.js';
 
-const interval = 300_000;
+const scanInterval = 300_000;
+const quotaInterval = 60_000;
 let controller: AbortController | undefined;
 let stopCollections: (() => Promise<void>) | undefined;
 
-function scheduleCollection(signal: AbortSignal, collect: () => Promise<void | boolean>) {
+function scheduleCollection(signal: AbortSignal, collect: () => Promise<void | boolean>, interval = scanInterval) {
   let active: Promise<void> | undefined;
   const tick = () => {
     const started = Date.now();
@@ -33,11 +34,22 @@ export function startAccountUsage(afterCollection?: (signal: AbortSignal) => Pro
   const signal = (controller = new AbortController()).signal;
   // Large history scans and report generation must not delay quota samples.
   const stopQuota = scheduleCollection(signal, async () => {
-    for (const { id, enabled, kind } of allCodexEnvironments()) {
-      if (signal.aborted) return;
-      if (enabled && kind !== 'provider') await collectAccountStatus(id).catch(() => {});
-    }
-  });
+    // The update invalidates every visible quota card. Notify once after
+    // the batch instead of refetching all cards for every account.
+    const accounts = allCodexEnvironments().filter(e => e.enabled && e.kind !== 'provider');
+    let changed = false;
+    const markChanged = () => { changed = true; };
+    const queue = accounts.values();
+    const consume = async () => {
+      while (!signal.aborted) {
+        const next = queue.next();
+        if (next.done) return;
+        await collectAccountStatus(next.value.id, undefined, markChanged).catch(() => {});
+      }
+    };
+    await Promise.all([consume(), consume()]);
+    if (changed && !signal.aborted) notifyAccountStatus();
+  }, quotaInterval);
   const stopCatalog = scheduleCollection(signal, () => refreshCodexLaunchCatalogs(signal));
   // Finish a bounded inventory pass between collection ticks. Waiting a full
   // interval per page leaves unopened children hours behind on large histories.

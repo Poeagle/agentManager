@@ -19,7 +19,23 @@ const issueLabels:Record<string,string>={
   legacy:'旧版未分类',lineage:'继承基线不可用',unknown_fork:'分支起点未知',total_missing:'缺少总量',
   oversize:'记录超限',symlink:'跳过符号链接',primary_fields:'缺少请求字段',changed_no_usage:'缺少用量明细',
 };
-export type Usage={source_tokens?:{platform:number;pending:number;external:number|null};next_offset?:number|null;total_rows?:number;version?:string;quota_basis?:string;storage?:{kind:'csv'|'database';path:string};quota_hours?:Array<{hour:string;quota:number}>;quota_range?:{identity_changes?:number;start:string|null;end:string|null;gaps?:number;seconds?:number;observed?:number;unallocated?:number;legacy?:number};timezone_pending?:string|null;unassigned?:{tokens:Record<string,number|null>;requests:number;estimated_credits:number|null;estimated_usd?:number|null}|null;initialized?:boolean;report_pending?:boolean;checked_at:string|null;partial:boolean;error:string|null;rows:Row[];timezone:string;credit_rate_date?:string;usd_rate_date?:string;progress?:{roots_available?:number;elapsed_ms?:number;transfer_bytes?:number;recalculated_daily_rows?:number;carried_errors?:number;issues?:Record<string,number>;history?:{verified_at:string;first_day:string|null;last_day:string|null;partial:boolean}|null;history_state?:string;history_error?:string|null;collection_error?:string|null;pages?:number;errors?:number;history_files?:number;files_selected?:number;mode?:string;day?:string;files_total:number;files_complete:number;bytes_total:number;bytes_read:number}|null};
+export type Usage={source_tokens?:{platform:number;pending:number;external:number|null};next_offset?:number|null;total_rows?:number;version?:string;quota_basis?:string;storage?:{kind:'csv'|'database';path:string};quota_hours?:Array<{hour:string;quota:number}>;quota_range?:{identity_changes?:number;start:string|null;end:string|null;gaps?:number;gap_reasons?:{gap:number;window:number;rollback:number;zero_shift:number;identity:number};
+ unallocated_reasons?:{pending:number;no_receipt:number;unknown_weight:number;identity:number};seconds?:number;observed?:number;unallocated?:number;legacy?:number};timezone_pending?:string|null;unassigned?:{tokens:Record<string,number|null>;requests:number;estimated_credits:number|null;estimated_usd?:number|null}|null;initialized?:boolean;report_pending?:boolean;checked_at:string|null;partial:boolean;error:string|null;rows:Row[];timezone:string;credit_rate_date?:string;usd_rate_date?:string;progress?:{roots_available?:number;elapsed_ms?:number;transfer_bytes?:number;recalculated_daily_rows?:number;carried_errors?:number;issues?:Record<string,number>;history?:{verified_at:string;first_day:string|null;last_day:string|null;partial:boolean}|null;history_state?:string;history_error?:string|null;collection_error?:string|null;pages?:number;errors?:number;history_files?:number;files_selected?:number;mode?:string;day?:string;files_total:number;files_complete:number;bytes_total:number;bytes_read:number}|null};
+function QuotaDiagnostics({range}:{range:NonNullable<Usage['quota_range']>}){
+ const points=range.unallocated_reasons,counts=range.gap_reasons;
+ const missing=points&&[
+  ['缺少回执',points.no_receipt],['估价依据不足',points.unknown_weight],
+  ['等待补采',points.pending],['登录身份变化',points.identity],
+ ] as const;
+ const gaps=counts&&[
+  ['采样超时',counts.gap],['窗口变化',counts.window],['零读数重置时间后移',counts.zero_shift],
+  ['读数回退',counts.rollback],['登录身份变化',counts.identity],
+ ] as const;
+ return <>
+  {missing?.some(([,n])=>n>0)&&<span>历史未分摊（百分点） · {missing.filter(([,n])=>n>0).map(([label,n])=>label+' '+(n<.01?'<0.01':n.toFixed(2))).join(' · ')}</span>}
+  {!!range.gaps&&<span>部分额度时段未覆盖{gaps&&' · '+range.gaps+' 个区间 · '+gaps.filter(([,n])=>n>0).map(([label,n])=>label+' '+n).join(' · ')}</span>}
+ </>;
+}
 const sum=(rows:Metrics[],field:string):number|null=>!rows.length||rows.some(r=>r.tokens[field]==null)?null:rows.reduce((s,r)=>s+r.tokens[field]!,0);
 const estimatedMoney=(rows:Metrics[])=>{const known=rows.filter(r=>r.estimated_usd!=null);return known.length?known.reduce((s,r)=>s+r.estimated_usd!,0):null;};
 const treeKeys=(nodes:readonly UsageGroup[]):string[]=>nodes.flatMap(n=>[n.key,...treeKeys(n.children)]);
@@ -220,7 +236,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
       {!apiMode&&data?.source_tokens&&<span>全部历史 Token · 已确认平台内 {data.source_tokens.platform.toLocaleString()} · 待确认 {data.source_tokens.pending.toLocaleString()} · 平台外 {data.source_tokens.external?.toLocaleString()??'未知'}</span>}
       {!apiMode&&data?.quota_basis==='interval'&&data.quota_range?.start&&<span>全部历史观测 {data.quota_range.observed?.toFixed(2)} 个百分点 · 未分摊 {data.quota_range.unallocated?.toFixed(2)} · 有效覆盖 {Math.round((data.quota_range.seconds??0)/60)} 分钟</span>}
       {!apiMode&&!!data?.quota_range?.legacy&&<span>历史小时观测 {data.quota_range.legacy.toFixed(2)} 个百分点，缺少区间依据</span>}
-      {!apiMode&&!!data?.quota_range?.gaps&&<span>部分额度时段未覆盖</span>}
+      {!apiMode&&data?.quota_range&&<QuotaDiagnostics range={data.quota_range}/>}
       {!apiMode&&incompletePricing&&<span>部分请求无法估价</span>}
       </ReportDetails>
     </div>}

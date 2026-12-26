@@ -1,5 +1,5 @@
 import * as stream from '../src/services/agents/codex/stream.js';
-import {beforeEach,afterEach,it,expect,vi} from 'vitest';
+import {beforeEach,afterEach,it,expect,vi,onTestFinished} from 'vitest';
 import {createTestDatabase} from './helpers/database.js';
 import {closeDb,getDb,initDb} from '../src/db/index.js';
 import {createHash} from 'node:crypto';
@@ -349,13 +349,15 @@ it('retains the last snapshot on failure or invalid response and retries the ful
  respond([],{day:'wrong'});await collectAccountUsage('native');
  expect(cachedAccountUsage('native')).toMatchObject({initialized:true,partial:true,error:'采集失败，保留上次成功数据'});expect(cachedAccountUsage('native').rows[0].tokens.total_tokens).toBe(10);
 });
-it('schedules one pass every five minutes without batch loops',async()=>{
- // Both samples must belong to the same daily CSV, even when CI runs near UTC midnight.
+it('samples quota every minute and scans history every five minutes without batch loops',async()=>{
+ // All samples must belong to the same daily CSV, even when CI runs near UTC midnight.
  vi.useFakeTimers();vi.setSystemTime(new Date('2026-01-01T12:00:00Z'));
  respond([]);const quotaRequest=vi.fn(async(method:string)=>method==='account/read'?{account:{type:'chatgpt',email:'fixture@example.invalid'}}:{rateLimits:{secondary:{usedPercent:30,windowDurationMins:10080,resetsAt:Date.now()/1000+604800}}});vi.spyOn(stream,'withCodexConnection').mockImplementation(async callback=>callback(quotaRequest));startAccountUsage();startAccountUsage();await vi.advanceTimersByTimeAsync(1000);expect(localCommandInput).toHaveBeenCalledTimes(1);expect(quotaRequest.mock.calls.filter(([method])=>method==='account/rateLimits/read')).toHaveLength(1);
- await vi.advanceTimersByTimeAsync(299999);expect(localCommandInput).toHaveBeenCalledTimes(1);
- await vi.advanceTimersByTimeAsync(1);expect(localCommandInput).toHaveBeenCalledTimes(2);expect(JSON.parse(vi.mocked(localCommandInput).mock.calls[1][1]).mode).toBe('daily');expect(quotaRequest.mock.calls.filter(([method])=>method==='account/rateLimits/read')).toHaveLength(2);
- const {readUsageCsv}=await import('../src/services/agents/codex/usage-csv.js');expect(readUsageCsv('native')?.quota).toHaveLength(2);
+ await vi.advanceTimersByTimeAsync(60000);
+ expect(quotaRequest.mock.calls.filter(([method])=>method==='account/rateLimits/read')).toHaveLength(2);
+ await vi.advanceTimersByTimeAsync(239999);expect(localCommandInput).toHaveBeenCalledTimes(1);
+ await vi.advanceTimersByTimeAsync(1);expect(localCommandInput).toHaveBeenCalledTimes(2);expect(JSON.parse(vi.mocked(localCommandInput).mock.calls[1][1]).mode).toBe('daily');expect(quotaRequest.mock.calls.filter(([method])=>method==='account/rateLimits/read')).toHaveLength(6);
+ const {readUsageCsv}=await import('../src/services/agents/codex/usage-csv.js');expect(readUsageCsv('native')?.quota?.length).toBeGreaterThanOrEqual(5);
 });
 it('continues limited inventory pages without accelerating quota or account collection',async()=>{
  vi.useFakeTimers();
@@ -378,6 +380,11 @@ it('refreshes every enabled account while an earlier account is still scanning u
  vi.spyOn(environments, 'engineForEnvironment').mockImplementation(async environmentId => ({environmentId,socket:'/fixture/codex.sock'}));
  let usedPercent = 30;
  const quotaReads = vi.fn();
+ const updates=vi.fn();
+ const unsubscribe=(await import('../src/services/event-store.js')).subscribe(event=>{
+  if(event.type==='codex.account-status.updated')updates();
+ });
+ onTestFinished(unsubscribe);
  vi.spyOn(stream, 'withCodexConnection').mockImplementation(async callback => callback(async method => {
   const id = currentCodexEngine().environmentId;
   if (method === 'account/read') return {account:{type:'chatgpt',email:`${id}@example.invalid`}};
@@ -394,7 +401,7 @@ it('refreshes every enabled account while an earlier account is still scanning u
  expect(cachedAccountStatus(account).quota).toMatchObject({remainingPercent:70});
  const firstCheck = cachedAccountStatus(account).checked_at;
  usedPercent = 34;
- await vi.advanceTimersByTimeAsync(300_000);
+ await vi.advanceTimersByTimeAsync(60_000);
  expect(cachedAccountStatus(account)).toMatchObject({stale:false,quota:{remainingPercent:66}});
  expect(cachedAccountStatus(account).checked_at).not.toBe(firstCheck);
  expect(quotaReads.mock.calls).toEqual([['native'],[account],['native'],[account]]);
@@ -402,6 +409,7 @@ it('refreshes every enabled account while an earlier account is still scanning u
  await stopAccountUsage();
  await vi.advanceTimersByTimeAsync(300_000);
  expect(quotaReads).toHaveBeenCalledTimes(4);
+ expect(updates).toHaveBeenCalledTimes(2);
 });
 it('aborts the active file scan during shutdown and preserves the cache',async()=>{
  let signal:AbortSignal|undefined;
@@ -790,7 +798,7 @@ it('distinguishes archival gaps and isolated model differences from actual token
  db.prepare('DELETE FROM codex_usage_rule_versions').run();
  await refreshUsageRules('native');
  const rule=()=>db.prepare('SELECT state,reason FROM codex_usage_rule_versions').get();
- expect(rule()).toMatchObject({state:'retained',reason:expect.stringMatching(/缺少原始回执 1.*模型不同 1/)});
+ expect(rule()).toMatchObject({state:'retained',reason:expect.stringMatching(/缺少原始回执 1.*无会话标识 1.*模型不同 1/)});
  expect(before()).toEqual(old);
  expect(cachedAccountUsage('native').progress.issues).toEqual({parse:1});
  await writeFile(path,line(1,'a')+line(2,'new-model').replace('"total_tokens":10','"total_tokens":20'));
@@ -952,4 +960,66 @@ it('labels channel workspaces without changing request paths, totals or interval
   expect(report.rows.find(r=>r.cwd===paths[1])).toMatchObject({project_name:'未归属'});
   expect(report.rows.find(r=>r.cwd===paths[2])).toMatchObject({project_name:'superAgent',super_agent:{id:'chat2',name:'QQ'}});
  }
+});
+
+it('reuses verified dates on upgraded retained ledgers, rejecting truncated and newly failed snapshots',async()=>{
+ const {buildAccountUsageReports}=await import('../src/services/agents/codex/account-usage.js');
+ const db=getDb(),id='native';
+ const home=join(fixture.dir,'legacy');vi.stubEnv('CODEX_HOME',home);
+ await mkdir(join(home,'sessions'),{recursive:true});
+ const path=join(home,'sessions','daily.jsonl');
+ const line=(id:number,day:string)=>JSON.stringify({type:'token_usage_record',timestamp:day+'T10:00:00Z',payload:{response_id:'r'+id,usage:tokens}})+'\n';
+ vi.mocked(localCommandInput).mockImplementation(runUsageScanner);
+ await writeFile(path,line(1,'2026-01-01')+line(2,'2026-01-02')+'{invalid\n');
+ const collect=async()=>{
+  await collectAccountUsage(id,{deferExport:true});
+  exportUsageCsv(id,{scheduled:true});
+ };
+ await collect();
+ db.prepare("DELETE FROM codex_usage_day_versions WHERE account=?").run(id);
+ db.prepare("UPDATE codex_usage_rule_versions SET state='retained',reason='fixture' WHERE account=?").run(id);
+ initAccountUsage();
+ await collect();
+ const report=(prior?:any,limit=100)=>buildAccountUsageReports(id,limit,prior);
+ const initial=report();
+ expect(initial.day).toMatchObject({partial:true,progress:{history_state:'retained',carried_errors:1}});
+ const stable=report(initial);
+ expect(stable.day.progress.recalculated_daily_rows).toBe(0);
+ expect(stable.day.partial).toBe(true);
+ expect(stable.day.rows).toEqual(initial.day.rows);
+ expect(stable.hour.rows).toEqual(initial.hour.rows);
+ const truncated=report(undefined,1);
+ expect(report(truncated).day.rows).toEqual(initial.day.rows);
+ await appendFile(path,line(3,'2026-01-01'));
+ await collect();
+ const late=report(stable),full=report();
+ expect(late.day.progress.recalculated_daily_rows).toBe(1);
+ expect(late.day.rows).toEqual(full.day.rows);
+ expect(late.hour.rows).toEqual(full.hour.rows);
+ await appendFile(path,'{invalid\n');
+ await collect();
+ const failed=report(late);
+ expect(failed.day.progress.recalculated_daily_rows).toBe(2);
+ expect(failed.day.partial).toBe(true);
+});
+
+it('does not promote a fresh error to a carried error on a later page in the same scan',async()=>{
+ vi.useFakeTimers();vi.setSystemTime(new Date('2026-01-01T12:00:00Z'));
+ await collectAccountUsage('native');
+ const boundary=()=>getDb().prepare('SELECT started_at FROM codex_usage_scan_boundary').pluck().get();
+ const before=boundary();
+ vi.advanceTimersByTime(60_000);
+ const cursor='a'.repeat(64);
+ const progress={files_total:1,files_complete:1,history_files:1,bytes_read:10};
+ const result={errors:1,partial:true,progress};
+ vi.mocked(localCommandInput).mockImplementationOnce(async(_,input)=>response(input,[],{
+   ...result,more:true,carried_errors:0,checkpoints:{[cursor]:{offset:1}}
+ }));
+ respond([],{...result,carried_errors:1,inventory_complete:true});
+ await collectAccountUsage('native');
+ expect(boundary()).toEqual(before);
+ expect(cachedAccountUsage('native').progress.carried_errors).toBe(0);
+ vi.advanceTimersByTime(60_000);
+ await collectAccountUsage('native');
+ expect(boundary()).toBe('2026-01-01T12:02:00.000Z');
 });

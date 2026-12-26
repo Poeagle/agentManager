@@ -65,7 +65,7 @@ it('revisits the closing day when a midnight quota interval becomes eligible on 
   db.prepare('INSERT OR REPLACE INTO codex_usage_scan_boundary VALUES(?,?)').run('midnight','2026-01-03T00:02:00Z');exportUsageCsv('midnight');
   const {quotaSummary}=await import('../src/services/agents/codex/quota-ledger.js');
   const summary=()=>quotaSummary('midnight','UTC','identity',[],null,cwd=>({cwd}));
-  expect(summary().range).toMatchObject({observed:5,seconds:600,gaps:0,unallocated:5});
+  expect(summary().range).toMatchObject({observed:5,seconds:600,gaps:0,unallocated:5,unallocated_reasons:{no_receipt:1,pending:4}});
   const history=readUsageCsv('midnight')!.history;expect(history).toHaveLength(1);
   vi.setSystemTime(new Date('2026-01-03T00:08:00Z'));db.prepare('INSERT OR REPLACE INTO codex_usage_scan_boundary VALUES(?,?)').run('midnight','2026-01-03T00:08:00Z');
   for(let i=0;i<2;i++){exportUsageCsv('midnight');expect(readUsageCsv('midnight')?.observed).toEqual([['2026-01-02T23:00:00+00:00',2],['2026-01-03T00:00:00+00:00',3]]);expect(readUsageCsv('midnight')?.history).toEqual(history);}
@@ -96,7 +96,7 @@ it('keeps verified intervals and isolates email changes and failed archive write
  expect(samples('two')).toBe(4);
  expect(samples('one')).toBe(1);
  const {range}=quotaSummary('one','UTC','one',[],null,cwd=>({cwd}));
- expect(range).toMatchObject({identity_changes:1,gaps:1,observed:2,unallocated:2,seconds:600});
+ expect(range).toMatchObject({identity_changes:1,gaps:1,observed:2,unallocated:2,seconds:600,unallocated_reasons:{identity:2,no_receipt:0},gap_reasons:{identity:1}});
 });
 
 it('repairs a persisted false reset once and refreshes older CSV observations on a scheduled scan',async()=>{
@@ -116,4 +116,28 @@ it('repairs a persisted false reset once and refreshes older CSV observations on
    exportUsageCsv('native',{scheduled:true});
    expect(readUsageCsv('native')?.observed).toEqual([[expect.any(String),1]]);
  }
+});
+
+it('distinguishes a moving zero window, a rollback, a gap and missing prices without assigning them',async()=>{
+ const {getDb}=await import('../src/db/index.js');
+ const {initAccountUsage}=await import('../src/services/agents/codex/account-usage.js');
+ const {initAccountStatus}=await import('../src/services/agents/codex/account-status.js');
+ const {publishQuotaIntervals,quotaSummary}=await import('../src/services/agents/codex/quota-ledger.js');
+ initAccountUsage();initAccountStatus();
+ const db=getDb(),id='interval-issues',base=Date.now()-3600000;
+ const at=(n:number)=>new Date(base+60000*n).toISOString();
+ db.prepare('INSERT INTO codex_account_status(account,identity) VALUES(?,?)').run(id,id);
+ db.prepare('INSERT INTO codex_usage_scan_boundary VALUES(?,?)').run(id,at(59));
+ for(const [i,used,delta] of [[0,90,0],[5,0,300],[10,0,600],[15,2,600],[40,5,600],[45,6,605]]){
+  db.prepare('INSERT INTO codex_quota_samples VALUES(?,?,?,?,?,?)').run(id,id,'one@example.invalid',at(i),Math.floor(base/1000)+604800+delta,used);
+ }
+ db.prepare('INSERT INTO codex_usage_dedup_events(account,event_key,day,cwd,model,tier,tokens,hour,at) VALUES(?,?,?,?,?,?,?,?,?)')
+   .run(id,'one',at(12).slice(0,10),'/project','unknown',null,'{"input_tokens":10}',at(12),at(12));
+ publishQuotaIntervals(id,'UTC');
+ const summary=()=>quotaSummary(id,'UTC',id,[],null,cwd=>({cwd}));
+ const report=summary();
+ expect(report.range).toMatchObject({gaps:4,observed:2,unallocated:2,gap_reasons:{gap:1,zero_shift:1,rollback:1,window:1},unallocated_reasons:{unknown_weight:2}});
+ expect(report.allocation.size).toBe(0);
+ db.prepare("UPDATE codex_usage_intervals SET data=json_set(data,'$.reason','window') WHERE account=? AND json_extract(data,'$.change') IS NULL AND end<=?").run(id,at(10));
+ expect(summary().range).toEqual(report.range);
 });

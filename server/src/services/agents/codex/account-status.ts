@@ -43,8 +43,11 @@ function usageCreditsFromSnapshot(credits: { balance?: unknown; unlimited?: unkn
 }
 
 export function initAccountStatus(){getDb().exec(`CREATE TABLE IF NOT EXISTS codex_account_status(account TEXT PRIMARY KEY,identity TEXT NOT NULL,data TEXT,checked_at TEXT,error TEXT); CREATE TABLE IF NOT EXISTS codex_quota_samples(account TEXT NOT NULL,identity TEXT NOT NULL,email TEXT NOT NULL,checked_at TEXT NOT NULL,reset_at REAL NOT NULL,used REAL NOT NULL,PRIMARY KEY(account,checked_at)); CREATE INDEX IF NOT EXISTS codex_quota_samples_account ON codex_quota_samples(account,identity,checked_at);`);}
+export function notifyAccountStatus(){
+ broadcastEphemeral({type:codexAccountStatusUpdatedEvent});
+}
 /** The scheduler and quota handoffs share one in-flight collection per account. */
-export async function collectAccountStatus(id:string,collectionStartedAt=new Date().toISOString()):Promise<void>{
+export async function collectAccountStatus(id:string,collectionStartedAt=new Date().toISOString(),notify=notifyAccountStatus):Promise<void>{
  if(pending.has(id))return pending.get(id)!;
  const task=(async()=>{
   const e=getCodexEnvironment(id);if(!e.enabled||e.kind==='provider')return;
@@ -76,7 +79,7 @@ export async function collectAccountStatus(id:string,collectionStartedAt=new Dat
   }catch{
    db.prepare("INSERT INTO codex_account_status(account,identity,error) VALUES(?,?,'账号状态采集失败，保留上次成功数据') ON CONFLICT(account) DO UPDATE SET data=CASE WHEN identity=excluded.identity THEN data ELSE NULL END,checked_at=CASE WHEN identity=excluded.identity THEN checked_at ELSE NULL END,identity=excluded.identity,error=excluded.error").run(id,source);
   }
-  broadcastEphemeral({type:codexAccountStatusUpdatedEvent});
+  notify();
  })();pending.set(id,task);try{await task;}finally{pending.delete(id);}
 }
 export function cachedAccountStatus(id:string,environment=getCodexEnvironment(id)){

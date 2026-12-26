@@ -19,7 +19,7 @@ import {accountCommandInput,localCommandInput} from './account-transport.js';
 import {USAGE_EVENT_LIMIT,USAGE_SCAN} from './usage-scanner.js';
 import {resolveTargetUsage} from './usage-target.js';
 import {tokenFields} from '../../conversation-usage.js';
-import {creditRateDate,usdReferenceRateDate,estimateUsageCredits,estimateUsageBreakdown,estimateUsageUsd,estimateUsageUsdBreakdown} from './usage-credits.js';
+import {usageRateVersion,creditRateDate,usdReferenceRateDate,estimateUsageCredits,estimateUsageBreakdown,estimateUsageUsd,estimateUsageUsdBreakdown} from './usage-credits.js';
 import {apiTariffAt,estimatePublicApiCost,pricingSnapshot,publicApiModel,type PricingBand,type PublicApiCatalog} from '../model-pricing.js';
 import {createHash,randomUUID} from 'node:crypto';
 import {officialApiCatalog as officialEndpoint,officialModelId} from '../provider-pricing.js';
@@ -147,6 +147,10 @@ export function initAccountUsage(){initUsageProvenance();getDb().exec(`
  initUsageTimeStorage();
  initQuotaLedger();
  const db=getDb();
+ // Accounts collected before day versions have no generation marker. Seed
+ // exactly once. A rebuild or a source replacement still rotates the marker.
+ db.exec(`INSERT OR IGNORE INTO codex_usage_day_versions(account,day,revision)
+   SELECT account,'*',hex(randomblob(16)) FROM codex_usage_snapshots WHERE initialized=1`);
  // Deleted providers no longer appear in the collector's inventory. Only a
  // valid catalog authorizes discarding their pending exports, never the ledger.
  db.transaction(()=>{
@@ -241,7 +245,7 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
    const started=performance.now();let sent=0,received=0;
    const scan=async (parameters:Record<string,unknown>)=>{
     const body=JSON.stringify({...input,...parameters});
-    const payload=e.kind==='account'&&body.length>65536
+    const payload=body.length>65536
      ?JSON.stringify({compressed:deflateSync(body,{level:1}).toString('base64')}):body;
     const raw=await (e.kind==='account'?accountCommandInput(environmentConnection(e),USAGE_SCAN,payload,commandOptions):localCommandInput(USAGE_SCAN,payload,commandOptions));
     sent+=Buffer.byteLength(payload);received+=Buffer.byteLength(raw);
@@ -251,7 +255,7 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
     return response;
    };
    if(options.rebuild||rebin)replay=openUsageReplay(db,id,JSON.stringify([identity,generation,input.origins,timezone,input.checkpoint_version,input.reconcile,rebin,previousTimezone,baseline]),timezone);
-   let bytes=0;
+   let bytes=0,newErrors=0;
    const lastProgress=db.prepare('SELECT data FROM codex_usage_progress WHERE account=?').pluck().get(id) as string|undefined;
    const lastHistory=lastProgress?JSON.parse(lastProgress).history:null;
    for(;;){
@@ -318,6 +322,12 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
    if(result.more&&(!result.progress?.bytes_read||!nextCheckpoints.some(([key,value])=>
     JSON.stringify(previousCursors?.[key])!==JSON.stringify(value))))throw new ReplayFailure('扫描中断 · 文件游标未推进');
    const more=!!result.more;
+   // Each page starts again at the first file and counts earlier pages'
+   // newly written checkpoints as carried. They are new for this entire run.
+   if(incremental){
+    newErrors+=Math.max(0,(result.errors??0)-(result.carried_errors??0));
+    result.carried_errors=Math.max(0,(result.errors??0)-newErrors);
+   }
    if(replay){
     phase='暂存';
     if(result.conflicts?.length)throw new ReplayFailure('历史请求的 Token 计数冲突');
@@ -438,7 +448,7 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
      result.partial=true;
      if(result.progress)result.progress.issues={...result.progress.issues,conflicting_receipts:1};
     }
-    const onlyCarried=!conflicts&&result.inventory_complete&&!more&&result.errors>0&&result.errors===result.carried_errors;
+    const onlyCarried=!newErrors&&!conflicts&&result.inventory_complete&&!more&&result.errors>0&&result.errors===result.carried_errors;
     db.prepare('INSERT INTO codex_usage_ledger(account,baseline_at,last_day,timezone) VALUES(?,?,?,?) ON CONFLICT(account) DO UPDATE SET last_day=excluded.last_day,timezone=excluded.timezone').run(id,baseline,previousLedger&&(result.events_truncated||!onlyCarried&&(result.partial||result.errors))?previousLedger.last_day:day,timezone);
     db.prepare('INSERT OR REPLACE INTO codex_usage_snapshots VALUES(?,1)').run(id);
     if(options.rebuild||!initialized)db.prepare("INSERT OR REPLACE INTO codex_usage_rule_versions(account,version,state,retry_at,reason) VALUES(?,?,?,?,NULL)").run(id,USAGE_RULE_VERSION,options.preserveExisting&&result.partial?'ready_partial':'ready',options.preserveExisting&&result.partial?new Date(Date.now()+86400000).toISOString():null);
@@ -838,16 +848,35 @@ export function buildAccountUsageReports(id:string,rowLimit:number,previous?:imp
  const versions=db.prepare('SELECT day,revision FROM codex_usage_day_versions WHERE account=?').all(id) as {day:string;revision:string}[];
  const revisions:Record<string,string>=Object.fromEntries(versions.map(row=>[row.day,row.revision]));
  revisions.context=createHash('sha256').update(JSON.stringify([usageIdentity(getCodexEnvironment(id)),timezone,
-   usageDay(Date.now(),timezone),process.env.AGENTMANAGER_TAB_STORAGE_DIR,USAGE_RULE_VERSION,creditRateDate(),usdReferenceRateDate(),
+   rowLimit,usageRateVersion(),usageDay(Date.now(),timezone),process.env.AGENTMANAGER_TAB_STORAGE_DIR,USAGE_RULE_VERSION,creditRateDate(),usdReferenceRateDate(),
    db.prepare('SELECT name,path FROM projects ORDER BY id').all()])).digest('hex');
+ // Historical evidence and snapshot completeness are independent. Only
+ // reuse an intact projection. A fresh error must never inherit the previous
+ // scan's coverage, and an incomplete generation cannot seed another one.
+ const state=db.prepare(`SELECT s.checked_at,s.partial,s.error,r.state,r.version,d.ready,
+   p.data->>'$.errors' errors,p.data->>'$.carried_errors' carried,
+   p.data->>'$.files_total' files,p.data->>'$.files_complete' complete
+   FROM codex_usage_status s JOIN codex_usage_rule_versions r USING(account)
+   JOIN codex_usage_dedup_status d USING(account)
+   LEFT JOIN codex_usage_progress p USING(account) WHERE s.account=?`).get(id) as
+   {checked_at:string;partial:number;error:string|null;state:string;version:number;ready:number;
+    errors:number|null;carried:number|null;files:number|null;complete:number|null}|undefined;
+ const stable=state?.checked_at&&state.ready===1&&state.version===USAGE_RULE_VERSION&&
+   ['ready','ready_partial','retained'].includes(state.state)&&timezone===usageTimezone()&&
+   (!state.partial||state.error==='部分记录不可读取或缺少统计字段'&&state.files!=null&&
+     state.files===state.complete&&state.errors!=null&&state.errors===state.carried)&&
+   !db.prepare('SELECT 1 FROM codex_usage_conflicts WHERE account=? LIMIT 1').get(id);
  const prior=previous?.revisions;
  const reuse=!!previous&&!!prior&&!!revisions['*']&&prior['*']===revisions['*']&&prior.context===revisions.context
-   &&!previous.packed&&!previous.day.partial&&!previous.hour.partial&&previous.day.initialized
+   &&!previous.packed&&stable&&previous.day.initialized&&previous.hour.initialized
    &&getCodexEnvironment(id).kind!=='provider'&&cachedEngineBalance(id).auth_mode!=='api';
  const changed=new Set(Object.keys(revisions).filter(key=>prior?.[key]!==revisions[key]));
- const input=readUsageInput(id,reuse?changed:undefined);
- const status=db.prepare('SELECT checked_at FROM codex_usage_status WHERE account=?').pluck().get(id);
- const incremental=reuse&&input.csv&&input.csv.timezone===timezone&&input.csv.checkpoint===status&&input.published;
+ let input=readUsageInput(id,reuse?changed:undefined);
+ const published=!!(stable&&input.published&&input.csv&&input.csv.timezone===timezone&&
+   input.csv.checkpoint===state.checked_at&&input.csv.source===usageIdentity(getCodexEnvironment(id)));
+ // A failed validation after selecting days must fall back to unfiltered input.
+ if(reuse&&!published)input=readUsageInput(id);
+ const incremental=reuse&&published;
  if(incremental&&input.csv){
    const dirty=(row:unknown[])=>changed.has(String(row[0]));
    input.csv={...input.csv,history:input.csv.history.filter(dirty),current:input.csv.current.filter(dirty)};
@@ -873,17 +902,28 @@ export function buildAccountUsageReports(id:string,rowLimit:number,previous?:imp
     if(next.rows.length>rowLimit){next.partial=true;next.rows.length=rowLimit;}
    }
  }
+ // Unknown hours on a reused day are still unknown after a clean scan.
+ if(hour.rows.some(row=>!row.hour)){
+   hour.partial=true;
+   hour.error??='小时统计尚未完整：部分历史记录不可读取或时间未知；按日统计不受影响。';
+ }
  if(day.progress)day.progress.recalculated_daily_rows=recalculated;
  const total=day.rows.reduce((n,r)=>n+(r.tokens.total_tokens??NaN),0);
  // Check the final merged rows, including reused dates. Never redistribute
  // a mismatch across the visible projects to force the totals to agree.
+ let reusable=published&&day.initialized&&hour.initialized&&day.storage.kind==='csv'&&hour.storage.kind==='csv'&&
+   day.rows.length<rowLimit&&hour.rows.length<rowLimit&&!('unassigned' in day&&day.unassigned)&&
+   'quota_range' in day&&!day.quota_range.identity_changes&&Number.isSafeInteger(total)&&
+   total===hour.rows.reduce((n,row)=>n+(row.tokens.total_tokens??NaN),0);
  if('quota_range' in day&&day.initialized){
    const expected=day.quota_range.observed-day.quota_range.unallocated;
+   const checkPartial=reusable;
    for(const report of [day,hour]){
-     if(report.partial)continue;
+     if(!checkPartial&&report.partial)continue;
      let assigned=0;
      for(const row of report.rows)for(const model of row.models)assigned+=model.actual_quota??0;
      if(Math.abs(assigned-expected)>1e-8*Math.max(1,Math.abs(expected))){
+       reusable=false;
        report.partial=true;
        report.error='额度核对未通过，项目分摊与账号观测不一致';
      }
@@ -891,7 +931,7 @@ export function buildAccountUsageReports(id:string,rowLimit:number,previous?:imp
  }
  const source_tokens=day.initialized&&!day.partial&&getCodexEnvironment(id).kind!=='provider'
    ?accountSources(id,total):null;
- return {day,hour,revisions,source_tokens};
+ return {day,hour,revisions:reusable?revisions:undefined,source_tokens};
 }
 
 /** Re-read with the current rule version, replacing only a proven superset of

@@ -268,7 +268,7 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   const status=cachedAccountStatus(account.id);
   if(status.reason==='not_applicable')return {quota:null,reason:'not_applicable',message:'此账号未登录 ChatGPT，无法读取订阅额度'};
   if(status.quota)return {quota:status.quota};
-  return reply.code(503).send({quota:null,reason:'unavailable',error:status.error||'等待后台每 5 分钟采集账号额度'});
+  return reply.code(503).send({quota:null,reason:'unavailable',error:status.error||'等待后台每分钟采集账号额度'});
  });
  app.get<{Params:{id:string};Querystring:{file?:string}}>('/codex/environments/:id/config-files',async(req,reply)=>{
   if(!requirePermission(req,reply,'settings',req.params.id==='native'?'read':'write'))return;

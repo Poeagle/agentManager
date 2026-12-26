@@ -26,6 +26,14 @@ function localHour(timezone:string){
   };
 }
 
+// A moving deadline at zero is distinguishable from a decrease. Neither
+// proves that the two samples cover the same window, so both remain gaps.
+function windowReason(before:Pick<QuotaSample,'used'|'reset_at'>,after:Pick<QuotaSample,'used'|'reset_at'>){
+  if(after.used<before.used)return 'rollback';
+  if(before.used===0&&after.used===0&&after.reset_at>before.reset_at+1)return 'zero_shift';
+  return 'window';
+}
+
 export function* computeIntervals(samples:QuotaSample[],events:Iterable<QuotaEvent>,covered:string|null,timezone:string){
   const hour=localHour(timezone);
   const rate=usdReferenceRateDate(),rateVersion=usageRateVersion();
@@ -34,7 +42,7 @@ export function* computeIntervals(samples:QuotaSample[],events:Iterable<QuotaEve
     const change=valid?after.used-before.used:null;
     const item:Interval={start:before.checked_at,end:after.checked_at,reset:after.reset_at,change,rate,rateVersion,weight:null,reason:null,hours:[],shares:[]};
     if(change===null){
-      item.reason=before.email!==after.email?'identity':end-start>900000?'gap':'window';
+      item.reason=before.email!==after.email?'identity':end-start>900000?'gap':windowReason(before,after);
       yield item;continue;
     }
     if(!covered||!(Date.parse(covered)>=end))item.reason='pending';
@@ -111,15 +119,37 @@ export function publishQuotaIntervals(account:string,timezone:string,dirty?:stri
 export function quotaSummary(account:string,timezone:string,source:string,readSamples:QuotaSample[]|(()=>QuotaSample[]),covered:string|null,
   directory:(path:string)=>{cwd:string},legacy:unknown[][]=[]){
   const db=getDb(),hours=new Map<string,number>(),allocation=new Map<string,number>();
+  const gap_reasons={identity:0,gap:0,zero_shift:0,rollback:0,window:0};
+  const unallocated_reasons={identity:0,pending:0,no_receipt:0,unknown_weight:0};
+  // Older intervals stored a single 'window' category. Refine it only
+  // while both original samples are available, without rewriting history.
+  const original=db.prepare("SELECT 1 FROM sqlite_master WHERE name='codex_quota_samples'").get()
+    ?db.prepare('SELECT used,reset_at FROM codex_quota_samples WHERE account=? AND identity=? AND checked_at=?')
+    :null;
+  const sample=(at:string)=>original?.get(account,source,at) as Pick<QuotaSample,'used'|'reset_at'>|undefined;
   let identity_changes=0;
   let start:string|null=null,end:string|null=null,gaps=0,unallocated=0,seconds=0,observed=0;
   function add(item:Interval){
     end=item.end;start??=item.start;
-    if(item.change===null){gaps++;if(item.reason==='identity')identity_changes++;return;}
+    if(item.change===null){
+      gaps++;
+      let reason=item.reason;
+      if(reason==='window'){
+        const before=sample(item.start),after=sample(item.end);
+        if(before&&after)reason=windowReason(before,after);
+      }
+      if(reason==='identity')identity_changes++;
+      gap_reasons[reason==='gap'||reason==='identity'||reason==='zero_shift'||reason==='rollback'?reason:'window']++;
+      return;
+    }
     seconds+=(Date.parse(item.end)-Date.parse(item.start))/1000;
     observed+=item.change;
     for(const [hour,value] of item.hours)hours.set(hour,(hours.get(hour)??0)+value);
-    if(item.reason)unallocated+=item.change;
+    if(item.reason){
+      unallocated+=item.change;
+      const reason=item.reason==='pending'||item.reason==='no_receipt'?item.reason:'unknown_weight';
+      unallocated_reasons[reason]+=item.change;
+    }
     for(const [key,value] of item.shares){
       const [day,hour,path,model]=JSON.parse(key),cwd=directory(path).cwd;
       for(const h of [hour,null]){
@@ -137,6 +167,7 @@ export function quotaSummary(account:string,timezone:string,source:string,readSa
   if(identity_changes){
     allocation.clear();
     unallocated=observed;
+    Object.assign(unallocated_reasons,{identity:observed,pending:0,no_receipt:0,unknown_weight:0});
   }
   const firstDay=start?usageDay(Date.parse(start),timezone):null;
   let inherited=0;
@@ -144,5 +175,5 @@ export function quotaSummary(account:string,timezone:string,source:string,readSa
     hours.set(h,q);inherited+=q;
   }
   return {hours:[...hours].sort(([a],[b])=>a.localeCompare(b)).map(([hour,quota])=>({hour,quota})),allocation,
-    range:{start:start as string|null,end:end as string|null,gaps,identity_changes,seconds,observed,unallocated,legacy:inherited}};
+    range:{start:start as string|null,end:end as string|null,gaps,gap_reasons,identity_changes,seconds,observed,unallocated,unallocated_reasons,legacy:inherited}};
 }

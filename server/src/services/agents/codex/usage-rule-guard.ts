@@ -22,7 +22,12 @@ export function assertUsageRebuildPreserves(db:Database.Database,account:string,
   // missing days must not hide even one conflicting receipt.
   const counts=db.prepare(`WITH checks AS (
    SELECT a.day,substr(hex(a.event_id),1,12) sample,CASE
-    WHEN b.event_id IS NULL THEN 'missing'
+    WHEN b.event_id IS NULL THEN CASE
+      WHEN nullif(a.metadata->>'$._session','') IS NULL THEN 'missing_legacy'
+      WHEN a.metadata->>'$._session' IN (
+        SELECT data->>'$.settings[8]' FROM usage_stage.cursors WHERE data->>'$.settings[8]' IS NOT NULL
+      ) THEN 'missing_in_file'
+      ELSE 'missing_session' END
     WHEN (${tokenFields.map(k=>`a.${k} IS NOT b.${k}`).join(' OR ')})
      AND (e.id IS NULL OR ${tokenFields.map(k=>`a.${k} IS NOT json_extract(e.data,'$.${k}')`).join(' OR ')}) THEN 'tokens'
     WHEN a.cwd IS NOT b.cwd THEN 'directory'
@@ -40,9 +45,10 @@ export function assertUsageRebuildPreserves(db:Database.Database,account:string,
   const n=(code:string)=>byCode.get(code)?.total??0;
   const conflict=byCode.get('tokens')??byCode.get('directory');
   if(conflict)throw new ReplayFailure(`历史请求的归属或 Token 与缓存不一致（共 ${n('tokens')+n('directory')} 条，${conflict.code} ${conflict.day} ×${conflict.n} #${conflict.sample}）`);
-  if(n('missing')||n('model')||n('date')){
-   const reason=`已核对 ${n('matched')}，缺少原始回执 ${n('missing')}，模型不同 ${n('model')}，日期不同 ${n('date')}`;
-   if(!n('matched'))throw new ReplayFailure((n('missing')?'部分历史请求无法从原始文件中找到':'历史请求的归属或 Token 与缓存不一致')+'（'+reason+'）');
+  const missing=n('missing_legacy')+n('missing_session')+n('missing_in_file');
+  if(missing||n('model')||n('date')){
+   const reason=`已核对 ${n('matched')}，缺少原始回执 ${missing}（无会话标识 ${n('missing_legacy')}，未盘点到会话 ${n('missing_session')}，会话存在但未匹配 ${n('missing_in_file')}），模型不同 ${n('model')}，日期不同 ${n('date')}`;
+   if(!n('matched'))throw new ReplayFailure((missing?'部分历史请求无法从原始文件中找到':'历史请求的归属或 Token 与缓存不一致')+'（'+reason+'）');
    retained=reason;
   }
  }

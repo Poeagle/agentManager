@@ -411,7 +411,7 @@ test('retains interval shares across pages, dimensions and filtered projects on 
   return route.fulfill({json:{usage:{
    initialized:true,partial:!!offset,timezone:'UTC',version,total_rows:2,next_offset:offset?null:1,
    quota_basis:'interval',quota_hours:[{hour:date+'T09:00:00Z',quota:15}],
-   quota_range:{start:date+'T09:00:00Z',end:date+'T09:05:00Z',observed:15,unallocated:3,seconds:300},
+   quota_range:{start:date+'T09:00:00Z',end:date+'T09:05:00Z',observed:15,unallocated:3,seconds:300,unallocated_reasons:{no_receipt:1,unknown_weight:2,pending:0,identity:0},gaps:3,gap_reasons:{gap:1,window:0,rollback:1,zero_shift:1,identity:0}},
    source_tokens:{platform:100,pending:100,external:null},rows:[offset?item('Bravo',2):item('Alpha',10)],
   }}});
  });
@@ -430,6 +430,8 @@ test('retains interval shares across pages, dimensions and filtered projects on 
  await page.locator('.ci-report-status').getByText('采集详情').click();
  const details=page.getByRole('dialog',{name:'采集详情'});
  await expect(details).toContainText('未分摊 3.00');
+ await expect(details).toContainText('缺少回执 1.00 · 估价依据不足 2.00');
+ await expect(details).toContainText('采样超时 1 · 零读数重置时间后移 1 · 读数回退 1');
  await expect(details).toContainText('待确认 100');
  await expect(details).toContainText('平台外 未知');
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);

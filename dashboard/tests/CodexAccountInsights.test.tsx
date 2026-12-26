@@ -148,13 +148,15 @@ it('loads and groups precise UTC hourly records without changing daily statistic
  expect(await screen.findByText('2026-11-11 12:00')).toBeVisible();expect(vi.mocked(fetchJSON).mock.calls.some(([url])=>url.includes('granularity=hour'))).toBe(true);
 });
 it('shows local-day usage, formats collection time in the same zone and explicitly retains unassigned history',async()=>{
- vi.mocked(fetchJSON).mockImplementation(async path=>path.endsWith('insights')?{usage:{initialized:true,partial:true,timezone:'Asia/Taipei',progress:{issues:{invalid_counters:93,delta_mismatch:64,parse:2},history_state:'blocked',history_error:'tokens 2026-11-11 ×1 #ABCD'},quota_range:{start:'2026-11-11T16:00:00Z',end:'2026-11-11T16:30:00Z'},checked_at:'2026-11-11T16:34:39Z',unassigned:{tokens:{total_tokens:100},requests:1,estimated_credits:1},rows:[{date:'2026-11-12',cwd:'/local',estimated_credits:2,tokens:{input_tokens:20,cached_input_tokens:10,output_tokens:0,total_tokens:20}}]}}:{account:{},resets:null} as any);
+ vi.mocked(fetchJSON).mockImplementation(async path=>path.endsWith('insights')?{usage:{initialized:true,partial:true,timezone:'Asia/Taipei',progress:{issues:{invalid_counters:93,delta_mismatch:64,parse:2},history_state:'blocked',history_error:'tokens 2026-11-11 ×1 #ABCD'},quota_range:{unallocated_reasons:{no_receipt:7,unknown_weight:17,pending:0,identity:0},gap_reasons:{gap:32,window:73,identity:0},gaps:105,start:'2026-11-11T16:00:00Z',end:'2026-11-11T16:30:00Z'},checked_at:'2026-11-11T16:34:39Z',unassigned:{tokens:{total_tokens:100},requests:1,estimated_credits:1},rows:[{date:'2026-11-12',cwd:'/local',estimated_credits:2,tokens:{input_tokens:20,cached_input_tokens:10,output_tokens:0,total_tokens:20}}]}}:{account:{},resets:null} as any);
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="local" name="Local"/></QueryClientProvider>);
  expect(await screen.findByText('/local')).toBeVisible();
  expect(screen.getByText('数据不完整')).toBeVisible();
  expect(screen.queryByText(/用量报表采集：/)).toBeNull();
  fireEvent.click(screen.getByText('采集详情'));
  expect(screen.getByText('原始计数不一致 93 · 累计变化与本次用量不符 64 · 解析失败 2')).toBeVisible();
+ expect(screen.getByText(/缺少回执 7.00 · 估价依据不足 17.00/)).toBeVisible();
+ expect(screen.getByText(/采样超时 32 · 窗口变化 73/)).toBeVisible();
  expect(screen.getByText(/已采集 · 历史校验受阻/)).toBeVisible();
  expect(screen.getByText(/用量报表采集：/)).toHaveTextContent('2026/11/12 00:34:39');
  expect(screen.getByText(/Asia\/Taipei/)).toBeVisible();
