@@ -50,7 +50,7 @@ for(const agent of ['claude','codex'] as const)test(`renders ${agent} streaming 
     return route.continue();
   });
   const catalog={id:'catalog',role:'user',timestamp:session.created_at,
-    text:'<octoally_platform_skills>\n## Available platform skills\n- agent-docs\n- project-workflow-bootstrap\n</octoally_platform_skills>'};
+    text:'<octoally_platform_skills>\n## Available platform skills\n- agent-docs\n- project-design\n</octoally_platform_skills>'};
   await page.route(`**/api/sessions/${sessionId}/conversation**`,route=>route.fulfill({json:{
     startup_context:[
       ...(agent==='claude'?[{...catalog,id:'base',startup_kind:'system',text:'Native startup instructions.'}]:[]),
@@ -131,7 +131,7 @@ for(const agent of ['claude','codex'] as const)test(`renders ${agent} streaming 
   await contextPanel.getByRole('button',{name:/^平台/}).click();
   const skills=page.getByRole('dialog',{name:'系统提示词 · 平台'});
   await expect(skills).toContainText('agent-docs');
-  await expect(skills).toContainText('project-workflow-bootstrap');
+  await expect(skills).toContainText('project-design');
   await expect(skills).toContainText('沉淀。稳定事实写短记忆。');
   await skills.getByRole('button',{name:'本组原文'}).click();
   await expect(skills.locator('pre')).toContainText('<octoally_tab_identity>');

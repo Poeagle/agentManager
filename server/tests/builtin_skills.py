@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 SKILLS = Path(__file__).resolve().parents[1] / "src/data/agent-skills"
 GUIDE = SKILLS / "agent-docs"
-WORKFLOW = SKILLS / "project-workflow-bootstrap"
+WORKFLOW = SKILLS / "project-design"
 sys.path.insert(0, str(GUIDE / "scripts"))
 sys.path.insert(0, str(WORKFLOW / "scripts"))
 import platform_api

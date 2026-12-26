@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1] / "src/data/agent-skills/project-workflow-bootstrap/scripts"
+ROOT = Path(__file__).resolve().parents[1] / "src/data/agent-skills/project-design/scripts"
 
 
 class Acceptance(unittest.TestCase):

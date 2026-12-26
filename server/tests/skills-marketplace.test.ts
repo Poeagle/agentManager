@@ -156,7 +156,7 @@ describe('Skill marketplace packages', () => {
     expect(catalog.skills).not.toContainEqual(expect.objectContaining({ source: 'builtin', id: 'visualization-design' }));
     expect(catalog).toMatchObject({ skills: expect.arrayContaining([
       expect.objectContaining({ source: 'builtin', id: 'agent-docs' }),
-      expect.objectContaining({ source: 'builtin', id: 'project-workflow-bootstrap' }),
+      expect.objectContaining({ source: 'builtin', id: 'project-design' }),
       expect.objectContaining({ source: 'builtin', id: 'ui-design' }),
     ]) });
     const design = library + '/builtin/ui-design';

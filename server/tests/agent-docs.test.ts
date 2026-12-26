@@ -1857,7 +1857,7 @@ it('writes project and platform knowledge immediately and exposes the source age
     const instructions = details.platformSkillInstructions ?? details.platformToolInstructions;
     expect(instructions).toContain('<octoally_platform_skills>');
     expect(instructions).toContain('id: agent-docs,');
-    expect(instructions).toContain('id: project-workflow-bootstrap,');
+    expect(instructions).toContain('id: project-design,');
     expect(instructions).not.toContain('id: visualization-design,');
     expect(instructions).toContain('流程图');
     expect(instructions).toContain('id: ui-design,');
@@ -2457,10 +2457,10 @@ it('discovers agent-docs from the platform Skill catalog without a second launch
   expect(catalog).toContain('Available platform skills');
   expect(catalog).toMatch(/source: builtin, id: agent-docs, entry:/);
   expect(catalog).toContain('Use Agents tools for agents, Codex accounts');
-  const path = catalog.match(/entry: "([^"]+project-workflow-bootstrap[\\/]SKILL\.md)"/)?.[1];
+  const path = catalog.match(/entry: "([^"]+project-design[\\/]SKILL\.md)"/)?.[1];
   expect(path).toBeDefined();
   const skill = await readFile(path!, 'utf8');
-  expect(skill).toMatch(/^name: project-workflow-bootstrap$/m);
+  expect(skill).toMatch(/^name: project-design$/m);
   expect(catalog).not.toContain('scripts/workflow.py');
   expect(catalog.match(/<octoally_tab_identity>/g)).toHaveLength(1);
   expect(catalog.match(/id: agent-docs, entry:/g)).toHaveLength(1);

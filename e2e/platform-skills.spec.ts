@@ -196,14 +196,14 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
   await expect(table.getByRole('button', { name: '查看 Fixture Skill' })).toBeVisible();
   await table.getByRole('button', { name: '筛选类型' }).click();
   await typeFilter.getByRole('button', { name: '重置' }).click();
-  await table.getByRole('button', { name: '查看 project-workflow-bootstrap' }).click();
-  const builtin = page.getByRole('dialog', { name: 'project-workflow-bootstrap' });
-  await expect(builtin.getByRole('heading', { name: '项目工作流改造' })).toBeVisible();
+  await table.getByRole('button', { name: '查看 project-design' }).click();
+  const builtin = page.getByRole('dialog', { name: 'project-design' });
+  await expect(builtin.getByRole('heading', { name: '项目工作流设计与改进' })).toBeVisible();
   for (const task of ['初始化新项目', '只读审计', '局部改进', '整体迁移']) {
     await expect(builtin.getByRole('row').filter({ hasText: task })).toBeVisible();
   }
   await expect(builtin.getByText('Agent 读取 0 次', { exact: true })).toBeVisible();
-  await expect(builtin.getByLabel('文件路径')).toHaveText(/\/project-workflow-bootstrap\/SKILL\.md$/);
+  await expect(builtin.getByLabel('文件路径')).toHaveText(/\/project-design\/SKILL\.md$/);
   await builtin.getByRole('link', { name: '执行审计', exact: true }).first().click();
   await expect(builtin.getByRole('heading', { name: '执行审计' })).toBeVisible();
   await expect(builtin.getByText('版本一致', { exact: true })).toBeVisible();
@@ -212,7 +212,7 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
   await builtin.getByRole('link', { name: '行为验证流程', exact: true }).click();
   await expect(builtin.getByRole('heading', { name: '独立执行演练' })).toBeVisible();
   await expect(builtin.getByRole('row').filter({ hasText: '独立创作' })).toBeVisible();
-  await builtin.getByRole('button', { name: '关闭project-workflow-bootstrap' }).click();
+  await builtin.getByRole('button', { name: '关闭project-design' }).click();
 
   await page.getByRole('button', { name: 'Skills Project Two', exact: true }).first().click();
   await page.getByTitle('Skills', { exact: true }).click();
@@ -254,7 +254,7 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
   await table.getByRole('button', { name: '删除 Fixture Skill' }).click();
   await page.getByRole('dialog', { name: '删除技能' }).getByRole('button', { name: '删除', exact: true }).click();
   await expect(table.getByRole('button', { name: '查看 Fixture Skill' })).toHaveCount(0);
-  await expect(table.getByRole('button', { name: '删除 project-workflow-bootstrap' })).toHaveCount(0);
+  await expect(table.getByRole('button', { name: '删除 project-design' })).toHaveCount(0);
 
   await table.getByRole('button', { name: '查看 Local fixture', exact: true }).click();
   const local = page.getByRole('dialog', { name: 'Local fixture', exact: true });
