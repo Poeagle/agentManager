@@ -25,6 +25,11 @@ test('renders each native delta before the item completes and keeps one progress
   const path=join(root,`streaming-project-${info.retry}`),logs=join(root,'home/.codex/sessions');mkdirSync(path,{recursive:true});mkdirSync(logs,{recursive:true});writeFileSync(join(logs,`rollout-${native}.jsonl`),JSON.stringify({type:'event_msg',timestamp:new Date(Date.now()-10000).toISOString(),payload:{type:'task_complete',turn_id:'prior',last_agent_message:'等待开始。'}})+'\n');
   const {project}=await(await page.request.post('/api/projects',{data:{name:'逐段流式回归',path}})).json(),{session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:path,mode:'terminal'}})).json();sessionId=session.id;const db=new Database(join(root,'agentmanager.db'));try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,session.id);}finally{db.close();}
   await page.request.put('/api/settings',{data:{settings:{app_theme:'light',statusline_prompted:'true'}}});await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{terminalInstances:[{id:session.id,label:'逐段流式回归'}],activeTerminalId:session.id,explorerInstances:[],hiddenSessionIds:[]}}});
+  await page.route(`**/api/sessions/${session.id}/controls`,async route=>{
+    const response=await route.fetch();
+    await route.fulfill({response,json:{...await response.json(),
+      usage:{window:258400,last:{total_tokens:129200},total:{total_tokens:1850000}}}});
+  });
   await page.route('**/api/sessions/*/conversation/usage-report?*',route=>{
     const query=JSON.parse(new URL(route.request().url()).searchParams.get('query')!);
     if(query.view!=='total'||query.timezone!=='Asia/Shanghai'||!query.from||query.to!==query.from)return route.continue();
@@ -54,7 +59,10 @@ test('renders each native delta before the item completes and keeps one progress
   await expect.soft(chat.locator('.session-chat-quote-action svg:visible')).toHaveCount(0,{timeout:700});
   await expect(chat.getByRole('button',{name:'复制Agent 回复'}).first()).toBeVisible();
   const today=chat.getByLabel('当前 agent 今日用量');
-  await expect(today).toContainText('3.9M Token');
+  const context=chat.getByLabel('当前会话上下文窗口');
+  await expect(context).toHaveText('258.4K (50%)');
+  await expect(today).toContainText('3.9M');
+  await expect(today).not.toContainText(/今日|Token|预估/);
   await expect(today).toContainText('6.50');
   await expect(today).toContainText('58 次');
   await page.screenshot({path:info.outputPath('agent-daily.png')});
@@ -155,6 +163,8 @@ test('renders each native delta before the item completes and keeps one progress
   await page.setViewportSize({ width: 320, height: 844 });
   await expect(remaining.getByText('73%')).toBeInViewport({ratio:1});
   expect(await today.evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
+  await expect(context).toBeInViewport({ratio:1});
+  expect((await today.boundingBox())!.height).toBeLessThanOrEqual(20);
   await chat.locator('.session-chat-composer').screenshot({path:info.outputPath('balance-320.png')});
   await page.setViewportSize({ width: 390, height: 844 });
   const quotaBox=(await remaining.boundingBox())!,usageBox=(await today.boundingBox())!;

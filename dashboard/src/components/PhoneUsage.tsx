@@ -1,7 +1,7 @@
-import { recordedCachePercent } from '../lib/session-metadata';
+import { contextUsedPercent, recordedCachePercent } from '../lib/session-metadata';
 import { Fragment, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { api, type ConversationCostEstimate, type ConversationInterval, type DailyUsageGroup } from '../lib/api';
+import { api, type ConversationControlsData, type ConversationCostEstimate, type ConversationInterval, type DailyUsageGroup } from '../lib/api';
 import { displayTimeZone, formatDisplayTimestamp } from '../lib/display-clock';
 import { dailyBreakdown, useBeijingDay, useDailyUserUsage } from '../lib/use-daily-user-usage';
 import { DAILY_USAGE_QUERY_KEY } from '../lib/websocket';
@@ -159,6 +159,16 @@ function Ranking({title,byQuota,report,query,onClose}:Toggle & {
   return <Dialog title={title} onClose={onClose} className="phone-ranking" maxHeight="80dvh">{body}</Dialog>;
 }
 
+export function PhoneContextUsage({usage}:{usage:ConversationControlsData['usage']}) {
+  if (!usage?.window || usage.window < 0) return null;
+  const percent = contextUsedPercent(usage);
+  const ratio = percent == null ? '—' : percent + '%';
+  return <span className="phone-context-usage" role="group" aria-label="当前会话上下文窗口"
+    title={`上下文窗口 ${usage.window.toLocaleString()}，已用 ${ratio}`}>
+    {tokens(usage.window)} <span style={{color:percent == null ? undefined : usedColor(percent)}}>({ratio})</span>
+  </span>;
+}
+
 export function PhoneAgentUsage({sessionId,userId,nativeId}:{sessionId:string;userId:string;nativeId:string}) {
   const day=useBeijingDay();
   const date=formatDisplayTimestamp(day).slice(0,10);
@@ -170,6 +180,6 @@ export function PhoneAgentUsage({sessionId,userId,nativeId}:{sessionId:string;us
   const usage=isError?null:data?.report?.rows[0]?.usage;
   const empty=!isError && data?.report?.rows.length===0;
   return <div className="phone-agent-usage" aria-label="当前 agent 今日用量" role="group">
-    今日 · <strong>{empty?'0':tokens(total(usage))}</strong> Token · 预估 <b>{empty?'0.00':amountText(usage)||'—'}</b> · <em>{empty?0:usage?.requests??'—'}</em> 次
+    <strong title="Token 用量">{empty?'0':tokens(total(usage))}</strong> · <b title="预估金额">{empty?'0.00':amountText(usage)||'—'}</b> · <em>{empty?0:usage?.requests??'—'}</em> 次
   </div>;
 }

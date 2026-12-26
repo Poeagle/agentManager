@@ -48,7 +48,7 @@ export function usePhoneWorkspace(
     function measure() {
       // Safari can pan the visual viewport without resizing it when moving the caret.
       if (!viewport || viewport.height <= 0 || viewport.width <= 0) return;
-      // Keep pinch zoom native, but track Safari's focus zoom while typing.
+      // Track Safari's focus zoom while typing, but ignore zoom in file previews.
       const editing = document.activeElement?.matches('input,textarea,[contenteditable="true"]');
       if (viewport.scale !== 1 && !editing) return;
       style.setProperty('--phone-width', viewport.width + 'px');
@@ -195,7 +195,13 @@ function bindSwipeBack({ workspace, root, header, home, onBack, settings = false
   const cancel = () => {
     if (drag) settle(false);
   };
+  // Image and file previews live outside the workspace. If a document was
+  // closed while zoomed, let the user pinch back to normal size.
+  const preventChatZoom = (event: Event) => {
+    if (!settings && home?.inert && (viewport?.scale ?? 1) <= 1) event.preventDefault();
+  };
   const start = (event: TouchEvent) => {
+    if (event.touches.length > 1) preventChatZoom(event);
     if (returning || !home || !header || !home.inert) return;
     // A second attempt can arrive before the previous drag has snapped back.
     if (settling.length) clear();
@@ -278,11 +284,13 @@ function bindSwipeBack({ workspace, root, header, home, onBack, settings = false
     lastWidth = root.clientWidth;
   };
   workspace.addEventListener('touchstart', start, { passive: false });
+  workspace.addEventListener('gesturestart', preventChatZoom, { passive: false });
   window.addEventListener('pagehide', clear);
   window.addEventListener('blur', clear);
   window.addEventListener('resize', resize);
   return () => {
     workspace.removeEventListener('touchstart', start);
+    workspace.removeEventListener('gesturestart', preventChatZoom);
     window.removeEventListener('pagehide', clear);
     window.removeEventListener('blur', clear);
     window.removeEventListener('resize', resize);

@@ -1,4 +1,4 @@
-import {PhoneAgentUsage} from './PhoneUsage';
+import {PhoneAgentUsage,PhoneContextUsage} from './PhoneUsage';
 import { phoneTimeSeparators } from '../lib/phone-time';
 import {useTouchPhone} from '../lib/phone-workspace';
 import {ProgramCard} from './ProgramResults';
@@ -38,7 +38,7 @@ import {
 import { ConversationCompactionStatus } from "./ConversationCompactionStatus";
 import { ConversationControls } from "./ConversationControls";
 import { ConversationCacheDropGroup } from "./ConversationCacheDrop";
-import {mergeCacheTimeline,type CacheTimeline,type SessionCacheDrop,type SessionMetadata} from '../lib/session-metadata';
+import {currentUsageUpdate,mergeCacheTimeline,type CacheTimeline,type SessionCacheDrop,type SessionMetadata} from '../lib/session-metadata';
 import { ConversationSessionContext, type ContextEntry } from "./ConversationAutomaticContext";
 import { ConversationCardSummary } from "./ConversationCard";
 import { ConversationQuote } from "./ConversationQuote";
@@ -2701,13 +2701,11 @@ export function SessionConversation({
       />
     );
   const dropsByMessage = new Map<string, SessionCacheDrop[]>();
-  const contextWindow=nativeId?(
-    (latestUsage?.native_id===nativeId?latestUsage.usage.window:null)??
-    (controls?.native_id===nativeId?controls.usage?.window:null)
-  ):null;
+  const savedUsage=controls?.native_id===nativeId?controls.usage:null;
+  const contextUsage=currentUsageUpdate(nativeId,controls,latestUsage)?.usage??savedUsage;
+  const contextWindow=contextUsage?.window??savedUsage?.window;
   const contextTokens=currentMetadata?.summary.latest?.tokens?.total_tokens??
-    (latestUsage?.native_id===nativeId?latestUsage?.usage.last.total_tokens:undefined)??
-    (controls?.native_id===nativeId?controls?.usage?.last.total_tokens:undefined);
+    contextUsage?.last.total_tokens??savedUsage?.last.total_tokens;
   const compactionMessages = new Map(displayed.flatMap(message => message.presentation === 'compaction_summary' && message.timestamp
     ? [[Date.parse(message.timestamp), message.id] as const] : []));
   const visibleIds = new Set(groups.flatMap(group => group.kind === 'progress' ? group.messages.map(message => message.id) : [group.message.id]));
@@ -3505,6 +3503,7 @@ export function SessionConversation({
           </form>
           {touchPhone && !notificationView && active && canRead && <div className="phone-usage-footer">
             <ActiveSessionAccountStatus session={session} phone/>
+            {page?.native_id && page.native_id===nativeId && <PhoneContextUsage usage={contextUsage}/>}
             {page?.native_id && <PhoneAgentUsage sessionId={session.id} nativeId={page.native_id} userId={userId}/>}
           </div>}
           {!touchPhone && (!notificationView||composerOptionsOpen) && agentSupports(session, "controls") &&

@@ -186,7 +186,6 @@
   gap: 4px;
 }
 .workspace-root[data-handset='true'] .workspace-mobile-bar button {
-  font-size: 15px;
   align-items: center;
 }
 .workspace-root[data-handset='true'] .workspace-mobile-bar .phone-return-accessible:not(:focus-visible) {
@@ -206,7 +205,7 @@
   padding-inline: 6px 4px;
   border-inline-start: 1px solid var(--border);
   font-size: 12px;
-  line-height: 18px;
+  line-height: 16px;
   font-variant-numeric: tabular-nums;
   text-align: end;
   white-space: nowrap;
@@ -227,7 +226,7 @@
   white-space: nowrap;
 }
 .workspace-mobile-bar .phone-daily button .phone-token-counts {
-  line-height: 18px;
+  line-height: inherit;
   font-size: 12px;
   color: var(--text-primary);
 }
@@ -305,10 +304,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.phone-usage-footer .phone-account + .phone-agent-usage {
+.phone-context-usage {
+  white-space: nowrap;
+}
+.phone-usage-footer > * + :is(.phone-context-usage, .phone-agent-usage) {
   border-inline-start: 1px solid var(--border);
   padding-inline-start: 5px;
-  max-width: calc(100% - 80px);
 }
 .phone-agent-usage strong {
   color: var(--accent-ink);
@@ -320,13 +321,11 @@
 .phone-agent-usage :is(strong, b, em) {
   font-weight: inherit;
 }
-.phone-agent-usage {
-  flex: none;
+.phone-agent-usage, .phone-context-usage {
   text-align: center;
   color: var(--text-secondary);
   font: 400 11px/18px var(--app-font-family);
   font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
 }
 .workspace-root[data-handset='true'] .session-chat-composer:has(.phone-usage-footer:not(:empty)) {
   padding-bottom: max(2px, calc(env(safe-area-inset-bottom) - 18px));

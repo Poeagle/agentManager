@@ -122,6 +122,32 @@ test('conversation controls share the project toolbar and rich content remains n
     });
     expect(contrast).toBeGreaterThanOrEqual(4.5);
     await mobile.screenshot({path:testInfo.outputPath('chat-night.png'),animations:'disabled'});
+    const webkitGesture = (el: Element) => el.dispatchEvent(new Event('gesturestart',{bubbles:true,cancelable:true}));
+    for (const target of [header, area, editor]) expect(await target.evaluate(webkitGesture)).toBe(false);
+    const scale = () => mobile.evaluate(() => window.visualViewport!.scale);
+    const pinch = async (direction: 'out' | 'in' | 'scroll') => {
+      const fingers = touchScreen(mobile);
+      const steps = direction === 'in' ? [155, 120, 90, 60, 30, 12] : [45, 60, 80, 100, 120];
+      try {
+        if (direction === 'scroll') {
+          await fingers.start([150, 430]);
+          await fingers.move([150, 390]);
+          await fingers.move([150, 355]);
+        }
+        for (const d of steps) {
+          const send = d === steps[0] ? fingers.start : fingers.move;
+          await send([195 - d, 400 - d], [195 + d, 400 + d]);
+        }
+        await fingers.end();
+        await mobile.evaluate(() => new Promise<void>(done =>
+          requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+      } finally { await fingers.detach(); }
+    };
+    await pinch('out');
+    expect(await scale()).toBe(1);
+    await expect(last).toBeInViewport();
+    await pinch('scroll');
+    expect(await scale()).toBe(1);
     const finger=touchScreen(mobile);
     await finger.start([45,box.y+box.height-35]);
     await finger.move([242,box.y+box.height-35]);
@@ -141,6 +167,11 @@ test('conversation controls share the project toolbar and rich content remains n
       await expect(sheet.getByRole('cell',{name:'42',exact:true})).toBeVisible({timeout:12000});
     else await expect(sheet.getByRole('alert')).toContainText('LibreOffice');
     await mobile.screenshot({path:testInfo.outputPath('phone-document.png')});
+    expect(await sheet.evaluate(webkitGesture)).toBe(true);
+    await pinch('out');
+    await expect.poll(scale).toBeGreaterThan(1);
+    await pinch('in');
+    await expect.poll(scale).toBe(1);
     // Match Safari's browser download path in the mobile Chromium context.
     await mobile.evaluate(()=>Object.defineProperty(window,'showSaveFilePicker',{value:undefined,configurable:true}));
     const downloadRequest=mobile.waitForEvent('download',{timeout:4000});
@@ -189,6 +220,8 @@ test('conversation controls share the project toolbar and rich content remains n
     await back.end();
     await back.detach();
     await expect(tabs).toBeVisible({timeout:2500});
+    await expect(mobile.locator('.workspace-root')).toHaveAttribute('data-home','true');
+    expect(await tabs.evaluate(webkitGesture)).toBe(true);
     await mobile.getByRole('list',{name:project.name+'的 agent'}).getByRole('button').first().tap();
     await expect(last).toBeInViewport({timeout:2500});
     await expect.poll(()=>area.evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight),{timeout:2000}).toBeLessThan(2);

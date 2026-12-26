@@ -1187,6 +1187,8 @@ test.describe('mobile workspace', () => {
       await expect(superAgent).toBeHidden({timeout:1500});
       await expect(more).toBeHidden();
       await expect(header.locator('.phone-back')).toBeHidden();
+      expect((await header.boundingBox())!.height).toBeLessThanOrEqual(45);
+      await expect(projects.locator('strong')).toHaveCSS('font-size','14px');
       await expect(header.getByText(/^(项目|agent)$/)).toHaveCount(0);
       for (const button of [projects, agents]) {
         await expect(button).toBeInViewport({ratio:1});
@@ -1389,7 +1391,7 @@ test.describe('mobile workspace', () => {
     const picker=page.getByRole('dialog',{name:'切换项目'});
     await expect(picker).toBeVisible();
     await expect(picker.getByText(/其他账号项目|未归属项目/)).toHaveCount(0);
-    expect((await picker.boundingBox())!.y).toBeCloseTo(52,0);
+    expect((await picker.boundingBox())!.y).toBeCloseTo((await header.boundingBox())!.height-1,0);
     await page.screenshot({path:info.outputPath('navigation.png')});
     const manifestLink = page.locator('link[rel=manifest]');
     const manifest = await (await page.request.get((await manifestLink.getAttribute('href'))!)).json();
@@ -1406,13 +1408,13 @@ test.describe('mobile workspace', () => {
     const dialog = page.getByRole('dialog', { name: '切换 agent' });
     await expect(dialog.getByRole('searchbox')).not.toBeFocused();
     const sheet = (await dialog.boundingBox())!;
-    expect(sheet.y).toBeCloseTo(52,0);
+    expect(sheet.y).toBeCloseTo((await header.boundingBox())!.height-1,0);
     await page.screenshot({ path: info.outputPath('switcher.png') });
     await dialog.getByRole('button', { name: '日志分析', exact: true }).tap();
     await expect(agents).toContainText('日志分析');
     await agents.tap();
     await expect(dialog).toBeVisible();
-    expect((await dialog.boundingBox())!.y).toBeCloseTo(52,0);
+    expect((await dialog.boundingBox())!.y).toBeCloseTo((await header.boundingBox())!.height-1,0);
     await dialog.getByRole('button',{name:'日志分析',exact:true}).tap();
     await projects.tap();
     await picker.getByRole('button',{name:'研发工作台',exact:true}).tap();
@@ -1422,7 +1424,7 @@ test.describe('mobile workspace', () => {
     await page.setViewportSize({width:844,height:390});
     await projects.tap();
     await expect(picker.getByRole('searchbox')).toBeInViewport({ratio:1});
-    expect((await picker.boundingBox())!.y).toBeCloseTo(52,0);
+    expect((await picker.boundingBox())!.y).toBeCloseTo((await header.boundingBox())!.height-1,0);
     await page.screenshot({path:info.outputPath('landscape.png')});
     await page.setViewportSize({width:320, height:640});
     await picker.getByRole('button', {name:'项目列表',exact:true}).tap();

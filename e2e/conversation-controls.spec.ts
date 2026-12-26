@@ -98,6 +98,8 @@ test('model controls use native capabilities and a docked file stays readable wh
     const level = bar.getByRole('combobox',{name:'选择推理强度'});
     const fast = bar.getByRole('button',{name:/Fast/});
     await expect(choose).toHaveValue(modelKey('model-a'),{timeout:5000});
+    const contextUsage = phone.getByLabel('当前会话上下文窗口');
+    await expect(contextUsage).toHaveText('40K (30%)');
     await expect(bar.getByRole('combobox',{name:/环境|发送模式/})).toHaveCount(0);
     const progress = phone.getByRole('region',{name:/进展/}).filter({hasText:'第 1 条进展'});
     const toggle = progress.locator('summary').first();
@@ -134,6 +136,9 @@ test('model controls use native capabilities and a docked file stays readable wh
         right = box.x + box.width;
       }
       expect(await bar.evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
+      await expect(contextUsage).toBeInViewport({ratio:1});
+      const footer=phone.locator('.phone-usage-footer:visible');
+      expect(await footer.evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
       await phone.locator('.session-chat-composer:visible').screenshot({path:testInfo.outputPath('phone-controls-'+width+'.png')});
     }
     await fast.tap();

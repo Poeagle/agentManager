@@ -1,4 +1,4 @@
-import type { ConversationCostEstimate, ConversationInterval } from './api';
+import type { ConversationControlsData, ConversationCostEstimate, ConversationInterval, ConversationUsageUpdate } from './api';
 
 export type StatisticsCoverage = 'complete' | 'pending' | 'partial' | 'unavailable';
 export type StatisticsReason =
@@ -169,6 +169,23 @@ export function totalInputTokens(tokens: Record<string, number | null> | null | 
 
 export function cacheHitColor(percent: number | null): string {
   return percent === null ? 'var(--text-muted)' : `hsl(${Math.round(percent * 1.4)} 60% var(--cache-hit-lightness, 32%))`;
+}
+
+export function currentUsageUpdate(
+  nativeId: string | null | undefined,
+  baseline: ConversationControlsData | undefined,
+  update: ConversationUsageUpdate | null | undefined,
+) {
+  if (!nativeId || !update || update.native_id !== nativeId) return null;
+  const observed = baseline?.native_id === nativeId && baseline.usage_observed_at;
+  return !observed || Date.parse(update.observed_at) >= Date.parse(observed) ? update : null;
+}
+
+export function contextUsedPercent(usage: ConversationControlsData['usage'] | undefined) {
+  const capacity = usage?.window;
+  const used = usage?.last.total_tokens;
+  return capacity != null && capacity > 0 && used != null && used >= 0
+    ? Math.min(100, Math.round(100 * used / capacity)) : null;
 }
 
 export function recordedCachePercent(tokens: Record<string, number | null> | null | undefined): number | null {

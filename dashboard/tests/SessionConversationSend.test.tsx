@@ -1561,6 +1561,31 @@ it.each(['codex','claude'] as const)('shows only the last adjacent scheduled run
   view.unmount();
 });
 
+it.each(['claude','codex'] as const)('shows the current %s phone context separately from daily totals',async cli_type=>{
+  const phone=vi.spyOn(phoneWorkspace,'useTouchPhone').mockReturnValue(true);
+  vi.spyOn(api.agent,'conversationUsageReport').mockResolvedValue({report:{rows:[],next_offset:null}} as Awaited<ReturnType<typeof api.agent.conversationUsageReport>>);
+  const usage={window:200000,last:{total_tokens:50000},total:{total_tokens:3000000}};
+  vi.mocked(api.agent.controls).mockResolvedValue({...controls,usage});
+  const target={...session,created_by_user_id:'local',cli_type,native_session_id:'native'};
+  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+  const view=render(<QueryClientProvider client={client}><SessionConversation session={target} active onRaw={()=>{}}/></QueryClientProvider>);
+  try {
+    const today=await screen.findByLabelText('当前 agent 今日用量');
+    await waitFor(()=>expect(today).toHaveTextContent('0 · 0.00 · 0 次'));
+    const context=await screen.findByLabelText('当前会话上下文窗口');
+    expect(context).toHaveTextContent('200K (25%)');
+    const update=(native_id:string,last:number,window:number|null=200000)=>act(()=>Socket.latest.emit({
+      type:'usage',native_id,observed_at:'2026-12-27T01:00:00Z',usage:{...usage,window,last:{total_tokens:last}},
+    }));
+    update('native',100000);
+    await waitFor(()=>expect(context).toHaveTextContent('200K (50%)'));
+    update('previous',170000);
+    expect(context).toHaveTextContent('200K (50%)');
+    update('native',1000,null);
+    await waitFor(()=>expect(screen.queryByLabelText('当前会话上下文窗口')).toBeNull());
+  } finally {view.unmount();client.clear();phone.mockRestore();}
+});
+
 it.each(['claude','codex'] as const)('opens the %s phone reader on recent messages and defers archived turns',async cli_type=>{
   const phone = vi.spyOn(phoneWorkspace,'useTouchPhone').mockReturnValue(true);
   const client = new QueryClient({defaultOptions:{queries:{retry:false}}});

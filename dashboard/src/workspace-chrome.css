@@ -689,13 +689,17 @@
 
 /* On phones keep the current destinations visible and reveal desktop tools on demand. */
 @media (max-width: 767px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
+  :root { --workspace-mobile-bar-height: 52px; }
+  @media (pointer: coarse) {
+    :root { --workspace-mobile-bar-height: 44px; }
+  }
   .workspace-header {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto auto;
     gap: 0;
     padding: 0 8px;
     height: auto;
-    min-height: 52px;
+    min-height: var(--workspace-mobile-bar-height);
     border-bottom: 1px solid var(--border);
     background: var(--bg-primary);
   }
@@ -708,7 +712,7 @@
     grid-column: 1 / -1;
     align-items: center;
     min-width: 0;
-    height: 52px;
+    height: var(--workspace-mobile-bar-height);
   }
   .workspace-mobile-bar :is(button, .workspace-compact-session-host) {
     display: flex;
@@ -905,7 +909,7 @@
     width: var(--phone-width, 100%);
     height: var(--phone-height, 100dvh);
     align-items: flex-start;
-    padding: calc(52px + env(safe-area-inset-top)) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    padding: calc(var(--workspace-mobile-bar-height) + env(safe-area-inset-top)) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   }
   .agent-picker-sheet[role=dialog] {
     max-height: min(82dvh, 100%) !important;

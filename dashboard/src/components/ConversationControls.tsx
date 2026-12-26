@@ -12,7 +12,7 @@ import {Dialog} from './Dialog';
 import {ConversationDetailsPanel} from './ConversationDetailsPanel';
 import {ConversationContextUsage} from './ConversationContextUsage';
 import {quotaColor} from '../lib/quota-color';
-import {coverageReason,intervalCoverageText,recordedCachePercent,uncachedInputTokens,type SessionMetadata} from '../lib/session-metadata';
+import {contextUsedPercent,currentUsageUpdate,coverageReason,intervalCoverageText,recordedCachePercent,uncachedInputTokens,type SessionMetadata} from '../lib/session-metadata';
 import {ConversationCacheHistory,ConversationUsageHistory} from './ConversationUsageHistory';
 import {formatConversationCost} from './estimated-token-cost';
 
@@ -63,9 +63,9 @@ export function ConversationControls({sessionId,active,phone=false,onSavingChang
     catch(failure){if(!started||action!=='compact'||!onCompact)setError(failure instanceof Error?failure.message:'操作失败，请重试');}
     finally{operationLock.current=false;setOperation(null);}
   }
-  const baseline=query.data,update=liveUsage.data;
+  const baseline=query.data,update=currentUsageUpdate(baseline?.native_id,baseline,liveUsage.data);
   useEffect(()=>{setContextOpen(false);},[sessionId,baseline?.native_id,active]);
-  const data=baseline&&update&&update.native_id===baseline.native_id&&(!baseline.usage_observed_at||Date.parse(update.observed_at)>=Date.parse(baseline.usage_observed_at))
+  const data=baseline&&update
     ?{...baseline,usage:update.usage,usage_observed_at:update.observed_at}:baseline;
   const selected=data?.pending||{model:data?.model||'',effort:data?.effort||'',provider:data?.provider||undefined};
   const modelLabel=(m:ConversationControlsData['models'][number])=>{
@@ -95,7 +95,7 @@ export function ConversationControls({sessionId,active,phone=false,onSavingChang
   const usageRate=cacheRateFromCounters(cumulative?.input_tokens,cumulative?.cached_input_tokens);
   const cacheRate=summary?(recordedRate===null?null:Number(recordedRate.toFixed(1))):usageRate===null?null:Number(usageRate.toFixed(1));
   const cacheColor=cacheRate===null?'var(--text-muted)':quotaColor(cacheRate);
-  const context=usage?.window&&usage.last.total_tokens!=null?Math.min(100,Math.round(100*usage.last.total_tokens/usage.window)):null;
+  const context=contextUsedPercent(usage);
   const currentEnvironment=environments.data?.environments.find(e=>e.id===environments.data?.current);
   const modelEnvironment=(!model?.provider||model.provider===data?.provider)?currentEnvironment:environments.data?.environments.find(e=>e.provider===model?.provider);
   const referenceCredits=modelEnvironment?.auth_mode==='account'?model?.reference_credits:null;

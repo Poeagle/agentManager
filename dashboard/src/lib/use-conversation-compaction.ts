@@ -1,10 +1,10 @@
+import {contextUsedPercent as percent} from './session-metadata';
 import {estimatedServerNow} from './display-clock';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {useQueryClient} from '@tanstack/react-query';
 import {api,type ConversationControlsData} from './api';
 export type NativeCompaction=import('./agents').AgentCompaction;
 export interface CompactionPresentation extends Omit<NativeCompaction,'status'> {status:NativeCompaction['status']|'pending'|'unknown'|'rejected';before:number|null;after:number|null;error?:string}
-const percent=(usage:ConversationControlsData['usage'])=>usage?.window&&usage.last.total_tokens!=null?Math.min(100,Math.round(100*usage.last.total_tokens/usage.window)):null;
 const COMPLETION_MS=3000;
 export function useConversationCompaction(sessionId:string,nativeId:string|null|undefined){
  const client=useQueryClient(),[state,setState]=useState<CompactionPresentation|null>(null),current=useRef(state);current.current=state;
