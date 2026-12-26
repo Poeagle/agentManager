@@ -8,6 +8,7 @@ export interface Signal {
   attention: boolean;
   lock: boolean;
   title: string;
+  unknown?: boolean;
 }
 
 const C = {
@@ -81,11 +82,10 @@ export function signalForSession(session: Session, live?: LiveSessionState, phon
   }
   if (phone && (!session.agent_runtime || session.agent_runtime.state === 'unknown') &&
       !session.agent_runtime?.pending_question_count) {
-    // Mobile overviews don't start a runtime watcher per row. Prefer live
-    // tracker events to the snapshot, and never infer a completed turn.
+    // Prefer tracker events while a visible row waits for a native observation.
     const tracker = live ?? liveFromSession(session);
     return tracker ? sessionSignal(session.status, tracker)
-      : {color:C.grey, pulse:false, attention:false, lock:false, title:'执行状态未知'};
+      : {color:C.grey, pulse:false, attention:false, lock:false, unknown:true, title:'执行状态未知'};
   }
   if ((phone && session.agent_runtime) || agentSupports(session,'runtime') && (session.mode !== 'terminal' || agentNativeId(session))) {
     const label=sessionAgent(session).label;

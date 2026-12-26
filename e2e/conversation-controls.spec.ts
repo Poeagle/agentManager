@@ -33,6 +33,7 @@ async function expectReadableAction(button: Locator, fontSize: number, height: n
 }
 
 test('model controls use native capabilities and a docked file stays readable while feedback is sent',async({page},testInfo)=>{
+ test.slow(); // Exercise the phone and desktop against the same live controls and compaction.
  const root=join(process.cwd(),'.test-data/e2e'),native='019ff001-1212-7212-8212-121212121212',path=join(root,'conversation-controls');mkdirSync(path,{recursive:true});const directory=join(root,'home/.codex/sessions');mkdirSync(directory,{recursive:true});const log=join(directory,`rollout-${native}.jsonl`);
  const record=(type:string,payload:unknown)=>JSON.stringify({timestamp:new Date().toISOString(),type,payload})+'\n';
  writeFileSync(join(path,'REPORT.md'),'# 审查报告\n\n```mermaid\nflowchart TD\n A[接收数据] --> B[事务提交]\n```\n\n'+Array.from({length:100},(_,i)=>`第 ${i+1} 条检查结果：文件可以在右侧阅读。\n\n`).join(''));
@@ -80,6 +81,73 @@ test('model controls use native capabilities and a docked file stays readable wh
   await page.route(`**/api/sessions/${session.id}/environment`,route=>route.fulfill({status:409,json:{error:[
    '目标系统用户无法访问历史附件。','历史附件：'+attachmentPath,'原会话已保留。',
   ].join('\n')}}));
+  // Exercise the same live session on a phone first. The desktop must see the restored choices.
+  const openPhone = async () => {
+    const phone = await page.context().browser()!.newPage({
+      storageState: await page.context().storageState(), isMobile: true, hasTouch: true, viewport: {width:390,height:844},
+    });
+    await phone.goto(testInfo.project.use.baseURL!);
+    await phone.getByRole('button',{name:project.name,exact:true}).tap();
+    await phone.getByRole('button',{name:/会话控制与侧边预览 · 控制验证/}).tap();
+    return phone;
+  };
+  const phone = await openPhone();
+  try {
+    const bar = phone.locator('.session-chat-input-tools:visible');
+    const choose = bar.getByRole('combobox',{name:'选择模型'});
+    const level = bar.getByRole('combobox',{name:'选择推理强度'});
+    const fast = bar.getByRole('button',{name:/Fast/});
+    await expect(choose).toHaveValue(modelKey('model-a'),{timeout:5000});
+    await expect(bar.getByRole('combobox',{name:/环境|发送模式/})).toHaveCount(0);
+    const progress = phone.getByRole('region',{name:/进展/}).filter({hasText:'第 1 条进展'});
+    const toggle = progress.locator('summary').first();
+    if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.tap();
+    const steps = progress.locator('.session-chat-progress-entry');
+    await expect(steps).toHaveCount(3);
+    await expect(steps.first().getByRole('img',{name:'进展序号 1'})).toBeVisible({timeout:1200});
+    const line = await steps.first().evaluate(el => getComputedStyle(el, '::before').height);
+    expect(parseFloat(line)).toBeGreaterThan(10);
+    await phone.screenshot({path:testInfo.outputPath('phone-progress.png')});
+    const draft = phone.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
+    await draft.fill('保留此草稿');
+    await phone.route(`**/api/sessions/${session.id}/controls`,route=>route.request().method()==='PUT'
+      ? route.fulfill({status:409,json:{error:'当前模型暂不可用'}}) : route.continue());
+    await fast.tap();
+    const failure = phone.getByRole('alert').filter({hasText:'当前模型暂不可用'});
+    await expect(failure).toBeInViewport({ratio:1,timeout:2500});
+    await failure.getByRole('button',{name:'关闭'}).tap();
+    await phone.unroute(`**/api/sessions/${session.id}/controls`);
+    await expect(fast).toHaveAttribute('aria-pressed','false');
+    await fast.tap();
+    await expect(fast).toHaveAttribute('aria-pressed','true');
+    expect(tier).toBe('priority');
+    for (const width of [320,390]) {
+      await phone.setViewportSize({width,height:844});
+      const buttons = [bar.locator('.session-chat-attach'), choose, fast, level, bar.getByRole('button',{name:'发送消息'})];
+      let right = 0;
+      for (const button of buttons) {
+        await expect(button).toBeInViewport({ratio:1});
+        const box = (await button.boundingBox())!;
+        expect(box.x).toBeGreaterThanOrEqual(right-1);
+        expect(box.width).toBeGreaterThanOrEqual(44);
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        right = box.x + box.width;
+      }
+      expect(await bar.evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
+      await phone.locator('.session-chat-composer:visible').screenshot({path:testInfo.outputPath('phone-controls-'+width+'.png')});
+    }
+    await fast.tap();
+    await expect(fast).toHaveAttribute('aria-pressed','false');
+    await choose.selectOption(modelKey('model-b'));
+    await expect(level).toHaveValue('low');
+    await expect(fast).toHaveCount(0);
+    await level.selectOption('medium');
+    await expect.poll(()=>[model,effort,tier]).toEqual(['model-b','medium','default']);
+    await expect(draft).toHaveText('保留此草稿');
+    await choose.selectOption(modelKey('model-a'));
+    await expect(level).toHaveValue('high');
+    expect(inputs).toHaveLength(0);
+  } finally { await phone.close(); }
   await page.goto('/');const modelSelect=page.getByRole('combobox',{name:'选择模型'}),strength=page.getByRole('combobox',{name:'选择推理强度'}),input=page.getByRole('textbox',{name:'发送给当前 Agent 的消息'});await expect(modelSelect).toHaveValue(modelKey('model-a'));await expect(page.getByText('Context 40K | 30%',{exact:true})).toBeVisible();await expect(page.getByLabel('Weekly remaining 75%')).toHaveCount(0);
   await modelSelect.hover();
   await expect(page.getByRole('tooltip')).toContainText('当前可用上下文40,000 tokens');
@@ -175,13 +243,27 @@ test('model controls use native capabilities and a docked file stays readable wh
   await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
   await page.setViewportSize({ width: 1280, height: 720 });
   await cancelQueue.click();await expect(page.getByText('撤回这条消息',{exact:true})).toHaveCount(0);expect(queued.map(q=>q.input[0].text)).toEqual(['排队消息一','排队消息二']);
-  await page.reload();await expect(page.getByText('排队中',{exact:true})).toHaveCount(2);await expect(page.getByText('Compacting context',{exact:true})).toBeVisible();await page.screenshot({path:testInfo.outputPath('messages-queued-during-compaction.png')});compacting=false;
+  await page.reload();await expect(page.getByText('排队中',{exact:true})).toHaveCount(2);await expect(page.getByText('Compacting context',{exact:true})).toBeVisible();await page.screenshot({path:testInfo.outputPath('messages-queued-during-compaction.png')});
+  const monitor = await openPhone();
+  const compressing = monitor.getByText('正在压缩上下文',{exact:true});
+  await expect(compressing).toBeVisible({timeout:5000});
+  await monitor.screenshot({path:testInfo.outputPath('phone-compact.png')});
+  await monitor.setViewportSize({width:320,height:640});
+  const compactBar=monitor.locator('.session-chat-input-tools:visible');
+  await expect(compactBar.getByRole('button',{name:'发送消息'})).toBeInViewport({ratio:1});
+  const strengthBox=(await compactBar.getByRole('combobox',{name:'选择推理强度'}).boundingBox())!;
+  const stopBox=(await compactBar.getByRole('button',{name:'停止当前执行'}).boundingBox())!;
+  expect(strengthBox.x+strengthBox.width).toBeLessThanOrEqual(stopBox.x+1);
+  compacting=false;
   const compactUsage={total_tokens:2400,input_tokens:2000,cached_input_tokens:1900,output_tokens:400,reasoning_output_tokens:200};
   appendFileSync(log,record('compacted',{message:'COMPACTION_PRIVATE_SUMMARY'})+
     record('token_usage_record',{turn_id:'compact-turn',response_id:'compact-response',usage:compactUsage})+
     record('event_msg',{type:'token_count',info:{total_token_usage:{total_tokens:500000},last_token_usage:compactUsage,model_context_window:40000}}));
   for(const client of wss.clients){client.send(JSON.stringify({method:'thread/tokenUsage/updated',params:{threadId:native,turnId:'compact-turn',tokenUsage:{last:{totalTokens:2400,inputTokens:2000,cachedInputTokens:1900,outputTokens:400,reasoningOutputTokens:200},total:{totalTokens:500000},modelContextWindow:40000}}}));client.send(JSON.stringify({method:'item/completed',params:{threadId:native,turnId:'compact-turn',item:{id:'compact-item',type:'contextCompaction'}}}));client.send(JSON.stringify({method:'thread/status/changed',params:{threadId:native,status:{type:'idle'}}}));}
   await expect(page.getByText('Context compaction complete',{exact:true})).toBeVisible();await expect(page.getByText('Context 40K | 6%',{exact:true})).toBeVisible();await page.screenshot({path:testInfo.outputPath('compaction-completed.png')});
+  await expect(compressing).toBeHidden();
+  await expect(monitor.getByText('Context compaction complete',{exact:true})).toBeHidden();
+  await monitor.close();
   const drain=[...queued];queued=[];for(const [index,q] of drain.entries()){inputs.push(q);for(const client of wss.clients){client.send(JSON.stringify({method:'turn/started',params:{threadId:native,turn:{id:`queue-turn-${index}`,status:'inProgress'}}}));client.send(JSON.stringify({method:'item/completed',params:{threadId:native,turnId:`queue-turn-${index}`,item:{id:`queue-user-${index}`,type:'userMessage',clientId:q.clientUserMessageId,content:q.input}}}));client.send(JSON.stringify({method:'turn/completed',params:{threadId:native,turn:{id:`queue-turn-${index}`,status:'completed'}}}));client.send(JSON.stringify({method:'thread/queue/changed',params:{threadId:native}}));}}await expect(page.getByText('排队中',{exact:true})).toHaveCount(0);for(const text of ['排队消息一','排队消息二'])await expect(page.getByText(text,{exact:true})).toHaveCount(1);
 
 

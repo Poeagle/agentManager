@@ -288,6 +288,7 @@ export function SessionConversation({
   const inputStorageKey=waitingInputKey(userId,session.id,agentNativeId(session));
   const notificationView=presentation==="notification";
   const [composerOptionsOpen,setComposerOptionsOpen]=useState(false);
+  const [savingPhoneModel, setSavingPhoneModel] = useState(false);
   const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(null);
   const [messages, setMessages] = useState<TimelineMessage[]>([]);
   const [autoRetries, setAutoRetries] = useState<
@@ -2260,6 +2261,8 @@ export function SessionConversation({
   const progressTimingVisible=busy&&!reconnectable&&!ended&&!waiting&&!activeError&&!compaction.state&&(!!pendingGroupId||tail?.kind==='progress');
   const showStatistics = !notificationView && !touchPhone;
   const showComposerTiming = progressTimingVisible && showStatistics;
+  // A guarded send already shows its own progress and cancellation action.
+  const showPhoneCompaction = touchPhone && compaction.running && sendGuard.transition?.kind !== 'compact';
   const hideFooterExecutionStatus=liveState==='connected'&&!reconnectable&&!compaction.state&&
     (showLiveProgress||progressTimingVisible)&&!showComposerTiming;
   const requestCount = (activities: ConversationActivity[]) => new Set(activities.flatMap(item => item.request_message_id ? [item.request_message_id] : [])).size;
@@ -3165,10 +3168,10 @@ export function SessionConversation({
         {storageError&&<p role="alert" className="session-chat-error">{storageError}</p>}
 
         <footer className="session-chat-composer">
-          <div className="session-chat-status" role="status" hidden={(notificationView||touchPhone&&!waiting&&!pausedForMemory&&!activeError&&!sendStatus&&!pendingQuestion)&&liveState==='connected'&&!ended&&!reconnectable&&(!compaction.state||touchPhone&&!compaction.state.error)}>
+          <div className="session-chat-status" role="status" hidden={(notificationView||touchPhone&&!waiting&&!pausedForMemory&&!activeError&&!sendStatus&&!pendingQuestion)&&liveState==='connected'&&!ended&&!reconnectable&&(!compaction.state||touchPhone&&!showPhoneCompaction&&!compaction.state.error)}>
             {!touchPhone&&sendGuard.transition&&sendGuard.notice}
             <div className="session-chat-execution-status" hidden={hideFooterExecutionStatus}>
-            {!showComposerTiming && <span
+            {!showComposerTiming && !showPhoneCompaction && <span
               className={`session-chat-connection ${liveState}`}
               data-attention={!!pendingQuestion || waiting}
               aria-hidden="true"
@@ -3180,7 +3183,12 @@ export function SessionConversation({
                   : 'Duration of the most recently completed tool step'}>Step {formatElapsedEnglish(stepDuration)}</time>}
                 <span>{progressPhase}: <time>{phaseSeconds === null ? '—' : `${phaseSeconds}s`}</time></span>
               </div>
-            ) : pausedForMemory ? <span>内存压力过高，会话已暂停</span> : compaction.state ? (
+            ) : pausedForMemory ? <span>内存压力过高，会话已暂停</span> : showPhoneCompaction ? (
+              <span className="conversation-compaction-status" data-state="running">
+                <Loader2 size={13} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                正在压缩上下文
+              </span>
+            ) : compaction.state ? (
               <ConversationCompactionStatus
                 state={compaction.state}
                 now={now}
@@ -3232,7 +3240,7 @@ export function SessionConversation({
             )}
             </div>
             {!notificationView && sendStatus}
-            {observingStream && liveState === "connected" && (
+            {observingStream && !showPhoneCompaction && liveState === "connected" && (
               <span className="session-chat-live-label" data-state="connected" title="Event stream connected"><span>{touchPhone ? '已连接' : 'Event stream connected'}</span></span>
             )}
             {observingStream && liveState === "connecting" && (
@@ -3366,11 +3374,17 @@ export function SessionConversation({
             </div>
           )}
           {questionActive&&stopButton}
+          {touchPhone && !notificationView && canSend && active && page?.session_active && page.native_id &&
+            agentSupports(session, "controls") && <ConversationControls
+              key={session.id} phone active toolbarTarget={toolbarTarget} sessionId={session.id} onSavingChange={setSavingPhoneModel}
+              blocked={bindingPending || sending || resuming || sendGuard.blocking || !!stoppingTurn}
+              compacting={compaction.running}
+            />}
           <form
             hidden={questionActive}
             onSubmit={(event) => {
               event.preventDefault();
-              submitDraft?.();
+              if (!savingPhoneModel) submitDraft?.();
             }}
             onDragOver={(event) => {
               if (Array.from(event.dataTransfer.types).includes("Files")) {
@@ -3417,6 +3431,7 @@ export function SessionConversation({
             <div className="session-chat-input-tools">
               {touchPhone && canAttach && canWrite && !childAgent && <ConversationAttachmentPicker
                 accept="image/*" disabled={!canUploadDraft || !canEditDraft} onFiles={attachments.enqueue} />}
+              {touchPhone && !notificationView && <div className="phone-model-slot" ref={setToolbarTarget}/>}
               {!touchPhone && !notificationView && <button type="button" className="conversation-mobile-toggle"
                 aria-expanded={composerOptionsOpen} onClick={() => setComposerOptionsOpen(value => !value)}>
                 {batchMode ? '批量发送' : '发送选项'}<ChevronDown size={14} />
@@ -3451,7 +3466,7 @@ export function SessionConversation({
                 {!questionActive&&stopButton}
                 <ConversationSendButton label={batchMode?'加入批量':'发送消息'}
                   title={batchMode?undefined:childSendHint} pending={sending || sendGuard.checking}
-                  disabled={sending || (resuming && !batchMode) || attachments.uploading || attachments.failed ||
+                  disabled={savingPhoneModel || sending || (resuming && !batchMode) || attachments.uploading || attachments.failed ||
                     (!draft.trim() && !attachments.items.length) || !page?.session_active || !canEditDraft || (!batchMode && !canSend)}
                 />
               </div>

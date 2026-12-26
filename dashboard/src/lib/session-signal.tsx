@@ -25,7 +25,7 @@ export function LiveSessionSignalDot({
     : signalForSession(session, live, phone);
   if (phone && signal) return <span className="phone-signal">
     <SessionSignalDot signal={signal} size={size} />
-    <span aria-hidden="true">{signal.title}</span>
+    {!signal.unknown && <span aria-hidden="true">{signal.title}</span>}
   </span>;
   return <SessionSignalDot signal={signal} active={active} size={size} />;
 }
