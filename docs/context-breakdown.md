@@ -13,3 +13,9 @@ GET /api/sessions/:id/context-breakdown 使用与会话读取一致的授权，�
 原生用量事件与原生线程读取能力见 [OpenAI App Server 文档](https://learn.chatgpt.com/docs/app-server)。分类重建根据本项目实际 JSONL 读取路径实现，未知部分保持未知。
 
 底部 Context 指示器以 `Context 475K | 35%` 展示模型上下文窗口容量与最近一次请求的占用比例，随实时用量更新。窗口容量仅在 Context 中展示；状态栏保留 Tokens 的 Total、Input、Cache、Reasoning、Output 累计耗用计数，缺失项不显示，已知的零值正常显示。累计及本次 Token 明细仍在会话详情中查看。窗口或本次总量未知时不显示占用指示器。
+
+## 简要压缩后首条输入的离线诊断
+
+在仓库根目录完成服务端构建后，对获准读取的本机 Codex 日志执行 `node server/dist/services/agents/codex/first-request-cli.js <rollout.jsonl> [账号根目录]`。根目录默认取 `CODEX_HOME` 或 `~/.codex`。仅接受 `sessions` 或 `archived_sessions` 内的日志。首条诊断读取开头最多 64 MiB，遇到继承历史、首条回执缺失或边界不完整时退出并报告原因。
+
+`usage.last.input_tokens` 是首条原生输入量。`summary` 中的历史前缀包括节选、归档提示和需求分隔符。项目规则和运行环境计入注入，后续助手输出和工具结果排除。历史前缀占比用该项估算值除以首条原生输入量。`visible_tokens` 是各来源估算之和，`unattributed_tokens` 保留原生输入减去该和的有符号差额。已安装 tiktoken 且本地缓存可用时采用 `o200k_base`，否则输出 `tokenizer_unavailable` 警告并按字符估算。界面继续展示最近请求。

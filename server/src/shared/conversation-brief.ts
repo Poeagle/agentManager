@@ -42,6 +42,8 @@ const GUIDED_END = `${CLOSE}\n\n${CONVERSATION_HISTORY_HINT}${REQUEST}`;
 const PREVIOUS_GUIDED_END = `${CLOSE}\n\n查更早对话时用 platform_api.invoke_tool 调用 history.search。${REQUEST}`;
 const DIRECT_TOOL_END = `${CLOSE}\n\n如需查看更早的对话，请调用平台 MCP 的 \`history\` 工具。${REQUEST}`;
 const LEGACY_END = CLOSE + REQUEST;
+export {START as BRIEF_START};
+export const BRIEF_ENDINGS = [GUIDED_END, PREVIOUS_GUIDED_END, DIRECT_TOOL_END, LEGACY_END] as const;
 const MAX_CONTEXT_BYTES = 32 * 1024;
 const MAX_INPUT_BYTES = 64 * 1024;
 const MAX_HISTORY_ATTEMPTS = 3;
@@ -67,7 +69,7 @@ export function parseBriefContext(text: string): {context: BriefContext; input: 
   if (!text.startsWith(START)) return null;
   const end = text.indexOf(CLOSE, START.length);
   if (end < 0 || bytes(text.slice(0, end)) > MAX_CONTEXT_BYTES) return null;
-  const ending = [GUIDED_END, PREVIOUS_GUIDED_END, DIRECT_TOOL_END, LEGACY_END].find(candidate => text.startsWith(candidate, end));
+  const ending = BRIEF_ENDINGS.find(candidate => text.startsWith(candidate, end));
   if (!ending) return null;
   try {
     const value: unknown = JSON.parse(text.slice(START.length, end));
