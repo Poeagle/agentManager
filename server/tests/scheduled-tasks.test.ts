@@ -146,6 +146,28 @@ describe('scheduled task API', () => {
     expect(list.json().tasks[0].latest_run).toMatchObject({id:'run',status:'queued',state:'completed'});
   });
 
+  it.each(['claude','codex'])('keeps a routine %s run local when both analysis and channel delivery are disabled', async agent => {
+    const db=getDb();
+    const task=await program({analyze:'never',source:`print('{"trigger_agent":true,"notify":true,"summary":"routine report"}')`},agent);
+    manager.getSession.mockImplementation(id=>db.prepare('SELECT * FROM sessions WHERE id=?').get(id));
+    db.prepare("INSERT INTO platform_ai_channels(id,name,kind,enabled) VALUES ('demo','通知','webhook',1)").run();
+    db.prepare("INSERT INTO platform_ai_bindings(id,channel_id,external_user_id,user_id) VALUES('binding','demo','external',?)").run(ownerId);
+    db.prepare("INSERT INTO platform_ai_conversations(id,user_id,channel_id,external_chat_id,external_user_id,title) VALUES('chat',?,'demo','one','external','日报')").run(ownerId);
+    const {saveProjectNotification}=await import('../src/services/platform-ai/project-notifications.js');
+    saveProjectNotification(ownerId,{project_id:'project-1',recipient_id:'chat:chat',enabled:true,on_complete:true,on_input:true});
+    const notification={site:'never',channel:'never',content:'result'};
+    const updated = await task.request('', 'PATCH', {notification});
+    expect(updated.json().task).toMatchObject({notification,program:{analyze:'never'}});
+    const submit=vi.spyOn(getAgent(agent).input,'submit').mockResolvedValue(true);
+    const receipt=await task.run();
+    expect(receipt.status).toBe('success');
+    expect((await task.request('/runs')).json().runs[0]).toMatchObject({notice_reason:'渠道通知已关闭',deliveries:[]});
+    expect(await task.feed()).toMatchObject([{id:receipt.runId,result:{summary:'routine report'}}]);
+    expect(db.prepare('SELECT id FROM platform_ai_outbox').all()).toEqual([]);
+    expect(db.prepare("SELECT id FROM platform_ai_messages WHERE role='user'").all()).toEqual([]);
+    expect(submit).not.toHaveBeenCalled();
+  });
+
   it.each(['signal','always','alerts','smart','custom'] as const)('applies independent %s notices to real program output and retries only delivery',async channel=>{
     const db=getDb();
     const {base,run,request}=await program({source:"print('{\"notify\":true,\"summary\":\"private report\"}')"});

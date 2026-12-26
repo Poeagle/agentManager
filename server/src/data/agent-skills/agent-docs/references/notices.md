@@ -6,4 +6,6 @@ PUT /api/platform-ai/project-notifications 原子替换所选范围。要求本�
 
 scheduled_tasks.create 和 update 在 task 顶层传 notification。用 PATCH /api/scheduled-tasks/:id 修改时一次传完整 notification，省略则保持不变。例如 `{"site":"never","channel":"custom","condition":"发现新增风险","content":"status","recipient_ids":["chat:C"]}`。site 选 never、alerts（含恢复）、always。channel 另支持 smart、custom（必填 condition）和 signal（程序最终输出布尔 notify 为 true）。content 选 result、summary（AI）、status。smart、custom 和摘要会调用接收会话评估。省略 recipient_ids 跟随有效完成通知，指定时仅可缩小范围。渠道 AI 提示词只回当前外部会话。旧配置未更新时保留原行为。
 
+例行程序只留执行记录时，程序配置选 `analyze:"never"`（交给 AI 分析 → 不自动调用），通知配置传 `{"site":"never","channel":"never","content":"result"}`。两项独立。程序输出 trigger_agent 或 notify 也不会覆盖关闭选项。站内通知可单独开启。后续对话仅按需用任务和运行编号查结果。提示词任务本身需要 agent 执行，关闭渠道通知只停止结果外发和渠道协调。
+
 scheduled_tasks.runs 核对 execution、notice_reason 和 delivery_details。sent 只确认渠道发送成功。已确认失败可 POST /api/scheduled-tasks/:id/deliveries/:delivery/retry，使用 delivery_details 的 id。不得重跑原任务来重发通知。
