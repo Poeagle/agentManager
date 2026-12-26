@@ -4473,6 +4473,7 @@ it.each(['claude','codex'])('pages live work and discards earlier %s observation
   grant('q',true);
   tab('reading',reader,'p',agent);
   for(let i=0;i<101;i++)tab('running-'+i,reader,'q',agent);
+  if(agent==='codex')getDb().prepare("UPDATE sessions SET agent_environment_id='native' WHERE created_by_user_id=? AND project_id='q'").run(reader);
   let revoke=false;
   vi.spyOn(getAgent(agent).runtime,'read').mockImplementation(async context=>{
     if(revoke && context.session.id==='running-99')grant('q',false);
@@ -4485,7 +4486,9 @@ it.each(['claude','codex'])('pages live work and discards earlier %s observation
     const sql=vi.spyOn(getDb(),'prepare');
     const first=await read();
     const scans=sql.mock.calls.filter(([query])=>String(query).includes('SELECT s.*,p.path AS project_path FROM sessions s LEFT JOIN projects'));
+    const environments=sql.mock.calls.filter(([query])=>String(query).includes('SELECT * FROM agent_environments WHERE id=?'));
     sql.mockRestore();
+    expect(environments.length).toBeLessThan(20);
     expect(scans.length).toBeLessThanOrEqual(2);
     expect(first).toMatchObject({running_count:100,checked_count:100,next_cursor:expect.any(String)});
     expect(await read(String(first.next_cursor))).toMatchObject({running_count:1,next_cursor:null,projects:[{id:'q',agents:[{tab_id:'running-100'}]}]});

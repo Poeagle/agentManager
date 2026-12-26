@@ -9,7 +9,7 @@ import type {
   AgentManagementState,
   AgentProviderState,
 } from './types.js';
-import { findExecutable, firstVersion, runCli } from './management-cli.js';
+import { findExecutable, probeCliVersion } from './management-cli.js';
 import { managedLaunchCommand, readAgentManagement, updateAgentManagement } from './management-store.js';
 
 interface CommonManagementOptions {
@@ -41,7 +41,7 @@ export function commonManagement(options: CommonManagementOptions): AgentManagem
   };
   const inspect = async (force = false): Promise<AgentManagementState> => {
     const executable = await findExecutable(options.executable);
-    const versionResult = executable ? await runCli(executable, options.versionArgs) : null;
+    const versionResult = executable ? await probeCliVersion(executable, options.versionArgs, force) : null;
     const stored = readAgentManagement(options.descriptor.id);
     const defaults = (options.defaultFields || []).map(field => ({
       ...field,
@@ -74,7 +74,7 @@ export function commonManagement(options: CommonManagementOptions): AgentManagem
       installation: {
         status: !executable ? 'unavailable' : requirement ? 'warning' : versionResult?.ok ? 'ready' : 'error',
         executable,
-        version: versionResult ? firstVersion(`${versionResult.stdout}\n${versionResult.stderr}`) : null,
+        version: versionResult?.version ?? null,
         latestVersion: null,
         updateAvailable: false,
         installCommand: options.installCommand,

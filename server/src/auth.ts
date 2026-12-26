@@ -788,7 +788,13 @@ export function sessionToolAccessLookup(ids?:readonly string[]) {
     const level = access(sessionId,row);
     return !!level && sessionAccessRank[level]>=sessionAccessRank[required];
   };
-  return Object.assign(canUse,{session:(id:string)=>page.get(id)});
+  const retired=new Map<string,boolean>();
+  const isRetired=(id:string|null|undefined)=>{
+    if(!id)return false;
+    if(!retired.has(id))retired.set(id,isRetiredEnvironment(id));
+    return retired.get(id)!;
+  };
+  return Object.assign(canUse,{session:(id:string)=>page.get(id),isRetired});
 }
 
 export function userCanUseSessionTool(userId: string, sessionId: string, cliType: string, toolMode: 'session' | 'terminal',required:SessionAccessLevel='read'): boolean {

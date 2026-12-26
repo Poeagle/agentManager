@@ -19,9 +19,20 @@ export async function environmentUsage(id:string):Promise<{tabs:EnvironmentTab[]
   // Inspect the current socket without starting an engine during its own upgrade.
   const engine=await engineForEnvironment(id,{history:true});
   await runInCodexEngine(engine,()=>withCodexConnection(async request=>{
-   for(const tab of bound){
-    try{const result=await request('thread/read',{threadId:tab.native_id});tab.busy=result.thread?.status?.type==='active';tab.model=result.thread?.model||null;}catch{tab.busy=null;}
+   // The socket multiplexes by request ID. Preserve tab order and let a
+   // failed or malformed reply block mutation without losing other results.
+   let next=0;
+   async function inspect(){
+    while(next<bound.length){
+     const tab=bound[next++];
+     try{
+      const {thread}=await request('thread/read',{threadId:tab.native_id});
+      tab.busy=thread?.status?.type ? thread.status.type==='active' : null;
+      tab.model=thread?.model||null;
+     }catch{tab.busy=null;}
+    }
    }
+   await Promise.all(Array.from({length:Math.min(8,bound.length)},inspect));
   }));
  }catch{/* Unknown execution state blocks mutation but never hides occupying tabs. */}
  return {tabs,busy:tabs.some(tab=>tab.busy===true),verified:tabs.every(tab=>tab.busy!==null)};

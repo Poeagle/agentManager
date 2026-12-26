@@ -16,7 +16,7 @@ import {
   startNativeCodexEngineRecovery,
   stopNativeCodexEngine,
 } from '../src/services/agents/codex/native-engine.js';
-import { resolveUnixSocketPath, terminateDetachedProcess } from '../src/services/agents/codex/process-lifecycle.js';
+import { matchesEngineProcess, resolveUnixSocketPath, terminateDetachedProcess } from '../src/services/agents/codex/process-lifecycle.js';
 import { configuredCodexEngines } from '../src/services/agents/codex/engine-context.js';
 import { codexManagement, restoreManagedCodexProviders } from '../src/services/agents/codex/management.js';
 import { managedCodexSocket } from '../src/services/agents/codex/provider-config.js';
@@ -38,6 +38,18 @@ describe('AgentManager-managed Codex Engines', () => {
   let enginePids: number[] = [];
   let stopRecovery: (() => Promise<void>) | undefined;
   const priorTakeover = config.takeoverCodexLaunchAgents;
+
+  it.runIf(process.platform==='linux')('validates the command, provider and socket before reusing a process observation',async()=>{
+    const child=spawn(process.execPath,['-e','setTimeout(()=>{},10000)','app-server','--listen','unix:///fixture.sock','model_provider="test"'],{stdio:'ignore'});
+    const exited=new Promise<void>(resolve=>child.once('close',()=>resolve()));
+    try{
+      await vi.waitFor(()=>expect(matchesEngineProcess(child.pid,'/fixture.sock','test')).toBe(true));
+      expect(matchesEngineProcess(child.pid,'/other.sock','test')).toBe(false);
+      expect(matchesEngineProcess(child.pid,'/fixture.sock','other')).toBe(false);
+      expect(matchesEngineProcess(process.pid,'/fixture.sock')).toBe(false);
+    }finally{child.kill();await exited;}
+    expect(matchesEngineProcess(child.pid,'/fixture.sock')).toBe(false);
+  });
 
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'codex-native-engine-'));

@@ -10,6 +10,7 @@ import { agentRoutes } from '../src/routes/agent.js';
 import { registerAgent } from '../src/services/agents/index.js';
 import { capabilities, type AgentDefinition, type AgentManagementPort, type AgentProviderState } from '../src/services/agents/types.js';
 import { createTestDatabase } from './helpers/database.js';
+import * as cli from '../src/services/agents/management-cli.js';
 import { commonManagement } from '../src/services/agents/management-common.js';
 import { getDb } from '../src/db/index.js';
 
@@ -121,6 +122,18 @@ describe('agent management routes', () => {
   afterEach(async () => {
     await app?.close(); unregister?.(); database?.cleanup(); rmSync(root, { recursive: true, force: true });
     vi.unstubAllEnvs();
+  });
+
+  it('shares concurrent version checks and bypasses the cached result when forced',async()=>{
+    const marker=join(root,'seen');
+    const script=`require('fs').appendFileSync(${JSON.stringify(marker)},'x');console.log('version 1.2.3')`;
+    const inspect=(force=false)=>cli.probeCliVersion(process.execPath,['-e',script],force);
+    const versions=await Promise.all([inspect(),inspect()]);
+    expect(versions).toEqual([{ok:true,version:'1.2.3'},{ok:true,version:'1.2.3'}]);
+    await inspect();
+    expect(readFileSync(marker,'utf8')).toBe('x');
+    await inspect(true);
+    expect(readFileSync(marker,'utf8')).toBe('xx');
   });
 
   it('returns the bundled official model catalog without configured Provider models', async () => {

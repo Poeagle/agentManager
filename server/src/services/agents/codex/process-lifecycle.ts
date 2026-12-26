@@ -1,5 +1,5 @@
 import { spawnSync } from 'child_process';
-import { existsSync, realpathSync, readFileSync } from 'fs';
+import { existsSync, realpathSync, readFileSync, statSync } from 'fs';
 import WebSocket from 'ws';
 
 // A detached process still belongs to its parent's systemd service cgroup.
@@ -42,6 +42,20 @@ export function resolveUnixSocketPath(path: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** A hint for read-only inspection. Never use a remembered PID for
+ * signalling or adoption. Reject stale PID reuse and other users' processes. */
+export function matchesEngineProcess(pid:number|undefined,socket:string,provider?:string) {
+  if(process.platform!=='linux'||!pid||!Number.isSafeInteger(pid)||pid<=0)return false;
+  try{
+    const path='/proc/'+pid;
+    if(statSync(path).uid!==process.getuid?.())return false;
+    const args=readFileSync(path+'/cmdline','utf8').split('\0');
+    const listen=args.indexOf('--listen');
+    if(!args.includes('app-server')||listen<0||args[listen+1]!=='unix://'+socket)return false;
+    return !provider||args.some(arg=>arg.includes('model_providers.'+provider+'.')||arg==='model_provider="'+provider+'"');
+  }catch{return false;}
 }
 
 export function processAlive(pid: number): boolean {

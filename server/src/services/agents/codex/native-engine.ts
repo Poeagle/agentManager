@@ -10,7 +10,7 @@ import { getDb } from '../../../db/index.js';
 import { deriveAgentSecret, openAgentSecret } from '../management-store.js';
 import { codexXaiBridgeLaunchArgs, isXaiResponsesHost } from './xai-responses.js';
 import { nativeEngineConfig } from './native-engine-config.js';
-import { durableProcessCommand, resolveUnixSocketPath, terminateDetachedProcess } from './process-lifecycle.js';
+import { durableProcessCommand, matchesEngineProcess, resolveUnixSocketPath, terminateDetachedProcess } from './process-lifecycle.js';
 
 export interface NativeCodexEngineState {
   socket: string;
@@ -203,10 +203,17 @@ function stateFromProcess(pid: number | null, metadata: EngineMetadata | null): 
   };
 }
 
+let lastInspectedPid:number|undefined;
 export async function inspectNativeCodexEngine(): Promise<NativeCodexEngineState> {
   const socket = nativeCodexEngineSocket();
   const probe = await probeCodexEngineSocket(socket);
-  if (probe === 'ready') return stateFromProcess(processPidForSocket(socket) || socketPid(socket), readMetadata());
+  if (probe === 'ready') {
+    const metadata=readMetadata();
+    const hint=metadata?.socket===socket?metadata.pid:lastInspectedPid;
+    const pid=matchesEngineProcess(hint,socket)?hint!:processPidForSocket(socket)||socketPid(socket);
+    lastInspectedPid=pid??undefined;
+    return stateFromProcess(pid,metadata);
+  }
   const pid = processPidForSocket(socket);
   if (!config.isDev && config.takeoverCodexLaunchAgents && launchAgentLoaded(legacyNativeLabel)) {
     return {

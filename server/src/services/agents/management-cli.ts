@@ -1,5 +1,5 @@
 import { execFile } from 'child_process';
-import { access } from 'fs/promises';
+import { access, stat } from 'fs/promises';
 import { constants } from 'fs';
 import { delimiter, isAbsolute, join } from 'path';
 
@@ -55,6 +55,24 @@ export function runCli(
       });
     });
   });
+}
+
+type CliVersion={ok:boolean;version:string|null};
+const versions=new Map<string,{until:number;result:Promise<CliVersion>}>();
+/** Recheck binary identity on every inspection. Only cache successful
+ * version probes, never authentication, diagnostics, or raw command output. */
+export async function probeCliVersion(executable:string,args:string[],force=false):Promise<CliVersion>{
+  const info=await stat(executable).catch(()=>null);
+  const key=JSON.stringify([executable,args,info?.dev,info?.ino,info?.mtimeMs,info?.ctimeMs,info?.size]);
+  const previous=versions.get(key);
+  if(!force&&info&&previous&&previous.until>performance.now())return previous.result;
+  const result=runCli(executable,args).then(({ok,stdout,stderr})=>({ok,version:firstVersion(stdout+'\n'+stderr)}));
+  if(!info)return result;
+  versions.set(key,{until:performance.now()+30_000,result});
+  if(versions.size>32)versions.delete(versions.keys().next().value!);
+  const value=await result;
+  if((!value.ok||!value.version)&&versions.get(key)?.result===result)versions.delete(key);
+  return value;
 }
 
 export function firstVersion(value: string): string | null {

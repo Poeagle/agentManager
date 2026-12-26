@@ -159,7 +159,7 @@ function activeChannelReport(chatId:string,native:string|null|undefined) {
       AND m.external_id='report:'||o.id LIMIT 1`).get(chatId,native) as {dedupe_key:string;reply_context:string}|undefined;
 }
 
-export function agentDocsAllowed(session: AgentSession, level: 'read' | 'write' | 'collaborate' | 'notify' = 'read', canUse=userCanUseSessionTool) {
+export function agentDocsAllowed(session: AgentSession, level: 'read' | 'write' | 'collaborate' | 'notify' = 'read', canUse:typeof userCanUseSessionTool & {isRetired?:typeof isRetiredEnvironment}=userCanUseSessionTool) {
   if (level === 'collaborate' && !session.project_id) {
     if (!channelRequestId(session)) return false;
   } else if (level !== 'read' && channelReportPending(session)) {
@@ -167,7 +167,8 @@ export function agentDocsAllowed(session: AgentSession, level: 'read' | 'write' 
     const chat = authorizedChannel(session);
     if (!chat || !activeChannelReport(chat.id,nativeConversationId(session))) return false;
   }
-  return !isRetiredEnvironment(session.agent_environment_id) && agentDocsLiveStates.includes(session.status || '') &&
+  const isRetired=canUse.isRetired??isRetiredEnvironment;
+  return !isRetired(session.agent_environment_id) && agentDocsLiveStates.includes(session.status || '') &&
     agentDocsTabAccessible(session, level === 'read' ? 'read' : 'write', canUse);
 }
 

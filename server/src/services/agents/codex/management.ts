@@ -17,7 +17,7 @@ import type {
   AgentModelConfigUpdate,
   AgentOperationReporter,
 } from '../types.js';
-import { findExecutable, firstVersion, redactOutput, runCli } from '../management-cli.js';
+import { findExecutable, probeCliVersion, redactOutput, runCli } from '../management-cli.js';
 import { expandHome } from '../management-common.js';
 import { managedLaunchCommand, openAgentSecret, readAgentManagement, sealAgentSecret, updateAgentManagement, writeAgentManagement, type StoredProvider } from '../management-store.js';
 import { deleteGrokCredential, grokCredentialConfigured } from './grok-subscription.js';
@@ -38,7 +38,7 @@ import {
 } from './native-engine.js';
 import { nativeEngineConfig, updateNativeEngineConfig } from './native-engine-config.js';
 import { displayEngineCommand, normalizeEngineArgs, normalizeEngineCommand } from './engine-command.js';
-import { durableProcessCommand, processAlive, resolveUnixSocketPath, terminateDetachedProcess, waitForSocketReady } from './process-lifecycle.js';
+import { durableProcessCommand, matchesEngineProcess, processAlive, resolveUnixSocketPath, terminateDetachedProcess, waitForSocketReady } from './process-lifecycle.js';
 import { detectProviderProtocol } from './provider-probe.js';
 import { codexEngineBaseUrl, codexEngineUsesLocalBridge, isXaiResponsesHost } from './xai-responses.js';
 import { runtimeProviders, deriveAgentSecret } from '../management-store.js';
@@ -261,6 +261,12 @@ async function externalProviders(): Promise<AgentProviderState[]> {
   return Promise.all(runtimeProviders('codex').flatMap(provider => {
     const engine = routes.find(item => item.provider === provider.id);
     if (!engine || provider.id === 'native' || provider.kind === 'shared') return [];
+    const known=processes.get(provider.id);
+    const socket=managedCodexRuntimeSocket(provider.id)||engine.socket;
+    if(known && matchesEngineProcess(known.pid,socket,provider.id) && resolveUnixSocketPath(socket)){
+      return [Promise.resolve({...managedProviderState(provider),socket,pid:known.pid,
+        status:'ready' as const,statusText:`独立 Engine 运行中 · PID ${known.pid}`})];
+    }
     return [socketPid(engine.socket).then(pid => {
       const recovered = recoverRuntimeProviderState(provider.id);
       if (recovered) return {
@@ -1312,7 +1318,7 @@ export function renameCodexProvider(providerId: string, nameInput: string): void
 export function codexManagement(descriptor: AgentDescriptor): AgentManagementPort {
   const inspect = async (force = false): Promise<AgentManagementState> => {
     const executable = await findExecutable('codex');
-    const version = executable ? await runCli(executable, ['--version']) : null;
+    const version = executable ? await probeCliVersion(executable, ['--version'], force) : null;
     const doctor = executable && force ? await runCli(executable, ['doctor', '--json'], { timeout: 30_000 }) : null;
     let doctorJson: any = null;
     try { doctorJson = JSON.parse(doctor?.stdout || 'null'); } catch { /* optional diagnostic */ }
@@ -1324,7 +1330,7 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
       installation: {
         status: executable ? 'ready' : 'unavailable',
         executable,
-        version: version ? firstVersion(`${version.stdout}\n${version.stderr}`) : null,
+        version: version?.version ?? null,
         latestVersion: null,
         updateAvailable: false,
         installCommand: 'npm install -g @openai/codex@latest',

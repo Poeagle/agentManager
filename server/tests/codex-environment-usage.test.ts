@@ -1,11 +1,16 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {getDb} from '../src/db/index.js';
 import {createTestDatabase} from './helpers/database.js';
-const state=vi.hoisted(()=>({busy:new Set<string>(),failed:new Set<string>(),kill:vi.fn()}));
+const state=vi.hoisted(()=>({pending:0,peak:0,busy:new Set<string>(),failed:new Set<string>(),kill:vi.fn()}));
 vi.mock('../src/services/session-manager.js',()=>({killSession:state.kill,waitForStoppedSessionLifecycle:vi.fn(),isSessionActive:vi.fn(()=>false)}));
 vi.mock(import('../src/services/agents/codex/environments.js'),async importOriginal=>({...await importOriginal(),engineForEnvironment:vi.fn(async()=>({socket:'/fixture'}))}));
 vi.mock('../src/services/agents/codex/engine-context.js',()=>({runInCodexEngine:(_engine:unknown,action:()=>unknown)=>action()}));
-vi.mock('../src/services/agents/codex/stream.js',()=>({withCodexConnection:async(action:any)=>action(async(_method:string,p:any)=>({thread:{id:p.threadId,model:'fixture-model',status:{type:state.busy.has(p.threadId)?'active':'idle'}}}))}));
+vi.mock('../src/services/agents/codex/stream.js',()=>({withCodexConnection:async(action:any)=>action(async(_method:string,p:any)=>{
+ state.peak=Math.max(state.peak,++state.pending);
+ await Promise.resolve();state.pending--;
+ if(state.failed.has(p.threadId))throw Error('Unavailable');
+ return {thread:{id:p.threadId,model:'fixture-model',status:{type:state.busy.has(p.threadId)?'active':'idle'}}};
+})}));
 import {environmentTabs,environmentUsage,assertEnvironmentIdle,assertEnvironmentUnused,closeEnvironmentTabs} from '../src/services/agents/codex/environment-usage.js';
 let db:ReturnType<typeof createTestDatabase>;
 const one='019ff001-1111-7111-8111-111111111111',two='019ff001-2222-7222-8222-222222222222';
@@ -13,6 +18,17 @@ beforeEach(()=>{db=createTestDatabase();state.busy.clear();state.failed.clear();
  state.kill.mockImplementation(async(id:string)=>{if(state.failed.has(id))throw Error('stop failed');getDb().prepare("UPDATE sessions SET status='cancelled' WHERE id=?").run(id);return true;});});
 afterEach(()=>db.cleanup());
 describe('all-user provider occupancy and bulk close',()=>{
+ it('bounds concurrent status reads and preserves unknown results when one thread fails',async()=>{
+  const insert=getDb().prepare("INSERT INTO sessions(id,project_id,task,status,cli_type,agent_id,native_session_id,agent_environment_id,created_by_user_id) VALUES(?,'p','agent','running','codex','codex',?,'account:shared','one')");
+  for(let n=0;n<17;n++)insert.run('extra-'+n,'native-'+n);
+  state.peak=0;state.failed.add(two);
+  const result=await environmentUsage('account:shared');
+  expect(state.peak).toBeGreaterThan(1);
+  expect(state.peak).toBeLessThanOrEqual(8);
+  expect(result.verified).toBe(false);
+  expect(result.tabs.filter(t=>t.busy===null).map(t=>t.native_id)).toEqual([two]);
+  await expect(assertEnvironmentIdle('account:shared')).rejects.toThrow('无法确认');
+ });
  it('includes idle and ended-but-open agents across all users and blocks deletion',()=>{expect(environmentTabs('account:shared').map(t=>t.id)).toEqual(['s1','s2']);expect(()=>assertEnvironmentUnused('account:shared')).toThrow('2 个 agent');});
  it('permits changes while every occupying agent is idle but rejects a running model task',async()=>{await expect(assertEnvironmentIdle('account:shared')).resolves.toBeUndefined();state.busy.add(two);await expect(assertEnvironmentIdle('account:shared')).rejects.toThrow('正在执行');const usage=await environmentUsage('account:shared');expect(usage.busy).toBe(true);expect(usage.tabs[1]).toMatchObject({busy:true,model:'fixture-model'});});
  it('closes selected tabs across users while preserving all conversation rows',async()=>{expect(await closeEnvironmentTabs('account:shared',['s1','s2'])).toEqual([{id:'s1',ok:true},{id:'s2',ok:true}]);expect(environmentTabs('account:shared')).toEqual([]);expect(getDb().prepare('SELECT count(*) n FROM sessions').get()).toEqual({n:2});expect(()=>assertEnvironmentUnused('account:shared')).not.toThrow();});
