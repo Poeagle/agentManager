@@ -61,7 +61,7 @@ it('keeps lifetime usage through a native restart, account fork, transcript clea
   receipt('forked',50,10,'credits','codex','account:changed',100);
   expect(readTabUsage(getSession('work')!)).toEqual({total_tokens:150,costs:[{unit:'credits',amount:30,complete:true}],complete:true});
   expect(await purgeSessionRecord(archive)).toEqual({ok:true});
-  closeDb();initDb();
+  closeDb();await initDb();
   expect(readTabUsage(getSession('work')!)).toMatchObject({total_tokens:150,costs:[{unit:'credits',amount:30}],complete:true});
   const independent=tab('plus','blank');
   expect(readTabUsage(independent)).toBeNull();
@@ -132,7 +132,7 @@ it('reconstructs known agent bindings when upgrading a database and protects the
     INSERT INTO agent_docs_operations VALUES ('task','{"tab_id":"deleted-child","launch_status":"running"}');
     DELETE FROM sessions WHERE id='deleted-child';
     DROP TABLE session_tab_usage_sources; PRAGMA user_version=30;`);
-  closeDb();initDb();
+  closeDb();await initDb();
   const app=Fastify();
   await app.register(websocket);
   app.addHook('onRequest',authHook);
@@ -185,7 +185,7 @@ it.each(['codex','claude'])('reads %s interval details throughout the same tab l
   activateFreshConversation(work.id,snapshotConversation(work.id),'third');
   const foreign=tab('unrelated','unrelated',work.id,'other',agent);
   await project(foreign,'unrelated',3,true);
-  closeDb();initDb();
+  closeDb();await initDb();
 
   const app=Fastify();
   await app.register(websocket);

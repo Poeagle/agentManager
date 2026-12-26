@@ -2,7 +2,7 @@ import {Worker} from "node:worker_threads";
 import {once} from "node:events";
 import {createRequire} from "node:module";
 import Database from 'better-sqlite3';
-import { statSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'fs';
+import { copyFileSync, statSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -74,48 +74,163 @@ it('keeps the WAL appendable across checkpoints during sustained writes and drai
 },12000);
 
 describe('database schema and durable session identity', () => {
-  it('adds the standalone execution checkpoint cache without scanning unrelated foreign keys',()=>{
+  it('commits a version-only change without backing up an already converted schema',async()=>{
+    const fixture=createTestDatabase();cleanup=fixture.cleanup;
+    getDb().pragma('user_version=40');
+    closeDb();
+    expect(await initDb()).toMatchObject({from:40,to:41,backup:'none',validation:'none'});
+    expect(getDb().pragma('user_version',{simple:true})).toBe(41);
+    expect(readdirSync(fixture.dir).filter(name=>name.endsWith('.bak'))).toEqual([]);
+  });
+
+  it('retains the old schema and removes unfinished snapshots when page backup fails',async()=>{
+    const fixture=createTestDatabase();cleanup=fixture.cleanup;
+    getDb().exec('PRAGMA user_version=39; DROP INDEX idx_sessions_status');
+    closeDb();
+    const backup=vi.spyOn(Database.prototype,'backup').mockRejectedValueOnce(new Error('no space'));
+    try{await expect(initDb()).rejects.toThrow(/migration failed/);}finally{backup.mockRestore();}
+    expect(readdirSync(fixture.dir).filter(name=>name.includes('.bak'))).toEqual([]);
+    const original=new Database(fixture.path,{readonly:true});
+    try{
+      expect(original.pragma('user_version',{simple:true})).toBe(39);
+      expect(original.prepare("SELECT 1 FROM sqlite_schema WHERE name='idx_sessions_status'").get()).toBeUndefined();
+    }finally{original.close();}
+    expect(await initDb()).toMatchObject({backup:'pages',validation:'full'});
+  });
+
+  it('aborts offline cutover when another connection commits during the snapshot',async()=>{
+    const fixture=createTestDatabase();cleanup=fixture.cleanup;
+    getDb().exec('PRAGMA user_version=39; CREATE TABLE concurrent(n INTEGER)');
+    closeDb();
+    const writer=new Database(fixture.path);
+    const copy=Database.prototype.backup;
+    const backup=vi.spyOn(Database.prototype,'backup').mockImplementationOnce(function(this:Database.Database,path,options){
+      writer.exec('INSERT INTO concurrent VALUES (1)');
+      return copy.call(this,path,options);
+    });
+    try{
+      await expect(initDb()).rejects.toThrow(/migration failed/);
+      expect(writer.pragma('user_version',{simple:true})).toBe(39);
+      expect(writer.prepare('SELECT n FROM concurrent').pluck().get()).toBe(1);
+    }finally{backup.mockRestore();writer.close();}
+    expect(await initDb()).toMatchObject({backup:'pages',validation:'full'});
+    expect(getDb().prepare('SELECT n FROM concurrent').pluck().get()).toBe(1);
+  });
+
+  it('rejects orphan rows outside changed tables on full upgrades and leaves the version unchanged',async()=>{
+    const fixture=createTestDatabase();cleanup=fixture.cleanup;
+    getDb().exec(`PRAGMA foreign_keys=OFF; PRAGMA user_version=39;
+      CREATE TABLE orphan(user TEXT REFERENCES users(id)); INSERT INTO orphan VALUES('missing');
+      DROP INDEX idx_sessions_status`);
+    closeDb();
+    await expect(initDb()).rejects.toThrow(/migration failed/);
+    const original=new Database(fixture.path,{readonly:true});
+    try{
+      expect(original.pragma('user_version',{simple:true})).toBe(39);
+      expect(original.prepare("SELECT 1 FROM sqlite_schema WHERE name='idx_sessions_status'").get()).toBeUndefined();
+    }finally{original.close();}
+  });
+
+  it('does not copy or scan unrelated data when adding ordinary columns and indexes',async()=>{
+    const fixture=createTestDatabase();cleanup=fixture.cleanup;
+    const db=getDb();
+    db.exec("ALTER TABLE agent_feedback DROP COLUMN updated_at; DROP INDEX idx_sessions_status");
+    closeDb();
+    const report=await initDb();
+    expect(readdirSync(fixture.dir).filter(name=>name.endsWith('.bak'))).toEqual([]);
+    expect(report).toMatchObject({backup:'none',validation:'none',checkedTables:0});
+    expect(getDb().prepare('SELECT updated_at FROM agent_feedback').all()).toEqual([]);
+    expect(getDb().pragma('index_list(sessions)')).toContainEqual(expect.objectContaining({name:'idx_sessions_status'}));
+  });
+
+  it('validates existing children of a restored parent and rolls back an invalid repair',async()=>{
+    const fixture=createTestDatabase();cleanup=fixture.cleanup;
+    getDb().exec(`DROP TABLE execution_checkpoints;
+      CREATE TABLE dependent(id TEXT REFERENCES execution_checkpoints(file_key));`);
+    getDb().pragma('foreign_keys = OFF');
+    getDb().exec("INSERT INTO dependent VALUES('orphan')");
+    closeDb();
+    await expect(initDb()).rejects.toThrow(/migration failed/);
+    const check=new Database(fixture.path);
+    try{
+      expect(check.prepare("SELECT 1 FROM sqlite_schema WHERE name='execution_checkpoints'").get()).toBeUndefined();
+      check.exec("PRAGMA foreign_keys=OFF; DELETE FROM dependent");
+    }finally{check.close();}
+    expect(await initDb()).toMatchObject({validation:'scoped',checkedTables:1});
+    expect(getDb().pragma('foreign_keys',{simple:true})).toBe(1);
+  });
+
+  it('keeps a restorable pre-upgrade snapshot, including committed WAL rows and rowids',async()=>{
+    const fixture=createTestDatabase();cleanup=fixture.cleanup;
+    getDb().exec("CREATE TABLE extra(v TEXT); PRAGMA user_version=39");
+    const writer=new Database(fixture.path);
+    try{
+      closeDb();
+      writer.exec("INSERT INTO extra(rowid,v) VALUES(85,'retained')");
+      const report=await initDb();
+      expect(report).toMatchObject({backup:'pages',validation:'full',from:39,to:41});
+      const backups=readdirSync(fixture.dir).filter(name=>name.endsWith('.bak'));
+      expect(backups).toHaveLength(1);
+      const path=join(fixture.dir,backups[0]);
+      expect(statSync(path).mode&0o077).toBe(0);
+      const backup=new Database(path,{readonly:true});
+      try{
+        expect(backup.pragma('user_version',{simple:true})).toBe(39);
+        expect(backup.prepare('SELECT rowid,v FROM extra').get()).toEqual({rowid:85,v:'retained'});
+        expect(backup.pragma('quick_check',{simple:true})).toBe('ok');
+      }finally{backup.close();}
+      closeDb();
+      const restored=join(fixture.dir,'restored.db');
+      copyFileSync(path,restored);
+      config.dbPath=restored;
+      try {
+        expect(await initDb()).toMatchObject({from:39,to:41,validation:'full'});
+        expect(getDb().prepare('SELECT rowid,v FROM extra').get()).toEqual({rowid:85,v:'retained'});
+        expect(getDb().pragma('user_version',{simple:true})).toBe(41);
+      } finally {
+        closeDb();
+        config.dbPath=fixture.path;
+      }
+    }finally{writer.close();}
+  });
+
+  it('adds the standalone execution checkpoint cache without scanning unrelated foreign keys',async ()=>{
     ({cleanup}=createTestDatabase());
     getDb().exec('DROP TABLE execution_checkpoints');
-    const pragma=vi.spyOn(Database.prototype,'pragma');
-    closeDb();initDb();
+    closeDb();const first=await initDb();
     expect(getDb().prepare('SELECT count(*) AS n FROM execution_checkpoints').get()).toEqual({n:0});
     expect(getDb().pragma('foreign_key_list(execution_checkpoints)')).toEqual([]);
     expect(getDb().pragma('foreign_keys',{simple:true})).toBe(1);
-    expect(pragma).not.toHaveBeenCalledWith('foreign_key_check');
-    // A real repair in the same migration must still validate the whole database.
+    expect(first).toMatchObject({validation:'none',backup:'none'});
+    // Concurrent identity repair must still check the session references.
     getDb().exec('DROP TABLE execution_checkpoints; DROP TRIGGER sessions_agent_identity_insert');
-    closeDb();initDb();
-    expect(pragma).toHaveBeenCalledWith('foreign_key_check');
+    closeDb();expect(await initDb()).toMatchObject({validation:'scoped',checkedTables:1});
   });
 
-  it('checks foreign keys during schema repair and keeps enforcement on after a normal restart', () => {
+  it('checks foreign keys during schema repair and keeps enforcement on after a normal restart', async () => {
     ({cleanup} = createTestDatabase());
-    const pragma = vi.spyOn(Database.prototype, 'pragma');
     closeDb();
-    initDb();
-    expect(pragma).not.toHaveBeenCalledWith('foreign_key_check');
+    expect(await initDb()).toMatchObject({validation:'none',backup:'none'});
     expect(getDb().pragma('foreign_keys', {simple:true})).toBe(1);
     expect(() => getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES ('p','P','/tmp/p','missing-user')").run())
       .toThrow(/FOREIGN KEY constraint failed/);
 
     getDb().exec('DROP TRIGGER sessions_agent_identity_insert');
     closeDb();
-    initDb();
-    expect(pragma).toHaveBeenCalledWith('foreign_key_check');
+    expect(await initDb()).toMatchObject({validation:'scoped',checkedTables:1});
   });
 
-  it('adds reviewed sharing to existing databases at the current schema version',()=>{
+  it('adds reviewed sharing to existing databases at the current schema version',async ()=>{
     const fixture=createTestDatabase();cleanup=fixture.cleanup;
     getDb().exec(`DROP INDEX idx_session_isolated_recipient;
       ALTER TABLE session_user_access DROP COLUMN shared_history;
       ALTER TABLE session_user_access DROP COLUMN source_session_id`);
-    closeDb();initDb();
+    closeDb();expect(await initDb()).toMatchObject({validation:'scoped',checkedTables:1,backup:'none'});
     expect(getDb().prepare('SELECT source_session_id,shared_history FROM session_user_access').all()).toEqual([]);
     expect(getDb().pragma('index_list(session_user_access)')).toContainEqual(expect.objectContaining({name:'idx_session_isolated_recipient',unique:1}));
   });
 
-  it('migrates old project tool grants without reducing the owner or expanding members',()=>{
+  it('migrates old project tool grants without reducing the owner or expanding members',async ()=>{
     const fixture=createTestDatabase();cleanup=fixture.cleanup;
     const owner=createUser({username:'migration-owner',password:'password1'});
     const member=createUser({username:'migration-member',password:'password1'});
@@ -123,12 +238,12 @@ describe('database schema and durable session identity', () => {
     for(const user of [owner,member])getDb().prepare(`INSERT INTO project_user_access(project_id,user_id,can_session,can_terminal,session_clients,granted_by)
       VALUES('permissions',?,1,0,'["claude"]',?)`).run(user.id,owner.id);
     getDb().exec('DROP TABLE session_user_access; ALTER TABLE project_user_access DROP COLUMN access_level; PRAGMA user_version=34;');
-    closeDb();initDb();
+    closeDb();await initDb();
     const rows=getDb().prepare("SELECT user_id,access_level FROM project_user_access WHERE project_id='permissions'").all() as Array<{user_id:string;access_level:string}>;
     expect(rows).toEqual(expect.arrayContaining([{user_id:owner.id,access_level:'delete'},{user_id:member.id,access_level:'write'}]));
     expect(getDb().prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='session_user_access'").get()).toBeTruthy();
   });
-  it('preserves a managed platform prefix across catalog updates and server restarts', () => {
+  it('preserves a managed platform prefix across catalog updates and server restarts', async () => {
     const fixture = createTestDatabase();
     cleanup = fixture.cleanup;
     const session = { id: 'legacy-knowledge', cli_type: 'claude' };
@@ -145,30 +260,30 @@ describe('database schema and durable session identity', () => {
     getDb().prepare('INSERT INTO managed_knowledge_context (session_id, native_id, notice) VALUES (?, ?, ?)')
       .run(session.id, nativeId, notice('Original title'));
     closeDb();
-    initDb();
+    await initDb();
     expect(managedPlatformPrefix(session.id, nativeId, updated)).toBe(original);
     saveManagedKnowledgeContext(sessionAgentContext(session, { platformToolInstructions: updated }), nativeId);
     closeDb();
-    initDb();
+    await initDb();
     expect(managedPlatformPrefix(session.id, nativeId, updated)).toBe(original);
     expect(managedPlatformPrefix(session.id, 'fresh-native-id', updated)).toBe(updated);
   });
-  it('adds durable Agent knowledge reads to a v32 database', () => {
+  it('adds durable Agent knowledge reads to a v32 database', async () => {
     const fixture = createTestDatabase();
     cleanup = fixture.cleanup;
     getDb().exec('DROP TABLE managed_knowledge_context; DROP TABLE knowledge_read_counts; PRAGMA user_version=32;');
     closeDb();
-    initDb();
+    await initDb();
     const scope = { scope: 'platform' } as const;
     expect(recordKnowledgeRead(scope, 'memory', 'fixture')).toBe(1);
     expect(recordKnowledgeRead(scope, 'memory', 'fixture')).toBe(2);
     closeDb();
-    initDb();
+    await initDb();
     const count = knowledgeReadCounts(scope, ['fixture']);
     expect(count('memory', 'fixture')).toBe(2);
     expect(count('skill', 'fixture')).toBe(0);
   });
-  it('adds agent lineage when opening an existing v30 database and preserves it on restart', () => {
+  it('adds agent lineage when opening an existing v30 database and preserves it on restart', async () => {
     const fixture = createTestDatabase();
     cleanup = fixture.cleanup;
     getDb().exec(`
@@ -179,26 +294,26 @@ describe('database schema and durable session identity', () => {
       PRAGMA user_version=30;
     `);
     closeDb();
-    initDb();
+    await initDb();
     expect(getDb().prepare("SELECT task,parent_session_id FROM sessions WHERE id='child'").get())
       .toEqual({ task: 'Keep child', parent_session_id: null });
     getDb().exec("UPDATE sessions SET parent_session_id='parent' WHERE id='child'");
     closeDb();
-    initDb();
+    await initDb();
     expect(getDb().prepare("SELECT parent_session_id FROM sessions WHERE id='child'").get())
       .toEqual({ parent_session_id: 'parent' });
   });
-  it('adds durable manual notification dismissal to v28 without changing existing notices',()=>{
+  it('adds durable manual notification dismissal to v28 without changing existing notices',async ()=>{
     const fixture=createTestDatabase();cleanup=fixture.cleanup;
     const user=createUser({username:'dismiss-migration',password:'password1'});
     getDb().prepare("INSERT INTO sessions(id,task,status,created_by_user_id) VALUES('notice-migration','old','running',?)").run(user.id);
     getDb().prepare("INSERT INTO notifications(user_id,session_id,native_id,source_id,kind,state,title,body,read_at,created_at,updated_at) VALUES(?,'notice-migration','native','result','result','info','完成','保留正文','2026-11-17T00:00:00Z','2026-11-17T00:00:00Z','2026-11-17T00:00:00Z')").run(user.id);
-    getDb().exec('ALTER TABLE notifications DROP COLUMN dismissed_at; PRAGMA user_version=28');closeDb();initDb();
+    getDb().exec('ALTER TABLE notifications DROP COLUMN dismissed_at; PRAGMA user_version=28');closeDb();await initDb();
     expect(getDb().prepare('SELECT body,read_at,dismissed_at FROM notifications').get()).toEqual({body:'保留正文',read_at:'2026-11-17T00:00:00Z',dismissed_at:null});
-    getDb().prepare("UPDATE notifications SET dismissed_at='2026-11-17T01:00:00Z'").run();closeDb();initDb();
+    getDb().prepare("UPDATE notifications SET dismissed_at='2026-11-17T01:00:00Z'").run();closeDb();await initDb();
     expect(getDb().prepare('SELECT dismissed_at FROM notifications').get()).toEqual({dismissed_at:'2026-11-17T01:00:00Z'});
   });
-  it('migrates v36 schedules without cascading into runs and channel links', () => {
+  it('migrates v36 schedules without cascading into runs and channel links', async () => {
     const fixture = createTestDatabase(); cleanup = fixture.cleanup;
     const user = createUser({ username: 'schedule-migration', password: 'password1' });
     const db = getDb();
@@ -215,7 +330,7 @@ describe('database schema and durable session identity', () => {
     db.exec(`INSERT INTO scheduled_task_runs(id,task_id,trigger,scheduled_for,status) VALUES ('run','schedule','scheduled','2026-12-05','success');
       INSERT INTO platform_ai_schedule_links(schedule_id,conversation_id) VALUES ('schedule','chat');
       INSERT INTO platform_ai_schedule_receipts(run_id,baseline_cursor) VALUES ('run',12);`);
-    closeDb(); initDb();
+    closeDb(); await initDb();
     expect(getDb().prepare('SELECT project_id, name FROM scheduled_tasks').get()).toEqual({ project_id: 'project', name: 'Project task' });
     expect(getDb().prepare('SELECT task_id,status FROM scheduled_task_runs').get()).toEqual({ task_id: 'schedule', status: 'success' });
     expect(getDb().prepare('SELECT conversation_id FROM platform_ai_schedule_links').get()).toEqual({ conversation_id: 'chat' });
@@ -227,7 +342,7 @@ describe('database schema and durable session identity', () => {
     expect(getDb().prepare('SELECT schedule_id FROM platform_ai_schedule_links').all()).toEqual([]);
     expect(getDb().prepare('SELECT run_id FROM platform_ai_schedule_receipts').all()).toEqual([]);
   });
-  it('preserves v35 channel history and fences previously attempted model operations', () => {
+  it('preserves v35 channel history and fences previously attempted model operations', async () => {
     const fixture = createTestDatabase(); cleanup = fixture.cleanup;
     const user = createUser({username:'channel-migration',password:'password1'});
     const db = getDb();
@@ -237,7 +352,7 @@ describe('database schema and durable session identity', () => {
       ('used','manager','first','user','旧消息','processing','[{"role":"user"}]'),
       ('waiting','manager','second','user','等待中的消息','queued','[]'),
       ('reply','manager','used','assistant','已保存的回复','done','[]')`);
-    closeDb(); initDb();
+    closeDb(); await initDb();
     expect(getDb().prepare('SELECT id,status,content FROM platform_ai_messages ORDER BY rowid').all()).toEqual([
       {id:'used',status:'failed',content:'旧消息'}, {id:'waiting',status:'queued',content:'等待中的消息'},
       {id:'reply',status:'done',content:'已保存的回复'},
@@ -245,15 +360,15 @@ describe('database schema and durable session identity', () => {
     expect(getDb().prepare("SELECT session_id FROM platform_ai_conversations WHERE id='manager'").get()).toEqual({session_id:null});
     expect(readdirSync(fixture.dir).some(file => file.includes('.pre-v41-'))).toBe(true);
   });
-  it('adds input provenance to v26 without reclassifying historical messages',()=>{
+  it('adds input provenance to v26 without reclassifying historical messages',async ()=>{
     const fixture=createTestDatabase();cleanup=fixture.cleanup;
     getDb().prepare("INSERT INTO sessions(id,task,status) VALUES('legacy-source','old','running')").run();
-    getDb().exec('DROP TABLE conversation_input_sources; PRAGMA user_version=26');closeDb();initDb();
+    getDb().exec('DROP TABLE conversation_input_sources; PRAGMA user_version=26');closeDb();await initDb();
     expect(getDb().prepare("SELECT task FROM sessions WHERE id='legacy-source'").get()).toEqual({task:'old'});
     expect(getDb().prepare('SELECT count(*) n FROM conversation_input_sources').get()).toEqual({n:0});
     expect(getDb().pragma('user_version',{simple:true})).toBe(41);
   });
-  it('upgrades existing queued deletions from version 31 without consuming them', () => {
+  it('upgrades existing queued deletions from version 31 without consuming them', async () => {
     const fixture = createTestDatabase();
     cleanup = fixture.cleanup;
     const latest = getDb();
@@ -261,38 +376,38 @@ describe('database schema and durable session identity', () => {
     latest.exec("INSERT INTO session_record_deletions(session_id,state) VALUES('old-history','pending')");
     latest.exec('DROP INDEX idx_session_record_deletions_archive; ALTER TABLE session_record_deletions DROP COLUMN archive_tab_id; ALTER TABLE session_record_deletions DROP COLUMN close_tab; PRAGMA user_version=31');
     closeDb();
-    initDb();
+    await initDb();
     expect(getDb().prepare('SELECT session_id,state,archive_tab_id,close_tab FROM session_record_deletions').get())
       .toEqual({session_id:'old-history',state:'pending',archive_tab_id:null,close_tab:0});
   });
-  it('upgrades a v25 database with per-user Engine access without changing existing policies',()=>{
+  it('upgrades a v25 database with per-user Engine access without changing existing policies',async ()=>{
     const fixture=createTestDatabase();cleanup=fixture.cleanup;
     const user=createUser({username:'engine-v25',password:'password1'});
-    getDb().exec('DROP TABLE agent_environment_user_access; PRAGMA user_version=25');closeDb();initDb();
+    getDb().exec('DROP TABLE agent_environment_user_access; PRAGMA user_version=25');closeDb();await initDb();
     expect(getDb().prepare('SELECT count(*) AS n FROM agent_environment_user_access').get()).toEqual({n:0});
     expect(getDb().prepare('SELECT id FROM users WHERE id=?').get(user.id)).toEqual({id:user.id});
     expect(getDb().pragma('user_version',{simple:true})).toBe(41);
   });
-  it('upgrades version 24 schedules with Engine and model fields without losing data',()=>{
+  it('upgrades version 24 schedules with Engine and model fields without losing data',async ()=>{
     const fixture=createTestDatabase();cleanup=fixture.cleanup;
     const user=createUser({username:'schedule-v24',password:'password1'});
     const db=getDb();
     db.prepare("INSERT INTO projects(id,name,path) VALUES('migration-project','Keep',?)").run(fixture.dir);
     db.prepare("INSERT INTO scheduled_tasks(id,user_id,project_id,name,prompt,schedule_kind,schedule_value,target_type) VALUES('migration-task',?,'migration-project','Keep','task','daily','09:00','new')").run(user.id);
     db.exec('ALTER TABLE scheduled_tasks DROP COLUMN new_environment_id; ALTER TABLE scheduled_tasks DROP COLUMN new_model_preference; PRAGMA user_version=24');
-    closeDb();initDb();
+    closeDb();await initDb();
     expect(getDb().prepare("SELECT name,new_environment_id,new_model_preference FROM scheduled_tasks WHERE id='migration-task'").get()).toEqual({name:'Keep',new_environment_id:null,new_model_preference:null});
     expect(getDb().pragma('user_version',{simple:true})).toBe(41);
   });
-  it('adds API keys to a version 23 database without losing login sessions',()=>{
+  it('adds API keys to a version 23 database without losing login sessions',async ()=>{
     const fixture=createTestDatabase();cleanup=fixture.cleanup;
     const user=createUser({username:'api-upgrade-owner',password:'password1'}),token=createSession(user.id);
-    getDb().exec('DROP TABLE api_keys; PRAGMA user_version = 23');closeDb();initDb();
+    getDb().exec('DROP TABLE api_keys; PRAGMA user_version = 23');closeDb();await initDb();
     expect(getSessionUser(token)?.id).toBe(user.id);
     expect(getDb().prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='api_keys'").get()).toBeTruthy();
     expect(getDb().pragma('user_version',{simple:true})).toBe(41);
   });
-  it.each([22,23])('repairs actual legacy identity columns at version %s while preserving the native conversation and login',version=>{
+  it.each([22,23])('repairs actual legacy identity columns at version %s while preserving the native conversation and login',async (version)=>{
     const fixture=createTestDatabase();cleanup=fixture.cleanup;
     const user=createUser({username:'identity-upgrade-owner',password:'password1'}),token=createSession(user.id);
     const db=getDb(),native='019ff001-3434-7434-8434-343434343434';
@@ -301,7 +416,7 @@ describe('database schema and durable session identity', () => {
     db.prepare("INSERT INTO conversation_attachments(session_id,client_id,input_key,input_text,attachments) VALUES('legacy-identity','keep-attachment','key','keep','[]')").run();
     db.exec('DROP INDEX sessions_agent_binding; DROP INDEX sessions_native_lookup; DROP INDEX sessions_codex_lookup;');
     db.exec('DROP TRIGGER sessions_agent_identity_insert; DROP TRIGGER sessions_agent_identity_legacy; DROP INDEX session_usage_native_owner; DROP INDEX statistics_claude_sessions; ALTER TABLE sessions DROP COLUMN agent_id; ALTER TABLE sessions DROP COLUMN native_session_id;');
-    db.pragma(`user_version = ${version}`);closeDb();initDb();
+    db.pragma(`user_version = ${version}`);closeDb();await initDb();
     expect(getSessionUser(token)?.id).toBe(user.id);
     expect(getDb().prepare("SELECT id,task,status,cli_type,codex_session_id,agent_id,native_session_id FROM sessions WHERE id='legacy-identity'").get()).toEqual({id:'legacy-identity',task:'Keep task',status:'running',cli_type:'codex',codex_session_id:native,agent_id:'codex',native_session_id:native});
     expect(getDb().prepare("SELECT count(*) n FROM conversation_attachments WHERE session_id='legacy-identity'").get()).toEqual({n:1});
@@ -311,19 +426,19 @@ describe('database schema and durable session identity', () => {
     const backups=readdirSync(fixture.dir).filter(name=>name.includes('.pre-v41-'));expect(backups.length).toBeGreaterThan(0);
     getDb().prepare("UPDATE sessions SET codex_session_id=? WHERE id='legacy-identity'").run('019ff001-5656-7565-8565-565656565656');
     expect(getDb().prepare("SELECT native_session_id FROM sessions WHERE id='legacy-identity'").get()).toEqual({native_session_id:'019ff001-5656-7565-8565-565656565656'});
-    closeDb();initDb();expect(readdirSync(fixture.dir).filter(name=>name.includes('.pre-v41-'))).toEqual(backups);
+    closeDb();await initDb();expect(readdirSync(fixture.dir).filter(name=>name.includes('.pre-v41-'))).toEqual(backups);
   });
-  it('adds separate attachment storage to v18 while keeping sessions and login valid',()=>{
+  it('adds separate attachment storage to v18 while keeping sessions and login valid',async ()=>{
     const fixture=createTestDatabase();cleanup=fixture.cleanup;
     const user=createUser({username:'attachment-owner',password:'password1'}),token=createSession(user.id);
     getDb().prepare("INSERT INTO projects(id,name,path) VALUES('p','Keep','/tmp/attachment-migration')").run();
     getDb().prepare("INSERT INTO sessions(id,project_id,task,status) VALUES('s','p','Keep task','running')").run();
-    getDb().exec('DROP TABLE conversation_attachments');getDb().pragma('user_version = 18');closeDb();initDb();
+    getDb().exec('DROP TABLE conversation_attachments');getDb().pragma('user_version = 18');closeDb();await initDb();
     expect(getSessionUser(token)?.id).toBe(user.id);expect(getDb().prepare("SELECT task,status FROM sessions WHERE id='s'").get()).toEqual({task:'Keep task',status:'running'});
     expect(getDb().prepare('SELECT COUNT(*) n FROM conversation_attachments').get()).toEqual({n:0});
     expect(getDb().pragma('user_version',{simple:true})).toBe(41);expect(readdirSync(fixture.dir).some(file=>file.includes('.pre-v41-'))).toBe(true);
   });
-  it('removes retired browser configuration from v11 without losing projects, sessions, login or other agent state', () => {
+  it('removes retired browser configuration from v11 without losing projects, sessions, login or other agent state', async () => {
     const database = createTestDatabase();
     cleanup = database.cleanup;
     const user = createUser({ username: 'browser-owner', password: 'password1' });
@@ -341,7 +456,7 @@ describe('database schema and durable session identity', () => {
     db.prepare(`INSERT INTO user_ui_state (user_id,key,value) VALUES (?,'project:corrupt','not-json')`).run(user.id);
     db.pragma('user_version = 11');
     closeDb();
-    initDb();
+    await initDb();
     expect(getSessionUser(token)?.id).toBe(user.id);
     expect(getDb().prepare('SELECT name,session_prompt,color FROM projects WHERE id = ?').get('p')).toEqual({ name: 'Project', session_prompt: 'keep prompt', color: '#123456' });
     expect(getDb().prepare('SELECT task,status FROM sessions WHERE id = ?').get('s')).toEqual({ task: 'keep session', status: 'running' });
@@ -356,7 +471,7 @@ describe('database schema and durable session identity', () => {
     try { expect(original.prepare('SELECT default_web_url FROM projects WHERE id = ?').get('p')).toEqual({ default_web_url: 'https://example.com' }); }
     finally { original.close(); }
   });
-  it('adds daily execution windows to v7 while preserving existing schedules and login sessions', () => {
+  it('adds daily execution windows to v7 while preserving existing schedules and login sessions', async () => {
     const database = createTestDatabase();
     cleanup = database.cleanup;
     const user = createUser({ username: 'schedule-owner', password: 'password1' });
@@ -366,7 +481,7 @@ describe('database schema and durable session identity', () => {
     getDb().exec('ALTER TABLE scheduled_tasks DROP COLUMN daily_start_time; ALTER TABLE scheduled_tasks DROP COLUMN daily_end_time;');
     getDb().pragma('user_version = 7');
     closeDb();
-    initDb();
+    await initDb();
     expect(getSessionUser(token)?.id).toBe(user.id);
     expect(getDb().prepare('SELECT enabled,next_run_at,daily_start_time,daily_end_time FROM scheduled_tasks WHERE id = ?').get('legacy')).toEqual({
       enabled: 1, next_run_at: '2099-01-01T09:00:00.000Z', daily_start_time: null, daily_end_time: null,
@@ -415,14 +530,14 @@ describe('database schema and durable session identity', () => {
     expect(db.pragma('user_version', { simple: true })).toBe(41);
   });
 
-  it('adds project notifications to v17 without losing users, projects or login sessions', () => {
+  it('adds project notifications to v17 without losing users, projects or login sessions', async () => {
     const database = createTestDatabase(); cleanup = database.cleanup;
     const user = createUser({username:'notification-owner',password:'password1'});
     const token = createSession(user.id);
     getDb().prepare("INSERT INTO projects (id,name,path,owner_id) VALUES ('notify','Notify','/tmp/notify-migration',?)").run(user.id);
     getDb().exec(`DROP TABLE platform_ai_project_notification_receipts;
       DROP TABLE platform_ai_project_notification_watches; DROP TABLE platform_ai_project_notifications;`);
-    getDb().pragma('user_version = 17'); closeDb(); initDb();
+    getDb().pragma('user_version = 17'); closeDb(); await initDb();
     expect(getSessionUser(token)?.id).toBe(user.id);
     expect(getDb().prepare("SELECT name,owner_id FROM projects WHERE id='notify'").get()).toEqual({name:'Notify',owner_id:user.id});
     expect(getDb().prepare('SELECT * FROM platform_ai_project_notifications').all()).toEqual([]);
@@ -430,7 +545,7 @@ describe('database schema and durable session identity', () => {
     expect(readdirSync(database.dir).some(file => file.includes('.pre-v41-'))).toBe(true);
   });
 
-  it('preserves legacy project prompt data while migrating', () => {
+  it('preserves legacy project prompt data while migrating', async () => {
     closeDb();
     const dir = mkdtempSync(join(tmpdir(), 'agentmanager-legacy-db-'));
     const path = join(dir, 'agentmanager.db');
@@ -451,7 +566,7 @@ describe('database schema and durable session identity', () => {
     legacy.close();
 
     config.dbPath = path;
-    initDb();
+    await initDb();
     const migrated = getDb().prepare('SELECT session_prompt FROM projects WHERE id = ?').get('legacy') as { session_prompt: string };
     expect(migrated.session_prompt).toBe('keep this prompt');
     expect(getDb().pragma('user_version', { simple: true })).toBe(41);
@@ -462,7 +577,7 @@ describe('database schema and durable session identity', () => {
     };
   });
 
-  it('repairs a version 7 database missing project permissions and preserves login sessions', () => {
+  it('repairs a version 7 database missing project permissions and preserves login sessions', async () => {
     const database = createTestDatabase();
     cleanup = database.cleanup;
     const user = createUser({ username: 'existing', password: 'password1' });
@@ -471,7 +586,7 @@ describe('database schema and durable session identity', () => {
     getDb().pragma('user_version = 7');
     closeDb();
 
-    initDb();
+    await initDb();
     expect(getSessionUser(token)).toMatchObject({ id: user.id, can_create_projects: 0 });
     const backups = readdirSync(database.dir).filter((file) => file.endsWith('.bak'));
     expect(backups).toHaveLength(1);
@@ -485,7 +600,7 @@ describe('database schema and durable session identity', () => {
 
     getDb().prepare('UPDATE users SET can_create_projects = 1 WHERE id = ?').run(user.id);
     closeDb();
-    initDb();
+    await initDb();
     expect(getSessionUser(token)).toMatchObject({ id: user.id, can_create_projects: 1 });
     expect(readdirSync(database.dir).filter((file) => file.endsWith('.bak'))).toEqual(backups);
   });
@@ -508,7 +623,7 @@ describe('database schema and durable session identity', () => {
     });
   });
 
-  it('claims only legacy ownerless sessions belonging to an owned project', () => {
+  it('claims only legacy ownerless sessions belonging to an owned project', async () => {
     const database = createTestDatabase();
     cleanup = database.cleanup;
     const db = getDb();
@@ -529,7 +644,7 @@ describe('database schema and durable session identity', () => {
     db.pragma('user_version = 2');
     closeDb();
 
-    initDb();
+    await initDb();
     const owners = Object.fromEntries((getDb().prepare(`
       SELECT id, created_by_user_id FROM sessions ORDER BY id
     `).all() as Array<{ id: string; created_by_user_id: string | null }>).map((row) => [row.id, row.created_by_user_id]));
@@ -543,7 +658,7 @@ describe('database schema and durable session identity', () => {
   });
 });
 
-it('resumes v40 receipt migration, preserves precision and separate ledger states and can restore the backup', () => {
+it('resumes v40 receipt migration, preserves precision and separate ledger states and can restore the backup', async () => {
   const fixture = createTestDatabase();
   cleanup = fixture.cleanup;
   const db = getDb();
@@ -566,7 +681,7 @@ it('resumes v40 receipt migration, preserves precision and separate ledger state
     cost:{unit:'USD',amount:0.12345678901234568,breakdown:{input:1e-20},complete:true},other:[1,null]};
   db.prepare("INSERT INTO session_statistics_requests VALUES('s','r','g',1,NULL,0,?)").run(JSON.stringify(fact));
   closeDb();
-  expect(() => initDb()).toThrow();
+  await expect(initDb()).rejects.toThrow();
   const partial = new Database(fixture.path);
   expect(partial.pragma('user_version',{simple:true})).toBe(40);
   expect(partial.prepare('SELECT count(*) FROM statistics_receipts').pluck().get()).toBe(1);
@@ -574,7 +689,7 @@ it('resumes v40 receipt migration, preserves precision and separate ledger state
   partial.prepare('UPDATE session_statistics_requests SET fact=?').run(JSON.stringify(fact));
   partial.exec(`UPDATE session_statistics_items SET facts='{"segment":{"id":"p"},"interval":{"requests":0}}'`);
   partial.close();
-  initDb();
+  await initDb();
   expect(JSON.parse(getDb().prepare('SELECT fact FROM session_statistics_requests').pluck().get() as string)).toEqual(fact);
   expect(getDb().prepare('SELECT count(*) FROM codex_usage_records').pluck().get()).toBe(3);
   for (const name of old.slice(2)) expect(getDb().prepare(`SELECT count(*) FROM ${name}`).pluck().get()).toBe(2);
@@ -594,12 +709,12 @@ it('skips online and small databases, compacts idle databases and reopens them',
   expect(compactOffline(fixture.path).state).toBe('busy');
   closeDb();
   expect(compactOffline(fixture.path).state).toBe('below-threshold');
-  initDb();
+  await initDb();
   const db = getDb();
   db.exec('CREATE TABLE excess(x); INSERT INTO excess VALUES(zeroblob(129*1024*1024)); DROP TABLE excess');
   closeDb();
   expect(compactOffline(fixture.path)).toMatchObject({state:'compacted'});
-  initDb();
+  await initDb();
   expect(getDb().pragma('integrity_check',{simple:true})).toBe('ok');
 },30000);
 
@@ -646,7 +761,7 @@ it('prepares while v40 is open and replays inserts, edits and deletes made after
       INSERT INTO codex_usage_event_ids VALUES('b',zeroblob(32),'e','UTC');
       DELETE FROM codex_usage_dedup_events WHERE rowid=1;`);
   } finally { old.close(); }
-  initDb();
+  await initDb();
   expect(getDb().prepare('SELECT count(*) FROM codex_usage_records').pluck().get()).toBe(1021);
   expect(getDb().prepare("SELECT count(*) FROM codex_usage_dedup_events WHERE day='e'").pluck().get()).toBe(1020);
   expect(getDb().prepare('SELECT account FROM codex_usage_event_ids').pluck().all()).toEqual(['b']);

@@ -2,7 +2,7 @@ import { rmSync } from 'fs';
 import { join } from 'path';
 import { createTestTempDirectory } from '../../../scripts/test-temp-directory.mjs';
 import { config } from '../../src/config.js';
-import { closeDb, initDb } from '../../src/db/index.js';
+import { closeDb, createEmptyDb } from '../../src/db/index.js';
 
 export function createTestDatabase(): { dir: string; path: string; cleanup: () => void } {
   closeDb();
@@ -11,7 +11,7 @@ export function createTestDatabase(): { dir: string; path: string; cleanup: () =
   const dir = createTestTempDirectory('agentmanager-test-', process.platform === 'darwin' ? '/tmp' : undefined);
   const path = join(dir, 'agentmanager.db');
   config.dbPath = path;
-  initDb();
+  createEmptyDb();
   return {
     dir,
     path,

@@ -1,5 +1,7 @@
 import {registerStatisticsCodec} from './statistics-storage.js';
-import {stageStatistics} from './statistics-migration.js';
+import {migrationBackup} from './migration-backup.js';
+import {affectedChildren,validateReferences} from './migration-validation.js';
+import {stageStatistics,statisticsAlreadyConverted} from './statistics-migration.js';
 import Database from 'better-sqlite3';
 import {dirname,join} from 'path';
 import {closeSync,existsSync,mkdirSync,openSync} from 'fs';
@@ -13,12 +15,11 @@ let db: Database.Database;
 const SCHEMA_VERSION = 41;
 
 function tableColumns(table: string): Set<string> {
-  const rows = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
-  return new Set(rows.map((row) => row.name));
+  return new Set(db.prepare('SELECT name FROM pragma_table_info(?)').pluck().all(table) as string[]);
 }
 
 function addColumn(table: string, column: string, definition: string): void {
-  if (tableColumns(table).has(column)) return;
+  if (db.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name=?').get(table,column)) return;
   db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
 }
 
@@ -84,6 +85,20 @@ function migrateScheduledTaskProjectScope(): void {
 
 function createCurrentSchema(): void {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS execution_checkpoints (
+      file_key TEXT PRIMARY KEY,
+      fingerprint TEXT NOT NULL,
+      state TEXT NOT NULL,
+      last TEXT,
+      turn TEXT,
+      ended TEXT
+    );
+    CREATE TRIGGER IF NOT EXISTS trim_execution_checkpoints
+      AFTER INSERT ON execution_checkpoints BEGIN
+        DELETE FROM execution_checkpoints WHERE rowid <=
+          (SELECT rowid FROM execution_checkpoints ORDER BY rowid DESC LIMIT 1 OFFSET 512);
+      END;
+
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
       username TEXT NOT NULL UNIQUE,
@@ -463,13 +478,6 @@ function reconcileAgentIdentity(): void {
 
 }
 
-function needsAgentIdentityRepair(): boolean {
-  const columns=tableColumns('sessions');
-  if(!columns.has('agent_id')||!columns.has('native_session_id'))return true;
-  const result=db.prepare("SELECT count(*) n FROM sqlite_master WHERE type='trigger' AND name IN ('sessions_agent_identity_insert','sessions_agent_identity_legacy')").get() as {n:number};
-  return result.n!==2;
-}
-
 function migrateLegacySchema(): void {
   addColumn('sessions', 'claude_session_id', 'TEXT');
   addColumn('sessions', 'terminal_cols', 'INTEGER DEFAULT 120');
@@ -600,33 +608,40 @@ function migrateWorkspacePermissions(): void {
   }
 }
 
-function runMigrations(): void {
-  const current = db.pragma('user_version', { simple: true }) as number;
-  if (current > SCHEMA_VERSION) {
-    throw new Error(`Database schema version ${current} is newer than supported version ${SCHEMA_VERSION}`);
-  }
+type MigrationPlan={full:boolean;disableActions:boolean;schema:number;data?:number};
 
-  if (current < 41) stageStatistics(db);
+function planMigration(conn:Database.Database,report:MigrationReport):MigrationPlan {
+  const schema=conn.pragma('schema_version',{simple:true}) as number;
+  const channels=conn.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name='platform_ai_channels'").pluck().get() as string|undefined;
+  const rebuildChannels=!!channels && !channels.includes("'wecom_bot'");
+  const missing=conn.prepare(`SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1
+    AND NOT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name=?2)`);
+  // Only explicitly reviewed upgrades can skip the backup. v40 data that
+  // already uses v41 storage needs no cutover. Unknown version jumps default
+  // to the full plan even if they happen to have matching table names.
+  const versionChange=report.from!==report.to;
+  const converted=report.from===40 && report.to===41 && statisticsAlreadyConverted(conn);
+  const full=(versionChange&&!converted) || rebuildChannels ||
+    !!conn.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='statistics_cursor'").get() ||
+    !!missing.get({1:'sessions',2:'agent_id'}) || !!missing.get({1:'sessions',2:'native_session_id'}) ||
+    !!missing.get({1:'platform_ai_conversations',2:'session_id'});
+  return {schema,full,disableActions:report.from<37||rebuildChannels};
+}
+
+function runMigrations(report:MigrationReport,plan:MigrationPlan):void {
+  const {full,disableActions}=plan;
+  const current=report.from;
+  if(full && current<41){
+    const start=performance.now();
+    stageStatistics(db);
+    report.stageMs=elapsed(start);
+  }
+  const began=performance.now();
   const migrate = db.transaction(() => {
-    // This disposable cache has no foreign keys or domain dependencies.
-    // Exclude only its installation from the repair detector. Real upgrades
-    // and repairs below still check all references before committing.
-    db.exec(`
-    CREATE TABLE IF NOT EXISTS execution_checkpoints (
-      file_key TEXT PRIMARY KEY,
-      fingerprint TEXT NOT NULL,
-      state TEXT NOT NULL,
-      last TEXT,
-      turn TEXT,
-      ended TEXT
-    );
-    CREATE TRIGGER IF NOT EXISTS trim_execution_checkpoints
-      AFTER INSERT ON execution_checkpoints BEGIN
-        DELETE FROM execution_checkpoints WHERE rowid <=
-          (SELECT rowid FROM execution_checkpoints ORDER BY rowid DESC LIMIT 1 OFFSET 512);
-      END;
-    `);
-    const schema = db.pragma('schema_version', {simple: true});
+    const schema=db.pragma('schema_version',{simple:true});
+    if((!full&&schema!==plan.schema) || db.pragma('user_version',{simple:true})!==current ||
+       (plan.data!==undefined && db.pragma('data_version',{simple:true})!==plan.data))
+      throw Error('Database changed during migration preparation');
     createCurrentSchema();
     addColumn('session_user_access','source_session_id','TEXT REFERENCES sessions(id) ON DELETE CASCADE');
     addColumn('session_user_access','shared_history','TEXT');
@@ -727,26 +742,29 @@ function runMigrations(): void {
     addColumn('program_results','notice_pending','INTEGER NOT NULL DEFAULT 0');
     db.exec('CREATE INDEX IF NOT EXISTS program_notices ON program_results(session_id,finished DESC) WHERE notice_pending=1');
     createCurrentIndexes();
-    // Validate the whole database after an upgrade or schema repair. SQLite
-    // already enforces foreign keys on every write during an ordinary restart.
-    if (current < SCHEMA_VERSION || db.pragma('schema_version', {simple: true}) !== schema) {
-      if ((db.pragma('foreign_key_check') as unknown[]).length) throw new Error('Foreign key validation failed after migration');
+    const validationStart=performance.now();
+    if(full){
+      report.validation='full';
+      report.checkedTables=null;
+      validateReferences(db,'all');
+    }else if(schema!==db.pragma('schema_version',{simple:true})){
+      const original=new Database(db.name,{readonly:true,fileMustExist:true});
+      let tables:string[];
+      try { tables=affectedChildren(db,original); } finally { original.close(); }
+      report.checkedTables=tables.length;
+      if(tables.length)report.validation='scoped';
+      validateReferences(db,tables);
     }
+    report.validationMs=elapsed(validationStart);
     if (current < SCHEMA_VERSION) db.pragma(`user_version = ${SCHEMA_VERSION}`);
   });
-  // Parent table rebuilds preserve child rows with FK actions disabled.
-  // Validate all references before commit and restore enforcement afterwards.
-  if (current < 37) db.pragma('foreign_keys = OFF');
-  try { migrate.immediate(); } finally { db.pragma('foreign_keys = ON'); }
-}
-
-function backupBeforeMigration(): string {
-  const suffix = new Date().toISOString().replace(/[:.]/g, '-');
-  const backupPath = `${config.dbPath}.pre-v${SCHEMA_VERSION}-${suffix}.bak`;
-  db.pragma('wal_checkpoint(TRUNCATE)');
-  closeSync(openSync(backupPath,'wx',0o600));
-  db.prepare('VACUUM INTO ?').run(backupPath);
-  return backupPath;
+  // Only legacy parent rebuilds need FK actions disabled, and they must pass
+  // full validation before committing the version and replacing the tables.
+  if(disableActions)db.pragma('foreign_keys = OFF');
+  try { migrate.immediate(); } finally {
+    if(disableActions)db.pragma('foreign_keys = ON');
+    report.migrationMs=Math.max(0,Math.round((elapsed(began)-report.validationMs)*100)/100);
+  }
 }
 
 export function getDb(): Database.Database {
@@ -776,45 +794,75 @@ export function openWorkerDatabase(path: string, readonly: boolean): void {
   }
 }
 
-export function initDb(): void {
-  mkdirSync(dirname(config.dbPath), { recursive: true, mode: 0o700 });
-  const databaseExisted = existsSync(config.dbPath);
-  db = new Database(config.dbPath);
-  registerStatisticsCodec(db);
-  db.pragma('journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
-  db.pragma('busy_timeout = 5000');
-  db.pragma('synchronous = NORMAL');
-  db.pragma('journal_size_limit = 67108864');
+type MigrationReport = {
+  from:number;to:number;backup:'none'|'pages';validation:'none'|'scoped'|'full';checkedTables:number|null;
+  backupMs:number;stageMs:number;migrationMs:number;validationMs:number;totalMs:number;
+};
+function elapsed(start:number){return Math.round((performance.now()-start)*100)/100;}
 
-  try {
-    const currentVersion = db.pragma('user_version', { simple: true }) as number;
-    const needsSchemaRepair = currentVersion === SCHEMA_VERSION
-      && (!tableColumns('users').has('can_create_projects')
-        || !tableColumns('session_record_deletions').has('platform_only')
-        || !tableColumns('sessions').has('parent_session_id')
-        || !tableColumns('agent_feedback').has('native_id')
-        || !tableColumns('agent_feedback').has('updated_at')
-        || needsAgentIdentityRepair());
-    if (databaseExisted && (currentVersion < SCHEMA_VERSION || needsSchemaRepair)) {
-      const backupPath = backupBeforeMigration();
-      console.log(`📦 Database backup created before migration: ${backupPath}`);
-    }
-    runMigrations();
-  } catch (error) {
-    db.close();
-    db = undefined as unknown as Database.Database;
-    throw new Error('Database migration failed; schema cutover was rolled back', { cause: error });
-  }
+function openDatabase(){
+  const conn=new Database(config.dbPath);
+  try{
+    registerStatisticsCodec(conn);
+    conn.pragma('journal_mode = WAL');
+    conn.pragma('foreign_keys = ON');
+    conn.pragma('busy_timeout = 5000');
+    conn.pragma('synchronous = NORMAL');
+    conn.pragma('journal_size_limit = 67108864');
+    return conn;
+  }catch(error){conn.close();throw error;}
+}
 
-  // Note: orphaned process cleanup is handled by cleanupStaleRunningSessions()
-  // which is called after initDb() in index.ts — it kills processes AND marks DB records.
+function reportFor(conn:Database.Database):MigrationReport {
+  const from=conn.pragma('user_version',{simple:true}) as number;
+  if(from>SCHEMA_VERSION)throw Error(`Database schema version ${from} is newer than supported version ${SCHEMA_VERSION}`);
+  return {from,to:SCHEMA_VERSION,backup:'none',validation:'none',checkedTables:0,
+    backupMs:0,stageMs:0,migrationMs:0,validationMs:0,totalMs:0};
+}
 
-  // Migrate projects from dev-swarm.db if agentmanager.db is empty (one-time
-  // migration from an old development setup)
+function finishInitialization(conn:Database.Database,report:MigrationReport,start:number,plan:MigrationPlan) {
+  db=conn;
+  runMigrations(report,plan);
   migrateProjectsFromDevSwarm();
+  report.totalMs=elapsed(start);
+  console.log('📦 Database initialized',JSON.stringify(report));
+  return report;
+}
 
-  console.log('📦 Database initialized');
+function abortInitialization(conn:Database.Database,cause:unknown):never {
+  conn.close();
+  if(db===conn)db=undefined as unknown as Database.Database;
+  throw new Error('Database migration failed; schema cutover was rolled back',{cause});
+}
+
+// A fresh database cannot need a snapshot. Exclusive creation also keeps the
+// synchronous fixture path from ever upgrading an existing installation.
+export function createEmptyDb() {
+  const start=performance.now();
+  mkdirSync(dirname(config.dbPath),{recursive:true,mode:0o700});
+  closeSync(openSync(config.dbPath,'wx',0o600));
+  const conn=openDatabase();
+  try{return finishInitialization(conn,reportFor(conn),start,{schema:0,full:true,disableActions:false});}
+  catch(error){return abortInitialization(conn,error);}
+}
+
+export async function initDb():Promise<MigrationReport> {
+  if(!existsSync(config.dbPath))return createEmptyDb();
+  const start=performance.now();
+  const conn=openDatabase();
+  try{
+    const report=reportFor(conn);
+    const plan=planMigration(conn,report);
+    if(plan.full){
+      const began=performance.now();
+      plan.data=conn.pragma('data_version',{simple:true}) as number;
+      await migrationBackup(conn,'v'+SCHEMA_VERSION);
+      if(conn.pragma('data_version',{simple:true})!==plan.data)throw Error('Concurrent write during offline migration backup');
+      report.backup='pages';
+      report.backupMs=elapsed(began);
+    }
+    return finishInitialization(conn,report,start,plan);
+  }catch(error){return abortInitialization(conn,error);}
 }
 
 function migrateProjectsFromDevSwarm(): void {

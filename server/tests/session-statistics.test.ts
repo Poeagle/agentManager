@@ -139,7 +139,7 @@ describe('persisted session statistics',()=>{
     await updateSessionFacts(api,file);
     const saved=readSessionUsageIntervals(api);
     expect(saved?.rows[0].usage?.cost).toMatchObject({unit:'CNY',amount:3.64,breakdown:{input:2,cache:0.04,output:1.6}});
-    closeDb();initDb();
+    closeDb();await initDb();
     expect(readSessionUsageIntervals(api)).toEqual(saved);
   });
   it.each([
@@ -188,7 +188,7 @@ describe('persisted session statistics',()=>{
     const progress=children.filter(row=>row.kind==='progress');
     expect(progress).toHaveLength(2);
     for(const group of progress)expectUsageSum(group.usage!,readSessionUsageIntervals(api,{parent:group.id})!.rows.map(row=>row.usage!));
-    closeDb();initDb();
+    closeDb();await initDb();
     expect(readSessionUsageIntervals(api,{parent:final.id})!.rows).toEqual(children);
   });
   it('shows pending usage only while an active Codex request has unaccounted work',async()=>{
@@ -223,7 +223,7 @@ describe('persisted session statistics',()=>{
     expect(progress.interval).toMatchObject({requests:1,tool_calls:2,tool_rounds:1,complete:true,tokens:{total_tokens:first.total_tokens}});
     expect(final).toMatchObject({conclusion:{requests:2,tool_calls:2,tool_rounds:1,complete:true},interval:{requests:1,tool_calls:0}});
     const before=readSessionMetadata(codex)!;
-    closeDb();initDb();
+    closeDb();await initDb();
     expect(readSessionMetadata(codex)).toEqual(before);
     await updateSessionFacts(codex,file);
     expect(readSessionMetadata(codex)).toEqual(before);
@@ -456,7 +456,7 @@ describe('persisted session statistics',()=>{
       receipt(4,'rewrite','turn',tokens(40_000,0)));
     await updateSessionFacts(codex,file);
     expect(readSessionMetadata(codex)?.cache_drop_count).toBe(0);
-    closeDb();initDb();
+    closeDb();await initDb();
     await appendFile(file,row(5,'compacted',{compaction_response_id:'rewrite'})+
       receipt(6,'post-compact','turn',tokens(28_000,27_000)));
     await updateSessionFacts(codex,file);
@@ -476,7 +476,7 @@ describe('persisted session statistics',()=>{
       rewriteItem+receipt(59.166,'rewrite',turn,tokens(345318,3968,1971))+legacy(59.167,0,tokens(345318,3968,1971)));
     await updateSessionFacts(codex,file);
     expect(readSessionMetadata(codex)?.cache_drop_count).toBe(0);
-    closeDb();initDb();
+    closeDb();await initDb();
     await appendFile(file,row(59.170,'compacted',{compaction_response_id:'rewrite',message:wrapper+'\nInternal summary'})+
       answer(67,'post-progress','commentary')+receipt(67.667,'after',turn,tokens(29384,15744,329)));
     await updateSessionFacts(codex,file);
@@ -542,7 +542,7 @@ describe('persisted session statistics',()=>{
     await updateSessionFacts(codex,file);
     expect(readSessionMetadata(codex)).toMatchObject({cache_drop_count:0,totals:{requests:2}});
 
-    closeDb();initDb();
+    closeDb();await initDb();
     const post=receipt(1057.877,'after','next',after);
     await appendFile(file,event(1041.915,'task_started',{turn_id:'next'})+
       user(1041.930,'next')+answer(1054,'next-final','final_answer')+post+post+
@@ -583,7 +583,7 @@ describe('persisted session statistics',()=>{
     expect(fast.latest).toMatchObject({dimensions:{speed:'priority'},cost:{complete:true}});
     expect(fast.latest?.cost?.amount).toBeCloseTo(0.00131364,10);
 
-    closeDb();initDb();
+    closeDb();await initDb();
     await appendFile(file,speed(13,null)+round(14,'ordinary'));
     await updateSessionFacts(codex,file);
     const details=readSessionMetadataDetails(codex,true)!;

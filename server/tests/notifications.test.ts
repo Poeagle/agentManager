@@ -209,7 +209,7 @@ it('survives migration/restart without losing read state and removes only settle
   putNotification(session,{kind:'question',state:'pending',source_id:'keep',title:'待回答',body:'保留'});
   putNotification(session,{kind:'result',state:'info',source_id:'prune',title:'过期',body:'旧记录'});
   getDb().exec("UPDATE notifications SET created_at='2000-01-01T00:00:00Z',read_at='2026-01-01T00:00:00Z'; PRAGMA user_version=27");
-  closeDb();initDb();pruneNotifications();
+  closeDb();await initDb();pruneNotifications();
   expect(listNotifications(owner).notifications).toMatchObject([{kind:'question',read_at:'2026-01-01T00:00:00Z'}]);
   getDb().prepare('DELETE FROM sessions WHERE id=?').run('s');expect(getDb().prepare('SELECT * FROM notifications').all()).toEqual([]);
 });

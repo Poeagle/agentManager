@@ -18,6 +18,12 @@ function oldTable(db: Database.Database, name: string) {
   return !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
 }
 
+export function statisticsAlreadyConverted(db:Database.Database) {
+  const view=db.prepare("SELECT 1 FROM sqlite_schema WHERE type='view' AND name=?");
+  return specs.every(([name])=>view.get(name)) &&
+    ['statistics_receipts','statistics_messages','statistics_daily','codex_usage_records'].every(name=>oldTable(db,name));
+}
+
 function prepareBatch(db: Database.Database, [name,a,b,columns,json]: typeof specs[number]) {
   const keys = `(${a},${b})`;
   const available = new Set((db.prepare(`PRAGMA table_info(${name})`).all() as {name:string}[]).map(c=>c.name));

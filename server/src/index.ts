@@ -91,7 +91,7 @@ async function start() {
 
   // Initialize database, load projects from user config, and clean up orphaned sessions
   let t = Date.now();
-  initDb();
+  await initDb();
   process.env.AGENTMANAGER_ARCHIVE_KEY_FILE ??= 'auto';
   tlog(`[STARTUP] initDb: ${Date.now() - t}ms`);
   const archiveStart = Date.now();

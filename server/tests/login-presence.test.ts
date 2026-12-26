@@ -15,10 +15,10 @@ beforeEach(()=>{fixture=createTestDatabase();});
 afterEach(async()=>{sockets.splice(0).forEach(s=>s.close());await serverResourceSampler.stop();vi.useRealTimers();fixture.cleanup();});
 function socket(){const s=new FakeSocket();sockets.push(s);return s;}
 describe('login source and browser presence',()=>{
- it('migrates old logins without inventing historical IP or losing authentication',()=>{
+ it('migrates old logins without inventing historical IP or losing authentication',async ()=>{
   const user=createUser({username:'legacy-login',password:'password1'}),token=createSession(user.id);
   for(const name of ['login_ip','last_ip','user_agent','session_kind','last_heartbeat_at'])getDb().exec(`ALTER TABLE auth_sessions DROP COLUMN ${name}`);
-  getDb().pragma('user_version=19');closeDb();initDb();expect(getSessionUser(token)?.id).toBe(user.id);
+  getDb().pragma('user_version=19');closeDb();await initDb();expect(getSessionUser(token)?.id).toBe(user.id);
   expect(getDb().prepare('SELECT login_ip,last_ip,user_agent,session_kind FROM auth_sessions WHERE token=?').get(token)).toEqual({login_ip:null,last_ip:null,user_agent:null,session_kind:'browser'});
  });
  it('records login metadata, preserves original login IP and leaves old metadata unknown',()=>{

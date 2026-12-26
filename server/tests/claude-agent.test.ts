@@ -28,12 +28,12 @@ describe('Claude feature implementation without starting a CLI',()=>{
   const path=join(paths.directory,native+'.jsonl');
   writeFileSync(path,record({type:'system',subtype:'turn_duration'}));
   expect((await readClaudeRuntime(context)).state).toBe('idle');
-  closeDb();initDb();
+  closeDb();await initDb();
   expect(await indexed()).toBe('idle');
   appendFileSync(path,record({type:'user',message:{content:'next'}}));
   expect(await indexed()).toBeUndefined();
   expect((await readClaudeRuntime(context)).state).toBe('running');
-  closeDb();initDb();
+  closeDb();await initDb();
   expect(await indexed()).toBeUndefined();
  });
  it.each([['controls',readClaudeControls],['telemetry',readClaudeTelemetry]] as const)('resolves the selected model window for %s on restore and updates',async(_,read)=>{

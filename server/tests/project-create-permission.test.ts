@@ -137,11 +137,11 @@ it('accepts the permission when creating a user and exposes it in the user list'
   expect(list.json().users).toEqual(expect.arrayContaining([expect.objectContaining({ username: 'creator', can_create_projects: 1 })]));
 });
 
-it('migrates version 6 users with permission disabled and preserves their role', () => {
+it('migrates version 6 users with permission disabled and preserves their role', async () => {
   getDb().exec('ALTER TABLE users DROP COLUMN can_create_projects');
   getDb().pragma('user_version = 6');
   closeDb();
-  initDb();
+  await initDb();
   expect(findUserById(member.id)).toMatchObject({ role: 'member', can_create_projects: 0 });
   expect(findUserById(admin.id)).toMatchObject({ role: 'admin', can_create_projects: 0 });
 });

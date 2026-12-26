@@ -94,7 +94,7 @@ it('migrates existing records, verifies ciphertext and preserves reads after res
   }
 
   closeDb();
-  initDb();
+  await initDb();
   await initializeArchiveEncryption();
   expect(managedPlatformPrefix(claude.id, claude.nativeId, 'latest')).toBe(prefix);
   expect(managedKnowledgeContext(claude.id, claude.nativeId)?.text).toContain(title);

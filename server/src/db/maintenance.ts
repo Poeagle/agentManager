@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3';
-import { closeSync, openSync, statfsSync } from 'node:fs';
+import {migrationBackup} from './migration-backup.js';
+import { statfsSync } from 'node:fs';
 import { registerStatisticsCodec } from './statistics-storage.js';
 import { stageStatistics } from './statistics-migration.js';
 
@@ -11,20 +12,7 @@ export async function prepareUpgrade(path: string) {
     db.pragma('synchronous=NORMAL');
     db.pragma('cache_size=-131072');
     db.pragma('wal_autocheckpoint=8192');
-    // Pin one snapshot. Otherwise the backup restarts at page one after every write.
-    const backup = path+'.pre-stage-'+new Date().toISOString().replace(/[:.]/g,'-')+'.bak';
-    closeSync(openSync(backup,'wx',0o600));
-    db.exec('BEGIN');
-    db.pragma('schema_version');
-    try {
-      await db.backup(backup, {progress:()=>2048});
-    } finally {
-      db.exec('ROLLBACK');
-    }
-    const snapshot = new Database(backup,{readonly:true,fileMustExist:true});
-    try {
-      if (snapshot.pragma('quick_check',{simple:true})!=='ok') throw Error('Invalid migration backup');
-    } finally { snapshot.close(); }
+    const backup=await migrationBackup(db,'stage',true);
     console.log('Verified v40 backup',backup);
     stageOnline(db);
     return backup;

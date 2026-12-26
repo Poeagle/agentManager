@@ -160,7 +160,7 @@ it('preserves late historical usage across an export failure and restart', async
  }
  await rm(path);
  closeDb();
- initDb();
+ await initDb();
  initAccountUsage();
  expect(usageCsvPending('native')).toMatchObject({ from_day: '2026-01-01' });
  expect(cachedAccountUsage('native').rows).toEqual(daily);

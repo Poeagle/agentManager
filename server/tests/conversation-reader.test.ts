@@ -116,7 +116,7 @@ describe('public conversation pages',()=>{
     await finishTabConversation(first,'brief',175);
     expect(readFileSync(path).equals(before)).toBe(true);
     const {closeDb,initDb}=await import('../src/db/index.js');
-    closeDb();initDb();
+    closeDb();await initDb();
     const {previousTabConversations}=await import('../src/services/tab-conversation-memory.js');
     const history=()=>previousTabConversations({...first,nativeId:'next'});
     expect((await history())?.rows.at(-1)).toMatchObject({kind:'brief',duration_ms:175});

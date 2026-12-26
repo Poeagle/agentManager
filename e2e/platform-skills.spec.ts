@@ -536,7 +536,7 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
     import { initDb, closeDb } from './src/db/index.ts';
     import { agentDocsLaunch } from './src/services/agent-docs.ts';
     import { getSession } from './src/services/session-manager.ts';
-    initDb();
+    await initDb();
     const launch = agentDocsLaunch(getSession(process.argv[1]));
     if (!launch) throw Error('Isolated fixture cannot issue a agent credential');
     process.stdout.write(launch.environment.AGENT_MANAGER_COLLABORATION_SESSION + '\\n');

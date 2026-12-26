@@ -749,7 +749,7 @@ it('upgrades v38 feedback and preserves Channels review, ownership and revision 
       ALTER TABLE agent_feedback DROP COLUMN updated_at;
       PRAGMA user_version=38;`);
     closeDb();
-    initDb();
+    await initDb();
     const page = await feedback(ownerClient, 'list', day);
     expect(page).toMatchObject({ structuredContent: { records: [{ id: start.id, user_id: owner, updated_at: '2026-12-10T16:00:00.000Z' }], next_before: expect.any(Number) } });
     expect(await feedback(ownerClient, 'list', { ...day, before: page.structuredContent!.next_before }))

@@ -69,7 +69,7 @@ describe('Session clients and Terminal authorization', () => {
     expect(getDb().prepare('SELECT session_clients FROM project_user_access WHERE user_id = ?').get(memberId)).toEqual({ session_clients: '["claude"]' });
   });
 
-  it('migrates old client grants, Agent sessions and assigned roles without losing conversation history', () => {
+  it('migrates old client grants, Agent sessions and assigned roles without losing conversation history', async () => {
     const db = getDb();
     setProjectToolAccess({ projectId: 'project-1', userId: memberId, canSession: false, canTerminal: true, sessionClients: [], grantedBy: adminId });
     db.exec(`ALTER TABLE project_user_access ADD COLUMN can_agent INTEGER DEFAULT 0;
@@ -84,7 +84,7 @@ describe('Session clients and Terminal authorization', () => {
     db.prepare("INSERT INTO scheduled_tasks (id, user_id, project_id, name, prompt, schedule_kind, schedule_value, target_type, new_mode, new_agent_type, enabled) VALUES ('legacy-task', ?, 'project-1', 'Legacy task', 'Work', 'interval', '60', 'new', 'agent', 'reviewer', 0)").run(memberId);
     for (const id of ['observer', 'operator']) db.prepare('INSERT INTO rbac_roles (id, name, builtin) VALUES (?, ?, 1)').run(id, id);
     setRoleGrants('observer', { monitor: 'read' }); setUserRoles(memberId, ['observer']);
-    db.pragma('user_version = 9'); closeDb(); initDb();
+    db.pragma('user_version = 9'); closeDb(); await initDb();
     expect(getDb().prepare('SELECT can_session, can_terminal, session_clients FROM project_user_access WHERE user_id = ?').get(memberId)).toEqual({ can_session: 1, can_terminal: 1, session_clients: '["codex"]' });
     expect(getDb().prepare("SELECT mode, codex_session_id FROM sessions WHERE id = 'legacy-session'").get()).toEqual({ mode: 'session', codex_session_id: 'native-conversation' });
     expect(getDb().prepare("SELECT rendered FROM session_snapshots WHERE session_id = 'legacy-session'").get()).toEqual({ rendered: 'saved screen' });
@@ -93,7 +93,7 @@ describe('Session clients and Terminal authorization', () => {
     expect(getDb().prepare("SELECT id FROM rbac_roles WHERE id = 'operator'").get()).toBeUndefined();
     const columns = (getDb().prepare('PRAGMA table_info(project_user_access)').all() as { name: string }[]).map((column) => column.name);
     for (const removed of ['can_agent', 'can_claude', 'can_codex']) expect(columns).not.toContain(removed);
-    closeDb(); initDb();
+    closeDb(); await initDb();
     expect(getDb().prepare("SELECT COUNT(*) AS n FROM rbac_roles WHERE id = 'observer'").get()).toEqual({ n: 1 });
   });
 });

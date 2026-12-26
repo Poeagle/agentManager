@@ -5,9 +5,9 @@ import {validateBatch,rememberBatch,decorateBatches} from '../src/services/conve
 let cleanup:()=>void;
 beforeEach(()=>{({cleanup}=createTestDatabase());getDb().prepare("INSERT INTO sessions(id,task,status) VALUES('s','fixture','running'),('other','fixture','running')").run();});
 afterEach(()=>cleanup());
-it('keeps the exact parts after reopening SQLite and isolates identities',()=>{
+it('keeps the exact parts after reopening SQLite and isolates identities',async ()=>{
  const parts=validateBatch([{length:2,attachments:0},{length:1,attachments:0}],'😀\n\nx',[])!;
- rememberBatch('s','client',parts);closeDb();initDb();
+ rememberBatch('s','client',parts);closeDb();await initDb();
  const message={id:'native',client_id:'client',text:'😀\n\nx',role:'user' as const,timestamp:null};
  expect(decorateBatches('s',[message])[0].batch).toEqual(parts);
  expect(decorateBatches('other',[{...message,batch:parts}])[0].batch).toBeUndefined();
