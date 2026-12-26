@@ -8,7 +8,7 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "db:maintenance": "tsx src/db/maintenance-cli.ts",
-    "build": "tsc && mkdir -p dist/data dist/services/agents && cp src/data/statusline.sh dist/data/ && cp -R src/data/agent-skills dist/data/ && cp src/services/agents/static-model-catalog.json dist/services/agents/",
+    "build": "tsc && mkdir -p dist/data dist/services/agents && cp src/data/statusline.sh dist/data/ && rm -rf dist/data/agent-skills && cp -R src/data/agent-skills dist/data/ && cp src/services/agents/static-model-catalog.json dist/services/agents/",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",

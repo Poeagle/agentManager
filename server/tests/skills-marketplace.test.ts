@@ -152,15 +152,22 @@ describe('Skill marketplace packages', () => {
     const call = (url: string, cookie = ownerCookie) => app.inject({ url, headers: { cookie } });
     const market = '/api/skills/marketplace/search?q=react&project_id=';
     const library = '/api/skills/library';
-    expect((await call(library)).json()).toMatchObject({ skills: expect.arrayContaining([
+    const catalog = (await call(library)).json();
+    expect(catalog.skills).not.toContainEqual(expect.objectContaining({ source: 'builtin', id: 'visualization-design' }));
+    expect(catalog).toMatchObject({ skills: expect.arrayContaining([
       expect.objectContaining({ source: 'builtin', id: 'agent-docs' }),
       expect.objectContaining({ source: 'builtin', id: 'project-workflow-bootstrap' }),
-      expect.objectContaining({ source: 'builtin', id: 'visualization-design' }),
       expect.objectContaining({ source: 'builtin', id: 'ui-design' }),
     ]) });
     const design = library + '/builtin/ui-design';
     const assets = (await call(design)).json().files;
-    expect(assets).toEqual(expect.arrayContaining(['assets/apple.css', 'assets/activity.html', 'scripts/contrast.mjs']));
+    expect(assets).toEqual(expect.arrayContaining(['assets/apple.css', 'assets/activity.html', 'assets/density.html', 'scripts/contrast.mjs']));
+    for (const topic of ['systems', 'data', 'concepts', 'composition', 'diagram', 'examples', 'dense-tools']) {
+      const file = 'references/' + topic + '.md';
+      expect(assets).toContain(file);
+      const topicPreview = await call(design + '?file=' + encodeURIComponent(file));
+      expect(topicPreview.json().content).toMatch(/^# /);
+    }
     const preview = await call(design + '?file=assets%2Fapple.css');
     expect(preview.json().content).toContain('.apple-ui');
     expect((await call(design + '?file=..%2Fagent-docs%2FSKILL.md')).statusCode).toBe(404);

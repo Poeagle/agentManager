@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>会话用量 · 密度对照</title>
+<style>
+:root {
+  color-scheme:light;
+  --paper:#fff;--ink:#1c222b;--muted:#56616f;--line:#e3e7eb;--fill:#f1f4f7;--accent:#105ab7;
+  --low:#087443;--mid:#905704;--high:#bf2229;
+  font:100%/1.5 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;
+}
+:root.dark {
+  color-scheme:dark;
+  --paper:#181b20;--ink:#f4f6f9;--muted:#b3bdca;--line:#383f49;--fill:#242a32;--accent:#98c6ff;
+  --low:#55d998;--mid:#ffc263;--high:#ff8585;
+}
+body{margin:0;background:var(--paper);color:var(--ink);font-variant-numeric:tabular-nums}
+main{max-width:55rem;margin:auto;padding:clamp(1.5rem,6vw,4rem) 4vw}
+header,nav,footer{display:flex;flex-wrap:wrap;align-items:center;gap:.75rem;justify-content:space-between}
+header{margin-bottom:1.25rem}
+h1{font-size:1.45rem;letter-spacing:.02em;margin:0 0 .15rem}
+p,output{color:var(--muted);font-size:.8125rem;margin:0}
+button{font:inherit;font-size:.875rem;cursor:pointer;border:none;background:transparent;padding:.42rem .78rem;color:var(--accent);border-radius:.4rem}
+[role=group]{display:flex;background:var(--fill);padding:.2rem;border-radius:.55rem}
+[aria-pressed=false]{color:var(--muted)}
+[aria-pressed=true]{font-weight:600;background:var(--paper);box-shadow:0 1px 3px #0002}
+:focus-visible{outline:.15rem solid var(--accent);outline-offset:.1rem}
+button:hover{text-decoration:underline}
+section{overflow:auto}
+table{width:100%;border-spacing:0;font-size:.875rem;white-space:nowrap}
+th,td{text-align:right;padding:.9rem .75rem;border-bottom:1px solid var(--line)}
+th{text-align:left;font-weight:500}
+thead th{padding-block:.5rem;background:var(--fill);font-size:.8125rem;color:var(--muted)}
+thead th:not(:first-child){text-align:right}
+tbody tr{background:var(--paper)}
+tbody tr:hover{background:var(--fill)}
+@media(min-width:19rem){
+  tr th:first-child{position:sticky;left:0;box-shadow:1px 0 var(--line)}
+  tbody th{background:inherit}
+}
+@media(min-width:19rem) and (max-width:36rem){
+  /* Keep the label and two complete measures visible at either end. */
+  table{table-layout:fixed;width:calc(400% / 3);font-size:.8125rem}
+  th,td{padding-inline:.3rem}
+  th{white-space:normal;overflow-wrap:anywhere}
+  th:nth-child(3) span,td .occupancy{display:block}
+}
+@media(min-width:36.01rem){tr th:first-child{box-shadow:none}}
+.compact tbody :is(td,th){padding-block:.42rem}
+td:nth-child(3){color:var(--muted)}
+td:last-child{font-weight:600}
+.occupancy{display:inline-block;min-width:4.75em;font-weight:600}
+footer{margin-top:1rem}
+footer p{max-width:100%}
+@media(hover:none){button{min-height:2.75rem}}
+@media(forced-colors:active){[aria-pressed=true]{outline:2px solid}}
+</style>
+<main>
+<header>
+  <div><h1>会话用量</h1><p>今日 · 6 个会话 · 示例数据</p></div>
+  <nav aria-label="显示设置">
+    <div role="group" aria-label="行距">
+      <button aria-pressed="false">常规</button>
+      <button aria-pressed="true">紧凑</button>
+    </div>
+    <button id="theme">深色模式</button>
+  </nav>
+</header>
+<section tabindex="0" aria-label="会话用量明细，可横向滚动">
+<table class="compact" aria-label="今日用量">
+  <thead><tr><th scope="col">会话</th><th scope="col">累计 Token</th><th scope="col">当前上下文<span>（窗口占比）</span></th><th scope="col">费用 / USD</th></tr></thead>
+  <tbody></tbody>
+</table>
+</section>
+<footer><p>窗口占比按各会话容量计算。— 表示暂无读数。</p><output aria-live="polite"></output></footer>
+</main>
+<script>
+const rows = [
+  ['项目用量核对',31547765,244743,258400,18.40],
+  ['搜索与筛选',7300358,37422,258400,4.90],
+  ['消息归档',1060000,64000,128000,1.23],
+  ['移动端适配',680901,4200,128000,0.57],
+  ['导出报告',42100,9200,null,null],
+  ['新会话',0,0,128000,0]
+]
+const format = new Intl.NumberFormat('en').format
+const table = document.querySelector('table')
+const output = document.querySelector('output')
+for (const [title,total,current,limit,fee] of rows) {
+  const row = table.tBodies[0].insertRow()
+  const label = document.createElement('th')
+  label.scope = 'row'
+  label.textContent = title
+  row.append(label)
+  row.insertCell().textContent = format(total)
+  const context = row.insertCell()
+  context.textContent = format(current)
+  const share = document.createElement('span')
+  share.className = 'occupancy'
+  share.textContent = '—'
+  if (limit) {
+    const ratio = current / limit
+    const end = ratio < .5 ? '--low' : '--high'
+    share.style.color = 'color-mix(in srgb, var(' + end + ') ' + Math.abs(2 * Math.min(1,ratio) - 1) * 100 + '%, var(--mid))'
+    share.textContent = (100 * ratio).toFixed(1) + '%'
+    share.title = '窗口容量 ' + format(limit) + ' Token'
+  }
+  context.append(share)
+  const cost = document.createElement('span')
+  cost.className = 'amount'
+  cost.textContent = fee == null ? '—' : fee.toFixed(2)
+  row.insertCell().append(cost)
+}
+const modes = document.querySelectorAll('[aria-pressed]')
+modes.forEach((mode,i) => mode.onclick = () => {
+  table.classList.toggle('compact',i === 1)
+  modes.forEach(button => button.setAttribute('aria-pressed',String(button === mode)))
+})
+const theme = document.querySelector('#theme')
+function setDark(dark) {
+  document.documentElement.classList.toggle('dark', dark)
+  theme.textContent = dark ? '浅色模式' : '深色模式'
+}
+setDark(matchMedia('(prefers-color-scheme: dark)').matches)
+theme.onclick = () => setDark(!document.documentElement.classList.contains('dark'))
+new ResizeObserver(() => {
+  const height = el => Math.round(el.getBoundingClientRect().height)
+  output.textContent = '行高 ' + height(table.rows[1]) + ' px · 表高 ' + height(table) + ' px'
+}).observe(table)
+</script>
+</html>

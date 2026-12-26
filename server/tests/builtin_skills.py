@@ -20,7 +20,7 @@ import workflow
 
 class Builtins(unittest.TestCase):
     def test_reference_links(self):
-        for skill in (GUIDE, WORKFLOW, SKILLS / "visualization-design", SKILLS / "ui-design"):
+        for skill in (GUIDE, WORKFLOW, SKILLS / "ui-design"):
             with self.subTest(skill=skill.name):
                 issues, reachable, _ = workflow.check_documents(skill, skill / "SKILL.md", [])
                 # The workflow guide documents runtime variables. Keep checking other placeholders.

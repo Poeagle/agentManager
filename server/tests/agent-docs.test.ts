@@ -1858,7 +1858,8 @@ it('writes project and platform knowledge immediately and exposes the source age
     expect(instructions).toContain('<octoally_platform_skills>');
     expect(instructions).toContain('id: agent-docs,');
     expect(instructions).toContain('id: project-workflow-bootstrap,');
-    expect(instructions).toContain('id: visualization-design,');
+    expect(instructions).not.toContain('id: visualization-design,');
+    expect(instructions).toContain('流程图');
     expect(instructions).toContain('id: ui-design,');
     expect(instructions).toContain('id: verify-table,');
     expect(instructions).toContain(JSON.stringify({ platform: [], project: [memory.title] }));
