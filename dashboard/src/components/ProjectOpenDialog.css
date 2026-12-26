@@ -32,7 +32,7 @@
 }
 .project-open-form[data-phone-create] .project-open-environment-label {margin:0;}
 .project-open-form[data-phone-create] .project-open-hint {display:none;}
-.project-open-form[data-phone-create] :is(select,input[type=text]) {
+.project-open-form[data-phone-create] :is(select,input[type=text],textarea) {
   font-size:16px;
   width:100%;
   min-width:0;
@@ -45,3 +45,16 @@
 .project-open-form[data-phone-create] .project-open-preflight {padding:0 8px;}
 .project-open-form[data-phone-create] .project-open-footer {margin-top:14px;}
 .project-open-form[data-phone-create] .project-open-footer button {min-height:42px;flex:1;justify-content:center;}
+.dialog-backdrop:has(> .phone-create-dialog) {
+  inset:var(--phone-top,0px) auto auto var(--phone-left,0px);
+  width:var(--phone-width,100%);
+  height:var(--phone-height,100dvh);
+  padding-block:max(8px,calc(env(safe-area-inset-top) - var(--phone-top,0px))) 8px;
+}
+.phone-create-dialog textarea {resize:none;overflow:auto;padding:8px 10px;line-height:24px;}
+.phone-create-dialog:has(textarea:focus,input[type=text]:focus) {
+  > header {padding-block:8px;}
+  > header + div {padding-bottom:8px;}
+  .project-open-form[data-phone-create] :is(.project-open-mode, .project-open-environment) {margin-bottom:6px;}
+  .project-open-form[data-phone-create] .project-open-footer {margin-top:6px;padding-top:6px;}
+}

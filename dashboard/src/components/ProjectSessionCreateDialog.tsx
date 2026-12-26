@@ -60,7 +60,9 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
   harnessUrl?: string; onHarnessOpen?: () => void;
 }) {
   const client = useQueryClient();
-  const [name,setName]=useState('');
+  // Leave marked text and its selection to the native IME until creation.
+  const nameField=useRef<HTMLTextAreaElement>(null);
+  const composing=useRef(false);
   const [model,setModel]=useState('');
   const [environmentId,setEnvironmentId]=useState<string|undefined>(),[environmentReady,setEnvironmentReady]=useState(false);
   const [allowPrivateKnowledge, setAllowPrivateKnowledge] = useState(true);
@@ -73,11 +75,11 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
     setEnvironmentReady(ready);
   },[]);
   const mutation = useMutation({
-    mutationFn: ({ mode, cli }: { mode: 'session' | 'terminal'; cli?: string }) => {
+    mutationFn: ({ mode, cli, name }: { name:string; mode: 'session' | 'terminal'; cli?: string }) => {
       if (!projectOpenModes(project).some((option) => option.mode === mode && option.cli === cli)) throw new Error('该打开方式未获授权');
       const clientId=mode==='session'&&cli==='claude'?claudeInitialClientId.current:undefined;
       return api.sessions.create({ project_id: project.id, project_path: project.path, mode,
-        ...(phone && name.trim() ? {tab_name:name.trim()} : {}),
+        ...(phone && name ? {tab_name:name} : {}),
         ...(phone && model.trim() && environmentId ? {launch_preference:{model_id:model.trim()}} : {}),
         ...(clientId?{client_id:clientId}:{}),
         ...(mode==='session'&&(cli==='codex'||cli==='claude')&&environmentId?{environment_id:environmentId}:{}),
@@ -106,8 +108,15 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
     renderOptions={(mode, cli) => mode === 'session' && <>
       {phone && <div className="project-open-mode">
         <label htmlFor="phone-agent-name">agent 名称</label>
-        <input type="text" id="phone-agent-name" maxLength={120} autoComplete="off"
-          value={name} onChange={event=>setName(event.target.value)} placeholder="留空自动命名"/>
+        <textarea ref={nameField} id="phone-agent-name" rows={1} wrap="off" maxLength={120}
+          inputMode="text" enterKeyHint="done" autoCorrect="on" placeholder="留空自动命名"
+          onCompositionStart={()=>{composing.current=true;}}
+          onCompositionEnd={()=>{composing.current=false;}}
+          onKeyDown={event=>{
+            if(event.key!=='Enter' || composing.current || event.nativeEvent.isComposing || event.keyCode===229)return;
+            event.preventDefault();
+            event.currentTarget.blur();
+          }}/>
       </div>}
       {cli === 'codex' ? <CodexCreateEnvironment phone={!!phone} projectId={project.id} onChange={chooseEnvironment} onReady={markEnvironmentReady} />
         : cli === 'claude' ? <ClaudeCreateEnvironment phone={!!phone} onChange={chooseEnvironment} onReady={markEnvironmentReady} /> : null}
@@ -122,6 +131,9 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
       if (mode === 'deepseek-harness') {
         onHarnessOpen?.();
         onClose();
-      } else mutation.mutate({ mode, cli });
+      } else if (!composing.current) {
+        const name=nameField.current?.value.replace(/[\r\n]+/g,' ').trim() ?? '';
+        mutation.mutate({ mode, cli, name });
+      }
     }} />;
 }

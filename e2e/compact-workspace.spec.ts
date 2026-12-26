@@ -1505,7 +1505,36 @@ test.describe('mobile workspace', () => {
     await expect(create).toBeVisible();
     await expect(group).toHaveAttribute('aria-expanded','true');
     await create.getByLabel('类型').selectOption('codex');
-    await create.getByLabel('agent 名称').fill('本周计划');
+    const nameField=create.getByLabel('agent 名称');
+    await nameField.tap();
+    const ime=await page.context().newCDPSession(page);
+    try {
+      await ime.send('Input.imeSetComposition',{text:'ben zhou',selectionStart:8,selectionEnd:8});
+      await page.evaluate(()=>{
+        const viewport=window.visualViewport!;
+        Object.defineProperties(viewport,{height:{configurable:true,value:350},offsetTop:{configurable:true,value:59}});
+        viewport.dispatchEvent(new Event('resize'));
+      });
+      await expect(nameField).toBeFocused();
+      await expect(nameField).toHaveValue('ben zhou');
+      await expect.poll(async()=>{const box=(await create.boundingBox())!;return box.y+box.height;},{timeout:1500}).toBeLessThanOrEqual(409);
+      await ime.send('Input.insertText',{text:'本周'});
+      await ime.send('Input.imeSetComposition',{text:'ji hua',selectionStart:6,selectionEnd:6});
+      await ime.send('Input.insertText',{text:'计划'});
+      await expect(nameField).toHaveValue('本周计划');
+      await page.screenshot({path:info.outputPath('create-ime.png')});
+      await nameField.press('Enter');
+      await expect(create).toBeVisible();
+      await expect(nameField).toHaveValue('本周计划');
+    } finally {
+      await ime.detach();
+      await page.evaluate(()=>{
+        const viewport=window.visualViewport!;
+        Reflect.deleteProperty(viewport,'height');
+        Reflect.deleteProperty(viewport,'offsetTop');
+        viewport.dispatchEvent(new Event('resize'));
+      });
+    }
     await create.getByLabel('模型').selectOption('sample-high');
     const confirm=create.getByRole('button',{name:'新建 agent',exact:true});
     await expect(confirm).toBeInViewport({ratio:1});

@@ -136,9 +136,22 @@ it.each(['codex','claude'])('uses the chosen phone name, account and model for %
  const view=render(<QueryClientProvider client={client}><ProjectSessionCreateDialog project={p} phone={phone} onSessionCreated={vi.fn()} onClose={vi.fn()}/></QueryClientProvider>);
  try{
    expect(screen.queryByRole('option',{name:'Terminal'})).toBeNull();
-   await user.type(screen.getByLabelText('agent 名称'),'  日志核查  ');
+   const name=screen.getByLabelText('agent 名称');
    const model=await screen.findByRole('combobox',{name:'模型'});
    await screen.findByRole('option',{name:/model-a/i});
+   await user.click(name);
+   fireEvent.compositionStart(name);
+   fireEvent.input(name,{target:{value:'ri zhi'},isComposing:true});
+   fireEvent.keyDown(name,{key:'Enter',keyCode:229,isComposing:true});
+   fireEvent.submit(name.closest('form')!);
+   await waitFor(()=>expect(name).toHaveFocus());
+   expect(name).toHaveValue('ri zhi');
+   expect(api.sessions.create).not.toHaveBeenCalled();
+   fireEvent.input(name,{target:{value:'  日志'},isComposing:true});
+   fireEvent.compositionEnd(name,{data:'日志'});
+   await user.keyboard('{End}核查  {Enter}');
+   expect(name).toHaveValue('  日志核查  ');
+   expect(api.sessions.create).not.toHaveBeenCalled();
    await user.selectOptions(model,'model-a');
    await user.selectOptions(screen.getByRole('combobox',{name:/新 agent Codex 环境|新会话 Claude Provider/}),'b');
    await screen.findByRole('option',{name:/model-b/i});
