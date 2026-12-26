@@ -110,6 +110,23 @@ for (const shell of [false, true]) {
           if (name === '我的账户') {
             await expect(content.getByRole('button',{name:'退出登录'})).toBeVisible();
             await expect(content.getByRole('button',{name:'修改密码'})).toBeVisible();
+            if (!shell) {
+              await content.getByRole('button',{name:'切换平台'}).tap({timeout:1700});
+              const site=content.getByLabel('平台地址');
+              const save=content.getByRole('button',{name:'添加平台'});
+              for(const value of ['javascript:alert(1)','https://test:example@demo.invalid/',page.url()]){
+                await site.fill(value);
+                await save.tap();
+                await expect(content.getByRole('alert')).toBeVisible();
+              }
+              await site.fill('https://team.example.invalid:8443/');
+              await save.tap();
+              const link=content.getByRole('link',{name:/team.example.invalid/});
+              await expect(link).toHaveAttribute('href','https://team.example.invalid:8443/');
+              await expect(link).toHaveAttribute('rel',/noreferrer/);
+              await page.screenshot({path:info.outputPath('platforms.png')});
+              await content.getByRole('button',{name:'切换平台'}).tap();
+            }
             await finger.start([96, 25]);
             await finger.move([215, 25]);
             await expect(dialog).toHaveAttribute('data-swipe', '', { timeout: 700 });
@@ -146,6 +163,26 @@ for (const shell of [false, true]) {
       }
       await page.setViewportSize({ width: 390, height: 844 });
       await expect(appearance).toBeHidden();
+      if(!shell){
+        await account.tap();
+        await dialog.getByRole('button',{name:'切换平台'}).tap();
+        const link=dialog.getByRole('link',{name:/team.example.invalid/});
+        await expect(link).toBeVisible();
+        await page.route('https://team.example.invalid:8443/**',route=>route.fulfill({body:'test platform'}));
+        const navigation=page.waitForRequest(req=>req.url()==='https://team.example.invalid:8443/');
+        await link.tap();
+        const headers=await (await navigation).allHeaders();
+        expect(headers.referer).toBeUndefined();
+        expect(headers.cookie).toBeUndefined();
+        await page.waitForURL('https://team.example.invalid:8443/');
+        await page.goBack();
+        await tabs.getByRole('button',{name:'我的',exact:true}).tap();
+        await account.tap();
+        await dialog.getByRole('button',{name:'切换平台'}).tap();
+        await dialog.getByRole('button',{name:/移除平台/}).tap();
+        await expect(link).toHaveCount(0);
+        await dialog.getByRole('button',{name:'返回管理分类'}).tap();
+      }
       await tabs.getByRole('button', { name: 'Agent', exact: true }).tap();
       await expect(dialog).toBeHidden();
       await expect(tabs).toBeVisible();

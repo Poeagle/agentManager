@@ -1,3 +1,4 @@
+import {PhonePlatforms} from './PhonePlatforms';
 import {ServerLink} from './ServerLink';
 import {usePhoneSettingsBack,useTouchPhone} from '../lib/phone-workspace';
 import {ChevronLeft, RefreshCw, Sun, UserRound} from 'lucide-react';
@@ -130,6 +131,7 @@ export function PlatformCenter({ phoneAppearance, fromPhoneHome, currentUser, in
                     {!phoneMenu && query.data && featureAllowed(query.data,'api_keys')
                       ? <ApiKeys permissions={query.data} renderToolbar={accountToolbar} />
                       : accountToolbar()}
+                    {phoneMenu && detail && <PhonePlatforms key={currentUser.id} userId={currentUser.id}/>}
                     {passwordOpen&&<Dialog title="修改密码" appearance="manager" onClose={()=>setPasswordOpen(false)}><ChangePassword inDialog onSuccess={()=>{setPasswordOpen(false);setPasswordSaved(true);}}/></Dialog>}
                   </div>}
                   {current.id === 'users' && query.data && <PermissionCenter currentUser={currentUser} permissions={query.data} />}

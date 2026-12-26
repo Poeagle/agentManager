@@ -1012,3 +1012,36 @@
 .phone-home .phone-directory > .phone-project:has(.phone-create-agent) > .phone-group {
   padding-right: 4px;
 }
+
+.phone-switch {
+  border-top: 1px solid var(--border);
+  padding: 6px 0;
+  font-size: 15px;
+}
+.phone-switch :is(button, a), .phone-switch-row, .phone-switch form {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 44px;
+}
+.phone-switch > button { width: 100%; }
+.phone-switch svg { flex: none; color: var(--text-secondary); }
+.phone-switch > button svg:last-child { margin-left: auto; }
+.phone-switch > button[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
+.phone-switch-row { color: var(--text-secondary); font-size: 14px; }
+.phone-switch-row :is(a, span) { flex: 1; overflow-wrap: anywhere; }
+.phone-switch-row button { min-width: 44px; justify-content: center; }
+.phone-switch :is(a, form button) { color: var(--accent-ink); }
+.phone-switch form { margin-block: 8px; }
+.phone-switch form input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  font-size: 16px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-primary);
+}
+.phone-switch [role=alert] { color: var(--error); font-size: 13px; }
