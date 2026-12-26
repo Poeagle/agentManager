@@ -187,12 +187,23 @@ describe('chat/raw terminal display',()=>{
     expect(screen.getByRole('region', { name: 'codex 向你提问' })).toHaveTextContent(question.title);
     expect(screen.getByText(/1 个问题待回答/)).toBeVisible();
 
+    // The history row has a different message ID from the runtime placeholder.
+    const answer=()=>screen.getByRole('textbox',{name:question.title});
+    typeDraft(answer(),'测试机');
+    const area=view.container.querySelector<HTMLElement>('.session-chat-scroll')!;
+    Object.defineProperties(area,{clientHeight:{value:400},scrollHeight:{value:1200}});
+    page={...page,has_more:false,messages:[{id:'d'.repeat(32),role:'assistant',phase:'final',
+      timestamp:sidebar.pending_questions[0].timestamp,text:question.title,async_questions:[question]}]};
+    fireEvent.scroll(area);
+    await waitFor(()=>expect(view.container.querySelector('[data-chat-message-id="'+page.messages[0].id+'"]')).toBeTruthy());
+    expect(answer()).toHaveTextContent('测试机');
+
     act(() => window.dispatchEvent(new CustomEvent('agentmanager:session-runtime', { detail: {
       sessionId: 'chat', runtime: { ...earlier, observed_at: '2026-11-03T00:00:02Z', ignored_question_ids: [question.id] },
     } })));
     expect(screen.queryByRole('region', { name: 'codex 向你提问' })).toBeNull();
     expect(screen.getByTestId('conversation-activity-line')).toHaveTextContent('Ready for your next message');
-    expect(api.agent.conversation).toHaveBeenCalledTimes(1);
+    expect(api.agent.conversation).toHaveBeenCalledTimes(2);
   });
   it('restores an unresolved question after a later ordinary message retires a local unconfirmed answer', async () => {
     const id = JSON.stringify(['request_user_input_async', 'old-call', 0]);

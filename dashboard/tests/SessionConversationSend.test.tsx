@@ -1587,5 +1587,9 @@ it.each(['claude','codex'] as const)('opens the %s phone reader on recent messag
     fireEvent.scroll(area);
     await screen.findByText('更早的归档');
     expect(read).toHaveBeenCalledTimes(1);
+    const count=vi.mocked(api.agent.conversation).mock.calls.length;
+    phone.mockReturnValue(false);
+    await act(async()=>view.rerender(<QueryClientProvider client={client}><SessionConversation session={target} active onRaw={()=>{}}/></QueryClientProvider>));
+    expect(api.agent.conversation).toHaveBeenCalledTimes(count);
   }finally{view.unmount();client.clear();phone.mockRestore();}
 });

@@ -58,6 +58,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -144,6 +145,15 @@ interface LiveProgress {
   activities?: ConversationActivity[];
   native_retry?: { message_id: string; started_at: string } | null;
   stage: "waiting" | "tools" | "answering" | "finishing" | "idle";
+}
+
+const phoneHistoryPage = {limit:"12"};
+
+// A runtime question can precede its history row. Both representations
+// belong to the same draft even when their message IDs differ.
+function questionDraftId(message:ConversationMessage) {
+  const ids=message.async_questions?.map(question=>question.id);
+  return ids?.length && ids.every(Boolean) ? JSON.stringify(ids) : message.id;
 }
 
 function activityAfterRetry(activity: ConversationActivity, notice: ConversationMessage) {
@@ -503,7 +513,8 @@ export function SessionConversation({
   const readingRoot = useRef<HTMLElement>(null);
   const chatLayout = useRef<HTMLDivElement>(null);
   const touchPhone = useTouchPhone();
-  const historyLimit = touchPhone ? "12" : undefined;
+  // A layout change alone must not restart the running history request.
+  const initialHistoryPage = useEffectEvent(() => touchPhone ? phoneHistoryPage : {});
   const pinned = useRef(true);
   const lastScrollTop = useRef(0);
   const initialHistoryScroll = useRef(false);
@@ -854,7 +865,7 @@ export function SessionConversation({
         let result = await api.agent.conversation(
           session.id,
           {
-            ...(cursor.current ? {after:cursor.current} : {include_context:"true", ...(historyLimit ? {limit:historyLimit} : {})}),
+            ...(cursor.current ? {after:cursor.current} : {include_context:"true", ...initialHistoryPage()}),
             ...(!loaded || pushAvailable.current ? {include_runtime:"false"} : {}),
           },
           controller.signal,
@@ -865,7 +876,7 @@ export function SessionConversation({
         // tail: obtain a complete baseline before resetting visible history.
         if (cursor.current && (result.reset ||
           generation.current !== null && result.generation !== generation.current)) {
-          result = await api.agent.conversation(session.id, {include_context:"true", include_runtime:"false", ...(historyLimit ? {limit:historyLimit} : {})}, controller.signal);
+          result = await api.agent.conversation(session.id, {include_context:"true", include_runtime:"false", ...initialHistoryPage()}, controller.signal);
           if (controller.signal.aborted) return;
           result = { ...result, reset: true };
         }
@@ -961,7 +972,6 @@ export function SessionConversation({
     ended,
     agentNativeId(session),
     refresh,
-    historyLimit,
     scrollBottom,
   ]);
 
@@ -1536,7 +1546,7 @@ export function SessionConversation({
       const identity = conversationIdentity.current;
       const result = await api.agent.conversation(session.id, {
         before: messages[0]?.id || "0".repeat(32),
-        ...(historyLimit ? {limit:historyLimit} : {}),
+        ...(touchPhone ? phoneHistoryPage : {}),
         include_runtime: "false",
       });
       if(conversationIdentity.current.sessionId!==identity.sessionId||conversationIdentity.current.nativeId!==identity.nativeId)return;
@@ -2356,6 +2366,7 @@ export function SessionConversation({
     pendingQuestions.find((message) => message.id === selectedQuestion) ??
     pendingQuestions.at(-1) ??
     null;
+  const pendingDraftId = pendingQuestion ? questionDraftId(pendingQuestion) : null;
   const canEditDraft = canWrite && !ended && (!waiting || childAgent) && !sendGuard.blocking;
   const canUploadDraft = canAttach && canWrite && !ended && !sending && !sendGuard.blocking;
   const childSendHint = childAgent ? "请在协调 agent 发送" : undefined;
@@ -2374,7 +2385,7 @@ export function SessionConversation({
         : "输入消息，Enter 发送，Shift+Enter 换行";
   const submitDraft = batchMode ? stageBatch : canSend ? () => void send() : undefined;
   const questionActive =
-    active && !waiting && !!pendingQuestion && minimizedQuestion !== pendingQuestion.id;
+    active && !waiting && !!pendingQuestion && minimizedQuestion !== pendingDraftId;
   const highlightedMessage = useRef<HTMLElement | null>(null);
   const focusProgress=useRef({request:0,pages:0,refreshed:false,done:false});
   const quoteRequest=useRef(0);
@@ -2477,7 +2488,7 @@ export function SessionConversation({
     }
     const source=focusTarget.sourceId?.replace(/^question:/,'');
     const pending=pendingQuestions.find(message=>message.async_questions?.some(question=>question.id===source));
-    if(pending&&(selectedQuestion!==pending.id||minimizedQuestion===pending.id)){
+    if(pending&&(selectedQuestion!==pending.id||minimizedQuestion===questionDraftId(pending))){
       setSelectedQuestion(pending.id);setMinimizedQuestion(null);return;
     }
     const node=[...(readingRoot.current?.querySelectorAll<HTMLElement>('[data-chat-message-id]:not(.session-notification-error),[data-interaction-id]')||[])].find(node=>
@@ -2563,7 +2574,7 @@ export function SessionConversation({
       );
     }
   }
-  const deferQuestion = () => setMinimizedQuestion(pendingQuestion?.id ?? null);
+  const deferQuestion = () => setMinimizedQuestion(pendingDraftId);
   const questionAttention = pendingQuestion && !waiting && (
     <div className="session-chat-pending-attention">
       <span role="status">
@@ -3353,7 +3364,7 @@ export function SessionConversation({
           {pendingQuestion && (
             <div className="session-chat-question-seat">
               <Dialog
-                key={pendingQuestion.id}
+                key={pendingDraftId}
                 title={agentName + " 向你提问"}
                 open={questionActive}
                 width={680}
@@ -3366,7 +3377,7 @@ export function SessionConversation({
                 <ConversationAsyncQuestion
                   message={pendingQuestion}
                   agentName={agentName}
-                  storageKey={`agentmanager-question:${userId}:${session.id}:${pendingQuestion.id}`}
+                  storageKey={`agentmanager-question:${userId}:${session.id}:${pendingDraftId}`}
                   connected={active && !!page?.session_active && !ended}
                   canAnswer={canSend}
                   attachmentContext={{
