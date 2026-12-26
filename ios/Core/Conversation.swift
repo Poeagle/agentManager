@@ -248,3 +248,16 @@ final class Conversation {
         }
     }
 }
+
+// The parent proposes the height remaining inside the keyboard and navigation safe areas.
+struct ComposerSizing {
+    let lines: Int
+    let compact: Bool
+
+    init(height: Double, lineHeight: Double) {
+        compact = height < 260
+        // Keep the transcript visible even while composing a long reply.
+        let budget = max(0, height * 0.4 - 64)
+        lines = compact ? 1 : Int(min(5, max(1, budget / max(1, lineHeight))))
+    }
+}

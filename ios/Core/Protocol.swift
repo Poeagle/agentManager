@@ -192,3 +192,21 @@ struct Timeline {
         }
     }
 }
+
+struct ProjectGroup: Identifiable {
+    let project: Project
+    let agents: [Agent]
+    var id: String { project.id }
+
+    static func matching(_ search: String, projects: [Project], rows: [String: [Agent]]) -> [Self] {
+        let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return projects.compactMap { project in
+            let projectMatches = term.isEmpty || project.name.localizedCaseInsensitiveContains(term)
+            let agents = (rows[project.id] ?? []).filter {
+                $0.projectId == project.id && (projectMatches || $0.title.localizedCaseInsensitiveContains(term))
+            }
+            if !projectMatches && agents.isEmpty { return nil }
+            return Self(project: project, agents: agents)
+        }
+    }
+}

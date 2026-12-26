@@ -128,3 +128,34 @@ final class AgentsCoreTests: XCTestCase {
         XCTAssertEqual(page.before, "end-10")
     }
 }
+
+extension AgentsCoreTests {
+    func testComposerAdaptsToKeyboardRotationAndDynamicType() {
+        XCTAssertEqual(ComposerSizing(height: 750, lineHeight: 22).lines, 5)
+        XCTAssertEqual(ComposerSizing(height: 380, lineHeight: 22).lines, 4)
+        XCTAssertEqual(ComposerSizing(height: 380, lineHeight: 44).lines, 2)
+        XCTAssertEqual(ComposerSizing(height: 310, lineHeight: 44).lines, 1)
+        for height in [0.0, 100, 180, 220] {
+            let metrics = ComposerSizing(height: height, lineHeight: 22)
+            XCTAssertTrue(metrics.compact)
+            XCTAssertEqual(metrics.lines, 1)
+        }
+    }
+}
+
+extension AgentsCoreTests {
+    func testDrawerMatchesCollapsedAgentsAndGroupsProjectNames() throws {
+        let projects = [
+            Project(id: "a", name: "研发", description: nil), Project(id: "b", name: "运维", description: nil),
+        ]
+        let json =
+            #"{"id":"s","project_id":"b","tab_name":"VPN 排查","status":"running","agent":{"label":"Test","capabilities":{"history":true}}}"#
+        let agent = try JSONDecoder.platform.decode(Agent.self, from: Data(json.utf8))
+        let rows = ["a": [agent], "b": [agent]]
+        let groups = ProjectGroup.matching(" vpn ", projects: projects, rows: rows)
+        XCTAssertEqual(groups.map(\.id), ["b"])
+        XCTAssertEqual(ProjectGroup.matching("运维", projects: projects, rows: rows).first?.agents.first?.id, "s")
+        XCTAssertTrue(ProjectGroup.matching("其他", projects: projects, rows: rows).isEmpty)
+        XCTAssertEqual(ProjectGroup.matching("", projects: projects, rows: rows).count, 2)
+    }
+}
