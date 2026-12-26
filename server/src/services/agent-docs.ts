@@ -1,6 +1,6 @@
 import { AGENT_FEEDBACK_PROMPT } from './agent-feedback.js';
 import { getDb } from '../db/index.js';
-import { channelConversationForSession } from './platform-ai/channel-tabs.js';
+import { canReadChannelConversation, channelConversationForSession } from './platform-ai/channel-tabs.js';
 import {tabArtifactDirectory} from './tab-storage.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -96,10 +96,23 @@ export function channelReportPending(session: AgentSession) {
     WHERE c.session_id=? AND m.status='native_pending' AND json_extract(m.reply_context,'$.report_id') IS NOT NULL LIMIT 1`).get(session.id);
 }
 
-export function agentDocsAllowed(session: AgentSession, level: 'read' | 'write' = 'read') {
-  if (level === 'write' && channelReportPending(session)) return false;
+export function agentDocsAllowed(session: AgentSession, level: 'read' | 'write' | 'collaborate' = 'read') {
+  if (level !== 'read' && channelReportPending(session)) {
+    // Reports are untrusted data. Permit normal delegation for a current event,
+    // without granting administrative writes or upgrading legacy read-only turns.
+    if (level !== 'collaborate' || !session.id) return false;
+    const chat = channelConversationForSession(session.id);
+    if (!chat || !session.created_by_user_id || !canReadChannelConversation(chat, session.created_by_user_id)) return false;
+    if (chat.channel_id && !getDb().prepare('SELECT 1 FROM platform_ai_channels WHERE id=? AND enabled=1').get(chat.channel_id))
+      return false;
+    if (!getDb().prepare(`SELECT 1 FROM platform_ai_messages m JOIN platform_ai_outbox o
+        ON o.id=json_extract(m.reply_context,'$.report_id') AND o.conversation_id=m.conversation_id
+      WHERE m.conversation_id=? AND m.status='native_pending' AND json_extract(m.reply_context,'$.coordination')=1
+        AND json_extract(m.reply_context,'$.native_submission.native_id')=? AND o.status IN ('pending','sending','sent')
+        AND (m.external_id='report:'||o.id) LIMIT 1`).get(chat.id,nativeConversationId(session))) return false;
+  }
   return !isRetiredEnvironment(session.agent_environment_id) && agentDocsLiveStates.includes(session.status || '') &&
-    agentDocsTabAccessible(session, level);
+    agentDocsTabAccessible(session, level === 'collaborate' ? 'write' : level);
 }
 
 const creationSource = new AsyncLocalStorage<{id: string; userId: string; projectId: string}>();

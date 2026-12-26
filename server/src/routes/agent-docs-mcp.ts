@@ -49,10 +49,11 @@ const actionContracts = {
     update_controls: actionFields(['tab_id', 'request_id', 'execution']),
     environments: actionFields(['tab_id'], ['environment_id']),
     switch_environment: actionFields(['tab_id', 'request_id', 'environment_id', 'expected_native_id'], ['model', 'effort', 'provider']),
-    create: actionFields(['request_id', 'name'], ['project_id', 'initial_message', 'execution', 'batch_id', 'retain_child_tab_ids']),
-    send: actionFields(['request_id', 'target_tab_ids', 'text'], ['intent', 'batch_id', 'after_current_turn', 'retain_child_tab_ids']),
+    create: actionFields(['request_id', 'name'], ['project_id', 'initial_message', 'direct_reply', 'execution', 'batch_id', 'retain_child_tab_ids']),
+    send: actionFields(['request_id', 'target_tab_ids', 'text'], ['intent', 'batch_id', 'direct_reply', 'after_current_turn', 'retain_child_tab_ids']),
     reply: actionFields(['request_id', 'reply_to', 'text'], ['intent']),
     channel_notices: actionFields(),
+    channel_update: actionFields(['request_id','message_id','text']),
     // Accept the legacy request ID, but use the two binding IDs to identify a continuation.
     continue_channel_notice: actionFields(['message_id', 'route_id'], ['request_id']),
     inbox: actionFields([], ['cursor']),
@@ -223,7 +224,7 @@ const scheduledTasks = z.strictObject({
 
 const { create, deleteTab, send, stopChildTurn, switchTabEnvironment, batchTimeout } = collaborationInputs;
 const agents = z.strictObject({
-  action: actionSchema('agents', 'list finds agents. send requires target_tab_ids; use reply with reply_to for blocker. Read controls with tab_id; update_controls accepts execution, tab_id and request_id. Switch with IDs from environments. Continue a delivered WeCom notice using both IDs returned by channel_notices.'),
+  action: actionSchema('agents', 'list finds agents. send requires target_tab_ids; use reply with reply_to for blocker. Read controls with tab_id; update_controls accepts execution, tab_id and request_id. Switch with IDs from environments. Use channel_update for a short update to the current QQ or WeCom chat with message_id from channel_notices. On a background event this sends its one notification. Continue a delivered WeCom notice using both returned IDs.'),
   route_id: tabId.optional().describe('Delivered notice route_id from the current channel input. Use with continue_channel_notice and message_id.'),
   request_id: create.shape.request_id.optional().describe('Required for operation and writes except continue_channel_notice. Choose a unique ID per write; reuse it with the same arguments for a retry.'),
   cursor: z.string().optional().describe('Pass next_cursor from the last list or inbox page.'),
@@ -246,10 +247,11 @@ const agents = z.strictObject({
   target_tab_ids: send.shape.target_tab_ids.describe('Required for send. One to eight distinct agent IDs from list.'),
   reply_to: send.shape.reply_to.describe('Required for reply. Use the original task handoff message ID for a result. To continue a single outstanding assignment, reply with intent=note to the target’s later note, progress or blocker.'),
   intent: send.shape.intent.describe('Use task for dispatch, note for information and result, blocker or progress for a reply. A batch dispatch requires task. Send one result per task. On result_already_reported check the original receipt. Use blocker for urgent corrections.'),
+  direct_reply: z.boolean().optional().describe('Channel tasks only. Set true only when the user explicitly wants the project agent to reply directly. Default: superAgent chooses the next action.'),
   text: send.shape.text.optional().describe('Required nonempty message body for send or reply.'),
   after_current_turn: send.shape.after_current_turn.describe('Use with send only to queue after the target’s active turn when supported. Advisory context reminders allow queueing while the target is running. Automatic send rules still apply.'),
   retain_child_tab_ids: send.shape.retain_child_tab_ids.describe('Reviewed children to keep when create or task dispatch requests cleanup.'),
-  message_id: tabId.optional().describe('For read_message, use the inbox ID. For continue_channel_notice, use message_id returned by channel_notices.'),
+  message_id: tabId.optional().describe('For read_message, use the inbox ID. For channel_update or continue_channel_notice, use message_id returned by channel_notices.'),
   native_id: stopChildTurn.shape.native_id.optional().describe('For stop, use the native conversation ID from the blocker.'),
   turn_id: stopChildTurn.shape.turn_id.optional().describe('For stop, use the turn ID from the blocker.'),
   reviewed_result_id: deleteTab.shape.reviewed_result_id.describe('For close, use the result message ID already reviewed by the parent. Enabled schedules targeting the agent block closing.'),
@@ -425,13 +427,14 @@ function agentsAction(call: TabApi, input: z.infer<typeof agents>) {
     case 'switch_environment':
       return tab_id ? write(`/tabs/${tab_id}/environments`, switchTabEnvironment, { environment_id: input.environment_id,
         expected_native_id: input.expected_native_id, model: input.model, effort: input.effort, provider: input.provider }) : tabRequired();
-    case 'create': return write('/tabs', create, { project_id: input.project_id, name: input.name, initial_message: input.initial_message, execution, batch_id, retain_child_tab_ids });
+    case 'create': return write('/tabs', create, { project_id: input.project_id, name: input.name, initial_message: input.initial_message, direct_reply:input.direct_reply, execution, batch_id, retain_child_tab_ids });
     case 'send':
       if (input.reply_to || !input.target_tab_ids) return invalid('派工需要 target_tab_ids，回传请用 reply',
         [...(!input.target_tab_ids ? ['target_tab_ids'] : []), ...(input.reply_to ? ['reply_to'] : [])]);
       return write('/messages', send, { target_tab_ids: input.target_tab_ids, text: input.text, intent: input.intent, batch_id,
-        after_current_turn: input.after_current_turn, retain_child_tab_ids });
+        after_current_turn: input.after_current_turn, direct_reply:input.direct_reply, retain_child_tab_ids });
     case 'channel_notices': return read('/channel-notices');
+    case 'channel_update': return write('/channel-update', collaborationInputs.channelUpdate, {message_id:input.message_id,text:input.text});
     case 'continue_channel_notice':
       return input.route_id && input.message_id ? call('POST', `${root}/channel-notices/continue`, undefined,
         {route_id:input.route_id, message_id:input.message_id}) : invalid('需要 route_id 和 message_id', ['route_id', 'message_id']);

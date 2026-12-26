@@ -52,6 +52,7 @@
 | 记忆、Skill 或反馈写入 | 沿用原参数。三项反馈原先省略 `request_id` 时继续省略。按反馈 ID 更新时沿用原 ID 和版本。 |
 | 失败经验删除 | 用原 `record_id` 和 `base_revision` 重试，再用 `list` 核对指定记录。 |
 | `memory` 或 `skill` 授权变更 | 用 `access` 查看当前授权名单。 |
+| QQ、企微中途回复 | 用 `agents.channel_notices` 的 message_id 调 `agents.channel_update`，附独立 request_id 和 text。见[派工直发](messages.md#中途回复与派工)。 |
 | 企微通知续接 | 用 `agents.channel_notices` 核对原消息与路由 ID。 |
 | 批量请求 | 逐项按对应动作核对回执或目标状态。 |
 

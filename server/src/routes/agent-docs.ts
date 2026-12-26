@@ -1,9 +1,10 @@
 import { privateKnowledgeAllowedForTab } from '../services/platform-ai/channel-tabs.js';
-import { channelNoticesForInput, continueChannelNotice } from '../services/platform-ai/channel-session.js';
+import { enqueueChannelUpdate, channelNoticesForInput, continueChannelNotice } from '../services/platform-ai/channel-session.js';
 import { readConversation, type ConversationMessage } from '../services/conversation-reader.js';
 import { progressExcerpt } from '../services/platform-ai/tab-progress.js';
 import { canReadChannelConversation, channelConversationForSession } from '../services/platform-ai/channel-tabs.js';
 import { enqueueNotice, formatTaskNotification, getConversation } from '../services/platform-ai/store.js';
+import { getChannel } from '../services/platform-ai/channels.js';
 import { refreshConversation } from '../services/platform-ai/live.js';
 import { sessionRecordArchiveState } from '../services/session-record-deletion.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -456,8 +457,8 @@ async function withOrderedDelivery<T>(id: string, deliver: () => Promise<T>, thr
   }
 }
 
-function deliver(app: Parameters<typeof platformApi>[0], scope: Scope, id: string, text: string, requestId: string, replyTo?: string, intent?: string, batchId?: string, afterCurrentTurn?: boolean) {
-  return withOrderedDelivery(id, () => deliverOrdered(app, scope, id, text, requestId, replyTo, intent, batchId, afterCurrentTurn), true);
+function deliver(app: Parameters<typeof platformApi>[0], scope: Scope, id: string, text: string, requestId: string, replyTo?: string, intent?: string, batchId?: string, afterCurrentTurn?: boolean, directReply = false) {
+  return withOrderedDelivery(id, () => deliverOrdered(app, scope, id, text, requestId, replyTo, intent, batchId, afterCurrentTurn,directReply), true);
 }
 
 function deliveryBlocked(target: Session | undefined, id: string) {
@@ -497,22 +498,34 @@ function duplicateResult(tab_id: string) {
 function deliverChannelHandoff(source: Session, channel: NonNullable<ReturnType<typeof channelConversationForSession>>,
   id: string, replyTo: string, requestId: string, intent: string | undefined, text: string, batchId?: string) {
   const db = getDb();
-  const original = db.prepare(`SELECT intent FROM agent_docs_handoffs WHERE id=? AND source_tab_id=? AND target_tab_id=?
-    AND reply_to IS NULL AND status<>'rejected'`).get(replyTo, id, source.id) as {intent:string}|undefined;
+  const original = db.prepare(`SELECT intent,channel_direct FROM agent_docs_handoffs WHERE id=? AND source_tab_id=? AND target_tab_id=?
+    AND reply_to IS NULL AND status<>'rejected'`).get(replyTo, id, source.id) as {intent:string;channel_direct:number}|undefined;
   if (!source.project_id || channel.user_id !== source.created_by_user_id ||
       !canReadChannelConversation(channel, channel.user_id) || original?.intent !== 'task')
     return {tab_id:id,status:'rejected',reason:'原渠道任务不可回传'};
   const label = sessionPresenter(channel.user_id)(source);
+  const batch = batchId ? getAgentDocsBatch(batchId,id) : undefined;
+  const late = batch?.wake_reason === 'deadline' && batch.wake_status === 'queued';
+  const notice = intent === 'blocker' ? 'channel-handoff-blocker' : intent === 'progress' ? 'channel-handoff-progress'
+    : intent === 'result' && (!batchId || late) ? 'channel-handoff' : null;
   const messageId = db.transaction(() => {
     const messageId = insertHandoff(source.id, label.tab_name, id, requestId, 'stored', text, intent, replyTo, batchId);
     if (!messageId) return;
-    if (intent === 'blocker' || intent === 'result' && !batchId)
-      enqueueNotice(channel.id, (intent === 'blocker' ? 'channel-handoff-blocker:' : 'channel-handoff:') + messageId,
-      formatTaskNotification([label.project_name,label.tab_name].join(' | '),text), {handoff_session_id:source.id});
+    if (notice && !original.channel_direct) {
+      // Keep every original handoff. Only supersede decisions which have not
+      // started yet, or whose outcome is still pending delivery.
+      const stale = db.prepare(`UPDATE platform_ai_outbox SET status='cancelled',error='已有更新的任务回执'
+        WHERE conversation_id=? AND status='pending' AND dedupe_key LIKE 'channel-handoff-progress:%'
+          AND json_extract(reply_context,'$.assignment_id')=? RETURNING id`).all(channel.id,replyTo) as {id:string}[];
+      for (const row of stale) db.prepare(`DELETE FROM platform_ai_messages WHERE conversation_id=? AND external_id=?
+        AND role='user' AND status='queued'`).run(channel.id,'report:'+row.id);
+    }
+    if (notice) enqueueNotice(channel.id, notice + ':' + messageId,
+      formatTaskNotification([label.project_name,label.tab_name].join(' | '),text), {handoff_session_id:source.id,assignment_id:replyTo,direct:!!original.channel_direct});
     return messageId;
   })();
   if (!messageId) return duplicateResult(id);
-  if (intent === 'blocker' || intent === 'result' && !batchId) refreshConversation(channel.id);
+  if (notice) refreshConversation(channel.id);
   return {tab_id:id,message_id:messageId,status:'stored',...(batchId && {batch_id:batchId})};
 }
 
@@ -531,7 +544,9 @@ function queueChannelBatchReport(batch: AgentDocsBatch, snapshot: ReturnType<typ
   const pending = snapshot.tasks.filter(task => task.state === 'pending').length;
   const unavailable = snapshot.task_count - results.length - pending;
   const text = `协作批次 ${batch.id}${reason === 'complete' ? '已收齐' : '已到等待时限'}。结果 ${results.length} 项，待回传 ${pending} 项，未能投递 ${unavailable} 项。`;
-  enqueueNotice(channel.id, 'channel-handoff-batch:' + batch.id, text, {batch_result_ids:results});
+  const direct = !!results.length && !getDb().prepare(`SELECT 1 FROM agent_docs_handoffs WHERE batch_id=?
+    AND source_tab_id=? AND intent='task' AND channel_direct=0 LIMIT 1`).get(batch.id,batch.tab_id);
+  enqueueNotice(channel.id, 'channel-handoff-batch:' + batch.id, text, {batch_result_ids:results,direct});
   return { status:'queued' as const };
 }
 
@@ -553,7 +568,7 @@ async function prepareGuardedHandoff(app: Parameters<typeof platformApi>[0], inp
     const source = scope && ownedTab(scope, scope.source.id);
     const target = getSession(input.targetId);
     if (!target || !accessibleOwnedTab(input.userId,target.id,false,'write') || !agentDocsAllowed(target, 'write')
-      || (scope && (!source || !agentDocsAllowed(source, 'write')))
+      || (scope && (!source || !agentDocsAllowed(source, 'collaborate')))
       || (target.agent_environment_id || 'native') !== expectedEnvironment || !canUseSessionEnvironment(target, input.userId)
       || (expectedNative && nativeConversationId(target) !== expectedNative) || deliveryBlocked(target, target.id))
       throw rejectHandoff('消息来源、目标会话或账号已变化，消息尚未发送');
@@ -637,11 +652,11 @@ async function submitHandoff(app: Parameters<typeof platformApi>[0], input: Hand
   }
 }
 
-async function deliverOrdered(app: Parameters<typeof platformApi>[0], scope: Scope, id: string, text: string, requestId: string, replyTo?: string, intent?: string, batchId?: string, afterCurrentTurn?: boolean) {
+async function deliverOrdered(app: Parameters<typeof platformApi>[0], scope: Scope, id: string, text: string, requestId: string, replyTo?: string, intent?: string, batchId?: string, afterCurrentTurn?: boolean, directReply = false) {
   const rejected = (reason: string) => ({ tab_id: id, status: 'rejected', reason });
   const source = ownedTab(scope, scope.source.id);
   const target = accessibleOwnedTab(scope.userId, id, false, 'write');
-  if (!source || !agentDocsAllowed(source, 'write')) return rejected('来源 agent 权限已变化');
+  if (!source || !agentDocsAllowed(source, 'collaborate')) return rejected('来源 agent 权限已变化');
   const channel = channelConversationForSession(id);
   if (channel && replyTo) return deliverChannelHandoff(source,channel,id,replyTo,requestId,intent,text,batchId);
   const blocked = id === source.id ? '目标 agent 不可投递' : deliveryBlocked(target, id);
@@ -654,13 +669,16 @@ async function deliverOrdered(app: Parameters<typeof platformApi>[0], scope: Sco
     && !!db.prepare(`SELECT 1 FROM agent_docs_handoffs task WHERE ${trackedTask} AND task.id=? AND task.source_tab_id=?`)
       .get(source.id, replyTo, id);
   const channelTask = intent === 'task' && channelConversationForSession(source.id);
-  const routedText = channelTask ? `${text}\n\n拿到有证据的结论后，通过 agents 的 reply 动作回传，使用 reply_to=${messageId}、intent=result 和独立 request_id。superAgent 会整理后发给用户。常规进展留在项目 agent，有必要协调的阻塞可用 intent=blocker 记录。任务尽量在当前轮完成。` : text;
+  if (channelTask && directReply) db.prepare('UPDATE agent_docs_handoffs SET channel_direct=1 WHERE id=?').run(messageId);
+  const routedText = channelTask ? `${text}\n\n拿到有证据的结论后，通过 agents 的 reply 动作回传，使用 reply_to=${messageId}、intent=result 和独立 request_id。${directReply?'用户指定原聊天直发，正文写给用户看。':'superAgent 根据任务和回传决定下一步。'}避免敏感信息。关键进展用 intent=progress，需要立即决定用 intent=blocker，内部协调才用 intent=note。无需等待 superAgent 询问。` : text;
   const receipt = await submitHandoff(app, { targetId: id, userId: scope.userId, clientId: messageId, label,
     text: handoffText(source.id, messageId, routedText, replyTo, !!target.parent_session_id, closesChildTask),
     native: nativeConversationId(target)!, afterCurrentTurn,
     environment: target.agent_environment_id || 'native' }, scope);
   db.prepare('UPDATE agent_docs_handoffs SET status=? WHERE id=?').run(receipt.status, messageId);
-  return { tab_id: id, message_id: messageId, ...receipt };
+  return { tab_id: id, message_id: messageId, ...receipt,
+    ...(channelTask && !batchId && ['submitted','queued','accepted'].includes(receipt.status) &&
+      {next_action:'任务异步执行，按需回复用户并结束当前轮。进展和结果会自动回传。'}) };
 }
 
 /** Native issues are durable internal messages before any wake-up is attempted. */
@@ -700,7 +718,7 @@ async function deliverBatchReply(app: Parameters<typeof platformApi>[0], scope: 
   replyTo: string, input: z.infer<typeof send>) {
   const source = ownedTab(scope, scope.source.id);
   const target = accessibleOwnedTab(scope.userId, batch.tab_id, true);
-  if (!source || !agentDocsAllowed(source, 'write') || !target)
+  if (!source || !agentDocsAllowed(source, 'collaborate') || !target)
     return { tab_id: batch.tab_id, status: 'rejected', reason: '来源或目标 agent 权限已变化' };
   const channel = channelConversationForSession(batch.tab_id);
   if (channel) return deliverChannelHandoff(source,channel,batch.tab_id,replyTo,input.request_id,input.intent,input.text,batch.id);
@@ -721,7 +739,7 @@ function wakeBatchParent(app: Parameters<typeof platformApi>[0], batch: AgentDoc
     const target = getSession(batch.tab_id);
     const source = scope && ownedTab(scope, scope.source.id);
     if (!current || !target?.created_by_user_id || !agentDocsAllowed(target, 'write')
-      || (scope && (!source || !agentDocsAllowed(source, 'write') || target.created_by_user_id !== scope.userId)))
+      || (scope && (!source || !agentDocsAllowed(source, 'collaborate') || target.created_by_user_id !== scope.userId)))
       return { status: 'rejected', reason: '来源或父 agent 权限已变化' };
     const blocked = deliveryBlocked(target, target.id);
     if (blocked) return { status: 'rejected', reason: blocked };
@@ -774,6 +792,8 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       AND child.mode = 'session' AND parent.mode = 'session'
   `);
   app.register(async scoped => {
+    const collaborationRoutes = new Set(['/messages','/tabs','/batches','/batches/:id/seal','/channel-update']
+      .map(path => agentDocsApiPath + path));
     const scopes = new WeakMap<FastifyRequest, RequestScope>();
     const preparing = new WeakSet<FastifyRequest>();
     scoped.addHook('preHandler', async (req,reply)=>{
@@ -803,7 +823,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const denied = deniedFeature(featureLimits(scope.userId),features,level);
       if (denied) return reply.code(403).send({error:'功能权限不足',permission:denied,required:level});
       if (req.method === 'POST' && !agentDocsDispatcherPaths.has(req.routeOptions.url ?? '') &&
-        !(scope.source ? agentDocsAllowed(scope.source, 'write') : userHasPermission(scope.userId, 'agent_api', 'write'))) {
+        !(scope.source ? agentDocsAllowed(scope.source, collaborationRoutes.has(req.routeOptions.url ?? '') ? 'collaborate' : 'write') : userHasPermission(scope.userId, 'agent_api', 'write'))) {
         return reply.code(403).send({ error: 'Agent 协作写权限不足' });
       }
       reply.header('Cache-Control', 'private, no-store');
@@ -824,6 +844,25 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     scoped.get('/channel-notices', async req => {
       const scope = readScope(req);
       return channelNoticesForInput(scope.source.id, scope.userId);
+    });
+
+    scoped.post('/channel-update', async (req,reply) => {
+      const scope = readScope(req);
+      const parsed = collaborationInputs.channelUpdate.safeParse(req.body);
+      if (!parsed.success) return reply.code(400).send({error:'需要消息标识、请求标识和 1 至 600 字的进展',fields:inputErrorFields(parsed.error)});
+      const input = parsed.data;
+      const channel = channelConversationForSession(scope.source.id);
+      if (!channel?.channel_id || !canReadChannelConversation(channel,scope.userId))
+        return reply.code(409).send({error:'仅当前渠道 agent 可回复原聊天'});
+      const destination = getChannel(channel.channel_id);
+      if (!destination?.enabled || (destination.kind !== 'qq' && destination.kind !== 'wecom_bot')) return reply.code(409).send({error:'仅支持已启用的 QQ 和企微机器人'});
+      if (!operation(scope,input.request_id)) {
+        const current = await channelNoticesForInput(scope.source.id,scope.userId);
+        if (current.message_id !== input.message_id)
+          return reply.code(409).send({error:'原消息不再是当前渠道输入'});
+      }
+      return mutate(scope,'channel-update',input,async () =>
+        enqueueChannelUpdate(scope.source.id,scope.userId,input.message_id,input.text,input.request_id));
     });
 
     scoped.post('/channel-notices/continue', async (req, reply) => {
@@ -1063,6 +1102,9 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         capabilities: 'Use context_tab_id when an operation needs the context of an active managed agent.',
       };
       if (agentDocsAllowed(scope.source, 'write')) operations.push('create-tab', 'update-tab-controls', 'switch-tab-environment', 'send-message', 'delete-tab', 'stop-child-turn', 'open-batch', 'seal-batch', 'continue-channel-notice', 'write-knowledge', 'write-scheduled-task', 'record-feedback', 'delete-feedback');
+      else if (agentDocsAllowed(scope.source,'collaborate')) operations.push('create-tab','send-message','open-batch','seal-batch');
+      if (agentDocsAllowed(scope.source,'collaborate') && channelConversationForSession(scope.source.id)?.channel_id)
+        operations.push('channel-update');
       if (userHasPermission(scope.userId, 'agent_api', 'write') && scope.privateKnowledgeAllowed !== false)
         operations.push('list-knowledge-access', 'set-knowledge-access');
       return { version: '1.24.0', source_tab_id: scope.source.id, parent_tab_id: scope.source.parent_session_id ?? null, project_id: scope.projectId,
@@ -1373,6 +1415,8 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const parsed = send.safeParse(req.body);
       if (!parsed.success) return reply.code(400).send({ error: '无效的消息请求', fields: inputErrorFields(parsed.error) });
       const input = parsed.data, scope = readScope(req);
+      if (input.direct_reply && !channelConversationForSession(scope.source.id)?.channel_id)
+        return reply.code(400).send({error:'仅外部渠道派工可指定直发'});
       let receivedBatch: AgentDocsBatch | undefined;
       const dispatch = input.batch_id && input.target_tab_ids ? { batchId: input.batch_id, size: input.target_tab_ids.length } : undefined;
       const action = await mutate(scope, 'send', input, async () => {
@@ -1394,7 +1438,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         const results: Array<{ tab_id: string; status: string; message_id?: string; reason?: string }> = targets.map(id => ({ tab_id: id, status: 'unknown' }));
         recordResult(scope, input.request_id, { results });
         await Promise.allSettled(targets.map(async (id, index) => {
-          results[index] = await deliver(app, scope, id, input.text, input.request_id, input.reply_to, input.intent, input.batch_id, input.after_current_turn);
+          results[index] = await deliver(app, scope, id, input.text, input.request_id, input.reply_to, input.intent, input.batch_id, input.after_current_turn,input.direct_reply);
           recordResult(scope, input.request_id, { results });
         }));
         return { results };
@@ -1469,6 +1513,8 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const parsed = create.safeParse(req.body);
       if (!parsed.success) return reply.code(400).send({ error: '无效的 agent 创建请求', fields: inputErrorFields(parsed.error) });
       const input = parsed.data, scope = readScope(req);
+      if (input.direct_reply && !channelConversationForSession(scope.source.id)?.channel_id)
+        return reply.code(400).send({error:'仅外部渠道派工可指定直发'});
       const action = await mutate(scope, 'create', input, async () => {
         const rejected = (reason: string) => ({ launch_status: 'rejected', initial_message_status: input.initial_message ? 'rejected' : null, reason });
         const projectId = scope.projectId ?? input.project_id;
@@ -1520,9 +1566,9 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
           return { ...state, initial_message_status: input.initial_message ? 'rejected' : null, reason: '启动配置尚未确认' };
         }
         if (input.initial_message) {
-          const result = await deliver(app, scope, id, input.initial_message, input.request_id, undefined, 'task', input.batch_id);
+          const result = await deliver(app, scope, id, input.initial_message, input.request_id, undefined, 'task', input.batch_id,undefined,input.direct_reply);
           state.initial_message_status = result.status;
-          return { ...state, initial_message_id: 'message_id' in result ? result.message_id : undefined, initial_message_reason: 'reason' in result ? result.reason : undefined };
+          return { ...state, ...('next_action' in result && {next_action:result.next_action}), initial_message_id: 'message_id' in result ? result.message_id : undefined, initial_message_reason: 'reason' in result ? result.reason : undefined };
         }
         return state;
       }, { dispatch: input.batch_id ? { batchId: input.batch_id, size: 1 } : undefined,

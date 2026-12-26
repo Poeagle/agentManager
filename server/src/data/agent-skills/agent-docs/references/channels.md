@@ -4,7 +4,7 @@
 
 项目 agent 不支持原样发信到 QQ 私聊。通过 `platform_api.call` 调用 `GET /api/platform-ai/channel-tabs` 仅查询可见机器人和会话。`binding_id` 和 `can_send: true` 都不授予主动外发权限。`agents.send`、`agents.reply` 和会话输入用于平台内协作。
 
-用户要求直发 QQ 时，说明限制并提供可复制正文。未发起投递就说明未发送，已有尝试但缺回执则说明送达情况未知。禁止用本机脚本、机器人凭据、内部接口或写入出站队列绕过限制。用户可从已绑定的 QQ 原聊天提问，由渠道 agent 在该聊天回复。已授权的项目通知按订阅规则触发，可能只发摘要。
+项目 agent 被要求主动发给指定 QQ 私聊时，说明限制并提供可复制正文。未发起投递就说明未发送，已有尝试但缺回执则说明送达情况未知。禁止用本机脚本、机器人凭据、内部接口或写入出站队列绕过限制。用户可从已绑定的 QQ 原聊天提问，由渠道 agent 在该聊天回复。已授权的项目通知按订阅规则触发，可能只发摘要。
 
 用 `GET /api/platform-ai/deliveries` 查本人最近 100 条投递，按 `conversation_id` 和投递 `id` 核对 `status`、`error`。QQ 的 `sent` 表示渠道已接受，不能证明已读。排队、失败或未确认对应回执时不得声称送达，结果不明时不要重发。
 
@@ -14,7 +14,7 @@
 
 使用聊天的 `session_id` 调用 `GET /api/sessions/:id/conversation`（`query: {"include_context":"true"}`）读取原生历史和上下文。聊天旧历史和项目结果用聊天 ID 调用 `GET /api/platform-ai/conversations/:id`。项目通知核对 `messages[].report.status` 和 `report.delivered_content`。后者为 `null` 时，不能用 `report.content` 推断实际投递正文。企微引用正文在 `messages[].quoted_text`，`quoted_image_count` 为该消息 `attachments` 尾部的引用图片数量。查看群聊引用时读取同一条消息的 `content`、`quoted_text` 和这些图片；字段为 `null` 表示没有对应的留存信息。
 
-后台评估命中自动发送保护时具备会话新开权限的渠道 agent 会自动简要压缩并继续评估。当前轮或排队输入尚未结束、运行状态未确认时，评估保留在队列中，`report.status` 保持 `pending`。原生评估开始后该渠道 agent 只读，收齐评估回执后按当前授权重新判定写权限。失败详情可查 `report.error`，原始项目结果仍可在会话记录中读取。
+后台评估命中自动发送保护时具备会话新开权限的渠道 agent 会自动简要压缩并继续评估。当前轮或排队输入尚未结束、运行状态未确认时，评估保留在队列中，`report.status` 保持 `pending`。后台事件中可继续派工和回复，管理写入仍受限。失败详情可查 `report.error`，原始项目结果仍可在会话记录中读取。
 
 企微群聊 @机器人时普通引用的文字、图片和新指令会一起提交给该群聊的 AI 会话。引用可匹配的任务通知时平台按通知关联接续原 agent。受管 Codex 渠道会话尚未加载时平台先恢复原线程。普通入站和企微引用回复执行已配置的自动原生压缩、简要压缩或新开。明确的订阅拒绝可触发自动切号。普通入站遇到确认尚未提交的暂时故障时保持 `queued`，平台沿用原消息标识自动重试。用 `GET /api/platform-ai/conversations/:id` 查看 `messages[].status` 与 `messages[].error`。`native_pending` 表示等待原生回执；轮次重试或换号接续时 `native_client_id` 跟随当前待核对的原生输入。
 
@@ -42,15 +42,17 @@ QQ WebSocket 和签名 Webhook 都支持单聊及已有群 @ 消息的语音附�
 
 QQ、企微从已绑定的原聊天进线。网页「SuperAgent」输入走原生会话流程。普通进线和后台项目汇报命中发送提醒时平台自动简要压缩，以原消息 ID 继续投递。等待空闲或暂时无法读取历史时保留在队列。用 `native_client_id` 匹配原生历史中的 `client_id`，仅确认输入。每个普通渠道轮次投递一条最终回复，分段写在同一份回复中。QQ 正文超过 1850 字节时优先按换行分条编号，全部确认才记为 `sent`。中断时先核对原聊天已收到的编号。
 
+QQ、企微中途回复用 `agents.channel_update`。仅用户指定直发时派工附 `direct_reply:true`。见[示例](messages.md#中途回复与派工)。
+
 ## 追问通知
 
 企微原文随普通会话输入提交。用户可能在追问已送达的通知时用 `agents.channel_notices`，或运行 `python3 scripts/platform_api.py channel-notices`。确认目标后用返回的 `message_id` 和 `route_id` 调 `agents.continue_channel_notice`，备用命令为 `python3 scripts/platform_api.py continue-channel-notice --message-id "$message_id" --route-id "$route_id"`。平台复核聊天、轮次、账号与项目权限再转发用户原话。候选不唯一时按项目和 agent 澄清。
 
 ## 派工与汇报
 
-superAgent 缺少领域数据时直接委派给目标项目。用 `agents.send` 发送 `intent:task` 给可复用 agent，或用 `agents.create` 传 `project_id` 和 `initial_message` 启动独立工作 agent。项目 Agent 用 `agents.reply` 回传 `intent:result`，superAgent 核对并发出结论。常规进展保留在平台。需要后续交互的 agent 保持打开。已验收的空闲临时 agent 可用 `agents.close` 回收，传 `tab_id`、该 agent 的 `cleanup_review.result_message_id` 和独立 `request_id`。平台只允许回收该渠道创建且没有未完成任务的 agent，保留其历史。
+superAgent 缺少领域数据时直接委派给目标项目。用 `agents.send` 发送 `intent:task` 给可复用 agent，或用 `agents.create` 传 `project_id` 和 `initial_message` 启动独立工作 agent。项目 agent 用 `agents.reply` 回传关键进展 progress、阻塞 blocker 或结论 result，内部备注用 note。与智能定时通知一样，superAgent 结合用户目标选择继续派工、向原 agent 追问、询问用户、通知或静默。需要后续交互的 agent 保持打开。已验收的空闲临时 agent 可用 `agents.close` 回收，传 `tab_id`、该 agent 的 `cleanup_review.result_message_id` 和独立 `request_id`。平台只允许回收该渠道创建且没有未完成任务的 agent，保留其历史。
 
-一次委派多个需要合并回复的任务时走[批次流程](batches.md)。例如用户问两个项目各有哪些 Jira 待测工单，分别派给各项目 agent 用现有接入核实并回传工单链接。收齐后统一回复；项目报告缺项时再转达具体阻塞。
+需合并结果时走[批次流程](batches.md)。派工或封批后立即确认，结束本轮。
 
 ## 跟进项目会话
 

@@ -86,7 +86,7 @@ python3 scripts/platform_api.py send-message
 | `accepted` | 收到 Agent 接收回执。 |
 | `queued` | 追加消息已进入原生队列，等待当前轮结束。 |
 | `submitted` | 已交给运行时，尚无 Agent 接收回执。 |
-| `stored` | 回传已进入收件箱，带来源和原任务引用。项目内紧急阻塞另外返回 `wake_status`，Channels 的紧急阻塞走优先汇报队列。 |
+| `stored` | 渠道 progress、blocker、result 触发[后续协调或指定直发](#中途回复与派工)，note 只留在收件箱。 回传已进入收件箱，带来源和原任务引用。项目内紧急阻塞另外返回 `wake_status`，Channels 的紧急阻塞走优先汇报队列。 |
 | `rejected` | 已确认未交付。查看该目标的原因。 |
 | `unknown` | 交付结果待确认。保留原请求 ID。 |
 
@@ -103,3 +103,13 @@ python3 scripts/platform_api.py operation -- "$request_id"
 接收方的运行状态用于了解它是否空闲或正在执行。需要确认任务是否已做完时，以引用原消息的 `result` 和附带证据为准。消息正文建议见 [协作规范](collaboration.md#消息约定)。
 
 收件箱和正文可查 7 天。原委派的任务关联及防重回执保留 90 天，前提是双方 agent 仍可访问。跨周结果继续沿原 `reply_to` 回传。结果待确认时先用原请求 ID 核对。重启后若回执含 `interrupted`，逐项核对 `results` 或 `initial_message_status`，不要重复派发。网页「任务跟踪」由本人核对并验收。
+
+## 中途回复与派工
+
+仅在本人绑定的 QQ 或企微机器人原聊天处理当前输入时，superAgent 可调用 `agents.channel_notices` 取得 `message_id`，再调用 `agents.channel_update`。例如 `{"action":"channel_update","request_id":"update-01","message_id":"当前输入ID","text":"已交给开发项目的测试 agent，正在核对失败用例。"}`。备用命令 `python3 scripts/platform_api.py channel-update` 从标准输入读同一 JSON，去掉 action。对应 `POST /api/agent-docs/channel-update`。
+
+正文 1 至 600 字，无需指定收件人。仅当前有写权限的渠道 agent 可用。无当前输入、已结束、跨聊天或绑定失效时不可用。返回 `result.status=queued` 和 `delivery_id`，按投递 ID 核对。结果未知查原 request_id，不要换标识重发。平台也会尝试展示首条完整公开进展，避免重复发送相同内容。
+
+派工或封批后立即把接手人和提交状态告诉用户，结束本轮，无需等结果。仅用户明确要求该任务回传直达原聊天时，在 `agents.send` 的 task 或 `agents.create` 的 initial_message 上附 `direct_reply:true`。例如 `{"action":"send","intent":"task","target_tab_ids":["目标ID"],"text":"核实测试结果","request_id":"check-01","direct_reply":true}`。项目 agent 不能用 reply 改写直发设置或目标。
+
+收到后台事件时在原授权内使用同一套协作工具，结合用户目标判断下一步。新任务用 task，给未完成任务补充信息用 note。最终答复直接写给用户，无需通知时仅回复 `NO_REPLY`。提前向原聊天发信可用 `agents.channel_update`，该事件沿用原投递记录，最终答复不再重复发出。定时通知遵循既有格式。后台事件不授予修改平台设置等额外权限。

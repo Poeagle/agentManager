@@ -1,3 +1,4 @@
+import { progressExcerpt } from './tab-progress.js';
 import { AGENT_FEEDBACK_PROMPT } from '../agent-feedback.js';
 import { knowledgeMemoryContext } from '../agents/session.js';
 import { knowledgeSkillSummaries } from '../shared-knowledge.js';
@@ -726,7 +727,7 @@ export class PlatformAiWorker {
       const projectRecipient = item.dedupe_key.startsWith('project-notice:') ? authorizeProjectNotice(item.dedupe_key, conversation.id) : undefined;
       const task = /^(task|observation-error):/.test(item.dedupe_key) ? getDb().prepare('SELECT session_id FROM platform_ai_tasks WHERE id=?')
         .get(item.dedupe_key.split(':')[1]) as {session_id: string} | undefined : undefined;
-      const handoffNotice = /^(channel-handoff|channel-handoff-blocker|channel-handoff-batch):/.test(item.dedupe_key);
+      const handoffNotice = /^(channel-handoff|channel-handoff-progress|channel-handoff-blocker|channel-handoff-batch):/.test(item.dedupe_key);
       const metadata = handoffNotice ? JSON.parse(item.reply_context) : {};
       const handoffSessionId = metadata.handoff_session_id as string | undefined;
       if (handoffSessionId) this.assertHandoffSource(conversation.user_id, handoffSessionId);
@@ -781,13 +782,18 @@ export class PlatformAiWorker {
         cancel('本轮来源为定时任务');return;
       }
       const metadata=JSON.parse(item.reply_context);
+      if (metadata.update_for) {
+        const inbound = getDb().prepare(`SELECT status FROM platform_ai_messages WHERE id=? AND conversation_id=? AND role='user'`)
+          .get(metadata.update_for,item.conversation_id) as {status:string}|undefined;
+        if (inbound?.status !== 'native_pending') {cancel('本轮已经结束');return;}
+      }
       if (metadata.qq_part_started) {
         throw new ChannelError(`QQ 分条投递中断，第 ${metadata.qq_part_started} 条结果待核对，已停止重发`, 409, true);
       }
       const completion=metadata.completion as CompletionNotice|undefined;
       const completionSessionId=noticeType==='project-notice'&&projectKind==='complete'?projectSessionId:completion?.session_id;
       const isHandoffResult = noticeType === 'channel-handoff';
-      const isHandoffNotice = isHandoffResult || noticeType === 'channel-handoff-blocker' || noticeType === 'channel-handoff-batch';
+      const isHandoffNotice = isHandoffResult || noticeType === 'channel-handoff-progress' || noticeType === 'channel-handoff-blocker' || noticeType === 'channel-handoff-batch';
       const sourceSessionId=metadata.handoff_session_id||task?.session_id||(noticeType==='project-notice'?projectSessionId:completionSessionId);
       const sourceSession=sourceSessionId&&getSession(sourceSessionId);
       if(sourceSession?.parent_session_id && !isHandoffNotice){
@@ -839,6 +845,11 @@ export class PlatformAiWorker {
       };
       if(skipNotice())return;
       let reportedBody = item.content;
+      if (metadata.direct && destination.batchResults?.length) {
+        const limit = Math.floor(2600 / destination.batchResults.length);
+        reportedBody += '\n\n' + destination.batchResults.map(result =>
+          formatTaskNotification(result.source_label.slice(0,30),progressExcerpt(result.content,limit))).join('\n\n');
+      }
       let closeResults: {id:string; source_tab_id:string}[] = [];
       if (evaluatesReport) {
         const report = destination.batchResults
@@ -860,9 +871,12 @@ export class PlatformAiWorker {
         }
         const label = sourceSession ? sessionPresenter(destination.conversation.user_id)(sourceSession) : null;
         const location = [label?.project_name, label?.tab_name].filter(Boolean).join(' | ');
-        if(metadata.scheduled_notice){
-          if(metadata.scheduled_notice.content==='summary')reportedBody=metadata.scheduled_notice.status+'\n'+report.content;
-        }else reportedBody = report.content === item.content || !location ? report.content : formatTaskNotification(location, report.content);
+        if (metadata.scheduled_notice) {
+          const notice = metadata.scheduled_notice;
+          if (notice.content==='summary') reportedBody=notice.status+'\n'+report.content;
+          else if (notice.content==='result' && !item.content.includes(report.content))
+            reportedBody=report.content+'\n\n'+item.content;
+        } else reportedBody = report.content === item.content || !location ? report.content : formatTaskNotification(location, report.content);
       }
       let deliveredContent: string | null = evaluatesReport && !destination.channel ? reportedBody : null;
       image=metadata.outbound_image as OutboundImage|undefined;
@@ -905,7 +919,7 @@ export class PlatformAiWorker {
         await transport.sendImage(destination.projectRecipient?.chat_id||destination.conversation.external_chat_id,image.media_id);
       }else if(destination.channel){
         let body=reportedBody;
-        if(!metadata.scheduled_notice&&!programSummary&&destination.channel.kind==='wecom_bot'){
+        if(!metadata.update_for&&!metadata.scheduled_notice&&!programSummary&&destination.channel.kind==='wecom_bot'){
           body=await prepareOutboundImages({...item,content:body},destination.conversation.user_id,destination.projectPath);
           destination=this.deliveryDestination(item);
         }
@@ -913,6 +927,9 @@ export class PlatformAiWorker {
         if(!channel)throw new ChannelError('通知渠道不存在',403,true);
         // Task notices are active messages, never updates to a user's still-open reply stream.
         const context = channel.kind === 'wecom_bot' && !item.dedupe_key.startsWith('reply:') ? {} : JSON.parse(item.reply_context);
+        // Asynchronous notices have no inbound message to reply to. Preserve
+        // the original QQ chat type without borrowing another input's msg_id.
+        if (channel.kind==='qq' && !context.kind) context.kind=JSON.parse(conversation.reply_context).kind;
         const target=metadata.notification_target;
         const content=channel.kind==='wecom_bot'&&target?prepareReplyNotification({noticeId:item.id,noticeKey:item.dedupe_key,target,userId:conversation.user_id,channelId:channel.id,externalUserId:projectRecipient?.external_user_id||conversation.external_user_id,chatId:projectRecipient?.chat_id||conversation.external_chat_id,content:body}):body;
         if(skipNotice())return;
@@ -980,7 +997,7 @@ export class PlatformAiWorker {
           .get(item.schedule_run_id) as {user_id:string}|undefined;
         if (owner) broadcastEphemeral({type:'scheduled-task.changed', data:{user_id:owner.user_id}});
       }
-      if (/^(project-notice|channel-handoff|channel-handoff-blocker|channel-handoff-batch|task|observation-error):/.test(item.dedupe_key))
+      if (/^(project-notice|channel-handoff|channel-handoff-progress|channel-handoff-blocker|channel-handoff-batch|task|observation-error):/.test(item.dedupe_key))
         refreshConversation(item.conversation_id);
     }
   }

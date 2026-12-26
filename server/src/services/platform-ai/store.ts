@@ -12,7 +12,7 @@ export interface Conversation {
   external_user_id: string; title: string; context: string; reply_context: string; session_id?: string | null;
 }
 export interface InboxMessage {
-  id: string; conversation_id: string; external_id: string; content: string;
+  id: string; conversation_id: string; external_id: string; content: string; progress?: string;
   status: string; attempts: number; lease_until: number; checkpoint: string; reply_context: string;
 }
 export interface TrackedTask {

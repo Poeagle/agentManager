@@ -67,6 +67,7 @@ export function initAgentDocsBatches() {
     add('agent_docs_operations', 'batch_id', 'TEXT');
     add('agent_docs_operations', 'batch_size', 'INTEGER');
     add('agent_docs_handoffs', 'batch_id', 'TEXT');
+    add('agent_docs_handoffs', 'channel_direct', 'INTEGER NOT NULL DEFAULT 0');
     add('agent_docs_handoffs', 'reviewed_at', 'TEXT');
     add('agent_docs_handoffs', 'reviewed_by', 'TEXT');
     db.exec("UPDATE agent_docs_handoffs SET content='',source_label='' WHERE created_at<datetime('now','-7 days') AND (content<>'' OR source_label<>'')");

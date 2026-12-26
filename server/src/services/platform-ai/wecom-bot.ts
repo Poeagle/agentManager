@@ -204,7 +204,11 @@ export class WecomBotManager {
         if (event.message.status === 'failed') {
           void this.finishStream(channelId, connection, stream, '本轮处理未能完成，请查看后续通知。').catch(() => {}); return;
         }
-        if (event.message.status === 'done') return; // The outbox owns final ACK/retry.
+        if (event.message.status === 'done') {
+          // Only the first stream in a shared turn has a final outbox entry.
+          if (event.merged) void this.finishStream(channelId, connection, stream, '已合并处理，请查看本轮的统一答复。').catch(() => {});
+          return;
+        }
         stream.text = String(event.message.partial_content || event.message.progress || '正在处理…');
         if (!stream.timer) {
           stream.timer = setTimeout(() => {stream.timer = undefined; void this.flush(channelId, connection, stream).catch(() => {});}, 1200);

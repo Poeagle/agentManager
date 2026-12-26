@@ -35,9 +35,10 @@ const create = z.object({
     service_tier: z.string().max(50).optional(),
   }).strict().optional(),
   initial_message: message.optional(),
+  direct_reply: z.boolean().optional(),
   retain_child_tab_ids: retainedChildren,
   batch_id: tabId.optional(),
-}).strict().refine(input => !input.batch_id || !!input.initial_message, {path:['initial_message']});
+}).strict().refine(input => !(input.batch_id || input.direct_reply) || !!input.initial_message, {path:['initial_message']});
 const updateTabControls = z.object({
   request_id: tabId,
   execution: executionSettingsPatch,
@@ -66,6 +67,7 @@ const stopChildTurn = z.object({
   native_id: z.string().min(1).max(2048),
   turn_id: z.string().min(1).max(512).regex(/^[^\x00-\x1f\x7f]+$/),
 }).strict();
+const channelUpdate = z.strictObject({request_id:tabId, message_id:tabId, text:z.string().trim().min(1).max(600)});
 const send = z.object({
   request_id: tabId,
   target_tab_ids: z.array(tabId).min(1).max(LIMITS.targets).refine(items => new Set(items).size === items.length).optional(),
@@ -74,9 +76,11 @@ const send = z.object({
   batch_id: tabId.optional(),
   text: message,
   after_current_turn: z.boolean().optional(),
+  direct_reply: z.boolean().optional(),
   retain_child_tab_ids: retainedChildren,
 }).strict()
   .refine(input => !!input.target_tab_ids !== !!input.reply_to, {path:['target_tab_ids']})
+  .refine(input => !input.direct_reply || (!!input.target_tab_ids && input.intent === 'task'), {path:['direct_reply']})
   .refine(input => !input.after_current_turn || !!input.target_tab_ids, {path:['after_current_turn']})
   .refine(input => !input.batch_id || (!!input.target_tab_ids && input.intent === 'task'), {path:['intent']})
   .refine(input => input.intent !== 'blocker' || !!input.reply_to, {path:['intent']});
@@ -87,7 +91,7 @@ const openBatch = z.object({
 }).strict();
 const sealBatch = z.object({ request_id: tabId }).strict();
 
-export const collaborationInputs = { create, updateTabControls, switchTabEnvironment, deleteTab, stopChildTurn, send, openBatch, sealBatch, batchTimeout };
+export const collaborationInputs = { channelUpdate, create, updateTabControls, switchTabEnvironment, deleteTab, stopChildTurn, send, openBatch, sealBatch, batchTimeout };
 
 export const platformInvocation = z.strictObject({
   endpoint_id: z.string().min(1).max(160),

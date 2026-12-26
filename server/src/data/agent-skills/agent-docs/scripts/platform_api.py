@@ -138,7 +138,8 @@ def parse_args():
     tabs.add_argument("--include-latest", action="store_true")
     tabs.add_argument("--include-ended", action="store_true")
     tabs.add_argument("--children", action="store_true")
-    commands.add_parser("channel-notices", help="Read recent delivered notices relevant to the current WeCom input")
+    commands.add_parser("channel-notices", help="Read the current QQ or WeCom message ID and relevant delivered notices")
+    commands.add_parser("channel-update", help="Read {request_id,message_id,text} from stdin to update the current QQ or WeCom chat")
     continuation = commands.add_parser("continue-channel-notice", help="Continue the selected delivered notice using the current WeCom input")
     continuation.add_argument("--message-id", required=True)
     continuation.add_argument("--route-id", required=True)
@@ -393,7 +394,7 @@ def make_request(args):
             raise ValueError("请求正文必须包含 request_id")
         if command == "write-knowledge":
             return f"/knowledge/{args.scope}/revisions", "", body
-        return {"create-tab": "/tabs", "send-message": "/messages", "open-batch": "/batches",
+        return {"create-tab": "/tabs", "send-message": "/messages", "channel-update": "/channel-update", "open-batch": "/batches",
                 "write-scheduled-task": "/scheduled-tasks"}[command], "", body
     return route, urlencode(query), None
 

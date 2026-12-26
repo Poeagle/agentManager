@@ -374,7 +374,7 @@ it('delivers a report when its managed WeCom conversation is unloaded and has no
     }
     if (method === 'thread/queue/start' && queued) {
       history.push({id:'report-input',role:'user',text:queued.input[0].text,client_id:queued.clientUserMessageId,turn_id:'report-turn',timestamp:null},
-        {id:'report-reply',role:'assistant',phase:'final',text:JSON.stringify({action:'send',content:'已完成原会话验收。'}),turn_id:'report-turn',timestamp:null});
+        {id:'report-reply',role:'assistant',phase:'final',text:'已完成原会话验收。',turn_id:'report-turn',timestamp:null});
       queued = undefined;
       result = {turn:{id:'report-turn'}};
     }
@@ -817,6 +817,17 @@ describe('WeCom bot transport with the real official SDK and a local WebSocket p
     expect(finished).toHaveLength(1); expect(finished[0].headers.req_id).toBe('request-bound');
     await deliverMessage(getChannel(channel.id)!, 'wx-member', 'wx-member', '任务已完成', {}, 'task-1');
     expect(frames.at(-1)).toMatchObject({cmd: 'aibot_send_msg', body: {chatid: 'wx-member', msgtype: 'markdown', markdown: {content: '任务已完成'}}});
+  });
+
+  it('closes the secondary reply stream when two inbound messages share a native turn', async () => {
+    const channel = bot(); bind(channel.id); manager.start(); await connected(channel.id);
+    send(inbound('merged'));
+    await expect.poll(() => frames.some(frame => frame.body?.stream)).toBe(true);
+    const message = getDb().prepare("SELECT id FROM platform_ai_messages WHERE external_id='merged'").get() as {id:string};
+    getDb().prepare("UPDATE platform_ai_messages SET status='done' WHERE id=?").run(message.id);
+    publishMessage(message.id, true);
+    await expect.poll(() => frames.some(frame => frame.headers.req_id === 'request-merged' &&
+      frame.body?.stream?.finish && frame.body.stream.content.includes('合并'))).toBe(true);
   });
 
   it('isolates group senders and stops live output when their binding is revoked', async () => {

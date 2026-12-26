@@ -1474,6 +1474,9 @@ it('publishes action-specific dispatch, settings and pagination guidance over MC
     tools.push(...deferred);
     const schema = (name: string) => tools.find(tool => tool.name === name)?.inputSchema.properties;
     expect(schema('agents')?.action).toMatchObject({description:expect.stringContaining('blocker')});
+    expect(schema('agents')?.action).toMatchObject({enum:expect.arrayContaining(['channel_update'])});
+    const denied = await client.callTool({name:'agents',arguments:{action:'channel_update',request_id:'outside-channel',message_id:'foreign',text:'进度'}});
+    expect(denied.structuredContent).toMatchObject({status_code:409});
     expect(schema('agents')?.after_current_turn).toMatchObject({description:expect.stringContaining('send only')});
     expect(schema('scheduled_tasks')?.action).toMatchObject({description:expect.stringContaining('runs requires task_id')});
     expect(schema('feedback')?.action).toMatchObject({description:expect.stringContaining('Delete with record_id and base_revision')});

@@ -15,7 +15,7 @@ export const publicMessageColumns = `id,role,content,status,error,progress,parti
     THEN json_extract(reply_context,'$.quoted_image_count') END AS quoted_image_count`;
 const bus = new EventEmitter();
 bus.setMaxListeners(0);
-export type LiveEvent = {type: 'message'; message: Record<string, unknown>} | {type: 'refresh'};
+export type LiveEvent = {type: 'message'; merged?:boolean; message: Record<string, unknown>} | {type: 'refresh'};
 export function subscribeConversation(id: string, listener: (event: LiveEvent) => void): () => void {
   bus.on(id, listener);
   return () => bus.off(id, listener);
@@ -24,11 +24,11 @@ export function publicQuote<T extends {quote_unavailable?:number}>(message:T) {
   const {quote_unavailable,...fields}=message;
   return quote_unavailable ? {...fields,quote_unavailable:true} : fields;
 }
-export function publishMessage(id: string): void {
+export function publishMessage(id: string, merged = false): void {
   const row = getDb().prepare(`SELECT conversation_id,${publicMessageColumns} FROM platform_ai_messages WHERE id=?`).get(id) as {conversation_id: string;quote_unavailable:number} | undefined;
   if (!row) return;
   const {conversation_id, ...message} = row;
-  bus.emit(conversation_id, {type: 'message', message: {...publicQuote(message), attachments: messageAttachments(String((message as Record<string, unknown>).id))}});
+  bus.emit(conversation_id, {type: 'message', ...(merged && {merged}), message: {...publicQuote(message), attachments: messageAttachments(String((message as Record<string, unknown>).id))}});
 }
 export function refreshConversation(id: string): void { bus.emit(id, {type: 'refresh'}); }
 
