@@ -26,7 +26,7 @@ export function useTouchPhone() {
 function ownsSwipe(target: Element, root: HTMLElement) {
   if (
     target.closest(
-      'input, textarea, select, [contenteditable], [role=slider], [role=dialog], .xterm, .cm-editor, .session-chat-composer, video, canvas',
+      'input, textarea, select, [contenteditable], [role=slider], [role=dialog], .xterm, .cm-editor, .session-chat-composer button, video, canvas',
     )
   )
     return true;
@@ -75,7 +75,7 @@ export function usePhoneWorkspace(
     const workspace = root.parentElement!;
     const header = workspace.querySelector<HTMLElement>('.workspace-header');
     const home = workspace.querySelector<HTMLElement>('.phone-home');
-    let drag: { x: number; y: number; direction: number; travel: number } | null = null;
+    let drag: { x: number; y: number; started: number; direction: number; travel: number } | null = null;
     let settling: Animation[] = [];
     let quote: { message: HTMLElement; action: HTMLButtonElement } | null = null;
     let origin: EventTarget | null = null;
@@ -162,12 +162,11 @@ export function usePhoneWorkspace(
         (viewport && viewport.scale !== 1) ||
         document.querySelector('[aria-modal=true]') ||
         window.getSelection()?.type === 'Range' ||
-        ownsSwipe(target, root)
+        ownsSwipe(target, workspace)
       )
         return;
       const { clientX: x, clientY: y } = event.touches[0];
-      if (x < 18 || x > window.innerWidth - 18) return;
-      drag = { x, y, direction: 0, travel: 0 };
+      drag = { x, y, started: event.timeStamp, direction: 0, travel: 0 };
       // Touch events stay on the initial node even when the live transcript
       // replaces it. A detached node no longer bubbles events to the workspace.
       origin = target;
@@ -181,7 +180,7 @@ export function usePhoneWorkspace(
       const dx = event.touches[0].clientX - drag.x,
         dy = event.touches[0].clientY - drag.y;
       if (!drag.direction) {
-        if (Math.max(Math.abs(dx), Math.abs(dy)) < 10) return;
+        if (Math.max(Math.abs(dx), Math.abs(dy)) < 7) return;
         if (Math.abs(dx) < Math.abs(dy) * 1.5) return cancel();
         drag.direction = Math.sign(dx);
         const target = event.target;
@@ -211,8 +210,19 @@ export function usePhoneWorkspace(
       home!.style.transform = translate(listOffset(drag.direction, width - drag.travel));
       home!.style.opacity = String(0.68 + (0.32 * drag.travel) / width);
     };
-    const end = () => {
-      if (drag) settle(drag.travel >= (quote ? 58 : Math.min(86, root.clientWidth * 0.25)));
+    const end = (event: Event) => {
+      if (!drag) return;
+      if (drag.direction > 0) {
+        // Near the right edge a fixed threshold can exceed the remaining
+        // screen. Use the final travel so pulling back still cancels.
+        const room = workspace.getBoundingClientRect().right - drag.x;
+        const threshold = Math.min(48, Math.max(12, room * 0.4));
+        const duration = event.timeStamp - drag.started;
+        const flick = duration > 0 && drag.travel >= 30 && drag.travel / duration >= 0.4;
+        settle(drag.travel >= threshold || flick);
+      } else {
+        settle(drag.travel >= (quote ? 58 : Math.min(86, root.clientWidth * 0.25)));
+      }
     };
     let lastWidth = root.clientWidth;
     const resize = () => {
@@ -221,12 +231,12 @@ export function usePhoneWorkspace(
       if (root.clientWidth !== lastWidth) clear();
       lastWidth = root.clientWidth;
     };
-    root.addEventListener('touchstart', start, { passive: false });
+    workspace.addEventListener('touchstart', start, { passive: false });
     window.addEventListener('pagehide', clear);
     window.addEventListener('blur', clear);
     window.addEventListener('resize', resize);
     return () => {
-      root.removeEventListener('touchstart', start);
+      workspace.removeEventListener('touchstart', start);
       window.removeEventListener('pagehide', clear);
       window.removeEventListener('blur', clear);
       window.removeEventListener('resize', resize);

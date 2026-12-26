@@ -1103,6 +1103,32 @@ test.describe('mobile workspace', () => {
     await finger.cancel();
     await expect.poll(async()=>(await header.boundingBox())!.x).toBe(0);
     await expect(agents).toBeVisible();
+    // On the right there may be less than a thumb's width of travel left.
+    // Check both the interactive transition and the screen after release.
+    for (const [start,end,y] of [[312,362,330],[193,251,350],[346,378,320],[373,388,360],[6,90,340],[205,270,26]]) {
+      await finger.start([start,y]);
+      await finger.move([end,y+2]);
+      await expect.poll(async()=>(await header.boundingBox())!.x,{timeout:800}).toBeCloseTo(end-start,0);
+      await finger.end();
+      await expect(workspace).toHaveAttribute('data-home','true',{timeout:1600});
+      await expect(firstChat).toBeInViewport();
+      await firstChat.tap();
+      await expect(agents).toBeVisible();
+    }
+    // A quick short flick in the middle should also work.
+    await finger.start([188,340]);
+    await finger.move([228,342]);
+    await finger.end();
+    await expect(workspace).toHaveAttribute('data-home','true',{timeout:1600});
+    await firstChat.tap();
+    await expect(agents).toBeVisible();
+    // A small nudge or a swipe pulled back to the start must not leave the chat.
+    await finger.start([295,350]);
+    await finger.move([365,351]);
+    await finger.move([301,351]);
+    await finger.end();
+    await expect.poll(async()=>(await header.boundingBox())!.x).toBe(0);
+    await expect(agents).toBeVisible();
     for (const [start,end] of [[290,60],[62,310]]) {
       // A loading placeholder may disappear while the finger is down.
       if (start === 290) await workspace.locator('main.workspace-tool-main').evaluate(main => {
