@@ -72,7 +72,7 @@ class Builtins(unittest.TestCase):
     def test_discover_and_project_selectors(self):
         with patch.object(sys, "argv", ["platform_api.py", "discover-api", "scheduled_task", "pause"]):
             self.assertEqual(platform_api.make_request(platform_api.parse_args()),
-                             ("/apis", "resource=scheduled_task&operation=pause&limit=5", None))
+                             ("/apis", "resource=scheduled_task&operation=pause", None))
         source = (GUIDE / "references/knowledge-use.md").read_text()
         for command in ("find-knowledge", "read-knowledge"):
             line = next(line for line in source.splitlines() if f".py {command} " in line and "--project-id" in line)

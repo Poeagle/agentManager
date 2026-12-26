@@ -1,3 +1,5 @@
+import {readSessionExecutionState} from '../src/services/session-execution-state.js';
+import type {Session} from '../src/services/session-manager.js';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {mkdtempSync,mkdirSync,writeFileSync,appendFileSync,rmSync} from 'fs';
 import {tmpdir} from 'os';
@@ -78,4 +80,16 @@ it('subscribes to native lifecycle before the rollout file exists and attaches w
   clearLiveCodexRuntime(native,'missing-file');writeFileSync(file,record('task_complete',5));
   await vi.waitFor(()=>expect(events.at(-1)?.runtime).toMatchObject({source:'codex_rollout',state:'idle'}),{timeout:1500,interval:20});
  }finally{clearLiveCodexRuntime(native,'missing-file');}
+});
+
+it('reads a live execution without fetching history and returns to native verification after disconnect',async()=>{
+ const session={id:'s',status:'running',mode:'session',project_id:'p',agent_id:'codex',codex_session_id:native} as Session;
+ const locate=vi.spyOn(promptContext,'findCodexRollout').mockResolvedValue(null);
+ setLiveCodexRuntime(native,'activity','running');
+ try {
+  expect(await readSessionExecutionState(session)).toMatchObject({state:'running',state_source:'agent_runtime'});
+  expect(locate).not.toHaveBeenCalled();
+ } finally {clearLiveCodexRuntime(native,'activity');}
+ expect((await readSessionExecutionState(session)).state).toBe('unknown');
+ expect(locate).toHaveBeenCalled();
 });

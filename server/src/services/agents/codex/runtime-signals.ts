@@ -38,6 +38,11 @@ export function syncQueuedCodexQuestionReplies(native:string,messages:Array<{cli
  while(replies.size>512)replies.delete(replies.keys().next().value!);
  if(updated)changed(native);
 }
+export function liveCodexState(native:string) {
+ let latest:{state:CodexState;order:number}|undefined;
+ for(const signal of executions.get(native)?.values()||[])if(!latest||signal.order>latest.order)latest=signal;
+ return latest?.state;
+}
 export function projectCodexRuntime(runtime:CodexRuntime):CodexRuntime {
  const native=runtime.session_id;if(!native)return runtime;
  const accepted=new Set<string>(),queued=new Set<string>();
@@ -46,9 +51,8 @@ export function projectCodexRuntime(runtime:CodexRuntime):CodexRuntime {
   if(reply.native===native)for(const id of reply.ids){accepted.add(id);if(reply.queued)queued.add(id);}
  }
  const groups=(runtime.pending_questions||[]).map(group=>({...group,questions:group.questions.filter(question=>!question.id||!accepted.has(question.id))})).filter(group=>group.questions.length);
- let latest:{state:CodexState;order:number}|undefined;
- for(const signal of executions.get(native)?.values()||[])if(!latest||signal.order>latest.order)latest=signal;
- const state=runtime.state==='ready'&&latest?.state==='idle'&&!runtime.completed_turn_id?'ready':latest?.state??runtime.state;
+ const latest=liveCodexState(native);
+ const state=runtime.state==='ready'&&latest==='idle'&&!runtime.completed_turn_id?'ready':latest??runtime.state;
  return {...runtime,state,...latest?{source:'codex_stream' as const,reason:'依据 Codex 实时执行事件及原生记录'}:{},pending_questions:groups,pending_question_count:groups.reduce((count,group)=>count+group.questions.length,0),submitted_question_ids:[...accepted],queued_answer_count:queued.size};
 }
 

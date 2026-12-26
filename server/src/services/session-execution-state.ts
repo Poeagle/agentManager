@@ -1,5 +1,5 @@
 import { agentForSession } from './agents/index.js';
-import { readAgentRuntime, sessionAgentHost } from './agents/session.js';
+import { sessionAgentContext, sessionAgentHost } from './agents/session.js';
 import type { AgentRuntime } from './agents/types.js';
 import { getLiveWorkAgent, sessionStatusMayHaveProcess, type Session } from './session-manager.js';
 import { nativeConversationId } from './session-identity.js';
@@ -30,7 +30,7 @@ export async function sessionExecutionState(session: Session, runtime?: RuntimeO
 
 export async function readSessionExecutionState(session: Session): Promise<ExecutionState> {
   const runtime = sessionStatusMayHaveProcess(session.status) && nativeConversationId(session)
-    ? await readAgentRuntime(session, true).catch(() => null)
+    ? await agentForSession(session).runtime.read(sessionAgentContext(session,{verifyProcess:true,executionOnly:true})).catch(() => null)
     : null;
   return sessionExecutionState(session, runtime);
 }

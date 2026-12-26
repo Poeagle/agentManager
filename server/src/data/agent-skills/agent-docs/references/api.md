@@ -1,15 +1,23 @@
 # 平台 API 调用
 
-优先使用专用工具。需要其他接口时，由 agent 判断用户授权的目标和动作，调用 `platform_api.discover`。只传要执行的动作。比如“不要删除，只暂停后续定时任务”选 `scheduled_task` 和 `pause`。停止当前程序选 `stop`，需要运行 ID。
+优先使用专用工具。需要其他接口时，由 agent 判断用户授权的目标和动作，已知 JSON 操作和参数时直接用 `platform_api.call`，不熟悉时用 `platform_api.discover`。只传要执行的动作。比如“不要删除，只暂停后续定时任务”选 `scheduled_task` 和 `pause`。停止当前程序选 `stop`，需要运行 ID。
 
 ## 查找和调用平台 API
+
+查询前 5 条待办，使用以下 MCP 参数。
+
+```json
+{"action":"call","resource":"project_task","operation":"list","query":{"limit":5}}
+```
+
+不确定参数时先查契约。例如暂停未来调度。
 
 ```json
 {"action":"discover","resource":"scheduled_task","operation":"pause"}
 ```
 
-1. 已知资源和动作时，一次取回 `endpoints[0]` 的完整契约。空数组表示当前身份或筛选下无匹配，不自动替换动作。只传 `resource` 时查看 `operations`。都省略时列出可见的 `resources`。默认每页 5 项，最多 10 项，`next_offset` 非空时作为 `offset` 续查。
-2. 仅 `invoke:true` 可用通用调用。按 `call.path_params` 填路径变量，用 `request` 和 `parameters` 核对参数。若有 `call.body`，按所选动作使用该值。例如暂停为 `{"enabled":false}`，恢复为 `{"enabled":true}`。写入用独立的 `request_id`。核对 `result.status` 和目标状态，暂停后读回 `enabled`。
+1. 已知资源和动作时，一次取回 `endpoints[0]` 的完整契约。空数组表示当前身份或筛选下无匹配，不自动替换动作。只传 `resource` 时查看 `operations`。都省略时列出可见的 `resources`。默认返回最多 64 个资源名或 5 条接口，显式指定 limit 时可取 1–10 条，`next_offset` 非空时作为 `offset` 续查。
+2. 仅 `invoke:true` 可用通用调用。按 `call.path_params` 填路径变量，用 `request` 和 `parameters` 核对参数。用资源与动作调用时服务端自动应用 `call.body`，此时省略 body。仅用接口 ID 调用时自行传入该值。例如暂停为 `{"enabled":false}`，恢复为 `{"enabled":true}`。写入用独立的 `request_id`。核对 `result.status` 和目标状态，暂停后读回 `enabled`。
 3. 例如查项目待办选 `project_task.list`，创建选 `project_task.create`。查看可用技能选 `skill.list`。资源未知时可以用 `search` 加 `query_text` 查关键词，默认只查 GET，其他方法显式传 `method`。搜索结果仅用于定位，再按目标动作查询。已知接口 ID 用 `describe`。
 
 ```sh
@@ -28,7 +36,7 @@ python3 scripts/platform_api.py search-api "项目待办"
 
 ### 用当前 agent 身份调用
 
-`call-api` 从标准输入接收 JSON 对象，不传 MCP 的 `action`。使用目录中的 `endpoint_id`，在 `path_params` 中填路径变量，`query` 接受字符串、数值和布尔值，正文放在 `body`。读取返回 `data`。写入须提供独立的 `request_id`，超时先用 `operation` 查原回执，再核对目标。回执的 `responded` 表示接口已响应，按 `data` 的业务字段确认执行或排队状态。业务拒绝时读取 `result.status_code` 和 `result.error`，不能假定有 fields。以下命令读取项目详情。
+`call-api` 从标准输入接收 JSON 对象，不传 MCP 的 `action`。用 `resource` 和 `operation`，或单独用目录中的 `endpoint_id`，在 `path_params` 中填路径变量，`query` 接受字符串、数值和布尔值，正文放在 `body`。读取返回 `data`。写入须提供独立的 `request_id`，超时先用 `operation` 查原回执，再核对目标。回执的 `responded` 表示接口已响应，按 `data` 的业务字段确认执行或排队状态。业务拒绝时读取 `result.status_code` 和 `result.error`，不能假定有 fields。以下命令读取项目详情。
 
 ```sh
 python3 scripts/platform_api.py call-api <<'JSON'
@@ -66,7 +74,7 @@ JSON
 
 ## 项目任务
 
-用 `projects.list` 查项目名称和 ID，`accessible_count` 是名称筛选前的可访问项目总数。项目说明通过 `projects.read` 获取。`GET /api/tasks` 按新到旧读待办，`limit` 取 1–50，默认 50。将返回的 `data.next_before` 传给下一页 `query.before`，保持筛选不变。末页省略游标。新插入的记录在刷新首页时读取。409 表示游标失效，从首页按 ID 去重。
+查正在执行的项目直接用 `projects.running`。用 `projects.list` 查项目名称和 ID，`accessible_count` 是名称筛选前的可访问项目总数。项目说明通过 `projects.read` 获取。`GET /api/tasks` 按新到旧读待办，`limit` 取 1–50，默认 50。将返回的 `data.next_before` 传给下一页 `query.before`，保持筛选不变。末页省略游标。新插入的记录在刷新首页时读取。409 表示游标失效，从首页按 ID 去重。
 
 ```json
 {"action":"call","endpoint_id":"GET /api/tasks","query":{"limit":"5"}}
@@ -87,3 +95,10 @@ MCP 用 `platform_api.call`，Python 备用用 `call-api` 接收同一份 JSON�
 ## 任务跟踪
 
 `GET /api/notifications/tracking/:id` 和 `POST /api/notifications/tracking/:id` 仅用于本人登录的网页。前者查看本人的委派和定时运行各最近 50 条。后者按 `task_id` 和 `result_id` 验收本人发出的委派，需写权限，409 时刷新核对。agent 可用 `agents.operation` 和 `scheduled_tasks.runs` 查回执，不可代替本人验收。
+
+## 常用状态与文件操作
+
+- `api.contract` 用 `query.view=agents` 只取注册的 agent 描述。
+- `file.move` 在 body 传 `src` 和 `dest_dir` 或 `new_name`，可同时移动并改名。`file.copy` 用 `src` 和 `dest_dir`。都在 query 传 `project_id` 限定项目。
+- `git.set_staged` 在 body 传 `path`、`files` 数组和布尔值 `staged`。`platform.set_statusline` 传布尔值 `installed`，需设置写权限。
+- `scheduled_task.list` 默认 20 条摘要，`view=full` 取完整设置。每页最多 100 条，遇到响应过长缩小 limit。专用工具 `scheduled_tasks.list` 每页最多 50 条。

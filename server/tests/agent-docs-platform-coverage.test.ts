@@ -1087,6 +1087,8 @@ it('pages both schedule views and defaults to summaries for every caller',async(
   expect(full.tasks).toHaveLength(20);
   expect(full.next_offset).toBe(20);
   expect(full.tasks[0].prompt).toHaveLength(2048);
+  expect((await read({view:'full',limit:'100'})).tasks).toHaveLength(21);
+  expect((await invocation({endpoint_id:'GET /api/scheduled-tasks',query:{limit:101}})).statusCode).toBe(400);
   expect((await read({view:'full',limit:'1'})).tasks).toEqual(full.tasks.slice(0,1));
   expect((await read({view:'full',offset:'20'})).tasks).toHaveLength(1);
 });
@@ -1283,4 +1285,17 @@ it('executes one exact operation with canonical receipts and never guesses a wri
   expect((await invocation({endpoint_id:'PATCH /api/scheduled-tasks/:id',request_id:pause.request_id,
     path_params:pause.path_params,body:{enabled:false}})).json()).toEqual(receipt);
   expect(getDb().prepare("SELECT enabled FROM scheduled_tasks WHERE id='mine'").get()).toEqual({enabled:0});
+});
+
+it('sets the Git index state on literal paths and rejects guessed actions',async()=>{
+  const path=join(fixture.dir,'project');
+  const git=(...args:string[])=>execFileSync('git',args,{cwd:path,encoding:'utf8'});
+  git('init','-q');git('-c','user.name=Fixture','-c','user.email=test@example.invalid','commit','--allow-empty','-qm','init');
+  await writeFile(join(path,'file'),'one');
+  const index=(staged:unknown,request_id:string)=>invocation({resource:'git',operation:'set_staged',request_id,body:{path,files:['file'],staged}});
+  expect((await index(true,'stage')).json()).toMatchObject({result:{status:'responded',data:{staged:true}}});
+  expect(git('diff','--cached','--name-only').trim()).toBe('file');
+  expect((await index(false,'unstage')).json()).toMatchObject({result:{status:'responded',data:{staged:false}}});
+  expect(git('diff','--cached','--name-only')).toBe('');
+  expect((await index('yes','guess')).json()).toMatchObject({result:{status:'rejected',status_code:400}});
 });

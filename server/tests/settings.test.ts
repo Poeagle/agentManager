@@ -1,3 +1,7 @@
+import {homedir} from 'node:os';
+import {readFileSync,writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {vi} from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { authHook, createSession, createUser } from '../src/auth.js';
@@ -38,12 +42,13 @@ describe('settings defaults', () => {
 });
 
 describe('memory cleanup settings API', () => {
+  let fixtureDir:string;
   let cleanup: () => void;
   let app: FastifyInstance;
   let adminHeaders: { cookie: string };
 
   beforeEach(async () => {
-    ({ cleanup } = createTestDatabase());
+    ({ dir:fixtureDir,cleanup } = createTestDatabase());
     const admin = createUser({ username: 'admin', password: 'password1', role: 'admin' });
     adminHeaders = { cookie: `agentmanager_session=${createSession(admin.id)}` };
     app = Fastify({ logger: false });
@@ -52,6 +57,25 @@ describe('memory cleanup settings API', () => {
   });
 
   afterEach(async () => { await app.close(); cleanup(); });
+
+  it('manages only the platform status line in a temporary home',async()=>{
+    const home=fixtureDir;
+    vi.stubEnv('HOME',home);
+    try {
+      expect(homedir()).toBe(home);
+      const put=(installed:unknown)=>app.inject({method:'PUT',url:'/api/settings/statusline',headers:adminHeaders,payload:{installed}});
+      expect((await put('true')).statusCode).toBe(400);
+      for (const installed of [true,true,false,false]) {
+        expect((await put(installed)).json()).toEqual({ok:true,installed});
+        expect((await app.inject({url:'/api/settings/statusline',headers:adminHeaders})).json()).toEqual({installed});
+      }
+      const file=join(home,'.claude','settings.json');
+      const settings=JSON.stringify({statusLine:{command:'another-tool'}});
+      writeFileSync(file,settings);
+      expect((await put(false)).statusCode).toBe(409);
+      expect(readFileSync(file,'utf8')).toBe(settings);
+    } finally {vi.unstubAllEnvs();}
+  });
 
   it('persists valid configuration and immediately exposes it to the server and settings page', async () => {
     const settings = { memory_cleanup_enabled: 'true', memory_cleanup_threshold_percent: '90.5', memory_cleanup_idle_minutes: '15' };

@@ -16,7 +16,7 @@ import { ingestAllCodexSessionBindings, recoverLegacyCodexBindings } from './bin
 import { extractCodexPromptContext } from './prompt-context.js';
 import { decodeCodexText } from './text.js';
 import { codexContextSample, parseCodexMessage, codexRecordLimitWithCompaction, codexQuestionCall,codexTurnBoundary,codexHistoryReplacementIndexes } from './history.js';
-import { subscribeCodexRuntimeSignals } from './runtime-signals.js';
+import { liveCodexState, subscribeCodexRuntimeSignals } from './runtime-signals.js';
 import { shellSingleQuote } from '../shell.js';
 import { codexCommand, codexPermissions, codexInstructions } from './commands.js';
 import { capabilities, requireNative, type AgentAdapter, type AgentContext, type AgentSession, type AgentLaunchPlan } from '../types.js';
@@ -88,6 +88,15 @@ export const codexAdapter: AgentAdapter = {
             const module=await import('./runtime.js');
             const tracker=context.session.id?(await import('../../session-state.js')).getTracker(context.session.id)?.state:undefined;
             if(tracker?.processState==='waiting_for_input'&&module.codexStartupConflict(tracker.choices))return {source:'codex_terminal',session_id:context.nativeId,state:'waiting_for_input',last_activity_at:new Date(tracker.lastActivity).toISOString(),observed_at:new Date().toISOString(),reason:'Codex 启动配置与后台服务冲突，请在原始终端选择不使用 daemon；平台不会自动重启共享服务'};
+            // The active subscription already overrides transcript state. Never infer a live
+            // process from old files, or reuse this shortcut after the subscription detaches.
+            if (context.executionOnly && context.nativeId) {
+                const state=liveCodexState(context.nativeId);
+                if (state && state!=='unknown' && state!=='idle') return {
+                    source:'codex_stream',state,session_id:context.nativeId,last_activity_at:null,
+                    observed_at:new Date().toISOString(),reason:'依据 Codex 实时执行事件',
+                };
+            }
             const runtime = context.nativeId?await inCodexThread(requireNative(context),()=>module.readCodexRuntime(context.nativeId)):await module.readCodexRuntime(null);
             if (context.verifyProcess && context.session.id && runtime.source === 'codex_rollout' && ['running', 'waiting_for_input'].includes(runtime.state) && await (await import('../../session-manager.js')).getLiveWorkAgent(context.session.id) !== 'codex')
                 return { ...runtime, state: 'unknown', reason: '原生记录尚未结束，但未确认到对应 Codex 进程' };

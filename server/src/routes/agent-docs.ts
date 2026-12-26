@@ -43,7 +43,7 @@ import { listTabConversationMemory, readTabConversationMemory, tabMemoryLimits, 
 import { registerAgentKnowledgeRoutes } from './shared-knowledge.js';
 import { registerAgentDocsMcp } from './agent-docs-mcp.js';
 import { registerAgentFeedbackRoutes } from './agent-feedback.js';
-import { scheduleDirectoryScope, visibleScheduleProject, scheduledDirectoryOrder, scheduledPageDetails, scheduledSummary, taskForUser, taskResponse } from './scheduled-tasks.js';
+import { scheduleDirectoryScope, visibleScheduleProject, scheduledDirectoryOrder, scheduledPageDetails, scheduledSummaryPage, scheduledSummary, taskForUser, taskResponse } from './scheduled-tasks.js';
 import type { Project } from './projects.js';
 import { apiMethod, apiLimit, apiOffset, apiName, discoverySelector, archiveEntryNumber, archiveOffset, archivePageSize, archiveSearchConflict, archiveSearchFields, collaborationInputs, environmentId, inputErrorFields, LIMITS, memoryId, platformInvocation, positiveDecimal,
   scheduledRunsQuery, runDetailConflict, scheduledWrite, searchText, tabId, workspacePageFields } from './agent-docs-inputs.js';
@@ -872,6 +872,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       if (project_id && !visibleScheduleProject(scope.userId,project_id)) return reply.code(404).send({ error: '找不到项目' });
       if (!userHasPermission(scope.userId,'agent_api')) return reply.code(403).send({ error:'无权读取定时任务' });
       const filter = scheduleDirectoryScope(scope.userId, project_id);
+      if (!query.data.q) return scheduledSummaryPage(scope.userId,filter,query.data.limit,query.data.offset);
       const rows = getDb().prepare(`
         SELECT id,name FROM scheduled_tasks WHERE ${filter.where}
         ORDER BY ${scheduledDirectoryOrder}

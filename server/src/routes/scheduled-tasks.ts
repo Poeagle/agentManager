@@ -119,6 +119,13 @@ export function scheduledSummary({ id, project_id, name, enabled, schedule_kind,
     target_session_id, next_run_at, last_run_at, last_status, missed_policy, latest_run };
 }
 
+// Keep the sort/limit on narrow columns. Only fetch settings or latest runs for the selected page.
+export function scheduledSummaryPage(userId:string, scope:ReturnType<typeof scheduleDirectoryScope>, limit:number, offset:number) {
+  const ids=getDb().prepare(`SELECT id FROM scheduled_tasks WHERE ${scope.where}
+    ORDER BY ${scheduledDirectoryOrder} LIMIT ? OFFSET ?`).pluck().all(...scope.args,limit+1,offset) as string[];
+  return {tasks:scheduledPageDetails(userId,ids.slice(0,limit)),next_offset:ids.length>limit?offset+limit:null};
+}
+
 export function scheduledPageDetails(userId:string, ids:string[]) {
   if (!ids.length) return [];
   const rows = getDb().prepare(`
@@ -318,7 +325,7 @@ export function scheduleDirectoryScope(userId: string, projectId?: string) {
 
 const listQuery = projectQuery.partial().extend({
   view:z.enum(['summary','full']).optional(),
-  limit:z.string().regex(/^(?:[1-9]|[1-4][0-9]|50)$/).transform(Number).optional(),
+  limit:z.string().regex(/^(?:[1-9][0-9]?|100)$/).transform(Number).optional(),
   offset:z.string().regex(/^\d{1,9}$/).transform(Number).optional(),
 });
 function queryError(error:z.ZodError) {
@@ -356,10 +363,7 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
     const scope = scheduleDirectoryScope(userId, project_id);
     const params = [...scope.args,limit+1,offset];
     const range=`FROM scheduled_tasks WHERE ${scope.where} ORDER BY ${scheduledDirectoryOrder} LIMIT ? OFFSET ?`;
-    if(view==='summary'){
-      const ids=getDb().prepare('SELECT id '+range).pluck().all(...params) as string[];
-      return {tasks:scheduledPageDetails(userId,ids.slice(0,limit)),next_offset:ids.length>limit?offset+limit:null};
-    }
+    if(view==='summary') return scheduledSummaryPage(userId,scope,limit,offset);
     const rows=getDb().prepare(`SELECT *, ${latestRunSql} AS latest ${range}`).all(...params) as (ScheduledTaskRow & {latest:string|null})[];
     const tasks=rows.slice(0,limit).map(({latest,...task})=>({
       ...taskResponse(task),latest_run:visibleLatestRun(userId,task,latest),

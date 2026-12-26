@@ -236,7 +236,7 @@ const history = z.strictObject({
 });
 
 const feedback = z.strictObject({
-  action: actionSchema('feedback', 'Record happened, impact and evidence or supply entry. Update with entry, record_id and base_revision.'),
+  action: actionSchema('feedback', 'Record happened, impact and evidence or supply entry. Update with entry, record_id and base_revision. Delete with record_id and base_revision.'),
   happened: feedbackClueFields.happened.optional(),
   impact: feedbackClueFields.impact.optional(),
   evidence: feedbackClueFields.evidence.optional(),
@@ -570,12 +570,12 @@ function agentCapabilityRegistry(call: TabApi) {
     tools.set(name, { ...config, contract, invoke: input => validateAction(contract, input as Fields) ?? invoke(input as z.output<Schema>) });
   };
   register('agents', {
-    description: 'Use projects.running for live work. List authorized agents, read one, dispatch, reply or manage controls. Check has_unreturned_task before dispatch. For uncertain writes use operation with the original request_id before retrying.',
+    description: 'Use projects.running for live work. List authorized agents (include_latest=true only for excerpts), dispatch, reply or manage controls. Check has_unreturned_task before dispatch. For uncertain writes use operation with the original request_id before retrying.',
     inputSchema: agents,
     annotations: { openWorldHint: false },
   }, input => agentsAction(call, input));
   register('memory', {
-    description: 'Find, read or update user-private or shared memory. Search before adding, update matching items in place. Continue next_offset as offset. body_search_limited means partial body coverage. Use read_match with a scoped title or read the selected item_id. Use history=true to preview retained revisions before restore. On memory_maintenance, merge equivalent entries or defer.',
+    description: 'Search before adding. Use read_match or read the selected item_id. Update matches in place. history=true previews revisions. For maintenance merge equivalents or defer.',
     inputSchema: memory,
     annotations: { openWorldHint: false },
   }, input => knowledgeAction(call, 'memory', input));
@@ -585,7 +585,7 @@ function agentCapabilityRegistry(call: TabApi) {
     annotations: { openWorldHint: false },
   }, input => skillAction(call, input));
   register('feedback', {
-    description: 'After delivery, record evidence of recurring impact, a concrete defect or verified reusable improvement. A reminder alone is insufficient. Review only on request. Delete only with authorization.',
+    description: 'Complete and check the current delivery first. Record recurring impact, verified reusable improvements or a concrete workflow, prompt, tool or Skill defect even on its first occurrence. Resolved cases qualify under the same criteria. Skip one-off omissions fixed after one reminder. Review only on request. Delete only with authorization.',
     inputSchema: feedback,
     annotations: { openWorldHint: false },
   }, input => {
@@ -798,7 +798,7 @@ function buildInputSchema(tool: AgentCapability, action?: string): Tool['inputSc
   const { $schema: _schema, ...parameters } = z.toJSONSchema(schema, {
     io: 'input', target: 'draft-7', unrepresentable: 'any',
     // The schedule schema reuses condition nodes across four nesting levels.
-    reused: tool.inputSchema === scheduledTasks || tool.inputSchema === feedback ? 'ref' : 'inline',
+    reused: tool.inputSchema === scheduledTasks ? 'ref' : 'inline',
   });
   const properties = parameters.properties as Record<string, { description?: string }>;
   // Draft 7 dependencies keep the root object flat for function-calling clients.

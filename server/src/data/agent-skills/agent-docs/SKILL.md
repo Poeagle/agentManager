@@ -9,7 +9,7 @@ description: Use Agents tools for agents, Codex accounts, history and platform A
 
 处理平台任务时按当前用户权限操作。核对身份用 `agents.whoami`，备用命令为 `capabilities`。网页和渠道 superAgent 都沿用当前会话身份。能通过平台直接处理的请求先查办，需项目实施时再派工。
 
-按运行时工具声明传参。通用接口先用 `platform_api.discover`，如 `session.move_project` 拆成 `resource=session` 和 `operation=move_project`。反馈直接用 `feedback`，归档和定时任务用 `platform_api.invoke_tool`。[按需调用](references/mcp.md#按需加载工具)。先查少量摘要，凭返回的 ID 取详情。查定时状态用 `runs` 加 `view: "summary"` 和 `limit`，跨页沿用原筛选条件。
+按运行时工具声明传参。已知 JSON 操作用 `platform_api.call` 传 `resource` 与 `operation`。参数不明才用 `discover`。反馈直接用 `feedback`，归档和定时任务用 `platform_api.invoke_tool`。[按需调用](references/mcp.md#按需加载工具)。先查少量摘要，凭返回的 ID 取详情。查定时状态用 `runs` 加 `view: "summary"` 和 `limit`，跨页沿用原筛选条件。
 
 `platform_api.call` 的 JSON 示例含 `action`，改用 `call-api` 时移除该字段。替换示例值，为每次新写入按要求生成独立的 `request_id`。三项反馈可省略。结果未知时先核对原回执，重试沿用原 ID 和参数。参数错误核对 `error` 和可用的 `fields`，权限拒绝核对授权范围。[回执与恢复](references/mcp.md#回执与恢复)
 
@@ -17,7 +17,7 @@ description: Use Agents tools for agents, Codex accounts, history and platform A
 
 | 用户任务 | 从哪里开始 | 验收依据 |
 |---|---|---|
-| 查项目或汇总进展 | `projects.list` → `agents.list`，汇总进展才加 `include_latest:true`。单个用 `agents.read`。[状态](references/tabs.md#读取进展) | 区分执行中、阻塞、待验收和已完成 |
+| 查项目或汇总进展 | 问哪些项目或 agent 在跑，直接用 `projects.running`。查项目用 `projects.list`，查具体进度用 `agents.list` 加 `include_latest:true`。单个用 `agents.read`。[状态](references/tabs.md#读取进展) | 区分执行中、阻塞、待验收和已完成 |
 | 派工、追问或验收 | [派工与验收](references/collaboration.md#派工与验收)用 `agents.send` 或 `agents.create`。[轮后投递](references/messages.md#投递机制) | 在 `agents.inbox` 定位回传，`agents.read_message` 核实结果和交付物 |
 | 多项任务集中验收 | [开批、派工、封批](references/batches.md) | `agents.read_batch` 逐项查结果和未完成项 |
 | 创建、停止或关闭 agent | [生命周期](references/lifecycle.md) | 分别确认首条任务、轮次停止或历史保留状态 |
@@ -32,7 +32,7 @@ description: Use Agents tools for agents, Codex accounts, history and platform A
 | 权限与分享 | 查 `user.features` 或 `agent.grant`。[分层授权](references/access.md#分层权限与分享) | 读回有效权限和共享范围 |
 | 余额、额度和用量 | [Codex 消费 Credits 和重置卡](references/credits.md) · [今日用量、Claude 钱包与账号报表](references/usage.md) | 核对账号、时间范围和采集状态 |
 | 导出对话样式的 Mermaid、SVG 或 Markdown 表格 | [渲染与下载](references/files.md#图表渲染) | 核对实际像素并及时下载 |
-| 项目待办、平台配置或其他操作 | `platform_api.discover` 传 `resource` 和 `operation` 直接取契约。只传资源列动作，留空列资源。[调用](references/api.md) · [会话与启动提示词](references/sessions.md) · [文件](references/files.md) · [WebSocket 与网页专用预热提示](references/socket.md) | 读回目标和实际生效状态，独立调用可用 [批量操作](references/mcp.md#批量并行调用) |
+| 项目待办、平台配置或其他操作 | 查待办用 `platform_api.call` 传 `resource=project_task` 和 `operation=list`。用 `discover` 查契约。[调用](references/api.md) · [会话与启动提示词](references/sessions.md) · [文件](references/files.md) · [WebSocket 与网页专用预热提示](references/socket.md) | 读回目标和实际生效状态，独立调用可用 [批量操作](references/mcp.md#批量并行调用) |
 
 ## 备用入口
 

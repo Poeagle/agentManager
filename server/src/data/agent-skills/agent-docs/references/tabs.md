@@ -1,5 +1,7 @@
 # 查询 agent 与派工前核查
 
+问哪些项目在跑，直接用 `projects.running`，可传 `project_id`。每页最多检查 100 个项目 agent，按项目分组返回确认执行中的 agent。返回 `checked_count`、`running_count`、`unknown_count`。有 `next_cursor` 时即使本页为空也传 `cursor` 继续，同一项目可能跨页，按 ID 合并。备用命令 `running-projects [--project-id ID] [--cursor CURSOR]`。不读取历史。需要具体工作内容再按目标查进度。
+
 ## 查找现有 agent
 
 `GET /tabs` 对应 `list-tabs`。结果包含 `tabs`，每个条目提供 `tab_id`、`name`、`agent_id`、`can_receive`、`can_queue_follow_up`、`can_delete` 和 `parent_tab_id`。默认查找活跃 agent。用 `--children` 只查当前 agent 创建的直属子 agent，可与 `--include-ended` 一起使用。用 `--include-ended` 同时查找已经结束的 agent，适合按名称定位要清理的历史会话。直接由用户创建的 agent 其父级为空。子 agent 的 `parent_tab_id` 指向创建者，关闭父级后这个 ID 仍保留。结果中的 `next_cursor` 非空时传入 `cursor` 读取下一页。

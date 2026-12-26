@@ -569,7 +569,7 @@ export const api = {
     agentQuota:(projectId:string,agentId:string)=>fetchJSON<AgentQuotaResponse>(`/scheduled-tasks/agent-quota?project_id=${encodeURIComponent(projectId)}&agent_id=${encodeURIComponent(agentId)}`),
     list: async (projectId?: string, signal?: AbortSignal) => {
       const tasks: ScheduledTask[] = [];
-      const query = new URLSearchParams({ view:'full', limit:'50' });
+      const query = new URLSearchParams({ view:'full', limit:'100' });
       if (projectId) query.set('project_id',projectId);
       let offset = 0;
       while (true) {

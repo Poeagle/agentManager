@@ -13,7 +13,7 @@ describe('dashboard API client', () => {
     expect(fetch).toHaveBeenCalledTimes(2);
     for (const [index,[url,options]] of fetch.mock.calls.entries()) {
       const query=new URL(url,'http://localhost').searchParams;
-      expect(Object.fromEntries(query)).toMatchObject({project_id:'p',view:'full',offset:String(index)});
+      expect(Object.fromEntries(query)).toMatchObject({project_id:'p',view:'full',limit:'100',offset:String(index)});
       expect(options.signal).toBe(signal);
     }
   });
@@ -32,9 +32,22 @@ describe('dashboard API client', () => {
     await files.export('/project/a');
     await files.preview('/project/a');
     expect(fetchMock).toHaveBeenCalledTimes(10);
+    expect(fetchMock.mock.calls[4][0]).toContain('/files/move?');
+    expect(JSON.parse(fetchMock.mock.calls[4][1].body)).toEqual({src:'/project/a',new_name:'b'});
+    for (const index of [6,7]) expect(JSON.parse(fetchMock.mock.calls[index][1].body)).toEqual({src:'/project/a',dest_dir:'/project/sub'});
     for (const [url] of fetchMock.mock.calls) {
       expect(new URL(url, 'http://localhost').searchParams.get('project_id')).toBe('project-1');
     }
+  });
+  it('sends explicit target states for Git and status line changes',async()=>{
+    const fetch=vi.fn().mockImplementation(async()=>Response.json({ok:true}));
+    vi.stubGlobal('fetch',fetch);
+    await api.git.setStaged('/repo',['file'],false);
+    await api.settings.statusline.setInstalled(true);
+    expect(fetch.mock.calls.map(([url,options])=>[url,options.method,JSON.parse(options.body)])).toEqual([
+      ['/api/git/index','PUT',{path:'/repo',files:['file'],staged:false}],
+      ['/api/settings/statusline','PUT',{installed:true}],
+    ]);
   });
   it('marks automatic resume requests for server-side circuit breaking', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({

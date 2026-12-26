@@ -1,5 +1,13 @@
 # `agent-docs` 全平台能力设计
 
+## AI 高频查询
+
+`projects.running` 通过 `GET /api/agent-docs/tabs?view=running` 扫描有权读取的项目 agent。定时任务无名称筛选时共用按页取 ID 的摘要查询，通用列表最多 100 条，专用工具列表最多 50 条。
+
+`platform_api.call` 接受 resource 与 operation 组合，或单独提供明确的 endpoint_id。两种方式都检查当前授权并使用同一接口 ID 和参数登记回执。暂停、恢复按选择填充固定正文，拒绝附带编辑。默认浏览一次返回最多 64 个资源名。检索完整短语命中时只保留精确命中的候选。
+
+文件移动与更名共用 `POST /api/files/move`，可同时传 dest_dir 和 new_name。复制用 dest_dir。暂存状态通过 `PUT /api/git/index` 的 staged 设置，状态栏通过 `PUT /api/settings/statusline` 的 installed 设置。注册 agent 描述用 `GET /api/agent/capabilities?view=agents`。
+
 受管 Agent 使用已加载的 MCP 工具直接执行所需动作。`agent-docs` 提供工具用法、调用示例和备用命令，也能按需查找其他已发布的接口。各入口都遵守当前用户、项目和 agent 的授权范围。用户在平台上有权手动完成的操作，应有能用同一用户身份执行的 Agent 入口。能力目录既要能定位操作，也要给出可执行的调用方式。
 
 MCP 按 Agent 需要完成的任务开放操作，例如查 agent 进展或读项目记忆。同一工具可以复用多个后端接口。工具的英文说明交代用途、关键参数和返回值。接口目录负责登记哪些入口可供 Agent 调用、需要浏览器会话或仅在平台内部使用。是否注册为 MCP 工具以 Agent 的实际任务为准。

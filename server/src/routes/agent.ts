@@ -734,7 +734,7 @@ export function getAgentApiContract() {
         request:{
           project_id:{type:'string',required:false,description:'Restrict to one project, excluding Channels.'},
           view:{type:'summary | full',required:false,description:'Summary excludes prompt and program. Both views are paged.'},
-          limit:{type:'integer',required:false,description:'1–50, default 20.'},
+          limit:{type:'integer',required:false,description:'1–100, default 20. Use smaller pages for large programs.'},
           offset:{type:'integer',required:false,description:'Continue with next_offset and unchanged filters.'},
         },
         response:{tasks:'Summary includes schedule_kind, schedule_value, enabled, last_status and latest_run.state when available. In full rows successful_runs counts accepted dispatches, including queued prompts, or successful program exits.',
