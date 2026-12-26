@@ -774,7 +774,40 @@
   color: white;
   transform: translateY(-50%);
 }
-.manager-overlay[data-handset='true'] .manager-navigation .phone-appearance {
+.manager-overlay[data-handset='true'] .manager-navigation .phone-settings-list button {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  height: 54px;
+  border-radius: 0;
+  padding: 0 2px;
+  font-weight: 500;
+}
+.manager-overlay[data-handset='true'][data-home='true'] .account-overview {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+.manager-overlay[data-handset='true'][data-home='true'] .account-identity > span:first-child {
+  font-size: 16px;
+}
+.manager-overlay[data-handset='true'][data-home='true'] .account-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin: 0;
+}
+.manager-overlay[data-handset='true'][data-home='true'] .account-actions button {
+  height: 44px;
+  font-size: 15px;
+}
+.phone-settings-list button + button {
+  border-top: 1px solid var(--border);
+}
+.phone-settings-list button svg:last-child {
+  color: var(--text-secondary);
+}
+.manager-overlay[data-handset='true'] .manager-content .phone-appearance {
+  margin: 16px;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -782,7 +815,7 @@
   background: var(--bg-tertiary);
   padding: 3px;
 }
-.manager-overlay[data-handset='true'] .manager-navigation .phone-appearance button {
+.manager-overlay[data-handset='true'] .manager-content .phone-appearance button {
   flex: 1;
   justify-content: center;
   padding: 0;
@@ -790,7 +823,7 @@
   border-radius: 11px;
   font-size: 14px !important;
 }
-.manager-overlay[data-handset='true'] .manager-navigation .phone-appearance button[aria-pressed='true'] {
+.manager-overlay[data-handset='true'] .manager-content .phone-appearance button[aria-pressed='true'] {
   background: var(--accent);
   color: white;
   box-shadow: 0 1px 4px #0002;

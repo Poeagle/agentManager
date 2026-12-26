@@ -87,7 +87,9 @@ test('conversation controls share the project toolbar and rich content remains n
     await mobile.goto('/');
     const tabs=mobile.getByRole('navigation',{name:'手机主导航'});
     await tabs.getByRole('button',{name:'我的',exact:true}).tap();
+    await mobile.getByRole('button',{name:'外观',exact:true}).tap();
     await mobile.getByRole('button',{name:'跟随系统',exact:true}).tap();
+    await mobile.getByRole('button',{name:'返回管理分类'}).tap();
     await mobile.emulateMedia({colorScheme:'light'});
     await tabs.getByRole('button',{name:'Agent',exact:true}).tap();
     await mobile.getByRole('list',{name:'我的项目'}).getByRole('button',{name:project.name,exact:true}).tap();

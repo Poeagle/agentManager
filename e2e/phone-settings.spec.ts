@@ -9,7 +9,7 @@ for (const shell of [false, true]) {
       viewport: { width: 390, height: 844 },
       userAgent: 'Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148' + (shell ? ' AgentsMobile/2' : ''),
     });
-    test('phone settings keeps authorized categories reachable without leaving the workspace', async ({
+    test('phone settings offers only account, appearance and reload', async ({
       page,
     }, info) => {
       const status = await (await page.request.get('/api/auth/status')).json();
@@ -34,15 +34,19 @@ for (const shell of [false, true]) {
       const dialog = page.getByRole('dialog', { name: '平台管理' });
       const nav = dialog.getByRole('navigation', { name: '平台管理分类' });
       await expect(nav).toBeVisible();
-      const appearance = nav.getByRole('group', { name: '手机外观' });
-      await expect(appearance).toBeVisible({ timeout: 1300 });
-      await expect.soft(dialog.getByRole('heading', { name: '我的' })).toHaveCount(0, { timeout: 400 });
-      await expect.soft(dialog.getByRole('button', { name: '关闭平台管理' })).toHaveCount(0, { timeout: 400 });
-      expect.soft((await appearance.boundingBox())!.y).toBeLessThan(24);
-      await page.screenshot({ path: info.outputPath('mine.png') });
+      const themes = nav.getByRole('button', { name: '外观', exact: true });
+      const account = nav.getByRole('button', { name: '我的账户', exact: true });
+      const appearance = dialog.getByRole('group', { name: '手机外观' });
+      await expect(nav.getByRole('button')).toHaveText(['我的账户','外观','刷新应用'], {timeout:1800});
+      await expect(appearance).toBeHidden();
+      await expect(change).toHaveCount(0);
+      await expect(dialog.getByRole('heading', { name: '我的' })).toHaveCount(0);
+      await page.screenshot({ path: info.outputPath('mine.png'), animations: 'disabled' });
       const html = page.locator('html');
+      await themes.tap();
       await appearance.getByRole('button', { name: '深色' }).tap();
       await expect(html).toHaveAttribute('data-theme', 'midnight');
+      await dialog.getByRole('button',{name:'返回管理分类'}).tap();
       const refresh = nav.getByRole('button', { name: '刷新应用', exact: true });
       await expect(refresh).toBeInViewport({ ratio: 1, timeout: 1500 });
       expect((await refresh.boundingBox())!.height).toBeGreaterThanOrEqual(44);
@@ -56,6 +60,7 @@ for (const shell of [false, true]) {
       expect(await page.evaluate(() => (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming).type)).toBe('reload');
       await expect(html).toHaveAttribute('data-theme', 'midnight');
       await tabs.getByRole('button', { name: '我的', exact: true }).tap();
+      await themes.tap();
       await expect(appearance.getByRole('button', { name: '深色' })).toHaveAttribute('aria-pressed', 'true');
       await page.screenshot({ path: info.outputPath('night.png'), animations: 'disabled' });
       await appearance.getByRole('button', { name: '浅色' }).tap();
@@ -65,21 +70,8 @@ for (const shell of [false, true]) {
       await expect(html).toHaveAttribute('data-theme', 'midnight');
       await page.emulateMedia({ colorScheme: 'light' });
       await expect(html).toHaveAttribute('data-theme', 'light');
-      const settings = nav.getByRole('button', { name: '平台设置', exact: true });
-      await expect(settings).toBeInViewport({ ratio: 1, timeout: 2500 });
-      expect((await settings.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-      await expect(change).toHaveCount(shell ? 1 : 0);
-      if (shell) await expect(change).toHaveAttribute('href', 'agents-app://server');
-      await page.screenshot({ path: info.outputPath('directory.png') });
-      for (const name of [
-        '平台设置',
-        '我的账户',
-        '权限管理',
-        '用户监控',
-        'Agent 配置',
-        'Agent API',
-        'agent-docs',
-      ]) {
+      await dialog.getByRole('button',{name:'返回管理分类'}).tap();
+      for (const name of ['我的账户', '外观']) {
         await nav.getByRole('button', { name, exact: true }).tap();
         await expect(dialog.locator('.manager-navigation')).toBeHidden();
         const content = dialog.locator('.manager-content');
@@ -96,20 +88,15 @@ for (const shell of [false, true]) {
             .toBeLessThanOrEqual(1);
           await expect(dialog.getByRole('button', { name: '返回管理分类' })).toBeInViewport({ ratio: 1 });
           await expect(dialog.getByRole('button', { name: '关闭平台管理' })).toBeInViewport({ ratio: 1 });
-          if (width === 390 && name === '平台设置')
+          if (width === 390 && name === '我的账户')
             await page.screenshot({ path: info.outputPath('settings.png') });
         }
         await page.setViewportSize({ width: 390, height: 844 });
         const finger = touchScreen(page);
         try {
-          if (name === '平台设置') {
-            const input = await content.locator('input:visible').first().boundingBox();
-            const y = input!.y + input!.height / 2;
-            await finger.start([96, y]);
-            await finger.move([215, y]);
-            await finger.end();
-            await expect(dialog).not.toHaveAttribute('data-swipe', '');
-            await expect(content).toBeVisible();
+          if (name === '我的账户') {
+            await expect(content.getByRole('button',{name:'退出登录'})).toBeVisible();
+            await expect(content.getByRole('button',{name:'修改密码'})).toBeVisible();
             await finger.start([96, 25]);
             await finger.move([215, 25]);
             await expect(dialog).toHaveAttribute('data-swipe', '', { timeout: 700 });
@@ -132,23 +119,20 @@ for (const shell of [false, true]) {
         }
       }
       await page.setViewportSize({ width: 390, height: 435 });
-      await settings.scrollIntoViewIfNeeded();
-      const offset = await nav.evaluate(el => el.scrollTop);
-      expect(offset).toBeGreaterThan(0);
-      await settings.tap();
-      await expect(dialog.locator('.manager-content input').first()).toBeVisible();
+      await themes.tap();
+      await expect(appearance).toBeVisible();
       const finger = touchScreen(page);
       try {
         await finger.start([90, 155]);
         await finger.move([235, 155]);
         await finger.end();
         await expect(nav).toBeVisible({ timeout: 2000 });
-        expect(await nav.evaluate(el => el.scrollTop)).toBe(offset);
+        await expect(account).toBeVisible();
       } finally {
         await finger.detach();
       }
       await page.setViewportSize({ width: 390, height: 844 });
-      await expect(appearance).toBeVisible();
+      await expect(appearance).toBeHidden();
       await tabs.getByRole('button', { name: 'Agent', exact: true }).tap();
       await expect(dialog).toBeHidden();
       await expect(tabs).toBeVisible();

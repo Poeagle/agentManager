@@ -1,6 +1,6 @@
 import {ServerLink} from './ServerLink';
 import {usePhoneSettingsBack,useTouchPhone} from '../lib/phone-workspace';
-import {ChevronLeft, RefreshCw} from 'lucide-react';
+import {ChevronLeft, RefreshCw, Sun, UserRound} from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Activity, BookOpen, KeyRound, Settings, Users, X, Loader2, SlidersHorizontal, LayoutGrid, Braces, ChevronRight } from 'lucide-react';
 import type { AuthUser } from '../lib/api';
@@ -37,8 +37,9 @@ export function PlatformCenter({ phoneAppearance, fromPhoneHome, currentUser, in
   const handset = useTouchPhone();
   const [detail,setDetail] = useState(initialSection !== 'account');
   const directory = handset && !detail;
-  const homeDirectory = directory && fromPhoneHome;
-  const [selected, setSelected] = useState<PlatformSection>(initialSection);
+  const phoneMenu = handset && fromPhoneHome;
+  const homeDirectory = directory && phoneMenu;
+  const [selected, setSelected] = useState<PlatformSection | 'appearance'>(initialSection);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [passwordSaved, setPasswordSaved] = useState(false);
   const dialogRef = useRef<HTMLElement>(null);
@@ -52,7 +53,8 @@ export function PlatformCenter({ phoneAppearance, fromPhoneHome, currentUser, in
     const feature = features[section.id];
     return hasPermission(query.data,section.permission) && (!feature || featureAllowed(query.data,feature));
   });
-  const current = allowed.find((section) => section.id === selected) ?? allowed[0];
+  const current = phoneMenu && selected === 'appearance' ? {id:'appearance', label:'外观'} :
+    allowed.find((section) => section.id === selected) ?? allowed[0];
   const displayName = currentUser.display_name?.trim();
   function accountToolbar(createButton?: ReactNode) {
     return <div className="account-overview">
@@ -102,23 +104,30 @@ export function PlatformCenter({ phoneAppearance, fromPhoneHome, currentUser, in
         {query.isPending ? <div className="flex flex-1 items-center justify-center gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />正在加载权限…</div> : query.error ? <div role="alert" className="p-6 text-sm">权限加载失败：{query.error.message}<button onClick={() => { void query.refetch(); }} className="ml-3 underline">重试</button></div> : (
           <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
             <nav inert={handset && detail} aria-hidden={handset && detail} aria-label="平台管理分类" className="manager-navigation flex shrink-0 overflow-x-auto border-b sm:flex-col sm:overflow-y-auto sm:border-r sm:border-b-0" style={{ borderColor: 'var(--border)', background: 'var(--bg-primary)' }}>
-              {phoneAppearance}
-              {handset && fromPhoneHome && (
-                <button type="button" className="flex items-center gap-2 px-3 text-left" onClick={() => window.location.reload()}>
-                  <RefreshCw size={20} aria-hidden="true" />刷新应用
+              {phoneMenu ? <div className="phone-settings-list">
+                <button type="button" onClick={() => { setSelected('account'); setDetail(true); }}>
+                  <UserRound size={19} />我的账户<ChevronRight className="ml-auto" size={16} />
                 </button>
-              )}
+                <button type="button" onClick={() => { setSelected('appearance'); setDetail(true); }}>
+                  <Sun size={19} />外观<ChevronRight className="ml-auto" size={16} />
+                </button>
+                <button type="button" onClick={() => window.location.reload()}>
+                  <RefreshCw size={19} />刷新应用
+                </button>
+              </div> : <>
               {['个人', '权限中心', '平台', '集成'].map((group) => {
                 const items = allowed.filter((section) => section.group === group);
                 return items.length > 0 && <div key={group} className="shrink-0"><div className="mb-2 px-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>{group}</div><div className="flex gap-1 sm:flex-col">{items.map((item) => <button key={item.id} onClick={() => {setSelected(item.id);setDetail(true);}} aria-current={!directory && item.id === current.id ? 'page' : undefined} className="flex items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-sm text-left"><item.icon className="h-4 w-4 shrink-0" />{item.label}{handset && <ChevronRight className="ml-auto" size={16}/>}</button>)}</div></div>;
               })}
               {handset && <ServerLink />}
+              </>}
             </nav>
             <div hidden={directory} className="manager-detail min-h-0 min-w-0 flex-1 flex flex-col">
               <div key={current.id} data-section={current.id} className="platform-center-scroll manager-content min-h-0 flex-1 overflow-y-auto">
                 <Suspense fallback={<div className="p-6 text-sm">正在加载…</div>}>
+                  {current.id === 'appearance' && phoneAppearance}
                   {current.id === 'account' && <div className="page-content">
-                    {query.data && featureAllowed(query.data,'api_keys')
+                    {!phoneMenu && query.data && featureAllowed(query.data,'api_keys')
                       ? <ApiKeys permissions={query.data} renderToolbar={accountToolbar} />
                       : accountToolbar()}
                     {passwordOpen&&<Dialog title="修改密码" appearance="manager" onClose={()=>setPasswordOpen(false)}><ChangePassword inDialog onSuccess={()=>{setPasswordOpen(false);setPasswordSaved(true);}}/></Dialog>}
