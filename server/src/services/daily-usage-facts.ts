@@ -7,6 +7,7 @@ export function dailyFacts(projects=false){
  const sources=projects?'source_projects':'owned';
  return `, buckets AS MATERIALIZED (
    SELECT d.*,CASE WHEN first_ms>=@start AND last_ms<@end AND priced IN (0,requests)
+    AND s.binding_owner=@owner AND NOT EXISTS(SELECT 1 FROM tracked t WHERE t.source=d.source AND d.last_ms>=t.since)
     AND evidence->>'invalid'=0 AND evidence->>'parts' IN (0,requests)
     AND evidence->>'reasoningKnown' IN (0,requests)
     AND ${tokenColumns.map((_,i)=>`json_extract(evidence,'$.known[${i}]') IN (0,requests)`).join(' AND ')}
@@ -19,7 +20,7 @@ export function dailyFacts(projects=false){
    SELECT DISTINCT source,day FROM buckets WHERE usable=0 UNION
    SELECT source,day FROM statistics_day_changes JOIN ${sources} USING(source) WHERE day ${dayRange}
  ), facts AS MATERIALIZED (
-   SELECT b.source,NULL request_id,NULL at,b.requests,b.tool_calls,b.tool_rounds,b.amount,
+   SELECT NULL actor_project,b.source,NULL request_id,NULL at,b.requests,b.tool_calls,b.tool_rounds,b.amount,
     t.shape->>'$.cost.unit' unit,t.shape->>'$.cost.basis' basis,t.shape->>'$.cost.complete' complete,
     CASE WHEN json_type(t.shape,'$.cost')='object' THEN
     json_set(t.shape,${tokenColumns.map(k=>`'$.tokens.${k}',b.${k}`)},
@@ -29,9 +30,12 @@ export function dailyFacts(projects=false){
     ELSE json_set(t.shape,${tokenColumns.map(k=>`'$.tokens.${k}',b.${k}`)}) END fact
    FROM buckets b JOIN statistics_templates t ON t.id=b.template WHERE b.usable=1
    UNION ALL
-   SELECT r.source,r.request_id,r.at,1,r.tool_calls,r.tool_calls>0,r.amount,r.unit,r.basis,r.complete,r.fact
+   SELECT p.project actor_project,r.source,r.request_id,r.at,1,r.tool_calls,r.tool_calls>0,r.amount,r.unit,r.basis,r.complete,r.fact
    FROM fallback f CROSS JOIN statistics_request_details r
-   WHERE r.source=f.source AND r.at_ms>=max(@start,f.day*86400000) AND r.at_ms<min(@end,(f.day+1)*86400000)
+   JOIN ${sources} owner ON owner.source=f.source
+   LEFT JOIN tracked t ON t.source=r.source
+   LEFT JOIN proven p ON p.source=r.source AND p.message=r.input_id
+   WHERE (CASE WHEN r.at_ms>=t.since THEN p.actor ELSE owner.binding_owner END)=@owner AND r.source=f.source AND r.at_ms>=max(@start,f.day*86400000) AND r.at_ms<min(@end,(f.day+1)*86400000)
     AND r.inherited IS NOT 1 AND NOT EXISTS(SELECT 1 FROM buckets b WHERE b.source=f.source
      AND b.day=f.day AND b.template=r.template AND b.usable=1)
  )`;

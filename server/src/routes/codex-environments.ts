@@ -65,7 +65,8 @@ const accountInsightsQuery = z.object({
  from: usageDate,
  to: usageDate,
  limit: usagePageNumber.pipe(z.number().min(1).max(usageReportPageSize)).optional(),
- offset: usagePageNumber.pipe(z.number().max(5000)).optional(),
+ offset: z.string().regex(/^\d{1,6}$/).transform(Number).optional(),
+ version: z.string().regex(/^[a-f0-9]{24}$/).optional(),
 }).refine(q => !q.from || !q.to || q.from <= q.to);
 
 const resetCreditRequest=z.strictObject({
@@ -240,7 +241,10 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   if(!/^[a-f0-9]{64}$/.test(req.params.group))return reply.code(404).send({error:'上游不存在或无权访问'});
   const members=visibleCodexEnvironments(req.user!.id).filter(e=>e.enabled&&cachedEngineBalance(e.id).auth_mode==='api'&&cachedEngineBalance(e.id).groupKey===req.params.group);
   if(!members.length||members.length>100)return reply.code(404).send({error:'上游不存在或无权访问'});
-  const usage = readUsageReport(usageReportTarget(members.map(e=>e.id), true), req.query.granularity==='hour'?'hour':'day');
+  const query=accountInsightsQuery.safeParse(req.query);
+  if(!query.success)return reply.code(400).send({error:'无效的用量日期、粒度或分页参数'});
+  const {granularity='day',...options}=query.data;
+  const usage = readUsageReport(usageReportTarget(members.map(e=>e.id), true),granularity,options);
   reply.header('Cache-Control','private, no-store');return {sources:members.map(e=>accountUsageSources(e.id)),usage};
  });
  app.get<{Params:{id:string}}>('/codex/environments/:id/grok-allowance',async(req,reply)=>{
@@ -340,7 +344,11 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
    const projectId=(req.body as {project_id?:unknown})?.project_id;
    const projectPath=typeof projectId==='string'?(getDb().prepare('SELECT path FROM projects WHERE id=?').get(projectId) as {path:string}|undefined)?.path:undefined;
    if(projectId&&!projectPath)return reply.code(400).send({error:'测试项目不存在'});
-   const result=await probeAccountConnection(c,projectPath);return {ok:true,models:result.models,checks:[{stage:'ssh_connection',ok:true,message:'本机 SSH 认证成功'},{stage:'codex_authentication',ok:true,message:'已复用目标系统用户的 Codex 登录状态'},{stage:'models',ok:true,message:`检测到 ${result.models.length} 个可用模型`},...projectPath?[{stage:'project_access',ok:true,message:'目标系统用户可读写测试项目'}]:[]]};
+   const result=await probeAccountConnection(c,projectPath);
+   const duplicate=allCodexEnvironments().some(other=>other.id!==id&&other.kind==='account'&&other.enabled
+    &&other.connection?.username===c.username&&other.connection.codexHome===c.codexHome);
+   return {ok:true,models:result.models,checks:[
+    ...duplicate?[{stage:'usage_duplicate',ok:false,message:'同一系统用户及历史目录已登记，请勿重复汇总'}]:[],{stage:'ssh_connection',ok:true,message:'本机 SSH 认证成功'},{stage:'codex_authentication',ok:true,message:'已复用目标系统用户的 Codex 登录状态'},{stage:'models',ok:true,message:`检测到 ${result.models.length} 个可用模型`},...result.history?[{stage:'usage_history',ok:result.history!=='unavailable',message:result.history==='readable'?'历史目录可读，回执格式由后台核对':result.history==='waiting'?'等待首条原生用量记录':'历史目录不可读，Token 采集受限'}]:[],...projectPath?[{stage:'project_access',ok:true,message:'目标系统用户可读写测试项目'}]:[]]};
   }catch(e){return {ok:false,checks:[{stage:(e as {stage?:string}).stage||'configuration',ok:false,message:e instanceof Error?e.message:'预检失败'}]};}
  });
  app.post<{Params:{id:string};Body:{project_id?:string}}>('/codex/environments/:id/preflight',async(req,reply)=>{

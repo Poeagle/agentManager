@@ -304,6 +304,6 @@ export function UsageAnalysis({rows,summaryRows,selection,onSelect,hourly,timezo
    <Ranking currency={currency} title="项目占比" entries={summary.projects} metric={metric} total={totals[metric]}/>
    <Ranking currency={currency} title="模型占比" entries={summary.models} metric={metric} total={totals[metric]}/>
   </div>
-  <p className="ci-muted">按 {timezone} 统计。横轴和统计只包含有读数的{hourly?'小时':'日期'}，含未结束时段。占比以{selection?'选区内':'筛选后'}该指标的已知总量为基数。{apiMode?'金额按 API 报表费率估算，实际扣费以钱包为准。':'金额按 API 费率估算，非实际账单。周额度按同期预估金额分摊，1 点为 1 个百分点。'}</p>
+  <p className="ci-muted">按 {timezone} 统计。横轴和统计只包含有读数的{hourly?'小时':'日期'}，含未结束时段。占比以{selection?'选区内':'筛选后'}该指标的已知总量为基数。{apiMode?'金额按 API 报表费率估算，实际扣费以钱包为准。':'金额按 API 费率估算，非实际账单。周额度按采样区间内预估金额分摊，1 点为 1 个百分点。'}</p>
  </div>;
 }

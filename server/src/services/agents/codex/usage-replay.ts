@@ -11,7 +11,7 @@ export class ReplayFailure extends Error {}
 type Receipt = {
   previous_day?:string; previously_seen?:boolean; before_baseline?:boolean;
   key:string; day:string; cwd:string; model:string|null; tier:string|null; provider?:string;
-  hour:string; at?:string; session?:string; legacy_key?:string; request_key?:string;
+  hour:string; at?:string; session?:string; turn?:string; legacy_key?:string; request_key?:string;
   tokens:Record<string,number|null>; echo_tokens?:Record<string,number|null>;
 };
 
@@ -45,6 +45,7 @@ export function openUsageReplay(db:Database.Database, account:string, signature:
     const record=stage.prepare(`INSERT OR IGNORE INTO codex_usage_records
       (account,event_id,seen_day,timezone,day,cwd,model,tier,provider,hour,at,${tokenColumns},metadata,legacy_key,request_key,expanded)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,${tokenColumns.map(()=>'?')},?,?,?,1)`);
+    const counters=stage.prepare('SELECT '+tokenColumns.join(',')+' FROM codex_usage_records WHERE account=? AND event_id=?');
     const readMatch=stage.prepare('SELECT data FROM matches WHERE k=?').pluck();
     const saveMatch=stage.prepare('INSERT OR REPLACE INTO matches VALUES(?,?)');
     const echo=stage.prepare('INSERT INTO echoes VALUES(?,?)');
@@ -59,8 +60,13 @@ export function openUsageReplay(db:Database.Database, account:string, signature:
           const id=hash(event.key);
           const result=record.run(account,id,event.day,timezone,event.day,event.cwd,event.model||null,event.tier||null,
             event.provider||null,event.hour,event.at??null,...tokenColumns.map(k=>event.tokens[k]),
-            JSON.stringify({cache_write_input_tokens:event.tokens.cache_write_input_tokens,_timezone:timezone,_session:typeof event.session==='string'?event.session.slice(0,200):null}),
+            JSON.stringify({cache_write_input_tokens:event.tokens.cache_write_input_tokens,_timezone:timezone,_turn:event.turn?.slice(0,200)??null,_session:typeof event.session==='string'?event.session.slice(0,200):null}),
             hash(event.legacy_key),hash(event.request_key));
+          if(!result.changes&&event.request_key===event.key){
+            const saved=counters.get(account,id) as Record<string,number|null>;
+            if(tokenColumns.some(k=>saved[k]!=null&&event.tokens[k]!=null&&saved[k]!==event.tokens[k]))
+              throw new ReplayFailure('历史请求的 Token 计数冲突');
+          }
           if(result.changes && event.previous_day && (event.previously_seen || event.before_baseline)){
             const legacy=!event.previously_seen;
             const tokens=event.echo_tokens && event.key!==event.request_key ? event.echo_tokens : event.tokens;

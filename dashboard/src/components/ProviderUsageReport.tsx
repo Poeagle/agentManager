@@ -15,11 +15,11 @@ import {allocateUsagePeriods} from './usage-period-allocation';
 import {ProviderDiagnostics, type ProviderPage} from './ProviderDiagnostics';
 export type UsageRebuild={state:'running'|'completed'|'failed';error?:string};
 const issueLabels:Record<string,string>={
-  invalid_counters:'原始计数不一致',delta_mismatch:'累计变化与本次用量不符',parse:'解析失败',
+  conflicting_receipts:'同一请求计数冲突',invalid_counters:'原始计数不一致',delta_mismatch:'累计变化与本次用量不符',parse:'解析失败',
   legacy:'旧版未分类',lineage:'继承基线不可用',unknown_fork:'分支起点未知',total_missing:'缺少总量',
   oversize:'记录超限',symlink:'跳过符号链接',primary_fields:'缺少请求字段',changed_no_usage:'缺少用量明细',
 };
-export type Usage={storage?:{kind:'csv'|'database';path:string};quota_hours?:Array<{hour:string;quota:number}>;quota_range?:{start:string|null;end:string|null;gaps?:number};timezone_pending?:string|null;unassigned?:{tokens:Record<string,number|null>;requests:number;estimated_credits:number|null;estimated_usd?:number|null}|null;initialized?:boolean;report_pending?:boolean;checked_at:string|null;partial:boolean;error:string|null;rows:Row[];timezone:string;credit_rate_date?:string;usd_rate_date?:string;progress?:{carried_errors?:number;issues?:Record<string,number>;history?:{verified_at:string;first_day:string|null;last_day:string|null;partial:boolean}|null;history_state?:string;history_error?:string|null;collection_error?:string|null;pages?:number;errors?:number;history_files?:number;files_selected?:number;mode?:string;day?:string;files_total:number;files_complete:number;bytes_total:number;bytes_read:number}|null};
+export type Usage={source_tokens?:{platform:number;pending:number;external:number|null};next_offset?:number|null;total_rows?:number;version?:string;quota_basis?:string;storage?:{kind:'csv'|'database';path:string};quota_hours?:Array<{hour:string;quota:number}>;quota_range?:{identity_changes?:number;start:string|null;end:string|null;gaps?:number;seconds?:number;observed?:number;unallocated?:number;legacy?:number};timezone_pending?:string|null;unassigned?:{tokens:Record<string,number|null>;requests:number;estimated_credits:number|null;estimated_usd?:number|null}|null;initialized?:boolean;report_pending?:boolean;checked_at:string|null;partial:boolean;error:string|null;rows:Row[];timezone:string;credit_rate_date?:string;usd_rate_date?:string;progress?:{roots_available?:number;elapsed_ms?:number;transfer_bytes?:number;recalculated_daily_rows?:number;carried_errors?:number;issues?:Record<string,number>;history?:{verified_at:string;first_day:string|null;last_day:string|null;partial:boolean}|null;history_state?:string;history_error?:string|null;collection_error?:string|null;pages?:number;errors?:number;history_files?:number;files_selected?:number;mode?:string;day?:string;files_total:number;files_complete:number;bytes_total:number;bytes_read:number}|null};
 const sum=(rows:Metrics[],field:string):number|null=>!rows.length||rows.some(r=>r.tokens[field]==null)?null:rows.reduce((s,r)=>s+r.tokens[field]!,0);
 const estimatedMoney=(rows:Metrics[])=>{const known=rows.filter(r=>r.estimated_usd!=null);return known.length?known.reduce((s,r)=>s+r.estimated_usd!,0):null;};
 const treeKeys=(nodes:readonly UsageGroup[]):string[]=>nodes.flatMap(n=>[n.key,...treeKeys(n.children)]);
@@ -29,6 +29,30 @@ type UsageResponse={
  rebuild?:UsageRebuild;
  sources?:Array<{environment:string;history:string[];cache:string}>;
 };
+
+export async function readAccountPages(url:string,signal:AbortSignal){
+ for(let attempt=0;;attempt++){
+  try{
+   const result=await fetchJSON<UsageResponse>(url,{signal});
+   const {version,total_rows}=result.usage;
+   let offset=result.usage.next_offset;
+   if(offset==null)return result;
+   const rows=result.usage.rows.slice();
+   while(offset!=null){
+    if(!version||offset!==rows.length||offset<=0||offset>=250000)throw Error('用量报表分页异常，请重试');
+    const next:string=url+(url.includes('?')?'&':'?')+new URLSearchParams({version,offset:String(offset),limit:'100'});
+    const {usage}=await fetchJSON<UsageResponse>(next,{signal});
+    if(usage.version!==version||usage.total_rows!==total_rows||!usage.rows.length)throw Error('用量报表已更新，请重试');
+    rows.push(...usage.rows);
+    offset=usage.next_offset;
+   }
+   if(rows.length!==total_rows)throw Error('用量报表不完整，请重试');
+   return {...result,usage:{...result.usage,rows,next_offset:null}};
+  }catch(error){
+   if(attempt||signal.aborted||(error as {status?:number}).status!==409)throw error;
+  }
+ }
+}
 
 const narrowScreen=typeof window!=='undefined'?window.matchMedia?.('(max-width: 800px)'):undefined;
 function subscribeWidth(notify:()=>void) {
@@ -63,7 +87,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
   queryFn:({signal})=>{
    const bounded=AbortSignal.any([signal,AbortSignal.timeout(20_000)]);
    return live?readProviderReport<UsageResponse>(root,pageSize,page,page?version:'',bounded)
-     :fetchJSON<UsageResponse>(url,{signal:bounded});
+     :readAccountPages(url,AbortSignal.any([signal,AbortSignal.timeout(120_000)]));
   },
   retry:false,
   staleTime:query=>query.state.data?.rebuild?.state==='running'||query.state.data?.usage.report_pending!==undefined?0:300_000,
@@ -82,7 +106,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
  const zoneLabel=data?.timezone_pending?`原缓存 ${timezone} · 本地日期重建中`:`本地时间（${timezone}）`;
  const reportRange=useMemo(()=>data?.range??usageDateRange(from,to,dimension,[...(data?.rows||[]).map(row=>row.date),...(data?.quota_hours||[]).map(sample=>sample.hour.slice(0,10))]),[data,from,to,dimension]);
  const datedRows=useMemo(()=>(data?.rows||[]).filter(r=>(!reportRange.from||r.date>=reportRange.from)&&(!reportRange.to||r.date<=reportRange.to)),[data,reportRange]);
- const filteredRows=useMemo(()=>{const dated=datedRows;const hours=(data?.quota_hours||[]).filter(h=>(!reportRange.from||h.hour.slice(0,10)>=reportRange.from)&&(!reportRange.to||h.hour.slice(0,10)<=reportRange.to));const allocated=!apiMode&&(data?.quota_hours||dimension==='total')?allocateUsagePeriods(dated,hours,dimension):dated;return allocated.filter(r=>!search||`${r.cwd} ${r.project_name||''}`.toLowerCase().includes(search.toLowerCase()));},[data,datedRows,reportRange,search,apiMode,dimension]);
+ const filteredRows=useMemo(()=>{const dated=datedRows;const hours=(data?.quota_hours||[]).filter(h=>(!reportRange.from||h.hour.slice(0,10)>=reportRange.from)&&(!reportRange.to||h.hour.slice(0,10)<=reportRange.to));const allocated=!apiMode&&!data?.quota_basis&&(data?.quota_hours||dimension==='total')?allocateUsagePeriods(dated,hours,dimension):dated;return allocated.filter(r=>!search||`${r.cwd} ${r.project_name||''}`.toLowerCase().includes(search.toLowerCase()));},[data,datedRows,reportRange,search,apiMode,dimension]);
  const local=useUsageTable(filteredRows,dimension,datedRows,reportRange,!analysis);
  const {rows,amountTotals}=local;
  // A brush narrows the analysis only, after allocation and the report filters.
@@ -173,9 +197,15 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
             ?'已采集，含历史异常':'采集异常'
           :'已采集'} · 历史{({blocked:'校验受阻',retained:'部分可核对，已保留旧账',pending:'待校验',ready_partial:'部分核对',ready:'已核对'} as Record<string,string>)[data.progress.history_state]??'待校验'}
       </span>}
+      {data?.progress?.roots_available===0&&<span>尚未发现原生历史目录</span>}
+      {data?.progress?.elapsed_ms!=null&&<span>扫描 {data.progress.elapsed_ms} ms · 读入 {data.progress.bytes_read.toLocaleString()} 字节 · 传输 {data.progress.transfer_bytes?.toLocaleString()??'未知'} 字节 · 重算日行数 {data.progress.recalculated_daily_rows??'未知'}</span>}
+      {!!data?.quota_range?.identity_changes&&<span>检测到登录身份变化，按目录保留历史，项目额度待确认</span>}
       {data?.progress?.issues&&<span>{Object.entries(data.progress.issues).filter(([,count])=>count>0)
        .map(([key,count])=>`${issueLabels[key]??'其他异常'} ${count}`).join(' · ')}</span>}
       {!apiMode&&data?.quota_range?.start&&data.quota_range.end&&<span>额度采样 {collectionTime(data.quota_range.start)} ～ {collectionTime(data.quota_range.end)}</span>}
+      {!apiMode&&data?.source_tokens&&<span>全部历史 Token · 已确认平台内 {data.source_tokens.platform.toLocaleString()} · 待确认 {data.source_tokens.pending.toLocaleString()} · 平台外 {data.source_tokens.external?.toLocaleString()??'未知'}</span>}
+      {!apiMode&&data?.quota_basis==='interval'&&data.quota_range?.start&&<span>全部历史观测 {data.quota_range.observed?.toFixed(2)} 个百分点 · 未分摊 {data.quota_range.unallocated?.toFixed(2)} · 有效覆盖 {Math.round((data.quota_range.seconds??0)/60)} 分钟</span>}
+      {!apiMode&&!!data?.quota_range?.legacy&&<span>历史小时观测 {data.quota_range.legacy.toFixed(2)} 个百分点，缺少区间依据</span>}
       {!apiMode&&!!data?.quota_range?.gaps&&<span>部分额度时段未覆盖</span>}
       {!apiMode&&incompletePricing&&<span>部分请求无法估价</span>}
       </ReportDetails>
@@ -191,7 +221,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
         {!apiMode&&<ReportDetails title="统计说明">
          <p>金额按 {data?.usd_rate_date||'当前'} 官方模型 API 费率、逐请求上下文档位及 Token 用量估算为美元等值，实际账单以服务商为准。Codex Credits 另行统计。</p>
          <p>带 * 的金额只覆盖可估价的请求。无法估价时显示 —。</p>
-         <p>额度按同期预估金额分摊，单位为百分点。括号内是同期每个百分点对应的美元金额。</p>
+         <p>{data?.quota_basis==='interval'?'额度在每个有效采样区间内按预估金额分摊，各周期直接相加。缺少依据时保留未分摊额度。':'额度按同期预估金额分摊，单位为百分点。括号内是同期每个百分点对应的美元金额。'}</p>
          <p>占比以实际统计范围内{byPeriod?`对应${periodName}`:'全部范围'}全部项目及模型的预估金额为分母。搜索与字段筛选不改变分母。</p>
          <a href="https://learn.chatgpt.com/docs/pricing" target="_blank" rel="noreferrer">费率依据</a>
         </ReportDetails>}

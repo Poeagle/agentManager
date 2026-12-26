@@ -5,6 +5,9 @@ export const USAGE_SCAN = String.raw`
 import os,sys,json,pathlib,hashlib,re,datetime,math,base64
 from zoneinfo import ZoneInfo
 o=json.load(sys.stdin)
+if 'compressed' in o:
+ import zlib
+ o=json.loads(zlib.decompress(base64.b64decode(o['compressed'],validate=True)))
 zone=ZoneInfo(o.get('timezone') or 'UTC');previous_zone=ZoneInfo(o.get('previous_timezone') or 'UTC');rebin=bool(o.get('rebin'))
 home=pathlib.Path(o.get('home') or str(pathlib.Path.home()/'.codex')).resolve()
 mode=o.get('mode','full'); day=o.get('day')
@@ -141,7 +144,7 @@ def emit(candidate,echo=None):
  if not incremental and not target and (mode=='daily' and event_day not in days or mode=='catchup' and not since<=event_day<=day):return
  if target_candidates or paged:
   if candidates_truncated or not rebin and not o.get('rebuildEvents') and cutoff and at<=cutoff:return
-  entry={'key':key.hex(),'alias_key':alias.hex() if alias else None,'legacy_key':legacy_key,'echo_tokens':echo_tokens,'request_key':request_key,'day':event_day,'hour':event_hour,'at':at.astimezone(datetime.timezone.utc).isoformat(),'session':session,'cwd':cwd or '','model':model,'tier':tier,'provider':provider,'tokens':tokens,'timezone':str(zone)}
+  entry={'key':key.hex(),'alias_key':alias.hex() if alias else None,'legacy_key':legacy_key,'echo_tokens':echo_tokens,'request_key':request_key,'day':event_day,'hour':event_hour,'at':at.astimezone(datetime.timezone.utc).isoformat(),'session':session,'turn':turn,'cwd':cwd or '','model':model,'tier':tier,'provider':provider,'tokens':tokens,'timezone':str(zone)}
   if rebin:
    entry.update({'previous_day':at.astimezone(previous_zone).date().isoformat(),'before_baseline':bool(cutoff and at<=cutoff)})
   candidate_bytes+=len(json.dumps(entry))+2
@@ -150,13 +153,13 @@ def emit(candidate,echo=None):
   return
  if o.get('includeEvents') and o.get('rebuildEvents') and key not in projection_seen:
   if len(events)<${USAGE_EVENT_LIMIT}:
-   projection_seen.add(key);events.append({'key':key.hex(),'legacy_key':legacy_key,'echo_tokens':echo_tokens,'request_key':request_key,'day':event_day,'hour':event_hour,'at':at.astimezone(datetime.timezone.utc).isoformat(),'session':session,'cwd':cwd or '', 'model':model,'tier':tier,'provider':provider,'tokens':tokens})
+   projection_seen.add(key);events.append({'key':key.hex(),'legacy_key':legacy_key,'echo_tokens':echo_tokens,'request_key':request_key,'day':event_day,'hour':event_hour,'at':at.astimezone(datetime.timezone.utc).isoformat(),'session':session,'turn':turn,'cwd':cwd or '', 'model':model,'tier':tier,'provider':provider,'tokens':tokens})
   else:events_truncated=True
  if not rebin and cutoff and at<=cutoff:return
  if key in seen:return
  seen.add(key)
  if o.get('includeEvents') and not o.get('rebuildEvents'):
-  if len(events)<${USAGE_EVENT_LIMIT}:events.append({'key':key.hex(),'legacy_key':legacy_key,'echo_tokens':echo_tokens,'request_key':request_key,'day':event_day,'hour':event_hour,'at':at.astimezone(datetime.timezone.utc).isoformat(),'session':session,'cwd':cwd or '', 'model':model,'tier':tier,'provider':provider,'tokens':tokens})
+  if len(events)<${USAGE_EVENT_LIMIT}:events.append({'key':key.hex(),'legacy_key':legacy_key,'echo_tokens':echo_tokens,'request_key':request_key,'day':event_day,'hour':event_hour,'at':at.astimezone(datetime.timezone.utc).isoformat(),'session':session,'turn':turn,'cwd':cwd or '', 'model':model,'tier':tier,'provider':provider,'tokens':tokens})
   else:events_truncated=True
  if len(seen)>2000000:raise RuntimeError('usage event limit exceeded')
  if rebin and (key in previous_known or cutoff and at<=cutoff):
@@ -204,12 +207,16 @@ for path,st in paths:
  # prompts and tool results, remain in the account that owns the history.
  cwd=None;model=None;tier=None;provider=None;previous=None;turn=None;after=None;inherited_ordinal=None;session=None;pending=None;sent_primary=False;closed=False;recent=[]
  verified=bool(o.get('checkpoint_version') and not rebin and not o.get('reconcile') and not o.get('rebuildEvents') and (incremental or mode=='full'))
+ if incremental and previous_file and previous_file.get('eof') and previous_file['length']==size and previous_file['modified']==str(st.st_mtime_ns) and previous_file.get('ctime')==str(st.st_ctime_ns):
+  files_complete+=1
+  carry(previous_file)
+  continue
  with path.open('rb') as f:
   if target_candidates and file_stamp(os.fstat(f.fileno()))!=file_stamp(st):incomplete=True;continue
   target_checkpoint=target_candidates and previous_file and previous_file.get('errors')==0 and previous_file.get('verification')==verified_scope(st,previous_file['settings'][8]) and previous_file['length']==size and previous_file['modified']==str(st.st_mtime_ns)
   if (incremental or target_checkpoint) and previous_file and previous_file['offset']<=size:
    offset=previous_file['offset']
-   unchanged=previous_file['length']==size and previous_file['modified']==str(st.st_mtime_ns) and (not o.get('replay') or previous_file.get('ctime')==str(st.st_ctime_ns))
+   unchanged=previous_file['length']==size and previous_file['modified']==str(st.st_mtime_ns) and previous_file.get('ctime')==str(st.st_ctime_ns)
    if unchanged and previous_file.get('eof'):
     files_complete+=1
     carry(previous_file)
@@ -276,7 +283,7 @@ for path,st in paths:
      stamp=r.get('timestamp')
      timestamp(stamp)
      response_key=fingerprint(['request',p['response_id']]).hex()
-     if response_key in recent:continue
+     if response_key in recent and not (paged or target_candidates):continue
      emit(pending)
      if page_full():
       # The previous primary filled this page. Re-read the current line so
@@ -320,12 +327,12 @@ for path,st in paths:
    checkpoints[identity]={'offset':offset,'length':size,'modified':str(st.st_mtime_ns),'head':sampled(f,0,min(128,offset)),'tail':sampled(f,max(0,offset-128),min(128,offset)),'eof':eof,'errors':errors-file_errors,'recent':recent,'settings':[cwd,model,tier,provider,previous,turn,after,inherited_ordinal,session,sent_primary,closed]}
    checkpoints[identity]['child_checked']=True
    if child_start is not None:checkpoints[identity]['child_start']=child_start
-   if o.get('replay'):checkpoints[identity]['ctime']=str(st.st_ctime_ns)
+   checkpoints[identity]['ctime']=str(st.st_ctime_ns)
    if o.get('replay') and previous_file and previous_file['offset']<=size and (unchanged or appended):checkpoints[identity]['resumed']=True
    if file_issues:checkpoints[identity]['issues']=dict(file_issues)
    if pending:checkpoints[identity]['pending']=pending
    if verified and session and not closed:checkpoints[identity]['verification']=verified_scope(st,session)
-result={'rows':list(groups.values()),'event_keys':{d:base64.b64encode(keys).decode('ascii') for d,keys in new_events.items()},'mode':mode,'day':day,'errors':errors,'partial':errors>0 or incomplete,'progress':{'mode':mode,'day':day,'history_files':history_files,'history_bytes':history_bytes,'files_selected':len(paths),'files_total':len(paths),'files_complete':files_complete,'bytes_total':sum(st.st_size for _,st in paths),'bytes_read':read,'lineage_bytes_read':baseline_bytes}}
+result={'rows':list(groups.values()),'event_keys':{d:base64.b64encode(keys).decode('ascii') for d,keys in new_events.items()},'mode':mode,'day':day,'errors':errors,'partial':errors>0 or incomplete,'progress':{'mode':mode,'day':day,'roots_available':sum(root.is_dir() for root in roots),'history_files':history_files,'history_bytes':history_bytes,'files_selected':len(paths),'files_total':len(paths),'files_complete':files_complete,'bytes_total':sum(st.st_size for _,st in paths),'bytes_read':read,'lineage_bytes_read':baseline_bytes}}
 if incremental or o.get('save_checkpoints') or target_candidates:result['checkpoints']=checkpoints
 # Unchanged files intentionally have no replacement checkpoint. Report the
 # inventory separately so a targeted, interrupted or filtered run cannot prune it.

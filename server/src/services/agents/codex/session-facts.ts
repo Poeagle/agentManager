@@ -56,6 +56,7 @@ const itemText = (content: unknown, types: string[]) => Array.isArray(content)
 
 export const codexSessionFacts: AgentSessionFactsPort = {
   revision: 8,
+  inputAttribution:true,
   canReuseCheckpoint(previousRevision,path) {
     if (previousRevision !== 7) return false;
     // v8 changes only the interpretation of a native spawn at byte zero.

@@ -260,7 +260,7 @@ export async function checkAccountAttachments(c:AccountConnection,paths:string[]
 
 /** Read-only connection/model probe. It uses the account's existing login and
  * terminates only its own temporary stdio child; no model turn is submitted. */
-export async function probeAccountConnection(c:AccountConnection,projectPath?:string):Promise<{models:Array<{model:string;name:string;description:string;efforts:Array<{value:string;description:string}>;defaultEffort:string}>}> {
+export async function probeAccountConnection(c:AccountConnection,projectPath?:string):Promise<{history?:'readable'|'waiting'|'unavailable';models:Array<{model:string;name:string;description:string;efforts:Array<{value:string;description:string}>;defaultEffort:string}>}> {
  if(projectPath)await checkAccountProject(c,projectPath);
  const script=`import os,pathlib,shutil,subprocess,sys,json,select,time,tempfile
 os.environ['PATH']=str(pathlib.Path.home()/'.local/bin')+':/usr/local/bin:/usr/bin:/bin:'+os.environ.get('PATH','')
@@ -306,7 +306,16 @@ try:
   cursor=result.get('nextCursor')
   if not cursor:break
  if not models:sys.exit('CODEX_PREFLIGHT_MODELS_FAILED')
- print(json.dumps({'models':models}))
+ history='waiting'
+ try:
+  home=pathlib.Path(os.environ.get('CODEX_HOME') or pathlib.Path.home()/'.codex')
+  for root in (home/'sessions',home/'archived_sessions'):
+   if root.is_symlink():raise OSError()
+   if not root.exists():continue
+   with os.scandir(root) as entries:
+    if next(entries,None) is not None:history='readable'
+ except OSError:history='unavailable'
+ print(json.dumps({'models':models,'history':history}))
 except (RuntimeError,ValueError,OSError):sys.exit('CODEX_PREFLIGHT_MODELS_FAILED')
 finally:
  if p.poll() is None:

@@ -1,3 +1,5 @@
+import {createHash} from 'node:crypto';
+import {deflateRawSync,inflateRawSync} from 'node:zlib';
 import type { Worker } from 'node:worker_threads';
 import { broadcastEphemeral, codexInsightsUpdatedEvent } from '../../event-store.js';
 import { createCodexWorker } from './worker.js';
@@ -9,14 +11,20 @@ import { usageReportCacheLimit } from './usage-report-cache.js';
 
 export type UsageReport = ReturnType<typeof cachedAccountUsage> | ReturnType<typeof cachedGroupUsage>;
 export type ReportTarget = { key: string; ids: string[]; group: boolean };
+type PackedRows = { days: [string,{count:number;tokens:number|null}][]; blocks: string[] };
 export type ReportResult = {
+  source_tokens?:ReturnType<typeof import('./usage-sources.js').accountSources>;
+  revisions?:Record<string,string>;
+  packed?:Partial<Record<'day'|'hour',PackedRows>>;
   key: string;
   day: UsageReport;
   hour: UsageReport;
   generatedAt: string;
   bytes: number;
 };
-export const reportSnapshotRowLimit = 20000;
+// Bounded worker safety limit. Long reports are compressed in independently
+// readable pages, including in the persistent restart snapshot.
+export const reportSnapshotRowLimit = 250_000;
 export const usageReportPageSize = 100;
 const snapshots = new Map<string, ReportResult>();
 const unavailable = new Set<string>();
@@ -154,6 +162,7 @@ export async function stopUsageReports() {
 export function estimateDailyQuotaShare(id: string, bounds: {start_at:string;end_at:string}, personalUsd: number) {
   const snapshot = snapshots.get(usageReportTarget([id], false).key);
   if (!snapshot || !('timezone' in snapshot.day) || !Number.isFinite(personalUsd) || personalUsd < 0) return null;
+  if (Reflect.has(snapshot.day,'quota_basis') || snapshot.packed) return null; // No validated personal split across sampling gaps.
   const start = Date.parse(bounds.start_at), end = Date.parse(bounds.end_at);
   const timezone = snapshot.day.timezone;
   const day = usageDay(start, timezone);
@@ -187,30 +196,92 @@ export function estimateDailyQuotaShare(id: string, bounds: {start_at:string;end
   return observations.reduce((sum, item) => sum + item.quota, 0) * Math.min(personalUsd / accountUsd, 1);
 }
 
+export function packReport(report:Omit<ReportResult,'bytes'>){
+  for(const dimension of ['day','hour'] as const){
+    const usage=report[dimension];
+    if(usage.rows.length<=usageResponseRowLimit)continue;
+    const days=new Map<string,{count:number;tokens:number|null}>(),blocks:string[]=[];
+    for(const row of usage.rows){
+      const sum=days.get(row.date)??{count:0,tokens:0};
+      sum.count++;
+      sum.tokens=sum.tokens==null||row.tokens?.total_tokens==null?null:sum.tokens+row.tokens.total_tokens;
+      days.set(row.date,sum);
+    }
+    for(let i=0;i<usage.rows.length;i+=usageReportPageSize){
+      const body=JSON.stringify(usage.rows.slice(i,i+usageReportPageSize));
+      if(Buffer.byteLength(body)>16*1024*1024)throw Error('Oversize usage page');
+      blocks.push(deflateRawSync(body,{level:1}).toString('base64'));
+    }
+    (report.packed??={})[dimension]={days:[...days],blocks};
+    usage.rows=[];
+  }
+  return report;
+}
+
+// Only the worker expands a prior snapshot for merging. HTTP reads remain
+// bounded to the blocks intersecting the requested page.
+export function expandReport(report:ReportResult){
+  for(const unit of ['day','hour'] as const){
+    const packed=report.packed?.[unit];
+    if(!packed)continue;
+    report[unit].rows=packed.blocks.flatMap(block=>JSON.parse(inflateRawSync(
+      Buffer.from(block,'base64'),{maxOutputLength:16*1024*1024}).toString()));
+  }
+  delete report.packed;
+}
+
 export function readUsageReport(target: ReportTarget, granularity: 'day' | 'hour',
-  options: { from?: string; to?: string; limit?: number; offset?: number } = {}) {
+  options: { from?: string; to?: string; limit?: number; offset?: number; version?:string } = {}) {
   const { from, to, limit, offset } = options;
   const scoped = from !== undefined || to !== undefined || limit !== undefined || offset !== undefined;
   const snapshot = snapshots.get(target.key);
   const failed = unavailable.has(target.key);
+  const version=createHash('sha256').update(JSON.stringify([target.key,snapshot?.generatedAt,granularity,from,to])).digest('hex').slice(0,24);
+  if(options.version&&(!snapshot||version!==options.version))throw Object.assign(Error('报表已更新，请从首页重新查询'),{statusCode:409});
   if (!snapshot) return {
     initialized: false, checked_at: null, report_pending: !failed, partial: true, timezone: usageTimezone(), rows: [],
     quota_hours: [], error: failed ? '用量报表生成失败，等待后台重试' : null, ...(scoped ? { next_offset: null } : {}),
   };
   const usage = snapshot[granularity];
   const includes = (date: string) => (!from || date >= from) && (!to || date <= to);
-  const selected = from || to ? usage.rows.filter(row => includes(row.date)) : usage.rows;
-  const rows = selected.length > usageResponseRowLimit ? selected.slice(0, usageResponseRowLimit) : selected;
-  const quotaHours = 'quota_hours' in usage ? usage.quota_hours : undefined;
-  const result = {
-    ...usage, rows,
-    ...(from || to ? { quota_hours: quotaHours?.filter(sample => includes(sample.hour.slice(0, 10))) } : {}),
-    report_generated_at: snapshot.generatedAt,
-    partial: usage.partial || failed || selected.length > usageResponseRowLimit,
-    error: failed ? '报表更新失败，已保留上次的结果' : usage.error,
+  const start=offset??0, size=scoped?(limit??usageReportPageSize):usageResponseRowLimit;
+  const packed=snapshot.packed?.[granularity];
+  let total=0,tokens:number|null=0;
+  const rows:UsageReport['rows'][number][]=[];
+  if(packed){
+    // Both report builders order rows by descending local date. A date
+    // selection therefore corresponds to one contiguous range of blocks.
+    let skip=0;
+    for(const [date,day] of packed.days){
+      if(includes(date)){
+        total+=day.count;
+        tokens=tokens==null||day.tokens==null?null:tokens+day.tokens;
+      }else if(to&&date>to)skip+=day.count;
+    }
+    const end=skip+Math.min(total,start+size);
+    for(let i=skip+start;i<end;){
+      const block=packed.blocks[Math.floor(i/usageReportPageSize)];
+      const page=JSON.parse(inflateRawSync(Buffer.from(block,'base64'),{maxOutputLength:16*1024*1024}).toString());
+      const first=i%usageReportPageSize,n=Math.min(page.length-first,end-i);
+      if(n<=0)throw Error('Invalid usage page');
+      rows.push(...page.slice(first,first+n));
+      i+=n;
+    }
+  }else{
+    const selected=from||to?usage.rows.filter(row=>includes(row.date)):usage.rows;
+    total=selected.length;
+    for(const row of selected)tokens=tokens==null||row.tokens?.total_tokens==null?null:tokens+row.tokens.total_tokens;
+    rows.push(...selected.slice(start,start+size));
+  }
+  const hours='quota_hours' in usage?usage.quota_hours:undefined;
+  return {
+    ...usage, rows, total_rows:total, version,
+    summary:{total_tokens:total&&Number.isSafeInteger(tokens)?tokens:null},
+    ...(usage.partial&&(packed?packed.days.reduce((n,[,day])=>n+day.count,0):usage.rows.length)>=reportSnapshotRowLimit?{partial_reason:'snapshot_limit'}:{}),
+    ...(!from&&!to&&snapshot.source_tokens?{source_tokens:snapshot.source_tokens}:{}),
+    next_offset:start+size<total?start+size:null,
+    ...(from||to?{quota_hours:hours?.filter(sample=>includes(sample.hour.slice(0,10)))}:{}),
+    report_generated_at:snapshot.generatedAt,partial:usage.partial||failed,
+    error:failed?'报表更新失败，已保留上次的结果':usage.error,
   };
-  if (!scoped) return result;
-  const start = offset ?? 0;
-  const end = start + (limit ?? usageReportPageSize);
-  return { ...result, rows: rows.slice(start, end), next_offset: end < rows.length ? end : null };
 }

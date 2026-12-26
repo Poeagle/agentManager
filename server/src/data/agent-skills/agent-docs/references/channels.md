@@ -2,11 +2,11 @@
 
 ## 渠道发信与回执
 
-项目 agent 当前不支持主动将指定正文原样发到已绑定的 QQ 私聊。通过 `platform_api.call` 调用的 `GET /api/platform-ai/channel-tabs` 仅查询当前用户可见的机器人和会话。`binding_id` 和 `can_send: true` 都不授予主动外发权限。`agents.send`、`agents.reply` 和会话输入用于平台内协作。
+项目 agent 不支持原样发信到 QQ 私聊。通过 `platform_api.call` 调用 `GET /api/platform-ai/channel-tabs` 仅查询可见机器人和会话。`binding_id` 和 `can_send: true` 都不授予主动外发权限。`agents.send`、`agents.reply` 和会话输入用于平台内协作。
 
-例如要求「把设计稿发到我的 QQ」时，说明当前工具无法直发，提供可复制的正文。未发起投递就说明未发送，已有尝试但缺回执则说明送达情况未知。禁止用本机脚本、机器人凭据、内部接口或写入出站队列绕过限制。用户可从已绑定的 QQ 原聊天提问，由渠道 agent 在该聊天回复。已授权的项目通知按订阅规则触发，可能只发摘要。
+用户要求直发 QQ 时，说明限制并提供可复制正文。未发起投递就说明未发送，已有尝试但缺回执则说明送达情况未知。禁止用本机脚本、机器人凭据、内部接口或写入出站队列绕过限制。用户可从已绑定的 QQ 原聊天提问，由渠道 agent 在该聊天回复。已授权的项目通知按订阅规则触发，可能只发摘要。
 
-用 `GET /api/platform-ai/deliveries` 查本人最近 100 条投递，在结果中按 `conversation_id` 和投递 `id` 核对 `status`、`error`。QQ 的 `sent` 表示渠道已接受，不能证明已读。排队、失败或未确认对应回执时不得声称送达，结果不明时不要重发。
+用 `GET /api/platform-ai/deliveries` 查本人最近 100 条投递，按 `conversation_id` 和投递 `id` 核对 `status`、`error`。QQ 的 `sent` 表示渠道已接受，不能证明已读。排队、失败或未确认对应回执时不得声称送达，结果不明时不要重发。
 
 ## 会话与原生回执
 

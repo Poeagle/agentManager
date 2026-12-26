@@ -422,7 +422,15 @@ it('isolates accounts through their SSH connection and resets the baseline after
  await collectAccountUsage('a');await collectAccountUsage('b');
  for(const id of ['a','b'])expect(accountCommandInput).toHaveBeenCalledWith(expect.objectContaining({username:id}),expect.any(String),expect.stringContaining('/home/'+id+'/.codex'),expect.objectContaining({timeoutMs:300000}));
  expect(cachedAccountUsage('a').rows[0].tokens.total_tokens).toBe(10);expect(cachedAccountUsage('b').rows[0].tokens.total_tokens).toBe(10);
+ const root=join(fixture.dir,'replacement');
+ await mkdir(join(root,'sessions'),{recursive:true});
+ await writeFile(join(root,'sessions','new.jsonl'),JSON.stringify({type:'token_usage_record',timestamp:'2026-01-01T12:00:00Z',payload:{response_id:'new-request',usage:tokens}})+'\n');
+ vi.mocked(accountCommandInput).mockImplementationOnce((_c,script,input)=>runUsageScanner(script,JSON.stringify({...JSON.parse(input),home:root})));
  getDb().prepare("UPDATE agent_environments SET config=? WHERE id='a'").run(JSON.stringify({username:'a',port:22,codexCommand:'codex',codexHome:'/new-home',identityFile:''}));expect(cachedAccountUsage('a').rows).toEqual([]);await collectAccountUsage('a');expect(JSON.parse(vi.mocked(accountCommandInput).mock.calls.at(-1)![2]).mode).toBe('full');
+ const archive=getDb().prepare("SELECT archive FROM codex_usage_archives WHERE account='a'").pluck().get();
+ expect(archive).toMatch(/^archived:/);
+ expect(getDb().prepare("SELECT sum(total_tokens) FROM codex_usage_records WHERE account=?").pluck().get(archive)).toBe(10);
+ expect(cachedAccountUsage('a').rows[0].tokens.total_tokens).toBe(10);
 });
 
 it('collects a distinct provider history but refuses a shared directory and invalidates its old snapshot',async()=>{
@@ -809,4 +817,87 @@ it('keeps shared Claude writes unpriced in daily and hourly usage after CSV publ
   const expected={coverage:{covered:1,total:2},amount:expect.closeTo(0.0033,8)};
   expect(cachedAccountUsage(account).rows[0].models[0].api_cost).toMatchObject(expected);
   expect(cachedGroupUsage([account],'hour',true).rows[0].api_cost).toMatchObject(expected);
+});
+
+it('keeps committed facts and checkpoints through a failed SSH source rotation',async()=>{
+ const db=getDb();
+ const cfg=(home:string)=>JSON.stringify({username:'fixture',port:22,codexCommand:'codex',codexHome:home,identityFile:''});
+ db.prepare("INSERT INTO agent_environments(id,agent_id,name,kind,enabled,config,allowed_user_ids) VALUES('rotate','codex','rotate','account',1,?,'[]')").run(cfg('/old'));
+ await collectAccountUsage('rotate');
+ const facts=()=>db.prepare("SELECT hex(event_id),seen_day FROM codex_usage_records WHERE account='rotate'").all();
+ const before=facts();expect(before).toHaveLength(1);
+ db.prepare("UPDATE agent_environments SET config=? WHERE id='rotate'").run(cfg('/new'));
+ vi.mocked(accountCommandInput).mockRejectedValueOnce(Error('offline'));
+ await collectAccountUsage('rotate');
+ expect(facts()).toEqual(before);
+ expect(cachedAccountUsage('rotate').rows).toEqual([]);
+ db.prepare("UPDATE agent_environments SET config=? WHERE id='rotate'").run(cfg('/old'));
+ expect(cachedAccountUsage('rotate').rows[0].tokens.total_tokens).toBe(10);
+ vi.mocked(accountCommandInput).mockImplementationOnce(async(_c,_script,input)=>{
+   for(const home of ['/new','/old'])db.prepare("UPDATE agent_environments SET config=? WHERE id='rotate'").run(cfg(home));
+   return response(input,[{...row,cwd:'/during-handoff'}]);
+ });
+ await collectAccountUsage('rotate');
+ expect(facts()).toEqual(before);
+});
+it('detects conflicting receipts during ordinary incremental scans',async()=>{
+ vi.stubEnv('CODEX_HOME',fixture.dir);
+ await mkdir(join(fixture.dir,'sessions'),{recursive:true});
+ const path=join(fixture.dir,'sessions','receipts.jsonl');
+ const line=(n:number)=>JSON.stringify({type:'token_usage_record',timestamp:'2026-01-01T01:00:00Z',payload:{response_id:'same',usage:{...tokens,input_tokens:n,total_tokens:n}}})+'\n';
+ vi.mocked(localCommandInput).mockImplementation(runUsageScanner);
+ await writeFile(path,line(10));
+ await collectAccountUsage('native');
+ await appendFile(path,line(13));
+ await collectAccountUsage('native');
+ expect(cachedAccountUsage('native')).toMatchObject({partial:true,rows:[{tokens:{total_tokens:10}}]});
+});
+
+it('reuses unchanged dates and refreshes only the dirty date with full rebuild parity',async()=>{
+ const {buildAccountUsageReports}=await import('../src/services/agents/codex/account-usage.js');
+ const home=join(fixture.dir,'incremental');vi.stubEnv('CODEX_HOME',home);
+ await mkdir(join(home,'sessions'),{recursive:true});
+ const path=join(home,'sessions','daily.jsonl');
+ const line=(id:number,day:string)=>JSON.stringify({type:'token_usage_record',timestamp:day+'T10:00:00Z',payload:{response_id:'r'+id,usage:tokens}})+'\n';
+ vi.mocked(localCommandInput).mockImplementation(runUsageScanner);
+ await writeFile(path,line(1,'2026-01-01')+line(2,'2026-01-02'));
+ const report=async(previous?:any)=>{
+  await collectAccountUsage('native',{deferExport:true});
+  exportUsageCsv('native',{scheduled:true});
+  return buildAccountUsageReports('native',20000,previous);
+ };
+ const initial=await report(),again=await report(initial);
+ expect(again.day.progress.recalculated_daily_rows).toBe(0);
+ expect(again.day.rows).toEqual(initial.day.rows);
+ await appendFile(path,line(3,'2026-01-01'));
+ const next=await report(again),reference=buildAccountUsageReports('native',20000);
+ expect(next.day.progress.recalculated_daily_rows).toBe(1);
+ expect(next.day.rows).toEqual(reference.day.rows);
+ expect(next.hour.rows).toEqual(reference.hour.rows);
+ const db=getDb();
+ const source=db.prepare("SELECT identity FROM codex_usage_sources WHERE account='native'").pluck().get();
+ const start='2026-01-01T09:59:00Z',end='2026-01-01T10:04:00Z',hour='2026-01-01T10:00:00+00:00';
+ db.prepare('INSERT INTO codex_usage_intervals VALUES(?,?,?,?,?)').run('native',source,end,start,JSON.stringify({
+   start,end,change:4,reason:null,hours:[[hour,4]],shares:[[JSON.stringify(['2026-01-01',hour,'/wrong',null]),4]]
+ }));
+ const mismatch=buildAccountUsageReports('native',20000);
+ expect(mismatch.day).toMatchObject({partial:true,error:expect.stringContaining('核对')});
+ expect(mismatch.hour.partial).toBe(true);
+});
+
+it('does not restore stale token totals from the previous generation after quota-only export corruption',async()=>{
+ const account='native';
+ const day=new Date().toISOString().slice(0,10);
+ respond([{...row,day}]);
+ await collectAccountUsage(account,{deferExport:true});
+ exportUsageCsv(account,{scheduled:true});
+ respond([{...row,day,cwd:'/late'}]);
+ await collectAccountUsage(account,{deferExport:true});
+ exportUsageCsv(account,{scheduled:true});
+ expect(readUsageCsv(account)?.current).toHaveLength(2);
+ const {readFileSync,writeFileSync}=await import('node:fs');
+ const root=usageCsvDirectory(account),manifest=JSON.parse(readFileSync(join(root,'manifest.json'),'utf8'));
+ writeFileSync(join(root,manifest.files.current),'corrupt');
+ exportUsageCsv(account,{scheduled:true});
+ expect(readUsageCsv(account)?.current).toHaveLength(2);
 });

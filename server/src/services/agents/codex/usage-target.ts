@@ -41,7 +41,9 @@ export function resolveTargetUsage(db: Database.Database, account: string, candi
     for (const row of rows) known.add(row.event_id.toString('hex'));
   }
 
-  const added = new Set<string>();
+  const added = new Map<string,Tokens>();
+  const conflicts:Array<{key:string;tokens:Tokens}>=[];
+  const retained=db.prepare('SELECT '+tokenFields.join(',')+' FROM codex_usage_records WHERE account=? AND event_id=unhex(?) AND day IS NOT NULL');
   const groups = new Map<string, UsageRow>();
   const dayKeys = new Map<string, Buffer[]>();
   const events = [];
@@ -49,8 +51,16 @@ export function resolveTargetUsage(db: Database.Database, account: string, candi
     // Alias choice uses the ledger at the start of the scan. A duplicate
     // encountered later within this rollout must not change that choice.
     const key = event.request_key && alias && known.has(alias) && !known.has(event.request_key) ? alias : event.key;
-    if ((!replay && known.has(key)) || added.has(key)) continue;
-    added.add(key);
+    if ((!replay && known.has(key)) || added.has(key)) {
+      if(event.request_key===key){
+        const old=added.get(key)??retained.get(account,key) as Tokens|undefined;
+        if(old&&tokenFields.some(k=>old[k]!=null&&event.tokens[k]!=null&&old[k]!==event.tokens[k])){
+          conflicts.push({key,tokens:Object.fromEntries(tokenFields.map(k=>[k,event.tokens[k]])) as Tokens});
+        }
+      }
+      continue;
+    }
+    added.set(key,event.tokens);
     events.push({ ...event, key, ...(event.previous_day ? {previously_seen:known.has(key)} : {}) });
     const keys = dayKeys.get(event.day) ?? [];
     if (!dayKeys.has(event.day)) dayKeys.set(event.day, keys);
@@ -71,7 +81,7 @@ export function resolveTargetUsage(db: Database.Database, account: string, candi
     }
   }
   return {
-    events, rows: [...groups.values()],
+    ...(conflicts.length?{conflicts}:{}), events, rows: [...groups.values()],
     event_keys: Object.fromEntries([...dayKeys].map(([day, keys]) => [day, Buffer.concat(keys).toString('base64')])),
   };
 }

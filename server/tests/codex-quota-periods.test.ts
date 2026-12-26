@@ -24,3 +24,11 @@ it('keeps two repeated local hours distinct when the timezone offset changes',()
  const result=quotaHours(samples,[],'2026-11-01T06:20:00Z','America/New_York');
  expect(result.hours).toEqual([{hour:'2026-11-01T01:00:00-04:00',quota:1},{hour:'2026-11-01T01:00:00-05:00',quota:2}]);expect(result.gaps).toBe(1);
 });
+
+it('never observes a positive jump through a reset or an expired window',()=>{
+ const a=sample('2026-01-01T10:00:00Z',1),b=sample('2026-01-01T10:05:00Z',3);
+ for(const reset_at of [a.reset_at+10,Date.parse(b.checked_at)/1000]){
+  const pair=reset_at>a.reset_at?[a,{...b,reset_at}]:[{...a,reset_at},{...b,reset_at}];
+  expect(quotaHours(pair,[],b.checked_at,'UTC')).toMatchObject({hours:[],gaps:1});
+ }
+});

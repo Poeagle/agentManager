@@ -394,3 +394,42 @@ test('keeps title, totals, pagination and close together in both ranking dialogs
   await close.click();
  }
 });
+
+test('retains interval shares across pages, dimensions and filtered projects on mobile',async({page})=>{
+ const date='2026-11-14', version='abcd'.repeat(6);
+ const item=(name:string,points:number)=>{
+  const metrics={estimated_usd:10,tokens:{input_tokens:100,cached_input_tokens:0,output_tokens:0,total_tokens:100}};
+  return {...metrics,date,cwd:'/'+name,project_name:name,hour:date+'T09:00:00Z',
+   models:[{...metrics,model:'fixture',actual_quota:points}]};
+ };
+ const offsets:string[]=[];
+ await page.route('**/api/codex/**',route=>{
+  const url=new URL(route.request().url());
+  if(!url.pathname.endsWith('/insights'))return route.fulfill({json:{account:{email:'fixture@example.invalid',plan:'pro'},windows:[],resets:null}});
+  const offset=url.searchParams.get('offset');
+  if(offset)offsets.push(url.searchParams.get('version')??'');
+  return route.fulfill({json:{usage:{
+   initialized:true,partial:false,timezone:'UTC',version,total_rows:2,next_offset:offset?null:1,
+   quota_basis:'interval',quota_hours:[{hour:date+'T09:00:00Z',quota:15}],
+   quota_range:{start:date+'T09:00:00Z',end:date+'T09:05:00Z',observed:15,unallocated:3,seconds:300},
+   source_tokens:{platform:100,pending:100,external:null},rows:[offset?item('Bravo',2):item('Alpha',10)],
+  }}});
+ });
+ await page.goto('/tests/fixtures/usage-insights.html');
+ const project=page.getByRole('row').filter({has:page.getByText('/Bravo',{exact:true})});
+ const amount=project.locator('td').nth(9);
+ await expect(amount).toHaveText('10.00 | 2 (5)');
+ await page.getByLabel('搜索项目或目录').fill('Bravo');
+ for(const unit of ['week','month','hour','total']){
+  await page.getByLabel('统计维度').selectOption(unit);
+  await expect(amount).toHaveText('10.00 | 2 (5)');
+ }
+ expect(offsets).toEqual([version,version]);
+ await page.setViewportSize({width:390,height:844});
+ await page.locator('.ci-report-status').getByText('采集详情').click();
+ const details=page.getByRole('dialog',{name:'采集详情'});
+ await expect(details).toContainText('未分摊 3.00');
+ await expect(details).toContainText('待确认 100');
+ await expect(details).toContainText('平台外 未知');
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});

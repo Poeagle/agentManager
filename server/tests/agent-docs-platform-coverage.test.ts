@@ -604,13 +604,16 @@ it('finds and pages account usage for a date range through MCP when full history
     expect(unauthorized.headers['content-encoding']).toBeUndefined();
     const first = await call({ ...args, query });
     expect(first.structuredContent).toMatchObject({ data: { usage: {
-      rows: [expect.objectContaining({ date: day, cwd: '/fixture/project-a', models: [expect.objectContaining({ actual_quota: 2 })] })],
+      rows: [expect.objectContaining({ date: day, cwd: '/fixture/project-a', models: [expect.objectContaining({ actual_quota: null })] })],
       quota_hours: [{ quota: 4 }],
       next_offset: 1,
     } } });
-    const second = await call({ ...args, query: { ...query, offset: '1' } });
+    const version=(first.structuredContent as any).data.usage.version;
+    expect(version).toMatch(/^[a-f0-9]{24}$/);
+    expect((await app.inject({url:url+'&version='+'0'.repeat(24),headers:{cookie}})).statusCode).toBe(409);
+    const second = await call({ ...args, query: { ...query, version, offset: '1' } });
     expect(second.structuredContent).toMatchObject({ data: { usage: {
-      rows: [expect.objectContaining({ date: day, cwd: '/fixture/project-b', models: [expect.objectContaining({ actual_quota: 2 })] })],
+      rows: [expect.objectContaining({ date: day, cwd: '/fixture/project-b', models: [expect.objectContaining({ actual_quota: null })] })],
       quota_hours: [{ quota: 4 }],
       next_offset: null,
     } } });
@@ -634,6 +637,7 @@ while True:
     total += sum(row["tokens"]["total_tokens"] for row in usage["rows"])
     if usage["next_offset"] is None:
         break
+    payload["query"]["version"] = usage["version"]
     payload["query"]["offset"] = str(usage["next_offset"])
 quota = sum(sample["quota"] for sample in usage["quota_hours"])
 print(f"Daily usage: {total} tokens, {quota}% quota")`;

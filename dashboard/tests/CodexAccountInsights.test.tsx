@@ -1,7 +1,7 @@
 import {render,screen,fireEvent,within} from '@testing-library/react';
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import {afterEach,it,expect,vi} from 'vitest';
-import {useProviderUsage} from '../src/components/ProviderUsageReport';
+import {readAccountPages,useProviderUsage} from '../src/components/ProviderUsageReport';
 import {CodexAccountInsights} from '../src/components/CodexAccountInsights';
 import {fetchJSON} from '../src/lib/api';
 vi.mock('../src/lib/api',()=>({fetchJSON:vi.fn()}));
@@ -548,4 +548,17 @@ it('links a brushed time range to measured periods, account totals and shares ac
   expect(screen.queryByRole('button',{name:'清除选区'})).toBeNull();
   expect(screen.getByRole('button',{name:/预估金额/})).toHaveTextContent('$14.00');
  } finally {view.unmount();client.clear();}
+});
+
+it('restarts a changed report once and joins only pages of the new version',async()=>{
+ const calls=vi.mocked(fetchJSON);
+ calls.mockReset();
+ const page=(version:string,date:string,next:number|null)=>({usage:{version,total_rows:2,next_offset:next,rows:[{date}]}});
+ calls.mockResolvedValueOnce(page('old','stale',1)).mockRejectedValueOnce({status:409})
+  .mockResolvedValueOnce(page('new','a',1)).mockResolvedValueOnce(page('new','b',null));
+ const result=await readAccountPages('/report?granularity=hour',new AbortController().signal);
+ expect(result.usage.rows).toEqual([{date:'a'},{date:'b'}]);
+ expect(calls.mock.calls[3][0]).toContain('&version=new&offset=1');
+ calls.mockResolvedValueOnce(page('old','a',1)).mockResolvedValueOnce(page('new','b',null));
+ await expect(readAccountPages('/report',new AbortController().signal)).rejects.toThrow('已更新');
 });

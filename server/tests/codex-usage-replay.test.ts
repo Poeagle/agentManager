@@ -47,3 +47,18 @@ it('resumes at 499999 and verifies 500000, 500001 and 600000 distinct receipts a
   }finally{stage.close(true);}
  }finally{fixture.cleanup();}
 },180000);
+
+it('blocks contradictory request counters on separate replay pages',()=>{
+ const fixture=createTestDatabase();
+ try{
+  initAccountUsage();
+  const stage=openUsageReplay(getDb(),'native','revision','UTC');
+  const key='a'.repeat(64),file='b'.repeat(64);
+  const receipt=(n:number)=>({key,request_key:key,day:'2026-01-01',hour:'2026-01-01T00:00:00Z',
+   cwd:'/test',model:'gpt-6.1-sol',tier:null,tokens:{input_tokens:n,cached_input_tokens:0,output_tokens:0,reasoning_output_tokens:0,total_tokens:n}});
+  try{
+   stage.append([receipt(10)],[],[file],false);
+   expect(()=>stage.append([receipt(11)],[],[file],false)).toThrow(/冲突/);
+  }finally{stage.close(true);}
+ }finally{fixture.cleanup();}
+});

@@ -1,7 +1,8 @@
 import {usageAggregates} from './usage-aggregates.js';
 import {pruneUsageCsvDuplicates} from './usage-csv-prune.js';
 import {getDb} from '../../../db/index.js';
-import {quotaHours} from './quota-periods.js';
+import {publishQuotaIntervals} from './quota-ledger.js';
+
 import {createHash} from 'node:crypto';
 import {creditRateDate,usdReferenceRateDate} from './usage-credits.js';
 import {advanceUsageCsv,readUsageCsv,publishUsageCsv,type UsageCsvSnapshot} from './usage-csv.js';
@@ -23,16 +24,19 @@ export function usageCsvPending(account: string) {
  * projection serves readers before the collector publishes the CSV. */
 export function projectUsageCsv(account:string,options:{rebuild?:boolean;fromDay?:string;timezone?:string}={}):UsageCsvSnapshot {
  const db=getDb(),timezone=options.timezone??usageTimezone(),today=usageDay(Date.now(),timezone),groups=new Map<string,any[]>();
- let prior:ReturnType<typeof readUsageCsv>=null;try{prior=readUsageCsv(account);}catch{try{prior=readUsageCsv(account,true);}catch{}}
+ let prior:ReturnType<typeof readUsageCsv>=null;
+ let damaged=false;
+ try{prior=readUsageCsv(account);}catch{
+  // An older generation is only evidence for legacy observations.
+  // Its token totals can predate the newest committed requests.
+  damaged=true;
+  try{prior=readUsageCsv(account,true);}catch{}
+ }
  const source=(db.prepare('SELECT identity FROM codex_usage_sources WHERE account=?').get(account) as {identity:string}|undefined)?.identity??null;
- const canReuse=prior&&(prior.source??null)===source&&prior.timezone===timezone&&prior.day<=today&&!options.rebuild;
+ const canReuse=!damaged&&prior&&(prior.source??null)===source&&prior.timezone===timezone&&prior.day<=today&&!options.rebuild;
  const from=canReuse&&prior?(options.fromDay&&options.fromDay<prior.day?options.fromDay:prior.day):null;
- // Revisit the previous local day for intervals that close after midnight.
- // One more day supplies context on both sides of its opening boundary.
- const quotaFrom=from?new Date(Date.parse(from+'T00:00:00Z')-86400000).toISOString().slice(0,10):null;
- const detailFrom=quotaFrom?new Date(Date.parse(quotaFrom+'T00:00:00Z')-86400000).toISOString().slice(0,10):null;
- const rows=db.prepare(`SELECT day,hour,at,cwd,model,tier,provider,tokens FROM codex_usage_dedup_events WHERE account=?${detailFrom?' AND day>=?':''}`)
-  .iterate(account,...(detailFrom?[detailFrom]:[])) as Iterable<{day:string;hour:string|null;at:string|null;cwd:string;model:string|null;tier:string|null;provider?:string|null;tokens:string}>;
+ const rows=db.prepare(`SELECT day,hour,at,cwd,model,tier,provider,tokens FROM codex_usage_dedup_events WHERE account=?${from?' AND day>=?':''}`)
+  .iterate(account,...(from?[from]:[])) as Iterable<{day:string;hour:string|null;at:string|null;cwd:string;model:string|null;tier:string|null;provider?:string|null;tokens:string}>;
  for(const row of rows){const tokens=JSON.parse(row.tokens);if(from&&row.day<from||tokens._timezone&&tokens._timezone!==timezone)continue;const session=tokens._session??null,bucket=row.day===today?row.at:row.hour,key=JSON.stringify([row.day,bucket,row.cwd,row.model,row.tier,session,row.provider??null,tokenFields.map(k=>tokens[k]==null?0:1)]);let entry=groups.get(key);
   if(!entry){entry=[row.day,bucket,row.cwd,row.model,row.tier,Object.fromEntries(tokenFields.map(k=>[k,tokens[k]??null])),1,session,row.provider??null];groups.set(key,entry);}
   else{entry[6]++;for(const field of tokenFields)entry[5][field]=entry[5][field]==null||tokens[field]==null?null:entry[5][field]+tokens[field];}
@@ -50,37 +54,58 @@ export function projectUsageCsv(account:string,options:{rebuild?:boolean;fromDay
  for(const entries of [current,history])for(let i=entries.length-1;i>=0;i--)if(fallback.has(JSON.stringify([entries[i][0],entries[i][2],entries[i][3],entries[i][4]])))entries.splice(i,1);
  for(const row of aggregates)if(fallback.has(JSON.stringify([row.day,row.cwd,row.model,row.tier]))){const tokens=JSON.parse(row.tokens);(row.day===today?current:history).push([row.day,null,row.cwd,row.model,row.tier,Object.fromEntries(tokenFields.map(k=>[k,tokens[k]??null])),tokens.requests??1,null,null]);}
 
- const quota=(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='codex_quota_samples'").get()?db.prepare('SELECT checked_at,used,reset_at,email FROM codex_quota_samples WHERE account=? AND (identity=(SELECT identity FROM codex_account_status WHERE account=?) OR NOT EXISTS(SELECT 1 FROM codex_account_status WHERE account=?)) ORDER BY checked_at').all(account,account,account):[]) as Array<{checked_at:string;used:number;reset_at:number;email:string}>;
- const boundary=db.prepare('SELECT started_at FROM codex_usage_scan_boundary WHERE account=?').get(account) as {started_at:string}|undefined;
- const first=quotaFrom?quota.findIndex(q=>usageDay(Date.parse(q.checked_at),timezone)>=quotaFrom):-1,selected=quotaFrom?(first<0?quota.slice(-1):quota.slice(Math.max(0,first-1))):quota;
- const timed=selected.length<2?[]:db.prepare(`SELECT day,hour,at,cwd,model,tier,tokens FROM codex_usage_dedup_events
-   WHERE account=? AND at IS NOT NULL ${detailFrom?' AND day>=?':''}
-     AND julianday(at)>julianday(?) AND julianday(at)<=julianday(?) ORDER BY julianday(at)`)
-   .iterate(account,...(detailFrom?[detailFrom]:[]),selected[0].checked_at,selected.at(-1)!.checked_at) as Iterable<import('./quota-allocation.js').QuotaEvent>;
- const observed=quotaHours(selected,timed,boundary?.started_at??null,timezone);
- const hours=new Map<string,number>();
- const firstSample=quota[0]?Date.parse(quota[0].checked_at):Infinity;
- if(prior?.timezone===timezone&&(prior.source??null)===source)for(const [hour,value] of prior.observed??[])if(typeof hour==='string'&&typeof value==='number'&&(quotaFrom?hour.slice(0,10)<quotaFrom:Date.parse(hour)<firstSample))hours.set(hour,value);
- for(const row of observed.hours)if((!quotaFrom||row.hour.slice(0,10)>=quotaFrom)&&!hours.has(row.hour))hours.set(row.hour,row.quota);
  const checkpoint=(db.prepare('SELECT checked_at FROM codex_usage_status WHERE account=?').get(account) as {checked_at:string|null}|undefined)?.checked_at??null;
- return {day:today,timezone,checkpoint,source,current,history,quota:quota.filter(r=>usageDay(Date.parse(r.checked_at),timezone)===today).map(r=>[r.checked_at,r.used,r.reset_at,r.email]),observed:[...hours]};
+ return {day:today,timezone,checkpoint,source,current,history,...projectQuota(account,timezone,today,source,prior,from)};
+}
+
+function projectQuota(account:string,timezone:string,today:string,source:string|null,prior:UsageCsvSnapshot|null,from:string|null){
+ const db=getDb();
+ // Revisit the previous local day for intervals that close after midnight.
+ // One more day supplies context on both sides of its opening boundary.
+ const quotaFrom=from?new Date(Date.parse(from+'T00:00:00Z')-86400000).toISOString().slice(0,10):null;
+ const detailFrom=quotaFrom?new Date(Date.parse(quotaFrom+'T00:00:00Z')-86400000).toISOString().slice(0,10):null;
+ // Both the CSV and the UI consume the same immutable interval shares.
+ // Include an extra UTC day for offsets and pairs crossing local midnight.
+ const status=db.prepare("SELECT 1 FROM sqlite_master WHERE name='codex_account_status'").get()
+   ?db.prepare('SELECT identity FROM codex_account_status WHERE account=?').pluck().get(account):null;
+ const hours=new Map<string,number>();
+ const start=status?db.prepare('SELECT min(start) FROM codex_usage_intervals WHERE account=? AND identity=?').pluck().get(account,status) as string|null:null;
+ const first=start?usageDay(Date.parse(start),timezone):null;
+ if(prior?.timezone===timezone&&(prior.source??null)===source)for(const [hour,value] of prior.observed??[]){
+  if(typeof hour==='string'&&typeof value==='number'&&(!first||hour.slice(0,10)<first||(quotaFrom&&hour.slice(0,10)<quotaFrom)))hours.set(hour,value);
+ }
+ if(status&&start){
+  const rows=db.prepare(`SELECT h.value->>0 hour,sum(h.value->>1) quota
+    FROM codex_usage_intervals i,json_each(i.data,'$.hours') h
+    WHERE i.account=? AND i.identity=? AND i.end>=? AND substr(h.value->>0,1,10)>=?
+    GROUP BY hour ORDER BY hour`).iterate(account,status,detailFrom??'',quotaFrom??'') as Iterable<{hour:string;quota:number}>;
+  for(const row of rows)hours.set(row.hour,row.quota);
+ }
+ const yesterday=new Date(Date.parse(today+'T00:00:00Z')-86400000).toISOString();
+ const quota=status?db.prepare('SELECT checked_at,used,reset_at,email FROM codex_quota_samples WHERE account=? AND identity=? AND checked_at>=? ORDER BY checked_at')
+    .all(account,status,yesterday) as Array<{checked_at:string;used:number;reset_at:number;email:string}>:[];
+ return {quota:quota.filter(r=>usageDay(Date.parse(r.checked_at),timezone)===today).map(r=>[r.checked_at,r.used,r.reset_at,r.email]),observed:[...hours]};
 }
 
 export function exportUsageCsv(account:string,options:{rebuild?:boolean;scheduled?:boolean}={}) {
  const db=getDb(),pending=usageCsvPending(account);
  const timezone=pending?usageStoredTimezone(account):usageTimezone();
+ publishQuotaIntervals(account,timezone,options.rebuild?'0001-01-01':pending?.from_day);
  const status=db.prepare(`SELECT checked_at,identity,started_at FROM codex_usage_status
    LEFT JOIN codex_usage_sources USING(account) LEFT JOIN codex_usage_scan_boundary USING(account)
    WHERE account=?`).get(account) as {checked_at:string;identity:string;started_at:string}|undefined;
  const samples=db.prepare("SELECT 1 FROM sqlite_master WHERE name='codex_quota_samples'").get()?
-   db.prepare(`SELECT checked_at,used,reset_at,email,checked_at<=? closed FROM codex_quota_samples
-    WHERE account=? AND (identity=(SELECT identity FROM codex_account_status WHERE account=?)
-      OR NOT EXISTS(SELECT 1 FROM codex_account_status WHERE account=?)) ORDER BY checked_at`)
-    .all(status?.started_at??null,account,account,account):[];
+   db.prepare(`SELECT q.identity,q.checked_at,q.used,q.reset_at,q.email,
+     (SELECT max(end) FROM codex_usage_intervals WHERE account=q.account AND identity=q.identity) published,
+     (SELECT min(start) FROM codex_usage_intervals WHERE account=q.account AND identity=q.identity AND json_extract(data,'$.reason')='pending') pending
+     FROM codex_quota_samples q JOIN codex_account_status s USING(account,identity)
+     WHERE q.account=? ORDER BY q.checked_at DESC LIMIT 1`).get(account):null;
  const projection=createHash('sha256').update(JSON.stringify([status?.identity,timezone,usageDay(Date.now(),timezone),
    creditRateDate(),usdReferenceRateDate(),samples])).digest('hex');
  if(options.scheduled&&!pending&&!options.rebuild&&status?.checked_at){
-  try{if(advanceUsageCsv(account,projection,status.checked_at))return;}catch{/* Rebuild a damaged generation. */}
+  try{const day=usageDay(Date.now(),timezone);
+   if(advanceUsageCsv(account,projection,status.checked_at,{day,timezone,source:status.identity??null,
+    update:prior=>projectQuota(account,timezone,day,prior.source??null,prior,day)}))return;}catch{/* Rebuild a damaged generation. */}
  }
  publishUsageCsv(account,projectUsageCsv(account,{...options,rebuild:options.rebuild||pending?.from_day==='0001-01-01',fromDay:pending?.from_day,timezone}),projection);
  if (pending) getDb().prepare('DELETE FROM codex_usage_csv_pending WHERE account=? AND revision=?').run(account,pending.revision);

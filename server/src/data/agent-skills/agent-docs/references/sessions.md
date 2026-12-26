@@ -28,7 +28,7 @@
 | 查询 Codex 周额度 | 全局用 `GET /api/agent-quota/:agent`，`path_params.agent` 填 `codex`。定时任务用 `GET /api/scheduled-tasks/agent-quota`，`query` 传 `project_id` 和 `agent_id: codex`。 |
 | 查询 Codex 消费 Credits 余额 | 管理员用 `GET /api/codex/environments/:id/reset-credits`，读取 `usageCredits`。[参数与示例](credits.md#codex-消费-credits-余额) |
 | 使用 Codex 重置卡并刷新额度 | 管理员在账号详情的「重置卡」中确认「重置额度」。[回执与调用边界](credits.md#codex-重置额度) |
-| 查看 Codex 账号的额度消耗分布 | 从 `GET /api/codex/environments` 取得账号 ID。普通列表返回已确认的 `auth_mode` 和有权读取的 `subscription_plan`。管理员再按日期分页读取 `GET /api/codex/environments/:id/insights`。 |
+| 查看 Codex 账号的额度消耗分布 | 从 `GET /api/codex/environments` 取得账号 ID。普通列表返回已确认的 `auth_mode` 和有权读取的 `subscription_plan`。管理员按 [用量](usage.md) 的版本分页规则读取 `GET /api/codex/environments/:id/insights`。账号预检的 usage_history 只表示目录可读性，回执完整性见采集详情。 |
 | 查看平台设置、健康状态或权限 | 分别定位 `GET /api/settings`、`GET /api/health` 或 `GET /api/rbac/me`。`GET /api/health` 可直接查询。 |
 
 ## 上下文占用

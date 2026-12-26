@@ -81,6 +81,8 @@ export interface NativeFactLocation {
   context: AgentContext;
 }
 export interface AgentSessionFactsPort {
+  /** Native input IDs can uniquely relate accepted requests to a platform operation. */
+  inputAttribution?:boolean;
   repairPrices?(signal: AbortSignal): Promise<number>;
   /** Bump when checkpoints from a prior native interpretation need replay. */
   revision: number;

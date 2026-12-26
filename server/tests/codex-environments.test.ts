@@ -461,6 +461,20 @@ describe('Codex account environments and platform ACLs',()=>{
   const e=await create();getDb().prepare("INSERT INTO sessions(id,task,agent_environment_id) VALUES('s','x',?)").run(e.id);
   await expect(saveCodexEnvironment({name:e.name,connection:{...connection,username:'xlli'}},e.id)).rejects.toThrow('归属');
  });
+ it('checks history visibility independently and warns about duplicate account sources',async()=>{
+  const existing=await create();
+  const probe=vi.mocked(transport.probeAccountConnection);
+  probe.mockResolvedValueOnce({models:[],history:'unavailable'});
+  const check=(payload:object)=>app.inject({method:'POST',url:'/api/codex/environments/check-connection',headers:{cookie:cookies.admin},payload});
+  const result=(await check(connection)).json();
+  expect(result.ok).toBe(true);
+  expect(result.checks).toContainEqual(expect.objectContaining({stage:'usage_history',ok:false}));
+  expect(result.checks).toContainEqual(expect.objectContaining({stage:'usage_duplicate',ok:false}));
+  probe.mockResolvedValueOnce({models:[],history:'waiting'});
+  const own=(await check({...connection,environment_id:existing.id})).json();
+  expect(own.checks).not.toContainEqual(expect.objectContaining({stage:'usage_duplicate'}));
+  expect(own.checks).toContainEqual(expect.objectContaining({stage:'usage_history',ok:true}));
+ });
  it('reports a missing Codex login as a distinct preflight step without trying to log in',async()=>{
   vi.mocked(transport.probeAccountConnection).mockRejectedValueOnce(new transport.AccountConnectionError('codex_authentication','该系统用户尚未登录 Codex，请先运行 codex login'));
   const r=await app.inject({method:'POST',url:'/api/codex/environments/check-connection',headers:{cookie:cookies.admin},payload:connection});expect(r.statusCode).toBe(200);expect(r.json()).toMatchObject({ok:false,checks:[{stage:'codex_authentication',ok:false}]});expect(r.body).toContain('codex login');

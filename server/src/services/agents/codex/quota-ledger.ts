@@ -1,0 +1,143 @@
+import {getDb} from '../../../db/index.js';
+import {quotaBatches,validQuotaPair,type QuotaEvent,type QuotaSample} from './quota-allocation.js';
+import {usageDay} from './usage-time.js';
+import {estimateUsageUsd,usdReferenceRateDate} from './usage-credits.js';
+
+type Interval = {
+  start:string; end:string; reset:number; change:number|null; reason:string|null;
+  hours:[string,number][]; shares:[string,number][]; rate:string;
+};
+
+export function initQuotaLedger(){
+  getDb().exec(`CREATE TABLE IF NOT EXISTS codex_usage_intervals(
+    account TEXT, identity TEXT, end TEXT, start TEXT, data TEXT NOT NULL,
+    PRIMARY KEY(account,identity,end)) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS codex_interval_start ON codex_usage_intervals(account,identity,start);
+    CREATE INDEX IF NOT EXISTS codex_pending_intervals ON codex_usage_intervals(account,identity,start)
+      WHERE json_extract(data,'$.reason')='pending';
+    CREATE INDEX IF NOT EXISTS codex_usage_at ON codex_usage_records(account,julianday(at)) WHERE at IS NOT NULL;`);
+}
+
+function localHour(timezone:string){
+  const formatter=new Intl.DateTimeFormat('en-CA',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',hourCycle:'h23',timeZoneName:'longOffset'});
+  return (time:number)=>{
+    const p=Object.fromEntries(formatter.formatToParts(time).map(part=>[part.type,part.value]));
+    return p.year+'-'+p.month+'-'+p.day+'T'+p.hour+':00:00'+(p.timeZoneName==='GMT'?'+00:00':p.timeZoneName.replace('GMT',''));
+  };
+}
+
+export function* computeIntervals(samples:QuotaSample[],events:Iterable<QuotaEvent>,covered:string|null,timezone:string){
+  const hour=localHour(timezone);
+  const rate=usdReferenceRateDate();
+  for(const {before,after,start,end,batch} of quotaBatches(samples,events)){
+    const valid=validQuotaPair(before,after,start,end);
+    const change=valid?after.used-before.used:null;
+    const item:Interval={start:before.checked_at,end:after.checked_at,reset:after.reset_at,change,rate,reason:null,hours:[],shares:[]};
+    if(change===null){
+      item.reason=before.email!==after.email?'identity':end-start>900000?'gap':'window';
+      yield item;continue;
+    }
+    if(!covered||!(Date.parse(covered)>=end))item.reason='pending';
+    else if(!batch.length)item.reason='no_receipt';
+    const weights=new Map<string,number>();
+    let total=0;
+    if(!item.reason)for(const e of batch){
+      const value=estimateUsageUsd(e.model,e.tier,JSON.parse(e.tokens));
+      if(value==null||!Number.isFinite(value)||value<0||!e.hour){item.reason='unknown_weight';break;}
+      const key=JSON.stringify([e.day,e.hour,e.cwd,e.model]);
+      total+=value;
+      weights.set(key,(weights.get(key)??0)+value);
+    }
+    if(!item.reason&&total<=0)item.reason='unknown_weight';
+    const hours=new Map<string,number>();
+    if(!item.reason)for(const [key,weight] of weights){
+      const points=change*weight/total;
+      const h=JSON.parse(key)[1];
+      item.shares.push([key,points]);
+      hours.set(h,(hours.get(h)??0)+points);
+    }
+    // Unknown placement is recorded once at the observation endpoint.
+    if(!hours.size)hours.set(hour(end),change);
+    item.hours=[...hours];
+    yield item;
+  }
+}
+
+function timed(account:string,first:string,last:string){
+  return getDb().prepare(`SELECT at,day,hour,cwd,model,tier,tokens FROM codex_usage_dedup_events
+    WHERE account=? AND at IS NOT NULL AND julianday(at)>julianday(?) AND julianday(at)<=julianday(?)
+    ORDER BY julianday(at)`).iterate(account,first,last) as Iterable<QuotaEvent>;
+}
+
+// Reopen the first affected pair, including the sample immediately before a
+// late receipt. Never age an endpoint out until its adjoining pair is durable.
+export function publishQuotaIntervals(account:string,timezone:string,dirty?:string){
+  const db=getDb();
+  if(!db.prepare("SELECT 1 FROM sqlite_master WHERE name='codex_quota_samples'").get())return;
+  const source=db.prepare('SELECT identity FROM codex_account_status WHERE account=?').pluck().get(account) as string|undefined;
+  const ledgerSource=db.prepare('SELECT identity FROM codex_usage_sources WHERE account=?').pluck().get(account);
+  if(!source||ledgerSource&&ledgerSource!==source)return;
+  const boundary=db.prepare('SELECT started_at FROM codex_usage_scan_boundary WHERE account=?').pluck().get(account) as string|undefined;
+  const last=db.prepare('SELECT max(end) FROM codex_usage_intervals WHERE account=? AND identity=?').pluck().get(account,source) as string|null;
+  const pending=db.prepare("SELECT min(start) FROM codex_usage_intervals WHERE account=? AND identity=? AND json_extract(data,'$.reason')='pending'").pluck().get(account,source) as string|null;
+  let from=pending??last;
+  if(dirty&&from){
+    const prior=new Date(Date.parse(dirty+'T00:00:00Z')-86400000).toISOString();
+    if(prior<from)from=prior;
+  }
+  const samples=db.prepare(`SELECT checked_at,reset_at,email,used FROM codex_quota_samples
+    WHERE account=? AND identity=? AND checked_at>=? ORDER BY checked_at`).all(account,source,from??'') as QuotaSample[];
+  if(samples.length<2)return;
+  const save=db.prepare('INSERT OR REPLACE INTO codex_usage_intervals VALUES(?,?,?,?,?)');
+  const cutoff=new Date(Date.now()-90*86400000).toISOString();
+  const commit=db.transaction((batch:Interval[])=>{
+    for(const item of batch)save.run(account,source,item.end,item.start,JSON.stringify(item));
+  });
+  for(let i=0;i<samples.length-1;i+=512){
+    const page=samples.slice(i,i+513);
+    const events=timed(account,page[0].checked_at,page.at(-1)!.checked_at);
+    commit([...computeIntervals(page,events,boundary??null,timezone)]);
+  }
+  db.prepare(`DELETE FROM codex_quota_samples AS q WHERE account=? AND identity=? AND checked_at<?
+    AND EXISTS(SELECT 1 FROM codex_usage_intervals i WHERE i.account=q.account AND i.identity=q.identity
+      AND i.start=q.checked_at AND i.end<? AND json_extract(i.data,'$.reason') IS NOT 'pending')`).run(account,source,cutoff,cutoff);
+}
+
+export function quotaSummary(account:string,timezone:string,source:string,readSamples:QuotaSample[]|(()=>QuotaSample[]),covered:string|null,
+  directory:(path:string)=>{cwd:string},legacy:unknown[][]=[]){
+  const db=getDb(),hours=new Map<string,number>(),allocation=new Map<string,number>();
+  let identity_changes=0;
+  let start:string|null=null,end:string|null=null,gaps=0,unallocated=0,seconds=0,observed=0;
+  function add(item:Interval){
+    end=item.end;start??=item.start;
+    if(item.change===null){gaps++;if(item.reason==='identity')identity_changes++;return;}
+    seconds+=(Date.parse(item.end)-Date.parse(item.start))/1000;
+    observed+=item.change;
+    for(const [hour,value] of item.hours)hours.set(hour,(hours.get(hour)??0)+value);
+    if(item.reason)unallocated+=item.change;
+    for(const [key,value] of item.shares){
+      const [day,hour,path,model]=JSON.parse(key),cwd=directory(path).cwd;
+      for(const h of [hour,null]){
+        const target=JSON.stringify([day,h,cwd,model]);
+        allocation.set(target,(allocation.get(target)??0)+value);
+      }
+    }
+  }
+  for(const raw of db.prepare('SELECT data FROM codex_usage_intervals WHERE account=? AND identity=? ORDER BY end').pluck().iterate(account,source))add(JSON.parse(raw as string));
+  const samples=end?[]:typeof readSamples==='function'?readSamples():readSamples;
+  if(samples.length>1){
+    for(const item of computeIntervals(samples,timed(account,samples[0].checked_at,samples.at(-1)!.checked_at),covered,timezone))add(item);
+  }
+  // A reused directory cannot prove which login owns each request.
+  if(identity_changes){
+    allocation.clear();
+    unallocated=observed;
+  }
+  const firstDay=start?usageDay(Date.parse(start),timezone):null;
+  let inherited=0;
+  for(const [h,q] of legacy)if(typeof h==='string'&&typeof q==='number'&&(!firstDay||h.slice(0,10)<firstDay)){
+    hours.set(h,q);inherited+=q;
+  }
+  return {hours:[...hours].sort(([a],[b])=>a.localeCompare(b)).map(([hour,quota])=>({hour,quota})),allocation,
+    range:{start:start as string|null,end:end as string|null,gaps,identity_changes,seconds,observed,unallocated,legacy:inherited}};
+}

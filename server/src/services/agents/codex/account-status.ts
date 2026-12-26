@@ -71,7 +71,7 @@ export async function collectAccountStatus(id:string,collectionStartedAt=new Dat
     const weekly=data.windows.find(w=>w.windowDurationMins===10080);
     if(data.account.email&&weekly&&weekly.resetsAt!=null&&weekly.resetsAt*1000>Date.parse(checkedAt)&&weekly.usedPercent>=0&&weekly.usedPercent<=100)
      db.prepare('INSERT OR IGNORE INTO codex_quota_samples VALUES(?,?,?,?,?,?)').run(id,source,data.account.email,checkedAt,weekly.resetsAt,weekly.usedPercent);
-    db.prepare('DELETE FROM codex_quota_samples WHERE checked_at < ?').run(new Date(Date.parse(checkedAt)-90*86400000).toISOString());
+    // The usage worker retires samples only after durable interval publication.
    })();
   }catch{
    db.prepare("INSERT INTO codex_account_status(account,identity,error) VALUES(?,?,'账号状态采集失败，保留上次成功数据') ON CONFLICT(account) DO UPDATE SET data=CASE WHEN identity=excluded.identity THEN data ELSE NULL END,checked_at=CASE WHEN identity=excluded.identity THEN checked_at ELSE NULL END,identity=excluded.identity,error=excluded.error").run(id,source);

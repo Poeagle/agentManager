@@ -143,7 +143,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.186.0',
+    version:'3.187.0',
     updatedAt:'2026-12-25',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -1070,7 +1070,7 @@ export function getAgentApiContract() {
       },
       {
         category: 'Agents', method: 'GET', path: '/api/codex/environments/:id/insights',
-        keywords: ['按日期查 Codex 账号额度消耗项目', 'Codex 账号用量明细', '周额度项目分摊', 'Codex subscription quota usage by project date'],
+        keywords: ['按日期查 Codex 账号额度消耗项目', 'Codex 账号用量明细', '平台内与待确认 Token', '未分摊额度', '周额度项目分摊', 'Codex subscription quota usage by project date'],
         description: 'Read an in-memory Codex account report by local date, project, and model. The collector generates reports in the background. Large direct HTTP responses support gzip negotiation. Requires an administrator with Agent API read access and access to the selected environment. Model actual_quota values estimate shares of observed account changes using reference costs.',
         request: {
           id: { type: 'string', required: true, description: 'Engine ID from GET /api/codex/environments.' },
@@ -1079,9 +1079,10 @@ export function getAgentApiContract() {
           to: { type: 'YYYY-MM-DD', required: false, description: 'Inclusive end date in the reported usage timezone.' },
           limit: { type: 'integer', required: false, description: 'Page size from 1 to 100. Any date or paging argument selects paginated mode with a default of 100 rows.' },
           offset: { type: 'integer', required: false, description: 'Start at 0. Continue from usage.next_offset using the same query.' },
+          version: { type:'string',required:false,description:'Pass usage.version on subsequent pages to pin the date range, dimension and snapshot.' },
         },
-        response: { usage: 'Usage rows, timezone, checked_at, partial status, and quota_hours for the selected dates. report_generated_at identifies a completed snapshot. report_pending=true and empty rows indicate initial generation. Include each quota_hours sample once across pages. Paginated responses include next_offset or null.' },
-        errors: { 400: 'Invalid date range, granularity, or page parameters', 403: 'Administrator or Agent API read permission required', 404: 'Account unavailable or not visible' },
+        response: { usage: 'Usage rows, timezone, checked_at, partial status, and quota_hours for the selected dates. report_generated_at identifies a completed snapshot. report_pending=true and empty rows indicate initial generation. Include each quota_hours sample once across pages. Includes summary.total_tokens across the full selected snapshot (null when unknown), total_rows, version and next_offset or null. Read until null even for the default selection. With quota_basis=interval sum model shares directly. quota_range covers all intervals, with observed and unallocated points, seconds of coverage and gap count. Unfiltered source_tokens reports platform and pending totals when available. external=null means insufficient evidence.' },
+        errors: { 409:'Snapshot expired. Discard prior pages and restart.',400: 'Invalid date range, granularity, or page parameters', 403: 'Administrator or Agent API read permission required', 404: 'Account unavailable or not visible' },
       },
       {
         category: 'Agents', method: 'GET', path: '/api/codex/balance-groups/:group/insights',
@@ -1089,10 +1090,12 @@ export function getAgentApiContract() {
         description: 'Read the background-generated usage report for Codex API engines sharing an upstream. Large direct HTTP responses support gzip negotiation. Requires an administrator with Agent API read access and access to the selected group.',
         request: {
           group: { type: 'string', required: true, description: 'Balance group identifier from the list of available Codex engines.' },
+          from:{type:'YYYY-MM-DD',required:false},to:{type:'YYYY-MM-DD',required:false},
+          version:{type:'string',required:false},offset:{type:'integer',required:false},limit:{type:'integer',required:false},
           granularity: { type: 'day | hour', required: false, default: 'day' },
         },
-        response: { usage: 'Usage rows and coverage. report_generated_at identifies a completed snapshot. An initial report can return report_pending=true and empty rows.' },
-        errors: { 403: 'Administrator or Agent API read permission required', 404: 'Unknown or inaccessible group' },
+        response: { usage: 'Usage rows and coverage, summary.total_tokens, total_rows, version and next_offset. Continue with version and offset. report_generated_at identifies a completed snapshot. An initial report can return report_pending=true and empty rows.' },
+        errors: { 400:'Invalid range or page',409:'Restart pagination',403: 'Administrator or Agent API read permission required', 404: 'Unknown or inaccessible group' },
       },
       {
         category:'Agents',method:'GET',path:'/api/agent/providers',
@@ -1791,7 +1794,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
             const raw=nativeConversationInput(text,files)[0].text,visible=conversationQuestionReply(raw)?.text??raw;
             await rememberConversationInput(id,{...bound,cli_type:bound.cli_type||'claude',codex_session_id:bound.codex_session_id||null,claude_session_id:bound.claude_session_id||null,project_path:context.projectPath||null},clientId,visible).catch(()=>{});
           }
-          const identity=typeof clientId==='string'?clientId:files.length||switchedAccount?attachmentClientId:undefined;
+          const identity=typeof clientId==='string'?clientId:files.length||switchedAccount||adapter.statistics.facts?.inputAttribution?attachmentClientId:undefined;
           if(switchedAccount)rememberInputHandoffAccounts(id,nativeConversationId(bound)!,identity!,visitedAccounts);
           const message_id=identity?adapter.input.messageId?.(identity):undefined;
           recordInput=beginSessionAction(context,'input',{message_id,client_id:identity});

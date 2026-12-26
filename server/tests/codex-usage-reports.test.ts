@@ -10,7 +10,7 @@ import { initModelPricing } from '../src/services/agents/model-pricing.js';
 import { publishUsageCsv } from '../src/services/agents/codex/usage-csv.js';
 import { usageTimezone } from '../src/services/agents/codex/usage-time.js';
 import * as workers from '../src/services/agents/codex/worker.js';
-import { estimateDailyQuotaShare, readUsageReport, refreshUsageReports, stopUsageReports, usageReportTarget } from '../src/services/agents/codex/usage-reports.js';
+import { packReport, estimateDailyQuotaShare, readUsageReport, refreshUsageReports, stopUsageReports, usageReportTarget } from '../src/services/agents/codex/usage-reports.js';
 
 it('allocates observed quota to personal usage using the matching local day or full hours', async () => {
   const fixture = createTestDatabase();
@@ -146,3 +146,25 @@ it('restores the exact prior report before recalculating after a process restart
     fixture.cleanup();
   }
 }, 15_000);
+
+it('pages the full selection beyond both former limits and rejects a stale revision',async()=>{
+ const fixture=createTestDatabase();
+ const target=usageReportTarget(['native'],false);
+ const create=vi.spyOn(workers,'createCodexWorker').mockImplementation(()=>{
+  const child=Object.assign(new EventEmitter(),{terminate:async()=>0});
+  const rows=Array.from({length:20001},(_,i)=>({date:i<5001?'2026-12-02':'2026-12-01',cwd:String(i),tokens:{total_tokens:1}}));
+  const day={initialized:true,timezone:'UTC',rows};
+  queueMicrotask(()=>{child.emit('message',{...packReport({key:target.key,generatedAt:'2026-12-13T00:15:00Z',day,hour:{...day}} as any),bytes:1000});child.emit('exit',0);});
+  return child as unknown as Worker;
+ });
+ try{
+  await refreshUsageReports();
+  for(const [from,n] of [['2026-12-01',20001],['2026-12-02',5001]] as const){
+   const page=readUsageReport(target,'day',{from,offset:n-1,limit:100});
+   expect(page).toMatchObject({total_rows:n,next_offset:null,rows:[{cwd:String(n-1)}]});
+  }
+  const older=readUsageReport(target,'hour',{to:'2026-12-01',offset:14999,limit:1});
+  expect(older).toMatchObject({total_rows:15000,summary:{total_tokens:15000},rows:[{cwd:'20000'}]});
+  expect(()=>readUsageReport(target,'day',{offset:100,version:'000000000000000000000000'})).toThrow();
+ }finally{await stopUsageReports();create.mockRestore();fixture.cleanup();}
+});

@@ -1,3 +1,4 @@
+import {inputEvidence} from './input-evidence.js';
 import {nativeUsageRoots} from './native-usage.js';
 import { dailyFacts, dayRange } from './daily-usage-facts.js';
 import { usageRequestKey } from './agents/codex/usage-storage.js';
@@ -67,7 +68,7 @@ const creditReceipt = `${unit}='credits' OR (${reference})`;
 const receiptUsage = "tab_usage_aggregate(json_set(r.fact,'$.report_tools',r.tool_calls),r.requests,r.tool_rounds)";
 // Keep the original source for receipt joins, resolve only the binding through
 // the ancestor. Both the admin audit and the user's totals use this mapping.
-const dailyBindings = `${nativeUsageRoots}, origins AS (
+const dailyBindings = `${inputEvidence}, ${nativeUsageRoots}, origins AS (
     SELECT s.source AS receipt_source, s.native_id AS receipt_native_id, s.agent, s.environment,
       coalesce(r.root,s.source) AS source, coalesce(r.root_id,s.native_id) AS native_id
     FROM today JOIN session_statistics_sources s USING(source) LEFT JOIN native_roots r USING(source)
@@ -81,7 +82,8 @@ const ownedToday = `
     UNION SELECT source FROM statistics_day_changes WHERE day ${dayRange}
   ),
   ${dailyBindings}, owned AS MATERIALIZED (
-    SELECT receipt_source AS source,agent,environment,receipt_native_id AS native_id FROM bindings WHERE binding_owner=@owner
+    SELECT receipt_source AS source,agent,environment,receipt_native_id AS native_id,binding_owner FROM bindings b
+    WHERE binding_owner=@owner OR EXISTS(SELECT 1 FROM proven p WHERE p.source=b.receipt_source AND p.actor=@owner)
   )
 `;
 const usageTotals = `
@@ -161,11 +163,11 @@ function readBreakdown(db: Database.Database, params: {owner:string;start:number
   const allowedProjects = [...userProjectIds(params.owner)];
   const engineNames = new Map(engines.map(row => [row.environment_id, row]));
   const rows = db.prepare(`${attributedToday}, source_projects AS MATERIALIZED (
-    SELECT receipt_source AS source, ${sourceProject('@owner')} AS project, b.agent, b.environment, receipt_native_id AS native_id, engine
+    SELECT receipt_source AS source,b.binding_owner, ${sourceProject('@owner')} AS project, b.agent, b.environment, receipt_native_id AS native_id, engine
     FROM (SELECT *, json_extract(binding,'$.platform_session_id') AS binding_tab FROM bindings) b
     JOIN engine_sources e ON e.source=b.receipt_source
   )${dailyFacts(true)}, receipts AS (
-    SELECT r.requests,r.tool_rounds,r.fact,r.tool_calls,r.unit,r.amount,r.basis,r.complete,COALESCE(p.project, ${codexLedgerProject(db)}) AS project,
+    SELECT r.requests,r.tool_rounds,r.fact,r.tool_calls,r.unit,r.amount,r.basis,r.complete,COALESCE(r.actor_project,p.project, ${codexLedgerProject(db)}) AS project,
       p.engine
     FROM facts r JOIN source_projects p USING(source)
   ), receipt_groups AS (
@@ -212,9 +214,13 @@ function readReconciliation(db: Database.Database, params:{start:number;end:numb
     SELECT receipt_source AS source,agent,binding_owner,${sourceProject('b.binding_owner')} project FROM
       (SELECT *,json_extract(binding,'$.platform_session_id') binding_tab FROM bindings) b
   ), matches AS (
-    SELECT count(binding_owner) assigned,count(*)-count(binding_owner) unbound,
-      count(binding_owner) FILTER(WHERE project IS NULL) missing_project,total_tokens
-    FROM attributed CROSS JOIN statistics_receipts r USING(source)
+    SELECT count(responsible) assigned,count(*)-count(responsible) unbound,
+      count(responsible) FILTER(WHERE project IS NULL) missing_project,total_tokens
+    FROM (SELECT a.agent,r.*,coalesce(p.project,a.project) project,
+      CASE WHEN r.at_ms>=t.since THEN p.actor ELSE a.binding_owner END responsible
+      FROM attributed a CROSS JOIN statistics_receipts r USING(source)
+      LEFT JOIN tracked t USING(source)
+      LEFT JOIN proven p ON p.source=r.source AND p.message=r.input_id) r
     WHERE r.inherited IS NOT 1 AND at_ms>=@start AND at_ms<@end
     GROUP BY agent,request_id,at_ms,input_tokens,cached_input_tokens,output_tokens,reasoning_output_tokens,total_tokens
   ) SELECT coalesce(sum(assigned),0) assigned,coalesce(sum(missing_project),0) missing_project,

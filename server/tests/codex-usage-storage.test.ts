@@ -27,7 +27,7 @@ it('reads one published generation for hourly rows, daily coverage and observed 
  try{
   const report=cachedGroupUsage(['native'],'hour',true,{from:day,to:day});
   expect(report).toMatchObject({partial:false,quota_hours:[{hour,quota:2}],
-   rows:[{hour,tokens,models:[{model:'gpt-6.2-sol',actual_quota:2}]}]});
+   rows:[{hour,tokens,models:[{model:'gpt-6.2-sol',actual_quota:null}]}]});
   expect(read).toHaveBeenCalledTimes(1);
  }finally{read.mockRestore();}
 });

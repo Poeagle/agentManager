@@ -19,7 +19,7 @@ test('keeps Provider actions aligned and models and config files on one line', a
  const agent={id:'codex',label:'Codex',presentation:{icon:'codex',color:'#60a5fa'},capabilities:{}};
  const gateway={
   id:'gateway',name:'Fixture Gateway',kind:'compatible',managed:true,enabled:true,status:'ready',
-  models:[],fields:[{key:'baseUrl',value:'https://gateway.example/v1'}],authentication:{mode:'api'},
+  models:[],fields:[{key:'baseUrl',value:'https://gateway.example/v1'}],authentication:{mode:'api',method:'API Key'},
  };
  const state={agent,providers:[gateway],providerManagement:{create:true}};
  const id='account:fixture';

@@ -600,3 +600,37 @@ it('repairs verified retained v7 child receipts only with matching ledger eviden
   expect((await readDailyUserUsage(other,'UTC',{now:Date.parse(at)})).usage.requests).toBe(0);
   expect(db.prepare('SELECT count(*) FROM codex_usage_records').pluck().get()).toBe(2);
 });
+
+it('attributes proven mixed-session receipts to the submitting actor, never the tab owner or a later terminal turn',async()=>{
+ const key=source('codex','mixed');
+ const session=tab('mixed-tab','mixed',owner);
+ const {beginSessionAction}=await import('../src/services/session-statistics.js');
+ const at=new Date().toISOString();
+ const action=beginSessionAction({...sessionAgentContext(session),actorUserId:other},'input',{client_id:'unique'});
+ action('accepted');
+ const db=getDb();
+ const event=db.prepare("INSERT INTO session_statistics_events VALUES(?,?,?,1,'native',NULL,?)");
+ const now=Date.now()+5000;
+ for(const [id,client] of [['a','unique'],['b','terminal']]){
+  event.run(key,id,at,JSON.stringify({action:'input',state:'accepted',turn_id:id,client_id:client,message_id:id}));
+  receipt(key,new Date(now).toISOString(),id);
+  db.prepare('UPDATE statistics_receipts SET input_id=? WHERE source=? AND request_id=?').run(id,key,id);
+ }
+ refreshDailyStatistics(db);
+ initAccountUsage();
+ const {accountSources}=await import('../src/services/agents/codex/usage-sources.js');
+ for(const id of ['a','b']){
+   const stamp=new Date(now).toISOString();
+   const tokens={_session:'mixed',_turn:id,input_tokens:50,cached_input_tokens:25,output_tokens:10,reasoning_output_tokens:2,total_tokens:60};
+   db.prepare('INSERT INTO codex_usage_dedup_events(account,event_key,day,cwd,tokens,at) VALUES(?,?,?,?,?,?)')
+    .run('native',createHash('sha256').update(JSON.stringify(['request',id])).digest('hex'),stamp.slice(0,10),'/fixture',JSON.stringify(tokens),stamp);
+ }
+ expect(accountSources('native',120)).toEqual({platform:60,pending:60,external:null});
+ const mine=await readDailyUserUsage(other,'UTC',{now,groupBy:'engine'});
+ const theirs=await readDailyUserUsage(owner,'UTC',{now});
+ expect(mine.usage.tokens?.total_tokens).toBe(60);
+ expect(theirs.usage.tokens?.total_tokens??0).toBe(0);
+ event.run(key,'overlap',at,JSON.stringify({action:'input',state:'accepted',turn_id:'a',message_id:'another'}));
+ expect(accountSources('native',120)).toEqual({platform:0,pending:120,external:null});
+ expect((await readDailyUserUsage(other,'UTC',{now})).usage.tokens?.total_tokens??0).toBe(0);
+});

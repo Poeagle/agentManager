@@ -1,4 +1,4 @@
-import {quotaBatches} from './quota-allocation.js';
+import {quotaBatches,validQuotaPair} from './quota-allocation.js';
 import {estimateUsageCredits} from './usage-credits.js';
 import type {QuotaEvent,QuotaSample} from './quota-allocation.js';
 
@@ -9,7 +9,7 @@ export function quotaHours(samples:QuotaSample[],events:Iterable<QuotaEvent>,che
  const fmt=new Intl.DateTimeFormat('en-CA',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',hourCycle:'h23',timeZoneName:'longOffset'});
  const hourAt=(ms:number)=>{const parts=Object.fromEntries(fmt.formatToParts(ms).map(p=>[p.type,p.value]));const offset=parts.timeZoneName==='GMT'?'+00:00':parts.timeZoneName.replace('GMT','');return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:00:00${offset}`;};
  for(const {before,after,start,end,batch} of quotaBatches(samples,events)){
-  if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start||end-start>900000||!checkedAt||Date.parse(checkedAt)<end||before.email!==after.email||after.used<before.used){gaps++;continue;}
+  if(!validQuotaPair(before,after,start,end)){gaps++;continue;}
   const first=hourAt(start+1),last=hourAt(end),change=after.used-before.used;
   if(first===last){result.set(first,(result.get(first)??0)+change);}
   else{

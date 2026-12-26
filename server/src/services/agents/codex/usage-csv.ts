@@ -25,16 +25,19 @@ export function usageCsvDirectory(account:string){return join(dirname(config.dbP
 /** One atomic manifest switches all files together. Retain the prior generation
  * until a later successful publish; interrupted exports leave the old one valid. */
 export function publishUsageCsv(account:string,snapshot:UsageCsvSnapshot,projection?:string){
+ writeGeneration(account,snapshot,projection);
+}
+function writeGeneration(account:string,snapshot:UsageCsvSnapshot,projection?:string,verified?:Record<string,string>){
  const root=usageCsvDirectory(account);mkdirSync(root,{recursive:true,mode:0o700});
- const contents={current:encodeCsv(['day','hour','cwd','model','tier','tokens','requests','session_id','provider'],snapshot.current),history:encodeCsv(['day','hour','cwd','model','tier','tokens','requests','session_id','provider'],snapshot.history),quota:encodeCsv(['at','used','reset_at','email'],snapshot.quota),observed:encodeCsv(['hour','quota'],snapshot.observed??[])};
+ const contents={current:verified?.current??encodeCsv(['day','hour','cwd','model','tier','tokens','requests','session_id','provider'],snapshot.current),history:verified?.history??encodeCsv(['day','hour','cwd','model','tier','tokens','requests','session_id','provider'],snapshot.history),quota:encodeCsv(['at','used','reset_at','email'],snapshot.quota),observed:encodeCsv(['hour','quota'],snapshot.observed??[])};
  const digest=createHash('sha256').update(snapshot.day).update(snapshot.timezone).update(snapshot.checkpoint??'').update(snapshot.source??'').update(JSON.stringify(contents)).digest('hex');
  const manifest=join(root,'manifest.json');let old:any;try{old=JSON.parse(readFileSync(manifest,'utf8'));}catch{}
- if(old?.digest===digest){try{readUsageCsv(account);return;}catch{/* Republish damaged generation from verified input. */}}
+ if(old?.digest===digest&&old.projection===projection){try{if(!verified)verifiedFiles(account);return;}catch{/* Republish damaged generation from verified input. */}}
  let previous:any;try{previous=JSON.parse(readFileSync(join(root,'manifest.previous.json'),'utf8'));}catch{}
- if(old&&old.digest!==digest){try{readUsageCsv(account);writeUsageCacheFile(join(root,'manifest.previous.json'),JSON.stringify(old));previous=old;}catch{}}
+ if(old&&old.digest!==digest){try{if(!verified)verifiedFiles(account);writeUsageCacheFile(join(root,'manifest.previous.json'),JSON.stringify(old));previous=old;}catch{}}
  const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
  const files={current:`current-${hash(contents.current)}.csv`,history:`hourly-${hash(contents.history)}.csv`,quota:`quota-${hash(contents.quota)}.csv`,observed:`observed-${hash(contents.observed)}.csv`};
- for(const key of ['current','history','quota','observed'] as const){const path=join(root,files[key]);if(!existsSync(path)||readFileSync(path,'utf8')!==contents[key])writeUsageCacheFile(path,contents[key]);}
+ for(const key of ['current','history','quota','observed'] as const){const path=join(root,files[key]);if(verified?.[key]!==contents[key]&&(!existsSync(path)||readFileSync(path,'utf8')!==contents[key]))writeUsageCacheFile(path,contents[key]);}
  writeUsageCacheFile(manifest,JSON.stringify({version:1,account,projection,day:snapshot.day,timezone:snapshot.timezone,checkpoint:snapshot.checkpoint??null,source:snapshot.source??null,digest,files}));
  for(const file of readdirSync(root))if(/^(current|hourly|quota|observed)-[a-f0-9]{64}\.csv$/.test(file)&&!Object.values(files).includes(file)&&!Object.values(previous?.files??{}).includes(file)){try{unlinkSync(join(root,file));}catch{}}
 }
@@ -49,10 +52,20 @@ function verifiedFiles(account:string,previous=false){
 
 // The collector advanced its success time without changing any projection
 // inputs. Verify the files before reusing them, including on an empty scan.
-export function advanceUsageCsv(account:string,projection:string,checkpoint:string|null){
+export function advanceUsageCsv(account:string,projection:string,checkpoint:string|null,quota?:{
+ day:string;timezone:string;source:string|null;update:(prior:UsageCsvSnapshot)=>Pick<UsageCsvSnapshot,'quota'|'observed'>;
+}){
  const generation=verifiedFiles(account);
- if(!generation||generation.manifest.projection!==projection)return false;
+ if(!generation)return false;
  const {manifest,contents}=generation;
+ if(manifest.projection!==projection){
+  if(!quota||!manifest.projection||manifest.day!==quota.day||manifest.timezone!==quota.timezone||
+    (manifest.source??null)!==quota.source)return false;
+  const prior={day:quota.day,timezone:quota.timezone,source:quota.source,checkpoint,
+   current:[],history:[],quota:[],observed:decodeCsv(contents.observed)};
+  writeGeneration(account,{...prior,...quota.update(prior)},projection,contents);
+  return true;
+ }
  if(manifest.checkpoint!==checkpoint){
   const digest=createHash('sha256').update(manifest.day).update(manifest.timezone).update(checkpoint??'').update(manifest.source??'').update(JSON.stringify(contents)).digest('hex');
   writeUsageCacheFile(join(usageCsvDirectory(account),'manifest.json'),JSON.stringify({...manifest,checkpoint,digest}));
@@ -60,11 +73,19 @@ export function advanceUsageCsv(account:string,projection:string,checkpoint:stri
  return true;
 }
 
-export function readUsageCsv(account:string,previous=false):UsageCsvSnapshot|null{
+export function readUsageCsv(account:string,previous=false,days?:ReadonlySet<string>):UsageCsvSnapshot|null{
  const generation=verifiedFiles(account,previous);
  if(!generation)return null;
  const {contents,manifest}=generation;
- return {day:manifest.day,timezone:manifest.timezone,checkpoint:manifest.checkpoint??null,source:manifest.source??null,current:decodeCsv(contents.current),history:decodeCsv(contents.history),quota:decodeCsv(contents.quota),observed:decodeCsv(contents.observed)};
+ // Validate the full generation before selecting physical rows. The first
+ // field is always a JSON-encoded, CSV-quoted YYYY-MM-DD date.
+ function selected(text:string){
+  if(!days)return decodeCsv(text);
+  if(!days.size)return [];
+  const lines=text.split('\n');
+  return decodeCsv(lines.filter((line,i)=>!i||!line||days.has(line.slice(3,13))).join('\n'));
+ }
+ return {day:manifest.day,timezone:manifest.timezone,checkpoint:manifest.checkpoint??null,source:manifest.source??null,current:selected(contents.current),history:selected(contents.history),quota:decodeCsv(contents.quota),observed:decodeCsv(contents.observed)};
 }
 export function csvUsageBreakdown(account:string,checkpoint?:string|null,timezone?:string,snapshot?:UsageCsvSnapshot|null):Array<Record<string,any>>|null{
  if(snapshot===undefined)try{snapshot=readUsageCsv(account);}catch{return null;}if(!snapshot||checkpoint!==undefined&&snapshot.checkpoint!==checkpoint||timezone!==undefined&&snapshot.timezone!==timezone)return null;

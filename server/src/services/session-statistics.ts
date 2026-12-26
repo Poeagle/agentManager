@@ -917,7 +917,15 @@ export function beginSessionAction(context: AgentContext, action: SessionAction,
       ...(binding.project_id && state==='accepted' && (action==='create'||action==='resume') ? {platform_project_id:binding.project_id} : {}),
       operation_id: operationId, platform_session_id: binding.id, ...details, ...more, ...(execution ? {execution} : {}),
     };
-    insertPlatformFact(source, fact);
+    if(action==='input'&&source.codec.inputAttribution){
+      source.db.transaction(()=>{
+        insertPlatformFact(source,fact);
+        source.db.prepare(`INSERT INTO statistics_input_attempts VALUES(?,?,?,?,?,?,?,?)
+          ON CONFLICT(source,operation) DO UPDATE SET state=excluded.state`)
+          .run(source.key,operationId,context.actorUserId??null,binding.project_id??null,
+            fact.client_id??null,fact.message_id??null,Date.parse(at),state);
+      })();
+    }else insertPlatformFact(source, fact);
     notify(source);
   };
   append('requested');
