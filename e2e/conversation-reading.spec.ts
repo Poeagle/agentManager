@@ -15,15 +15,23 @@ test('conversation controls share the project toolbar and rich content remains n
   const native='019ff001-9999-7999-8999-999999999999';const dir=join(root,'home/.codex/sessions');mkdirSync(dir,{recursive:true});const log=join(dir,`rollout-reading-${native}.jsonl`);
   let ordinal=0;const entry=(type:string,payload:unknown)=>JSON.stringify({type,timestamp:new Date(Date.UTC(2026,9,29,10,0,ordinal++)).toISOString(),payload})+'\n';
   const code=`const result = ${JSON.stringify('长代码需要横向滚动'.repeat(20))};\nconsole.log(result);`;
+  const revision = '8da7c812bf962f5c52e2a1ff45a0ef47262067892691b0bb4c61b08b9f40519a';
+  const revisions = [
+    '| 序号 | ID | revision |',
+    '| ---: | --- | --- |',
+    '| 76 | `a26e9270-3ad2-4c0c-857e-396bd9477c83` | `' + revision + '` |',
+    '| 89 | `d71a9062-e06f-48de-bc37-8b31475283c1` | `22964ce2920faf8157c3ff3e04784bc8c513ff247fd56fcb722e189e293ffbf4` |',
+  ].join('\n');
   const wideTable=`| ${Array.from({length:9},(_,i)=>`配置列${i}`).join(' | ')} |\n| ${Array.from({length:9},()=>'---').join(' | ')} |\n| ${Array.from({length:9},()=> '项目配置内容需要独立水平滚动'.repeat(3)).join(' | ')} |`;
   const fraction = String.raw`\[\frac{\partial R}{\partial D} = E \times A \times L\]`;
   const wideFormula = `$$${'x + '.repeat(80)}y$$`;
   let fixture='';
   for(let index=1;index<=4;index++){
     fixture+=entry('event_msg',{type:'user_message',message:`问题 ${index}：分析第 ${index} 个部分`});
-    const snippet=index===4?'text\n用户输入问题\n    ↓\n匹配评分与候选筛选\n    └── 明确匹配 → 注入调用模板':'ts\n'+code;
+    const snippet=index===2 ? 'ts\nconst changes = rows.filter(row => row.revision !== previous);\nconsole.log(changes.length);'
+      : index===4?'text\n用户输入问题\n    ↓\n匹配评分与候选筛选\n    └── 明确匹配 → 注入调用模板':'ts\n'+code;
     const math = index === 3 ? `${fraction}\n\n${wideFormula}\n\n` : '';
-    const answer=`## 第 ${index} 部分\n\n这是 **重点说明**，包含中文、列表与代码。\n\n${'这一段用于验证阅读定位和换行。'.repeat(18)}\n\n### 细节 ${index}\n\n- [x] 已检查\n- [ ] 待处理\n\n\`\`\`${snippet}\n\`\`\`\n\n${wideTable}\n| 备用配置 |\n\n${math}[本地说明](README.md)\n\n> 这是一段引用。`+(index===4?'\n\n[下载仅分配给你的 Jira 清单](./artifacts/OPS-example.xlsx)':'');
+    const answer=`## 第 ${index} 部分\n\n这是 **重点说明**，包含中文、列表与代码。\n\n${'这一段用于验证阅读定位和换行。'.repeat(18)}\n\n### 细节 ${index}\n\n- [x] 已检查\n- [ ] 待处理\n\n${index === 2 ? revisions + '\n\n' : ''}\`\`\`${snippet}\n\`\`\`\n\n${wideTable}\n| 备用配置 |\n\n${math}[本地说明](README.md)\n\n> 这是一段引用。`+(index===4?'\n\n[下载仅分配给你的 Jira 清单](./artifacts/OPS-example.xlsx)':'');
     fixture+=entry('response_item',{type:'message',id:`answer-${index}`,role:'assistant',phase:'final_answer',internal_chat_message_metadata_passthrough:{turn_id:`turn-${index}`},content:[{type:'output_text',text:answer}]});
   }
   writeFileSync(log,fixture);
@@ -77,6 +85,28 @@ test('conversation controls share the project toolbar and rich content remains n
       return node.scrollLeft;
     })).toBeGreaterThan(0);
   }
+  const example = chat.locator('.session-chat-message.assistant').nth(1);
+  const value = example.locator('td code').filter({hasText:revision});
+  const block = example.locator('.conversation-code');
+  await expect(value).toHaveText(revision);
+  await expect(value).toHaveCSS('font-family', /monospace/);
+  await expect(value).toHaveCSS('font-size', '13px');
+  await expect(value).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(block).toHaveCSS('border-top-width', '0px');
+  await expect(block.locator('.conversation-code-toolbar')).toHaveCSS('border-bottom-width', '0px');
+  expect(await value.evaluate(node => node.getClientRects().length)).toBe(1);
+  await expect(block.locator('pre code')).toHaveCSS('font-family', /monospace/);
+  const revisionTable = example.locator('.conversation-table-scroll').filter({hasText:revision});
+  await revisionTable.evaluate(node => node.scrollIntoView({block:'center'}));
+  const top = (await revisionTable.boundingBox())!;
+  const bottom = (await block.boundingBox())!;
+  const clip = {x:top.x-8, y:top.y-8, width:top.width+16, height:bottom.y+bottom.height-top.y+16};
+  await page.screenshot({path:testInfo.outputPath('markdown-code.png'), clip});
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'midnight'; });
+  await expect(value).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await page.screenshot({path:testInfo.outputPath('markdown-code-dark.png'), clip});
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+
   const report=feed.getByRole('link',{name:'下载仅分配给你的 Jira 清单'});
   await expect(report).toHaveAttribute('data-chat-artifact',reportPath);
   await report.click();
@@ -242,13 +272,25 @@ test('conversation controls share the project toolbar and rich content remains n
   push?.(JSON.stringify({type:'snapshot',busy:true,stage:'answering',turn_id:last.turn_id,messages:[{...last,text:last.text+'\n\n## 流式新增章节\n\n第一段继续增长。',streaming:true}]}));
   await expect(chat.getByText('第一段继续增长。',{exact:true})).toBeAttached();
   await nav.getByRole('button',{name:/跳转到第 4 段对话/}).hover();await expect(nav.getByRole('button',{name:'流式新增章节',exact:true})).toBeVisible();
-  await page.setViewportSize({width:390,height:844});await checkLayout();await expect(nav).not.toBeVisible();expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await page.setViewportSize({width:390,height:844});await checkLayout();
+  await expect(value).toHaveText(revision);
+  expect(await value.evaluate(node => node.getClientRects().length)).toBeGreaterThan(1);
+  expect(await value.evaluate(node => node.parentElement!.scrollWidth <= node.parentElement!.clientWidth)).toBe(true);
+  await expect(nav).not.toBeVisible();expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await expect(flow).toHaveCSS('font-size','13px');
   await expect(feed).toHaveCSS('margin-left','16px');
   await checkMath();
   await expect(report).toHaveAttribute('data-chat-artifact',reportPath);
   await expect(chat).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   await page.screenshot({path:testInfo.outputPath('reading-mobile.png')});
+  await value.evaluate(node => node.scrollIntoView({block:'center', inline:'end'}));
+  await revisionTable.evaluate(node => { node.scrollLeft = node.scrollWidth; });
+  await expect(value).toBeInViewport({ratio: 1});
+  await value.evaluate(node => window.getSelection()!.selectAllChildren(node));
+  await page.keyboard.press('ControlOrMeta+c');
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(revision);
+  await page.evaluate(() => window.getSelection()!.removeAllRanges());
+  await revisionTable.screenshot({path:testInfo.outputPath('markdown-code-mobile.png')});
   await page.setViewportSize({width:1280,height:860});await expect(feed).toBeVisible();await checkLayout();
   await nav.getByRole('button',{name:/跳转到第 1 段对话/}).click();await chat.locator('.session-chat-message.assistant').first().getByRole('link',{name:'本地说明'}).click();
   await expect(page.getByRole('heading',{name:'本地文件已打开'})).toBeVisible();

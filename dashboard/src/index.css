@@ -243,6 +243,13 @@ select:hover {
   padding: 0.15em 0.4em;
   border-radius: 4px;
 }
+.markdown-preview :is(th, td) code {
+  font-family: var(--code-font-family);
+  font-size: inherit;
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+}
 .markdown-preview pre {
   background: var(--bg-secondary);
   border: 1px solid var(--border);

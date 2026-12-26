@@ -738,12 +738,27 @@
   border-bottom: 1px solid var(--border);
   overflow-wrap: anywhere;
 }
+/* Allow a full revision on desktop without widening ordinary prose columns. */
+:is(.conversation-table-scroll, .markdown-visual-editor .tableWrapper) :is(th,td):has(> code:only-child) {
+  max-width: clamp(28ch, 55vw, 76ch);
+}
 :is(.conversation-table-scroll, .markdown-visual-editor .tableWrapper) tr>:last-child {border-inline-end:0;}
 :is(.conversation-table-scroll, .markdown-visual-editor .tableWrapper) tbody tr:last-child>td {border-bottom:0;}
 :is(.conversation-table-scroll, .markdown-visual-editor .tableWrapper) th {position:sticky;top:0;z-index:1;background:var(--bg-secondary);font-weight:600;}
 :is(.conversation-table-scroll, .markdown-visual-editor .tableWrapper) tbody tr:nth-child(even):not(.document-line-target) {background:color-mix(in srgb,var(--bg-secondary) 54%,var(--bg-primary));}
 .conversation-code {min-width:0;max-width:100%;margin:9px 0;border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--bg-secondary);}
 .conversation-code-toolbar {display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:36px;padding:0 6px 0 12px;border-bottom:1px solid var(--border);color:var(--text-secondary);font:11px ui-monospace,SFMono-Regular,Consolas,monospace;}
+.conversation-code[data-language] {
+  border: 0;
+  background: color-mix(in srgb, var(--bg-secondary) 75%, var(--bg-primary));
+}
+.conversation-code[data-language] > .conversation-code-toolbar {
+  min-height: 32px;
+  padding: 2px 5px 0 14px;
+  border: 0;
+  font: 500 12px/1.5 var(--app-font-family);
+}
+.conversation-code[data-language] > .conversation-code-toolbar > span {text-transform:uppercase;letter-spacing:.04em;}
 .conversation-code-toolbar>span {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .conversation-code-toolbar>div,.conversation-code-actions {display:flex;flex:none;gap:2px;align-items:center;}
 .conversation-code-toolbar button,.conversation-code-actions button {display:grid;place-items:center;width:30px;height:30px;border-radius:5px;color:var(--text-secondary);}
@@ -752,7 +767,7 @@
 .conversation-code-toolbar button:focus-visible,.conversation-code-actions button:focus-visible {outline:2px solid var(--accent);outline-offset:-2px;}
 .conversation-code[data-language] > pre, .conversation-code-expanded > pre {
   margin: 0;
-  padding: 8px 12px;
+  padding: 4px 14px 12px;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -769,12 +784,12 @@
 .conversation-code-expanded pre {max-height:min(80dvh,calc(100dvh - 110px));}
 .conversation-code-maximized {display:flex;flex:1;min-height:0;flex-direction:column;}
 .conversation-code-maximized > pre {flex:1;min-height:0;max-height:none;}
-.conversation-code .tok-keyword,.conversation-code .tok-operator {color:color-mix(in srgb,#9455d8 85%,var(--text-primary));}
-.conversation-code .tok-string,.conversation-code .tok-string2 {color:color-mix(in srgb,#27804b 85%,var(--text-primary));}
+.conversation-code .tok-keyword,.conversation-code .tok-operator {color:color-mix(in srgb,#9455d8 65%,var(--text-primary));}
+.conversation-code .tok-string,.conversation-code .tok-string2 {color:color-mix(in srgb,#27804b 65%,var(--text-primary));}
 .conversation-code .tok-comment {color:var(--text-muted);font-style:italic;}
-.conversation-code .tok-number,.conversation-code .tok-bool,.conversation-code .tok-atom {color:color-mix(in srgb,#bd6b21 85%,var(--text-primary));}
-.conversation-code .tok-typeName,.conversation-code .tok-className,.conversation-code .tok-propertyName {color:color-mix(in srgb,#31849f 85%,var(--text-primary));}
-.conversation-code .tok-definition {color:var(--accent);}
+.conversation-code .tok-number,.conversation-code .tok-bool,.conversation-code .tok-atom {color:color-mix(in srgb,#bd6b21 65%,var(--text-primary));}
+.conversation-code .tok-typeName,.conversation-code .tok-className,.conversation-code .tok-propertyName {color:color-mix(in srgb,#31849f 65%,var(--text-primary));}
+.conversation-code .tok-definition {color:var(--accent-ink);}
 .session-pane-controls-slot {display:flex;align-items:center;flex-shrink:0;padding:0 5px;}
 .session-pane-controls-slot:empty {display:none;}
 .session-pane-inline-controls {position:absolute;right:5px;top:2px;z-index:9;}
