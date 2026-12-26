@@ -1,3 +1,4 @@
+import { touchScreen } from './phone-touch';
 import { expect, test, type Locator } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -1000,6 +1001,74 @@ test.describe('mobile workspace', () => {
       }
       expect(await header.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
     }
+    // Mobile Safari can pan its visual viewport independently of layout when editing.
+    await page.evaluate(() => {
+      const viewport = window.visualViewport!;
+      Object.defineProperties(viewport, { height: {configurable: true, value: 450}, offsetTop: {configurable: true, value: 85} });
+      viewport.dispatchEvent(new Event('resize'));
+      viewport.dispatchEvent(new Event('scroll'));
+    });
+    const workspace = page.locator('.workspace-root');
+    await expect.soft.poll(async () => (await workspace.boundingBox())!.y, {timeout:1500}).toBe(85);
+    await expect(workspace).toHaveCSS('height', '450px');
+    await page.evaluate(() => {
+      const viewport = window.visualViewport!;
+      Reflect.deleteProperty(viewport, 'height');
+      Reflect.deleteProperty(viewport, 'offsetTop');
+      viewport.dispatchEvent(new Event('resize'));
+    });
+    await expect(workspace).toHaveCSS('height','844px');
+    const finger = touchScreen(page);
+    await finger.start([75,360]);
+    await finger.move([158,361]);
+    await expect(nav).toBeVisible({timeout:3000});
+    expect((await nav.boundingBox())!.x).toBeLessThan(-50);
+    await finger.cancel();
+    await expect(nav).toBeHidden();
+    await finger.start([62,340]);
+    await finger.move([160,343]);
+    await finger.move([310,346]);
+    await finger.end();
+    await expect(nav).toBeInViewport({ratio: 1});
+    await finger.start([260,380]);
+    await finger.move([178,381]);
+    await finger.move([48,382]);
+    await finger.end();
+    await expect(nav).toBeHidden();
+    await expect(projects).toContainText(projectTabs[0].projectName);
+    await finger.start([290,330]);
+    await finger.move([190,331]);
+    await finger.move([60,333]);
+    await finger.end();
+    await expect(nav).toBeInViewport({ratio:1});
+    await expect.poll(async () => (await nav.boundingBox())!.x).toBe(44);
+    await page.screenshot({path:info.outputPath('swipe-left.png')});
+    await finger.start([120,300]);
+    await finger.move([310,300]);
+    await finger.end();
+    await expect(nav).toBeHidden();
+    await finger.start([70,350]);
+    await finger.move([80,290]);
+    await finger.move([200,180]);
+    await finger.end();
+    await expect(nav).toBeHidden();
+    expect(await page.evaluate(() => [window.scrollX, window.scrollY])).toEqual([0,0]);
+    // A nested code viewport owns the horizontal axis in both directions.
+    await workspace.locator('main.workspace-tool-main').evaluate(main => {
+      const code = document.createElement('pre');
+      code.id = 'overflow-code';
+      code.textContent = 'long_code_line'.repeat(100);
+      code.style.cssText = 'position:absolute;top:180px;left:0;width:100%;height:100px;overflow:auto;white-space:pre;z-index:100';
+      main.append(code);
+    });
+    await finger.start([310,275]);
+    await finger.move([184,274]);
+    await finger.move([70,274]);
+    await finger.end();
+    await expect(nav).toBeHidden();
+    await expect.poll(()=>page.locator('#overflow-code').evaluate(el=>el.scrollLeft)).toBeGreaterThan(0);
+    await page.locator('#overflow-code').evaluate(el=>el.remove());
+    await finger.detach();
     await more.tap();
     await expect(header.getByTitle('My account')).toBeInViewport({ratio:1});
     await page.screenshot({ path: info.outputPath('tools.png') });
@@ -1037,6 +1106,8 @@ test.describe('mobile workspace', () => {
     await agents.tap();
     const dialog = page.getByRole('dialog', { name: '切换 agent' });
     await expect(dialog.getByRole('searchbox')).not.toBeFocused();
+    const sheet = (await dialog.boundingBox())!;
+    expect(sheet.y + sheet.height).toBeCloseTo(844,0);
     await page.screenshot({ path: info.outputPath('switcher.png') });
     await dialog.getByRole('button', { name: '日志分析', exact: true }).tap();
     await expect(agents).toContainText('日志分析');

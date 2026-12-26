@@ -258,7 +258,7 @@ export function MarkdownImage({src,alt,root,projectId,projectScoped=false,option
   const url=local?current?.url:src && /^https?:\/\//i.test(src) && (allowLocalFiles || externalImageUrl(src))?src:undefined;
   if(optional&&(!url||error))return null;
   if(!allowLocalFiles&&!url)return <span>{alt}</span>;
-  return error?<span className="conversation-image-error">图片加载失败{alt?`：${alt}`:''}</span>:<button type="button" className="conversation-inline-image" data-chat-artifact={current?.path??url} data-chat-artifact-name={alt||'图片'} aria-label={`预览图片 ${alt||'图片'}`} disabled={!url} onClick={event=>{event.preventDefault();event.stopPropagation();if(url)openPreview?.({src:url,name:alt||'图片'});}}><img src={url} alt={alt||'图片'} loading="lazy" referrerPolicy={allowLocalFiles?undefined:"no-referrer"} onError={()=>setError(true)}/></button>;
+  return error?<span className="conversation-image-error">图片加载失败{alt?`：${alt}`:''}</span>:<button type="button" className="conversation-inline-image" data-chat-artifact={current?.path??url} data-chat-artifact-name={alt||'图片'} aria-label={`预览图片 ${alt||'图片'}`} disabled={!url} onClick={event=>{event.preventDefault();event.stopPropagation();if(url)openPreview?.({src:url,name:alt||'图片'},event.currentTarget);}}><img src={url} alt={alt||'图片'} loading="lazy" referrerPolicy={allowLocalFiles?undefined:"no-referrer"} onError={()=>setError(true)}/></button>;
 }
 
 export const ConversationMarkdown=memo(function ConversationMarkdown({content,messageId,streaming=false,projectPath,projectId,onOpenFile,onNavigate,footer,generatedImages}:{

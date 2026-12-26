@@ -14,7 +14,7 @@ export function SessionTabSwitcher({ tabs, activeId, scheduleError, onSelect, on
   const search = query.trim().toLocaleLowerCase();
   const matches = tabs.filter(tab => tab.label.toLocaleLowerCase().includes(search));
 
-  return <Dialog title="切换 agent" onClose={onClose}
+  return <Dialog className="agent-picker-sheet" title="切换 agent" onClose={onClose}
     initialFocus={window.matchMedia?.('(pointer: coarse)').matches ? list : undefined}>
     <form onSubmit={event => {
       event.preventDefault();

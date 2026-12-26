@@ -1,9 +1,12 @@
+import { touchScreen } from './phone-touch';
 import {expect,test} from '@playwright/test';
 import {createServer} from 'node:http';
 import {createRequire} from 'node:module';
 import {mkdirSync,writeFileSync,appendFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {crc32} from 'node:zlib';
+
+test.use({hasTouch:true});
 
 test('renders each native delta before the item completes and keeps one progress bubble',async({page},info)=>{
  const root=join(process.cwd(),'.test-data/e2e'),require=createRequire(import.meta.url),{WebSocketServer}=require('../server/node_modules/ws'),Database=require('../server/node_modules/better-sqlite3'),server=createServer(),wss=new WebSocketServer({server});
@@ -24,7 +27,25 @@ test('renders each native delta before the item completes and keeps one progress
   await page.request.put('/api/settings',{data:{settings:{app_theme:'light',statusline_prompted:'true'}}});await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{terminalInstances:[{id:session.id,label:'逐段流式回归'}],activeTerminalId:session.id,explorerInstances:[],hiddenSessionIds:[]}}});
   const desktop = page.viewportSize()!;
   await page.setViewportSize({width:390, height:844});
-  await page.goto('/');const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});await expect(chat.getByText('等待开始。',{exact:true})).toBeVisible();await expect(chat.getByText('Event stream connected',{exact:true})).toBeVisible();await chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'}).fill('检查逐段流式输出');await chat.getByRole('button',{name:'发送消息',exact:true}).click();
+  await page.goto('/');const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});await expect(chat.getByText('等待开始。',{exact:true})).toBeVisible();await expect(chat.getByText('Event stream connected',{exact:true})).toBeVisible();const editor = chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
+  const photo = chat.getByRole('button',{name:'添加图片', exact:true});
+  await expect(photo).toBeInViewport({ratio:1});
+  const choosing = page.waitForEvent('filechooser');
+  await photo.tap();
+  await (await choosing).setFiles({name:'preview.png', mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9hZsEAAAAASUVORK5CYII=','base64')});
+  const thumb = editor.getByRole('button',{name:'预览待发送图片 preview.png'});
+  await expect(thumb).toHaveAttribute('data-status','ready');
+  await expect(thumb).toHaveAttribute('data-thumbnail','true');
+  await thumb.tap();
+  await page.getByRole('button',{name:'关闭图片预览 · preview.png'}).tap();
+  await editor.getByRole('button',{name:'移除附件 preview.png'}).tap();
+  await expect(thumb).toHaveCount(0);
+  await editor.fill('检查逐段流式输出');
+  await editor.press('Enter');
+  await expect(editor).toHaveText(/检查逐段流式输出\n/,{timeout:2000});
+  expect(submitted).toHaveLength(0);
+  await page.keyboard.insertText('请继续');
+  await chat.getByRole('button',{name:'发送消息',exact:true}).click();
   // This fake engine has no threshold evidence. The input can dispatch
   // directly, and the live native events below drive the rest of the test.
   await expect.poll(()=>submitted.length).toBe(1);
@@ -168,6 +189,15 @@ test('publishes generated Codex images during an active stream and after reload'
     context.fillRect(0,960,1280,960);
     return canvas.toDataURL().split(',')[1];
   });
+  const landscape = await page.evaluate(()=>{
+    const canvas = document.createElement('canvas');
+    canvas.width = 1920;
+    canvas.height = 960;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#238a69';
+    ctx.fillRect(0,0,1920,960);
+    return canvas.toDataURL().split(',')[1];
+  });
   const original=Buffer.from(png,'base64');
   function distinctImage(index:number){
    const data=Buffer.from(`tEXtPreview\0${index}`);
@@ -178,7 +208,7 @@ test('publishes generated Codex images during an active stream and after reload'
   appendFileSync(log, Array.from({length:15},(_,index)=>record({
    type:'item_completed',turn_id:imageTurn,item:{
     type:'Extension',kind:'image_gen.generation',id:`generated-image-${index+2}`,status:'completed',
-    savedPath:`/native/.codex/generated_images/thread/studio-preview-${index+2}.png`,result:index===0?portrait:distinctImage(index+2),
+    savedPath:`/native/.codex/generated_images/thread/studio-preview-${index+2}.png`,result:index===0?portrait:index===1?landscape:distinctImage(index+2),
    },
   })).join(''));
   const imageAnswer=`图片已生成。\n\n![重复预览](${sourcePath})\n\n[打开原图](${sourcePath})`;
@@ -262,6 +292,35 @@ async function galleryPreview(page:import('@playwright/test').Page,chat:import('
  await page.mouse.click(box.x-15,box.y+40);
  await expect(dialog).toBeHidden();
  await trigger.click();
+ await page.setViewportSize({width:390,height:844});
+ await expect.soft.poll(async () => (await picture.boundingBox())!.width,{timeout:2000}).toBeGreaterThan(365);
+ await expect(dialog.getByRole('button',{name:/关闭图片预览/})).toBeInViewport({ratio:1});
+ await expect(dialog.getByText('2 / 16')).toBeVisible();
+ await page.screenshot({path:test.info().outputPath('phone-picture.png')});
+ const fingers=touchScreen(page);
+ await fingers.start([155,380],[235,380]);
+ await fingers.move([95,380],[295,380]);
+ await fingers.end();
+ await expect.poll(async () => (await picture.boundingBox())!.width,{timeout:3000}).toBeGreaterThan(600);
+ await fingers.start([210,410]);
+ await fingers.move([120,320]);
+ await fingers.end();
+ await expect.poll(()=>stage.evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
+ await dialog.getByRole('button',{name:'适应窗口'}).tap();
+ await expect.poll(async ()=>(await picture.boundingBox())!.width,{timeout:3000}).toBeLessThanOrEqual(390);
+ await fingers.start([280,350]);
+ await fingers.move([60,345]);
+ await fingers.end();
+ const third=page.getByRole('dialog',{name:'studio-preview-3.png'});
+ await expect(third.getByText('3 / 16')).toBeVisible();
+ await expect.poll(async ()=>(await third.getByRole('img').boundingBox())?.width).toBe(390);
+ await expect.poll(async ()=>(await third.getByRole('img').boundingBox())?.height).toBe(195);
+ await fingers.start([75,320]);
+ await fingers.move([270,322]);
+ await fingers.end();
+ await expect(dialog.getByText('2 / 16')).toBeVisible();
+ await expect(page.getByRole('navigation',{name:'项目导航'})).toBeHidden();
+ await fingers.detach();
  await page.setViewportSize({width:390,height:210});
  await picker.click();
  await expect(menu).toBeInViewport({ratio:1});
@@ -280,6 +339,27 @@ async function galleryPreview(page:import('@playwright/test').Page,chat:import('
  await expect(picker).toHaveText('PNG');
  await page.keyboard.press('Escape');
  await expect(dialog).toHaveCount(0);
+ await page.setViewportSize({width:390,height:844});
+ await trigger.scrollIntoViewIfNeeded();
+ const feed = chat.locator('.session-chat-scroll');
+ const before = await feed.evaluate(node=>node.scrollTop);
+ await trigger.tap();
+ await expect(dialog.getByText('2 / 16')).toBeVisible();
+ const hand = touchScreen(page);
+ await expect.poll(async ()=>(await picture.boundingBox())?.width).toBe(390);
+ for (let i=0; i<2; i++) {
+   await hand.start([194,356]);
+   await hand.end();
+ }
+ await expect.poll(async ()=>(await picture.boundingBox())!.width).toBeGreaterThan(700);
+ await dialog.getByRole('button',{name:'适应窗口'}).tap();
+ await expect.poll(async ()=>(await picture.boundingBox())?.width).toBe(390);
+ await hand.start([170,300]);
+ await hand.move([170,490]);
+ await hand.end();
+ await expect(dialog).toBeHidden();
+ await expect.poll(()=>feed.evaluate(node=>node.scrollTop)).toBeCloseTo(before,0);
+ await hand.detach();
  await page.setViewportSize({width:540,height:850});
  await expect.poll(()=>gallery.getByRole('button').evaluateAll(buttons=>
   new Set(buttons.map(button=>Math.round(button.getBoundingClientRect().top))).size,

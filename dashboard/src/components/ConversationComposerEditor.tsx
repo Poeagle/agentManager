@@ -35,6 +35,13 @@ export function ConversationComposerEditor({value,items,disabled,placeholder,pro
         token=document.createElement('span');token.contentEditable='false';token.dataset.attachmentId=item.id;token.className='session-chat-inline-attachment';token.setAttribute('role','group');const preview=document.createElement('button');preview.type='button';preview.dataset.attachmentPreview='';preview.className='session-chat-inline-attachment-preview';const remove=document.createElement('button');remove.type='button';remove.dataset.attachmentRemove='';remove.className='session-chat-inline-attachment-remove';token.append(preview,remove);const fragment=document.createDocumentFragment();fragment.append(document.createTextNode(SPACE),token,document.createTextNode(SPACE));insertion.deleteContents();insertion.insertNode(fragment);insertion.setStartAfter(token);insertion.collapse(true);}
       const preview=token.querySelector<HTMLButtonElement>('[data-attachment-preview]')!,remove=token.querySelector<HTMLButtonElement>('[data-attachment-remove]')!;
       preview.textContent=`${attachmentLabel(items, index)}${item.status==='queued'?'（排队中）':item.status==='packing'?`（打包中 ${item.progress||0}%）`:item.status==='uploading'?(item.progress===undefined?'（上传中）':`（上传中 ${item.progress}%）`):item.status==='error'?'（处理失败）':''}`;
+      if (item.kind === 'image' && item.thumbnail?.startsWith('blob:')) {
+        preview.style.setProperty('--draft-image', `url("${item.thumbnail}")`);
+        preview.dataset.thumbnail = 'true';
+      } else {
+        preview.style.removeProperty('--draft-image');
+        delete preview.dataset.thumbnail;
+      }
       preview.setAttribute('aria-label',`${item.kind==='image'?'预览待发送图片':'预览待发送文件'} ${item.name}`);preview.title=item.name;preview.dataset.status=item.status;
       remove.setAttribute('aria-label',`移除附件 ${item.name}`);remove.title=`移除 ${item.name}`;remove.disabled=disabled;
       token.setAttribute('aria-label',`附件 ${item.name}`);token.dataset.status=item.status;last=token;

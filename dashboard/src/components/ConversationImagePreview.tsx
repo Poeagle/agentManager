@@ -1,3 +1,5 @@
+import {phoneLayout} from '../lib/phone-workspace';
+import {usePhoneImage} from '../lib/phone-image';
 import {useNodeTrace} from './MermaidTrace';
 import type {FlowTrace} from '../lib/mermaid-trace';
 import {createContext,useCallback,useContext,useEffect,useLayoutEffect,useRef,useState,useMemo,type ReactNode} from 'react';
@@ -12,11 +14,11 @@ import './ConversationImagePreview.css';
 
 type AttachmentLoader=(id:string,signal:AbortSignal)=>Promise<Response>;
 type PreviewImage=ExportableImage & {trace?:FlowTrace;load?: (signal:AbortSignal)=>Promise<Response>};
-type Selection=({kind:'image'}&PreviewImage)|({kind:'file'}&ConversationPreviewFile);
+type Selection=({kind:'image';gallery?:PreviewImage[];index?:number}&PreviewImage)|({kind:'file'}&ConversationPreviewFile);
 // Switching tabs should notify dialogs, without invalidating every Markdown
 // segment and attachment that only consumes the preview actions.
 const PreviewActive = createContext(true);
-const Preview=createContext<{allowLocalFiles:boolean;loadAttachment?:AttachmentLoader;image:(image:PreviewImage)=>void;file:(file:ConversationPreviewFile)=>void;hover:{show:(image:PreviewImage,anchor:HTMLElement)=>void;hide:()=>void}}|null>(null);
+const Preview=createContext<{allowLocalFiles:boolean;loadAttachment?:AttachmentLoader;image:(image:PreviewImage, trigger?:HTMLElement)=>void;file:(file:ConversationPreviewFile)=>void;hover:{show:(image:PreviewImage,anchor:HTMLElement)=>void;hide:()=>void}}|null>(null);
 const sidebarWidthKey='conversation-preview-width';
 function savedSidebarWidth(){try{const value=Number(localStorage.getItem(sidebarWidthKey));if(value>=.2&&value<=.7)return value;}catch{/* Storage may be unavailable. */}return .46;}
 function usePreviewImageSource(image:PreviewImage) {
@@ -44,7 +46,7 @@ export function MessageDetailImage({path,name,projectId}:{path:string;name:strin
   }),[loadShared,path,name,projectId]);
   const source=usePreviewImageSource(image);
   const [failed,setFailed]=useState(false);
-  return <button type="button" aria-label={`打开附件 ${name}`} onClick={()=>preview?.(image)}>
+  return <button type="button" aria-label={`打开附件 ${name}`} onClick={event=>preview?.(image,event.currentTarget)}>
     {failed||source.failed ? <span>{name} 加载失败</span> : source.src
       ? <img src={source.src} alt={name} decoding="async" onError={()=>setFailed(true)}/>
       : <Loader2 aria-label="正在加载图片" size={16}/>}
@@ -76,7 +78,7 @@ function PreviewProvider({children,active=true,allowLocalFiles=true,onOpen,loadA
   const [hovered,setHovered]=useState<(PreviewImage&{anchor:DOMRect})|null>(null);
   const hoverTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
   const hideHover=useCallback(()=>{if(hoverTimer.current)clearTimeout(hoverTimer.current);hoverTimer.current=null;setHovered(null);},[]);
-  const hover=useMemo(()=>({hide:hideHover,show:(image:PreviewImage,anchor:HTMLElement)=>{hideHover();hoverTimer.current=setTimeout(()=>{hoverTimer.current=null;if(anchor.isConnected)setHovered({...image,anchor:anchor.getBoundingClientRect()});},200);}}),[hideHover]);
+  const hover=useMemo(()=>({hide:hideHover,show:(image:PreviewImage,anchor:HTMLElement)=>{hideHover();if(window.matchMedia?.("(hover: none)").matches)return;hoverTimer.current=setTimeout(()=>{hoverTimer.current=null;if(anchor.isConnected)setHovered({...image,anchor:anchor.getBoundingClientRect()});},200);}}),[hideHover]);
   useEffect(()=>()=>{if(hoverTimer.current)clearTimeout(hoverTimer.current);},[]);
   useEffect(()=>{if(!active)hideHover();},[active,hideHover]);
   useEffect(()=>{if(!hovered)return;window.addEventListener('resize',hideHover);window.addEventListener('scroll',hideHover,true);return()=>{window.removeEventListener('resize',hideHover);window.removeEventListener('scroll',hideHover,true);};},[!!hovered,hideHover]);
@@ -113,14 +115,24 @@ function PreviewProvider({children,active=true,allowLocalFiles=true,onOpen,loadA
     return()=>{observer?.disconnect();window.removeEventListener('resize',measure);window.removeEventListener('scroll',measure,true);};
   },[active,showSide,!!selected]);
   const position=useRef<{node:HTMLElement;top:number;left:number}|null>(null);
-  const open=useCallback((image:Selection)=>{
+  const open=useCallback((image:Selection, trigger?:HTMLElement)=>{
     hideHover();
-    const node=document.activeElement instanceof HTMLElement?document.activeElement.closest<HTMLElement>('.session-chat-scroll'):null;
+    const node=(trigger ?? document.activeElement)?.closest<HTMLElement>('.session-chat-scroll')
+      ?? layout.current?.querySelector<HTMLElement>('.session-chat-scroll');
     position.current=node?{node,top:node.scrollTop,left:node.scrollLeft}:null;
     setViewedPath(null);
     onOpen?.();if(image.kind==='image')setDocked(false);setSelected(image);
   },[onOpen,hideHover]);
-  const actions=useMemo(()=>({allowLocalFiles,loadAttachment,image:(image:PreviewImage)=>open({...image,kind:'image'}),file:(file:ConversationPreviewFile)=>open({...file,kind:'file'}),hover}),[allowLocalFiles,loadAttachment,open,hover]);
+  const actions=useMemo(()=>({allowLocalFiles,loadAttachment,image:(image:PreviewImage, trigger?:HTMLElement)=>{
+    // Only use URLs already resolved by the rendered, authorized message group.
+    const group = trigger?.closest('.conversation-image-grid, .conversation-linked-images, .message-detail-images') ?? trigger?.closest('.conversation-markdown');
+    const entries = Array.from(group?.querySelectorAll<HTMLImageElement>('button:not(:disabled) > img[src]') ?? []);
+    const index = entries.findIndex(entry => trigger?.contains(entry));
+    if (index < 0 || entries.length < 2 || image.load) return open({...image,kind:'image'},trigger);
+    const gallery: PreviewImage[] = entries.map(entry => ({src: entry.src, name: entry.alt || '图片'}));
+    gallery[index] = image;
+    open({...image,kind:'image',gallery,index},trigger);
+  },file:(file:ConversationPreviewFile)=>open({...file,kind:'file'}),hover}),[allowLocalFiles,loadAttachment,open,hover]);
   const close=()=>{setViewedPath(null);setSelected(null);setDocked(false);const saved=position.current;position.current=null;if(saved)requestAnimationFrame(()=>{if(saved.node.isConnected){saved.node.scrollTop=saved.top;saved.node.scrollLeft=saved.left;}});};
   // Keep just the docked selection and split ratio in this conversation.
   // Its reader unmounts while hidden and rechecks access and contents on return.
@@ -132,7 +144,12 @@ function PreviewProvider({children,active=true,allowLocalFiles=true,onOpen,loadA
       {active&&showSide&&selected?.kind==='file'&&<div ref={sidebar} className="conversation-preview-sidebar" style={{width:`${sidebarWidth*100}%`}} aria-hidden="true"/>}
     </div>
     {active&&selected&&(selected.kind==='image'
-      ?<ImagePreview key={selected.src} image={selected} onClose={close}/>
+      ?<ImagePreview key={selected.src + ':' + selected.index} image={selected} onClose={close}
+        index={selected.index} count={selected.gallery?.length} step={delta=>{
+          const {gallery,index=0} = selected;
+          const next = index + delta;
+          if (gallery?.[next]) setSelected({...gallery[next],kind:'image',gallery,index:next});
+        }}/>
       :<ConversationFilePreview key={selected.path} file={selected} onClose={close}
           initialPath={viewedPath} onPathChange={setViewedPath}
           dock={showSide?dock:undefined} canDock={canDock} onDock={()=>setDocked(value=>!value)}/>)}
@@ -162,7 +179,7 @@ const viewportGutter=32; // Dialog leaves 16px on each edge.
 const imageInset=24; // Breathing room around a fitted image.
 const frameSides=18,frameBottom=10; // Dialog border and image body padding.
 
-export function ImagePreview({image,onClose,initiallyMaximized=false}:{image:PreviewImage;onClose:()=>void;initiallyMaximized?:boolean}) {
+export function ImagePreview({image,onClose,initiallyMaximized=false,index=0,count=1,step}:{image:PreviewImage;onClose:()=>void;initiallyMaximized?:boolean;index?:number;count?:number;step?:(delta:number)=>void}) {
   const source=usePreviewImageSource(image);
   const stage=useRef<HTMLDivElement>(null),frame=useRef<HTMLDivElement>(null),[natural,setNatural]=useState({width:0,height:0});
   const [viewport,setViewport]=useState(()=>({width:window.innerWidth,height:window.innerHeight}));
@@ -243,6 +260,18 @@ export function ImagePreview({image,onClose,initiallyMaximized=false}:{image:Pre
     observer.observe(header,{box:'border-box'});
     return ()=>observer.disconnect();
   },[]);
+  const phone = window.matchMedia?.(phoneLayout).matches ?? false;
+  const [screen,setScreen] = useState<{width:number;height:number}>();
+  useLayoutEffect(()=>{
+    const el = stage.current;
+    if (!phone || !el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(()=>{
+      setScreen({width:el.clientWidth, height:el.clientHeight});
+      setZoom(null);
+    });
+    observer.observe(el);
+    return ()=>observer.disconnect();
+  },[phone]);
   const availableWidth=Math.max(1,viewport.width-viewportGutter);
   const availableHeight=Math.max(1,viewport.height-viewportGutter-headerHeight-frameBottom);
   const baseWidth=Math.min(imageDialogWidth,availableWidth);
@@ -250,8 +279,10 @@ export function ImagePreview({image,onClose,initiallyMaximized=false}:{image:Pre
   const fitWithin=(width:number,height:number)=>natural.width&&natural.height
     ? Math.min(Math.max(1,width-frameSides-imageInset)/natural.width,Math.max(1,height-imageInset)/natural.height)
     : 1;
-  const fullFit=fitWithin(availableWidth,availableHeight);
-  const fit=Math.min(1,maximized?fullFit:fitWithin(baseWidth,baseHeight));
+  const fullFit=phone && screen && natural.width && natural.height
+    ? Math.min(screen.width/natural.width,screen.height/natural.height)
+    : fitWithin(availableWidth,availableHeight);
+  const fit=Math.min(1,phone||maximized?fullFit:fitWithin(baseWidth,baseHeight));
   const scale=zoom?.detail?zoom.value:Math.min(zoom?.value??fit,fullFit);
   // The stage hugs the image. A wide dialog frame leaves empty sides around a tall picture.
   const displayedWidth=natural.width?Math.ceil(natural.width*scale):0;
@@ -260,7 +291,15 @@ export function ImagePreview({image,onClose,initiallyMaximized=false}:{image:Pre
   const stageHeight=displayedHeight?Math.min(displayedHeight,availableHeight):undefined;
   const stageScrolls=!!displayedWidth&&(displayedWidth>availableWidth+.5||displayedHeight>availableHeight+.5);
 
+  const gestures = usePhoneImage(stage, phone && !!natural.width && !failed, scale, fit,
+    value=>setZoom(value===fit ? null : {value,detail:true}),
+    delta=>{if(!exporting)step?.(delta);}, ()=>{if(!exporting)onClose();});
   function changeZoom(direction:1|-1) {
+    if (phone) {
+      const value = Math.max(fit, Math.min(4, scale*(direction===1 ? 1.5 : 1/1.5)));
+      setZoom(value===fit ? null : {value,detail:true});
+      return;
+    }
     let value=direction===1?Math.min(4,scale*1.25):Math.max(Math.min(.1,fit),scale/1.25);
     // Stop once at the last whole-image size before entering scrollable detail zoom.
     if(Math.abs(value-fullFit)<1e-9||(scale<fullFit&&value>fullFit)||(scale>fullFit&&value<fullFit))value=fullFit;
@@ -273,6 +312,9 @@ export function ImagePreview({image,onClose,initiallyMaximized=false}:{image:Pre
       !(event.target instanceof Element)||event.target.closest('input,textarea,select,[contenteditable],[role="combobox"],[role="listbox"]')||
       event.target.closest('[role="dialog"]')!==event.currentTarget)return;
     const key=event.key.toLowerCase();
+    if (phone && !exporting && count>1 && (key==='arrowleft'||key==='arrowright')) {
+      event.preventDefault();step?.(key==='arrowleft'?-1:1);return;
+    }
     if(key==='f'&&!event.repeat){event.preventDefault();setMaximized(value=>!value);return;}
     if(!natural.width||failed)return;
     if(key==='+'||key==='=')changeZoom(1);
@@ -286,22 +328,31 @@ export function ImagePreview({image,onClose,initiallyMaximized=false}:{image:Pre
   const exportDisabled=!natural.width||failed||!!exporting;
   const toolbar=(
     <div className="conversation-image-preview-toolbar" role="group" aria-label="图片缩放">
-      <strong title={image.name}>{image.name}</strong>
-      <span>{natural.width?`${natural.width} × ${natural.height}`:'正在加载…'}</span>
-      <button type="button" disabled={!natural.width||scale<=Math.min(.1,fit)} aria-label="缩小图片" aria-keyshortcuts="-" title="缩小图片（-）" onClick={()=>changeZoom(-1)}><Minus size={15}/></button>
+      {!phone && <><strong title={image.name}>{image.name}</strong>
+      <span>{natural.width?`${natural.width} × ${natural.height}`:'正在加载…'}</span></>}
+      <button type="button" disabled={!natural.width||scale<=(phone?fit:Math.min(.1,fit))} aria-label="缩小图片" aria-keyshortcuts="-" title="缩小图片（-）" onClick={()=>changeZoom(-1)}><Minus size={15}/></button>
       <output aria-label="图片缩放比例">{Math.round(scale*100)}%</output>
       <button type="button" disabled={!natural.width||scale>=4} aria-label="放大图片" aria-keyshortcuts="Plus =" title={scale>=fullFit?'继续放大可滚动查看细节（+ 或 =）':'放大图片（+ 或 =）'} onClick={()=>changeZoom(1)}><Plus size={15}/></button>
-      <button type="button" disabled={!natural.width} aria-keyshortcuts="0" title="适应窗口（0）" onClick={()=>setZoom(null)}><Scan size={15}/>适应窗口</button>
+      <button type="button" disabled={!natural.width} aria-keyshortcuts="0" title="适应窗口（0）"
+        onPointerUp={event=>{
+          // A browser may suppress the compatibility click immediately after a pinch.
+          if (event.pointerType==='touch' && event.currentTarget.contains(document.elementFromPoint(event.clientX,event.clientY))) setZoom(null);
+        }} onClick={()=>setZoom(null)}><Scan size={15}/>适应窗口</button>
       <ImageExportFormatPicker formats={formats} value={selectedFormat} disabled={!!exporting} onChange={value=>{setFormat(value);setExportNotice('');setExportError('');}}/>
       <button type="button" aria-label="复制图片" title="按原始尺寸复制" disabled={exportDisabled} onClick={()=>void exportImageTo('copy')}>{exporting==='copy'?<Loader2 size={15} className="animate-spin"/>:<Copy size={15}/>}复制</button>
       <button type="button" aria-label="下载图片" title="按原始尺寸下载" disabled={exportDisabled} onClick={()=>void exportImageTo('download')}>{exporting==='download'?<Loader2 size={15} className="animate-spin"/>:<Download size={15}/>}下载</button>
-      <button type="button" aria-label={`关闭图片预览 · ${image.name}`} disabled={!!exporting} onClick={onClose}><X size={15}/>关闭</button>
+      {!phone && <button type="button" aria-label={`关闭图片预览 · ${image.name}`} disabled={!!exporting} onClick={onClose}><X size={15}/>关闭</button>}
     </div>
   );
   return createPortal(<div className="conversation-image-lightbox" onMouseDown={event=>{if(!exporting&&(event.target===event.currentTarget||event.target===frame.current))onClose();}}>
     <div ref={frame} role="dialog" aria-modal="true" aria-label={`图片预览 · ${image.name}`} tabIndex={-1} onKeyDown={previewKey}
       className={`conversation-image-lightbox-frame${maximized?' maximized':''}`}>
-    <div ref={stage} className="conversation-image-preview-stage" style={stageWidth?{width:stageWidth,height:stageHeight,overflow:stageScrolls?'auto':'hidden'}:undefined} tabIndex={0} aria-label="图片预览区域">
+    {phone && <header className="phone-image-header">
+      <strong className="truncate">{image.name}</strong>
+      {count>1 && <span aria-live="polite">{index+1} / {count}</span>}
+      <button type="button" aria-label={`关闭图片预览 · ${image.name}`} disabled={!!exporting} onClick={onClose}><X size={23}/></button>
+    </header>}
+    <div ref={stage} {...gestures} className="conversation-image-preview-stage" style={!phone && stageWidth?{width:stageWidth,height:stageHeight,overflow:stageScrolls?'auto':'hidden'}:undefined} tabIndex={0} aria-label="图片预览区域">
       {failed||source.failed?<p role="alert">图片加载失败，请关闭后重试。</p>:source.src?<div className="conversation-image-preview-canvas">
         {trace.renderImage({src:source.src,alt:image.name,draggable:false,
           onLoad:event=>setNatural({width:event.currentTarget.naturalWidth,height:event.currentTarget.naturalHeight}),

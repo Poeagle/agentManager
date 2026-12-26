@@ -1,3 +1,4 @@
+import {useTouchPhone} from '../lib/phone-workspace';
 import {ProgramCard} from './ProgramResults';
 import {useProgramMessages} from '../lib/scheduled-tasks';
 import {useConversationArchive} from '../lib/use-conversation-archive';
@@ -90,7 +91,7 @@ import {
 import {
   type ConversationAttachment,
 } from "../lib/conversation-attachments";
-import {ConversationMessageAttachments} from "./ConversationAttachments";
+import {ConversationAttachmentPicker,ConversationMessageAttachments} from "./ConversationAttachments";
 import {useConversationAttachments} from '../lib/use-conversation-attachments';
 import type {DraftAttachment} from '../lib/conversation-attachments';
 import {ConversationBatchResizeHandle} from "./ConversationBatchResizeHandle";
@@ -2331,13 +2332,16 @@ export function SessionConversation({
   const canEditDraft = canWrite && !ended && (!waiting || childAgent) && !sendGuard.blocking;
   const canUploadDraft = canAttach && canWrite && !ended && !sending && !sendGuard.blocking;
   const childSendHint = childAgent ? "请在协调 agent 发送" : undefined;
+  const touchPhone = useTouchPhone();
   const batchMode = composer.mode === 'batch';
   const composerPlaceholder = holding?.kind==="new"&&!holding.target&&canEditDraft
     ? "正在新开会话，可先编辑草稿"
     : childAgent
-    ? (batchMode ? "编辑草稿，Enter 加入批量" : "编辑草稿")
+    ? (batchMode && !touchPhone ? "编辑草稿，Enter 加入批量" : "编辑草稿")
     : waiting
       ? "请先处理上方交互"
+      : touchPhone
+        ? (batchMode ? "输入消息，点上箭头加入批量" : "输入消息")
       : batchMode
         ? "输入消息，Enter 加入批量，Ctrl+Enter 发送（空输入发送待发批次），Shift+Enter 换行"
         : "输入消息，Enter 发送，Shift+Enter 换行";
@@ -3328,7 +3332,7 @@ export function SessionConversation({
                   : () => setSendError("此 Agent 不支持附件")
               }
               onDirectSubmit={canSend?submitWithShortcut:undefined}
-              onSubmit={submitDraft}
+              onSubmit={touchPhone ? undefined : submitDraft}
             />
             {attachments.error && (
               <p role="alert" className="session-chat-error">
@@ -3337,6 +3341,8 @@ export function SessionConversation({
             )}
 
             <div className="session-chat-input-tools">
+              {touchPhone && canAttach && canWrite && !childAgent && <ConversationAttachmentPicker
+                accept="image/*" disabled={!canUploadDraft || !canEditDraft} onFiles={attachments.enqueue} />}
               {!notificationView && <button type="button" className="conversation-mobile-toggle"
                 aria-expanded={composerOptionsOpen} onClick={() => setComposerOptionsOpen(value => !value)}>
                 {batchMode ? '批量发送' : '发送选项'}<ChevronDown size={14} />
@@ -3345,7 +3351,7 @@ export function SessionConversation({
               {(!notificationView||composerOptionsOpen)&&<div id={`notification-composer-options-${session.id}`} className="session-chat-controls-slot conversation-toolbar"><label className="conversation-control-select conversation-composer-mode"><span>模式</span><select aria-label="发送模式" value={composer.mode} disabled={sending||sendGuard.blocking||!!composer.pending} onChange={e=>persistComposer({mode:e.target.value as ComposerState['mode']})}><option value="immediate">立即发送</option><option value="batch">批量发送</option></select><ChevronDown size={12}/></label><div ref={setToolbarTarget}/></div>}
               {!sending && !sendGuard.checking && (childSendHint || batchMode) && (
                 <span className="session-chat-send-hint">
-                  {childSendHint ?? 'Enter 加入批量 · Ctrl+Enter 发送'}
+                  {childSendHint ?? (touchPhone ? '点上箭头暂存消息' : 'Enter 加入批量 · Ctrl+Enter 发送')}
                 </span>
               )}
               <div className="session-chat-send-actions" data-pending={sending||sendGuard.checking||undefined}>

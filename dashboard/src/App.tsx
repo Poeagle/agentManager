@@ -1,3 +1,4 @@
+import {phoneLayout, usePhoneWorkspace, type PhonePanel} from './lib/phone-workspace';
 import {WorkspaceSearch} from './lib/reading-index';
 import { HARNESS_URL_SETTING, harnessModelSelection } from './lib/deepseek-harness';
 import { useWorkspaceSessionList } from './lib/workspace-session-list';
@@ -154,7 +155,6 @@ function ProjectSessionBranch({ projectId, expanded, onHostChange }: {
   return <div ref={setHost} id={`project-session-branch-${projectId}`} className="workspace-session-navigation-host" hidden={!expanded} />;
 }
 
-const phoneLayout = '(max-width: 767px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)';
 
 function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () => void }) {
   const connected = useStreamStore((s) => s.connected);
@@ -175,7 +175,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const [createSessionProjectId, setCreateSessionProjectId] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobile, setMobile] = useState(() => window.matchMedia?.(phoneLayout).matches ?? false);
-  const [mobilePanel, setMobilePanel] = useState<'projects' | 'channels' | 'tools' | null>(null);
+  const [mobilePanel, setMobilePanel] = useState<PhonePanel>(null);
   const mobileProjectsOpen = mobilePanel === 'projects' || mobilePanel === 'channels';
   const mobileToolsOpen = mobilePanel === 'tools';
   const workspaceHeader = useRef<HTMLElement>(null);
@@ -193,21 +193,6 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     phone.addEventListener('change', sync);
     return () => phone.removeEventListener('change', sync);
   }, []);
-  useEffect(() => {
-    // Safari shrinks the visual viewport for its keyboard, even when 100dvh stays unchanged.
-    const viewport = window.visualViewport;
-    if (!mobile || !viewport) return;
-    const root = document.documentElement.style;
-    const update = () => {
-      if (viewport.scale === 1) root.setProperty('--phone-height', viewport.height + 'px');
-    };
-    update();
-    viewport.addEventListener('resize', update);
-    return () => {
-      viewport.removeEventListener('resize', update);
-      root.removeProperty('--phone-height');
-    };
-  }, [mobile]);
   const [globalQuery,searchWorkspace]=useState<string|null>(null);
   useEffect(()=>{
     function shortcut(event:KeyboardEvent){
@@ -249,6 +234,11 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     } catch { /* Local layout preferences are optional. */ }
   }, [authUser.id, projectExpansion]);
   const workspaceLayout = useRef<HTMLDivElement>(null);
+  usePhoneWorkspace(mobile, workspaceLayout, setMobilePanel);
+  function openFromHeader(panel: PhonePanel) {
+    if (workspaceLayout.current) delete workspaceLayout.current.dataset.side;
+    setMobilePanel(panel);
+  }
   const [notificationDetailOpen,setNotificationDetailOpen]=useState(false);
   const [conversationTarget,setConversationTarget]=useState<{sessionId:string;focus:ConversationFocus}|null>(null);
   // Stable so memo(ProjectView) isn't busted by a new function identity each render.
@@ -829,7 +819,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
           {mobile && <div className="workspace-mobile-bar">
             <button ref={mobileToggle} type="button" className="workspace-mobile-project-toggle"
               aria-label="项目导航" aria-description={mobileTitle} aria-expanded={mobileProjectsOpen} aria-controls="workspace-navigation"
-              onClick={() => setMobilePanel(mobileProjectsOpen ? null : 'projects')}>
+              onClick={() => openFromHeader(mobileProjectsOpen ? null : 'projects')}>
               {mobileProjectsOpen ? <><X size={20} />收起</> : <>
                 <span>项目 <ChevronDown size={14} /></span><strong>{mobileTitle}</strong>
               </>}
@@ -838,7 +828,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
               onClick={() => setMobilePanel(null)} />
             {canReadChannels && <button type="button" className="workspace-mobile-channels"
               aria-label="切换 superAgent" aria-expanded={mobilePanel === 'channels'} aria-controls="workspace-navigation"
-              onClick={() => setMobilePanel('channels')}>
+              onClick={() => openFromHeader('channels')}>
               <span>superAgent <ChevronDown size={14} /></span>
               {channelsView && <strong>{activeChannelConversation?.title || activeChannelTab?.name || '选择会话'}</strong>}
             </button>}
@@ -950,7 +940,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
         </div>
       )}
 
-      <div className="workspace-app-layout" ref={workspaceLayout}>
+      <div className="workspace-app-layout" ref={workspaceLayout} data-drawer={mobileProjectsOpen} data-tools={mobileToolsOpen}>
         {mobileProjectsOpen && <button type="button" className="workspace-drawer-backdrop"
           aria-label="返回当前对话" onClick={() => { setMobilePanel(null); mobileToggle.current?.focus(); }} />}
         <aside id="workspace-navigation" className="workspace-navigation" aria-label="工作区导航"
