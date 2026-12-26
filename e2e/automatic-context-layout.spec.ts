@@ -297,7 +297,9 @@ Platform agent identity: {}
     const dialog = page.getByRole('dialog', { name: '系统提示词 · AGENTS.md' });
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 680 });
-      expect((await header.boundingBox())!.height).toBeLessThanOrEqual(30);
+      const contextHeight = (await header.boundingBox())!.height;
+      if (width < 768) expect(contextHeight).toBe(40);
+      else expect(contextHeight).toBeLessThanOrEqual(30);
       const panelBox = (await panel.boundingBox())!;
       expect(panelBox.x).toBeGreaterThanOrEqual(0);
       expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(width);

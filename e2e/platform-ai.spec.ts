@@ -885,15 +885,21 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await page.getByRole('button',{name:'项目导航',exact:true}).click();
   await projects.click();
   await expect(projects).toBeVisible();
-  await expect(pinnedProject).toHaveAttribute('aria-current','page');
+  await expect(pinnedProject).toBeVisible();
   await channels.click();
   await expect(channels).toBeVisible();
   await expect(nav.getByRole('button',{name:'验收企微',exact:true})).toBeVisible();
   await renamedChat.click();
   await expect(sidebar).toBeHidden();
   await expect(channelHeader).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  const more = page.getByRole('button',{name:'工作区工具'});
+  const toolsToggle = workspace.getByRole('button',{name:'对话工具',exact:true});
+  await toolsToggle.click();
+  await more.click();
   await checkToolbar();
+  await more.click();
   await page.screenshot({path:testInfo.outputPath('toolbar-mobile.png')});
+  await toolsToggle.click();
   const mobileScroll = workspace.locator('.session-chat-scroll');
   await expect(mobileScroll).toBeVisible();
   expect(await mobileScroll.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
@@ -910,6 +916,7 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await composer.click();
   await expect(workspace.getByRole('list',{name:'已注入的上下文'})).toBeHidden();
   await expect(composer).toBeFocused();
+  await workspace.getByRole('button',{name:'发送选项',exact:true}).click();
   await engineSelect.selectOption('claude');
   await expect(transferDialog).toBeInViewport({ratio:1});
   await page.screenshot({path:testInfo.outputPath('channel-engine-mobile.png')});
@@ -987,6 +994,7 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await expect(renamedWorkspace.getByRole('combobox',{name:'选择 Engine'})).toHaveValue('codex');
   await nav.getByRole('button',{name:'研发协调',exact:true}).click();
   await page.setViewportSize({width:390,height:844});
+  await manager.getByRole('button',{name:'发送选项',exact:true}).click();
   await expectSharedProvider(manager);
   expect(engine.turns).toHaveLength(1);
   } finally {await engine.close();}
@@ -1111,6 +1119,7 @@ test('composes a timed program with a task-defined JSON result and a rendered AI
       expect(await log.boundingBox()).toEqual(frame);
       await page.keyboard.press('Escape');
     }
+    await chat.getByRole('button',{name:'对话工具',exact:true}).click();
     await chat.getByRole('group',{name:'对话阅读工具'}).getByRole('button',{name:'定时任务',exact:true}).click();
     await page.getByRole('button',{name:'编辑 DolphinDB Manager 版本交付'}).click();
     const edit=page.getByRole('dialog',{name:'编辑定时任务'});
@@ -1236,6 +1245,7 @@ test('manages only the current Channels session schedules from its conversation 
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.reload();
+    await chat.getByRole('button',{name:'对话工具',exact:true}).click();
     await expectToolbarAligned();
     await tools.getByRole('button', { name: '搜索对话', exact: true }).click();
     await expect(page.getByRole('searchbox', { name: '对话关键词' })).toBeVisible();
@@ -1293,6 +1303,7 @@ test('manages only the current Channels session schedules from its conversation 
     const {project} = await projectResponse.json();
     const turns = engine.turns.length;
     await page.reload();
+    await chat.getByRole('button',{name:'对话工具',exact:true}).click();
     await scheduleButton.click();
     await dialog.getByRole('button',{name:'新建定时任务',exact:true}).click();
     const form = page.getByRole('dialog',{name:'新建定时任务'});
@@ -1361,6 +1372,7 @@ test('manages only the current Channels session schedules from its conversation 
       await page.setViewportSize({width,height:800});
       await card.scrollIntoViewIfNeeded();
       expect(await card.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+      if (width === 390) await chat.getByRole('button', {name: '对话工具', exact: true}).click();
       await scheduleButton.click();
       await expect(table.getByText('渠道程序检查')).toBeVisible();
       await expect(table.getByText('每天 09:00、13:30、17:00')).toBeVisible();
@@ -1507,7 +1519,7 @@ test('deletes a platform web agent from the sidebar without deleting its neighbo
     await expect(nav.getByRole('button',{name:'用量',exact:true})).toHaveAttribute('aria-current','page');
     for (const width of [1280,390]) {
       await page.setViewportSize({width,height:844});
-      if (width===390) await page.getByRole('button',{name:'项目导航',exact:true}).click();
+      if (width===390) await page.getByRole('button',{name:'切换 superAgent',exact:true}).click();
       await remove.scrollIntoViewIfNeeded();
       await expect(remove).toBeInViewport();
       await expect(schedule).toBeInViewport();
@@ -1536,7 +1548,7 @@ test('deletes a platform web agent from the sidebar without deleting its neighbo
     await expect(remove).toHaveCount(0);
     await expect(nav.getByRole('button',{name:'保留的工作',exact:true})).toBeVisible();
     await page.reload();
-    await page.getByRole('button',{name:'项目导航',exact:true}).click();
+    await page.getByRole('button',{name:'切换 superAgent',exact:true}).click();
     await expect(nav.getByRole('button',{name:'保留的工作',exact:true})).toBeVisible();
     await expect(remove).toHaveCount(0);
     const ids = (await (await page.request.get(path)).json()).tabs.map((tab:{id:string})=>tab.id);

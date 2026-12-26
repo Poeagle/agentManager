@@ -1152,6 +1152,7 @@ export function ProjectDashboard({ onOpenProject, onOpenSession, onOpenHarness, 
 
   const allProjects = useMemo(() => projectsData?.projects ?? [], [projectsData?.projects]);
   const [searchQuery, setSearchQuery] = useState('');
+  const [allColumns, setAllColumns] = useState(false);
   const [draggingProjectId, setDraggingProjectId] = useState<string | null>(null);
   const [projectDropTargetId, setProjectDropTargetId] = useState<string | null>(null);
   const orderedProjects = useMemo(
@@ -1273,7 +1274,7 @@ export function ProjectDashboard({ onOpenProject, onOpenSession, onOpenHarness, 
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 aria-label="筛选项目" placeholder="筛选项目..."
-                className="w-full pl-9 pr-8 py-1.5 rounded-md text-xs outline-none"
+                className="w-full pl-9 pr-8 py-1.5 rounded-md text-xs max-md:text-base outline-none"
                 style={{
                   background: 'var(--bg-secondary)',
                   color: 'var(--text-primary)',
@@ -1292,6 +1293,10 @@ export function ProjectDashboard({ onOpenProject, onOpenSession, onOpenHarness, 
                 </button>
               )}
             </div>
+            <button type="button" className="workspace-project-columns min-h-10 px-1 text-sm text-[var(--accent)]"
+              aria-pressed={allColumns} onClick={() => setAllColumns(value => !value)}>
+              {allColumns ? '精简列' : '全部列'}
+            </button>
             {canCreateProjects && <button
               onClick={() => setView({ mode: 'add' })}
               className="flex items-center ml-auto gap-1 px-3 py-1.5 rounded-md text-xs font-medium"
@@ -1310,7 +1315,7 @@ export function ProjectDashboard({ onOpenProject, onOpenSession, onOpenHarness, 
             {projectTable.active && <div className="flex items-center gap-3 text-xs" style={{ color: 'var(--text-secondary)' }}>
               <span>{projectTable.rows.length} / {projects.length} 个项目</span><TableActionButton  onClick={projectTable.reset}>清除排序和筛选</TableActionButton>
             </div>}
-            <DataTable label="项目列表" model={projectTable} resetPageKey={searchQuery} minWidth={936} expandable actions columnWidths={['w-[166px]', 'w-[120px]', 'w-[120px]', '', 'w-[164px]', 'w-[128px]']}
+            <DataTable label="项目列表" className={allColumns ? undefined : "workspace-project-directory"} model={projectTable} resetPageKey={searchQuery} minWidth={936} expandable actions columnWidths={['w-[166px]', 'w-[120px]', 'w-[120px]', '', 'w-[164px]', 'w-[128px]']}
               loading={loadingProjects} error={projectsError?.message} onRetry={() => { void queryClient.invalidateQueries({ queryKey: ['projects'] }); }}
               empty={projectTable.rows.length === 0} emptyMessage={searchQuery || projectTable.active ? '没有匹配的项目' : canCreateProjects ? '暂无项目，添加项目目录后即可开始。' : '你目前没有被分配任何项目，请联系管理员。'}>{projectTable.rows.map((project) => {
                   const expanded = expandedProjects.has(project.id);

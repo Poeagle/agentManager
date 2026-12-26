@@ -2,7 +2,8 @@ import {createRef} from 'react';
 import {ReadingPalette} from '../src/components/ReadingDialog';
 import {fireEvent,render,screen} from '@testing-library/react';
 import {describe,expect,it,vi} from 'vitest';
-import {ConversationNavigator,ConversationReadingWorkspace,conversationOutline} from '../src/components/ConversationReadingTools';
+import {conversationOutline} from '../src/lib/reading-index';
+import {ConversationNavigator,ConversationReadingWorkspace} from '../src/components/ConversationReadingTools';
 import type {ConversationMessage} from '../src/lib/api';
 
 describe('conversation reading controls',()=>{

@@ -386,13 +386,13 @@ test('compact workspace preserves readable labels, activity details and keyboard
   const projectDirectoryButton = header.getByRole('button', { name: '项目列表', exact: true });
   const projectDirectory = page.getByRole('table', { name: '项目列表', exact: true });
   await projectsView.click();
-  await expect(projectDirectory).toBeHidden();
+  await expect(projectsView).toHaveAttribute('aria-current', 'page');
   await expect(backupSession).toHaveAttribute('aria-current','true');
   await projectDirectoryButton.click();
   await expect(projectDirectory).toBeVisible();
   await expect(projectDirectoryButton).toHaveAttribute('aria-pressed', 'true');
   await projectsView.click();
-  await expect(projectDirectory).toBeHidden();
+  await expect(projectsView).toHaveAttribute('aria-current', 'page');
   await expect(backupSession).toHaveAttribute('aria-current','true');
 
   await searchToggle.click();
@@ -498,6 +498,7 @@ test('compact workspace preserves readable labels, activity details and keyboard
   }
   await expect(sidebar).toBeHidden();
   await expect(projectTabs).toBeHidden();
+  await header.getByRole('button', { name: '工作区工具' }).click();
   await expect(header.getByLabel('部署服务器资源')).toBeInViewport({ ratio: 1 });
   await expect(header.getByTitle('My account')).toBeInViewport({ ratio: 1 });
   await projectDirectoryButton.click();
@@ -513,19 +514,20 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await expect(mobileProjects).toHaveAttribute('aria-expanded', 'false');
   await mobileProjects.click();
   await projectsView.click();
-  await expect(projectDirectory).toBeHidden();
+  await expect(projectsView).toHaveAttribute('aria-current', 'page');
   await expect(projectTabs.getByRole('button', { name: 'dolphindb_manager', exact: true })).toBeVisible();
   await expect(activeName).toHaveCSS('color', lightProjectColor);
   await expect(activeName).toHaveCSS('font-weight','700');
-  await expect(activeName).toHaveCSS('font-size','13px');
+  await expect(activeName).toHaveCSS('font-size','15px');
   await expect(destination).toBeVisible();
   await expect(workspaceNav).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   await expect(sidebar).toHaveCSS('background-color', 'rgb(255, 255, 255)');
-  await searchToggle.click();
-  await desktopSearch.fill('界面设计');
+  const drawerSearch = projectTabs.getByRole('searchbox', { name: '搜索项目和 agent' });
+  await drawerSearch.fill('界面设计');
   await expect(sessionRows).toHaveCount(1);
-  await projectTabs.getByRole('button', { name: '关闭 agent 搜索' }).click();
-  await expect(desktopSearch).toBeHidden();
+  await drawerSearch.press('Escape');
+  await expect(drawerSearch).toHaveValue('');
+  await expect(mobileProjects).toHaveAttribute('aria-expanded', 'true');
   await expectAgentOrder(destination.locator('..'));
   await page.screenshot({path:testInfo.outputPath('compact-workspace-mobile.png')});
   await destination.click();
@@ -931,4 +933,150 @@ test('shows only running and idle Codex native agents in the sidebar', async ({p
   await parent.getByRole('button', {name: '展开 开发 的子会话'}).click();
   await expect(nested).toBeVisible();
   await expect(child).toHaveCount(0);
+});
+
+test.describe('mobile workspace', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+  test('switches projects, agents and superAgent by touch', async ({ page }, info) => {
+    const status = await (await page.request.get('/api/auth/status')).json();
+    const login = await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+      data: { username: 'e2e-admin', password: 'test-password' },
+    });
+    const { user } = await login.json();
+    await page.request.put('/api/settings', { data: { settings: { statusline_prompted: 'true', app_theme: 'light' } } });
+    const root = join(process.cwd(), '.test-data', 'e2e');
+    const Database = createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
+    const db = new Database(join(root, 'agentmanager.db'));
+    const projectTabs = [];
+    try {
+      const insert = db.prepare(`INSERT INTO sessions
+        (id,project_id,task,status,mode,cli_type,created_by_user_id,created_at,updated_at,completed_at)
+        VALUES (?,?,?, 'completed','session',?,?,datetime('now'),datetime('now'),datetime('now'))`);
+      for (const name of ['研发工作台', '数据平台与服务监控']) {
+        const path = join(root, 'mobile', name);
+        mkdirSync(path, { recursive: true });
+        const { project } = await (await page.request.post('/api/projects', { data: { name, path } })).json();
+        projectTabs.push({ projectId: project.id, projectName: name });
+        const terminalInstances = ['版本计划', '日志分析', '数据质量检查与可用性评估'].map((label, index) => {
+          const id = project.id + '-' + index;
+          insert.run(id, project.id, label, index === 1 ? 'claude' : 'codex', user.id);
+          return { id, label, customLabel: label };
+        });
+        await page.request.put('/api/user-state/project%3A' + project.id, { data: { value: {
+          activeMode: 'terminal', terminalInstances, activeTerminalId: terminalInstances[0].id, explorerInstances: [],
+        } } });
+      }
+    } finally { db.close(); }
+    await page.request.put('/api/user-state/app', { data: { value: {
+      projectTabs, activeTab: 'project-' + projectTabs[0].projectId,
+    } } });
+    const channel = await page.request.post('/api/platform-ai/channel-tabs', { data: { name: '日常协作' } });
+    expect(channel.ok()).toBeTruthy();
+    await page.context().clearCookies();
+    await page.goto('/');
+    const username = page.getByRole('textbox', {name: '用户名'});
+    await expect(username).toBeInViewport({ratio: 1});
+    await expect(username).not.toBeFocused();
+    await expect(username).toHaveCSS('font-size', '16px');
+    const submit = page.getByRole('button', {name: '登录', exact: true});
+    await expect(submit).toBeInViewport({ratio: 1});
+    await page.screenshot({path:info.outputPath('phone-login.png')});
+    await username.fill('e2e-admin');
+    await page.getByLabel('密码', {exact: true}).fill('test-password');
+    await submit.tap();
+    const header = page.locator('.workspace-header');
+    const projects = header.getByRole('button', { name: '项目导航', exact: true });
+    const agents = header.getByRole('button', { name: '切换 agent', exact: true });
+    const nav = page.getByRole('navigation', { name: '项目导航' });
+    await expect(agents).toBeVisible();
+    const more = header.getByRole('button', { name: '工作区工具' });
+    const superAgent = header.getByRole('button', { name: '切换 superAgent' });
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const button of [projects, agents, superAgent, more]) {
+        await expect(button).toBeInViewport({ratio:1});
+        expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      }
+      expect(await header.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+    }
+    await more.tap();
+    await expect(header.getByTitle('My account')).toBeInViewport({ratio:1});
+    await page.screenshot({ path: info.outputPath('tools.png') });
+    await more.tap();
+    await projects.tap();
+    await expect(nav).toBeVisible();
+    await page.screenshot({ path: info.outputPath('navigation.png') });
+    expect((await nav.boundingBox())!.height).toBeGreaterThan(700);
+    const manifestLink = page.locator('link[rel=manifest]');
+    const manifest = await (await page.request.get((await manifestLink.getAttribute('href'))!)).json();
+    expect(manifest).toMatchObject({display: 'standalone', start_url: '/', name: 'Agents'});
+    const icon = await page.request.get((await page.locator('link[rel=apple-touch-icon]').getAttribute('href'))!);
+    expect(icon.headers()['content-type']).toContain('image/png');
+    expect((await icon.body()).readUInt32BE(16)).toBe(1024);
+    const account = nav.getByRole('button', {name: '我的账号'});
+    await expect(account).toBeInViewport({ratio: 1});
+    const accountBounds = (await account.boundingBox())!;
+    expect(accountBounds.y + accountBounds.height).toBeGreaterThanOrEqual(843);
+    const search = nav.getByRole('searchbox', {name: '搜索项目和 agent'});
+    await expect(search).not.toBeFocused();
+    await search.fill('数据平台');
+    await expect(nav.getByRole('button',{name: '研发工作台',exact:true})).toBeHidden();
+    await expect(nav.locator('[data-session-id="' + projectTabs[1].projectId + '-1"]')).toBeVisible();
+    await search.fill('日志分析');
+    await expect(nav.locator('[data-search-match=true]')).toHaveCount(2);
+    await search.fill('');
+    const backdrop = page.getByRole('button',{name:'返回当前对话'});
+    expect((await backdrop.boundingBox())!.width).toBeGreaterThanOrEqual(44);
+    await backdrop.tap({timeout: 5000});
+    await expect(nav).toBeHidden();
+    await projects.tap();
+    await nav.getByRole('button', { name: projectTabs[1].projectName, exact: true }).tap();
+    await expect(nav).toBeHidden();
+    await expect(projects).toContainText(projectTabs[1].projectName);
+    await agents.tap();
+    const dialog = page.getByRole('dialog', { name: '切换 agent' });
+    await expect(dialog.getByRole('searchbox')).not.toBeFocused();
+    await page.screenshot({ path: info.outputPath('switcher.png') });
+    await dialog.getByRole('button', { name: '日志分析', exact: true }).tap();
+    await expect(agents).toContainText('日志分析');
+    await superAgent.tap();
+    const channels = page.getByRole('navigation', { name: '渠道导航' });
+    const channelRow = channels.getByRole('button', { name: '日常协作', exact: true });
+    await expect(channelRow).toBeVisible();
+    await page.screenshot({ path: info.outputPath('channels.png') });
+    await channelRow.tap();
+    await expect(channels).toBeHidden();
+    await expect(page.getByRole('region', { name: '日常协作 渠道工作区' })).toBeVisible();
+    await projects.tap();
+    await nav.locator('[data-session-id="' + projectTabs[0].projectId + '-0"] .workspace-tab-button').tap();
+    await expect(projects).toContainText('研发工作台');
+    await expect(agents).toContainText('版本计划');
+    await page.setViewportSize({width:844,height:390});
+    await projects.tap();
+    await expect(nav.getByRole('button', {name: '我的账号'})).toBeInViewport({ratio:1});
+    await page.screenshot({path:info.outputPath('landscape.png')});
+    await projects.tap();
+    await page.setViewportSize({width:320, height:640});
+    await projects.tap();
+    await header.getByRole('button', {name:'项目列表',exact:true}).tap();
+    const directory = page.getByRole('table',{name:'项目列表',exact:true});
+    await page.getByRole('textbox',{name:'筛选项目'}).fill('数据平台与服务监控');
+    const project = directory.getByRole('button',{name:projectTabs[1].projectName,exact:true});
+    await expect(project).toBeVisible();
+    await page.screenshot({path:info.outputPath('directory.png')});
+    expect(await directory.evaluate(table => table.clientWidth)).toBeLessThanOrEqual(320);
+    await expect(directory.getByRole('button',{name:'打开项目 ' + projectTabs[1].projectName})).toBeInViewport({ratio:1});
+    await page.setViewportSize({width:844, height:390});
+    await expect(page.getByRole('button', {name:'全部列'})).toBeInViewport({ratio:1});
+    await page.getByRole('button',{name:'全部列'}).tap();
+    await expect(directory.getByRole('button',{name:'描述排序'})).toBeVisible();
+    await page.getByRole('button',{name:'精简列'}).tap();
+    await page.setViewportSize({width:320, height:640});
+    await page.getByRole('button',{name:'全部列'}).tap();
+    await expect(directory.getByRole('button',{name:'描述排序'})).toBeVisible();
+    await page.getByRole('button',{name:'精简列'}).tap();
+    await project.tap();
+    await expect(agents).toContainText('日志分析');
+  });
 });

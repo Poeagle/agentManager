@@ -76,7 +76,7 @@ function AuthForm({ mode, onSuccess }: { mode: 'setup' | 'login'; onSuccess: () 
   };
 
   return (
-    <div className="h-screen flex items-center justify-center px-4" style={{ background: 'var(--bg-secondary)' }}>
+    <div className="workspace-login h-screen flex items-center justify-center px-4" style={{ background: 'var(--bg-secondary)' }}>
       <form
         onSubmit={submit}
         className="w-full max-w-sm rounded-3xl p-8 shadow-lg flex flex-col gap-4"
@@ -94,7 +94,8 @@ function AuthForm({ mode, onSuccess }: { mode: 'setup' | 'login'; onSuccess: () 
         <label className="flex flex-col gap-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
           用户名
           <input
-            autoFocus
+            autoFocus={!window.matchMedia?.('(pointer: coarse)').matches}
+            autoCapitalize="none"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             autoComplete="username"

@@ -1,30 +1,11 @@
 import { ReadingToolButton } from './ReadingToolButton';
-import {readableText} from '../lib/reading-index';
+import {conversationOutline,type ConversationOutlineItem} from '../lib/reading-index';
 import {ReadingDialog,type ReadingScope,type ReadingPanel} from './ReadingDialog';
-import {memo,useEffect,useId,useMemo,useRef,useState,type RefObject,type ReactNode} from 'react';
+import {memo,useEffect,useId,useLayoutEffect,useMemo,useRef,useState,type RefObject,type ReactNode} from 'react';
 import {WorkTracking} from './WorkTracking';
-import {ListChecks,ChevronUp,FolderOpen,ListTree,Search} from 'lucide-react';
+import {ListChecks,ChevronDown,ChevronUp,FolderOpen,ListTree,Search} from 'lucide-react';
 
 import type {ConversationMessage} from '../lib/api';
-
-export interface ConversationOutlineItem {id:string;prompt:string;question:string;response:string;answers:string[];streaming:boolean}
-function excerpt(text:string,limit:number) {return text.slice(0,limit*3).replace(/\[([^\]]+)\]\([^)]*\)/g,'$1').replace(/[*_#>`~]/g,'').replace(/\s+/g,' ').trim().slice(0,limit);}
-export function conversationOutline(messages:ConversationMessage[]):ConversationOutlineItem[] {
-  const items:ConversationOutlineItem[]=[];
-  for(const message of messages) {
-    if(message.presentation||message.queued)continue;
-    if(message.role==='user'){
-      const text=readableText(message);if(!text)continue;
-      items.push({id:message.id,prompt:excerpt(text,140)||'未命名提问',question:text.slice(0,4000)||'附件提问',response:'',answers:[],streaming:false});
-    }
-    else {
-      if(!items.length)items.push({id:message.id,prompt:'较早的回复',question:'',response:'',answers:[],streaming:false});
-      const item=items[items.length-1];item.answers.push(message.id);item.streaming ||= !!message.streaming;
-      if(message.text.trim())item.response=excerpt(message.text,200);
-    }
-  }
-  return items;
-}
 
 function conversationNode(area: HTMLElement | null, id: string) {
   return [...(area?.querySelectorAll<HTMLElement>('[data-chat-message-id]') ?? [])]
@@ -54,14 +35,16 @@ export function ConversationReadingWorkspace({ scope,enabled, active, messages, 
 }) {
   const [panel, setPanel] = useState<ReadingPanel | null>(null);
   const [tracking,setTracking]=useState<string>();
-  useEffect(()=>{setTracking(undefined);},[scope?.id,active,enabled]);
+  if (tracking !== undefined && (!active || !enabled || tracking !== scope?.id)) setTracking(undefined);
+  if (panel && (!active || !enabled)) setPanel(null);
   const controls=useRef<HTMLDivElement>(null);
   const [revision,refresh]=useState(0);
   const state=useRef({hasMore,loadingOlder,onLoadOlder});
-  state.current={hasMore,loadingOlder,onLoadOlder};
+  useLayoutEffect(() => {
+    state.current = {hasMore, loadingOlder, onLoadOlder};
+  }, [hasMore, loadingOlder, onLoadOlder]);
   const current=useRef(0);
   useEffect(()=>{
-    if(!active||!enabled)setPanel(null);
     const root=scroll.current;
     if(!active||!enabled||!root||!panel)return;
     const observer=new MutationObserver(()=>refresh(v=>v+1));
@@ -99,7 +82,16 @@ export function ConversationReadingWorkspace({ scope,enabled, active, messages, 
     }
     return false;
   }
-  const toolbar = (enabled || actions || usage || context) && <div className="conversation-reading-toolbar">
+  const [mobileSection, setMobileSection] = useState<'tools' | 'usage'>();
+  const toolbar = (enabled || actions || usage || context) && <div className="conversation-reading-toolbar" data-section={mobileSection}>
+      {(enabled || actions) && <button type="button" className="conversation-mobile-toggle"
+        aria-expanded={mobileSection === 'tools'} onClick={() => setMobileSection(mobileSection === 'tools' ? undefined : 'tools')}>
+        对话工具<ChevronDown size={14} />
+      </button>}
+      {usage && <button type="button" className="conversation-mobile-toggle"
+        aria-expanded={mobileSection === 'usage'} onClick={() => setMobileSection(mobileSection === 'usage' ? undefined : 'usage')}>
+        账号用量<ChevronDown size={14} />
+      </button>}
       {(enabled || actions) && <div ref={controls} className="conversation-reading-actions" role="group" aria-label="对话阅读工具">
         {enabled && (Object.keys(readingPanels) as ReadingPanel[]).map(kind => {
           const { action, icon: Icon } = readingPanels[kind];

@@ -92,6 +92,10 @@ test('daily use groups in a centered dialog and updates from another project', a
   await page.goto('/');
   const chat = page.getByRole('region',{name:'会话对话'}).filter({visible:true});
   const checkAccountOrder = async (scope: Locator) => {
+    if (page.viewportSize()!.width === 390) {
+      await scope.getByRole('button', {name:'账号用量',exact:true}).click();
+      await scope.getByRole('button', {name:'发送选项',exact:true}).click();
+    }
     const tools = scope.locator('.session-chat-input-tools');
     const account = scope.locator('.conversation-reading-toolbar .conversation-active-account');
     await expect(tools.locator('.conversation-active-account')).toHaveCount(0);
@@ -107,8 +111,9 @@ test('daily use groups in a centered dialog and updates from another project', a
     const label = (await account.boundingBox())!;
     const context = (await scope.locator('.session-chat-context-panel > summary').boundingBox())!;
     expect(label.y + label.height).toBeLessThan(actions.y);
-    expect(label.height).toBeLessThanOrEqual(16);
-    expect(label.x + label.width).toBeLessThanOrEqual(context.x);
+    expect((await account.locator('time').boundingBox())!.height).toBeLessThanOrEqual(16);
+    if (page.viewportSize()!.width < 768) expect(context.y + context.height).toBeLessThanOrEqual(label.y);
+    else expect(label.x + label.width).toBeLessThanOrEqual(context.x);
     if ((page.viewportSize()?.width ?? 0) >= 1500) {
       const bar = (await scope.locator('.conversation-reading-toolbar').boundingBox())!;
       expect(label.x).toBeGreaterThan(bar.x + bar.width / 2);
@@ -426,6 +431,7 @@ test('Claude wallet follows the bound session in Projects and Channels', async (
     const account = scope.locator('.conversation-reading-toolbar .conversation-active-account');
     for (const width of [1600,390,320]) {
       await page.setViewportSize({width,height:900});
+      if (width === 390) await scope.getByRole('button',{name:'账号用量',exact:true}).click();
       await expect(account.getByText('Gateway')).toBeVisible();
       await expect(account.getByText('(余额 8.11)')).toBeInViewport({ratio:1});
       await expect(account.locator('time')).toHaveText('11-09 08:00:00');
@@ -558,6 +564,7 @@ test('verified superAgent usage drills down by channel without double counting',
   await expect(table.getByRole('rowheader', {name:native.name, exact:true})).toHaveCount(1);
   await page.setViewportSize({width:390,height:844});
   await page.reload();
+  await page.getByRole('button',{name:'账号用量',exact:true}).click();
   await open();
   await dialog.getByRole('button',{name:'按项目'}).click();
   await table.getByRole('button',{name:'展开 superAgent',exact:true}).click();
@@ -677,6 +684,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
     const account = bar.locator('.conversation-active-account');
     for (const width of [1600,390,320]) {
       await page.setViewportSize({width,height:900});
+      if (width === 390) await scope.getByRole('button',{name:'账号用量',exact:true}).click();
       await expect(account.getByText('(92%)')).toBeInViewport({ratio:1});
       await expect(account.getByText('58599.94 Credits')).toBeInViewport({ratio:1});
       await expect(account.locator('time')).toHaveText('12-26 18:31:07');
@@ -696,6 +704,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
   await check(channel,'channels');
   balance = '0';
   await page.reload();
+  await channel.getByRole('button',{name:'账号用量',exact:true}).click();
   await expect(channel.locator('.conversation-active-account')).toContainText('(92%)');
   await expect(channel.locator('.conversation-active-account')).not.toContainText('Credits');
 });

@@ -1,0 +1,13 @@
+{
+  "id": "/",
+  "name": "Agents",
+  "short_name": "Agents",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "icons": [
+    { "src": "/agents-touch.png", "sizes": "1024x1024", "type": "image/png" }
+  ]
+}

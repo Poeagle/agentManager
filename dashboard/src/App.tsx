@@ -9,7 +9,7 @@ import { api, type AuthUser, type Session } from './lib/api';
 import { AuthGate } from './components/AuthGate';
 import { cleanupProjectStorage } from './lib/project-view-storage';
 import { confirmDiscardProject } from './lib/unsaved-files';
-import { X, LayoutGrid, ArrowUpCircle, Plus, Clock, Loader2, FolderOpen, PanelLeftClose, PanelLeftOpen, ChevronRight, UserRound, Radio, Monitor, Search } from 'lucide-react';
+import { X, LayoutGrid, ArrowUpCircle, Plus, Clock, Loader2, FolderOpen, PanelLeftClose, PanelLeftOpen, ChevronDown, Ellipsis, ChevronRight, UserRound, Radio, Monitor, Search } from 'lucide-react';
 import { workspaceTools, workspaceToolFor, type WorkspaceTool } from './lib/workspace-tools';
 import { droppedFiles, isFileDrag, type FileUploadRequest } from './lib/file-upload';
 import { featureAllowed, hasPermission, usePermissions } from './lib/permissions';
@@ -154,6 +154,8 @@ function ProjectSessionBranch({ projectId, expanded, onHostChange }: {
   return <div ref={setHost} id={`project-session-branch-${projectId}`} className="workspace-session-navigation-host" hidden={!expanded} />;
 }
 
+const phoneLayout = '(max-width: 767px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)';
+
 function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () => void }) {
   const connected = useStreamStore((s) => s.connected);
   const [savedState] = useState(() => loadAppState(authUser.id));
@@ -172,7 +174,40 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const [focusSessionId, setFocusSessionId] = useState<string | null>(null);
   const [createSessionProjectId, setCreateSessionProjectId] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [mobileProjectsOpen, setMobileProjectsOpen] = useState(false);
+  const [mobile, setMobile] = useState(() => window.matchMedia?.(phoneLayout).matches ?? false);
+  const [mobilePanel, setMobilePanel] = useState<'projects' | 'channels' | 'tools' | null>(null);
+  const mobileProjectsOpen = mobilePanel === 'projects' || mobilePanel === 'channels';
+  const mobileToolsOpen = mobilePanel === 'tools';
+  const workspaceHeader = useRef<HTMLElement>(null);
+  const mobileToggle = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const phone = window.matchMedia?.(phoneLayout);
+    if (!phone) return;
+    const sync = () => {
+      setMobile(phone.matches);
+      setAgentSearch(null);
+      // A provider dialog restores focus to its trigger, including after rotation.
+      const openDialog = workspaceHeader.current?.querySelector('.workspace-header-providers [aria-expanded="true"]');
+      setMobilePanel(phone.matches && openDialog ? 'tools' : null);
+    };
+    phone.addEventListener('change', sync);
+    return () => phone.removeEventListener('change', sync);
+  }, []);
+  useEffect(() => {
+    // Safari shrinks the visual viewport for its keyboard, even when 100dvh stays unchanged.
+    const viewport = window.visualViewport;
+    if (!mobile || !viewport) return;
+    const root = document.documentElement.style;
+    const update = () => {
+      if (viewport.scale === 1) root.setProperty('--phone-height', viewport.height + 'px');
+    };
+    update();
+    viewport.addEventListener('resize', update);
+    return () => {
+      viewport.removeEventListener('resize', update);
+      root.removeProperty('--phone-height');
+    };
+  }, [mobile]);
   const [globalQuery,searchWorkspace]=useState<string|null>(null);
   useEffect(()=>{
     function shortcut(event:KeyboardEvent){
@@ -325,8 +360,15 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const [channelConversationIds, setChannelConversationIds] = useState<Map<string, string>>(() => new Map());
   const lastChannelTabId = useRef<string | undefined>(undefined);
   const channelsView = isChannelWorkspace(activeTabState) && (permissionsQuery.isPending || canReadChannels);
-  const searchOpen = !channelsView && agentSearch !== null && projectTabs.length > 0;
-  const agentFilter = searchOpen ? agentSearch.trim().toLocaleLowerCase() : '';
+  // Browsing either list on a phone must preserve the current conversation until a row is picked.
+  const channelNavigation = mobileProjectsOpen ? mobilePanel === 'channels' && canReadChannels : channelsView;
+  const phoneSearch = mobilePanel === 'projects';
+  const searchOpen = !channelNavigation && (phoneSearch || (!mobile && agentSearch !== null && projectTabs.length > 0));
+  const agentFilter = searchOpen ? agentSearch?.trim().toLocaleLowerCase() ?? '' : '';
+  const projectMatch = (tab: ProjectTab) => phoneSearch && !!agentFilter &&
+    [tab.projectName, tab.customName].some(name => name?.toLocaleLowerCase().includes(agentFilter));
+  const otherMatches = phoneSearch && agentFilter ? projects.filter(project =>
+    project.name.toLocaleLowerCase().includes(agentFilter) && !projectTabs.some(tab => tab.projectId === project.id)) : [];
   const activeChannelTab = channelsView && canReadChannels
     ? channelTabs.data?.tabs.find(tab => channelWorkspaceTab(tab.id) === activeTabState) ?? channelTabs.data?.tabs[0]
     : undefined;
@@ -346,7 +388,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     (canWriteChannels && (!!activeChannelConversation || !activeChannelTab.channel_id || activeChannelTab.kind === 'wecom_webhook'))
     || (canManageChannel(activeChannelTab) && !!activeChannelConversation?.binding_id)
   );
-  const channelSettingsMode = channelsView && channelEditor?.kind !== 'directory' ? channelEditor?.kind : undefined;
+  const channelSettingsMode = channelNavigation && channelEditor?.kind !== 'directory' ? channelEditor?.kind : undefined;
   const showChannelSettings = channelSettingsMode && (
     (channelSettingsMode === 'add' && !!addChannelDirectory && canAddChannel(addChannelDirectory))
     || (channelSettingsMode === 'bot' && !!editChannelTab?.channel_id && (canWriteChannels || canManageChannel(editChannelTab)))
@@ -370,6 +412,9 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   }, [activeChannelTab]);
   const activeProjectId = activeTab.startsWith('project-') ? activeTab.slice('project-'.length) : null;
   const showProjectDirectory = activeTab === PROJECT_DIRECTORY_VIEW;
+  const currentProject = projectTabs.find(tab => tab.projectId === activeProjectId);
+  const mobileTitle = currentProject?.customName?.trim() || currentProject?.projectName ||
+    availableTools.find(tool => tool.id === activeTool)?.title || (showProjectDirectory ? '项目列表' : '选择项目');
   const fileTool = activeTool === 'explorer' || activeTool === 'git' ? activeTool : undefined;
   const toolProject = ownedProjects.find(project => project.id === toolProjectId)
     ?? ownedProjects.find(project => project.id === lastProject?.projectId) ?? ownedProjects[0];
@@ -503,7 +548,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     setActiveTab(channelWorkspaceTab(id));
     setChannelEditor(null);
     setPlatformSection(null);
-    setMobileProjectsOpen(false);
+    setMobilePanel(null);
   }, []);
   async function renameChannel(tabId: string, name: string, chatId?: string) {
     await platformAiApi.saveChannelTab(chatId ? {conversation:{id:chatId, title:name}} : {name}, tabId);
@@ -542,6 +587,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
 
   function showChannels() {
     setAgentSearch(null);
+    if (mobileProjectsOpen) { setMobilePanel('channels'); return; }
     if (!channelsView) {
       const last = channelTabs.data?.tabs.find(tab => tab.id === lastChannelTabId.current);
       setActiveTab(last ? channelWorkspaceTab(last.id) : CHANNELS_VIEW);
@@ -550,6 +596,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   }
 
   function showProjects() {
+    if (mobileProjectsOpen) { setMobilePanel('projects'); return; }
     setActiveTab(activeProjectId ? activeTab : lastProjectTab);
     setChannelEditor(null);
     setPlatformSection(null);
@@ -559,7 +606,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     setActiveTab(PROJECT_DIRECTORY_VIEW);
     setChannelEditor(null);
     setPlatformSection(null);
-    setMobileProjectsOpen(false);
+    setMobilePanel(null);
   }
 
   function openWorkspaceTool(tool: WorkspaceTool) {
@@ -568,7 +615,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     setActiveTab(`tool-${tool}`);
     setChannelEditor(null);
     setPlatformSection(null);
-    setMobileProjectsOpen(false);
+    setMobilePanel(null);
   }
   function revealFileTree(projectId: string) {
     setFileTreeReveal(current => ({ projectId, key: (current?.key ?? 0) + 1 }));
@@ -576,7 +623,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const openWorkspaceFiles = useCallback((projectId: string) => {
     setToolProjectId(projectId);
     setActiveTab('tool-explorer');
-    setMobileProjectsOpen(false);
+    setMobilePanel(null);
   }, []);
   const activateProject = useCallback((projectId: string) => {
     setAgentSearch(null);
@@ -584,7 +631,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     setActiveTab(`project-${projectId}`);
     setChannelEditor(null);
     setPlatformSection(null);
-    setMobileProjectsOpen(false);
+    setMobilePanel(null);
   }, []);
 
   const activateSearchResult = useCallback((projectId: string) => {
@@ -758,30 +805,55 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     void queryClient.invalidateQueries({ queryKey: ['sessions'] });
   }
 
+  function dismissMobilePanel(event: React.KeyboardEvent) {
+    if (event.key !== 'Escape' || event.defaultPrevented || !mobilePanel ||
+        !event.currentTarget.contains(event.target as Node)) return;
+    event.preventDefault();
+    setMobilePanel(null);
+    mobileToggle.current?.focus();
+  }
+
   return (
-    <WorkspaceSearch.Provider value={searchWorkspace}><div className="h-screen flex flex-col" style={{ background: 'var(--bg-primary)' }}>
+    <WorkspaceSearch.Provider value={searchWorkspace}><div className="workspace-root h-dvh flex flex-col" style={{ background: 'var(--bg-primary)' }}>
       {/* Header */}
       <header
         className="workspace-header flex items-center shrink-0"
+        ref={workspaceHeader}
+        data-mobile-panel={mobilePanel}
+        onKeyDown={dismissMobilePanel}
       >
         <div className="workspace-header-primary">
           <h1 className="workspace-brand shrink-0 font-bold" aria-label="Agents">
             <span>Agent</span><span>s</span>
           </h1>
-          <button type="button" className="workspace-subtab-action workspace-mobile-project-toggle"
-            aria-label="项目导航" aria-expanded={mobileProjectsOpen} aria-controls="workspace-navigation"
-            title={mobileProjectsOpen ? '收起侧栏' : '展开侧栏'}
-            onClick={() => setMobileProjectsOpen(open => !open)}>
-            {mobileProjectsOpen ? <PanelLeftClose size={16} aria-hidden="true" /> : <PanelLeftOpen size={16} aria-hidden="true" />}
-          </button>
+          {mobile && <div className="workspace-mobile-bar">
+            <button ref={mobileToggle} type="button" className="workspace-mobile-project-toggle"
+              aria-label="项目导航" aria-description={mobileTitle} aria-expanded={mobileProjectsOpen} aria-controls="workspace-navigation"
+              onClick={() => setMobilePanel(mobileProjectsOpen ? null : 'projects')}>
+              {mobileProjectsOpen ? <><X size={20} />收起</> : <>
+                <span>项目 <ChevronDown size={14} /></span><strong>{mobileTitle}</strong>
+              </>}
+            </button>
+            <div ref={setSessionSwitcherHost} className="workspace-compact-session-host"
+              onClick={() => setMobilePanel(null)} />
+            {canReadChannels && <button type="button" className="workspace-mobile-channels"
+              aria-label="切换 superAgent" aria-expanded={mobilePanel === 'channels'} aria-controls="workspace-navigation"
+              onClick={() => setMobilePanel('channels')}>
+              <span>superAgent <ChevronDown size={14} /></span>
+              {channelsView && <strong>{activeChannelConversation?.title || activeChannelTab?.name || '选择会话'}</strong>}
+            </button>}
+            <button type="button" className="workspace-mobile-more" aria-label="工作区工具"
+              aria-expanded={mobileToolsOpen} onClick={() => setMobilePanel(mobileToolsOpen ? null : 'tools')}>
+              {mobileToolsOpen ? <X size={22} /> : <Ellipsis size={22} />}
+            </button>
+          </div>}
           <button type="button" className="workspace-subtab-action workspace-project-directory-button"
             aria-label="项目列表" aria-pressed={showProjectDirectory} title="项目列表" onClick={openProjectDirectory}>
             <FolderOpen size={16} aria-hidden="true" />
           </button>
-          <button className="workspace-subtab-action" type="button" title="全局搜索 (⌘ / Ctrl + K)" aria-label="全局搜索" aria-keyshortcuts="Meta+k Control+k" onClick={()=>searchWorkspace('')}>
+          <button className="workspace-subtab-action" type="button" title="全局搜索 (⌘ / Ctrl + K)" aria-label="全局搜索" aria-keyshortcuts="Meta+k Control+k" onClick={()=>{setMobilePanel(null);searchWorkspace('');}}>
             <Search size={16} aria-hidden/>
           </button>
-          <div ref={setSessionSwitcherHost} className="workspace-compact-session-host" />
           <div className="workspace-header-project-tools">
             <div className="workspace-project-toolbar">
               <div role="toolbar" aria-label="项目工具栏" className="workspace-project-tools">
@@ -807,7 +879,10 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                   } : undefined}
                   onClick={() => openWorkspaceTool(id)}><Icon size={16} aria-hidden="true" /></button>)}
               </div>
-              <div ref={setProjectToolbarHost} className="workspace-session-tools-host" />
+              <div ref={setProjectToolbarHost} className="workspace-session-tools-host"
+                onClick={event => {
+                  if ((event.target as Element).closest('.session-pane-switch > button[aria-pressed]')) setMobilePanel(null);
+                }} />
             </div>
           </div>
         </div>
@@ -819,7 +894,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
           {hasPermission(permissionsQuery.data, 'monitor') && <ServerResourceIndicator />}
           <div className="workspace-account">
             <button
-              onClick={() => setPlatformSection('account')}
+              onClick={() => { setMobilePanel(null); setPlatformSection('account'); }}
               className="workspace-header-button workspace-header-chip border font-medium transition-colors hover:opacity-80"
               style={{ color: 'var(--text-primary)', borderColor: 'var(--border)' }}
               title="My account"
@@ -876,39 +951,41 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
       )}
 
       <div className="workspace-app-layout" ref={workspaceLayout}>
+        {mobileProjectsOpen && <button type="button" className="workspace-drawer-backdrop"
+          aria-label="返回当前对话" onClick={() => { setMobilePanel(null); mobileToggle.current?.focus(); }} />}
         <aside id="workspace-navigation" className="workspace-navigation" aria-label="工作区导航"
-          data-collapsed={sidebarCollapsed} data-mobile-open={mobileProjectsOpen}>
+          onKeyDown={dismissMobilePanel} data-collapsed={sidebarCollapsed} data-mobile-open={mobileProjectsOpen}>
           <button type="button" className="workspace-subtab-action workspace-sidebar-toggle"
             aria-expanded={!sidebarCollapsed} aria-controls="workspace-navigation-content"
             aria-label={sidebarCollapsed ? '展开侧栏' : '收起侧栏'} title={sidebarCollapsed ? '展开侧栏' : '收起侧栏'}
             onClick={() => setSidebarCollapsed(collapsed => !collapsed)}>
             {sidebarCollapsed ? <PanelLeftOpen size={16} aria-hidden="true" /> : <PanelLeftClose size={16} aria-hidden="true" />}
           </button>
-          <nav id="workspace-navigation-content" aria-label={channelsView ? '渠道导航' : '项目导航'} className="workspace-project-navigation">
+          <nav id="workspace-navigation-content" aria-label={channelNavigation ? '渠道导航' : '项目导航'} className="workspace-project-navigation">
             <div className="workspace-project-navigation-header">
               <div role="group" aria-label="工作区视图" className="workspace-view-selector">
                 <button type="button" className="workspace-tab-button workspace-tab-standalone rounded"
                   aria-label="Projects" title="Projects"
-                  aria-current={!channelsView && !showProjectDirectory ? 'page' : undefined}
+                  aria-current={!channelNavigation && (mobileProjectsOpen || !showProjectDirectory) ? 'page' : undefined}
                   onClick={showProjects}>
                   <LayoutGrid size={14} aria-hidden="true" />
                   <span>Projects</span>
                 </button>
                 {canReadChannels && <button type="button" className="workspace-tab-button workspace-tab-standalone rounded"
                   aria-label="SuperAgent" title="SuperAgent"
-                  aria-current={channelsView ? 'page' : undefined} onClick={showChannels}>
+                  aria-current={channelNavigation ? 'page' : undefined} onClick={showChannels}>
                   <Radio size={14} aria-hidden="true" />
                   <span>SuperAgent</span>
                 </button>}
               </div>
-              {!channelsView && projectTabs.length > 0 && <button ref={searchToggle} type="button"
+              {!mobile && !channelNavigation && projectTabs.length > 0 && <button ref={searchToggle} type="button"
                 className="workspace-subtab-action"
                 aria-label={searchOpen ? '关闭 agent 搜索' : '搜索 agent'} aria-expanded={searchOpen}
                 title={searchOpen ? '关闭 agent 搜索' : '搜索已打开项目中的 agent'}
                 onClick={() => setAgentSearch(searchOpen ? null : '')}>
                 {searchOpen ? <X size={14} aria-hidden="true" /> : <Search size={14} aria-hidden="true" />}
               </button>}
-              {channelsView && availableDirectories.length > 0 && <button type="button"
+              {channelNavigation && availableDirectories.length > 0 && <button type="button"
                 className="workspace-project-create flex shrink-0 items-center justify-center rounded-md"
                 aria-label="添加渠道目录" title="添加渠道目录" onClick={() => setChannelEditor({kind:'directory'})}>
                 <Plus size={16} aria-hidden="true" />
@@ -918,18 +995,22 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
               event.preventDefault();
               projectList.current?.querySelector<HTMLButtonElement>('button[data-search-match="true"]')?.click();
             }}>
-              <input autoFocus type="search" aria-label="搜索 agent" placeholder="搜索已打开项目中的 agent"
-                value={agentSearch} onChange={event => setAgentSearch(event.target.value)}
+              <input autoFocus={!mobile} type="search" aria-label={mobile ? '搜索项目和 agent' : '搜索 agent'}
+                placeholder={mobile ? '搜索项目和 agent' : '搜索已打开项目中的 agent'}
+                value={agentSearch ?? ''} onChange={event => setAgentSearch(event.target.value)}
                 onKeyDown={event => {
                   if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
                   event.preventDefault();
+                  if (mobile && !agentFilter) setMobilePanel(null);
                   setAgentSearch(null);
-                  searchToggle.current?.focus();
+                  (mobile ? mobileToggle : searchToggle).current?.focus();
                 }} />
             </form>}
-            <div ref={projectList} className="workspace-project-tabs" hidden={channelsView} data-searching={!!agentFilter}>
+            {mobilePanel === 'projects' && projectTabs.length === 0 && <button type="button"
+              className="p-4 text-sm text-[var(--accent)]" onClick={openProjectDirectory}>从项目列表打开项目</button>}
+            <div ref={projectList} className="workspace-project-tabs" hidden={channelNavigation} data-searching={!!agentFilter}>
               {agentFilter && <div className="workspace-session-empty workspace-search-status" role="status">
-                <span>没有匹配的 agent</span>
+                <span>{mobile ? '没有匹配的项目或 agent' : '没有匹配的 agent'}</span>
                 <span className="search-pending">正在搜索…</span>
                 <span className="search-error">部分 agent 暂时无法加载</span>
               </div>}
@@ -1019,6 +1100,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                         </div>
                       ) : (
                         <button
+                          data-search-match={projectMatch(tab) || undefined}
                           onClick={() => activateFromNavigation(tab.projectId)}
                           onKeyDown={event=>{if(event.key==='F10'&&event.shiftKey&&project?.owner_id===authUser.id){event.preventDefault();setNoticeScope({project:tab.projectId})}}}
                           aria-current={isActive ? 'page' : undefined}
@@ -1073,8 +1155,13 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                   </div>
                 );
               })}
+              {otherMatches.map(project => <button type="button" key={project.id}
+                className="workspace-unopened-project" data-search-match="true"
+                onClick={() => handleOpenProject(project.id, project.name)}>
+                <FolderOpen size={17} /><span className="truncate">{project.name}</span>打开
+              </button>)}
             </div>
-            {channelsView && <ChannelNavigation directories={channelDirectories} tabs={channelTabs.data?.tabs ?? []}
+            {channelNavigation && <ChannelNavigation directories={channelDirectories} tabs={channelTabs.data?.tabs ?? []}
               activeTab={activeChannelTab} activeChatId={activeChannelConversation?.id} canWrite={canWriteChannels} canAdd={canAddChannel}
               onAdd={directory => setChannelEditor({kind:'add', directory})} onOpen={activateChannel}
               onRename={canWriteChannels ? renameChannel : undefined}
@@ -1085,15 +1172,21 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                 deleteChannelChat.reset();
                 setChannelToDelete({tabId,id:chat.id,title:chat.title,web:chat.kind === 'web'});
               } : undefined} />}
+            {mobileProjectsOpen && <button type="button" className="workspace-drawer-account" aria-label="我的账号"
+              onClick={() => { setMobilePanel(null); setPlatformSection('account'); }}>
+              <UserRound size={20} /><span className="truncate">{authUser.display_name || authUser.username}</span>
+              <Ellipsis size={20} />
+            </button>}
           </nav>
         </aside>
         <NavigationResizeHandle layout={workspaceLayout} storageKey={`agentmanager-navigation-width:${authUser.id}`} />
 
       {/* Keep visited workspaces mounted to preserve terminal state. */}
-      <main className="workspace-tool-main flex-1 min-w-0 min-h-0 overflow-hidden relative isolate">
+      <main inert={mobileProjectsOpen} className="workspace-tool-main flex-1 min-w-0 min-h-0 overflow-hidden relative isolate">
         {activeTab === 'home' && (serverHydrated || workspaceState.isError) && (
           <p className="h-full grid place-items-center p-4 text-center text-xs" style={{ color: 'var(--text-secondary)' }}>
-            暂无打开的项目，点击顶部的「项目列表」选择项目。
+            {mobile ? <button type="button" className="p-3 text-sm underline" onClick={openProjectDirectory}>打开项目列表</button>
+              : '暂无打开的项目，点击顶部的「项目列表」选择项目。'}
           </p>
         )}
         {(projectDirectoryVisited || showProjectDirectory) && (serverHydrated || workspaceState.isError) && (
@@ -1184,6 +1277,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                     sessionNavigationHost={sessionNavigationHosts.get(tab.projectId) ?? null}
                     sessionNavigationExpanded={expanded}
                     navigationFilter={agentFilter}
+                    matchProject={projectMatch(tab)}
                     navigationOnly={searchOnly}
                     onActivateProject={activateFromNavigation}
                     conversationTarget={conversationTarget}
@@ -1205,7 +1299,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
       </div>
 
       <Suspense fallback={null}>
-        {channelsView && channelEditor?.kind === 'directory' && <ChannelDirectoryDialog directories={availableDirectories}
+        {channelNavigation && channelEditor?.kind === 'directory' && <ChannelDirectoryDialog directories={availableDirectories}
           onClose={() => setChannelEditor(null)} onSave={saveChannelDirectory} />}
         {showChannelSettings && <ChannelSettings key={[channelSettingsMode, editChannelTab?.id, editChannelChat?.id, addChannelDirectory?.id].join(':')}
           mode={channelSettingsMode} tab={editChannelTab} directory={addChannelDirectory}

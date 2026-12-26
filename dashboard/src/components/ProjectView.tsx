@@ -7,7 +7,7 @@ import {sessionAgent,agentNativeId,agentSupports} from '../lib/agents';
 import { lazy, Suspense, useState, useEffect, useCallback, useRef, useMemo, memo } from 'react';
 import { createPortal } from 'react-dom';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { X, TerminalSquare, Globe, Loader2, List, CornerDownRight, ChevronRight, Link2, Users } from 'lucide-react';
+import { X, TerminalSquare, Globe, Loader2, ChevronDown, CornerDownRight, ChevronRight, Link2, Users } from 'lucide-react';
 import type { FileUploadRequest } from '../lib/file-upload';
 import { SessionWorkspacePane } from './SessionWorkspacePane';
 import {SharedHistoryPane} from './SharedHistory';
@@ -69,6 +69,7 @@ interface ProjectViewProps {
   sessionNavigationHost?: HTMLElement | null;
   sessionNavigationExpanded?: boolean;
   navigationFilter?: string;
+  matchProject?: boolean;
   navigationOnly?: boolean;
   onActivateProject?: (projectId: string) => void;
 }
@@ -199,7 +200,7 @@ function isLiveSessionStatus(status: string) {
 // handlers), so the shallow compare holds.
 export const ProjectView = memo(ProjectViewImpl);
 
-function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true, terminalsSuspended = false, focusSessionId, onFocusSessionHandled, configuredHarnessUrl = '', configuredHarnessModel, focusHarness, onFocusHarnessHandled, conversationTarget, notificationUnread, toolbarHost, sessionSwitcherHost, fileTreeReveal, workspaceMode, fileToolbarHost, workspaceUpload, onOpenWorkspaceFiles, onDragAgents, onMoveAgents, onSessionTabsChanged, sessionNavigationHost, sessionNavigationExpanded, navigationFilter = '', navigationOnly, onActivateProject }: ProjectViewProps) {
+function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true, terminalsSuspended = false, focusSessionId, onFocusSessionHandled, configuredHarnessUrl = '', configuredHarnessModel, focusHarness, onFocusHarnessHandled, conversationTarget, notificationUnread, toolbarHost, sessionSwitcherHost, fileTreeReveal, workspaceMode, fileToolbarHost, workspaceUpload, onOpenWorkspaceFiles, onDragAgents, onMoveAgents, onSessionTabsChanged, sessionNavigationHost, sessionNavigationExpanded, navigationFilter = '', matchProject, navigationOnly, onActivateProject }: ProjectViewProps) {
   const queryClient = useQueryClient();
   const sessionResume = useSessionResume(projectId);
   const [terminalConnectionVersions, setTerminalConnectionVersions] = useState<Record<string, number>>({});
@@ -1107,7 +1108,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   const visibleWorkspaceTabs = sessionFilter
     ? tabBranches.flatMap(branch => {
       const matching = new Set(branch.filter(({ tab }) =>
-        (tab.customLabel?.trim() || tab.label).toLocaleLowerCase().includes(sessionFilter),
+        matchProject || (tab.customLabel?.trim() || tab.label).toLocaleLowerCase().includes(sessionFilter),
       ).map(({ tab }) => tab.id));
       for (const { tab, depth } of [...branch].reverse()) {
         if (depth && matching.has(tab.id)) {
@@ -1187,15 +1188,18 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   }
 
 
+  const currentTab = workspaceTabs.find(tab => tab.id === activeWorkspaceTab);
   const sessionSwitcher = workspaceTabs.length > 0 && <button
         type="button"
         className="workspace-subtab-action workspace-compact-session-switcher"
         aria-label="切换 agent"
+        aria-description={currentTab?.customLabel?.trim() || currentTab?.label}
         aria-haspopup="dialog"
         title="切换 agent"
         onClick={() => setShowTabSwitcher(true)}
       >
-        <List className="h-4 w-4" aria-hidden="true" />
+        <span>agent <ChevronDown size={14} aria-hidden="true" /></span>
+        <strong>{currentTab?.customLabel?.trim() || currentTab?.label || '选择 agent'}</strong>
       </button>;
   const projectToolbar = (
     <div className="workspace-project-toolbar">

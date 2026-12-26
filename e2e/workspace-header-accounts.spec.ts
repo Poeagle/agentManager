@@ -238,15 +238,20 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
 
   for (const width of [900, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
-    for (const control of [account, resources]) {
-      await expect(control).toBeInViewport({ ratio: 1 });
+    if (width < 768) {
+      await expect(header.getByRole('button', { name: '工作区工具' })).toHaveAttribute('aria-expanded','true');
+      for (const control of [account, resources, codex]) await expect(control).toBeInViewport({ratio:1});
+    } else {
+      for (const control of [account, resources]) await expect(control).toBeInViewport({ratio:1});
+      await expect(header).toHaveCSS('height', '32px');
     }
-    await expect(header).toHaveCSS('height', width < 768 ? '78px' : '32px');
     await expect(dialog).toBeInViewport({ratio: 1});
-    const rail = (await providers.boundingBox())!;
-    const metrics = (await resources.boundingBox())!;
-    expect(rail.width).toBeGreaterThan(0);
-    expect(rail.x + rail.width).toBeLessThan(metrics.x);
+    if (width >= 768) {
+      const rail = (await providers.boundingBox())!;
+      const metrics = (await resources.boundingBox())!;
+      expect(rail.width).toBeGreaterThan(0);
+      expect(rail.x + rail.width).toBeLessThan(metrics.x);
+    }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
 
     const bounds = await dialog.boundingBox();
@@ -342,6 +347,7 @@ test('redeems one Codex reset and refreshes quota in the Provider page', async (
   });
 
   await page.goto('/');
+  await page.getByRole('button', {name: '工作区工具'}).click();
   await page.locator('.workspace-header').getByRole('button', {name: 'Codex', exact: true}).click();
   const dialog = page.getByRole('dialog', {name: 'Codex'});
   await expect(dialog.getByRole('tab', {name: 'Reset fixture (0%)', exact: true})).toBeVisible();

@@ -94,3 +94,22 @@ export function readingMatch(value: string, terms: string[]): Match | null {
   hits.sort((a, b) => a[0] - b[0]);
   return { rank, start: hits[0][0], hits };
 }
+
+export interface ConversationOutlineItem {id:string;prompt:string;question:string;response:string;answers:string[];streaming:boolean}
+function excerpt(text:string,limit:number) {return text.slice(0,limit*3).replace(/\[([^\]]+)\]\([^)]*\)/g,'$1').replace(/[*_#>`~]/g,'').replace(/\s+/g,' ').trim().slice(0,limit);}
+export function conversationOutline(messages:ConversationMessage[]):ConversationOutlineItem[] {
+  const items:ConversationOutlineItem[]=[];
+  for(const message of messages) {
+    if(message.presentation||message.queued)continue;
+    if(message.role==='user'){
+      const text=readableText(message);if(!text)continue;
+      items.push({id:message.id,prompt:excerpt(text,140)||'未命名提问',question:text.slice(0,4000)||'附件提问',response:'',answers:[],streaming:false});
+    }
+    else {
+      if(!items.length)items.push({id:message.id,prompt:'较早的回复',question:'',response:'',answers:[],streaming:false});
+      const item=items[items.length-1];item.answers.push(message.id);item.streaming ||= !!message.streaming;
+      if(message.text.trim())item.response=excerpt(message.text,200);
+    }
+  }
+  return items;
+}

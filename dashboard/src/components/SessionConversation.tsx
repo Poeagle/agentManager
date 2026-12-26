@@ -3337,6 +3337,10 @@ export function SessionConversation({
             )}
 
             <div className="session-chat-input-tools">
+              {!notificationView && <button type="button" className="conversation-mobile-toggle"
+                aria-expanded={composerOptionsOpen} onClick={() => setComposerOptionsOpen(value => !value)}>
+                {batchMode ? '批量发送' : '发送选项'}<ChevronDown size={14} />
+              </button>}
               {notificationView&&<button type="button" className="session-chat-more" aria-label="更多回复选项" aria-expanded={composerOptionsOpen} aria-controls={`notification-composer-options-${session.id}`} onClick={()=>setComposerOptionsOpen(value=>!value)}>{composer.mode==='batch'?'批量 · 更多':'更多'}<ChevronDown size={12}/></button>}
               {(!notificationView||composerOptionsOpen)&&<div id={`notification-composer-options-${session.id}`} className="session-chat-controls-slot conversation-toolbar"><label className="conversation-control-select conversation-composer-mode"><span>模式</span><select aria-label="发送模式" value={composer.mode} disabled={sending||sendGuard.blocking||!!composer.pending} onChange={e=>persistComposer({mode:e.target.value as ComposerState['mode']})}><option value="immediate">立即发送</option><option value="batch">批量发送</option></select><ChevronDown size={12}/></label><div ref={setToolbarTarget}/></div>}
               {!sending && !sendGuard.checking && (childSendHint || batchMode) && (

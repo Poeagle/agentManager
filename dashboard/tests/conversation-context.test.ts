@@ -1,7 +1,7 @@
 import {describe,it,expect} from 'vitest';
 import {automaticConversationContext,automaticContextMarkdown,memoryTitleMarkdown} from '../src/lib/conversation-context';
 import {conversationTimings} from '../src/lib/conversation-timing';
-import {conversationOutline} from '../src/components/ConversationReadingTools';
+import {conversationOutline} from '../src/lib/reading-index';
 import {groupConversationProgress,progressGroupStatistics,splitProgressSegments} from '../src/lib/conversation-progress';
 it('collapses only consecutive retry errors from the same known turn while preserving the latest state',()=>{
  const retry=(id:string,turn_id:string|undefined,code:string|undefined,will_retry=true)=>({id,role:'assistant' as const,phase:'error' as const,text:id,timestamp:null,turn_id,error:{code,will_retry}});

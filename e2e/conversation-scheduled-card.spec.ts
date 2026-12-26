@@ -176,6 +176,7 @@ for (const agent of ['codex', 'claude']) {
         await page.keyboard.press('Escape');
         await expect(feedbackDialog).toBeHidden();
         await expect(brief).toBeVisible();
+        if (width === 390) await chat.getByRole('button', { name: '对话工具', exact: true }).click();
         await expect(scheduleButton).toBeInViewport();
         const scheduleBounds = (await scheduleButton.boundingBox())!;
         const adjacentActions = width === 390

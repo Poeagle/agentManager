@@ -277,6 +277,7 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live','move'
       const picker=page.getByRole('combobox',{name:'选择 Engine'});
       for(const [target,width] of [['claude',1280],['codex',390]] as const){
         await page.setViewportSize({width,height:844});
+        if (width === 390) await page.getByRole('button',{name:'发送选项'}).click();
         await expect(picker).toBeEnabled();
         await picker.selectOption(target);
         const dialog=page.getByRole('dialog',{name:/→/});
@@ -292,6 +293,7 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live','move'
         await expect(picker).toHaveValue(target);
         if (target==='claude') await expectSharedProvider(page);
         await page.reload();
+        if (width === 390) await page.getByRole('button',{name:'发送选项'}).click();
         await expect(picker).toHaveValue(target);
         if (target==='claude') await expectSharedProvider(page);
         await expect(page.getByText(/已带入完整历史/)).toBeVisible();
