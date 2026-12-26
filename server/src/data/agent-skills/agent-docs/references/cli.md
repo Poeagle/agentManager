@@ -4,6 +4,10 @@
 
 | 已声明的操作 | 接口 | 用途 |
 |---|---|---|
+| `running-projects` | `GET /tabs?view=running` | [跨项目查实时执行状态](tabs.md)，传 `--project-id` 限定项目，传 `--cursor` 续页。 |
+| `list-projects`、`read-project` | `GET /projects`、`GET /projects/{id}` | 用名称筛选后按 ID 查详情。 |
+| `list-scheduled-tasks`、`read-scheduled-task`、`scheduled-task-runs` | `GET /scheduled-tasks`、`GET /scheduled-tasks/{id}`、`GET /scheduled-tasks/{id}/runs` | [先看最新状态，再按需查执行证据](run-results.md)。 |
+| `discover-api`、`call-api` | `GET /apis`、`POST /invoke` | [通用 JSON 操作](api.md)，已知资源和动作可直接调用。 |
 | `list-tabs` | `GET /tabs` | 查找自己创建或被直接分享、且仍有项目权限的 agent，支持 `--project-id`。 |
 | `read-tab` | `GET /tabs/{tab_id}` | 读取状态和少量近期公开消息。 |
 | `tab-controls` | `GET /tabs/{tab_id}/controls` | 查看目标当前执行设置、待应用设置和绑定内的可用选项。 |

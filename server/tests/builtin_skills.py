@@ -69,6 +69,25 @@ class Builtins(unittest.TestCase):
                 self.assertEqual(result.returncode, status, result.stdout + result.stderr)
                 self.assertIn(evidence, result.stdout + result.stderr)
 
+    def test_running_projects_and_batch_guide(self):
+        cli = (GUIDE / "references/cli.md").read_text()
+        mcp = (GUIDE / "references/mcp.md").read_text()
+        with self.subTest("live project status"):
+            self.assertIn("running-projects", cli)
+            with patch.object(sys, "argv", ["platform_api.py", "running-projects", "--project-id=p", "--cursor=42"]):
+                self.assertEqual(platform_api.make_request(platform_api.parse_args()),
+                                 ("/tabs", "view=running&project_id=p&cursor=42", None))
+        with self.subTest("deferred tools"):
+            self.assertNotIn("反馈和归档同样可用", mcp)
+            self.assertIn("feedback", mcp)
+        with self.subTest("mixed batch"):
+            examples = [json.loads(s) for s in re.findall(r"^```json\n(.*?)^```", mcp, re.M | re.S)]
+            batches = [v["calls"] for v in examples if v.get("action") == "batch"]
+            pair = next((calls for calls in batches if {c["tool"] for c in calls} == {"projects", "scheduled_tasks"}), None)
+            self.assertIsNotNone(pair)
+            actions = {c["tool"]: c["arguments"]["action"] for c in pair}
+            self.assertEqual(actions, {"projects": "running", "scheduled_tasks": "list"})
+
     def test_discover_and_project_selectors(self):
         with patch.object(sys, "argv", ["platform_api.py", "discover-api", "scheduled_task", "pause"]):
             self.assertEqual(platform_api.make_request(platform_api.parse_args()),

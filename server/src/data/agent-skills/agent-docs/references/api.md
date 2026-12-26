@@ -40,7 +40,7 @@ python3 scripts/platform_api.py search-api "项目待办"
 
 ```sh
 python3 scripts/platform_api.py call-api <<'JSON'
-{"endpoint_id":"GET /api/projects/:id","path_params":{"id":"项目 ID"}}
+{"resource":"project","operation":"read","path_params":{"id":"项目 ID"}}
 JSON
 ```
 
@@ -76,10 +76,6 @@ JSON
 
 查正在执行的项目直接用 `projects.running`。用 `projects.list` 查项目名称和 ID，`accessible_count` 是名称筛选前的可访问项目总数。项目说明通过 `projects.read` 获取。`GET /api/tasks` 按新到旧读待办，`limit` 取 1–50，默认 50。将返回的 `data.next_before` 传给下一页 `query.before`，保持筛选不变。末页省略游标。新插入的记录在刷新首页时读取。409 表示游标失效，从首页按 ID 去重。
 
-```json
-{"action":"call","endpoint_id":"GET /api/tasks","query":{"limit":"5"}}
-```
-
 把 `project_id` 和可选的 `status` 放在 `query`，两者同时传入时都参与筛选。项目不可访问时返回空列表。
 
 `POST /api/tasks` 在 `body` 传非空的 `project_id`、`title`，可选 `description` 和整数 `priority`。通用调用确认 `result.status="responded"` 后取 `result.data.task.id`，直接 HTTP 响应取 `task.id`。更新时在 `PATCH /api/tasks/:id` 的 `path_params.id` 传该 ID，在 `body.status` 使用 `queued`、`running`、`completed` 或 `failed`。列表需要平台及项目读权限，创建和更新需要两层写权限。无项目归属的旧记录保持存储，不能在此接口读取或修改。
@@ -87,7 +83,7 @@ JSON
 MCP 用 `platform_api.call`，Python 备用用 `call-api` 接收同一份 JSON，去掉 `action`。每次新写入使用独立 `request_id`，结果待确认时用原 ID 核对。
 
 ```json
-{"action":"call","endpoint_id":"PATCH /api/tasks/:id","path_params":{"id":"task-id-from-list"},"body":{"status":"completed"},"request_id":"complete-project-task-01"}
+{"action":"call","resource":"project_task","operation":"update","path_params":{"id":"task-id-from-list"},"body":{"status":"completed"},"request_id":"complete-project-task-01"}
 ```
 
 更多操作见[会话与常用接口](sessions.md)、[协作命令](cli.md)和[权限](access.md)。

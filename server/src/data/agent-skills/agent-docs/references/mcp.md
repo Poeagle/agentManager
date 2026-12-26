@@ -13,7 +13,7 @@
 {"action":"invoke_tool","tool":"scheduled_tasks","arguments":{"action":"runs","task_id":"TASK_ID","view":"summary","limit":5}}
 ```
 
-反馈和归档同样可用，例如 `{"action":"invoke_tool","tool":"history","arguments":{"action":"search","query":"验收","limit":5}}`。 `describe_tool` 返回工具名、说明和参数定义。省略 `tool_action` 时读取整个工具。已加载旧工具声明的会话可继续使用原工具名。批量调用的每项仍直接使用工具名和其 `arguments`。
+查询归档用 `{"action":"invoke_tool","tool":"history","arguments":{"action":"search","query":"验收","limit":5}}`。 `describe_tool` 返回工具名、说明和参数定义。省略 `tool_action` 时读取整个工具。批内示例见[批量并行调用](#批量并行调用)。
 
 | 工具 | 主要动作 | 后续操作 |
 |---|---|---|
@@ -21,7 +21,7 @@
 | `agents` | `{"action":"list","project_name":"dolphindb_manager","include_latest":true}` 查项目进展。 | 用返回的 `tab_id` 调指定动作。`state` 是当前执行状态，`session_status` 是已保存的生命周期。 |
 | `memory` | `{"action":"search","scope":"project"}` 查项目记忆。 | `read` 传结果的 `scope`，以及 `id`（作为 `item_id`）。 |
 | `skill` | `{"action":"list"}` 查可用 Skill。 | `read` 传结果中的 `source` 和 `id`（作为 `skill_id`），以及 `file:"SKILL.md"`。预览为 `null` 时按回执[下载原文件](knowledge-use.md#下载-skill-资源)。 |
-| `platform_api` | 已知允许通用调用的接口可直接调用。读取只传路径和查询参数，如 `{"action":"call","endpoint_id":"GET /api/settings"}`。未知接口用 [discover](api.md) 传资源和动作。 | `describe` 传选中的 `endpoint_id`。按 `transport` 调用；`query` 是 `call` 的 HTTP 查询参数。 |
+| `platform_api` | 已知允许通用调用的接口可直接调用。例如 `{"action":"call","resource":"project_task","operation":"list","query":{"limit":5}}`。未知接口用 [discover](api.md) 传资源和动作。 | `describe` 传选中的 `endpoint_id`。按 `transport` 调用；`query` 是 `call` 的 HTTP 查询参数。 |
 | `feedback` | `record` 用 `happened`、`impact`、`evidence` 登记线索，用完整 `entry`、原 `record_id` 和 `base_revision` 补充本人记录。 | 用户要求或定时任务触发时用 `list/read` 整理，按授权用 `delete` 清理已处理的记录。[记录与整理](agent-feedback.md) |
 | `history` | `{"action":"search","limit":5}` 查当前 agent 最近归档。 | `read` 传返回的 `id`（作为 `message_id`）。 |
 | `projects` | `{"action":"list","query":"示例项目"}` 按名称查项目。 | `read` 传结果的 `id` 作为 `project_id`。用 `next_offset` 翻页。 |
@@ -37,7 +37,7 @@
 
 | 动作 | 下一次请求 | 结束标志 |
 |---|---|---|
-| `agents.list`、`agents.inbox` | `next_cursor` → `cursor` | null |
+| `projects.running`、`agents.list`、`agents.inbox` | `next_cursor` → `cursor` | null |
 | `history.search`、`feedback.list` | `next_before` → `before` | null |
 | `history.read`、`projects.list`、`scheduled_tasks.list` | `next_offset` → `offset` | null |
 | `memory.search`、`skill.search` | `next_offset` → `offset` | 字段省略 |
@@ -76,9 +76,22 @@
 
 ## 批量并行调用
 
-调用 `platform_api` 的 `action:"batch"`。每个 `calls` 元素包含工具名 `tool`、该工具参数 `arguments` 和可选的 `sequence`。每次调用最多 32 项，最多并行 8 项。相同 agent、定时任务或 `sequence` 的操作按输入顺序执行。如果后一步需要前一步返回的 ID 或状态等结果后再提交下一批。
+同一问题有专用汇总时直接调用。例如查哪些项目在跑，用 `projects.running`，无需展开项目列表。给多个 agent 发相同内容用 `agents.send` 的 `target_tab_ids`。需要等多个 agent 的结果一起验收，使用[协作批次](batches.md)。
 
-允许使用所列的任一工具。拼错工具名或提交嵌套批量时该项返回 `rejected`，其他项继续执行。每项结果保留 `index` 和可用的 `request_id`。`status:"returned"` 表示接口返回，有操作回执的写入查看 `result.result.status`，缩略后可用的业务状态在 `result.status`；`rejected` 表示该调用被拒绝；`unknown` 表示需要核对。`truncated:true` 表示载荷已缩略，读取操作可单独再查，写入按上表核对。批量 `agents.controls` 缩略时保留可用的 `loaded` 和 `execution.service_tier`。要核对模型、支持的档位或待生效设置单独调用 `agents.controls`，传该项的 `tab_id`。若返回 `result.state:"not_started"` 和 `result.code:"child_cleanup_required"` 该次派工尚未提交。单独调用以读取完整的候选列表。
+多个独立操作可用 `platform_api.batch`。例如用户同时问哪些项目在跑、有哪些定时任务，按下面的方式查运行状态和第一页任务。批内直接写原工具名，包含 `scheduled_tasks` 和 `history`。嵌套 `batch` 或 `invoke_tool` 会被拒绝。
+
+```json
+{"action":"batch","calls":[
+  {"tool":"projects","arguments":{"action":"running"}},
+  {"tool":"scheduled_tasks","arguments":{"action":"list","limit":5}}
+]}
+```
+
+分别检查 `results[0].result.next_cursor` 和 `results[1].result.next_offset`，只按需续查未完的项。通用 JSON 调用在批内用 `tool:"platform_api"`，`arguments` 直接填[资源和动作](api.md#查找和调用平台-api)的调用参数。
+
+每批最多 32 项，服务端为批量调用共享 8 个并发位。同批中按已识别的 agent 或定时任务 ID 串行处理。路径、文件名或正文里的目标未必自动识别，需保序的项设置相同的 `sequence`。顺序执行也会在前项失败后继续，不能保证事务回滚。依赖上一项成功、返回的 ID 或版本时，先核对结果再提交下一项。
+
+拼错工具名时该项返回 `rejected`，其他项继续执行。每项结果保留 `index` 和可用的 `request_id`。`status:"returned"` 表示接口返回，有操作回执的写入查看 `result.result.status`，缩略后可用的业务状态在 `result.status`；`rejected` 表示该调用被拒绝；`unknown` 表示需要核对。`truncated:true` 表示载荷已缩略，读取操作可单独再查，写入按上表核对。批量 `agents.controls` 缩略时保留可用的 `loaded` 和 `execution.service_tier`。要核对模型、支持的档位或待生效设置单独调用 `agents.controls`，传该项的 `tab_id`。若返回 `result.state:"not_started"` 和 `result.code:"child_cleanup_required"` 该次派工尚未提交。单独调用以读取完整的候选列表。
 
 32 项是单次调用数量上限。完整 result 合计最多 10,500 字节，外层回执和缩略信息另计，先容纳较小结果，回执按输入顺序排列。被截短的 `describe` 可用 `result.endpoint_id` 单独读取。读取反馈、Skill 或历史的完整正文时可从每批 4 条开始，按正文体积调整。逐项查看 `truncated`。遇到 `truncated:true` 时只对读取操作用原参数单独查询，再核对对象 ID、归属或作用域、可用的 `revision` 或 `version` 以及完整正文。写入先查原操作回执或目标状态，不能因缩略重发。
 

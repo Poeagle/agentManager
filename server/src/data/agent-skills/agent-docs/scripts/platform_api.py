@@ -98,7 +98,7 @@ def parse_args():
     feedback.add_argument("record_id")
     feedback.add_argument("--base-revision", required=True)
     commands.add_parser("call-batch", help='Run Agent Docs calls from a JSON object with a "calls" array on stdin')
-    api_help = ("Call an invoke=true API with JSON from stdin. For GET /api/tasks pass data.next_before "
+    api_help = ("Call an invoke=true API with JSON from stdin. Supply resource and operation or endpoint_id. Omit action. Writes require request_id. For GET /api/tasks pass data.next_before "
                 "as query.before. GET /api/scheduled-tasks defaults to summary. Use view=full with limit "
                 "for settings. Continue with data.next_offset as query.offset until null.")
     commands.add_parser("call-api", help=api_help, description=api_help)

@@ -18,7 +18,7 @@ def call(payload):
         raise ValueError("请缩小查询范围或分页")
     return reply["data"]
 
-usage = call({"endpoint_id": "GET /api/codex/environments/:id/insights",
+usage = call({"resource": "codex_account", "operation": "insights",
               "path_params": {"id": "native"},
               "query": {"granularity": "hour", "from": "2026-12-01", "to": "2026-12-01"}})["usage"]
 print("采集中" if usage.get("report_pending") else f"本页 {len(usage['rows'])} 条记录")

@@ -1357,6 +1357,15 @@ it('publishes action-specific dispatch, settings and pagination guidance over MC
     expect(denied.structuredContent).toMatchObject({status_code:409});
     expect(schema('agents')?.after_current_turn).toMatchObject({description:expect.stringContaining('send only')});
     expect(schema('scheduled_tasks')?.action).toMatchObject({description:expect.stringContaining('runs requires task_id')});
+    const guide=await readFile(new URL('../src/data/agent-skills/agent-docs/references/mcp.md',import.meta.url),'utf8');
+    const example=[...guide.matchAll(/^```json\n([\s\S]*?)^```/gm)].map(match=>JSON.parse(match[1]))
+      .find(input=>input.action==='batch' && input.calls.some((c:{tool:string})=>c.tool==='scheduled_tasks'));
+    expect(example).toBeDefined();
+    const mixed=await client.callTool({name:'platform_api',arguments:example});
+    expect(mixed.structuredContent).toMatchObject({results:[
+      {index:0,status:'returned',result:{projects:expect.any(Array),checked_count:expect.any(Number)}},
+      {index:1,status:'returned',result:{tasks:expect.any(Array)}},
+    ]});
     expect(schema('feedback')?.action).toMatchObject({description:expect.stringContaining('Delete with record_id and base_revision')});
     expect(schema('feedback')?.scope).toMatchObject({description:expect.stringContaining('list and read only')});
     for (const name of ['history','feedback']) {
