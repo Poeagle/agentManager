@@ -29,6 +29,12 @@ export function useSessionFeedback(tabId: string, nativeId: string | null | unde
   });
 }
 
+function feedbackPreview(content: string) {
+  // Only reformat the generated metadata block. Quotes in the feedback body stay intact.
+  return content.replace(/^# [^\r\n]*\r?\n/, '').replace(/^> 项目 ID .*(?:\r?\n> .*)*/, metadata =>
+    metadata.replace(/^> /gm, '- ').replaceAll(' · ', '\n- '));
+}
+
 function FeedbackDetail({ tabId, nativeId, record, onClose }: {
   tabId: string;
   nativeId: string;
@@ -46,7 +52,7 @@ function FeedbackDetail({ tabId, nativeId, record, onClose }: {
         <span>{detail.error.message}</span>
         <button type="button" className="underline" onClick={() => void detail.refetch()}>重试</button>
       </div>
-      : <MarkdownFilePreview content={detail.data.content.replace(/^# [^\r\n]*\r?\n/, '')} />}
+      : <MarkdownFilePreview content={feedbackPreview(detail.data.content)} />}
   </Dialog>;
 }
 

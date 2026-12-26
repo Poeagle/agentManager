@@ -22,7 +22,7 @@ it('loads the impact and evidence only when the feedback card is opened', async 
 
 it('omits the feedback title from the dialog body and keeps metadata and sections', async () => {
   const request = vi.fn(async () => Response.json({
-    content: '# 外层滚动条反复出现\r\n> 项目 ID demo\r\n\r\n## 发生了什么\n\n用户重复提醒。\n\n## 实际影响\n\n布局返工。\n\n## 证据\n\n提交 2cfe6fa6 已补回归。',
+    content: '# 外层滚动条反复出现\r\n> 项目 ID `demo` · 用户 ID `user` · agent ID `tab`\r\n> 记录时间 2026-12-17T01:30:00Z\r\n> 来源消息 ID `source`\r\n\r\n## 发生了什么\n\n用户重复提醒。\n\n> 保留正文引用 · 原话\n\n## 实际影响\n\n布局返工。\n\n## 证据\n\n提交 2cfe6fa6 已补回归。',
   }));
   vi.stubGlobal('fetch', request);
   const client = new QueryClient();
@@ -35,7 +35,12 @@ it('omits the feedback title from the dialog body and keeps metadata and section
   const dialog = await screen.findByRole('dialog', { name: '外层滚动条反复出现' });
   const header = dialog.querySelector('header')!;
   expect(header).not.toHaveTextContent('外层滚动条反复出现');
-  expect(await within(dialog).findByText('项目 ID demo')).toBeVisible();
+  const metadata = await within(dialog).findByRole('list');
+  expect(within(metadata).getAllByRole('listitem').map(item => item.textContent)).toEqual([
+    '项目 ID demo', '用户 ID user', 'agent ID tab', '记录时间 2026-12-17T01:30:00Z', '来源消息 ID source',
+  ]);
+  expect(dialog.querySelectorAll('blockquote')).toHaveLength(1);
+  expect(dialog.querySelector('blockquote')).toHaveTextContent('保留正文引用 · 原话');
   expect(within(dialog).queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
   expect(within(dialog).getByRole('heading', { name: '发生了什么' })).toBeVisible();
   expect(within(dialog).queryByRole('button', { name: /查看源码|返回预览/ })).not.toBeInTheDocument();

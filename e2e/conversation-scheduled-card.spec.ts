@@ -154,8 +154,13 @@ for (const agent of ['codex', 'claude']) {
         await expect(feedbackDialog).toContainText('干净环境启动失败。');
         await expect(feedbackDialog).not.toContainText(feedbackTitle);
         await expect(feedbackDialog.getByRole('heading', { name: '实际影响' })).toBeVisible();
-        const metadata = feedbackDialog.locator('blockquote');
-        await expect(metadata).toContainText('demo-project');
+        const metadata = feedbackDialog.getByRole('list');
+        await expect(metadata).toHaveCSS('list-style-type', 'disc');
+        await expect(metadata.getByRole('listitem')).toHaveText([
+          '项目 ID demo-project', '用户 ID demo-user', 'agent ID demo-agent',
+          '记录时间 2026-11-01T16:25:00.000Z', '改进范围 流程',
+        ]);
+        await expect(feedbackDialog.locator('blockquote')).toHaveCount(0);
         const feedbackHeader = feedbackDialog.locator('header');
         await expect(feedbackDialog.getByRole('button', { name: /查看源码|返回预览/ })).toHaveCount(0);
         const closeFeedback = feedbackHeader.getByRole('button', { name: '关闭' + feedbackTitle });
