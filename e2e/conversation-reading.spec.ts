@@ -334,6 +334,46 @@ test('conversation controls share the project toolbar and rich content remains n
       await row.getByRole('button',{name:'复制Agent 回复'}).tap();
       await expect(mobile.locator('body')).toHaveAttribute('data-copied',text);
     }
+
+    // Open a cold long transcript. Only an upward read should request the preceding page.
+    const reads: number[] = [];
+    const history = Array.from({length:120}, (_,i) => ({
+      ...more,id:(i+1).toString(16).padStart(32,'0'),
+      role:i%2 ? 'assistant' : 'user', phase:i%2 ? 'final' : undefined,
+      text:'历史窗口第 '+(i+1)+' 条 '+ '内容用于验证定位。'.repeat(4),
+    }));
+    await mobile.route(`**/api/sessions/${session.id}/conversation?*`,async route=>{
+      const params = new URL(route.request().url()).searchParams;
+      const response=await route.fetch();
+      const body=await response.json();
+      const limit=Number(params.get('limit') || 40);
+      const end=params.has('before') ? parseInt(params.get('before')!,16)-1 : history.length;
+      const messages=params.has('after') ? [] : history.slice(Math.max(0,end-limit),end);
+      if (!params.has('after')) reads.push(messages.length);
+      await route.fulfill({response,json:{...body,messages,reset:false,has_more:end>limit}});
+    });
+    await mobile.reload();
+    const projectGroup=mobile.getByRole('list',{name:'我的项目'}).getByRole('button',{name:project.name,exact:true});
+    await projectGroup.tap();
+    const agentRow=mobile.getByRole('list',{name:project.name+'的 agent'}).getByRole('button').first();
+    await agentRow.tap();
+    await expect(area.getByText(/^历史窗口第 120 条/)).toBeInViewport();
+    await expect.poll(atEnd).toBeLessThan(2);
+    expect(reads).toEqual([12]);
+    const anchor=area.getByText(/^历史窗口第 109 条/);
+    const oldY=await anchor.evaluate(el=>{
+      el.closest<HTMLElement>('.session-chat-scroll')!.scrollTop=1;
+      return el.getBoundingClientRect().y;
+    });
+    await expect(area.getByText(/^历史窗口第 97 条/)).toBeAttached();
+    await expect.poll(async()=>Math.abs((await anchor.boundingBox())!.y-oldY)).toBeLessThan(3);
+    expect(reads).toEqual([12,12]);
+    const goBack=touchScreen(mobile);
+    await goBack.start([95,25]); await goBack.move([239,26]); await goBack.end(); await goBack.detach();
+    await agentRow.tap();
+    await expect.poll(atEnd).toBeLessThan(2);
+    await expect(area.getByText(/^历史窗口第 120 条/)).toBeInViewport();
+    await mobile.screenshot({path:testInfo.outputPath('phone-latest.png')});
   } finally { await phone.close(); await page.bringToFront(); }
   await page.goto('/');
   const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});await expect(chat.getByRole('heading',{name:'第 4 部分',exact:true})).toBeVisible();

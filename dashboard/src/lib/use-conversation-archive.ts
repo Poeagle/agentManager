@@ -58,7 +58,7 @@ export function joinChannelHistory(rows: ArchiveRow[], receipts?: ConversationMe
 }
 
 export function useConversationArchive(userId:string, sessionId:string, nativeId:string|null|undefined,
-  enabled:boolean, active:boolean, receipts?:ConversationMessage[], live?:ConversationMessage[]) {
+  enabled:boolean, active:boolean, receipts?:ConversationMessage[], live?:ConversationMessage[], deferInitial=false) {
   const client=useQueryClient();
   const maxRefreshes=10;
   const queryKey=['conversation-archive',userId,sessionId,nativeId];
@@ -67,7 +67,9 @@ export function useConversationArchive(userId:string, sessionId:string, nativeId
     initialPageParam:undefined as string|undefined,
     queryFn:({pageParam,signal}) => api.agent.previousConversations(sessionId,nativeId!,pageParam,signal),
     getNextPageParam:page => page.before ?? undefined,
-    enabled:enabled && active && !!nativeId,
+    // A phone can fetch the first older page explicitly with fetchNextPage.
+    // Once loaded, keep the normal pending-archive refresh behavior.
+    enabled:query => enabled && active && !!nativeId && (!deferInitial || !!query.state.data),
     gcTime:0, staleTime:Infinity, retry:false,
     refetchInterval:query => query.state.data?.pages[0]?.state === 'pending' && query.state.dataUpdateCount < maxRefreshes
       ? Math.min(5000,500 * query.state.dataUpdateCount) : false,

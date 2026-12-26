@@ -503,6 +503,7 @@ export function SessionConversation({
   const readingRoot = useRef<HTMLElement>(null);
   const chatLayout = useRef<HTMLDivElement>(null);
   const touchPhone = useTouchPhone();
+  const historyLimit = touchPhone ? "12" : undefined;
   const pinned = useRef(true);
   const lastScrollTop = useRef(0);
   const initialHistoryScroll = useRef(false);
@@ -853,7 +854,7 @@ export function SessionConversation({
         let result = await api.agent.conversation(
           session.id,
           {
-            ...(cursor.current ? {after:cursor.current} : {include_context:"true"}),
+            ...(cursor.current ? {after:cursor.current} : {include_context:"true", ...(historyLimit ? {limit:historyLimit} : {})}),
             ...(!loaded || pushAvailable.current ? {include_runtime:"false"} : {}),
           },
           controller.signal,
@@ -864,7 +865,7 @@ export function SessionConversation({
         // tail: obtain a complete baseline before resetting visible history.
         if (cursor.current && (result.reset ||
           generation.current !== null && result.generation !== generation.current)) {
-          result = await api.agent.conversation(session.id, {include_context:"true", include_runtime:"false"}, controller.signal);
+          result = await api.agent.conversation(session.id, {include_context:"true", include_runtime:"false", ...(historyLimit ? {limit:historyLimit} : {})}, controller.signal);
           if (controller.signal.aborted) return;
           result = { ...result, reset: true };
         }
@@ -960,6 +961,7 @@ export function SessionConversation({
     ended,
     agentNativeId(session),
     refresh,
+    historyLimit,
     scrollBottom,
   ]);
 
@@ -1418,7 +1420,9 @@ export function SessionConversation({
 
   const archiveEnabled = canRead && !notificationView && !loading && !hasMore &&
     session.created_by_user_id === userId && !!page?.native_id && page.native_id === agentNativeId(session);
-  const archive = useConversationArchive(userId,session.id,page?.native_id,archiveEnabled,active,channelReceipts,channelReceipts ? messages : undefined);
+  const deferArchive = touchPhone && messages.length > 0 && !replacement && !focusTarget && !channelReceipts;
+  const archive = useConversationArchive(userId, session.id, page?.native_id, archiveEnabled, active,
+    channelReceipts, channelReceipts ? messages : undefined, deferArchive);
   const latestRow=archive.items.at(-1);
   const boundary=latestRow&&!('role' in latestRow)?latestRow:undefined;
   const sameOwner=canRead&&!notificationView&&session.created_by_user_id===userId;
@@ -1449,7 +1453,8 @@ export function SessionConversation({
   }, [archiveEnabled, active, archive.state, archive.query.isFetching, archive.query.refetch,
     boundary, afterTokens, currentMetadata, session.id, nativeId]);
   const channelMessages = holding?undefined:archive.current;
-  const moreHistory = hasMore || (archiveEnabled && archive.query.hasNextPage);
+  const moreHistory = hasMore || (archiveEnabled && (archive.query.hasNextPage ||
+    (deferArchive && archive.query.isPending)));
   type ReadingAnchor = {node:HTMLElement;top:number};
   const archiveAnchor = useRef<ReadingAnchor | null>(null);
   const pendingScroll = useRef<{transcript:ConversationSwitch['transcript']; anchor?:ReadingAnchor} | null>(null);
@@ -1497,12 +1502,22 @@ export function SessionConversation({
     pendingScroll.current=null;
     if(switched&&moreHistory&&!hasMore)void loadOlder(anchor);
   });
+  // Restore the offset after React actually commits the prepended messages.
+  // A frame scheduled from the request can run before a busy feed has rendered.
+  const prepend = useRef<{first:string; height:number; top:number} | null>(null);
+  useLayoutEffect(() => {
+    const previous = prepend.current;
+    if (!previous || previous.first === messages[0]?.id) return;
+    prepend.current = null;
+    const area = list.current;
+    if (!area || !active || pinned.current) return;
+    area.scrollTop = previous.top + area.scrollHeight - previous.height;
+    lastScrollTop.current = area.scrollTop;
+  }, [active, messages]);
   async function loadOlder(anchor?: ReadingAnchor) {
     if (loadingHistory.current) return;
     loadingHistory.current = true;
     setOlder(true);
-    const previousHeight = list.current?.scrollHeight || 0;
-    const previousTop = list.current?.scrollTop || 0;
     try {
       if (!hasMore) {
         // An automatic pending-state refresh must not swallow an upward scroll.
@@ -1510,7 +1525,8 @@ export function SessionConversation({
         if (anchor && list.current?.contains(anchor.node)) {
           archiveAnchor.current = anchor;
         } else {
-          const node = list.current?.querySelector<HTMLElement>('[data-archive-item]');
+          const node = list.current?.querySelector<HTMLElement>('[data-archive-item]') ??
+            (deferArchive && !pinned.current ? list.current?.querySelector<HTMLElement>('[data-chat-message-id]') : null);
           if (node) archiveAnchor.current = {node,top:node.getBoundingClientRect().top};
         }
         const result = await archive.query.fetchNextPage();
@@ -1520,6 +1536,7 @@ export function SessionConversation({
       const identity = conversationIdentity.current;
       const result = await api.agent.conversation(session.id, {
         before: messages[0]?.id || "0".repeat(32),
+        ...(historyLimit ? {limit:historyLimit} : {}),
         include_runtime: "false",
       });
       if(conversationIdentity.current.sessionId!==identity.sessionId||conversationIdentity.current.nativeId!==identity.nativeId)return;
@@ -1527,17 +1544,16 @@ export function SessionConversation({
       acceptMetadata(result.metadata,result.cache_drops);
       if (result.statistics)
         setStatistics((previous) => mergeConversationStatistics(previous, result.statistics!));
+      const area = list.current;
+      if (area && messages.length && result.messages.length && !pinned.current) {
+        prepend.current = {first:messages[0].id, height:area.scrollHeight, top:area.scrollTop};
+      }
       setMessages((previous) =>
         mergeConversationTimeline(previous, result.messages, "prepend"),
       );
       setHasMore(result.has_more);
       setError("");
       if (!cursor.current) cursor.current = conversationHistoryCursor(result.messages);
-      requestAnimationFrame(() => {
-        if (!pinned.current && list.current && conversationIdentity.current === identity)
-          list.current.scrollTop =
-            previousTop + list.current.scrollHeight - previousHeight;
-      });
       return result.messages.length > 0 || !result.has_more;
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "历史加载失败");
@@ -2376,10 +2392,14 @@ export function SessionConversation({
     if (focusTarget && (focusProgress.current.request !== focusTarget.requestId || !focusProgress.current.done)) return;
     pendingScroll.current = null;
     archiveAnchor.current = null;
+    prepend.current = null;
     pinned.current = true;
     setUnread(false);
     followBottom();
-  }, [touchPhone, notificationView, active, readingKey, focusTarget, followBottom,
+    // A restored mobile viewport can settle after the panel becomes visible.
+    const frame = requestAnimationFrame(followBottom);
+    return () => cancelAnimationFrame(frame);
+  }, [touchPhone, notificationView, active, readingKey, nativeId, focusTarget, followBottom,
     phoneTail?.id, phoneTail?.text, phoneTail?.generated_image?.path]);
   const focusedQuote=quoteFocus?.sessionId===session.id&&quoteFocus.previous===focusTarget&&quoteFocus.target.nativeId===focusNativeId
     ? quoteFocus.target : null;
@@ -3086,22 +3106,23 @@ export function SessionConversation({
               }
             }}
             onScroll={() => {
-              if(list.current&&list.current.scrollTop>48)pendingScroll.current=null;
-              if (list.current && list.current.scrollTop <= 48 && list.current.scrollHeight > list.current.clientHeight &&
+              const area = list.current;
+              if (!area || !active || !area.clientHeight) return;
+              const {scrollTop, scrollHeight, clientHeight} = area;
+              const upward = scrollTop < lastScrollTop.current;
+              const distance = scrollHeight - scrollTop - clientHeight;
+              // A short page can end inside the older-page trigger zone. Opening
+              // it or changing the keyboard height is not a request for history.
+              if (distance <= 2 || ((!touchPhone || !upward) && distance < 80)) pinned.current = true;
+              else if (upward) pinned.current = false;
+              lastScrollTop.current = scrollTop;
+              if (scrollTop > 48) pendingScroll.current = null;
+              if (scrollTop <= 48 && scrollHeight > clientHeight && (!touchPhone || (upward && distance > 2)) &&
                   !firstGroup && !older && !archive.query.isError && !messageFocus) {
-                if(holding)pendingScroll.current={transcript:holding.transcript};
-                else if(moreHistory)void loadOlder();
+                if (holding) pendingScroll.current = {transcript:holding.transcript};
+                else if (moreHistory) void loadOlder();
               }
-              if (list.current) {
-                const {scrollTop, scrollHeight, clientHeight} = list.current;
-                // A queued scroll event can see a taller chart or a smaller
-                // viewport before ResizeObserver runs. Only upward movement
-                // away from the bottom signals that the reader left it.
-                if (scrollHeight - scrollTop - clientHeight < 80) pinned.current = true;
-                else if (scrollTop < lastScrollTop.current) pinned.current = false;
-                lastScrollTop.current = scrollTop;
-                if (holding) rememberReadingPosition();
-              }
+              if (holding) rememberReadingPosition();
             }}
           >
             <div className={`session-chat-feed${loading && !holding && canRead && !groups.length ? " session-chat-feed-loading" : ""}`}>

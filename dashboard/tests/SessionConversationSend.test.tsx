@@ -1,3 +1,4 @@
+import * as phoneWorkspace from '../src/lib/phone-workspace';
 import {readWaitingInputs,waitingInputKey} from '../src/lib/conversation-timeline';
 import { mockBriefRead } from './brief-preparation-fixture';
 import {composerKey,loadComposer,saveComposer,emptyComposer} from '../src/lib/batch-composer';
@@ -1558,4 +1559,33 @@ it.each(['codex','claude'] as const)('shows only the last adjacent scheduled run
   const cards=await screen.findAllByRole('article',{name:'程序结果 巡检'});
   expect(cards.map(card=>card.querySelector('time')?.dateTime)).toEqual([2,4,5,7].map(at));
   view.unmount();
+});
+
+it.each(['claude','codex'] as const)('opens the %s phone reader on recent messages and defers archived turns',async cli_type=>{
+  const phone = vi.spyOn(phoneWorkspace,'useTouchPhone').mockReturnValue(true);
+  const client = new QueryClient({defaultOptions:{queries:{retry:false}}});
+  const read = vi.spyOn(api.agent,'previousConversations').mockResolvedValue({state:'ready',before:null,rows:[
+    {id:'1-a',timestamp:null,kind:'final',text:'更早的归档'},
+  ]});
+  vi.spyOn(api.agent,'conversationUsageReport').mockResolvedValue({report:{rows:[],next_offset:null}} as Awaited<ReturnType<typeof api.agent.conversationUsageReport>>);
+  const page = await api.agent.conversation(session.id);
+  vi.mocked(api.agent.conversation).mockClear().mockResolvedValue({...page,messages:[
+    {id:'first',role:'assistant',phase:'final',text:'最新历史回复'},
+  ]});
+  const target={...session,created_by_user_id:'local',cli_type,native_session_id:'native'};
+  const view=render(<QueryClientProvider client={client}><SessionConversation session={target} active onRaw={()=>{}}/></QueryClientProvider>);
+  try {
+    await screen.findByText('最新历史回复');
+    expect(vi.mocked(api.agent.conversation).mock.calls[0][1]?.limit).toBe('12');
+    expect(read).not.toHaveBeenCalled();
+    const area=view.container.querySelector<HTMLElement>('.session-chat-scroll')!;
+    Object.defineProperties(area,{clientHeight:{value:500},scrollHeight:{value:530}});
+    area.scrollTop=30;
+    fireEvent.scroll(area);
+    expect(read).not.toHaveBeenCalled();
+    area.scrollTop=0;
+    fireEvent.scroll(area);
+    await screen.findByText('更早的归档');
+    expect(read).toHaveBeenCalledTimes(1);
+  }finally{view.unmount();client.clear();phone.mockRestore();}
 });
