@@ -137,6 +137,12 @@
 .session-chat-tool-detail section:has(.tool-clipped):has(.tool-payload) {min-height:112px;}
 .session-chat-tool-detail section:not(:has(.tool-payload)) {flex:none;}
 .session-chat-tool-detail section:first-child:has(+ section .tool-payload) {flex:none;max-height:45dvh;}
+@media (min-width:1040px) {
+  .session-chat-tool-detail:has(> section:first-child .tool-payload):has(> section + section .tool-payload) {
+    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:minmax(0,1fr);
+  }
+  .session-chat-tool-detail section:first-child:has(+ section .tool-payload) {max-height:none;}
+}
 .session-chat-tool-detail section[data-status="failed"] {border-color:color-mix(in srgb,var(--error) 50%,var(--tool-border));}
 .tool-section-heading,.tool-section-heading h4 button {display:flex;align-items:center;gap:8px;}
 .tool-section-heading {flex:none;min-height:38px;padding:3px 6px 3px 10px;background:color-mix(in srgb,var(--bg-secondary) 72%,var(--bg-primary));flex-wrap:wrap;}

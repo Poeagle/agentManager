@@ -207,6 +207,15 @@ test('live progress owns tool updates and result previews while public history s
     if (width>=960) expect(box.width).toBeCloseTo(Math.min(width*0.96,1200),0);
     expect(box.x).toBeGreaterThan(0);
     expect(box.x+box.width).toBeLessThan(width);
+    const left=(await args.boundingBox())!;
+    const right=(await output.boundingBox())!;
+    if (width>=1060) {
+      expect(left.x+left.width).toBeLessThan(right.x);
+      expect(left.y).toBeCloseTo(right.y,0);
+      expect(left.width).toBeCloseTo(right.width,0);
+    } else {
+      expect(left.y+left.height).toBeLessThan(right.y);
+    }
     await expect(output.getByText('"target"',{exact:true}).first()).toBeInViewport();
     expect(await details.evaluate(node=>[node,...node.querySelectorAll('pre,section')].every(el=>el.scrollWidth<=el.clientWidth+1))).toBe(true);
     if(width===960) await expect(args.getByText('head',{exact:true})).toBeInViewport();
@@ -219,6 +228,14 @@ test('live progress owns tool updates and result previews while public history s
   expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(result);
   await page.setViewportSize({width:1280,height:820});
   await expect(output.getByRole('button',{name:'复制输出结果'})).toBeVisible();
+  const sideWidth=(await output.boundingBox())!.width;
+  await args.getByRole('button',{name:/命令.*Shell/}).click();
+  expect((await output.boundingBox())!.width).toBeGreaterThan(sideWidth*1.8);
+  await args.getByRole('button',{name:/命令.*Shell/}).click();
+  await output.locator('.tool-payload').evaluate(el=>el.scrollTop=100);
+  expect(await output.locator('.tool-payload').evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
+  expect(await args.locator('.tool-payload').evaluate(el=>el.scrollTop)).toBe(0);
+  await output.locator('.tool-payload').evaluate(el=>el.scrollTop=0);
   await page.evaluate(()=>document.documentElement.dataset.theme='midnight');
   await details.screenshot({path:testInfo.outputPath('tool-command-dark.png')});
   await page.evaluate(()=>document.documentElement.dataset.theme='light');
