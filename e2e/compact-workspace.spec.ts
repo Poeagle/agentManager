@@ -169,7 +169,7 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await expect(header.getByRole('button', { name: '新建 agent', exact: true })).toHaveCount(0);
   const createBounds = (await desktopCreate.boundingBox())!;
   const closeBounds = (await projectRows.nth(0).getByTitle('关闭项目').boundingBox())!;
-  expect(createBounds.x + createBounds.width).toBeLessThanOrEqual(closeBounds.x);
+  expect(closeBounds.x + closeBounds.width).toBeLessThanOrEqual(createBounds.x);
   expect(createBounds.y + createBounds.height / 2).toBe(firstProject.y + firstProject.height / 2);
   await desktopCreate.press('Enter');
   const desktopCreateDialog = page.getByRole('dialog', { name: '新建 agent · dolphindb_manager' });
@@ -218,7 +218,20 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await expect(scheduledBadge).toHaveAccessibleName('启用全部定时任务 · 并行任务 16');
   const stoppedBackground = 'color(srgb 0.927451 0.834314 0.729412)';
   const enabledBackground = 'color(srgb 0.736275 0.877451 0.796078)';
-  await expect(scheduledBadge).toHaveCSS('background-color', stoppedBackground);
+  const projectRow = projectRows.first();
+  const plus = projectRow.locator('.workspace-project-create svg');
+  const right = (locator: Locator) => locator.evaluate(node => node.getBoundingClientRect().right);
+  const plusEdge = await right(plus);
+  expect(Math.abs(plusEdge - await right(scheduledBadge))).toBeLessThanOrEqual(1);
+  await projectRow.hover();
+  expect(await right(plus)).toBe(plusEdge);
+  await page.mouse.move(700, 10);
+  for (const label of [scheduledRow.locator('.workspace-session-account'), scheduledBadge]) {
+    await expect(label).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  }
+  const stoppedColor = 'rgb(155, 79, 8)';
+  const enabledColor = 'rgb(21, 122, 69)';
+  await expect(scheduledBadge).toHaveCSS('color', stoppedColor);
   await expect(scheduledRow.getByText('界面审查账号', { exact: true })).toBeVisible();
   await expect(scheduledRow.getByRole('button', { name: '并行任务 16', exact: true })).toHaveAccessibleDescription('账号：界面审查账号');
   const accountBounds = (await scheduledRow.getByText('界面审查账号', { exact: true }).boundingBox())!;
@@ -237,12 +250,12 @@ test('compact workspace preserves readable labels, activity details and keyboard
   expect(scheduledClose.x + scheduledClose.width).toBeLessThanOrEqual(scheduledBounds.x);
   await scheduledBadge.click();
   await expect(scheduledBadge).toHaveAccessibleName('停用全部定时任务 · 并行任务 16');
-  await expect(scheduledBadge).toHaveCSS('background-color', enabledBackground);
+  await expect(scheduledBadge).toHaveCSS('color', enabledColor);
   expect(await enabledStates()).toEqual([1, 1]);
   await expect(sessions.getByRole('button', { name: 'jira', exact: true })).toHaveAttribute('aria-current', 'true');
   await expect(scheduledBadge).toBeEnabled();
   await scheduledBadge.press('Enter');
-  await expect(scheduledBadge).toHaveCSS('background-color', stoppedBackground);
+  await expect(scheduledBadge).toHaveCSS('color', stoppedColor);
   await expect(scheduledBadge).toBeFocused();
   expect(await enabledStates()).toEqual([0, 0]);
   await toolbar.getByRole('button', { name: '定时任务' }).click();
@@ -250,11 +263,11 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await scheduleMenu.click();
   await page.getByRole('menuitem', { name: '启用', exact: true }).click();
   await expect(scheduledBadge).toHaveAccessibleName('停用全部定时任务 · 并行任务 16');
-  await expect(scheduledBadge).toHaveCSS('background-color', enabledBackground);
+  await expect(scheduledBadge).toHaveCSS('color', enabledColor);
   await scheduleMenu.click();
   await page.getByRole('menuitem', { name: '暂停', exact: true }).click();
   await expect(scheduledBadge).toHaveAccessibleName('启用全部定时任务 · 并行任务 16');
-  await expect(scheduledBadge).toHaveCSS('background-color', stoppedBackground);
+  await expect(scheduledBadge).toHaveCSS('color', stoppedColor);
   await toolbar.getByRole('button', { name: 'Terminal', exact: true }).click();
   const firstRow = (await sessionRows.nth(0).boundingBox())!;
   const secondRow = (await sessionRows.nth(1).boundingBox())!;
@@ -807,6 +820,12 @@ test('sidebar shows the latest activity first and batches parallel runtime updat
   const preview = [2, 0, 1, 3, 4].map(index => tabs[index].id);
   await expect.poll(order).toEqual(preview);
   await expect.poll(() => !!emit).toBeTruthy();
+  const plus = page.locator('.workspace-project-row .workspace-project-create svg').first();
+  const age = nav.locator('.workspace-session-age').first();
+  await expect(age).toBeVisible();
+  const iconEdge = await plus.evaluate(node => node.getBoundingClientRect().right);
+  const timeEdge = await age.evaluate(node => node.getBoundingClientRect().right);
+  expect(Math.abs(iconEdge - timeEdge)).toBeLessThanOrEqual(1);
   const active = nav.getByRole('button', { name: tabs[0].label, exact: true });
   const box = await active.boundingBox();
   for (const [index, tick] of [[1, 7], [5, 10], [2, 8], [1, 9]]) {

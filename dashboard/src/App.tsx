@@ -1013,6 +1013,21 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                         </button>
                       )}
                       <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          closeProjectTab(tab.projectId);
+                        }}
+                        className="workspace-tab-close"
+                        style={{ color: 'var(--text-secondary)' }}
+                        title="关闭项目"
+                        aria-busy={checkingProjectId === tab.projectId}
+                        disabled={checkingProjectId !== null}
+                      >
+                        {checkingProjectId === tab.projectId
+                          ? <Loader2 aria-label="正在检查项目会话" className="w-3 h-3 animate-spin" />
+                          : <X className="w-3 h-3" />}
+                      </button>
+                      <button
                         type="button"
                         className="workspace-subtab-action workspace-project-history"
                         aria-label={`${label} 的会话记录`}
@@ -1034,21 +1049,6 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                         onClick={() => setCreateSessionProjectId(tab.projectId)}
                       >
                         <Plus size={14} aria-hidden="true" />
-                      </button>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          closeProjectTab(tab.projectId);
-                        }}
-                        className="workspace-tab-close"
-                        style={{ color: 'var(--text-secondary)' }}
-                        title="关闭项目"
-                        aria-busy={checkingProjectId === tab.projectId}
-                        disabled={checkingProjectId !== null}
-                      >
-                        {checkingProjectId === tab.projectId
-                          ? <Loader2 aria-label="正在检查项目会话" className="w-3 h-3 animate-spin" />
-                          : <X className="w-3 h-3" />}
                       </button>
                     </div>
                     <ProjectSessionBranch projectId={tab.projectId} expanded={expanded} onHostChange={setSessionNavigationHost} />

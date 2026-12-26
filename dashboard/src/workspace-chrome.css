@@ -302,7 +302,7 @@
   .workspace-session-list .workspace-tab:has(> .workspace-tab-close) {
     --action-end: 3px;
     --action-width: 22px;
-    padding-inline-end: 5px;
+    padding-inline-end: 6px;
   }
   .workspace-session-list .workspace-tab:has(> .workspace-tab-close + .workspace-tab-close) {
     --action-width: 44px;
@@ -369,6 +369,29 @@
 .workspace-session-scheduled:hover:not([aria-disabled="true"]) { box-shadow: inset 0 0 0 1px var(--scheduled-badge-color); }
 .workspace-session-scheduled:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .workspace-session-scheduled[aria-busy="true"] { cursor: wait; }
+/* Keep sidebar metadata quiet and align the last column with the project add icon. */
+.workspace-session-list .workspace-session-badges { gap: 8px; }
+.workspace-session-list :is(.workspace-session-account, .workspace-session-scheduled) {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.workspace-session-list .workspace-session-scheduled {
+  min-width: 28px;
+  text-align: right;
+  color: var(--scheduled-badge-color);
+  font-weight: 500;
+}
+.workspace-session-list .workspace-session-scheduled[data-enabled="true"] { font-weight: 600; }
+:root[data-theme="light"] .workspace-session-list .workspace-session-scheduled {
+  color: #9b4f08;
+  &[data-enabled="true"] { color: #157a45; }
+}
+.workspace-session-list .workspace-session-scheduled:hover:not([aria-disabled="true"]) {
+  box-shadow: none;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 .workspace-session-age {
   flex-shrink: 0;
   color: var(--text-secondary);
@@ -459,7 +482,7 @@
   &[aria-current="page"] { color: var(--project-name, var(--text-primary)); }
   & > .truncate { font-weight: 700; }
 }
-.workspace-project-row .workspace-project-create + .workspace-tab-close { position: static; flex: 0 0 22px; }
+.workspace-project-row:has(> .workspace-project-history) > .workspace-tab-close { position: static; flex: 0 0 22px; }
 :is(.workspace-project-create, .workspace-project-history) { width: 22px; height: 22px; }
 :is(.workspace-project-create, .workspace-project-history):hover:not(:disabled) { background: var(--bg-primary); color: var(--accent); }
 :is(.workspace-project-disclosure, .workspace-session-disclosure) {
@@ -509,7 +532,7 @@
   & > span { display: none; }
   & > .search-error { display: inline; }
 }
-.workspace-project-tabs[data-searching="true"] .workspace-session-list .workspace-tab { padding-inline-end: 5px; }
+.workspace-project-tabs[data-searching="true"] .workspace-session-list .workspace-tab { padding-inline-end: 6px; }
 .workspace-project-row:hover,
 .workspace-session-navigation-host .workspace-tab:hover {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--border) 45%, transparent);

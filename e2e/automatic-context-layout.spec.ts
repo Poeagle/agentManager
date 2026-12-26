@@ -127,13 +127,13 @@ Platform agent identity: {}
     const projectRow=page.locator('.workspace-project-row:has(.workspace-project-history)').first();
     await projectRow.hover();
     const actions=projectRow.locator('.workspace-project-history svg,.workspace-project-create svg,.workspace-tab-close svg');
-    const [clock,plus,close]=await actions.evaluateAll(nodes=>nodes.map(node=>{
+    const [close,clock,plus]=await actions.evaluateAll(nodes=>nodes.map(node=>{
       const rect=node.getBoundingClientRect();
       return {x:rect.x+rect.width/2,y:rect.y+rect.height/2};
     }));
     expect(clock.y).toEqual(plus.y);
     expect(close.y).toEqual(plus.y);
-    expect(plus.x-clock.x).toEqual(close.x-plus.x);
+    expect(plus.x-clock.x).toEqual(clock.x-close.x);
     await page.screenshot({path:testInfo.outputPath('workspace-header.png')});
     await expect(panel).toBeHidden();
     await expect(scroll.getByRole('button', { name: /自动信息.*项目规则/ })).toHaveCount(0);
