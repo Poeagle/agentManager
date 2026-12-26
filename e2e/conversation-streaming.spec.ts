@@ -143,7 +143,10 @@ test('renders each native delta before the item completes and keeps one progress
   expect((await thumb.boundingBox())!.width).toBeLessThanOrEqual(52);
   await page.screenshot({path:info.outputPath('draft-image.png')});
   await thumb.tap();
-  await page.getByRole('button',{name:'关闭图片预览 · preview.png'}).tap();
+  const draftPhoto=page.getByRole('dialog',{name:'图片预览 · preview.png',exact:true});
+  await draftPhoto.getByRole('img').tap({timeout:3000});
+  await expect(draftPhoto).toBeHidden({timeout:1500});
+  await expect(thumb).toBeVisible();
   await editor.getByRole('button',{name:'移除附件 preview.png'}).tap();
   await expect(thumb).toHaveCount(0);
   await editor.fill('检查逐段流式输出');

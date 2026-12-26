@@ -224,11 +224,15 @@ test('conversation controls share the project toolbar and rich content remains n
     expect.soft((await thumbnail.boundingBox())!.height).toBeLessThanOrEqual(112);
     await expect.soft.poll(atEnd,{timeout:900}).toBeLessThan(2);
     await mobile.screenshot({path:testInfo.outputPath('thumbnail.png')});
+    const topBeforeTap=await area.evaluate(el=>el.scrollTop);
     await thumbnail.tap();
     const opened=mobile.getByRole('dialog',{name:/图片预览.*demo.png/});
     await expect(opened).toBeVisible({timeout:2000});
     await expect.poll(async()=>(await opened.getByRole('img').boundingBox())?.height??0).toBeGreaterThan(400);
-    await opened.getByRole('button',{name:/关闭图片预览/}).tap();
+    await opened.getByRole('img').tap();
+    await expect(opened).toBeHidden({timeout:1500});
+    await expect(thumbnail).toBeInViewport();
+    await expect.poll(()=>area.evaluate(el=>el.scrollTop)).toBeCloseTo(topBeforeTap,0);
   } finally { await phone.close(); await page.bringToFront(); }
   await page.goto('/');
   const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});await expect(chat.getByRole('heading',{name:'第 4 部分',exact:true})).toBeVisible();

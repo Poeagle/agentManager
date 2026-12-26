@@ -1,5 +1,6 @@
 import {useLayoutEffect, useRef, type PointerEvent, type RefObject} from 'react';
 
+const doubleTapMs = 310;
 type Point = {x:number; y:number};
 const distance = (a: Point, b: Point) => Math.hypot(a.x-b.x, a.y-b.y);
 const middle = (a: Point, b: Point) => ({x:(a.x+b.x)/2, y:(a.y+b.y)/2});
@@ -9,7 +10,10 @@ const middle = (a: Point, b: Point) => ({x:(a.x+b.x)/2, y:(a.y+b.y)/2});
 export function usePhoneImage(stage: RefObject<HTMLDivElement | null>, enabled: boolean,
   scale: number, fit: number, zoom: (value: number) => void, step: (delta: number) => void, close: () => void) {
   const points = useRef(new Map<number, Point>());
-  const start = useRef<Point | null>(null);
+  const start = useRef<(Point & {time: number; moved: boolean}) | null>(null);
+  const dismiss = useRef<number | undefined>(undefined);
+  const onClose = useRef(close);
+  useLayoutEffect(() => { onClose.current = close; }, [close]);
   const tap = useRef<{point: Point; time: number} | null>(null);
   const pinch = useRef<{anchor: Point; distance: number; scale: number} | null>(null);
   const pending = useRef<{anchor: Point; center: Point} | null>(null);
@@ -36,19 +40,26 @@ export function usePhoneImage(stage: RefObject<HTMLDivElement | null>, enabled: 
     el.scrollTo({left:anchor.x * scale - center.x, top:anchor.y * scale - center.y});
   });
   function reset() {
+    window.clearTimeout(dismiss.current);
     points.current.clear();
     pinch.current = start.current = tap.current = pending.current = null;
   }
   useLayoutEffect(() => {
     window.addEventListener('resize',reset);
-    return () => window.removeEventListener('resize',reset);
+    return () => {
+      window.removeEventListener('resize',reset);
+      reset();
+    };
   }, [enabled]);
   function down(event: PointerEvent<HTMLDivElement>) {
     if (event.pointerType !== 'touch' || points.current.size >= 2) return;
+    // A second contact can begin a double tap, a drag or a pinch. Never
+    // dismiss the preview underneath a finger during that gesture.
+    window.clearTimeout(dismiss.current);
     event.currentTarget.setPointerCapture(event.pointerId);
     const p = point(event);
     points.current.set(event.pointerId, p);
-    if (points.current.size === 1) start.current = p;
+    if (points.current.size === 1) start.current = {...p, time:event.timeStamp, moved:false};
     else {
       const [a,b] = points.current.values();
       pinch.current = {anchor:anchor(middle(a,b)), distance:Math.max(1,distance(a,b)), scale};
@@ -60,6 +71,7 @@ export function usePhoneImage(stage: RefObject<HTMLDivElement | null>, enabled: 
     if (!previous) return;
     const p = point(event);
     points.current.set(event.pointerId, p);
+    if (start.current && distance(start.current,p)>=10) start.current.moved = true;
     const initial = pinch.current;
     if (initial && points.current.size === 2) {
       const [a,b] = points.current.values();
@@ -80,9 +92,16 @@ export function usePhoneImage(stage: RefObject<HTMLDivElement | null>, enabled: 
     const last = tap.current;
     tap.current = null;
     if (distance(p,first)<10) {
-      if (last && event.timeStamp-last.time<310 && distance(p,last.point)<32) {
+      if (first.moved || event.timeStamp-first.time>500) return;
+      if (last && first.time-last.time<doubleTapMs && distance(p,last.point)<32) {
         adjust(scale>fit ? fit : fit*2.5, anchor(p), p);
-      } else tap.current = {point:p, time:event.timeStamp};
+      } else {
+        tap.current = {point:p, time:event.timeStamp};
+        dismiss.current = window.setTimeout(() => {
+          tap.current = null;
+          onClose.current();
+        }, doubleTapMs);
+      }
     } else if (scale<=fit) {
       if (Math.abs(dx)>54 && Math.abs(dx)>Math.abs(dy)*1.4) step(dx<0?1:-1);
       else if (dy>88 && dy>Math.abs(dx)*1.5) close();
