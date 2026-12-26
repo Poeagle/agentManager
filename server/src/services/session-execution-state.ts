@@ -1,7 +1,7 @@
 import { agentForSession } from './agents/index.js';
 import { sessionAgentContext, sessionAgentHost } from './agents/session.js';
 import type { AgentRuntime } from './agents/types.js';
-import { getLiveWorkAgent, sessionStatusMayHaveProcess, type Session } from './session-manager.js';
+import { getActiveSession, getLiveWorkAgent, sessionStatusMayHaveProcess, type Session } from './session-manager.js';
 import { nativeConversationId } from './session-identity.js';
 import { getTracker } from './session-state.js';
 
@@ -44,7 +44,16 @@ export function indexedSessionExecution(session: Session) {
   const native=nativeConversationId(session);
   if(!native)return;
   try {
-    return agentForSession(session).runtime.indexedExecution?.(session,native)?.then(indexedState,()=>undefined);
+    return agentForSession(session).runtime.indexedExecution?.(session,native)?.then(state=>{
+      if(state==='running'||state==='waiting_for_input'){
+        // A historical start alone cannot establish liveness. A managed
+        // session without a terminal can recover only via a new live signal.
+        if(sessionAgentHost(session)==='managed'&&!getActiveSession(session.id)?.businessReady)
+          return liveSessionExecution(session,false)??unknownSessionExecutionState;
+        return undefined;
+      }
+      return indexedState(state);
+    },()=>undefined);
   } catch { return undefined; }
 }
 

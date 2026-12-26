@@ -687,7 +687,7 @@ export interface AgentNativeChildrenPort {
 export interface AgentRuntimePort {
   /** Synchronous event state. Disappears immediately when the stream detaches. */
   liveExecution?(session: AgentSession, native: string, runningOnly: boolean): AgentRuntime['state'] | undefined;
-  /** Validate a settled cursor by local metadata only. No remote calls or replay. */
+  /** Validate local file metadata only. An active record still needs a live signal or process. */
   indexedExecution?(session: AgentSession, native: string): Promise<AgentRuntime['state'] | undefined> | undefined;
   read(context: AgentContext): Promise<AgentRuntime>;
   subscribe(context: AgentContext, changed: () => void): () => void;

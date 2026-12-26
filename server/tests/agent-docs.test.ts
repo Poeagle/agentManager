@@ -56,6 +56,33 @@ import { createTestDatabase } from './helpers/database.js';
 
 const base = '/api/agent-docs';
 
+it.each(['codex','claude'])('does not start tmux to verify a %s managed execution without a terminal worker',async agent=>{
+  const adapter=getAgent(agent);
+  vi.spyOn(adapter.stream,'observe').mockReturnValue(Object.assign(()=>{},{respond:()=>false}));
+  vi.spyOn(adapter.runtime,'read').mockRejectedValue(Error('offline'));
+  const {mkdtemp,rm}=await import('node:fs/promises');
+  const root=await mkdtemp('/tmp/agentmanager-exec-check-');
+  const {existsSync}=await import('node:fs');
+  const marker=join(root,'terminal-probe');
+  const old=config.useTmux;
+  await writeFile(join(root,'tmux'),'#!/bin/sh\necho called > "'+marker+'"\nexit 1\n',{mode:0o700});
+  const id=agent==='codex'?'dev-two':'dev-one';
+  getDb().prepare("UPDATE sessions SET agent_session_host='managed' WHERE id=?").run(id);
+  vi.stubEnv('PATH',root);
+  try{
+    config.useTmux=true;
+    attachManagedAgent(manager.getSession(id)!);
+    expect(manager.isSessionActive(id)).toBe(true);
+    expect(await manager.getLiveWorkAgent(id)).toBeNull();
+    expect(existsSync(marker)).toBe(false);
+  }finally{
+    detachManagedAgent(id);
+    config.useTmux=old;
+    vi.unstubAllEnvs();
+    await rm(root,{recursive:true,force:true});
+  }
+});
+
 it('drops stale execution index signals and respects an external commit during a missing probe',async()=>{
   const {setLiveCodexRuntime,clearLiveCodexRuntime}=await import('../src/services/agents/codex/runtime-signals.js');
   const {default:Database}=await import('better-sqlite3');

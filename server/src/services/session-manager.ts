@@ -510,7 +510,9 @@ export async function getSessionProcessRootPid(sessionId: string): Promise<numbe
 
 /** Fresh process check before routing natural-language input to a terminal tab. */
 export async function getLiveWorkAgent(sessionId: string): Promise<string | null> {
-  if (!isSessionActive(sessionId)) return null;
+  // A managed stream can be active with no PTY. Only a ready terminal
+  // worker can own a pane, dtach socket or child CLI for this session.
+  if (!activeSessions.get(sessionId)?.businessReady) return null;
   const rootPid = await terminalRootPid(sessionId);
   return rootPid ? findCliProcess(rootPid)?.cliType || null : null;
 }

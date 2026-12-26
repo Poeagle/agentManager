@@ -108,6 +108,22 @@ it('checks unchanged idle rollouts by metadata only, invalidating on append, rep
  expect((await read()).state).toBe('unknown');
 });
 
+it('keeps a detached managed execution unknown without reopening an unchanged active record',async()=>{
+ const session={id:'s',status:'running',mode:'session',agent_session_host:'managed',project_id:'p',agent_id:'codex',codex_session_id:native} as Session;
+ vi.mocked(manager.getLiveWorkAgent).mockResolvedValue(null);
+ const locate=vi.spyOn(promptContext,'findCodexRollout');
+ writeFileSync(file,record('task_started',1));
+ const read=()=>readSessionExecutionState(session,{runningOnly:true});
+ expect((await read()).state).toBe('unknown');
+ locate.mockClear();
+ expect((await read()).state).toBe('unknown');
+ expect(locate).not.toHaveBeenCalled();
+ setLiveCodexRuntime(native,'recovered','running');
+ try{expect((await read()).state).toBe('running');}finally{clearLiveCodexRuntime(native,'recovered');}
+ appendFileSync(file,record('task_complete',2));
+ expect((await read()).state).toBe('idle');
+});
+
 it('reads a live execution without fetching history and returns to native verification after disconnect',async()=>{
  const session={id:'s',status:'running',mode:'session',project_id:'p',agent_id:'codex',codex_session_id:native} as Session;
  const locate=vi.spyOn(promptContext,'findCodexRollout').mockResolvedValue(null);

@@ -1,4 +1,4 @@
-import {scopedExecutionIndex,executionCheckpoint,saveExecutionCheckpoint,settledExecution,fileMetadata} from '../execution-checkpoints.js';
+import {scopedExecutionIndex,executionCheckpoint,saveExecutionCheckpoint,fileMetadata} from '../execution-checkpoints.js';
 import {open} from 'fs/promises';
 import type {Stats} from 'fs';
 import {join,sep} from 'path';
@@ -39,14 +39,14 @@ function restoreCursor(native:string,path:string,stats:Stats):RuntimeCursor|unde
     last:row.last,state:row.state,completedTurn:row.turn??undefined,completedAt:row.ended??undefined};
 }
 
-/** Skip engine discovery and reopening an idle rollout. Always recheck the
+/** Skip engine discovery and reopening an unchanged rollout. Always recheck the
  * binding and file identity. Active states still require process verification. */
 export async function unchangedCodexExecution(native:string, environment:string):Promise<CodexState|undefined> {
   const {paths,cursors,inFlight}=executionIndex();
   const path=paths.get(native);
   if(!path)return;
   const cursor=cursors.get(path);
-  if(!cursor || !settledExecution(cursor.state) || inFlight.has(path))return;
+  if(!cursor || cursor.state==='unknown' || inFlight.has(path))return;
   const binding=boundCodexEnvironment(native);
   if((binding??'native')!==environment)return;
   if(environment==='native'){
