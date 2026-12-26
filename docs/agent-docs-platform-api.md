@@ -1,5 +1,13 @@
 # `agent-docs` 全平台能力设计
 
+## 统一调用契约
+
+通用 JSON 端点按实际注册的 HTTP 方法和路由建立索引。接口详情里的 `request` 以字段名为键，`in` 指明 path_params、query 或 body，`required` 表示无条件必填。空对象表示无入参。条件要求由接口说明与业务校验确认。`output.path` 为 data 或 result.data，`output.fields` 列出可用的顶层字段，实际返回随状态和权限变化。
+
+`agent-docs-json-contracts.ts` 复用路由定义，补齐输入位置和输出字段。新增 JSON 路由必须登记。目录、单次调用和批次使用同一动作索引。未知查询键返回带 fields 的 400。GET 与只读工具支持 select，按已授权结果裁剪后再核算批次预算。写操作与回执不裁剪。选择字段减少传输到模型的内容，业务查询本身仍应限制范围。
+
+普通用户请求经 authHook 解析身份。目录与实际调用共享 routeDenial 的功能限制和目录读取规则。agent 凭据、API Key 与定时程序各有权限上限。内部委托只在一次请求的异步上下文中有效，绑定方法与目录模板或内部 URL，不签发浏览器会话。动态资源、所有权、授权级别及撤权后复核留在业务服务。公开探活、登录、签名回调和分享凭据保留各自入口。
+
 ## AI 高频查询
 
 `projects.running` 通过 `GET /api/agent-docs/tabs?view=running` 扫描有权读取的项目 agent。定时任务无名称筛选时共用按页取 ID 的摘要查询，通用列表最多 100 条，专用工具列表最多 50 条。
@@ -20,7 +28,7 @@ MCP 按 Agent 需要完成的任务开放操作，例如查 agent 进展或读�
 
 ## 工具参数与回执
 
-受管 MCP 和渠道使用同一套工具说明。工具以 `action` 选择操作，每个动作的必填字段和可用字段在同一处定义，用于生成公开参数说明并校验 MCP、渠道与批量调用。字段说明标注 ID 的来源和取值条件。带批次或 `direct_reply=true` 创建 agent 必须提供首条消息，带这两项之一派工必须使用 `intent=task`。切换环境的模型和推理强度成对传入。反馈线索与完整记录使用互斥字段。动作分发复用路由的业务参数校验。工具参数校验失败时返回结构化的 `fields`。具体业务接口的 400 可能只有 `error`。通用读请求只传路径和查询参数，结果在 `data`。写请求带独立 `request_id`，按 `result.status` 核对，创建待办成功后取 `result.data.task.id`。Skill 入口按用户任务索引动作，参考文件保存完整示例，Python 备用客户端复用同一个请求契约。
+受管 MCP 和渠道使用同一套工具说明。工具以 `action` 选择操作，每个动作的必填字段和可用字段在同一处定义，用于生成公开参数说明并校验 MCP、渠道与批量调用。字段说明标注 ID 的来源和取值条件。带批次或 `direct_reply=true` 创建 agent 必须提供首条消息，带这两项之一派工必须使用 `intent=task`。切换环境的模型和推理强度成对传入。反馈线索与完整记录使用互斥字段。动作分发复用路由的业务参数校验。工具参数校验失败时返回结构化的 `fields`。具体业务接口的 400 可能只有 `error`。通用读请求可传路径、查询参数与 select，结果在 `data`。写请求带独立 `request_id`，按 `result.status` 核对，创建待办成功后取 `result.data.task.id`。Skill 入口按用户任务索引动作，参考文件保存完整示例，Python 备用客户端复用同一个请求契约。
 
 常用平台工具直接声明，包括 `feedback`。归档和定时任务可用 `platform_api.describe_tool` 读取动作定义，再用 `invoke_tool` 传原工具名和参数。独立调用、按需调用和批量调用共用动作校验和业务权限。 [调用示例](../server/src/data/agent-skills/agent-docs/references/mcp.md#按需加载工具)
 

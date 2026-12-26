@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import {deniedFeature,featureRequirement,type FeatureLimits} from './feature-permissions.js';
+import {routeDenial,type FeatureLimits} from './feature-permissions.js';
 import { jsonInputs, jsonOutput } from './agent-docs-json-contracts.js';
 import { getAgentApiContract } from '../routes/agent.js';
 import { agentDocsDispatcherPaths } from './agent-docs-mcp.js';
@@ -14,6 +14,7 @@ type Definition = ReturnType<typeof getAgentApiContract>['endpoints'][number] | 
 };
 type Entry = {
   endpoint: Definition & { endpoint_id: string; access: Access; invoke?: true; transport: OperationTransport; parameters?: string };
+  json?: {request:ReturnType<typeof jsonInputs>;output:ReturnType<typeof jsonOutput>};
   grant?: Grant;
   phrases: Set<string>;
 };
@@ -100,14 +101,17 @@ function indexOperations(app: FastifyInstance) {
     }
     if (path === '/api/tasks' || path === '/api/tasks/:id') grant = ['agent_api',method === 'GET' ? 'read' : 'write'];
     if (path.startsWith('/api/diagrams/')) grant = ['agent_api',method === 'GET' ? 'read' : 'write'];
-    if (path === '/api/users' && method === 'GET') grant = ['users', 'read'];
+    if (path === '/api/agent-docs/projects' && method==='GET') grant = undefined;
     if (path === '/api/rbac/roles' && method === 'GET') grant = ['roles', 'read'];
 
     const entry: Entry = { phrases:new Set([...phrases].map(phraseKey)), endpoint: { ...definition, path, endpoint_id, access, transport,
-      ...(transport === 'json' && { invoke: true as const, output:jsonOutput(endpoint_id), request:jsonInputs(endpoint_id,apiPathParameters(path),
-        'request' in definition ? definition.request : undefined,schedule) }),
+      ...(transport === 'json' && { invoke: true as const }),
       ...(operation?.parameters && { parameters: operation.parameters }),
     }, ...(grant && { grant }) };
+    if (transport==='json') entry.json = {
+      output:jsonOutput(endpoint_id),
+      request:jsonInputs(endpoint_id,apiPathParameters(path),'request' in definition ? definition.request : undefined,schedule),
+    };
     catalog.set(normalize(endpoint_id), entry);
     if (access !== 'internal') {
       const group = resources.get(definition.resource) ?? [];
@@ -136,8 +140,7 @@ function indexOperations(app: FastifyInstance) {
     if (entry.grant && !grantsAllow(grants,...entry.grant)) return false;
     const {method,path} = entry.endpoint;
     if (path==='/api/rbac/users/:id/features' && (!grantsAllow(grants,'users','read') || !grantsAllow(grants,'roles',method==='GET'?'read':'write'))) return false;
-    const {features,level} = featureRequirement(method,path);
-    return !deniedFeature(limits,[...features,'agent_docs'],level);
+    return !routeDenial(method,path,{grants,limits},true);
   };
   const summarize = ({ endpoint }: Entry) => ({
     endpoint_id: endpoint.endpoint_id, resource: endpoint.resource, operations: endpoint.operations,
@@ -148,14 +151,14 @@ function indexOperations(app: FastifyInstance) {
   });
 
   // One exact lookup supplies the contract, including the chosen variant's fixed arguments.
-  const describe = ({endpoint}: Entry, operation?: string) => {
+  const describe = ({endpoint,json}: Entry, operation?: string) => {
     const {operation_inputs, ...detail} = endpoint as Entry['endpoint'] & {
       operation_inputs?: Record<string, {body: Record<string, unknown>}>;
     };
-    if (!endpoint.invoke) return {...detail, call: undefined};
+    if (!json) return {...detail, invoke:undefined, call: undefined};
     const preset = operation && operation_inputs?.[operation];
     const path_params = apiPathParameters(endpoint.path);
-    return {...detail, ...(preset && {
+    return {...detail, invoke:true as const, ...json, ...(preset && {
       request:jsonInputs(endpoint.endpoint_id,path_params,{},undefined),
       description:'Set enabled to '+preset.body.enabled+' for future runs. Omit body. Active runs are unaffected.',
     }), call: {path_params, request_id_required:endpoint.method !== 'GET', ...preset}};

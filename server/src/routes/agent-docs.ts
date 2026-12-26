@@ -39,7 +39,7 @@ import { hasEnabledScheduledTasks, removeSessionTabs, scheduledTabCloseConflict 
 import { sessionRecordDeletionState } from '../services/session-record-deletion.js';
 import { apiPathParameters, buildAgentDocsApiSearch } from '../services/agent-docs-api-search.js';
 import { effectivePermissions, userHasPermission } from '../services/rbac.js';
-import { deniedFeature, featureLimits, featureRequirement } from '../services/feature-permissions.js';
+import { featureLimits, routeDenial } from '../services/feature-permissions.js';
 import { listTabConversationMemory, readTabConversationMemory, tabMemoryLimits, TabMemoryRegexError } from '../services/tab-conversation-memory.js';
 import { registerAgentKnowledgeRoutes } from './shared-knowledge.js';
 import { registerAgentDocsMcp } from './agent-docs-mcp.js';
@@ -801,9 +801,8 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         }
       }
       if (!scope) return reply.code(401).send({ error: 'Agent 协作凭据无效' });
-      const {features,level} = featureRequirement(req.method,req.routeOptions.url ?? '');
-      const denied = deniedFeature(featureLimits(scope.userId),features,level);
-      if (denied) return reply.code(403).send({error:'功能权限不足',permission:denied,required:level});
+      const denial=routeDenial(req.method,req.routeOptions.url ?? '',scope.userId,true);
+      if (denial) return reply.code(403).send(denial);
       const route = req.routeOptions.url ?? '';
       if (req.method === 'POST' && !agentDocsDispatcherPaths.has(route)) {
         const access = route === agentDocsApiPath+'/channel-update' ? 'notify' : collaborationRoutes.has(route) ? 'collaborate' : 'write';
@@ -861,8 +860,6 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const query = projectDirectoryQuery.safeParse(req.query);
       if (!query.success) return reply.code(400).send({ error: '项目查询参数无效', fields: inputErrorFields(query.error) });
       const { userId } = readActor(req);
-      if (!userHasPermission(userId,'agent_api') && !userHasPermission(userId,'project_access'))
-        return reply.code(403).send({ error:'无权读取项目' });
       const allowed = userProjectIds(userId);
       const projects = getDb().prepare(`
         SELECT id,name FROM projects WHERE id IN (SELECT value FROM json_each(?))
@@ -957,7 +954,8 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
           const run = input.action === 'run' ? error.response?.run : undefined;
           if (run && typeof run === 'object' && 'status' in run) return { status: run.status, run };
           if (error.statusCode >= 500) throw error;
-          return { status: 'rejected', status_code: error.statusCode, error: error.response?.error || error.message };
+          return { status: 'rejected', status_code: error.statusCode, error: error.response?.error || error.message,
+              ...(error.response?.fields && {fields:error.response.fields}), ...(error.response?.code && {code:error.response.code}) };
         }
       });
       return receipt;
@@ -1033,6 +1031,13 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         return !value || value === '.' || value === '..' || /[\/\\\x00-\x1f\x7f]/.test(value);
       })) return reply.code(400).send({ error: '缺少或无效的接口路径参数', fields: ['path_params'], expected_path_params: names });
       const path = endpoint.path.replace(/:([A-Za-z_][A-Za-z_0-9]*)/g, (_, name: string) => encodeURIComponent(params[name]));
+      // Never let a typo silently broaden an agent's query. The business
+      // route remains authoritative for value and conditional constraints.
+      const invalidQuery = Object.keys(input.query ?? {}).filter(key =>
+        !Object.hasOwn(endpoint.request,key) || endpoint.request[key].in !== 'query');
+      if (invalidQuery.length) return reply.code(400).send({
+        error:'未声明的查询参数，请按 request 中的 in 填写', fields:invalidQuery.slice(0,8).map(key=>'query.'+key.slice(0,150)),
+      });
       const paramsQuery = new URLSearchParams(input.query);
       const query = paramsQuery.toString();
       if (query.length > 16384) return reply.code(400).send({ error: '接口查询参数过长', fields: ['query'] });

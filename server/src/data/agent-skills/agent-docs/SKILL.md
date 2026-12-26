@@ -9,7 +9,7 @@ description: Use Agents tools for agents, Codex accounts, history and platform A
 
 处理平台任务时按当前用户权限操作。核对身份用 `agents.whoami`，备用命令为 `capabilities`。网页和渠道 superAgent 都沿用当前会话身份。能通过平台直接处理的请求先查办，需项目实施时再派工。
 
-按运行时工具声明传参。已知 JSON 操作用 `platform_api.call` 传 `resource` 与 `operation`。参数不明才用 `discover`。反馈直接用 `feedback`，归档和定时任务用 `platform_api.invoke_tool`。[按需调用](references/mcp.md#按需加载工具)。先查少量摘要，凭返回的 ID 取详情。查定时状态用 `runs` 加 `view: "summary"` 和 `limit`，跨页沿用原筛选条件。
+按运行时工具声明传参。已知 JSON 操作用 `platform_api.call` 传 `resource` 与 `operation`。参数不明才用 `discover`。反馈直接用 `feedback`，归档和定时任务用 `platform_api.invoke_tool`。[按需调用](references/mcp.md#按需加载工具)。先查少量摘要，只要部分字段时用 [select](references/mcp.md#按需取字段)，凭返回的 ID 取详情。查定时状态用 `runs` 加 `view: "summary"` 和 `limit`，跨页沿用原筛选条件。
 
 `platform_api.call` 的 JSON 示例含 `action`，改用 `call-api` 时移除该字段。替换示例值，为每次新写入按要求生成独立的 `request_id`。三项反馈可省略。结果未知时先核对原回执，重试沿用原 ID 和参数。参数错误核对 `error` 和可用的 `fields`，权限拒绝核对授权范围。[回执与恢复](references/mcp.md#回执与恢复)
 

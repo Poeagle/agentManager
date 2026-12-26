@@ -37,6 +37,7 @@ let base: string;
 let member: ReturnType<typeof createUser>;
 let other: ReturnType<typeof createUser>;
 let memberToken: string;
+let probeDispatch = false;
 
 beforeEach(async () => {
   fixture = createTestDatabase();
@@ -53,6 +54,12 @@ beforeEach(async () => {
   installPlatformApiRegistry(app);
   await registerApiWebsocket(app);
   app.addHook('onRequest', authHook);
+  // Exercise real route matching and identity without executing arbitrary business
+  // handlers (e.g. provider setup, process control or file mutations).
+  app.addHook('onRequest', async (req, reply) => {
+    if (probeDispatch && !req.url.startsWith('/api/agent-docs/'))
+      return reply.send({route:req.method+' '+req.routeOptions.url,actor:req.user?.id});
+  });
   await registerApiRoutes(app);
   registerStartupRoutes(app,async()=>{ throw new Error('Unexpected restart'); });
   base = await app.listen({ host: '127.0.0.1', port: 0 });
@@ -1341,6 +1348,21 @@ it('publishes explicit input locations for every JSON action, including paramete
     }while(offset);
   }
   expect(ids.size).toBeGreaterThan(210);
+  probeDispatch=true;
+  try {
+    for (const endpoint_id of ids) {
+      const {endpoint:e}=await api('endpoint_id='+encodeURIComponent(endpoint_id));
+      const path_params=Object.fromEntries(e.call.path_params.map((key:string)=>[key,'fixture']));
+      for(const selector of [{endpoint_id},{resource:e.resource,operation:e.operations[0]}]) {
+        const write=e.call.request_id_required;
+        const response=await app.inject({method:'POST',url:'/api/agent-docs/invoke',headers,
+          payload:{...selector,path_params,...(write?{request_id:crypto.randomUUID()}:{})}});
+        const payload=response.json();
+        expect((write?payload.result:payload)?.data,endpoint_id+' '+response.body.slice(0,140))
+          .toEqual({route:endpoint_id,actor:admin});
+      }
+    }
+  }finally{probeDispatch=false;}
   const input=async (resource:string,operation:string)=>(await api('resource='+resource+'&operation='+operation)).endpoints[0].request;
   expect(await input('session','check_input')).toMatchObject({input:{type:'string',in:'body'},batch:{type:'array'}});
   expect(await input('project','update')).toMatchObject({color:{required:false},id:{in:'path_params'}});
@@ -1353,6 +1375,8 @@ it('projects only requested JSON data, preserves pagination and rejects invalid 
   const db=getDb();
   for(let i=0;i<3;i++)db.prepare("INSERT INTO tasks(id,project_id,title,status,description) VALUES(?,'fixture',?,'queued','not requested')").run('task'+i,'Work '+i);
   const args={resource:'project_task',operation:'list',query:{limit:1},select:['tasks.title']};
+  const miss=await invocation({resource:'project',operation:'read',path_params:{id:'fixture'},query:{limti:5}});
+  expect.soft(miss.json()).toMatchObject({fields:['query.limti']});
   const first=await invocation(args);
   expect(first.statusCode).toBe(200);
   expect(first.json()).toEqual({data:{tasks:[{title:'Work 2'}],next_before:expect.any(String)}});
@@ -1415,4 +1439,25 @@ it('applies the same selection to dedicated read tools and batches without hidin
   ]});
   expect(getDb().prepare('SELECT count(*) n FROM sessions').get()).toEqual({n:1});
  }finally{await client.close();}
+});
+
+it('keeps directory access in sync with the same browser user including project managers and revocation',async()=>{
+  const db=getDb();
+  db.prepare("INSERT INTO rbac_roles(id,name) VALUES('project-manager','Project manager')").run();
+  db.prepare("INSERT INTO rbac_role_permissions(role_id,permission,level) VALUES('project-manager','project_access','read')").run();
+  const headers={cookie:'agentmanager_session='+createSession(member.id)};
+  const endpoint_id='GET /api/users';
+  const browser=()=>app.inject({url:'/api/users',headers});
+  const describe=()=>app.inject({url:'/api/agent-docs/apis',headers:{authorization:'Bearer '+memberToken},query:{endpoint_id}});
+  const read=()=>invocation({endpoint_id,select:['users.id']});
+  expect((await browser()).statusCode).toBe(403);
+  expect((await describe()).statusCode).toBe(404);
+  setUserRoles(member.id,['member','project-manager']);
+  const dashboard=await browser();
+  expect(dashboard.statusCode).toBe(200);
+  expect((await describe()).statusCode).toBe(200);
+  expect((await read()).json().data.users).toEqual(dashboard.json().users.map(({id}:any)=>({id})));
+  setUserRoles(member.id,['member']);
+  expect((await browser()).statusCode).toBe(403);
+  expect((await read()).statusCode).toBe(404);
 });

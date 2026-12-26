@@ -8,7 +8,7 @@ import {dirname,join,resolve,basename} from 'path';
 import {homedir} from 'os';
 
 import {getProjectToolAccess,isAdmin as isAdminUser,setProjectToolAccess,removeProjectUserAccess,userOwnsProject,userHasProjectLevel,userProjectIds,userCanCreateProjects,sessionAccessChanged,type SessionAccessLevel} from '../auth.js';
-import {requirePermission,userHasPermission} from '../services/rbac.js';
+import {userHasPermission} from '../services/rbac.js';
 import {sessionClients,parseSessionClients} from '../services/session-clients.js';
 import {killSession} from '../services/session-manager.js';
 import {insertEvent} from '../services/event-store.js';
@@ -200,7 +200,6 @@ export async function initProjects(): Promise<void> {
 export const projectRoutes: FastifyPluginAsync = async (app) => {
   // List projects
   app.get('/projects', async (req,reply) => {
-    if(!userHasPermission(req.user!.id,'agent_api','read')&&!requirePermission(req,reply,'project_access','read'))return reply;
     const db = getDb();
     const isAdmin = isAdminUser(req.user!.id) || userHasPermission(req.user!.id, 'project_access');
     const allowedProjectIds = [...userProjectIds(req.user!.id)];
@@ -228,7 +227,6 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
 
   // Get single project
   app.get<{ Params: { id: string } }>('/projects/:id', async (req, reply) => {
-    if(!userHasPermission(req.user!.id,'agent_api','read')&&!requirePermission(req,reply,'project_access','read'))return reply;
     const db = getDb();
     const project = findProjectById(db, req.params.id);
     if (!project || !canReadProject(req.user!.id, req.params.id)) return reply.status(404).send({ error: 'Project not found' });

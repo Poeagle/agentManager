@@ -542,7 +542,6 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
 
   // List users (admin).
   app.get('/users', async (req, reply) => {
-    if (!userHasPermission(req.user!.id, 'project_access') && !requirePermission(req, reply, 'users')) return;
     const roles = rolesByUser();
     return { users: listUsers().map((user) => ({ ...user, role_ids: roles.get(user.id) ?? [] })) };
   });

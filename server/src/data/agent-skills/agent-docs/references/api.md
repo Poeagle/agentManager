@@ -4,10 +4,10 @@
 
 ## 查找和调用平台 API
 
-查询前 5 条待办，使用以下 MCP 参数。
+只需要前 5 条待办的 ID 和标题时，直接调用一次。
 
 ```json
-{"action":"call","resource":"project_task","operation":"list","query":{"limit":5}}
+{"action":"call","resource":"project_task","operation":"list","query":{"limit":5},"select":["tasks.id","tasks.title"]}
 ```
 
 不确定参数时先查契约。例如暂停未来调度。
@@ -17,7 +17,7 @@
 ```
 
 1. 已知资源和动作时，一次取回 `endpoints[0]` 的完整契约。空数组表示当前身份或筛选下无匹配，不自动替换动作。只传 `resource` 时查看 `operations`。都省略时列出可见的 `resources`。默认返回最多 64 个资源名或 5 条接口，显式指定 limit 时可取 1–10 条，`next_offset` 非空时作为 `offset` 续查。
-2. 仅 `invoke:true` 可用通用调用。按 `call.path_params` 填路径变量，用 `request` 和 `parameters` 核对参数。用资源与动作调用时服务端自动应用 `call.body`，此时省略 body。仅用接口 ID 调用时自行传入该值。例如暂停为 `{"enabled":false}`，恢复为 `{"enabled":true}`。写入用独立的 `request_id`。核对 `result.status` 和目标状态，暂停后读回 `enabled`。
+2. 仅 `invoke:true` 可用通用调用。按 `request` 中每个字段的 `in`、`type`、`required` 填入 `path_params`、`query` 或 `body`。`output.path` 指明结果位置，`output.fields` 是可能返回的顶层字段，缺少可选值时保留未知。用资源与动作调用时服务端自动应用 `call.body`，此时省略 body。仅用接口 ID 调用时自行传入该值。例如暂停为 `{"enabled":false}`，恢复为 `{"enabled":true}`。写入用独立的 `request_id`。核对 `result.status` 和目标状态，暂停后读回 `enabled`。
 3. 例如查项目待办选 `project_task.list`，创建选 `project_task.create`。查看可用技能选 `skill.list`。资源未知时可以用 `search` 加 `query_text` 查关键词，默认只查 GET，其他方法显式传 `method`。搜索结果仅用于定位，再按目标动作查询。已知接口 ID 用 `describe`。
 
 ```sh

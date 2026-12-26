@@ -74,6 +74,16 @@
 - [查询进展与派工前核查](tabs.md) · [创建、停止和关闭](lifecycle.md) · [轮后投递和回传](messages.md)
 - [渠道与通知](channels.md) · [查知识与授权](knowledge-use.md) · [写入知识](knowledge-write.md) · [协作命令](cli.md)
 
+## 按需取字段
+
+先选能直接回答问题的动作。读取时可以用 `select` 取 1–16 个结果路径，最多 6 层。数组按原顺序逐行取值。只看项目名时给 `projects` 传以下参数。
+
+```json
+{"action":"list","limit":5,"select":["projects.name"]}
+```
+
+`platform_api.call` 只允许对 GET 使用 `select`，从 `data` 内部写路径，例如 `tasks.title`。定时任务和归档把 `select` 放在原工具的 `arguments` 中。保留分页游标和运行概览计数。空数组表示该页没有记录，部分行可缺少字段。路径没有匹配时检查字段名，不把错误当空列表。写入和操作回执保留完整结果。派工前仍须核对未回传任务。
+
 ## 批量并行调用
 
 同一问题有专用汇总时直接调用。例如查哪些项目在跑，用 `projects.running`，无需展开项目列表。给多个 agent 发相同内容用 `agents.send` 的 `target_tab_ids`。需要等多个 agent 的结果一起验收，使用[协作批次](batches.md)。

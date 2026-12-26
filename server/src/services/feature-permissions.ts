@@ -1,5 +1,5 @@
 import { getDb } from '../db/index.js';
-import type { PermissionLevel } from './rbac.js';
+import { effectivePermissions, grantsAllow, type PermissionGrants, type PermissionLevel } from './rbac.js';
 
 // These are ceilings on existing grants. Omitting a feature preserves the
 // underlying role, resource and ownership checks, including for legacy users.
@@ -167,4 +167,24 @@ export function featureRequirement(method: string, path: string) {
 
 export function deniedFeature(limits: FeatureLimits, features: Feature[], level: PermissionLevel) {
   return features.find(key => rank[limits[key] ?? 'delete'] < rank[level]);
+}
+
+/** The same operation is evaluated for discovery and execution. Callers
+ * provide a per-pass snapshot for the catalog, or the live actor for dispatch.
+ * Object ownership and conditional grants remain in the resource handlers. */
+export function routeDenial(method:string, path:string, actor:string | {grants:PermissionGrants;limits:FeatureLimits}, agent=false) {
+  const {features,level} = featureRequirement(method,path);
+  if (agent && !features.includes('agent_docs')) features.push('agent_docs');
+  if (features.length) {
+    const denied=deniedFeature(typeof actor==='string'?featureLimits(actor):actor.limits,features,level);
+    if (denied) return {error:'功能权限不足',permission:denied,required:level};
+  }
+  if (method!=='GET' && method!=='HEAD') return;
+  // Project managers can resolve the people and projects they administer.
+  const users=path==='/api/users';
+  if (!users && !['/api/projects','/api/projects/:id','/api/agent-docs/projects'].includes(path)) return;
+  const grants=typeof actor==='string'?effectivePermissions(actor):actor.grants;
+  const permission=users?'users':'agent_api';
+  if (!grantsAllow(grants,permission,'read') && !grantsAllow(grants,'project_access','read'))
+    return {error:'权限不足',permission,required:'read'};
 }

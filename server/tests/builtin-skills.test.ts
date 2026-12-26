@@ -57,6 +57,13 @@ it('validates published MCP and call-api examples against the platform invocatio
         expect.soft(action, label).toBe(mcp ? 'call' : undefined);
         expect.soft(platformInvocation.safeParse(args).success, label).toBe(true);
         const read = entry!.method === 'GET';
+        const contract=entry as unknown as {request:Record<string,{in:string;required:boolean}>;output:{fields:string[]}};
+        for(const location of ['query','body','path_params']){
+          for(const key of Object.keys(args[location]??{})){
+            expect.soft(contract.request[key]?.in,label+' '+key).toBe(location);
+          }
+        }
+        for(const key of args.select??[]) expect.soft(contract.output.fields,label).toContain(key.split('.')[0]);
         expect.soft(args.request_id !== undefined, label).toBe(!read);
         if (read) expect.soft(args.body, label).toBeUndefined();
         if (read && id.startsWith('GET /api/scheduled-tasks/')) {

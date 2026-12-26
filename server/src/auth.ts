@@ -17,7 +17,7 @@ import {getDb} from './db/index.js';
 import {config} from './config.js';
 import {runtimeNames} from './services/runtime-namespace.js';
 import {userHasPermission,validateGrants,type PermissionGrants,type PermissionKey,type PermissionLevel} from './services/rbac.js';
-import {deniedFeature, featureLimits, featureRequirement} from './services/feature-permissions.js';
+import {deniedFeature, featureLimits, routeDenial} from './services/feature-permissions.js';
 import {sessionClients,parseSessionClients} from './services/session-clients.js';
 import {requestLoginMetadata,type LoginMetadata} from './services/login-metadata.js';
 import {privateResourcePath} from './services/shared-resources/path-guard.js';
@@ -446,10 +446,8 @@ export async function authHook(req: FastifyRequest, reply: FastifyReply) {
   if (PUBLIC_PATHS.has(path)) return;        // public: login not required
   if (!user) return reply.code(401).send({ error: 'Unauthorized' });
   if (user.role !== 'admin') {
-    const {features,level} = featureRequirement(req.method,req.routeOptions.url ?? path);
-    if (direct || invocation?.endpoint) features.push('agent_docs');
-    const denied = features.length && deniedFeature(featureLimits(user.id),features,level);
-    if (denied) return reply.code(403).send({error:'功能权限不足',permission:denied,required:level});
+    const denial=routeDenial(req.method,req.routeOptions.url ?? path,user.id,!!(direct || invocation?.endpoint));
+    if (denial) return reply.code(403).send(denial);
   }
   const match=/^\/api\/sessions\/([^/]+)/.exec(path);
   if(match){let id:string;try{id=decodeURIComponent(match[1]);}catch{return reply.code(400).send({error:'无效的会话地址'});}

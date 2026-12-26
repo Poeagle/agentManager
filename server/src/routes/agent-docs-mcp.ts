@@ -891,9 +891,6 @@ function buildInputSchema(tool: AgentCapability, action?: string): Tool['inputSc
       properties:{action:{type:'string', const:action}, ...selected},
       ...(Object.keys(extra).length && {allOf:[extra]}) };
   }
-  const requiredByAction = Object.entries(tool.contract).filter(([, fields]) => fields.required.length)
-    .map(([action, fields]) => `${action}: ${fields.required.join(', ')}`).join('; ');
-  properties.action.description += ` Required fields by action: ${requiredByAction}.`;
   const rules=Object.entries(tool.contract).map(([name,fields])=>{
     const extra = constraints(name);
     return {
