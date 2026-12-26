@@ -590,7 +590,7 @@ function officialApiEstimates(id:string,timezone:string,rows:Array<Record<string
    const time=pricingSnapshot(catalog)?.checked;
    return time!==undefined&&(latest===undefined||time>latest)?time:latest;
   },undefined);
- return {estimates,hourly,rateDate:checked?new Date(checked).toISOString().slice(0,10):undefined};
+ return {estimates,hourly:{buckets:hourly,models:new Set(tieredModels.keys())},rateDate:checked?new Date(checked).toISOString().slice(0,10):undefined};
 }
 type ModelUsage={model:string|null;tokens:Record<string,number|null>;estimated_credits:number|null;credit_coverage:{covered:number;total:number};estimated_usd:number|null;usd_coverage:{covered:number;total:number};usd_breakdown?:TokenCostBreakdown;cost_breakdown?:TokenCostBreakdown;api_cost?:ApiCost};
 function accountApiEstimate(id:string,model:string|null,at:string|null,tokens:Record<string,number|null>|null){
@@ -693,7 +693,7 @@ export function cachedAccountUsage(id:string,input?:UsageInput,range:UsageDateRa
  quotaAllocations.set(report,allocation);
  return report;
 }
-const hourlyEstimates=new WeakMap<object,Map<string,OfficialApiEstimate>>();
+const hourlyEstimates=new WeakMap<object,ReturnType<typeof officialApiEstimates>['hourly']>();
 const quotaAllocations=new WeakMap<object,Map<string,number>>();
 /** Populate timestamps only for previously recorded event identities. Existing
  * totals remain authoritative even when a history file has been deleted. */
@@ -847,11 +847,11 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sin
  if(grouped.size>rowLimit)partial=true;
  if(singleAccountUsage&&granularity==='hour'){
   const hourly=hourlyEstimates.get(singleAccountUsage);
-  if(hourly?.size)for(const row of grouped.values())for(const model of row.models.values()){
-    const estimate=hourly.get(JSON.stringify([row.date,row.hour,row.cwd,model.model]));
-    if(!estimate)continue;
+  if(hourly?.models.size)for(const row of grouped.values())for(const model of row.models.values()){
+    if(!model.model||!hourly.models.has(model.model))continue;
+    const estimate=hourly.buckets.get(JSON.stringify([row.date,row.hour,row.cwd,model.model]));
     const total=model.usd_coverage.total;
-    const complete=estimate.coverage.total===total&&estimate.coverage.covered===total;
+    const complete=estimate&&estimate.coverage.total===total&&estimate.coverage.covered===total;
     model.estimated_usd=complete?estimate.amount:null;
     model.usd_breakdown=complete?estimate.breakdown:undefined;
     model.usd_coverage.covered=complete?total:0;

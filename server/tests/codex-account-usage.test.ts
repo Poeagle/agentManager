@@ -534,7 +534,7 @@ it('retains the recovery checkpoint across partial scans and resumes without cou
  expect(getDb().prepare('SELECT last_day FROM codex_usage_ledger').get()).toEqual({last_day:'2026-01-04'});
 });
 
-it('estimates Codex account USD from official per-request API context bands',async()=>{
+it.each(['/project','/project/src'])('estimates Codex account USD from official per-request API context bands (legacy folder %s)',async cwd=>{
  vi.useFakeTimers();vi.setSystemTime(new Date('2026-11-22T23:00:00Z'));
  initModelPricing();
  const pricing=`### Standard pricing data
@@ -551,14 +551,22 @@ Long context: >272K input tokens.`;
   at:`2026-11-22T${index?'12':'11'}:30:00.000Z`,cwd:'/project',model:'gpt-6.2-sol',tier:'standard',provider:null,tokens,
  }));
  const combined={input_tokens:500000,cached_input_tokens:470000,output_tokens:3000,reasoning_output_tokens:600,total_tokens:503000};
- respond([{day:'2026-11-22',cwd:'/project/src',model:'gpt-6.2-sol',tier:'standard',requests:2,tokens:combined}],{events});
+ respond([{day:'2026-11-22',cwd,model:'gpt-6.2-sol',tier:'standard',requests:2,tokens:combined}],{events});
  await collectAccountUsage('native');
  const result=cachedAccountUsage('native').rows[0],model=result.models[0];
  expect(result.tokens).toMatchObject({input_tokens:500000,cached_input_tokens:470000,output_tokens:3000});
  expect(model.estimated_usd).toBeCloseTo(0.215,10);
- const hourly=cachedGroupUsage(['native'],'hour',true).rows;
+ const hours=cachedGroupUsage(['native'],'hour',true);
+ const hourly=hours.rows.filter(row=>row.cwd==='/project');
  expect(hourly).toHaveLength(2);
  expect(hourly.reduce((sum,hour)=>sum+hour.estimated_usd!,0)).toBeCloseTo(0.215,10);
+ if(cwd==='/project'){
+   expect(hours.rows).toHaveLength(2);
+ }else{
+   // A different legacy directory has counters but no matching raw requests.
+   expect(hours.partial).toBe(true);
+   expect(hours.rows.find(row=>row.cwd===cwd)).toMatchObject({estimated_usd:null,hour:null});
+ }
  expect(model).toMatchObject({usd_coverage:{covered:2,total:2},usd_breakdown:{input:0.1,cache:0.075,output:0.04,reasoning:0.0085}});
 });
 
