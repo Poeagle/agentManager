@@ -1,6 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import {mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {SUPER_AGENT_PROMPT} from '../src/services/platform-ai/channel-tabs.js';
 import {sessionWorkspacePath} from '../src/services/agents/session.js';
 import {privateResourcePath} from '../src/services/shared-resources/path-guard.js';
 import * as claudeArchive from '../src/services/agents/claude/archive.js';
@@ -102,6 +103,16 @@ function mockIdleChannel() {
 function createProject() {
   getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('p-channel','研发','/test/channel',?)").run(userId);
   getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id,created_by_user_id) VALUES('s-channel','p-channel','开发','running','session','codex','native-channel',?)").run(userId);
+}
+
+// Exercise the actual examples with fixture IDs through the existing channel tests.
+function coordinatorExample(action:'send'|'channel_update') {
+  const examples = SUPER_AGENT_PROMPT.split('\n').filter(line=>line.startsWith('{')).map(line=>JSON.parse(line));
+  const example = examples.find(item=>item.action===action);
+  expect(example,action).toBeDefined();
+  expect(example).toMatchObject({request_id:'<request_id>',text:expect.any(String)});
+  const {action:_, ...payload}=example;
+  return payload;
 }
 
 describe('persistent channel workspace', () => {
@@ -650,6 +661,12 @@ describe('persistent channel workspace', () => {
     const instructions=await sessionPlatformSkills(manager.getSession(session.id)!);
     expect(instructions).toContain('platform_api.discover');
     expect(instructions).toContain('agents.channel_update');
+    expect(instructions).toMatch(/先说结论|结论先行/);
+    expect(instructions).toContain('NO_REPLY');
+    for (const tool of ['agents.reply','agents.inbox','agents.read_message','agents.read_batch'])
+      expect(instructions).toContain(tool);
+    for (const receipt of ['submitted','accepted','queued','rejected','unknown'])
+      expect(instructions).toContain(receipt);
     expect(instructions).not.toContain('明确任务直接做');
     const project=await sessionPlatformSkills(manager.getSession('s-channel')!);
     expect(project).toContain('明确任务直接做');
@@ -977,7 +994,9 @@ describe('persistent channel workspace', () => {
     expect(submit.mock.calls[1][4]?.afterCurrentTurn).not.toBe(true);
     messages.push({role:'user',id:'next',client_id:second.message_id,turn_id:'turn',timestamp:null,text:'现在什么进展'});
     const headers = {authorization:'Bearer '+agentDocsLaunch(manager.getSession(id)!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION};
-    const payload = {message_id:second.message_id,request_id:'progress-live',text:'正在跑回归测试'};
+    const example = coordinatorExample('channel_update');
+    expect(example.message_id).toBe('<message_id>');
+    const payload = {...example,message_id:second.message_id,request_id:'progress-live'};
     const post = (body:object) => app.inject({method:'POST',url:'/api/agent-docs/channel-update',headers,payload:body});
     expect((await post({...payload,chat_id:'foreign'})).statusCode).toBe(400);
     expect((await post({...payload,message_id:first.message_id})).statusCode).toBe(409);
@@ -1043,7 +1062,9 @@ describe('persistent channel workspace', () => {
       expect(outbound).toEqual(kind==='qq'?['正在核对负责人']:[]);
       createProject();
       const headers={authorization:'Bearer '+agentDocsLaunch(manager.getSession(id)!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION};
-      const payload={request_id:'confirm-test',target_tab_ids:['s-channel'],intent:'task',text:'测试'};
+      const example=coordinatorExample('send');
+      expect(example).toMatchObject({target_tab_ids:['<tab_id>'],intent:'task'});
+      const payload={...example,request_id:'confirm-test',target_tab_ids:['s-channel']};
       const dispatch=()=>app.inject({method:'POST',url:'/api/agent-docs/messages',headers,payload});
       expect((await dispatch()).json().result.results[0]).toMatchObject({status:'submitted',next_action:expect.stringContaining('结束当前轮')});
       await dispatch();
