@@ -1,3 +1,4 @@
+import {useTouchPhone} from '../lib/phone-workspace';
 import {AuxiliaryModel} from './AuxiliaryModel';
 import {StatusToggle} from './StatusToggle';
 import {SendGuardSettings} from './SendGuardSettings';
@@ -76,6 +77,7 @@ function SettingsSection({
 }
 
 export function SettingsModal({ onClose, readOnly = false, embedded = false, administrator=false, auxiliary=false }: SettingsModalProps) {
+  const handset=useTouchPhone();
   const queryClient = useQueryClient();
   const { data, isLoading } = useQuery({
     queryKey: ['settings'],
@@ -124,7 +126,7 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
   // On unmount, undo unsaved previews, including after a failed save.
   useEffect(() => {
     return () => {
-      applyTheme(persistedThemeRef.current);
+      if (!document.querySelector('.workspace-root[data-handset=true]')) applyTheme(persistedThemeRef.current);
       applyAppFont(persistedFontRef.current);
       applyAppFontSize(persistedSizeRef.current);
     };
@@ -327,8 +329,8 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
                 {/* Appearance */}
                 <SettingsSection title="外观" description="主题和字体即时预览；保存设置后在全平台生效。" className={activePage === 'appearance' ? '' : 'hidden'}>
                   <div className="space-y-6">
-                    {/* Theme */}
-                    <div className="space-y-2">
+                    {/* Phone appearance is device-local and lives under My. */}
+                    {!handset && <div className="space-y-2">
                       <label className="flex items-center gap-1.5 text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
                         <Palette className="w-3.5 h-3.5" style={{ color: '#a855f7' }} />
                         主题
@@ -336,7 +338,7 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
                       <select aria-label="界面主题" value={theme} onChange={(event) => { setTheme(event.target.value); applyTheme(event.target.value); }} className="settings-panel-control">
                         {THEMES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
                       </select>
-                    </div>
+                    </div>}
 
                     <div className="space-y-2">
                       <label htmlFor="app-font-family" className="text-xs font-medium">平台字体</label>

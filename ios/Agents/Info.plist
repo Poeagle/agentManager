@@ -8,6 +8,10 @@
         <string>UIInterfaceOrientationLandscapeLeft</string>
         <string>UIInterfaceOrientationLandscapeRight</string>
     </array>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>点击对话中的麦克风后，用语音输入消息草稿。</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>将语音识别为可编辑的文字，确认后再发送给当前 agent。</string>
     <key>NSCameraUsageDescription</key>
     <string>拍摄照片并作为对话附件发送。</string>
     <key>NSPhotoLibraryUsageDescription</key>

@@ -1,7 +1,19 @@
 .workspace-root[data-home='true'] > :is(.workspace-header, .workspace-app-layout) {
   display: none;
 }
-.phone-home:not([hidden]),
+.phone-home[inert] {
+  display: none;
+  position: absolute;
+  inset: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  pointer-events: none;
+}
+.workspace-root[data-swipe] > :is(.workspace-header, .workspace-app-layout) {
+  background-color: var(--bg-primary);
+  box-shadow: 0 0 18px #0002;
+  pointer-events: none;
+}
+.phone-home:not([inert]),
+.workspace-root[data-swipe] > .phone-home[inert],
 .phone-main:not([hidden]) {
   display: flex;
   flex-direction: column;
@@ -154,10 +166,14 @@
   color: var(--text-secondary);
   font-size: 12px;
 }
-.phone-home nav b {
+.phone-avatar {
+  position: relative;
+}
+.phone-avatar b {
   position: absolute;
-  top: 3px;
-  left: calc(50% + 6px);
+  top: -4px;
+  right: -6px;
+  box-shadow: 0 0 0 2px var(--bg-primary);
 }
 .phone-home nav button[aria-current] {
   color: var(--accent-ink);
@@ -309,49 +325,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.phone-unread-filter {
-  margin-left: auto;
-  padding-inline: 12px;
-  font-size: 15px;
-}
-.phone-unread li:not(.phone-empty) {
-  margin: 0 18px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--border);
-}
-.phone-unread header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.phone-unread header strong {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.phone-unread header button,
-.phone-unread small {
-  color: var(--accent-ink);
-  font-size: 14px;
-}
-.phone-unread header button {
-  min-height: 44px;
-}
-.phone-home .phone-unread li > button.phone-notice {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  padding: 0 0 10px;
-  gap: 8px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-size: 16px;
-  line-height: 1.55;
-}
-.phone-unread button:disabled {
-  opacity: 1;
-  color: inherit;
-}
-
 /* Keep conversation controls and their error feedback, without a permanent metrics strip. */
 .workspace-root[data-handset='true']
   .session-chat
@@ -367,45 +340,95 @@
   display: none;
 }
 .workspace-root[data-handset='true'] .session-chat .session-chat-composer > form:not([hidden]) {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-radius: 23px;
+  padding: 10px 8px 6px;
   gap: 4px;
-  border-radius: 24px;
-  padding: 4px;
   background: var(--bg-secondary);
   box-shadow: none;
 }
-.workspace-root[data-handset='true']
-  .session-chat-composer
-  > form
-  > :not(.session-chat-editor, .session-chat-input-tools) {
-  grid-column: 1 / -1;
-}
 .workspace-root[data-handset='true'] .session-chat .session-chat-composer > form > .session-chat-editor {
-  grid-column: 2;
-  grid-row: 2;
   min-height: 24px;
   line-height: 24px;
   padding: 0 6px;
   max-height: min(144px, calc(var(--phone-height, 100dvh) * 0.23));
+  overflow-y: auto;
 }
 .workspace-root[data-handset='true'] .session-chat-input-tools {
-  display: contents;
+  margin: 0;
+  gap: 4px;
+  flex-wrap: nowrap;
 }
-.workspace-root[data-handset='true'] .session-chat-input-tools > .session-chat-attach {
-  grid-column: 1;
-  grid-row: 2;
+.workspace-root[data-handset='true'] .session-chat-input-tools > .session-chat-attach,
+.workspace-root[data-handset='true'] .session-chat-input-tools .phone-mic {
+  width: 44px;
+  height: 44px;
   color: var(--text-primary);
-  background: transparent;
+  background: var(--bg-tertiary);
 }
 .workspace-root[data-handset='true'] .session-chat-input-tools .session-chat-send-actions {
-  grid-column: 3;
-  grid-row: 2;
-  gap: 3px;
+  gap: 7px;
+  min-width: 0;
 }
-.workspace-root[data-handset='true'] .session-chat-input-tools > .session-chat-send-hint {
-  grid-column: 1 / -1;
+.workspace-root[data-handset='true'] .session-chat-send-actions > button {
+  flex: 0 0 44px;
+  height: 44px;
+}
+.workspace-root[data-handset='true'] .session-chat-input-tools .phone-mic[aria-pressed='true'] {
+  background: #dc363c;
+  color: white;
+}
+.phone-voice-hint {
+  font-size: 13px;
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.phone-voice-hint > span {
+  max-height: 42px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.phone-voice-hint button {
+  display: grid;
+  place-items: center;
+  flex: 0 0 32px;
+  height: 40px;
+}
+.workspace-root[data-handset='true'] form > .session-chat-quote {
+  margin: 0;
+  padding: 0 0 0 8px;
+  align-items: center;
+  border: none;
+  border-radius: 12px;
+  font-size: 14px;
+  background: var(--bg-tertiary);
+}
+.workspace-root[data-handset='true'] .session-chat-quote-remove {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  color: var(--text-secondary);
+}
+.workspace-root[data-handset='true'] .session-chat-quote-remove svg {
+  width: 18px;
+  height: 18px;
+}
+.workspace-root[data-handset='true'] .session-chat-quote-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.workspace-root[data-handset='true'] .session-chat-quote-text :is(strong, span) {
+  display: inline;
+  white-space: nowrap;
+}
+.workspace-root[data-handset='true'] .session-chat-quote-text strong::after {
+  content: '：';
 }
 .phone-main h1 {
   margin-right: auto;
@@ -464,4 +487,79 @@
   .phone-group svg {
     transition: transform 0.15s ease;
   }
+}
+
+.workspace-root[data-handset='true'] .session-chat-scroll {
+  scrollbar-gutter: auto;
+}
+.workspace-root[data-handset='true'] .session-chat-feed {
+  margin-inline: 12px;
+  padding-block: 8px;
+}
+.workspace-root[data-handset='true'] .session-chat-message.user {
+  max-width: 94%;
+  overflow-wrap: anywhere;
+}
+.workspace-root[data-handset='true'] .session-chat-message.user .session-chat-body {
+  display: block;
+  background: transparent;
+  padding: 0;
+}
+.workspace-root[data-handset='true'] .session-chat-user-content {
+  white-space: pre-wrap;
+  font-size: 16px;
+  line-height: 1.55;
+}
+.workspace-root[data-handset='true'] .session-chat-message.user .session-chat-message-meta {
+  justify-content: flex-end;
+}
+.workspace-root[data-handset='true'] .session-chat-guard-status[role='status'] > span {
+  display: none;
+}
+.workspace-root[data-handset='true']:has(.session-chat-editor:focus) .session-chat-composer {
+  padding-bottom: 5px;
+}
+
+.workspace-app-layout[data-quoting]::after {
+  content: '↩';
+  position: absolute;
+  top: var(--quote-y);
+  right: 12px;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  font-size: 23px;
+  pointer-events: none;
+  transform: translateY(-50%) scale(0.8);
+}
+.workspace-app-layout[data-quoting='ready']::after {
+  background: var(--accent);
+  color: white;
+  transform: translateY(-50%);
+}
+.manager-overlay[data-handset='true'] .manager-navigation .phone-appearance {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 14px;
+  background: var(--bg-tertiary);
+  padding: 3px;
+}
+.manager-overlay[data-handset='true'] .manager-navigation .phone-appearance button {
+  flex: 1;
+  justify-content: center;
+  padding: 0;
+  height: 44px;
+  border-radius: 11px;
+  font-size: 14px !important;
+}
+.manager-overlay[data-handset='true'] .manager-navigation .phone-appearance button[aria-pressed='true'] {
+  background: var(--accent);
+  color: white;
+  box-shadow: 0 1px 4px #0002;
+  font-weight: 600;
 }

@@ -1,4 +1,3 @@
-import {isUnread} from './lib/notifications';
 import {SessionTabSwitcher} from './components/SessionTabSwitcher';
 import {PhoneHome,type PhonePage} from './components/PhoneHome';
 import {PhoneAccountHost, phoneLayout, useTouchPhone, usePhoneWorkspace, type PhonePanel} from './lib/phone-workspace';
@@ -25,7 +24,7 @@ import { CloseTabModal } from './components/CloseTabModal';
 import { ChannelNavigation } from './components/ChannelNavigation';
 import { CHANNEL_DIRECTORIES, channelDirectoryFor, channelDirectoryKey, type ChannelDirectory, type ChannelDirectoryId } from './lib/channel-directories';
 import { projectOpenModes } from './components/project-open-modes';
-import { applyTheme } from './lib/themes';
+import { usePhoneAppearance } from './components/usePhoneAppearance';
 import {applyAppFont,applyAppFontSize} from './lib/app-font';
 import { ProjectTabLabel } from './lib/session-activity';
 import './workspace-chrome.css';
@@ -282,10 +281,9 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     queryFn: () => api.settings.get(),
     staleTime: 30_000,
   });
+  const phoneAppearance=usePhoneAppearance(handset,authUser.id,appSettings?.settings?.app_theme);
   useEffect(() => {
     applyAppFontSize(appSettings?.settings?.app_font_size);
-    // Apply the saved UI theme (falls back to the default for unknown/empty)
-    applyTheme(appSettings?.settings?.app_theme);
     applyAppFont(appSettings?.settings?.app_font_family);
   }, [appSettings]);
 
@@ -454,15 +452,6 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const [platformSection, setPlatformSection] = useState<PlatformSection | null>(null);
   const canReadNotices=hasPermission(permissionsQuery.data,'agent_api') && featureAllowed(permissionsQuery.data,'notifications');
   const notifications=useQuery({queryKey:['notifications',authUser.id],queryFn:()=>notificationApi.list(),enabled:canReadNotices});
-  const phoneNotices=useMemo(()=>{
-    const summary=notifications.data;
-    if (!canReadNotices || !summary || !phoneProjectIds || !projectsData) return undefined;
-    const visible=summary.notifications.filter(n=>!n.project_id||phoneProjectIds.has(n.project_id));
-    // Counts span all pages. Preserve non-project (e.g. channel) notices.
-    const excluded=Object.entries(summary.unread_by_project).reduce((total,[id,n])=>total+(phoneProjectIds.has(id)?0:n),0);
-    const unread=summary.has_more?Math.max(0,summary.unread-excluded):visible.filter(isUnread).length;
-    return {...summary,notifications:visible,unread};
-  },[canReadNotices,notifications.data,phoneProjectIds,projectsData]);
   const showPlatformCenter = platformSection !== null;
   const navigatePhone = useCallback((page: PhonePage) => {
     setMobilePanel(null);
@@ -836,26 +825,30 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     mobileToggle.current?.focus();
   }
 
+  const phoneProjects = handset ? projectTabs.flatMap(tab => {
+    const project = projects.find(p => p.id === tab.projectId);
+    return project ? [{...project, name:tab.customName?.trim() || project.name}] : [];
+  }) : [];
   return (
     <WorkspaceSearch.Provider value={searchWorkspace}><PhoneAccountHost.Provider value={phoneAccountHost}><div data-home={homeVisible} data-handset={handset} className="workspace-root h-dvh flex flex-col" style={{ background: 'var(--bg-primary)' }}>
-      {handset && <PhoneHome userId={authUser.id} openNotification={openNotification} visible={homeVisible} page={phonePage} navigate={navigatePhone}
-        projects={projects} sessions={sessions} channels={canReadChannels?channelTabs.data?.tabs:undefined} channelLoading={canReadChannels&&channelTabs.isPending} channelError={channelTabs.isError}
-        notices={phoneNotices} state={workspaceState.data?.state}
+      {handset && <PhoneHome openNotification={openNotification} visible={homeVisible} page={phonePage} navigate={navigatePhone}
+        projects={phoneProjects} sessions={sessions} channels={canReadChannels?channelTabs.data?.tabs:undefined} channelLoading={canReadChannels&&channelTabs.isPending} channelError={channelTabs.isError}
+        notices={canReadNotices ? notifications.data : undefined} state={workspaceState.data?.state}
         loading={(!projectsLoaded && !projectsLoadFailed)||(!sessionsData && !sessionError)||workspaceState.isPending}
-        error={projectsLoadFailed||sessionError} openProject={handleOpenProject} openSession={openWorkspaceSession}
-        openChannel={(id,chat,note)=>{
-          setConversationTarget(note?{sessionId:note.session_id,focus:{...notificationFocus(note),view:'chat'}}:null);
+        error={projectsLoadFailed||sessionError} openSession={openWorkspaceSession}
+        openChannel={(id,chat)=>{
+          setConversationTarget(null);
           activateChannel(id,chat);
-        }} directory={openProjectDirectory} search={()=>searchWorkspace('')} />}
-      {handset && mobilePanel==='picker' && <SessionTabSwitcher
+        }} search={()=>searchWorkspace('')}
+        projectPicker={available=>mobilePanel==='picker' && <SessionTabSwitcher
         projects={openProjectDirectory} activeId={activeProjectId}
-        tabs={projects.map(project=>({id:project.id,label:projectTabs.find(tab=>tab.projectId===project.id)?.customName?.trim()||project.name}))}
+        tabs={available.map(project=>({id:project.id,label:project.name}))}
         onClose={()=>setMobilePanel(null)} onSelect={id=>{
           const project=projects.find(item=>item.id===id);
           if(!project)return;
           handleOpenProject(id,project.name);
           setFocusSessionId(`__workspace_picker:${id}`);
-        }}/>}
+        }}/>} />}
       {/* Header */}
       <header
         className="workspace-header flex items-center shrink-0"
@@ -1412,7 +1405,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
       </Suspense>
 
       <Suspense fallback={null}>
-        {platformSection && <PlatformCenter fromPhoneHome={homeVisible} currentUser={authUser} onLogout={onLogout} initialSection={platformSection} onClose={closePlatformCenter} onOpenSession={(projectId, sessionId) => {
+        {platformSection && <PlatformCenter phoneAppearance={phoneAppearance} fromPhoneHome={homeVisible} currentUser={authUser} onLogout={onLogout} initialSection={platformSection} onClose={closePlatformCenter} onOpenSession={(projectId, sessionId) => {
           const project = projects.find((value) => value.id === projectId);
           if (!project) return;
           handleOpenProject(projectId, project.name);

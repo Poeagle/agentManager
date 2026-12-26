@@ -953,7 +953,7 @@ test.describe('mobile workspace', () => {
     try {
       const insert = db.prepare(`INSERT INTO sessions
         (id,project_id,task,status,mode,cli_type,created_by_user_id,created_at,updated_at,completed_at)
-        VALUES (?,?,?, 'completed','session',?,?,datetime('now'),datetime('now'),datetime('now'))`);
+        VALUES (?,?,?, 'running','session',?,?,datetime('now'),datetime('now'),NULL)`);
       for (const name of ['研发工作台', '数据平台与服务监控']) {
         const path = join(root, 'mobile', name);
         mkdirSync(path, { recursive: true });
@@ -964,6 +964,10 @@ test.describe('mobile workspace', () => {
           insert.run(id, project.id, label, index === 1 ? 'claude' : 'codex', user.id);
           return { id, label, customLabel: label };
         });
+        const stopped = project.id+'-stopped';
+        insert.run(stopped,project.id,'已停止','claude',user.id);
+        db.prepare("UPDATE sessions SET status='completed' WHERE id=?").run(stopped);
+        terminalInstances.push({id:stopped,label:'已停止',customLabel:'已停止'});
         await page.request.put('/api/user-state/project%3A' + project.id, { data: { value: {
           activeMode: 'terminal', terminalInstances, activeTerminalId: terminalInstances[0].id, explorerInstances: [],
         } } });
@@ -1001,6 +1005,8 @@ test.describe('mobile workspace', () => {
     const agentTab=tabs.getByRole('button',{name:'Agent',exact:true});
     await expect(agentTab).toHaveAttribute('aria-current','page',{timeout:2500});
     await expect(tabs.getByRole('button',{name:'项目',exact:true})).toHaveCount(0);
+    await expect.soft(page.getByRole('button',{name:'项目管理',exact:true})).toHaveCount(0,{timeout:500});
+    await expect(page.getByRole('button',{name:'全局搜索',exact:true})).toBeVisible();
     const messages=page.getByRole('list',{name:'我的项目'});
     const group=messages.getByRole('button',{name:'研发工作台',exact:true});
     const children=messages.getByRole('list',{name:'研发工作台的 agent'});
@@ -1011,7 +1017,8 @@ test.describe('mobile workspace', () => {
     await page.screenshot({path:info.outputPath('collapsed.png')});
     await group.tap();
     await expect(firstChat).toBeVisible();
-    await expect(firstChat.getByRole('img',{name:'已完成'})).toHaveCSS('background-color','rgb(34, 197, 94)',{timeout:2500});
+    await expect(children.getByText('已停止')).toHaveCount(0);
+    await expect(firstChat.locator('.phone-signal')).toBeVisible();
     await page.screenshot({path:info.outputPath('agents.png')});
     await group.tap();
     await expect(children).toBeHidden();
@@ -1046,11 +1053,11 @@ test.describe('mobile workspace', () => {
     await filter.fill('');
     await filter.blur();
     await page.setViewportSize({width:390,height:844});
-    await firstChat.tap();
+    await firstChat.tap({timeout:4500});
     await expect(tabs).toBeHidden();
     await backFromChat(page);
     await expect(firstChat).toBeVisible();
-    await firstChat.tap();
+    await firstChat.tap({timeout:4500});
     const header = page.locator('.workspace-header');
     const projects = header.getByRole('button', { name: '项目导航', exact: true });
     const agents = header.getByRole('button', { name: '切换 agent', exact: true });
@@ -1090,17 +1097,31 @@ test.describe('mobile workspace', () => {
     const finger = touchScreen(page);
     await finger.start([75,360]);
     await finger.move([158,361]);
+    await expect.soft.poll(async()=>(await header.boundingBox())!.x,{timeout:800}).toBeCloseTo(83,0);
+    await expect.soft(page.locator('.phone-home')).toBeInViewport({timeout:500});
     await expect(nav).toBeHidden({timeout:1500});
     await finger.cancel();
+    await expect.poll(async()=>(await header.boundingBox())!.x).toBe(0);
     await expect(agents).toBeVisible();
     for (const [start,end] of [[290,60],[62,310]]) {
+      // A loading placeholder may disappear while the finger is down.
+      if (start === 290) await workspace.locator('main.workspace-tool-main').evaluate(main => {
+        const node = document.createElement('div');
+        node.id = 'transient';
+        node.style.cssText = 'position:fixed;inset:0;z-index:1000';
+        main.append(node);
+      });
       await finger.start([start,330]);
       await finger.move([180,331]);
+      await expect.soft.poll(async()=>(await header.boundingBox())!.x,{timeout:800}).toBeCloseTo(180-start,0);
+      await page.screenshot({path:info.outputPath('drag-'+start+'.png')});
       await expect(nav).toBeHidden();
+      if (start === 290) await page.locator('#transient').evaluate(node => node.remove());
       await finger.move([end,333]);
       await finger.end();
+      await expect(workspace).toHaveAttribute("data-home","true",{timeout:2500});
       await expect(messages).toBeVisible({timeout:2500});
-      await firstChat.tap();
+      await firstChat.tap({timeout:4500});
       await expect(agents).toBeVisible();
     }
     await finger.start([70,350]);

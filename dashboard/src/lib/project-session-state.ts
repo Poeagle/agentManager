@@ -1,3 +1,10 @@
+export function isLiveSessionStatus(status: string) {
+  return status === 'running'
+    || status === 'detached'
+    || status === 'pending'
+    || status === 'launching';
+}
+
 export interface TerminalInstance {
   id: string;
   label: string;

@@ -29,8 +29,8 @@ const sections = [
 ] as const;
 export type PlatformSection = typeof sections[number]['id'];
 
-export function PlatformCenter({ fromPhoneHome, currentUser, initialSection = 'account', onClose, onOpenSession, onLogout }: {
-  fromPhoneHome?: boolean; currentUser: AuthUser; initialSection?: PlatformSection; onClose: () => void;
+export function PlatformCenter({ phoneAppearance, fromPhoneHome, currentUser, initialSection = 'account', onClose, onOpenSession, onLogout }: {
+  phoneAppearance?: ReactNode; fromPhoneHome?: boolean; currentUser: AuthUser; initialSection?: PlatformSection; onClose: () => void;
   onOpenSession: (projectId: string, sessionId: string) => void; onLogout: () => void;
 }) {
   const query = usePermissions();
@@ -96,6 +96,7 @@ export function PlatformCenter({ fromPhoneHome, currentUser, initialSection = 'a
         {query.isPending ? <div className="flex flex-1 items-center justify-center gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />正在加载权限…</div> : query.error ? <div role="alert" className="p-6 text-sm">权限加载失败：{query.error.message}<button onClick={() => { void query.refetch(); }} className="ml-3 underline">重试</button></div> : (
           <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
             <nav hidden={handset && detail} aria-label="平台管理分类" className="manager-navigation flex shrink-0 overflow-x-auto border-b sm:flex-col sm:overflow-y-auto sm:border-r sm:border-b-0" style={{ borderColor: 'var(--border)', background: 'var(--bg-primary)' }}>
+              {phoneAppearance}
               {['个人', '权限中心', '平台', '集成'].map((group) => {
                 const items = allowed.filter((section) => section.group === group);
                 return items.length > 0 && <div key={group} className="shrink-0"><div className="mb-2 px-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>{group}</div><div className="flex gap-1 sm:flex-col">{items.map((item) => <button key={item.id} onClick={() => {setSelected(item.id);setDetail(true);}} aria-current={!directory && item.id === current.id ? 'page' : undefined} className="flex items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-sm text-left"><item.icon className="h-4 w-4 shrink-0" />{item.label}{handset && <ChevronRight className="ml-auto" size={16}/>}</button>)}</div></div>;

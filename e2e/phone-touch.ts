@@ -25,6 +25,7 @@ export async function backFromChat(page: Page) {
     await finger.move([160,y]);
     await finger.move([50,y]);
     await finger.end();
+    await page.locator('.workspace-root[data-home=true]').waitFor({timeout:2400});
   } finally {
     await finger.detach();
   }

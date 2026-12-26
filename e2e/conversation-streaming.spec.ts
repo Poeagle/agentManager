@@ -44,8 +44,45 @@ test('renders each native delta before the item completes and keeps one progress
   await groups.getByRole('list',{name:project.name+'的 agent'}).getByRole('button',{name:/逐段流式回归/}).first().tap();
   const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});await expect(chat.getByText('等待开始。',{exact:true})).toBeVisible();await expect(chat.locator('.session-chat-live-label[data-state=connected]')).toBeAttached();const editor = chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
   await expect(chat.locator('.session-chat-message-statistics:visible,.session-chat-boundary:visible,.conversation-brief-context:visible,.conversation-status-metrics:visible')).toHaveCount(0,{timeout:2000});
+  const replyTarget=chat.getByText('等待开始。',{exact:true});
+  const finger=touchScreen(page);
+  const rect=(await replyTarget.boundingBox())!;
+  const y=rect.y+rect.height/2;
+  await finger.start([215,y]);
+  await finger.move([215-35,y]);
+  await finger.move([215-86,y]);
+  await finger.end();
+  await finger.detach();
+  const quote=chat.getByRole('group',{name:'待发送引用'});
+  await expect(quote).toContainText('等待开始。',{timeout:1800});
+  await expect(editor).toBeFocused();
+  await editor.fill('保留这条草稿');
+  await page.screenshot({path:info.outputPath('phone-quote.png')});
+  await quote.getByRole('button',{name:'移除引用'}).tap();
+  await expect(editor).toHaveText('保留这条草稿');
+  await expect(quote).toHaveCount(0);
+  await editor.fill('');
   const form=editor.locator('xpath=ancestor::form[1]');
-  expect((await form.boundingBox())!.height).toBeLessThanOrEqual(58);
+  expect((await form.boundingBox())!.height).toBeLessThanOrEqual(100);
+  expect.soft((await editor.boundingBox())!.width).toBeGreaterThan(330);
+  const voice = chat.getByRole('button',{name:'语音输入',exact:true});
+  await expect(voice).toBeInViewport({ratio:1,timeout:1500});
+  expect((await voice.boundingBox())!.y).toBeGreaterThan((await editor.boundingBox())!.y);
+  await page.evaluate(()=>{
+    Object.defineProperty(window,'SpeechRecognition',{configurable:true,value:class {
+      onresult = (_event:unknown)=>{};
+      onend = ()=>{};
+      start(){}
+      stop(){ this.onresult({results:[Object.assign([{transcript:'语音草稿'}],{isFinal:true})]}); this.onend(); }
+      abort(){}
+    }});
+  });
+  await editor.fill('先检查');
+  await voice.tap();
+  await chat.getByRole('button',{name:'结束语音输入'}).tap();
+  await expect(editor).toHaveText('先检查语音草稿');
+  expect(submitted).toHaveLength(0);
+  await editor.fill('');
   expect((await editor.boundingBox())!.height).toBeLessThanOrEqual(27);
   await expect(chat.getByText('账号用量',{exact:true})).toBeHidden();
   await expect(chat.locator('.conversation-reading-toolbar')).toBeHidden({timeout:1500});
@@ -57,7 +94,7 @@ test('renders each native delta before the item completes and keeps one progress
   const photo = chat.getByRole('button',{name:'添加图片', exact:true});
   await expect(photo).toBeInViewport({ratio:1});
   const choosing = page.waitForEvent('filechooser');
-  expect((await photo.boundingBox())!.x).toBeLessThan((await editor.boundingBox())!.x);
+  expect((await photo.boundingBox())!.y).toBeGreaterThan((await editor.boundingBox())!.y);
   await expect(chat.getByRole('button',{name:/发送选项|批量发送|优化当前输入/})).toHaveCount(0);
   await expect(chat.locator('.conversation-controls-wrap, .session-chat-controls-slot')).toHaveCount(0);
   await photo.tap();

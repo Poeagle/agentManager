@@ -265,11 +265,15 @@ export function ImagePreview({image,onClose,initiallyMaximized=false,index=0,cou
   const [screen,setScreen] = useState<{width:number;height:number}>();
   useLayoutEffect(()=>{
     const el = stage.current;
-    if (!phone || !el || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(()=>{
+    if (!phone || !el) return;
+    const measure = () => {
+      if (!el.clientWidth || !el.clientHeight) return;
       setScreen({width:el.clientWidth, height:el.clientHeight});
       setZoom(null);
-    });
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
     observer.observe(el);
     return ()=>observer.disconnect();
   },[phone]);
@@ -280,8 +284,8 @@ export function ImagePreview({image,onClose,initiallyMaximized=false,index=0,cou
   const fitWithin=(width:number,height:number)=>natural.width&&natural.height
     ? Math.min(Math.max(1,width-frameSides-imageInset)/natural.width,Math.max(1,height-imageInset)/natural.height)
     : 1;
-  const fullFit=phone && screen && natural.width && natural.height
-    ? Math.min(screen.width/natural.width,screen.height/natural.height)
+  const fullFit=phone && natural.width && natural.height
+    ? Math.min((screen?.width ?? viewport.width)/natural.width,(screen?.height ?? viewport.height)/natural.height)
     : fitWithin(availableWidth,availableHeight);
   const fit=Math.min(1,phone||maximized?fullFit:fitWithin(baseWidth,baseHeight));
   const scale=zoom?.detail?zoom.value:Math.min(zoom?.value??fit,fullFit);

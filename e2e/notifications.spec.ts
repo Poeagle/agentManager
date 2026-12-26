@@ -66,22 +66,32 @@ test('keeps right-side reminders actionable across closed projects without a bel
     const toast=page.getByRole('complementary',{name:'新消息通知'});
     await expect(toast).toHaveCount(0);
     expect(inputs).toHaveLength(0);
-    // A real result for a closed project must be reachable from the phone badge.
-    const phone=await browser.newContext({storageState:await page.context().storageState(),
+    // The phone lists only projects opened in the workspace.
+
+    const phone=await browser.newContext({storageState:{cookies:await page.context().cookies(),origins:[]},
       baseURL:testInfo.project.use.baseURL,hasTouch:true,isMobile:true,viewport:{width:390,height:844}});
     try {
       const mobile=await phone.newPage();
+      // Keep the desktop's intentionally closed project independent of the
+      // phone's open tabs, even if a desktop autosave lands during navigation.
+      await mobile.route('**/api/user-state', async route=>{
+        const response=await route.fetch();
+        const data=await response.json();
+        data.state.app={projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:'home'};
+        await route.fulfill({response,json:data});
+      });
       await mobile.goto('/');
       const badge=mobile.getByRole('navigation',{name:'手机主导航'}).getByRole('button',{name:'Agent',exact:true});
-      await expect(badge).toContainText('1');
+      await expect(badge).toHaveText('Agent');
       const result='兼容性检查完成，现有接口保持兼容。';
       const projectRow=mobile.getByRole('list',{name:'我的项目'}).getByRole('button',{name:project.name,exact:true});
-      await expect(projectRow).toContainText('1');
+      await expect(projectRow.locator('b')).toHaveCount(0);
+      await expect(projectRow).toBeVisible({timeout:5000});
       await projectRow.tap();
-      await expect(mobile.getByRole('list',{name:project.name+'的 agent'}).getByRole('button').first()).toContainText(result);
-      await badge.tap();
-      const item=mobile.getByRole('list',{name:'未读消息'}).getByText(result);
-      await expect(item).toBeVisible();
+      const item=mobile.getByRole('list',{name:project.name+'的 agent'}).getByRole('button').first();
+      await expect(item).toContainText(result);
+      await expect(item.locator('.phone-avatar b')).toHaveText('1');
+      await mobile.screenshot({path:testInfo.outputPath('badge.png')});
       expect((await notices()).unread).toBe(1);
       await item.tap();
       const target=mobile.locator('[data-notification-focus]').filter({hasText:result});
@@ -89,6 +99,7 @@ test('keeps right-side reminders actionable across closed projects without a bel
       await expect.poll(notices).toMatchObject({unread:0});
       await backFromChat(mobile);
       await expect(badge).toBeVisible();
+      await expect(item.locator('b')).toHaveCount(0);
       await expect(badge).toHaveText('Agent');
     } finally { await phone.close(); await page.bringToFront(); }
     const questionId=JSON.stringify(['request_user_input_async','notify-question',0]);

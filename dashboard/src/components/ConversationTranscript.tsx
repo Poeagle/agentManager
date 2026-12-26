@@ -1,3 +1,4 @@
+import { useTouchPhone } from '../lib/phone-workspace';
 import { memo, useState, type ComponentProps, type ReactNode } from 'react';
 import { AlertTriangle, CalendarClock, Check, ChevronDown, ChevronRight, Clock3, Copy, FileText, Loader2, MessagesSquare, Quote, RotateCw, TerminalSquare } from 'lucide-react';
 import type { QuotaHandoffProgress } from '../../../server/src/shared/quota-handoff-progress';
@@ -184,6 +185,7 @@ function UserMessageCard({sentAt, qqQuote, ...content}: ComponentProps<typeof Co
   const active = useConversationPreviewActive();
   const [open,setOpen] = useState(false);
   if(!active && open)setOpen(false);
+  if (useTouchPhone()) return <div className="session-chat-user-text"><ConversationMessageAttachments {...content} detail/></div>;
   return <>
     <div className="conversation-card-trigger conversation-user-card">
       <strong className="conversation-card-title session-chat-user-text"><ConversationMessageAttachments {...content}/></strong>
@@ -267,7 +269,8 @@ export const ConversationBubble = memo(function ConversationBubble({
         : parseConversationInput(visibleText)
       : { text: message.text, attachments: [] };
   const brief = message.role === 'user' ? parseBriefContext(rawParsed.text) : null;
-  const briefCard = brief && (
+  const phone = useTouchPhone();
+  const briefCard = !phone && brief && (
     <ConversationBriefContext context={brief.context} messageId={message.id}
       projectId={projectId} projectPath={projectPath} onNavigate={onNavigate} />
   );
@@ -400,6 +403,7 @@ export const ConversationBubble = memo(function ConversationBubble({
     );
   const automatic =
     message.role === "user" ? automaticConversationContext(message.text) : null;
+  if (phone && (message.presentation === "compaction_summary" || (automatic && !message.input_source))) return null;
   if (message.presentation === "compaction_summary")
     return (
       <ConversationAutomaticContext
@@ -609,7 +613,7 @@ export const ConversationBubble = memo(function ConversationBubble({
       heading={message.role === "assistant" && !compact && !steps
         ? agentHeading
         : undefined}
-      bodyClass={message.role==='user' ? 'session-chat-body session-chat-body--card' : undefined}>
+      bodyClass={message.role==='user' && !phone ? 'session-chat-body session-chat-body--card' : undefined}>
         {steps && <ProgressMarker agent={agent} number={stepCount}/>}
         {steps && showStatistics && !streaming && !message.streaming &&
           <FinalStepMetadata message={message} previousStep={steps.previousStep}/>}

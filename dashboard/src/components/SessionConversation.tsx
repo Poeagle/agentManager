@@ -1,3 +1,4 @@
+import { PhoneDictation } from './PhoneDictation';
 import {useTouchPhone} from '../lib/phone-workspace';
 import {ProgramCard} from './ProgramResults';
 import {useProgramMessages} from '../lib/scheduled-tasks';
@@ -518,6 +519,7 @@ export function SessionConversation({
     )
       setSendError("");
   }, [messages]);
+  const dictation = useRef<((text:string)=>void) | null>(null);
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const changeDraft = useCallback((text: string, extra?: Pick<ComposerState, 'draftQuote'>) => {
@@ -2133,7 +2135,8 @@ export function SessionConversation({
   let groups = useMemo(() => groupConversationProgress(
     duplicateImages.size ? displayed.filter(message=>!duplicateImages.has(message.id)) : displayed,
   ), [displayed, duplicateImages]);
-  const showKnowledgeChanges = active && canRead && !notificationView && !!session.project_id && session.mode === 'session';
+  const touchPhone = useTouchPhone();
+  const showKnowledgeChanges = !touchPhone && active && canRead && !notificationView && !!session.project_id && session.mode === 'session';
   const showPrograms=active&&canRead&&!notificationView&&session.mode==='session';
   const programs=useProgramMessages(session.id,showPrograms);
   // Pages are newest first, including their tie-breaker for simultaneous runs.
@@ -2144,7 +2147,7 @@ export function SessionConversation({
   useLayoutEffect(()=>{if(latestProgram)followBottom();},[latestProgram,followBottom]);
   const { data: knowledgeUpdates } = useSessionKnowledgeChanges(session.id, agentNativeId(session), session.project_id, showKnowledgeChanges);
   const feedbackNativeId = agentNativeId(session) ?? page?.native_id;
-  const showFeedback = active && canRead && !notificationView && session.mode === 'session' && Boolean(feedbackNativeId);
+  const showFeedback = !touchPhone && active && canRead && !notificationView && session.mode === 'session' && Boolean(feedbackNativeId);
   const { data: feedback } = useSessionFeedback(session.id, feedbackNativeId, showFeedback);
   const inputsForCards = useMemo(() => displayed.filter(message =>
     message.role === 'user' && !isWaitingConversationInput(message) && !automaticConversationContext(message.text)), [displayed]);
@@ -2252,7 +2255,6 @@ export function SessionConversation({
     }
   }
   const progressTimingVisible=busy&&!reconnectable&&!ended&&!waiting&&!activeError&&!compaction.state&&(!!pendingGroupId||tail?.kind==='progress');
-  const touchPhone = useTouchPhone();
   const showStatistics = !notificationView && !touchPhone;
   const showComposerTiming = progressTimingVisible && showStatistics;
   const hideFooterExecutionStatus=liveState==='connected'&&!reconnectable&&!compaction.state&&
@@ -2379,7 +2381,32 @@ export function SessionConversation({
   const [missingFocus,setMissingFocus]=useState<ConversationFocus|null>(null);
   const missingTarget = canRead && missingFocus === messageFocus && missingFocus?.nativeId === focusNativeId ? missingFocus : null;
   const focusVisible=useRef(onFocusTargetVisible);focusVisible.current=onFocusTargetVisible;
-  const loadNotificationHistory=useRef(loadOlder);loadNotificationHistory.current=loadOlder;
+  const loadHistory=useRef(loadOlder);
+  loadHistory.current=loadOlder;
+  // A short first page cannot trigger a scroll-to-top event. Only fill an
+  // active, unanchored phone reader. Bound automatic reads even for empty pages.
+  const fill = useRef({key:'', cursor:'', pages:0});
+  const historyKey = JSON.stringify([readingKey,nativeId]);
+  const before = hasMore ? messages[0]?.id : archive.query.data?.pages.at(-1)?.before;
+  useEffect(() => {
+    const area = list.current;
+    if (!area || !touchPhone || !active || !canRead || notificationView || messageFocus ||
+        !moreHistory || loading || older || holding || tailFirst || error ||
+        archive.query.isError || archive.query.isFetching || typeof ResizeObserver === 'undefined') return;
+    if (fill.current.key !== historyKey) fill.current = {key:historyKey,cursor:'',pages:0};
+    const observer = new ResizeObserver(() => {
+      const cursor = JSON.stringify([hasMore,before]);
+      if (!area.clientHeight || area.scrollHeight > area.clientHeight || loadingHistory.current ||
+          fill.current.cursor === cursor || fill.current.pages >= 3 || !pinned.current) return;
+      fill.current.cursor = cursor;
+      fill.current.pages++;
+      void loadHistory.current();
+    });
+    observer.observe(area);
+    if (area.firstElementChild) observer.observe(area.firstElementChild);
+    return () => observer.disconnect();
+  },[historyKey,active,touchPhone,canRead,notificationView,messageFocus,moreHistory,loading,older,holding,
+    tailFirst,error,archive.query.isError,archive.query.isFetching,hasMore,before]);
   useEffect(()=>{
     const focusTarget=messageFocus;
     const search=focusTarget?.sourceId==='search';
@@ -2435,7 +2462,7 @@ export function SessionConversation({
       return;
     }
     if(search&&archive.query.isFetching)return;
-    if((search?moreHistory:hasMore)&&focusTarget.messageId&&!focusTarget.sourceId?.startsWith('interaction:')&&progress.pages<(search?320:20)){progress.pages++;void loadNotificationHistory.current();}
+    if((search?moreHistory:hasMore)&&focusTarget.messageId&&!focusTarget.sourceId?.startsWith('interaction:')&&progress.pages<(search?320:20)){progress.pages++;void loadHistory.current();}
     else if(!pending&&!requests.some(request=>request.id===focusTarget.messageId))setMissingFocus(focusTarget);
   },[active,canRead,messageFocus,focusedQuote,loading,older,hasMore,moreHistory,archive.query.isFetching,archive.messages,messages,requests,pendingQuestions,selectedQuestion,minimizedQuestion,focusNativeId]);
   async function ignoreQuestions(ids: string[], ignored = true) {
@@ -2850,7 +2877,7 @@ export function SessionConversation({
     )}
     {!loading && !holding && canRead && !programRows.length && !messages.length && (imported || !archive.items.length) && !channelMessages?.length && (
       <div className="session-chat-empty">
-        {imported ? <p>来源为 {imported.source_label}，{imported.history_bytes
+        {touchPhone ? <p>{page?.available ? "还没有消息" : "暂时没有可显示的消息"}</p> : imported ? <p>来源为 {imported.source_label}，{imported.history_bytes
           ? `已带入${imported.mode==='full'?'完整':'简要'}历史。` : '当前会话为空。'}</p> : <>
         <p>这里显示你的消息、Agent 的进展说明和回答。</p>
         <p>
@@ -3113,8 +3140,8 @@ export function SessionConversation({
         {storageError&&<p role="alert" className="session-chat-error">{storageError}</p>}
 
         <footer className="session-chat-composer">
-          <div className="session-chat-status" role="status" hidden={(notificationView||touchPhone&&!waiting&&!pausedForMemory&&!sendGuard.transition&&!activeError&&!sendStatus&&!pendingQuestion)&&liveState==='connected'&&!ended&&!reconnectable&&!compaction.state}>
-            {sendGuard.transition&&sendGuard.notice}
+          <div className="session-chat-status" role="status" hidden={(notificationView||touchPhone&&!waiting&&!pausedForMemory&&!activeError&&!sendStatus&&!pendingQuestion)&&liveState==='connected'&&!ended&&!reconnectable&&(!compaction.state||touchPhone&&!compaction.state.error)}>
+            {!touchPhone&&sendGuard.transition&&sendGuard.notice}
             <div className="session-chat-execution-status" hidden={hideFooterExecutionStatus}>
             {!showComposerTiming && <span
               className={`session-chat-connection ${liveState}`}
@@ -3224,13 +3251,13 @@ export function SessionConversation({
           </div>
           {!questionActive && questionAttention}
           {!questionActive && questionError}
-          {!sendGuard.transition&&sendGuard.notice}
+          {(!sendGuard.transition||touchPhone)&&sendGuard.notice}
           {quotaHandoff&&!quotaHandoffInError&&<div className="session-chat-guard-status" role="status">
             {['checking','preparing','switching'].includes(quotaHandoff.stage)&&<Loader2 size={14} className="session-chat-retry-spinner" aria-hidden="true" />}
             <span>{quotaHandoffLabel(quotaHandoff)}</span>
           </div>}
           {stopError&&<p role="alert" className="session-chat-error">{stopError}</p>}
-          {composer.briefContext&&!sending&&<div className="session-chat-guard-status" role="status"><span>简要历史已保留，将与原草稿一起发送。</span><button type="button" disabled={sending||sendGuard.blocking} onClick={()=>persistComposer({briefContext:undefined})}>移除简要历史</button></div>}
+          {!touchPhone&&composer.briefContext&&!sending&&<div className="session-chat-guard-status" role="status"><span>简要历史已保留，将与原草稿一起发送。</span><button type="button" disabled={sending||sendGuard.blocking} onClick={()=>persistComposer({briefContext:undefined})}>移除简要历史</button></div>}
           {sendError && (
             <p role="alert" className="session-chat-error">
               {sendError}
@@ -3338,6 +3365,7 @@ export function SessionConversation({
           >
             {composer.draftQuote&&<ConversationQuote quote={composer.draftQuote} agentName={agentName} onRemove={()=>setDraftQuote()}/>}
             <ConversationComposerEditor
+              insertRef={touchPhone ? dictation : undefined}
               snapshotRef={attachmentPositions}
               value={draft}
               items={attachments.items}
@@ -3396,6 +3424,8 @@ export function SessionConversation({
                 >
                   <Sparkles size={17} />
                 </button>}
+                {touchPhone && active && canEditDraft && !sending && !questionActive && !childAgent &&
+                  <PhoneDictation key={storageKey} insert={text=>dictation.current?.(text)} />}
                 {!questionActive&&stopButton}
                 <ConversationSendButton label={batchMode?'加入批量':'发送消息'}
                   title={batchMode?undefined:childSendHint} pending={sending || sendGuard.checking}

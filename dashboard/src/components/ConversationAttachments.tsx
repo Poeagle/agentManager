@@ -1,6 +1,6 @@
 import {ConversationImagePreviewRoot,MessageDetailImage,useConversationImagePreview,useConversationFilePreview,useConversationImageHover,useConversationLocalFiles,useConversationAttachmentLoader} from './ConversationImagePreview';
 import {useRef,type ReactNode} from 'react';
-import {Paperclip,FolderOpen} from 'lucide-react';
+import {Plus,Paperclip,FolderOpen} from 'lucide-react';
 import {api} from '../lib/api';
 import {attachmentLabel, type ConversationAttachment} from '../lib/conversation-attachments';
 
@@ -15,7 +15,7 @@ export function ConversationAttachmentPicker({disabled,onFiles,label='对话',ac
   return <>
     <input ref={input} type="file" multiple hidden accept={accept} aria-label={`选择${label}附件`} disabled={disabled} onChange={select}/>
     {!accept && <input ref={directory} type="file" multiple hidden {...{webkitdirectory:''}} aria-label={`选择${label}目录`} disabled={disabled} onChange={select}/>}
-    <button type="button" className="session-chat-attach" aria-label={action} title={action} disabled={disabled} onClick={()=>input.current?.click()}><Paperclip size={17}/></button>
+    <button type="button" className="session-chat-attach" aria-label={action} title={action} disabled={disabled} onClick={()=>input.current?.click()}>{accept?<Plus size={23}/>:<Paperclip size={17}/>}</button>
     {!accept && <button type="button" className="session-chat-attach" aria-label="上传目录" title="选择目录，平台自动打包为 ZIP" disabled={disabled} onClick={()=>directory.current?.click()}><FolderOpen size={17}/></button>}
   </>;
 }

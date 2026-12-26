@@ -20,7 +20,6 @@ export function isUnread(note:Notification) {
 
 export const notificationApi={
   list:()=>fetchJSON<NotificationPage>('/notifications'),
-  unread:(before:number)=>fetchJSON<NotificationPage>('/notifications?filter=unread'+(before?'&before='+before:'')),
   readVisible:(input:{session_id:string;native_id:string|null;message_ids:string[];question_ids:string[];program_run_ids?:string[]})=>fetchJSON<{ok:boolean}>('/notifications/read-visible',{method:'POST',body:JSON.stringify(input)}),
   read:(input:{ids?:number[];through_id?:number;project_id?:string})=>fetchJSON<{ok:boolean}>('/notifications/read',{method:'POST',body:JSON.stringify(input)}),
 };

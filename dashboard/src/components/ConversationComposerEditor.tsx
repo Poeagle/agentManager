@@ -1,4 +1,4 @@
-import {useLayoutEffect,useRef} from 'react';
+import {useImperativeHandle,useLayoutEffect,useRef} from 'react';
 import {api} from '../lib/api';
 
 import {attachmentLabel, type DraftAttachment} from '../lib/conversation-attachments';
@@ -15,7 +15,7 @@ function rangeAtTextOffset(root:HTMLElement,offset:number) {
   }
   range.selectNodeContents(root);range.collapse(false);return range;
 }
-export function ConversationComposerEditor({value,items,disabled,placeholder,projectId,projectPath,onChange,onRemove,onRetry,onFiles,onSubmit,onDirectSubmit,snapshotRef,label='发送给当前 Agent 的消息'}:{label?:string;snapshotRef?:{current:(()=>Map<string,number>)|null};value:string;items:DraftAttachment[];disabled:boolean;placeholder:string;projectId:string|null;projectPath?:string;onChange:(value:string)=>void;onRemove:(id:string)=>void;onRetry?:(id:string,offset?:number)=>void;onFiles:(files:File[])=>void;onSubmit?:()=>void;onDirectSubmit?:()=>void}) {
+export function ConversationComposerEditor({value,items,disabled,placeholder,projectId,projectPath,onChange,onRemove,onRetry,onFiles,onSubmit,onDirectSubmit,insertRef,snapshotRef,label='发送给当前 Agent 的消息'}:{label?:string;insertRef?:{current:((text:string)=>void)|null};snapshotRef?:{current:(()=>Map<string,number>)|null};value:string;items:DraftAttachment[];disabled:boolean;placeholder:string;projectId:string|null;projectPath?:string;onChange:(value:string)=>void;onRemove:(id:string)=>void;onRetry?:(id:string,offset?:number)=>void;onFiles:(files:File[])=>void;onSubmit?:()=>void;onDirectSubmit?:()=>void}) {
   const root=useRef<HTMLDivElement>(null),composing=useRef(false),known=useRef(new Set<string>()),savedRange=useRef<Range|null>(null);
   const preview=useConversationImagePreview(),filePreview=useConversationFilePreview(),hover=useConversationImageHover();
   function rememberCaret(){const selection=window.getSelection(),node=root.current;if(node&&selection?.rangeCount&&node.contains(selection.anchorNode))savedRange.current=selection.getRangeAt(0).cloneRange();}
@@ -66,6 +66,23 @@ export function ConversationComposerEditor({value,items,disabled,placeholder,pro
     selection.addRange(range);
     syncText();
   }
+  useImperativeHandle(insertRef, () => (text:string) => {
+    const node=root.current;
+    if(!node||disabled||composing.current)return;
+    // Dictation goes through the same editor path as paste, keeping attachment positions.
+    node.focus({preventScroll:true});
+    if(!text)return;
+    const range=savedRange.current?.cloneRange() ?? document.createRange();
+    if(!node.contains(range.startContainer)||!range.collapsed){
+      range.selectNodeContents(node);
+      range.collapse(false);
+    }
+    const selection=window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    insert(text);
+    rememberCaret();
+  });
   function deleteToken(event:React.KeyboardEvent<HTMLDivElement>){
     const node=root.current,selection=window.getSelection();if(!node||!selection)return;
     const target=event.target instanceof HTMLElement?event.target.closest<HTMLElement>('[data-attachment-id]'):null;

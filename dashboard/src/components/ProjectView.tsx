@@ -34,7 +34,7 @@ import { sessionTabTree } from '../lib/session-tab-tree';
 import { useStreamStore } from '../lib/websocket';
 import { promoteWarmTerminal, TERMINAL_COLD_DELAY_MS } from '../lib/warm-terminal-pool';
 import {
-  reconcileHydratedTerminalInstances, uniqueTabName, nextDefaultTabName, automaticSessionTabName, applySessionTabTasks,
+  isLiveSessionStatus, reconcileHydratedTerminalInstances, uniqueTabName, nextDefaultTabName, automaticSessionTabName, applySessionTabTasks,
   type TerminalInstance,
 } from '../lib/project-session-state';
 import { moveItemByKey, orderItemsByKeys } from '../lib/reorder';
@@ -186,13 +186,6 @@ function persistState(userId: string, projectId: string, state: PersistedState) 
   } catch {
     // Persistence is best effort (for example, private browsing may reject it).
   }
-}
-
-function isLiveSessionStatus(status: string) {
-  return status === 'running'
-    || status === 'detached'
-    || status === 'pending'
-    || status === 'launching';
 }
 
 // Memoized so unrelated Dashboard re-renders (sessions list updates, signal
@@ -1657,7 +1650,11 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       </div>
 
       {active && showTabSwitcher && <SessionTabSwitcher
-        tabs={workspaceTabs.map(tab => {
+        tabs={(handset ? sidebarTabs.filter(tab => {
+          const session = allSessionLookup.get(tab.id);
+          return session && !session.tab_closed && !session.parent_session_id &&
+            session.record_deletion !== 'pending' && isLiveSessionStatus(session.status);
+        }) : workspaceTabs).map(tab => {
           const label = tab.customLabel?.trim() || tab.label;
           return {
             id: tab.id,
