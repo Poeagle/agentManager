@@ -9,7 +9,6 @@ import { sessionRecordArchiveState } from '../services/session-record-deletion.j
 import { createHash, randomUUID } from 'node:crypto';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { workTrackingRoutes } from './work-tracking.js';
 import { findUserById, userCanUseSessionTool, userCanUseToolForProject, userProjectIds, type SessionAccessLevel } from '../auth.js';
 import { getDb } from '../db/index.js';
 import { agentDocsAllowed, agentDocsLiveStates, channelReportPending, agentDocsTabAccessible, preparingProjectTab, childAgentInstructions, authenticatedPlatformTab, withAgentDocsCreation, withAgentDocsHandoff } from '../services/agent-docs.js';
@@ -747,7 +746,6 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     CREATE INDEX IF NOT EXISTS agent_docs_child_tabs ON sessions(parent_session_id,created_by_user_id,project_id);
   `);
   initAgentDocsBatches();
-  await app.register(workTrackingRoutes);
   const batches = agentDocsBatchScheduler(
     (batch, text) => wakeBatchParent(app, batch, batch.id, '协作结果', text),
     error => app.log.warn({ err: error }, 'Agent Docs batch wake could not be confirmed'),
@@ -834,7 +832,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const query = projectDirectoryQuery.safeParse(req.query);
       if (!query.success) return reply.code(400).send({ error: '项目查询参数无效', fields: inputErrorFields(query.error) });
       const { userId } = readActor(req);
-      const { projects } = await platformApi(app, userId, 'GET', '/api/projects') as { projects: Project[] };
+      const { projects } = await platformApi(app, userId, 'GET', '/api/projects',undefined,'GET /api/projects') as { projects: Project[] };
       const allowed = userProjectIds(userId);
       const { page, next_offset } = directoryPage(projects.filter(project => allowed.has(project.id)), query.data);
       return { projects: page.map(projectSummary), next_offset };
@@ -842,7 +840,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
 
     scoped.get<{ Params: { id: string } }>('/projects/:id', async (req, reply) => {
       if (!tabId.safeParse(req.params.id).success) return reply.code(400).send({ error: '项目标识无效' });
-      const { project } = await platformApi(app, readActor(req).userId, 'GET', `/api/projects/${req.params.id}`) as { project: Project };
+      const { project } = await platformApi(app, readActor(req).userId, 'GET', `/api/projects/${req.params.id}`,undefined,'GET /api/projects/:id') as { project: Project };
       return { project: projectSummary(project) };
     });
 
@@ -853,7 +851,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const { project_id } = query.data;
       if (project_id && !allowed.has(project_id)) return reply.code(404).send({ error: '找不到项目' });
       const path = '/api/scheduled-tasks' + (project_id ? `?project_id=${project_id}` : '');
-      const { tasks } = await platformApi(app, scope.userId, 'GET', path) as { tasks: ScheduledTaskRow[] };
+      const { tasks } = await platformApi(app, scope.userId, 'GET', path,undefined,'GET /api/scheduled-tasks') as { tasks: ScheduledTaskRow[] };
       const { page, next_offset } = directoryPage(tasks.filter(task => task.project_id === null || allowed.has(task.project_id)), query.data);
       return { tasks: page.map(scheduledSummary), next_offset };
     });
@@ -867,11 +865,13 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     scoped.get<{ Params: { id: string } }>('/scheduled-tasks/:id/runs', async (req, reply) => {
       const scope = readActor(req), task = accessibleTask(scope, req.params.id);
       if (!task) return reply.code(404).send({ error: '找不到定时任务' });
-      const query=z.strictObject({before:z.string().min(1).max(256).optional(),run_id:z.string().min(1).max(256).optional()}).safeParse(req.query);
+      const query=z.strictObject({before:z.string().min(1).max(256).optional(),run_id:z.string().min(1).max(256).optional(),
+        limit:z.string().regex(/^(?:[1-9]|[1-4][0-9]|50)$/).optional(),view:z.enum(['summary','full']).optional()}).safeParse(req.query);
       if(!query.success)return reply.code(400).send({error:'运行记录查询参数无效'});
-      if(query.data.run_id && query.data.before)return reply.code(400).send({error:'运行详情与分页不能同时查询'});
-      const suffix=query.data.run_id?'?run_id='+encodeURIComponent(query.data.run_id):query.data.before?'?before='+encodeURIComponent(query.data.before):'';
-      return platformApi(app, scope.userId, 'GET', `/api/scheduled-tasks/${encodeURIComponent(task.id)}/runs${suffix}`);
+      if(query.data.run_id && (query.data.before || query.data.limit || query.data.view))return reply.code(400).send({error:'运行详情与分页不能同时查询'});
+      const suffix=new URLSearchParams(query.data).toString();
+      return platformApi(app, scope.userId, 'GET', `/api/scheduled-tasks/${encodeURIComponent(task.id)}/runs?${suffix}`,
+        undefined,'GET /api/scheduled-tasks/:id/runs');
     });
 
     scoped.post('/scheduled-tasks', async (req, reply) => {

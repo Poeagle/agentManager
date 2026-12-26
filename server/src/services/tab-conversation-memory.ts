@@ -40,7 +40,7 @@ const maxMessageBytes = 16 * 1024 * 1024;
 const scanBytes = 2 * maxMessageBytes;
 const memoryRoot = tabStorageRoot;
 const writes = new Map<string, Promise<unknown>>();
-const indexCache = new Map<string, { digest: string; data: Index; bytes: number }>();
+const indexCache = new Map<string, { ciphertext: Buffer; data: Index; bytes: number }>();
 const maxIndexCacheBytes = 16 * 1024 * 1024;
 let indexCacheBytes = 0;
 let activeRegexSearches = 0;
@@ -95,15 +95,17 @@ async function readIndex(path: string, storageRoot = memoryRoot(), migrating = f
   });
   if (!file) return empty;
   try {
-    const data = await file.readFile();
+    const {size}=await file.stat();
+    // One bounded read replaces many small readFile chunks on hot indexes.
+    // Still verify the exact bytes, even if a writer preserved all timestamps.
+    const data = size<=maxIndexCacheBytes ? await readAt(file,0,size) : await file.readFile();
     const encrypted = archiveCiphertext(data);
     // An in-place overwrite can leave filesystem timestamps and size unchanged.
-    const digest = encrypted && archiveEncryptionEnabled() && !migrating && data.length <= maxIndexCacheBytes
-      ? createHash('sha256').update(data).digest('hex') : null;
+    const cacheable = encrypted && archiveEncryptionEnabled() && !migrating && data.length <= maxIndexCacheBytes;
     const cached = indexCache.get(path);
     if (cached) {
       indexCache.delete(path);
-      if (cached.digest === digest) {
+      if (cacheable && cached.ciphertext.equals(data)) {
         indexCache.set(path, cached);
         return cached.data;
       }
@@ -115,8 +117,8 @@ async function readIndex(path: string, storageRoot = memoryRoot(), migrating = f
     if (!Number.isSafeInteger(index.bytes) || index.bytes < 0 || !Array.isArray(index.sources) || !Array.isArray(index.entries)) {
       throw Error('agent 归档索引无效');
     }
-    if (digest) {
-      indexCache.set(path, { digest, data: index, bytes: data.length });
+    if (cacheable) {
+      indexCache.set(path, { ciphertext:data, data: index, bytes: data.length });
       indexCacheBytes += data.length;
       while (indexCacheBytes > maxIndexCacheBytes || indexCache.size > 32) {
         const oldest = indexCache.keys().next().value!;
@@ -160,7 +162,7 @@ async function readAt(file: FileHandle, position: number, bytes: number): Promis
   if (!Number.isSafeInteger(position) || position < 0 || !Number.isSafeInteger(bytes) || bytes < 0 || bytes > maxMessageBytes) {
     throw Error('agent 归档位置无效');
   }
-  const data = Buffer.alloc(bytes);
+  const data = Buffer.allocUnsafe(bytes); // Filled in full below or discarded on short read.
   for (let offset = 0; offset < bytes;) {
     const { bytesRead } = await file.read(data, offset, bytes - offset, position + offset);
     if (!bytesRead) throw Error('agent 归档正文不完整');
@@ -212,6 +214,31 @@ async function readEncryptedEntry(file: FileHandle, path: string, kind: string, 
     position += length;
   }
   return Buffer.concat(blocks, bytes);
+}
+
+// Read consecutive small entries with one bounded I/O. Authentication stays
+// per entry, including its original identity and chunk number. Long messages
+// retain selective block reads, so previews never fetch an entire large body.
+function pageReader(file:FileHandle,path:string,encrypted:boolean,entries:Entry[]) {
+  let start=-1,buffer:Buffer|undefined;
+  const overhead=encrypted ? archiveCipherOverhead : 0;
+  const positions=new Map(entries.map((e,i)=>[e,i]));
+  return async (entry:Entry,bytes=entry.bytes)=>{
+    const end=entry.start+entry.bytes+overhead;
+    if(entry.blocks || entry.bytes>64*1024 || entry.bytes<1 || bytes<entry.bytes)
+      return encrypted ? readEncryptedEntry(file,path,'body',entry,bytes) : readAt(file,entry.start,bytes);
+    if(!buffer || entry.start<start || end>start+buffer.length){
+      start=entry.start;
+      for(let i=(positions.get(entry)??entries.length)+1;i<entries.length;i++){
+        const next=entries[i];
+        if(next.blocks || next.start+next.bytes+overhead!==start || end-next.start>256*1024)break;
+        start=next.start;
+      }
+      buffer=await readAt(file,start,end-start);
+    }
+    const data=buffer.subarray(entry.start-start,end-start);
+    return encrypted ? openArchive(data,archiveIdentity(path,'body',entry.id)) : data;
+  };
 }
 
 async function encryptedDialoguePage(file: FileHandle, path: string, entry: Entry, offset: number) {
@@ -664,6 +691,7 @@ export async function previousTabConversations(context: AgentContext, before?: s
       const entries=segments.get(source.number)??[];
       let answers:Map<string,AgentStatistics>|undefined;
       let measurements:Awaited<ReturnType<typeof archivedBoundaryUsage>>;
+      let readPage:ReturnType<typeof pageReader>|undefined;
       const first=before && i===start ? (cursor ? cursor.offset : entries.length)-1 : entries.length;
       for (let j = first; j >= 0; j--) {
         const entry = entries[j];
@@ -685,8 +713,9 @@ export async function previousTabConversations(context: AgentContext, before?: s
           continue;
         }
         file ??= await openRegular(dialogueFile(path, index));
-        const body = index.encrypted ? await readEncryptedEntry(file, path, 'body', entry)
-          : await readAt(file, entry.start, entry.bytes);
+        readPage ??= pageReader(file,path,!!index.encrypted,entries.slice(Math.max(0,j-remaining+1),j+1)
+          .filter((e):e is Entry=>'bytes' in e).reverse());
+        const body = await readPage(entry);
         bytes += entry.bytes;
         if (entry.kind === 'final' && !answers) {
           const page = entries.slice(Math.max(0, j - remaining + 1), j + 1);
@@ -827,8 +856,7 @@ export async function listTabConversationMemory(tabId: string, query: MemoryQuer
   const matches: Match[] = [];
   let scanned = 0;
   const file = await openRegular(dialogueFile(path, archive));
-  const read = (entry: Entry, bytes = entry.bytes) => archive.encrypted
-    ? readEncryptedEntry(file, path, 'body', entry, bytes) : readAt(file, entry.start, bytes);
+  const read=pageReader(file,path,!!archive.encrypted,ranges.map(r=>r.entry));
   try {
     if (query.regex) {
       const found = await regexMatches(read, query.regex, ranges.map(range => range.entry), query.limit);

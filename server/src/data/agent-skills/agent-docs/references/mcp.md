@@ -10,7 +10,7 @@
 
 ```jsonl
 {"action":"describe_tool","tool":"scheduled_tasks","tool_action":"runs"}
-{"action":"invoke_tool","tool":"scheduled_tasks","arguments":{"action":"runs","task_id":"TASK_ID"}}
+{"action":"invoke_tool","tool":"scheduled_tasks","arguments":{"action":"runs","task_id":"TASK_ID","view":"summary","limit":5}}
 ```
 
 渠道需要 `context_tab_id` 时放在 `invoke_tool` 外层。反馈和归档同样可用，例如 `{"action":"invoke_tool","tool":"history","arguments":{"action":"search","query":"验收","limit":5}}`。 `describe_tool` 返回工具名、说明和参数定义。省略 `tool_action` 时读取整个工具。已加载旧工具声明的会话可继续使用原工具名。批量调用的每项仍直接使用工具名和其 `arguments`。
@@ -24,9 +24,9 @@
 | `feedback` | `record` 用 `happened`、`impact`、`evidence` 登记线索，用完整 `entry`、原 `record_id` 和 `base_revision` 补充本人记录。 | 用户要求或定时任务触发时用 `list/read` 整理，按授权用 `delete` 清理已处理的记录。[记录与整理](agent-feedback.md) |
 | `history` | `{"action":"search","limit":5}` 查当前 agent 最近归档。 | `read` 传返回的 `id`（作为 `message_id`）。 |
 | `projects` | `{"action":"list","query":"示例项目"}` 按名称查项目。 | `read` 传结果的 `id` 作为 `project_id`。用 `next_offset` 翻页。 |
-| `scheduled_tasks` | `{"action":"list"}` 查有权访问的定时任务。 | `runs` 或 `read` 传 `task_id`，`runs` 可加 `run_id` 取阶段结果。[创建和修改](scheduled-tasks.md) |
+| `scheduled_tasks` | `{"action":"list"}` 查有权访问的定时任务。 | `runs` 传 `task_id` 和 `view:"summary"`。取 `runs[].id` 作为 `run_id` 查详情。[创建和修改](scheduled-tasks.md) |
 
-查项目、记忆、归档和定时任务的概览时可省略 `query`。`platform_api.search` 需要 `query_text`。收到空列表表示查询完成且当前范围无匹配。参数错误、权限错误和连接故障均有单独的返回。
+查项目、记忆、归档和定时任务的概览时可省略 `query`。`platform_api.search` 需要 `query_text`。有 `next_before` 或 `next_offset` 时按原条件续查，即使本页无匹配。结果中的 `body_search_limited` 或 `archive_state` 表示覆盖范围受限或归档仍在处理。参数错误、权限错误和连接故障均有单独的返回。
 
 工具按 `action` 校验当前动作使用的字段。缺失、类型错误或传入其他动作的字段时按 `fields` 修正。嵌套字段用点号表示，例如 `execution.model_id`。
 

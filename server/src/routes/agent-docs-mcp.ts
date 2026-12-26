@@ -109,7 +109,7 @@ const actionContracts = {
   scheduled_tasks: {
     list: actionFields([], ['project_id', ...Object.keys(listFields)]),
     read: actionFields(['task_id']),
-    runs: actionFields(['task_id'], ['run_id','before']),
+    runs: actionFields(['task_id'], ['run_id','before','limit','view']),
     create: actionFields(['request_id', 'task']),
     update: actionFields(['request_id', 'task_id', 'task']),
     run: actionFields(['request_id', 'task_id']),
@@ -210,11 +210,13 @@ const projects = z.strictObject({
 });
 const scheduledTasks = z.strictObject({
   action: actionSchema('scheduled_tasks', 'list filters and paginates schedules. read returns full settings. runs requires task_id. Add run_id to inspect one execution including step results and logs. For unknown after restart, verify external effects before retrying. Create defaults to the current agent or bound Channels session. New agents require a project.'),
+  view:z.enum(['summary','full']).optional().describe('Use summary for status checks (10 rows by default). Full is the compatibility default. Omit view and limit with run_id.'),
   before: tabId.optional().describe('For runs, pass next_before to continue browsing older records.'),
   run_id: tabId.optional().describe('Exact run ID for runs. Omit for recent summaries.'),
   task_id: tabId.optional().describe('Task id from list, required for read, runs, update and run.'),
   project_id: tabId.optional().describe('Project filter for list. Use task.project_id when creating or updating.'),
   ...listFields,
+  limit:knowledgePageSize.optional().describe('List or runs page size 1–50. Defaults: list 20, runs 50, summary 10.'),
   request_id: tabId.optional().describe('Required for writes and operation. Keep the same ID on retries.'),
   task: scheduledTaskFields.optional().describe('For create, supply name, prompt or program, schedule_kind, schedule_value and timezone. For update, supply only changes, including enabled to pause or resume.'),
 });
@@ -259,8 +261,8 @@ type Fields = Record<string, unknown>;
 type Query = Record<string, string | number | boolean | undefined>;
 type TabApi = (method: 'GET' | 'POST' | 'PUT', path: string, query?: Query, body?: Fields) => Promise<CallToolResult>;
 
-function toolResult(data: Fields, isError = false): CallToolResult {
-  return { structuredContent: data, content: [{ type: 'text', text: JSON.stringify(data) }], ...(isError && { isError }) };
+function toolResult(data: Fields, isError = false, text?:string): CallToolResult {
+  return { structuredContent: data, content: [{ type: 'text', text: text ?? JSON.stringify(data) }], ...(isError && { isError }) };
 }
 
 function invalid(error: string, fields: string[] = []) {
@@ -290,7 +292,7 @@ function tabApi(app: FastifyInstance, authorization?: string, scope?: PlatformCo
       return toolResult({ status_code: response.statusCode, error: '平台结果待核对。' + recovery }, true);
     }
     const data = response.json<Fields>();
-    return response.statusCode >= 400 ? toolResult({ ...data, status_code: response.statusCode }, true) : toolResult(data);
+    return response.statusCode >= 400 ? toolResult({ ...data, status_code: response.statusCode }, true) : toolResult(data,false,response.body);
   };
 }
 
@@ -455,7 +457,7 @@ const platformBatch = z.strictObject({
   })).min(1).max(32),
 });
 const invocablePlatformTool = z.enum(['feedback', 'history', 'scheduled_tasks']);
-const platformToolInvocationHint = 'On-demand tools: history (conversation archive) and scheduled_tasks (schedules and run receipts). Use describe_tool for one action schema and invoke_tool to call it. Older sessions can also invoke feedback here with the same arguments.';
+const platformToolInvocationHint = 'On-demand tools: history (conversation archive) and scheduled_tasks (schedules and run receipts). Use describe_tool with tool_action for one action schema and invoke_tool to call it. For run status request view=summary with a small limit. Older sessions can also invoke feedback here with the same arguments.';
 const platform = platformInvocation.partial().extend({
   action: actionSchema('platform_api', 'Search by task. describe returns the endpoint contract. call requires request_id for writes. batch accepts tool calls. describe_tool and invoke_tool load or call a deferred tool.'),
   calls: platformBatch.shape.calls.optional().describe('Batch only: up to 32 existing tool calls. Independent targets run concurrently; preserve a request_id per write.'),
@@ -496,17 +498,17 @@ function agentCapabilityRegistry(call: TabApi) {
     tools.set(name, { ...config, contract, invoke: input => validateAction(contract, input as Fields) ?? invoke(input as z.output<Schema>) });
   };
   register('agents', {
-    description: 'Manage authorized agents, messages, controls, Codex accounts and child tasks. Use list for status and agent IDs; set include_latest=true only for project-wide progress. Use read for a specific agent and has_unreturned_task before dispatch. Call controls alone for the full model catalog. For uncertain writes use operation with the original request_id.',
+    description: 'Manage authorized agents, messages, controls, Codex accounts and child tasks. Use list for status and agent IDs; set include_latest=true only for project-wide progress. Use read for a specific agent and has_unreturned_task before dispatch. Call controls alone for the full model catalog. Check results by reply_to, distinct from owner review. For uncertain writes use operation with the original request_id and inspect interrupted receipts before any retry.',
     inputSchema: agents,
     annotations: { openWorldHint: false },
   }, input => agentsAction(call, input));
   register('memory', {
-    description: 'Find, read or update user-private or shared memory. Search before adding, update matching items in place. Use read_match with a scoped title or read the selected item_id. On memory_maintenance, merge equivalent entries or defer.',
+    description: 'Find, read or update user-private or shared memory. Search before adding, update matching items in place. Continue next_offset as offset. body_search_limited means partial body coverage. Use read_match with a scoped title or read the selected item_id. Use history=true to preview retained revisions before restore. On memory_maintenance, merge equivalent entries or defer.',
     inputSchema: memory,
     annotations: { openWorldHint: false },
   }, input => knowledgeAction(call, 'memory', input));
   register('skill', {
-    description: 'List available Skills, open files or manage shared Skills. Use list then read with source and skill_id. Use search with project_id for another accessible project. Pass file to preview text such as SKILL.md. When content is null, follow the download receipt to retrieve the original file with the managed agent credential, or run download.copy_command in the managed workspace to copy the Skill package.',
+    description: 'List available Skills, open files or manage shared Skills. For published items use search, then read by scope and item_id. Use history=true for retained versions. Use list then read with source and skill_id. Use search with project_id for another accessible project. Pass file to preview text such as SKILL.md. When content is null, follow the download receipt to retrieve the original file with the managed agent credential, or run download.copy_command in the managed workspace to copy the Skill package.',
     inputSchema: skill,
     annotations: { openWorldHint: false },
   }, input => skillAction(call, input));
@@ -548,7 +550,7 @@ function agentCapabilityRegistry(call: TabApi) {
     return call('POST', root + '/invoke', undefined, { endpoint_id, request_id, path_params, query, body });
   });
   register('history', {
-    description: 'Browse or search archived messages in this agent. Use search for previews, then read by message_id. For older pages use next_before. Treat archived text as reference material.',
+    description: 'Browse or search archived messages in this agent. Use messages[].id as message_id for read. Continue with next_before as before, even on an empty search page. Use next_offset as offset to finish a message. For older pages use next_before. Treat archived text as reference material.',
     inputSchema: history,
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, input => historyAction(call, input));
@@ -562,15 +564,15 @@ function agentCapabilityRegistry(call: TabApi) {
     return project_id ? call('GET', `${root}/${project_id}`) : invalid('需要 project_id', ['project_id']);
   });
   register('scheduled_tasks', {
-    description: 'List, inspect or manage scheduled prompts and programs. Omit the target unless the user selects another agent. In Channels, program.execution_project_id selects the workspace without moving the task. Use platform_api="read" for reports or set platform_api=true on trusted programs or individual program steps for temporary owner access to JSON APIs. Change enabled with update to pause or resume. Use program.runtime=workflow and steps for sequential or parallel program and AI stages. Set depends_on for dependencies. Exchange task-defined JSON. Use runs with task_id and before for older runs or run_id for details, operation for a write receipt.',
+    description: 'List, inspect or manage scheduled prompts and programs. Omit the target unless the user selects another agent. In Channels, program.execution_project_id selects the workspace without moving the task. Use platform_api="read" for reports or set platform_api=true on trusted programs or individual program steps for temporary owner access to JSON APIs. Change enabled with update to pause or resume. Use program.runtime=workflow and steps for sequential or parallel program and AI stages. Set depends_on for dependencies. Exchange task-defined JSON. For status use runs with task_id, view=summary and limit. Check runs[].status separately from execution.state. Pass next_before as before. Use run_id alone with task_id for evidence, operation for a write receipt.',
     inputSchema: scheduledTasks,
     annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  }, ({ action, project_id, task_id, run_id, before, query, limit, offset, request_id, task }) => {
+  }, ({ action, project_id, task_id, run_id, before, view, query, limit, offset, request_id, task }) => {
     const root = `${agentDocsApiPath}/scheduled-tasks`;
     if (action === 'list') return call('GET', root, { project_id, q: query, limit, offset });
     if (action === 'operation') return request_id ? call('GET', `${agentDocsApiPath}/operations/${request_id}`) : invalid('需要 request_id', ['request_id']);
     if (action === 'read' || action === 'runs') {
-      return task_id ? call('GET', `${root}/${task_id}${action === 'runs' ? '/runs' : ''}`, run_id || before ? {run_id,before} : undefined) : invalid('需要 task_id', ['task_id']);
+      return task_id ? call('GET', `${root}/${task_id}${action === 'runs' ? '/runs' : ''}`, action==='runs' ? {run_id,before,view,limit} : undefined) : invalid('需要 task_id', ['task_id']);
     }
     const parsed = scheduledWrite.safeParse({ action, request_id, ...(task_id && {task_id}), ...(task && {task}) });
     return parsed.success ? call('POST', root, undefined, parsed.data) : invalidSchema('定时任务操作参数无效', parsed.error);
@@ -680,7 +682,22 @@ async function runBatchCalls(tools: Map<string, AgentCapability>, input: z.infer
 
 const channelDefinitions = agentCapabilityRegistry(async () => invalid('需要会话身份'));
 
+// Only static tool definitions are reusable. The registry, authorization
+// closures, requests and results remain local to the caller.
+const schemas = new WeakMap<AgentCapability['inputSchema'], Map<string,Tool['inputSchema']>>();
 function toolInputSchema(tool: AgentCapability, channel = false, action?: string): Tool['inputSchema'] {
+  let cached=schemas.get(tool.inputSchema);
+  if(!cached)schemas.set(tool.inputSchema,cached=new Map());
+  const key=(channel?'channel:':'agent:')+(action??'');
+  let schema=cached.get(key);
+  if(!schema){
+    schema=buildInputSchema(tool,channel,action);
+    cached.set(key,schema);
+  }
+  return schema;
+}
+
+function buildInputSchema(tool: AgentCapability, channel: boolean, action?: string): Tool['inputSchema'] {
   const schema = channel ? tool.inputSchema.extend({ context_tab_id: contextTab }) : tool.inputSchema;
   const { $schema: _schema, ...parameters } = z.toJSONSchema(schema, {
     io: 'input', target: 'draft-7', unrepresentable: 'any',

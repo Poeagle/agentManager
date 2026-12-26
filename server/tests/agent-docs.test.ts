@@ -20,6 +20,7 @@ import { saveCodexEnvironment } from '../src/services/agents/codex/environments.
 import { AgentAccountHandoffError } from '../src/services/agents/submission.js';
 import * as environmentTransfer from '../src/services/agents/codex/environment-transfer.js';
 import { sessionRoutes } from '../src/routes/sessions.js';
+import { workTrackingRoutes } from '../src/routes/work-tracking.js';
 import { notificationRoutes } from '../src/routes/notifications.js';
 import { settingsRoutes } from '../src/routes/settings.js';
 import { skillsRoutes } from '../src/routes/skills.js';
@@ -101,6 +102,7 @@ async function testApp() {
   await app.register(agentDocsRoutes, { prefix: '/api' });
   await app.register(skillsRoutes, { prefix: '/api' });
   await app.register(sharedKnowledgeRoutes, { prefix: '/api' });
+  await app.register(workTrackingRoutes, { prefix: '/api' });
   await app.register(projectRoutes, { prefix: '/api' });
   await app.register(scheduledTaskRoutes, { prefix: '/api' });
   await app.register(userRoutes, { prefix: '/api' });
@@ -326,6 +328,12 @@ it('uses the managed tab contracts and authorization from a platform AI conversa
   for(let i=0;i<50;i++)addRun.run('new-'+i,saved);
   const page=await invoke('scheduled_tasks',{action:'runs',task_id:saved});
   expect(page.next_before).toBeTruthy();
+  const small=await invoke('scheduled_tasks',{action:'runs',task_id:saved,view:'summary',limit:2});
+  expect(small.runs).toHaveLength(2);
+  expect(small.next_before).toBe(small.runs[1].id);
+  expect(small.runs[0]).toMatchObject({id:'new-49',status:'success'});
+  expect(small.runs[0]).not.toHaveProperty('stdout');
+  expect((await invoke('scheduled_tasks',{action:'runs',task_id:saved,view:'summary',before:small.next_before,limit:1})).runs[0].id).toBe('new-47');
   addRun.run('newer',saved);
   expect(await invoke('scheduled_tasks',{action:'runs',task_id:saved,before:page.next_before})).toMatchObject({runs:[{id:'fixture-queued'}]});
 
@@ -1518,7 +1526,7 @@ it('returns actionable fields for invalid actions through MCP and the shared bat
     {tool:'agents',arguments:{action:'list',project_id:'p',project_name:'q'},fields:['project_id','project_name']},
     {tool:'platform_api',arguments:{action:'describe',endpoint_id:'GET /api/settings',limit:2},fields:['limit']},
     {tool:'projects',arguments:{action:'list',project_id:'p'},fields:['project_id']},
-    {tool:'scheduled_tasks',arguments:{action:'runs',task_id:'fixture',limit:2},fields:['limit']},
+    {tool:'scheduled_tasks',arguments:{action:'runs',task_id:'fixture',limit:51},fields:['limit']},
     {tool:'memory',arguments:{action:'search',history:true},fields:['history']},
     {tool:'skill',arguments:{action:'read',source:'builtin',skill_id:'agent-docs',item_id:'other'},fields:['item_id']},
     {tool:'agents',arguments:{action:'send',request_id:'missing-text',target_tab_ids:['dev-two']},fields:['text']},

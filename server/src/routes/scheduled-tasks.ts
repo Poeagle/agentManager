@@ -356,7 +356,7 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
     },
   );
 
-  app.get<{ Params: { id: string }; Querystring: { run_id?: string; before?:string; offset?: string } }>(
+  app.get<{ Params: { id: string }; Querystring: { run_id?: string; before?:string; offset?: string; limit?:string; view?:string } }>(
     '/scheduled-tasks/:id/runs',
     async (req, reply) => {
       const task = taskForUser(req.params.id, req.user!.id);
@@ -372,11 +372,37 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
           return reply.code(403).send({ error: '无权读取程序结果' });
         }
       }
+      const summary=req.query.view==='summary';
+      const limit=Number(req.query.limit ?? (summary?10:50));
+      if ((req.query.view!==undefined && !summary && req.query.view!=='full') ||
+          !Number.isInteger(limit) || limit<1 || limit>50 ||
+          (id!==null && (req.query.limit!==undefined || req.query.view!==undefined)))
+        return reply.code(400).send({error:'运行列表可选 summary 或 full，每页 1–50 条。查单次详情只传 run_id'});
       const before = req.query.before ?? null;
       if (before!==null && (id!==null || offset || typeof before!=='string' || !before || before.length>256))
         return reply.code(400).send({error:'运行记录游标无效'});
       const anchor=before===null ? undefined : getDb().prepare('SELECT started_at,rowid FROM scheduled_task_runs WHERE task_id=? AND id=?').get(task.id,before) as {started_at:string;rowid:number}|undefined;
       if(before!==null && !anchor)return reply.code(409).send({error:'运行记录已变化，请重新查询'});
+      // Use separate indexable predicates for direct ID reads and keyset paging.
+      // ORs with nullable parameters force a scan of every newer occurrence.
+      const range=`FROM scheduled_task_runs r LEFT JOIN program_results p ON p.run_id=r.id
+        WHERE r.task_id=@task ${id!==null?'AND r.id=@id':''}
+        ${anchor?'AND (r.started_at,r.rowid)<(@time,@position)':''}
+        ORDER BY r.started_at DESC,r.rowid DESC LIMIT @count OFFSET @offset`;
+      const args={id,task:task.id,offset,count:limit+1,time:anchor?.started_at??null,position:anchor?.rowid??null};
+      if(summary){
+        const rows=getDb().prepare(`SELECT r.id,r.started_at,r.status,r.error,r.execution,
+          json_extract(p.result,'$.level') business_level,
+          (SELECT json_group_array(DISTINCT o.status) FROM platform_ai_outbox o WHERE o.schedule_run_id=r.id) deliveries
+          ${range}`).all(args) as Array<{id:string;started_at:string;status:string;error:string|null;execution:string|null;business_level:string|null;deliveries:string}>;
+        return {runs:rows.slice(0,limit).map(row=>({
+          id:row.id,started_at:row.started_at,status:row.status,
+          ...(row.execution && {execution:{state:JSON.parse(row.execution).state}}),
+          ...(row.error && {error:dispatchReason(row.error)?.slice(0,240)}),
+          ...(row.business_level && {business_level:row.business_level}),
+          ...(row.deliveries!=='[]' && {deliveries:JSON.parse(row.deliveries)}),
+        })),...(rows.length>limit && {next_before:rows[limit-1].id})};
+      }
       const runs = getDb()
         .prepare(
           `SELECT r.*,p.name,p.finished,p.analysis,
@@ -388,15 +414,12 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
         CASE WHEN @id IS NULL THEN json_extract(p.result,'$.summary') END summary,
         CASE WHEN @id IS NOT NULL THEN p.result END result,
         CASE WHEN @id IS NOT NULL THEN p.stdout END stdout,
-        CASE WHEN @id IS NOT NULL THEN p.stderr END stderr FROM scheduled_task_runs r
-        LEFT JOIN program_results p ON p.run_id=r.id
-        WHERE r.task_id=@task AND (@id IS NULL OR r.id=@id)
-        AND (@time IS NULL OR (r.started_at,r.rowid)<(@time,@position)) ORDER BY r.started_at DESC,r.rowid DESC LIMIT 51 OFFSET @offset`,
+        CASE WHEN @id IS NOT NULL THEN p.stderr END stderr ${range}`,
         )
-        .all({ id, task: task.id, offset, time:anchor?.started_at??null,position:anchor?.rowid??null }) as Array<{ id:string; error: string | null; result: string | null; execution:string|null; deliveries:string;delivery_details:string;notice_policy:string|null }>;
+        .all(args) as Array<{ id:string; error: string | null; result: string | null; execution:string|null; deliveries:string;delivery_details:string;notice_policy:string|null }>;
       return {
-        ...(runs.length>50 && {next_before:runs[49].id}),
-        runs: runs.slice(0,50).map(({notice_policy,...run}) => ({
+        ...(runs.length>limit && {next_before:runs[limit-1].id}),
+        runs: runs.slice(0,limit).map(({notice_policy,...run}) => ({
           ...run,
           delivery_details:JSON.parse(run.delivery_details),
           execution: run.execution ? JSON.parse(run.execution) : undefined,

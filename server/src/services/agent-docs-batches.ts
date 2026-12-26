@@ -116,11 +116,23 @@ export function agentDocsBatchSnapshot(batch: AgentDocsBatch) {
   const operations = db.prepare(`SELECT request_id,state,result,batch_size FROM agent_docs_operations
     WHERE batch_id=? AND tab_id=? ORDER BY rowid`).all(batch.id, batch.tab_id) as
     Array<{ request_id: string; state: string; result: string | null; batch_size: number }>;
-  const latestResult = db.prepare(`SELECT id,source_tab_id,source_label FROM agent_docs_handoffs
-    WHERE reply_to=? AND target_tab_id=? AND batch_id=? AND intent='result' AND status='stored'
-    ORDER BY rowid DESC LIMIT 1`);
-  const outgoing = db.prepare(`SELECT id AS message_id,target_tab_id AS tab_id,status FROM agent_docs_handoffs
-    WHERE batch_id=? AND source_tab_id=? AND request_id=? AND intent='task' AND reply_to IS NULL`);
+  // Load the bounded batch once. No per-assignment SQL and no message bodies.
+  const latestResult=new Map<string,{id:string;source_tab_id:string;source_label:string}>();
+  const outgoing=new Map<string,Map<string,Delivery>>();
+  const receipts=db.prepare(`SELECT id,source_tab_id,target_tab_id,request_id,status,reply_to,
+    CASE WHEN created_at>=datetime('now','-7 days') THEN source_label ELSE '' END source_label
+    FROM agent_docs_handoffs WHERE batch_id=@batch AND (
+      (source_tab_id=@parent AND intent='task' AND reply_to IS NULL)
+      OR (target_tab_id=@parent AND intent='result' AND status='stored' AND reply_to IS NOT NULL)
+    ) ORDER BY rowid`).all({batch:batch.id,parent:batch.tab_id}) as Array<{
+      id:string;source_tab_id:string;target_tab_id:string;request_id:string;status:string;reply_to:string|null;source_label:string;
+    }>;
+  for(const row of receipts){
+    if(row.reply_to){latestResult.set(row.reply_to,row);continue;}
+    let group=outgoing.get(row.request_id);
+    if(!group)outgoing.set(row.request_id,group=new Map());
+    group.set(row.target_tab_id,{message_id:row.id,tab_id:row.target_tab_id,status:row.status});
+  }
   const tasks = operations.flatMap(operation => {
     const dispatch: Dispatch | null = operation.result ? JSON.parse(operation.result) : null;
     const deliveries = dispatch?.results || [{
@@ -129,15 +141,14 @@ export function agentDocsBatchSnapshot(batch: AgentDocsBatch) {
       reason: dispatch?.initial_message_reason ?? dispatch?.reason,
     }];
     // The handoff can be committed before the operation has recorded its receipt.
-    const sent = new Map((outgoing.all(batch.id, batch.tab_id, operation.request_id) as Delivery[])
-      .map(item => [item.tab_id, item]));
+    const sent = outgoing.get(operation.request_id);
     return Array.from({ length: operation.batch_size }, (_, index) => {
       const receipt = deliveries[index];
-      const handoff = sent.get(receipt?.tab_id);
+      const handoff = receipt?.tab_id ? sent?.get(receipt.tab_id) : undefined;
       const messageId = receipt?.message_id ?? handoff?.message_id;
       const status = handoff?.status ?? receipt?.status;
-      const response = messageId ? latestResult.get(messageId, batch.tab_id, batch.id) as
-        { id: string; source_tab_id: string; source_label: string } | undefined : undefined;
+      const reply=messageId ? latestResult.get(messageId) : undefined;
+      const response=reply?.source_tab_id===receipt?.tab_id ? reply : undefined;
       return { request_id: operation.request_id, tab_id: receipt?.tab_id ?? null, message_id: messageId ?? null,
         state: response ? 'result' : status === 'rejected' ? 'unavailable' : 'pending',
         delivery_status: status ?? 'unknown', reason: receipt?.reason ?? null,

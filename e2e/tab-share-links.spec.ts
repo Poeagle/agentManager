@@ -79,8 +79,10 @@ test('creates, opens and revokes a agent share link without guest login', async 
   const readingTools = page.getByRole('region', { name: '会话对话' }).getByRole('group', { name: '对话阅读工具' });
   const shareButton = readingTools.getByRole('button', { name: '共享链接', exact: true });
   const readingButtons = readingTools.getByRole('button');
-  await expect(readingButtons.nth(-2)).toHaveAccessibleName('共享链接');
-  await expect(readingButtons.last()).toHaveAccessibleName('定时任务');
+  await expect(readingButtons.nth(-4)).toHaveAccessibleName('任务跟踪');
+  await expect(readingButtons.nth(-3)).toHaveAccessibleName('共享链接');
+  await expect(readingButtons.nth(-2)).toHaveAccessibleName('定时任务');
+  await expect(readingButtons.last()).toHaveAccessibleName(/^渠道通知/);
   await expect(shareButton).toBeVisible();
   await page.setViewportSize({ width:390, height:740 });
   const ownerAnswer = page.locator('.session-chat-message.assistant').filter({ hasText: answer });
@@ -138,8 +140,10 @@ test('creates, opens and revokes a agent share link without guest login', async 
     await guestQuestion.getByRole('button', { name: '打开附件 screen.png' }).click();
     const picture = guestPage.getByRole('dialog', { name: '图片预览 · screen.png' });
     await expect.poll(() => picture.getByRole('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
-    await picture.getByRole('button', { name: '最大化预览窗口' }).click();
-    await expect(picture.getByRole('button', { name: '还原预览窗口' })).toBeVisible();
+    await picture.press('f');
+    await expect(picture).toHaveClass(/maximized/);
+    await picture.press('f');
+    await expect(picture).not.toHaveClass(/maximized/);
     await picture.getByRole('button', { name: '关闭图片预览 · screen.png' }).click();
     await expect(picture).toBeHidden();
     const fileButton = guestQuestion.getByRole('button', { name: '打开附件 ' + attachmentName });

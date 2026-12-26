@@ -1037,6 +1037,20 @@ function knowledgeScore(query?: string) {
   };
 }
 
+// Only current versions from a live catalog can hit this bounded index.
+// A catalog replacement (write, purge or recovery) changes the array key.
+const memoryTexts=new WeakMap<Catalog['items'],Map<string,string>>();
+async function memorySearchText(scope:KnowledgeScope,items:Catalog['items'],id:string) {
+  let cached=memoryTexts.get(items);
+  if(!cached)memoryTexts.set(items,cached=new Map());
+  const text=cached.get(id);
+  if(text!==undefined)return text;
+  const body=(await readText(await bodyPath(scope,'memory',id))).toLowerCase();
+  if(cached.size>=48)cached.delete(cached.keys().next().value!);
+  if(body.length<=2401)cached.set(id,body);
+  return body;
+}
+
 async function listCatalogKnowledge(scope: KnowledgeScope, { items }: Catalog, filter: KnowledgeFilter, options: KnowledgeListOptions) {
   const scoreOf = knowledgeScore(filter.q);
   const offset = options.offset ?? 0;
@@ -1063,7 +1077,7 @@ async function listCatalogKnowledge(scope: KnowledgeScope, { items }: Catalog, f
       if(!budget.remaining){budget.limited=true;break;}
       budget.remaining--;
       try {
-        const body=(await readText(await bodyPath(scope,'memory',id))).toLowerCase();
+        const body=await memorySearchText(scope,items,id);
         if(words.every(w=>body.includes(w)))candidates.push({score:0,item:{scope:scope.scope,kind:'memory',id,...publicRevision(version)}});
       } catch { budget.limited=true; }
     }
@@ -1138,7 +1152,7 @@ export async function searchTabKnowledge(projectId: string | undefined, filter: 
   const scoreOf = knowledgeScore(filter.q);
   const ranked = groups.flat().map(item => ({ item, score: scoreOf(item.id, item) }))
     .sort((a, b) => b.score - a.score);
-  return { ...(limited && {body_search_limited:true}), items: ranked.slice(offset, end).map(entry => entry.item), ...(ranked.length > end && { next_offset: end }) };
+  return { ...(limited ? {body_search_limited:true} : {}), items: ranked.slice(offset, end).map(entry => entry.item), ...(ranked.length > end && { next_offset: end }) };
 }
 
 export async function getKnowledge(scope: KnowledgeScope, kind: KnowledgeKind, id: string,

@@ -48,6 +48,8 @@ def parse_args():
             choice = tasks.add_mutually_exclusive_group()
             choice.add_argument("--run-id")
             choice.add_argument("--before")
+            tasks.add_argument("--view", choices=["summary", "full"], help="summary for status, full for receipts")
+            tasks.add_argument("--limit", type=int, help="1–50 per list page")
     schedule_help = (
         "Read a create (prompt or program), update or run JSON request from stdin. "
         "Omit target to use the sender. Set program.execution_project_id for Channels programs. "
@@ -229,8 +231,10 @@ def make_request(args):
             route += "/runs"
             if args.run_id:
                 query = {"run_id": args.run_id}
-            elif args.before:
-                query = {"before": args.before}
+                if args.view or args.limit is not None:
+                    raise ValueError("--run-id 只用于详情，不能与 --view 或 --limit 合用")
+            else:
+                query = {k: v for k, v in {"before": args.before, "view": args.view, "limit": args.limit}.items() if v is not None}
     elif command == "read-tab-memory":
         route = "/memory"
         filters = {"q": args.query, "regex": args.regex, "from": args.from_date, "to": args.to_date,

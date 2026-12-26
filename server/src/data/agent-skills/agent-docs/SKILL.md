@@ -1,6 +1,6 @@
 ---
 name: agent-docs
-description: Use Agents tools for agents, Codex accounts, collaboration, history, knowledge, schedules and platform APIs. Complete and check the delivery, then record evidence of reusable improvements. Review feedback on request.
+description: Use Agents tools for agents, Codex accounts, collaboration, history, knowledge, schedules and platform APIs. Start with scoped summaries, then fetch evidence by ID. Complete and check the delivery, then record evidence of reusable improvements. Review feedback on request.
 ---
 
 # Agents 工具指引
@@ -9,7 +9,7 @@ description: Use Agents tools for agents, Codex accounts, collaboration, history
 
 处理平台任务时按当前用户权限操作。核对身份用 `agents.whoami`，备用命令为 `capabilities`。渠道操作需要源 agent 时使用本人活动 agent 的 `context_tab_id`。
 
-按运行时工具声明传参。反馈直接用 `feedback`，归档和定时任务用 `platform_api.invoke_tool`。[按需调用](references/mcp.md#按需加载工具)
+按运行时工具声明传参。反馈直接用 `feedback`，归档和定时任务用 `platform_api.invoke_tool`。[按需调用](references/mcp.md#按需加载工具)。先查少量摘要，凭返回的 ID 取详情。查定时状态用 `runs` 加 `view: "summary"` 和 `limit`，跨页沿用原筛选条件。
 
 按动作要求提供 `request_id`。三项反馈可省略。结果未知时先核对原回执，重试沿用原 ID 和参数。参数错误按 `fields` 修正，权限拒绝核对授权范围。[回执与恢复](references/mcp.md#回执与恢复)
 
