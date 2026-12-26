@@ -664,6 +664,11 @@
 .daily-usage-row-name button:hover {background:var(--bg-tertiary);}
 .daily-usage-account {display:flex;align-items:baseline;gap:0 6px;min-width:0;}
 .daily-usage-row-label {overflow:hidden;text-overflow:ellipsis;}
+@media (min-width:761px) {
+  .daily-usage-table:has([data-dimension="agent"]) :is(th,td) {padding-inline:6px;}
+  .daily-usage-row-name[data-dimension="agent"] {width:max-content;}
+}
+.daily-usage-row-name[data-dimension="agent"] .daily-usage-row-label {white-space:normal;overflow-wrap:anywhere;}
 .daily-usage-balance,.daily-usage-row-name .daily-usage-account-type {flex:none;color:var(--text-secondary);font-size:12px;font-weight:400;}
 @media (max-width:760px) {
   .daily-usage-pages {order:2;flex-basis:100%;}

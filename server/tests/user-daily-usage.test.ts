@@ -791,3 +791,43 @@ it('keeps real projects and ambiguous, unbound or foreign channel identities out
   expect(result.breakdown?.rows.map(p=>[p.name,p.usage.requests])).toEqual([['未归属项目',3],['one',1]]);
   expect(result.reconciliation).toMatchObject({assigned:4,missing_project:3});
 });
+
+it.each(['codex','claude'])('splits %s daily channel totals by visible sidebar names without leaking revoked chats',async agent=>{
+  const db=getDb(),at='2026-12-26T01:00:00.000Z',now=Date.parse(at);
+  for(const [id,name] of [['hidden-a','平台'],['hidden-b','JIRA'],['hidden-c','JIRA']]){
+    const key=channelTab(id,null,owner,agent);
+    db.prepare('INSERT INTO platform_ai_channel_tabs(id,user_id,conversation_id,name) VALUES(?,?,?,?)').run(id,owner,id,name);
+    receipt(key,at,id,{model:'astra'});
+  }
+  const chat=channelTab('hidden-chat','qq',owner,agent);
+  db.prepare("INSERT INTO platform_ai_bindings(id,channel_id,user_id,external_user_id) VALUES('bind','qq',?,'private recipient')").run(owner);
+  db.prepare("INSERT INTO platform_ai_channel_tabs(id,user_id,channel_id,name) VALUES('bot',?,'qq','工作机器人')").run(owner);
+  db.prepare("UPDATE platform_ai_conversations SET title='运维' WHERE id='hidden-chat'").run();
+  receipt(chat,at,'chat',{model:'astra'});
+  const read=async(groupBy:'model'|'engine'|'project')=>{
+    const data=await readDailyUserUsage(owner,'UTC',{now,groupBy});
+    expect(JSON.stringify(data)).not.toMatch(/hidden-|private recipient|private bot|manager:/);
+    expect(data.usage.requests).toBe(4);
+    const root=data.breakdown!.rows[0];
+    return (groupBy==='project'?root:root.children[0]).channels!;
+  };
+  for(const groupBy of ['engine','project','model'] as const){
+    const channels=await read(groupBy);
+    const web=channels.find(c=>c.key==='web')!;
+    expect(web.agents?.map(a=>a.name).sort()).toEqual(['JIRA (1)','JIRA (2)','平台']);
+    expect(new Set(web.agents!.map(a=>a.key)).size).toBe(3);
+    for(const row of web.agents!) expect(row.children[0].usage.requests).toBe(1);
+    expect(web.usage.requests).toBe(3);
+    expect(channels.find(c=>c.key==='qq')?.agents).toMatchObject([{name:'工作机器人 / 运维',usage:{requests:1}}]);
+    refreshDailyStatistics(db);
+  }
+  db.prepare("UPDATE platform_ai_channel_tabs SET name='巡检' WHERE id='hidden-b'").run();
+  db.prepare("DELETE FROM platform_ai_bindings WHERE id='bind'").run();
+  const renamed=await read('project');
+  expect(renamed.find(c=>c.key==='web')?.agents?.map(a=>a.name).sort()).toEqual(['JIRA','巡检','平台']);
+  expect(JSON.stringify(renamed)).not.toMatch(/运维|工作机器人/);
+  db.prepare('DELETE FROM rbac_user_roles WHERE user_id=?').run(owner);
+  const restricted=await read('project');
+  expect(JSON.stringify(restricted)).not.toMatch(/巡检|JIRA|工作机器人|运维/);
+  expect(restricted.every(c=>!c.agents)).toBe(true);
+});

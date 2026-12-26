@@ -259,6 +259,9 @@ it('discovers personal daily usage with a browser-only calling boundary', async 
   expect(detail.json().endpoint.parameters).toContain('verified native children');
   expect(detail.json().endpoint.parameters).toContain('virtual:superAgent');
   expect(detail.json().endpoint.parameters).toContain('channels');
+  expect(detail.json().endpoint.parameters).toContain('agents');
+  const names=await app.inject({url:'/api/agent-docs/apis?'+new URLSearchParams({q:'我的今日用量 superAgent 平台 agent 名称',limit:'1'}),headers});
+  expect(names.json().endpoints[0].endpoint_id).toBe(endpoint);
   const channels=await app.inject({url:'/api/agent-docs/apis?'+new URLSearchParams({q:'我的今日用量 superAgent 项目各渠道用量',limit:'1'}),headers});
   expect(channels.json().endpoints[0].endpoint_id).toBe(endpoint);
   expect(detail.json().endpoint.parameters).toContain('group_by');

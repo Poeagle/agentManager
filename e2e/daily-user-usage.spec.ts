@@ -479,16 +479,24 @@ test('verified superAgent usage drills down by channel without double counting',
     registerStatisticsCodec(db);
     const at=new Date().toISOString();
     for(const [kind,rounds,total,cached,output,reasoning,calls,cost] of [
-      ['web',56,6927184,6721749,17311,729,53,4.885],
+      ['web',40,4927184,4821749,12311,529,38,3.385],
+      ['web',16,2000000,1900000,5000,200,15,1.50],
       ['qq',10,216676,180000,2000,1200,9,0.009],
       ['wecom_bot',6,156498,135989,1221,714,0,0.006],
     ] as const){
-      const id='daily-'+kind;
+      const id='daily-'+kind+'-'+rounds;
       db.prepare(`INSERT INTO sessions(id,task,status,mode,cli_type,agent_id,created_by_user_id,native_session_id)
         VALUES(?,'fixture','completed','session','codex','codex',?,?)`).run(id,owner,id);
       if(kind!=='web')db.prepare('INSERT INTO platform_ai_channels(id,name,kind) VALUES(?,?,?)').run(id,'Private bot',kind);
       db.prepare(`INSERT INTO platform_ai_conversations(id,user_id,channel_id,external_chat_id,external_user_id,session_id)
         VALUES(?,?,?,?,?,?)`).run(id,owner,kind==='web'?null:id,kind==='web'?'manager:'+id:id,'fixture',id);
+      if(kind==='web'){
+        db.prepare("INSERT INTO platform_ai_channel_tabs(id,user_id,conversation_id,name) VALUES(?,?,?,?)").run(id,owner,id,rounds===40?'JIRA':'平台');
+      } else {
+        db.prepare("INSERT INTO platform_ai_bindings(id,channel_id,user_id,external_user_id) VALUES(?,?,?,'fixture')").run(id,id,owner);
+        db.prepare("UPDATE platform_ai_channels SET name=? WHERE id=?").run(kind==='qq'?'QQ 机器人':'运维平台群聊',id);
+        db.prepare("UPDATE platform_ai_conversations SET title=? WHERE id=?").run(kind==='qq'?'Demo':'AI 运维平台',id);
+      }
       db.prepare(`INSERT INTO session_statistics_sources VALUES(?,'codex',?,'native',100,'file',0,0,'','','',0,1,1,'null','{}','{}')`).run(id,id);
       db.prepare("INSERT INTO session_statistics_events VALUES(?,'binding',?,1,'platform',?,?)").run(id,at,owner,
         JSON.stringify({action:'create',state:'accepted',platform_session_id:id}));
@@ -514,24 +522,32 @@ test('verified superAgent usage drills down by channel without double counting',
   await expect(table.getByText('未归属项目')).toHaveCount(0);
   await expect(dialog.getByLabel('平台用量对账')).toContainText('缺少项目 0');
   await table.getByRole('button',{name:'展开 superAgent',exact:true}).click();
-  for (const [name,total] of [['网页 superAgent','6,927,184'],['QQ','216,676'],['企微','156,498']]){
-    await expect(table.getByRole('row').filter({has:page.getByText(name,{exact:true})})).toContainText(total);
+  for (const [name,total] of [['平台','6,927,184'],['QQ','216,676'],['企微','156,498']]){
+    await expect(table.getByRole('row').filter({has:page.getByRole('button',{name:'收起 '+name,exact:true})})).toContainText(total);
   }
-  await table.getByRole('button',{name:'展开 网页 superAgent'}).click();
+  await expect(table.getByText('网页 superAgent')).toHaveCount(0);
+  await expect(table.getByRole('row').filter({has:page.getByText('JIRA',{exact:true})})).toContainText('4,927,184');
+  await expect(table.getByRole('row').filter({has:page.getByRole('button',{name:'展开 平台',exact:true})})).toContainText('2,000,000');
+  await table.getByRole('button',{name:'展开 JIRA'}).click();
   await expect(table.getByText('gpt-6.3-astra')).toHaveCount(1);
   await page.mouse.move(0,0);
+  expect(await dialog.locator('.daily-usage-table-scroll').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
   await dialog.screenshot({path:info.outputPath('super-agent.png')});
   await dialog.getByRole('button',{name:'按模型'}).click();
   await table.getByRole('button',{name:'展开 gpt-6-luna'}).click();
   await table.getByRole('button',{name:'展开 superAgent',exact:true}).click();
-  await table.getByRole('button',{name:'展开 QQ'}).click();
+  await table.getByRole('button',{name:'展开 QQ 机器人 / Demo'}).click();
   await expect(table.getByRole('rowheader').filter({hasText:'Codex'})).toHaveCount(1);
   await page.setViewportSize({width:390,height:844});
   await page.reload();
   await open();
   await dialog.getByRole('button',{name:'按项目'}).click();
   await table.getByRole('button',{name:'展开 superAgent',exact:true}).click();
-  await table.getByRole('button',{name:'展开 企微'}).click();
+  const agent = table.getByText('运维平台群聊 / AI 运维平台',{exact:true});
+  await expect(agent).toBeInViewport({ratio:1});
+  expect(await agent.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+  await dialog.screenshot({path:info.outputPath('agents-mobile.png')});
+  await table.getByRole('button',{name:'展开 运维平台群聊 / AI 运维平台'}).click();
   await expect(table.getByText('gpt-6-luna')).toBeInViewport();
   await expect(table.getByText('7,300,358')).toHaveCount(1);
 });

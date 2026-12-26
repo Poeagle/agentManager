@@ -1,4 +1,6 @@
 import {superAgentChannelNames,superAgentChannelSql} from './super-agent-usage.js';
+import {channelTabs} from './platform-ai/channel-tabs.js';
+import {userHasPermission} from './rbac.js';
 import {inputEvidence} from './input-evidence.js';
 import {nativeUsageRoots} from './native-usage.js';
 import { dailyFacts, dayRange } from './daily-usage-facts.js';
@@ -57,13 +59,13 @@ const originalTab = `coalesce(b.binding_tab, (
   )
 ))`;
 
-function projectBindings(owner:'@owner'|'b.binding_owner') {
+function projectBindings(owner:'@owner'|'b.binding_owner', withTabs=false) {
   return `project_bindings AS MATERIALIZED (
     SELECT b.receipt_source,b.binding_owner,b.agent,b.environment,b.receipt_native_id,
-      b.project,CASE WHEN b.project IS NULL AND b.binding_owner=${owner}
-        THEN (${superAgentChannelSql(originalTab,'b.binding_owner')}) END AS channel
+      b.project,${withTabs ? 'b.original_tab,' : ''}CASE WHEN b.project IS NULL AND b.binding_owner=${owner}
+        THEN (${superAgentChannelSql(withTabs?'b.original_tab':originalTab,'b.binding_owner')}) END AS channel
     FROM (
-      SELECT b.*, ${sourceProject(owner)} project
+      SELECT b.*, ${sourceProject(owner)} project${withTabs ? ', '+originalTab+' original_tab' : ''}
       FROM (SELECT *,binding->>'$.platform_session_id' binding_tab FROM bindings) b
       ${owner==='@owner' ? 'JOIN owned o ON o.source=b.receipt_source' : ''}
     ) b
@@ -163,10 +165,10 @@ export function isDailyUsageDimension(value: unknown): value is DailyUsageDimens
   return typeof value === 'string' && Object.hasOwn(dimensions, value);
 }
 
-type BreakdownRow = UsageRow & {group_path:string;depth:number;channel_key:string|null;api_usage:string|null};
+type BreakdownRow = UsageRow & {group_path:string;depth:number;channel_key:string|null;agent_key:number|null;api_usage:string|null};
 type DailyUsageGroup = ReturnType<typeof dailyTotals> & {
   key:string|null; name:string; estimated_api_costs:ReturnType<typeof estimatedApiCosts>;
-  estimated_quota_percent?:number|null; children:DailyUsageGroup[]; channels?:DailyUsageGroup[];
+  estimated_quota_percent?:number|null; children:DailyUsageGroup[]; channels?:DailyUsageGroup[]; agents?:DailyUsageGroup[];
 };
 
 const usageRequestKeyRegistered = new WeakSet<Database.Database>();
@@ -186,6 +188,28 @@ function codexLedgerProject(db: Database.Database) {
       AND julianday(ledger.at)=julianday(${at}))`;
 }
 
+// Directory titles are personal. Use the same access checks, aliases and
+// active bindings as the sidebar. Only response-local keys leave this service.
+function sidebarAgents(owner:string) {
+  if (!userHasPermission(owner,'agent_api')) return [];
+  const names = new Map<string,string>();
+  for (const tab of channelTabs(owner)) {
+    for (const chat of tab.conversations) {
+      if (!chat.session_id) continue;
+      const name = tab.channel_id ? tab.name+' / '+chat.title : tab.name;
+      names.set(chat.session_id, name);
+    }
+  }
+  const counts = new Map<string,number>();
+  for (const name of names.values()) counts.set(name,(counts.get(name)??0)+1);
+  const seen = new Map<string,number>();
+  return [...names].map(([id,name]) => {
+    const n = (seen.get(name)??0)+1;
+    seen.set(name,n);
+    return {id,name:counts.get(name)!>1 ? name+' ('+n+')' : name};
+  });
+}
+
 function readBreakdown(db: Database.Database, params: {owner:string;start:number;end:number;engineSources:string}, groupBy: DailyUsageDimension,
   engines: Array<{environment_id:string;name:string;estimated_quota_percent:number|null;estimated_credits:number|null}>,
   quotaByProject:Map<string,Map<string|null,number>>) {
@@ -194,26 +218,31 @@ function readBreakdown(db: Database.Database, params: {owner:string;start:number
   const projectDepth = order.indexOf('project') + 1;
   const allowedProjects = [...userProjectIds(params.owner)];
   const engineNames = new Map(engines.map(row => [row.environment_id, row]));
-  const rows = db.prepare(`${attributedToday}, ${projectBindings('@owner')}, source_projects AS MATERIALIZED (
-    SELECT receipt_source AS source,b.binding_owner, ${resolvedProject} AS project, b.channel,
+  const agents = sidebarAgents(params.owner);
+  const rows = db.prepare(`${attributedToday}, ${projectBindings('@owner',true)}, visible_agents AS MATERIALIZED (
+    SELECT key AS idx,value AS tab FROM json_each(@tabs)
+  ), source_projects AS MATERIALIZED (
+    SELECT receipt_source AS source,b.binding_owner, ${resolvedProject} AS project, b.channel, v.idx,
       b.agent,b.environment,receipt_native_id AS native_id,engine
     FROM project_bindings b
     JOIN engine_sources e ON e.source=b.receipt_source
+    LEFT JOIN visible_agents v ON v.tab=b.original_tab AND b.channel IS NOT NULL
   )${dailyFacts(true)}, receipts AS (
     SELECT r.requests,r.tool_rounds,r.fact,r.tool_calls,r.unit,r.amount,r.basis,r.complete,COALESCE(r.actor_project,p.project, ${codexLedgerProject(db)}) AS project,
-      CASE WHEN r.actor_project IS NULL THEN p.channel END channel,p.engine
+      CASE WHEN r.actor_project IS NULL THEN p.channel END channel,p.engine,p.idx
     FROM facts r JOIN source_projects p USING(source)
   ), receipt_groups AS (
     SELECT requests,tool_rounds,fact,tool_calls,unit,amount,basis,complete,NULLIF(TRIM(json_extract(fact,'$.dimensions.model')),'') AS model,
-      CASE WHEN channel IS NOT NULL OR project IN (SELECT value FROM json_each(@projectIds)) THEN project END AS project,engine,channel
+      CASE WHEN channel IS NOT NULL OR project IN (SELECT value FROM json_each(@projectIds)) THEN project END AS project,engine,channel,idx
     FROM receipts
-  ), levels(depth) AS (VALUES (1),(2),(3)), splits(by_channel) AS (VALUES (0),(1))
-  SELECT depth,CASE WHEN by_channel THEN channel END channel_key,json_array(${first},CASE WHEN depth>=2 THEN ${second} END,CASE WHEN depth=3 THEN ${third} END) AS group_path,
+  ), levels(depth) AS (VALUES (1),(2),(3)), splits(split) AS (VALUES (0),(1),(2))
+  SELECT depth,CASE WHEN split>0 THEN channel END channel_key,
+    CASE WHEN split=2 THEN coalesce(idx,-1) END agent_key,json_array(${first},CASE WHEN depth>=2 THEN ${second} END,CASE WHEN depth=3 THEN ${third} END) AS group_path,
     ${usageTotals}, ${receiptUsage} FILTER (WHERE r.basis='api' AND ${unit}<>'credits') AS api_usage
   FROM receipt_groups r CROSS JOIN levels CROSS JOIN splits
-  WHERE NOT by_channel OR (channel IS NOT NULL AND depth>=${projectDepth})
-  GROUP BY depth,group_path,channel_key ORDER BY depth,by_channel,credits DESC,group_path,channel_key
-  `).all({...params, projectIds:JSON.stringify(allowedProjects)}) as BreakdownRow[];
+  WHERE split=0 OR (channel IS NOT NULL AND depth>=${projectDepth} AND (split=1 OR @tabs<>'[]'))
+  GROUP BY depth,group_path,channel_key,agent_key ORDER BY depth,split,credits DESC,group_path,channel_key,agent_key
+  `).all({...params, tabs:JSON.stringify(agents.map(a=>a.id)), projectIds:JSON.stringify(allowedProjects)}) as BreakdownRow[];
   const projectNames = new Map((db.prepare('SELECT id,name FROM projects WHERE id IN (SELECT value FROM json_each(?))')
     .all(JSON.stringify(allowedProjects)) as {id:string;name:string}[]).map(({id,name}) => [id,name]));
   projectNames.set(superProject,'superAgent');
@@ -223,11 +252,13 @@ function readBreakdown(db: Database.Database, params: {owner:string;start:number
     const path = (JSON.parse(row.group_path) as (string|null)[]).slice(0, row.depth);
     // Preserve the original three-level tree for existing clients. Channel
     // rows form an alternative drill-down at the virtual project only.
-    const isChannel = row.channel_key != null && row.depth === projectDepth;
-    const key = isChannel ? row.channel_key : path.at(-1)!;
-    const dimension = isChannel ? 'channel' : order[row.depth-1];
+    const isChannel = row.channel_key != null && row.agent_key == null && row.depth === projectDepth;
+    const isAgent = row.agent_key != null && row.depth === projectDepth;
+    const key = isAgent ? 'agent:'+row.agent_key : isChannel ? row.channel_key : path.at(-1)!;
+    const dimension = isAgent ? 'agent' : isChannel ? 'channel' : order[row.depth-1];
     const engine = key && dimension === 'engine' ? engineNames.get(key) : undefined;
-    const name = dimension === 'channel' ? superAgentChannelNames.get(key ?? '') ?? '其他渠道'
+    const name = dimension === 'agent' ? agents[row.agent_key!]?.name ?? '未关联会话'
+      : dimension === 'channel' ? superAgentChannelNames.get(key ?? '') ?? '其他渠道'
       : dimension === 'engine' ? engine?.name ?? '未归属 Engine'
       : dimension === 'project' ? projectNames.get(key ?? '') ?? '未归属项目' : key ?? '未知模型';
     const group: DailyUsageGroup = {key,name,...dailyTotals(row),estimated_api_costs:estimatedApiCosts(row.api_usage),children:[]};
@@ -241,12 +272,15 @@ function readBreakdown(db: Database.Database, params: {owner:string;start:number
           : account.estimated_quota_percent * row.credits / account.estimated_credits;
       }
     }
-    groups.set(JSON.stringify([row.channel_key,...path]),group);
-    if (isChannel) {
-      const project = groups.get(JSON.stringify([null,...path]))!;
+    groups.set(JSON.stringify([row.channel_key,row.agent_key,...path]),group);
+    if (isAgent) {
+      const channel = groups.get(JSON.stringify([row.channel_key,null,...path]))!;
+      (channel.agents ??= []).push(group);
+    } else if (isChannel) {
+      const project = groups.get(JSON.stringify([null,null,...path]))!;
       (project.channels ??= []).push(group);
     } else if (row.depth === 1) roots.push(group);
-    else groups.get(JSON.stringify([row.channel_key,...path.slice(0,-1)]))!.children.push(group);
+    else groups.get(JSON.stringify([row.channel_key,row.agent_key,...path.slice(0,-1)]))!.children.push(group);
   }
   return {dimensions:order,rows:roots};
 }

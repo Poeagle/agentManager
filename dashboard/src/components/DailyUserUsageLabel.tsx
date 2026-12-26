@@ -15,8 +15,8 @@ import { useTableModel, type TableColumn } from './table/use-table-model';
 
 const percent = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
 const count = new Intl.NumberFormat('en');
-type RowDimension = DailyUsageDimension | 'channel';
-const dimensions: Record<RowDimension, string> = {channel:'渠道',model:'模型',project:'项目',engine:'Engine 账号'};
+type RowDimension = DailyUsageDimension | 'channel' | 'agent';
+const dimensions: Record<RowDimension, string> = {agent:'agent',channel:'渠道',model:'模型',project:'项目',engine:'Engine 账号'};
 const browserDay = () => {
   const start = new Date();
   start.setHours(0, 0, 0, 0);
@@ -226,12 +226,15 @@ function DailyUsageTable({id, breakdown, engines, pagerHost}: {
       for (const group of groups) {
         const nextPath = [...path,group.key];
         const row = {
-          id:JSON.stringify(nextPath),parent,depth,dimension,name:group.name,complete:group.usage.complete,
+          id:JSON.stringify(nextPath),parent,depth,dimension,
+          name:dimension==='channel' && group.key==='web' ? '平台' : group.name,
+          complete:group.usage.complete,
           engine:dimension==='engine' && group.key ? engines.get(group.key) : undefined,
           metrics:usageMetrics(group),fee:usageFee(group),
         };
         result.push(row);
         if (group.channels?.length) visit(group.channels,row,nextPath,['channel',...remaining]);
+        else if (group.agents?.length) visit(group.agents,row,nextPath,['agent',...remaining]);
         else visit(group.children,row,nextPath,remaining);
       }
     }
@@ -267,13 +270,13 @@ function DailyUsageTable({id, breakdown, engines, pagerHost}: {
 
   function renderRows(siblings: readonly DailyUsageRow[]): ReactNode {
     return siblings.map(row => {
-      const open = expanded[row.id] ?? filtering;
       const children = byParent.get(row);
+      const open = expanded[row.id] ?? (filtering || children?.[0]?.dimension === 'agent');
       return <Fragment key={row.id}>
         <tr className={row.metrics.requests === 0 ? 'daily-usage-idle' : undefined}>
           <th scope="row" title={row.engine?.title ?? `${dimensions[row.dimension]} · ${row.name}`}
             aria-label={row.engine ? [row.name,row.engine.type,row.engine.value && `(${row.engine.value})`].filter(Boolean).join(' ') : undefined}>
-            <div className="daily-usage-row-name" style={{paddingInlineStart:row.depth*12}}>
+            <div className="daily-usage-row-name" data-dimension={row.dimension} style={{paddingInlineStart:row.depth*12}}>
               {children ? <button type="button" aria-label={`${open ? '收起' : '展开'} ${row.name}`}
                 aria-expanded={open} onClick={() => setExpanded(current => ({...current,[row.id]:!open}))}>
                 {open ? <ChevronDown size={13} aria-hidden="true"/> : <ChevronRight size={13} aria-hidden="true"/>}

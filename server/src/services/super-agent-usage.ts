@@ -1,4 +1,4 @@
-// Both usage reports only expose the channel kind of a confirmed projectless session.
+// Shared channel labels. Personal daily usage can additionally resolve visible sidebar names.
 export const superAgentChannelNames = new Map([['web','网页 superAgent'],['qq','QQ'],['wecom','企微'],['wechat','微信'],['webhook','Webhook']]);
 
 export function superAgentChannelSql(tab: string, owner?: string) {

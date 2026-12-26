@@ -1553,6 +1553,7 @@ export interface DailyUsageGroup extends DailyUsageTotals {
   estimated_quota_percent?: number | null;
   children: DailyUsageGroup[];
   channels?: DailyUsageGroup[];
+  agents?: DailyUsageGroup[];
 }
 export interface DailyUserUsage extends DailyUsageTotals {
   reconciliation?: {assigned:number; copies?:number; missing_project:number; unassigned:number; unassigned_tokens:number|null; inherited:number};

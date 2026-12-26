@@ -8,7 +8,7 @@
 
 点击 Token 用量摘要打开当天明细，可按模型、项目或 Engine 账号分组，再展开其他两级。切号前的请求仍计入原 Engine。Claude 按请求原始绑定的 `claude-provider:<id>` 分组，原生和旧版 `native` 记录合并到 `claude-provider:anthropic`。Claude API 费用按原币种汇总。没有可确认或可访问的项目、Engine 名称时用量计入未归属行。Engine 名后显示有权查看的当前周额度余额或 API 钱包余额。
 
-网页和渠道 superAgent 的用量按已确认的会话绑定归入虚拟项目 `virtual:superAgent`，不计入管理员的缺少项目数。按 Engine 展开 superAgent 后可查看网页、QQ、企微等渠道，再展开模型。读取返回值时，项目行有 `channels` 就沿该数组下钻，渠道行的 `children` 继续保留其余维度。原项目行的 `children` 汇总同一批请求，二者只能选一个计入合计。
+网页和渠道 superAgent 的用量按已确认的会话绑定归入虚拟项目 `virtual:superAgent`，不计入管理员的缺少项目数。例如在浏览器使用 `GET /api/auth/me/daily-usage?timezone=Asia%2FTaipei&group_by=engine`，展开 superAgent 后，在「平台」下查看 JIRA 等网页 agent，QQ、企微等显示「机器人 / 会话名」。按项目和模型分组也可查看。项目行优先读 `channels`，渠道行优先读 `agents`，缺少对应数组时读取 `children`。agent 行的 `children` 继续保留其余维度。每层只选一种展开方式，避免重复计数。名称按本人当前侧栏和 `agent_api` 读取权限解析，未匹配的用量保留匿名。agent 的 `key` 仅供本次响应内分组。
 
 在接口目录搜索「我的今日用量」。`GET /api/auth/me/daily-usage?timezone=Asia%2FTaipei&group_by=model` 使用浏览器会话，返回 UTC 日界 `start_at` 和 `end_at`、用量 `usage`、`estimated_credits`、`estimated_credits_complete` 和 `estimated_quota_percent`。管理员使用 `group_by` 时另返回全平台 `reconciliation` 对账汇总，包含已归属请求 `assigned`、其中缺少项目绑定的 `missing_project`、未归属请求 `unassigned`、其 Token 合计 `unassigned_tokens`（有缺失时为 `null`）、排除的继承请求 `inherited` 和已排除副本 `copies`。无绑定回执与已归属回执的 agent 类型、请求 ID、时间和五类 Token 全部一致且总量已知时，单列为副本，不再计入未归属。未改写归属，不返回来源身份，个人合计保持不变。可选 `group_by=model|project|engine` 返回 `breakdown.dimensions` 和嵌套的 `breakdown.rows`，每行有 `key`、`name`、用量、费用和 `children`。个人和 Engine 下的项目额度累计已匹配请求的区间份额，可能只覆盖部分用量。无匹配时为 null，匹配区间读数不变时为 0。有相同 Codex 请求的账本凭据时缺失关联的用量可按注册目录归入有访问权的项目。`include_engines=true` 继续提供以 `environment_id` 标识的平面 Engine 列表。浏览器收到本人的 `user.daily-usage` 时刷新摘要和已打开的明细。目录登记为 `transport: user`。
 
