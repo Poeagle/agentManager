@@ -166,3 +166,35 @@ it.each(['codex','claude'])('uses the chosen phone name, account and model for %
    expect(body).not.toHaveProperty('task');
  }finally{view.unmount();client.clear();read.mockRestore();providers.mockRestore();}
 });
+
+it.each(['codex','claude'])('creates a named phone %s agent after the keyboard closes without compositionend',async cli=>{
+  const client=new QueryClient();
+  const onSessionCreated=vi.fn(),onClose=vi.fn();
+  const p={...project,tool_access:{...project.tool_access,session_clients:[cli]}};
+  const options={current:'a',environments:[{id:'a',name:'A',kind:'account' as const,enabled:true,allowed_user_ids:null,can_control:true}]};
+  if(cli==='claude')vi.spyOn(api.claudeEnvironments,'list').mockResolvedValueOnce(options);
+  else vi.mocked(api.codexEnvironments.list).mockResolvedValueOnce(options);
+  const models=vi.spyOn(api.codexEnvironments,'scheduledModels').mockResolvedValue({models:[]});
+  const view=render(<QueryClientProvider client={client}><ProjectSessionCreateDialog project={p}
+    phone={{userId:'me',sessions:[]}} onSessionCreated={onSessionCreated} onClose={onClose}/></QueryClientProvider>);
+  try{
+    const submit=screen.getByRole('button',{name:'新建 agent'});
+    await waitFor(()=>expect(submit).toBeEnabled());
+    const name=screen.getByLabelText('agent 名称');
+    name.focus();
+    fireEvent.compositionStart(name);
+    fireEvent.input(name,{target:{value:'xian liao'},isComposing:true});
+    fireEvent.keyDown(name,{key:'Enter',keyCode:229,isComposing:true});
+    fireEvent.submit(name.closest('form')!);
+    expect(api.sessions.create).not.toHaveBeenCalled();
+    fireEvent.input(name,{target:{value:'闲聊'},isComposing:false});
+    name.blur();
+    fireEvent.click(submit);
+    await waitFor(()=>expect(onSessionCreated).toHaveBeenCalledWith(created));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(api.sessions.create).toHaveBeenCalledTimes(1);
+    const body=vi.mocked(api.sessions.create).mock.calls[0][0];
+    expect(body).toMatchObject({tab_name:'闲聊',environment_id:'a',cli_type:cli});
+    expect(body).not.toHaveProperty('launch_preference');
+  }finally{view.unmount();client.clear();models.mockRestore();}
+});

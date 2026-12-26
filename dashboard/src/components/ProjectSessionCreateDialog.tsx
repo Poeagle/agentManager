@@ -111,6 +111,7 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
         <label htmlFor="phone-agent-name">agent 名称</label>
         <textarea ref={nameField} id="phone-agent-name" rows={1} wrap="off" maxLength={120}
           inputMode="text" enterKeyHint="done" autoCorrect="on" placeholder="留空自动命名"
+          onBlur={()=>{composing.current=false;}}
           onCompositionStart={()=>{composing.current=true;}}
           onCompositionEnd={()=>{composing.current=false;}}
           onKeyDown={event=>{
@@ -133,7 +134,10 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
       if (mode === 'deepseek-harness') {
         onHarnessOpen?.();
         onClose();
-      } else if (!composing.current) {
+      } else {
+        // Explicit phone taps must still work if the IME omitted compositionend.
+        // Finish editing only after click so keyboard dismissal cannot move the target.
+        nameField.current?.blur();
         const name=nameField.current?.value.replace(/[\r\n]+/g,' ').trim() ?? '';
         mutation.mutate({ mode, cli, name });
       }

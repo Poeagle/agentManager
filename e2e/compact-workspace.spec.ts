@@ -1579,9 +1579,16 @@ test.describe('mobile workspace', () => {
       cli_type:'codex',environment_id:'native',launch_preference:{model_id:'sample-high'}});
     expect(writes[0]).not.toHaveProperty('task');
     await create.getByLabel('模型').selectOption('');
+    await nameField.tap();
+    await nameField.dispatchEvent('compositionstart');
+    await nameField.fill('闲聊');
+    // A keyboard may disappear without a matching compositionend.
+    await nameField.blur();
     await confirm.tap();
     await expect(create).toBeHidden();
+    expect(writes).toHaveLength(2);
+    expect(writes[1]).toMatchObject({tab_name:'闲聊',environment_id:'native'});
     expect(writes[1]).not.toHaveProperty('launch_preference');
-    await expect(agents).toContainText('本周计划');
+    await expect(agents).toContainText('闲聊');
   });
 });
