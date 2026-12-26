@@ -346,8 +346,15 @@ with tempfile.NamedTemporaryFile() as f:
       {name:'skip',runtime:'shell',source:'echo invalid'},
       {name:'join',runtime:'python',depends_on:[1,2],source:`import sys,json; data=json.load(sys.stdin); print(data['1']['id']+data['2']['id'])`},
     ]});
+    const db=getDb();
+    manager.getSession.mockImplementation(id=>db.prepare('SELECT * FROM sessions WHERE id=?').get(id));
+    expect((await task.request('', 'PATCH', {notification:{site:'alerts',channel:'never',content:'result'}})).statusCode).toBe(200);
     const {runId,status}=await task.run();
     expect(status).toBe('failed');
+    const notices=db.prepare("SELECT body FROM notifications WHERE session_id='monitor'").all();
+    expect(notices).toEqual([{body:expect.stringContaining('bad · ')}]);
+    expect(notices).toEqual([{body:expect.stringContaining('已完成 3/5 个阶段')}]);
+    expect(notices).not.toEqual([{body:expect.stringContaining('leftright')}]);
     const detail=(await task.request('/runs?run_id='+runId)).json().runs[0];
     expect(detail.result.steps.map((s:any)=>s.status)).toEqual(['success','success','failed','skipped','success']);
     expect(detail.result.steps[4].output.stdout.trim()).toBe('leftright');
