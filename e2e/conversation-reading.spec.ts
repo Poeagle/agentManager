@@ -193,10 +193,9 @@ test('conversation controls share the project toolbar and rich content remains n
       const paragraph=mobile.getByText(text,{exact:true});
       await expect(paragraph).toBeVisible({timeout:2000});
       const box=(await paragraph.boundingBox())!;
-      // Use the full line inside the bubble, without the desktop timeline indent.
-      expect(box.x).toBeCloseTo(63,0);
-      expect(box.x+box.width).toBeLessThanOrEqual(311);
-      if(text===progress.text) expect(box.x+box.width).toBeCloseTo(311,0);
+      // Both live progress and final answers span the feed, without an avatar gutter.
+      expect(box.x).toBeCloseTo(12,0);
+      expect(box.x+box.width).toBeCloseTo(378,0);
       // WebKit shortens all lines with text-wrap:pretty, even on a full-width paragraph.
       await expect(paragraph).toHaveCSS('text-wrap-style','auto');
       if(text===progress.text){
@@ -252,17 +251,19 @@ test('conversation controls share the project toolbar and rich content remains n
       await mobile.setViewportSize({width,height:844});
       await expect.poll(atEnd).toBeLessThan(2);
       await mobile.screenshot({path:testInfo.outputPath('speaker-'+scheme+'-'+width+'.png'),animations:'disabled'});
-      const me=(await mine.locator('.session-chat-body').boundingBox())!;
-      const agent=(await theirs.locator('.session-chat-body').boundingBox())!;
-      expect.soft(me.x-agent.x).toBeGreaterThanOrEqual(16);
-      expect.soft(me.x+me.width-agent.x-agent.width).toBeGreaterThanOrEqual(16);
-      for(const row of [mine,theirs]){
-        const body=row.locator('.session-chat-body');
-        await expect(body).not.toHaveCSS('background-color','rgba(0, 0, 0, 0)');
-        const avatar=(await row.getByRole('img',{name:row===mine?'我':'Agent',exact:true}).boundingBox())!;
-        if(row===mine) expect(avatar.x).toBeGreaterThan(me.x+me.width);
-        if(row===theirs) expect(avatar.x+avatar.width).toBeLessThan(agent.x);
-        const content=body.locator(row===mine?'.session-chat-user-content':'.conversation-markdown');
+      const myBubble=mine.locator('.session-chat-body');
+      const me=(await myBubble.boundingBox())!;
+      const avatar=(await mine.getByRole('img',{name:'我',exact:true}).boundingBox())!;
+      expect(avatar.x).toBeGreaterThan(me.x+me.width);
+      expect(avatar.x+avatar.width).toBeCloseTo(width-12,0);
+      await expect(myBubble).not.toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+      await expect(theirs.locator('.session-chat-body')).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+      const answerText=theirs.locator('.conversation-markdown');
+      const agent=(await answerText.boundingBox())!;
+      expect(agent.x).toBeCloseTo(12,0);
+      expect(agent.x+agent.width).toBeCloseTo(width-12,0);
+      expect(me.x-agent.x).toBeGreaterThanOrEqual(16);
+      for(const content of [mine.locator('.session-chat-user-content'),answerText]){
         expect(await content.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
       }
       expect(await area.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);

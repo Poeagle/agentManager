@@ -510,44 +510,34 @@
 .workspace-root[data-handset='true'] .session-chat-progress-entry::before {
   display: none;
 }
-/* Keep a little space opposite each speaker, even when both messages wrap. */
+/* Only our own messages reserve space for a bubble and an avatar. */
 .phone-message-avatar {
   display: none;
 }
-.workspace-root[data-handset='true'] .session-chat-message:is(.user, .assistant) {
+.workspace-root[data-handset='true'] .session-chat-message.user {
   --avatar-space: 40px;
   width: fit-content;
   max-width: calc(100% - var(--avatar-space) - 16px);
 }
-.workspace-root[data-handset='true'] .session-chat-message:is(.user, .assistant) > .session-chat-body {
+.workspace-root[data-handset='true'] .session-chat-message.user > .session-chat-body {
   position: relative;
   display: block;
   min-height: 40px;
   padding: 8px 11px;
-  background: var(--bg-secondary);
   border-radius: 12px;
-}
-.workspace-root[data-handset='true'] .session-chat-message.assistant > .session-chat-body {
-  margin-left: var(--avatar-space);
-}
-.workspace-root[data-handset='true'] .session-chat-message.user > .session-chat-body {
   margin-right: var(--avatar-space);
   background: color-mix(in srgb, #408aff 15%, var(--bg-primary));
 }
 .workspace-root[data-handset='true'] .phone-message-avatar {
   position: absolute;
   top: 0;
-  left: calc(-1 * var(--avatar-space));
+  left: 100%;
+  margin-left: calc(var(--avatar-space) - 32px);
   width: 32px;
   height: 32px;
   display: grid;
   place-items: center;
   border-radius: 50%;
-  background: var(--bg-tertiary);
-}
-.workspace-root[data-handset='true'] .user .phone-message-avatar {
-  left: 100%;
-  margin-left: calc(var(--avatar-space) - 32px);
   color: white;
   background: #3476ec;
 }
@@ -555,7 +545,7 @@
 .workspace-root[data-handset='true'] .session-chat-message .session-chat-final-info:empty {
   display: none;
 }
-/* Keep the delivery receipt and copy action in the outer gutter. */
+/* Keep the receipt outside the bubble without adding a line. */
 .workspace-root[data-handset='true'] .session-chat-message.user .session-chat-input-delivery.delivered {
   position: absolute;
   right: 100%;
@@ -568,14 +558,6 @@
 }
 .workspace-root[data-handset='true'] .session-chat-message .session-chat-metadata-row {
   margin: 0;
-}
-.workspace-root[data-handset='true'] .session-chat-message.assistant .session-chat-message-meta > button:not(.session-chat-quote-action) {
-  position: absolute;
-  left: 100%;
-  bottom: 0;
-  justify-content: center;
-  width: 32px;
-  height: 36px;
 }
 .workspace-root[data-handset='true'] .session-chat-user-content {
   white-space: pre-wrap;

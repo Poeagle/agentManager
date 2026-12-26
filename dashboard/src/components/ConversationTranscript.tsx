@@ -614,9 +614,9 @@ export const ConversationBubble = memo(function ConversationBubble({
         ? agentHeading
         : undefined}
       bodyClass={message.role==='user' && !phone ? 'session-chat-body session-chat-body--card' : undefined}>
-        {phone && <span className="phone-message-avatar" role="img" aria-label={message.role === 'user' ? '我' : 'Agent'}>
-          {message.role === 'user' ? <UserRound size={20}/> : <AgentIcon session={{agent}} className="size-5"/>}
-        </span>}
+        {phone && message.role === 'user' && (
+          <span className="phone-message-avatar" role="img" aria-label="我"><UserRound size={20}/></span>
+        )}
         {steps && <ProgressMarker agent={agent} number={stepCount}/>}
         {steps && showStatistics && !streaming && !message.streaming &&
           <FinalStepMetadata message={message} previousStep={steps.previousStep}/>}
