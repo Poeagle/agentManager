@@ -617,3 +617,50 @@ test('daily usage fits a short account list and keeps platform reconciliation se
   const pager = (await pagination.boundingBox())!;
   expect(Math.abs(title.y+title.height/2-pager.y-pager.height/2)).toBeLessThan(3);
 });
+
+test('remaining Codex Credits follow the subscription in Projects and Channels', async ({page}, info) => {
+  const tab = 'credits-header-tab';
+  const owner = await reportProject(page, tab);
+  const db = new Database(join(process.cwd(), '.test-data/e2e/agentmanager.db'));
+  try {
+    db.prepare("INSERT INTO platform_ai_channels(id,name,kind,enabled) VALUES('credits-channel','Credits Bot','wecom_bot',0)").run();
+    db.prepare("INSERT INTO platform_ai_bindings(id,channel_id,external_user_id,user_id) VALUES('credits-binding','credits-channel','credits-sender',?)").run(owner);
+    db.prepare(`INSERT INTO platform_ai_conversations(id,user_id,channel_id,external_chat_id,external_user_id,title,session_id)
+      VALUES('credits-conversation',?,'credits-channel','credits-chat','credits-sender','Credits Chat',?)`).run(owner,tab);
+  } finally { db.close(); }
+  await page.route('**/api/codex/environments', route => route.fulfill({
+    json:{environments:[{id:'native',name:'Demo',kind:'native',auth_mode:'account',enabled:true}]},
+  }));
+  await page.route('**/api/codex/environments/native/quota', route => route.fulfill({
+    json:{quota:{remainingPercent:92,usedPercent:8,planType:'pro',checkedAt:'2026-12-26T02:53:00Z'}},
+  }));
+  let balance = '58599.943133';
+  await page.route('**/api/codex/environments/native/reset-credits', route => route.fulfill({
+    json:{account:{plan:'pro'},usageCredits:{balance,unlimited:false},resets:null},
+  }));
+  const check = async (scope:Locator, view:string) => {
+    const bar = scope.locator('.conversation-reading-toolbar');
+    const account = bar.locator('.conversation-active-account');
+    for (const width of [1600,390,320]) {
+      await page.setViewportSize({width,height:900});
+      await expect(account.getByText('(92%)')).toBeInViewport({ratio:1});
+      await expect(account.getByText('58599.94 Credits')).toBeInViewport({ratio:1});
+      await expect(account.locator('time')).toBeInViewport({ratio:1});
+      await expect(bar.locator('.session-chat-context-panel > summary')).toBeInViewport({ratio:1});
+      if (width === 1600) expect((await account.boundingBox())!.height).toBeLessThanOrEqual(16);
+      await bar.screenshot({path:info.outputPath(`${view}-${width}.png`)});
+    }
+  };
+  await page.goto('/');
+  const chat = page.getByRole('region',{name:'会话对话'}).filter({visible:true});
+  await check(chat,'projects');
+  await page.setViewportSize({width:1600,height:900});
+  await page.getByRole('button',{name:'SuperAgent',exact:true}).click();
+  await page.getByLabel('企微渠道目录').getByRole('button',{name:'Credits Chat',exact:true}).click();
+  const channel = page.getByRole('region',{name:'Credits Bot 渠道工作区'});
+  await check(channel,'channels');
+  balance = '0';
+  await page.reload();
+  await expect(channel.locator('.conversation-active-account')).toContainText('(92%)');
+  await expect(channel.locator('.conversation-active-account')).not.toContainText('Credits');
+});

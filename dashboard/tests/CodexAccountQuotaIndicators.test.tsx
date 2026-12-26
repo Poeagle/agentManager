@@ -271,3 +271,55 @@ it('shows the remaining Grok allowance in the provider dialog and session header
   expect(await within(header.container).findByText('(63%)')).toBeVisible();
   expect(header.container.textContent).not.toContain('余额');
 });
+
+function codexHeader(id: string) {
+  const session = {cli_type:'codex', agent_environment_id:id, agent_account_label:id} as Session;
+  return <QueryClientProvider client={client}><ActiveSessionAccountStatus session={session} /></QueryClientProvider>;
+}
+
+it('shows only positive Credits for the bound subscription and clears them on switch or permission loss', async () => {
+  client.setQueryData(['auth-status'], {user:{role:'admin'}});
+  client.setQueryData(['rbac-me'], {permissions:{agent_api:'read'}});
+  vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[provider('account:a'),provider('b')]});
+  vi.mocked(api.codexEnvironments.quota).mockResolvedValue(quota(0));
+  vi.mocked(fetchJSON).mockResolvedValueOnce({usageCredits:{balance:'58599.943133'}})
+    .mockResolvedValueOnce({usageCredits:{balance:'0'}});
+  const view = render(codexHeader('account:a'));
+  expect(await screen.findByText('58599.94 Credits')).toBeVisible();
+  expect(screen.getByText('(0%)')).toBeVisible();
+  expect(vi.mocked(fetchJSON).mock.calls.map(([url]) => url)).toEqual(['/codex/environments/account%3Aa/reset-credits']);
+  view.rerender(codexHeader('b'));
+  expect(screen.queryByText(/Credits/)).toBeNull();
+  const key = ['codex-reset-credits','b'];
+  await waitFor(() => expect(client.getQueryData(key)).toEqual({usageCredits:{balance:'0'}}));
+  for (const usageCredits of [{balance:'0.00'},null,{balance:null},{balance:'bad'},{balance:null,unlimited:true}]) {
+    await act(async () => { client.setQueryData(key, {usageCredits}); });
+    expect(screen.queryByText(/Credits/)).toBeNull();
+  }
+  act(() => { client.setQueryData(key, {usageCredits:{balance:'0.001'}}); });
+  expect(await screen.findByText('<0.01 Credits')).toBeVisible();
+  act(() => { client.setQueryData(key, {usageCredits:{balance:'23'}, stale:true}); });
+  await waitFor(() => expect(screen.queryByText(/Credits/)).toBeNull());
+  act(() => { client.setQueryData(key, {usageCredits:{balance:'23'}}); });
+  expect(await screen.findByText('23.00 Credits')).toBeVisible();
+  vi.mocked(fetchJSON).mockRejectedValueOnce(new Error('Forbidden'));
+  await act(() => client.invalidateQueries({queryKey:key}));
+  await waitFor(() => expect(screen.queryByText(/Credits/)).toBeNull());
+  act(() => { client.setQueryData(key, {usageCredits:{balance:'15'}}); });
+  expect(await screen.findByText('15.00 Credits')).toBeVisible();
+  act(() => { client.setQueryData(['rbac-me'], {permissions:{}}); });
+  await waitFor(() => expect(screen.queryByText(/Credits/)).toBeNull());
+  expect(screen.getByText('(0%)')).toBeVisible();
+});
+
+it('keeps subscription Credits private even with cached account details for members', async () => {
+  client.setQueryData(['auth-status'], {user:{role:'member'}});
+  client.setQueryData(['rbac-me'], {permissions:{agent_api:'read'}});
+  client.setQueryData(['codex-reset-credits','a'], {usageCredits:{balance:'123'}});
+  vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[provider('a')]});
+  vi.mocked(api.codexEnvironments.quota).mockResolvedValue(quota(92));
+  render(codexHeader('a'));
+  expect(await screen.findByText('(92%)')).toBeVisible();
+  expect(screen.queryByText(/123|Credits/)).toBeNull();
+  expect(fetchJSON).not.toHaveBeenCalled();
+});

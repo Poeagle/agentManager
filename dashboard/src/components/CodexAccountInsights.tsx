@@ -7,7 +7,8 @@ import {TableFrame} from './table/DataTable';
 import {numeric} from './usage-report-data';
 import {useProviderUsage,type Usage,type UsageRebuild} from './ProviderUsageReport';
 import {usageFieldDescriptions} from './use-usage-table';
-type AccountStatus={collection_started_at?:string|null;checked_at?:string|null;error?:string|null;stale?:boolean;pending?:boolean;account:{email:string|null;plan:string|null};windows?:Array<{usedPercent:number;windowDurationMins:number|null;resetsAt:number|null}>;usageCredits?:{balance:string|null;unlimited:boolean}|null;resets:{availableCount:number;credits:Array<{expiresAt:number|null;grantedAt:number|null;status:string|null}>|null}|null};
+import {codexAccountStatusOptions,type AccountStatus} from './codex-account-status';
+
 type ResetResult={
  outcome:'reset'|'alreadyRedeemed'|'nothingToReset'|'noCredit'|'unknown';
  refreshed:boolean;
@@ -51,8 +52,9 @@ export function CodexAccountInsights({id,name,groupId,apiOverview,quotaQuery,can
   },
  });
  const rebuildState=usage.data?.rebuild;
- const resetKey=['codex-reset-credits',id];
- const resets=useQuery({queryKey:resetKey,queryFn:({signal})=>fetchJSON<AccountStatus>(base+'/reset-credits',{signal}),retry:false,refetchInterval:300000,staleTime:300000,enabled:!apiMode});
+ const options=codexAccountStatusOptions(id);
+ const resetKey=options.queryKey;
+ const resets=useQuery({...options,enabled:!apiMode});
  const redemption=useMutation({
   mutationFn:({email,requestId}:{email:string;requestId:string;storageKey:string})=>fetchJSON<ResetResult>(base+'/reset-credits/redeem',{
    method:'POST',
