@@ -137,6 +137,7 @@ test('saves the read-only Provider multiplier through the edit dialog',async({pa
  await page.route('**/api/codex/environments/*/usage',route=>route.fulfill({json:{tabs:[],busy:true,verified:true}}));
  await page.setViewportSize({width:560,height:850});
  await page.goto('/');
+ await page.getByRole('button',{name:'工作区工具'}).click();
  await page.getByTitle('My account').click();
  await page.getByRole('button',{name:'Agent 配置'}).click();
  const region=page.getByRole('region',{name:/Agent Provider，/});
