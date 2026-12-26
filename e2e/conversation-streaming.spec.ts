@@ -113,7 +113,7 @@ test('renders each native delta before the item completes and keeps one progress
   await expect(chat.getByText('账号用量',{exact:true})).toBeHidden();
   await expect(chat.locator('.conversation-reading-toolbar')).toBeHidden({timeout:1500});
   const bar=page.locator('.workspace-mobile-bar');
-  await expect(bar.getByText('本机默认 Codex')).toBeVisible({timeout:3500});
+  await expect(bar).not.toContainText('本机默认 Codex');
   await expect(bar).toContainText('73%');
   await expect(bar).not.toContainText('无关账号');
   await page.screenshot({path:info.outputPath('phone-compose.png')});

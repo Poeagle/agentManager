@@ -393,6 +393,7 @@ export const ConversationBubble = memo(function ConversationBubble({
           <button
             type="button"
             onClick={() => void copy()}
+            className={isFinal ? "session-chat-final-copy" : undefined}
             aria-label="复制Agent 回复"
             title={copied ? "Copied" : "Copy message"}
           >

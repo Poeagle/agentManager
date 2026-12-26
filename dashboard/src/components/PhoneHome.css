@@ -610,6 +610,30 @@
 .workspace-root[data-handset='true'] .session-chat-message .session-chat-final-info:empty {
   display: none;
 }
+/* Keep copy at the right edge of the last line, even on a short reply. */
+.workspace-root[data-handset='true'] .session-chat-message-final > .session-chat-body {
+  --copy-space: 32px;
+  position: relative;
+  min-height: 26px;
+}
+.workspace-root[data-handset='true'] .session-chat-final-meta .session-chat-final-copy {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  width: 28px;
+  height: 26px;
+  justify-content: center;
+}
+/* The word joiner keeps the space with the last character, leaving earlier lines full width. */
+.workspace-root[data-handset='true'] .conversation-markdown:has(+ .session-chat-final-meta) > p:last-child:not(.conversation-image-paragraph)::after {
+  content: '\2060';
+  padding-right: var(--copy-space);
+}
+/* A trailing table, code block or attachment keeps its own scroll and touch area. */
+.workspace-root[data-handset='true'] .conversation-markdown:has(+ .session-chat-final-meta) > :is(:not(p), .conversation-image-paragraph):last-child,
+.workspace-root[data-handset='true'] .session-chat-body > :not(.conversation-markdown):has(+ .session-chat-final-meta) {
+  max-width: calc(100% - var(--copy-space));
+}
 /* Keep the receipt outside the bubble without adding a line. */
 .workspace-root[data-handset='true'] .session-chat-message.user .session-chat-input-delivery.delivered {
   position: absolute;

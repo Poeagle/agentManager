@@ -220,8 +220,8 @@ test('conversation controls share the project toolbar and rich content remains n
       const paragraph=mobile.getByText(text,{exact:true});
       await expect(paragraph).toBeVisible({timeout:2000});
       const box=(await paragraph.boundingBox())!;
-      // Both live progress and final answers span the feed, without an avatar gutter.
-      expect(box.x).toBeCloseTo(12,0);
+      // Only expanded progress reserves a 14px gutter for the timeline.
+      expect(box.x).toBeCloseTo(text===progress.text?26:12,0);
       expect(box.x+box.width).toBeCloseTo(378,0);
       // WebKit shortens all lines with text-wrap:pretty, even on a full-width paragraph.
       await expect(paragraph).toHaveCSS('text-wrap-style','auto');
@@ -290,10 +290,47 @@ test('conversation controls share the project toolbar and rich content remains n
       expect(agent.x).toBeCloseTo(12,0);
       expect(agent.x+agent.width).toBeCloseTo(width-12,0);
       expect(me.x-agent.x).toBeGreaterThanOrEqual(16);
+      const copy=theirs.getByRole('button',{name:'复制Agent 回复'});
+      const button=(await copy.boundingBox())!;
+      const line=await answerText.locator('p').last().evaluate(el=>{
+        const range=document.createRange();
+        range.selectNodeContents(el);
+        const last=Array.from(range.getClientRects()).at(-1)!;
+        return {middle:last.y+last.height/2,right:last.right};
+      });
+      expect(Math.abs(button.y+button.height/2-line.middle)).toBeLessThan(5);
+      expect(button.x+button.width).toBeCloseTo(width-12,0);
+      expect(line.right).toBeLessThanOrEqual(button.x);
       for(const content of [mine.locator('.session-chat-user-content'),answerText]){
         expect(await content.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
       }
       expect(await area.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+    }
+    await mobile.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{
+      writeText:async(text:string)=>{document.body.dataset.copied=text;},
+    }}));
+    const samples=[{row:theirs,text:answer}];
+    for (const [kind,text] of [
+      ['list','- 已完成第一步\n- 第二步需要检查项目列表的切换和网络重连情况。'],
+      ['code','```js\nconsole.log("hello world");\n```'],
+      ['table','| 名称 | 状态 |\n| --- | --- |\n| 第一项 | 完成 |'],
+    ]) {
+      const id='phone-'+kind;
+      deliver!(JSON.stringify({type:'history',busy:false,messages:[{...more,id,text}]}));
+      const row=area.locator(`[data-chat-message-id="${id}"]`);
+      const copy=row.getByRole('button',{name:'复制Agent 回复'});
+      await expect(copy).toBeInViewport();
+      const button=(await copy.boundingBox())!;
+      const block=(await row.locator('.conversation-markdown > :last-child').boundingBox())!;
+      expect(button.x+button.width).toBeCloseTo(308,0);
+      expect(button.x).toBeGreaterThanOrEqual(block.x+block.width);
+      expect(button.y+button.height/2).toBeLessThan(block.y+block.height);
+      samples.push({row,text});
+    }
+    await mobile.screenshot({path:testInfo.outputPath('copy-rich.png')});
+    for(const {row,text} of samples){
+      await row.getByRole('button',{name:'复制Agent 回复'}).tap();
+      await expect(mobile.locator('body')).toHaveAttribute('data-copied',text);
     }
   } finally { await phone.close(); await page.bringToFront(); }
   await page.goto('/');

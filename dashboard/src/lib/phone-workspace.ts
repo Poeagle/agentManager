@@ -185,7 +185,7 @@ export function usePhoneWorkspace(
         drag.direction = Math.sign(dx);
         const target = event.target;
         const message =
-          dx < 0 && target instanceof Element && !target.closest('a,button,img,pre,table')
+          dx < 0 && target instanceof Element && !target.closest('a,button:not(.session-chat-final-copy),img,pre,table')
             ? target.closest<HTMLElement>('.session-chat-message')
             : null;
         const action = message?.querySelector<HTMLButtonElement>('.session-chat-quote-action');
