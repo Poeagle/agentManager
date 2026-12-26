@@ -94,23 +94,81 @@ export function channelReportPending(session: AgentSession) {
     WHERE c.session_id=? AND m.status='native_pending' AND json_extract(m.reply_context,'$.report_id') IS NOT NULL LIMIT 1`).get(session.id);
 }
 
-export function agentDocsAllowed(session: AgentSession, level: 'read' | 'write' | 'collaborate' = 'read', canUse=userCanUseSessionTool) {
-  if (level !== 'read' && channelReportPending(session)) {
-    // Reports are untrusted data. Permit normal delegation for a current event,
-    // without granting administrative writes or upgrading legacy read-only turns.
-    if (level !== 'collaborate' || !session.id) return false;
-    const chat = channelConversationForSession(session.id);
-    if (!chat || !session.created_by_user_id || !canReadChannelConversation(chat, session.created_by_user_id)) return false;
-    if (chat.channel_id && !getDb().prepare('SELECT 1 FROM platform_ai_channels WHERE id=? AND enabled=1').get(chat.channel_id))
-      return false;
-    if (!getDb().prepare(`SELECT 1 FROM platform_ai_messages m JOIN platform_ai_outbox o
-        ON o.id=json_extract(m.reply_context,'$.report_id') AND o.conversation_id=m.conversation_id
-      WHERE m.conversation_id=? AND m.status='native_pending' AND json_extract(m.reply_context,'$.coordination')=1
-        AND json_extract(m.reply_context,'$.native_submission.native_id')=? AND o.status IN ('pending','sending','sent')
-        AND (m.external_id='report:'||o.id) LIMIT 1`).get(chat.id,nativeConversationId(session))) return false;
+// Only the original chat's server-recorded user input can anchor a task.
+// Historical tasks without this link remain readable but cannot authorize a follow-up.
+const requestOrigin = `LEFT JOIN platform_ai_conversations c ON c.session_id=t.source_tab_id
+  LEFT JOIN platform_ai_messages u ON u.id=t.channel_request_id AND u.conversation_id=c.id
+    AND u.role='user' AND json_extract(u.reply_context,'$.native_submission.user_request')=1
+    AND json_extract(u.reply_context,'$.report_id') IS NULL`;
+
+export function channelDelegation(sessionId:string|null|undefined, key:string,
+  metadata:{assignment_id?:string;handoff_session_id?:string;scheduled_notice?:unknown;direct?:boolean}):
+  {requestId:string;id:string;content:string}|{requestId:string;batchId:string}|undefined {
+  if (!sessionId || metadata.scheduled_notice || metadata.direct) return;
+  const [kind,ref,...extra] = key.split(':');
+  if (!ref || extra.length) return;
+  const db = getDb();
+  if (kind === 'channel-handoff-batch') {
+    return db.prepare(`SELECT b.id AS batchId,MIN(u.id) AS requestId FROM agent_docs_batches b JOIN agent_docs_handoffs t
+        ON t.batch_id=b.id AND t.source_tab_id=b.tab_id ${requestOrigin}
+      WHERE b.id=? AND b.tab_id=? AND b.wake_status='queued' AND t.intent='task'
+        AND t.reply_to IS NULL AND t.channel_direct=0 AND t.status<>'rejected'
+      HAVING COUNT(*)=COUNT(u.id) AND COUNT(DISTINCT u.id)=1`).get(ref, sessionId) as {requestId:string;batchId:string}|undefined;
+  }
+  const intent = kind === 'channel-handoff' ? 'result' : kind === 'channel-handoff-progress' ? 'progress'
+    : kind === 'channel-handoff-blocker' ? 'blocker' : undefined;
+  if (!intent || !metadata.assignment_id || !metadata.handoff_session_id) return;
+  return db.prepare(`SELECT t.id,t.content,u.id AS requestId FROM agent_docs_handoffs t ${requestOrigin}
+    JOIN agent_docs_handoffs r ON r.reply_to=t.id AND r.target_tab_id=t.source_tab_id AND r.source_tab_id=t.target_tab_id
+    WHERE u.id IS NOT NULL AND t.id=? AND t.source_tab_id=? AND t.target_tab_id=? AND t.intent='task' AND t.reply_to IS NULL
+      AND t.channel_direct=0 AND t.status<>'rejected' AND r.id=? AND r.intent=? AND r.status='stored'`)
+    .get(metadata.assignment_id,sessionId,metadata.handoff_session_id,ref,intent) as {id:string;content:string;requestId:string}|undefined;
+}
+
+function authorizedChannel(session:AgentSession) {
+  const chat = session.id && channelConversationForSession(session.id);
+  if (!chat || !session.created_by_user_id || !canReadChannelConversation(chat,session.created_by_user_id)) return;
+  if (chat.channel_id && !getDb().prepare('SELECT 1 FROM platform_ai_channels WHERE id=? AND enabled=1').get(chat.channel_id)) return;
+  return chat;
+}
+
+// A pending report takes precedence over any queued user input. An unrelated
+// notice must never borrow authority from another turn in the same chat.
+export function channelRequestId(session: AgentSession) {
+  if (!session.id || session.project_id) return;
+  const chat = authorizedChannel(session);
+  if (!chat) return;
+  const native = nativeConversationId(session);
+  if (!native) return;
+  if (!channelReportPending(session)) {
+    return getDb().prepare(`SELECT id FROM platform_ai_messages WHERE conversation_id=? AND status='native_pending'
+      AND role='user' AND json_extract(reply_context,'$.native_submission.native_id')=?
+      AND json_extract(reply_context,'$.native_submission.user_request')=1
+      AND json_extract(reply_context,'$.report_id') IS NULL ORDER BY rowid DESC LIMIT 1`)
+      .pluck().get(chat.id,native) as string|undefined;
+  }
+  const report = activeChannelReport(chat.id,native);
+  return report && channelDelegation(session.id, report.dedupe_key,JSON.parse(report.reply_context))?.requestId;
+}
+
+function activeChannelReport(chatId:string,native:string|null|undefined) {
+  return getDb().prepare(`SELECT o.dedupe_key,o.reply_context FROM platform_ai_messages m JOIN platform_ai_outbox o
+      ON o.id=json_extract(m.reply_context,'$.report_id') AND o.conversation_id=m.conversation_id
+    WHERE m.conversation_id=? AND m.status='native_pending' AND json_extract(m.reply_context,'$.coordination')=1
+      AND json_extract(m.reply_context,'$.native_submission.native_id')=? AND o.status IN ('pending','sending','sent')
+      AND m.external_id='report:'||o.id LIMIT 1`).get(chatId,native) as {dedupe_key:string;reply_context:string}|undefined;
+}
+
+export function agentDocsAllowed(session: AgentSession, level: 'read' | 'write' | 'collaborate' | 'notify' = 'read', canUse=userCanUseSessionTool) {
+  if (level === 'collaborate' && !session.project_id) {
+    if (!channelRequestId(session)) return false;
+  } else if (level !== 'read' && channelReportPending(session)) {
+    if (level !== 'notify') return false;
+    const chat = authorizedChannel(session);
+    if (!chat || !activeChannelReport(chat.id,nativeConversationId(session))) return false;
   }
   return !isRetiredEnvironment(session.agent_environment_id) && agentDocsLiveStates.includes(session.status || '') &&
-    agentDocsTabAccessible(session, level === 'collaborate' ? 'write' : level, canUse);
+    agentDocsTabAccessible(session, level === 'read' ? 'read' : 'write', canUse);
 }
 
 const creationSource = new AsyncLocalStorage<{id: string; userId: string; projectId: string}>();

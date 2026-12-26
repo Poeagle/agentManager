@@ -14,7 +14,7 @@
 
 使用聊天的 `session_id` 调用 `GET /api/sessions/:id/conversation`（`query: {"include_context":"true"}`）读取原生历史和上下文。聊天旧历史和项目结果用聊天 ID 调用 `GET /api/platform-ai/conversations/:id`。项目通知核对 `messages[].report.status` 和 `report.delivered_content`。后者为 `null` 时，不能用 `report.content` 推断实际投递正文。企微引用正文在 `messages[].quoted_text`，`quoted_image_count` 为该消息 `attachments` 尾部的引用图片数量。查看群聊引用时读取同一条消息的 `content`、`quoted_text` 和这些图片；字段为 `null` 表示没有对应的留存信息。
 
-后台评估命中自动发送保护时具备会话新开权限的渠道 agent 会自动简要压缩并继续评估。当前轮或排队输入尚未结束、运行状态未确认时，评估保留在队列中，`report.status` 保持 `pending`。后台事件中可继续派工和回复，管理写入仍受限。失败详情可查 `report.error`，原始项目结果仍可在会话记录中读取。
+后台评估命中自动发送保护时具备会话新开权限的渠道 agent 会自动简要压缩并继续评估。当前轮或排队输入尚未结束、运行状态未确认时，评估保留在队列中，`report.status` 保持 `pending`。后台事件的协作权限见[派工与汇报](#派工与汇报)，管理写入仍受限。失败详情可查 `report.error`，原始项目结果仍可在会话记录中读取。
 
 企微群聊 @机器人时普通引用的文字、图片和新指令会一起提交给该群聊的 AI 会话。引用可匹配的任务通知时平台按通知关联接续原 agent。受管 Codex 渠道会话尚未加载时平台先恢复原线程。普通入站和企微引用回复执行已配置的自动原生压缩、简要压缩或新开。明确的订阅拒绝可触发自动切号。普通入站遇到确认尚未提交的暂时故障时保持 `queued`，平台沿用原消息标识自动重试。用 `GET /api/platform-ai/conversations/:id` 查看 `messages[].status` 与 `messages[].error`。`native_pending` 表示等待原生回执；轮次重试或换号接续时 `native_client_id` 跟随当前待核对的原生输入。
 
@@ -50,9 +50,9 @@ QQ、企微中途回复用 `agents.channel_update`。仅用户指定直发时派
 
 ## 派工与汇报
 
-平台可直接查办的请求由 superAgent 完成，需项目实施时才派工。用 `agents.send` 发送 `intent:task` 给可复用 agent，或用 `agents.create` 传 `project_id` 和 `initial_message` 启动独立工作 agent。项目 agent 用 `agents.reply` 回传关键进展 progress、阻塞 blocker 或结论 result，内部备注用 note。与智能定时通知一样，superAgent 结合用户目标选择继续派工、向原 agent 追问、询问用户、通知或静默。需要后续交互的 agent 保持打开。已验收的空闲临时 agent 可用 `agents.close` 回收，传 `tab_id`、该 agent 的 `cleanup_review.result_message_id` 和独立 `request_id`。平台只允许回收该渠道创建且没有未完成任务的 agent，保留其历史。
+只有用户通过渠道交办的任务可联系项目 agent。用 `agents.send` 派工或 `agents.create` 新建。项目 agent 用 `agents.reply` 回传。平台核对用户原消息与委派关系。普通通知、定时结果或无法关联的回传只判断是否通知用户。遇 403 不换入口重试。例如开发报告合入提交时，不要要求 UI 核对。
 
-需合并结果时走[批次流程](batches.md)。派工或封批后立即确认，结束本轮。
+[批次](batches.md)封批或派工后立即答复。保留需跟进的 agent。回收本渠道创建且已验收的空闲 agent 用 `agents.close`，传 `tab_id`、`cleanup_review.result_message_id` 和独立 `request_id`，保留历史。
 
 ## 跟进项目会话
 

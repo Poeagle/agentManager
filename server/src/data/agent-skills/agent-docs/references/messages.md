@@ -112,4 +112,4 @@ python3 scripts/platform_api.py operation -- "$request_id"
 
 派工或封批后立即把接手人和提交状态告诉用户，结束本轮，无需等结果。仅用户明确要求该任务回传直达原聊天时，在 `agents.send` 的 task 或 `agents.create` 的 initial_message 上附 `direct_reply:true`。例如 `{"action":"send","intent":"task","target_tab_ids":["目标ID"],"text":"核实测试结果","request_id":"check-01","direct_reply":true}`。项目 agent 不能用 reply 改写直发设置或目标。
 
-收到后台事件时在原授权内使用同一套协作工具，结合用户目标判断下一步。新任务用 task，给未完成任务补充信息用 note。最终答复直接写给用户，无需通知时仅回复 `NO_REPLY`。提前向原聊天发信可用 `agents.channel_update`，该事件沿用原投递记录，最终答复不再重复发出。定时通知遵循既有格式。后台事件不授予修改平台设置等额外权限。
+后台事件先看[原委派与通知边界](channels.md#派工与汇报)。只在用户交办的任务内协作。新任务用 task，给未完成任务补充信息用 note。最终答复直接写给用户，无需通知时仅回复 `NO_REPLY`。提前向原聊天发信可用 `agents.channel_update`，该事件沿用原投递记录，最终答复不再重复发出。定时通知遵循既有格式。后台事件不授予修改平台设置等额外权限。
