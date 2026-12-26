@@ -206,12 +206,11 @@ export function PhoneHome({
     );
   const shown = projectGroups.filter(({ items }) => items.length);
   const renderRow = (row: Conversation) => (
-    <li key={row.key}>
+    <li key={row.key} className="phone-agent-row">
       <button
         aria-label={row.group + ' · ' + row.name + (row.unread ? '，' + row.unread + ' 条未读通知' : '')}
         onClick={() => {
-          if (row.unread && row.note?.project_id) openNotification(row.note);
-          else if (row.session) openSession(row.session);
+          if (row.session) openSession(row.session);
           else openChannel(row.channel!, row.chat);
         }}
       >
@@ -232,6 +231,13 @@ export function PhoneHome({
         </span>
         <span className="phone-trailing">{row.time > 0 && <time>{stamp(row.time)}</time>}</span>
       </button>
+      {row.unread > 0 && row.note?.project_id && (
+        <button
+          className="phone-jump-unread"
+          aria-label={'定位未读消息 · ' + row.name}
+          onClick={() => openNotification(row.note!)}
+        />
+      )}
     </li>
   );
   return (

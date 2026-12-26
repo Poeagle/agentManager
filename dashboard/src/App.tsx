@@ -1254,7 +1254,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
           </div>
         )}
         {activeChannelTab && <ErrorBoundary key={activeChannelTab.id} label="渠道工作区">
-          <Suspense fallback={<div className="h-full" />}><ChannelWorkspace controlsHost={projectToolbarHost} target={conversationTarget} tab={activeChannelTab} selected={activeChannelConversation} canWrite={canWriteChannels} userId={authUser.id}
+          <Suspense fallback={<div className="h-full" />}><ChannelWorkspace active={!homeVisible} controlsHost={projectToolbarHost} target={conversationTarget} tab={activeChannelTab} selected={activeChannelConversation} canWrite={canWriteChannels} userId={authUser.id}
           onRenameChat={canWriteChannels ? (chatId, name) => renameChannel(activeChannelTab.id, name, chatId) : undefined}
           onEdit={canEditChannelChat ? () => setChannelEditor({kind:'conversation', tabId:activeChannelTab.id, chatId:activeChannelConversation?.id})
             : undefined} /></Suspense>

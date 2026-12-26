@@ -499,6 +499,7 @@ export function SessionConversation({
   const list = useRef<HTMLDivElement>(null);
   const readingRoot = useRef<HTMLElement>(null);
   const chatLayout = useRef<HTMLDivElement>(null);
+  const touchPhone = useTouchPhone();
   const pinned = useRef(true);
   const lastScrollTop = useRef(0);
   const initialHistoryScroll = useRef(false);
@@ -603,6 +604,9 @@ export function SessionConversation({
     if (!pinned.current) return;
     setUnread(false);
     followBottom();
+    // Phone readers always start at the latest content, even when a
+    // previous turn contained a question. Its answer UI remains available.
+    if (list.current?.closest('.workspace-root[data-handset=true]')) return;
     const timeline = timelineRef.current,
       lastHuman = timeline.reduce(
         (last, item, index) =>
@@ -2135,7 +2139,6 @@ export function SessionConversation({
   let groups = useMemo(() => groupConversationProgress(
     duplicateImages.size ? displayed.filter(message=>!duplicateImages.has(message.id)) : displayed,
   ), [displayed, duplicateImages]);
-  const touchPhone = useTouchPhone();
   const showKnowledgeChanges = !touchPhone && active && canRead && !notificationView && !!session.project_id && session.mode === 'session';
   const showPrograms=active&&canRead&&!notificationView&&session.mode==='session';
   const programs=useProgramMessages(session.id,showPrograms);
@@ -2357,6 +2360,21 @@ export function SessionConversation({
   const quoteRequest=useRef(0);
   const [quoteFocus,setQuoteFocus]=useState<{sessionId:string;target:ConversationFocus;previous?:ConversationFocus|null}|null>(null);
   const focusNativeId=agentNativeId(session)??page?.native_id;
+  // A warm pane remembers scroll intent while hidden. Re-entering it is
+  // an explicit request for the tail, unlike a refresh of the same open chat.
+  useLayoutEffect(() => {
+    if (!touchPhone || notificationView) return;
+    if (!active) {
+      setQuoteFocus(null);
+      return;
+    }
+    if (focusTarget) return;
+    pendingScroll.current = null;
+    archiveAnchor.current = null;
+    pinned.current = true;
+    setUnread(false);
+    followBottom();
+  }, [touchPhone, notificationView, active, readingKey, focusTarget, followBottom]);
   const focusedQuote=quoteFocus?.sessionId===session.id&&quoteFocus.previous===focusTarget&&quoteFocus.target.nativeId===focusNativeId
     ? quoteFocus.target : null;
   const messageFocus=focusedQuote??focusTarget;

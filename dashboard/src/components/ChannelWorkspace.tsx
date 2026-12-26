@@ -1,5 +1,5 @@
 import {useTouchPhone} from '../lib/phone-workspace';
-import { useEffect, useMemo, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChannelRecords } from './ChannelRecords';
 import { ReadingToolButton } from './ReadingToolButton';
@@ -22,8 +22,8 @@ const noNavigation = () => {};
 const field = 'min-w-0 rounded-md border px-2 py-1.5 text-sm disabled:opacity-40';
 const style = {background: 'var(--bg-primary)', borderColor: 'var(--border)'};
 
-type SearchTarget={target?:{sessionId:string;focus:import('../lib/notifications').ConversationFocus}|null};
-export function ChannelWorkspace({controlsHost,target,tab, selected, canWrite, onEdit, onRenameChat, userId}: SearchTarget&{
+type SearchTarget={active:boolean;target?:{sessionId:string;focus:import('../lib/notifications').ConversationFocus}|null};
+export function ChannelWorkspace({active,controlsHost,target,tab, selected, canWrite, onEdit, onRenameChat, userId}: SearchTarget&{
   controlsHost: HTMLElement | null; tab: ChannelTab; selected?: ChannelTabConversation; canWrite: boolean; onEdit?: () => void;
   onRenameChat?: (id: string, name: string) => Promise<void>; userId: string;
 }) {
@@ -38,7 +38,7 @@ export function ChannelWorkspace({controlsHost,target,tab, selected, canWrite, o
       onRename={onRenameChat ? name => onRenameChat(selected.id,name) : undefined} />}
   </>;
   return <section className="flex h-full min-h-0 min-w-0 flex-col" aria-label={tab.name + ' 渠道工作区'}>
-    {selected ? <ChannelSession target={target} key={selected.id} chat={selected} userId={userId}
+    {selected ? <ChannelSession active={active} target={target} key={selected.id} chat={selected} userId={userId}
       controlsHost={controlsHost} tools={tools} canWrite={canWrite && selected.can_send && tab.enabled} />
       : <>
         {!phone && <div className="conversation-reading-actions px-4 py-1">{tools}</div>}
@@ -47,7 +47,7 @@ export function ChannelWorkspace({controlsHost,target,tab, selected, canWrite, o
   </section>;
 }
 
-function ChannelSession({target,chat,userId,canWrite,controlsHost,tools}: SearchTarget & {
+function ChannelSession({active,target,chat,userId,canWrite,controlsHost,tools}: SearchTarget & {
   chat: ChannelTabConversation; userId: string; canWrite: boolean; controlsHost: HTMLElement|null; tools: ReactNode;
 }) {
   const queryClient = useQueryClient();
@@ -102,7 +102,7 @@ function ChannelSession({target,chat,userId,canWrite,controlsHost,tools}: Search
       if (!existingId) void queryClient.invalidateQueries({queryKey:channelTabsKey});
       return session;
     },
-    enabled:!existingId || canWrite && !!current.data && !agentNativeId(current.data.session),
+    enabled:active && (!existingId || canWrite && !!current.data && !agentNativeId(current.data.session)),
     retry:false,
     refetchOnWindowFocus:false,
     staleTime:Infinity,
@@ -116,6 +116,13 @@ function ChannelSession({target,chat,userId,canWrite,controlsHost,tools}: Search
     if (session) void queryClient.invalidateQueries({queryKey:['channel-session', session.id]});
   };
   const error = open.error ?? current.error ?? archive.error;
+  const phone = useTouchPhone();
+  const historyArea = useRef<HTMLDivElement>(null);
+  const showHistory = !session && !!archive.data;
+  useLayoutEffect(() => {
+    const area = historyArea.current;
+    if (phone && active && showHistory && area && !target) area.scrollTop = area.scrollHeight;
+  }, [active, phone, showHistory, target]);
   useEffect(() => { if (open.error) void queryClient.invalidateQueries({queryKey:archiveKey}); }, [open.error, queryClient, archiveKey]);
   return <div className="flex h-full min-h-0 flex-col">
     {!session && <div className="conversation-reading-actions px-4 py-1">{tools}</div>}
@@ -123,7 +130,7 @@ function ChannelSession({target,chat,userId,canWrite,controlsHost,tools}: Search
       <p role="alert" className="session-chat-error">{error.message}</p>
       {canWrite && <button type="button" className={field} style={style} onClick={() => void open.refetch()}>重试连接</button>}
     </div>}
-    {!session && archive.data && <div className="session-chat min-h-0 flex-1 overflow-auto" aria-label="渠道消息历史">
+    {showHistory && <div ref={historyArea} className="session-chat min-h-0 flex-1 overflow-auto" aria-label="渠道消息历史">
       {history.map(message => <ConversationBubble key={message.id} message={message} streaming={false}
         agent={channelAgent} agentName={channelAgent.label} allowRaw={false} showStatistics={false}
         projectId={null} onNavigate={noNavigation} onQuoteJump={id => document.getElementById(id)?.scrollIntoView()} />)}
@@ -132,7 +139,7 @@ function ChannelSession({target,chat,userId,canWrite,controlsHost,tools}: Search
     {session && <div className="relative min-h-0 flex-1">
       <SessionWorkspacePane focusTarget={target?.sessionId===session.id?target.focus:null}
         session={canWrite ? session : {...session, my_access_level:'read'}}
-        userId={userId} active channelMessages={history} controlsHost={controlsHost} sessionTools={tools}
+        userId={userId} active={active} channelMessages={history} controlsHost={controlsHost} sessionTools={tools}
         renderTerminal={(visible,suspended,onReady) => <Terminal sessionId={session.id} visible={visible} suspended={suspended}
           passiveResize={!canWrite} cliType={session.cli_type ?? undefined} agent={session.agent} onReady={onReady}
           onExit={() => {resume.terminalExited(session.id); void refresh();}} />}

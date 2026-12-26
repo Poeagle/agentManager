@@ -563,3 +563,18 @@
   box-shadow: 0 1px 4px #0002;
   font-weight: 600;
 }
+
+/* The avatar jumps to an unread item. The rest of the row opens the latest reply. */
+.phone-agent-row {
+  position: relative;
+}
+.phone-home .phone-directory ul li > button.phone-jump-unread {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 54px;
+  height: 52px;
+  border-radius: 50%;
+  background: transparent;
+}

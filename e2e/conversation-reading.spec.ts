@@ -109,6 +109,14 @@ test('conversation controls share the project toolbar and rich content remains n
     await mobile.emulateMedia({colorScheme:'dark'});
     await expect(mobile.locator('html')).toHaveAttribute('data-theme','midnight');
     await expect(last).toBeInViewport();
+    const fileLink=mobile.getByRole('link',{name:'下载仅分配给你的 Jira 清单'});
+    const contrast=await fileLink.evaluate(link=>{
+      const luminance=(rgb:string)=>rgb.match(/\d+/g)!.slice(0,3).map(n=>Number(n)/255)
+        .map(v=>v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4)
+        .reduce((sum,v,i)=>sum+v*[0.2126,0.7152,0.0722][i],0.05);
+      return luminance(getComputedStyle(link).color)/luminance(getComputedStyle(link.closest('.session-chat')!).backgroundColor);
+    });
+    expect(contrast).toBeGreaterThanOrEqual(4.5);
     await mobile.screenshot({path:testInfo.outputPath('chat-night.png'),animations:'disabled'});
     const finger=touchScreen(mobile);
     await finger.start([45,box.y+box.height-35]);
@@ -119,7 +127,7 @@ test('conversation controls share the project toolbar and rich content remains n
     await finger.detach();
     await expect.poll(async()=>(await header.boundingBox())!.x).toBe(0);
     await expect(last).toBeInViewport();
-    await mobile.getByRole('link',{name:'下载仅分配给你的 Jira 清单'}).tap();
+    await fileLink.tap();
     const sheet=mobile.getByRole('dialog',{name:'文件预览 · OPS-example.xlsx'});
     await expect(sheet.getByRole('button',{name:'下载原文件'})).toBeInViewport();
     await expect(sheet.getByRole('button',{name:/侧边|预览窗口/})).toHaveCount(0,{timeout:1000});
@@ -141,6 +149,18 @@ test('conversation controls share the project toolbar and rich content remains n
     await expect(mobile.locator('.session-chat-live-label[data-state=connected]')).toBeAttached();
     await expect(article).toBeInViewport();
     expect(Math.abs((await article.boundingBox())!.y-top)).toBeLessThan(5);
+    // Reading older messages survives a reconnect, but explicitly reopening
+    // even the same warm agent must land on the latest reply.
+    await expect(last).not.toBeInViewport();
+    const back=touchScreen(mobile);
+    await back.start([45,top+4]);
+    await back.move([255,top+4]);
+    await back.end();
+    await back.detach();
+    await expect(tabs).toBeVisible({timeout:2500});
+    await mobile.getByRole('list',{name:project.name+'的 agent'}).getByRole('button').first().tap();
+    await expect(last).toBeInViewport({timeout:2500});
+    await expect.poll(()=>area.evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight),{timeout:2000}).toBeLessThan(2);
   } finally { await phone.close(); await page.bringToFront(); }
   await page.goto('/');
   const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});await expect(chat.getByRole('heading',{name:'第 4 部分',exact:true})).toBeVisible();

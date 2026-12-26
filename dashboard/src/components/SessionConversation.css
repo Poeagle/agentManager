@@ -1,7 +1,7 @@
 .session-chat {position:relative;display:flex;height:100%;min-height:0;flex-direction:column;background:var(--bg-primary);color:var(--text-primary);font-size:14px;}
 
-/* Light conversations share the workspace backgrounds, including the channel toolbar. */
-:root[data-theme="light"] :is(.session-chat, .session-chat-container) {
+/* Keep the desktop reading palette. On phones the conversation inherits the workspace theme. */
+:root[data-theme="light"] :is(.session-chat, .session-chat-container):not(:where([data-handset="true"] *)) {
   --border: #d9d5cb;
   --text-primary: #232421;
   --text-secondary: #655f56;
@@ -9,7 +9,7 @@
   --accent-hover: #872b16;
   --accent-ink: var(--accent);
 }
-:root:is([data-theme="midnight"], [data-theme="dark"]) :is(.session-chat, .session-chat-container) {
+:root:is([data-theme="midnight"], [data-theme="dark"]) :is(.session-chat, .session-chat-container):not(:where([data-handset="true"] *)) {
   --bg-primary: #1e1d1b;
   --bg-secondary: #292724;
   --bg-tertiary: #37332e;
@@ -803,6 +803,7 @@
 .conversation-markdown p.conversation-image-paragraph {display:inline-block;vertical-align:top;max-width:100%;margin:0 8px 6px 0;}
 .conversation-image-error {color:var(--text-muted);font-size:12px;}
 .conversation-markdown a[data-chat-artifact] {color:var(--accent);text-decoration:none;overflow-wrap:anywhere;}
+[data-handset="true"] .conversation-markdown a[data-chat-artifact] {color:var(--accent-ink);}
 .conversation-markdown a[data-chat-artifact]:hover {text-decoration:underline;}
 .conversation-markdown a[data-chat-artifact]:focus-visible {outline:2px solid var(--accent);outline-offset:2px;}
 :is(.conversation-table-scroll, .markdown-visual-editor .tableWrapper) {

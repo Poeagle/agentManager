@@ -93,7 +93,7 @@ test('keeps right-side reminders actionable across closed projects without a bel
       await expect(item.locator('.phone-avatar b')).toHaveText('1');
       await mobile.screenshot({path:testInfo.outputPath('badge.png')});
       expect((await notices()).unread).toBe(1);
-      await item.tap();
+      await mobile.getByRole('button',{name:'定位未读消息 · 兼容性修复'}).tap();
       const target=mobile.locator('[data-notification-focus]').filter({hasText:result});
       await expect(target.first()).toBeInViewport({timeout:7000});
       await expect.poll(notices).toMatchObject({unread:0});
