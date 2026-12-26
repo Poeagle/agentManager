@@ -7,7 +7,7 @@ export const platformApiExtras = [
   { method: 'GET', path: '/api/admin/server-resources', resource: 'monitor', operations: ['resources'], category: 'Monitoring', description: 'Read server resource snapshot; monitor permission required.', keywords: ['查看服务器资源', '系统监控', '内存 CPU'] },
   { method: 'GET', path: '/api/health', resource: 'platform', operations: ['health'], category: 'Monitoring', description: 'Read platform health and uptime.', keywords: ['服务健康检查', '运行状态'] },
   { method: 'GET', path: '/api/rbac/me', resource: 'role', operations: ['permissions'], category: 'Access control', description: 'Read current permissions, roles, feature catalog (features) and effective feature_limits.', keywords: ['查看当前用户权限', '我的角色', '功能权限目录'] },
-  { method: 'GET', path: '/api/users', resource: 'user', operations: ['list'], category: 'Access control', description: 'List platform users; users read permission required.', keywords: ['查看平台用户列表', '用户管理'] },
+  { method: 'GET', path: '/api/users', resource: 'user', operations: ['list'], category: 'Access control', description: 'List platform users. Requires read access to users or project_access.', keywords: ['查看平台用户列表', '用户管理'] },
   { method: 'GET', path: '/api/rbac/roles', resource: 'role', operations: ['list'], category: 'Access control', description: 'List platform roles; roles read permission required.', keywords: ['查看角色列表', '角色与权限'] },
 ];
 

@@ -1457,7 +1457,7 @@ it('keeps directory access in sync with the same browser user including project 
   setUserRoles(member.id,['member','project-manager']);
   const dashboard=await browser();
   expect(dashboard.statusCode).toBe(200);
-  expect((await describe()).statusCode).toBe(200);
+  expect((await describe()).json().endpoint.description).toContain('project_access');
   expect((await read()).json().data.users).toEqual(dashboard.json().users.map(({id}:any)=>({id})));
   setUserRoles(member.id,['member']);
   expect((await browser()).statusCode).toBe(403);
