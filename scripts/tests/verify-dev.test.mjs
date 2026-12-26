@@ -45,6 +45,12 @@ test('dev verification checks live behavior even when health stays green', async
     }
     assert.equal(req.method, 'GET');
     assert.equal(url.pathname, '/api/agent-docs/apis');
+    if (url.searchParams.get('resource') === 'scheduled_task') {
+      assert.equal(url.searchParams.get('operation'), 'pause');
+      const endpoint = {endpoint_id:'PATCH /api/scheduled-tasks/:id', invoke:true,
+        call:{path_params:['id'],request_id_required:true,body:{enabled:scenario === 'wrong preset'}}};
+      return send({catalog_version:version,endpoints:scenario === 'ambiguous' ? [endpoint,endpoint] : [endpoint]});
+    }
     const id = url.searchParams.get('endpoint_id');
     const description = scenario === 'old program' && id.startsWith('PATCH') ? '' : 'Set platform_api:true';
     return send({
@@ -63,7 +69,7 @@ test('dev verification checks live behavior even when health stays green', async
   });
   for (const [state, message] of [
     ['unhealthy', /health/], ['old files', /version/], ['changed', /version/], ['old catalog', /0\.0\.0/],
-    ['old program', /PATCH.*platform_api/], ['denied', /403/],
+    ['old program', /PATCH.*platform_api/], ['denied', /403/], ['wrong preset', /scheduled_task.pause/], ['ambiguous', /scheduled_task.pause/],
   ]) {
     scenario = state;
     await assert.rejects(run(), error => {

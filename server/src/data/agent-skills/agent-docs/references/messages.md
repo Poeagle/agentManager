@@ -106,7 +106,7 @@ python3 scripts/platform_api.py operation -- "$request_id"
 
 ## 中途回复与派工
 
-仅在本人绑定的 QQ 或企微机器人原聊天处理当前输入时，superAgent 可调用 `agents.channel_notices` 取得 `message_id`，再调用 `agents.channel_update`。例如 `{"action":"channel_update","request_id":"update-01","message_id":"当前输入ID","text":"已交给开发项目的测试 agent，正在核对失败用例。"}`。备用命令 `python3 scripts/platform_api.py channel-update` 从标准输入读同一 JSON，去掉 action。对应 `POST /api/agent-docs/channel-update`。
+仅在本人绑定的 QQ 或企微机器人原聊天处理当前输入时，superAgent 可调用 `agents.channel_notices` 取得 `message_id`，再调用 `agents.channel_update`（目录动作 `channel_notice.send_update`）。例如 `{"action":"channel_update","request_id":"update-01","message_id":"当前输入ID","text":"已交给开发项目的测试 agent，正在核对失败用例。"}`。备用命令 `python3 scripts/platform_api.py channel-update` 从标准输入读同一 JSON，去掉 action。对应 `POST /api/agent-docs/channel-update`。
 
 正文 1 至 600 字，无需指定收件人。仅当前有写权限的渠道 agent 可用。无当前输入、已结束、跨聊天或绑定失效时不可用。返回 `result.status=queued` 和 `delivery_id`，按投递 ID 核对。结果未知查原 request_id，不要换标识重发。平台也会尝试展示首条完整公开进展，避免重复发送相同内容。
 

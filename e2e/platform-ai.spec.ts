@@ -112,7 +112,7 @@ test('Platform AI chats through real platform tools and a signed external gatewa
     const last=payload.messages.at(-1);
     const message=last.role==='tool'
       ? {content:replyText}
-      : {content:null,tool_calls:[{id:'list-projects',type:'function',function:{name:'platform_request',arguments:JSON.stringify({endpoint_id:'GET /api/projects/:id',path_params:{id:projectId}})}}]};
+      : {content:null,tool_calls:[{id:'list-projects',type:'function',function:{name:'platform_api',arguments:JSON.stringify({action:'call',endpoint_id:'GET /api/projects/:id',path_params:{id:projectId}})}}]};
     if (payload.stream) {
       response.setHeader('Content-Type','text/event-stream');
       const emit=(delta: unknown,finish_reason: string | null=null)=>response.write(`data: ${JSON.stringify({choices:[{delta,finish_reason}]})}\n\n`);
@@ -175,7 +175,8 @@ test('Platform AI chats through real platform tools and a signed external gatewa
     expect(await dialog.getByText('1 个',{exact:true}).evaluate(element=>element.tagName)).toBe('STRONG');
     expect(modelRequests.length).toBe(2);
     const tool=JSON.parse(modelRequests[1].messages.find((message: any) => message.role==='tool').content);
-    expect(tool.project).toMatchObject({id:projectId,name:'平台 AI 验证项目'});
+    expect(modelRequests[0].tools.map((row:any)=>row.function.name)).toContain('platform_api');
+    expect(tool.data.project).toMatchObject({id:projectId,name:'平台 AI 验证项目'});
     expect(JSON.stringify(modelRequests)).not.toContain('agentmanager_session');
     await page.screenshot({path:testInfo.outputPath('platform-ai-chat.png')});
     await dialog.getByLabel('发送给平台 AI 的消息').fill('你是什么模型');await dialog.getByRole('button',{name:'发送消息'}).click();await expect(dialog.getByText('e2e-tools-model',{exact:true})).toBeVisible();expect(modelRequests.length).toBe(2);await dialog.getByLabel('发送给平台 AI 的消息').fill('现在有哪些项目');await dialog.getByRole('button',{name:'发送消息'}).click();await expect(dialog.getByText(/^当前可访问的项目共有/)).toBeVisible();expect(modelRequests.length).toBe(2);
@@ -1052,7 +1053,7 @@ test('composes a timed program with a task-defined JSON result and a rendered AI
     await form.getByRole('button',{name:'创建任务'}).click();
     await expect(form).toHaveCount(0);
     await page.keyboard.press('Escape');
-    const task=(await (await page.request.get('/api/scheduled-tasks')).json()).tasks.find((t:any)=>t.target_session_id===session_id);
+    const task=(await (await page.request.get('/api/scheduled-tasks?view=full')).json()).tasks.find((t:any)=>t.target_session_id===session_id);
     const base='/api/scheduled-tasks/'+task.id;
     await page.request.patch(base,{data:{enabled:false}});
     const receipt=await page.request.post(base+'/run');
@@ -1326,7 +1327,7 @@ test('manages only the current Channels session schedules from its conversation 
     await form.getByRole('button',{name:'创建任务'}).click();
     await expect(table).toContainText('渠道程序检查');
     await page.keyboard.press('Escape');
-    const schedules = await (await page.request.get('/api/scheduled-tasks')).json();
+    const schedules = await (await page.request.get('/api/scheduled-tasks?view=full')).json();
     const saved = schedules.tasks.find((t:{name:string}) => t.name === '渠道程序检查');
     expect(saved).toMatchObject({project_id:null,target_session_id:tabs[0].session_id,program:{execution_project_id:project.id},
       schedule_kind:'daily',schedule_value:'09:00,13:30,17:00',start_conditions:null,daily_stop_conditions:null});

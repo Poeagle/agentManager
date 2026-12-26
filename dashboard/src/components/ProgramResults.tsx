@@ -152,19 +152,21 @@ function Block({ block, run, index }: { block: ProgramBlock; run: ResultRun; ind
   }
 }
 export function ProgramHistory({ taskId, name, manage = true }: { taskId: string; name: string; manage?: boolean }) {
-  const [offset, setOffset] = useState(0);
+  const [cursors, setCursors] = useState<string[]>([]);
+  const before = cursors.at(-1);
   const run = useMutation({
     mutationFn: () => api.scheduledTasks.run(taskId, true),
     onSuccess: () => {
-      setOffset(0);
+      setCursors([]);
       void history.refetch();
     },
   });
   const history = useQuery({
-    queryKey: ['scheduled-task-runs', taskId, 'page', offset],
-    queryFn: () => api.scheduledTasks.runs(taskId, offset),
+    queryKey: ['scheduled-task-runs', taskId, 'page', before],
+    queryFn: () => api.scheduledTasks.runs(taskId, before),
   });
   const runs = history.data?.runs;
+  const next = history.data?.next_before;
   return (
     <section className="program-history" aria-label="程序运行历史">
       <div className="run-toolbar">
@@ -210,16 +212,16 @@ export function ProgramHistory({ taskId, name, manage = true }: { taskId: string
           runs.map((row) => <HistoryRow key={row.id} row={row} manage={manage} />)
         )}
       </TableFrame>
-      {(offset > 0 || runs?.length === 50) && (
+      {(cursors.length > 0 || next) && (
         <div className="run-toolbar">
-          <button type="button" disabled={!offset || history.isFetching} onClick={() => setOffset(offset - 50)}>
+          <button type="button" disabled={!before || history.isFetching} onClick={() => setCursors(cursors.slice(0,-1))}>
             上一页
           </button>
-          <span>第 {offset / 50 + 1} 页</span>
+          <span>第 {cursors.length + 1} 页</span>
           <button
             type="button"
-            disabled={runs?.length !== 50 || history.isFetching}
-            onClick={() => setOffset(offset + 50)}
+            disabled={!next || history.isFetching}
+            onClick={() => next && setCursors([...cursors,next])}
           >
             下一页
           </button>

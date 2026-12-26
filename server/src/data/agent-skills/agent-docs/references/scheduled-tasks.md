@@ -51,7 +51,7 @@ python3 scripts/platform_api.py write-scheduled-task < scheduled-task.json
 python3 scripts/platform_api.py operation -- "$request_id"
 ```
 
-`write-scheduled-task` 复用 MCP 的 create、update 或 run 参数。核对 result.status，手动运行取 result.run.runId，运行列表取 runs[].id。
+`write-scheduled-task` 复用 MCP 的 create、update 或 run 参数。核对 result.status，手动运行取 result.run.id，运行列表取 runs[].id。
 
 [定时任务渠道通知与接收范围](notices.md)
 

@@ -22,7 +22,7 @@ JSON
 
 ## 图表渲染
 
-搜索「图表渲染」，用 `platform_api.call` 调用 `POST /api/diagrams/render`，或把同一请求交给 `call-api`。每次传入一个不带代码围栏的 `mermaid`、`svg` 或 `table` 源文。表格使用完整的 Markdown 表头、分隔行与数据行。只支持自包含内容。多图按原顺序逐项提交，每项用独立请求 ID。
+用 `platform_api.discover` 查 `diagram.render`，用 `platform_api.call` 调用 `POST /api/diagrams/render`，或把同一请求交给 `call-api`。每次传入一个不带代码围栏的 `mermaid`、`svg` 或 `table` 源文。表格使用完整的 Markdown 表头、分隔行与数据行。只支持自包含内容。多图按原顺序逐项提交，每项用独立请求 ID。
 
 ```sh
 python3 scripts/platform_api.py call-api <<'JSON' > receipt.json

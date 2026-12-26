@@ -34,5 +34,9 @@ test('platform font previews, reverts, persists and falls back',async({page},tes
  await expect.poll(bodyFont).toContain('MissingFontForFallback');expect(await bodyFont()).toContain('sans-serif');
  await page.setViewportSize({width:390,height:844});await dialog.getByLabel('平台字体',{exact:true}).scrollIntoViewIfNeeded();expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await checkNavigation();await page.screenshot({path:testInfo.outputPath('platform-font-mobile.png')});
  await dialog.getByRole('button',{name:'关闭平台管理'}).click();await expect.poll(bodyFont).toContain('DejaVu Serif');
- await page.setViewportSize({width:1280,height:720});await open();await slider.fill('16');await dialog.getByLabel('平台字体',{exact:true}).selectOption('system');await dialog.getByRole('button',{name:'保存设置',exact:true}).click();await expect(dialog.getByRole('button',{name:'已保存',exact:true})).toBeVisible();await page.reload();await expect.poll(bodyFont).not.toContain('DejaVu Serif');
+ await page.setViewportSize({width:1280,height:720});await open();
+ await expect(slider).toHaveValue('15');
+ await expect(dialog.getByLabel('自定义字体名称',{exact:true})).toHaveValue('DejaVu Serif');
+ await slider.fill('16');await dialog.getByLabel('平台字体',{exact:true}).selectOption('system');await dialog.getByRole('button',{name:'保存设置',exact:true}).click();await expect(dialog.getByRole('button',{name:'已保存',exact:true})).toBeVisible();expect((await (await page.request.get('/api/settings')).json()).settings).toMatchObject({app_font_family:'',app_font_size:'16'});
+ await page.reload();await expect.poll(bodyFont).toBe(systemFont);
 });

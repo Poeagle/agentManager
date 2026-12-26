@@ -33,7 +33,7 @@ import {config} from '../src/config.js';
 import {createTestDatabase} from './helpers/database.js';
 import { initAccountUsage } from '../src/services/agents/codex/account-usage.js';
 import { stopUsageJobs } from '../src/services/agents/codex/usage-collection-jobs.js';
-import {newSessionConversation,getSession,killSession,compactSessionConversation,purgeSessionRecord,reloadCodexSessionById,resumeSessionById,isSessionActive,openManagedTerminal,attachTerminal} from '../src/services/session-manager.js';
+import {newSessionConversation,getSession,killSession,compactSessionConversation,purgeSessionRecord,reloadCodexSessionById,resumeSessionById,isSessionActive,waitForSessionLifecycle,openManagedTerminal,attachTerminal} from '../src/services/session-manager.js';
 import {prepareFreshCodexConversation,releaseCodexConversation,compactCodexConversation} from '../src/services/agents/codex/actions.js';
 import {prepareCodexReload} from '../src/services/agents/codex/version.js';
 import {AgentAccountHandoffError,AgentSubmissionError} from '../src/services/agents/submission.js';
@@ -82,7 +82,7 @@ function observeRecordDeletion(id: string) {
   return { receipt, stop };
 }
 const saved={useTmux:config.useTmux,useDtach:config.useDtach},native='019ff001-3434-7434-8434-343434343434';
-beforeEach(()=>{vi.useFakeTimers({toFake:['setTimeout','clearTimeout','setInterval','clearInterval']});vi.clearAllMocks();vi.mocked(withCodexConnection).mockReset();const db=createTestDatabase();cleanup=db.cleanup;vi.stubEnv('CODEX_HOME',db.dir);historyDir=join(db.dir,'sessions');mkdirSync(historyDir);config.useTmux=false;config.useDtach=false;vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/fake');getDb().prepare("INSERT INTO projects(id,name,path) VALUES('new-project','New',?)").run(db.dir);getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id) VALUES('new-test','new-project','Do not submit old task','running','session','codex',?)").run(native);getDb().prepare("INSERT INTO conversation_attachments(session_id,client_id,input_key,input_text,attachments) VALUES('new-test','attachment','k','text','[]')").run();getDb().prepare("INSERT INTO pty_output(session_id,seq,data) VALUES('new-test',1,'old output')").run();initAccountUsage();});
+beforeEach(()=>{vi.useFakeTimers({toFake:['setTimeout','clearTimeout','setInterval','clearInterval']});vi.clearAllMocks();vi.mocked(prepareCodexModelRecovery).mockReset().mockResolvedValue(undefined);vi.mocked(withCodexConnection).mockReset();const db=createTestDatabase();cleanup=db.cleanup;vi.stubEnv('CODEX_HOME',db.dir);historyDir=join(db.dir,'sessions');mkdirSync(historyDir);config.useTmux=false;config.useDtach=false;vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/fake');getDb().prepare("INSERT INTO projects(id,name,path) VALUES('new-project','New',?)").run(db.dir);getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id) VALUES('new-test','new-project','Do not submit old task','running','session','codex',?)").run(native);getDb().prepare("INSERT INTO conversation_attachments(session_id,client_id,input_key,input_text,attachments) VALUES('new-test','attachment','k','text','[]')").run();getDb().prepare("INSERT INTO pty_output(session_id,seq,data) VALUES('new-test',1,'old output')").run();initAccountUsage();});
 afterEach(async()=>{await stopUsageJobs();await killSession('new-test');vi.clearAllTimers();vi.useRealTimers();vi.unstubAllEnvs();Object.assign(config,saved);cleanup();});
 describe('fresh conversation in the same agent',()=>{
  it('keeps an existing channel agent workspace through native conversation replacement',async()=>{
@@ -1087,8 +1087,15 @@ describe('environment replacement lifecycle',()=>{
     runtime.mockResolvedValue({state:'idle'} as any);
     emit?.({type:'snapshot',busy:false,stage:'idle',messages:[]} as AgentStreamFrame);
     await vi.waitFor(()=>expect(getSession('new-test')).toMatchObject({mode:'session',status:'running'}));
+    // The new session is visible before the queued reload has finished archiving.
+    // Wait for its completion before the next fixture reuses the same session ID.
+    expect(await waitForSessionLifecycle('new-test')).toBe(true);
+    await vi.waitFor(()=>expect(getDb().prepare(
+      "SELECT 1 FROM events WHERE session_id='new-test' AND type='session_reload'"
+    ).get()).toBeTruthy());
    }
    if(scenario==='rollback'){
+    expect(prepareCodexModelRecovery).toHaveBeenCalled();
     expect(getSession('new-test')).toMatchObject({id:'new-test',mode:'terminal',agent_environment_id:'account:fixture',native_session_id:native});
     expect((await app.inject({url:'/api/agent-docs/capabilities',headers:{authorization}})).statusCode).toBe(401);
     return;

@@ -1,14 +1,10 @@
-import { deniedFeature, featureLimits, featureRequirement } from '../feature-permissions.js';
-import { privateStartupEndpoints } from '../agent-docs-operations.js';
-import { scheduleForSender } from '../agents/scheduling.js';
-import { invokePlatformAgentCapability, platformAgentCapabilities } from '../../routes/agent-docs-mcp.js';
+import { capabilityWrites, invokePlatformAgentCapability, platformAgentCapabilities } from '../../routes/agent-docs-mcp.js';
 import {agentDescriptors} from '../agents/index.js';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { createHash } from 'crypto';
 import { createSession as createAuthSession, destroySession, findUserById, sessionCookieName } from '../../auth.js';
 import { getDb } from '../../db/index.js';
-import { getAgentApiContract } from '../../routes/agent.js';
 import * as sessionManager from '../session-manager.js';
 import { getTracker } from '../session-state.js';
 import { readSessionExecutionState, sessionExecutionState } from '../session-execution-state.js';
@@ -16,10 +12,10 @@ import { userHasPermission } from '../rbac.js';
 import { trackTask, type Conversation } from './store.js';
 import type { ModelMessage, ModelTool } from './model.js';
 import {compactProgressMessages, legacyProcessState, hasProgressObservation, progressExcerpt, progressObservationKey} from './tab-progress.js';
-import { detectWorkAgent, detectWorkAgents } from './agents.js';
+import { detectWorkAgent } from './agents.js';
 import { MAX_IMAGES, messageAttachments, ownedImage } from './attachments.js';
 import { sessionPresenter } from '../session-labels.js';
-import { platformApiExtras, platformInvocationRoute } from './api-registry.js';
+import { platformInvocationRoute } from './api-registry.js';
 
 const objectParams = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false });
 const stringParam = { type: 'string' };
@@ -55,27 +51,6 @@ export const PLATFORM_TOOLS: ModelTool[] = [
   { type: 'function', function: { name: 'track_session', description: 'Subscribe to results/questions from the current agent request in an accessible agent, INCLUDING terminal agents with bound Agent. Read-only observation: never sends prompts, creates agents or schedules, or restarts work. Use when the user asks to be notified on completion.', parameters: objectParams({ session_id: stringParam, requirement: stringParam }, ['session_id', 'requirement']) } },
   { type: 'function', function: { name: 'list_tracked_tasks', description: 'Read current user task progress, summaries and completion evidence.', parameters: objectParams({}) } },
 ];
-
-// Some persisted worker checkpoints still contain the old generic function names.
-function legacyPlatformCatalog(app: FastifyInstance, userId: string) {
-  const excluded = new Set(['/api/auth/login', '/api/sessions', '/api/sessions/:id/execute', '/api/sessions/:id/input', '/api/sessions/:id/agent']);
-  const endpoints = getAgentApiContract().endpoints.filter(endpoint => endpoint.method !== 'WS' && !endpoint.path.startsWith('/api/diagrams/render/') && !endpoint.path.startsWith('/api/agent-docs/')
-    && !/^\/api\/knowledge(?:\/|$)/.test(endpoint.path) && !('public' in endpoint && endpoint.public) && !(excluded.has(endpoint.path) && endpoint.method !== 'GET'));
-  const documented = [
-    ...endpoints, ...platformApiExtras,
-  ].map(endpoint => {
-    const path = endpoint.path.split('?')[0];
-    return {...endpoint, path, endpoint_id: `${endpoint.method} ${path}`, callable: true, restriction: ''};
-  });
-  const combined = new Map<string, {endpoint_id: string; method: string; path: string; description: string; callable: boolean; restriction?: string}>(
-    [...(app?.platformAiApiRegistry?.values() || [])].map(endpoint => [endpoint.endpoint_id, endpoint]));
-  for (const endpoint of documented) combined.set(endpoint.endpoint_id, endpoint);
-  const limits = featureLimits(userId);
-  return [...combined.values()].filter(({endpoint_id,method,path})=>{
-    const {features,level} = featureRequirement(method,path);
-    return !privateStartupEndpoints.has(endpoint_id) && !deniedFeature(limits,[...features,'agent_docs'],level);
-  });
-}
 
 /** Reuse real route authorization. The catalog dispatch binds the user to
  * exactly one internal request, without issuing a browser credential. */
@@ -170,11 +145,6 @@ export async function executePlatformTool(app: FastifyInstance, conversation: Co
     });
   };
   const copyImages = (sessionId:string,images:ReturnType<typeof imagesForWork>)=>copyImagesToSession(app,userId,sessionId,images);
-  if(name==='list_projects') {
-    z.object({}).strict().parse(args);
-    const {projects}=await platformApi(app,userId,'GET','/api/projects');
-    return {total:projects.length,has_more:projects.length>100,projects:projects.slice(0,100).map((project:{id:string;name:string})=>({id:project.id,name:project.name}))};
-  }
   if (name === 'list_project_tabs') {
     const input = z.object({project_id: z.string().min(1).optional(), project_name: z.string().trim().min(1).optional(),
       include_ended: z.boolean().default(false), include_latest:z.boolean().default(false), limit:z.number().int().min(1).max(50).default(50)}).strict().parse(args);
@@ -247,38 +217,6 @@ export async function executePlatformTool(app: FastifyInstance, conversation: Co
     if (!input.detail && hasProgressObservation(retainedHistory(), session.id, key)) return {...metadata, unchanged: true};
     return {...metadata, ...compact, messages_omitted: compact.messages_omitted || !!page.has_more};
   }
-  if (name === 'platform_capabilities') {
-    const input = z.object({ endpoint_id: z.string().optional(), offset: z.number().int().min(0).default(0), limit: z.number().int().min(1).max(50).default(50) }).strict().parse(args);
-    const catalog = legacyPlatformCatalog(app,userId);
-    if (input.endpoint_id) return catalog.find(item => item.endpoint_id === input.endpoint_id) || { error: 'Unknown endpoint' };
-    return { agents: await detectWorkAgents(), total: catalog.length, next_offset: input.offset + input.limit < catalog.length ? input.offset + input.limit : null, endpoints: catalog.slice(input.offset, input.offset + input.limit).map(({ endpoint_id, description, callable }) => ({ endpoint_id, description, callable })),
-      guidance: 'Known agent: read_tab directly. Project overview: list_project_tabs; only read details if insufficient. No tracking required. start_work creates work, send_to_session forwards input. APIs remain permission scoped.' };
-  }
-  if (name === 'platform_request') {
-    const input = z.object({ endpoint_id: z.string(), path_params: z.record(z.string(),z.string().max(256)).default({}), query: z.record(z.string(),z.string().max(1024)).default({}), body: z.record(z.string(),z.unknown()).optional() }).strict().parse(args);
-    const endpoint = legacyPlatformCatalog(app,userId).find(item => item.endpoint_id === input.endpoint_id);
-    if (!endpoint) throw new Error('接口不在平台 AI 能力目录中');
-    const cleanDisplayAlias = endpoint.method === 'GET' && /^\/api\/sessions\/:id\/(?:output|rendered-output)$/.test(endpoint.path);
-    if (!endpoint.callable && !cleanDisplayAlias) throw new Error(endpoint.restriction || '此接口需要使用专用工具或在平台中操作');
-    if (endpoint.method === 'GET' && /^\/api\/sessions\/:id\/(?:output|rendered-output|display|agent-messages|conversation)$/.test(endpoint.path)) {
-      return executePlatformTool(app, conversation, 'read_tab', JSON.stringify({session_id: input.path_params.id, detail: input.query.detail === 'true'}), operationId, messageId);
-    }
-    let path = (cleanDisplayAlias ? '/api/sessions/:id/display' : endpoint.path).replace(/:([A-Za-z_]+)/g, (_, key: string) => {
-      if (!input.path_params[key] || !/^[A-Za-z0-9_-]+$/.test(input.path_params[key])) throw new Error('缺少或无效的接口路径参数');
-      return encodeURIComponent(input.path_params[key]);
-    });
-    const query = new URLSearchParams(input.query).toString();
-    if (query) path += '?' + query;
-    const createSchedule = endpoint.method === 'POST' && endpoint.path === '/api/scheduled-tasks';
-    const body = createSchedule && input.body ? scheduleForSender(input.body, conversation.session_id) : input.body;
-    const result = await platformApi(app, userId, endpoint.method, path, body);
-    if (createSchedule && result.task?.id && result.task.project_id !== null) {
-      getDb().prepare(`INSERT INTO platform_ai_schedule_links (schedule_id,conversation_id) VALUES (?,?)
-        ON CONFLICT(schedule_id) DO UPDATE SET conversation_id=excluded.conversation_id,linked_at=datetime('now')`)
-        .run(result.task.id, conversation.id);
-    }
-    return result;
-  }
   if (name === 'list_tracked_tasks') {
     z.object({}).strict().parse(args);
     const tasks = getDb().prepare(`SELECT id,session_id,requirement,status,summary,evidence,updated_at FROM platform_ai_tasks WHERE user_id=? ORDER BY rowid DESC LIMIT 30`).all(userId) as Array<{session_id: string}>;
@@ -292,7 +230,7 @@ export async function executePlatformTool(app: FastifyInstance, conversation: Co
     const images = imagesForWork(input.attachment_ids);
     const { project } = await platformApi(app, userId, 'GET', `/api/projects/${encodeURIComponent(input.project_id)}`);
     const agent = await detectWorkAgent(input.cli_type, project.path, true);
-    if (agent.status === 'unavailable') throw new Error(`${agent.label} 当前不可用：${agent.reason}。请从 platform_capabilities 返回的可用 Agent 中选择；用户明确指定了 Agent 时应先说明情况，不得擅自替换。`);
+    if (agent.status === 'unavailable') throw new Error(`${agent.label} 当前不可用：${agent.reason}。请通过 platform_api.discover 查询 channel.agents 并选择可用 Agent；用户明确指定了 Agent 时应先说明情况，不得擅自替换。`);
     // Include a stable operation reference in task metadata for crash reconciliation.
     let taskText = `${requirement}\n\n[Platform task reference: ${operationId}]`;
     const { session } = await platformApi(app, userId, 'POST', '/api/sessions', { project_id: input.project_id, project_path: project.path, task: taskText, cli_type: input.cli_type, mode: 'session' });
@@ -360,23 +298,9 @@ export async function executePlatformTool(app: FastifyInstance, conversation: Co
 }
 
 export function isMutatingTool(name: string, rawArguments: string): boolean {
-  if (['agents', 'memory', 'skill', 'scheduled_tasks', 'platform_api', 'feedback'].includes(name)) {
-    try {
-      const { action, endpoint_id, tool, arguments: deferredArguments } = JSON.parse(rawArguments);
-      if (name === 'feedback') return action === 'record' || action === 'delete';
-      if (name === 'platform_api') {
-        if (action === 'invoke_tool' && (tool === 'scheduled_tasks' || tool === 'feedback'))
-          return isMutatingTool(tool, JSON.stringify(deferredArguments));
-        return action === 'batch' || (action === 'call' && !String(endpoint_id).startsWith('GET '));
-      }
-      return ['add', 'create', 'update', 'delete', 'purge', 'restore', 'merge', 'defer', 'run', 'update_controls', 'switch_environment',
-        'send', 'reply', 'stop', 'close', 'open_batch', 'seal_batch'].includes(action);
-    } catch { return false; }
-  }
-  if (name === 'platform_request') {
-    try { return !String(JSON.parse(rawArguments).endpoint_id).startsWith('GET '); } catch { return false; }
-  }
-  return ['start_work', 'send_to_session', 'track_session'].includes(name);
+  if (['list_project_tabs', 'read_tab', 'list_tracked_tasks'].includes(name)) return false;
+  try { return capabilityWrites(name, JSON.parse(rawArguments)); }
+  catch { return true; }
 }
 
 export function operationKey(messageId: string, callId: string): string {

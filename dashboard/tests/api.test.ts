@@ -4,6 +4,19 @@ import { api, scopeProjectFiles } from '../src/lib/api';
 afterEach(() => vi.unstubAllGlobals());
 
 describe('dashboard API client', () => {
+  it('requests full schedule pages with the same project and cancellation signal', async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ tasks:[{id:'a'}], next_offset:1 }))
+      .mockResolvedValueOnce(Response.json({ tasks:[{id:'b'}], next_offset:null }));
+    vi.stubGlobal('fetch', fetch);
+    const {signal}=new AbortController();
+    expect(await api.scheduledTasks.list('p',signal)).toEqual({tasks:[{id:'a'},{id:'b'}]});
+    expect(fetch).toHaveBeenCalledTimes(2);
+    for (const [index,[url,options]] of fetch.mock.calls.entries()) {
+      const query=new URL(url,'http://localhost').searchParams;
+      expect(Object.fromEntries(query)).toMatchObject({project_id:'p',view:'full',offset:String(index)});
+      expect(options.signal).toBe(signal);
+    }
+  });
   it('carries the selected project on all file read/write/export operations', async () => {
     const fetchMock = vi.fn().mockImplementation(async () => new Response('{}', { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);

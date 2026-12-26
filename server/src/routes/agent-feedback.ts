@@ -7,11 +7,13 @@ import { nativeConversationId } from '../services/session-identity.js';
 import { getSession } from '../services/session-manager.js';
 import { claimPrivateKnowledgeTab } from '../services/shared-knowledge.js';
 import { inputErrorFields, tabId } from './agent-docs-inputs.js';
-import { feedbackText, feedbackClueFields, feedbackFilters, feedbackId, feedbackRevision, feedbackWriteFields } from './agent-feedback-inputs.js';
+import { feedbackSelection, feedbackSelectionErrors, feedbackText, feedbackClueFields, feedbackFilters, feedbackId, feedbackRevision, feedbackWriteFields } from './agent-feedback-inputs.js';
 
-const write = z.strictObject(feedbackWriteFields)
-  .refine(input => Boolean(input.request_id) !== Boolean(input.record_id), { path: ['record_id'], message: 'Provide request_id or record_id.' })
-  .refine(input => !input.record_id || Boolean(input.base_revision), { path: ['base_revision'], message: 'An update by record ID requires a revision.' });
+const write = z.strictObject(feedbackWriteFields).superRefine((input,ctx) => {
+  if (!feedbackSelection.safeParse(input).success) {
+    for (const field of feedbackSelectionErrors(input)) ctx.addIssue({code:'custom',path:[field],message:'Invalid feedback selector'});
+  }
+});
 
 const clueWrite = z.strictObject({ request_id: feedbackWriteFields.request_id, ...feedbackClueFields });
 

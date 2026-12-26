@@ -2,7 +2,7 @@
 
 ## 切换 Engine
 
-在 Projects 或 Channels 中，创建该 agent 的管理员可在会话空闲、队列清空后切换。需要会话写入、新建、控制权限及目标账号使用权限。Claude Code 目标列表包含已启用且当前用户有权使用的共享 Codex API Provider，可选其原有模型 ID。Grok 订阅沿用来源账号认证。子 agent 和隔离分享会话不支持。用 `platform_api.search` 搜索「切换 Engine」，再用 `describe` 核对接口。
+在 Projects 或 Channels 中，创建该 agent 的管理员可在会话空闲、队列清空后切换。需要会话写入、新建、控制权限及目标账号使用权限。Claude Code 目标列表包含已启用且当前用户有权使用的共享 Codex API Provider，可选其原有模型 ID。Grok 订阅沿用来源账号认证。子 agent 和隔离分享会话不支持。用 `platform_api.discover` 查 `session.switch_engine` 核对接口。
 
 1. 用 `GET /api/sessions/:id/controls` 读取 `agent.id`、`native_id` 和 `engine_targets`。从目标的 `environments` 选账号。空列表表示当前没有可切换目标。
 2. 用 `GET /api/sessions/:id/engine-models` 查询 `agent_id` 和 `environment_id` 对应的 `models`。按返回值选 `model_id`，仅在 `reasoning_efforts` 提供选项时传 `reasoning_effort`。

@@ -142,7 +142,7 @@ async function createApiProgram(program: object, session: string) {
 async function runApiProgram(program: object, session: string) {
   const {url,headers} = await createApiProgram(program, session);
   const run = await app.inject({method:'POST',url:url+'/run',headers});
-  const detail = (await app.inject({url:url+'/runs?run_id='+run.json().run.runId,headers})).json().runs[0];
+  const detail = (await app.inject({url:url+'/runs?run_id='+run.json().run.id,headers})).json().runs[0];
   expect(run.statusCode, detail.stderr || run.body).toBe(200);
   return detail;
 }
@@ -187,7 +187,7 @@ it('revokes the program credential immediately when stopped', async () => {
   });
   try {
     const launched = await app.inject({method:'POST',url:url+'/run?background=true',headers});
-    const run_id = launched.json().run.runId;
+    const run_id = launched.json().run.id;
     try {
       await vi.waitFor(()=>expect(!!authorization).toBe(true),{timeout:4000});
     } finally {
@@ -326,7 +326,10 @@ it('uses the managed tab contracts and authorization from a platform AI conversa
   });
   const addRun=getDb().prepare("INSERT INTO scheduled_task_runs(id,task_id,trigger,scheduled_for,status) VALUES (?,?,'scheduled','now','success')");
   for(let i=0;i<50;i++)addRun.run('new-'+i,saved);
-  const page=await invoke('scheduled_tasks',{action:'runs',task_id:saved});
+  const summaryPage=await invoke('scheduled_tasks',{action:'runs',task_id:saved});
+  expect(summaryPage.runs).toHaveLength(10);
+  expect(summaryPage.runs[0]).not.toHaveProperty('trigger');
+  const page=await invoke('scheduled_tasks',{action:'runs',task_id:saved,view:'full'});
   expect(page.next_before).toBeTruthy();
   const small=await invoke('scheduled_tasks',{action:'runs',task_id:saved,view:'summary',limit:2});
   expect(small.runs).toHaveLength(2);
@@ -335,7 +338,7 @@ it('uses the managed tab contracts and authorization from a platform AI conversa
   expect(small.runs[0]).not.toHaveProperty('stdout');
   expect((await invoke('scheduled_tasks',{action:'runs',task_id:saved,view:'summary',before:small.next_before,limit:1})).runs[0].id).toBe('new-47');
   addRun.run('newer',saved);
-  expect(await invoke('scheduled_tasks',{action:'runs',task_id:saved,before:page.next_before})).toMatchObject({runs:[{id:'fixture-queued'}]});
+  expect(await invoke('scheduled_tasks',{action:'runs',task_id:saved,view:'full',before:page.next_before})).toMatchObject({runs:[{id:'fixture-queued'}]});
 
   expect(getDb().prepare('SELECT COUNT(*) AS count FROM platform_ai_schedule_links WHERE conversation_id=?').get(conversation.id)).toEqual({ count: 2 });
 
@@ -420,9 +423,9 @@ it('discovers feedback over MCP and reviews resolved and repeated clues with the
       title: scrollbarClue.happened, project_id: 'p', user_id: owner, tab_id: 'dev-two',
     } } });
     const { id, revision } = (receipt.structuredContent!.record as { id: string; revision: string });
-    expect(await codex.callTool({ name: 'platform_api', arguments: {
-      action: 'invoke_tool', tool: 'feedback', arguments: { action: 'record', ...scrollbarClue },
-    } })).toEqual(receipt);
+    expect(await call(codex, 'record', scrollbarClue)).toEqual(receipt);
+    expect(await codex.callTool({name:'platform_api',arguments:{action:'invoke_tool',tool:'feedback',arguments:{action:'list'}}}))
+      .toMatchObject({isError:true,structuredContent:{status_code:400,fields:['tool']}});
     const repeated = await call(codex, 'record', { ...scrollbarClue, request_id: 'another-occurrence' });
     expect(repeated).toMatchObject({ structuredContent: { record: { id: expect.not.stringMatching(id) } } });
     const toolGap = await call(claude, 'record', {
@@ -468,10 +471,8 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
   vi.setSystemTime(new Date('2026-12-04T09:32:15.000Z'));
   try {
     const client = await clients.connect('dev-two');
-    const call = (action: string, args: object) => client.callTool({name:'platform_api',
-      arguments:{action:'invoke_tool',tool:'feedback',arguments:{action,...args}}});
-    const feedbackTool = (await client.callTool({name:'platform_api',arguments:{action:'describe_tool',tool:'feedback'}})).structuredContent as unknown as
-      Awaited<ReturnType<typeof client.listTools>>['tools'][number];
+    const call = (action: string, args: object) => client.callTool({name:'feedback',arguments:{action,...args}});
+    const feedbackTool = (await client.listTools()).tools.find(tool=>tool.name==='feedback');
     expect(feedbackTool?.inputSchema.properties?.limit).toMatchObject({ description: expect.stringContaining('1–20') });
     expect(feedbackTool?.description).toContain('Complete and check the current delivery first');
     expect(feedbackTool?.description).toContain('Skip one-off omissions fixed after one reminder');
@@ -565,7 +566,7 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
     expect(await readdir(folder)).toEqual([record.filename]);
 
     for (const q of ['反馈交付卡点', '反馈流程缺口', '对照产品缺陷与流程缺口 反馈交付返工']) {
-      const recordCatalog = await app.inject({ url: base + '/apis', headers: header('dev-two'), query: { q } });
+      const recordCatalog = await app.inject({ url: base + '/apis', headers: header('dev-two'), query: { q, method:'POST' } });
       expect(recordCatalog.json().endpoints[0], q).toMatchObject({endpoint_id: 'POST ' + base + '/feedback'});
     }
     const dispatcher = await app.inject({ url: base + '/apis', headers: header('dev-two'),
@@ -574,7 +575,7 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
     expect(dispatcher.json().endpoint.description).toContain('invoke_tool');
     const catalog = await app.inject({ url: base + '/apis', headers: header('dev-two'), query: { q: '整理失败经验' } });
     expect(catalog.json().endpoints).toEqual(expect.arrayContaining([expect.objectContaining({ endpoint_id: 'GET ' + base + '/feedback' })]));
-    const deleteCatalog = await app.inject({ url: base + '/apis', headers: header('dev-two'), query: { q: '删除失败记录' } });
+    const deleteCatalog = await app.inject({ url: base + '/apis', headers: header('dev-two'), query: { q: '删除失败记录',method:'POST' } });
     expect(deleteCatalog.json().endpoints).toEqual(expect.arrayContaining([expect.objectContaining({
       endpoint_id: 'POST ' + base + '/feedback/:id/delete', access: 'tab',
     })]));
@@ -664,8 +665,7 @@ it('filters feedback by last change across days without moving retries or the cr
   const clients = mcpClients(await app.listen({ host: '127.0.0.1', port: 0 }));
   try {
     const client = await clients.connect('dev-two');
-    const list = (fields: object) => client.callTool({ name: 'platform_api', arguments: {
-      action: 'invoke_tool', tool: 'feedback', arguments: { action: 'list', ...window, ...fields } } });
+    const list = (fields: object) => client.callTool({name:'feedback',arguments:{action:'list',...window,...fields}});
     expect((await list({})).structuredContent).toMatchObject({ records: [] });
     expect((await list({ time_field: 'updated_at' })).structuredContent).toMatchObject({ records: [{
       id: first.id, created_at: first.created_at, updated_at: '2026-12-11T16:00:00.000Z', revision: changed.revision }] });
@@ -1069,10 +1069,10 @@ it('finds projects without agents and reads another accessible project’s publi
     const client = await clients.connect('workspace-reader-tab');
     const call = (name: string, action: string, fields: Record<string, unknown> = {}) => client.callTool({ name, arguments: { action, ...fields } });
     expect(await call('projects', 'list', { query: 'NO ACTIVE' })).toMatchObject({ structuredContent: {
-      projects: [{ id: 'no-tab', name: 'No active tab', description: 'Available workspace' }], next_offset: null,
+      projects: [{ id: 'no-tab', name: 'No active tab' }], next_offset: null, accessible_count: expect.any(Number),
     } });
     expect(await call('projects', 'list', { limit: 1 })).toMatchObject({ structuredContent: { next_offset: 1 } });
-    expect(await call('projects', 'read', { project_id: 'no-tab' })).toMatchObject({ structuredContent: { project: { id: 'no-tab' } } });
+    expect(await call('projects', 'read', { project_id: 'no-tab' })).toMatchObject({ structuredContent: { project: { id: 'no-tab', description:'Available workspace' } } });
     for (const kind of ['memory', 'skill']) {
       expect(await call(kind, 'search', { scope: 'project' })).toMatchObject({ structuredContent: { items: [] } });
       expect(await call(kind, 'search', { project_id: 'q' })).toMatchObject({ structuredContent: { items: [{ id: 'remote-entry', kind }] } });
@@ -1184,7 +1184,7 @@ echo sender-result` };
   try {
     await tabCall({ action:'run', request_id:'channel-script-start', task_id });
     await vi.waitFor(async () => {
-      const runs = await app.inject({url:base+'/scheduled-tasks/'+task_id+'/runs',headers});
+      const runs = await app.inject({url:base+'/scheduled-tasks/'+task_id+'/runs?view=full',headers});
       expect(runs.json().runs).toMatchObject([{status:'success',session_id:'channel-scheduler',summary:'sender-result'}]);
     },{timeout:4000});
   } finally { config.port = originalPort; }
@@ -1244,18 +1244,18 @@ it.each([['claude', 'dev-one'], ['codex', 'dev-two']])('manages %s scheduled tas
       structuredContent: { result: { status: 'saved', task: { enabled: false, next_run_at: null } } },
     });
     const run = await call('run', { task_id, request_id: 'manual-review' });
-    expect(run).toMatchObject({ structuredContent: { state: 'settled', result: { status: 'skipped', run: { runId: expect.any(String) } } } });
+    expect(run).toMatchObject({ structuredContent: { state: 'settled', result: { status: 'skipped', run: { id: expect.any(String) } } } });
     expect(await call('operation', { request_id: 'manual-review' })).toEqual(run);
     expect(await call('run', { task_id, request_id: 'manual-review' })).toEqual(run);
-    expect(await call('runs', { task_id })).toMatchObject({ structuredContent: { runs: [{ status: 'skipped', trigger: 'manual' }] } });
+    expect(await call('runs', { task_id, view:'full' })).toMatchObject({ structuredContent: { runs: [{ status: 'skipped', trigger: 'manual' }] } });
     const manual = vi.spyOn(scheduler, 'runScheduledTask')
       .mockResolvedValueOnce({ status: 'queued', runId: 'queued-run', sessionId: sourceTab })
       .mockResolvedValueOnce({ status: 'unknown', runId: 'unknown-run', sessionId: sourceTab });
     expect(await call('run', { task_id, request_id: 'queue-review' })).toMatchObject({
-      structuredContent: { result: { status: 'queued', run: { runId: 'queued-run' } } },
+      structuredContent: { result: { status: 'queued', run: { id: 'queued-run' } } },
     });
     const uncertain = await call('run', { task_id, request_id: 'uncertain-review' });
-    expect(uncertain).toMatchObject({ structuredContent: { result: { status: 'unknown', run: { runId: 'unknown-run' } } } });
+    expect(uncertain).toMatchObject({ structuredContent: { result: { status: 'unknown', run: { id: 'unknown-run' } } } });
     expect(await call('run', { task_id, request_id: 'uncertain-review' })).toEqual(uncertain);
     expect(manual).toHaveBeenCalledTimes(2);
   } finally { await clients.close(); }
@@ -1349,8 +1349,8 @@ it.each(['dev-one', 'dev-two'])('runs the published schedule example and checks 
     expect(await invoke({ action: 'read', task_id })).toMatchObject({ structuredContent: { task: { program: { timeout: 60 } } } });
     const started=await invoke({action:'run',request_id:'run-script',task_id});
     expect(started).toMatchObject({structuredContent:{result:{status:'running'}}});
-    await vi.waitFor(async()=>expect(await invoke({action:'runs',task_id})).toMatchObject({structuredContent:{runs:[{status:'success',summary:'42'}]}}),{timeout:3000});
-    const run_id=(started.structuredContent!.result as {run:{runId:string}}).run.runId;
+    await vi.waitFor(async()=>expect(await invoke({action:'runs',task_id,view:'full'})).toMatchObject({structuredContent:{runs:[{status:'success',summary:'42'}]}}),{timeout:3000});
+    const run_id=(started.structuredContent!.result as {run:{id:string}}).run.id;
     expect(await invoke({action:'runs',task_id,run_id})).toMatchObject({structuredContent:{runs:[{id:run_id,stdout:'42\n'}]}});
     expect(await invoke({action:'runs',task_id,run_id:'other'})).toMatchObject({structuredContent:{runs:[]}});
     expect(await invoke({ ...args, request_id: 'outside', task: { ...args.task, target_session_id: 'different-owner' } }))
@@ -1567,7 +1567,9 @@ it('continues a WeCom notice using its binding IDs through MCP and the Python fa
     const unknown = await client.callTool({name:'agents',arguments:args});
     expect(unknown.structuredContent).toMatchObject({ status_code: 500, error: expect.stringContaining('channel_notices') });
     continuation.mockClear();
-    const result = await client.callTool({name:'agents',arguments:{...args,request_id:'legacy-unused-id'}});
+    expect(await client.callTool({name:'agents',arguments:{...args,request_id:'unused'}}))
+      .toMatchObject({isError:true,structuredContent:{fields:['request_id']}});
+    const result = await client.callTool({name:'agents',arguments:args});
     expect(result.structuredContent).toEqual({content:'Continued fixture.'});
     const script = fileURLToPath(new URL('../src/data/agent-skills/agent-docs/scripts/platform_api.py',import.meta.url));
     const env = {...process.env,AGENT_MANAGER_COLLABORATION_URL:address+base,
@@ -1611,7 +1613,7 @@ it('discovers recovery, pagination, revised feedback and duplicate result handli
   for (const [q, endpoint] of [['恢复合并前记忆', 'POST /knowledge/:scope/revisions'], ['分页检索技能', 'GET /knowledge'],
     ['按更新时间查询反馈', 'GET /feedback'], ['提交反馈线索', 'POST /feedback'], ['重复回传结果', 'POST /messages'],
     ['待回传任务补充通知', 'POST /messages'], ['批次唤醒被拒绝', 'GET /batches/:id']]) {
-    const response = await app.inject({ url: base + '/apis', headers: header('dev-one'), query: { q } });
+    const response = await app.inject({ url: base + '/apis', headers: header('dev-one'), query: { q, method:endpoint.split(' ')[0] } });
     expect(response.json().endpoints).toContainEqual(expect.objectContaining({ endpoint_id: endpoint.replace(' /', ` ${base}/`) }));
   }
 });
@@ -1868,8 +1870,9 @@ it('writes project and platform knowledge immediately and exposes the source age
   expect((await cards(directoryUrl + '?project_id=p&revision=1', ownerCookie)).statusCode).toBe(200);
 
   const memory = { ...item, item_id: 'table-defaults', kind: 'memory', request_id: 'pinned-note',
-    title: 'Project table convention', startup: true, content: 'Pinned fixture project convention.' };
-  expect((await write('project', memory)).json().item).toMatchObject({ revision: 1, startup: true });
+    title: 'Project table convention', content: 'Pinned fixture project convention.' };
+  expect((await write('project', {...memory, startup:true})).statusCode).toBe(400);
+  expect((await write('project', memory)).json().item).toMatchObject({ revision: 1, startup: false });
   for (const id of ['dev-one', 'dev-two']) {
     const details = await sessionPlatformTools(manager.getSession(id)!);
     const instructions = details.platformSkillInstructions ?? details.platformToolInstructions;
@@ -1933,7 +1936,7 @@ it('writes project and platform knowledge immediately and exposes the source age
   expect((await cards(cardPath + '/project/memory/table-defaults/3', ownerCookie)).statusCode).toBe(404);
   expect((await cards(cardPath + '/platform/memory/table-defaults/2')).statusCode).toBe(404);
 
-  const global = { ...memory, title: 'Shared platform convention', startup: false, content: 'Generalized platform convention.', request_id: 'platform-write' };
+  const global = { ...memory, title: 'Shared platform convention', content: 'Generalized platform convention.', request_id: 'platform-write' };
   expect((await write('platform', global, 'dev-one')).json().item).toMatchObject({ scope: 'platform', revision: 1 });
   expect((await browse('different-project', 'table-defaults')).json().items).toEqual([expect.objectContaining({ scope: 'platform' })]);
   const globalContext = (await sessionPlatformTools(manager.getSession('different-project')!)).platformToolInstructions;
@@ -1987,7 +1990,7 @@ it('writes project and platform knowledge immediately and exposes the source age
   }
   expect((await app.inject({ url: directoryUrl + '?project_id=p', headers: header('dev-two') })).statusCode).toBe(403);
 
-  const apiSearch = await app.inject({ url: `${base}/apis?q=${encodeURIComponent('学习 已验证')}`, headers: header('dev-two') });
+  const apiSearch = await app.inject({ url: `${base}/apis?method=POST&q=${encodeURIComponent('学习 已验证')}`, headers: header('dev-two') });
   expect(apiSearch.json().endpoints).toEqual(expect.arrayContaining([
     expect.objectContaining({ endpoint_id: `POST ${base}/knowledge/:scope/revisions` }),
   ]));
@@ -2569,7 +2572,7 @@ it('publishes independent completion, escalation and both delivery modes in the 
   expect(entry).toMatch(/汇总进展.*include_latest/);
   expect(entry).toMatch(/查项目.*`projects\.list`/);
   expect(entry).toMatch(/定时任务.*scheduled_tasks.*references\/scheduled-tasks\.md/);
-  expect(entry).toMatch(/`python3 scripts\/platform_api.py --help`.*`search-api /);
+  expect(entry).toMatch(/`python3 scripts\/platform_api.py --help`.*`discover-api project_task list/);
   expect(entry).toMatch(/`agents\.switch_environment`.*references\/allocation\.md/);
   const allocation = await read('references/allocation.md');
   expect(allocation).toMatch(/`agents\.switch_environment`.*`expected_native_id`.*原模型和推理强度/);
@@ -2622,11 +2625,11 @@ it('finds the intended API from a task and reads only the selected definition', 
     const response = await request({ q, method: 'GET' });
     expect(response.statusCode).toBe(200);
     expect(response.json().endpoints.length).toBeLessThanOrEqual(5);
-    expect(response.json().endpoints[0]).toEqual({ endpoint_id: runs, category: 'Agent Docs',
+    expect(response.json().endpoints[0]).toEqual({ endpoint_id: runs, category: 'Agent Docs', resource:'scheduled_task',operations:['history'],
       access: 'tab', description: expect.any(String) });
   }
   expect((await request({ q: runs })).json().endpoints).toHaveLength(1);
-  expect((await request({ q: '调整直属子 agent 推理强度', limit: '1' })).json().endpoints).toMatchObject([
+  expect((await request({ q: '调整直属子 agent 推理强度', method:'POST', limit: '1' })).json().endpoints).toMatchObject([
     { endpoint_id: 'POST /api/agent-docs/tabs/:id/controls', access: 'tab' },
   ]);
   expect((await request({ q: '查看平台用户列表', limit: '1' })).json().endpoints[0].endpoint_id).toBe('GET /api/users');
@@ -4180,7 +4183,7 @@ it('signals memory maintenance at the threshold and completes a same-topic merge
       .toMatchObject({ item: { archived: false } });
     expect((await call('read', { item_id: 'r-39' })).structuredContent).toMatchObject({ item: { archived: false } });
 
-    const catalog = await app.inject({ url: base + '/apis', headers, query: { q: '自动合并记忆' } });
+    const catalog = await app.inject({ url: base + '/apis', headers, query: { q: '自动合并记忆',method:'POST' } });
     expect(catalog.json().endpoints).toEqual(expect.arrayContaining([expect.objectContaining({ endpoint_id: 'POST ' + base + '/knowledge/:scope/revisions' })]));
   } finally { await clients.close(); }
 });
@@ -4262,7 +4265,7 @@ it('keeps differently granted personal memory separate and preserves equal grant
 it('permanently deletes an explicitly selected memory, while archiving remains recoverable', async () => {
   const scope = 'private-project', id = 'removal-fixture';
   const headers = header('dev-one');
-  const catalog = await app.inject({ url: base + '/apis', headers, query: { q: '永久删除记忆' } });
+  const catalog = await app.inject({ url: base + '/apis', headers, query: { q: '永久删除记忆',method:'POST' } });
   expect(catalog.json().endpoints).toContainEqual(expect.objectContaining({ endpoint_id: `POST ${base}/knowledge/:scope/revisions` }));
   const url = base + '/knowledge/' + scope + '/revisions';
   const change = (payload: object) => app.inject({ method: 'POST', url, headers, payload });
@@ -4349,7 +4352,7 @@ it('requires project delete access and rejects permanent removal of Skills', asy
 it.each([['dev-one','platformToolInstructions'],['dev-two','platformSkillInstructions']] as const)(
   'discovers and corrects private preference summaries on %s without crossing session access', async (id, field) => {
     const headers = header(id);
-    const search = await app.inject({url:base+'/apis',query:{q:'纠正长期偏好'},headers});
+    const search = await app.inject({url:base+'/apis',query:{q:'纠正长期偏好',method:'POST'},headers});
     expect(search.json().endpoints[0].endpoint_id).toBe('POST '+base+'/knowledge/:scope/revisions');
     const clients = mcpClients(await app.listen({host:'127.0.0.1',port:0}));
     try {
@@ -4438,6 +4441,8 @@ it('reads and changes the dream schedule through the scoped memory tool',async()
     const schema=JSON.stringify(tools.tools.find(t=>t.name==='memory')!.inputSchema.properties!.dream_command);
     expect(schema).toContain('undo');
     expect(schema).not.toMatch(/verification|apply|dismiss/);
+    expect((await call({base_revision:0})).isError).toBe(true);
+    expect((await call({dream_command:{action:'run'}})).isError).toBe(true);
     const first=await call({});
     expect(first.structuredContent).toMatchObject({version:0,settings:{time:'03:00'}});
     const command={action:'settings',settings:{enabled:false,time:'07:12',mode:'suggest',ai:false,onChanges:false}};
@@ -4472,8 +4477,8 @@ it('publishes independently usable action schemas for schedule receipts and look
 });
 
 it('keeps schedule discovery on the requested object across Chinese word order', async () => {
-  const search = async (q:string) => {
-    const response = await app.inject({url:base+'/apis',query:{q,limit:'10'},headers:header('dev-one')});
+  const search = async (q:string,method:string) => {
+    const response = await app.inject({url:base+'/apis',query:{q,method,limit:'10'},headers:header('dev-one')});
     expect(response.statusCode).toBe(200);
     const endpoints = response.json().endpoints;
     if (q === '定时任务暂停') expect(endpoints[0].description).toContain('enabled=false');
@@ -4483,16 +4488,16 @@ it('keeps schedule discovery on the requested object across Chinese word order',
   const stop = ['停止正在运行的定时程序','定时程序停止','停止定时程序','终止正在执行的定时程序',
     '停止正在运行的定时任务','中止定时程序','停止计划任务'];
   for (const q of [...pause,...stop]) {
-    const ids = await search(q);
+    const ids = await search(q,pause.includes(q)?'PATCH':'POST');
     expect.soft(ids[0],q).toBe(pause.includes(q) ? 'PATCH /api/scheduled-tasks/:id' : 'POST /api/scheduled-tasks/:id/stop');
     expect.soft(ids.filter(id=>id.startsWith('DELETE ') || id.endsWith('/delete')),q).toEqual([]);
   }
   for (const [q,expected] of [
     ['删除定时任务','DELETE /api/scheduled-tasks/:id'],['删除计划任务','DELETE /api/scheduled-tasks/:id'],
-    ['定时任务列表','GET /api/agent-docs/scheduled-tasks'],['账号用量','GET /api/codex/environments/:id/insights'],
+    ['定时任务列表','GET /api/scheduled-tasks'],['账号用量','GET /api/codex/environments/:id/insights'],
     ['Codex 渠道用量归属','GET /api/codex/environments/:id/insights'],
     ['DELETE /api/sessions/:id/record','DELETE /api/sessions/:id/record'],
-  ]) expect.soft((await search(q))[0],q).toBe(expected);
+  ]) expect.soft((await search(q,expected.split(' ')[0]))[0],q).toBe(expected);
 });
 
 it('gives scheduled programs usable recovery guidance on an uncertain write', async () => {
@@ -4562,7 +4567,7 @@ it('pages authorized names before loading schedule details or latest evidence', 
   expect((await list('?project_id=q')).statusCode).toBe(404);
   expect((await list('?offset=50')).json()).toEqual({tasks:[],next_offset:null});
   const projects=await app.inject({url:base+'/projects',query:{q:'Ｐ',limit:'1'},headers});
-  expect(projects.json()).toEqual({projects:[{id:'p',name:'p',description:null}],next_offset:null});
+  expect(projects.json()).toEqual({projects:[{id:'p',name:'p'}],accessible_count:1,next_offset:null});
   expect((await app.inject({url:base+'/projects/q',headers})).statusCode).toBe(404);
 });
 
@@ -4596,6 +4601,10 @@ it('validates action-specific requirements in published schemas and on deferred 
     expect(agents({action:'read',tab_id:'dev-one',project_id:'p'}).valid).toBe(false);
     expect(agents({action:'read',tab_id:'dev-one'}).valid).toBe(true);
     const describe=async(tool:string,tool_action?:string)=>validate((await client.callTool({name:'platform_api',arguments:{action:'describe_tool',tool,tool_action}})).structuredContent!.inputSchema as object);
+    for (const check of [await describe('history'),await describe('history','search')]) {
+      expect.soft(check({action:'search',query:'word',regex:'word'}).valid).toBe(false);
+      expect(check({action:'search',query:'  ',regex:'word'}).valid).toBe(true);
+    }
     const scheduled=await describe('scheduled_tasks');
     const platform=validate((await client.listTools()).tools.find(t=>t.name==='platform_api')!.inputSchema);
     for(const file of ['mcp','run-results']){
@@ -4636,6 +4645,11 @@ it('matches conditional selectors, read/write arguments and blank strings in pub
     const client=await clients.connect('dev-one');
     const tools=(await client.listTools()).tools;
     for(const [name,bad,good] of [
+      ['memory',[{action:'access',scope:'project',item_id:'example'},
+        {action:'grant',scope:'private-platform',project_id:'p',item_id:'example',recipient_id:'me'}],
+        [{action:'access',scope:'private-project',item_id:'example',project_id:'p'}]],
+      ['platform_api',[{action:'discover',operation:'pause'},{action:'discover',resource:'bad value'}],
+        [{action:'discover'},{action:'discover',resource:'scheduled_task',operation:'pause'}]],
       ['skill',[
         {action:'read'}, {action:'read',source:'builtin'}, {action:'read',skill_id:'agent-docs'},
         {action:'read',source:'builtin',skill_id:'agent-docs',scope:'project'}, {action:'access'},
@@ -4646,7 +4660,26 @@ it('matches conditional selectors, read/write arguments and blank strings in pub
         {action:'read',item_id:'example'}, {action:'access',scope:'private-project',item_id:'example'},
         {action:'revoke',source:'personal',skill_id:'example',recipient_id:'me'},
       ]],
-      ['agents',[{action:'list',project_id:'p',project_name:'Project'}],[{action:'list',project_id:'p'}]],
+      ['agents',[
+        {action:'list',project_id:'p',project_name:'Project'},
+        {action:'create',name:'Worker',request_id:'create',batch_id:'b'},
+        {action:'create',name:'Worker',request_id:'create',direct_reply:true},
+        {action:'channel_update',request_id:'update',message_id:'m',text:'x'.repeat(601)},
+        {action:'send',request_id:'send',target_tab_ids:['t'],text:'check',direct_reply:true},
+        {action:'send',request_id:'send',target_tab_ids:['t'],text:'check',batch_id:'b'},
+        {action:'send',request_id:'send',target_tab_ids:['t'],text:'check',intent:'blocker'},
+        {action:'switch_environment',request_id:'swap',tab_id:'t',environment_id:'a',expected_native_id:'session',effort:'high'},
+      ],[
+        {action:'list',project_id:'p'},
+        {action:'create',name:'Worker',request_id:'create',batch_id:'b',initial_message:'Check'},
+        {action:'send',request_id:'send',target_tab_ids:['t'],text:'check',batch_id:'b',intent:'task'},
+        {action:'switch_environment',request_id:'swap',tab_id:'t',environment_id:'a',expected_native_id:'session'},
+      ]],
+      ['feedback',[
+        {action:'record'}, {action:'record',happened:'h',impact:'i'},
+        {action:'record',happened:'h',impact:'i',evidence:'e',base_revision:'0'.repeat(64)},
+        {action:'record',entry:feedbackEntry},
+      ],[{action:'record',happened:'h',impact:'i',evidence:'e'},{action:'record',entry:feedbackEntry,request_id:'report'}]],
       ['platform_api',[
         {action:'call',endpoint_id:'GET /api/scheduled-tasks',request_id:'read'},
         {action:'call',endpoint_id:'GET /api/scheduled-tasks',body:{}},
@@ -4666,7 +4699,7 @@ it('matches conditional selectors, read/write arguments and blank strings in pub
     }
     const describe=async(tool_action?:string)=>(await client.callTool({name:'platform_api',
       arguments:{action:'describe_tool',tool:'scheduled_tasks',tool_action}})).structuredContent!;
-    expect.soft((await describe('run')).description).toContain('result.run.runId');
+    expect.soft((await describe('run')).description).toContain('result.run.id');
     for(const schema of [await describe(),await describe('create')]){
       const check=new AjvJsonSchemaValidator().getValidator(schema.inputSchema as object);
       for (const field of ['name','schedule_value']) {

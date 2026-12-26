@@ -37,7 +37,7 @@ const changeParams = itemParams.extend({ tabId: safeId, scope: selector.scope, r
 const abilityQuery = z.object({ read_match: z.literal('1').optional(), scope: knowledgeScope.optional(), project_id: safeId.optional(), ...browse, offset: listOffset,
   q: searchTextOrEmpty.optional(), limit: browse.limit.default(5) }).strict();
 const changeBase = { ...knowledgeChangeFields, kind };
-const writeFields = { ...knowledgeWriteFields, keywords: knowledgeWriteFields.keywords.default([]), startup: knowledgeWriteFields.startup.default(false) };
+const writeFields = { ...knowledgeWriteFields, keywords: knowledgeWriteFields.keywords.default([]) };
 const change = z.discriminatedUnion('operation', [
   z.object({ ...changeBase, operation: z.literal('write'), ...writeFields, preference_signal: preferenceSignal.optional() }).strict(),
   z.object({ ...changeBase, operation: z.literal('archive') }).strict(),

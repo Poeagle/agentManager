@@ -240,7 +240,7 @@ test('compact workspace preserves readable labels, activity details and keyboard
   expect(accountBounds.y).toBe(scheduledBounds.y);
   await expect(sessions.getByRole('button', { name: 'jira', exact: true }).getByText('本机账号', { exact: true })).toBeVisible();
   await expect(sessions.getByText('定时', { exact: true })).toHaveCount(1);
-  const scheduledTasksUrl = `/api/scheduled-tasks?project_id=${projects[0].id}`;
+  const scheduledTasksUrl = `/api/scheduled-tasks?view=full&project_id=${projects[0].id}`;
   const enabledStates = async () => {
     const { tasks } = await (await page.request.get(scheduledTasksUrl)).json();
     return tasks.map((task: { enabled: number }) => task.enabled).sort();

@@ -86,7 +86,7 @@ beforeEach(() => {
   vi.mocked(api.scheduledTasks.runs).mockResolvedValue({ runs: [] });
   vi.mocked(api.scheduledTasks.run).mockResolvedValue({
     ok: true,
-    run: {runId:'run-1',status:'running',sessionId:null},
+    run: {id:'run-1',status:'running',session_id:null},
   });
   vi.mocked(api.scheduledTasks.agentQuota).mockResolvedValue({
     quota: {
@@ -197,7 +197,7 @@ describe('ScheduledTasksPanel', () => {
     '目标 agent 正在执行或等待交互，跳过本次发送',
     '目标 agent 已有排队消息，跳过本次发送',
   ])('keeps a manual skip in run history without showing a warning (%s)', async (reason) => {
-    vi.mocked(api.scheduledTasks.run).mockResolvedValueOnce({ok:true,run:{runId:'busy-skip',status:'running',sessionId:null}});
+    vi.mocked(api.scheduledTasks.run).mockResolvedValueOnce({ok:true,run:{id:'busy-skip',status:'running',session_id:null}});
     vi.mocked(api.scheduledTasks.runs).mockResolvedValue({ runs: [{
       id: 'busy-skip', task_id: task.id, trigger: 'manual', scheduled_for: task.next_run_at!, status: 'skipped',
       session_id: null, error: reason, started_at: '2026-10-13T01:30:00Z', completed_at: '2026-10-13T01:30:01Z',
@@ -420,7 +420,7 @@ describe('SessionScheduledTasks', () => {
     const pending = new Promise<void>(resolve => { release = resolve; });
     vi.mocked(api.scheduledTasks.run).mockImplementationOnce(async () => {
       await pending;
-      return {ok:true, run:{runId:'manual',status:'success',sessionId:session.id}};
+      return {ok:true, run:{id:'manual',status:'success',session_id:session.id}};
     });
     const user = userEvent.setup();
     renderSession(true);

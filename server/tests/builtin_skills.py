@@ -69,6 +69,17 @@ class Builtins(unittest.TestCase):
                 self.assertEqual(result.returncode, status, result.stdout + result.stderr)
                 self.assertIn(evidence, result.stdout + result.stderr)
 
+    def test_discover_and_project_selectors(self):
+        with patch.object(sys, "argv", ["platform_api.py", "discover-api", "scheduled_task", "pause"]):
+            self.assertEqual(platform_api.make_request(platform_api.parse_args()),
+                             ("/apis", "resource=scheduled_task&operation=pause&limit=5", None))
+        source = (GUIDE / "references/knowledge-use.md").read_text()
+        for command in ("find-knowledge", "read-knowledge"):
+            line = next(line for line in source.splitlines() if f".py {command} " in line and "--project-id" in line)
+            args = shlex.split(line.replace("$project_id", "-abcde1234567").replace("$item_id", "sample"))
+            with patch.object(sys, "argv", args[1:]):
+                self.assertIn("project_id=-abcde1234567", platform_api.make_request(platform_api.parse_args())[1])
+
     def test_schedule_example_ids(self):
         guide = (GUIDE / "references/scheduled-tasks.md").read_text()
         runs = (GUIDE / "references/run-results.md").read_text()

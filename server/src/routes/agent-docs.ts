@@ -38,7 +38,7 @@ import { scheduledProgramActor } from '../services/program-execution.js';
 import { platformApi, PlatformApiError } from '../services/platform-ai/tools.js';
 import { hasEnabledScheduledTasks, removeSessionTabs, scheduledTabCloseConflict } from '../services/session-tabs.js';
 import { sessionRecordDeletionState } from '../services/session-record-deletion.js';
-import { buildAgentDocsApiSearch } from '../services/agent-docs-api-search.js';
+import { apiPathParameters, buildAgentDocsApiSearch } from '../services/agent-docs-api-search.js';
 import { effectivePermissions, userHasPermission } from '../services/rbac.js';
 import { deniedFeature, featureLimits, featureRequirement } from '../services/feature-permissions.js';
 import { listTabConversationMemory, readTabConversationMemory, tabMemoryLimits, TabMemoryRegexError } from '../services/tab-conversation-memory.js';
@@ -47,16 +47,21 @@ import { registerAgentDocsMcp } from './agent-docs-mcp.js';
 import { registerAgentFeedbackRoutes } from './agent-feedback.js';
 import { scheduleDirectoryScope, visibleScheduleProject, scheduledDirectoryOrder, scheduledPageDetails, scheduledSummary, taskForUser, taskResponse } from './scheduled-tasks.js';
 import type { Project } from './projects.js';
-import { archiveEntryNumber, archiveOffset, archivePageSize, archiveSearchConflict, archiveSearchFields, collaborationInputs, environmentId, inputErrorFields, LIMITS, memoryId, platformInvocation, positiveDecimal,
+import { apiMethod, apiLimit, apiOffset, apiName, discoverySelector, archiveEntryNumber, archiveOffset, archivePageSize, archiveSearchConflict, archiveSearchFields, collaborationInputs, environmentId, inputErrorFields, LIMITS, memoryId, platformInvocation, positiveDecimal,
   scheduledRunsQuery, runDetailConflict, scheduledWrite, searchText, tabId, workspacePageFields } from './agent-docs-inputs.js';
 
 const { create, updateTabControls, switchTabEnvironment, deleteTab, stopChildTurn, send, openBatch, sealBatch } = collaborationInputs;
 
-const apiLookup = z.union([
-  z.object({ q: searchText, method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'WS']).optional(),
-    limit: z.string().regex(/^(?:[1-9]|10)$/).transform(Number).optional().default(5) }).strict(),
-  z.object({ endpoint_id: z.string().trim().min(1).max(160) }).strict(),
-]);
+const lookupPage = {
+  method: apiMethod.optional(),
+  limit: z.string().regex(positiveDecimal).transform(Number).pipe(apiLimit).default(5),
+};
+const keywordLookup = z.strictObject({ q: searchText, ...lookupPage });
+const endpointLookup = z.strictObject({ endpoint_id: searchText });
+const operationLookup = z.strictObject({
+  resource: apiName.optional(), operation: apiName.optional(), ...lookupPage,
+  offset: z.string().regex(/^\d{1,9}$/).transform(Number).pipe(apiOffset).default(0),
+}).refine(input => discoverySelector.safeParse(input).success, {path:['resource']});
 const memoryQuery = z.strictObject({
   ...archiveSearchFields,
   from_entry: z.string().regex(positiveDecimal).transform(Number).pipe(archiveEntryNumber).optional(),
@@ -881,11 +886,11 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         return reply.code(403).send({ error:'无权读取项目' });
       const allowed = userProjectIds(userId);
       const projects = getDb().prepare(`
-        SELECT id,name,description FROM projects WHERE id IN (SELECT value FROM json_each(?))
+        SELECT id,name FROM projects WHERE id IN (SELECT value FROM json_each(?))
         ORDER BY name COLLATE NOCASE,rowid
-      `).iterate(JSON.stringify([...allowed])) as Iterable<Pick<Project,'id'|'name'|'description'>>;
+      `).iterate(JSON.stringify([...allowed])) as Iterable<Pick<Project,'id'|'name'>>;
       const { page, next_offset } = directoryPage(projects, query.data);
-      return { projects: page, next_offset };
+      return { projects: page, next_offset, accessible_count: allowed.size };
     });
 
     scoped.get<{ Params: { id: string } }>('/projects/:id', async (req, reply) => {
@@ -985,8 +990,12 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     });
 
     scoped.get('/apis', async (req, reply) => {
-      const query = apiLookup.safeParse(req.query);
-      if (!query.success) return reply.code(400).send({ error: '提供关键词或接口 ID，搜索最多返回 10 项' });
+      const raw = req.query as Record<string,unknown>;
+      const lookup = Object.hasOwn(raw,'endpoint_id') ? endpointLookup : Object.hasOwn(raw,'q') ? keywordLookup : operationLookup;
+      const query = lookup.safeParse(raw);
+      if (!query.success) return reply.code(400).send({
+        error: '查动作需 resource。q、endpoint_id 和结构化查询互斥，limit 为 1–10', fields: inputErrorFields(query.error),
+      });
       const grants = effectivePermissions(readActor(req).userId);
       const limits = featureLimits(readActor(req).userId);
       const catalog_version = apiSearch.version;
@@ -996,6 +1005,9 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       if ('q' in query.data) {
         const { q, limit, method } = query.data;
         return { catalog_version, endpoints: apiSearch.search(q, grants, limit, method, limits, allowed) };
+      }
+      if (!('endpoint_id' in query.data)) {
+        return {catalog_version, ...apiSearch.discover(query.data, grants, limits, allowed)};
       }
       const endpoint = apiSearch.describe(query.data.endpoint_id, grants, limits);
       return endpoint && allowed(endpoint) ? { catalog_version, endpoint } : reply.code(404).send({ error: '当前身份下找不到该接口' });
@@ -1024,7 +1036,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         return reply.code(400).send({ error: '读取只接受路径与查询参数', fields });
       }
 
-      const names = [...endpoint.path.matchAll(/:([A-Za-z_][A-Za-z_0-9]*)/g)].map(match => match[1]);
+      const names = apiPathParameters(endpoint.path);
       const params = input.path_params ?? {};
       if (Object.keys(params).length !== names.length || names.some(name => {
         const value = Object.hasOwn(params, name) ? params[name] : '';
@@ -1032,7 +1044,6 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       })) return reply.code(400).send({ error: '缺少或无效的接口路径参数', fields: ['path_params'], expected_path_params: names });
       const path = endpoint.path.replace(/:([A-Za-z_][A-Za-z_0-9]*)/g, (_, name: string) => encodeURIComponent(params[name]));
       const paramsQuery = new URLSearchParams(input.query);
-      if (endpoint.endpoint_id === 'GET /api/scheduled-tasks' && !paramsQuery.has('view')) paramsQuery.set('view','summary');
       const query = paramsQuery.toString();
       if (query.length > 16384) return reply.code(400).send({ error: '接口查询参数过长', fields: ['query'] });
       const url = query ? `${path}?${query}` : path;
@@ -1097,7 +1108,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const user = findUserById(scope.userId);
       const operations = ['list-tabs', 'read-tab', 'tab-controls', 'tab-environments', 'inbox', 'read-message', 'execution-options', 'operation', 'read-batch', 'search-api', 'describe-api', 'call-api', 'call-batch', 'call-transport', 'call-socket', 'channel-notices', 'read-tab-memory', 'find-knowledge', 'read-knowledge', 'dream', 'list-feedback', 'read-feedback', 'list-projects', 'read-project', 'list-scheduled-tasks', 'read-scheduled-task', 'scheduled-task-runs'];
       if (!scope.source) return {
-        version: '1.24.0', conversation_id: scope.conversationId, project_id: null, source_tab_id: null,
+        version: apiSearch.version, conversation_id: scope.conversationId, project_id: null, source_tab_id: null,
         user: { id: user?.id, display_name: user?.display_name || user?.username },
         capabilities: 'Use context_tab_id when an operation needs the context of an active managed agent.',
       };
@@ -1107,7 +1118,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         operations.push('channel-update');
       if (userHasPermission(scope.userId, 'agent_api', 'write') && scope.privateKnowledgeAllowed !== false)
         operations.push('list-knowledge-access', 'set-knowledge-access');
-      return { version: '1.24.0', source_tab_id: scope.source.id, parent_tab_id: scope.source.parent_session_id ?? null, project_id: scope.projectId,
+      return { version: apiSearch.version, source_tab_id: scope.source.id, parent_tab_id: scope.source.parent_session_id ?? null, project_id: scope.projectId,
         user: { id: user?.id, display_name: user?.display_name || user?.username }, operations, limits: { ...LIMITS, tab_memory: tabMemoryLimits } };
     });
 

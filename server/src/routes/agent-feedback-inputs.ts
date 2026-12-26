@@ -40,6 +40,29 @@ export const feedbackClueFields = {
   impact: feedbackText(1000).describe('What consequence or practical benefit was observed.'),
   evidence: feedbackText(1600).describe('Traceable evidence of the recurrence, defect or verified solution, such as message IDs, a commit, test results or observed output.'),
 };
+// Entry details are validated by feedbackWriteFields. Keep the mutually exclusive
+// selectors small so MCP and channel clients only receive the full entry shape once.
+const absent = z.never().optional();
+const full = {entry:z.looseObject({}),happened:absent,impact:absent,evidence:absent};
+export const feedbackSelection = z.union([
+  z.looseObject({happened:z.string(),impact:z.string(),evidence:z.string(),entry:absent,record_id:absent,base_revision:absent}),
+  z.looseObject({...full,request_id:z.string(),record_id:absent}),
+  z.looseObject({...full,record_id:z.string(),base_revision:z.string(),request_id:absent}),
+]);
+export function feedbackSelectionErrors(input:Record<string,unknown>) {
+  if (input.entry === undefined) return [
+    ...Object.keys(feedbackClueFields).filter(key=>input[key] === undefined),
+    ...['record_id','base_revision'].filter(key=>input[key] !== undefined),
+  ];
+  const fields = Object.keys(feedbackClueFields).filter(key=>input[key] !== undefined);
+  if (input.record_id === undefined && input.request_id === undefined) fields.push('request_id');
+  if (input.record_id !== undefined) {
+    if (input.request_id !== undefined) fields.push('record_id');
+    if (input.base_revision === undefined) fields.push('base_revision');
+  }
+  return fields;
+}
+
 export const feedbackFilters = {
   time_field: z.enum(['created_at', 'updated_at']).optional().describe('Time field for from and to. Defaults to created_at. Use updated_at to include new records and revisions of older records.'),
   scope: z.enum(['mine', 'platform']).optional().describe('For list and read only. Use mine for your own records (the default). Use platform only on explicit request with settings write permission.'),

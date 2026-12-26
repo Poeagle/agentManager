@@ -9,7 +9,7 @@ description: Use Agents tools for agents, Codex accounts, history and platform A
 
 处理平台任务时按当前用户权限操作。核对身份用 `agents.whoami`，备用命令为 `capabilities`。渠道操作需要源 agent 时使用本人活动 agent 的 `context_tab_id`。
 
-按运行时工具声明传参。反馈直接用 `feedback`，归档和定时任务用 `platform_api.invoke_tool`。[按需调用](references/mcp.md#按需加载工具)。先查少量摘要，凭返回的 ID 取详情。查定时状态用 `runs` 加 `view: "summary"` 和 `limit`，跨页沿用原筛选条件。
+按运行时工具声明传参。通用接口先用 `platform_api.discover`，如 `session.move_project` 拆成 `resource=session` 和 `operation=move_project`。反馈直接用 `feedback`，归档和定时任务用 `platform_api.invoke_tool`。[按需调用](references/mcp.md#按需加载工具)。先查少量摘要，凭返回的 ID 取详情。查定时状态用 `runs` 加 `view: "summary"` 和 `limit`，跨页沿用原筛选条件。
 
 `platform_api.call` 的 JSON 示例含 `action`，改用 `call-api` 时移除该字段。替换示例值，为每次新写入按要求生成独立的 `request_id`。三项反馈可省略。结果未知时先核对原回执，重试沿用原 ID 和参数。参数错误核对 `error` 和可用的 `fields`，权限拒绝核对授权范围。[回执与恢复](references/mcp.md#回执与恢复)
 
@@ -22,18 +22,18 @@ description: Use Agents tools for agents, Codex accounts, history and platform A
 | 多项任务集中验收 | [开批、派工、封批](references/batches.md) | `agents.read_batch` 逐项查结果和未完成项 |
 | 创建、停止或关闭 agent | [生命周期](references/lifecycle.md) | 分别确认首条任务、轮次停止或历史保留状态 |
 | 切换 Codex 账号或调整模型 | `agents.switch_environment` 或 `agents.update_controls`。[配置与换号](references/allocation.md) | 读回绑定和生效设置，换号核对历史连续性 |
-| 跨项目移动 agent | 搜索「跨项目移动 agent」，核对目标项目和当前原生标识。[移动与验收](references/engine.md#移动到项目) | 核对原 agent、目标项目、新原生标识与历史 |
-| 切换 Engine | 搜索「切换 Engine」，按用户选择[迁移历史](references/engine.md) | 核对目标引擎、模型和对话 |
+| 跨项目移动 agent | 查 `session.move_project`，核对目标项目和当前原生标识。[移动与验收](references/engine.md#移动到项目) | 核对原 agent、目标项目、新原生标识与历史 |
+| 切换 Engine | 查 `session.switch_engine`，按用户选择[迁移历史](references/engine.md) | 核对目标引擎、模型和对话 |
 | 设置渠道通知、QQ 私聊、企微中途回复与通知续接 | [通知设置](references/notices.md) · [渠道发信与回执](references/channels.md) | superAgent 用 `agents.channel_update` 回复当前消息。项目 agent 无法主动直发 QQ，核对投递回执 |
 | 管理定时任务、程序调用平台 API 与 AI 多阶段编排 | `scheduled_tasks.create / update / runs`。[选择方式与检查配置](references/scheduled-tasks.md) · [程序授权](references/program-api.md) · [编排](references/workflow.md) · [核对运行](references/run-results.md) | 默认绑定发消息的 agent，核对目标与时区、实际轮次和最终答复或程序结果 |
 | 查对话或核对旧交付 | [归档](references/memory.md)用 `history.search / read`。[只读验收](references/mcp.md#核对已有交付) | 对照原需求、最终消息和实际文件 |
 | 记忆和 Skill | 查平台级 Skill 用 `skill.list` 按来源区分内置和平台共享。仅搜共享会漏掉内置。[查找与授权](references/knowledge-use.md) · [下载 Skill 文件](references/knowledge-use.md#下载-skill-资源) · [写入](references/knowledge-write.md) · [长期偏好与纠正](references/knowledge-write.md#长期偏好与纠正) · [梦境自动整理与撤销](references/knowledge.md) | 核对作用域、版本和读者权限 |
 | 记录、查询或清理反馈 | [反馈操作](references/agent-feedback.md)先补齐并复核交付，按触发条件提交三项线索，按授权查询和清理 | 核对记录 ID 与版本 |
-| 权限与分享 | 搜索「用户功能权限上限」或「分享有个人记忆的 agent」。[分层授权](references/access.md#分层权限与分享) | 读回有效权限和共享范围 |
+| 权限与分享 | 查 `user.features` 或 `agent.grant`。[分层授权](references/access.md#分层权限与分享) | 读回有效权限和共享范围 |
 | 余额、额度和用量 | [Codex 消费 Credits 和重置卡](references/credits.md) · [今日用量、Claude 钱包与账号报表](references/usage.md) | 核对账号、时间范围和采集状态 |
 | 导出对话样式的 Mermaid、SVG 或 Markdown 表格 | [渲染与下载](references/files.md#图表渲染) | 核对实际像素并及时下载 |
-| 项目待办、平台配置或其他操作 | `platform_api.search` 查任务词，`describe` 读单条定义。[调用](references/api.md) · [会话与启动提示词](references/sessions.md) · [文件](references/files.md) · [WebSocket 与网页专用预热提示](references/socket.md) | 读回目标和实际生效状态，独立调用可用 [批量操作](references/mcp.md#批量并行调用) |
+| 项目待办、平台配置或其他操作 | `platform_api.discover` 传 `resource` 和 `operation` 直接取契约。只传资源列动作，留空列资源。[调用](references/api.md) · [会话与启动提示词](references/sessions.md) · [文件](references/files.md) · [WebSocket 与网页专用预热提示](references/socket.md) | 读回目标和实际生效状态，独立调用可用 [批量操作](references/mcp.md#批量并行调用) |
 
 ## 备用入口
 
-工具不可用时在本 Skill 目录运行 `python3 scripts/platform_api.py --help`。用 `search-api "动作 对象"` 查接口，`describe-api "METHOD /api/path"` 读契约。[协作命令对照](references/cli.md)
+工具不可用时在本 Skill 目录运行 `python3 scripts/platform_api.py --help`。用 `discover-api project_task list` 查项目待办契约。[协作命令对照](references/cli.md)

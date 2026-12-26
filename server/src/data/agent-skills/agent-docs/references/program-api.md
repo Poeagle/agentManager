@@ -24,6 +24,6 @@ usage = call({"endpoint_id": "GET /api/codex/environments/:id/insights",
 print("采集中" if usage.get("report_pending") else f"本页 {len(usage['rows'])} 条记录")
 ```
 
-- Bash 可用 `python3 "$AGENT_MANAGER_PLATFORM_API" search-api "账号用量"`、`describe-api` 或 `call-api`。Node.js 等也可在 `AGENT_MANAGER_COLLABORATION_URL` 后追加 `/apis?q=...`、`/apis?endpoint_id=...`（GET）或 `/invoke`（POST JSON）。仅向该本机地址发送 `Authorization: Bearer <AGENT_MANAGER_COLLABORATION_SESSION 的值>`，禁用重定向。不要把凭据写到日志、文件或其他步骤。
+- Bash 可用 `python3 "$AGENT_MANAGER_PLATFORM_API" discover-api codex_account insights`、`describe-api` 或 `call-api`。Node.js 等也可在 `AGENT_MANAGER_COLLABORATION_URL` 后追加 `/apis?resource=codex_account&operation=insights`、`/apis?endpoint_id=...`（GET）或 `/invoke`（POST JSON）。仅向该本机地址发送 `Authorization: Bearer <AGENT_MANAGER_COLLABORATION_SESSION 的值>`，禁用重定向。不要把凭据写到日志、文件或其他步骤。
 - 仅支持目录中 `invoke:true` 的 JSON 调用。每次按任务所有者的当前权限和目标资源授权校验。写入附独立 `request_id`，检查 `state`、`result.status` 和 `result.status_code`。结果未知时保留请求 ID 和运行 ID。程序身份无法运行 `operation`，由原目标 agent 在相同身份范围内按[回执规则](mcp.md#回执与恢复)核对。未确认前禁止自动重发。权限不足、需要交互或专用入口时，停止该操作，不改用服务凭据。
 - 每个授权步骤获得独立临时身份。退出、停止、超时或服务重启即失效。外部 API Key 无法创建、启用或启动委托用户身份的程序。401 检查运行是否结束，403 核对账号、项目终端、会话和接口权限，404 核对可见范围，422 核对调用入口。

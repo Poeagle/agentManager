@@ -140,7 +140,7 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live','move'
       try{db.prepare("UPDATE sessions SET mode='terminal' WHERE id=?").run(sessionId);}
       finally{db.close();}
     }
-    await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true'}}});
+    await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light',app_font_size:'16',app_font_family:''}}});
     await page.request.put('/api/user-state/app',{data:{value:{
       projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:'project-'+project.id,
     }}});

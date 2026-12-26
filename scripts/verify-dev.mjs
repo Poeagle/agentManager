@@ -47,6 +47,15 @@ async function verify() {
     const help = endpoint?.request?.program?.description ?? endpoint?.description;
     if (endpoint?.endpoint_id !== id || !help?.includes('platform_api')) throw new Error(id + ' 缺少 platform_api');
   }
+  const pause = await request('/api/agent-docs/apis?resource=scheduled_task&operation=pause');
+  const endpoint = pause.endpoints?.[0];
+  if (pause.catalog_version !== expected || pause.endpoints?.length !== 1 || pause.next_offset != null ||
+      endpoint?.endpoint_id !== 'PATCH /api/scheduled-tasks/:id' || !endpoint.invoke ||
+      endpoint.call?.request_id_required !== true || endpoint.call.path_params?.length !== 1 ||
+      endpoint.call.path_params[0] !== 'id' || endpoint.call.body?.enabled !== false) {
+    throw new Error('scheduled_task.pause 未唯一匹配暂停操作或参数错误');
+  }
+  console.log('scheduled_task.pause 唯一匹配，路径、写入要求和 enabled=false 均正确');
   console.log('目录 ' + expected + ' 定时任务创建和更新均声明 platform_api');
 }
 

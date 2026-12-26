@@ -1,6 +1,6 @@
 # 个人与共享知识
 
-记忆正文、标题和搜索索引在磁盘加密。读取可见记忆请使用 `memory.search` 和 `memory.read`，平台按现有作用域鉴权与解密。
+平台自动发现已发布的记忆标题。读取梦境设置时省略 `dream_command` 和 `base_revision`，变更时同时提供两者。记忆正文、标题和搜索索引在磁盘加密。读取可见记忆请使用 `memory.search` 和 `memory.read`，平台按现有作用域鉴权与解密。
 
 记忆和 Skill 使用相同的作用域。个人作用域的所有者由服务端按当前登录的 Agents 用户识别。
 
@@ -44,8 +44,8 @@ python3 scripts/platform_api.py read-knowledge project memory "$item_id"
 python3 scripts/platform_api.py find-knowledge "表格 列宽" --kind skill --limit 3
 python3 scripts/platform_api.py read-knowledge project skill ui-table-layout
 python3 scripts/platform_api.py find-knowledge "窄屏" --scope project --kind memory
-python3 scripts/platform_api.py find-knowledge --project-id "$project_id" --kind memory
-python3 scripts/platform_api.py read-knowledge project memory "$item_id" --project-id "$project_id"
+python3 scripts/platform_api.py find-knowledge --project-id="$project_id" --kind memory
+python3 scripts/platform_api.py read-knowledge project memory "$item_id" --project-id="$project_id"
 ```
 
 共享 Skill 也出现在当前 agent 的 Skills 目录中。可用 `platform_skills.py read project <id>` 或 `read platform <id>` 读取。查询指定项目的 Skill 文件时对 `files project <id>` 或 `read project <id>` 加 `--project-id`。

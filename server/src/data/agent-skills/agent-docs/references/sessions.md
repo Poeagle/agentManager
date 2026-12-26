@@ -12,9 +12,9 @@
 | 一键关闭并永久删除 | 用户在 Dashboard 点击 agent 的「关闭并永久删除」。浏览器使用 `DELETE /api/sessions/:id/record?close_tab=true`，HTTP 202 表示后台受理。这个查询选项需要浏览器登录。Agent 清理由 `delete-tab` 管理。 |
 | 停止当前执行并等待确认 | 调用 `POST /api/sessions/:id/conversation/stop`，传 `{"turn_id":"轮次 ID","expected_native_id":"原生会话 ID","wait_for_idle":true}`。收到 HTTP 200 和 `status: "idle"` 后再执行用户要求的切换或压缩。HTTP 409 或 503 时重新核对会话。停止直属子 agent 仍用 `stop-child-turn`。 |
 | 查看项目会话用量 | 调用 GET /api/sessions，传递 query 中的 project_id、view: "summary" 和 include_usage: "1"。每条可见记录的 recorded_usage 汇总当前及保留的历史原生绑定，排除继承的重复请求，提供累计 Token、预计费用、模型请求数和工具调用数。多币种费用通过 costs 分别返回。没有用量时返回 null。 |
-| 查询模型资料更新时间 | 用 `platform_api.search` 搜索「模型资料」，调用 `GET /api/agent-management/model-catalog`，无需参数，需设置读取权限。按 `models[].model` 查找条目，例如 `gpt-6.2-sol`。`updated_at` 是平台记录的最近资料变更时间（ISO 8601 UTC），缺失表示未知。`release_date` 为发布日期。 |
+| 查询模型资料更新时间 | 用 `platform_api.discover` 查 `agent_config.catalog`，调用 `GET /api/agent-management/model-catalog`，无需参数，需设置读取权限。按 `models[].model` 查找条目，例如 `gpt-6.2-sol`。`updated_at` 是平台记录的最近资料变更时间（ISO 8601 UTC），缺失表示未知。`release_date` 为发布日期。 |
 | 读取切号模型 | `GET /api/sessions/:id/environments/:environment/models` 读取目标账号的后台模型快照，含 `default_model`、`checked_at` 和 `state`。当 `state` 为 `pending` 时等待下一轮采集。Claude 返回已配置的模型目录。用 `GET /api/claude/environments` 查询本人有权使用的 Provider，原生条目标识为 `anthropic`。模型读取、预检和切换均检查目标权限，拒绝时返回 403。 |
-| 查看会话上下文和启动提示词 | `platform_api.call` 调用 `GET /api/sessions/:id/conversation`，传 `path_params: {"id":"<agent ID>"}` 和 `query: {"include_context":"true","include_runtime":"false"}`。读取首页 `startup_context`，按 `sequence` 核对各段 `text` 原文。带 `startup_kind` 的记录按类型识别，`system` 为原生基础指令，`project_rules` 为项目规则。其余原生类型包括 `environment`、`model`、`agents`、`skills`、`workspace` 和 `date`。缺少该字段时按原有标签识别。仅展示已留存的内容。`managed_knowledge_context` 是当前目录快照。无权访问返回 404。 |
+| 查看会话上下文和启动提示词 | `platform_api.call` 调用 `GET /api/sessions/:id/conversation`，传 `path_params: {"id":"<agent ID>"}` 和 `query: {"include_context":true,"include_runtime":false}`。读取首页 `startup_context`，按 `sequence` 核对各段 `text` 原文。带 `startup_kind` 的记录按类型识别，`system` 为原生基础指令，`project_rules` 为项目规则。其余原生类型包括 `environment`、`model`、`agents`、`skills`、`workspace` 和 `date`。缺少该字段时按原有标签识别。仅展示已留存的内容。`managed_knowledge_context` 是当前目录快照。无权访问返回 404。 |
 | 追溯后续注入记录 | 需要历史更新时沿用上述路径参数，逐页传 `query: {"context_before":"<返回的游标>"}` 直到游标消失。合并各页 `startup_context`，按 `id` 去重、按 `sequence` 排序。增量消息可携带 `injected_context`。409 时重新读取首页。 |
 | 查看压缩前后的上下文窗口占用率 | 调用 `GET /api/sessions/:id/conversation`，按消息读取 `compaction.before_tokens`、`after_tokens` 和可选的 `before_window`、`after_window`。例：压缩前 75,000 Token，窗口 100,000，占用 75%。浏览器归档的 compact 行保留同名字段。未知窗口不估算，本段合计不参与计算。 |
 | 向上翻阅新开和简要压缩前的对话 | 所有者在 Projects 或 Channels 的对话中上翻。回答末尾按 final 行的 statistics.conclusion 显示当轮用量。例如 requests 为 3 时显示 3 rounds。缺失时不借用分隔线的本段合计。分隔线的 kind 包括 new、brief、compact 和类型未知的 switch，可显示 duration_ms 和 usage。原生压缩在会话消息的 compaction 里提供同类字段。优先使用原生上下文读数，缺失时以前一请求总量和下一请求输入量作为参考。悬停或轻触分隔线查看本段明细。上一个分界后已记录的请求按 requests、tool_calls、total_tokens 和 tokens 分类统计，complete 为 false 时只覆盖部分数据。例如缓存率为 tokens.cached_input_tokens 除以 tokens.input_tokens。按单位查看 costs[].breakdown，input 为未命中输入，cache 为命中输入，output 已含 reasoning。estimated_quota_percent 是按费用分摊的周额度估算。缺失值保持未知。网页专用的 `GET /api/sessions/:id/conversation/archive` 用 `expected_native_id` 校验绑定，沿用响应的 `before` 继续向前翻页。agent 用 [history](memory.md) 查询自己的归档。 |
@@ -34,7 +34,7 @@
 
 ## 上下文占用
 
-搜索「上下文占用」，用 `platform_api.call` 调用 `GET /api/sessions/:id/controls`，传 `path_params: {"id":"<agent ID>"}`。用 `usage.last.total_tokens` 除以 `usage.window`，例如 43,340 / 1,000,000 约为 4.3%。缺少任一读数时占用未知。Claude 优先使用 Provider 显式窗口，再读取所选模型容量。浏览器按 `native_id` 接收对话实时流的 `usage` 帧。
+查 `session.controls`，用 `platform_api.call` 调用 `GET /api/sessions/:id/controls`，传 `path_params: {"id":"<agent ID>"}`。用 `usage.last.total_tokens` 除以 `usage.window`，例如 43,340 / 1,000,000 约为 4.3%。缺少任一读数时占用未知。Claude 优先使用 Provider 显式窗口，再读取所选模型容量。浏览器按 `native_id` 接收对话实时流的 `usage` 帧。
 
 ## 批量删除会话记录
 
@@ -44,7 +44,7 @@
 
 ## 原生子会话
 
-在接口目录搜索「查看 Claude 原生子 Agent」或「查看 Codex 原生子 Agent」。有 Agent API 读取权及父会话与环境访问权时，`GET /api/sessions/:id/native-children` 返回最多 100 个子会话。将返回的 `id` 作为同一接口的 `child_id` 查询参数可读取最多 12 条近期助理回复。Claude 本地子会话文件超过 16 MiB 或 SDK 历史超过 4096 条时预览返回 503。状态 `unknown` 表示原生记录无法确认状态。切换绑定后重新读取列表。对话页面通过实时流处理当前提问及重试状态，「会话上下文 → 平台 → 平台 Skills」显示启动时记录的 Skill 目录。
+在接口目录查 `session.native_children`。有 Agent API 读取权及父会话与环境访问权时，`GET /api/sessions/:id/native-children` 返回最多 100 个子会话。将返回的 `id` 作为同一接口的 `child_id` 查询参数可读取最多 12 条近期助理回复。Claude 本地子会话文件超过 16 MiB 或 SDK 历史超过 4096 条时预览返回 503。状态 `unknown` 表示原生记录无法确认状态。切换绑定后重新读取列表。对话页面通过实时流处理当前提问及重试状态，「会话上下文 → 平台 → 平台 Skills」显示启动时记录的 Skill 目录。
 
 ## 恢复已绑定的原生会话
 

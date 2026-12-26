@@ -8,13 +8,13 @@ MCP 按 Agent 需要完成的任务开放操作，例如查 agent 进展或读�
 
 启动路由与插件纳入同一注册覆盖测试。版本检查和更新命令仅提供读取，服务重启与本机网络信息保留在网页，公开搜索、详情和调用均排除这两条路由。其他内部协议可按 ID 查看边界，不能通过目录调用。渠道目录与受管 agent 使用相同的实时功能权限上限。
 
-项目待办按创建时间及行号倒序，用上一页的 `next_before` 续读。仅在当前可见项目及筛选范围内解析锚点，失效返回 409。定时任务在 Agent 通用调用中默认分页摘要，直接 HTTP 兼容全量，详见[运行结果](../server/src/data/agent-skills/agent-docs/references/run-results.md)。两种列表先按任务所有者与当前项目授权筛选，再分页，渠道任务按本人归属保留。撤权后按项目过滤与查询运行记录返回 404。批量完整结果按大小共享 10,500 字节，回执外壳另计，按输入顺序返回。缩略项只对读取操作单独重查，写入先查原回执。
+项目待办按创建时间及行号倒序，用上一页的 `next_before` 续读。仅在当前可见项目及筛选范围内解析锚点，失效返回 409。定时任务和运行记录默认返回分页摘要，完整视图显式指定 `view=full`，详见[运行结果](../server/src/data/agent-skills/agent-docs/references/run-results.md)。两种列表先按任务所有者与当前项目授权筛选，再分页，渠道任务按本人归属保留。撤权后按项目过滤与查询运行记录返回 404。批量完整结果按大小共享 10,500 字节，回执外壳另计，按输入顺序返回。缩略项只对读取操作单独重查，写入先查原回执。
 
 ## 工具参数与回执
 
-受管 MCP 和渠道使用同一套工具说明。工具以 `action` 选择操作，每个动作的必填字段和可用字段在同一处定义，用于生成公开参数说明并校验 MCP、渠道与批量调用。字段说明标注 ID 的来源和取值条件。动作分发复用路由的业务参数校验。工具参数校验失败时返回结构化的 `fields`。具体业务接口的 400 可能只有 `error`。通用读请求只传路径和查询参数，结果在 `data`。写请求带独立 `request_id`，按 `result.status` 核对，创建待办成功后取 `result.data.task.id`。Skill 入口按用户任务索引动作，参考文件保存完整示例，Python 备用客户端复用同一个请求契约。
+受管 MCP 和渠道使用同一套工具说明。工具以 `action` 选择操作，每个动作的必填字段和可用字段在同一处定义，用于生成公开参数说明并校验 MCP、渠道与批量调用。字段说明标注 ID 的来源和取值条件。带批次或 `direct_reply=true` 创建 agent 必须提供首条消息，带这两项之一派工必须使用 `intent=task`。切换环境的模型和推理强度成对传入。反馈线索与完整记录使用互斥字段。动作分发复用路由的业务参数校验。工具参数校验失败时返回结构化的 `fields`。具体业务接口的 400 可能只有 `error`。通用读请求只传路径和查询参数，结果在 `data`。写请求带独立 `request_id`，按 `result.status` 核对，创建待办成功后取 `result.data.task.id`。Skill 入口按用户任务索引动作，参考文件保存完整示例，Python 备用客户端复用同一个请求契约。
 
-常用平台工具直接声明，包括 `feedback`。归档和定时任务可用 `platform_api.describe_tool` 读取动作定义，再用 `invoke_tool` 传原工具名和参数。旧会话可经同一入口调用反馈。渠道需要源 agent 时把 `context_tab_id` 放在外层。独立调用、按需调用和批量调用共用动作校验和业务权限。 [调用示例](../server/src/data/agent-skills/agent-docs/references/mcp.md#按需加载工具)
+常用平台工具直接声明，包括 `feedback`。归档和定时任务可用 `platform_api.describe_tool` 读取动作定义，再用 `invoke_tool` 传原工具名和参数。渠道需要源 agent 时把 `context_tab_id` 放在外层。独立调用、按需调用和批量调用共用动作校验和业务权限。 [调用示例](../server/src/data/agent-skills/agent-docs/references/mcp.md#按需加载工具)
 
 | 场景 | 调用约定 |
 |---|---|
@@ -83,7 +83,7 @@ Dashboard 一键永久关闭 agent 时，服务端在受理请求时删除其目
 
 ## Agent 改进反馈
 
-`feedback` 通过 MCP `tools/list` 和平台 AI 的函数工具表公开，并兼容 `platform_api.invoke_tool`。`record` 提交 `happened`、`impact`、`evidence`。主动反馈前先补齐并复核交付，再依据[反馈触发条件](../server/src/data/agent-skills/agent-docs/references/agent-feedback.md#任务结束前主动反思)判断是否有可复用改进的证据。未传 `request_id` 时用来源和三项正文生成可重试的键。完整 `entry` 仍可用 `request_id` 创建，或用 `record_id` 和 `base_revision` 补充本人可访问的记录。
+`feedback` 通过 MCP `tools/list` 和平台 AI 的函数工具表公开。`record` 提交 `happened`、`impact`、`evidence`。主动反馈前先补齐并复核交付，再依据[反馈触发条件](../server/src/data/agent-skills/agent-docs/references/agent-feedback.md#任务结束前主动反思)判断是否有可复用改进的证据。未传 `request_id` 时用来源和三项正文生成可重试的键。完整 `entry` 仍可用 `request_id` 创建，或用 `record_id` 和 `base_revision` 补充本人可访问的记录。
 
 用户请求或用户配置的定时任务决定查询范围、处理动作和交付要求。`feedback.list` 默认按创建时间筛选，传 `time_field: "updated_at"` 可按最近变更时间筛选并分页。`feedback.read` 读取正文与版本，`feedback.record` 可补充复验证据。用户授权清理时，使用本人记录的当前版本调用 `feedback.delete`。参见[反馈操作](../server/src/data/agent-skills/agent-docs/references/agent-feedback.md)。
 
@@ -92,7 +92,7 @@ Dashboard 一键永久关闭 agent 时，服务端在受理请求时删除其目
 
 ## 按人分享个人会话
 
-搜索「分享有个人记忆的 agent」。当 `GET /api/sessions/:id/access` 返回 `requires_review=true` 时，创建者确认摘录后，通过 `PUT /api/sessions/:id/access/:userId` 提交 `level` 和 `shared_history`。接收者用自己的账号访问返回的 `shared_session_id`，读取正文或在具备写权限时提交 `initial_input` 启动独立对话。平台工具按接收者、独立 agent 和当前授权复核身份。降为只读后工具授权失效，撤销后独立对话进入清理队列。[操作示例](../server/src/data/agent-skills/agent-docs/references/access.md#分层权限与分享)
+查 `agent.access` 与 `agent.grant`。当 `GET /api/sessions/:id/access` 返回 `requires_review=true` 时，创建者确认摘录后，通过 `PUT /api/sessions/:id/access/:userId` 提交 `level` 和 `shared_history`。接收者用自己的账号访问返回的 `shared_session_id`，读取正文或在具备写权限时提交 `initial_input` 启动独立对话。平台工具按接收者、独立 agent 和当前授权复核身份。降为只读后工具授权失效，撤销后独立对话进入清理队列。[操作示例](../server/src/data/agent-skills/agent-docs/references/access.md#分层权限与分享)
 
 ## agent 共享链接
 
@@ -122,7 +122,7 @@ agent 创建者和管理员可在其现有权限范围内管理链接。工具�
 | 入口 | 使用方式 |
 |---|---|
 | 专用 MCP 工具 | agent、历史、记忆、项目和定时任务直接使用对应动作，保留原有回执及状态检查。 |
-| `platform_api` 或 `platform_api.py call-api` | 调用已知 JSON 接口用一次请求。未知入口先搜索，再按需读取一条详情。通用写入提供原请求 ID 对应的回执。 |
+| `platform_api` 或 `platform_api.py call-api` | 调用已知 JSON 接口用一次请求。未知入口先查资源和动作。通用写入提供原请求 ID 对应的回执。 |
 | `call-transport` 或 `call-socket` | 文件和事件流直接走网页使用的 HTTP 或 WebSocket 协议。敏感 HTTP 结果由客户端写入私有文件。 |
 | 用户交互与运行时事件 | 目录记录初次设置、网页登录与退出以及运行时签名回调各自的入口。 |
 
@@ -140,7 +140,7 @@ flowchart LR
     availability -->|否| skill[agent-docs]
     skill --> known{已知接口与参数}
     known -->|是| invokeApi
-    known -->|否| search[按任务意图搜索]
+    known -->|否| search[按资源与动作发现]
     search --> catalog
     catalog --> detail[少量候选与单个接口详情]
     detail --> skill
@@ -150,7 +150,7 @@ flowchart LR
     authorize --> handler[现有路由处理器]
 ```
 
-复用 Fastify 的路由登记，把当前仅供平台 AI 使用的路由清单演进为共享目录。每个实际注册的 API 都有目录归属。框架派生的 `HEAD`、`OPTIONS` 与内部回调也应按明确规则归类。接口标识采用现有 `METHOD /api/path` 形式，WebSocket 按对应协议区分。接口详情复用路由定义里的参数、响应和错误信息，为用户操作补充简短的中英文意图关键词、权限条件及调用方式。
+平台 AI 与受管 agent 共用 Fastify 路由登记和操作目录。每个实际注册的 API 都有目录归属。框架派生的 `HEAD`、`OPTIONS` 与内部回调也应按明确规则归类。接口标识采用现有 `METHOD /api/path` 形式，WebSocket 按对应协议区分。接口详情复用路由定义里的参数、响应和错误信息，为用户操作补充简短的中英文意图关键词、权限条件及调用方式。
 
 目录合并外部 Agent API 契约与网页操作元数据，只提供 Fastify 已注册的接口。外部 API Key、平台 AI 和受管 agent 沿用各自的认证及调用入口。Skill 维护调用方式、参数示例与专用工作流。路由覆盖测试同时检测漏登记和旧登记。
 
@@ -168,10 +168,17 @@ flowchart LR
 | 步骤 | 调用与返回 |
 |---|---|
 | 已知接口或专用命令 | 接口 ID 精确匹配。已知调用契约时直接执行，凭授权和契约校验取得结果。 |
-| 按意图查找 | 用动作、对象及必要的项目或功能范围形成短查询，例如「查看定时任务最近运行记录」。默认返回最多 5 条，仅包含接口 ID、用途与调用方式。 |
-| 选择并执行 | 只读取选中接口的完整契约，再传入业务参数。结果太接近时补一个动作或范围条件。未知接口、无可用实现和授权失败各自返回明确结果。 |
+| 浏览资源 | `platform_api.discover` 留空列可见资源。只给 `resource` 列动作摘要。按权限和 method 过滤后分页，默认 5 项，最多 10 项。 |
+| 精确定位 | 同时给 `resource` 和 `operation` 取唯一契约。无匹配时返回空列表。已知接口 ID 可用 `describe`。 |
+| 辅助查找 | `search` 只按词检索，默认 GET。显式传 `method` 可检索其他方法。执行前核对动作与调用边界。 |
 
-`agent-docs` 启动时将 API 契约和平台目录中已注册的定义建成进程内索引，使用接口 ID、路径片段、功能域、描述和中英文关键词。精确接口 ID 优先。自然语言先去除被否定的动作，明确只读时只保留 GET，再结合对象、关键词和动作排序。搜索仅推荐接口，不授权执行。运行期查询使用索引，按当前角色授权返回简短摘要，无需读取完整目录。
+### 4.0 能力注册与调用
+
+agent 负责理解自然语言。服务端只对结构化标识做精确匹配。每个业务动作在实际注册路由中唯一，允许一个接口承载多个动作。定义放在 `getAgentApiContract`、`platformApiExtras` 或 `dashboardOperations`。扩展已有契约的行用 null 复用原操作。索引缓存静态定义，每次按当前身份过滤。注册测试双向检查实际路由和可见动作。
+
+`GET /api/agent-docs/apis?resource=scheduled_task&operation=pause` 返回 `PATCH /api/scheduled-tasks/:id` 以及 `call.path_params`、`call.request_id_required` 和 `call.body.enabled=false`。恢复调度用 resume，终止运行用 stop。通用调用的 query 可以传字符串、数字和布尔值。服务端按 HTTP 文本格式传递。直接查详情和精确发现共用定义，通用调用仍逐次校验权限、目标和回执。
+
+渠道和受管 agent 共用 `platform_api`。动作契约同时声明读写行为，渠道并发调度和中断恢复据此避免重放写入。快捷项目查询使用 `projects.list`，返回名称、ID 和名称筛选前的可访问项目总数，详情通过 `projects.read` 读取。旧渠道目录和独立请求分派已移除，反馈统一用 `feedback`。账号额度读 `GET /api/agent-quota/:agent`。项目定时列表按 offset 分页，运行记录只用 before 游标。手动回执与列表统一用 id、session_id。详见[调用示例](../server/src/data/agent-skills/agent-docs/references/api.md)。
 
 查询和详情返回目录版本。当前任务可复用已读的定义，在版本变化或接口失效时只重查相关条目。权限决策在请求时重新检查。已知操作和参数时直接调用。需要发现接口时，预算为一次搜索、至多一次详情读取，再执行任务所需的业务调用。多步任务先复用已有的项目、任务和 agent ID，再查缺少的资源。业务响应沿用已有分页、游标或专用协议。
 
@@ -184,7 +191,7 @@ flowchart LR
 
 ## 回执与本人验收
 
-`scheduled_tasks.runs` 兼容默认最近 50 条，状态核对推荐 `view=summary`，默认 10 条。列表用 `limit` 选择 1–50 条。手动运行从回执取 `result.run.runId`，运行列表以 `runs[].id` 作为 `run_id` 查询完整证据，同一任务沿 `next_before` 传入 `before`。不得混用运行 ID 或偏移量。旧游标失效时返回 409。协作启动恢复从操作和逐目标投递回执恢复状态。中断操作标为 settled 和 interrupted，不能确定的目标保留 unknown，不重放。
+`scheduled_tasks.runs` 默认返回最近 10 条摘要，指定 `view=full` 默认 50 条。列表用 `limit` 选择 1–50 条。手动运行从回执取 `result.run.id`，运行列表以 `runs[].id` 作为 `run_id` 查询完整证据，同一任务沿 `next_before` 传入 `before`。不得混用运行 ID 或偏移量。旧游标失效时返回 409。协作启动恢复从操作和逐目标投递回执恢复状态。中断操作标为 settled 和 interrupted，不能确定的目标保留 unknown，不重放。
 
 收件箱正文有效期为 7 天，写入和重启时清除过期正文。任务及结果的关联最长 90 天，关闭删除 agent 或撤权可能使记录提前不可访问。网页专用 `GET /api/notifications/tracking/:id` 对双方复核所有权与读取权限，显示最近 50 项委派和 50 条当前 agent 的运行。本人可用同路径 POST，传 task_id 和 result_id 幂等验收。拒绝代验、错配及失效关联。验收记录与原投递状态分开保存。
 

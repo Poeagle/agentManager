@@ -26,7 +26,13 @@ def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("capabilities")
-    search = commands.add_parser("search-api", help="Find documented APIs by keyword")
+    discover = commands.add_parser("discover-api", help="Browse resources or select an exact operation")
+    discover.add_argument("resource", nargs="?")
+    discover.add_argument("operation", nargs="?")
+    discover.add_argument("--offset", type=int)
+    discover.add_argument("--limit", type=int, choices=range(1, 11), default=5)
+    discover.add_argument("--method", type=str.upper, choices=["GET", "POST", "PUT", "PATCH", "DELETE", "WS"])
+    search = commands.add_parser("search-api", help="Find APIs by keyword (defaults to GET)")
     search.add_argument("query")
     search.add_argument("--method", type=str.upper, choices=["GET", "POST", "PUT", "PATCH", "DELETE", "WS"])
     search.add_argument("--limit", type=int, choices=range(1, 11), default=5)
@@ -45,7 +51,7 @@ def parse_args():
         tasks = commands.add_parser(command, description=(
             'Use --view summary --limit 5 -- "$task_id" for status. Continue with --before="$cursor". '
             'For detail use --run-id="$run_id" -- "$task_id" without list options. '
-            'IDs may start with a hyphen. Use result.run.runId from run or runs[].id from the list.'
+            'IDs may start with a hyphen. Use result.run.id from run or runs[].id from the list.'
             if command == "scheduled-task-runs" else 'Pass -- "$task_id" for IDs that may start with a hyphen.'))
         tasks.add_argument("task_id")
         if command == "scheduled-task-runs":
@@ -215,6 +221,10 @@ def make_request(args):
     query = {}
     if command == "capabilities":
         route = "/capabilities"
+    elif command == "discover-api":
+        route = "/apis"
+        query = {key: getattr(args, key) for key in ("resource", "operation", "method", "limit", "offset")
+                 if getattr(args, key) is not None}
     elif command == "search-api":
         route = "/apis"
         query = {"q": args.query, "limit": args.limit}
@@ -568,8 +578,8 @@ def main():
     body = None
     try:
         base, token = platform_connection()
-        if token.startswith("sp1.") and args.command not in ("search-api", "describe-api", "call-api"):
-            raise ValueError("定时程序只支持 search-api、describe-api 和 call-api")
+        if token.startswith("sp1.") and args.command not in ("discover-api", "search-api", "describe-api", "call-api"):
+            raise ValueError("定时程序只支持 discover-api、search-api、describe-api 和 call-api")
         if args.command in ("call-transport", "call-socket"):
             return call_transport(args, base, token)
         route, query, body = make_request(args)

@@ -23,6 +23,22 @@ export function inputErrorFields(error: z.ZodError): string[] {
 }
 const retainedChildren = z.array(tabId).max(LIMITS.retained_children).optional();
 const message = z.string().trim().min(1).max(LIMITS.message_bytes).refine(text => Buffer.byteLength(text) <= LIMITS.message_bytes);
+const absent = z.never().optional();
+export const batchCreation = z.union([
+  z.looseObject({batch_id:absent,direct_reply:z.literal(false).optional()}),
+  z.looseObject({initial_message:z.string()}),
+]);
+export const dispatchIntent = z.union([
+  z.looseObject({intent:z.literal('task')}),
+  z.looseObject({batch_id:absent,direct_reply:z.literal(false).optional(),intent:z.enum(['progress','result','note']).optional()}),
+]);
+export const environmentSelection = z.union([
+  z.looseObject({model:absent,effort:absent,provider:absent}),
+  z.looseObject({model:z.string(),effort:z.string()}),
+]);
+export const missingEnvironmentFields = (input:Record<string,unknown>) =>
+  ['model','effort'].filter(key => input[key] === undefined);
+
 const create = z.object({
   request_id: tabId,
   project_id:tabId.optional(),
@@ -38,7 +54,7 @@ const create = z.object({
   direct_reply: z.boolean().optional(),
   retain_child_tab_ids: retainedChildren,
   batch_id: tabId.optional(),
-}).strict().refine(input => !(input.batch_id || input.direct_reply) || !!input.initial_message, {path:['initial_message']});
+}).strict().refine(input => batchCreation.safeParse(input).success, {path:['initial_message']});
 const updateTabControls = z.object({
   request_id: tabId,
   execution: executionSettingsPatch,
@@ -52,10 +68,10 @@ const switchTabEnvironment = z.strictObject({
   effort: z.string().max(30).optional(),
   provider: z.string().min(1).max(160).optional(),
 }).superRefine((input, context) => {
-  if (input.model === undefined && (input.effort !== undefined || input.provider !== undefined))
-    context.addIssue({ code: 'custom', path: ['model'], message: 'Provide model and effort together.' });
-  if (input.effort === undefined && (input.model !== undefined || input.provider !== undefined))
-    context.addIssue({ code: 'custom', path: ['effort'], message: 'Provide model and effort together.' });
+  if (!environmentSelection.safeParse(input).success) {
+    for (const field of missingEnvironmentFields(input))
+      context.addIssue({code:'custom', path:[field], message:'Provide model and effort together.'});
+  }
 });
 const deleteTab = z.object({
   request_id: tabId,
@@ -80,10 +96,8 @@ const send = z.object({
   retain_child_tab_ids: retainedChildren,
 }).strict()
   .refine(input => !!input.target_tab_ids !== !!input.reply_to, {path:['target_tab_ids']})
-  .refine(input => !input.direct_reply || (!!input.target_tab_ids && input.intent === 'task'), {path:['direct_reply']})
   .refine(input => !input.after_current_turn || !!input.target_tab_ids, {path:['after_current_turn']})
-  .refine(input => !input.batch_id || (!!input.target_tab_ids && input.intent === 'task'), {path:['intent']})
-  .refine(input => input.intent !== 'blocker' || !!input.reply_to, {path:['intent']});
+  .refine(input => input.reply_to ? !input.batch_id && !input.direct_reply : dispatchIntent.safeParse(input).success, {path:['intent']});
 const batchTimeout = z.number().int().min(1).max(LIMITS.batch_timeout_max);
 const openBatch = z.object({
   request_id: tabId,
@@ -93,11 +107,23 @@ const sealBatch = z.object({ request_id: tabId }).strict();
 
 export const collaborationInputs = { channelUpdate, create, updateTabControls, switchTabEnvironment, deleteTab, stopChildTurn, send, openBatch, sealBatch, batchTimeout };
 
+export const apiMethod = z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'WS']);
+export const apiName = z.string().max(64).regex(/^[a-z][a-z0-9_]*$/);
+export const apiLimit = z.number().int().min(1).max(10);
+export const apiOffset = z.number().int().min(0).max(999999999);
+
+// Use the same selectors for input validation and published JSON Schema.
+export const discoverySelector = z.union([
+  z.looseObject({resource: apiName, operation: apiName.optional()}),
+  z.looseObject({resource: z.never().optional(), operation: z.never().optional()}),
+]);
+
 export const platformInvocation = z.strictObject({
   endpoint_id: z.string().min(1).max(160),
   request_id: tabId.optional(),
   path_params: z.record(z.string(), z.string().min(1).max(512)).optional(),
-  query: z.record(z.string(), z.string().max(4096)).optional(),
+  query: z.record(z.string(), z.union([z.string().max(4096), z.number(), z.boolean()]).transform(String))
+    .optional().describe('Query values may be strings, numbers or booleans. Arrays and objects are invalid.'),
   body: z.record(z.string(), z.unknown()).nullable().optional(),
 });
 
@@ -197,8 +223,12 @@ export const archiveSearchFields = {
   to_entry: archiveEntryNumber.optional(),
   limit: archivePageSize.optional(),
 };
+export const archiveSelector = z.union([
+  z.looseObject({regex:z.never().optional()}),
+  z.looseObject({query:z.string().regex(/^\s*$/).optional()}),
+]);
 export function archiveSearchConflict(query: z.infer<z.ZodObject<typeof archiveSearchFields>>) {
-  if (query.q && query.regex) return {error:'query 和 regex 只能提供一个', fields:['query','regex']};
+  if (!archiveSelector.safeParse({query:query.q,regex:query.regex}).success) return {error:'query 和 regex 只能提供一个', fields:['query','regex']};
   if (query.from && query.to && Date.parse(query.from) >= Date.parse(query.to)) return {error:'from 必须早于 to', fields:['from','to']};
   if (query.from_entry && query.to_entry && query.from_entry > query.to_entry)
     return {error:'from_entry 不能大于 to_entry', fields:['from_entry','to_entry']};
@@ -227,6 +257,5 @@ export const knowledgeWriteFields = {
   title: z.string().trim().min(1).max(120),
   description: z.string().trim().min(1).max(300),
   keywords: z.array(z.string().trim().min(1).max(80)).max(12),
-  startup: z.boolean(),
   content: z.string().trim().min(1).max(sharedKnowledgeMaxBodyBytes),
 };

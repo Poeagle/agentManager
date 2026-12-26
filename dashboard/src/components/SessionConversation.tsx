@@ -1438,7 +1438,9 @@ export function SessionConversation({
     boundary, afterTokens, currentMetadata, session.id, nativeId]);
   const channelMessages = holding?undefined:archive.current;
   const moreHistory = hasMore || (archiveEnabled && archive.query.hasNextPage);
-  const archiveAnchor = useRef<{node:HTMLElement;top:number} | null>(null);
+  type ReadingAnchor = {node:HTMLElement;top:number};
+  const archiveAnchor = useRef<ReadingAnchor | null>(null);
+  const pendingScroll = useRef<{transcript:ConversationSwitch['transcript']; anchor?:ReadingAnchor} | null>(null);
   // Archive pagination may remove rows above the viewport. While waiting,
   // anchor to a visible answer instead of remembering an absolute scrollTop.
   const rememberReadingPosition = useCallback(() => {
@@ -1459,6 +1461,9 @@ export function SessionConversation({
     const anchor = archiveAnchor.current;
     if (anchor && anchor.node.isConnected && list.current) {
       list.current.scrollTop += anchor.node.getBoundingClientRect().top - anchor.top;
+      // A queued upward gesture can load a second page immediately. Keep the
+      // original screen coordinate so rounding scrollTop cannot accumulate.
+      if (pendingScroll.current && !holding) pendingScroll.current.anchor = anchor;
     } else if (active && pinned.current && archive.items.length && list.current && !holding) {
       followBottom();
     }
@@ -1469,18 +1474,18 @@ export function SessionConversation({
   const loadingHistory = useRef(false);
   // A fast switch can finish before the new archive cursor arrives. Carry
   // one upward gesture across that gap, scoped to this exact transition.
-  const pendingScroll=useRef<ConversationSwitch['transcript']|null>(null);
   useLayoutEffect(()=>{
     if(!pendingScroll.current)return;
-    if(!active||pendingScroll.current!==switching?.transcript||archive.query.isError){
+    if(!active||pendingScroll.current.transcript!==switching?.transcript||archive.query.isError){
       pendingScroll.current=null;
       return;
     }
     if(holding)return;
+    const {anchor} = pendingScroll.current;
     pendingScroll.current=null;
-    if(switched&&moreHistory&&!hasMore)void loadOlder();
+    if(switched&&moreHistory&&!hasMore)void loadOlder(anchor);
   });
-  async function loadOlder() {
+  async function loadOlder(anchor?: ReadingAnchor) {
     if (loadingHistory.current) return;
     loadingHistory.current = true;
     setOlder(true);
@@ -1490,8 +1495,12 @@ export function SessionConversation({
       if (!hasMore) {
         // An automatic pending-state refresh must not swallow an upward scroll.
         if (!moreHistory || archive.query.isFetchingNextPage) return;
-        const node = list.current?.querySelector<HTMLElement>('[data-archive-item]');
-        if (node) archiveAnchor.current = {node,top:node.getBoundingClientRect().top};
+        if (anchor && list.current?.contains(anchor.node)) {
+          archiveAnchor.current = anchor;
+        } else {
+          const node = list.current?.querySelector<HTMLElement>('[data-archive-item]');
+          if (node) archiveAnchor.current = {node,top:node.getBoundingClientRect().top};
+        }
         const result = await archive.query.fetchNextPage();
         if (result.isError) archiveAnchor.current = null;
         return !result.isError;
@@ -2997,7 +3006,7 @@ export function SessionConversation({
             onWheel={event => {
               if(event.deltaY>0)pendingScroll.current=null;
               if(event.deltaY<0&&event.currentTarget.scrollTop<=48&&!firstGroup&&!older){
-                if(holding){pendingScroll.current=holding.transcript;pinned.current=false;}
+                if(holding){pendingScroll.current={transcript:holding.transcript};pinned.current=false;}
                 else if(moreHistory)void loadOlder();
               }
             }}
@@ -3005,7 +3014,7 @@ export function SessionConversation({
               if(list.current&&list.current.scrollTop>48)pendingScroll.current=null;
               if (list.current && list.current.scrollTop <= 48 && list.current.scrollHeight > list.current.clientHeight &&
                   !firstGroup && !older && !archive.query.isError && !messageFocus) {
-                if(holding)pendingScroll.current=holding.transcript;
+                if(holding)pendingScroll.current={transcript:holding.transcript};
                 else if(moreHistory)void loadOlder();
               }
               if (list.current) {

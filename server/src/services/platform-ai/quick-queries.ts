@@ -8,7 +8,7 @@ export function quickQuery(text:string):'projects'|'model'|null {
 const escape=(text:string)=>text.replace(/[\r\n]/g,' ').replace(/([\\`*_\[\]<>])/g,'\\$1');
 export function configuredModelReply(config:AiConfig){const sources={api:'外部兼容 API',codex:'服务器 Codex 客户端',claude:'服务器 Claude 客户端',command:'自定义 AI 适配器'};return `当前平台配置使用${sources[config.source?.kind||'api']}，模型为 **${escape(config.model||'客户端默认模型（未指定名称）')}**。`;}
 export function projectListReply(result:any):string|null {
- if(!Array.isArray(result?.projects)||typeof result.total!=='number'||result.error)return null;
- if(!result.total)return '当前没有可访问的项目。';
- return `当前可访问的项目共有 **${result.total}** 个${result.has_more?'（以下展示前 100 个）':''}：\n\n`+result.projects.map((project:any)=>`- ${escape(String(project.name))}`).join('\n');
+ if(!Array.isArray(result?.projects)||typeof result.accessible_count!=='number'||result.error)return null;
+ if(!result.accessible_count)return '当前没有可访问的项目。';
+ return `当前可访问的项目共有 **${result.accessible_count}** 个${result.next_offset !== null?'（以下展示前 '+result.projects.length+' 个）':''}：\n\n`+result.projects.map((project:any)=>`- ${escape(String(project.name))}`).join('\n');
 }

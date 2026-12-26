@@ -368,7 +368,7 @@ Codex 压缩记录中的 `replacement_history` 是模型后续使用的上下文
 
 ## Agent 协作 Skill
 
-平台在受管 Claude SDK 会话和通过 App Server 管理的 Codex 线程初始化时配置本机 MCP。Claude 在启动或恢复 SDK 查询时加载工具。Codex 在创建、新开和冷恢复时接收线程级配置。Codex App Server 0.177.4 默认让已加载线程继续使用现有 MCP 连接的工具清单。续轮、Web 服务热加载和原生 MCP 配置重载均可能保留旧声明。原线程自然卸载后，正常恢复同一个原生会话会重新发现工具。期间可用兼容调用提交反馈。平台外会话即便共用同一个 Codex App Server，也不会收到这份配置。六个 MCP 工具通过当前 agent 凭据复用现有 API 的授权和结果语义。查询可按各工具支持的参数选择可访问项目。写操作遵守相应项目和资源授权。具体动作见 [MCP 工具](../server/src/data/agent-skills/agent-docs/references/mcp.md)。
+平台在受管 Claude SDK 会话和通过 App Server 管理的 Codex 线程初始化时配置本机 MCP。Claude 在启动或恢复 SDK 查询时加载工具。Codex 在创建、新开和冷恢复时接收线程级配置。Codex App Server 0.177.4 默认让已加载线程继续使用现有 MCP 连接的工具清单。续轮、Web 服务热加载和原生 MCP 配置重载均可能保留旧声明。原线程自然卸载后，正常恢复同一个原生会话会重新发现工具。期间可用内置 Skill 的 Python 客户端。平台外会话即便共用同一个 Codex App Server，也不会收到这份配置。六个 MCP 工具通过当前 agent 凭据复用现有 API 的授权和结果语义。查询可按各工具支持的参数选择可访问项目。写操作遵守相应项目和资源授权。具体动作见 [MCP 工具](../server/src/data/agent-skills/agent-docs/references/mcp.md)。
 
 `launch.notifyPlatformKnowledge` 将平台鉴权后的条目变更送入原生会话。声明 `launch.knowledgeDelivery: 'idle'` 的适配器在执行中或连接状态未知时暂存变更，按条目合并，最多保留 32 条。收到空闲状态后重新核对会话绑定和权限再投递。Codex 使用此模式，在追加开发者消息前再次检查线程。如果新一轮已开始，改在后续输入前恢复目录。Claude 在下一条 SDK 输入附加待送变更。
 
@@ -395,7 +395,7 @@ platform-skills/
 
 各段按可见启动原文的 Unicode 字符数除以 3 向上取整，汇总成每组的 Token 估算值，占比以三组估算值之和为分母。沿用启动记录的去重规则，展示时补充的会话资料不计入用量。缺失的原生基础指令、完整工具定义和无记录的分组均不推算。分组、启动原文和复制均使用 `include_context=true` 首页返回的 `startup_context`，只展示首轮启动提示词。Claude 的 `history.file.startupContext` 从同一头部窗口读取首条用户消息前后写入的启动附件，在首次请求、助手回复、第二条输入或压缩边界截止。`prompt_snapshot.systemPrompt` 提供基础指令，平台追加块由已保存的启动前缀单独提供。其他附件按允许的类型读取渲染原文，指令文件限纯项目规则，工作区状态限 Git 状态。原生段用可选 `startup_kind` 标识，保留 `text` 原文供复制和计数。后续知识变更、目录刷新和环境更新可通过 `context_before` 单独追溯。旧会话以实际留存记录为准。
 
-平台指令包含「重要记录」「任务结束前主动反思」「工作要求」「平台操作」。有反馈写权限的 Agent 在交付前先补齐并复核遗漏。按[反馈触发条件](../server/src/data/agent-skills/agent-docs/references/agent-feedback.md#任务结束前主动反思)确认有可复用改进的证据后，通过独立 `feedback` 工具登记三项线索。既有受管会话在后续输入或恢复时接收更新，启动原文保留当时的指引。新建 MCP 连接可以发现独立工具，仍持有旧工具声明的会话可经 `platform_api.invoke_tool` 使用同一动作。渠道的平台 AI 在下一次模型请求中取得新提示和工具表。
+平台指令包含「重要记录」「任务结束前主动反思」「工作要求」「平台操作」。有反馈写权限的 Agent 在交付前先补齐并复核遗漏。按[反馈触发条件](../server/src/data/agent-skills/agent-docs/references/agent-feedback.md#任务结束前主动反思)确认有可复用改进的证据后，通过独立 `feedback` 工具登记三项线索。既有受管会话在后续输入或恢复时接收更新，启动原文保留当时的指引。新建 MCP 连接可以发现独立工具。渠道的平台 AI 在下一次模型请求中取得新提示和工具表。
 
 平台启动 agent 时从会话记录注入 `source_tab_id` 和 `project_id`，与 `agent-docs` 的 `capabilities` 返回值一致。用户说「这个 agent」时，Agent 用 `source_tab_id` 定位目标，例如将它填入已有 agent 定时任务的 `target_session_id`。新开和简要压缩在新原生会话中重新注入同一平台身份，重载从原 agent 记录恢复，原生压缩后的平台输入会补齐 Codex 的发现上下文。「会话上下文 → 平台」显示 agent 和项目 ID 及平台规则。共享资源和已注入的 Skills 清单在同一组内分段展示。新 agent 在首次发送前即可查看 ID。`agent-docs` 随平台 Skills 发现。API 调用仍由服务端按当前身份和权限校验。
 

@@ -80,7 +80,7 @@ type BodySnapshot = { revision:number; sealed:string; recipients?:string[] };
 type Item = { edits?:BodySnapshot[]; kind: KnowledgeKind; id: string; versions: Revision[]; marks?: ChangeMarks;
   beforeMerge?: { revision: number; content: string; recipients?: string[] } };
 type Change = { item_id: string; kind: KnowledgeKind; base_revision: number; reason: string } &
-  ({ operation: 'write' | 'merge'; preference_signal?: PreferenceSignal; merge_sources?: MergeSource[]; title: string; description: string; keywords: string[]; startup: boolean; content: string }
+  ({ operation: 'write' | 'merge'; preference_signal?: PreferenceSignal; merge_sources?: MergeSource[]; title: string; description: string; keywords: string[]; startup?: boolean; content: string }
   | { operation: 'archive' }
   | { operation: 'restore'; revision: number });
 type Observation = Pick<Change,'item_id'|'base_revision'|'reason'> & {
@@ -771,13 +771,13 @@ async function stageKnowledge(scope: KnowledgeScope, data: Catalog, stage: (chan
       throw new KnowledgeError(400, '正文超过限制，请将知识拆成可独立使用的条目');
     }
     summary = { title: input.title, description: input.description, keywords: input.keywords,
-      startup: input.kind === 'memory' && input.startup };
+      startup: input.kind === 'memory' && (input.startup ?? current?.startup ?? false) };
     if (!content.endsWith('\n')) content += '\n';
     const before = merging?.before ?? (current
       ? await readText(await bodyPath(scope, input.kind, input.item_id)) : '');
     if (item && current && !merging && !current.archived &&
         (before!==content || current.title!==input.title || current.description!==input.description ||
-        current.startup!==input.startup || JSON.stringify(current.keywords)!==JSON.stringify(input.keywords))) {
+        current.startup!==summary.startup || JSON.stringify(current.keywords)!==JSON.stringify(input.keywords))) {
       saveEdit(data,scope,item,current.revision,before);
     }
     preferenceFields = updatePreference(scope, input, source, item, current?.title === input.title &&

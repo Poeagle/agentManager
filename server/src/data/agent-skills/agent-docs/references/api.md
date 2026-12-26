@@ -1,20 +1,34 @@
 # 平台 API 调用
 
-按用户任务用 `platform_api.search` 传 `query_text`。用 `describe` 读取选中的 `endpoint_id`，核对 `invoke`、`transport` 和身份要求。通用写入后读回目标状态，配置有延迟时核对运行实例。
+优先使用专用工具。需要其他接口时，由 agent 判断用户授权的目标和动作，调用 `platform_api.discover`。只传要执行的动作。比如“不要删除，只暂停后续定时任务”选 `scheduled_task` 和 `pause`。停止当前程序选 `stop`，需要运行 ID。
 
 ## 查找和调用平台 API
 
-- `search-api "动作 对象"` 使用 `GET /apis?q=...`。可用 `--method GET` 等方法过滤，默认最多返回 5 条，`--limit` 可取 1 到 10。明确只查看时可加 `--method GET`，否定写入的词不作为检索目标。空结果时用更具体的对象名或接口路径词再查一次。
+```json
+{"action":"discover","resource":"scheduled_task","operation":"pause"}
+```
+
+1. 已知资源和动作时，一次取回 `endpoints[0]` 的完整契约。空数组表示当前身份或筛选下无匹配，不自动替换动作。只传 `resource` 时查看 `operations`。都省略时列出可见的 `resources`。默认每页 5 项，最多 10 项，`next_offset` 非空时作为 `offset` 续查。
+2. 仅 `invoke:true` 可用通用调用。按 `call.path_params` 填路径变量，用 `request` 和 `parameters` 核对参数。若有 `call.body`，按所选动作使用该值。例如暂停为 `{"enabled":false}`，恢复为 `{"enabled":true}`。写入用独立的 `request_id`。核对 `result.status` 和目标状态，暂停后读回 `enabled`。
+3. 例如查项目待办选 `project_task.list`，创建选 `project_task.create`。查看可用技能选 `skill.list`。资源未知时可以用 `search` 加 `query_text` 查关键词，默认只查 GET，其他方法显式传 `method`。搜索结果仅用于定位，再按目标动作查询。已知接口 ID 用 `describe`。
+
+```sh
+python3 scripts/platform_api.py discover-api
+python3 scripts/platform_api.py discover-api scheduled_task
+python3 scripts/platform_api.py discover-api scheduled_task pause
+python3 scripts/platform_api.py search-api "项目待办"
+```
+
 - `describe-api "METHOD /api/path"` 使用 `GET /apis?endpoint_id=...`，读取单个条目的契约。使用搜索结果中的 `endpoint_id`，例如 `GET /api/agent-docs/scheduled-tasks/:id/runs`。
 - 普通 JSON 接口返回 `transport: json` 和 `invoke: true`。优先用 MCP `platform_api.call`，也可用 `call-api`。文件、事件流以及敏感结果使用 [文件传输](files.md)，WebSocket 使用 [call-socket](socket.md)。
 - `tab` 对应 Skill 的专用命令，`public` 只需访问公开地址。`user` 需要用户在浏览器中操作。`internal` 是运行时上报或协议处理入口。
 - [Provider 协议、共享与授权](providers.md)包含 Grok 与 Gemini 订阅预览及本机代理边界。
-- 渠道与受管 agent 都用 `platform_api.search`、`describe`、`call`。查平台版本用 `GET /api/version-check`，可传 `channel` 为 stable、beta 或 canary。返回 `unavailable` 时无法确认最新版本。`GET /api/update-command` 只读命令文本。服务重启限管理员在网页操作，网络地址提示仅供设置页。
+- 渠道与受管 agent 共用 `platform_api.discover` 和 `call`。查平台版本用 `GET /api/version-check`，可传 `channel` 为 stable、beta 或 canary。返回 `unavailable` 时无法确认最新版本。`GET /api/update-command` 只读命令文本。服务重启限管理员在网页操作，网络地址提示仅供设置页。
 - 遇到 HTTP 400 或工具 `status_code:400` 先读 `error`。提供 `fields` 时按字段修正，部分业务接口只给错误文字。403 表示权限不足，404 表示当前身份找不到接口或资源，不据此推断其他人的资源是否存在。
 
 ### 用当前 agent 身份调用
 
-`call-api` 从标准输入接收 JSON 对象，不传 MCP 的 `action`。使用目录中的 `endpoint_id`，在 `path_params` 中填路径变量，查询值在 `query` 中用字符串表示，正文放在 `body`。读取返回 `data`。写入须提供独立的 `request_id`，超时先用 `operation` 查原回执，再核对目标。回执的 `responded` 表示接口已响应，按 `data` 的业务字段确认执行或排队状态。业务拒绝时读取 `result.status_code` 和 `result.error`，不能假定有 fields。以下命令读取项目详情。
+`call-api` 从标准输入接收 JSON 对象，不传 MCP 的 `action`。使用目录中的 `endpoint_id`，在 `path_params` 中填路径变量，`query` 接受字符串、数值和布尔值，正文放在 `body`。读取返回 `data`。写入须提供独立的 `request_id`，超时先用 `operation` 查原回执，再核对目标。回执的 `responded` 表示接口已响应，按 `data` 的业务字段确认执行或排队状态。业务拒绝时读取 `result.status_code` 和 `result.error`，不能假定有 fields。以下命令读取项目详情。
 
 ```sh
 python3 scripts/platform_api.py call-api <<'JSON'
@@ -42,7 +56,7 @@ JSON
 
 用 `GET /api/notifications` 和 `query.filter=unread` 核对本人未读。定时程序通知的 `source_id` 为 `program:<运行 ID>`。运行 ID 也可从 `GET /api/scheduled-tasks/program-results` 返回的 `messages[].id` 获取。对话只显示连续同一任务的最新卡片，接口仍逐次返回。
 
-页面在前台看到结果卡片时自动标记该组已完成的运行。需要按用户要求标记时，搜索「程序结果已读」，按实际看到的结果传入运行 ID。每个数组最多 200 个标识。使用当前原生绑定，只有尚未绑定的 agent 单独标记程序结果时才传 `native_id: null`。示例使用 `platform_api.call`。
+页面在前台看到结果卡片时自动标记该组已完成的运行。需要按用户要求标记时，查 `notification.read_visible`，按实际看到的结果传入运行 ID。每个数组最多 200 个标识。使用当前原生绑定，只有尚未绑定的 agent 单独标记程序结果时才传 `native_id: null`。示例使用 `platform_api.call`。
 
 ```json
 {"action":"call","endpoint_id":"POST /api/notifications/read-visible","request_id":"seen-runs-1","body":{"session_id":"agent ID","native_id":"当前原生 ID","message_ids":[],"question_ids":[],"program_run_ids":["运行 ID"]}}
@@ -52,7 +66,7 @@ JSON
 
 ## 项目任务
 
-用 `projects.list` 确认项目 ID。`GET /api/tasks` 按新到旧读待办，`limit` 取 1–50，默认 50。将返回的 `data.next_before` 传给下一页 `query.before`，保持筛选不变。末页省略游标。新插入的记录在刷新首页时读取。409 表示游标失效，从首页按 ID 去重。
+用 `projects.list` 查项目名称和 ID，`accessible_count` 是名称筛选前的可访问项目总数。项目说明通过 `projects.read` 获取。`GET /api/tasks` 按新到旧读待办，`limit` 取 1–50，默认 50。将返回的 `data.next_before` 传给下一页 `query.before`，保持筛选不变。末页省略游标。新插入的记录在刷新首页时读取。409 表示游标失效，从首页按 ID 去重。
 
 ```json
 {"action":"call","endpoint_id":"GET /api/tasks","query":{"limit":"5"}}

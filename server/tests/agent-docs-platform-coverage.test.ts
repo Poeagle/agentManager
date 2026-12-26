@@ -71,14 +71,14 @@ function invocation(payload: object) {
 it('finds live tool details through the authorized conversation socket', async () => {
   const endpoint_id = 'WS /api/sessions/:id/conversation/stream';
   const headers = {authorization:'Bearer '+memberToken};
-  const catalog = await app.inject({url:'/api/agent-docs/apis',query:{q:'查看工具调用详情'},headers});
+  const catalog = await app.inject({url:'/api/agent-docs/apis',query:{q:'查看工具调用详情',method:'WS'},headers});
   expect(catalog.json().endpoints[0]).toMatchObject({endpoint_id, transport:'socket'});
   const detail = await app.inject({url:'/api/agent-docs/apis',query:{endpoint_id},headers});
   expect(JSON.stringify(detail.json().endpoint)).toContain('arguments_preview');
-  const commands=await app.inject({url:'/api/agent-docs/apis',query:{q:'加载完整命令'},headers});
+  const commands=await app.inject({url:'/api/agent-docs/apis',query:{q:'加载完整命令',method:'WS'},headers});
   expect(commands.json().endpoints[0]).toMatchObject({endpoint_id,transport:'socket'});
   expect(JSON.stringify(detail.json().endpoint)).toContain('tool_command_result');
-  const hint=await app.inject({url:'/api/agent-docs/apis',query:{q:'新开预热'},headers});
+  const hint=await app.inject({url:'/api/agent-docs/apis',query:{q:'新开预热',method:'WS'},headers});
   expect(hint.json().endpoints[0]).toMatchObject({endpoint_id,transport:'socket'});
   expect(JSON.stringify(detail.json().endpoint)).toContain('fresh_interest');
   const url = base.replace(/^http/, 'ws') + '/api/sessions/tab/conversation/stream?protocol=2';
@@ -138,7 +138,7 @@ it('dispatches one authorized move under the agent owner and replays its receipt
   db.prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('caller','fixture','caller','running','session','claude',?)").run(owner.id);
   db.prepare("UPDATE sessions SET created_by_user_id=?,claude_session_id='source' WHERE id='tab'").run(owner.id);
   const token=agentDocsLaunch(getSession('caller')!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION;
-  const catalog=await app.inject({url:'/api/agent-docs/apis',query:{q:'跨项目移动 agent'},headers:{authorization:'Bearer '+token}});
+  const catalog=await app.inject({url:'/api/agent-docs/apis',query:{q:'跨项目移动 agent',method:'POST'},headers:{authorization:'Bearer '+token}});
   expect(catalog.json().endpoints[0]).toMatchObject({endpoint_id:'POST /api/sessions/:id/move-project',invoke:true});
   const invoke=()=>app.inject({method:'POST',url:'/api/agent-docs/invoke',headers:{authorization:'Bearer '+token},
     payload:{endpoint_id:'POST /api/sessions/:id/move-project',request_id:'move-once',path_params:{id:'tab'},
@@ -157,7 +157,7 @@ it('dispatches one authorized move under the agent owner and replays its receipt
 
 it('discovers project moves and rejects an unauthorized caller',async()=>{
   const endpoint_id='POST /api/sessions/:id/move-project';
-  const catalog=await app.inject({url:'/api/agent-docs/apis',query:{q:'跨项目移动 agent'},headers:{authorization:'Bearer '+memberToken}});
+  const catalog=await app.inject({url:'/api/agent-docs/apis',query:{q:'跨项目移动 agent',method:'POST'},headers:{authorization:'Bearer '+memberToken}});
   expect(catalog.json().endpoints[0]).toMatchObject({endpoint_id,invoke:true});
   const move=await invocation({endpoint_id,path_params:{id:'tab'},request_id:'move-denied',body:{
     source_project_id:'source',target_project_id:'target',expected_native_id:'original',
@@ -169,7 +169,7 @@ it('discovers engine switching and applies the invoking user’s agent permissio
   const headers = {authorization:'Bearer '+memberToken};
   const endpoint_id = 'POST /api/sessions/:id/engine';
   for (const q of ['切换 Engine','Claude 共享 Codex Provider','Grok 订阅切换 Engine']) {
-    const catalog = await app.inject({url:'/api/agent-docs/apis',query:{q},headers});
+    const catalog = await app.inject({url:'/api/agent-docs/apis',query:{q,method:'POST'},headers});
     expect(catalog.json().endpoints[0]).toMatchObject({endpoint_id,invoke:true});
   }
   getDb().prepare("UPDATE sessions SET claude_session_id='original' WHERE id='tab'").run();
@@ -207,6 +207,10 @@ it('discovers and updates an existing project task through the published MCP wor
       { requestInit: { headers: { authorization: 'Bearer ' + memberToken } } }));
     const call = (args: object) => client.callTool({ name: 'platform_api', arguments: { ...args } });
     const endpoint_id = 'GET /api/tasks';
+    for (const [operation, id] of [['list', endpoint_id], ['create', 'POST /api/tasks'], ['update', 'PATCH /api/tasks/:id']]) {
+      expect((await call({action:'discover',resource:'project_task',operation})).structuredContent)
+        .toMatchObject({endpoints:[{endpoint_id:id, resource:'project_task', operations:[operation], invoke:true}],next_offset:null});
+    }
     expect((await call({ action: 'search', query_text: '查询项目任务状态', limit: 1 })).structuredContent)
       .toMatchObject({ endpoints: [{ endpoint_id, invoke: true }] });
     expect((await call({ action: 'describe', endpoint_id })).structuredContent)
@@ -281,7 +285,7 @@ it('locates bulk deletion of ended project records and directs the agent to the 
   const endpoint = 'POST /api/sessions/records/ended';
   const headers = { authorization: 'Bearer ' + memberToken };
   const search = await app.inject({
-    url: '/api/agent-docs/apis?' + new URLSearchParams({ q: '项目会话记录 批量删除', limit: '1' }), headers,
+    url: '/api/agent-docs/apis?' + new URLSearchParams({ q: '项目会话记录 批量删除',method:'POST', limit: '1' }), headers,
   });
   expect(search.json()).toMatchObject({ endpoints: [{ endpoint_id: endpoint, access: 'user', transport: 'user' }] });
   const detail = await app.inject({ url: '/api/agent-docs/apis?' + new URLSearchParams({ endpoint_id: endpoint }), headers });
@@ -296,9 +300,9 @@ it('locates bulk deletion of ended project records and directs the agent to the 
 it('discovers permanent agent closure and requires a browser session for that mode', async () => {
   const deletion = 'DELETE /api/sessions/:id/record';
   const stop = 'POST /api/sessions/:id/conversation/stop';
-  const search = async (query: string) => JSON.parse(await python(['search-api', query, '--limit', '1'], {}));
-  expect(await search('一键关闭并永久删除 agent')).toMatchObject({endpoints:[{endpoint_id:deletion}]});
-  expect(await search('停止当前执行后压缩')).toMatchObject({endpoints:[{endpoint_id:stop}]});
+  const search = async (query: string,method:string) => JSON.parse(await python(['search-api', query, '--method',method,'--limit', '1'], {}));
+  expect(await search('一键关闭并永久删除 agent','DELETE')).toMatchObject({endpoints:[{endpoint_id:deletion}]});
+  expect(await search('停止当前执行后压缩','POST')).toMatchObject({endpoints:[{endpoint_id:stop}]});
   const describe = async (endpoint: string) => JSON.parse(await python(['describe-api', endpoint], {}));
   expect(await describe(deletion)).toMatchObject({endpoint:{request:{close_tab:{description:expect.stringContaining('browser login')}}}});
   expect(await describe(stop)).toMatchObject({endpoint:{request:{wait_for_idle:{type:'boolean'}}}});
@@ -484,7 +488,7 @@ it('discovers reviewed sharing and denies personal knowledge in the recipient ru
   getDb().prepare("UPDATE sessions SET private_knowledge_state='used' WHERE id='tab'").run();
   const endpoint_id='PUT /api/sessions/:id/access/:userId';
   const path_params={id:'tab',userId:other.id};
-  const catalog=await app.inject({url:'/api/agent-docs/apis',query:{q:'分享有个人记忆的 agent',limit:'5'},headers:{authorization:'Bearer '+memberToken}});
+  const catalog=await app.inject({url:'/api/agent-docs/apis',query:{q:'分享有个人记忆的 agent',method:'PUT',limit:'5'},headers:{authorization:'Bearer '+memberToken}});
   expect(catalog.json().endpoints.map((item:any)=>item.endpoint_id)).toContain(endpoint_id);
   const shared=await invocation({endpoint_id,path_params,request_id:'review-share',body:{level:'write',shared_history:'Approved'}});
   expect(shared.statusCode,shared.body).toBe(200);
@@ -516,7 +520,7 @@ it('lists a directly shared tab for the current tab user and removes it on revok
   const catalog=await app.inject({url:'/api/agent-docs/apis?q='+encodeURIComponent('agent 授权')+'&method=PUT&limit=10',headers});
   expect(catalog.statusCode).toBe(200);
   expect(catalog.json().endpoints).toEqual(expect.arrayContaining([expect.objectContaining({endpoint_id:'PUT /api/sessions/:id/access/:userId'})]));
-  const taskSearch=await app.inject({url:'/api/agent-docs/apis?q='+encodeURIComponent('agent 授权 只读 可编辑 删除')+'&limit=3',headers});
+  const taskSearch=await app.inject({url:'/api/agent-docs/apis?q='+encodeURIComponent('agent 授权 只读 可编辑 删除')+'&method=PUT&limit=3',headers});
   expect(taskSearch.statusCode).toBe(200);
   expect(taskSearch.json().endpoints).toEqual(expect.arrayContaining([expect.objectContaining({endpoint_id:'PUT /api/sessions/:id/access/:userId'})]));
   const directRead=await app.inject({url:'/api/sessions/shared-tab/conversation',headers:{cookie:'agentmanager_session='+createSession(member.id)}});
@@ -666,7 +670,7 @@ print(f"Daily usage: {total} tokens, {quota}% quota")`;
     try {
       config.port = Number(new URL(base).port);
       const run = await app.inject({method:'POST',url:task+'/run',headers:{cookie}});
-      const history = await app.inject({url:task+'/runs?run_id='+run.json().run.runId,headers:{cookie}});
+      const history = await app.inject({url:task+'/runs?run_id='+run.json().run.id,headers:{cookie}});
       const report = history.json().runs[0];
       expect(report.status,report.stderr).toBe('success');
       expect(report.result.summary).toBe('Daily usage: 300 tokens, 4% quota');
@@ -844,7 +848,7 @@ it.each(agentDescriptors().map(agent=>agent.id))('discovers diagram rendering an
   const endpoint_id = 'POST /api/diagrams/render';
   const headers = {authorization:'Bearer '+memberToken};
   for (const q of ['图表渲染', 'Markdown 表格转图片', 'Mermaid 高清 PNG']) {
-    const search = await app.inject({url:'/api/agent-docs/apis',query:{q,limit:'1'},headers});
+    const search = await app.inject({url:'/api/agent-docs/apis',query:{q,method:'POST',limit:'1'},headers});
     expect(search.json().endpoints[0]).toMatchObject({endpoint_id,invoke:true});
   }
   const body = {type:'table',content:'|A|\n|---|\n|1|'};
@@ -885,7 +889,7 @@ it.each(agentDescriptors().map(agent=>agent.id))('discovers diagram rendering an
 it('discovers visible program acknowledgements and limits them to the owner',async()=>{
   const endpoint_id='POST /api/notifications/read-visible';
   const headers={authorization:'Bearer '+memberToken};
-  const search=await app.inject({url:'/api/agent-docs/apis',query:{q:'程序结果已读'},headers});
+  const search=await app.inject({url:'/api/agent-docs/apis',query:{q:'程序结果已读',method:'POST'},headers});
   expect(search.json().endpoints[0]).toMatchObject({endpoint_id,invoke:true});
   const detail=await app.inject({url:'/api/agent-docs/apis',query:{endpoint_id},headers});
   expect(detail.json().endpoint.parameters).toContain('program_run_ids');
@@ -901,7 +905,7 @@ it('discovers dream scheduling and enforces project and feature permissions',asy
   const headers={authorization:'Bearer '+memberToken};
   const url='/api/agent-docs/knowledge/dreams';
   const query={scope:'project'};
-  const catalog=await app.inject({url:'/api/agent-docs/apis',query:{q:'设置梦境时间'},headers});
+  const catalog=await app.inject({url:'/api/agent-docs/apis',query:{q:'设置梦境时间',method:'POST'},headers});
   expect(catalog.json().endpoints[0]).toMatchObject({endpoint_id:'POST '+url,access:'tab'});
   const detail=await app.inject({url:'/api/agent-docs/apis',query:{endpoint_id:'POST '+url},headers});
   expect(detail.json().endpoint.request.command.description).toContain('without approval');
@@ -924,7 +928,7 @@ it('discovers dream scheduling and enforces project and feature permissions',asy
 it('discovers the browser-only Grok model preview', async () => {
   const endpoint_id = 'POST /api/agent-management/:agentId/grok-subscription/models';
   const headers = {authorization:'Bearer ' + memberToken};
-  const search = await app.inject({url:'/api/agent-docs/apis?' + new URLSearchParams({q:'Grok 授权后预览可用模型',limit:'1'}),headers});
+  const search = await app.inject({url:'/api/agent-docs/apis?' + new URLSearchParams({q:'Grok 授权后预览可用模型',method:'POST',limit:'1'}),headers});
   expect(search.json()).toMatchObject({endpoints:[{endpoint_id,access:'user',transport:'user'}]});
   expect((await invocation({endpoint_id,path_params:{agentId:'codex'},body:{sessionId:'example'}})).statusCode).toBe(422);
 });
@@ -932,7 +936,7 @@ it('discovers the browser-only Grok model preview', async () => {
 it('discovers the browser-only Gemini subscription model preview', async () => {
   const endpoint_id = 'POST /api/agent-management/:agentId/gemini-subscription/models';
   const headers = {authorization:'Bearer ' + memberToken};
-  const search = await app.inject({url:'/api/agent-docs/apis?' + new URLSearchParams({q:'Gemini 授权后预览可用模型',limit:'1'}),headers});
+  const search = await app.inject({url:'/api/agent-docs/apis?' + new URLSearchParams({q:'Gemini 授权后预览可用模型',method:'POST',limit:'1'}),headers});
   expect(search.json()).toMatchObject({endpoints:[{endpoint_id,access:'user',transport:'user'}]});
   expect((await invocation({endpoint_id,path_params:{agentId:'codex'},body:{sessionId:'example'}})).statusCode).toBe(422);
 });
@@ -951,7 +955,7 @@ it('describes Claude Code system messages while restricting the bridge to local 
 it('discovers and checks a schedule in the sending agent without creating a run', async () => {
   const endpoint_id = 'POST /api/scheduled-tasks/check';
   const headers = {authorization:'Bearer '+memberToken};
-  const catalog = await app.inject({url:'/api/agent-docs/apis', query:{q:'检查定时任务配置'}, headers});
+  const catalog = await app.inject({url:'/api/agent-docs/apis', query:{q:'检查定时任务配置',method:'POST'}, headers});
   expect(catalog.json().endpoints[0].endpoint_id).toBe(endpoint_id);
   const body = {name:'Preview', prompt:'check',schedule_kind:'once',schedule_value:'2099-02-03T08:15',timezone:'Asia/Taipei'};
   const check = await invocation({endpoint_id, request_id:'preview-id',body});
@@ -965,7 +969,7 @@ it('discovers and checks a schedule in the sending agent without creating a run'
 it('discovers agent channel preferences, applies the signed-in selection and rejects a new restriction', async () => {
   const endpoint_id = 'PUT /api/platform-ai/project-notifications';
   const headers = {authorization:'Bearer '+memberToken};
-  const catalog = await app.inject({url:'/api/agent-docs/apis',query:{q:'标签页通知设置'},headers});
+  const catalog = await app.inject({url:'/api/agent-docs/apis',query:{q:'标签页通知设置',method:'PUT'},headers});
   expect(catalog.json().endpoints.map((e:{endpoint_id:string})=>e.endpoint_id)).toContain(endpoint_id);
   const body = {scope:'agents',project_id:'fixture',session_ids:['tab'],mode:'off'};
   const saved = await invocation({endpoint_id,request_id:'preferences-save',body});
@@ -1011,7 +1015,7 @@ it('ranks read, write and destructive intents without suggesting deletion for lo
     ['查项目待办','GET /api/tasks'],['查看项目待办列表','GET /api/tasks'],['list project tasks','GET /api/tasks'],
     ['创建项目待办','POST /api/tasks'],['更新项目待办状态','PATCH /api/tasks/:id'],
     ['移除已下载的个人 Skill','DELETE /api/skills/library/personal/:id'],
-  ]) expect.soft((await search(q))[0],q).toBe(id);
+  ]) expect.soft((await search(q,id.split(' ')[0]))[0],q).toBe(id);
   for (const q of ['Skill 下载','Skill','定时任务','不要删除 Skill，只查看','不要关闭会话','list project tasks']) {
     expect.soft((await search(q)).some((id:string)=>/^DELETE |\/delete$/.test(id)),q).toBe(false);
   }
@@ -1066,7 +1070,7 @@ it('continues tied project tasks after inserts and rejects stale or out-of-filte
   expect((await page({before:first.next_before})).statusCode).toBe(409);
 });
 
-it('pages lightweight platform schedules while retaining explicit and legacy full reads',async()=>{
+it('pages both schedule views and defaults to summaries for every caller',async()=>{
   const add=getDb().prepare("INSERT INTO scheduled_tasks(id,user_id,project_id,name,prompt,schedule_kind,schedule_value,target_type,target_session_id) VALUES(?,?,'fixture','test',?,'daily','10:00','existing','tab')");
   for(let i=0;i<21;i++)add.run('job-'+i,member.id,'x'.repeat(2048));
   const read=async(query:Record<string,string>)=>(await invocation({endpoint_id:'GET /api/scheduled-tasks',query})).json().data;
@@ -1077,11 +1081,14 @@ it('pages lightweight platform schedules while retaining explicit and legacy ful
   const last=await read({offset:'20'});
   expect(last.next_offset).toBeNull();
   expect(last.tasks).toHaveLength(1);
-  const legacy=(await app.inject({url:'/api/scheduled-tasks',headers:{cookie:'agentmanager_session='+createSession(member.id)}})).json();
-  expect(legacy.tasks).toHaveLength(21);
-  expect(legacy.tasks[0].prompt).toHaveLength(2048);
-  expect((await read({view:'full',limit:'1'})).tasks).toEqual(legacy.tasks.slice(0,1));
-  expect((await read({view:'full'})).tasks).toEqual(legacy.tasks);
+  const direct=(await app.inject({url:'/api/scheduled-tasks',headers:{cookie:'agentmanager_session='+createSession(member.id)}})).json();
+  expect(direct).toEqual(page);
+  const full=await read({view:'full'});
+  expect(full.tasks).toHaveLength(20);
+  expect(full.next_offset).toBe(20);
+  expect(full.tasks[0].prompt).toHaveLength(2048);
+  expect((await read({view:'full',limit:'1'})).tasks).toEqual(full.tasks.slice(0,1));
+  expect((await read({view:'full',offset:'20'})).tasks).toHaveLength(1);
 });
 
 it('shares the batch byte budget across differently sized descriptions',async()=>{
@@ -1101,8 +1108,8 @@ it('rejects conflicting run detail options before resource lookup and returns pr
   const endpoint_id='GET /api/scheduled-tasks/:id/runs';
   const path_params={id:'missing'};
   for (const [query,fields] of [
-    [{run_id:'r',offset:'1'},['run_id','offset']],
-    [{before:'a',offset:'0'},['before','offset']],
+    [{run_id:'r',offset:'1'},['offset']],
+    [{before:'a',offset:'0'},['offset']],
     [{run_id:''},['run_id']],
     [{view:'detail'},['view']],
   ] as const) {
@@ -1119,13 +1126,17 @@ it('checks project existence even for an administrator during schedule discovery
   expect(result.statusCode).toBe(404);
 });
 
-it('filters older channel checkpoints with current limits as well',async()=>{
+it('rejects retired channel dispatchers and applies live grants to the shared channel directory',async()=>{
   const {executePlatformTool}=await import('../src/services/platform-ai/tools.js');
-  const entry=async()=>executePlatformTool(app,{user_id:member.id} as Parameters<typeof executePlatformTool>[1],
-    'platform_capabilities',JSON.stringify({endpoint_id:'GET /api/tasks'}),'read');
-  expect(await entry()).toMatchObject({endpoint_id:'GET /api/tasks'});
+  const {getConversation}=await import('../src/services/platform-ai/store.js');
+  const message=receiveMessage({userId:member.id,externalUserId:member.id,chatId:'catalog',messageId:'first',content:'查询项目待办'});
+  const chat=getConversation(message.conversation_id)!;
+  const call=(name:string)=>executePlatformTool(app,chat,name,
+    JSON.stringify({action:'discover',resource:'project_task',operation:'list'}),'read',message.message_id);
+  for (const name of ['platform_capabilities','platform_request','list_projects']) await expect(call(name)).rejects.toThrow('未知的平台 AI 工具');
+  expect(await call('platform_api')).toMatchObject({endpoints:[{endpoint_id:'GET /api/tasks'}]});
   saveFeatureLimits('user_id',member.id,{tasks:'none'});
-  expect(await entry()).toMatchObject({error:'Unknown endpoint'});
+  expect(await call('platform_api')).toMatchObject({endpoints:[]});
 });
 
 it('separates unknown engines and agents from denied access to a registered agent',async()=>{
@@ -1151,15 +1162,18 @@ it('keeps the requested object and only returns reads when writes are negated', 
     expect.soft(ids.every(id => id.startsWith('GET ')), q).toBe(true);
   }
   expect.soft((await search('不要删除 Skill，只查看', 'GET'))[0]).toBe('GET /api/skills/tab');
-  expect.soft(await search('请勿删除已下载的个人 Skill，只查看', 'DELETE')).toEqual([]);
+  expect.soft(await search('GET /api/skills/tab', 'DELETE')).toEqual([]);
   expect.soft((await search('不要再删除已下载的个人 Skill')).some(id => id.startsWith('DELETE '))).toBe(false);
   for (const [q, expected] of [
     ['删除已下载的个人 Skill', 'DELETE /api/skills/library/personal/:id'],
     ['不要删除项目待办，创建项目待办', 'POST /api/tasks'],
     ['不要创建项目待办，更新项目待办状态', 'PATCH /api/tasks/:id'],
   ]) {
-    const ids = await search(q);
-    expect.soft(ids[0], q).toBe(expected);
+    const operation = expected.startsWith('POST') ? 'create' : expected.startsWith('PATCH') ? 'update' : 'delete';
+    const response = await app.inject({url:'/api/agent-docs/apis',headers:{authorization:'Bearer '+memberToken},
+      query:{resource:q.includes('Skill')?'skill':'project_task',operation}});
+    const ids = response.json().endpoints.map((entry:{endpoint_id:string})=>entry.endpoint_id) as string[];
+    expect.soft(ids,q).toEqual([expected]);
     if (q.includes('不要创建')) expect(ids.some(id => id.startsWith('POST '))).toBe(false);
   }
 });
@@ -1186,6 +1200,9 @@ it('removes revoked project schedules before paging summaries and full settings'
   const ids = (page: {tasks:{id:string}[]}) => page.tasks.map(t=>t.id).sort();
   const dedicated = async () => (await app.inject({url:'/api/agent-docs/scheduled-tasks',headers})).json();
   expect(ids(await dedicated())).toEqual(['hidden','own']);
+  expect((await invocation({endpoint_id,query:{limit:1}})).json()).toMatchObject({data:{next_offset:1}});
+  expect((await invocation({endpoint_id,query:{limit:[]}})).statusCode).toBe(400);
+  expect((await invocation({endpoint_id,query:{projectId:'second'}})).json()).toMatchObject({fields:['projectId']});
   expect(ids(await list({view:'full'}))).toEqual(['hidden','own']);
   grant(null);
   expect(ids(await dedicated())).toEqual(['own']);
@@ -1200,4 +1217,54 @@ it('removes revoked project schedules before paging summaries and full settings'
   expect.soft((await invocation({endpoint_id:'GET /api/scheduled-tasks/:id/runs',path_params:{id:'hidden'}})).statusCode).toBe(404);
   grant('write');
   expect(ids(await list({view:'full'}))).toEqual(['hidden','own']);
+});
+
+it('discovers exact operations before paging and never substitutes a forbidden or unknown action',async()=>{
+  const lookup = (query: Record<string,string>) => app.inject({url:'/api/agent-docs/apis',query,
+    headers:{authorization:'Bearer '+memberToken}});
+  const resource='scheduled_task';
+  for(const [operation,id] of [['pause','PATCH /api/scheduled-tasks/:id'],['resume','PATCH /api/scheduled-tasks/:id'],
+    ['stop','POST /api/scheduled-tasks/:id/stop'],['delete','DELETE /api/scheduled-tasks/:id']]){
+    const result = (await lookup({resource,operation})).json();
+    expect(result).toMatchObject({endpoints:[{endpoint_id:id,call:{path_params:['id'],request_id_required:true}}],next_offset:null});
+    if (operation === 'pause' || operation === 'resume') {
+      if (operation === 'pause') getDb().prepare(`INSERT INTO scheduled_tasks
+        (id,user_id,project_id,name,prompt,schedule_kind,schedule_value,target_type,target_session_id)
+        VALUES('mine',?,'fixture','timer','check','daily','10:00','existing','tab')`).run(member.id);
+      const {call,endpoint_id} = result.endpoints[0];
+      expect(call.body).toEqual({enabled:operation === 'resume'});
+      const changed = await invocation({endpoint_id,request_id:'schedule-'+operation,path_params:{id:'mine'},body:call.body});
+      expect(changed.json()).toMatchObject({result:{status:'responded',data:{ok:true}}});
+      expect(getDb().prepare("SELECT enabled FROM scheduled_tasks WHERE id='mine'").get()).toEqual({enabled:Number(call.body.enabled)});
+    } else expect(result.endpoints[0].call.body).toBeUndefined();
+  }
+  for (const query of [{resource,operation:'missing'}, {resource,operation:'pause',method:'GET'}, {resource:'unknown_resource'}]) {
+    expect.soft((await lookup(query)).json()).toMatchObject({endpoints:[],next_offset:null});
+  }
+  for (const query of [{operation:'pause'},{resource,q:'pause'},{resource,endpoint_id:'GET /api/tasks'},
+    {resource:'A B'},{resource,limit:'11'},{resource,offset:'-1'}]) {
+    const response = await lookup(query);
+    expect(response.statusCode).toBe(400);
+    expect(response.json().fields).toEqual([expect.any(String)]);
+  }
+  const first=(await lookup({resource,limit:'1'})).json();
+  expect(first).toMatchObject({next_offset:1});
+  const second=(await lookup({resource,limit:'1',offset:'1'})).json();
+  expect(second.endpoints[0].endpoint_id).not.toBe(first.endpoints[0].endpoint_id);
+  expect((await lookup({limit:'1'})).json()).toMatchObject({resources:[expect.any(String)],next_offset:1});
+  saveFeatureLimits('user_id',member.id,{tasks:'none'});
+  expect((await lookup({resource:'project_task'})).json()).toMatchObject({endpoints:[],next_offset:null});
+});
+
+it('uses read-only keyword lookup unless a method is specified',async()=>{
+  for(const [q,id] of [
+    ['不需要删除已下载的个人 Skill，查看即可','GET /api/skills/tab'],
+    ...['不需要创建项目待办','不需要更新项目待办状态','只列出项目待办','只浏览项目待办','只想查看项目待办','only list project tasks']
+      .map(q=>[q,'GET /api/tasks']),
+  ]){
+    const {endpoints}= (await app.inject({url:'/api/agent-docs/apis',query:{q,limit:'10'},
+      headers:{authorization:'Bearer '+memberToken}})).json();
+    expect.soft(endpoints[0]?.endpoint_id,q).toBe(id);
+    expect.soft(endpoints.every((e:{endpoint_id:string})=>e.endpoint_id.startsWith('GET ')),q).toBe(true);
+  }
 });

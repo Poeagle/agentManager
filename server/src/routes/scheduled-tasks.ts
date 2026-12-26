@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { scheduledRunsQuery, runDetailConflict } from './agent-docs-inputs.js';
+import { inputErrorFields, scheduledRunsQuery, runDetailConflict } from './agent-docs-inputs.js';
 import {scheduleNotification,type ScheduleNotification} from '../shared/schedule-notification.js';
 import {validateNotice} from '../services/scheduled-notices.js';
 import {deniedFeature,featureLimits} from '../services/feature-permissions.js';
@@ -304,11 +304,10 @@ export function visibleScheduleProject(userId:string, projectId:string) {
   return !!getDb().prepare('SELECT 1 FROM projects WHERE id=?').get(projectId) && userOwnsProject(userId,projectId);
 }
 
-const runQuery=scheduledRunsQuery.extend({offset:z.string().regex(/^\d{1,9}$/).optional()});
-const projectQuery = z.object({project_id:z.string().trim().min(1)});
+const projectQuery = z.strictObject({project_id:z.string().trim().min(1)});
 const modelsQuery = projectQuery.extend({environment_id:z.string().trim().min(1)});
 const quotaQuery = projectQuery.extend({agent_id:z.string().trim().min(1)});
-// Filter before counting or paging, including legacy unpaged full reads.
+// Filter before counting or paging, for both summaries and full settings.
 export function scheduleDirectoryScope(userId: string, projectId?: string) {
   return {
     where: projectId ? 'user_id=? AND project_id=?'
@@ -323,7 +322,7 @@ const listQuery = projectQuery.partial().extend({
   offset:z.string().regex(/^\d{1,9}$/).transform(Number).optional(),
 });
 function queryError(error:z.ZodError) {
-  const fields=error.issues.map(issue=>issue.path.join('.'));
+  const fields=inputErrorFields(error);
   return {error:'缺少或无效的查询参数 '+fields.join(', '),fields};
 }
 
@@ -351,25 +350,21 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
   app.get('/scheduled-tasks', async (req, reply) => {
     const input=listQuery.safeParse(req.query);
     if (!input.success) return reply.code(400).send(queryError(input.error));
-    const {project_id,view,offset=0,limit=20}=input.data;
+    const {project_id,view='summary',offset=0,limit=20}=input.data;
     const userId=req.user!.id;
     if (project_id && !visibleScheduleProject(userId,project_id)) return reply.status(404).send({error:'找不到可访问的项目'});
     const scope = scheduleDirectoryScope(userId, project_id);
-    const params: (string | number)[] = scope.args;
-    const source=`FROM scheduled_tasks WHERE ${scope.where} ORDER BY ${scheduledDirectoryOrder}`;
-    // Unpaged HTTP reads retain the dashboard and existing API client contract.
-    const paged=view==='summary' || input.data.limit!==undefined || input.data.offset!==undefined;
-    if(paged) params.push(limit+1,offset);
-    const range=source+(paged?' LIMIT ? OFFSET ?':'');
+    const params = [...scope.args,limit+1,offset];
+    const range=`FROM scheduled_tasks WHERE ${scope.where} ORDER BY ${scheduledDirectoryOrder} LIMIT ? OFFSET ?`;
     if(view==='summary'){
       const ids=getDb().prepare('SELECT id '+range).pluck().all(...params) as string[];
       return {tasks:scheduledPageDetails(userId,ids.slice(0,limit)),next_offset:ids.length>limit?offset+limit:null};
     }
     const rows=getDb().prepare(`SELECT *, ${latestRunSql} AS latest ${range}`).all(...params) as (ScheduledTaskRow & {latest:string|null})[];
-    const tasks=(paged?rows.slice(0,limit):rows).map(({latest,...task})=>({
+    const tasks=rows.slice(0,limit).map(({latest,...task})=>({
       ...taskResponse(task),latest_run:visibleLatestRun(userId,task,latest),
     }));
-    return {tasks,...(paged && {next_offset:rows.length>limit?offset+limit:null})};
+    return {tasks,next_offset:rows.length>limit?offset+limit:null};
   });
 
   app.get<{ Querystring: { session_id: string; before?: string } }>(
@@ -442,14 +437,11 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Params: { id: string } }>(
     '/scheduled-tasks/:id/runs',
     async (req, reply) => {
-      const parsed=runQuery.safeParse(req.query);
+      const parsed=scheduledRunsQuery.safeParse(req.query);
       if (!parsed.success) return reply.code(400).send(queryError(parsed.error));
       const query=parsed.data;
       const conflict=runDetailConflict(query);
       if (conflict) return reply.code(400).send(conflict);
-      if (query.offset!==undefined && (query.before || query.run_id)) return reply.code(400).send({
-        error:'offset 不能与 before 或 run_id 合用', fields:[query.before?'before':'run_id','offset'],
-      });
       const task = getDb().prepare(`
         SELECT id,project_id,target_session_id,program FROM scheduled_tasks WHERE id=? AND user_id=?
       `).get(req.params.id,req.user!.id) as Pick<ScheduledTaskRow,'id'|'project_id'|'target_session_id'|'program'> | undefined;
@@ -462,9 +454,9 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
           return reply.code(403).send({ error: '无权读取程序结果' });
         }
       }
-      const summary=query.view==='summary';
+      const summary=!query.run_id && query.view!=='full';
       const limit=Number(query.limit ?? (summary?10:50));
-      const before=query.before ?? null, id=query.run_id ?? null, offset=Number(query.offset ?? 0);
+      const before=query.before ?? null, id=query.run_id ?? null;
       const anchor=before===null ? undefined : getDb().prepare('SELECT started_at,rowid FROM scheduled_task_runs WHERE task_id=? AND id=?').get(task.id,before) as {started_at:string;rowid:number}|undefined;
       if(before!==null && !anchor)return reply.code(409).send({error:'运行记录已变化，请重新查询'});
       // Use separate indexable predicates for direct ID reads and keyset paging.
@@ -472,8 +464,8 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
       const range=`FROM scheduled_task_runs r LEFT JOIN program_results p ON p.run_id=r.id
         WHERE r.task_id=@task ${id!==null?'AND r.id=@id':''}
         ${anchor?'AND (r.started_at,r.rowid)<(@time,@position)':''}
-        ORDER BY r.started_at DESC,r.rowid DESC LIMIT @count OFFSET @offset`;
-      const args={id,task:task.id,offset,count:limit+1,time:anchor?.started_at??null,position:anchor?.rowid??null};
+        ORDER BY r.started_at DESC,r.rowid DESC LIMIT @count`;
+      const args={id,task:task.id,count:limit+1,time:anchor?.started_at??null,position:anchor?.rowid??null};
       if(summary){
         const rows=getDb().prepare(`SELECT r.id,r.started_at,r.status,r.error,
           CASE WHEN json_valid(r.execution) THEN json_extract(r.execution,'$.state') END execution,
@@ -734,9 +726,10 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
       ? runId => { acceptedId = runId; } : undefined);
     if (acceptedId) {
       void completion.catch(error => app.log.error({err:error,run_id:acceptedId},'Record manual scheduled dispatch'));
-      return reply.code(202).send({ok:true,run:{runId:acceptedId,status:'running',sessionId:null}});
+      return reply.code(202).send({ok:true,run:{id:acceptedId,status:'running',session_id:null}});
     }
-    const run = await completion;
+    const {runId, sessionId, ...receipt} = await completion;
+    const run = {...receipt, id:runId, session_id:sessionId};
     if (run.status === 'unknown') return reply.status(503).send({ error: run.error, run });
     if (run.status !== 'success' && run.status !== 'queued') return reply.status(409).send({ error: run.error, run });
     return { ok: true, run };

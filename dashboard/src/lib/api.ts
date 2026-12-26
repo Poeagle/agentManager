@@ -567,9 +567,19 @@ export const api = {
       method:'POST',body:JSON.stringify(draft),
     }),
     agentQuota:(projectId:string,agentId:string)=>fetchJSON<AgentQuotaResponse>(`/scheduled-tasks/agent-quota?project_id=${encodeURIComponent(projectId)}&agent_id=${encodeURIComponent(agentId)}`),
-    list: (projectId?: string, signal?: AbortSignal) => {
-      const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : '';
-      return fetchJSON<{ tasks: ScheduledTask[] }>(`/scheduled-tasks${query}`, { signal });
+    list: async (projectId?: string, signal?: AbortSignal) => {
+      const tasks: ScheduledTask[] = [];
+      const query = new URLSearchParams({ view:'full', limit:'50' });
+      if (projectId) query.set('project_id',projectId);
+      let offset = 0;
+      while (true) {
+        query.set('offset',String(offset));
+        const page = await fetchJSON<{tasks: ScheduledTask[]; next_offset: number | null}>(`/scheduled-tasks?${query}`, {signal});
+        tasks.push(...page.tasks);
+        if (page.next_offset === null) return {tasks};
+        if (!Number.isSafeInteger(page.next_offset) || page.next_offset <= offset) throw new Error('定时任务分页位置无效');
+        offset = page.next_offset;
+      }
     },
     create: (data: ScheduledTaskInput) =>
       fetchJSON<{ ok: boolean; task: ScheduledTask }>('/scheduled-tasks', {
@@ -584,11 +594,12 @@ export const api = {
     delete: (id: string) =>
       fetchJSON<{ ok: boolean }>(`/scheduled-tasks/${id}`, { method: 'DELETE' }),
     run: (id: string, background = false) =>
-      fetchJSON<{ ok: boolean; run: {runId:string;status:ScheduledTaskRun['status'];sessionId:string|null;error?:string} }>(
+      fetchJSON<{ ok: boolean; run: {id:string;status:ScheduledTaskRun['status'];session_id:string|null;error?:string} }>(
         `/scheduled-tasks/${id}/run${background ? '?background=true' : ''}`, { method: 'POST' },
       ),
-    runs: (id: string,offset=0) =>
-      fetchJSON<{ runs: ScheduledTaskRun[] }>(`/scheduled-tasks/${id}/runs`+(offset?'?offset='+offset:'')),
+    runs: (id: string, before?: string) =>
+      fetchJSON<{ runs: ScheduledTaskRun[]; next_before?: string }>(
+        `/scheduled-tasks/${id}/runs?view=full` + (before ? '&before='+encodeURIComponent(before) : '')),
     result: (id:string,run:string)=>fetchJSON<{runs:ScheduledTaskRun[]}>(`/scheduled-tasks/${id}/runs?run_id=${encodeURIComponent(run)}`),
     results: (session:string,before:number|null,signal:AbortSignal)=>fetchJSON<{messages:ProgramMessage[];before:number|null}>(
       '/scheduled-tasks/program-results?session_id='+encodeURIComponent(session)+(before?'&before='+before:''),{signal}),

@@ -12,7 +12,7 @@ export function useRunSchedule(setFormError: (message: string) => void) {
     setFormError('');
     try {
       const { run } = await api.scheduledTasks.run(task.id, true);
-      setManualRuns((previous) => ({ ...previous, [task.id]: run.runId }));
+      setManualRuns((previous) => ({ ...previous, [task.id]: run.id }));
       void queryClient.invalidateQueries({ queryKey: ['scheduled-task-runs', task.id] });
     } catch (error) {
       setFormError(error instanceof Error ? error.message : '执行失败');

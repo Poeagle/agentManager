@@ -10,7 +10,7 @@ export const AGENT_FEEDBACK_PROMPT = [
   '交付前先在本任务内补齐并复核遗漏。单次漏交文件或链接、一次提醒后补齐、普通修订或追加要求，在没有其他可复用改进证据时省略反馈。一次追问只算一次。仅凭被追问或缺少预防措施不足以提交。',
   '有证据支持可复用改进时，直接调用 feedback.record。可提交同类反复遗漏且有实际影响、首次发现有证据的具体流程、提示、工具或 Skill 缺陷、已验证可推广的解法。已解决的案例也适用。',
   '只填 happened（发生了什么）、impact（实际影响或收益）、evidence（可追溯的证据）。归因、去重和验收由 superAgent 负责，提交无需先查重或给出根因、方案、复验。无需逐轮向用户输出反思。',
-  '旧会话若只看到 platform_api，用 invoke_tool 调用 feedback 的同一动作。从本轮起按此节的提交条件执行。仅在用户明确要求或用户配置的整理任务中按授权读取反馈，删除须经用户授权。',
+  '仅在用户明确要求或用户配置的整理任务中按授权读取反馈，删除须经用户授权。',
 ].join('\n');
 
 export const agentFeedbackRoot = () => join(dirname(resolve(config.dbPath)), 'agent-feedback');

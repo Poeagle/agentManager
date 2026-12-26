@@ -78,7 +78,7 @@ test('aligns host telemetry and separates scheduled task display from daily wind
   const tableBounds = await taskList.getByRole('table', { name: '定时任务列表' }).boundingBox();
   const listBounds = await taskList.boundingBox();
   expect(Math.abs(tableBounds!.width - listBounds!.width)).toBeLessThan(4);
-  const { tasks } = await (await page.request.get(`/api/scheduled-tasks?project_id=${project.id}`)).json();
+  const { tasks } = await (await page.request.get(`/api/scheduled-tasks?view=full&project_id=${project.id}`)).json();
   expect(tasks[0]).toMatchObject({ daily_start_time: null, daily_end_time: null, schedule_value: '30', enabled: 0,
     start_conditions: { operator: 'and', conditions: [{ type: 'time_after', value: '09:00' }] },
     daily_stop_conditions: { operator: 'or', conditions: [{ type: 'time_after', value: '18:00' }] },
@@ -93,7 +93,7 @@ test('aligns host telemetry and separates scheduled task display from daily wind
   const save = page.getByRole('button', { name: '保存更改', exact: true });
   await expect(save).toHaveCount(1);
   const dialog = page.getByRole('dialog', { name: '编辑定时任务' });
-  await page.route(`**/api/scheduled-tasks/${tasks[0].id}/runs`, route => route.fulfill({ json: { runs: [
+  await page.route(`**/api/scheduled-tasks/${tasks[0].id}/runs?view=full`, route => route.fulfill({ json: { runs: [
     { id: 'scheduled', trigger: 'scheduled', started_at: '2026-12-09T00:00:03Z', status: 'queued' },
     { id: 'manual', trigger: 'manual', started_at: '2026-12-08T00:00:00Z', status: 'skipped', error: '目标 agent 正在执行' },
   ] } }));

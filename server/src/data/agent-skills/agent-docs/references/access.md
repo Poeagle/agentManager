@@ -16,13 +16,13 @@ agent 协作读取需要 Agent API 读权限，协作写入需要对应写权限
 
 ## 分层权限与分享
 
-用 `platform_api` 搜索「用户功能权限上限」，读详情后通过 `invoke` 调用。先读 `GET /api/rbac/me` 的 `features` 和 `feature_limits`。`GET /api/rbac/users/:id/features` 需要用户和角色查看权，返回个人 `feature_limits`、角色 `role_limits`、生效 `effective_limits` 和基础 `permissions`。多角色基础授权取最高，功能限制取最严。受限操作返回 403，当前身份不可见的目录项返回 404。
+用 `platform_api.discover` 查 `user.features`，核对参数后通过 `platform_api.call` 调用。先读 `GET /api/rbac/me` 的 `features` 和 `feature_limits`。`GET /api/rbac/users/:id/features` 需要用户和角色查看权，返回个人 `feature_limits`、角色 `role_limits`、生效 `effective_limits` 和基础 `permissions`。多角色基础授权取最高，功能限制取最严。受限操作返回 403，当前身份不可见的目录项返回 404。
 
 例如用户要求只允许某成员查看 Git，先读取个人限制，保留其他项并把 `git` 设为 `read`。用 `PUT /api/rbac/users/:id/features` 提交 `path_params` 中目标 `id`、唯一 `request_id` 和完整 `body`，原限制为空时可用 `{"feature_limits":{"git":"read"}}`。写入需要用户查看和角色修改权。清除单项时移除对应键，空对象清除全部个人限制。管理员目标返回 409，无效键或级别返回 400。创建或更新自定义角色也可提交 `feature_limits`，更新时省略会保留已有设置。
 
 用 `GET /api/users/:id/codex-environments` 查询已配置的 Codex 与 Claude Engine，需用户和设置查看权。确认 `agent_id`、`id` 与 `can_control`。同路径 `PUT` 需用户和设置修改权，额外角色还需角色修改权。仅提交变更项，例如 `{"entries":[{"id":"native","access":"use"}]}`。`inherit` 继承，`deny` 禁止，`use` 仅使用，`allow` 允许使用和控制。
 
-平台功能角色、项目权限、agent 直授和 Engine 使用权共同决定最终权限。项目与 agent 级别为 `read < write < delete`，项目级别限制直授上限。项目可写时创建者可删除自己的普通 agent。成员需有项目和 Engine 权限。创建者或管理员搜索「agent 授权 只读 可编辑 删除」，用 `GET /api/sessions/:id/access` 查看候选成员、授予级别、有效级别、授权人和时间。用 `PUT /api/sessions/:id/access/:userId` 授权，`DELETE` 撤销。变更写入事件历史。
+平台功能角色、项目权限、agent 直授和 Engine 使用权共同决定最终权限。项目与 agent 级别为 `read < write < delete`，项目级别限制直授上限。项目可写时创建者可删除自己的普通 agent。成员需有项目和 Engine 权限。创建者或管理员查 `agent.access` 和 `agent.grant`，用 `GET /api/sessions/:id/access` 查看候选成员、授予级别、有效级别、授权人和时间。用 `PUT /api/sessions/:id/access/:userId` 授权，`DELETE` 撤销。变更写入事件历史。
 
 `requires_review=true` 时，仅创建者可以首次分享已确认的 `shared_history` 正文（1 至 32000 字符）。接收者用返回的 `shared_session_id` 读取 `GET /api/sessions/:id` 的 `shared_history`。有写权限者用 `POST /api/sessions/:id/resume` 发送 `initial_input` 启动独立对话。个人记忆、Skill、原生上下文和附件留在原会话，删除权限仅适用于独立对话。调整级别时省略正文，换正文先撤销再分享。409 时重新读取授权和会话状态。按人授权和匿名链接分别管理，已加载个人知识的原会话仅支持按人分享摘录。
 

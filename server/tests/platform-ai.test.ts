@@ -1,3 +1,4 @@
+import { agentDocsRoutes } from '../src/routes/agent-docs.js';
 import * as channelSession from '../src/services/platform-ai/channel-session.js';
 import { installPlatformApiRegistry } from '../src/services/platform-ai/api-registry.js';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -26,9 +27,28 @@ import { createTestDatabase } from './helpers/database.js';
 import * as agents from '../src/services/platform-ai/agents.js';
 import { getAgent } from '../src/services/agents/index.js';
 import { broadcastEphemeral } from '../src/services/event-store.js';
-import { executePlatformTool } from '../src/services/platform-ai/tools.js';
+import { executePlatformTool, isMutatingTool } from '../src/services/platform-ai/tools.js';
 import { programProjectNotices, ProjectNotifications, saveProjectNotification } from '../src/services/platform-ai/project-notifications.js';
 import { saveNativeSessionTitle } from '../src/services/native-session-titles.js';
+
+it('protects channel writes from replay and keeps read-only discovery parallel', () => {
+  const mutation = (name:string, action:string, args:object={}) => isMutatingTool(name, JSON.stringify({action,...args}));
+  for (const tool of ['memory','skill']) {
+    for (const action of ['grant','revoke']) expect.soft(mutation(tool,action)).toBe(true);
+    expect(mutation(tool,'access')).toBe(false);
+  }
+  expect.soft(mutation('agents','continue_channel_notice')).toBe(true);
+  expect(mutation('agents','channel_update')).toBe(true);
+  expect.soft(mutation('memory','observe')).toBe(true);
+  expect.soft(mutation('memory','dream',{dream_command:{action:'run'}})).toBe(true);
+  expect(mutation('memory','dream')).toBe(false);
+  expect(mutation('platform_api','discover')).toBe(false);
+  expect(mutation('platform_api','call',{endpoint_id:'GET /api/tasks'})).toBe(false);
+  expect(mutation('platform_api','call',{endpoint_id:'PATCH /api/tasks/:id'})).toBe(true);
+  for (const action of ['runs','create']) {
+    expect(mutation('platform_api','invoke_tool',{tool:'scheduled_tasks',arguments:{action}})).toBe(action==='create');
+  }
+});
 
 const providerResponse = (message: Record<string, unknown>) => new Response(JSON.stringify({choices: [{message}]}), {status: 200});
 const toolResponse = (name: string, args: unknown, id = 'call-1') => providerResponse({content: null, tool_calls: [{id, type: 'function', function: {name, arguments: JSON.stringify(args)}}]});
@@ -63,6 +83,7 @@ beforeEach(async () => {
   app = Fastify();
   installPlatformApiRegistry(app);
   app.addHook('onRequest', authHook);
+  await app.register(agentDocsRoutes, {prefix:'/api'});
   await app.register(projectRoutes, {prefix: '/api'});
   await app.register(sessionRoutes, {prefix: '/api'});
   await app.register(scheduledTaskRoutes, {prefix: '/api'});
@@ -520,19 +541,22 @@ describe('project-wide automatic notifications', () => {
     const db = getDb();
     db.prepare(`INSERT INTO sessions(id,task,status,mode,cli_type,created_by_user_id)
       VALUES ('sender','Channel','running','session','codex',?)`).run(member);
-    db.prepare(`INSERT INTO platform_ai_conversations(id,user_id,session_id,external_chat_id,external_user_id)
-      VALUES ('channel-chat',?,'sender','manager:sender',?)`).run(member,member);
-    const sender = getConversation('channel-chat')!;
-    const result = await executePlatformTool(app,sender,'platform_request',JSON.stringify({
-      endpoint_id:'POST /api/scheduled-tasks',body:{name:'Check',project_id:'p',schedule_kind:'daily',schedule_value:'09:00',
+    const received = inbound('运行渠道程序');
+    db.prepare("UPDATE platform_ai_conversations SET session_id='sender',external_chat_id='manager:sender' WHERE id=?").run(received.conversation_id);
+    const sender = getConversation(received.conversation_id)!;
+    const saved = await executePlatformTool(app,sender,'platform_api',JSON.stringify({
+      action:'call',request_id:'channel-check',endpoint_id:'POST /api/scheduled-tasks',
+      body:{name:'Check',project_id:'p',schedule_kind:'daily',schedule_value:'09:00',
         timezone:'UTC',enabled:false,program:{runtime:'python',source:'print("sender report")',notify:'always',channel_notify:true}},
-    }),'channel-check') as {task:{id:string}};
+    }),'channel-check',received.message_id);
+    expect(saved,JSON.stringify(saved)).toMatchObject({result:{status:'responded'}});
+    const result = saved.result.data;
     expect(result.task).toMatchObject({target_session_id:'sender', project_id:null,program:{execution_project_id:'p'}});
     expect(programProjectNotices(member,'p','sender','other-run','ignored')).toBe(0);
     const run = await app.inject({method:'POST',url:'/api/scheduled-tasks/'+result.task.id+'/run',headers:{cookie}});
     expect(run.json().run.status,run.body).toBe('success');
     expect(notices()).toEqual([expect.objectContaining({content:expect.stringContaining('sender report')})]);
-    db.exec("UPDATE platform_ai_conversations SET session_id=NULL WHERE id='channel-chat'");
+    db.prepare("UPDATE platform_ai_conversations SET session_id=NULL WHERE id=?").run(sender.id);
     await checkAndDeliver();
     expect(notices()[0].status).not.toBe('sent');
   });
@@ -629,14 +653,14 @@ describe('platform AI configuration and access boundaries', () => {
     await expect(executePlatformTool(app,getConversation(received.conversation_id)!,'read_tab',JSON.stringify({session_id:'private-tab'}),'read')).rejects.toThrow('404');
     expect(displayRequests).toHaveLength(0);
   });
-  it('translates a legacy rendered-output read to the authorized clean display without requiring tracking', async () => {
+  it('returns authorized native messages without terminal replay through read_tab', async () => {
     configure(); seedSession();const received = inbound();
-    const catalog = app.platformAiApiRegistry!;
-    catalog.set('GET /api/sessions/:id/rendered-output',{endpoint_id:'GET /api/sessions/:id/rendered-output',method:'GET',path:'/api/sessions/:id/rendered-output',description:'legacy',callable:false,restriction:'Use display'});
     display.output = 'private tool result';
     nativeMessages = [{role:'assistant',phase:'commentary',text:'实际 Agent 进度消息',timestamp:new Date().toISOString()}];
-    const result = await executePlatformTool(app,getConversation(received.conversation_id)!,'platform_request',JSON.stringify({endpoint_id:'GET /api/sessions/:id/rendered-output',path_params:{id:'session-1'},query:{lines:'200'}}),'read');
-    expect(result.messages).toMatchObject(nativeMessages);expect(JSON.stringify(result)).not.toContain('private tool result');expect(displayRequests).toHaveLength(0);
+    const result = await executePlatformTool(app,getConversation(received.conversation_id)!,'read_tab',JSON.stringify({session_id:'session-1'}),'read');
+    expect(result.messages).toMatchObject(nativeMessages);
+    expect(JSON.stringify(result)).not.toContain('private tool result');
+    expect(displayRequests).toHaveLength(0);
   });
   it('returns state without terminal tool output when native messages are unavailable', async () => {
     configure();seedSession();const received=inbound();
@@ -781,7 +805,7 @@ describe('durable platform AI tool execution', () => {
   it('answers simple project listing with one audited permission-scoped read and no model request',async()=>{
     configure();getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('hidden','Private hidden','/private',?)").run(other);
     const model=vi.fn();vi.stubGlobal('fetch',model);const received=inbound('现在有哪些项目');worker.tick();await worker.drain();
-    const reply=getDb().prepare("SELECT content FROM platform_ai_messages WHERE role='assistant' AND conversation_id=?").get(received.conversation_id) as {content:string};expect(reply.content).toContain('Project');expect(reply.content).not.toContain('Private hidden');expect(model).not.toHaveBeenCalled();expect(getDb().prepare('SELECT tool_name FROM platform_ai_operations WHERE message_id=?').all(received.message_id)).toEqual([{tool_name:'list_projects'}]);
+    const reply=getDb().prepare("SELECT content FROM platform_ai_messages WHERE role='assistant' AND conversation_id=?").get(received.conversation_id) as {content:string};expect(reply.content).toContain('Project');expect(reply.content).not.toContain('Private hidden');expect(model).not.toHaveBeenCalled();expect(getDb().prepare('SELECT tool_name FROM platform_ai_operations WHERE message_id=?').all(received.message_id)).toEqual([{tool_name:'projects'}]);
   });
   it('answers configured model identity directly but leaves compound requests to the model',async()=>{
     configure();const model=vi.fn().mockResolvedValue(providerResponse({content:'请选择需要处理的项目。'}));vi.stubGlobal('fetch',model);const received=inbound('你是什么模型');worker.tick();await worker.drain();const reply=getDb().prepare("SELECT content FROM platform_ai_messages WHERE role='assistant' AND conversation_id=?").get(received.conversation_id) as {content:string};expect(reply.content).toContain('test-model');expect(reply.content).not.toContain('model-secret');expect(model).not.toHaveBeenCalled();
@@ -917,7 +941,7 @@ describe('durable platform AI tool execution', () => {
   it('uses real API authorization when a model attempts to access another user project', async () => {
     configure();
     getDb().prepare("INSERT INTO projects (id,name,path,owner_id) VALUES ('private','Private','/tmp/platform-ai-private',?)").run(other);
-    const fetchMock = vi.fn().mockResolvedValueOnce(toolResponse('platform_request',{endpoint_id: 'GET /api/projects/:id',path_params: {id: 'private'}}))
+    const fetchMock = vi.fn().mockResolvedValueOnce(toolResponse('platform_api',{action:'call',endpoint_id: 'GET /api/projects/:id',path_params: {id: 'private'}}))
       .mockResolvedValueOnce(providerResponse({content: '该项目无访问权限。'}));
     vi.stubGlobal('fetch',fetchMock);
     inbound('查看 private'); worker.tick(); await worker.drain();
@@ -951,7 +975,7 @@ describe('durable platform AI tool execution', () => {
   it('links created schedules to the source conversation and tracks each successful occurrence', async () => {
     configure();
     vi.stubGlobal('fetch',vi.fn()
-      .mockResolvedValueOnce(toolResponse('platform_request',{endpoint_id:'POST /api/scheduled-tasks',body:{project_id:'p',name:'每日检查',prompt:'执行测试',schedule_kind:'daily',schedule_value:'09:00',timezone:'Asia/Taipei',target_type:'new',new_mode:'session',new_cli_type:'codex',enabled:false}}))
+      .mockResolvedValueOnce(toolResponse('platform_api',{action:'invoke_tool',tool:'scheduled_tasks',arguments:{action:'create',request_id:'channel-create',task:{project_id:'p',name:'每日检查',prompt:'执行测试',schedule_kind:'daily',schedule_value:'09:00',timezone:'Asia/Taipei',target_type:'new',new_mode:'session',new_cli_type:'codex',enabled:false}}}))
       .mockResolvedValueOnce(providerResponse({content:'已保存定时任务。'})));
     const received=inbound('每天检查测试'); worker.tick(); await worker.drain();
     const link=getDb().prepare('SELECT * FROM platform_ai_schedule_links').get() as any;

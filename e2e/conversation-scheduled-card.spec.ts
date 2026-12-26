@@ -323,7 +323,7 @@ print(json.dumps({
       await create.getByRole('button',{name:'创建任务'}).click();
       await expect(schedules).toContainText('自动检查');
       await page.keyboard.press('Escape');
-      const tasks=await (await page.request.get('/api/scheduled-tasks?project_id='+project.id)).json();
+      const tasks=await (await page.request.get('/api/scheduled-tasks?view=full&project_id='+project.id)).json();
       const program=tasks.tasks.find((task:{name:string})=>task.name==='自动检查');
       expect(program.program.runtime).toBe('python');
       expect(program.program.platform_api).toBe(true);

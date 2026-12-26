@@ -115,7 +115,7 @@ describe('scheduled task API', () => {
     await tickScheduledTasks(late);
     await vi.waitFor(()=>expect(scheduleBusy(task.id)).toBe(false));
     await tickScheduledTasks(late+60000);
-    expect((await task.request('/runs')).json().runs).toMatchObject([{status:policy==='skip'?'skipped':'success'}]);
+    expect((await task.request('/runs?view=full')).json().runs).toMatchObject([{status:policy==='skip'?'skipped':'success'}]);
     expect(getDb().prepare('SELECT enabled,next_run_at FROM scheduled_tasks WHERE id=?').get(task.id)).toEqual({enabled:0,next_run_at:null});
   });
 
@@ -128,7 +128,7 @@ describe('scheduled task API', () => {
     const observer = new ScheduledOutcomes();
     const input = {role:'user' as const,client_id:'expected',id:'i',turn_id:'t',text:'review',timestamp:null,input_source:{kind:'scheduled' as const,label:'review'}};
     const final = {role:'assistant' as const,id:'f',turn_id:'t',text:'done',timestamp:null,phase:'final' as const};
-    const read = async ()=>(await task.request('/runs')).json().runs[0];
+    const read = async ()=>(await task.request('/runs?view=full')).json().runs[0];
     observer.observe('monitor','thread',[input,{...final,turn_id:'unrelated'}],true);
     expect(await read()).toMatchObject({status:'queued',execution:{state:'running'}});
     observer.observe('monitor','thread',[{...final,phase:'error'}],true);
@@ -161,8 +161,8 @@ describe('scheduled task API', () => {
     const submit=vi.spyOn(getAgent(agent).input,'submit').mockResolvedValue(true);
     const receipt=await task.run();
     expect(receipt.status).toBe('success');
-    expect((await task.request('/runs')).json().runs[0]).toMatchObject({notice_reason:'渠道通知已关闭',deliveries:[]});
-    expect(await task.feed()).toMatchObject([{id:receipt.runId,result:{summary:'routine report'}}]);
+    expect((await task.request('/runs?view=full')).json().runs[0]).toMatchObject({notice_reason:'渠道通知已关闭',deliveries:[]});
+    expect(await task.feed()).toMatchObject([{id:receipt.id,result:{summary:'routine report'}}]);
     expect(db.prepare('SELECT id FROM platform_ai_outbox').all()).toEqual([]);
     expect(db.prepare("SELECT id FROM platform_ai_messages WHERE role='user'").all()).toEqual([]);
     expect(submit).not.toHaveBeenCalled();
@@ -183,7 +183,7 @@ describe('scheduled task API', () => {
     const saved=await patch(notification);
     expect(saved.json(),saved.body).toMatchObject({task:{notification}});
     const receipt=await run();
-    const details=async()=>(await request('/runs')).json().runs[0];
+    const details=async()=>(await request('/runs?view=full')).json().runs[0];
     const result=await details();
     expect(receipt.status,JSON.stringify(result)).toBe('success');
     expect(db.prepare("SELECT 1 FROM notifications WHERE session_id='monitor'").all()).toHaveLength(0);
@@ -252,28 +252,28 @@ print(json.dumps(dict(version=1,summary="report",level="warning",content=[dict(t
       agent,
     );
     const receipt = await run();
-    const detail = (await request('/runs?run_id=' + receipt.runId)).json().runs[0];
+    const detail = (await request('/runs?run_id=' + receipt.id)).json().runs[0];
     expect(receipt.status, JSON.stringify(detail)).toBe('success');
     expect(detail.result).toMatchObject({
       exit_code: 0,
       level: 'warning',
       content: [{ type: 'file' }, { type: 'text' }],
     });
-    expect(await feed()).toMatchObject([{ id: receipt.runId, name: 'Monitor', result: { summary: 'report' } }]);
+    expect(await feed()).toMatchObject([{ id: receipt.id, name: 'Monitor', result: { summary: 'report' } }]);
     const {programTurnNotice}=await import('../src/services/program-results.js');
     const context={session:{id:'monitor',created_by_user_id:ownerId,cli_type:agent},nativeId:null,projectPath:null};
     const load=programTurnNotice(context)!;
     const notice=load()!;
-    expect(notice.text).toContain('task_id='+id+' run_id='+receipt.runId);
+    expect(notice.text).toContain('task_id='+id+' run_id='+receipt.id);
     expect(notice.text).not.toContain('report');
     expect(notice.text).toContain('仅在用户提及');
     expect(programTurnNotice({...context,actorUserId:otherId})).toBeUndefined();
     notice.acknowledge();
     expect(load()).toBeUndefined();
-    const path = '/files/' + receipt.runId + '/0';
+    const path = '/files/' + receipt.id + '/0';
     expect((await request(path)).body).toBe('a b; echo x');
     const other = 'agentmanager_session=' + createAuthSession(otherId);
-    for (const url of ['/runs', path]) expect((await request(url, 'GET', undefined, other)).statusCode).toBe(404);
+    for (const url of ['/runs?view=full', path]) expect((await request(url, 'GET', undefined, other)).statusCode).toBe(404);
     expect(manager.spawnSession).not.toHaveBeenCalled();
     expect(manager.writeToSession).not.toHaveBeenCalled();
     expect(manager.getSession).not.toHaveBeenCalled();
@@ -285,7 +285,7 @@ print(json.dumps(dict(version=1,summary="report",level="warning",content=[dict(t
       sessionClients: [agent],
       grantedBy: otherId,
     });
-    expect((await request('/runs')).statusCode).toBe(403);
+    expect((await request('/runs?view=full')).statusCode).toBe(403);
     expect((await run()).status).toBe('failed');
   });
 
@@ -338,7 +338,7 @@ with tempfile.NamedTemporaryFile() as f:
     const adapter=getAgent(agent);
     vi.spyOn(adapter.stream,'observe').mockImplementation((_,send)=>{emit=send;return Object.assign(close,{respond:vi.fn()});});
     const submit=vi.spyOn(adapter.input,'submit').mockResolvedValue('queued');
-    const {runId}=(await task.request('/run?background=true','POST')).json().run;
+    const {id:runId}=(await task.request('/run?background=true','POST')).json().run;
     await vi.waitFor(()=>expect(submit).toHaveBeenCalledTimes(1));
     const [,prompt,client_id]=submit.mock.calls[0];
     expect(prompt).toContain('写说明 success {');
@@ -371,7 +371,7 @@ with tempfile.NamedTemporaryFile() as f:
     const db=getDb();
     manager.getSession.mockImplementation(id=>db.prepare('SELECT * FROM sessions WHERE id=?').get(id));
     expect((await task.request('', 'PATCH', {notification:{site:'alerts',channel:'never',content:'result'}})).statusCode).toBe(200);
-    const {runId,status}=await task.run();
+    const {id:runId,status}=await task.run();
     expect(status).toBe('failed');
     const notices=db.prepare("SELECT body FROM notifications WHERE session_id='monitor'").all();
     expect(notices).toEqual([{body:expect.stringContaining('bad · ')}]);
@@ -396,7 +396,7 @@ with tempfile.NamedTemporaryFile() as f:
   it('stops parallel child programs before starting the join',async()=>{
     const step={runtime:'shell',name:'slow',source:'sleep 30',depends_on:[]};
     const task=await program({runtime:'workflow',steps:[step,step,{...step,depends_on:[1,2],when:'always'}]});
-    const {runId}=(await task.request('/run?background=true','POST')).json().run;
+    const {id:runId}=(await task.request('/run?background=true','POST')).json().run;
     await vi.waitFor(async()=>expect((await task.feed())[0].result.steps[1].status).toBe('running'));
     expect((await task.request('/stop','POST',{run_id:runId})).statusCode).toBe(200);
     await vi.waitFor(async()=>expect((await task.feed())[0].result.steps.map((s:any)=>s.status)).toEqual(['stopped','stopped','skipped']));
@@ -430,7 +430,7 @@ with tempfile.NamedTemporaryFile() as f:
       ]});
       return true;
     });
-    const {runId,status}=await task.run();
+    const {id:runId,status}=await task.run();
     expect(status).toBe('success');
     const detail=(await task.request('/runs?run_id='+runId)).json().runs[0];
     expect(detail.result.steps[2].input).toContain('收到 6');
@@ -459,7 +459,7 @@ with tempfile.NamedTemporaryFile() as f:
     vi.spyOn(adapter.stream,'observe').mockReturnValue(Object.assign(close,{respond:vi.fn()}));
     const submit = vi.spyOn(adapter.input,'submit').mockResolvedValue('queued');
     const cancel = vi.spyOn(adapter.input,'cancelQueued').mockResolvedValue(undefined);
-    const {runId} = (await task.request('/run?background=true','POST')).json().run;
+    const {id:runId} = (await task.request('/run?background=true','POST')).json().run;
     await vi.waitFor(()=>expect(submit).toHaveBeenCalledOnce());
     expect((await task.request('/stop','POST',{run_id:runId})).statusCode).toBe(200);
     await vi.waitFor(async()=>expect(await task.feed()).toMatchObject([{status:'stopped',result:{
@@ -486,7 +486,7 @@ with tempfile.NamedTemporaryFile() as f:
       ]});
       return true;
     });
-    const {runId,status}=await task.run();
+    const {id:runId,status}=await task.run();
     expect(status).toBe('failed');
     expect(submit.mock.calls[0][1]).toContain('failed {"version":1,"summary":"blocked"');
     expect(submit.mock.calls[0][1]).not.toContain('private');
@@ -510,7 +510,7 @@ with tempfile.NamedTemporaryFile() as f:
       {type:'table',columns:['检查项目','状态','结果与依据'],rows:[['前置检查','失败','main 流水线未通过'],['Windows 交付','未执行','前置检查未通过']]}
     ]};
     const task = await program({runtime:'shell',source:`echo '${JSON.stringify(report)}'; echo diagnostic >&2; exit 7`});
-    const {runId} = await task.run();
+    const {id:runId} = await task.run();
     expect(await task.feed()).toMatchObject([{id:runId,status:'failed',result:{summary:report.summary,exit_code:7,content:report.content}}]);
     expect((await task.request('/runs?run_id='+runId)).json().runs[0].stderr).toContain('diagnostic');
   });
@@ -520,7 +520,7 @@ with tempfile.NamedTemporaryFile() as f:
     const task = await program(runtime === 'workflow'
       ? {runtime, steps: [{name:'prepare', runtime:'python', source}, {name:'publish', runtime:'shell', source:'echo done'}]}
       : {runtime, source, analyze:'always', notify:'always'});
-    const {runId} = (await task.request('/run?background=true', 'POST')).json().run;
+    const {id:runId} = (await task.request('/run?background=true', 'POST')).json().run;
     const db = getDb();
     try {
       await vi.waitFor(async () => expect(await task.feed()).toMatchObject([{status:'running'}]));
@@ -552,7 +552,7 @@ with tempfile.NamedTemporaryFile() as f:
       source: '# agentmanager: resume\nimport json,sys,time\nif not json.load(sys.stdin)["resumed"]: time.sleep(30)\nprint("unexpected")',
     });
     const db = getDb();
-    const {runId} = (await task.request('/run?background=true','POST')).json().run;
+    const {id:runId} = (await task.request('/run?background=true','POST')).json().run;
     try {
       stopScheduledTaskScheduler();
       await vi.waitFor(() => expect(scheduleBusy(task.id)).toBe(false));
@@ -573,7 +573,7 @@ with tempfile.NamedTemporaryFile() as f:
 
   it('does not resume a different program after a configuration change', async () => {
     const task = await program({source: '# agentmanager: resume\nimport time\ntime.sleep(30)'});
-    const {runId} = (await task.request('/run?background=true', 'POST')).json().run;
+    const {id:runId} = (await task.request('/run?background=true', 'POST')).json().run;
     try {
       stopScheduledTaskScheduler();
       await vi.waitFor(() => expect(scheduleBusy(task.id)).toBe(false));
@@ -612,25 +612,25 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
     const { existsSync, readFileSync, writeFileSync } = await import('node:fs');
     const root = db.prepare('SELECT path FROM projects WHERE id=?').get('project-1') as {path:string};
     try {
-      await vi.waitFor(() => expect(readFileSync(root.path + '/request', 'utf8')).toBe(run.runId));
+      await vi.waitFor(() => expect(readFileSync(root.path + '/request', 'utf8')).toBe(run.id));
       stopScheduledTaskScheduler();
       await vi.waitFor(() => expect(scheduleBusy(task.id)).toBe(false));
       startScheduledTaskScheduler();
       await vi.waitFor(() => expect(existsSync(root.path + '/waiting')).toBe(true));
       expect(submit).not.toHaveBeenCalled();
-      writeFileSync(root.path + '/receipt', run.runId);
+      writeFileSync(root.path + '/receipt', run.id);
       stopScheduledTaskScheduler();
       await vi.waitFor(() => expect(scheduleBusy(task.id)).toBe(false));
-      expect(await task.feed()).toMatchObject([{id:run.runId,status:'running'}]);
+      expect(await task.feed()).toMatchObject([{id:run.id,status:'running'}]);
       startScheduledTaskScheduler();
       await vi.waitFor(async () => expect(await task.feed()).toMatchObject([
-        {id:run.runId,status:'success',analysis:'分析已排队',result:{summary:'verified'}},
+        {id:run.id,status:'success',analysis:'分析已排队',result:{summary:'verified'}},
       ]));
       stopScheduledTaskScheduler();
       startScheduledTaskScheduler();
       expect(submit).toHaveBeenCalledOnce();
-      expect(submit.mock.calls[0][1]).toContain(run.runId);
-      expect((await task.request('/runs')).json().runs).toHaveLength(1);
+      expect(submit.mock.calls[0][1]).toContain(run.id);
+      expect((await task.request('/runs?view=full')).json().runs).toHaveLength(1);
     } finally {
       stopScheduledTaskScheduler();
     }
@@ -638,7 +638,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
 
   it('preserves a manual stop for a resumable script', async () => {
     const task = await program({source: '# agentmanager: resume\nimport time\ntime.sleep(30)'});
-    const {runId} = (await task.request('/run?background=true', 'POST')).json().run;
+    const {id:runId} = (await task.request('/run?background=true', 'POST')).json().run;
     expect((await task.request('/stop', 'POST', {run_id: runId})).statusCode).toBe(200);
     stopScheduledTaskScheduler();
     await vi.waitFor(async () => expect(await task.feed()).toMatchObject([
@@ -653,14 +653,14 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
     const slow = await program({ runtime: 'shell', source: 'sleep 30 & wait', timeout: 1 });
     expect(await slow.run()).toMatchObject({ status: 'failed', error: '执行超时' });
     const accepted = await slow.request('/run?background=true', 'POST');
-    const run_id = accepted.json().run.runId;
+    const run_id = accepted.json().run.id;
     expect(await slow.feed()).toContainEqual(expect.objectContaining({id:run_id,status:'running'}));
     expect((await slow.request('/run', 'POST')).statusCode).toBe(409);
     expect(
       (await slow.request('/stop', 'POST', { run_id }, 'agentmanager_session=' + createAuthSession(otherId))).statusCode,
     ).toBe(404);
     expect((await slow.request('/stop', 'POST', { run_id })).statusCode).toBe(200);
-    await vi.waitFor(async () => expect((await slow.request('/runs')).json().runs[0].status).toBe('stopped'));
+    await vi.waitFor(async () => expect((await slow.request('/runs?view=full')).json().runs[0].status).toBe('stopped'));
   });
   it('counts manual program exits independently of missing verdicts and business alerts', async () => {
     const task = await program({ display: 'merge', source: "print('两项不可读')" });
@@ -718,7 +718,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
       { result: { summary: 'healthy' } },
       { result: { summary: 'healthy' } },
     ]);
-    expect((await task.request('/runs')).json().runs.length).toBe(4);
+    expect((await task.request('/runs?view=full')).json().runs.length).toBe(4);
   });
 
   it.each(['claude', 'codex'])(
@@ -744,7 +744,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
       const first = await task.run();
       expect(first.status).toBe('success');
       expect(submit).toHaveBeenCalledTimes(1);
-      expect(submit.mock.calls[0][1]).toContain(first.runId);
+      expect(submit.mock.calls[0][1]).toContain(first.id);
       expect(submit.mock.calls[0][1]).not.toContain('review-123');
       expect((await task.feed())[0].analysis).toBe('分析已排队');
       expect(db.prepare('SELECT body FROM notifications WHERE user_id=?').get(ownerId)).toMatchObject({
@@ -775,7 +775,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
         ).statusCode,
       ).toBe(400);
     }
-    expect((await silent.request('/runs')).json().runs[0].summary).toBe('hidden');
+    expect((await silent.request('/runs?view=full')).json().runs[0].summary).toBe('hidden');
   });
 
   it('executes a saved script with its working directory and advances overlapping scheduled occurrences', async () => {
@@ -794,7 +794,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
       timeout: 3000,
     });
     expect(
-      (await task.request('/runs'))
+      (await task.request('/runs?view=full'))
         .json()
         .runs.map((r: { status: string }) => r.status)
         .sort(),
@@ -817,15 +817,15 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
     const accepted=await app.inject({method:'POST',url:base+'/run?background=true',headers:{cookie}});
     try {
       expect(accepted.statusCode).toBe(202);
-      expect((await app.inject({url:base+'/runs',headers:{cookie}})).json().runs)
-        .toMatchObject([{id:accepted.json().run.runId,status:'running'}]);
+      expect((await app.inject({url:base+'/runs?view=full',headers:{cookie}})).json().runs)
+        .toMatchObject([{id:accepted.json().run.id,status:'running'}]);
       expect((await app.inject({method:'POST',url:base+'/run?background=true',headers:{cookie}})).statusCode).toBe(409);
     } finally {
       await vi.waitFor(() => expect(release).toBeDefined());
       release();
     }
-    await vi.waitFor(async () => expect((await app.inject({url:base+'/runs',headers:{cookie}})).json().runs)
-      .toMatchObject([{id:accepted.json().run.runId,status:'success',session_id:'scheduled-held'}]));
+    await vi.waitFor(async () => expect((await app.inject({url:base+'/runs?view=full',headers:{cookie}})).json().runs)
+      .toMatchObject([{id:accepted.json().run.id,status:'success',session_id:'scheduled-held'}]));
   });
 
   it('saves the selected Codex environment and applies its model before starting a scheduled session', async () => {
@@ -867,7 +867,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
     const created = await app.inject({ method: 'POST', url: '/api/scheduled-tasks', headers: { cookie }, payload });
     expect(created.statusCode).toBe(200);
     expect(created.json().task).toMatchObject({ start_conditions: payload.start_conditions, condition_unmet_policy: 'skip' });
-    const listed = await app.inject({ method: 'GET', url: '/api/scheduled-tasks?project_id=project-1', headers: { cookie } });
+    const listed = await app.inject({ method: 'GET', url: '/api/scheduled-tasks?view=full&project_id=project-1', headers: { cookie } });
     expect(listed.json().tasks[0].daily_stop_conditions).toEqual(payload.daily_stop_conditions);
     for (const daily_stop_conditions of [
       { operator: 'and', conditions: [{ operator: 'or', conditions: [] }] },
@@ -990,7 +990,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
     }})).statusCode).toBe(400);
     grant(false);
     expect((await feed()).json().messages).toMatchObject([{name:'project-1'}]);
-    expect((await app.inject({url:paths[1]+'/runs',headers:{cookie}})).statusCode).toBe(403);
+    expect((await app.inject({url:paths[1]+'/runs?view=full',headers:{cookie}})).statusCode).toBe(403);
     db.exec("UPDATE platform_ai_conversations SET session_id=NULL WHERE id='chat'");
     expect((await feed()).statusCode).toBe(403);
   });
@@ -1080,7 +1080,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
       payload: { name: 'First run', prompt: 'Start in place', target_type: 'existing', target_session_id: id } });
     expect(created.statusCode, created.body).toBe(200);
     const run = await app.inject({ method: 'POST', url: `/api/scheduled-tasks/${created.json().task.id}/run`, headers: { cookie } });
-    expect(run.json().run, run.body).toMatchObject({ status: 'success', sessionId: id });
+    expect(run.json().run, run.body).toMatchObject({ status: 'success', session_id: id });
     expect(manager.spawnSession).toHaveBeenCalledExactlyOnceWith(id, expect.any(String), '', 180, 40, 'codex');
     expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ nativeId: native }),
       'Start in place', expect.any(String), undefined, { afterCurrentTurn: true });
@@ -1102,14 +1102,14 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
     const id=created.json().task.id;
     const response=await app.inject({method:'POST',url:`/api/scheduled-tasks/${id}/run`,headers:{cookie}});
     expect(response.statusCode).toBe(200);
-    expect(response.json().run).toMatchObject({status:'queued', sessionId:session.id});
+    expect(response.json().run).toMatchObject({status:'queued', session_id:session.id});
     expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({nativeId:native}), '下一轮巡检', expect.any(String), undefined, {afterCurrentTurn:true});
     expect(readHistory).not.toHaveBeenCalled();
     expect(manager.newSessionConversation).not.toHaveBeenCalled();
     expect(manager.writeToSession).not.toHaveBeenCalled();
     expect(getDb().prepare('SELECT kind,label,client_id FROM conversation_input_sources WHERE session_id=?').get(session.id))
       .toEqual({kind:'scheduled',label:'忙时巡检',client_id:submit.mock.calls[0][2]});
-    const runs=await app.inject({method:'GET',url:`/api/scheduled-tasks/${id}/runs`,headers:{cookie}});
+    const runs=await app.inject({method:'GET',url:`/api/scheduled-tasks/${id}/runs?view=full`,headers:{cookie}});
     expect(runs.json().runs).toMatchObject([{status:'queued',session_id:session.id}]);
 
     submit.mockRejectedValue(new AgentQueueOccupiedError());
@@ -1136,7 +1136,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
       payload: { max_successful_runs: 2 } })).statusCode).toBe(200);
     submit.mockResolvedValue('queued');
     const capped = await app.inject({ method: 'POST', url: `/api/scheduled-tasks/${id}/run`, headers: { cookie } });
-    expect(capped.json().run).toMatchObject({ status: 'queued', sessionId: session.id });
+    expect(capped.json().run).toMatchObject({ status: 'queued', session_id: session.id });
     expect(getDb().prepare('SELECT successful_runs, enabled, stop_reason FROM scheduled_tasks WHERE id = ?').get(id))
       .toEqual({ successful_runs: 2, enabled: 0, stop_reason: '已成功派发 2 次' });
   });
@@ -1182,7 +1182,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
       project_id:'project-1',name:'配额巡检',prompt:'检查新版本',schedule_kind:'daily',schedule_value:'09:00',
       target_type:'existing',target_session_id:source.id}});
     const response=await app.inject({method:'POST',url:`/api/scheduled-tasks/${created.json().task.id}/run`,headers:{cookie}});
-    expect(response.json().run).toMatchObject({status:'success',sessionId:source.id});
+    expect(response.json().run).toMatchObject({status:'success',session_id:source.id});
     expect(submit.mock.calls.map(([context])=>context.nativeId)).toEqual(['old-quota','first-quota','second-quota']);
     expect(submit.mock.calls.map(([, ,clientId])=>clientId)).toEqual(Array(3).fill(submit.mock.calls[0][2]));
     expect(manager.newSessionConversation.mock.calls.map(call=>call[4])).toEqual([first,second]);
@@ -1224,7 +1224,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
       messages:[{id:'later', role:'user', text:'后续输入', timestamp:null}]});
     expect(await run()).toMatchObject({status:'failed', error:expect.stringContaining('无法读取原会话历史')});
     expect(submit).not.toHaveBeenCalled();
-    expect(await run()).toMatchObject({status:'success', sessionId:session.id});
+    expect(await run()).toMatchObject({status:'success', session_id:session.id});
     expect(submit.mock.calls[0][0].nativeId).toBe(native);
     expect(submit.mock.calls[0][1]).toBe('检查部署');
     db.prepare(`INSERT INTO conversation_input_links(session_id,native_id,client_id,input_hash,after_offset)
@@ -1252,7 +1252,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
     const created=await app.inject({method:'POST',url:'/api/scheduled-tasks',headers:{cookie},payload:{project_id:'project-1',name:'巡检',prompt:'开始本次巡检',schedule_kind:'daily',schedule_value:'09:00',target_type:'existing',target_session_id:'brief-tab'}});
     const run=()=>app.inject({method:'POST',url:`/api/scheduled-tasks/${created.json().task.id}/run`,headers:{cookie}});
     const result=await run();
-    expect(result.json().run).toMatchObject({status:'success',sessionId:'brief-tab'});
+    expect(result.json().run).toMatchObject({status:'success',session_id:'brief-tab'});
     expect(manager.newSessionConversation).toHaveBeenCalledOnce();
     expect(submit).toHaveBeenCalledOnce();
     expect(submit.mock.calls[0][0].nativeId).toBe(fresh);
@@ -1487,7 +1487,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
     expect(paused.json().task).toMatchObject({ enabled: 0, next_run_at: null });
 
     const listed = await app.inject({
-      method: 'GET', url: '/api/scheduled-tasks?project_id=project-1', headers: { cookie },
+      method: 'GET', url: '/api/scheduled-tasks?view=full&project_id=project-1', headers: { cookie },
     });
     expect(listed.json().tasks.map((task: { id: string }) => task.id)).toEqual([taskId]);
 
@@ -1555,14 +1555,14 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
 
     const run = await app.inject({ method: 'POST', url: `/api/scheduled-tasks/${taskId}/run`, headers: { cookie } });
     expect(run.statusCode).toBe(200);
-    expect(run.json().run).toMatchObject({ status: 'success', sessionId: 'owner-tab' });
+    expect(run.json().run).toMatchObject({ status: 'success', session_id: 'owner-tab' });
     expect(manager.writeToSession.mock.calls).toEqual([
       ['owner-tab', 'run the checks', true],
       ['owner-tab', '\r'],
     ]);
 
     const history = await app.inject({
-      method: 'GET', url: `/api/scheduled-tasks/${taskId}/runs`, headers: { cookie },
+      method: 'GET', url: `/api/scheduled-tasks/${taskId}/runs?view=full`, headers: { cookie },
     });
     expect(history.json().runs[0]).toMatchObject({ status: 'success', session_id: 'owner-tab', trigger: 'manual' });
   });
@@ -1742,7 +1742,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
       .toMatchObject({ enabled: 0, successful_runs: 1, stop_reason: '已成功派发 1 次' });
 
     getDb().prepare("UPDATE scheduled_tasks SET stop_reason = '已完成 1 次成功执行' WHERE id = ?").run(successId);
-    const schedules = await app.inject({ url: '/api/scheduled-tasks?project_id=project-1', headers: { cookie } });
+    const schedules = await app.inject({ url: '/api/scheduled-tasks?view=full&project_id=project-1', headers: { cookie } });
     expect(schedules.json().tasks).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: successId, stop_reason: '已成功派发 1 次' }),
     ]));

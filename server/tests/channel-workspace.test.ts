@@ -675,7 +675,7 @@ describe('persistent channel workspace', () => {
     const old = await app.inject({url:endpoint+'/messages',method:'POST',headers:{cookie},payload:{conversation_id:id,request_id:'removed-path',content:'你好'}});
     expect(old.statusCode).toBe(409);
     expect(old.json()).toEqual({error:'请在 Channels 的原生对话中发送'});
-    const catalog = (query: string) => app.inject({url:'/api/agent-docs/apis',headers:{authorization},query:{q:query}});
+    const catalog = (query: string) => app.inject({url:'/api/agent-docs/apis',headers:{authorization},query:{q:query,method:'POST'}});
     const match = await catalog('网页平台 AI 输入');
     expect(match.json().endpoints).toEqual(expect.arrayContaining([
       expect.objectContaining({endpoint_id:'POST /api/platform-ai/messages',description:expect.stringContaining('网页平台 AI')}),
@@ -933,7 +933,7 @@ describe('persistent channel workspace', () => {
     expect((await post({...payload,message_id:first.message_id})).statusCode).toBe(409);
     const current = await app.inject({url:'/api/agent-docs/channel-notices',headers});
     expect(current.json().message_id).toBe(payload.message_id);
-    const catalog = await app.inject({url:'/api/agent-docs/apis',headers,query:{q:'渠道主动发消息'}});
+    const catalog = await app.inject({url:'/api/agent-docs/apis',headers,query:{resource:'channel_notice',operation:'send_update'}});
     expect(catalog.json().endpoints.map((e:{endpoint_id:string})=>e.endpoint_id)).toContain('POST /api/agent-docs/channel-update');
     createProject();
     const projectHeaders={authorization:'Bearer '+agentDocsLaunch(manager.getSession('s-channel')!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION};

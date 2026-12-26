@@ -84,7 +84,7 @@ SELECT value FROM settings WHERE key = 'server_port';
 
 ### 开发后端重载验收
 
-合入后端路由或能力目录变更时，在本机受管项目 agent 的主工作区运行 `npm run verify:dev`。它使用当前身份，只读检查同一实例的健康状态、项目 `package.json` 在 `/api/files/stat` 和 `/api/files/read` 返回的非空一致版本、运行目录与源码契约版本，以及定时任务创建和更新的 `platform_api` 声明。再按本次变更核对目标接口的实际返回。Vite 已更新、`/api/health` 正常或监听进程仍在运行，都不能单独证明后端已加载新代码。
+合入后端路由或能力目录变更时，在本机受管项目 agent 的主工作区运行 `npm run verify:dev`。它使用当前身份，只读检查同一实例的健康状态、项目 `package.json` 在 `/api/files/stat` 和 `/api/files/read` 返回的非空一致版本、运行目录与源码契约版本，定时任务创建和更新的 `platform_api` 声明，以及 `scheduled_task.pause` 唯一匹配的路径、写入要求和暂停参数。再按本次变更核对目标接口的实际返回。Vite 已更新、`/api/health` 正常或监听进程仍在运行，都不能单独证明后端已加载新代码。
 
 - 等待正常重载完成再复查。非零退出时保留具体失败项，暂停确认交付。401、403 先核对当前身份和项目授权。没有本机受管会话时，用已授权的浏览器在同一实例逐项检查，不复制凭据。
 - 如果仍提供旧路由，核对服务指向的工作区、后端子进程启动时间和合入后的监听日志。Linux 开发机可用 `systemctl status octoally-dev.service` 和 `journalctl -u octoally-dev.service --since "10 minutes ago"` 在本机查看。区分 Vite 日志与后端的 `[tsx]` 重载记录，不依赖触碰入口文件来恢复。

@@ -24,6 +24,9 @@ test('a legacy session without known permissions retains its client, draft and i
   await expect(input.locator('[data-attachment-id][data-status=ready]')).toHaveCount(2);await expect(input).toContainText('图片 1');await expect(input).toContainText('图片 2');await expect(input.getByRole('button',{name:/移除/})).toHaveCount(2);await expect(input.locator('img')).toHaveCount(0);
   await input.getByRole('button',{name:'预览待发送图片 second.png'}).click();const image=page.getByRole('dialog',{name:'图片预览 · second.png'});await expect.poll(()=>image.getByRole('img').evaluate(node=>(node as HTMLImageElement).naturalWidth)).toBe(24);await page.keyboard.press('Escape');
   await expect(page.getByRole('button',{name:'重载 agent',exact:true})).toHaveCount(0);
+  // Check reload permissions only after the original client has finished connecting.
+  await expect(chat.getByText('Event stream connected',{exact:true})).toBeVisible();
+  await expect.poll(()=>reads).toBeGreaterThan(0);
   const old=(await(await page.request.get(`/api/sessions/${id}`)).json()).session;
   const response=await page.request.post(`/api/sessions/${id}/reload`);
   expect(response.status()).toBe(409);

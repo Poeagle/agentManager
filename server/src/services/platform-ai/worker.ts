@@ -405,7 +405,7 @@ export class PlatformAiWorker {
         let quick = intent === 'model' ? configuredModelReply(config) : null;
         if (intent === 'projects') {
           progress('正在读取可访问的项目…');
-          const call: ToolCall = {id:'quick-list_projects',type:'function',function:{name:'list_projects',arguments:'{}'}};
+          const call: ToolCall = {id:'quick-projects',type:'function',function:{name:'projects',arguments:JSON.stringify({action:'list',limit:50})}};
           const content = await this.runTool(conversation,message.id,call);
           try {quick = projectListReply(JSON.parse(content));}
           catch {/* Continue with the scoped tool result when a model needs to interpret it. */}
@@ -442,7 +442,7 @@ export class PlatformAiWorker {
         const answered = new Set(messages.slice(lastAssistant + 1).map(item => item.tool_call_id));
         for (const call of pendingCalls) {
           if (answered.has(call.id)) continue;
-          const labels: Record<string, string> = {list_projects:'读取可访问的项目', list_project_tabs: '读取项目 agent 名称与状态', read_tab: '读取 agent 可见内容与进度', projects: '读取项目', agents: '调用 agent 能力', platform_api: '查询或调用平台接口', scheduled_tasks: '管理定时任务', start_work: '校验并启动工作 Agent', send_to_session: '向工作 Agent 发送需求', track_session: '建立任务跟踪', list_tracked_tasks: '查询任务进度'};
+          const labels: Record<string, string> = {list_project_tabs: '读取项目 agent 名称与状态', read_tab: '读取 agent 可见内容与进度', projects: '读取项目', agents: '调用 agent 能力', platform_api: '查询或调用平台接口', scheduled_tasks: '管理定时任务', start_work: '校验并启动工作 Agent', send_to_session: '向工作 Agent 发送需求', track_session: '建立任务跟踪', list_tracked_tasks: '查询任务进度'};
           progress(`正在${labels[call.function.name] || '调用平台工具'}…`);
           const content = await this.runTool(conversation, message.id, call);
           messages.push({ role: 'tool', tool_call_id: call.id, content });

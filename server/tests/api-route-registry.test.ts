@@ -44,11 +44,41 @@ it('classifies every registered API route and rejects obsolete dashboard operati
     const catalog = buildAgentDocsApiSearch(app);
     const registered = app.platformAiApiRegistry!;
     const grants={agent_api:'write'} as const;
+    const visible = catalog.list(grants);
+    const names: string[] = [];
+    for (let offset = 0; ; offset += 10) {
+      const page = catalog.discover({offset,limit:10},grants);
+      names.push(...page.resources!);
+      if (page.next_offset === null) break;
+      expect(page.next_offset).toBe(offset+10);
+    }
+    expect(names).toEqual([...new Set(visible.map(row=>row.resource))].sort());
+    for (const resource of names) {
+      expect(resource).toMatch(/^[a-z][a-z0-9_]*$/);
+      const ids: string[] = [];
+      for (let offset = 0; ; offset += 10) {
+        const page = catalog.discover({resource,offset,limit:10},grants);
+        ids.push(...page.endpoints!.map(row=>row.endpoint_id));
+        if (page.next_offset === null) break;
+        expect(page.next_offset).toBe(offset+10);
+      }
+      expect(ids.sort()).toEqual(visible.filter(row=>row.resource===resource).map(row=>row.endpoint_id).sort());
+    }
+    for (const {resource, operations, endpoint_id} of visible) {
+      expect(operations.length).toBeGreaterThan(0);
+      for (const operation of operations) {
+        expect(operation).toMatch(/^[a-z][a-z0-9_]*$/);
+        const selector = {resource,operation,offset:0,limit:1};
+        expect(catalog.discover(selector, grants)).toMatchObject({endpoints:[{endpoint_id}],next_offset:null});
+        expect(catalog.discover(selector, grants, {}, () => false)).toEqual({endpoints:[],next_offset:null});
+      }
+    }
+    expect(catalog.discover({offset:0,limit:1},grants,{},()=>false)).toEqual({resources:[],next_offset:null});
     for (const id of ['GET /api/version-check','GET /api/update-command']) {
       expect.soft(catalog.describe(id,grants)).toMatchObject({invoke:true,transport:'json'});
     }
     for (const id of ['POST /api/restart','GET /api/network-info']) {
-      expect.soft(registered.get(id)?.callable).toBe(false);
+      expect(registered.has(id)).toBe(true);
       expect(catalog.search(id,grants,1)).toEqual([]);
       expect(catalog.list(grants).some(row=>row.endpoint_id===id)).toBe(false);
       expect(catalog.describe(id,grants)).toBeUndefined();
@@ -58,7 +88,7 @@ it('classifies every registered API route and rejects obsolete dashboard operati
     expect((await app.inject({method:'POST',url:'/api/restart',headers})).statusCode).toBe(403);
     expect((await app.inject({url:'/api/update-command',headers})).json().command).toBeTruthy();
     expect((await app.inject({url:'/api/version-check?channel=invalid',headers})).statusCode).toBe(400);
-    for (const endpoint of ['GET /api/codex-quota', 'GET /api/scheduled-tasks/codex-quota']) {
+    for (const endpoint of ['GET /api/agent/providers/:agent/quota', 'GET /api/codex-quota', 'GET /api/scheduled-tasks/codex-quota']) {
       expect(registered.has(endpoint)).toBe(false);
       expect(catalog.describe(endpoint, { agent_api: 'write' })).toBeUndefined();
     }

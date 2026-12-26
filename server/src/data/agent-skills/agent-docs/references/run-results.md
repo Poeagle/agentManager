@@ -1,6 +1,6 @@
 # 核对定时运行结果
 
-`scheduled_tasks.list` 与 `platform_api.call` 的 `GET /api/scheduled-tasks` 默认返回摘要，每页默认 20 条。仅列本人渠道任务和仍有权访问的项目中的本人任务。撤销项目访问后，摘要与完整列表都隐藏该项目任务，按项目筛选或查询运行记录返回 404。沿用筛选，把 `next_offset` 作为 `offset`，到 null 停止。调度状态变化可能改变排序。单项配置用 `scheduled_tasks.read` 传 `task_id`。通用接口用 `query.view="full"` 读取配置，建议加 `limit`。通用分页从 `data.next_offset` 取值，转为字符串传入 `query.offset`。直接 HTTP 默认完整返回，通用 full 和直接 HTTP 完整模式不传 limit、offset 时都省略 next_offset。通用结果超过 960 KiB 时只返回 truncated 和 guidance，须缩小分页。查询模型和额度时，缺参数返回 400 和 fields，项目未授权使用该 Agent 返回 403，项目或环境不可见、Agent 未注册返回 404。
+`scheduled_tasks.list` 与 `platform_api.call` 的 `GET /api/scheduled-tasks` 默认返回摘要，每页默认 20 条。仅列本人渠道任务和仍有权访问的项目中的本人任务。撤销项目访问后，摘要与完整列表都隐藏该项目任务，按项目筛选或查询运行记录返回 404。沿用筛选，把 `next_offset` 作为 `offset`，到 null 停止。调度状态变化可能改变排序。单项配置用 `scheduled_tasks.read` 传 `task_id`。通用接口用 `query.view="full"` 读取配置，建议加 `limit`。通用分页从 `data.next_offset` 取值，传入 `query.offset`。直接 HTTP 和通用调用都默认返回分页摘要，完整配置也分页。通用结果超过 960 KiB 时只返回 truncated 和 guidance，须缩小分页。查询模型和额度时，缺参数返回 400 和 fields，项目未授权使用该 Agent 返回 403，项目或环境不可见、Agent 未注册返回 404。
 
 ```json
 {"action":"call","endpoint_id":"GET /api/scheduled-tasks/codex-models","query":{"project_id":"PROJECT_ID","environment_id":"ENVIRONMENT_ID"}}
@@ -18,7 +18,7 @@
 {"action":"runs","task_id":"TASK_ID","run_id":"RUN_ID"}
 ```
 
-精简列表每行含 `id`、`started_at`、`status`。有证据时返回 `execution.state`、`business_level`、`deliveries` 和最多 240 字符的错误摘要。缺失字段保持未知。取 `runs[].id` 查单条详情，省略 view、limit 和 before。未匹配的运行返回空数组，末页省略 `next_before`。列表每页 1–50 条，summary 默认 10 条，兼容的 full 默认 50 条。收到 `next_before` 就传入下一页的 `before`。游标失效返回 409，从首页按 ID 去重。备用命令把选项放前面，位置参数放在双连字符后，游标和运行 ID 用等号连接，兼容以连字符开头的 ID。
+精简列表每行含 `id`、`started_at`、`status`。有证据时返回 `execution.state`、`business_level`、`deliveries` 和最多 240 字符的错误摘要。缺失字段保持未知。取 `runs[].id` 查单条详情，省略 view、limit 和 before。未匹配的运行返回空数组，末页省略 `next_before`。列表每页 1–50 条，默认返回 10 条摘要，显式指定 `view=full` 默认返回 50 条。收到 `next_before` 就传入下一页的 `before`。游标失效返回 409，从首页按 ID 去重。备用命令把选项放前面，位置参数放在双连字符后，游标和运行 ID 用等号连接，兼容以连字符开头的 ID。
 
 ```sh
 python3 scripts/platform_api.py scheduled-task-runs --view summary --limit 5 -- "$task_id"
@@ -34,7 +34,7 @@ python3 scripts/platform_api.py scheduled-task-runs --before="$cursor" --view su
 
 定时任务对已有历史的空闲项目 agent 执行简要压缩。新会话就绪后平台归档并删除旧会话，历史内容通过原 agent 的 `history.search` 回查。按任务 ID 查询执行记录。
 
-需要手动触发后马上返回时调用 `POST /api/scheduled-tasks/:id/run?background=true`。HTTP 202 返回 `run.runId` 和 `status: running`。按同一个 ID 在运行历史中核对派发结果。页面刷新后仍可查询这条记录。
+需要手动触发后马上返回时调用 `POST /api/scheduled-tasks/:id/run?background=true`。HTTP 202 返回 `run.id` 和 `status: running`。按同一个 ID 在运行历史中核对派发结果。页面刷新后仍可查询这条记录。
 
 创建和执行时均校验归属和发送权限。永久关闭项目 agent 会移除关联计划。同一 agent 的提示词串行派发，已有排队输入可能导致跳过。渠道创建的项目任务保留原回复路径，单次和批量创建均可收到运行通知。
 
@@ -47,6 +47,6 @@ python3 scripts/platform_api.py scheduled-task-runs --before="$cursor" --view su
 
 ## 程序结果与中断
 
-- `run` 使用 task_id 和新的 request_id，按 `result.status` 判断是否已受理，手动运行的 ID 取 `result.run.runId`。列表中的 ID 取 `runs[].id`。用 `runs` 查近期运行状态，传 `run_id` 只读一次。成功表示退出码为零，业务异常看 level，分析派发看 analysis。`GET /api/scheduled-tasks/:id/runs` 支持 offset 翻页。按“刚才的结果”查询时先用 `GET /api/scheduled-tasks/program-results`，query.session_id 填当前 agent，按 published_at 和任务名定位。附件用带身份的 HTTP GET `/api/scheduled-tasks/:id/files/:runId/:index`，index 取内容项的 index。按任务保留最近 2000 次且总计不超过 64 MiB 的详情和附件。
+- `run` 使用 task_id 和新的 request_id，按 `result.status` 判断是否已受理，手动运行的 ID 取 `result.run.id`。列表中的 ID 取 `runs[].id`。用 `runs` 查近期运行状态，传 `run_id` 只读一次。成功表示退出码为零，业务异常看 level，分析派发看 analysis。`GET /api/scheduled-tasks/:id/runs` 支持 offset 翻页。按“刚才的结果”查询时先用 `GET /api/scheduled-tasks/program-results`，query.session_id 填当前 agent，按 published_at 和任务名定位。附件用带身份的 HTTP GET `/api/scheduled-tasks/:id/files/:runId/:index`，index 取内容项的 index。按任务保留最近 2000 次且总计不超过 64 MiB 的详情和附件。
 - 停止当前程序用 `POST /api/scheduled-tasks/:id/stop` 和 body.run_id，附 request_id。读回 stopped。409 时核对该次是否已结束，停止运行不会暂停后续计划。服务重启时，无法确认结果的程序和编排返回 unknown、result.interrupted=true。先用 scheduled_tasks.runs 传 task_id 和 run_id 核对回执与外部操作，禁止依据中断状态直接重发。
 - 外部操作需要跨服务重启等待回执时，单步 Python 或 Bash 内联 source 首行可写 `# agentmanager: resume`。用 `ctx = json.load(sys.stdin)` 读取 `run_id` 和 `resumed`。仅在 `if not ctx["resumed"]:` 下提交一次，随后按该 ID 等待最终回执。服务恢复时会从头运行同一脚本并传入 `resumed=true`，沿用原运行 ID、卡片和超时期限。脚本必须保证恢复分支只查结果。程序配置变化后不恢复。外部服务限制编号格式时，用原 run_id 派生稳定编号，同一轮只提交一次。手动停止不恢复。
