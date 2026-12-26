@@ -6,6 +6,10 @@
 
 ## 查找、检查和保存
 
+查最近状态先用 `{"action":"list","query":"巡检","limit":5}`。按名称包含匹配，支持全角和半角。找项目同样用 `projects.list` 的 `query` 和 `limit`。两者续页时保留筛选条件，把 `next_offset` 传给 `offset`。
+
+若 `tasks[].latest_run` 已有足够证据，可直接回答。派发结果看 `status`，回答结果看 `state`。缺失或无法解析的执行状态保持未知。要查旧记录或完整证据时再用 [runs](run-results.md)。
+
 1. 修改已有任务先用 `list` 按名称或 `project_id` 查找，用 `next_offset` 翻页。以 `task_id` 调用 `read` 核对归属和配置。相同任务改时间用 `update`，保留 ID 和历史。只传变更字段，程序变更须完整替换 `task.program`。
 2. 默认省略 `target_type` 和 `target_session_id`，提示词和程序都绑定发消息的 agent。仅用户指定其他 agent 或要求每次新建时改目标。渠道程序通过 `program.execution_project_id` 指定执行项目。显式改目标时，项目 agent 传项目和会话两个 ID，渠道传会话 ID 和空项目。每次新建用 `target_type:"new"` 并指定项目。
 3. 预检时用 `platform_api.call`，传 `endpoint_id:"POST /api/scheduled-tasks/check"`、独立 `request_id` 和完整任务作为 `body`。查看 `result.data.checks` 和 `times`，不会保存、执行、通知或计数。额度、目标实时状态和脚本行为在运行时确认。

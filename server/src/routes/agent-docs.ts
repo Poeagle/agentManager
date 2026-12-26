@@ -44,9 +44,8 @@ import { listTabConversationMemory, readTabConversationMemory, tabMemoryLimits, 
 import { registerAgentKnowledgeRoutes } from './shared-knowledge.js';
 import { registerAgentDocsMcp } from './agent-docs-mcp.js';
 import { registerAgentFeedbackRoutes } from './agent-feedback.js';
-import { taskForUser, taskResponse } from './scheduled-tasks.js';
+import { scheduledDirectoryOrder, scheduledPageDetails, scheduledSummary, taskForUser, taskResponse } from './scheduled-tasks.js';
 import type { Project } from './projects.js';
-import type { ScheduledTaskRow } from '../services/scheduled-task-runner.js';
 import { archiveEntryNumber, archiveOffset, archivePageSize, archiveSearchConflict, archiveSearchFields, collaborationInputs, environmentId, inputErrorFields, LIMITS, memoryId, platformInvocation, positiveDecimal,
   scheduledWrite, searchText, tabId, workspacePageFields } from './agent-docs-inputs.js';
 
@@ -73,21 +72,23 @@ interface Handoff { id: string; target_tab_id: string; source_tab_id: string; so
 interface Operation { fingerprint: string; state: 'pending' | 'settled'; result: string | null }
 type Json = Record<string, unknown>;
 
-function directoryPage<T extends { name: string }>(items: T[], { q, limit, offset }: z.output<typeof projectDirectoryQuery>) {
+// Keep Unicode search identical to the browser-facing directory. Stop after
+// one extra match so filtered pages don't materialize every matching object.
+function directoryPage<T extends { name: string }>(items: Iterable<T>, { q, limit, offset }: z.output<typeof projectDirectoryQuery>) {
   const key = q?.normalize('NFKC').toLowerCase();
-  const matches = key ? items.filter(item => item.name.normalize('NFKC').toLowerCase().includes(key)) : items;
-  const end = offset + limit;
-  return { page: matches.slice(offset, end), next_offset: end < matches.length ? end : null };
+  const page: T[] = [];
+  let skipped = 0;
+  for (const item of items) {
+    if (key && !item.name.normalize('NFKC').toLowerCase().includes(key)) continue;
+    if (skipped < offset) { skipped++; continue; }
+    if (page.length === limit) return { page, next_offset: offset + limit };
+    page.push(item);
+  }
+  return { page, next_offset: null };
 }
 
 function projectSummary({ id, name, description }: Project) {
   return { id, name, description };
-}
-
-function scheduledSummary({ id, project_id, name, enabled, schedule_kind, schedule_value, timezone, target_type,
-  target_session_id, next_run_at, last_run_at, last_status, missed_policy, latest_run }: ScheduledTaskRow & {latest_run?:unknown}) {
-  return { id, project_id, name, enabled: !!enabled, schedule_kind, schedule_value, timezone, target_type,
-    target_session_id, next_run_at, last_run_at, last_status, missed_policy, latest_run };
 }
 
 function accessibleTask(scope: Pick<Scope, 'userId'>, id: string) {
@@ -141,10 +142,15 @@ function ownedTab(scope: Scope, id: string, includeEnded = false) {
 
 function accessibleOwnedTab(userId: string, id: string, includeEnded = false, level: SessionAccessLevel = 'read') {
   const target = getSession(id);
+  if (!target) return;
+  const owner = target.created_by_user_id === userId;
+  if (!owner && !getDb().prepare('SELECT 1 FROM session_user_access WHERE session_id=? AND user_id=?').get(id,userId)) return;
   const accessible = includeEnded ? agentDocsTabAccessible : agentDocsAllowed;
-  const directlyShared=target&&getDb().prepare('SELECT 1 FROM session_user_access WHERE session_id=? AND user_id=?').get(target.id,userId);
-  return target && (target.created_by_user_id===userId||directlyShared) && accessible(target) && userCanUseSessionTool(userId, target.id,
-    agentForSession(target).descriptor.id, 'session', level) ? target : undefined;
+  if (!accessible(target)) return;
+  // The owner read was checked by accessible(). Shared callers still need
+  // their own grant, and write/delete always require the requested level.
+  if (owner && level === 'read') return target;
+  return userCanUseSessionTool(userId,id,agentForSession(target).descriptor.id,'session',level) ? target : undefined;
 }
 
 function sameTabBinding(a: Session, b: Session): boolean {
@@ -832,10 +838,15 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const query = projectDirectoryQuery.safeParse(req.query);
       if (!query.success) return reply.code(400).send({ error: '项目查询参数无效', fields: inputErrorFields(query.error) });
       const { userId } = readActor(req);
-      const { projects } = await platformApi(app, userId, 'GET', '/api/projects',undefined,'GET /api/projects') as { projects: Project[] };
+      if (!userHasPermission(userId,'agent_api') && !userHasPermission(userId,'project_access'))
+        return reply.code(403).send({ error:'无权读取项目' });
       const allowed = userProjectIds(userId);
-      const { page, next_offset } = directoryPage(projects.filter(project => allowed.has(project.id)), query.data);
-      return { projects: page.map(projectSummary), next_offset };
+      const projects = getDb().prepare(`
+        SELECT id,name,description FROM projects WHERE id IN (SELECT value FROM json_each(?))
+        ORDER BY name COLLATE NOCASE,rowid
+      `).iterate(JSON.stringify([...allowed])) as Iterable<Pick<Project,'id'|'name'|'description'>>;
+      const { page, next_offset } = directoryPage(projects, query.data);
+      return { projects: page, next_offset };
     });
 
     scoped.get<{ Params: { id: string } }>('/projects/:id', async (req, reply) => {
@@ -850,10 +861,15 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const scope = readActor(req), allowed = userProjectIds(scope.userId);
       const { project_id } = query.data;
       if (project_id && !allowed.has(project_id)) return reply.code(404).send({ error: '找不到项目' });
-      const path = '/api/scheduled-tasks' + (project_id ? `?project_id=${project_id}` : '');
-      const { tasks } = await platformApi(app, scope.userId, 'GET', path,undefined,'GET /api/scheduled-tasks') as { tasks: ScheduledTaskRow[] };
-      const { page, next_offset } = directoryPage(tasks.filter(task => task.project_id === null || allowed.has(task.project_id)), query.data);
-      return { tasks: page.map(scheduledSummary), next_offset };
+      if (!userHasPermission(scope.userId,'agent_api')) return reply.code(403).send({ error:'无权读取定时任务' });
+      const rows = getDb().prepare(`
+        SELECT id,name FROM scheduled_tasks WHERE user_id=? AND
+          ${project_id ? 'project_id=?' : '(project_id IS NULL OR project_id IN (SELECT value FROM json_each(?)))'}
+        ORDER BY ${scheduledDirectoryOrder}
+      `).iterate(scope.userId,project_id ?? JSON.stringify([...allowed])) as Iterable<{id:string;name:string}>;
+      const { page, next_offset } = directoryPage(rows,query.data);
+      const tasks = scheduledPageDetails(scope.userId,page.map(task=>task.id));
+      return { tasks, next_offset };
     });
 
     scoped.get<{ Params: { id: string } }>('/scheduled-tasks/:id', async (req, reply) => {
@@ -1127,14 +1143,21 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
           if (!current || !sameTabBinding(current, target)) return null;
           const review = reviews.get(row.id) ?? (channelScope && channelCleanupReview(channelScope, current));
           const agent = agentForSession(current);
-          const canWrite = !!accessibleOwnedTab(scope.userId, current.id, false, 'write') && agentDocsAllowed(current, 'write')
-            && !!nativeConversationId(current) && current.id !== scope.source?.id && ['running','detached','released'].includes(current.status);
+          // current was reauthorized after both asynchronous reads. Within this
+          // synchronous section reuse the binding, never across awaits or requests.
+          const self = current.id === scope.source?.id;
+          const maySend = !self && !!nativeConversationId(current) && ['running','detached','released'].includes(current.status);
+          const mayRemove = !self && mayDelete && (channelScope ? !!review : current.project_id === scope.projectId);
+          const ownerSend = maySend && agentDocsAllowed(current,'write');
+          const canWrite = ownerSend
+            && (current.created_by_user_id === scope.userId || userCanUseSessionTool(scope.userId,current.id,agent.descriptor.id,'session','write'));
+          const canDelete = mayRemove && (ownerSend || agentDocsTabAccessible(current,'write'))
+            && userCanUseSessionTool(scope.userId,current.id,agent.descriptor.id,'session','delete');
           return {tab_id: row.id, project_id: row.project_id, project_name: row.project_name,
             parent_tab_id: current.parent_session_id ?? null, name: present(current).tab_name, agent_id: agent.descriptor.id,
             session_status: current.status, ...(current.status === target.status ? execution : unknownSessionExecutionState),
             ...(review ? {cleanup_review:review} : {}), ...progress,
-            can_delete: mayDelete && !!accessibleOwnedTab(scope.userId,current.id,true,'delete') && (channelScope ? !!review : current.project_id === scope.projectId)
-              && current.id !== scope.source?.id && agentDocsTabAccessible(current, 'write'),
+            can_delete: canDelete,
             can_receive: canWrite && !!agent.input.supportsImmediate,
             can_queue_follow_up: canWrite && !!agent.input.supportsFollowUp};
         }));

@@ -85,8 +85,61 @@ function validateRawInput(raw: unknown): string | null {
   return null;
 }
 
+// Both the dashboard and agent directory must pick the same run, including
+// ties. Only fetch execution evidence after selecting the agent's page.
+export const scheduledDirectoryOrder = 'enabled DESC, next_run_at ASC, created_at DESC, rowid ASC';
+const latestRunSql = `(SELECT json_object('id',r.id,'status',r.status,'started_at',r.started_at,
+        'state',CASE WHEN json_valid(r.execution) THEN json_extract(r.execution,'$.state') END,
+        'business_level',CASE WHEN json_valid(p.result) THEN json_extract(p.result,'$.level') END,
+        'deliveries',(SELECT json_group_array(o.status) FROM platform_ai_outbox o WHERE o.schedule_run_id=r.id))
+        FROM scheduled_task_runs r LEFT JOIN program_results p ON p.run_id=r.id WHERE r.task_id=scheduled_tasks.id
+        ORDER BY r.started_at DESC,r.rowid DESC LIMIT 1)`;
+
+function visibleLatestRun(userId:string, task:Pick<ScheduledTaskRow,'program'|'project_id'|'target_session_id'>, latest:string|null) {
+  const run = latest ? JSON.parse(latest) : null;
+  if (task.program && run) {
+    try { programRoot(userId,task); }
+    catch {
+      // A task owner can lose access to the execution project after a run.
+      delete run.business_level;
+      delete run.deliveries;
+    }
+  }
+  return run;
+}
+
+type DirectoryTask = Pick<ScheduledTaskRow, 'id'|'project_id'|'name'|'enabled'|'schedule_kind'|'schedule_value'|
+  'timezone'|'target_type'|'target_session_id'|'next_run_at'|'last_run_at'|'last_status'|'missed_policy'>;
+
+export function scheduledSummary({ id, project_id, name, enabled, schedule_kind, schedule_value, timezone, target_type,
+  target_session_id, next_run_at, last_run_at, last_status, missed_policy, latest_run }: DirectoryTask & {latest_run?:unknown}) {
+  return { id, project_id, name, enabled: !!enabled, schedule_kind, schedule_value, timezone, target_type,
+    target_session_id, next_run_at, last_run_at, last_status, missed_policy, latest_run };
+}
+
+export function scheduledPageDetails(userId:string, ids:string[]) {
+  if (!ids.length) return [];
+  const rows = getDb().prepare(`
+    SELECT id,project_id,name,enabled,schedule_kind,schedule_value,timezone,target_type,
+           target_session_id,next_run_at,last_run_at,last_status,missed_policy,program,${latestRunSql} AS latest
+    FROM scheduled_tasks WHERE user_id=? AND id IN (SELECT value FROM json_each(?))
+    ORDER BY ${scheduledDirectoryOrder}
+  `).all(userId,JSON.stringify(ids)) as Array<DirectoryTask & {program:string|null;latest:string|null}>;
+  return rows.map(({latest,...task}) => scheduledSummary({...task,latest_run:visibleLatestRun(userId,task,latest)}));
+}
+
 export function taskForUser(id: string, userId: string): ScheduledTaskRow | undefined {
   return getDb().prepare('SELECT * FROM scheduled_tasks WHERE id = ? AND user_id = ?').get(id, userId) as ScheduledTaskRow | undefined;
+}
+
+// An unreadable execution receipt cannot establish an answer state. Preserve
+// the dispatch result and omit the unavailable evidence on both read paths.
+function executionEvidence(value: string | null) {
+  if (!value) return undefined;
+  try {
+    const data = JSON.parse(value);
+    return data && typeof data.state === 'string' ? data : undefined;
+  } catch { return undefined; }
 }
 
 function dispatchReason(reason: string | null): string | null {
@@ -266,27 +319,13 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
       params.push(req.query.project_id);
     }
     const tasks = getDb().prepare(`
-      SELECT *, (SELECT json_object('id',r.id,'status',r.status,'started_at',r.started_at,
-        'state',json_extract(r.execution,'$.state'),
-        'business_level',json_extract(p.result,'$.level'),
-        'deliveries',(SELECT json_group_array(o.status) FROM platform_ai_outbox o WHERE o.schedule_run_id=r.id))
-        FROM scheduled_task_runs r LEFT JOIN program_results p ON p.run_id=r.id WHERE r.task_id=scheduled_tasks.id
-        ORDER BY r.started_at DESC,r.rowid DESC LIMIT 1) AS latest
+      SELECT *, ${latestRunSql} AS latest
       FROM scheduled_tasks WHERE user_id = ?${projectFilter}
-      ORDER BY enabled DESC, next_run_at ASC, created_at DESC
+      ORDER BY ${scheduledDirectoryOrder}
     `).all(...params) as (ScheduledTaskRow & {latest:string|null})[];
-    return {tasks: tasks.map(({latest,...task}) => {
-      const latest_run = latest ? JSON.parse(latest) : null;
-      if (task.program && latest_run) {
-        try { programRoot(req.user!.id,task); }
-        catch {
-          // A task owner can lose access to the execution project after a run.
-          delete latest_run.business_level;
-          delete latest_run.deliveries;
-        }
-      }
-      return {...taskResponse(task), latest_run};
-    })};
+    return {tasks: tasks.map(({latest,...task}) => ({
+      ...taskResponse(task), latest_run: visibleLatestRun(req.user!.id,task,latest),
+    }))};
   });
 
   app.get<{ Querystring: { session_id: string; before?: string } }>(
@@ -391,13 +430,14 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
         ORDER BY r.started_at DESC,r.rowid DESC LIMIT @count OFFSET @offset`;
       const args={id,task:task.id,offset,count:limit+1,time:anchor?.started_at??null,position:anchor?.rowid??null};
       if(summary){
-        const rows=getDb().prepare(`SELECT r.id,r.started_at,r.status,r.error,r.execution,
+        const rows=getDb().prepare(`SELECT r.id,r.started_at,r.status,r.error,
+          CASE WHEN json_valid(r.execution) THEN json_extract(r.execution,'$.state') END execution,
           json_extract(p.result,'$.level') business_level,
           (SELECT json_group_array(DISTINCT o.status) FROM platform_ai_outbox o WHERE o.schedule_run_id=r.id) deliveries
           ${range}`).all(args) as Array<{id:string;started_at:string;status:string;error:string|null;execution:string|null;business_level:string|null;deliveries:string}>;
         return {runs:rows.slice(0,limit).map(row=>({
           id:row.id,started_at:row.started_at,status:row.status,
-          ...(row.execution && {execution:{state:JSON.parse(row.execution).state}}),
+          execution: row.execution ? {state:row.execution} : undefined,
           ...(row.error && {error:dispatchReason(row.error)?.slice(0,240)}),
           ...(row.business_level && {business_level:row.business_level}),
           ...(row.deliveries!=='[]' && {deliveries:JSON.parse(row.deliveries)}),
@@ -422,7 +462,7 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
         runs: runs.slice(0,limit).map(({notice_policy,...run}) => ({
           ...run,
           delivery_details:JSON.parse(run.delivery_details),
-          execution: run.execution ? JSON.parse(run.execution) : undefined,
+          execution: executionEvidence(run.execution),
           deliveries: JSON.parse(run.deliveries),
           result: run.result ? JSON.parse(run.result) : undefined,
           error: dispatchReason(run.error),

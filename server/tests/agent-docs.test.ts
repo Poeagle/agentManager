@@ -4519,3 +4519,61 @@ it('separates delivery and personal acceptance and conceals expired bodies and f
   expect((await accept('answer')).statusCode).toBe(200);
   expect((await list()).tasks[0]).toEqual(first);
 });
+
+it('pages authorized names before loading schedule details or latest evidence', async () => {
+  const db = getDb();
+  const reader = createUser({username:'directory-reader',password:'isolated-password'}).id;
+  setProjectToolAccess({projectId:'p',userId:reader,canSession:true,canTerminal:false,sessionClients:['claude'],grantedBy:owner});
+  db.exec("INSERT INTO rbac_roles(id,name) VALUES ('directory-role','Directory reader')");
+  setRoleGrants('directory-role',{agent_api:'read'});
+  setUserRoles(reader,['directory-role']);
+  tab('directory-tab',reader);
+  const headers = header('directory-tab');
+  const list = (suffix:string) => app.inject({url:base+'/scheduled-tasks'+suffix,headers});
+  const insert = db.prepare("INSERT INTO scheduled_tasks(id,user_id,project_id,name,prompt,schedule_kind,schedule_value,target_type,target_session_id,next_run_at) VALUES(?,?,?,?,'private','daily','10:00','existing','directory-tab',?)");
+  insert.run('wrong-owner',owner,'p','daily 0','00');
+  insert.run('not-granted',reader,'q','daily 0','01');
+  insert.run('first',reader,'p','ＤＡＩＬＹ 1','02');
+  insert.run('second',reader,'p','Daily 2','02');
+  insert.run('unrelated',reader,'p','Other','03');
+  db.exec("UPDATE scheduled_tasks SET notification='invalid' WHERE id='unrelated'");
+  db.exec("INSERT INTO scheduled_task_runs(id,task_id,trigger,scheduled_for,status,execution) VALUES ('done','first','scheduled','now','queued','{\"state\":\"completed\"}'),('broken','second','scheduled','now','queued','invalid')");
+  const first=await list('?limit=1&q=daily');
+  expect(first.statusCode).toBe(200);
+  expect(first.json()).toMatchObject({tasks:[{id:'first',latest_run:{id:'done',state:'completed'}}],next_offset:1});
+  expect(first.json().tasks[0]).not.toHaveProperty('prompt');
+  expect((await list('?limit=1&q=daily&offset=1')).json()).toMatchObject({
+    tasks:[{id:'second',latest_run:{id:'broken',status:'queued',state:null}}],next_offset:null,
+  });
+  for (const suffix of ['?view=summary','?run_id=broken']) {
+    const page = await list('/second/runs'+suffix);
+    expect(page.statusCode).toBe(200);
+    expect(page.json().runs[0]).toMatchObject({id:'broken',status:'queued'});
+    expect(page.json().runs[0]).not.toHaveProperty('execution');
+  }
+  expect((await list('?project_id=q')).statusCode).toBe(404);
+  expect((await list('?offset=50')).json()).toEqual({tasks:[],next_offset:null});
+  const projects=await app.inject({url:base+'/projects',query:{q:'Ｐ',limit:'1'},headers});
+  expect(projects.json()).toEqual({projects:[{id:'p',name:'p',description:null}],next_offset:null});
+  expect((await app.inject({url:base+'/projects/q',headers})).statusCode).toBe(404);
+});
+
+it.each(['claude','codex'])('rechecks a %s target after asynchronous directory reads', async agent=>{
+  const reader=createUser({username:'directory-owner',password:'isolated-password'}).id;
+  const grant=(projectId:string,allowed:boolean)=>setProjectToolAccess({
+    projectId,userId:reader,canSession:allowed,canTerminal:false,sessionClients:[agent],grantedBy:owner,
+  });
+  grant('p',true);
+  grant('q',true);
+  tab('reading',reader,'p',agent);
+  tab('revoked',reader,'q',agent);
+  const read=vi.spyOn(getAgent(agent).runtime,'read').mockImplementation(async context=>{
+    if(context.session.id==='revoked')grant('q',false);
+    return {state:'idle',source:'fixture',session_id:context.nativeId,observed_at:'2026-12-01T00:00:00Z',last_activity_at:null,reason:''};
+  });
+  const headers=header('reading');
+  const result=await app.inject({url:base+'/tabs?project_id=q',headers});
+  expect(read).toHaveBeenCalled();
+  expect(result.json()).toEqual({tabs:[],next_cursor:null});
+  expect((await app.inject({url:base+'/scheduled-tasks?project_id=q',headers})).statusCode).toBe(404);
+});

@@ -181,3 +181,7 @@ flowchart LR
 `scheduled_tasks.runs` 兼容默认最近 50 条，状态核对推荐 `view=summary`，默认 10 条。列表用 `limit` 选择 1–50 条。以 `runs[].id` 作为 `run_id` 查询完整证据，同一任务沿 `next_before` 传入 `before`。不得混用运行 ID 或偏移量。旧游标失效时返回 409。协作启动恢复从操作和逐目标投递回执恢复状态。中断操作标为 settled 和 interrupted，不能确定的目标保留 unknown，不重放。
 
 收件箱正文有效期为 7 天，写入和重启时清除过期正文。任务及结果的关联最长 90 天，关闭删除 agent 或撤权可能使记录提前不可访问。网页专用 `GET /api/notifications/tracking/:id` 对双方复核所有权与读取权限，显示最近 50 项委派和 50 条当前 agent 的运行。本人可用同路径 POST，传 task_id 和 result_id 幂等验收。拒绝代验、错配及失效关联。验收记录与原投递状态分开保存。
+
+### 项目与定时任务目录
+
+`projects.list` 和 `scheduled_tasks.list` 使用 `query` 搜索名称，HTTP 对应参数为 `q`。按 NFKC 归一化后忽略大小写匹配子串。每页 1–50 条，默认 20 条，按名定位可从 5 条开始。下一页传入同一条件和 `offset=next_offset`，并发修改时按 ID 核对。定时目录只为当前页查询最近一次运行，沿用程序执行项目权限检查。执行回执损坏时，保留派发结果，目录中的 `latest_run.state` 为空，运行列表和详情省略无法使用的执行证据。

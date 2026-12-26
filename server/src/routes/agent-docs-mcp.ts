@@ -20,8 +20,8 @@ const channelContext = z.looseObject({ context_tab_id: contextTab });
 // Keep a flat input object per tool for both MCP and channel function calling.
 // The action contracts supply discovery hints and validate which fields are used.
 const listFields = {
-  query: searchTextOrEmpty.optional().describe('Optional name filter for list.'),
-  limit: knowledgePageSize.optional().describe('Page size for list. Defaults to 20.'),
+  query: searchTextOrEmpty.optional().describe('Case-insensitive name substring. Use a distinctive term and a small limit.'),
+  limit: knowledgePageSize.optional().describe('List page size 1–50. Start with 5 for lookup. Defaults to 20.'),
   offset: archiveOffset.optional().describe('Pass next_offset from the previous list page.'),
 };
 type ActionFields = { required: readonly string[]; optional: readonly string[] };
@@ -459,7 +459,7 @@ const platformBatch = z.strictObject({
 // An action lookup accompanies a narrow schema. Explain how to use the
 // returned IDs and evidence without loading unrelated write instructions.
 const scheduleLookups = {
-  list: 'Filter authorized schedules. Use tasks[].id as task_id for read or runs. Check latest_run for recent status. Continue next_offset as offset with unchanged filters.',
+  list: 'Use query and limit=5 for lookup. Check latest_run first. Missing state is unknown. Use tasks[].id as task_id for read or runs. Pass next_offset as offset with unchanged filters.',
   read: 'Get full settings in task by task_id from list. Use runs for execution evidence.',
   runs: 'For status use view=summary. Check runs[].status separately from execution.state, business_level and deliveries. Missing evidence is unknown. Pass next_before as before. For full evidence send task_id and runs[].id as run_id, without list options.',
   run: 'Trigger one run. Use run.id as run_id for runs. On timeout check operation with the original request_id before retrying.',
