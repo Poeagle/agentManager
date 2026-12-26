@@ -1,14 +1,14 @@
-import {useEffect,useEffectEvent,useState,type ReactNode} from 'react';
+import {useEffect,useEffectEvent,useMemo,useState,type ReactNode} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {ChevronRight,Folder,Cpu,Bot} from 'lucide-react';
 import {Dialog} from './Dialog';
 import {cacheHitColor} from '../lib/session-metadata';
 import {TableStateRow,TableDetailRow} from './table/DataTable';
 import {TablePagination,tablePageCount,useTablePagination} from './table/TablePagination';
-import type {Metrics,UsageGroup} from './codex-usage-groups';
+import {groupUsage,type UsageRow as Row,type Metrics,type UsageGroup} from './codex-usage-groups';
 import type {ProviderPage} from './ProviderDiagnostics';
-import {usageFieldDescriptions} from './use-usage-table';
-import {formatApiCost,numeric,readProviderReport,tokenMetrics} from './usage-report-data';
+import {sortGroups,usageFieldDescriptions} from './use-usage-table';
+import {formatApiCost,numeric,readAccountPages,readProviderReport,tokenMetrics,treeKeys} from './usage-report-data';
 
 const compact=new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1});
 const quotaFormatter=new Intl.NumberFormat(undefined,{maximumFractionDigits:4});
@@ -107,4 +107,36 @@ export function Group(props:GroupProps){
    </div></td>
    <MetricCells {...props}/></tr>
    {open&&size>0&&(depth===0&&props.periodDetails?props.periodDetails(props):remote?<ChildPage {...props} remote={remote} key={remote.root+remote.version}/>:node.children.map(child=><Group {...props} key={child.key} node={child} defaultOpen={false} depth={depth+1}/>))}</>;
+}
+
+// Fetch only the opened date, sharing the same query for all of its hours.
+export function PeriodDetails({parent,period,path,queryKey,hourly,snapshot,refresh,names,sort,expandAll}:{
+ parent:GroupProps;period:Row;path:string;queryKey:string[];hourly:boolean;snapshot:string;refresh:()=>void;
+ names:Map<string,string>;sort:Parameters<typeof sortGroups>[1];expandAll:boolean;
+}){
+ const query=new URLSearchParams({from:period.date,to:period.date});
+ if(hourly)query.set('granularity','hour');
+ const url=path+'?'+query;
+ const result=useQuery({
+   queryKey:[...queryKey,url,snapshot],staleTime:300_000,gcTime:60_000,retry:false,
+   queryFn:({signal})=>readAccountPages(url,AbortSignal.any([signal,AbortSignal.timeout(20_000)])),
+ });
+ const usage=result.data?.usage;
+ const obsolete=!!usage&&usage.report_generated_at!==snapshot;
+ const reload=useEffectEvent(refresh);
+ useEffect(()=>{if(obsolete)reload();},[obsolete]);
+ const children=useMemo(()=>{
+   if(!usage||obsolete)return [];
+   const rows=usage.rows.filter(row=>!hourly||row.hour===period.hour).map(row=>{
+     const agent=row.super_agent,name=agent&&names.get(agent.id);
+     return agent&&name?{...row,super_agent:{...agent,name}}:row;
+   });
+   return sortGroups(groupUsage(rows,hourly?'hour':'day')[0]?.children??[],sort);
+ },[usage,obsolete,names,hourly,period.hour,sort]);
+ const columnCount=parent.fields.length+1;
+ if(result.isError)return <TableStateRow columnCount={columnCount} error onRetry={()=>void result.refetch()}>读取项目明细失败</TableStateRow>;
+ if(!usage||obsolete)return <TableStateRow columnCount={columnCount} loading>读取项目明细中…</TableStateRow>;
+ const expansion=expandAll?{...Object.fromEntries(treeKeys(children).map(key=>[key,true])),...parent.expansion}:parent.expansion;
+ return <>{children.map(child=><Group {...parent} key={child.key} node={child} depth={1} defaultOpen={expandAll}
+  expansion={expansion}/>)}</>;
 }

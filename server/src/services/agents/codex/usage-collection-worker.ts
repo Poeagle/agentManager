@@ -17,7 +17,10 @@ async function run(job: UsageJob) {
       await new Promise<void>(resolve=>setImmediate(resolve));
     if(stopping)return;
   }
-  if(job.kind!=='collect'||job.options)refreshStoredPricing('codex');
+  if(job.kind!=='collect'||job.options){
+    refreshStoredPricing('codex');
+    refreshStoredPricing('openai');
+  }
   switch (job.kind) {
     case 'collect':
       await collectAccountUsage(job.account, job.options ?? {deferExport:true});

@@ -187,6 +187,18 @@ describe('Codex native execution status',()=>{
     const runtime=await readCodexRuntime(id);expect(runtime).toMatchObject({state:'idle',last_activity_at:'2026-10-29T10:00:05.000Z',completed_turn_id:'a'});
     expect(JSON.stringify(runtime)).not.toContain('private');
   });
+  it('recovers the idle clock when a resumed thread lost an earlier completion',async()=>{
+    writeFileSync(file,event('task_started',1,{turn_id:'lost'})+event('task_started',2,{turn_id:'next'})+
+      event('task_complete',3,{turn_id:'next'})+event('task_started',4,{turn_id:'latest'})+
+      event('task_complete',5,{turn_id:'latest'}));
+    expect(await readCodexRuntime(id)).toMatchObject({state:'idle',completed_turn_id:'latest',
+      last_turn_ended_at:'2026-10-29T10:00:05.000Z'});
+    appendFileSync(file,event('turn_aborted',6,{turn_id:'lost'}));
+    expect(await readCodexRuntime(id)).toMatchObject({state:'idle',completed_turn_id:'latest',
+      last_turn_ended_at:'2026-10-29T10:00:05.000Z'});
+    appendFileSync(file,event('task_started',7,{turn_id:'running'})+event('task_complete',8,{turn_id:'latest'}));
+    expect(await readCodexRuntime(id)).toMatchObject({state:'running',last_turn_ended_at:null});
+  });
   it('does not let another turn completion or another thread override the active turn',async()=>{
     writeFileSync(file,event('task_started',1,{turn_id:'old'})+event('task_started',2,{turn_id:'new'})+event('turn_aborted',3,{turn_id:'old'})+event('task_complete',4,{turn_id:'elsewhere',thread_id:'other'}));
     expect(await readCodexRuntime(id)).toMatchObject({state:'running',last_activity_at:'2026-10-29T10:00:03.000Z'});

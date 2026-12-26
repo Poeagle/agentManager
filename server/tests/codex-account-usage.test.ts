@@ -556,6 +556,9 @@ Long context: >272K input tokens.`;
  const result=cachedAccountUsage('native').rows[0],model=result.models[0];
  expect(result.tokens).toMatchObject({input_tokens:500000,cached_input_tokens:470000,output_tokens:3000});
  expect(model.estimated_usd).toBeCloseTo(0.215,10);
+ const hourly=cachedGroupUsage(['native'],'hour',true).rows;
+ expect(hourly).toHaveLength(2);
+ expect(hourly.reduce((sum,hour)=>sum+hour.estimated_usd!,0)).toBeCloseTo(0.215,10);
  expect(model).toMatchObject({usd_coverage:{covered:2,total:2},usd_breakdown:{input:0.1,cache:0.075,output:0.04,reasoning:0.0085}});
 });
 
@@ -581,6 +584,10 @@ Long context: >272K input tokens.`;
  await collectAccountUsage('native');
  const row=cachedAccountUsage('native').rows[0],model=row.models[0];
  expect(row.estimated_usd).toBeCloseTo(0.0324,10);
+ const hourly=cachedGroupUsage(['native'],'hour',true).rows;
+ expect(hourly).toHaveLength(1);
+ expect(hourly[0].estimated_usd).toBeCloseTo(0.0324,10);
+ expect(hourly[0].models[0].usd_breakdown).toEqual(model.usd_breakdown);
  expect(model.usd_coverage).toEqual({covered:3,total:3});
  expect(model.tokens).toMatchObject({input_tokens:700000,output_tokens:4000});
  for(const [field,value] of Object.entries({input:0.011,cache:0.0169,output:0.0045,reasoning:0.0009}))

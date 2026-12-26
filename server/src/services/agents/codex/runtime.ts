@@ -14,7 +14,7 @@ export type CodexRuntime=import('../types.js').AgentRuntime;
 
 interface RuntimeCursor {
   offset: number; inode: number; device:number; mtime: number; ctime:number; partial: Buffer;
-  last: string | null; state: CodexState; activeTurns: Set<string>; waitingCall: string | null;
+  last: string | null; state: CodexState; activeTurn?: string; waitingCall: string | null;
   questions?:PendingQuestionGroup[];
   completedTurn?:string;
   completedAt?:string;
@@ -26,7 +26,7 @@ const executionIndex=scopedExecutionIndex(db=>({
     cursors:new Map<string,RuntimeCursor>(),
     inFlight:new Map<string,{work:Promise<CodexRuntime>;executionOnly:boolean}>(),
 }));
-const freshCursor = (): RuntimeCursor => ({offset:0,inode:0,device:0,mtime:0,ctime:0,partial:Buffer.alloc(0),last:null,state:'unknown',activeTurns:new Set(),waitingCall:null});
+const freshCursor = (): RuntimeCursor => ({offset:0,inode:0,device:0,mtime:0,ctime:0,partial:Buffer.alloc(0),last:null,state:'unknown',waitingCall:null});
 function unchanged(cursor:RuntimeCursor,info:Stats){
   return info.dev===cursor.device && info.ino===cursor.inode && info.size===cursor.offset &&
     info.mtimeMs===cursor.mtime && info.ctimeMs===cursor.ctime;
@@ -79,11 +79,16 @@ function applyRecord(cursor: RuntimeCursor, entry: any, sessionId: string): void
   if (cursor.state === 'ready') cursor.state='unknown';
   if (!cursor.last || stamp > Date.parse(cursor.last)) cursor.last = new Date(stamp).toISOString();
   const turn = typeof p.turn_id === 'string' ? p.turn_id : 'current';
-  if (event === 'task_started') { cursor.activeTurns.add(turn); cursor.state='running'; cursor.waitingCall=null; cursor.completedTurn=undefined;cursor.completedAt=undefined; }
+  // A Codex thread has one foreground turn. A resume after interruption
+  // can start its successor without writing the previous terminal event.
+  if (event === 'task_started') { cursor.activeTurn=turn; cursor.state='running'; cursor.waitingCall=null; cursor.completedTurn=undefined;cursor.completedAt=undefined; }
   if (event === 'task_complete' || event === 'turn_aborted') {
-    cursor.activeTurns.delete(turn);
-    cursor.state = cursor.activeTurns.size ? 'running' : event === 'task_complete' ? p.error?'failed':'idle' : 'interrupted';
-    if(!cursor.activeTurns.size){cursor.completedAt=new Date(stamp).toISOString();if(typeof p.turn_id==='string')cursor.completedTurn=p.turn_id;}
+    if (cursor.activeTurn && cursor.activeTurn !== turn) return;
+    if (!cursor.activeTurn && cursor.completedTurn && cursor.completedTurn !== turn) return;
+    cursor.activeTurn=undefined;
+    cursor.state = event === 'task_complete' ? p.error?'failed':'idle' : 'interrupted';
+    cursor.completedAt=new Date(stamp).toISOString();
+    if(typeof p.turn_id==='string')cursor.completedTurn=p.turn_id;
     cursor.waitingCall = null;
   }
   if (['request_user_input','exec_approval_request','apply_patch_approval_request'].includes(event)) cursor.state='waiting_for_input';
@@ -140,7 +145,7 @@ export async function readCodexRuntime(sessionId: string | null | undefined, {ex
         cursor.offset=start+bytesRead; cursor.inode=stats.ino; cursor.mtime=stats.mtimeMs;
         cursor.device=stats.dev; cursor.ctime=stats.ctimeMs;
         cursor.questions=undefined;
-        if(db?.open && cursor.offset===stats.size && !cursor.partial.length && !cursor.waitingCall && !cursor.activeTurns.size) {
+        if(db?.open && cursor.offset===stats.size && !cursor.partial.length && !cursor.waitingCall && !cursor.activeTurn) {
           saveExecutionCheckpoint('codex',sessionId,filePath,stats,{
             state:cursor.state,last:cursor.last,turn:cursor.completedTurn,ended:cursor.completedAt,
           });

@@ -1,6 +1,7 @@
+import type {UsageResponse} from './ProviderUsageReport';
 import {fetchJSON} from '../lib/api';
 import type {TablePageSize} from './table/TablePagination';
-import type {Metrics} from './codex-usage-groups';
+import type {Metrics,UsageGroup} from './codex-usage-groups';
 import type {ProviderPage} from './ProviderDiagnostics';
 import {formatEstimatedTokenCost} from './estimated-token-cost';
 
@@ -35,4 +36,36 @@ export async function readProviderReport<T extends {usage: Partial<ProviderPage>
    rows.push(...next.groups);
  }
  return {...first,usage:{...first.usage,groups:rows}};
+}
+
+export const treeKeys=(nodes:readonly UsageGroup[]):string[]=>nodes.flatMap(n=>[n.key,...treeKeys(n.children)]);
+
+export async function readAccountPages(url:string,signal:AbortSignal){
+ for(let attempt=0;;attempt++){
+  try{
+   const result=await fetchJSON<UsageResponse>(url,{signal});
+   const {version,total_rows}=result.usage;
+   let offset=result.usage.next_offset;
+   if(offset==null){
+    if(total_rows!=null&&result.usage.rows.length!==total_rows)throw Error('用量报表不完整，请重试');
+    return result;
+   }
+   let {partial,error}=result.usage;
+   const rows=result.usage.rows.slice();
+   while(offset!=null){
+    if(!version||offset!==rows.length||offset<=0||offset>=250000)throw Error('用量报表分页异常，请重试');
+    const next:string=url+(url.includes('?')?'&':'?')+new URLSearchParams({version,offset:String(offset),limit:'100'});
+    const {usage}=await fetchJSON<UsageResponse>(next,{signal});
+    if(usage.version!==version||usage.total_rows!==total_rows||!usage.rows.length)throw Error('用量报表已更新，请重试');
+    partial ||= usage.partial;
+    error ??= usage.error;
+    rows.push(...usage.rows);
+    offset=usage.next_offset;
+   }
+   if(rows.length!==total_rows)throw Error('用量报表不完整，请重试');
+   return {...result,usage:{...result.usage,partial,error,rows,next_offset:null}};
+  }catch(error){
+   if(attempt||signal.aborted||(error as {status?:number}).status!==409)throw error;
+  }
+ }
 }

@@ -137,7 +137,10 @@ test('restores the brief-history card and current request after a reload',async(
   await page.screenshot({path:testInfo.outputPath('brief-details-mobile.png')});
   await dialog.getByRole('button',{name:'打开附件 截图.png'}).click();
   const preview=page.getByRole('dialog',{name:'图片预览 · 截图.png'});
-  await expect(preview.getByText('1 × 1')).toBeVisible();
+  const attachment=preview.getByRole('img',{name:'截图.png'});
+  await expect(attachment).toBeVisible();
+  await expect(attachment).toHaveJSProperty('naturalWidth',1);
+  await expect(attachment).toHaveJSProperty('naturalHeight',1);
   await page.keyboard.press('Escape');
   await expect(preview).toHaveCount(0);
   await expect(dialog).toBeVisible();

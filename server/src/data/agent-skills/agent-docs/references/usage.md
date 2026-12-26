@@ -2,7 +2,7 @@
 
 ## 今日用量
 
-登录网页后在对话阅读工具栏查看今日 Token 用量摘要。汇总按浏览器时区计算，包含本人各原生会话已记录的模型请求和工具调用，继承的历史请求只计入原会话。已验证的 Codex 原生子代理在分叉后新增的请求，按同一 Engine 内最近的平台绑定归属。后台采集后自动更新。总 Token 后显示预计费用。Codex 启用逐输入归属后，只有唯一匹配原生输入的请求才计入发起人，未匹配的终端续用留待确认。个人分摊依据不足时额度为 null。有 Agent API 读权限的浏览器在后台写入额度或余额后自动重读账号状态。用量报表发布后管理员打开的报表也会自动刷新。
+登录网页后在对话阅读工具栏查看今日 Token 用量摘要。汇总按浏览器时区计算，包含本人各原生会话已记录的模型请求和工具调用，继承的历史请求只计入原会话。已验证的 Codex 原生子代理在分叉后新增的请求，按同一 Engine 内最近的平台绑定归属。后台采集后自动更新。总 Token 后显示预计费用。Codex 启用逐输入归属后，只有唯一匹配原生输入的请求才计入发起人，未匹配的终端续用留待确认。同轮追问的每条原生输入都须唯一匹配已接受的操作，发起人必须相同，项目必须相同或全部为空。多人混用、跨项目、缺少回执或重复关联的轮次留待确认，不按标签页所有者推断。个人分摊依据不足时额度为 null。有 Agent API 读权限的浏览器在后台写入额度或余额后自动重读账号状态。用量报表发布后管理员打开的报表也会自动刷新。
 
 第三方 DeepSeek 模型缺少独立费率时，按 `-` 分隔的最长已知模型前缀查官方参考价，再按请求时的峰谷时段和服务商倍率估算。例如 `deepseek-v4.1-flash-1214-uncensored` 采用 Flash 参考价，用量明细保留完整模型名。
 
@@ -29,6 +29,8 @@
 查询某个 Codex 账号近期的项目消耗时把同一个请求对象用于 `platform_api.call` 或 `call-api`。日期按响应的 `usage.timezone` 解释，包含开始与结束日。下一页将 `usage.next_offset` 和 `usage.version` 分别传给 `offset` 和 `version`，保留日期与粒度，直到偏移为 null。收到 409 丢弃全部旧页并从头查。默认首页最多 5,000 行，指定日期、offset 或 limit 后每页最多 100 行。以 `next_offset` 判定是否继续，末页实收累计行数应等于 `total_rows`。行数不符时停止汇总并重新查询。任一页 `partial=true` 时，即使末页 `next_offset=null`，也只能报告已覆盖部分。仅累计服务端已给出的份额，不能用可见项目金额重新分配全部观测额度。`summary.total_tokens` 覆盖本次查询的全部快照行，未知为 null。收到 `partial_reason=snapshot_limit` 表示仅覆盖快照内的记录。每页的 `quota_hours` 都覆盖同一日期范围，汇总时只计一次。项目和模型的 `actual_quota` 是按采样区间内全部已知请求参考金额分摊的百分点，按日或小时直接相加。缺乏依据为 null。
 
 `quota_basis=interval` 时，`quota_range` 为全部历史区间汇总。订阅额度与会话用量每分钟独立采集。项目分摊随扫描更新，尚未覆盖的区间等待后续扫描。页面每五分钟兜底读取缓存。排查「未分摊额度」时，按上例读取账号报表一次，查看 quota_range.unallocated_reasons 中的百分点（no_receipt 缺少回执、unknown_weight 估价依据不足、pending 待补采、identity 身份变化）。gap_reasons 统计无法比较的区间个数（gap 超时、window 窗口变化、rollback 读数回退、zero_shift 零读数重置时间后移、identity 身份变化），不得把区间数当作百分点。历史缺失诊断按无会话标识、未盘点到会话、会话存在但未匹配列出。重置时刻允许 1 秒取整差，末次采样必须早于两个重置时刻。observed 是有效观测，unallocated 是其中未分摊部分，seconds 是有效秒数，gaps 是无效区间数，identity_changes 表示登录身份变化次数（出现时停止该来源的项目分摊），legacy 是只有小时观测的旧档。未限定日期且账本完整时可查 `source_tokens` 的 platform、pending 与 external。external 为 null 代表缺少独立证据，不把 pending 全算作平台外。
+
+Codex 的公开美元估值按每次请求的模型、速度和输入长度选择价目表档位，再按会话、用户、项目、日期或小时汇总。Fast 费率已含速度倍率，原始 Token 数保持不变。订阅积分按独立的积分表估算。模型明细在展开日期或小时后单独读取。周期行没有 `models` 属于正常情况。历史状态 `retained` 表示原账与历史原始文件不能完整核对，保留原账，采集详情显示差异。
 
 只查账号按小时或按天的 Token 和实际消耗额度，用 `codex_account.insights` 或 `codex_account.group_insights` 的 `view=periods`。按天用 `granularity=day`。按小时示例如下。
 

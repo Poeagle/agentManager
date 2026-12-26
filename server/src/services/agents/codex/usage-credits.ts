@@ -1,4 +1,4 @@
-import {pricingSnapshot,tokenPrice,tokenPriceBreakdown} from '../model-pricing.js';
+import {apiTariffAt,pricingSnapshot,tokenPrice,tokenPriceBreakdown,estimatePublicApiCost} from '../model-pricing.js';
 
 /** Current-rate equivalent, not an invoice or historical price reconstruction.
  * Source: https://learn.chatgpt.com/docs/pricing (verified 2026-11-22).
@@ -63,13 +63,37 @@ export function estimateUsageBreakdown(model:string|null,tier:string|null,tokens
  return {input:(tokens.input_tokens!-tokens.cached_input_tokens!)*rate.input*multiplier,cache:tokens.cached_input_tokens!*(rate.cached??0)*multiplier,output:tokens.output_tokens!*rate.output*multiplier,reasoning:typeof reasoning==='number'&&Number.isFinite(reasoning)&&reasoning>=0&&reasoning<=tokens.output_tokens!?reasoning*rate.output*multiplier:null};
 }
 
-export function usageRateVersion(){return String(pricingSnapshot('codex')?.from??CREDIT_RATE_DATE);}
-export function usdReferenceRateDate(){return creditRateDate();}
-export function estimateUsageUsd(model:string|null,tier:string|null,tokens:Record<string,number|null>):number|null{
+export function usageRateVersion(){
+ return [pricingSnapshot('codex')?.from??CREDIT_RATE_DATE,pricingSnapshot('openai')?.from??'flat'].join('/');
+}
+export function usdReferenceRateDate(){
+ const snapshot=pricingSnapshot('openai');
+ return snapshot?new Date(snapshot.from).toISOString().slice(0,10):creditRateDate();
+}
+// Public USD estimates are per request. Never select a context band from
+// aggregated counters, or apply the credit multiplier to a Fast API tariff.
+export function receiptUsdEstimate(model:string|null,tier:string|null,tokens:Record<string,number|null>){
+ const now=Date.now();
+ if(model && (!tier || ['default','standard','fast','priority'].includes(tier)) &&
+    apiTariffAt('openai',model,now,tier)){
+   return estimatePublicApiCost('openai',model,new Date(now).toISOString(),tokens,undefined,tier);
+ }
+ const breakdown=flatUsdBreakdown(model,tier,tokens);
+ const amount=flatUsdEstimate(model,tier,tokens);
+ return breakdown&&amount!==null?{amount,breakdown}:null;
+}
+export function estimateUsageUsd(model:string|null,tier:string|null,tokens:Record<string,number|null>){
+ return receiptUsdEstimate(model,tier,tokens)?.amount??null;
+}
+export function estimateUsageUsdBreakdown(model:string|null,tier:string|null,tokens:Record<string,number|null>){
+ return receiptUsdEstimate(model,tier,tokens)?.breakdown??null;
+}
+
+export function flatUsdEstimate(model:string|null,tier:string|null,tokens:Record<string,number|null>):number|null{
  const credits=estimateUsageCredits(model,tier,tokens,'credits');
  return credits===null?null:credits/CREDITS_PER_USD;
 }
-export function estimateUsageUsdBreakdown(model:string|null,tier:string|null,tokens:Record<string,number|null>){
+export function flatUsdBreakdown(model:string|null,tier:string|null,tokens:Record<string,number|null>){
  const breakdown=estimateUsageBreakdown(model,tier,tokens,'credits');
  return breakdown?{input:breakdown.input/CREDITS_PER_USD,cache:breakdown.cache/CREDITS_PER_USD,output:breakdown.output/CREDITS_PER_USD,reasoning:breakdown.reasoning===null?null:breakdown.reasoning/CREDITS_PER_USD}:null;
 }

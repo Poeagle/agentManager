@@ -380,6 +380,7 @@ test('model controls use native capabilities and a docked file stays readable wh
     await page.locator('.session-chat:visible').screenshot({path:testInfo.outputPath('switch-'+width+'.png')});
   }
   await expect(input).toHaveText('新会话中的未发送草稿');
+  await page.getByRole('button',{name:'发送选项',exact:true}).click();
   await expect(page.getByRole('button',{name:'新开',exact:true})).toBeVisible();
   expect(inputs).toHaveLength(5);
  }finally {try{if(sessionId)await page.request.delete(`/api/sessions/${sessionId}`,{timeout:5000}).catch(()=>{});}finally{for(const client of wss.clients)client.terminate();await new Promise<void>(r=>wss.close(()=>r()));await new Promise<void>(r=>server.close(()=>r()));}}

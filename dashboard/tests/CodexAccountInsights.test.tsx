@@ -1,7 +1,8 @@
 import {render,screen,fireEvent,within} from '@testing-library/react';
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import {afterEach,it,expect,vi} from 'vitest';
-import {readAccountPages,useProviderUsage,type Usage,type UsageResponse} from '../src/components/ProviderUsageReport';
+import {readAccountPages} from '../src/components/usage-report-data';
+import {useProviderUsage,type Usage,type UsageResponse} from '../src/components/ProviderUsageReport';
 import type {AccountStatus} from '../src/components/codex-account-status';
 import {CodexAccountInsights} from '../src/components/CodexAccountInsights';
 import {fetchJSON} from '../src/lib/api';
@@ -173,6 +174,7 @@ it('shows local-day usage, formats collection time in the same zone and explicit
  expect(screen.queryByText(/零读数重置时间后移|读数回退/)).toBeNull();
  expect(screen.getByText(/采样超时 32 · 窗口变化 73/)).toBeVisible();
  expect(screen.getByText(/已采集 · 历史校验受阻/)).toBeVisible();
+ expect(screen.getByText('tokens 2026-11-11 ×1 #ABCD')).toBeVisible();
  expect(screen.getByText(/用量报表采集：/)).toHaveTextContent('2026/11/12 00:34:39');
  expect(screen.getByText(/Asia\/Taipei/)).toBeVisible();
  expect(screen.getByText('2026-11-12')).toBeVisible();expect(screen.queryByText(/已保留 100 Token/)).toBeNull();fireEvent.click(screen.getByRole('button',{name:'关闭采集详情'}));
@@ -410,11 +412,12 @@ it('separates carried scan warnings from an account whose older receipts cannot 
    rows:[{date:'2026-11-11',cwd:'/retained',tokens:{total_tokens:10}}],
  }});
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="retained" name="Retained"/></QueryClientProvider>);
- await screen.findByText('数据不完整');
+ await screen.findByText('数据不完整，历史核对有差异，已保留旧账');
  expect(screen.queryByRole('dialog')).toBeNull();
  fireEvent.click(screen.getByText('采集详情'));
  const history=within(screen.getByRole('dialog',{name:'采集详情'})).getByText('已采集，含历史异常 · 历史部分可核对，已保留旧账');
  expect(history).toBeVisible();
+ expect(screen.getByText(history_error)).toBeVisible();
  expect(history).not.toHaveAttribute('title');
 });
 
@@ -704,15 +707,18 @@ it('opens period totals before details and reuses a single authorized date acros
   calls.push(path);
   const hourly=path.includes('granularity=hour');
   const periods=path.includes('view=periods');
-  const row={...r,...hourly?{hour}:{},...periods?{project_count:1,cwd:''}:{cwd:'/fixture'}};
-  return {usage:{report_generated_at:snapshot,...periods?{view:'periods' as const}:{},quota_basis:'interval',initialized:true,timezone:'Asia/Shanghai',rows:[row]}};
+  const row={...r,...hourly?{hour}:{},...periods?{project_count:1,cwd:''}:{cwd:'/fixture',models:[{...r,model:'example'}]}};
+  return {usage:{partial:true,progress:{history_state:'retained'},report_generated_at:snapshot,...periods?{view:'periods' as const}:{},quota_basis:'interval',initialized:true,timezone:'Asia/Shanghai',rows:[row]}};
  });
  render(<QueryClientProvider client={new QueryClient()}><CodexAccountInsights id="period-account" name="Daily totals"/></QueryClientProvider>);
  expect(await screen.findByText('/fixture')).toBeVisible();
+ expect(screen.queryByText(/部分项目的模型明细未返回/)).not.toBeInTheDocument();
+ expect(screen.getByText(/数据不完整.*已保留旧账/)).toBeVisible();
  expect(calls[0]).toContain('view=periods');
  expect(calls[1]).toContain('from='+date+'&to='+date);
  fireEvent.change(screen.getByLabelText('统计维度'),{target:{value:'hour'}});
  expect(await screen.findByText(date+' 10:00')).toBeVisible();
+ expect(screen.queryByText(/部分项目的模型明细未返回/)).not.toBeInTheDocument();
  expect(await screen.findByText('/fixture')).toBeVisible();
  expect(calls).toHaveLength(4);
  fireEvent.change(screen.getByLabelText('统计维度'),{target:{value:'day'}});

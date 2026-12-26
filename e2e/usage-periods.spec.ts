@@ -491,7 +491,7 @@ test('opens cached account periods and reads only expanded dates without replayi
   const periods=params.get('view')==='periods';
   const rows=Array.from({length:periods?(hourly?1500:100):1},(_,n)=>{
    const dateTime=new Date(Date.parse('2026-12-25T16:00:00Z')-n*(hourly?3600000:86400000)).toISOString();
-   return {...row,date:dateTime.slice(0,10),...hourly?{hour:dateTime}:{},...periods?{project_count:1}:{cwd:'/fixture'}};
+   return {...row,date:dateTime.slice(0,10),...hourly?{hour:dateTime}:{},...periods?{project_count:1}:{cwd:'/fixture',models:[{...row,model:'fixture-model'}]}};
   });
   return route.fulfill({json:{usage:{rows,initialized:true,report_generated_at:'2026-12-26T13:00:00Z',quota_basis:'interval',timezone:'UTC',...periods?{view:'periods'}:{}}}});
  });
@@ -500,6 +500,7 @@ test('opens cached account periods and reads only expanded dates without replayi
  await page.getByLabel('统计维度').selectOption('hour');
  await expect(page.getByText('2026-12-26 00:00',{exact:true})).toBeVisible();
  await expect(page.getByText('/fixture',{exact:true})).toBeVisible();
+ await expect(page.getByText(/部分项目的模型明细未返回/)).toHaveCount(0);
  expect(queries).toHaveLength(4);
  expect(queries.filter(q=>q.includes('view=periods'))).toHaveLength(2);
  expect(queries.filter(q=>q.includes('from=2026-12-25&to=2026-12-25'))).toHaveLength(2);

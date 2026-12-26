@@ -52,6 +52,32 @@ it('keeps Codex fresh conversation available when the bound account reports an e
  expect(response.statusCode,response.body).toBe(200);
  expect(response.json()).toMatchObject({can_edit:false,can_edit_features:{newConversation:true,model:false,effort:false}});
 });
+it('requires brief before the first idle input after a Codex resume with a missing end event',async()=>{
+ const {readCodexRuntime}=await import('../src/services/agents/codex/runtime.js');
+ const {mkdtempSync,mkdirSync,writeFileSync,rmSync}=await import('node:fs');
+ const {tmpdir}=await import('node:os');
+ const {join}=await import('node:path');
+ const root=mkdtempSync(join(tmpdir(),'guard-resume-'));
+ try{
+  vi.stubEnv('CODEX_HOME',root);
+  const native='019ff002-1111-7111-8111-111111111111';
+  mkdirSync(join(root,'sessions'));
+  const event=(type:string,turn_id:string,minutes:number)=>JSON.stringify({
+    timestamp:new Date(Date.now()-minutes*60000).toISOString(),type:'event_msg',payload:{type,turn_id},
+  })+'\n';
+  writeFileSync(join(root,'sessions','rollout-test-'+native+'.jsonl'),
+    event('task_started','lost',267)+event('task_started','recovered',248)+event('task_complete','recovered',236));
+  vi.mocked(codexAdapter.runtime.read).mockImplementation(()=>readCodexRuntime(native));
+  vi.mocked(codexAdapter.telemetry.read).mockResolvedValue({usage:{total:{},last:{total_tokens:195828},window:258400},observed_at:null});
+  const policy={enabled:true,rules:[{action:'brief',conditions:{operator:'and',conditions:[
+    {type:'idle_minutes',value:120},{type:'context_percent',value:5}]}}]};
+  getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify(policy));
+  const response=await app.inject({method:'POST',url:'/api/sessions/s/input',headers:{cookie},payload:input});
+  expect(response.statusCode).toBe(409);
+  expect(response.json()).toMatchObject({submission:'rejected',send_guard:{required_action:'brief',can_new:true}});
+  expect(stream.submitStreamingCodexInput).not.toHaveBeenCalled();
+ }finally{rmSync(root,{recursive:true,force:true});}
+});
 it('requires confirmation before dispatch and binds tokens to the exact user/native/policy/payload',async()=>{
  const check=await app.inject({method:'POST',url:'/api/sessions/s/input-check',headers:{cookie},payload:{input:'hello'}});expect(check.statusCode).toBe(200);expect(check.json()).toMatchObject({needs_confirmation:true,context_percent:80,can_compact:true,can_new:true});expect(stream.submitStreamingCodexInput).not.toHaveBeenCalled();
  const denied=await app.inject({method:'POST',url:'/api/sessions/s/input',headers:{cookie},payload:input});expect(denied.statusCode).toBe(409);expect(denied.json()).toMatchObject({submission:'rejected',send_guard:{needs_confirmation:true}});expect(stream.submitStreamingCodexInput).not.toHaveBeenCalled();

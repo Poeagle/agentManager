@@ -2,9 +2,9 @@ import {displayTimeZone,eventTimeMs} from '../lib/display-clock';
 import {useEffect,useEffectEvent,useMemo,useState,useSyncExternalStore,type ReactNode} from 'react';
 import {skipToken,useQuery} from '@tanstack/react-query';
 import {Search} from 'lucide-react';
-import {Group,ReportDetails,type GroupProps} from './UsageReportRows';
-import {formatApiCost,numeric,readProviderReport,tokenMetrics} from './usage-report-data';
-import {fetchJSON,type AuthStatus,type MyPermissions} from '../lib/api';
+import {Group,ReportDetails,PeriodDetails} from './UsageReportRows';
+import {formatApiCost,numeric,readAccountPages,readProviderReport,tokenMetrics,treeKeys} from './usage-report-data';
+import type {AuthStatus,MyPermissions} from '../lib/api';
 import {channelTabsKey,type ChannelTab} from '../lib/platform-ai';
 import {CHANNEL_DIRECTORIES,channelDirectoryFor} from '../lib/channel-directories';
 import {featureAllowed,hasPermission} from '../lib/permissions';
@@ -30,75 +30,12 @@ export type Usage={
  unallocated_reasons?:{pending:number;no_receipt:number;unknown_weight:number;identity:number};seconds?:number;observed?:number;unallocated?:number;legacy?:number};timezone_pending?:string|null;unassigned?:{tokens:Record<string,number|null>;requests:number;estimated_credits:number|null;estimated_usd?:number|null}|null;initialized?:boolean;report_pending?:boolean;checked_at:string|null;partial:boolean;error:string|null;rows:Row[];timezone:string;credit_rate_date?:string;usd_rate_date?:string;progress?:{roots_available?:number;elapsed_ms?:number;transfer_bytes?:number;recalculated_daily_rows?:number;carried_errors?:number;issues?:Record<string,number>;history?:{verified_at:string;first_day:string|null;last_day:string|null;partial:boolean}|null;history_state?:string;history_error?:string|null;collection_error?:string|null;pages?:number;errors?:number;history_files?:number;files_selected?:number;mode?:string;day?:string;files_total:number;files_complete:number;bytes_total:number;bytes_read:number}|null};
 const sum=(rows:Metrics[],field:string):number|null=>!rows.length||rows.some(r=>r.tokens[field]==null)?null:rows.reduce((s,r)=>s+r.tokens[field]!,0);
 const estimatedMoney=(rows:Metrics[])=>{const known=rows.filter(r=>r.estimated_usd!=null);return known.length?known.reduce((s,r)=>s+r.estimated_usd!,0):null;};
-const treeKeys=(nodes:readonly UsageGroup[]):string[]=>nodes.flatMap(n=>[n.key,...treeKeys(n.children)]);
 
 export type UsageResponse={
  usage:Usage&Partial<ProviderPage>;
  rebuild?:UsageRebuild;
  sources?:Array<{environment:string;history:string[];cache:string}>;
 };
-
-export async function readAccountPages(url:string,signal:AbortSignal){
- for(let attempt=0;;attempt++){
-  try{
-   const result=await fetchJSON<UsageResponse>(url,{signal});
-   const {version,total_rows}=result.usage;
-   let offset=result.usage.next_offset;
-   if(offset==null){
-    if(total_rows!=null&&result.usage.rows.length!==total_rows)throw Error('用量报表不完整，请重试');
-    return result;
-   }
-   let {partial,error}=result.usage;
-   const rows=result.usage.rows.slice();
-   while(offset!=null){
-    if(!version||offset!==rows.length||offset<=0||offset>=250000)throw Error('用量报表分页异常，请重试');
-    const next:string=url+(url.includes('?')?'&':'?')+new URLSearchParams({version,offset:String(offset),limit:'100'});
-    const {usage}=await fetchJSON<UsageResponse>(next,{signal});
-    if(usage.version!==version||usage.total_rows!==total_rows||!usage.rows.length)throw Error('用量报表已更新，请重试');
-    partial ||= usage.partial;
-    error ??= usage.error;
-    rows.push(...usage.rows);
-    offset=usage.next_offset;
-   }
-   if(rows.length!==total_rows)throw Error('用量报表不完整，请重试');
-   return {...result,usage:{...result.usage,partial,error,rows,next_offset:null}};
-  }catch(error){
-   if(attempt||signal.aborted||(error as {status?:number}).status!==409)throw error;
-  }
- }
-}
-
-// Fetch only the opened date, sharing the same query for all of its hours.
-function PeriodDetails({parent,period,path,queryKey,hourly,snapshot,refresh,names,sort,expandAll}:{
- parent:GroupProps;period:Row;path:string;queryKey:string[];hourly:boolean;snapshot:string;refresh:()=>void;
- names:Map<string,string>;sort:Parameters<typeof sortGroups>[1];expandAll:boolean;
-}){
- const query=new URLSearchParams({from:period.date,to:period.date});
- if(hourly)query.set('granularity','hour');
- const url=path+'?'+query;
- const result=useQuery({
-   queryKey:[...queryKey,url,snapshot],staleTime:300_000,gcTime:60_000,retry:false,
-   queryFn:({signal})=>readAccountPages(url,AbortSignal.any([signal,AbortSignal.timeout(20_000)])),
- });
- const usage=result.data?.usage;
- const obsolete=!!usage&&usage.report_generated_at!==snapshot;
- const reload=useEffectEvent(refresh);
- useEffect(()=>{if(obsolete)reload();},[obsolete]);
- const children=useMemo(()=>{
-   if(!usage||obsolete)return [];
-   const rows=usage.rows.filter(row=>!hourly||row.hour===period.hour).map(row=>{
-     const agent=row.super_agent,name=agent&&names.get(agent.id);
-     return agent&&name?{...row,super_agent:{...agent,name}}:row;
-   });
-   return sortGroups(groupUsage(rows,hourly?'hour':'day')[0]?.children??[],sort);
- },[usage,obsolete,names,hourly,period.hour,sort]);
- const columnCount=parent.fields.length+1;
- if(result.isError)return <TableStateRow columnCount={columnCount} error onRetry={()=>void result.refetch()}>读取项目明细失败</TableStateRow>;
- if(!usage||obsolete)return <TableStateRow columnCount={columnCount} loading>读取项目明细中…</TableStateRow>;
- const expansion=expandAll?{...Object.fromEntries(treeKeys(children).map(key=>[key,true])),...parent.expansion}:parent.expansion;
- return <>{children.map(child=><Group {...parent} key={child.key} node={child} depth={1} defaultOpen={expandAll}
-  expansion={expansion}/>)}</>;
-}
 
 // Immutable query rows own their formatted period groups. Dropping the
 // corresponding query also releases the index. Never cache viewer aliases.
@@ -299,7 +236,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
     </div>
     {live&&data?.sources&&data.summary?<ProviderDiagnostics data={data as Usage&ProviderPage} time={collectionTime}/>:<div className="ci-report-status">
       <span className={`ci-dot${data?.partial?' pending':''}`}/>
-      <span>{usage.isError?'读取失败':usage.isPending?'读取中…':reportError?'报表生成失败':data?.report_pending?'等待后台生成报表':data?.initialized===false?'等待首次采集':data?.partial?'数据不完整':'已更新'}</span>
+      <span>{usage.isError?'读取失败':usage.isPending?'读取中…':reportError?'报表生成失败':data?.report_pending?'等待后台生成报表':data?.initialized===false?'等待首次采集':data?.partial?data.progress?.history_state==='retained'?'数据不完整，历史核对有差异，已保留旧账':'数据不完整':'已更新'}</span>
       {(reportRange.from||reportRange.to)&&<span className="ci-report-range" title={dimension==='week'?'日期选择扩展为完整自然周（周一至周日）':dimension==='month'?'日期选择扩展为完整自然月':'严格按所选起止日期统计，包含起止当天'}>{analysis?'筛选范围':'统计范围'}：{usageRangeLabel(reportRange)}</span>}
       <ReportDetails title="采集详情">
       {live ? <span>报表读取：{data?.checked_at?collectionTime(data.checked_at):'尚未完成'}</span> : <span title="这份用量报表最近一次成功采集的完成时间；合并多个环境时采用最早检查点">用量报表采集：{data?.checked_at?collectionTime(data.checked_at):'尚未完成'}</span>}
@@ -310,6 +247,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
             ?'已采集，含历史异常':'采集异常'
           :'已采集'} · 历史{({blocked:'校验受阻',retained:'部分可核对，已保留旧账',pending:'待校验',ready_partial:'部分核对',ready:'已核对'} as Record<string,string>)[data.progress.history_state]??'待校验'}
       </span>}
+      {data?.progress?.history_error&&<span>{data.progress.history_error}</span>}
       {data?.progress?.roots_available===0&&<span>尚未发现原生历史目录</span>}
       {data?.progress?.elapsed_ms!=null&&<span>扫描 {data.progress.elapsed_ms} ms · 读入 {data.progress.bytes_read.toLocaleString()} 字节 · 传输 {data.progress.transfer_bytes?.toLocaleString()??'未知'} 字节 · 重算日行数 {data.progress.recalculated_daily_rows??'未知'}</span>}
       {!!data?.quota_range?.identity_changes&&<span>检测到登录身份变化，按目录保留历史，项目额度待确认</span>}
@@ -323,7 +261,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
       {!apiMode&&incompletePricing&&<span>部分请求无法估价</span>}
       </ReportDetails>
     </div>}
-    {rows.some(row=>!row.models?.length)&&<p className="ci-notice" role="status">部分项目的模型明细未返回，请刷新；若仍未恢复，请检查后台服务版本。</p>}
+    {!calendar&&rows.some(row=>!row.models?.length)&&<p className="ci-notice" role="status">部分项目的模型明细未返回，请刷新；若仍未恢复，请检查后台服务版本。</p>}
     {analysis?<>
       {Object.keys(table.filters).length>0&&<p className="ci-muted">已应用明细表列筛选</p>}
       <UsageAnalysis selection={selection} onSelect={selectRange} summaryRows={summaryRows}

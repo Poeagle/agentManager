@@ -654,6 +654,63 @@ it('attributes proven mixed-session receipts to the submitting actor, never the 
  expect((await readDailyUserUsage(other,'UTC',{now})).usage.tokens?.total_tokens??0).toBe(0);
 });
 
+it('repairs retained public long-context estimates once without touching API invoices',async()=>{
+ const {initModelPricing}=await import('../src/services/agents/model-pricing.js');
+ const {repairSessionPrices}=await import('../src/services/session-statistics.js');
+ const db=getDb(),model='gpt-6.2-sol';
+ initModelPricing();
+ db.prepare('INSERT INTO agent_model_pricing VALUES (?,?,?,?)').run('openai',1,1,JSON.stringify({models:{
+   [model]:{bands:[{min_input_tokens:0,rates:{input:2,cached:0.1,output:10}},
+     {min_input_tokens:272001,rates:{input:4,cached:0.2,output:15}}]}}}));
+ initModelPricing();
+ const key=source('codex','retained');
+ tab('retained-tab','retained',owner);
+ const at='2026-12-26T12:00:00Z';
+ for(const basis of ['api','public_usd_reference']){
+   receipt(key,at,basis,{model,amount:300000,cost:{amount:0.3151,unit:'USD',basis,complete:true}});
+ }
+ const read=()=>db.prepare('SELECT amount FROM statistics_receipts WHERE source=? AND request_id=?').pluck();
+ const run=()=>repairSessionPrices(new AbortController().signal);
+ expect(await run()).toBe(1);
+ expect(read().get(key,'api')).toBe(0.3151);
+ expect(read().get(key,'public_usd_reference')).toBeCloseTo(0.63015,8);
+ expect(await run()).toBe(0);
+});
+
+it('keeps a whole same-actor follow-up turn once, but rejects uncertain input, actor or project',async()=>{
+ const key=source('codex','follow');
+ tab('follow-tab','follow',owner);
+ const db=getDb(),now=Date.parse('2026-12-26T14:14:02Z'),at=new Date(now).toISOString();
+ const submit=db.prepare("INSERT INTO statistics_input_attempts VALUES(?,?,?,?,?,NULL,?,'accepted')");
+ const event=db.prepare("INSERT INTO session_statistics_events VALUES(?,?,?,1,'native',NULL,?)");
+ for(const id of ['first','second']){
+   submit.run(key,id,other,'one',id,now-100);
+   event.run(key,id,at,JSON.stringify({action:'input',state:'accepted',turn_id:'same',message_id:id,client_id:id}));
+   receipt(key,at,id);
+   db.prepare('UPDATE statistics_receipts SET input_id=? WHERE source=? AND request_id=?').run(id,key,id);
+ }
+ refreshDailyStatistics(db);
+ const read=async(actor=other)=>(await readDailyUserUsage(actor,'UTC',{now,groupBy:'engine'})).usage;
+ expect(await read()).toMatchObject({requests:2,tool_calls:4,tokens:{total_tokens:120},cost:{amount:2}});
+ expect((await read(owner)).requests).toBe(0);
+ const change=db.prepare("UPDATE statistics_input_attempts SET actor=?,project=?,state=? WHERE source=? AND operation='second'");
+ change.run(owner,'one','accepted',key);
+ expect((await read()).requests).toBe(0);
+ expect((await read(owner)).requests).toBe(0);
+ change.run(other,'two','accepted',key);
+ expect((await read()).requests).toBe(0);
+ change.run(other,'one','requested',key);
+ expect((await read()).requests).toBe(0);
+ change.run(other,'one','accepted',key);
+ expect((await read()).requests).toBe(2);
+ db.prepare("UPDATE statistics_input_attempts SET project=NULL WHERE source=? AND operation='second'").run(key);
+ expect((await read()).requests).toBe(0);
+ db.prepare('UPDATE statistics_input_attempts SET project=NULL WHERE source=?').run(key);
+ expect((await read()).requests).toBe(2);
+ submit.run(key,'duplicate',other,'one','second',now-50);
+ expect((await read()).requests).toBe(0);
+});
+
 it('uses matched receipts from settled intervals for daily totals, project splits and conversation boundaries',async()=>{
  const {initModelPricing}=await import('../src/services/agents/model-pricing.js');
  const {exportUsageCsv}=await import('../src/services/agents/codex/usage-csv-export.js');
@@ -737,6 +794,16 @@ it('uses matched receipts from settled intervals for daily totals, project split
     JSON.stringify({action:'input',state:'accepted',turn_id:'turn',client_id:'verified',message_id:'msg'}));
    db.prepare('UPDATE statistics_receipts SET input_id=? WHERE source=?').run('msg',first);
    expect((await read()).estimated_quota_percent).toBeCloseTo(2);
+   beginSessionAction({...sessionAgentContext(session),actorUserId:other},'input',{client_id:'followup'})('accepted');
+   db.prepare("INSERT INTO session_statistics_events VALUES(?,?,?,1,'native',NULL,?)").run(first,'more',time('06'),
+    JSON.stringify({action:'input',state:'accepted',turn_id:'turn',client_id:'followup',message_id:'more'}));
+   expect((await read()).estimated_quota_percent).toBeCloseTo(2);
+   const {accountSources}=await import('../src/services/agents/codex/usage-sources.js');
+   expect(accountSources('native',240)?.platform).toBe(60);
+   db.prepare("UPDATE statistics_input_attempts SET actor=? WHERE source=? AND client='followup'").run(owner,first);
+   expect((await read()).estimated_quota_percent).toBe(0);
+   expect(accountSources('native',240)?.platform).toBe(0);
+   db.prepare("UPDATE statistics_input_attempts SET actor=? WHERE source=? AND client='followup'").run(other,first);
    db.prepare("UPDATE statistics_templates SET shape=json_set(shape,'$.cost.unit','USD','$.cost.basis','api') WHERE id=(SELECT template FROM statistics_receipts WHERE source=?)").run(first);
    expect((await read()).estimated_quota_percent).toBe(0);
  }finally{await app.close();await usageReports.stopUsageReports();}

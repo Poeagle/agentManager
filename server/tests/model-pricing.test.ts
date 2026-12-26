@@ -158,6 +158,25 @@ const deepseek=(input:number)=>`| 模型 | 模型 | 模型 | deepseek-flash(1) |
 | 价格(2) | 百万tokens输出 | 空闲时段 | 4元 |
 北京时间周一至周五（不含中国法定节假日）9:00 - 12:00、14:00 - 18:00 为高峰时段。`;
 
+it('charges each Codex receipt at its public context band and speed without multiplying credits twice',async()=>{
+ const {recordCost,emptyCostTotals,costSnapshot}=await import('../src/services/agents/codex/statistics-cost.js');
+ const bands=(m:number)=>[1,2].map(k=>({min_input_tokens:k===1?0:272001,
+   rates:{input:2*k*m,cached:0.1*k*m,output:(k===1?10:15)*m}}));
+ const name='gpt-6.2-sol';
+ getDb().prepare('INSERT INTO agent_model_pricing VALUES (?,?,?,?)').run('openai',1,1,
+   JSON.stringify({models:{[name]:{bands:bands(1),fast_bands:bands(2)}}}));
+ initModelPricing();
+ const total=emptyCostTotals();
+ for(const input_tokens of [272000,272001]){
+   const row={input_tokens,cached_input_tokens:200000,output_tokens:1000,reasoning_output_tokens:100};
+   recordCost(total,name,'priority',row);
+   expect(estimateUsageUsd(name,'priority',row)).toBeCloseTo(input_tokens===272000?0.348:0.686008,8);
+   expect(estimateUsageCredits(name,'priority',row)).toBeCloseTo(input_tokens===272000?8.7:8.7001,6);
+ }
+ expect(costSnapshot(total)).toMatchObject({amount:expect.closeTo(1.034008,8),breakdown:{
+   input:expect.closeTo(0.864008,8),cache:expect.closeTo(0.12,8),output:0.05,reasoning:0.005}});
+});
+
 it('persists validated versions, preserves the previous tariff on bad documents and keeps units distinct',async()=>{
  const codex=`## Speed multipliers
 | GPT-6.2 Sol | 2x | 2x |

@@ -12,7 +12,8 @@ import { recordedPricingSettings } from './statistics-settings.js';
 import { codexMessagePhase, codexUserText } from './text.js';
 import { codexCompactionSummaryBody } from './compaction.js';
 import { cacheInputPricing } from '../cache-read-pricing.js';
-import { estimateUsageUsdBreakdown } from './usage-credits.js';
+import { pricingSnapshot } from '../model-pricing.js';
+import { estimateUsageUsdBreakdown, flatUsdEstimate } from './usage-credits.js';
 import { conversationImagePaths } from '../../conversation-attachments.js';
 import { codexApiEstimate, codexApiPricing, costSnapshot, emptyCostTotals, recordCost } from './statistics-cost.js';
 import { cachedEngineBalance } from './engine-balance.js';
@@ -356,10 +357,17 @@ export const codexSessionFacts: AgentSessionFactsPort = {
 // Retained rollouts may be gone. A request ID alone cannot prove the provider or usage.
 async function repairCodexPrices(signal: AbortSignal) {
   const db = getDb();
+  // Limit retained-price correction to receipts that could cross an actual
+  // context threshold. Never infer a request size from a session total.
+  const tiers=Object.values(pricingSnapshot('openai')?.data.models??{})
+    .flatMap(model=>[...model.bands,...(model.fast_bands??[])])
+    .map(band=>band.min_input_tokens??0).filter(value=>value>0);
+  const minLong=tiers.length?Math.min(...tiers):Number.MAX_SAFE_INTEGER;
   const read = db.prepare(`SELECT r.source,r.request_id,r.fact,s.environment,s.native_id
     FROM statistics_request_details r JOIN session_statistics_sources s USING(source)
-    WHERE r.amount IS NULL AND r.inherited IS NOT 1 AND r.basis='api' AND r.complete=0
-      AND s.agent='codex' AND s.environment GLOB 'provider:*'
+    WHERE r.inherited IS NOT 1 AND s.agent='codex' AND (
+      (r.amount IS NULL AND r.basis='api' AND r.complete=0 AND s.environment GLOB 'provider:*')
+      OR (r.input_tokens>=? AND r.basis='public_usd_reference' AND r.unit='USD' AND r.complete=1))
       AND (r.source,r.request_id)>(?,?) ORDER BY r.source,r.request_id LIMIT 100`);
   const ledger = db.prepare(`SELECT 1 FROM codex_usage_records WHERE account=@environment
     AND event_id=unhex(@key) AND day IS NOT NULL AND json_extract(metadata,'$._session')=@nativeId
@@ -369,7 +377,7 @@ async function repairCodexPrices(signal: AbortSignal) {
     WHERE source=? AND request_id=? AND fact=? RETURNING request_id`);
   let source = '', request = '', changed = 0;
   while (!signal.aborted) {
-    const rows = read.all(source, request) as Array<{
+    const rows = read.all(minLong, source, request) as Array<{
       source:string; request_id:string; fact:string; environment:string; native_id:string;
     }>;
     const prices = new Map<string, ReturnType<typeof codexApiPricing>>();
@@ -380,6 +388,20 @@ async function repairCodexPrices(signal: AbortSignal) {
         const fact = JSON.parse(row.fact) as NativeRequestFact;
         const {environment, model, speed} = fact.dimensions;
         const {tokens, at} = fact;
+        if (fact.cost?.basis==='public_usd_reference' && tokens && consistentUsage(tokens)) {
+          // Correct only the previously stored flat reference, never an API
+          // invoice, a custom price, or an already corrected historical rate.
+          const old=flatUsdEstimate(model,speed,tokens);
+          if(old===null||fact.cost.amount==null||Math.abs(old-fact.cost.amount)>1e-10)continue;
+          const total=emptyCostTotals();
+          recordCost(total,model,speed,tokens);
+          const cost=costSnapshot(total);
+          if(!cost.complete||cost.amount==null||Math.abs(cost.amount-old)<1e-10)continue;
+          fact.cost=cost;
+          fact.cache_input_pricing=cacheInputPricing(tokens,usage=>estimateUsageUsdBreakdown(model,speed,usage));
+          if(save.get(JSON.stringify(fact),source,request,row.fact))changed++;
+          continue;
+        }
         if (environment !== row.environment || fact.evidence !== 'request' || !tokens || !consistentUsage(tokens)) continue;
         if (environment.startsWith('provider:_claude_') && !fact.cache_write_tokens) continue;
         if (!prices.has(environment)) prices.set(environment, codexApiPricing(environment));

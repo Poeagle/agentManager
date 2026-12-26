@@ -273,6 +273,7 @@ it('discovers personal daily usage with a browser-only calling boundary', async 
   expect(detail.json().endpoint.parameters).toContain('claude-provider:');
   expect(detail.json().endpoint.parameters).toContain('estimated_quota_percent');
   expect(detail.json().endpoint.parameters).toContain('verified native children');
+  expect(detail.json().endpoint.parameters).toContain('Same-turn follow-ups');
   expect(detail.json().endpoint.parameters).toContain('virtual:superAgent');
   expect(detail.json().endpoint.parameters).toContain('channels');
   expect(detail.json().endpoint.parameters).toContain('agents');
