@@ -562,3 +562,46 @@ it('restarts a changed report once and joins only pages of the new version',asyn
  calls.mockResolvedValueOnce(page('old','a',1)).mockResolvedValueOnce(page('new','b',null));
  await expect(readAccountPages('/report',new AbortController().signal)).rejects.toThrow('已更新');
 });
+
+it.each([
+ {partial:true,basis:undefined,share:undefined,expected:'10.00 | — (—)'},
+ {partial:true,basis:'interval',share:2,expected:'10.00 | 2 (5)'},
+ {partial:false,basis:undefined,share:undefined,expected:'10.00 | 8 (1.25)'},
+])('handles partial=$partial basis=$basis without reallocating missing projects',async({partial,basis,share,expected})=>{
+ const date='2026-11-14';
+ const row={date,cwd:'/visible',tokens:{},models:[{model:'known',tokens:{total_tokens:100},estimated_usd:10,actual_quota:share}]};
+ vi.mocked(fetchJSON).mockImplementation(async <T,>(url:string)=>(url.endsWith('/insights')
+   ?{usage:{initialized:true,partial,quota_basis:basis,timezone:'UTC',quota_hours:[{hour:date+'T09:00:00Z',quota:8}],rows:[row]}}
+   :status(0,0,1900000000)) as T);
+ render(<QueryClientProvider client={new QueryClient()}><CodexAccountInsights id="partial-share" name="Fixture"/></QueryClientProvider>);
+ const project=(await screen.findByText('/visible')).closest('tr')!;
+ expect(within(project).getAllByRole('cell')[9].textContent).toBe(expected);
+});
+
+it('keeps a later page partial',async()=>{
+ const calls=vi.mocked(fetchJSON);
+ calls.mockReset();
+ const page=(partial:boolean,next_offset:number|null)=>({usage:{partial,version:'v',total_rows:2,next_offset,rows:[{date:'2026-11-14'}]}});
+ calls.mockResolvedValueOnce(page(false,1)).mockResolvedValueOnce(page(true,null));
+ const signal=new AbortController().signal;
+ expect((await readAccountPages('/report',signal)).usage.partial).toBe(true);
+});
+it('rejects a short first page with no continuation',async()=>{
+ vi.mocked(fetchJSON).mockResolvedValueOnce({usage:{partial:false,total_rows:2,next_offset:null,rows:[{date:'2026-11-14'}]}});
+ await expect(readAccountPages('/report',new AbortController().signal)).rejects.toThrow('不完整');
+});
+
+it('appends row 5001 from the default continuation without repeating hourly observations',async()=>{
+ const calls=vi.mocked(fetchJSON);
+ calls.mockReset();
+ const rows=Array.from({length:5001},(_,i)=>({date:'2026-12-26',cwd:'/'+i}));
+ const quota_hours=[{hour:'2026-12-26T08:00:00Z',quota:3}];
+ const base={version:'abc'.repeat(8),partial:false,total_rows:rows.length,quota_hours};
+ calls.mockResolvedValueOnce({usage:{...base,next_offset:5000,rows:rows.slice(0,5000)}})
+   .mockResolvedValueOnce({usage:{...base,next_offset:null,rows:rows.slice(5000)}});
+ const {usage}=await readAccountPages('/report',new AbortController().signal);
+ expect(calls.mock.calls[1][0]).toBe('/report?version='+base.version+'&offset=5000&limit=100');
+ expect(usage.rows).toEqual(rows);
+ expect(usage.quota_hours).toEqual(quota_hours);
+ expect(usage.next_offset).toBeNull();
+});
