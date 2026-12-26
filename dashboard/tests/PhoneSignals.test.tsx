@@ -181,3 +181,40 @@ it('groups unread phone alerts by other visible agents and jumps without marking
     expect(host).toBeEmptyDOMElement();
   } finally { ui.unmount(); host.remove(); client.clear(); }
 });
+
+it('orders active agents once by execution then recency and ages out across Beijing midnight',()=>{
+  vi.useFakeTimers();
+  const now=Date.parse('2026-12-26T15:59:00Z');
+  vi.setSystemTime(now);
+  const client=new QueryClient();
+  const openSession=vi.fn(),openChannel=vi.fn();
+  const row=(id:string,age:number,state='idle')=>({
+    id,tab_name:id,project_id:'p',mode:'session',status:'running',updated_at:new Date(now).toISOString(),
+    agent_runtime:{state,last_activity_at:new Date(now-age*60000).toISOString()},
+  }) as Session;
+  const sessions=[row('旧会话',1500),row('运行任务',1550,'running'),row('今早',800),row('刚刚',1),
+    row('稍早',4),row('问答',10,'waiting_for_input'),{...row('隐藏',2),tab_closed:true}];
+  const ui=render(<QueryClientProvider client={client}>
+    <PhoneHome userId="u" visible page="active" navigate={vi.fn()} search={vi.fn()}
+      projects={[{id:'p',name:'项目'} as Project]} sessions={sessions} loading={false} error={false}
+      channels={[{id:'channel',name:'助手',conversations:[
+        {id:'c',session_id:'chat',title:'渠道消息',updated_at:new Date(now-120000).toISOString()},
+        {id:'duplicate',session_id:'刚刚',title:'重复',updated_at:new Date(now).toISOString()},
+      ]}] as import('../src/lib/platform-ai').ChannelTab[]}
+      channelLoading={false} channelError={false} openNotification={vi.fn()} openSession={openSession} openChannel={openChannel}/>
+  </QueryClientProvider>);
+  try {
+    const names=()=>[...screen.getByRole('list',{name:'活跃 agent'}).querySelectorAll('strong')].map(el=>el.textContent);
+    expect(names()).toEqual(['运行任务','刚刚','渠道消息','稍早','问答','今早']);
+    fireEvent.click(screen.getByRole('button',{name:/项目 · 刚刚/}));
+    expect(openSession).toHaveBeenCalledWith(sessions[3]);
+    fireEvent.click(screen.getByRole('button',{name:/渠道消息/}));
+    expect(openChannel).toHaveBeenCalledWith('channel','c');
+    act(()=>vi.advanceTimersByTime(61000));
+    expect(names()).toEqual(['运行任务','刚刚','渠道消息']);
+    act(()=>vi.advanceTimersByTime(180000));
+    expect(names()).toEqual(['运行任务']);
+    fireEvent.change(screen.getByRole('searchbox'),{target:{value:'未匹配'}});
+    expect(screen.getByText('没有匹配的活跃 agent')).toBeVisible();
+  }finally{ui.unmount();client.clear();vi.useRealTimers();}
+});

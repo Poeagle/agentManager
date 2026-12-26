@@ -464,7 +464,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   }, []);
   const phoneBack=useCallback(()=>{
     if(mobilePanel) setMobilePanel(null);
-    else navigatePhone(phonePage==='super'?'super':'agents');
+    else navigatePhone(phonePage==='mine'?'agents':phonePage);
   },[mobilePanel,phonePage,navigatePhone]);
   usePhoneWorkspace(mobile,workspaceLayout,phoneBack);
   const closePlatformCenter = useCallback(() => {
@@ -868,7 +868,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
           </h1>
           {mobile && <div className="workspace-mobile-bar">
             {handset && <button type="button" className="phone-return-accessible"
-              onClick={phoneBack}>{phonePage==='super'?'返回 Super Agent':'返回 Agent'}</button>}
+              onClick={phoneBack}>{phonePage==='active'?'返回活跃':phonePage==='super'?'返回 Super Agent':'返回 Agent'}</button>}
             {handset && channelsView ? <button type="button" className="workspace-mobile-project-toggle"
               onClick={phoneBack}><strong>{activeChannelTab?.name || 'Super Agent'}</strong></button> :
               <button ref={mobileToggle} type="button" className="workspace-mobile-project-toggle"

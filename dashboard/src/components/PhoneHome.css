@@ -911,3 +911,21 @@
   background: transparent;
   font-size: 13px;
 }
+.phone-active h3 {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 10px 16px 5px;
+  color: var(--text-primary);
+  font-weight: 600;
+  font-size: 15px;
+}
+.phone-active h3 span {
+  color: var(--text-secondary);
+  font-weight: 500;
+  font-size: 13px;
+}
+.phone-active > li + li {
+  margin-top: 6px;
+  border-top: 1px solid var(--border);
+}

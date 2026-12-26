@@ -1000,6 +1000,11 @@ test.describe('mobile workspace', () => {
       for (const session of body.sessions) {
         if (session.id === projectTabs[0].projectId+'-2') session.my_access_level='write';
         if (session.id === projectTabs[0].projectId+'-0') session.agent_account_label='测试账号';
+        if(session.status==='running' && projectTabs.some(tab=>tab.projectId===session.project_id)){
+          const index=Number(session.id.slice(-1));
+          session.agent_runtime={state:index===1?'running':'idle',
+            last_activity_at:new Date(Date.now()-index*45_000).toISOString(),observed_at:new Date().toISOString()};
+        }
       }
       await route.fulfill({response,json:body});
     });
@@ -1090,6 +1095,17 @@ test.describe('mobile workspace', () => {
     await page.screenshot({path:info.outputPath('agents.png')});
     await group.tap();
     await expect(children).toBeHidden();
+    const activeTab=tabs.getByRole('button',{name:'活跃',exact:true});
+    await activeTab.tap();
+    const running=page.getByRole('list',{name:'运行中',exact:true});
+    await expect(running.getByRole('button')).toHaveCount(2);
+    await expect(page.getByRole('list',{name:'近 5 分钟'})).toContainText('版本计划');
+    await page.screenshot({path:info.outputPath('active-agents.png')});
+    await running.getByRole('button',{name:'研发工作台 · 日志分析'}).tap();
+    await expect(page.getByRole('button',{name:'返回活跃'})).toBeAttached();
+    await backFromChat(page);
+    await expect(activeTab).toHaveAttribute('aria-current','page');
+    await expect(running).toBeVisible();
     await tabs.getByRole('button',{name:'Super Agent',exact:true}).tap();
     await expect(messages).toBeHidden();
     const superList=page.getByRole('list',{name:'Super Agent 会话'});

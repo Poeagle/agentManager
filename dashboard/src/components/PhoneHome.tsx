@@ -1,13 +1,15 @@
+import { estimatedServerNow, formatDisplayTimestamp } from '../lib/display-clock';
+import { useBeijingDay } from '../lib/use-daily-user-usage';
 import { isLiveSessionStatus } from '../lib/project-session-state';
 import { sessionActivityMs } from '../lib/session-activity-model';
 import { signalForSession } from '../lib/session-signal-model';
 import { useStreamStore } from '../lib/websocket';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { queueProjectAgentDeletion, readNavigation } from '../lib/workspace-session-list';
 import { createPortal } from 'react-dom';
 import { Dialog } from './Dialog';
-import { Megaphone, Triangle, Bot, Radio, Search, UserRound, X } from 'lucide-react';
+import { Activity, Megaphone, Triangle, Bot, Radio, Search, UserRound, X } from 'lucide-react';
 import { api, type Project, type Session } from '../lib/api';
 import { agentNativeId } from '../lib/agents';
 import { cacheSessionRuntimes } from '../lib/session-runtime-cache';
@@ -16,11 +18,12 @@ import { isUnread, tabDeletionNoticeSource, type Notification, type Notification
 import type { ChannelTab } from '../lib/platform-ai';
 import './PhoneHome.css';
 
-export type PhonePage = 'agents' | 'super' | 'mine';
+export type PhonePage = 'agents' | 'super' | 'active' | 'mine';
 const byName = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
 const tabs = [
   { id: 'agents', name: 'Agent', icon: Bot },
   { id: 'super', name: 'Super Agent', icon: Radio },
+  { id: 'active', name: '活跃', icon: Activity },
   { id: 'mine', name: '我的', icon: UserRound },
 ] as const;
 type Conversation = {
@@ -276,8 +279,8 @@ export function PhoneHome({
         byName.compare(a.project.name, b.project.name),
     );
   const shown = projectGroups.filter(({ items }) => items.length);
-  const renderRow = (row: Conversation) => (
-    <PhoneRow key={row.key} row={row} open={revealed === row.key} reveal={setRevealed}
+  const renderRow = (row: Conversation, activeRow=false) => (
+    <PhoneRow key={row.key} row={row} readOnly={activeRow} open={revealed === row.key} reveal={setRevealed}
       pending={deletion.isPending} onDelete={session => deletion.mutate(session)}>
       <button
         aria-label={row.group + ' · ' + row.name + (row.unread ? '，' + row.unread + ' 条未读通知' : '')}
@@ -298,12 +301,12 @@ export function PhoneHome({
           <strong>{row.name}</strong>
           <span className="phone-row-detail">
             {row.signal && <LiveSessionSignalDot session={row.signal} size={9} phone />}
-            {(row.summary || row.channel) && <span className="truncate">{row.summary || row.group}</span>}
+            {(activeRow || row.summary || row.channel) && <span className="truncate">{activeRow ? row.group : row.summary || row.group}</span>}
           </span>
         </span>
-        <span className="phone-trailing">{row.time > 0 && <time>{stamp(row.time)}</time>}</span>
+        <span className="phone-trailing">{row.time > 0 && <time>{activeRow ? formatDisplayTimestamp(row.time).slice(11,16) : stamp(row.time)}</time>}</span>
       </button>
-      {row.unread > 0 && row.note?.project_id && (
+      {!activeRow && row.unread > 0 && row.note?.project_id && (
         <button
           className="phone-jump-unread"
           aria-label={'定位未读消息 · ' + row.name}
@@ -376,7 +379,7 @@ export function PhoneHome({
                     <strong>{project.name}</strong>
                     <span>{items.length || ''}</span>
                   </button>
-                  {open && <ul aria-label={project.name + '的 agent'}>{items.map(renderRow)}</ul>}
+                  {open && <ul aria-label={project.name + '的 agent'}>{items.map(row=>renderRow(row))}</ul>}
                 </li>
               );
             })}
@@ -392,8 +395,10 @@ export function PhoneHome({
               </li>
             )}
           </ul>
+          {page === 'active' && <ActiveAgents rows={rows} term={term} visible={visible}
+            loading={loading||channelLoading} error={error||channelError} renderRow={renderRow}/>}
           <ul hidden={page !== 'super'} aria-label="Super Agent 会话">
-            {superRows.map(renderRow)}
+            {superRows.map(row=>renderRow(row))}
             {!superRows.length && (
               <li className="phone-empty" role="status">
                 {channelLoading
@@ -430,10 +435,92 @@ export function PhoneHome({
   );
 }
 
+function needsObservation(signal?:Session) {
+  return !!signal && !!agentNativeId(signal) && signal.status==='running' &&
+    (!signal.agent_runtime || signal.agent_runtime.state==='unknown');
+}
+
+// A targeted read seeds the existing event stream for a cold row.
+function phoneRuntime(client:QueryClient,signal?:Session) {
+  const native=signal && agentNativeId(signal);
+  return {
+    queryKey: ['phone-runtime', signal?.id, native, signal?.agent_environment_id],
+    staleTime: 30_000,
+    retry: false,
+    queryFn: ({ signal: abort }: {signal:AbortSignal}) => readNavigation(abort, async () => {
+      const id = signal!.id;
+      const { sessions } = await api.sessions.list(undefined, undefined, abort, undefined, id);
+      const runtime = sessions.find(item => item.id === id)?.agent_runtime;
+      if (!abort.aborted && runtime && runtime.session_id === native) {
+        cacheSessionRuntimes(client, [{id, runtime}]);
+      }
+      return null;
+    }),
+  };
+}
+
+const recentWindow=5*60_000;
+function ActiveAgents({rows,visible,term,loading,error,renderRow}:{
+  rows:Conversation[];visible:boolean;term:string;loading:boolean;error:boolean;
+  renderRow:(row:Conversation,activeRow:boolean)=>ReactNode;
+}) {
+  const day=useBeijingDay();
+  const [,tick]=useState(0);
+  const now=estimatedServerNow();
+  const live=useStreamStore(state=>state.liveStates);
+  const activity=useStreamStore(state=>state.activityAt);
+  const client=useQueryClient();
+  const unique=new Map<string,Conversation>();
+  for(const row of rows){
+    const id=row.session?.id ?? row.channelSessionId ?? row.key;
+    if(row.session || !unique.has(id))unique.set(id,row);
+  }
+  // An unobserved running agent may otherwise never qualify for this list.
+  const checks=useQueries({queries:visible ? Array.from(unique.values()).flatMap(row=>
+    needsObservation(row.signal)?[phoneRuntime(client,row.signal)]:[]) : []});
+  const groups=['运行中','近 5 分钟','今日更早'].map(label=>({label,items:[] as Conversation[]}));
+  let expires=Infinity;
+  for(const row of unique.values()){
+    if(term && ![row.group,row.name,row.summary].join(' ').toLocaleLowerCase().includes(term))continue;
+    const s=row.signal;
+    const running=s && signalForSession(s,live[s.id],true)?.pulse;
+    const runtime=s?.agent_runtime;
+    // A workspace timestamp alone can be a rename or a configuration change.
+    const observed=when(s?.last_activity_at);
+    const fallback=!runtime && (s?.processState || observed!==when(s?.updated_at)) ? observed : 0;
+    const time=Math.max(s ? activity[s.id] ?? 0 : 0, fallback,
+      when(runtime?.last_activity_at),when(runtime?.last_turn_ended_at),row.channel && !s ? row.time : 0);
+    if(!running && (!time || (time<day && time+recentWindow<=now)))continue;
+    const index=running?0:time+recentWindow>now?1:2;
+    if(index===1)expires=Math.min(expires,time+recentWindow);
+    groups[index].items.push({...row,time});
+  }
+  useEffect(()=>{
+    if(!visible)return;
+    const update=()=>tick(n=>n+1);
+    const timer=Number.isFinite(expires)?setTimeout(update,Math.max(1,expires-estimatedServerNow()+1)):undefined;
+    document.addEventListener('visibilitychange',update);
+    return ()=>{clearTimeout(timer);document.removeEventListener('visibilitychange',update);};
+  },[visible,expires]);
+  const pending=loading || checks.some(check=>check.isFetching);
+  const failed=error || checks.some(check=>check.isError);
+  const empty=groups.every(group=>!group.items.length);
+  return <ul className="phone-directory phone-active" aria-label="活跃 agent">
+    {groups.filter(group=>group.items.length).map(({label,items})=><li key={label}>
+      <h3>{label}<span>{items.length}</span></h3>
+      <ul aria-label={label}>{items.sort((a,b)=>b.time-a.time||byName.compare(a.name,b.name)).map(row=>renderRow(row,true))}</ul>
+    </li>)}
+    {(pending||failed||empty) && <li className="phone-empty" role="status">
+      {pending?'正在确认执行状态…':failed?'部分状态读取失败':term?'没有匹配的活跃 agent':'今天暂无活跃 agent'}
+    </li>}
+  </ul>;
+}
+
 const deleteWidth = 76;
 
-function PhoneRow({ row, open, reveal, pending, onDelete, children }: {
+function PhoneRow({ row, readOnly, open, reveal, pending, onDelete, children }: {
   row: Conversation;
+  readOnly: boolean;
   open: boolean;
   reveal: (id: string | null) => void;
   pending: boolean;
@@ -443,9 +530,7 @@ function PhoneRow({ row, open, reveal, pending, onDelete, children }: {
   const rowRef = useRef<HTMLLIElement>(null);
   const [inView, setInView] = useState(false);
   const signal = row.signal;
-  const native = signal && agentNativeId(signal);
-  const needsRuntime = !!native && signal.status === 'running' &&
-    (!signal.agent_runtime || signal.agent_runtime.state === 'unknown');
+  const needsRuntime = needsObservation(signal);
   useEffect(() => {
     if (!needsRuntime || !rowRef.current) return;
     if (typeof IntersectionObserver === 'undefined') return;
@@ -454,29 +539,13 @@ function PhoneRow({ row, open, reveal, pending, onDelete, children }: {
     return () => observer.disconnect();
   }, [needsRuntime]);
 
-  // The global workspace snapshot only carries previously observed runtimes.
-  // A targeted session read seeds the existing event stream for a cold row.
   const client = useQueryClient();
-  useQuery({
-    queryKey: ['phone-runtime', signal?.id, native, signal?.agent_environment_id],
-    enabled: needsRuntime && inView,
-    staleTime: 30_000,
-    retry: false,
-    queryFn: ({ signal: abort }) => readNavigation(abort, async () => {
-      const id = signal!.id;
-      const { sessions } = await api.sessions.list(undefined, undefined, abort, undefined, id);
-      const runtime = sessions.find(item => item.id === id)?.agent_runtime;
-      if (!abort.aborted && runtime && runtime.session_id === native) {
-        cacheSessionRuntimes(client, [{id, runtime}]);
-      }
-      return null;
-    }),
-  });
+  useQuery({...phoneRuntime(client,signal), enabled:needsRuntime && inView});
 
   const origin = useRef<{ x: number; y: number } | null>(null);
   const [offset, setOffset] = useState<number | null>(null);
   const session = row.session;
-  if (session?.my_access_level !== 'delete') return <li ref={rowRef} className="phone-agent-row">{children}</li>;
+  if (readOnly || session?.my_access_level !== 'delete') return <li ref={rowRef} className="phone-agent-row">{children}</li>;
 
   const rest = open ? deleteWidth : 0;
   function cancel() {
