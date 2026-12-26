@@ -161,17 +161,19 @@ test('daily use groups in a centered dialog and updates from another project', a
   await byModel.click();
   await expect(byModel).toHaveAttribute('aria-pressed','true');
   const checkHeader = async () => {
-    const heading = await dialog.getByRole('heading',{name:'今日用量',exact:true}).boundingBox();
-    expect(heading).not.toBeNull();
-    for (const name of ['按模型','按项目','按 Engine']) {
-      const control = await dialog.getByRole('button',{name,exact:true}).boundingBox();
-      expect(control).not.toBeNull();
-      expect(control!.x).toBeGreaterThanOrEqual(heading!.x + heading!.width);
-      expect(Math.abs(control!.y + control!.height/2 - heading!.y - heading!.height/2)).toBeLessThan(3);
+    // Loading rows can recenter the modal between separate boundingBox calls.
+    const header = dialog.locator('header').filter({has:page.getByRole('heading',{name:'今日用量',exact:true})});
+    for (const name of ['按模型','按项目','按 Engine','关闭今日用量']) {
+      const control = header.getByRole('button',{name,exact:true});
+      await expect(control).toBeVisible();
+      const {gap,offset} = await control.evaluate(node=>{
+        const title=node.closest('header')!.querySelector('h3')!.getBoundingClientRect();
+        const button=node.getBoundingClientRect();
+        return {gap:button.left-title.right,offset:Math.abs(button.y+button.height/2-title.y-title.height/2)};
+      });
+      expect(gap).toBeGreaterThanOrEqual(0);
+      expect(offset).toBeLessThan(3);
     }
-    const close = await dialog.getByRole('button',{name:'关闭今日用量'}).boundingBox();
-    expect(close).not.toBeNull();
-    expect(Math.abs(close!.y + close!.height/2 - heading!.y - heading!.height/2)).toBeLessThan(3);
     const switcher = dialog.getByRole('group',{name:'今日用量分组',exact:true});
     await expect(switcher).toHaveCSS('border-top-width','0px');
     await expect(switcher).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
@@ -445,21 +447,20 @@ test('Claude wallet follows the bound session in Projects and Channels', async (
   await checkWallet(page.getByRole('region',{name:'Wallet Bot 渠道工作区'}),'channels');
 });
 
-test('daily usage fits a short account list and keeps platform reconciliation separate', async ({page}, info) => {
+async function reportProject(page: import('@playwright/test').Page, tab:string) {
   const auth = await (await page.request.get('/api/auth/status')).json();
   const login = await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
     data:{username:'e2e-admin',password:'test-password'},
   });
   expect(login.ok()).toBe(true);
   const {user} = await (await page.request.get('/api/auth/status')).json();
-  const path = join(process.cwd(), '.test-data/e2e/daily-report');
+  const path = join(process.cwd(), '.test-data/e2e/'+tab);
   mkdirSync(path, {recursive:true});
-  const {project} = await (await page.request.post('/api/projects',{data:{name:'Daily report',path}})).json();
-  const tab = 'daily-report-tab';
+  const {project} = await (await page.request.post('/api/projects',{data:{name:tab,path}})).json();
   const db = new Database(join(process.cwd(), '.test-data/e2e/agentmanager.db'));
   try {
     db.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id,codex_session_id)
-      VALUES(?,?,'Report','completed','session','codex',?,?)`).run(tab,project.id,user.id,'019ff001-4141-7414-8414-414141414399');
+      VALUES(?,?,'Report','completed','session','codex',?,?)`).run(tab,project.id,user.id,tab+'-native');
   } finally { db.close(); }
   await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});
   await page.request.put('/api/user-state/app',{data:{value:{
@@ -468,6 +469,75 @@ test('daily usage fits a short account list and keeps platform reconciliation se
   await page.request.put(`/api/user-state/project:${project.id}`,{data:{value:{
     terminalInstances:[{id:tab,label:'Report'}],activeTerminalId:tab,
   }}});
+  return user.id as string;
+}
+
+test('verified superAgent usage drills down by channel without double counting',async({page},info)=>{
+  const owner=await reportProject(page,'super-report-tab');
+  const db=new Database(join(process.cwd(),'.test-data/e2e/agentmanager.db'));
+  try {
+    registerStatisticsCodec(db);
+    const at=new Date().toISOString();
+    for(const [kind,rounds,total,cached,output,reasoning,calls,cost] of [
+      ['web',56,6927184,6721749,17311,729,53,4.885],
+      ['qq',10,216676,180000,2000,1200,9,0.009],
+      ['wecom_bot',6,156498,135989,1221,714,0,0.006],
+    ] as const){
+      const id='daily-'+kind;
+      db.prepare(`INSERT INTO sessions(id,task,status,mode,cli_type,agent_id,created_by_user_id,native_session_id)
+        VALUES(?,'fixture','completed','session','codex','codex',?,?)`).run(id,owner,id);
+      if(kind!=='web')db.prepare('INSERT INTO platform_ai_channels(id,name,kind) VALUES(?,?,?)').run(id,'Private bot',kind);
+      db.prepare(`INSERT INTO platform_ai_conversations(id,user_id,channel_id,external_chat_id,external_user_id,session_id)
+        VALUES(?,?,?,?,?,?)`).run(id,owner,kind==='web'?null:id,kind==='web'?'manager:'+id:id,'fixture',id);
+      db.prepare(`INSERT INTO session_statistics_sources VALUES(?,'codex',?,'native',100,'file',0,0,'','','',0,1,1,'null','{}','{}')`).run(id,id);
+      db.prepare("INSERT INTO session_statistics_events VALUES(?,'binding',?,1,'platform',?,?)").run(id,at,owner,
+        JSON.stringify({action:'create',state:'accepted',platform_session_id:id}));
+      const insert=db.prepare("INSERT INTO session_statistics_requests VALUES(?,?,'generation',?,NULL,?,?)");
+      for(let i=0;i<rounds;i++){
+        const part=(n:number)=>Math.floor(n/rounds)+Number(i<n%rounds);
+        const output_tokens=part(output),total_tokens=part(total);
+        insert.run(id,id+i,i,part(calls),JSON.stringify({id:id+i,at,dimensions:{model:kind==='web'?'gpt-6.3-astra':'gpt-6-luna'},
+          tokens:{input_tokens:total_tokens-output_tokens,cached_input_tokens:part(cached),output_tokens,reasoning_output_tokens:part(reasoning),total_tokens},
+          cost:{unit:'USD',basis:'public_usd_reference',amount:cost/rounds,complete:true}}));
+      }
+    }
+  } finally {db.close();}
+  await page.setViewportSize({width:1280,height:800});
+  await page.goto('/');
+  const dialog=page.getByRole('dialog',{name:'今日用量'});
+  const table=dialog.getByRole('table');
+  const open=()=>page.getByRole('button',{name:'查看今日 Token 用量'}).filter({visible:true}).click();
+  await open();
+  await table.getByRole('button',{name:/^展开 /}).first().click();
+  const project=table.getByRole('row').filter({has:page.getByText('superAgent',{exact:true})});
+  await expect(project.getByRole('cell')).toHaveText(['7,300,358','242,088','7,037,738','96.67%','20,532','2,643','72','62','4.90']);
+  await expect(table.getByText('未归属项目')).toHaveCount(0);
+  await expect(dialog.getByLabel('平台用量对账')).toContainText('缺少项目 0');
+  await table.getByRole('button',{name:'展开 superAgent',exact:true}).click();
+  for (const [name,total] of [['网页 superAgent','6,927,184'],['QQ','216,676'],['企微','156,498']]){
+    await expect(table.getByRole('row').filter({has:page.getByText(name,{exact:true})})).toContainText(total);
+  }
+  await table.getByRole('button',{name:'展开 网页 superAgent'}).click();
+  await expect(table.getByText('gpt-6.3-astra')).toHaveCount(1);
+  await page.mouse.move(0,0);
+  await dialog.screenshot({path:info.outputPath('super-agent.png')});
+  await dialog.getByRole('button',{name:'按模型'}).click();
+  await table.getByRole('button',{name:'展开 gpt-6-luna'}).click();
+  await table.getByRole('button',{name:'展开 superAgent',exact:true}).click();
+  await table.getByRole('button',{name:'展开 QQ'}).click();
+  await expect(table.getByRole('rowheader').filter({hasText:'Codex'})).toHaveCount(1);
+  await page.setViewportSize({width:390,height:844});
+  await page.reload();
+  await open();
+  await dialog.getByRole('button',{name:'按项目'}).click();
+  await table.getByRole('button',{name:'展开 superAgent',exact:true}).click();
+  await table.getByRole('button',{name:'展开 企微'}).click();
+  await expect(table.getByText('gpt-6-luna')).toBeInViewport();
+  await expect(table.getByText('7,300,358')).toHaveCount(1);
+});
+
+test('daily usage fits a short account list and keeps platform reconciliation separate', async ({page}, info) => {
+  await reportProject(page,'daily-report-tab');
   const checkedAt = new Date().toISOString();
   const environments = ['native','wallet','free'].map((id,i)=>({
     id, name:['alex','gpt','ym'][i], enabled:true, auth_mode:i===1?'api':'account', kind:i===1?'provider':'account',

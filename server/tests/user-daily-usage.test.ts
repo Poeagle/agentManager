@@ -690,6 +690,15 @@ it('uses matched receipts from settled intervals for daily totals, project split
    expect(engine?.estimated_quota_percent).toBeCloseTo(2);
    expect(engine?.children.find(row=>row.key==='one')?.estimated_quota_percent).toBeCloseTo(2);
    expect(engine?.children.find(row=>row.key==='two')?.estimated_quota_percent).toBe(0);
+   // The real matched share moves with the project, including a zero-share sibling.
+   db.prepare("UPDATE sessions SET project_id=NULL WHERE id='first'").run();
+   db.prepare(`INSERT INTO platform_ai_conversations(id,user_id,external_chat_id,external_user_id,session_id)
+     VALUES('quota-web',?,'manager:quota','quota','first')`).run(other);
+   const regrouped=(await read()).breakdown!.rows.find(row=>row.key==='native')!;
+   expect(regrouped.children.find(row=>row.name==='superAgent')?.estimated_quota_percent).toBeCloseTo(2);
+   expect(regrouped.children.find(row=>row.name==='two')?.estimated_quota_percent).toBe(0);
+   expect(regrouped.usage).toEqual(engine!.usage);
+   db.prepare("UPDATE sessions SET project_id='one' WHERE id='first'").run();
    const boundary=()=>nativeBoundaryUsage(agentContext(session),[Number.MAX_SAFE_INTEGER]);
    expect((await boundary())?.get(Number.MAX_SAFE_INTEGER)?.estimated_quota_percent).toBeCloseTo(2);
    db.prepare('UPDATE codex_usage_records SET total_tokens=61 WHERE account=? AND event_id=unhex(?)').run('native',usageRequestKey('first'));
@@ -709,3 +718,76 @@ it('uses matched receipts from settled intervals for daily totals, project split
    expect((await read()).estimated_quota_percent).toBe(0);
  }finally{await app.close();await usageReports.stopUsageReports();}
 },30000);
+
+// A verified projectless platform conversation is a virtual project, even when
+// the Engine has no matching ledger or the session has since changed Engines.
+function channelTab(id:string, channel:string|null, user:string, agent='codex', bound=true) {
+  const db=getDb();
+  tab(id,id,user,agent);
+  db.prepare('UPDATE sessions SET project_id=NULL WHERE id=?').run(id);
+  if(channel) db.prepare('INSERT OR IGNORE INTO platform_ai_channels(id,name,kind) VALUES(?,?,?)').run(channel,'private bot',channel);
+  db.prepare(`INSERT INTO platform_ai_conversations(id,user_id,channel_id,external_chat_id,external_user_id,session_id,title)
+    VALUES(?,?,?,?,?,?,'private chat')`).run(id,user,channel,channel?id:'manager:'+id,'private recipient',id);
+  if(bound)recordSessionBinding(getSession(id)!,id,null);
+  return source(agent,id);
+}
+
+it.each(['codex','claude'])('attributes verified %s superAgent requests across dimensions, retained bindings and daily rollups',async agent=>{
+  const db=getDb(), at='2026-12-26T01:00:00.000Z', now=Date.parse(at);
+  const web=channelTab('private-web',null,other,agent);
+  const qq=channelTab('private-qq','qq',other,agent,false);
+  const work=channelTab('private-work','wecom_bot',other,agent);
+  const foreign=channelTab('private-foreign','qq',owner,agent);
+  receipt(foreign,at,'foreign',{model:'foreign-model'});
+  receipt(web,at,'old',{model:'astra'});
+  receipt(qq,at,'qq',{model:'luna'});
+  receipt(work,at,'work',{model:'luna'});
+  receipt(web,at,'copy',{inherited:true});
+  db.prepare("UPDATE sessions SET native_session_id='replacement' WHERE id='private-web'").run();
+  if(agent==='codex'){
+    initAccountUsage();
+    for(const [id,native,folder] of [['old','private-web','tab-memory/private-web/artifacts'],['work','private-work','workspaces/private-work']]){
+      db.prepare('INSERT INTO codex_usage_dedup_events(account,event_key,day,cwd,tokens,at) VALUES(?,?,?,?,?,?)')
+        .run('native',createHash('sha256').update(JSON.stringify(['request',id])).digest('hex'),at.slice(0,10),
+          join(fixture.dir,folder),JSON.stringify({_session:native}),at);
+    }
+    const child=source(agent,'child');
+    db.prepare('INSERT INTO statistics_native_parents VALUES(?,?,?)').run(child,web,'private-web');
+    receipt(child,at,'fresh',{model:'astra'});
+  }
+  const total=agent==='codex'?4:3;
+  for(const groupBy of ['project','engine','model'] as const){
+    if(groupBy==='engine')refreshDailyStatistics(db);
+    const data=await readDailyUserUsage(other,'UTC',{now,groupBy,admin:true});
+    const projects=groupBy==='project'?data.breakdown!.rows:data.breakdown!.rows.flatMap(row=>row.children);
+    expect(projects.map(p=>p.name)).toEqual(groupBy==='model'?['superAgent','superAgent']:['superAgent']);
+    expect(data.usage).toMatchObject({requests:total,tokens:{total_tokens:total*60},tool_calls:total*2});
+    expect(data.reconciliation).toMatchObject({assigned:total+1,missing_project:0,inherited:1});
+    expect(JSON.stringify(data)).not.toMatch(/private|foreign-model|tab-memory|workspaces|manager:/);
+    expect(projects.flatMap(p=>p.channels!).map(c=>c.name).sort()).toEqual(['网页 superAgent','QQ','企微'].sort());
+    for(const project of projects){
+      expect(project.key).toBe('virtual:superAgent');
+      expect(project.children.reduce((n,g)=>n+g.usage.requests,0)).toBe(project.usage.requests);
+      expect(project.channels!.reduce((n,g)=>n+g.usage.requests,0)).toBe(project.usage.requests);
+      for(const channel of project.channels!)expect(channel.children.reduce((n,g)=>n+g.usage.requests,0)).toBe(channel.usage.requests);
+    }
+  }
+  const member=await readDailyUserUsage(owner,'UTC',{now,groupBy:'project'});
+  expect(member.breakdown?.rows).toMatchObject([{name:'superAgent',usage:{requests:1},channels:[{name:'QQ'}]}]);
+  expect(member.reconciliation).toBeUndefined();
+});
+
+it('keeps real projects and ambiguous, unbound or foreign channel identities out of superAgent',async()=>{
+  const db=getDb(),at='2026-12-26T02:00:00.000Z',now=Date.parse(at);
+  for(const id of ['removed','foreign','ambiguous','ordinary']){
+    const key=channelTab(id,'qq',owner,'codex',id!=='ambiguous');
+    receipt(key,at,id);
+  }
+  db.prepare("UPDATE platform_ai_conversations SET session_id=NULL WHERE id='removed'").run();
+  db.prepare("UPDATE platform_ai_conversations SET user_id=? WHERE id='foreign'").run(other);
+  db.prepare("UPDATE sessions SET project_id='one' WHERE id='ordinary'").run();
+  db.prepare("INSERT INTO session_tab_usage_sources(tab_id,source,owner_id) VALUES('second',?,?)").run(factId('codex','native','ambiguous'),owner);
+  const result=await readDailyUserUsage(owner,'UTC',{now,groupBy:'project',admin:true});
+  expect(result.breakdown?.rows.map(p=>[p.name,p.usage.requests])).toEqual([['未归属项目',3],['one',1]]);
+  expect(result.reconciliation).toMatchObject({assigned:4,missing_project:3});
+});

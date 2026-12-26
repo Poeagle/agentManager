@@ -254,6 +254,10 @@ it('discovers personal daily usage with a browser-only calling boundary', async 
   expect(detail.json().endpoint.parameters).toContain('claude-provider:');
   expect(detail.json().endpoint.parameters).toContain('estimated_quota_percent');
   expect(detail.json().endpoint.parameters).toContain('verified native children');
+  expect(detail.json().endpoint.parameters).toContain('virtual:superAgent');
+  expect(detail.json().endpoint.parameters).toContain('channels');
+  const channels=await app.inject({url:'/api/agent-docs/apis?'+new URLSearchParams({q:'我的今日用量 superAgent 项目各渠道用量',limit:'1'}),headers});
+  expect(channels.json().endpoints[0].endpoint_id).toBe(endpoint);
   expect(detail.json().endpoint.parameters).toContain('group_by');
   expect((await invocation({endpoint_id:endpoint,query:{timezone:'UTC',group_by:'model'}})).statusCode).toBe(422);
   const browser = await app.inject({url:'/api/auth/me/daily-usage?timezone=UTC&group_by=model&include_engines=true',headers:{cookie:'agentmanager_session='+createSession(member.id)}});

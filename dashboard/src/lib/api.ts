@@ -1552,6 +1552,7 @@ export interface DailyUsageGroup extends DailyUsageTotals {
   estimated_api_costs: Array<Pick<ConversationCostEstimate,'unit'|'amount'|'complete'>>;
   estimated_quota_percent?: number | null;
   children: DailyUsageGroup[];
+  channels?: DailyUsageGroup[];
 }
 export interface DailyUserUsage extends DailyUsageTotals {
   reconciliation?: {assigned:number; copies?:number; missing_project:number; unassigned:number; unassigned_tokens:number|null; inherited:number};

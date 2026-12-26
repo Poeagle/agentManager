@@ -15,7 +15,8 @@ import { useTableModel, type TableColumn } from './table/use-table-model';
 
 const percent = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
 const count = new Intl.NumberFormat('en');
-const dimensions: Record<DailyUsageDimension, string> = {model:'模型',project:'项目',engine:'Engine 账号'};
+type RowDimension = DailyUsageDimension | 'channel';
+const dimensions: Record<RowDimension, string> = {channel:'渠道',model:'模型',project:'项目',engine:'Engine 账号'};
 const browserDay = () => {
   const start = new Date();
   start.setHours(0, 0, 0, 0);
@@ -143,7 +144,7 @@ interface DailyUsageRow {
   id: string;
   parent: DailyUsageRow | null;
   depth: number;
-  dimension: DailyUsageDimension;
+  dimension: RowDimension;
   name: string;
   complete: boolean;
   engine?: EnginePresentation;
@@ -219,9 +220,9 @@ function DailyUsageTable({id, breakdown, engines, pagerHost}: {
   const [expanded,setExpanded] = useState<Record<string,boolean>>({});
   const rows = useMemo(() => {
     const result: DailyUsageRow[] = [];
-    function visit(groups: DailyUsageGroup[], parent: DailyUsageRow | null, path: Array<string|null>) {
+    function visit(groups: DailyUsageGroup[], parent: DailyUsageRow | null, path: Array<string|null>, levels: RowDimension[]) {
       const depth = path.length;
-      const dimension = breakdown.dimensions[depth];
+      const [dimension,...remaining] = levels;
       for (const group of groups) {
         const nextPath = [...path,group.key];
         const row = {
@@ -230,10 +231,11 @@ function DailyUsageTable({id, breakdown, engines, pagerHost}: {
           metrics:usageMetrics(group),fee:usageFee(group),
         };
         result.push(row);
-        visit(group.children,row,nextPath);
+        if (group.channels?.length) visit(group.channels,row,nextPath,['channel',...remaining]);
+        else visit(group.children,row,nextPath,remaining);
       }
     }
-    visit(breakdown.rows,null,[]);
+    visit(breakdown.rows,null,[],breakdown.dimensions);
     return result;
   },[breakdown,engines]);
   const columns = useMemo<TableColumn<DailyUsageRow>[]>(() => [
