@@ -289,13 +289,13 @@ export function destroyUserSessions(userId: string): void {
 
 /* ── Cookie helpers ────────────────────────────────────────────────── */
 
-export function readSessionCookie(req: FastifyRequest): string | null {
+export function readSessionCookie(req: FastifyRequest, name=sessionCookieName()): string | null {
   const raw = req.headers.cookie;
   if (!raw) return null;
   for (const part of raw.split(';')) {
     const eq = part.indexOf('=');
     if (eq === -1) continue;
-    if (part.slice(0, eq).trim() === sessionCookieName()) {
+    if (part.slice(0, eq).trim() === name) {
       try {
         return decodeURIComponent(part.slice(eq + 1).trim());
       } catch {

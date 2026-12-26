@@ -210,3 +210,59 @@ describe('authentication security controls', () => {
     expect(getUserCount()).toBe(1);
   });
 });
+
+it('switches only verified live users from this browser, without exposing other sessions',async()=>{
+  const other=createUser({username:'phone-user',password:'second-password'});
+  const third=createUser({username:'other-device',password:'third-password'});
+  const login=(name:string,password:string,cookie='',keep_user_id?:string)=>app.inject({
+    method:'POST',url:'/api/auth/login',headers:{cookie},payload:{username:name,password,keep_user_id},
+  });
+  const cookies=(response:{headers:Record<string,unknown>})=>
+    [response.headers['set-cookie']].flat().map(v=>String(v).split(';')[0]).join('; ');
+  const first=cookies(await login(username,'correct-password'));
+  const separate=cookies(await login(third.username,'third-password'));
+  const accounts=(cookie:string)=>app.inject({url:'/api/auth/accounts',headers:{cookie}});
+  const change=(cookie:string,user_id:string,action='switch')=>app.inject({
+    method:'POST',url:'/api/auth/accounts/'+action,headers:{cookie},payload:{user_id},
+  });
+  expect((await accounts(first)).json()).toEqual({accounts:[]});
+  expect((await login(other.username,'wrong',first,userId)).statusCode).toBe(401);
+  expect((await login(other.username,'second-password',first,third.id)).statusCode).toBe(403);
+  const second=await login(other.username,'second-password',first,userId);
+  expect(second.statusCode).toBe(200);
+  expect([second.headers['set-cookie']].flat().every(raw=>String(raw).includes('HttpOnly'))).toBe(true);
+  const both=cookies(second);
+  const listed=await accounts(both);
+  expect(listed.headers['cache-control']).toContain('no-store');
+  expect(listed.json()).toEqual({accounts:[{id:userId,username,display_name:username}]});
+  expect((await change(separate,userId)).statusCode).toBe(403);
+  expect((await change(both,third.id)).statusCode).toBe(403);
+  const back=await change(both,userId);
+  expect(back.statusCode).toBe(200);
+  expect((await accounts(cookies(back))).json().accounts[0].id).toBe(other.id);
+  const quit=await change(cookies(back),other.id,'logout');
+  expect(quit.statusCode).toBe(200);
+  expect((await change(cookies(back),other.id)).statusCode).toBe(403);
+  expect((await accounts(both)).statusCode).toBe(403);
+  const again=cookies(await login(other.username,'second-password',cookies(back),userId));
+  getDb().prepare("UPDATE auth_sessions SET expires_at=datetime('now','-1 day') WHERE user_id=?").run(userId);
+  expect((await accounts(again)).json().accounts).toEqual([]);
+  expect((await change(again,userId)).statusCode).toBe(403);
+  expect((await accounts(separate)).statusCode).toBe(200);
+});
+
+it('ends all linked browser sessions on logout and leaves independent logins intact',async()=>{
+  const second=createUser({username:'phone-quits',password:'second-password'});
+  const post=(url:string,payload:object,cookie='')=>app.inject({method:'POST',url,headers:{cookie},payload});
+  const first=await post('/api/auth/login',{username,password:'correct-password'});
+  const cookie=String(first.headers['set-cookie']).split(';')[0];
+  const linked=await post('/api/auth/login',{username:second.username,password:'second-password',keep_user_id:userId},cookie);
+  const both=[linked.headers['set-cookie']].flat().map(v=>String(v).split(';')[0]).join('; ');
+  const read=(cookie:string)=>app.inject({url:'/api/auth/accounts',headers:{cookie}});
+  expect((await read(both)).json().accounts[0].id).toBe(userId);
+  const separate=await post('/api/auth/login',{username,password:'correct-password'});
+  expect((await post('/api/auth/logout',{},both)).statusCode).toBe(200);
+  expect((await read(both)).statusCode).toBe(403);
+  expect((await read(cookie)).statusCode).toBe(403);
+  expect((await read(String(separate.headers['set-cookie']).split(';')[0])).statusCode).toBe(200);
+});

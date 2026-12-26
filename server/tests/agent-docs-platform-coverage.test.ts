@@ -1476,3 +1476,17 @@ it('keeps directory access in sync with the same browser user including project 
   expect((await browser()).statusCode).toBe(403);
   expect((await read()).statusCode).toBe(404);
 });
+
+it('publishes browser account switching as user-only and rejects delegated use',async()=>{
+  const headers={authorization:'Bearer '+memberToken};
+  for(const endpoint_id of ['GET /api/auth/accounts','POST /api/auth/accounts/switch','POST /api/auth/accounts/logout']){
+    const detail=await app.inject({url:'/api/agent-docs/apis',query:{endpoint_id},headers});
+    expect(detail.json().endpoint).toMatchObject({transport:'user',access:'user'});
+    expect((await invocation({endpoint_id})).statusCode).toBe(422);
+  }
+  const cookie='agentmanager_session='+createSession(member.id);
+  const read=await app.inject({url:'/api/auth/accounts',headers:{cookie}});
+  expect(read.json()).toEqual({accounts:[]});
+  const denied=await app.inject({method:'POST',url:'/api/auth/accounts/switch',headers:{cookie},payload:{user_id:other.id}});
+  expect(denied.statusCode).toBe(403);
+});

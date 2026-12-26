@@ -213,3 +213,45 @@ test('desktop development server keeps the live update socket', async ({ page })
   await page.goto('/');
   await expect.poll(() => paths.includes('/')).toBe(true);
 });
+
+test.describe('mobile account sessions',()=>{
+  test.use({hasTouch:true,isMobile:true,viewport:{width:390,height:844}});
+  test('switches verified users and requires authentication after sign-out',async({page},info)=>{
+    const status=await (await page.request.get('/api/auth/status')).json();
+    const login={username:'e2e-admin',password:'test-password'};
+    expect((await page.request.post(status.needsSetup?'/api/auth/setup':'/api/auth/login',{data:login})).ok()).toBe(true);
+    const other={username:'phone-second-'+info.retry,password:'test-password'};
+    expect((await page.request.post('/api/users',{data:{...other,role:'member'}})).ok()).toBe(true);
+    await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true'}}});
+    await page.goto('/');
+    const me=page.getByRole('navigation',{name:'手机主导航'}).getByRole('button',{name:'我的',exact:true});
+    const dialog=page.getByRole('dialog',{name:'平台管理'});
+    async function accounts(username:string){
+      await me.tap();
+      await dialog.getByRole('button',{name:'我的账户'}).tap();
+      await expect(dialog.locator('.account-identity')).toContainText(username);
+      await dialog.getByRole('button',{name:'切换用户'}).tap({timeout:1800});
+    }
+    await accounts(login.username);
+    const add=dialog.getByRole('button',{name:'添加用户'});
+    await dialog.getByLabel('用户名',{exact:true}).fill(other.username);
+    await dialog.getByLabel('密码',{exact:true}).fill('invalid-password');
+    await add.tap();
+    await expect(dialog.getByRole('alert')).toBeVisible();
+    await expect(dialog.locator('.account-identity')).toContainText(login.username);
+    await dialog.getByLabel('密码',{exact:true}).fill(other.password);
+    await Promise.all([page.waitForEvent('framenavigated', {timeout:6000}),add.tap()]);
+    await accounts(other.username);
+    const back=dialog.getByRole('button',{name:'切换到 '+login.username});
+    await expect(back).toBeVisible();
+    await page.screenshot({path:info.outputPath('accounts.png')});
+    expect(await page.evaluate(()=>document.cookie.includes('session') || JSON.stringify(localStorage).includes('test-password'))).toBe(false);
+    await Promise.all([page.waitForEvent('framenavigated',{timeout:6000}),back.tap()]);
+    await accounts(login.username);
+    await dialog.getByRole('button',{name:'退出 '+other.username}).tap();
+    await expect(dialog.getByRole('button',{name:'切换到 '+other.username})).toHaveCount(0);
+    await dialog.getByRole('button',{name:'退出登录',exact:true}).tap();
+    await expect(page.getByRole('button',{name:'登录',exact:true})).toBeVisible();
+    expect((await page.request.get('/api/auth/accounts')).status()).toBe(401);
+  });
+});

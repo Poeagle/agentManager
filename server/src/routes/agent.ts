@@ -151,8 +151,8 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'6.1.2',
-    updatedAt:'2026-12-26',
+    version:'6.1.3',
+    updatedAt:'2026-12-27',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
     authentication: {
@@ -160,7 +160,7 @@ export function getAgentApiContract() {
       cookieName: sessionCookieName(),
       loginEndpoint: '/api/auth/login',
       capabilitiesEndpoint: '/api/agent/capabilities',
-      login: 'Use a platform API Key for supported HTTP routes, or POST /api/auth/login with { username, password } and store the returned cookie privately.',
+      login: 'Use a platform API Key for supported HTTP routes, or POST /api/auth/login with { username, password } and store the returned cookie privately. Omit keep_user_id in automation. Only the browser account picker uses it to retain another login.',
       usage: 'For supported HTTP routes send Authorization: Bearer <API Key> or the session cookie. WebSocket handshakes require a browser session cookie; API Keys do not support WebSocket access.',
       tabCollaboration: 'Agent Docs routes require the agent credential delivered privately to a platform-launched Agent. The skill client applies it automatically. The platform resolves the agent creator and project on each request.',
       errors: { 401: 'Missing, expired, or invalid login session.' },
@@ -225,9 +225,10 @@ export function getAgentApiContract() {
         request: {
           username: { type: 'string', required: true },
           password: { type: 'string', required: true },
+          keep_user_id: { type: 'string', required: false, description: 'Browser only. Explicitly retain the matching current user for account switching on this device.' },
         },
         response: { user: 'Authenticated user (password hash omitted)', setCookie: `${sessionCookieName()} (HttpOnly; SameSite=Lax)` },
-        errors: { 400: 'Missing username/password', 401: 'Invalid username or password' },
+        errors: { 400: 'Missing username/password', 401: 'Invalid username or password', 403: 'Current session changed', 409: 'Duplicate user or account limit' },
       },
       {
         category: 'Authentication',

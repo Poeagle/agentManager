@@ -1,8 +1,8 @@
-import type { FastifyPluginAsync, FastifyReply } from 'fastify';
+import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import {randomBytes,randomUUID} from 'crypto';
 import {
   getUserCount, findUserByUsername, createInitialAdminAsync, hashPassword, verifyPasswordAsync,
-  createSession, destroySession, setSessionCookie, clearSessionCookie,
+  createSession, destroySession, setSessionCookie, clearSessionCookie, sessionCookieName, SESSION_TTL_DAYS,
   stillAuthorizedRead, readSessionCookie, claimOrphanProjects, passwordLengthError, hashApiKey,
 } from '../auth.js';
 import {getDb} from '../db/index.js';
@@ -14,6 +14,35 @@ import {queryDailyUsage} from '../services/usage-queries.js';
 import {isDailyUsageDimension} from '../services/user-daily-usage.js';
 import {usageReportTimezone} from '../services/session-usage-report.js';
 import {startAuthSessionCleanup} from '../services/auth-session-cleanup.js';
+
+// Only an explicit browser login can add a session. Keep the extra cookie
+// away from general API traffic and bind the list to the current session.
+const accountLimit=6;
+const accountCookie=()=>sessionCookieName()+'_accounts';
+type BrowserAccount={token:string;id:string;username:string;display_name:string};
+function browserAccounts(req:FastifyRequest) {
+  const token=readSessionCookie(req);
+  const site=req.headers['sec-fetch-site'];
+  if(!token || req.headers.authorization || (site && site!=='same-origin' && site!=='none'))return [];
+  const group=readSessionCookie(req,accountCookie())?.split('.') ?? [];
+  const tokens=group[0]===token ? group.slice(0,accountLimit) : [token];
+  // Listing a dormant session must never extend its lifetime.
+  const query=getDb().prepare(`SELECT s.token,u.id,u.username,u.display_name
+    FROM auth_sessions s JOIN users u ON s.user_id=u.id
+    WHERE s.token=? AND s.expires_at>datetime('now') AND u.disabled=0`);
+  const accounts:BrowserAccount[]=[];
+  for(const key of tokens){
+    const row=query.get(key) as BrowserAccount|undefined;
+    if(row && !accounts.some(a=>a.id===row.id))accounts.push(row);
+  }
+  return accounts[0]?.token===token ? accounts : [];
+}
+
+function saveAccounts(reply:FastifyReply,tokens:string[]) {
+  const value=tokens.length>1 ? tokens.join('.') : '';
+  const age=value ? SESSION_TTL_DAYS*86400 : 0;
+  reply.header('Set-Cookie',accountCookie()+'='+value+'; Path=/api/auth; HttpOnly; SameSite=Strict; Max-Age='+age+(config.secureCookies?'; Secure':''));
+}
 
 interface LoginAttemptBucket {
   failures: number[];
@@ -171,10 +200,50 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     const blockedAfterHash = currentBlock(keys, Date.now());
     if (blockedAfterHash > Date.now()) return sendRateLimited(reply, blockedAfterHash);
     loginAttempts.delete(`account:${normalizedUsername.toLocaleLowerCase('en-US')}`);
-    setSessionCookie(reply, createSession(row.id,requestLoginMetadata(req)));
+    const keep=(req.body as Record<string,unknown>).keep_user_id;
+    if(keep!==undefined){
+      const accounts=browserAccounts(req);
+      if(!accounts.length || accounts[0].id!==keep)return reply.code(403).send({error:'当前用户已改变，请刷新后重试'});
+      if(accounts.some(a=>a.id===row.id))return reply.code(409).send({error:'该用户已登录，可直接切换'});
+      if(accounts.length>=accountLimit)return reply.code(409).send({error:'最多同时登录 6 个用户，请先退出一个用户'});
+      const token=createSession(row.id,requestLoginMetadata(req));
+      setSessionCookie(reply,token);
+      saveAccounts(reply,[token,...accounts.map(a=>a.token)]);
+      revokeTokenConnections(accounts[0].token);
+    }else{
+      setSessionCookie(reply,createSession(row.id,requestLoginMetadata(req)));
+      if(readSessionCookie(req,accountCookie()))saveAccounts(reply,[]);
+    }
     const { password_hash, ...user } = row;
     return { user };
   });
+
+  app.get('/auth/accounts',async(req,reply)=>{
+    reply.header('Cache-Control','private, no-store');
+    const accounts=browserAccounts(req);
+    if(!accounts.length)return reply.code(403).send({error:'请在当前浏览器登录'});
+    return {accounts:accounts.slice(1).map(({id,username,display_name})=>({id,username,display_name}))};
+  });
+
+  for(const action of ['switch','logout'] as const){
+    app.post('/auth/accounts/'+action,async(req,reply)=>{
+      const accounts=browserAccounts(req);
+      const userId=(req.body as {user_id?:unknown}|null)?.user_id;
+      const target=accounts.slice(1).find(a=>a.id===userId);
+      if(!target)return reply.code(403).send({error:'该用户未在本机登录或登录已过期'});
+      const rest=accounts.filter(a=>a!==target).map(a=>a.token);
+      if(action==='switch'){
+        setSessionCookie(reply,target.token);
+        saveAccounts(reply,[target.token,...rest]);
+        revokeTokenConnections(accounts[0].token);
+      }else{
+        destroySession(target.token);
+        revokeTokenConnections(target.token);
+        saveAccounts(reply,rest);
+      }
+      return {ok:true};
+    });
+  }
 
   // Authenticated: who am I.
   app.get('/auth/me', async (req) => ({ user: req.user ?? null }));
@@ -223,12 +292,17 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
 
   // Authenticated: log out.
   app.post('/auth/logout', async (req, reply) => {
+    for(const account of browserAccounts(req).slice(1)){
+      destroySession(account.token);
+      revokeTokenConnections(account.token);
+    }
     const token = readSessionCookie(req);
     if (token) {
       destroySession(token);
       revokeTokenConnections(token);
     }
     clearSessionCookie(reply);
+    if(readSessionCookie(req,accountCookie()))saveAccounts(reply,[]);
     return { ok: true };
   });
 };

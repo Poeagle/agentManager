@@ -395,7 +395,9 @@ export const api = {
     dailyUsage: (timezone: string, signal?: AbortSignal, groupBy?: DailyUsageDimension) => fetchJSON<DailyUserUsage>(
       '/auth/me/daily-usage?' + new URLSearchParams({timezone, ...groupBy && {group_by:groupBy}}), {signal}),
     setup: (data: AuthCredentials) => fetchJSON<{ user: AuthUser }>('/auth/setup', { method: 'POST', body: JSON.stringify(data) }),
-    login: (data: AuthCredentials) => fetchJSON<{ user: AuthUser }>('/auth/login', { method: 'POST', body: JSON.stringify(data) }),
+    login: (data: AuthCredentials & {keep_user_id?:string}) => fetchJSON<{ user: AuthUser }>('/auth/login', { method: 'POST', body: JSON.stringify(data) }),
+    accounts: (signal?:AbortSignal) => fetchJSON<{accounts:Pick<AuthUser,'id'|'username'|'display_name'>[]}>('/auth/accounts',{signal}),
+    savedAccount: (action:'switch'|'logout',user_id:string) => fetchJSON<{ok:boolean}>('/auth/accounts/'+action,{method:'POST',body:JSON.stringify({user_id})}),
     logout: () => fetchJSON<{ ok: boolean }>('/auth/logout', { method: 'POST', body: JSON.stringify({}) }),
     changePassword: (data: { current_password: string; new_password: string }) =>
       fetchJSON<{ ok: boolean }>('/auth/change-password', { method: 'POST', body: JSON.stringify(data) }),

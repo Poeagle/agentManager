@@ -49,3 +49,11 @@ JSON
 ```
 
 另见 [Codex 消费 Credits 与重置卡](credits.md)。
+
+## 本机登录
+
+手机进入「我的 → 我的账户」。切换平台可保存或打开其他站点地址，目标站独立登录。切换用户只在本站当前浏览器生效。以下操作限本人在浏览器完成，Agent 不代填密码或转交 Cookie。
+
+- 例如首次添加另一用户，网页通过 POST /api/auth/login 提交 username、password 和 keep_user_id（当前用户 ID）。不传后者时为普通登录。身份变化返回 403，重复或超过六个用户返回 409。
+- GET /api/auth/accounts 返回 accounts，仅含本机其他有效登录的 id、username、display_name。点用户名时 POST /api/auth/accounts/switch 提交 user_id，成功后网页重新加载。
+- POST /api/auth/accounts/logout 携带 user_id 退出一个其他登录。切换和单独退出成功返回 ok，无有效对应会话返回 403。POST /api/auth/logout 退出本站本机当前用户及关联登录，之后需要密码。

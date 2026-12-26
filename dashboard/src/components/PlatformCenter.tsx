@@ -1,3 +1,4 @@
+import {PhoneUsers} from './PhoneUsers';
 import {PhonePlatforms} from './PhonePlatforms';
 import {ServerLink} from './ServerLink';
 import {usePhoneSettingsBack,useTouchPhone} from '../lib/phone-workspace';
@@ -41,6 +42,7 @@ export function PlatformCenter({ phoneAppearance, fromPhoneHome, currentUser, in
   const phoneMenu = handset && fromPhoneHome;
   const homeDirectory = directory && phoneMenu;
   const [selected, setSelected] = useState<PlatformSection | 'appearance'>(initialSection);
+  const phoneAccount=phoneMenu && detail && selected==='account';
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [passwordSaved, setPasswordSaved] = useState(false);
   const dialogRef = useRef<HTMLElement>(null);
@@ -57,7 +59,7 @@ export function PlatformCenter({ phoneAppearance, fromPhoneHome, currentUser, in
   const current = phoneMenu && selected === 'appearance' ? {id:'appearance', label:'外观'} :
     allowed.find((section) => section.id === selected) ?? allowed[0];
   const displayName = currentUser.display_name?.trim();
-  function accountToolbar(createButton?: ReactNode) {
+  function accountToolbar(createButton?: ReactNode, multiple=false) {
     return <div className="account-overview">
       <div className="account-identity">
         <span>{displayName || currentUser.username}
@@ -68,7 +70,7 @@ export function PlatformCenter({ phoneAppearance, fromPhoneHome, currentUser, in
       {passwordSaved && <span role="status" style={{color:'var(--success)'}}>密码已修改</span>}
       <div className="account-actions">
         <button type="button" onClick={()=>{setPasswordSaved(false);setPasswordOpen(true);}} className="rounded border" style={{borderColor:'var(--border)'}}>修改密码</button>
-        <button type="button" onClick={onLogout} className="rounded border" style={{borderColor:'var(--border)'}}>退出登录</button>
+        <button type="button" onClick={onLogout} className="rounded border" style={{borderColor:'var(--border)'}}>{multiple ? '退出全部登录' : '退出登录'}</button>
         {createButton}
       </div>
     </div>;
@@ -128,7 +130,8 @@ export function PlatformCenter({ phoneAppearance, fromPhoneHome, currentUser, in
                 <Suspense fallback={<div className="p-6 text-sm">正在加载…</div>}>
                   {current.id === 'appearance' && phoneAppearance}
                   {current.id === 'account' && <div className="page-content">
-                    {!phoneMenu && query.data && featureAllowed(query.data,'api_keys')
+                    {phoneAccount ? <PhoneUsers current={currentUser} toolbar={multiple=>accountToolbar(undefined,multiple)}/>
+                      : !phoneMenu && query.data && featureAllowed(query.data,'api_keys')
                       ? <ApiKeys permissions={query.data} renderToolbar={accountToolbar} />
                       : accountToolbar()}
                     {phoneMenu && detail && <PhonePlatforms key={currentUser.id} userId={currentUser.id}/>}

@@ -30,6 +30,7 @@ description: Use Agents tools for agents, Codex accounts, history and platform A
 | 记忆和 Skill | 查平台级 Skill 用 `skill.list` 按来源区分内置和平台共享。仅搜共享会漏掉内置。[查找与授权](references/knowledge-use.md) · [下载 Skill 文件](references/knowledge-use.md#下载-skill-资源) · [写入](references/knowledge-write.md) · [长期偏好与纠正](references/knowledge-write.md#长期偏好与纠正) · [梦境自动整理与撤销](references/knowledge.md) | 核对作用域、版本和读者权限 |
 | 记录、查询或清理反馈 | [反馈操作](references/agent-feedback.md)先补齐并复核交付，按触发条件提交三项线索，按授权查询和清理 | 核对记录 ID 与版本 |
 | 权限与分享 | 查 `user.features` 或 `agent.grant`。[分层授权](references/access.md#分层权限与分享) | 读回有效权限和共享范围 |
+| 手机切换用户、切换平台 | [本机登录](references/usage.md#本机登录) | 仅用户在网页操作 |
 | 余额、额度和用量 | [Codex 消费 Credits 和重置卡](references/credits.md) · [今日用量、Claude 钱包与账号报表](references/usage.md) | 核对账号、时间范围和采集状态 |
 | 导出对话样式的 Mermaid、SVG 或 Markdown 表格 | [渲染与下载](references/files.md#图表渲染) | 核对实际像素并及时下载 |
 | 项目待办、平台配置或其他操作 | 查待办用 `platform_api.call` 传 `resource=project_task` 和 `operation=list`。用 `discover` 查契约。[调用](references/api.md) · [会话与启动提示词](references/sessions.md) · [文件](references/files.md) · [WebSocket 与网页专用预热提示](references/socket.md) | 读回目标和实际生效状态，独立调用可用 [批量操作](references/mcp.md#批量并行调用) |

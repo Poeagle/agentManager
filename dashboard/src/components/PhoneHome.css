@@ -1045,3 +1045,12 @@
   background: var(--bg-primary);
 }
 .phone-switch [role=alert] { color: var(--error); font-size: 13px; }
+.phone-switch-row .phone-user-select {
+  flex: 1;
+  justify-content: flex-start;
+  text-align: left;
+  color: var(--accent-ink);
+  overflow-wrap: anywhere;
+}
+.phone-switch form.phone-user-add { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.phone-user-add input:first-child { grid-column: 1 / -1; }

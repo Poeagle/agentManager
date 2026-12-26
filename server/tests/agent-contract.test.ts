@@ -9,7 +9,11 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('6.1.2');
+    expect(contract.version).toBe('6.1.3');
+    expect(contract.authentication.login).toContain('Omit keep_user_id');
+    expect(contract.endpoints.find(e=>e.path==='/api/auth/login')?.request)
+      .toMatchObject({keep_user_id:{required:false}});
+    expect(keys).not.toContain('POST /api/auth/accounts/switch');
     for (const path of ['messages','tabs','batches','batches/:id/seal'])
       expect(contract.endpoints.find(e=>e.method==='POST' && e.path==='/api/agent-docs/'+path)?.description).toMatch(/notification-only/i);
     const quota=contract.endpoints.find(e=>e.path==='/api/codex/environments/:id/insights')?.response?.usage;

@@ -1,6 +1,7 @@
+import {reloadAfterLogin} from '../lib/browser-login';
 import {ServerLink} from './ServerLink';
 import { PageError } from './ErrorBoundary';
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type AuthUser, type AuthStatus } from '../lib/api';
 import { confirmDiscardAllEditors } from '../lib/unsaved-files';
@@ -21,12 +22,19 @@ export function AuthGate({ children }: { children: (user: AuthUser, logout: () =
       : false,
   });
 
+  useEffect(()=>{
+    function changed(event:StorageEvent){
+      if(event.key==='browser-login-change')window.location.reload();
+    }
+    window.addEventListener('storage',changed);
+    return ()=>window.removeEventListener('storage',changed);
+  },[]);
   const logout = useCallback(async () => {
     if (!confirmDiscardAllEditors()) return;
     try { await api.auth.logout(); } catch { /* ignore */ }
     // Full reload so no in-memory state from the previous user (React Query
     // cache, open tabs, WebSocket) can leak into the next session.
-    window.location.reload();
+    reloadAfterLogin();
   }, []);
 
   if (!data && isError) {
@@ -47,7 +55,7 @@ export function AuthGate({ children }: { children: (user: AuthUser, logout: () =
 
   // Reload after login/setup so the app mounts fresh for the new user (no stale
   // cache/state from a previous session in the same tab).
-  return <AuthForm mode={data.needsSetup ? 'setup' : 'login'} onSuccess={() => window.location.reload()} />;
+  return <AuthForm mode={data.needsSetup ? 'setup' : 'login'} onSuccess={reloadAfterLogin} />;
 }
 
 function AuthForm({ mode, onSuccess }: { mode: 'setup' | 'login'; onSuccess: () => void }) {
