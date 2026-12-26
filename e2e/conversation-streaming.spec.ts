@@ -1,4 +1,4 @@
-import { touchScreen } from './phone-touch';
+import { backFromChat, touchScreen } from './phone-touch';
 import {expect,test} from '@playwright/test';
 import {createServer} from 'node:http';
 import {createRequire} from 'node:module';
@@ -92,6 +92,16 @@ test('renders each native delta before the item completes and keeps one progress
   await quote.getByRole('button',{name:'移除引用'}).tap();
   await expect(editor).toHaveText('保留这条草稿');
   await expect(quote).toHaveCount(0);
+  // A manual Web app update must not send or discard an unsent draft.
+  await editor.blur();
+  await backFromChat(page);
+  await page.getByRole('navigation',{name:'手机主导航'}).getByRole('button',{name:'我的'}).tap();
+  await page.getByRole('button',{name:'刷新应用',exact:true}).tap({timeout:2000});
+  await groups.getByRole('button',{name:project.name,exact:true}).tap();
+  await groups.getByRole('list',{name:project.name+'的 agent'}).getByRole('button',{name:/逐段流式回归/}).first().tap();
+  await expect(editor).toHaveText('保留这条草稿');
+  await expect(chat.locator('.session-chat-live-label[data-state=connected]')).toBeAttached();
+  expect(submitted).toHaveLength(0);
   await editor.fill('');
   const form=editor.locator('xpath=ancestor::form[1]');
   expect.soft((await form.boundingBox())!.height).toBeLessThanOrEqual(80);

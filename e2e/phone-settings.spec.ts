@@ -42,7 +42,17 @@ for (const shell of [false, true]) {
       const html = page.locator('html');
       await appearance.getByRole('button', { name: '深色' }).tap();
       await expect(html).toHaveAttribute('data-theme', 'midnight');
-      await page.reload();
+      const refresh = nav.getByRole('button', { name: '刷新应用', exact: true });
+      await expect(refresh).toBeInViewport({ ratio: 1, timeout: 1500 });
+      expect((await refresh.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      const address = page.url();
+      await Promise.all([
+        page.waitForEvent('framenavigated', { predicate: frame => frame === page.mainFrame(), timeout: 5000 }),
+        refresh.tap(),
+      ]);
+      await expect(tabs.getByRole('button', { name: 'Agent', exact: true })).toHaveAttribute('aria-current', 'page');
+      expect(page.url()).toBe(address);
+      expect(await page.evaluate(() => (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming).type)).toBe('reload');
       await expect(html).toHaveAttribute('data-theme', 'midnight');
       await tabs.getByRole('button', { name: '我的', exact: true }).tap();
       await expect(appearance.getByRole('button', { name: '深色' })).toHaveAttribute('aria-pressed', 'true');
