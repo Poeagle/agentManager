@@ -428,7 +428,7 @@ test('Claude wallet follows the bound session in Projects and Channels', async (
       await page.setViewportSize({width,height:900});
       await expect(account.getByText('Gateway')).toBeVisible();
       await expect(account.getByText('(余额 8.11)')).toBeInViewport({ratio:1});
-      await expect(account.locator('time')).toBeVisible();
+      await expect(account.locator('time')).toHaveText('11-09 08:00:00');
       await expect(scope.locator('.session-chat-context-panel > summary')).toBeInViewport({ratio:1});
       const name = (await account.getByText('Gateway').boundingBox())!;
       const time = (await account.locator('time').boundingBox())!;
@@ -666,7 +666,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
     json:{environments:[{id:'native',name:'Demo',kind:'native',auth_mode:'account',enabled:true}]},
   }));
   await page.route('**/api/codex/environments/native/quota', route => route.fulfill({
-    json:{quota:{remainingPercent:92,usedPercent:8,planType:'pro',checkedAt:'2026-12-26T02:53:00Z'}},
+    json:{quota:{remainingPercent:92,usedPercent:8,planType:'pro',checkedAt:'2026-12-26T10:31:07.123Z'}},
   }));
   let balance = '58599.943133';
   await page.route('**/api/codex/environments/native/reset-credits', route => route.fulfill({
@@ -679,6 +679,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       await page.setViewportSize({width,height:900});
       await expect(account.getByText('(92%)')).toBeInViewport({ratio:1});
       await expect(account.getByText('58599.94 Credits')).toBeInViewport({ratio:1});
+      await expect(account.locator('time')).toHaveText('12-26 18:31:07');
       await expect(account.locator('time')).toBeInViewport({ratio:1});
       await expect(bar.locator('.session-chat-context-panel > summary')).toBeInViewport({ratio:1});
       if (width === 1600) expect((await account.boundingBox())!.height).toBeLessThanOrEqual(16);

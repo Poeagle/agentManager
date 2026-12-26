@@ -208,6 +208,7 @@ it('shows only the bound Claude wallet and drops the previous amount on switchin
   const view = render(claudeHeader('team'));
   expect(await screen.findByText('(余额 8.11)')).toBeVisible();
   expect(view.container.querySelector('time')).toHaveAttribute('datetime', checkedAt);
+  expect(view.container.querySelector('time')).toHaveTextContent(/^11-09 08:00:00$/);
   expect(vi.mocked(fetchJSON).mock.calls.map(([url]) => url)).toEqual(['/claude/environments/claude-provider%3Ateam/balance']);
   view.rerender(claudeHeader('other'));
   expect(screen.queryByText(/8.11/)).toBeNull();
@@ -269,6 +270,7 @@ it('shows the remaining Grok allowance in the provider dialog and session header
   const session = {cli_type:'codex', agent_account_label:'Grok 2', agent_environment_id:'provider:grok-2'} as Session;
   const header = render(<QueryClientProvider client={client}><ActiveSessionAccountStatus session={session} /></QueryClientProvider>);
   expect(await within(header.container).findByText('(63%)')).toBeVisible();
+  expect(header.container.querySelector('time')).toHaveTextContent(/^12-24 08:00:00$/);
   expect(header.container.textContent).not.toContain('余额');
 });
 
@@ -281,11 +283,15 @@ it('shows only positive Credits for the bound subscription and clears them on sw
   client.setQueryData(['auth-status'], {user:{role:'admin'}});
   client.setQueryData(['rbac-me'], {permissions:{agent_api:'read'}});
   vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[provider('account:a'),provider('b')]});
-  vi.mocked(api.codexEnvironments.quota).mockResolvedValue(quota(0));
+  const checkedAt = '2026-12-26T10:31:07.123Z';
+  vi.mocked(api.codexEnvironments.quota).mockResolvedValue({quota:{...quota(0).quota, checkedAt}});
   vi.mocked(fetchJSON).mockResolvedValueOnce({usageCredits:{balance:'58599.943133'}})
     .mockResolvedValueOnce({usageCredits:{balance:'0'}});
   const view = render(codexHeader('account:a'));
   expect(await screen.findByText('58599.94 Credits')).toBeVisible();
+  const time = screen.getByText('12-26 18:31:07');
+  expect(time).toHaveAttribute('datetime', checkedAt);
+  expect(time).toHaveAttribute('title', '额度采集完成时间 · 2026-12-26 18:31:07');
   expect(screen.getByText('(0%)')).toBeVisible();
   expect(vi.mocked(fetchJSON).mock.calls.map(([url]) => url)).toEqual(['/codex/environments/account%3Aa/reset-credits']);
   view.rerender(codexHeader('b'));
