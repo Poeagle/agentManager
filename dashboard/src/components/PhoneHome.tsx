@@ -89,7 +89,7 @@ function PhoneNotifications({rows, activeSessionId, notices, retry, onOpen}: {
   // The summary covers all sessions, even when a message is beyond the first page.
   const unread = new Map<string, Conversation>();
   for (const row of rows) {
-    const id = row.session?.id ?? row.channelSessionId;
+    const id = row.session?.id;
     if (!id || id === activeSessionId || !notices?.unread_by_session[id] || unread.has(id)) continue;
     unread.set(id, row);
   }
@@ -320,8 +320,7 @@ export function PhoneHome({
       {noticeHost && createPortal(
         <PhoneNotifications rows={rows} activeSessionId={activeSessionId} notices={notices} retry={retryNotices}
           onOpen={row => {
-            if (row.channel) openChannel(row.channel, row.chat, row.note);
-            else if (row.note?.project_id) openNotification(row.note);
+            if (row.note?.project_id) openNotification(row.note);
             else if (row.session) openSession(row.session);
           }}/>, noticeHost)}
       {projectPicker?.(projectGroups.map(({ project }) => project))}
