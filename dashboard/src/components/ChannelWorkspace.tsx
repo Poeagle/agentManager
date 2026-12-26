@@ -19,7 +19,8 @@ const noNavigation = () => {};
 const field = 'min-w-0 rounded-md border px-2 py-1.5 text-sm disabled:opacity-40';
 const style = {background: 'var(--bg-primary)', borderColor: 'var(--border)'};
 
-export function ChannelWorkspace({tab, selected, canWrite, onEdit, onRenameChat, userId}: {
+type SearchTarget={target?:{sessionId:string;focus:import('../lib/notifications').ConversationFocus}|null};
+export function ChannelWorkspace({target,tab, selected, canWrite, onEdit, onRenameChat, userId}: SearchTarget&{
   tab: ChannelTab; selected?: ChannelTabConversation; canWrite: boolean; onEdit?: () => void;
   onRenameChat?: (id: string, name: string) => Promise<void>; userId: string;
 }) {
@@ -38,13 +39,13 @@ export function ChannelWorkspace({tab, selected, canWrite, onEdit, onRenameChat,
       <div ref={setControlsHost} className="ml-auto shrink-0 whitespace-nowrap" />
     </header>
     <div className="min-h-0 flex-1 overflow-hidden">
-      {selected ? <ChannelSession key={selected.id} chat={selected} userId={userId} controlsHost={controlsHost} readingToolbarHost={readingToolbarHost} canWrite={canWrite && selected.can_send && tab.enabled} />
+      {selected ? <ChannelSession target={target} key={selected.id} chat={selected} userId={userId} controlsHost={controlsHost} readingToolbarHost={readingToolbarHost} canWrite={canWrite && selected.can_send && tab.enabled} />
         : <p className="p-4 text-sm" style={{color:'var(--text-secondary)'}}>此机器人暂无会话。可在左侧添加用户绑定，选择消息来源或等绑定用户发来消息。</p>}
     </div>
   </section>;
 }
 
-function ChannelSession({chat, userId, canWrite, controlsHost, readingToolbarHost}: {chat: ChannelTabConversation; userId: string; canWrite: boolean; controlsHost: HTMLElement|null; readingToolbarHost: HTMLElement | null}) {
+function ChannelSession({target,chat, userId, canWrite, controlsHost, readingToolbarHost}: SearchTarget&{chat: ChannelTabConversation; userId: string; canWrite: boolean; controlsHost: HTMLElement|null; readingToolbarHost: HTMLElement | null}) {
   const queryClient = useQueryClient();
   const archiveKey = useMemo(() => ['platform-ai-conversation', chat.id], [chat.id]);
   const archive = useQuery({queryKey:archiveKey, queryFn:({signal}) => platformAiApi.conversation(chat.id, signal)});
@@ -124,7 +125,7 @@ function ChannelSession({chat, userId, canWrite, controlsHost, readingToolbarHos
     </div>}
     {!session && !error && <p role="status" className="px-4 py-2 text-sm">{archive.data ? '正在连接 Agent…' : '正在读取对话…'}</p>}
     {session && <div className="relative min-h-0 flex-1">
-      <SessionWorkspacePane
+      <SessionWorkspacePane focusTarget={target?.sessionId===session.id?target.focus:null}
         session={canWrite ? session : {...session, my_access_level:'read'}}
         userId={userId} active channelMessages={history} controlsHost={controlsHost} readingToolbarHost={readingToolbarHost}
         renderTerminal={(visible,suspended,onReady) => <Terminal sessionId={session.id} visible={visible} suspended={suspended}

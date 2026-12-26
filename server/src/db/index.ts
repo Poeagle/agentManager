@@ -677,7 +677,7 @@ function runMigrations(): void {
     migrateNotifications(db);
     migrateSessionStatistics(db, current < 31, current < 40);
     if (current < 37) migrateScheduledTaskProjectScope();
-      addColumn('scheduled_tasks','notification','TEXT');
+    addColumn('scheduled_tasks','notification','TEXT');
     addColumn('scheduled_task_runs','notice_reason','TEXT');
     addColumn('scheduled_task_runs','notice_policy','TEXT');
     addColumn('scheduled_tasks','program','TEXT');

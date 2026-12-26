@@ -633,6 +633,11 @@ function resumeKey(task: ScheduledTaskRow) {
 // Render only the final visible result. Never attach stderr, stage inputs,
 // snapshot bytes or execution credentials to a channel notice.
 function programNoticeBody(execution: Execution) {
+  // In a parallel workflow the last output may come from an unrelated successful branch.
+  if (execution.failure && execution.steps?.length) {
+    const completed = execution.steps.filter(step => step.status === 'success').length;
+    return `已完成 ${completed}/${execution.steps.length} 个阶段\n${execution.failure}`.slice(0, 12_000);
+  }
   const parts = new Set([execution.failure, execution.summary].filter(Boolean));
   let remaining = 12_000;
   for (const entry of execution.content) {

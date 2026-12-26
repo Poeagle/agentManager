@@ -161,33 +161,35 @@ test('directory links open a navigable readonly tree with file previews and reta
   await page.setViewportSize({width:1600,height:950});
   await expect(feed.getByText('隔离的历史检索词早期验收',{exact:true})).toHaveCount(0);
   await page.getByRole('button',{name:'搜索对话',exact:true}).click();
-  const searchPanel=page.getByRole('complementary',{name:'搜索对话'});
+  const searchPanel=page.getByRole('dialog',{name:'搜索对话'});
   const query=searchPanel.getByRole('searchbox');
-  await query.fill('历史检索词');
-  await query.press('Enter');
+  await query.fill('历史验收');
   await searchPanel.getByRole('button',{name:/早期验收/}).click();
   await expect(feed.getByText('隔离的历史检索词早期验收',{exact:true})).toBeInViewport();
 
   await page.getByRole('button',{name:'交付物索引',exact:true}).click();
-  const index=page.getByRole('complementary',{name:'交付物索引'});
+  const index=page.getByRole('dialog',{name:'交付物索引'});
   await expect(index.getByRole('button',{name:'source.ts',exact:true})).toHaveCount(1);
   await expect(index.getByRole('button',{name:'libExample.so',exact:true})).toHaveCount(0);
   await index.getByRole('button',{name:'定位 Mermaid 图表出处'}).click();
   const diagram=feed.getByRole('button',{name:'放大 Mermaid 图表'});
   await expect(diagram).toBeInViewport();
+  await page.getByRole('button',{name:'交付物索引',exact:true}).click();
   await index.getByRole('button',{name:'打开 Mermaid 图表'}).click();
   const chart=page.getByRole('dialog',{name:'图片预览 · Mermaid 图表'});
   await expect(chart).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(chart).toBeHidden();
+  await index.getByRole('button',{name:'关闭交付物索引'}).click();
 
   await page.getByRole('button',{name:'固定章节目录',exact:true}).click();
-  const outline=page.getByRole('complementary',{name:'章节目录'});
+  const outline=page.getByRole('dialog',{name:'章节目录'});
   await outline.getByRole('button',{name:'数据表',exact:true}).click();
   await expect(feed.getByRole('heading',{name:'数据表'})).toBeInViewport();
+  await page.getByRole('button',{name:'固定章节目录',exact:true}).click();
   await outline.getByRole('button',{name:'验收资料',exact:true}).click();
   await expect(feed.getByRole('heading',{name:'验收资料'})).toBeInViewport();
-  await expect(outline).toBeVisible();
+  await expect(outline).toBeHidden();
 
 
  }finally{await page.request.delete(`/api/sessions/${session.id}`).catch(()=>{});}

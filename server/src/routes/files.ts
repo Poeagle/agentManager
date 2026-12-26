@@ -1,5 +1,5 @@
 import { FastifyPluginAsync, type FastifyRequest } from 'fastify';
-import { readdir, stat, lstat, open, readFile, writeFile, rm, rename, cp, realpath, mkdir, type FileHandle } from 'fs/promises';
+import { opendir,readdir, stat, lstat, open, readFile, writeFile, rm, rename, cp, realpath, mkdir, type FileHandle } from 'fs/promises';
 import { createHash } from 'node:crypto';
 import { type Stats, constants, createReadStream, realpathSync } from 'fs';
 import { Readable } from 'node:stream';
@@ -7,7 +7,7 @@ import { join, resolve, extname, dirname, basename, relative, isAbsolute, sep } 
 import { execFile } from 'child_process';
 import { userOwnsFilesystemPath, userOwnsProject, userHasProjectLevel, userProjectIds, userCanUseSessionTool,userCanReadArchivedOwnedSession } from '../auth.js';
 import { getSession } from '../services/session-manager.js';
-import { tabFileAlias, tabFileAliasOwners, tabStorageRoot, tabUserFile, tabUserFileLocation } from '../services/tab-storage.js';
+import { tabArtifactDirectory,tabFileAlias, tabFileAliasOwners, tabStorageRoot, tabUserFile, tabUserFileLocation } from '../services/tab-storage.js';
 import { getDb } from '../db/index.js';
 import { isProjectAttachment, isProjectUploadPath, projectUploadDirectory } from '../services/attachment-storage.js';
 import { privateResourcePath } from '../services/shared-resources/path-guard.js';
@@ -216,6 +216,40 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
       && !uploadProjects.some(project => allowedProjects.has(project.id) && isProjectUploadPath(path, project.path)))) {
       return reply.status(403).send({ error: 'Path is outside your assigned projects' });
     }
+  });
+
+  app.get<{Querystring:{session_id:string;directory?:string;offset?:string}}>('/files/artifacts', async (req,reply)=>{
+    const {session_id:id,directory='',offset='0'}=req.query;
+    if(typeof id!=='string'||!/^[-\w]{1,100}$/.test(id)||typeof directory!=='string'||directory.length>2048||
+        directory&&directory.split('/').some(p=>!p||p.startsWith('.')||p.includes('\\')||p.includes('\0'))||
+        typeof offset!=='string'||!/^\d{1,6}$/.test(offset))return reply.code(400).send({error:'交付物目录参数无效'});
+    const session=getSession(id),user=req.user!.id;
+    if(!session||session.created_by_user_id!==user||(!userCanUseSessionTool(user,id,session.agent_id||session.cli_type||'claude',
+        session.mode==='terminal'?'terminal':'session')&&!userCanReadArchivedOwnedSession(user,id)))return reply.code(403).send({error:'无权查看该 agent 的交付物'});
+    const root=tabArtifactDirectory(id);
+    if(!root)return reply.code(403).send({error:'交付物目录不可用'});
+    const path=join(root,directory);
+    const files:{name:string;path:string;size:number;modified:string}[]=[],directories:string[]=[];
+    let index=0;
+    try{
+      if(await realpath(path)!==path)return reply.code(403).send({error:'目录不可访问'});
+      for await(const entry of await opendir(path)){
+        if(req.raw.destroyed)break;
+        if(index++<Number(offset))continue;
+        if(index>Number(offset)+256)return {files,directories,next_offset:index-1};
+        if(entry.name.startsWith('.')||entry.isSymbolicLink())continue;
+        const file=join(path,entry.name);
+        if(entry.isDirectory()){
+          if(await realpath(file).catch(()=>null)===file)directories.push(relative(root,file).split(sep).join('/'));
+        }else if(entry.isFile()&&tabUserFile(file)?.id===id){
+          const info=await lstat(file).catch(()=>undefined);
+          if(info?.isFile())files.push({path:file,name:entry.name,modified:info.mtime.toISOString(),size:info.size});
+        }
+      }
+    }catch(error){
+      if((error as NodeJS.ErrnoException).code!=='ENOENT')return reply.code(403).send({error:'无法读取交付物目录'});
+    }
+    return {files,directories};
   });
 
   async function uploadDirectory(req: FastifyRequest, directory: string): Promise<string> {

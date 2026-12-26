@@ -26,6 +26,12 @@ test('aligns host telemetry and separates scheduled task display from daily wind
   await page.request.put('/api/user-state/app', { data: { value: {
     projectTabs: [{ projectId: project.id, projectName: project.name }], activeTab: `project-${project.id}`,
   } } });
+  // A pending cleanup reminder previously covered the new-task action.
+  await page.route('**/api/notifications',route=>route.fulfill({json:{
+    notifications:[{id:1,session_id:'previous',source_id:'tab:deletion-failed',kind:'error',
+      title:'agent 清理失败',state:'pending',read_at:null,muted:false}],
+    unread:1,pending:1,through_id:1,unread_by_project:{},unread_by_session:{},preferences:{muted_project_ids:[]},
+  }}));
   await page.goto('/');
   const resource = page.getByLabel('部署服务器资源', { exact: true });
   await expect(resource.getByText('CPU')).toBeVisible();
@@ -37,6 +43,7 @@ test('aligns host telemetry and separates scheduled task display from daily wind
   await page.getByTitle('定时任务', { exact: true }).click();
   await expect(page.getByLabel('定时任务展示', { exact: true })).toBeVisible();
   await expect(page.getByLabel('定时任务设置', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'agent 清理失败'})).toBeVisible();
   await page.getByRole('button', { name: '新建任务', exact: true }).click();
   await expect(page.getByRole('dialog',{name:'新建定时任务'})).toBeVisible();
   await page.getByRole('dialog', { name: '新建定时任务' }).getByRole('combobox', { name: '所属项目', exact: true }).selectOption(project.id);

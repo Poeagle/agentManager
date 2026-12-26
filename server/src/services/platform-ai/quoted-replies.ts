@@ -12,7 +12,6 @@ import {getTracker} from '../session-state.js';
 import {sessionPresenter} from '../session-labels.js';
 import type {AgentTextMessage} from '../prompt-context.js';
 import {ChannelError,compactText} from './channels.js';
-import {platformApi,PlatformApiError,copyImagesToSession,uploadChannelImages} from './tools.js';
 import {messageAttachments,ownedImage,prepareImages} from './attachments.js';
 import {channelQuoteSuffix} from './channel-inputs.js';
 import {formatTaskNotification,trackTask,type Conversation,type InboxMessage} from './store.js';
@@ -149,6 +148,9 @@ function quotedQuestion(route: ReplyRoute) {
 
 /** Does not invoke a model or retry a possibly submitted write. Durable operation records fence restarts. */
 export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conversation,message:InboxMessage,authorizeProjectNotice:ProjectNoticeAuthorizer,assertAuthorized:()=>void,signal?:AbortSignal, routeId?:string):Promise<string> {
+  // Session observers also use the lightweight reply identity helpers.
+  // Load the MCP tool registry only when actually dispatching a reply.
+  const {platformApi,PlatformApiError,copyImagesToSession,uploadChannelImages}=await import('./tools.js');
   const id=routeId ?? JSON.parse(message.reply_context).direct_route;
   const route=getDb().prepare('SELECT * FROM platform_ai_reply_routes WHERE id=?').get(id) as ReplyRoute|undefined;
   if(!route||route.expires_at<Date.now())throw new ChannelError('通知关联已过期，请打开原 agent 或引用最新通知。',409,true);

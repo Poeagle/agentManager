@@ -1,3 +1,4 @@
+import {WorkspaceSearch} from './lib/reading-index';
 import { HARNESS_URL_SETTING, harnessModelSelection } from './lib/deepseek-harness';
 import { useWorkspaceSessionList } from './lib/workspace-session-list';
 import { WORKSPACE_STATE_QUERY_KEY, useWorkspaceState } from './lib/workspace-state';
@@ -36,6 +37,7 @@ import { type ChannelTab, channelTabsKey, platformAiApi } from './lib/platform-a
 import {NotificationCenter} from './components/NotificationCenter';
 import {notificationApi,notificationFocus,type Notification,type ConversationFocus} from './lib/notifications';
 
+const GlobalSearch = lazy(() => import('./components/GlobalSearch').then(module => ({default:module.GlobalSearch})));
 const SharedTabPage = lazy(() => import('./components/SharedTabPage'));
 const ChannelWorkspace = lazy(() => import('./components/ChannelWorkspace').then(module => ({default:module.ChannelWorkspace})));
 const ChannelSettings = lazy(() => import('./components/ChannelSettings').then(module => ({default:module.ChannelSettings})));
@@ -170,6 +172,18 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const [createSessionProjectId, setCreateSessionProjectId] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileProjectsOpen, setMobileProjectsOpen] = useState(false);
+  const [globalQuery,searchWorkspace]=useState<string|null>(null);
+  useEffect(()=>{
+    function shortcut(event:KeyboardEvent){
+      if(event.defaultPrevented||event.isComposing||event.altKey||event.shiftKey||!(event.ctrlKey||event.metaKey)||
+        event.key.toLowerCase()!=='k'||document.querySelector('[aria-modal=true]')||
+        (event.target instanceof Element&&event.target.closest('.xterm')))return;
+      event.preventDefault();
+      searchWorkspace('');
+    }
+    window.addEventListener('keydown',shortcut);
+    return ()=>window.removeEventListener('keydown',shortcut);
+  },[]);
   const [agentSearch, setAgentSearch] = useState<string | null>(null);
   const searchToggle = useRef<HTMLButtonElement>(null);
   const projectList = useRef<HTMLDivElement>(null);
@@ -744,7 +758,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   }
 
   return (
-    <div className="h-screen flex flex-col" style={{ background: 'var(--bg-primary)' }}>
+    <WorkspaceSearch.Provider value={searchWorkspace}><div className="h-screen flex flex-col" style={{ background: 'var(--bg-primary)' }}>
       {/* Header */}
       <header
         className="workspace-header flex items-center shrink-0"
@@ -762,6 +776,9 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
           <button type="button" className="workspace-subtab-action workspace-project-directory-button"
             aria-label="项目列表" aria-pressed={showProjectDirectory} title="项目列表" onClick={openProjectDirectory}>
             <FolderOpen size={16} aria-hidden="true" />
+          </button>
+          <button className="workspace-subtab-action" type="button" title="全局搜索 (⌘ / Ctrl + K)" aria-label="全局搜索" aria-keyshortcuts="Meta+k Control+k" onClick={()=>searchWorkspace('')}>
+            <Search size={16} aria-hidden/>
           </button>
           <div ref={setSessionSwitcherHost} className="workspace-compact-session-host" />
           <div className="workspace-header-project-tools">
@@ -1099,7 +1116,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
           </div>
         )}
         {activeChannelTab && <ErrorBoundary key={activeChannelTab.id} label="渠道工作区">
-          <Suspense fallback={<div className="h-full" />}><ChannelWorkspace tab={activeChannelTab} selected={activeChannelConversation} canWrite={canWriteChannels} userId={authUser.id}
+          <Suspense fallback={<div className="h-full" />}><ChannelWorkspace target={conversationTarget} tab={activeChannelTab} selected={activeChannelConversation} canWrite={canWriteChannels} userId={authUser.id}
           onRenameChat={canWriteChannels ? (chatId, name) => renameChannel(activeChannelTab.id, name, chatId) : undefined}
           onEdit={canEditChannelChat ? () => setChannelEditor({kind:'conversation', tabId:activeChannelTab.id, chatId:activeChannelConversation?.id})
             : undefined} /></Suspense>
@@ -1257,7 +1274,16 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
         }} /> }
       </Suspense>
       <ExportTransferOverlay />
-    </div>
+      {globalQuery!==null&&<Suspense fallback={null}><GlobalSearch initial={globalQuery} projects={projects} sessions={sessions} user={authUser.id}
+        tabs={canReadChannels?channelTabs.data?.tabs:undefined} onClose={()=>searchWorkspace(null)}
+        go={({project,session,tab,chat,native,message})=>{
+          searchWorkspace(null);
+          setAgentSearch(null);
+          setConversationTarget(session&&message?{sessionId:session,focus:{messageId:message,nativeId:native??'',view:'chat',requestId:Date.now(),sourceId:'search'}}:null);
+          if(project){handleOpenProject(project.id,project.name);setFocusSessionId(session??null)}
+          else if(tab)activateChannel(tab,chat);
+        }}/></Suspense>}
+    </div></WorkspaceSearch.Provider>
   );
 }
 
