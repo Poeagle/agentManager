@@ -105,8 +105,8 @@ test('creates, opens and revokes a agent share link without guest login', async 
   await expect(dialog.getByLabel('链接权限')).toHaveValue('read');
   await expect(dialog.getByRole('option', { name: '可提问' })).toHaveCount(1);
   const expiry = new Date(Date.now() + 90 * 60_000);
-  const local = new Date(expiry.getTime() - expiry.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
-  await dialog.getByRole('form', { name:'新增链接' }).getByLabel('到期时间').fill(local);
+  const beijing = new Date(expiry.getTime() + 8 * 3600_000).toISOString().slice(0, 16);
+  await dialog.getByRole('form', { name:'新增链接' }).getByLabel('到期时间').fill(beijing);
   await dialog.getByRole('button', { name: '生成链接' }).click();
   const readRow = links.getByRole('row').filter({ has: page.getByRole('cell', { name:'只读', exact:true }) });
   const link = readRow.getByRole('textbox', { name:/生成的共享链接/ });
@@ -122,10 +122,12 @@ test('creates, opens and revokes a agent share link without guest login', async 
   expect(bounds).not.toBeNull();
   expect(Math.abs(bounds!.x + bounds!.width / 2 - 195)).toBeLessThan(2);
   expect(Math.abs(bounds!.y + bounds!.height / 2 - 370)).toBeLessThan(2);
-  const guest = await browser.newContext({ viewport: { width: 390, height: 740 } });
+  const guest = await browser.newContext({ timezoneId:'America/Los_Angeles', viewport: { width: 390, height: 740 } });
   try {
     const guestPage = await guest.newPage();
+    await guestPage.clock.setFixedTime(new Date(expiry.getTime()+3600_000));
     await guestPage.goto(await link.inputValue());
+    await expect(guestPage.getByText('到期 '+beijing.replace('T',' ')+':00')).toBeVisible();
     await expect(guestPage.getByRole('heading', { name:'共享验收标签' })).toBeVisible();
     const guestAnswer = guestPage.locator('.session-chat-message.assistant').filter({ hasText: answer });
     const guestQuestion = guestPage.locator('.session-chat-message.user').filter({ hasText: question });

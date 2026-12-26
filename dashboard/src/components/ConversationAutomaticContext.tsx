@@ -1,4 +1,3 @@
-import {useDisplayClock} from '../lib/display-clock';
 import {Copy,Check,Info,CodeXml,List,ChevronRight} from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {ConversationMessage} from '../lib/api';
@@ -68,7 +67,6 @@ export function ConversationAutomaticContext({message,context,copied,onCopy,proj
   onCopy: (text: string) => void;
   active?: boolean;
 }) {
-  useDisplayClock();
   const timestamp = message.timestamp ? formatConversationTimestamp(message.timestamp) : undefined;
   const isSummary=context.kind==='compaction_summary';
   const heading=isSummary?context.label:`自动信息 · ${context.label}`;
@@ -150,7 +148,6 @@ function PromptContent({entry, ...location}: ContextLocation & {entry: PromptSec
 function PromptDialog({title, sections, raw, close, ...location}: ContextLocation & {
   title: string; sections?: PromptSection[]; raw: string; close: () => void;
 }) {
-  useDisplayClock();
   const [showRaw, setShowRaw] = useState(false);
   const [copyStatus, setCopyStatus] = useState('复制原文');
   const toggle = showRaw ? '分段查看' : '本组原文';

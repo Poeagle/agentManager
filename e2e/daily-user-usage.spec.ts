@@ -481,7 +481,7 @@ async function reportProject(page: import('@playwright/test').Page, tab:string, 
 
 test('verified superAgent usage drills down by channel without double counting',async({page},info)=>{
   const owner=await reportProject(page,'super-report-tab',true);
-  const timezone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const timezone = 'Asia/Shanghai';
   const baseline = await page.request.get('/api/auth/me/daily-usage', {params:{timezone,group_by:'project'}});
   expect(baseline.ok()).toBe(true);
   const {reconciliation} = await baseline.json();

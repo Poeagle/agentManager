@@ -1,4 +1,4 @@
-import {formatDisplayTimestamp, useDisplayClock} from '../lib/display-clock';
+import {formatDisplayTimestamp} from '../lib/display-clock';
 import { Server } from 'lucide-react';
 import { useRef,useState } from 'react';
 import {useQuery} from '@tanstack/react-query';
@@ -27,7 +27,6 @@ function usageColor(percent: number | null): string {
 }
 
 export function ServerResourceIndicator() {
-  useDisplayClock();
   const [selected,setSelected]=useState<'CPU'|'Memory'|'Disk'|null>(null);
   const query = useServerResources();
   const resources = query.data?.server_resources;
@@ -78,7 +77,6 @@ export function ServerResourceIndicator() {
 }
 
 function ResourceBreakdown({kind,current,stale,onClose}:{kind:'CPU'|'Memory'|'Disk';current:{percent:number|null;value:string};stale:boolean;onClose:()=>void}) {
-  useDisplayClock();
  const [path,setPath]=useState<string|undefined>();
  const force=useRef(false);
  const resourceKind=kind==='CPU'?'cpu':kind==='Memory'?'memory':'disk';

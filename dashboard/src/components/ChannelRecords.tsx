@@ -1,3 +1,4 @@
+import {formatDisplayTimestamp} from '../lib/display-clock';
 import {useState} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import { ReadingToolButton } from './ReadingToolButton';
@@ -15,7 +16,7 @@ const states: Record<string,string> = {
   reported_complete:'agent 已回复', superseded:'已有后续指令', cancelled:'已取消', failed:'失败',
   pending:'待投递', sending:'投递中', sent:'已投递', suspended:'已暂停', uncertain:'待核对',
 };
-const time = (value:string) => new Date(value.includes('T') ? value : value.replace(' ','T')+'Z').toLocaleString();
+const time = formatDisplayTimestamp;
 
 export function ChannelRecords({compact=false}:{compact?:boolean}) {
   const [tab,setTab] = useState<typeof tabs[number]>();

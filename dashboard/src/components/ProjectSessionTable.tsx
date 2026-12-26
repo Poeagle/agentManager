@@ -1,4 +1,4 @@
-import {formatDisplayTimestamp, useDisplayClock} from '../lib/display-clock';
+import {formatDisplayTimestamp} from '../lib/display-clock';
 import { useWorkspaceSessionList } from '../lib/workspace-session-list';
 import {sessionAgent,agentSupports} from '../lib/agents';
 import { TableActionButton } from './table/TableActions';
@@ -12,7 +12,6 @@ function client(session: Session) { return session.mode === 'terminal' || sessio
 function activity(session: Session) { return agentSupports(session,'runtime') ? session.agent_runtime?.last_activity_at ?? null : session.last_activity_at ?? session.updated_at ?? session.started_at ?? session.created_at; }
 
 export function ProjectSessionTable({ projectId, onOpen }: { projectId: string; onOpen: (sessionId: string) => void }) {
-  useDisplayClock();
   const query = useWorkspaceSessionList(projectId, { background: true, previews: true });
   const liveStates = useStreamStore((store) => store.liveStates);
   const activityAt = useStreamStore((store) => store.activityAt);

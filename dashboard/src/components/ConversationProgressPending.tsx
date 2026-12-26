@@ -3,7 +3,6 @@ import type {AgentDescriptor} from '../lib/agents';
 import {Circle,Loader2,SquareTerminal} from 'lucide-react';
 import type {ConversationStatistics,ConversationUsageUpdate} from '../lib/api';
 import {elapsedBetween,formatConversationTimestamp,formatElapsedEnglish} from '../lib/conversation-timing';
-import {useDisplayClock} from '../lib/display-clock';
 import {ConversationCardSummary} from './ConversationCard';
 import {ConversationStatisticsLabel} from './ConversationStatisticsLabel';
 import {englishActivity,type ConversationActivity} from './ConversationActivityLine';
@@ -17,7 +16,6 @@ export function ProgressMarker({agent,number}:ProgressMarkerProps) {
 }
 
 export function ConversationProgressPending({agent,number,tool,onOpenTool,toolOpen=false,startedAt,statistics,liveUsage,now,connected,showStatistics=true,thinking}:ProgressMarkerProps & {tool?:ConversationActivity;onOpenTool?:(tool:ConversationActivity)=>void;toolOpen?:boolean;startedAt:string|null;statistics:ConversationStatistics|null;liveUsage?:ConversationUsageUpdate|null;now:number;connected:boolean;showStatistics?:boolean;thinking?:ReactNode}) {
-  useDisplayClock();
   const elapsed=elapsedBetween(startedAt,now);
   const command=tool?(tool.input_preview||englishActivity(tool.label)).replace(/\s+/g,' ').trim():'';
   const characters=Array.from(command);

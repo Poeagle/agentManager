@@ -133,7 +133,7 @@ test('streams per-part USD-equivalent estimates as Codex token usage grows',asyn
 
 test('shows the same persisted Codex estimates, request intervals and dated cache incident after live append and reconnect',async({page},testInfo)=>{
   const session=await setup(page,'codex','detached');
-  // The browser is ahead. Event times shift together, ledger dates and IDs stay native.
+  // The browser is ahead. The same Beijing timestamps and native IDs must survive the skew.
   await page.clock.setFixedTime(start+90_500);
   await page.route('**/api/settings',async route=>{
     const response=await route.fetch(),json=await response.json();
@@ -182,7 +182,7 @@ test('shows the same persisted Codex estimates, request intervals and dated cach
   await details.getByRole('tab',{name:'概览'}).press('ArrowRight');
   const cache=details.getByRole('table',{name:'缓存命中输入减少明细'});
   await expect(details.getByRole('heading',{name:'缓存命中输入减少（1 次）'})).toBeVisible();
-  await expect(cache.locator('time')).toHaveText('2026-11-20 17:18:05');
+  await expect(cache.locator('time')).toHaveText('2026-11-20 17:16:35');
   await expect(cache).toContainText('11K / 10K (90.91%)');
   await expect(cache).not.toContainText('请求 ID');
   await details.getByRole('tab',{name:'会话详情'}).click();
@@ -201,8 +201,8 @@ test('shows the same persisted Codex estimates, request intervals and dated cach
   await expect(progress.getByText('Progress',{exact:true})).toBeVisible();
   await expect(usage.locator('[data-interval-depth="1"]').first()).toContainText('Final');
   await expect(finalRow.locator('time')).toHaveAttribute('datetime',at(8));
-  await expect(finalRow.locator('time')).toHaveText('2026-11-20 17:01:38');
-  await expect(progress.locator('time')).toHaveText('2026-11-20 17:01:37');
+  await expect(finalRow.locator('time')).toHaveText('2026-11-20 17:00:08');
+  await expect(progress.locator('time')).toHaveText('2026-11-20 17:00:07');
   await expect(progress.locator('time')).toHaveAttribute('datetime',at(7));
   await progress.getByRole('button',{name:'展开进展用量'}).click();
   const item=usage.locator('[data-interval-depth="2"]');

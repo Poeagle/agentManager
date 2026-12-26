@@ -1,7 +1,7 @@
 import type {CommandPreview} from '../lib/tool-command';
 import {useEffect,useRef,useState,type CSSProperties} from 'react';
 import {elapsedBetween,formatElapsedEnglish} from '../lib/conversation-timing';
-import {browserTimestamp,formatDisplayTimestamp,useDisplayClock} from '../lib/display-clock';
+import {eventTimeMs,formatDisplayTimestamp} from '../lib/display-clock';
 
 export interface ConversationActivity {
   id:string;label:string;status:'running'|'completed'|'failed';started_at:string|null;completed_at:string|null;duration_ms:number|null;
@@ -15,13 +15,12 @@ export function currentConversationActivity(activities:ConversationActivity[],bu
 export function conversationActivityDuration(item:ConversationActivity|null,now:number){return item?.duration_ms??(item?.status==='running'?elapsedBetween(item.started_at,now):null);}
 
 export function ConversationActivityLine({activities,busy,now,fallback,totalElapsed,hideTiming=false}:{activities:ConversationActivity[];busy:boolean;now:number;fallback:string;totalElapsed:number|null;hideTiming?:boolean}) {
-  useDisplayClock();
   const viewport=useRef<HTMLSpanElement>(null),text=useRef<HTMLSpanElement>(null);
   const [travel,setTravel]=useState(0);
   // The latest native step wins immediately; never replay a queue of stale
   // completed tools while newer work is already running.
   const item=currentConversationActivity(activities,busy);
-  const completedAt=item?.completed_at?browserTimestamp(item.completed_at):NaN;
+  const completedAt=item?.completed_at?eventTimeMs(item.completed_at):NaN;
   const completionTime=Number.isFinite(completedAt)&&Math.abs(completedAt)<=8.64e15?`${formatDisplayTimestamp(item!.completed_at).replaceAll('-','.')}.${String(new Date(completedAt).getUTCMilliseconds()).padStart(3,'0')}`:'time unavailable';
   const label=item?item.status==='running'?englishActivity(item.label):`Running · Last ${item.status==='completed'?'completed':'failed'} (${completionTime})`:fallback;
   useEffect(()=>{

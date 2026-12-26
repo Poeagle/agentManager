@@ -1,3 +1,4 @@
+import {formatDisplayTimestamp} from '../lib/display-clock';
 import {Fragment,useState} from 'react';
 import {useMutation,useQuery,useQueryClient,type UseQueryResult} from '@tanstack/react-query';
 import {RefreshCw} from 'lucide-react';
@@ -33,7 +34,7 @@ function resetRequestId() {
 
 const summaryTokenCount=new Intl.NumberFormat('en-US',{notation:'compact',minimumFractionDigits:2,maximumFractionDigits:2});
 const summaryNumber=new Intl.NumberFormat('en-US',{useGrouping:false,minimumFractionDigits:2,maximumFractionDigits:2});
-const time=(value:number|null)=>value===null?'未提供':new Date(value*1000).toLocaleString();
+const time=(value:number|null)=>value===null?'未提供':formatDisplayTimestamp(value*1000);
 export function CodexAccountInsights({id,name,groupId,apiOverview,quotaQuery,canRebuild=false}:{id:string;name:string;groupId?:string;apiOverview?:(estimate:React.ReactNode)=>React.ReactNode;quotaQuery?:UseQueryResult<AgentQuotaResponse>;canRebuild?:boolean}){
  const apiMode=!!groupId||!!apiOverview;
  const [tab,setTab]=useState<'usage'|'analysis'|'cards'>('usage');

@@ -3,7 +3,7 @@ import type {ConversationCostEstimate,ConversationInterval,ConversationMessage,C
 import {formatConversationTimestamp} from '../lib/conversation-timing';
 import {cacheHitColor,coverageReason,intervalCoverageText,recordedCachePercent,totalInputTokens,uncachedInputTokens} from '../lib/session-metadata';
 import {compactUsageCosts,formatEstimatedTokenCost} from './estimated-token-cost';
-import {browserTimeZone} from '../lib/display-clock';
+import {displayTimeZone} from '../lib/display-clock';
 const number=new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1}).format;
 const percent=new Intl.NumberFormat('en',{maximumFractionDigits:2}).format;
 const integer=new Intl.NumberFormat('en').format;
@@ -71,4 +71,4 @@ export function UsageStatisticsLabel({value,description,shared=false,quotaPercen
 }
 export function englishMetadataDuration(label:string){return label.replace('本轮耗时 ','Total time: ').replace('耗时 ','Elapsed: ').replace('距上次更新 ','Since last update: ').replace(/(\d+)时/g,'$1h ').replace(/(\d+)分/g,'$1m ').replace(/(\d+)秒/g,'$1s').trim();}
 export function metadataDurationTitle(phase:ConversationMessage['phase']) {return phase==='final'?'Time from this task’s input or recorded execution start to the answer, including tools and retries.':'Time between native progress updates, including tools and waits; not text-generation time.';}
-export function metadataTimestampTitle(message:ConversationMessage,compact:boolean){return `${compact?'Progress completion time':'Native message time'}: ${formatConversationTimestamp(message.timestamp)} (browser time · ${browserTimeZone})`;}
+export function metadataTimestampTitle(message:ConversationMessage,compact:boolean){return `${compact?'Progress completion time':'Native message time'}: ${formatConversationTimestamp(message.timestamp)} (Beijing time · ${displayTimeZone})`;}

@@ -1,3 +1,4 @@
+import {displayTimeZone} from '../lib/display-clock';
 import {localScheduleTime, scheduleInstant} from '../../../server/src/shared/schedule';
 import {outcomeText,scheduleDescription} from '../lib/scheduled-tasks';
 import { ScheduleTiming, scheduleValue, timingError, timingFromTask, type Timing } from './ScheduleTiming';
@@ -147,6 +148,7 @@ function editorFromTask(task: ScheduledTask): EditorState {
 function formatEpochSeconds(value: number | null): string {
   if (!value) return '未知';
   return new Intl.DateTimeFormat('zh-CN', {
+    timeZone: displayTimeZone,
     month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
   }).format(new Date(value * 1000));
 }
@@ -157,6 +159,7 @@ function sessionDateLabel(value: string | null | undefined): string {
   const date = new Date(normalized);
   if (Number.isNaN(date.getTime())) return '未知时间';
   return new Intl.DateTimeFormat('zh-CN', {
+    timeZone: displayTimeZone,
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
@@ -392,9 +395,8 @@ export function ScheduledTaskEditor({
       };
       if (check) {
         const {checks,times} = await api.scheduledTasks.check(payload);
-        const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
-        const preview = times.map(t=>formatScheduledDate(t,editor.timezone,true));
-        if (local && local !== editor.timezone && times.length) preview.push('首次对应本机 '+local+' '+formatScheduledDate(times[0],local,true));
+        const preview = times.map(t=>formatScheduledDate(t,true));
+        if(preview.length) preview.unshift('北京时间');
         setChecked([...checks, ...preview].join(' · '));
         return;
       }
@@ -795,7 +797,7 @@ function DispatchHistory({
       title: '执行时间',
       value: (run) => run.started_at,
       kind: 'date',
-      format: (value) => formatScheduledDate(value == null ? null : String(value), selectedTask.timezone),
+      format: (value) => formatScheduledDate(value == null ? null : String(value)),
     },
     { key: 'trigger', title: '触发方式', value: (run) => (run.trigger === 'manual' ? '手动执行' : '计划执行') },
     { key: 'status', title: '派发状态', value: (run) => scheduledTaskRunLabels[run.status] },
@@ -814,8 +816,8 @@ function DispatchHistory({
     <section aria-label="任务运行情况">
       <div className="mb-2 space-y-1">
         <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-          下次触发：{formatScheduledDate(selectedTask.next_run_at, selectedTask.timezone)} · 上次派发：
-          {selectedTask.last_run_at ? formatScheduledDate(selectedTask.last_run_at, selectedTask.timezone) : '尚未派发'}{' '}
+          北京时间 · 下次触发：{formatScheduledDate(selectedTask.next_run_at)} · 上次派发：
+          {selectedTask.last_run_at ? formatScheduledDate(selectedTask.last_run_at) : '尚未派发'}{' '}
           · 成功派发 {selectedTask.successful_runs} 次 · 连续派发失败 {selectedTask.consecutive_failures} 次
         </p>
         {(selectedTask.stop_reason ||
@@ -847,7 +849,7 @@ function DispatchHistory({
         {runTable.rows.map((run) => (
           <tr key={run.id}>
             <td className="font-mono tabular-nums">
-              {formatScheduledDate(run.started_at, selectedTask.timezone, true)}
+              {formatScheduledDate(run.started_at, true)}
             </td>
             <td>{run.trigger === 'manual' ? '手动执行' : '计划执行'}</td>
             <td

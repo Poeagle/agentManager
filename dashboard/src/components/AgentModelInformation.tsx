@@ -1,3 +1,4 @@
+import {displayTimeZone,eventTimeMs} from '../lib/display-clock';
 import type {ReactNode} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {api,type AgentModelMetadata,type AgentModelPricing} from '../lib/api';
@@ -5,9 +6,9 @@ import {DataTable} from './table/DataTable';
 import {useTableModel} from './table/use-table-model';
 
 type ModelRow=AgentModelMetadata&{vendor:string;model:string;providers:string[];updated_at?:string};
-const localTime=new Intl.DateTimeFormat('sv-SE',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
+const localTime=new Intl.DateTimeFormat('sv-SE',{timeZone:displayTimeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
 function updatedTime(row:ModelRow){
- const time=Date.parse(row.updated_at??'');
+ const time=eventTimeMs(row.updated_at??'');
  return Number.isFinite(time)?localTime.format(time):null;
 }
 type RateKey='input'|'output'|'cached';

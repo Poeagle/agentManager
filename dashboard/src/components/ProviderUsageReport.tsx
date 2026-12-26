@@ -1,3 +1,4 @@
+import {displayTimeZone,eventTimeMs} from '../lib/display-clock';
 import {useEffect,useEffectEvent,useMemo,useState,useSyncExternalStore,type ReactNode} from 'react';
 import {skipToken,useQuery} from '@tanstack/react-query';
 import {Search} from 'lucide-react';
@@ -138,9 +139,9 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
  const reportError=data?.report_pending===false?data.error:null;
  const pricing=data?.api_pricing;
  const currency=numericOnly?'':pricing?.currency;
- const timezone=data?.timezone||Intl.DateTimeFormat().resolvedOptions().timeZone;
- const collectionTime=(value:string)=>new Intl.DateTimeFormat('zh-CN',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(new Date(value));
- const zoneLabel=data?.timezone_pending?`原缓存 ${timezone} · 本地日期重建中`:`本地时间（${timezone}）`;
+ const timezone=data?.timezone||displayTimeZone;
+ const collectionTime=(value:string)=>new Intl.DateTimeFormat('zh-CN',{timeZone:displayTimeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(eventTimeMs(value));
+ const zoneLabel=data?.timezone_pending?`原缓存 ${timezone} · 本地日期重建中`:`统计时区（${timezone}）`;
  const reportRange=useMemo(()=>data?.range??usageDateRange(from,to,dimension,[...(data?.rows||[]).map(row=>row.date),...(data?.quota_hours||[]).map(sample=>sample.hour.slice(0,10))]),[data,from,to,dimension]);
  const datedRows=useMemo(()=>(data?.rows||[]).filter(r=>(!reportRange.from||r.date>=reportRange.from)&&(!reportRange.to||r.date<=reportRange.to)),[data,reportRange]);
  const agentNames=useUsageAgentNames();
@@ -266,7 +267,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
     {analysis?<>
       {Object.keys(table.filters).length>0&&<p className="ci-muted">已应用明细表列筛选</p>}
       <UsageAnalysis selection={selection} onSelect={selectRange} summaryRows={summaryRows}
-       apiMode={apiMode} currency={apiMode?currency:'USD'} rows={rows} hourly={hourly} timezone={timezone} gaps={data?.quota_range?.gaps} partial={data?.partial} empty={empty}/>
+       apiMode={apiMode} currency={apiMode?currency:'USD'} rows={rows} hourly={hourly} timezone={hourly?displayTimeZone:timezone} gaps={data?.quota_range?.gaps} partial={data?.partial} empty={empty}/>
     </>:<>
     <TableFrame label="用量统计" className="ci-table-scroll ci-usage-table-scroll" tableClassName={`ci-table ci-usage-table${apiMode?' ci-usage-table-api':''}`} columns={usageColumns} header={<TableHeaders model={displayTable}/>} pagination={false}
       footer={<div className="ci-pagination"><span>{live?`${numeric(data?.summary?.tokens.total_tokens)} Token`:`${new Set(rows.map(row=>JSON.stringify([row.date,usageProjectKey(row)]))).size} 条日期｜项目记录`}</span>
@@ -282,7 +283,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
      {!groups.length&&<TableStateRow columnCount={displayTable.columns.length}>{empty}</TableStateRow>}
      {shown.map((node,index)=><Group key={node.key} fields={fields} remote={children} node={node} amountTotal={byPeriod?amountTotals.get(node.key)??null:rangeTotal} depth={0} apiMode={apiMode} currency={currency} defaultOpen={!remoteGroups&&currentPage===0&&index===0} expansion={expansion} setExpansion={setExpansion}/>)}
     </TableFrame>
-    {apiMode&&<p className="ci-footnote">日期按本地时间，周从周一开始；周、月扩展为完整自然周期，总量严格按所选日期统计。余额与实际扣费来自上游；Token 来自本地历史。</p>}
+    {apiMode&&<p className="ci-footnote">日期按报表统计时区，周从周一开始；周、月扩展为完整自然周期，总量严格按所选日期统计。余额与实际扣费来自上游；Token 来自本地历史。</p>}
     </>}
    </section>;
  }

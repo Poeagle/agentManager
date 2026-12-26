@@ -1,5 +1,4 @@
 import {MAX_FILE_UPLOAD_BYTES,MAX_FILE_UPLOAD_MB} from '../lib/file-upload';
-import {useDisplayClock} from '../lib/display-clock';
 import type {ConversationMessage} from '../lib/api';
 import {encodeQuestionReply,type QuestionState} from '../lib/conversation-question-reply';
 import {ConversationQuestionEditor,type QuestionAttachmentContext,type QuestionAttachmentMap,type QuestionAttachmentState} from './ConversationQuestionEditor';
@@ -139,7 +138,6 @@ export function ConversationAsyncQuestion({message,agentName,storageKey,connecte
 }
 
 export const ConversationQuestionSummary=memo(function ConversationQuestionSummary({message,answers,state,onAnswer}:{message:ConversationMessage;answers:string[]|null;state?:QuestionState;continued?:boolean;onAnswer:(id:string)=>void}) {
-  useDisplayClock();
   const questions=message.async_questions||[];
   const status=state??(answers!==null?'answered':'pending'),settled=status!=='pending';
   const labels={pending:'待回答',sending:'正在提交',submitted:'已提交 · 等待接收',queued:'回答已排队',answered:'已回答',uncertain:'回答结果待确认'};

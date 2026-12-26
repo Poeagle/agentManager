@@ -1,12 +1,12 @@
 import {agentSupports} from './agents';
-import {browserTimestamp,formatDisplayTimestamp,useDisplayClock} from './display-clock';
+import {estimatedServerNow,subscribeServerClock,formatDisplayTimestamp,displayTimeZone} from './display-clock';
 import { memo, useMemo, useSyncExternalStore } from 'react';
 import type { Session } from './api';
 import { formatActivityAge, sessionActivityMs, timestampMs } from './session-activity-model';
 import { useStreamStore } from './websocket';
 
 function TabLabel({ label, activityAt, detail }: { label: string; activityAt: number | null; detail?: string }) {
-  const timeZone=useDisplayClock();
+  const timeZone=displayTimeZone;
   const title = [label, detail, activityAt === null ? '最后活跃：未知' : `最后活跃：${formatDisplayTimestamp(activityAt)}（${timeZone}）`, '双击重命名']
     .filter(Boolean).join('\n');
   return <span className="truncate" title={title}>{label}</span>;
@@ -23,31 +23,34 @@ export function SessionTabBadges({ account, activityAt }: {
   </span>;
 }
 
-let clockSnapshot = Date.now();
+let clockSnapshot = estimatedServerNow();
+let unsubscribeClock:(()=>void)|undefined;
 let clockTimer: ReturnType<typeof setInterval> | null = null;
 const clockListeners = new Set<() => void>();
 
 function subscribeSessionClock(listener: () => void): () => void {
   clockListeners.add(listener);
   if (!clockTimer) {
-    clockSnapshot = Date.now();
-    clockTimer = setInterval(() => {
-      clockSnapshot = Date.now();
+    clockSnapshot = estimatedServerNow();
+    const tick = () => {
+      clockSnapshot = estimatedServerNow();
       for (const notify of clockListeners) notify();
-    }, 30_000);
+    };
+    unsubscribeClock=subscribeServerClock(tick);
+    clockTimer=setInterval(tick,30_000);
   }
   return () => {
     clockListeners.delete(listener);
     if (clockListeners.size === 0 && clockTimer) {
       clearInterval(clockTimer);
+      unsubscribeClock?.();
       clockTimer = null;
     }
   };
 }
 
 function SessionActivityAge({ activityAt }: { activityAt: number }) {
-  useDisplayClock();
-  const age = () => formatActivityAge(browserTimestamp(activityAt), clockSnapshot);
+  const age = () => formatActivityAge(activityAt, clockSnapshot);
   const label = useSyncExternalStore(subscribeSessionClock, age, age);
   return <span className="workspace-session-age" aria-hidden="true">{label}</span>;
 }

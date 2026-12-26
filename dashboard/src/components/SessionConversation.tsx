@@ -131,7 +131,7 @@ import {readToolCommand} from '../lib/tool-command';
 import { ToolCallDialog } from "./ConversationToolCall";
 import { conversationHistoryCursor } from '../../../server/src/shared/conversation-history-cursor';
 import { ConversationThinking } from "./ConversationThinking";
-import { estimatedServerNow, formatDisplayTimestamp } from "../lib/display-clock";
+import { estimatedServerNow, formatDisplayTimestamp, useServerClockSample } from "../lib/display-clock";
 import "./SessionConversation.css";
 
 interface LiveProgress {
@@ -490,6 +490,7 @@ export function SessionConversation({
     liveProgress.started_at,
     liveProgress.turn_id,
   ]);
+  const serverClock=useServerClockSample();
   const [now, setNow] = useState(estimatedServerNow);
   const cursor = useRef<string | undefined>(undefined);
   const generation = useRef<string | null>(null);
@@ -822,7 +823,7 @@ export function SessionConversation({
     setNow(estimatedServerNow());
     const clock = setInterval(() => setNow(estimatedServerNow()), 1000);
     return () => clearInterval(clock);
-  }, [active, busy, compaction.running]);
+  }, [active, busy, compaction.running, serverClock]);
   useEffect(() => {
     if (ended)
       setMessages((previous) =>

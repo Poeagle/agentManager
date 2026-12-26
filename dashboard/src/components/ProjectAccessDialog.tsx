@@ -1,3 +1,4 @@
+import {formatDisplayTimestamp} from '../lib/display-clock';
 import {StatusToggle} from './StatusToggle';
 import {useEffect,useState} from 'react';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
@@ -38,7 +39,7 @@ export function ProjectAccessDialog({projectId,name,ownerId,onClose,readOnly}:{p
       <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
         <button type="button" disabled={!userId||busy} onClick={()=>void change(()=>api.projects.setAccess(projectId,userId,draft))} className="rounded border px-3 py-2 disabled:opacity-40" style={{borderColor:'var(--border)'}}>保存授权</button>
         {current&&<button type="button" disabled={busy} onClick={()=>void change(()=>api.projects.removeAccess(projectId,userId))} className="rounded border px-3 py-2 disabled:opacity-40" style={{borderColor:'var(--border)'}}>撤销授权</button>}
-        {current&&<span title={`授权者：${current.granted_by||'未知'} · 更新：${current.updated_at||'未知'}`}>当前：{current.access_level?levels[current.access_level]:'无'}</span>}
+        {current&&<span title={`授权者：${current.granted_by||'未知'} · 更新：${formatDisplayTimestamp(current.updated_at)}`}>当前：{current.access_level?levels[current.access_level]:'无'}</span>}
       </div>
     </>}
     {notice&&<p role="status" className="mt-3 text-xs">{notice}</p>}{error&&<p role="alert" className="mt-3 text-xs" style={{color:'var(--error)'}}>{error}</p>}

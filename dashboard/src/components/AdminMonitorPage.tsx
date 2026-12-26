@@ -1,3 +1,4 @@
+import {displayTimeZone} from '../lib/display-clock';
 import {sessionAgent} from '../lib/agents';
 import { TableActionButton, TableActions } from './table/TableActions';
 import {loginDevice} from '../lib/login-device';
@@ -64,7 +65,7 @@ const AGENT_STATE_LABEL = {
 const monitorTimeFormat = new Intl.DateTimeFormat('sv-SE', {
   year: 'numeric', month: '2-digit', day: '2-digit',
   hour: '2-digit', minute: '2-digit', second: '2-digit',
-  hourCycle: 'h23', timeZoneName: 'shortOffset',
+  timeZone:displayTimeZone, hourCycle: 'h23', timeZoneName: 'shortOffset',
 });
 
 function absoluteTime(value: string | null): string {
@@ -320,7 +321,7 @@ function LoginSessions({user,idleDays}:{user:AdminMonitorUser;idleDays?:number})
   return <section className="mb-3" aria-label={`${user.username} 的登录连接`}>
     <div className="mb-2 flex flex-wrap items-center justify-between gap-3 text-xs" style={{color:'var(--text-secondary)'}}><p>在线登录 · {online.length} 个（{online.reduce((sum,item)=>sum+item.presence.connections,0)} 个网页连接）</p>{disconnected>0&&<label className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap"><input type="checkbox" checked={showDisconnected} onChange={event=>setShowDisconnected(event.target.checked)}/>显示未连接登录（{disconnected} 个）</label>}</div>
     <DataTable label={`${user.username} 的登录连接`} model={table} minWidth={1000} empty={!rows.length} emptyMessage={showDisconnected?'没有尚未到期的登录记录。':'当前没有在线连接。'}>{table.rows.map((item,index)=><tr key={index}>
-      <td className="whitespace-nowrap">{absoluteTime(item.login_at)}</td><td className="font-mono text-xs">{item.login_ip||'未记录'}</td><td className="font-mono text-xs">{item.last_ip||'未记录'}</td><td title={item.user_agent||'未记录'}>{loginDevice(item.user_agent)}</td><td className="whitespace-nowrap">{item.presence.state==='online'?`在线 · ${item.presence.connections} 个连接`:item.presence.state==='unresponsive'?'心跳超时':'未连接'}</td><td className="whitespace-nowrap">{absoluteTime(item.presence.last_heartbeat_at)}</td><td className="whitespace-nowrap">{absoluteTime(item.last_seen_at)}</td>
+      <td className="whitespace-nowrap"><time dateTime={item.login_at??undefined} title={item.login_at??undefined}>{absoluteTime(item.login_at)}</time></td><td className="font-mono text-xs">{item.login_ip||'未记录'}</td><td className="font-mono text-xs">{item.last_ip||'未记录'}</td><td title={item.user_agent||'未记录'}>{loginDevice(item.user_agent)}</td><td className="whitespace-nowrap">{item.presence.state==='online'?`在线 · ${item.presence.connections} 个连接`:item.presence.state==='unresponsive'?'心跳超时':'未连接'}</td><td className="whitespace-nowrap"><time dateTime={item.presence.last_heartbeat_at??undefined} title={item.presence.last_heartbeat_at??undefined}>{absoluteTime(item.presence.last_heartbeat_at)}</time></td><td className="whitespace-nowrap"><time dateTime={item.last_seen_at??undefined} title={item.last_seen_at??undefined}>{absoluteTime(item.last_seen_at)}</time></td>
     </tr>)}</DataTable>
     <p className="mt-2 text-xs" style={{color:'var(--text-muted)'}}>未连接不等于登录失效。{idleDays?`登录连续 ${idleDays} 天没有认证请求或连接心跳会到期，过期记录会自动清理。`:'登录凭据到期后会自动清理。'}后台任务与登录记录分开管理。</p>
   </section>;

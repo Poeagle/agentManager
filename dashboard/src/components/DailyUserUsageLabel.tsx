@@ -1,3 +1,4 @@
+import {displayTimeZone,estimatedServerNow,formatDisplayTimestamp,useServerClockSample} from '../lib/display-clock';
 import { Fragment, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -17,17 +18,14 @@ const percent = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
 const count = new Intl.NumberFormat('en');
 type RowDimension = DailyUsageDimension | 'channel' | 'agent';
 const dimensions: Record<RowDimension, string> = {agent:'agent',channel:'渠道',model:'模型',project:'项目',engine:'Engine 账号'};
-const browserDay = () => {
-  const start = new Date();
-  start.setHours(0, 0, 0, 0);
-  return start.getTime();
-};
+const beijingDay = () => Date.parse(formatDisplayTimestamp(estimatedServerNow()).slice(0,10)+'T00:00:00+08:00');
 
 export function DailyUserUsageLabel({userId}: {userId: string}) {
-  const [day, setDay] = useState(browserDay);
+  const [day, setDay] = useState(beijingDay);
   const [open, setOpen] = useState(false);
   const connected = useStreamStore(state => state.connected);
-  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const timezone = displayTimeZone;
+  const clock=useServerClockSample();
   const queryKey = [...DAILY_USAGE_QUERY_KEY, userId, timezone, day];
   const {data, isError} = useQuery({
     queryKey,
@@ -42,10 +40,9 @@ export function DailyUserUsageLabel({userId}: {userId: string}) {
     let timer: ReturnType<typeof setTimeout>;
     const update = () => {
       clearTimeout(timer);
-      setDay(browserDay());
-      const midnight = new Date();
-      midnight.setHours(24, 0, 0, 0);
-      timer = setTimeout(update, midnight.getTime() - Date.now() + 50);
+      const start=beijingDay();
+      setDay(start);
+      timer = setTimeout(update, start + 86_400_000 - estimatedServerNow() + 50);
     };
     update();
     document.addEventListener('visibilitychange', update);
@@ -53,7 +50,7 @@ export function DailyUserUsageLabel({userId}: {userId: string}) {
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', update);
     };
-  }, []);
+  }, [clock]);
 
   return <div className="conversation-daily-usage" role="group" aria-label="当前用户今日用量">
     <button type="button" className="conversation-daily-usage-trigger" aria-label="查看今日 Token 用量"

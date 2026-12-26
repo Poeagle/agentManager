@@ -1,3 +1,4 @@
+import {formatDisplayTimestamp} from '../lib/display-clock';
 import {usageDateRange,usageRangeLabel,type UsageDateRange} from './usage-date-range';
 import type {ConversationCostEstimate} from '../lib/api';
 type Breakdown=NonNullable<ConversationCostEstimate['breakdown']>;
@@ -104,7 +105,7 @@ export function groupUsage(rows:UsageRow[],dimension:Dimension,range?:UsageDateR
     label=first.missing?'Model details unavailable':first.model||'Model not recorded';
    }else if(levels===order&&dimension==='total')label=totalLabel;
    else if(levels===order&&dimension==='hour'){
-    label=id.replace(/ UTC(?:[+-]\d{2}:\d{2})?$/,'');
+    label=first.hour ? formatDisplayTimestamp(first.hour).slice(0,16) : id;
     title=id;
    }
    const children=kind==='project'&&first.agent?build(group,['agent',...rest],key):build(group,rest,key);

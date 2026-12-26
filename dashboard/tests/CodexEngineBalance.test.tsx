@@ -66,7 +66,7 @@ it('offers hourly analysis for API providers without a wallet group',async()=>{
  try {
   fireEvent.click(screen.getByRole('button',{name:'用量分析'}));
   fireEvent.click(screen.getByRole('button',{name:'按小时'}));
-  expect(await screen.findByRole('slider')).toHaveAttribute('aria-valuetext','2026-11-12 10:00 · 2.00');
+  expect(await screen.findByRole('slider')).toHaveAttribute('aria-valuetext','2026-11-12 18:00 · 2.00');
   expect(screen.getByRole('region',{name:'消耗趋势'})).toHaveTextContent('币种未提供');
   expect(screen.queryByRole('button',{name:/重置卡|分摊额度/})).toBeNull();
   expect(fetchJSON).toHaveBeenCalledWith('/codex/environments/solo/insights?granularity=hour',expect.anything());

@@ -1,3 +1,4 @@
+import {formatDisplayTimestamp} from '../lib/display-clock';
 import {observePreviewFile, type FileReadResult} from '../lib/file-preview';
 import {HtmlPreview} from './HtmlPreview';
 import {ImagePreview} from './ConversationImagePreview';
@@ -528,7 +529,7 @@ function TreeItem({
         onContextMenu={(e) => onContextMenu(e, node)}
         data-filepath={node.fullPath}
         data-filetype={node.entry.type}
-        title={`${node.fullPath}${node.entry.modified_at ? '\n修改时间：'+new Date(node.entry.modified_at).toLocaleString('zh-CN') : ''}${isDir ? '' : '\n大小：'+formatSize(node.entry.size)}`}
+        title={`${node.fullPath}${node.entry.modified_at ? '\n修改时间：'+formatDisplayTimestamp(node.entry.modified_at) : ''}${isDir ? '' : '\n大小：'+formatSize(node.entry.size)}`}
         className="flex items-center gap-1.5 w-full rounded-lg text-left text-xs py-1 px-2 hover:bg-[var(--bg-tertiary)] transition-colors"
         style={{
           paddingLeft: `${depth * 16 + 8}px`,

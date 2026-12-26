@@ -1,3 +1,4 @@
+import {formatDisplayTimestamp, estimatedServerNow} from '../lib/display-clock';
 import { DeepSeekHarnessSettings } from './DeepSeekHarnessSettings';
 import { HarnessModels, HarnessProviderEditor, useHarnessDefaultModel, useHarnessProviders } from './DeepSeekHarnessProviders';
 import { HARNESS_URL_SETTING, harnessModelSelection, type HarnessProvider } from '../lib/deepseek-harness';
@@ -1369,8 +1370,8 @@ function CodexQuotaSummary({id}:{id:string}) {
   const query=useCodexAccountQuota(id);
   const quota=query.data?.quota;
   if(!quota) return <span>{query.isPending?'读取中…':'暂不可用'}</span>;
-  const stale=quota.stale||query.isError||(quota.resetsAt!=null&&quota.resetsAt*1000<=Date.now());
-  const reset=quota.resetsAt?new Date(quota.resetsAt*1000).toLocaleString():null;
+  const stale=quota.stale||query.isError||(quota.resetsAt!=null&&quota.resetsAt*1000<=estimatedServerNow());
+  const reset=quota.resetsAt?formatDisplayTimestamp(quota.resetsAt*1000):null;
   return <span title={`周额度剩余${reset?` · 重置于 ${reset}`:''}`}>
     {quota.remainingPercent}%{stale?'（上次）':''}
   </span>;
@@ -1386,8 +1387,8 @@ function GrokAllowanceSummary({id}:{id:string}) {
   });
   const allowance=query.data?.allowance;
   if(!allowance) return <span>{query.isPending?'读取中…':'暂不可用'}</span>;
-  const stale=query.isError||allowance.resetsAt*1000<=Date.now();
-  const reset=new Date(allowance.resetsAt*1000).toLocaleString();
+  const stale=query.isError||allowance.resetsAt*1000<=estimatedServerNow();
+  const reset=formatDisplayTimestamp(allowance.resetsAt*1000);
   return <span title={`Grok 每周额度剩余 · 已用 ${allowance.usedPercent}% · 重置于 ${reset}`}>
     {allowance.remainingPercent}%{stale?'（上次）':''}
   </span>;

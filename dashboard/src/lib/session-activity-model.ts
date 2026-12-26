@@ -1,4 +1,4 @@
-import {eventTimeMs} from './display-clock';
+import {eventTimeMs,estimatedServerNow} from './display-clock';
 import {agentSupports} from './agents';
 import type { Session } from './api';
 
@@ -26,7 +26,7 @@ export function sessionActivityMs(session: Session, liveAt?: number): number | n
   return latestActivityMs(durable, liveAt);
 }
 
-export function formatActivityAge(activityAt: number, now = Date.now()): string {
+export function formatActivityAge(activityAt: number, now = estimatedServerNow()): string {
   const elapsedSeconds = Math.max(0, Math.floor((now - activityAt) / 1000));
   if (elapsedSeconds < 60) return '刚刚';
   const minutes = Math.floor(elapsedSeconds / 60);

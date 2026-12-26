@@ -1,3 +1,4 @@
+import {formatDisplayTimestamp, estimatedServerNow, beijingDateTimeInput, parseBeijingDateTime} from '../lib/display-clock';
 import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
@@ -8,11 +9,6 @@ import { useTableModel } from './table/use-table-model';
 import { copyConversationText } from '../lib/conversation-clipboard';
 import { tabShareApi, tabShareLabels, type TabSharePermission } from '../lib/tab-share';
 
-function localDateTime(time: number) {
-  const date = new Date(time);
-  return new Date(time - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
-}
-
 export function TabShareDialog({ sessionId, label, onClose }: { sessionId: string; label: string; onClose: () => void }) {
   const list = useQuery({ queryKey: ['tab-share-links', sessionId], queryFn: () => tabShareApi.list(sessionId),
     retry: false, refetchInterval: 30_000 });
@@ -20,7 +16,7 @@ export function TabShareDialog({ sessionId, label, onClose }: { sessionId: strin
     { key:'link', title:'链接', value:link => link.id, interactive:false },
     { key:'permission', title:'权限', value:link => tabShareLabels[link.permission] },
     { key:'expires_at', title:'到期时间', value:link => link.expires_at, kind:'date',
-      format:value => new Date(Number(value)).toLocaleString() },
+      format:value => formatDisplayTimestamp(Number(value)) },
   ]);
   const [adding, setAdding] = useState(false);
   const addButton = useRef<HTMLButtonElement>(null);
@@ -34,7 +30,7 @@ export function TabShareDialog({ sessionId, label, onClose }: { sessionId: strin
 
   function openForm() {
     setPermission('read');
-    setExpires(localDateTime(Date.now() + 24 * 60 * 60_000));
+    setExpires(beijingDateTimeInput(estimatedServerNow() + 24 * 60 * 60_000));
     setError('');
     setMessage('');
     setAdding(true);
@@ -66,7 +62,7 @@ export function TabShareDialog({ sessionId, label, onClose }: { sessionId: strin
       onSubmit={event => {
         event.preventDefault();
         void change(async () => {
-          const { link } = await tabShareApi.create(sessionId, permission, new Date(expires).getTime());
+          const { link } = await tabShareApi.create(sessionId, permission, parseBeijingDateTime(expires));
           setCreatedUrls(urls => ({ ...urls, [link.id]: new URL(link.share_path, window.location.origin).href }));
           setAdding(false);
           setMessage('链接已创建，请在关闭窗口前复制。');
@@ -78,9 +74,9 @@ export function TabShareDialog({ sessionId, label, onClose }: { sessionId: strin
           <option value="read">{tabShareLabels.read}</option>
           {list.data.can_ask && <option value="ask">{tabShareLabels.ask}</option>}
         </select></label>
-        <label>到期时间<input type="datetime-local" required
+        <label>到期时间<input title="北京时间（UTC+8）" type="datetime-local" required
           className="mt-1 block rounded border border-[var(--border)] bg-[var(--bg-primary)] p-2"
-          value={expires} min={localDateTime(Date.now())} max={localDateTime(Date.now() + 30 * 24 * 60 * 60_000)}
+          value={expires} min={beijingDateTimeInput(estimatedServerNow())} max={beijingDateTimeInput(estimatedServerNow() + 30 * 24 * 60 * 60_000)}
           disabled={busy} onChange={event => setExpires(event.target.value)} /></label>
         <button type="button" disabled={busy} onClick={() => { setAdding(false); setError(''); addButton.current?.focus(); }}
           className="rounded border border-[var(--border)] px-3 py-2">取消</button>
@@ -107,7 +103,7 @@ export function TabShareDialog({ sessionId, label, onClose }: { sessionId: strin
               : shortId}
           </td>
           <td>{tabShareLabels[link.permission]}</td>
-          <td>{new Date(link.expires_at).toLocaleString()}</td>
+          <td>{formatDisplayTimestamp(link.expires_at)}</td>
           <td>
             <TableActions>
               {confirmation === link.id ? <>

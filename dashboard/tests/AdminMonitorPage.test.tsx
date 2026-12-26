@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen,within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { calibrateBrowserClock, resetBrowserClock } from '../src/lib/display-clock';
+import { calibrateServerClock, resetServerClock } from '../src/lib/display-clock';
 import { AdminMonitorPage } from '../src/components/AdminMonitorPage';
 import { api, type AdminMonitorResponse, type AdminMonitorSession } from '../src/lib/api';
 
@@ -82,7 +82,7 @@ const response: AdminMonitorResponse = {
     max_tabs: 6,
     online: true,
     presence:{state:'online',connections:1,last_heartbeat_at:'2026-07-31T12:00:00.000Z'},
-    login_sessions:[{login_at:'2026-07-31T10:00:00Z',last_seen_at:'2026-07-31T12:00:00Z',login_ip:'192.0.2.10',last_ip:'192.0.2.11',user_agent:'Mozilla/5.0 (Windows NT 10.0) Chrome/130.0.0.0 Safari/537.36',presence:{state:'online',connections:1,last_heartbeat_at:'2026-07-31T12:00:00Z'}}],
+    login_sessions:[{login_at:'2026-07-31T03:00:00-07:00',last_seen_at:'2026-07-31T12:00:00Z',login_ip:'192.0.2.10',last_ip:'192.0.2.11',user_agent:'Mozilla/5.0 (Windows NT 10.0) Chrome/130.0.0.0 Safari/537.36',presence:{state:'online',connections:1,last_heartbeat_at:'2026-07-31T12:00:00Z'}}],
     last_seen_at: '2026-07-31T12:00:00.000Z',
     active_sessions: 1,
     open_projects: 1,
@@ -114,7 +114,7 @@ beforeEach(() => {
   vi.mocked(api.admin.deleteMonitorTab).mockResolvedValue({ ok: true, session_continues: false });
 });
 
-afterEach(resetBrowserClock);
+afterEach(resetServerClock);
 
 describe('administrator monitor page', () => {
   it('shows only online logins by default and lets administrators inspect unconnected unexpired logins',async()=>{
@@ -138,7 +138,7 @@ describe('administrator monitor page', () => {
   });
   it('displays log timestamps with an explicit offset without applying browser clock skew', async () => {
     const browserNow = Date.now();
-    calibrateBrowserClock(browserNow - 60_000, browserNow, 0);
+    calibrateServerClock(browserNow - 60_000,0);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const user = userEvent.setup();
     render(<QueryClientProvider client={client}><AdminMonitorPage onBack={vi.fn()} onOpenSession={vi.fn()}/></QueryClientProvider>);
@@ -147,9 +147,11 @@ describe('administrator monitor page', () => {
     const loginAt = new Date(response.users[0].login_sessions![0].login_at);
     const expected = new Intl.DateTimeFormat('sv-SE', {
       year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
-      second: '2-digit', hourCycle: 'h23', timeZoneName: 'shortOffset',
+      second: '2-digit', hourCycle: 'h23', timeZoneName: 'shortOffset',timeZone:'Asia/Shanghai',
     }).format(loginAt);
     expect(logins.getByText(expected)).toBeVisible();
+    expect(logins.getByText(expected)).toHaveAttribute('datetime','2026-07-31T03:00:00-07:00');
+    expect(logins.getByText(expected)).toHaveAttribute('title','2026-07-31T03:00:00-07:00');
   });
 
   it('preserves saved ended tabs, shows background activity and labels idle and missing samples accurately', async () => {

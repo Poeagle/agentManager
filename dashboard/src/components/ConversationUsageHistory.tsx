@@ -1,3 +1,4 @@
+import {displayTimeZone as timezone} from '../lib/display-clock';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type ConversationCostEstimate } from '../lib/api';
@@ -106,7 +107,7 @@ export function ConversationCacheHistory({sessionId, details, loading, error, on
 }
 
 const emptyRows: UsageReportRow[] = [];
-const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
 const views: Record<UsageView,string> = {
   interval:'区间', hour:'小时', day:'日', week:'周', month:'月', total:'总量', model:'模型', speed:'速度',
 };

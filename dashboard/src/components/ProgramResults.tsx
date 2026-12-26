@@ -1,4 +1,4 @@
-import {formatDisplayTimestamp as time, useDisplayClock} from '../lib/display-clock';
+import {formatDisplayTimestamp as time} from '../lib/display-clock';
 import { TableFrame, TableStateRow } from './table/DataTable';
 import { WorkflowGraph } from './WorkflowGraph';
 import { useRef, useState, type ReactNode } from 'react';
@@ -230,7 +230,6 @@ export function ProgramHistory({ taskId, name, manage = true }: { taskId: string
 }
 import {DeliveryDetails} from './ScheduleNotices';
 function HistoryRow({ row, manage }: { row: ScheduledTaskRun; manage: boolean }) {
-  useDisplayClock();
   const [open, setOpen] = useState(false);
   const client = useQueryClient();
   const stop = useMutation({
@@ -304,7 +303,6 @@ function ProgramLogDialog({
   close: () => void;
   footer?: ReactNode;
 }) {
-  useDisplayClock();
   const start = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
   const frame = (content: ReactNode, actions?: ReactNode) => (
@@ -517,7 +515,6 @@ export function ProgramCard({
   onQuote?: (value: string) => void;
   manage: boolean;
 }) {
-  useDisplayClock();
   const client = useQueryClient();
   const again = useMutation({
     mutationFn: () => api.scheduledTasks.run(run.task_id, true),

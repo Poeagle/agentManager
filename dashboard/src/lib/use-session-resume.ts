@@ -1,3 +1,4 @@
+import {estimatedServerNow} from './display-clock';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, type Session } from './api';
@@ -37,7 +38,7 @@ export function useSessionResume(projectId: string) {
     const timer = successTimers.current.get(sessionId);
     if (timer) clearTimeout(timer);
     successTimers.current.delete(sessionId);
-    const startedAt = Date.now();
+    const startedAt = estimatedServerNow();
     setStates((current) => ({ ...current, [sessionId]: { phase: 'starting', startedAt,action } }));
     try {
       let request;

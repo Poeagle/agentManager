@@ -1,6 +1,6 @@
 import type {SendGuardAction} from '../../../server/src/shared/send-guard';
 import type {AgentDescriptor} from './agents';
-import {calibrateBrowserClock} from './display-clock';
+import {bootstrapServerClock,calibrateServerClock} from './display-clock';
 import type {AiSource} from './ai-source';
 import type {ConversationAttachment} from './conversation-attachments';
 const API_BASE = '/api';
@@ -55,6 +55,7 @@ export async function fetchJSON<T>(url: string, init?: RequestInit): Promise<T> 
     const body = await res.json().catch(() => null);
     throw new ApiError(body?.error || `API error: ${res.status}`,res.status,body?.submission,body?.send_guard,body?.code);
   }
+  bootstrapServerClock(res.headers);
   return res.json();
 }
 
@@ -840,7 +841,7 @@ export const api = {
     get: async () => {
       const started=performance.now();
       const result=await fetchJSON<{ settings: Record<string, string>;server_time?:number }>('/settings');
-      if(typeof result.server_time==='number')calibrateBrowserClock(result.server_time,Date.now(),performance.now()-started);
+      if(typeof result.server_time==='number')calibrateServerClock(result.server_time,performance.now()-started);
       return result;
     },
     update: (settings: Record<string, string>) =>

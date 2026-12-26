@@ -1,4 +1,4 @@
-import {formatDisplayTimestamp, useDisplayClock} from '../lib/display-clock';
+import {formatDisplayTimestamp} from '../lib/display-clock';
 import {queryOptions,useQuery,useQueries,type UseQueryResult} from '@tanstack/react-query';
 import {fetchJSON,type CodexEngineBalance as Balance} from '../lib/api';
 import {TableFrame} from './table/DataTable';
@@ -47,7 +47,6 @@ function balanceTime(data?: Balance) {
 }
 
 export function CodexEngineBalancePage({id, name}: Provider) {
-  useDisplayClock();
   const query = useEngineBalance(id);
   const data = query.data;
   const overview=()=> <section className="ci-api-overview">
@@ -75,7 +74,6 @@ export function CodexEngineBalancePage({id, name}: Provider) {
 export function CodexEngineBalanceGroupPage({group, provider, members, allowance}: {
   group: string; provider: Provider; members: Provider[]; allowance?: string;
 }) {
-  useDisplayClock();
   const snapshots = useQueries({queries: members.map(member => engineBalanceOptions(member.id))});
   const wallet = snapshots.reduce(preferredWallet);
   const data = wallet.data;

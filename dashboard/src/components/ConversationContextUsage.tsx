@@ -1,4 +1,3 @@
-import {useDisplayClock} from '../lib/display-clock';
 import {Fragment,useRef,useState} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {RefreshCw} from 'lucide-react';
@@ -11,7 +10,6 @@ import './ConversationContextUsage.css';
 const colors:Record<string,string>={system:'#1677ff',tools:'#eb2f96',injections:'#13c2c2',user:'#52c41a',assistant:'#fa8c16',calls:'#722ed1',results:'#faad14',summary:'#8c8c8c',images:'#595959'};
 const number=(value:number|null|undefined)=>value==null?'未提供':value.toLocaleString('zh-CN');
 export function ConversationContextUsage({sessionId,nativeId,usage,observedAt,model,onClose}:{sessionId:string;nativeId:string;usage:ConversationControlsData['usage'];observedAt:string|null;model:string|null;onClose:()=>void}){
- useDisplayClock();
  const force=useRef(false),[expanded,setExpanded]=useState<Record<string,boolean>>({});
  const query=useQuery({queryKey:['conversation-context-breakdown',sessionId,nativeId],queryFn:({signal})=>{const refresh=force.current;force.current=false;return api.agent.contextBreakdown(sessionId,refresh,signal);},staleTime:30000,refetchOnWindowFocus:false,retry:false});
  const data=query.data?.context;

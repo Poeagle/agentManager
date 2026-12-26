@@ -53,6 +53,7 @@ it.each(['admin','member'] as const)('identifies plans and shows balances only f
   try {
     await user.click(screen.getByRole('button',{name:'查看今日 Token 用量'}));
     const dialog = screen.getByRole('dialog',{name:'今日用量'});
+    expect(vi.mocked(api.auth.dailyUsage).mock.calls[0][0]).toBe('Asia/Shanghai');
     expect(within(dialog).getByRole('button',{name:'按 Engine'})).toHaveAttribute('aria-pressed','true');
     const table = await within(dialog).findByRole('table',{name:'今日用量明细'});
     await within(table).findByText('95%');

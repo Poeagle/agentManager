@@ -1,3 +1,4 @@
+import {formatDisplayTimestamp} from '../lib/display-clock';
 import {useState} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {api,type SessionAccessLevel} from '../lib/api';
@@ -36,7 +37,7 @@ export function TabAccessDialog({sessionId,label,onClose,readOnly}:{sessionId:st
         empty={!table.rows.length} emptyMessage={query.data.grants.length?'没有匹配的用户':'尚未单独授权'}>
         {table.rows.map(grant=><tr key={grant.user_id}>
           <td>{grant.display_name || grant.username}</td>
-          <td data-field-description={`授权者 ${grant.granted_by || '未知'} · 更新 ${grant.updated_at}`}>{labels[grant.level]}</td>
+          <td data-field-description={`授权者 ${grant.granted_by || '未知'} · 更新 ${formatDisplayTimestamp(grant.updated_at)}`}>{labels[grant.level]}</td>
           <td>{grant.effective_level ? labels[grant.effective_level] : '无'}</td>
           <td><button type="button" disabled={busy} onClick={()=>void change(()=>api.sessions.removeAccess(sessionId,grant.user_id))} className="text-[var(--error)]">撤销</button></td>
         </tr>)}

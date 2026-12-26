@@ -1,4 +1,4 @@
-import {calibrateBrowserClock,resetBrowserClock,formatDisplayTimestamp} from '../src/lib/display-clock';
+import {calibrateServerClock,resetServerClock,formatDisplayTimestamp} from '../src/lib/display-clock';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -29,7 +29,7 @@ describe('AgentQuotaIndicator with Codex', () => {
     });
   });
 
-  afterEach(() => { resetBrowserClock(); vi.useRealTimers(); vi.clearAllMocks(); });
+  afterEach(() => { resetServerClock(); vi.useRealTimers(); vi.clearAllMocks(); });
 
   it('shows API-key quota as not applicable without a failure indicator',async()=>{
     vi.mocked(api.agentQuota.read).mockResolvedValue({quota:null,reason:'not_applicable',message:'API key billing'});
@@ -73,10 +73,10 @@ describe('AgentQuotaIndicator with Codex', () => {
     render(<QueryClientProvider client={client}><AgentQuotaIndicator agent={sessionAgent({cli_type: 'codex'})} /></QueryClientProvider>);
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 
-    act(()=>calibrateBrowserClock(90000,0,0));
+    act(()=>calibrateServerClock(90000,0));
     const date = new Date(1_787_196_804 * 1000);
     const card = screen.getByLabelText('Codex 周额度剩余 65%');
-    expect(card).toHaveAttribute('title', expect.stringContaining(`周额度重置时间（本地时间）：${date.toLocaleString(undefined, { timeZoneName: 'short' })}`));
+    expect(card).toHaveAttribute('title', expect.stringContaining(`周额度重置时间（北京时间）：${formatDisplayTimestamp(date)}`));
     expect(card).toHaveAttribute('title', expect.stringContaining(formatDisplayTimestamp('2026-08-13T08:00:00.000Z')));
     expect(screen.queryByText(/^周重置 /)).not.toBeInTheDocument();
     expect(card).toHaveClass('h-6');
@@ -109,7 +109,7 @@ describe('AgentQuotaIndicator with Codex', () => {
 
     expect(api.agentQuota.read).toHaveBeenLastCalledWith('codex', true);
     expect(screen.getByLabelText('Codex 周额度剩余 65%')).toHaveAttribute('title',
-      expect.stringContaining(new Date(nextReset * 1000).toLocaleString(undefined, { timeZoneName: 'short' })));
+      expect.stringContaining(formatDisplayTimestamp(nextReset * 1000)));
     client.clear();
   });
 

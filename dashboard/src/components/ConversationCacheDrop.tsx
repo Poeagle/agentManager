@@ -1,4 +1,4 @@
-import {eventTimeMs, formatDisplayTimestamp, useDisplayClock} from '../lib/display-clock';
+import {eventTimeMs, formatDisplayTimestamp, displayTimeZone} from '../lib/display-clock';
 import {useState} from 'react';
 import {ChevronRight} from 'lucide-react';
 import { cacheHitColor, type CacheDropFactor, type SessionCacheDrop, type SessionCacheSample } from '../lib/session-metadata';
@@ -16,7 +16,7 @@ export const factorNames: Record<CacheDropFactor, string> = {
 };
 
 export function MetadataTime({at, label='记录时间'}: {at: string | null | undefined; label?:string}) {
-  const zone=useDisplayClock();
+  const zone=displayTimeZone;
   if(!at || !Number.isFinite(eventTimeMs(at))) return <span>时间未知</span>;
   const display=formatDisplayTimestamp(at);
   return <time dateTime={at} title={`${label} ${display}（${zone}）\n原始时间 ${at}`}>{display}</time>;

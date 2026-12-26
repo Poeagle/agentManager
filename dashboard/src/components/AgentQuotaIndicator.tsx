@@ -1,4 +1,4 @@
-import {formatDisplayTimestamp, useDisplayClock} from '../lib/display-clock';
+import {formatDisplayTimestamp} from '../lib/display-clock';
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import {api,type AgentQuotaResponse} from '../lib/api';
@@ -13,7 +13,7 @@ export function formatQuotaResetTime(value: number | null | undefined) {
   // The quota API supplies Unix seconds, not milliseconds.
   const date = new Date(value * 1000);
   if (Number.isNaN(date.getTime())) return null;
-  return `周额度重置时间（本地时间）：${date.toLocaleString(undefined, { timeZoneName: 'short' })}`;
+  return `周额度重置时间（北京时间）：${formatDisplayTimestamp(date)}`;
 }
 
 export function weeklyQuotaTitle(label: string, quota: NonNullable<AgentQuotaResponse['quota']>, refreshFailed?: boolean) {
@@ -34,7 +34,6 @@ export function weeklyQuotaOptions(queryKey: string[], queryFn: () => Promise<Ag
 }
 
 export function AgentQuotaIndicator({agent}: {agent: AgentDescriptor}) {
-  useDisplayClock();
   const label = agent.label;
   const queryKey = ['agent-weekly-quota', agent.id, 'global'];
   const readQuota = (force = false) => api.agentQuota.read(agent.id, force);

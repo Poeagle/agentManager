@@ -1,3 +1,4 @@
+import {displayTimeZone,estimatedServerNow,eventTimeMs} from './display-clock';
 import {useInfiniteQuery} from '@tanstack/react-query';
 import {api} from './api';
 import {parseCalendar} from '../../../server/src/shared/schedule';
@@ -36,13 +37,12 @@ export function scheduleDescription(task: Pick<ScheduledTask, 'schedule_kind' | 
   return `Cron · ${task.schedule_value}`;
 }
 
-export function formatScheduledDate(value: string | null, timezone: string, precise = false): string {
+export function formatScheduledDate(value: string | null, precise = false): string {
   if (!value) return '未安排';
-  const normalized = value.includes('T') ? value : `${value.replace(' ', 'T')}Z`;
-  const date = new Date(normalized);
+  const date = new Date(eventTimeMs(value));
   if (Number.isNaN(date.getTime())) return value;
   return new Intl.DateTimeFormat('zh-CN', {
-    timeZone: timezone,
+    timeZone: displayTimeZone,
     ...(precise ? { year: 'numeric' as const, second: '2-digit' as const } : {}),
     month: '2-digit',
     day: '2-digit',
@@ -54,7 +54,7 @@ export function formatScheduledDate(value: string | null, timezone: string, prec
 
 export function scheduledTaskStatus(task: ScheduledTask): string {
   if (!task.enabled) return task.stop_reason ? '已停止' : '已暂停';
-  if (task.daily_paused_until && Date.parse(task.daily_paused_until) > Date.now()) return '今日暂停';
+  if (task.daily_paused_until && Date.parse(task.daily_paused_until) > estimatedServerNow()) return '今日暂停';
   if (task.waiting_reason) return '条件未满足';
   return task.last_status === 'failed' ? '执行失败' : '已启用';
 }

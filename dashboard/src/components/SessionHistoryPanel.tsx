@@ -1,4 +1,4 @@
-import {formatDisplayTimestamp, useDisplayClock} from '../lib/display-clock';
+import {formatDisplayTimestamp} from '../lib/display-clock';
 import {sessionAgent} from '../lib/agents';
 import { tableTime, useTableModel } from './table/use-table-model';
 import { DataTable } from './table/DataTable';
@@ -120,7 +120,6 @@ export function SessionHistoryPanel({
   displayNames?: Record<string, string>;
   onOpen: (session: Session) => void;
 }) {
-  useDisplayClock();
   const queryClient = useQueryClient();
   const connected = useStreamStore(state => state.connected);
   const projectIds = projects?.map(project => project.id) ?? (projectId ? [projectId] : []);

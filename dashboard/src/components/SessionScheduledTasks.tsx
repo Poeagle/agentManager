@@ -124,7 +124,7 @@ function SessionScheduledTasksDialog({ session, projectPath, canManage, onNaviga
             <div>{scheduleDescription(task)}</div>
             <div className="text-xs text-[var(--text-secondary)]">{task.timezone}</div>
             {task.next_run_at && <div className="text-xs text-[var(--text-secondary)]">
-              下次 {formatScheduledDate(task.next_run_at, task.timezone)}
+              下次（北京时间）{formatScheduledDate(task.next_run_at)}
             </div>}
           </td>
           <td>
@@ -202,12 +202,12 @@ function ScheduledTaskDetails({
             <dd>{scheduledTaskStatus(task)}</dd>
           </div>
           <div>
-            <dt className="text-xs text-[var(--text-secondary)]">下次执行</dt>
-            <dd>{formatScheduledDate(task.next_run_at, task.timezone)}</dd>
+            <dt className="text-xs text-[var(--text-secondary)]">下次执行（北京时间）</dt>
+            <dd>{formatScheduledDate(task.next_run_at)}</dd>
           </div>
           <div>
-            <dt className="text-xs text-[var(--text-secondary)]">上次执行</dt>
-            <dd>{task.last_run_at ? formatScheduledDate(task.last_run_at, task.timezone) : '尚未执行'}</dd>
+            <dt className="text-xs text-[var(--text-secondary)]">上次执行（北京时间）</dt>
+            <dd>{task.last_run_at ? formatScheduledDate(task.last_run_at) : '尚未执行'}</dd>
           </div>
         </dl>
         {reason && <p className="mb-3 text-sm text-[var(--text-secondary)]">{reason}</p>}

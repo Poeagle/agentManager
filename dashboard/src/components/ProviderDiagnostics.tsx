@@ -31,7 +31,7 @@ export function ProviderDiagnostics({data,time}:{data:Usage&ProviderPage;time:(v
     </summary>
     <div>全部来源 · {counts(sources.reasons)}&#x3000;积压 {sources.pending} 个文件 · 落后 {n(sources.lag_bytes)} 字节 · 无时间回执 {sources.undated}</div>
     <div>Claude 最近成功扫描 {stamp(inventory?.success_at)} {inventory&&`· 检查 ${inventory.checked} · 变化 ${inventory.changed}${inventory.limited?' · 分批继续':''}`}</div>
-    <div>最近数据变更 {stamp(sources.last_change)} · 报表读取 {stamp(data.checked_at)} · {data.timezone}</div>
+    <div>最近数据变更 {stamp(sources.last_change)} · 报表读取 {stamp(data.checked_at)} · 北京时间（统计时区 {data.timezone}）</div>
     <div>所选范围 · 计量有效 {summary.valid}/{total} · 原生来源待确认 {summary.native} · {counts(summary.reasons)}</div>
     <div>普通输入 {n(tokens.ordinary)} · 缓存读取 {n(tokens.cached_input_tokens)} · 写入 5 分钟 {n(tokens.write_5m)} · 写入 1 小时 {n(tokens.write_1h)}</div>
     <div>估价按 USD 和 CNY 原值合计 · {counts(summary.units)}&#x3000;{counts(summary.rates)}</div>

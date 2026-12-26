@@ -31,7 +31,7 @@ it('hides offsets visually while preserving distinct repeated local hours',()=>{
  const second={...row('2026-11-01','/a','m',20,0),hour:'2026-11-01T01:00:00-05:00'};
  const groups=groupUsage([first,second],'hour');
  expect(groups).toHaveLength(2);
- expect(groups.map(group=>group.label)).toEqual(['2026-11-01 01:00','2026-11-01 01:00']);
+ expect(groups.map(group=>group.label)).toEqual(['2026-11-01 14:00','2026-11-01 13:00']);
  expect(groups.map(group=>group.title)).toEqual(expect.arrayContaining(['2026-11-01 01:00 UTC-04:00','2026-11-01 01:00 UTC-05:00']));
  expect(new Set(groups.map(group=>group.key)).size).toBe(2);
 });

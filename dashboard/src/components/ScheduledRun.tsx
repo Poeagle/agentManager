@@ -45,7 +45,7 @@ export function LastRun({ task, runId }: { task: ScheduledTask; runId?: string }
   const detail = latest && outcomeText(latest);
   return (
     <p className="text-xs text-[var(--text-secondary)]">
-      上次 {formatScheduledDate(time, task.timezone)} · {label}
+      上次 {formatScheduledDate(time)} · {label}
       {latest?.state && (latest.state !== 'unconfirmed' || ['success','queued','unknown'].includes(status)) && ' · '+executionLabels[latest.state]}
       {detail && ' · '+detail}
     </p>

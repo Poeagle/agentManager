@@ -12,7 +12,7 @@ import { questionReplyDisplayText } from '../lib/conversation-question-reply';
 import { makeConversationQuote, parseConversationQuote, shiftInputOffsets, splitQuotedInput, type ConversationQuote as QuoteData } from '../lib/conversation-quote';
 import { isWaitingConversationInput, type TimelineMessage } from '../lib/conversation-timeline';
 import { completionTime, progressTiming, conversationTimings, elapsedBetween, formatConversationTimestamp, formatElapsedEnglish } from '../lib/conversation-timing';
-import { useDisplayClock } from '../lib/display-clock';
+import { displayTimeZone } from '../lib/display-clock';
 import { AgentIcon } from './AgentIcon';
 import { AiMessageImages } from './AiMessageImages';
 import { ConversationMessageAttachments } from './ConversationAttachments';
@@ -254,7 +254,7 @@ export const ConversationBubble = memo(function ConversationBubble({
   onQuote?: (quote: QuoteData) => void;
   onQuoteJump: (messageId: string) => void;
 }) {
-  const timeZone = useDisplayClock();
+  const timeZone = displayTimeZone;
   const [copied, setCopied] = useState(false),
     [cancelling, setCancelling] = useState(false);
   const visibleText = questionReplyDisplayText(message);
@@ -549,7 +549,7 @@ export const ConversationBubble = memo(function ConversationBubble({
             meta: message.timestamp && (
               <time
                 dateTime={message.timestamp}
-                title={`原生消息记录时间：${formatConversationTimestamp(message.timestamp)}（浏览器时间 · ${timeZone}）；不代表阶段开始时间`}
+                title={`原生消息记录时间：${formatConversationTimestamp(message.timestamp)}（北京时间 · ${timeZone}）；不代表阶段开始时间`}
               >
                 {formatConversationTimestamp(message.timestamp)}
               </time>

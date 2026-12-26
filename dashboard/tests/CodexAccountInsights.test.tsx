@@ -48,7 +48,7 @@ it('shows the just-probed quota, reset time and card count after confirming one 
  fireEvent.click(screen.getByRole('button',{name:'重置额度'}));
  expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining('fixture@example.invalid'));
  expect(await screen.findByText('剩余 100.00%')).toBeVisible();
- expect(screen.getByText('重置 '+new Date(1900000000*1000).toLocaleString())).toBeVisible();
+ expect(screen.getByText('重置 2030-03-18 01:46:40')).toBeVisible();
  expect(screen.getByRole('button',{name:'重置卡 (1)'})).toBeVisible();
  expect(screen.getByRole('status')).toHaveTextContent('额度已重置。 额度与卡片已更新。');
  expect(invalidate).toHaveBeenCalled();
@@ -159,7 +159,7 @@ it('loads and groups precise UTC hourly records without changing daily statistic
  mockReport(path=>({usage:{initialized:true,partial:false,timezone:'UTC',rows:[{date:'2026-11-11',...path.includes('granularity=hour')?{hour:'2026-11-11T12:00:00Z'}:{},cwd:'/hour-project',estimated_credits:1,tokens:metric,models:[{model:'model',estimated_credits:1,tokens:metric}]}]}}));
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="hourly" name="Hourly"/></QueryClientProvider>);
  expect(await screen.findByText('2026-11-11')).toBeVisible();fireEvent.change(screen.getByRole('combobox',{name:'统计维度'}),{target:{value:'hour'}});
- expect(await screen.findByText('2026-11-11 12:00')).toBeVisible();expect(vi.mocked(fetchJSON).mock.calls.some(([url])=>url.includes('granularity=hour'))).toBe(true);
+ expect(await screen.findByText('2026-11-11 20:00')).toBeVisible();expect(vi.mocked(fetchJSON).mock.calls.some(([url])=>url.includes('granularity=hour'))).toBe(true);
 });
 it('shows local-day usage, formats collection time in the same zone and explicitly retains unassigned history',async()=>{
  mockReport({usage:{initialized:true,partial:true,timezone:'Asia/Taipei',progress:{issues:{invalid_counters:93,delta_mismatch:64,parse:2},history_state:'blocked',history_error:'tokens 2026-11-11 ×1 #ABCD'},quota_range:{unallocated_reasons:{no_receipt:7,unknown_weight:17,pending:.004,identity:0},gap_reasons:{gap:32,window:73,rollback:0,zero_shift:0,identity:0},gaps:105,start:'2026-11-11T16:00:00Z',end:'2026-11-11T16:30:00Z'},checked_at:'2026-11-11T16:34:39Z',unassigned:{tokens:{total_tokens:100},requests:1,estimated_credits:1},rows:[{date:'2026-11-12',cwd:'/local',estimated_credits:2,tokens:{input_tokens:20,cached_input_tokens:10,output_tokens:0,total_tokens:20}}]}});
@@ -293,7 +293,7 @@ it.each(['csv','database'] as const)('hides %s storage paths even when expanding
   expect(view.container.innerHTML).not.toContain(path);
   fireEvent.click(screen.getByText('采集详情'));
   expect(screen.getByText(/用量报表采集：/)).toBeVisible();
-  expect(screen.getByText(/用量报表采集：/)).toHaveTextContent('2026/11/14 08:00:00');
+  expect(screen.getByText(/用量报表采集：/)).toHaveTextContent('2026/11/14 16:00:00');
   expect(screen.getByRole('dialog',{name:'采集详情'}).innerHTML).not.toContain(path);
  }finally{view.unmount();client.clear();}
 });
@@ -465,7 +465,7 @@ it('distinguishes zero, partial and missing consumption without including unplac
  expect(screen.getByText(/已排除时间未知的记录/)).toBeVisible();
  expect(slider).toHaveAttribute('aria-valuemax','1');
  fireEvent.keyDown(slider,{key:'Home'});
- expect(slider).toHaveAttribute('aria-valuetext','2026-11-10 02:00 · $0.00');
+ expect(slider).toHaveAttribute('aria-valuetext','2026-11-10 10:00 · $0.00');
  fireEvent.change(screen.getByLabelText('搜索项目或目录'),{target:{value:'/zero'}});
  expect(screen.getAllByText('暂无可计算的占比')).toHaveLength(2);
 });
@@ -490,7 +490,7 @@ it('uses API wallet pricing, measured hours and known model shares only',async()
  expect(screen.getByRole('region',{name:'模型占比'})).toHaveTextContent('75.0%');
  expect(screen.getByRole('region',{name:'项目占比'})).not.toHaveTextContent('Missing');
  fireEvent.keyDown(slider,{key:'ArrowLeft'});
- expect(slider).toHaveAttribute('aria-valuetext','2026-11-10 01:00 · ¥3.00');
+ expect(slider).toHaveAttribute('aria-valuetext','2026-11-10 09:00 · ¥3.00');
  fireEvent.click(screen.getByRole('button',{name:/Token 总量/}));
  expect(screen.getByRole('slider')).toHaveAttribute('aria-valuemax','3');
  expect(screen.getByRole('region',{name:'项目占比'})).toHaveTextContent('Missing');

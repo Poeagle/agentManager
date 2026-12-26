@@ -1,3 +1,4 @@
+import {estimatedServerNow,useServerClockSample} from '../lib/display-clock';
 import { useMemo, useRef } from 'react';
 import { Clock3, Plus, X } from 'lucide-react';
 import {
@@ -83,15 +84,16 @@ export function ScheduleTiming({
   const weekly = kind === 'weekly';
   const value = scheduleValue(timing);
   const inputs = useRef<HTMLDivElement>(null);
+  const clock=useServerClockSample();
   const preview = useMemo(() => {
     if (error || (kind !== 'daily' && kind !== 'weekly')) return [];
-    let cursor = Date.now();
+    let cursor = estimatedServerNow(clock);
     return Array.from({ length: 3 }, () => {
       const next = nextScheduledAt(kind, value, timezone, cursor);
       cursor = Date.parse(next);
-      return formatScheduledDate(next, timezone);
+      return formatScheduledDate(next);
     });
-  }, [error, kind, value, timezone]);
+  }, [error, kind, value, timezone, clock]);
 
   function addTime() {
     change({ times: [...times, ''] });
@@ -300,7 +302,7 @@ export function ScheduleTiming({
       ) : (
         preview.length > 0 && (
           <div className="schedule-preview" aria-live="polite">
-            <span>接下来 3 次计划</span>
+            <span>接下来 3 次计划（北京时间）</span>
             {preview.map((date, i) => (
               <time key={i}>{date}</time>
             ))}

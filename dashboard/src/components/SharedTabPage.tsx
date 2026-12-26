@@ -1,3 +1,4 @@
+import {formatDisplayTimestamp, estimatedServerNow} from '../lib/display-clock';
 import { PageError } from './ErrorBoundary';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -61,7 +62,7 @@ function SharedConversation({ token }: { token: string }) {
     const deadline = expiresAt;
     let timer: ReturnType<typeof setTimeout>;
     function schedule() {
-      const remaining = deadline - Date.now();
+      const remaining = deadline - estimatedServerNow();
       if (remaining <= 0) setExpired(true);
       else timer = setTimeout(schedule, Math.min(remaining, 2_147_483_647));
     }
@@ -166,7 +167,7 @@ function SharedConversation({ token }: { token: string }) {
               {[data.project_name, data.agent, statuses[data.status], tabShareLabels[data.permission]].filter(Boolean).join(' · ')}
             </p>
             <time dateTime={new Date(data.expires_at).toISOString()} className="text-xs text-[var(--text-secondary)]">
-              到期 {new Date(data.expires_at).toLocaleString()}
+              到期 {formatDisplayTimestamp(data.expires_at)}
             </time>
           </header>
           <div className="session-chat-reading">

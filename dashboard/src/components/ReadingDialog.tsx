@@ -1,4 +1,4 @@
-import {formatDisplayTimestamp, useDisplayClock} from '../lib/display-clock';
+import {formatDisplayTimestamp} from '../lib/display-clock';
 import { useContext, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import {
   Search,
@@ -368,7 +368,6 @@ export function ReadingPalette({
   onFilter?:(value:string)=>void;
   coverage?:string;
 }) {
-  useDisplayClock();
   const globalSearch = useContext(WorkspaceSearch);
   const [filter, setFilter] = useState('全部'),
     [index, setIndex] = useState(0);

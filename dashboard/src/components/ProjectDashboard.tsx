@@ -1,3 +1,4 @@
+import {formatDisplayTimestamp, estimatedServerNow} from '../lib/display-clock';
 import { useWorkspaceSessionList } from '../lib/workspace-session-list';
 import { TableActionButton, TableActions } from './table/TableActions';
 import { Fragment, useState, useEffect, useMemo, useRef, useCallback } from 'react';
@@ -1218,7 +1219,7 @@ export function ProjectDashboard({ onOpenProject, onOpenSession, onOpenHarness, 
   const [openProject, setOpenProject] = useState<Project | null>(null);
   const closeOpenProject = useCallback(() => setOpenProject(null), []);
 
-  const [lastRefreshed, setLastRefreshed] = useState<Date>(new Date());
+  const [lastRefreshed, setLastRefreshed] = useState(estimatedServerNow);
   const [refreshing, setRefreshing] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const deleteProjectMutation = useMutation({
@@ -1251,7 +1252,7 @@ export function ProjectDashboard({ onOpenProject, onOpenSession, onOpenHarness, 
                     queryClient.invalidateQueries({ queryKey: ['project-sessions'] }),
                     queryClient.invalidateQueries({ queryKey: ['git-status'] }),
                   ]).finally(() => {
-                    setLastRefreshed(new Date());
+                    setLastRefreshed(estimatedServerNow());
                     setRefreshing(false);
                   });
                 }}
@@ -1261,7 +1262,7 @@ export function ProjectDashboard({ onOpenProject, onOpenSession, onOpenHarness, 
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
                 <span style={{ color: 'var(--text-tertiary)' }}>
-                  {lastRefreshed.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  {formatDisplayTimestamp(lastRefreshed).slice(11,16)}
                 </span>
               </button>
             </div>

@@ -57,7 +57,7 @@ test('period allocations remain coherent across dimensions, expansion and search
  const details=page.getByRole('dialog',{name:'采集详情'});
  await expect(details).toBeVisible();
  expect(await details.innerHTML()).not.toContain('/fixture/usage-csv/account');
- await expect(page.getByText('用量报表采集：2026/11/14 08:00:00')).toBeVisible();
+ await expect(page.getByText('用量报表采集：2026/11/14 16:00:00')).toBeVisible();
  await details.getByRole('button',{name:'关闭采集详情'}).click();
  await expect(project().locator('td').nth(9)).toHaveText('0.40 | 0.3 (1.33)');await page.getByLabel('统计维度').selectOption('week');await expect(project().locator('td').nth(9)).toHaveText('4.00 | 2 (2)');
  await page.getByLabel('搜索项目或目录').fill('A');await expect(project().locator('td').nth(9)).toHaveText('4.00 | 2 (2)');await expect(project().locator('td').nth(10)).toHaveText('50.0%');await page.getByRole('button',{name:'展开 A 模型'}).click();await expect(page.getByRole('row').filter({has:page.getByText('fixture-model',{exact:true})}).locator('td').nth(9)).toHaveText('4.00 | 2 (2)');
@@ -348,7 +348,7 @@ test('analyzes a shared API wallet with sparse periods and switches to Token whe
  await expect(page.getByRole('button',{name:/Token 总量/})).toHaveAttribute('aria-pressed','true');
  await expect(page.locator('.ci-metrics button')).toHaveCount(1);
  await expect(page.getByRole('button',{name:'清除选区'})).toHaveCount(0);
- await expect(page.getByRole('slider')).toHaveAttribute('aria-valuetext','2026-11-30 08:00 · 60K');
+ await expect(page.getByRole('slider')).toHaveAttribute('aria-valuetext','2026-11-30 16:00 · 60K');
 });
 
 test('keeps title, totals, pagination and close together in both ranking dialogs',async({page},info)=>{

@@ -90,7 +90,7 @@ export function ScheduledTasksPanel({
     { key: 'schedule', title: '执行计划', value: (task) => `${scheduleDescription(task)} ${task.timezone}` },
     { key: 'target', title: '目标 agent', value: (task) => task.target_type === 'existing' ? tabNames.get(task.target_session_id ?? '') ?? '现有 agent' : `新建 ${task.new_mode === 'terminal' ? 'Terminal' : 'Session'}` },
     { key: 'state', title: '状态', value: scheduledTaskStatus },
-    { key: 'next', title: '下次执行', value: (task) => task.next_run_at, kind: 'date', format: (value) => formatScheduledDate(value == null ? null : String(value), Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC') },
+    { key: 'next', title: '下次执行（北京时间）', value: (task) => task.next_run_at, kind: 'date', format: (value) => formatScheduledDate(value == null ? null : String(value)) },
   ]);
   return (
     <div className="h-full overflow-y-auto" style={{ background: 'var(--bg-primary)', color: 'var(--text-primary)' }}>
@@ -156,7 +156,7 @@ export function ScheduledTasksPanel({
 
                       </td>
                       <td ><time className="whitespace-nowrap font-mono text-[11px] tabular-nums" style={{ color: task.enabled ? 'var(--accent)' : 'var(--text-muted)' }}>
-                            {formatScheduledDate(task.next_run_at, task.timezone)}
+                            {formatScheduledDate(task.next_run_at)}
                       </time></td>
                       <td ><TableActions>
                         <TableActionButton onClick={() => void manual.runNow(task)} disabled={manual.submitting.has(task.id) || stopped}  title={stopped ? '请先重新启用任务' : '立即执行'} style={{ color: 'var(--accent)' }}>

@@ -1,3 +1,4 @@
+import {formatDisplayTimestamp} from '../lib/display-clock';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, Moon, RotateCcw } from 'lucide-react';
@@ -87,14 +88,14 @@ export function KnowledgeDreams({scope,projectId,userId}:{scope:KnowledgeScope;p
   });
   if (query.error) return <p role="alert">{query.error.message}</p>;
   if (!data) return <p role="status">正在读取梦境…</p>;
-  const time = (v:string)=>new Date(v).toLocaleString('zh-CN',{timeZone:data.timezone,hour12:false,month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
+  const time = (v:string)=>formatDisplayTimestamp(v).slice(5,16);
   const busy = mutation.isPending;
   const send = mutation.mutate;
   return <div className="w-full min-w-0 space-y-3 text-xs">
     <section className="space-y-3 rounded-lg border border-[var(--border)] bg-[var(--bg-primary)] p-3 sm:p-4">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="flex items-center gap-1.5 text-sm font-semibold"><Moon size={16}/>梦境</h3>
-        <span className={'flex-1 '+muted}>{data.next?'下次 '+time(data.next):'自动整理已关闭'} · {data.timezone}</span>
+        <span className={'flex-1 '+muted}>{data.next?'下次（北京时间）'+time(data.next):'自动整理已关闭'} · 配置时区 {data.timezone}</span>
         <button className={primary} disabled={busy} onClick={()=>send({action:'run'})}>
           {busy && mutation.variables.action==='run'?'整理中…':'立即整理'}</button>
       </div>

@@ -1,7 +1,7 @@
 import {useQueries, useQuery, type UseQueryResult} from '@tanstack/react-query';
 import {api, type AgentQuotaResponse, type CodexEngineBalance, type CodexEnvironment, type GrokAllowanceResponse} from '../lib/api';
 import type {AgentDescriptor} from '../lib/agents';
-import {formatDisplayTimestamp, useDisplayClock} from '../lib/display-clock';
+import {formatDisplayTimestamp, estimatedServerNow} from '../lib/display-clock';
 import {quotaColor} from '../lib/quota-color';
 import {formatQuotaResetTime, weeklyQuotaOptions, weeklyQuotaTitle} from './AgentQuotaIndicator';
 import {CodexAccountInsights} from './CodexAccountInsights';
@@ -38,7 +38,6 @@ export function codexProviderPlan(provider: CodexEnvironment, quota?: AgentQuota
 }
 
 export function AccountQuotaTime({checkedAt}: {checkedAt?:string|null}) {
-  useDisplayClock();
   if (!checkedAt || !Number.isFinite(Date.parse(checkedAt))) return null;
   const timestamp = formatDisplayTimestamp(checkedAt);
   return <time className="whitespace-nowrap text-[var(--text-secondary)]" dateTime={checkedAt}
@@ -95,7 +94,7 @@ function GrokAllowancePage({provider, providers, isAdmin}: {
   const value = (query: UseQueryResult<GrokAllowanceResponse>) => {
     const allowance = query.data?.allowance;
     if (!allowance) return query.isPending ? '读取中…' : '暂不可用';
-    const stale = query.isError || allowance.resetsAt * 1000 <= Date.now();
+    const stale = query.isError || allowance.resetsAt * 1000 <= estimatedServerNow();
     return allowance.remainingPercent + '%' + (stale ? ' · 已过期' : '');
   };
   if (!isAdmin) return <p role="status">{selected.map(entry => entry.name).join('、')} · 每周剩余 {value(queries[0])}</p>;
@@ -104,7 +103,6 @@ function GrokAllowancePage({provider, providers, isAdmin}: {
 }
 
 export function useCodexProviderStatuses(isAdmin: boolean, engineIds?: ReadonlySet<string>) {
-  useDisplayClock();
   const query = useQuery({
     queryKey: ['codex-environments'],
     queryFn: api.codexEnvironments.list,
@@ -144,7 +142,7 @@ export function useCodexProviderStatuses(isAdmin: boolean, engineIds?: ReadonlyS
 export function grokStatus(name: string, query?: UseQueryResult<GrokAllowanceResponse>) {
   const allowance = query?.data?.allowance;
   if (!allowance) return {title: name + (query?.isPending ? ' · 正在读取每周额度' : ' · 每周额度暂不可用')};
-  const stale = query?.isError || allowance.resetsAt * 1000 <= Date.now();
+  const stale = query?.isError || allowance.resetsAt * 1000 <= estimatedServerNow();
   return {
     value: allowance.remainingPercent + '%',
     color: quotaColor(allowance.remainingPercent),

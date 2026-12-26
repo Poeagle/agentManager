@@ -1,4 +1,4 @@
-import {formatDisplayTimestamp, useDisplayClock} from '../lib/display-clock';
+import {formatDisplayTimestamp} from '../lib/display-clock';
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type ScheduleNotice, type ScheduledTaskRun, type ScheduledTask } from '../lib/api';
@@ -183,7 +183,6 @@ const labels: Record<string, string> = {
   sending: '发送中',
 };
 export function DeliveryDetails({ run, manage = true }: { run: ScheduledTaskRun; manage?: boolean }) {
-  useDisplayClock();
   const client = useQueryClient();
   const retry = useMutation({
     mutationFn: (id: string) => api.scheduledTasks.retryDelivery(run.task_id, id),

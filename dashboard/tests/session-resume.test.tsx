@@ -1,3 +1,4 @@
+import {calibrateServerClock,resetServerClock} from '../src/lib/display-clock';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -43,7 +44,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(api.sessions.resume).mockResolvedValue({ ok: true, session: resumed });
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {resetServerClock();vi.useRealTimers();});
 
 describe('manual session resume feedback', () => {
   it('shows starting immediately and prevents duplicate launches through terminal readiness', async () => {
@@ -158,7 +159,9 @@ describe('manual session resume feedback', () => {
 
   it('shows elapsed time and a slow-connection message without inventing percentage progress', () => {
     vi.useFakeTimers();
-    render(<SessionResumeFeedback state={{ phase: 'connecting', startedAt: Date.now() }} />);
+    const startedAt=Date.now()-112000;
+    calibrateServerClock(startedAt,0);
+    render(<SessionResumeFeedback state={{ phase: 'connecting', startedAt }} onDismiss={vi.fn()} />);
     expect(screen.getByRole('status')).toHaveTextContent('connecting terminal');
     expect(screen.getByText('0s')).toBeInTheDocument();
     act(() => { vi.advanceTimersByTime(15000); });
