@@ -1005,7 +1005,11 @@ test.describe('mobile workspace', () => {
     });
     await page.route(url => url.pathname === '/api/auth/me/daily-usage', route => route.fulfill({json:{
       usage:{requests:22,complete:true,tokens:{total_tokens:447300000},costs:[{amount:229.95,unit:'USD',complete:true}]},
-      estimated_quota_percent:10.61,
+      estimated_quota_percent:null,
+      quota_by_engine:[
+        {environment_id:'native',name:'测试账号',estimated_quota_percent:10.61},
+        {environment_id:'account:other',name:'备用账号',estimated_quota_percent:null},
+      ],
     }}));
     await page.context().clearCookies();
     await page.goto('/');
@@ -1102,9 +1106,10 @@ test.describe('mobile workspace', () => {
         await expect(field).toBeInViewport({ratio:1});
         expect(await field.evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
       }
+      await expect(header.locator('.workspace-mobile-bar')).not.toContainText(/测试账号|备用账号|今日/);
+      await header.screenshot({path:info.outputPath('phone-usage-'+width+'.png')});
       expect((await remaining.boundingBox())!.x).toBeLessThan((await amount.boundingBox())!.x);
       expect((await tokens.boundingBox())!.y).toBeLessThan((await amount.boundingBox())!.y);
-      await header.screenshot({path:info.outputPath('phone-usage-'+width+'.png')});
       expect(await header.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
     }
     // Mobile Safari can pan its visual viewport independently of layout when editing.

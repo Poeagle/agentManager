@@ -61,14 +61,15 @@ function ClaudeAccount({session, id}: {session:Session; id:string}) {
 
 function SessionAccountStatus({session, status, children}: {session:Session; status?:AccountStatus; children?:React.ReactNode}) {
   const host = useContext(PhoneAccountHost);
-  const name = session.agent_account_label || status?.name;
   if (host) {
     const amount = status?.value?.replace(/^余额 /, '');
-    return createPortal(<div aria-label="当前会话账号" title={status?.title ?? name}>
-      <span className="truncate">{name || '账号未知'}</span>
-      {amount && <span className="truncate" style={{color:status?.color}}>{amount}</span>}
-    </div>, host);
+    if (!amount || amount === '订阅') return null;
+    return createPortal(
+      <span className="truncate" aria-label={`当前会话剩余额度或余额 ${amount}`} style={{color:status?.color}}>
+        {amount === '暂不可用' ? '—' : amount}
+      </span>, host);
   }
+  const name = session.agent_account_label || status?.name;
   if (!name) return null;
   return <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 text-[11px] tabular-nums"
     title={status?.title ?? name}>

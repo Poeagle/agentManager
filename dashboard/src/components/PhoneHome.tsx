@@ -77,12 +77,14 @@ export function PhoneDailyUsage({ userId }: { userId: string }) {
   const tokens = usage?.tokens?.total_tokens ?? (usage?.requests === 0 ? 0 : null);
   const costs = compactUsageCosts(usage?.costs?.length ? usage.costs : usage?.cost ? [usage.cost] : []);
   const cost = costs.map(item => formatEstimatedTokenCost(item.amount, item.unit, !item.complete || !usage?.complete)).join(' / ');
-  const percent = dailyQuotaText(data?.estimated_quota_percent,data?.quota_by_engine) ?? '—';
+  const percent = data?.quota_by_engine?.length
+    ? data.quota_by_engine.map(account => dailyQuotaText(account.estimated_quota_percent)).filter(Boolean).join(' · ')
+    : dailyQuotaText(data?.estimated_quota_percent);
   return (
-    <div className="phone-daily" data-multiple={!!data?.quota_by_engine?.length} role="group" aria-label="当前用户今日用量"
+    <div className="phone-daily" role="group" aria-label="当前用户今日用量"
       title={isError ? '今日用量读取失败' : '本人今日 Token、预估金额和预计消耗的周额度'}>
-      <div>今日 <span>{tokens == null || tokens < 0 ? '—' : compactTokens.format(tokens)}</span></div>
-      <div>{cost || '—'} | {percent}</div>
+      <div><span>{tokens == null || tokens < 0 ? '—' : compactTokens.format(tokens)}</span></div>
+      <div>{cost || '—'} | {percent || '—'}</div>
     </div>
   );
 }

@@ -117,6 +117,7 @@ it('keeps personal totals separate on a phone and leaves missing estimates unkno
   const view = render(show('first'));
   try {
     await screen.findByText('447.3M');
+    expect(screen.getByRole('group',{name:'当前用户今日用量'})).not.toHaveTextContent('今日');
     expect(screen.getByText('229.95 | 10.61%')).toBeVisible();
     view.rerender(show('second'));
     expect(screen.queryByText('447.3M')).toBeNull();
@@ -140,10 +141,12 @@ it('keeps quota shares separate when two subscriptions contribute to the same pe
  const view=render(<QueryClientProvider client={client}><DailyUserUsageLabel userId="fixture"/><PhoneDailyUsage userId="fixture"/></QueryClientProvider>);
  try{
   await screen.findAllByText(/First 31.25%/);
-  for(const item of screen.getAllByRole('group',{name:'当前用户今日用量'})){
-   expect(item).toHaveTextContent('First 31.25%');
-   expect(item).toHaveTextContent('Second 0.00%');
-   expect(item).toHaveTextContent('Third —');
-  }
+  const desktop = view.container.querySelector('.conversation-daily-usage');
+  expect(desktop).toHaveTextContent('First 31.25%');
+  expect(desktop).toHaveTextContent('Second 0.00%');
+  expect(desktop).toHaveTextContent('Third —');
+  const phone = view.container.querySelector('.phone-daily');
+  expect(phone).toHaveTextContent(/809.42 \| 31.25% · 0.00%$/);
+  expect(phone).not.toHaveTextContent(/First|Second|Third|今日/);
  }finally{view.unmount();client.clear();}
 });

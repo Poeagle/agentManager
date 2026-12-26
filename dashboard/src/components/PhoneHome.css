@@ -214,7 +214,8 @@
 }
 .phone-daily {
   flex: 0 0 auto;
-  padding-inline: 8px 4px;
+  max-width: 50%;
+  padding-inline: 6px 4px;
   border-inline-start: 1px solid var(--border);
   font-size: 12px;
   line-height: 18px;
@@ -223,10 +224,9 @@
   white-space: nowrap;
   color: var(--text-secondary);
 }
-.phone-daily[data-multiple="true"] {
-  max-width: 50%;
-  white-space: normal;
-  overflow-wrap: anywhere;
+.phone-daily > div {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .phone-daily span {
   font-size: 13px;
@@ -235,9 +235,6 @@
 }
 .phone-account span {
   display: block;
-}
-.phone-account span + span {
-  color: var(--text-secondary);
 }
 .manager-overlay[data-handset='true'] {
   inset: var(--phone-top, 0px) 0 auto;

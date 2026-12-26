@@ -342,13 +342,12 @@ it('keeps the phone account read-only, including zero balance, and removes the a
   const ui=(name:string)=><PhoneAccountHost.Provider value={host}>{claudeHeader(name)}</PhoneAccountHost.Provider>;
   const view=render(ui('team'));
   await waitFor(()=>expect(host).toHaveTextContent('0.00'));
-  expect(host).toHaveTextContent('team');
+  expect(host).not.toHaveTextContent('team');
   expect(host.querySelector('button,select,time')).toBeNull();
   act(()=>{client.setQueryData(['rbac-me'],{permissions:{}})});
   await waitFor(()=>expect(host).not.toHaveTextContent('0.00'));
   view.rerender(ui('other'));
-  expect(host).toHaveTextContent('other');
-  expect(host).not.toHaveTextContent('team');
+  expect(host).toBeEmptyDOMElement();
   view.unmount();
   expect(host).toBeEmptyDOMElement();
 });
