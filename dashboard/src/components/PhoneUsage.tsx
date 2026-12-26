@@ -1,4 +1,4 @@
-import {recordedCachePercent,totalInputTokens} from '../lib/session-metadata';
+import { recordedCachePercent } from '../lib/session-metadata';
 import { Fragment, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type ConversationCostEstimate, type ConversationInterval, type DailyUsageGroup } from '../lib/api';
@@ -36,19 +36,16 @@ export function PhoneDailyUsage({userId}:{userId:string}) {
   const amount = amountText(data?.usage);
   const counters=data?.usage.tokens;
   const cache=data?.usage.reasons?.includes('counter_mismatch') ? null : recordedCachePercent(counters);
-  const input=totalInputTokens(counters);
-  const output=counters?.output_tokens;
   const sum=tokens(total(data?.usage));
-  const hit=cache==null?'—':Math.round(cache)+'%';
+  const hit = cache == null ? null : Math.round(cache) + '%';
   const shares = (data?.quota_by_engine?.length
     ? data.quota_by_engine.map(account=>account.estimated_quota_percent)
     : [data?.estimated_quota_percent]).filter((n): n is number => dailyQuotaText(n) != null);
   return <div className="phone-daily" role="group" aria-label="当前用户今日用量">
     <button type="button" aria-label="查看我的今日项目排名" aria-haspopup="dialog" aria-expanded={open}
       title={isError ? '今日用量读取失败' : '本人今日 Token、预估金额和预计消耗的周额度'} onClick={()=>setOpen(true)}>
-      <strong className="phone-token-counts" aria-label={`总量 ${sum}，输入 ${tokens(input)}，缓存率 ${hit}，输出 ${tokens(output)}`}>
-        <bdi>{sum}</bdi>{input!=null && <bdi> | {tokens(input)} ({hit})</bdi>}
-        {input!=null && output!=null && <bdi> | {tokens(output)}</bdi>}
+      <strong className="phone-token-counts" aria-label={`总量 ${sum}，缓存率 ${hit ?? '—'}`}>
+        {hit == null ? sum : `${sum} (${hit})`}
       </strong>
       <span>{amount && amount !== '—' ? <b>{amount}</b> : '—'} | {shares.length ? shares.map((n,i)=>
         <Fragment key={i}>{i>0 && ' · '}<em style={{color:usedColor(n)}}>{dailyQuotaText(n)}</em></Fragment>) : '—'}</span>

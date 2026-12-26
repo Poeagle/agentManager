@@ -1167,11 +1167,10 @@ test.describe('mobile workspace', () => {
       const daily = header.getByRole('group',{name:'当前用户今日用量'});
       const remaining = page.locator('.session-chat-composer:visible').getByText('59%',{exact:true});
       await expect(header).not.toContainText('59%');
-      const tokens = daily.getByText('447.3M',{exact:true});
-      const counts=daily.locator('.phone-token-counts');
-      await expect(counts).toHaveText('447.3M | 421.4M (92%) | 25.9M');
-      await expect(counts.locator('bdi').nth(1)).toBeInViewport({ratio:1});
-      if(width===390)await expect(counts.locator('bdi').last()).toBeInViewport({ratio:1});
+      const tokens = daily.locator('.phone-token-counts');
+      await expect(tokens).toHaveText('447.3M (92%)');
+      await expect(tokens).toHaveCSS('font-size', '12px');
+      expect((await daily.boundingBox())!.width).toBeLessThan(width * 0.4);
       const amount = daily.getByText('229.95',{exact:true});
       await expect(amount).toHaveCSS('font-weight','700');
       await expect(daily.getByText('10.61%')).toBeInViewport({ratio:1});
