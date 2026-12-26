@@ -96,7 +96,7 @@ Dashboard 一键永久关闭 agent 时，服务端在受理请求时删除其目
 
 用户请求或用户配置的定时任务决定查询范围、处理动作和交付要求。`feedback.list` 默认按创建时间筛选，传 `time_field: "updated_at"` 可按最近变更时间筛选并分页。`feedback.read` 读取正文与版本，`feedback.record` 可补充复验证据。用户授权清理时，使用本人记录的当前版本调用 `feedback.delete`。参见[反馈操作](../server/src/data/agent-skills/agent-docs/references/agent-feedback.md)。
 
-`GET /api/sessions/:id/feedback` 是会话创建者的浏览器入口。返回当前原生会话的近期卡片摘要。带 `record_id` 时读取一张卡的正文。卡片通过现有实时连接接收变更信号，正文在点开详情时加载。MCP 继续使用 `feedback`。
+`GET /api/sessions/:id/feedback` 是会话创建者的浏览器入口。目录标记为 `transport:user`，通用调用返回 422。agent 经授权整理反馈时用独立的 `feedback` 工具。返回当前原生会话的近期卡片摘要。带 `record_id` 时读取一张卡的正文。卡片通过现有实时连接接收变更信号，正文在点开详情时加载。MCP 继续使用 `feedback`。
 
 
 ## 按人分享个人会话

@@ -16,6 +16,8 @@
 
 ## 新增和更新
 
+会话里的反馈卡片 `GET /api/sessions/:id/feedback` 仅供浏览器使用。获准查看记录时用 `feedback.list` 或 `feedback.read`。
+
 直接调用 `feedback` 的 `record` 动作。提交线索只填以下三个字段。完整记录的 `entry` 与这三个顶层字段互斥。创建完整记录提供 `request_id`，按已有记录 ID 修改提供 `record_id` 和 `base_revision`。
 
 ```json

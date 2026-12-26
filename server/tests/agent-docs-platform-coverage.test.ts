@@ -925,6 +925,21 @@ it('discovers dream scheduling and enforces project and feature permissions',asy
   expect((await app.inject({method:'POST',url,query,payload,headers})).statusCode).toBe(403);
 });
 
+it('keeps session feedback cards browser-only and exposes the dedicated feedback tool',async()=>{
+  const endpoint_id='GET /api/sessions/:id/feedback';
+  const headers={authorization:'Bearer '+memberToken};
+  const url='/api/agent-docs/apis';
+  const selector={resource:'session',operation:'feedback'};
+  const {endpoint}= (await app.inject({url,query:{endpoint_id},headers})).json();
+  expect(endpoint).toMatchObject({transport:'user',access:'user'});
+  expect(endpoint).not.toHaveProperty('invoke');
+  expect((await app.inject({url,query:selector,headers})).json().endpoints).toEqual([endpoint]);
+  for (const target of [{endpoint_id},selector])
+    expect((await invocation({...target,path_params:{id:'tab'}})).statusCode).toBe(422);
+  const feedback=await app.inject({url:'/api/agent-docs/feedback',headers});
+  expect(feedback.statusCode).toBe(200);
+});
+
 it('discovers the browser-only Grok model preview', async () => {
   const endpoint_id = 'POST /api/agent-management/:agentId/grok-subscription/models';
   const headers = {authorization:'Bearer ' + memberToken};

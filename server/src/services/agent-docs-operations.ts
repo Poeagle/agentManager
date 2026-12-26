@@ -126,6 +126,7 @@ const entries = [
     ['GET /api/sessions/:id/context-breakdown', 'session.context', '查看对话上下文用量明细'],
     ['DELETE /api/sessions/:id/queue/:client', 'session.dequeue', '取消指定的排队消息'],
     ['POST /api/sessions/:id/streaming/enable', 'session.enable_streaming', '为对话启用流式客户端'],
+    ['GET /api/sessions/:id/feedback', null, '网页查看当前会话反馈卡片', 'Browser only. For authorized agent review use feedback.list or feedback.read.', 'user'],
     ['GET /api/sessions/:id/conversation/archive', 'conversation.archive', '连续对话，向上翻阅新开和简要压缩前的历史消息、归档回答用量、耗时、上下文 Token、上下文窗口占用率、本段用量明细、缓存率和分项金额',
       'Browser owner only. Query: expected_native_id, before? from the previous response. Returns public rows in chronological order, before (null at start), state (ready, pending or failed). Final rows may include statistics.conclusion with the recorded tokens, cost, requests and tool_calls for that answer. Compact rows may include before_window and after_window (context limits in tokens). Boundary rows (new, brief, compact or switch) may include duration_ms and usage (before_tokens, after_tokens, total_tokens, tokens, requests, tool_calls, costs[].breakdown, complete, estimated_quota_percent). Agents use history.search and history.read for their own archive.', 'user'],
     ['POST /api/sessions/:id/conversation/retry/cancel', 'conversation.cancel_retry', '取消当前会话待执行的重试'],
