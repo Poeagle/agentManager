@@ -835,7 +835,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   return (
     <WorkspaceSearch.Provider value={searchWorkspace}><PhoneAccountHost.Provider value={phoneAccountHost}><div data-home={homeVisible} data-handset={handset} className="workspace-root h-dvh flex flex-col" style={{ background: 'var(--bg-primary)' }}>
       {handset && <PhoneHome userId={authUser.id} openNotification={openNotification} visible={homeVisible} page={phonePage} navigate={navigatePhone}
-        projects={phoneProjects} sessions={sessions} channels={canReadChannels?channelTabs.data?.tabs:undefined} channelLoading={canReadChannels&&channelTabs.isPending} channelError={channelTabs.isError}
+        createAgent={setCreateSessionProjectId} projects={phoneProjects} sessions={sessions} channels={canReadChannels?channelTabs.data?.tabs:undefined} channelLoading={canReadChannels&&channelTabs.isPending} channelError={channelTabs.isError}
         noticeHost={canReadNotices && !homeVisible ? phoneNoticeHost : null}
         activeSessionId={channelsView ? activeChannelConversation?.session_id : phoneSessionId}
         retryNotices={notifications.isError ? () => void notifications.refetch() : undefined}
@@ -1398,10 +1398,12 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
         {createSessionProject && <ProjectSessionCreateDialog
           key={createSessionProject.id}
           project={createSessionProject}
+          phone={handset ? {userId:authUser.id,sessions} : undefined}
           title="新建 agent"
           harnessUrl={harnessUrl}
           onClose={() => setCreateSessionProjectId(null)}
           onSessionCreated={(session) => {
+            if(handset)setConversationTarget(null);
             activateProject(createSessionProject.id);
             setProjectExpanded(createSessionProject.id, true);
             setFocusSessionId(session.id);

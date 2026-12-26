@@ -1,3 +1,4 @@
+import {projectOpenModes} from './project-open-modes';
 import { estimatedServerNow, formatDisplayTimestamp } from '../lib/display-clock';
 import { useBeijingDay } from '../lib/use-daily-user-usage';
 import { isLiveSessionStatus } from '../lib/project-session-state';
@@ -9,7 +10,7 @@ import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } f
 import { queueProjectAgentDeletion, readNavigation } from '../lib/workspace-session-list';
 import { createPortal } from 'react-dom';
 import { Dialog } from './Dialog';
-import { Activity, Megaphone, Triangle, Bot, Radio, Search, UserRound, X } from 'lucide-react';
+import { Activity, Plus, Megaphone, Triangle, Bot, Radio, Search, UserRound, X } from 'lucide-react';
 import { api, type Project, type Session } from '../lib/api';
 import { agentNativeId } from '../lib/agents';
 import { cacheSessionRuntimes } from '../lib/session-runtime-cache';
@@ -59,6 +60,7 @@ type Props = {
   loading: boolean;
   error: boolean;
   projectPicker?: (projects: Project[]) => React.ReactNode;
+  createAgent?: (projectId:string)=>void;
   openSession: (session: Session) => void;
   openChannel: (id: string, chat?: string, note?: Notification) => void;
   search: () => void;
@@ -136,6 +138,7 @@ export function PhoneHome({
   loading,
   error,
   projectPicker,
+  createAgent,
   openSession,
   openChannel,
   search,
@@ -169,14 +172,18 @@ export function PhoneHome({
     const saved = state?.['project:' + project.id] as
       | {
           terminalInstances?: { id: string; label?: string; customLabel?: string }[];
+          terminalLabels?: Record<string,string>;
           hiddenSessionIds?: string[];
         }
       | undefined;
     if (Array.isArray(saved?.hiddenSessionIds)) for (const id of saved.hiddenSessionIds) hidden.add(id);
+    for(const [id,label] of Object.entries(saved?.terminalLabels??{})){
+      if(typeof label==='string' && label.trim())names.set(id,label);
+    }
     if (!Array.isArray(saved?.terminalInstances)) continue;
     for (const tab of saved.terminalInstances) {
       if (!tab?.id || hidden.has(tab.id)) continue;
-      const label = tab.customLabel || tab.label || '';
+      const label = tab.customLabel || names.get(tab.id) || tab.label || '';
       names.set(tab.id, label);
     }
   }
@@ -358,7 +365,7 @@ export function PhoneHome({
             {shown.map(({ project, items }) => {
               const open = !!term || expanded.has(project.id);
               return (
-                <li key={project.id}>
+                <li key={project.id} className="phone-project">
                   <button
                     className="phone-group"
                     aria-label={project.name}
@@ -378,6 +385,9 @@ export function PhoneHome({
                     <strong>{project.name}</strong>
                     <span>{items.length || ''}</span>
                   </button>
+                  {createAgent && projectOpenModes(project).some(option=>option.mode==='session') &&
+                    <button type="button" className="phone-create-agent" aria-label={`在 ${project.name} 新建 agent`}
+                      aria-haspopup="dialog" onClick={()=>createAgent(project.id)}><Plus size={20} aria-hidden/></button>}
                   {open && <ul aria-label={project.name + '的 agent'}>{items.map(row=>renderRow(row))}</ul>}
                 </li>
               );

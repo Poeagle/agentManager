@@ -459,7 +459,7 @@ export const api = {
     nativeChildren: (id: string, signal?: AbortSignal) => fetchJSON<{children: NativeAgentChild[]}>(`/sessions/${encodeURIComponent(id)}/native-children`, {signal}),
     nativeChildReplies: (id: string, childId: string, signal?: AbortSignal) => fetchJSON<{replies: string[]}>(`/sessions/${encodeURIComponent(id)}/native-children?child_id=${encodeURIComponent(childId)}`, {signal}),
     ignoreQuestions:(id:string,questionIds:string[],ignored=true)=>fetchJSON<{ok:boolean;ignored_question_ids:string[]}>(`/sessions/${encodeURIComponent(id)}/questions/ignore`,{method:'POST',body:JSON.stringify({question_ids:questionIds,ignored})}),
-    create: (data: { project_path: string; allow_private_knowledge?: boolean; task?: string; mode?: 'session' | 'terminal'; project_id?: string; cli_type?: string;environment_id?:string;client_id?:string;background_start?:boolean }) =>
+    create: (data: { project_path: string; tab_name?:string; launch_preference?:{model_id:string}; allow_private_knowledge?: boolean; task?: string; mode?: 'session' | 'terminal'; project_id?: string; cli_type?: string;environment_id?:string;client_id?:string;background_start?:boolean }) =>
       fetchJSON<{ ok: boolean; session: Session }>('/sessions', {
         method: 'POST',
         body: JSON.stringify(data),

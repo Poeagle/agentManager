@@ -118,3 +118,38 @@ describe('shared project creation dialog', () => {
     } finally {view.unmount();client.clear();}
   });
 });
+
+it.each(['codex','claude'])('uses the chosen phone name, account and model for %s without sending a prompt',async cli=>{
+ const user=userEvent.setup();
+ const client=new QueryClient();
+ const p={...project,tool_access:{can_session:true,can_terminal:true,session_clients:[cli]}};
+ const env=(id:string)=>({id,name:id,kind:'account' as const,enabled:true,allowed_user_ids:null,can_control:true});
+ const options={current:'a',environments:[env('a'),env('b')]};
+ if(cli==='claude')vi.spyOn(api.claudeEnvironments,'list').mockResolvedValueOnce(options);
+ else vi.mocked(api.codexEnvironments.list).mockResolvedValueOnce(options);
+ const models=(id:string)=>[{model:'model-'+id,name:'Model '+id,efforts:[{value:'high',description:''}]}];
+ const read=vi.spyOn(api.codexEnvironments,'scheduledModels').mockImplementation(async(_,id)=>({models:models(id)}));
+ const providers=vi.spyOn(api.codexEnvironments,'sessionModels').mockImplementation(async(_,id)=>({
+   models:models(id),state:'ready',checked_at:null,default_model:null,
+ }));
+ const phone={userId:'me',sessions:[{...created,created_by_user_id:'me',cli_type:cli}]};
+ const view=render(<QueryClientProvider client={client}><ProjectSessionCreateDialog project={p} phone={phone} onSessionCreated={vi.fn()} onClose={vi.fn()}/></QueryClientProvider>);
+ try{
+   expect(screen.queryByRole('option',{name:'Terminal'})).toBeNull();
+   await user.type(screen.getByLabelText('agent 名称'),'  日志核查  ');
+   const model=await screen.findByRole('combobox',{name:'模型'});
+   await screen.findByRole('option',{name:/model-a/i});
+   await user.selectOptions(model,'model-a');
+   await user.selectOptions(screen.getByRole('combobox',{name:/新 agent Codex 环境|新会话 Claude Provider/}),'b');
+   await screen.findByRole('option',{name:/model-b/i});
+   expect(screen.queryByRole('option',{name:/model-a/i})).toBeNull();
+   expect(screen.getByRole('combobox',{name:'模型'})).toHaveValue('');
+   await user.selectOptions(screen.getByRole('combobox',{name:'模型'}),'model-b');
+   await user.click(screen.getByRole('button',{name:'新建 agent'}));
+   await waitFor(()=>expect(api.sessions.create).toHaveBeenCalledTimes(1));
+   const body=vi.mocked(api.sessions.create).mock.calls[0][0];
+   expect(body).toMatchObject({tab_name:'日志核查',project_id:p.id,mode:'session',cli_type:cli,
+     environment_id:'b',launch_preference:{model_id:'model-b'},background_start:true});
+   expect(body).not.toHaveProperty('task');
+ }finally{view.unmount();client.clear();read.mockRestore();providers.mockRestore();}
+});

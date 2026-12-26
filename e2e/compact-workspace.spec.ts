@@ -1000,7 +1000,7 @@ test.describe('mobile workspace', () => {
       for (const session of body.sessions) {
         if (session.id === projectTabs[0].projectId+'-2') session.my_access_level='write';
         if (session.id === projectTabs[0].projectId+'-0') session.agent_account_label='测试账号';
-        if(session.status==='running' && projectTabs.some(tab=>tab.projectId===session.project_id)){
+        if(session.status==='running' && /-[0-2]$/.test(session.id) && projectTabs.some(tab=>tab.projectId===session.project_id)){
           const index=Number(session.id.slice(-1));
           session.agent_runtime={state:index===1?'running':'idle',
             last_activity_at:new Date(Date.now()-index*45_000).toISOString(),observed_at:new Date().toISOString()};
@@ -1440,5 +1440,44 @@ test.describe('mobile workspace', () => {
       await expect(target).toHaveCount(0);
       await expect(children.getByRole('button')).toHaveCount(2);
     } finally { await swipe.detach(); }
+    const add=messages.getByRole('button',{name:'在 研发工作台 新建 agent'});
+    await expect(add).toBeInViewport();
+    await page.route('**/api/scheduled-tasks/codex-models?*',route=>route.fulfill({json:{models:[{model:'sample-high'}]}}));
+    await add.tap();
+    const create=page.getByRole('dialog',{name:'新建 agent · 研发工作台'});
+    await expect(create).toBeVisible();
+    await expect(group).toHaveAttribute('aria-expanded','true');
+    await create.getByLabel('类型').selectOption('codex');
+    await create.getByLabel('agent 名称').fill('本周计划');
+    await create.getByLabel('模型').selectOption('sample-high');
+    const confirm=create.getByRole('button',{name:'新建 agent',exact:true});
+    await expect(confirm).toBeInViewport({ratio:1});
+    expect(await create.locator('form').evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
+    await create.screenshot({path:info.outputPath('create-agent.png')});
+    const writes:Record<string,unknown>[]=[];
+    await page.route('**/api/sessions',async route=>{
+      if(route.request().method()!=='POST')return route.fallback();
+      const data=route.request().postDataJSON();
+      writes.push(data);
+      if(writes.length===1)return route.fulfill({status:409,json:{error:'所选模型不可用'}});
+      const fixture = new Database(join(root,'agentmanager.db'));
+      try{
+        fixture.prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id,created_at,updated_at) VALUES (?,?,?,'running','session','codex',?,datetime('now'),datetime('now'))")
+          .run('phone-new',data.project_id,data.tab_name,user.id);
+        const session=fixture.prepare("SELECT * FROM sessions WHERE id='phone-new'").get();
+        await route.fulfill({json:{ok:true,session}});
+      } finally {fixture.close();}
+    });
+    await confirm.tap();
+    await expect(create.getByRole('alert')).toContainText('所选模型不可用');
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({project_id:projectTabs[0].projectId,tab_name:'本周计划',
+      cli_type:'codex',environment_id:'native',launch_preference:{model_id:'sample-high'}});
+    expect(writes[0]).not.toHaveProperty('task');
+    await create.getByLabel('模型').selectOption('');
+    await confirm.tap();
+    await expect(create).toBeHidden();
+    expect(writes[1]).not.toHaveProperty('launch_preference');
+    await expect(agents).toContainText('本周计划');
   });
 });

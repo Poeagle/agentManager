@@ -6,24 +6,24 @@ import { projectOpenModes, type ProjectOpenMode } from './project-open-modes';
 import { TableActionButton } from './table/TableActions';
 import { Dialog } from './Dialog';
 
-export function ProjectOpenDialog({ project, onClose, onOpen, busy = false, error, title = '打开项目',renderOptions,isChoiceReady,harnessUrl,onModeChange }: {
+export function ProjectOpenDialog({ project, onClose, onOpen, sessionOnly=false, busy = false, error, title = '打开项目',renderOptions,isChoiceReady,harnessUrl,onModeChange }: {
   project: Project; onClose: () => void;
   onOpen: (mode: ProjectOpenMode, cli?: string) => void;
-  busy?: boolean; error?: string; title?: string; harnessUrl?: string;
+  sessionOnly?:boolean; busy?: boolean; error?: string; title?: string; harnessUrl?: string;
   onModeChange?: () => void;
   renderOptions?: (mode: ProjectOpenMode, cli?: string) => ReactNode;
   isChoiceReady?: (mode: ProjectOpenMode, cli?: string) => boolean;
 }) {
   const modeId = useId();
   const modeControl = useRef<HTMLSelectElement>(null);
-  const options = projectOpenModes(project, harnessUrl);
+  const options = projectOpenModes(project, harnessUrl).filter(item=>!sessionOnly || item.mode==='session');
   const [selected, setSelected] = useState<string>(options[0]?.id ?? '');
   const choice = options.find((option) => option.id === selected) ?? options[0];
   return <Dialog title={`${title} · ${project.name}`} onClose={onClose} busy={busy} initialFocus={modeControl}>
-    <form className="project-open-form" onSubmit={(event) => { event.preventDefault(); if (choice && !busy && (isChoiceReady?.(choice.mode,choice.cli)??true)) onOpen(choice.mode, choice.cli); }}>
-      <p className="project-open-path" title={project.path}><FolderOpen size={14} aria-hidden="true"/><span>{project.path}</span></p>
+    <form className="project-open-form" data-phone-create={sessionOnly || undefined} onSubmit={(event) => { event.preventDefault(); if (choice && !busy && (isChoiceReady?.(choice.mode,choice.cli)??true)) onOpen(choice.mode, choice.cli); }}>
+      {!sessionOnly && <p className="project-open-path" title={project.path}><FolderOpen size={14} aria-hidden="true"/><span>{project.path}</span></p>}
       <div className="project-open-mode">
-        <label htmlFor={modeId}>选择打开方式</label>
+        <label htmlFor={modeId}>{sessionOnly?'类型':'选择打开方式'}</label>
         <div className="project-open-select-wrap">
           <select
             ref={modeControl}

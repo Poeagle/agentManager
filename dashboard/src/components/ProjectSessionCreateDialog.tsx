@@ -1,23 +1,72 @@
+import {ChevronDown} from 'lucide-react';
+import {sessionAgent} from '../lib/agents';
 import {StatusToggle} from './StatusToggle';
 import {useCallback,useRef,useState} from 'react';
 import {CodexCreateEnvironment} from './CodexCreateEnvironment';
 import {ClaudeCreateEnvironment} from './ClaudeCreateEnvironment';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type Project, type Session } from '../lib/api';
 import { ProjectOpenDialog } from './ProjectOpenDialog';
 import { projectOpenModes } from './project-open-modes';
 import { conversationClientId } from '../lib/conversation-timeline';
 
+type PhoneContext={userId:string;sessions:Session[]};
+
+function LaunchModel({phone,projectId,cli,account,value,onChange}:{
+  phone:PhoneContext;projectId:string;cli:string;account:string;value:string;onChange:(value:string)=>void;
+}) {
+  const available=phone.sessions.filter(s=>s.project_id===projectId && s.created_by_user_id===phone.userId && !s.parent_session_id);
+  const same=available.find(s=>sessionAgent(s).id===cli);
+  const source=cli==='codex'?undefined:same ?? available.find(s=>s.mode==='session');
+  const catalog=useQuery({
+    queryKey:['phone-launch-models',phone.userId,projectId,cli,account,source?.id],
+    queryFn:async({signal})=>{
+      if(cli==='codex'){
+        const {models}=await api.codexEnvironments.scheduledModels(projectId,account);
+        return models.map(m=>m.model);
+      }
+      if(!source)return [];
+      if(same){
+        const {models}=await api.codexEnvironments.sessionModels(same.id,account,signal);
+        return models.map(m=>m.model);
+      }
+      const {models}=await api.sessions.engineModels(source.id,cli,account);
+      return models.map(m=>m.model_id);
+    },
+    staleTime:30_000,retry:false,
+  });
+  const models=catalog.data;
+  return <>
+    <div className="project-open-mode">
+      <label htmlFor="phone-agent-model">模型</label>
+      {catalog.isPending || models?.length ? <div className="project-open-select-wrap">
+        <select id="phone-agent-model" value={value} disabled={catalog.isPending} onChange={e=>onChange(e.target.value)}>
+          <option value="">{catalog.isPending?'正在读取…':'账号默认'}</option>
+          {models?.map(id=><option key={id} value={id}>{id}</option>)}
+        </select><ChevronDown size={15} aria-hidden/>
+      </div> : <input id="phone-agent-model" type="text" maxLength={160} autoComplete="off" autoCapitalize="none"
+          value={value} placeholder="留空使用账号默认" onChange={e=>onChange(e.target.value)}/>}
+    </div>
+    {!catalog.isPending && !models?.length && <p className="project-open-message" role="status">
+      暂无模型列表，可输入模型 ID 或使用默认模型。
+      {catalog.isError && <button type="button" onClick={()=>void catalog.refetch()}>重试</button>}
+    </p>}
+  </>;
+}
+
 /** One creation flow for the project list and the workspace project rows. */
-export function ProjectSessionCreateDialog({ project, onClose, onSessionCreated, title, harnessUrl, onHarnessOpen }: {
-  project: Project; onClose: () => void; onSessionCreated: (session: Session) => void; title?: string;
+export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionCreated, title, harnessUrl, onHarnessOpen }: {
+  phone?:PhoneContext; project: Project; onClose: () => void; onSessionCreated: (session: Session) => void; title?: string;
   harnessUrl?: string; onHarnessOpen?: () => void;
 }) {
   const client = useQueryClient();
+  const [name,setName]=useState('');
+  const [model,setModel]=useState('');
   const [environmentId,setEnvironmentId]=useState<string|undefined>(),[environmentReady,setEnvironmentReady]=useState(false);
   const [allowPrivateKnowledge, setAllowPrivateKnowledge] = useState(true);
   const claudeInitialClientId=useRef(conversationClientId());
   const chooseEnvironment=useCallback((id:string|undefined)=>{
+    setModel('');
     setEnvironmentId(id);
   },[]);
   const markEnvironmentReady=useCallback((ready:boolean)=>{
@@ -28,13 +77,15 @@ export function ProjectSessionCreateDialog({ project, onClose, onSessionCreated,
       if (!projectOpenModes(project).some((option) => option.mode === mode && option.cli === cli)) throw new Error('该打开方式未获授权');
       const clientId=mode==='session'&&cli==='claude'?claudeInitialClientId.current:undefined;
       return api.sessions.create({ project_id: project.id, project_path: project.path, mode,
+        ...(phone && name.trim() ? {tab_name:name.trim()} : {}),
+        ...(phone && model.trim() && environmentId ? {launch_preference:{model_id:model.trim()}} : {}),
         ...(clientId?{client_id:clientId}:{}),
         ...(mode==='session'&&(cli==='codex'||cli==='claude')&&environmentId?{environment_id:environmentId}:{}),
         ...(mode === 'session' ? { cli_type: cli, background_start:true, ...(!allowPrivateKnowledge && { allow_private_knowledge: false }) } : {}),
       });
     },
     onSuccess: ({ session }) => {
-      for (const queryKey of [['sessions'], ['project-sessions', project.id]]) {
+      for (const queryKey of [['sessions'], ['project-sessions', project.id], ...(phone ? [['sessions','phone']] : [])]) {
         void client.cancelQueries({ queryKey, exact: true });
         client.setQueryData<{ sessions: Session[] }>(queryKey, current => ({
           sessions: [session, ...(current?.sessions ?? []).filter(item => item.id !== session.id)],
@@ -46,14 +97,22 @@ export function ProjectSessionCreateDialog({ project, onClose, onSessionCreated,
       void client.invalidateQueries({ queryKey: ['project-sessions', project.id] });
     },
   });
-  return <ProjectOpenDialog project={project} harnessUrl={onHarnessOpen ? harnessUrl : undefined} title={title} onClose={onClose} busy={mutation.isPending} error={mutation.error?.message}
+  return <ProjectOpenDialog sessionOnly={!!phone} project={project} harnessUrl={onHarnessOpen ? harnessUrl : undefined} title={title} onClose={onClose} busy={mutation.isPending} error={mutation.error?.message}
     onModeChange={() => {
+      setModel('');
       setEnvironmentId(undefined);
       setEnvironmentReady(false);
     }}
     renderOptions={(mode, cli) => mode === 'session' && <>
-      {cli === 'codex' ? <CodexCreateEnvironment projectId={project.id} onChange={chooseEnvironment} onReady={markEnvironmentReady} />
-        : cli === 'claude' ? <ClaudeCreateEnvironment onChange={chooseEnvironment} onReady={markEnvironmentReady} /> : null}
+      {phone && <div className="project-open-mode">
+        <label htmlFor="phone-agent-name">agent 名称</label>
+        <input type="text" id="phone-agent-name" maxLength={120} autoComplete="off"
+          value={name} onChange={event=>setName(event.target.value)} placeholder="留空自动命名"/>
+      </div>}
+      {cli === 'codex' ? <CodexCreateEnvironment phone={!!phone} projectId={project.id} onChange={chooseEnvironment} onReady={markEnvironmentReady} />
+        : cli === 'claude' ? <ClaudeCreateEnvironment phone={!!phone} onChange={chooseEnvironment} onReady={markEnvironmentReady} /> : null}
+      {phone && cli && environmentId && environmentReady && <LaunchModel key={cli+':'+environmentId}
+        phone={phone} projectId={project.id} cli={cli} account={environmentId} value={model} onChange={setModel}/>}
       <label className="flex items-center gap-2 text-sm">
         使用个人记忆与 Skill<StatusToggle aria-label="使用个人记忆与 Skill" checked={allowPrivateKnowledge} onChange={event => setAllowPrivateKnowledge(event.target.checked)} /></label>
     </>}

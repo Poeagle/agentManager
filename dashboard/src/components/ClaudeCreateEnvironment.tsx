@@ -3,7 +3,8 @@ import {ChevronDown} from 'lucide-react';
 import {useQuery} from '@tanstack/react-query';
 import {api} from '../lib/api';
 
-export function ClaudeCreateEnvironment({onChange,onReady}:{
+export function ClaudeCreateEnvironment({onChange,onReady,phone}:{
+  phone?:boolean;
   onChange:(id:string|undefined)=>void;
   onReady:(ready:boolean)=>void;
 }) {
@@ -20,7 +21,7 @@ export function ClaudeCreateEnvironment({onChange,onReady}:{
     onReady(!!selected&&!query.isError);
   },[selected,query.isError,query.isPending,onChange,onReady]);
   return <div className="project-open-environment">
-    <label className="project-open-environment-label" htmlFor="claude-create-provider">Claude Provider</label>
+    <label className="project-open-environment-label" htmlFor="claude-create-provider">{phone?'账号':'Claude Provider'}</label>
     <div className="project-open-environment-controls">
       <div className="project-open-select-wrap">
         <select
