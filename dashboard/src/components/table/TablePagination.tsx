@@ -8,8 +8,8 @@ export function tablePageCount(total: number | undefined, size: TablePageSize) {
   return size === 'all' ? 1 : total === undefined ? undefined : Math.max(1, Math.ceil(total / size));
 }
 
-export function useTablePagination(total?: number, {resetKey = ''}: {resetKey?: string} = {}) {
-  const [pageSize, setSize] = useState<TablePageSize>('all');
+export function useTablePagination(total?: number, {resetKey = '',initialPageSize='all'}: {resetKey?: string;initialPageSize?:TablePageSize} = {}) {
+  const [pageSize, setSize] = useState<TablePageSize>(initialPageSize);
   const [position, setPosition] = useState({key: resetKey, page: 0});
   const pages = tablePageCount(total,pageSize);
   const page = position.key !== resetKey ? 0 : Math.min(position.page, (pages ?? Infinity) - 1);

@@ -10,6 +10,10 @@
 
 ## AI 高频查询
 
+`codex_account.insights` 与 `codex_account.group_insights` 支持 `view=periods`，按 `granularity=day` 或 `hour` 返回快照内的日期或小时汇总。读取最近几小时可指定 `limit=5`，用 `select` 选取 `usage.rows.hour`、`usage.rows.tokens.total_tokens`、`usage.rows.actual_quota`、`usage.partial` 及 `usage.version`。未知额度保留 null。version 为 null 时还没有快照，不能据此判断为零用量。查看项目时去掉 view，按 from 和 to 限定日期。版本仅对同一视图和范围有效，409 时从该视图的第一页重读。
+
+今日用量在授权后按用户、角色、统计日、时区、分组及引擎可见性复用结果。缓存只在同一数据库连接生效，最多 32 项，单项上限 512 KiB。数据库变更或超过 30 秒均重新计算，事务内跳过缓存。
+
 `projects.running` 通过 `GET /api/agent-docs/tabs?view=running` 扫描有权读取的项目 agent。定时任务无名称筛选时共用按页取 ID 的摘要查询，通用列表最多 100 条，专用工具列表最多 50 条。
 
 `platform_api.call` 接受 resource 与 operation 组合，或单独提供明确的 endpoint_id。两种方式都检查当前授权并使用同一接口 ID 和参数登记回执。暂停、恢复按选择填充固定正文，拒绝附带编辑。默认浏览一次返回最多 64 个资源名。检索完整短语命中时只保留精确命中的候选。

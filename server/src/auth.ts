@@ -261,8 +261,11 @@ export function getSessionUser(token: string,metadata?:LoginMetadata): User | un
   }
   db.prepare(
     `UPDATE auth_sessions SET last_seen_at = datetime('now'), expires_at = datetime('now', ?),
-      last_ip=COALESCE(?,last_ip),user_agent=COALESCE(?,user_agent) WHERE token = ?`,
-  ).run(`+${SESSION_TTL_DAYS} days`,metadata?.ip??null,metadata?.userAgent??null, token);
+      last_ip=COALESCE(?,last_ip),user_agent=COALESCE(?,user_agent) WHERE token = ?
+      AND (last_seen_at IS NOT datetime('now') OR expires_at IS NOT datetime('now', ?)
+        OR last_ip IS NOT COALESCE(?,last_ip) OR user_agent IS NOT COALESCE(?,user_agent))`,
+  ).run(`+${SESSION_TTL_DAYS} days`,metadata?.ip??null,metadata?.userAgent??null, token,
+    `+${SESSION_TTL_DAYS} days`,metadata?.ip??null,metadata?.userAgent??null);
   const user = findUserById(row.user_id);
   if (!user || user.disabled) return undefined;
   return user;

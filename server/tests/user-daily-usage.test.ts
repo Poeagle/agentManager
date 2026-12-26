@@ -395,6 +395,25 @@ it.each(['codex','claude','native child'])('publishes committed %s usage once to
   }
 });
 
+it('reuses an unchanged daily snapshot without aggregating again and drops it on new or rolled back writes',async()=>{
+ tab('daily-cache','cache',owner);
+ const db=getDb(), key=source('codex','cache'),at='2026-11-01T17:20:00.000Z';
+ receipt(key,at,'one');
+ const read=()=>readDailyUserUsage(owner,'Asia/Shanghai',{now:Date.parse(at),groupBy:'project'});
+ expect((await read()).usage.requests).toBe(1);
+ const sql=vi.spyOn(db,'prepare');
+ try {
+  expect((await read()).usage.requests).toBe(1);
+  expect(sql.mock.calls.filter(([s])=>String(s).includes('statistics_daily'))).toHaveLength(0);
+ }finally{sql.mockRestore();}
+ db.exec('BEGIN');
+ try{receipt(key,at,'two');expect((await read()).usage.requests).toBe(2);}finally{db.exec('ROLLBACK');}
+ expect((await read()).usage.requests).toBe(1);
+ receipt(key,at,'three');
+ expect((await read()).usage.requests).toBe(2);
+ expect((await readDailyUserUsage(other,'Asia/Shanghai',{now:Date.parse(at),groupBy:'project'})).usage.requests).toBe(0);
+});
+
 it('answers complete local buckets without decompressing receipts and ignores unrelated dirty days',async()=>{
  tab('fast','fast',owner);
  const key=source('codex','fast'),at='2026-11-01T17:20:00.000Z';

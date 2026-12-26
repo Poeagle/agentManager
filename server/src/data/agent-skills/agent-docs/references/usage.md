@@ -30,6 +30,14 @@
 
 `quota_basis=interval` 时，`quota_range` 为全部历史区间汇总。订阅额度与会话用量每分钟独立采集。项目分摊随扫描更新，尚未覆盖的区间等待后续扫描。页面每五分钟兜底读取缓存。排查「未分摊额度」时，按上例读取账号报表一次，查看 quota_range.unallocated_reasons 中的百分点（no_receipt 缺少回执、unknown_weight 估价依据不足、pending 待补采、identity 身份变化）。gap_reasons 统计无法比较的区间个数（gap 超时、window 窗口变化、rollback 读数回退、zero_shift 零读数重置时间后移、identity 身份变化），不得把区间数当作百分点。历史缺失诊断按无会话标识、未盘点到会话、会话存在但未匹配列出。重置时刻允许 1 秒取整差，末次采样必须早于两个重置时刻。observed 是有效观测，unallocated 是其中未分摊部分，seconds 是有效秒数，gaps 是无效区间数，identity_changes 表示登录身份变化次数（出现时停止该来源的项目分摊），legacy 是只有小时观测的旧档。未限定日期且账本完整时可查 `source_tokens` 的 platform、pending 与 external。external 为 null 代表缺少独立证据，不把 pending 全算作平台外。
 
+只查账号按小时或按天的 Token 和实际消耗额度，用 `codex_account.insights` 或 `codex_account.group_insights` 的 `view=periods`。按天用 `granularity=day`。按小时示例如下。
+
+```json
+{"action":"call","resource":"codex_account","operation":"insights","path_params":{"id":"native"},"query":{"view":"periods","granularity":"hour","limit":5},"select":["usage.rows.hour","usage.rows.tokens.total_tokens","usage.rows.actual_quota","usage.partial","usage.version"]}
+```
+
+额度单位是百分点，null 表示未知。version 为 null 表示快照尚不可用，不能把空行当成零用量。先检查 partial 和 next_offset，续页保持筛选条件并带 version。明细省略 view，按需用 from 和 to 缩小日期范围。
+
 明细读取后台生成的内存报表。普通 HTTP 请求可通过 `Accept-Encoding: gzip` 协商压缩。MCP 查询大范围历史时继续按日期分页。首次生成时 `usage.report_pending` 为 `true`，空行表示报表尚未就绪。读取就绪报表时可用 `usage.report_generated_at` 核对各页属于同一代。API 钱包分组通过 `GET /api/codex/balance-groups/:group/insights` 读取，`path_params.group` 使用 Engine 列表的 `balance_group`，可传 `granularity=hour`。
 
 ```sh

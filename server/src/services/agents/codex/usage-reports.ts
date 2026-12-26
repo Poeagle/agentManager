@@ -1,3 +1,4 @@
+import {aggregateMetrics,type Metrics} from '../../../shared/account-metrics.js';
 import {createHash} from 'node:crypto';
 import {deflateRawSync,inflateRawSync} from 'node:zlib';
 import type { Worker } from 'node:worker_threads';
@@ -16,6 +17,7 @@ type PackedRows = { days: [string,{count:number;tokens:number|null}][]; blocks: 
 export type ReportResult = {
   source_tokens?:ReturnType<typeof import('./usage-sources.js').accountSources>;
   revisions?:Record<string,string>;
+  periods?:Partial<Record<'day'|'hour',Period[]>>;
   packed?:Partial<Record<'day'|'hour',PackedRows>>;
   key: string;
   day: UsageReport;
@@ -35,6 +37,8 @@ let worker: Worker | undefined;
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
 let refreshQueued = false;
 let generation = 0;
+let revision = 0;
+export const usageReportRevision = () => revision;
 
 function targetFor(environments: CodexEnvironment[], group: boolean): ReportTarget {
   const ordered = [...environments].sort((a, b) => a.id.localeCompare(b.id));
@@ -70,6 +74,7 @@ function discard(key: string) {
   if (!value) return;
   snapshotBytes -= value.bytes;
   snapshots.delete(key);
+  revision++;
 }
 
 async function buildReports(runGeneration: number) {
@@ -83,6 +88,9 @@ async function buildReports(runGeneration: number) {
   const restoreKeys = targets.filter(target => !snapshots.has(target.key)).map(target => target.key);
   const child = createCodexWorker('usage-report-worker', { targets, restoreKeys }, 384);
   worker = child;
+  // One collection can publish several accounts and shared groups. Refresh
+  // active dashboards once per pass, not once for every account.
+  let changed=false;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
     await new Promise<void>((resolve, reject) => {
@@ -98,8 +106,9 @@ async function buildReports(runGeneration: number) {
         discard(result.key);
         unavailable.delete(result.key);
         snapshots.set(result.key, result);
+        revision++;
         snapshotBytes += result.bytes;
-        broadcastEphemeral({ type: codexInsightsUpdatedEvent });
+        changed=true;
       });
       child.once('error', reject);
       child.once('exit', code => code === 0 ? resolve() : reject(new Error('Usage report worker stopped')));
@@ -110,6 +119,7 @@ async function buildReports(runGeneration: number) {
     throw error;
   } finally {
     clearTimeout(timeout);
+    if(changed && runGeneration===generation) broadcastEphemeral({type:codexInsightsUpdatedEvent});
     await child.terminate();
     if (worker === child) worker = undefined;
   }
@@ -155,6 +165,7 @@ export async function stopUsageReports() {
   await worker?.terminate();
   await active?.catch(() => {});
   snapshots.clear();
+  revision++;
   unavailable.clear();
   snapshotBytes = 0;
 }
@@ -202,9 +213,31 @@ export function estimateDailyQuotaShare(id: string, bounds: {start_at:string;end
   return observations.reduce((sum, item) => sum + item.quota, 0) * Math.min(personalUsd / accountUsd, 1);
 }
 
+// Build the small calendar view once in the report worker. Model-level
+// quota shares may differ from the totals at the directory level.
+type Period = Metrics & {date:string;hour?:string|null;project_count:number};
+type ProjectUsage = Metrics & {date:string;hour?:string|null;cwd:string;models?:Metrics[];super_agent?:unknown};
+function calendarPeriods(rows:ProjectUsage[], hourly:boolean) {
+  const buckets=new Map<string,ProjectUsage[]>();
+  for (const row of rows) {
+    const key=hourly ? row.hour || row.date : row.date;
+    const bucket=buckets.get(key);
+    if(bucket)bucket.push(row);
+    else buckets.set(key,[row]);
+  }
+  return Array.from(buckets.values(),items=>{
+    const first=items[0];
+    const estimates=items.flatMap(row=>row.models?.length?row.models:[row]);
+    return {date:first.date,...hourly?{hour:first.hour??null}:{},
+      project_count:new Set(items.map(r=>r.super_agent?null:r.cwd)).size,
+      ...aggregateMetrics(estimates)};
+  });
+}
+
 export function packReport(report:Omit<ReportResult,'bytes'>){
   for(const dimension of ['day','hour'] as const){
     const usage=report[dimension];
+    (report.periods??={})[dimension]=calendarPeriods(usage.rows as ProjectUsage[],dimension==='hour');
     if(usage.rows.length<=usageResponseRowLimit)continue;
     const days=new Map<string,{count:number;tokens:number|null}>(),blocks:string[]=[];
     for(const row of usage.rows){
@@ -237,20 +270,38 @@ export function expandReport(report:ReportResult){
 }
 
 export function readUsageReport(target: ReportTarget, granularity: 'day' | 'hour',
-  options: { from?: string; to?: string; limit?: number; offset?: number; version?:string } = {}) {
+  options: { view?:'periods'; from?: string; to?: string; limit?: number; offset?: number; version?:string } = {}) {
   const { from, to, limit, offset } = options;
   const scoped = from !== undefined || to !== undefined || limit !== undefined || offset !== undefined;
   const snapshot = snapshots.get(target.key);
   const failed = unavailable.has(target.key);
-  const version=createHash('sha256').update(JSON.stringify([target.key,snapshot?.generatedAt,granularity,from,to])).digest('hex').slice(0,24);
+  const version=createHash('sha256').update(JSON.stringify([target.key,snapshot?.generatedAt,granularity,from,to,options.view])).digest('hex').slice(0,24);
   if(options.version&&(!snapshot||version!==options.version))throw Object.assign(Error('报表已更新，请从首页重新查询'),{statusCode:409});
   if (!snapshot) return {
     initialized: false, checked_at: null, report_pending: !failed, partial: true, timezone: usageTimezone(), rows: [],
-    quota_hours: [], error: failed ? '用量报表生成失败，等待后台重试' : null, ...(scoped ? { next_offset: null } : {}),
+    error: failed ? '用量报表生成失败，等待后台重试' : null,
+    // Keep the same selectable keys during a cold start. A null version
+    // means there is no snapshot to page through yet.
+    ...(options.view === 'periods'
+      ? { view: 'periods' as const, version: null, total_rows: null, next_offset: null }
+      : { quota_hours: [], ...(scoped ? { next_offset: null } : {}) }),
   };
   const usage = snapshot[granularity];
   const includes = (date: string) => (!from || date >= from) && (!to || date <= to);
   const start=offset??0, size=scoped?(limit??usageReportPageSize):usageResponseRowLimit;
+  if(options.view==='periods'){
+    const all=snapshot.periods?.[granularity];
+    if(!all)throw Object.assign(Error('周期统计等待后台生成'),{statusCode:503});
+    const list=from||to?all.filter(p=>includes(p.date)):all;
+    const {rows:_,...metadata}=usage;
+    return {...metadata,quota_hours:undefined,view:'periods' as const,
+      rows:list.slice(start,start+size),total_rows:list.length,version,
+      ...(!from&&!to&&snapshot.source_tokens?{source_tokens:snapshot.source_tokens}:{}),
+      ...(usage.partial&&(snapshot.packed?.[granularity]?.days.reduce((n,[,day])=>n+day.count,0)??usage.rows.length)>=reportSnapshotRowLimit?{partial_reason:'snapshot_limit'}:{}),
+      next_offset:start+size<list.length?start+size:null,
+      report_generated_at:snapshot.generatedAt,partial:usage.partial||failed,
+      error:failed?'报表更新失败，已保留上次的结果':usage.error};
+  }
   const packed=snapshot.packed?.[granularity];
   let total=0,tokens:number|null=0;
   const rows:UsageReport['rows'][number][]=[];

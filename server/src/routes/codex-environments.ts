@@ -61,6 +61,7 @@ const providerQuery=z.strictObject({
 }).refine(q=>(!q.from||!q.to||q.from<=q.to)&&(!q.parent?.length||q.version));
 const usagePageNumber = z.string().regex(/^\d{1,4}$/).transform(Number);
 const accountInsightsQuery = z.object({
+ view: z.literal('periods').optional(),
  granularity: z.enum(['day', 'hour']).optional(),
  from: usageDate,
  to: usageDate,

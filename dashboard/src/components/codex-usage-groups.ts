@@ -1,50 +1,18 @@
 import {formatDisplayTimestamp} from '../lib/display-clock';
 import {usageDateRange,usageRangeLabel,type UsageDateRange} from './usage-date-range';
-import type {ConversationCostEstimate} from '../lib/api';
-type Breakdown=NonNullable<ConversationCostEstimate['breakdown']>;
-export type ApiCost={amount:number|null;coverage:{covered:number;total:number};breakdown?:Breakdown};
-export type Metrics={tokens:Record<string,number|null>;estimated_credits?:number|null;estimated_usd?:number|null;usd_coverage?:{covered:number;total:number}|null;usd_breakdown?:Breakdown;actual_quota?:number|null;usd_per_quota_point?:number;credit_coverage?:{covered:number;total:number}|null;cost_breakdown?:Breakdown;api_cost?:ApiCost};
+import type {Metrics} from '../../../server/src/shared/account-metrics';
+import {aggregateMetrics} from '../../../server/src/shared/account-metrics';
+export {aggregateMetrics};
+export type {ApiCost,Metrics} from '../../../server/src/shared/account-metrics';
 export type ModelUsage=Metrics&{model:string|null};
-export type UsageRow=Metrics&{date:string;hour?:string|null;cwd:string;project_name?:string;super_agent?:{id:string;name:string};models?:ModelUsage[]};
+export type UsageRow=Metrics&{project_count?:number;date:string;hour?:string|null;cwd:string;project_name?:string;super_agent?:{id:string;name:string};models?:ModelUsage[]};
 export type Dimension='hour'|'day'|'week'|'month'|'total'|'project'|'model';
 export const dimensionLabels:Record<Dimension,string>={hour:'小时',day:'日',week:'周',month:'月',total:'总量',project:'项目',model:'模型'};
-export type UsageGroup={key:string;label:string;title?:string;detail?:string;kind:'date'|'project'|'agent'|'model';metrics:Metrics;children:UsageGroup[];missingModels:boolean;childCount?:number;childKind?:'date'|'project'|'model'};
+export type UsageGroup={period?:UsageRow;key:string;label:string;title?:string;detail?:string;kind:'date'|'project'|'agent'|'model';metrics:Metrics;children:UsageGroup[];missingModels:boolean;childCount?:number;childKind?:'date'|'project'|'model'};
 export function usageProjectKey(row:UsageRow){
  return row.super_agent?'superAgent':JSON.stringify(['directory',row.cwd]);
 }
 type Leaf={agent?:UsageRow['super_agent'];projectKey:string;date:string;hour?:string|null;cwd:string;project:string;model:string|null;missing:boolean;metrics:Metrics};
-function aggregateBreakdown<T>(priced:T[],read:(value:T)=>Breakdown|undefined):Breakdown|undefined{
- if(!priced.length)return undefined;
- const sum:Breakdown={input:0,cache:0,output:0,reasoning:0};
- for(const row of priced){
-  const b=read(row);if(!b)return undefined;
-  sum.input+=b.input;sum.cache+=b.cache;sum.output+=b.output;
-  sum.reasoning=sum.reasoning===null||b.reasoning===null?null:sum.reasoning+b.reasoning;
- }
- return sum;
-}
-export function aggregateMetrics(rows:Metrics[]):Metrics{
- const fields=new Set(rows.flatMap(r=>Object.keys(r.tokens)));
- const tokens=Object.fromEntries([...fields].map(k=>[k,rows.some(r=>r.tokens[k]==null)?null:rows.reduce((n,r)=>n+r.tokens[k]!,0)]));
- const known=rows.filter(r=>r.estimated_credits!=null);
- const cost_breakdown=aggregateBreakdown(known,r=>r.cost_breakdown);
- const usdRows=rows.filter(r=>r.estimated_usd!=null);
- const positiveUsdRows=usdRows.filter(r=>r.estimated_usd!>0);
- const rate=positiveUsdRows[0]?.usd_per_quota_point;
- const commonRate=rate!==undefined&&positiveUsdRows.every(r=>r.usd_per_quota_point===rate);
- const usd_breakdown=aggregateBreakdown(usdRows,r=>r.usd_breakdown);
- const api_cost=rows.reduce<ApiCost|undefined>((cost,row)=>{
-  if(!row.api_cost)return cost;
-  const {amount,coverage}=row.api_cost;
-  if(!cost)return {amount,coverage:{...coverage}};
-  if(amount!==null)cost.amount=(cost.amount??0)+amount;
-  cost.coverage.covered+=coverage.covered;
-  cost.coverage.total+=coverage.total;
-  return cost;
- },undefined);
- if(api_cost)api_cost.breakdown=aggregateBreakdown(rows.filter(r=>r.api_cost?.amount!=null),r=>r.api_cost?.breakdown);
- return {tokens,actual_quota:rows.some(r=>r.actual_quota!=null)?rows.reduce((n,r)=>n+(r.actual_quota??0),0):null,...commonRate?{usd_per_quota_point:rate}:{},estimated_credits:known.length?known.reduce((n,r)=>n+r.estimated_credits!,0):null,credit_coverage:{covered:rows.reduce((n,r)=>n+(r.credit_coverage?.covered??(r.estimated_credits!=null?1:0)),0),total:rows.reduce((n,r)=>n+(r.credit_coverage?.total??1),0)},estimated_usd:usdRows.length?usdRows.reduce((n,r)=>n+r.estimated_usd!,0):null,usd_coverage:{covered:rows.reduce((n,r)=>n+(r.usd_coverage?.covered??(r.estimated_usd!=null?1:0)),0),total:rows.reduce((n,r)=>n+(r.usd_coverage?.total??1),0)},...usd_breakdown?{usd_breakdown}:{},...cost_breakdown?{cost_breakdown}:{},...api_cost?{api_cost}:{}};
-}
 /** Keep counters and denominators consistent with the records visible in the UI. */
 export function estimatableUsageRows(rows:UsageRow[]):UsageRow[]{
  return rows.flatMap(row=>{
@@ -66,7 +34,7 @@ export function groupUsage(rows:UsageRow[],dimension:Dimension,range?:UsageDateR
  const totalLabel=dimension==='total'?usageRangeLabel(range??usageDateRange('','','total',rows.map(row=>row.date))):'';
  const leaves:Leaf[]=rows.flatMap(row=>(row.models?.length?row.models:[{...row,model:null}]).map(model=>({
   date:row.date,hour:row.hour,cwd:row.cwd,projectKey:usageProjectKey(row),agent:row.super_agent,
-  project:row.project_name||row.cwd.split('/').filter(Boolean).pop()||'Unassigned',
+  project:row.project_name||row.cwd?.split('/').filter(Boolean).pop()||'Unassigned',
   model:model.model,missing:!row.models?.length,metrics:model
  })));
  type Kind=UsageGroup['kind'];
@@ -108,6 +76,9 @@ export function groupUsage(rows:UsageRow[],dimension:Dimension,range?:UsageDateR
     label=first.hour ? formatDisplayTimestamp(first.hour).slice(0,16) : id;
     title=id;
    }
+   const summary=first.metrics as UsageRow;
+   if(levels===order && kind==='date' && summary.project_count!=null && group.length===1)
+     return {key,kind,label,title,metrics:summary,period:summary,children:[],childCount:summary.project_count,childKind:'project' as const,missingModels:false};
    const children=kind==='project'&&first.agent?build(group,['agent',...rest],key):build(group,rest,key);
    return {key,kind,label,title,detail,metrics:aggregateMetrics(group.map(g=>g.metrics)),children,missingModels:group.some(g=>g.missing)};
   }).sort((a,b)=>kind==='date'?b.label.localeCompare(a.label):(b.metrics.tokens.total_tokens??0)-(a.metrics.tokens.total_tokens??0)||a.label.localeCompare(b.label));

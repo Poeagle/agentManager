@@ -308,15 +308,40 @@ function readReconciliation(db: Database.Database, params:{start:number;end:numb
       coalesce(sum(total_tokens*unbound) FILTER(WHERE assigned=0),0) END unassigned_tokens FROM matches`).get(params);
 }
 
-export async function readDailyUserUsage(owner: string, timezone: string, {now = Date.now(), includeEngines = false, groupBy, admin=false}: {
-  now?:number;includeEngines?:boolean;admin?:boolean;groupBy?:DailyUsageDimension;
-} = {}) {
-  const db = getDb();
-  registerUsageAggregate(db);
-  const bounds = localDayBounds(timezone, now);
-  const params = {owner, start:Date.parse(bounds.start_at), end:Date.parse(bounds.end_at)};
+type DailyOptions = {now?:number;includeEngines?:boolean;admin?:boolean;groupBy?:DailyUsageDimension};
+type Reports = typeof import('./agents/codex/usage-reports.js');
+type DailySnapshot = ReturnType<typeof computeDailyUsage>;
+const snapshots = new WeakMap<Database.Database,Map<string,{
+  stamp:string;start:number;end:number;expires:number;data:DailySnapshot;
+}>>();
+
+// Any local write (including permissions), commit from a worker or new
+// quota snapshot invalidates the result. Never retain an uncommitted read.
+export async function readDailyUserUsage(owner:string,timezone:string,options:DailyOptions={}) {
   const reports=await import('./agents/codex/usage-reports.js');
-  return db.transaction(()=>{
+  const db=getDb(), now=options.now??Date.now();
+  registerUsageAggregate(db);
+  const key=JSON.stringify([owner,timezone,!!options.admin,!!options.includeEngines,options.groupBy]);
+  const compute=()=>computeDailyUsage(db,reports,owner,timezone,now,options);
+  if(db.inTransaction)return compute();
+  let cache=snapshots.get(db);
+  if(!cache)snapshots.set(db,cache=new Map());
+  const stamp=[db.pragma('data_version',{simple:true}),db.prepare('SELECT total_changes()').pluck().get(),reports.usageReportRevision()].join('/');
+  const hit=cache.get(key);
+  if(hit && hit.stamp===stamp && hit.start<=now && now<hit.end && hit.expires>performance.now())return hit.data;
+  const data=db.transaction(compute)();
+  if(Buffer.byteLength(JSON.stringify(data))<=512*1024){
+    cache.delete(key);
+    if(cache.size>=32)cache.delete(cache.keys().next().value!);
+    cache.set(key,{stamp,start:Date.parse(data.start_at),end:Date.parse(data.end_at),expires:performance.now()+30_000,data});
+  }
+  return data;
+}
+
+function computeDailyUsage(db:Database.Database,reports:Reports,owner:string,timezone:string,now:number,
+    {includeEngines=false,groupBy,admin=false}:DailyOptions){
+    const bounds = localDayBounds(timezone, now);
+    const params = {owner, start:Date.parse(bounds.start_at), end:Date.parse(bounds.end_at)};
     const summaryRow = db.prepare(countToday).get(params) as SummaryRow;
     const quotaEngine = summaryRow.credit_engines === 1 ? summaryRow.credit_engine : null;
 
@@ -368,7 +393,6 @@ export async function readDailyUserUsage(owner: string, timezone: string, {now =
     }
     const reconciliation=admin&&groupBy?readReconciliation(db,params):undefined;
     return {...summary, ...(includeEngines ? {engines} : {}), ...(breakdown ? {breakdown} : {}),...(reconciliation?{reconciliation}:{})};
-  })();
 }
 
 export const dailyUsageEvent = 'user.daily-usage';

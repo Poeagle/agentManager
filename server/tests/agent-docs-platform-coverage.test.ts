@@ -610,6 +610,11 @@ it('finds and pages account usage for a date range through MCP when full history
     const call = (arguments_: object) => client.callTool({ name: 'platform_api', arguments: { ...arguments_ } });
     const cold = await call({ ...args, query });
     expect(cold.structuredContent).toMatchObject({ data: { usage: { report_pending: true, rows: [] } } });
+    const periods = { ...args, query: { ...query, view: 'periods' },
+      select: ['usage.rows.date', 'usage.rows.tokens.total_tokens', 'usage.rows.actual_quota', 'usage.view', 'usage.version', 'usage.partial'] };
+    expect((await call(periods)).structuredContent).toMatchObject({ data: { usage: {
+      view: 'periods', version: null, partial: true, rows: [],
+    } } });
     initModelPricing();
     await refreshUsageReports();
     expect((await call({ ...args, query: { granularity: 'hour' } })).structuredContent).toMatchObject({ truncated: true });
@@ -628,6 +633,10 @@ it('finds and pages account usage for a date range through MCP when full history
     const unauthorized = await app.inject({ url, headers: { 'accept-encoding': 'gzip' } });
     expect(unauthorized.statusCode).toBe(401);
     expect(unauthorized.headers['content-encoding']).toBeUndefined();
+    const calendar = await call(periods);
+    expect(calendar.structuredContent).toMatchObject({ data: { usage: {
+      view: 'periods', rows: [{ date: day, tokens: { total_tokens: 300 }, actual_quota: null }],
+    } } });
     const first = await call({ ...args, query });
     expect(first.structuredContent).toMatchObject({ data: { usage: {
       rows: [expect.objectContaining({ date: day, cwd: '/fixture/project-a', models: [expect.objectContaining({ actual_quota: null })] })],
@@ -693,7 +702,7 @@ print(f"Daily usage: {total} tokens, {quota}% quota")`;
     expect(updated.structuredContent).toMatchObject({ data: { usage: {
       rows: [expect.objectContaining({ cwd: '/fixture/next-project' })], next_offset: null,
     } } });
-    for (const invalidQuery of [{ from: '2026-02-30' }, { from: day, to: earlier }, { limit: '101' }]) {
+    for (const invalidQuery of [{ view: 'typo' }, { from: '2026-02-30' }, { from: day, to: earlier }, { limit: '101' }]) {
       const invalid = await call({ ...args, query: invalidQuery });
       expect(invalid.structuredContent).toMatchObject({ status_code: 400 });
     }

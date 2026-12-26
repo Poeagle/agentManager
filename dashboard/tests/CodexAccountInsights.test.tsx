@@ -18,7 +18,7 @@ type ReportFixture=Pick<UsageResponse,'sources'>&{
 function mockReport(report:ReportFixture|((path:string)=>ReportFixture),account:AccountStatus={account:{email:null,plan:null},resets:null}){
  vi.mocked(fetchJSON).mockImplementation(async path=>{
   const endpoint=path.split('?')[0];
-  if(endpoint.endsWith('/insights'))return typeof report==='function'?report(path):report;
+  if(endpoint.split('?')[0].endsWith('/insights'))return typeof report==='function'?report(path):report;
   if(endpoint.endsWith('/reset-credits'))return account;
   throw new Error('Unexpected account request '+path);
  });
@@ -34,7 +34,7 @@ it('shows the just-probed quota, reset time and card count after confirming one 
  calls.mockClear();
  const confirm=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
  calls.mockImplementation(async(url)=>{
-  if(url.endsWith('/insights'))return {usage:{rows:[],timezone:'UTC'}};
+  if(url.split('?')[0].endsWith('/insights'))return {usage:{rows:[],timezone:'UTC'}};
   if(url.endsWith('/redeem'))return {outcome:'reset',refreshed:true,status:status(0,1,1900000000)};
   return status(98,2,1899000000);
  });
@@ -63,7 +63,7 @@ it('reuses the same request after an uncertain result, including after reopening
  const confirm=vi.spyOn(window,'confirm').mockReturnValue(true);
  let redeemCount=0;
  calls.mockImplementation(async(url)=>{
-  if(url.endsWith('/insights'))return {usage:{rows:[],timezone:'UTC'}};
+  if(url.split('?')[0].endsWith('/insights'))return {usage:{rows:[],timezone:'UTC'}};
   if(url.endsWith('/redeem'))return {
    outcome:++redeemCount===1?'unknown':'alreadyRedeemed',refreshed:true,status:status(0,0,1900000000),
   };
@@ -94,7 +94,7 @@ it.each([
  [{balance:'35.25',unlimited:false},true,'35.25（上次）'],
  [undefined,false,'未提供'],
 ])('shows upstream credit balance in the quota header (%j)',async(usageCredits,stale,display)=>{
- vi.mocked(fetchJSON).mockImplementation(async path=>path.endsWith('/insights')
+ vi.mocked(fetchJSON).mockImplementation(async path=>path.split('?')[0].endsWith('/insights')
   ? {usage:{rows:[],timezone:'UTC'}}
   : {account:{email:'fixture@example.invalid',plan:'pro'},windows:[{usedPercent:39,windowDurationMins:10080,resetsAt:null}],usageCredits,stale,resets:null});
  render(<QueryClientProvider client={new QueryClient()}><CodexAccountInsights id="credit-fixture" name="Fixture"/></QueryClientProvider>);
@@ -115,7 +115,7 @@ it('shows the initial background report state until a memory snapshot is availab
  expect(screen.queryByText('等待后台生成报表')).not.toBeInTheDocument();
 });
 it('shows a generation failure when the startup report is unavailable',async()=>{
- vi.mocked(fetchJSON).mockImplementation(async url=>String(url).includes('/insights')
+ vi.mocked(fetchJSON).mockImplementation(async url=>String(url).split('?')[0].endsWith('/insights')
   ?{usage:{initialized:false,report_pending:false,partial:true,error:'用量报表生成失败，等待后台重试',rows:[],timezone:'UTC'}}
   :{account:{},resets:null});
  render(<QueryClientProvider client={new QueryClient()}><CodexAccountInsights id="failed-report" name="Fixture"/></QueryClientProvider>);
@@ -186,7 +186,7 @@ it('orders dollar estimates before spend share and uses amounts rather than Toke
  await screen.findByText('/Alpha');const headers=screen.getAllByRole('columnheader').map(h=>h.textContent);expect(headers.slice(-2)).toEqual(['预估金额 | 额度','占比']);for(const header of screen.getAllByRole('columnheader'))expect(header).toHaveAttribute('title',expect.any(String));expect(screen.getByRole('columnheader',{name:'预估金额 | 额度'})).toHaveAttribute('title',expect.stringContaining('百分点'));const inputCell=within(screen.getByText('/Alpha').closest('tr')!).getAllByRole('cell')[2];fireEvent.mouseOver(inputCell);expect(inputCell).toHaveAttribute('title',expect.stringContaining('输入 Token'));
  expect(within(screen.getByText('/Alpha').closest('tr')!).getAllByRole('cell')[9]).toHaveTextContent('1.00 | 0.25 (4)');expect(screen.getByText('/Alpha').closest('tr')!.lastElementChild).toHaveTextContent('10.0%');expect(screen.getByText('/Beta').closest('tr')!.lastElementChild).toHaveTextContent('90.0%');expect(screen.getByText('/Zero').closest('tr')!.lastElementChild).toHaveTextContent('0.0%');
  fireEvent.click(screen.getByRole('button',{name:'展开 Alpha 模型'}));expect(screen.getByText('cheap').closest('tr')!.lastElementChild).toHaveTextContent('10.0%');
- fireEvent.change(screen.getByRole('combobox',{name:'统计维度'}),{target:{value:'model'}});expect(screen.getByText('expensive').closest('tr')!.lastElementChild).toHaveTextContent('90.0%');
+ fireEvent.change(screen.getByRole('combobox',{name:'统计维度'}),{target:{value:'model'}});expect((await screen.findByText('expensive')).closest('tr')!.lastElementChild).toHaveTextContent('90.0%');
  fireEvent.change(screen.getByLabelText('搜索项目或目录'),{target:{value:'Zero'}});expect(screen.getByText('free').closest('tr')!.lastElementChild).toHaveTextContent('0.0%');
 });
 it('exposes reset expiry and expands dates into project usage',async()=>{
@@ -202,7 +202,7 @@ it('switches dimensions, recomputes range shares and applies dates before groupi
  mockReport({usage:{checked_at:null,error:null,partial:false,timezone:'UTC',rows:[item('2026-11-09','/Alpha','model-one',100),item('2026-11-10','/Alpha','model-two',300),item('2026-11-10','/Beta','model-one',100)]}});
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="c" name="Dimensions"/></QueryClientProvider>);
  await screen.findByText('/Alpha');const dimension=screen.getByRole('combobox',{name:'统计维度'});
- fireEvent.change(dimension,{target:{value:'week'}});expect(screen.getByText('2026-11-09 ~ 2026-11-15')).toBeVisible();expect(screen.getByRole('columnheader',{name:'占比'})).toBeVisible();
+ fireEvent.change(dimension,{target:{value:'week'}});expect((await screen.findByText('2026-11-09 ~ 2026-11-15'))).toBeVisible();expect((await screen.findByRole('columnheader',{name:'占比'}))).toBeVisible();
  fireEvent.change(dimension,{target:{value:'month'}});expect(screen.getByText('2026-11')).toBeVisible();
  fireEvent.change(dimension,{target:{value:'project'}});expect(screen.getByText('项目 ｜ 模型 ｜ 日期')).toBeVisible();const alpha=screen.getByText('/Alpha').closest('tr')!;expect(within(alpha).getByText('80.0%')).toBeVisible();
  fireEvent.change(dimension,{target:{value:'model'}});expect(screen.getByText('模型 ｜ 项目 ｜ 日期')).toBeVisible();expect(screen.getByText('model-two')).toBeVisible();expect(screen.getAllByText('60.0%')[0]).toBeVisible();
@@ -231,7 +231,7 @@ it('filters leaves before grouping and sorts parents and children numerically',a
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="filtered" name="Filter"/></QueryClientProvider>);
  await screen.findByText('/work/dolphindb_manager');expect(screen.getByText((_,element)=>element?.classList.contains('ci-token-summary')===true)).toBeVisible();expect(screen.getByLabelText('缓存率 0.00%')).toBeVisible();fireEvent.click(screen.getByRole('button',{name:'筛选工作目录'}));const filter=screen.getByRole('dialog',{name:'工作目录筛选'});fireEvent.change(within(filter).getByLabelText('工作目录关键词'),{target:{value:'dolphindb_manager'}});fireEvent.click(within(filter).getByRole('button',{name:'筛选'}));
  expect(screen.queryByText('/work/other')).not.toBeInTheDocument();fireEvent.click(screen.getByRole('button',{name:'总量排序'}));fireEvent.click(screen.getByRole('button',{name:'总量排序'}));expect(screen.getByRole('columnheader',{name:'总量'})).toHaveAttribute('aria-sort','descending');
- fireEvent.click(screen.getByRole('button',{name:'展开 dolphindb_manager 模型'}));const large=screen.getByText('large').closest('tr')!,small=screen.getByText('small').closest('tr')!;expect(large.compareDocumentPosition(small)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+ fireEvent.click((await screen.findByRole('button',{name:'展开 dolphindb_manager 模型'})));const large=(await screen.findByText('large')).closest('tr')!,small=(await screen.findByText('small')).closest('tr')!;expect(large.compareDocumentPosition(small)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
  fireEvent.click(screen.getByRole('button',{name:'筛选总量'}));const numbers=screen.getByRole('dialog',{name:'总量筛选'});fireEvent.change(within(numbers).getByLabelText('总量最小值'),{target:{value:'10'}});fireEvent.click(within(numbers).getByRole('button',{name:'筛选'}));expect(screen.queryByText('small')).not.toBeInTheDocument();expect(within(screen.getByText('large').closest('tr')!).getAllByRole('cell')[10]).toHaveTextContent('82.7%');
  fireEvent.click(screen.getByRole('button',{name:'清除全部'}));expect(screen.getByText('/work/other')).toBeVisible();expect(screen.getByRole('columnheader',{name:'总量'})).toHaveAttribute('aria-sort','none');
 });
@@ -268,7 +268,7 @@ it('recomputes quota by the chosen period and does not redistribute after projec
  mockReport({usage:{initialized:true,partial:false,timezone:'UTC',quota_hours:[{hour:'2026-11-09T01:00:00+00:00',quota:1},{hour:'2026-11-10T01:00:00+00:00',quota:3}],rows}});
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="period" name="Period"/></QueryClientProvider>);
  await screen.findByText('/A');let project=screen.getByText('/A').closest('tr')!;expect(within(project).getAllByRole('cell')[9]).toHaveTextContent(/\| 0\.3 \(/);
- fireEvent.change(screen.getByRole('combobox',{name:'统计维度'}),{target:{value:'week'}});project=screen.getByText('/A').closest('tr')!;expect(within(project).getAllByRole('cell')[9]).toHaveTextContent(/\| 2 \(/);
+ fireEvent.change(screen.getByRole('combobox',{name:'统计维度'}),{target:{value:'week'}});project=(await screen.findByText('/A')).closest('tr')!;expect(within(project).getAllByRole('cell')[9]).toHaveTextContent(/\| 2 \(/);
  fireEvent.change(screen.getByLabelText('搜索项目或目录'),{target:{value:'A'}});project=screen.getByText('/A').closest('tr')!;expect(within(project).getAllByRole('cell')[9]).toHaveTextContent(/\| 2 \(/);expect(within(project).getAllByRole('cell')[10]).toHaveTextContent('50.0%');
 });
 
@@ -347,7 +347,7 @@ it('sorts and filters the combined column by numeric amount and preserves the sh
  fireEvent.click(screen.getByRole('button',{name:'筛选预估金额 | 额度'}));
  const filter=screen.getByRole('dialog',{name:'预估金额 | 额度筛选'});fireEvent.change(within(filter).getByLabelText('预估金额 | 额度最小值'),{target:{value:'11'}});fireEvent.click(within(filter).getByRole('button',{name:'筛选'}));
  expect(screen.queryByText('/amount-2')).toBeNull();expect(screen.queryByText('/amount-10')).toBeNull();
- const row=screen.getByText('/amount-20').closest('tr')!;expect(within(row).getAllByRole('cell')[9].textContent).toBe('20.00 | 1 (20)');expect(row.lastElementChild).toHaveTextContent('62.5%');
+ const row=(await screen.findByText('/amount-20')).closest('tr')!;expect(within(row).getAllByRole('cell')[9].textContent).toBe('20.00 | 1 (20)');expect(row.lastElementChild).toHaveTextContent('62.5%');
 });
 
 it('keeps the existing usage report readable during an accepted rebuild', async () => {
@@ -358,7 +358,7 @@ it('keeps the existing usage report readable during an accepted rebuild', async 
    submitted=true;
    return {ok:true,rebuild:{state:'running'}};
   }
-  if (url.endsWith('/insights')) return {usage:{rows:[],timezone:'UTC'},...(submitted?{rebuild:{state:'running'}}:{})};
+  if (url.split('?')[0].endsWith('/insights')) return {usage:{rows:[],timezone:'UTC'},...(submitted?{rebuild:{state:'running'}}:{})};
   return status(10,1,1900000000);
  });
  const client=new QueryClient();
@@ -424,13 +424,13 @@ it('charts the full filtered report, keeps daily quota allocation before search 
   return {date,cwd:'/'+name,project_name:name,...metrics,models:[{model:'test-model',...metrics}]};
  };
  const rows = [row('2026-11-01','Alpha',30),row('2026-11-01','Beta',70),row('2026-11-03','Alpha',20)];
- vi.mocked(fetchJSON).mockImplementation(async path=>path.endsWith('/insights')
+ vi.mocked(fetchJSON).mockImplementation(async path=>path.split('?')[0].endsWith('/insights')
   ? {usage:{rows,timezone:'UTC',quota_hours:[{hour:'2026-11-01T01:00:00Z',quota:10}]}}
   : {account:{},resets:null});
  render(<QueryClientProvider client={new QueryClient()}><CodexAccountInsights id="analysis" name="Fixture"/></QueryClientProvider>);
  await screen.findByText('2026-11-03');
  fireEvent.click(screen.getByRole('button',{name:'用量分析'}));
- expect(screen.getByRole('button',{name:/预估金额/})).toHaveTextContent('$120.00');
+ expect((await screen.findByRole('button',{name:/预估金额/}))).toHaveTextContent('$120.00');
  expect(screen.getByRole('button',{name:/预估金额/})).toHaveTextContent('日均 $60.00');
  expect(within(screen.getByRole('region',{name:'项目占比'})).getByText('58.3%')).toBeVisible();
  fireEvent.change(screen.getByLabelText('搜索项目或目录'),{target:{value:'Alpha'}});
@@ -454,7 +454,7 @@ it('distinguishes zero, partial and missing consumption without including unplac
   {date:'2026-11-10',hour:'2026-11-10T03:00:00Z',cwd:'/missing',tokens:{total_tokens:null},estimated_usd:null},
   {date:'2026-11-10',hour:null,cwd:'/unknown',tokens:{total_tokens:120},estimated_usd:2,usd_coverage:{covered:1,total:3}},
  ];
- vi.mocked(fetchJSON).mockImplementation(async path=>path.includes('/insights')
+ vi.mocked(fetchJSON).mockImplementation(async path=>path.split('?')[0].endsWith('/insights')
   ? {usage:{rows,timezone:'UTC',quota_hours:[],partial:true}}
   : {account:{},resets:null});
  render(<QueryClientProvider client={new QueryClient()}><CodexAccountInsights id="partial-analysis" name="Fixture"/></QueryClientProvider>);
@@ -501,7 +501,7 @@ it('pages project and model rankings in centered dialogs without changing the si
   const metrics={estimated_usd:51-i,tokens:{total_tokens:51-i}};
   return {date:'2026-12-01',cwd:'/project-'+i,...metrics,models:[{model:'model-'+i,...metrics}]};
  });
- vi.mocked(fetchJSON).mockImplementation(async url=>String(url).includes('/insights')
+ vi.mocked(fetchJSON).mockImplementation(async url=>String(url).split('?')[0].endsWith('/insights')
   ?{usage:{rows,timezone:'UTC'}}:{account:{},resets:null});
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  const view=render(<QueryClientProvider client={client}><CodexAccountInsights id="rankings" name="Fixture"/></QueryClientProvider>);
@@ -530,7 +530,7 @@ it('links a brushed time range to measured periods, account totals and shares ac
  };
  const rows=[item('01','Before',100,0),item('03','Alpha',12,90),item('04','Beta',6,30),item('07','Alpha',2,60),item('08','After',40,20)];
  const quota_hours=[{hour:'2026-11-03T01:00:00Z',quota:3},{hour:'2026-11-07T01:00:00Z',quota:1}];
- vi.mocked(fetchJSON).mockImplementation(async url=>String(url).includes('/insights')
+ vi.mocked(fetchJSON).mockImplementation(async url=>String(url).split('?')[0].endsWith('/insights')
   ?{usage:{rows,quota_hours,timezone:'UTC'}}:{account:{},resets:null});
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  const view=render(<QueryClientProvider client={client}><CodexAccountInsights id="brush" name="Fixture"/></QueryClientProvider>);
@@ -627,7 +627,7 @@ it('groups channel usage by agent under superAgent without merging a namesake pr
   return {date:'2026-12-26',cwd,project_name:'superAgent',super_agent:id?{id,name:id==='a'?'QQ':'企微'}:undefined,...metrics,models:[{model:'test',...metrics}]};
  };
  const rows=[makeRow('/tabs/a/artifacts',2,'a'),makeRow('/workspaces/a',1,'a'),makeRow('/workspaces/b',4,'b'),makeRow('/project/superAgent',3)];
- vi.mocked(fetchJSON).mockImplementation(async path=>path.endsWith('/insights')
+ vi.mocked(fetchJSON).mockImplementation(async path=>path.split('?')[0].endsWith('/insights')
   ? {usage:{rows,timezone:'UTC',quota_basis:'interval'}} : {account:{},resets:null});
  render(<QueryClientProvider client={new QueryClient()}><CodexAccountInsights id="channels" name="Fixture"/></QueryClientProvider>);
  await screen.findByText('2026-12-26');
@@ -639,7 +639,7 @@ it('groups channel usage by agent under superAgent without merging a namesake pr
  expect(screen.getByText('QQ').closest('tr')).toHaveTextContent('30.0%');
  expect(screen.getByText('企微').closest('tr')).toHaveTextContent('40.0%');
  fireEvent.change(screen.getByRole('combobox',{name:'统计维度'}),{target:{value:'project'}});
- expect(screen.getAllByText('superAgent')).toHaveLength(2);
+ expect((await screen.findAllByText('superAgent'))).toHaveLength(2);
  fireEvent.click(screen.getByRole('button',{name:'用量分析'}));
  const ranking=within(screen.getByRole('region',{name:'项目占比'}));
  expect(ranking.getByText('70.0%')).toBeVisible();
@@ -663,7 +663,7 @@ it('labels account usage from the current sidebar only and drops names on rename
   return {date:'2026-12-26',cwd,project_name:'superAgent',super_agent:{id,name},...metrics,models:[{model:'test',...metrics}]};
  };
  const rows=[row('web','网页 superAgent','/workspaces/web'),row('web','网页 superAgent','/tabs/web/artifacts'),row('chat','企微','/workspaces/chat')];
- vi.mocked(fetchJSON).mockImplementation(async path=>path.endsWith('/insights')
+ vi.mocked(fetchJSON).mockImplementation(async path=>path.split('?')[0].endsWith('/insights')
   ? {usage:{rows,timezone:'UTC',quota_basis:'interval'}} : {account:{},resets:null});
  render(<QueryClientProvider client={client}><CodexAccountInsights id="names" name="Fixture"/></QueryClientProvider>);
  fireEvent.click(within((await screen.findByText('superAgent')).closest('tr')!).getByRole('button'));
@@ -675,7 +675,7 @@ it('labels account usage from the current sidebar only and drops names on rename
  const input=screen.getByLabelText('搜索项目或目录');
  fireEvent.change(input,{target:{value:'jira'}});
  expect(screen.queryByText(/运维群/)).toBeNull();
- expect(screen.getByText('平台 / JIRA').closest('tr')).toHaveTextContent('66.7%');
+ expect((await screen.findByText('平台 / JIRA')).closest('tr')).toHaveTextContent('66.7%');
  fireEvent.change(input,{target:{value:''}});
  client.setQueryData(tabsKey,{tabs:[web('工单')]});
  expect(await screen.findByText('平台 / 工单')).toBeVisible();
@@ -692,4 +692,30 @@ it('labels account usage from the current sidebar only and drops names on rename
  client.setQueryData(['rbac-me'],{permissions:{}});
  expect(await screen.findByText('网页 superAgent')).toBeVisible();
  expect(rows[0].super_agent.name).toBe('网页 superAgent');
+});
+
+it('opens period totals before details and reuses a single authorized date across hourly expansions',async()=>{
+ const calls:string[]=[];
+ const date='2026-12-20',hour=date+'T10:00:00+08:00';
+ const token={input_tokens:90,cached_input_tokens:10,output_tokens:10,total_tokens:100};
+ const r={date,tokens:token,estimated_usd:5,actual_quota:2};
+ const snapshot='2026-12-20T11:00:00Z';
+ mockReport(path=>{
+  calls.push(path);
+  const hourly=path.includes('granularity=hour');
+  const periods=path.includes('view=periods');
+  const row={...r,...hourly?{hour}:{},...periods?{project_count:1,cwd:''}:{cwd:'/fixture'}};
+  return {usage:{report_generated_at:snapshot,...periods?{view:'periods' as const}:{},quota_basis:'interval',initialized:true,timezone:'Asia/Shanghai',rows:[row]}};
+ });
+ render(<QueryClientProvider client={new QueryClient()}><CodexAccountInsights id="period-account" name="Daily totals"/></QueryClientProvider>);
+ expect(await screen.findByText('/fixture')).toBeVisible();
+ expect(calls[0]).toContain('view=periods');
+ expect(calls[1]).toContain('from='+date+'&to='+date);
+ fireEvent.change(screen.getByLabelText('统计维度'),{target:{value:'hour'}});
+ expect(await screen.findByText(date+' 10:00')).toBeVisible();
+ expect(await screen.findByText('/fixture')).toBeVisible();
+ expect(calls).toHaveLength(4);
+ fireEvent.change(screen.getByLabelText('统计维度'),{target:{value:'day'}});
+ expect(screen.getByText('/fixture')).toBeVisible();
+ expect(calls).toHaveLength(4);
 });

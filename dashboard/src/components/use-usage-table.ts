@@ -17,8 +17,9 @@ function value(group:UsageGroup,key:string):string|number|null{
  const m=group.metrics;
  switch(key){case 'label':return group.label;case 'cwd':return group.detail||null;case 'input':return number(m,'input_tokens');case 'cached':return number(m,'cached_input_tokens');case 'uncached':return uncached(m);case 'hit':return hit(m);case 'reasoning':return number(m,'reasoning_output_tokens');case 'output':return number(m,'output_tokens');case 'total':return number(m,'total_tokens');case 'cost':case 'share':return m.estimated_usd??null;default:return null;}
 }
-function sortGroups(groups:UsageGroup[],sort:{key:string;direction:'asc'|'desc'}|null):UsageGroup[]{
- const result=groups.map(group=>({...group,children:sortGroups(group.children,sort)}));if(!sort)return result;
+export function sortGroups(groups:UsageGroup[],sort:{key:string;direction:'asc'|'desc'}|null):UsageGroup[]{
+ if(!sort)return groups;
+ const result=groups.map(group=>({...group,children:sortGroups(group.children,sort)}));
  return result.map((group,index)=>({group,index})).sort((a,b)=>{const x=value(a.group,sort.key),y=value(b.group,sort.key);if(x==null)return y==null?a.index-b.index:1;if(y==null)return -1;const n=typeof x==='number'&&typeof y==='number'?x-y:collator.compare(String(x),String(y));return (sort.direction==='asc'?n:-n)||a.index-b.index;}).map(x=>x.group);
 }
 export function useUsageTable(rows:UsageRow[],dimension:Dimension,referenceRows:UsageRow[]=rows,range?:UsageDateRange,buildGroups=true){

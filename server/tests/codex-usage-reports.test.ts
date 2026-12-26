@@ -76,7 +76,10 @@ it('retries a failed startup report independently of usage collection', async ()
       const attempt = create.mock.calls.length;
       queueMicrotask(() => {
         if (attempt === 1) child.emit('error', new Error('Report worker failed to start'));
-        else child.emit('message', {key:target.key, day:report, hour:report, bytes:256, generatedAt:'2026-12-05T00:00:00Z'});
+        else {
+          child.emit('message',{key:target.key,day:report,hour:report,bytes:256,generatedAt:'2026-12-04T00:00:00Z',fromDisk:true});
+          child.emit('message',{key:target.key,day:report,hour:report,bytes:256,generatedAt:'2026-12-05T00:00:00Z'});
+        }
         child.emit('exit', attempt === 1 ? 1 : 0);
       });
       return child as unknown as Worker;
@@ -159,6 +162,10 @@ it('pages the full selection beyond both former limits and rejects a stale revis
  });
  try{
   await refreshUsageReports();
+  const periods=readUsageReport(target,'day',{view:'periods',limit:1});
+  expect(periods).toMatchObject({view:'periods',total_rows:2,next_offset:1,rows:[{date:'2026-12-02',tokens:{total_tokens:5001},actual_quota:null}]});
+  expect(periods.rows[0]).not.toHaveProperty('cwd');
+  expect(()=>readUsageReport(target,'day',{version:periods.version})).toThrow();
   for(const [from,n] of [['2026-12-01',20001],['2026-12-02',5001]] as const){
    const page=readUsageReport(target,'day',{from,offset:n-1,limit:100});
    expect(page).toMatchObject({total_rows:n,next_offset:null,rows:[{cwd:String(n-1)}]});

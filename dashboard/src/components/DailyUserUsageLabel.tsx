@@ -20,6 +20,14 @@ type RowDimension = DailyUsageDimension | 'channel' | 'agent';
 const dimensions: Record<RowDimension, string> = {agent:'agent',channel:'渠道',model:'模型',project:'项目',engine:'Engine 账号'};
 const beijingDay = () => Date.parse(formatDisplayTimestamp(estimatedServerNow()).slice(0,10)+'T00:00:00+08:00');
 
+function dailyBreakdown(queryKey:readonly unknown[],timezone:string,groupBy:DailyUsageDimension) {
+  return {
+    queryKey:[...queryKey,'breakdown',groupBy],
+    queryFn:({signal}:{signal:AbortSignal})=>api.auth.dailyUsage(timezone,signal,groupBy),
+    staleTime:30_000,retry:false,
+  };
+}
+
 export function DailyUserUsageLabel({userId}: {userId: string}) {
   const [day, setDay] = useState(beijingDay);
   const [open, setOpen] = useState(false);
@@ -27,6 +35,8 @@ export function DailyUserUsageLabel({userId}: {userId: string}) {
   const timezone = displayTimeZone;
   const clock=useServerClockSample();
   const queryKey = [...DAILY_USAGE_QUERY_KEY, userId, timezone, day];
+  const client=useQueryClient();
+  const prepare=()=>void client.prefetchQuery(dailyBreakdown(queryKey,timezone,'engine'));
   const {data, isError} = useQuery({
     queryKey,
     queryFn: ({signal}) => api.auth.dailyUsage(timezone, signal),
@@ -54,7 +64,7 @@ export function DailyUserUsageLabel({userId}: {userId: string}) {
 
   return <div className="conversation-daily-usage" role="group" aria-label="当前用户今日用量">
     <button type="button" className="conversation-daily-usage-trigger" aria-label="查看今日 Token 用量"
-      aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
+      aria-haspopup="dialog" onPointerEnter={prepare} onFocus={prepare} aria-expanded={open} onClick={() => setOpen(true)}>
       {data?.usage.requests === 0 ? <span>0 tokens · 0 rounds | 0 calls</span>
         : data ? <UsageStatisticsLabel value={data.usage} description={`Usage recorded today for your platform account (${timezone}).`}
             quotaPercent={data.estimated_quota_percent}/>
@@ -77,7 +87,8 @@ function DailyUsageDialog({queryKey, timezone, day, connected, onClose}: {
     setGroupBy(dimension);
   }
   const [pagerHost, setPagerHost] = useState<HTMLDivElement | null>(null);
-  const isAdmin = useQueryClient().getQueryData<AuthStatus>(['auth-status'])?.user?.role === 'admin';
+  const client=useQueryClient();
+  const isAdmin = client.getQueryData<AuthStatus>(['auth-status'])?.user?.role === 'admin';
   const {query:environments, quotas, balances} = useCodexProviderStatuses(isAdmin);
   const engines = new Map((environments.data?.environments ?? []).map(provider => {
     const quota = quotas.get(provider.id);
@@ -95,10 +106,8 @@ function DailyUsageDialog({queryKey, timezone, day, connected, onClose}: {
     return [provider.id,{type,value,color,title:status.title}] as const;
   }));
   const {data, isError, refetch} = useQuery({
-    queryKey: [...queryKey, 'breakdown', groupBy],
-    queryFn: ({signal}) => api.auth.dailyUsage(timezone, signal, groupBy),
+    ...dailyBreakdown(queryKey,timezone,groupBy),
     refetchInterval: connected ? false : 30_000,
-    retry: false,
   });
   const breakdown = data?.breakdown;
   const audit = isAdmin && data?.reconciliation;
@@ -107,6 +116,8 @@ function DailyUsageDialog({queryKey, timezone, day, connected, onClose}: {
     <div role="group" aria-label="今日用量分组" className="daily-usage-dimensions">
       {(['model','project','engine'] as const).map(dimension => <button key={dimension} type="button"
         aria-label={dimension === 'engine' ? '按 Engine' : '按'+dimensions[dimension]}
+        onPointerEnter={()=>void client.prefetchQuery(dailyBreakdown(queryKey,timezone,dimension))}
+        onFocus={()=>void client.prefetchQuery(dailyBreakdown(queryKey,timezone,dimension))}
         aria-pressed={groupBy === dimension} aria-controls={tableId} onClick={() => changeDimension(dimension)}>
         <span className="daily-usage-prefix">按{dimension === 'engine' && ' '}</span>{dimension === 'engine' ? 'Engine' : dimensions[dimension]}
       </button>)}
@@ -263,7 +274,7 @@ function DailyUsageTable({id, breakdown, engines, pagerHost}: {
   }
 
   const roots = byParent.get(null) ?? [];
-  const pagination = useTablePagination(roots.length, {resetKey:JSON.stringify([table.sort, table.filters])});
+  const pagination = useTablePagination(roots.length, {initialPageSize:10,resetKey:JSON.stringify([table.sort, table.filters])});
 
   function renderRows(siblings: readonly DailyUsageRow[]): ReactNode {
     return siblings.map(row => {

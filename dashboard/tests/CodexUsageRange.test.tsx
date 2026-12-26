@@ -18,7 +18,7 @@ const project=(name:string)=>screen.getByText(name,{exact:true}).closest('tr')!;
 const cell=(row:HTMLTableRowElement,key:string)=>key==='cost'?row.querySelector('.ci-usage-cost')!:Array.from(row.querySelectorAll('td')).find(value=>value.getAttribute('data-field-description')===usageFieldDescriptions[key])!;
 it('uses full natural weeks and months but exact selected dates for total, with one allocation denominator',async()=>{
  mount();await screen.findByText('/December');dates();dimension('total');
- const root=screen.getByText('2026-11-14 ~ 2026-11-15',{exact:true}).closest('tr')!;
+ const root=(await screen.findByText('2026-11-14 ~ 2026-11-15',{exact:true})).closest('tr')!;
  expect(cell(root,'total')).toHaveTextContent('200');expect(cell(root,'cost')).toHaveTextContent('200.00 | 5 (40)');
  expect(cell(project('/A'),'cost')).toHaveTextContent('30.00 | 0.75 (40)');expect(cell(project('/A'),'share')).toHaveTextContent('15.0%');
  fireEvent.change(screen.getByLabelText('搜索项目或目录'),{target:{value:'A'}});expect(cell(project('/A'),'cost')).toHaveTextContent('30.00 | 0.75 (40)');expect(cell(project('/A'),'share')).toHaveTextContent('15.0%');expect(screen.getByText('2026-11-14 ~ 2026-11-15',{exact:true})).toBeVisible();
@@ -30,13 +30,15 @@ it('uses full natural weeks and months but exact selected dates for total, with 
  dimension('total');expect(cell(project('/A'),'cost')).toHaveTextContent('30.00 | 0.75 (40)');
 });
 it('supports API engines with the same total and calendar ranges while keeping subscription columns hidden',async()=>{
- mount(true);await screen.findByText('/December');dates();const requests=vi.mocked(fetchJSON).mock.calls.length;dimension('total');
- const root=screen.getByText('2026-11-14 ~ 2026-11-15',{exact:true}).closest('tr')!;expect(cell(root,'total')).toHaveTextContent('200');
+ mount(true);await screen.findByText('/December');dates();dimension('total');
+ const root=(await screen.findByText('2026-11-14 ~ 2026-11-15',{exact:true})).closest('tr')!;expect(cell(root,'total')).toHaveTextContent('200');
  expect(screen.queryByRole('columnheader',{name:'耗用额度'})).toBeNull();expect(screen.queryByRole('columnheader',{name:'耗用积分 | 额度'})).toBeNull();expect(screen.queryByRole('columnheader',{name:'占比'})).toBeNull();
+ const requests=vi.mocked(fetchJSON).mock.calls.length;
  dimension('week');expect(screen.getByText('统计范围：2026-11-09 ~ 2026-11-15')).toBeVisible();expect(vi.mocked(fetchJSON).mock.calls.length).toBe(requests);
 });
 it('does not fabricate total quota from daily allocations when hourly observation data is absent',async()=>{
  mount(false,null);await screen.findByText('/December');dates();dimension('total');
+ await screen.findByText('2026-11-14 ~ 2026-11-15',{exact:true});
  expect(cell(project('/A'),'cost').textContent).toBe('30.00 | — (—)');
  fireEvent.change(screen.getByLabelText('开始日期'),{target:{value:'2026-11-16'}});dimension('week');expect(screen.getByText('所选范围暂无用量记录')).toBeVisible();
 });

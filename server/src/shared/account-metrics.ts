@@ -1,0 +1,35 @@
+type Breakdown={input:number;cache:number;output:number;reasoning:number|null};
+export type ApiCost={amount:number|null;coverage:{covered:number;total:number};breakdown?:Breakdown};
+export type Metrics={tokens:Record<string,number|null>;estimated_credits?:number|null;estimated_usd?:number|null;usd_coverage?:{covered:number;total:number}|null;usd_breakdown?:Breakdown;actual_quota?:number|null;usd_per_quota_point?:number;credit_coverage?:{covered:number;total:number}|null;cost_breakdown?:Breakdown;api_cost?:ApiCost};
+function aggregateBreakdown<T>(priced:T[],read:(value:T)=>Breakdown|undefined):Breakdown|undefined{
+ if(!priced.length)return undefined;
+ const sum:Breakdown={input:0,cache:0,output:0,reasoning:0};
+ for(const row of priced){
+  const b=read(row);if(!b)return undefined;
+  sum.input+=b.input;sum.cache+=b.cache;sum.output+=b.output;
+  sum.reasoning=sum.reasoning===null||b.reasoning===null?null:sum.reasoning+b.reasoning;
+ }
+ return sum;
+}
+export function aggregateMetrics(rows:Metrics[]):Metrics{
+ const fields=new Set(rows.flatMap(r=>Object.keys(r.tokens)));
+ const tokens=Object.fromEntries([...fields].map(k=>[k,rows.some(r=>r.tokens[k]==null)?null:rows.reduce((n,r)=>n+r.tokens[k]!,0)]));
+ const known=rows.filter(r=>r.estimated_credits!=null);
+ const cost_breakdown=aggregateBreakdown(known,r=>r.cost_breakdown);
+ const usdRows=rows.filter(r=>r.estimated_usd!=null);
+ const positiveUsdRows=usdRows.filter(r=>r.estimated_usd!>0);
+ const rate=positiveUsdRows[0]?.usd_per_quota_point;
+ const commonRate=rate!==undefined&&positiveUsdRows.every(r=>r.usd_per_quota_point===rate);
+ const usd_breakdown=aggregateBreakdown(usdRows,r=>r.usd_breakdown);
+ const api_cost=rows.reduce<ApiCost|undefined>((cost,row)=>{
+  if(!row.api_cost)return cost;
+  const {amount,coverage}=row.api_cost;
+  if(!cost)return {amount,coverage:{...coverage}};
+  if(amount!==null)cost.amount=(cost.amount??0)+amount;
+  cost.coverage.covered+=coverage.covered;
+  cost.coverage.total+=coverage.total;
+  return cost;
+ },undefined);
+ if(api_cost)api_cost.breakdown=aggregateBreakdown(rows.filter(r=>r.api_cost?.amount!=null),r=>r.api_cost?.breakdown);
+ return {tokens,actual_quota:rows.some(r=>r.actual_quota!=null)?rows.reduce((n,r)=>n+(r.actual_quota??0),0):null,...commonRate?{usd_per_quota_point:rate}:{},estimated_credits:known.length?known.reduce((n,r)=>n+r.estimated_credits!,0):null,credit_coverage:{covered:rows.reduce((n,r)=>n+(r.credit_coverage?.covered??(r.estimated_credits!=null?1:0)),0),total:rows.reduce((n,r)=>n+(r.credit_coverage?.total??1),0)},estimated_usd:usdRows.length?usdRows.reduce((n,r)=>n+r.estimated_usd!,0):null,usd_coverage:{covered:rows.reduce((n,r)=>n+(r.usd_coverage?.covered??(r.estimated_usd!=null?1:0)),0),total:rows.reduce((n,r)=>n+(r.usd_coverage?.total??1),0)},...usd_breakdown?{usd_breakdown}:{},...cost_breakdown?{cost_breakdown}:{},...api_cost?{api_cost}:{}};
+}

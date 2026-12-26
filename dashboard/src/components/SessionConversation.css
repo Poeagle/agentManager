@@ -579,6 +579,8 @@
 .conversation-daily-usage {display:flex;align-items:center;min-width:0;overflow:hidden;white-space:nowrap;font-variant-numeric:tabular-nums;}
 .conversation-session-info {display:flex;align-items:center;gap:12px;margin-inline-start:auto;max-width:100%;}
 .conversation-active-account {display:flex;min-width:0;font-size:11px;font-variant-numeric:tabular-nums;color:var(--text-primary);}
+.conversation-active-account > span {flex-wrap:nowrap;column-gap:4px;}
+.conversation-active-account > span > .truncate {min-width:0;}
 .conversation-active-account span {font-weight:700;line-height:14px;}
 .conversation-active-account time {font-weight:400;line-height:14px;color:var(--text-primary);}
 .conversation-active-account .daily-usage-account-type {display:inline-flex;align-items:center;box-sizing:border-box;height:14px;line-height:14px;font-size:11px;font-weight:500;color:var(--text-secondary);border:0;border-radius:0;padding-inline:0;background:transparent;}

@@ -5,7 +5,7 @@ test('keeps quota, Credits, Tokens and their controls in one row at desktop and 
   usd_breakdown:{input:7930.41,cache:25233.44,reasoning:2185.98,output:5914.82},
   tokens:{input_tokens:79742000000,cached_input_tokens:78070920352,reasoning_output_tokens:103604000,output_tokens:262357000,total_tokens:80004357000},
  };
- await page.route('**/api/codex/environments/*/insights',route=>route.fulfill({json:{
+ await page.route('**/api/codex/environments/*/insights*',route=>route.fulfill({json:{
   usage:{rows:[{date:'2026-12-10',cwd:'/project',...metrics}],timezone:'UTC',initialized:true},
  }}));
  await page.route('**/api/codex/environments/*/reset-credits',route=>route.fulfill({json:{
@@ -79,7 +79,8 @@ for(const api of [false,true])test(`selected dates expand for weeks/months and r
  await page.getByLabel('统计维度').selectOption('month');await expect(root.locator('td').nth(8)).toHaveText(api?'500 (—)':'500 (20.00)');await expect(page.getByText('/Before',{exact:true})).toBeVisible();await expect(page.getByText('/After',{exact:true})).toBeVisible();await expect(page.getByText('/December',{exact:true})).toHaveCount(0);
  await page.getByLabel('统计维度').selectOption('total');await page.getByLabel('搜索项目或目录').fill('A');await expect(project('/B')).toHaveCount(0);await expect(root).toContainText('2026-11-14 ~ 2026-11-15');
  if(!api){await expect(project('/A').locator('td').nth(9)).toHaveText('1.20 | 0.75 (1.6)');await expect(project('/A').locator('td').nth(10)).toHaveText('15.0%');}
- expect(reads).toBe(1);await page.setViewportSize({width:390,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ expect(reads).toBe(2); // One calendar view and one detailed report shared across the other dimensions.
+ await page.setViewportSize({width:390,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
 
 test('keeps large counts and costs readable and pins project names while scrolling',async({page},info)=>{
@@ -425,7 +426,7 @@ test('retains interval shares across pages, dimensions and filtered projects on 
   await page.getByLabel('统计维度').selectOption(unit);
   await expect(amount).toHaveText('10.00 | 2 (5)');
  }
- expect(offsets).toEqual([version,version]);
+ expect(offsets).toEqual([version,version,version]); // Calendar, filtered daily detail and hourly detail.
  await page.setViewportSize({width:390,height:844});
  await page.locator('.ci-report-status').getByText('采集详情').click();
  const details=page.getByRole('dialog',{name:'采集详情'});
@@ -476,4 +477,37 @@ test('rolls up historical and current superAgent paths with separate agent drill
  await expect(project.locator('.ci-usage-cost')).toContainText('3.00 | 0.3');
  await expect(page.getByText('平台 / JIRA',{exact:true})).toHaveCount(0);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+
+test('opens cached account periods and reads only expanded dates without replaying historical pages',async({page})=>{
+ const queries:string[]=[];
+ const tokens={input_tokens:91,cached_input_tokens:5,output_tokens:9,reasoning_output_tokens:0,total_tokens:100};
+ const row={tokens,actual_quota:1,estimated_usd:2};
+ await page.route('**/api/codex/**',route=>{
+  const url=new URL(route.request().url()),params=url.searchParams;
+  if(!url.pathname.endsWith('/insights'))return route.fulfill({json:{account:{email:null,plan:'pro'},resets:null}});
+  queries.push(url.search);
+  const hourly=params.get('granularity')==='hour';
+  const periods=params.get('view')==='periods';
+  const rows=Array.from({length:periods?(hourly?1500:100):1},(_,n)=>{
+   const dateTime=new Date(Date.parse('2026-12-25T16:00:00Z')-n*(hourly?3600000:86400000)).toISOString();
+   return {...row,date:dateTime.slice(0,10),...hourly?{hour:dateTime}:{},...periods?{project_count:1}:{cwd:'/fixture'}};
+  });
+  return route.fulfill({json:{usage:{rows,initialized:true,report_generated_at:'2026-12-26T13:00:00Z',quota_basis:'interval',timezone:'UTC',...periods?{view:'periods'}:{}}}});
+ });
+ await page.goto('/tests/fixtures/usage-insights.html');
+ await expect(page.getByText('/fixture',{exact:true})).toBeVisible();
+ await page.getByLabel('统计维度').selectOption('hour');
+ await expect(page.getByText('2026-12-26 00:00',{exact:true})).toBeVisible();
+ await expect(page.getByText('/fixture',{exact:true})).toBeVisible();
+ expect(queries).toHaveLength(4);
+ expect(queries.filter(q=>q.includes('view=periods'))).toHaveLength(2);
+ expect(queries.filter(q=>q.includes('from=2026-12-25&to=2026-12-25'))).toHaveLength(2);
+ await page.getByLabel('统计维度').selectOption('day');
+ await expect(page.getByText('/fixture',{exact:true})).toBeVisible();
+ await expect(page.locator('tr.ci-day')).toHaveCount(10);
+ await page.getByLabel('统计维度').selectOption('hour');
+ await expect(page.getByText('2026-12-26 00:00',{exact:true})).toBeVisible();
+ await expect(page.locator('tr.ci-day')).toHaveCount(10);
+ expect(queries).toHaveLength(4);
 });

@@ -11,7 +11,9 @@ import {usageFieldDescriptions} from './use-usage-table';
 import {formatApiCost,numeric,readProviderReport,tokenMetrics} from './usage-report-data';
 
 const compact=new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1});
-const quotaNumber=(n:number|null)=>n===null?'':n.toLocaleString(undefined,{maximumFractionDigits:4});
+const quotaFormatter=new Intl.NumberFormat(undefined,{maximumFractionDigits:4});
+const countFormatter=new Intl.NumberFormat();
+const quotaNumber=(n:number|null)=>n===null?'':quotaFormatter.format(n);
 const partialMoney=(row:Metrics)=>row.estimated_usd==null||row.usd_coverage&&row.usd_coverage.covered<row.usd_coverage.total;
 
 export function ReportDetails({title,children}:{title:string;children:ReactNode}) {
@@ -63,13 +65,13 @@ function MetricCells({node,fields,amountTotal,apiMode,currency}:GroupProps){
   </td>;
   const {count,cost}=metrics.find(metric=>metric.key===key)!;
   return <td key={key} data-field-description={description} className={key==='total'?'ci-total':undefined}
-   title={count==null?undefined:`${count.toLocaleString()} Token`}>
+   title={count==null?undefined:`${countFormatter.format(count)} Token`}>
    {count==null?'':compact.format(count)}<span className="ci-token-cost" title={costTitle}> ({cost})</span>
   </td>;
  });
 }
 type Remote={root:string;version:string;queryKey:string[];refresh:()=>void};
-type GroupProps={node:UsageGroup;fields:string[];remote?:Remote;amountTotal:number|null;depth:number;apiMode:boolean;currency?:string;defaultOpen?:boolean;expansion:Record<string,boolean>;setExpansion:React.Dispatch<React.SetStateAction<Record<string,boolean>>>};
+export type GroupProps={node:UsageGroup;periodDetails?:(parent:GroupProps)=>ReactNode;fields:string[];remote?:Remote;amountTotal:number|null;depth:number;apiMode:boolean;currency?:string;defaultOpen?:boolean;expansion:Record<string,boolean>;setExpansion:React.Dispatch<React.SetStateAction<Record<string,boolean>>>};
 function ChildPage(props:GroupProps&{remote:Remote}){
  const {remote,node}=props;
  const pagination=useTablePagination();
@@ -104,5 +106,5 @@ export function Group(props:GroupProps){
     {node.kind==='agent'?<Bot size={14}/>:node.kind==='project'?<Folder size={14}/>:node.kind==='model'?<Cpu size={14}/>:null}<span className="ci-group-title" title={node.title||node.label}>{node.label}</span>{count&&<span className="ci-count">{count}</span>}
    </div></td>
    <MetricCells {...props}/></tr>
-   {open&&size>0&&(remote?<ChildPage {...props} remote={remote} key={remote.root+remote.version}/>:node.children.map(child=><Group {...props} key={child.key} node={child} defaultOpen={false} depth={depth+1}/>))}</>;
+   {open&&size>0&&(depth===0&&props.periodDetails?props.periodDetails(props):remote?<ChildPage {...props} remote={remote} key={remote.root+remote.version}/>:node.children.map(child=><Group {...props} key={child.key} node={child} defaultOpen={false} depth={depth+1}/>))}</>;
 }
