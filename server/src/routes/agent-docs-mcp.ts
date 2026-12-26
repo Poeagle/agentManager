@@ -161,7 +161,8 @@ const actionContracts = {
     }),
     search: readAction(['query_text'], ['method', 'limit']),
     describe: readAction(['endpoint_id']),
-    call: actionFields(args => !/^GET\s/i.test(String(args.endpoint_id).trim()))(['endpoint_id'], ['path_params', 'query', 'body', 'request_id']),
+    call: actionFields(args => args.endpoint_id === undefined ? args.request_id !== undefined :
+      !/^GET\s/i.test(String(args.endpoint_id).trim()))([], ['endpoint_id', 'resource', 'operation', 'path_params', 'query', 'body', 'request_id']),
     batch: writeAction(['calls']),
     describe_tool: readAction(['tool'], ['tool_action']),
     invoke_tool: actionFields(args => args.tool === 'scheduled_tasks' &&
@@ -326,7 +327,7 @@ function tabApi(app: FastifyInstance, authorization?: string): TabApi {
       ...(authorization && { headers: { authorization } }), ...(body && { payload: body }) });
     const response = await send();
     if (response.statusCode >= 500) {
-      const recovery = method === 'GET' || path === agentDocsApiPath + '/invoke' && /^GET\s/i.test(String(body?.endpoint_id).trim())
+      const recovery = method === 'GET' || path === agentDocsApiPath + '/invoke' && !body?.request_id
         ? '读取未完成，请重试读取。'
         : path === agentDocsApiPath + '/feedback' ? '请沿用同一来源和原参数重试。'
         : path.startsWith(agentDocsApiPath + '/knowledge/') && path.endsWith('/revisions') ? '请用原 request_id 和相同参数重试。'
@@ -514,11 +515,11 @@ const scheduleLookups = {
 const invocablePlatformTool = z.enum(['history', 'scheduled_tasks']);
 const platformToolInvocationHint = 'On-demand tools: history (conversation archive) and scheduled_tasks (schedules and run receipts). Use describe_tool with tool_action for one action schema and invoke_tool to call it. For run status request view=summary with a small limit.';
 const platform = platformInvocation.partial().extend({
-  action: actionSchema('platform_api', 'Use discover with resource and operation, or omit both to browse. describe returns the endpoint contract. call requires request_id for writes. batch accepts tool calls. describe_tool and invoke_tool load or call a deferred tool.'),
+  action: actionSchema('platform_api', 'call: resource + operation OR endpoint_id. Writes require request_id. discover: browse names or get one contract.'),
   calls: platformBatch.shape.calls.optional().describe('Batch only: up to 32 existing tool calls. Independent targets run concurrently; preserve a request_id per write.'),
   query_text: z.string().trim().min(1).max(160).optional().describe('Task words for search. The query object is for call.'),
-  resource: apiName.optional().describe('Discover: omit to list resources, e.g. project_task, scheduled_task, skill.'),
-  operation: apiName.optional().describe('Exact action within resource. Omit to browse. scheduled_task: pause or resume future runs, stop a running program.'),
+  resource: apiName.optional().describe('Resource name. Omit both selectors in discover to list names.'),
+  operation: apiName.optional().describe('Exact operation. scheduled_task pause/resume supply enabled automatically. stop ends a run.'),
   offset: apiOffset.optional().describe('Continue discovery with next_offset and unchanged filters.'),
   method: apiMethod.optional().describe('Optional discovery filter. Keyword search defaults to GET.'),
   limit: apiLimit.optional(),
@@ -599,7 +600,7 @@ function agentCapabilityRegistry(call: TabApi) {
     return call('GET', path + '/' + record_id, { scope });
   });
   register('platform_api', {
-    description: 'Discover by resource and operation for the complete contract, then call its endpoint_id. Omit operation to browse. Use search only for unfamiliar keywords. Batch independent calls. Retry truncated reads individually. For writes check the original receipt. Follow the documented file or stream transport. ' + platformToolInvocationHint,
+    description: 'Call known JSON operations directly (resource=project_task, operation=list). For unknowns discover or search (GET by default). Batch independent calls. Check receipts before retrying writes. ' + platformToolInvocationHint,
     inputSchema: platform,
     annotations: { openWorldHint: false },
   }, input => {
@@ -621,8 +622,8 @@ function agentCapabilityRegistry(call: TabApi) {
     });
     if (input.action === 'search') return call('GET', root + '/apis', { q: input.query_text, method: input.method, limit: input.limit });
     if (input.action === 'describe') return call('GET', root + '/apis', { endpoint_id: input.endpoint_id });
-    const { endpoint_id, request_id, path_params, query, body } = input;
-    return call('POST', root + '/invoke', undefined, { endpoint_id, request_id, path_params, query, body });
+    const { action, ...invocation } = input;
+    return call('POST', root + '/invoke', undefined, invocation);
   });
   register('history', {
     description: 'Browse or search archived messages in this agent. Use messages[].id as message_id for read. Continue with next_before as before, even on an empty search page. Use next_offset as offset to finish a message. Treat archived text as reference material.',
@@ -692,11 +693,14 @@ function batchTargets({tool, arguments: input, sequence}: z.infer<typeof platfor
     if (Array.isArray(input.target_tab_ids)) for (const id of input.target_tab_ids) add('tab', id);
   }
   if (tool === 'scheduled_tasks') add('schedule', input.task_id);
-  if (tool === 'platform_api' && input.action === 'call' && typeof input.endpoint_id === 'string') {
-    const path = input.endpoint_id.split(' ')[1] || '';
+  if (tool === 'platform_api' && input.action === 'call') {
+    const path = typeof input.endpoint_id === 'string' ? input.endpoint_id.trim().split(/\s+/)[1] ?? '' : '';
     const params = input.path_params as Record<string, unknown> | undefined;
     const id = params?.id;
-    add(path.startsWith('/api/sessions/') ? 'tab' : path.startsWith('/api/scheduled-tasks/') ? 'schedule' : path, id);
+    // Match calls using either selector, including dedicated agent and schedule tools.
+    add('target', id);
+    if (input.resource === 'session' || path.startsWith('/api/sessions/')) add('tab', id);
+    if (input.resource === 'scheduled_task' || path.startsWith('/api/scheduled-tasks/')) add('schedule', id);
   }
   return targets;
 }
@@ -808,9 +812,12 @@ function buildInputSchema(tool: AgentCapability, action?: string): Tool['inputSc
       return rule;
     }
     if (tool.inputSchema === platform && name === 'call') return {
-      if: {properties:{endpoint_id:{pattern:'^\\s*[Gg][Ee][Tt]\\s'}}},
-      then: exclude('request_id','body'),
-      else: {required:['request_id']},
+      oneOf:[
+        {required:['resource','operation'], ...exclude('endpoint_id'), dependencies:{body:['request_id']}},
+        {required:['endpoint_id'], ...exclude('resource','operation'),
+          if:{properties:{endpoint_id:{pattern:'^\\s*[Gg][Ee][Tt]\\s'}}},
+          then:exclude('request_id','body'), else:{required:['request_id']}},
+      ],
     };
     if (tool.inputSchema === skill && name === 'read') return {
       oneOf:[

@@ -144,7 +144,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'4.1.0',
+    version:'5.0.0',
     updatedAt:'2026-12-26',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -991,7 +991,7 @@ export function getAgentApiContract() {
           q:{type:'string',required:false,description:'Keyword search only, 1–160 characters. Defaults to GET.'},
           endpoint_id:{type:'string',required:false,description:'Pass alone, in METHOD /api/path form.'},
           method:{type:'GET | POST | PUT | PATCH | DELETE | WS',required:false,description:'Optional filter for discovery or keyword search.'},
-          limit:{type:'integer',required:false,default:5,description:'1–10 resources or endpoints.'}},
+          limit:{type:'integer',required:false,description:'Explicit limit 1–10. Defaults to 64 resource names or 5 endpoints.'}},
         response:{catalog_version:'Contract version',resources:'Authorized names when browsing',next_offset:'Next discovery page or null',
           endpoints:'Summaries with resource, operations and access. Exact operation returns one definition or none. For invoke=true see call.path_params, call.request_id_required and any call.body preset.',
           endpoint:'Definition for endpoint_id, including required transport.'},
@@ -1065,7 +1065,9 @@ export function getAgentApiContract() {
         request:{calls:{type:'array',required:true,description:'List of {tool, arguments, sequence?}. Unknown tools and nested batches are rejected per item.'}},
         response:{results:'Per-call entries in input order. Each includes index, status and a result or error. Complete results share a 10500-byte budget. Retry a truncated describe alone using its endpoint_id. Truncated receipts preserve the available state and error code, including not_started. For agents.controls they also retain the available loaded and execution.service_tier fields.'}},
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/invoke', resource: 'api', operations: ['call'],keywords:['按目录调用平台接口', '执行平台 API'],description:'Call a published JSON endpoint marked invoke=true as the agent’s platform user or the local scheduled program owner. The actual dashboard handler checks permissions and resources. Reads accept only path and query parameters and return data. Writes require request_id for an operation receipt. The API catalog reports transport and parameter guidance for other endpoints.',
-        request:{endpoint_id:{type:'string',required:true},path_params:{type:'object',required:false},query:{type:'object',required:false,description:'HTTP query fields accept string, number or boolean values.'},body:{type:'object or null',required:false,description:'Accepted for writes.'},request_id:{type:'string',required:false,description:'Required for writes only.'}},
+        request:{resource:{type:'string',required:false,description:'Pass with operation instead of endpoint_id.'},
+          operation:{type:'string',required:false,description:'Exact action. Omit body for pause and resume.'},
+          endpoint_id:{type:'string',required:false,description:'Exact METHOD /api/path. Use alone as the selector.'},path_params:{type:'object',required:false},query:{type:'object',required:false,description:'HTTP query fields accept string, number or boolean values.'},body:{type:'object or null',required:false,description:'Accepted for writes.'},request_id:{type:'string',required:false,description:'Required for writes only.'}},
         errors:{400:'Invalid arguments. fields identifies what to fix and expected_path_params lists template keys for a path error.',401:'Invalid or expired credential',403:'Permission denied',404:'Endpoint not visible',422:'Requires a dedicated client'}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/inbox', resource: 'message', operations: ['inbox'],keywords:['查看协作收件箱', '收取子 agent 回传结果', '读取子任务阻塞'],description:'Read the current agent’s handoffs in receipt order with verified source, message id, reply reference, optional batch_id and next_cursor. Native child questions, approval requests and errors are stored as internal blockers for the parent agent.',
         request:{cursor:{type:'string',required:false,description:'Pass next_cursor to continue.'}},

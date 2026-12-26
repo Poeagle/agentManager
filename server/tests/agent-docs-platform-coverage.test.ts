@@ -1240,6 +1240,7 @@ it('discovers exact operations before paging and never substitutes a forbidden o
   expect(second.endpoints[0].endpoint_id).not.toBe(first.endpoints[0].endpoint_id);
   expect((await lookup({limit:'1'})).json()).toMatchObject({resources:[expect.any(String)],next_offset:1});
   saveFeatureLimits('user_id',member.id,{tasks:'none'});
+  expect((await invocation({resource:'project_task',operation:'list'})).statusCode).toBe(404);
   expect((await lookup({resource:'project_task'})).json()).toMatchObject({endpoints:[],next_offset:null});
 });
 
@@ -1254,4 +1255,32 @@ it('uses read-only keyword lookup unless a method is specified',async()=>{
     expect.soft(endpoints[0]?.endpoint_id,q).toBe(id);
     expect.soft(endpoints.every((e:{endpoint_id:string})=>e.endpoint_id.startsWith('GET ')),q).toBe(true);
   }
+});
+
+it('executes one exact operation with canonical receipts and never guesses a write',async()=>{
+  const headers={authorization:'Bearer '+memberToken};
+  const directory=(await app.inject({url:'/api/agent-docs/apis',headers})).json();
+  expect.soft(directory.resources).toContain('project_task');
+  expect.soft(directory.next_offset).toBeNull();
+  const mcp=async(args:object)=>(await app.inject({method:'POST',url:'/api/agent-docs/mcp',
+    headers:{...headers,accept:'application/json, text/event-stream'},
+    payload:{jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'platform_api',arguments:{action:'call',...args}}}})).json().result;
+  const list={resource:'project_task',operation:'list'};
+  expect.soft((await mcp({...list,query:{limit:1}})).structuredContent).toMatchObject({data:{tasks:[]}});
+  for (const input of [{...list,endpoint_id:'GET /api/tasks'}, {resource:'project_task'}, {...list,body:{}},
+    {...list,request_id:'no'}, {resource:'project_task',operation:'create'}])
+    expect((await invocation(input)).statusCode).toBe(400);
+  expect((await invocation({...list,operation:'not_real'})).statusCode).toBe(404);
+  expect((await invocation({resource:'skill',operation:'list'})).statusCode).toBe(422);
+  getDb().prepare(`INSERT INTO scheduled_tasks
+    (id,user_id,project_id,name,prompt,schedule_kind,schedule_value,target_type,target_session_id)
+    VALUES('mine',?,'fixture','timer','check','daily','10:00','existing','tab')`).run(member.id);
+  const pause={resource:'scheduled_task',operation:'pause',request_id:'pause-once',path_params:{id:'mine'}};
+  for(const body of [{enabled:true},{name:'unexpected'}])
+    expect((await invocation({...pause,body})).statusCode).toBe(400);
+  const receipt=(await mcp(pause)).structuredContent;
+  expect(receipt).toMatchObject({result:{status:'responded',data:{ok:true}}});
+  expect((await invocation({endpoint_id:'PATCH /api/scheduled-tasks/:id',request_id:pause.request_id,
+    path_params:pause.path_params,body:{enabled:false}})).json()).toEqual(receipt);
+  expect(getDb().prepare("SELECT enabled FROM scheduled_tasks WHERE id='mine'").get()).toEqual({enabled:0});
 });

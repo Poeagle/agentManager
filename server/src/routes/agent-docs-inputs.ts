@@ -119,7 +119,9 @@ export const discoverySelector = z.union([
 ]);
 
 export const platformInvocation = z.strictObject({
-  endpoint_id: z.string().min(1).max(160),
+  endpoint_id: z.string().min(1).max(160).optional(),
+  resource: apiName.optional(),
+  operation: apiName.optional(),
   request_id: tabId.optional(),
   path_params: z.record(z.string(), z.string().min(1).max(512)).optional(),
   query: z.record(z.string(), z.union([z.string().max(4096), z.number(), z.boolean()]).transform(String))

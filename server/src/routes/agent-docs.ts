@@ -966,7 +966,10 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         return { catalog_version, endpoints: apiSearch.search(q, grants, limit, method, limits, allowed) };
       }
       if (!('endpoint_id' in query.data)) {
-        return {catalog_version, ...apiSearch.discover(query.data, grants, limits, allowed)};
+        // Names are short. Browsing without a selector returns up to 64 in one trip.
+        const selector = query.data;
+        if (!selector.resource && raw.limit === undefined) selector.limit = 64;
+        return {catalog_version, ...apiSearch.discover(selector, grants, limits, allowed)};
       }
       const endpoint = apiSearch.describe(query.data.endpoint_id, grants, limits);
       return endpoint && allowed(endpoint) ? { catalog_version, endpoint } : reply.code(404).send({ error: '当前身份下找不到该接口' });
@@ -981,7 +984,13 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const parsed = platformInvocation.safeParse(req.body);
       if (!parsed.success) return reply.code(400).send({ error: '接口调用参数无效', fields: inputErrorFields(parsed.error) });
       const input = parsed.data, scope = readActor(req);
-      const endpoint = apiSearch.describe(input.endpoint_id, effectivePermissions(scope.userId), featureLimits(scope.userId));
+      const {endpoint_id,resource,operation,...paramsInput} = input;
+      const byId = endpoint_id !== undefined;
+      if (byId ? resource !== undefined || operation !== undefined : !resource || !operation)
+        return reply.code(400).send({error:'传 resource 和 operation，或单独传 endpoint_id',fields:['resource','operation','endpoint_id']});
+      const grants = effectivePermissions(scope.userId), limits = featureLimits(scope.userId);
+      const endpoint = byId ? apiSearch.describe(endpoint_id, grants, limits)
+        : apiSearch.resolve(resource!, operation!, grants, limits);
       if (!endpoint) return reply.code(404).send({ error: '当前身份下找不到该接口' });
       if (!endpoint.invoke) return reply.code(422).send({ error: '此接口使用其专用入口' });
       if (program?.programReadOnly && !programReports.has(endpoint.endpoint_id))
@@ -995,6 +1004,11 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         return reply.code(400).send({ error: '读取只接受路径与查询参数', fields });
       }
 
+      // Operation presets are closed: pause cannot resume or silently edit another field.
+      const preset = 'call' in endpoint ? endpoint.call?.body : undefined;
+      if (preset && input.body !== undefined)
+        return reply.code(400).send({error:'该操作已固定请求正文，请省略 body',fields:['body']});
+      if (preset) paramsInput.body = preset;
       const names = apiPathParameters(endpoint.path);
       const params = input.path_params ?? {};
       if (Object.keys(params).length !== names.length || names.some(name => {
@@ -1008,7 +1022,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const url = query ? `${path}?${query}` : path;
       const body = endpoint.method === 'POST' && ['/api/scheduled-tasks','/api/scheduled-tasks/check'].includes(path) && input.body
         ? scheduleForSender(input.body, scope.source.id)
-        : input.body;
+        : paramsInput.body;
       const call = () => platformApi(app, scope.userId, endpoint.method, url, body, endpoint.endpoint_id);
       const result = (data: unknown) => Buffer.byteLength(JSON.stringify(data)) <= 960 * 1024
         ? { data } : { truncated: true, guidance: '缩小查询范围或使用接口的分页参数' };
@@ -1022,7 +1036,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
           throw error;
         }
       }
-      const invocation = { ...input, request_id: input.request_id!, endpoint_id: endpoint.endpoint_id };
+      const invocation = { ...paramsInput, request_id: input.request_id!, endpoint_id: endpoint.endpoint_id };
       return mutate(scope, 'invoke', invocation, async () => {
         try { return { status: 'responded', ...result(await call()) }; }
         catch (error) {

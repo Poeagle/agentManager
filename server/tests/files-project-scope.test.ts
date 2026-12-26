@@ -105,3 +105,14 @@ describe('project-scoped file API (including administrators)', () => {
     expect((await get('/files', outside, 'not-a-project')).statusCode).toBe(404);
   });
 });
+
+it('moves and renames in one scoped request without overwriting or escaping',async()=>{
+  const src=join(project,'inside.txt'),destDir=join(project,'sub');
+  const move=(args:object)=>app.inject({method:'POST',url:'/api/files/move?project_id=project-1',headers:{cookie},payload:{src,...args}});
+  for(const newName of ['','../other','a/b','..'])expect((await move({destDir,newName})).statusCode).toBe(400);
+  expect((await move({newName:'safe-link'})).statusCode).toBe(409);
+  expect((await move({destDir:join(project,'escape'),newName:'x'})).statusCode).toBe(403);
+  expect((await move({destDir,newName:'new.txt'})).json()).toEqual({ok:true,path:join(destDir,'new.txt')});
+  expect(readFileSync(join(destDir,'new.txt'),'utf8')).toBe('inside');
+  expect(existsSync(src)).toBe(false);
+});

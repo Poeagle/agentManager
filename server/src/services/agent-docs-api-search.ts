@@ -133,8 +133,8 @@ function indexOperations(app: FastifyInstance) {
     return !deniedFeature(limits,[...features,'agent_docs'],level);
   };
   const summarize = ({ endpoint }: Entry) => ({
-    endpoint_id: endpoint.endpoint_id, resource: endpoint.resource, operations: endpoint.operations, category: endpoint.category,
-    description: endpoint.description.length > 160 ? endpoint.description.slice(0, 157) + '…' : endpoint.description,
+    endpoint_id: endpoint.endpoint_id, resource: endpoint.resource, operations: endpoint.operations,
+    description: endpoint.description.length > 84 ? endpoint.description.slice(0, 81) + '…' : endpoint.description,
     access: endpoint.access,
     ...(endpoint.invoke && { invoke: true }),
     ...(!['tab', 'json'].includes(endpoint.transport) && { transport: endpoint.transport }),
@@ -177,6 +177,10 @@ function indexOperations(app: FastifyInstance) {
     list(grants: PermissionGrants, limits:FeatureLimits={}) {
       return [...catalog.values()].filter(entry => entry.endpoint.access !== 'internal' && visible(entry, grants, limits)).map(summarize);
     },
+    resolve(resource: string, operation: string, grants: PermissionGrants, limits: FeatureLimits) {
+      const entry = resources.get(resource)?.find(item => item.endpoint.operations.some(action => action === operation));
+      return entry && visible(entry, grants, limits) ? describe(entry, operation) : undefined;
+    },
     describe(id: string, grants: PermissionGrants, limits:FeatureLimits={}) {
       const entry = catalog.get(normalize(id));
       return entry && visible(entry, grants, limits) ? describe(entry) : undefined;
@@ -207,6 +211,7 @@ function indexOperations(app: FastifyInstance) {
           || b.hits - a.hits || b.score - a.score
           || Number(b.entry.endpoint.operations[0] === 'list') - Number(a.entry.endpoint.operations[0] === 'list')
           || a.entry.endpoint.endpoint_id.localeCompare(b.entry.endpoint.endpoint_id))
+        .filter((item, _, rows) => !rows[0].entry.phrases.has(key) || item.entry.phrases.has(key))
         .slice(0, limit)
         .map(({ entry }) => summarize(entry));
     },

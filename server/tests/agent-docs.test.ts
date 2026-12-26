@@ -2500,7 +2500,7 @@ it('finds the intended API from a task and reads only the selected definition', 
     const response = await request({ q, method: 'GET' });
     expect(response.statusCode).toBe(200);
     expect(response.json().endpoints.length).toBeLessThanOrEqual(5);
-    expect(response.json().endpoints[0]).toEqual({ endpoint_id: runs, category: 'Agent Docs', resource:'scheduled_task',operations:['history'],
+    expect(response.json().endpoints[0]).toEqual({ endpoint_id: runs, resource:'scheduled_task',operations:['history'],
       access: 'tab', description: expect.any(String) });
   }
   expect((await request({ q: runs })).json().endpoints).toHaveLength(1);
