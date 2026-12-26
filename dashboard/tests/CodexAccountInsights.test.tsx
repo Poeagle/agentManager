@@ -635,3 +635,48 @@ it('groups channel usage by agent under superAgent without merging a namesake pr
  fireEvent.click(screen.getByRole('button',{name:/分摊额度/}));
  expect(screen.getByRole('button',{name:/分摊额度/})).toHaveTextContent('0.3 点');
 });
+
+it('labels account usage from the current sidebar only and drops names on rename, unbinding and permission loss',async()=>{
+ const client=new QueryClient();
+ const tabsKey=['platform-ai-channel-tabs','viewer'];
+ client.setQueryData(['auth-status'],{user:{id:'viewer',role:'admin'}});
+ client.setQueryData(['rbac-me'],{permissions:{agent_api:'read'}});
+ const web=(name:string)=>({name,channel_id:null,conversations:[{session_id:'web',title:'outdated'}]});
+ const bot={channel_id:'robot',kind:'wecom_bot',name:'运维群',conversations:[{session_id:'chat',title:'小明'}]};
+ client.setQueryData(tabsKey,{tabs:[web('JIRA'),bot]});
+ client.setQueryData(['platform-ai-channel-tabs','other'],{tabs:[web('私有名称')]});
+ const row=(id:string,name:string,cwd:string)=>{
+  const metrics={estimated_usd:10,actual_quota:0.2,tokens:{total_tokens:100}};
+  return {date:'2026-12-26',cwd,project_name:'superAgent',super_agent:{id,name},...metrics,models:[{model:'test',...metrics}]};
+ };
+ const rows=[row('web','网页 superAgent','/workspaces/web'),row('web','网页 superAgent','/tabs/web/artifacts'),row('chat','企微','/workspaces/chat')];
+ vi.mocked(fetchJSON).mockImplementation(async path=>path.endsWith('/insights')
+  ? {usage:{rows,timezone:'UTC',quota_basis:'interval'}} : {account:{},resets:null});
+ render(<QueryClientProvider client={client}><CodexAccountInsights id="names" name="Fixture"/></QueryClientProvider>);
+ fireEvent.click(within((await screen.findByText('superAgent')).closest('tr')!).getByRole('button'));
+ const agent=(await screen.findByText('平台 / JIRA')).closest('tr')!;
+ expect(agent).toHaveTextContent('2 个工作目录');
+ expect(agent).toHaveTextContent('20.00 | 0.4');
+ expect(screen.getByText('企微 / 运维群 / 小明')).toBeVisible();
+ expect(screen.queryByText(/私有名称|outdated/)).toBeNull();
+ const input=screen.getByLabelText('搜索项目或目录');
+ fireEvent.change(input,{target:{value:'jira'}});
+ expect(screen.queryByText(/运维群/)).toBeNull();
+ expect(screen.getByText('平台 / JIRA').closest('tr')).toHaveTextContent('66.7%');
+ fireEvent.change(input,{target:{value:''}});
+ client.setQueryData(tabsKey,{tabs:[web('工单')]});
+ expect(await screen.findByText('平台 / 工单')).toBeVisible();
+ expect(screen.getByText('企微')).toBeVisible();
+ expect(screen.queryByText(/运维群|JIRA/)).toBeNull();
+ client.setQueryData(['rbac-me'],{permissions:{agent_api:'read'},feature_limits:{platform_ai:'none'}});
+ expect(await screen.findByText('网页 superAgent')).toBeVisible();
+ expect(screen.queryByText(/工单/)).toBeNull();
+ client.setQueryData(['auth-status'],{user:{id:'viewer',role:'member'}});
+ client.setQueryData(['rbac-me'],{permissions:{agent_api:'read'}});
+ expect(await screen.findByText('网页 superAgent')).toBeVisible();
+ client.setQueryData(['auth-status'],{user:{id:'viewer',role:'admin'}});
+ expect(await screen.findByText('平台 / 工单')).toBeVisible();
+ client.setQueryData(['rbac-me'],{permissions:{}});
+ expect(await screen.findByText('网页 superAgent')).toBeVisible();
+ expect(rows[0].super_agent.name).toBe('网页 superAgent');
+});

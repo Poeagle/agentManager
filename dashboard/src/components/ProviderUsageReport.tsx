@@ -1,9 +1,12 @@
 import {useEffect,useEffectEvent,useMemo,useState,useSyncExternalStore,type ReactNode} from 'react';
-import {useQuery} from '@tanstack/react-query';
+import {skipToken,useQuery} from '@tanstack/react-query';
 import {Search} from 'lucide-react';
 import {Group,ReportDetails} from './UsageReportRows';
 import {formatApiCost,numeric,readProviderReport,tokenMetrics} from './usage-report-data';
-import {fetchJSON} from '../lib/api';
+import {fetchJSON,type AuthStatus,type MyPermissions} from '../lib/api';
+import {channelTabsKey,type ChannelTab} from '../lib/platform-ai';
+import {CHANNEL_DIRECTORIES,channelDirectoryFor} from '../lib/channel-directories';
+import {featureAllowed,hasPermission} from '../lib/permissions';
 import './CodexAccountInsights.css';
 import {UsageAnalysis} from './UsageAnalysis';
 import {TableFrame,TableStateRow,TableHeaders} from './table/DataTable';
@@ -83,6 +86,31 @@ function subscribeWidth(notify:()=>void) {
 }
 const isNarrow=()=>narrowScreen?.matches??false;
 
+// Join the viewer's sidebar locally. Shared account snapshots must never
+// contain a user's private aliases or conversation titles.
+function useUsageAgentNames() {
+ const auth=useQuery<AuthStatus>({queryKey:['auth-status'],queryFn:skipToken});
+ const access=useQuery<MyPermissions>({queryKey:['rbac-me'],queryFn:skipToken});
+ const user=auth.data?.user;
+ const allowed=!auth.isError&&!access.isError&&user?.id&&user.role==='admin'&&
+   hasPermission(access.data,'agent_api')&&featureAllowed(access.data,'platform_ai');
+ const sidebar=useQuery<{tabs:ChannelTab[]}>({queryKey:[...channelTabsKey,user?.id],queryFn:skipToken});
+ const tabs=allowed&&!sidebar.isError?sidebar.data?.tabs:undefined;
+ return useMemo(()=>{
+  const names=new Map<string,string>();
+  for(const tab of tabs??[]){
+   const directory=channelDirectoryFor(tab);
+   const prefix=CHANNEL_DIRECTORIES.find(item=>item.id===directory)?.name;
+   for(const chat of tab.conversations){
+    if(!chat.session_id)continue;
+    const path=tab.channel_id?[prefix,tab.name,chat.title]:[prefix,tab.name];
+    names.set(chat.session_id,path.filter(Boolean).join(' / '));
+   }
+  }
+  return names;
+ },[tabs]);
+}
+
 export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean, {numericOnly=false,live=false,analysis=false}={}) {
  const [expansion,setExpansion]=useState<Record<string,boolean>>({});
  const [tableDimension,setDimension]=useState<Dimension>('day');
@@ -128,6 +156,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
  const zoneLabel=data?.timezone_pending?`原缓存 ${timezone} · 本地日期重建中`:`本地时间（${timezone}）`;
  const reportRange=useMemo(()=>data?.range??usageDateRange(from,to,dimension,[...(data?.rows||[]).map(row=>row.date),...(data?.quota_hours||[]).map(sample=>sample.hour.slice(0,10))]),[data,from,to,dimension]);
  const datedRows=useMemo(()=>(data?.rows||[]).filter(r=>(!reportRange.from||r.date>=reportRange.from)&&(!reportRange.to||r.date<=reportRange.to)),[data,reportRange]);
+ const agentNames=useUsageAgentNames();
  const filteredRows=useMemo(()=>{
   // Only complete legacy reports can supply the denominator for client-side allocation.
   let allocated=datedRows;
@@ -135,8 +164,14 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
    const hours=(data?.quota_hours||[]).filter(h=>(!reportRange.from||h.hour.slice(0,10)>=reportRange.from)&&(!reportRange.to||h.hour.slice(0,10)<=reportRange.to));
    allocated=allocateUsagePeriods(datedRows,hours,dimension);
   }
-  return allocated.filter(r=>!search||`${r.cwd} ${r.project_name||''} ${r.super_agent?.name||''}`.toLowerCase().includes(search.toLowerCase()));
- },[data,datedRows,reportRange,search,apiMode,dimension]);
+  const named=agentNames.size?allocated.map(row=>{
+   const agent=row.super_agent;
+   const name=agent&&agentNames.get(agent.id);
+   return agent&&name?{...row,super_agent:{...agent,name}}:row;
+  }):allocated;
+  const term=search.toLowerCase();
+  return term?named.filter(r=>`${r.cwd} ${r.project_name||''} ${r.super_agent?.name||''}`.toLowerCase().includes(term)):named;
+ },[data,datedRows,reportRange,search,apiMode,dimension,agentNames]);
  const local=useUsageTable(filteredRows,dimension,datedRows,reportRange,!analysis);
  const {rows,amountTotals}=local;
  // A brush narrows the analysis only, after allocation and the report filters.
@@ -207,7 +242,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
      {analysis?<div className="ci-interval">
       {(['day','hour'] as const).map(key=><button key={key} aria-pressed={chartInterval===key} onClick={()=>setChartInterval(key)}>按{dimensionLabels[key]}</button>)}
      </div>:<label className="ci-dimension"><span>统计维度</span><select aria-label="统计维度" value={dimension} onChange={e=>{setDimension(e.target.value as Dimension);setPage(0);setExpansion({});}}>{Object.entries(dimensionLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>}
-     <label className="ci-search"><Search size={14} aria-hidden="true"/><input aria-label="搜索项目或目录" placeholder="搜索项目名称或工作目录" value={search} onChange={e=>{setSearch(e.target.value);setPage(0);}}/></label>
+     <label className="ci-search"><Search size={14} aria-hidden="true"/><input aria-label="搜索项目或目录" placeholder={live?"搜索项目名称或工作目录":"搜索项目、agent 或工作目录"} value={search} onChange={e=>{setSearch(e.target.value);setPage(0);}}/></label>
      {analysis&&[7,30].map(days=><button key={days} className="ci-button" disabled={!data?.rows.length} title="截至报表最后有记录的日期" onClick={()=>recent(days)}>近 {days} 天</button>)}
      <label className="ci-dates">日期 <input type="date" aria-label="开始日期" value={from} onChange={e=>{setFrom(e.target.value);setPage(0);}}/>—<input type="date" aria-label="结束日期" value={to} onChange={e=>{setTo(e.target.value);setPage(0);}}/></label>
      <button className="ci-button" onClick={()=>{table.reset();setBrush(null);setSearch('');setFrom('');setTo('');setPage(0);}}>清除全部</button>

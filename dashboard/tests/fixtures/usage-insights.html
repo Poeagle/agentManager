@@ -7,6 +7,15 @@ import {CodexEngineBalanceGroupPage} from '../../src/components/CodexEngineBalan
 import {ProviderDialog} from '../../src/components/ProviderDialog';
 
 const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
+if(new URLSearchParams(location.search).has('sidebar')){
+  client.setQueryData(['auth-status'],{user:{id:'viewer',role:'admin'}});
+  client.setQueryData(['rbac-me'],{permissions:{agent_api:'read'}});
+  client.setQueryData(['platform-ai-channel-tabs','viewer'],{tabs:[
+    {name:'JIRA',channel_id:null,conversations:[{session_id:'a',title:'JIRA'}]},
+    {name:'QQ 机器人',kind:'qq',channel_id:'qq',conversations:[{session_id:'b',title:'Demo'}]},
+    {name:'运维平台群聊',kind:'wecom_bot',channel_id:'wecom',conversations:[{session_id:'c',title:'AI 运维平台'}]},
+  ]});
+}
 const groupId = new URLSearchParams(location.search).has('api') ? 'fixture-group' : undefined;
 createRoot(document.getElementById('root')).render(
   React.createElement(QueryClientProvider, {client},

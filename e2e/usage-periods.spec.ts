@@ -444,24 +444,36 @@ test('rolls up historical and current superAgent paths with separate agent drill
   return {date,hour:date+'T09:00:00Z',cwd,project_name:id?'superAgent':'work',super_agent:id?{id,name}:undefined,
    ...metrics,models:[{model:'fixture',...metrics}]};
  };
- const rows=[row('/workspaces/a',1,'a','网页总控'),row('/tab-memory/a/artifacts',2,'a','网页总控'),
+ const rows=[row('/workspaces/a',1,'a','网页 superAgent'),row('/tab-memory/a/artifacts',2,'a','网页 superAgent'),
   row('/workspaces/b',3,'b','QQ'),row('/workspaces/c',1,'c','企微'),row('/work',3)];
  await page.route('**/api/codex/**',route=>route.fulfill({json:route.request().url().includes('/insights')
   ?{usage:{rows,initialized:true,partial:true,quota_basis:'interval',timezone:'UTC'}}:{account:{plan:'pro'},windows:[],resets:null}}));
- await page.goto('/tests/fixtures/usage-insights.html');
+ await page.setViewportSize({width:1490,height:820});
+ await page.goto('/tests/fixtures/usage-insights.html?sidebar');
+ await page.addStyleTag({url:'/src/index.css?direct'});
+ await page.evaluate(()=>document.documentElement.dataset.theme='light');
  const project=page.getByRole('row').filter({has:page.getByText('superAgent',{exact:true})});
  await expect(project).toContainText('3 agent');
  await expect(project.locator('.ci-usage-cost')).toContainText('7.00 | 0.7');
  await project.getByRole('button').click();
- const web=page.getByRole('row').filter({has:page.getByText('网页总控',{exact:true})});
+ const web=page.getByRole('row').filter({has:page.getByText('平台 / JIRA',{exact:true})});
  await expect(web.locator('.ci-usage-cost')).toContainText('3.00 | 0.3');
+ await expect(page.getByText('网页 superAgent',{exact:true})).toHaveCount(0);
+ await expect(page.getByText('QQ / QQ 机器人 / Demo',{exact:true})).toBeVisible();
+ const bot=page.getByText('企微 / 运维平台群聊 / AI 运维平台',{exact:true});
+ await expect(bot).toBeVisible();
  await web.getByRole('button').click();
  await expect(page.getByText('fixture',{exact:true})).toBeVisible();
  await page.screenshot({path:info.outputPath('superagent-usage.png')});
  await page.setViewportSize({width:390,height:844});
- await expect(page.getByText('企微',{exact:true})).toBeInViewport();
+ await expect(bot).toBeInViewport({ratio:1});
+ expect(await bot.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+ await page.screenshot({path:info.outputPath('agents-mobile.png')});
+ await page.getByLabel('搜索项目或目录').fill('jira');
+ await expect(web).toBeVisible();
+ await expect(bot).toHaveCount(0);
  await page.getByLabel('搜索项目或目录').fill('QQ');
  await expect(project.locator('.ci-usage-cost')).toContainText('3.00 | 0.3');
- await expect(page.getByText('网页总控',{exact:true})).toHaveCount(0);
+ await expect(page.getByText('平台 / JIRA',{exact:true})).toHaveCount(0);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });

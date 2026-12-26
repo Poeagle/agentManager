@@ -99,7 +99,7 @@ export function Group(props:GroupProps){
  const size=node.childCount??node.children.length;
  const count=node.missingModels&&childKind==='model'?'模型明细不可用':size?`${size} ${childKind==='project'?'项目':childKind==='agent'?'agent':childKind==='model'?'模型':'日期'}`:'';
  return <><tr className={depth===0?'ci-day':node.kind==='model'?'ci-model':'ci-project'}>
-   <td data-field-description={usageFieldDescriptions.label}><div className="ci-group-label" style={{paddingLeft:depth*14}}>
+   <td data-field-description={usageFieldDescriptions.label}><div className="ci-group-label" data-kind={node.kind} style={{paddingLeft:depth*14}}>
     {size>0?<button className="ci-model-toggle" aria-label={`${open?'收起':'展开'} ${node.label}${node.kind==='project'&&childKind==='model'?' 模型':''}`} aria-expanded={open} onClick={()=>setExpansion(p=>({...p,[node.key]:!open}))}><ChevronRight size={13} style={{transform:open?'rotate(90deg)':undefined}}/></button>:<span className="ci-model-toggle-spacer" aria-hidden="true"/>}
     {node.kind==='agent'?<Bot size={14}/>:node.kind==='project'?<Folder size={14}/>:node.kind==='model'?<Cpu size={14}/>:null}<span className="ci-group-title" title={node.title||node.label}>{node.label}</span>{count&&<span className="ci-count">{count}</span>}
    </div></td>

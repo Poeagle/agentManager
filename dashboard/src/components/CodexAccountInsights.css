@@ -111,6 +111,7 @@
 .ci-group-label{display:flex;align-items:center;gap:6px;min-width:0;}
 .ci-group-label>svg{color:var(--accent);flex-shrink:0;}
 .ci-group-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.ci-group-label[data-kind="agent"] .ci-group-title{white-space:normal;word-break:keep-all;overflow-wrap:anywhere;text-wrap:balance;}
 .ci-model-toggle,.ci-model-toggle-spacer{display:inline-flex;align-items:center;justify-content:center;width:20px;height:22px;flex:none;border-radius:4px;color:var(--text-secondary);}
 .ci-model-toggle:hover,.ci-model-toggle[aria-expanded=true]{color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,transparent);}
 .ci-model{font-weight:400;}
