@@ -78,7 +78,8 @@ test('keeps right-side reminders actionable across closed projects without a bel
     });
     await toast.getByRole('button',{name:'通知验证项目｜兼容性修复'}).click();
     const original=page.locator('.session-chat[data-session-id="notification-work"]').filter({visible:true});
-    const card=original.getByRole('region',{name:'Codex 向你提问'});
+    await expect(original).toBeVisible();
+    const card=page.getByRole('dialog',{name:'Codex 向你提问'});
     await expect(card).toContainText('需要继续兼容旧版接口吗？');
     await expect.poll(notices).toMatchObject({unread:0,notifications:[]});
     await expect(page.locator('.notification-tab-count')).toHaveCount(0);

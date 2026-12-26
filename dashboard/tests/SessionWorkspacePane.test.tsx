@@ -240,7 +240,7 @@ describe('chat/raw terminal display',()=>{
   it('refreshes stale startup permissions once the terminal becomes ready without waiting five minutes',async()=>{
     const cached={model:'a',effort:'high',models:[{model:'a',name:'A',efforts:[{value:'high'}],defaultEffort:'high'}],usage:null,limits:[],loaded:true,can_edit:false,pending:null};
     client.setQueryData(['conversation-controls',session.id],cached);
-    const get=vi.spyOn(api.agent,'controls').mockResolvedValue({...cached,can_edit:true} as any);
+    const get=vi.spyOn(api.agent,'controls').mockResolvedValue({...cached,can_edit:true} as Awaited<ReturnType<typeof api.agent.controls>>);
     try{render(<QueryClientProvider client={client}><SessionWorkspacePane session={session} userId="u" active renderTerminal={(_visible,_suspended,ready)=><button onClick={ready}>测试终端就绪</button>}/></QueryClientProvider>);const select=await screen.findByRole('combobox',{name:'选择模型'});expect(select).toBeDisabled();fireEvent.click(screen.getByText('测试终端就绪'));await waitFor(()=>expect(select).toBeEnabled());expect(get).toHaveBeenCalledTimes(1);}finally{get.mockRestore();}
   });
   it.each(['codex','claude'] as const)('retains %s content while hiding quote actions and message details in the background', async agent => {
@@ -389,6 +389,27 @@ describe('chat/raw terminal display',()=>{
     const pane=(active:boolean)=><QueryClientProvider client={client}><SessionWorkspacePane session={session} userId="u" active={active} renderTerminal={(visible,suspended,ready)=><Raw visible={visible} suspended={suspended} ready={ready}/>} /></QueryClientProvider>;
     const view=render(pane(true));fireEvent.click(await screen.findByRole('button',{name:/切换检查/}));expect(screen.getByRole('dialog',{name:'定时任务 · 切换检查'})).toBeVisible();
     view.rerender(pane(false));expect(screen.queryByRole('dialog')).toBeNull();view.rerender(pane(true));expect(screen.queryByRole('dialog')).toBeNull();
+  });
+  it.each(['codex','claude'] as const)('keeps %s question state when the dialog is deferred or the agent is inactive', async agent => {
+    const row={...session,cli_type:agent,agent:sessionAgent({cli_type:agent})};
+    page.messages=[{id:'pending',role:'assistant',text:'选一个',timestamp:null,async_questions:[{id:'q',title:'选一个',options:['第一项','第二项']}]}];
+    const pane=(active:boolean)=><QueryClientProvider client={client}><SessionWorkspacePane session={row} userId="u" active={active} renderTerminal={()=>null}/></QueryClientProvider>;
+    const view=render(pane(true));
+    await screen.findByRole('dialog',{name:/向你提问/});
+    const option=screen.getByRole('radio',{name:/第二项/});
+    fireEvent.click(option);
+    view.rerender(pane(false));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    view.rerender(pane(true));
+    expect(await screen.findByRole('dialog',{name:/向你提问/})).toBeVisible();
+    fireEvent.keyDown(screen.getByRole('radio',{name:/第二项/}),{key:'Escape'});
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.querySelector('[role="dialog"][aria-modal="true"]')).toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:/^待回答/}));
+    expect(screen.getByRole('radio',{name:/第二项/})).toBeChecked();
+    fireEvent.click(screen.getByRole('button',{name:/关闭.*向你提问/}));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(api.agent.sendInput).not.toHaveBeenCalled();
   });
   it('renders real async question messages as choice cards and replies without clearing the composer draft',async()=>{
     page.messages=[page.messages[0],{id:'question-message',role:'assistant',phase:'final',text:'免费旅行，你最想去哪里？',timestamp:null,async_questions:[{id:'native-question',title:'免费旅行，你最想去哪里？',options:['太空','深海','森林']}]},{id:'after-question',role:'assistant',text:'问题已发出。',timestamp:null}];

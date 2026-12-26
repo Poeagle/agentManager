@@ -106,10 +106,10 @@ test('a sidebar question is actionable before conversation history catches up', 
     publish!({...pendingRuntime, observed_at: new Date().toISOString()});
     await expect(row.getByRole('img', {name: '有 1 个问题待回答 · 本轮已结束'})).toBeVisible();
     releaseHistory();
-    await expect(chat.getByRole('region', {name: 'codex 向你提问'})).toContainText(question.title);
-    await expect(chat.getByRole('button', {name: '全部忽略'})).toBeVisible();
+    await expect(page.getByRole('dialog', {name: 'codex 向你提问'})).toContainText(question.title);
+    await expect(page.getByRole('dialog', {name: /向你提问/}).getByRole('button', {name: '全部忽略'})).toBeVisible();
     await page.setViewportSize({width: 390, height: 844});
-    await expect(chat.getByRole('button', {name: '提交回答'})).toBeVisible();
+    await expect(page.getByRole('dialog', {name: /向你提问/}).getByRole('button', {name: '提交回答'})).toBeVisible();
 
     await page.evaluate(({key, question}) => sessionStorage.setItem(key, JSON.stringify([{
       id: 'unconfirmed-answer', client_id: 'unconfirmed-answer', role: 'user', text: '此前尝试的回答',
@@ -119,8 +119,8 @@ test('a sidebar question is actionable before conversation history catches up', 
     restored = true;
     await page.reload();
     await expect(chat.getByText('另一件事已处理。', {exact: true})).toBeVisible();
-    await expect(chat.getByRole('region', {name: 'codex 向你提问'})).toContainText(question.title);
-    await expect(chat.getByRole('button', {name: '提交回答'})).toBeVisible();
+    await expect(page.getByRole('dialog', {name: 'codex 向你提问'})).toContainText(question.title);
+    await expect(page.getByRole('dialog', {name: /向你提问/}).getByRole('button', {name: '提交回答'})).toBeVisible();
   } finally {
     releaseHistory();
     await page.unrouteAll({behavior: 'wait'});

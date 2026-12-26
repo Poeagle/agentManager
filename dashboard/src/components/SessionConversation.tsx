@@ -124,6 +124,7 @@ import {
   type ConversationActivity,
 } from "./ConversationActivityLine";
 import { ConversationProgressPending, ProgressMarker } from "./ConversationProgressPending";
+import { Dialog } from "./Dialog";
 import { ToolCallDialog } from "./ConversationToolCall";
 import { conversationHistoryCursor } from '../../../server/src/shared/conversation-history-cursor';
 import { ConversationThinking } from "./ConversationThinking";
@@ -2335,7 +2336,7 @@ export function SessionConversation({
         : "输入消息，Enter 发送，Shift+Enter 换行";
   const submitDraft = batchMode ? stageBatch : canSend ? () => void send() : undefined;
   const questionActive =
-    !!pendingQuestion && minimizedQuestion !== pendingQuestion.id;
+    active && !waiting && !!pendingQuestion && minimizedQuestion !== pendingQuestion.id;
   const focusProgress=useRef({request:0,pages:0,refreshed:false,done:false});
   const quoteRequest=useRef(0);
   const [quoteFocus,setQuoteFocus]=useState<{sessionId:string;target:ConversationFocus;previous?:ConversationFocus|null}|null>(null);
@@ -2461,6 +2462,28 @@ export function SessionConversation({
       );
     }
   }
+  const deferQuestion = () => setMinimizedQuestion(pendingQuestion?.id ?? null);
+  const questionAttention = pendingQuestion && !waiting && (
+    <div className="session-chat-pending-attention">
+      <span role="status">
+        有 {pendingQuestions.reduce((n, m) => n + (m.async_questions?.length ?? 0), 0)} 个问题待回答 ·{" "}
+        {busy ? "Agent 仍在执行，可稍后回答" : "本轮已结束，可稍后回答"}
+      </span>
+      {canSend && (
+        <button
+          type="button"
+          disabled={ignoringQuestions}
+          title="删除当前会话已有的全部待回答问题，以后不再提醒"
+          onClick={() => void ignoreQuestions(pendingQuestions.flatMap(
+            message => message.async_questions?.flatMap(q => q.id ? [q.id] : []) ?? [],
+          ))}
+        >
+          {ignoringQuestions ? "正在忽略…" : "全部忽略"}
+        </button>
+      )}
+    </div>
+  );
+  const questionError = ignoreError && <p role="alert">{ignoreError}</p>;
   const visibleQuestionAnswers=new Map<string,string>();
   for(const question of displayed) {
     if(!question.async_questions?.length)continue;
@@ -3166,40 +3189,8 @@ export function SessionConversation({
               </button>
             )}
           </div>
-          {pendingQuestion && !waiting && (
-            <div className="session-chat-pending-attention">
-              <span role="status">
-                有{" "}
-                {pendingQuestions.reduce(
-                  (sum, message) =>
-                    sum + (message.async_questions?.length || 0),
-                  0,
-                )}{" "}
-                个问题待回答 ·{" "}
-                {busy ? "Agent 仍在执行，可稍后回答" : "本轮已结束，可稍后回答"}
-              </span>
-              {canSend && (
-                <button
-                  type="button"
-                  disabled={ignoringQuestions}
-                  title="删除当前会话已有的全部待回答问题，以后不再提醒"
-                  onClick={() =>
-                    void ignoreQuestions(
-                      pendingQuestions.flatMap(
-                        (message) =>
-                          message.async_questions?.flatMap((q) =>
-                            q.id ? [q.id] : [],
-                          ) || [],
-                      ),
-                    )
-                  }
-                >
-                  {ignoringQuestions ? "正在忽略…" : "全部忽略"}
-                </button>
-              )}
-            </div>
-          )}
-          {ignoreError && <p role="alert">{ignoreError}</p>}
+          {!questionActive && questionAttention}
+          {!questionActive && questionError}
           {!sendGuard.transition&&sendGuard.notice}
           {quotaHandoff&&!quotaHandoffInError&&<div className="session-chat-guard-status" role="status">
             {['checking','preparing','switching'].includes(quotaHandoff.stage)&&<Loader2 size={14} className="session-chat-retry-spinner" aria-hidden="true" />}
@@ -3248,9 +3239,18 @@ export function SessionConversation({
           )}
           {pendingQuestion && (
             <div className="session-chat-question-seat">
-              <div hidden={!questionActive}>
+              <Dialog
+                key={pendingQuestion.id}
+                title={agentName + " 向你提问"}
+                open={questionActive}
+                width={680}
+                size="image"
+                className="session-question-dialog"
+                actions={questionActive && questionAttention}
+                onClose={deferQuestion}
+              >
+                {questionActive && questionError}
                 <ConversationAsyncQuestion
-                  key={pendingQuestion.id}
                   message={pendingQuestion}
                   agentName={agentName}
                   storageKey={`agentmanager-question:${userId}:${session.id}:${pendingQuestion.id}`}
@@ -3264,19 +3264,20 @@ export function SessionConversation({
                   }}
                   onReply={send}
                   onRaw={onRaw}
-                  onMinimize={() => setMinimizedQuestion(pendingQuestion.id)}
+                  onMinimize={deferQuestion}
                 />
-              </div>
-              {!questionActive && (
+              </Dialog>
+              <div hidden={questionActive}>
                 <button
                   type="button"
                   className="conversation-card-trigger"
+                  aria-haspopup="dialog"
                   onClick={() => setMinimizedQuestion(null)}
                 >
                   <ConversationCardSummary icon={<MessageCircleQuestion size={14}/>} label="待回答"
                     title={pendingQuestion.async_questions?.[0].title} meta="回答问题"/>
                 </button>
-              )}
+              </div>
             </div>
           )}
           {questionActive&&stopButton}

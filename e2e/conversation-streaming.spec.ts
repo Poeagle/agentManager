@@ -81,16 +81,17 @@ await expect(chat.getByText('Ready for your next message',{exact:true})).toBeVis
   emit('turn/started',{threadId,turn:{id:'question-turn'}});
   await expect(page.getByTitle('有 1 个问题待回答 · Agent 仍在执行').first()).toBeVisible({timeout:1500});
   nativeItems=[{id:'compact',type:'contextCompaction',status:'inProgress'}];emit('item/started',{threadId,turnId:'question-turn',item:nativeItems[0]});
-  const answer=chat.getByRole('textbox',{name:question,exact:true});await answer.fill('复用现有测试邮箱');
+  const pending=page.getByRole('dialog',{name:/向你提问/});
+  const answer=pending.getByRole('textbox',{name:question,exact:true});await answer.fill('复用现有测试邮箱');
   await answer.evaluate(element=>{
    const transfer=new DataTransfer(),png=Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9hZsEAAAAASUVORK5CYII='),value=>value.charCodeAt(0));
    transfer.items.add(new File([png],'answer-shot.png',{type:'image/png'}));transfer.items.add(new File(['answer evidence'],'answer-log.txt',{type:'text/plain'}));
    element.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:transfer}));
   });
-  const ready=chat.locator('.session-chat-question-seat [data-attachment-id][data-status="ready"]');await expect(ready).toHaveCount(2);
-  await chat.getByRole('button',{name:'稍后回答',exact:true}).click();await expect(chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'})).toHaveText('保留主输入框草稿');await chat.getByRole('button',{name:/^待回答.*回答问题/}).click();await expect(ready).toHaveCount(2);
+  const ready=pending.locator('[data-attachment-id][data-status="ready"]');await expect(ready).toHaveCount(2);
+  await pending.getByRole('button',{name:'稍后回答',exact:true}).click();await expect(chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'})).toHaveText('保留主输入框草稿');await chat.getByRole('button',{name:/^待回答.*回答问题/}).click();await expect(ready).toHaveCount(2);
   await page.screenshot({path:info.outputPath('question-attachments-desktop.png')});await page.setViewportSize({width:390,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await page.screenshot({path:info.outputPath('question-attachments-mobile.png')});await page.setViewportSize({width:1280,height:720});
-  await chat.getByRole('button',{name:'提交回答',exact:true}).click();
+  await pending.getByRole('button',{name:'提交回答',exact:true}).click();
   await expect(chat.getByText('回答已排队',{exact:true})).toBeVisible({timeout:1500});
   const queuedDot=page.getByTitle('Codex 运行中 · 回答已排队，等待接收').first();await expect(queuedDot).toBeVisible({timeout:1500});await expect(queuedDot).toHaveCSS('background-color','rgb(59, 130, 246)');
   expect(queue).toHaveLength(1);expect(queue[0].input.some((item:any)=>item.type==='localImage')).toBe(true);expect(queue[0].input[0].text).toContain('answer-log.txt');await expect(chat.getByText('已回答',{exact:true})).toHaveCount(0);

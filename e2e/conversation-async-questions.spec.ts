@@ -40,11 +40,26 @@ for(const format of ['item_completed','agent_message'] as const) test(`Codex asy
     await page.goto('/');
     const card=page.getByRole('region',{name:'Codex 向你提问'}).filter({visible:true}),submit=card.getByRole('button',{name:'提交回答',exact:true});
     await expect(card).toContainText('免费旅行，你最想去哪里？');await expect(card.getByRole('radio')).toHaveCount(4);
+    const pending=page.getByRole('dialog',{name:'Codex 向你提问'});
+    const reopen=page.getByRole('button',{name:/^待回答.*回答问题/});
+    for(const width of [1280,390]) {
+      await page.setViewportSize({width,height:800});
+      const box=(await pending.boundingBox())!;
+      expect(Math.abs(box.x+box.width/2-width/2)).toBeLessThan(2);
+      expect(Math.abs(box.y+box.height/2-400)).toBeLessThan(2);
+      expect(await pending.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+      await expect(submit).toBeInViewport();
+      await pending.screenshot({path:testInfo.outputPath('pending-'+width+'.png')});
+    }
+    await page.setViewportSize({width:1280,height:800});
+    await page.keyboard.press('Escape');
+    await expect(pending).toHaveCount(0);
     const context=page.getByText('会话上下文',{exact:true});
     const automatic=page.locator('.session-chat-context-panel');
     await expect(automatic).toHaveCount(1);await expect(page.getByRole('dialog',{name:'系统提示词 · 平台'})).toHaveCount(0);
     await context.click();await automatic.getByRole('button',{name:/^平台/}).click();await expect(page.getByRole('dialog',{name:'系统提示词 · 平台'})).toContainText('凭据文件：/work/.env');await expect(page.locator('body')).not.toContainText('PRIVATE_SETTINGS_MUST_NOT_APPEAR');await page.getByRole('button',{name:'关闭系统提示词 · 平台'}).click();await context.click();
 
+    await reopen.click();
     const attention=page.locator('.session-chat-pending-attention');
     await expect(attention).toContainText('有 1 个问题待回答 · 本轮已结束');
     await page.getByRole('button',{name:'全部忽略',exact:true}).click();
@@ -68,14 +83,17 @@ for(const format of ['item_completed','agent_message'] as const) test(`Codex asy
     expect((await page.request.post(`/api/sessions/${session.id}/questions/ignore`,{data:{question_ids:ids,ignored:false}})).ok()).toBeTruthy();
     await page.reload();await expect(card).toBeVisible();await expect(attention).toContainText('有 1 个问题待回答');
 
+    await pending.getByRole('button',{name:/关闭.*向你提问/}).click();
     await page.getByRole('button',{name:'原始终端',exact:true}).first().click();await expect(page.locator('.xterm').filter({visible:true})).toBeVisible();
     await expect.poll(async()=>{const result=await page.request.get(`/api/sessions/${session.id}/conversation`);return (await result.json()).session_active;}).toBe(true);
     await page.getByRole('button',{name:'对话',exact:true}).click();
+    await reopen.click();
     await card.getByRole('radio',{name:/太空/}).check();await expect(submit).toBeEnabled();
     await page.reload();await expect(card.getByRole('radio',{name:/太空/})).toBeChecked();
     await card.getByRole('button',{name:'稍后回答'}).click();await expect(attention).toContainText('有 1 个问题待回答');
     const draft=page.getByRole('textbox',{name:'发送给当前 Agent 的消息'}).filter({visible:true});await draft.fill('保留这份未发送草稿');await page.getByRole('button',{name:/^待回答/}).click();
     await card.scrollIntoViewIfNeeded();await expect(card.getByText('免费旅行，你最想去哪里？',{exact:false}).first()).toBeInViewport();
+    await pending.screenshot({path:testInfo.outputPath('answer-ready.png')});
     await page.screenshot({path:testInfo.outputPath('actual-async-question.png')});
     await submit.click();await expect.poll(()=>inputs.length).toBe(1);const reply=JSON.parse(inputs[0].input[0].text.replace('<send_user_message_question_reply>','').replace('</send_user_message_question_reply>',''));expect(reply).toEqual([{questionItemId:JSON.stringify(['request_user_input_async','call-question',0]),question:'免费旅行，你最想去哪里？',answer:'太空'}]);await expect(draft).toHaveText('保留这份未发送草稿');
     await expect(card).toHaveCount(0);
