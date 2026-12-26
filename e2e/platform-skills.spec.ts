@@ -982,3 +982,53 @@ test('ui-design offline table preserves readings, aligns amounts and confines ov
   await region.press('ArrowRight');
   await expect.poll(()=>region.evaluate(el=>el.scrollLeft)).toBeGreaterThan(0);
 });
+
+for (const asset of ['activity', 'density']) {
+  test('ui-design offline ' + asset + ' keeps enlarged numbers legible at phone widths', async ({page}) => {
+    await page.context().setOffline(true);
+    await page.goto(pathToFileURL(join(process.cwd(), 'server/src/data/agent-skills/ui-design/assets', asset + '.html')).href);
+    await page.locator('html').evaluate(el => { el.style.fontSize = '200%'; });
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({colorScheme});
+      if (asset === 'density' && colorScheme === 'dark') await page.locator('#theme').click();
+      for (const width of [320, 360, 390, 576, 577]) {
+        await page.setViewportSize({width, height: 750});
+        for (const index of [0, 1]) {
+          const context = [asset, colorScheme, width, index].join(' ');
+          if (asset === 'activity') {
+            await page.locator('input[name="week"]').nth(index).check();
+            const values = page.locator('.plot .value');
+            await expect(values).toHaveCount(7);
+            const numbers = (await values.allTextContents()).map(Number);
+            await expect(page.locator('#total')).toHaveText(String(numbers.reduce((a, b) => a + b)));
+            const metrics = await values.evaluateAll(labels => labels.map(label => {
+              const range = document.createRange();
+              range.selectNodeContents(label);
+              const plot = label.parentElement!;
+              const horizontal = getComputedStyle(plot).display === 'grid';
+              const bar = plot.querySelector('.bar')!.getBoundingClientRect();
+              return {lines: range.getClientRects().length,
+                length: horizontal ? bar.width : bar.height};
+            }));
+            const unit = Math.max(...metrics.map(m => m.length)) / Math.max(...numbers);
+            expect(unit, context).toBeGreaterThan(0);
+            metrics.forEach((m, i) => {
+              expect(m.lines, context).toBe(1);
+              expect(Math.abs(m.length - numbers[i] * unit), context).toBeLessThanOrEqual(1);
+            });
+          } else {
+            await page.getByRole('button', {name: index ? '紧凑' : '常规'}).click();
+            const failures = await page.locator('tbody td').evaluateAll(cells => cells.filter(cell => {
+              const range = document.createRange();
+              range.selectNodeContents(cell);
+              const box = cell.getBoundingClientRect();
+              return [...range.getClientRects()].some(r => r.left < box.left - 1 || r.right > box.right + 1);
+            }).map(cell => cell.textContent));
+            expect(failures, context).toEqual([]);
+          }
+          expect(await page.evaluate(() => document.documentElement.scrollWidth), context).toBeLessThanOrEqual(width);
+        }
+      }
+    }
+  });
+}

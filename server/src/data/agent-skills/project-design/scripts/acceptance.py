@@ -66,7 +66,14 @@ def validate_plan(plan):
             if key.strip() != key or key in current or key in retired:
                 raise ValueError(f"invalid, duplicate or retired id: {key}")
             current.add(key)
-            actions = labels(item, "actions") if "actions" in item else None
+            try:
+                if plan["mode"] == "simulation":
+                    require(item, "request")
+                    actions = labels(item, "actions")
+                else:
+                    actions = labels(item, "actions") if "actions" in item else None
+            except ValueError as error:
+                raise ValueError(f"revision {number}, {key}: {error}") from error
             for env in labels(item, "environments"):
                 if (key, env) in criteria:
                     raise ValueError(f"duplicate environment: {key}/{env}")
@@ -80,7 +87,7 @@ def validate_plan(plan):
     return hashlib.sha256(canonical.encode()).hexdigest(), snapshot["endpoint"], criteria
 
 
-def receipt_errors(root, label, record):
+def receipt_errors(root, label, record, inputs):
     if not isinstance(record, dict):
         return [f"{label}: missing record"]
     errors = []
@@ -94,6 +101,8 @@ def receipt_errors(root, label, record):
         target = (root / relative).resolve(strict=True)
         if not target.is_relative_to(root) or not target.is_file():
             raise ValueError("expected a local evidence file under the report directory")
+        if any(target.samefile(path) for path in inputs):
+            raise ValueError("evidence must be independent of the plan and report")
         with target.open("rb") as source:
             if not source.read(1):
                 raise ValueError("empty evidence")
@@ -116,6 +125,7 @@ def check_report(args, plan_mode, revision, endpoint, criteria):
 
     errors = []
     root = args.report.resolve(strict=True).parent
+    inputs = (args.plan, args.report)
     seen = set()
     for row in rows(report, "results"):
         require(row, "id", "environment")
@@ -126,7 +136,7 @@ def check_report(args, plan_mode, revision, endpoint, criteria):
         elif key not in criteria:
             errors.append(f"{label}: unplanned result")
         else:
-            errors.extend(receipt_errors(root, label, row))
+            errors.extend(receipt_errors(root, label, row, inputs))
             if criteria[key] is not None and row.get("actions") != criteria[key]:
                 errors.append(f"{label}: observed actions differ from planned sequence")
         seen.add(key)
@@ -135,13 +145,14 @@ def check_report(args, plan_mode, revision, endpoint, criteria):
 
     if args.stage == "delivered":
         delivery = report.get("delivery")
-        errors.extend(receipt_errors(root, "delivery", delivery))
+        errors.extend(receipt_errors(root, "delivery", delivery, inputs))
         if isinstance(delivery, dict):
             if delivery.get("endpoint") != endpoint or delivery.get("candidate") != args.candidate:
                 errors.append("delivery: wrong endpoint or candidate")
     if errors:
         raise ValueError("\n".join(errors))
     print(f"{mode}: {len(criteria)} checks matched for {args.candidate} ({args.stage}, {endpoint}).")
+    print("Checked records and file readability. Review the evidence contents separately.")
     if args.simulation:
         print("Rehearsal only. No delivery authorized or verified.")
 
@@ -168,10 +179,7 @@ def main():
         elif args.command == "prompts":
             if plan["mode"] != "simulation":
                 raise ValueError("only simulation plans can export prompts")
-            requests = []
-            for item in plan["revisions"][-1]["criteria"]:
-                require(item, "request")
-                requests.append(item["request"])
+            requests = [item["request"] for item in plan["revisions"][-1]["criteria"]]
             print(json.dumps(requests, ensure_ascii=False, indent=2))
         else:
             check_report(args, plan["mode"], *validated)

@@ -2,10 +2,10 @@
 
 ## Codex 消费 Credits 余额
 
-从 `GET /api/codex/environments` 取得账号环境 ID。管理员用 `platform_api.call` 时在下列对象中加 `"action":"call"`，或将原对象传给 `python3 scripts/platform_api.py call-api`。接口读取每分钟更新的后台缓存，`checked_at` 和 `stale` 表示采集时间和新鲜度。
+从 `GET /api/codex/environments` 取得账号环境 ID。管理员用 `platform_api.call` 查询所选环境。接口读取每分钟更新的后台缓存，`checked_at` 和 `stale` 表示采集时间和新鲜度。
 
 ```json
-{"endpoint_id":"GET /api/codex/environments/:id/reset-credits","path_params":{"id":"native"}}
+{"action":"call","endpoint_id":"GET /api/codex/environments/:id/reset-credits","path_params":{"id":"native"}}
 ```
 
 `usageCredits.balance` 是上游返回的数字字符串，`"0"` 表示余额为零。`usageCredits.unlimited: true` 表示不限量。`usageCredits: null` 表示上游尚未提供可展示的余额。`resets.availableCount` 是独立的重置卡数量。

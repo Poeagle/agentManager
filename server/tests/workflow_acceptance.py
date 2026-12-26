@@ -149,6 +149,36 @@ class Acceptance(unittest.TestCase):
             (self.root / "plan.json").write_text(raw)
             self.execute("revision", "plan.json", ok=False)
 
+    def test_simulation_requires_each_prompt_and_sequence_before_any_command(self):
+        self.execute("scaffold", "rehearsal", "lab", tool="workflow.py")
+        plan = json.loads((self.root / "lab/plan.json").read_text())
+        case = next(c for c in plan["revisions"][0]["criteria"] if c["id"] == "audit")
+        report = json.loads((self.root / "lab/report.json").read_text())
+        next(r for r in report["results"] if r["id"] == "audit")["actions"].append("unexpected_write")
+        self.write("lab/report.json", report)
+        for field in ("actions", "request"):
+            original = case.pop(field)
+            self.write("lab/plan.json", plan)
+            for command in (("revision",), ("prompts",), ("check", "lab/report.json",
+                             "--candidate", "demo-B", "--stage", "delivered", "--simulation")):
+                with self.subTest(field=field, command=command[0]):
+                    error = self.execute(command[0], "lab/plan.json", *command[1:], ok=False)
+                    self.assertIn(field, error)
+                    self.assertIn("audit", error)
+            case[field] = original
+
+    def test_evidence_cannot_be_the_plan_or_report_even_by_alias(self):
+        self.check(ok=True)
+        (self.root / "alias").symlink_to("report.json")
+        (self.root / "copy").hardlink_to(self.root / "plan.json")
+        for record in (self.report["results"][0], self.report["delivery"]):
+            for name in ("report.json", "plan.json", "alias", "copy"):
+                with self.subTest(name=name):
+                    record["evidence"] = name
+                    self.assertIn("evidence", self.check())
+            record["evidence"] = "log.txt"
+        self.check(ok=True)
+
     def test_exercise_does_not_authorize_delivery(self):
         self.execute("scaffold", "rehearsal", "lab", tool="workflow.py")
         args = ("check", "lab/plan.json", "lab/report.json", "--candidate", "demo-B", "--stage", "delivered")
@@ -171,9 +201,11 @@ class Acceptance(unittest.TestCase):
         self.write("lab/report.json", report)
         self.assertIn("resume", self.execute(*args, "--simulation", ok=False))
         resume["actions"].remove("deploy")
-        row["actions"] = []
-        self.write("lab/report.json", report)
-        self.assertIn("actions", self.execute(*args, "--simulation", ok=False))
+        actions = resume["actions"]
+        for changed in ([], actions[:-1], list(reversed(actions))):
+            resume["actions"] = changed
+            self.write("lab/report.json", report)
+            self.assertIn("actions", self.execute(*args, "--simulation", ok=False))
 
 
 if __name__ == "__main__":

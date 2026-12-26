@@ -51,11 +51,11 @@
 用 `POST /api/sessions/:id/resume` 恢复指定会话，需要 agent 写权限和绑定 Engine 的使用权限。平台沿用保存的账号与原生线程，已运行的轮次继续执行。会话记录返回 `can_recover_on_open: true` 时工作区打开会尝试自动重连。显式恢复可省略请求体。按自动重连条件调用时传 `automatic: true` 和从当前会话记录读到的 `expected_native_id`。收到 503 时 Engine 暂不可用可重试。收到 409 时按错误核对状态，已主动停止的会话需要显式恢复。成功后用 `GET /api/sessions/:id` 确认原生会话 ID 和状态。
 
 ```json
-{"endpoint_id":"POST /api/sessions/:id/resume","path_params":{"id":"agent ID"},"request_id":"恢复操作的唯一 ID"}
+{"action":"call","endpoint_id":"POST /api/sessions/:id/resume","path_params":{"id":"agent ID"},"request_id":"resume-agent-1"}
 ```
 
 原先从终端创建且已绑定原生 Agent 的旧标签，所有者可调用 `POST /api/sessions/:id/reload` 在同一个 agent 上切到对话。调用需要项目对应 Agent 的对话权限、agent 写权限和 Engine 使用权限。切换保留历史并加载平台工具。返回 202 和 `scheduled: true` 表示正在等本轮结束。通过 `GET /api/sessions/:id` 核对 `mode` 已变为 `session`。
 
 ```json
-{"endpoint_id":"POST /api/sessions/:id/reload","path_params":{"id":"agent ID"},"request_id":"重载操作的唯一 ID"}
+{"action":"call","endpoint_id":"POST /api/sessions/:id/reload","path_params":{"id":"agent ID"},"request_id":"reload-agent-1"}
 ```

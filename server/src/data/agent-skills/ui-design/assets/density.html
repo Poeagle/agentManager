@@ -40,8 +40,10 @@ tbody tr:hover{background:var(--fill)}
   tbody th{background:inherit}
 }
 @media(min-width:19rem) and (max-width:36rem){
-  /* Keep the label and two complete measures visible at either end. */
-  table{table-layout:fixed;width:calc(400% / 3);font-size:.8125rem}
+  /* Allow the longest value to widen the table, never its neighbouring cell. */
+  table{min-width:calc(400% / 3);font-size:.8125rem}
+  th:is(:first-child,:nth-child(2)){width:25%;box-sizing:border-box}
+  th:first-child{min-width:3.7em}
   th,td{padding-inline:.3rem}
   th{white-space:normal;overflow-wrap:anywhere}
   th:nth-child(3) span,td .occupancy{display:block}

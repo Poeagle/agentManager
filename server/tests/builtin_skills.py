@@ -22,12 +22,9 @@ class Builtins(unittest.TestCase):
     def test_reference_links(self):
         for skill in (GUIDE, WORKFLOW, SKILLS / "ui-design"):
             with self.subTest(skill=skill.name):
-                issues, reachable, _ = workflow.check_documents(skill, skill / "SKILL.md", [])
-                # The workflow guide documents runtime variables. Keep checking other placeholders.
-                if skill == GUIDE:
-                    issues = [issue for issue in issues if not re.fullmatch(
-                        r"references/workflow\.md:\d+: unfilled \{\{(?:previous\.(?:result(?:\.from)?|status|summary|output)|task_id|run_id)\}\}", issue
-                    )]
+                variables = {"previous.status", "previous.result", "previous.result.from",
+                             "previous.summary", "previous.output", "task_id", "run_id"} if skill == GUIDE else set()
+                issues, reachable, _ = workflow.check_documents(skill, skill / "SKILL.md", [], variables)
                 # The scaffold has intentional placeholders. Its links must still resolve.
                 self.assertEqual([issue for issue in issues if not re.match(
                     r"assets/workflow-entry\.md:\d+: unfilled ", issue
@@ -37,8 +34,7 @@ class Builtins(unittest.TestCase):
     def test_project_documentation_links_to_published_topics(self):
         root = SKILLS.parents[3]
         for path in (root / "docs").rglob("*.md"):
-            for link in workflow.LINK.finditer(path.read_text(encoding="utf-8")):
-                reference = link[1] or link[2]
+            for reference in workflow.link_targets(path.read_text(encoding="utf-8")):
                 if "/data/agent-skills/" in reference:
                     with self.subTest(path=path.name, link=reference):
                         workflow.check_reference(root, path.parent, reference, path)
@@ -114,6 +110,40 @@ class Builtins(unittest.TestCase):
             result = self.run_cli(root, "check", "--entry", "entry.md", "--document", "docs.md")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("3 documents", result.stdout)
+
+    def test_parentheses_and_literal_examples(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            entry = root / "entry.md"
+            for url in ("plan(v2).md", r"plan\(v2\).md", "plan(v(2)).md"):
+                with self.subTest(url=url):
+                    entry.write_text(f'[验收]({url}#目标 "标题")')
+                    self.assertIn("target does not exist", self.run_cli(root, "check", "--entry", "entry.md").stderr)
+                    target = root / url.replace("\\", "")
+                    target.write_text("# 目标")
+                    self.assertEqual(self.run_cli(root, "check", "--entry", "entry.md").returncode, 0)
+                    target.unlink()
+            entry.write_text("`{{ args }}`\n~~~yaml\nname: {{ service.name }}\n[example](absent.md)\n~~~")
+            args = ("check", "--entry", "entry.md", "--literal", "args", "--literal", "service.name")
+            result = self.run_cli(root, *args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            entry.write_text("`{{ args }}` {{负责人}}\n~~~\n{{交付终点}}\n~~~")
+            result = self.run_cli(root, *args)
+            self.assertIn("负责人", result.stderr)
+            self.assertIn("交付终点", result.stderr)
+
+    def test_duplicate_migration_keys(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "entry.md").write_text("发布规则")
+            for first, last in (("pending", "keep"), ("keep", "pending")):
+                with self.subTest(first=first):
+                    (root / "audit.json").write_text(
+                        '{"baseline":[{"id":"R","rule":"发布","source":"v1"}],'
+                        '"decisions":[{"id":"R","action":"%s","action":"%s","reason":"r","target":"entry.md"}]}'
+                        % (first, last))
+                    result = self.run_cli(root, "check", "--entry", "entry.md", "--audit", "audit.json")
+                    self.assertIn("duplicate JSON key: action", result.stderr)
 
     def test_migration_requires_reachable_target(self):
         with tempfile.TemporaryDirectory() as directory:

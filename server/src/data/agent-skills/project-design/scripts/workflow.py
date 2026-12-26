@@ -9,6 +9,8 @@ import sys
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from acceptance import unique_object
+
 SKILL_ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES = {
     "entry": SKILL_ROOT / "assets" / "workflow-entry.md",
@@ -20,7 +22,8 @@ TEMPLATES = {
 MARKDOWN_SUFFIXES = {".md", ".markdown"}
 ACTIONS = {"keep", "move", "replace", "pending"}
 PLACEHOLDER = re.compile(r"\{\{[^{}\n]+\}\}")
-LINK = re.compile(r"\[[^\]\n]+\]\(\s*(?:<([^>\n]+)>|([^\s()]+))(?:\s+['\"][^)\n]*['\"])?\s*\)")
+LINK_START = re.compile(r"\[[^\]\n]+\]\(\s*")
+LINK_END = re.compile(r"""(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)""")
 INLINE_CODE = re.compile(r"(\x60+)[^\n]*?\1(?!\x60)")
 FENCE = re.compile(r"^\s*(\x60{3,}|~{3,})")
 HEADING = re.compile(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$")
@@ -39,6 +42,33 @@ def markdown_lines(text):
                 fence = None
         elif fence is None:
             yield line
+
+
+def link_targets(text):
+    """Scan inline destinations with balanced or escaped parentheses, ignoring code examples."""
+    for line in markdown_lines(text):
+        line = INLINE_CODE.sub(" ", line)
+        for match in LINK_START.finditer(line):
+            start = pos = match.end()
+            if line.startswith("<", start):
+                end = line.find(">", start + 1)
+                if end >= 0 and LINK_END.match(line, end + 1):
+                    yield line[start + 1:end]
+                continue
+            depth = 0
+            while pos < len(line) and not line[pos].isspace():
+                if line.startswith(("\\(", "\\)", "\\\\"), pos):
+                    pos += 2
+                    continue
+                if line[pos] == "(":
+                    depth += 1
+                elif line[pos] == ")":
+                    if not depth:
+                        break
+                    depth -= 1
+                pos += 1
+            if pos > start and not depth and LINK_END.match(line, pos):
+                yield re.sub(r"\\([()\\])", r"\1", line[start:pos])
 
 
 def markdown_anchors(path):
@@ -86,27 +116,26 @@ def check_reference(root, base, reference, document=None):
     return target
 
 
-def check_document(root, path, links):
+def check_document(root, path, links, literals):
     issues = []
     if not path.is_file():
         return [f"{path.relative_to(root)}: expected a regular file"]
     text = path.read_text(encoding="utf-8")
     for line_number, line in enumerate(text.splitlines(), 1):
         for placeholder in PLACEHOLDER.findall(line):
-            issues.append(f"{path.relative_to(root)}:{line_number}: unfilled {placeholder}")
-    for line in markdown_lines(text):
-        for match in LINK.finditer(INLINE_CODE.sub(" ", line)):
-            reference = match.group(1) or match.group(2)
-            try:
-                target = check_reference(root, path.parent, reference, path)
-                if target is not None:
-                    links.add(target)
-            except (OSError, ValueError) as error:
-                issues.append(f"{path.relative_to(root)}: {reference}: {error}")
+            if placeholder[2:-2].strip() not in literals:
+                issues.append(f"{path.relative_to(root)}:{line_number}: unfilled {placeholder}")
+    for reference in link_targets(text):
+        try:
+            target = check_reference(root, path.parent, reference, path)
+            if target is not None:
+                links.add(target)
+        except (OSError, ValueError) as error:
+            issues.append(f"{path.relative_to(root)}: {reference}: {error}")
     return issues
 
 
-def check_documents(root, entry, additional):
+def check_documents(root, entry, additional, literals=()):
     checked = set()
     issues = []
 
@@ -120,7 +149,7 @@ def check_documents(root, entry, additional):
             checked.add(path)
             links = set()
             try:
-                issues.extend(check_document(root, path, links))
+                issues.extend(check_document(root, path, links, literals))
             except (OSError, UnicodeError) as error:
                 issues.append(f"{path.relative_to(root)}: {error}")
                 continue
@@ -160,7 +189,7 @@ def keyed_rows(data, key, required, issues):
 
 def check_audit(root, path, reachable):
     raw = path.read_text(encoding="utf-8")
-    data = json.loads(raw)
+    data = json.loads(raw, object_pairs_hook=unique_object)
     if not isinstance(data, dict):
         return ["migration audit must be a JSON object"], 0
     issues = [f"migration audit: unfilled {value}" for value in PLACEHOLDER.findall(raw)]
@@ -197,6 +226,7 @@ def main():
     check.add_argument("--root", type=Path, default=Path.cwd())
     check.add_argument("--entry", required=True, help="follow project Markdown links from this entry")
     check.add_argument("--document", action="append", default=[], help="also check an extra document and its links")
+    check.add_argument("--literal", action="append", default=[], help="a literal template variable name in documentation (repeatable)")
     check.add_argument("--audit", help="project-relative JSON migration audit")
 
     args = parser.parse_args()
@@ -213,7 +243,7 @@ def main():
         root = args.root.resolve(strict=True)
         entry = project_path(root, root, args.entry)
         extra = [project_path(root, root, name) for name in args.document]
-        issues, reachable, checked = check_documents(root, entry, extra)
+        issues, reachable, checked = check_documents(root, entry, extra, set(args.literal))
         summary = f"{len(checked)} documents checked ({len(checked & reachable)} from entry)"
         if args.audit:
             audit_issues, rules = check_audit(root, project_path(root, root, args.audit), reachable)

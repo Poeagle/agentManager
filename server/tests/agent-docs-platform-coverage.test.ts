@@ -1,5 +1,5 @@
 import Fastify from 'fastify';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { mkdir, stat, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { once } from 'node:events';
@@ -696,7 +696,16 @@ it('discovers agent share management and saves its one-time link using the priva
   const endpoint_id = 'POST /api/sessions/:id/share-links';
   const catalog = await app.inject({ url:'/api/agent-docs/apis?q=' + encodeURIComponent('生成 agent 共享链接') + '&method=POST&limit=1', headers });
   expect(catalog.json().endpoints).toEqual([expect.objectContaining({ endpoint_id, transport:'secret' })]);
-  const input = { endpoint_id, path_params:{id:'tab'}, body:{permission:'read',expires_at:Date.now() + 60_000} };
+  const guide = await readFile(new URL('../src/data/agent-skills/agent-docs/references/access.md', import.meta.url), 'utf8');
+  const generator = guide.match(/<<'PY' \| python3 scripts\/platform_api\.py call-transport .*\n([\s\S]*?)\nPY\b/);
+  expect(generator, 'share link example should generate a fresh expiry').toBeTruthy();
+  const start = Date.now();
+  const input = JSON.parse(execFileSync('python3', ['-I', '-B', '-', 'tab'], {
+    input: generator![1], encoding: 'utf8', timeout: 5000, cwd: fixture.dir, env: {PATH: process.env.PATH},
+  }));
+  expect(input).toMatchObject({endpoint_id, path_params:{id:'tab'}, body:{permission:'read'}});
+  expect(input.body.expires_at).toBeGreaterThanOrEqual(start + 86_400_000);
+  expect(input.body.expires_at).toBeLessThanOrEqual(Date.now() + 86_400_000);
   expect((await invocation({ ...input, request_id:'no-share-secret' })).statusCode).toBe(422);
   const output = join(fixture.dir, 'tab-share.json');
   const receipt = await python(['call-transport','--output',output], input);

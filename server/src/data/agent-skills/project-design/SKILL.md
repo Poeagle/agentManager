@@ -5,7 +5,7 @@ description: 初始化、诊断、精简或迁移项目工作流。评估成熟�
 
 # 项目工作流设计与改进
 
-用于建立或改进项目规范。普通项目任务直接沿用已有流程。先确认用户要到哪一步、允许哪些操作、谁验收。只读分析不建工作区、不跑测试、不写项目。范围扩大时，在新增操作前补齐授权和准备。
+用于建立或改进项目工作流。日常开发、架构和数据建模沿用已有流程。先确认用户要到哪一步、允许哪些操作、谁验收。只读分析不建工作区、不跑测试、不写项目。范围扩大时，在新增操作前补齐授权和准备。
 
 | 用户目标 | 做法 | 交付物 |
 |---|---|---|
@@ -31,4 +31,4 @@ python3 "$SKILL/scripts/workflow.py" check --entry AGENTS.md
 python3 "$SKILL/scripts/workflow.py" check --entry AGENTS.md --audit migration-audit.json
 ~~~
 
-检查项目内 Markdown 行内链接、章节、占位符和迁移登记。可重复使用 `--document` 补查。迁移目标须从主入口可达，`pending` 解决后复验。命令和规则语义按执行审计核对。创建新文件用 `scaffold entry AGENTS.md` 或 `scaffold audit migration-audit.json`，保留已有文件。
+检查项目内 Markdown 行内链接、章节、占位符和迁移登记。用 `--document` 补查指定文件。文档需原样展示模板变量时，用 `--literal service.name` 按变量名精确豁免，可重复指定。迁移目标须从主入口可达，`pending` 解决后复验。命令和规则语义按执行审计核对。创建新文件用 `scaffold entry AGENTS.md` 或 `scaffold audit migration-audit.json`，保留已有文件。

@@ -1,6 +1,6 @@
 ---
 name: agent-docs
-description: Use Agents tools for agents, Codex accounts, collaboration, history, knowledge, schedules and platform APIs. Start with scoped summaries, then fetch evidence by ID. Complete and check the delivery, then record evidence of reusable improvements. Review feedback on request.
+description: Use Agents tools for agents, Codex accounts, history and platform APIs. 查项目与对话、派工验收、换号、管理定时任务、记忆与 Skill、核对权限和用量。先查摘要，按 ID 取证。验收后记录可复用改进，按需查反馈。
 ---
 
 # Agents 工具指引
@@ -11,7 +11,7 @@ description: Use Agents tools for agents, Codex accounts, collaboration, history
 
 按运行时工具声明传参。反馈直接用 `feedback`，归档和定时任务用 `platform_api.invoke_tool`。[按需调用](references/mcp.md#按需加载工具)。先查少量摘要，凭返回的 ID 取详情。查定时状态用 `runs` 加 `view: "summary"` 和 `limit`，跨页沿用原筛选条件。
 
-按动作要求提供 `request_id`。三项反馈可省略。结果未知时先核对原回执，重试沿用原 ID 和参数。参数错误按 `fields` 修正，权限拒绝核对授权范围。[回执与恢复](references/mcp.md#回执与恢复)
+`platform_api.call` 的 JSON 示例含 `action`，改用 `call-api` 时移除该字段。替换示例值，为每次新写入按要求生成独立的 `request_id`。三项反馈可省略。结果未知时先核对原回执，重试沿用原 ID 和参数。参数错误按 `fields` 修正，权限拒绝核对授权范围。[回执与恢复](references/mcp.md#回执与恢复)
 
 ## 任务入口
 
@@ -22,12 +22,12 @@ description: Use Agents tools for agents, Codex accounts, collaboration, history
 | 多项任务集中验收 | [开批、派工、封批](references/batches.md) | `agents.read_batch` 逐项查结果和未完成项 |
 | 创建、停止或关闭 agent | [生命周期](references/lifecycle.md) | 分别确认首条任务、轮次停止或历史保留状态 |
 | 切换 Codex 账号或调整模型 | `agents.switch_environment` 或 `agents.update_controls`。[配置与换号](references/allocation.md) | 读回绑定和生效设置，换号核对历史连续性 |
-| 跨项目移动 agent | 搜索「跨项目移动 agent」，核对目标项目和当前原生标识。[移动与验收](references/engine.md#移动到项目) |
+| 跨项目移动 agent | 搜索「跨项目移动 agent」，核对目标项目和当前原生标识。[移动与验收](references/engine.md#移动到项目) | 核对原 agent、目标项目、新原生标识与历史 |
 | 切换 Engine | 搜索「切换 Engine」，按用户选择[迁移历史](references/engine.md) | 核对目标引擎、模型和对话 |
 | 设置渠道通知、发消息到 QQ 私聊或接续企微通知 | [通知设置](references/notices.md) · [渠道发信与回执](references/channels.md) | 项目 agent 无法主动直发 QQ，已有回复和通知查投递回执 |
 | 管理定时任务、程序调用平台 API 与 AI 多阶段编排 | `scheduled_tasks.create / update / runs`。[选择方式与检查配置](references/scheduled-tasks.md) · [程序授权](references/program-api.md) · [编排](references/workflow.md) · [核对运行](references/run-results.md) | 默认绑定发消息的 agent，核对目标与时区、实际轮次和最终答复或程序结果 |
 | 查对话或核对旧交付 | [归档](references/memory.md)用 `history.search / read`。[只读验收](references/mcp.md#核对已有交付) | 对照原需求、最终消息和实际文件 |
-| 记忆和 Skill | [查找与授权](references/knowledge-use.md) · [下载 Skill 文件](references/knowledge-use.md#下载-skill-资源) · [写入](references/knowledge-write.md) · [长期偏好与纠正](references/knowledge-write.md#长期偏好与纠正) · [梦境自动整理与撤销](references/knowledge.md) | 核对作用域、版本和读者权限 |
+| 记忆和 Skill | 查平台级 Skill 用 `skill.list` 按来源区分内置和平台共享。仅搜共享会漏掉内置。[查找与授权](references/knowledge-use.md) · [下载 Skill 文件](references/knowledge-use.md#下载-skill-资源) · [写入](references/knowledge-write.md) · [长期偏好与纠正](references/knowledge-write.md#长期偏好与纠正) · [梦境自动整理与撤销](references/knowledge.md) | 核对作用域、版本和读者权限 |
 | 记录、查询或清理反馈 | [反馈操作](references/agent-feedback.md)先补齐并复核交付，按触发条件提交三项线索，按授权查询和清理 | 核对记录 ID 与版本 |
 | 权限与分享 | 搜索「用户功能权限上限」或「分享有个人记忆的 agent」。[分层授权](references/access.md#分层权限与分享) | 读回有效权限和共享范围 |
 | 余额、额度和用量 | [Codex 消费 Credits 和重置卡](references/credits.md) · [今日用量、Claude 钱包与账号报表](references/usage.md) | 核对账号、时间范围和采集状态 |

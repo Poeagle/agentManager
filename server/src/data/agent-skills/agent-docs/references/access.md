@@ -27,7 +27,7 @@ agent 协作读取需要 Agent API 读权限，协作写入需要对应写权限
 `requires_review=true` 时，仅创建者可以首次分享已确认的 `shared_history` 正文（1 至 32000 字符）。接收者用返回的 `shared_session_id` 读取 `GET /api/sessions/:id` 的 `shared_history`。有写权限者用 `POST /api/sessions/:id/resume` 发送 `initial_input` 启动独立对话。个人记忆、Skill、原生上下文和附件留在原会话，删除权限仅适用于独立对话。调整级别时省略正文，换正文先撤销再分享。409 时重新读取授权和会话状态。按人授权和匿名链接分别管理，已加载个人知识的原会话仅支持按人分享摘录。
 
 ```json
-{"endpoint_id":"PUT /api/sessions/:id/access/:userId","path_params":{"id":"原 agent ID","userId":"成员 ID"},"body":{"level":"read","shared_history":"已确认的评审结论"},"request_id":"本次分享唯一 ID"}
+{"action":"call","endpoint_id":"PUT /api/sessions/:id/access/:userId","path_params":{"id":"原 agent ID","userId":"成员 ID"},"body":{"level":"read","shared_history":"已确认的评审结论"},"request_id":"share-history-1"}
 ```
 
 项目授权由项目所有者、管理员或具备 `project_access` 写权限的人管理。接口为 `GET /api/projects/:id/access`、`PUT /api/projects/:id/access/:userId` 和 `DELETE /api/projects/:id/access/:userId`。写入体包含 `access_level`（`read`、`write`、`delete` 或 `null`）、`can_session`、`can_terminal` 与 `session_clients`。只读项目不能创建会话或终端；终端输入与项目文件、Git 写入需要项目写权限。Agent 环境的“可使用”允许托管会话；“可控制”还允许打开原始终端及账号级控制。撤销环境使用权会停止该用户在该环境运行的会话；已结束的本人记录仍可读取和删除。
@@ -38,10 +38,16 @@ agent 协作读取需要 Agent API 读权限，协作写入需要对应写权限
 
 使用 `platform_api.call` 或 `call-api` 调用 `GET /api/sessions/:id/share-links` 列出有效链接。创建请求包含 `permission`（`read` 或 `ask`）与未来 30 天内的 `expires_at`（UTC Unix 毫秒）。用 `call-transport --output` 保存一次性响应，禁止把凭据写入日志。前端站点地址与响应的 `link.share_path` 组成共享链接。使用 `DELETE /api/sessions/:id/share-links/:linkId`，在 `path_params` 中传入 `id`、`linkId`，随通用写入请求提供 `request_id`。到期和撤销后请求即失效，服务每小时回收过期记录。
 
+确认目标与共享权限后，将 `AGENT_ID` 设为实际 ID，在私有目录中选择未占用的输出文件。下例从执行时起只读共享 24 小时，按授权调整期限。
+
 ```sh
-python3 scripts/platform_api.py call-transport --output ./tab-share.json <<'JSON'
-{"endpoint_id":"POST /api/sessions/:id/share-links","path_params":{"id":"agent ID"},"body":{"permission":"read","expires_at":1796342400000}}
-JSON
+python3 - "${AGENT_ID:?请先设置目标 agent ID}" <<'PY' | python3 scripts/platform_api.py call-transport --output ./tab-share.json
+import json, sys, time
+expires = time.time_ns() // 1_000_000 + 24 * 60 * 60 * 1000
+print(json.dumps({"endpoint_id": "POST /api/sessions/:id/share-links",
+                  "path_params": {"id": sys.argv[1]},
+                  "body": {"permission": "read", "expires_at": expires}}))
+PY
 ```
 
 执行前把示例的到期时间替换为有效的未来时间。收件人在共享页可以读取对话、预览图片和下载附件，可提问链接还可以发送文本。共享页使用 `Authorization: Bearer <link token>` 访问 `GET /api/tab-share`，读取 `theme`、分页正文及附件的 `id`、名称和类型。点击附件时共享页使用同一个链接凭据调用 `GET /api/tab-share/attachment`，并通过 `X-Tab-Share-Attachment` 提交对应的 `id`。附件不存在、属于其他链接或链接已失效时返回 404。可提问的共享页通过 `POST /api/tab-share/input` 发送文本。自动注入的上下文及上次会话的接续摘要仅供原会话使用。
