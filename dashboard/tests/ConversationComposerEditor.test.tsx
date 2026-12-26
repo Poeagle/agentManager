@@ -1,4 +1,4 @@
-import {useState} from 'react';import{act,fireEvent,render,screen}from'@testing-library/react';import{describe,it,expect,vi}from'vitest';
+import {useState} from 'react';import{fireEvent,render,screen}from'@testing-library/react';import{describe,it,expect,vi}from'vitest';
 import {ConversationComposerEditor} from '../src/components/ConversationComposerEditor';
 import {composerPlainText} from '../src/lib/conversation-composer';
 import {ConversationImagePreviewRoot} from '../src/components/ConversationImagePreview';
@@ -45,9 +45,34 @@ describe('attachment text in the composer',()=>{
   mount();const editor=screen.getByRole('textbox'),token=screen.getByRole('button',{name:'预览待发送图片 second.png'}).closest('[data-attachment-id]')!,parent=token.parentNode!;caret(parent,Array.from(parent.childNodes).indexOf(token)+1);fireEvent.keyDown(editor,{key:'Backspace'});expect(screen.queryByRole('button',{name:'预览待发送图片 second.png'})).not.toBeInTheDocument();expect(composerPlainText(editor)).toBe('我的问题');const firstToken=screen.getByRole('button',{name:'预览待发送图片 first.png'}).closest('[data-attachment-id]')!;caret(firstToken.parentNode!,Array.from(firstToken.parentNode!.childNodes).indexOf(firstToken));fireEvent.keyDown(editor,{key:'Delete'});expect(editor.querySelectorAll('[data-attachment-id]')).toHaveLength(0);
  });
  it('inserts an uploaded image at the caret between ordinary text without a block wrapper',()=>{
-  let add!:(items:DraftAttachment[])=>void;function Harness(){const [items,setItems]=useState<DraftAttachment[]>([]);add=setItems;return <ConversationComposerEditor value="前文后文" items={items} disabled={false} placeholder="输入" projectId="p" onChange={()=>{}} onRemove={()=>{}} onFiles={()=>{}} onSubmit={()=>{}}/>;}const view=render(<Harness/>);const editor=screen.getByRole('textbox');caret(editor.firstChild!,2);fireEvent.mouseUp(editor);view.rerender(<Harness/>);act(()=>add([first]));expect(editor.textContent?.replaceAll('\u200b','')).toBe('前文图片 1后文');expect(editor.querySelector('[data-attachment-line]')).toBeNull();expect(composerPlainText(editor)).toBe('前文后文');
+  function Harness({items=[]}:{items?:DraftAttachment[]}){return <ConversationComposerEditor value="前文后文" items={items} disabled={false} placeholder="输入" projectId="p" onChange={()=>{}} onRemove={()=>{}} onFiles={()=>{}} onSubmit={()=>{}}/>;}const view=render(<Harness/>);const editor=screen.getByRole('textbox');caret(editor.firstChild!,2);fireEvent.mouseUp(editor);view.rerender(<Harness/>);view.rerender(<Harness items={[first]}/>);expect(editor.textContent?.replaceAll('\u200b','')).toBe('前文图片 1后文');expect(editor.querySelector('[data-attachment-line]')).toBeNull();expect(composerPlainText(editor)).toBe('前文后文');
  });
  it('keeps IME Enter from sending and pastes HTML as plain text',()=>{
   const submit=mount(),editor=screen.getByRole('textbox');fireEvent.compositionStart(editor);fireEvent.keyDown(editor,{key:'Enter',isComposing:true});expect(submit).not.toHaveBeenCalled();fireEvent.compositionEnd(editor);caret(editor.firstChild!,4);fireEvent.paste(editor,{clipboardData:{files:[],getData:()=>'<img src=x onerror=bad>'}});expect(editor.querySelector('img')).toBeNull();expect(composerPlainText(editor)).toContain('<img src=x onerror=bad>');fireEvent.keyDown(editor,{key:'Enter'});expect(submit).toHaveBeenCalledOnce();
  });
+});
+
+it('does not send on the IME confirmation Enter after compositionend',()=>{
+  const submit=mount(),editor=screen.getByRole('textbox');
+  fireEvent.compositionStart(editor);
+  fireEvent.compositionEnd(editor);
+  fireEvent.keyDown(editor,{key:'Enter',keyCode:229,isComposing:false});
+  expect(submit).not.toHaveBeenCalled();
+  fireEvent.keyDown(editor,{key:'Enter',keyCode:13});
+  expect(submit).toHaveBeenCalledTimes(1);
+});
+
+it('recovers the committed draft on blur when the keyboard omits compositionend',()=>{
+  const onChange=vi.fn();
+  render(<ConversationComposerEditor value="" items={[]} disabled={false} placeholder="输入" projectId="p"
+    onChange={onChange} onRemove={vi.fn()} onFiles={vi.fn()} />);
+  const editor=screen.getByRole('textbox');
+  editor.focus();
+  fireEvent.compositionStart(editor);
+  editor.textContent='xian liao';
+  fireEvent.input(editor,{isComposing:true});
+  expect(onChange).not.toHaveBeenCalled();
+  editor.textContent='闲聊';
+  editor.blur();
+  expect(onChange).toHaveBeenLastCalledWith('闲聊');
 });

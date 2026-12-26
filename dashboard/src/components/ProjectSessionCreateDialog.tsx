@@ -1,4 +1,3 @@
-import {PhonePinyin} from './PhonePinyin';
 import {ChevronDown} from 'lucide-react';
 import {sessionAgent} from '../lib/agents';
 import {StatusToggle} from './StatusToggle';
@@ -119,7 +118,6 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
             event.preventDefault();
             event.currentTarget.blur();
           }}/>
-        <PhonePinyin field={nameField}/>
       </div>}
       {cli === 'codex' ? <CodexCreateEnvironment phone={!!phone} projectId={project.id} onChange={chooseEnvironment} onReady={markEnvironmentReady} />
         : cli === 'claude' ? <ClaudeCreateEnvironment phone={!!phone} onChange={chooseEnvironment} onReady={markEnvironmentReady} /> : null}
