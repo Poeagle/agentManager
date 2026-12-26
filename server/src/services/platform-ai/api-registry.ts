@@ -11,7 +11,19 @@ export const platformApiExtras = [
   { method: 'GET', path: '/api/rbac/roles', resource: 'role', operations: ['list'], category: 'Access control', description: 'List platform roles; roles read permission required.', keywords: ['查看角色列表', '角色与权限'] },
 ];
 
-export const platformInvocationRoute = new AsyncLocalStorage<{ endpoint: string; userId: string; consumed?: boolean } | undefined>();
+// Catalog dispatch must match the registered template. Internal tool calls
+// already know the concrete URL and are valid for one request to that URL.
+type Invocation = { userId:string; consumed?:boolean } & (
+  {endpoint:string; internalUrl?:never} | {endpoint?:never; internalUrl:string}
+);
+export const platformInvocationRoute = new AsyncLocalStorage<Invocation | undefined>();
+
+export function matchesInvocation(target:Invocation, request:import('fastify').FastifyRequest) {
+  if (target.consumed) return false;
+  return target.endpoint !== undefined
+    ? target.endpoint === request.method+' '+request.routeOptions.url
+    : target.internalUrl === request.method+' '+request.url;
+}
 
 declare module 'fastify' {
   interface FastifySchema { description?: string }
@@ -24,7 +36,7 @@ export function installPlatformApiRegistry(app: FastifyInstance): void {
   app.decorate('platformAiApiRegistry', registry);
   app.addHook('onRequest', async (request, reply) => {
     const expected = platformInvocationRoute.getStore();
-    if (expected && (expected.consumed || expected.endpoint !== `${request.method} ${request.routeOptions.url}`))
+    if (expected && !matchesInvocation(expected,request))
       return reply.code(404).send({ error: '请求没有匹配目录接口' });
   });
   app.addHook('onRoute', route => {

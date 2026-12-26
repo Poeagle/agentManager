@@ -1,10 +1,9 @@
 import type {FastifyPluginAsync} from 'fastify';
 import {z} from 'zod';
 import {requirePermission} from '../services/rbac.js';
-import {userOwnsProject} from '../auth.js';
+import {userProjectIds} from '../auth.js';
 import {listNotifications,markNotificationsRead,markVisibleNotifications,dismissNotifications,notificationPreferences,saveNotificationPreferences} from '../services/notifications.js';
 import {NotificationObserver} from '../services/notification-observer.js';
-import {getDb} from '../db/index.js';
 import {relayChildAgentAttention} from './agent-docs.js';
 
 const querySchema=z.object({filter:z.enum(['pending','unread','all']).optional(),project_id:z.string().min(1).max(256).optional(),before:z.coerce.number().int().positive().optional()}).strict();
@@ -59,7 +58,8 @@ export const notificationRoutes:FastifyPluginAsync=async app=>{
     if(!requirePermission(req,reply,'agent_api'))return reply;
     const parsed=preferencesSchema.safeParse(req.body);
     if(!parsed.success)return reply.code(400).send({error:'通知偏好无效'});
-    if(parsed.data.muted_project_ids.some(id=>!getDb().prepare('SELECT id FROM projects WHERE id=?').get(id)||!userOwnsProject(req.user!.id,id)))return reply.code(404).send({error:'项目不存在或无访问权限'});
+    const allowed=userProjectIds(req.user!.id);
+    if(parsed.data.muted_project_ids.some(id=>!allowed.has(id)))return reply.code(404).send({error:'项目不存在或无访问权限'});
     saveNotificationPreferences(req.user!.id,parsed.data.muted_project_ids);
     return {ok:true};
   });

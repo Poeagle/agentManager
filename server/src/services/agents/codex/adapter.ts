@@ -92,7 +92,7 @@ export const codexAdapter: AgentAdapter = {
             // process from old files, or reuse this shortcut after the subscription detaches.
             if (context.executionOnly && context.nativeId) {
                 const state=liveCodexState(context.nativeId);
-                if (state && state!=='unknown' && state!=='idle') return {
+                if (state && state!=='unknown' && (state!=='idle' || context.runningOnly)) return {
                     source:'codex_stream',state,session_id:context.nativeId,last_activity_at:null,
                     observed_at:new Date().toISOString(),reason:'依据 Codex 实时执行事件',
                 };

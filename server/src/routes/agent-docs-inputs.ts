@@ -118,7 +118,13 @@ export const discoverySelector = z.union([
   z.looseObject({resource: z.never().optional(), operation: z.never().optional()}),
 ]);
 
+export const selection = z.array(z.string().max(160).regex(/^[a-zA-Z_][a-zA-Z_0-9]*(?:\.[a-zA-Z_][a-zA-Z_0-9]*){0,5}$/))
+  .min(1).max(16).refine(paths => paths.every((path,i) =>
+    !path.split('.').some(key => ['constructor','__proto__','prototype'].includes(key)) &&
+    !paths.some((other,j) => i !== j && (path === other || path.startsWith(other+'.')))));
+
 export const platformInvocation = z.strictObject({
+  select: selection.optional().describe('GET only. Choose up to 16 data paths, e.g. ["tasks.id","tasks.title"]. Arrays keep order and page cursors are retained.'),
   endpoint_id: z.string().min(1).max(160).optional(),
   resource: apiName.optional(),
   operation: apiName.optional(),

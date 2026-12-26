@@ -60,6 +60,18 @@ export function migrateRbac(db: Database.Database, migrateUsers: boolean): void 
   }
 }
 
+export function rolesByUser() {
+  const roles = new Map<string,string[]>();
+  const rows = getDb().prepare('SELECT user_id, role_id FROM rbac_user_roles ORDER BY user_id, role_id')
+    .all() as {user_id:string;role_id:string}[];
+  for (const {user_id,role_id} of rows) {
+    const ids = roles.get(user_id) ?? [];
+    ids.push(role_id);
+    roles.set(user_id,ids);
+  }
+  return roles;
+}
+
 export function userRoleIds(userId: string): string[] {
   return (getDb().prepare('SELECT role_id FROM rbac_user_roles WHERE user_id = ? ORDER BY role_id').all(userId) as { role_id: string }[]).map((row) => row.role_id);
 }

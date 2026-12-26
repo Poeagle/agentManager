@@ -28,9 +28,9 @@ export async function sessionExecutionState(session: Session, runtime?: RuntimeO
     state_source: 'terminal', state_observed_at: new Date().toISOString()};
 }
 
-export async function readSessionExecutionState(session: Session): Promise<ExecutionState> {
+export async function readSessionExecutionState(session: Session, options: {runningOnly?:boolean} = {}): Promise<ExecutionState> {
   const runtime = sessionStatusMayHaveProcess(session.status) && nativeConversationId(session)
-    ? await agentForSession(session).runtime.read(sessionAgentContext(session,{verifyProcess:true,executionOnly:true})).catch(() => null)
+    ? await agentForSession(session).runtime.read(sessionAgentContext(session,{verifyProcess:true,executionOnly:true,runningOnly:options.runningOnly})).catch(() => null)
     : null;
   return sessionExecutionState(session, runtime);
 }

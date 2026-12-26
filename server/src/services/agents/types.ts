@@ -314,6 +314,8 @@ export interface AgentContext {
   verifyProcess?: boolean;
   /** The caller only consumes state and observed_at. Live runtimes can omit history enrichment. */
   executionOnly?: boolean;
+  /** Only distinguish confirmed running, confirmed inactive and unknown. */
+  runningOnly?: boolean;
   /** Private shell environment for platform-owned collaboration tools. */
   platformToolEnvironment?: Record<string, string>;
   platformToolInstructions?: string;

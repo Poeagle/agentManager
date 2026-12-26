@@ -1314,3 +1314,105 @@ it('sets the Git index state on literal paths and rejects guessed actions',async
   expect(git('diff','--cached','--name-only')).toBe('');
   expect((await index('yes','guess')).json()).toMatchObject({result:{status:'rejected',status_code:400}});
 });
+
+it('publishes explicit input locations for every JSON action, including parameterless reads',async()=>{
+  const admin=createUser({username:'inputs-owner',role:'admin',password:'fixture-password'}).id;
+  getDb().prepare("UPDATE sessions SET created_by_user_id=? WHERE id='tab'").run(admin);
+  const headers={authorization:'Bearer '+agentDocsLaunch(getSession('tab')!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION};
+  const api=async (q:string)=>(await app.inject({url:'/api/agent-docs/apis?'+q,headers})).json();
+  const ids=new Set<string>();
+  for(const resource of (await api('')).resources){
+    let offset=0;
+    do{
+      const list=await api('resource='+resource+'&limit=10&offset='+offset);
+      for(const r of list.endpoints){
+        if(!r.invoke)continue;
+        const {endpoint}=await api('endpoint_id='+encodeURIComponent(r.endpoint_id));
+        ids.add(endpoint.endpoint_id);
+        expect(endpoint.output.path).toBe(endpoint.method==='GET'?'data':'result.data');
+        expect(endpoint.output.fields.length,r.endpoint_id).toBeGreaterThan(0);
+        expect(endpoint.request,r.endpoint_id).toBeDefined();
+        for (const field of Object.values(endpoint.request) as any[]) {
+          expect(field,r.endpoint_id).toMatchObject({type:expect.any(String),required:expect.any(Boolean)});
+          expect(['query','path_params',...(endpoint.method==='GET'?[]:['body'])]).toContain(field.in);
+        }
+      }
+      offset=list.next_offset;
+    }while(offset);
+  }
+  expect(ids.size).toBeGreaterThan(210);
+  const input=async (resource:string,operation:string)=>(await api('resource='+resource+'&operation='+operation)).endpoints[0].request;
+  expect(await input('session','check_input')).toMatchObject({input:{type:'string',in:'body'},batch:{type:'array'}});
+  expect(await input('project','update')).toMatchObject({color:{required:false},id:{in:'path_params'}});
+  expect(await input('file','move')).toMatchObject({project_id:{in:'query'},src:{required:true,in:'body'},new_name:{required:false}});
+  expect(await input('scheduled_task','pause')).toEqual({id:{in:'path_params',type:'string',required:true}});
+  expect((await input('scheduled_task','check')).name.required).toBe(true);
+});
+
+it('projects only requested JSON data, preserves pagination and rejects invalid or write selectors',async()=>{
+  const db=getDb();
+  for(let i=0;i<3;i++)db.prepare("INSERT INTO tasks(id,project_id,title,status,description) VALUES(?,'fixture',?,'queued','not requested')").run('task'+i,'Work '+i);
+  const args={resource:'project_task',operation:'list',query:{limit:1},select:['tasks.title']};
+  const first=await invocation(args);
+  expect(first.statusCode).toBe(200);
+  expect(first.json()).toEqual({data:{tasks:[{title:'Work 2'}],next_before:expect.any(String)}});
+  const next=await invocation({...args,query:{limit:1,before:first.json().data.next_before}});
+  expect(next.json().data.tasks).toEqual([{title:'Work 1'}]);
+  for(const select of [[],['tasks.__proto__'],['tasks.constructor'],['tasks..id'],['tasks.title','tasks.title'],['tasks','tasks.id'],['missing'],['tasks.bad'],Array(17).fill('id')])
+    expect((await invocation({...args,select})).statusCode).toBe(400);
+  const bad=await invocation({...args,operation:'create',request_id:'unsafe-write',body:{project_id:'fixture',title:'do not write'},query:undefined});
+  expect(bad.statusCode).toBe(400);
+  expect(db.prepare("SELECT count(*) n FROM tasks").get()).toEqual({n:3});
+  const batch=await app.inject({method:'POST',url:'/api/agent-docs/invoke-batch',headers:{authorization:'Bearer '+memberToken},
+    payload:{calls:[{tool:'platform_api',arguments:{action:'call',...args}},{tool:'platform_api',arguments:{action:'call',...args,select:['tasks.id']}}]}});
+  expect(batch.json().results.map((row:any)=>row.result.data.tasks)).toEqual([[{title:'Work 2'}],[{id:'task2'}]]);
+});
+
+it('bounds SQL preparation for bulk preferences and user roles and rejects a mixed unauthorized set',async()=>{
+  const db=getDb();
+  const ids=Array.from({length:80},(_,i)=>'allow-'+i);
+  const project=db.prepare('INSERT INTO projects(id,name,path,owner_id) VALUES(?,?,?,?)');
+  for (const id of ids) project.run(id,id,join(fixture.dir,id),member.id);
+  project.run('deny','deny',join(fixture.dir,'deny'),other.id);
+  const update=(muted_project_ids:string[],request_id:string)=>invocation({resource:'notification',operation:'update_preferences',request_id,body:{muted_project_ids}});
+  const prepared=vi.spyOn(db,'prepare');
+  try {
+    await update(['fixture'],'warm-preference');
+    prepared.mockClear();
+    expect((await update(['fixture'],'one-preference')).json().result.data).toMatchObject({ok:true});
+    const single=prepared.mock.calls.length;
+    prepared.mockClear();
+    expect((await update(ids,'many-preferences')).json().result.data).toMatchObject({ok:true});
+    expect.soft(prepared.mock.calls.length).toBeLessThan(single+10);
+    expect((await update([...ids,'deny'],'denied-preferences')).json().result.status).toBe('rejected');
+    expect((await invocation({resource:'notification',operation:'preferences'})).json().data.muted_project_ids.sort()).toEqual(ids.sort());
+    setUserRoles(member.id,['admin']);
+    prepared.mockClear();
+    const result=await invocation({resource:'user',operation:'list'});
+    expect(result.json().data.users).toContainEqual(expect.objectContaining({id:member.id,role_ids:['admin']}));
+    expect(prepared.mock.calls.filter(([sql])=>String(sql).includes('SELECT role_id FROM rbac_user_roles WHERE user_id'))).toHaveLength(0);
+  } finally {prepared.mockRestore();}
+});
+
+it('applies the same selection to dedicated read tools and batches without hiding errors or permitting writes',async()=>{
+ const headers={authorization:'Bearer '+memberToken};
+ const client=new Client({name:'field-selection',version:'1'});
+ try {
+  await client.connect(new StreamableHTTPClientTransport(new URL(base+'/api/agent-docs/mcp'),{requestInit:{headers}}));
+  const args={action:'list',select:['projects.name']};
+  const direct=await client.callTool({name:'projects',arguments:args});
+  expect(direct.isError).not.toBe(true);
+  expect(direct.structuredContent).toEqual({projects:[{name:'Fixture project'}],next_offset:null});
+  const calls=[{tool:'projects',arguments:args},{tool:'projects',arguments:{action:'running',select:['projects.name']}},
+    {tool:'agents',arguments:{action:'create',name:'blocked',request_id:'no-side-effect',select:['tab_id']}},
+    {tool:'projects',arguments:{action:'read',project_id:'missing',select:['project.id']}}];
+  const reply=await client.callTool({name:'platform_api',arguments:{action:'batch',calls}});
+  expect(reply.structuredContent).toMatchObject({results:[
+    {status:'returned',result:direct.structuredContent},
+    {status:'returned',result:{checked_count:expect.any(Number),unknown_count:expect.any(Number),running_count:expect.any(Number)}},
+    {status:'rejected',result:{fields:['select']}},
+    {status:'rejected',result:{status_code:404}}
+  ]});
+  expect(getDb().prepare('SELECT count(*) n FROM sessions').get()).toEqual({n:1});
+ }finally{await client.close();}
+});

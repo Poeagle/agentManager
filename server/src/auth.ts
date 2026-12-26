@@ -23,7 +23,7 @@ import {requestLoginMetadata,type LoginMetadata} from './services/login-metadata
 import {privateResourcePath} from './services/shared-resources/path-guard.js';
 import {authenticatedPlatformTab} from './services/agent-docs.js';
 import {dashboardOperations, directOperation} from './services/agent-docs-operations.js';
-import {platformInvocationRoute} from './services/platform-ai/api-registry.js';
+import {matchesInvocation,platformInvocationRoute} from './services/platform-ai/api-registry.js';
 import type {AgentSession} from './services/agents/types.js';
 
 export interface User {
@@ -396,7 +396,7 @@ export async function authHook(req: FastifyRequest, reply: FastifyReply) {
   const authorization = req.headers.authorization;
   const direct = typeof req.headers[transportHeader] === 'string' && authorization?.startsWith('Bearer ad1.');
   const invocation = platformInvocationRoute.getStore();
-  if (invocation && (invocation.consumed || invocation.endpoint !== `${req.method} ${req.routeOptions.url}`))
+  if (invocation && !matchesInvocation(invocation,req))
     return reply.code(404).send({ error: '请求没有匹配目录接口' });
   if (invocation) invocation.consumed = true;
   let delegated = invocation ? findUserById(invocation.userId) : undefined;
@@ -447,7 +447,7 @@ export async function authHook(req: FastifyRequest, reply: FastifyReply) {
   if (!user) return reply.code(401).send({ error: 'Unauthorized' });
   if (user.role !== 'admin') {
     const {features,level} = featureRequirement(req.method,req.routeOptions.url ?? path);
-    if (direct || invocation) features.push('agent_docs');
+    if (direct || invocation?.endpoint) features.push('agent_docs');
     const denied = features.length && deniedFeature(featureLimits(user.id),features,level);
     if (denied) return reply.code(403).send({error:'功能权限不足',permission:denied,required:level});
   }
@@ -552,9 +552,9 @@ export function userProjectIds(userId: string): Set<string> {
     return new Set(rows.map((r) => r.id));
   }
   const accessRows = getDb().prepare(`
-    SELECT project_id AS id
-    FROM project_user_access
-    WHERE user_id = ? AND access_level IS NOT NULL
+    SELECT a.project_id AS id
+    FROM project_user_access a JOIN projects p ON p.id=a.project_id
+    WHERE a.user_id = ? AND a.access_level IS NOT NULL
   `).all(userId) as { id: string }[];
   const ownerRows = getDb().prepare(`
     SELECT p.id
@@ -656,6 +656,8 @@ export function sessionAccessLevel(userId:string,sessionId:string):SessionAccess
 }
 
 // Scoped to one synchronous read. Never reuse permissions after yielding.
+type SessionAccessRow = Pick<import('./services/session-manager.js').Session,
+  'project_id'|'agent_id'|'agent_environment_id'|'cli_type'|'created_by_user_id'|'private_knowledge_state'>;
 function sessionAccessLookup(userId: string) {
   const lookup = getDb().prepare(`SELECT project_id,agent_id,agent_environment_id,cli_type,created_by_user_id,private_knowledge_state
     FROM sessions WHERE id=?`);
@@ -665,11 +667,8 @@ function sessionAccessLookup(userId: string) {
     return projects.get(id);
   }
   let admin: boolean | undefined;
-  return (sessionId: string): SessionAccessLevel | null => {
-    const session = lookup.get(sessionId) as {
-      project_id:string|null;agent_id:string|null;agent_environment_id:string|null;cli_type:string|null;
-      created_by_user_id:string|null;private_knowledge_state:string;
-    } | undefined;
+  return (sessionId: string, row?: SessionAccessRow): SessionAccessLevel | null => {
+    const session = row ?? lookup.get(sessionId) as SessionAccessRow | undefined;
     if(!session || (session.private_knowledge_state === 'used' && session.created_by_user_id !== userId))return null;
     // An isolated runtime belongs to exactly one recipient. Its grant always caps ownership.
     if (session.private_knowledge_state === 'isolated') {
@@ -758,16 +757,23 @@ export function userCanUseToolForProject(
 }
 
 /** Create a lookup for a single synchronous pass. Discard before any await or mutation. */
-export function sessionToolAccessLookup(): typeof userCanUseSessionTool {
-  const lookup = getDb().prepare(`SELECT mode, agent_id, cli_type, agent_environment_id FROM sessions
+export function sessionToolAccessLookup(ids?:readonly string[]) {
+  type Session = import('./services/session-manager.js').Session;
+  const page = new Map<string,Session>();
+  if (ids?.length) {
+    const rows = getDb().prepare(`SELECT s.*,p.path AS project_path FROM sessions s LEFT JOIN projects p ON p.id=s.project_id
+      WHERE s.id IN (SELECT value FROM json_each(?))
+      AND NOT EXISTS (SELECT 1 FROM session_record_deletions d WHERE d.session_id=s.id AND d.close_tab=1)`)
+      .all(JSON.stringify(ids)) as Session[];
+    for (const row of rows) page.set(row.id,row);
+  }
+  const lookup = getDb().prepare(`SELECT mode, agent_id, cli_type, agent_environment_id, project_id, created_by_user_id, private_knowledge_state FROM sessions
     WHERE id=? AND NOT EXISTS (SELECT 1 FROM session_record_deletions WHERE session_id=sessions.id AND close_tab=1)`);
   const users = new Map<string, ReturnType<typeof sessionAccessLookup>>();
   const features = new Map<string, boolean>();
   const environments = new Map<string, boolean>();
-  return (userId, sessionId, _cliType, _toolMode, required='read') => {
-    const row = lookup.get(sessionId) as {
-      mode:string|null; agent_id:string|null; cli_type:string|null; agent_environment_id:string|null;
-    } | undefined;
+  const canUse: typeof userCanUseSessionTool = (userId, sessionId, _cliType, _toolMode, required='read') => {
+    const row = page.get(sessionId) ?? lookup.get(sessionId) as (SessionAccessRow & {mode:string|null}) | undefined;
     if (!row) return false;
     const featureKey = JSON.stringify([userId, required, row.mode]);
     if (!features.has(featureKey)) features.set(featureKey, sessionFeatureAllowed(userId,required) &&
@@ -778,9 +784,10 @@ export function sessionToolAccessLookup(): typeof userCanUseSessionTool {
     if (!environments.get(environmentKey)) return false;
     let access = users.get(userId);
     if (!access) users.set(userId,access=sessionAccessLookup(userId));
-    const level = access(sessionId);
+    const level = access(sessionId,row);
     return !!level && sessionAccessRank[level]>=sessionAccessRank[required];
   };
+  return Object.assign(canUse,{session:(id:string)=>page.get(id)});
 }
 
 export function userCanUseSessionTool(userId: string, sessionId: string, cliType: string, toolMode: 'session' | 'terminal',required:SessionAccessLevel='read'): boolean {

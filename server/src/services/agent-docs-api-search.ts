@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import {deniedFeature,featureRequirement,type FeatureLimits} from './feature-permissions.js';
+import { jsonInputs, jsonOutput } from './agent-docs-json-contracts.js';
 import { getAgentApiContract } from '../routes/agent.js';
 import { agentDocsDispatcherPaths } from './agent-docs-mcp.js';
 import { platformApiExtras } from './platform-ai/api-registry.js';
@@ -78,6 +79,9 @@ function indexOperations(app: FastifyInstance) {
       category: operation.category, description: operation.description });
   }
 
+  const creation = definitions.get('POST /api/scheduled-tasks');
+  const schedule = creation && 'request' in creation ? creation.request : undefined;
+  const actions = new Map<string,Entry>();
   for (const [endpoint_id, definition] of definitions) {
     const { method, category, description } = definition;
     const path = definition.path.split('?')[0];
@@ -100,14 +104,17 @@ function indexOperations(app: FastifyInstance) {
     if (path === '/api/rbac/roles' && method === 'GET') grant = ['roles', 'read'];
 
     const entry: Entry = { phrases:new Set([...phrases].map(phraseKey)), endpoint: { ...definition, path, endpoint_id, access, transport,
-      ...(transport === 'json' && { invoke: true }),
+      ...(transport === 'json' && { invoke: true as const, output:jsonOutput(endpoint_id), request:jsonInputs(endpoint_id,apiPathParameters(path),
+        'request' in definition ? definition.request : undefined,schedule) }),
       ...(operation?.parameters && { parameters: operation.parameters }),
     }, ...(grant && { grant }) };
     catalog.set(normalize(endpoint_id), entry);
     if (access !== 'internal') {
       const group = resources.get(definition.resource) ?? [];
-      if (group.some(item => item.endpoint.operations.some(action => definition.operations.some(value => value === action)))) {
-        throw new Error('Ambiguous API operation for '+endpoint_id);
+      for (const op of definition.operations) {
+        const key = definition.resource+'.'+op;
+        if (actions.has(key)) throw new Error('Ambiguous API operation for '+endpoint_id);
+        actions.set(key,entry);
       }
       group.push(entry);
       resources.set(definition.resource, group);
@@ -146,10 +153,12 @@ function indexOperations(app: FastifyInstance) {
       operation_inputs?: Record<string, {body: Record<string, unknown>}>;
     };
     if (!endpoint.invoke) return {...detail, call: undefined};
-    return {...detail, call: {
-      path_params: apiPathParameters(endpoint.path), request_id_required: endpoint.method !== 'GET',
-      ...(operation && operation_inputs?.[operation]),
-    }};
+    const preset = operation && operation_inputs?.[operation];
+    const path_params = apiPathParameters(endpoint.path);
+    return {...detail, ...(preset && {
+      request:jsonInputs(endpoint.endpoint_id,path_params,{},undefined),
+      description:'Set enabled to '+preset.body.enabled+' for future runs. Omit body. Active runs are unaffected.',
+    }), call: {path_params, request_id_required:endpoint.method !== 'GET', ...preset}};
   };
   const allowed = (grants: PermissionGrants, limits: FeatureLimits, scope: Scope, method?: string) =>
     (entry: Entry) => entry.endpoint.access !== 'internal' && (!method || entry.endpoint.method === method)
@@ -168,8 +177,9 @@ function indexOperations(app: FastifyInstance) {
         const {items, next_offset} = page(names.filter(name => resources.get(name)!.some(permitted)));
         return {resources: items, next_offset};
       }
-      const {items, next_offset} = page((resources.get(resource) ?? []).filter(entry =>
-        (!operation || entry.endpoint.operations.some(value => value === operation)) && permitted(entry)));
+      const exact = operation ? actions.get(resource+'.'+operation) : undefined;
+      const candidates = operation ? (exact ? [exact] : []) : resources.get(resource) ?? [];
+      const {items, next_offset} = page(candidates.filter(permitted));
       return {endpoints: items.map(entry => operation ? describe(entry, operation) : summarize(entry)), next_offset};
     },
     endpointIds: new Set([...catalog.values()].map(({ endpoint }) =>
@@ -178,7 +188,7 @@ function indexOperations(app: FastifyInstance) {
       return [...catalog.values()].filter(entry => entry.endpoint.access !== 'internal' && visible(entry, grants, limits)).map(summarize);
     },
     resolve(resource: string, operation: string, grants: PermissionGrants, limits: FeatureLimits) {
-      const entry = resources.get(resource)?.find(item => item.endpoint.operations.some(action => action === operation));
+      const entry = actions.get(resource+'.'+operation);
       return entry && visible(entry, grants, limits) ? describe(entry, operation) : undefined;
     },
     describe(id: string, grants: PermissionGrants, limits:FeatureLimits={}) {

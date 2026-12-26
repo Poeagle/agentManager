@@ -93,3 +93,15 @@ it('reads a live execution without fetching history and returns to native verifi
  expect((await readSessionExecutionState(session)).state).toBe('unknown');
  expect(locate).toHaveBeenCalled();
 });
+
+it('uses a live idle signal for the running filter, while full status still distinguishes a fresh thread',async()=>{
+ const session={id:'s',status:'running',mode:'session',project_id:'p',agent_id:'codex',codex_session_id:native} as Session;
+ const locate=vi.spyOn(promptContext,'findCodexRollout').mockResolvedValue(null);
+ setLiveCodexRuntime(native,'running-filter','idle');
+ try {
+  expect((await readSessionExecutionState(session,{runningOnly:true})).state).toBe('idle');
+  expect(locate).not.toHaveBeenCalled();
+  await readSessionExecutionState(session);
+  expect(locate).toHaveBeenCalled();
+ }finally{clearLiveCodexRuntime(native,'running-filter');}
+});

@@ -19,7 +19,7 @@ import { agentDocsBatchScheduler, agentDocsBatchSnapshot, getAgentDocsBatch,
   initAgentDocsBatches, openAgentDocsBatch, rebindActiveAgentDocsBatches, reserveAgentDocsBatch, sealAgentDocsBatch, type AgentDocsBatch } from '../services/agent-docs-batches.js';
 import { canScheduleChannelSession, scheduleForSender } from '../services/agents/scheduling.js';
 import { agentForSession, getAgent } from '../services/agents/index.js';
-import { readAgentRuntime, sessionAgentContext, sessionWorkspacePath } from '../services/agents/session.js';
+import { readAgentRuntime, sessionAgentContext, sessionWorkspacePath, presentAgentSession } from '../services/agents/session.js';
 import { canUseSessionEnvironment } from '../services/agents/environment-access.js';
 import { inPlaceModelChoices } from '../services/agents/model-preferences.js';
 import type { AgentControls, ModelPreference } from '../services/agents/types.js';
@@ -33,6 +33,7 @@ import { getTracker } from '../services/session-state.js';
 import { readSessionExecutionState, sessionExecutionState, unknownSessionExecutionState } from '../services/session-execution-state.js';
 import { canQueueSessionRecordDeletion, consumePendingSpawn, getSession, killSession, newSessionConversation, spawnSession, waitForSessionLifecycle, waitForStoppedSessionLifecycle, type Session } from '../services/session-manager.js';
 import { scheduledProgramActor } from '../services/program-execution.js';
+import { selectResult } from '../services/agent-docs-selection.js';
 import { platformApi, PlatformApiError } from '../services/platform-ai/tools.js';
 import { hasEnabledScheduledTasks, removeSessionTabs, scheduledTabCloseConflict } from '../services/session-tabs.js';
 import { sessionRecordDeletionState } from '../services/session-record-deletion.js';
@@ -148,8 +149,9 @@ function ownedTab(scope: Scope, id: string, includeEnded = false) {
   return target?.created_by_user_id === scope.userId && target.project_id === scope.projectId ? target : undefined;
 }
 
-function accessibleOwnedTab(userId: string, id: string, includeEnded = false, level: SessionAccessLevel = 'read', canUse=userCanUseSessionTool) {
-  const target = getSession(id);
+function accessibleOwnedTab(userId: string, id: string, includeEnded = false, level: SessionAccessLevel = 'read', canUse: typeof userCanUseSessionTool & {session?:(id:string)=>Session|undefined}=userCanUseSessionTool) {
+  const row = canUse.session?.(id);
+  const target = canUse.session ? row && {...row,...presentAgentSession(row)} : getSession(id);
   if (!target) return;
   const owner = target.created_by_user_id === userId;
   if (!owner && !getDb().prepare('SELECT 1 FROM session_user_access WHERE session_id=? AND user_id=?').get(id,userId)) return;
@@ -1012,6 +1014,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       if (writes && scope.source && (channelReportPending(scope.source) ||
           !scope.projectId && endpoint.path==='/api/sessions/:id/input' && !channelRequestId(scope.source)))
         return reply.code(403).send({error:'Agent 协作写权限不足'});
+      if (writes && input.select) return reply.code(400).send({error:'select 仅适用于 GET',fields:['select']});
       if (writes && !input.request_id) return reply.code(400).send({ error: '写入需要 request_id', fields: ['request_id'] });
       if (!writes && (input.request_id !== undefined || input.body !== undefined)) {
         const fields = [...(input.request_id !== undefined ? ['request_id'] : []), ...(input.body !== undefined ? ['body'] : [])];
@@ -1042,7 +1045,13 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         ? { data } : { truncated: true, guidance: '缩小查询范围或使用接口的分页参数' };
 
       if (!writes) {
-        try { return result(await call()); }
+        try {
+          const data = await call();
+          if (!input.select) return result(data);
+          const selected = selectResult(data,input.select);
+          if (!selected) return reply.code(400).send({error:'select 路径未匹配结果，请按 data 内的字段填写',fields:['select']});
+          return result(selected.data);
+        }
         catch (error) {
           if (error instanceof PlatformApiError && error.statusCode < 500)
             return reply.code(error.statusCode).send({ error: error.response?.error || error.message,
@@ -1176,19 +1185,20 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const width = running ? 8 : 6;
       const observe = async (target: Session) => {
         const [execution, progress] = await Promise.all([
-          readSessionExecutionState(target), includeLatest ? tabProgress(target) : undefined,
+          readSessionExecutionState(target,{runningOnly:running}), includeLatest ? tabProgress(target) : undefined,
         ]);
         return {target,execution,progress};
       };
       const observations: Awaited<ReturnType<typeof observe>>[] = [];
       for (let offset=0; offset<page.length; offset+=width) {
-        const before = sessionToolAccessLookup();
-        const targets = page.slice(offset,offset+width).map(row =>
+        const group = page.slice(offset,offset+width);
+        const before = sessionToolAccessLookup(group.map(row=>row.id));
+        const targets = group.map(row =>
           accessibleOwnedTab(scope.userId,row.id,includeEnded,'read',before))
           .filter((tab): tab is Session => !!tab);
         observations.push(...await Promise.all(targets.map(observe)));
       }
-      const check = sessionToolAccessLookup();
+      const check = sessionToolAccessLookup(observations.map(({target})=>target.id));
       const allowed = userProjectIds(scope.userId);
       const visible = observations.flatMap(({target,execution,progress}) => {
         const current = accessibleOwnedTab(scope.userId,target.id,includeEnded,'read',check);

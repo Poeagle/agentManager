@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { createSession as createAuthSession, destroySession, findUserById, sessionCookieName } from '../../auth.js';
+import { findUserById } from '../../auth.js';
 import { userHasPermission } from '../rbac.js';
 import { platformInvocationRoute } from './api-registry.js';
 
@@ -17,36 +17,34 @@ export async function platformApi(app: FastifyInstance, userId: string, method: 
     if (!user || user.disabled || !userHasPermission(userId, 'agent_api', method === 'GET' ? 'read' : 'write'))
       throw new PlatformApiError('用户不可用或没有平台工具权限', 403);
   }
-  const cookie = expectedEndpoint ? null : createAuthSession(userId,{ip:null,userAgent:null,kind:'internal'});
-  try {
-    // Fastify inject returns a lazy thenable. Start it inside the delegated
-    // identity scope even when the caller runs in a Promise microtask.
-    const response = await platformInvocationRoute.run(expectedEndpoint ? { endpoint: expectedEndpoint, userId } : undefined, async () => await app.inject({ method: method as 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url,
-      headers: { ...(cookie && { cookie: `${sessionCookieName()}=${cookie}` }), ...(body === null && { 'content-type': 'application/json' }) },
-      ...(body === undefined ? {} : { payload: body === null ? 'null' : body }) }));
-    if (response.statusCode >= 400) {
-      let detail = '', submission: string | undefined, code: string | undefined;
-      let sendGuard: PlatformApiError['sendGuard'];
-      let receipt: unknown, fields: string[]|undefined;
-      try {
-        const body = response.json();
-        if (Array.isArray(body.fields)) fields = body.fields.filter((f:unknown)=>typeof f==='string' && f.length<=160).slice(0,16);
-        detail = typeof body.error === 'string' ? body.error : '';
-        if (method === 'POST' && /^\/api\/scheduled-tasks\/[\w-]+\/run$/.test(url)) receipt = body.run;
-        if (typeof body.code === 'string') code = body.code;
-        if (typeof body.submission === 'string') submission = body.submission;
-        const guard = body.send_guard;
-        if (guard && typeof guard.needs_confirmation === 'boolean' && typeof guard.can_new === 'boolean'
-          && (typeof guard.native_id === 'string' || guard.native_id === null))
-          sendGuard = {needs_confirmation: guard.needs_confirmation, can_new: guard.can_new, can_compact: guard.can_compact === true, native_id: guard.native_id,
-            required_action: typeof guard.required_action === 'string' ? guard.required_action : undefined,
-            token: typeof guard.token === 'string' ? guard.token : undefined};
-      } catch { /* avoid logging raw HTML/bodies */ }
-      const reason = detail.slice(0, 300);
-      throw new PlatformApiError(`平台接口失败 (${response.statusCode})${reason ? ': ' + reason : ''}`, response.statusCode, submission, sendGuard, { error: reason, ...(fields && {fields}), ...(code && { code }), run: receipt });
-    }
-    return response.body ? response.json() : null;
-  } finally { if (cookie) destroySession(cookie); }
+  const target = expectedEndpoint ? {endpoint:expectedEndpoint,userId} : {internalUrl:method+' '+url,userId};
+  // Fastify inject returns a lazy thenable. Start it inside the delegated
+  // identity scope even when the caller runs in a Promise microtask.
+  const response = await platformInvocationRoute.run(target, async () => await app.inject({ method: method as 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url,
+    headers: { ...(body === null && { 'content-type': 'application/json' }) },
+    ...(body === undefined ? {} : { payload: body === null ? 'null' : body }) }));
+  if (response.statusCode >= 400) {
+    let detail = '', submission: string | undefined, code: string | undefined;
+    let sendGuard: PlatformApiError['sendGuard'];
+    let receipt: unknown, fields: string[]|undefined;
+    try {
+      const body = response.json();
+      if (Array.isArray(body.fields)) fields = body.fields.filter((f:unknown)=>typeof f==='string' && f.length<=160).slice(0,16);
+      detail = typeof body.error === 'string' ? body.error : '';
+      if (method === 'POST' && /^\/api\/scheduled-tasks\/[\w-]+\/run$/.test(url)) receipt = body.run;
+      if (typeof body.code === 'string') code = body.code;
+      if (typeof body.submission === 'string') submission = body.submission;
+      const guard = body.send_guard;
+      if (guard && typeof guard.needs_confirmation === 'boolean' && typeof guard.can_new === 'boolean'
+        && (typeof guard.native_id === 'string' || guard.native_id === null))
+        sendGuard = {needs_confirmation: guard.needs_confirmation, can_new: guard.can_new, can_compact: guard.can_compact === true, native_id: guard.native_id,
+          required_action: typeof guard.required_action === 'string' ? guard.required_action : undefined,
+          token: typeof guard.token === 'string' ? guard.token : undefined};
+    } catch { /* avoid logging raw HTML/bodies */ }
+    const reason = detail.slice(0, 300);
+    throw new PlatformApiError(`平台接口失败 (${response.statusCode})${reason ? ': ' + reason : ''}`, response.statusCode, submission, sendGuard, { error: reason, ...(fields && {fields}), ...(code && { code }), run: receipt });
+  }
+  return response.body ? response.json() : null;
 }
 
 export async function uploadChannelImages(app:FastifyInstance,userId:string,sessionId:string,images:Array<{mime:string;data:Buffer}>):Promise<string[]> {

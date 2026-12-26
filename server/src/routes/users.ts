@@ -22,7 +22,7 @@ import {readConversationPreview} from '../services/conversation-preview.js';
 import { revokeUserConnections,userPresence } from '../services/user-connections.js';
 import {requestLoginMetadata} from '../services/login-metadata.js';
 import { serverResourceSampler } from '../services/server-resources.js';
-import { requirePermission, userHasPermission, userRoleIds } from '../services/rbac.js';
+import { requirePermission, rolesByUser, userHasPermission, userRoleIds } from '../services/rbac.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -543,7 +543,8 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
   // List users (admin).
   app.get('/users', async (req, reply) => {
     if (!userHasPermission(req.user!.id, 'project_access') && !requirePermission(req, reply, 'users')) return;
-    return { users: listUsers().map((user) => ({ ...user, role_ids: userRoleIds(user.id) })) };
+    const roles = rolesByUser();
+    return { users: listUsers().map((user) => ({ ...user, role_ids: roles.get(user.id) ?? [] })) };
   });
 
   // Create user (admin).

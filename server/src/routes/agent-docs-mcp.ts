@@ -1,3 +1,4 @@
+import { selectResult } from '../services/agent-docs-selection.js';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { dreamCommand } from './dream-inputs.js';
 import { feedbackSelection, feedbackSelectionErrors, feedbackClueFields, feedbackFilters, feedbackId, feedbackWriteFields } from './agent-feedback-inputs.js';
@@ -12,7 +13,7 @@ import { tabMemoryLimits } from '../services/tab-conversation-memory.js';
 import { isValidSkillName, platformSkillSources } from '../services/platform-skills.js';
 import { MEMORY_BODY_GUIDANCE, SKILL_BODY_GUIDANCE } from '../shared/conversation-context.js';
 import { batchCreation, dispatchIntent, environmentSelection, missingEnvironmentFields, apiLimit, apiMethod, apiName, apiOffset, archiveSelector, discoverySelector, archiveOffset, archiveSearchConflict, archiveSearchFields, collaborationInputs, inputErrorFields, knowledgeChangeFields, knowledgePageSize,
-  knowledgeScope, knowledgeWriteFields, preferenceSignal, searchText, memoryDeferFields, memoryMergeSources, memoryId, platformInvocation, positiveRevision, requiredScheduleFields, runDetailConflict, runListOptions, scheduledTaskFields, scheduledWrite, searchTextOrEmpty, tabId } from './agent-docs-inputs.js';
+  knowledgeScope, knowledgeWriteFields, preferenceSignal, searchText, memoryDeferFields, memoryMergeSources, memoryId, platformInvocation, selection, positiveRevision, requiredScheduleFields, runDetailConflict, runListOptions, scheduledTaskFields, scheduledWrite, searchTextOrEmpty, tabId } from './agent-docs-inputs.js';
 
 
 // Keep a flat input object per tool for both MCP and channel function calling.
@@ -36,7 +37,9 @@ function actionFields(writes: ActionFields['writes']) {
   return (required: readonly string[] = [], optional: readonly string[] = [], condition?: Condition): ActionFields =>
     ({required, optional, condition, writes});
 }
-const readAction = actionFields(false);
+const readSelection = selection.optional().describe('Read only. Up to 16 result paths, e.g. projects.name. Keeps page cursors.');
+const readAction = (required:readonly string[]=[], optional:readonly string[]=[], condition?:Condition) =>
+  actionFields(false)(required,required.includes('request_id') ? optional : [...new Set([...optional,'select'])],condition);
 const writeAction = actionFields(true);
 
 const knowledgeSearch = readAction([], ['query', 'scope', 'project_id', 'limit', 'offset']);
@@ -164,7 +167,7 @@ const actionContracts = {
     search: readAction(['query_text'], ['method', 'limit']),
     describe: readAction(['endpoint_id']),
     call: actionFields(args => args.endpoint_id === undefined ? args.request_id !== undefined :
-      !/^GET\s/i.test(String(args.endpoint_id).trim()))([], ['endpoint_id', 'resource', 'operation', 'path_params', 'query', 'body', 'request_id']),
+      !/^GET\s/i.test(String(args.endpoint_id).trim()))([], ['endpoint_id', 'resource', 'operation', 'path_params', 'query', 'body', 'request_id', 'select']),
     batch: writeAction(['calls']),
     describe_tool: readAction(['tool'], ['tool_action']),
     invoke_tool: actionFields(args => args.tool === 'scheduled_tasks' &&
@@ -198,6 +201,7 @@ const metadata = {
   content: knowledgeWriteFields.content.optional().describe('Full Markdown body for add, create or update.'),
 };
 const memory = z.strictObject({
+  select: readSelection,
   dream_command: dreamCommand.optional().describe('For dream, omit to read. To change, pass base_revision from version and settings, run or undo. Runs complete automatically. suggest is preview only.'),
   action: actionSchema('memory', 'search uses query and checks up to 48 memory bodies per scope. body_search_limited means partial coverage. delete archives, purge requires explicit user approval for permanent deletion. restore uses archive or retained edit or pre-merge revision. defer uses maintenance receipt. access lists eligible recipients.'),
   ...metadata,
@@ -213,6 +217,7 @@ const memory = z.strictObject({
   reason: metadata.reason.describe('Required for writes. Briefly record what changed and its source or evidence.'),
 });
 const skill = z.strictObject({
+  select: readSelection,
   action: actionSchema('skill', 'list shows the agent catalog; search finds published Skills. read, access, grant and revoke identify a catalog Skill with source and skill_id or a published item with scope and item_id. Only read accepts file. Restore uses the archived revision or a retained edit.'),
   ...metadata,
   content: metadata.content.describe(`Full Markdown body for create or update. ${SKILL_BODY_GUIDANCE} Promote memory only if the task matters, has concrete repeatable steps, and gains more value from a Skill.`),
@@ -222,6 +227,7 @@ const skill = z.strictObject({
 });
 const { q: archiveQuery, ...archiveFields } = archiveSearchFields;
 const history = z.strictObject({
+  select: readSelection,
   action: actionSchema('history', 'search returns previews for the current conversation. read returns the selected message in chunks.'),
   ...archiveFields,
   query: archiveQuery.describe('Search only. Literal keyword. Omit or leave blank to browse recent entries.'),
@@ -237,6 +243,7 @@ const history = z.strictObject({
 });
 
 const feedback = z.strictObject({
+  select: readSelection,
   action: actionSchema('feedback', 'Record happened, impact and evidence or supply entry. Update with entry, record_id and base_revision. Delete with record_id and base_revision.'),
   happened: feedbackClueFields.happened.optional(),
   impact: feedbackClueFields.impact.optional(),
@@ -250,12 +257,14 @@ const feedback = z.strictObject({
 });
 
 const projects = z.strictObject({
+  select: readSelection,
   action: actionSchema('projects', 'running checks live execution across projects. list filters names. read returns details.'),
   cursor: z.string().regex(/^\d{1,16}$/).optional().describe('running only: follow next_cursor even for an empty page.'),
   project_id: tabId.optional().describe('Required for read. Use the id returned by list.'),
   ...listFields,
 });
 const scheduledTasks = z.strictObject({
+  select: readSelection,
   action: actionSchema('scheduled_tasks', 'list filters and paginates schedules. read returns full settings. runs requires task_id. Add run_id to inspect one execution including step results and logs. For unknown after restart, verify external effects before retrying. Create defaults to the current agent or bound Channels session. New agents require a project.'),
   view:z.enum(['summary','full']).optional().describe('Summary is the default (10 rows). Omit view and limit with run_id.'),
   before: z.string().min(1).max(256).optional().describe('For runs, pass next_before to continue browsing older records.'),
@@ -270,6 +279,7 @@ const scheduledTasks = z.strictObject({
 
 const { create, deleteTab, send, stopChildTurn, switchTabEnvironment, batchTimeout } = collaborationInputs;
 const agents = z.strictObject({
+  select: readSelection,
   action: actionSchema('agents', 'Use reply with reply_to for blockers. Get switch IDs from environments and channel_update message_id from channel_notices.'),
   route_id: tabId.optional().describe('Delivered notice route_id from the current channel input. Use with continue_channel_notice and message_id.'),
   request_id: create.shape.request_id.optional().describe('Required for operation and writes except continue_channel_notice. Choose a unique ID per write; reuse it with the same arguments for a retry.'),
@@ -568,7 +578,18 @@ function agentCapabilityRegistry(call: TabApi) {
     description: string; inputSchema: Schema; annotations: ToolAnnotations;
   }, invoke: (input: z.output<Schema>) => Promise<CallToolResult> | CallToolResult) => {
     const contract: Record<string, ActionFields> = actionContracts[name];
-    tools.set(name, { ...config, contract, invoke: input => validateAction(contract, input as Fields) ?? invoke(input as z.output<Schema>) });
+    tools.set(name, { ...config, contract, invoke: async input => {
+      const invalidAction = validateAction(contract,input as Fields);
+      if (invalidAction) return invalidAction;
+      // Generic calls project inside the authorized route, before the size cap.
+      const {select,...args} = input as Fields;
+      if (!select || (name==='platform_api' && args.action==='call')) return invoke(input as z.output<Schema>);
+      const response = await invoke(args as z.output<Schema>);
+      if (response.isError || !response.structuredContent) return response;
+      const projected = selectResult(response.structuredContent,select as string[]);
+      return projected ? toolResult(projected.data as Fields)
+        : invalid('select 路径未匹配结果，请按工具返回字段填写',['select']);
+    }});
   };
   register('agents', {
     description: 'Use projects.running for live work. List authorized agents (include_latest=true only for excerpts), dispatch, reply or manage controls. Check has_unreturned_task before dispatch. Project notices and scheduled results allow user notification only. For uncertain writes use operation with the original request_id before retrying.',
@@ -591,7 +612,7 @@ function agentCapabilityRegistry(call: TabApi) {
     annotations: { openWorldHint: false },
   }, input => {
     const path = `${agentDocsApiPath}/feedback`;
-    const { action, request_id, base_revision, entry, record_id, scope, happened, impact, evidence, ...filters } = input;
+    const { action, request_id, base_revision, entry, record_id, scope, happened, impact, evidence, select: _select, ...filters } = input;
     if (action === 'record') return call('POST', path, undefined,
       { request_id, record_id, base_revision, entry, happened, impact, evidence });
     if (action === 'list') return call('GET', path, { ...filters, scope });
@@ -813,10 +834,10 @@ function buildInputSchema(tool: AgentCapability, action?: string): Tool['inputSc
     }
     if (tool.inputSchema === platform && name === 'call') return {
       oneOf:[
-        {required:['resource','operation'], ...exclude('endpoint_id'), dependencies:{body:['request_id']}},
+        {required:['resource','operation'], ...exclude('endpoint_id'), dependencies:{body:['request_id'],select:exclude('body','request_id')}},
         {required:['endpoint_id'], ...exclude('resource','operation'),
           if:{properties:{endpoint_id:{pattern:'^\\s*[Gg][Ee][Tt]\\s'}}},
-          then:exclude('request_id','body'), else:{required:['request_id']}},
+          then:exclude('request_id','body'), else:{required:['request_id'],...exclude('select')}},
       ],
     };
     if (tool.inputSchema === skill && name === 'read') return {
