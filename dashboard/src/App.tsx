@@ -215,6 +215,8 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const searchToggle = useRef<HTMLButtonElement>(null);
   const projectList = useRef<HTMLDivElement>(null);
   const [projectToolbarHost, setProjectToolbarHost] = useState<HTMLDivElement | null>(null);
+  const [phoneNoticeHost, setPhoneNoticeHost] = useState<HTMLDivElement | null>(null);
+  const [phoneSessionId, setPhoneSessionId] = useState<string | null>(null);
   const [phoneAccountHost, setPhoneAccountHost] = useState<HTMLDivElement | null>(null);
   const [sessionSwitcherHost, setSessionSwitcherHost] = useState<HTMLDivElement | null>(null);
   const [sessionNavigationHosts, setSessionNavigationHosts] = useState(() => new Map<string, HTMLDivElement>());
@@ -833,11 +835,14 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     <WorkspaceSearch.Provider value={searchWorkspace}><PhoneAccountHost.Provider value={phoneAccountHost}><div data-home={homeVisible} data-handset={handset} className="workspace-root h-dvh flex flex-col" style={{ background: 'var(--bg-primary)' }}>
       {handset && <PhoneHome userId={authUser.id} openNotification={openNotification} visible={homeVisible} page={phonePage} navigate={navigatePhone}
         projects={phoneProjects} sessions={sessions} channels={canReadChannels?channelTabs.data?.tabs:undefined} channelLoading={canReadChannels&&channelTabs.isPending} channelError={channelTabs.isError}
+        noticeHost={canReadNotices && !homeVisible ? phoneNoticeHost : null}
+        activeSessionId={channelsView ? activeChannelConversation?.session_id : phoneSessionId}
+        retryNotices={notifications.isError ? () => void notifications.refetch() : undefined}
         notices={canReadNotices ? notifications.data : undefined} state={workspaceState.data?.state}
         loading={(!projectsLoaded && !projectsLoadFailed)||(!sessionsData && !sessionError)||workspaceState.isPending}
         error={projectsLoadFailed||sessionError} openSession={openWorkspaceSession}
-        openChannel={(id,chat)=>{
-          setConversationTarget(null);
+        openChannel={(id,chat,note)=>{
+          setConversationTarget(note ? {sessionId:note.session_id,focus:{...notificationFocus(note),view:'chat'}} : null);
           activateChannel(id,chat);
         }} search={()=>searchWorkspace('')}
         projectPicker={available=>mobilePanel==='picker' && <SessionTabSwitcher
@@ -879,6 +884,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                 <button type="button" onClick={phoneBack}><strong>{activeChannelConversation.title}</strong></button>}
               <div ref={setPhoneAccountHost} className="phone-account" />
               {!homeVisible && authUser.id !== 'local' && <PhoneDailyUsage userId={authUser.id} />}
+              {!homeVisible && canReadNotices && <div ref={setPhoneNoticeHost} className="phone-notice-host" />}
             </> : <>
             {canReadChannels && <button type="button" className="workspace-mobile-channels"
               aria-label="切换 superAgent" aria-expanded={mobilePanel === 'channels'} aria-controls="workspace-navigation"
@@ -1316,6 +1322,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                     onOpenWorkspaceFiles={project?.owner_id === authUser.id ? openWorkspaceFiles : undefined}
                     onDragAgents={authUser.role==='admin' ? dragAgents : undefined}
                     onMoveAgents={authUser.role==='admin' ? setAgentMove : undefined}
+                    onActiveSessionChange={handset && isActive ? setPhoneSessionId : undefined}
                     onSessionTabsChanged={searchOnly ? undefined : handleSessionTabsChanged}
                     toolbarHost={isActive ? projectToolbarHost : null}
                     sessionSwitcherHost={isActive ? sessionSwitcherHost : null}

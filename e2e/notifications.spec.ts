@@ -93,6 +93,15 @@ test('keeps right-side reminders actionable across closed projects without a bel
       await expect(item.locator('.phone-avatar b')).toHaveText('1');
       await mobile.screenshot({path:testInfo.outputPath('badge.png')});
       expect((await notices()).unread).toBe(1);
+      await mobile.getByRole('list',{name:project.name+'的 agent'}).getByRole('button').last().tap();
+      const alerts=mobile.getByRole('button',{name:/消息通知，1 个 agent 未读/});
+      await alerts.tap();
+      const list=mobile.getByRole('dialog',{name:'消息通知'});
+      await expect(list).toContainText(result);
+      await expect(list).toContainText('已完成');
+      expect((await notices()).unread).toBe(1);
+      await list.getByRole('button',{name:'关闭消息通知'}).tap();
+      await backFromChat(mobile);
       await mobile.getByRole('button',{name:'定位未读消息 · 兼容性修复'}).tap();
       const target=mobile.locator('[data-notification-focus]').filter({hasText:result});
       await expect(target.first()).toBeInViewport({timeout:7000});

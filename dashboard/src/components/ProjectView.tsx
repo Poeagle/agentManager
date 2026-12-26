@@ -65,6 +65,7 @@ interface ProjectViewProps {
   onOpenWorkspaceFiles?: (projectId: string) => void;
   onDragAgents?: (move:AgentMove|null)=>void;
   onMoveAgents?: (move:AgentMove)=>void;
+  onActiveSessionChange?: (id: string | null) => void;
   onSessionTabsChanged?: (projectId: string, ids: string[]) => void;
   sessionNavigationHost?: HTMLElement | null;
   sessionNavigationExpanded?: boolean;
@@ -193,7 +194,7 @@ function persistState(userId: string, projectId: string, state: PersistedState) 
 // handlers), so the shallow compare holds.
 export const ProjectView = memo(ProjectViewImpl);
 
-function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true, terminalsSuspended = false, focusSessionId, onFocusSessionHandled, configuredHarnessUrl = '', configuredHarnessModel, focusHarness, onFocusHarnessHandled, conversationTarget, notificationUnread, toolbarHost, sessionSwitcherHost, fileTreeReveal, workspaceMode, fileToolbarHost, workspaceUpload, onOpenWorkspaceFiles, onDragAgents, onMoveAgents, onSessionTabsChanged, sessionNavigationHost, sessionNavigationExpanded, navigationFilter = '', matchProject, navigationOnly, onActivateProject }: ProjectViewProps) {
+function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true, terminalsSuspended = false, focusSessionId, onFocusSessionHandled, configuredHarnessUrl = '', configuredHarnessModel, focusHarness, onFocusHarnessHandled, conversationTarget, notificationUnread, toolbarHost, sessionSwitcherHost, fileTreeReveal, workspaceMode, fileToolbarHost, workspaceUpload, onOpenWorkspaceFiles, onDragAgents, onMoveAgents, onActiveSessionChange, onSessionTabsChanged, sessionNavigationHost, sessionNavigationExpanded, navigationFilter = '', matchProject, navigationOnly, onActivateProject }: ProjectViewProps) {
   const queryClient = useQueryClient();
   const sessionResume = useSessionResume(projectId);
   const [terminalConnectionVersions, setTerminalConnectionVersions] = useState<Record<string, number>>({});
@@ -366,6 +367,9 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   const [activeTerminalId, setActiveTerminalId] = useState<string | null>(
     initialized?.activeTerminalId ?? null
   );
+  useEffect(() => {
+    onActiveSessionChange?.(activeMode === 'terminal' ? activeTerminalId : null);
+  }, [activeTerminalId, activeMode, onActiveSessionChange]);
   const [syncedActiveTerminalId, setSyncedActiveTerminalId] = useState<string | null>(null);
   const selectedBeforeHydration = useRef<string | null>(null);
   // Hydration runs once. Read the latest live session set when the saved

@@ -1,5 +1,5 @@
-import { act, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '../src/lib/api';
 import { builtinAgentDescriptors } from '../src/lib/agents';
 import { LiveSessionSignalDot } from '../src/lib/session-signal';
@@ -121,4 +121,63 @@ it('ranks projects by their busiest agent, using names for concurrent runs and t
   rerender(view([...idle, session('Beta', 28), session('Alpha', 11)]));
   expect(names()).toEqual(['Delta', 'Beta', 'Charlie', 'Zero', 'Alpha']);
   client.clear();
+});
+
+import type { Notification, NotificationPage } from '../src/lib/notifications';
+
+it('groups unread phone alerts by other visible agents and jumps without marking the list read', () => {
+  const host = document.body.appendChild(document.createElement('div'));
+  const client = new QueryClient();
+  const openNotification = vi.fn(), openSession = vi.fn(), openChannel = vi.fn();
+  const sessions = ['here','build','checks','other','closed','old','muted','more'].map(id => ({
+    id, project_id:id === 'other' ? 'foreign' : 'p', tab_name:id, status:'running', tab_closed:id==='closed',
+  }) as Session);
+  const note = (id:number, session_id:string, kind:Notification['kind'], extra:Partial<Notification>={}) => ({
+    id, session_id, project_id:'p', kind, read_at:null, current_binding:true, body:'内容 '+id,
+    state:kind==='result'?'info':'pending', ...extra,
+  }) as Notification;
+  const question = note(9,'build','question');
+  const channel = note(4,'chat','approval',{project_id:null});
+  const notices = {
+    notifications:[question,note(8,'build','result'),note(7,'checks','error'),note(6,'here','result'),
+      note(5,'other','result',{project_id:'foreign'}),channel,note(3,'closed','result'),
+      note(2,'old','result',{current_binding:false}),note(1,'muted','error',{muted:true})],
+    unread_by_session:{here:1,build:2,checks:1,chat:1,other:1,closed:1},
+  } as unknown as NotificationPage;
+  const view = (data:NotificationPage, active:string, enabled=true) => <QueryClientProvider client={client}>
+    <PhoneHome userId="u" visible={false} page="agents" navigate={vi.fn()} search={vi.fn()}
+      projects={[{id:'p',name:'项目'} as Project]} sessions={sessions} loading={false} error={false}
+      channels={[{id:'channel',name:'助手',conversations:[{id:'c',session_id:'chat',title:'审核'}]}] as import('../src/lib/platform-ai').ChannelTab[]}
+      channelLoading={false} channelError={false} notices={data} activeSessionId={active}
+      noticeHost={enabled?host:null} openNotification={openNotification} openSession={openSession} openChannel={openChannel}/>
+  </QueryClientProvider>;
+  const ui=render(view(notices,'here'));
+  try {
+    const bell = within(host).getByRole('button',{name:/消息通知/});
+    expect(bell).toHaveTextContent('3');
+    fireEvent.click(bell);
+    const dialog = screen.getByRole('dialog',{name:'消息通知'});
+    expect(dialog).not.toHaveTextContent(/here|other|closed|old|muted/);
+    expect(dialog).toHaveTextContent('报错');
+    expect(dialog).toHaveTextContent('等待授权');
+    expect(openNotification).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button',{name:/build.*待回答/}));
+    expect(openNotification).toHaveBeenCalledWith(question);
+    expect(dialog).not.toBeInTheDocument();
+    ui.rerender(view(notices,'build'));
+    fireEvent.click(bell);
+    fireEvent.click(screen.getByRole('button',{name:/审核.*等待授权/}));
+    expect(openChannel).toHaveBeenCalledWith('channel','c',channel);
+    ui.rerender(view({...notices,notifications:[],unread_by_session:{more:1},has_more:true},'build'));
+    fireEvent.click(bell);
+    fireEvent.click(screen.getByRole('button',{name:/more.*新消息/}));
+    expect(openSession).toHaveBeenCalledWith(sessions.at(-1));
+    ui.rerender(view({...notices,notifications:[],unread_by_session:{}},'here'));
+    expect(bell).toHaveTextContent(/^$/);
+    fireEvent.click(bell);
+    expect(screen.getByRole('dialog')).toHaveTextContent('暂无未读消息');
+    ui.rerender(view(notices,'here',false));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(host).toBeEmptyDOMElement();
+  } finally { ui.unmount(); host.remove(); client.clear(); }
 });

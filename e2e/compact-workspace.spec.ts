@@ -1011,6 +1011,32 @@ test.describe('mobile workspace', () => {
         {environment_id:'account:other',name:'备用账号',estimated_quota_percent:null},
       ],
     }}));
+    let notify: () => void;
+    let incoming = false;
+    await page.routeWebSocket('**/api/stream', socket => {
+      socket.connectToServer();
+      notify = () => socket.send(JSON.stringify({type:'notification.changed',data:JSON.stringify({user_id:user.id})}));
+    });
+    await page.route('**/api/notifications', async route => {
+      const response = await route.fetch();
+      const rows = incoming ? [
+        [0,1,'question','请确认要检查的日志范围'],
+        [1,0,'result','已生成下周版本清单'],
+        [0,2,'error','数据源连接失败'],
+        [0,1,'result','已整理昨日的日志'],
+        [0,0,'result','正在阅读的对话'],
+      ] as const : [];
+      const unread:Record<string, number> = {};
+      const notifications = rows.map(([project,index,kind,body],i) => {
+        const {projectId,projectName}=projectTabs[project];
+        const session_id=projectId+'-'+index;
+        unread[session_id]=(unread[session_id] ?? 0)+1;
+        return {id:10-i,project_id:projectId,project_name:projectName,session_id,kind,body,
+          state:kind==='result'?'info':'pending',current_binding:true,read_at:null,muted:false,
+          display_name:['版本计划','日志分析','数据质量检查与可用性评估'][index],source_id:'fixture-'+i,native_id:'fixture'};
+      });
+      await route.fulfill({response,json:{...await response.json(),notifications,unread:rows.length,unread_by_session:unread}});
+    });
     await page.context().clearCookies();
     await page.goto('/');
     const username = page.getByRole('textbox', {name: '用户名'});
@@ -1088,6 +1114,11 @@ test.describe('mobile workspace', () => {
     await expect(agents).toBeVisible();
     const more = header.getByRole('button', { name: '工作区工具' });
     const superAgent = header.getByRole('button', { name: '切换 superAgent' });
+    const notices = header.getByRole('button',{name:/消息通知/});
+    await expect(notices).toHaveText('');
+    incoming = true;
+    notify!();
+    await expect(notices).toHaveText('3');
     for (const width of [320, 390]) {
       await page.setViewportSize({ width, height: 844 });
       await expect(superAgent).toBeHidden({timeout:1500});
@@ -1112,6 +1143,24 @@ test.describe('mobile workspace', () => {
       expect((await tokens.boundingBox())!.y).toBeLessThan((await amount.boundingBox())!.y);
       expect(await header.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
     }
+    await notices.tap();
+    const alerts = page.getByRole('dialog',{name:'消息通知'});
+    await expect(alerts.getByRole('listitem')).toHaveCount(3);
+    await expect(alerts).not.toContainText('正在阅读的对话');
+    const bounds = (await alerts.boundingBox())!;
+    expect(bounds.x + bounds.width/2).toBeCloseTo(195,0);
+    expect(bounds.y + bounds.height/2).toBeCloseTo(422,0);
+    await alerts.screenshot({path:info.outputPath('phone-alerts.png')});
+    await alerts.getByRole('button',{name:/版本计划.*已完成/}).tap();
+    await expect(alerts).toBeHidden();
+    await expect(projects).toContainText('数据平台与服务监控');
+    await notices.tap();
+    await alerts.getByRole('button',{name:/正在阅读的对话/}).tap();
+    await expect(projects).toContainText('研发工作台');
+    await expect(agents).toContainText('版本计划');
+    incoming = false;
+    notify!();
+    await expect(notices).toHaveText('');
     // Mobile Safari can pan its visual viewport independently of layout when editing.
     await page.evaluate(() => {
       const viewport = window.visualViewport!;

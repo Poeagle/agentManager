@@ -140,7 +140,8 @@
   gap: 5px;
   font-size: 12px;
 }
-.phone-home b {
+.phone-home b,
+.phone-notice-trigger b {
   background: #d7393d;
   color: white;
   border-radius: 20px;
@@ -236,6 +237,47 @@
 .phone-account span {
   display: block;
 }
+.phone-notice-host {
+  flex: none;
+  margin-inline: -4px -6px;
+}
+.workspace-mobile-bar .phone-notice-host .phone-notice-trigger {
+  position: relative;
+  width: 44px;
+  color: var(--text-primary);
+}
+.phone-notice-trigger b {
+  position: absolute;
+  top: 1px;
+  right: 0;
+  min-width: 17px;
+  font: 600 11px/17px system-ui;
+  box-shadow: 0 0 0 2px var(--bg-primary);
+}
+.phone-notices li + li {
+  border-top: 1px solid var(--border);
+}
+.phone-notices li button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 3px 12px;
+  width: 100%;
+  padding-block: 11px;
+  font-size: 15px;
+  text-align: start;
+}
+.phone-notices li button:active {
+  background: var(--bg-secondary);
+}
+.phone-notices li span, .phone-notices li small {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.phone-notices li small { grid-column: 1 / -1; }
+.phone-notices [data-kind='result'] span { color: color-mix(in srgb, var(--success) 70%, var(--text-primary)); }
+.phone-notices [data-kind='error'] span { color: var(--error); }
+.phone-notices :is([data-kind='question'], [data-kind='approval']) span { color: color-mix(in srgb, var(--warning) 70%, var(--text-primary)); }
 .manager-overlay[data-handset='true'] {
   inset: var(--phone-top, 0px) 0 auto;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)

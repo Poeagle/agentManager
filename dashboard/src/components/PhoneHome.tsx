@@ -7,12 +7,14 @@ import { useDailyUserUsage } from '../lib/use-daily-user-usage';
 import { dailyQuotaText, compactUsageCosts, formatEstimatedTokenCost } from './estimated-token-cost';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { queueProjectAgentDeletion, readNavigation } from '../lib/workspace-session-list';
-import { Triangle, Bot, Radio, Search, UserRound, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Dialog } from './Dialog';
+import { Megaphone, Triangle, Bot, Radio, Search, UserRound, X } from 'lucide-react';
 import { api, type Project, type Session } from '../lib/api';
 import { agentNativeId } from '../lib/agents';
 import { cacheSessionRuntimes } from '../lib/session-runtime-cache';
 import { LiveSessionSignalDot } from '../lib/session-signal';
-import { isUnread, type Notification, type NotificationPage } from '../lib/notifications';
+import { isUnread, tabDeletionNoticeSource, type Notification, type NotificationPage } from '../lib/notifications';
 import type { ChannelTab } from '../lib/platform-ai';
 import './PhoneHome.css';
 
@@ -35,6 +37,7 @@ type Conversation = {
   session?: Session;
   channel?: string;
   chat?: string;
+  channelSessionId?: string;
 };
 type Props = {
   userId: string;
@@ -49,11 +52,14 @@ type Props = {
   channelError: boolean;
   state?: Record<string, unknown>;
   notices?: NotificationPage;
+  noticeHost?: HTMLElement | null;
+  activeSessionId?: string | null;
+  retryNotices?: () => void;
   loading: boolean;
   error: boolean;
   projectPicker?: (projects: Project[]) => React.ReactNode;
   openSession: (session: Session) => void;
-  openChannel: (id: string, chat?: string) => void;
+  openChannel: (id: string, chat?: string, note?: Notification) => void;
   search: () => void;
 };
 function when(value?: string | null) {
@@ -89,6 +95,47 @@ export function PhoneDailyUsage({ userId }: { userId: string }) {
   );
 }
 
+const noticeLabels = {result:'已完成',error:'报错',question:'待回答',approval:'等待授权'};
+
+function PhoneNotifications({rows, activeSessionId, notices, retry, onOpen}: {
+  rows: Conversation[];
+  activeSessionId?: string | null;
+  notices?: NotificationPage;
+  retry?: () => void;
+  onOpen: (row: Conversation) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  // The summary covers all sessions, even when a message is beyond the first page.
+  const unread = new Map<string, Conversation>();
+  for (const row of rows) {
+    const id = row.session?.id ?? row.channelSessionId;
+    if (!id || id === activeSessionId || !notices?.unread_by_session[id] || unread.has(id)) continue;
+    unread.set(id, row);
+  }
+  const entries = [...unread.values()].sort((a,b) => (b.note?.id ?? 0) - (a.note?.id ?? 0));
+  const count = entries.length;
+  return <>
+    <button type="button" className="phone-notice-trigger" aria-haspopup="dialog" aria-expanded={open}
+      aria-label={count ? `消息通知，${count} 个 agent 未读` : '消息通知'} onClick={() => setOpen(true)}>
+      <Megaphone size={19} aria-hidden />
+      <span aria-live="polite" aria-atomic="true">
+        {count > 0 && <b>{count > 99 ? '99+' : count}</b>}
+      </span>
+    </button>
+    {open && <Dialog title="消息通知" onClose={() => setOpen(false)} className="phone-notices" maxHeight="min(75dvh, 540px)">
+      {retry ? <div role="alert" className="phone-empty">通知读取失败<button onClick={retry}>重试</button></div>
+        : !count ? <p role="status" className="phone-empty">{notices ? '暂无未读消息' : '正在读取通知…'}</p>
+        : <ul aria-label="未读 agent">{entries.map(row => <li key={row.key}>
+          <button type="button" data-kind={row.note?.kind} onClick={() => { setOpen(false); onOpen(row); }}>
+            <strong className="truncate">{row.name}</strong>
+            <span>{row.note ? noticeLabels[row.note.kind] : '新消息'}</span>
+            <small className="truncate">{row.group}{row.summary && ' · ' + row.summary}</small>
+          </button>
+        </li>)}</ul>}
+    </Dialog>}
+  </>;
+}
+
 export function PhoneHome({
   userId,
   openNotification,
@@ -102,6 +149,9 @@ export function PhoneHome({
   channelError,
   state,
   notices,
+  noticeHost,
+  activeSessionId,
+  retryNotices,
   loading,
   error,
   projectPicker,
@@ -158,8 +208,8 @@ export function PhoneHome({
     const latest = new Map<string, NotificationPage['notifications'][number]>();
     for (const note of notices?.notifications ?? []) {
       if (
-        note.project_id &&
-        projectNames.has(note.project_id) &&
+        (!note.project_id || projectNames.has(note.project_id)) &&
+        !note.parent_session_id && note.source_id !== tabDeletionNoticeSource &&
         note.current_binding &&
         isUnread(note) &&
         !latest.has(note.session_id)
@@ -205,9 +255,11 @@ export function PhoneHome({
           name: chat?.title || tab.name,
           group: chat?.title && chat.title !== tab.name ? 'superAgent · ' + tab.name : 'superAgent',
           summary: '',
+          note: chat?.session_id ? latest.get(chat.session_id) : undefined,
           signal: chat?.session_id ? byId.get(chat.session_id) : undefined,
           channel: tab.id,
           chat: chat?.id,
+          channelSessionId: chat?.session_id ?? undefined,
           time: when(chat?.updated_at),
           unread: 0,
         });
@@ -284,6 +336,13 @@ export function PhoneHome({
   );
   return (
     <>
+      {noticeHost && createPortal(
+        <PhoneNotifications rows={rows} activeSessionId={activeSessionId} notices={notices} retry={retryNotices}
+          onOpen={row => {
+            if (row.channel) openChannel(row.channel, row.chat, row.note);
+            else if (row.note?.project_id) openNotification(row.note);
+            else if (row.session) openSession(row.session);
+          }}/>, noticeHost)}
       {projectPicker?.(projectGroups.map(({ project }) => project))}
       <div className="phone-home" inert={!visible}
         onPointerDownCapture={event => {
