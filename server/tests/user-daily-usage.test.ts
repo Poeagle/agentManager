@@ -8,7 +8,7 @@ import Fastify from 'fastify';
 import websocket from '@fastify/websocket';
 import type { WebSocket } from 'ws';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { authHook, createSession, createUser } from '../src/auth.js';
+import { authHook, createSession, createUser, setProjectToolAccess } from '../src/auth.js';
 import { getDb } from '../src/db/index.js';
 import { authRoutes } from '../src/routes/auth.js';
 import { streamRoutes } from '../src/routes/stream.js';
@@ -654,13 +654,17 @@ it('attributes proven mixed-session receipts to the submitting actor, never the 
  expect((await readDailyUserUsage(other,'UTC',{now})).usage.tokens?.total_tokens??0).toBe(0);
 });
 
-it('seeks through the receipt index without sorting the entire history per price repair batch',async()=>{
- const {priceRepairBatch}=await import('../src/services/agents/codex/session-facts.js');
- const plan=getDb().prepare('EXPLAIN QUERY PLAN '+priceRepairBatch).all(272001,'previous','receipt') as {detail:string}[];
- expect(plan.map(row=>row.detail).join('\n')).not.toMatch(/TEMP B-TREE|SCAN r\b/i);
+it.each(['codex','claude'])('seeks through the %s receipt index without sorting history per price repair batch',async agent=>{
+ const {priceRepairBatch}=agent==='codex' ? await import('../src/services/agents/codex/session-facts.js')
+   : await import('../src/services/agents/claude/session-facts.js');
+ const params=agent==='codex' ? [272001,'previous','receipt'] : ['previous','receipt'];
+ const plan=getDb().prepare('EXPLAIN QUERY PLAN '+priceRepairBatch).all(...params) as {detail:string}[];
+ const steps=plan.map(row=>row.detail).join('\n');
+ expect(steps).not.toMatch(/TEMP B-TREE|SCAN r\b/i);
+ if(agent==='claude')expect(steps).toContain('statistics_missing_price');
 });
 
-it('repairs retained public long-context estimates once without touching API invoices',async()=>{
+it('serves agent messages while independently repairing retained long-context estimates without touching invoices',async()=>{
  const {initModelPricing}=await import('../src/services/agents/model-pricing.js');
  const {repairSessionPrices}=await import('../src/services/session-statistics.js');
  const db=getDb(),model='gpt-6.2-sol';
@@ -675,11 +679,43 @@ it('repairs retained public long-context estimates once without touching API inv
  for(const basis of ['api','public_usd_reference']){
    receipt(key,at,basis,{model,amount:300000,cost:{amount:0.3151,unit:'USD',basis,complete:true}});
  }
- const read=()=>db.prepare('SELECT amount FROM statistics_receipts WHERE source=? AND request_id=?').pluck();
+ // Exercise multiple full batches and a final partial batch.
+ for(let i=0;i<200;i++)receipt(key,at,'extra-'+i,{model,amount:300000,
+   cost:{amount:0.3151,unit:'USD',basis:'public_usd_reference',complete:true}});
+ const read=db.prepare('SELECT amount FROM statistics_receipts WHERE source=? AND request_id=?').pluck();
  const run=()=>repairSessionPrices(new AbortController().signal);
- expect(await run()).toBe(1);
- expect(read().get(key,'api')).toBe(0.3151);
- expect(read().get(key,'public_usd_reference')).toBeCloseTo(0.63015,8);
+ const {agentRoutes}=await import('../src/routes/agent.js');
+ const context=await import('../src/services/prompt-context.js');
+ setProjectToolAccess({projectId:'one',userId:owner,canSession:true,canTerminal:false,sessionClients:['codex'],grantedBy:owner});
+ const app=Fastify();
+ const messages=[{role:'assistant' as const,phase:'final' as const,text:'Ready',timestamp:null}];
+ vi.spyOn(context,'loadRecentAgentMessages').mockResolvedValue(messages);
+ try {
+   await app.register(websocket);
+   app.addHook('onRequest',authHook);
+   await app.register(agentRoutes,{prefix:'/api'});
+   await app.ready();
+   const headers={cookie:'agentmanager_session='+createSession(owner)};
+   // Hold the writer so only an independent connection must wait for the API.
+   db.exec('BEGIN IMMEDIATE');
+   const repair=run();
+   try {
+     await new Promise<void>(resolve=>setImmediate(resolve));
+     const response=await app.inject({url:'/api/sessions/retained-tab/agent-messages',headers});
+     expect(response.statusCode).toBe(200);
+     expect(response.json().messages).toEqual(messages);
+     expect(read.get(key,'public_usd_reference')).toBe(0.3151);
+   } finally {
+     db.exec('ROLLBACK');
+     // Even delayed work must not issue updates on the request connection.
+     db.pragma('query_only=ON');
+     try { await expect(repair).resolves.toBe(201); }
+     finally { db.pragma('query_only=OFF'); }
+   }
+ } finally {await app.close();}
+ expect(read.get(key,'api')).toBe(0.3151);
+ expect(read.get(key,'public_usd_reference')).toBeCloseTo(0.63015,8);
+ expect(db.prepare('SELECT sum(requests) FROM statistics_daily WHERE source=?').pluck().get(key)).toBe(202);
  expect(await run()).toBe(0);
 });
 

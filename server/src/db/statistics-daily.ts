@@ -58,14 +58,14 @@ export function installDailyStatistics(db: Database.Database) {
 
 // Recompute corrected days once after a bulk reprice or source replacement.
 // Repeated subtraction of floating-point charges would lose precision.
-export function refreshDailyStatistics(db: Database.Database) {
+export function refreshDailyStatistics(db: Database.Database, limit: 1 | 16 = 16) {
   if (!db.prepare('SELECT 1 FROM statistics_day_changes LIMIT 1').get()) return 0;
   return db.transaction(()=>{
     const clear = db.prepare('DELETE FROM statistics_daily WHERE day=? AND source=?');
     const rebuild = db.prepare(aggregate+' AND source=? AND at_ms>=? AND at_ms<?'+group);
     const done = db.prepare('DELETE FROM statistics_day_changes WHERE day=? AND source=?');
-    const rows = db.prepare('SELECT day,source FROM statistics_day_changes ORDER BY day DESC LIMIT 16');
-    const batch = rows.all() as {day:number;source:string}[];
+    const rows = db.prepare('SELECT day,source FROM statistics_day_changes ORDER BY day DESC LIMIT ?');
+    const batch = rows.all(limit) as {day:number;source:string}[];
     for (const row of batch) {
       clear.run(row.day,row.source);
       rebuild.run(row.source,row.day*day,(row.day+1)*day);

@@ -577,7 +577,7 @@ export function startModelPricing(afterRefresh?:(signal:AbortSignal)=>Promise<un
  const active=new AbortController();controller=active;
  const tick=async()=>{
   run=Promise.all([refreshModelPricing(fetch,active.signal),refreshCalendars(active.signal)]).then(async()=>{
-    if(!active.signal.aborted)await afterRefresh?.(active.signal).catch(error=>console.error('Price repair failed',error.code));
+    if(!active.signal.aborted)await afterRefresh?.(active.signal).catch(error=>console.error('Price repair failed',error?.code ?? error?.name));
   });
   await run;
   if(!active.signal.aborted)interval=setTimeout(()=>void tick(),3600000).unref();

@@ -2,6 +2,13 @@ import { createHash } from 'node:crypto';
 import { publicTokenCounters } from '../conversation-usage.js';
 import type { SessionTokens } from './session-facts.js';
 
+// Short transactions limit writer contention. After a commit leave time for
+// SQLite's waiting writers to retry before the next batch takes the lock.
+export const priceRepairBatchSize = 32;
+export function yieldPriceRepair(wrote: boolean) {
+  return new Promise<void>(resolve => wrote ? setTimeout(resolve, 25) : setImmediate(resolve));
+}
+
 export function factId(...parts: unknown[]): string {
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 32);
 }
