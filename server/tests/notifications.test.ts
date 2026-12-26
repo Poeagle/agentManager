@@ -496,17 +496,37 @@ it('isolates visible program acknowledgements between two agents in the same pro
   expect(listNotifications(owner)).toMatchObject({unread:0,unread_by_project:{},unread_by_session:{}});
 });
 
-it('refills a released watch slot without requiring another event on the waiting session',async()=>{
+it('prioritizes the oldest pending run at restart and refills a released slot among 513 sessions',async()=>{
   const {NotificationObserver}=await import('../src/services/notification-observer.js');
-  const watcher=new NotificationObserver(()=>{},async()=>{},1);
+  const db=getDb();
+  db.prepare("INSERT INTO scheduled_tasks(id,user_id,project_id,name,prompt,schedule_kind,schedule_value,target_type,target_session_id) VALUES('sched',?,'p','check','test','daily','09:00','existing','s')").run(owner);
+  db.exec("INSERT INTO scheduled_task_runs(id,task_id,trigger,scheduled_for,status,session_id) VALUES('run','sched','scheduled','now','queued','s')");
+  rememberInputSource('s','original',{kind:'scheduled',label:'check'},'run');
+  db.exec("UPDATE sessions SET updated_at='2020-01-01' WHERE id='s'");
+  const insert=db.prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,native_session_id,created_by_user_id) VALUES(?,'p','test','running','session','notice_fixture',?,?)");
+  db.transaction(()=>{
+    for(let i=1;i<=512;i++)insert.run('watch'+i,'native'+i,owner);
+  })();
+  files.clear();
+  const source=message('source',{role:'user',phase:undefined,client_id:'original'});
+  const read=vi.spyOn(getAgent('notice_fixture').history,'read')
+    .mockResolvedValueOnce({messages:[message('after-restart')],statistics:[],has_more:true,reset:false,available:true,generation:'g'})
+    .mockResolvedValueOnce({messages:[source],statistics:[],has_more:false,reset:false,available:true,generation:'g'});
+  const errors:unknown[]=[];
+  const watcher=new NotificationObserver(error=>errors.push(error),async()=>{});
   watcher.start();
   try {
-    getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,native_session_id,created_by_user_id) VALUES('waiting','p','test','running','session','notice_fixture','waiting-native',?)").run(owner);
-    broadcastEphemeral({type:'session.runtime',session_id:'waiting',data:{}});
-    await vi.waitFor(()=>expect(watcher.limited(owner)).toBe(1));
-    getDb().exec("UPDATE sessions SET status='completed' WHERE id='s'");
-    broadcastEphemeral({type:'session.runtime',session_id:'s',data:{}});
-    await vi.waitFor(()=>expect((watcher as any).watches.has('waiting')).toBe(true),{timeout:3000});
+    expect(files.has('s')).toBe(true);
+    await vi.waitFor(()=>expect(watcher.limited(owner)).toBe(1),{timeout:15000});
+    expect(files.size).toBe(512);
+    const released=[...files.keys()].find(id=>id!=='s')!;
+    db.prepare("UPDATE sessions SET status='completed' WHERE id=?").run(released);
+    broadcastEphemeral({type:'session.runtime',session_id:released,data:{runtime:runtime()}});
+    await vi.waitFor(()=>expect(files.size).toBe(513),{timeout:5000});
     expect(watcher.limited(owner)).toBe(0);
-  } finally {await watcher.stop();}
-});
+    expect(submit).not.toHaveBeenCalled();
+    expect(errors).toEqual([]);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(db.prepare("SELECT json_extract(execution,'$.message_id') AS answer FROM scheduled_task_runs WHERE id='run'").get()).toEqual({answer:'after-restart'});
+  } finally {await watcher.stop();read.mockRestore();}
+},25000);

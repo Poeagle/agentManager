@@ -4444,6 +4444,15 @@ it('publishes independently usable action schemas for schedule receipts and look
       const detail = await client.callTool({ name:'platform_api', arguments:{
         action:'describe_tool',tool:'scheduled_tasks',tool_action:action,
       } });
+      const description = detail.structuredContent!.description;
+      if (action==='runs') {
+        expect(description).toContain('runs[].id');
+        expect(description).toContain('next_before');
+        expect(description).toContain('execution.state');
+        expect(description).not.toContain('program.runtime');
+      }
+      if (action==='list') expect(description).toContain('tasks[].id');
+      if (action==='operation') expect(description).toContain('request_id');
       const validate = new AjvJsonSchemaValidator().getValidator(detail.structuredContent!.inputSchema as object);
       expect(validate({action, ...(['read','runs','run'].includes(action) && {task_id:'example'}),
         ...(['run','operation'].includes(action) && {request_id:'example'})}).valid).toBe(true);

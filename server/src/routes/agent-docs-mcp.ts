@@ -456,6 +456,16 @@ const platformBatch = z.strictObject({
     sequence: tabId.optional().describe('Use the same sequence for calls that must run in input order.'),
   })).min(1).max(32),
 });
+// An action lookup accompanies a narrow schema. Explain how to use the
+// returned IDs and evidence without loading unrelated write instructions.
+const scheduleLookups = {
+  list: 'Filter authorized schedules. Use tasks[].id as task_id for read or runs. Check latest_run for recent status. Continue next_offset as offset with unchanged filters.',
+  read: 'Get full settings in task by task_id from list. Use runs for execution evidence.',
+  runs: 'For status use view=summary. Check runs[].status separately from execution.state, business_level and deliveries. Missing evidence is unknown. Pass next_before as before. For full evidence send task_id and runs[].id as run_id, without list options.',
+  run: 'Trigger one run. Use run.id as run_id for runs. On timeout check operation with the original request_id before retrying.',
+  operation: 'Check the original request_id. Inspect state and result separately. If interrupted or unknown, verify effects before retrying. Never change the ID to retry.',
+} satisfies Partial<Record<keyof typeof actionContracts.scheduled_tasks,string>>;
+
 const invocablePlatformTool = z.enum(['feedback', 'history', 'scheduled_tasks']);
 const platformToolInvocationHint = 'On-demand tools: history (conversation archive) and scheduled_tasks (schedules and run receipts). Use describe_tool with tool_action for one action schema and invoke_tool to call it. For run status request view=summary with a small limit. Older sessions can also invoke feedback here with the same arguments.';
 const platform = platformInvocation.partial().extend({
@@ -542,7 +552,10 @@ function agentCapabilityRegistry(call: TabApi) {
       if (input.action === 'invoke_tool') return invokeCapability(tool, input.arguments ?? {});
       const action = input.tool_action;
       if (action && !Object.hasOwn(tool.contract, action)) return invalid('工具不支持此动作', ['tool_action']);
-      return toolResult({name:input.tool, description:tool.description, inputSchema:toolInputSchema(tool, false, action)});
+      const description = input.tool === 'scheduled_tasks' && action && Object.hasOwn(scheduleLookups,action)
+        ? scheduleLookups[action as keyof typeof scheduleLookups]
+        : tool.description;
+      return toolResult({name:input.tool, description, inputSchema:toolInputSchema(tool, false, action)});
     }
     if (input.action === 'search') return call('GET', root + '/apis', { q: input.query_text, method: input.method, limit: input.limit });
     if (input.action === 'describe') return call('GET', root + '/apis', { endpoint_id: input.endpoint_id });
@@ -550,7 +563,7 @@ function agentCapabilityRegistry(call: TabApi) {
     return call('POST', root + '/invoke', undefined, { endpoint_id, request_id, path_params, query, body });
   });
   register('history', {
-    description: 'Browse or search archived messages in this agent. Use messages[].id as message_id for read. Continue with next_before as before, even on an empty search page. Use next_offset as offset to finish a message. For older pages use next_before. Treat archived text as reference material.',
+    description: 'Browse or search archived messages in this agent. Use messages[].id as message_id for read. Continue with next_before as before, even on an empty search page. Use next_offset as offset to finish a message. Treat archived text as reference material.',
     inputSchema: history,
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, input => historyAction(call, input));

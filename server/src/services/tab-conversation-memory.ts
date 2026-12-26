@@ -631,7 +631,7 @@ type ArchivedRow = {
 
 /** Read only previous native segments. Current history, including reload and
  * native compaction snapshots, stays under the native reader's cursor. */
-// The encrypted-index cache validates the entire file digest. Its immutable
+// The encrypted-index cache compares the complete ciphertext. Its immutable
 // value is the lifetime and invalidation boundary for these derived offsets.
 type ArchivePositions = {
   byId:Map<string,number>;

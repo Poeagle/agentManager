@@ -37,7 +37,7 @@ export class NotificationObserver {
   private titleJobs=new Map<string,Promise<void>>();
   private titleAbort=new AbortController();
   private timer:ReturnType<typeof setTimeout>|undefined;
-  constructor(private onError:(error:unknown)=>void, private relayChild:(session:NotificationSession,notice:NotificationInput)=>Promise<void>, private capacity=MAX_WATCHES) {
+  constructor(private onError:(error:unknown)=>void, private relayChild:(session:NotificationSession,notice:NotificationInput)=>Promise<void>) {
     const row=getDb().prepare("SELECT value FROM settings WHERE key='notification-center-since'").get() as {value:string}|undefined;
     this.since=Number(row?.value)||Date.now();
     getDb().prepare("INSERT OR IGNORE INTO settings(key,value) VALUES('notification-center-since',?)").run(String(this.since));
@@ -69,13 +69,13 @@ export class NotificationObserver {
     const rows=getDb().prepare(`SELECT s.id FROM sessions s WHERE created_by_user_id IS NOT NULL AND status IN ('pending','launching','running','detached','released')
       ORDER BY EXISTS(SELECT 1 FROM conversation_input_sources i JOIN scheduled_task_runs r ON r.id=i.schedule_run_id
         WHERE i.session_id=s.id AND json_extract(r.execution,'$.state') IN ('unconfirmed','running','retrying')) DESC,
-      updated_at DESC LIMIT ?`).all(this.capacity*2) as {id:string}[];
+      updated_at DESC LIMIT ?`).all(MAX_WATCHES*2) as {id:string}[];
     for(const row of rows)this.pending.add(row.id);
     this.flush();
   }
   private readonly waiting=new Set<string>();
   private refill(){
-    if(this.stopped || this.watches.size>=this.capacity)return;
+    if(this.stopped || this.watches.size>=MAX_WATCHES)return;
     for(const id of this.waiting){
       this.waiting.delete(id);
       this.pending.add(id);
@@ -113,16 +113,16 @@ export class NotificationObserver {
     }
     old?.stop();this.watches.delete(id);
     if(!session||!native||!ACTIVE.has(session.status)||!session.created_by_user_id||!canReadNotifications(session,session.created_by_user_id))return;
-    if(this.watches.size>=this.capacity){
+    if(this.watches.size>=MAX_WATCHES){
       const victim=this.unconfirmed(id) && [...this.watches].find(([key,w])=>!w.running && !w.archiving &&
         !w.questions.size && !w.interactions.size && !this.unconfirmed(key));
       if(!victim){
-        if(this.waiting.size<this.capacity)this.waiting.add(id);
+        if(this.waiting.size<MAX_WATCHES)this.waiting.add(id);
         return;
       }
       victim[1].stop();
       this.watches.delete(victim[0]);
-      if(this.waiting.size<this.capacity)this.waiting.add(victim[0]);
+      if(this.waiting.size<MAX_WATCHES)this.waiting.add(victim[0]);
     }
     this.waiting.delete(id);
     // A changed native identity makes old pending actions historical.
@@ -413,7 +413,7 @@ export class NotificationObserver {
     await Promise.all([...this.relays,...this.archives,...this.titleJobs.values()]);
   }
   limited(userId:string) {
-    if(this.watches.size<this.capacity)return 0;
+    if(this.watches.size<MAX_WATCHES)return 0;
     const rows=getDb().prepare("SELECT id FROM sessions WHERE created_by_user_id=? AND COALESCE(native_session_id,codex_session_id,claude_session_id) IS NOT NULL AND status IN ('pending','launching','running','detached','released')").all(userId) as {id:string}[];
     return rows.filter(row=>!this.watches.has(row.id)).length;
   }
