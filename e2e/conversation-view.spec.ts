@@ -14,7 +14,7 @@ test('chat hides tool logs, sends to the same live session and switches to its o
   const root=join(process.cwd(),'.test-data','e2e');const projectPath=join(root,'conversation-project');mkdirSync(projectPath,{recursive:true});
   const projectResponse=await page.request.post('/api/projects',{data:{name:'Conversation Preview',path:projectPath}});expect(projectResponse.ok()).toBeTruthy();const {project}=await projectResponse.json();
   const created=await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:projectPath,mode:'terminal'}});expect(created.ok()).toBeTruthy();const {session}=await created.json();
-  const id='019ff001-7777-7777-8777-777777777780';const logDir=join(root,'home','.codex','sessions');mkdirSync(logDir,{recursive:true});const log=join(logDir,`rollout-chat-${id}.jsonl`);
+  const id='019ff001-7777-7777-8777-7777777777e1';const logDir=join(root,'home','.codex','sessions');mkdirSync(logDir,{recursive:true});const log=join(logDir,`rollout-chat-${id}.jsonl`);
   const started=Date.now()-56000;
   let clock=started;
   const entry=(type:string,payload:unknown)=>JSON.stringify({timestamp:new Date(clock).toISOString(),type,payload})+'\n';

@@ -22,7 +22,7 @@ test('replacing durable history during a live turn preserves older bubbles befor
  let push!:(frame:unknown)=>void;
  await page.routeWebSocket('**/conversation/stream*',socket=>{push=frame=>socket.send(JSON.stringify(frame));push({type:'snapshot',messages:[],busy:false,stage:'idle'});});
  await page.goto('/');const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});
- const texts=()=>chat.locator('.session-chat-user-text,.session-chat-message.assistant .session-chat-body').allTextContents();
+ const texts=()=>chat.locator('.session-chat-user-text,.session-chat-message.assistant .conversation-markdown').allTextContents();
  await expect.poll(texts).toEqual(['之前的问题','之前的回答']);
  writeFileSync(file+'.replacement',original+record('user','new-user','新问题')+record('assistant','new-answer','新回答'));renameSync(file+'.replacement',file);
  const answer={id:createHash('sha256').update('item:assistant:new-answer').digest('hex').slice(0,32),role:'assistant',phase:'final',text:'新回答',streaming:false};

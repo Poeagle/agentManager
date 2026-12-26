@@ -152,6 +152,8 @@ test('projects and engines can be compared and edited in rows on desktop and pho
     await page.setViewportSize({width,height:900});
     await panel.getByRole('button',{name:'项目与工具',exact:true}).click();
     await expect(first.getByLabel('Codex')).toBeChecked();
+    // Earlier specs can add projects above Console in the shared test database.
+    await first.scrollIntoViewIfNeeded();
     await expect(first.getByLabel('Terminal')).toBeInViewport();
     if (width === 1440) {
       expect((await first.boundingBox())!.height).toBeLessThanOrEqual(36);

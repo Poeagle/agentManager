@@ -55,12 +55,15 @@ describe('Mermaid with ELK Layered', () => {
 
 // Every subset of two or more continuing branches for forks with 2–8 arms.
 // Vary the length of each arm, card size, reading axis and return target.
-it('keeps terminal branches independent and feedback on the requested side in 466 forks', async () => {
+// Keep all 466 layouts in their original directions with separate per-axis time budgets.
+const directions = ['DOWN','RIGHT','UP','LEFT'];
+it.each(directions)('keeps terminal branches independent and feedback on the requested side for %s forks', async direction => {
   const engine = new MermaidElk();
-  let tested = 0;
+  let index = 0, tested = 0;
   for (let count = 2; count <= 8; count++) {
     for (let mask = 1; mask < 1 << count; mask++) {
       if (!(mask & (mask - 1))) continue;
+      if (directions[index++ % directions.length] !== direction) continue;
       const target = mask % 2 ? 'A' : 'B';
       const pairs = ['AB','YZ','Z' + target];
       const nodes = [...'ABYZ'];
@@ -74,7 +77,6 @@ it('keeps terminal branches independent and feedback on the requested side in 46
         }
         if (mask & (1 << i)) pairs.push(last + 'Y');
       }
-      const direction = ['DOWN','RIGHT','UP','LEFT'][tested % 4];
       const input = graph(direction, pairs);
       input.children = nodes.map((id,i) => ({id, width:100 + 9*(i%5), height:40 + 3*(i%4)}));
       for (const edge of input.edges!) {
@@ -97,7 +99,8 @@ it('keeps terminal branches independent and feedback on the requested side in 46
       tested++;
     }
   }
-  expect(tested).toBe(466);
+  expect(index).toBe(466);
+  expect(tested).toBe(direction === 'DOWN' || direction === 'RIGHT' ? 117 : 116);
 }, 60000);
 
 it.each(['DOWN','UP','RIGHT','LEFT'])('aligns the middle arm of unequal splits and joins in %s', async direction => {

@@ -101,7 +101,7 @@ test('a linked PNG file can maximize and restore its preview like a Mermaid diag
     await expect(workspaceImage).toBeVisible();
     await workspaceMaximize.click();
     const workspacePreview = page.getByRole('dialog', {name: '图片预览 · ' + name});
-    await expect(workspacePreview.getByRole('button', {name: '还原预览窗口'})).toBeVisible();
+    await expect(workspacePreview.getByRole('button', {name: '关闭图片预览 · ' + name})).toBeVisible();
     await expect.poll(() => workspacePreview.getByRole('img', {name}).evaluate((node: HTMLImageElement) => node.naturalHeight)).toBe(2400);
     await page.keyboard.press('Escape');
     await expect(workspaceMaximize).toBeFocused();

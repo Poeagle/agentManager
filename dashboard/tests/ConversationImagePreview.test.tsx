@@ -238,7 +238,9 @@ describe('conversation image preview',()=>{
       await waitFor(()=>expect(preview).toHaveBeenCalledTimes(2));
       expect(preview).toHaveBeenCalledWith('/project/screenshots/report.final.png',expect.any(AbortSignal),'p');
       expect(preview).toHaveBeenCalledWith('/project/images/第二张.JPG',expect.any(AbortSignal),'p');
-      expect(await screen.findByRole('link',{name:'report.final.png'})).toBeVisible();
+      const link=await screen.findByRole('link',{name:'screenshots/report.final.png'});
+      expect(link).toBeVisible();
+      expect(link).toHaveAttribute('data-chat-artifact-name','report.final.png');
       view.rerender(<ConversationMarkdown content={first+'，文件名 third.webp。'} messageId="m" projectPath="/project" projectId="p" onNavigate={()=>{}}/>);
       await waitFor(()=>expect(preview).toHaveBeenCalledTimes(3));
       expect(preview).toHaveBeenCalledWith('/project/third.webp',expect.any(AbortSignal),'p');

@@ -57,7 +57,7 @@ async function fixtureNativeChannelEngine() {
     if (method==='config/read') result={config:{model:'model-a',model_provider:'openai'}};
     if (method==='model/list') result={data:[{model:'model-a',displayName:'Fixture',supportedReasoningEfforts:[{reasoningEffort:'high'}],defaultReasoningEffort:'high'}]};
     if (method==='thread/inject_items') for (const item of params.items) record(threadId,'response_item',item);
-    if (method==='thread/turns/list') result={data:[]};
+    if (method==='thread/list' || method==='thread/turns/list') result={data:[],nextCursor:null};
     if (method==='thread/queue/list') result={data:queued.get(threadId) ?? []};
     if (method==='thread/queue/add') queued.set(threadId,[{...params,id:randomUUID()}]);
     if (method==='thread/queue/start') {
@@ -354,11 +354,17 @@ test('Channels guides QQ robot setup and shows its saved callback on a narrow sc
   })).ok()).toBeTruthy();
   await page.goto('/');
   await page.getByRole('button',{name:'SuperAgent',exact:true}).click();
-  await page.getByRole('button',{name:'添加渠道目录'}).click();
-  const directory = page.getByRole('dialog',{name:'添加渠道目录'});
-  await directory.getByRole('combobox',{name:'渠道目录'}).selectOption('qq');
-  await directory.getByRole('button',{name:'添加目录'}).click();
-  await page.getByRole('button',{name:'添加QQ渠道'}).click();
+  const addQQ = page.getByRole('button',{name:'添加QQ渠道'});
+  const addDirectory = page.getByRole('button',{name:'添加渠道目录'});
+  await expect(addQQ.or(addDirectory).first()).toBeVisible();
+  // A QQ connection seeded by an earlier spec already supplies its directory.
+  if (!await addQQ.isVisible()) {
+    await addDirectory.click();
+    const directory = page.getByRole('dialog',{name:'添加渠道目录'});
+    await directory.getByRole('combobox',{name:'渠道目录'}).selectOption('qq');
+    await directory.getByRole('button',{name:'添加目录'}).click();
+  }
+  await addQQ.click();
   await page.setViewportSize({width:390,height:720});
   const add = page.getByRole('dialog',{name:'添加QQ渠道'});
   await expect(add.getByText('QQ 官方机器人',{exact:true})).toBeVisible();
@@ -909,12 +915,16 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await channelName.fill('研发汇报渠道');
   await channelName.press('Enter');
   await expect(nav.getByRole('group',{name:'研发汇报渠道的会话'}).getByRole('button',{name:'研发企微群',exact:true})).toHaveAttribute('aria-current','page');
-  await sidebar.getByRole('button',{name:'添加渠道目录'}).click();
-  const directories = page.getByRole('dialog',{name:'添加渠道目录'});
-  await directories.getByRole('combobox',{name:'渠道目录'}).selectOption('platform');
-  await directories.getByRole('button',{name:'添加目录'}).click();
+  const createManager = sidebar.getByRole('button',{name:'新建 superAgent'});
+  if (!await createManager.isVisible()) {
+    await addDirectory.click();
+    const directories = page.getByRole('dialog',{name:'添加渠道目录'});
+    await directories.getByRole('combobox',{name:'渠道目录'}).selectOption('platform');
+    await directories.getByRole('button',{name:'添加目录'}).click();
+    await expect(createManager).toBeVisible();
+  }
   await page.reload();
-  await sidebar.getByRole('button',{name:'新建 superAgent'}).click();
+  await createManager.click();
   const createSettings = page.getByRole('dialog',{name:'新建 superAgent'});
   await createSettings.getByLabel('显示名称').fill('研发协调');
   await createSettings.getByText('独立提示词',{exact:true}).click();
@@ -1520,5 +1530,13 @@ test('deletes a platform web agent from the sidebar without deleting its neighbo
     const ids = (await (await page.request.get(path)).json()).tabs.map((tab:{id:string})=>tab.id);
     expect(ids).toContain(kept);
     expect(ids).not.toContain(id);
+    // The UI closes before background history cleanup. Keep the fixture engine up
+    // until the server has verified the empty child list and deleted the session.
+    const Database = createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
+    const db = new Database(join(process.cwd(), '.test-data/e2e/agentmanager.db'),{readonly:true});
+    try {
+      const session = db.prepare('SELECT 1 FROM sessions WHERE id=?');
+      await expect.poll(()=>session.get(session_id)).toBeUndefined();
+    } finally { db.close(); }
   } finally { await engine.close(); }
 });

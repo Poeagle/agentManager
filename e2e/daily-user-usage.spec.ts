@@ -447,12 +447,19 @@ test('Claude wallet follows the bound session in Projects and Channels', async (
   await checkWallet(page.getByRole('region',{name:'Wallet Bot 渠道工作区'}),'channels');
 });
 
-async function reportProject(page: import('@playwright/test').Page, tab:string) {
+async function reportProject(page: import('@playwright/test').Page, tab:string, isolated=false) {
   const auth = await (await page.request.get('/api/auth/status')).json();
   const login = await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
     data:{username:'e2e-admin',password:'test-password'},
   });
   expect(login.ok()).toBe(true);
+  if (isolated) {
+    // Account-wide totals must not include unassigned usage from earlier specs.
+    const credentials = {username:tab,password:'test-password'};
+    expect((await page.request.post('/api/users',{data:{...credentials,role:'admin'}})).ok()).toBe(true);
+    await page.request.post('/api/auth/logout');
+    expect((await page.request.post('/api/auth/login',{data:credentials})).ok()).toBe(true);
+  }
   const {user} = await (await page.request.get('/api/auth/status')).json();
   const path = join(process.cwd(), '.test-data/e2e/'+tab);
   mkdirSync(path, {recursive:true});
@@ -473,7 +480,7 @@ async function reportProject(page: import('@playwright/test').Page, tab:string) 
 }
 
 test('verified superAgent usage drills down by channel without double counting',async({page},info)=>{
-  const owner=await reportProject(page,'super-report-tab');
+  const owner=await reportProject(page,'super-report-tab',true);
   const db=new Database(join(process.cwd(),'.test-data/e2e/agentmanager.db'));
   try {
     registerStatisticsCodec(db);

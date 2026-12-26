@@ -23,7 +23,7 @@ test('project descriptions have a separate column and long values stay inside de
     const outer=cell.getBoundingClientRect(),inner=child.getBoundingClientRect();return inner.left>=outer.left&&inner.right<=outer.right+1;
    })),descriptionHeight:cells[2].firstElementChild!.getBoundingClientRect().height};
   });
-  expect(layout.contained).toBe(true);expect(layout.widths[1]).toBeCloseTo(190,0);expect(layout.widths[2]).toBeCloseTo(144,0);expect(layout.widths[4]).toBeGreaterThanOrEqual(224);expect(layout.widths[5]).toBeCloseTo(164,0);expect(layout.widths[6]).toBeCloseTo(128,0);expect(layout.widths[7]).toBeGreaterThanOrEqual(135);expect(layout.descriptionHeight).toBeLessThanOrEqual(36);
+  expect(layout.contained).toBe(true);expect(layout.widths[1]).toBeCloseTo(166,0);expect(layout.widths[2]).toBeCloseTo(120,0);expect(layout.widths[3]).toBeCloseTo(120,0);expect(layout.widths[4]).toBeGreaterThanOrEqual(224);expect(layout.widths[5]).toBeCloseTo(164,0);expect(layout.widths[6]).toBeCloseTo(128,0);expect(layout.widths[7]).toBeGreaterThanOrEqual(135);expect(layout.descriptionHeight).toBeLessThanOrEqual(36);
   const nameButton=row.getByRole('button',{name,exact:true});await expect(nameButton).toBeVisible();
   expect(await nameButton.locator('span').evaluate(node=>node.scrollWidth<=node.clientWidth&&getComputedStyle(node).textOverflow!=='ellipsis')).toBe(true);
   await row.getByRole('button',{name:`打开项目 ${name}`,exact:true}).scrollIntoViewIfNeeded();await expect(row.getByRole('button',{name:`打开项目 ${name}`,exact:true})).toBeVisible();

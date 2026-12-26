@@ -241,6 +241,8 @@ test('conversation controls share the project toolbar and rich content remains n
   await page.screenshot({path:testInfo.outputPath('spotlight-390.png')});
   await page.setViewportSize(previous);
   await global.getByRole('button',{name:'对话',exact:true}).click();
+  // An incomplete all-category scan starts a fresh search when narrowed.
+  await expect(global.getByRole('button',{name:/问题 4：分析第/})).toHaveAttribute('aria-current','true');
   await input.press('ArrowDown');
   await input.press('ArrowDown');
   await expect(global.getByRole('button',{name:/问题 2/})).toHaveAttribute('aria-current','true');
