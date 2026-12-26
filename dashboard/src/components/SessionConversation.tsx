@@ -23,6 +23,7 @@ import {
   type ConversationRetry,
 } from "./ConversationRetryStatus";
 import { ConversationPromptEnhancer } from "./ConversationPromptEnhancer";
+import {NoticeBell} from './NoticeSettings';
 import { SessionScheduledTasks } from './SessionScheduledTasks';
 import { ConversationSendButton } from "./ConversationSendButton";
 import { ConversationComposerEditor } from "./ConversationComposerEditor";
@@ -2925,6 +2926,8 @@ export function SessionConversation({
               {readingActions}
               <SessionScheduledTasks session={session} projectPath={projectPath}
                 canManage={canWrite} onNavigate={navigate} />
+              {session.project_id&&session.created_by_user_id===userId&&canWrite&&!session.parent_session_id&&
+                <NoticeBell key={session.id} id={session.id} project={session.project_id}/>}
             </> : readingActions}
             context={active && canRead && (!notificationView || contextEntries.length > 0) &&
               <div className="conversation-session-info">

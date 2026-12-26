@@ -1391,3 +1391,83 @@ describe('persistent channel workspace', () => {
       report:{status,error,content:'',delivered_content:null}})]);
   });
 });
+
+describe('agent notification delivery',()=>{
+  function setup(){
+    createProject();
+    const channel=boundChannel();
+    const chats=['one','two'].map(chat=>incoming(channel,chat,'hi').conversation_id);
+    const recipients=chats.map(id=>'chat:'+id);
+    const save=(body:object,credentials=cookie)=>app.inject({method:'PUT',url:endpoint+'/project-notifications',headers:{cookie:credentials},payload:{project_id:'p-channel',...body}});
+    const agent={scope:'agents',session_ids:['s-channel']};
+    return {save,channel,chats,recipients,agent};
+  }
+  it('separates private targets from defaults, rejects foreign sessions atomically and revokes queued notices',async()=>{
+    const {save,recipients,agent}=setup();
+    const db=getDb();
+    const defaults={scope:'project',recipient_ids:recipients};
+    expect((await save(defaults)).statusCode).toBe(200);
+    expect((await save({...agent,mode:'off'},otherCookie)).statusCode).toBe(403);
+    expect((await save({...agent,session_ids:['s-channel','missing'],mode:'off'})).statusCode).toBe(403);
+    expect(db.prepare('SELECT * FROM platform_ai_notice_preferences').all()).toHaveLength(0);
+    expect((await save({...agent,mode:'custom',recipient_ids:[recipients[0]]})).statusCode).toBe(200);
+    const {programProjectNotices}=await import('../src/services/platform-ai/project-notifications.js');
+    const send=(run:string)=>programProjectNotices(userId,'p-channel','s-channel',run,'answer');
+    expect(send('one')).toBe(1);
+    expect((await save({...defaults,recipient_ids:[recipients[1]]})).statusCode).toBe(200);
+    expect(send('two')).toBe(1);
+    const settings=(await app.inject({url:endpoint+'/project-notifications?scope=owned&agents=true',headers:{cookie}})).json();
+    expect(settings.rules).toMatchObject([{recipient_id:recipients[1]}]);
+    expect(settings.agents).toMatchObject([{mode:'custom',recipient_ids:[recipients[0]]}]);
+    const item=db.prepare('SELECT dedupe_key,conversation_id FROM platform_ai_outbox WHERE schedule_run_id=?').get('one') as any;
+    expect((await save({...agent,mode:'off'})).statusCode).toBe(200);
+    expect(()=>authorizeProjectNotice(item.dedupe_key,item.conversation_id)).toThrow();
+    expect(send('three')).toBe(0);
+    expect((await save({...agent,mode:'inherit'})).statusCode).toBe(200);
+    expect(send('four')).toBe(1);
+    db.prepare("UPDATE users SET role='member' WHERE id=?").run(userId);
+    saveFeatureLimits('user_id',userId,{channel_notifications:'read'});
+    expect((await save(defaults)).statusCode).toBe(403);
+  });
+  it.each([
+    ['claude','always','send'],['codex','always','send'],['codex','custom','hold'],['claude','smart','send']
+  ])('routes a confirmed %s final once with %s and a %s decision',async (agent,policy,decision)=>{
+    const {save,channel,recipients}=setup();
+    expect((await save({scope:'project',recipient_ids:recipients})).statusCode).toBe(200);
+    const {rememberInputSource}=await import('../src/services/conversation-input-links.js');
+    const {ScheduledOutcomes}=await import('../src/services/scheduled-outcomes.js');
+    const db=getDb();
+    db.prepare("UPDATE sessions SET cli_type=?,claude_session_id='native' WHERE id='s-channel'").run(agent);
+    const notification=JSON.stringify({site:'never',channel:policy,...(policy==='custom'?{condition:'仅异常'}:{}),content:'result',recipient_ids:[recipients[1]]});
+    db.prepare(`INSERT INTO scheduled_tasks(id,user_id,project_id,name,prompt,schedule_kind,schedule_value,timezone,target_type,target_session_id,notification)
+      VALUES('task',?,'p-channel','日报','test','daily','10:00','UTC','existing','s-channel',?)`).run(userId,notification);
+    db.prepare("INSERT INTO scheduled_task_runs(id,task_id,trigger,scheduled_for,status,session_id,notice_policy) VALUES('run','task','manual','now','queued','s-channel',?)").run(notification);
+    rememberInputSource('s-channel','client',{kind:'scheduled',label:'日报'},'run');
+    const observer=new ScheduledOutcomes();
+    const input={role:'user' as const,client_id:'client',id:'i',turn_id:'t',text:'test',timestamp:null,input_source:{kind:'scheduled' as const,label:'日报'}};
+    const final={role:'assistant' as const,id:'f',turn_id:'t',text:'今天完成验收',timestamp:null,phase:'final' as const};
+    const notices=()=>db.prepare("SELECT status,content FROM platform_ai_outbox WHERE schedule_run_id='run'").all();
+    observer.observe('s-channel','native',[input,{...final,streaming:true}],true);
+    expect(notices()).toEqual([]);
+    const deliver=vi.fn(async(_chat:string,body:string)=>body);
+    setBotTransport(channel.id,{status:{state:'connected',message:'',updated_at:''},deliver});
+    try{
+      observer.observe('s-channel','native',[final],true);
+      new ScheduledOutcomes().observe('s-channel','native',[input,final],true);
+      expect(notices()).toMatchObject([{status:'pending',content:expect.stringContaining(final.text)}]);
+      if(policy!=='always'){
+        db.prepare(`UPDATE platform_ai_outbox SET reply_context=json_set(reply_context,'$.manager_report',json(?)) WHERE schedule_run_id='run'`)
+          .run(JSON.stringify({action:decision,content:decision==='hold'?'':'简报'}));
+      }
+      worker.tick();await worker.drain();
+      if(decision==='hold'){
+        expect(deliver).not.toHaveBeenCalled();
+        expect(notices()).toMatchObject([{status:'cancelled'}]);
+        return;
+      }
+      expect(deliver.mock.calls[0]?.[1]).toContain(final.text);
+      expect(deliver.mock.calls.map(call=>call[0])).toEqual(['two']);
+      expect(notices()).toMatchObject([{status:'sent'}]);
+    }finally{setBotTransport(channel.id)}
+  });
+});

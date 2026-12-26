@@ -73,29 +73,6 @@ export function ProgramEditor({
         <ScriptEditor config={config} change={change} projectId={projectId} root={root} />
       )}
       <div>
-        <label>
-          站内通知
-          <select
-            value={config.notify ?? 'never'}
-            onChange={(e) => set({ notify: e.target.value as ScheduledProgram['notify'] })}
-          >
-            <option value="never">关闭</option>
-            <option value="alerts">异常及恢复</option>
-            <option value="always">每次通知</option>
-          </select>
-        </label>
-        {config.notify && config.notify !== 'never' && (
-          <label>
-            渠道同步
-            <select
-              value={config.channel_notify ? 'yes' : 'no'}
-              onChange={(e) => set({ channel_notify: e.target.value === 'yes' })}
-            >
-              <option value="no">关闭</option>
-              <option value="yes">发送摘要给已订阅完成通知的渠道</option>
-            </select>
-          </label>
-        )}
         {config.runtime !== 'workflow' && (
           <label>
             交给 AI 分析

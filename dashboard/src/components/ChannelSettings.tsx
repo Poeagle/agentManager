@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown } from 'lucide-react';
-import { channelTabsKey, platformAiApi, type ChannelTab, type ChannelTabConversation, type ProjectNotificationSettings } from '../lib/platform-ai';
+import { channelTabsKey, platformAiApi, type ChatOverride,type ChannelTab, type ChannelTabConversation, type ProjectNotificationSettings } from '../lib/platform-ai';
 import { ChannelConnections, ChannelUserBinding } from './ChannelConnections';
 import { channelAddLabel, type ChannelDirectory, type ChannelDirectoryId } from '../lib/channel-directories';
 import { Dialog } from './Dialog';
@@ -129,6 +129,7 @@ function ChannelProfileForm({tab, chat, userId, busy, onBusyChange, onSaved}: {
   const settings = useQuery({queryKey:[...notificationSettingsKey, userId], queryFn:platformAiApi.projectNotifications});
   const [name, setName] = useState('');
   const [prompt, setPrompt] = useState(tab?.prompt ?? '');
+  const [changes,setChanges]=useState<ChatOverride[]>([]);
   const [projectSelection, setProjectSelection] = useState<Set<string>>();
   const [error, setError] = useState('');
   const channelId = tab?.channel_id ?? null;
@@ -150,7 +151,7 @@ function ChannelProfileForm({tab, chat, userId, busy, onBusyChange, onSaved}: {
       const {id} = await platformAiApi.saveChannelTab({
         ...(!tab ? {name:name.trim()} : {}),
         ...(!channelId ? {prompt} : {}),
-        ...(projectSelection && canSelectProjects ? {projects:{recipient_id:recipient?.id, project_ids:[...selected]}} : {}),
+        ...(projectSelection && canSelectProjects ? {projects:{recipient_id:recipient?.id, project_ids:[...selected],...(changes.length?{overrides:changes}:{})}} : {}),
       }, tab?.id);
       onSaved(id, chat?.id);
       void client.invalidateQueries({queryKey:channelTabsKey});
@@ -175,7 +176,9 @@ function ChannelProfileForm({tab, chat, userId, busy, onBusyChange, onSaved}: {
         {tab?.enabled ? '请先添加通知订阅。' : '启用机器人后可绑定项目。'}
       </p>}
       {canSelectProjects && <ChannelProjectPicker key={recipient?.id} projects={settings.data?.projects ?? []}
-        selected={selected} paused={pausedProjects} onChange={setProjectSelection} />}
+        settings={settings.data} recipient={recipient?.id} changes={changes} override={change=>{
+          setProjectSelection(new Set(selected));setChanges([...changes.filter(c=>c.session_id!==change.session_id),change])
+        }} selected={selected} paused={pausedProjects} onChange={setProjectSelection} />}
     </fieldset>
     {!channelId && <details>
       <summary className="cursor-pointer text-sm">独立提示词</summary>
@@ -189,7 +192,8 @@ function ChannelProfileForm({tab, chat, userId, busy, onBusyChange, onSaved}: {
   </form>;
 }
 
-function ChannelProjectPicker({projects, selected, paused, onChange}: {
+function ChannelProjectPicker({projects, selected, paused, onChange,settings,recipient,changes,override}: {
+  settings?:ProjectNotificationSettings;recipient?:string;changes:ChatOverride[];override:(change:ChatOverride)=>void;
   projects: ProjectNotificationSettings['projects'];
   selected: Set<string>;
   paused: Set<string>;
@@ -199,6 +203,7 @@ function ChannelProjectPicker({projects, selected, paused, onChange}: {
   const picker = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const id = useId();
+  const [expanded,setExpanded]=useState<string>();
   const checked = projects.filter(project => selected.has(project.id));
   const names = checked.map(project => project.name);
   useEffect(() => {
@@ -227,7 +232,11 @@ function ChannelProjectPicker({projects, selected, paused, onChange}: {
       <ChevronDown size={14} aria-hidden="true" className={open ? 'shrink-0 rotate-180' : 'shrink-0'} />
     </button>
     <div id={id} hidden={!open} className="mt-1 max-h-44 overflow-y-auto rounded-md border p-1" style={style}>
-      {open && projects.map(project => <label key={project.id}
+      {open && projects.map(project => {
+        const agents=settings?.agents?.filter(a=>a.project_id===project.id)??[];
+        const matches=(id:string)=>id===recipient||[...settings?.rules??[],...settings?.custom_rules??[]].some(r=>r.project_id===project.id&&r.recipient_id===id&&recipient==='chat:'+r.conversation_id);
+        const active=(a:typeof agents[number])=>changes.find(c=>c.session_id===a.id)?.selected??(a.mode==='inherit'?selected.has(project.id)&&!paused.has(project.id):a.mode==='custom'&&a.recipient_ids.some(matches));
+        return <div key={project.id}><div className="flex items-center justify-between"><label
         className="flex min-w-0 items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-[var(--bg-tertiary)]">
         <input type="checkbox" className="shrink-0" checked={selected.has(project.id)} onChange={event => {
           const next = new Set(selected);
@@ -237,7 +246,12 @@ function ChannelProjectPicker({projects, selected, paused, onChange}: {
         }} />
         <span className="truncate" title={project.name}>{project.name}</span>
         {paused.has(project.id) && <small className="shrink-0" style={muted}>已暂停</small>}
-      </label>)}
+      </label>{!!agents.length&&recipient&&<button type="button" className="flex shrink-0 items-center gap-1 p-1 text-xs" style={muted} aria-expanded={expanded===project.id} aria-label={project.name+' 的 agent'} onClick={()=>setExpanded(expanded===project.id?undefined:project.id)}>
+        {agents.filter(active).length}/{agents.length}<ChevronDown size={12}/></button>}</div>
+        {expanded===project.id&&agents.map(a=><label key={a.id} className="flex items-center gap-2 rounded py-1 pr-2 pl-7 text-xs hover:bg-[var(--bg-tertiary)]">
+          <input type="checkbox" checked={active(a)} onChange={e=>override({project_id:project.id,session_id:a.id,selected:e.target.checked})}/>
+          <span className="truncate">{a.name}</span><small className="ml-auto shrink-0" style={muted}>{changes.some(c=>c.session_id===a.id)?'已修改':a.mode==='inherit'?'继承':a.mode==='off'?'关闭':'自定义'}</small>
+        </label>)}</div>})}
     </div>
   </div>;
 }

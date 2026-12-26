@@ -47,8 +47,8 @@ describe('project workspace navigation', () => {
       .mockResolvedValueOnce({session:moved})
       .mockRejectedValueOnce(new TypeError('offline'));
     try {
-      render(<MoveAgentsDialog move={{source:'p1',target:'target',items:['A','B','C'].map(id=>({id,label:id,native:id}))}}
-        projects={[{id:'target',name:'目标',path:'/work'} as Project]} onFinish={finish} onClose={()=>{}}/>);
+      render(<QueryClientProvider client={new QueryClient()}><MoveAgentsDialog move={{source:'p1',target:'target',items:['A','B','C'].map(id=>({id,label:id,native:id}))}}
+        projects={[{id:'target',name:'目标',path:'/work'} as Project]} onFinish={finish} onClose={()=>{}}/></QueryClientProvider>);
       await userEvent.click(screen.getByText('确认移动'));
       expect(await screen.findByRole('alert')).toHaveTextContent('A · 任务正在运行');
       expect(screen.getByRole('alert')).toHaveTextContent('C · 结果待确认');

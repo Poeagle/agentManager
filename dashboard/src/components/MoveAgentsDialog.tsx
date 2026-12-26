@@ -1,3 +1,4 @@
+import {useNotices,effectiveTargets} from './NoticeSettings';
 import { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { api, ApiError, type Project, type Session } from '../lib/api';
@@ -11,12 +12,15 @@ export type AgentMove = {
   items: {id:string; label:string; native:string | null}[];
 };
 
-export function MoveAgentsDialog({move,projects,onClose,onFinish}:{
+export function MoveAgentsDialog({move,projects,onClose,onFinish,onNotices}:{
+  onNotices?:()=>void;
   move:AgentMove;
   projects:Project[];
   onClose:()=>void;
   onFinish:(last:Session|undefined,target:string)=>Promise<void>;
 }) {
+  const settings=useNotices();
+  const [action,setAction]=useState(move.target||move.items.length===1||!onNotices?'move':'choose');
   const [target,setTarget] = useState(move.target ?? '');
   const [progress,setProgress] = useState<number>();
   const [report,setReport] = useState<{count:number;messages:string[]}>();
@@ -50,6 +54,12 @@ export function MoveAgentsDialog({move,projects,onClose,onFinish}:{
     if (!messages.length) onClose();
     else setReport({count,messages});
   }
+  if(action==='choose')return <Dialog title={'已选择 '+total+' 个 agent'} width={312} onClose={onClose}>
+    <div className="grid gap-1 text-sm">
+      <button className="rounded p-2 text-left hover:bg-[var(--bg-secondary)]" type="button" onClick={()=>setAction('move')}>移动到项目</button>
+      <button className="rounded p-2 text-left hover:bg-[var(--bg-secondary)]" type="button" onClick={onNotices}>批量设置通知</button>
+    </div>
+  </Dialog>;
   return <Dialog title={`移动到项目 · ${total} 个 agent`} busy={busy} onClose={onClose} width={440}>
     <form className="project-open-form space-y-3" onSubmit={event=>{event.preventDefault();if(!report)void submit();}}>
       {report ? <>
@@ -72,6 +82,8 @@ export function MoveAgentsDialog({move,projects,onClose,onFinish}:{
         {destination && <p className="text-xs break-all">{destination.path}</p>}
         <p className="text-xs leading-5" style={{color:'var(--text-secondary)'}}>
           保留对话历史、附件和产物，简要压缩后在目标目录继续，使用目标项目的记忆和 Skills。原项目文件留在原处。
+          继承项目的 agent 将改用目标项目渠道，独立设置仅保留有效授权。
+          {destination&&<span className="block">目标项目默认通知 · {settings.data?effectiveTargets(settings.data,target).map(t=>t.name).join('、')||'未设置':'待核对'}</span>}
           {total>1 && '逐个移动，跳过无法移动的 agent。'}
         </p>
       </>}

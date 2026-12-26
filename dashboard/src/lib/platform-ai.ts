@@ -24,7 +24,11 @@ export interface AiNotificationTarget {id: string; channel_id: string; user_id: 
 export interface ProjectNotificationRule {
   id: string; project_id: string; recipient_id: string; conversation_id: string; enabled: number; on_complete: number; on_input: number;
 }
+export type AgentNotice={id:string;project_id:string;name:string;mode:'inherit'|'custom'|'off';policy:'smart'|'alerts'|'always';recipient_ids:string[]};
+export type ChatOverride={session_id:string;project_id:string;selected:boolean};
 export interface ProjectNotificationSettings {
+  agents?:AgentNotice[];
+  custom_rules?:ProjectNotificationRule[];
   projects: Array<{id: string; name: string}>;
   recipients: Array<{id: string; name: string; channel_id: string; chat_id: string; external_user_id: string}>;
   rules: ProjectNotificationRule[];
@@ -43,7 +47,8 @@ const json = (method: string, value: unknown) => ({ method, body: JSON.stringify
 const base = '/platform-ai';
 export const platformAiApi = {
   status: () => fetchJSON<{enabled: boolean}>(`${base}/status`),
-  projectNotifications: () => fetchJSON<ProjectNotificationSettings>(`${base}/project-notifications?scope=owned`),
+  projectNotifications: () => fetchJSON<ProjectNotificationSettings>(`${base}/project-notifications?scope=owned&agents=true`),
+  setNotification:(value:{project_id:string;recipient_ids:string[];scope:'agents'|'project';session_ids?:string[];mode?:AgentNotice['mode'];policy?:AgentNotice['policy']})=>fetchJSON<{ok:true}>(`${base}/project-notifications`,json('PUT',value)),
   agents: () => fetchJSON<{agents: WorkAgent[]}>(`${base}/agents`),
   config: () => fetchJSON<{config: PlatformAiConfig}>(`${base}/config`),
   saveConfig: (value: Partial<PlatformAiConfig> & {api_key?: string; clear_api_key?: boolean}) => fetchJSON<{config: PlatformAiConfig}>(`${base}/config`, json('PUT', value)),
@@ -54,7 +59,7 @@ export const platformAiApi = {
   saveChannelTab: (value: {
     channel_id?: string | null; name?: string; prompt?: string;
     conversation?: {id: string; title: string};
-    projects?: {recipient_id?: string; project_ids: string[]};
+    projects?: {recipient_id?: string; project_ids: string[];overrides?:ChatOverride[]};
   }, id?: string) => fetchJSON<{id: string}>(
     `${base}/channel-tabs${id ? '/' + encodeURIComponent(id) : ''}`, json(id ? 'PUT' : 'POST', value)),
   deleteConversation: (id: string) =>

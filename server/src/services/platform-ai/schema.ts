@@ -155,6 +155,20 @@ export function migratePlatformAi(db: Database.Database): void {
   if (watchColumns.length && !watchColumns.some(column => column.name === 'rechecks')) {
     db.exec('ALTER TABLE platform_ai_project_notification_watches ADD COLUMN rechecks INTEGER NOT NULL DEFAULT 0');
   }
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('platform_ai_project_notifications') WHERE name='is_default'").get())
+    db.exec('ALTER TABLE platform_ai_project_notifications ADD COLUMN is_default INTEGER NOT NULL DEFAULT 1');
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS platform_ai_notice_preferences (
+      session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+      mode TEXT NOT NULL, policy TEXT NOT NULL, since_ms INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS platform_ai_notice_targets (
+      session_id TEXT NOT NULL REFERENCES platform_ai_notice_preferences(session_id) ON DELETE CASCADE,
+      rule_id TEXT NOT NULL REFERENCES platform_ai_project_notifications(id) ON DELETE CASCADE,
+      PRIMARY KEY(session_id,rule_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_notice_targets_rule ON platform_ai_notice_targets(rule_id);
+  `);
   const outboxColumns = db.prepare('PRAGMA table_info(platform_ai_outbox)').all() as Array<{name: string}>;
   if (!outboxColumns.some(column => column.name === 'destination_channel_id')) {
     db.exec('ALTER TABLE platform_ai_outbox ADD COLUMN destination_channel_id TEXT REFERENCES platform_ai_channels(id) ON DELETE SET NULL');

@@ -937,3 +937,17 @@ it('discovers and checks a schedule in the sending agent without creating a run'
   expect([denied.statusCode,denied.json().result?.status_code]).toContain(403);
   expect(getDb().prepare('SELECT id FROM scheduled_tasks').all()).toEqual([]);
 });
+
+it('discovers agent channel preferences, applies the signed-in selection and rejects a new restriction', async () => {
+  const endpoint_id = 'PUT /api/platform-ai/project-notifications';
+  const headers = {authorization:'Bearer '+memberToken};
+  const catalog = await app.inject({url:'/api/agent-docs/apis',query:{q:'标签页通知设置'},headers});
+  expect(catalog.json().endpoints.map((e:{endpoint_id:string})=>e.endpoint_id)).toContain(endpoint_id);
+  const body = {scope:'agents',project_id:'fixture',session_ids:['tab'],mode:'off'};
+  const saved = await invocation({endpoint_id,request_id:'preferences-save',body});
+  expect(saved.json()).toMatchObject({result:{status:'responded',data:{ok:true}}});
+  saveFeatureLimits('user_id',member.id,{channel_notifications:'read'});
+  const denied = await invocation({endpoint_id,request_id:'preferences-denied',body:{...body,mode:'inherit'}});
+  expect(denied.statusCode).toBe(404); // Restricted endpoints are hidden by the agent catalog.
+  expect(getDb().prepare("SELECT mode FROM platform_ai_notice_preferences WHERE session_id='tab'").get()).toEqual({mode:'off'});
+});

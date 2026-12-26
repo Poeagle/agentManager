@@ -236,7 +236,8 @@ export function executeWorkflow(
           };
           if (!failed && /^[\s]*[{\[]/.test(text)) {
             try {
-              JSON.parse(text);
+              const payload = JSON.parse(text);
+              result.notify = payload?.notify === true;
               result.content = [{ type: 'code', language: 'json', text }];
               result.summary = 'AI 已返回 JSON';
             } catch {

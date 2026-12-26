@@ -48,3 +48,5 @@ python3 scripts/platform_api.py operation -- "$request_id"
 ```
 
 `write-scheduled-task` 复用 MCP 的 create、update 或 run 参数。核对 result.status 和运行 ID。
+
+[定时任务渠道通知与接收范围](notices.md)

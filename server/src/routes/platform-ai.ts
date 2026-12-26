@@ -20,13 +20,13 @@ import { detectWorkAgents } from '../services/platform-ai/agents.js';
 import { publicMessageColumns, subscribeConversation, type LiveEvent } from '../services/platform-ai/live.js';
 import { MAX_IMAGES, MAX_IMAGE_BYTES, messageAttachments, ownedImage } from '../services/platform-ai/attachments.js';
 import { canReadChannelConversation, nativeChannelConversation, notificationChannelId, channelTabId, channelTabs, saveChannelTab } from '../services/platform-ai/channel-tabs.js';
-import { projectNotificationSettings, replaceChannelProjects, saveProjectNotification } from '../services/platform-ai/project-notifications.js';
+import { noticeSelection,setNoticeSelection,chatOverrides,updateChatAgents,removeDefault,projectNotificationSettings, replaceChannelProjects, saveProjectNotification } from '../services/platform-ai/project-notifications.js';
 
 const idSchema = z.string().min(1).max(256);
 const channelTabInput = z.object({
   channel_id: idSchema.nullable().optional(), name: z.string().optional(), prompt: z.string().optional(),
   conversation: z.object({id:idSchema, title:z.string().trim().min(1).max(100)}).strict().optional(),
-  projects: z.object({recipient_id: z.string().min(1).max(300).optional(), project_ids: z.array(idSchema).max(1000)}).strict().optional(),
+  projects: z.object({recipient_id: z.string().min(1).max(300).optional(), overrides:chatOverrides.optional(),project_ids: z.array(idSchema).max(1000)}).strict().optional(),
 }).strict();
 const callbackRate = new Map<string, { start: number; count: number }>();
 
@@ -44,11 +44,18 @@ function saveChannelWorkspace(userId: string, body: unknown, tabId?: string) {
       db.prepare('UPDATE platform_ai_conversations SET title=? WHERE id=?').run(conversation.title, chat.id);
     }
     if (projects) replaceChannelProjects(userId, id, projects.recipient_id, projects.project_ids);
+    if(projects?.overrides?.length)updateChatAgents(userId,id.startsWith('channel:')?projects.recipient_id!:'manager:'+id,projects.overrides);
     return {id};
   })();
 }
 
 function refreshChannelAccess(channelId: string, externalUserId?: string) {
+  // A future binding must not reactivate a previous user's subscriptions.
+  if (externalUserId) getDb().prepare(`DELETE FROM platform_ai_project_notifications
+    WHERE conversation_id IN (SELECT c.id FROM platform_ai_conversations c
+      WHERE c.channel_id=? AND c.external_user_id=? AND NOT EXISTS (
+        SELECT 1 FROM platform_ai_bindings b WHERE b.channel_id=c.channel_id
+          AND b.external_user_id=c.external_user_id AND b.user_id=c.user_id))`).run(channelId,externalUserId);
   const rows = getDb().prepare(`SELECT session_id FROM platform_ai_conversations
     WHERE channel_id=? AND session_id IS NOT NULL AND (? IS NULL OR external_user_id=?)`)
     .all(channelId,externalUserId ?? null,externalUserId ?? null) as {session_id:string}[];
@@ -114,8 +121,13 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
   });
   app.get('/platform-ai/project-notifications', async (req, reply) => {
     if (!requirePermission(req, reply, 'agent_api')) return;
-    const {scope} = z.object({scope: z.enum(['accessible', 'owned']).optional()}).parse(req.query);
-    return projectNotificationSettings(req.user!.id, scope);
+    const {scope,agents} = z.object({agents:z.enum(['true','false']).optional(),scope: z.enum(['accessible', 'owned']).optional()}).parse(req.query);
+    return projectNotificationSettings(req.user!.id, scope,agents==='true');
+  });
+  app.put('/platform-ai/project-notifications',async(req,reply)=>{
+    if(!requirePermission(req,reply,'agent_api','write'))return;
+    setNoticeSelection(req.user!.id,noticeSelection.parse(req.body));
+    return {ok:true};
   });
   app.post('/platform-ai/project-notifications', async (req, reply) => {
     if (!requirePermission(req, reply, 'agent_api', 'write')) return;
@@ -127,7 +139,7 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
   });
   app.delete<{Params: {id: string}}>('/platform-ai/project-notifications/:id', async (req, reply) => {
     if (!requirePermission(req, reply, 'agent_api', 'write')) return;
-    const removed = getDb().prepare('DELETE FROM platform_ai_project_notifications WHERE id=? AND user_id=?').run(req.params.id, req.user!.id);
+    const removed = removeDefault(req.user!.id,req.params.id);
     if (!removed.changes) return reply.code(404).send({error: '通知规则不存在'});
     return {ok: true};
   });

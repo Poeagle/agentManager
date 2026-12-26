@@ -1,3 +1,4 @@
+import {finishNotices} from './scheduled-notices.js';
 import {executeWorkflow} from './program-workflow.js';
 import {executeProgram,programRoot,programSchema,restartReason,shutdownPrograms,type Execution} from './program-execution.js';
 import {notifyProgram,recordProgram,startProgramCard} from './program-results.js';
@@ -40,6 +41,7 @@ export type ScheduledNewMode = 'session' | 'terminal';
 export type ScheduledInactivePolicy = 'resume' | 'fail';
 
 export interface ScheduledTaskRow {
+  notification?:string|null;
   program?: string | null;
   id: string;
   user_id: string;
@@ -520,7 +522,7 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string, w
       const submit=async()=>{
         assertCurrentTarget(clientId);
         watch?.(context,clientId);
-        const channelReceipt = task.project_id === null ? recordChannelSubmission(expected, clientId, task.prompt) : undefined;
+        const channelReceipt = task.project_id === null && !task.notification && !watch ? recordChannelSubmission(expected, clientId, task.prompt) : undefined;
         try {
           const result = await (adapter.input.supportsFollowUp
             ? adapter.input.submit(context,prompt,clientId,undefined,{afterCurrentTurn:true})
@@ -628,6 +630,23 @@ function resumeKey(task: ScheduledTaskRow) {
   return createHash('sha256').update(task.program!).digest('hex');
 }
 
+// Render only the final visible result. Never attach stderr, stage inputs,
+// snapshot bytes or execution credentials to a channel notice.
+function programNoticeBody(execution: Execution) {
+  const parts = new Set([execution.failure, execution.summary].filter(Boolean));
+  let remaining = 12_000;
+  for (const entry of execution.content) {
+    if (remaining <= 0 || !entry || typeof entry !== 'object') break;
+    const text = 'text' in entry && typeof entry.text === 'string' ? entry.text :
+      'name' in entry && typeof entry.name === 'string' ? entry.name : JSON.stringify(entry);
+    const body = text.trim().slice(0, remaining);
+    if (body.startsWith(execution.summary)) parts.delete(execution.summary);
+    parts.add(body);
+    remaining -= body.length;
+  }
+  return [...parts].join('\n').slice(0, 12_000);
+}
+
 async function runProgramTask(task: ScheduledTaskRow, runId: string, resumedAt?: number): Promise<ScheduledRunResult> {
   const config = programSchema.parse(JSON.parse(task.program!));
   const db = getDb(),
@@ -683,6 +702,10 @@ async function runProgramTask(task: ScheduledTaskRow, runId: string, resumedAt?:
   if (!db.prepare('SELECT 1 FROM scheduled_tasks WHERE id=?').get(task.id)) return result;
   const { alert, recovery } = db.transaction(() => {
     const projection = recordProgram(task, runId, execution);
+    if(task.notification&&!execution.cancelled&&!execution.interrupted){
+      const body=programNoticeBody(execution);
+      finishNotices(runId,sessionId,body,projection.alert,!!execution.failure,execution.notify,projection.recovery);
+    }
     const successes = task.successful_runs + Number(status === 'success');
     const failures = status === 'success' ? 0 : task.consecutive_failures + Number(status === 'failed');
     const now = new Date().toISOString();
@@ -706,7 +729,7 @@ async function runProgramTask(task: ScheduledTaskRow, runId: string, resumedAt?:
   })();
   // A rejected or ambiguous analysis submission must never retry the program or change its outcome.
   if (!execution.cancelled && !execution.interrupted) {
-    if (config.notify && config.notify !== 'never') {
+    if (!task.notification && config.notify && config.notify !== 'never') {
       try {
         programRoot(task.user_id, task);
         const channel = await notifyProgram(task, runId, config, execution, alert, recovery);
@@ -765,9 +788,9 @@ export async function runScheduledTask(
 
   const runId = nanoid(12);
   getDb().prepare(`
-    INSERT INTO scheduled_task_runs (id, task_id, trigger, scheduled_for, status, started_at)
-    VALUES (?, ?, ?, ?, 'running', ?)
-  `).run(runId, taskId, trigger, scheduledFor, new Date(Date.now()).toISOString());
+    INSERT INTO scheduled_task_runs (id, task_id, trigger, scheduled_for, status, started_at,notice_policy)
+    VALUES (?, ?, ?, ?, 'running', ?,?)
+  `).run(runId, taskId, trigger, scheduledFor, new Date(Date.now()).toISOString(),task.notification??null);
   inFlight.add(taskId);
 
   try {
@@ -864,6 +887,7 @@ export async function runScheduledTask(
           consecutive_failures = ?, updated_at = datetime('now')
         WHERE id = ?
       `).run(new Date(Date.now()).toISOString(), message, consecutiveFailures, taskId);
+      if(task.notification&&task.target_session_id)finishNotices(runId,task.target_session_id,message,true,true);
       if (stopReason) stopTask(taskId, stopReason);
     })();
     return { runId, status: 'failed', sessionId: null, error: message };

@@ -31,7 +31,8 @@ import type {Notification} from '../notifications.js';
 import {hasScheduledConversationInput} from '../conversation-input-links.js';
 import {sessionPresenter} from '../session-labels.js';
 import type {AgentTextMessage} from '../prompt-context.js';
-import {authorizeProjectNotice,ProjectNotifications,completionNotice,isScheduledProjectError,resolveCompletionNotice,type CompletionNotice} from './project-notifications.js';
+import {verifyScheduledNotice} from '../scheduled-notices.js';
+import {effectiveSubscription,authorizeProjectNotice,ProjectNotifications,completionNotice,isScheduledProjectError,resolveCompletionNotice,type CompletionNotice} from './project-notifications.js';
 
 import {notificationReplyTarget,prepareReplyNotification,dispatchQuotedReply,quotedReplyOperationId} from './quoted-replies.js';
 import {prepareOutboundImages,readOutboundImage,assertOutboundImageAccess,type OutboundImage} from './outbound-images.js';
@@ -646,7 +647,7 @@ export class PlatformAiWorker {
       // A subscribed project uses native result/question/error events directly.
       // Do not let the task observer classify progress into extra notices.
       const subscribed=getDb().prepare(`SELECT 1 FROM platform_ai_project_notifications r JOIN sessions s ON s.project_id=r.project_id
-        WHERE r.enabled=1 AND r.user_id=? AND s.id=? AND s.created_by_user_id=r.user_id LIMIT 1`).get(task.user_id,task.session_id);
+        WHERE r.enabled=1 AND ${effectiveSubscription} AND r.user_id=? AND s.id=? AND s.created_by_user_id=r.user_id LIMIT 1`).get(task.user_id,task.session_id);
       if(subscribed)return;
       // Display remains a local signal for process/permission failures. Only
       // public agent messages go to the model, never terminal tool output.
@@ -721,6 +722,7 @@ export class PlatformAiWorker {
       const conversation = getConversation(item.conversation_id);
       if (!conversation) throw new ChannelError('通知对话不存在',404,true);
       this.assertConversation(conversation);
+      if(item.dedupe_key.startsWith('scheduled-result:'))verifyScheduledNotice(item.schedule_run_id,item.dedupe_key.split(':')[1],undefined,conversation.id);
       const projectRecipient = item.dedupe_key.startsWith('project-notice:') ? authorizeProjectNotice(item.dedupe_key, conversation.id) : undefined;
       const task = /^(task|observation-error):/.test(item.dedupe_key) ? getDb().prepare('SELECT session_id FROM platform_ai_tasks WHERE id=?')
         .get(item.dedupe_key.split(':')[1]) as {session_id: string} | undefined : undefined;
@@ -812,7 +814,8 @@ export class PlatformAiWorker {
         destination=this.deliveryDestination(item);
       }
       const programSummary=isProjectNotice&&projectEvent==='program';
-      const evaluatesReport = !programSummary && !metadata.outbound_image && (isProjectNotice || isHandoffNotice || !!task) && nativeChannelConversation(destination.conversation);
+      const evaluatesReport = !metadata.direct && !programSummary && !metadata.outbound_image && (metadata.scheduled_notice || isProjectNotice || isHandoffNotice || !!task) && nativeChannelConversation(destination.conversation);
+      if(metadata.scheduled_notice&&!metadata.direct&&!evaluatesReport)throw new ChannelError('接收会话无法执行通知评估',422,true);
       let resultReadOnWeb = false;
       const skipNotice=()=>{
         if(isProjectNotice && completionBindingChanged(completion)){cancel('结果所属对话已变更');return true;}
@@ -846,7 +849,8 @@ export class PlatformAiWorker {
         if (skipNotice()) return;
         if (report.action === 'hold') {
           if (metadata.manager_report_error) throw new ChannelError(metadata.manager_report_error, 422, true);
-          cancel('superAgent 已保留在网页');
+          if(metadata.scheduled_notice&&!['smart','custom'].includes(metadata.scheduled_notice.channel))throw new ChannelError('摘要未生成',422,true);
+          cancel(metadata.scheduled_notice?.channel==='custom'?'未满足通知条件':'superAgent 已保留在网页');
           return;
         }
         if (isHandoffResult && report.close_tab && sourceSession) closeResults = [{id:reference, source_tab_id:sourceSession.id}];
@@ -856,7 +860,9 @@ export class PlatformAiWorker {
         }
         const label = sourceSession ? sessionPresenter(destination.conversation.user_id)(sourceSession) : null;
         const location = [label?.project_name, label?.tab_name].filter(Boolean).join(' | ');
-        reportedBody = report.content === item.content || !location ? report.content : formatTaskNotification(location, report.content);
+        if(metadata.scheduled_notice){
+          if(metadata.scheduled_notice.content==='summary')reportedBody=metadata.scheduled_notice.status+'\n'+report.content;
+        }else reportedBody = report.content === item.content || !location ? report.content : formatTaskNotification(location, report.content);
       }
       let deliveredContent: string | null = evaluatesReport && !destination.channel ? reportedBody : null;
       image=metadata.outbound_image as OutboundImage|undefined;
@@ -899,7 +905,7 @@ export class PlatformAiWorker {
         await transport.sendImage(destination.projectRecipient?.chat_id||destination.conversation.external_chat_id,image.media_id);
       }else if(destination.channel){
         let body=reportedBody;
-        if(!programSummary&&destination.channel.kind==='wecom_bot'){
+        if(!metadata.scheduled_notice&&!programSummary&&destination.channel.kind==='wecom_bot'){
           body=await prepareOutboundImages({...item,content:body},destination.conversation.user_id,destination.projectPath);
           destination=this.deliveryDestination(item);
         }
@@ -926,7 +932,7 @@ export class PlatformAiWorker {
       getDb().prepare(`UPDATE platform_ai_outbox SET status='sent',error=NULL,lease_until=0,
         reply_context=json_patch(reply_context, json_object(
           'wecom_sent_at', CASE WHEN json_extract(reply_context,'$.wecom_quote_text') IS NOT NULL THEN ? END,
-          'delivered_content', ?
+          'sent_at', datetime('now'), 'delivered_content', ?
         )) WHERE id=?`).run(Date.now(),deliveredContent,item.id);
       if (closeResults.length && destination.conversation.session_id) {
         // Delivery is already settled. A busy or unauthorized tab stays open.

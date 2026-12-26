@@ -1,3 +1,4 @@
+import {moveNoticeSelection} from './platform-ai/project-notifications.js';
 import { statSync } from 'node:fs';
 import { z } from 'zod';
 import { userCanAccessSession, userCanUseToolForProject } from '../auth.js';
@@ -60,6 +61,7 @@ export function finishProjectMove(id: string, move: ProjectMove) {
   const {source,target,userId,name} = move;
   const key = 'project:'+target;
   db.transaction(()=>{
+    moveNoticeSelection(id,userId,target);
     db.prepare('UPDATE session_tab_usage_sources SET project_id=? WHERE tab_id=? AND owner_id=? AND project_id=?')
       .run(target,id,userId,source);
     const row = db.prepare('SELECT value FROM user_ui_state WHERE user_id=? AND key=?').get(userId,key) as {value:string}|undefined;

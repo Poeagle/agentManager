@@ -562,6 +562,7 @@ export const api = {
       }),
   },
   scheduledTasks: {
+    retryDelivery:(task:string,id:string)=>fetchJSON<{ok:true}>(`/scheduled-tasks/${task}/deliveries/${id}/retry`,{method:'POST'}),
     check:(draft: ScheduledTaskInput)=>fetchJSON<{checks:string[];times:string[]}>('/scheduled-tasks/check',{
       method:'POST',body:JSON.stringify(draft),
     }),
@@ -1119,7 +1120,14 @@ export interface ProgramMessage {
   status:ScheduledTaskRun['status'];analysis?:string;result:ProgramResult;
 }
 
+export type ScheduleNotice={
+  site:'never'|'alerts'|'always';
+  channel:'never'|'always'|'alerts'|'custom'|'smart'|'signal';
+  content:'result'|'summary'|'status';
+  condition?:string;recipient_ids?:string[];
+};
 export interface ScheduledTaskInput {
+  notification?:ScheduleNotice|null;
   program?:ScheduledProgram|null;
   project_id: string | null;
   name: string;
@@ -1172,6 +1180,8 @@ export interface ScheduledTask extends Omit<ScheduledTaskInput, 'enabled'> {
 }
 
 export interface ScheduledTaskRun {
+  notice_reason?:string|null;
+  delivery_details?:Array<{id:string;name:string|null;status:string;error:string|null;sent_at:string|null}>;
   execution?:{state:'unconfirmed'|'running'|'retrying'|'completed'|'failed';client_id:string;native_id?:string;turn_id?:string;message_id?:string;input_id?:string};
   deliveries?:string[];
   observation?:string|null;

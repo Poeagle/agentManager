@@ -26,7 +26,7 @@
 
 在网页保存连接后通过 `GET /api/platform-ai/channels` 传 `query: {"channel_id":"<id>"}` 核对当前管理范围内的连接及绑定。网页通过 `POST /api/platform-ai/bindings` 提交 `{channel_id, external_user_id, user_id}` 保存身份。选择最近消息来源时同时传该发送者的 `senders[].last_chat_id` 为 `chat_id`，创建或复用对应群聊或私聊。来源变化时返回 409，请刷新后重新选择。个人渠道的 `user_id` 取当前用户。`conversation_id` 只返回给会话归属用户。旧客户端可显式传 `open_conversation:true` 开启私聊，与 `chat_id` 互斥。群通知订阅用 `POST /api/platform-ai/notification-targets` 提交 `{channel_id,user_id}`。Bot Secret 仅由有相应管理权限的网页登录用户按需查看。
 
-QQ 机器人在 QQ 后台和平台使用相同的接入方式。在网页的机器人设置中配置。创建表单通过 `POST /api/platform-ai/channels?create_tab=true` 保存，已有渠道设置通过 `PUT /api/platform-ai/channels/:id` 更新，传 `{name, kind:"qq", enabled, config:{app_id, transport:"websocket"}, secrets:{app_secret}}`。更新时省略凭据可保留原值。WebSocket 主动连接 QQ，不需要公网回调。已有未指定 transport 的配置按 Webhook 读取，显式指定 `transport:"webhook"` 时使用返回的 `callback_path` 配置 QQ 公网 HTTPS 回调。网页的「测试连接」通过 `POST /api/platform-ai/channels/:id/test` 检查在线认证，「重新连接」通过 `POST /api/platform-ai/channels/:id/reconnect` 重启连接。测试不会额外启动一个连接。先在 QQ 发一条文字再按返回的 `senders` 绑定 OpenID。
+QQ 机器人接入方式须与 QQ 后台一致。网页用 `POST /api/platform-ai/channels?create_tab=true` 创建，`PUT /api/platform-ai/channels/:id` 更新 `{name,kind:"qq",enabled,config:{app_id,transport:"websocket"},secrets:{app_secret}}`，更新可省略凭据。WebSocket 主动连接，Webhook 用返回的 `callback_path` 配置 HTTPS 回调。测试认证与重连分别用 `POST /api/platform-ai/channels/:id/test`、`POST /api/platform-ai/channels/:id/reconnect`。先在 QQ 发文字再按 `senders` 绑定 OpenID。
 
 QQ WebSocket 和签名 Webhook 都支持单聊及已有群 @ 消息的语音附件转写。有效的 `asr_refer_text` 按附件顺序追加到正文。企微智能机器人只读取长连接单聊直接语音的 `voice.content`。缺少有效转写或合计超过 24000 字符时平台记录 `messages[].status=failed`，原因见 `messages[].error`，并在原聊天提示改发文字或重发。回调 `POST /api/platform-ai/callbacks/:id` 由渠道服务验签调用，Agent 通过已有会话接口核对结果。
 
@@ -55,3 +55,5 @@ superAgent 缺少领域数据时直接委派给目标项目。用 `agents.send` 
 目标项目返回 `409` 且带 `submission:"rejected"` 和 `send_guard` 时按 `send_guard.required_action` 识别目标会话的规则。`POST /api/sessions/:id/input-check` 可复核同一输入。命中 `brief` 时网页的「简要压缩」会用 `GET /api/sessions/:id/conversation/brief` 准备历史，再通过 `POST /api/sessions/:id/new-conversation` 传 `brief:true` 在同一 agent 接续，新会话有自己的原生 ID。Codex 启动可以复用对应 Engine 已读取的模型目录，目录刷新在后台执行。模型未在快照中确认可用时，平台会向对应 Engine 核验。新开触发 Codex 自动换号时用回执 `account_handoff.native_id` 和 `account_handoff.environment_id` 核对后续接收。需要保留原生 ID 时具备写权限的管理员会话所有者可在支持的空闲会话用 `POST /api/sessions/:id/compact`，带 `expected_native_id` 请求原生压缩。等压缩完成后重新检查；规则仍命中时报告规则和待处理状态。缺少 `send_guard` 的 `409` 按回执错误核对绑定、重复输入或队列状态。
 
 `202` 的 `queued` 或 `submitted` 是平台提交回执。用 `GET /api/sessions/:id/conversation` 核对返回的 `native_id` 以及相同 `client_id` 的用户消息，记录可用的 `turn_id`。要求原会话接收时原生 ID 必须与预期相同。结果未知时沿用原标识查回执，避免重复投递。
+
+[按项目、agent 或定时任务设置通知](notices.md)

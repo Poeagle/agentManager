@@ -1,6 +1,7 @@
 import {localScheduleTime, scheduleInstant} from '../../../server/src/shared/schedule';
 import {outcomeText,scheduleDescription} from '../lib/scheduled-tasks';
 import { ScheduleTiming, scheduleValue, timingError, timingFromTask, type Timing } from './ScheduleTiming';
+import {ScheduleNotices,initialNotice,DeliveryDetails} from './ScheduleNotices';
 import {ProgramEditor} from './ProgramEditor';
 import {ProgramHistory} from './ProgramResults';
 import type {ScheduledProgram} from '../lib/api';
@@ -223,6 +224,8 @@ export function ScheduledTaskEditor({
   const savedWorkflow = useRef<ScheduledProgram | undefined>(undefined);
   const savedProgram = useRef<ScheduledProgram | undefined>(undefined);
   const promptButton = useRef<HTMLButtonElement>(null);
+  const [notice,setNotice]=useState(()=>initialNotice(source));
+  const [noticeEdited,setNoticeEdited]=useState(false);
   const [program,setProgram]=useState<ScheduledProgram|undefined>(source?.program??undefined);
   const executionProjects = useQuery({
     queryKey: ['projects'], queryFn: api.projects.list, enabled: channelTarget && !!program && !projects,
@@ -242,7 +245,7 @@ export function ScheduledTaskEditor({
     program && (usesAgent ? program.steps ? '含 AI 阶段' : program.analyze==='always'?'每次 AI 分析':'按条件调用 AI' : '不调用 AI'),
     editor.targetType==='new'?'每次新建 agent':boundSession?'当前 agent':tabNames.get(editor.targetSessionId),
     editor.stopConditions.some(c=>c.type==='success_count') && '成功计数上限 '+editor.stopConditions.find(c=>c.type==='success_count')?.value,
-    program && (program.channel_notify && program.notify && program.notify!=='never'?'同步订阅渠道':'不向渠道同步'),
+    notice.channel!=='never'?'渠道通知已开启':null,
   ].filter(Boolean).join(' · ');
   const [activeStage,selectStage]=useState(0);
   const selectedTargetSession = boundSession ?? sessions.find(session => session.id === editor.targetSessionId);
@@ -296,7 +299,7 @@ export function ScheduledTaskEditor({
     setEditor({...editor, timezone, stopConditions});
   }
   const [checked,setChecked] = useState('');
-  useEffect(()=>setChecked(''),[editor,program,projectId]);
+  useEffect(()=>setChecked(''),[editor,program,projectId,notice]);
   const saveMutation = useMutation({
     mutationFn: async (check: boolean) => {
       setChecked('');
@@ -336,7 +339,10 @@ export function ScheduledTaskEditor({
         if(!stage.name.trim() || !(stage.runtime==='ai'?stage.prompt:stage.script||stage.source)?.trim())
           throw new MissingStageError(i,'请补全第 '+(i+1)+' 阶段的名称和'+(stage.runtime==='ai'?'提示词':'程序'));
       }
+      if(notice.channel==='custom'&&!notice.condition?.trim())throw new Error('请填写通知条件');
+      if(notice.recipient_ids&&!notice.recipient_ids.length)throw new Error('请至少选择一个接收会话');
       const settings = {
+        ...((noticeEdited||source?.notification||!source&&channelTarget&&!program)&&{notification:notice}),
         name: editor.name.trim(),
         ...(program?{program}:{}),
         prompt: usesAgent&&!program?.steps?editor.prompt:'',
@@ -648,6 +654,9 @@ export function ScheduledTaskEditor({
               </div>
             </div>
 
+            <ScheduleNotices project={executionId} agent={!channelTarget&&editor.targetType==='existing'?editor.targetSessionId:undefined}
+              program={!!program} value={notice} change={value=>{setNotice(value);setNoticeEdited(true)}}
+              legacyChat={!!source&&channelTarget&&!program&&!source.notification&&!noticeEdited}/>
           </section>
           </div>
           <div className="mt-3" role={program?.steps?'tabpanel':undefined} id={program?.steps?`${formId}-workflow`:undefined} aria-labelledby={program?.steps?`${formId}-workflow-tab`:undefined} hidden={tab !== (program?.steps?'workflow':'settings')}>
@@ -760,15 +769,17 @@ export function ScheduleHistory({
   tabNames?: ReadonlyMap<string, string>;
 }) {
   if (task.program) return <ProgramHistory taskId={task.id} name={task.name} manage={manage} />;
-  return <DispatchHistory task={task} sessions={sessions} tabNames={tabNames} />;
+  return <DispatchHistory manage={manage} task={task} sessions={sessions} tabNames={tabNames} />;
 }
 
 function DispatchHistory({
+  manage,
   task: selectedTask,
   sessions,
   tabNames,
 }: {
   task: ScheduledTask;
+  manage:boolean;
   sessions: readonly Session[];
   tabNames: ReadonlyMap<string, string>;
 }) {
@@ -859,7 +870,7 @@ function DispatchHistory({
                   'agent'
                 : '—'}
             </td>
-            <td className="break-words leading-relaxed">{scheduledRunDetails(run)}
+            <td className="break-words leading-relaxed">{scheduledRunDetails(run)}<DeliveryDetails run={run} manage={manage}/>
               <details><summary className="cursor-pointer">运行信息</summary>
                 <div>运行 ID · {run.id}</div>
                 {run.execution?.turn_id && <div>轮次 · {run.execution.turn_id}</div>}

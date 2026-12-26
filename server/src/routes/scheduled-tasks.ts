@@ -1,3 +1,7 @@
+import {scheduleNotification,type ScheduleNotification} from '../shared/schedule-notification.js';
+import {validateNotice} from '../services/scheduled-notices.js';
+import {deniedFeature,featureLimits} from '../services/feature-permissions.js';
+import {userHasPermission} from '../services/rbac.js';
 import {executionProject,programRoot,programSchema,validateProgram,stopProgram,type Program} from '../services/program-execution.js';
 import {programFeed} from '../services/program-results.js';
 import {canExecuteSchedule,scheduleBusy} from '../services/scheduled-task-runner.js';
@@ -19,6 +23,7 @@ import {isSessionRecordDeleting} from '../services/session-manager.js';
 import {isSessionTabHidden} from '../services/session-tabs.js';
 
 interface ScheduledTaskInput {
+  notification?:ScheduleNotification|null;
   program?: Program|null;
   project_id: string | null;
   name: string;
@@ -69,6 +74,7 @@ function validateRawInput(raw: unknown): string | null {
   for (const key of ['enabled', 'stop_on_target_unavailable']) {
     if (value[key] !== undefined && typeof value[key] !== 'boolean') return `${key} 必须是布尔值`;
   }
+  if(value.notification!=null&&!scheduleNotification.safeParse(value.notification).success)return '通知设置无效，请检查通知策略、判断条件和接收范围';
   if(value.program!=null&&!programSchema.safeParse(value.program).success)return '程序参数无效，请检查语言、路径、参数及超时时间';
   const pref = value.new_model_preference;
   if (pref !== undefined && pref !== null) {
@@ -99,7 +105,7 @@ function perRunProgram(program: Program): Program {
 }
 
 export function taskResponse(task: ScheduledTaskRow | undefined) {
-  return task && { ...task, program:task.program?perRunProgram(JSON.parse(task.program)):null, stop_reason: dispatchReason(task.stop_reason),
+  return task && { ...task, notification:task.notification?JSON.parse(task.notification):null,program:task.program?perRunProgram(JSON.parse(task.program)):null, stop_reason: dispatchReason(task.stop_reason),
     last_error: dispatchReason(task.last_error), waiting_reason: dispatchReason(task.waiting_reason), daily_pause_reason: dispatchReason(task.daily_pause_reason),
     new_model_preference: task.new_model_preference ? JSON.parse(task.new_model_preference) : null,
     start_conditions: parseTaskConditions(task.start_conditions), daily_stop_conditions: parseTaskConditions(task.daily_stop_conditions) };
@@ -145,6 +151,7 @@ function validateTarget(userId: string, input: ScheduledTaskInput): string | nul
 
 function normalizeInput(raw: Partial<ScheduledTaskInput>, base?: ScheduledTaskRow): ScheduledTaskInput {
   return {
+    notification:raw.notification!==undefined?raw.notification:base?.notification?JSON.parse(base.notification):null,
     program:raw.program!==undefined?(raw.program?perRunProgram(raw.program):null):base?.program?perRunProgram(JSON.parse(base.program)):null,
     project_id: raw.project_id !== undefined ? raw.project_id : base?.project_id ?? null,
     name: raw.name ?? base?.name ?? '',
@@ -202,6 +209,8 @@ function validateInput(userId: string, input: ScheduledTaskInput): string | null
   }
   const targetError = validateTarget(userId, input);
   if (targetError) return targetError;
+  const noticeError=validateNotice(userId,input);
+  if(noticeError)return noticeError;
   if (flattenTaskConditions(input.daily_stop_conditions ?? null).some((condition) => condition.type === 'quota_below') && (input.program||!targetSupportsQuota(input))) return '所选 Agent 不支持额度条件';
   if (input.stop_at != null) {
     const stopAt = Date.parse(input.stop_at);
@@ -367,6 +376,8 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
           `SELECT r.*,p.name,p.finished,p.analysis,
         json_extract(p.result,'$.level') business_level,
         (SELECT json_group_array(o.status) FROM platform_ai_outbox o WHERE o.schedule_run_id=r.id) deliveries,
+        (SELECT json_group_array(json_object('id',o.id,'name',json_extract(o.reply_context,'$.recipient_name'),'status',o.status,
+          'error',o.error,'sent_at',json_extract(o.reply_context,'$.sent_at'))) FROM platform_ai_outbox o WHERE o.schedule_run_id=r.id) delivery_details,
         (SELECT a.status FROM platform_ai_schedule_receipts x JOIN platform_ai_tasks a ON a.id=x.task_id WHERE x.run_id=r.id) observation,
         CASE WHEN @id IS NULL THEN json_extract(p.result,'$.summary') END summary,
         CASE WHEN @id IS NOT NULL THEN p.result END result,
@@ -376,10 +387,11 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
         WHERE r.task_id=@task AND (@id IS NULL OR r.id=@id)
         ORDER BY r.started_at DESC,r.rowid DESC LIMIT 50 OFFSET @offset`,
         )
-        .all({ id, task: task.id, offset }) as Array<{ error: string | null; result: string | null; execution:string|null; deliveries:string }>;
+        .all({ id, task: task.id, offset }) as Array<{ error: string | null; result: string | null; execution:string|null; deliveries:string;delivery_details:string;notice_policy:string|null }>;
       return {
-        runs: runs.map((run) => ({
+        runs: runs.map(({notice_policy,...run}) => ({
           ...run,
+          delivery_details:JSON.parse(run.delivery_details),
           execution: run.execution ? JSON.parse(run.execution) : undefined,
           deliveries: JSON.parse(run.deliveries),
           result: run.result ? JSON.parse(run.result) : undefined,
@@ -388,6 +400,20 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
       };
     },
   );
+
+  app.post<{Params:{id:string;delivery:string}}>('/scheduled-tasks/:id/deliveries/:delivery/retry',async(req,reply)=>{
+    const user=req.user!.id;
+    if(!userHasPermission(user,'agent_api','write')||deniedFeature(featureLimits(user),['channel_notifications','platform_ai'],'write'))
+      return reply.code(403).send({error:'无权重试通知'});
+    const updated=getDb().prepare(`UPDATE platform_ai_outbox SET status='pending',attempts=0,error=NULL,available_at=0
+      WHERE id=? AND status='failed' AND json_extract(reply_context,'$.qq_part_started') IS NULL
+      AND (dedupe_key LIKE 'project-notice:%' OR dedupe_key LIKE 'scheduled-result:%')
+      AND schedule_run_id IN (SELECT r.id FROM scheduled_task_runs r JOIN scheduled_tasks t ON t.id=r.task_id WHERE t.id=? AND t.user_id=?)`)
+      .run(req.params.delivery,req.params.id,user);
+    if(!updated.changes)return reply.code(409).send({error:'记录不可重试或投递结果待确认'});
+    scheduledTasksChanged(user);
+    return {ok:true};
+  });
 
   app.post<{ Body: ScheduledTaskInput }>('/scheduled-tasks/check', async (req,reply) => {
     const invalid = validateRawInput(req.body);
@@ -443,8 +469,8 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
         id, user_id, project_id, name, prompt, schedule_kind, schedule_value, timezone,
         target_type, target_session_id, new_mode, new_cli_type, new_environment_id, new_model_preference,
         inactive_policy, stop_at, daily_stop_time, daily_stop_at, daily_start_time, daily_end_time, start_conditions, daily_stop_conditions, condition_unmet_policy, max_successful_runs, quota_remaining_below,
-        max_consecutive_failures, stop_on_target_unavailable, enabled, next_run_at, program, missed_policy
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        max_consecutive_failures, stop_on_target_unavailable, enabled, next_run_at, program, missed_policy,notification
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
       req.user!.id,
@@ -474,7 +500,7 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
       input.max_consecutive_failures ?? null,
       input.target_type === 'existing' && input.stop_on_target_unavailable ? 1 : 0,
       input.enabled ? 1 : 0,
-      nextRun, input.program?JSON.stringify(input.program):null, input.missed_policy,
+      nextRun, input.program?JSON.stringify(input.program):null, input.missed_policy,input.notification?JSON.stringify(input.notification):null,
     );
     scheduledTasksChanged(req.user!.id);
     return { ok: true, task: taskResponse(taskForUser(id, req.user!.id)) };
@@ -490,7 +516,7 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
       return reply.code(403).send({error:'API Key 不能为程序委托用户身份'});
     if (!!current.program!==!!input.program || current.program&&(executionProject(current)!==executionProject(input)||current.project_id!==input.project_id||current.target_session_id!==input.target_session_id))
       return reply.code(400).send({error:'如需更改执行方式或程序结果归属，请新建任务'});
-    const pausing = (current.project_id === null || !!current.program) && req.body.enabled === false && Object.keys(req.body).length === 1;
+    const pausing = req.body.enabled === false && Object.keys(req.body).length === 1;
     if(current.program&&!pausing&&scheduleBusy(current.id))return reply.code(409).send({error:'程序正在执行，请先停止或等待结束'});
     const error = pausing ? null : validateInput(req.user!.id, input);
     if (error) return reply.status(400).send({ error });
@@ -519,7 +545,7 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
     const restartingStoppedTask = !!input.enabled && !current.enabled && !!current.stopped_at;
     getDb().prepare(`
       UPDATE scheduled_tasks SET
-        missed_policy = ?, program = ?, project_id = ?, name = ?, prompt = ?, schedule_kind = ?, schedule_value = ?, timezone = ?,
+        notification=?,missed_policy = ?, program = ?, project_id = ?, name = ?, prompt = ?, schedule_kind = ?, schedule_value = ?, timezone = ?,
         target_type = ?, target_session_id = ?, new_mode = ?, new_cli_type = ?, new_environment_id = ?, new_model_preference = ?,
         inactive_policy = ?, stop_at = ?, daily_stop_time = ?, daily_stop_at = ?, daily_start_time = ?, daily_end_time = ?,
         start_conditions = ?, daily_stop_conditions = ?, condition_unmet_policy = ?,
@@ -530,7 +556,7 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
         updated_at = datetime('now')
       WHERE id = ? AND user_id = ?
     `).run(
-      input.missed_policy, input.program?JSON.stringify(input.program):null, input.project_id,
+      input.notification?JSON.stringify(input.notification):null,input.missed_policy, input.program?JSON.stringify(input.program):null, input.project_id,
       input.name.trim(),
       input.prompt,
       input.schedule_kind,

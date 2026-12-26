@@ -282,6 +282,7 @@ const report = z.object({
   summary: z.string().max(1000).optional(),
   level: z.enum(['info', 'success', 'warning', 'error']).optional(),
   content: z.array(block).max(40).optional(),
+  notify:z.boolean().optional(),
   trigger_agent: z.boolean().optional(),
   data: z.unknown().optional(),
 });
@@ -348,6 +349,7 @@ export function parseOutput(stdout: string, root: string, cwd: string, credentia
       summary: '程序返回 ' + entries.length + ' 个字段',
       level: 'info',
       files,
+      notify:parsed.success&&parsed.data.notify===true,
       trigger_agent: parsed.success && parsed.data.trigger_agent === true,
       content:
         entries.length <= 100
@@ -399,6 +401,7 @@ export function parseOutput(stdout: string, root: string, cwd: string, credentia
     level: incomplete ? 'warning' : result.level || 'info',
     content,
     files,
+    notify:result.notify,
     trigger_agent: result.trigger_agent,
   };
 }
@@ -443,6 +446,7 @@ export interface Execution {
   level: string;
   content: unknown[];
   files: Snapshot[];
+  notify?:boolean;
   trigger_agent?: boolean;
   stdout: string;
   stderr: string;

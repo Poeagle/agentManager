@@ -13,6 +13,7 @@ import { workspaceTools, workspaceToolFor, type WorkspaceTool } from './lib/work
 import { droppedFiles, isFileDrag, type FileUploadRequest } from './lib/file-upload';
 import { featureAllowed, hasPermission, usePermissions } from './lib/permissions';
 import type { PlatformSection } from './components/PlatformCenter';
+import {NoticeSettings} from './components/NoticeSettings';
 import { MoveAgentsDialog, type AgentMove } from './components/MoveAgentsDialog';
 import { ConfirmModal } from './components/ConfirmModal';
 import { CloseTabModal } from './components/CloseTabModal';
@@ -223,6 +224,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const [projectOrder, setProjectOrder] = useState<string[]>(() => normalizeOrder(savedState?.projectOrder));
   const initialAppStateRef = useRef({ activeTab: activeTabState, projectTabs: projectTabsState, projectOrder, lastProjectId });
   const [draggingAgents,setDraggingAgents] = useState<AgentMove|null>(null);
+  const [noticeScope,setNoticeScope]=useState<{project:string;ids?:string[]}>();
   const [agentMove,setAgentMove] = useState<AgentMove|null>(null);
   const dragAgents = useCallback((move:AgentMove|null)=>{
     setDraggingAgents(move);
@@ -943,6 +945,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                         setProjectTabDropTargetId(null);
                       }}
                       className="workspace-tab workspace-project-row group"
+                      onContextMenu={project?.owner_id===authUser.id?event=>{event.preventDefault();setNoticeScope({project:tab.projectId})}:undefined}
                       data-active={isActive}
                       onDragOver={(event) => {
                         const source = draggingAgents?.source ?? draggingProjectTabId;
@@ -999,6 +1002,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                       ) : (
                         <button
                           onClick={() => activateFromNavigation(tab.projectId)}
+                          onKeyDown={event=>{if(event.key==='F10'&&event.shiftKey&&project?.owner_id===authUser.id){event.preventDefault();setNoticeScope({project:tab.projectId})}}}
                           aria-current={isActive ? 'page' : undefined}
                           onDoubleClick={() => beginTabRename(tab)}
                           className="workspace-tab-button"
@@ -1204,9 +1208,10 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
         {deleteChannelChat.error && <p role="alert" className="mt-2 text-xs text-[var(--error)]">{deleteChannelChat.error.message}</p>}
       </ConfirmModal>}
 
-      {agentMove && <MoveAgentsDialog move={agentMove} projects={projects} onClose={()=>setAgentMove(null)}
+      {noticeScope&&<NoticeSettings {...noticeScope} onClose={()=>setNoticeScope(undefined)}/>}
+      {agentMove && <MoveAgentsDialog onNotices={()=>{setNoticeScope({project:agentMove.source,ids:agentMove.items.map(a=>a.id)});setAgentMove(null)}} move={agentMove} projects={projects} onClose={()=>setAgentMove(null)}
         onFinish={async (last,target)=>{
-          const refresh = [['sessions'],['project-sessions',agentMove.source],WORKSPACE_STATE_QUERY_KEY];
+          const refresh = [['platform-ai-project-notifications'],['sessions'],['project-sessions',agentMove.source],WORKSPACE_STATE_QUERY_KEY];
           refresh.push(['project-sessions',target]);
           await Promise.all(refresh.map(queryKey=>queryClient.invalidateQueries({queryKey})));
           if (last?.project_id) {

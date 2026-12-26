@@ -90,3 +90,50 @@ test('edits a channel in a centered dialog and selects only owned projects', asy
   expect((await settings()).rules.filter((rule: {id:string}) => saved.some((prior: {id:string}) => prior.id === rule.id)))
     .toEqual([expect.objectContaining({project_id:projects[1].id})]);
 });
+
+test('sets project and agent delivery, then selects a schedule condition at both widths',async({page},info)=>{
+  const status=await(await page.request.get('/api/auth/status')).json();
+  const {user}=await(await page.request.post(status.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).json();
+  const root=join(process.cwd(),'.test-data/e2e'),path=join(root,'notice-settings');
+  mkdirSync(path,{recursive:true});
+  const {project}=await(await page.request.post('/api/projects',{data:{name:'值班项目',path}})).json();
+  const db=new (createRequire(import.meta.url)('../server/node_modules/better-sqlite3'))(join(root,'agentmanager.db'));
+  try{
+    db.prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES ('notice-agent',?,'发布日报','running','session','codex',?)").run(project.id,user.id);
+    db.prepare("INSERT INTO platform_ai_channels(id,name,kind,enabled) VALUES ('demo-notices','运维机器人','webhook',1)").run();
+    db.prepare("INSERT INTO platform_ai_bindings(id,channel_id,external_user_id,user_id) VALUES('demo-notice-binding','demo-notices','example',?)").run(user.id);
+    db.prepare("INSERT INTO platform_ai_conversations(id,user_id,channel_id,external_chat_id,external_user_id,title) VALUES ('demo-notice-chat',?,'demo-notices','dev','example','发布群')").run(user.id);
+  }finally{db.close()}
+  await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true'}}});
+  await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:'project-'+project.id}}});
+  await page.request.put('/api/user-state/'+encodeURIComponent('project:'+project.id),{data:{value:{terminalInstances:[{id:'notice-agent',label:'发布日报'}],activeTerminalId:'notice-agent',explorerInstances:[]}}});
+  await page.routeWebSocket('**/conversation/stream*',socket=>socket.send(JSON.stringify({type:'snapshot',messages:[],busy:false,stage:'idle'})));
+  await page.goto('/');
+  await page.locator('.workspace-project-row .workspace-tab-button').filter({hasText:'值班项目'}).first().click({button:'right'});
+  const dialog=page.getByRole('dialog');
+  await dialog.getByRole('checkbox',{name:/发布群/}).check();
+  await dialog.getByText('保存设置').click();
+  const bell=page.getByRole('button',{name:/^渠道通知 · /});
+  await expect(bell).toHaveAccessibleName(/继承项目.*发布群/);
+  await bell.click();
+  await dialog.getByText('自定义',{exact:true}).click();
+  await dialog.getByLabel('普通对话').selectOption('always');
+  await dialog.screenshot({path:info.outputPath('notice.png')});
+  await dialog.getByText('保存设置').click();
+  await expect(bell).toHaveAccessibleName(/自定义.*发布群/);
+  await page.reload();
+  await expect(bell).toHaveAccessibleName(/自定义.*发布群/);
+  await page.getByRole('button',{name:'定时任务',exact:true}).filter({visible:true}).last().click();
+  await dialog.getByText('新建定时任务',{exact:true}).click();
+  const controls=page.getByRole('group',{name:'通知设置'});
+  await controls.getByLabel('渠道通知').selectOption('custom');
+  await controls.getByLabel('通知条件').fill('仅故障时');
+  await controls.getByLabel('接收范围').selectOption('some');
+  await controls.getByRole('checkbox',{name:/发布群/}).check();
+  for(const width of [1440,390]){
+    await page.setViewportSize({width,height:850});
+    await controls.scrollIntoViewIfNeeded();
+    expect(await controls.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+    await page.screenshot({path:info.outputPath('policy-'+width+'.png')});
+  }
+});

@@ -1,3 +1,4 @@
+import {verifyScheduledNotice} from '../scheduled-notices.js';
 import {deniedFeature,featureLimits} from '../feature-permissions.js';
 import {canScheduleChannelSession} from '../agents/scheduling.js';
 import {agentForSession} from '../agents/index.js';
@@ -30,7 +31,7 @@ export interface NotificationRecipient {
 }
 export interface ProjectNotificationRule {
   id: string; user_id: string; project_id: string; recipient_id: string; conversation_id: string;
-  enabled: number; on_complete: number; on_input: number; since_ms: number;
+  is_default: number; enabled: number; on_complete: number; on_input: number; since_ms: number;
 }
 interface Watch extends ProjectNotificationRule { session_id: string; failures: number; rechecks: number }
 
@@ -69,7 +70,7 @@ export function notificationRecipients(userId: string): NotificationRecipient[] 
   ];
 }
 
-export function projectNotificationSettings(userId: string, scope: 'accessible' | 'owned' = 'accessible') {
+export function projectNotificationSettings(userId: string, scope: 'accessible' | 'owned' = 'accessible', includeAgents=false) {
   const allowed = userProjectIds(userId);
   const db = getDb();
   const projects = ((scope === 'owned'
@@ -81,7 +82,8 @@ export function projectNotificationSettings(userId: string, scope: 'accessible' 
     (SELECT w.error FROM platform_ai_project_notification_watches w WHERE w.rule_id=r.id AND w.error IS NOT NULL LIMIT 1) AS error
     FROM platform_ai_project_notifications r WHERE r.user_id=? ORDER BY r.rowid`).all(userId) as ProjectNotificationRule[])
     .filter(rule => projectIds.has(rule.project_id));
-  return {projects, recipients: notificationRecipients(userId), rules};
+  return {projects, recipients: notificationRecipients(userId), rules: rules.filter(r=>r.is_default),
+    ...(includeAgents && {agents: noticeAgents(userId,projectIds), custom_rules: rules.filter(r=>!r.is_default)})};
 }
 
 const ruleInput = z.object({
@@ -89,7 +91,7 @@ const ruleInput = z.object({
   enabled: z.boolean(), on_complete: z.boolean(), on_input: z.boolean(),
 }).strict().refine(value => value.on_complete || value.on_input, {message: '请至少选择一种通知事件'});
 
-export function saveProjectNotification(userId: string, value: unknown, id?: string): ProjectNotificationRule {
+export function saveProjectNotification(userId: string, value: unknown, id?: string, isDefault=true): ProjectNotificationRule {
   const input = ruleInput.parse(value);
   if (!userOwnsProject(userId, input.project_id)) throw new ChannelError('项目不存在或无访问权限', 404);
   const previous = id ? getDb().prepare('SELECT * FROM platform_ai_project_notifications WHERE id=? AND user_id=?').get(id, userId) as ProjectNotificationRule | undefined : undefined;
@@ -98,8 +100,11 @@ export function saveProjectNotification(userId: string, value: unknown, id?: str
   if (!recipient && (!previous || input.enabled || previous.recipient_id !== input.recipient_id || previous.project_id !== input.project_id)) {
     throw new ChannelError('请选择已启用且已绑定当前用户的通知渠道');
   }
-  const duplicate = getDb().prepare('SELECT id FROM platform_ai_project_notifications WHERE user_id=? AND project_id=? AND recipient_id=? AND id<>?')
+  const duplicate = getDb().prepare('SELECT id,is_default FROM platform_ai_project_notifications WHERE user_id=? AND project_id=? AND recipient_id=? AND id<>?')
     .get(userId, input.project_id, input.recipient_id, id || '');
+  if (duplicate && !id && isDefault && !(duplicate as ProjectNotificationRule).is_default) {
+    return saveProjectNotification(userId,input,(duplicate as ProjectNotificationRule).id);
+  }
   if (duplicate) throw new ChannelError('此项目已配置该通知渠道，请修改现有规则', 409);
   return getDb().transaction(() => {
     const ruleId = id || nanoid(16);
@@ -128,10 +133,12 @@ export function saveProjectNotification(userId: string, value: unknown, id?: str
       ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id,recipient_id=excluded.recipient_id,
       conversation_id=excluded.conversation_id,enabled=excluded.enabled,on_complete=excluded.on_complete,on_input=excluded.on_input,since_ms=excluded.since_ms`)
       .run(ruleId, userId, input.project_id, input.recipient_id, conversationId, Number(input.enabled), Number(input.on_complete), Number(input.on_input), since);
+    if(previous && changedDestination && dbHasTargets(ruleId)) throw new ChannelError('已有 agent 独立订阅，请先移除默认订阅再新增渠道',409);
+    getDb().prepare('UPDATE platform_ai_project_notifications SET is_default=? WHERE id=?').run(+isDefault,ruleId);
     if (changedDestination || (!previous?.enabled && input.enabled)) {
       getDb().prepare('DELETE FROM platform_ai_project_notification_watches WHERE rule_id=?').run(ruleId);
     }
-    if (input.enabled) getDb().prepare(`INSERT INTO platform_ai_project_notification_watches (rule_id,session_id,next_check_at)
+    if (input.enabled && isDefault) getDb().prepare(`INSERT INTO platform_ai_project_notification_watches (rule_id,session_id,next_check_at)
       SELECT ?,id,? FROM sessions WHERE project_id=? AND created_by_user_id=? AND status IN ('pending','launching','running','detached','released')
       ON CONFLICT(rule_id,session_id) DO UPDATE SET next_check_at=excluded.next_check_at`)
       .run(ruleId, Date.now(), input.project_id, userId);
@@ -151,9 +158,9 @@ export function replaceChannelProjects(userId: string, tabId: string, recipientI
     || (id?.startsWith('chat:') && rule.recipient_id.startsWith('binding:') && rule.conversation_id === id.slice(5)));
   const selected = new Set(projectIds);
   const existingProjects = new Set(existing.map(rule => rule.project_id));
-  const remove = getDb().prepare('DELETE FROM platform_ai_project_notifications WHERE id=? AND user_id=?');
+
   for (const rule of existing) {
-    if (!selected.has(rule.project_id)) remove.run(rule.id, userId);
+    if (!selected.has(rule.project_id)) removeDefault(userId,rule.id);
   }
   for (const projectId of selected) {
     if (!existingProjects.has(projectId)) saveProjectNotification(userId, {
@@ -165,13 +172,13 @@ export function replaceChannelProjects(userId: string, tabId: string, recipientI
 export function canNotifyProject(rule: ProjectNotificationRule, sessionId: string, programRun?: string): boolean {
   const user = findUserById(rule.user_id);
   const session = getSession(sessionId);
-  return !!(rule.enabled && user && !user.disabled && userHasPermission(user.id, 'agent_api') && session && !session.parent_session_id
+  return !!(rule.enabled && appliesTo(rule,sessionId) && user && !user.disabled && userHasPermission(user.id, 'agent_api') && session && !session.parent_session_id
     && session.created_by_user_id === rule.user_id
     && (session.project_id === rule.project_id || (session.project_id === null && programRun
       && canScheduleChannelSession(sessionId, user.id) && getDb().prepare(`
         SELECT 1 FROM program_results p JOIN scheduled_tasks t ON t.id=p.task_id
         WHERE p.run_id=? AND p.session_id=? AND t.user_id=? AND t.target_session_id=? AND t.project_id IS NULL
-          AND json_extract(t.program,'$.execution_project_id')=? AND json_extract(t.program,'$.channel_notify')=1
+          AND json_extract(t.program,'$.execution_project_id')=? AND (json_extract(t.program,'$.channel_notify')=1 OR t.notification IS NOT NULL)
       `).get(programRun, sessionId, user.id, sessionId, rule.project_id)))
     && userCanUseSessionTool(user.id, sessionId, agentForSession(session).descriptor.id, session.mode === 'terminal' ? 'terminal' : 'session'));
 }
@@ -180,9 +187,10 @@ export function canNotifyProject(rule: ProjectNotificationRule, sessionId: strin
 export function authorizeProjectNotice(key: string, conversationId: string) {
   const [,ruleId,sessionId,kind,since,source,runId] = key.split(':');
   const rule = getDb().prepare('SELECT * FROM platform_ai_project_notifications WHERE id=? AND conversation_id=?').get(ruleId, conversationId) as ProjectNotificationRule | undefined;
-  if (!rule || String(rule.since_ms) !== since || !canNotifyProject(rule, sessionId, source === 'program' ? runId : undefined) || !(kind === 'error' ? true : kind === 'complete' ? rule.on_complete : rule.on_input)) {
+  if (!rule || deniedFeature(featureLimits(rule.user_id),['channel_notifications','platform_ai'],'write') || String(rule.since_ms) !== since || !canNotifyProject(rule, sessionId, (source === 'program'||source==='scheduled') ? runId : undefined) || !(kind === 'error' ? true : kind === 'complete' ? rule.on_complete : rule.on_input)) {
     throw new ChannelError('项目通知已停用或会话访问权限已失效', 403, true);
   }
+  if(source==='scheduled')verifyScheduledNotice(runId,sessionId,rule.recipient_id);
   if(source==='program' && (deniedFeature(featureLimits(rule.user_id),['channel_notifications','platform_ai'],'write') ||
       !userCanUseToolForProject(rule.user_id,rule.project_id,'terminal')))throw new ChannelError('无权发送程序通知',403,true);
   const recipient = notificationRecipients(rule.user_id).find(item => item.id === rule.recipient_id);
@@ -197,7 +205,7 @@ export function authorizeProjectNotice(key: string, conversationId: string) {
   return {...recipient, chat_id: conversation.external_chat_id};
 }
 
-function enqueueProjectNotice(
+export function enqueueProjectNotice(
   rule: ProjectNotificationRule,
   session: NonNullable<ReturnType<typeof getSession>>,
   key: string,
@@ -206,6 +214,7 @@ function enqueueProjectNotice(
   turnKey: string | null,
   personalId?: number | null,
   completion?: CompletionNotice,
+  extra?:Record<string,unknown>,
 ) {
   const dedupe = `project-notice:${rule.id}:${session.id}:${kind}:${rule.since_ms}:${key}`;
   const recipient = authorizeProjectNotice(dedupe, rule.conversation_id);
@@ -229,10 +238,12 @@ function enqueueProjectNotice(
       recipient.group ? recipient.channel_id : null,
       JSON.stringify({
         notification_target: notificationReplyTarget(session.id, turnKey),
+        direct: (noticePreference(session.id)?.policy??'smart')!=='smart',
+        recipient_name:recipient.name, ...extra,
         ...(personalId ? { personal_notification_id: personalId } : {}),
         ...(completion ? { completion } : {}),
       }),
-      key.startsWith('program:') ? key.slice(8) : null,
+      key.startsWith('program:') ? key.slice(8) : key.startsWith('scheduled:')?key.slice(10):null,
     );
 }
 
@@ -336,7 +347,7 @@ export class ProjectNotifications {
     const now = Date.now();
     writeObservation(db => db.prepare(`INSERT INTO platform_ai_project_notification_watches (rule_id,session_id,next_check_at,rechecks)
       SELECT r.id,s.id,?,? FROM platform_ai_project_notifications r JOIN sessions s ON s.project_id=r.project_id AND s.created_by_user_id=r.user_id
-      WHERE r.enabled=1 AND s.id=?
+      WHERE r.enabled=1 AND ${effectiveSubscription} AND s.id=?
       ON CONFLICT(rule_id,session_id) DO UPDATE SET next_check_at=MIN(next_check_at,excluded.next_check_at),rechecks=MAX(rechecks,excluded.rechecks)
       WHERE failures=0`).run(now + 250, urgent ? 3 : 0, sessionId));
   }
@@ -347,7 +358,7 @@ export class ProjectNotifications {
     if (now - this.lastDiscovery >= 30000) {
       writeObservation(db => db.prepare(`INSERT OR IGNORE INTO platform_ai_project_notification_watches (rule_id,session_id,next_check_at)
         SELECT r.id,s.id,? FROM platform_ai_project_notifications r JOIN sessions s ON s.project_id=r.project_id AND s.created_by_user_id=r.user_id
-        WHERE r.enabled=1 AND (s.status IN ('pending','launching','running','detached','released')
+        WHERE r.enabled=1 AND ${effectiveSubscription} AND (s.status IN ('pending','launching','running','detached','released')
         OR (julianday(s.updated_at)-2440587.5)*86400000>=r.since_ms)`).run(now));
       this.lastDiscovery = now;
     }
@@ -383,6 +394,7 @@ export class ProjectNotifications {
       const rule = getDb().prepare('SELECT * FROM platform_ai_project_notifications WHERE id=?').get(watch.id) as ProjectNotificationRule | undefined;
       if (!rule || rule.conversation_id !== watch.conversation_id || rule.since_ms !== watch.since_ms || !canNotifyProject(rule, watch.session_id)) return;
       const session = getSession(watch.session_id)!;
+      if(kind==='complete' && noticePreference(watch.session_id)?.policy==='alerts')return;
       const inserted = getDb().prepare('INSERT OR IGNORE INTO platform_ai_project_notification_receipts (rule_id,session_id,event_key) VALUES (?,?,?)')
         .run(watch.id, watch.session_id, key);
       if (!inserted.changes || !kind || !(kind === 'error' ? true : kind === 'complete' ? rule.on_complete : rule.on_input)) return;
@@ -399,6 +411,8 @@ export class ProjectNotifications {
     const update = (delay: number, failures = 0, error: string | null = null) => writeObservation(db => db.prepare(`UPDATE platform_ai_project_notification_watches
       SET next_check_at=?,failures=?,error=? WHERE rule_id=? AND session_id=?`).run(Date.now() + delay, failures, error, watch.id, watch.session_id));
     update(30000);
+    const pref=noticePreference(watch.session_id);
+    const since=Math.max(watch.since_ms,pref?.since_ms??0);
     try {
       if (!canNotifyProject(watch, watch.session_id)) { update(300000); return; }
       if (!notificationRecipients(watch.user_id).some(item => item.id === watch.recipient_id)) { update(300000, 1, '通知渠道已停用或用户绑定已失效'); return; }
@@ -409,7 +423,7 @@ export class ProjectNotifications {
       const state = getTracker(watch.session_id)?.state;
       const session=getSession(watch.session_id),nativeId=session&&nativeConversationId(session);
       const structuredInteraction=nativeId&&getDb().prepare(`SELECT 1 FROM notifications WHERE user_id=? AND session_id=? AND native_id=?
-        AND kind IN ('question','approval') AND state='pending' AND created_at>=? LIMIT 1`).get(watch.user_id,watch.session_id,nativeId,new Date(Math.max(watch.since_ms,this.structuredSince)).toISOString());
+        AND kind IN ('question','approval') AND state='pending' AND created_at>=? LIMIT 1`).get(watch.user_id,watch.session_id,nativeId,new Date(Math.max(since,this.structuredSince)).toISOString());
       if (!structuredInteraction && watch.on_input && display.processState === 'waiting_for_input'
         && (state?.isPermission || ['choice','confirmation'].includes(display.promptType))) {
         const key = hash(['prompt', latestUser?.task_reference || latestUser?.timestamp || watch.since_ms, state?.choices || display.choices || [], display.promptType]);
@@ -422,7 +436,7 @@ export class ProjectNotifications {
         const rows=getDb().prepare(`SELECT id,kind,body,message_id,turn_id FROM notifications
           WHERE user_id=? AND session_id=? AND native_id=? AND kind IN ('question','approval','error') AND state='pending' AND created_at>=?
           AND NOT EXISTS (SELECT 1 FROM platform_ai_project_notification_receipts r WHERE r.rule_id=? AND r.session_id=notifications.session_id AND r.event_key=('structured:'||notifications.id||':'||COALESCE(notifications.message_id,''))) ORDER BY id LIMIT 100`)
-          .all(watch.user_id,watch.session_id,nativeId,new Date(Math.max(watch.since_ms,this.structuredSince)).toISOString(),watch.id) as Array<{id:number;kind:string;body:string;message_id:string|null;turn_id:string|null}>;
+          .all(watch.user_id,watch.session_id,nativeId,new Date(Math.max(since,this.structuredSince)).toISOString(),watch.id) as Array<{id:number;kind:string;body:string;message_id:string|null;turn_id:string|null}>;
         for(const row of rows){
           const key='structured:'+row.id+':'+(row.message_id||'');if(this.seen(watch,key))continue;
           if(row.kind==='error'&&await isScheduledProjectError(watch.user_id,watch.session_id,row.message_id)){
@@ -446,7 +460,7 @@ export class ProjectNotifications {
       }
       // Timestamps and durable receipts prevent stale finals from becoming new notifications.
       const finals = session?.parent_session_id ? [] : messages.filter(message => message.role === 'assistant' && message.phase === 'final'
-        && message.timestamp && Date.parse(message.timestamp) >= watch.since_ms && message.text.trim());
+        && message.timestamp && Date.parse(message.timestamp) >= since && message.text.trim());
       for (const message of finals) {
         const owningUser = [...messages].reverse().find(m => m.role === 'user' && !!m.timestamp && !!message.timestamp && Date.parse(m.timestamp) <= Date.parse(message.timestamp));
         const turn = message.task_reference || owningUser?.task_reference || owningUser?.timestamp;
@@ -492,5 +506,123 @@ export class ProjectNotifications {
       if (error instanceof Database.SqliteError && /^SQLITE_(BUSY|LOCKED)(_|$)/.test(error.code)) throw error;
       update(Math.min(300000, 15000 * (watch.failures + 1)), watch.failures + 1, publicFailure(error));
     }
+  }
+}
+
+// The project owns the delivery address. A private agent selection references that
+// same address without implicitly subscribing the rest of the project.
+const recipientIds=z.array(z.string().min(1).max(300)).max(100);
+const agentId=z.string().min(1).max(256);
+export const noticeSelection=z.discriminatedUnion('scope',[
+  z.object({scope:z.literal('project'),project_id:agentId,recipient_ids:recipientIds}).strict(),
+  z.object({scope:z.literal('agents'),project_id:agentId,session_ids:z.array(agentId).min(1).max(500),
+    mode:z.enum(['inherit','custom','off']),policy:z.enum(['smart','always','alerts']).optional(),recipient_ids:recipientIds.optional()}).strict(),
+]);
+export const chatOverrides=z.array(z.object({session_id:agentId,project_id:agentId,selected:z.boolean()}).strict()).max(500);
+type Preference={mode:'inherit'|'custom'|'off';policy:'smart'|'always'|'alerts';since_ms:number};
+export const effectiveSubscription=`(
+  CASE COALESCE((SELECT mode FROM platform_ai_notice_preferences WHERE session_id=s.id),'inherit')
+    WHEN 'inherit' THEN r.is_default=1
+    WHEN 'custom' THEN EXISTS(SELECT 1 FROM platform_ai_notice_targets a WHERE a.session_id=s.id AND a.rule_id=r.id)
+    ELSE 0 END)`;
+
+function noticePreference(id:string){
+  return getDb().prepare('SELECT * FROM platform_ai_notice_preferences WHERE session_id=?').get(id) as Preference|undefined;
+}
+function appliesTo(rule:ProjectNotificationRule,id:string){
+  return !!getDb().prepare(`SELECT 1 FROM sessions s, platform_ai_project_notifications r WHERE s.id=? AND r.id=? AND ${effectiveSubscription}`).get(id,rule.id);
+}
+function dbHasTargets(id:string){
+  return !!getDb().prepare('SELECT 1 FROM platform_ai_notice_targets WHERE rule_id=? LIMIT 1').get(id);
+}
+function pruneRules(user:string){
+  getDb().prepare(`DELETE FROM platform_ai_project_notifications WHERE user_id=? AND is_default=0 AND NOT EXISTS
+    (SELECT 1 FROM platform_ai_notice_targets WHERE rule_id=platform_ai_project_notifications.id)`).run(user);
+}
+export function removeDefault(user:string,id:string){
+  const db=getDb();
+  if(!dbHasTargets(id))return db.prepare('DELETE FROM platform_ai_project_notifications WHERE user_id=? AND id=? AND is_default=1').run(user,id);
+  return db.prepare('UPDATE platform_ai_project_notifications SET is_default=0 WHERE user_id=? AND id=? AND is_default=1').run(user,id);
+}
+function noticeAgents(user:string,projects:Set<string>){
+  const db=getDb(), label=sessionPresenter(user);
+  const rows=db.prepare(`SELECT s.id,s.project_id,s.mode,s.created_by_user_id,substr(s.task,1,120) task,p.mode selection,p.policy,
+    (SELECT json_group_array(r.recipient_id) FROM platform_ai_notice_targets t JOIN platform_ai_project_notifications r ON r.id=t.rule_id
+     WHERE t.session_id=s.id AND r.user_id=s.created_by_user_id AND r.project_id=s.project_id AND r.enabled=1) recipients
+    FROM sessions s LEFT JOIN platform_ai_notice_preferences p ON p.session_id=s.id
+    WHERE s.created_by_user_id=? AND s.parent_session_id IS NULL AND s.project_id IS NOT NULL
+    AND NOT EXISTS(SELECT 1 FROM session_record_deletions d WHERE d.session_id=s.id AND d.close_tab=1)
+    ORDER BY s.rowid DESC LIMIT 5000`).all(user) as Array<{id:string;project_id:string;selection:string;policy:string;recipients:string}>;
+  return rows.filter(s=>projects.has(s.project_id)).map(s=>({
+    id:s.id,project_id:s.project_id,name:label(s).tab_name,mode:s.selection??'inherit',policy:s.policy??'smart',recipient_ids:JSON.parse(s.recipients) as string[]
+  }));
+}
+function address(user:string,project:string,recipient:string,isDefault:boolean) {
+  const db=getDb();
+  const row=db.prepare(`SELECT * FROM platform_ai_project_notifications WHERE user_id=? AND project_id=? AND
+    (recipient_id=? OR (recipient_id LIKE 'binding:%' AND 'chat:'||conversation_id=?))`).get(user,project,recipient,recipient) as ProjectNotificationRule|undefined;
+  if(row){
+    if(!row.enabled&&!isDefault)throw new ChannelError('目标订阅已暂停，请先在项目设置中启用');
+    if(isDefault&&!row.enabled)db.prepare('UPDATE platform_ai_project_notifications SET enabled=1,since_ms=? WHERE id=?').run(Date.now(),row.id);
+    if(isDefault&&!row.is_default)db.prepare('UPDATE platform_ai_project_notifications SET is_default=1,since_ms=? WHERE id=?').run(Date.now(),row.id);
+    return row.id;
+  }
+  return saveProjectNotification(user,{project_id:project,recipient_id:recipient,enabled:true,on_complete:true,on_input:true},undefined,isDefault).id;
+}
+export function setNoticeSelection(user:string,input:z.infer<typeof noticeSelection>){
+  const db=getDb(),project=input.project_id;
+  if(!db.prepare('SELECT 1 FROM projects WHERE id=? AND owner_id=?').get(project,user)||!userOwnsProject(user,project)||deniedFeature(featureLimits(user),['channel_notifications','platform_ai'],'write'))throw new ChannelError('无权配置此项目通知',403);
+  const recipients=new Set(input.recipient_ids);
+  const allowed=new Set(notificationRecipients(user).map(r=>r.id));
+  if([...recipients].some(r=>!allowed.has(r)))throw new ChannelError('接收会话未授权或已失效',403);
+  db.transaction(()=>{
+    if(input.scope==='project'){
+      const keep=new Set([...recipients].map(r=>address(user,project,r,true)));
+      const rules=db.prepare('SELECT id FROM platform_ai_project_notifications WHERE user_id=? AND project_id=? AND is_default=1').all(user,project) as {id:string}[];
+      for(const r of rules)if(!keep.has(r.id))removeDefault(user,r.id);
+      return;
+    }
+    if((input.mode==='custom')!==!!recipients.size)throw new ChannelError('仅自定义模式需要选择至少一个接收会话');
+    const rules=[...recipients].map(r=>address(user,project,r,false));
+    for(const id of new Set(input.session_ids)){
+      const session=getSession(id);
+      if(!session||session.created_by_user_id!==user||session.project_id!==project||session.parent_session_id||
+        !userCanUseSessionTool(user,id,agentForSession(session).descriptor.id,session.mode==='terminal'?'terminal':'session','write')||
+        db.prepare('SELECT 1 FROM session_record_deletions WHERE session_id=?').get(id))throw new ChannelError('agent 不属于此项目、不可写或已关闭',403);
+      const policy=input.policy??noticePreference(id)?.policy??'smart';
+      db.prepare(`INSERT INTO platform_ai_notice_preferences VALUES (?,?,?,?)
+        ON CONFLICT(session_id) DO UPDATE SET mode=excluded.mode,policy=excluded.policy,since_ms=excluded.since_ms`).run(id,input.mode,policy,Date.now());
+      db.prepare('DELETE FROM platform_ai_notice_targets WHERE session_id=?').run(id);
+      for(const rule of rules)db.prepare('INSERT OR IGNORE INTO platform_ai_notice_targets VALUES (?,?)').run(id,rule);
+      db.prepare('DELETE FROM platform_ai_project_notification_watches WHERE session_id=?').run(id);
+    }
+    pruneRules(user);
+  })();
+}
+export function updateChatAgents(user:string,recipient:string,changes:z.infer<typeof chatOverrides>){
+  for(const change of changes){
+    const id=change.session_id;
+    const selected=getDb().prepare(`SELECT r.recipient_id,r.conversation_id FROM platform_ai_project_notifications r JOIN sessions s ON s.project_id=r.project_id
+      WHERE r.enabled=1 AND r.user_id=? AND s.id=? AND ${effectiveSubscription}`).all(user,id) as {recipient_id:string;conversation_id:string}[];
+    const ids=new Set(selected.filter(r=>recipient!=='chat:'+r.conversation_id).map(r=>r.recipient_id));
+    if(change.selected)ids.add(recipient);else ids.delete(recipient);
+    setNoticeSelection(user,{scope:'agents',project_id:change.project_id,session_ids:[id],mode:ids.size?'custom':'off',recipient_ids:[...ids]});
+  }
+}
+export function moveNoticeSelection(id:string,user:string,project:string){
+  const pref=noticePreference(id);
+  if(!pref)return;
+  const allowed=notificationRecipients(user);
+  const rules=getDb().prepare(`SELECT r.recipient_id,r.conversation_id FROM platform_ai_notice_targets t JOIN platform_ai_project_notifications r ON r.id=t.rule_id
+    WHERE t.session_id=? AND r.user_id=? AND r.enabled=1`).all(id,user) as {recipient_id:string;conversation_id:string}[];
+  const ids=rules.map(r=>r.recipient_id.startsWith('binding:')?'chat:'+r.conversation_id:r.recipient_id).filter(r=>allowed.some(a=>a.id===r));
+  // A move must never silently restore inheritance when a custom address is lost.
+  try{
+    setNoticeSelection(user,{scope:'agents',project_id:project,session_ids:[id],mode:pref.mode==='custom'&&!ids.length?'off':pref.mode,recipient_ids:ids});
+  }catch(e){
+    if(!(e instanceof ChannelError))throw e;
+    getDb().prepare("UPDATE platform_ai_notice_preferences SET mode='off' WHERE session_id=?").run(id);
+    getDb().prepare('DELETE FROM platform_ai_notice_targets WHERE session_id=?').run(id);
+    pruneRules(user);
   }
 }

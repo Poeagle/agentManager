@@ -1,3 +1,4 @@
+import {finishNotices} from './scheduled-notices.js';
 import {isConversationInput} from './conversation-input-links.js';
 import {getDb} from '../db/index.js';
 import type {AgentMessage} from './agents/types.js';
@@ -30,12 +31,12 @@ export class ScheduledOutcomes {
       }
       const link = turn ? this.turns.get(turn) : durable ? adjacent : undefined;
       if (message.role !== 'assistant' || !link || message.streaming || message.presentation === 'compaction_summary' || message.async_questions?.length) continue;
-      if (message.phase === 'final' && message.text.trim()) this.record(link,native,turn,'completed',message.id);
-      if (message.phase === 'error') this.record(link,native,turn,message.error?.will_retry ? 'retrying' : 'failed',message.id);
+      if (message.phase === 'final' && message.text.trim()) this.record(link,native,turn,'completed',message.id,session,message.text);
+      if (message.phase === 'error') this.record(link,native,turn,message.error?.will_retry ? 'retrying' : 'failed',message.id,session,message.text);
     }
   }
 
-  private record(link: Link,native: string,turn: string|undefined,state: string,message?: string) {
+  private record(link: Link,native: string,turn: string|undefined,state: string,message?: string,session?:string,text?:string) {
     const db = getDb();
     const row = db.prepare('SELECT r.execution,t.user_id FROM scheduled_task_runs r JOIN scheduled_tasks t ON r.task_id=t.id WHERE r.id=?')
       .get(link.run) as {execution:string|null;user_id:string}|undefined;
@@ -45,7 +46,10 @@ export class ScheduledOutcomes {
         (state === 'running' && ['failed','retrying'].includes(prior.state))) return;
     const execution = JSON.stringify({state,client_id:link.client,native_id:native,turn_id:turn,input_id:link.input,message_id:message});
     if (execution === row.execution) return;
-    db.prepare('UPDATE scheduled_task_runs SET execution=? WHERE id=?').run(execution,link.run);
+    db.transaction(()=>{
+      db.prepare('UPDATE scheduled_task_runs SET execution=? WHERE id=?').run(execution,link.run);
+      if(session&&(state==='completed'||state==='failed'))finishNotices(link.run,session,text||'执行失败',state==='failed',state==='failed');
+    })();
     broadcastEphemeral({type:'scheduled-task.changed',data:{user_id:row.user_id}});
   }
 }

@@ -1,0 +1,9 @@
+# 配置渠道通知
+
+用 platform_api.call 调用 GET /api/platform-ai/project-notifications，query 为 `{"scope":"owned","agents":"true"}`。核对 projects、recipients、默认 rules、custom_rules 和 agents。优先选具体 chat 会话。仅在用户要求的范围内开启外发。
+
+PUT /api/platform-ai/project-notifications 原子替换所选范围。要求本人项目及可写的本人独立 agent。项目默认示例为 `{"scope":"project","project_id":"P","recipient_ids":["chat:C"]}`。批量示例为 `{"scope":"agents","project_id":"P","session_ids":["A","B"],"mode":"custom","recipient_ids":["chat:C"],"policy":"always"}`。inherit 跟随项目，off 关闭，这两种不传接收目标。普通对话 policy 可选 smart、alerts、always。渠道设置的 projects.overrides 接受 [{project_id,session_id,selected}]，只改变对应会话。保存后重查生效范围。
+
+scheduled_tasks.create 和 update 在 task 顶层传 notification。例如 `{"site":"never","channel":"custom","condition":"发现新增风险","content":"status","recipient_ids":["chat:C"]}`。site 选 never、alerts（含恢复）、always。channel 另支持 smart、custom（必填 condition）和 signal（程序最终输出布尔 notify 为 true）。content 选 result、summary（AI）、status。smart、custom 和摘要会调用接收会话评估。省略 recipient_ids 跟随有效完成通知，指定时仅可缩小范围。渠道 AI 提示词只回当前外部会话。旧配置未更新时保留原行为。
+
+scheduled_tasks.runs 核对 execution、notice_reason 和 delivery_details。sent 只确认渠道发送成功。已确认失败可 POST /api/scheduled-tasks/:id/deliveries/:delivery/retry，使用 delivery_details 的 id。不得重跑原任务来重发通知。

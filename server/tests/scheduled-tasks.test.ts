@@ -146,6 +146,44 @@ describe('scheduled task API', () => {
     expect(list.json().tasks[0].latest_run).toMatchObject({id:'run',status:'queued',state:'completed'});
   });
 
+  it.each(['signal','always','alerts','smart','custom'] as const)('applies independent %s notices to real program output and retries only delivery',async channel=>{
+    const db=getDb();
+    const {base,run,request}=await program({source:"print('{\"notify\":true,\"summary\":\"private report\"}')"});
+    manager.getSession.mockImplementation(id=>db.prepare('SELECT * FROM sessions WHERE id=?').get(id));
+    db.prepare("INSERT INTO platform_ai_channels(id,name,kind,enabled) VALUES ('demo','通知','webhook',1)").run();
+    db.prepare("INSERT INTO platform_ai_bindings(id,channel_id,external_user_id,user_id) VALUES('binding','demo','external',?)").run(ownerId);
+    db.prepare("INSERT INTO platform_ai_conversations(id,user_id,channel_id,external_chat_id,external_user_id,title) VALUES('chat',?,'demo','one','external','日报')").run(ownerId);
+    const {saveProjectNotification}=await import('../src/services/platform-ai/project-notifications.js');
+    const rule=saveProjectNotification(ownerId,{project_id:'project-1',recipient_id:'chat:chat',enabled:true,on_complete:true,on_input:true});
+    const notification={site:'never',channel,content:'status',...(channel==='custom'?{condition:'执行失败'}:{})};
+    const patch=(value:object)=>app.inject({method:'PATCH',url:base,headers:{cookie},payload:{notification:value}});
+    expect((await patch({...notification,recipient_ids:['chat:foreign']})).statusCode).toBe(400);
+    const saved=await patch(notification);
+    expect(saved.json(),saved.body).toMatchObject({task:{notification}});
+    const receipt=await run();
+    const details=async()=>(await request('/runs')).json().runs[0];
+    const result=await details();
+    expect(receipt.status,JSON.stringify(result)).toBe('success');
+    expect(db.prepare("SELECT 1 FROM notifications WHERE session_id='monitor'").all()).toHaveLength(0);
+    if(channel==='alerts'){
+      expect(result).toMatchObject({notice_reason:'未满足通知条件',deliveries:[]});
+      return;
+    }
+    expect(result).toMatchObject({deliveries:['pending'],delivery_details:[{name:expect.stringContaining('日报')}]});
+    const delivery=result.delivery_details[0].id;
+    const item=db.prepare('SELECT content,reply_context FROM platform_ai_outbox WHERE id=?').get(delivery) as any;
+    expect(item.content).not.toContain('private report');
+    if(channel==='custom'||channel==='smart')expect(JSON.parse(item.reply_context).scheduled_notice.evaluation).toContain('private report');
+    expect(JSON.parse(item.reply_context).direct).toBe(!['smart','custom'].includes(channel));
+    db.prepare("UPDATE platform_ai_outbox SET status='failed' WHERE id=?").run(delivery);
+    const retry=()=>request('/deliveries/'+delivery+'/retry','POST');
+    expect((await retry()).statusCode).toBe(200);
+    expect((await retry()).statusCode).toBe(409);
+    expect(db.prepare('SELECT id FROM scheduled_task_runs').all()).toHaveLength(1);
+    db.prepare('DELETE FROM platform_ai_project_notifications WHERE id=?').run(rule.id);
+    expect((await patch(notification)).statusCode).toBe(400);
+  });
+
   async function program(program: Record<string, unknown>, agent = 'claude') {
     getDb()
       .prepare(

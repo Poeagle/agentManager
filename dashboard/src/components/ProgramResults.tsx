@@ -249,6 +249,7 @@ export function ProgramHistory({ taskId, name, manage = true }: { taskId: string
     </section>
   );
 }
+import {DeliveryDetails} from './ScheduleNotices';
 function HistoryRow({ row, manage }: { row: ScheduledTaskRun; manage: boolean }) {
   const [open, setOpen] = useState(false);
   const client = useQueryClient();
@@ -277,6 +278,7 @@ function HistoryRow({ row, manage }: { row: ScheduledTaskRun; manage: boolean })
         <span className="line-clamp-2" title={summary}>
           {summary}
         </span>
+        <DeliveryDetails run={row} manage={manage}/>
       </td>
       <td>
         {row.finished != null ? (
