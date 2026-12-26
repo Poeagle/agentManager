@@ -1,3 +1,4 @@
+import {PhoneAccountButton, type PhoneAccountReport} from './PhoneUsage';
 import {useContext} from 'react';
 import {createPortal} from 'react-dom';
 import {PhoneAccountHost} from '../lib/phone-workspace';
@@ -46,7 +47,9 @@ function CodexAccount({session, isAdmin}: {session:Session; isAdmin:boolean}) {
     : provider.auth_mode === 'gemini'
       ? '订阅'
       : balance ? '余额 ' + (status.value ?? (balance.isPending ? '…' : '暂不可用')) : status.value;
-  return <SessionAccountStatus session={session} status={{
+  return <SessionAccountStatus session={session} report={{
+    id,mode:provider.auth_mode==='account'?'quota':'balance',path:'/codex/environments/'+encodeURIComponent(id)+'/insights',
+  }} status={{
     ...status, value, name:provider.name, plan:codexProviderPlan(provider, quota?.data?.quota),
   }}>
     {isAdmin && !query.isError && provider.auth_mode === 'account' && provider.kind !== 'provider' &&
@@ -56,18 +59,20 @@ function CodexAccount({session, isAdmin}: {session:Session; isAdmin:boolean}) {
 
 function ClaudeAccount({session, id}: {session:Session; id:string}) {
   const status = useClaudeSessionStatus(id);
-  return <SessionAccountStatus session={session} status={status} />;
+  return <SessionAccountStatus session={session} status={status} report={{
+    id,mode:'provider',path:'/claude/environments/'+encodeURIComponent(id)+'/insights',
+  }} />;
 }
 
-function SessionAccountStatus({session, status, children}: {session:Session; status?:AccountStatus; children?:React.ReactNode}) {
+function SessionAccountStatus({session, status, report, children}: {session:Session; report?:PhoneAccountReport; status?:AccountStatus; children?:React.ReactNode}) {
   const host = useContext(PhoneAccountHost);
+  const auth=useQuery<AuthStatus>({queryKey:['auth-status'],queryFn:skipToken});
   if (host) {
     const amount = status?.value?.replace(/^余额 /, '');
-    if (!amount || amount === '订阅') return null;
-    return createPortal(
-      <span className="truncate" aria-label={`当前会话剩余额度或余额 ${amount}`} style={{color:status?.color}}>
-        {amount === '暂不可用' ? '—' : amount}
-      </span>, host);
+    const user=auth.data?.user;
+    if (!amount || amount === '订阅' || !user || !report) return null;
+    return createPortal(<PhoneAccountButton key={report.path} amount={amount} color={status?.color}
+      account={report} userId={user.id} isAdmin={user.role==='admin'} />,host);
   }
   const name = session.agent_account_label || status?.name;
   if (!name) return null;

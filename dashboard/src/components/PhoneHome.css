@@ -225,17 +225,81 @@
   white-space: nowrap;
   color: var(--text-secondary);
 }
-.phone-daily > div {
+.workspace-root[data-handset='true'] .workspace-mobile-bar :is(.phone-account,.phone-daily) button {
+  width: 100%;
+  padding-inline: 0;
+  align-items: flex-end;
+  font: inherit;
+  color: inherit;
+}
+.workspace-mobile-bar :is(.phone-account,.phone-daily) button span {
+  display: block;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.phone-daily span {
+.workspace-mobile-bar .phone-daily button strong {
   font-size: 13px;
-  font-weight: 600;
   color: var(--text-primary);
 }
-.phone-account span {
-  display: block;
+.phone-daily b {
+  color: color-mix(in srgb, var(--error) 80%, var(--text-primary));
+  font-weight: 700;
+}
+.phone-daily em {
+  font-weight: 600;
+  font-style: normal;
+}
+.phone-ranking table {
+  width: 100%;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+.phone-ranking :is(td,th) {
+  padding: 9px 3px;
+  white-space: nowrap;
+  text-align: right;
+}
+.phone-ranking thead th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+.phone-ranking tr > :first-child {
+  text-align: center;
+  color: var(--text-secondary);
+}
+.phone-ranking tr > :nth-child(2) {
+  width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.phone-ranking tbody tr {
+  border-top: 1px solid var(--border);
+}
+.phone-ranking p {
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.phone-ranking p button {
+  color: var(--accent-ink);
+  padding: 6px;
+}
+.phone-agent-usage {
+  text-align: center;
+  color: var(--text-secondary);
+  font: 500 11px/18px var(--app-font-family);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  margin-top: 2px;
+}
+.workspace-root[data-handset='true'] .session-chat-composer:has(.phone-agent-usage) {
+  padding-bottom: max(3px, calc(env(safe-area-inset-bottom) - 14px));
 }
 .phone-notice-host {
   flex: none;

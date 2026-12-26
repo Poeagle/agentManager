@@ -1,4 +1,4 @@
-import { PhoneDailyUsage } from '../src/components/PhoneHome';
+import { PhoneDailyUsage, PhoneAccountButton, PhoneAgentUsage } from '../src/components/PhoneUsage';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -118,11 +118,11 @@ it('keeps personal totals separate on a phone and leaves missing estimates unkno
   try {
     await screen.findByText('447.3M');
     expect(screen.getByRole('group',{name:'当前用户今日用量'})).not.toHaveTextContent('今日');
-    expect(screen.getByText('229.95 | 10.61%')).toBeVisible();
+    expect(screen.getByRole('button',{name:'查看我的今日项目排名'})).toHaveTextContent('229.95 | 10.61%');
     view.rerender(show('second'));
     expect(screen.queryByText('447.3M')).toBeNull();
     await screen.findByText('0');
-    expect(screen.getByText('— | —')).toBeVisible();
+    expect(screen.getByRole('button',{name:'查看我的今日项目排名'})).toHaveTextContent('— | —');
     expect(vi.mocked(api.auth.dailyUsage).mock.calls.map(args => args[0])).toEqual(['Asia/Shanghai','Asia/Shanghai']);
   } finally {
     view.unmount();
@@ -149,4 +149,65 @@ it('keeps quota shares separate when two subscriptions contribute to the same pe
   expect(phone).toHaveTextContent(/809.42 \| 31.25% · 0.00%$/);
   expect(phone).not.toHaveTextContent(/First|Second|Third|今日/);
  }finally{view.unmount();client.clear();}
+});
+
+it('opens only my projects on demand and ranks them by unrounded daily cost',async()=>{
+ const user=userEvent.setup();
+ const client=new QueryClient();
+ vi.mocked(api.auth.dailyUsage).mockImplementation(async (_zone,_signal,dimension)=>({
+   ...report,estimated_quota_percent:8,
+   usage:{...report.usage,costs:[{unit:'USD',amount:5.005,complete:true}]},
+   ...(dimension==='project'&&{breakdown:{dimensions:['project','model','engine'],rows:[
+     group('a','研究',2.001), group('b','开发',2.004),group('c','文档',1),
+   ]}}),
+ }));
+ const view=render(<QueryClientProvider client={client}><PhoneDailyUsage userId="fixture"/></QueryClientProvider>);
+ try{
+   await screen.findByText('8.00%');
+   expect(api.auth.dailyUsage).toHaveBeenCalledTimes(1);
+   await user.click(screen.getByRole('button',{name:'查看我的今日项目排名'}));
+   const dialog=await screen.findByRole('dialog',{name:'我的今日项目排名'});
+   await within(dialog).findByText('开发');
+   expect(within(dialog).getAllByRole('rowheader').map(el=>el.textContent)).toEqual(['开发','研究','文档']);
+   expect(api.auth.dailyUsage).toHaveBeenLastCalledWith('Asia/Shanghai',expect.any(AbortSignal),'project');
+   await user.keyboard('{Escape}');
+   expect(dialog).not.toBeInTheDocument();
+ }finally{view.unmount();client.clear();}
+});
+
+it('limits non-admin account rankings to personal usage for the selected account',async()=>{
+ const client=new QueryClient();
+ const other={...apiEngine,children:[group('other','其他账号项目',54)]};
+ const current={...free,children:[{...group('a','本人项目',4),estimated_quota_percent:11.75}]};
+ vi.mocked(api.auth.dailyUsage).mockResolvedValue({...report,breakdown:{dimensions:['engine','project','model'],rows:[other,current]}});
+ const view=render(<QueryClientProvider client={client}>
+   <PhoneAccountButton userId="member" amount="53%" isAdmin={false}
+     account={{mode:'quota',id:free.key!,path:'/unavailable'}}/>
+ </QueryClientProvider>);
+ try {
+   await userEvent.click(screen.getByRole('button'));
+   await screen.findByText('本人项目');
+   expect(screen.getByText('11.75%')).toBeVisible();
+   expect(screen.queryByText('其他账号项目')).toBeNull();
+   expect(fetchJSON).not.toHaveBeenCalled();
+ }finally{view.unmount();client.clear();}
+});
+
+it('does not carry daily amounts into a different agent or turn an unavailable report into zero',async()=>{
+ const client=new QueryClient();
+ const read=vi.spyOn(api.agent,'conversationUsageReport')
+  .mockResolvedValueOnce({report:{rows:[{id:'1',kind:'group',at:null,expandable:false,
+    usage:{...report.usage,tokens:{total_tokens:224000},cost:{amount:250,unit:'credits',complete:true}}}],next_offset:null}})
+  .mockResolvedValueOnce({report:null})
+  .mockResolvedValueOnce({report:{rows:[],next_offset:null}});
+ const show=(id:string)=><QueryClientProvider client={client}><PhoneAgentUsage userId="fixture" sessionId={id} nativeId="n"/></QueryClientProvider>;
+ const view=render(show('one'));
+ try {
+   await screen.findByText(/224K Token · 预估 10.00/);
+   view.rerender(show('two'));
+   await screen.findByText(/— Token · 预估 —/);
+   expect(screen.queryByText(/224K/)).toBeNull();
+   view.rerender(show('three'));
+   await screen.findByText(/0 Token · 预估 0.00 · 0 次/);
+ }finally{view.unmount();client.clear();read.mockRestore();}
 });

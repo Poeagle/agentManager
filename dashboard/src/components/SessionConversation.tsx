@@ -1,3 +1,4 @@
+import {PhoneAgentUsage} from './PhoneUsage';
 import { phoneTimeSeparators } from '../lib/phone-time';
 import {useTouchPhone} from '../lib/phone-workspace';
 import {ProgramCard} from './ProgramResults';
@@ -3472,6 +3473,8 @@ export function SessionConversation({
               </div>
             </div>
           </form>
+          {touchPhone && !notificationView && active && canRead && page?.native_id &&
+            <PhoneAgentUsage sessionId={session.id} nativeId={page.native_id} userId={userId}/>}
           {!touchPhone && (!notificationView||composerOptionsOpen) && agentSupports(session, "controls") &&
             (!!page?.native_id || !!holding) &&
             canRead && (

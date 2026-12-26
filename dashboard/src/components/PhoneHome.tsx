@@ -3,8 +3,6 @@ import { sessionActivityMs } from '../lib/session-activity-model';
 import { signalForSession } from '../lib/session-signal-model';
 import { useStreamStore } from '../lib/websocket';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { useDailyUserUsage } from '../lib/use-daily-user-usage';
-import { dailyQuotaText, compactUsageCosts, formatEstimatedTokenCost } from './estimated-token-cost';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { queueProjectAgentDeletion, readNavigation } from '../lib/workspace-session-list';
 import { createPortal } from 'react-dom';
@@ -73,26 +71,6 @@ function stamp(value: number) {
   return d.toDateString() === new Date().toDateString()
     ? d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
     : d.toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
-}
-
-const compactTokens = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
-
-export function PhoneDailyUsage({ userId }: { userId: string }) {
-  const { data, isError } = useDailyUserUsage(userId);
-  const usage = data?.usage;
-  const tokens = usage?.tokens?.total_tokens ?? (usage?.requests === 0 ? 0 : null);
-  const costs = compactUsageCosts(usage?.costs?.length ? usage.costs : usage?.cost ? [usage.cost] : []);
-  const cost = costs.map(item => formatEstimatedTokenCost(item.amount, item.unit, !item.complete || !usage?.complete)).join(' / ');
-  const percent = data?.quota_by_engine?.length
-    ? data.quota_by_engine.map(account => dailyQuotaText(account.estimated_quota_percent)).filter(Boolean).join(' · ')
-    : dailyQuotaText(data?.estimated_quota_percent);
-  return (
-    <div className="phone-daily" role="group" aria-label="当前用户今日用量"
-      title={isError ? '今日用量读取失败' : '本人今日 Token、预估金额和预计消耗的周额度'}>
-      <div><span>{tokens == null || tokens < 0 ? '—' : compactTokens.format(tokens)}</span></div>
-      <div>{cost || '—'} | {percent || '—'}</div>
-    </div>
-  );
 }
 
 const noticeLabels = {result:'已完成',error:'报错',question:'待回答',approval:'等待授权'};

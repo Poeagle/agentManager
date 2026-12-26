@@ -1,9 +1,9 @@
-import { useDailyUserUsage } from '../lib/use-daily-user-usage';
+import { dailyBreakdown, useDailyUserUsage } from '../lib/use-daily-user-usage';
 import { Fragment, useId, useMemo, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { api, type AuthStatus, type DailyUsageDimension, type DailyUsageGroup } from '../lib/api';
+import { type AuthStatus, type DailyUsageDimension, type DailyUsageGroup } from '../lib/api';
 import { recordedCachePercent, uncachedInputTokens } from '../lib/session-metadata';
 import { UsageStatisticsLabel } from './ConversationStatisticsLabel';
 import { Dialog } from './Dialog';
@@ -17,14 +17,6 @@ const percent = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
 const count = new Intl.NumberFormat('en');
 type RowDimension = DailyUsageDimension | 'channel' | 'agent';
 const dimensions: Record<RowDimension, string> = {agent:'agent',channel:'渠道',model:'模型',project:'项目',engine:'Engine 账号'};
-
-function dailyBreakdown(queryKey:readonly unknown[],timezone:string,groupBy:DailyUsageDimension) {
-  return {
-    queryKey:[...queryKey,'breakdown',groupBy],
-    queryFn:({signal}:{signal:AbortSignal})=>api.auth.dailyUsage(timezone,signal,groupBy),
-    staleTime:30_000,retry:false,
-  };
-}
 
 export function DailyUserUsageLabel({userId}: {userId: string}) {
   const {data, isError, day, connected, timezone, queryKey} = useDailyUserUsage(userId);

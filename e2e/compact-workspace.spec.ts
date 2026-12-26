@@ -1003,7 +1003,26 @@ test.describe('mobile workspace', () => {
       }
       await route.fulfill({response,json:body});
     });
+    const projectCost=(name:string,total_tokens:number,amount:number)=>({
+      key:name,name,children:[],usage:{tokens:{total_tokens},requests:10,complete:true,costs:[{amount,unit:'USD',complete:true}]},
+    });
+    await page.route('**/api/codex/environments/native/insights?*',route=>{
+      const params=new URL(route.request().url()).searchParams;
+      const date=params.get('from');
+      expect(date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(params.get('to')).toBe(date);
+      const project=(name:string,actual_quota:number|null,estimated_usd:number,total_tokens:number)=>({
+        date,cwd:'/example/'+name,project_name:name,actual_quota,estimated_usd,tokens:{total_tokens},
+      });
+      return route.fulfill({json:{usage:{rows:[
+        project('项目一',2.45,91.76,143000000),project('研发工作台',7.82,88.18,234000000),
+        project('资料整理',null,98,32000000),project('数据平台与服务监控',0,1,1500000),
+      ]}}});
+    });
     await page.route(url => url.pathname === '/api/auth/me/daily-usage', route => route.fulfill({json:{
+      ...(new URL(route.request().url()).searchParams.get('group_by')==='project'&&{breakdown:{rows:[
+        projectCost('研发工作台',185300000,78.29),projectCost('数据平台与服务监控',262000000,151.66),
+      ]}}),
       usage:{requests:22,complete:true,tokens:{total_tokens:447300000},costs:[{amount:229.95,unit:'USD',complete:true}]},
       estimated_quota_percent:null,
       quota_by_engine:[
@@ -1132,7 +1151,9 @@ test.describe('mobile workspace', () => {
       const daily = header.getByRole('group',{name:'当前用户今日用量'});
       const remaining = header.getByText('59%',{exact:true});
       const tokens = daily.getByText('447.3M',{exact:true});
-      const amount = daily.getByText('229.95 | 10.61%',{exact:true});
+      const amount = daily.getByText('229.95',{exact:true});
+      await expect(amount).toHaveCSS('font-weight','700');
+      await expect(daily.getByText('10.61%')).toBeInViewport({ratio:1});
       for (const field of [remaining,tokens,amount]) {
         await expect(field).toBeInViewport({ratio:1});
         expect(await field.evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
@@ -1143,6 +1164,28 @@ test.describe('mobile workspace', () => {
       expect((await tokens.boundingBox())!.y).toBeLessThan((await amount.boundingBox())!.y);
       expect(await header.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
     }
+    await header.getByText('59%',{exact:true}).tap();
+    const accountRanking=page.getByRole('dialog',{name:'当前账号今日项目排名'});
+    await expect(accountRanking.getByRole('rowheader')).toHaveText(['研发工作台','项目一','数据平台与服务监控','资料整理']);
+    await expect(accountRanking).toContainText('7.82%');
+    await expect(accountRanking).toContainText('0.00%');
+    await accountRanking.screenshot({path:info.outputPath('account-projects.png')});
+    await page.setViewportSize({width:320,height:844});
+    expect(await accountRanking.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
+    await accountRanking.screenshot({path:info.outputPath('account-320.png')});
+    await accountRanking.getByRole('button',{name:/关闭/}).tap();
+    await header.getByText('447.3M').tap();
+    const myRanking=page.getByRole('dialog',{name:'我的今日项目排名'});
+    await expect(myRanking.getByRole('rowheader')).toHaveText(['数据平台与服务监控','研发工作台']);
+    for (const width of [320,390]){
+      await page.setViewportSize({width,height:844});
+      const bounds=(await myRanking.boundingBox())!;
+      expect(bounds.x+bounds.width/2).toBeCloseTo(width/2,0);
+      expect(bounds.y+bounds.height/2).toBeCloseTo(422,0);
+      expect(await myRanking.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
+    }
+    await myRanking.screenshot({path:info.outputPath('my-projects.png')});
+    await myRanking.getByRole('button',{name:/关闭/}).tap();
     await notices.tap();
     const alerts = page.getByRole('dialog',{name:'消息通知'});
     await expect(alerts.getByRole('listitem')).toHaveCount(3);

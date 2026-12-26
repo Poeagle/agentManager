@@ -331,7 +331,7 @@ it('keeps subscription Credits private even with cached account details for memb
   expect(fetchJSON).not.toHaveBeenCalled();
 });
 
-it('keeps the phone account read-only, including zero balance, and removes the amount on permission loss',async()=>{
+it('opens the phone project ranking from a zero balance and removes it on permission loss',async()=>{
   const host=document.createElement('div');
   client.setQueryData(['auth-status'],{user:{role:'admin'}});
   client.setQueryData(['rbac-me'],{permissions:{agent_api:'read'}});
@@ -343,9 +343,16 @@ it('keeps the phone account read-only, including zero balance, and removes the a
   const view=render(ui('team'));
   await waitFor(()=>expect(host).toHaveTextContent('0.00'));
   expect(host).not.toHaveTextContent('team');
-  expect(host.querySelector('button,select,time')).toBeNull();
+  expect(host.querySelector('select,time')).toBeNull();
+  vi.mocked(fetchJSON).mockResolvedValueOnce({usage:{groups:[{
+    label:'文档',metrics:{tokens:{total_tokens:230},api_cost:{amount:1.25,coverage:{covered:1,total:1}}},
+  }]}});
+  fireEvent.click(within(host).getByRole('button',{name:/查看今日项目排名/}));
+  expect(await screen.findByText('文档')).toBeVisible();
+  expect(screen.getByText('1.25')).toBeVisible();
   act(()=>{client.setQueryData(['rbac-me'],{permissions:{}})});
   await waitFor(()=>expect(host).not.toHaveTextContent('0.00'));
+  expect(screen.queryByRole('dialog')).toBeNull();
   view.rerender(ui('other'));
   expect(host).toBeEmptyDOMElement();
   view.unmount();

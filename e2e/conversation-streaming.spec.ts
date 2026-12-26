@@ -25,6 +25,12 @@ test('renders each native delta before the item completes and keeps one progress
   const path=join(root,`streaming-project-${info.retry}`),logs=join(root,'home/.codex/sessions');mkdirSync(path,{recursive:true});mkdirSync(logs,{recursive:true});writeFileSync(join(logs,`rollout-${native}.jsonl`),JSON.stringify({type:'event_msg',timestamp:new Date(Date.now()-10000).toISOString(),payload:{type:'task_complete',turn_id:'prior',last_agent_message:'等待开始。'}})+'\n');
   const {project}=await(await page.request.post('/api/projects',{data:{name:'逐段流式回归',path}})).json(),{session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:path,mode:'terminal'}})).json();sessionId=session.id;const db=new Database(join(root,'agentmanager.db'));try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,session.id);}finally{db.close();}
   await page.request.put('/api/settings',{data:{settings:{app_theme:'light',statusline_prompted:'true'}}});await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{terminalInstances:[{id:session.id,label:'逐段流式回归'}],activeTerminalId:session.id,explorerInstances:[],hiddenSessionIds:[]}}});
+  await page.route('**/api/sessions/*/conversation/usage-report?*',route=>{
+    const query=JSON.parse(new URL(route.request().url()).searchParams.get('query')!);
+    if(query.view!=='total'||query.timezone!=='Asia/Shanghai'||!query.from||query.to!==query.from)return route.continue();
+    return route.fulfill({json:{report:{rows:[{usage:{requests:58,complete:true,tokens:{total_tokens:3850000},
+      costs:[{amount:162.5,unit:'credits',complete:true}]}}],next_offset:null}}});
+  });
   await page.route('**/api/codex/environments',route=>route.fulfill({json:{environments:[
     {id:'account:other',name:'无关账号',enabled:true,auth_mode:'account',kind:'account'},
     {id:'native',name:'研发账号',enabled:true,auth_mode:'account',kind:'account'},
@@ -46,6 +52,11 @@ test('renders each native delta before the item completes and keeps one progress
   await expect(chat.locator('.session-chat-message-statistics:visible,.session-chat-boundary:visible,.conversation-brief-context:visible,.conversation-status-metrics:visible')).toHaveCount(0,{timeout:2000});
   await expect.soft(chat.locator('.session-chat-quote-action svg:visible')).toHaveCount(0,{timeout:700});
   await expect(chat.getByRole('button',{name:'复制Agent 回复'}).first()).toBeVisible();
+  const today=chat.getByLabel('当前 agent 今日用量');
+  await expect(today).toContainText('3.9M Token');
+  await expect(today).toContainText('6.50');
+  await expect(today).toContainText('58 次');
+  await page.screenshot({path:info.outputPath('agent-daily.png')});
   const replyTarget=chat.getByText('等待开始。',{exact:true});
   const finger=touchScreen(page);
   const rect=(await replyTarget.boundingBox())!;
