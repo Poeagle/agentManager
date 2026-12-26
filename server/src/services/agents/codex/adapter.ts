@@ -15,7 +15,7 @@ import { discoverCodexTerminal } from './terminal.js';
 import { ingestAllCodexSessionBindings, recoverLegacyCodexBindings } from './binding.js';
 import { extractCodexPromptContext } from './prompt-context.js';
 import { decodeCodexText } from './text.js';
-import { parseCodexMessage, codexRecordLimitWithCompaction, codexQuestionCall,codexTurnBoundary,codexHistoryReplacementIndexes } from './history.js';
+import { codexContextSample, parseCodexMessage, codexRecordLimitWithCompaction, codexQuestionCall,codexTurnBoundary,codexHistoryReplacementIndexes } from './history.js';
 import { subscribeCodexRuntimeSignals } from './runtime-signals.js';
 import { shellSingleQuote } from '../shell.js';
 import { codexCommand, codexPermissions, codexInstructions } from './commands.js';
@@ -82,7 +82,7 @@ export const codexAdapter: AgentAdapter = {
                 unlinkSync(codexBindingFile(context.session.id));
             }
             catch { } }, discoverTerminal: discoverCodexTerminal, recover: ingestAllCodexSessionBindings, recoverInBackground: recoverLegacyCodexBindings },
-    history: { file: { turns: extractCodexPromptContext, relevant: line => /"type"\s*:\s*"(?:user_message|agent_message|task_complete|message|compacted)"/.test(line), locate: async context => context.nativeId?(await import('./account-files.js')).environmentRollout(context):null, decode: decodeCodexText, project: parseCodexMessage, replacementHistory: codexHistoryReplacementIndexes, recordLimit: codexRecordLimitWithCompaction, questionCall: codexQuestionCall,turnBoundary:codexTurnBoundary }, read: async () => null },
+    history: { file: { turns: extractCodexPromptContext, relevant: line => /"type"\s*:\s*"(?:user_message|agent_message|task_complete|message|compacted)"/.test(line), locate: async context => context.nativeId?(await import('./account-files.js')).environmentRollout(context):null, decode: decodeCodexText, project: parseCodexMessage, contextSample: codexContextSample, replacementHistory: codexHistoryReplacementIndexes, recordLimit: codexRecordLimitWithCompaction, questionCall: codexQuestionCall,turnBoundary:codexTurnBoundary }, read: async () => null },
     runtime: { subscribe: (context, changed) => subscribeCodexRuntimeSignals(id => { if (id === context.nativeId)
             changed(); }), read: async (context) => {
             const module=await import('./runtime.js');

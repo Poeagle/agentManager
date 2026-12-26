@@ -1,4 +1,4 @@
-import {useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
+import {useEffect,useId,useLayoutEffect,useRef,useState,type RefObject} from 'react';
 import {createPortal} from 'react-dom';
 import {TableFrame} from './table/DataTable';
 import {Loader2} from 'lucide-react';
@@ -11,6 +11,26 @@ import {formatConversationCost,formatEstimatedTokenCost} from './estimated-token
 const labels={new:'新开会话',brief:'简要压缩',compact:'压缩',switch:'会话切换'};
 const count=new Intl.NumberFormat('en').format;
 const decimal=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:2}).format;
+const percent=new Intl.NumberFormat('en',{style:'percent',maximumFractionDigits:1}).format;
+// Segment totals include repeated context across requests. They have no window limit.
+const segmentScale=30_000_000;
+const contextScale=250_000;
+
+function BoundaryTokens({value,windowSize,segment=false}:{
+  value?:number|null; windowSize?:number|null; segment?:boolean;
+}){
+  if(value==null||!Number.isFinite(value)||value<0)return <>—</>;
+  const limit=windowSize&&Number.isFinite(windowSize)&&windowSize>0?windowSize:null;
+  const occupancy=limit?value/limit:null;
+  const level=Math.min(1,occupancy??value/(segment?segmentScale:contextScale));
+  const endpoint=level<0.5?'var(--boundary-low)':'var(--boundary-high)';
+  const color=`color-mix(in srgb, ${endpoint} ${Math.abs(level*2-1)*100}%, var(--boundary-mid))`;
+  return <span className="session-boundary-tokens" style={{color}}
+    title={limit?`上下文窗口 ${count(limit)} Token`:undefined}>
+    {count(value)}{occupancy!=null&&' ('+percent(occupancy)+')'}
+  </span>;
+}
+
 function Stopwatch({start}:{start:number}){
   const [now,setNow]=useState(estimatedServerNow);
   useEffect(()=>{
@@ -20,11 +40,12 @@ function Stopwatch({start}:{start:number}){
   return <span aria-live="off">{Math.max(0,Math.floor((now-start)/1000))} 秒</span>;
 }
 
-function SegmentDetails({usage,anchor,id}:{usage:BoundaryUsage;anchor:HTMLElement;id:string}){
+function SegmentDetails({usage,anchor,id}:{usage:BoundaryUsage;anchor:RefObject<HTMLDivElement|null>;id:string}){
   const panel=useRef<HTMLDivElement>(null);
   useLayoutEffect(()=>{
     const node=panel.current!;
-    const rect=anchor.getBoundingClientRect();
+    if(!anchor.current)return;
+    const rect=anchor.current.getBoundingClientRect();
     const left=Math.max(8,Math.min(innerWidth-node.offsetWidth-8,rect.left+(rect.width-node.offsetWidth)/2));
     const above=rect.top>innerHeight-rect.bottom;
     node.style.left=left+'px';
@@ -72,9 +93,10 @@ function SegmentDetails({usage,anchor,id}:{usage:BoundaryUsage;anchor:HTMLElemen
   </div>,document.body);
 }
 
-export function ConversationBoundary({kind,timestamp,duration_ms,usage,startedAt,before_tokens:before,after_tokens:after,archived}:{
+export function ConversationBoundary({kind,timestamp,duration_ms,usage,startedAt,before_tokens:before,after_tokens:after,before_window,after_window,archived}:{
   kind:keyof typeof labels; timestamp?:string|null; duration_ms?:number|null;
-  usage?:BoundaryUsage; startedAt?:number; before_tokens?:number|null; after_tokens?:number|null; archived?:boolean;
+  usage?:BoundaryUsage; startedAt?:number; before_tokens?:number|null; after_tokens?:number|null;
+  before_window?:number|null; after_window?:number|null; archived?:boolean;
 }){
   const pending=startedAt!=null;
   const label=pending?'正在'+labels[kind]+'…':labels[kind];
@@ -107,7 +129,7 @@ export function ConversationBoundary({kind,timestamp,duration_ms,usage,startedAt
   },[open,id]);
   const show=()=>setOpen(true);
   const total=usage?.total_tokens!=null
-    ? '本段 '+count(usage.total_tokens)+' Token'+(!usage.complete?'（部分）':'')
+    ? <>本段 <BoundaryTokens value={usage.total_tokens} segment/> Token{!usage.complete&&'（部分）'}</>
     : '本段用量';
 
   return <div className="session-chat-boundary" role="separator" aria-label={label}
@@ -122,13 +144,13 @@ export function ConversationBoundary({kind,timestamp,duration_ms,usage,startedAt
         {duration_ms>0&&duration_ms<10?'<0.01':decimal(duration_ms/1000)} 秒
       </span>}
       {(from!=null||to!=null||usage)&&<span title={details?undefined:'优先显示原生上下文读数，缺失时参考分界前最后请求总量和分界后首次请求输入量'}>
-        上下文 {from==null?'—':count(from)} → {to==null?'—':count(to)} Token
+        上下文 <BoundaryTokens value={from} windowSize={before_window}/> → <BoundaryTokens value={to} windowSize={after_window}/> Token
       </span>}
       {details?<button type="button" className="session-segment-trigger" aria-label="查看本段用量明细"
         aria-describedby={open?id:undefined} aria-expanded={open}
         onFocus={show} onClick={show} onBlur={()=>setOpen(false)}>{total}</button>
         :usage?.total_tokens!=null&&<span title="上次分界后已记录的请求总量，含重复上下文">{total}</span>}
-      {open&&details&&anchor.current&&<SegmentDetails usage={details} anchor={anchor.current} id={id}/>}
+      {open&&details&&<SegmentDetails usage={details} anchor={anchor} id={id}/>}
       {usage?.costs.map(cost=>cost.amount!=null&&<span key={cost.unit+cost.basis}
         title={details?undefined:cost.unit==='credits'?'按 25 Credits 折算 1 USD，星号表示估算不完整':'星号表示估算不完整'}>
         预计 <strong className="session-chat-estimated-cost session-chat-estimated-cost--total">

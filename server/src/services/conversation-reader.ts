@@ -185,14 +185,20 @@ function scan(
               .update(`${offset}:${message.role}`)
               .digest("hex")
               .slice(0, 32));
-    const compacted =
-      parsed.compaction && parsed.compaction.after_tokens === null
-        ? {
-            ...parsed.compaction,
-            after_tokens:
-              tokenCounts.find((item) => item.offset > offset)?.tokens ?? null,
-          }
-        : parsed.compaction;
+    let compacted = parsed.compaction;
+    if (compacted) {
+      const index = samples.findIndex(item => item.offset > offset);
+      const previous = samples[(index < 0 ? samples.length : index) - 1];
+      const before = previous?.window;
+      const after = samples[index]?.window ?? before;
+      compacted = {
+        ...compacted,
+        ...(before ? { before_window: before } : {}),
+        ...(after ? { after_window: after } : {}),
+        after_tokens: compacted.after_tokens ??
+          samples.find(item => item.offset > offset && item.tokens != null)?.tokens ?? null,
+      };
+    }
     result.push({
       id,
       role: message.role,
@@ -238,26 +244,15 @@ function scan(
     });
     return true;
   };
-  const tokenCounts: Array<{ offset: number; tokens: number }> = [];
-  for (let cursor = 0; cursor < buffer.length;) {
-    const end = buffer.indexOf(10, cursor);
-    if (end < 0) break;
-    const record = buffer.subarray(cursor, end);
-    if (
-      /"type"\s*:\s*"token_count"/.test(
-        record.subarray(0, 400).toString("utf8"),
-      )
-    ) {
-      try {
-        const entry = JSON.parse(record.toString("utf8")),
-          value = entry.payload?.info?.last_token_usage?.total_tokens;
-        if (typeof value === "number" && Number.isFinite(value) && value >= 0)
-          tokenCounts.push({ offset: base + cursor, tokens: value });
-      } catch {
-        /* Ignore malformed telemetry records. */
-      }
+  const samples: Array<{ offset: number; tokens: number | null; window: number | null }> = [];
+  if (codec.contextSample) {
+    for (let cursor = 0; cursor < buffer.length;) {
+      const end = buffer.indexOf(10, cursor);
+      if (end < 0) break;
+      const sample = codec.contextSample(buffer.subarray(cursor, end));
+      if (sample) samples.push({ offset: base + cursor, ...sample });
+      cursor = end + 1;
     }
-    cursor = end + 1;
   }
   const boundaryOffsets = new Set(turnBoundaries.map((item) => item.offset));
   let start = 0;

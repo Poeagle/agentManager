@@ -661,6 +661,40 @@ test('aligns scheduled inputs and compaction summaries with replies and keeps ma
   await expect(page.getByRole('dialog', { name: '压缩' })).toContainText('压缩后的上下文');
 });
 
+test('colors compaction readings by window and cumulative segment size across reload and narrow screens',async({page},testInfo)=>{
+  const session=await setup(page,'codex','detached');
+  const turn='window-size';
+  writeFileSync(session.log,record(0,'session_meta',{id:session.nativeId})+
+    event(1,'task_started',{turn_id:turn})+message(2,'input','user','继续办理')+
+    record(2.1,'turn_context',{turn_id:turn,model:'gpt-6.1-sol',service_tier:'default'})+
+    request(3,turn,'before',31547745,30000000)+
+    event(4,'token_count',{info:{model_context_window:258400,last_token_usage:{total_tokens:244743}}})+
+    record(5,'compacted',{message:'上下文摘要',latest_token_usage_record:{usage:{input_tokens:244743}},post_compaction_token_count:37422}));
+  await page.goto('/');
+  const boundary=session.chat.getByRole('separator',{name:'压缩',exact:true});
+  for(const [theme,width] of [['light',1440],['midnight',1440],['light',390]] as const){
+    await page.setViewportSize({width,height:900});
+    if(width===390)await page.reload();
+    await expect(boundary).toContainText('244,743 (94.7%) → 37,422 (14.5%) Token');
+    await expect(boundary).toContainText('本段 31,547,765 Token');
+    await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+    const colors=await boundary.locator('.session-boundary-tokens').evaluateAll(items=>{
+      const ctx=document.createElement('canvas').getContext('2d')!;
+      return items.map(node=>{
+        ctx.fillStyle=getComputedStyle(node).color;
+        ctx.fillRect(0,0,1,1);
+        const [red,green]=ctx.getImageData(0,0,1,1).data;
+        return red-green;
+      });
+    });
+    expect(colors[0]).toBeGreaterThan(0);
+    expect(colors[1]).toBeLessThan(0);
+    expect(colors[2]).toBeGreaterThan(0);
+    expect(await boundary.evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThanOrEqual(1);
+    await boundary.screenshot({path:testInfo.outputPath('boundary-'+theme+'-'+width+'.png'),animations:'disabled'});
+  }
+});
+
 test('shows one cache drop next to an in-turn compaction and keeps it after reload',async({page})=>{
   const session=await setup(page,'codex','detached');
   const turn='compact-live';

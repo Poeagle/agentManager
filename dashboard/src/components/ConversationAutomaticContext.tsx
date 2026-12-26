@@ -75,7 +75,7 @@ export function ConversationAutomaticContext({message,context,copied,onCopy,proj
   const metrics=message.compaction;
   // A native boundary can arrive separately from its summary text.
   const divider=isSummary&&metrics&&<ConversationBoundary kind="compact" timestamp={message.timestamp}
-    duration_ms={metrics.duration_ms} before_tokens={metrics.before_tokens} after_tokens={metrics.after_tokens} usage={metrics.usage}/>;
+    {...metrics}/>;
   if(divider&&!message.text.trim())return divider;
   const markdown = context.plainText ? <div className="conversation-text">{message.text}</div> : <ConversationMarkdown content={isSummary?message.text:automaticContextMarkdown(message.text)}
     messageId={`${message.id}-details`} projectPath={projectPath} projectId={projectId} onNavigate={onNavigate} preserveFilePaths/>;

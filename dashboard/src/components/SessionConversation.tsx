@@ -192,6 +192,7 @@ interface ConversationSwitch {
   transcript:{history:TranscriptRow[];live:TranscriptRow[];boundary:ReactNode};
   elapsed?:number;
   before?:number|null;
+  beforeWindow?:number|null;
 }
 
 export function SessionConversation({
@@ -251,7 +252,7 @@ export function SessionConversation({
     const request:ConversationSwitch={
       sessionId:session.id,userId,source:nativeId??'',kind:brief?'brief':'new',
       startedAt:estimatedServerNow()-(preparationMs??0),transcript:lastTranscript.current,
-      before:contextTokens,
+      before:contextTokens,beforeWindow:contextWindow,
     };
     setReplacement(request);
     let target:string|void=undefined;
@@ -2565,6 +2566,10 @@ export function SessionConversation({
       />
     );
   const dropsByMessage = new Map<string, SessionCacheDrop[]>();
+  const contextWindow=nativeId?(
+    (latestUsage?.native_id===nativeId?latestUsage.usage.window:null)??
+    (controls?.native_id===nativeId?controls.usage?.window:null)
+  ):null;
   const contextTokens=currentMetadata?.summary.latest?.tokens?.total_tokens??
     (latestUsage?.native_id===nativeId?latestUsage?.usage.last.total_tokens:undefined)??
     (controls?.native_id===nativeId?controls?.usage?.last.total_tokens:undefined);
@@ -2855,6 +2860,7 @@ export function SessionConversation({
     feed.push(<Fragment key="prior">{holding?holding.transcript.boundary:latestBoundary}</Fragment>);
     appendRows(holding?.transcript.live ?? live, false, !!holding);
     feed.push(<ConversationBoundary key="latest" kind={holding?.kind??'brief'}
+      before_window={holding?holding.beforeWindow:contextWindow}
       before_tokens={holding?.before??contextTokens} usage={switched?boundary?.usage:undefined}
       startedAt={holding?.target?undefined:holding?.startedAt??preparing??undefined}
       duration_ms={switched?boundary?.duration_ms??holding?.elapsed:holding?.elapsed}
@@ -2990,7 +2996,7 @@ export function SessionConversation({
           >
             <div className={`session-chat-feed${loading && !holding && canRead && !groups.length ? " session-chat-feed-loading" : ""}`}>
               {feed}
-              {nativePending && <ConversationBoundary kind="compact" before_tokens={contextTokens} startedAt={nativePending}/>}
+              {nativePending && <ConversationBoundary kind="compact" before_window={contextWindow} before_tokens={contextTokens} startedAt={nativePending}/>}
               {error && (
                 <p role="alert" className="session-chat-error">
                   {error}

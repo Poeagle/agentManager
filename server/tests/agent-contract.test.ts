@@ -9,7 +9,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.192.1');
+    expect(contract.version).toBe('3.192.2');
     const quota=contract.endpoints.find(e=>e.path==='/api/codex/environments/:id/insights')?.response?.usage;
     expect(quota).toContain('unallocated_reasons');
     expect(quota).toContain('gap_reasons');
@@ -17,6 +17,9 @@ describe('Agent API contract', () => {
       expect(contract.endpoints.find(e=>e.path===path)?.response?.usage).toContain('super_agent');
     }
     expect(contract.authorization.conversationArchive).toContain('statistics.conclusion');
+    expect(contract.authorization.conversationArchive).toContain('before_window and after_window');
+    expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation'&&e.method==='GET')?.description)
+      .toContain('before_window and after_window');
     for (const prefix of ['','/agent-docs']) for (const method of ['GET','POST'])
       expect(keys).toContain(method+' /api'+prefix+'/knowledge/dreams');
     for (const path of ['/api/scheduled-tasks/:id/runs','/api/agent-docs/scheduled-tasks/:id/runs']) {

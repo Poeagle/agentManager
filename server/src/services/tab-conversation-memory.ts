@@ -24,7 +24,7 @@ type Boundary = { action: 'new' | 'brief'; timestamp: string; duration_ms?:numbe
 // Keep only measurements and placement. A model summary is private context,
 // never a public message or a searchable entry in the agent archive.
 type CompactMark = {kind:'compact';id:string;timestamp:string|null;at:number;position:number;
-  before_tokens:number|null;after_tokens:number|null;duration_ms:number|null};
+  before_tokens:number|null;after_tokens:number|null;before_window?:number;after_window?:number;duration_ms:number|null};
 type Source = { compactions?:CompactMark[]; end?: Boundary; number: number; key: string; generation: string | null; head: string | null };
 type Block = { bytes: number; chars: number };
 type Entry = { clientId?: string; id: string; kind: Kind; timestamp: string | null; start: number; bytes: number; files?: string[]; blocks?: Block[] };
@@ -422,9 +422,9 @@ async function captureDialogue(context: AgentContext, path: string, current: () 
         const id = archiveMessageId(source.number, message.id);
         if (seen.has(id)) continue;
         if(message.presentation==='compaction_summary'&&message.compaction&&message.sequence!=null){
-          const {before_tokens,after_tokens,duration_ms}=message.compaction;
+          const {before_tokens,after_tokens,before_window,after_window,duration_ms}=message.compaction;
           marks.push({kind:'compact',id,timestamp:message.timestamp,at:pending.length,
-            position:Math.floor(message.sequence),before_tokens,after_tokens,duration_ms});
+            position:Math.floor(message.sequence),before_tokens,after_tokens,before_window,after_window,duration_ms});
           seen.add(id);
           continue;
         }
@@ -596,7 +596,7 @@ function archivedAnswerStatistics(context:AgentContext, source:Source, ids:strin
 type ArchivedRow = {
   statistics?:AgentStatistics;
   duration_ms?:number|null;
-  before_tokens?:number|null;after_tokens?:number|null;
+  before_tokens?:number|null;after_tokens?:number|null;before_window?:number;after_window?:number;
   usage?:import('./agents/types.js').BoundaryUsage;
   id: string; timestamp: string | null; kind: Kind | Boundary['action'] | 'compact' | 'switch';
   text?: string; client_id?: string;
@@ -655,7 +655,8 @@ export async function previousTabConversations(context: AgentContext, before?: s
           rows.push({id,kind:entry?.kind??source.end?.action??'switch',
             timestamp:entry?entry.timestamp:source.end?.timestamp??null,
             duration_ms:entry?entry.duration_ms:source.end?.duration_ms,
-            ...(entry?{before_tokens:entry.before_tokens,after_tokens:entry.after_tokens}:{}),
+            ...(entry?{before_tokens:entry.before_tokens,after_tokens:entry.after_tokens,
+              before_window:entry.before_window,after_window:entry.after_window}:{}),
             ...(usage?{usage}:{})});
           continue;
         }

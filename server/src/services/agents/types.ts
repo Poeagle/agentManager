@@ -366,6 +366,8 @@ export interface AgentMessage {
     usage?: BoundaryUsage;
     before_tokens: number | null;
     after_tokens: number | null;
+    before_window?: number;
+    after_window?: number;
     duration_ms: number | null;
     replaces_message_id?: string;
   };
@@ -623,6 +625,8 @@ export interface AgentFileHistoryPort {
     questionCallId?: string,
     context?: { nativeId?: string | null; replacementIndex?: number; attachmentDigests?: boolean; generatedImageData?: boolean },
   ): AgentHistoryRecord | null;
+  /** Native context samples adjacent to a compaction, independent of billed usage. */
+  contextSample?(record: Buffer): { tokens: number | null; window: number | null } | null;
   /** Native log records that replace the preceding projected history. */
   replacementHistory?(record: Buffer): number[] | null;
   /** Some native formats store the turn identity on surrounding lifecycle

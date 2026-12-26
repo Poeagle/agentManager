@@ -96,9 +96,12 @@ it('discovers injected context and applies session access to startup and continu
   const endpoint_id = 'GET /api/sessions/:id/conversation';
   const catalog = await app.inject({url:'/api/agent-docs/apis',query:{q:'会话上下文'},headers:{authorization:'Bearer '+memberToken}});
   expect(catalog.json().endpoints[0].endpoint_id).toBe(endpoint_id);
+  const occupancy = await app.inject({url:'/api/agent-docs/apis',query:{q:'上下文窗口占用率'},headers:{authorization:'Bearer '+memberToken}});
+  expect(occupancy.json().endpoints).toContainEqual(expect.objectContaining({endpoint_id,invoke:true}));
   const native = await app.inject({url:'/api/agent-docs/apis',query:{q:'Claude Code 系统提示词'},headers:{authorization:'Bearer '+memberToken}});
   expect(native.json().endpoints[0].endpoint_id).toBe(endpoint_id);
   const detail = await app.inject({url:'/api/agent-docs/apis',query:{endpoint_id},headers:{authorization:'Bearer '+memberToken}});
+  expect(detail.json().endpoint.description).toContain('before_window and after_window');
   expect(detail.json().endpoint.response.startup_context).toContain('startup_kind');
   const query = {include_context:'true',include_runtime:'false'};
   expect((await invocation({endpoint_id,path_params:{id:'tab'},query})).statusCode).toBe(200);

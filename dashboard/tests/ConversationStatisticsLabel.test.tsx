@@ -137,3 +137,16 @@ it('updates each token category with its USD-equivalent estimate while a Progres
  view.rerender(<ConversationStatisticsLabel interval statistics={{...statistics,interval:{...statistics.interval,cost:{...statistics.interval.cost,amount:1.58,breakdown:{input:0.3,cache:0.08,reasoning:0.2,output:1.2}}}}}/>);
  expect(label()).toHaveTextContent('1.1M (1.58)｜100K (0.30)｜900K (0.08 | 90%)｜10K (0.20)｜100K (1.20)');
 });
+
+it('shows each context reading against its own window without capping the percentage or treating segment totals as occupancy',()=>{
+ const usage={before_tokens:244743,after_tokens:37422,total_tokens:31547765,complete:true,costs:[]};
+ const view=render(<ConversationBoundary kind="compact" usage={usage} before_window={262144} after_window={128000}/>);
+ const boundary=screen.getByRole('separator');
+ expect(boundary).toHaveTextContent('上下文 244,743 (93.4%) → 37,422 (29.2%) Token');
+ expect(boundary).toHaveTextContent('本段 31,547,765 Token');
+ view.rerender(<ConversationBoundary kind="compact" before_tokens={0} after_tokens={110} before_window={100} after_window={100}/>);
+ expect(boundary).toHaveTextContent('0 (0%) → 110 (110%) Token');
+ view.rerender(<ConversationBoundary kind="compact" before_tokens={100} before_window={0}/>);
+ expect(boundary).toHaveTextContent('100 → — Token');
+ expect(boundary).not.toHaveTextContent('%');
+});

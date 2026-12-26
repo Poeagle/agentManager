@@ -82,7 +82,8 @@ describe('public conversation pages',()=>{
     const receipt=(n:number)=>line('token_usage_record',{thread_id:id,turn_id:'turn',response_id:'req'+n,
       usage:{input_tokens:n-10,cached_input_tokens:0,output_tokens:10,reasoning_output_tokens:0,total_tokens:n}});
     writeFileSync(file,line('session_meta',{id})+line('event_msg',{type:'task_started',turn_id:'turn'})+
-      user('第一段')+receipt(120)+receipt(210)+line('compacted',{message:'本轮摘要',duration_ms:1200,post_compaction_token_count:51})+
+      user('第一段')+receipt(120)+receipt(210)+
+      line('event_msg',{type:'token_count',info:{model_context_window:2048}})+line('compacted',{message:'本轮摘要',duration_ms:1200,post_compaction_token_count:51})+
       receipt(110)+receipt(180)+final('最后的结果'));
     const source=agentSession.sessionAgentContext(getSession('chat')!);
     const page=await readConversation(source.session);
@@ -97,7 +98,7 @@ describe('public conversation pages',()=>{
     const url='/api/sessions/chat/conversation/archive?expected_native_id='+next;
     const rows=async()=>(await app.inject({url,headers:{cookie}})).json().rows;
     expect((await rows()).find((row:{kind:string})=>row.kind==='compact')).toMatchObject({
-      duration_ms:1200,after_tokens:51,usage:{total_tokens:330,before_tokens:210,after_tokens:100,requests:2,tokens:{input_tokens:310,output_tokens:20}}});
+      duration_ms:1200,after_tokens:51,before_window:2048,after_window:2048,usage:{total_tokens:330,before_tokens:210,after_tokens:100,requests:2,tokens:{input_tokens:310,output_tokens:20}}});
     const history=async()=>(await rows()).at(-1);
     expect(await history()).toMatchObject({kind:'brief',duration_ms:2345,usage:{before_tokens:180,total_tokens:290,after_tokens:null}});
     const log=join(dbDirPath,'sessions','rollout-test-'+next+'.jsonl');
@@ -471,13 +472,13 @@ describe('public conversation pages',()=>{
   });
   it('returns Codex compaction summaries with an explicit presentation marker',async()=>{
     const summary='Another language model summarized the session.\n\n## Current Goal\nFix duplicate messages.';
-    const before=line('event_msg',{type:'token_count',info:{last_token_usage:{total_tokens:141965}}});
+    const before=line('event_msg',{type:'token_count',info:{model_context_window:262144,last_token_usage:{total_tokens:141965}}});
     const compacted=line('compacted',{message:summary,window_id:'window-7',latest_token_usage_record:{usage:{input_tokens:141965}},replacement_history:[{role:'assistant',content:'private archived transcript'}]},'2026-10-29T10:05:00Z');
-    const after=line('event_msg',{type:'token_count',info:{last_token_usage:{total_tokens:7212}}});
+    const after=line('event_msg',{type:'token_count',info:{model_context_window:128000,last_token_usage:{total_tokens:7212}}});
     writeFileSync(file,before+compacted+after+user('继续'));
     const result=await readConversation(binding);
     expect(result.messages[0]).toMatchObject({role:'assistant',phase:'commentary',presentation:'compaction_summary',text:summary,timestamp:'2026-10-29T10:05:00Z'});
-    expect(result.messages[0].compaction).toEqual({before_tokens:141965,after_tokens:7212,duration_ms:null});
+    expect(result.messages[0].compaction).toEqual({before_tokens:141965,after_tokens:7212,before_window:262144,after_window:128000,duration_ms:null});
     expect(result.messages[0].id).toBe(conversationMessageId('compaction','assistant','compaction:window-7'));
     expect(JSON.stringify(result)).not.toContain('private archived transcript');
     expect(result.messages[1]).toMatchObject({role:'user',text:'继续'});

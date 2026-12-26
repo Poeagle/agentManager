@@ -16,6 +16,20 @@ function codexGeneratedImageRecord(header: string): boolean {
         && /"type"\s*:\s*"Extension"/.test(header)
         && /"kind"\s*:\s*"image_gen\.generation"/.test(header);
 }
+export function codexContextSample(record: Buffer) {
+    if (!/"type"\s*:\s*"token_count"/.test(record.subarray(0, 400).toString('utf8'))) return null;
+    try {
+        const entry = JSON.parse(record.toString('utf8'));
+        const info = entry.type === 'event_msg' && entry.payload?.type === 'token_count' ? entry.payload.info : null;
+        if (!info) return null;
+        const tokens = finiteTokenCount(info.last_token_usage?.total_tokens);
+        const window = finiteTokenCount(info.model_context_window) || null;
+        return tokens == null && !window ? null : {tokens, window};
+    } catch {
+        return null;
+    }
+}
+
 export function codexTurnBoundary(record: Buffer): {kind:'start'|'end';turnId:string} | null {
     if (record.length > MAX_RECORD || !/"type"\s*:\s*"(?:task_started|task_complete|turn_aborted|turn_context)"/.test(record.subarray(0,400).toString('utf8'))) return null;
     try {

@@ -70,7 +70,10 @@ describe('Claude feature implementation without starting a CLI',()=>{
   appendFileSync(path,compact.slice(0,30));expect((await readClaudeRuntime(context)).compaction).toBeNull();
   appendFileSync(path,compact.slice(30));expect((await readClaudeRuntime(context)).compaction).toMatchObject({id:'compact-fixture',status:'completed',completed_at:timestamp});
   const projected=await readConversation({...context.session,project_path:context.projectPath,claude_session_id:native,cli_type:'claude'},{limit:10});
-  expect(projected.messages.find(message=>message.presentation==='compaction_summary')).toMatchObject({role:'assistant',phase:'commentary'});
+  const summary=projected.messages.find(message=>message.presentation==='compaction_summary');
+  expect(summary).toMatchObject({role:'assistant',phase:'commentary',compaction:{before_tokens:100,after_tokens:20}});
+  expect(summary?.compaction?.before_window).toBeUndefined();
+  expect(summary?.compaction?.after_window).toBeUndefined();
  });
  it('verifies an open Claude CLI turn and reports a live terminal prompt',async()=>{
   const live=vi.spyOn(manager,'getLiveWorkAgent').mockResolvedValue(null);
