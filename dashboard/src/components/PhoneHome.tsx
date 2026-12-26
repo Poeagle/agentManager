@@ -2,13 +2,15 @@ import { isLiveSessionStatus } from '../lib/project-session-state';
 import { sessionActivityMs } from '../lib/session-activity-model';
 import { signalForSession } from '../lib/session-signal-model';
 import { useStreamStore } from '../lib/websocket';
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useDailyUserUsage } from '../lib/use-daily-user-usage';
 import { compactUsageCosts, formatEstimatedTokenCost } from './estimated-token-cost';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { queueProjectAgentDeletion } from '../lib/workspace-session-list';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { queueProjectAgentDeletion, readNavigation } from '../lib/workspace-session-list';
 import { Triangle, Bot, Radio, Search, UserRound, X } from 'lucide-react';
-import type { Project, Session } from '../lib/api';
+import { api, type Project, type Session } from '../lib/api';
+import { agentNativeId } from '../lib/agents';
+import { cacheSessionRuntimes } from '../lib/session-runtime-cache';
 import { LiveSessionSignalDot } from '../lib/session-signal';
 import { isUnread, type Notification, type NotificationPage } from '../lib/notifications';
 import type { ChannelTab } from '../lib/platform-ai';
@@ -401,10 +403,43 @@ function PhoneRow({ row, open, reveal, pending, onDelete, children }: {
   onDelete: (session: Session) => void;
   children: ReactNode;
 }) {
+  const rowRef = useRef<HTMLLIElement>(null);
+  const [inView, setInView] = useState(false);
+  const signal = row.signal;
+  const native = signal && agentNativeId(signal);
+  const needsRuntime = !!native && signal.status === 'running' &&
+    (!signal.agent_runtime || signal.agent_runtime.state === 'unknown');
+  useEffect(() => {
+    if (!needsRuntime || !rowRef.current) return;
+    if (typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(([entry]) => setInView(entry.isIntersecting));
+    observer.observe(rowRef.current);
+    return () => observer.disconnect();
+  }, [needsRuntime]);
+
+  // The global workspace snapshot only carries previously observed runtimes.
+  // A targeted session read seeds the existing event stream for a cold row.
+  const client = useQueryClient();
+  useQuery({
+    queryKey: ['phone-runtime', signal?.id, native, signal?.agent_environment_id],
+    enabled: needsRuntime && inView,
+    staleTime: 30_000,
+    retry: false,
+    queryFn: ({ signal: abort }) => readNavigation(abort, async () => {
+      const id = signal!.id;
+      const { sessions } = await api.sessions.list(undefined, undefined, abort, undefined, id);
+      const runtime = sessions.find(item => item.id === id)?.agent_runtime;
+      if (!abort.aborted && runtime && runtime.session_id === native) {
+        cacheSessionRuntimes(client, [{id, runtime}]);
+      }
+      return null;
+    }),
+  });
+
   const origin = useRef<{ x: number; y: number } | null>(null);
   const [offset, setOffset] = useState<number | null>(null);
   const session = row.session;
-  if (session?.my_access_level !== 'delete') return <li className="phone-agent-row">{children}</li>;
+  if (session?.my_access_level !== 'delete') return <li ref={rowRef} className="phone-agent-row">{children}</li>;
 
   const rest = open ? deleteWidth : 0;
   function cancel() {
@@ -412,7 +447,7 @@ function PhoneRow({ row, open, reveal, pending, onDelete, children }: {
     setOffset(null);
   }
   return (
-    <li className="phone-agent-row phone-swipe-row" data-revealed={open} data-moving={offset !== null}
+    <li ref={rowRef} className="phone-agent-row phone-swipe-row" data-revealed={open} data-moving={offset !== null}
       style={{ '--reveal': (offset ?? rest) + 'px', '--action-width': deleteWidth + 'px' } as React.CSSProperties}
       onTouchStart={event => {
         if (event.touches.length !== 1 || pending) return cancel();

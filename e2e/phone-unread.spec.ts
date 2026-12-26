@@ -116,3 +116,41 @@ test('reopening a Super Agent archive starts at its latest message without an ac
   await row.tap();
   await expect(latest).toBeInViewport({ timeout: 1500 });
 });
+
+test('a cold Super Agent list resolves each visible runtime without opening a chat', async ({page},info) => {
+  const status = await (await page.request.get('/api/auth/status')).json();
+  const login = await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+    data: { username: 'e2e-admin', password: 'test-password' },
+  });
+  expect(login.ok()).toBeTruthy();
+  const states = ['running','idle','waiting_for_input','failed','unknown'];
+  const sessions = states.map((state,index)=>({
+    id:'phone-'+state,mode:'session',status:'running',cli_type:index%2?'claude':'codex',
+    native_session_id:'native-'+index,project_id:null,
+  }));
+  const requests:string[]=[];
+  await page.route('**/api/platform-ai/channel-tabs',route=>route.fulfill({json:{tabs:[
+    {id:'mobile-bot',name:'协作助手',enabled:true,channel_id:null,conversations:sessions.map((session,i)=>({
+      id:'chat-'+i,title:['值班助手','日报汇总','上线确认','构建检查','备用会话'][i],session_id:session.id,kind:'web',
+    }))},
+  ]}}));
+  await page.route(url=>url.pathname==='/api/sessions',route=>{
+    const id=new URL(route.request().url()).searchParams.get('session_id');
+    if(!id)return route.fulfill({json:{sessions,view:'workspace'}});
+    requests.push(id);
+    const index=sessions.findIndex(s=>s.id===id);
+    const session=sessions[index];
+    return route.fulfill({json:{sessions:[{...session,agent_runtime:{
+      state:states[index],session_id:session.native_session_id,observed_at:new Date().toISOString(),
+    }}]}});
+  });
+  await page.goto('/');
+  await page.getByRole('navigation',{name:'手机主导航'}).getByRole('button',{name:'Super Agent'}).tap();
+  const list=page.getByRole('list',{name:'Super Agent 会话'});
+  for (const title of ['运行中','已完成','等待回答','执行失败']) {
+    await expect(list.getByText(title,{exact:true})).toBeVisible({timeout:3500});
+  }
+  await expect(list.getByText('执行状态未知')).toHaveCount(0);
+  expect(requests.sort()).toEqual(sessions.map(s=>s.id).sort());
+  await page.screenshot({path:info.outputPath('phone-status.png')});
+});

@@ -22,7 +22,7 @@ const choiceKey=(value:{provider?:string;model:string})=>value.provider?JSON.str
 const cacheRateFromCounters=(input:number|null|undefined,cache:number|null|undefined)=>
   input!=null&&cache!=null&&input>0&&cache>=0&&cache<=input?100*cache/input:null;
 const tokenMetricDescriptions:Record<string,string>={Total:'会话累计 Token，包含重复上下文',Input:'累计未缓存输入 Token',Cache:'累计命中缓存的输入 Token',Reasoning:'累计推理 Token，包含在输出中',Output:'累计输出 Token，包含推理 Token'};
-export function ConversationControls({sessionId,active,busy=false,replacing=false,compacting=false,onCompact,onBrief,beforeBusyAction,blocked=false,briefDisabled=false,onNewConversation,toolbarTarget,metadata}:{toolbarTarget?:HTMLElement|null;sessionId:string;active:boolean;busy?:boolean;replacing?:boolean;compacting?:boolean;onCompact?:(expectedNativeId?:string)=>Promise<void>;onBrief?:(expectedNativeId?:string)=>Promise<void>|void;beforeBusyAction?:()=>Promise<string>;blocked?:boolean;briefDisabled?:boolean;onNewConversation?:(preference?:import('../lib/api').AgentModelPreference)=>Promise<unknown>;metadata?:SessionMetadata|null}) {
+export function ConversationControls({sessionId,active,phone=false,onSavingChange,busy=false,replacing=false,compacting=false,onCompact,onBrief,beforeBusyAction,blocked=false,briefDisabled=false,onNewConversation,toolbarTarget,metadata}:{phone?:boolean;onSavingChange?:(saving:boolean)=>void;toolbarTarget?:HTMLElement|null;sessionId:string;active:boolean;busy?:boolean;replacing?:boolean;compacting?:boolean;onCompact?:(expectedNativeId?:string)=>Promise<void>;onBrief?:(expectedNativeId?:string)=>Promise<void>|void;beforeBusyAction?:()=>Promise<string>;blocked?:boolean;briefDisabled?:boolean;onNewConversation?:(preference?:import('../lib/api').AgentModelPreference)=>Promise<unknown>;metadata?:SessionMetadata|null}) {
   const queryClient=useQueryClient(),[expanded,setExpanded]=useState(false),[saving,setSaving]=useState(false),[applied,setApplied]=useState(false),[error,setError]=useState('');
   const [operation,setOperation]=useState<'compact'|'brief'|'new'|null>(null),[notice,setNotice]=useState('');
   const [transferring,setTransferring]=useState(false);
@@ -33,10 +33,10 @@ export function ConversationControls({sessionId,active,busy=false,replacing=fals
   const [environmentRequest,setEnvironmentRequest]=useState<{provider:string;model:string;effort:string}>();
   const operationLock=useRef(false);
     const forceRefresh=useRef(false);
-  const tabUsageQuery=useQuery({queryKey:['tab-usage',sessionId],queryFn:({signal})=>api.agent.tabUsage(sessionId,signal),enabled:active,retry:false});
+  const tabUsageQuery=useQuery({queryKey:['tab-usage',sessionId],queryFn:({signal})=>api.agent.tabUsage(sessionId,signal),enabled:active&&!phone,retry:false});
   const query=useQuery({queryKey:['conversation-controls',sessionId],queryFn:()=>{const force=forceRefresh.current;forceRefresh.current=false;return api.agent.controls(sessionId,force);},enabled:active,refetchInterval:active?300000:false,staleTime:300000,refetchOnWindowFocus:false,retry:false});
   const selector=environmentSelector(query.data?.agent);
-  const environments=useQuery({queryKey:['session-environments',sessionId],queryFn:()=>api.codexEnvironments.forSession(sessionId),enabled:active&&!!selector,retry:false,staleTime:30000});
+  const environments=useQuery({queryKey:['session-environments',sessionId],queryFn:()=>api.codexEnvironments.forSession(sessionId),enabled:active&&!phone&&!!selector,retry:false,staleTime:30000});
   // Cache-only subscription: usage events never trigger a model/catalog/quota request.
   const liveUsage=useQuery<ConversationUsageUpdate|null>({queryKey:['conversation-usage',sessionId],queryFn:async()=>null,enabled:false});
   const refresh=()=>{forceRefresh.current=true;void query.refetch();};
@@ -115,24 +115,84 @@ export function ConversationControls({sessionId,active,busy=false,replacing=fals
   const busyBlocked = blocked || busy && !beforeBusyAction;
   const operating = saving || !!operation || transferring;
   async function save(value:import('../lib/api').AgentModelPreference|null) {
-    if(operating)return;setSaving(true);setApplied(false);setError('');
+    if(operating)return;onSavingChange?.(true);setSaving(true);setApplied(false);setError('');
     try {const result=await api.agent.setControls(sessionId,value);queryClient.setQueryData<ConversationControlsData>(['conversation-controls',sessionId],previous=>previous?{...previous,pending:result.pending,pending_status:result.pending_status,...!result.pending&&result.model?{model:result.model,effort:result.effort||null,...result.service_tier!==undefined?{service_tier:result.service_tier}:{}}:{}}:previous);setApplied(!!value&&!result.pending);}
     catch(failure){setError(failure instanceof Error?failure.message:'设置失败，请重试');}
-    finally{setSaving(false);}
+    finally{setSaving(false);onSavingChange?.(false);}
   }
   useEffect(()=>{if(!applied)return;const timer=setTimeout(()=>setApplied(false),4000);return()=>clearTimeout(timer);},[applied]);
+  function chooseModel(key:string) {
+    const next = data?.models.find(item => choiceKey(item) === key);
+    if (!next) return;
+    const preference = {
+      model: next.model, ...(next.provider ? {provider:next.provider} : {}),
+      effort: next.efforts.some(e => e.value === selected.effort) ? selected.effort : next.defaultEffort,
+    };
+    if (next.provider && data?.provider && next.provider !== data.provider) {
+      if (selector && !phone) setEnvironmentRequest({...preference, provider:next.provider});
+      else setError('请先选择目标模型服务。');
+    } else void save(preference);
+  }
+  const chooseEffort = (effort:string) => void save({
+    model:selected.model, ...(model?.provider ? {provider:model.provider} : {}), effort,
+  });
+  const toggleFast = () => {
+    if (fastTier) void save({ model:selected.model, effort:selected.effort,
+      ...(model?.provider ? {provider:model.provider} : {}), service_tier:fastEnabled ? 'default' : fastTier.id });
+  };
+  if (phone) {
+    const inToolbar = (element: React.ReactNode) => toolbarTarget ? createPortal(element, toolbarTarget) : element;
+    if (!data) return query.isError
+      ? inToolbar(<button className="phone-settings-retry" type="button" onClick={refresh}>重试加载模型</button>) : null;
+    const disabled = operating || blocked || compacting;
+    // A provider change needs the desktop account transfer workflow.
+    const choices = data.models.filter(item => !item.provider || !data.provider || item.provider === data.provider);
+    const showModel = data.agent?.capabilities.model !== false && canEdit('model') && choices.length > 0;
+    const showEffort = data.agent?.capabilities.effort !== false && canEdit('effort') && !!model?.efforts.length;
+    const showFast = data.agent?.capabilities.serviceTier && canEdit('serviceTier') && fastTier;
+    if (!showModel && !showEffort && !showFast && !error && !data.pending) return null;
+    const tools = <div className="phone-model-tools" role="group" aria-label="模型设置" aria-busy={saving}>
+      {showModel && <label className="phone-model-choice">
+        <span>{model?.name || selected.model || '模型'}</span><ChevronDown size={12}/>
+        <select aria-label="选择模型" disabled={disabled} value={model ? choiceKey(model) : selected.model}
+          onChange={event => chooseModel(event.target.value)}>
+          {!model && <option value={selected.model}>{selected.model || '选择模型'}</option>}
+          {choices.map(item => <option key={choiceKey(item)} value={choiceKey(item)}>{item.name}</option>)}
+        </select>
+      </label>}
+      {showFast && <button type="button" aria-label={fastEnabled?'关闭 Fast 模式':'开启 Fast 模式'}
+        aria-pressed={fastEnabled} disabled={disabled} onClick={toggleFast}>
+        <Zap size={13} fill={fastEnabled ? 'currentColor' : 'none'}/>Fast
+      </button>}
+      {showEffort && <label>
+        <span>{effortNames[selected.effort] || selected.effort || '强度'}</span><ChevronDown size={12}/>
+        <select aria-label="选择推理强度" disabled={disabled} value={selected.effort}
+          onChange={event => chooseEffort(event.target.value)}>
+          {!model.efforts.some(e=>e.value===selected.effort) && <option value={selected.effort}>{selected.effort || '默认'}</option>}
+          {model.efforts.map(e=><option key={e.value} value={e.value}>{effortNames[e.value] || e.value || '默认'}</option>)}
+        </select>
+      </label>}
+    </div>;
+    return <>
+      {inToolbar(tools)}
+      {(error || data.pending) && <div className="phone-model-notice" role={error ? 'alert' : 'status'}>
+        {error || (data.pending_status === 'submitted' ? '等待模型确认' : '恢复或重载时生效')}
+        <button type="button" disabled={disabled} onClick={()=>error ? setError('') : void save(null)}>{error?'关闭':'取消'}</button>
+      </div>}
+    </>;
+  }
   const toolbar=data?<div className="conversation-controls conversation-toolbar" aria-label="会话操作">
         {onNewConversation && data.agent && data.engine_targets?.length && data.native_id ? <ConversationEngineSelector
           key={data.native_id} agent={data.agent} targets={data.engine_targets} sessionId={sessionId} nativeId={data.native_id}
           disabled={busy||blocked||operating||compacting||briefDisabled||replacing} onWorking={setTransferring} onNotice={setNotice}/> : null}
         {selector&&data.agent&&<ConversationEnvironmentSelector agent={data.agent} sessionId={sessionId} active={active} busy={busyBlocked||compacting||saving||!!operation} beforeTransfer={busy?beforeBusyAction:undefined} onWorkingChange={setTransferring} nativeId={data.native_id} currentModel={data.model} currentEffort={data.effort} requested={environmentRequest} onRequestHandled={()=>setEnvironmentRequest(undefined)}/>}
-        <label className="conversation-control-select conversation-control-model" onMouseEnter={event=>showModelInfo(event.currentTarget)} onMouseLeave={()=>setModelInfo(null)} onFocus={event=>showModelInfo(event.currentTarget)} onBlur={()=>{tooltipDismissed.current=false;setModelInfo(null);}} onPointerDown={()=>{tooltipDismissed.current=true;setModelInfo(null);}} onKeyDown={event=>{if(['Enter',' ','ArrowDown','ArrowUp','Escape'].includes(event.key)){tooltipDismissed.current=true;setModelInfo(null);}}}><span>模型</span><select aria-label="选择模型" aria-describedby={modelInfo&&model?tooltipId:undefined} value={model?choiceKey(model):selected.model} disabled={!data.can_edit||operating} title={model?`${modelLabel(model)}${model.description?` · ${model.description}`:''}`:(!data.can_edit?'此会话暂不可切换模型，可查看原始终端':undefined)} onChange={event=>{const next=data.models.find(m=>choiceKey(m)===event.target.value);if(next){const preference={model:next.model,...(next.provider?{provider:next.provider}:{}),effort:next.efforts.some(e=>e.value===selected.effort)?selected.effort:next.defaultEffort};if(next.provider&&data.provider&&next.provider!==data.provider){if(selector)setEnvironmentRequest({...preference,provider:next.provider});else setError('请先选择目标模型服务。');}else void save(preference);}}}>
+        <label className="conversation-control-select conversation-control-model" onMouseEnter={event=>showModelInfo(event.currentTarget)} onMouseLeave={()=>setModelInfo(null)} onFocus={event=>showModelInfo(event.currentTarget)} onBlur={()=>{tooltipDismissed.current=false;setModelInfo(null);}} onPointerDown={()=>{tooltipDismissed.current=true;setModelInfo(null);}} onKeyDown={event=>{if(['Enter',' ','ArrowDown','ArrowUp','Escape'].includes(event.key)){tooltipDismissed.current=true;setModelInfo(null);}}}><span>模型</span><select aria-label="选择模型" aria-describedby={modelInfo&&model?tooltipId:undefined} value={model?choiceKey(model):selected.model} disabled={!data.can_edit||operating} title={model?`${modelLabel(model)}${model.description?` · ${model.description}`:''}`:(!data.can_edit?'此会话暂不可切换模型，可查看原始终端':undefined)} onChange={event=>chooseModel(event.target.value)}>
           {!model&&<option value={model?choiceKey(model):selected.model}>{selected.model||'未提供'}</option>}{data.models.map(m=><option key={choiceKey(m)} value={choiceKey(m)}>{modelLabel(m)}</option>)}
         </select><ChevronDown size={12}/></label>
-        {data.agent?.capabilities.effort !== false && <label className="conversation-control-select"><span>强度</span><select aria-label="选择推理强度" value={selected.effort} disabled={!canEdit('effort')||!model||operating} onChange={event=>void save({model:selected.model,...(model?.provider?{provider:model.provider}:{}),effort:event.target.value})}>
+        {data.agent?.capabilities.effort !== false && <label className="conversation-control-select"><span>强度</span><select aria-label="选择推理强度" value={selected.effort} disabled={!canEdit('effort')||!model||operating} onChange={event=>chooseEffort(event.target.value)}>
           {!model?.efforts.some(e=>e.value===selected.effort)&&<option value={selected.effort}>{selected.effort||'未提供'}</option>}{model?.efforts.map(e=><option key={e.value} value={e.value}>{effortNames[e.value]||e.value}（{e.value}）</option>)}
         </select><ChevronDown size={12}/></label>}
-        {data.agent?.capabilities.serviceTier&&<button type="button" aria-label={fastEnabled?'关闭 Fast 模式':'开启 Fast 模式'} aria-pressed={fastEnabled} disabled={!canEdit('serviceTier')||!fastTier||operating} title={!fastTier?'当前模型目录未提供 Fast 档位':`Fast ${fastEnabled?'已开启，点击恢复默认档位':'已关闭，点击开启'}；对后续模型请求生效`} style={{color:fastEnabled?'var(--accent)':undefined}} onClick={()=>void save({model:selected.model,effort:selected.effort,...model?.provider?{provider:model.provider}:{},service_tier:fastEnabled?'default':fastTier!.id})}><Zap size={12}/>{fastEnabled?'Fast 开':'Fast 关'}</button>}
+        {data.agent?.capabilities.serviceTier&&<button type="button" aria-label={fastEnabled?'关闭 Fast 模式':'开启 Fast 模式'} aria-pressed={fastEnabled} disabled={!canEdit('serviceTier')||!fastTier||operating} title={!fastTier?'当前模型目录未提供 Fast 档位':`Fast ${fastEnabled?'已开启，点击恢复默认档位':'已关闭，点击开启'}；对后续模型请求生效`} style={{color:fastEnabled?'var(--accent)':undefined}} onClick={toggleFast}><Zap size={12}/>{fastEnabled?'Fast 开':'Fast 关'}</button>}
         {data.pending&&<span className="conversation-control-pending">{data.pending_status==='submitted'?'已提交，等待原生模型确认':'恢复或重载时应用'} {data.pending_status!=='submitted'&&<button type="button" disabled={saving} onClick={()=>void save(data.pending)}>应用</button>}<button type="button" disabled={saving} onClick={()=>void save(null)}>取消</button></span>}
         {applied&&!data.pending&&<span className="conversation-control-pending" role="status">已应用</span>}
         {canEdit('compact')&&<button type="button" disabled={busyBlocked||compacting||operating} title={compactReason} aria-label={compacting||operation==='compact'?'压缩中…':undefined} onClick={()=>void perform('compact')}>{compacting||operation==='compact'?<Loader2 size={12} className="animate-spin motion-reduce:animate-none"/>:<Minimize2 size={12}/>}压缩</button>}

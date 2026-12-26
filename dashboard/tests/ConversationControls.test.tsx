@@ -11,6 +11,29 @@ beforeEach(()=>{client=new QueryClient({defaultOptions:{queries:{retry:false}}})
 afterEach(()=>client.clear());
 const mount=()=>render(<QueryClientProvider client={client}><ConversationControls sessionId="s" active/></QueryClientProvider>);
 describe('compact conversation controls',()=>{
+ it.each(['codex','claude'])('limits phone controls to the current service and editable capabilities for %s',async agent=>{
+  data.agent=sessionAgent({cli_type:agent});
+  data.models[1].provider='other';
+  data.can_edit_features={effort:false};
+  render(<QueryClientProvider client={client}><ConversationControls sessionId="s" active phone/></QueryClientProvider>);
+  const select=await screen.findByRole('combobox',{name:'选择模型'});
+  expect(within(select).getAllByRole('option')).toHaveLength(1);
+  expect(select).toHaveDisplayValue('Model A');
+  expect(screen.getAllByRole('combobox')).toHaveLength(1);
+  expect(screen.queryByRole('button',{name:/Fast/})).toBeNull();
+ });
+ it('keeps the phone model and unlocks the composer after a failed change',async()=>{
+  const saving=vi.fn();
+  vi.mocked(api.agent.setControls).mockRejectedValueOnce(new Error('未能保存模型'));
+  render(<QueryClientProvider client={client}><ConversationControls sessionId="s" active phone onSavingChange={saving}/></QueryClientProvider>);
+  const select=await screen.findByRole('combobox',{name:'选择模型'});
+  fireEvent.change(select,{target:{value:'model-b'}});
+  expect(await screen.findByRole('alert')).toHaveTextContent('未能保存模型');
+  expect(select).toHaveDisplayValue('Model A');
+  expect(saving.mock.calls).toEqual([[true],[false]]);
+  fireEvent.click(screen.getByRole('button',{name:'关闭'}));
+  expect(screen.queryByRole('alert')).toBeNull();
+ });
  it.each(['codex','claude'])('keeps the refresh started by session replacement for %s',async agent=>{
   data.agent=sessionAgent({cli_type:agent});
   const controls=vi.mocked(api.agent.controls).mockClear();
@@ -170,19 +193,19 @@ describe('compact conversation controls',()=>{
  });
  it('does not present subscription reference credits as API pricing',async()=>{
   data.models[0]={...data.models[0],reference_credits:{input:25,cached:1.25,output:125,as_of:'2026-11-11'}};
-  vi.mocked(api.codexEnvironments.forSession).mockResolvedValueOnce({current:'provider:a',environments:[{id:'provider:a',name:'API',kind:'provider',auth_mode:'api',enabled:true,allowed_user_ids:null}]} as any);
+  vi.mocked(api.codexEnvironments.forSession).mockResolvedValueOnce({current:'provider:a',environments:[{id:'provider:a',name:'API',kind:'provider',auth_mode:'api',enabled:true,allowed_user_ids:null}]});
   mount();const select=await screen.findByRole('combobox',{name:'选择模型'});await waitFor(()=>expect(api.codexEnvironments.forSession).toHaveBeenCalled());fireEvent.focus(select);
   const tooltip=screen.getByRole('tooltip');expect(tooltip).not.toHaveTextContent('Credits 每百万 Token');expect(tooltip).toHaveTextContent('计费标准未提供');expect(screen.queryByText(/Weekly remaining/)).not.toBeInTheDocument();
  });
  it('shows the official API model release and peak/off-peak tariff on hover',async()=>{
   data={...data,model:'deepseek-flash',models:[{...data.models[0],model:'deepseek-flash',name:'deepseek-flash',release_date:'2026-10-17',api_pricing:{currency:'CNY',peak:{cached:0.04,input:2,output:8},off_peak:{cached:0.02,input:1,output:4},timezone:'Asia/Shanghai',peak_hours:[[9,12],[14,18]],source:'https://api-docs.deepseek.com/zh-cn/quick_start/pricing/'}}]};
-  vi.mocked(api.codexEnvironments.forSession).mockResolvedValueOnce({current:'provider:a',environments:[{id:'provider:a',name:'API',kind:'provider',auth_mode:'api',enabled:true,allowed_user_ids:null}]} as any);
+  vi.mocked(api.codexEnvironments.forSession).mockResolvedValueOnce({current:'provider:a',environments:[{id:'provider:a',name:'API',kind:'provider',auth_mode:'api',enabled:true,allowed_user_ids:null}]});
   mount();const select=await screen.findByRole('combobox',{name:'选择模型'});fireEvent.mouseEnter(select.closest('label')!);
   const tooltip=screen.getByRole('tooltip');expect(tooltip).toHaveTextContent('2026-10-17');expect(tooltip).toHaveTextContent(/高峰.*0.04.*2.*8/);expect(tooltip).toHaveTextContent(/空闲.*0.02.*1.*4/);expect(tooltip).toHaveTextContent(/09:00.*12:00.*14:00.*18:00/);
  });
  it('shows selected account model details and USD-equivalent reference pricing on focus',async()=>{
   data.models[0]={...data.models[0],context_window:128000,input_modalities:['text','image'],release_date:'2026-01-01',reference_credits:{input:25,cached:1.25,output:125,as_of:'2026-11-11'}};
-  vi.mocked(api.codexEnvironments.forSession).mockResolvedValueOnce({current:'native',environments:[{id:'native',name:'Account',kind:'native',auth_mode:'account',enabled:true,allowed_user_ids:null}]} as any);
+  vi.mocked(api.codexEnvironments.forSession).mockResolvedValueOnce({current:'native',environments:[{id:'native',name:'Account',kind:'native',auth_mode:'account',enabled:true,allowed_user_ids:null}]});
   mount();const select=await screen.findByRole('combobox',{name:'选择模型'});await waitFor(()=>expect(api.codexEnvironments.forSession).toHaveBeenCalled());
   fireEvent.focus(select);const tooltip=screen.getByRole('tooltip');
   expect(tooltip).toHaveTextContent('2026-01-01');expect(tooltip).toHaveTextContent('128,000 tokens');expect(tooltip).toHaveTextContent('text、image');expect(tooltip).toHaveTextContent('USD 等值 / 百万 Token');expect(tooltip).toHaveTextContent('输入 1 · 缓存 0.05 · 输出 5');expect(tooltip).toHaveTextContent('非实际账单');expect(tooltip).not.toHaveTextContent('Credits');

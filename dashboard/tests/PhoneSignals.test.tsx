@@ -96,6 +96,7 @@ it('ranks projects by their busiest agent, using names for concurrent runs and t
   const view = (sessions: Session[]) => (
     <QueryClientProvider client={client}>
       <PhoneHome
+        userId="fixture"
         navigate={() => {}}
         openNotification={() => {}}
         openSession={() => {}}
