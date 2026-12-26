@@ -55,14 +55,18 @@ export function startAccountUsage(afterCollection?: (signal: AbortSignal) => Pro
   // interval per page leaves unopened children hours behind on large histories.
   const stopInventory = inventory && scheduleCollection(signal, async () =>
     Object.values(await inventory(signal)).some(sweep => sweep.limited));
+  let nextMaintenance = 0;
   // Leave four seconds for the independent quota query before opening
   // the scan boundary. Slow quota reads do not block the usage worker.
   const stopUsage = scheduleCollection(signal, async () => {
     const environments = allCodexEnvironments();
+    const started = Date.now();
+    const maintenanceDue = started >= nextMaintenance;
+    if (maintenanceDue) nextMaintenance = started + maintenanceInterval;
     for (const { id, enabled } of environments) {
       if (signal.aborted) return;
       if (!enabled) {
-        await runUsageJob({ kind: 'publish-pending', account: id }).catch(() => {});
+        if (maintenanceDue) await runUsageJob({ kind: 'publish-pending', account: id }).catch(() => {});
         continue;
       }
       try {
@@ -73,11 +77,17 @@ export function startAccountUsage(afterCollection?: (signal: AbortSignal) => Pro
       if (signal.aborted) return;
       await runUsageJob({ kind: 'publish', account: id }).catch(() => {});
     }
-    for (const { id, enabled } of environments) {
-      if (signal.aborted) return;
-      if (enabled) await runUsageJob({ kind: 'backfill', account: id }).catch(() => {});
+    // Publish current shares before potentially expensive legacy history work.
+    try {
+      if (!signal.aborted) await afterCollection?.(signal);
+    } finally {
+      if (maintenanceDue) {
+        for (const { id, enabled } of environments) {
+          if (signal.aborted) break;
+          if (enabled) await runUsageJob({ kind: 'backfill', account: id }).catch(() => {});
+        }
+      }
     }
-    if (!signal.aborted) await afterCollection?.(signal);
   }, collectionInterval, 5_000);
   stopCollections = async () => {
     await Promise.all([stopQuota(), stopUsage(), stopInventory?.(), stopCatalog()]);

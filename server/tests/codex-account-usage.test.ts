@@ -12,6 +12,7 @@ import {startAccountUsage,stopAccountUsage} from '../src/services/agents/codex/u
 import {cachedAccountStatus} from '../src/services/agents/codex/account-status.js';
 import * as environments from '../src/services/agents/codex/environments.js';
 import {currentCodexEngine} from '../src/services/agents/codex/engine-context.js';
+const backfillChecks=vi.fn();
 vi.mock('../src/services/agents/codex/usage-collection-jobs.js', async () => {
  const usage = await import('../src/services/agents/codex/account-usage.js');
  const csv = await import('../src/services/agents/codex/usage-csv-export.js');
@@ -19,7 +20,7 @@ vi.mock('../src/services/agents/codex/usage-collection-jobs.js', async () => {
   runUsageJob: async (job: import('../src/services/agents/codex/usage-collection-jobs.js').UsageJob) => {
    if(job.kind==='collect')await usage.collectAccountUsage(job.account,job.options);
    if(job.kind==='publish'){await usage.refreshUsageRules(job.account);csv.exportUsageCsv(job.account);}
-   if(job.kind==='backfill')await usage.backfillUsageHours(job.account);
+   if(job.kind==='backfill'){backfillChecks(job);await usage.backfillUsageHours(job.account);}
   },
   stopUsageJobs: usage.stopUsageScans,
  };
@@ -371,6 +372,8 @@ it('collects quota, scans and publishes once per minute, offset so completed sam
  expect(quotaRequest.mock.calls.filter(([method])=>method==='account/rateLimits/read')).toHaveLength(6);
  expect(localCommandInput).toHaveBeenCalledTimes(6);
  expect(published).toHaveBeenCalledTimes(6);
+ expect(backfillChecks).toHaveBeenCalledTimes(2);
+ expect(published.mock.invocationCallOrder[0]).toBeLessThan(backfillChecks.mock.invocationCallOrder[0]);
  expect(inventory).toHaveBeenCalledTimes(2);
  expect(readUsageCsv('native')?.quota).toHaveLength(6);
 });

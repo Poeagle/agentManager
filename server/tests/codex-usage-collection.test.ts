@@ -8,6 +8,7 @@ import { authRoutes } from '../src/routes/auth.js';
 import { initAccountUsage, USAGE_RULE_VERSION } from '../src/services/agents/codex/account-usage.js';
 import { aggregateKey } from '../src/services/agents/codex/usage-aggregates.js';
 import { readUsageCsv } from '../src/services/agents/codex/usage-csv.js';
+import * as workers from '../src/services/agents/codex/worker.js';
 import { runUsageJob, stopUsageJobs } from '../src/services/agents/codex/usage-collection-jobs.js';
 
 it('publishes archived usage while the API serves login status on a separate connection', async () => {
@@ -73,3 +74,27 @@ it('uses synchronized Codex pricing for new models, including after the worker h
   expect(await publish()).toMatchObject({reason:null,rate:day,shares:[[expect.any(String),1]]});
  }finally{await stopUsageJobs();fixture.cleanup();}
 },30000);
+
+it('skips worker startup for completed or absent hour ledgers and retries unfinished accounts',async()=>{
+  const fixture = createTestDatabase();
+  const create = vi.spyOn(workers, 'createCodexWorker');
+  try {
+    vi.stubEnv('CODEX_HOME', join(fixture.dir, 'fixture-codex'));
+    initAccountUsage();
+    const db = getDb();
+    db.prepare('INSERT OR REPLACE INTO codex_usage_dedup_status(account,ready,hour_backfilled) VALUES(?,1,1)').run('native');
+    const check = (account: string) => runUsageJob({ kind: 'backfill', account });
+    await check('native');
+    await check('missing');
+    expect(create).not.toHaveBeenCalled();
+    db.prepare('UPDATE codex_usage_dedup_status SET hour_backfilled=0 WHERE account=?').run('native');
+    await check('native');
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(db.prepare('SELECT hour_backfilled FROM codex_usage_dedup_status WHERE account=?').pluck().get('native')).toBe(1);
+  } finally {
+    await stopUsageJobs();
+    create.mockRestore();
+    fixture.cleanup();
+    vi.unstubAllEnvs();
+  }
+}, 15_000);

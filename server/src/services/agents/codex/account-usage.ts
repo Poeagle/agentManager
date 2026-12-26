@@ -1,5 +1,6 @@
 import {accountSources} from './usage-sources.js';
 import {deflateSync} from 'node:zlib';
+import {needsUsageHourBackfill} from './usage-storage.js';
 import {UsageIndex} from './usage-index.js';
 import {config} from '../../../config.js';
 import {usageAggregates} from './usage-aggregates.js';
@@ -698,8 +699,8 @@ export async function backfillUsageHours(id:string):Promise<void>{
  if(pending.has(id))return;
  if(hourlyPending.has(id))return hourlyPending.get(id)!;
  const task=(async()=>{
-  const db=getDb(),status=db.prepare('SELECT hour_backfilled FROM codex_usage_dedup_status WHERE account=?').get(id) as {hour_backfilled:number}|undefined;
-  if(!status||status.hour_backfilled)return;
+  const db=getDb();
+  if(!needsUsageHourBackfill(db,id))return;
   if(!db.prepare('SELECT 1 FROM codex_usage_dedup_events WHERE account=? AND hour IS NULL LIMIT 1').get(id)){db.prepare('UPDATE codex_usage_dedup_status SET hour_backfilled=1 WHERE account=?').run(id);return;}
   const e=getCodexEnvironment(id),identity=usageIdentity(e);if(!e.enabled)return;
   const home=e.kind==='account'?e.connection?.codexHome:usageHome(e);

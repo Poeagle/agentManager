@@ -15,6 +15,10 @@ export function createUsageStorage(db: Database.Database) {
   ) WITHOUT ROWID`);
 }
 
+export function needsUsageHourBackfill(db: Database.Database, account: string) {
+  return db.prepare('SELECT hour_backfilled FROM codex_usage_dedup_status WHERE account=?').pluck().get(account) === 0;
+}
+
 export function usageRequestKey(requestId: unknown) {
   return typeof requestId === 'string' && /^[!-~]{1,256}$/.test(requestId)
     ? createHash('sha256').update(JSON.stringify(['request', requestId])).digest('hex') : null;

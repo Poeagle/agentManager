@@ -1,5 +1,7 @@
 import type { Worker } from 'node:worker_threads';
 import type { collectAccountUsage } from './account-usage.js';
+import { getDb } from '../../../db/index.js';
+import { needsUsageHourBackfill } from './usage-storage.js';
 import { createCodexWorker } from './worker.js';
 
 export type UsageJob =
@@ -45,6 +47,8 @@ export function tryRunUsageJob(job: UsageJob): Promise<void> | undefined {
   outstanding++;
   const task = tail.then(async () => {
     if (stopping) throw new Error(unavailable.message);
+    // Check after prior queued writes. The worker rechecks before any history read.
+    if (job.kind === 'backfill' && !needsUsageHourBackfill(getDb(), job.account)) return;
     const handle = worker ?? startWorker();
     handle.child.ref();
     const result = await new Promise<UsageJobResult>(resolve => {
