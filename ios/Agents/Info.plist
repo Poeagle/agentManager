@@ -8,6 +8,10 @@
         <string>UIInterfaceOrientationLandscapeLeft</string>
         <string>UIInterfaceOrientationLandscapeRight</string>
     </array>
+    <key>NSCameraUsageDescription</key>
+    <string>拍摄照片并作为对话附件发送。</string>
+    <key>NSPhotoLibraryUsageDescription</key>
+    <string>选择照片作为对话附件。</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>连接你指定的公司内网 Agents 服务器，读取项目并收发对话消息。</string>
     <key>NSAppTransportSecurity</key>

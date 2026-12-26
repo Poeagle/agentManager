@@ -13,10 +13,6 @@
 			isa = PBXBuildFile;
 			fileRef = A00000000000000000000003 /* Assets.xcassets */;
 		};
-		A00000000000000000000006 /* ChatView.swift in Sources */ = {
-			isa = PBXBuildFile;
-			fileRef = A00000000000000000000005 /* ChatView.swift */;
-		};
 		A00000000000000000000009 /* Workspace.swift in Sources */ = {
 			isa = PBXBuildFile;
 			fileRef = A00000000000000000000008 /* Workspace.swift */;
@@ -24,14 +20,6 @@
 		A0000000000000000000000C /* Client.swift in Sources */ = {
 			isa = PBXBuildFile;
 			fileRef = A0000000000000000000000B /* Client.swift */;
-		};
-		A0000000000000000000000E /* Conversation.swift in Sources */ = {
-			isa = PBXBuildFile;
-			fileRef = A0000000000000000000000D /* Conversation.swift */;
-		};
-		A00000000000000000000010 /* Protocol.swift in Sources */ = {
-			isa = PBXBuildFile;
-			fileRef = A0000000000000000000000F /* Protocol.swift */;
 		};
 /* End PBXBuildFile section */
 
@@ -46,12 +34,6 @@
 			isa = PBXFileReference;
 			lastKnownFileType = folder.assetcatalog;
 			path = Assets.xcassets;
-			sourceTree = "<group>";
-		};
-		A00000000000000000000005 /* ChatView.swift */ = {
-			isa = PBXFileReference;
-			lastKnownFileType = sourcecode.swift;
-			path = ChatView.swift;
 			sourceTree = "<group>";
 		};
 		A00000000000000000000007 /* Info.plist */ = {
@@ -70,18 +52,6 @@
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			path = Client.swift;
-			sourceTree = "<group>";
-		};
-		A0000000000000000000000D /* Conversation.swift */ = {
-			isa = PBXFileReference;
-			lastKnownFileType = sourcecode.swift;
-			path = Conversation.swift;
-			sourceTree = "<group>";
-		};
-		A0000000000000000000000F /* Protocol.swift */ = {
-			isa = PBXFileReference;
-			lastKnownFileType = sourcecode.swift;
-			path = Protocol.swift;
 			sourceTree = "<group>";
 		};
 		A00000000000000000000012 /* Agents.app */ = {
@@ -105,13 +75,13 @@
 /* Begin PBXGroup section */
 		A0000000000000000000000A /* Agents */ = {
 			isa = PBXGroup;
-			children = (A00000000000000000000001 /* AgentsApp.swift */, A00000000000000000000003 /* Assets.xcassets */, A00000000000000000000005 /* ChatView.swift */, A00000000000000000000007 /* Info.plist */, A00000000000000000000008 /* Workspace.swift */, );
+			children = (A00000000000000000000001 /* AgentsApp.swift */, A00000000000000000000003 /* Assets.xcassets */, A00000000000000000000007 /* Info.plist */, A00000000000000000000008 /* Workspace.swift */, );
 			path = Agents;
 			sourceTree = "<group>";
 		};
 		A00000000000000000000011 /* Core */ = {
 			isa = PBXGroup;
-			children = (A0000000000000000000000B /* Client.swift */, A0000000000000000000000D /* Conversation.swift */, A0000000000000000000000F /* Protocol.swift */, );
+			children = (A0000000000000000000000B /* Client.swift */, );
 			path = Core;
 			sourceTree = "<group>";
 		};
@@ -170,7 +140,7 @@
 		A00000000000000000000015 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (A00000000000000000000002 /* AgentsApp.swift in Sources */, A00000000000000000000006 /* ChatView.swift in Sources */, A00000000000000000000009 /* Workspace.swift in Sources */, A0000000000000000000000C /* Client.swift in Sources */, A0000000000000000000000E /* Conversation.swift in Sources */, A00000000000000000000010 /* Protocol.swift in Sources */, );
+			files = (A00000000000000000000002 /* AgentsApp.swift in Sources */, A00000000000000000000009 /* Workspace.swift in Sources */, A0000000000000000000000C /* Client.swift in Sources */, );
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
@@ -208,13 +178,13 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Agents/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Agents;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.AgentsMobile;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -227,13 +197,13 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Agents/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Agents;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.AgentsMobile;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

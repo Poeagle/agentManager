@@ -1,3 +1,6 @@
+import {ServerLink} from './ServerLink';
+import {useTouchPhone} from '../lib/phone-workspace';
+import {ChevronLeft} from 'lucide-react';
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Activity, BookOpen, KeyRound, Settings, Users, X, Loader2, SlidersHorizontal, LayoutGrid, Braces, ChevronRight } from 'lucide-react';
 import type { AuthUser } from '../lib/api';
@@ -26,11 +29,14 @@ const sections = [
 ] as const;
 export type PlatformSection = typeof sections[number]['id'];
 
-export function PlatformCenter({ currentUser, initialSection = 'account', onClose, onOpenSession, onLogout }: {
-  currentUser: AuthUser; initialSection?: PlatformSection; onClose: () => void;
+export function PlatformCenter({ fromPhoneHome, currentUser, initialSection = 'account', onClose, onOpenSession, onLogout }: {
+  fromPhoneHome?: boolean; currentUser: AuthUser; initialSection?: PlatformSection; onClose: () => void;
   onOpenSession: (projectId: string, sessionId: string) => void; onLogout: () => void;
 }) {
   const query = usePermissions();
+  const handset = useTouchPhone();
+  const [detail,setDetail] = useState(initialSection !== 'account');
+  const directory = handset && !detail;
   const [selected, setSelected] = useState<PlatformSection>(initialSection);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [passwordSaved, setPasswordSaved] = useState(false);
@@ -79,22 +85,24 @@ export function PlatformCenter({ currentUser, initialSection = 'account', onClos
     return () => { window.removeEventListener('keydown', onKey); if (previousFocus?.isConnected) previousFocus.focus(); };
   }, [onClose]);
   return (
-    <div className="manager-ui-host manager-overlay fixed inset-0 z-40 flex items-center justify-center p-3" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="platform-center-title" className="manager-ui manager-platform flex h-[calc(100dvh-24px)] w-full max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded border" style={{ background: 'var(--bg-primary)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}>
+    <div data-handset={handset} data-home={fromPhoneHome} className="manager-ui-host manager-overlay fixed inset-0 z-40 flex items-center justify-center p-3" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <section ref={dialogRef} role="dialog" aria-modal="true" aria-label="平台管理" className="manager-ui manager-platform flex h-[calc(100dvh-24px)] w-full max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded border" style={{ background: 'var(--bg-primary)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}>
         <header className="manager-platform-header flex shrink-0 items-center border-b" style={{ borderColor: 'var(--border)' }}>
-          <LayoutGrid size={18} color="var(--text-primary)"/><h2 id="platform-center-title" className="font-semibold">平台管理</h2>
-          <ChevronRight size={14} color="var(--text-muted)"/><span>{current.label}</span>
+          {handset && detail && <button aria-label="返回管理分类" onClick={()=>setDetail(false)}><ChevronLeft size={22}/></button>}
+          {!handset && <LayoutGrid size={18} color="var(--text-primary)"/>}<h2 id="platform-center-title" className="font-semibold">{handset ? (directory ? '我的' : current.label) : '平台管理'}</h2>
+          {!handset && <><ChevronRight size={14} color="var(--text-muted)"/><span>{current.label}</span></>}
           <button ref={closeButtonRef} aria-label="关闭平台管理" onClick={onClose} className="ml-auto rounded-md"><X size={17}/></button>
         </header>
         {query.isPending ? <div className="flex flex-1 items-center justify-center gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />正在加载权限…</div> : query.error ? <div role="alert" className="p-6 text-sm">权限加载失败：{query.error.message}<button onClick={() => { void query.refetch(); }} className="ml-3 underline">重试</button></div> : (
           <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
-            <nav aria-label="平台管理分类" className="manager-navigation flex shrink-0 overflow-x-auto border-b sm:flex-col sm:overflow-y-auto sm:border-r sm:border-b-0" style={{ borderColor: 'var(--border)', background: 'var(--bg-primary)' }}>
+            <nav hidden={handset && detail} aria-label="平台管理分类" className="manager-navigation flex shrink-0 overflow-x-auto border-b sm:flex-col sm:overflow-y-auto sm:border-r sm:border-b-0" style={{ borderColor: 'var(--border)', background: 'var(--bg-primary)' }}>
               {['个人', '权限中心', '平台', '集成'].map((group) => {
                 const items = allowed.filter((section) => section.group === group);
-                return items.length > 0 && <div key={group} className="shrink-0"><div className="mb-2 px-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>{group}</div><div className="flex gap-1 sm:flex-col">{items.map((item) => <button key={item.id} onClick={() => setSelected(item.id)} aria-current={item.id === current.id ? 'page' : undefined} className="flex items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-sm text-left"><item.icon className="h-4 w-4 shrink-0" />{item.label}</button>)}</div></div>;
+                return items.length > 0 && <div key={group} className="shrink-0"><div className="mb-2 px-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>{group}</div><div className="flex gap-1 sm:flex-col">{items.map((item) => <button key={item.id} onClick={() => {setSelected(item.id);setDetail(true);}} aria-current={!directory && item.id === current.id ? 'page' : undefined} className="flex items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-sm text-left"><item.icon className="h-4 w-4 shrink-0" />{item.label}{handset && <ChevronRight className="ml-auto" size={16}/>}</button>)}</div></div>;
               })}
+              {handset && <ServerLink />}
             </nav>
-            <div className="min-h-0 min-w-0 flex-1 flex flex-col">
+            <div hidden={directory} className="min-h-0 min-w-0 flex-1 flex flex-col">
               <div key={current.id} data-section={current.id} className="platform-center-scroll manager-content min-h-0 flex-1 overflow-y-auto">
                 <Suspense fallback={<div className="p-6 text-sm">正在加载…</div>}>
                   {current.id === 'account' && <div className="page-content">

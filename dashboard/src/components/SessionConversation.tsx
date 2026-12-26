@@ -3159,7 +3159,7 @@ export function SessionConversation({
             </div>
             {!notificationView && sendStatus}
             {observingStream && liveState === "connected" && (
-              <span className="session-chat-live-label" data-state="connected" title="Event stream connected"><span>Event stream connected</span></span>
+              <span className="session-chat-live-label" data-state="connected" title="Event stream connected"><span>{touchPhone ? '已连接' : 'Event stream connected'}</span></span>
             )}
             {observingStream && liveState === "connecting" && (
               <span

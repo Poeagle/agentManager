@@ -1,3 +1,4 @@
+import {ServerLink} from './ServerLink';
 import { PageError } from './ErrorBoundary';
 import { useState, useCallback } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -142,6 +143,7 @@ function AuthForm({ mode, onSuccess }: { mode: 'setup' | 'login'; onSuccess: () 
         >
           {busy ? '请稍候…' : isSetup ? '创建并进入' : '登录'}
         </button>
+        <ServerLink />
       </form>
     </div>
   );

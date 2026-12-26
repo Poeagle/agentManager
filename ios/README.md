@@ -1,6 +1,6 @@
 # Agents for iPhone
 
-用 iPhone 连接公司的 Agents 实例，在已有项目里查找 agent、读历史、发送文字和接收实时回复。任务仍在公司服务器执行。无需增加服务端接口或开放公网端口。
+2.0 保留签名安装的独立 App，平台登录和整个工作区由 WKWebView 加载服务器上的手机 Web 界面。网页和 App 连接同一台服务器时使用同一版界面。旧原生版需要重新编译安装一次，服务端也需要更新到包含手机首页的版本。后续纯网页更新在下次加载时生效。没有新增公网入口或原生账号密码接口。
 
 ## 在 Mac 上安装
 
@@ -12,24 +12,23 @@
 
 1. 连接公司 VPN。在 Safari 确认能访问平台的登录页。若要使用公司签发的 HTTPS 证书，请先按公司 IT 要求让设备信任它。
 2. 打开 Agents，填写平台根地址，包括协议和非默认端口，例如 `https://agents.example.com`。不要带项目路径、`/api`、查询参数、账号或密码。
-3. 点 **测试连接**。此时只请求 `GET /api/auth/status`。通过检查后输入平台账号和密码。更改地址需要重新测试。仅保存上一次通过测试的地址，登录凭证和草稿只放在内存里。进程退出后需要重新登录。
-4. 左侧抽屉按项目分组。顶部搜索可匹配项目名和折叠项目中的 agent 名，列表可下拉刷新。进入对话可读最近 40 条消息，点顶部按钮加载更早记录。已有归档按所有者权限读取。点左上角菜单或从屏幕左缘右滑，切换 agent。
-5. 有写权限的对话可以发送文字。若显示送达未确认，先刷新核对历史。平台回传匹配的消息时会解除锁定。手动解除后若已送达，请清空草稿。抽屉底部的账号菜单可以退出登录。
+3. 点 **测试连接并进入**。首次检测通过无登录凭证的 `GET /api/auth/status` 确认平台已初始化，不接受跳转。成功后在网页上输入平台账号和密码。正常重新打开会使用已验证的地址，是否需要再次登录由该服务器的会话决定。
+4. 在「消息」里搜索并点开 agent，返回列表或用「项目」浏览项目。在聊天区左右滑动均可打开项目抽屉。进入「我的」按权限查看账户、平台设置等。详细手势见[手机工作区](../docs/ui-density-audit.md#手机工作区)。
 
-## 连接排查
+## 切换和排查
 
-- 测试失败时先检查 VPN 路由、端口、证书和 iPhone 的本地网络权限。若平台使用反向代理，需转发同源的 `/api` 请求及 WebSocket Upgrade。请直接使用最终地址。
-- 建议使用 HTTPS。为兼容内网部署，客户端也允许私有 IPv4 地址和本机回环的 HTTP 连接。使用 HTTP 需显式确认，密码、会话凭证和对话内容在 HTTP 层均为明文。启用了 Secure Cookie 的服务器需要 HTTPS。参见 [Apple 本地网络传输设置](https://developer.apple.com/documentation/bundleresources/information-property-list/nsapptransportsecurity/nsallowslocalnetworking)。
-- 仅显示可读的项目对话。普通终端、尚未绑定的对话、子 agent、只读授权和要求网页处理的发送保护可能限制读取或写入。首版不负责启动或恢复已结束的进程。附件、交互式工具审批、后台推送和项目管理请用现有平台。
-- 本版在前台订阅当前 agent 的实时消息。返回前台或连接中断后会重新读取最近历史。不会自动重发输入。网络中断期间，已在服务器运行的任务按平台规则继续执行。
+- 登录页、「我的」分类页和连接失败页可更改服务器。切换会关闭当前工作区，请先保存草稿。App 按服务器地址使用独立的 [WebKit 网站数据存储](https://developer.apple.com/documentation/webkit/wkwebsitedatastore/init(foridentifier:))，与 Safari 分开。更改服务器会保留原登录状态，如需退出请先在「我的账户」退出登录。
+- 检查 VPN 路由、端口、证书和 iPhone 本地网络权限。若使用反向代理，请使用最终根地址，转发同源的 `/api` 请求及 WebSocket Upgrade。不要填写会跳往另一个站点的入口。App 不会跳过证书校验。
+- 优先使用 HTTPS。私有 IPv4 和本机回环地址也可在明确确认后使用 HTTP。HTTP 层的密码、会话凭证和对话均为明文。启用了 Secure Cookie 的服务器需要 HTTPS。参见 [Apple 本地网络传输设置](https://developer.apple.com/documentation/bundleresources/information-property-list/nsapptransportsecurity/nsallowslocalnetworking)。
+- App 退到后台时系统可能挂起网页。回前台沿用当前页面和平台实时连接恢复机制。若系统回收网页进程，可重新连接首页，先核对历史再决定是否补发。App 不自动重交消息，不包含离线聊天或原生推送。
 
 ## 验证
 
-在本目录执行以下命令。第一条覆盖协议与状态处理，第二条在安装了 iOS 模拟器 SDK 的 Mac 上构建完整应用。
+在本目录执行以下命令。Swift 包只覆盖服务器地址、连通响应、导航范围和下载文件名。完整 App 需要 Mac 和 iOS SDK 构建。
 
 ```sh
 swift test
 xcodebuild -project Agents.xcodeproj -scheme Agents -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 ```
 
-在 iPhone 上用测试账号核对 VPN 关闭与恢复、地址修改、密码错误、只读权限、切换两个 agent、分页、键盘遮挡、长回复、退后台重连和退出登录。断网期间结果不确定的消息应保留草稿，恢复后只显示一次。
+用隔离测试账号在 Safari 和已签名的 App 对照检查消息首页、搜索、切换项目和 agent、历史分页、双向抽屉、中文键盘、图片预览和下载、权限和退出。验证断开 VPN 再恢复、退到后台再回来、修改地址和过期登录。核对网络中断时不会重复提交。App 独有的服务器切换需在登录页和「我的」各检查一次。

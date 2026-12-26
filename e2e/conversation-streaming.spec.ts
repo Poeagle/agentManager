@@ -27,7 +27,14 @@ test('renders each native delta before the item completes and keeps one progress
   await page.request.put('/api/settings',{data:{settings:{app_theme:'light',statusline_prompted:'true'}}});await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{terminalInstances:[{id:session.id,label:'逐段流式回归'}],activeTerminalId:session.id,explorerInstances:[],hiddenSessionIds:[]}}});
   const desktop = page.viewportSize()!;
   await page.setViewportSize({width:390, height:844});
-  await page.goto('/');const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});await expect(chat.getByText('等待开始。',{exact:true})).toBeVisible();await expect(chat.getByText('Event stream connected',{exact:true})).toBeVisible();const editor = chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
+  await page.goto('/');
+  await page.getByRole('list',{name:'最近消息'}).getByRole('button',{name:/逐段流式回归/}).first().tap();
+  const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});await expect(chat.getByText('等待开始。',{exact:true})).toBeVisible();await expect(chat.getByText('已连接',{exact:true})).toBeVisible();const editor = chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
+  const stats=chat.locator('.session-chat-final-info .session-chat-message-statistics[tabindex]').first();
+  await expect(stats).toBeVisible({timeout:2500});
+  await expect(stats.locator('.usage-detail').last()).toBeHidden({timeout:1500});
+  await stats.tap();
+  await expect(stats.locator('.usage-detail').last()).toBeVisible();
   const photo = chat.getByRole('button',{name:'添加图片', exact:true});
   await expect(photo).toBeInViewport({ratio:1});
   const choosing = page.waitForEvent('filechooser');

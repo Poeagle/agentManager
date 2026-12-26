@@ -1,0 +1,78 @@
+import { expect, test } from '@playwright/test';
+
+for (const shell of [false, true]) {
+  test.describe(shell ? 'Agents iOS' : 'Safari', () => {
+    test.use({
+      hasTouch: true,
+      isMobile: true,
+      viewport: { width: 390, height: 844 },
+      userAgent: 'Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148' + (shell ? ' AgentsMobile/2' : ''),
+    });
+    test('phone settings keeps authorized categories reachable without leaving the workspace', async ({
+      page,
+    }, info) => {
+      const status = await (await page.request.get('/api/auth/status')).json();
+      const auth = await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+        data: { username: 'e2e-admin', password: 'test-password' },
+      });
+      expect(auth.ok()).toBeTruthy();
+      await page.request.put('/api/settings', {
+        data: { settings: { statusline_prompted: 'true', app_theme: 'light' } },
+      });
+      await page.context().clearCookies();
+      await page.goto('/');
+      await expect(page.getByLabel('用户名')).toBeVisible();
+      const change = page.getByRole('link', { name: '更改服务器' });
+      await expect(change).toHaveCount(shell ? 1 : 0, { timeout: 2500 });
+      await page.getByLabel('用户名').fill('e2e-admin');
+      await page.getByLabel('密码', { exact: true }).fill('test-password');
+      await page.getByRole('button', { name: '登录', exact: true }).tap();
+      const tabs = page.getByRole('navigation', { name: '手机主导航' });
+      await expect(tabs).toBeVisible({ timeout: 4000 });
+      await tabs.getByRole('button', { name: '我的', exact: true }).tap();
+      const dialog = page.getByRole('dialog', { name: '平台管理' });
+      const nav = dialog.getByRole('navigation', { name: '平台管理分类' });
+      await expect(nav).toBeVisible();
+      const settings = nav.getByRole('button', { name: '平台设置', exact: true });
+      await expect(settings).toBeInViewport({ ratio: 1, timeout: 2500 });
+      expect((await settings.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await expect(change).toHaveCount(shell ? 1 : 0);
+      if (shell) await expect(change).toHaveAttribute('href', 'agents-app://server');
+      await page.screenshot({ path: info.outputPath('directory.png') });
+      for (const name of [
+        '平台设置',
+        '我的账户',
+        '权限管理',
+        '用户监控',
+        'Agent 配置',
+        'Agent API',
+        'agent-docs',
+      ]) {
+        await nav.getByRole('button', { name, exact: true }).tap();
+        await expect(nav).toBeHidden();
+        const content = dialog.locator('.manager-content');
+        await expect(content).toBeVisible();
+        await expect(content.getByText('正在加载…', { exact: true })).toHaveCount(0);
+        await expect(content).not.toBeEmpty();
+        for (const width of [320, 390, 844]) {
+          await page.setViewportSize({ width, height: width === 844 ? 390 : 780 });
+          await expect
+            .poll(() => content.evaluate((el) => el.scrollWidth - el.clientWidth), {
+              message: name + ' ' + width,
+              timeout: 2500,
+            })
+            .toBeLessThanOrEqual(1);
+          await expect(dialog.getByRole('button', { name: '返回管理分类' })).toBeInViewport({ ratio: 1 });
+          await expect(dialog.getByRole('button', { name: '关闭平台管理' })).toBeInViewport({ ratio: 1 });
+          if (width === 390 && name === '平台设置')
+            await page.screenshot({ path: info.outputPath('settings.png') });
+        }
+        await page.setViewportSize({ width: 390, height: 844 });
+        await dialog.getByRole('button', { name: '返回管理分类' }).tap();
+      }
+      await dialog.getByRole('button', { name: '关闭平台管理' }).tap();
+      await expect(dialog).toBeHidden();
+      await expect(tabs).toBeVisible();
+    });
+  });
+}

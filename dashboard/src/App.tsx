@@ -1,4 +1,6 @@
-import {phoneLayout, usePhoneWorkspace, type PhonePanel} from './lib/phone-workspace';
+import {PhoneHome,type PhonePage} from './components/PhoneHome';
+import {ChevronLeft, Radio as ChannelIcon} from 'lucide-react';
+import {phoneLayout, useTouchPhone, usePhoneWorkspace, type PhonePanel} from './lib/phone-workspace';
 import {WorkspaceSearch} from './lib/reading-index';
 import { HARNESS_URL_SETTING, harnessModelSelection } from './lib/deepseek-harness';
 import { useWorkspaceSessionList } from './lib/workspace-session-list';
@@ -176,6 +178,10 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobile, setMobile] = useState(() => window.matchMedia?.(phoneLayout).matches ?? false);
   const [mobilePanel, setMobilePanel] = useState<PhonePanel>(null);
+  const handset = useTouchPhone();
+  const [showHome,setShowHome] = useState(handset);
+  const [phonePage,setPhonePage] = useState<PhonePage>('messages');
+  const homeVisible = handset && showHome;
   const mobileProjectsOpen = mobilePanel === 'projects' || mobilePanel === 'channels';
   const mobileToolsOpen = mobilePanel === 'tools';
   const workspaceHeader = useRef<HTMLElement>(null);
@@ -293,7 +299,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     queryFn: () => api.projects.list(),
   });
 
-  const { data: sessionsData } = useWorkspaceSessionList(undefined, { background: true });
+  const { data: sessionsData, isError: sessionError } = useWorkspaceSessionList(undefined, { background: true });
 
 
   // Version check — poll every 30 minutes
@@ -447,7 +453,14 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const [platformSection, setPlatformSection] = useState<PlatformSection | null>(null);
   const notifications=useQuery({queryKey:['notifications',authUser.id],queryFn:()=>notificationApi.list(),enabled:hasPermission(permissionsQuery.data,'agent_api') && featureAllowed(permissionsQuery.data,'notifications')});
   const showPlatformCenter = platformSection !== null;
+  function navigatePhone(page: PhonePage) {
+    setMobilePanel(null);
+    setPhonePage(page);
+    setShowHome(true);
+    setPlatformSection(page==='mine' ? 'account' : null);
+  }
   const closePlatformCenter = useCallback(() => {
+    setPhonePage(page=>page==='mine'?'messages':page);
     setPlatformSection(null);
     requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
   }, []);
@@ -535,6 +548,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
       try { sessionStorage.setItem(channelConversationKey(id), chatId); }
       catch { /* Browser storage is optional. */ }
     }
+    setShowHome(false);
     setActiveTab(channelWorkspaceTab(id));
     setChannelEditor(null);
     setPlatformSection(null);
@@ -593,6 +607,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   }
 
   function openProjectDirectory() {
+    setShowHome(false);
     setActiveTab(PROJECT_DIRECTORY_VIEW);
     setChannelEditor(null);
     setPlatformSection(null);
@@ -618,6 +633,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const activateProject = useCallback((projectId: string) => {
     setAgentSearch(null);
     setLastProjectId(projectId);
+    setShowHome(false);
     setActiveTab(`project-${projectId}`);
     setChannelEditor(null);
     setPlatformSection(null);
@@ -804,7 +820,13 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   }
 
   return (
-    <WorkspaceSearch.Provider value={searchWorkspace}><div className="workspace-root h-dvh flex flex-col" style={{ background: 'var(--bg-primary)' }}>
+    <WorkspaceSearch.Provider value={searchWorkspace}><div data-home={homeVisible} data-handset={handset} className="workspace-root h-dvh flex flex-col" style={{ background: 'var(--bg-primary)' }}>
+      {handset && <PhoneHome visible={homeVisible} page={phonePage} navigate={navigatePhone}
+        projects={projects} sessions={sessions} channels={canReadChannels?channelTabs.data?.tabs:undefined}
+        notices={notifications.data} state={workspaceState.data?.state}
+        loading={(!projectsLoaded && !projectsLoadFailed)||(!sessionsData && !sessionError)||workspaceState.isPending}
+        error={projectsLoadFailed||sessionError} openProject={handleOpenProject} openSession={openWorkspaceSession}
+        openChannel={activateChannel} directory={openProjectDirectory} search={()=>searchWorkspace('')} />}
       {/* Header */}
       <header
         className="workspace-header flex items-center shrink-0"
@@ -817,6 +839,9 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
             <span>Agent</span><span>s</span>
           </h1>
           {mobile && <div className="workspace-mobile-bar">
+            {handset && <button type="button" className="phone-back"
+              aria-label={phonePage==='projects'?'返回项目':'返回消息'}
+              onClick={()=>navigatePhone(phonePage==='projects'?'projects':'messages')}><ChevronLeft size={25}/></button>}
             <button ref={mobileToggle} type="button" className="workspace-mobile-project-toggle"
               aria-label="项目导航" aria-description={mobileTitle} aria-expanded={mobileProjectsOpen} aria-controls="workspace-navigation"
               onClick={() => openFromHeader(mobileProjectsOpen ? null : 'projects')}>
@@ -829,7 +854,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
             {canReadChannels && <button type="button" className="workspace-mobile-channels"
               aria-label="切换 superAgent" aria-expanded={mobilePanel === 'channels'} aria-controls="workspace-navigation"
               onClick={() => openFromHeader('channels')}>
-              <span>superAgent <ChevronDown size={14} /></span>
+              {handset && !channelsView ? <ChannelIcon size={21}/> : <span>superAgent <ChevronDown size={14} /></span>}
               {channelsView && <strong>{activeChannelConversation?.title || activeChannelTab?.name || '选择会话'}</strong>}
             </button>}
             <button type="button" className="workspace-mobile-more" aria-label="工作区工具"
@@ -1253,7 +1278,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                     projectId={tab.projectId}
                     projectPath={projectPath}
                     projectName={projectName}
-                    active={(isActive || !!workspaceMode) && !showPlatformCenter && !notificationDetailOpen}
+                    active={(isActive || !!workspaceMode) && !showPlatformCenter && !notificationDetailOpen && !homeVisible}
                     workspaceMode={workspaceMode}
                     fileToolbarHost={workspaceMode === 'explorer' ? fileToolbarHost : undefined}
                     fileTreeReveal={fileTreeReveal?.projectId === tab.projectId ? fileTreeReveal.key : undefined}
@@ -1351,7 +1376,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
       </Suspense>
 
       <Suspense fallback={null}>
-        {platformSection && <PlatformCenter currentUser={authUser} onLogout={onLogout} initialSection={platformSection} onClose={closePlatformCenter} onOpenSession={(projectId, sessionId) => {
+        {platformSection && <PlatformCenter fromPhoneHome={homeVisible} currentUser={authUser} onLogout={onLogout} initialSection={platformSection} onClose={closePlatformCenter} onOpenSession={(projectId, sessionId) => {
           const project = projects.find((value) => value.id === projectId);
           if (!project) return;
           handleOpenProject(projectId, project.name);
