@@ -10,6 +10,8 @@ test('conversation controls share the project toolbar and rich content remains n
   const authStatus=await(await page.request.get('/api/auth/status')).json();
   expect((await page.request.post(authStatus.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
   const root=join(process.cwd(),'.test-data/e2e'),projectPath=join(root,'reading-project');mkdirSync(projectPath,{recursive:true});writeFileSync(join(projectPath,'README.md'),'# 本地文件已打开\n阅读工具测试。\n');
+  mkdirSync(join(projectPath,'etc','security'),{recursive:true});
+  writeFileSync(join(projectPath,'etc','security','limits.conf'),'fixture');
   const {project}=await(await page.request.post('/api/projects',{data:{name:'Reading controls',path:projectPath}})).json();
   const {session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:projectPath,mode:'terminal'}})).json();
   const native='019ff001-9999-7999-8999-999999999999';const dir=join(root,'home/.codex/sessions');mkdirSync(dir,{recursive:true});const log=join(dir,`rollout-reading-${native}.jsonl`);
@@ -31,7 +33,7 @@ test('conversation controls share the project toolbar and rich content remains n
     const snippet=index===2 ? 'ts\nconst changes = rows.filter(row => row.revision !== previous);\nconsole.log(changes.length);'
       : index===4?'text\n用户输入问题\n    ↓\n匹配评分与候选筛选\n    └── 明确匹配 → 注入调用模板':'ts\n'+code;
     const math = index === 3 ? `${fraction}\n\n${wideFormula}\n\n` : '';
-    const answer=`## 第 ${index} 部分\n\n这是 **重点说明**，包含中文、列表与代码。\n\n${'这一段用于验证阅读定位和换行。'.repeat(18)}\n\n### 细节 ${index}\n\n- [x] 已检查\n- [ ] 待处理\n\n${index === 2 ? revisions + '\n\n' : ''}\`\`\`${snippet}\n\`\`\`\n\n${wideTable}\n| 备用配置 |\n\n${math}[本地说明](README.md)\n\n> 这是一段引用。`+(index===4?'\n\n[下载仅分配给你的 Jira 清单](./artifacts/OPS-example.xlsx)':'');
+    const answer=`## 第 ${index} 部分\n\n这是 **重点说明**，包含中文、列表与代码。\n\n${'这一段用于验证阅读定位和换行。'.repeat(18)}\n\n### 细节 ${index}\n\n- [x] 已检查\n- [ ] 待处理\n\n${index === 2 ? revisions + '\n\n' : ''}\`\`\`${snippet}\n\`\`\`\n\n${wideTable}\n| 备用配置 |\n\n${math}[本地说明](README.md)\n\n> 这是一段引用。`+(index===4?'\n\n[limits.conf](etc/security/limits.conf)\n\n[下载仅分配给你的 Jira 清单](./artifacts/OPS-example.xlsx)':'');
     fixture+=entry('response_item',{type:'message',id:`answer-${index}`,role:'assistant',phase:'final_answer',internal_chat_message_metadata_passthrough:{turn_id:`turn-${index}`},content:[{type:'output_text',text:answer}]});
   }
   writeFileSync(log,fixture);
@@ -113,6 +115,10 @@ test('conversation controls share the project toolbar and rich content remains n
   await page.screenshot({path:testInfo.outputPath('markdown-code-dark.png'), clip});
   await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
 
+  const filePath=feed.getByRole('link',{name:'etc/security/limits.conf',exact:true});
+  await expect(filePath).toHaveAttribute('data-chat-artifact',join(projectPath,'etc','security','limits.conf'));
+  await expect(filePath).toHaveText('etc/security/limits.conf');
+  await filePath.screenshot({path:testInfo.outputPath('full-file-path.png')});
   const report=feed.getByRole('link',{name:'下载仅分配给你的 Jira 清单'});
   await expect(report).toHaveAttribute('data-chat-artifact',reportPath);
   await report.click();

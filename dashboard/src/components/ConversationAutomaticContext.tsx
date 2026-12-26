@@ -78,7 +78,7 @@ export function ConversationAutomaticContext({message,context,copied,onCopy,proj
     {...metrics}/>;
   if(divider&&!message.text.trim())return divider;
   const markdown = context.plainText ? <div className="conversation-text">{message.text}</div> : <ConversationMarkdown content={isSummary?message.text:automaticContextMarkdown(message.text)}
-    messageId={`${message.id}-details`} projectPath={projectPath} projectId={projectId} onNavigate={onNavigate} preserveFilePaths/>;
+    messageId={`${message.id}-details`} projectPath={projectPath} projectId={projectId} onNavigate={onNavigate}/>;
   const meta=!divider&&(context.source||timestamp)&&<>
     {context.source&&<span title={context.source}>{context.source}</span>}
     {timestamp&&<time dateTime={message.timestamp!}>{timestamp}</time>}
@@ -133,7 +133,7 @@ function groupPrompts(entries: ContextEntry[]) {
 
 function PromptContent({entry, ...location}: ContextLocation & {entry: PromptSection}) {
   const {context, text, original, timestamp, tokens} = entry;
-  const markdown = <ConversationMarkdown content={text} messageId={entry.id} {...location} preserveFilePaths/>;
+  const markdown = <ConversationMarkdown content={text} messageId={entry.id} {...location}/>;
   return <section className="prompt-section">
     <div className="prompt-section-heading">
       <h4>{context.label}</h4>

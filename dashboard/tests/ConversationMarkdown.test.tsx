@@ -223,12 +223,35 @@ describe('conversation Markdown',()=>{
     view.rerender(code(next));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
-  it('preserves authored link labels and compacts paths inside linked code without nested links',async()=>{
+  it.each([true,false])('keeps the directory visible after path resolution (streaming=%s)', async streaming=>{
+    const path='/etc/security/limits.conf';
+    const content=['修改 '+path+'。','修改 `'+path+'`。','[limits.conf]('+path+')',
+      '[`limits.conf`]('+path+')','[说明]('+path+')','[配置文件](config/app.conf#L3)',
+      '[limits.conf](https://example.org/limits.conf)'].join('\n\n');
+    render(<ConversationMarkdown {...props} content={content} streaming={streaming}/>);
+    await waitFor(()=>expect(screen.getAllByRole('link',{name:path})).toHaveLength(4));
+    for(const link of screen.getAllByRole('link',{name:path})) {
+      expect(link).toHaveTextContent(path);
+      expect(link).toHaveAttribute('data-chat-artifact-name','limits.conf');
+      expect(link).toHaveAttribute('href',path);
+    }
+    expect(screen.getByRole('link',{name:'说明'})).toHaveTextContent(/^说明$/);
+    expect(screen.getByRole('link',{name:'配置文件'})).toHaveTextContent('config/app.conf:3');
+    expect(screen.getByRole('link',{name:'limits.conf'})).toHaveAttribute('href','https://example.org/limits.conf');
+  });
+  it('keeps same-name files distinct even before lookup, with formatted or abbreviated path labels',async()=>{
+    const content='[**limits.conf**](/etc/security/limits.conf) · [security/limits.conf](/backup/security/limits.conf) · [/work/project/src/main.ts](src/main.ts#L9) · [limits.conf:24](/opt/limits.conf)';
+    const view=render(<ConversationMarkdown {...props} content={content}/>);
+    const paths=['/etc/security/limits.conf','/backup/security/limits.conf','/work/project/src/main.ts:9','/opt/limits.conf:24'];
+    for(const path of paths)expect(view.container).toHaveTextContent(path);
+    for(const path of paths)expect(await screen.findByRole('link',{name:path})).toHaveTextContent(path);
+  });
+  it('preserves authored link labels and complete paths inside linked code without nested links',async()=>{
     render(<ConversationMarkdown {...props} content={'[**验证**](src/main.ts#L25C4) · [`src/main.ts:17`](src/main.ts:17) · [`README.md`](https://example.com)'}/>);
     const check=await screen.findByRole('link',{name:'验证'});
     expect(within(check).getByText('验证').tagName).toBe('STRONG');
     expect(check).toHaveTextContent('main.ts:25:4');
-    expect(await screen.findByRole('link',{name:'main.ts:17'})).toBeVisible();
+    expect(await screen.findByRole('link',{name:'src/main.ts:17'})).toBeVisible();
     expect(screen.getByRole('link',{name:'README.md'})).toHaveAttribute('href','https://example.com');
     expect(document.querySelectorAll('a a')).toHaveLength(0);
   });
@@ -355,7 +378,7 @@ describe('conversation Markdown',()=>{
   });
   it('opens plain paths, inline-code files and sandbox image links through server authorization',async()=>{
     render(<ConversationMarkdown {...props} content={'文件在 /tmp/output.csv。源码：`/data/source.py:24`，图片：[查看](sandbox:/tmp/chart.png)。命令：`Object.values`。'}/>);
-    for(const [name,title] of [[/output.csv/,'output.csv'],['source.py:24','source.py'],[/查看/,'chart.png']] as const){
+    for(const [name,title] of [[/output.csv/,'output.csv'],['/data/source.py:24','source.py'],[/查看/,'chart.png']] as const){
       fireEvent.click(await screen.findByRole('link',{name}));expect(screen.getByRole('dialog',{name:'文件预览 · '+title})).toBeVisible();
       fireEvent.click(screen.getByRole('button',{name:'关闭文件预览 · '+title}));
     }
@@ -364,8 +387,8 @@ describe('conversation Markdown',()=>{
   it.each([
     ['[源码](src/main.ts:24:5)','源码','24','5'],
     ['[源码](file:///work/project/src/main.ts#L85)','源码','85',undefined],
-    ['在 /work/project/src/main.ts:53。','main.ts:53','53',undefined],
-    ['`src/main.ts:17`','main.ts:17','17',undefined],
+    ['在 /work/project/src/main.ts:53。','/work/project/src/main.ts:53','53',undefined],
+    ['`src/main.ts:17`','src/main.ts:17','17',undefined],
   ])('forwards source positions without including them in the file path: %s',async(content,link,line,column)=>{
     const stat=vi.spyOn(apiModule,'fetchJSON').mockResolvedValue({path:'/work/project/src/main.ts',type:'file'});
     try {
