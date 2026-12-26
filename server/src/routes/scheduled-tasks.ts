@@ -398,7 +398,9 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Params: { id: string }; Querystring: { run_id?: string; before?:string; offset?: string; limit?:string; view?:string } }>(
     '/scheduled-tasks/:id/runs',
     async (req, reply) => {
-      const task = taskForUser(req.params.id, req.user!.id);
+      const task = getDb().prepare(`
+        SELECT id,project_id,target_session_id,program FROM scheduled_tasks WHERE id=? AND user_id=?
+      `).get(req.params.id,req.user!.id) as Pick<ScheduledTaskRow,'id'|'project_id'|'target_session_id'|'program'> | undefined;
       if (!task) return reply.status(404).send({ error: '定时任务不存在' });
       const id = req.query.run_id ?? null,
         offset = Number(req.query.offset ?? 0);

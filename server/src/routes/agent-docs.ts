@@ -9,7 +9,7 @@ import { sessionRecordArchiveState } from '../services/session-record-deletion.j
 import { createHash, randomUUID } from 'node:crypto';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { findUserById, userCanUseSessionTool, userCanUseToolForProject, userProjectIds, type SessionAccessLevel } from '../auth.js';
+import { findUserById, userCanUseSessionTool, userCanUseToolForProject, userOwnsProject, userProjectIds, type SessionAccessLevel } from '../auth.js';
 import { getDb } from '../db/index.js';
 import { agentDocsAllowed, agentDocsLiveStates, channelReportPending, agentDocsTabAccessible, preparingProjectTab, childAgentInstructions, authenticatedPlatformTab, withAgentDocsCreation, withAgentDocsHandoff } from '../services/agent-docs.js';
 import { agentDocsApiPath, agentDocsMcpPath, agentDocsInvokePath, agentDocsDispatcherPaths } from '../services/agent-docs-mcp.js';
@@ -66,6 +66,13 @@ const memoryOffset = z.strictObject({ offset: z.string().regex(/^\d{1,9}$/).tran
 const projectDirectoryQuery = z.strictObject(workspacePageFields);
 const scheduledDirectoryQuery = projectDirectoryQuery.extend({ project_id: tabId.optional() });
 
+const scheduledRunsQuery = z.strictObject({
+  before: z.string().min(1).max(256).optional(),
+  run_id: z.string().min(1).max(256).optional(),
+  limit: z.string().regex(/^(?:[1-9]|[1-4][0-9]|50)$/).optional(),
+  view: z.enum(['summary','full']).optional(),
+});
+
 interface Scope { programReadOnly?:boolean; source: Session; userId: string; projectId: string | null; privateKnowledgeAllowed?: boolean; messageId?: string; conversationId?: string }
 type RequestScope = Scope | (PlatformConversationScope & { source?: undefined; projectId?: undefined });
 interface Handoff { id: string; target_tab_id: string; source_tab_id: string; source_label: string; request_id: string; reply_to: string | null; batch_id: string | null; status: string; preview: string; intent: string; result_replied: number; created_at: string; cursor: number }
@@ -89,6 +96,12 @@ function directoryPage<T extends { name: string }>(items: Iterable<T>, { q, limi
 
 function projectSummary({ id, name, description }: Project) {
   return { id, name, description };
+}
+
+// A single project lookup must check existence as well as authorization:
+// administrators may have tool access even if the project no longer exists.
+function visibleScheduleProject(userId:string, projectId:string) {
+  return !!getDb().prepare('SELECT 1 FROM projects WHERE id=?').get(projectId) && userOwnsProject(userId,projectId);
 }
 
 function accessibleTask(scope: Pick<Scope, 'userId'>, id: string) {
@@ -858,15 +871,15 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     scoped.get('/scheduled-tasks', async (req, reply) => {
       const query = scheduledDirectoryQuery.safeParse(req.query);
       if (!query.success) return reply.code(400).send({ error: '定时任务查询参数无效', fields: inputErrorFields(query.error) });
-      const scope = readActor(req), allowed = userProjectIds(scope.userId);
+      const scope = readActor(req);
       const { project_id } = query.data;
-      if (project_id && !allowed.has(project_id)) return reply.code(404).send({ error: '找不到项目' });
+      if (project_id && !visibleScheduleProject(scope.userId,project_id)) return reply.code(404).send({ error: '找不到项目' });
       if (!userHasPermission(scope.userId,'agent_api')) return reply.code(403).send({ error:'无权读取定时任务' });
       const rows = getDb().prepare(`
         SELECT id,name FROM scheduled_tasks WHERE user_id=? AND
           ${project_id ? 'project_id=?' : '(project_id IS NULL OR project_id IN (SELECT value FROM json_each(?)))'}
         ORDER BY ${scheduledDirectoryOrder}
-      `).iterate(scope.userId,project_id ?? JSON.stringify([...allowed])) as Iterable<{id:string;name:string}>;
+      `).iterate(scope.userId,project_id ?? JSON.stringify([...userProjectIds(scope.userId)])) as Iterable<{id:string;name:string}>;
       const { page, next_offset } = directoryPage(rows,query.data);
       const tasks = scheduledPageDetails(scope.userId,page.map(task=>task.id));
       return { tasks, next_offset };
@@ -879,14 +892,18 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     });
 
     scoped.get<{ Params: { id: string } }>('/scheduled-tasks/:id/runs', async (req, reply) => {
-      const scope = readActor(req), task = accessibleTask(scope, req.params.id);
-      if (!task) return reply.code(404).send({ error: '找不到定时任务' });
-      const query=z.strictObject({before:z.string().min(1).max(256).optional(),run_id:z.string().min(1).max(256).optional(),
-        limit:z.string().regex(/^(?:[1-9]|[1-4][0-9]|50)$/).optional(),view:z.enum(['summary','full']).optional()}).safeParse(req.query);
+      const scope = readActor(req);
+      // The delegated route rechecks ownership and validates any program
+      // root. This lookup only needs the project, never prompts or sources.
+      const task = getDb().prepare('SELECT project_id FROM scheduled_tasks WHERE id=? AND user_id=?')
+        .get(req.params.id,scope.userId) as {project_id:string|null}|undefined;
+      if (!task || (task.project_id !== null && !visibleScheduleProject(scope.userId,task.project_id)))
+        return reply.code(404).send({ error: '找不到定时任务' });
+      const query = scheduledRunsQuery.safeParse(req.query);
       if(!query.success)return reply.code(400).send({error:'运行记录查询参数无效'});
       if(query.data.run_id && (query.data.before || query.data.limit || query.data.view))return reply.code(400).send({error:'运行详情与分页不能同时查询'});
       const suffix=new URLSearchParams(query.data).toString();
-      return platformApi(app, scope.userId, 'GET', `/api/scheduled-tasks/${encodeURIComponent(task.id)}/runs?${suffix}`,
+      return platformApi(app, scope.userId, 'GET', `/api/scheduled-tasks/${encodeURIComponent(req.params.id)}/runs?${suffix}`,
         undefined,'GET /api/scheduled-tasks/:id/runs');
     });
 
