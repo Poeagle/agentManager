@@ -1,5 +1,5 @@
 import {phoneLayout} from '../lib/phone-workspace';
-import {usePhoneImage} from '../lib/phone-image';
+import {needsLightPaper,usePhoneImage} from '../lib/phone-image';
 import {useNodeTrace} from './MermaidTrace';
 import type {FlowTrace} from '../lib/mermaid-trace';
 import {createContext,useCallback,useContext,useEffect,useLayoutEffect,useRef,useState,useMemo,type ReactNode} from 'react';
@@ -181,7 +181,8 @@ const frameSides=18,frameBottom=10; // Dialog border and image body padding.
 
 export function ImagePreview({image,onClose,initiallyMaximized=false,index=0,count=1,step}:{image:PreviewImage;onClose:()=>void;initiallyMaximized?:boolean;index?:number;count?:number;step?:(delta:number)=>void}) {
   const source=usePreviewImageSource(image);
-  const stage=useRef<HTMLDivElement>(null),frame=useRef<HTMLDivElement>(null),[natural,setNatural]=useState({width:0,height:0});
+  const stage=useRef<HTMLDivElement>(null),frame=useRef<HTMLDivElement>(null);
+  const [natural,setNatural]=useState({width:0,height:0,lightPaper:false});
   const [viewport,setViewport]=useState(()=>({width:window.innerWidth,height:window.innerHeight}));
   const [maximized,setMaximized]=useState(initiallyMaximized);
   const [headerHeight,setHeaderHeight]=useState(36);
@@ -349,7 +350,7 @@ export function ImagePreview({image,onClose,initiallyMaximized=false,index=0,cou
       <button type="button" aria-label={`关闭图片预览 · ${image.name}`} disabled={!!exporting} onClick={onClose}><X size={15}/>关闭</button>
     </div>
   );
-  return createPortal(<div className="conversation-image-lightbox" onMouseDown={event=>{if(!exporting&&(event.target===event.currentTarget||event.target===frame.current))onClose();}}>
+  return createPortal(<div className="conversation-image-lightbox" data-paper={image.mermaidSource ? 'diagram' : natural.lightPaper ? 'light' : undefined} onMouseDown={event=>{if(!exporting&&(event.target===event.currentTarget||event.target===frame.current))onClose();}}>
     <div ref={frame} role="dialog" aria-modal="true" aria-label={`图片预览 · ${image.name}`} tabIndex={-1} onKeyDown={previewKey}
       className={`conversation-image-lightbox-frame${maximized?' maximized':''}`}>
     {phone && <header className="phone-image-header">
@@ -367,8 +368,12 @@ export function ImagePreview({image,onClose,initiallyMaximized=false,index=0,cou
     <div ref={stage} {...gestures} className="conversation-image-preview-stage" style={!phone && stageWidth?{width:stageWidth,height:stageHeight,overflow:stageScrolls?'auto':'hidden'}:undefined} tabIndex={0} aria-label="图片预览区域">
       {failed||source.failed?<p role="alert">图片加载失败，请关闭后重试。</p>:source.src?<div className="conversation-image-preview-canvas">
         {trace.renderImage({src:source.src,alt:image.name,draggable:false,
-          onLoad:event=>setNatural({width:event.currentTarget.naturalWidth,height:event.currentTarget.naturalHeight}),
-          onError:()=>setFailed(true),style:{width:natural.width?natural.width*scale:undefined,height:natural.height?natural.height*scale:undefined}})}
+          onLoad:event=>{
+            const img = event.currentTarget;
+            setNatural({width:img.naturalWidth,height:img.naturalHeight,
+              lightPaper:phone && !image.mermaidSource && needsLightPaper(img)});
+          },
+          onError:()=>setFailed(true),style:natural.width?{width:natural.width*scale,height:natural.height*scale}:phone?{opacity:0}:undefined})}
       </div>:<p role="status">正在读取图片…</p>}
     </div>
     {toolbar}

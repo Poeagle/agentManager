@@ -5,12 +5,37 @@ type Point = {x:number; y:number};
 const distance = (a: Point, b: Point) => Math.hypot(a.x-b.x, a.y-b.y);
 const middle = (a: Point, b: Point) => ({x:(a.x+b.x)/2, y:(a.y+b.y)/2});
 
+// Sample once at load, never on zoom. White nodes can cover much more area
+// than dark connectors, so look for ink rather than averaging the whole image.
+export function needsLightPaper(image: HTMLImageElement) {
+  const canvas = document.createElement('canvas');
+  const size = 96;
+  canvas.width = canvas.height = size;
+  const context = canvas.getContext('2d');
+  if (!context) return true;
+  try {
+    context.drawImage(image, 0, 0, size, size);
+    const pixels = context.getImageData(0, 0, size, size).data;
+    let transparent = false, darkInk = false;
+    for (let i = 0; i < pixels.length; i += 4) {
+      const alpha = pixels[i+3];
+      if (alpha < 255) transparent = true;
+      if (alpha > 8 && 0.299*pixels[i] + 0.587*pixels[i+1] + 0.114*pixels[i+2] < 160) darkInk = true;
+      if (transparent && darkInk) return true;
+    }
+    return false;
+  } catch {
+    // A cross-origin image may be displayable but unreadable by canvas.
+    return true;
+  }
+}
+
 // Only the full-screen image owns these pointers. Leave page zoom and scrolling
 // untouched everywhere else, including the original inline thumbnail.
 export function usePhoneImage(stage: RefObject<HTMLDivElement | null>, enabled: boolean,
   scale: number, fit: number, zoom: (value: number) => void, step: (delta: number) => void, close: () => void) {
   const points = useRef(new Map<number, Point>());
-  const start = useRef<(Point & {time: number; moved: boolean}) | null>(null);
+  const start = useRef<(Point & {time: number; moved: boolean; control: boolean}) | null>(null);
   const dismiss = useRef<number | undefined>(undefined);
   const onClose = useRef(close);
   useLayoutEffect(() => { onClose.current = close; }, [close]);
@@ -59,8 +84,10 @@ export function usePhoneImage(stage: RefObject<HTMLDivElement | null>, enabled: 
     event.currentTarget.setPointerCapture(event.pointerId);
     const p = point(event);
     points.current.set(event.pointerId, p);
-    if (points.current.size === 1) start.current = {...p, time:event.timeStamp, moved:false};
-    else {
+    if (points.current.size === 1) {
+      const control = event.target instanceof Element && !!event.target.closest('button');
+      start.current = {...p, time:event.timeStamp, moved:false, control};
+    } else {
       const [a,b] = points.current.values();
       pinch.current = {anchor:anchor(middle(a,b)), distance:Math.max(1,distance(a,b)), scale};
       start.current = tap.current = null;
@@ -92,7 +119,8 @@ export function usePhoneImage(stage: RefObject<HTMLDivElement | null>, enabled: 
     const last = tap.current;
     tap.current = null;
     if (distance(p,first)<10) {
-      if (first.moved || event.timeStamp-first.time>500) return;
+      // A diagram node owns its tap. Keep the whole surface available for pinch and pan.
+      if (first.control || first.moved || event.timeStamp-first.time>500) return;
       if (last && first.time-last.time<doubleTapMs && distance(p,last.point)<32) {
         adjust(scale>fit ? fit : fit*2.5, anchor(p), p);
       } else {

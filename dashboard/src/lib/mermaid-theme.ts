@@ -65,7 +65,8 @@ export function styleDiagram(svg: SVGSVGElement, type: string, container: HTMLEl
       if (stroke) item.style.stroke = stroke;
     }
   }
-  if (dark) svg.style.backgroundColor = type === 'flowchart-v2' ? '#1e1d1b' : paper;
+  // The same standalone SVG is used for zoom, node tracing and downloads.
+  svg.style.backgroundColor = dark && type === 'flowchart-v2' ? '#1e1d1b' : paper;
   switch (type) {
     case 'wardley':
       paint('.wardley-node-label[fill="#000"]', ink);

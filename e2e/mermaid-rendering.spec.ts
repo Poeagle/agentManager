@@ -96,7 +96,7 @@ test('plays inline SVG animation in the conversation and preserves its source ac
    const size=await image.evaluate((img:HTMLImageElement)=>({
     width:img.width,height:img.height,naturalWidth:img.naturalWidth,naturalHeight:img.naturalHeight,
    }));
-   expect(size).toEqual({width:160,height:100,naturalWidth:160,naturalHeight:100});
+   expect(size).toEqual({width:104,height:65,naturalWidth:160,naturalHeight:100});
    await expect(image).toBeInViewport({ratio:1});
    const first=await image.screenshot();
    await expect.poll(async()=>first.equals(await image.screenshot())).toBe(false);
@@ -107,7 +107,9 @@ test('plays inline SVG animation in the conversation and preserves its source ac
   const trigger=page.getByRole('button',{name:'预览图片 SMIL 动画'});
   await trigger.focus();
   await trigger.press('Enter');
-  await expect(page.getByRole('dialog',{name:'图片预览 · SMIL 动画'})).toBeVisible();
+  const enlarged=page.getByRole('dialog',{name:'图片预览 · SMIL 动画'}).getByRole('img');
+  await expect(enlarged).toHaveCSS('width','160px');
+  await expect(enlarged).toHaveCSS('height','100px');
   await page.keyboard.press('Escape');
   await expect(trigger).toBeFocused();
  } finally {
@@ -304,6 +306,10 @@ flowchart LR
  await expect.poll(overflow).toEqual([0,0]);
  const picker=preview.getByRole('combobox',{name:'图片下载格式'});
  const options=preview.getByRole('listbox');
+ await expect(picker).toHaveCount(0);
+ await expect(preview.getByRole('button',{name:'下载图片'})).toBeVisible();
+ // Only the desktop toolbar offers a format picker. Keep the viewport short.
+ await page.setViewportSize({width:900,height:260});
  await picker.click();
  await expect(options).toBeVisible();
  await picker.press('f');
@@ -768,12 +774,12 @@ test('Mermaid traces labelled neighbors without replacing the exported graph or 
     for(const text of ['双向','同步','写入','归档'])await expect(details).toContainText(text);
     await first.getByRole('button',{name:'放大 Mermaid 图表'}).click();
     const preview=page.getByRole('dialog');
-    const zoom=preview.getByLabel('图片缩放比例');
-    await expect(preview.getByRole('img')).toBeVisible();
-    const before=await zoom.innerText();
+    const enlarged=preview.getByRole('img');
+    await expect(enlarged).toBeVisible();
+    const before=await enlarged.boundingBox();
     await preview.getByRole('button',{name:'追踪 计算与回测任务'}).click();
     await expect(preview.getByRole('region',{name:'节点追踪'})).toContainText('执行配置');
-    await expect(zoom).toHaveText(before);
+    expect((await enlarged.boundingBox())!.width).toBeCloseTo(before!.width,1);
   } finally {rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -1772,10 +1778,8 @@ async function checkMobileFlowcharts(page: Page, images: Locator, output: string
     const img = preview.getByRole('img');
     await expect(img).toBeVisible();
     let detail = await nodeFontSizes(img);
-    const zoom = preview.getByRole('button', {name:'放大图片', exact:true});
     for (let i = 0; i < 16 && detail.displayedPx < sample.sourcePx - 0.1; i++) {
-      if (!await zoom.isEnabled()) break;
-      await zoom.click();
+      await page.keyboard.press('=');
       detail = await nodeFontSizes(img);
     }
     sample.detailPx = detail.displayedPx;
@@ -1869,7 +1873,7 @@ test('Mermaid gallery fits the conversation at desktop and mobile widths after a
         const enlarged = preview.getByRole('img');
         await expect(enlarged).toBeVisible();
         const before = await enlarged.boundingBox();
-        await preview.getByRole('button', {name:'放大图片', exact:true}).click();
+        await page.keyboard.press('=');
         await expect.poll(async () => (await enlarged.boundingBox())!.width).toBeGreaterThan(before!.width);
         await page.keyboard.press('Escape');
         await expect(preview).toBeHidden();
@@ -2151,7 +2155,7 @@ test('Batch charts reflow in chat and Markdown preview and export at full resolu
         const enlarged=preview.getByRole('img');
         await expect(enlarged).toBeVisible();
         const before=await enlarged.boundingBox();
-        await preview.getByRole('button',{name:'放大图片',exact:true}).click();
+        await page.keyboard.press('=');
         await expect.poll(async()=>(await enlarged.boundingBox())!.width).toBeGreaterThan(before!.width);
         await page.keyboard.press('Escape');
       }
@@ -2366,4 +2370,81 @@ test('Mermaid routes retries through free outer faces even with a continuation a
       }
     }
   }
+});
+
+test.describe('phone diagram preview', () => {
+  test.use({hasTouch:true, isMobile:true, viewport:{width:390,height:844}});
+  test('keeps transparent labels and connectors readable at fit and detail zoom', async ({page}, info) => {
+    const dir = join(process.cwd(), 'dashboard/.test-data/phone-diagrams');
+    mkdirSync(dir, {recursive:true});
+    try {
+      writeFileSync(join(dir,'preview.tsx'), `import React from 'react';
+      import {createRoot} from 'react-dom/client';
+      import {ImagePreview} from '../../src/components/ConversationImagePreview';
+      import {MermaidDiagram} from '../../src/components/MermaidDiagram';
+      import '../../src/index.css';
+      const canvas = document.createElement('canvas');
+      canvas.width=320; canvas.height=96;
+      const ctx=canvas.getContext('2d')!;
+      ctx.font='20px sans-serif';
+      ctx.fillText('请求  ⟶  校验  ⟶  入库',40,56);
+      const png = canvas.toDataURL();
+      const svg = (ink:string) => 'data:image/svg+xml,'+encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="96"><text x="40" y="56" font-size="20" fill="'+ink+'">请求  ⟶  校验  ⟶  入库</text></svg>');
+      const root = createRoot(document.querySelector('#root')!);
+      const samples = {png,svg:svg('black'),white:svg('white')};
+      const show = () => root.render(<>
+        <MermaidDiagram source={'flowchart TD\\n A[接收请求] --> B{校验通过？}\\n B -->|是| C[写入数据库]\\n B -->|否| D[返回错误]'}/>
+        {Object.entries(samples).map(([name,src])=><button key={name} onClick={()=>
+          root.render(<ImagePreview image={{name,src}} onClose={show}/>)}>{name}</button>)}
+      </>);
+      show();`);
+      await page.route('**/phone-diagrams', route => route.fulfill({contentType:'text/html', body:`<!doctype html>
+        <html data-theme="light"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <body><div id="root"></div><script type="module" src="/@fs${join(dir,'preview.tsx')}"></script></body></html>`}));
+      await page.goto('/phone-diagrams');
+      const preview = page.getByRole('dialog');
+      const img = preview.getByRole('img');
+      for (const name of ['light', 'dark', 'png', 'svg', 'white']) {
+        if (name === 'dark') {
+          const inline = page.getByRole('img');
+          const url = await inline.getAttribute('src');
+          await page.evaluate(() => document.documentElement.dataset.theme='midnight');
+          await expect(inline).not.toHaveAttribute('src', url!);
+        }
+        const mermaid = name==='light' || name==='dark';
+        await page.getByRole('button',{name:mermaid?'放大 Mermaid 图表':name,exact:true}).tap();
+        await img.evaluate((el:HTMLImageElement)=>el.decode());
+        await expect(preview.getByRole('button',{name:'下载图片'})).toBeEnabled();
+        await page.screenshot({path:info.outputPath(name+'.png')});
+        // Sample the composited screenshot, including the paper behind transparent pixels.
+        const corner = await page.evaluate(async data => {
+          const image=new Image();
+          image.src='data:image/png;base64,'+data;
+          await image.decode();
+          const ctx=document.createElement('canvas').getContext('2d')!;
+          ctx.drawImage(image,0,0);
+          return ctx.getImageData(3,3,1,1).data[0];
+        },(await img.screenshot()).toString('base64'));
+        if (name==='dark'||name==='white') expect.soft(corner,name).toBeLessThan(60);
+        else expect.soft(corner,name).toBeGreaterThan(240);
+        const width=(await img.boundingBox())!.width;
+        await page.touchscreen.tap(190,510);
+        await page.touchscreen.tap(190,510);
+        await expect.poll(async()=>(await img.boundingBox())!.width).toBeGreaterThan(width);
+        await preview.getByRole('button',{name:'适应窗口'}).tap();
+        if (mermaid) {
+          await preview.getByRole('button',{name:'追踪 接收请求'}).tap();
+          await expect(preview.getByRole('region',{name:'节点追踪'})).toContainText('校验通过');
+          // A node tap must outlast the lightbox's delayed single-tap dismissal.
+          await page.waitForTimeout(400);
+          await preview.getByRole('button',{name:'退出追踪'}).tap({timeout:1500});
+        }
+        await page.touchscreen.tap(190,120);
+        await expect(preview).toBeHidden();
+      }
+    } finally {
+      rmSync(dir,{recursive:true,force:true});
+    }
+  });
 });
