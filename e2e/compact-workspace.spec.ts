@@ -988,6 +988,25 @@ test.describe('mobile workspace', () => {
         {...sample,id:'foreign',name:'其他账号项目',owner_id:'other-user'},
         {...sample,id:'unowned',name:'未归属项目',owner_id:null}]}});
     });
+    await page.route('**/api/codex/environments', route => route.fulfill({json:{
+      environments:[{id:'native',name:'测试账号',enabled:true,auth_mode:'account',kind:'account'}],
+    }}));
+    await page.route('**/api/codex/environments/native/quota', route => route.fulfill({json:{
+      quota:{remainingPercent:59,usedPercent:41,checkedAt:new Date().toISOString()},
+    }}));
+    await page.route(url => url.pathname === '/api/sessions', async route => {
+      const response = await route.fetch();
+      const body = await response.json();
+      for (const session of body.sessions) {
+        if (session.id === projectTabs[0].projectId+'-2') session.my_access_level='write';
+        if (session.id === projectTabs[0].projectId+'-0') session.agent_account_label='测试账号';
+      }
+      await route.fulfill({response,json:body});
+    });
+    await page.route(url => url.pathname === '/api/auth/me/daily-usage', route => route.fulfill({json:{
+      usage:{requests:22,complete:true,tokens:{total_tokens:447300000},costs:[{amount:229.95,unit:'USD',complete:true}]},
+      estimated_quota_percent:10.61,
+    }}));
     await page.context().clearCookies();
     await page.goto('/');
     const username = page.getByRole('textbox', {name: '用户名'});
@@ -1075,6 +1094,17 @@ test.describe('mobile workspace', () => {
         await expect(button).toBeInViewport({ratio:1});
         expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       }
+      const daily = header.getByRole('group',{name:'当前用户今日用量'});
+      const remaining = header.getByText('59%',{exact:true});
+      const tokens = daily.getByText('447.3M',{exact:true});
+      const amount = daily.getByText('229.95 | 10.61%',{exact:true});
+      for (const field of [remaining,tokens,amount]) {
+        await expect(field).toBeInViewport({ratio:1});
+        expect(await field.evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
+      }
+      expect((await remaining.boundingBox())!.x).toBeLessThan((await amount.boundingBox())!.x);
+      expect((await tokens.boundingBox())!.y).toBeLessThan((await amount.boundingBox())!.y);
+      await header.screenshot({path:info.outputPath('phone-usage-'+width+'.png')});
       expect(await header.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
     }
     // Mobile Safari can pan its visual viewport independently of layout when editing.
@@ -1234,5 +1264,68 @@ test.describe('mobile workspace', () => {
     await page.getByRole('button',{name:'精简列'}).tap();
     await project.tap();
     await expect(agents).toContainText('日志分析');
+    await expect(header.getByText('229.95 | 10.61%', {exact:true})).toBeVisible();
+
+    await backFromChat(page);
+    if (await group.getAttribute('aria-expanded') !== 'true') await group.tap();
+    const target=children.getByRole('button',{name:'研发工作台 · 日志分析'});
+    const remove=children.getByRole('button',{name:'删除 日志分析'});
+    const id=projectTabs[0].projectId+'-1';
+    const path='/api/sessions/'+id+'/record?close_tab=true';
+    const attempts:string[]=[];
+    page.on('request',req=>{if(req.method()==='DELETE') attempts.push(new URL(req.url()).pathname);});
+    const swipe=touchScreen(page);
+    async function drag(row:Locator, distance:number) {
+      await row.scrollIntoViewIfNeeded();
+      const box=(await row.boundingBox())!;
+      const y=box.y+box.height/2;
+      await swipe.start([150,y]);
+      await swipe.move([150+distance/2,y]);
+      await swipe.move([150+distance,y]);
+      await swipe.end();
+    }
+    try {
+      await drag(children.getByRole('button',{name:/数据质量检查/}),105);
+      await expect(children.getByRole('button',{name:/^删除 /})).toHaveCount(0);
+      await drag(target,20);
+      await expect(remove).toBeHidden();
+      await drag(target,105);
+      await expect(remove).toBeInViewport({ratio:1,timeout:1800});
+      await page.screenshot({path:info.outputPath('phone-delete.png')});
+      await target.tap();
+      await expect(remove).toBeHidden();
+      await expect(tabs).toBeVisible();
+      await drag(target,105);
+      await expect(remove).toBeInViewport({ratio:1});
+      await drag(target,-100);
+      await expect(remove).toBeHidden();
+      await drag(firstChat,100);
+      await expect(children.getByRole('button',{name:'删除 版本计划'})).toBeVisible();
+      await drag(target,100);
+      await expect(children.getByRole('button',{name:/^删除 /})).toHaveCount(1);
+      await expect(remove).toBeInViewport({ratio:1});
+      const action=(await remove.boundingBox())!;
+      await swipe.start([action.x+30,action.y+24]);
+      await swipe.move([action.x+140,action.y+24]);
+      await swipe.end();
+      await expect(remove).toBeInViewport({ratio:1});
+      expect(attempts).toEqual([]);
+      await page.route(path,route=>route.fulfill({status:403,json:{error:'没有删除权限'}}),{times:1});
+      await remove.tap();
+      await expect(page.getByRole('alert').filter({hasText:'没有删除权限'})).toBeVisible();
+      await expect(target).toBeVisible();
+      await drag(target,110);
+      const accepted=page.waitForResponse(res=>res.url().endsWith(path)&&res.status()===202);
+      await remove.tap();
+      await accepted;
+      await expect(target).toHaveCount(0);
+      await expect(firstChat).toBeVisible();
+      expect(attempts).toEqual(Array(2).fill('/api/sessions/'+id+'/record'));
+      await page.reload();
+      await group.tap();
+      await expect(firstChat).toBeVisible();
+      await expect(target).toHaveCount(0);
+      await expect(children.getByRole('button')).toHaveCount(2);
+    } finally { await swipe.detach(); }
   });
 });

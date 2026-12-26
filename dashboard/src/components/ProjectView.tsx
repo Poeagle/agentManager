@@ -1,7 +1,7 @@
 import {useTouchPhone} from '../lib/phone-workspace';
 import { ReadingToolButton } from './ReadingToolButton';
 import { useWorkspaceState } from '../lib/workspace-state';
-import { readNavigation, useWorkspaceSessionList } from '../lib/workspace-session-list';
+import { queueProjectAgentDeletion, readNavigation, useWorkspaceSessionList } from '../lib/workspace-session-list';
 import {AgentIcon} from './AgentIcon';
 import type {AgentMove} from './MoveAgentsDialog';
 import {sessionAgent,agentNativeId,agentSupports} from '../lib/agents';
@@ -20,7 +20,6 @@ import { api, type NativeAgentChild, type Session } from '../lib/api';
 import { Dialog } from './Dialog';
 import {TabAccessDialog} from './TabAccessDialog';
 import {TabShareDialog} from './TabShareDialog';
-import { composerKey } from '../lib/batch-composer';
 import { SessionHistoryPanel } from './SessionHistoryPanel';
 import { SessionResumeFeedback } from './SessionResumeFeedback';
 import { useSessionResume } from '../lib/use-session-resume';
@@ -900,12 +899,8 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     closingTabs.current.add(id);
     setCloseError('');
     try {
-      await api.sessions.queueRecordDeletion(id);
+      await queueProjectAgentDeletion(currentUserId, id);
       removeTerminalTabFromState(id);
-      try {
-        localStorage.removeItem(composerKey(currentUserId, id));
-        localStorage.removeItem(composerKey(`${currentUserId}:notifications`, id));
-      } catch { /* Browser storage may be unavailable. */ }
     } catch (error) {
       if (!showInSidebar) throw error;
       setCloseError(`${label}：${error instanceof Error ? error.message : '未能提交删除请求，请重试'}`);

@@ -1,5 +1,5 @@
 import {SessionTabSwitcher} from './components/SessionTabSwitcher';
-import {PhoneHome,type PhonePage} from './components/PhoneHome';
+import {PhoneDailyUsage,PhoneHome,type PhonePage} from './components/PhoneHome';
 import {PhoneAccountHost, phoneLayout, useTouchPhone, usePhoneWorkspace, type PhonePanel} from './lib/phone-workspace';
 import {WorkspaceSearch} from './lib/reading-index';
 import { HARNESS_URL_SETTING, harnessModelSelection } from './lib/deepseek-harness';
@@ -831,7 +831,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   }) : [];
   return (
     <WorkspaceSearch.Provider value={searchWorkspace}><PhoneAccountHost.Provider value={phoneAccountHost}><div data-home={homeVisible} data-handset={handset} className="workspace-root h-dvh flex flex-col" style={{ background: 'var(--bg-primary)' }}>
-      {handset && <PhoneHome openNotification={openNotification} visible={homeVisible} page={phonePage} navigate={navigatePhone}
+      {handset && <PhoneHome userId={authUser.id} openNotification={openNotification} visible={homeVisible} page={phonePage} navigate={navigatePhone}
         projects={phoneProjects} sessions={sessions} channels={canReadChannels?channelTabs.data?.tabs:undefined} channelLoading={canReadChannels&&channelTabs.isPending} channelError={channelTabs.isError}
         notices={canReadNotices ? notifications.data : undefined} state={workspaceState.data?.state}
         loading={(!projectsLoaded && !projectsLoadFailed)||(!sessionsData && !sessionError)||workspaceState.isPending}
@@ -878,6 +878,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
               {channelsView && activeChannelConversation?.title && activeChannelConversation.title!==activeChannelTab?.name &&
                 <button type="button" onClick={phoneBack}><strong>{activeChannelConversation.title}</strong></button>}
               <div ref={setPhoneAccountHost} className="phone-account" />
+              {!homeVisible && authUser.id !== 'local' && <PhoneDailyUsage userId={authUser.id} />}
             </> : <>
             {canReadChannels && <button type="button" className="workspace-mobile-channels"
               aria-label="切换 superAgent" aria-expanded={mobilePanel === 'channels'} aria-controls="workspace-navigation"

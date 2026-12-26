@@ -1,11 +1,10 @@
-import {displayTimeZone,estimatedServerNow,formatDisplayTimestamp,useServerClockSample} from '../lib/display-clock';
-import { Fragment, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { useDailyUserUsage } from '../lib/use-daily-user-usage';
+import { Fragment, useId, useMemo, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { api, type AuthStatus, type DailyUsageDimension, type DailyUsageGroup } from '../lib/api';
 import { recordedCachePercent, uncachedInputTokens } from '../lib/session-metadata';
-import { DAILY_USAGE_QUERY_KEY, useStreamStore } from '../lib/websocket';
 import { UsageStatisticsLabel } from './ConversationStatisticsLabel';
 import { Dialog } from './Dialog';
 import { codexProviderPlan, codexProviderStatus, useCodexProviderStatuses } from './CodexProviderPages';
@@ -18,7 +17,6 @@ const percent = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
 const count = new Intl.NumberFormat('en');
 type RowDimension = DailyUsageDimension | 'channel' | 'agent';
 const dimensions: Record<RowDimension, string> = {agent:'agent',channel:'渠道',model:'模型',project:'项目',engine:'Engine 账号'};
-const beijingDay = () => Date.parse(formatDisplayTimestamp(estimatedServerNow()).slice(0,10)+'T00:00:00+08:00');
 
 function dailyBreakdown(queryKey:readonly unknown[],timezone:string,groupBy:DailyUsageDimension) {
   return {
@@ -29,38 +27,10 @@ function dailyBreakdown(queryKey:readonly unknown[],timezone:string,groupBy:Dail
 }
 
 export function DailyUserUsageLabel({userId}: {userId: string}) {
-  const [day, setDay] = useState(beijingDay);
+  const {data, isError, day, connected, timezone, queryKey} = useDailyUserUsage(userId);
   const [open, setOpen] = useState(false);
-  const connected = useStreamStore(state => state.connected);
-  const timezone = displayTimeZone;
-  const clock=useServerClockSample();
-  const queryKey = [...DAILY_USAGE_QUERY_KEY, userId, timezone, day];
   const client=useQueryClient();
   const prepare=()=>void client.prefetchQuery(dailyBreakdown(queryKey,timezone,'engine'));
-  const {data, isError} = useQuery({
-    queryKey,
-    queryFn: ({signal}) => api.auth.dailyUsage(timezone, signal),
-    staleTime: connected ? Infinity : 0,
-    refetchOnWindowFocus: true,
-    refetchInterval: connected ? false : 30_000,
-    retry: false,
-  });
-
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    const update = () => {
-      clearTimeout(timer);
-      const start=beijingDay();
-      setDay(start);
-      timer = setTimeout(update, start + 86_400_000 - estimatedServerNow() + 50);
-    };
-    update();
-    document.addEventListener('visibilitychange', update);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener('visibilitychange', update);
-    };
-  }, [clock]);
 
   return <div className="conversation-daily-usage" role="group" aria-label="当前用户今日用量">
     <button type="button" className="conversation-daily-usage-trigger" aria-label="查看今日 Token 用量"

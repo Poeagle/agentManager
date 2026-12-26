@@ -2,7 +2,11 @@ import { isLiveSessionStatus } from '../lib/project-session-state';
 import { sessionActivityMs } from '../lib/session-activity-model';
 import { signalForSession } from '../lib/session-signal-model';
 import { useStreamStore } from '../lib/websocket';
-import { useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
+import { useDailyUserUsage } from '../lib/use-daily-user-usage';
+import { compactUsageCosts, formatEstimatedTokenCost } from './estimated-token-cost';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { queueProjectAgentDeletion } from '../lib/workspace-session-list';
 import { Triangle, Bot, Radio, Search, UserRound, X } from 'lucide-react';
 import type { Project, Session } from '../lib/api';
 import { LiveSessionSignalDot } from '../lib/session-signal';
@@ -31,6 +35,7 @@ type Conversation = {
   chat?: string;
 };
 type Props = {
+  userId: string;
   openNotification: (note: Notification) => void;
   visible: boolean;
   page: PhonePage;
@@ -62,7 +67,28 @@ function stamp(value: number) {
     : d.toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
 }
 
+const compactTokens = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
+
+export function PhoneDailyUsage({ userId }: { userId: string }) {
+  const { data, isError } = useDailyUserUsage(userId);
+  const usage = data?.usage;
+  const tokens = usage?.tokens?.total_tokens ?? (usage?.requests === 0 ? 0 : null);
+  const costs = compactUsageCosts(usage?.costs?.length ? usage.costs : usage?.cost ? [usage.cost] : []);
+  const cost = costs.map(item => formatEstimatedTokenCost(item.amount, item.unit, !item.complete || !usage?.complete)).join(' / ');
+  const quota = data?.estimated_quota_percent;
+  const percent = quota == null || !Number.isFinite(quota) || quota < 0 ? '—'
+    : quota > 0 && quota < 0.01 ? '<0.01%' : quota.toFixed(2) + '%';
+  return (
+    <div className="phone-daily" role="group" aria-label="当前用户今日用量"
+      title={isError ? '今日用量读取失败' : '本人今日 Token、预估金额和预计消耗的周额度'}>
+      <div>今日 <span>{tokens == null || tokens < 0 ? '—' : compactTokens.format(tokens)}</span></div>
+      <div>{cost || '—'} | {percent}</div>
+    </div>
+  );
+}
+
 export function PhoneHome({
+  userId,
   openNotification,
   visible,
   page,
@@ -81,6 +107,19 @@ export function PhoneHome({
   openChannel,
   search,
 }: Props) {
+  const [revealed, setRevealed] = useState<string | null>(null);
+  const client = useQueryClient();
+  const deletion = useMutation({
+    mutationFn: (session: Session) => queueProjectAgentDeletion(userId, session.id),
+    retry: false,
+    onSettled: async (_, _error, session) => {
+      setRevealed(null);
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['sessions'] }),
+        client.invalidateQueries({ queryKey: ['project-sessions', session.project_id] }),
+      ]);
+    },
+  });
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const toggle = (id: string) =>
     setExpanded((previous) => {
@@ -206,7 +245,8 @@ export function PhoneHome({
     );
   const shown = projectGroups.filter(({ items }) => items.length);
   const renderRow = (row: Conversation) => (
-    <li key={row.key} className="phone-agent-row">
+    <PhoneRow key={row.key} row={row} open={revealed === row.key} reveal={setRevealed}
+      pending={deletion.isPending} onDelete={session => deletion.mutate(session)}>
       <button
         aria-label={row.group + ' · ' + row.name + (row.unread ? '，' + row.unread + ' 条未读通知' : '')}
         onClick={() => {
@@ -238,12 +278,16 @@ export function PhoneHome({
           onClick={() => openNotification(row.note!)}
         />
       )}
-    </li>
+    </PhoneRow>
   );
   return (
     <>
       {projectPicker?.(projectGroups.map(({ project }) => project))}
-      <div className="phone-home" inert={!visible}>
+      <div className="phone-home" inert={!visible}
+        onPointerDownCapture={event => {
+          if (revealed && !(event.target as Element).closest('[data-revealed="true"]')) setRevealed(null);
+        }}
+        onKeyDown={event => { if (event.key === 'Escape') setRevealed(null); }}>
         <div className="phone-main" hidden={page === 'mine'}>
           <div className="phone-search-row">
             <label className="phone-filter">
@@ -263,6 +307,12 @@ export function PhoneHome({
             </label>
             <button type="button" onClick={search}>全局搜索</button>
           </div>
+          {page === 'agents' && deletion.isError && (
+            <div role="alert" className="phone-delete-error">
+              <span>删除失败 · {deletion.error.message}</span>
+              <button type="button" aria-label="关闭提示" onClick={() => deletion.reset()}><X size={16} /></button>
+            </div>
+          )}
           <ul hidden={page !== 'agents'} aria-label="我的项目" className="phone-directory">
             {shown.map(({ project, items }) => {
               const open = !!term || expanded.has(project.id);
@@ -338,5 +388,83 @@ export function PhoneHome({
         </nav>
       </div>
     </>
+  );
+}
+
+const deleteWidth = 76;
+
+function PhoneRow({ row, open, reveal, pending, onDelete, children }: {
+  row: Conversation;
+  open: boolean;
+  reveal: (id: string | null) => void;
+  pending: boolean;
+  onDelete: (session: Session) => void;
+  children: ReactNode;
+}) {
+  const origin = useRef<{ x: number; y: number } | null>(null);
+  const [offset, setOffset] = useState<number | null>(null);
+  const session = row.session;
+  if (session?.my_access_level !== 'delete') return <li className="phone-agent-row">{children}</li>;
+
+  const rest = open ? deleteWidth : 0;
+  function cancel() {
+    origin.current = null;
+    setOffset(null);
+  }
+  return (
+    <li className="phone-agent-row phone-swipe-row" data-revealed={open} data-moving={offset !== null}
+      style={{ '--reveal': (offset ?? rest) + 'px', '--action-width': deleteWidth + 'px' } as React.CSSProperties}
+      onTouchStart={event => {
+        if (event.touches.length !== 1 || pending) return cancel();
+        const touch = event.touches[0];
+        origin.current = { x: touch.clientX, y: touch.clientY };
+      }}
+      onTouchMove={event => {
+        if (!origin.current || event.touches.length !== 1) return cancel();
+        const dx = event.touches[0].clientX - origin.current.x;
+        const dy = event.touches[0].clientY - origin.current.y;
+        if (offset === null) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) < 8) return;
+          if (Math.abs(dx) < Math.abs(dy) * 1.4) return cancel();
+        }
+        setOffset(Math.max(0, Math.min(deleteWidth, rest + dx)));
+      }}
+      onTouchCancel={cancel}
+      onTouchEnd={event => {
+        const start = origin.current;
+        const end = event.changedTouches[0];
+        if (offset !== null) {
+          if (event.cancelable) event.preventDefault();
+          reveal(offset >= deleteWidth / 2 ? row.key : null);
+        } else if (open && start && end && event.cancelable && !pending) {
+          // Some browsers suppress the synthetic click right after a swipe. Only accept
+          // a separate, stationary tap that starts and ends on the same exposed button.
+          event.preventDefault();
+          const action = (event.target as Element).closest('.phone-row-delete');
+          if (Math.hypot(end.clientX - start.x, end.clientY - start.y) < 8) {
+            if (!action) reveal(null);
+            else if (action === document.elementFromPoint(end.clientX, end.clientY)) onDelete(session);
+          }
+        }
+        cancel();
+      }}
+      onKeyDown={event => {
+        if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+          event.preventDefault();
+          reveal(event.key === 'ArrowRight' ? row.key : null);
+        }
+      }}
+      onClickCapture={event => {
+        if (open && !(event.target as Element).closest('.phone-row-delete')) {
+          event.stopPropagation();
+          reveal(null);
+        }
+      }}
+    >
+      {children}
+      <button type="button" className="phone-row-delete" aria-label={'删除 ' + row.name}
+        title="关闭并永久删除" aria-hidden={!open} disabled={!open || pending}
+        onClick={() => onDelete(session)}>{pending && open ? '删除中…' : '删除'}</button>
+    </li>
   );
 }
