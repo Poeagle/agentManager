@@ -37,7 +37,7 @@ JSON
 
 新条目用 `base_revision: 0`。更新用 `write` 覆盖固定路径的正文，提交完整内容和当前 `revision` 作为 `base_revision`。`archive` 将条目从检索和启动目录下线。`restore` 恢复当前归档的条目，`base_revision` 和 `revision` 都填归档后的当前变更编号。查到本 agent 的归档消息时可带上 `message_id`。已发布的记忆自动参与启动目录排序。
 
-保存成功后授权 agent 下次查询即读取当前正文。如果返回 409 先获取当前条目再决定如何更新。`read-knowledge --history` 可查归档编号和[合并前的可恢复版本](knowledge.md#恢复合并前的记忆)。普通更新覆盖旧正文，旧卡片保留保存原因。
+保存成功后授权 agent 下次查询即读取当前正文。如果返回 409 先获取当前条目再决定如何更新。`read-knowledge --history` 可查归档编号和[合并前的可恢复版本](knowledge.md#恢复合并前的记忆)。普通编辑可恢复近期保留的正文，旧卡片保留保存原因。
 
 网页从 `GET /api/knowledge/tabs/:tabId/changes` 读取本 agent 在当前对话里保存的 `changes`。其他 agent 发布或更新的条目在「Skills → 共享知识」按权限查看。Agent 用 `memory` 或 `skill` 搜索并读取最新正文。
 

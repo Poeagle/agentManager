@@ -97,6 +97,7 @@ function useIndex(scope: ReadingScope | undefined, files: boolean) {
   const [stored, setStored] = useState<AgentArtifact[]>([]);
   const [pending, setPending] = useState(true);
   const [problem, setProblem] = useState('');
+  const [more,setMore]=useState<()=>void>();
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const target = initial.current;
@@ -106,47 +107,57 @@ function useIndex(scope: ReadingScope | undefined, files: boolean) {
     }
     const controller = new AbortController(),
       signal = controller.signal;
-    setPending(true);
-    setProblem('');
-    async function collectFiles(s: ReadingScope) {
-      if (!files || !s.owner) return;
-      const rows: AgentArtifact[] = [];
-      let requests = 0;
-      for await (const files of filePages(s, signal)) {
-        rows.push(...files);
-        if (++requests % 10 === 1) setStored([...rows]);
-        if (requests >= 512 || rows.length >= 20000) {
-          setStored(rows);
-          throw Error('文件过多，已显示部分交付物');
-        }
+    const directories=files && target.owner ? filePages(target,signal) : undefined;
+    const pages=messagePages(target,signal);
+    let fileDone=!directories, historyDone=false, busy=false;
+    async function collectFiles(){
+      if(!directories || fileDone)return;
+      const rows:AgentArtifact[]=[];
+      for(let i=0;i<512 && rows.length<20000;i++){
+        const page=await directories.next();
+        if(signal.aborted)return;
+        if(page.done){fileDone=true;break;}
+        rows.push(...page.value);
+        if(i%10===0)setStored([...rows]);
       }
-      if (!signal.aborted) setStored(rows);
+      if(rows.length)setStored(rows);
     }
-    async function collectMessages(s: ReadingScope) {
-      const rows: ConversationMessage[] = [];
-      let bytes = 0,
-        steps = 0;
-      for await (const { messages } of messagePages(s, signal)) {
+    async function collectMessages(){
+      if(historyDone)return;
+      const rows:ConversationMessage[]=[];
+      let chars=0;
+      for(let i=0;i<300 && chars<24000000;i++){
+        const page=await pages.next();
+        if(signal.aborted)return;
+        if(page.done){historyDone=true;break;}
+        const {messages}=page.value;
         rows.unshift(...messages);
-        bytes += messages.reduce((n, m) => n + m.text.length, 0);
-        if (++steps % 5 === 1) setHistory([...rows]);
-        if (steps >= 300 || bytes >= 24000000) {
-          setHistory(rows);
-          throw Error('当前窗口已达到历史读取上限，显示已读取部分');
-        }
+        chars+=messages.reduce((sum,m)=>sum+m.text.length,0);
+        if(i%5===0)setHistory([...rows]);
       }
-      if (!signal.aborted) setHistory(rows);
+      if(rows.length)setHistory(rows);
     }
-    void Promise.allSettled([collectFiles(target), collectMessages(target)]).then((results) => {
-      if (signal.aborted) return;
-      setProblem(
-        results.flatMap((r) => (r.status === 'rejected' ? [r.reason?.message || '部分结果未加载'] : [])).join(' · '),
-      );
+    async function advance(){
+      if(busy || signal.aborted)return;
+      busy=true;
+      setPending(true);
+      setMore(undefined);
+      setProblem('');
+      const result=await Promise.allSettled([collectFiles(),collectMessages()]);
+      if(signal.aborted)return;
+      const error=result.flatMap(r=>r.status==='rejected'?[r.reason?.message||'部分结果未加载']:[]).join(' · ');
+      const partial=!fileDone||!historyDone;
+      if(!error && partial)setMore(()=>advance);
+      setProblem(error || (partial?'仅显示当前批次，继续可读取更早内容':''));
+      busy=false;
       setPending(false);
-    });
+    }
+    setHistory([]);
+    setStored([]);
+    void advance();
     return () => controller.abort();
   }, [attempt, files]);
-  return { history, stored, pending, problem, retry: () => setAttempt((i) => i + 1) };
+  return { history, stored, pending, problem, more, retry: () => setAttempt((i) => i + 1) };
 }
 
 function highlighted(text: string, match: Match) {
@@ -186,11 +197,12 @@ export function ReadingDialog({
   onClose: () => void;
   jump: (id: string, node?: HTMLElement, heading?: string) => Promise<boolean>;
 }) {
-  const { stored, history, pending, problem, retry } = useIndex(scope, panel === 'artifacts');
+  const { stored, history, pending, problem, more, retry } = useIndex(scope, panel === 'artifacts');
   const [draft, setDraft] = useState('');
   // An index preview stays above the results, independent of any docked conversation file.
   const [selected, preview] = useState<ConversationPreviewFile | null>(null);
   const allowLinks = useConversationLocalFiles();
+  const [linkMore,setLinkMore]=useState<()=>void>();
   const [links, setLinks] = useState<Item[]>([]);
   useEffect(() => {
     if (!allowLinks || !scope || panel !== 'artifacts' || pending) return;
@@ -198,9 +210,12 @@ export function ReadingDialog({
       visited = new Set<string>();
     const linked: Item[] = [];
     const candidates = linkedFiles(history, scope);
+    setLinks([]);
     async function collect() {
-      for (const f of candidates) {
-        if (controller.signal.aborted || visited.size >= 500) return;
+      while(!controller.signal.aborted && visited.size<500){
+        const next=candidates.next();
+        if(next.done)break;
+        const f=next.value;
         if (visited.has(f.path)) continue;
         visited.add(f.path);
         const { available, path, directory } = await f.read(controller.signal);
@@ -218,9 +233,16 @@ export function ReadingDialog({
         if (linked.length % 10 === 1) setLinks([...linked]);
       }
     }
-    void Promise.all([collect(), collect()]).then(() => {
-      if (!controller.signal.aborted) setLinks(linked);
-    });
+    async function nextLinks(){
+      setLinkMore(undefined);
+      visited.clear();
+      linked.length=0;
+      await Promise.all([collect(),collect()]);
+      if(controller.signal.aborted)return;
+      setLinks([...linked]);
+      if(visited.size>=500)setLinkMore(()=>nextLinks);
+    }
+    void nextLinks();
     return () => controller.abort();
   }, [allowLinks, scope?.id, panel, pending, history, preview]);
   const rows = useMemo(() => {
@@ -320,7 +342,7 @@ export function ReadingDialog({
   }, [history, messages, stored, links, revision, scroll, panel, preview, scope?.project, scope?.root]);
   return (
     <>
-      <ReadingPalette {...{ panel, jump, onClose, draft, setDraft, rows, pending, problem, retry }} />
+      <ReadingPalette {...{ panel, jump, onClose, draft, setDraft, rows, pending, retry }} more={pending?undefined:linkMore??more} problem={linkMore?'仅显示当前批次，可继续查找历史链接':problem} />
       {selected && <ConversationFilePreview file={selected} onClose={() => preview(null)} />}
     </>
   );
@@ -337,6 +359,7 @@ export function ReadingPalette({
   problem,
   retry,
   more,
+  onFilter, coverage,
 }: {
   panel: ReadingPanel | 'global';
   rows: Item[];
@@ -348,6 +371,8 @@ export function ReadingPalette({
   problem: string;
   retry: () => void;
   more?: () => void;
+  onFilter?:(value:string)=>void;
+  coverage?:string;
 }) {
   const globalSearch = useContext(WorkspaceSearch);
   const [filter, setFilter] = useState('全部'),
@@ -461,6 +486,7 @@ export function ReadingPalette({
             aria-pressed={f === filter}
             onClick={() => {
               setFilter(f);
+              onFilter?.(f);
               reset();
               input.current?.focus();
             }}
@@ -535,7 +561,7 @@ export function ReadingPalette({
           {(pending || locating) && <LoaderCircle size={13} className="animate-spin" />}
           {locating
             ? '正在定位原消息…'
-            : error || problem || (draft ? '找到 ' : '共 ') + shown.length + ' 项' + (pending ? ' · 正在读取历史' : '')}
+            : error || problem || (draft ? '找到 ' : '共 ') + shown.length + ' 项' + (coverage ? ' · '+coverage : pending ? ' · 正在读取历史' : '')}
         </span>
         {more ? (
           <button type="button" onClick={more}>

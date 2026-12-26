@@ -33,6 +33,7 @@ const testClient = { clientId: 'gemini-test-client', clientSecret: 'gemini-test-
 afterEach(() => {
   resetGeminiOAuthSessions();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 const idToken = `header.${Buffer.from(JSON.stringify({ email: 'owner@example.com' })).toString('base64url')}.sig`;
@@ -170,6 +171,8 @@ it('sends a Code Assist envelope and unwraps the inner generateContent response'
     app.addHook('onRequest', authHook);
     await app.register(codexProviderProxyRoutes, { prefix: '/api' });
     await app.ready();
+    vi.stubEnv('GEMINI_OAUTH_CLIENT_ID',testClient.clientId);
+    vi.stubEnv('GEMINI_OAUTH_CLIENT_SECRET',testClient.clientSecret);
     let attempts = 0;
     const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);

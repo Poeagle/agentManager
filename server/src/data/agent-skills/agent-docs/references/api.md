@@ -60,3 +60,7 @@ MCP 用 `platform_api.call`，Python 备用用 `call-api` 接收同一份 JSON�
 ```
 
 更多操作见[会话与常用接口](sessions.md)、[协作命令](cli.md)和[权限](access.md)。
+
+## 任务跟踪
+
+`GET /api/notifications/tracking/:id` 和 `POST /api/notifications/tracking/:id` 仅用于本人登录的网页。前者查看本人的委派和定时运行各最近 50 条。后者按 `task_id` 和 `result_id` 验收本人发出的委派，需写权限，409 时刷新核对。agent 可用 `agents.operation` 和 `scheduled_tasks.runs` 查回执，不可代替本人验收。

@@ -350,6 +350,19 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
   await memoryTable.getByRole('button', { name: '筛选内容' }).click();
   await contentFilter.getByRole('button', { name: '重置' }).click();
 
+  await row.getByRole('button', { name: '详情' }).click();
+  await knowledgeDetail.getByRole('button',{name:'查看并恢复 v1'}).click();
+  const rollback=page.getByRole('dialog',{name:'恢复条目'});
+  await expect(rollback.getByText('确认键盘可以切换并恢复焦点。')).toBeVisible();
+  await rollback.getByLabel('变更原因与验证依据').fill('回退到初始版本');
+  await rollback.getByRole('button',{name:'确认恢复'}).click();
+  await expect(knowledgeDetail.getByText('确认键盘可以切换并恢复焦点。')).toBeVisible();
+  await knowledgeDetail.getByRole('button',{name:'查看并恢复 v2'}).click();
+  await rollback.getByLabel('变更原因与验证依据').fill('核实后恢复第二版');
+  await rollback.getByRole('button',{name:'确认恢复'}).click();
+  await expect(knowledgeDetail.getByText('确认键盘切换并验证焦点顺序。')).toBeVisible();
+  await knowledgeDetail.getByRole('button', { name: '关闭键盘回归约定' }).click();
+
   await row.getByRole('button', { name: '归档' }).click();
   await page.getByRole('dialog', { name: '归档记忆' }).getByRole('button', { name: '归档', exact: true }).click();
   await expect(row.getByText('已归档')).toBeVisible();

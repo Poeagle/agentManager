@@ -74,3 +74,5 @@ UTF-8 文本预览直接返回 `content`。二进制文件或超过 256 KiB 的�
 - **网页或没有受管文件工具的渠道。** 在有权限的网页账户中打开「Skills → 对应 Skill → 文件」，选择「下载文件」。渠道中可以把文件名和网页操作入口告知用户。
 
 旧版 `skill.read` 若只返回 `content:null`，仍可使用已加载的 `platform_skills.py copy`。脚本路径见当前会话的 Skill 目录。传入 `copy private-platform document-guide ./skill-copy`，获授权时补上 `--owner-id=VALUE`，读取指定项目时补上 `--project-id=VALUE`。
+
+若启动目录已节选，用 `memory.search` 或 `skill.search` 按主题补查。提示范围暂不可用时稍后重试。记忆搜索先排标题和关键词等匹配，再补查每个范围最多 48 条当前记忆正文，优先本人较新的条目。`body_search_limited` 表示正文检查不完整，可换用标题或条目标识。查询不会计作任务验证。

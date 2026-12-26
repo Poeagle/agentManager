@@ -1545,6 +1545,100 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
     expect(history.json().runs[0]).toMatchObject({ status: 'success', session_id: 'owner-tab', trigger: 'manual' });
   });
 
+
+  function dueTasks(count=1) {
+    getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES ('target','project-1','Work','running','terminal','claude',?)").run(ownerId);
+    manager.getSession.mockReturnValue({id:'target',project_id:'project-1',created_by_user_id:ownerId,status:'running',mode:'terminal',cli_type:'claude'});
+    const now=Date.now();
+    const insert=getDb().prepare("INSERT INTO scheduled_tasks(id,user_id,project_id,name,prompt,schedule_kind,schedule_value,target_type,target_session_id,next_run_at,missed_policy,max_consecutive_failures) VALUES (?,?,'project-1','test','test','interval','10','existing','target',?,'skip',1)");
+    for(let i=0;i<count;i++) insert.run('due'+i,ownerId,new Date(now).toISOString());
+    return now;
+  }
+
+  it('keeps a pasted but unconfirmed terminal submission out of failure guards',async()=>{
+    dueTasks();
+    manager.writeToSession.mockReturnValueOnce(true).mockReturnValueOnce(false);
+    await app.inject({method:'POST',url:'/api/scheduled-tasks/due0/run',headers:{cookie}});
+    expect(getDb().prepare('SELECT enabled,last_status,consecutive_failures FROM scheduled_tasks').get()).toEqual({enabled:1,last_status:'unknown',consecutive_failures:0});
+    expect(manager.writeToSession).toHaveBeenCalledTimes(2);
+    manager.writeToSession.mockReturnValueOnce(false);
+    await app.inject({method:'POST',url:'/api/scheduled-tasks/due0/run',headers:{cookie}});
+    expect(getDb().prepare('SELECT consecutive_failures FROM scheduled_tasks').get()).toEqual({consecutive_failures:1});
+  });
+
+  it('retains the new terminal for inspection after an uncertain Enter',async()=>{
+    dueTasks();
+    getDb().exec("UPDATE scheduled_tasks SET target_type='new',target_session_id=NULL,new_mode='terminal'");
+    manager.createSession.mockReturnValue({id:'target'});
+    manager.writeToSession.mockReturnValueOnce(true).mockReturnValueOnce(false);
+    await app.inject({method:'POST',url:'/api/scheduled-tasks/due0/run',headers:{cookie}});
+    expect(getDb().prepare('SELECT status,session_id FROM scheduled_task_runs').get()).toEqual({status:'unknown',session_id:'target'});
+    expect(getDb().prepare('SELECT status FROM sessions').get()).toEqual({status:'running'});
+    expect(manager.writeToSession).toHaveBeenCalledTimes(2);
+  });
+
+  it('separates interruption before dispatch from possible side effects',()=>{
+    dueTasks(2);
+    getDb().exec(`UPDATE scheduled_tasks SET enabled=0;
+      INSERT INTO scheduled_task_runs(id,task_id,trigger,scheduled_for,status,discovered_at,dispatch_started_at)
+      VALUES('a','due0','scheduled','now','running','now',NULL),('b','due1','scheduled','now','running','now','now')`);
+    const stop=startScheduledTaskScheduler();
+    try {
+      expect(getDb().prepare('SELECT status FROM scheduled_task_runs ORDER BY id').all()).toEqual([{status:'skipped'},{status:'unknown'}]);
+      expect(manager.writeToSession).not.toHaveBeenCalled();
+    } finally {stop();}
+  });
+
+  it('rolls back the scheduled claim if its run cannot be recorded',async()=>{
+    const now=dueTasks();
+    getDb().exec("CREATE TRIGGER refuse BEFORE INSERT ON scheduled_task_runs BEGIN SELECT RAISE(ABORT,'test abort'); END");
+    await tickScheduledTasks(now).catch(()=>{});
+    expect(getDb().prepare('SELECT next_run_at FROM scheduled_tasks').get()).toEqual({next_run_at:new Date(now).toISOString()});
+    expect(manager.writeToSession).not.toHaveBeenCalled();
+  });
+
+  it.each([80,81,200])('drains %d simultaneous due decisions in bounded groups',async count=>{
+    vi.spyOn(Date,'now').mockReturnValue(Date.parse('2099-10-01T10:00Z'));
+    dueTasks(count);
+    getDb().prepare("UPDATE scheduled_tasks SET timezone='UTC',start_conditions=?,condition_unmet_policy='skip'").run(JSON.stringify({operator:'and',conditions:[{type:'time_range',value:{start:'02:00',end:'03:00'}}]}));
+    await tickScheduledTasks(Date.now());
+    expect(getDb().prepare("SELECT count(*) n FROM scheduled_task_runs WHERE status='skipped'").get()).toEqual({n:count});
+    expect(manager.writeToSession).not.toHaveBeenCalled();
+  });
+
+  it('resumes a burst as slots free up without waiting for another 15-second poll', async () => {
+    dueTasks(81);
+    vi.useFakeTimers();
+    const stop = startScheduledTaskScheduler();
+    try {
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(getDb().prepare("SELECT status, count(*) n FROM scheduled_task_runs GROUP BY status").all())
+        .toEqual([{status:'success',n:81}]);
+      expect(manager.writeToSession).toHaveBeenCalledTimes(162);
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it('guards the original input and receipt while dispatching',async()=>{
+    dueTasks();
+    const url='/api/scheduled-tasks/due0';
+    await app.inject({method:'POST',url:url+'/run?background=true',headers:{cookie}});
+    const responses=await Promise.all([app.inject({method:'PATCH',url,headers:{cookie},payload:{prompt:'changed'}}),app.inject({method:'DELETE',url,headers:{cookie}})]);
+    await vi.waitFor(()=>expect(scheduleBusy('due0')).toBe(false));
+    expect(responses.map(r=>r.statusCode)).toEqual([409,409]);
+  });
+
+  it('counts final failures separately from accepted queue entries',async()=>{
+    dueTasks();
+    const change=await app.inject({method:'PATCH',url:'/api/scheduled-tasks/due0',headers:{cookie},payload:{daily_stop_conditions:{operator:'or',conditions:[{type:'execution_failures_today',value:1}]}}});
+    expect(change.statusCode).toBe(200);
+    getDb().prepare("INSERT INTO scheduled_task_runs(id,task_id,trigger,scheduled_for,status,execution) VALUES ('past','due0','scheduled','now','queued',?)").run(JSON.stringify({state:'failed'}));
+    await tickScheduledTasks();
+    expect((getDb().prepare('SELECT daily_paused_until FROM scheduled_tasks').get() as any).daily_paused_until).toBeTruthy();
+  });
+
   it('claims a due occurrence once and advances its next run before executing', async () => {
     getDb().prepare(`
       INSERT INTO sessions (id, project_id, task, status, mode, cli_type, created_by_user_id)

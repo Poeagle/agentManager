@@ -20,6 +20,7 @@ type Draft = {
   preference?: KnowledgeEntry['preference'];
   signal?: 'explicit' | 'clear';
   operation: 'write' | 'restore';
+  restoreRevision?: number;
   id: string; kind: KnowledgeKind; base: number; title: string; description: string; keywords: string;
   content: string; reason: string; requestId: string; promotion?: KnowledgeEntry;
 };
@@ -81,6 +82,11 @@ export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
     .map(item => ({ ...item, projectId: project.id, projectName: project.name })));
   const detail = useQuery({ queryKey: [...key, 'item', kind, selection && knowledgeEntryKey(selection)], enabled: !!selection && !draft, retry: selection?.owner_id ? false : undefined,
     queryFn: () => knowledgeApi.read(scope, projectId, kind, selection!.id, selection!.owner_id) });
+  const preview = useQuery({
+    queryKey: [...key, 'history', kind, draft?.id, draft?.restoreRevision],
+    enabled: !!draft?.restoreRevision && canWrite, retry: false,
+    queryFn: () => knowledgeApi.read(scope, projectId, kind, draft!.id, undefined, draft!.restoreRevision),
+  });
   const legacy = useQuery({ queryKey: [...key, 'draft', legacyDraftId], enabled: !!legacyDraftId && canRecover,
     queryFn: () => knowledgeApi.legacyDraft(scope, projectId, legacyDraftId!) });
   const refresh = () => client.invalidateQueries({ queryKey: prefix });
@@ -93,7 +99,7 @@ export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
         ? { ...base, operation: 'write', title: value.title, description: value.description, content: value.content,
             ...(value.signal && {preference_signal:value.signal}),
             keywords: value.keywords.split(/[,，]/).map(word => word.trim()).filter(Boolean) }
-        : { ...base, operation: 'restore', revision: value.base };
+        : { ...base, operation: 'restore', revision: value.restoreRevision ?? value.base };
       return value.promotion
         ? knowledgeApi.promote(projectId, value.promotion, change)
         : knowledgeApi.write(scope, projectId, change);
@@ -143,8 +149,14 @@ export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
     const reads = entry && <p className={'mb-2 text-xs tabular-nums ' + muted}>Agent 读取 {entry.agent_read_count ?? 0} 次
       {entry.preference && <span> · 偏好状态 {preferenceLabels[entry.preference.status]} · 支持 {entry.preference.support} 次 · 冲突 {entry.preference.conflicts} 次 · 最近依据 {formatDisplayTimestamp(entry.preference.last_evidence_at)}</span>}
     </p>;
-    const actions = entry && (canPurge || canGrant || (canWrite && entry.archived) || (access?.can_promote && !entry.archived)) &&
+    const versions = canWrite && !selection?.owner_id && !entry?.archived
+      ? detail.data?.history?.filter(v => v.revision !== entry?.revision) ?? [] : [];
+    const actions = entry && (versions.length > 0 || canPurge || canGrant || (canWrite && entry.archived) || (access?.can_promote && !entry.archived)) &&
       <div className="mb-3 flex flex-wrap items-center gap-2 border-b border-[var(--border)] pb-2.5">
+        {versions.map(v => <button key={v.revision} type="button" className={buttonClass}
+          title={formatDisplayTimestamp(v.published_at)} onClick={() => start({
+            ...makeDraft(kind, entry), operation: 'restore', restoreRevision: v.revision,
+          })}>查看并恢复 v{v.revision}</button>)}
         {canGrant && <button type="button" className={buttonClass} aria-haspopup="dialog" onClick={() => setManagingAccess(true)}>按人授权</button>}
         {canWrite && entry.archived && <button type="button" className={buttonClass}
           onClick={() => start({ ...makeDraft(kind, entry), operation: 'restore' })}>恢复条目</button>}
@@ -179,7 +191,14 @@ export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
               {writableProjects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
             </select>
           </label>}
-          <KnowledgeDraft personal={privateOnly} draft={editor} onChange={setDraft} disabled={submit.isPending || !canWrite}
+          {editor.restoreRevision && <section className="mb-3 text-xs">
+            <p>将 v{editor.restoreRevision} 的内容保存为新版本，当前为 v{editor.base}。</p>
+            {preview.error ? <p role="alert">{preview.error.message}</p> : preview.data
+              ? <><h4>{preview.data.item.title}</h4><KnowledgeText content={preview.data.content} /></>
+              : <p role="status">正在读取历史版本…</p>}
+          </section>}
+          <KnowledgeDraft personal={privateOnly} draft={editor} onChange={setDraft}
+            disabled={submit.isPending || !canWrite} previewUnavailable={!!editor.restoreRevision && (!preview.data || !!preview.error)}
           onSubmit={event => { event.preventDefault(); submit.mutate(editor); }} onCancel={() => { setDraft(undefined); setEditRequestId(undefined); submit.reset(); if (!selection) resetSelection(); }} /></>
           : legacy.data ? <div>
             <p className="my-2 conversation-text">{legacy.data.draft.reason}</p>
@@ -307,7 +326,8 @@ function KnowledgeText({ content }: { content: string | null }) {
   </div>;
 }
 
-function KnowledgeDraft({ draft, onChange, onSubmit, onCancel, disabled, personal }: {
+function KnowledgeDraft({ draft, onChange, onSubmit, onCancel, disabled, personal, previewUnavailable }: {
+  previewUnavailable?: boolean;
   personal: boolean;
   draft: Draft; onChange: (value: Draft) => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onCancel: () => void; disabled: boolean;
@@ -342,7 +362,7 @@ function KnowledgeDraft({ draft, onChange, onSubmit, onCancel, disabled, persona
         onChange={event => onChange({ ...draft, reason: event.target.value })} />
     </label>
     <div className="flex flex-wrap gap-2">
-      <button className={buttonClass} type="submit" disabled={disabled}>
+      <button className={buttonClass} type="submit" disabled={disabled || previewUnavailable}>
         {draft.promotion ? '保存到平台' : draft.operation === 'restore' ? '确认恢复' : '保存'}
       </button>
       <button className={buttonClass} type="button" onClick={onCancel} disabled={disabled}>取消</button>

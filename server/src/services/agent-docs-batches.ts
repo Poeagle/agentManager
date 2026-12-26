@@ -44,10 +44,34 @@ export function initAgentDocsBatches() {
       if (!(db.pragma(`table_info(${table})`) as Array<{ name: string }>).some(item => item.name === column))
         db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
     };
+    // A pending operation from a previous process is no longer dispatching.
+    // Recover durable per-target receipts, never repeat an uncertain submission.
+    const interrupted=db.prepare("SELECT tab_id,request_id,result FROM agent_docs_operations WHERE state='pending'").all() as
+      {tab_id:string;request_id:string;result:string|null}[];
+    const reconcile=db.prepare("UPDATE agent_docs_operations SET state='settled',result=? WHERE tab_id=? AND request_id=?");
+    const receipts=db.prepare("SELECT target_tab_id tab_id,id message_id,status FROM agent_docs_handoffs WHERE source_tab_id=? AND request_id=?");
+    for(const op of interrupted){
+      const partial=op.result ? JSON.parse(op.result) ?? {} : {};
+      const sent=receipts.all(op.tab_id,op.request_id) as Delivery[];
+      if(Array.isArray(partial.results)){
+        partial.results=partial.results.map((r:Delivery)=>sent.find(s=>s.tab_id===r.tab_id)??{
+          ...r,...(!r.status || r.status==='pending'?{status:'unknown'}:{})
+        });
+      }
+      else if(partial.tab_id && sent.length===1 && sent[0].tab_id===partial.tab_id){
+        partial.initial_message_id=sent[0].message_id;
+        partial.initial_message_status=sent[0].status;
+      } else if(sent.length)partial.results=sent;
+      reconcile.run(JSON.stringify({...partial,status:'unknown',interrupted:true,error:'服务重启，请核对各项目回执，未自动重发'}),op.tab_id,op.request_id);
+    }
     add('agent_docs_operations', 'batch_id', 'TEXT');
     add('agent_docs_operations', 'batch_size', 'INTEGER');
     add('agent_docs_handoffs', 'batch_id', 'TEXT');
+    add('agent_docs_handoffs', 'reviewed_at', 'TEXT');
+    add('agent_docs_handoffs', 'reviewed_by', 'TEXT');
+    db.exec("UPDATE agent_docs_handoffs SET content='',source_label='' WHERE created_at<datetime('now','-7 days') AND (content<>'' OR source_label<>'')");
     db.exec(`
+      CREATE INDEX IF NOT EXISTS agent_docs_sender_request ON agent_docs_handoffs(source_tab_id,request_id);
       CREATE INDEX IF NOT EXISTS agent_docs_operation_batch ON agent_docs_operations(batch_id);
       CREATE INDEX IF NOT EXISTS agent_docs_handoff_batch ON agent_docs_handoffs(batch_id,source_tab_id,request_id);
       UPDATE agent_docs_batches SET wake_status='unknown' WHERE wake_status='submitting';

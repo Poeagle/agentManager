@@ -5,7 +5,7 @@ export type TaskCondition =
   | { type: 'time_range'; value: { start: string; end: string } }
   | { type: 'weekday'; value: 'workday' | 'weekend' }
   | { type: 'target_idle'; value: boolean }
-  | { type: 'quota_below' | 'successes_today' | 'failures_today'; value: number };
+  | { type: 'quota_below' | 'successes_today' | 'failures_today' | 'completed_today' | 'execution_failures_today'; value: number };
 
 export interface TaskConditionGroup {
   operator: 'and' | 'or';
@@ -19,6 +19,8 @@ export interface ConditionContext {
   quotaRemaining: number | null;
   successesToday: number;
   failuresToday: number;
+  completedToday?: number;
+  executionFailuresToday?: number;
 }
 
 export const taskConditionLimits = { depth: 4, perGroup: 20, total: 50, quota: 100, dailyRuns: 1_000_000 } as const;
@@ -52,7 +54,7 @@ export function validateTaskConditions(raw: unknown, timezone: string, phase: 's
       } else if (condition.type === 'target_idle') {
         if (!existingTarget) throw new Error('agent 空闲条件仅适用于现有 agent');
         if (typeof condition.value !== 'boolean') throw new Error('空闲条件无效');
-      } else if (['quota_below', 'successes_today', 'failures_today'].includes(condition.type)) {
+      } else if (['quota_below', 'successes_today', 'failures_today', 'completed_today', 'execution_failures_today'].includes(condition.type)) {
         if (phase === 'start') throw new Error('该条件仅适用于每天停止条件');
         const max = condition.type === 'quota_below' ? taskConditionLimits.quota : taskConditionLimits.dailyRuns;
         if (!Number.isInteger(condition.value) || (condition.value as number) < 1 || (condition.value as number) > max) throw new Error(`条件值必须为 1–${max} 的整数`);
@@ -79,6 +81,8 @@ export function localDateKey(now: number, timezone: string): string {
 function matches(condition: TaskCondition, context: ConditionContext): boolean | null {
   if (condition.type === 'target_idle') return context.targetIdle == null ? null : context.targetIdle === condition.value;
   if (condition.type === 'quota_below') return context.quotaRemaining == null ? null : context.quotaRemaining < condition.value;
+  if (condition.type === 'completed_today') return (context.completedToday ?? 0) >= condition.value;
+  if (condition.type === 'execution_failures_today') return (context.executionFailuresToday ?? 0) >= condition.value;
   if (condition.type === 'successes_today') return context.successesToday >= condition.value;
   if (condition.type === 'failures_today') return context.failuresToday >= condition.value;
   if (condition.type === 'time_range') {

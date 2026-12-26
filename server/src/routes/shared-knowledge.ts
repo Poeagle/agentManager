@@ -8,7 +8,7 @@ import { knowledgeTitleKey, getKnowledge, getLegacyKnowledgeDraft, KnowledgeErro
   listTabKnowledgeChanges, withTabKnowledgeChange, readTabKnowledgeChange, saveLegacyKnowledgeDraft, searchTabKnowledge, writeKnowledge,
   changeManagedPersonalKnowledgeGrant, claimPrivateKnowledgeTab, deferMemoryMaintenance, isPrivateKnowledge, isProjectKnowledge, readableKnowledgeScope, resolveKnowledgeScope, permanentlyDeleteMemory, type KnowledgeChange, type KnowledgeScopeName } from '../services/shared-knowledge.js';
 import { requirePermission, userHasPermission } from '../services/rbac.js';
-import { readTabConversationMemory } from '../services/tab-conversation-memory.js';
+import { archivedRequestId } from '../services/tab-conversation-memory.js';
 import { broadcastEphemeral } from '../services/event-store.js';
 import { agentDocsTabAccessible } from '../services/agent-docs.js';
 import { getSession, type Session } from '../services/session-manager.js';
@@ -367,7 +367,8 @@ export function registerAgentKnowledgeRoutes(app: FastifyInstance, scopeFor: (re
     if (scope === 'platform' && !userHasPermission(userId, 'settings', 'write')) throw new KnowledgeError(403, '缺少平台共享知识写权限');
     const parsed = parse(agentChange, req.body);
     const messageId = 'message_id' in parsed ? parsed.message_id : undefined;
-    if (messageId && (!source || !await readTabConversationMemory(source.id, messageId, 0))) throw new KnowledgeError(400, '找不到本 agent 的归档消息');
+    const requestMessage=messageId && source ? await archivedRequestId(source.id,messageId) : null;
+    if (messageId && requestMessage===null) throw new KnowledgeError(400, '找不到本 agent 的归档消息');
     if (isPrivateKnowledge(scope) && (privateKnowledgeAllowed === false || source && !claimPrivateKnowledgeTab(source.id, userId))) {
       throw new KnowledgeError(403, '当前会话无法使用个人知识');
     }
@@ -379,7 +380,7 @@ export function registerAgentKnowledgeRoutes(app: FastifyInstance, scopeFor: (re
     if (parsed.operation === 'defer') return { threshold_change: await deferMemoryMaintenance(target, userId, parsed) };
     const { message_id, ...input } = parsed;
     const { memory_maintenance, ...item } = await writeKnowledge(target, input satisfies KnowledgeChange, {
-      user_id: userId, project_id: projectId ?? undefined, tab_id: source?.id, ...(message_id ? { message_id } : {}),
+      user_id: userId, project_id: projectId ?? undefined, tab_id: source?.id, ...(message_id ? { message_id,...(requestMessage && {request_message_id:requestMessage}) } : {}),
     }, source?.created_at, true);
     if (source) broadcastEphemeral({ type: 'knowledge.changed', session_id: source.id, project_id: projectId ?? undefined, data: { user_id: userId } });
     return { item, ...(memory_maintenance && { memory_maintenance: { scope, ...memory_maintenance } }) };

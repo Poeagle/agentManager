@@ -5,7 +5,7 @@ import {sessionAgentContext} from './agents/session.js';
 import type {AgentMessage,AgentRuntime} from './agents/types.js';
 import type {AgentStreamFrame} from './agents/events.js';
 import type {ConversationRetry} from './conversation-retry.js';
-import {supersededAnswerId} from './conversation-reader.js';
+import {readConversation,supersededAnswerId} from './conversation-reader.js';
 import {observeConversationFile} from './conversation-file-stream.js';
 import {nameCompletedConversation} from './conversation-title.js';
 import {activityResultPreview} from './conversation-activity.js';
@@ -37,7 +37,7 @@ export class NotificationObserver {
   private titleJobs=new Map<string,Promise<void>>();
   private titleAbort=new AbortController();
   private timer:ReturnType<typeof setTimeout>|undefined;
-  constructor(private onError:(error:unknown)=>void, private relayChild:(session:NotificationSession,notice:NotificationInput)=>Promise<void>) {
+  constructor(private onError:(error:unknown)=>void, private relayChild:(session:NotificationSession,notice:NotificationInput)=>Promise<void>, private capacity=MAX_WATCHES) {
     const row=getDb().prepare("SELECT value FROM settings WHERE key='notification-center-since'").get() as {value:string}|undefined;
     this.since=Number(row?.value)||Date.now();
     getDb().prepare("INSERT OR IGNORE INTO settings(key,value) VALUES('notification-center-since',?)").run(String(this.since));
@@ -66,15 +66,34 @@ export class NotificationObserver {
         if(entry&&session)this.runtime(session,JSON.parse(event.data||'{}').runtime,entry);
       }catch(error){this.onError(error);}
     });
-    const rows=getDb().prepare(`SELECT id FROM sessions WHERE created_by_user_id IS NOT NULL AND status IN ('pending','launching','running','detached','released') ORDER BY updated_at DESC LIMIT ?`).all(MAX_WATCHES) as {id:string}[];
+    const rows=getDb().prepare(`SELECT s.id FROM sessions s WHERE created_by_user_id IS NOT NULL AND status IN ('pending','launching','running','detached','released')
+      ORDER BY EXISTS(SELECT 1 FROM conversation_input_sources i JOIN scheduled_task_runs r ON r.id=i.schedule_run_id
+        WHERE i.session_id=s.id AND json_extract(r.execution,'$.state') IN ('unconfirmed','running','retrying')) DESC,
+      updated_at DESC LIMIT ?`).all(this.capacity*2) as {id:string}[];
     for(const row of rows)this.pending.add(row.id);
     this.flush();
+  }
+  private readonly waiting=new Set<string>();
+  private refill(){
+    if(this.stopped || this.watches.size>=this.capacity)return;
+    for(const id of this.waiting){
+      this.waiting.delete(id);
+      this.pending.add(id);
+      if(this.pending.size>=8)break;
+    }
+    if(this.pending.size&&!this.timer)this.timer=setTimeout(()=>this.flush(),30);
+  }
+  private unconfirmed(id:string){
+    return !!getDb().prepare(`SELECT 1 FROM conversation_input_sources i JOIN scheduled_task_runs r ON r.id=i.schedule_run_id
+      WHERE i.session_id=? AND i.kind='scheduled' AND json_extract(r.execution,'$.client_id')=i.client_id
+      AND json_extract(r.execution,'$.state') IN ('unconfirmed','running','retrying') LIMIT 1`).get(id);
   }
   private flush() {
     this.timer=undefined;if(this.stopped)return;
     const ids=[...this.pending].slice(0,8);
     for(const id of ids){this.pending.delete(id);try{this.watch(id);}catch(error){this.onError(error);}}
-    if(this.pending.size)this.timer=setTimeout(()=>this.flush(),30);
+    this.refill();
+    if(this.pending.size&&!this.timer)this.timer=setTimeout(()=>this.flush(),30);
     if(Date.now()-this.pruneAt>60000){this.pruneAt=Date.now();pruneNotifications();}
   }
   private current(id:string,native:string) {
@@ -89,12 +108,23 @@ export class NotificationObserver {
       if(ACTIVE.has(session.status)){clearTimeout(old.endTimer);old.endTimer=undefined;return;}
       // Give the existing incremental reader time to receive a final append
       // accompanying process exit; this does not create another connection.
-      if(!old.endTimer)old.endTimer=setTimeout(()=>{old.stop();if(this.watches.get(id)===old)this.watches.delete(id);},1000);
+      if(!old.endTimer)old.endTimer=setTimeout(()=>{old.stop();if(this.watches.get(id)===old)this.watches.delete(id);this.refill();},1000);
       return;
     }
     old?.stop();this.watches.delete(id);
     if(!session||!native||!ACTIVE.has(session.status)||!session.created_by_user_id||!canReadNotifications(session,session.created_by_user_id))return;
-    if(this.watches.size>=MAX_WATCHES)return;
+    if(this.watches.size>=this.capacity){
+      const victim=this.unconfirmed(id) && [...this.watches].find(([key,w])=>!w.running && !w.archiving &&
+        !w.questions.size && !w.interactions.size && !this.unconfirmed(key));
+      if(!victim){
+        if(this.waiting.size<this.capacity)this.waiting.add(id);
+        return;
+      }
+      victim[1].stop();
+      this.watches.delete(victim[0]);
+      if(this.waiting.size<this.capacity)this.waiting.add(victim[0]);
+    }
+    this.waiting.delete(id);
     // A changed native identity makes old pending actions historical.
     const changed=getDb().prepare("UPDATE notifications SET state='resolved',updated_at=? WHERE session_id=? AND native_id!=? AND state!='info' AND state!='resolved'").run(new Date().toISOString(),id,native);
     if(changed.changes)notificationChanged(session.created_by_user_id);
@@ -130,6 +160,27 @@ export class NotificationObserver {
       }));
     }catch(error){this.onError(error);}
     entry.stop=()=>{clearTimeout(entry.endTimer);for(const stop of stops)stop();};
+    if(this.unconfirmed(id)){
+      // Recover only journal-linked inputs. Do not replay the native submission.
+      const check=(async()=>{
+        const binding={...session,cli_type:session.cli_type??null,codex_session_id:session.codex_session_id??null,claude_session_id:session.claude_session_id??null,project_path:context.projectPath??null};
+        const rows:AgentMessage[]=[];
+        let before:string|undefined;
+        let generation:string|null|undefined;
+        for(let page=0;page<4;page++){
+          const result=await readConversation(binding,{before,limit:80});
+          if(!this.current(id,native)||this.watches.get(id)!==entry||!result.available||result.reset||
+             (page && generation!==result.generation))return;
+          generation=result.generation;
+          rows.unshift(...result.messages);
+          if(!result.has_more || !result.messages.length)break;
+          before=result.messages[0].id;
+        }
+        entry.schedule.observe(id,native,linkConversationInputs(id,native,rows),true);
+      })().catch(this.onError);
+      this.archives.add(check);
+      void check.finally(()=>this.archives.delete(check));
+    }
   }
   private archive(session:NotificationSession,entry:Watch,signal:string) {
     if(entry.archiveSignals.has(signal)||entry.archivePending.has(signal)||!ACTIVE.has(session.status))return;
@@ -356,13 +407,13 @@ export class NotificationObserver {
     if(previous&&previous.state!=='resolved')updateNotificationState(session,'error',job.root_turn_id,this.retryState(job));
   }
   async stop() {
-    this.stopped=true;this.unsubscribe();clearTimeout(this.timer);this.pending.clear();
+    this.stopped=true;this.unsubscribe();clearTimeout(this.timer);this.pending.clear();this.waiting.clear();
     for(const watch of this.watches.values())watch.stop();this.watches.clear();
     this.titleAbort.abort();
     await Promise.all([...this.relays,...this.archives,...this.titleJobs.values()]);
   }
   limited(userId:string) {
-    if(this.watches.size<MAX_WATCHES)return 0;
+    if(this.watches.size<this.capacity)return 0;
     const rows=getDb().prepare("SELECT id FROM sessions WHERE created_by_user_id=? AND COALESCE(native_session_id,codex_session_id,claude_session_id) IS NOT NULL AND status IN ('pending','launching','running','detached','released')").all(userId) as {id:string}[];
     return rows.filter(row=>!this.watches.has(row.id)).length;
   }

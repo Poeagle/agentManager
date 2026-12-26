@@ -2,7 +2,7 @@ import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {randomUUID} from 'node:crypto';
 import {createTestDatabase} from './helpers/database.js';
 import {createUser} from '../src/auth.js';
-import {commitDream,changeManagedPersonalKnowledgeGrant,getKnowledge,permanentlyDeleteMemory,writeKnowledge} from '../src/services/shared-knowledge.js';
+import {searchTabKnowledge,commitDream,changeManagedPersonalKnowledgeGrant,getKnowledge,permanentlyDeleteMemory,writeKnowledge} from '../src/services/shared-knowledge.js';
 import {changeDream,scheduledDream,readDream,startDreamScheduler} from '../src/services/knowledge-dreams.js';
 import * as model from '../src/services/platform-ai/model.js';
 import type {DreamCommand} from '../src/shared/knowledge-dreams.js';
@@ -260,4 +260,41 @@ it('preserves conflicting and differently scoped work memories even with overlap
   await save('third','禁止先导出。\n\n保存结果。',title);
   await save('fourth','先导出。\n\n保存结果。','生产环境限制');
   expect((await run()).proposals).toEqual([]);
+});
+
+it('keeps unrelated undo entries after one memory is purged',async()=>{
+  await save('one','first\n\nfirst'); await save('two','second\n\nsecond');
+  const batch=await run();
+  await permanentlyDeleteMemory(scope,{item_id:'one',base_revision:2,request_id:'erase',reason:'fixture'},scope.userId);
+  expect(JSON.stringify(await read())).not.toContain('first');
+  await act({action:'undo',run:batch.id});
+  expect((await get('two'))?.content.trim()).toBe('second\n\nsecond');
+});
+
+it.each(['memory','skill'] as const)('recovers the last edited %s with a new revision',async kind=>{
+  const change={kind,item_id:'edited',title:'Title',description:'Fixture',keywords:[],startup:false,reason:'test'};
+  const source={user_id:scope.userId};
+  for(const [i,content] of ['first','second'].entries())await writeKnowledge(scope,{...change,operation:'write',base_revision:i,request_id:randomUUID(),content},source);
+  expect((await getKnowledge(scope,kind,'edited',{history:true,revision:1}))?.content).toContain('first');
+  expect(await getKnowledge(scope,kind,'edited',{revision:1})).toBeNull();
+  await writeKnowledge(scope,{...change,operation:'restore',request_id:randomUUID(),base_revision:2,revision:1},source);
+  expect((await getKnowledge(scope,kind,'edited'))?.content).toContain('first');
+  expect((await getKnowledge(scope,kind,'edited'))?.item.revision).toBe(3);
+});
+
+it('does not promote two messages from one assignment to a verified workflow',async()=>{
+  for(const [i,message_id] of ['input','answer'].entries())await writeKnowledge(scope,{
+    kind:'memory',operation:'write',request_id:randomUUID(),item_id:'deploy',reason:'实例 '+i+' 验收通过',base_revision:i,startup:false,
+    content:workflow,title:'多环境配置发布',description:'批量发布配置',keywords:[],
+  },{user_id:scope.userId,tab_id:'same',message_id},'2026-01-01');
+  expect((await run()).proposals).toEqual([]);
+});
+
+it('discovers a new memory by body alone without exposing content or an old revision',async()=>{
+  await save('terms','lookup-needle');
+  const search=()=>searchTabKnowledge(undefined,{kind:'memory',scope:'private-platform',limit:5,q:'lookup-needle'},scope.userId);
+  expect((await search()).items).toMatchObject([{id:'terms'}]);
+  expect((await search()).items[0]).not.toHaveProperty('content');
+  await save('terms','replaced','terms',1);
+  expect((await search()).items).toEqual([]);
 });

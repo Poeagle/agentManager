@@ -1,6 +1,6 @@
 # 核对定时运行结果
 
-列表的 `latest_run` 是最近一次触发的摘要。用 `scheduled_tasks.runs` 传 `task_id`，指定 `run_id` 可读单次详情。先核对计划时间、触发方式和运行 ID。手动请求回执用 `operation` 查原 `request_id`，避免创建重复运行。
+列表的 `latest_run` 是最近一次触发的摘要。用 `scheduled_tasks.runs` 传 `task_id`，指定 `run_id` 可读单次详情。每页最多 50 条，取 next_before 作为下页 before，单次详情省略 before。备用命令 scheduled-task-runs 支持 --before。先核对计划时间、触发方式和运行 ID。手动请求回执用 `operation` 查原 `request_id`，避免创建重复运行。
 
 - 提示词的 `status:success` 或 `queued` 只证明发送或排队，均计入成功派发。查看 `execution.state`、`input_id`、`turn_id`、`message_id`。只有 completed 有对应最终答复，failed 表示后续出错。平台 AI 关联的观察结果另见 `observation`。未关联时按下文核对。
 - 程序看实际退出状态和 `business_level`。退出码 0 仍可能有业务预警。`deliveries` 按渠道发送队列返回状态，pending 尚未发送，sent 仅表示渠道发送成功。空数组不能证明送达。站内通知另见[程序结果已读](api.md#程序结果已读)。

@@ -45,7 +45,9 @@ def parse_args():
         tasks = commands.add_parser(command)
         tasks.add_argument("task_id")
         if command == "scheduled-task-runs":
-            tasks.add_argument("--run-id")
+            choice = tasks.add_mutually_exclusive_group()
+            choice.add_argument("--run-id")
+            choice.add_argument("--before")
     schedule_help = (
         "Read a create (prompt or program), update or run JSON request from stdin. "
         "Omit target to use the sender. Set program.execution_project_id for Channels programs. "
@@ -107,8 +109,8 @@ def parse_args():
     read_knowledge.add_argument("item_id")
     read_knowledge.add_argument("--project-id", help="Read an accessible project")
     read_knowledge.add_argument("--owner-id", metavar="VALUE", help="Use --owner-id=VALUE for IDs beginning with a hyphen. Owner ID of an item granted to you")
-    read_knowledge.add_argument("--history", action="store_true", help="Include current metadata and any retained pre-merge memory revision")
-    read_knowledge.add_argument("--revision", type=int, help="Current change number or retained pre-merge memory revision with --history")
+    read_knowledge.add_argument("--history", action="store_true", help="Include current metadata and any retained edit or pre-merge memory revision")
+    read_knowledge.add_argument("--revision", type=int, help="Current change number or retained edit or pre-merge memory revision with --history")
     write = commands.add_parser("write-knowledge", help="Write, observe, archive, restore, merge, purge or defer from JSON stdin. Private memory writes accept preference_signal (support, conflict, explicit, clear)")
     write.add_argument("--scope", choices=["project", "platform", "private-project", "private-platform"], default="project")
     for command in ("list-knowledge-access", "set-knowledge-access"):
@@ -227,6 +229,8 @@ def make_request(args):
             route += "/runs"
             if args.run_id:
                 query = {"run_id": args.run_id}
+            elif args.before:
+                query = {"before": args.before}
     elif command == "read-tab-memory":
         route = "/memory"
         filters = {"q": args.query, "regex": args.regex, "from": args.from_date, "to": args.to_date,

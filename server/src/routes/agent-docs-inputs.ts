@@ -115,7 +115,7 @@ const conditionLeaf = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('weekday'), value: z.enum(['workday', 'weekend']) }),
   z.strictObject({ type: z.literal('target_idle'), value: z.boolean() }),
   z.strictObject({ type: z.literal('quota_below'), value: z.number().int().min(1).max(taskConditionLimits.quota) }),
-  z.strictObject({ type: z.enum(['successes_today', 'failures_today']), value: z.number().int().min(1).max(taskConditionLimits.dailyRuns) }),
+  z.strictObject({ type: z.enum(['successes_today', 'failures_today', 'completed_today', 'execution_failures_today']), value: z.number().int().min(1).max(taskConditionLimits.dailyRuns) }),
 ]);
 function scheduledConditionGroup(depth: number): z.ZodType<TaskConditionGroup> {
   const node = depth < taskConditionLimits.depth ? z.union([conditionLeaf, scheduledConditionGroup(depth + 1)]) : conditionLeaf;

@@ -50,3 +50,9 @@ python3 scripts/platform_api.py operation -- "$request_id"
 `write-scheduled-task` 复用 MCP 的 create、update 或 run 参数。核对 result.status 和运行 ID。
 
 [定时任务渠道通知与接收范围](notices.md)
+
+## 计数和派发冲突
+
+提示词的 `successes_today` 包含已排队，`failures_today` 只计派发失败。按任务时区的运行开始日统计回答完成或执行失败，用 `daily_stop_conditions` 中的 `completed_today` 或 `execution_failures_today`。例如 `{"operator":"or","conditions":[{"type":"execution_failures_today","value":2}]}`。程序继续按退出状态计数。
+
+提示词正在派发时修改、暂停或删除返回 409，结束后重新读取再决定。运行状态 `unknown` 时先查终端或原回执，避免重复提交。

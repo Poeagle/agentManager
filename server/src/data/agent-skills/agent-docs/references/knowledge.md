@@ -16,9 +16,9 @@ Python 备用使用 `write-knowledge --scope <scope>`。合并 JSON 的 `operati
 
 ## 恢复合并前的记忆
 
-平台为每个保留条目保存最近一次合并前的正文和元数据。具备写权限时用 `memory.read` 加 `history: true` 查询，`history` 首项为当前版本，第二项为可恢复版本。升级前的合并可能只有当前版本。用 `history: true` 和第二项的 `revision` 读回旧正文。Python 备用为 `read-knowledge project memory rule --history --revision 2`。
+每个条目最多保留三次普通编辑前的加密正文，每个目录共用 4 MiB 预算。记忆另保留最近一次合并前的版本。已归档的条目先恢复归档，再查看其他编辑记录。具备写权限时用 `memory.read` 加 `history: true` 查询，`history` 首项为当前版本，其余项为可恢复版本。升级前的合并可能只有当前版本。用 `history: true` 和选定旧版本的 `revision` 读回旧正文。Python 备用为 `read-knowledge project memory rule --history --revision 2`。
 
-确认恢复时用 `memory.restore` 提交当前 `base_revision` 和旧 `revision`，例如 `{"action":"restore","scope":"project","item_id":"rule","base_revision":3,"revision":2,"request_id":"restore-rule-2","reason":"恢复合并遗漏的验收条件"}`。回执给出新版本读回核对正文。来源条目按各自的归档版本分别恢复。个人记忆新增授权对象时先核对授权再恢复。永久删除记忆会清除保留副本。
+已发布 Skill 同样支持 `skill.read` 加 `history: true` 和 `skill.restore`。确认恢复记忆时用 `memory.restore` 提交当前 `base_revision` 和旧 `revision`，例如 `{"action":"restore","scope":"project","item_id":"rule","base_revision":3,"revision":2,"request_id":"restore-rule-2","reason":"恢复合并遗漏的验收条件"}`。回执给出新版本读回核对正文。来源条目按各自的归档版本分别恢复。个人记忆新增授权对象时先核对授权再恢复。永久删除记忆会清除保留副本。
 
 ## 判断记忆是否值得写成 Skill
 

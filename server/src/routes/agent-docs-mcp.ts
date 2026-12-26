@@ -109,7 +109,7 @@ const actionContracts = {
   scheduled_tasks: {
     list: actionFields([], ['project_id', ...Object.keys(listFields)]),
     read: actionFields(['task_id']),
-    runs: actionFields(['task_id'], ['run_id']),
+    runs: actionFields(['task_id'], ['run_id','before']),
     create: actionFields(['request_id', 'task']),
     update: actionFields(['request_id', 'task_id', 'task']),
     run: actionFields(['request_id', 'task_id']),
@@ -139,8 +139,8 @@ const metadata = {
   limit: knowledgePageSize.optional().describe('Search results to return. Defaults to 5.'),
   offset: z.number().int().nonnegative().optional().describe('Continue search with next_offset and unchanged filters.'),
   item_id: knowledgeChangeFields.item_id.optional().describe('ID from search or a new ID for creation.'),
-  revision: positiveRevision.optional().describe('For restore, the current archived revision. Optional for read to require the current revision.'),
-  history: z.boolean().optional().describe('Include current metadata, including archived entries. Requires write permission in the scope.'),
+  revision: positiveRevision.optional().describe('Restore the current archive or a retained edit. Use history=true to read past revisions.'),
+  history: z.boolean().optional().describe('Include current metadata and retained edits. Requires write permission in the scope.'),
   request_id: knowledgeChangeFields.request_id.optional().describe('Reuse ID and arguments for uncertain writes.'),
   base_revision: knowledgeChangeFields.base_revision.optional().describe('Current change number for update, delete or restore. Create starts at zero.'),
   reason: knowledgeChangeFields.reason.optional().describe('Required for writes. Explain what changed and the evidence.'),
@@ -152,10 +152,10 @@ const metadata = {
 };
 const memory = z.strictObject({
   dream_command: dreamCommand.optional().describe('For dream, omit to read. To change, pass base_revision from version and settings, run or undo. Runs complete automatically. suggest is preview only.'),
-  action: actionSchema('memory', 'search uses query. delete archives, purge requires explicit user approval for permanent deletion. restore uses archive or retained pre-merge revision. defer uses maintenance receipt. access lists eligible recipients.'),
+  action: actionSchema('memory', 'search uses query and checks up to 48 memory bodies per scope. body_search_limited means partial coverage. delete archives, purge requires explicit user approval for permanent deletion. restore uses archive or retained edit or pre-merge revision. defer uses maintenance receipt. access lists eligible recipients.'),
   ...metadata,
-  revision: positiveRevision.optional().describe('Restore archive or retained pre-merge revision. Read retained revision with history=true.'),
-  history: z.boolean().optional().describe('Return current metadata and the latest retained pre-merge revision when available. Requires write permission in this scope.'),
+  revision: positiveRevision.optional().describe('Restore archive or retained edit or pre-merge revision. Read retained revision with history=true.'),
+  history: z.boolean().optional().describe('Return current metadata and retained edits and pre-merge revision when available. Requires write permission in this scope.'),
   keywords: metadata.keywords.describe('Optional entry tags for add, update and merge. For search, pass query.'),
   read_match: z.boolean().optional().describe('Search a full memory title in one scope. Return content only for a unique exact match.'),
   preference_signal: preferenceSignal.optional().describe('Private add/update. Title is default. observe adds support/conflict without body. explicit sets/corrects it, support adds evidence, conflict suspends inference, clear unsets. Skip temporary requests.'),
@@ -167,7 +167,7 @@ const memory = z.strictObject({
   startup: knowledgeWriteFields.startup.optional().describe('Deprecated. Startup discovery is automatic.'),
 });
 const skill = z.strictObject({
-  action: actionSchema('skill', 'list shows the agent catalog; search finds published Skills. read, access, grant and revoke identify a catalog Skill with source and skill_id or a published item with scope and item_id. Only read accepts file. Restore uses the archived revision.'),
+  action: actionSchema('skill', 'list shows the agent catalog; search finds published Skills. read, access, grant and revoke identify a catalog Skill with source and skill_id or a published item with scope and item_id. Only read accepts file. Restore uses the archived revision or a retained edit.'),
   ...metadata,
   content: metadata.content.describe(`Full Markdown body for create or update. ${SKILL_BODY_GUIDANCE} Promote memory only if the task matters, has concrete repeatable steps, and gains more value from a Skill.`),
   source: z.enum(platformSkillSources).optional().describe('Use with read and skill_id for a file in the agent’s Skill catalog.'),
@@ -210,6 +210,7 @@ const projects = z.strictObject({
 });
 const scheduledTasks = z.strictObject({
   action: actionSchema('scheduled_tasks', 'list filters and paginates schedules. read returns full settings. runs requires task_id. Add run_id to inspect one execution including step results and logs. For unknown after restart, verify external effects before retrying. Create defaults to the current agent or bound Channels session. New agents require a project.'),
+  before: tabId.optional().describe('For runs, pass next_before to continue browsing older records.'),
   run_id: tabId.optional().describe('Exact run ID for runs. Omit for recent summaries.'),
   task_id: tabId.optional().describe('Task id from list, required for read, runs, update and run.'),
   project_id: tabId.optional().describe('Project filter for list. Use task.project_id when creating or updating.'),
@@ -561,15 +562,15 @@ function agentCapabilityRegistry(call: TabApi) {
     return project_id ? call('GET', `${root}/${project_id}`) : invalid('需要 project_id', ['project_id']);
   });
   register('scheduled_tasks', {
-    description: 'List, inspect or manage scheduled prompts and programs. Omit the target unless the user selects another agent. In Channels, program.execution_project_id selects the workspace without moving the task. Use platform_api="read" for reports or set platform_api=true on trusted programs or individual program steps for temporary owner access to JSON APIs. Change enabled with update to pause or resume. Use program.runtime=workflow and steps for sequential or parallel program and AI stages. Set depends_on for dependencies. Exchange task-defined JSON. Use runs with task_id and optional run_id for details, operation for a write receipt.',
+    description: 'List, inspect or manage scheduled prompts and programs. Omit the target unless the user selects another agent. In Channels, program.execution_project_id selects the workspace without moving the task. Use platform_api="read" for reports or set platform_api=true on trusted programs or individual program steps for temporary owner access to JSON APIs. Change enabled with update to pause or resume. Use program.runtime=workflow and steps for sequential or parallel program and AI stages. Set depends_on for dependencies. Exchange task-defined JSON. Use runs with task_id and before for older runs or run_id for details, operation for a write receipt.',
     inputSchema: scheduledTasks,
     annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  }, ({ action, project_id, task_id, run_id, query, limit, offset, request_id, task }) => {
+  }, ({ action, project_id, task_id, run_id, before, query, limit, offset, request_id, task }) => {
     const root = `${agentDocsApiPath}/scheduled-tasks`;
     if (action === 'list') return call('GET', root, { project_id, q: query, limit, offset });
     if (action === 'operation') return request_id ? call('GET', `${agentDocsApiPath}/operations/${request_id}`) : invalid('需要 request_id', ['request_id']);
     if (action === 'read' || action === 'runs') {
-      return task_id ? call('GET', `${root}/${task_id}${action === 'runs' ? '/runs' : ''}`, run_id ? {run_id} : undefined) : invalid('需要 task_id', ['task_id']);
+      return task_id ? call('GET', `${root}/${task_id}${action === 'runs' ? '/runs' : ''}`, run_id || before ? {run_id,before} : undefined) : invalid('需要 task_id', ['task_id']);
     }
     const parsed = scheduledWrite.safeParse({ action, request_id, ...(task_id && {task_id}), ...(task && {task}) });
     return parsed.success ? call('POST', root, undefined, parsed.data) : invalidSchema('定时任务操作参数无效', parsed.error);

@@ -254,7 +254,7 @@ describe('immediate session input',()=>{
     getDb().prepare("UPDATE sessions SET codex_session_id='019ff001-8888-7888-8888-888888888888' WHERE id='own'").run();
     const submit=vi.spyOn(conversation,'submitStreamingCodexInput').mockResolvedValue(true);
     const result=await app.inject({method:'POST',url:'/api/sessions/own/input',headers:{cookie},payload:{input:'能否再详细一下',source:'conversation'}});
-    expect(result.statusCode).toBe(202);expect(submit.mock.calls[0].slice(0,5)).toEqual(['019ff001-8888-7888-8888-888888888888','能否再详细一下',undefined,[],expect.any(Function)]);expect(manager.writeToSession).not.toHaveBeenCalled();
+    expect(result.statusCode).toBe(202);expect(submit.mock.calls[0].slice(0,5)).toEqual(['019ff001-8888-7888-8888-888888888888','能否再详细一下',expect.stringMatching(/^[a-f0-9-]{36}$/),[],expect.any(Function)]);expect(manager.writeToSession).not.toHaveBeenCalled();
   });
   it('uses native input for a managed Codex tab and rejects the raw transport',async()=>{
     vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/tmp/test-preview.sock');

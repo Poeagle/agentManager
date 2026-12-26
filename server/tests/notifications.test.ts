@@ -276,7 +276,7 @@ it('settles older stored results from a confirmed human reply while excluding pl
   history(runtime(),[{...reply,id:'human-receipt',client_id:'human-input'}]);expect(listNotifications(owner).notifications).toEqual([]);
 });
 
-it('uses the nearest preceding input for each final in a mixed scheduled and manual conversation',()=>{
+it('uses the nearest preceding input for each final in a mixed scheduled and manual conversation',async()=>{
   getDb().prepare("INSERT INTO scheduled_tasks(id,user_id,project_id,name,prompt,schedule_kind,schedule_value,target_type,target_session_id) VALUES('sched',?,'p','定时巡检','test','daily','09:00','existing','s')").run(owner);
   getDb().prepare("INSERT INTO scheduled_task_runs(id,task_id,trigger,scheduled_for,status,session_id) VALUES('scheduled-run','sched','scheduled','now','queued','s')").run();
   rememberInputSource('s','scheduler',{kind:'scheduled',label:'定时巡检'},'scheduled-run');
@@ -289,6 +289,9 @@ it('uses the nearest preceding input for each final in a mixed scheduled and man
   expect(getDb().prepare("SELECT json_extract(execution,'$.message_id') AS answer FROM scheduled_task_runs WHERE id='scheduled-run'").get()).toEqual({answer:'scheduled-final'});
   history(runtime({last_turn_ended_at:now()}),[scheduled,message('scheduled-final')]);
   expect(stored('result').map(row=>row.source_id)).toEqual(['manual-final']);
+  const {supersededAnswerId}=await import('../src/services/conversation-reader.js');
+  history(runtime(),[scheduled,Object.assign(message('revised-answer'),{[supersededAnswerId]:'scheduled-final'})]);
+  expect(getDb().prepare("SELECT json_extract(execution,'$.message_id') AS answer FROM scheduled_task_runs WHERE id='scheduled-run'").get()).toEqual({answer:'revised-answer'});
   history(runtime(),[scheduled,message('schedule-error',{phase:'error',turn_id:'scheduled-turn'}),
     manual,message('manual-error',{phase:'error',turn_id:'manual-turn'})]);
   expect(stored('error').map(row=>row.source_id)).toEqual(['manual-turn']);
@@ -491,4 +494,19 @@ it('isolates visible program acknowledgements between two agents in the same pro
   });
   expect((await read('peer','other/thread',['peer'])).statusCode).toBe(200);
   expect(listNotifications(owner)).toMatchObject({unread:0,unread_by_project:{},unread_by_session:{}});
+});
+
+it('refills a released watch slot without requiring another event on the waiting session',async()=>{
+  const {NotificationObserver}=await import('../src/services/notification-observer.js');
+  const watcher=new NotificationObserver(()=>{},async()=>{},1);
+  watcher.start();
+  try {
+    getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,native_session_id,created_by_user_id) VALUES('waiting','p','test','running','session','notice_fixture','waiting-native',?)").run(owner);
+    broadcastEphemeral({type:'session.runtime',session_id:'waiting',data:{}});
+    await vi.waitFor(()=>expect(watcher.limited(owner)).toBe(1));
+    getDb().exec("UPDATE sessions SET status='completed' WHERE id='s'");
+    broadcastEphemeral({type:'session.runtime',session_id:'s',data:{}});
+    await vi.waitFor(()=>expect((watcher as any).watches.has('waiting')).toBe(true),{timeout:3000});
+    expect(watcher.limited(owner)).toBe(0);
+  } finally {await watcher.stop();}
 });

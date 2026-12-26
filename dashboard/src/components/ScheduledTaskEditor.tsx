@@ -597,7 +597,7 @@ export function ScheduledTaskEditor({
                 })}>仅在 09:00–18:00 执行</button>}
                 <div className="condition-workspace">
                   <ScheduleConditionsEditor phase="start" group={editor.startConditions} onChange={(startConditions) => setEditor({ ...editor, startConditions })} existingTarget={editor.targetType === 'existing'} usesCodex={usesAgentQuota} />
-                  <ScheduleConditionsEditor phase="stop" group={editor.dailyStopConditions} onChange={(dailyStopConditions) => setEditor({ ...editor, dailyStopConditions })} existingTarget={editor.targetType === 'existing'} usesCodex={usesAgentQuota} />
+                  <ScheduleConditionsEditor program={!!program} phase="stop" group={editor.dailyStopConditions} onChange={(dailyStopConditions) => setEditor({ ...editor, dailyStopConditions })} existingTarget={editor.targetType === 'existing'} usesCodex={usesAgentQuota} />
                 </div>
               </section>
               </details>

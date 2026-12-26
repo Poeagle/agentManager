@@ -284,7 +284,7 @@ export async function listGrantedMarketSkills(userId?: string, tabId?: string, l
   return skills.length && tabId && !claimPrivateKnowledgeTab(tabId, userId) ? [] : skills;
 }
 
-export async function listPlatformSkills(userId: string, projectId?: string | null, startupLimits?: { project: number; platform: number },
+export async function listPlatformSkills(userId: string, projectId?: string | null, startupLimits?: { project: number; platform: number; onLimited?:(reason:'more'|'unavailable')=>void },
   privateContext: PrivateSkillContext = {}) {
   const bundled = nativeSkills(builtinProject(await initializePlatformSkills()));
   const personal = await personalSkillDirectory(userId);
@@ -310,7 +310,8 @@ export async function listPlatformSkills(userId: string, projectId?: string | nu
 /** Keep the catalog small and treat marketplace metadata as data in the prompt. */
 export async function platformSkillCatalog(userId: string, localEntries = false, projectId?: string | null,
   privateContext?: PrivateSkillContext) {
-  const skills = await listPlatformSkills(userId, projectId, { project: 8, platform: 4 }, privateContext);
+  const limited=new Set<string>();
+  const skills = await listPlatformSkills(userId, projectId, { project: 8, platform: 4, onLimited:reason=>limited.add(reason) }, privateContext);
   const quoted = (value: string) => JSON.stringify(value).replace(/[<>]/g, char => char === '<' ? '\\u003c' : '\\u003e');
   const personal = localEntries && skills.some(skill => skill.source === 'personal' && !skill.owner_id)
     ? await personalSkillDirectory(userId) : undefined;
@@ -337,6 +338,8 @@ export async function platformSkillCatalog(userId: string, localEntries = false,
     ...(localEntries && rows.some(row => !row.path)
       ? [`Read entries without a local path with ${platformSkillLoaderCommand} read <source> <id>. Add --owner-id when listed.`] : []),
     ...visible,
+    ...(limited.has('more') || visible.length<entries.length ? ['目录已节选，使用 skill.search 按主题查找更多已发布技能。'] : []),
+    ...(limited.has('unavailable') ? ['部分技能暂不可用，请按需重试。'] : []),
     ...(visible.length < entries.length ? [localEntries
       ? `Additional SKILL.md files are under ${quoted(nativeSkills(builtinProject(platformSkillsRoot())))}${personal ? ' and ' + quoted(personal) : ''}.`
       : `Additional entries are available with ${platformSkillLoaderCommand} list.`] : []),

@@ -604,6 +604,40 @@ type ArchivedRow = {
 
 /** Read only previous native segments. Current history, including reload and
  * native compaction snapshots, stays under the native reader's cursor. */
+// The encrypted-index cache validates the entire file digest. Its immutable
+// value is the lifetime and invalidation boundary for these derived offsets.
+type ArchivePositions = {
+  byId:Map<string,number>;
+  segments:Map<number,Array<Entry|CompactMark>>;
+  positions:Map<string,{source:number;offset:number}>;
+};
+const archivePages=new WeakMap<Index,ArchivePositions>();
+function archivePositions(index:Index):ArchivePositions {
+  const cached=archivePages.get(index);
+  if(cached)return cached;
+  const segments:ArchivePositions['segments']=new Map();
+  const positions:ArchivePositions['positions']=new Map();
+  for(const source of index.sources)segments.set(source.number,[]);
+  for(const entry of index.entries)segments.get(parseInt(entry.id,10))?.push(entry);
+  for(const source of index.sources){
+    let entries=segments.get(source.number)!;
+    const marks=source.compactions;
+    if(marks?.length){
+      const merged:Array<Entry|CompactMark>=[];
+      let mark=0;
+      for(let at=0;at<=entries.length;at++){
+        while(mark<marks.length&&marks[mark].at<=at)merged.push(marks[mark++]);
+        if(at<entries.length)merged.push(entries[at]);
+      }
+      segments.set(source.number,entries=merged);
+    }
+    entries.forEach((entry,offset)=>positions.set(entry.id,{source:source.number,offset}));
+  }
+  const result={segments,positions,byId:new Map(index.entries.map((entry,i)=>[entry.id,i]))};
+  archivePages.set(index,result);
+  return result;
+}
+
 export async function previousTabConversations(context: AgentContext, before?: string) {
   const path = tabPath(context.session.id!);
   // Snapshot before reading: a concurrent writer can remove rows only after
@@ -613,37 +647,27 @@ export async function previousTabConversations(context: AgentContext, before?: s
   const index = rowsAtStart.length ? {...saved,sources:saved.sources.map(source=>({...source}))} : saved;
   applyBoundaries(index,rowsAtStart);
   const current = sourceKey(context);
-  const segments = new Map<number, Entry[]>();
-  for (const source of index.sources) if (source.key !== current) segments.set(source.number, []);
-  for (const entry of index.entries) segments.get(parseInt(entry.id, 10))?.push(entry);
+  const {segments,positions}=archivePositions(saved);
+  const cursor=before && positions.get(before);
+  const sourceNumber=cursor ? cursor.source : before?.startsWith('end-') ? Number(before.slice(4)) : undefined;
+  const start=before ? index.sources.findIndex(s=>s.number===sourceNumber && s.key!==current) : index.sources.length-1;
+  if(before && (start<0 || (!cursor && before!=='end-'+sourceNumber)))return null;
 
   const pageSize = 40;
   const rows: ArchivedRow[] = [];
-  let skipping = !!before, bytes = 0;
+  let bytes = 0;
   let file: FileHandle | undefined;
   try {
-    for (let i = index.sources.length - 1; i >= 0; i--) {
-      const source = index.sources[i];
-      const publicRows = segments.get(source.number);
-      if (!publicRows) continue;
-      const marks=source.compactions??[];
-      const entries:Array<Entry|CompactMark>=marks.length?[]:publicRows;
-      if(marks.length){
-        let mark=0;
-        for(let at=0;at<=publicRows.length;at++){
-          while(mark<marks.length&&marks[mark].at<=at)entries.push(marks[mark++]);
-          if(at<publicRows.length)entries.push(publicRows[at]);
-        }
-      }
+    for (let i=start;i>=0;i--) {
+      const source=index.sources[i];
+      if(source.key===current)continue;
+      const entries=segments.get(source.number)??[];
       let answers:Map<string,AgentStatistics>|undefined;
       let measurements:Awaited<ReturnType<typeof archivedBoundaryUsage>>;
-      for (let j = entries.length; j >= 0; j--) {
+      const first=before && i===start ? (cursor ? cursor.offset : entries.length)-1 : entries.length;
+      for (let j = first; j >= 0; j--) {
         const entry = entries[j];
         const id = entry?.id ?? 'end-' + source.number;
-        if (skipping) {
-          if (id === before) skipping = false;
-          continue;
-        }
         const remaining = pageSize - rows.length;
         if (!remaining || (entry && 'bytes' in entry && bytes && bytes + entry.bytes > 512 * 1024))
           return {before:rows.at(-1)!.id, rows:rows.reverse()};
@@ -673,7 +697,7 @@ export async function previousTabConversations(context: AgentContext, before?: s
           ...(entry.clientId ? {client_id:entry.clientId} : {})});
       }
     }
-    return skipping ? null : {before:null, rows:rows.reverse()};
+    return {before:null, rows:rows.reverse()};
   } finally { await file?.close(); }
 }
 
@@ -775,7 +799,7 @@ export async function listTabConversationMemory(tabId: string, query: MemoryQuer
   const path = tabPath(tabId);
   const archive = await readIndex(path);
   const { entries } = archive;
-  const before = query.before === undefined ? entries.length : entries.findIndex(entry => entry.id === query.before);
+  const before = query.before === undefined ? entries.length : archivePositions(archive).byId.get(query.before) ?? -1;
   if (before < 0) return null;
   const from = query.from ? Date.parse(query.from) : undefined;
   const to = query.to ? Date.parse(query.to) : undefined;
@@ -830,11 +854,24 @@ export async function listTabConversationMemory(tabId: string, query: MemoryQuer
   };
 }
 
+export async function archivedRequestId(tabId:string,id:string) {
+  const archive=await readIndex(tabPath(tabId));
+  const {entries}=archive;
+  let i=archivePositions(archive).byId.get(id) ?? -1;
+  if(i<0)return null;
+  const source=id.split('-')[0]+'-';
+  while(i>=0 && entries[i].id.startsWith(source)){
+    if(entries[i].kind==='user')return entries[i].id;
+    i--;
+  }
+  return undefined;
+}
+
 export async function readTabConversationMemory(tabId: string, id: string, offset: number) {
   const path = tabPath(tabId);
   const archive = await readIndex(path);
   const { entries } = archive;
-  const index = entries.findIndex(entry => entry.id === id);
+  const index = archivePositions(archive).byId.get(id) ?? -1;
   if (index < 0) return null;
   const entry = entries[index];
   const file = await openRegular(dialogueFile(path, archive));

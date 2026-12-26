@@ -133,3 +133,24 @@ it('never enumerates owner-only files or archived turns for a shared agent and s
     expect(history).not.toHaveBeenCalled();
   }finally{files.mockRestore();archive.mockRestore();history.mockRestore()}
 });
+
+it('scopes the global scan before collecting results and keeps files reachable beyond 2000 matches',async()=>{
+  const {GlobalSearch}=await import('../src/components/GlobalSearch');
+  const sessions=[{id:'a',project_id:'p',created_by_user_id:'owner',cli_type:'codex',tab_name:'Fixture'}];
+  const inventory=vi.spyOn(api.sessions,'list').mockResolvedValue({sessions} as any);
+  const files=vi.spyOn(api.agent,'artifacts').mockResolvedValue({files:[{name:'needle.pdf',path:'/data/needle.pdf'}],directories:[]} as any);
+  const history=vi.spyOn(api.agent,'conversation').mockResolvedValue({native_id:null,generation:'one',messages:Array.from({length:2000},(_,i)=>({id:String(i),role:'user',text:'needle'}))} as any);
+  try{
+    const view=render(<GlobalSearch initial="needle" user="owner" projects={[{id:'p',name:'project',path:'/data'}] as any} sessions={sessions as any} go={vi.fn()} onClose={vi.fn()}/>);
+    fireEvent.click(screen.getByRole('button',{name:'对话'}));
+    await screen.findByText(/匹配较多/);
+    expect(files).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button',{name:'交付物'}));
+    await screen.findByRole('button',{name:'needle.pdf'});
+    fireEvent.click(screen.getByRole('button',{name:'项目'}));
+    history.mockClear(); files.mockClear();
+    await new Promise(resolve=>setTimeout(resolve,350));
+    expect(history).not.toHaveBeenCalled();expect(files).not.toHaveBeenCalled();
+    view.unmount();
+  }finally{inventory.mockRestore();files.mockRestore();history.mockRestore();}
+});

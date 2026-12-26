@@ -111,9 +111,9 @@ export const knowledgeApi = {
   skillFiles(scope: KnowledgeScope, projectId: string, id: string, ownerId?: string) {
     return endpoint(scope, projectId, `/items/skill/${encodeURIComponent(id)}/files`, ownerId ? { owner_id: ownerId } : undefined);
   },
-  read(scope: KnowledgeScope, projectId: string, kind: KnowledgeKind, id: string, ownerId?: string) {
-    return fetchJSON<{ item: KnowledgeEntry; content: string | null; body_path?: string }>(
-      endpoint(scope, projectId, `/items/${kind}/${encodeURIComponent(id)}`, ownerId ? { owner_id: ownerId } : undefined));
+  read(scope: KnowledgeScope, projectId: string, kind: KnowledgeKind, id: string, ownerId?: string, revision?: number) {
+    return fetchJSON<{ item: KnowledgeEntry; content: string | null; body_path?: string; history?: Pick<KnowledgeEntry,'revision'|'title'|'published_at'>[] }>(
+      endpoint(scope, projectId, `/items/${kind}/${encodeURIComponent(id)}`, ownerId ? { owner_id: ownerId } : revision ? { revision: String(revision) } : undefined));
   },
   legacyDrafts(scope: KnowledgeScope, projectId: string) {
     return fetchJSON<{ drafts: LegacyKnowledgeDraft[] }>(endpoint(scope, projectId, '/drafts'));

@@ -56,6 +56,12 @@ test('conversation controls share the project toolbar and rich content remains n
   const toolbarBox=await toolbar.boundingBox(),modeBox=await modes.boundingBox();expect(Math.abs(toolbarBox!.y+toolbarBox!.height/2-modeBox!.y-modeBox!.height/2)).toBeLessThan(2);await expect(page.locator('.session-pane-toolbar')).toHaveCount(0);
   const feed = chat.locator('.session-chat-feed');
   const form = chat.locator('.session-chat-composer form');
+  await page.getByRole('button',{name:'任务跟踪',exact:true}).click();
+  const tracking=page.getByRole('dialog',{name:'任务跟踪'});
+  await expect(tracking.getByText('暂无委派')).toBeVisible();
+  await expect(tracking.getByText('暂无运行记录')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(tracking).toHaveCount(0);
   async function checkLayout() {
     await expect(chat.getByRole('separator', {name:/阅读宽度/, includeHidden:true})).toHaveCount(0);
     const scroll = chat.locator('.session-chat-scroll');

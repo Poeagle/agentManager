@@ -3,7 +3,8 @@ import {readableText} from '../lib/reading-index';
 import {ReadingDialog,type ReadingScope,type ReadingPanel} from './ReadingDialog';
 import {memo,useEffect,useId,useMemo,useRef,useState,type RefObject,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
-import {ChevronUp,FolderOpen,ListTree,Search} from 'lucide-react';
+import {WorkTracking} from './WorkTracking';
+import {ListChecks,ChevronUp,FolderOpen,ListTree,Search} from 'lucide-react';
 
 import type {ConversationMessage} from '../lib/api';
 
@@ -53,6 +54,8 @@ export function ConversationReadingWorkspace({ scope,enabled, active, messages, 
   actions?: ReactNode; usage?: ReactNode; context?: ReactNode; toolbarHost?: HTMLElement | null; children: ReactNode;
 }) {
   const [panel, setPanel] = useState<ReadingPanel | null>(null);
+  const [tracking,setTracking]=useState<string>();
+  useEffect(()=>{setTracking(undefined);},[scope?.id,active,enabled]);
   const controls=useRef<HTMLDivElement>(null);
   const [revision,refresh]=useState(0);
   const state=useRef({hasMore,loadingOlder,onLoadOlder});
@@ -107,6 +110,10 @@ export function ConversationReadingWorkspace({ scope,enabled, active, messages, 
               setPanel(value => value === kind ? null : kind);
             }}><Icon size={14} aria-hidden="true" /></ReadingToolButton>;
         })}
+        {enabled && scope?.owner && <ReadingToolButton aria-label="任务跟踪" aria-haspopup="dialog"
+          aria-pressed={tracking===scope.id} onClick={()=>{setPanel(null);setTracking(scope.id);}}>
+          <ListChecks size={14} aria-hidden="true" />
+        </ReadingToolButton>}
         {actions}
       </div>}
       {usage}
@@ -121,6 +128,8 @@ export function ConversationReadingWorkspace({ scope,enabled, active, messages, 
         {enabled && <ConversationNavigator messages={messages} scroll={scroll} active={active}
           hasMore={hasMore} loadingOlder={loadingOlder} onLoadOlder={onLoadOlder} onNavigate={onNavigate} />}
       </div>
+      {active && enabled && scope?.owner && scope.id===tracking &&
+        <WorkTracking session={tracking} onClose={()=>setTracking(undefined)} />}
       {enabled&&panel&&active&&<ReadingDialog key={panel} panel={panel} scope={scope} scroll={scroll} messages={messages}
         revision={revision} jump={jump} onClose={close}/>}
     </div>

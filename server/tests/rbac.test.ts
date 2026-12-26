@@ -1,6 +1,6 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import websocket from '@fastify/websocket';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { authHook, createSession, createUser, userCanCreateProjects } from '../src/auth.js';
 import { getDb } from '../src/db/index.js';
 import { rbacRoutes } from '../src/routes/rbac.js';
@@ -32,7 +32,7 @@ describe('platform RBAC', () => {
     app.addHook('onRequest', authHook);
     for (const plugin of [rbacRoutes, userRoutes, settingsRoutes, agentRoutes, projectRoutes, taskRoutes]) await app.register(plugin, { prefix: '/api' });
   });
-  afterEach(async () => { await app.close(); cleanup(); });
+  afterEach(async () => { vi.unstubAllEnvs(); await app.close(); cleanup(); });
 
   it('restricts Grok authorization, preview and save to settings writers', async () => {
     const url = '/api/agent-management/codex/grok-subscription/';
@@ -48,6 +48,8 @@ describe('platform RBAC', () => {
   });
 
   it('restricts Gemini subscription authorization to settings writers', async () => {
+    vi.stubEnv('GEMINI_OAUTH_CLIENT_ID','test-client');
+    vi.stubEnv('GEMINI_OAUTH_CLIENT_SECRET','test-secret');
     const url = '/api/agent-management/codex/gemini-subscription/';
     for (const action of ['start','models','complete']) {
       const denied = await app.inject({ method:'POST', url:url+action, headers:memberHeaders, payload:{} });

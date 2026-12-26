@@ -1080,7 +1080,7 @@ export type ScheduledTaskCondition =
   | { type: 'time_range'; value: { start: string; end: string } }
   | { type: 'weekday'; value: 'workday' | 'weekend' }
   | { type: 'target_idle'; value: boolean }
-  | { type: 'quota_below' | 'successes_today' | 'failures_today'; value: number };
+  | { type: 'quota_below' | 'successes_today' | 'failures_today' | 'completed_today' | 'execution_failures_today'; value: number };
 export interface ScheduledConditionGroup {
   operator: 'and' | 'or';
   conditions: Array<ScheduledTaskCondition | ScheduledConditionGroup>;

@@ -322,6 +322,13 @@ it('uses the managed tab contracts and authorization from a platform AI conversa
   expect(await invoke('scheduled_tasks', {action:'runs',task_id:saved})).toMatchObject({
     runs:[{id:'fixture-queued',status:'queued'}],
   });
+  const addRun=getDb().prepare("INSERT INTO scheduled_task_runs(id,task_id,trigger,scheduled_for,status) VALUES (?,?,'scheduled','now','success')");
+  for(let i=0;i<50;i++)addRun.run('new-'+i,saved);
+  const page=await invoke('scheduled_tasks',{action:'runs',task_id:saved});
+  expect(page.next_before).toBeTruthy();
+  addRun.run('newer',saved);
+  expect(await invoke('scheduled_tasks',{action:'runs',task_id:saved,before:page.next_before})).toMatchObject({runs:[{id:'fixture-queued'}]});
+
   expect(getDb().prepare('SELECT COUNT(*) AS count FROM platform_ai_schedule_links WHERE conversation_id=?').get(conversation.id)).toEqual({ count: 2 });
 
   expect((await app.inject({ url: base + '/projects', headers: { 'x-platform-conversation': conversation.id } })).statusCode).toBe(401);
@@ -1900,7 +1907,8 @@ it('writes project and platform knowledge immediately and exposes the source age
   expect(metadataDiff.json()).not.toHaveProperty('before');
   expect((await cards(cardPath + '/project/memory/table-defaults/2')).json()).toMatchObject({ is_current: false, after: null });
   const historical = await cards('/api/knowledge/items/memory/table-defaults?project_id=p&revision=2');
-  expect(historical.statusCode).toBe(404);
+  expect(historical.statusCode).toBe(200);
+  expect(historical.json()).toMatchObject({item:{revision:2},content:revised.content+'\n'});
   const currentMemory = await cards('/api/knowledge/items/memory/table-defaults?project_id=p');
   expect(currentMemory.json()).toMatchObject({ content: revised.content + '\n', body_path: join(memoryDirectory, 'table-defaults.md'),
     item: { agent_read_count: 0 } });
@@ -1995,6 +2003,8 @@ it('ranks frequently read entries in the bounded project memory and shared Skill
   const context = await sessionPlatformTools(manager.getSession('dev-two')!);
   expect(context.platformSkillInstructions).toContain('"project":["Catalog memory-0",');
   expect(context.platformSkillInstructions).toContain('"Catalog skill-0"');
+  expect(context.platformSkillInstructions).toContain('skill.search');
+  expect(context.platformSkillInstructions).toContain('目录已节选');
   expect(context.platformSkillInstructions).not.toContain('"Catalog skill-1"');
   expect(context.platformSkillInstructions).not.toContain('Fixture content');
   const search = await app.inject({ url: `${base}/knowledge`, query: { kind: 'memory', q: 'Catalog memory-1' }, headers });
@@ -3839,6 +3849,7 @@ it('wakes on the deadline after restart, keeps late results in the inbox, and le
     request_id: 'assign', target_tab_ids: ['test', 'different-owner'], batch_id: batchId, intent: 'task', text: 'Second',
   });
   await post(parent, '/batches/' + batchId + '/seal', { request_id: 'seal' });
+  getDb().prepare("UPDATE agent_docs_operations SET state='pending' WHERE tab_id=? AND request_id='assign'").run(parent);
   submit.mockClear();
   await app.close();
   app = await testApp();
@@ -3851,10 +3862,13 @@ it('wakes on the deadline after restart, keeps late results in the inbox, and le
   ] });
   expect(submit).toHaveBeenCalledTimes(1);
   expect(submit.mock.calls[0][1]).toContain('待回传 2 项，未能投递 1 项');
+  getDb().exec("UPDATE agent_docs_handoffs SET created_at=datetime('now','-8 days') WHERE intent='task'; UPDATE agent_docs_batches SET deadline=deadline-8*86400000; UPDATE agent_docs_operations SET created_at=datetime('now','-8 days') WHERE batch_id IS NOT NULL");
   await post(created.tab_id, '/messages', {
     request_id: 'late-result', reply_to: created.initial_message_id, intent: 'result', text: '迟到的结果',
   });
   expect((await view()).tasks[0]).toMatchObject({ state: 'result', source_tab_id: created.tab_id });
+  expect((await view()).dispatching).toBe(false);
+  expect(getDb().prepare('SELECT content FROM agent_docs_handoffs WHERE id=?').get(created.initial_message_id)).toEqual({content:''});
   expect(submit).toHaveBeenCalledTimes(1);
   expect(manager.getSession(created.tab_id)).toMatchObject({ status: 'running', parent_session_id: parent });
 });
@@ -4363,6 +4377,12 @@ it.each([['dev-one','platformToolInstructions'],['dev-two','platformSkillInstruc
       expect((await run({...update,request_id:'old-update'})).structuredContent).toMatchObject({status_code:409});
       expect(await launch(id)).not.toContain(data.title);
       expect(await launch(id)).toContain(update.title);
+      await run({...data,item_id:'format',title:'本项目格式',request_id:'local-report'});
+      await run({...data,item_id:'format',scope:'private-platform',title:'全局冲突偏好',request_id:'global-report'});
+      for(let i=0;i<21;i++)await run({...data,item_id:'alt'+i,title:'主题'+i,request_id:'alt'+i});
+      const defaults=await launch(id);
+      expect(defaults).not.toContain('全局冲突偏好');
+
       tab('shared-pref',owner);
       getDb().prepare("INSERT INTO session_user_access(session_id,user_id,level) VALUES('shared-pref',?,'read')").run(other);
       expect(await launch('shared-pref')).not.toContain(update.title);
@@ -4457,4 +4477,26 @@ runpy.run_path(sys.argv[1])["report_unconfirmed"]("call-api", '{"endpoint_id":"P
   expect(stderr).toContain('example-42');
   expect(stderr).toContain('目标 agent');
   expect(stderr).not.toContain('请用 operation');
+});
+
+it('separates delivery and personal acceptance and conceals expired bodies and foreign agents', async () => {
+  const headers={cookie:sessionCookieName()+'='+createSession(owner)};
+  const url='/api/notifications/tracking/dev-one';
+  const db=getDb();
+  db.exec(`INSERT INTO agent_docs_handoffs(id,source_tab_id,target_tab_id,source_label,request_id,reply_to,status,content,intent)
+    VALUES ('task1','dev-one','dev-two','','send',NULL,'queued','request','task'),
+      ('answer','dev-two','dev-one','','respond','task1','stored','evidence','result'),
+      ('foreign','dev-one','different-owner','','else',NULL,'queued','foreign body','task');
+    UPDATE agent_docs_handoffs SET created_at=datetime('now','-8 days') WHERE id='task1'`);
+  const list=async()=> (await app.inject({url,headers})).json();
+  expect((await list()).tasks).toMatchObject([{id:'task1',body:null,result:'evidence',reviewed_at:null}]);
+  expect((await app.inject({url,headers:{cookie:sessionCookieName()+'='+createSession(other)}})).statusCode).toBe(404);
+  const accept=(id:string)=>app.inject({method:'POST',url,headers,payload:{task_id:'task1',result_id:id}});
+  expect((await accept('wrong')).statusCode).toBe(409);
+  expect((await accept('answer')).statusCode).toBe(200);
+  const first=(await list()).tasks[0];
+  expect(first.reviewed_at).toBeTruthy();
+  expect(first.reviewed_by).toBe(owner);
+  expect((await accept('answer')).statusCode).toBe(200);
+  expect((await list()).tasks[0]).toEqual(first);
 });

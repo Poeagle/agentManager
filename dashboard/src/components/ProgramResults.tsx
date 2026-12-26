@@ -1,4 +1,4 @@
-import { TableFrame } from './table/DataTable';
+import { TableFrame, TableStateRow } from './table/DataTable';
 import { WorkflowGraph } from './WorkflowGraph';
 import { useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -97,26 +97,13 @@ function Block({ block, run, index }: { block: ProgramBlock; run: ResultRun; ind
       return <ProgramChart block={block} />;
     case 'table':
       return (
-        <div className="overflow-auto">
-          <table>
-            <thead>
-              <tr>
-                {block.columns.map((c, i) => (
-                  <th key={i}>{c}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {block.rows.map((row, i) => (
-                <tr key={i}>
-                  {row.map((v, j) => (
-                    <td key={j}>{String(v ?? '—')}</td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <TableFrame label="程序结果" pagination={false} header={block.columns.map((c, i) => <th key={i}>{c}</th>)}>
+          {block.rows.map((row, i) => (
+            <tr key={i}>
+              {row.map((v, j) => <td key={j}>{String(v ?? '—')}</td>)}
+            </tr>
+          ))}
+        </TableFrame>
       );
     case 'metrics':
       return (
@@ -216,17 +203,9 @@ export function ProgramHistory({ taskId, name, manage = true }: { taskId: string
         }
       >
         {history.isError ? (
-          <tr>
-            <td colSpan={6}>
-              <button type="button" onClick={() => void history.refetch()}>
-                读取失败，重试
-              </button>
-            </td>
-          </tr>
+          <TableStateRow columnCount={6} error onRetry={() => void history.refetch()}>读取失败</TableStateRow>
         ) : !runs?.length ? (
-          <tr>
-            <td colSpan={6}>{history.isLoading ? '加载中…' : '暂无记录'}</td>
-          </tr>
+          <TableStateRow columnCount={6} loading={history.isLoading}>{history.isLoading ? '加载中…' : '暂无记录'}</TableStateRow>
         ) : (
           runs.map((row) => <HistoryRow key={row.id} row={row} manage={manage} />)
         )}

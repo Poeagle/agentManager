@@ -9,13 +9,13 @@ import { authHook, createUser } from '../src/auth.js';
 import { closeDb, getDb, initDb } from '../src/db/index.js';
 import { agentDocsRoutes } from '../src/routes/agent-docs.js';
 import { agentDocsLaunch } from '../src/services/agent-docs.js';
-import { archiveCipherOverhead, archiveCiphertext } from '../src/services/archive-encryption.js';
+import { sealArchive, archiveCipherOverhead, archiveCiphertext } from '../src/services/archive-encryption.js';
 import { initializeArchiveEncryption } from '../src/services/archive-encryption-migration.js';
 import { knowledgeMemoryContext, managedKnowledgeContext, managedPlatformPrefix, saveManagedKnowledgeContext, sessionAgentContext } from '../src/services/agents/session.js';
 import type { AgentSession } from '../src/services/agents/types.js';
 import * as dialogue from '../src/services/conversation-reader.js';
 import { getKnowledge, knowledgeStartupCatalog, permanentlyDeleteMemory, searchTabKnowledge, writeKnowledge } from '../src/services/shared-knowledge.js';
-import { captureTabConversationMemory, listTabConversationMemory, readTabConversationMemory } from '../src/services/tab-conversation-memory.js';
+import { previousTabConversations, captureTabConversationMemory, listTabConversationMemory, readTabConversationMemory } from '../src/services/tab-conversation-memory.js';
 import { migrateTabStorage, tabStoragePath } from '../src/services/tab-storage.js';
 import { createTestDatabase } from './helpers/database.js';
 
@@ -196,4 +196,38 @@ it('copies encrypted archives to a configured agent root and authenticates metad
   writeFileSync(index, original);
   expect((await listTabConversationMemory(id, { limit: 1 }))?.messages[0].text).toBe(message);
   expect((await listTabConversationMemory(id, { limit: 1 }))?.messages[0].text).toBe(message);
+});
+
+
+it('keeps adjacent archive pages stable and invalidates cursors when the encrypted index changes', async()=>{
+  const agent=tab();
+  await enableEncryption();
+  const path=tabStoragePath(agent.id);
+  await fs.mkdir(path,{recursive:true});
+  const identity=(kind:string,id='')=>JSON.stringify(['tab-archive',agent.id,kind,id,0]);
+  const data:Buffer[]=[];
+  const entries=Array.from({length:1000},(_,i)=>{
+    const id='1-'+i;
+    const bytes=Buffer.from('message '+i);
+    const start=i*(archiveCipherOverhead+16);
+    data.push(sealArchive(Buffer.from(bytes.toString().padEnd(16)),identity('body',id)));
+    return {id,start,bytes:16,kind:'user',timestamp:null};
+  });
+  writeFileSync(join(path,'conversation.enc'),Buffer.concat(data));
+  const publish=()=>writeFileSync(join(path,'index.json'),sealArchive(Buffer.from(JSON.stringify({
+    encrypted:true,bytes:entries.length*16,entries,sources:[{number:1,key:'older',generation:'g',head:null}]
+  })),identity('index')));
+  publish();
+  const read=(before?:string)=>previousTabConversations(agent.context,before);
+  const first=await read();
+  expect(first?.rows).toHaveLength(40);
+  expect(first?.before).toBe('1-961');
+  const deep=await read('1-80');
+  expect(deep?.rows[0]).toMatchObject({id:'1-40',text:'message 40      '});
+  expect(await read('1-80')).toEqual(deep);
+  expect((await read(deep!.before!))?.rows[0].id).toBe('1-0');
+  entries.pop();
+  publish();
+  expect(await read('1-999')).toBeNull();
+  expect((await read())?.before).toBe('1-960');
 });

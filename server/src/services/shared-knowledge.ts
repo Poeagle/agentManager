@@ -1,5 +1,6 @@
 import type { DreamLog } from './knowledge-dreams.js';
 import { confirmedPreference, type Preference, type PreferenceSignal } from '../shared/preference.js';
+import { openSecret, sealSecret } from './platform-ai/config.js';
 import { archiveCiphertext, archiveEncryptionEnabled, openArchive, sealArchive } from './archive-encryption.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
@@ -58,7 +59,7 @@ export function claimPrivateKnowledgeTab(tabId: string, userId: string) {
 }
 
 export type KnowledgeKind = 'memory' | 'skill';
-export type KnowledgeSource = { user_id: string; project_id?: string; tab_id?: string; message_id?: string; item_id?: string; item_revision?: number };
+export type KnowledgeSource = { request_message_id?:string; user_id: string; project_id?: string; tab_id?: string; message_id?: string; item_id?: string; item_revision?: number };
 type Summary = { preference?: Preference; title: string; description: string; keywords: string[]; startup: boolean };
 type Body = { reference?: string };
 export type KnowledgeMark = { start: number; end: number; kind: 'added' | 'modified' | 'removed' };
@@ -75,7 +76,8 @@ type Revision = Summary & Body & {
   evidence_key?: string;
   source: KnowledgeSource; published_by: string; published_at: string;
 };
-type Item = { kind: KnowledgeKind; id: string; versions: Revision[]; marks?: ChangeMarks;
+type BodySnapshot = { revision:number; sealed:string; recipients?:string[] };
+type Item = { edits?:BodySnapshot[]; kind: KnowledgeKind; id: string; versions: Revision[]; marks?: ChangeMarks;
   beforeMerge?: { revision: number; content: string; recipients?: string[] } };
 type Change = { item_id: string; kind: KnowledgeKind; base_revision: number; reason: string } &
   ({ operation: 'write' | 'merge'; preference_signal?: PreferenceSignal; merge_sources?: MergeSource[]; title: string; description: string; keywords: string[]; startup: boolean; content: string }
@@ -567,9 +569,9 @@ export async function changeManagedPersonalKnowledgeGrant(scope: KnowledgeScope,
   });
 }
 
-function memoryRecipients(scope: KnowledgeScope, itemId: string) {
+function memoryRecipients(scope: KnowledgeScope, itemId: string, kind:KnowledgeKind='memory') {
   if ('userId' in scope) return personalKnowledgeGrantRecipients(scope.userId, {
-    scope: scope.scope, kind: 'memory', itemId, projectId: 'projectId' in scope ? scope.projectId : undefined,
+    scope: scope.scope, kind, itemId, projectId: 'projectId' in scope ? scope.projectId : undefined,
   }).sort();
 }
 
@@ -648,8 +650,11 @@ export async function permanentlyDeleteMemory(scope: KnowledgeScope, input: {
     if (!current) throw new KnowledgeError(404, '找不到要删除的记忆');
     if (current.revision !== input.base_revision) throw new KnowledgeError(409, '记忆已更新，请查看最新版再删除');
     if (data.dreams) {
-      data.dreams.runs = data.dreams.runs.filter(run => !run.proposals.some(p =>
-        [...p.before,...p.after].some(d => d.kind === 'memory' && d.id === id)));
+      for (const run of data.dreams.runs) {
+        run.proposals = run.proposals.filter(p =>
+          ![...p.before,...p.after].some(d => d.kind === 'memory' && d.id === id));
+      }
+      data.dreams.runs = data.dreams.runs.filter(run=>run.proposals.length);
       delete data.dreams.seen['memory:'+id];
       data.dreams.version++;
     }
@@ -701,6 +706,30 @@ export async function writeKnowledge(scope: KnowledgeScope, input: KnowledgeChan
   return result;
 }
 
+function editIdentity(scope:KnowledgeScope,item:Item,revision:number) {
+  return JSON.stringify(['knowledge',scope.scope,'userId' in scope && scope.userId,
+    'projectId' in scope && scope.projectId,item.kind,item.id,revision]);
+}
+
+function editBody(scope:KnowledgeScope,item:Item,snapshot:BodySnapshot | NonNullable<Item['beforeMerge']>) {
+  return 'sealed' in snapshot ? openSecret(snapshot.sealed,editIdentity(scope,item,snapshot.revision)) : snapshot.content;
+}
+
+// Commit encrypted snapshots with the body journal, even on unencrypted archives.
+function saveEdit(data:Catalog,scope:KnowledgeScope,item:Item,revision:number,content:string) {
+  const snapshot = {revision,sealed:sealSecret(content,editIdentity(scope,item,revision)),recipients:memoryRecipients(scope,item.id,item.kind)};
+  item.edits = [snapshot,...(item.edits??[])].slice(0,3);
+  let remaining=4*1024*1024;
+  const candidates=data.items.filter(i=>i.edits?.length)
+    .sort((a,b)=>Number(b===item)-Number(a===item) || b.versions.at(-1)!.published_at.localeCompare(a.versions.at(-1)!.published_at));
+  for (const candidate of candidates) candidate.edits=candidate.edits!.filter(edit=>{
+    const size=Buffer.byteLength(edit.sealed);
+    if(size>remaining)return false;
+    remaining-=size;
+    return true;
+  });
+}
+
 type KnowledgeNoticeInput = Parameters<typeof publishKnowledgeChange>[1];
 async function stageKnowledge(scope: KnowledgeScope, data: Catalog, stage: (change: {body: CurrentBody}) => void,
   notices: KnowledgeNoticeInput[], input: KnowledgeChange, source: KnowledgeSource,
@@ -744,8 +773,13 @@ async function stageKnowledge(scope: KnowledgeScope, data: Catalog, stage: (chan
     summary = { title: input.title, description: input.description, keywords: input.keywords,
       startup: input.kind === 'memory' && input.startup };
     if (!content.endsWith('\n')) content += '\n';
-    const before = merging?.before ?? (current && !current.archived && (source.tab_id || current.preference)
+    const before = merging?.before ?? (current
       ? await readText(await bodyPath(scope, input.kind, input.item_id)) : '');
+    if (item && current && !merging && !current.archived &&
+        (before!==content || current.title!==input.title || current.description!==input.description ||
+        current.startup!==input.startup || JSON.stringify(current.keywords)!==JSON.stringify(input.keywords))) {
+      saveEdit(data,scope,item,current.revision,before);
+    }
     preferenceFields = updatePreference(scope, input, source, item, current?.title === input.title &&
       current.description === input.description && before.trim() === content.trim());
     if (source.tab_id) marks = { body: bodyMarks(before, content),
@@ -755,23 +789,26 @@ async function stageKnowledge(scope: KnowledgeScope, data: Catalog, stage: (chan
     if (!current) throw new KnowledgeError(404, '找不到要变更的条目');
     let selected = current;
     if (input.operation === 'restore' && input.revision !== current.revision) {
-      const backup = item?.beforeMerge;
+      const edit = !current.archived && item?.edits?.find(s=>s.revision===input.revision);
+      const backup = edit || item?.beforeMerge;
       const previous = item?.versions.find(version => version.revision === input.revision);
-      if (input.kind !== 'memory' || !previous || backup?.revision !== input.revision) {
-        throw new KnowledgeError(400, '找不到可恢复的合并前记忆版本');
+      if (!item || !previous || backup?.revision !== input.revision) {
+        throw new KnowledgeError(400, '找不到可恢复的历史版本');
       }
-      if (memoryRecipients(scope, input.item_id)?.some(id => !backup.recipients?.includes(id))) {
-        throw new KnowledgeError(409, '合并后新增了授权对象，请先核对个人记忆授权');
+      if (memoryRecipients(scope, input.item_id, input.kind)?.some(id => !backup.recipients?.includes(id))) {
+        throw new KnowledgeError(409, '保存后新增了授权对象，请先核对个人知识授权');
       }
+      const restored = editBody(scope,item,backup);
       selected = previous;
+      const before = await readText(await bodyPath(scope, input.kind, input.item_id));
+      if (edit) saveEdit(data,scope,item,current.revision,before);
       if (source.tab_id) {
-        const before = await readText(await bodyPath(scope, input.kind, input.item_id));
-        marks = { body: bodyMarks(before, backup.content),
+        marks = { body: bodyMarks(before, restored),
           keywords: markChanges(diffArrays(current.keywords, previous.keywords), words => words.length) };
       }
-      stage({ body: { id: input.item_id, kind: input.kind, content: backup.content } });
+      stage({ body: { id: input.item_id, kind: input.kind, content: restored } });
     } else if (input.operation === 'restore' && !current.archived) {
-      throw new KnowledgeError(400, '只能恢复当前归档或保留的合并前版本');
+      throw new KnowledgeError(400, '只能恢复当前归档或保留的历史版本');
     }
     if (input.operation === 'archive' && current.archived) throw new KnowledgeError(409, '条目已归档');
     const { title, description, keywords, startup } = selected;
@@ -862,12 +899,16 @@ export function readDreamLog(scope: KnowledgeScope) {
 // successful reports about that same text, never two reads or a dream rewrite.
 function hasRepeatedValidation(item: Item) {
   const [prior,current] = item.versions.slice(-2);
-  if (!current || item.marks?.body.length !== 0 || prior.title !== current.title ||
+  if (!prior || !current || item.marks?.body.length !== 0 || prior.title !== current.title ||
       prior.description !== current.description || prior.archived) return false;
-  const task = (v: Revision) => v.source.tab_id && (v.source.message_id || v.conversation_started_at || v.source.tab_id);
+  const independent = prior.source.tab_id !== current.source.tab_id ||
+    (prior.source.request_message_id && current.source.request_message_id
+      ? prior.source.request_message_id !== current.source.request_message_id
+      : prior.conversation_started_at && current.conversation_started_at &&
+        prior.conversation_started_at !== current.conversation_started_at);
   const report = (v: Revision) => v.reason.replace(/\s+/g,'');
-  return task(prior) !== task(current) && report(prior) !== report(current) &&
-    [prior,current].every(v=>v.operation === 'write' && task(v) &&
+  return !!independent && report(prior) !== report(current) &&
+    [prior,current].every(v=>v.operation === 'write' && v.source.tab_id &&
       !/未通过|未验证|待验证|失败|未完成|不通过|未复验|failed|pending/i.test(report(v)) &&
       /(?:实测|验收|复验|验证|回归|演练)(?:已)?通过|tests?passed/i.test(report(v)));
 }
@@ -971,6 +1012,7 @@ export async function saveLegacyKnowledgeDraft(scope: KnowledgeScope, id: string
 }
 
 type KnowledgeListOptions = {
+  bodyBudget?: {remaining:number; limited:boolean};
   startupOnly?: boolean; includeArchived?: boolean; includePreview?: boolean; offset?: number; preferRead?: boolean; allowedItems?: ReadonlySet<string>;
 };
 
@@ -998,15 +1040,34 @@ function knowledgeScore(query?: string) {
 async function listCatalogKnowledge(scope: KnowledgeScope, { items }: Catalog, filter: KnowledgeFilter, options: KnowledgeListOptions) {
   const scoreOf = knowledgeScore(filter.q);
   const offset = options.offset ?? 0;
+  const misses: {id:string; version:Revision}[]=[];
   const candidates = items.flatMap(item => {
     if (options.allowedItems && !options.allowedItems.has(`${item.kind}:${item.id}`)) return [];
     const version = item.versions.at(-1);
     if (!version || (version.archived && !options.includeArchived) || (filter.kind && item.kind !== filter.kind)) return [];
     if (options.startupOnly && version.preference && !confirmedPreference(effectivePreference(version.preference))) return [];
     const score = scoreOf(item.id, version);
-    if (score < 0) return [];
+    if (score < 0) {
+      if(options.bodyBudget && item.kind==='memory' && !version.archived)misses.push({id:item.id,version});
+      return [];
+    }
     return [{ score, item: { scope: scope.scope, kind: item.kind, id: item.id, ...publicRevision(version) } }];
   });
+  // Inspect only authorized, current memory bodies. Never read old edits
+  // or increment usage counters when merely checking for a match.
+  const budget=options.bodyBudget;
+  if(budget && misses.length){
+    const words=filter.q!.toLowerCase().split(/\s+/).filter(Boolean);
+    misses.sort((a,b)=>b.version.published_at.localeCompare(a.version.published_at) || a.id.localeCompare(b.id));
+    for(const {id,version} of misses){
+      if(!budget.remaining){budget.limited=true;break;}
+      budget.remaining--;
+      try {
+        const body=(await readText(await bodyPath(scope,'memory',id))).toLowerCase();
+        if(words.every(w=>body.includes(w)))candidates.push({score:0,item:{scope:scope.scope,kind:'memory',id,...publicRevision(version)}});
+      } catch { budget.limited=true; }
+    }
+  }
   const count = options.preferRead ? knowledgeReadCounts(scope, candidates.map(({ item }) => item.id)) : () => 0;
   const priority = (value: Summary) => !value.preference ? 0 : value.preference.status === 'explicit' ? 2
     : confirmedPreference(value.preference) ? 1 : -1;
@@ -1040,7 +1101,7 @@ async function grantedKnowledgeGroups(scope: Extract<KnowledgeScope, { userId: s
 }
 
 export async function listGrantedKnowledge(scope: KnowledgeScope, filter: KnowledgeFilter,
-  options: { includePreview?: boolean; preferRead?: boolean; startupOnly?: boolean } = {}) {
+  options: Pick<KnowledgeListOptions,'includePreview'|'preferRead'|'startupOnly'|'bodyBudget'> = {}) {
   if (!('userId' in scope)) return [];
   const projectId = 'projectId' in scope ? scope.projectId : undefined;
   const items = [];
@@ -1063,10 +1124,13 @@ export async function searchTabKnowledge(projectId: string | undefined, filter: 
     (!filter.scope || scope === filter.scope) && (!filter.projectOnly || isProjectKnowledge(scope)));
   const offset = filter.offset ?? 0;
   const end = offset + filter.limit;
+  let limited=false;
   const candidates = { ...filter, limit: end + 1 };
   const groups = await Promise.all(scopes.map(async scope => {
-    const items = await listKnowledge(scope, candidates);
-    const granted = await listGrantedKnowledge(scope, candidates);
+    const bodyBudget=filter.kind==='memory' && filter.q?.trim() ? {remaining:48,limited:false} : undefined;
+    const items = await listKnowledge(scope, candidates, {bodyBudget});
+    const granted = await listGrantedKnowledge(scope, candidates, {bodyBudget});
+    if(bodyBudget?.limited)limited=true;
     if ('userId' in scope && tabId && (items.length || granted.length) && !claimPrivateKnowledgeTab(tabId, scope.userId)) return [];
     return [...withKnowledgeReadCounts(scope, items), ...granted];
   }));
@@ -1074,7 +1138,7 @@ export async function searchTabKnowledge(projectId: string | undefined, filter: 
   const scoreOf = knowledgeScore(filter.q);
   const ranked = groups.flat().map(item => ({ item, score: scoreOf(item.id, item) }))
     .sort((a, b) => b.score - a.score);
-  return { items: ranked.slice(offset, end).map(entry => entry.item), ...(ranked.length > end && { next_offset: end }) };
+  return { ...(limited && {body_search_limited:true}), items: ranked.slice(offset, end).map(entry => entry.item), ...(ranked.length > end && { next_offset: end }) };
 }
 
 export async function getKnowledge(scope: KnowledgeScope, kind: KnowledgeKind, id: string,
@@ -1084,13 +1148,15 @@ export async function getKnowledge(scope: KnowledgeScope, kind: KnowledgeKind, i
     const current = item?.versions.at(-1);
     if (!item || !current) return null;
     const { history, revision } = options;
-    const backup = history && kind === 'memory' ? item.beforeMerge : undefined;
-    const earlier = backup && item.versions.find(entry => entry.revision === backup.revision);
-    const versions = history ? { history: (earlier ? [current, earlier] : [current]).map(revisionDetails) } : {};
+    const snapshots=history ? [...(item.beforeMerge?[item.beforeMerge]:[]),...(current.archived?[]:item.edits??[])] : [];
+    const backup=snapshots.find(v=>v.revision===revision);
+    const entries=item.versions.filter(v=>snapshots.some(s=>s.revision===v.revision)).reverse();
+    const earlier=entries.find(v=>v.revision===revision);
+    const versions = history ? { history: [current,...entries].map(revisionDetails) } : {};
     if (revision !== undefined && revision !== current.revision) {
       if (!backup || !earlier || earlier.revision !== revision) return null;
       return { item: { scope: scope.scope, kind, id, ...revisionDetails(earlier) },
-        content: backup.content, body_path: undefined, ...versions };
+        content: editBody(scope,item,backup), body_path: undefined, ...versions };
     }
     if (current.archived && !history && revision === undefined) return null;
     const path = !current.archived || options.includeBodyPath ? await bodyPath(scope, kind, id) : undefined;
@@ -1167,16 +1233,19 @@ export function getLegacyKnowledgeDraft(scope: KnowledgeScope, id: string) {
 }
 
 export async function knowledgeSkillSummaries(projectId: string | null | undefined, privateUserId?: string, tabId?: string,
-  limits?: { project: number; platform: number }): Promise<(Awaited<ReturnType<typeof listKnowledge>>[number] & {
+  limits?: { project: number; platform: number; onLimited?:(reason:'more'|'unavailable')=>void }): Promise<(Awaited<ReturnType<typeof listKnowledge>>[number] & {
     owner_id?: string; owner_name?: string;
   })[]> {
   const blocks = await Promise.allSettled(knowledgeScopesFor(projectId, privateUserId).map(async scope => {
     const filter = { kind: 'skill' as const, limit: (isProjectKnowledge(scope.scope) ? limits?.project : limits?.platform) ?? 50 };
-    const items = await listKnowledge(scope, filter, { preferRead: !!limits });
-    const granted = await listGrantedKnowledge(scope, filter, { preferRead: !!limits });
+    const probe=limits?{...filter,limit:filter.limit+1}:filter;
+    const items = await listKnowledge(scope, probe, { preferRead: !!limits });
+    const granted = await listGrantedKnowledge(scope, probe, { preferRead: !!limits });
     if ('userId' in scope && tabId && (items.length || granted.length) && !claimPrivateKnowledgeTab(tabId, scope.userId)) return [];
-    return [...items, ...granted];
+    if(items.length>filter.limit || granted.length>filter.limit)limits?.onLimited?.('more');
+    return [...items.slice(0,filter.limit), ...granted.slice(0,filter.limit)];
   }));
+  if(blocks.some(b=>b.status==='rejected'))limits?.onLimited?.('unavailable');
   return blocks.flatMap(block => block.status === 'fulfilled' ? block.value : []);
 }
 
@@ -1185,6 +1254,14 @@ export async function knowledgeStartupCatalog(projectId?: string, privateUserId?
   const preferences: Partial<Record<KnowledgeScopeName, {id:string;summary:string}[]>> = {};
   let projectMaintenance: MemoryMaintenance | undefined;
   const scopes = knowledgeScopesFor(projectId, privateUserId);
+  // Resolve ownership before truncation, including entries beyond both
+  // the five defaults and the twenty startup titles.
+  const localScope=scopes.find(scope=>scope.scope==='private-project');
+  const overrides=localScope ? await withCatalog(localScope,async data=>new Set(data.items.flatMap(item=>{
+    const v=item.versions.at(-1);
+    return item.kind==='memory' && v && !v.archived && confirmedPreference(effectivePreference(v.preference)) ? [item.id] : [];
+  }))).catch(()=>null) : new Set<string>();
+  let truncated=false;
   const blocks = await Promise.allSettled(scopes.map(async scope => {
     const filter = { kind: 'memory' as const, limit: 20 };
     const budget = 'projectId' in scope ? 1200 : 650;
@@ -1207,13 +1284,18 @@ export async function knowledgeStartupCatalog(projectId?: string, privateUserId?
     if (scope.scope === 'project') {
       return withCatalog(scope, async data => {
         const maintenance = memoryMaintenance(data);
-        const items = await listCatalogKnowledge(scope, data, filter, { preferRead: true });
+        const items = await listCatalogKnowledge(scope, data, {...filter,limit:21}, { preferRead: true });
+        if (pickTitles(items).length<items.length) truncated=true;
         return { scope: scope.scope, titles: pickTitles(items),
           maintenance: maintenance.active_count >= maintenance.threshold ? maintenance : undefined };
       });
     }
     const options = { preferRead:true, startupOnly:true };
-    const own = await listKnowledge(scope, filter, options);
+    const own = await withCatalog(scope,async data=>{
+      const catalog=scope.scope!=='private-platform'?data:{...data,items:data.items.filter(item=>
+        !item.versions.at(-1)?.preference || (overrides!==null && !overrides.has(item.id)))};
+      return listCatalogKnowledge(scope,catalog,{...filter,limit:21},options);
+    });
     const granted = await listGrantedKnowledge(scope, filter, options);
     // Only owner-authored summaries belong in a profile. Grants are discovery labels.
     const profile: {id:string;summary:string}[] = [];
@@ -1228,6 +1310,7 @@ export async function knowledgeStartupCatalog(projectId?: string, privateUserId?
     const titles = pickTitles([...own, ...granted].filter(record => !selected.has(knowledgeTitleKey(record.title))),
       profile.length ? JSON.stringify(profile).length : 0, profile.length);
     if ('userId' in scope && ((!titles.length && !profile.length) || tabId && !claimPrivateKnowledgeTab(tabId, scope.userId))) return;
+    if (titles.length+profile.length < own.length+granted.length) truncated=true;
     return { scope: scope.scope, titles, profile };
   }));
   for (const block of blocks) {
@@ -1239,11 +1322,11 @@ export async function knowledgeStartupCatalog(projectId?: string, privateUserId?
   }
   // A project override of the same personal topic is the effective default
   // here. Never alter the platform preference or infer identity across owners.
-  const local = preferences['private-project'];
-  if (local && preferences['private-platform']) {
+  const local = preferences['private-project']??[];
+  if (preferences['private-platform']) {
     const global = preferences['private-platform'].filter(p => !local.some(q => q.id === p.id || knowledgeTitleKey(q.summary) === knowledgeTitleKey(p.summary)));
     if (global.length) preferences['private-platform'] = global;
     else delete preferences['private-platform'];
   }
-  return { titlesByScope, preferences, projectMaintenance };
+  return { titlesByScope, preferences, projectMaintenance, truncated, unavailable:overrides===null || blocks.some(b=>b.status==='rejected') };
 }

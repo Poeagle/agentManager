@@ -683,6 +683,8 @@ function runMigrations(): void {
     addColumn('scheduled_tasks','program','TEXT');
     addColumn('scheduled_tasks','missed_policy',"TEXT NOT NULL DEFAULT 'latest'");
     addColumn('scheduled_task_runs','execution','TEXT');
+    addColumn('scheduled_task_runs','discovered_at','TEXT');
+    addColumn('scheduled_task_runs','dispatch_started_at','TEXT');
     addColumn('platform_ai_outbox','schedule_run_id','TEXT');
     db.exec('CREATE INDEX IF NOT EXISTS idx_schedule_delivery ON platform_ai_outbox(schedule_run_id) WHERE schedule_run_id IS NOT NULL');
     addColumn('conversation_input_sources','schedule_run_id','TEXT');

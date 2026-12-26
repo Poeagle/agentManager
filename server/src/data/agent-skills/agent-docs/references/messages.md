@@ -101,3 +101,5 @@ python3 scripts/platform_api.py operation -- "$request_id"
 ```
 
 接收方的运行状态用于了解它是否空闲或正在执行。需要确认任务是否已做完时，以引用原消息的 `result` 和附带证据为准。消息正文建议见 [协作规范](collaboration.md#消息约定)。
+
+收件箱和正文可查 7 天。原委派的任务关联及防重回执保留 90 天，前提是双方 agent 仍可访问。跨周结果继续沿原 `reply_to` 回传。结果待确认时先用原请求 ID 核对。重启后若回执含 `interrupted`，逐项核对 `results` 或 `initial_message_status`，不要重复派发。网页「任务跟踪」由本人核对并验收。

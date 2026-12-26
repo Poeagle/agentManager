@@ -9,6 +9,7 @@ import { sessionRecordArchiveState } from '../services/session-record-deletion.j
 import { createHash, randomUUID } from 'node:crypto';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { workTrackingRoutes } from './work-tracking.js';
 import { findUserById, userCanUseSessionTool, userCanUseToolForProject, userProjectIds, type SessionAccessLevel } from '../auth.js';
 import { getDb } from '../db/index.js';
 import { agentDocsAllowed, agentDocsLiveStates, channelReportPending, agentDocsTabAccessible, preparingProjectTab, childAgentInstructions, authenticatedPlatformTab, withAgentDocsCreation, withAgentDocsHandoff } from '../services/agent-docs.js';
@@ -184,12 +185,12 @@ const matchingTaskResult = `
   SELECT result.id FROM agent_docs_handoffs result
   WHERE result.reply_to=task.id AND result.source_tab_id=task.target_tab_id
     AND result.target_tab_id=task.source_tab_id AND result.intent='result'
-    AND result.status IN ('stored','submitted','queued')
-    AND result.created_at>=datetime('now','-7 days')
+    AND (result.status IN ('stored','submitted','queued') OR result.reviewed_at IS NOT NULL)
+    AND result.created_at>=datetime('now','-90 days')
   ORDER BY result.rowid DESC LIMIT 1
 `;
 const trackedTask = `task.target_tab_id=? AND task.intent='task' AND task.reply_to IS NULL
-  AND task.status<>'rejected' AND task.created_at>=datetime('now','-7 days')`;
+  AND task.status<>'rejected' AND task.created_at>=datetime('now','-90 days')`;
 
 function hasUnreturnedTask(tabId: string, exceptMessageId: string | null = null): boolean {
   return !!getDb().prepare(`
@@ -322,7 +323,9 @@ function operation(scope: RequestScope, requestId: string): Operation | undefine
       FROM platform_ai_operations WHERE id=? AND created_at>=datetime('now','-7 days')`)
       .get(channelOperationId(scope, requestId)) as Operation | undefined;
   }
-  return getDb().prepare("SELECT fingerprint,state,result FROM agent_docs_operations WHERE tab_id=? AND request_id=? AND created_at>=datetime('now','-7 days')")
+  return getDb().prepare(`SELECT fingerprint,state,result FROM agent_docs_operations AS o WHERE tab_id=? AND request_id=? AND
+    (created_at>=datetime('now','-7 days') OR (created_at>=datetime('now','-90 days') AND (batch_id IS NOT NULL OR EXISTS
+    (SELECT 1 FROM agent_docs_handoffs h WHERE h.source_tab_id=o.tab_id AND h.request_id=o.request_id AND h.intent IN ('task','result')))))`)
     .get(scope.source.id, requestId) as Operation | undefined;
 }
 
@@ -350,9 +353,16 @@ async function mutate(scope: RequestScope, kind: string, input: { request_id: st
   const db = getDb(), dispatch = options?.dispatch;
   const requestId = input.request_id;
   const fingerprint = createHash('sha256').update(JSON.stringify([kind, input])).digest('hex');
-  db.prepare("DELETE FROM agent_docs_operations WHERE created_at < datetime('now', '-7 days')").run();
-  db.prepare("DELETE FROM agent_docs_handoffs WHERE created_at < datetime('now', '-7 days')").run();
-  db.prepare("DELETE FROM agent_docs_batches WHERE wake_status<>'waiting' AND deadline < ?").run(Date.now() - LIMITS.operation_retention_seconds * 1000);
+  // Expire text separately. Retain only correlation data for long-running work.
+  db.transaction(()=>{
+    db.prepare(`DELETE FROM agent_docs_handoffs WHERE created_at<datetime('now','-7 days')
+      AND (intent NOT IN ('task','result') OR created_at<datetime('now','-90 days'))`).run();
+    db.prepare("UPDATE agent_docs_handoffs SET content='',source_label='' WHERE created_at<datetime('now','-7 days') AND (content<>'' OR source_label<>'')").run();
+    db.prepare(`DELETE FROM agent_docs_operations AS o WHERE created_at<datetime('now','-7 days')
+      AND (created_at<datetime('now','-90 days') OR (batch_id IS NULL AND NOT EXISTS
+        (SELECT 1 FROM agent_docs_handoffs h WHERE h.source_tab_id=o.tab_id AND h.request_id=o.request_id AND h.intent IN ('task','result'))))`).run();
+    db.prepare("DELETE FROM agent_docs_batches WHERE wake_status<>'waiting' AND deadline < ?").run(Date.now()-90*86400000);
+  })();
   const previous = operation(scope, requestId);
   if (previous) {
     if (previous.fingerprint !== fingerprint) throw Object.assign(Error('同一 request_id 对应了不同请求'), { statusCode: 409 });
@@ -737,6 +747,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     CREATE INDEX IF NOT EXISTS agent_docs_child_tabs ON sessions(parent_session_id,created_by_user_id,project_id);
   `);
   initAgentDocsBatches();
+  await app.register(workTrackingRoutes);
   const batches = agentDocsBatchScheduler(
     (batch, text) => wakeBatchParent(app, batch, batch.id, '协作结果', text),
     error => app.log.warn({ err: error }, 'Agent Docs batch wake could not be confirmed'),
@@ -856,9 +867,10 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     scoped.get<{ Params: { id: string } }>('/scheduled-tasks/:id/runs', async (req, reply) => {
       const scope = readActor(req), task = accessibleTask(scope, req.params.id);
       if (!task) return reply.code(404).send({ error: '找不到定时任务' });
-      const query=z.strictObject({run_id:z.string().min(1).max(256).optional()}).safeParse(req.query);
+      const query=z.strictObject({before:z.string().min(1).max(256).optional(),run_id:z.string().min(1).max(256).optional()}).safeParse(req.query);
       if(!query.success)return reply.code(400).send({error:'运行记录查询参数无效'});
-      const suffix=query.data.run_id?'?run_id='+encodeURIComponent(query.data.run_id):'';
+      if(query.data.run_id && query.data.before)return reply.code(400).send({error:'运行详情与分页不能同时查询'});
+      const suffix=query.data.run_id?'?run_id='+encodeURIComponent(query.data.run_id):query.data.before?'?before='+encodeURIComponent(query.data.before):'';
       return platformApi(app, scope.userId, 'GET', `/api/scheduled-tasks/${encodeURIComponent(task.id)}/runs${suffix}`);
     });
 
@@ -1269,7 +1281,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const rows = getDb().prepare(`SELECT h.id,h.target_tab_id,h.source_tab_id,h.source_label,h.request_id,h.reply_to,h.batch_id,h.status,
         substr(h.content,1,400) AS preview,h.intent,h.created_at,h.rowid AS cursor,
         EXISTS(SELECT 1 FROM agent_docs_handoffs r WHERE r.reply_to=h.id AND r.source_tab_id=h.target_tab_id
-          AND r.intent='result' AND r.status IN ('queued','submitted','stored')) AS result_replied
+          AND r.intent='result' AND (r.status IN ('queued','submitted','stored') OR r.reviewed_at IS NOT NULL)) AS result_replied
         FROM agent_docs_handoffs h WHERE h.target_tab_id=? AND h.rowid>?
         AND h.status<>'rejected' AND h.created_at>=datetime('now','-7 days') ORDER BY h.rowid LIMIT ?`)
         .all(scope.source.id, cursor, LIMITS.page_size + 1) as Handoff[];
@@ -1337,7 +1349,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         if (input.reply_to) {
           const original = getDb().prepare(`SELECT source_tab_id, CASE WHEN intent='task' AND reply_to IS NULL THEN batch_id END AS batch_id
             FROM agent_docs_handoffs WHERE id=? AND target_tab_id=? AND status<>'rejected'
-            AND created_at>=datetime('now','-7 days')`).get(input.reply_to, scope.source.id) as
+            AND (created_at>=datetime('now','-7 days') OR (intent='task' AND created_at>=datetime('now','-90 days')))`).get(input.reply_to, scope.source.id) as
             { source_tab_id: string; batch_id: string | null } | undefined;
           if (!original) return { results: [], status: 'rejected', reason: '找不到可回传的原消息' };
           if (original.batch_id) {

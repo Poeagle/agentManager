@@ -202,6 +202,7 @@ function validateInput(userId: string, input: ScheduledTaskInput): string | null
       if (input.stop_at && Date.parse(input.stop_at) <= Date.parse(at)) return '截止时间必须晚于单次执行时间';
     }
     validateTaskConditions(input.start_conditions, input.timezone, 'start', input.target_type === 'existing');
+    if(input.program && flattenTaskConditions(input.daily_stop_conditions ?? null).some(c=>['completed_today','execution_failures_today'].includes(c.type)))return '回答完成和失败条件仅适用于提示词任务';
     validateTaskConditions(input.daily_stop_conditions, input.timezone, 'stop', input.target_type === 'existing');
     if (!['wait', 'skip'].includes(input.condition_unmet_policy ?? 'wait')) throw new Error('请选择等待条件满足或跳过本次执行');
   } catch (error) {
@@ -355,7 +356,7 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
     },
   );
 
-  app.get<{ Params: { id: string }; Querystring: { run_id?: string; offset?: string } }>(
+  app.get<{ Params: { id: string }; Querystring: { run_id?: string; before?:string; offset?: string } }>(
     '/scheduled-tasks/:id/runs',
     async (req, reply) => {
       const task = taskForUser(req.params.id, req.user!.id);
@@ -371,6 +372,11 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
           return reply.code(403).send({ error: '无权读取程序结果' });
         }
       }
+      const before = req.query.before ?? null;
+      if (before!==null && (id!==null || offset || typeof before!=='string' || !before || before.length>256))
+        return reply.code(400).send({error:'运行记录游标无效'});
+      const anchor=before===null ? undefined : getDb().prepare('SELECT started_at,rowid FROM scheduled_task_runs WHERE task_id=? AND id=?').get(task.id,before) as {started_at:string;rowid:number}|undefined;
+      if(before!==null && !anchor)return reply.code(409).send({error:'运行记录已变化，请重新查询'});
       const runs = getDb()
         .prepare(
           `SELECT r.*,p.name,p.finished,p.analysis,
@@ -385,11 +391,12 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
         CASE WHEN @id IS NOT NULL THEN p.stderr END stderr FROM scheduled_task_runs r
         LEFT JOIN program_results p ON p.run_id=r.id
         WHERE r.task_id=@task AND (@id IS NULL OR r.id=@id)
-        ORDER BY r.started_at DESC,r.rowid DESC LIMIT 50 OFFSET @offset`,
+        AND (@time IS NULL OR (r.started_at,r.rowid)<(@time,@position)) ORDER BY r.started_at DESC,r.rowid DESC LIMIT 51 OFFSET @offset`,
         )
-        .all({ id, task: task.id, offset }) as Array<{ error: string | null; result: string | null; execution:string|null; deliveries:string;delivery_details:string;notice_policy:string|null }>;
+        .all({ id, task: task.id, offset, time:anchor?.started_at??null,position:anchor?.rowid??null }) as Array<{ id:string; error: string | null; result: string | null; execution:string|null; deliveries:string;delivery_details:string;notice_policy:string|null }>;
       return {
-        runs: runs.map(({notice_policy,...run}) => ({
+        ...(runs.length>50 && {next_before:runs[49].id}),
+        runs: runs.slice(0,50).map(({notice_policy,...run}) => ({
           ...run,
           delivery_details:JSON.parse(run.delivery_details),
           execution: run.execution ? JSON.parse(run.execution) : undefined,
@@ -517,7 +524,7 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
     if (!!current.program!==!!input.program || current.program&&(executionProject(current)!==executionProject(input)||current.project_id!==input.project_id||current.target_session_id!==input.target_session_id))
       return reply.code(400).send({error:'如需更改执行方式或程序结果归属，请新建任务'});
     const pausing = req.body.enabled === false && Object.keys(req.body).length === 1;
-    if(current.program&&!pausing&&scheduleBusy(current.id))return reply.code(409).send({error:'程序正在执行，请先停止或等待结束'});
+    if((!current.program||!pausing)&&scheduleBusy(current.id))return reply.code(409).send({error:'任务正在派发或执行，请等待结束'});
     const error = pausing ? null : validateInput(req.user!.id, input);
     if (error) return reply.status(400).send({ error });
     const scheduleChanged = input.schedule_kind !== current.schedule_kind
@@ -598,7 +605,7 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.delete<{ Params: { id: string } }>('/scheduled-tasks/:id', async (req, reply) => {
-    if(taskForUser(req.params.id,req.user!.id)?.program&&scheduleBusy(req.params.id))return reply.code(409).send({error:'程序正在执行，请先停止或等待结束'});
+    if(taskForUser(req.params.id,req.user!.id)&&scheduleBusy(req.params.id))return reply.code(409).send({error:'任务正在派发或执行，请等待结束'});
     const result = getDb().prepare('DELETE FROM scheduled_tasks WHERE id = ? AND user_id = ?')
       .run(req.params.id, req.user!.id);
     if (!result.changes) return reply.status(404).send({ error: '定时任务不存在' });

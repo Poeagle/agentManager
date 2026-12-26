@@ -161,21 +161,24 @@ async function conditionContext(task: ScheduledTaskRow, now: number, stopOnly: b
       targetIdle = await scheduledTargetIdle(session);
     }
   }
+  let completedToday=0, executionFailuresToday=0;
   let successesToday = 0;
   let failuresToday = 0;
-  if (conditions.some((condition) => condition.type === 'successes_today' || condition.type === 'failures_today')) {
+  if (conditions.some((condition) => condition.type.endsWith('_today'))) {
     now = Math.max(now, Date.now());
     const today = localDateKey(now, task.timezone);
-    const runs = getDb().prepare(`SELECT status, started_at FROM scheduled_task_runs WHERE task_id = ? AND datetime(started_at) >= datetime(?, '-2 days')`)
-      .all(task.id, new Date(now).toISOString()) as Array<{ status: string; started_at: string }>;
+    const runs = getDb().prepare(`SELECT status, started_at, json_extract(execution,'$.state') outcome FROM scheduled_task_runs WHERE task_id = ? AND datetime(started_at) >= datetime(?, '-2 days')`)
+      .all(task.id, new Date(now).toISOString()) as Array<{ status: string; started_at: string; outcome:string|null }>;
     for (const run of runs) {
       const timestamp = Date.parse(run.started_at.includes('T') ? run.started_at : `${run.started_at.replace(' ', 'T')}Z`);
       if (!Number.isFinite(timestamp) || localDateKey(timestamp, task.timezone) !== today) continue;
       if (run.status === 'success' || run.status === 'queued') successesToday++;
       if (run.status === 'failed') failuresToday++;
+      if (run.outcome==='completed') completedToday++;
+      if (run.outcome==='failed') executionFailuresToday++;
     }
   }
-  return { now, timezone: task.timezone, targetIdle, quotaRemaining, successesToday, failuresToday };
+  return { now, timezone: task.timezone, targetIdle, quotaRemaining, successesToday, failuresToday, completedToday, executionFailuresToday };
 }
 
 async function conditionDecision(task: ScheduledTaskRow, now = Date.now(), stopOnly = false): Promise<ConditionDecision> {
@@ -334,16 +337,16 @@ async function createScheduledSession(task: ScheduledTaskRow, projectPath: strin
   );
 
   try {
+    if (task.dispatchRunId) getDb().prepare('UPDATE scheduled_task_runs SET session_id=? WHERE id=?')
+      .run(session.id,task.dispatchRunId);
     if (mode === 'session' && cliType === 'codex') {
       if (task.new_environment_id) getDb().prepare('UPDATE sessions SET agent_environment_id = ? WHERE id = ?').run(task.new_environment_id, session.id);
       if (preference) saveModelPreference(task.user_id, session.id, preference);
     }
     if (mode === 'terminal') {
       await sessionManager.spawnTerminal(session.id, projectPath, 120, 40);
-      if (!sessionManager.writeToSession(session.id, task.prompt, true)
-        || !sessionManager.writeToSession(session.id, '\r')) {
-        throw new Error('新终端已创建，但提示词发送失败');
-      }
+      if (!sessionManager.writeToSession(session.id, task.prompt, true)) throw new Error('新终端已创建，但提示词发送失败');
+      if (!sessionManager.writeToSession(session.id, '\r')) throw new AgentSubmissionError('提示词已粘贴，但提交结果未知，请先核对终端再决定是否重发','unknown');
 
     } else {
       const clientId=randomUUID();
@@ -352,7 +355,7 @@ async function createScheduledSession(task: ScheduledTaskRow, projectPath: strin
     }
     return session.id;
   } catch (error) {
-    failSessionSpawn(session.id);
+    if (!(error instanceof AgentSubmissionError && error.submission==='unknown')) failSessionSpawn(session.id);
     throw error;
   }
 }
@@ -456,7 +459,7 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string, w
       const next = sessionManager.getSession(session.id);
       const nextId = next && nativeConversationId(next);
       if (!fresh.ok) {
-        if(fresh.submission==='unknown')throw Error(fresh.error || '新会话创建结果待确认');
+        if(fresh.submission==='unknown')throw new AgentSubmissionError(fresh.error || '新会话创建结果待确认','unknown');
         // The current turn can start between preparing the brief and acquiring
         // the lifecycle lock. Queue on the original binding if it is now busy.
         if (!next || nextId !== nativeId || !await needsScheduledFollowUp(next)) {
@@ -595,7 +598,7 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string, w
       throw new TargetUnavailableError('目标 agent 提示词发送失败');
     }
     await new Promise(resolve=>setTimeout(resolve,50));
-    if (!sessionManager.writeToSession(session.id, '\r')) throw new Error('提示词已粘贴，但提交结果未知');
+    if (!sessionManager.writeToSession(session.id, '\r')) throw new AgentSubmissionError('提示词已粘贴，但提交结果未知，请先核对终端再决定是否重发','unknown');
   });
   return {sessionId:session.id};
 }
@@ -776,11 +779,22 @@ async function runProgramTask(task: ScheduledTaskRow, runId: string, resumedAt?:
   return result;
 }
 
+function insertRun(task:ScheduledTaskRow, trigger:'scheduled'|'manual', scheduledFor:string, discoveredAt=new Date().toISOString()) {
+  const taskId = task.id;
+  const runId = nanoid(12);
+  getDb().prepare(`
+    INSERT INTO scheduled_task_runs (id, task_id, trigger, scheduled_for, status, started_at,notice_policy,discovered_at)
+    VALUES (?, ?, ?, ?, 'running', ?,?,?)
+  `).run(runId, taskId, trigger, scheduledFor, new Date(Date.now()).toISOString(),task.notification??null,discoveredAt);
+  return runId;
+}
+
 export async function runScheduledTask(
   taskId: string,
   trigger: 'scheduled' | 'manual' = 'manual',
   scheduledFor = new Date(Date.now()).toISOString(),
   onStart?: (runId: string) => void,
+  claimedRun?: string,
 ): Promise<ScheduledRunResult> {
   if (inFlight.has(taskId)) {
     return { runId: '', status: 'failed', sessionId: null, error: '该任务已有一次执行正在进行' };
@@ -791,11 +805,7 @@ export async function runScheduledTask(
     return { runId: '', status: 'failed', sessionId: null, error: '定时任务已暂停' };
   }
 
-  const runId = nanoid(12);
-  getDb().prepare(`
-    INSERT INTO scheduled_task_runs (id, task_id, trigger, scheduled_for, status, started_at,notice_policy)
-    VALUES (?, ?, ?, ?, 'running', ?,?)
-  `).run(runId, taskId, trigger, scheduledFor, new Date(Date.now()).toISOString(),task.notification??null);
+  const runId = claimedRun ?? insertRun(task, trigger, scheduledFor);
   inFlight.add(taskId);
 
   try {
@@ -820,6 +830,10 @@ export async function runScheduledTask(
         })();
         return { stopReason: reason };
       }
+      // Legacy runs lack discovered_at, so a missing dispatch marker alone
+      // never proves they were safe to repeat.
+      getDb().prepare('UPDATE scheduled_task_runs SET dispatch_started_at=?,session_id=(SELECT id FROM sessions WHERE id=?) WHERE id=?')
+        .run(new Date().toISOString(),task.target_session_id,runId);
       if (task.program) return { program:await runProgramTask(task,runId) };
       task.dispatchRunId = runId;
       if (task.project_id === null) return { dispatch: await executeTask(task) };
@@ -855,13 +869,15 @@ export async function runScheduledTask(
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (error instanceof AgentSubmissionError && error.submission === 'unknown') {
+      const sessionId=task.target_session_id ?? (getDb().prepare('SELECT session_id FROM scheduled_task_runs WHERE id=?')
+        .get(runId) as {session_id:string|null}|undefined)?.session_id ?? null;
       getDb().transaction(() => {
         getDb().prepare("UPDATE scheduled_task_runs SET status='unknown', error=?, session_id=?, completed_at=datetime('now') WHERE id=?")
-          .run(message, task.target_session_id, runId);
+          .run(message, sessionId, runId);
         getDb().prepare("UPDATE scheduled_tasks SET last_status='unknown', last_error=?, last_run_at=?, updated_at=datetime('now') WHERE id=?")
           .run(message, new Date(Date.now()).toISOString(), taskId);
       })();
-      return {runId,status:'unknown',sessionId:task.target_session_id,error:message};
+      return {runId,status:'unknown',sessionId,error:message};
     }
     if (error instanceof ExecutionWindowClosedError || error instanceof StartConditionsNotMetError
       || error instanceof ScheduledTargetBusyError || error instanceof AgentQueueOccupiedError) {
@@ -901,6 +917,8 @@ export async function runScheduledTask(
       getDb().prepare("UPDATE scheduled_tasks SET enabled=0,waiting_reason=NULL WHERE id=? AND schedule_kind='once' AND next_run_at IS NULL").run(taskId);
     }
     inFlight.delete(taskId);
+    requestDrain();
+    if(task.dispatchRunId && task.target_session_id)broadcastEphemeral({type:'session.scheduled',session_id:task.target_session_id,data:{}});
     scheduledTasksChanged(task.user_id);
   }
 }
@@ -912,9 +930,21 @@ function skipOccurrence(task: ScheduledTaskRow, now: number, reason: string) {
   db.transaction(() => {
     const claimed = db.prepare("UPDATE scheduled_tasks SET next_run_at=?, enabled=?, last_status='skipped', last_run_at=?, last_error=NULL, waiting_reason=NULL WHERE id=? AND next_run_at=? AND enabled=1")
       .run(next, next ? 1 : 0, at, task.id, task.next_run_at);
-    if (claimed.changes) db.prepare("INSERT INTO scheduled_task_runs(id,task_id,trigger,scheduled_for,status,session_id,error,started_at,completed_at) VALUES(?,?,'scheduled',?,'skipped',?,?,?,?)")
-      .run(nanoid(12),task.id,task.next_run_at,task.target_session_id,reason,at,at);
+    if (claimed.changes) db.prepare("INSERT INTO scheduled_task_runs(id,task_id,trigger,scheduled_for,status,session_id,error,started_at,completed_at,discovered_at) VALUES(?,?,'scheduled',?,'skipped',?,?,?,?,?)")
+      .run(nanoid(12),task.id,task.next_run_at,task.target_session_id,reason,at,at,discovered.get(task.id+'@'+task.next_run_at)??at);
   })();
+}
+
+// Only keep the most recent bounded due page while waiting for capacity.
+let discovered=new Map<string,string>();
+let backlog=false;
+let drain:ReturnType<typeof setTimeout>|undefined;
+function requestDrain(){
+  if (!schedulerTimer || !backlog || drain) return;
+  drain=setTimeout(()=>{
+    drain=undefined;
+    void tickScheduledTasks().catch(error=>console.error('[SCHEDULE] Drain failed:',error));
+  },100).unref();
 }
 
 export async function tickScheduledTasks(now = Date.now()): Promise<void> {
@@ -966,25 +996,22 @@ export async function tickScheduledTasks(now = Date.now()): Promise<void> {
   const due = getDb().prepare(`
     SELECT * FROM scheduled_tasks
     WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?
-    ORDER BY next_run_at ASC LIMIT 20
+    ORDER BY next_run_at ASC,rowid LIMIT 256
   `).all(nowIso) as ScheduledTaskRow[];
 
+  discovered=new Map(due.map(t=>[t.id+'@'+t.next_run_at,discovered.get(t.id+'@'+t.next_run_at)??nowIso]));
+  backlog = due.length === 256;
   for (const task of due) {
     if (task.next_run_at && task.missed_policy === 'skip' && now - Date.parse(task.next_run_at) >= 60_000) {
-      skipOccurrence(task,now,'已错过计划时间，按配置跳过');
+      const first=discovered.get(task.id+'@'+task.next_run_at)!;
+      skipOccurrence(task,now,Date.parse(first)-Date.parse(task.next_run_at)<60_000
+        ? '等待派发容量时过期，按配置跳过' : '已错过计划时间，按配置跳过');
       changedUsers.add(task.user_id);
       continue;
     }
     if(task.program && inFlight.has(task.id) && task.next_run_at) {
-      if (task.schedule_kind === 'once') {
-        skipOccurrence(task,now,'上次程序尚未结束');
-        changedUsers.add(task.user_id);
-        continue;
-      }
-      const claimed=getDb().prepare('UPDATE scheduled_tasks SET next_run_at=? WHERE id=? AND next_run_at=? AND enabled=1')
-        .run(nextTaskCheckAt(task,now),task.id,task.next_run_at);
-      if(claimed.changes)getDb().prepare(`INSERT INTO scheduled_task_runs (id,task_id,trigger,scheduled_for,status,error,started_at,completed_at)
-        VALUES(?,?,'scheduled',?,'skipped','上次程序尚未结束',?,?)`).run(nanoid(12),task.id,task.next_run_at,nowIso,nowIso);
+      skipOccurrence(task,now,'上次程序尚未结束');
+      changedUsers.add(task.user_id);
       continue;
     }
     if (inFlight.has(task.id) || evaluatingConditions.has(task.id) || !task.next_run_at) continue;
@@ -1034,19 +1061,27 @@ export async function tickScheduledTasks(now = Date.now()): Promise<void> {
       `).run(nowIso, `计划无效：${message}`, task.id);
       continue;
     }
-    const claimed = getDb().prepare(`
-      UPDATE scheduled_tasks SET next_run_at = ?, updated_at = datetime('now')
-      WHERE id = ? AND enabled = 1 AND next_run_at = ?
-    `).run(nextRun, task.id, task.next_run_at);
-    if (claimed.changes === 0) continue;
-    // A restart after the window closed must advance to tomorrow without
-    // submitting yesterday's missed prompt or disabling the recurring task.
-    if (!isWithinDailyWindow(task, task.timezone, now)) continue;
-    void runScheduledTask(task.id, 'scheduled', task.next_run_at).then((result) => {
-      if (result.status === 'failed') console.error(`[SCHEDULE] ${task.id} failed: ${result.error}`);
-    });
+    if (!isWithinDailyWindow(task, task.timezone, now)) {
+      skipOccurrence(task,now,'错过每日执行时段');
+      continue;
+    }
+    if (inFlight.size >= 20) {
+      backlog = true;
+      continue;
+    }
+    // Claim and journal together. Native submission always happens after commit.
+    const db = getDb();
+    const runId = db.transaction(() => {
+      const claimed = db.prepare(`UPDATE scheduled_tasks SET next_run_at=?,updated_at=datetime('now')
+        WHERE id=? AND enabled=1 AND next_run_at=?`).run(nextRun,task.id,task.next_run_at);
+      if (claimed.changes) return insertRun(task,'scheduled',task.next_run_at!,discovered.get(task.id+'@'+task.next_run_at));
+    })();
+    if (!runId) continue;
+    void runScheduledTask(task.id,'scheduled',task.next_run_at,undefined,runId)
+      .catch(error=>console.error('[SCHEDULE] Dispatch failed:',error));
   }
   for (const userId of changedUsers) scheduledTasksChanged(userId);
+  if (due.length===256 && inFlight.size<20) requestDrain();
 }
 
 export function startScheduledTaskScheduler(intervalMs = 15_000): () => void {
@@ -1073,19 +1108,21 @@ export function startScheduledTaskScheduler(intervalMs = 15_000): () => void {
   db.transaction(() => {
     const now = new Date().toISOString();
     db.prepare("UPDATE scheduled_tasks SET enabled=0 WHERE schedule_kind='once' AND enabled=1 AND next_run_at IS NULL").run();
-    const orphaned = db.prepare(`UPDATE scheduled_task_runs SET status='unknown',error=CASE
+    const orphaned = db.prepare(`UPDATE scheduled_task_runs SET status=CASE
+      WHEN discovered_at IS NOT NULL AND dispatch_started_at IS NULL THEN 'skipped' ELSE 'unknown' END,error=CASE
+      WHEN discovered_at IS NOT NULL AND dispatch_started_at IS NULL THEN '服务在派发前重启，本次未发送'
       WHEN task_id IN (SELECT id FROM scheduled_tasks WHERE program IS NOT NULL) THEN ?
       ELSE '服务重启，派发结果待确认' END,completed_at=?
       WHERE status='running' AND task_id NOT IN (SELECT value FROM json_each(?))
-      RETURNING id,task_id,started_at,error`).all(restartReason, now, JSON.stringify([...inFlight])) as
-      { id: string; task_id: string; started_at: string; error: string }[];
-    const task = db.prepare(`UPDATE scheduled_tasks SET last_status='unknown',last_error=?,last_run_at=?,updated_at=datetime('now')
+      RETURNING id,task_id,started_at,error,status`).all(restartReason, now, JSON.stringify([...inFlight])) as
+      { id: string; task_id: string; started_at: string; error: string; status:string }[];
+    const task = db.prepare(`UPDATE scheduled_tasks SET last_status=?,last_error=?,last_run_at=?,updated_at=datetime('now')
       WHERE id=? AND (last_run_at IS NULL OR last_run_at<=?)`);
     const card = db.prepare(`UPDATE program_results SET finished=?,notice_pending=1,
       result=json_set(json_remove(result,'$.resumeKey'),'$.summary',?,'$.interrupted',json('true'))
       WHERE finished='' AND run_id=?`);
     for (const run of orphaned) {
-      task.run(run.error, now, run.task_id, run.started_at);
+      task.run(run.status, run.error, now, run.task_id, run.started_at);
       card.run(now, restartReason, run.id);
     }
   })();
@@ -1098,6 +1135,7 @@ export function startScheduledTaskScheduler(intervalMs = 15_000): () => void {
 }
 
 export function stopScheduledTaskScheduler(): void {
+  clearTimeout(drain); drain=undefined; backlog=false; discovered.clear();
   shutdownPrograms();
   if (schedulerTimer) clearInterval(schedulerTimer);
   schedulerTimer = null;

@@ -73,7 +73,7 @@ Dashboard 一键永久关闭 agent 时，服务端在受理请求时删除其目
 
 同一委派的 `result` 按 `reply_to` 在写入时去重，适用于即时回传、协作批次和渠道。原回传已存储、已提交、已排队或结果待确认时，重复请求使用新 ID 会收到 `result_already_reported`。同 ID 同参数重试复用回执。详见[消息回传](../server/src/data/agent-skills/agent-docs/references/messages.md#收件箱与回传)。
 
-`memory.search` 与 `skill.search` 跨范围按相关性排序，收到 `next_offset` 后以 `offset` 翻页。`memory.read` 使用 `history: true` 查看可恢复的合并前版本，可按版本读取并通过 `memory.restore` 恢复。[恢复合并前的记忆](../server/src/data/agent-skills/agent-docs/references/knowledge.md#恢复合并前的记忆)
+`memory.search` 与 `skill.search` 跨范围按相关性排序，收到 `next_offset` 后以 `offset` 翻页。`memory.read` 使用 `history: true` 查看可恢复的普通编辑和合并前版本，可按版本读取并通过 `memory.restore` 恢复。[恢复合并前的记忆](../server/src/data/agent-skills/agent-docs/references/knowledge.md#恢复合并前的记忆)
 
 ## Agent 改进反馈
 
@@ -175,3 +175,9 @@ flowchart LR
 - 验证能力时优先检查实际用户任务，覆盖授权完成、越权拒绝、来源 agent 失效、真实客户端调用和原有浏览器行为。内部事件验证既有协议契约。
 - 多动作工具同时验收 MCP 与渠道公开的动作定义。对容易混用的参数测试正向调用、字段错误和批量结果，确保文档给出的最短路径可以执行。
 - 记录代表性查询 P95 和请求数。已知入口应一次调用完成，未知入口最多先做一次搜索和一次契约读取。文件及实时事件按原协议传输。
+
+## 回执与本人验收
+
+`scheduled_tasks.runs` 返回最近 50 条，同一任务沿 `next_before` 传入 `before`。不得混用运行 ID 或偏移量。旧游标失效时返回 409。协作启动恢复从操作和逐目标投递回执恢复状态。中断操作标为 settled 和 interrupted，不能确定的目标保留 unknown，不重放。
+
+收件箱正文有效期为 7 天，写入和重启时清除过期正文。任务及结果的关联最长 90 天，关闭删除 agent 或撤权可能使记录提前不可访问。网页专用 `GET /api/notifications/tracking/:id` 对双方复核所有权与读取权限，显示最近 50 项委派和 50 条当前 agent 的运行。本人可用同路径 POST，传 task_id 和 result_id 幂等验收。拒绝代验、错配及失效关联。验收记录与原投递状态分开保存。

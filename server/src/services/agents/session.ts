@@ -87,10 +87,12 @@ function knowledgeNotice(heading: string, data: unknown) {
 }
 
 export async function knowledgeMemoryContext(projectId?: string | null, userId?: string, tabId?: string, canMaintainProject = false) {
-    const { titlesByScope, preferences, projectMaintenance } = await knowledgeStartupCatalog(projectId ?? undefined, userId, tabId);
+    const { titlesByScope, preferences, projectMaintenance, truncated, unavailable } = await knowledgeStartupCatalog(projectId ?? undefined, userId, tabId);
     const hasProfile = Object.keys(preferences).length > 0;
     return knowledgeNotice([
         MEMORY_TITLE_NOTICE,
+        ...(unavailable ? ['部分记忆暂不可用，请按需重试。'] : []),
+        ...(truncated ? ['目录已节选，更多记忆请按主题搜索。'] : []),
         'For relevant titles use memory.search(scope, query=title, read_match=true) before proceeding. If content is absent, then read the matching item_id, scope and owner_id if returned. Search other topics by keyword.',
         ...(hasProfile ? ['preferences 是本人偏好摘要，仅作默认参考。以当前要求为准，项目偏好优先，冲突时按 scope 和 id 读取最新版。'] : []),
         ...(canMaintainProject && projectMaintenance ? [
