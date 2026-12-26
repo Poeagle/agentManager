@@ -1,4 +1,5 @@
-import {useImperativeHandle,useLayoutEffect,useRef} from 'react';
+import {useTouchPhone} from '../lib/phone-workspace';
+import {useLayoutEffect,useRef} from 'react';
 import {api} from '../lib/api';
 
 import {attachmentLabel, type DraftAttachment} from '../lib/conversation-attachments';
@@ -15,7 +16,8 @@ function rangeAtTextOffset(root:HTMLElement,offset:number) {
   }
   range.selectNodeContents(root);range.collapse(false);return range;
 }
-export function ConversationComposerEditor({value,items,disabled,placeholder,projectId,projectPath,onChange,onRemove,onRetry,onFiles,onSubmit,onDirectSubmit,insertRef,snapshotRef,label='发送给当前 Agent 的消息'}:{label?:string;insertRef?:{current:((text:string)=>void)|null};snapshotRef?:{current:(()=>Map<string,number>)|null};value:string;items:DraftAttachment[];disabled:boolean;placeholder:string;projectId:string|null;projectPath?:string;onChange:(value:string)=>void;onRemove:(id:string)=>void;onRetry?:(id:string,offset?:number)=>void;onFiles:(files:File[])=>void;onSubmit?:()=>void;onDirectSubmit?:()=>void}) {
+export function ConversationComposerEditor({value,items,disabled,placeholder,projectId,projectPath,onChange,onRemove,onRetry,onFiles,onSubmit,onDirectSubmit,snapshotRef,label='发送给当前 Agent 的消息'}:{label?:string;snapshotRef?:{current:(()=>Map<string,number>)|null};value:string;items:DraftAttachment[];disabled:boolean;placeholder:string;projectId:string|null;projectPath?:string;onChange:(value:string)=>void;onRemove:(id:string)=>void;onRetry?:(id:string,offset?:number)=>void;onFiles:(files:File[])=>void;onSubmit?:()=>void;onDirectSubmit?:()=>void}) {
+  const phone = useTouchPhone();
   const root=useRef<HTMLDivElement>(null),composing=useRef(false),known=useRef(new Set<string>()),savedRange=useRef<Range|null>(null);
   const preview=useConversationImagePreview(),filePreview=useConversationFilePreview(),hover=useConversationImageHover();
   function rememberCaret(){const selection=window.getSelection(),node=root.current;if(node&&selection?.rangeCount&&node.contains(selection.anchorNode))savedRange.current=selection.getRangeAt(0).cloneRange();}
@@ -34,8 +36,10 @@ export function ConversationComposerEditor({value,items,disabled,placeholder,pro
         if(item.offset!==undefined){const positions=composerAttachmentPositions(node),sameOffset=[...node.querySelectorAll<HTMLElement>('[data-attachment-id]')].filter(value=>positions.get(value.dataset.attachmentId!)===item.offset).at(-1);insertion=rangeAtTextOffset(node,item.offset);if(sameOffset){insertion.setStartAfter(sameOffset);insertion.collapse(true);}}
         token=document.createElement('span');token.contentEditable='false';token.dataset.attachmentId=item.id;token.className='session-chat-inline-attachment';token.setAttribute('role','group');const preview=document.createElement('button');preview.type='button';preview.dataset.attachmentPreview='';preview.className='session-chat-inline-attachment-preview';const remove=document.createElement('button');remove.type='button';remove.dataset.attachmentRemove='';remove.className='session-chat-inline-attachment-remove';token.append(preview,remove);const fragment=document.createDocumentFragment();fragment.append(document.createTextNode(SPACE),token,document.createTextNode(SPACE));insertion.deleteContents();insertion.insertNode(fragment);insertion.setStartAfter(token);insertion.collapse(true);}
       const preview=token.querySelector<HTMLButtonElement>('[data-attachment-preview]')!,remove=token.querySelector<HTMLButtonElement>('[data-attachment-remove]')!;
-      preview.textContent=`${attachmentLabel(items, index)}${item.status==='queued'?'（排队中）':item.status==='packing'?`（打包中 ${item.progress||0}%）`:item.status==='uploading'?(item.progress===undefined?'（上传中）':`（上传中 ${item.progress}%）`):item.status==='error'?'（处理失败）':''}`;
-      if (item.kind === 'image' && item.thumbnail?.startsWith('blob:')) {
+      const thumbnail = item.kind === 'image' && item.thumbnail?.startsWith('blob:');
+      const label = phone && thumbnail ? '' : attachmentLabel(items, index);
+      preview.textContent=`${label}${item.status==='queued'?'（排队中）':item.status==='packing'?`（打包中 ${item.progress||0}%）`:item.status==='uploading'?(item.progress===undefined?'（上传中）':`（上传中 ${item.progress}%）`):item.status==='error'?'（处理失败）':''}`;
+      if (thumbnail) {
         preview.style.setProperty('--draft-image', `url("${item.thumbnail}")`);
         preview.dataset.thumbnail = 'true';
       } else {
@@ -48,7 +52,7 @@ export function ConversationComposerEditor({value,items,disabled,placeholder,pro
     }
     known.current=new Set(items.map(item=>item.id));
     if(added&&last&&!disabled){node.focus({preventScroll:true});const range=document.createRange();range.setStartAfter(last);range.collapse(true);const selection=window.getSelection();selection?.removeAllRanges();selection?.addRange(range);savedRange.current=range.cloneRange();}
-  },[value,items,disabled,snapshotRef]);
+  },[value,items,disabled,snapshotRef,phone]);
   function open(token:HTMLElement){hover?.hide();const item=items.find(item=>item.id===token.dataset.attachmentId);if(!item)return;if(item.kind==='image'){const src=item.thumbnail||(item.path?api.files.previewUrl(item.path,projectId||undefined):undefined);if(src)preview?.({src,name:item.name});}else if(item.path&&projectPath)filePreview?.({path:item.path,rootPath:projectPath,projectId,name:item.name,fileOnly:true});}
   function insert(text:string) {
     const node=root.current,selection=window.getSelection();
@@ -66,23 +70,6 @@ export function ConversationComposerEditor({value,items,disabled,placeholder,pro
     selection.addRange(range);
     syncText();
   }
-  useImperativeHandle(insertRef, () => (text:string) => {
-    const node=root.current;
-    if(!node||disabled||composing.current)return;
-    // Dictation goes through the same editor path as paste, keeping attachment positions.
-    node.focus({preventScroll:true});
-    if(!text)return;
-    const range=savedRange.current?.cloneRange() ?? document.createRange();
-    if(!node.contains(range.startContainer)||!range.collapsed){
-      range.selectNodeContents(node);
-      range.collapse(false);
-    }
-    const selection=window.getSelection();
-    selection?.removeAllRanges();
-    selection?.addRange(range);
-    insert(text);
-    rememberCaret();
-  });
   function deleteToken(event:React.KeyboardEvent<HTMLDivElement>){
     const node=root.current,selection=window.getSelection();if(!node||!selection)return;
     const target=event.target instanceof HTMLElement?event.target.closest<HTMLElement>('[data-attachment-id]'):null;

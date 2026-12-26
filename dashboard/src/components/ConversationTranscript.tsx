@@ -367,7 +367,7 @@ export const ConversationBubble = memo(function ConversationBubble({
         {cancelling ? "正在取消…" : "取消排队"}
       </button>
     )}
-    {timestamp}
+    {!phone && timestamp}
     {showStatistics && durationLabel && (
       <span
         className="session-chat-message-duration" data-hours={/\d时/.test(durationLabel)} data-minutes={/\d分/.test(durationLabel)}
@@ -437,7 +437,7 @@ export const ConversationBubble = memo(function ConversationBubble({
         break;
     }
     const sourceLabel = scheduled ? '定时任务' : '平台消息';
-    const showTime = (scheduled || handoff) && message.timestamp && Number.isFinite(Date.parse(message.timestamp));
+    const showTime = !phone && (scheduled || handoff) && message.timestamp && Number.isFinite(Date.parse(message.timestamp));
     const meta = (reportStatus || showTime || message.queued) && <>
       {reportStatus && <span>{reportStatus}</span>}
       {showTime && <time dateTime={message.timestamp!} title="发送时间">{formatConversationTimestamp(message.timestamp)}</time>}
@@ -550,7 +550,7 @@ export const ConversationBubble = memo(function ConversationBubble({
             label: preview ? label : undefined,
             title,
             tooltip: reconnect || preview ? message.text : undefined,
-            meta: message.timestamp && (
+            meta: !phone && message.timestamp && (
               <time
                 dateTime={message.timestamp}
                 title={`原生消息记录时间：${formatConversationTimestamp(message.timestamp)}（北京时间 · ${timeZone}）；不代表阶段开始时间`}

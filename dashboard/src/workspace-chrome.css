@@ -785,7 +785,8 @@
   }
   .workspace-root {
     position: fixed;
-    inset: var(--phone-top, 0px) 0 auto;
+    inset: var(--phone-top, 0px) auto auto var(--phone-left, 0px);
+    width: var(--phone-width, 100%);
     overflow: clip;
     overscroll-behavior: none;
     height: var(--phone-height, 100dvh);
@@ -900,7 +901,8 @@
 
 @media (max-width: 767px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
   .dialog-backdrop:has(> .agent-picker-sheet) {
-    inset: var(--phone-top, 0px) 0 auto;
+    inset: var(--phone-top, 0px) auto auto var(--phone-left, 0px);
+    width: var(--phone-width, 100%);
     height: var(--phone-height, 100dvh);
     align-items: flex-start;
     padding: calc(52px + env(safe-area-inset-top)) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);

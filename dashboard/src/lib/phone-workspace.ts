@@ -49,11 +49,26 @@ export function usePhoneWorkspace(
     const style = document.documentElement.style;
     function measure() {
       // Safari can pan the visual viewport without resizing it when moving the caret.
-      if (!viewport || viewport.scale !== 1) return;
+      if (!viewport || viewport.height <= 0 || viewport.width <= 0) return;
+      // Keep pinch zoom native, but track Safari's focus zoom while typing.
+      const editing = document.activeElement?.matches('input,textarea,[contenteditable="true"]');
+      if (viewport.scale !== 1 && !editing) return;
+      style.setProperty('--phone-width', viewport.width + 'px');
+      style.setProperty('--phone-left', Math.max(0, viewport.offsetLeft) + 'px');
       style.setProperty('--phone-height', viewport.height + 'px');
       style.setProperty('--phone-top', Math.max(0, viewport.offsetTop) + 'px');
     }
+    // In standalone mode the first event can precede the keyboard animation.
+    let settled: number | undefined;
+    const remeasure = () => {
+      measure();
+      window.clearTimeout(settled);
+      settled = window.setTimeout(measure, 450);
+    };
     measure();
+    document.addEventListener('focusin', remeasure);
+    document.addEventListener('focusout', remeasure);
+    window.addEventListener('pageshow', remeasure);
     viewport?.addEventListener('resize', measure);
     viewport?.addEventListener('scroll', measure);
 
@@ -201,6 +216,7 @@ export function usePhoneWorkspace(
     };
     let lastWidth = root.clientWidth;
     const resize = () => {
+      remeasure();
       // Dismissing the keyboard can change height in the middle of a swipe.
       if (root.clientWidth !== lastWidth) clear();
       lastWidth = root.clientWidth;
@@ -216,7 +232,13 @@ export function usePhoneWorkspace(
       window.removeEventListener('resize', resize);
       viewport?.removeEventListener('resize', measure);
       viewport?.removeEventListener('scroll', measure);
+      document.removeEventListener('focusin', remeasure);
+      document.removeEventListener('focusout', remeasure);
+      window.removeEventListener('pageshow', remeasure);
+      window.clearTimeout(settled);
       clear();
+      style.removeProperty('--phone-width');
+      style.removeProperty('--phone-left');
       style.removeProperty('--phone-height');
       style.removeProperty('--phone-top');
     };

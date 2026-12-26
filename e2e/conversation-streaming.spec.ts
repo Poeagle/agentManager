@@ -56,7 +56,35 @@ test('renders each native delta before the item completes and keeps one progress
   const quote=chat.getByRole('group',{name:'待发送引用'});
   await expect(quote).toContainText('等待开始。',{timeout:1800});
   await expect(editor).toBeFocused();
+  // A Home Screen keyboard can zoom and pan the page while resizing.
+  await page.evaluate(()=>{
+    document.documentElement.style.setProperty('--app-font-size','14px');
+    const v=window.visualViewport!;
+    for(const [key,value] of Object.entries({height:333,width:365,offsetTop:118,offsetLeft:14,scale:1.067})){
+      Object.defineProperty(v,key,{configurable:true,value});
+    }
+    v.dispatchEvent(new Event('resize'));
+    v.dispatchEvent(new Event('scroll'));
+  });
+  await expect.soft.poll(()=>editor.evaluate(el=>parseFloat(getComputedStyle(el).fontSize)),{timeout:600}).toBeGreaterThanOrEqual(16);
+  const compose=editor.locator('xpath=ancestor::form[1]');
+  await expect.soft.poll(async()=>{
+    const box=(await compose.boundingBox())!;
+    return box.y+box.height;
+  },{timeout:900}).toBeLessThanOrEqual(451);
+  await expect.soft.poll(async()=>(await page.locator('.workspace-header').boundingBox())!.y,{timeout:600}).toBeGreaterThanOrEqual(118);
+  const send=chat.getByRole('button',{name:'发送消息',exact:true});
+  const sendBox=(await send.boundingBox())!;
+  expect.soft(sendBox.x+sendBox.width).toBeLessThanOrEqual(379);
   await editor.fill('保留这条草稿');
+  await page.screenshot({path:info.outputPath('keyboard.png'),clip:{x:14,y:118,width:365,height:333}});
+  await page.evaluate(()=>{
+    const v=window.visualViewport!;
+    for(const key of ['height','width','offsetTop','offsetLeft','scale'])Reflect.deleteProperty(v,key);
+    document.documentElement.style.removeProperty('--app-font-size');
+    v.dispatchEvent(new Event('resize'));
+  });
+
   await page.screenshot({path:info.outputPath('phone-quote.png')});
   await quote.getByRole('button',{name:'移除引用'}).tap();
   await expect(editor).toHaveText('保留这条草稿');
@@ -65,22 +93,7 @@ test('renders each native delta before the item completes and keeps one progress
   const form=editor.locator('xpath=ancestor::form[1]');
   expect((await form.boundingBox())!.height).toBeLessThanOrEqual(100);
   expect.soft((await editor.boundingBox())!.width).toBeGreaterThan(330);
-  const voice = chat.getByRole('button',{name:'语音输入',exact:true});
-  await expect(voice).toBeInViewport({ratio:1,timeout:1500});
-  expect((await voice.boundingBox())!.y).toBeGreaterThan((await editor.boundingBox())!.y);
-  await page.evaluate(()=>{
-    Object.defineProperty(window,'SpeechRecognition',{configurable:true,value:class {
-      onresult = (_event:unknown)=>{};
-      onend = ()=>{};
-      start(){}
-      stop(){ this.onresult({results:[Object.assign([{transcript:'语音草稿'}],{isFinal:true})]}); this.onend(); }
-      abort(){}
-    }});
-  });
-  await editor.fill('先检查');
-  await voice.tap();
-  await chat.getByRole('button',{name:'结束语音输入'}).tap();
-  await expect(editor).toHaveText('先检查语音草稿');
+  await expect(chat.getByRole('button',{name:/语音输入|麦克风/})).toHaveCount(0);
   expect(submitted).toHaveLength(0);
   await editor.fill('');
   expect((await editor.boundingBox())!.height).toBeLessThanOrEqual(27);
@@ -98,10 +111,37 @@ test('renders each native delta before the item completes and keeps one progress
   await expect(chat.getByRole('button',{name:/发送选项|批量发送|优化当前输入/})).toHaveCount(0);
   await expect(chat.locator('.conversation-controls-wrap, .session-chat-controls-slot')).toHaveCount(0);
   await photo.tap();
-  await (await choosing).setFiles({name:'preview.png', mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9hZsEAAAAASUVORK5CYII=','base64')});
+  const imageData=await page.evaluate(()=>{
+    const canvas=document.createElement('canvas');
+    canvas.width=240;
+    canvas.height=240;
+    const ctx=canvas.getContext('2d')!;
+    ctx.fillStyle='#a2d4fa';
+    ctx.fillRect(0,0,240,240);
+    ctx.fillStyle='#ffdf94';
+    ctx.beginPath();
+    ctx.arc(168,62,32,0,2*Math.PI);
+    ctx.fill();
+    ctx.fillStyle='#287873';
+    ctx.beginPath();
+    ctx.moveTo(0,155);
+    ctx.lineTo(76,84);
+    ctx.lineTo(158,164);
+    ctx.lineTo(212,120);
+    ctx.lineTo(240,148);
+    ctx.lineTo(240,240);
+    ctx.lineTo(0,240);
+    ctx.fill();
+    return canvas.toDataURL().split(',')[1];
+  });
+  await (await choosing).setFiles({name:'preview.png', mimeType:'image/png',buffer:Buffer.from(imageData,'base64')});
   const thumb = editor.getByRole('button',{name:'预览待发送图片 preview.png'});
   await expect(thumb).toHaveAttribute('data-status','ready');
   await expect(thumb).toHaveAttribute('data-thumbnail','true');
+  await expect(thumb).toHaveText('',{timeout:700});
+  await expect.poll(()=>thumb.evaluate(el=>getComputedStyle(el,'::before').backgroundImage)).toContain('blob:');
+  expect((await thumb.boundingBox())!.width).toBeLessThanOrEqual(52);
+  await page.screenshot({path:info.outputPath('draft-image.png')});
   await thumb.tap();
   await page.getByRole('button',{name:'关闭图片预览 · preview.png'}).tap();
   await editor.getByRole('button',{name:'移除附件 preview.png'}).tap();
@@ -377,6 +417,7 @@ async function galleryPreview(page:import('@playwright/test').Page,chat:import('
  await expect(dialog).toBeHidden();
  await trigger.click();
  await page.setViewportSize({width:390,height:844});
+ await expect.soft.poll(async () => (await trigger.boundingBox())!.width,{timeout:700}).toBeLessThanOrEqual(112);
  await expect.soft.poll(async () => (await picture.boundingBox())!.width,{timeout:2000}).toBeGreaterThan(365);
  await expect(dialog.getByRole('button',{name:/关闭图片预览/})).toBeInViewport({ratio:1});
  await expect(dialog.getByText('2 / 16')).toBeVisible();

@@ -1,5 +1,6 @@
+import { phoneTimeSeparators } from '../lib/phone-time';
 import {useTouchPhone} from '../lib/phone-workspace';
-import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChannelRecords } from './ChannelRecords';
 import { ReadingToolButton } from './ReadingToolButton';
@@ -119,10 +120,12 @@ function ChannelSession({active,target,chat,userId,canWrite,controlsHost,tools}:
   const phone = useTouchPhone();
   const historyArea = useRef<HTMLDivElement>(null);
   const showHistory = !session && !!archive.data;
+  const separator = phone && showHistory ? phoneTimeSeparators() : null;
+  const tail = history.at(-1);
   useLayoutEffect(() => {
     const area = historyArea.current;
     if (phone && active && showHistory && area && !target) area.scrollTop = area.scrollHeight;
-  }, [active, phone, showHistory, target]);
+  }, [active, phone, showHistory, target, tail?.id, tail?.text]);
   useEffect(() => { if (open.error) void queryClient.invalidateQueries({queryKey:archiveKey}); }, [open.error, queryClient, archiveKey]);
   return <div className="flex h-full min-h-0 flex-col">
     {!session && <div className="conversation-reading-actions px-4 py-1">{tools}</div>}
@@ -131,9 +134,12 @@ function ChannelSession({active,target,chat,userId,canWrite,controlsHost,tools}:
       {canWrite && <button type="button" className={field} style={style} onClick={() => void open.refetch()}>重试连接</button>}
     </div>}
     {showHistory && <div ref={historyArea} className="session-chat min-h-0 flex-1 overflow-auto" aria-label="渠道消息历史">
-      {history.map(message => <ConversationBubble key={message.id} message={message} streaming={false}
+      {history.map(message => <Fragment key={message.id}>
+        {separator?.(message)}
+        <ConversationBubble message={message} streaming={false}
         agent={channelAgent} agentName={channelAgent.label} allowRaw={false} showStatistics={false}
-        projectId={null} onNavigate={noNavigation} onQuoteJump={id => document.getElementById(id)?.scrollIntoView()} />)}
+        projectId={null} onNavigate={noNavigation} onQuoteJump={id => document.getElementById(id)?.scrollIntoView()} />
+      </Fragment>)}
     </div>}
     {!session && !error && <p role="status" className="px-4 py-2 text-sm">{archive.data ? '正在连接 Agent…' : '正在读取对话…'}</p>}
     {session && <div className="relative min-h-0 flex-1">

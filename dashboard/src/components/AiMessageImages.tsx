@@ -4,7 +4,7 @@ import { useConversationImagePreview } from './ConversationImagePreview';
 
 export function AiMessageImages({attachments, quoted = false}: {attachments?: AiAttachment[]; quoted?: boolean}) {
   if (!attachments?.length) return null;
-  return <div aria-label={quoted ? '引用图片' : '消息图片'} className="mt-1.5 flex flex-wrap items-start gap-1.5">
+  return <div aria-label={quoted ? '引用图片' : '消息图片'} className="conversation-channel-images mt-1.5 flex flex-wrap items-start gap-1.5">
     {attachments.map((image, index) => <Image key={image.id} image={image} index={index} quoted={quoted} />)}
   </div>;
 }

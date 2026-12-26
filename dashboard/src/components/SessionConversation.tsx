@@ -1,4 +1,4 @@
-import { PhoneDictation } from './PhoneDictation';
+import { phoneTimeSeparators } from '../lib/phone-time';
 import {useTouchPhone} from '../lib/phone-workspace';
 import {ProgramCard} from './ProgramResults';
 import {useProgramMessages} from '../lib/scheduled-tasks';
@@ -165,6 +165,7 @@ interface FailedDraft {
 interface TranscriptRow {
   key: string;
   node: ReactNode;
+  timeSource?: ConversationMessage;
   message?: ConversationMessage;
 }
 
@@ -520,7 +521,6 @@ export function SessionConversation({
     )
       setSendError("");
   }, [messages]);
-  const dictation = useRef<((text:string)=>void) | null>(null);
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const changeDraft = useCallback((text: string, extra?: Pick<ComposerState, 'draftQuote'>) => {
@@ -2360,21 +2360,23 @@ export function SessionConversation({
   const quoteRequest=useRef(0);
   const [quoteFocus,setQuoteFocus]=useState<{sessionId:string;target:ConversationFocus;previous?:ConversationFocus|null}|null>(null);
   const focusNativeId=agentNativeId(session)??page?.native_id;
-  // A warm pane remembers scroll intent while hidden. Re-entering it is
-  // an explicit request for the tail, unlike a refresh of the same open chat.
+  // Follow new content on phones. A reconnect or a prepended page can
+  // recreate every message object without changing the actual tail.
+  const phoneTail = touchPhone ? displayed.at(-1) : undefined;
   useLayoutEffect(() => {
     if (!touchPhone || notificationView) return;
     if (!active) {
       setQuoteFocus(null);
       return;
     }
-    if (focusTarget) return;
+    if (focusTarget && (focusProgress.current.request !== focusTarget.requestId || !focusProgress.current.done)) return;
     pendingScroll.current = null;
     archiveAnchor.current = null;
     pinned.current = true;
     setUnread(false);
     followBottom();
-  }, [touchPhone, notificationView, active, readingKey, focusTarget, followBottom]);
+  }, [touchPhone, notificationView, active, readingKey, focusTarget, followBottom,
+    phoneTail?.id, phoneTail?.text, phoneTail?.generated_image?.path]);
   const focusedQuote=quoteFocus?.sessionId===session.id&&quoteFocus.previous===focusTarget&&quoteFocus.target.nativeId===focusNativeId
     ? quoteFocus.target : null;
   const messageFocus=focusedQuote??focusTarget;
@@ -2872,6 +2874,7 @@ export function SessionConversation({
     const owner=progressSections[index]?.reply ?? group;
     live.push({
       key: JSON.stringify([nativeId, owner.kind, owner.id]), node,
+      timeSource: group.kind === 'progress' ? group.messages[0] : undefined,
       message: owner.kind === 'message' ? owner.message : undefined,
     });
   });
@@ -2944,13 +2947,17 @@ export function SessionConversation({
         }:undefined}/>);
     }
   };
+  const separator = touchPhone ? phoneTimeSeparators() : null;
   const appendRows = (rows: TranscriptRow[], archived = false, frozen = false) => {
     for (const row of rows) {
       if(row.message?.timestamp)appendPrograms(Date.parse(row.message.timestamp));
       if(!frozen&&row.key.startsWith('pending-'))appendPrograms(Infinity);
       const archiveItem = archived && row.message;
       feed.push(<div key={row.key} inert={frozen} data-archive-item={archiveItem ? '' : undefined}
-        style={archiveItem ? undefined : {display:'contents'}}>{row.node}</div>);
+        style={archiveItem ? undefined : {display:'contents'}}>
+        {separator?.(row.timeSource ?? row.message)}
+        {row.node}
+      </div>);
     }
   };
   appendRows(holding?.transcript.history ?? history, true, !!holding);
@@ -3110,7 +3117,7 @@ export function SessionConversation({
           </div>
           </ConversationReadingWorkspace>
         </div>
-        {unread && (
+        {!touchPhone && unread && (
           <button className="session-chat-new" onClick={() => { pinned.current = true; scrollBottom(); }}>
             <ArrowDown size={14} />
             有新消息
@@ -3383,7 +3390,6 @@ export function SessionConversation({
           >
             {composer.draftQuote&&<ConversationQuote quote={composer.draftQuote} agentName={agentName} onRemove={()=>setDraftQuote()}/>}
             <ConversationComposerEditor
-              insertRef={touchPhone ? dictation : undefined}
               snapshotRef={attachmentPositions}
               value={draft}
               items={attachments.items}
@@ -3442,8 +3448,6 @@ export function SessionConversation({
                 >
                   <Sparkles size={17} />
                 </button>}
-                {touchPhone && active && canEditDraft && !sending && !questionActive && !childAgent &&
-                  <PhoneDictation key={storageKey} insert={text=>dictation.current?.(text)} />}
                 {!questionActive&&stopButton}
                 <ConversationSendButton label={batchMode?'加入批量':'发送消息'}
                   title={batchMode?undefined:childSendHint} pending={sending || sendGuard.checking}

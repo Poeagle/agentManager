@@ -58,10 +58,12 @@ test('conversation controls share the project toolbar and rich content remains n
   try {
     const mobile=await phone.newPage();
     let reconnects=0;
+    let deliver:(data:string)=>void;
     // This archived transcript has no live process. Use the same idle
     // snapshot as the desktop reader, including after the network recovers.
     await mobile.routeWebSocket('**/conversation/stream*',socket=>{
       reconnects++;
+      deliver=data=>socket.send(data);
       socket.send(JSON.stringify({type:'snapshot',messages:[],busy:false,stage:'idle'}));
     });
     // The newest page may contain only a single short reply after a switch.
@@ -161,6 +163,72 @@ test('conversation controls share the project toolbar and rich content remains n
     await mobile.getByRole('list',{name:project.name+'的 agent'}).getByRole('button').first().tap();
     await expect(last).toBeInViewport({timeout:2500});
     await expect.poll(()=>area.evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight),{timeout:2000}).toBeLessThan(2);
+    const times=area.locator('.phone-message-time');
+    await expect(times).toHaveCount(1,{timeout:2000});
+    const clock=(await times.first().boundingBox())!;
+    expect(Math.abs(clock.x+clock.width/2-195)).toBeLessThan(2);
+    await expect(times.first()).toHaveCSS('text-align','center');
+    await expect(area.locator('.session-chat-message-meta time:visible')).toHaveCount(0);
+    const readOlder = async () => {
+      await article.evaluate(el=>el.scrollIntoView({block:'center'}));
+      await expect(last).not.toBeInViewport();
+      await area.evaluate(el=>el.dispatchEvent(new Event('scroll')));
+    };
+    const atEnd=()=>area.evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight);
+    await readOlder();
+    const reply={id:'incoming',role:'assistant',phase:'final',text:'新回复第一段',timestamp:'2026-10-30T00:00:00Z',streaming:true};
+    deliver!(JSON.stringify({type:'history',messages:[reply]}));
+    await expect(mobile.getByText(reply.text,{exact:true})).toBeVisible();
+    await expect.soft.poll(atEnd,{timeout:900}).toBeLessThan(2);
+    await expect.soft(mobile.getByText('有新消息',{exact:true})).toHaveCount(0,{timeout:500});
+    await readOlder();
+    const more={...reply,text:reply.text+'，第二段继续。',streaming:false};
+    deliver!(JSON.stringify({type:'history',messages:[more]}));
+    await expect(mobile.getByText(more.text,{exact:true})).toBeVisible({timeout:2000});
+    await expect.soft.poll(atEnd,{timeout:900}).toBeLessThan(2);
+    const progress={...reply,id:'live-progress',phase:'commentary',text:'手机上把时间放在两段消息之间，居中用小号灰字显示。连续聊天不重复标时间，间隔五分钟或跨天时再显示一次，今天只显示时分，较早的消息带日期。'};
+    deliver!(JSON.stringify({type:'history',messages:[progress],busy:true}));
+    await area.locator('.session-chat-progress-disclosure').last().evaluate((el:HTMLDetailsElement)=>{el.open=true});
+    for (const text of [more.text,progress.text]){
+      const paragraph=mobile.getByText(text,{exact:true});
+      await expect(paragraph).toBeVisible({timeout:2000});
+      const box=(await paragraph.boundingBox())!;
+      expect(box.x).toBeCloseTo(12,0);
+      expect(box.x+box.width).toBeCloseTo(378,0);
+      // WebKit shortens all lines with text-wrap:pretty, even on a full-width paragraph.
+      await expect(paragraph).toHaveCSS('text-wrap-style','auto');
+      if(text===progress.text){
+        const right=await paragraph.evaluate(el=>{
+          const range=document.createRange();
+          range.selectNodeContents(el);
+          return Math.max(...Array.from(range.getClientRects(),rect=>rect.right));
+        });
+        expect(right).toBeGreaterThan(354);
+      }
+    }
+    await expect.soft(times).toHaveCount(2,{timeout:600});
+    await mobile.screenshot({path:testInfo.outputPath('phone-time.png')});
+    const canvas=await mobile.evaluate(()=>{
+      const canvas=document.createElement('canvas');
+      canvas.width=900; canvas.height=1840;
+      const ctx=canvas.getContext('2d')!;
+      ctx.fillStyle='#1e60ac';ctx.fillRect(0,0,900,1840);
+      ctx.fillStyle='#e5f1fe';ctx.fillRect(40,120,820,1420);
+      return canvas.toDataURL();
+    });
+    await mobile.route('**/files/preview?*',route=>route.fulfill({contentType:'image/png',body:Buffer.from(canvas.split(',')[1],'base64')}));
+    deliver!(JSON.stringify({type:'history',messages:[{id:'sent-photo',role:'user',text:'查看这张图片',timestamp:'2026-10-30T00:01:00Z',
+      attachments:[{kind:'image',name:'demo.png',path:projectPath+'/demo.png'}]}]}));
+    const thumbnail=mobile.getByRole('button',{name:'打开附件 demo.png'}).getByRole('img');
+    await expect.poll(()=>thumbnail.evaluate((img:HTMLImageElement)=>img.naturalWidth)).toBe(900);
+    expect.soft((await thumbnail.boundingBox())!.height).toBeLessThanOrEqual(112);
+    await expect.soft.poll(atEnd,{timeout:900}).toBeLessThan(2);
+    await mobile.screenshot({path:testInfo.outputPath('thumbnail.png')});
+    await thumbnail.tap();
+    const opened=mobile.getByRole('dialog',{name:/图片预览.*demo.png/});
+    await expect(opened).toBeVisible({timeout:2000});
+    await expect.poll(async()=>(await opened.getByRole('img').boundingBox())?.height??0).toBeGreaterThan(400);
+    await opened.getByRole('button',{name:/关闭图片预览/}).tap();
   } finally { await phone.close(); await page.bringToFront(); }
   await page.goto('/');
   const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});await expect(chat.getByRole('heading',{name:'第 4 部分',exact:true})).toBeVisible();

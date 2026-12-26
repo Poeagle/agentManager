@@ -334,6 +334,7 @@
     .session-chat-message-statistics,
     .session-chat-message-duration,
     .session-chat-live-timing,
+    .session-chat-progress-pending > .session-chat-metadata-row,
     .session-chat-progress-updating
   ),
 .workspace-root[data-handset='true'] .session-chat .session-chat-status[hidden] {
@@ -350,6 +351,7 @@
   box-shadow: none;
 }
 .workspace-root[data-handset='true'] .session-chat .session-chat-composer > form > .session-chat-editor {
+  font-size: max(16px, 1rem);
   min-height: 24px;
   line-height: 24px;
   padding: 0 6px;
@@ -361,8 +363,7 @@
   gap: 4px;
   flex-wrap: nowrap;
 }
-.workspace-root[data-handset='true'] .session-chat-input-tools > .session-chat-attach,
-.workspace-root[data-handset='true'] .session-chat-input-tools .phone-mic {
+.workspace-root[data-handset='true'] .session-chat-input-tools > .session-chat-attach {
   width: 44px;
   height: 44px;
   color: var(--text-primary);
@@ -375,28 +376,6 @@
 .workspace-root[data-handset='true'] .session-chat-send-actions > button {
   flex: 0 0 44px;
   height: 44px;
-}
-.workspace-root[data-handset='true'] .session-chat-input-tools .phone-mic[aria-pressed='true'] {
-  background: #dc363c;
-  color: white;
-}
-.phone-voice-hint {
-  font-size: 13px;
-  color: var(--text-secondary);
-  display: flex;
-  align-items: center;
-  min-width: 0;
-}
-.phone-voice-hint > span {
-  max-height: 42px;
-  overflow: auto;
-  overflow-wrap: anywhere;
-}
-.phone-voice-hint button {
-  display: grid;
-  place-items: center;
-  flex: 0 0 32px;
-  height: 40px;
 }
 .workspace-root[data-handset='true'] form > .session-chat-quote {
   margin: 0;
@@ -496,8 +475,20 @@
   margin-inline: 12px;
   padding-block: 8px;
 }
+/* WebKit's pretty wrapping shortens every line of short Chinese replies. */
+.workspace-root[data-handset='true'] .session-chat .conversation-markdown p {
+  text-wrap: wrap;
+}
+.workspace-root[data-handset='true'] .session-chat-progress-entry,
+.workspace-root[data-handset='true'] .session-chat-progress-disclosure[open] ~ .session-chat-message-final {
+  padding-left: 0;
+}
+.workspace-root[data-handset='true'] .session-chat-progress-marker,
+.workspace-root[data-handset='true'] .session-chat-progress-entry::before {
+  display: none;
+}
 .workspace-root[data-handset='true'] .session-chat-message.user {
-  max-width: 94%;
+  max-width: 100%;
   overflow-wrap: anywhere;
 }
 .workspace-root[data-handset='true'] .session-chat-message.user .session-chat-body {
