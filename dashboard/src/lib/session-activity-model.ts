@@ -1,10 +1,11 @@
+import {eventTimeMs} from './display-clock';
 import {agentSupports} from './agents';
 import type { Session } from './api';
 
 export function timestampMs(value: string | number | null | undefined): number | null {
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;
   if (!value) return null;
-  const parsed = Date.parse(value);
+  const parsed = eventTimeMs(value);
   return Number.isFinite(parsed) ? parsed : null;
 }
 

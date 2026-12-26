@@ -1,6 +1,6 @@
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { fetchJSON } from '../lib/api';
-import { formatDisplayTimestamp as time } from '../lib/display-clock';
+import { formatDisplayTimestamp as time, useDisplayClock } from '../lib/display-clock';
 import { executionLabels, programLabels } from '../lib/scheduled-tasks';
 import { Dialog } from './Dialog';
 
@@ -21,6 +21,7 @@ const row='border-b border-[var(--border)] py-2 leading-6 [overflow-wrap:anywher
 const muted='text-xs text-[var(--text-secondary)]';
 
 export function WorkTracking({session,onClose}:{session:string; onClose:()=>void}) {
+  useDisplayClock();
   const url='/notifications/tracking/'+encodeURIComponent(session);
   const list=useQuery({queryKey:['work-tracking',session],queryFn:({signal})=>fetchJSON<Tracking>(url,{signal}),
     retry:false,gcTime:0});

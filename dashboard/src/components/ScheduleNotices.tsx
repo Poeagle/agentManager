@@ -1,3 +1,4 @@
+import {formatDisplayTimestamp, useDisplayClock} from '../lib/display-clock';
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type ScheduleNotice, type ScheduledTaskRun, type ScheduledTask } from '../lib/api';
@@ -182,6 +183,7 @@ const labels: Record<string, string> = {
   sending: '发送中',
 };
 export function DeliveryDetails({ run, manage = true }: { run: ScheduledTaskRun; manage?: boolean }) {
+  useDisplayClock();
   const client = useQueryClient();
   const retry = useMutation({
     mutationFn: (id: string) => api.scheduledTasks.retryDelivery(run.task_id, id),
@@ -199,7 +201,7 @@ export function DeliveryDetails({ run, manage = true }: { run: ScheduledTaskRun;
         <div className="my-1 flex flex-wrap items-center gap-1.5" key={d.id}>
           <span>{d.name || '接收会话'}</span>
           <span>{labels[d.status] ?? d.status}</span>
-          {d.sent_at && <time>{new Date(d.sent_at.replace(' ', 'T') + 'Z').toLocaleTimeString()}</time>}
+          {d.sent_at && <time>{formatDisplayTimestamp(d.sent_at).slice(-8)}</time>}
           {d.error && <span>{d.error}</span>}
           {manage && d.status === 'failed' && (
             <button

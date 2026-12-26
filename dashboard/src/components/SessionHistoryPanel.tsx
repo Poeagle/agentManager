@@ -1,3 +1,4 @@
+import {formatDisplayTimestamp, useDisplayClock} from '../lib/display-clock';
 import {sessionAgent} from '../lib/agents';
 import { tableTime, useTableModel } from './table/use-table-model';
 import { DataTable } from './table/DataTable';
@@ -23,9 +24,7 @@ function fmtDateTime(value: string | null | undefined): string {
   if (!value) return '—';
   const time = tableTime(value);
   if (time == null) return '—';
-  const date = new Date(time);
-  const pad = (number: number) => String(number).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  return formatDisplayTimestamp(time).slice(0,16);
 }
 
 function sessionKind(session: Session): string {
@@ -121,6 +120,7 @@ export function SessionHistoryPanel({
   displayNames?: Record<string, string>;
   onOpen: (session: Session) => void;
 }) {
+  useDisplayClock();
   const queryClient = useQueryClient();
   const connected = useStreamStore(state => state.connected);
   const projectIds = projects?.map(project => project.id) ?? (projectId ? [projectId] : []);

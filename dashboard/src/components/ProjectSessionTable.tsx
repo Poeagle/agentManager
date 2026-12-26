@@ -1,3 +1,4 @@
+import {formatDisplayTimestamp, useDisplayClock} from '../lib/display-clock';
 import { useWorkspaceSessionList } from '../lib/workspace-session-list';
 import {sessionAgent,agentSupports} from '../lib/agents';
 import { TableActionButton } from './table/TableActions';
@@ -11,6 +12,7 @@ function client(session: Session) { return session.mode === 'terminal' || sessio
 function activity(session: Session) { return agentSupports(session,'runtime') ? session.agent_runtime?.last_activity_at ?? null : session.last_activity_at ?? session.updated_at ?? session.started_at ?? session.created_at; }
 
 export function ProjectSessionTable({ projectId, onOpen }: { projectId: string; onOpen: (sessionId: string) => void }) {
+  useDisplayClock();
   const query = useWorkspaceSessionList(projectId, { background: true, previews: true });
   const liveStates = useStreamStore((store) => store.liveStates);
   const activityAt = useStreamStore((store) => store.activityAt);
@@ -25,7 +27,7 @@ export function ProjectSessionTable({ projectId, onOpen }: { projectId: string; 
     { key: 'name', title: '会话', value: (session) => session.task },
     { key: 'client', title: '客户端', value: client },
     { key: 'state', title: '状态', value: (session) => session.signal?.title ?? session.status },
-    { key: 'activity', title: '最近活动', value: activity, kind: 'date', format: (value) => tableTime(value) == null ? '—' : new Date(tableTime(value)!).toLocaleString('zh-CN', { hour12: false }) },
+    { key: 'activity', title: '最近活动', value: activity, kind: 'date', format: (value) => tableTime(value) == null ? '—' : formatDisplayTimestamp(tableTime(value)) },
     { key: 'content', title: '内容摘要', value: (session) => session.content_summary ?? session.task },
   ]);
   return <DataTable label="项目会话" model={table} minWidth={850} actions columnWidths={['w-52', 'w-28', 'w-28', 'w-44', '']}
@@ -33,7 +35,7 @@ export function ProjectSessionTable({ projectId, onOpen }: { projectId: string; 
     empty={table.rows.length === 0} emptyMessage={sessions.length ? '没有匹配的会话' : '该项目暂无活动会话'}>
     {table.rows.map((session) => <tr key={session.id}><td className="truncate" title={session.task}>{session.task}</td><td>{client(session)}</td>
         <td>{session.signal?.title ?? session.status}</td>
-        <td className="whitespace-nowrap">{tableTime(activity(session)) == null ? '—' : new Date(tableTime(activity(session))!).toLocaleString('zh-CN', { hour12: false })}</td>
+        <td className="whitespace-nowrap">{tableTime(activity(session)) == null ? '—' : formatDisplayTimestamp(tableTime(activity(session)))}</td>
         <td className="max-w-96 truncate" title={session.content_summary ?? session.task}>{session.content_summary ?? session.task}</td>
         <td><TableActionButton  onClick={() => onOpen(session.id)}>查看</TableActionButton></td></tr>)}
       </DataTable>;

@@ -38,7 +38,7 @@ beforeEach(()=>{
   vi.spyOn(api.agent,'checkSend').mockResolvedValue({needs_confirmation:false,matched:false,enabled:true,context_tokens:null,context_window:null,context_percent:null,idle_minutes:null,last_completed_at:null,observed_at:null,native_id:'claude-native',checked_at:new Date().toISOString(),can_compact:false,can_new:false,token:''});
 });
 
-async function renderSnapshot(agent: Pick<Session,'id'|'project_id'|'status'|'cli_type'|'claude_session_id'|'codex_session_id'>,messages:ConvMessage[]){
+async function renderSnapshot(agent: Pick<Session,'id'|'project_id'|'status'|'cli_type'|'claude_session_id'|'codex_session_id'>,messages:ConvMessage[],initialTurn='turn'){
   const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
   vi.spyOn(api.agent,'conversation').mockResolvedValue({
     messages:[],statistics:[],has_more:false,reset:false,available:true,generation:'g',
@@ -46,7 +46,7 @@ async function renderSnapshot(agent: Pick<Session,'id'|'project_id'|'status'|'cl
   } as unknown as ConversationPage);
   const view=render(<QueryClientProvider client={client}><SessionConversation session={agent as Session} active onRaw={()=>{}}/></QueryClientProvider>);
   await waitFor(()=>expect(Socket.latest?.onmessage).toBeTruthy());
-  act(()=>Socket.latest.emit({type:'snapshot',busy:false,turn_id:'turn',stage:'idle',messages}));
+  act(()=>Socket.latest.emit({type:'snapshot',busy:false,turn_id:initialTurn,stage:'idle',messages}));
   return view;
 }
 const failedInput={id:'user',role:'user',text:'Inspect this',timestamp:'2026-11-23T16:18:45Z',turn_id:'turn'} as const;
@@ -449,4 +449,33 @@ it('groups Claude progress across native record turns and shows recorded usage w
   expect(header).not.toHaveTextContent('— rounds | — calls');
   expect(within(progress).getByText('Check the result')).toBeInTheDocument();
   expect(screen.getByText('Done')).toBeVisible();
+});
+
+it.each(['claude','codex'] as const)('keeps %s progress on the same clock across delayed statistics and interruptions',async agent=>{
+  const current={...session,cli_type:agent,codex_session_id:agent==='codex'?'native':null,claude_session_id:agent==='claude'?'native':null};
+  const {container}=await renderSnapshot(current,[],'previous');
+  const now=Date.now();
+  const at=(seconds:number)=>new Date(now+seconds*1000).toISOString();
+  const input={...failedInput,timestamp:at(-148)};
+  const step={id:'first',role:'assistant',phase:'commentary',text:'First progress',timestamp:at(-70),turn_id:'turn'};
+  const second={...step,id:'second',text:'Second progress',timestamp:at(-22)};
+  const snapshot={type:'snapshot',busy:true,stage:'tools',turn_id:'turn',started_at:at(-148),messages:[input,step,second],
+    activities:[{id:'tool',turn_id:'turn',after_message_id:second.id,label:'checking',status:'running',started_at:at(-20)}]};
+  const emit=(value:unknown)=>act(()=>Socket.latest.emit(value));
+  emit(snapshot);
+  const heading=container.querySelector('summary.session-chat-progress-toggle')!;
+  expect(heading).toHaveTextContent(/Elapsed: 2m 2[78]s/);
+  const segment={id:'late',tokens:null,requests:1,tool_calls:1,tool_rounds:1,complete:true,
+    start_at:at(-32),last_request_at:at(-5),end_at:null,end_reason:null,elapsed_ms:null};
+  const sendStats=(part:unknown,revision:number)=>emit({type:'statistics',native_id:'native',statistics:[
+    {...segment,message_id:second.id,sequence:3,turn_id:'turn',segment:part,revision}]});
+  sendStats(segment,1);
+  expect(heading).toHaveTextContent(/Elapsed: 2m 2[78]s/);
+  expect(heading.querySelector('time')).toHaveAttribute('datetime',at(-5));
+  expect(heading.querySelector('time')).toHaveAttribute('title',expect.stringContaining('最近一次请求时间'));
+  expect(container.querySelector('.session-chat-progress-pending')).toHaveTextContent(/Elapsed: 2[12]s/);
+  sendStats({...segment,end_reason:'interrupted',end_at:at(0),elapsed_ms:32000},2);
+  emit({...snapshot,busy:false,stage:'idle',activities:[]});
+  expect(heading).toHaveTextContent('Elapsed: 2m 28s');
+  expect(heading).toHaveTextContent('Interrupted');
 });

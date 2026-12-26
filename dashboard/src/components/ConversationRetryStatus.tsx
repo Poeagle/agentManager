@@ -1,3 +1,4 @@
+import {estimatedServerNow} from '../lib/display-clock';
 import {useEffect,useState,type ReactNode} from 'react';
 import type {QuotaHandoffProgress} from '../../../server/src/shared/quota-handoff-progress';
 export interface ConversationRetry {
@@ -33,11 +34,11 @@ export function ConversationRetryStatus({retry,quotaHandoff,onCancel,children}:{
   onCancel?:()=>Promise<void>;
   children:(status:ConversationRetryPresentation)=>ReactNode;
 }) {
-  const [now,setNow]=useState(Date.now),[cancelling,setCancelling]=useState(false),[error,setError]=useState('');
+  const [now,setNow]=useState(estimatedServerNow),[cancelling,setCancelling]=useState(false),[error,setError]=useState('');
   useEffect(()=>{
     if(retry?.status!=='waiting') return;
-    setNow(Date.now());
-    const timer=setInterval(()=>setNow(Date.now()),1000);
+    setNow(estimatedServerNow());
+    const timer=setInterval(()=>setNow(estimatedServerNow()),1000);
     return ()=>clearInterval(timer);
   },[retry?.status,retry?.next_retry_at]);
   if(!retry) return children({});

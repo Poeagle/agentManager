@@ -1,3 +1,4 @@
+import {eventTimeMs, formatDisplayTimestamp, useDisplayClock} from '../lib/display-clock';
 import {useState} from 'react';
 import {ChevronRight} from 'lucide-react';
 import { cacheHitColor, type CacheDropFactor, type SessionCacheDrop, type SessionCacheSample } from '../lib/session-metadata';
@@ -6,10 +7,6 @@ import { TableFrame, TableStateRow } from './table/DataTable';
 import { formatEstimatedTokenCost } from './estimated-token-cost';
 
 const compact = new Intl.NumberFormat('en', {notation:'compact', maximumFractionDigits: 1});
-const date = new Intl.DateTimeFormat('sv-SE', {
-  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
-  hourCycle: 'h23',
-});
 const percent = new Intl.NumberFormat('en', {minimumFractionDigits:1, maximumFractionDigits:2});
 const rate = (value: number) => percent.format(value * 100) + '%';
 
@@ -18,8 +15,11 @@ export const factorNames: Record<CacheDropFactor, string> = {
   account: '账号变化', compact: '上下文压缩', input_size: '输入量变化',
 };
 
-export function MetadataTime({at}: {at: string | null | undefined}) {
-  return at && Number.isFinite(Date.parse(at)) ? <time dateTime={at} title={at}>{date.format(new Date(at))}</time> : <span>时间未知</span>;
+export function MetadataTime({at, label='记录时间'}: {at: string | null | undefined; label?:string}) {
+  const zone=useDisplayClock();
+  if(!at || !Number.isFinite(eventTimeMs(at))) return <span>时间未知</span>;
+  const display=formatDisplayTimestamp(at);
+  return <time dateTime={at} title={`${label} ${display}（${zone}）\n原始时间 ${at}`}>{display}</time>;
 }
 
 function SampleTokens({sample, inline = false}: {sample: SessionCacheSample; inline?: boolean}) {

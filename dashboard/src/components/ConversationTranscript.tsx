@@ -11,7 +11,7 @@ import { groupConversationProgress, replyAfter, isThinkingOnly, progressThinking
 import { questionReplyDisplayText } from '../lib/conversation-question-reply';
 import { makeConversationQuote, parseConversationQuote, shiftInputOffsets, splitQuotedInput, type ConversationQuote as QuoteData } from '../lib/conversation-quote';
 import { isWaitingConversationInput, type TimelineMessage } from '../lib/conversation-timeline';
-import { conversationTimings, elapsedBetween, formatConversationTimestamp, formatElapsedEnglish } from '../lib/conversation-timing';
+import { completionTime, progressTiming, conversationTimings, elapsedBetween, formatConversationTimestamp, formatElapsedEnglish } from '../lib/conversation-timing';
 import { useDisplayClock } from '../lib/display-clock';
 import { AgentIcon } from './AgentIcon';
 import { AiMessageImages } from './AiMessageImages';
@@ -35,7 +35,7 @@ import { ConversationToolCall } from './ConversationToolCall';
 export const timeColor=(seconds:number)=>seconds>=60?'var(--error)':seconds>=30?'#e57b18':'var(--text-muted)';
 
 interface ProgressSummaryProps {
-  agent: AgentDescriptor; agentName: string; count: number; active: boolean; timestamp?: string | null;
+  agent: AgentDescriptor; agentName: string; count: number; active: boolean; timestamp?: string | null; timestampLabel?:string;
   progress?: import('../lib/api').ConversationProgressStatistics | null;
   progressScope?: 'total'|'turn'|'segment'; completed?: boolean; interrupted?: boolean;
   elapsedMs?: number|null; showStatistics?:boolean;
@@ -51,8 +51,8 @@ export interface ReplySteps {
 
 function FinalStepMetadata({message,previousStep}: {message:ConversationMessage;previousStep:ConversationMessage}) {
   const stats=message.statistics;
-  const completedAt=stats?.item_at ?? stats?.conclusion?.end_at ?? message.timestamp;
-  const elapsed=elapsedBetween(previousStep.statistics?.item_at ?? previousStep.timestamp,completedAt);
+  const completedAt=completionTime(message);
+  const elapsed=elapsedBetween(completionTime(previousStep),completedAt);
   return <div className="session-chat-metadata-row session-chat-final-step">
     <span className="session-chat-message-meta">
       {completedAt && Number.isFinite(Date.parse(completedAt))
@@ -75,6 +75,7 @@ export function ConversationProgressSection({
   count,
   active,
   timestamp,
+  timestampLabel,
   progress,
   progressScope,
   completed,
@@ -116,7 +117,7 @@ export function ConversationProgressSection({
             if (focused && !focused.contains(event.target as Node)) event.currentTarget.focus({preventScroll:true});
           }}
         >
-          {reply?.heading ?? <ProgressSummary agent={agent} agentName={agentName} count={count} active={active} timestamp={timestamp} progress={progress} progressScope={progressScope} completed={completed} interrupted={interrupted} elapsedMs={elapsedMs} showStatistics={showStatistics}/>}
+          {reply?.heading ?? <ProgressSummary agent={agent} agentName={agentName} count={count} active={active} timestamp={timestamp} timestampLabel={timestampLabel} progress={progress} progressScope={progressScope} completed={completed} interrupted={interrupted} elapsedMs={elapsedMs} showStatistics={showStatistics}/>}
           <ChevronDown size={14} className="session-chat-progress-chevron" />
         </summary>
         <div className="session-chat-progress-content">
@@ -146,10 +147,10 @@ function StepStatus({count,active,final}: {count?:number;active:boolean;final?:b
   </span>;
 }
 
-function ProgressSummary({agent,agentName,count,active,timestamp,progress,progressScope='total',completed,interrupted,elapsedMs,showStatistics=true}:ProgressSummaryProps) {
+function ProgressSummary({agent,agentName,count,active,timestamp,timestampLabel,progress,progressScope='total',completed,interrupted,elapsedMs,showStatistics=true}:ProgressSummaryProps) {
   return <span className="session-chat-reply-info">
     <MessageIdentity agent={agent} agentName={agentName}/>
-    {showStatistics&&timestamp&&<span className="session-chat-timestamp" aria-label="进展时间"><MetadataTime at={timestamp}/></span>}
+    {showStatistics&&timestamp&&<span className="session-chat-timestamp" aria-label="进展时间"><MetadataTime at={timestamp} label={timestampLabel}/></span>}
     {showStatistics&&(elapsedMs!=null
       ? <time className="session-chat-progress-time" data-hours={elapsedMs>=3600000} data-minutes={elapsedMs>=60000} title="Elapsed time for this progress segment">Elapsed: {formatElapsedEnglish(elapsedMs)}</time>
       : progressScope==='segment'&&<span className="session-chat-progress-time" title="Segment timing is unavailable">Elapsed: —</span>)}
@@ -258,7 +259,7 @@ export const ConversationBubble = memo(function ConversationBubble({
     [cancelling, setCancelling] = useState(false);
   const visibleText = questionReplyDisplayText(message);
   const waitingInput = isWaitingConversationInput(message);
-  const observedAt = compact ? message.statistics?.item_at ?? message.timestamp : message.timestamp;
+  const observedAt = compact || message.phase==='final' ? completionTime(message) : message.timestamp;
   const rawParsed =
     message.role === "user"
       ? message.attachments
@@ -685,7 +686,7 @@ export function recordedConversationRows(messages:ConversationMessage[], {archiv
   archived?: boolean;
 } & Pick<ComponentProps<typeof ConversationBubble>, 'agent'|'agentName'|'projectId'|'projectPath'|'onOpenFile'|'onNavigate'|'onQuoteJump'>) {
   const groups=groupConversationProgress(messages);
-  const timings=conversationTimings(messages,0,false);
+  const timings=conversationTimings(messages);
   const bubble=(message:ConversationMessage,compact=false,steps?:ReplySteps) =>
     <ConversationBubble key={archived && !compact ? 'answer' : message.id} {...props} message={message} compact={compact} streaming={false}
       steps={steps} allowRaw={false} showStatistics={!archived || message.phase==='final'} durationLabel={timings.get(message.id)?.label}/>;
@@ -706,7 +707,7 @@ export function recordedConversationRows(messages:ConversationMessage[], {archiv
       ));
       const node=reply ? bubble(reply.message,false,{progressCount:count,previousStep:group.messages[count-1],children:entries}) : (
         <ConversationProgressSection key={group.id} agent={props.agent} agentName={props.agentName}
-          count={count} active={false} timestamp={group.messages.at(-1)?.timestamp}>
+          count={count} active={false} {...progressTiming(groups,index)}>
           {entries}
         </ConversationProgressSection>
       );

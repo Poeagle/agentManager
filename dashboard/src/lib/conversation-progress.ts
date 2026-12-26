@@ -41,7 +41,7 @@ export function pendingProgressStatistics(live:ConversationProgressStatistics|nu
   return {cost,sequence:0,turn_id:live!.turn_id,tokens,requests,tool_calls:calls,tool_rounds:rounds,complete:current.complete,interval:{cost,tokens,requests,tool_calls:calls,tool_rounds:rounds,complete:current.complete,shared_messages:1}};
 }
 
-type ConversationGroup={kind:'progress';id:string;messages:ConversationMessage[]}|{kind:'message';id:string;message:ConversationMessage};
+export type ConversationGroup={kind:'progress';id:string;messages:ConversationMessage[]}|{kind:'message';id:string;message:ConversationMessage};
 
 // Native records may use different turn IDs for steps in one reply.
 // Pair only adjacent, ordinary answers. Never consume a question or a card.

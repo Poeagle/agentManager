@@ -113,6 +113,8 @@ import {
 } from "../lib/conversation-timeline";
 import { finalThinking, replyAfter, groupConversationProgress, isEmptyProgress, isThinkingOnly, progressSteps, progressThinking, mergeConversationStatistics, pendingProgressStatistics, progressGroupStatistics, splitProgressSegments, withObservedToolCounts, withPrecedingThinking } from "../lib/conversation-progress";
 import {
+  completionTime,
+  progressTiming,
   conversationTimings,
   elapsedBetween,
   formatElapsedEnglish,
@@ -1791,7 +1793,7 @@ export function SessionConversation({
           status !== "queued" && previous.stage === "idle"
             ? {
                 turn_id: null,
-                started_at: new Date().toISOString(),
+                started_at: timestamp,
                 stage: "waiting",
               }
             : previous,
@@ -1898,10 +1900,10 @@ export function SessionConversation({
         message.role === "assistant" &&
         message.turn_id === currentTurn,
     );
-  const started = lastUserTime || liveProgress.started_at;
-  const elapsed = started
-    ? Math.max(0, Math.floor((now - Date.parse(started)) / 1000))
-    : 0;
+  const started = newerLiveTurn && latestUser?.turn_id && latestUser.turn_id!==currentTurn
+    ? liveProgress.started_at : lastUserTime || liveProgress.started_at;
+  const turnDuration=elapsedBetween(started,now);
+  const elapsed=turnDuration===null ? null : Math.floor(turnDuration/1000);
   useEffect(()=>{
     if(stoppingRef.current&&(stoppingRef.current.sessionId!==session.id||!busy||liveProgress.turn_id!==stoppingRef.current.turnId)){
       stoppingRef.current=null;setStoppingTurn(null);setStopError('');
@@ -2274,8 +2276,8 @@ export function SessionConversation({
   const lastFinished=progressActivities.filter(item=>item.completed_at).sort((a,b)=>Date.parse(b.completed_at!)-Date.parse(a.completed_at!))[0];
   const progressPhase=liveState!=='connected'||reconnectable||(!runningTool&&!lastFinished&&liveProgress.stage==='tools')?'unknown':runningTool?'calling':'waiting';
   const phaseStart=progressPhase==='unknown'?null:runningTool?runningTool.started_at:lastFinished?.completed_at||liveProgress.started_at;
-  const phaseSeconds=phaseStart&&Number.isFinite(Date.parse(phaseStart))?Math.max(0,Math.floor((now-Date.parse(phaseStart))/1000)):null;
-  const turnDuration=elapsedBetween(started,now);
+  const phaseDuration=elapsedBetween(phaseStart,now);
+  const phaseSeconds=phaseDuration===null ? null : Math.floor(phaseDuration/1000);
   const progressSections = groups.map((group, groupIndex) => {
     if (group.kind !== 'progress') return null;
     const last=[...group.messages].reverse().find(message=>!isThinkingOnly(message))??group.messages.at(-1),next=groups[groupIndex+1];
@@ -2292,7 +2294,8 @@ export function SessionConversation({
       (finalSegment&&(scope?finalSegment.id===scope:!finalSegment.coverage)?finalSegment:undefined)??(pending?pendingSegment:null);
     const live=progressStatistics?.segment;
     const step=progressStatistics?.step;
-    const activeGroup=busy&&(pending||tail===group);
+    const currentTurnMatches=!last?.turn_id || !liveTurn || last.turn_id===liveTurn;
+    const activeGroup=busy && (pending || (!pendingGroupId && tail===group && currentTurnMatches));
     const savedScope=scope??saved?.id;
     const boundaryMatches=!step?.after_message_id||group.messages.some(message=>
       message.id===step.after_message_id||(step.after_sequence!=null&&message.sequence===step.after_sequence));
@@ -2305,15 +2308,7 @@ export function SessionConversation({
     const summarySegment=activeGroup&&liveMatches?live:savedMessage?undefined:saved??undefined;
     return {last,pending,reply,activeGroup,liveMatches,part,summarySegment};
   });
-  const timingIndex = pendingGroupId ? groups.findIndex(group => group.id === pendingGroupId) : tailIndex;
-  const timingStart = progressSections[timingIndex]?.part?.start_at;
-  const progressElapsed = timingStart ? elapsedBetween(timingStart, now) : turnDuration;
-  const timings = useMemo(() => conversationTimings(
-    displayed.filter((message) => !message.queued),
-    now,
-    busy,
-    liveProgress.turn_id,
-  ), [displayed, now, busy, liveProgress.turn_id]);
+  const timings = useMemo(() => conversationTimings(displayed), [displayed]);
   const questionCache = useMemo(
     () => createConversationQuestionCache(),
     [session.id, agentNativeId(session)],
@@ -2775,7 +2770,8 @@ export function SessionConversation({
           onOpenTool={tool => setToolSelection({session:toolSession, turn:tool.turn_id ?? liveTurn, tool})}
           thinking={pendingThinking && <ConversationThinking agentName={agentName} text={pendingThinking.body} previewText={pendingThinking.text}
             streaming={lastThought?.id===streamingId}/>}
-          startedAt={tailMessage?.turn_id&&tailMessage.turn_id!==liveTurn?liveProgress.started_at:tailMessage?.timestamp||liveProgress.started_at}
+          startedAt={slotMessage && (!slotMessage.turn_id || slotMessage.turn_id===liveTurn)
+            ? completionTime(slotMessage) ?? part?.start_at ?? started : part?.start_at ?? liveProgress.started_at}
           statistics={withObservedToolCounts(recordedPending??executionStats,slotActivities.length,liveTurn||'',requestCount(slotActivities))} liveUsage={pendingLiveUsage} now={now} connected={liveState==='connected'} showStatistics={!notificationView}/>}
     </>;
     if (reply) return renderMessageGroup(reply,groupIndex+1,{
@@ -2790,9 +2786,7 @@ export function SessionConversation({
         agentName={agentName}
         count={count}
         active={activeGroup}
-        timestamp={part?.last_request_at??part?.end_at??part?.start_at??
-          (last?.streaming?null:last?.timestamp)??(pending?liveProgress.started_at:null)}
-        elapsedMs={activeGroup ? progressElapsed : part?.elapsed_ms??null}
+        {...progressTiming(groups,groupIndex,part,activeGroup ? {now,startedAt:started} : undefined)}
         completed={part?.end_reason==='completed'}
         interrupted={part?.end_reason==='interrupted'}
         progressScope="segment"
@@ -2824,7 +2818,7 @@ export function SessionConversation({
                 ? `${agentName} is working`
                 : `Waiting for ${agentName}`}
           </span>
-          {!notificationView&&<time className="session-chat-elapsed" style={{color:timeColor(elapsed)}}>{elapsed}s</time>}
+          {!notificationView&&elapsed!==null&&<time className="session-chat-elapsed" style={{color:timeColor(elapsed)}}>{elapsed}s</time>}
           </div>
         </div>
       </div>

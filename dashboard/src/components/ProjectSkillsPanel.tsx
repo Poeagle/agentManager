@@ -22,7 +22,7 @@ import { ProjectKnowledgePanel } from './ProjectKnowledgePanel';
 import { DataTable } from './table/DataTable';
 import { useTableModel, type TableColumn } from './table/use-table-model';
 import { knowledgeApi, knowledgeEntryKey, knowledgeItemsKey, knowledgeScopeLabels, type KnowledgeEntry, type KnowledgeScope } from '../lib/shared-knowledge';
-import { formatDisplayTimestamp } from '../lib/display-clock';
+import { formatDisplayTimestamp, useDisplayClock } from '../lib/display-clock';
 import { hasPermission, usePermissions } from '../lib/permissions';
 
 type DirectorySkill = { kind: 'directory'; projectId: string; tool: string; scope: string; dirName: string; name: string; path: string; readOnly: boolean };
@@ -48,6 +48,7 @@ const toolbarButton = 'inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-
 const rowButton = 'rounded border border-[var(--border)] px-2 py-1 text-xs whitespace-nowrap hover:bg-[var(--bg-tertiary)]';
 
 export function ProjectSkillsPanel({ projects, currentUserId }: { projects: readonly Project[]; currentUserId: string }) {
+  useDisplayClock();
   const qc = useQueryClient();
   const permissions = usePermissions();
   const [view, setView] = useState<'library' | 'market' | 'knowledge'>('library');

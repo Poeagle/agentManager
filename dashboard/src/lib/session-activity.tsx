@@ -1,5 +1,5 @@
 import {agentSupports} from './agents';
-import {formatDisplayTimestamp,useDisplayClock} from './display-clock';
+import {browserTimestamp,formatDisplayTimestamp,useDisplayClock} from './display-clock';
 import { memo, useMemo, useSyncExternalStore } from 'react';
 import type { Session } from './api';
 import { formatActivityAge, sessionActivityMs, timestampMs } from './session-activity-model';
@@ -46,7 +46,8 @@ function subscribeSessionClock(listener: () => void): () => void {
 }
 
 function SessionActivityAge({ activityAt }: { activityAt: number }) {
-  const age = () => formatActivityAge(activityAt, clockSnapshot);
+  useDisplayClock();
+  const age = () => formatActivityAge(browserTimestamp(activityAt), clockSnapshot);
   const label = useSyncExternalStore(subscribeSessionClock, age, age);
   return <span className="workspace-session-age" aria-hidden="true">{label}</span>;
 }

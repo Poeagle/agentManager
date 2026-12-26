@@ -3,7 +3,7 @@ import {createPortal} from 'react-dom';
 import {TableFrame} from './table/DataTable';
 import {Loader2} from 'lucide-react';
 import type {BoundaryUsage} from '../lib/api';
-import {estimatedServerNow} from '../lib/display-clock';
+import {estimatedServerNow,useDisplayClock} from '../lib/display-clock';
 import {formatConversationTimestamp} from '../lib/conversation-timing';
 import {cacheHitColor,recordedCachePercent,totalInputTokens,uncachedInputTokens} from '../lib/session-metadata';
 import {formatConversationCost,formatEstimatedTokenCost} from './estimated-token-cost';
@@ -98,6 +98,7 @@ export function ConversationBoundary({kind,timestamp,duration_ms,usage,startedAt
   usage?:BoundaryUsage; startedAt?:number; before_tokens?:number|null; after_tokens?:number|null;
   before_window?:number|null; after_window?:number|null; archived?:boolean;
 }){
+  useDisplayClock();
   const pending=startedAt!=null;
   const label=pending?'正在'+labels[kind]+'…':labels[kind];
   const from=before??usage?.before_tokens, to=after??usage?.after_tokens;

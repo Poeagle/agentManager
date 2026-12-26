@@ -1,3 +1,4 @@
+import {formatDisplayTimestamp as time, useDisplayClock} from '../lib/display-clock';
 import { TableFrame, TableStateRow } from './table/DataTable';
 import { WorkflowGraph } from './WorkflowGraph';
 import { useRef, useState, type ReactNode } from 'react';
@@ -7,7 +8,6 @@ import { api, type ProgramBlock, type ProgramMessage, type ScheduledTaskRun } fr
 import { ConversationMarkdown } from './ConversationMarkdown';
 import { flushSync } from 'react-dom';
 import { ConversationDialogCard } from './ConversationDialogCard';
-import { formatConversationTimestamp } from '../lib/conversation-timing';
 import { TableActionButton } from './table/TableActions';
 import { ScheduleDialog } from './ScheduleDialog';
 import './ProgramResults.css';
@@ -17,8 +17,6 @@ import { outcomeText, programLabels } from '../lib/scheduled-tasks';
 function businessUndetermined(status: ScheduledTaskRun['status'], level: string) {
   return status === 'success' && level === 'info';
 }
-
-const time = (iso: string) => new Date(iso).toLocaleString('zh-CN', { hour12: false });
 
 function ProgramChart({ block }: { block: Extract<ProgramBlock, { type: 'chart' }> }) {
   const [index, select] = useState(0);
@@ -232,6 +230,7 @@ export function ProgramHistory({ taskId, name, manage = true }: { taskId: string
 }
 import {DeliveryDetails} from './ScheduleNotices';
 function HistoryRow({ row, manage }: { row: ScheduledTaskRun; manage: boolean }) {
+  useDisplayClock();
   const [open, setOpen] = useState(false);
   const client = useQueryClient();
   const stop = useMutation({
@@ -305,6 +304,7 @@ function ProgramLogDialog({
   close: () => void;
   footer?: ReactNode;
 }) {
+  useDisplayClock();
   const start = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
   const frame = (content: ReactNode, actions?: ReactNode) => (
@@ -517,6 +517,7 @@ export function ProgramCard({
   onQuote?: (value: string) => void;
   manage: boolean;
 }) {
+  useDisplayClock();
   const client = useQueryClient();
   const again = useMutation({
     mutationFn: () => api.scheduledTasks.run(run.task_id, true),
@@ -530,7 +531,7 @@ export function ProgramCard({
     warning = r.level === 'warning' || r.level === 'error';
   const state =
     run.status !== 'success' ? programLabels[run.status] : r.recovery ? '已恢复' : warning ? '发现异常' : '执行成功';
-  const timestamp = formatConversationTimestamp(run.started_at);
+  const timestamp = time(run.started_at);
   const dateEnd = timestamp.indexOf(' ') + 1;
   const statusIcon =
     run.status === 'running' ? (

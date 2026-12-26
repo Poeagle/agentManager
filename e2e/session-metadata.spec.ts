@@ -133,6 +133,13 @@ test('streams per-part USD-equivalent estimates as Codex token usage grows',asyn
 
 test('shows the same persisted Codex estimates, request intervals and dated cache incident after live append and reconnect',async({page},testInfo)=>{
   const session=await setup(page,'codex','detached');
+  // The browser is ahead. Event times shift together, ledger dates and IDs stay native.
+  await page.clock.setFixedTime(start+90_500);
+  await page.route('**/api/settings',async route=>{
+    const response=await route.fetch(),json=await response.json();
+    if(route.request().method()==='GET')json.server_time=start;
+    await route.fulfill({response,json});
+  });
   const prefix=record(0,'session_meta',{id:session.nativeId,cwd:join(root,session.id)})+
     event(1,'task_started',{turn_id:'turn-1'})+record(2,'turn_context',{turn_id:'turn-1',model:'gpt-6.1-sol',service_tier:'default'})+
     message(3,'input-1','user','查询第一问')+message(4,'progress-1','assistant','正在核对','commentary')+
@@ -175,7 +182,7 @@ test('shows the same persisted Codex estimates, request intervals and dated cach
   await details.getByRole('tab',{name:'概览'}).press('ArrowRight');
   const cache=details.getByRole('table',{name:'缓存命中输入减少明细'});
   await expect(details.getByRole('heading',{name:'缓存命中输入减少（1 次）'})).toBeVisible();
-  await expect(cache.locator('time')).toHaveText('2026-11-20 17:16:35');
+  await expect(cache.locator('time')).toHaveText('2026-11-20 17:18:05');
   await expect(cache).toContainText('11K / 10K (90.91%)');
   await expect(cache).not.toContainText('请求 ID');
   await details.getByRole('tab',{name:'会话详情'}).click();
@@ -194,6 +201,8 @@ test('shows the same persisted Codex estimates, request intervals and dated cach
   await expect(progress.getByText('Progress',{exact:true})).toBeVisible();
   await expect(usage.locator('[data-interval-depth="1"]').first()).toContainText('Final');
   await expect(finalRow.locator('time')).toHaveAttribute('datetime',at(8));
+  await expect(finalRow.locator('time')).toHaveText('2026-11-20 17:01:38');
+  await expect(progress.locator('time')).toHaveText('2026-11-20 17:01:37');
   await expect(progress.locator('time')).toHaveAttribute('datetime',at(7));
   await progress.getByRole('button',{name:'展开进展用量'}).click();
   const item=usage.locator('[data-interval-depth="2"]');

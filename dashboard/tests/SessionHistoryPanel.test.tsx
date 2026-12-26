@@ -1,3 +1,4 @@
+import {calibrateBrowserClock,formatDisplayTimestamp,resetBrowserClock} from '../src/lib/display-clock';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -234,4 +235,14 @@ describe('project session deletion', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(screen.getByText('后台删除中')).toBeVisible();
   });
+});
+
+it('refreshes creation and activity timestamps when the browser clock is calibrated',async()=>{
+  await mount();
+  try {
+    act(()=>calibrateBrowserClock(120000,0,0));
+    const row=screen.getByRole('button',{name:'删除会话 已关闭的会话'}).closest('tr')!;
+    expect(row).toHaveTextContent(formatDisplayTimestamp(ended.created_at).slice(0,16));
+    expect(row).toHaveTextContent(formatDisplayTimestamp(ended.completed_at).slice(0,16));
+  } finally { act(resetBrowserClock); }
 });

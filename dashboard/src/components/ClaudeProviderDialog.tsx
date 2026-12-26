@@ -1,3 +1,4 @@
+import {formatDisplayTimestamp, useDisplayClock} from '../lib/display-clock';
 import {queryOptions, skipToken, useIsFetching, useQueries, useQuery, useQueryClient, type UseQueryResult} from '@tanstack/react-query';
 import {RefreshCw} from 'lucide-react';
 import {useEffect,type ReactNode} from 'react';
@@ -51,6 +52,7 @@ export function useClaudeSessionStatus(id: string) {
 }
 
 function ClaudeReport({id,name,wallet,actions}: {id:string;name:string;wallet:UseQueryResult<Wallet>;actions:ReactNode}) {
+  useDisplayClock();
   const report = useProviderUsage(['claude-insights',id], base(id)+'/insights', true, {numericOnly:true, live:true});
   const data = wallet.isError ? undefined : wallet.data;
   const status = wallet.isPending ? '读取中…' : wallet.isError ? '读取失败'
@@ -64,7 +66,7 @@ function ClaudeReport({id,name,wallet,actions}: {id:string;name:string;wallet:Us
           <td>{formatWalletBalance(data?.todayActualCost,undefined)}</td>
           <td>{report.estimate}</td>
           <td>{status}</td>
-          <td>{data?.checkedAt ? new Date(data.checkedAt).toLocaleString() : '未提供'}</td>
+          <td>{data?.checkedAt ? formatDisplayTimestamp(data.checkedAt) : '未提供'}</td>
           <td><ProviderUrl value={data?.origin}/></td><td>{name}</td>
         </tr>
       </TableFrame>

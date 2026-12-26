@@ -19,6 +19,11 @@ test('progress uses the browser clock across reload, shows completion metadata a
   await page.route('**/api/settings',async route=>{const response=await route.fetch();const json=await response.json();if(route.request().method()==='GET')json.server_time=Date.parse(end);await route.fulfill({response,json});});
   await page.goto('/');const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true}),time=chat.getByLabel('进展完成时间').first();await expect(time).toHaveText('2026-11-03 15:00:15');await expect(time).toHaveAttribute('datetime',end);
   await page.reload();await expect(time).toHaveText('2026-11-03 15:00:15');await expect(time).toHaveAttribute('title',/browser time/);
+  const summaryTime=chat.getByLabel('进展时间').locator('time');
+  await expect(summaryTime).toHaveText('2026-11-03 15:00:15');
+  await expect(summaryTime).toHaveAttribute('datetime',end);
+  await expect(summaryTime).toHaveAttribute('title',/Asia\/Taipei/);
+  await expect(chat.locator('.session-chat-message.user time').first()).toHaveText('2026-11-03 14:58:30');
   // The busy segment advances on the monotonic clock even with Date fixed.
   // Bound it by time since navigation. The completed entry below stays exact.
   const elapsed = chat.locator('summary .session-chat-progress-time');

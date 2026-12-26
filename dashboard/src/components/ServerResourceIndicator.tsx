@@ -1,3 +1,4 @@
+import {formatDisplayTimestamp, useDisplayClock} from '../lib/display-clock';
 import { Server } from 'lucide-react';
 import { useRef,useState } from 'react';
 import {useQuery} from '@tanstack/react-query';
@@ -26,6 +27,7 @@ function usageColor(percent: number | null): string {
 }
 
 export function ServerResourceIndicator() {
+  useDisplayClock();
   const [selected,setSelected]=useState<'CPU'|'Memory'|'Disk'|null>(null);
   const query = useServerResources();
   const resources = query.data?.server_resources;
@@ -49,7 +51,7 @@ export function ServerResourceIndicator() {
     },
   ] : [];
   const stale = query.isError && !!resources;
-  const sampledTime = resources ? new Date(resources.sampled_at).toLocaleString() : '';
+  const sampledTime = resources ? formatDisplayTimestamp(resources.sampled_at) : '';
   const status = stale ? '刷新失败，显示上次成功采样' : query.isError ? '服务器资源读取失败' : '服务器资源读取中';
   const title = resources
     ? [`部署服务器：${resources.hostname}`, ...metrics.map((metric) => metric.detail),
@@ -76,6 +78,7 @@ export function ServerResourceIndicator() {
 }
 
 function ResourceBreakdown({kind,current,stale,onClose}:{kind:'CPU'|'Memory'|'Disk';current:{percent:number|null;value:string};stale:boolean;onClose:()=>void}) {
+  useDisplayClock();
  const [path,setPath]=useState<string|undefined>();
  const force=useRef(false);
  const resourceKind=kind==='CPU'?'cpu':kind==='Memory'?'memory':'disk';
@@ -91,7 +94,7 @@ function ResourceBreakdown({kind,current,stale,onClose}:{kind:'CPU'|'Memory'|'Di
  const directoryTable=useTableModel(directories,[{key:'directory',title:'Directory',value:row=>row.path},{key:'usage',title:'Used',value:row=>row.bytes}]);
  const location=result?.kind==='disk'?result.path:undefined;
  const up=location&&result?.kind==='disk'&&location!==result.mount?(location.slice(0,location.lastIndexOf('/'))||'/'):null;
- const header=<div className="resource-dialog-header-actions flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 text-xs font-normal"><span>Current usage <strong style={{color:usageColor(current.percent)}}>{current.value}</strong></span><span className="resource-dialog-sampled min-w-0 flex-1">{result?`Sampled ${new Date(result.sampled_at).toLocaleString()}${result.kind==='disk'&&result.cached?' · Cached':''}`:kind==='Disk'?'Scanning directories…':'Sampling processes…'}{query.isFetching&&result?' · Updating…':''}</span><button type="button" className="rounded border px-2 py-1" style={{borderColor:'var(--border)'}} disabled={query.isFetching} onClick={()=>{force.current=true;void query.refetch();}}>Refresh</button></div>;
+ const header=<div className="resource-dialog-header-actions flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 text-xs font-normal"><span>Current usage <strong style={{color:usageColor(current.percent)}}>{current.value}</strong></span><span className="resource-dialog-sampled min-w-0 flex-1">{result?`Sampled ${formatDisplayTimestamp(result.sampled_at)}${result.kind==='disk'&&result.cached?' · Cached':''}`:kind==='Disk'?'Scanning directories…':'Sampling processes…'}{query.isFetching&&result?' · Updating…':''}</span><button type="button" className="rounded border px-2 py-1" style={{borderColor:'var(--border)'}} disabled={query.isFetching} onClick={()=>{force.current=true;void query.refetch();}}>Refresh</button></div>;
  return <Dialog title={`${kind} usage`} size="lg" appearance="manager" onClose={onClose} wrapHeader actions={header}><div className="space-y-2 text-xs">
   {result?.kind==='disk'&&<div className="flex flex-wrap items-center gap-2"><span className="min-w-0 flex-1 break-all">{result.path}</span>{up&&<button type="button" className="rounded border px-2 py-1" style={{borderColor:'var(--border)'}} disabled={query.isFetching} onClick={()=>setPath(up)}>Up</button>}</div>}
   {stale&&<p role="status">Showing the last successful usage sample.</p>}

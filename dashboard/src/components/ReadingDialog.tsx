@@ -1,3 +1,4 @@
+import {formatDisplayTimestamp, useDisplayClock} from '../lib/display-clock';
 import { useContext, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import {
   Search,
@@ -80,14 +81,7 @@ function size(bytes: number) {
 }
 function date(time?: string | null) {
   if (!time || !Number.isFinite(Date.parse(time))) return '';
-  return new Date(time).toLocaleString('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  });
+  return formatDisplayTimestamp(time).slice(0,16);
 }
 
 // Read older pages without rendering an entire agent transcript behind the dialog.
@@ -374,6 +368,7 @@ export function ReadingPalette({
   onFilter?:(value:string)=>void;
   coverage?:string;
 }) {
+  useDisplayClock();
   const globalSearch = useContext(WorkspaceSearch);
   const [filter, setFilter] = useState('全部'),
     [index, setIndex] = useState(0);

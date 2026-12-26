@@ -1,7 +1,7 @@
 import {useQueries, useQuery, type UseQueryResult} from '@tanstack/react-query';
 import {api, type AgentQuotaResponse, type CodexEngineBalance, type CodexEnvironment, type GrokAllowanceResponse} from '../lib/api';
 import type {AgentDescriptor} from '../lib/agents';
-import {formatDisplayTimestamp} from '../lib/display-clock';
+import {formatDisplayTimestamp, useDisplayClock} from '../lib/display-clock';
 import {quotaColor} from '../lib/quota-color';
 import {formatQuotaResetTime, weeklyQuotaOptions, weeklyQuotaTitle} from './AgentQuotaIndicator';
 import {CodexAccountInsights} from './CodexAccountInsights';
@@ -38,6 +38,7 @@ export function codexProviderPlan(provider: CodexEnvironment, quota?: AgentQuota
 }
 
 export function AccountQuotaTime({checkedAt}: {checkedAt?:string|null}) {
+  useDisplayClock();
   if (!checkedAt || !Number.isFinite(Date.parse(checkedAt))) return null;
   const timestamp = formatDisplayTimestamp(checkedAt);
   return <time className="whitespace-nowrap text-[var(--text-secondary)]" dateTime={checkedAt}
@@ -103,6 +104,7 @@ function GrokAllowancePage({provider, providers, isAdmin}: {
 }
 
 export function useCodexProviderStatuses(isAdmin: boolean, engineIds?: ReadonlySet<string>) {
+  useDisplayClock();
   const query = useQuery({
     queryKey: ['codex-environments'],
     queryFn: api.codexEnvironments.list,

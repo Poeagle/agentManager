@@ -13,7 +13,7 @@ import { KnowledgeMarkdown } from './KnowledgeMarkdown';
 import { PersonalKnowledgeAccessDialog } from './PersonalKnowledgeAccessDialog';
 import { DataTable } from './table/DataTable';
 import { useTableModel, type TableColumn } from './table/use-table-model';
-import { formatDisplayTimestamp } from '../lib/display-clock';
+import { formatDisplayTimestamp, useDisplayClock } from '../lib/display-clock';
 
 const preferenceLabels = { candidate:'待验证', stable:'已验证', disputed:'有冲突，已暂停', explicit:'本人指定', stale:'已过期，待验证' };
 type Draft = {
@@ -40,6 +40,7 @@ type ProjectKnowledgeEntry = KnowledgeEntry & { projectId: string; projectName: 
 export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
   projects: readonly Project[]; currentUserId?: string; onBack: () => void;
 }) {
+  useDisplayClock();
   const client = useQueryClient();
   const [range, setRange] = useState<'project' | 'platform'>('project');
   const [privateOnly, setPrivateOnly] = useState(false);

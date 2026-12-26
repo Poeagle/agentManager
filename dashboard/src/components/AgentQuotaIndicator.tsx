@@ -1,3 +1,4 @@
+import {formatDisplayTimestamp, useDisplayClock} from '../lib/display-clock';
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import {api,type AgentQuotaResponse} from '../lib/api';
@@ -17,7 +18,7 @@ export function formatQuotaResetTime(value: number | null | undefined) {
 
 export function weeklyQuotaTitle(label: string, quota: NonNullable<AgentQuotaResponse['quota']>, refreshFailed?: boolean) {
   return [`${label} 周额度剩余 ${quota.remainingPercent}% · 已用 ${quota.usedPercent}%`, formatQuotaResetTime(quota.resetsAt) ?? '周额度重置时间未知',
-      `${quota.stale ? '上次成功额度采集完成时间' : '额度采集完成时间'} ${new Date(quota.checkedAt).toLocaleString()}`,
+      `${quota.stale ? '上次成功额度采集完成时间' : '额度采集完成时间'} ${formatDisplayTimestamp(quota.checkedAt)}`,
       '每分钟后台采集，页面仅读缓存', ...(refreshFailed ? ['刷新失败，显示上次成功数据'] : [])].join('\n');
 }
 
@@ -33,6 +34,7 @@ export function weeklyQuotaOptions(queryKey: string[], queryFn: () => Promise<Ag
 }
 
 export function AgentQuotaIndicator({agent}: {agent: AgentDescriptor}) {
+  useDisplayClock();
   const label = agent.label;
   const queryKey = ['agent-weekly-quota', agent.id, 'global'];
   const readQuota = (force = false) => api.agentQuota.read(agent.id, force);
