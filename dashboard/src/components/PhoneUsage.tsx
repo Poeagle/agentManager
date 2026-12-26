@@ -115,14 +115,15 @@ function AccountRanking({account,userId,onClose}:{account:PhoneAccountReport;use
     report={query.data} onClose={onClose}/>;
 }
 
-export function PhoneAccountButton({account,userId,isAdmin,amount,color}:{
-  account:PhoneAccountReport;userId:string;isAdmin:boolean;amount:string;color?:string;
+export function PhoneAccountButton({account,userId,isAdmin,amount,color,name}:{
+  account:PhoneAccountReport;userId:string;isAdmin:boolean;amount:string;color?:string;name?:string;
 }) {
   const [open,setOpen]=useState(false);
   const onClose=()=>setOpen(false);
   return <>
-    <button type="button" className="phone-account" aria-label={`当前会话剩余额度或余额 ${amount}，查看今日项目排名`} style={{color}}
+    <button type="button" className="phone-account" aria-label={`${name ? name + " " : ""}当前会话剩余额度或余额 ${amount}，查看今日项目排名`} style={{color}}
       aria-haspopup="dialog" aria-expanded={open} onClick={()=>setOpen(true)}>
+      {name && <span className="phone-account-name" title={name}>{name}</span>}
       <span>{amount==='暂不可用'?'—':amount}</span>
     </button>
     {open && (isAdmin ? <AccountRanking account={account} userId={userId} onClose={onClose}/>

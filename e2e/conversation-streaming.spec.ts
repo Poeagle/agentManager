@@ -128,6 +128,18 @@ test('renders each native delta before the item completes and keeps one progress
   await expect(bar).not.toContainText('73%');
   const remaining=chat.getByRole('button',{name:/当前会话剩余额度或余额 73%/});
   await expect(remaining).toBeInViewport({ratio:1});
+  const accountName = remaining.getByText('研发账号', { exact: true });
+  await expect(accountName).toBeVisible();
+  await expect(bar).not.toContainText('研发账号');
+  await expect(remaining).not.toContainText('无关账号');
+  await expect(remaining).toHaveCSS('font-weight', '400');
+  await expect(accountName).toHaveCSS('font-weight', '400');
+  expect(await today.locator('strong,b,em').evaluateAll(items => items.map(el => getComputedStyle(el).fontWeight))).toEqual(['400','400','400']);
+  await page.setViewportSize({ width: 320, height: 844 });
+  await expect(remaining.getByText('73%')).toBeInViewport({ratio:1});
+  expect(await today.evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
+  await chat.locator('.session-chat-composer').screenshot({path:info.outputPath('balance-320.png')});
+  await page.setViewportSize({ width: 390, height: 844 });
   const quotaBox=(await remaining.boundingBox())!,usageBox=(await today.boundingBox())!;
   expect(Math.abs(quotaBox.y+quotaBox.height/2-usageBox.y-usageBox.height/2)).toBeLessThan(3);
   expect(quotaBox.x+quotaBox.width).toBeLessThanOrEqual(usageBox.x);

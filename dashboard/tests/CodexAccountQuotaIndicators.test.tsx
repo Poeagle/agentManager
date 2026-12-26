@@ -341,7 +341,8 @@ it('opens the phone project ranking from a zero balance and removes it on permis
   const view=render(ui('team'));
   const host=view.container;
   await waitFor(()=>expect(host).toHaveTextContent('0.00'));
-  expect(host).not.toHaveTextContent('team');
+  expect(host).toHaveTextContent('team');
+  expect(within(host).getByRole('button', {name:/team.*0\.00/})).toBeVisible();
   expect(host.querySelector('select,time')).toBeNull();
   vi.mocked(fetchJSON).mockResolvedValueOnce({usage:{groups:[{
     label:'文档',metrics:{tokens:{total_tokens:230},api_cost:{amount:1.25,coverage:{covered:1,total:1}}},

@@ -67,7 +67,7 @@ function SessionAccountStatus({session, phone, status, report, children}: {sessi
     const amount = status?.value?.replace(/^余额 /, '');
     const user=auth.data?.user;
     if (!amount || amount === '订阅' || !user || !report) return null;
-    return <PhoneAccountButton key={report.path} amount={amount} color={status?.color}
+    return <PhoneAccountButton key={report.path} name={status?.name || session.agent_account_label} amount={amount} color={status?.color}
       account={report} userId={user.id} isAdmin={user.role==='admin'} />;
   }
   const name = session.agent_account_label || status?.name;

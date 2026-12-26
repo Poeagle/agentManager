@@ -233,8 +233,8 @@
 }
 .phone-daily b, .phone-agent-usage b {
   color: color-mix(in srgb, var(--error) 80%, var(--text-primary));
-  font-weight: 700;
 }
+.phone-daily b { font-weight: 700; }
 .phone-daily em {
   font-weight: 600;
   font-style: normal;
@@ -280,36 +280,50 @@
 }
 .phone-usage-footer {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  column-gap: 8px;
+  column-gap: 5px;
   font-variant-numeric: tabular-nums;
 }
 .phone-usage-footer .phone-account {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   min-width: 44px;
+  white-space: nowrap;
   min-height: 28px;
-  padding: 0 4px;
-  font-size: 13px;
-  font-weight: 700;
+  padding: 0 2px;
+  font-size: 12px;
+  font-weight: 400;
+}
+.phone-account-name {
+  color: color-mix(in srgb, var(--text-secondary) 80%, var(--bg-primary));
+  font-size: 11px;
+  max-width: 10em;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .phone-usage-footer .phone-account + .phone-agent-usage {
   border-inline-start: 1px solid var(--border);
-  padding-inline-start: 8px;
+  padding-inline-start: 5px;
+  max-width: calc(100% - 80px);
 }
 .phone-agent-usage strong {
-  font-weight: 700;
   color: var(--accent-ink);
 }
 .phone-agent-usage em {
   color: color-mix(in srgb, var(--success) 77%, var(--text-primary));
   font-style: normal;
-  font-weight: 700;
+}
+.phone-agent-usage :is(strong, b, em) {
+  font-weight: inherit;
 }
 .phone-agent-usage {
+  flex: none;
   text-align: center;
   color: var(--text-secondary);
-  font: 500 11px/18px var(--app-font-family);
+  font: 400 11px/18px var(--app-font-family);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
