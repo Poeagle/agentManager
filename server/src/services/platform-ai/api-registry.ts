@@ -1,3 +1,4 @@
+import { dashboardOperations } from '../agent-docs-operations.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { FastifyInstance } from 'fastify';
 
@@ -41,13 +42,14 @@ export function installPlatformApiRegistry(app: FastifyInstance): void {
       if (method === 'HEAD' || method === 'OPTIONS') continue;
       const path = route.url;
       let restriction: string | undefined;
-      if (route.websocket || /\/(?:stream|terminal)$/.test(path)) restriction = 'WebSocket protocol; use session tools for agent control';
+      if (dashboardOperations.get(`${method} ${path}`)?.transport === 'internal') restriction = 'Internal platform endpoint';
+      else if (route.websocket || /\/(?:stream|terminal)$/.test(path)) restriction = 'WebSocket protocol; use session tools for agent control';
       else if (/\/sessions\/:id\/(?:output|rendered-output)$/.test(path)) restriction = 'Use the clean session display or completed-turn API instead of terminal replay data';
       else if (/^\/api\/(?:agent-docs\/|skills\/tab(?:\/|$))/.test(path)) restriction = 'Requires the scoped credential of a launched agent';
       else if (/^\/api\/knowledge(?:\/|$)/.test(path)) restriction = 'Browser-session API. Agents use the scoped agent-docs knowledge API';
       else if (/^\/api\/auth\//.test(path)) restriction = 'Login and credential management require direct user interaction';
       else if (/^\/api\/platform-ai\/(?:config|channels|channel-tabs|bindings|notification-targets|callbacks|messages|attachments)/.test(path)) restriction = 'AI/channel credentials, identity bindings and ingress are managed directly in the platform';
-      else if (/^\/api\/platform-ai\/(?:conversations|tools)/.test(path)) restriction = 'Use conversation context or platform_capabilities to avoid recursive requests';
+      else if (/^\/api\/platform-ai\/(?:conversations|tools)/.test(path)) restriction = 'Use conversation context or platform_api.search to avoid recursive requests';
       else if (path.includes('/scheduled-tasks/:id/files/') || path.startsWith('/api/diagrams/render/') || /\/files\/(?:upload|preview|export)$/.test(path) || /\/sessions\/.*\/(?:paste-image|paste-file)$/.test(path)) restriction = 'Binary transfer or preview endpoint requires a dedicated client';
       else if (method !== 'GET') restriction = documentedCommandRestriction;
       registry.set(`${method} ${path}`, {

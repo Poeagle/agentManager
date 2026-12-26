@@ -1,3 +1,5 @@
+import { z } from 'zod';
+import { scheduledRunsQuery, runDetailConflict } from './agent-docs-inputs.js';
 import {scheduleNotification,type ScheduleNotification} from '../shared/schedule-notification.js';
 import {validateNotice} from '../services/scheduled-notices.js';
 import {deniedFeature,featureLimits} from '../services/feature-permissions.js';
@@ -5,7 +7,7 @@ import {userHasPermission} from '../services/rbac.js';
 import {executionProject,programRoot,programSchema,validateProgram,stopProgram,type Program} from '../services/program-execution.js';
 import {programFeed} from '../services/program-results.js';
 import {canExecuteSchedule,scheduleBusy} from '../services/scheduled-task-runner.js';
-import {assertEnvironmentUse} from '../services/agents/environment-access.js';
+import {assertEnvironmentUse,canUseEnvironment} from '../services/agents/environment-access.js';
 import {readEngineModelsForEnvironment} from '../services/agents/codex/controls.js';
 import type {ModelPreference} from '../services/agents/types.js';
 import {sendAgentQuota} from '../services/agents/quota-response.js';
@@ -296,36 +298,69 @@ function validateInput(userId: string, input: ScheduledTaskInput): string | null
   return null;
 }
 
+// A single project lookup must check existence as well as authorization:
+// administrators may have tool access even if the project no longer exists.
+export function visibleScheduleProject(userId:string, projectId:string) {
+  return !!getDb().prepare('SELECT 1 FROM projects WHERE id=?').get(projectId) && userOwnsProject(userId,projectId);
+}
+
+const runQuery=scheduledRunsQuery.extend({offset:z.string().regex(/^\d{1,9}$/).optional()});
+const projectQuery = z.object({project_id:z.string().trim().min(1)});
+const modelsQuery = projectQuery.extend({environment_id:z.string().trim().min(1)});
+const quotaQuery = projectQuery.extend({agent_id:z.string().trim().min(1)});
+const listQuery = projectQuery.partial().extend({
+  view:z.enum(['summary','full']).optional(),
+  limit:z.string().regex(/^(?:[1-9]|[1-4][0-9]|50)$/).transform(Number).optional(),
+  offset:z.string().regex(/^\d{1,9}$/).transform(Number).optional(),
+});
+function queryError(error:z.ZodError) {
+  const fields=error.issues.map(issue=>issue.path.join('.'));
+  return {error:'缺少或无效的查询参数 '+fields.join(', '),fields};
+}
+
 export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
   app.get<{Querystring:{project_id?:string;environment_id?:string}}>('/scheduled-tasks/codex-models',async(req,reply)=>{
-    const {project_id,environment_id}=req.query;
-    if (!project_id || !environment_id || !userOwnsProject(req.user!.id,project_id) || !userCanUseToolForProject(req.user!.id,project_id,'session','codex')) return reply.code(403).send({error:'无权使用该项目'});
-    try { assertEnvironmentUse('codex',environment_id,req.user!.id); return {models:await readEngineModelsForEnvironment(environment_id)}; } catch(e) { return reply.code((e as {statusCode?:number}).statusCode || 503).send({error:e instanceof Error?e.message:'读取模型失败'}); }
+    const input=modelsQuery.safeParse(req.query);
+    if (!input.success) return reply.code(400).send(queryError(input.error));
+    const {project_id,environment_id}=input.data;
+    if (!visibleScheduleProject(req.user!.id,project_id)) return reply.code(404).send({error:'找不到可访问的项目'});
+    if (!userCanUseToolForProject(req.user!.id,project_id,'session','codex')) return reply.code(403).send({error:'无权使用该项目'});
+    // The environment adapter intentionally hides missing, disabled and private engines alike.
+    if (!canUseEnvironment('codex',environment_id,req.user!.id)) return reply.code(404).send({error:'找不到可访问的环境'});
+    try { return {models:await readEngineModelsForEnvironment(environment_id)}; } catch(e) { return reply.code((e as {statusCode?:number}).statusCode || 503).send({error:e instanceof Error?e.message:'读取模型失败'}); }
   });
   app.get<{Params:{agent:string};Querystring:{refresh?:string}}>('/agent-quota/:agent',async(req,reply)=>sendAgentQuota(reply,()=>getAgent(req.params.agent).quota.read(req.query.refresh==='true')));
   app.get<{Querystring:{project_id?:string;agent_id?:string}}>('/scheduled-tasks/agent-quota',async(req,reply)=>{
-    const {project_id:project,agent_id:agent}=req.query;if(!project||!agent||!userOwnsProject(req.user!.id,project))return reply.code(404).send({error:'项目不存在或无权访问'});
+    const input=quotaQuery.safeParse(req.query);
+    if (!input.success) return reply.code(400).send(queryError(input.error));
+    const {project_id:project,agent_id:agent}=input.data;
+    if(!visibleScheduleProject(req.user!.id,project))return reply.code(404).send({error:'找不到可访问的项目'});
+    if (!agentDescriptors().some(({id})=>id===agent)) return reply.code(404).send({error:'找不到该 Agent'});
     if(!userCanUseToolForProject(req.user!.id,project,'session',agent))return reply.code(403).send({error:'当前项目未授权使用此 Agent'});
     return sendAgentQuota(reply,()=>getAgent(agent).quota.read());
   });
-  app.get<{ Querystring: { project_id?: string } }>('/scheduled-tasks', async (req, reply) => {
-    if (req.query.project_id && !userOwnsProject(req.user!.id, req.query.project_id)) {
-      return reply.status(404).send({ error: 'Project not found' });
+  app.get('/scheduled-tasks', async (req, reply) => {
+    const input=listQuery.safeParse(req.query);
+    if (!input.success) return reply.code(400).send(queryError(input.error));
+    const {project_id,view,offset=0,limit=20}=input.data;
+    const userId=req.user!.id;
+    if (project_id && !visibleScheduleProject(userId,project_id)) return reply.status(404).send({error:'找不到可访问的项目'});
+    const params:unknown[]=[userId];
+    if(project_id) params.push(project_id);
+    const source=`FROM scheduled_tasks WHERE user_id=? ${project_id?'AND project_id=?':''} ORDER BY ${scheduledDirectoryOrder}`;
+    // Unpaged HTTP reads retain the dashboard and existing API client contract.
+    const paged=view==='summary' || input.data.limit!==undefined || input.data.offset!==undefined;
+    if(paged) params.push(limit+1,offset);
+    const range=source+(paged?' LIMIT ? OFFSET ?':'');
+    if(view==='summary'){
+      const ids=getDb().prepare('SELECT id '+range).pluck().all(...params) as string[];
+      return {tasks:scheduledPageDetails(userId,ids.slice(0,limit)),next_offset:ids.length>limit?offset+limit:null};
     }
-    const params: unknown[] = [req.user!.id];
-    let projectFilter = '';
-    if (req.query.project_id) {
-      projectFilter = ' AND project_id = ?';
-      params.push(req.query.project_id);
-    }
-    const tasks = getDb().prepare(`
-      SELECT *, ${latestRunSql} AS latest
-      FROM scheduled_tasks WHERE user_id = ?${projectFilter}
-      ORDER BY ${scheduledDirectoryOrder}
-    `).all(...params) as (ScheduledTaskRow & {latest:string|null})[];
-    return {tasks: tasks.map(({latest,...task}) => ({
-      ...taskResponse(task), latest_run: visibleLatestRun(req.user!.id,task,latest),
-    }))};
+    const rows=getDb().prepare(`SELECT *, ${latestRunSql} AS latest ${range}`).all(...params) as (ScheduledTaskRow & {latest:string|null})[];
+    const tasks=(paged?rows.slice(0,limit):rows).map(({latest,...task})=>({
+      ...taskResponse(task),latest_run:visibleLatestRun(userId,task,latest),
+    }));
+    return {tasks,...(paged && {next_offset:rows.length>limit?offset+limit:null})};
   });
 
   app.get<{ Querystring: { session_id: string; before?: string } }>(
@@ -395,17 +430,21 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
     },
   );
 
-  app.get<{ Params: { id: string }; Querystring: { run_id?: string; before?:string; offset?: string; limit?:string; view?:string } }>(
+  app.get<{ Params: { id: string } }>(
     '/scheduled-tasks/:id/runs',
     async (req, reply) => {
+      const parsed=runQuery.safeParse(req.query);
+      if (!parsed.success) return reply.code(400).send(queryError(parsed.error));
+      const query=parsed.data;
+      const conflict=runDetailConflict(query);
+      if (conflict) return reply.code(400).send(conflict);
+      if (query.offset!==undefined && (query.before || query.run_id)) return reply.code(400).send({
+        error:'offset 不能与 before 或 run_id 合用', fields:[query.before?'before':'run_id','offset'],
+      });
       const task = getDb().prepare(`
         SELECT id,project_id,target_session_id,program FROM scheduled_tasks WHERE id=? AND user_id=?
       `).get(req.params.id,req.user!.id) as Pick<ScheduledTaskRow,'id'|'project_id'|'target_session_id'|'program'> | undefined;
       if (!task) return reply.status(404).send({ error: '定时任务不存在' });
-      const id = req.query.run_id ?? null,
-        offset = Number(req.query.offset ?? 0);
-      if ((id !== null && typeof id !== 'string') || !Number.isSafeInteger(offset) || offset < 0)
-        return reply.code(400).send({ error: '运行记录查询参数无效' });
       if (task.program) {
         try {
           programRoot(req.user!.id, task);
@@ -413,15 +452,9 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
           return reply.code(403).send({ error: '无权读取程序结果' });
         }
       }
-      const summary=req.query.view==='summary';
-      const limit=Number(req.query.limit ?? (summary?10:50));
-      if ((req.query.view!==undefined && !summary && req.query.view!=='full') ||
-          !Number.isInteger(limit) || limit<1 || limit>50 ||
-          (id!==null && (req.query.limit!==undefined || req.query.view!==undefined)))
-        return reply.code(400).send({error:'运行列表可选 summary 或 full，每页 1–50 条。查单次详情只传 run_id'});
-      const before = req.query.before ?? null;
-      if (before!==null && (id!==null || offset || typeof before!=='string' || !before || before.length>256))
-        return reply.code(400).send({error:'运行记录游标无效'});
+      const summary=query.view==='summary';
+      const limit=Number(query.limit ?? (summary?10:50));
+      const before=query.before ?? null, id=query.run_id ?? null, offset=Number(query.offset ?? 0);
       const anchor=before===null ? undefined : getDb().prepare('SELECT started_at,rowid FROM scheduled_task_runs WHERE task_id=? AND id=?').get(task.id,before) as {started_at:string;rowid:number}|undefined;
       if(before!==null && !anchor)return reply.code(409).send({error:'运行记录已变化，请重新查询'});
       // Use separate indexable predicates for direct ID reads and keyset paging.

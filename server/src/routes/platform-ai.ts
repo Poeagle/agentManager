@@ -13,6 +13,7 @@ import { QqBotManager } from '../services/platform-ai/qq-bot.js';
 import { WecomBotManager } from '../services/platform-ai/wecom-bot.js';
 import { channelsChanged } from '../services/platform-ai/channel-runtime.js';
 import { findOrCreateConversation, getConversation, receiveMessage } from '../services/platform-ai/store.js';
+import { featureLimits } from '../services/feature-permissions.js';
 import { buildAgentDocsApiSearch } from '../services/agent-docs-api-search.js';
 import { PLATFORM_TOOLS } from '../services/platform-ai/tools.js';
 import { PlatformAiWorker } from '../services/platform-ai/worker.js';
@@ -152,7 +153,7 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
     if (!requirePermission(req, reply, 'agent_api')) return;
     const catalog = buildAgentDocsApiSearch(app);
     return { tools: PLATFORM_TOOLS, catalog_version: catalog.version,
-      endpoints: catalog.list(effectivePermissions(req.user!.id)) };
+      endpoints: catalog.list(effectivePermissions(req.user!.id), featureLimits(req.user!.id)) };
   });
 
   app.get('/platform-ai/channels', async (req, reply) => {

@@ -11,7 +11,11 @@ const newTask = z.object({
   description: z.string().nullish(),
   priority: z.number().int().nullish(),
 });
-const taskFilters = z.object({ status: z.string().optional(), project_id: z.string().optional() });
+const taskFilters = z.object({
+  status: z.string().optional(), project_id: z.string().optional(),
+  before: z.string().min(1).max(256).optional(),
+  limit: z.string().regex(/^(?:[1-9]|[1-4][0-9]|50)$/).transform(Number).default(50),
+});
 const taskUpdate = z.object({ status: z.enum(['queued', 'running', 'completed', 'failed']) });
 
 export const taskRoutes: FastifyPluginAsync = async (app) => {
@@ -19,8 +23,10 @@ export const taskRoutes: FastifyPluginAsync = async (app) => {
   app.get('/tasks', async (req, reply) => {
     if (!requirePermission(req, reply, 'agent_api', 'read')) return;
     const query = taskFilters.safeParse(req.query);
-    if (!query.success) return reply.code(400).send({ error: '项目和状态筛选各只能提供一个值' });
-    const { project_id: projectId, status } = query.data;
+    if (!query.success) return reply.code(400).send({
+      error: '筛选项和游标不能重复，每页 1–50 条', fields: query.error.issues.map(issue=>issue.path.join('.')),
+    });
+    const { project_id: projectId, status, before, limit } = query.data;
     const userId = req.user!.id;
     const db = getDb();
     const projects = userProjectIds(userId);
@@ -28,11 +34,17 @@ export const taskRoutes: FastifyPluginAsync = async (app) => {
     const visibleProjects = projectId ? [projectId] : [...projects];
     if (!visibleProjects.length) return { tasks: [] };
 
+    // Resolve cursors only inside the current authorized result set, including status.
+    const scope = `project_id IN (SELECT value FROM json_each(?)) ${status ? 'AND status = ?' : ''}`;
+    const args = [JSON.stringify(visibleProjects), ...(status ? [status] : [])];
+    const anchor = before && db.prepare(`SELECT created_at,rowid FROM tasks WHERE id=? AND ${scope}`)
+      .get(before,...args) as {created_at:string;rowid:number}|undefined;
+    if (before && !anchor) return reply.code(409).send({error:'待办游标已失效，请从首页重新查询',fields:['before']});
     const tasks = db.prepare(`
-      SELECT * FROM tasks WHERE project_id IN (${visibleProjects.map(() => '?').join(',')})
-      ${status ? 'AND status = ?' : ''} ORDER BY created_at DESC, rowid DESC LIMIT 50
-    `).all(...visibleProjects, ...(status ? [status] : []));
-    return { tasks };
+      SELECT * FROM tasks WHERE ${scope} ${anchor ? 'AND (created_at,rowid) < (?,?)' : ''}
+      ORDER BY created_at DESC, rowid DESC LIMIT ?
+    `).all(...args,...(anchor ? [anchor.created_at,anchor.rowid] : []),limit+1) as {id:string}[];
+    return { tasks:tasks.slice(0,limit), ...(tasks.length>limit && {next_before:tasks[limit-1].id}) };
   });
 
   // Create a task

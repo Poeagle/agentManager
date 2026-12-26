@@ -9,7 +9,8 @@
 - 普通 JSON 接口返回 `transport: json` 和 `invoke: true`。优先用 MCP `platform_api.call`，也可用 `call-api`。文件、事件流以及敏感结果使用 [文件传输](files.md)，WebSocket 使用 [call-socket](socket.md)。
 - `tab` 对应 Skill 的专用命令，`public` 只需访问公开地址。`user` 需要用户在浏览器中操作。`internal` 是运行时上报或协议处理入口。
 - [Provider 协议、共享与授权](providers.md)包含 Grok 与 Gemini 订阅预览及本机代理边界。
-- 有平台 AI 工具的对话可按 `endpoint_id` 查 `platform_capabilities`，再按定义使用 `platform_request` 或对应专用工具。
+- 渠道与受管 agent 都用 `platform_api.search`、`describe`、`call`。查平台版本用 `GET /api/version-check`，可传 `channel` 为 stable、beta 或 canary。返回 `unavailable` 时无法确认最新版本。`GET /api/update-command` 只读命令文本。服务重启限管理员在网页操作，网络地址提示仅供设置页。
+- 参数错误按 HTTP 400 或工具 `status_code:400` 的 `fields` 修正。403 表示权限不足，404 表示当前身份找不到接口或资源，不据此推断其他人的资源是否存在。
 
 ### 用当前 agent 身份调用
 
@@ -51,7 +52,13 @@ JSON
 
 ## 项目任务
 
-用 `projects.list` 确认项目 ID。`GET /api/tasks` 读取有权访问的最近 50 条待办。把 `project_id` 和可选的 `status` 放在 `query`，两者同时传入时都参与筛选。项目不可访问时返回空列表。
+用 `projects.list` 确认项目 ID。`GET /api/tasks` 按新到旧读待办，`limit` 取 1–50，默认 50。将返回的 `data.next_before` 传给下一页 `query.before`，保持筛选不变。末页省略游标。新插入的记录在刷新首页时读取。409 表示游标失效，从首页按 ID 去重。
+
+```json
+{"action":"call","endpoint_id":"GET /api/tasks","query":{"limit":"5"}}
+```
+
+把 `project_id` 和可选的 `status` 放在 `query`，两者同时传入时都参与筛选。项目不可访问时返回空列表。
 
 `POST /api/tasks` 在 `body` 传非空的 `project_id`、`title`，可选 `description` 和整数 `priority`。从返回的 `task.id` 取得待办 ID。更新时在 `PATCH /api/tasks/:id` 的 `path_params.id` 传该 ID，在 `body.status` 使用 `queued`、`running`、`completed` 或 `failed`。列表需要平台及项目读权限，创建和更新需要两层写权限。无项目归属的旧记录保持存储，不能在此接口读取或修改。
 

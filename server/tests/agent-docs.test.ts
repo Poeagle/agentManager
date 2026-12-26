@@ -3272,11 +3272,16 @@ it.each([['dev-one', 'claude'], ['dev-two', 'codex']])('reviews completed childr
     });
     expect((await app.inject({ url: base + '/operations/' + payload.request_id, headers: header(parent) })).statusCode).toBe(404);
   }
-  const abbreviated = await post(parent, '/invoke-batch', { calls: [
-    { tool: 'agents', arguments: { action: 'create', ...create } },
+  const blockedCall = { tool: 'agents', arguments: { action: 'create', ...create } };
+  const mixed = await post(parent, '/invoke-batch', { calls: [
+    blockedCall,
     ...Array.from({ length: 31 }, () => ({ tool: 'misspelled', arguments: { action: 'list' } })),
   ] });
-  expect(abbreviated.json().results[0]).toMatchObject({
+  expect(mixed.json().results[0]).toMatchObject({
+    status:'rejected', result:{state:'not_started',code:'child_cleanup_required',cleanup_candidates:[{tab_id:child}]},
+  });
+  const abbreviated = await post(parent, '/invoke-batch', {calls:Array(32).fill(blockedCall)});
+  expect(abbreviated.json().results.at(-1)).toMatchObject({
     status: 'rejected', truncated: true, result: { state: 'not_started', code: 'child_cleanup_required' },
   });
   const batch = await app.inject({ url: base + '/batches/' + batchId, headers: header(parent) });
@@ -4576,4 +4581,48 @@ it.each(['claude','codex'])('rechecks a %s target after asynchronous directory r
   expect(read).toHaveBeenCalled();
   expect(result.json()).toEqual({tabs:[],next_cursor:null});
   expect((await app.inject({url:base+'/scheduled-tasks?project_id=q',headers})).statusCode).toBe(404);
+});
+
+it('validates action-specific requirements in published schemas and on deferred calls',async()=>{
+  const clients=mcpClients(await app.listen({host:'127.0.0.1',port:0}));
+  try {
+    const client=await clients.connect('dev-one');
+    const validate=(schema:object)=>new AjvJsonSchemaValidator().getValidator(schema);
+    const agents=validate((await client.listTools()).tools.find(t=>t.name==='agents')!.inputSchema);
+    expect.soft(agents({action:'read'}).valid).toBe(false);
+    expect(agents({action:'read',tab_id:'dev-one',project_id:'p'}).valid).toBe(false);
+    expect(agents({action:'read',tab_id:'dev-one'}).valid).toBe(true);
+    const describe=async(tool:string,tool_action?:string)=>validate((await client.callTool({name:'platform_api',arguments:{action:'describe_tool',tool,tool_action}})).structuredContent!.inputSchema as object);
+    const scheduled=await describe('scheduled_tasks');
+    const platform=validate((await client.listTools()).tools.find(t=>t.name==='platform_api')!.inputSchema);
+    for(const file of ['mcp','run-results']){
+      const source=await readFile(new URL('../src/data/agent-skills/agent-docs/references/'+file+'.md',import.meta.url),'utf8');
+      const examples=[...source.matchAll(/^```jsonl\n([\s\S]*?)^```/gm)].flatMap(match=>match[1].trim().split('\n'));
+      expect(examples.length).toBeGreaterThan(0);
+      for(const line of examples){
+        const sample=JSON.parse(line);
+        if(file==='mcp') expect(platform(sample).valid,line).toBe(true);
+        if(file==='run-results' || sample.action==='invoke_tool') expect(scheduled(sample.arguments??sample).valid,line).toBe(true);
+      }
+    }
+    const task={name:'Test',schedule_kind:'daily',schedule_value:'09:00',timezone:'UTC'};
+    for(const check of [scheduled,await describe('scheduled_tasks','create')]){
+      const valid=(task:object)=>check({action:'create',request_id:'test-1',task}).valid;
+      for(const bad of [{},task,{...task,prompt:' '},{...task,program:null}])expect.soft(valid(bad)).toBe(false);
+      expect(valid({...task,prompt:'go'})).toBe(true);
+    }
+    expect(scheduled({action:'update',request_id:'test-2',task_id:'test',task:{enabled:false}}).valid).toBe(true);
+    expect.soft(scheduled({action:'runs',task_id:'test',run_id:'r',limit:2}).valid).toBe(false);
+    for(const [tool,args,fields] of [
+      ['history',{action:'read'},['message_id']],
+      ['history',{},['action']],
+      ['scheduled_tasks',{action:'runs',view:'detail'},['task_id','view']],
+      ['scheduled_tasks',{action:'runs',run_id:'r'},['task_id']],
+      ['scheduled_tasks',{action:'runs',task_id:'test',run_id:'r',limit:2},['run_id','limit']],
+      ['scheduled_tasks',{action:'create',request_id:'invalid',task:{}},['task.name','task.schedule_kind','task.schedule_value','task.timezone','task.prompt']],
+    ] as const){
+      const result=await client.callTool({name:'platform_api',arguments:{action:'invoke_tool',tool,arguments:args}});
+      expect.soft(result).toMatchObject({isError:true,structuredContent:{status_code:400,fields:expect.arrayContaining([...fields]),error:expect.stringContaining(fields[0])}});
+    }
+  } finally { await clients.close(); }
 });

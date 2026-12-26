@@ -1,3 +1,4 @@
+import {registerStartupRoutes} from '../src/startup-routes.js';
 import Fastify from 'fastify';
 import {once} from 'node:events';
 import WebSocket from 'ws';
@@ -35,12 +36,28 @@ it('classifies every registered API route and rejects obsolete dashboard operati
   const database = createTestDatabase(), app = Fastify();
   try {
     installPlatformApiRegistry(app);
-    app.get('/api/health', async () => ({ ok: true }));
+    app.addHook('onRequest',authHook);
+    registerStartupRoutes(app, async () => { throw new Error('unexpected restart'); });
     await registerApiWebsocket(app);
     await registerApiRoutes(app);
     await app.ready();
     const catalog = buildAgentDocsApiSearch(app);
     const registered = app.platformAiApiRegistry!;
+    const grants={agent_api:'write'} as const;
+    for (const id of ['GET /api/version-check','GET /api/update-command']) {
+      expect.soft(catalog.describe(id,grants)).toMatchObject({invoke:true,transport:'json'});
+    }
+    for (const id of ['POST /api/restart','GET /api/network-info']) {
+      expect.soft(registered.get(id)?.callable).toBe(false);
+      expect(catalog.search(id,grants,1)).toEqual([]);
+      expect(catalog.list(grants).some(row=>row.endpoint_id===id)).toBe(false);
+      expect(catalog.describe(id,grants)).toBeUndefined();
+    }
+    const member=createUser({username:'ordinary-reader',password:'fixture-password'});
+    const headers={cookie:'agentmanager_session='+createSession(member.id)};
+    expect((await app.inject({method:'POST',url:'/api/restart',headers})).statusCode).toBe(403);
+    expect((await app.inject({url:'/api/update-command',headers})).json().command).toBeTruthy();
+    expect((await app.inject({url:'/api/version-check?channel=invalid',headers})).statusCode).toBe(400);
     for (const endpoint of ['GET /api/codex-quota', 'GET /api/scheduled-tasks/codex-quota']) {
       expect(registered.has(endpoint)).toBe(false);
       expect(catalog.describe(endpoint, { agent_api: 'write' })).toBeUndefined();

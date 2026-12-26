@@ -1,5 +1,15 @@
 # 核对定时运行结果
 
+`scheduled_tasks.list` 与 `platform_api.call` 的 `GET /api/scheduled-tasks` 默认返回摘要，每页默认 20 条。沿用筛选，把 `next_offset` 作为 `offset`，到 null 停止。调度状态变化可能改变排序。单项配置用 `scheduled_tasks.read` 传 `task_id`。通用接口可显式传 `view=full`，建议同时给 `limit`。直接 HTTP 默认保留全量配置。查询模型和额度时，缺参数返回 400 和 fields，项目未授权使用该 Agent 返回 403，项目或环境不可见、Agent 未注册返回 404。
+
+```json
+{"action":"call","endpoint_id":"GET /api/scheduled-tasks/codex-models","query":{"project_id":"PROJECT_ID","environment_id":"ENVIRONMENT_ID"}}
+```
+
+```json
+{"action":"call","endpoint_id":"GET /api/scheduled-tasks/agent-quota","query":{"project_id":"PROJECT_ID","agent_id":"codex"}}
+```
+
 列表的 `latest_run` 是最近一次触发的摘要。快速检查用 `scheduled_tasks.runs` 的精简视图。下列参数放在 `platform_api.invoke_tool` 的 `arguments`，工具名为 `scheduled_tasks`。
 
 ```jsonl
@@ -8,7 +18,7 @@
 {"action":"runs","task_id":"TASK_ID","run_id":"RUN_ID"}
 ```
 
-精简列表每行含 `id`、`started_at`、`status`。有证据时返回 `execution.state`、`business_level`、`deliveries` 和最多 240 字符的错误摘要。缺失字段保持未知。取 `runs[].id` 查单条详情，省略 view、limit 和 before。列表每页 1–50 条，summary 默认 10 条，兼容的 full 默认 50 条。收到 `next_before` 就传入下一页的 `before`。游标失效返回 409，从首页按 ID 去重。备用命令 `scheduled-task-runs TASK_ID --view summary --limit 5` 支持 `--before`。手动请求回执用 `operation` 查原 `request_id`，避免创建重复运行。
+精简列表每行含 `id`、`started_at`、`status`。有证据时返回 `execution.state`、`business_level`、`deliveries` 和最多 240 字符的错误摘要。缺失字段保持未知。取 `runs[].id` 查单条详情，省略 view、limit 和 before。未匹配的运行返回空数组，末页省略 `next_before`。列表每页 1–50 条，summary 默认 10 条，兼容的 full 默认 50 条。收到 `next_before` 就传入下一页的 `before`。游标失效返回 409，从首页按 ID 去重。备用命令 `scheduled-task-runs TASK_ID --view summary --limit 5` 支持 `--before`。手动请求回执用 `operation` 查原 `request_id`，避免创建重复运行。
 
 - 提示词的 `status:success` 或 `queued` 只证明发送或排队，均计入成功派发。查看 `execution.state`、`input_id`、`turn_id`、`message_id`。只有 completed 有对应最终答复，failed 表示后续出错。平台 AI 关联的观察结果另见 `observation`。未关联时按下文核对。
 - 程序看实际退出状态和 `business_level`。退出码 0 仍可能有业务预警。`deliveries` 按渠道发送队列返回状态，pending 尚未发送，sent 仅表示渠道发送成功。空数组不能证明送达。站内通知另见[程序结果已读](api.md#程序结果已读)。

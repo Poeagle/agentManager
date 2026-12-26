@@ -9,7 +9,7 @@ import { sessionRecordArchiveState } from '../services/session-record-deletion.j
 import { createHash, randomUUID } from 'node:crypto';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { findUserById, userCanUseSessionTool, userCanUseToolForProject, userOwnsProject, userProjectIds, type SessionAccessLevel } from '../auth.js';
+import { findUserById, userCanUseSessionTool, userCanUseToolForProject, userProjectIds, type SessionAccessLevel } from '../auth.js';
 import { getDb } from '../db/index.js';
 import { agentDocsAllowed, agentDocsLiveStates, channelReportPending, agentDocsTabAccessible, preparingProjectTab, childAgentInstructions, authenticatedPlatformTab, withAgentDocsCreation, withAgentDocsHandoff } from '../services/agent-docs.js';
 import { agentDocsApiPath, agentDocsMcpPath, agentDocsInvokePath, agentDocsDispatcherPaths } from '../services/agent-docs-mcp.js';
@@ -44,10 +44,10 @@ import { listTabConversationMemory, readTabConversationMemory, tabMemoryLimits, 
 import { registerAgentKnowledgeRoutes } from './shared-knowledge.js';
 import { registerAgentDocsMcp } from './agent-docs-mcp.js';
 import { registerAgentFeedbackRoutes } from './agent-feedback.js';
-import { scheduledDirectoryOrder, scheduledPageDetails, scheduledSummary, taskForUser, taskResponse } from './scheduled-tasks.js';
+import { visibleScheduleProject, scheduledDirectoryOrder, scheduledPageDetails, scheduledSummary, taskForUser, taskResponse } from './scheduled-tasks.js';
 import type { Project } from './projects.js';
 import { archiveEntryNumber, archiveOffset, archivePageSize, archiveSearchConflict, archiveSearchFields, collaborationInputs, environmentId, inputErrorFields, LIMITS, memoryId, platformInvocation, positiveDecimal,
-  scheduledWrite, searchText, tabId, workspacePageFields } from './agent-docs-inputs.js';
+  scheduledRunsQuery, runDetailConflict, scheduledWrite, searchText, tabId, workspacePageFields } from './agent-docs-inputs.js';
 
 const { create, updateTabControls, switchTabEnvironment, deleteTab, stopChildTurn, send, openBatch, sealBatch } = collaborationInputs;
 
@@ -65,13 +65,6 @@ const memoryQuery = z.strictObject({
 const memoryOffset = z.strictObject({ offset: z.string().regex(/^\d{1,9}$/).transform(Number).pipe(archiveOffset).default(0) });
 const projectDirectoryQuery = z.strictObject(workspacePageFields);
 const scheduledDirectoryQuery = projectDirectoryQuery.extend({ project_id: tabId.optional() });
-
-const scheduledRunsQuery = z.strictObject({
-  before: z.string().min(1).max(256).optional(),
-  run_id: z.string().min(1).max(256).optional(),
-  limit: z.string().regex(/^(?:[1-9]|[1-4][0-9]|50)$/).optional(),
-  view: z.enum(['summary','full']).optional(),
-});
 
 interface Scope { programReadOnly?:boolean; source: Session; userId: string; projectId: string | null; privateKnowledgeAllowed?: boolean; messageId?: string; conversationId?: string }
 type RequestScope = Scope | (PlatformConversationScope & { source?: undefined; projectId?: undefined });
@@ -96,12 +89,6 @@ function directoryPage<T extends { name: string }>(items: Iterable<T>, { q, limi
 
 function projectSummary({ id, name, description }: Project) {
   return { id, name, description };
-}
-
-// A single project lookup must check existence as well as authorization:
-// administrators may have tool access even if the project no longer exists.
-function visibleScheduleProject(userId:string, projectId:string) {
-  return !!getDb().prepare('SELECT 1 FROM projects WHERE id=?').get(projectId) && userOwnsProject(userId,projectId);
 }
 
 function accessibleTask(scope: Pick<Scope, 'userId'>, id: string) {
@@ -893,15 +880,16 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
 
     scoped.get<{ Params: { id: string } }>('/scheduled-tasks/:id/runs', async (req, reply) => {
       const scope = readActor(req);
+      const query = scheduledRunsQuery.safeParse(req.query);
+      if (!query.success) return reply.code(400).send({error:'运行记录查询参数无效',fields:inputErrorFields(query.error)});
+      const conflict = runDetailConflict(query.data);
+      if (conflict) return reply.code(400).send(conflict);
       // The delegated route rechecks ownership and validates any program
       // root. This lookup only needs the project, never prompts or sources.
       const task = getDb().prepare('SELECT project_id FROM scheduled_tasks WHERE id=? AND user_id=?')
         .get(req.params.id,scope.userId) as {project_id:string|null}|undefined;
       if (!task || (task.project_id !== null && !visibleScheduleProject(scope.userId,task.project_id)))
         return reply.code(404).send({ error: '找不到定时任务' });
-      const query = scheduledRunsQuery.safeParse(req.query);
-      if(!query.success)return reply.code(400).send({error:'运行记录查询参数无效'});
-      if(query.data.run_id && (query.data.before || query.data.limit || query.data.view))return reply.code(400).send({error:'运行详情与分页不能同时查询'});
       const suffix=new URLSearchParams(query.data).toString();
       return platformApi(app, scope.userId, 'GET', `/api/scheduled-tasks/${encodeURIComponent(req.params.id)}/runs?${suffix}`,
         undefined,'GET /api/scheduled-tasks/:id/runs');
@@ -1004,7 +992,9 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         return !value || value === '.' || value === '..' || /[\/\\\x00-\x1f\x7f]/.test(value);
       })) return reply.code(400).send({ error: '缺少或无效的接口路径参数', fields: ['path_params'], expected_path_params: names });
       const path = endpoint.path.replace(/:([A-Za-z_][A-Za-z_0-9]*)/g, (_, name: string) => encodeURIComponent(params[name]));
-      const query = new URLSearchParams(input.query).toString();
+      const paramsQuery = new URLSearchParams(input.query);
+      if (endpoint.endpoint_id === 'GET /api/scheduled-tasks' && !paramsQuery.has('view')) paramsQuery.set('view','summary');
+      const query = paramsQuery.toString();
       if (query.length > 16384) return reply.code(400).send({ error: '接口查询参数过长', fields: ['query'] });
       const url = query ? `${path}?${query}` : path;
       const body = endpoint.method === 'POST' && ['/api/scheduled-tasks','/api/scheduled-tasks/check'].includes(path) && input.body
@@ -1018,7 +1008,8 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         try { return result(await call()); }
         catch (error) {
           if (error instanceof PlatformApiError && error.statusCode < 500)
-            return reply.code(error.statusCode).send({ error: error.response?.error || error.message });
+            return reply.code(error.statusCode).send({ error: error.response?.error || error.message,
+              ...(error.response?.fields && {fields:error.response.fields}) });
           throw error;
         }
       }
@@ -1054,7 +1045,8 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     scoped.get<{ Params: { id: string } }>('/memory/:id', async (req, reply) => {
       const id = memoryId.safeParse(req.params.id);
       const query = memoryOffset.safeParse(req.query);
-      if (!id.success || !query.success) return reply.code(400).send({ error: '无效的归档消息参数' });
+      if (!id.success || !query.success) return reply.code(400).send({ error: '无效的归档消息参数',
+        fields:[...(!id.success?['message_id']:[]),...(!query.success?inputErrorFields(query.error):[])] });
       const actor = readActor(req);
       const result = actor.source ? await readTabConversationMemory(actor.source.id, id.data, query.data.offset)
         : readPlatformConversationHistory(actor.conversationId, id.data, query.data.offset);

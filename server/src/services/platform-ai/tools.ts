@@ -1,3 +1,5 @@
+import { deniedFeature, featureLimits, featureRequirement } from '../feature-permissions.js';
+import { privateStartupEndpoints } from '../agent-docs-operations.js';
 import { scheduleForSender } from '../agents/scheduling.js';
 import { invokePlatformAgentCapability, platformAgentCapabilities } from '../../routes/agent-docs-mcp.js';
 import {agentDescriptors} from '../agents/index.js';
@@ -55,7 +57,7 @@ export const PLATFORM_TOOLS: ModelTool[] = [
 ];
 
 // Some persisted worker checkpoints still contain the old generic function names.
-function legacyPlatformCatalog(app?: FastifyInstance) {
+function legacyPlatformCatalog(app: FastifyInstance, userId: string) {
   const excluded = new Set(['/api/auth/login', '/api/sessions', '/api/sessions/:id/execute', '/api/sessions/:id/input', '/api/sessions/:id/agent']);
   const endpoints = getAgentApiContract().endpoints.filter(endpoint => endpoint.method !== 'WS' && !endpoint.path.startsWith('/api/diagrams/render/') && !endpoint.path.startsWith('/api/agent-docs/')
     && !/^\/api\/knowledge(?:\/|$)/.test(endpoint.path) && !('public' in endpoint && endpoint.public) && !(excluded.has(endpoint.path) && endpoint.method !== 'GET'));
@@ -68,7 +70,11 @@ function legacyPlatformCatalog(app?: FastifyInstance) {
   const combined = new Map<string, {endpoint_id: string; method: string; path: string; description: string; callable: boolean; restriction?: string}>(
     [...(app?.platformAiApiRegistry?.values() || [])].map(endpoint => [endpoint.endpoint_id, endpoint]));
   for (const endpoint of documented) combined.set(endpoint.endpoint_id, endpoint);
-  return [...combined.values()];
+  const limits = featureLimits(userId);
+  return [...combined.values()].filter(({endpoint_id,method,path})=>{
+    const {features,level} = featureRequirement(method,path);
+    return !privateStartupEndpoints.has(endpoint_id) && !deniedFeature(limits,[...features,'agent_docs'],level);
+  });
 }
 
 /** Reuse real route authorization. The catalog dispatch binds the user to
@@ -76,7 +82,7 @@ function legacyPlatformCatalog(app?: FastifyInstance) {
 export class PlatformApiError extends Error {
   constructor(message: string, public statusCode: number, public submission?: string,
     public sendGuard?: {needs_confirmation: boolean; can_new: boolean; can_compact: boolean; native_id: string | null; required_action?: string; token?: string},
-    public response?: { error: string; code?: string; run?: unknown }) { super(message); }
+    public response?: { fields?: string[]; error: string; code?: string; run?: unknown }) { super(message); }
 }
 
 export async function platformApi(app: FastifyInstance, userId: string, method: string, url: string, body?: Record<string, unknown> | null, expectedEndpoint?: string): Promise<any> {
@@ -95,9 +101,10 @@ export async function platformApi(app: FastifyInstance, userId: string, method: 
     if (response.statusCode >= 400) {
       let detail = '', submission: string | undefined, code: string | undefined;
       let sendGuard: PlatformApiError['sendGuard'];
-      let receipt: unknown;
+      let receipt: unknown, fields: string[]|undefined;
       try {
         const body = response.json();
+        if (Array.isArray(body.fields)) fields = body.fields.filter((f:unknown)=>typeof f==='string' && f.length<=160).slice(0,16);
         detail = typeof body.error === 'string' ? body.error : '';
         if (method === 'POST' && /^\/api\/scheduled-tasks\/[\w-]+\/run$/.test(url)) receipt = body.run;
         if (typeof body.code === 'string') code = body.code;
@@ -110,7 +117,7 @@ export async function platformApi(app: FastifyInstance, userId: string, method: 
             token: typeof guard.token === 'string' ? guard.token : undefined};
       } catch { /* avoid logging raw HTML/bodies */ }
       const reason = detail.slice(0, 300);
-      throw new PlatformApiError(`平台接口失败 (${response.statusCode})${reason ? ': ' + reason : ''}`, response.statusCode, submission, sendGuard, { error: reason, ...(code && { code }), run: receipt });
+      throw new PlatformApiError(`平台接口失败 (${response.statusCode})${reason ? ': ' + reason : ''}`, response.statusCode, submission, sendGuard, { error: reason, ...(fields && {fields}), ...(code && { code }), run: receipt });
     }
     return response.body ? response.json() : null;
   } finally { if (cookie) destroySession(cookie); }
@@ -242,14 +249,14 @@ export async function executePlatformTool(app: FastifyInstance, conversation: Co
   }
   if (name === 'platform_capabilities') {
     const input = z.object({ endpoint_id: z.string().optional(), offset: z.number().int().min(0).default(0), limit: z.number().int().min(1).max(50).default(50) }).strict().parse(args);
-    const catalog = legacyPlatformCatalog(app);
+    const catalog = legacyPlatformCatalog(app,userId);
     if (input.endpoint_id) return catalog.find(item => item.endpoint_id === input.endpoint_id) || { error: 'Unknown endpoint' };
     return { agents: await detectWorkAgents(), total: catalog.length, next_offset: input.offset + input.limit < catalog.length ? input.offset + input.limit : null, endpoints: catalog.slice(input.offset, input.offset + input.limit).map(({ endpoint_id, description, callable }) => ({ endpoint_id, description, callable })),
       guidance: 'Known agent: read_tab directly. Project overview: list_project_tabs; only read details if insufficient. No tracking required. start_work creates work, send_to_session forwards input. APIs remain permission scoped.' };
   }
   if (name === 'platform_request') {
     const input = z.object({ endpoint_id: z.string(), path_params: z.record(z.string(),z.string().max(256)).default({}), query: z.record(z.string(),z.string().max(1024)).default({}), body: z.record(z.string(),z.unknown()).optional() }).strict().parse(args);
-    const endpoint = legacyPlatformCatalog(app).find(item => item.endpoint_id === input.endpoint_id);
+    const endpoint = legacyPlatformCatalog(app,userId).find(item => item.endpoint_id === input.endpoint_id);
     if (!endpoint) throw new Error('接口不在平台 AI 能力目录中');
     const cleanDisplayAlias = endpoint.method === 'GET' && /^\/api\/sessions\/:id\/(?:output|rendered-output)$/.test(endpoint.path);
     if (!endpoint.callable && !cleanDisplayAlias) throw new Error(endpoint.restriction || '此接口需要使用专用工具或在平台中操作');

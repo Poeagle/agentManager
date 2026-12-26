@@ -156,10 +156,23 @@ export const scheduledTaskFields = z.strictObject({
   stop_on_target_unavailable: z.boolean(),
   enabled: z.boolean().describe('Set false to pause and true to resume.'),
 }).partial();
+export const requiredScheduleFields = {name:true,schedule_kind:true,schedule_value:true,timezone:true} as const;
+export const scheduledRunsQuery = z.strictObject({
+  before: z.string().min(1).max(256).optional(),
+  run_id: z.string().min(1).max(256).optional(),
+  limit: z.string().regex(/^(?:[1-9]|[1-4][0-9]|50)$/).optional(),
+  view: z.enum(['summary','full']).optional(),
+});
+
+export const runListOptions = ['before','limit','view'] as const;
+export function runDetailConflict(input:Record<string,unknown>) {
+  const options=runListOptions.filter(key=>input[key]!==undefined);
+  if (input.run_id!==undefined && options.length) return {
+    fields:['run_id',...options], error:'单次详情只传 task_id 和 run_id，移除 '+options.join(', '),
+  };
+}
 export const scheduledWrite = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.literal('create'), request_id: tabId, task: scheduledTaskFields.required({
-    name: true, schedule_kind: true, schedule_value: true, timezone: true,
-  }).refine(t=>!!t?.program||typeof t?.prompt==='string'&&!!t.prompt.trim(),{path:['prompt'],when:()=>true}) }),
+  z.strictObject({ action: z.literal('create'), request_id: tabId, task: scheduledTaskFields.required(requiredScheduleFields).refine(t=>!!t?.program||typeof t?.prompt==='string'&&!!t.prompt.trim(),{path:['prompt'],when:()=>true}) }),
   z.strictObject({ action: z.literal('update'), request_id: tabId, task_id: tabId,
     task: scheduledTaskFields.refine(task => Object.keys(task).length > 0) }),
   z.strictObject({ action: z.literal('run'), request_id: tabId, task_id: tabId }),

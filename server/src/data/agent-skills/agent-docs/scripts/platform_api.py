@@ -85,7 +85,7 @@ def parse_args():
     feedback.add_argument("record_id")
     feedback.add_argument("--base-revision", required=True)
     commands.add_parser("call-batch", help='Run Agent Docs calls from a JSON object with a "calls" array on stdin')
-    commands.add_parser("call-api", help="Call a published API marked invoke=true with JSON arguments from stdin")
+    commands.add_parser("call-api", help="Call an invoke=true API with JSON from stdin. For GET /api/tasks pass next_before as before. GET /api/scheduled-tasks defaults to summary. Use view=full for settings.")
     transfer = commands.add_parser("call-transport", help="Stream an HTTP operation (including a diagram png or svg descriptor) to a new private output file")
     upload = transfer.add_mutually_exclusive_group()
     upload.add_argument("--upload", type=Path)

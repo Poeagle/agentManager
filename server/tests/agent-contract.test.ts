@@ -9,7 +9,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.195.0');
+    expect(contract.version).toBe('3.196.0');
     const quota=contract.endpoints.find(e=>e.path==='/api/codex/environments/:id/insights')?.response?.usage;
     expect(quota).toContain('unallocated_reasons');
     expect(quota).toContain('gap_reasons');

@@ -14,7 +14,15 @@ function operations(category: string, rows: readonly Row[]) {
 
 // This augments the external API contract with workflows served by the dashboard.
 // Keep endpoint IDs exact so new routes require an explicit review of their boundary.
+// These startup endpoints are classified for coverage only, even exact agent lookups omit them.
+export const privateStartupEndpoints = new Set(['POST /api/restart','GET /api/network-info']);
 const entries = [
+  ...operations('平台版本', [
+    ['GET /api/version-check','检查平台版本更新','Query: channel? (stable, beta or canary). Compare current and latest only when unavailable is absent.'],
+    ['GET /api/update-command','查看更新命令','Returns command as text only. Does not install or restart anything.'],
+    ['POST /api/restart','管理员在网页重启服务',undefined,'internal'],
+    ['GET /api/network-info','设置页本机网络地址提示',undefined,'internal'],
+  ]),
   ...operations('定时程序',[
     ['GET /api/scheduled-tasks/:id/files/:runId/:index','下载程序结果附件','Use the task ID, run ID and file index with the authenticated binary transport.','http'],
   ]),

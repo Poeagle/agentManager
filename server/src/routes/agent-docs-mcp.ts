@@ -12,7 +12,7 @@ import { tabMemoryLimits } from '../services/tab-conversation-memory.js';
 import { isValidSkillName, platformSkillSources } from '../services/platform-skills.js';
 import { MEMORY_BODY_GUIDANCE, SKILL_BODY_GUIDANCE } from '../shared/conversation-context.js';
 import { archiveOffset, archiveSearchConflict, archiveSearchFields, collaborationInputs, inputErrorFields, knowledgeChangeFields, knowledgePageSize,
-  knowledgeScope, knowledgeWriteFields, preferenceSignal, searchText, memoryDeferFields, memoryMergeSources, memoryId, platformInvocation, positiveRevision, scheduledTaskFields, scheduledWrite, searchTextOrEmpty, tabId } from './agent-docs-inputs.js';
+  knowledgeScope, knowledgeWriteFields, preferenceSignal, searchText, memoryDeferFields, memoryMergeSources, memoryId, platformInvocation, positiveRevision, requiredScheduleFields, runDetailConflict, runListOptions, scheduledTaskFields, scheduledWrite, searchTextOrEmpty, tabId } from './agent-docs-inputs.js';
 
 const contextTab = tabId.optional().describe('For actions requiring a source agent, use an active agent owned by this platform user. Find it with agents.list. Keep the same context when looking up receipts.');
 const channelContext = z.looseObject({ context_tab_id: contextTab });
@@ -211,8 +211,8 @@ const projects = z.strictObject({
 const scheduledTasks = z.strictObject({
   action: actionSchema('scheduled_tasks', 'list filters and paginates schedules. read returns full settings. runs requires task_id. Add run_id to inspect one execution including step results and logs. For unknown after restart, verify external effects before retrying. Create defaults to the current agent or bound Channels session. New agents require a project.'),
   view:z.enum(['summary','full']).optional().describe('Use summary for status checks (10 rows by default). Full is the compatibility default. Omit view and limit with run_id.'),
-  before: tabId.optional().describe('For runs, pass next_before to continue browsing older records.'),
-  run_id: tabId.optional().describe('Exact run ID for runs. Omit for recent summaries.'),
+  before: z.string().min(1).max(256).optional().describe('For runs, pass next_before to continue browsing older records.'),
+  run_id: z.string().min(1).max(256).optional().describe('Exact run ID for runs. Omit for recent summaries.'),
   task_id: tabId.optional().describe('Task id from list, required for read, runs, update and run.'),
   project_id: tabId.optional().describe('Project filter for list. Use task.project_id when creating or updating.'),
   ...listFields,
@@ -270,7 +270,8 @@ function invalid(error: string, fields: string[] = []) {
 }
 
 function invalidSchema(error: string, details: z.ZodError) {
-  return invalid(error, inputErrorFields(details));
+  const fields=inputErrorFields(details);
+  return invalid(fields.length ? error+'：'+fields.join(', ') : error, fields);
 }
 
 /** Dispatch only fixed tab routes with the original credential, so every action goes through its usual authorization. */
@@ -496,7 +497,15 @@ function validateAction(contract: Record<string, ActionFields>, input: Fields) {
 
 function invokeCapability(tool: AgentCapability, raw: unknown) {
   const parsed = tool.inputSchema.safeParse(raw);
-  return parsed.success ? tool.invoke(parsed.data) : invalidSchema('平台工具参数无效', parsed.error);
+  if (parsed.success) return tool.invoke(parsed.data);
+  const input = raw as Fields | null;
+  const action = typeof input?.action==='string' ? input.action : '';
+  const missing = Object.hasOwn(tool.contract,action)
+    ? tool.contract[action].required.filter(key=>input?.[key]===undefined) : [];
+  const fields = [...new Set([...missing,...inputErrorFields(parsed.error)])];
+  const hint = tool.inputSchema===scheduledTasks && action==='runs' && fields.includes('view')
+    ? '。查详情只传 task_id 和 run_id，列表 view 可选 summary 或 full' : '';
+  return invalid('平台工具参数缺失或无效：'+fields.join(', ')+hint,fields);
 }
 
 function agentCapabilityRegistry(call: TabApi) {
@@ -540,7 +549,7 @@ function agentCapabilityRegistry(call: TabApi) {
     return call('GET', path + '/' + record_id, { scope });
   });
   register('platform_api', {
-    description: 'Use a visible tool for its actions. Search, describe and call published APIs by task; use batch for independent calls. Follow the documented file or stream transport. ' + platformToolInvocationHint,
+    description: 'Search by task, describe one endpoint, then call it with string query values. Batch independent calls. If truncated, read that entry alone. Follow the documented file or stream transport. ' + platformToolInvocationHint,
     inputSchema: platform,
     annotations: { openWorldHint: false },
   }, input => {
@@ -584,6 +593,10 @@ function agentCapabilityRegistry(call: TabApi) {
     const root = `${agentDocsApiPath}/scheduled-tasks`;
     if (action === 'list') return call('GET', root, { project_id, q: query, limit, offset });
     if (action === 'operation') return request_id ? call('GET', `${agentDocsApiPath}/operations/${request_id}`) : invalid('需要 request_id', ['request_id']);
+    if (action === 'runs') {
+      const conflict=runDetailConflict({run_id,before,view,limit});
+      if(conflict) return invalid(conflict.error,conflict.fields);
+    }
     if (action === 'read' || action === 'runs') {
       return task_id ? call('GET', `${root}/${task_id}${action === 'runs' ? '/runs' : ''}`, action==='runs' ? {run_id,before,view,limit} : undefined) : invalid('需要 task_id', ['task_id']);
     }
@@ -644,8 +657,9 @@ async function runToolBatch(tools: Map<string, AgentCapability>, input: z.infer<
 
 async function runBatchCalls(tools: Map<string, AgentCapability>, input: z.infer<typeof platformBatch>): Promise<CallToolResult> {
   const tails = new Map<string, Promise<unknown>>();
-  const count = input.calls.length;
-  const fullBytes = Math.floor(10500 / count);
+  const budget = 10500;
+  // Bound retained candidates per item. Allocate after completion, independent of timing.
+  const candidates: {index:number;bytes:number;result:Fields}[] = [];
   const calls = input.calls.map((call, index) => {
     const {tool, arguments: args} = call;
     const capability = tools.get(tool);
@@ -662,13 +676,16 @@ async function runBatchCalls(tools: Map<string, AgentCapability>, input: z.infer
         const response = await invokeCapability(capability, args);
         const result = response.structuredContent ?? {};
         const status = response.isError ? Number(result.status_code) >= 500 ? 'unknown' : 'rejected' : 'returned';
-        if (Buffer.byteLength(JSON.stringify(result)) <= fullBytes) return {...receipt,status,result};
+        const bytes=Buffer.byteLength(JSON.stringify(result));
+        if(bytes<=budget) candidates.push({index,bytes,result});
         const details = result.result && typeof result.result === 'object' ? result.result as Fields : result;
         const reason = details.reason ?? details.error ?? result.error;
         const isControls = tool === 'agents' && args.action === 'controls';
         const execution = isControls ? result.execution as Fields | null | undefined : null;
         const serviceTier = execution?.service_tier;
         return {...receipt,status, truncated:true, result:{
+          ...(tool==='platform_api' && args.action==='describe' && typeof args.endpoint_id==='string'
+            && {endpoint_id:args.endpoint_id.slice(0,160),retry:'describe'}),
           ...(['pending', 'settled', 'not_started'].includes(String(result.state)) ? {state:result.state} : {}),
           ...(typeof result.code === 'string' && {code:result.code.slice(0,80)}),
           ...(typeof details.launch_status === 'string' && {launch_status:details.launch_status}),
@@ -690,7 +707,18 @@ async function runBatchCalls(tools: Map<string, AgentCapability>, input: z.infer
     for (const key of targets) tails.set(key, promise);
     return promise;
   });
-  return toolResult({results:await Promise.all(calls)});
+  const results = await Promise.all(calls);
+  let remaining=budget;
+  for (const {index,bytes,result} of candidates.sort((a,b)=>a.bytes-b.bytes || a.index-b.index)) {
+    if (bytes>remaining) break;
+    remaining-=bytes;
+    const row=results[index];
+    if ('truncated' in row) {
+      const {truncated:_, ...receipt}=row;
+      results[index]={...receipt,result};
+    }
+  }
+  return toolResult({results});
 }
 
 const channelDefinitions = agentCapabilityRegistry(async () => invalid('需要会话身份'));
@@ -718,6 +746,17 @@ function buildInputSchema(tool: AgentCapability, channel: boolean, action?: stri
     reused: tool.inputSchema === scheduledTasks ? 'ref' : 'inline',
   });
   const properties = parameters.properties as Record<string, { description?: string }>;
+  // Draft 7 dependencies keep the root object flat for function-calling clients.
+  // The same action table drives runtime validation and discoverable requirements.
+  function constraints(name:string) {
+    if (tool.inputSchema !== scheduledTasks) return {};
+    if (name==='create') return {properties:{task:{type:'object',required:Object.keys(requiredScheduleFields),
+      anyOf:[{required:['prompt'],properties:{prompt:{type:'string',pattern:'\\S'}}},
+        {required:['program'],properties:{program:{type:'object'}}}]}}};
+    if (name==='update') return {properties:{task:{type:'object',minProperties:1}}};
+    if (name==='runs') return {not:{required:['run_id'],anyOf:runListOptions.map(key=>({required:[key]}))}};
+    return {};
+  }
   if (action) {
     const fields = tool.contract[action];
     const selected = Object.fromEntries([...fields.required, ...fields.optional].map(field => [field, properties[field]]));
@@ -740,13 +779,24 @@ function buildInputSchema(tool: AgentCapability, channel: boolean, action?: stri
       visit(selected);
       if (Object.keys(needed).length) Object.assign(schemaBase, { definitions: needed });
     }
+    const extra = constraints(action);
     return { ...schemaBase, type:'object', required:['action', ...fields.required],
-      properties:{action:{type:'string', const:action}, ...selected} };
+      properties:{action:{type:'string', const:action}, ...selected},
+      ...(Object.keys(extra).length && {allOf:[extra]}) };
   }
   const requiredByAction = Object.entries(tool.contract).filter(([, fields]) => fields.required.length)
     .map(([action, fields]) => `${action}: ${fields.required.join(', ')}`).join('; ');
   properties.action.description += ` Required fields by action: ${requiredByAction}.`;
-  return { ...parameters, type: 'object', properties };
+  const rules=Object.entries(tool.contract).map(([name,fields])=>{
+    const extra = constraints(name);
+    return {
+      ...extra,
+      properties:{action:{const:name},...extra.properties},
+      required:['action',...fields.required],
+      propertyNames:{enum:['action',...new Set([...fields.required,...fields.optional]),...(channel?['context_tab_id']:[])]},
+    };
+  });
+  return { ...parameters, type: 'object', properties, dependencies:{action:{oneOf:rules}} };
 }
 
 export function platformAgentCapabilities() {

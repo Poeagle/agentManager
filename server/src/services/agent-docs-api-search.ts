@@ -3,7 +3,7 @@ import {deniedFeature,featureRequirement,type FeatureLimits} from './feature-per
 import { getAgentApiContract } from '../routes/agent.js';
 import { agentDocsDispatcherPaths } from './agent-docs-mcp.js';
 import { platformApiExtras } from './platform-ai/api-registry.js';
-import { dashboardOperations, type OperationTransport } from './agent-docs-operations.js';
+import { dashboardOperations, privateStartupEndpoints, type OperationTransport } from './agent-docs-operations.js';
 import { grantsAllow, type PermissionGrants, type PermissionKey, type PermissionLevel } from './rbac.js';
 
 type Access = 'tab' | 'platform' | 'public' | 'user' | 'internal';
@@ -14,14 +14,18 @@ type Definition = ReturnType<typeof getAgentApiContract>['endpoints'][number] | 
 type Entry = {
   endpoint: Definition & { endpoint_id: string; access: Access; invoke?: true; transport: OperationTransport; parameters?: string };
   grant?: Grant;
+  phrases: Set<string>;
 };
 
 const normalize = (value: string) => value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+const intentText = (text: string) => normalize(text).replace(/待办/g,'任务').replace(/正在运行的|正在执行的/g,'');
+// Compare whole keyword sets before partial matches, independent of word order.
+const phraseKey = (text:string) => terms(text).sort().join(' ');
 const ignored = new Set(['a', 'an', 'and', 'api', 'for', 'id', 'of', 'the', 'to', 'with']);
 
 // Han bigrams let agents use short phrases without relying on the Node ICU dictionary.
 function terms(text: string): string[] {
-  const words = normalize(text).match(/[\p{Script=Han}]+|[a-z0-9]+/gu) ?? [];
+  const words = intentText(text).match(/[\p{Script=Han}]+|[a-z0-9]+/gu) ?? [];
   return [...new Set(words.flatMap(word => {
     if (/^\p{Script=Han}{2,}$/u.test(word)) {
       const chars = [...word];
@@ -32,8 +36,19 @@ function terms(text: string): string[] {
   }))];
 }
 
-/** Index documented, registered operations once. Check live grants on each lookup. */
+// Fastify plugins share the completed route registry, never a user or permission snapshot.
+const indexes = new WeakMap<NonNullable<FastifyInstance['platformAiApiRegistry']>, ReturnType<typeof indexOperations>>();
 export function buildAgentDocsApiSearch(app: FastifyInstance) {
+  const registry = app.platformAiApiRegistry;
+  if (!registry) return indexOperations(app);
+  const cached = indexes.get(registry);
+  if (cached) return cached;
+  const index = indexOperations(app);
+  indexes.set(registry,index);
+  return index;
+}
+
+function indexOperations(app: FastifyInstance) {
   const contract = getAgentApiContract();
   const catalog = new Map<string, Entry>();
   const postings = new Map<string, Map<Entry, number>>();
@@ -56,7 +71,8 @@ export function buildAgentDocsApiSearch(app: FastifyInstance) {
     const registered = app.platformAiApiRegistry?.get(`${method === 'WS' ? 'GET' : method} ${path}`);
     if (!registered) continue;
     const operation = dashboardOperations.get(endpoint_id);
-    const keywords = [...('keywords' in definition ? definition.keywords : []), operation?.description ?? ''].join(' ');
+    const phrases = new Set([...('keywords' in definition ? definition.keywords : []), operation?.description ?? ''].map(intentText));
+    const keywords = [...phrases].join(' ');
     const tab = path.startsWith('/api/agent-docs/') || /^\/api\/skills\/tab(?:\/|$)/.test(path);
     const transport = operation?.transport ?? (tab ? 'tab' : path === '/api/health' ? 'public' : 'json');
     const access: Access = ['json', 'http', 'socket', 'secret'].includes(transport) ? 'platform' : transport as Access;
@@ -65,11 +81,12 @@ export function buildAgentDocsApiSearch(app: FastifyInstance) {
       grant = ('userPermission' in definition ? definition.userPermission : undefined)
         ?? ['agent_api', method === 'GET' || agentDocsDispatcherPaths.has(path) ? 'read' : 'write'];
     }
+    if (path === '/api/tasks' || path === '/api/tasks/:id') grant = ['agent_api',method === 'GET' ? 'read' : 'write'];
     if (path.startsWith('/api/diagrams/')) grant = ['agent_api',method === 'GET' ? 'read' : 'write'];
     if (path === '/api/users' && method === 'GET') grant = ['users', 'read'];
     if (path === '/api/rbac/roles' && method === 'GET') grant = ['roles', 'read'];
 
-    const entry: Entry = { endpoint: { ...definition, path, endpoint_id, access, transport,
+    const entry: Entry = { phrases:new Set([...phrases].map(phraseKey)), endpoint: { ...definition, path, endpoint_id, access, transport,
       ...(transport === 'json' && { invoke: true }),
       ...(operation?.parameters && { parameters: operation.parameters }),
     }, ...(grant && { grant }) };
@@ -87,6 +104,7 @@ export function buildAgentDocsApiSearch(app: FastifyInstance) {
   }
 
   const visible = (entry: Entry, grants: PermissionGrants, limits:FeatureLimits) => {
+    if (privateStartupEndpoints.has(entry.endpoint.endpoint_id)) return false;
     if (entry.grant && !grantsAllow(grants,...entry.grant)) return false;
     const {method,path} = entry.endpoint;
     if (path==='/api/rbac/users/:id/features' && (!grantsAllow(grants,'users','read') || !grantsAllow(grants,'roles',method==='GET'?'read':'write'))) return false;
@@ -116,11 +134,19 @@ export function buildAgentDocsApiSearch(app: FastifyInstance) {
       const allowed = (entry: Entry) => entry.endpoint.access !== 'internal' && (!method || entry.endpoint.method === method) && visible(entry, grants, limits) && scope(entry.endpoint);
       const exact = catalog.get(normalize(query));
       if (exact) return allowed(exact) ? [summarize(exact)] : [];
+      if (/^(get|post|patch|put|delete|ws)\s+\/api\//i.test(query.trim())) return [];
       // Session cleanup mentions schedules as a side effect, never as the target.
       const scheduleOnly = /定时任务|定时程序|计划任务/.test(query) && !/会话|标签页|关闭前|agent|session/i.test(query);
-      // Matching the schedule noun alone is insufficient to suggest deleting it.
-      const wantsDelete = method === 'DELETE' || /删除|移除|清除|delete|remove/i.test(query);
-      const tokens = terms(query.replace(/正在运行的|正在执行的/g, ''));
+      const text = intentText(query);
+      const negated = /不要|不想|别|禁止|避免|\b(not|never|without)\b/.test(text);
+      const destructive = !negated && /删除|移除|清除|撤销|清空|\b(delete|remove|purge|revoke)\b/.test(text);
+      const closeTab = !negated && /关闭(?:前|会话|标签页| *agent)|\bclose\b/.test(text);
+      const preferred = method ?? (destructive ? 'DELETE'
+        : /创建|新建|新增|添加|\b(create|add)\b/.test(text) ? 'POST'
+        : /修改|更新|调整|编辑|\b(update|edit)\b/.test(text) && !/查看更新|检查.*更新/.test(text) ? 'PATCH'
+        : /查|下载|读取|列出|列表|预览|\b(list|get|read|download|show|find)\b/.test(text) ? 'GET' : undefined);
+      const tokens = terms(text);
+      const key = tokens.sort().join(' ');
       const candidates = new Map<Entry, { entry: Entry; hits: number; score: number }>();
       for (const token of tokens) {
         for (const [entry, weight] of postings.get(token) ?? []) {
@@ -133,9 +159,13 @@ export function buildAgentDocsApiSearch(app: FastifyInstance) {
       const minimum = Math.max(1, Math.ceil(tokens.length / 2));
       return [...candidates.values()]
         .filter(({ entry, hits }) => hits >= minimum && allowed(entry) &&
-          !(scheduleOnly && (entry.endpoint.method === 'DELETE' && (!wantsDelete || entry.endpoint.category !== 'Scheduled tasks') ||
+          (method === 'DELETE' || destructive || (closeTab && entry.endpoint.path==='/api/agent-docs/tabs/:id/delete') ||
+            (entry.endpoint.method !== 'DELETE' && !/\/(delete|purge|revoke)$/.test(entry.endpoint.path))) &&
+          !(scheduleOnly && (entry.endpoint.method === 'DELETE' && entry.endpoint.category !== 'Scheduled tasks' ||
             entry.endpoint.path.endsWith('/delete'))))
-        .sort((a, b) => b.hits - a.hits || b.score - a.score || a.entry.endpoint.endpoint_id.localeCompare(b.entry.endpoint.endpoint_id))
+        .sort((a, b) => Number(b.entry.phrases.has(key)) - Number(a.entry.phrases.has(key))
+          || b.hits - a.hits || Number(b.entry.endpoint.method === preferred) - Number(a.entry.endpoint.method === preferred)
+          || b.score - a.score || a.entry.endpoint.endpoint_id.localeCompare(b.entry.endpoint.endpoint_id))
         .slice(0, limit)
         .map(({ entry }) => summarize(entry));
     },

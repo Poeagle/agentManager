@@ -1,3 +1,4 @@
+import {registerStartupRoutes} from '../src/startup-routes.js';
 import Fastify from 'fastify';
 import { execFile, execFileSync } from 'node:child_process';
 import { mkdir, stat, readFile, writeFile } from 'node:fs/promises';
@@ -53,6 +54,7 @@ beforeEach(async () => {
   await registerApiWebsocket(app);
   app.addHook('onRequest', authHook);
   await registerApiRoutes(app);
+  registerStartupRoutes(app,async()=>{ throw new Error('Unexpected restart'); });
   base = await app.listen({ host: '127.0.0.1', port: 0 });
 });
 
@@ -985,4 +987,152 @@ it('lists only an owned artifact catalog using the caller identity',async()=>{
   getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('foreign','fixture','Private','completed','session','claude',?)").run(other.id);
   const denied=await list('foreign');
   expect([denied.statusCode,denied.json().result?.status_code]).toContain(403);
+});
+
+it('serves only the two read-only startup operations to agents, including administrators',async()=>{
+  const headers={authorization:'Bearer '+memberToken};
+  for (const role of ['member','admin']) {
+    setUserRoles(member.id,[role]);
+    for (const endpoint_id of ['GET /api/network-info','POST /api/restart']) {
+      const detail=await app.inject({url:'/api/agent-docs/apis',headers,query:{endpoint_id}});
+      expect(detail.statusCode).toBe(404);
+      expect((await invocation({endpoint_id})).statusCode).toBe(404);
+    }
+    expect((await invocation({endpoint_id:'GET /api/update-command'})).json().data.command).toBeTruthy();
+    expect((await invocation({endpoint_id:'GET /api/version-check',query:{channel:'unknown'}})).statusCode).toBe(400);
+  }
+});
+
+it('ranks read, write and destructive intents without suggesting deletion for lookup', async () => {
+  const search = async (q:string, method?:string) => (await app.inject({url:'/api/agent-docs/apis',
+    headers:{authorization:'Bearer '+memberToken},query:{q,...(method && {method})}})).json().endpoints.map((item:{endpoint_id:string})=>item.endpoint_id);
+  for (const [q,id] of [
+    ['Skill 下载','GET /api/skills/tab/:source/:id'],['下载 Skill','GET /api/skills/tab/:source/:id'],
+    ['查项目待办','GET /api/tasks'],['查看项目待办列表','GET /api/tasks'],['list project tasks','GET /api/tasks'],
+    ['创建项目待办','POST /api/tasks'],['更新项目待办状态','PATCH /api/tasks/:id'],
+    ['移除已下载的个人 Skill','DELETE /api/skills/library/personal/:id'],
+  ]) expect.soft((await search(q))[0],q).toBe(id);
+  for (const q of ['Skill 下载','Skill','定时任务','不要删除 Skill，只查看','不要关闭会话','list project tasks']) {
+    expect.soft((await search(q)).some((id:string)=>/^DELETE |\/delete$/.test(id)),q).toBe(false);
+  }
+  expect(await search('Skill','DELETE')).toContain('DELETE /api/skills/library/personal/:id');
+  expect(await search('GET /api/tasks','POST')).toEqual([]);
+});
+
+it('aligns the schedule discovery contract, malformed queries and project access errors', async () => {
+  for (const [path,field] of [['codex-models','environment_id'],['agent-quota','agent_id']]) {
+    const endpoint_id='GET /api/scheduled-tasks/'+path;
+    const headers={authorization:'Bearer '+memberToken};
+    const detail=(await app.inject({url:'/api/agent-docs/apis',headers,query:{endpoint_id}})).json().endpoint;
+    for(const key of ['project_id',field]) expect.soft(detail.request?.[key]).toMatchObject({required:true});
+    const result=await invocation({endpoint_id});
+    expect.soft(result.statusCode).toBe(400);
+    expect.soft(result.json()).toMatchObject({fields:['project_id',field]});
+    const lookup=(project_id:string)=>invocation({endpoint_id,query:{project_id,[field]:field==='agent_id'?'codex':'unused'}});
+    expect.soft((await lookup('missing')).statusCode).toBe(404);
+    expect.soft((await lookup('fixture')).statusCode).toBe(403);
+  }
+});
+
+it('filters the channel directory by the same live feature limits as agent lookup', async () => {
+  const headers={cookie:'agentmanager_session='+createSession(member.id)};
+  const ids=async()=> (await app.inject({url:'/api/platform-ai/tools',headers})).json().endpoints.map((e:{endpoint_id:string})=>e.endpoint_id);
+  expect(await ids()).toContain('GET /api/tasks');
+  saveFeatureLimits('user_id',member.id,{tasks:'none',scheduled:'read'});
+  const restricted=await ids();
+  expect.soft(restricted).not.toContain('GET /api/tasks');
+  expect.soft(restricted).not.toContain('POST /api/scheduled-tasks');
+  expect(restricted).toContain('GET /api/scheduled-tasks');
+  expect((await app.inject({url:'/api/tasks',headers})).statusCode).toBe(403);
+  expect((await invocation({endpoint_id:'GET /api/tasks'})).statusCode).toBe(404);
+  saveFeatureLimits('user_id',member.id,{});
+  expect(await ids()).toContain('GET /api/tasks');
+});
+
+it('continues tied project tasks after inserts and rejects stale or out-of-filter anchors',async()=>{
+  const add=getDb().prepare("INSERT INTO tasks(id,project_id,title,status,created_at) VALUES(?,'fixture','Task','queued','2026-01-01')");
+  for(let i=0;i<53;i++)add.run('item-'+i);
+  const page=async(query:Record<string,string>)=>invocation({endpoint_id:'GET /api/tasks',query:{project_id:'fixture',...query}});
+  const first=(await page({})).json().data;
+  expect(first.tasks).toHaveLength(50);
+  expect(first.next_before).toBe('item-3');
+  add.run('newer');
+  const tail=(await page({before:first.next_before,limit:'3'})).json().data;
+  expect(tail.tasks.map((t:{id:string})=>t.id)).toEqual(['item-2','item-1','item-0']);
+  expect(tail.next_before).toBeUndefined();
+  expect((await page({before:first.next_before,status:'completed'})).statusCode).toBe(409);
+  expect((await page({limit:'0'})).statusCode).toBe(400);
+  getDb().prepare("DELETE FROM tasks WHERE id='item-3'").run();
+  expect((await page({before:first.next_before})).statusCode).toBe(409);
+});
+
+it('pages lightweight platform schedules while retaining explicit and legacy full reads',async()=>{
+  const add=getDb().prepare("INSERT INTO scheduled_tasks(id,user_id,project_id,name,prompt,schedule_kind,schedule_value,target_type,target_session_id) VALUES(?,?,'fixture','test',?,'daily','10:00','existing','tab')");
+  for(let i=0;i<21;i++)add.run('job-'+i,member.id,'x'.repeat(2048));
+  const read=async(query:Record<string,string>)=>(await invocation({endpoint_id:'GET /api/scheduled-tasks',query})).json().data;
+  const page=await read({});
+  expect(page.tasks).toHaveLength(20);
+  expect(page.next_offset).toBe(20);
+  expect(JSON.stringify(page)).not.toMatch(/"prompt"|"program"/);
+  const last=await read({offset:'20'});
+  expect(last.next_offset).toBeNull();
+  expect(last.tasks).toHaveLength(1);
+  const legacy=(await app.inject({url:'/api/scheduled-tasks',headers:{cookie:'agentmanager_session='+createSession(member.id)}})).json();
+  expect(legacy.tasks).toHaveLength(21);
+  expect(legacy.tasks[0].prompt).toHaveLength(2048);
+  expect((await read({view:'full',limit:'1'})).tasks).toEqual(legacy.tasks.slice(0,1));
+  expect((await read({view:'full'})).tasks).toEqual(legacy.tasks);
+});
+
+it('shares the batch byte budget across differently sized descriptions',async()=>{
+  const ids=['GET /api/agent-docs/scheduled-tasks/:id/runs',...Array(11).fill('GET /api/agent-docs/projects/:id')];
+  const calls=ids.map(endpoint_id=>({tool:'platform_api',arguments:{action:'describe',endpoint_id}}));
+  const batch=await app.inject({method:'POST',url:'/api/agent-docs/invoke-batch',headers:{authorization:'Bearer '+memberToken},payload:{calls}});
+  expect(batch.json().results).toMatchObject(ids.map((endpoint_id,index)=>({index,status:'returned',result:{endpoint:{endpoint_id}}})));
+  const oversized=await app.inject({method:'POST',url:'/api/agent-docs/invoke-batch',headers:{authorization:'Bearer '+memberToken},
+    payload:{calls:Array(32).fill(calls[0])}});
+  const receipts=oversized.json().results;
+  expect(receipts).toHaveLength(32);
+  expect(receipts[0].result.endpoint.endpoint_id).toBe(ids[0]);
+  expect(receipts.at(-1)).toMatchObject({index:31,status:'returned',truncated:true,result:{endpoint_id:ids[0],retry:'describe'}});
+});
+
+it('rejects conflicting run detail options before resource lookup and returns precise fields',async()=>{
+  const endpoint_id='GET /api/scheduled-tasks/:id/runs';
+  const path_params={id:'missing'};
+  for (const [query,fields] of [
+    [{run_id:'r',offset:'1'},['run_id','offset']],
+    [{before:'a',offset:'0'},['before','offset']],
+    [{run_id:''},['run_id']],
+    [{view:'detail'},['view']],
+  ] as const) {
+    const result=await invocation({endpoint_id,path_params,query});
+    expect.soft(result.statusCode).toBe(400);
+    expect.soft(result.json().fields).toEqual(fields);
+  }
+  expect((await invocation({endpoint_id,path_params,query:{run_id:'r'}})).statusCode).toBe(404);
+});
+
+it('checks project existence even for an administrator during schedule discovery',async()=>{
+  setUserRoles(member.id,['admin']);
+  const result=await invocation({endpoint_id:'GET /api/scheduled-tasks',query:{project_id:'missing'}});
+  expect(result.statusCode).toBe(404);
+});
+
+it('filters older channel checkpoints with current limits as well',async()=>{
+  const {executePlatformTool}=await import('../src/services/platform-ai/tools.js');
+  const entry=async()=>executePlatformTool(app,{user_id:member.id} as Parameters<typeof executePlatformTool>[1],
+    'platform_capabilities',JSON.stringify({endpoint_id:'GET /api/tasks'}),'read');
+  expect(await entry()).toMatchObject({endpoint_id:'GET /api/tasks'});
+  saveFeatureLimits('user_id',member.id,{tasks:'none'});
+  expect(await entry()).toMatchObject({error:'Unknown endpoint'});
+});
+
+it('separates unknown engines and agents from denied access to a registered agent',async()=>{
+  setUserRoles(member.id,['admin']);
+  const project_id='fixture';
+  const models=await invocation({endpoint_id:'GET /api/scheduled-tasks/codex-models',query:{project_id,environment_id:'missing-engine'}});
+  const quota=await invocation({endpoint_id:'GET /api/scheduled-tasks/agent-quota',query:{project_id,agent_id:'missing-agent'}});
+  expect.soft(models.statusCode).toBe(404);
+  expect.soft(quota.statusCode).toBe(404);
 });

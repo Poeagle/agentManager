@@ -10,7 +10,7 @@
 
 ## 会话与原生回执
 
-需要快速创建一个空白托管 agent 时可在 `POST /api/sessions` 请求中传 `background_start: true`。HTTP 202 返回启动中的 `session.id`。通过会话记录后续确认运行状态，带初始任务的创建继续使用默认请求。
+空白托管 agent 可在 `POST /api/sessions` 传 `background_start: true`。202 返回启动中的 `session.id`，再查会话状态。带初始任务时使用默认请求。
 
 使用聊天的 `session_id` 调用 `GET /api/sessions/:id/conversation`（`query: {"include_context":"true"}`）读取原生历史和上下文。聊天旧历史和项目结果用聊天 ID 调用 `GET /api/platform-ai/conversations/:id`。项目通知核对 `messages[].report.status` 和 `report.delivered_content`。后者为 `null` 时，不能用 `report.content` 推断实际投递正文。企微引用正文在 `messages[].quoted_text`，`quoted_image_count` 为该消息 `attachments` 尾部的引用图片数量。查看群聊引用时读取同一条消息的 `content`、`quoted_text` 和这些图片；字段为 `null` 表示没有对应的留存信息。
 
@@ -20,13 +20,13 @@
 
 核对 QQ 引用时，用 `GET /api/platform-ai/conversations/:id` 查对应追问。例如用户引用通知后发送「具体」，`messages[].content` 是「具体」，`quoted_text` 是本聊天匹配到的原文。`quote_unavailable: true` 表示有引用但缺少原文，需按用户提供的信息确认。旧记录缺少引用标识时无法回填。事件流使用相同字段。引用不会自动转派任务。
 
-排查 QQ 分享卡片和追问错位时，用 `GET /api/platform-ai/conversations/:id` 按 `messages[].channel_time_ms` 核对正文和顺序，再用 `native_client_id` 匹配原生输入。例如卡片在 08:41 收到、08:42 才启动轮次时，渠道仍在 08:41 显示。该字段为 Unix 毫秒，优先使用 QQ 发送时间，旧记录回退到接收时间，缺失时为 `null`。事件流沿用此字段。WebSocket 和签名回调的 QQ 消息先入库，预留 250 毫秒按发送时间排序，同一时间按到达顺序处理。
+QQ 分享卡片与追问按 `GET /api/platform-ai/conversations/:id` 的 `messages[].channel_time_ms` 核对正文及顺序。时间取 QQ 发送时间，旧记录回退到接收时间，都缺失为 `null`。单位为 Unix 毫秒，事件流沿用。WebSocket 和签名回调先入库，预留 250 毫秒按发送时间排序，同一时间按到达顺序处理。用 `native_client_id` 匹配原生输入。
 
 ## 连接和绑定
 
-在网页左侧点击「SuperAgent」进入 Channels 工作区。侧栏按渠道目录、机器人、会话展开。顶部「＋」在个人侧栏保存目录，目录行的「＋」创建连接，机器人齿轮管理连接参数，机器人行的「＋」添加绑定。管理员可在「权限管理 → 角色定义」授予「管理自己的渠道连接」（`channels:write`）。获授权的用户可以创建和管理自己的企微、QQ、微信公众号等平台连接，绑定自己的平台身份。跨用户身份映射、共享连接和自定义出站地址的通用 Webhook 由具备平台设置与角色写权限的渠道管理员配置。
+左侧「SuperAgent」打开 Channels。侧栏依次展开目录、机器人、会话。顶部「＋」建个人目录，目录行「＋」建连接，机器人齿轮改参数、行内「＋」加绑定。管理员在「权限管理 → 角色定义」授予「管理自己的渠道连接」（`channels:write`），用户即可管理个人企微、QQ、微信公众号连接并绑定本人。跨用户映射、共享连接及自定义出站地址的通用 Webhook 需渠道管理员有平台设置与角色写权限。
 
-在网页保存连接后通过 `GET /api/platform-ai/channels` 传 `query: {"channel_id":"<id>"}` 核对当前管理范围内的连接及绑定。网页通过 `POST /api/platform-ai/bindings` 提交 `{channel_id, external_user_id, user_id}` 保存身份。选择最近消息来源时同时传该发送者的 `senders[].last_chat_id` 为 `chat_id`，创建或复用对应群聊或私聊。来源变化时返回 409，请刷新后重新选择。个人渠道的 `user_id` 取当前用户。`conversation_id` 只返回给会话归属用户。旧客户端可显式传 `open_conversation:true` 开启私聊，与 `chat_id` 互斥。群通知订阅用 `POST /api/platform-ai/notification-targets` 提交 `{channel_id,user_id}`。Bot Secret 仅由有相应管理权限的网页登录用户按需查看。
+保存连接后用 `GET /api/platform-ai/channels` 传 `query: {"channel_id":"<id>"}` 核对绑定。网页用 `POST /api/platform-ai/bindings` 提交 `{channel_id, external_user_id, user_id}`。最近来源需将 `senders[].last_chat_id` 传给 `chat_id` 创建或复用聊天。409 时刷新重选。个人渠道取当前用户，仅归属用户收到 `conversation_id`。旧客户端的 `open_conversation:true` 开私聊，与 `chat_id` 互斥。群通知订阅用 `POST /api/platform-ai/notification-targets` 提交 `{channel_id,user_id}`。Bot Secret 限授权网页登录用户查看。
 
 QQ 机器人接入方式须与 QQ 后台一致。网页用 `POST /api/platform-ai/channels?create_tab=true` 创建，`PUT /api/platform-ai/channels/:id` 更新 `{name,kind:"qq",enabled,config:{app_id,transport:"websocket"},secrets:{app_secret}}`，更新可省略凭据。WebSocket 主动连接，Webhook 用返回的 `callback_path` 配置 HTTPS 回调。测试认证与重连分别用 `POST /api/platform-ai/channels/:id/test`、`POST /api/platform-ai/channels/:id/reconnect`。先在 QQ 发文字再按 `senders` 绑定 OpenID。
 
