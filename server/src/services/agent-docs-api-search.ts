@@ -36,6 +36,30 @@ function terms(text: string): string[] {
   }))];
 }
 
+// Discard the negated verb, keeping its object for retrieval. Ranking a GET
+// higher is insufficient when a forbidden write is the only lexical match.
+function searchIntent(query: string) {
+  const original = intentText(query);
+  const positive = original.replace(
+    /(?:请勿|不要|不用|无需|不能|不想|禁止|避免|别|勿|不)\s*(?:再|去|执行|进行|直接|尝试|帮我|要)?\s*(?:删除|移除|清除|撤销|清空|关闭|创建|新建|新增|添加|修改|更新|调整|编辑)|\b(?:do not|not|never|without|don't)\s+(?:delete|remove|purge|revoke|close|create|add|update|edit)\b/g, ' ');
+  const negated = original !== positive;
+  // Keep the destructive guard conservative when object words split the negation and verb.
+  const indirect = /请勿|不要|禁止|避免|不想|(?:^|[\s，。])别|\b(not|never|without|don't)\b/.test(positive);
+  // "只读 可编辑 删除" lists permission levels, not a request to only read.
+  const readOnly = /(?:只|仅)(?:需|要)?(?:查|看|读取|列出|预览)/.test(positive)
+    || (/只读|\bread[- ]only\b/.test(positive) && !/可编辑|权限|授权/.test(positive));
+  const text = positive.replace(/(?:只|仅)(?:需|要)?(?=查|看|读取|列出|预览)/g, '');
+  const destructive = !indirect && /删除|移除|清除|撤销|清空|\b(delete|remove|purge|revoke)\b/.test(text);
+  const closeTab = !indirect && /关闭(?:前|会话|标签页| *agent)|\bclose\b/.test(text);
+  const write = destructive ? 'DELETE'
+    : /创建|新建|新增|添加|\b(create|add)\b/.test(text) ? 'POST'
+    : /修改|更新|调整|编辑|\b(update|edit)\b/.test(text) && !/查看更新|检查.*更新/.test(text) ? 'PATCH' : undefined;
+  const read = /查|下载|读取|列出|列表|预览|\b(list|get|read|download|show|find)\b/.test(text);
+  return { text, destructive, closeTab, preferred: write ?? (read ? 'GET' : undefined),
+    onlyReads: readOnly || indirect || (!write && !closeTab && (negated || /查看.*列表/.test(text))),
+    requestedWrite: negated && !readOnly && !indirect ? write : undefined };
+}
+
 // Fastify plugins share the completed route registry, never a user or permission snapshot.
 const indexes = new WeakMap<NonNullable<FastifyInstance['platformAiApiRegistry']>, ReturnType<typeof indexOperations>>();
 export function buildAgentDocsApiSearch(app: FastifyInstance) {
@@ -137,14 +161,9 @@ function indexOperations(app: FastifyInstance) {
       if (/^(get|post|patch|put|delete|ws)\s+\/api\//i.test(query.trim())) return [];
       // Session cleanup mentions schedules as a side effect, never as the target.
       const scheduleOnly = /定时任务|定时程序|计划任务/.test(query) && !/会话|标签页|关闭前|agent|session/i.test(query);
-      const text = intentText(query);
-      const negated = /不要|不想|别|禁止|避免|\b(not|never|without)\b/.test(text);
-      const destructive = !negated && /删除|移除|清除|撤销|清空|\b(delete|remove|purge|revoke)\b/.test(text);
-      const closeTab = !negated && /关闭(?:前|会话|标签页| *agent)|\bclose\b/.test(text);
-      const preferred = method ?? (destructive ? 'DELETE'
-        : /创建|新建|新增|添加|\b(create|add)\b/.test(text) ? 'POST'
-        : /修改|更新|调整|编辑|\b(update|edit)\b/.test(text) && !/查看更新|检查.*更新/.test(text) ? 'PATCH'
-        : /查|下载|读取|列出|列表|预览|\b(list|get|read|download|show|find)\b/.test(text) ? 'GET' : undefined);
+      const intent = searchIntent(query);
+      const { text, destructive, closeTab, onlyReads } = intent;
+      const preferred = method ?? intent.preferred;
       const tokens = terms(text);
       const key = tokens.sort().join(' ');
       const candidates = new Map<Entry, { entry: Entry; hits: number; score: number }>();
@@ -159,6 +178,8 @@ function indexOperations(app: FastifyInstance) {
       const minimum = Math.max(1, Math.ceil(tokens.length / 2));
       return [...candidates.values()]
         .filter(({ entry, hits }) => hits >= minimum && allowed(entry) &&
+          (!onlyReads || entry.endpoint.method === 'GET') &&
+          (!intent.requestedWrite || entry.endpoint.method === intent.requestedWrite) &&
           (method === 'DELETE' || destructive || (closeTab && entry.endpoint.path==='/api/agent-docs/tabs/:id/delete') ||
             (entry.endpoint.method !== 'DELETE' && !/\/(delete|purge|revoke)$/.test(entry.endpoint.path))) &&
           !(scheduleOnly && (entry.endpoint.method === 'DELETE' && entry.endpoint.category !== 'Scheduled tasks' ||

@@ -46,12 +46,12 @@ MCP 不可用时，Python 客户端使用相同的 agent 身份。
 ```sh
 python3 scripts/platform_api.py list-scheduled-tasks
 python3 scripts/platform_api.py read-scheduled-task -- "$task_id"
-python3 scripts/platform_api.py scheduled-task-runs --run-id "$run_id" -- "$task_id"
+python3 scripts/platform_api.py scheduled-task-runs --run-id="$run_id" -- "$task_id"
 python3 scripts/platform_api.py write-scheduled-task < scheduled-task.json
 python3 scripts/platform_api.py operation -- "$request_id"
 ```
 
-`write-scheduled-task` 复用 MCP 的 create、update 或 run 参数。核对 result.status 和运行 ID。
+`write-scheduled-task` 复用 MCP 的 create、update 或 run 参数。核对 result.status，手动运行取 result.run.runId，运行列表取 runs[].id。
 
 [定时任务渠道通知与接收范围](notices.md)
 

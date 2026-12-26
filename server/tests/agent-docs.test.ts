@@ -4626,3 +4626,52 @@ it('validates action-specific requirements in published schemas and on deferred 
     }
   } finally { await clients.close(); }
 });
+
+it('matches conditional selectors, read/write arguments and blank strings in published tool schemas',async()=>{
+  const clients=mcpClients(await app.listen({host:'127.0.0.1',port:0}));
+  try {
+    const client=await clients.connect('dev-one');
+    const tools=(await client.listTools()).tools;
+    for(const [name,bad,good] of [
+      ['skill',[
+        {action:'read'}, {action:'read',source:'builtin'}, {action:'read',skill_id:'agent-docs'},
+        {action:'read',source:'builtin',skill_id:'agent-docs',scope:'project'}, {action:'access'},
+        {action:'access',source:'builtin',skill_id:'agent-docs'}, {action:'grant',recipient_id:'me'},
+        {action:'read',item_id:'example',file:'SKILL.md'},
+      ],[
+        {action:'read',source:'builtin',skill_id:'agent-docs',file:'SKILL.md'},
+        {action:'read',item_id:'example'}, {action:'access',scope:'private-project',item_id:'example'},
+        {action:'revoke',source:'personal',skill_id:'example',recipient_id:'me'},
+      ]],
+      ['agents',[{action:'list',project_id:'p',project_name:'Project'}],[{action:'list',project_id:'p'}]],
+      ['platform_api',[
+        {action:'call',endpoint_id:'GET /api/scheduled-tasks',request_id:'read'},
+        {action:'call',endpoint_id:'GET /api/scheduled-tasks',body:{}},
+        {action:'call',endpoint_id:'PATCH /api/scheduled-tasks/:id'},
+      ],[{action:'call',endpoint_id:'get /api/scheduled-tasks'}, {action:'call',endpoint_id:'PATCH /api/scheduled-tasks/:id',request_id:'write'}]],
+    ] as const) {
+      const schemas=[tools.find(t=>t.name===name)!.inputSchema, PLATFORM_TOOLS.find(t=>t.function.name===name)!.function.parameters];
+      for(const schema of schemas){
+        const check=new AjvJsonSchemaValidator().getValidator(schema);
+        for(const sample of bad) expect.soft(check(sample).valid,JSON.stringify(sample)).toBe(false);
+        for(const sample of good) expect.soft(check(sample).valid,JSON.stringify(sample)).toBe(true);
+      }
+      for(const sample of bad) {
+        const result=await client.callTool({name,arguments:sample});
+        expect.soft(result.structuredContent,JSON.stringify(sample)).toMatchObject({status_code:400,fields:expect.any(Array)});
+      }
+    }
+    const describe=async(tool_action?:string)=>(await client.callTool({name:'platform_api',
+      arguments:{action:'describe_tool',tool:'scheduled_tasks',tool_action}})).structuredContent!;
+    expect.soft((await describe('run')).description).toContain('result.run.runId');
+    for(const schema of [await describe(),await describe('create')]){
+      const check=new AjvJsonSchemaValidator().getValidator(schema.inputSchema as object);
+      for (const field of ['name','schedule_value']) {
+        const args={action:'create',request_id:'blank',task:{name:'Job',schedule_kind:'daily',schedule_value:'09:00',timezone:'UTC',prompt:'check',[field]:'  '}};
+        expect.soft(check(args).valid,field).toBe(false);
+        const result=await client.callTool({name:'platform_api',arguments:{action:'invoke_tool',tool:'scheduled_tasks',arguments:args}});
+        expect(result.structuredContent).toMatchObject({status_code:400,fields:['task.'+field]});
+      }
+    }
+  } finally { await clients.close(); }
+});

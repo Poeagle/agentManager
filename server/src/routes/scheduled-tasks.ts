@@ -16,7 +16,7 @@ import {canScheduleChannelSession,targetSupportsQuota} from '../services/agents/
 import {FastifyPluginAsync} from 'fastify';
 import {nanoid} from 'nanoid';
 import {getDb} from '../db/index.js';
-import {userCanUseSessionTool,userCanUseToolForProject,userOwnsProject} from '../auth.js';
+import {userCanUseSessionTool,userCanUseToolForProject,userOwnsProject,userProjectIds} from '../auth.js';
 import {nextScheduledAt,parseClock,validateSchedule,validateDailyWindow,type ScheduleKind} from '../shared/schedule.js';
 import {flattenTaskConditions,parseTaskConditions,validateTaskConditions,type TaskConditionGroup} from '../services/scheduled-task-conditions.js';
 import {runScheduledTask,scheduledTasksChanged,type ScheduledInactivePolicy,type ScheduledNewMode,type ScheduledTargetType,type ScheduledTaskRow,} from '../services/scheduled-task-runner.js';
@@ -308,6 +308,15 @@ const runQuery=scheduledRunsQuery.extend({offset:z.string().regex(/^\d{1,9}$/).o
 const projectQuery = z.object({project_id:z.string().trim().min(1)});
 const modelsQuery = projectQuery.extend({environment_id:z.string().trim().min(1)});
 const quotaQuery = projectQuery.extend({agent_id:z.string().trim().min(1)});
+// Filter before counting or paging, including legacy unpaged full reads.
+export function scheduleDirectoryScope(userId: string, projectId?: string) {
+  return {
+    where: projectId ? 'user_id=? AND project_id=?'
+      : 'user_id=? AND (project_id IS NULL OR project_id IN (SELECT value FROM json_each(?)))',
+    args: [userId, projectId ?? JSON.stringify([...userProjectIds(userId)])],
+  };
+}
+
 const listQuery = projectQuery.partial().extend({
   view:z.enum(['summary','full']).optional(),
   limit:z.string().regex(/^(?:[1-9]|[1-4][0-9]|50)$/).transform(Number).optional(),
@@ -345,9 +354,9 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
     const {project_id,view,offset=0,limit=20}=input.data;
     const userId=req.user!.id;
     if (project_id && !visibleScheduleProject(userId,project_id)) return reply.status(404).send({error:'找不到可访问的项目'});
-    const params:unknown[]=[userId];
-    if(project_id) params.push(project_id);
-    const source=`FROM scheduled_tasks WHERE user_id=? ${project_id?'AND project_id=?':''} ORDER BY ${scheduledDirectoryOrder}`;
+    const scope = scheduleDirectoryScope(userId, project_id);
+    const params: (string | number)[] = scope.args;
+    const source=`FROM scheduled_tasks WHERE ${scope.where} ORDER BY ${scheduledDirectoryOrder}`;
     // Unpaged HTTP reads retain the dashboard and existing API client contract.
     const paged=view==='summary' || input.data.limit!==undefined || input.data.offset!==undefined;
     if(paged) params.push(limit+1,offset);
@@ -444,7 +453,8 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
       const task = getDb().prepare(`
         SELECT id,project_id,target_session_id,program FROM scheduled_tasks WHERE id=? AND user_id=?
       `).get(req.params.id,req.user!.id) as Pick<ScheduledTaskRow,'id'|'project_id'|'target_session_id'|'program'> | undefined;
-      if (!task) return reply.status(404).send({ error: '定时任务不存在' });
+      if (!task || (task.project_id !== null && !visibleScheduleProject(req.user!.id, task.project_id)))
+        return reply.status(404).send({ error: '定时任务不存在' });
       if (task.program) {
         try {
           programRoot(req.user!.id, task);

@@ -1,6 +1,6 @@
 # 核对定时运行结果
 
-`scheduled_tasks.list` 与 `platform_api.call` 的 `GET /api/scheduled-tasks` 默认返回摘要，每页默认 20 条。沿用筛选，把 `next_offset` 作为 `offset`，到 null 停止。调度状态变化可能改变排序。单项配置用 `scheduled_tasks.read` 传 `task_id`。通用接口可显式传 `view=full`，建议同时给 `limit`。直接 HTTP 默认保留全量配置。查询模型和额度时，缺参数返回 400 和 fields，项目未授权使用该 Agent 返回 403，项目或环境不可见、Agent 未注册返回 404。
+`scheduled_tasks.list` 与 `platform_api.call` 的 `GET /api/scheduled-tasks` 默认返回摘要，每页默认 20 条。仅列本人渠道任务和仍有权访问的项目中的本人任务。撤销项目访问后，摘要与完整列表都隐藏该项目任务，按项目筛选或查询运行记录返回 404。沿用筛选，把 `next_offset` 作为 `offset`，到 null 停止。调度状态变化可能改变排序。单项配置用 `scheduled_tasks.read` 传 `task_id`。通用接口用 `query.view="full"` 读取配置，建议加 `limit`。通用分页从 `data.next_offset` 取值，转为字符串传入 `query.offset`。直接 HTTP 默认完整返回，通用 full 和直接 HTTP 完整模式不传 limit、offset 时都省略 next_offset。通用结果超过 960 KiB 时只返回 truncated 和 guidance，须缩小分页。查询模型和额度时，缺参数返回 400 和 fields，项目未授权使用该 Agent 返回 403，项目或环境不可见、Agent 未注册返回 404。
 
 ```json
 {"action":"call","endpoint_id":"GET /api/scheduled-tasks/codex-models","query":{"project_id":"PROJECT_ID","environment_id":"ENVIRONMENT_ID"}}
@@ -10,7 +10,7 @@
 {"action":"call","endpoint_id":"GET /api/scheduled-tasks/agent-quota","query":{"project_id":"PROJECT_ID","agent_id":"codex"}}
 ```
 
-列表的 `latest_run` 是最近一次触发的摘要。快速检查用 `scheduled_tasks.runs` 的精简视图。下列参数放在 `platform_api.invoke_tool` 的 `arguments`，工具名为 `scheduled_tasks`。
+列表用 `schedule_kind`、`schedule_value`、`timezone`、`enabled` 和 `last_status` 表示计划与派发状态。最近一次运行的执行状态看 `latest_run.state`，缺失表示未知。快速检查用 `scheduled_tasks.runs` 的精简视图。下列参数放在 `platform_api.invoke_tool` 的 `arguments`，工具名为 `scheduled_tasks`。
 
 ```jsonl
 {"action":"runs","task_id":"TASK_ID","view":"summary","limit":5}
@@ -18,7 +18,14 @@
 {"action":"runs","task_id":"TASK_ID","run_id":"RUN_ID"}
 ```
 
-精简列表每行含 `id`、`started_at`、`status`。有证据时返回 `execution.state`、`business_level`、`deliveries` 和最多 240 字符的错误摘要。缺失字段保持未知。取 `runs[].id` 查单条详情，省略 view、limit 和 before。未匹配的运行返回空数组，末页省略 `next_before`。列表每页 1–50 条，summary 默认 10 条，兼容的 full 默认 50 条。收到 `next_before` 就传入下一页的 `before`。游标失效返回 409，从首页按 ID 去重。备用命令 `scheduled-task-runs TASK_ID --view summary --limit 5` 支持 `--before`。手动请求回执用 `operation` 查原 `request_id`，避免创建重复运行。
+精简列表每行含 `id`、`started_at`、`status`。有证据时返回 `execution.state`、`business_level`、`deliveries` 和最多 240 字符的错误摘要。缺失字段保持未知。取 `runs[].id` 查单条详情，省略 view、limit 和 before。未匹配的运行返回空数组，末页省略 `next_before`。列表每页 1–50 条，summary 默认 10 条，兼容的 full 默认 50 条。收到 `next_before` 就传入下一页的 `before`。游标失效返回 409，从首页按 ID 去重。备用命令把选项放前面，位置参数放在双连字符后，游标和运行 ID 用等号连接，兼容以连字符开头的 ID。
+
+```sh
+python3 scripts/platform_api.py scheduled-task-runs --view summary --limit 5 -- "$task_id"
+python3 scripts/platform_api.py scheduled-task-runs --before="$cursor" --view summary --limit 5 -- "$task_id"
+```
+
+手动请求回执用 `operation` 查原 `request_id`，避免创建重复运行。
 
 - 提示词的 `status:success` 或 `queued` 只证明发送或排队，均计入成功派发。查看 `execution.state`、`input_id`、`turn_id`、`message_id`。只有 completed 有对应最终答复，failed 表示后续出错。平台 AI 关联的观察结果另见 `observation`。未关联时按下文核对。
 - 程序看实际退出状态和 `business_level`。退出码 0 仍可能有业务预警。`deliveries` 按渠道发送队列返回状态，pending 尚未发送，sent 仅表示渠道发送成功。空数组不能证明送达。站内通知另见[程序结果已读](api.md#程序结果已读)。
@@ -40,6 +47,6 @@
 
 ## 程序结果与中断
 
-- `run` 使用 task_id 和新的 request_id，程序返回 running 与 runId。用 `runs` 查近期运行状态，传 `run_id` 只读一次。成功表示退出码为零，业务异常看 level，分析派发看 analysis。`GET /api/scheduled-tasks/:id/runs` 支持 offset 翻页。按“刚才的结果”查询时先用 `GET /api/scheduled-tasks/program-results`，query.session_id 填当前 agent，按 published_at 和任务名定位。附件用带身份的 HTTP GET `/api/scheduled-tasks/:id/files/:runId/:index`，index 取内容项的 index。按任务保留最近 2000 次且总计不超过 64 MiB 的详情和附件。
+- `run` 使用 task_id 和新的 request_id，按 `result.status` 判断是否已受理，手动运行的 ID 取 `result.run.runId`。列表中的 ID 取 `runs[].id`。用 `runs` 查近期运行状态，传 `run_id` 只读一次。成功表示退出码为零，业务异常看 level，分析派发看 analysis。`GET /api/scheduled-tasks/:id/runs` 支持 offset 翻页。按“刚才的结果”查询时先用 `GET /api/scheduled-tasks/program-results`，query.session_id 填当前 agent，按 published_at 和任务名定位。附件用带身份的 HTTP GET `/api/scheduled-tasks/:id/files/:runId/:index`，index 取内容项的 index。按任务保留最近 2000 次且总计不超过 64 MiB 的详情和附件。
 - 停止当前程序用 `POST /api/scheduled-tasks/:id/stop` 和 body.run_id，附 request_id。读回 stopped。409 时核对该次是否已结束，停止运行不会暂停后续计划。服务重启时，无法确认结果的程序和编排返回 unknown、result.interrupted=true。先用 scheduled_tasks.runs 传 task_id 和 run_id 核对回执与外部操作，禁止依据中断状态直接重发。
 - 外部操作需要跨服务重启等待回执时，单步 Python 或 Bash 内联 source 首行可写 `# agentmanager: resume`。用 `ctx = json.load(sys.stdin)` 读取 `run_id` 和 `resumed`。仅在 `if not ctx["resumed"]:` 下提交一次，随后按该 ID 等待最终回执。服务恢复时会从头运行同一脚本并传入 `resumed=true`，沿用原运行 ID、卡片和超时期限。脚本必须保证恢复分支只查结果。程序配置变化后不恢复。外部服务限制编号格式时，用原 run_id 派生稳定编号，同一轮只提交一次。手动停止不恢复。

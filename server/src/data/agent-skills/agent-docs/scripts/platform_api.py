@@ -42,7 +42,11 @@ def parse_args():
     project = commands.add_parser("read-project")
     project.add_argument("project_id")
     for command in ("read-scheduled-task", "scheduled-task-runs"):
-        tasks = commands.add_parser(command)
+        tasks = commands.add_parser(command, description=(
+            'Use --view summary --limit 5 -- "$task_id" for status. Continue with --before="$cursor". '
+            'For detail use --run-id="$run_id" -- "$task_id" without list options. '
+            'IDs may start with a hyphen. Use result.run.runId from run or runs[].id from the list.'
+            if command == "scheduled-task-runs" else 'Pass -- "$task_id" for IDs that may start with a hyphen.'))
         tasks.add_argument("task_id")
         if command == "scheduled-task-runs":
             choice = tasks.add_mutually_exclusive_group()
@@ -85,7 +89,10 @@ def parse_args():
     feedback.add_argument("record_id")
     feedback.add_argument("--base-revision", required=True)
     commands.add_parser("call-batch", help='Run Agent Docs calls from a JSON object with a "calls" array on stdin')
-    commands.add_parser("call-api", help="Call an invoke=true API with JSON from stdin. For GET /api/tasks pass next_before as before. GET /api/scheduled-tasks defaults to summary. Use view=full for settings.")
+    api_help = ("Call an invoke=true API with JSON from stdin. For GET /api/tasks pass data.next_before "
+                "as query.before. GET /api/scheduled-tasks defaults to summary. Use view=full with limit "
+                "for settings. Continue with data.next_offset as query.offset until null.")
+    commands.add_parser("call-api", help=api_help, description=api_help)
     transfer = commands.add_parser("call-transport", help="Stream an HTTP operation (including a diagram png or svg descriptor) to a new private output file")
     upload = transfer.add_mutually_exclusive_group()
     upload.add_argument("--upload", type=Path)

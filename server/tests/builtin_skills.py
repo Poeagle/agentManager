@@ -69,6 +69,26 @@ class Builtins(unittest.TestCase):
                 self.assertEqual(result.returncode, status, result.stdout + result.stderr)
                 self.assertIn(evidence, result.stdout + result.stderr)
 
+    def test_schedule_example_ids(self):
+        guide = (GUIDE / "references/scheduled-tasks.md").read_text()
+        runs = (GUIDE / "references/run-results.md").read_text()
+        value = "-abcde1234567"
+        for source, command, expected in [
+            (runs, 'scheduled-task-runs --view summary --limit 5 -- "$task_id"', "view=summary&limit=5"),
+            (runs, 'scheduled-task-runs --before="$cursor" --view summary --limit 5 -- "$task_id"',
+             f"before={value}&view=summary&limit=5"),
+            (guide, 'scheduled-task-runs --run-id="$run_id" -- "$task_id"', f"run_id={value}"),
+        ]:
+            with self.subTest(command=command):
+                self.assertIn(command, source)
+                args = shlex.split(re.sub(r"[$][a-z_]+", value, command))
+                with patch.object(sys, "argv", ["platform_api.py", *args]):
+                    self.assertEqual(platform_api.make_request(platform_api.parse_args()),
+                                     (f"/scheduled-tasks/{value}/runs", expected, None))
+        for command, hint in [("scheduled-task-runs", "--run-id="), ("call-api", "view=full")]:
+            help_text = subprocess.check_output([sys.executable, "-B", platform_api.__file__, command, "--help"], text=True)
+            self.assertIn(hint, help_text)
+
     def test_examples(self):
         for path in SKILLS.rglob("*.md"):
             source = path.read_text(encoding="utf-8")

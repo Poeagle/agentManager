@@ -1136,3 +1136,68 @@ it('separates unknown engines and agents from denied access to a registered agen
   expect.soft(models.statusCode).toBe(404);
   expect.soft(quota.statusCode).toBe(404);
 });
+
+it('keeps the requested object and only returns reads when writes are negated', async () => {
+  const search = async (q: string, method?: string) => (await app.inject({
+    url: '/api/agent-docs/apis', headers: { authorization: 'Bearer ' + memberToken },
+    query: { q, limit: '10', ...(method && { method }) },
+  })).json().endpoints.map((item: {endpoint_id: string}) => item.endpoint_id) as string[];
+  for (const q of ['请勿删除已下载的个人 Skill，只查看', '不删除已下载的个人 Skill，只查看', '不要再删除 Skill，只查看',
+    '不要删除 Skill，只查看', '查看 Skill 列表', '列出已下载 Skill', '只查看 Skill，别删除',
+    '不要删除 Skill，只查看文件', '不要创建项目待办，只查看', '不要更新项目待办状态，只查看']) {
+    const ids = await search(q);
+    expect.soft(ids[0], q).toBe(q.includes('待办') ? 'GET /api/tasks'
+      : q.includes('文件') ? 'GET /api/knowledge/items/skill/:id/files' : 'GET /api/skills/tab');
+    expect.soft(ids.every(id => id.startsWith('GET ')), q).toBe(true);
+  }
+  expect.soft((await search('不要删除 Skill，只查看', 'GET'))[0]).toBe('GET /api/skills/tab');
+  expect.soft(await search('请勿删除已下载的个人 Skill，只查看', 'DELETE')).toEqual([]);
+  expect.soft((await search('不要再删除已下载的个人 Skill')).some(id => id.startsWith('DELETE '))).toBe(false);
+  for (const [q, expected] of [
+    ['删除已下载的个人 Skill', 'DELETE /api/skills/library/personal/:id'],
+    ['不要删除项目待办，创建项目待办', 'POST /api/tasks'],
+    ['不要创建项目待办，更新项目待办状态', 'PATCH /api/tasks/:id'],
+  ]) {
+    const ids = await search(q);
+    expect.soft(ids[0], q).toBe(expected);
+    if (q.includes('不要创建')) expect(ids.some(id => id.startsWith('POST '))).toBe(false);
+  }
+});
+
+it('removes revoked project schedules before paging summaries and full settings', async () => {
+  const db = getDb();
+  db.prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('second','Second',?,?)")
+    .run(join(fixture.dir, 'second'), other.id);
+  const grant = (level: 'write' | null) => setProjectToolAccess({
+    projectId:'second', userId:member.id, accessLevel:level, canSession:level !== null,
+    canTerminal:false, sessionClients:['claude'], grantedBy:other.id,
+  });
+  grant('write');
+  const insert = db.prepare(`INSERT INTO scheduled_tasks
+    (id,user_id,project_id,name,prompt,schedule_kind,schedule_value,target_type,target_session_id)
+    VALUES(?,?,?,?,'fixture config','daily','10:00','existing','tab')`);
+  insert.run('hidden',member.id,'second','A');
+  insert.run('own',member.id,'fixture','B');
+  insert.run('foreign',other.id,'second','C');
+  const headers = {authorization:'Bearer '+memberToken};
+  const cookie = {cookie:'agentmanager_session='+createSession(member.id)};
+  const endpoint_id = 'GET /api/scheduled-tasks';
+  const list = async (query: Record<string,string>) => (await invocation({endpoint_id, query})).json().data;
+  const ids = (page: {tasks:{id:string}[]}) => page.tasks.map(t=>t.id).sort();
+  const dedicated = async () => (await app.inject({url:'/api/agent-docs/scheduled-tasks',headers})).json();
+  expect(ids(await dedicated())).toEqual(['hidden','own']);
+  expect(ids(await list({view:'full'}))).toEqual(['hidden','own']);
+  grant(null);
+  expect(ids(await dedicated())).toEqual(['own']);
+  expect((await invocation({endpoint_id, query:{project_id:'second'}})).statusCode).toBe(404);
+  for (const view of ['summary','full']) {
+    const page = await list({view,limit:'1'});
+    expect.soft(ids(page)).toEqual(['own']);
+    expect.soft(page.next_offset).toBeNull();
+    expect.soft(ids(await list({view}))).toEqual(['own']);
+  }
+  expect.soft(ids((await app.inject({url:'/api/scheduled-tasks',headers:cookie})).json())).toEqual(['own']);
+  expect.soft((await invocation({endpoint_id:'GET /api/scheduled-tasks/:id/runs',path_params:{id:'hidden'}})).statusCode).toBe(404);
+  grant('write');
+  expect(ids(await list({view:'full'}))).toEqual(['hidden','own']);
+});

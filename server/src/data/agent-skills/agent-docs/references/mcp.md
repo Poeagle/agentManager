@@ -26,7 +26,9 @@
 | `projects` | `{"action":"list","query":"示例项目"}` 按名称查项目。 | `read` 传结果的 `id` 作为 `project_id`。用 `next_offset` 翻页。 |
 | `scheduled_tasks` | `{"action":"list"}` 查有权访问的定时任务。 | `runs` 传 `task_id` 和 `view:"summary"`。用 `tasks[].id` 作为 `task_id`，取 `runs[].id` 作为 `run_id` 查详情。[创建和修改](scheduled-tasks.md) |
 
-查项目、记忆、归档和定时任务的概览时可省略 `query`。`platform_api.search` 需要 `query_text`。有 `next_before` 或 `next_offset` 时按原条件续查，即使本页无匹配。结果中的 `body_search_limited` 或 `archive_state` 表示覆盖范围受限或归档仍在处理。参数错误、权限错误和连接故障均有单独的返回。
+查项目、记忆、归档和定时任务的概览时可省略 `query`。`platform_api.search` 需要 `query_text`。专用列表的 limit、offset 传数值，通用调用的 query 值传字符串。有 `next_before` 或 `next_offset` 时按原条件续查，即使本页无匹配。结果中的 `body_search_limited` 或 `archive_state` 表示覆盖范围受限或归档仍在处理。参数错误、权限错误和连接故障均有单独的返回。
+
+`agents.list` 的 `project_id` 和 `project_name` 只能选一个。读 Skill 文件用 `source` 和 `skill_id`，不能和已发布条目的 `item_id`、`scope`、`revision`、`history` 混用。个人条目授权须指定个人来源与对应 ID。通用 GET 不传 body 和 request_id，写入必传 request_id。
 
 工具按 `action` 校验当前动作使用的字段。缺失、类型错误或传入其他动作的字段时按 `fields` 修正。嵌套字段用点号表示，例如 `execution.model_id`。
 
@@ -74,9 +76,9 @@
 
 调用 `platform_api` 的 `action:"batch"`。每个 `calls` 元素包含工具名 `tool`、该工具参数 `arguments` 和可选的 `sequence`。每次调用最多 32 项，最多并行 8 项。相同 agent、定时任务或 `sequence` 的操作按输入顺序执行。如果后一步需要前一步返回的 ID 或状态等结果后再提交下一批。渠道批量调用需要源 agent 时在批量请求外层指定一个 `context_tab_id`。
 
-允许使用所列的任一工具。拼错工具名或提交嵌套批量时该项返回 `rejected`，其他项继续执行。每项结果保留 `index` 和可用的 `request_id`。`status:"returned"` 表示接口返回，写入结果查看 `result.result.status`；`rejected` 表示该调用被拒绝；`unknown` 表示需要核对。`truncated:true` 表示载荷已缩略，读取操作可单独再查，写入按上表核对。批量 `agents.controls` 缩略时保留可用的 `loaded` 和 `execution.service_tier`。要核对模型、支持的档位或待生效设置单独调用 `agents.controls`，传该项的 `tab_id`。若返回 `result.state:"not_started"` 和 `result.code:"child_cleanup_required"` 该次派工尚未提交。单独调用以读取完整的候选列表。
+允许使用所列的任一工具。拼错工具名或提交嵌套批量时该项返回 `rejected`，其他项继续执行。每项结果保留 `index` 和可用的 `request_id`。`status:"returned"` 表示接口返回，有操作回执的写入查看 `result.result.status`，缩略后可用的业务状态在 `result.status`；`rejected` 表示该调用被拒绝；`unknown` 表示需要核对。`truncated:true` 表示载荷已缩略，读取操作可单独再查，写入按上表核对。批量 `agents.controls` 缩略时保留可用的 `loaded` 和 `execution.service_tier`。要核对模型、支持的档位或待生效设置单独调用 `agents.controls`，传该项的 `tab_id`。若返回 `result.state:"not_started"` 和 `result.code:"child_cleanup_required"` 该次派工尚未提交。单独调用以读取完整的候选列表。
 
-32 项是单次调用数量上限。完整结果共享 10,500 字节，先容纳较小结果，回执按输入顺序排列。被截短的 `describe` 可用 `result.endpoint_id` 单独读取。读取反馈、Skill 或历史的完整正文时可从每批 4 条开始，按正文体积调整。逐项查看 `truncated`。遇到 `truncated:true` 时用原工具和参数单独读取该项，再核对对象 ID、归属或作用域、可用的 `revision` 或 `version` 以及完整正文。
+32 项是单次调用数量上限。完整 result 合计最多 10,500 字节，外层回执和缩略信息另计，先容纳较小结果，回执按输入顺序排列。被截短的 `describe` 可用 `result.endpoint_id` 单独读取。读取反馈、Skill 或历史的完整正文时可从每批 4 条开始，按正文体积调整。逐项查看 `truncated`。遇到 `truncated:true` 时只对读取操作用原参数单独查询，再核对对象 ID、归属或作用域、可用的 `revision` 或 `version` 以及完整正文。写入先查原操作回执或目标状态，不能因缩略重发。
 
 批量换号先并行读取各页环境，筛选 `current` 与目标不同且 `can_switch` 的项，将每页返回的 `native_id` 填进下面的请求。示例保留原模型与推理强度。
 

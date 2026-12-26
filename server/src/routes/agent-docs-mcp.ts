@@ -212,7 +212,7 @@ const scheduledTasks = z.strictObject({
   action: actionSchema('scheduled_tasks', 'list filters and paginates schedules. read returns full settings. runs requires task_id. Add run_id to inspect one execution including step results and logs. For unknown after restart, verify external effects before retrying. Create defaults to the current agent or bound Channels session. New agents require a project.'),
   view:z.enum(['summary','full']).optional().describe('Use summary for status checks (10 rows by default). Full is the compatibility default. Omit view and limit with run_id.'),
   before: z.string().min(1).max(256).optional().describe('For runs, pass next_before to continue browsing older records.'),
-  run_id: z.string().min(1).max(256).optional().describe('Exact run ID for runs. Omit for recent summaries.'),
+  run_id: z.string().min(1).max(256).optional().describe('Use result.run.runId from run or runs[].id from a runs list. Omit for recent summaries.'),
   task_id: tabId.optional().describe('Task id from list, required for read, runs, update and run.'),
   project_id: tabId.optional().describe('Project filter for list. Use task.project_id when creating or updating.'),
   ...listFields,
@@ -463,7 +463,7 @@ const scheduleLookups = {
   list: 'Use query and limit=5 for lookup. Check latest_run first. Missing state is unknown. Use tasks[].id as task_id for read or runs. Pass next_offset as offset with unchanged filters.',
   read: 'Get full settings in task by task_id from list. Use runs for execution evidence.',
   runs: 'For status use view=summary. Check runs[].status separately from execution.state, business_level and deliveries. Missing evidence is unknown. Pass next_before as before. For full evidence send task_id and runs[].id as run_id, without list options.',
-  run: 'Trigger one run. Use run.id as run_id for runs. On timeout check operation with the original request_id before retrying.',
+  run: 'Trigger one run. Pass result.run.runId as run_id for runs. A runs list instead returns runs[].id. On timeout check operation with the original request_id before retrying.',
   operation: 'Check the original request_id. Inspect state and result separately. If interrupted or unknown, verify effects before retrying. Never change the ID to retry.',
 } satisfies Partial<Record<keyof typeof actionContracts.scheduled_tasks,string>>;
 
@@ -549,7 +549,7 @@ function agentCapabilityRegistry(call: TabApi) {
     return call('GET', path + '/' + record_id, { scope });
   });
   register('platform_api', {
-    description: 'Search by task, describe one endpoint, then call it with string query values. Batch independent calls. If truncated, read that entry alone. Follow the documented file or stream transport. ' + platformToolInvocationHint,
+    description: 'Search by task, describe one endpoint, then call it with string query values. Batch independent calls. Retry truncated reads individually. For writes check the original receipt. Follow the documented file or stream transport. ' + platformToolInvocationHint,
     inputSchema: platform,
     annotations: { openWorldHint: false },
   }, input => {
@@ -586,7 +586,7 @@ function agentCapabilityRegistry(call: TabApi) {
     return project_id ? call('GET', `${root}/${project_id}`) : invalid('需要 project_id', ['project_id']);
   });
   register('scheduled_tasks', {
-    description: 'List, inspect or manage scheduled prompts and programs. Omit the target unless the user selects another agent. In Channels, program.execution_project_id selects the workspace without moving the task. Use platform_api="read" for reports or set platform_api=true on trusted programs or individual program steps for temporary owner access to JSON APIs. Change enabled with update to pause or resume. Use program.runtime=workflow and steps for sequential or parallel program and AI stages. Set depends_on for dependencies. Exchange task-defined JSON. For status use runs with task_id, view=summary and limit. Check runs[].status separately from execution.state. Pass next_before as before. Use run_id alone with task_id for evidence, operation for a write receipt.',
+    description: 'List, inspect or manage scheduled prompts and programs. Omit the target unless the user selects another agent. In Channels, program.execution_project_id selects the workspace without moving the task. Use platform_api="read" for reports or set platform_api=true on trusted programs or individual program steps for temporary owner access to JSON APIs. Change enabled with update to pause or resume. Use program.runtime=workflow and steps for sequential or parallel program and AI stages. Set depends_on for dependencies. Exchange task-defined JSON. For status use runs with task_id, view=summary and limit. Check runs[].status separately from execution.state. Pass next_before as before. Use result.run.runId or runs[].id as run_id with task_id for evidence, operation for a write receipt.',
     inputSchema: scheduledTasks,
     annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
   }, ({ action, project_id, task_id, run_id, before, view, query, limit, offset, request_id, task }) => {
@@ -748,7 +748,30 @@ function buildInputSchema(tool: AgentCapability, channel: boolean, action?: stri
   const properties = parameters.properties as Record<string, { description?: string }>;
   // Draft 7 dependencies keep the root object flat for function-calling clients.
   // The same action table drives runtime validation and discoverable requirements.
-  function constraints(name:string) {
+  function constraints(name:string): Record<string, unknown> & {properties?: Record<string,unknown>} {
+    const exclude = (...keys: string[]) => ({not:{anyOf:keys.map(key => ({required:[key]}))}});
+    if (tool.inputSchema === agents && name === 'list') return {not:{required:['project_id','project_name']}};
+    if (tool.inputSchema === platform && name === 'call') return {
+      if: {properties:{endpoint_id:{pattern:'^\\s*[Gg][Ee][Tt]\\s'}}},
+      then: exclude('request_id','body'),
+      else: {required:['request_id']},
+    };
+    if (tool.inputSchema === skill && name === 'read') return {
+      oneOf:[
+        {required:['source','skill_id'], ...exclude('scope','item_id','revision','history')},
+        {required:['item_id'], ...exclude('source','skill_id','file')},
+      ],
+    };
+    if (tool.inputSchema === skill && ['access','grant','revoke'].includes(name)) {
+      const personal = ['private-platform','private-project'];
+      return {
+        oneOf:[
+          {required:['source','skill_id'],properties:{source:{enum:['personal',...personal]}},...exclude('scope','item_id')},
+          {required:['scope','item_id'],properties:{scope:{enum:personal}},...exclude('source','skill_id')},
+        ],
+        dependencies:{project_id:{properties:{source:{const:'private-project'},scope:{const:'private-project'}}}},
+      };
+    }
     if (tool.inputSchema !== scheduledTasks) return {};
     if (name==='create') return {properties:{task:{type:'object',required:Object.keys(requiredScheduleFields),
       anyOf:[{required:['prompt'],properties:{prompt:{type:'string',pattern:'\\S'}}},

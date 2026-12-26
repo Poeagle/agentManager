@@ -330,7 +330,12 @@ test('loads exact earlier intervals and pages through the corresponding lifecycl
   const older=session.chat.getByRole('button',{name:'加载更早的对话'});
   await older.click();
   await expect(session.chat.getByText('答复 10',{exact:true})).toBeVisible();
-  await older.click();
+  // Scrolling the first button into view can already load the last page.
+  // Only request more while the oldest reply is absent.
+  await expect(async () => {
+    if (!await first.count()) await older.click({timeout:2000});
+    await expect(first).toHaveCount(1,{timeout:2000});
+  }).toPass({timeout:15000});
   const stats=first.locator('footer .session-chat-message-statistics');
   await expect(stats).toHaveAttribute('title',/Total 15,040/);
   await expect(stats).toContainText('2 rounds | 1 call');

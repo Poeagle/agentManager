@@ -454,7 +454,7 @@ async function reportProject(page: import('@playwright/test').Page, tab:string, 
   });
   expect(login.ok()).toBe(true);
   if (isolated) {
-    // Account-wide totals must not include unassigned usage from earlier specs.
+    // Isolate personal totals. The reconciliation footer still spans all accounts.
     const credentials = {username:tab,password:'test-password'};
     expect((await page.request.post('/api/users',{data:{...credentials,role:'admin'}})).ok()).toBe(true);
     await page.request.post('/api/auth/logout');
@@ -481,6 +481,10 @@ async function reportProject(page: import('@playwright/test').Page, tab:string, 
 
 test('verified superAgent usage drills down by channel without double counting',async({page},info)=>{
   const owner=await reportProject(page,'super-report-tab',true);
+  const timezone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const baseline = await page.request.get('/api/auth/me/daily-usage', {params:{timezone,group_by:'project'}});
+  expect(baseline.ok()).toBe(true);
+  const {reconciliation} = await baseline.json();
   const db=new Database(join(process.cwd(),'.test-data/e2e/agentmanager.db'));
   try {
     registerStatisticsCodec(db);
@@ -527,7 +531,10 @@ test('verified superAgent usage drills down by channel without double counting',
   const project=table.getByRole('row').filter({has:page.getByText('superAgent',{exact:true})});
   await expect(project.getByRole('cell')).toHaveText(['7,300,358','242,088','7,037,738','96.67%','20,532','2,643','72','62','4.90']);
   await expect(table.getByText('未归属项目')).toHaveCount(0);
-  await expect(dialog.getByLabel('平台用量对账')).toContainText('缺少项目 0');
+  // All 72 new requests must be assigned without increasing the platform's missing-project count.
+  const audit = dialog.getByLabel('平台用量对账');
+  await expect(audit).toContainText('已归属 ' + (reconciliation.assigned + 72).toLocaleString('en-US') + '（');
+  await expect(audit).toContainText('缺少项目 ' + reconciliation.missing_project.toLocaleString('en-US') + '）');
   await table.getByRole('button',{name:'展开 superAgent',exact:true}).click();
   for (const [name,total] of [['平台','6,927,184'],['QQ','216,676'],['企微','156,498']]){
     await expect(table.getByRole('row').filter({has:page.getByRole('button',{name:'收起 '+name,exact:true})})).toContainText(total);
@@ -544,7 +551,11 @@ test('verified superAgent usage drills down by channel without double counting',
   await table.getByRole('button',{name:'展开 gpt-6-luna'}).click();
   await table.getByRole('button',{name:'展开 superAgent',exact:true}).click();
   await table.getByRole('button',{name:'展开 QQ 机器人 / Demo'}).click();
-  await expect(table.getByRole('rowheader').filter({hasText:'Codex'})).toHaveCount(1);
+  // A previous test may have renamed the native account. Compare its current display name.
+  const {environments} = await (await page.request.get('/api/codex/environments')).json();
+  const native = environments.find((engine:{id:string}) => engine.id === 'native');
+  expect(native?.name).toBeTruthy();
+  await expect(table.getByRole('rowheader', {name:native.name, exact:true})).toHaveCount(1);
   await page.setViewportSize({width:390,height:844});
   await page.reload();
   await open();

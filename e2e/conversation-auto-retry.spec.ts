@@ -34,7 +34,10 @@ test('capacity failures retry in the same agent and can be stopped',async({page}
  const fail=(id:string)=>{turn={id,status:'failed',items:[{type:'agentMessage',id:'earlier-question',phase:'final_answer',delivery:'async',questions:[{title:'需要确认哪个目录？',options:['A','B']}],text:'需要确认哪个目录？'}],completedAt:Date.now()/1000,error:{message:'Selected model is at capacity. Please try a different model.',codexErrorInfo:'serverOverloaded'}};state='idle';broadcast('turn/completed',{threadId:native,turn});};
  try{
   await page.goto('/');const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});await expect(chat.getByText('原任务的已完成进展。')).toBeVisible();await expect.poll(()=>wss.clients.size).toBeGreaterThan(0);
-  await expect.poll(()=>wss.clients.size).toBeGreaterThan(0);await page.waitForTimeout(150);fail('initial');
+  // A socket can be accepted before the conversation has attached its live observer.
+  await expect(chat.getByTitle('Event stream connected')).toBeAttached();
+  await expect.poll(async () => (await (await page.request.get('/api/sessions/' + session.id)).json()).session.status).toBe('running');
+  fail('initial');
   await expect(chat.getByRole('status').filter({hasText:'自动重试（1/3）'})).toBeVisible();await page.screenshot({path:testInfo.outputPath('retry-countdown.png')});
   await expect(chat.getByText('已自动恢复（1/3）')).toBeVisible({timeout:18000});expect(inputs).toHaveLength(1);expect(inputs[0].threadId).toBe(native);expect(inputs[0].input[0].text).toContain('避免重复执行');
   // A distinct manual turn gets its own budget. Cancelling prevents dispatch.

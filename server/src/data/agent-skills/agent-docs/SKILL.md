@@ -11,7 +11,7 @@ description: Use Agents tools for agents, Codex accounts, history and platform A
 
 按运行时工具声明传参。反馈直接用 `feedback`，归档和定时任务用 `platform_api.invoke_tool`。[按需调用](references/mcp.md#按需加载工具)。先查少量摘要，凭返回的 ID 取详情。查定时状态用 `runs` 加 `view: "summary"` 和 `limit`，跨页沿用原筛选条件。
 
-`platform_api.call` 的 JSON 示例含 `action`，改用 `call-api` 时移除该字段。替换示例值，为每次新写入按要求生成独立的 `request_id`。三项反馈可省略。结果未知时先核对原回执，重试沿用原 ID 和参数。参数错误按 `fields` 修正，权限拒绝核对授权范围。[回执与恢复](references/mcp.md#回执与恢复)
+`platform_api.call` 的 JSON 示例含 `action`，改用 `call-api` 时移除该字段。替换示例值，为每次新写入按要求生成独立的 `request_id`。三项反馈可省略。结果未知时先核对原回执，重试沿用原 ID 和参数。参数错误核对 `error` 和可用的 `fields`，权限拒绝核对授权范围。[回执与恢复](references/mcp.md#回执与恢复)
 
 ## 任务入口
 

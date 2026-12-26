@@ -4,17 +4,17 @@
 
 ## 查找和调用平台 API
 
-- `search-api "动作 对象"` 使用 `GET /apis?q=...`。可用 `--method GET` 等方法过滤，默认最多返回 5 条，`--limit` 可取 1 到 10。空结果时用更具体的对象名或接口路径词再查一次。
+- `search-api "动作 对象"` 使用 `GET /apis?q=...`。可用 `--method GET` 等方法过滤，默认最多返回 5 条，`--limit` 可取 1 到 10。明确只查看时可加 `--method GET`，否定写入的词不作为检索目标。空结果时用更具体的对象名或接口路径词再查一次。
 - `describe-api "METHOD /api/path"` 使用 `GET /apis?endpoint_id=...`，读取单个条目的契约。使用搜索结果中的 `endpoint_id`，例如 `GET /api/agent-docs/scheduled-tasks/:id/runs`。
 - 普通 JSON 接口返回 `transport: json` 和 `invoke: true`。优先用 MCP `platform_api.call`，也可用 `call-api`。文件、事件流以及敏感结果使用 [文件传输](files.md)，WebSocket 使用 [call-socket](socket.md)。
 - `tab` 对应 Skill 的专用命令，`public` 只需访问公开地址。`user` 需要用户在浏览器中操作。`internal` 是运行时上报或协议处理入口。
 - [Provider 协议、共享与授权](providers.md)包含 Grok 与 Gemini 订阅预览及本机代理边界。
 - 渠道与受管 agent 都用 `platform_api.search`、`describe`、`call`。查平台版本用 `GET /api/version-check`，可传 `channel` 为 stable、beta 或 canary。返回 `unavailable` 时无法确认最新版本。`GET /api/update-command` 只读命令文本。服务重启限管理员在网页操作，网络地址提示仅供设置页。
-- 参数错误按 HTTP 400 或工具 `status_code:400` 的 `fields` 修正。403 表示权限不足，404 表示当前身份找不到接口或资源，不据此推断其他人的资源是否存在。
+- 遇到 HTTP 400 或工具 `status_code:400` 先读 `error`。提供 `fields` 时按字段修正，部分业务接口只给错误文字。403 表示权限不足，404 表示当前身份找不到接口或资源，不据此推断其他人的资源是否存在。
 
 ### 用当前 agent 身份调用
 
-`call-api` 从标准输入接收 JSON 对象，不传 MCP 的 `action`。使用目录中的 `endpoint_id`，在 `path_params` 中填路径变量，查询值在 `query` 中用字符串表示，正文放在 `body`。读取返回 `data`。写入须提供独立的 `request_id`，超时先用 `operation` 查原回执，再核对目标。回执的 `responded` 表示接口已响应，按 `data` 的业务字段确认执行或排队状态。接口返回拒绝时从回执读取业务错误。以下命令读取项目详情。
+`call-api` 从标准输入接收 JSON 对象，不传 MCP 的 `action`。使用目录中的 `endpoint_id`，在 `path_params` 中填路径变量，查询值在 `query` 中用字符串表示，正文放在 `body`。读取返回 `data`。写入须提供独立的 `request_id`，超时先用 `operation` 查原回执，再核对目标。回执的 `responded` 表示接口已响应，按 `data` 的业务字段确认执行或排队状态。业务拒绝时读取 `result.status_code` 和 `result.error`，不能假定有 fields。以下命令读取项目详情。
 
 ```sh
 python3 scripts/platform_api.py call-api <<'JSON'
@@ -60,7 +60,7 @@ JSON
 
 把 `project_id` 和可选的 `status` 放在 `query`，两者同时传入时都参与筛选。项目不可访问时返回空列表。
 
-`POST /api/tasks` 在 `body` 传非空的 `project_id`、`title`，可选 `description` 和整数 `priority`。从返回的 `task.id` 取得待办 ID。更新时在 `PATCH /api/tasks/:id` 的 `path_params.id` 传该 ID，在 `body.status` 使用 `queued`、`running`、`completed` 或 `failed`。列表需要平台及项目读权限，创建和更新需要两层写权限。无项目归属的旧记录保持存储，不能在此接口读取或修改。
+`POST /api/tasks` 在 `body` 传非空的 `project_id`、`title`，可选 `description` 和整数 `priority`。通用调用确认 `result.status="responded"` 后取 `result.data.task.id`，直接 HTTP 响应取 `task.id`。更新时在 `PATCH /api/tasks/:id` 的 `path_params.id` 传该 ID，在 `body.status` 使用 `queued`、`running`、`completed` 或 `failed`。列表需要平台及项目读权限，创建和更新需要两层写权限。无项目归属的旧记录保持存储，不能在此接口读取或修改。
 
 MCP 用 `platform_api.call`，Python 备用用 `call-api` 接收同一份 JSON，去掉 `action`。每次新写入使用独立 `request_id`，结果待确认时用原 ID 核对。
 

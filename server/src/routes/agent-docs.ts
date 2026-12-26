@@ -44,7 +44,7 @@ import { listTabConversationMemory, readTabConversationMemory, tabMemoryLimits, 
 import { registerAgentKnowledgeRoutes } from './shared-knowledge.js';
 import { registerAgentDocsMcp } from './agent-docs-mcp.js';
 import { registerAgentFeedbackRoutes } from './agent-feedback.js';
-import { visibleScheduleProject, scheduledDirectoryOrder, scheduledPageDetails, scheduledSummary, taskForUser, taskResponse } from './scheduled-tasks.js';
+import { scheduleDirectoryScope, visibleScheduleProject, scheduledDirectoryOrder, scheduledPageDetails, scheduledSummary, taskForUser, taskResponse } from './scheduled-tasks.js';
 import type { Project } from './projects.js';
 import { archiveEntryNumber, archiveOffset, archivePageSize, archiveSearchConflict, archiveSearchFields, collaborationInputs, environmentId, inputErrorFields, LIMITS, memoryId, platformInvocation, positiveDecimal,
   scheduledRunsQuery, runDetailConflict, scheduledWrite, searchText, tabId, workspacePageFields } from './agent-docs-inputs.js';
@@ -862,11 +862,11 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const { project_id } = query.data;
       if (project_id && !visibleScheduleProject(scope.userId,project_id)) return reply.code(404).send({ error: '找不到项目' });
       if (!userHasPermission(scope.userId,'agent_api')) return reply.code(403).send({ error:'无权读取定时任务' });
+      const filter = scheduleDirectoryScope(scope.userId, project_id);
       const rows = getDb().prepare(`
-        SELECT id,name FROM scheduled_tasks WHERE user_id=? AND
-          ${project_id ? 'project_id=?' : '(project_id IS NULL OR project_id IN (SELECT value FROM json_each(?)))'}
+        SELECT id,name FROM scheduled_tasks WHERE ${filter.where}
         ORDER BY ${scheduledDirectoryOrder}
-      `).iterate(scope.userId,project_id ?? JSON.stringify([...userProjectIds(scope.userId)])) as Iterable<{id:string;name:string}>;
+      `).iterate(...filter.args) as Iterable<{id:string;name:string}>;
       const { page, next_offset } = directoryPage(rows,query.data);
       const tasks = scheduledPageDetails(scope.userId,page.map(task=>task.id));
       return { tasks, next_offset };

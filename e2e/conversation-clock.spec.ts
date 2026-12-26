@@ -19,7 +19,16 @@ test('progress uses the browser clock across reload, shows completion metadata a
   await page.route('**/api/settings',async route=>{const response=await route.fetch();const json=await response.json();if(route.request().method()==='GET')json.server_time=Date.parse(end);await route.fulfill({response,json});});
   await page.goto('/');const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true}),time=chat.getByLabel('进展完成时间').first();await expect(time).toHaveText('2026-11-03 15:00:15');await expect(time).toHaveAttribute('datetime',end);
   await page.reload();await expect(time).toHaveText('2026-11-03 15:00:15');await expect(time).toHaveAttribute('title',/browser time/);
-  await expect(chat.locator('summary .session-chat-progress-time')).toHaveText('Elapsed: 1m 45s');
+  // The busy segment advances on the monotonic clock even with Date fixed.
+  // Bound it by time since navigation. The completed entry below stays exact.
+  const elapsed = chat.locator('summary .session-chat-progress-time');
+  const duration = (Date.parse(end) - Date.parse(start)) / 1000;
+  await expect.poll(() => elapsed.evaluate((node, duration) => {
+    const match = /^Elapsed: (\d+)m (\d+)s$/.exec(node.textContent ?? '');
+    if (!match) return false;
+    const seconds = Number(match[1]) * 60 + Number(match[2]);
+    return seconds >= duration && seconds <= duration + Math.floor(performance.now() / 1000);
+  }, duration)).toBe(true);
   await expect(chat.locator('.session-chat-progress-entry .session-chat-message-duration')).toHaveText('Elapsed: 1m 45s');
   const message={id:'live-time',role:'assistant',phase:'commentary',turn_id:'turn',text:'正在输出的进展内容',streaming:true,timestamp:start,statistics:{complete:false,requests:1,tool_calls:2,tool_rounds:1,tokens:{total_tokens:500}}};
   push({type:'snapshot',messages:[message],busy:true,stage:'answering',turn_id:'turn'});const live=chat.locator('[data-chat-message-id="live-time"]');await expect(live).toContainText('正在输出');await expect(live.locator('time')).toHaveCount(0);await expect(live.locator('.session-chat-message-statistics')).toContainText('≥500');await chat.getByLabel('收起进展（2 条）').click();await expect(live).toBeHidden();
