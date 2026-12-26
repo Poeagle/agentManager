@@ -43,9 +43,18 @@ for (const shell of [false, true]) {
       await expect(dialog.getByRole('heading', { name: '我的' })).toHaveCount(0);
       await page.screenshot({ path: info.outputPath('mine.png'), animations: 'disabled' });
       const html = page.locator('html');
+      const tint = page.locator('meta[name="theme-color"]');
+      async function checkStatusSurface(hex: string, rgb: string) {
+        await expect(html).toHaveCSS('background-color', rgb, {timeout:1200});
+        await expect(page.locator('body')).toHaveCSS('background-color', rgb);
+        await expect(tint).toHaveAttribute('content', hex);
+      }
+      await expect(page.locator('meta[name="apple-mobile-web-app-status-bar-style"]'))
+        .toHaveAttribute('content', 'black-translucent', {timeout:1200});
       await themes.tap();
       await appearance.getByRole('button', { name: '深色' }).tap();
       await expect(html).toHaveAttribute('data-theme', 'midnight');
+      await checkStatusSurface('#121212', 'rgb(18, 18, 18)');
       await dialog.getByRole('button',{name:'返回管理分类'}).tap();
       const refresh = nav.getByRole('button', { name: '刷新应用', exact: true });
       await expect(refresh).toBeInViewport({ ratio: 1, timeout: 1500 });
@@ -59,17 +68,21 @@ for (const shell of [false, true]) {
       expect(page.url()).toBe(address);
       expect(await page.evaluate(() => (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming).type)).toBe('reload');
       await expect(html).toHaveAttribute('data-theme', 'midnight');
+      await checkStatusSurface('#121212', 'rgb(18, 18, 18)');
       await tabs.getByRole('button', { name: '我的', exact: true }).tap();
       await themes.tap();
       await expect(appearance.getByRole('button', { name: '深色' })).toHaveAttribute('aria-pressed', 'true');
       await page.screenshot({ path: info.outputPath('night.png'), animations: 'disabled' });
       await appearance.getByRole('button', { name: '浅色' }).tap();
       await expect(html).toHaveAttribute('data-theme', 'light');
+      await checkStatusSurface('#ffffff', 'rgb(255, 255, 255)');
       await appearance.getByRole('button', { name: '跟随系统' }).tap();
       await page.emulateMedia({ colorScheme: 'dark' });
       await expect(html).toHaveAttribute('data-theme', 'midnight');
+      await checkStatusSurface('#121212', 'rgb(18, 18, 18)');
       await page.emulateMedia({ colorScheme: 'light' });
       await expect(html).toHaveAttribute('data-theme', 'light');
+      await checkStatusSurface('#ffffff', 'rgb(255, 255, 255)');
       await dialog.getByRole('button',{name:'返回管理分类'}).tap();
       for (const name of ['我的账户', '外观']) {
         await nav.getByRole('button', { name, exact: true }).tap();

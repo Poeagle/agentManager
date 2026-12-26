@@ -32,5 +32,11 @@ export const THEME_IDS = THEMES.map((t) => t.id);
 /** Apply a theme by id (falls back to the default for unknown/empty values). */
 export function applyTheme(id: string | undefined | null): void {
   const theme = id && THEME_IDS.includes(id) ? id : DEFAULT_THEME;
-  document.documentElement.setAttribute('data-theme', theme);
+  const root = document.documentElement;
+  root.setAttribute('data-theme', theme);
+  const tint = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (tint) {
+    const background = getComputedStyle(root).getPropertyValue('--bg-primary').trim();
+    if (background) tint.content = background;
+  }
 }
