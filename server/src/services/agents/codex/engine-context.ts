@@ -92,12 +92,22 @@ export function engineForProvider(provider?:string):CodexEngine {
  if(provider===native.provider)return native;
  throw Error(`模型服务 ${provider} 尚未接入独立引擎；请配置 provider engine，原会话已保留`);
 }
+// Reuse the query plan, never a prior binding or its authorization.
+function bindingQuery(db:ReturnType<typeof getDb>){
+ return db.prepare<[string,string],{id:string}>("SELECT DISTINCT COALESCE(agent_environment_id,'native') AS id FROM sessions WHERE native_session_id=? OR codex_session_id=?");
+}
+const bindings=new WeakMap<ReturnType<typeof getDb>,ReturnType<typeof bindingQuery>>();
 export function boundCodexEnvironment(threadId:string) {
  let ids:string[]=[];
  // A persisted NULL environment is the platform's native Engine, as shown by
  // the session selector and enforced by access checks. Never let a stale
  // thread cache silently redirect that session into a different account.
- try {ids=(getDb().prepare("SELECT DISTINCT COALESCE(agent_environment_id,'native') AS id FROM sessions WHERE native_session_id=? OR codex_session_id=?").all(threadId,threadId) as Array<{id:string}>).map(row=>row.id);}catch{/* File-only callers have no application database. */}
+ try {
+  const db=getDb();
+  let query=bindings.get(db);
+  if(!query)bindings.set(db,query=bindingQuery(db));
+  ids=query.all(threadId,threadId).map(row=>row.id);
+ }catch{/* File-only callers have no application database. */}
  if(ids.length>1)throw Error('会话同时绑定多个 Codex 环境，已拒绝猜测账号');
  return ids[0] as string|undefined;
 }

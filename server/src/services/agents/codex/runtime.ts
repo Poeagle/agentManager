@@ -22,7 +22,7 @@ interface RuntimeCursor {
 const paths=new Map<string,string>();
 const MAX_READ = 4 * 1024 * 1024;
 const cursors = new Map<string, RuntimeCursor>();
-const inFlight = new Map<string, Promise<CodexRuntime>>();
+const inFlight = new Map<string,{work:Promise<CodexRuntime>;executionOnly:boolean}>();
 const freshCursor = (): RuntimeCursor => ({offset:0,inode:0,mtime:0,partial:Buffer.alloc(0),last:null,state:'unknown',activeTurns:new Set(),waitingCall:null});
 
 /** Skip engine discovery and reopening an idle rollout. Always recheck the
@@ -85,13 +85,19 @@ function applyRecord(cursor: RuntimeCursor, entry: any, sessionId: string): void
   // A commentary/final message or token accounting is not a turn completion signal.
 }
 
-export async function readCodexRuntime(sessionId: string | null | undefined): Promise<CodexRuntime> {
+export async function readCodexRuntime(sessionId: string | null | undefined, {executionOnly=false}={}): Promise<CodexRuntime> {
   const unavailable = (reason: string): CodexRuntime => projectCodexRuntime({source:'codex_rollout',session_id:sessionId || null,state:'unknown',last_activity_at:null,observed_at:new Date().toISOString(),reason});
   if (!sessionId) return unavailable('尚未绑定 Codex 原生会话');
   const filePath = await findCodexRollout(sessionId);
   if (!filePath) return unavailable('未找到绑定的 Codex 原生记录');
   const pending = inFlight.get(filePath);
-  if (pending) return pending;
+  if (pending) {
+    if(executionOnly || !pending.executionOnly)return pending.work;
+    // The status-only read did not populate the question index. Serialize
+    // updates to the cursor and let full callers share the subsequent read.
+    await pending.work;
+    return readCodexRuntime(sessionId);
+  }
   const work = (async () => {
     const file = await open(filePath,'r');
     try {
@@ -118,6 +124,10 @@ export async function readCodexRuntime(sessionId: string | null | undefined): Pr
         if (cursors.size >= 256 && !cursors.has(filePath)) cursors.delete(cursors.keys().next().value!);
         cursors.set(filePath,cursor);
       }
+      if(changed)cursor.questions=undefined;
+      if(executionOnly)return projectCodexRuntime({source:'codex_rollout',session_id:sessionId,state:cursor.state,
+        last_activity_at:cursor.last,observed_at:new Date().toISOString(),completed_turn_id:cursor.completedTurn,
+        reason:'依据 Codex 原生执行事件'});
       // Idle history is polled too. Reuse its metadata rather than reopening
       // the independent question index and churning its bounded LRU cache.
       const questions = !changed&&cursor.questions ? cursor.questions : await readPendingQuestions(filePath, sessionId);
@@ -126,7 +136,7 @@ export async function readCodexRuntime(sessionId: string | null | undefined): Pr
         reason:cursor.state==='ready' ? '原生会话已创建，尚未开始执行' : cursor.last ? '依据 Codex 原生执行事件；本轮结束不代表业务任务验收完成' : '原生记录尚无可识别的执行事件'});
     } finally {await file.close();}
   })().catch(()=>unavailable('Codex 原生记录暂时无法读取')).finally(()=>inFlight.delete(filePath));
-  inFlight.set(filePath,work);
+  inFlight.set(filePath,{work,executionOnly});
   return work;
 }
 

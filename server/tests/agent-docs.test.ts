@@ -4482,7 +4482,11 @@ it.each(['claude','codex'])('pages live work and discards earlier %s observation
   try {
     const client=await clients.connect('reading');
     const read=async (cursor?:string)=>(await client.callTool({name:'projects',arguments:{action:'running',project_id:'q',cursor}})).structuredContent!;
+    const sql=vi.spyOn(getDb(),'prepare');
     const first=await read();
+    const scans=sql.mock.calls.filter(([query])=>String(query).includes('SELECT s.*,p.path AS project_path FROM sessions s LEFT JOIN projects'));
+    sql.mockRestore();
+    expect(scans.length).toBeLessThanOrEqual(2);
     expect(first).toMatchObject({running_count:100,checked_count:100,next_cursor:expect.any(String)});
     expect(await read(String(first.next_cursor))).toMatchObject({running_count:1,next_cursor:null,projects:[{id:'q',agents:[{tab_id:'running-100'}]}]});
     revoke=true;

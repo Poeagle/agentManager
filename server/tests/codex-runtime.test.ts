@@ -25,6 +25,17 @@ beforeEach(()=>{
 afterEach(()=>{vi.restoreAllMocks();vi.unstubAllEnvs();rmSync(dir,{recursive:true,force:true});});
 
 describe('Codex native execution status',()=>{
+  it('checks execution only without indexing questions, including when the next full read needs fresh questions',async()=>{
+    const index=vi.spyOn(questionIndex,'readPendingQuestions');
+    writeFileSync(file,event('task_complete',1));
+    expect((await readCodexRuntime(id,{executionOnly:true})).state).toBe('idle');
+    expect(index).not.toHaveBeenCalled();
+    await readCodexRuntime(id);
+    expect(index).toHaveBeenCalledTimes(1);
+    appendFileSync(file,event('task_started',2));
+    await Promise.all([readCodexRuntime(id,{executionOnly:true}),readCodexRuntime(id)]);
+    expect(index).toHaveBeenCalledTimes(2);
+  });
   it('reuses pending-question metadata for unchanged native history and reads again only after append',async()=>{
     const read=vi.spyOn(questionIndex,'readPendingQuestions');
     writeFileSync(file,event('task_complete',1));await readCodexRuntime(id);await readCodexRuntime(id);await readCodexRuntime(id);

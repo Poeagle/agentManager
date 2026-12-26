@@ -100,7 +100,7 @@ export const codexAdapter: AgentAdapter = {
                 const unchanged=await unchangedCodexExecution(context.nativeId,sessionEnvironmentId(context.session));
                 if(unchanged)return unchanged;
             }
-            const runtime = context.nativeId?await inCodexThread(requireNative(context),()=>readCodexRuntime(context.nativeId)):await readCodexRuntime(null);
+            const runtime = context.nativeId?await inCodexThread(requireNative(context),()=>readCodexRuntime(context.nativeId,{executionOnly:context.executionOnly})):await readCodexRuntime(null);
             if (context.verifyProcess && context.session.id && runtime.source === 'codex_rollout' && ['running', 'waiting_for_input'].includes(runtime.state) && await (await import('../../session-manager.js')).getLiveWorkAgent(context.session.id) !== 'codex')
                 return { ...runtime, state: 'unknown', reason: '原生记录尚未结束，但未确认到对应 Codex 进程' };
             return runtime;

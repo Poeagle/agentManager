@@ -1184,8 +1184,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
           Array<{ id: string; cursor: number }>;
       const present = sessionPresenter(scope.userId);
       const page = rows.slice(0, pageSize);
-      // Do not reuse any decisions across a runtime read. A revocation in the last
-      // group must also remove observations from the first group before serialization.
+      // A late revocation must also remove observations from earlier groups.
       const includeLatest = req.query.include_latest === 'true';
       const width = running ? 8 : 6;
       const observe = async (target: Session) => {
@@ -1195,9 +1194,19 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         return {target,execution,progress};
       };
       const observations: Awaited<ReturnType<typeof observe>>[] = [];
+      // Batch the immutable portion of the page. A write on this connection
+      // or an external commit invalidates it before observing the next group.
+      // The final check below always reads current grants and bindings.
+      const version=getDb().prepare("SELECT total_changes() || '/' || data_version FROM pragma_data_version").pluck();
+      let stamp:unknown;
+      let before:ReturnType<typeof sessionToolAccessLookup>|undefined;
       for (let offset=0; offset<page.length; offset+=width) {
         const group = page.slice(offset,offset+width);
-        const before = sessionToolAccessLookup(group.map(row=>row.id));
+        const current=version.get();
+        if(!before||stamp!==current){
+          before=sessionToolAccessLookup(page.slice(offset).map(row=>row.id));
+          stamp=current;
+        }
         const targets = group.map(row =>
           accessibleOwnedTab(scope.userId,row.id,includeEnded,'read',before))
           .filter((tab): tab is Session => !!tab);
