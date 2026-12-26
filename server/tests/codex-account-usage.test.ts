@@ -349,15 +349,30 @@ it('retains the last snapshot on failure or invalid response and retries the ful
  respond([],{day:'wrong'});await collectAccountUsage('native');
  expect(cachedAccountUsage('native')).toMatchObject({initialized:true,partial:true,error:'采集失败，保留上次成功数据'});expect(cachedAccountUsage('native').rows[0].tokens.total_tokens).toBe(10);
 });
-it('samples quota every minute and scans history every five minutes without batch loops',async()=>{
- // All samples must belong to the same daily CSV, even when CI runs near UTC midnight.
+it('collects quota, scans and publishes once per minute, offset so completed samples can be allocated',async()=>{
  vi.useFakeTimers();vi.setSystemTime(new Date('2026-01-01T12:00:00Z'));
- respond([]);const quotaRequest=vi.fn(async(method:string)=>method==='account/read'?{account:{type:'chatgpt',email:'fixture@example.invalid'}}:{rateLimits:{secondary:{usedPercent:30,windowDurationMins:10080,resetsAt:Date.now()/1000+604800}}});vi.spyOn(stream,'withCodexConnection').mockImplementation(async callback=>callback(quotaRequest));startAccountUsage();startAccountUsage();await vi.advanceTimersByTimeAsync(1000);expect(localCommandInput).toHaveBeenCalledTimes(1);expect(quotaRequest.mock.calls.filter(([method])=>method==='account/rateLimits/read')).toHaveLength(1);
- await vi.advanceTimersByTimeAsync(60000);
- expect(quotaRequest.mock.calls.filter(([method])=>method==='account/rateLimits/read')).toHaveLength(2);
- await vi.advanceTimersByTimeAsync(239999);expect(localCommandInput).toHaveBeenCalledTimes(1);
- await vi.advanceTimersByTimeAsync(1);expect(localCommandInput).toHaveBeenCalledTimes(2);expect(JSON.parse(vi.mocked(localCommandInput).mock.calls[1][1]).mode).toBe('daily');expect(quotaRequest.mock.calls.filter(([method])=>method==='account/rateLimits/read')).toHaveLength(6);
- const {readUsageCsv}=await import('../src/services/agents/codex/usage-csv.js');expect(readUsageCsv('native')?.quota?.length).toBeGreaterThanOrEqual(5);
+ respond([]);
+ const quotaRequest=vi.fn(async(method:string)=>method==='account/read'?{account:{type:'chatgpt',email:'fixture@example.invalid'}}:{rateLimits:{secondary:{usedPercent:30,windowDurationMins:10080,resetsAt:Date.now()/1000+604800}}});
+ vi.spyOn(stream,'withCodexConnection').mockImplementation(async callback=>callback(quotaRequest));
+ const published=vi.fn(async()=>{});
+ const inventory=vi.fn(async()=>({}));
+ startAccountUsage(published,inventory);startAccountUsage();
+ await vi.advanceTimersByTimeAsync(1000);
+ expect(localCommandInput).not.toHaveBeenCalled();
+ expect(quotaRequest.mock.calls.filter(([method])=>method==='account/rateLimits/read')).toHaveLength(1);
+ await vi.advanceTimersByTimeAsync(4000);
+ expect(localCommandInput).toHaveBeenCalledTimes(1);
+ await vi.advanceTimersByTimeAsync(59999);
+ expect(localCommandInput).toHaveBeenCalledTimes(1);
+ await vi.advanceTimersByTimeAsync(1);
+ expect(localCommandInput).toHaveBeenCalledTimes(2);
+ expect(JSON.parse(vi.mocked(localCommandInput).mock.calls[1][1]).mode).toBe('daily');
+ await vi.advanceTimersByTimeAsync(240000);
+ expect(quotaRequest.mock.calls.filter(([method])=>method==='account/rateLimits/read')).toHaveLength(6);
+ expect(localCommandInput).toHaveBeenCalledTimes(6);
+ expect(published).toHaveBeenCalledTimes(6);
+ expect(inventory).toHaveBeenCalledTimes(2);
+ expect(readUsageCsv('native')?.quota).toHaveLength(6);
 });
 it('continues limited inventory pages without accelerating quota or account collection',async()=>{
  vi.useFakeTimers();
@@ -1022,4 +1037,50 @@ it('does not promote a fresh error to a carried error on a later page in the sam
  vi.advanceTimersByTime(60_000);
  await collectAccountUsage('native');
  expect(boundary()).toBe('2026-01-01T12:02:00.000Z');
+});
+
+it('sends compact inventory for cold files and preserves changed, removed, replaced and malformed receipts',async()=>{
+ const home=join(fixture.dir,'cold');
+ vi.stubEnv('CODEX_HOME',home);
+ const dir=join(home,'sessions');
+ await mkdir(dir,{recursive:true});
+ vi.mocked(localCommandInput).mockImplementation(runUsageScanner);
+ const day='2026-01-01';
+ const line=(id:number)=>JSON.stringify({type:'token_usage_record',timestamp:day+'T10:00:00Z',payload:{response_id:'cold-'+id,usage:tokens}})+'\n';
+ const path=(i:number)=>join(dir,i+'.jsonl');
+ for(let i=0;i<256;i++){
+  await writeFile(path(i),line(i)+(i===1?'{broken\n':''));
+  await utimes(path(i),1,1);
+ }
+ const collect=async()=>{
+  await collectAccountUsage('native');
+  const u=cachedAccountUsage('native');
+  expect(u.progress.issues).toEqual({parse:1});
+  return u;
+ };
+ const first=await collect();
+ const idle=await collect();
+ const fresh=()=>getDb().prepare("SELECT count(*) FROM codex_usage_file_checkpoints WHERE account='native'").pluck().get();
+ expect(idle.rows).toEqual(first.rows);
+ expect(idle.progress.bytes_read).toBe(0);
+ expect(idle.progress.carried_errors).toBe(1);
+ const calls=vi.mocked(localCommandInput);
+ const before=calls.mock.calls.length;
+ await appendFile(path(1),line(256));
+ await rm(path(2));await writeFile(path(3),line(257));await writeFile(path(300),line(258));
+ const changed=await collect();
+ expect(changed.rows[0].tokens.total_tokens).toBe(2590);
+ expect(fresh()).toBe(256);
+ expect((await collect()).rows).toEqual(changed.rows);
+ expect(calls.mock.calls.length-before).toBeLessThanOrEqual(4);
+ console.log('cold-256',idle.progress.transfer_bytes,changed.progress.transfer_bytes,idle.progress.elapsed_ms,changed.progress.elapsed_ms);
+ expect(idle.progress.transfer_bytes).toBeLessThan(20000);
+ // If another group changes between probes, retry once with exact cursors.
+ await appendFile(path(4),line(259));
+ const race=calls.mock.calls.length;
+ calls.mockResolvedValueOnce(JSON.stringify({changed_buckets:['aa']}))
+      .mockResolvedValueOnce(JSON.stringify({changed_buckets:['bb']}));
+ expect((await collect()).rows[0].tokens.total_tokens).toBe(2600);
+ expect(calls.mock.calls.length-race).toBe(3);
+ expect((await collect()).rows[0].tokens.total_tokens).toBe(2600);
 });

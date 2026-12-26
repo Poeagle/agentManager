@@ -4,12 +4,12 @@ import { refreshCodexLaunchCatalogs } from './controls.js';
 import { allCodexEnvironments } from './environments.js';
 import { runUsageJob, stopUsageJobs } from './usage-collection-jobs.js';
 
-const scanInterval = 300_000;
-const quotaInterval = 60_000;
+const maintenanceInterval = 300_000;
+const collectionInterval = 60_000;
 let controller: AbortController | undefined;
 let stopCollections: (() => Promise<void>) | undefined;
 
-function scheduleCollection(signal: AbortSignal, collect: () => Promise<void | boolean>, interval = scanInterval) {
+function scheduleCollection(signal: AbortSignal, collect: () => Promise<void | boolean>, interval = maintenanceInterval, firstDelay = 1_000) {
   let active: Promise<void> | undefined;
   const tick = () => {
     const started = Date.now();
@@ -20,7 +20,7 @@ function scheduleCollection(signal: AbortSignal, collect: () => Promise<void | b
       if (!signal.aborted) timer = setTimeout(tick, more ? 1_000 : Math.max(1_000, interval - (Date.now() - started))).unref();
     });
   };
-  let timer = setTimeout(tick, 1_000).unref();
+  let timer = setTimeout(tick, firstDelay).unref();
   return async () => {
     clearTimeout(timer);
     await active;
@@ -49,12 +49,14 @@ export function startAccountUsage(afterCollection?: (signal: AbortSignal) => Pro
     };
     await Promise.all([consume(), consume()]);
     if (changed && !signal.aborted) notifyAccountStatus();
-  }, quotaInterval);
+  }, collectionInterval);
   const stopCatalog = scheduleCollection(signal, () => refreshCodexLaunchCatalogs(signal));
   // Finish a bounded inventory pass between collection ticks. Waiting a full
   // interval per page leaves unopened children hours behind on large histories.
   const stopInventory = inventory && scheduleCollection(signal, async () =>
     Object.values(await inventory(signal)).some(sweep => sweep.limited));
+  // Leave four seconds for the independent quota query before opening
+  // the scan boundary. Slow quota reads do not block the usage worker.
   const stopUsage = scheduleCollection(signal, async () => {
     const environments = allCodexEnvironments();
     for (const { id, enabled } of environments) {
@@ -76,7 +78,7 @@ export function startAccountUsage(afterCollection?: (signal: AbortSignal) => Pro
       if (enabled) await runUsageJob({ kind: 'backfill', account: id }).catch(() => {});
     }
     if (!signal.aborted) await afterCollection?.(signal);
-  });
+  }, collectionInterval, 5_000);
   stopCollections = async () => {
     await Promise.all([stopQuota(), stopUsage(), stopInventory?.(), stopCatalog()]);
   };

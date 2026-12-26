@@ -1,3 +1,35 @@
+import {createHash} from 'node:crypto';
+
+type Cursor={length:number;modified:string;ctime?:string;eof:boolean;child_checked?:boolean;errors:number;issues?:Record<string,number>};
+
+// Hash disjoint groups of stable cursors. Include the complete stat tuple
+// used by the ordinary unchanged-file path. A mismatch requests the original
+// cursors for just that group, never an unverified offset or a guessed delta.
+export function scanCheckpoints(cursors:Record<string,Cursor>,expanded:string[]=[]){
+ const entries=Object.entries(cursors);
+ if(entries.length<64)return {checkpoints:cursors};
+ const cutoff=Date.now()-30*60_000;
+ const include=new Set(expanded);
+ const active:Record<string,Cursor>={},issues:Record<string,Pick<Cursor,'errors'|'issues'>>={};
+ const groups=new Map<string,string[]>();
+ for(const [id,c] of entries){
+  const bucket=id.slice(0,2);
+  if(!c.child_checked||!c.eof||!c.ctime||!Number.isSafeInteger(c.length)||
+      Number(c.modified)/1e6>=cutoff||include.has(bucket)){
+   active[id]=c;
+   continue;
+  }
+  if(c.errors)issues[id]={errors:c.errors,issues:c.issues};
+  const stamps=groups.get(bucket)??[];
+  stamps.push([id,c.length,c.modified,c.ctime].join(':'));
+  groups.set(bucket,stamps);
+ }
+ if(!groups.size)return {checkpoints:cursors};
+ const hashes=Object.fromEntries([...groups].map(([bucket,stamps])=>
+  [bucket,createHash('sha256').update(stamps.sort().join('\n')).digest('base64')]));
+ return {checkpoints:active,cold:{hashes,issues,expanded}};
+}
+
 export const USAGE_EVENT_LIMIT=500000;
 /** Run inside the selected account. Aggregate complete files before transport;
  * message bodies, tool output, credentials and byte cursors never leave it. */
@@ -55,7 +87,7 @@ for root in roots:
    history_files+=1;history_bytes+=st.st_size
    match=re.search(r'([0-9a-fA-F-]{36})\.jsonl$',name)
    if match:index.setdefault(match[1],[]).append((p,st.st_size))
-   modified=datetime.datetime.fromtimestamp(st.st_mtime,zone).date().isoformat()
+   if not incremental and not target and mode!='full':modified=datetime.datetime.fromtimestamp(st.st_mtime,zone).date().isoformat()
    if target and (not match or match[1].lower()!=target.lower()):continue
    if incremental or target or mode=='full' or mode=='catchup' and modified>=since or mode=='daily' and modified in days:
     paths.append((p,st))
@@ -112,6 +144,22 @@ def token_values(value):
  return tokens
 def fingerprint(value):
  return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(',',':')).encode()).digest()
+# Verify the entire inventory before producing any candidate. Newly created
+# files and deletions also change their group and force a cursor lookup.
+cold=o.get('cold') if incremental and paged and not o.get('replay') else None
+inventory_ids=[fingerprint([st.st_dev,st.st_ino]).hex() for _,st in paths]
+cold_ids=set()
+if cold:
+ cold_groups={}
+ for key,(_,st) in zip(inventory_ids,paths):
+  if key in saved or key[:2] in cold['expanded']:continue
+  cold_groups.setdefault(key[:2],[]).append(f'{key}:{st.st_size}:{st.st_mtime_ns}:{st.st_ctime_ns}')
+  cold_ids.add(key)
+ hashes={k:base64.b64encode(hashlib.sha256('\n'.join(sorted(v)).encode()).digest()).decode() for k,v in cold_groups.items()}
+ changed=[k for k in hashes.keys()|cold['hashes'].keys() if hashes.get(k)!=cold['hashes'].get(k)]
+ if changed:
+  print(json.dumps({'changed_buckets':changed}))
+  sys.exit(0)
 def emit(candidate,echo=None):
  global events_truncated,candidate_bytes,candidates_truncated,errors
  if candidate is None:return
@@ -193,8 +241,8 @@ def sampled(f,pos,length):
  cur=f.tell();f.seek(pos);buffer=f.read(length);f.seek(cur);return hashlib.sha256(buffer).hexdigest()
 def file_stamp(st):return (st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns)
 def verified_scope(st,session):return [str(st.st_ctime_ns),o.get('checkpoint_version'),o.get('baseline_at'),str(zone),origins.get(session) or {}]
-for path,st in paths:
- size=st.st_size;identity=fingerprint([st.st_dev,st.st_ino]).hex()
+for identity,(path,st) in zip(inventory_ids,paths):
+ size=st.st_size
  previous_file=saved.get(identity)
  # Pre-v8 checkpoints could retain a copied parent's ID instead of the filename's child.
  if previous_file and not previous_file.get('child_checked') and previous_file['settings'][8] and not path.name.lower().endswith(str(previous_file['settings'][8]).lower()+'.jsonl'):
@@ -202,6 +250,10 @@ for path,st in paths:
  child_start=None
  if incremental and (read>=budget or page_full()):
   incomplete=True;more=True;break
+ if identity in cold_ids:
+  files_complete+=1
+  if identity in cold['issues']:carry(cold['issues'][identity])
+  continue
  file_errors=errors;file_issues.clear()
  # Persist only receipt settings and counters. The source bytes, including
  # prompts and tool results, remain in the account that owns the history.
@@ -337,7 +389,8 @@ if incremental or o.get('save_checkpoints') or target_candidates:result['checkpo
 # Unchanged files intentionally have no replacement checkpoint. Report the
 # inventory separately so a targeted, interrupted or filtered run cannot prune it.
 if not target and incremental and not incomplete and (paged or not errors) and len(paths)==inventory==files_complete and inventory>0:
- result['inventory_ids']=[fingerprint([st.st_dev,st.st_ino]).hex() for _,st in paths]
+ # Only deletion requires returning the full list to prune obsolete cursors.
+ if not cold or not saved.keys()<=set(inventory_ids):result['inventory_ids']=inventory_ids
 if paged:
  result['carried_errors']=carried_errors;result['progress']['issues']=dict(issues)
  result.update({'more':more,'inventory_complete':not incomplete and len(paths)==inventory==files_complete,'candidates':candidates,'candidates_truncated':candidates_truncated})

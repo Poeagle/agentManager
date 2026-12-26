@@ -16,7 +16,7 @@ import {readUsageCsv,csvUsageBreakdown,csvHourlyEvents,type UsageCsvSnapshot} fr
 import {allCodexEnvironments,environmentConnection,getCodexEnvironment} from './environments.js';
 import {localHome} from './account-files.js';
 import {accountCommandInput,localCommandInput} from './account-transport.js';
-import {USAGE_EVENT_LIMIT,USAGE_SCAN} from './usage-scanner.js';
+import {USAGE_EVENT_LIMIT,USAGE_SCAN,scanCheckpoints} from './usage-scanner.js';
 import {resolveTargetUsage} from './usage-target.js';
 import {tokenFields} from '../../conversation-usage.js';
 import {usageRateVersion,creditRateDate,usdReferenceRateDate,estimateUsageCredits,estimateUsageBreakdown,estimateUsageUsd,estimateUsageUsdBreakdown} from './usage-credits.js';
@@ -271,7 +271,21 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
      result=resolved?{...result,...resolved}:await scan({known_events:knownEvents()});
     }
    }else if(incremental||replay){
-    result=await scan({candidate_page:true,checkpoints:replay?.checkpoints??checkpoints,replay:!!replay});
+    if(replay||!checkpoints||repairProjection){
+     result=await scan({candidate_page:true,checkpoints:replay?.checkpoints??checkpoints,replay:!!replay});
+    }else{
+     const page={candidate_page:true,replay:false};
+     result=await scan({...page,...scanCheckpoints(checkpoints)});
+     if(result.changed_buckets!==undefined){
+      const changed=result.changed_buckets;
+      if(!Array.isArray(changed)||!changed.length||changed.length>256||
+         !changed.every(key=>typeof key==='string'&&/^[a-f0-9]{2}$/.test(key)))throw Error('Invalid inventory digest');
+      result=await scan({...page,...scanCheckpoints(checkpoints,changed)});
+      // A second concurrent inventory change falls back to the exact,
+      // full checkpoint protocol. No probe has committed any usage.
+      if(result.changed_buckets!==undefined)result=await scan({...page,checkpoints});
+     }
+    }
     phase='检查回执';
     if(result.candidates!==undefined){
      if(!Array.isArray(result.candidates)||result.candidates_truncated||result.candidates.length>8192)throw Error('Invalid usage page');
