@@ -12,7 +12,7 @@ test('conversation controls share the project toolbar and rich content remains n
   expect((await page.request.post(authStatus.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
   const root=join(process.cwd(),'.test-data/e2e'),projectPath=join(root,'reading-project');mkdirSync(projectPath,{recursive:true});writeFileSync(join(projectPath,'README.md'),'# 本地文件已打开\n阅读工具测试。\n');
   mkdirSync(join(projectPath,'etc','security'),{recursive:true});
-  writeFileSync(join(projectPath,'etc','security','limits.conf'),'fixture');
+  writeFileSync(join(projectPath,'etc','security','limits.conf'),'fixture\n'.repeat(100));
   const {project}=await(await page.request.post('/api/projects',{data:{name:'Reading controls',path:projectPath}})).json();
   const {session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:projectPath,mode:'terminal'}})).json();
   const native='019ff001-9999-7999-8999-999999999999';const dir=join(root,'home/.codex/sessions');mkdirSync(dir,{recursive:true});const log=join(dir,`rollout-reading-${native}.jsonl`);
@@ -129,6 +129,7 @@ test('conversation controls share the project toolbar and rich content remains n
     await finger.detach();
     await expect.poll(async()=>(await header.boundingBox())!.x).toBe(0);
     await expect(last).toBeInViewport();
+    const beforeFile=await area.evaluate(el=>el.scrollTop);
     await fileLink.tap();
     const sheet=mobile.getByRole('dialog',{name:'文件预览 · OPS-example.xlsx'});
     await expect(sheet.getByRole('button',{name:'下载原文件'})).toBeInViewport();
@@ -138,7 +139,33 @@ test('conversation controls share the project toolbar and rich content remains n
       await expect(sheet.getByRole('cell',{name:'42',exact:true})).toBeVisible({timeout:12000});
     else await expect(sheet.getByRole('alert')).toContainText('LibreOffice');
     await mobile.screenshot({path:testInfo.outputPath('phone-document.png')});
-    await sheet.getByRole('button',{name:'关闭文件预览 · OPS-example.xlsx'}).tap();
+    // Match Safari's browser download path in the mobile Chromium context.
+    await mobile.evaluate(()=>Object.defineProperty(window,'showSaveFilePicker',{value:undefined,configurable:true}));
+    const downloadRequest=mobile.waitForEvent('download',{timeout:4000});
+    await sheet.getByRole('button',{name:'下载原文件'}).tap();
+    expect((await downloadRequest).suggestedFilename()).toBe('OPS-example.xlsx');
+    await expect(sheet).toBeVisible();
+    await mobile.touchscreen.tap(186,460);
+    await expect(sheet).toBeHidden({timeout:1500});
+    await expect.poll(()=>area.evaluate(el=>el.scrollTop)).toBeCloseTo(beforeFile,0);
+    await mobile.getByRole('link',{name:'etc/security/limits.conf',exact:true}).tap();
+    const source=mobile.getByRole('dialog',{name:'文件预览 · limits.conf'});
+    const codeLine=source.getByText('fixture',{exact:true});
+    await expect(codeLine.first()).toBeVisible({timeout:4000});
+    const drag=touchScreen(mobile);
+    try {
+      await drag.start([150,510]);
+      await drag.move([150,410]);
+      await drag.move([150,340]);
+      await drag.end();
+    } finally { await drag.detach(); }
+    await expect(source).toBeVisible();
+    const scroller=source.locator('.cm-scroller');
+    await expect.poll(()=>scroller.evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
+    await scroller.evaluate(el=>el.scrollTop=0);
+    await codeLine.first().tap({timeout:3500});
+    await expect(source).toBeHidden({timeout:1500});
+    await expect.poll(()=>area.evaluate(el=>el.scrollTop)).toBeCloseTo(beforeFile,0);
     await expect(sheet).toBeHidden();
     const article=mobile.getByRole('heading',{name:'第 2 部分',exact:true});
     await article.evaluate(el=>el.scrollIntoView({block:'center'}));

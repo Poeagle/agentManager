@@ -35,6 +35,10 @@ for (const shell of [false, true]) {
       await expect(nav).toBeVisible();
       const appearance = nav.getByRole('group', { name: '手机外观' });
       await expect(appearance).toBeVisible({ timeout: 1300 });
+      await expect.soft(dialog.getByRole('heading', { name: '我的' })).toHaveCount(0, { timeout: 400 });
+      await expect.soft(dialog.getByRole('button', { name: '关闭平台管理' })).toHaveCount(0, { timeout: 400 });
+      expect.soft((await appearance.boundingBox())!.y).toBeLessThan(24);
+      await page.screenshot({ path: info.outputPath('mine.png') });
       const html = page.locator('html');
       await appearance.getByRole('button', { name: '深色' }).tap();
       await expect(html).toHaveAttribute('data-theme', 'midnight');
@@ -87,7 +91,8 @@ for (const shell of [false, true]) {
         await page.setViewportSize({ width: 390, height: 844 });
         await dialog.getByRole('button', { name: '返回管理分类' }).tap();
       }
-      await dialog.getByRole('button', { name: '关闭平台管理' }).tap();
+      await expect(appearance).toBeVisible();
+      await tabs.getByRole('button', { name: 'Agent', exact: true }).tap();
       await expect(dialog).toBeHidden();
       await expect(tabs).toBeVisible();
     });

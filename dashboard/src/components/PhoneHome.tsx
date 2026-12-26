@@ -245,27 +245,24 @@ export function PhoneHome({
       {projectPicker?.(projectGroups.map(({ project }) => project))}
       <div className="phone-home" inert={!visible}>
         <div className="phone-main" hidden={page === 'mine'}>
-          <header>
-            <h1>{page === 'super' ? 'Super Agent' : 'Agent'}</h1>
-            <button onClick={search} aria-label="全局搜索">
-              <Search size={21} />
-            </button>
-          </header>
-          <label className="phone-filter">
-            <Search size={17} />
-            <input
-              type="search"
-              aria-label="筛选消息或项目"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={page === 'super' ? '搜索渠道和会话' : '搜索项目和 agent'}
-            />
-            {query && (
-              <button aria-label="清空筛选" onClick={() => setQuery('')}>
-                <X size={16} />
-              </button>
-            )}
-          </label>
+          <div className="phone-search-row">
+            <label className="phone-filter">
+              <Search size={17} />
+              <input
+                type="search"
+                aria-label="筛选消息或项目"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={page === 'super' ? '搜索渠道和会话' : '搜索项目和 agent'}
+              />
+              {query && (
+                <button aria-label="清空筛选" onClick={() => setQuery('')}>
+                  <X size={16} />
+                </button>
+              )}
+            </label>
+            <button type="button" onClick={search}>全局搜索</button>
+          </div>
           <ul hidden={page !== 'agents'} aria-label="我的项目" className="phone-directory">
             {shown.map(({ project, items }) => {
               const open = !!term || expanded.has(project.id);

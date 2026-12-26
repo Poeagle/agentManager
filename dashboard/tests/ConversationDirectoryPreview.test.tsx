@@ -1,5 +1,6 @@
 import {act,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {beforeAll,beforeEach,describe,expect,it,vi} from 'vitest';
+import * as phoneWorkspace from '../src/lib/phone-workspace';
 import {ConversationFilePreview} from '../src/components/ConversationFilePreview';
 import {api,ApiError,fetchJSON} from '../src/lib/api';
 import {startExportTransfer} from '../src/lib/export-transfer';
@@ -17,6 +18,32 @@ beforeEach(()=>{
  vi.mocked(api.files.list).mockImplementation(async path=>({path,files:path===file.path?[entry('nested','directory')]:path===file.path+'/nested'?[entry('README.md','file')]:[]}));
  vi.mocked(api.files.read).mockImplementation(async path=>({path,content:'# 目录中的说明',extension:'md',size:25}));
 });
+it('only dismisses a shared document on a plain phone tap, leaving controls and selections usable',async()=>{
+ const phone=vi.spyOn(phoneWorkspace,'useTouchPhone').mockReturnValue(true);
+ const onClose=vi.fn();
+ const load=async()=>new Response('# 共享附件正文');
+ const tap=(target:HTMLElement)=>{
+  fireEvent(target,Object.assign(new MouseEvent('pointerdown',{bubbles:true}),{pointerType:'touch',isPrimary:true}));
+  fireEvent.click(target);
+ };
+ const selection=window.getSelection()!;
+ try {
+  render(<ConversationFilePreview file={{...file,name:'report.md',load}} onClose={onClose}/>);
+  const heading=await screen.findByRole('heading',{name:'共享附件正文'});
+  selection.selectAllChildren(heading);
+  tap(heading);
+  selection.removeAllRanges();
+  tap(screen.getByRole('button',{name:'查看源码'}));
+  tap(screen.getByRole('button',{name:'返回预览'}));
+  expect(onClose).not.toHaveBeenCalled();
+  tap(screen.getByRole('heading',{name:'共享附件正文'}));
+  expect(onClose).toHaveBeenCalledTimes(1);
+ } finally {
+  selection.removeAllRanges();
+  phone.mockRestore();
+ }
+});
+
 describe('directory conversation previews',()=>{
  it('checks only the visible dock, stops late reads and hides files after access is revoked',async()=>{
   const path='/project/README.md';

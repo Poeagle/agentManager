@@ -37,6 +37,7 @@ export function PlatformCenter({ phoneAppearance, fromPhoneHome, currentUser, in
   const handset = useTouchPhone();
   const [detail,setDetail] = useState(initialSection !== 'account');
   const directory = handset && !detail;
+  const homeDirectory = directory && fromPhoneHome;
   const [selected, setSelected] = useState<PlatformSection>(initialSection);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [passwordSaved, setPasswordSaved] = useState(false);
@@ -74,7 +75,8 @@ export function PlatformCenter({ phoneAppearance, fromPhoneHome, currentUser, in
       // Nested confirmation dialogs handle their own keyboard interactions.
       if (dialogRef.current?.querySelector('.fixed.inset-0')) return;
       if (event.key === 'Escape' && !event.defaultPrevented) onClose();
-      if (event.key !== 'Tab') return;
+      // The phone directory shares navigation with the bottom tabs.
+      if (homeDirectory || event.key !== 'Tab') return;
       const controls = [...(dialogRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], [tabindex="0"]') ?? [])].filter((control) => control.offsetParent !== null && !control.closest('fieldset:disabled'));
       const first = controls[0];
       const last = controls.at(-1);
@@ -83,16 +85,18 @@ export function PlatformCenter({ phoneAppearance, fromPhoneHome, currentUser, in
     };
     window.addEventListener('keydown', onKey);
     return () => { window.removeEventListener('keydown', onKey); if (previousFocus?.isConnected) previousFocus.focus(); };
-  }, [onClose]);
+  }, [onClose, homeDirectory]);
   return (
     <div data-handset={handset} data-home={fromPhoneHome} className="manager-ui-host manager-overlay fixed inset-0 z-40 flex items-center justify-center p-3" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section ref={dialogRef} role="dialog" aria-modal="true" aria-label="平台管理" className="manager-ui manager-platform flex h-[calc(100dvh-24px)] w-full max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded border" style={{ background: 'var(--bg-primary)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}>
-        <header className="manager-platform-header flex shrink-0 items-center border-b" style={{ borderColor: 'var(--border)' }}>
-          {handset && detail && <button aria-label="返回管理分类" onClick={()=>setDetail(false)}><ChevronLeft size={22}/></button>}
-          {!handset && <LayoutGrid size={18} color="var(--text-primary)"/>}<h2 id="platform-center-title" className="font-semibold">{handset ? (directory ? '我的' : current.label) : '平台管理'}</h2>
-          {!handset && <><ChevronRight size={14} color="var(--text-muted)"/><span>{current.label}</span></>}
-          <button ref={closeButtonRef} aria-label="关闭平台管理" onClick={onClose} className="ml-auto rounded-md"><X size={17}/></button>
-        </header>
+      <section ref={dialogRef} role="dialog" aria-modal={!homeDirectory} aria-label="平台管理" className="manager-ui manager-platform flex h-[calc(100dvh-24px)] w-full max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded border" style={{ background: 'var(--bg-primary)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}>
+        {!homeDirectory && (
+          <header className="manager-platform-header flex shrink-0 items-center border-b" style={{ borderColor: 'var(--border)' }}>
+            {handset && detail && <button aria-label="返回管理分类" onClick={()=>setDetail(false)}><ChevronLeft size={22}/></button>}
+            {!handset && <LayoutGrid size={18} color="var(--text-primary)"/>}<h2 id="platform-center-title" className="font-semibold">{handset ? (directory ? '我的' : current.label) : '平台管理'}</h2>
+            {!handset && <><ChevronRight size={14} color="var(--text-muted)"/><span>{current.label}</span></>}
+            <button ref={closeButtonRef} aria-label="关闭平台管理" onClick={onClose} className="ml-auto rounded-md"><X size={17}/></button>
+          </header>
+        )}
         {query.isPending ? <div className="flex flex-1 items-center justify-center gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />正在加载权限…</div> : query.error ? <div role="alert" className="p-6 text-sm">权限加载失败：{query.error.message}<button onClick={() => { void query.refetch(); }} className="ml-3 underline">重试</button></div> : (
           <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
             <nav hidden={handset && detail} aria-label="平台管理分类" className="manager-navigation flex shrink-0 overflow-x-auto border-b sm:flex-col sm:overflow-y-auto sm:border-r sm:border-b-0" style={{ borderColor: 'var(--border)', background: 'var(--bg-primary)' }}>
