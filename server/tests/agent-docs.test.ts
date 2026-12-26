@@ -2670,6 +2670,13 @@ it('reports native agent execution and lifecycle consistently even without excer
   for (const expected of states) {
     expect((await app.inject({url:base + '/tabs/' + expected.tab_id,headers})).json()).toMatchObject(expected);
   }
+  const running=()=>app.inject({url:base+'/tabs?view=running&project_id=p',headers});
+  expect((await running()).json()).toEqual({projects:[],running_count:0,unknown_count:1,checked_count:3,next_cursor:null});
+  readCodex.mockResolvedValue({state:'running',source:'fixture',session_id:native,observed_at:sampleAt,last_activity_at:null,reason:''});
+  const result=(await running()).json();
+  expect(result).toMatchObject({projects:[{id:'p',agents:[{tab_id:'dev-two',state_observed_at:sampleAt}]}],running_count:1,unknown_count:1});
+  expect(JSON.stringify(result)).not.toMatch(/agent_messages|cleanup_review|different-owner/);
+  expect((await app.inject({url:base+'/tabs?view=running&include_latest=true',headers})).statusCode).toBe(400);
   expect(readClaude).toHaveBeenCalledWith(expect.objectContaining({verifyProcess:true}));
   expect(readCodex).toHaveBeenCalledWith(expect.objectContaining({verifyProcess:true}));
   expect((await app.inject({url:base + '/tabs/different-owner',headers})).statusCode).toBe(404);

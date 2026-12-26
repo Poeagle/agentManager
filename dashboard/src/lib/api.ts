@@ -717,19 +717,19 @@ export const api = {
         body: JSON.stringify({ path }),
       }),
     rename: (path: string, newName: string, projectId?: string) =>
-      fetchJSON<{ ok: boolean; path: string }>(fileEndpoint('/files/rename', projectId), {
+      fetchJSON<{ ok: boolean; path: string }>(fileEndpoint('/files/move', projectId), {
         method: 'POST',
-        body: JSON.stringify({ path, newName }),
+        body: JSON.stringify({ src:path, new_name:newName }),
       }),
     move: (src: string, destDir: string, projectId?: string) =>
       fetchJSON<{ ok: boolean; path: string }>(fileEndpoint('/files/move', projectId), {
         method: 'POST',
-        body: JSON.stringify({ src, destDir }),
+        body: JSON.stringify({ src, dest_dir:destDir }),
       }),
     copy: (src: string, destDir: string, projectId?: string) =>
       fetchJSON<{ ok: boolean; path: string }>(fileEndpoint('/files/copy', projectId), {
         method: 'POST',
-        body: JSON.stringify({ src, destDir }),
+        body: JSON.stringify({ src, dest_dir:destDir }),
       }),
   },
   git: {
@@ -753,15 +753,9 @@ export const api = {
       if (fullFile) qs.set('fullFile', 'true');
       return fetchJSON<{ files: CommitFile[]; diff: string }>(`/git/show?${qs}`);
     },
-    stage: (path: string, files: string[]) =>
-      fetchJSON<{ ok: boolean }>('/git/stage', {
-        method: 'POST',
-        body: JSON.stringify({ path, files }),
-      }),
-    unstage: (path: string, files: string[]) =>
-      fetchJSON<{ ok: boolean }>('/git/unstage', {
-        method: 'POST',
-        body: JSON.stringify({ path, files }),
+    setStaged: (path: string, files: string[], staged:boolean) =>
+      fetchJSON<{ok:boolean;staged:boolean}>('/git/index', {
+        method:'PUT', body:JSON.stringify({path,files,staged}),
       }),
     commit: (path: string, message: string) =>
       fetchJSON<{ ok: boolean; output: string }>('/git/commit', {
@@ -856,8 +850,9 @@ export const api = {
       }),
     statusline: {
       get: () => fetchJSON<{ installed: boolean }>('/settings/statusline'),
-      install: () => fetchJSON<{ ok: boolean; scriptPath: string }>('/settings/statusline/install', { method: 'POST' }),
-      uninstall: () => fetchJSON<{ ok: boolean; removed: string[] }>('/settings/statusline/uninstall', { method: 'POST' }),
+      setInstalled: (installed:boolean) => fetchJSON<{ok:boolean;installed:boolean}>('/settings/statusline', {
+        method:'PUT',body:JSON.stringify({installed}),
+      }),
     },
   },
   agentManagement: {

@@ -1005,7 +1005,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       }
 
       // Operation presets are closed: pause cannot resume or silently edit another field.
-      const preset = 'call' in endpoint ? endpoint.call?.body : undefined;
+      const preset = endpoint.call?.body;
       if (preset && input.body !== undefined)
         return reply.code(400).send({error:'该操作已固定请求正文，请省略 body',fields:['body']});
       if (preset) paramsInput.body = preset;
@@ -1077,7 +1077,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     scoped.get('/capabilities', async req => {
       const scope = readActor(req);
       const user = findUserById(scope.userId);
-      const operations = ['list-tabs', 'read-tab', 'tab-controls', 'tab-environments', 'inbox', 'read-message', 'execution-options', 'operation', 'read-batch', 'search-api', 'describe-api', 'call-api', 'call-batch', 'call-transport', 'call-socket', 'channel-notices', 'read-tab-memory', 'find-knowledge', 'read-knowledge', 'dream', 'list-feedback', 'read-feedback', 'list-projects', 'read-project', 'list-scheduled-tasks', 'read-scheduled-task', 'scheduled-task-runs'];
+      const operations = ['list-tabs', 'read-tab', 'tab-controls', 'tab-environments', 'inbox', 'read-message', 'execution-options', 'operation', 'read-batch', 'search-api', 'describe-api', 'call-api', 'call-batch', 'call-transport', 'call-socket', 'channel-notices', 'read-tab-memory', 'find-knowledge', 'read-knowledge', 'dream', 'list-feedback', 'read-feedback', 'list-projects', 'running-projects', 'read-project', 'list-scheduled-tasks', 'read-scheduled-task', 'scheduled-task-runs'];
       if (agentDocsAllowed(scope.source, 'write')) operations.push('create-tab', 'update-tab-controls', 'switch-tab-environment', 'send-message', 'delete-tab', 'stop-child-turn', 'open-batch', 'seal-batch', 'continue-channel-notice', 'write-knowledge', 'write-scheduled-task', 'record-feedback', 'delete-feedback');
       else if (agentDocsAllowed(scope.source,'collaborate')) operations.push('create-tab','send-message','open-batch','seal-batch');
       if (agentDocsAllowed(scope.source,'collaborate') && channelConversationForSession(scope.source.id)?.channel_id)
@@ -1122,10 +1122,14 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       return result;
     });
 
-    scoped.get<{ Querystring: { cursor?: string; include_ended?: string; include_latest?: string; children?: string; project_id?: string; project_name?: string } }>('/tabs', async (req, reply) => {
+    scoped.get<{ Querystring: { view?: string; cursor?: string; include_ended?: string; include_latest?: string; children?: string; project_id?: string; project_name?: string } }>('/tabs', async (req, reply) => {
       const scope = readActor(req);
       const cursor = Number(req.query.cursor || 0);
       if (!Number.isSafeInteger(cursor) || cursor < 0) return reply.code(400).send({ error: '分页游标无效', fields: ['cursor'] });
+      const running = req.query.view === 'running';
+      if (req.query.view !== undefined && (!running || Object.keys(req.query).some(k=>!['view','cursor','project_id'].includes(k))))
+        return reply.code(400).send({error:'运行概览只接受 project_id 和 cursor',fields:['view']});
+      const pageSize = running ? 100 : LIMITS.page_size;
       const parent = req.query.children === 'true' ? scope.source?.id : null;
       let requestedProject = req.query.project_id;
       if (requestedProject !== undefined && !tabId.safeParse(requestedProject).success) return reply.code(400).send({ error: '项目标识无效' });
@@ -1148,12 +1152,40 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
           ${includeEnded ? '' : 'AND s.status IN (SELECT value FROM json_each(?))'}
         ${parent ? 'AND s.parent_session_id=?' : ''} ORDER BY s.rowid LIMIT ?`)
         .all(scope.userId,scope.userId, JSON.stringify(allowedProjects), cursor,
-          ...(includeEnded ? [] : [JSON.stringify(agentDocsLiveStates)]), ...(parent ? [parent] : []), LIMITS.page_size + 1) as
+          ...(includeEnded ? [] : [JSON.stringify(agentDocsLiveStates)]), ...(parent ? [parent] : []), pageSize + 1) as
           Array<{ id: string; cursor: number; project_id: string; project_name: string }>;
       const present = sessionPresenter(scope.userId);
+      const page = rows.slice(0, pageSize);
+      const next_cursor = rows.length > pageSize ? String(page[pageSize - 1].cursor) : null;
+      if (running) {
+        // Only runtime observations are needed. Do not load conversations, controls or cleanup reviews.
+        const projects = new Map<string, {id:string;name:string;agents:Json[]}>();
+        let checked_count=0, unknown_count=0, running_count=0;
+        for (let offset=0; offset<page.length; offset+=8) {
+          const observations = await Promise.all(page.slice(offset,offset+8).map(async row=>{
+            const tab = accessibleOwnedTab(scope.userId,row.id);
+            return tab && {tab,execution:await readSessionExecutionState(tab)};
+          }));
+          for (const observation of observations) {
+            if (!observation) continue;
+            const {tab,execution}=observation;
+            const current=accessibleOwnedTab(scope.userId,tab.id);
+            if (!current?.project_id || !sameTabBinding(tab,current)) continue;
+            checked_count++;
+            if (current.status!==tab.status || execution.state==='unknown') {unknown_count++;continue;}
+            if (execution.state!=='running') continue;
+            const label=present(current);
+            const id=current.project_id;
+            const group=projects.get(id) ?? {id,name:label.project_name,agents:[]};
+            group.agents.push({tab_id:tab.id,name:label.tab_name,...execution});
+            projects.set(id,group);
+            running_count++;
+          }
+        }
+        return {projects:[...projects.values()],running_count,checked_count,unknown_count,next_cursor};
+      }
       const mayDelete = !!scope.source && agentDocsAllowed(scope.source, 'write');
       const channelScope = scope.source && channelConversationForSession(scope.source.id) ? scope : undefined;
-      const page = rows.slice(0, LIMITS.page_size);
       const reviews = new Map(parent && scope.source ? childCleanupCandidates(scope, {onlyIds: page.map(row => row.id)})
         .map(child => [child.tab_id, child.cleanup_review]) : []);
       const includeLatest = req.query.include_latest === 'true';
@@ -1190,7 +1222,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         }));
         tabs.push(...batch.filter(tab => tab !== null));
       }
-      return { tabs, next_cursor: rows.length > LIMITS.page_size ? String(rows[LIMITS.page_size - 1].cursor) : null };
+      return { tabs, next_cursor };
     });
 
     scoped.get<{ Params: { id: string } }>('/tabs/:id', async (req, reply) => {

@@ -74,7 +74,7 @@ test('Resume shows failure, immediate retry feedback, and progress until termina
 
   // Simulate a native CLI's delayed restore without launching Claude/Codex or
   // touching the user's real sessions. The full UI and xterm handshake run.
-  const {agents}=await(await page.request.get('/api/agent/providers')).json();
+  const {agents}=await(await page.request.get('/api/agent/capabilities?view=agents')).json();
   let row = { ...session, status: 'cancelled', stop_reason: 'memory_pressure' as string | null, cli_type: 'codex', agent_id:'codex',native_session_id:'test-conversation',agent:agents.find((agent:{id:string})=>agent.id==='codex'),codex_session_id: 'test-conversation',claude_session_id:null };
   row.agent_runtime = { session_id: 'test-conversation', state: 'idle', observed_at: new Date().toISOString() };
   let requests = 0;
@@ -189,7 +189,7 @@ test('Opening a recoverable ended Codex tab retries a temporary outage and recon
   const {session}=await(await page.request.post('/api/sessions',{data:{
     project_path:projectPath,project_id:project.id,mode:'terminal',
   }})).json();
-  const {agents}=await(await page.request.get('/api/agent/providers')).json();
+  const {agents}=await(await page.request.get('/api/agent/capabilities?view=agents')).json();
   const agent=agents.find((item:{id:string})=>item.id==='codex');
   const native='019ff001-3434-7434-8434-343434343434';
   const ended={...session,status:'completed',agent_id:'codex',cli_type:'codex',agent,can_recover_on_open:true,

@@ -19,7 +19,7 @@ export function StatuslinePromptModal({ onClose }: StatuslinePromptModalProps) {
 
   const installMutation = useMutation({
     mutationFn: async () => {
-      await api.settings.statusline.install();
+      await api.settings.statusline.setInstalled(true);
       await dismiss();
     },
     onSuccess: () => {

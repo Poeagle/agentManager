@@ -30,7 +30,7 @@ def parse_args():
     discover.add_argument("resource", nargs="?")
     discover.add_argument("operation", nargs="?")
     discover.add_argument("--offset", type=int)
-    discover.add_argument("--limit", type=int, choices=range(1, 11), default=5)
+    discover.add_argument("--limit", type=int, choices=range(1, 11))
     discover.add_argument("--method", type=str.upper, choices=["GET", "POST", "PUT", "PATCH", "DELETE", "WS"])
     search = commands.add_parser("search-api", help="Find APIs by keyword (defaults to GET)")
     search.add_argument("query")
@@ -45,6 +45,9 @@ def parse_args():
         listing.add_argument("--offset", type=int)
         if command == "list-scheduled-tasks":
             listing.add_argument("--project-id")
+    running = commands.add_parser("running-projects", help="Check running agents across all accessible projects")
+    running.add_argument("--project-id")
+    running.add_argument("--cursor")
     project = commands.add_parser("read-project")
     project.add_argument("project_id")
     for command in ("read-scheduled-task", "scheduled-task-runs"):
@@ -237,6 +240,9 @@ def make_request(args):
         route = "/projects" if command == "list-projects" else "/scheduled-tasks"
         query = {key: value for key, value in {"q": args.query, "limit": args.limit, "offset": args.offset,
                  "project_id": getattr(args, "project_id", None)}.items() if value is not None}
+    elif command == "running-projects":
+        route = "/tabs"
+        query = {"view": "running", **{key: getattr(args, key) for key in ("project_id", "cursor") if getattr(args, key) is not None}}
     elif command == "read-project":
         if not args.project_id or args.project_id in (".", ".."):
             raise ValueError("需要有效的 project_id")
@@ -393,8 +399,8 @@ def make_request(args):
                 raise ValueError("请求正文必须包含 calls 数组")
             return "/invoke-batch", "", body
         if command == "call-api":
-            if not isinstance(value, dict) or not isinstance(value.get("endpoint_id"), str):
-                raise ValueError("请求正文必须包含 endpoint_id")
+            if not isinstance(value, dict) or not ("endpoint_id" in value or {"resource", "operation"} <= value.keys()):
+                raise ValueError("需要 resource 和 operation 或 endpoint_id")
             return "/invoke", "", body
         if command == "record-feedback":
             if not isinstance(value, dict):
@@ -561,7 +567,7 @@ def report_unconfirmed(command, body):
         message = "续接结果待确认。请用 channel-notices 核对原消息和通知路由。"
     elif command == "call-batch":
         message = "批量结果待确认。请逐项核对原请求的回执或目标状态。"
-    elif command == "call-api" and re.match(r"^GET\s", json.loads(body)["endpoint_id"].lstrip(), re.IGNORECASE):
+    elif command == "call-api" and "request_id" not in json.loads(body):
         message = "平台读取未完成，请重试读取。"
     elif command == "call-api" and os.environ.get("AGENT_MANAGER_COLLABORATION_SESSION", "").startswith("sp1."):
         request_id = json.loads(body).get("request_id", "")

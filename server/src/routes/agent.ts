@@ -226,7 +226,8 @@ export function getAgentApiContract() {
         category: 'Authentication',
         method: 'GET',
         path: '/api/agent/capabilities', resource: 'api', operations: ['contract'],
-        description: 'Return this current, versioned Agent API contract. The dashboard guide and Copy All output render this response.',
+        description: 'Read the current contract or list registered agents with view=agents.',
+        request:{view:{type:'agents',required:false,description:'Return only registered agent descriptors.'}},
         response: { contract: 'The JSON object represented by this response.' },
       },
       {
@@ -1029,10 +1030,10 @@ export function getAgentApiContract() {
           task:{type:'object',required:false,description:programApiHelp + programTimeoutHelp + ' ' + scheduleValueHelp + ' Create requires name, prompt or program (see POST /api/scheduled-tasks), schedule_kind, schedule_value and timezone. Update supplies changed fields and replaces program in full when provided. For Channels programs use project_id:null and program.execution_project_id. On create, supplying only task.project_id with a program in Channels also selects that execution project.'}},
         response:{request_id:'Use the same ID for retries and operation lookup',state:'pending or settled',result:'Save or run receipt. For a manual run pass result.run.id as run_id. Check status for queued, skipped, failed, stopped or unknown outcomes.'},
         errors:{400:'Invalid request or agent target',403:'Agent is read-only',404:'Unknown or inaccessible task or project',409:'Request ID reused with different arguments'}},
-      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs', resource: 'agent', operations: ['list'],keywords:['列出协作 agent', '查找直属子 agent', '查找子 Agent', '跨项目查找 agent', '项目概览', '汇总项目 agent 状态与近期结果', '哪些 agent 正在执行', 'Agent live execution state'],
+      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs', resource: 'agent', operations: ['list'],keywords:['列出协作 agent', '查找直属子 agent', '查找子 Agent', '跨项目查找 agent', '项目概览', '汇总项目 agent 状态与近期结果', '哪些 agent 正在执行', 'Agent live execution state','目前有哪些项目在跑','运行中的项目'],
         description:'List owned or directly shared agents in accessible projects, with verified execution state for each agent. Set include_latest=true and project_name or project_id for a project overview with bounded recent progress in one request. Use children=true for direct children with cleanup_review evidence.',
-        request:{project_id:{type:'string',required:false},project_name:{type:'string',required:false,description:'Exact accessible project name, alternative to project_id'},include_latest:{type:'boolean',required:false,default:false},include_ended:{type:'boolean',required:false,default:false},children:{type:'boolean',required:false,default:false},cursor:{type:'string',required:false}},
-        response:{tabs:'Agent identity, execution state, state_source, state_observed_at, session_status (lifecycle) and permissions. state=unknown means execution could not be confirmed. include_latest adds availability and recent user, agent and earlier final excerpts.',next_cursor:'Next page cursor or null'},
+        request:{view:{type:'running',required:false,description:'Use projects.running for live agents across accessible projects. Only project_id and cursor may accompany this view.'},project_id:{type:'string',required:false},project_name:{type:'string',required:false,description:'Exact accessible project name, alternative to project_id'},include_latest:{type:'boolean',required:false,default:false},include_ended:{type:'boolean',required:false,default:false},children:{type:'boolean',required:false,default:false},cursor:{type:'string',required:false}},
+        response:{projects:'Running view groups confirmed working agents by project. Page counts: checked_count, running_count and unknown_count. Always follow next_cursor.',tabs:'Agent identity, execution state, state_source, state_observed_at, session_status (lifecycle) and permissions. state=unknown means execution could not be confirmed. include_latest adds availability and recent user, agent and earlier final excerpts.',next_cursor:'Next page cursor or null'},
         errors:{400:'Invalid filter',404:'Named project is inaccessible',409:'Accessible project name is ambiguous'}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/channel-notices', resource: 'channel_notice', operations: ['list'],keywords:['QQ 当前消息','企微追问','查询近期已送达通知'],
         description:'Use agents.channel_notices for the current QQ or WeCom message or coordination event ID and relevant delivered WeCom notices. The source agent and current inbound message must match the same authorized chat and native thread.',
@@ -1136,10 +1137,6 @@ export function getAgentApiContract() {
         },
         response: { usage: 'Rows retain cwd. Group rows with optional super_agent {id, name} under the virtual project superAgent, then by stable agent id across current and legacy paths. Other rows group by cwd. Usage rows and coverage, summary.total_tokens, total_rows, version and next_offset. Continue with version and offset. report_generated_at identifies a completed snapshot. An initial report can return report_pending=true and empty rows.' },
         errors: { 400:'Invalid range or page',409:'Restart pagination',403: 'Administrator or Agent API read permission required', 404: 'Unknown or inaccessible group' },
-      },
-      {
-        category:'Agents',method:'GET',path:'/api/agent/providers', resource: 'agent', operations: ['providers'],
-        description:'List registered agents with host type, presentation and supported feature capabilities.',
       },
       {
         category:'Agents',method:'GET',path:'/api/agent-quota/:agent', resource: 'agent', operations: ['quota'],
@@ -1320,8 +1317,11 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     }
   });
   registerDiagramRoutes(app);
-  app.get('/agent/capabilities', async () => ({...getAgentApiContract(),agents:agentDescriptors()}));
-  app.get('/agent/providers',async()=>({agents:agentDescriptors()}));
+  app.get<{Querystring:{view?:string}}>('/agent/capabilities',async(req,reply)=>{
+    if (req.query.view==='agents') return {agents:agentDescriptors()};
+    if (req.query.view!==undefined) return reply.code(400).send({error:'Unknown view',fields:['view']});
+    return {...getAgentApiContract(),agents:agentDescriptors()};
+  });
   app.get('/agent-management',async(req,reply)=>{
     if(!requirePermission(req,reply,'settings','read'))return;
     const agents=agentDescriptors();

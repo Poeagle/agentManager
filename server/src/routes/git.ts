@@ -52,11 +52,11 @@ export const gitRoutes: FastifyPluginAsync = async (app) => {
     if(!requirePermission(req,reply,'agent_api',req.method==='GET'?'read':'write'))return;
     const query = (req.query || {}) as Record<string, unknown>;
     const body = (req.body || {}) as Record<string, unknown>;
-    const path = typeof query.path === 'string' ? query.path : typeof body.path === 'string' ? body.path : null;
-    if (path && !userOwnsFilesystemPath(req.user!.id, path,req.method==='GET'?'read':'write')) {
+    const paths = [query.path,body.path].filter((value):value is string=>typeof value==='string' && !!value);
+    if (paths.some(path=>!userOwnsFilesystemPath(req.user!.id,path,req.method==='GET'?'read':'write'))) {
       return reply.status(403).send({ error: 'Project not assigned to this user' });
     }
-    if (!path && req.url.startsWith('/git/gh-accounts') && !isAdmin(req.user!.id)) {
+    if (!paths.length && req.url.startsWith('/git/gh-accounts') && !isAdmin(req.user!.id)) {
       return reply.status(403).send({ error: 'Admin only' });
     }
   });
@@ -195,33 +195,18 @@ export const gitRoutes: FastifyPluginAsync = async (app) => {
     }
   );
 
-  // POST /git/stage — stage file(s)
-  app.post<{ Body: { path: string; files: string[] } }>('/git/stage', async (req, reply) => {
-    const { path, files } = req.body || {};
-    if (!path) return reply.status(400).send({ error: 'path is required' });
-    if (!files?.length) return reply.status(400).send({ error: 'files array is required' });
-    if (!(await isGitRepo(path))) return reply.status(400).send({ error: 'Not a git repository' });
-
+  app.put<{Body:{path:string;files:string[];staged:boolean}}>('/git/index', async (req,reply)=>{
+    const {path,files,staged}=req.body ?? {};
+    if (typeof path!=='string' || !path || typeof staged!=='boolean' || !Array.isArray(files)
+      || !files.length || files.some(file=>typeof file!=='string'||!file)
+      || Object.keys(req.body).some(key=>!['path','files','staged'].includes(key)))
+      return reply.code(400).send({error:'Expected path, files and a boolean staged'});
+    if (!(await isGitRepo(path))) return reply.code(400).send({error:'Not a git repository'});
     try {
-      await git(path, ['add', '--', ...files]);
-      return { ok: true };
-    } catch (err: any) {
-      return reply.status(500).send({ error: err.message });
-    }
-  });
-
-  // POST /git/unstage — unstage file(s)
-  app.post<{ Body: { path: string; files: string[] } }>('/git/unstage', async (req, reply) => {
-    const { path, files } = req.body || {};
-    if (!path) return reply.status(400).send({ error: 'path is required' });
-    if (!files?.length) return reply.status(400).send({ error: 'files array is required' });
-    if (!(await isGitRepo(path))) return reply.status(400).send({ error: 'Not a git repository' });
-
-    try {
-      await git(path, ['restore', '--staged', '--', ...files]);
-      return { ok: true };
-    } catch (err: any) {
-      return reply.status(500).send({ error: err.message });
+      await git(path, ['--literal-pathspecs', ...(staged ? ['add'] : ['restore','--staged']), '--', ...files]);
+      return {ok:true,staged};
+    } catch (error:any) {
+      return reply.code(500).send({error:error.message});
     }
   });
 

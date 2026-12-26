@@ -119,13 +119,18 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
     if(!requirePermission(req,reply,'agent_api',required))return;
     const query = (req.query || {}) as Record<string, unknown>;
     const body = (req.body || {}) as Record<string, unknown>;
-    const paths = [query.path, body.path, body.pathA, body.pathB, body.src, body.destDir]
+    const paths = [query.path, body.path, body.pathA, body.pathB, body.src, body.dest_dir]
       .filter((value): value is string => typeof value === 'string' && value.length > 0);
     if (typeof query.path === 'string' && typeof query.filename === 'string' && !req.routeOptions.url?.endsWith('/files/upload')) paths.push(join(query.path, query.filename));
-    if (typeof body.path === 'string' && typeof body.newName === 'string') paths.push(join(dirname(resolve(body.path)), body.newName));
+    if (typeof body.src==='string' && req.routeOptions.url?.endsWith('/files/move')) {
+      const name = body.new_name ?? basename(body.src);
+      if (typeof name!=='string' || !name || /[\\/\0]/.test(name) || name==='.' || name==='..')
+        return reply.code(400).send({error:'Invalid new_name'});
+      paths.push(join(typeof body.dest_dir==='string' ? body.dest_dir : dirname(resolve(body.src)),name));
+    }
     const checkingStat = req.method === 'GET' && req.routeOptions.url?.endsWith('/files/stat');
     const missing = () => reply.code(404).send({error:'路径不存在或已被删除'});
-    const recursiveOperation = /\/files\/(?:export|copy|move|delete|rename)$/.test(req.routeOptions.url || '');
+    const recursiveOperation = /\/files\/(?:export|copy|move|delete)$/.test(req.routeOptions.url || '');
     if (req.method === 'GET' && /\/files\/(?:read|preview|stat|export)$/.test(req.routeOptions.url || '')
       && typeof query.path === 'string') {
       const original = query.path;
@@ -192,8 +197,7 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
       catch { return reply.status(404).send({ error: 'Project directory not found' }); }
       projectScopes.set(req, scope);
       const checkedPaths = [...paths];
-      if (typeof body.path === 'string' && typeof body.newName === 'string') checkedPaths.push(join(dirname(resolve(body.path)), body.newName));
-      if (typeof body.src === 'string' && typeof body.destDir === 'string') checkedPaths.push(join(body.destDir, basename(body.src)));
+      if (req.routeOptions.url?.endsWith('/files/copy') && typeof body.src === 'string' && typeof body.dest_dir === 'string') checkedPaths.push(join(body.dest_dir, basename(body.src)));
       if (typeof query.path === 'string' && typeof query.filename === 'string' && !req.routeOptions.url?.endsWith('/files/upload')) checkedPaths.push(join(query.path, query.filename));
       for (const path of checkedPaths) {
         if (!(await withinProjectScope(path, scope)) && !isProjectUploadPath(path, scope.realRoot)) {
@@ -206,7 +210,7 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
       }
       const source = typeof body.path === 'string' ? body.path : body.src;
       if (typeof source === 'string' && resolve(source) === scope.root
-        && ['/files/delete', '/files/rename', '/files/move'].some(route => req.routeOptions.url?.endsWith(route))) {
+        && ['/files/delete', '/files/move'].some(route => req.routeOptions.url?.endsWith(route))) {
         return reply.status(403).send({ error: '不能删除、重命名或移动项目根目录' });
       }
     }
@@ -654,54 +658,17 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
     }
   });
 
-  // Rename a file or directory in place (sibling rename only)
-  app.post<{
-    Body: { path: string; newName: string };
-  }>('/files/rename', async (req, reply) => {
-    const { path: targetPath, newName } = req.body || {};
-    if (!targetPath) return reply.status(400).send({ error: 'path is required' });
-    if (!newName || typeof newName !== 'string') return reply.status(400).send({ error: 'newName is required' });
-    if (newName.includes('/') || newName.includes('\\') || newName === '.' || newName === '..') {
-      return reply.status(400).send({ error: 'Invalid name (must not contain path separators)' });
-    }
-
-    const resolvedSrc = resolve(targetPath);
-    const dest = join(dirname(resolvedSrc), newName);
-
-    try {
-      await stat(resolvedSrc);
-    } catch {
-      return reply.status(404).send({ error: 'Source not found' });
-    }
-
-    // Refuse if destination already exists (prevent silent overwrite)
-    try {
-      await stat(dest);
-      return reply.status(409).send({ error: 'A file or folder with that name already exists' });
-    } catch (err: any) {
-      if (err.code !== 'ENOENT') {
-        return reply.status(500).send({ error: 'Failed to check destination', detail: err.message });
-      }
-    }
-
-    try {
-      await rename(resolvedSrc, dest);
-      return { ok: true, path: dest };
-    } catch (err: any) {
-      return reply.status(500).send({ error: 'Failed to rename', detail: err.message });
-    }
-  });
-
-  // Move a file or directory (cut + paste). Falls back to copy+delete across volumes.
-  app.post<{
-    Body: { src: string; destDir: string };
-  }>('/files/move', async (req, reply) => {
-    const { src, destDir } = req.body || {};
-    if (!src || !destDir) return reply.status(400).send({ error: 'src and destDir are required' });
-
-    const resolvedSrc = resolve(src);
-    const resolvedDestDir = resolve(destDir);
-    const dest = join(resolvedDestDir, basename(resolvedSrc));
+  // A single move may change either the directory, the name, or both.
+  app.post<{Body:{src:string;dest_dir?:string;new_name?:string}}>('/files/move', async (req,reply)=>{
+    const {src,dest_dir:destDir,new_name:newName}=req.body ?? {};
+    if (typeof src!=='string' || !src || (destDir===undefined && newName===undefined)
+      || (destDir!==undefined && (typeof destDir!=='string' || !destDir))
+      || (newName!==undefined && (typeof newName!=='string' || !newName || /[\\/\0]/.test(newName) || newName==='.' || newName==='..'))
+      || Object.keys(req.body).some(key=>!['src','dest_dir','new_name'].includes(key)))
+      return reply.code(400).send({error:'Provide src and dest_dir or a single new_name'});
+    const resolvedSrc=resolve(src);
+    const resolvedDestDir=destDir===undefined ? dirname(resolvedSrc) : resolve(destDir);
+    const dest=join(resolvedDestDir,newName ?? basename(resolvedSrc));
 
     if (resolvedSrc === dest) {
       return reply.status(400).send({ error: 'Source and destination are the same' });
@@ -723,7 +690,7 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
       return reply.status(404).send({ error: 'Destination directory not found' });
     }
     try {
-      await stat(dest);
+      await lstat(dest);
       return reply.status(409).send({ error: 'A file or folder with that name already exists at the destination' });
     } catch (err: any) {
       if (err.code !== 'ENOENT') {
@@ -751,10 +718,10 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
 
   // Copy a file or directory (recursive). Refuses to overwrite existing destination.
   app.post<{
-    Body: { src: string; destDir: string };
+    Body: { src: string; dest_dir: string };
   }>('/files/copy', async (req, reply) => {
-    const { src, destDir } = req.body || {};
-    if (!src || !destDir) return reply.status(400).send({ error: 'src and destDir are required' });
+    const { src, dest_dir: destDir } = req.body || {};
+    if (!src || typeof src !== 'string' || !destDir || typeof destDir !== 'string') return reply.status(400).send({ error: 'src and dest_dir are required' });
 
     const resolvedSrc = resolve(src);
     const resolvedDestDir = resolve(destDir);
@@ -780,7 +747,7 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
       return reply.status(404).send({ error: 'Destination directory not found' });
     }
     try {
-      await stat(dest);
+      await lstat(dest);
       return reply.status(409).send({ error: 'A file or folder with that name already exists at the destination' });
     } catch (err: any) {
       if (err.code !== 'ENOENT') {

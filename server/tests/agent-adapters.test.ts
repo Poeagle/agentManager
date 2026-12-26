@@ -72,7 +72,7 @@ describe('provider-neutral agent features',()=>{
    const attached=await app.inject({method:'POST',url:'/api/sessions/adapter-s/input',headers:{cookie},payload:{input:'确认',source:'conversation',client_id:'image-client',attachments:[{kind:'image',name:'fixture.png',path:image,offset:0}]}});expect(attached.statusCode).toBe(202);
    const linked=linkConversationInputs('adapter-s','opaque/thread:1',[{id:'native-image',sequence:0,role:'user',text:'[Image #1]确认',timestamp:null}]);expect(linked[0].client_id).toBe('image-client');
    const sessions=(await app.inject({url:'/api/sessions',headers:{cookie}})).json().sessions;expect(sessions[0]).toMatchObject({agent_id:'fixture_agent',native_session_id:'opaque/thread:1',agent_runtime:{source:'fixture_events',state:'idle'}});
-   const providers=(await app.inject({url:'/api/agent/providers',headers:{cookie}})).json().agents;expect(providers.some((agent:any)=>agent.id==='fixture_agent')).toBe(true);
+   const providers=(await app.inject({url:'/api/agent/capabilities?view=agents',headers:{cookie}})).json().agents;expect(providers.some((agent:any)=>agent.id==='fixture_agent')).toBe(true);
    const other=createUser({username:'adapter-other',password:'password1'});expect((await app.inject({url:'/api/sessions/adapter-s/controls',headers:{cookie:`agentmanager_session=${createSession(other.id)}`}})).statusCode).toBe(404);
   }finally{await app.close();database.cleanup();}
  });

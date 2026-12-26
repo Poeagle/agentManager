@@ -145,7 +145,7 @@ function indexOperations(app: FastifyInstance) {
     const {operation_inputs, ...detail} = endpoint as Entry['endpoint'] & {
       operation_inputs?: Record<string, {body: Record<string, unknown>}>;
     };
-    if (!endpoint.invoke) return detail;
+    if (!endpoint.invoke) return {...detail, call: undefined};
     return {...detail, call: {
       path_params: apiPathParameters(endpoint.path), request_id_required: endpoint.method !== 'GET',
       ...(operation && operation_inputs?.[operation]),

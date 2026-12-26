@@ -231,8 +231,8 @@ export function GitPanel({ projectPath, isVisible = true, onFileSaved, onOpenInE
 
   const { staged, changed, untracked } = categorizeFiles(files);
 
-  const handleStage = async (fps: string[]) => { await api.git.stage(projectPath, fps); setSelectedFiles(prev => { const next = new Set(prev); fps.forEach(f => next.delete(f)); return next; }); refresh(); };
-  const handleUnstage = async (fps: string[]) => { await api.git.unstage(projectPath, fps); refresh(); };
+  const handleStage = async (fps: string[]) => { await api.git.setStaged(projectPath, fps, true); setSelectedFiles(prev => { const next = new Set(prev); fps.forEach(f => next.delete(f)); return next; }); refresh(); };
+  const handleUnstage = async (fps: string[]) => { await api.git.setStaged(projectPath, fps, false); refresh(); };
   const handleDiscard = async (paths: string[]) => {
     if (paths.length === 0) return;
     const label = paths.length === 1 ? paths[0] : `${paths.length} files`;
@@ -271,7 +271,7 @@ export function GitPanel({ projectPath, isVisible = true, onFileSaved, onOpenInE
     try {
       if (staged.length === 0) {
         const allPaths = [...changed.map(f => f.file.path), ...untracked.map(f => f.file.path)];
-        if (allPaths.length > 0) await api.git.stage(projectPath, allPaths);
+        if (allPaths.length > 0) await api.git.setStaged(projectPath, allPaths, true);
       }
       await api.git.commit(projectPath, commitMsg.trim());
       setCommitMsg('');

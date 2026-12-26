@@ -143,6 +143,7 @@ const actionContracts = {
     delete: writeAction(['record_id', 'base_revision']),
   },
   projects: {
+    running: readAction([], ['project_id','cursor']),
     list: readAction([], Object.keys(listFields)),
     read: readAction(['project_id']),
   },
@@ -235,7 +236,7 @@ const history = z.strictObject({
 });
 
 const feedback = z.strictObject({
-  action: actionSchema('feedback', 'For record, supply happened, impact and evidence to submit a clue. To create a full record use entry with request_id. To complete or update an owned record use entry, record_id and base_revision. List or read for a user-directed review. Delete with record_id and base_revision when the user has authorized cleanup.'),
+  action: actionSchema('feedback', 'Record happened, impact and evidence or supply entry. Update with entry, record_id and base_revision.'),
   happened: feedbackClueFields.happened.optional(),
   impact: feedbackClueFields.impact.optional(),
   evidence: feedbackClueFields.evidence.optional(),
@@ -248,7 +249,8 @@ const feedback = z.strictObject({
 });
 
 const projects = z.strictObject({
-  action: actionSchema('projects', 'list supports name filtering and pagination. Use its project ID for read.'),
+  action: actionSchema('projects', 'running checks live execution across projects. list filters names. read returns details.'),
+  cursor: z.string().regex(/^\d{1,16}$/).optional().describe('running only: follow next_cursor even for an empty page.'),
   project_id: tabId.optional().describe('Required for read. Use the id returned by list.'),
   ...listFields,
 });
@@ -267,7 +269,7 @@ const scheduledTasks = z.strictObject({
 
 const { create, deleteTab, send, stopChildTurn, switchTabEnvironment, batchTimeout } = collaborationInputs;
 const agents = z.strictObject({
-  action: actionSchema('agents', 'list finds agents. send requires target_tab_ids; use reply with reply_to for blocker. Read controls with tab_id; update_controls accepts execution, tab_id and request_id. Switch with IDs from environments. Use channel_update for a short update to the current QQ or WeCom chat with message_id from channel_notices. On a background event this sends its one notification. Continue a delivered WeCom notice using both returned IDs.'),
+  action: actionSchema('agents', 'Use reply with reply_to for blockers. Get switch IDs from environments and channel_update message_id from channel_notices.'),
   route_id: tabId.optional().describe('Delivered notice route_id from the current channel input. Use with continue_channel_notice and message_id.'),
   request_id: create.shape.request_id.optional().describe('Required for operation and writes except continue_channel_notice. Choose a unique ID per write; reuse it with the same arguments for a retry.'),
   cursor: z.string().optional().describe('Pass next_cursor from the last list or inbox page.'),
@@ -568,7 +570,7 @@ function agentCapabilityRegistry(call: TabApi) {
     tools.set(name, { ...config, contract, invoke: input => validateAction(contract, input as Fields) ?? invoke(input as z.output<Schema>) });
   };
   register('agents', {
-    description: 'Manage authorized agents, messages, controls, Codex accounts and child tasks. Use list for status and agent IDs; set include_latest=true only for project-wide progress. Use read for a specific agent and has_unreturned_task before dispatch. Call controls alone for the full model catalog. Check results by reply_to, distinct from owner review. For uncertain writes use operation with the original request_id and inspect interrupted receipts before any retry.',
+    description: 'Use projects.running for live work. List authorized agents, read one, dispatch, reply or manage controls. Check has_unreturned_task before dispatch. For uncertain writes use operation with the original request_id before retrying.',
     inputSchema: agents,
     annotations: { openWorldHint: false },
   }, input => agentsAction(call, input));
@@ -578,16 +580,12 @@ function agentCapabilityRegistry(call: TabApi) {
     annotations: { openWorldHint: false },
   }, input => knowledgeAction(call, 'memory', input));
   register('skill', {
-    description: 'List available Skills, open files or manage shared Skills. For published items use search, then read by scope and item_id. Use history=true for retained versions. Use list then read with source and skill_id. Use search with project_id for another accessible project. Pass file to preview text such as SKILL.md. When content is null, follow the download receipt to retrieve the original file with the managed agent credential, or run download.copy_command in the managed workspace to copy the Skill package.',
+    description: 'List Skills then read by source and skill_id, or search published Skills then read by scope and item_id. Use history=true for revisions. If content is null use the download receipt or download.copy_command.',
     inputSchema: skill,
     annotations: { openWorldHint: false },
   }, input => skillAction(call, input));
   register('feedback', {
-    description: 'Complete and check the current delivery first. Proactively record only when evidence supports a reusable improvement. '
-      + 'Examples include recurring omissions with observed impact, a concrete workflow, prompt, tool or Skill defect even on its first occurrence, or a verified reusable solution. '
-      + 'Resolved cases qualify under the same criteria. Skip one-off omissions fixed after one reminder and routine revisions or additions unless other evidence establishes a reusable improvement. '
-      + 'A single follow-up or a missing preventive check alone is insufficient. Supply happened, impact and evidence. The platform supplies attribution and a retry key. '
-      + 'Use list and read for authorized review, and delete only with user authorization.',
+    description: 'After delivery, record evidence of recurring impact, a concrete defect or verified reusable improvement. A reminder alone is insufficient. Review only on request. Delete only with authorization.',
     inputSchema: feedback,
     annotations: { openWorldHint: false },
   }, input => {
@@ -631,10 +629,11 @@ function agentCapabilityRegistry(call: TabApi) {
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, input => historyAction(call, input));
   register('projects', {
-    description: 'Find accessible projects by name, including projects without active agents. list returns IDs, names and accessible_count before filtering. Use read for a description.',
+    description: 'Use running for which projects or agents are working now, without listing projects first. Only verified running agents are grouped. unknown_count means unconfirmed. list returns accessible names and IDs.',
     inputSchema: projects,
     annotations: { readOnlyHint: true, openWorldHint: false },
-  }, ({ action, project_id, query, limit, offset }) => {
+  }, ({ action, project_id, query, limit, offset, cursor }) => {
+    if (action === 'running') return call('GET', agentDocsApiPath+'/tabs', {view:'running',project_id,cursor});
     const root = `${agentDocsApiPath}/projects`;
     if (action === 'list') return call('GET', root, { q: query, limit, offset });
     return project_id ? call('GET', `${root}/${project_id}`) : invalid('需要 project_id', ['project_id']);
@@ -799,7 +798,7 @@ function buildInputSchema(tool: AgentCapability, action?: string): Tool['inputSc
   const { $schema: _schema, ...parameters } = z.toJSONSchema(schema, {
     io: 'input', target: 'draft-7', unrepresentable: 'any',
     // The schedule schema reuses condition nodes across four nesting levels.
-    reused: tool.inputSchema === scheduledTasks ? 'ref' : 'inline',
+    reused: tool.inputSchema === scheduledTasks || tool.inputSchema === feedback ? 'ref' : 'inline',
   });
   const properties = parameters.properties as Record<string, { description?: string }>;
   // Draft 7 dependencies keep the root object flat for function-calling clients.
@@ -878,7 +877,7 @@ function buildInputSchema(tool: AgentCapability, action?: string): Tool['inputSc
     return {
       ...extra,
       properties:{action:{const:name},...extra.properties},
-      required:['action',...fields.required],
+      ...(fields.required.length && {required:fields.required}),
       propertyNames:{enum:['action',...new Set([...fields.required,...fields.optional])]},
     };
   });

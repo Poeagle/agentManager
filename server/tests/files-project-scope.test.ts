@@ -56,22 +56,22 @@ describe('project-scoped file API (including administrators)', () => {
 
   it.each([
     ['PUT', '/files/write', 'path'], ['POST', '/files/delete', 'path'],
-    ['POST', '/files/rename', 'path'], ['POST', '/files/diff', 'pathB'],
-    ['POST', '/files/copy', 'src'], ['POST', '/files/move', 'destDir'],
+    ['POST', '/files/move', 'src'], ['POST', '/files/diff', 'pathB'],
+    ['POST', '/files/copy', 'src'], ['POST', '/files/move', 'dest_dir'],
   ] as const)('checks every path field on %s %s', async (method, route, field) => {
     const response = await app.inject({
       method, url: `/api${route}?project_id=project-1`, headers: { cookie },
-      payload: { path: join(project, 'inside.txt'), src: join(project, 'inside.txt'), destDir: project,
-        pathA: join(project, 'inside.txt'), pathB: join(project, 'inside.txt'), content: 'modified', newName: 'new.txt', [field]: join(outside, 'secret.txt') },
+      payload: { path: join(project, 'inside.txt'), src: join(project, 'inside.txt'), dest_dir: project,
+        pathA: join(project, 'inside.txt'), pathB: join(project, 'inside.txt'), content: 'modified', new_name: 'new.txt', [field]: join(outside, 'secret.txt') },
     });
     expect(response.statusCode).toBe(403);
     expect(readFileSync(join(outside, 'secret.txt'), 'utf8')).toBe('secret');
   });
 
   it('protects the project root from delete, rename, and move', async () => {
-    for (const route of ['delete', 'rename', 'move']) {
+    for (const route of ['delete', 'move']) {
       const response = await app.inject({ method: 'POST', url: `/api/files/${route}?project_id=project-1`, headers: { cookie },
-        payload: { path: project, src: project, destDir: join(project, 'sub'), newName: 'renamed' } });
+        payload: { path: project, src: project, dest_dir: join(project, 'sub'), new_name: 'renamed' } });
       expect(response.statusCode).toBe(403);
       expect(existsSync(project)).toBe(true);
     }
@@ -107,12 +107,12 @@ describe('project-scoped file API (including administrators)', () => {
 });
 
 it('moves and renames in one scoped request without overwriting or escaping',async()=>{
-  const src=join(project,'inside.txt'),destDir=join(project,'sub');
+  const src=join(project,'inside.txt'),dest_dir=join(project,'sub');
   const move=(args:object)=>app.inject({method:'POST',url:'/api/files/move?project_id=project-1',headers:{cookie},payload:{src,...args}});
-  for(const newName of ['','../other','a/b','..'])expect((await move({destDir,newName})).statusCode).toBe(400);
-  expect((await move({newName:'safe-link'})).statusCode).toBe(409);
-  expect((await move({destDir:join(project,'escape'),newName:'x'})).statusCode).toBe(403);
-  expect((await move({destDir,newName:'new.txt'})).json()).toEqual({ok:true,path:join(destDir,'new.txt')});
-  expect(readFileSync(join(destDir,'new.txt'),'utf8')).toBe('inside');
+  for(const new_name of ['','../other','a/b','..'])expect((await move({dest_dir,new_name})).statusCode).toBe(400);
+  expect((await move({new_name:'safe-link'})).statusCode).toBe(409);
+  expect((await move({dest_dir:join(project,'escape'),new_name:'x'})).statusCode).toBe(403);
+  expect((await move({dest_dir,new_name:'new.txt'})).json()).toEqual({ok:true,path:join(dest_dir,'new.txt')});
+  expect(readFileSync(join(dest_dir,'new.txt'),'utf8')).toBe('inside');
   expect(existsSync(src)).toBe(false);
 });

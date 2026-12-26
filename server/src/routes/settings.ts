@@ -4,7 +4,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { getDb } from '../db/index.js';
 import { homedir } from 'os';
 import { join, dirname } from 'path';
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, unlinkSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { requirePermission } from '../services/rbac.js';
 import { withAllPermissions, type CliType } from '../services/cli-command.js';
@@ -165,51 +165,27 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
     return { installed };
   });
 
-  // Install AgentManager statusline to global ~/.claude/settings.json
-  app.post('/settings/statusline/install', async (req, reply) => {
-    if (!requirePermission(req, reply, 'settings', 'write')) return;
+  app.put<{ Body:{installed:boolean} }>('/settings/statusline',async(req,reply)=>{
+    if (!requirePermission(req,reply,'settings','write')) return;
+    if (typeof req.body?.installed!=='boolean' || Object.keys(req.body).length!==1)
+      return reply.code(400).send({error:'Expected installed (boolean)',fields:['installed']});
     const scriptDest = getStatuslineScriptPath();
-    const scriptSrc = join(__dirname, '..', 'data', 'statusline.sh');
-
-    // Copy script
-    mkdirSync(dirname(scriptDest), { recursive: true });
-    writeFileSync(scriptDest, readFileSync(scriptSrc, 'utf-8'), { mode: 0o755 });
-
-    // Update global settings.json
     const settings = readGlobalSettings();
-    settings.statusLine = {
-      type: 'command',
-      command: scriptDest,
-      _comment: STATUSLINE_MARKER,
-    };
-    writeGlobalSettings(settings);
-
-    return { ok: true, scriptPath: scriptDest };
-  });
-
-  // Uninstall AgentManager statusline from global ~/.claude/settings.json
-  app.post('/settings/statusline/uninstall', async (req, reply) => {
-    if (!requirePermission(req, reply, 'settings', 'write')) return;
-    const scriptPath = getStatuslineScriptPath();
-    const removed: string[] = [];
-
-    // Remove script file
-    if (existsSync(scriptPath)) {
-      try {
-        const { unlinkSync } = await import('fs');
-        unlinkSync(scriptPath);
-        removed.push('removed script');
-      } catch { /* non-fatal */ }
-    }
-
-    // Remove statusLine from global settings
-    const settings = readGlobalSettings();
-    if (settings.statusLine) {
-      delete settings.statusLine;
+    const existing = settings.statusLine;
+    if (existing && existing._comment !== STATUSLINE_MARKER && existing.command !== scriptDest)
+      return reply.code(409).send({error:'Status line is managed outside the platform'});
+    if (req.body.installed) {
+      mkdirSync(dirname(scriptDest), {recursive:true});
+      writeFileSync(scriptDest, readFileSync(join(__dirname,'..','data','statusline.sh')), {mode:0o755});
+      settings.statusLine = {type:'command',command:scriptDest,_comment:STATUSLINE_MARKER};
       writeGlobalSettings(settings);
-      removed.push('removed statusLine config');
+    } else {
+      if (existing) {
+        delete settings.statusLine;
+        writeGlobalSettings(settings);
+      }
+      if (existsSync(scriptDest)) unlinkSync(scriptDest);
     }
-
-    return { ok: true, removed };
+    return {ok:true, installed:req.body.installed};
   });
 };
