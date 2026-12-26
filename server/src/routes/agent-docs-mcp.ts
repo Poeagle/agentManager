@@ -1,3 +1,4 @@
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { dreamCommand } from './dream-inputs.js';
 import { feedbackSelection, feedbackSelectionErrors, feedbackClueFields, feedbackFilters, feedbackId, feedbackWriteFields } from './agent-feedback-inputs.js';
 import { isProjectKnowledge } from '../services/shared-knowledge.js';
@@ -899,6 +900,8 @@ function visibleTools(tools: Map<string, AgentCapability>) {
 }
 
 export function registerAgentDocsMcp(app: FastifyInstance) {
+  // Only the schema compiler is shared. Transport, credentials and handlers remain request-local.
+  const jsonSchemaValidator = new AjvJsonSchemaValidator();
   app.post('/invoke-batch', {bodyLimit:384 * 1024}, async (req, reply) => {
     const input = platformBatch.safeParse(req.body);
     if (!input.success) return reply.code(400).send(invalidSchema('批量调用参数无效', input.error).structuredContent);
@@ -912,7 +915,7 @@ export function registerAgentDocsMcp(app: FastifyInstance) {
     }
     if (req.method !== 'POST') return reply.code(405).header('Allow', 'POST').send();
 
-    const server = new Server({ name: 'AgentManager', version: '2.0.0' }, { capabilities: { tools: {} } });
+    const server = new Server({ name: 'AgentManager', version: '2.0.0' }, { jsonSchemaValidator, capabilities: { tools: {} } });
     const tools = agentCapabilityRegistry(tabApi(app, req.headers.authorization!));
     server.setRequestHandler(ListToolsRequestSchema, () => ({
       tools: visibleTools(tools).map(([name, tool]) => ({
