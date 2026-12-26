@@ -1,6 +1,6 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {EventEmitter} from 'events';
-import {PassThrough} from 'stream';
+import {PassThrough} from 'node:stream';
 import {createTestDatabase} from './helpers/database.js';
 const state=vi.hoisted(()=>({execute:vi.fn(),forward:vi.fn(),ready:vi.fn(async()=>true)}));
 vi.mock('child_process',async original=>{(state.execute as any)[Symbol.for('nodejs.util.promisify.custom')]=(...args:any[])=>new Promise((resolve,reject)=>state.execute(...args,(error:unknown,stdout:string,stderr:string)=>error?reject(error):resolve({stdout,stderr})));return {...await original<typeof import('child_process')>(),execFile:state.execute,spawn:state.forward};});
