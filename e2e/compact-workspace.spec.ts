@@ -1285,6 +1285,38 @@ test.describe('mobile workspace', () => {
       await firstChat.tap();
       await expect(agents).toBeVisible();
     }
+    // A thumb can start at a diagonal, then straighten while the header refreshes.
+    await finger.start([162,340]);
+    await finger.move([184,357]);
+    incoming = true;
+    notify!();
+    await expect(notices).not.toHaveText('');
+    await finger.move([246,359]);
+    await finger.end();
+    await expect(workspace).toHaveAttribute('data-home','true',{timeout:1600});
+    incoming = false;
+    notify!();
+    await expect(children.getByRole('button',{name:/定位未读消息 · 版本计划/})).toHaveCount(0);
+    await firstChat.tap();
+    await expect(agents).toBeVisible();
+
+    // A short left drag on blank space should work just like a right drag.
+    await finger.start([220,340]);
+    await finger.move([160,343]);
+    await finger.end();
+    await expect(workspace).toHaveAttribute('data-home','true',{timeout:1600});
+    await firstChat.tap();
+    await expect(agents).toBeVisible();
+    // Retry immediately, before the first drag has finished snapping back.
+    await finger.start([180,340]);
+    await finger.move([202,342]);
+    await finger.end();
+    await finger.start([180,340]);
+    await finger.move([260,342]);
+    await finger.end();
+    await expect(workspace).toHaveAttribute('data-home','true',{timeout:1600});
+    await firstChat.tap();
+    await expect(agents).toBeVisible();
     // A quick short flick in the middle should also work.
     await finger.start([188,340]);
     await finger.move([228,342]);

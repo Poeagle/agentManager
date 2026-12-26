@@ -238,7 +238,21 @@ test('renders each native delta before the item completes and keeps one progress
   await expect.poll(()=>submitted.length).toBe(1);
   const threadId=native,turnId='work',itemId='stream-step';emit('turn/started',{threadId,turn:{id:turnId,startedAt:Date.now()/1000}});emit('item/started',{threadId,turnId,startedAtMs:Date.now(),item:{type:'agentMessage',id:itemId,phase:'commentary',text:''}});emit('item/agentMessage/delta',{threadId,turnId,itemId,delta:'第一段已经到达。'});
   const first=chat.getByText('第一段已经到达。',{exact:true});await expect(first).toBeVisible({timeout:1000});const bubble=chat.getByRole('region',{name:'codex 进展'}).locator('article');await expect(bubble).toHaveAttribute('data-streaming','true');await expect(bubble.locator('time')).toHaveCount(0);await expect(chat.getByText('第二段继续到达。',{exact:true})).toHaveCount(0);await page.screenshot({path:info.outputPath('first-delta-before-completion.png')});
-  emit('item/agentMessage/delta',{threadId,turnId,itemId,delta:'第二段继续到达。'});await expect(chat.getByText('第一段已经到达。第二段继续到达。',{exact:true})).toBeVisible({timeout:1000});await expect(chat.getByRole('region',{name:'codex 进展'}).locator('article')).toHaveCount(1);
+  const liveSwipe = touchScreen(page);
+  const textBox = (await first.boundingBox())!;
+  const lineY = textBox.y + textBox.height / 2;
+  try {
+    await liveSwipe.start([textBox.x + 8, lineY]);
+    await liveSwipe.move([textBox.x + 60, lineY + 2]);
+    emit('item/agentMessage/delta',{threadId,turnId,itemId,delta:'第二段继续到达。'});await expect(chat.getByText('第一段已经到达。第二段继续到达。',{exact:true})).toBeVisible({timeout:1000});await expect(chat.getByRole('region',{name:'codex 进展'}).locator('article')).toHaveCount(1);
+    await liveSwipe.move([textBox.x + 112, lineY + 3]);
+    await expect.poll(async () => (await page.locator('.workspace-header').boundingBox())!.x).toBeCloseTo(104, 0);
+    await liveSwipe.move([textBox.x + 9, lineY]);
+    await liveSwipe.end();
+    await expect(page.locator('.workspace-root')).not.toHaveAttribute('data-swipe', '');
+  } finally {
+    await liveSwipe.detach();
+  }
   await expect(chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'})).toBeInViewport({ratio:1});
   await page.screenshot({path:info.outputPath('phone-reply.png')});
   await page.setViewportSize(desktop);

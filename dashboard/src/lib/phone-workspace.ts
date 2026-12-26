@@ -117,6 +117,7 @@ function bindSwipeBack({ workspace, root, header, home, onBack, settings = false
   const viewport = window.visualViewport;
   let drag: { x: number; y: number; started: number; direction: number; travel: number } | null = null;
   let settling: Animation[] = [];
+  let returning = false;
   let quote: { message: HTMLElement; action: HTMLButtonElement } | null = null;
   let origin: EventTarget | null = null;
   const release = () => {
@@ -136,6 +137,7 @@ function bindSwipeBack({ workspace, root, header, home, onBack, settings = false
     }
     for (const animation of settling) animation.cancel();
     settling = [];
+    returning = false;
     if (!workspace.hasAttribute('data-swipe')) return;
     workspace.removeAttribute('data-swipe');
     for (const element of [header, root, home]) element?.style.removeProperty('transform');
@@ -184,6 +186,7 @@ function bindSwipeBack({ workspace, root, header, home, onBack, settings = false
       root.animate([front], options),
       home.animate([back], options),
     ];
+    returning = commit;
     settling = animations;
     animations[0].onfinish = () => {
       if (settling === animations) finish();
@@ -193,7 +196,9 @@ function bindSwipeBack({ workspace, root, header, home, onBack, settings = false
     if (drag) settle(false);
   };
   const start = (event: TouchEvent) => {
-    if (settling.length || !home || !header || !home.inert) return;
+    if (returning || !home || !header || !home.inert) return;
+    // A second attempt can arrive before the previous drag has snapped back.
+    if (settling.length) clear();
     cancel();
     if (settling.length || event.touches.length !== 1 || !phoneInput()?.matches) return;
     const target = event.target;
@@ -222,7 +227,8 @@ function bindSwipeBack({ workspace, root, header, home, onBack, settings = false
       dy = event.touches[0].clientY - drag.y;
     if (!drag.direction) {
       if (Math.max(Math.abs(dx), Math.abs(dy)) < 7) return;
-      if (Math.abs(dx) < Math.abs(dy) * 1.5) return cancel();
+      if (Math.abs(dy) > Math.abs(dx) * 1.2) return cancel();
+      if (Math.abs(dx) < Math.abs(dy) * 1.2) return;
       if (settings && dx < 0) return cancel();
       drag.direction = Math.sign(dx);
       const target = event.target;
@@ -253,18 +259,17 @@ function bindSwipeBack({ workspace, root, header, home, onBack, settings = false
     home!.style.opacity = String(0.68 + (0.32 * drag.travel) / width);
   };
   const end = (event: Event) => {
-    if (!drag) return;
-    if (drag.direction > 0) {
-      // Near the right edge a fixed threshold can exceed the remaining
-      // screen. Use the final travel so pulling back still cancels.
-      const room = workspace.getBoundingClientRect().right - drag.x;
-      const threshold = Math.min(48, Math.max(12, room * 0.4));
-      const duration = event.timeStamp - drag.started;
-      const flick = duration > 0 && drag.travel >= 30 && drag.travel / duration >= 0.4;
-      settle(drag.travel >= threshold || flick);
-    } else {
-      settle(drag.travel >= (quote ? 58 : Math.min(86, root.clientWidth * 0.25)));
-    }
+    if (!drag?.direction) return clear();
+    // The last move can be coalesced while the transcript is rendering.
+    const touch = (event as TouchEvent).changedTouches[0];
+    if (touch) drag.travel = Math.max(0, (touch.clientX - drag.x) * drag.direction);
+    if (quote) return settle(true);
+    const bounds = workspace.getBoundingClientRect();
+    const room = drag.direction > 0 ? bounds.right - drag.x : drag.x - bounds.left;
+    const threshold = Math.min(48, Math.max(12, room * 0.4));
+    const duration = event.timeStamp - drag.started;
+    const flick = duration > 0 && drag.travel >= 30 && drag.travel / duration >= 0.4;
+    settle(drag.travel >= threshold || flick);
   };
   let lastWidth = root.clientWidth;
   const resize = () => {
