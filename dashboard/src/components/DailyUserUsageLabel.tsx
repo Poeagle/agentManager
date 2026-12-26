@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { api, type AuthStatus, type DailyUsageDimension, type DailyUsageGroup } from '../lib/api';
@@ -9,6 +10,7 @@ import { Dialog } from './Dialog';
 import { codexProviderPlan, codexProviderStatus, useCodexProviderStatuses } from './CodexProviderPages';
 import { compactUsageCosts, estimatedTokenAmount, formatEstimatedTokenCost } from './estimated-token-cost';
 import { TableFrame, TableHeaders, TableStateRow } from './table/DataTable';
+import { TablePagination, tablePageRows, useTablePagination } from './table/TablePagination';
 import { useTableModel, type TableColumn } from './table/use-table-model';
 
 const percent = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
@@ -69,6 +71,14 @@ function DailyUsageDialog({queryKey, timezone, day, connected, onClose}: {
 }) {
   const [groupBy, setGroupBy] = useState<DailyUsageDimension>('engine');
   const tableId = useId();
+  const [loadingHeight, setLoadingHeight] = useState<number>();
+  function changeDimension(dimension: DailyUsageDimension) {
+    // Keep the header in place until the next group has rows of its own.
+    const content = document.getElementById(tableId);
+    if (content) setLoadingHeight(content.offsetHeight + (content.nextElementSibling?.clientHeight ?? 0));
+    setGroupBy(dimension);
+  }
+  const [pagerHost, setPagerHost] = useState<HTMLDivElement | null>(null);
   const isAdmin = useQueryClient().getQueryData<AuthStatus>(['auth-status'])?.user?.role === 'admin';
   const {query:environments, quotas, balances} = useCodexProviderStatuses(isAdmin);
   const engines = new Map((environments.data?.environments ?? []).map(provider => {
@@ -83,7 +93,8 @@ function DailyUsageDialog({queryKey, timezone, day, connected, onClose}: {
         value = `余额 ${value}`;
       } else value = balance.isPending ? '余额读取中' : '余额暂不可用';
     }
-    return [provider.id,{type,value,color:status.color,title:status.title}] as const;
+    const color = status.color && `color-mix(in srgb, ${status.color} 72%, var(--text-primary))`;
+    return [provider.id,{type,value,color,title:status.title}] as const;
   }));
   const {data, isError, refetch} = useQuery({
     queryKey: [...queryKey, 'breakdown', groupBy],
@@ -97,24 +108,27 @@ function DailyUsageDialog({queryKey, timezone, day, connected, onClose}: {
   const headerActions = <>
     <div role="group" aria-label="今日用量分组" className="daily-usage-dimensions">
       {(['model','project','engine'] as const).map(dimension => <button key={dimension} type="button"
-        aria-pressed={groupBy === dimension} aria-controls={tableId} onClick={() => setGroupBy(dimension)}>
-        {dimension === 'engine' ? '按 Engine' : '按'+dimensions[dimension]}
+        aria-label={dimension === 'engine' ? '按 Engine' : '按'+dimensions[dimension]}
+        aria-pressed={groupBy === dimension} aria-controls={tableId} onClick={() => changeDimension(dimension)}>
+        <span className="daily-usage-prefix">按{dimension === 'engine' && ' '}</span>{dimension === 'engine' ? 'Engine' : dimensions[dimension]}
       </button>)}
     </div>
-    <time dateTime={date} title={timezone}>{date}</time>
+    <div className="daily-usage-pages" ref={setPagerHost}/>
+    <time dateTime={date} title={date+' · '+timezone}><span>{date.slice(0,5)}</span>{date.slice(5)}</time>
   </>;
 
   return <Dialog title="今日用量" size="image" maxWidth="min(1080px, calc(100vw - 32px))"
     className="conversation-daily-usage-dialog" actions={headerActions} onClose={onClose}>
-    {audit && <small className="muted" aria-label="平台用量对账">
-      全平台请求 · 已归属 {count.format(audit.assigned)}（其中缺少项目 {count.format(audit.missing_project)}）
-      {' · '}未归属 {count.format(audit.unassigned)}（{audit.unassigned_tokens == null ? 'Token 未知' : count.format(audit.unassigned_tokens)+' Token'}）
-      {audit.copies!=null && <> · 已排除副本 {count.format(audit.copies)}</>}
-      {' · '}已排除继承 {count.format(audit.inherited)}
-    </small>}
     {isError ? <p id={tableId} role="alert">今日用量明细读取失败 <button type="button" onClick={() => void refetch()}>重试</button></p>
-      : !breakdown ? <p id={tableId} role="status">{data ? '今日用量明细暂不可用' : '正在读取今日用量明细…'}</p>
-      : <DailyUsageTable key={groupBy} id={tableId} breakdown={breakdown} engines={engines}/>}
+      : !breakdown ? <p id={tableId} role="status" style={{height:data ? undefined : loadingHeight}}>{data ? '今日用量明细暂不可用' : '正在读取今日用量明细…'}</p>
+      : <DailyUsageTable key={groupBy} id={tableId} breakdown={breakdown} engines={engines} pagerHost={pagerHost}/>}
+    {audit && <footer className="daily-usage-audit" aria-label="平台用量对账">
+      <strong>全平台请求</strong>
+      <span>已归属 <b>{count.format(audit.assigned)}</b>（其中缺少项目 {count.format(audit.missing_project)}）</span>
+      <span>未归属 <b>{count.format(audit.unassigned)}</b>（{audit.unassigned_tokens == null ? 'Token 未知' : count.format(audit.unassigned_tokens)+' Token'}）</span>
+      {audit.copies!=null && <span>已排除副本 <b>{count.format(audit.copies)}</b></span>}
+      <span>已排除继承 <b>{count.format(audit.inherited)}</b></span>
+    </footer>}
   </Dialog>;
 }
 
@@ -196,7 +210,8 @@ function usageFee(row: DailyUsageGroup) {
 
 const usageParent = (row: DailyUsageRow) => row.parent;
 
-function DailyUsageTable({id, breakdown, engines}: {
+function DailyUsageTable({id, breakdown, engines, pagerHost}: {
+  pagerHost:HTMLDivElement | null;
   id:string;
   breakdown:{dimensions:DailyUsageDimension[];rows:DailyUsageGroup[]};
   engines:ReadonlyMap<string,EnginePresentation>;
@@ -234,7 +249,10 @@ function DailyUsageTable({id, breakdown, engines}: {
   ],[breakdown.dimensions]);
   const table = useTableModel(rows,columns,undefined,usageParent);
   const filtering = Object.keys(table.filters).length > 0;
-  useEffect(() => setExpanded({}),[table.filters]);
+  const headers = <TableHeaders model={{...table, setFilter(key, filter) {
+    setExpanded({});
+    table.setFilter(key, filter);
+  }}}/>;
   const byParent = new Map<DailyUsageRow|null,DailyUsageRow[]>();
   for (const row of table.rows) {
     const siblings = byParent.get(row.parent) ?? [];
@@ -242,22 +260,29 @@ function DailyUsageTable({id, breakdown, engines}: {
     byParent.set(row.parent,siblings);
   }
 
-  function renderRows(parent: DailyUsageRow|null): ReactNode {
-    return byParent.get(parent)?.map(row => {
+  const roots = byParent.get(null) ?? [];
+  const pagination = useTablePagination(roots.length, {resetKey:JSON.stringify([table.sort, table.filters])});
+
+  function renderRows(siblings: readonly DailyUsageRow[]): ReactNode {
+    return siblings.map(row => {
       const open = expanded[row.id] ?? filtering;
-      const hasChildren = byParent.has(row);
+      const children = byParent.get(row);
       return <Fragment key={row.id}>
-        <tr>
+        <tr className={row.metrics.requests === 0 ? 'daily-usage-idle' : undefined}>
           <th scope="row" title={row.engine?.title ?? `${dimensions[row.dimension]} · ${row.name}`}
             aria-label={row.engine ? [row.name,row.engine.type,row.engine.value && `(${row.engine.value})`].filter(Boolean).join(' ') : undefined}>
             <div className="daily-usage-row-name" style={{paddingInlineStart:row.depth*12}}>
-              {hasChildren ? <button type="button" aria-label={`${open ? '收起' : '展开'} ${row.name}`}
+              {children ? <button type="button" aria-label={`${open ? '收起' : '展开'} ${row.name}`}
                 aria-expanded={open} onClick={() => setExpanded(current => ({...current,[row.id]:!open}))}>
                 {open ? <ChevronDown size={13} aria-hidden="true"/> : <ChevronRight size={13} aria-hidden="true"/>}
               </button> : <span className="daily-usage-row-spacer"/>}
-              <span className="daily-usage-row-label">{row.name}</span>
-              {row.engine?.type && <span className="daily-usage-account-type">{row.engine.type}</span>}
-              {row.engine?.value && <span className="daily-usage-balance" style={{color:row.engine.color}}>({row.engine.value})</span>}
+              <div className="daily-usage-account">
+                <span className="daily-usage-row-label">{row.name}</span>
+                {row.engine?.type && <span className="daily-usage-account-type">{row.engine.type}</span>}
+                {row.engine?.value && <span className="daily-usage-balance" style={{color:row.engine.color}}>
+                  {row.engine.value}
+                </span>}
+              </div>
             </div>
           </th>
           {metrics.map(({key}) => {
@@ -268,14 +293,17 @@ function DailyUsageTable({id, breakdown, engines}: {
           })}
           <td title={row.fee.title || undefined}>{row.fee.text || '—'}</td>
         </tr>
-        {open && renderRows(row)}
+        {open && children && renderRows(children)}
       </Fragment>;
     });
   }
 
-  return <TableFrame id={id} label="今日用量明细" scrollLabel="可滚动的今日用量明细"
-    className="daily-usage-table-scroll" tableClassName="daily-usage-table" header={<TableHeaders model={table}/>}>
-    {table.rows.length ? renderRows(null) : <TableStateRow columnCount={columns.length}>
+  return <TableFrame id={id} pagination={false}
+    footer={pagerHost && roots.length > 10 && createPortal(
+      <TablePagination label="今日用量明细" pagination={pagination}/>, pagerHost)}
+    label="今日用量明细" scrollLabel="可滚动的今日用量明细"
+    className="daily-usage-table-scroll" tableClassName="daily-usage-table" header={headers}>
+    {roots.length ? renderRows(tablePageRows(roots, pagination)) : <TableStateRow columnCount={columns.length}>
       {rows.length ? '没有匹配的用量记录。' : '今日暂无用量。'}
     </TableStateRow>}
   </TableFrame>;

@@ -55,14 +55,14 @@ it.each(['admin','member'] as const)('identifies plans and shows balances only f
     const dialog = screen.getByRole('dialog',{name:'今日用量'});
     expect(within(dialog).getByRole('button',{name:'按 Engine'})).toHaveAttribute('aria-pressed','true');
     const table = await within(dialog).findByRole('table',{name:'今日用量明细'});
-    await within(table).findByText('(95%)');
+    await within(table).findByText('95%');
     await within(table).findByText('Free');
     expect(within(table).queryAllByText(/^探测 /)).toHaveLength(0);
     expect(within(table).getByRole('row',{name:/gpt API/})).toBeVisible();
     if (role==='admin') {
       expect(within(dialog).getByLabelText('平台用量对账')).toHaveTextContent('已排除副本 5');
       expect(within(dialog).getByLabelText('平台用量对账')).toHaveTextContent('未归属 3（4,000 Token）');
-      expect(await within(table).findByText('(余额 12.34)')).toBeVisible();
+      expect(await within(table).findByText('余额 12.34')).toBeVisible();
       expect(fetchJSON).toHaveBeenCalledWith('/codex/environments/provider%3Agpt/balance');
     } else {
       expect(within(dialog).queryByLabelText('平台用量对账')).not.toBeInTheDocument();

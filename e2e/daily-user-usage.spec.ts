@@ -181,8 +181,8 @@ test('daily use groups in a centered dialog and updates from another project', a
       return controls && table ? table.y - (controls.y + controls.height) : null;
     }, {message:'The dimension switcher has space above the table', timeout:3000}).toBeGreaterThanOrEqual(14);
   };
-  await checkHeader();
   await expect(engines.getByRole('columnheader',{name:'模型',exact:true})).toBeVisible();
+  await checkHeader();
   await engines.getByRole('button',{name:'展开 gpt-6.2-sol',exact:true}).click();
   await engines.getByRole('button',{name:'展开 Current work',exact:true}).click();
   await expect(engines.getByRole('row',{name:`${nativeName} Pro (66%)`})).toBeVisible();
@@ -199,7 +199,10 @@ test('daily use groups in a centered dialog and updates from another project', a
     await expect(engines.getByRole('button',{name:`${heading}排序`,exact:true})).toBeVisible();
     await expect(engines.getByRole('button',{name:`筛选${heading}`,exact:true})).toBeVisible();
   }
-  expect(await dialog.boundingBox()).toEqual(desktopBounds);
+  const collapsedBounds = (await dialog.boundingBox())!;
+  expect(collapsedBounds.width).toEqual(desktopBounds.width);
+  expect(collapsedBounds.y + collapsedBounds.height/2).toBeCloseTo(450);
+  expect(collapsedBounds.height).toBeLessThan(desktopBounds.height);
   const nativeEngine = engines.getByRole('row',{name:nativeName});
   await expect(nativeEngine).toContainText('4,487,500');
   await expect(nativeEngine.getByRole('cell',{name:'0.80',exact:true})).toBeVisible();
@@ -231,6 +234,9 @@ test('daily use groups in a centered dialog and updates from another project', a
   await expect(engines.getByRole('rowheader',{name:/Background work/})).toBeVisible();
   await expect(engines.getByRole('rowheader',{name:/Current work/})).toHaveCount(0);
   await expect(nativeEngine).toBeVisible();
+  await page.mouse.move(0,0);
+  await dialog.getByRole('region',{name:'可滚动的今日用量明细'}).focus();
+  await expect(engines.getByRole('button',{name:'筛选总 Token'})).toHaveCSS('opacity','1');
   await page.keyboard.press('Escape');
   await expect(engines).toBeHidden();
   await expect(engineTrigger).toHaveAttribute('aria-expanded','false');
@@ -437,4 +443,107 @@ test('Claude wallet follows the bound session in Projects and Channels', async (
   await page.getByRole('button',{name:'SuperAgent',exact:true}).click();
   await page.getByLabel('企微渠道目录').getByRole('button',{name:'Wallet Chat',exact:true}).click();
   await checkWallet(page.getByRole('region',{name:'Wallet Bot 渠道工作区'}),'channels');
+});
+
+test('daily usage fits a short account list and keeps platform reconciliation separate', async ({page}, info) => {
+  const auth = await (await page.request.get('/api/auth/status')).json();
+  const login = await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+    data:{username:'e2e-admin',password:'test-password'},
+  });
+  expect(login.ok()).toBe(true);
+  const {user} = await (await page.request.get('/api/auth/status')).json();
+  const path = join(process.cwd(), '.test-data/e2e/daily-report');
+  mkdirSync(path, {recursive:true});
+  const {project} = await (await page.request.post('/api/projects',{data:{name:'Daily report',path}})).json();
+  const tab = 'daily-report-tab';
+  const db = new Database(join(process.cwd(), '.test-data/e2e/agentmanager.db'));
+  try {
+    db.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id,codex_session_id)
+      VALUES(?,?,'Report','completed','session','codex',?,?)`).run(tab,project.id,user.id,'019ff001-4141-7414-8414-414141414399');
+  } finally { db.close(); }
+  await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});
+  await page.request.put('/api/user-state/app',{data:{value:{
+    projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`,
+  }}});
+  await page.request.put(`/api/user-state/project:${project.id}`,{data:{value:{
+    terminalInstances:[{id:tab,label:'Report'}],activeTerminalId:tab,
+  }}});
+  const checkedAt = new Date().toISOString();
+  const environments = ['native','wallet','free'].map((id,i)=>({
+    id, name:['alex','gpt','ym'][i], enabled:true, auth_mode:i===1?'api':'account', kind:i===1?'provider':'account',
+  }));
+  await page.route('**/api/codex/environments', route => route.fulfill({json:{environments}}));
+  await page.route('**/api/codex/environments/*/quota', route => {
+    const pro = route.request().url().includes('/native/');
+    return route.fulfill({json:{quota:{remainingPercent:pro?94:82,usedPercent:pro?6:18,planType:pro?'pro':'free',checkedAt}}});
+  });
+  await page.route('**/api/codex/environments/wallet/balance', route => route.fulfill({
+    json:{status:'available',amount:91.20,currency:'USD',checkedAt},
+  }));
+  const usage = {complete:true,requests:815,tool_calls:765,tokens:{total_tokens:102048331,input_tokens:101761085,
+    cached_input_tokens:99879541,output_tokens:287246,reasoning_output_tokens:25375}};
+  const active = {key:'native',name:'alex',usage,estimated_api_costs:[],estimated_credits:1592.25,
+    estimated_credits_complete:true,estimated_quota_percent:3.14,children:[]};
+  const idle = {usage:{complete:true,requests:0,tool_calls:0,tokens:null},estimated_api_costs:[],children:[]};
+  await page.route(url => url.pathname==='/api/auth/me/daily-usage', route => {
+    const projectView = new URL(route.request().url()).searchParams.get('group_by')==='project';
+    const rows = projectView ? Array.from({length:12},(_,i)=>({...idle,key:String(i),name:'项目 '+(i+1)}))
+      : [{...active,children:[{...active,name:'项目 1'}]}, {...idle,key:'wallet',name:'gpt'},
+         {...idle,key:'free',name:'ym'}, {...idle,key:'other',name:'gpt'}];
+    return route.fulfill({json:{usage,breakdown:{dimensions:projectView?['project']:['engine','project'],rows},
+      reconciliation:{assigned:815,missing_project:72,unassigned:1098,unassigned_tokens:156692315,copies:0,inherited:0}}});
+  });
+  await page.setViewportSize({width:1112,height:800});
+  await page.goto('/');
+  await page.getByRole('button',{name:'查看今日 Token 用量'}).filter({visible:true}).click();
+  const dialog = page.getByRole('dialog',{name:'今日用量'});
+  const table = dialog.getByRole('table');
+  const audit = dialog.getByLabel('平台用量对账');
+  await expect(table).toContainText('91.20');
+  await expect(table).toContainText('94%');
+  await expect(audit).toContainText('156,692,315 Token');
+  await page.mouse.move(0,0);
+  await dialog.screenshot({path:info.outputPath('report.png')});
+  expect((await dialog.boundingBox())!.height).toBeLessThan(350);
+  await expect(dialog.getByRole('group',{name:'今日用量明细分页'})).toHaveCount(0);
+  expect((await audit.boundingBox())!.y).toBeGreaterThanOrEqual((await table.boundingBox())!.y+(await table.boundingBox())!.height);
+  const scroll = dialog.getByRole('region',{name:'可滚动的今日用量明细'});
+  expect(await scroll.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+  const column = table.getByRole('columnheader',{name:'总 Token'});
+  const filter = column.getByRole('button',{name:'筛选总 Token'});
+  await expect(filter).toHaveCSS('opacity','0');
+  await column.hover();
+  await expect(filter).toHaveCSS('opacity','1');
+  await page.mouse.move(0,0);
+  await filter.focus();
+  await expect(filter).toHaveCSS('opacity','1');
+  await table.getByRole('button',{name:'展开 alex'}).press('Enter');
+  await expect(table.getByText('项目 1')).toBeVisible();
+  await table.getByRole('button',{name:'收起 alex'}).press('Enter');
+  await dialog.focus();
+  await page.evaluate(()=>document.documentElement.dataset.theme='midnight');
+  await dialog.screenshot({path:info.outputPath('report-dark.png')});
+  await page.evaluate(()=>document.documentElement.dataset.theme='light');
+  await page.setViewportSize({width:390,height:844});
+  await dialog.screenshot({path:info.outputPath('report-mobile.png')});
+  expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+  await expect(table.getByText('102,048,331')).toBeInViewport({ratio:1});
+  const account = table.getByRole('rowheader').first();
+  const left = (await account.boundingBox())!.x;
+  await scroll.evaluate(el=>{el.scrollLeft=el.scrollWidth;});
+  await expect(table.getByText('63.69 (3.14%)')).toBeInViewport({ratio:1});
+  expect((await account.boundingBox())!.x).toBeCloseTo(left);
+  await page.setViewportSize({width:320,height:360});
+  await expect(dialog.getByRole('button',{name:'关闭今日用量'})).toBeInViewport({ratio:1});
+  await expect(scroll).toBeInViewport();
+  await page.setViewportSize({width:1112,height:800});
+  await dialog.getByRole('button',{name:'按项目'}).click();
+  const pagination = dialog.getByRole('group',{name:'今日用量明细分页'});
+  await pagination.getByRole('combobox').selectOption('10');
+  await pagination.getByRole('button',{name:'下一页'}).click();
+  await expect(table.getByText('项目 12')).toBeVisible();
+  await expect(pagination).toContainText('2 / 2');
+  const title = (await dialog.getByRole('heading').boundingBox())!;
+  const pager = (await pagination.boundingBox())!;
+  expect(Math.abs(title.y+title.height/2-pager.y-pager.height/2)).toBeLessThan(3);
 });

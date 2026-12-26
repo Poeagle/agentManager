@@ -10,7 +10,7 @@ export function TableColumnHeader<T>({ table, columnKey, className = '' }: {
   table: TableModel<T>; columnKey: string; className?: string;
 }) {
   const column = table.columns.find((item) => item.key === columnKey)!;
-  const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
+  const [position, setPosition] = useState<{ left: number; top: number; manager: boolean } | null>(null);
   const [text, setText] = useState('');
   const [values, setValues] = useState<string[]>([]);
   const [search, setSearch] = useState('');
@@ -45,15 +45,15 @@ export function TableColumnHeader<T>({ table, columnKey, className = '' }: {
         style={{ color: activeSort ? 'var(--accent)' : undefined }}>
         <span>{column.title}</span>{activeSort ? table.sort?.direction === 'asc' ? <ArrowUp /> : <ArrowDown /> : <ArrowUpDown />}
       </button>
-      <button ref={trigger} type="button" className="smart-table-filter" aria-label={`筛选${column.title}`} aria-expanded={!!position} aria-haspopup="dialog"
+      <button ref={trigger} type="button" className="smart-table-filter" data-filter-active={activeFilter || undefined} aria-label={`筛选${column.title}`} aria-expanded={!!position} aria-haspopup="dialog"
         style={{ color: activeFilter ? 'var(--accent)' : undefined }} onClick={() => {
           if (position) { setPosition(null); return; }
           const rect = trigger.current!.getBoundingClientRect();
           setText(table.filters[columnKey]?.text ?? ''); setValues(table.filters[columnKey]?.values ?? []);setMin(table.filters[columnKey]?.min??'');setMax(table.filters[columnKey]?.max??''); setSearch('');
-          setPosition({ left: Math.max(8, Math.min(rect.right - 236, window.innerWidth - 244)), top: Math.min(rect.bottom + 4, Math.max(8, window.innerHeight - 340)) });
+          setPosition({ manager: !!trigger.current?.closest('.manager-ui'), left: Math.max(8, Math.min(rect.right - 236, window.innerWidth - 244)), top: Math.min(rect.bottom + 4, Math.max(8, window.innerHeight - 340)) });
         }}><Filter /></button>
     </div>
-    {position && createPortal(<form ref={popup} role="dialog" aria-label={`${column.title}筛选`} className={`smart-table-filter-popup${trigger.current?.closest('.manager-ui')?' manager-ui':''}`}
+    {position && createPortal(<form ref={popup} role="dialog" aria-label={`${column.title}筛选`} className={`smart-table-filter-popup${position.manager?' manager-ui':''}`}
       style={{ left: position.left, top: position.top }} onSubmit={(event) => {
         event.preventDefault(); table.setFilter(columnKey, range?{min,max,values}:enums ? { values } : { text: text.trim() }); setPosition(null); trigger.current?.focus();
       }}>
