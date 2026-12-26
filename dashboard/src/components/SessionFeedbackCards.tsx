@@ -46,7 +46,7 @@ function FeedbackDetail({ tabId, nativeId, record, onClose }: {
         <span>{detail.error.message}</span>
         <button type="button" className="underline" onClick={() => void detail.refetch()}>重试</button>
       </div>
-      : <MarkdownFilePreview content={detail.data.content} />}
+      : <MarkdownFilePreview content={detail.data.content.replace(/^# [^\r\n]*\r?\n/, '')} />}
   </Dialog>;
 }
 

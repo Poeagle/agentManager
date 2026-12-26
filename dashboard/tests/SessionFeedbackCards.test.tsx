@@ -20,9 +20,9 @@ it('loads the impact and evidence only when the feedback card is opened', async 
   expect(request).toHaveBeenCalledWith('/api/sessions/tab/feedback?native_id=native&record_id=feedback-id', expect.anything());
 });
 
-it('opens a three-field clue in the existing feedback card without assigning a category', async () => {
+it('omits the feedback title from the dialog body and keeps metadata and sections', async () => {
   const request = vi.fn(async () => Response.json({
-    content: '# 外层滚动条反复出现\n\n## 发生了什么\n\n用户重复提醒。\n\n## 实际影响\n\n布局返工。\n\n## 证据\n\n提交 2cfe6fa6 已补回归。',
+    content: '# 外层滚动条反复出现\r\n> 项目 ID demo\r\n\r\n## 发生了什么\n\n用户重复提醒。\n\n## 实际影响\n\n布局返工。\n\n## 证据\n\n提交 2cfe6fa6 已补回归。',
   }));
   vi.stubGlobal('fetch', request);
   const client = new QueryClient();
@@ -35,7 +35,9 @@ it('opens a three-field clue in the existing feedback card without assigning a c
   const dialog = await screen.findByRole('dialog', { name: '外层滚动条反复出现' });
   const header = dialog.querySelector('header')!;
   expect(header).not.toHaveTextContent('外层滚动条反复出现');
-  expect(await within(dialog).findByRole('heading', { name: '外层滚动条反复出现' })).toBeVisible();
+  expect(await within(dialog).findByText('项目 ID demo')).toBeVisible();
+  expect(within(dialog).queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+  expect(within(dialog).getByRole('heading', { name: '发生了什么' })).toBeVisible();
   expect(within(dialog).queryByRole('button', { name: /查看源码|返回预览/ })).not.toBeInTheDocument();
   for (const text of ['用户重复提醒。', '布局返工。', '提交 2cfe6fa6 已补回归。']) {
     expect(await within(dialog).findByText(text)).toBeVisible();
