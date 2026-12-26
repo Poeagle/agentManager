@@ -694,6 +694,8 @@ it('uses matched receipts from settled intervals for daily totals, project split
    expect(report.rows).toMatchObject([{models:[{actual_quota:4}]}]);
    app.addHook('onRequest',authHook);
    await app.register(authRoutes,{prefix:'/api'});
+   const queries=await import('../src/services/usage-queries.js');
+   const stop=queries.startUsageQueries();
    const clock=vi.spyOn(Date,'now').mockReturnValue(Date.parse(end));
    try{
      const url='/api/auth/me/daily-usage?timezone=UTC';
@@ -701,7 +703,9 @@ it('uses matched receipts from settled intervals for daily totals, project split
      expect((await fetchAs(other)).json()).toMatchObject({estimated_quota_percent:2});
      expect((await fetchAs(owner)).json()).toMatchObject({estimated_quota_percent:null});
      expect((await app.inject({url})).statusCode).toBe(401);
-   }finally{clock.mockRestore();}
+     const options={now:Date.parse(end),groupBy:'engine' as const,admin:true};
+     expect(await queries.queryDailyUsage(other,'UTC',options)).toEqual(await readDailyUserUsage(other,'UTC',options));
+   }finally{clock.mockRestore();await stop();}
    const read=()=>readDailyUserUsage(other,'UTC',{now:Date.parse(end),groupBy:'engine'});
    const data=await read();
    expect(data.estimated_quota_percent).toBeCloseTo(2);
@@ -850,3 +854,36 @@ it.each(['codex','claude'])('splits %s daily channel totals by visible sidebar n
   expect(JSON.stringify(restricted)).not.toMatch(/巡检|JIRA|工作机器人|运维/);
   expect(restricted.every(c=>!c.agents)).toBe(true);
 });
+it('keeps daily and tab aggregation off the request connection and observes commits',async()=>{
+  const session=tab('usage-worker','native-worker',owner);
+  const key=source('codex','native-worker');
+  const now=Date.now(),at=new Date(now).toISOString();
+  receipt(key,at,'first');
+  const options={now,groupBy:'project' as const};
+  const expected=await readDailyUserUsage(owner,'UTC',options);
+  const tabExpected=readTabUsage(session);
+  const prepare=vi.spyOn(getDb(),'prepare');
+  const service=await import('../src/services/usage-queries.js');
+  const stop=service.startUsageQueries();
+  try{
+    const daily=()=>service.queryDailyUsage(owner,'UTC',options);
+    const first=daily(),second=daily();
+    expect(await first).toEqual(expected);
+    expect(await second).toEqual(expected);
+    expect(await service.queryTabUsage(session)).toEqual(tabExpected);
+    expect(prepare.mock.calls.filter(([sql])=>/tab_usage_aggregate|RECURSIVE tabs\(id\)|statistics_daily/.test(sql))).toHaveLength(0);
+    receipt(key,at,'second');
+    expect((await daily()).usage.requests).toBe(2);
+    expect((await service.queryDailyUsage(other,'UTC',{now,admin:true})).usage.requests).toBe(0);
+    const pressure=Array.from({length:33},(_,i)=>service.queryDailyUsage(owner,'UTC',{now:now+i}));
+    await expect(pressure[32]).rejects.toMatchObject({statusCode:503});
+    expect(await service.queryTabUsage(session)).toEqual(tabExpected);
+    await Promise.all(pressure.slice(0,32));
+    const pending=daily();
+    getDb().prepare("UPDATE users SET disabled=1 WHERE id=?").run(owner);
+    await expect(pending).rejects.toMatchObject({statusCode:403});
+  }finally{
+    prepare.mockRestore();
+    await stop();
+  }
+},15000);

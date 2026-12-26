@@ -12,7 +12,7 @@
 
 在接口目录查 `account.usage`。`GET /api/auth/me/daily-usage?timezone=Asia%2FTaipei&group_by=model` 使用浏览器会话，返回 UTC 日界 `start_at` 和 `end_at`、用量 `usage`、`estimated_credits`、`estimated_credits_complete` 和 `estimated_quota_percent`。管理员使用 `group_by` 时另返回全平台 `reconciliation` 对账汇总，包含已归属请求 `assigned`、其中缺少项目绑定的 `missing_project`、未归属请求 `unassigned`、其 Token 合计 `unassigned_tokens`（有缺失时为 `null`）、排除的继承请求 `inherited` 和已排除副本 `copies`。无绑定回执与已归属回执的 agent 类型、请求 ID、时间和五类 Token 全部一致且总量已知时，单列为副本，不再计入未归属。未改写归属，不返回来源身份，个人合计保持不变。可选 `group_by=model|project|engine` 返回 `breakdown.dimensions` 和嵌套的 `breakdown.rows`，每行有 `key`、`name`、用量、费用和 `children`。个人和 Engine 下的项目额度累计已匹配请求的区间份额，可能只覆盖部分用量。无匹配时为 null，匹配区间读数不变时为 0。有相同 Codex 请求的账本凭据时缺失关联的用量可按注册目录归入有访问权的项目。`include_engines=true` 继续提供以 `environment_id` 标识的平面 Engine 列表。浏览器收到本人的 `user.daily-usage` 时刷新摘要和已打开的明细。目录登记为 `transport: user`。
 
-查询一个 agent 和下属 agent 的累计用量时，查 `session.usage`，调用 `GET /api/sessions/:id/tab-usage`，传入父 agent 的 `path_params={"id":"<agent ID>"}`。核对 `usage.total_tokens`、`costs` 和 `complete`。累计值包括已确认的原生子代理新增用量，跨日期。无权访问时返回 404。个人今日用量只包括本人当天已归属请求，共享账号日报还可能包含其他来源。
+查询一个 agent 和下属 agent 的累计用量时，查 `session.usage`，调用 `GET /api/sessions/:id/tab-usage`，传入父 agent 的 `path_params={"id":"<agent ID>"}`。核对 `usage.total_tokens`、`costs` 和 `complete`。累计值包括已确认的原生子代理新增用量，跨日期。返回前复核权限和会话绑定，失去访问权或绑定变化时返回 404。用量查询返回 503 时保留未知值，稍后再查，勿将缺失数据当成零。个人今日用量只包括本人当天已归属请求，共享账号日报还可能包含其他来源。
 
 ## Claude Provider 用量和余额
 

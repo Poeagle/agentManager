@@ -16,20 +16,45 @@ export function startWalCheckpointWorker(db: Database.Database, warn: (error: Er
       const Database = require(workerData.driver);
       const db = new Database(workerData.path, { fileMustExist: true, timeout: 0 });
       db.pragma('synchronous = NORMAL');
+      // A full checkpoint makes the next writer restart and sync the WAL header.
+      // Keep one previous read mark during a burst so PASSIVE can flush older
+      // frames without putting that sync back on the request thread each second.
+      const cursor = new Database(workerData.path, { readonly: true, timeout: 0 });
+      const read = cursor.prepare('SELECT count(*) FROM sqlite_schema');
+      const release = () => { if (cursor.inTransaction) cursor.exec('ROLLBACK'); };
+      function pin() {
+        release();
+        cursor.exec('BEGIN');
+        read.get();
+      }
+      const oversized = () => statSync(workerData.path + '-wal', {throwIfNoEntry:false})?.size > 64 * 1024 * 1024;
       let version;
       let remaining = true;
       function checkpoint() {
         try {
           const next = db.pragma('data_version', { simple: true });
-          if (!remaining && next === version) return;
+          const changed = version !== next;
+          if (!remaining && !changed && !cursor.inTransaction) return;
+          const rolling = changed && version !== undefined && !oversized();
+          if (rolling && !cursor.inTransaction && !remaining) {
+            pin();
+            version = next;
+            return;
+          }
+          if (!rolling) release();
           const [result] = db.pragma('wal_checkpoint(PASSIVE)');
           remaining = result.busy !== 0 || result.checkpointed < result.log;
-          // A reader can pin old frames. Never wait on that reader or an active writer.
-          if (!remaining && statSync(workerData.path + '-wal', {throwIfNoEntry:false})?.size > 64 * 1024 * 1024) {
+          release();
+          // Release even the last read mark on idle or at the size limit.
+          // Never wait on an external reader or writer.
+          if (!remaining && oversized()) {
             remaining = db.pragma('wal_checkpoint(TRUNCATE)')[0].busy !== 0;
+          } else if (rolling && remaining) {
+            pin();
           }
           version = next;
         } catch (error) {
+          release();
           if (!/^(SQLITE_BUSY|SQLITE_LOCKED)(_|$)/.test(error.code ?? '')) throw error;
           remaining = true;
         }
@@ -38,6 +63,8 @@ export function startWalCheckpointWorker(db: Database.Database, warn: (error: Er
       const timer = setInterval(checkpoint, 1000);
       parentPort.once('message', () => {
         clearInterval(timer);
+        release();
+        cursor.close();
         db.close();
         parentPort.close();
       });

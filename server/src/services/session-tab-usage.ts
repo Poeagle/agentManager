@@ -49,7 +49,7 @@ export function readTabUsage(tab: Tab): TabUsage | null {
       SELECT s.tab_id FROM session_tab_usage_sources s JOIN tabs t ON s.parent_tab_id=t.id
         WHERE s.project_id IS @project AND s.owner_id IS @owner
     ), direct(source) AS (
-      SELECT h.source FROM session_tab_usage_sources h JOIN tabs t ON h.tab_id=t.id
+      SELECT h.source FROM tabs t CROSS JOIN session_tab_usage_sources h ON h.tab_id=t.id
         WHERE h.project_id IS @project AND h.owner_id IS @owner AND h.source<>''
       UNION
       SELECT n.source FROM tabs t JOIN sessions s ON s.id=t.id
@@ -89,11 +89,9 @@ export function readTabUsage(tab: Tab): TabUsage | null {
     // A fork includes historical receipts for rendering. Only the locally
     // executed requests belong to its new binding's contribution.
     const groups = db.prepare(`
-      SELECT SUM(json_extract(fact,'$.tokens.total_tokens')) AS tokens,
-        SUM(json_extract(fact,'$.cost.amount')) AS amount, json_extract(fact,'$.cost.unit') AS unit,
-        json_extract(fact,'$.cost.basis') AS basis,
-        COUNT(*)=COUNT(json_extract(fact,'$.tokens.total_tokens')) AND
-        COUNT(*)=SUM(CASE WHEN json_extract(fact,'$.cost.complete')=1 AND json_extract(fact,'$.cost.amount') IS NOT NULL THEN 1 ELSE 0 END) AS complete
+      SELECT SUM(total_tokens) AS tokens, SUM(amount) AS amount, unit, basis,
+        COUNT(*)=COUNT(total_tokens) AND
+        COUNT(*)=COUNT(amount) FILTER (WHERE complete=1) AS complete
       FROM statistics_request_details WHERE source=? AND inherited IS NOT 1
       GROUP BY unit,basis
     `).all(row.source) as Array<{tokens:number|null; amount:number|null; unit:string|null; basis:string|null; complete:number}>;

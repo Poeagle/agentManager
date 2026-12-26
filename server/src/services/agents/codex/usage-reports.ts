@@ -8,6 +8,7 @@ import { usageIdentity, usageResponseRowLimit, type cachedAccountUsage, type cac
 import { cachedEngineBalance } from './engine-balance.js';
 import { allCodexEnvironments, getCodexEnvironment, type CodexEnvironment } from './environments.js';
 import { usageDay, usageTimezone } from './usage-time.js';
+import { usageRateVersion } from './usage-credits.js';
 import { matchedQuota, type QuotaScope } from './usage-sources.js';
 import { usageReportCacheLimit } from './usage-report-cache.js';
 
@@ -170,15 +171,39 @@ export async function stopUsageReports() {
   snapshotBytes = 0;
 }
 
-/** Current reports use request matches. Only pre-interval snapshots use daily estimates. */
-export function estimateDailyQuotaShare(id: string, bounds: {start_at:string;end_at:string}, personalUsd: number, scope?:QuotaScope) {
-  const snapshot = snapshots.get(usageReportTarget([id], false).key);
-  if (!snapshot || !('timezone' in snapshot.day) || !Number.isFinite(personalUsd) || personalUsd < 0) return null;
+type DayBounds = {start_at:string;end_at:string};
+type QuotaBasis = {published:string} | {accountUsd:number;quota:number};
+
+// Transfer only the publication boundary or legacy totals, never the account's request history.
+export function dailyQuotaSnapshot(bounds:DayBounds) {
+  const bases = new Map<string,QuotaBasis>();
+  for (const [key,report] of snapshots) {
+    if (JSON.parse(key)[0]) continue;
+    const basis = quotaBasis(report,bounds);
+    if (basis) bases.set(key,basis);
+  }
+  return {revision,bases,priceVersion:usageRateVersion()};
+}
+export type DailyQuotaSnapshot = ReturnType<typeof dailyQuotaSnapshot>;
+
+export function estimateDailyQuotaShare(id:string,bounds:DayBounds,personalUsd:number,scope?:QuotaScope,remote?:DailyQuotaSnapshot) {
+  if (!Number.isFinite(personalUsd) || personalUsd < 0) return null;
+  const key=usageReportTarget([id],false).key;
+  const basis=remote ? remote.bases.get(key) : quotaBasis(snapshots.get(key),bounds);
+  if (!basis) return null;
+  if ('published' in basis) return scope ? matchedQuota(id,usageIdentity(getCodexEnvironment(id)),basis.published,
+    Date.parse(bounds.start_at),Date.parse(bounds.end_at),scope) : null;
+  if (basis.accountUsd<=0 || personalUsd>basis.accountUsd+1e-6) return null;
+  return basis.quota * Math.min(personalUsd/basis.accountUsd,1);
+}
+
+function quotaBasis(snapshot:ReportResult|undefined,bounds:DayBounds):QuotaBasis|null {
+  if (!snapshot || !('timezone' in snapshot.day)) return null;
   const start = Date.parse(bounds.start_at), end = Date.parse(bounds.end_at);
   if (Reflect.has(snapshot.day,'quota_basis')) {
     const range='quota_range' in snapshot.day ? snapshot.day.quota_range : null;
-    if(!scope||!snapshot.day.initialized||!range?.end||!('identity_changes' in range)||range.identity_changes)return null;
-    return matchedQuota(id,usageIdentity(getCodexEnvironment(id)),range.end,start,end,scope);
+    if(!snapshot.day.initialized||!range?.end||!('identity_changes' in range)||range.identity_changes)return null;
+    return {published:range.end};
   }
   if(snapshot.packed)return null;
   const timezone = snapshot.day.timezone;
@@ -208,9 +233,7 @@ export function estimateDailyQuotaShare(id: string, bounds: {start_at:string;end
     }
     accountUsd += row.estimated_usd ?? 0;
   }
-  // The background report may still lack the current user's latest requests.
-  if (accountUsd <= 0 || personalUsd > accountUsd + 1e-6) return null;
-  return observations.reduce((sum, item) => sum + item.quota, 0) * Math.min(personalUsd / accountUsd, 1);
+  return {accountUsd,quota:observations.reduce((sum,item)=>sum+item.quota,0)};
 }
 
 // Build the small calendar view once in the report worker. Model-level

@@ -3,14 +3,15 @@ import {randomBytes,randomUUID} from 'crypto';
 import {
   getUserCount, findUserByUsername, createInitialAdminAsync, hashPassword, verifyPasswordAsync,
   createSession, destroySession, setSessionCookie, clearSessionCookie,
-  readSessionCookie, claimOrphanProjects, passwordLengthError, hashApiKey,
+  stillAuthorizedRead, readSessionCookie, claimOrphanProjects, passwordLengthError, hashApiKey,
 } from '../auth.js';
 import {getDb} from '../db/index.js';
 import {userHasPermission,validateGrants,type PermissionKey,type PermissionLevel} from '../services/rbac.js';
 import { config } from '../config.js';
 import { revokeTokenConnections } from '../services/user-connections.js';
 import {requestLoginMetadata} from '../services/login-metadata.js';
-import {isDailyUsageDimension, readDailyUserUsage} from '../services/user-daily-usage.js';
+import {queryDailyUsage} from '../services/usage-queries.js';
+import {isDailyUsageDimension} from '../services/user-daily-usage.js';
 import {usageReportTimezone} from '../services/session-usage-report.js';
 import {startAuthSessionCleanup} from '../services/auth-session-cleanup.js';
 
@@ -189,7 +190,9 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     const groupBy = req.query.group_by;
     if (groupBy !== undefined && !isDailyUsageDimension(groupBy)) return reply.code(400).send({error:'无效的 group_by 参数'});
     reply.header('Cache-Control','private, no-store');
-    return readDailyUserUsage(req.user!.id, timezone.data, {includeEngines:includeEngines === 'true',groupBy,admin:req.user!.role==='admin'});
+    const result=await queryDailyUsage(req.user!.id, timezone.data, {includeEngines:includeEngines === 'true',groupBy,admin:req.user!.role==='admin'});
+    if(!stillAuthorizedRead(req))return reply.code(403).send({error:'Usage access changed'});
+    return result;
   });
 
   // Key management is available only to a browser session, never a key.

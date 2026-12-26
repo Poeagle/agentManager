@@ -152,20 +152,6 @@ function createCurrentSchema(): void {
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
-    CREATE TABLE IF NOT EXISTS execution_checkpoints (
-      file_key TEXT PRIMARY KEY,
-      fingerprint TEXT NOT NULL,
-      state TEXT NOT NULL,
-      last TEXT,
-      turn TEXT,
-      ended TEXT
-    );
-    CREATE TRIGGER IF NOT EXISTS trim_execution_checkpoints
-      AFTER INSERT ON execution_checkpoints BEGIN
-        DELETE FROM execution_checkpoints WHERE rowid <=
-          (SELECT rowid FROM execution_checkpoints ORDER BY rowid DESC LIMIT 1 OFFSET 512);
-      END;
-
     CREATE TABLE IF NOT EXISTS agent_feedback (
       seq INTEGER PRIMARY KEY,
       id TEXT NOT NULL UNIQUE,
@@ -622,6 +608,24 @@ function runMigrations(): void {
 
   if (current < 41) stageStatistics(db);
   const migrate = db.transaction(() => {
+    // This disposable cache has no foreign keys or domain dependencies.
+    // Exclude only its installation from the repair detector. Real upgrades
+    // and repairs below still check all references before committing.
+    db.exec(`
+    CREATE TABLE IF NOT EXISTS execution_checkpoints (
+      file_key TEXT PRIMARY KEY,
+      fingerprint TEXT NOT NULL,
+      state TEXT NOT NULL,
+      last TEXT,
+      turn TEXT,
+      ended TEXT
+    );
+    CREATE TRIGGER IF NOT EXISTS trim_execution_checkpoints
+      AFTER INSERT ON execution_checkpoints BEGIN
+        DELETE FROM execution_checkpoints WHERE rowid <=
+          (SELECT rowid FROM execution_checkpoints ORDER BY rowid DESC LIMIT 1 OFFSET 512);
+      END;
+    `);
     const schema = db.pragma('schema_version', {simple: true});
     createCurrentSchema();
     addColumn('session_user_access','source_session_id','TEXT REFERENCES sessions(id) ON DELETE CASCADE');

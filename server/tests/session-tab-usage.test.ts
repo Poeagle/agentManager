@@ -45,6 +45,13 @@ function receipt(native:string,tokens:number,amount:number,unit='credits',agent=
   return source;
 }
 
+it.each(['codex','claude'])('totals %s forks without expanding compressed request bodies',agent=>{
+  const session=tab('fork','native-fork',null,'own',agent);
+  receipt('native-fork',25,2,'credits',agent,'native',100);
+  getDb().function('decode_receipt',{varargs:true},()=>{throw new Error('decoded request body');});
+  expect(readTabUsage(session)).toEqual({total_tokens:25,costs:[{unit:'credits',amount:2,complete:true}],complete:true});
+});
+
 it('keeps lifetime usage through a native restart, account fork, transcript cleanup and database reopen',async()=>{
   tab('work','original');
   receipt('original',100,20);
@@ -130,6 +137,7 @@ it('reconstructs known agent bindings when upgrading a database and protects the
   await app.register(websocket);
   app.addHook('onRequest',authHook);
   await app.register(agentRoutes,{prefix:'/api'});
+  const stop=(await import('../src/services/usage-queries.js')).startUsageQueries();
   try {
     const privateTab='/api/sessions/task/tab-usage';
     const response=await app.inject({url:privateTab,headers:{cookie:`agentmanager_session=${createSession(owner)}`}});
@@ -138,8 +146,8 @@ it('reconstructs known agent bindings when upgrading a database and protects the
     expect(response.headers['cache-control']).toBe('private, no-store');
     const unrelated=createUser({username:'unrelated',password:'password1'}).id;
     expect((await app.inject({url:privateTab,headers:{cookie:`agentmanager_session=${createSession(unrelated)}`}})).statusCode).toBeGreaterThanOrEqual(403);
-  } finally {await app.close();}
-});
+  } finally {await stop();await app.close();}
+},15000);
 
 it.each(['codex','claude'])('reads %s interval details throughout the same tab lifecycle',async agent=>{
   const work=tab('work','first',null,'own',agent);

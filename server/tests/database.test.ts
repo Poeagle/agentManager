@@ -48,7 +48,47 @@ it('checkpoints committed writes off the request connection and resumes after a 
   expect(db.pragma('wal_autocheckpoint', { simple: true })).toBe(threshold);
 }, 15000);
 
+it('keeps the WAL appendable across checkpoints during sustained writes and drains at idle',async()=>{
+  const fixture=createTestDatabase();
+  cleanup=fixture.cleanup;
+  const db=getDb();
+  db.exec('CREATE TABLE traffic (n INTEGER)');
+  db.pragma('wal_checkpoint(TRUNCATE)');
+  const warn=vi.fn(),stop=startWalCheckpointWorker(db,warn);
+  try{
+    await vi.waitFor(()=>expect(db.pragma('wal_autocheckpoint',{simple:true})).toBe(0),{timeout:3000});
+    const insert=db.prepare('INSERT INTO traffic VALUES (?)');
+    insert.run(0);
+    // The WAL header sequence and salts change whenever SQLite restarts the log.
+    const generation=()=>readFileSync(fixture.path+'-wal').subarray(12,24).toString('hex');
+    const initial=generation();
+    for(let n=1;n<=27;n++){
+      await new Promise(resolve=>setTimeout(resolve,100));
+      insert.run(n);
+    }
+    expect(generation()).toBe(initial);
+    insert.run('idle-checkpoint-marker');
+    await vi.waitFor(()=>expect(readFileSync(fixture.path).includes('idle-checkpoint-marker')).toBe(true),{timeout:4500});
+    expect(warn).not.toHaveBeenCalled();
+  }finally{await stop();}
+},12000);
+
 describe('database schema and durable session identity', () => {
+  it('adds the standalone execution checkpoint cache without scanning unrelated foreign keys',()=>{
+    ({cleanup}=createTestDatabase());
+    getDb().exec('DROP TABLE execution_checkpoints');
+    const pragma=vi.spyOn(Database.prototype,'pragma');
+    closeDb();initDb();
+    expect(getDb().prepare('SELECT count(*) AS n FROM execution_checkpoints').get()).toEqual({n:0});
+    expect(getDb().pragma('foreign_key_list(execution_checkpoints)')).toEqual([]);
+    expect(getDb().pragma('foreign_keys',{simple:true})).toBe(1);
+    expect(pragma).not.toHaveBeenCalledWith('foreign_key_check');
+    // A real repair in the same migration must still validate the whole database.
+    getDb().exec('DROP TABLE execution_checkpoints; DROP TRIGGER sessions_agent_identity_insert');
+    closeDb();initDb();
+    expect(pragma).toHaveBeenCalledWith('foreign_key_check');
+  });
+
   it('checks foreign keys during schema repair and keeps enforcement on after a normal restart', () => {
     ({cleanup} = createTestDatabase());
     const pragma = vi.spyOn(Database.prototype, 'pragma');

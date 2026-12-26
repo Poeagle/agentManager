@@ -23,6 +23,7 @@ import fastifyStatic from '@fastify/static';
 import {resolve,dirname} from 'path';
 import {fileURLToPath} from 'url';
 import {closeDb,initDb,getDb} from './db/index.js';
+import {startUsageQueries} from './services/usage-queries.js';
 import {startWalCheckpointWorker} from './db/wal-checkpoint.js';
 import {initProjects} from './routes/projects.js';
 import {installPlatformApiRegistry} from './services/platform-ai/api-registry.js';
@@ -52,6 +53,7 @@ let server: FastifyInstance | null = null;
 let shuttingDown = false;
 let stopDreams: (() => Promise<void>) | undefined;
 let stopSkillWatcher: (() => Promise<void>) | undefined;
+let stopUsageQueries: (() => Promise<void>) | undefined;
 let stopWalCheckpoint: (() => Promise<void>) | undefined;
 const identityRecovery = new AbortController();
 let backgroundIdentityRecovery: Promise<void[]> | undefined;
@@ -137,6 +139,7 @@ async function start() {
   stopDreams = startDreamScheduler();
   startEngineBalance();
   startModelPricing(repairSessionPrices);
+  stopUsageQueries=startUsageQueries();
   startProviderBillingSync();
   serverResourceSampler.start();
   memorySessionReaper.start();
@@ -269,6 +272,7 @@ async function shutdown(exitCode = 0): Promise<void> {
   if (closeServer) await closeServer;
   try { await stopSessionStatistics(); } catch (error) { recordFailure('session statistics stop', error); }
   await backgroundIdentityRecovery;
+  try { await stopUsageQueries?.(); } catch (error) { recordFailure('usage reader stop', error); }
   try { await stopWalCheckpoint?.(); } catch (error) { recordFailure('WAL checkpoint worker stop', error); }
   try { getDb().pragma('wal_checkpoint(TRUNCATE)'); } catch (error) { recordFailure('database checkpoint', error); }
   try { closeDb(); } catch (error) { recordFailure('database close', error); }

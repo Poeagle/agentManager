@@ -329,7 +329,7 @@ export function apiKeyRoutePermission(method: string, path: string): [Permission
 }
 
 export function hashApiKey(token: string): string { return createHash('sha256').update(token).digest('hex'); }
-function apiKeyUser(token: string): {user:User;grants:PermissionGrants} | undefined {
+function apiKeyUser(token: string,recordUse=true): {user:User;grants:PermissionGrants} | undefined {
   if (!/^amk_[A-Za-z0-9_-]{43}$/.test(token)) return undefined;
   const db=getDb();
   const row=db.prepare('SELECT id,user_id,expires_at,grants FROM api_keys WHERE token_hash=?').get(hashApiKey(token)) as {id:string;user_id:string;expires_at:string;grants:string}|undefined;
@@ -338,7 +338,7 @@ function apiKeyUser(token: string): {user:User;grants:PermissionGrants} | undefi
   if(!user || user.disabled) return undefined;
   try{
     const grants:unknown=JSON.parse(row.grants);if(!validateGrants(grants))return undefined;
-    db.prepare('UPDATE api_keys SET last_used_at=? WHERE id=?').run(new Date().toISOString(),row.id);
+    if(recordUse)db.prepare('UPDATE api_keys SET last_used_at=? WHERE id=?').run(new Date().toISOString(),row.id);
     return {user,grants};
   }catch{return undefined;}
 }
@@ -367,10 +367,31 @@ const PUBLIC_PATHS = new Set([
 ]);
 
 const transportHeader = 'x-agent-docs-endpoint';
+const invokedReads = new WeakMap<FastifyRequest,boolean>();
 const tabTransportUsers = new WeakMap<FastifyRequest, () => User | undefined>();
 
 export function managedTabTransport(req: FastifyRequest) {
   return tabTransportUsers.get(req);
+}
+
+// Check an already authenticated read again after waiting on another thread.
+// Do not consume another internal invocation or extend a browser session here.
+export function stillAuthorizedRead(req: FastifyRequest) {
+  const id=req.user?.id;
+  if(!id || req.method!=='GET')return false;
+  const delegated=managedTabTransport(req);
+  const invoked=invokedReads.get(req);
+  const user=delegated ? delegated() : findUserById(id);
+  if(!user || user.disabled || user.id!==id)return false;
+  if(!delegated && invoked===undefined){
+    if(req.apiKeyGrants){
+      const key=apiKeyUser(/^Bearer (\S+)$/.exec(req.headers.authorization??'')?.[1]??'',false);
+      const scope=apiKeyRoutePermission(req.method,req.url.split('?')[0]);
+      if(key?.user.id!==id || !scope || !key.grants[scope[0]] || !userHasPermission(id,scope[0],scope[1]))return false;
+    }else if(!getDb().prepare("SELECT 1 FROM auth_sessions WHERE token=? AND user_id=? AND expires_at>datetime('now')")
+        .get(readSessionCookie(req)??'',id))return false;
+  }
+  return user.role==='admin'||!routeDenial(req.method,req.routeOptions.url??req.url,id,!!delegated||invoked);
 }
 
 export function requestSessionUser(req: FastifyRequest): User | undefined {
@@ -401,7 +422,10 @@ export async function authHook(req: FastifyRequest, reply: FastifyReply) {
   const invocation = pendingInvocation();
   if (invocation && !matchesInvocation(invocation,req))
     return reply.code(404).send({ error: '请求没有匹配目录接口' });
-  if (invocation) invocation.consumed = true;
+  if (invocation) {
+    invocation.consumed = true;
+    if (req.method==='GET') invokedReads.set(req,!!invocation.endpoint);
+  }
   let delegated = invocation ? findUserById(invocation.userId) : undefined;
   if (delegated?.disabled) delegated = undefined;
   if (direct) {

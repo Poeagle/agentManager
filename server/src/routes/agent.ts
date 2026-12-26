@@ -36,7 +36,7 @@ import {RESIZE_MARKER} from '../services/session-manager.js';
 import {attachExistingSession} from '../services/session-attachment.js';
 import {getTracker,getOrCreateTracker} from '../services/session-state.js';
 import type {SessionState} from '../services/session-state.js';
-import {managedTabTransport,requestSessionUser,readSessionCookie,sessionCookieName,userCanUseSessionTool,userCanAccessSession,userCanReadArchivedOwnedSession,watchSessionAccess,isAdmin} from '../auth.js';
+import {stillAuthorizedRead,managedTabTransport,requestSessionUser,readSessionCookie,sessionCookieName,userCanUseSessionTool,userCanAccessSession,userCanReadArchivedOwnedSession,watchSessionAccess,isAdmin} from '../auth.js';
 import {registerRequestConnection} from '../services/user-connections.js';
 import {requirePermission,userHasPermission} from '../services/rbac.js';
 import {getDb} from '../db/index.js';
@@ -61,7 +61,7 @@ import {beginSessionAction, readSessionMetadataDetails, readSessionUsageInterval
 import { tabUsageReportQuery } from '../services/session-usage-report.js';
 import {previousTabConversations} from '../services/tab-conversation-memory.js';
 import {sessionRecordArchiveState} from '../services/session-record-deletion.js';
-import {readTabUsage} from '../services/session-tab-usage.js';
+import {queryTabUsage,usageBinding} from '../services/usage-queries.js';
 
 
 function presentConversationMessages(id:string,nativeId:string|null,messages:ConversationMessage[]) {
@@ -356,7 +356,7 @@ export function getAgentApiContract() {
         keywords: ['子代理用量','原生子 Agent 用量','agent 累计用量'],
         description: 'Read recorded usage for this agent and its descendant agents across native conversations, including new requests from verified native children in the same Engine. Transferred historical receipts are counted once. Estimates preserve their original units and pricing basis.',
         response: {usage:'{total_tokens: number | null, costs: AgentCostEstimate[], complete: boolean} | null'},
-        errors: {404:'Session not found or not accessible'},
+        errors: {404:'Session not found or not accessible',503:'Usage query temporarily unavailable'},
       },
       {
         category: 'Sessions', method: 'GET', path: '/api/sessions/:id/conversation/brief', resource: 'conversation', operations: ['brief'],
@@ -1628,7 +1628,12 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     const session=getSession(req.params.id);
     if(!session||!canAccessAgentSession(req.user!.id,session.id)||!canUseSessionEnvironment(session,req.user!.id))
       return reply.code(404).send({error:'Session not found'});
-    return reply.header('Cache-Control','private, no-store').send({usage:readTabUsage(session)});
+    const usage=await queryTabUsage(session);
+    const current=getSession(session.id);
+    if(!current||!stillAuthorizedRead(req)||usageBinding(current)!==usageBinding(session)||!canAccessAgentSession(req.user!.id,current.id)
+        ||!canUseSessionEnvironment(current,req.user!.id))
+      return reply.code(404).send({error:'Session not found'});
+    return reply.header('Cache-Control','private, no-store').send({usage});
   });
   app.get<{Params:{id:string};Querystring:{refresh?:string}}>('/sessions/:id/controls',async(req,reply)=>{
     const session=getSession(req.params.id);

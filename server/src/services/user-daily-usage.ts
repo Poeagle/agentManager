@@ -6,7 +6,8 @@ import {nativeUsageRoots} from './native-usage.js';
 import { dailyFacts, dayRange } from './daily-usage-facts.js';
 import { usageRequestKey } from './agents/codex/usage-storage.js';
 import type Database from 'better-sqlite3';
-import { userProjectIds } from '../auth.js';
+import type { DailyQuotaSnapshot } from './agents/codex/usage-reports.js';
+import { findUserById, userProjectIds } from '../auth.js';
 import { getDb } from '../db/index.js';
 import { broadcastEphemeral } from './event-store.js';
 import { agentDescriptors, getAgent } from './agents/registry.js';
@@ -74,7 +75,7 @@ function projectBindings(owner:'@owner'|'b.binding_owner', withTabs=false) {
 
 const resolvedProject = `CASE WHEN b.channel IS NOT NULL THEN '${superProject}' ELSE b.project END`;
 
-function localDayBounds(timezone: string, now: number) {
+export function localDayBounds(timezone: string, now: number) {
   const format = new Intl.DateTimeFormat('en-CA', {timeZone:timezone, dateStyle:'short'});
   const second = Math.floor(now / 1000);
   const today = format.format(second * 1000);
@@ -308,9 +309,9 @@ function readReconciliation(db: Database.Database, params:{start:number;end:numb
       coalesce(sum(total_tokens*unbound) FILTER(WHERE assigned=0),0) END unassigned_tokens FROM matches`).get(params);
 }
 
-type DailyOptions = {now?:number;includeEngines?:boolean;admin?:boolean;groupBy?:DailyUsageDimension};
+export type DailyOptions = {now?:number;includeEngines?:boolean;admin?:boolean;groupBy?:DailyUsageDimension};
 type Reports = typeof import('./agents/codex/usage-reports.js');
-type DailySnapshot = ReturnType<typeof computeDailyUsage>;
+export type DailySnapshot = ReturnType<typeof computeDailyUsage>;
 const snapshots = new WeakMap<Database.Database,Map<string,{
   stamp:string;start:number;end:number;expires:number;data:DailySnapshot;
 }>>();
@@ -318,18 +319,34 @@ const snapshots = new WeakMap<Database.Database,Map<string,{
 // Any local write (including permissions), commit from a worker or new
 // quota snapshot invalidates the result. Never retain an uncommitted read.
 export async function readDailyUserUsage(owner:string,timezone:string,options:DailyOptions={}) {
-  const reports=await import('./agents/codex/usage-reports.js');
+  return readDailySnapshot(owner,timezone,options,await import('./agents/codex/usage-reports.js'));
+}
+
+function visibleEngines(owner:string) {
+  return agentDescriptors().flatMap(({id:agent}) =>
+    (getAgent(agent).statistics.usageEngines?.(owner) ?? []).map(engine => ({...engine,agent})));
+}
+
+// A result crossing a worker boundary must still match the caller's current scope.
+export function dailyAccess(owner:string,options:DailyOptions) {
+  const user=findUserById(owner);
+  if (!user || user.disabled || (options.admin && user.role!=='admin')) return null;
+  return JSON.stringify([user.role,visibleEngines(owner).map(({agent,id,enabled,aliases})=>[agent,id,enabled,aliases]),
+    options.groupBy && [...userProjectIds(owner)].sort(),options.groupBy && sidebarAgents(owner)]);
+}
+
+export function readDailySnapshot(owner:string,timezone:string,options:DailyOptions,reports:Reports,remote?:DailyQuotaSnapshot) {
   const db=getDb(), now=options.now??Date.now();
   registerUsageAggregate(db);
   const key=JSON.stringify([owner,timezone,!!options.admin,!!options.includeEngines,options.groupBy]);
-  const compute=()=>computeDailyUsage(db,reports,owner,timezone,now,options);
-  if(db.inTransaction)return compute();
+  const compute=()=>computeDailyUsage(db,reports,owner,timezone,now,options,remote);
+  if(db.inTransaction && !db.readonly)return compute();
   let cache=snapshots.get(db);
   if(!cache)snapshots.set(db,cache=new Map());
-  const stamp=[db.pragma('data_version',{simple:true}),db.prepare('SELECT total_changes()').pluck().get(),reports.usageReportRevision()].join('/');
+  const stamp=[db.pragma('data_version',{simple:true}),db.prepare('SELECT total_changes()').pluck().get(),remote?.revision??reports.usageReportRevision()].join('/');
   const hit=cache.get(key);
   if(hit && hit.stamp===stamp && hit.start<=now && now<hit.end && hit.expires>performance.now())return hit.data;
-  const data=db.transaction(compute)();
+  const data=db.inTransaction?compute():db.transaction(compute)();
   if(Buffer.byteLength(JSON.stringify(data))<=512*1024){
     cache.delete(key);
     if(cache.size>=32)cache.delete(cache.keys().next().value!);
@@ -339,7 +356,7 @@ export async function readDailyUserUsage(owner:string,timezone:string,options:Da
 }
 
 function computeDailyUsage(db:Database.Database,reports:Reports,owner:string,timezone:string,now:number,
-    {includeEngines=false,groupBy,admin=false}:DailyOptions){
+    {includeEngines=false,groupBy,admin=false}:DailyOptions,remote?:DailyQuotaSnapshot){
     const bounds = localDayBounds(timezone, now);
     const params = {owner, start:Date.parse(bounds.start_at), end:Date.parse(bounds.end_at)};
     const summaryRow = db.prepare(countToday).get(params) as SummaryRow;
@@ -358,7 +375,7 @@ function computeDailyUsage(db:Database.Database,reports:Reports,owner:string,tim
         WHERE o.agent='codex' AND o.environment=@account
       )`;
       const share=reports.estimateDailyQuotaShare(id,bounds,credits/CREDITS_PER_USD,
-        {bindings,owner,projects,visible:visibleProjects});
+        {bindings,owner,projects,visible:visibleProjects},remote);
       quotaByAccount.set(id,share);
       quotaByProject.set(id,projects);
       return share;
@@ -368,8 +385,7 @@ function computeDailyUsage(db:Database.Database,reports:Reports,owner:string,tim
     const summary = {...bounds, ...dailyTotals(summaryRow), estimated_quota_percent};
     if (!includeEngines && !groupBy) return summary;
     // The recorded native source keeps its Engine even when the tab switches accounts.
-    const visible = agentDescriptors().flatMap(({id:agent}) =>
-      (getAgent(agent).statistics.usageEngines?.(owner) ?? []).map(engine => ({...engine,agent})));
+    const visible = visibleEngines(owner);
     const engineSources = visible.flatMap(({agent,id,aliases}) =>
       [id,...(aliases ?? [])].map(environment => [agent,environment,id]));
     const detailParams = {...params,engineSources:JSON.stringify(engineSources)};
