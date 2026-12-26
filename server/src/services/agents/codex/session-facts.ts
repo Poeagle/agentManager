@@ -354,6 +354,15 @@ export const codexSessionFacts: AgentSessionFactsPort = {
   },
 };
 
+// Keep the cursor on the receipt primary key. Starting from the agent
+// index would rescan and sort the remaining history every 100 receipts.
+export const priceRepairBatch = `SELECT r.source,r.request_id,r.fact,s.environment,s.native_id
+    FROM statistics_request_details r CROSS JOIN session_statistics_sources s USING(source)
+    WHERE r.inherited IS NOT 1 AND s.agent='codex' AND (
+      (r.amount IS NULL AND r.basis='api' AND r.complete=0 AND s.environment GLOB 'provider:*')
+      OR (r.input_tokens>=? AND r.basis='public_usd_reference' AND r.unit='USD' AND r.complete=1))
+      AND (r.source,r.request_id)>(?,?) ORDER BY r.source,r.request_id LIMIT 100`;
+
 // Retained rollouts may be gone. A request ID alone cannot prove the provider or usage.
 async function repairCodexPrices(signal: AbortSignal) {
   const db = getDb();
@@ -363,12 +372,7 @@ async function repairCodexPrices(signal: AbortSignal) {
     .flatMap(model=>[...model.bands,...(model.fast_bands??[])])
     .map(band=>band.min_input_tokens??0).filter(value=>value>0);
   const minLong=tiers.length?Math.min(...tiers):Number.MAX_SAFE_INTEGER;
-  const read = db.prepare(`SELECT r.source,r.request_id,r.fact,s.environment,s.native_id
-    FROM statistics_request_details r JOIN session_statistics_sources s USING(source)
-    WHERE r.inherited IS NOT 1 AND s.agent='codex' AND (
-      (r.amount IS NULL AND r.basis='api' AND r.complete=0 AND s.environment GLOB 'provider:*')
-      OR (r.input_tokens>=? AND r.basis='public_usd_reference' AND r.unit='USD' AND r.complete=1))
-      AND (r.source,r.request_id)>(?,?) ORDER BY r.source,r.request_id LIMIT 100`);
+  const read = db.prepare(priceRepairBatch);
   const ledger = db.prepare(`SELECT 1 FROM codex_usage_records WHERE account=@environment
     AND event_id=unhex(@key) AND day IS NOT NULL AND json_extract(metadata,'$._session')=@nativeId
     AND provider=@provider AND model=@model AND coalesce(tier,'default')=@tier

@@ -654,6 +654,12 @@ it('attributes proven mixed-session receipts to the submitting actor, never the 
  expect((await readDailyUserUsage(other,'UTC',{now})).usage.tokens?.total_tokens??0).toBe(0);
 });
 
+it('seeks through the receipt index without sorting the entire history per price repair batch',async()=>{
+ const {priceRepairBatch}=await import('../src/services/agents/codex/session-facts.js');
+ const plan=getDb().prepare('EXPLAIN QUERY PLAN '+priceRepairBatch).all(272001,'previous','receipt') as {detail:string}[];
+ expect(plan.map(row=>row.detail).join('\n')).not.toMatch(/TEMP B-TREE|SCAN r\b/i);
+});
+
 it('repairs retained public long-context estimates once without touching API invoices',async()=>{
  const {initModelPricing}=await import('../src/services/agents/model-pricing.js');
  const {repairSessionPrices}=await import('../src/services/session-statistics.js');
