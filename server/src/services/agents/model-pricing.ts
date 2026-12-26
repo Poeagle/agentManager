@@ -471,6 +471,14 @@ async function download(url:string,fetcher:typeof fetch,signal:AbortSignal,until
  }
 }
 
+/** A long-lived worker does not share the server's in-memory catalog. */
+export function refreshStoredPricing(catalog:Catalog){
+ const db=getDb();
+ if(!db.prepare("SELECT 1 FROM sqlite_master WHERE name='agent_model_pricing'").get())return;
+ const latest=db.prepare('SELECT valid_from FROM agent_model_pricing WHERE catalog=? ORDER BY valid_from DESC LIMIT 1').pluck().get(catalog);
+ if(latest!==pricingSnapshot(catalog)?.from)load(catalog);
+}
+
 function load(catalog:Catalog){
  const snapshots=getDb().prepare('SELECT valid_from,retrieved,data FROM agent_model_pricing WHERE catalog=? ORDER BY valid_from DESC').all(catalog) as Array<{valid_from:number;retrieved:number;data:string}>;
  current.set(catalog,snapshots.map(row=>({from:row.valid_from,checked:row.retrieved,data:JSON.parse(row.data)})));

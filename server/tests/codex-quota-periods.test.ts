@@ -32,3 +32,11 @@ it('never observes a positive jump through a reset or an expired window',()=>{
   expect(quotaHours(pair,[],b.checked_at,'UTC')).toMatchObject({hours:[],gaps:1});
  }
 });
+
+it('tolerates one second of reset rounding in either direction only before both deadlines',()=>{
+ const a=sample('2026-12-26T00:08:07Z',0),b=sample('2026-12-26T00:13:07Z',1);
+ const observe=(r:number,s:number)=>quotaHours([{...a,reset_at:r},{...b,reset_at:s}],[],b.checked_at,'UTC');
+ const end=Date.parse(b.checked_at)/1000;
+ for(const delta of [1,-1])expect(observe(1798845825,1798845825+delta)).toMatchObject({hours:[{quota:1}],gaps:0});
+ for(const pair of [[end,end+1],[end+1,end],[end+2,end+4]])expect(observe(pair[0],pair[1])).toMatchObject({hours:[],gaps:1});
+});

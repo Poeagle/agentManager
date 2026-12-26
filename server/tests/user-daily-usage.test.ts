@@ -103,7 +103,7 @@ it('scopes a boundary to retained receipts and allocates weekly quota only to it
   const quota=vi.spyOn(usageReports,'estimateDailyQuotaShare').mockReturnValue(0.25);
   try{
     expect(await read()).toMatchObject({total_tokens:60,estimated_quota_percent:0.25,costs:[{unit:'credits',amount:50}]});
-    expect(quota).toHaveBeenCalledWith('native',{start_at:'2026-11-01T14:00:00.000Z',end_at:'2026-11-01T15:00:00.000Z'},2);
+    expect(quota).toHaveBeenCalledWith('native',{start_at:'2026-11-01T14:00:00.000Z',end_at:'2026-11-01T15:00:00.000Z'},2,{source:key,after:-1,through:Number.MAX_SAFE_INTEGER});
     expect(await archivedBoundaryUsage(agentContext({...session,created_by_user_id:owner}),tuple,next,next,[])).toBeUndefined();
   }finally{quota.mockRestore();}
 });
@@ -634,3 +634,78 @@ it('attributes proven mixed-session receipts to the submitting actor, never the 
  expect(accountSources('native',120)).toEqual({platform:0,pending:120,external:null});
  expect((await readDailyUserUsage(other,'UTC',{now})).usage.tokens?.total_tokens??0).toBe(0);
 });
+
+it('uses matched receipts from settled intervals for daily totals, project splits and conversation boundaries',async()=>{
+ const {initModelPricing}=await import('../src/services/agents/model-pricing.js');
+ const {exportUsageCsv}=await import('../src/services/agents/codex/usage-csv-export.js');
+ const {usageTimezone}=await import('../src/services/agents/codex/usage-time.js');
+ const {usageRequestKey}=await import('../src/services/agents/codex/usage-storage.js');
+ const {initAccountStatus}=await import('../src/services/agents/codex/account-status.js');
+ const {usageIdentity}=await import('../src/services/agents/codex/account-usage.js');
+ const {getCodexEnvironment}=await import('../src/services/agents/codex/environments.js');
+ const {agentContext}=await import('../src/services/agents/index.js');
+ const {nativeBoundaryUsage}=await import('../src/services/conversation-boundary-usage.js');
+ initAccountUsage();initAccountStatus();
+ const db=getDb(),identity=usageIdentity(getCodexEnvironment('native'));
+ const day='2027-01-01', time=(minute:string)=>day+'T08:'+minute+':00.000Z',end=time('20');
+ db.prepare('INSERT INTO codex_account_status(account,identity) VALUES(?,?)').run('native',identity);
+ db.prepare('INSERT INTO codex_usage_scan_boundary VALUES(?,?)').run('native',time('15'));
+ for(const [i,minute] of ['05','10','15','20'].entries())db.prepare('INSERT INTO codex_quota_samples VALUES(?,?,?,?,?,?)')
+   .run('native',identity,'test@example.invalid',time(minute),2000000000,[0,4,4,8][i]);
+ const session=tab('first','first',other);
+ tab('second','second',other,'codex','two');
+ const first=source('codex','first'),second=source('codex','second');
+ const cost={unit:'credits',amount:50,complete:true};
+ for(const [id,minute] of [['first','06'],['outside','07'],['second','11'],['pending','16']]){
+   if(id!=='outside')receipt(id==='first'?first:second,time(minute),id,id==='first'?{cost}:{});
+   const tokens={input_tokens:50,cached_input_tokens:25,output_tokens:10,reasoning_output_tokens:2,total_tokens:60,_session:id==='pending'?'second':id};
+   db.prepare('INSERT INTO codex_usage_dedup_events(account,event_key,day,cwd,model,tier,tokens,hour,at) VALUES(?,?,?,?,?,?,?,?,?)')
+    .run('native',usageRequestKey(id),day,'/test','gpt-6.1-sol',null,JSON.stringify(tokens),day+'T08:00:00+00:00',time(minute));
+ }
+ initModelPricing();
+ db.prepare("INSERT INTO codex_usage_status VALUES('native',?,NULL,0)").run(end);
+ db.prepare("INSERT INTO codex_usage_snapshots VALUES('native',1)").run();
+ db.prepare("INSERT INTO codex_usage_dedup_status(account,ready) VALUES('native',1)").run();
+ db.prepare("INSERT INTO codex_usage_ledger(account,last_day,timezone) VALUES('native',?,?)").run(day,usageTimezone());
+ exportUsageCsv('native');
+ const app=Fastify();
+ try{
+   await usageReports.refreshUsageReports();
+   const report=usageReports.readUsageReport(usageReports.usageReportTarget(['native'],false),'day');
+   expect(report.rows).toMatchObject([{models:[{actual_quota:4}]}]);
+   app.addHook('onRequest',authHook);
+   await app.register(authRoutes,{prefix:'/api'});
+   const clock=vi.spyOn(Date,'now').mockReturnValue(Date.parse(end));
+   try{
+     const url='/api/auth/me/daily-usage?timezone=UTC';
+     const fetchAs=(id:string)=>app.inject({url,headers:{cookie:'agentmanager_session='+createSession(id)}});
+     expect((await fetchAs(other)).json()).toMatchObject({estimated_quota_percent:2});
+     expect((await fetchAs(owner)).json()).toMatchObject({estimated_quota_percent:null});
+     expect((await app.inject({url})).statusCode).toBe(401);
+   }finally{clock.mockRestore();}
+   const read=()=>readDailyUserUsage(other,'UTC',{now:Date.parse(end),groupBy:'engine'});
+   const data=await read();
+   expect(data.estimated_quota_percent).toBeCloseTo(2);
+   const engine=data.breakdown?.rows.find(row=>row.key==='native');
+   expect(engine?.estimated_quota_percent).toBeCloseTo(2);
+   expect(engine?.children.find(row=>row.key==='one')?.estimated_quota_percent).toBeCloseTo(2);
+   expect(engine?.children.find(row=>row.key==='two')?.estimated_quota_percent).toBe(0);
+   const boundary=()=>nativeBoundaryUsage(agentContext(session),[Number.MAX_SAFE_INTEGER]);
+   expect((await boundary())?.get(Number.MAX_SAFE_INTEGER)?.estimated_quota_percent).toBeCloseTo(2);
+   db.prepare('UPDATE codex_usage_records SET total_tokens=61 WHERE account=? AND event_id=unhex(?)').run('native',usageRequestKey('first'));
+   expect((await read()).estimated_quota_percent).toBe(0);
+   expect((await boundary())?.get(Number.MAX_SAFE_INTEGER)?.estimated_quota_percent).toBeNull();
+   db.prepare('UPDATE codex_usage_records SET total_tokens=60 WHERE account=? AND event_id=unhex(?)').run('native',usageRequestKey('first'));
+   const {beginSessionAction}=await import('../src/services/session-statistics.js');
+   beginSessionAction({...sessionAgentContext(session),actorUserId:other},'input',{client_id:'verified'})('accepted');
+   db.prepare('UPDATE statistics_input_attempts SET started=? WHERE source=?').run(Date.parse(time('05')),first);
+   // A later terminal input on a tracked source is outside this user’s share.
+   expect((await read()).estimated_quota_percent).toBe(0);
+   db.prepare("INSERT INTO session_statistics_events VALUES(?,?,?,1,'native',NULL,?)").run(first,'msg',time('05'),
+    JSON.stringify({action:'input',state:'accepted',turn_id:'turn',client_id:'verified',message_id:'msg'}));
+   db.prepare('UPDATE statistics_receipts SET input_id=? WHERE source=?').run('msg',first);
+   expect((await read()).estimated_quota_percent).toBeCloseTo(2);
+   db.prepare("UPDATE statistics_templates SET shape=json_set(shape,'$.cost.unit','USD','$.cost.basis','api') WHERE id=(SELECT template FROM statistics_receipts WHERE source=?)").run(first);
+   expect((await read()).estimated_quota_percent).toBe(0);
+ }finally{await app.close();await usageReports.stopUsageReports();}
+},30000);

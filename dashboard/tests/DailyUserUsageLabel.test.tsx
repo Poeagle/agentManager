@@ -89,3 +89,13 @@ it.each(['admin','member'] as const)('identifies plans and shows balances only f
     client.clear();
   }
 });
+
+it.each([[0,'0.00%'],[0.003,'<0.01%'],[1.25,'1.25%']] as const)('shows the matched quota share %s beside today’s estimated cost',async (quota,label)=>{
+ const client=new QueryClient();
+ vi.mocked(api.auth.dailyUsage).mockResolvedValueOnce({...report,estimated_quota_percent:quota,
+   usage:{...report.usage,costs:[{unit:'credits',amount:50,complete:true}]}});
+ const view=render(<QueryClientProvider client={client}><DailyUserUsageLabel userId="fixture"/></QueryClientProvider>);
+ try{
+  expect(await screen.findByText(label)).toHaveAttribute('title',expect.stringContaining('已匹配请求'));
+ }finally{view.unmount();client.clear();}
+});

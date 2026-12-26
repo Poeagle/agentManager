@@ -38,7 +38,7 @@ export function UsageStatisticsLabel({value,description,shared=false,quotaPercen
  const estimates=value?.costs?.length?value.costs:value?.cost!==null?[value?.cost]:[];
  const costs=value?.costs?.length?compactUsageCosts(value.costs):estimates;
  const quota = valid(quotaPercent);
- const quotaText = quota === null ? null : quota.toFixed(2)+'%';
+ const quotaText = quota === null ? null : quota > 0 && quota < 0.01 ? '<0.01%' : quota.toFixed(2)+'%';
  const exact=(value:number|null|undefined)=>valid(value)===null?'unknown':integer(value!);
  const currency=(cost:ConversationCostEstimate|undefined)=>cost?.unit==='credits'?'USD':cost?.unit??'USD';
  const title=[
@@ -47,7 +47,7 @@ export function UsageStatisticsLabel({value,description,shared=false,quotaPercen
   shared?`${value?.shared_messages} updates share the same model request. Per-update usage cannot be split reliably; this request group used ${tokens?.total_tokens==null?'unknown':number(tokens.total_tokens)} tokens.`:'',
   coverage&&coverage!=='complete'?coverageLabel+'。'+(value?.reasons??[]).map(reason=>coverageReason[reason]).join('、'):!complete?'Partial recorded interval: ≥ marks a lower bound.':'',
   'Rounds count recorded model requests. Calls count native tool calls. One request issuing three tools is 1 round | 3 calls.',
-  quotaText ? `今日观测到的周额度耗用估算 ${quotaText}。` : '',
+  quotaText ? `今日观测到的周额度耗用估算（仅含有效采样区间内的已匹配请求） ${quotaText}。` : '',
   ...estimates.map(cost=>`Estimated ${currency(cost)}: ${cost?.amount==null?'unknown':formatEstimatedTokenCost(cost.amount,cost.unit,false)}. ${cost?.rate_date?`Rate date ${cost.rate_date}. `:''}${cost?.amount==null?'Pricing is unavailable until usage and applicable rates are recorded. ':''}* marks incomplete usage or pricing coverage. ${cost?.basis==='api'?'Based on recorded requests and public API tariffs.':cost?.basis==='public_usd_reference'?'USD-equivalent estimate based on public model tariffs, not an invoice.':'Reference estimate based on each request’s model and speed.'}`),
   !costs.length?'Pricing unavailable for this engine.':'',
  ].filter(Boolean).join(' ');
@@ -58,7 +58,7 @@ export function UsageStatisticsLabel({value,description,shared=false,quotaPercen
     title={cost?.unit===''?`Estimated ${label}`:`Estimated ${label} (${currency(cost)})`}>{formatEstimatedTokenCost(amount,cost?.unit??'USD',!cost?.complete||!complete)}</span></Fragment>;
  });
  const fieldEstimates=costs.some(Boolean)&&!!tokens;
- const values=[<Fragment key="total">{formatted(tokens?.total_tokens)}{costs.length>0&&<> ({estimate('amount','total')}{quotaText && <> | <span title="今日观测到的周额度耗用估算">{quotaText}</span></>})</>}</Fragment>,<Fragment key="input">{formatted(input)}{fieldEstimates&&<> ({estimate('input','uncached input')})</>}</Fragment>,<Fragment key="cache">{formatted(cached)}{(cached!==null||fieldEstimates)&&<> ({fieldEstimates&&estimate('cache','cached input')}{cached!==null&&<>{fieldEstimates&&' | '}<span className="session-chat-cache-hit" title={`Cache hit rate = cached input / input: ${hitText}${!complete?' (recorded requests only)':''}`} style={{color:cacheHitColor(hit)}}>{hitText}</span></>})</>}</Fragment>,<Fragment key="reasoning">{formatted(tokens?.reasoning_output_tokens)}{fieldEstimates&&<> ({estimate('reasoning','reasoning, included in output')})</>}</Fragment>,<Fragment key="output">{formatted(output)}{fieldEstimates&&<> ({estimate('output','output, including reasoning')})</>}</Fragment>];
+ const values=[<Fragment key="total">{formatted(tokens?.total_tokens)}{costs.length>0&&<> ({estimate('amount','total')}{quotaText && <> | <span title="今日观测到的周额度耗用估算（仅含有效采样区间内的已匹配请求）">{quotaText}</span></>})</>}</Fragment>,<Fragment key="input">{formatted(input)}{fieldEstimates&&<> ({estimate('input','uncached input')})</>}</Fragment>,<Fragment key="cache">{formatted(cached)}{(cached!==null||fieldEstimates)&&<> ({fieldEstimates&&estimate('cache','cached input')}{cached!==null&&<>{fieldEstimates&&' | '}<span className="session-chat-cache-hit" title={`Cache hit rate = cached input / input: ${hitText}${!complete?' (recorded requests only)':''}`} style={{color:cacheHitColor(hit)}}>{hitText}</span></>})</>}</Fragment>,<Fragment key="reasoning">{formatted(tokens?.reasoning_output_tokens)}{fieldEstimates&&<> ({estimate('reasoning','reasoning, included in output')})</>}</Fragment>,<Fragment key="output">{formatted(output)}{fieldEstimates&&<> ({estimate('output','output, including reasoning')})</>}</Fragment>];
  return <span className="session-chat-message-statistics" role="group" aria-label={title} title={title}
   tabIndex={collapsible?0:undefined} onClick={collapsible?event=>{event.preventDefault();event.currentTarget.focus();}:undefined}
   onKeyDown={collapsible?event=>{if(event.key==='Escape')event.currentTarget.blur();}:undefined}>

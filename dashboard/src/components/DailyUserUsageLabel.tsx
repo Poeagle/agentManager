@@ -171,7 +171,7 @@ function usageFee(row: DailyUsageGroup) {
     : usage.costs ?? (usage.cost ? [usage.cost] : []);
   const costs = compactUsageCosts(estimates);
   const fees = costs.map(({amount, unit, complete}) => formatEstimatedTokenCost(amount, unit, !complete));
-  const quota = estimated_quota_percent == null ? '' : ` (${formatPercent(estimated_quota_percent)})`;
+  const quota = estimated_quota_percent == null ? '' : ` (${estimated_quota_percent > 0 && estimated_quota_percent < 0.01 ? '<0.01%' : formatPercent(estimated_quota_percent)})`;
   if (estimated_credits != null) fees.push(formatEstimatedTokenCost(estimated_credits, 'credits', !estimated_credits_complete)+quota);
   const priced = new Map<string, number>();
   for (const cost of [...costs, {unit:'credits',amount:estimated_credits}]) {
@@ -189,7 +189,7 @@ function usageFee(row: DailyUsageGroup) {
     title:[
       costs.some(cost => !cost.complete) || estimated_credits != null && !estimated_credits_complete
         ? '部分请求缺少用量或费率' : '',
-      quota ? '括号内为预计占用的周额度百分比，项目按该账号下的订阅费用分摊' : '',
+      quota ? '括号内为预估周额度耗用，仅含有效采样区间内的已匹配请求' : '',
     ].filter(Boolean).join('。'),
   };
 }

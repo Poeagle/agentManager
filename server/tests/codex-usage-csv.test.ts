@@ -98,3 +98,22 @@ it('keeps verified intervals and isolates email changes and failed archive write
  const {range}=quotaSummary('one','UTC','one',[],null,cwd=>({cwd}));
  expect(range).toMatchObject({identity_changes:1,gaps:1,observed:2,unallocated:2,seconds:600});
 });
+
+it('repairs a persisted false reset once and refreshes older CSV observations on a scheduled scan',async()=>{
+ const {getDb}=await import('../src/db/index.js');
+ const {initAccountUsage}=await import('../src/services/agents/codex/account-usage.js');
+ const {initAccountStatus}=await import('../src/services/agents/codex/account-status.js');
+ const {exportUsageCsv}=await import('../src/services/agents/codex/usage-csv-export.js');
+ initAccountUsage();initAccountStatus();
+ const db=getDb(), start='2026-01-01T00:08:07.000Z',end='2026-01-01T00:13:07.000Z';
+ db.prepare('INSERT INTO codex_account_status(account,identity) VALUES(?,?)').run('native','id');
+ db.prepare('INSERT INTO codex_usage_scan_boundary VALUES(?,?)').run('native',end);
+ for(const [i,time] of [start,end].entries())db.prepare('INSERT INTO codex_quota_samples VALUES(?,?,?,?,?,?)')
+   .run('native','id','fixture@example.invalid',time,1798845825-i,i);
+ db.prepare('INSERT INTO codex_usage_intervals VALUES(?,?,?,?,?)').run('native','id',end,start,
+   JSON.stringify({start,end,reason:'window',change:null,hours:[],shares:[]}));
+ for(let i=0;i<2;i++){
+   exportUsageCsv('native',{scheduled:true});
+   expect(readUsageCsv('native')?.observed).toEqual([[expect.any(String),1]]);
+ }
+});

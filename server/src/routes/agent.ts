@@ -143,8 +143,8 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.188.0',
-    updatedAt:'2026-12-25',
+    version:'3.189.0',
+    updatedAt:'2026-12-26',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
     authentication: {
@@ -1082,7 +1082,7 @@ export function getAgentApiContract() {
           offset: { type: 'integer', required: false, description: 'Start at 0. Continue from usage.next_offset using the same query.' },
           version: { type:'string',required:false,description:'Pass usage.version on subsequent pages to pin the date range, dimension and snapshot.' },
         },
-        response: { usage: 'Usage rows, timezone, checked_at, partial status, and quota_hours for the selected dates. report_generated_at identifies a completed snapshot. report_pending=true and empty rows indicate initial generation. Include each quota_hours sample once across pages. Includes summary.total_tokens across the full selected snapshot (null when unknown), total_rows, version and next_offset or null. Read until null even for the default selection. With quota_basis=interval sum model shares directly. quota_range covers all intervals, with observed and unallocated points, seconds of coverage and gap count. Unfiltered source_tokens reports platform and pending totals when available. external=null means insufficient evidence.' },
+        response: { usage: 'Usage rows, timezone, checked_at, partial status, and quota_hours for the selected dates. report_generated_at identifies a completed snapshot. report_pending=true and empty rows indicate initial generation. Include each quota_hours sample once across pages. Includes summary.total_tokens across the full selected snapshot (null when unknown), total_rows, version and next_offset or null. Read until null even for the default selection. With quota_basis=interval sum model shares directly. Reset timestamps may differ by one second only before both deadlines. quota_range covers all intervals, with observed and unallocated points, seconds of coverage and gap count. Unfiltered source_tokens reports platform and pending totals when available. external=null means insufficient evidence.' },
         errors: { 409:'Snapshot expired. Discard prior pages and restart.',400: 'Invalid date range, granularity, or page parameters', 403: 'Administrator or Agent API read permission required', 404: 'Account unavailable or not visible' },
       },
       {

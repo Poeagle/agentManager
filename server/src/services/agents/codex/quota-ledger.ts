@@ -1,11 +1,11 @@
 import {getDb} from '../../../db/index.js';
 import {quotaBatches,validQuotaPair,type QuotaEvent,type QuotaSample} from './quota-allocation.js';
 import {usageDay} from './usage-time.js';
-import {estimateUsageUsd,usdReferenceRateDate} from './usage-credits.js';
+import {estimateUsageUsd,usdReferenceRateDate,usageRateVersion} from './usage-credits.js';
 
 type Interval = {
   start:string; end:string; reset:number; change:number|null; reason:string|null;
-  hours:[string,number][]; shares:[string,number][]; rate:string;
+  rateVersion:string; weight:number|null; hours:[string,number][]; shares:[string,number][]; rate:string;
 };
 
 export function initQuotaLedger(){
@@ -28,11 +28,11 @@ function localHour(timezone:string){
 
 export function* computeIntervals(samples:QuotaSample[],events:Iterable<QuotaEvent>,covered:string|null,timezone:string){
   const hour=localHour(timezone);
-  const rate=usdReferenceRateDate();
+  const rate=usdReferenceRateDate(),rateVersion=usageRateVersion();
   for(const {before,after,start,end,batch} of quotaBatches(samples,events)){
     const valid=validQuotaPair(before,after,start,end);
     const change=valid?after.used-before.used:null;
-    const item:Interval={start:before.checked_at,end:after.checked_at,reset:after.reset_at,change,rate,reason:null,hours:[],shares:[]};
+    const item:Interval={start:before.checked_at,end:after.checked_at,reset:after.reset_at,change,rate,rateVersion,weight:null,reason:null,hours:[],shares:[]};
     if(change===null){
       item.reason=before.email!==after.email?'identity':end-start>900000?'gap':'window';
       yield item;continue;
@@ -49,6 +49,7 @@ export function* computeIntervals(samples:QuotaSample[],events:Iterable<QuotaEve
       weights.set(key,(weights.get(key)??0)+value);
     }
     if(!item.reason&&total<=0)item.reason='unknown_weight';
+    if(!item.reason)item.weight=total;
     const hours=new Map<string,number>();
     if(!item.reason)for(const [key,weight] of weights){
       const points=change*weight/total;
@@ -71,7 +72,7 @@ function timed(account:string,first:string,last:string){
 
 // Reopen the first affected pair, including the sample immediately before a
 // late receipt. Never age an endpoint out until its adjoining pair is durable.
-export function publishQuotaIntervals(account:string,timezone:string,dirty?:string){
+export function publishQuotaIntervals(account:string,timezone:string,dirty?:string,onUpgrade?:(firstDay:string)=>void){
   const db=getDb();
   if(!db.prepare("SELECT 1 FROM sqlite_master WHERE name='codex_quota_samples'").get())return;
   const source=db.prepare('SELECT identity FROM codex_account_status WHERE account=?').pluck().get(account) as string|undefined;
@@ -80,7 +81,10 @@ export function publishQuotaIntervals(account:string,timezone:string,dirty?:stri
   const boundary=db.prepare('SELECT started_at FROM codex_usage_scan_boundary WHERE account=?').pluck().get(account) as string|undefined;
   const last=db.prepare('SELECT max(end) FROM codex_usage_intervals WHERE account=? AND identity=?').pluck().get(account,source) as string|null;
   const pending=db.prepare("SELECT min(start) FROM codex_usage_intervals WHERE account=? AND identity=? AND json_extract(data,'$.reason')='pending'").pluck().get(account,source) as string|null;
-  let from=pending??last;
+  // The last row is replaced in the final page. An interrupted upgrade
+  // therefore retries from the retained baseline. Keep older archives intact.
+  const upgrade=last && db.prepare("SELECT data->>'$.rateVersion' FROM codex_usage_intervals WHERE account=? AND identity=? AND end=?").pluck().get(account,source,last)!==usageRateVersion();
+  let from=upgrade?null:pending??last;
   if(dirty&&from){
     const prior=new Date(Date.parse(dirty+'T00:00:00Z')-86400000).toISOString();
     if(prior<from)from=prior;
@@ -88,6 +92,7 @@ export function publishQuotaIntervals(account:string,timezone:string,dirty?:stri
   const samples=db.prepare(`SELECT checked_at,reset_at,email,used FROM codex_quota_samples
     WHERE account=? AND identity=? AND checked_at>=? ORDER BY checked_at`).all(account,source,from??'') as QuotaSample[];
   if(samples.length<2)return;
+  if(upgrade)onUpgrade?.(usageDay(Date.parse(samples[0].checked_at),timezone));
   const save=db.prepare('INSERT OR REPLACE INTO codex_usage_intervals VALUES(?,?,?,?,?)');
   const cutoff=new Date(Date.now()-90*86400000).toISOString();
   const commit=db.transaction((batch:Interval[])=>{

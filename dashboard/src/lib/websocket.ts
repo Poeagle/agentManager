@@ -11,7 +11,7 @@ let dailyUsageTimer: ReturnType<typeof setTimeout> | undefined;
 const providerTimers=new Map<string,ReturnType<typeof setTimeout>>();
 const codexQueryGroups = {
   account: [['agent-weekly-quota', 'codex'], ['codex-reset-credits'], ['codex-engine-balance']],
-  insights: [['codex-insights'], ['codex-group-insights']],
+  insights: [['codex-insights'], ['codex-group-insights'], DAILY_USAGE_QUERY_KEY],
 } as const;
 type CodexQueryGroup = keyof typeof codexQueryGroups;
 const codexRefreshTimers: Partial<Record<CodexQueryGroup, ReturnType<typeof setTimeout>>> = {};

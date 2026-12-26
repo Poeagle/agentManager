@@ -8,7 +8,7 @@
 
 点击 Token 用量摘要打开当天明细，可按模型、项目或 Engine 账号分组，再展开其他两级。切号前的请求仍计入原 Engine。Claude 按请求原始绑定的 `claude-provider:<id>` 分组，原生和旧版 `native` 记录合并到 `claude-provider:anthropic`。Claude API 费用按原币种汇总。没有可确认或可访问的项目、Engine 名称时用量计入未归属行。Engine 名后的括号显示有权查看的当前周额度余额或 API 钱包余额。
 
-在接口目录搜索「我的今日用量」。`GET /api/auth/me/daily-usage?timezone=Asia%2FTaipei&group_by=model` 使用浏览器会话，返回 UTC 日界 `start_at` 和 `end_at`、用量 `usage`、`estimated_credits`、`estimated_credits_complete` 和 `estimated_quota_percent`。管理员使用 `group_by` 时另返回全平台 `reconciliation` 对账汇总，包含已归属请求 `assigned`、其中缺少项目绑定的 `missing_project`、未归属请求 `unassigned`、其 Token 合计 `unassigned_tokens`（有缺失时为 `null`）、排除的继承请求 `inherited` 和已排除副本 `copies`。无绑定回执与已归属回执的 agent 类型、请求 ID、时间和五类 Token 全部一致且总量已知时，单列为副本，不再计入未归属。未改写归属，不返回来源身份，个人合计保持不变。可选 `group_by=model|project|engine` 返回 `breakdown.dimensions` 和嵌套的 `breakdown.rows`，每行有 `key`、`name`、用量、费用和 `children`。区间报表不按今日费用反推个人额度。有相同 Codex 请求的账本凭据时缺失关联的用量可按注册目录归入有访问权的项目。`include_engines=true` 继续提供以 `environment_id` 标识的平面 Engine 列表。浏览器收到本人的 `user.daily-usage` 时刷新摘要和已打开的明细。目录登记为 `transport: user`。
+在接口目录搜索「我的今日用量」。`GET /api/auth/me/daily-usage?timezone=Asia%2FTaipei&group_by=model` 使用浏览器会话，返回 UTC 日界 `start_at` 和 `end_at`、用量 `usage`、`estimated_credits`、`estimated_credits_complete` 和 `estimated_quota_percent`。管理员使用 `group_by` 时另返回全平台 `reconciliation` 对账汇总，包含已归属请求 `assigned`、其中缺少项目绑定的 `missing_project`、未归属请求 `unassigned`、其 Token 合计 `unassigned_tokens`（有缺失时为 `null`）、排除的继承请求 `inherited` 和已排除副本 `copies`。无绑定回执与已归属回执的 agent 类型、请求 ID、时间和五类 Token 全部一致且总量已知时，单列为副本，不再计入未归属。未改写归属，不返回来源身份，个人合计保持不变。可选 `group_by=model|project|engine` 返回 `breakdown.dimensions` 和嵌套的 `breakdown.rows`，每行有 `key`、`name`、用量、费用和 `children`。个人和 Engine 下的项目额度累计已匹配请求的区间份额，可能只覆盖部分用量。无匹配时为 null，匹配区间读数不变时为 0。有相同 Codex 请求的账本凭据时缺失关联的用量可按注册目录归入有访问权的项目。`include_engines=true` 继续提供以 `environment_id` 标识的平面 Engine 列表。浏览器收到本人的 `user.daily-usage` 时刷新摘要和已打开的明细。目录登记为 `transport: user`。
 
 查询一个 agent 和下属 agent 的累计用量时，搜索「子代理用量」，调用 `GET /api/sessions/:id/tab-usage`，传入父 agent 的 `path_params={"id":"<agent ID>"}`。核对 `usage.total_tokens`、`costs` 和 `complete`。累计值包括已确认的原生子代理新增用量，跨日期。无权访问时返回 404。个人今日用量只包括本人当天已归属请求，共享账号日报还可能包含其他来源。
 
@@ -24,7 +24,7 @@
 
 查询某个 Codex 账号近期的项目消耗时把同一个请求对象用于 `platform_api.call` 或 `call-api`。日期按响应的 `usage.timezone` 解释，包含开始与结束日。下一页将 `usage.next_offset` 和 `usage.version` 分别传给 `offset` 和 `version`，保留日期与粒度，直到偏移为 null。收到 409 丢弃全部旧页并从头查。核对 `total_rows`、`partial` 和实收行数。`summary.total_tokens` 覆盖本次查询的全部快照行，未知为 null。收到 `partial_reason=snapshot_limit` 表示仅覆盖快照内的记录。每页的 `quota_hours` 都覆盖同一日期范围，汇总时只计一次。项目和模型的 `actual_quota` 是按采样区间内全部已知请求参考金额分摊的百分点，按日或小时直接相加。缺乏依据为 null。
 
-`quota_basis=interval` 时，`quota_range` 为全部历史区间汇总。observed 是有效观测，unallocated 是其中未分摊部分，seconds 是有效秒数，gaps 是无效区间数，identity_changes 表示登录身份变化次数（出现时停止该来源的项目分摊），legacy 是只有小时观测的旧档。未限定日期且账本完整时可查 `source_tokens` 的 platform、pending 与 external。external 为 null 代表缺少独立证据，不把 pending 全算作平台外。
+`quota_basis=interval` 时，`quota_range` 为全部历史区间汇总。重置时刻允许 1 秒取整差，末次采样必须早于两个重置时刻。observed 是有效观测，unallocated 是其中未分摊部分，seconds 是有效秒数，gaps 是无效区间数，identity_changes 表示登录身份变化次数（出现时停止该来源的项目分摊），legacy 是只有小时观测的旧档。未限定日期且账本完整时可查 `source_tokens` 的 platform、pending 与 external。external 为 null 代表缺少独立证据，不把 pending 全算作平台外。
 
 明细读取后台生成的内存报表。普通 HTTP 请求可通过 `Accept-Encoding: gzip` 协商压缩。MCP 查询大范围历史时继续按日期分页。首次生成时 `usage.report_pending` 为 `true`，空行表示报表尚未就绪。读取就绪报表时可用 `usage.report_generated_at` 核对各页属于同一代。API 钱包分组通过 `GET /api/codex/balance-groups/:group/insights` 读取，`path_params.group` 使用 Engine 列表的 `balance_group`，可传 `granularity=hour`。
 

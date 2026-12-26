@@ -88,9 +88,13 @@ function projectQuota(account:string,timezone:string,today:string,source:string|
 }
 
 export function exportUsageCsv(account:string,options:{rebuild?:boolean;scheduled?:boolean}={}) {
- const db=getDb(),pending=usageCsvPending(account);
+ const db=getDb();
+ let pending=usageCsvPending(account);
  const timezone=pending?usageStoredTimezone(account):usageTimezone();
- publishQuotaIntervals(account,timezone,options.rebuild?'0001-01-01':pending?.from_day);
+ publishQuotaIntervals(account,timezone,options.rebuild?'0001-01-01':pending?.from_day,firstDay=>{
+  markUsageCsvPending(account,firstDay);
+  pending=usageCsvPending(account);
+ });
  const status=db.prepare(`SELECT checked_at,identity,started_at FROM codex_usage_status
    LEFT JOIN codex_usage_sources USING(account) LEFT JOIN codex_usage_scan_boundary USING(account)
    WHERE account=?`).get(account) as {checked_at:string;identity:string;started_at:string}|undefined;

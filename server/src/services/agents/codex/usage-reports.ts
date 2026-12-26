@@ -7,6 +7,7 @@ import { usageIdentity, usageResponseRowLimit, type cachedAccountUsage, type cac
 import { cachedEngineBalance } from './engine-balance.js';
 import { allCodexEnvironments, getCodexEnvironment, type CodexEnvironment } from './environments.js';
 import { usageDay, usageTimezone } from './usage-time.js';
+import { matchedQuota, type QuotaScope } from './usage-sources.js';
 import { usageReportCacheLimit } from './usage-report-cache.js';
 
 export type UsageReport = ReturnType<typeof cachedAccountUsage> | ReturnType<typeof cachedGroupUsage>;
@@ -158,12 +159,17 @@ export async function stopUsageReports() {
   snapshotBytes = 0;
 }
 
-/** Allocate observed weekly-quota percentage points by the day's USD estimates. */
-export function estimateDailyQuotaShare(id: string, bounds: {start_at:string;end_at:string}, personalUsd: number) {
+/** Current reports use request matches. Only pre-interval snapshots use daily estimates. */
+export function estimateDailyQuotaShare(id: string, bounds: {start_at:string;end_at:string}, personalUsd: number, scope?:QuotaScope) {
   const snapshot = snapshots.get(usageReportTarget([id], false).key);
   if (!snapshot || !('timezone' in snapshot.day) || !Number.isFinite(personalUsd) || personalUsd < 0) return null;
-  if (Reflect.has(snapshot.day,'quota_basis') || snapshot.packed) return null; // No validated personal split across sampling gaps.
   const start = Date.parse(bounds.start_at), end = Date.parse(bounds.end_at);
+  if (Reflect.has(snapshot.day,'quota_basis')) {
+    const range='quota_range' in snapshot.day ? snapshot.day.quota_range : null;
+    if(!scope||!snapshot.day.initialized||!range?.end||!('identity_changes' in range)||range.identity_changes)return null;
+    return matchedQuota(id,usageIdentity(getCodexEnvironment(id)),range.end,start,end,scope);
+  }
+  if(snapshot.packed)return null;
   const timezone = snapshot.day.timezone;
   const day = usageDay(start, timezone);
   const sameDay = usageDay(start - 1, timezone) !== day

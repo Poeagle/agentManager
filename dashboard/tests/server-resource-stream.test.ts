@@ -114,10 +114,14 @@ describe('shared resource stream cache', () => {
       push('codex.account-status.updated');
       await vi.advanceTimersByTimeAsync(50);
       expect(values()).toEqual([2, 2, 2, 1, 1, 1]);
+      const daily=watch(['daily-user-usage','user']);
+      await vi.advanceTimersByTimeAsync(0);
       snapshot = 3;
       push('codex.insights.updated');
       await vi.advanceTimersByTimeAsync(50);
       expect(values()).toEqual([2, 2, 2, 3, 3, 1]);
+      expect(daily.observer.getCurrentResult().data).toBe(3);
+      daily.close();
       const native=watch(['claude-insights','anthropic']),otherProvider=watch(['claude-insights','other']);
       await vi.advanceTimersByTimeAsync(0);
       snapshot=7;

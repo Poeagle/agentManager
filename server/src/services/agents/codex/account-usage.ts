@@ -387,18 +387,19 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
     if(options.rebuild)db.prepare('UPDATE codex_usage_dedup_status SET hour_backfilled=1 WHERE account=?').run(id);
     // A previously recorded bad line must not pin every future scan in
     // catchup. Only a complete inventory with no new failures can advance.
-    if(db.prepare('SELECT 1 FROM codex_usage_conflicts WHERE account=? LIMIT 1').get(id)){
+    const conflicts=db.prepare('SELECT 1 FROM codex_usage_conflicts WHERE account=? LIMIT 1').get(id);
+    if(conflicts){
      result.partial=true;
      if(result.progress)result.progress.issues={...result.progress.issues,conflicting_receipts:1};
     }
-    const onlyCarried=result.inventory_complete&&!more&&result.errors>0&&result.errors===result.carried_errors;
+    const onlyCarried=!conflicts&&result.inventory_complete&&!more&&result.errors>0&&result.errors===result.carried_errors;
     db.prepare('INSERT INTO codex_usage_ledger(account,baseline_at,last_day,timezone) VALUES(?,?,?,?) ON CONFLICT(account) DO UPDATE SET last_day=excluded.last_day,timezone=excluded.timezone').run(id,baseline,previousLedger&&(result.events_truncated||!onlyCarried&&(result.partial||result.errors))?previousLedger.last_day:day,timezone);
     db.prepare('INSERT OR REPLACE INTO codex_usage_snapshots VALUES(?,1)').run(id);
     if(options.rebuild||!initialized)db.prepare("INSERT OR REPLACE INTO codex_usage_rule_versions(account,version,state,retry_at,reason) VALUES(?,?,?,?,NULL)").run(id,USAGE_RULE_VERSION,options.preserveExisting&&result.partial?'ready_partial':'ready',options.preserveExisting&&result.partial?new Date(Date.now()+86400000).toISOString():null);
     const ruleState=db.prepare('SELECT state FROM codex_usage_rule_versions WHERE account=?').get(id) as {state:string}|undefined;
     const historicalIncomplete=mode==='daily'&&prior?.error==='部分记录不可读取或缺少统计字段'&&ruleState?.state!=='ready_partial';
     db.prepare('INSERT OR REPLACE INTO codex_usage_status VALUES(?,?,?,?)').run(id,new Date().toISOString(),result.errors||historicalIncomplete?'部分记录不可读取或缺少统计字段':null,result.partial||result.errors||historicalIncomplete?1:0);
-    if(!more&&!result.partial&&!result.errors&&!result.events_truncated)db.prepare('INSERT OR REPLACE INTO codex_usage_scan_boundary VALUES(?,?)').run(id,scanStartedAt);
+    if(!more&&!result.events_truncated&&(onlyCarried||!result.partial&&!result.errors))db.prepare('INSERT OR REPLACE INTO codex_usage_scan_boundary VALUES(?,?)').run(id,scanStartedAt);
     if(result.progress?.history&&!initialized&&!replay&&!more){
      const bounds=db.prepare('SELECT min(day) first_day,max(day) last_day FROM codex_usage_events WHERE account=?').get(id);
      Object.assign(result.progress.history,bounds);

@@ -47,3 +47,29 @@ it('publishes archived usage while the API serves login status on a separate con
     vi.unstubAllEnvs();
   }
 }, 15_000);
+
+it('uses synchronized Codex pricing for new models, including after the worker has started',async()=>{
+ const fixture=createTestDatabase();
+ try{
+  const {initAccountStatus}=await import('../src/services/agents/codex/account-status.js');
+  const {initModelPricing}=await import('../src/services/agents/model-pricing.js');
+  initAccountUsage();initAccountStatus();initModelPricing();
+  const db=getDb(),day='2027-01-01',start=day+'T00:00:00.000Z',end=day+'T00:05:00.000Z';
+  db.prepare("INSERT INTO codex_usage_rule_versions(account,version,state) VALUES(?,?,'ready')").run('native',USAGE_RULE_VERSION);
+  db.prepare('INSERT INTO codex_account_status(account,identity) VALUES(?,?)').run('native','id');
+  db.prepare('INSERT INTO codex_usage_scan_boundary VALUES(?,?)').run('native',end);
+  for(const [i,time] of [start,end].entries())db.prepare('INSERT INTO codex_quota_samples VALUES(?,?,?,?,?,?)')
+    .run('native','id','fixture@example.invalid',time,2000000000,i);
+  const tokens={input_tokens:10,cached_input_tokens:0,output_tokens:0,reasoning_output_tokens:0,total_tokens:10};
+  db.prepare('INSERT INTO codex_usage_dedup_events(account,event_key,day,cwd,model,tokens,hour,at) VALUES(?,?,?,?,?,?,?,?)')
+    .run('native','event',day,'/p','new-model',JSON.stringify(tokens),start,end);
+  const publish=async()=>{
+   await runUsageJob({kind:'publish',account:'native'});
+   return JSON.parse(db.prepare('SELECT data FROM codex_usage_intervals WHERE account=?').pluck().get('native') as string);
+  };
+  expect(await publish()).toMatchObject({reason:'unknown_weight',shares:[]});
+  db.prepare('INSERT INTO agent_model_pricing VALUES(?,?,?,?)').run('codex',Date.parse(start),Date.parse(start),
+   JSON.stringify({models:{'new-model':{bands:[{rates:{input:50,cached:1,output:100}}]}}}));
+  expect(await publish()).toMatchObject({reason:null,rate:day,shares:[[expect.any(String),1]]});
+ }finally{await stopUsageJobs();fixture.cleanup();}
+},30000);

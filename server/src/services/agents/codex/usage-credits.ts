@@ -63,6 +63,7 @@ export function estimateUsageBreakdown(model:string|null,tier:string|null,tokens
  return {input:(tokens.input_tokens!-tokens.cached_input_tokens!)*rate.input*multiplier,cache:tokens.cached_input_tokens!*(rate.cached??0)*multiplier,output:tokens.output_tokens!*rate.output*multiplier,reasoning:typeof reasoning==='number'&&Number.isFinite(reasoning)&&reasoning>=0&&reasoning<=tokens.output_tokens!?reasoning*rate.output*multiplier:null};
 }
 
+export function usageRateVersion(){return String(pricingSnapshot('codex')?.from??CREDIT_RATE_DATE);}
 export function usdReferenceRateDate(){return creditRateDate();}
 export function estimateUsageUsd(model:string|null,tier:string|null,tokens:Record<string,number|null>):number|null{
  const credits=estimateUsageCredits(model,tier,tokens,'credits');

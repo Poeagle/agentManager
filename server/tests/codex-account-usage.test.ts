@@ -756,10 +756,14 @@ it('closes catchup after a complete inventory with only previously reported erro
  vi.setSystemTime(new Date('2026-01-04T12:00:00Z'));
  const progress={files_complete:1,history_files:1,bytes_read:0};
  const result={partial:true,errors:2,carried_errors:2,inventory_complete:true,progress};
+ const boundary=()=>getDb().prepare('SELECT started_at FROM codex_usage_scan_boundary').pluck().get();
+ const previous=boundary();
  respond([],{...result,carried_errors:1});await collectAccountUsage('native');
  const last=()=>getDb().prepare('SELECT last_day FROM codex_usage_ledger').pluck().get();
  expect(last()).toBe('2026-01-01');
+ expect(boundary()).toBe(previous);
  respond([],result);await collectAccountUsage('native');
+ expect(boundary()).toBe('2026-01-04T12:00:00.000Z');
  expect(last()).toBe('2026-01-04');
  expect(cachedAccountUsage('native')).toMatchObject({partial:true,progress:{errors:2,carried_errors:2}});
  await collectAccountUsage('native');

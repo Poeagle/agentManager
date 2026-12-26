@@ -1,4 +1,5 @@
 import { parentPort, workerData } from 'node:worker_threads';
+import {refreshStoredPricing} from '../model-pricing.js';
 import {refreshDailyStatistics} from '../../../db/statistics-daily.js';
 import { getDb, closeDb, openWorkerDatabase } from '../../../db/index.js';
 import { backfillUsageHours, collectAccountUsage, refreshUsageRules, stopUsageScans } from './account-usage.js';
@@ -16,6 +17,7 @@ async function run(job: UsageJob) {
       await new Promise<void>(resolve=>setImmediate(resolve));
     if(stopping)return;
   }
+  if(job.kind!=='collect'||job.options)refreshStoredPricing('codex');
   switch (job.kind) {
     case 'collect':
       await collectAccountUsage(job.account, job.options ?? {deferExport:true});

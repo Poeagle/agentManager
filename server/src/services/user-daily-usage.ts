@@ -157,7 +157,8 @@ function codexLedgerProject(db: Database.Database) {
 }
 
 function readBreakdown(db: Database.Database, params: {owner:string;start:number;end:number;engineSources:string}, groupBy: DailyUsageDimension,
-  engines: Array<{environment_id:string;name:string;estimated_quota_percent:number|null;estimated_credits:number|null}>) {
+  engines: Array<{environment_id:string;name:string;estimated_quota_percent:number|null;estimated_credits:number|null}>,
+  quotaByProject:Map<string,Map<string|null,number>>) {
   const order = dimensions[groupBy];
   const [first, second, third] = order;
   const allowedProjects = [...userProjectIds(params.owner)];
@@ -196,7 +197,9 @@ function readBreakdown(db: Database.Database, params: {owner:string;start:number
       const account = engineNames.get(path[0] ?? '');
       if (account?.estimated_quota_percent != null && account.estimated_credits != null &&
         account.estimated_credits > 0 && row.credits != null) {
-        group.estimated_quota_percent = account.estimated_quota_percent * row.credits / account.estimated_credits;
+        const shares=quotaByProject.get(account.environment_id);
+        group.estimated_quota_percent = shares?.size ? shares.get(key) ?? null
+          : account.estimated_quota_percent * row.credits / account.estimated_credits;
       }
     }
     groups.set(JSON.stringify(path),group);
@@ -243,8 +246,25 @@ export async function readDailyUserUsage(owner: string, timezone: string, {now =
     const summaryRow = db.prepare(countToday).get(params) as SummaryRow;
     const quotaEngine = summaryRow.credit_engines === 1 ? summaryRow.credit_engine : null;
 
+    const quotaByProject=new Map<string,Map<string|null,number>>();
+    const quotaByAccount=new Map<string,number|null>();
+    const visibleProjects=groupBy==='engine'?new Set(userProjectIds(owner)):undefined;
+    function personalQuota(id:string,credits:number){
+      if(quotaByAccount.has(id))return quotaByAccount.get(id)!;
+      const projects=new Map<string|null,number>();
+      const bindings=`${ownedToday}, eligible AS MATERIALIZED (
+        SELECT o.source,o.native_id,o.binding_owner,${visibleProjects?sourceProject('@owner'):'NULL'} project
+        FROM owned o JOIN (SELECT *,binding->>'$.platform_session_id' binding_tab FROM bindings) b
+          ON b.receipt_source=o.source WHERE o.agent='codex' AND o.environment=@account
+      )`;
+      const share=reports.estimateDailyQuotaShare(id,bounds,credits/CREDITS_PER_USD,
+        {bindings,owner,projects,visible:visibleProjects});
+      quotaByAccount.set(id,share);
+      quotaByProject.set(id,projects);
+      return share;
+    }
     const estimated_quota_percent = quotaEngine && summaryRow.credits != null && canUseEnvironment('codex',quotaEngine,owner)
-      ? reports.estimateDailyQuotaShare(quotaEngine,bounds,summaryRow.credits / CREDITS_PER_USD) : null;
+      ? personalQuota(quotaEngine,summaryRow.credits) : null;
     const summary = {...bounds, ...dailyTotals(summaryRow), estimated_quota_percent};
     if (!includeEngines && !groupBy) return summary;
     // The recorded native source keeps its Engine even when the tab switches accounts.
@@ -261,10 +281,10 @@ export async function readDailyUserUsage(owner: string, timezone: string, {now =
         const row = byEngine.get(engine.id);
         const total = dailyTotals(row);
         const estimated_quota_percent = engine.agent !== 'codex' || total.estimated_credits == null ? null
-          : reports.estimateDailyQuotaShare(engine.id, bounds, total.estimated_credits / CREDITS_PER_USD);
+          : personalQuota(engine.id,total.estimated_credits);
         return {environment_id:engine.id, name:engine.name, ...total, estimated_api_costs:estimatedApiCosts(row?.api_usage), estimated_quota_percent};
       });
-    const breakdown = groupBy ? readBreakdown(db, detailParams, groupBy, engines) : undefined;
+    const breakdown = groupBy ? readBreakdown(db, detailParams, groupBy, engines,quotaByProject) : undefined;
     if (groupBy === 'engine' && breakdown) {
       const used = new Set(breakdown.rows.map(row => row.key));
       for (const {environment_id,name,...engine} of engines) {

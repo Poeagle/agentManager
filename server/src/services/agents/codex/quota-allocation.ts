@@ -4,7 +4,9 @@ export type QuotaSample={checked_at:string;reset_at:number;used:number;email:str
 export type QuotaEvent={at:string;day:string;hour:string|null;cwd:string;model:string|null;tier:string|null;tokens:string};
 export function validQuotaPair(before:QuotaSample,after:QuotaSample,start:number,end:number){
  return end>start&&end-start<=900_000&&!!before.email&&before.email===after.email&&
-  Number.isFinite(after.reset_at)&&before.reset_at===after.reset_at&&end<after.reset_at*1000&&
+  // A whole-second countdown can round the same deadline either way.
+  Number.isFinite(before.reset_at)&&Number.isFinite(after.reset_at)&&Math.abs(before.reset_at-after.reset_at)<=1&&
+  end<Math.min(before.reset_at,after.reset_at)*1000&&
   before.used>=0&&after.used>=before.used&&after.used<=100;
 }
 /** Allocate observed weekly percentage-point changes only within short, intact

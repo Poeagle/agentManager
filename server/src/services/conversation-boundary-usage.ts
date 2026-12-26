@@ -36,7 +36,7 @@ async function segments(context:AgentContext, current:Binding, ends:number[]) {
   cuts.push({position:last});
   // One ordered pass for the entire requested page, including the first input
   // after each mark. Do not re-scan a long conversation for every compaction.
-  const intervals=new Map<number,{from:number;to:number;timed:boolean}>();
+  const intervals=new Map<number,{from:number;to:number;timed:boolean;after:number}>();
   const receipts=db.prepare(`SELECT position,${tokenFields},tool_calls,details,at_ms,unit,amount,complete,basis
     FROM statistics_request_details WHERE source=? AND inherited IS NOT 1 ORDER BY position`);
   let index=0;
@@ -53,7 +53,7 @@ async function segments(context:AgentContext, current:Binding, ends:number[]) {
         requests:0,tool_calls:0,tokens:publicTokenCounters(row),
         complete:!!current.complete,estimated_quota_percent:null};
       result.set(end,usage);
-      intervals.set(end,{from:Infinity,to:-Infinity,timed:true});
+      intervals.set(end,{from:Infinity,to:-Infinity,timed:true,after:cuts[index-1]?.position??-1});
     }
     // Never derive a cache rate from counters covering different sets of requests.
     if(usage.requests)for(const field of tokenFields){
@@ -86,14 +86,14 @@ async function segments(context:AgentContext, current:Binding, ends:number[]) {
   const owner=context.session.created_by_user_id;
   if(!owner||!canUseEnvironment(current.agent,current.environment,owner))return result;
   for(const [end,usage] of result){
-    const {from,to,timed}=intervals.get(end)!;
+    const {from,to,timed,after}=intervals.get(end)!;
     const [cost]=usage.costs;
     if(!timed||cost?.unit!=='credits'||!cost.complete||cost.amount==null||usage.costs.length!==1)continue;
     const hour=3600000;
     const bounds={start_at:new Date(Math.floor(from/hour)*hour).toISOString(),
       end_at:new Date((Math.floor(to/hour)+1)*hour).toISOString()};
     usage.estimated_quota_percent=await getAgent(current.agent).statistics.estimateQuotaShare?.(
-      current.environment,bounds,cost.amount/CREDITS_PER_USD).catch(()=>null) ?? null;
+      current.environment,bounds,cost.amount/CREDITS_PER_USD,{source:current.source,after,through:end}).catch(()=>null) ?? null;
   }
   return result;
 }

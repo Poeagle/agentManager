@@ -714,7 +714,7 @@ export interface AgentContextBreakdown {
 }
 export interface AgentStatisticsPort {
   /** Allocate observed weekly quota to this subscription's recorded cost for whole hours. */
-  estimateQuotaShare?(environment:string, bounds:{start_at:string;end_at:string}, usd:number):Promise<number|null>;
+  estimateQuotaShare?(environment:string, bounds:{start_at:string;end_at:string}, usd:number, segment:{source:string;after:number;through:number}):Promise<number|null>;
   /** Public reporting IDs are unique across agents. Aliases belong only to this agent's receipts. */
   usageEngines?(userId: string): Array<{id:string;name:string;enabled:boolean;aliases?:string[]}>;
   read(context: AgentContext, path: string): Promise<AgentStatistics[]>;
