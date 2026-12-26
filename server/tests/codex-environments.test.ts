@@ -220,6 +220,52 @@ describe('Codex account environments and platform ACLs',()=>{
   expect(reset.statusCode).toBe(200);expect(canUseEnvironment('codex','native',other.id)).toBe(true);expect(canUseEnvironment('codex',account.id,other.id)).toBe(false);
   expect((await app.inject({method:'PUT',url:path,headers:{cookie:cookies.admin},payload:{entries:[{id:'unknown',access:'allow'}]}})).statusCode).toBe(400);
  });
+ it('reads all 5001 selected insights through the HTTP cursor and preserves partial on the final page',async()=>{
+  vi.stubEnv('CODEX_HOME',join(db.dir,'fixture-home'));
+  const {EventEmitter}=await import('node:events');
+  const workers=await import('../src/services/agents/codex/worker.js');
+  const path='/api/codex/environments/native/insights';
+  const date='2026-12-02';
+  const rows=Array.from({length:5001},(_,i)=>({date,cwd:'/'+i,tokens:{total_tokens:1}}));
+  const day={initialized:true,partial:false,timezone:'UTC',rows,quota_basis:'interval',
+    quota_hours:[{hour:date+'T01:00:00Z',quota:8}]};
+  vi.spyOn(workers,'createCodexWorker').mockImplementation(()=>{
+   const child=Object.assign(new EventEmitter(),{terminate:async()=>0});
+   const key=usageReports.usageReportTarget(['native'],false).key;
+   const snapshot=usageReports.packReport({key,generatedAt:'2026-12-03T01:00:00Z',
+     day,hour:{...day,partial:true}} as unknown as Omit<usageReports.ReportResult,'bytes'>);
+   queueMicrotask(()=>{child.emit('message',{...snapshot,bytes:JSON.stringify(snapshot).length});child.emit('exit',0);});
+   return child as unknown as import('node:worker_threads').Worker;
+  });
+  const read=async(query:string)=>{
+   const res=await app.inject({url:path+query,headers:{cookie:cookies.admin}});
+   expect(res.statusCode).toBe(200);
+   return res.json().usage;
+  };
+  try{
+   await usageReports.refreshUsageReports();
+   const start='?from='+date+'&to='+date+'&limit=100';
+   let page=await read(start);
+   const version=page.version;
+   const received:string[]=[];
+   for(let index=0;index<51;index++){
+    expect(page).toMatchObject({version,total_rows:5001,partial:false,summary:{total_tokens:5001}});
+    expect(page.rows).toHaveLength(index===50?1:100);
+    received.push(...page.rows.map((row:{cwd:string})=>row.cwd));
+    if(index===50)break;
+    expect(page.next_offset).toBe(received.length);
+    page=await read(start+'&offset='+page.next_offset+'&version='+version);
+   }
+   expect(page.next_offset).toBeNull();
+   expect(received).toEqual(rows.map(row=>row.cwd));
+   const first=await read('');
+   expect(first).toMatchObject({partial:false,total_rows:5001,next_offset:5000});
+   const tail=await read('?offset='+first.next_offset+'&version='+first.version);
+   expect(tail).toMatchObject({next_offset:null,rows:[{cwd:'/5000'}]});
+   const partial=await read('?granularity=hour&offset=5000&limit=100');
+   expect(partial).toMatchObject({next_offset:null,partial:true,rows:[{cwd:'/5000'}]});
+  }finally{await usageReports.stopUsageReports();}
+ },30000);
  it('returns a rebuild receipt and retains the existing report while the worker is busy',async()=>{
   const path='/api/codex/environments/native/insights';
   vi.stubEnv('CODEX_HOME',join(db.dir,'empty-codex-home'));

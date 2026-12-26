@@ -36,18 +36,24 @@ export async function readAccountPages(url:string,signal:AbortSignal){
    const result=await fetchJSON<UsageResponse>(url,{signal});
    const {version,total_rows}=result.usage;
    let offset=result.usage.next_offset;
-   if(offset==null)return result;
+   if(offset==null){
+    if(total_rows!=null&&result.usage.rows.length!==total_rows)throw Error('用量报表不完整，请重试');
+    return result;
+   }
+   let {partial,error}=result.usage;
    const rows=result.usage.rows.slice();
    while(offset!=null){
     if(!version||offset!==rows.length||offset<=0||offset>=250000)throw Error('用量报表分页异常，请重试');
     const next:string=url+(url.includes('?')?'&':'?')+new URLSearchParams({version,offset:String(offset),limit:'100'});
     const {usage}=await fetchJSON<UsageResponse>(next,{signal});
     if(usage.version!==version||usage.total_rows!==total_rows||!usage.rows.length)throw Error('用量报表已更新，请重试');
+    partial ||= usage.partial;
+    error ??= usage.error;
     rows.push(...usage.rows);
     offset=usage.next_offset;
    }
    if(rows.length!==total_rows)throw Error('用量报表不完整，请重试');
-   return {...result,usage:{...result.usage,rows,next_offset:null}};
+   return {...result,usage:{...result.usage,partial,error,rows,next_offset:null}};
   }catch(error){
    if(attempt||signal.aborted||(error as {status?:number}).status!==409)throw error;
   }
@@ -106,7 +112,15 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
  const zoneLabel=data?.timezone_pending?`原缓存 ${timezone} · 本地日期重建中`:`本地时间（${timezone}）`;
  const reportRange=useMemo(()=>data?.range??usageDateRange(from,to,dimension,[...(data?.rows||[]).map(row=>row.date),...(data?.quota_hours||[]).map(sample=>sample.hour.slice(0,10))]),[data,from,to,dimension]);
  const datedRows=useMemo(()=>(data?.rows||[]).filter(r=>(!reportRange.from||r.date>=reportRange.from)&&(!reportRange.to||r.date<=reportRange.to)),[data,reportRange]);
- const filteredRows=useMemo(()=>{const dated=datedRows;const hours=(data?.quota_hours||[]).filter(h=>(!reportRange.from||h.hour.slice(0,10)>=reportRange.from)&&(!reportRange.to||h.hour.slice(0,10)<=reportRange.to));const allocated=!apiMode&&!data?.quota_basis&&(data?.quota_hours||dimension==='total')?allocateUsagePeriods(dated,hours,dimension):dated;return allocated.filter(r=>!search||`${r.cwd} ${r.project_name||''}`.toLowerCase().includes(search.toLowerCase()));},[data,datedRows,reportRange,search,apiMode,dimension]);
+ const filteredRows=useMemo(()=>{
+  // Only complete legacy reports can supply the denominator for client-side allocation.
+  let allocated=datedRows;
+  if(!apiMode&&!data?.partial&&!data?.quota_basis&&(data?.quota_hours||dimension==='total')){
+   const hours=(data?.quota_hours||[]).filter(h=>(!reportRange.from||h.hour.slice(0,10)>=reportRange.from)&&(!reportRange.to||h.hour.slice(0,10)<=reportRange.to));
+   allocated=allocateUsagePeriods(datedRows,hours,dimension);
+  }
+  return allocated.filter(r=>!search||`${r.cwd} ${r.project_name||''}`.toLowerCase().includes(search.toLowerCase()));
+ },[data,datedRows,reportRange,search,apiMode,dimension]);
  const local=useUsageTable(filteredRows,dimension,datedRows,reportRange,!analysis);
  const {rows,amountTotals}=local;
  // A brush narrows the analysis only, after allocation and the report filters.
@@ -221,7 +235,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
         {!apiMode&&<ReportDetails title="统计说明">
          <p>金额按 {data?.usd_rate_date||'当前'} 官方模型 API 费率、逐请求上下文档位及 Token 用量估算为美元等值，实际账单以服务商为准。Codex Credits 另行统计。</p>
          <p>带 * 的金额只覆盖可估价的请求。无法估价时显示 —。</p>
-         <p>{data?.quota_basis==='interval'?'额度在每个有效采样区间内按预估金额分摊，各周期直接相加。缺少依据时保留未分摊额度。':'额度按同期预估金额分摊，单位为百分点。括号内是同期每个百分点对应的美元金额。'}</p>
+         <p>{data?.partial?'数据不完整，仅汇总服务端已分摊的额度。缺少依据时显示 —。':data?.quota_basis==='interval'?'额度在每个有效采样区间内按预估金额分摊，各周期直接相加。缺少依据时保留未分摊额度。':'额度按同期预估金额分摊，单位为百分点。括号内是同期每个百分点对应的美元金额。'}</p>
          <p>占比以实际统计范围内{byPeriod?`对应${periodName}`:'全部范围'}全部项目及模型的预估金额为分母。搜索与字段筛选不改变分母。</p>
          <a href="https://learn.chatgpt.com/docs/pricing" target="_blank" rel="noreferrer">费率依据</a>
         </ReportDetails>}

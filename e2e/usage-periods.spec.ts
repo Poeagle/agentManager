@@ -409,7 +409,7 @@ test('retains interval shares across pages, dimensions and filtered projects on 
   const offset=url.searchParams.get('offset');
   if(offset)offsets.push(url.searchParams.get('version')??'');
   return route.fulfill({json:{usage:{
-   initialized:true,partial:false,timezone:'UTC',version,total_rows:2,next_offset:offset?null:1,
+   initialized:true,partial:!!offset,timezone:'UTC',version,total_rows:2,next_offset:offset?null:1,
    quota_basis:'interval',quota_hours:[{hour:date+'T09:00:00Z',quota:15}],
    quota_range:{start:date+'T09:00:00Z',end:date+'T09:05:00Z',observed:15,unallocated:3,seconds:300},
    source_tokens:{platform:100,pending:100,external:null},rows:[offset?item('Bravo',2):item('Alpha',10)],
@@ -418,6 +418,7 @@ test('retains interval shares across pages, dimensions and filtered projects on 
  await page.goto('/tests/fixtures/usage-insights.html');
  const project=page.getByRole('row').filter({has:page.getByText('/Bravo',{exact:true})});
  const amount=project.locator('td').nth(9);
+ await expect(page.locator('.ci-report-status')).toContainText('数据不完整');
  await expect(amount).toHaveText('10.00 | 2 (5)');
  await page.getByLabel('搜索项目或目录').fill('Bravo');
  for(const unit of ['week','month','hour','total']){
