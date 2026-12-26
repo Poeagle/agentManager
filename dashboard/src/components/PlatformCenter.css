@@ -33,3 +33,23 @@
   .manager-content[data-section="collaboration-skill"] nav {max-height:24dvh}
   .manager-content[data-section="agent"] .px-6 {padding-inline:12px}
 }
+
+/* Reuse the mounted directory beneath a rightward drag so its scroll offset survives. */
+.manager-overlay[data-handset='true'] .manager-platform {
+  position: relative;
+}
+.manager-overlay[data-handset='true'] .manager-navigation[inert] {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+}
+.manager-overlay[data-handset='true'] .manager-platform[data-swipe] .manager-navigation {
+  visibility: visible;
+}
+.manager-overlay[data-handset='true'] .manager-platform[data-swipe] :is(.manager-platform-header,.manager-detail) {
+  position: relative;
+  z-index: 1;
+  background: var(--bg-primary);
+  box-shadow: -5px 0 12px #0001;
+  pointer-events: none;
+}

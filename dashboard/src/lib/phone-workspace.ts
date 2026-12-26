@@ -21,9 +21,10 @@ export function useTouchPhone() {
 }
 
 function ownsSwipe(target: Element, root: HTMLElement) {
+  if (target.closest('[role=dialog]') !== root.closest('[role=dialog]')) return true;
   if (
     target.closest(
-      'input, textarea, select, [contenteditable], [role=slider], [role=dialog], .xterm, .cm-editor, .session-chat-composer button, video, canvas',
+      'input, textarea, select, [contenteditable], [role=slider], .xterm, .cm-editor, .session-chat-composer button, video, canvas',
     )
   )
     return true;
@@ -72,182 +73,214 @@ export function usePhoneWorkspace(
     const workspace = root.parentElement!;
     const header = workspace.querySelector<HTMLElement>('.workspace-header');
     const home = workspace.querySelector<HTMLElement>('.phone-home');
-    let drag: { x: number; y: number; started: number; direction: number; travel: number } | null = null;
-    let settling: Animation[] = [];
-    let quote: { message: HTMLElement; action: HTMLButtonElement } | null = null;
-    let origin: EventTarget | null = null;
-    const release = () => {
-      drag = null;
-      origin?.removeEventListener('touchmove', move as EventListener);
-      origin?.removeEventListener('touchend', end);
-      origin?.removeEventListener('touchcancel', cancel);
-      origin = null;
-    };
-    const clear = () => {
-      release();
-      if (quote) {
-        quote.message.style.removeProperty('transform');
-        quote = null;
-        root.removeAttribute('data-quoting');
-        root.style.removeProperty('--quote-y');
-      }
-      for (const animation of settling) animation.cancel();
-      settling = [];
-      if (!workspace.hasAttribute('data-swipe')) return;
-      workspace.removeAttribute('data-swipe');
-      for (const element of [header, root, home]) element?.style.removeProperty('transform');
-      home?.style.removeProperty('opacity');
-    };
-    const translate = (distance: number) => 'translate3d(' + distance + 'px,0,0)';
-    // A left swipe exposes the leading edge of the list too, so names are
-    // readable before release rather than just the trailing timestamps.
-    const listOffset = (direction: number, remaining: number) =>
-      direction < 0 ? remaining * 0.92 : -remaining * 0.15;
-    // Only move the existing layers. The list keeps its filter and scroll position,
-    // and the conversation remains active until the user commits the gesture.
-    const settle = (commit: boolean) => {
-      if (!drag?.direction || !home || !header) return clear();
-      const { direction, travel } = drag;
-      if (quote) {
-        const { message, action } = quote;
-        const ready = commit && travel >= 58 && action.isConnected;
-        if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches)
-          message.animate([{ transform: message.style.transform }, { transform: 'none' }], {
-            duration: 150,
-            easing: 'ease-out',
-          });
-        clear();
-        // Keep focus inside the touch event so iOS can present the keyboard.
-        if (ready) action.click();
-        return;
-      }
-      release();
-      const finish = () => {
-        if (commit) flushSync(onBack);
-        clear();
-      };
-      if (!travel || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return finish();
-      const width = root.clientWidth;
-      const to = commit ? width : 0;
-      const options: KeyframeAnimationOptions = {
-        duration: 110 + (110 * Math.abs(to - travel)) / width,
-        easing: 'cubic-bezier(.2,.72,.25,1)',
-        fill: 'forwards',
-      };
-      const front = { transform: translate(direction * to) };
-      const back = { transform: translate(listOffset(direction, width - to)), opacity: commit ? 1 : 0.68 };
-      const animations = [
-        header.animate([front], options),
-        root.animate([front], options),
-        home.animate([back], options),
-      ];
-      settling = animations;
-      animations[0].onfinish = () => {
-        if (settling === animations) finish();
-      };
-    };
-    const cancel = () => {
-      if (drag) settle(false);
-    };
-    const start = (event: TouchEvent) => {
-      if (settling.length || !home || !header || !home.inert) return;
-      cancel();
-      if (settling.length || event.touches.length !== 1 || !phoneInput()?.matches) return;
-      const target = event.target;
-      if (
-        !(target instanceof Element) ||
-        (viewport && viewport.scale !== 1) ||
-        document.querySelector('[aria-modal=true]') ||
-        window.getSelection()?.type === 'Range' ||
-        ownsSwipe(target, workspace)
-      )
-        return;
-      const { clientX: x, clientY: y } = event.touches[0];
-      drag = { x, y, started: event.timeStamp, direction: 0, travel: 0 };
-      // Touch events stay on the initial node even when the live transcript
-      // replaces it. A detached node no longer bubbles events to the workspace.
-      origin = target;
-      origin.addEventListener('touchmove', move as EventListener, { passive: false });
-      origin.addEventListener('touchend', end);
-      origin.addEventListener('touchcancel', cancel);
-    };
-    const move = (event: TouchEvent) => {
-      if (!drag) return;
-      if (event.touches.length !== 1 || !event.cancelable) return cancel();
-      const dx = event.touches[0].clientX - drag.x,
-        dy = event.touches[0].clientY - drag.y;
-      if (!drag.direction) {
-        if (Math.max(Math.abs(dx), Math.abs(dy)) < 7) return;
-        if (Math.abs(dx) < Math.abs(dy) * 1.5) return cancel();
-        drag.direction = Math.sign(dx);
-        const target = event.target;
-        const message =
-          dx < 0 && target instanceof Element && !target.closest('a,button:not(.session-chat-final-copy),img,pre,table')
-            ? target.closest<HTMLElement>('.session-chat-message')
-            : null;
-        const action = message?.querySelector<HTMLButtonElement>('.session-chat-quote-action');
-        if (message && action && !action.disabled) {
-          quote = { message, action };
-          root.style.setProperty('--quote-y', drag.y - root.getBoundingClientRect().top + 'px');
-        } else workspace.setAttribute('data-swipe', '');
-      }
-      event.preventDefault();
-      const width = root.clientWidth;
-      drag.travel = Math.min(width, Math.max(0, dx * drag.direction));
-      if (quote) {
-        quote.message.style.transform = translate(
-          -Math.min(drag.travel, 68 + Math.max(0, drag.travel - 68) * 0.09),
-        );
-        root.dataset.quoting = drag.travel >= 58 ? 'ready' : 'drag';
-        return;
-      }
-      const shift = translate(drag.travel * drag.direction);
-      root.style.transform = shift;
-      header!.style.transform = shift;
-      home!.style.transform = translate(listOffset(drag.direction, width - drag.travel));
-      home!.style.opacity = String(0.68 + (0.32 * drag.travel) / width);
-    };
-    const end = (event: Event) => {
-      if (!drag) return;
-      if (drag.direction > 0) {
-        // Near the right edge a fixed threshold can exceed the remaining
-        // screen. Use the final travel so pulling back still cancels.
-        const room = workspace.getBoundingClientRect().right - drag.x;
-        const threshold = Math.min(48, Math.max(12, room * 0.4));
-        const duration = event.timeStamp - drag.started;
-        const flick = duration > 0 && drag.travel >= 30 && drag.travel / duration >= 0.4;
-        settle(drag.travel >= threshold || flick);
-      } else {
-        settle(drag.travel >= (quote ? 58 : Math.min(86, root.clientWidth * 0.25)));
-      }
-    };
-    let lastWidth = root.clientWidth;
-    const resize = () => {
-      remeasure();
-      // Dismissing the keyboard can change height in the middle of a swipe.
-      if (root.clientWidth !== lastWidth) clear();
-      lastWidth = root.clientWidth;
-    };
-    workspace.addEventListener('touchstart', start, { passive: false });
-    window.addEventListener('pagehide', clear);
-    window.addEventListener('blur', clear);
-    window.addEventListener('resize', resize);
+    const unbind = bindSwipeBack({ workspace, root, header, home, onBack });
+    window.addEventListener('resize', remeasure);
     return () => {
-      workspace.removeEventListener('touchstart', start);
-      window.removeEventListener('pagehide', clear);
-      window.removeEventListener('blur', clear);
-      window.removeEventListener('resize', resize);
+      unbind();
+      window.removeEventListener('resize', remeasure);
       viewport?.removeEventListener('resize', measure);
       viewport?.removeEventListener('scroll', measure);
       document.removeEventListener('focusin', remeasure);
       document.removeEventListener('focusout', remeasure);
       window.removeEventListener('pageshow', remeasure);
       window.clearTimeout(settled);
-      clear();
       style.removeProperty('--phone-width');
       style.removeProperty('--phone-left');
       style.removeProperty('--phone-height');
       style.removeProperty('--phone-top');
     };
   }, [mobile, layout, onBack]);
+}
+
+export function usePhoneSettingsBack(enabled: boolean, dialog: RefObject<HTMLElement | null>, onBack: () => void) {
+  useEffect(() => {
+    const workspace = dialog.current;
+    if (!enabled || !workspace) return;
+    const root = workspace.querySelector<HTMLElement>('.manager-detail');
+    if (!root) return;
+    return bindSwipeBack({
+      workspace, root, settings: true, onBack,
+      header: workspace.querySelector<HTMLElement>('.manager-platform-header'),
+      home: workspace.querySelector<HTMLElement>('.manager-navigation'),
+    });
+  }, [enabled, dialog, onBack]);
+}
+
+function bindSwipeBack({ workspace, root, header, home, onBack, settings = false }: {
+  workspace: HTMLElement;
+  root: HTMLElement;
+  header: HTMLElement | null;
+  home: HTMLElement | null;
+  onBack: () => void;
+  settings?: boolean;
+}) {
+  const viewport = window.visualViewport;
+  let drag: { x: number; y: number; started: number; direction: number; travel: number } | null = null;
+  let settling: Animation[] = [];
+  let quote: { message: HTMLElement; action: HTMLButtonElement } | null = null;
+  let origin: EventTarget | null = null;
+  const release = () => {
+    drag = null;
+    origin?.removeEventListener('touchmove', move as EventListener);
+    origin?.removeEventListener('touchend', end);
+    origin?.removeEventListener('touchcancel', cancel);
+    origin = null;
+  };
+  const clear = () => {
+    release();
+    if (quote) {
+      quote.message.style.removeProperty('transform');
+      quote = null;
+      root.removeAttribute('data-quoting');
+      root.style.removeProperty('--quote-y');
+    }
+    for (const animation of settling) animation.cancel();
+    settling = [];
+    if (!workspace.hasAttribute('data-swipe')) return;
+    workspace.removeAttribute('data-swipe');
+    for (const element of [header, root, home]) element?.style.removeProperty('transform');
+    home?.style.removeProperty('opacity');
+  };
+  const translate = (distance: number) => 'translate3d(' + distance + 'px,0,0)';
+  // A left swipe exposes the leading edge of the list too, so names are
+  // readable before release rather than just the trailing timestamps.
+  const listOffset = (direction: number, remaining: number) =>
+    direction < 0 ? remaining * 0.92 : -remaining * 0.15;
+  // Only move the existing layers. The list keeps its filter and scroll position,
+  // and the conversation remains active until the user commits the gesture.
+  const settle = (commit: boolean) => {
+    if (!drag?.direction || !home || !header) return clear();
+    const { direction, travel } = drag;
+    if (quote) {
+      const { message, action } = quote;
+      const ready = commit && travel >= 58 && action.isConnected;
+      if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+        message.animate([{ transform: message.style.transform }, { transform: 'none' }], {
+          duration: 150,
+          easing: 'ease-out',
+        });
+      clear();
+      // Keep focus inside the touch event so iOS can present the keyboard.
+      if (ready) action.click();
+      return;
+    }
+    release();
+    const finish = () => {
+      if (commit) flushSync(onBack);
+      clear();
+    };
+    if (!travel || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return finish();
+    const width = root.clientWidth;
+    const to = commit ? width : 0;
+    const options: KeyframeAnimationOptions = {
+      duration: 110 + (110 * Math.abs(to - travel)) / width,
+      easing: 'cubic-bezier(.2,.72,.25,1)',
+      fill: 'forwards',
+    };
+    const front = { transform: translate(direction * to) };
+    const back = { transform: translate(listOffset(direction, width - to)), opacity: commit ? 1 : 0.68 };
+    const animations = [
+      header.animate([front], options),
+      root.animate([front], options),
+      home.animate([back], options),
+    ];
+    settling = animations;
+    animations[0].onfinish = () => {
+      if (settling === animations) finish();
+    };
+  };
+  const cancel = () => {
+    if (drag) settle(false);
+  };
+  const start = (event: TouchEvent) => {
+    if (settling.length || !home || !header || !home.inert) return;
+    cancel();
+    if (settling.length || event.touches.length !== 1 || !phoneInput()?.matches) return;
+    const target = event.target;
+    if (
+      !(target instanceof Element) ||
+      (viewport && viewport.scale !== 1) ||
+      Array.from(document.querySelectorAll('[aria-modal=true]')).some(modal => modal !== workspace) ||
+      (settings && target.closest('button,[role=switch],label,a')) ||
+      window.getSelection()?.type === 'Range' ||
+      ownsSwipe(target, workspace)
+    )
+      return;
+    const { clientX: x, clientY: y } = event.touches[0];
+    drag = { x, y, started: event.timeStamp, direction: 0, travel: 0 };
+    // Touch events stay on the initial node even when the live transcript
+    // replaces it. A detached node no longer bubbles events to the workspace.
+    origin = target;
+    origin.addEventListener('touchmove', move as EventListener, { passive: false });
+    origin.addEventListener('touchend', end);
+    origin.addEventListener('touchcancel', cancel);
+  };
+  const move = (event: TouchEvent) => {
+    if (!drag) return;
+    if (event.touches.length !== 1 || !event.cancelable) return cancel();
+    const dx = event.touches[0].clientX - drag.x,
+      dy = event.touches[0].clientY - drag.y;
+    if (!drag.direction) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 7) return;
+      if (Math.abs(dx) < Math.abs(dy) * 1.5) return cancel();
+      if (settings && dx < 0) return cancel();
+      drag.direction = Math.sign(dx);
+      const target = event.target;
+      const message =
+        dx < 0 && target instanceof Element && !target.closest('a,button:not(.session-chat-final-copy),img,pre,table')
+          ? target.closest<HTMLElement>('.session-chat-message')
+          : null;
+      const action = message?.querySelector<HTMLButtonElement>('.session-chat-quote-action');
+      if (message && action && !action.disabled) {
+        quote = { message, action };
+        root.style.setProperty('--quote-y', drag.y - root.getBoundingClientRect().top + 'px');
+      } else workspace.setAttribute('data-swipe', '');
+    }
+    event.preventDefault();
+    const width = root.clientWidth;
+    drag.travel = Math.min(width, Math.max(0, dx * drag.direction));
+    if (quote) {
+      quote.message.style.transform = translate(
+        -Math.min(drag.travel, 68 + Math.max(0, drag.travel - 68) * 0.09),
+      );
+      root.dataset.quoting = drag.travel >= 58 ? 'ready' : 'drag';
+      return;
+    }
+    const shift = translate(drag.travel * drag.direction);
+    root.style.transform = shift;
+    header!.style.transform = shift;
+    home!.style.transform = translate(listOffset(drag.direction, width - drag.travel));
+    home!.style.opacity = String(0.68 + (0.32 * drag.travel) / width);
+  };
+  const end = (event: Event) => {
+    if (!drag) return;
+    if (drag.direction > 0) {
+      // Near the right edge a fixed threshold can exceed the remaining
+      // screen. Use the final travel so pulling back still cancels.
+      const room = workspace.getBoundingClientRect().right - drag.x;
+      const threshold = Math.min(48, Math.max(12, room * 0.4));
+      const duration = event.timeStamp - drag.started;
+      const flick = duration > 0 && drag.travel >= 30 && drag.travel / duration >= 0.4;
+      settle(drag.travel >= threshold || flick);
+    } else {
+      settle(drag.travel >= (quote ? 58 : Math.min(86, root.clientWidth * 0.25)));
+    }
+  };
+  let lastWidth = root.clientWidth;
+  const resize = () => {
+    // Dismissing the keyboard can change height in the middle of a swipe.
+    if (root.clientWidth !== lastWidth) clear();
+    lastWidth = root.clientWidth;
+  };
+  workspace.addEventListener('touchstart', start, { passive: false });
+  window.addEventListener('pagehide', clear);
+  window.addEventListener('blur', clear);
+  window.addEventListener('resize', resize);
+  return () => {
+    workspace.removeEventListener('touchstart', start);
+    window.removeEventListener('pagehide', clear);
+    window.removeEventListener('blur', clear);
+    window.removeEventListener('resize', resize);
+    clear();
+  };
 }

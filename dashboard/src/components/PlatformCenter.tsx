@@ -1,7 +1,7 @@
 import {ServerLink} from './ServerLink';
-import {useTouchPhone} from '../lib/phone-workspace';
+import {usePhoneSettingsBack,useTouchPhone} from '../lib/phone-workspace';
 import {ChevronLeft, RefreshCw} from 'lucide-react';
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Activity, BookOpen, KeyRound, Settings, Users, X, Loader2, SlidersHorizontal, LayoutGrid, Braces, ChevronRight } from 'lucide-react';
 import type { AuthUser } from '../lib/api';
 import { featureAllowed, hasPermission, usePermissions } from '../lib/permissions';
@@ -42,6 +42,8 @@ export function PlatformCenter({ phoneAppearance, fromPhoneHome, currentUser, in
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [passwordSaved, setPasswordSaved] = useState(false);
   const dialogRef = useRef<HTMLElement>(null);
+  const back = useCallback(() => setDetail(false), []);
+  usePhoneSettingsBack(handset && detail && !!query.data && !query.error, dialogRef, back);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const features:Partial<Record<PlatformSection,string>> = {agents:'agent_config', 'collaboration-skill':'agent_docs'};
   const allowed = sections.filter(section=>{
@@ -91,7 +93,7 @@ export function PlatformCenter({ phoneAppearance, fromPhoneHome, currentUser, in
       <section ref={dialogRef} role="dialog" aria-modal={!homeDirectory} aria-label="平台管理" className="manager-ui manager-platform flex h-[calc(100dvh-24px)] w-full max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded border" style={{ background: 'var(--bg-primary)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}>
         {!homeDirectory && (
           <header className="manager-platform-header flex shrink-0 items-center border-b" style={{ borderColor: 'var(--border)' }}>
-            {handset && detail && <button aria-label="返回管理分类" onClick={()=>setDetail(false)}><ChevronLeft size={22}/></button>}
+            {handset && detail && <button aria-label="返回管理分类" onClick={back}><ChevronLeft size={22}/></button>}
             {!handset && <LayoutGrid size={18} color="var(--text-primary)"/>}<h2 id="platform-center-title" className="font-semibold">{handset ? (directory ? '我的' : current.label) : '平台管理'}</h2>
             {!handset && <><ChevronRight size={14} color="var(--text-muted)"/><span>{current.label}</span></>}
             <button ref={closeButtonRef} aria-label="关闭平台管理" onClick={onClose} className="ml-auto rounded-md"><X size={17}/></button>
@@ -99,9 +101,9 @@ export function PlatformCenter({ phoneAppearance, fromPhoneHome, currentUser, in
         )}
         {query.isPending ? <div className="flex flex-1 items-center justify-center gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />正在加载权限…</div> : query.error ? <div role="alert" className="p-6 text-sm">权限加载失败：{query.error.message}<button onClick={() => { void query.refetch(); }} className="ml-3 underline">重试</button></div> : (
           <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
-            <nav hidden={handset && detail} aria-label="平台管理分类" className="manager-navigation flex shrink-0 overflow-x-auto border-b sm:flex-col sm:overflow-y-auto sm:border-r sm:border-b-0" style={{ borderColor: 'var(--border)', background: 'var(--bg-primary)' }}>
+            <nav inert={handset && detail} aria-hidden={handset && detail} aria-label="平台管理分类" className="manager-navigation flex shrink-0 overflow-x-auto border-b sm:flex-col sm:overflow-y-auto sm:border-r sm:border-b-0" style={{ borderColor: 'var(--border)', background: 'var(--bg-primary)' }}>
               {phoneAppearance}
-              {homeDirectory && (
+              {handset && fromPhoneHome && (
                 <button type="button" className="flex items-center gap-2 px-3 text-left" onClick={() => window.location.reload()}>
                   <RefreshCw size={20} aria-hidden="true" />刷新应用
                 </button>
@@ -112,7 +114,7 @@ export function PlatformCenter({ phoneAppearance, fromPhoneHome, currentUser, in
               })}
               {handset && <ServerLink />}
             </nav>
-            <div hidden={directory} className="min-h-0 min-w-0 flex-1 flex flex-col">
+            <div hidden={directory} className="manager-detail min-h-0 min-w-0 flex-1 flex flex-col">
               <div key={current.id} data-section={current.id} className="platform-center-scroll manager-content min-h-0 flex-1 overflow-y-auto">
                 <Suspense fallback={<div className="p-6 text-sm">正在加载…</div>}>
                   {current.id === 'account' && <div className="page-content">

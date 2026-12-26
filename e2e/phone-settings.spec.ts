@@ -1,3 +1,4 @@
+import { touchScreen } from './phone-touch';
 import { expect, test } from '@playwright/test';
 
 for (const shell of [false, true]) {
@@ -80,7 +81,7 @@ for (const shell of [false, true]) {
         'agent-docs',
       ]) {
         await nav.getByRole('button', { name, exact: true }).tap();
-        await expect(nav).toBeHidden();
+        await expect(dialog.locator('.manager-navigation')).toBeHidden();
         const content = dialog.locator('.manager-content');
         await expect(content).toBeVisible();
         await expect(content.getByText('正在加载…', { exact: true })).toHaveCount(0);
@@ -99,8 +100,54 @@ for (const shell of [false, true]) {
             await page.screenshot({ path: info.outputPath('settings.png') });
         }
         await page.setViewportSize({ width: 390, height: 844 });
-        await dialog.getByRole('button', { name: '返回管理分类' }).tap();
+        const finger = touchScreen(page);
+        try {
+          if (name === '平台设置') {
+            const input = await content.locator('input:visible').first().boundingBox();
+            const y = input!.y + input!.height / 2;
+            await finger.start([96, y]);
+            await finger.move([215, y]);
+            await finger.end();
+            await expect(dialog).not.toHaveAttribute('data-swipe', '');
+            await expect(content).toBeVisible();
+            await finger.start([96, 25]);
+            await finger.move([215, 25]);
+            await expect(dialog).toHaveAttribute('data-swipe', '', { timeout: 700 });
+            await expect(dialog.locator('.manager-navigation')).toBeVisible({ timeout: 1200 });
+            await page.screenshot({ path: info.outputPath('settings-swipe.png') });
+            await finger.move([100, 25]);
+            await finger.end();
+            await expect(dialog.locator('.manager-navigation')).toBeHidden();
+            await expect(content).toBeVisible();
+          }
+          const x = shell ? 295 : 96;
+          await finger.start([x, 25]);
+          await finger.move([shell ? 366 : 220, 25]);
+          await finger.end();
+          await expect(nav).toBeVisible({ timeout: 2000 });
+          await expect(content).toBeHidden();
+          await expect(tabs.getByRole('button', { name: '我的' })).toHaveAttribute('aria-current', 'page');
+        } finally {
+          await finger.detach();
+        }
       }
+      await page.setViewportSize({ width: 390, height: 435 });
+      await settings.scrollIntoViewIfNeeded();
+      const offset = await nav.evaluate(el => el.scrollTop);
+      expect(offset).toBeGreaterThan(0);
+      await settings.tap();
+      await expect(dialog.locator('.manager-content input').first()).toBeVisible();
+      const finger = touchScreen(page);
+      try {
+        await finger.start([90, 155]);
+        await finger.move([235, 155]);
+        await finger.end();
+        await expect(nav).toBeVisible({ timeout: 2000 });
+        expect(await nav.evaluate(el => el.scrollTop)).toBe(offset);
+      } finally {
+        await finger.detach();
+      }
+      await page.setViewportSize({ width: 390, height: 844 });
       await expect(appearance).toBeVisible();
       await tabs.getByRole('button', { name: 'Agent', exact: true }).tap();
       await expect(dialog).toBeHidden();
