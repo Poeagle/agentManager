@@ -219,3 +219,31 @@ it('orders active agents once by execution then recency and ages out across Beij
     expect(screen.getByText('没有匹配的活跃 agent')).toBeVisible();
   }finally{ui.unmount();client.clear();vi.useRealTimers();}
 });
+
+it.each(builtinAgentDescriptors())('keeps the same name in the directory and active list for $label',agent=>{
+  const client=new QueryClient();
+  const session={id:'chat',project_id:'p',agent,mode:'session',status:'running',
+    last_activity_at:new Date().toISOString(),task:'',tab_name:'闲聊'} as Session;
+  const view=(page:'active'|'agents',custom?:string)=>(
+    <QueryClientProvider client={client}>
+      <PhoneHome userId="u" visible page={page} navigate={vi.fn()} search={vi.fn()}
+        projects={[{id:'p',name:'项目'} as Project]} sessions={[session]} loading={false} error={false}
+        state={{'project:p':{terminalInstances:[{id:'chat',label:'Session 1'}],terminalLabels:{chat:custom}}}}
+        channelLoading={false} channelError={false} openSession={vi.fn()} openChannel={vi.fn()} openNotification={vi.fn()} />
+    </QueryClientProvider>
+  );
+  const ui=render(view('agents'));
+  fireEvent.click(screen.getByRole('button',{name:'项目'}));
+  expect(screen.getByRole('button',{name:'项目 · 闲聊'})).toBeVisible();
+  ui.rerender(view('active'));
+  expect(screen.getByRole('button',{name:'项目 · 闲聊'})).toBeVisible();
+  for(const stale of ['工作会话','筛选','鹈鹕汽车']){
+    session.tab_name=stale;
+    for(const page of ['agents','active'] as const){
+      ui.rerender(view(page,'闲聊'));
+      expect(screen.getByRole('button',{name:'项目 · 闲聊'})).toBeVisible();
+    }
+  }
+  ui.unmount();
+  client.clear();
+});

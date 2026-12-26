@@ -167,6 +167,7 @@ export function PhoneHome({
   const term = query.trim().toLocaleLowerCase();
   const matches = (text: string) => text.toLocaleLowerCase().includes(term);
   const names = new Map<string, string>();
+  const fallbackNames = new Map<string, string>();
   const hidden = new Set<string>();
   for (const project of projects) {
     const saved = state?.['project:' + project.id] as
@@ -183,8 +184,8 @@ export function PhoneHome({
     if (!Array.isArray(saved?.terminalInstances)) continue;
     for (const tab of saved.terminalInstances) {
       if (!tab?.id || hidden.has(tab.id)) continue;
-      const label = tab.customLabel || names.get(tab.id) || tab.label || '';
-      names.set(tab.id, label);
+      if (tab.customLabel?.trim()) names.set(tab.id, tab.customLabel);
+      if (tab.label?.trim()) fallbackNames.set(tab.id, tab.label);
     }
   }
   // The global workspace includes every live session. Its history limit applies
@@ -219,7 +220,9 @@ export function PhoneHome({
       if (!isLiveSessionStatus(session.status)) continue;
       const note = latest.get(session.id);
       const preview = session.content_summary === '暂无对话内容' ? '' : session.content_summary;
-      const name = names.get(session.id) || session.tab_name || session.native_title || preview || 'agent';
+      const saved = fallbackNames.get(session.id);
+      const name = names.get(session.id) || (session.tab_name === '工作会话' && saved) ||
+        session.tab_name || saved || session.native_title || preview || 'agent';
       const summary = note?.body || note?.title || (preview !== name && preview) || '';
       list.push({
         key: session.id,

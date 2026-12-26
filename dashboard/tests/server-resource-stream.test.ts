@@ -39,6 +39,23 @@ describe('shared resource stream cache', () => {
   afterEach(() => {
     socket.close(); client.clear(); vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals();
   });
+  it('keeps explicit tab names for the right user and project through automated title updates',()=>{
+    const original={state:{'project:p':{terminalInstances:[{id:'s',label:'Session 1',customLabel:'旧名'}],
+      hiddenSessionIds:['other'],terminalLabels:{other:'另一个'}},'project:other':{}}};
+    const key=['workspace-state','me'];
+    client.setQueryData(key,original);
+    client.setQueryData(['workspace-state','another'],original);
+    const rename=(name:string,automatic=false)=>socket.onmessage?.({data:JSON.stringify({type:'user.tab_state',
+      data:JSON.stringify({projectId:'p',sessionId:'s',targetUserId:'me',action:'rename',name,automatic})})});
+    rename('闲聊');
+    rename('闲聊');
+    rename('自动标题',true);
+    expect(client.getQueryData(key)).toEqual({state:{'project:p':{
+      terminalInstances:[{id:'s',label:'Session 1',customLabel:'闲聊'}],
+      hiddenSessionIds:['other'],terminalLabels:{other:'另一个',s:'闲聊'}},'project:other':{}}});
+    expect(client.getQueryData(['workspace-state','another'])).toEqual(original);
+  });
+
   it('reconnects quickly after a restart, backs off and resets on success', () => {
     const start = FakeWebSocket.instances.length;
     for (const delay of [500, 1000, 2000, 3000, 3000, 500]) {
@@ -83,11 +100,11 @@ describe('shared resource stream cache', () => {
     const runtime={session_id:'native',state:'idle',pending_question_count:1,observed_at:'2026-11-03T00:00:01Z',last_activity_at:'2026-11-03T00:00:01Z'};
     const push=(runtime:unknown)=>socket.onmessage?.({data:JSON.stringify({type:'session.runtime',session_id:'s',data:JSON.stringify({runtime})})});
     push(runtime);
-    for(const key of [['sessions'],['project-sessions','p']]){expect((client.getQueryData(key) as any).sessions[0].agent_runtime).toEqual(runtime);expect(client.getQueryState(key)?.isInvalidated).toBe(false);}
+    for(const key of [['sessions'],['project-sessions','p']]){expect(client.getQueryData<{sessions:Session[]}>(key)?.sessions[0].agent_runtime).toEqual(runtime);expect(client.getQueryState(key)?.isInvalidated).toBe(false);}
     expect(client.getQueryData(historyKey)).toEqual({ sessions: [historyRow], view: 'summary' });
     push({...runtime,state:'running',observed_at:'2026-11-03T00:00:00Z'});
-    expect((client.getQueryData(['sessions']) as any).sessions[0].agent_runtime.state).toBe('idle');
-    push({...runtime,session_id:'old-binding',state:'running'});expect((client.getQueryData(['sessions']) as any).sessions[0].agent_runtime.state).toBe('idle');
+    expect(client.getQueryData<{sessions:Session[]}>(['sessions'])?.sessions[0].agent_runtime?.state).toBe('idle');
+    push({...runtime,session_id:'old-binding',state:'running'});expect(client.getQueryData<{sessions:Session[]}>(['sessions'])?.sessions[0].agent_runtime?.state).toBe('idle');
     expect(useStreamStore.getState().events).toHaveLength(0);
   });
 

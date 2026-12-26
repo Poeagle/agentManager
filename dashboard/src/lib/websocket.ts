@@ -1,4 +1,4 @@
-import { WORKSPACE_STATE_QUERY_KEY } from './workspace-state';
+import { applyWorkspaceTabState, WORKSPACE_STATE_QUERY_KEY } from './workspace-state';
 import { create } from 'zustand';
 import { focusManager, type QueryClient } from '@tanstack/react-query';
 import { api, type Event, type Session } from './api';
@@ -460,7 +460,7 @@ export function connectStream() {
       if (event.type === 'user.tab_state') {
         let detail: Record<string, unknown> = {};
         try { detail = event.data ? JSON.parse(event.data) : {}; } catch { /* ignore malformed tab payload */ }
-        window.dispatchEvent(new CustomEvent('agentmanager:user-tab-state', { detail }));
+        applyWorkspaceTabState(queryClientRef, detail);
         queryClientRef?.invalidateQueries({ queryKey: ['admin-monitor'] });
         if (detail.action === 'delete' || detail.action === 'move') {
           queryClientRef?.invalidateQueries({ queryKey: ['sessions'] });

@@ -1,3 +1,4 @@
+import {applyWorkspaceTabState} from '../lib/workspace-state';
 import {ChevronDown} from 'lucide-react';
 import {sessionAgent} from '../lib/agents';
 import {StatusToggle} from './StatusToggle';
@@ -86,7 +87,12 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
         ...(mode === 'session' ? { cli_type: cli, background_start:true, ...(!allowPrivateKnowledge && { allow_private_knowledge: false }) } : {}),
       });
     },
-    onSuccess: ({ session }) => {
+    onSuccess: ({ session }, { name }) => {
+      if (phone && name) {
+        applyWorkspaceTabState(client, {
+          action: 'rename', targetUserId: phone.userId, projectId: project.id, sessionId: session.id, name,
+        });
+      }
       for (const queryKey of [['sessions'], ['project-sessions', project.id], ...(phone ? [['sessions','phone']] : [])]) {
         void client.cancelQueries({ queryKey, exact: true });
         client.setQueryData<{ sessions: Session[] }>(queryKey, current => ({

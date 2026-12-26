@@ -998,6 +998,9 @@ test.describe('mobile workspace', () => {
       const response = await route.fetch();
       const body = await response.json();
       for (const session of body.sessions) {
+        if (session.id === 'phone-new') {
+          session.agent_runtime={state:'idle',last_activity_at:new Date().toISOString(),observed_at:new Date().toISOString()};
+        }
         if (session.id === projectTabs[0].projectId+'-2') session.my_access_level='write';
         if (session.id === projectTabs[0].projectId+'-0') session.agent_account_label='测试账号';
         if(session.status==='running' && /-[0-2]$/.test(session.id) && projectTabs.some(tab=>tab.projectId===session.project_id)){
@@ -1036,9 +1039,13 @@ test.describe('mobile workspace', () => {
       ],
     }}));
     let notify: () => void;
+    let rename: (name:string) => void;
     let incoming = false;
     await page.routeWebSocket('**/api/stream', socket => {
       socket.connectToServer();
+      rename = name => socket.send(JSON.stringify({type:'user.tab_state',data:JSON.stringify({
+        action:'rename',name,sessionId:'phone-new',projectId:projectTabs[0].projectId,targetUserId:user.id,
+      })}));
       notify = () => socket.send(JSON.stringify({type:'notification.changed',data:JSON.stringify({user_id:user.id})}));
     });
     await page.route('**/api/notifications', async route => {
@@ -1576,7 +1583,7 @@ test.describe('mobile workspace', () => {
       const fixture = new Database(join(root,'agentmanager.db'));
       try{
         fixture.prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id,created_at,updated_at) VALUES (?,?,?,'running','session','codex',?,datetime('now'),datetime('now'))")
-          .run('phone-new',data.project_id,data.tab_name,user.id);
+          .run('phone-new',data.project_id,'',user.id);
         const session=fixture.prepare("SELECT * FROM sessions WHERE id='phone-new'").get();
         await route.fulfill({json:{ok:true,session}});
       } finally {fixture.close();}
@@ -1598,6 +1605,33 @@ test.describe('mobile workspace', () => {
     expect(writes).toHaveLength(2);
     expect(writes[1]).toMatchObject({tab_name:'闲聊',environment_id:'native'});
     expect(writes[1]).not.toHaveProperty('launch_preference');
+    // The launch receipt has no name and task is empty. Even before a rename
+    // event reaches this device, all three views should use the submitted name.
+    await expect(agents).toContainText('闲聊',{timeout:1600});
+    rename!('闲聊');
     await expect(agents).toContainText('闲聊');
+    await backFromChat(page);
+    await expect(messages).toBeVisible();
+    const named=(name:string)=>page.getByRole('button',{name:'研发工作台 · '+name,exact:true});
+    await expect(named('闲聊')).toBeVisible({timeout:2500});
+    await page.screenshot({path:info.outputPath('name-agents.png')});
+    await activeTab.tap();
+    await expect(named('闲聊')).toBeVisible();
+    await page.screenshot({path:info.outputPath('name-active.png')});
+    rename!('闲聊改名');
+    await expect(named('闲聊改名')).toBeVisible();
+    await agentTab.tap();
+    await expect(named('闲聊改名')).toBeVisible();
+    await named('闲聊改名').tap();
+    await expect(agents).toContainText('闲聊改名');
+    await expect.poll(async()=>{
+      const {state}=await (await page.request.get('/api/user-state')).json();
+      return state['project:'+projectTabs[0].projectId]?.terminalLabels?.['phone-new'];
+    }).toBe('闲聊改名');
+    await page.reload();
+    await group.tap();
+    await expect(named('闲聊改名')).toBeVisible();
+    await activeTab.tap();
+    await expect(named('闲聊改名')).toBeVisible();
   });
 });
