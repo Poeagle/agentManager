@@ -757,12 +757,34 @@ export function userCanUseToolForProject(
   return toolMode === 'terminal' ? access.canTerminal : access.canSession && access.sessionClients.includes(cliType);
 }
 
+/** Create a lookup for a single synchronous pass. Discard before any await or mutation. */
+export function sessionToolAccessLookup(): typeof userCanUseSessionTool {
+  const lookup = getDb().prepare(`SELECT mode, agent_id, cli_type, agent_environment_id FROM sessions
+    WHERE id=? AND NOT EXISTS (SELECT 1 FROM session_record_deletions WHERE session_id=sessions.id AND close_tab=1)`);
+  const users = new Map<string, ReturnType<typeof sessionAccessLookup>>();
+  const features = new Map<string, boolean>();
+  const environments = new Map<string, boolean>();
+  return (userId, sessionId, _cliType, _toolMode, required='read') => {
+    const row = lookup.get(sessionId) as {
+      mode:string|null; agent_id:string|null; cli_type:string|null; agent_environment_id:string|null;
+    } | undefined;
+    if (!row) return false;
+    const featureKey = JSON.stringify([userId, required, row.mode]);
+    if (!features.has(featureKey)) features.set(featureKey, sessionFeatureAllowed(userId,required) &&
+      (row.mode!=='terminal' || !deniedFeature(featureLimits(userId),['terminal'],required)));
+    if (!features.get(featureKey)) return false;
+    const environmentKey = JSON.stringify([userId,row.agent_id,row.cli_type,row.agent_environment_id]);
+    if (!environments.has(environmentKey)) environments.set(environmentKey,canUseSessionEnvironment(row,userId));
+    if (!environments.get(environmentKey)) return false;
+    let access = users.get(userId);
+    if (!access) users.set(userId,access=sessionAccessLookup(userId));
+    const level = access(sessionId);
+    return !!level && sessionAccessRank[level]>=sessionAccessRank[required];
+  };
+}
+
 export function userCanUseSessionTool(userId: string, sessionId: string, cliType: string, toolMode: 'session' | 'terminal',required:SessionAccessLevel='read'): boolean {
-  const row = getDb().prepare('SELECT project_id, mode, created_by_user_id, agent_id, cli_type, agent_environment_id FROM sessions WHERE id = ?').get(sessionId) as
-    | { project_id: string | null; mode: string | null; created_by_user_id: string | null;agent_id:string|null;cli_type:string|null;agent_environment_id:string|null }
-    | undefined;
-  return !!row && (row.mode!=='terminal' || !deniedFeature(featureLimits(userId),['terminal'],required)) &&
-    !isSessionTabPermanentlyClosed(sessionId)&&canUseSessionEnvironment(row,userId)&&userCanAccessSession(userId,sessionId,required);
+  return sessionToolAccessLookup()(userId,sessionId,cliType,toolMode,required);
 }
 
 export function setProjectToolAccess(params: {

@@ -4453,6 +4453,32 @@ it('pages authorized names before loading schedule details or latest evidence', 
   expect((await app.inject({url:base+'/projects/q',headers})).statusCode).toBe(404);
 });
 
+it.each(['claude','codex'])('pages live work and discards earlier %s observations on revocation before returning', async agent=>{
+  const reader=createUser({username:'runtime-reader',password:'isolated-password'}).id;
+  const grant=(projectId:string,allowed:boolean)=>setProjectToolAccess({
+    projectId,userId:reader,canSession:allowed,canTerminal:false,sessionClients:[agent],grantedBy:owner,
+  });
+  grant('p',true);
+  grant('q',true);
+  tab('reading',reader,'p',agent);
+  for(let i=0;i<101;i++)tab('running-'+i,reader,'q',agent);
+  let revoke=false;
+  vi.spyOn(getAgent(agent).runtime,'read').mockImplementation(async context=>{
+    if(revoke && context.session.id==='running-99')grant('q',false);
+    return {state:'running',source:'fixture',session_id:context.nativeId,observed_at:'2026-12-01T00:00:00Z',last_activity_at:null,reason:''};
+  });
+  const clients=mcpClients(await app.listen({host:'127.0.0.1',port:0}));
+  try {
+    const client=await clients.connect('reading');
+    const read=async (cursor?:string)=>(await client.callTool({name:'projects',arguments:{action:'running',project_id:'q',cursor}})).structuredContent!;
+    const first=await read();
+    expect(first).toMatchObject({running_count:100,checked_count:100,next_cursor:expect.any(String)});
+    expect(await read(String(first.next_cursor))).toMatchObject({running_count:1,next_cursor:null,projects:[{id:'q',agents:[{tab_id:'running-100'}]}]});
+    revoke=true;
+    expect(await read()).toMatchObject({projects:[],checked_count:0,running_count:0,unknown_count:0});
+  } finally { await clients.close(); }
+});
+
 it.each(['claude','codex'])('rechecks a %s target after asynchronous directory reads', async agent=>{
   const reader=createUser({username:'directory-owner',password:'isolated-password'}).id;
   const grant=(projectId:string,allowed:boolean)=>setProjectToolAccess({

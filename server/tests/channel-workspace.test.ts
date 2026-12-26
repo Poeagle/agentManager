@@ -706,6 +706,8 @@ describe('persistent channel workspace', () => {
     expect(instructions).toContain('结束当前轮');
     expect(instructions).toContain('平台已有信息或 API 能解决的事');
     expect(instructions).toContain('混合请求先答已知部分');
+    expect(instructions).toContain('直接用 projects.running');
+    expect(instructions).toContain('先发已确认的答案');
     for (const parameter of ['query_text','endpoint_id','target_tab_ids','initial_message','message_id','task_id','request_id'])
       expect(instructions).toContain(parameter);
     expect(instructions).toContain('channel_update');

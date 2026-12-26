@@ -10,7 +10,7 @@ import { sessionRecordArchiveState } from '../services/session-record-deletion.j
 import { createHash, randomUUID } from 'node:crypto';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { findUserById, userCanUseSessionTool, userCanUseToolForProject, userProjectIds, type SessionAccessLevel } from '../auth.js';
+import { findUserById, sessionToolAccessLookup, userCanUseSessionTool, userCanUseToolForProject, userProjectIds, type SessionAccessLevel } from '../auth.js';
 import { getDb } from '../db/index.js';
 import { agentDocsAllowed, agentDocsLiveStates, channelReportPending, agentDocsTabAccessible, preparingProjectTab, childAgentInstructions, authenticatedPlatformTab, withAgentDocsCreation, withAgentDocsHandoff } from '../services/agent-docs.js';
 import { agentDocsApiPath, agentDocsMcpPath, agentDocsInvokePath, agentDocsDispatcherPaths } from '../services/agent-docs-mcp.js';
@@ -143,17 +143,17 @@ function ownedTab(scope: Scope, id: string, includeEnded = false) {
   return target?.created_by_user_id === scope.userId && target.project_id === scope.projectId ? target : undefined;
 }
 
-function accessibleOwnedTab(userId: string, id: string, includeEnded = false, level: SessionAccessLevel = 'read') {
+function accessibleOwnedTab(userId: string, id: string, includeEnded = false, level: SessionAccessLevel = 'read', canUse=userCanUseSessionTool) {
   const target = getSession(id);
   if (!target) return;
   const owner = target.created_by_user_id === userId;
   if (!owner && !getDb().prepare('SELECT 1 FROM session_user_access WHERE session_id=? AND user_id=?').get(id,userId)) return;
   const accessible = includeEnded ? agentDocsTabAccessible : agentDocsAllowed;
-  if (!accessible(target)) return;
+  if (!accessible(target,'read',canUse)) return;
   // The owner read was checked by accessible(). Shared callers still need
   // their own grant, and write/delete always require the requested level.
   if (owner && level === 'read') return target;
-  return userCanUseSessionTool(userId,id,agentForSession(target).descriptor.id,'session',level) ? target : undefined;
+  return canUse(userId,id,agentForSession(target).descriptor.id,'session',level) ? target : undefined;
 }
 
 function sameTabBinding(a: Session, b: Session): boolean {
@@ -1147,82 +1147,82 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       }
       const allowedProjects = accessibleProjects.filter(id => (!requestedProject || id === requestedProject) && (!parent || id === scope.projectId));
       const includeEnded = req.query.include_ended === 'true';
-      const rows = getDb().prepare(`SELECT s.id,s.rowid AS cursor,p.id AS project_id,p.name AS project_name FROM sessions s JOIN projects p ON p.id=s.project_id
+      const rows = getDb().prepare(`SELECT s.id,s.rowid AS cursor FROM sessions s JOIN projects p ON p.id=s.project_id
         WHERE (s.created_by_user_id=? OR EXISTS (SELECT 1 FROM session_user_access a WHERE a.session_id=s.id AND a.user_id=?))
           AND p.id IN (SELECT value FROM json_each(?)) AND s.mode='session' AND s.rowid>?
           ${includeEnded ? '' : 'AND s.status IN (SELECT value FROM json_each(?))'}
         ${parent ? 'AND s.parent_session_id=?' : ''} ORDER BY s.rowid LIMIT ?`)
         .all(scope.userId,scope.userId, JSON.stringify(allowedProjects), cursor,
           ...(includeEnded ? [] : [JSON.stringify(agentDocsLiveStates)]), ...(parent ? [parent] : []), pageSize + 1) as
-          Array<{ id: string; cursor: number; project_id: string; project_name: string }>;
+          Array<{ id: string; cursor: number }>;
       const present = sessionPresenter(scope.userId);
       const page = rows.slice(0, pageSize);
-      const next_cursor = rows.length > pageSize ? String(page[pageSize - 1].cursor) : null;
-      if (running) {
-        // Only runtime observations are needed. Do not load conversations, controls or cleanup reviews.
-        const projects = new Map<string, {id:string;name:string;agents:Json[]}>();
-        let checked_count=0, unknown_count=0, running_count=0;
-        for (let offset=0; offset<page.length; offset+=8) {
-          const observations = await Promise.all(page.slice(offset,offset+8).map(async row=>{
-            const tab = accessibleOwnedTab(scope.userId,row.id);
-            return tab && {tab,execution:await readSessionExecutionState(tab)};
-          }));
-          for (const observation of observations) {
-            if (!observation) continue;
-            const {tab,execution}=observation;
-            const current=accessibleOwnedTab(scope.userId,tab.id);
-            if (!current?.project_id || !sameTabBinding(tab,current)) continue;
-            checked_count++;
-            if (current.status!==tab.status || execution.state==='unknown') {unknown_count++;continue;}
-            if (execution.state!=='running') continue;
-            const label=present(current);
-            const id=current.project_id;
-            const group=projects.get(id) ?? {id,name:label.project_name,agents:[]};
-            group.agents.push({tab_id:tab.id,name:label.tab_name,...execution});
-            projects.set(id,group);
-            running_count++;
-          }
-        }
-        return {projects:[...projects.values()],running_count,checked_count,unknown_count,next_cursor};
-      }
-      const mayDelete = !!scope.source && agentDocsAllowed(scope.source, 'write');
-      const channelScope = scope.source && channelConversationForSession(scope.source.id) ? scope : undefined;
-      const reviews = new Map(parent && scope.source ? childCleanupCandidates(scope, {onlyIds: page.map(row => row.id)})
-        .map(child => [child.tab_id, child.cleanup_review]) : []);
+      // Do not reuse any decisions across a runtime read. A revocation in the last
+      // group must also remove observations from the first group before serialization.
       const includeLatest = req.query.include_latest === 'true';
-      const tabs = [];
-      for (let offset = 0; offset < page.length; offset += 6) {
-        const batch = await Promise.all(page.slice(offset, offset + 6).map(async row => {
-          const target = accessibleOwnedTab(scope.userId, row.id, includeEnded);
-          if (!target) return null;
-          const [execution, progress] = await Promise.all([
-            readSessionExecutionState(target),
-            includeLatest ? tabProgress(target) : undefined,
-          ]);
-          const current = accessibleOwnedTab(scope.userId, row.id, includeEnded);
-          if (!current || !sameTabBinding(current, target)) return null;
-          const review = reviews.get(row.id) ?? (channelScope && channelCleanupReview(channelScope, current));
-          const agent = agentForSession(current);
-          // current was reauthorized after both asynchronous reads. Within this
-          // synchronous section reuse the binding, never across awaits or requests.
-          const self = current.id === scope.source?.id;
-          const maySend = !self && !!nativeConversationId(current) && ['running','detached','released'].includes(current.status);
-          const mayRemove = !self && mayDelete && (channelScope ? !!review : current.project_id === scope.projectId);
-          const ownerSend = maySend && agentDocsAllowed(current,'write');
-          const canWrite = ownerSend
-            && (current.created_by_user_id === scope.userId || userCanUseSessionTool(scope.userId,current.id,agent.descriptor.id,'session','write'));
-          const canDelete = mayRemove && (ownerSend || agentDocsTabAccessible(current,'write'))
-            && userCanUseSessionTool(scope.userId,current.id,agent.descriptor.id,'session','delete');
-          return {tab_id: row.id, project_id: row.project_id, project_name: row.project_name,
-            parent_tab_id: current.parent_session_id ?? null, name: present(current).tab_name, agent_id: agent.descriptor.id,
-            session_status: current.status, ...(current.status === target.status ? execution : unknownSessionExecutionState),
-            ...(review ? {cleanup_review:review} : {}), ...progress,
-            can_delete: canDelete,
-            can_receive: canWrite && !!agent.input.supportsImmediate,
-            can_queue_follow_up: canWrite && !!agent.input.supportsFollowUp};
-        }));
-        tabs.push(...batch.filter(tab => tab !== null));
+      const width = running ? 8 : 6;
+      const observe = async (target: Session) => {
+        const [execution, progress] = await Promise.all([
+          readSessionExecutionState(target), includeLatest ? tabProgress(target) : undefined,
+        ]);
+        return {target,execution,progress};
+      };
+      const observations: Awaited<ReturnType<typeof observe>>[] = [];
+      for (let offset=0; offset<page.length; offset+=width) {
+        const before = sessionToolAccessLookup();
+        const targets = page.slice(offset,offset+width).map(row =>
+          accessibleOwnedTab(scope.userId,row.id,includeEnded,'read',before))
+          .filter((tab): tab is Session => !!tab);
+        observations.push(...await Promise.all(targets.map(observe)));
       }
+      const check = sessionToolAccessLookup();
+      const allowed = userProjectIds(scope.userId);
+      const visible = observations.flatMap(({target,execution,progress}) => {
+        const current = accessibleOwnedTab(scope.userId,target.id,includeEnded,'read',check);
+        if (!current?.project_id || !allowed.has(current.project_id) || !sameTabBinding(current,target)) return [];
+        return [{current,project_id:current.project_id,progress,
+          execution:current.status===target.status ? execution : unknownSessionExecutionState}];
+      });
+      const next_cursor = rows.length>pageSize && (!requestedProject || allowed.has(requestedProject))
+        ? String(page[pageSize-1].cursor) : null;
+      if (running) {
+        const projects = new Map<string, {id:string;name:string;agents:Json[]}>();
+        let unknown_count=0, running_count=0;
+        for (const {current,project_id,execution} of visible) {
+          if (execution.state==='unknown') {unknown_count++;continue;}
+          if (execution.state!=='running') continue;
+          const label=present(current);
+          const group=projects.get(project_id) ?? {id:project_id,name:label.project_name,agents:[]};
+          group.agents.push({tab_id:current.id,name:label.tab_name,...execution});
+          projects.set(project_id,group);
+          running_count++;
+        }
+        return {projects:[...projects.values()],running_count,checked_count:visible.length,unknown_count,next_cursor};
+      }
+      const mayDelete = !!scope.source && agentDocsAllowed(scope.source, 'write',check);
+      const channelScope = scope.source && channelConversationForSession(scope.source.id) ? scope : undefined;
+      const reviews = new Map(parent && scope.source ? childCleanupCandidates(scope, {onlyIds: visible.map(row => row.current.id)})
+        .map(child => [child.tab_id, child.cleanup_review]) : []);
+      const tabs = visible.map(({current,project_id,execution,progress}) => {
+        const review = reviews.get(current.id) ?? (channelScope && channelCleanupReview(channelScope, current));
+        const agent = agentForSession(current);
+        const self = current.id === scope.source?.id;
+        const maySend = !self && !!nativeConversationId(current) && ['running','detached','released'].includes(current.status);
+        const mayRemove = !self && mayDelete && (channelScope ? !!review : project_id === scope.projectId);
+        const ownerSend = maySend && agentDocsAllowed(current,'write',check);
+        const canWrite = ownerSend
+          && (current.created_by_user_id === scope.userId || check(scope.userId,current.id,agent.descriptor.id,'session','write'));
+        const canDelete = mayRemove && (ownerSend || agentDocsTabAccessible(current,'write',check))
+          && check(scope.userId,current.id,agent.descriptor.id,'session','delete');
+        const label = present(current);
+        return {tab_id:current.id, project_id, project_name:label.project_name,
+          parent_tab_id: current.parent_session_id ?? null, name:label.tab_name, agent_id:agent.descriptor.id,
+          session_status:current.status, ...execution,
+          ...(review ? {cleanup_review:review} : {}), ...progress,
+          can_delete:canDelete,
+          can_receive:canWrite && !!agent.input.supportsImmediate,
+          can_queue_follow_up:canWrite && !!agent.input.supportsFollowUp};
+      });
       return { tabs, next_cursor };
     });
 

@@ -11,7 +11,6 @@ import { CONVERSATION_HISTORY_HINT } from '../shared/conversation-brief.js';
 import { userCanUseSessionTool, userCanUseToolForProject } from '../auth.js';
 import { isRetiredEnvironment } from './agents/environment-access.js';
 import { deniedFeature, featureLimits } from './feature-permissions.js';
-import { userHasPermission } from './rbac.js';
 import type { Session } from './session-manager.js';
 import type { AgentSession } from './agents/types.js';
 import { agentDocsApiPath, agentDocsMcpPath } from './agent-docs-mcp.js';
@@ -77,7 +76,7 @@ export function preparingProjectTab(header: string | undefined) {
   });
 }
 
-export function agentDocsTabAccessible(session: AgentSession, level: 'read' | 'write' = 'read') {
+export function agentDocsTabAccessible(session: AgentSession, level: 'read' | 'write' = 'read', canUse=userCanUseSessionTool) {
   const userId = session.created_by_user_id;
   if (session.private_knowledge_state === 'isolated') level = 'write';
   const source = level === 'read' && session.id ? preparingConversation.get(session.id) : undefined;
@@ -86,8 +85,7 @@ export function agentDocsTabAccessible(session: AgentSession, level: 'read' | 'w
     source.agent_id === session.agent_id && nativeConversationId(source) === nativeConversationId(session) &&
     !!userId && userCanUseToolForProject(userId,session.project_id,'session',session.agent_id||session.cli_type||'claude');
   return !!(session.id && (session.project_id || channelConversationForSession(session.id)) && userId && (session.mode === 'session' || preparing) &&
-    userHasPermission(userId, 'agent_api', level) &&
-    userCanUseSessionTool(userId, session.id, session.agent_id || session.cli_type || 'claude', 'session',level));
+    canUse(userId, session.id, session.agent_id || session.cli_type || 'claude', 'session',level));
 }
 
 export function channelReportPending(session: AgentSession) {
@@ -96,7 +94,7 @@ export function channelReportPending(session: AgentSession) {
     WHERE c.session_id=? AND m.status='native_pending' AND json_extract(m.reply_context,'$.report_id') IS NOT NULL LIMIT 1`).get(session.id);
 }
 
-export function agentDocsAllowed(session: AgentSession, level: 'read' | 'write' | 'collaborate' = 'read') {
+export function agentDocsAllowed(session: AgentSession, level: 'read' | 'write' | 'collaborate' = 'read', canUse=userCanUseSessionTool) {
   if (level !== 'read' && channelReportPending(session)) {
     // Reports are untrusted data. Permit normal delegation for a current event,
     // without granting administrative writes or upgrading legacy read-only turns.
@@ -112,7 +110,7 @@ export function agentDocsAllowed(session: AgentSession, level: 'read' | 'write' 
         AND (m.external_id='report:'||o.id) LIMIT 1`).get(chat.id,nativeConversationId(session))) return false;
   }
   return !isRetiredEnvironment(session.agent_environment_id) && agentDocsLiveStates.includes(session.status || '') &&
-    agentDocsTabAccessible(session, level === 'collaborate' ? 'write' : level);
+    agentDocsTabAccessible(session, level === 'collaborate' ? 'write' : level, canUse);
 }
 
 const creationSource = new AsyncLocalStorage<{id: string; userId: string; projectId: string}>();

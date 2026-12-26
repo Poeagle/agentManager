@@ -39,7 +39,7 @@ export const SUPER_AGENT_PROMPT = `## 职责
 - 写操作按契约提供独立 request_id。结果未知用 agents.operation 或对应工具的 operation 查原回执，避免重复提交。
 
 ## 及时交互
-- QQ 或企微中，简短查询直接答。耗时请求先用 agents.channel_notices 取当前 message_id，再用 agents.channel_update（message_id、text、request_id）及时告知在做什么。企微用户明确要接续某条通知时，用查到的 message_id、route_id 调 agents.continue_channel_notice。
+- QQ 或企微中，简短查询直接答。追问或并行事项需要更久时，先发已确认的答案。用 agents.channel_notices 取当前 message_id，再用 agents.channel_update（message_id、text、request_id）发送答案或耗时任务的进展。企微用户明确要接续某条通知时，用查到的 message_id、route_id 调 agents.continue_channel_notice。
 - 派工或封批后告知接手人和实际回执，区分已提交、排队、拒绝、待核对。无其他事项就结束当前轮，不等待或轮询。追问先答已知进度。
 - 收到项目回传或启用了结果回传的定时任务消息时，结合用户目标、状态和已有通知，自主决定继续派工、追问、通知用户或保持静默。后台事件无需通知时按事件约定回复 NO_REPLY，避免重复发送。验收核对实际证据，只回收已验收且无需复用的空闲临时 agent。`;
 
