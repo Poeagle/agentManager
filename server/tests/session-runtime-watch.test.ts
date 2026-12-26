@@ -104,4 +104,10 @@ it('uses a live idle signal for the running filter, while full status still dist
   await readSessionExecutionState(session);
   expect(locate).toHaveBeenCalled();
  }finally{clearLiveCodexRuntime(native,'running-filter');}
+ // Detached signals cannot answer the next query, even within the same tick.
+ writeFileSync(file,record('task_started',1));
+ locate.mockRestore();
+ expect((await readSessionExecutionState(session,{runningOnly:true})).state).toBe('running');
+ vi.mocked(manager.getLiveWorkAgent).mockResolvedValue(null);
+ expect((await readSessionExecutionState(session,{runningOnly:true})).state).toBe('unknown');
 });

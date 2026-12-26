@@ -1,3 +1,4 @@
+import {getDb} from '../db/index.js';
 import {clipped} from './agents/history-text.js';
 import {getAgent,agentForSession,agentContext} from './agents/index.js';
 import {access,open,readdir,stat} from 'fs/promises';
@@ -122,7 +123,7 @@ export async function loadPromptContextFromFile(filePath: string, kind: CliType,
 export async function findCodexRollout(sessionId: string): Promise<string | null> {
   // Explicit environment bindings must never fall back to another account's files.
   let environmentId:string|undefined;
-  try {const {getDb}=await import('../db/index.js');environmentId=(getDb().prepare("SELECT agent_environment_id AS id FROM sessions WHERE (codex_session_id=? OR native_session_id=?) AND agent_environment_id LIKE 'account:%' LIMIT 1").get(sessionId,sessionId) as {id:string}|undefined)?.id;}catch{/* File-only readers have no application database. */}
+  try {environmentId=(getDb().prepare("SELECT agent_environment_id AS id FROM sessions WHERE (codex_session_id=? OR native_session_id=?) AND agent_environment_id LIKE 'account:%' LIMIT 1").get(sessionId,sessionId) as {id:string}|undefined)?.id;}catch{/* File-only readers have no application database. */}
   if(environmentId)return (await import('./agents/codex/account-files.js')).environmentRollout({nativeId:sessionId,session:{agent_environment_id:environmentId}});
   if (!NATIVE_SESSION_ID_RE.test(sessionId)) return null;
   const homes = codexSessionRoots();
