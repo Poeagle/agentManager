@@ -67,27 +67,37 @@ export function sessionSignal(status: string | undefined, live: LiveLike): Signa
   }
 }
 
-export function signalForSession(session: Session, live?: LiveSessionState): Signal | null {
+export function signalForSession(session: Session, live?: LiveSessionState, phone = false): Signal | null {
   if (session.status !== 'running') {
     const signal = sessionSignal(session.status, null);
     if (!signal || !isSessionEnded(session.status)) return signal;
     if (session.stop_reason === 'memory_pressure') return { ...signal, title: '内存压力过高 · 会话已暂停' };
+    if (phone && session.status === 'failed') return { ...signal, title: '执行失败' };
+    if (phone && session.status === 'completed') return { ...signal, color: C.green, title: '已完成' };
     if (agentNativeId(session) && agentSupports(session, 'resume')) {
       return { ...signal, title: session.status === 'failed' ? '会话异常退出 · 可恢复' : '会话已停止 · 可恢复' };
     }
     return signal;
   }
-  if (agentSupports(session,'runtime') && (session.mode !== 'terminal' || agentNativeId(session))) {
+  if (phone && (!session.agent_runtime || session.agent_runtime.state === 'unknown') &&
+      !session.agent_runtime?.pending_question_count) {
+    // Mobile overviews don't start a runtime watcher per row. Prefer live
+    // tracker events to the snapshot, and never infer a completed turn.
+    const tracker = live ?? liveFromSession(session);
+    return tracker ? sessionSignal(session.status, tracker)
+      : {color:C.grey, pulse:false, attention:false, lock:false, title:'执行状态未知'};
+  }
+  if ((phone && session.agent_runtime) || agentSupports(session,'runtime') && (session.mode !== 'terminal' || agentNativeId(session))) {
     const label=sessionAgent(session).label;
     const native = session.agent_runtime?.state ?? 'unknown';
     const questions = session.agent_runtime?.pending_question_count || 0;
     if (questions && native !== 'failed') {
       const detail = { running: ' · Agent 仍在执行', waiting_for_input: ' · 等待输入', idle: ' · 本轮已结束' };
       const suffix = native === 'running' || native === 'waiting_for_input' || native === 'idle' ? detail[native] : '';
-      return { color: C.yellow, pulse: false, attention: true, lock: false, title: `有 ${questions} 个问题待回答${suffix}` };
+      return { color: C.yellow, pulse: false, attention: true, lock: false, title: phone ? '待回答' : `有 ${questions} 个问题待回答${suffix}` };
     }
     const map: Record<string, Signal> = {
-      ready:{color:C.green,pulse:false,attention:false,lock:false,title:`${label} 新会话已就绪 · 等待输入`},
+      ready:{color:phone?C.grey:C.green,pulse:false,attention:false,lock:false,title:`${label} 新会话已就绪 · 等待输入`},
       running:{color:C.blue,pulse:true,attention:false,lock:false,title:`${label} 运行中 · 原生执行记录`},
       idle:{color:C.green,pulse:false,attention:false,lock:false,title:`${label} 本轮已结束 · 等待输入`},
       waiting_for_input:{color:C.yellow,pulse:false,attention:true,lock:false,title:`${label} 等待用户输入`},
@@ -96,6 +106,11 @@ export function signalForSession(session: Session, live?: LiveSessionState): Sig
       unknown:{color:C.grey,pulse:false,attention:false,lock:false,title:`${label} 原生状态未知`},
     };
     const signal=map[native];
+    if (phone && signal) {
+      const titles = {ready:'已就绪', running:'运行中', idle:'已完成', waiting_for_input:'等待回答',
+        interrupted:'已中断', failed:'执行失败', unknown:'状态未知'};
+      return {...signal, title:titles[native]};
+    }
     return session.agent_runtime?.queued_answer_count&&native==='running'?{...signal,title:`${label} 运行中 · 回答已排队，等待接收`}:signal;
   }
   return sessionSignal(session.status, live ?? liveFromSession(session));

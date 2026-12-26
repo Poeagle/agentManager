@@ -81,7 +81,7 @@
   display: grid;
   place-items: center;
   color: var(--accent-ink);
-  border-radius: 17px;
+  border-radius: 50%;
   background: color-mix(in srgb, var(--accent) 10%, var(--bg-primary));
   font-size: 20px;
   font-weight: 600;
@@ -163,13 +163,42 @@
   color: var(--accent-ink);
   font-weight: 600;
 }
-.workspace-root[data-handset='true'] .workspace-mobile-bar .phone-back {
-  flex: 0 0 40px;
+.workspace-root[data-handset='true'] .workspace-mobile-bar {
+  gap: 4px;
+}
+.workspace-root[data-handset='true'] .workspace-mobile-bar button {
+  font-size: 15px;
   align-items: center;
 }
-.workspace-root[data-handset='true'] .workspace-mobile-bar .workspace-mobile-channels:not(:has(strong)) {
-  font-size: 12px;
-  padding: 0 3px;
+.workspace-root[data-handset='true'] .workspace-mobile-bar .phone-return-accessible:not(:focus-visible) {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.workspace-root[data-handset='true'] .workspace-compact-session-host {
+  border-inline-start: 1px solid var(--border);
+  height: 20px;
+}
+.phone-account:empty {
+  display: none;
+}
+.phone-account {
+  max-width: 38%;
+  min-width: 0;
+  margin-inline: 4px;
+  text-align: end;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.phone-account span {
+  display: block;
+}
+.phone-account span + span {
+  color: var(--text-secondary);
 }
 .manager-overlay[data-handset='true'] {
   inset: var(--phone-top, 0px) 0 auto;
@@ -251,9 +280,6 @@
 .manager-overlay[data-handset='true'] .manager-platform-header h2 {
   font-size: 18px;
 }
-.workspace-root[data-handset='true'] .workspace-mobile-bar .workspace-mobile-channels:not(:has(strong)) {
-  flex-basis: 44px;
-}
 .phone-avatar[data-color='1'] {
   background: color-mix(in srgb, #0aab84 12%, var(--bg-primary));
   color: light-dark(#087459, #64dfbd);
@@ -267,25 +293,175 @@
   color: light-dark(#a64900, #ffbb75);
 }
 
-/* Final replies retain the same focus-to-expand control as progress rows. */
-.workspace-root[data-handset='true'] .session-chat-final-info .session-chat-message-statistics[tabindex] {
-  display: inline-block;
-  max-width: 100%;
-  padding: 5px 9px;
-  border-radius: 10px;
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
-  cursor: pointer;
+.phone-row-detail,
+.phone-signal {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
 }
+.phone-signal {
+  gap: 4px;
+  flex-shrink: 0;
+  max-width: 70%;
+}
+.phone-signal > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.phone-unread-filter {
+  margin-left: auto;
+  padding-inline: 12px;
+  font-size: 15px;
+}
+.phone-unread li:not(.phone-empty) {
+  margin: 0 18px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.phone-unread header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.phone-unread header strong {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.phone-unread header button,
+.phone-unread small {
+  color: var(--accent-ink);
+  font-size: 14px;
+}
+.phone-unread header button {
+  min-height: 44px;
+}
+.phone-home .phone-unread li > button.phone-notice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0 0 10px;
+  gap: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+  line-height: 1.55;
+}
+.phone-unread button:disabled {
+  opacity: 1;
+  color: inherit;
+}
+
+/* Keep conversation controls and their error feedback, without a permanent metrics strip. */
 .workspace-root[data-handset='true']
-  .session-chat-final-info
-  .session-chat-message-statistics[tabindex]:not(:focus)
-  .usage-detail {
+  .session-chat
+  :is(
+    .session-chat-boundary,
+    .conversation-brief-context,
+    .session-chat-message-statistics,
+    .session-chat-message-duration,
+    .session-chat-live-timing,
+    .session-chat-progress-updating
+  ),
+.workspace-root[data-handset='true'] .session-chat .session-chat-status[hidden] {
   display: none;
 }
+.workspace-root[data-handset='true'] .session-chat .session-chat-composer > form:not([hidden]) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px;
+  border-radius: 24px;
+  padding: 4px;
+  background: var(--bg-secondary);
+  box-shadow: none;
+}
 .workspace-root[data-handset='true']
-  .session-chat-final-info
-  .session-chat-message-statistics[tabindex]:not(:focus)::after {
-  content: ' 用量 ﹀';
+  .session-chat-composer
+  > form
+  > :not(.session-chat-editor, .session-chat-input-tools) {
+  grid-column: 1 / -1;
+}
+.workspace-root[data-handset='true'] .session-chat .session-chat-composer > form > .session-chat-editor {
+  grid-column: 2;
+  grid-row: 2;
+  min-height: 24px;
+  line-height: 24px;
+  padding: 0 6px;
+  max-height: min(144px, calc(var(--phone-height, 100dvh) * 0.23));
+}
+.workspace-root[data-handset='true'] .session-chat-input-tools {
+  display: contents;
+}
+.workspace-root[data-handset='true'] .session-chat-input-tools > .session-chat-attach {
+  grid-column: 1;
+  grid-row: 2;
+  color: var(--text-primary);
+  background: transparent;
+}
+.workspace-root[data-handset='true'] .session-chat-input-tools .session-chat-send-actions {
+  grid-column: 3;
+  grid-row: 2;
+  gap: 3px;
+}
+.workspace-root[data-handset='true'] .session-chat-input-tools > .session-chat-send-hint {
+  grid-column: 1 / -1;
+}
+.phone-main h1 {
+  margin-right: auto;
+}
+.phone-home .phone-directory > li > button.phone-group {
+  min-height: 56px;
+  padding: 10px 20px 10px 16px;
+  gap: 10px;
+  font-size: 17px;
+}
+.phone-group svg {
+  transform: rotate(90deg);
+  color: var(--text-secondary);
+  flex: none;
+}
+.phone-group[aria-expanded='true'] svg {
+  transform: rotate(180deg);
   color: var(--accent-ink);
+}
+.phone-group strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.phone-group[aria-expanded='true'] strong {
+  font-weight: 650;
+}
+.phone-group > span {
+  font-size: 13px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.phone-home .phone-directory ul {
+  overflow: visible;
+}
+.phone-home .phone-directory ul li > button {
+  padding: 9px 18px 9px 16px;
+  min-height: 48px;
+}
+.phone-home .phone-directory ul .phone-avatar {
+  width: 40px;
+  height: 40px;
+  font-size: 17px;
+  border-radius: 50%;
+}
+.phone-home .phone-directory ul .phone-trailing {
+  align-self: center;
+}
+.phone-home .phone-directory ul .phone-empty {
+  padding: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .phone-group svg {
+    transition: transform 0.15s ease;
+  }
 }

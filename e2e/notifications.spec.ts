@@ -1,3 +1,4 @@
+import {backFromChat} from './phone-touch';
 import {test,expect} from '@playwright/test';
 import {createServer} from 'node:http';
 import {appendFileSync,mkdirSync,writeFileSync} from 'node:fs';
@@ -5,7 +6,7 @@ import {createRequire} from 'node:module';
 import {join} from 'node:path';
 const require=createRequire(import.meta.url),{WebSocketServer}=require('../server/node_modules/ws'),Database=require('../server/node_modules/better-sqlite3');
 
-test('keeps right-side reminders actionable across closed projects without a bell',async({page},testInfo)=>{
+test('keeps right-side reminders actionable across closed projects without a bell',async({page,browser},testInfo)=>{
   const root=join(process.cwd(),'.test-data/e2e'),native='019ff001-3535-7353-8353-353535353535';
   const logDir=join(root,'home/.codex/sessions');mkdirSync(logDir,{recursive:true});const log=join(logDir,`rollout-notification-${native}.jsonl`);
   const record=(type:string,payload:unknown)=>JSON.stringify({type,timestamp:new Date().toISOString(),payload})+'\n';
@@ -65,6 +66,31 @@ test('keeps right-side reminders actionable across closed projects without a bel
     const toast=page.getByRole('complementary',{name:'新消息通知'});
     await expect(toast).toHaveCount(0);
     expect(inputs).toHaveLength(0);
+    // A real result for a closed project must be reachable from the phone badge.
+    const phone=await browser.newContext({storageState:await page.context().storageState(),
+      baseURL:testInfo.project.use.baseURL,hasTouch:true,isMobile:true,viewport:{width:390,height:844}});
+    try {
+      const mobile=await phone.newPage();
+      await mobile.goto('/');
+      const badge=mobile.getByRole('navigation',{name:'手机主导航'}).getByRole('button',{name:'Agent',exact:true});
+      await expect(badge).toContainText('1');
+      const result='兼容性检查完成，现有接口保持兼容。';
+      const projectRow=mobile.getByRole('list',{name:'我的项目'}).getByRole('button',{name:project.name,exact:true});
+      await expect(projectRow).toContainText('1');
+      await projectRow.tap();
+      await expect(mobile.getByRole('list',{name:project.name+'的 agent'}).getByRole('button').first()).toContainText(result);
+      await badge.tap();
+      const item=mobile.getByRole('list',{name:'未读消息'}).getByText(result);
+      await expect(item).toBeVisible();
+      expect((await notices()).unread).toBe(1);
+      await item.tap();
+      const target=mobile.locator('[data-notification-focus]').filter({hasText:result});
+      await expect(target.first()).toBeInViewport({timeout:7000});
+      await expect.poll(notices).toMatchObject({unread:0});
+      await backFromChat(mobile);
+      await expect(badge).toBeVisible();
+      await expect(badge).toHaveText('Agent');
+    } finally { await phone.close(); await page.bringToFront(); }
     const questionId=JSON.stringify(['request_user_input_async','notify-question',0]);
     const question={type:'AgentMessage',id:'notify-question',delivery:'async',questions:[{title:'需要继续兼容旧版接口吗？',options:['兼容旧版','只支持新版']}],content:[{type:'Text',text:'需要继续兼容旧版接口吗？'}]};
     appendFileSync(log,record('event_msg',{type:'task_started',turn_id:'question-turn'})+record('event_msg',{type:'item_completed',thread_id:native,turn_id:'question-turn',item:question}));

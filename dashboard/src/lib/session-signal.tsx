@@ -11,17 +11,22 @@ import { signalForSession, type Signal } from './session-signal-model';
  * only the dot whose session actually changed re-renders.
  */
 export function LiveSessionSignalDot({
-  session, active, size, resuming,
+  session, active, size, resuming, phone,
 }: {
   session: Session;
   active?: boolean;
   size?: number;
   resuming?: boolean;
+  phone?: boolean;
 }) {
   const live = useStreamStore((s) => s.liveStates[session.id]);
   const signal = resuming
     ? { color: '#6b7280', pulse: true, attention: false, lock: false, title: '正在恢复会话' }
-    : signalForSession(session, live);
+    : signalForSession(session, live, phone);
+  if (phone && signal) return <span className="phone-signal">
+    <SessionSignalDot signal={signal} size={size} />
+    <span aria-hidden="true">{signal.title}</span>
+  </span>;
   return <SessionSignalDot signal={signal} active={active} size={size} />;
 }
 

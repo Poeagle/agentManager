@@ -1,3 +1,4 @@
+import {PhoneAccountHost} from '../src/lib/phone-workspace';
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, expect, it, vi} from 'vitest';
@@ -328,4 +329,26 @@ it('keeps subscription Credits private even with cached account details for memb
   expect(await screen.findByText('(92%)')).toBeVisible();
   expect(screen.queryByText(/123|Credits/)).toBeNull();
   expect(fetchJSON).not.toHaveBeenCalled();
+});
+
+it('keeps the phone account read-only, including zero balance, and removes the amount on permission loss',async()=>{
+  const host=document.createElement('div');
+  client.setQueryData(['auth-status'],{user:{role:'admin'}});
+  client.setQueryData(['rbac-me'],{permissions:{agent_api:'read'}});
+  vi.mocked(api.claudeEnvironments.list).mockResolvedValue({current:'anthropic',environments:[
+    provider('claude-provider:team',{name:'team',kind:'provider',auth_mode:'api',can_control:true}),
+  ]});
+  vi.mocked(fetchJSON).mockResolvedValueOnce({status:'available',amount:0});
+  const ui=(name:string)=><PhoneAccountHost.Provider value={host}>{claudeHeader(name)}</PhoneAccountHost.Provider>;
+  const view=render(ui('team'));
+  await waitFor(()=>expect(host).toHaveTextContent('0.00'));
+  expect(host).toHaveTextContent('team');
+  expect(host.querySelector('button,select,time')).toBeNull();
+  act(()=>{client.setQueryData(['rbac-me'],{permissions:{}})});
+  await waitFor(()=>expect(host).not.toHaveTextContent('0.00'));
+  view.rerender(ui('other'));
+  expect(host).toHaveTextContent('other');
+  expect(host).not.toHaveTextContent('team');
+  view.unmount();
+  expect(host).toBeEmptyDOMElement();
 });

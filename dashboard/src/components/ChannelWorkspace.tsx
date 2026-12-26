@@ -1,3 +1,4 @@
+import {useTouchPhone} from '../lib/phone-workspace';
 import { useEffect, useMemo, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChannelRecords } from './ChannelRecords';
@@ -26,6 +27,7 @@ export function ChannelWorkspace({controlsHost,target,tab, selected, canWrite, o
   controlsHost: HTMLElement | null; tab: ChannelTab; selected?: ChannelTabConversation; canWrite: boolean; onEdit?: () => void;
   onRenameChat?: (id: string, name: string) => Promise<void>; userId: string;
 }) {
+  const phone = useTouchPhone();
   const tools = <>
     {onEdit && <ReadingToolButton aria-label={tab.channel_id ? '会话设置' : '渠道设置'} aria-haspopup="dialog" onClick={onEdit}>
       <Settings2 size={14} aria-hidden="true" />
@@ -39,8 +41,8 @@ export function ChannelWorkspace({controlsHost,target,tab, selected, canWrite, o
     {selected ? <ChannelSession target={target} key={selected.id} chat={selected} userId={userId}
       controlsHost={controlsHost} tools={tools} canWrite={canWrite && selected.can_send && tab.enabled} />
       : <>
-        <div className="conversation-reading-actions px-4 py-1">{tools}</div>
-        <p className="p-4 text-sm" style={{color:'var(--text-secondary)'}}>此机器人暂无会话。可在左侧添加用户绑定，选择消息来源或等绑定用户发来消息。</p>
+        {!phone && <div className="conversation-reading-actions px-4 py-1">{tools}</div>}
+        <p className="p-4 text-sm" style={{color:'var(--text-secondary)'}}>{phone ? '此渠道暂无会话' : '此机器人暂无会话。可在左侧添加用户绑定，选择消息来源或等绑定用户发来消息。'}</p>
       </>}
   </section>;
 }

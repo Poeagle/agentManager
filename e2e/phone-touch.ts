@@ -16,3 +16,16 @@ export function touchScreen(page: Page) {
     detach: async () => (await connection).detach(),
   };
 }
+
+export async function backFromChat(page: Page) {
+  const finger = touchScreen(page);
+  try {
+    const y = Math.round(page.viewportSize()!.height * 0.45);
+    await finger.start([285,y]);
+    await finger.move([160,y]);
+    await finger.move([50,y]);
+    await finger.end();
+  } finally {
+    await finger.detach();
+  }
+}

@@ -1,12 +1,17 @@
-import { useSyncExternalStore, useEffect, type RefObject } from 'react';
+import { createContext, useSyncExternalStore, useEffect, type RefObject } from 'react';
 
-export const phoneLayout = '(max-width: 767px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)';
-export type PhonePanel = 'projects' | 'channels' | 'tools' | null;
+// Only the active conversation owns the account slot, including channel chats.
+export const PhoneAccountHost = createContext<HTMLDivElement | null>(null);
 
-const touchPhone = '(pointer: coarse) and (max-width: 767px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)';
+export const phoneLayout =
+  '(max-width: 767px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)';
+export type PhonePanel = 'picker' | 'projects' | 'channels' | 'tools' | null;
+
+const touchPhone =
+  '(pointer: coarse) and (max-width: 767px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)';
 let touchMedia: MediaQueryList | undefined;
 function phoneInput() {
-  return touchMedia ??= window.matchMedia?.(touchPhone);
+  return (touchMedia ??= window.matchMedia?.(touchPhone));
 }
 function observePhone(notify: () => void) {
   const media = phoneInput();
@@ -18,14 +23,24 @@ export function useTouchPhone() {
 }
 
 function ownsSwipe(target: Element, root: HTMLElement) {
-  if (target.closest('input, textarea, select, [contenteditable], [role=slider], [role=dialog], .xterm, .cm-editor, .session-chat-composer, video, canvas')) return true;
+  if (
+    target.closest(
+      'input, textarea, select, [contenteditable], [role=slider], [role=dialog], .xterm, .cm-editor, .session-chat-composer, video, canvas',
+    )
+  )
+    return true;
   for (let node: Element | null = target; node && node !== root; node = node.parentElement) {
-    if (node.scrollWidth > node.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(node).overflowX)) return true;
+    if (node.scrollWidth > node.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(node).overflowX))
+      return true;
   }
   return false;
 }
 
-export function usePhoneWorkspace(mobile: boolean, layout: RefObject<HTMLDivElement | null>, setPanel: (value: PhonePanel) => void) {
+export function usePhoneWorkspace(
+  mobile: boolean,
+  layout: RefObject<HTMLDivElement | null>,
+  onBack: () => void,
+) {
   useEffect(() => {
     const root = layout.current;
     if (!mobile || !root) return;
@@ -41,58 +56,43 @@ export function usePhoneWorkspace(mobile: boolean, layout: RefObject<HTMLDivElem
     viewport?.addEventListener('resize', measure);
     viewport?.addEventListener('scroll', measure);
 
-    let drag: { x: number; y: number; side: number; open: boolean; width: number; travel: number; locked: boolean } | null = null;
-    const reset = () => {
+    let drag: { x: number; y: number; direction: number; travel: number } | null = null;
+    const cancel = () => {
       drag = null;
-      delete root.dataset.dragging;
-      root.style.removeProperty('--drawer-offset');
-      root.style.removeProperty('--drawer-shade');
     };
-    const finish = (cancelled: boolean) => {
-      if (drag?.locked) {
-        const toggle = !cancelled && drag.travel >= Math.min(86, drag.width * .28);
-        if (drag.open === toggle) setPanel(null);
-      }
-      reset();
-    };
-    const cancel = () => finish(true);
     const start = (event: TouchEvent) => {
-      if (event.touches.length !== 1) return cancel();
+      cancel();
+      if (event.touches.length !== 1 || !phoneInput()?.matches) return;
       const target = event.target;
-      if (!(target instanceof Element) || (viewport && viewport.scale !== 1) ||
-          root.dataset.tools === 'true' || document.querySelector('[aria-modal=true]') ||
-          window.getSelection()?.type === 'Range' || ownsSwipe(target, root)) return;
+      if (
+        !(target instanceof Element) ||
+        (viewport && viewport.scale !== 1) ||
+        document.querySelector('[aria-modal=true]') ||
+        window.getSelection()?.type === 'Range' ||
+        ownsSwipe(target, root)
+      )
+        return;
       const { clientX: x, clientY: y } = event.touches[0];
-      // Reserve the screen edges for the browser's back/forward gesture.
       if (x < 18 || x > window.innerWidth - 18) return;
-      const open = root.dataset.drawer === 'true';
-      drag = { x, y, open, side: open ? (root.dataset.side === 'right' ? -1 : 1) : 0,
-        width: Math.min(430, root.clientWidth - 44), travel: 0, locked: false };
+      drag = { x, y, direction: 0, travel: 0 };
     };
     const move = (event: TouchEvent) => {
       if (!drag) return;
       if (event.touches.length !== 1 || !event.cancelable) return cancel();
-      const dx = event.touches[0].clientX - drag.x;
-      const dy = event.touches[0].clientY - drag.y;
-      if (!drag.locked) {
+      const dx = event.touches[0].clientX - drag.x,
+        dy = event.touches[0].clientY - drag.y;
+      if (!drag.direction) {
         if (Math.max(Math.abs(dx), Math.abs(dy)) < 10) return;
-        if (Math.abs(dx) < Math.abs(dy) * 1.4 || (drag.open && dx * drag.side > 0)) return reset();
-        drag.locked = true;
-        root.dataset.dragging = "true";
-        if (!drag.open) {
-          drag.side = Math.sign(dx);
-          root.dataset.side = dx < 0 ? 'right' : 'left';
-          if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-          setPanel('projects');
-        }
+        if (Math.abs(dx) < Math.abs(dy) * 1.5) return cancel();
+        drag.direction = Math.sign(dx);
       }
       event.preventDefault();
-      drag.travel = Math.min(drag.width, Math.max(0, dx * drag.side * (drag.open ? -1 : 1)));
-      const visible = drag.open ? drag.width - drag.travel : drag.travel;
-      root.style.setProperty('--drawer-offset', (visible - drag.width) * drag.side + 'px');
-      root.style.setProperty('--drawer-shade', String(visible / drag.width));
+      drag.travel = dx * drag.direction;
     };
-    const end = () => finish(false);
+    const end = () => {
+      if (drag && drag.travel >= Math.min(86, root.clientWidth * 0.25)) onBack();
+      cancel();
+    };
     let lastWidth = root.clientWidth;
     const resize = () => {
       // Dismissing the keyboard can change height in the middle of a swipe.
@@ -112,10 +112,9 @@ export function usePhoneWorkspace(mobile: boolean, layout: RefObject<HTMLDivElem
       window.removeEventListener('resize', resize);
       viewport?.removeEventListener('resize', measure);
       viewport?.removeEventListener('scroll', measure);
-      reset();
-      delete root.dataset.side;
+      cancel();
       style.removeProperty('--phone-height');
       style.removeProperty('--phone-top');
     };
-  }, [mobile, layout, setPanel]);
+  }, [mobile, layout, onBack]);
 }

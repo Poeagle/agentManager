@@ -1,3 +1,4 @@
+import {useTouchPhone} from '../lib/phone-workspace';
 import {lazy,Suspense,useEffect,useMemo,useRef,useState} from 'react';
 import {Dialog} from './Dialog';
 import {PanelRight,Maximize2,Loader2,Download} from 'lucide-react';
@@ -31,6 +32,7 @@ function SharedFilePreview({name,load,onClose}:{name:string;load:(signal:AbortSi
   const [loading,setLoading]=useState(pdf||text);
   const [error,setError]=useState('');
   const [downloading,setDownloading]=useState(false);
+  const phone = useTouchPhone();
   const [maximized,setMaximized]=useState(false);
   const downloadController=useRef<AbortController|null>(null);
   useEffect(()=>()=>{
@@ -67,12 +69,12 @@ function SharedFilePreview({name,load,onClose}:{name:string;load:(signal:AbortSi
       if(!controller.signal.aborted)setDownloading(false);
     }
   }
-  return <Dialog title={`文件预览 · ${name}`} size="image" onClose={onClose} maximized={maximized}
-    onToggleMaximized={preview!==null?()=>setMaximized(value=>!value):undefined}
+  return <Dialog title={`文件预览 · ${name}`} size="image" onClose={onClose} className={phone?'phone-document':''} maximized={phone||maximized}
+    onToggleMaximized={!phone&&preview!==null?()=>setMaximized(value=>!value):undefined}
     actions={<button type="button" className="conversation-preview-dock" onClick={()=>void download()} disabled={downloading}>
       <Download size={15}/>{downloading?'正在下载…':'下载文件'}
     </button>}>
-    <div className="min-h-0 flex-1 overflow-auto p-4 text-sm" style={maximized?undefined:{maxHeight:'74dvh',height:preview instanceof Uint8Array?'74dvh':undefined}}>
+    <div className="min-h-0 flex-1 overflow-auto p-4 text-sm" style={phone||maximized?undefined:{maxHeight:'74dvh',height:preview instanceof Uint8Array?'74dvh':undefined}}>
       {loading?<p role="status">正在读取附件…</p>:typeof preview==='string'?(markdown
         ? <MarkdownFileView content={preview}/>
         : <PlainCodeBlock source={preview} language={name.split('.').at(-1) || 'text'}/>):preview?
@@ -115,7 +117,8 @@ function ScopedFilePreview({file,onClose,dock,onDock,canDock=true,initialPath,on
     return info.type==='file'?{path:info.path,key:Symbol(),position:file.position,fragment:file.fragment}:null;
   },[info,rootPath,resumePath,file.position,file.fragment]);
   const dockLabel=dock?'居中显示':'显示到侧边';
-  const maximized=maximizedFrom!==null;
+  const phone = useTouchPhone();
+  const maximized=phone||maximizedFrom!==null;
   const fillPreview=dock||maximized;
   function toggleMaximized() {
     if(maximized) {
@@ -127,14 +130,14 @@ function ScopedFilePreview({file,onClose,dock,onDock,canDock=true,initialPath,on
     }
   }
   return <Dialog title={`${directory?'目录':'文件'}预览 · ${file.name}`} size="image" onClose={onClose} dock={dock}
-    maximized={maximized} onToggleMaximized={info?toggleMaximized:undefined}
-    className={directory?undefined:'conversation-file-preview-dialog'}
+    maximized={maximized} onToggleMaximized={!phone&&info?toggleMaximized:undefined}
+    className={[(directory?'':'conversation-file-preview-dialog'),phone?'phone-document':''].join(' ')}
     actions={<>
       {!directory&&<>
         <div ref={setTabsHost} className="conversation-file-preview-tabs" role="group" aria-label="预览文件"/>
         <div ref={setPreviewToolbarHost} className="conversation-file-preview-toolbar"/>
       </>}
-      {onDock&&<button type="button" className="conversation-preview-dock" onClick={()=>{setMaximizedFrom(null);onDock();}} disabled={!dock&&!canDock}
+      {!phone&&onDock&&<button type="button" className="conversation-preview-dock" onClick={()=>{setMaximizedFrom(null);onDock();}} disabled={!dock&&!canDock}
         aria-label={dockLabel} title={!canDock&&!dock?'窗口较窄，请使用居中预览':dockLabel}>
         {dock?<Maximize2 size={15}/>:<PanelRight size={15}/>}<span>{dockLabel}</span>
       </button>}

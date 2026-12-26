@@ -735,7 +735,7 @@
   .workspace-mobile-bar .workspace-compact-session-host:empty,
   .workspace-header:is([data-mobile-panel="projects"],[data-mobile-panel="channels"]) .workspace-mobile-bar > :not(.workspace-mobile-project-toggle) { display: none; }
   .workspace-header:is([data-mobile-panel="projects"],[data-mobile-panel="channels"]) .workspace-mobile-bar { grid-column: 1; }
-  .workspace-mobile-bar .workspace-mobile-project-toggle[aria-expanded="true"] { flex-direction: row; justify-content: flex-start; gap: 6px; }
+  .workspace-header:is([data-mobile-panel="projects"],[data-mobile-panel="channels"]) .workspace-mobile-project-toggle[aria-expanded="true"] { flex-direction: row; justify-content: flex-start; gap: 6px; }
   .workspace-header-primary > .workspace-subtab-action,
   .workspace-header-project-tools .workspace-project-tool {
     display: flex;
@@ -802,25 +802,14 @@
     inset: 0 0 0 var(--drawer-width);
     z-index: 1;
     background: rgb(0 0 0 / 30%);
-    opacity: var(--drawer-shade, 1);
-  }
-  .workspace-app-layout[data-side=right] .workspace-drawer-backdrop { inset: 0 var(--drawer-width) 0 0; }
-  .workspace-app-layout[data-side=right] .workspace-navigation[data-mobile-open=true] {
-    inset: 0 0 0 auto;
-    border-radius: 20px 0 0 20px;
+
   }
   .workspace-project-tabs, .workspace-session-list, .session-chat-scroll { overscroll-behavior: none; }
   .workspace-root .session-chat-scroll { overflow-x: hidden; }
   .workspace-app-layout { overflow: clip; }
   .workspace-app-layout[data-drawer=true] .workspace-tool-main { pointer-events: none; }
   .workspace-navigation[data-mobile-open=true] {
-    translate: var(--drawer-offset, 0px) 0;
     box-shadow: 0 0 28px #0002;
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    .workspace-app-layout:not([data-dragging]) .workspace-navigation[data-mobile-open=true] {
-      transition: translate 165ms ease-out;
-    }
   }
   .workspace-drawer-account, .workspace-unopened-project {
     display: flex;
@@ -913,14 +902,13 @@
   .dialog-backdrop:has(> .agent-picker-sheet) {
     inset: var(--phone-top, 0px) 0 auto;
     height: var(--phone-height, 100dvh);
-    align-items: flex-end;
-    padding: 8px env(safe-area-inset-right) 0 env(safe-area-inset-left);
+    align-items: flex-start;
+    padding: calc(52px + env(safe-area-inset-top)) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   }
   .agent-picker-sheet[role=dialog] {
     max-height: min(82dvh, 100%) !important;
-    padding-bottom: env(safe-area-inset-bottom);
-    border-radius: 22px 22px 0 0;
-    border-bottom: none;
+    border-radius: 0 0 20px 20px;
+    border-top: none;
   }
   .agent-picker-sheet > header { padding-block: 4px; }
   .agent-picker-sheet > header button { min-height: 44px; min-width: 44px; }

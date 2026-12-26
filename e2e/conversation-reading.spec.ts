@@ -1,6 +1,6 @@
 import {expect,test} from '@playwright/test';
 import {xlsxFixture} from '../server/tests/helpers/office-fixtures';
-import {appendFileSync,readFileSync,mkdirSync,writeFileSync} from 'node:fs';
+import {appendFileSync,readFileSync,mkdirSync,writeFileSync,existsSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {join} from 'node:path';
 
@@ -52,6 +52,43 @@ test('conversation controls share the project toolbar and rich content remains n
   await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});
   await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});
   await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{terminalInstances:[{id:session.id,label:'阅读测试'}],activeTerminalId:session.id,explorerInstances:[],hiddenSessionIds:[]}}});
+  const phone=await context.browser()!.newContext({storageState:await context.storageState(),
+    baseURL:testInfo.project.use.baseURL,hasTouch:true,isMobile:true,viewport:{width:390,height:844}});
+  try {
+    const mobile=await phone.newPage();
+    let reconnects=0;
+    // This archived transcript has no live process. Use the same idle
+    // snapshot as the desktop reader, including after the network recovers.
+    await mobile.routeWebSocket('**/conversation/stream*',socket=>{
+      reconnects++;
+      socket.send(JSON.stringify({type:'snapshot',messages:[],busy:false,stage:'idle'}));
+    });
+    await mobile.goto('/');
+    await mobile.getByRole('list',{name:'我的项目'}).getByRole('button',{name:project.name,exact:true}).tap();
+    await mobile.getByRole('list',{name:project.name+'的 agent'}).getByRole('button').first().tap();
+    await mobile.getByRole('link',{name:'下载仅分配给你的 Jira 清单'}).tap();
+    const sheet=mobile.getByRole('dialog',{name:'文件预览 · OPS-example.xlsx'});
+    await expect(sheet.getByRole('button',{name:'下载原文件'})).toBeInViewport();
+    await expect(sheet.getByRole('button',{name:/侧边|预览窗口/})).toHaveCount(0,{timeout:1000});
+    expect((await sheet.boundingBox())!.width).toBe(390);
+    if (existsSync('/usr/lib/libreoffice/program/libsclo.so') && existsSync('/usr/bin/bwrap'))
+      await expect(sheet.getByRole('cell',{name:'42',exact:true})).toBeVisible({timeout:12000});
+    else await expect(sheet.getByRole('alert')).toContainText('LibreOffice');
+    await mobile.screenshot({path:testInfo.outputPath('phone-document.png')});
+    await sheet.getByRole('button',{name:'关闭文件预览 · OPS-example.xlsx'}).tap();
+    await expect(sheet).toBeHidden();
+    const article=mobile.getByRole('heading',{name:'第 2 部分',exact:true});
+    await article.evaluate(el=>el.scrollIntoView({block:'center'}));
+    await expect(article).toBeInViewport();
+    const top=(await article.boundingBox())!.y;
+    await expect(mobile.locator('.session-chat-live-label[data-state=connected]')).toBeAttached();
+    const before=reconnects;
+    await mobile.evaluate(()=>window.dispatchEvent(new Event('online')));
+    await expect.poll(()=>reconnects).toBeGreaterThan(before);
+    await expect(mobile.locator('.session-chat-live-label[data-state=connected]')).toBeAttached();
+    await expect(article).toBeInViewport();
+    expect(Math.abs((await article.boundingBox())!.y-top)).toBeLessThan(5);
+  } finally { await phone.close(); await page.bringToFront(); }
   await page.goto('/');
   const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});await expect(chat.getByRole('heading',{name:'第 4 部分',exact:true})).toBeVisible();
   const toolbar=page.getByRole('toolbar',{name:'项目工具栏'});const modes=page.getByRole('group',{name:'会话显示方式'});

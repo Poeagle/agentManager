@@ -25,19 +25,41 @@ test('renders each native delta before the item completes and keeps one progress
   const path=join(root,`streaming-project-${info.retry}`),logs=join(root,'home/.codex/sessions');mkdirSync(path,{recursive:true});mkdirSync(logs,{recursive:true});writeFileSync(join(logs,`rollout-${native}.jsonl`),JSON.stringify({type:'event_msg',timestamp:new Date(Date.now()-10000).toISOString(),payload:{type:'task_complete',turn_id:'prior',last_agent_message:'等待开始。'}})+'\n');
   const {project}=await(await page.request.post('/api/projects',{data:{name:'逐段流式回归',path}})).json(),{session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:path,mode:'terminal'}})).json();sessionId=session.id;const db=new Database(join(root,'agentmanager.db'));try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,session.id);}finally{db.close();}
   await page.request.put('/api/settings',{data:{settings:{app_theme:'light',statusline_prompted:'true'}}});await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{terminalInstances:[{id:session.id,label:'逐段流式回归'}],activeTerminalId:session.id,explorerInstances:[],hiddenSessionIds:[]}}});
+  await page.route('**/api/codex/environments',route=>route.fulfill({json:{environments:[
+    {id:'account:other',name:'无关账号',enabled:true,auth_mode:'account',kind:'account'},
+    {id:'native',name:'研发账号',enabled:true,auth_mode:'account',kind:'account'},
+  ]}}));
+  await page.route('**/api/codex/environments/*/quota',route=>route.fulfill({json:{quota:{
+    remainingPercent:route.request().url().includes('native')?73:45, checkedAt:new Date().toISOString(),
+  }}}));
+  let connections=0;
+  page.on('websocket',socket=>{
+    if(new URL(socket.url()).pathname.endsWith('/conversation/stream')) connections++;
+  });
   const desktop = page.viewportSize()!;
   await page.setViewportSize({width:390, height:844});
   await page.goto('/');
-  await page.getByRole('list',{name:'最近消息'}).getByRole('button',{name:/逐段流式回归/}).first().tap();
-  const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});await expect(chat.getByText('等待开始。',{exact:true})).toBeVisible();await expect(chat.getByText('已连接',{exact:true})).toBeVisible();const editor = chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
-  const stats=chat.locator('.session-chat-final-info .session-chat-message-statistics[tabindex]').first();
-  await expect(stats).toBeVisible({timeout:2500});
-  await expect(stats.locator('.usage-detail').last()).toBeHidden({timeout:1500});
-  await stats.tap();
-  await expect(stats.locator('.usage-detail').last()).toBeVisible();
+  const groups=page.getByRole('list',{name:'我的项目'});
+  await groups.getByRole('button',{name:project.name,exact:true}).tap();
+  await groups.getByRole('list',{name:project.name+'的 agent'}).getByRole('button',{name:/逐段流式回归/}).first().tap();
+  const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});await expect(chat.getByText('等待开始。',{exact:true})).toBeVisible();await expect(chat.locator('.session-chat-live-label[data-state=connected]')).toBeAttached();const editor = chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
+  await expect(chat.locator('.session-chat-message-statistics:visible,.session-chat-boundary:visible,.conversation-brief-context:visible,.conversation-status-metrics:visible')).toHaveCount(0,{timeout:2000});
+  const form=editor.locator('xpath=ancestor::form[1]');
+  expect((await form.boundingBox())!.height).toBeLessThanOrEqual(58);
+  expect((await editor.boundingBox())!.height).toBeLessThanOrEqual(27);
+  await expect(chat.getByText('账号用量',{exact:true})).toBeHidden();
+  await expect(chat.locator('.conversation-reading-toolbar')).toBeHidden({timeout:1500});
+  const bar=page.locator('.workspace-mobile-bar');
+  await expect(bar.getByText('本机默认 Codex')).toBeVisible({timeout:3500});
+  await expect(bar).toContainText('73%');
+  await expect(bar).not.toContainText('无关账号');
+  await page.screenshot({path:info.outputPath('phone-compose.png')});
   const photo = chat.getByRole('button',{name:'添加图片', exact:true});
   await expect(photo).toBeInViewport({ratio:1});
   const choosing = page.waitForEvent('filechooser');
+  expect((await photo.boundingBox())!.x).toBeLessThan((await editor.boundingBox())!.x);
+  await expect(chat.getByRole('button',{name:/发送选项|批量发送|优化当前输入/})).toHaveCount(0);
+  await expect(chat.locator('.conversation-controls-wrap, .session-chat-controls-slot')).toHaveCount(0);
   await photo.tap();
   await (await choosing).setFiles({name:'preview.png', mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9hZsEAAAAASUVORK5CYII=','base64')});
   const thumb = editor.getByRole('button',{name:'预览待发送图片 preview.png'});
@@ -48,6 +70,24 @@ test('renders each native delta before the item completes and keeps one progress
   await editor.getByRole('button',{name:'移除附件 preview.png'}).tap();
   await expect(thumb).toHaveCount(0);
   await editor.fill('检查逐段流式输出');
+  const beforeReconnect=connections;
+  const draft=await editor.elementHandle();
+  await page.context().setOffline(true);
+  await page.evaluate(()=>{
+    Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.context().setOffline(false);
+  await page.evaluate(()=>{
+    Reflect.deleteProperty(document,'visibilityState');
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect.poll(()=>connections).toBeGreaterThan(beforeReconnect);
+  await expect(chat.locator('.session-chat-live-label[data-state=connected]')).toBeAttached();
+  expect(await draft!.evaluate(el=>el.isConnected)).toBe(true);
+  await expect(editor).toHaveText('检查逐段流式输出');
+  await expect(bar).toContainText('逐段流式回归');
+  expect(submitted).toHaveLength(0);
   await editor.press('Enter');
   await expect(editor).toHaveText(/检查逐段流式输出\n/,{timeout:2000});
   expect(submitted).toHaveLength(0);
@@ -303,6 +343,9 @@ async function galleryPreview(page:import('@playwright/test').Page,chat:import('
  await expect.soft.poll(async () => (await picture.boundingBox())!.width,{timeout:2000}).toBeGreaterThan(365);
  await expect(dialog.getByRole('button',{name:/关闭图片预览/})).toBeInViewport({ratio:1});
  await expect(dialog.getByText('2 / 16')).toBeVisible();
+ await expect(picker).toBeHidden({timeout:1000});
+ await expect(dialog.getByRole('button',{name:'复制图片'})).toBeHidden();
+ await expect(dialog.getByRole('button',{name:'下载图片'})).toBeInViewport();
  await page.screenshot({path:test.info().outputPath('phone-picture.png')});
  const fingers=touchScreen(page);
  await fingers.start([155,380],[235,380]);
@@ -328,7 +371,7 @@ async function galleryPreview(page:import('@playwright/test').Page,chat:import('
  await expect(dialog.getByText('2 / 16')).toBeVisible();
  await expect(page.getByRole('navigation',{name:'项目导航'})).toBeHidden();
  await fingers.detach();
- await page.setViewportSize({width:390,height:210});
+ await page.setViewportSize({width:980,height:210});
  await picker.click();
  await expect(menu).toBeInViewport({ratio:1});
  await picker.press('Home');

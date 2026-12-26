@@ -188,7 +188,9 @@ export function ImagePreview({image,onClose,initiallyMaximized=false,index=0,cou
   const [zoom,setZoom]=useState<{value:number;detail:boolean}|null>(null),[failed,setFailed]=useState(false);
   const [format,setFormat]=useState<ImageExportFormat>('png'),[exporting,setExporting]=useState<'copy'|'download'|null>(null),[exportError,setExportError]=useState(''),[exportNotice,setExportNotice]=useState('');
   const formats=useMemo(()=>imageExportFormats({...image,mimeType:source.mimeType||image.mimeType}),[image,source.mimeType]);
-  const selectedFormat=formats.some(option=>option.value===format)?format:'png';
+  const phone = window.matchMedia?.(phoneLayout).matches ?? false;
+  const preferred = phone ? 'original' : format;
+  const selectedFormat=formats.some(option=>option.value===preferred)?preferred:'png';
   const exportController=useRef<AbortController|null>(null);
   useEffect(()=>()=>exportController.current?.abort(),[]);
   useEffect(()=>{
@@ -260,7 +262,6 @@ export function ImagePreview({image,onClose,initiallyMaximized=false,index=0,cou
     observer.observe(header,{box:'border-box'});
     return ()=>observer.disconnect();
   },[]);
-  const phone = window.matchMedia?.(phoneLayout).matches ?? false;
   const [screen,setScreen] = useState<{width:number;height:number}>();
   useLayoutEffect(()=>{
     const el = stage.current;
@@ -326,11 +327,11 @@ export function ImagePreview({image,onClose,initiallyMaximized=false,index=0,cou
   }
   const trace=useNodeTrace(image.trace);
   const exportDisabled=!natural.width||failed||!!exporting;
-  const toolbar=(
+  const toolbar=!phone && (
     <div className="conversation-image-preview-toolbar" role="group" aria-label="图片缩放">
-      {!phone && <><strong title={image.name}>{image.name}</strong>
-      <span>{natural.width?`${natural.width} × ${natural.height}`:'正在加载…'}</span></>}
-      <button type="button" disabled={!natural.width||scale<=(phone?fit:Math.min(.1,fit))} aria-label="缩小图片" aria-keyshortcuts="-" title="缩小图片（-）" onClick={()=>changeZoom(-1)}><Minus size={15}/></button>
+      <strong title={image.name}>{image.name}</strong>
+      <span>{natural.width?`${natural.width} × ${natural.height}` :'正在加载…'}</span>
+      <button type="button" disabled={!natural.width||scale<=Math.min(.1,fit)} aria-label="缩小图片" aria-keyshortcuts="-" title="缩小图片（-）" onClick={()=>changeZoom(-1)}><Minus size={15}/></button>
       <output aria-label="图片缩放比例">{Math.round(scale*100)}%</output>
       <button type="button" disabled={!natural.width||scale>=4} aria-label="放大图片" aria-keyshortcuts="Plus =" title={scale>=fullFit?'继续放大可滚动查看细节（+ 或 =）':'放大图片（+ 或 =）'} onClick={()=>changeZoom(1)}><Plus size={15}/></button>
       <button type="button" disabled={!natural.width} aria-keyshortcuts="0" title="适应窗口（0）"
@@ -341,7 +342,7 @@ export function ImagePreview({image,onClose,initiallyMaximized=false,index=0,cou
       <ImageExportFormatPicker formats={formats} value={selectedFormat} disabled={!!exporting} onChange={value=>{setFormat(value);setExportNotice('');setExportError('');}}/>
       <button type="button" aria-label="复制图片" title="按原始尺寸复制" disabled={exportDisabled} onClick={()=>void exportImageTo('copy')}>{exporting==='copy'?<Loader2 size={15} className="animate-spin"/>:<Copy size={15}/>}复制</button>
       <button type="button" aria-label="下载图片" title="按原始尺寸下载" disabled={exportDisabled} onClick={()=>void exportImageTo('download')}>{exporting==='download'?<Loader2 size={15} className="animate-spin"/>:<Download size={15}/>}下载</button>
-      {!phone && <button type="button" aria-label={`关闭图片预览 · ${image.name}`} disabled={!!exporting} onClick={onClose}><X size={15}/>关闭</button>}
+      <button type="button" aria-label={`关闭图片预览 · ${image.name}`} disabled={!!exporting} onClick={onClose}><X size={15}/>关闭</button>
     </div>
   );
   return createPortal(<div className="conversation-image-lightbox" onMouseDown={event=>{if(!exporting&&(event.target===event.currentTarget||event.target===frame.current))onClose();}}>
@@ -350,6 +351,13 @@ export function ImagePreview({image,onClose,initiallyMaximized=false,index=0,cou
     {phone && <header className="phone-image-header">
       <strong className="truncate">{image.name}</strong>
       {count>1 && <span aria-live="polite">{index+1} / {count}</span>}
+      {scale>fit && <button type="button" aria-label="适应窗口"
+        onPointerUp={event=>{
+          if (event.pointerType==='touch' && event.currentTarget.contains(document.elementFromPoint(event.clientX,event.clientY))) setZoom(null);
+        }} onClick={()=>setZoom(null)}><Scan size={20}/></button>}
+      <button type="button" aria-label="下载图片" disabled={exportDisabled} onClick={()=>void exportImageTo('download')}>
+        {exporting?<Loader2 size={20} className="animate-spin"/>:<Download size={20}/>}
+      </button>
       <button type="button" aria-label={`关闭图片预览 · ${image.name}`} disabled={!!exporting} onClick={onClose}><X size={23}/></button>
     </header>}
     <div ref={stage} {...gestures} className="conversation-image-preview-stage" style={!phone && stageWidth?{width:stageWidth,height:stageHeight,overflow:stageScrolls?'auto':'hidden'}:undefined} tabIndex={0} aria-label="图片预览区域">

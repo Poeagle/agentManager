@@ -9,6 +9,24 @@ export default defineConfig(({ command, mode }) => {
   return {
     ...(renderer && {base: './', publicDir: false}),
     plugins: [react(), tailwindcss(), {
+      // The dev client reloads the entire document after its socket recovers.
+      // A backgrounded phone must reconnect the platform streams independently.
+      // Keep the module's CSS helpers and desktop HMR intact. The phone and
+      // desktop socket assertions in phone-settings.spec guard Vite upgrades.
+      name: 'keep-phone-workspace-on-reconnect',
+      apply: 'serve',
+      enforce: 'post',
+      transform(code, id) {
+        if (!id.endsWith('/vite/dist/client/client.mjs')) return;
+        const connect = 'transport.connect(createHMRHandler(handleMessage));';
+        if (!code.includes(connect)) {
+          this.warn('Vite client changed. Check the phone reconnect test before upgrading.');
+          return;
+        }
+        const phone = '(pointer: coarse) and (max-width: 767px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)';
+        return code.replace(connect, `if (!globalThis.matchMedia?.('${phone}').matches) ${connect}`);
+      },
+    }, {
       name: 'watch-shared-server-sources',
       apply: 'serve',
       configureServer({ config, watcher }) {

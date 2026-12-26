@@ -116,7 +116,7 @@
   }
   .phone-image-header strong { flex: 1; font-weight: 500; }
   .phone-image-header span { font-variant-numeric: tabular-nums; color: #ddd; }
-  .phone-image-header button { display: grid; place-items: center; width: 44px; height: 48px; }
+  .phone-image-header button { flex: none; touch-action: manipulation; display: grid; place-items: center; width: 44px; height: 48px; }
   .conversation-image-lightbox .conversation-image-preview-stage {
     flex: 1;
     min-height: 0;
@@ -133,28 +133,5 @@
     align-items: center;
     justify-content: center;
   }
-  .conversation-image-lightbox .conversation-image-preview-toolbar {
-    touch-action: manipulation;
-    width: min(100%, 440px);
-    background: transparent;
-    border: 0;
-    box-shadow: none;
-    color: white;
-    justify-content: space-evenly;
-    flex-wrap: nowrap;
-    gap: 0;
-    padding: 2px 0;
-    font-size: 13px;
-  }
-  .conversation-image-lightbox .conversation-image-preview-toolbar button:not([role]) {
-    height: 44px;
-    width: clamp(40px, 12vw, 46px);
-    padding: 0;
-    gap: 0;
-    font-size: 0;
-  }
-  .conversation-image-lightbox .conversation-image-preview-toolbar button:not([role]) svg { width: 20px; height: 20px; }
-  .conversation-image-lightbox .conversation-image-export-format button[role=combobox] { height: 44px; max-width: 76px; }
-  .conversation-image-export-options [role=option] { min-height: 42px; }
   .conversation-image-lightbox .conversation-image-export-error { max-height: 30%; overflow: auto; padding: 6px; color: #ffabab; }
 }

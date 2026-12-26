@@ -1,6 +1,7 @@
+import {isUnread} from './lib/notifications';
+import {SessionTabSwitcher} from './components/SessionTabSwitcher';
 import {PhoneHome,type PhonePage} from './components/PhoneHome';
-import {ChevronLeft, Radio as ChannelIcon} from 'lucide-react';
-import {phoneLayout, useTouchPhone, usePhoneWorkspace, type PhonePanel} from './lib/phone-workspace';
+import {PhoneAccountHost, phoneLayout, useTouchPhone, usePhoneWorkspace, type PhonePanel} from './lib/phone-workspace';
 import {WorkspaceSearch} from './lib/reading-index';
 import { HARNESS_URL_SETTING, harnessModelSelection } from './lib/deepseek-harness';
 import { useWorkspaceSessionList } from './lib/workspace-session-list';
@@ -180,7 +181,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const [mobilePanel, setMobilePanel] = useState<PhonePanel>(null);
   const handset = useTouchPhone();
   const [showHome,setShowHome] = useState(handset);
-  const [phonePage,setPhonePage] = useState<PhonePage>('messages');
+  const [phonePage,setPhonePage] = useState<PhonePage>('agents');
   const homeVisible = handset && showHome;
   const mobileProjectsOpen = mobilePanel === 'projects' || mobilePanel === 'channels';
   const mobileToolsOpen = mobilePanel === 'tools';
@@ -215,6 +216,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const searchToggle = useRef<HTMLButtonElement>(null);
   const projectList = useRef<HTMLDivElement>(null);
   const [projectToolbarHost, setProjectToolbarHost] = useState<HTMLDivElement | null>(null);
+  const [phoneAccountHost, setPhoneAccountHost] = useState<HTMLDivElement | null>(null);
   const [sessionSwitcherHost, setSessionSwitcherHost] = useState<HTMLDivElement | null>(null);
   const [sessionNavigationHosts, setSessionNavigationHosts] = useState(() => new Map<string, HTMLDivElement>());
   const [projectExpansion, setProjectExpansion] = useState(() => {
@@ -240,11 +242,6 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     } catch { /* Local layout preferences are optional. */ }
   }, [authUser.id, projectExpansion]);
   const workspaceLayout = useRef<HTMLDivElement>(null);
-  usePhoneWorkspace(mobile, workspaceLayout, setMobilePanel);
-  function openFromHeader(panel: PhonePanel) {
-    if (workspaceLayout.current) delete workspaceLayout.current.dataset.side;
-    setMobilePanel(panel);
-  }
   const [notificationDetailOpen,setNotificationDetailOpen]=useState(false);
   const [conversationTarget,setConversationTarget]=useState<{sessionId:string;focus:ConversationFocus}|null>(null);
   // Stable so memo(ProjectView) isn't busted by a new function identity each render.
@@ -299,7 +296,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     queryFn: () => api.projects.list(),
   });
 
-  const { data: sessionsData, isError: sessionError } = useWorkspaceSessionList(undefined, { background: true });
+  const { data: sessionsData, isError: sessionError } = useWorkspaceSessionList(undefined, { background: true, runtime: handset });
 
 
   // Version check — poll every 30 minutes
@@ -313,17 +310,21 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   });
   const [updateDismissed, setUpdateDismissed] = useState(false);
 
-  const projects = useMemo(() => projectsData?.projects ?? [], [projectsData]);
-  const ownedProjects = useMemo(() => projects.filter(project => project.owner_id === authUser.id), [projects, authUser.id]);
+  const allProjects = useMemo(() => projectsData?.projects ?? [], [projectsData]);
+  const ownedProjects = useMemo(() => allProjects.filter(project => project.owner_id === authUser.id), [allProjects, authUser.id]);
+  const projects = handset ? ownedProjects : allProjects;
+  const phoneProjectIds = useMemo(() => handset ? new Set(ownedProjects.map(p=>p.id)) : undefined, [handset,ownedProjects]);
   const [fileToolbarHost, setFileToolbarHost] = useState<HTMLDivElement | null>(null);
   const createSessionProject = projects.find((item) => item.id === createSessionProjectId);
   const harnessUrl = appSettings?.settings?.[HARNESS_URL_SETTING];
   const sessions = useMemo(() => sessionsData?.sessions ?? [], [sessionsData]);
-  const allowedProjectIds = useMemo(() => new Set(projects.map((project) => project.id)), [projects]);
-  const projectTabs = useMemo(
+  const allowedProjectIds = useMemo(() => new Set(allProjects.map((project) => project.id)), [allProjects]);
+  // Ownership is a mobile display filter. Never save it as a tab closure on the desktop.
+  const sharedTabs = useMemo(
     () => projectsLoaded ? projectTabsState.filter((tab) => allowedProjectIds.has(tab.projectId)) : projectTabsState,
     [allowedProjectIds, projectTabsState, projectsLoaded],
   );
+  const projectTabs=useMemo(()=>phoneProjectIds?sharedTabs.filter(tab=>phoneProjectIds.has(tab.projectId)):sharedTabs,[phoneProjectIds,sharedTabs]);
   // Tab order is user-controlled, but mounted project views may contain live
   // WebGL terminal canvases. Keep their DOM order stable so reordering a tab
   // never detaches and reinserts the underlying terminal page.
@@ -451,16 +452,31 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   }, []);
 
   const [platformSection, setPlatformSection] = useState<PlatformSection | null>(null);
-  const notifications=useQuery({queryKey:['notifications',authUser.id],queryFn:()=>notificationApi.list(),enabled:hasPermission(permissionsQuery.data,'agent_api') && featureAllowed(permissionsQuery.data,'notifications')});
+  const canReadNotices=hasPermission(permissionsQuery.data,'agent_api') && featureAllowed(permissionsQuery.data,'notifications');
+  const notifications=useQuery({queryKey:['notifications',authUser.id],queryFn:()=>notificationApi.list(),enabled:canReadNotices});
+  const phoneNotices=useMemo(()=>{
+    const summary=notifications.data;
+    if (!canReadNotices || !summary || !phoneProjectIds || !projectsData) return undefined;
+    const visible=summary.notifications.filter(n=>!n.project_id||phoneProjectIds.has(n.project_id));
+    // Counts span all pages. Preserve non-project (e.g. channel) notices.
+    const excluded=Object.entries(summary.unread_by_project).reduce((total,[id,n])=>total+(phoneProjectIds.has(id)?0:n),0);
+    const unread=summary.has_more?Math.max(0,summary.unread-excluded):visible.filter(isUnread).length;
+    return {...summary,notifications:visible,unread};
+  },[canReadNotices,notifications.data,phoneProjectIds,projectsData]);
   const showPlatformCenter = platformSection !== null;
-  function navigatePhone(page: PhonePage) {
+  const navigatePhone = useCallback((page: PhonePage) => {
     setMobilePanel(null);
     setPhonePage(page);
     setShowHome(true);
     setPlatformSection(page==='mine' ? 'account' : null);
-  }
+  }, []);
+  const phoneBack=useCallback(()=>{
+    if(mobilePanel) setMobilePanel(null);
+    else navigatePhone(phonePage==='super'?'super':'agents');
+  },[mobilePanel,phonePage,navigatePhone]);
+  usePhoneWorkspace(mobile,workspaceLayout,phoneBack);
   const closePlatformCenter = useCallback(() => {
-    setPhonePage(page=>page==='mine'?'messages':page);
+    setPhonePage(page=>page==='mine'?'agents':page);
     setPlatformSection(null);
     requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
   }, []);
@@ -518,9 +534,9 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
 
   // Debounced write-back of the shared tab set to the server (after hydration).
   useEffect(() => {
-    if (!serverHydrated) return;
+    if (!serverHydrated || (handset && (!projectsLoaded || homeVisible))) return;
     // Retain the browser's selection if it reloads before the shared write completes.
-    const state = { projectTabs, activeTab, projectOrder, lastProjectId: activeProjectId ?? lastProject?.projectId ?? null, toolProjectId: toolProject?.id };
+    const state = { projectTabs:sharedTabs, activeTab, projectOrder, lastProjectId: activeProjectId ?? lastProject?.projectId ?? null, toolProjectId: toolProject?.id };
     saveAppState(authUser.id, state, true);
     let cancelled = false;
     const timeout = setTimeout(() => {
@@ -529,7 +545,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
       }).catch(() => {});
     }, 500);
     return () => { cancelled = true; clearTimeout(timeout); };
-  }, [authUser.id, serverHydrated, projectTabs, activeTab, projectOrder, activeProjectId, lastProject, toolProject?.id]);
+  }, [authUser.id, serverHydrated, handset, homeVisible, projectsLoaded, sharedTabs, activeTab, projectOrder, activeProjectId, lastProject, toolProject?.id]);
 
   const reorderProjectTabs = useCallback((targetProjectId: string) => {
     if (!draggingProjectTabId || draggingProjectTabId === targetProjectId) return;
@@ -600,7 +616,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   }
 
   function showProjects() {
-    if (mobileProjectsOpen) { setMobilePanel('projects'); return; }
+    if (mobileProjectsOpen) { setMobilePanel(handset?'picker':'projects'); return; }
     setActiveTab(activeProjectId ? activeTab : lastProjectTab);
     setChannelEditor(null);
     setPlatformSection(null);
@@ -680,6 +696,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const openWorkspaceSession = (session: Session) => {
     const project = projects.find(item => item.id === session.project_id);
     if (!project) return;
+    setConversationTarget(null);
     handleOpenProject(project.id, project.name);
     setFocusSessionId(session.id);
   };
@@ -693,11 +710,11 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   }, [handleOpenProject]);
 
   const openNotification=useCallback((notification:Notification,raw=false)=>{
-    if(!notification.project_id)return;
+    if(!notification.project_id || (phoneProjectIds && !phoneProjectIds.has(notification.project_id)))return;
     handleOpenProject(notification.project_id,notification.project_name);
     setConversationTarget({sessionId:notification.session_id,focus:{...notificationFocus(notification),view:raw?'terminal':'chat'}});
     setFocusSessionId(notification.session_id);
-  },[handleOpenProject]);
+  },[handleOpenProject,phoneProjectIds]);
 
   const [openSessionIds, setOpenSessionIds] = useState<Record<string, string[]>>({});
   const handleSessionTabsChanged = useCallback((projectId: string, ids: string[]) => {
@@ -820,18 +837,30 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   }
 
   return (
-    <WorkspaceSearch.Provider value={searchWorkspace}><div data-home={homeVisible} data-handset={handset} className="workspace-root h-dvh flex flex-col" style={{ background: 'var(--bg-primary)' }}>
-      {handset && <PhoneHome visible={homeVisible} page={phonePage} navigate={navigatePhone}
-        projects={projects} sessions={sessions} channels={canReadChannels?channelTabs.data?.tabs:undefined}
-        notices={notifications.data} state={workspaceState.data?.state}
+    <WorkspaceSearch.Provider value={searchWorkspace}><PhoneAccountHost.Provider value={phoneAccountHost}><div data-home={homeVisible} data-handset={handset} className="workspace-root h-dvh flex flex-col" style={{ background: 'var(--bg-primary)' }}>
+      {handset && <PhoneHome userId={authUser.id} openNotification={openNotification} visible={homeVisible} page={phonePage} navigate={navigatePhone}
+        projects={projects} sessions={sessions} channels={canReadChannels?channelTabs.data?.tabs:undefined} channelLoading={canReadChannels&&channelTabs.isPending} channelError={channelTabs.isError}
+        notices={phoneNotices} state={workspaceState.data?.state}
         loading={(!projectsLoaded && !projectsLoadFailed)||(!sessionsData && !sessionError)||workspaceState.isPending}
         error={projectsLoadFailed||sessionError} openProject={handleOpenProject} openSession={openWorkspaceSession}
-        openChannel={activateChannel} directory={openProjectDirectory} search={()=>searchWorkspace('')} />}
+        openChannel={(id,chat,note)=>{
+          setConversationTarget(note?{sessionId:note.session_id,focus:{...notificationFocus(note),view:'chat'}}:null);
+          activateChannel(id,chat);
+        }} directory={openProjectDirectory} search={()=>searchWorkspace('')} />}
+      {handset && mobilePanel==='picker' && <SessionTabSwitcher
+        projects={openProjectDirectory} activeId={activeProjectId}
+        tabs={projects.map(project=>({id:project.id,label:projectTabs.find(tab=>tab.projectId===project.id)?.customName?.trim()||project.name}))}
+        onClose={()=>setMobilePanel(null)} onSelect={id=>{
+          const project=projects.find(item=>item.id===id);
+          if(!project)return;
+          handleOpenProject(id,project.name);
+          setFocusSessionId(`__workspace_picker:${id}`);
+        }}/>}
       {/* Header */}
       <header
         className="workspace-header flex items-center shrink-0"
         ref={workspaceHeader}
-        data-mobile-panel={mobilePanel}
+        data-mobile-panel={mobilePanel==='picker'?null:mobilePanel}
         onKeyDown={dismissMobilePanel}
       >
         <div className="workspace-header-primary">
@@ -839,28 +868,35 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
             <span>Agent</span><span>s</span>
           </h1>
           {mobile && <div className="workspace-mobile-bar">
-            {handset && <button type="button" className="phone-back"
-              aria-label={phonePage==='projects'?'返回项目':'返回消息'}
-              onClick={()=>navigatePhone(phonePage==='projects'?'projects':'messages')}><ChevronLeft size={25}/></button>}
-            <button ref={mobileToggle} type="button" className="workspace-mobile-project-toggle"
-              aria-label="项目导航" aria-description={mobileTitle} aria-expanded={mobileProjectsOpen} aria-controls="workspace-navigation"
-              onClick={() => openFromHeader(mobileProjectsOpen ? null : 'projects')}>
-              {mobileProjectsOpen ? <><X size={20} />收起</> : <>
-                <span>项目 <ChevronDown size={14} /></span><strong>{mobileTitle}</strong>
-              </>}
-            </button>
+            {handset && <button type="button" className="phone-return-accessible"
+              onClick={phoneBack}>{phonePage==='super'?'返回 Super Agent':'返回 Agent'}</button>}
+            {handset && channelsView ? <button type="button" className="workspace-mobile-project-toggle"
+              onClick={phoneBack}><strong>{activeChannelTab?.name || 'Super Agent'}</strong></button> :
+              <button ref={mobileToggle} type="button" className="workspace-mobile-project-toggle"
+                aria-label="项目导航" aria-description={mobileTitle} aria-expanded={mobileProjectsOpen||mobilePanel==='picker'} aria-controls={handset?undefined:'workspace-navigation'} aria-haspopup={handset?'dialog':undefined}
+                onClick={() => setMobilePanel(mobileProjectsOpen ? null : handset?'picker':'projects')}>
+                {mobileProjectsOpen ? <><X size={20} />收起</> : <>
+                  {!handset && <span>项目 <ChevronDown size={14} /></span>}<strong>{mobileTitle}</strong>
+                </>}
+              </button>}
             <div ref={setSessionSwitcherHost} className="workspace-compact-session-host"
               onClick={() => setMobilePanel(null)} />
+            {handset ? <>
+              {channelsView && activeChannelConversation?.title && activeChannelConversation.title!==activeChannelTab?.name &&
+                <button type="button" onClick={phoneBack}><strong>{activeChannelConversation.title}</strong></button>}
+              <div ref={setPhoneAccountHost} className="phone-account" />
+            </> : <>
             {canReadChannels && <button type="button" className="workspace-mobile-channels"
               aria-label="切换 superAgent" aria-expanded={mobilePanel === 'channels'} aria-controls="workspace-navigation"
-              onClick={() => openFromHeader('channels')}>
-              {handset && !channelsView ? <ChannelIcon size={21}/> : <span>superAgent <ChevronDown size={14} /></span>}
+              onClick={() => setMobilePanel('channels')}>
+              <span>superAgent <ChevronDown size={14} /></span>
               {channelsView && <strong>{activeChannelConversation?.title || activeChannelTab?.name || '选择会话'}</strong>}
             </button>}
             <button type="button" className="workspace-mobile-more" aria-label="工作区工具"
               aria-expanded={mobileToolsOpen} onClick={() => setMobilePanel(mobileToolsOpen ? null : 'tools')}>
               {mobileToolsOpen ? <X size={22} /> : <Ellipsis size={22} />}
             </button>
+            </>}
           </div>}
           <button type="button" className="workspace-subtab-action workspace-project-directory-button"
             aria-label="项目列表" aria-pressed={showProjectDirectory} title="项目列表" onClick={openProjectDirectory}>
@@ -902,7 +938,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
           </div>
         </div>
         <div className="workspace-header-providers" role="region" aria-label="Agent Provider 状态" tabIndex={0}>
-          <NotificationCenter userId={authUser.id} onOpen={openNotification} onDetailChange={setNotificationDetailOpen}/>
+          <NotificationCenter projectIds={phoneProjectIds} userId={authUser.id} onOpen={openNotification} onDetailChange={setNotificationDetailOpen}/>
           <AgentProviderStatuses agents={projectsData?.agents} isAdmin={authUser.role==='admin'} canReadAgents={hasPermission(permissionsQuery.data,'agent_api')} canReadSettings={hasPermission(permissionsQuery.data,'settings')}/>
         </div>
         <div className="workspace-header-tools">
@@ -1208,7 +1244,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
           <div className="h-full" hidden={!showProjectDirectory}>
             <ErrorBoundary label="项目列表">
               <Suspense fallback={<div className="h-full" style={{ background: 'var(--bg-primary)' }} />}>
-                <ProjectDashboard
+                <ProjectDashboard ownerId={handset?authUser.id:undefined}
                   onOpenProject={handleOpenProject}
                   onOpenHarness={openHarnessProject}
                   onOpenSession={(projectId, sessionId) => {
@@ -1394,7 +1430,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
           if(project){handleOpenProject(project.id,project.name);setFocusSessionId(session??null)}
           else if(tab)activateChannel(tab,chat);
         }}/></Suspense>}
-    </div></WorkspaceSearch.Provider>
+    </div></PhoneAccountHost.Provider></WorkspaceSearch.Provider>
   );
 }
 

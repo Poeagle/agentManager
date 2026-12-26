@@ -1,3 +1,6 @@
+import {useContext} from 'react';
+import {createPortal} from 'react-dom';
+import {PhoneAccountHost} from '../lib/phone-workspace';
 import { skipToken, useQuery } from '@tanstack/react-query';
 import { agentNativeId, sessionAgent } from '../lib/agents';
 import type { AuthStatus, MyPermissions, Session } from '../lib/api';
@@ -57,7 +60,15 @@ function ClaudeAccount({session, id}: {session:Session; id:string}) {
 }
 
 function SessionAccountStatus({session, status, children}: {session:Session; status?:AccountStatus; children?:React.ReactNode}) {
-  const name = session.agent_account_label ?? status?.name;
+  const host = useContext(PhoneAccountHost);
+  const name = session.agent_account_label || status?.name;
+  if (host) {
+    const amount = status?.value?.replace(/^余额 /, '');
+    return createPortal(<div aria-label="当前会话账号" title={status?.title ?? name}>
+      <span className="truncate">{name || '账号未知'}</span>
+      {amount && <span className="truncate" style={{color:status?.color}}>{amount}</span>}
+    </div>, host);
+  }
   if (!name) return null;
   return <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 text-[11px] tabular-nums"
     title={status?.title ?? name}>

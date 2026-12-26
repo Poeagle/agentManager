@@ -1,3 +1,4 @@
+import {useTouchPhone} from '../lib/phone-workspace';
 import { ReadingToolButton } from './ReadingToolButton';
 import { useWorkspaceState } from '../lib/workspace-state';
 import { readNavigation, useWorkspaceSessionList } from '../lib/workspace-session-list';
@@ -636,9 +637,15 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     }
   }, [terminalInstances, activeTerminalId, projHydrated, projectHistoryLoaded]);
 
+  const [showTabSwitcher, setShowTabSwitcher] = useState(false);
   // Focus a specific session when requested (e.g. from the admin monitor or a quick-launch command)
   useEffect(() => {
     if (!focusSessionId) return;
+    if (focusSessionId === `__workspace_picker:${projectId}`) {
+      setShowTabSwitcher(true);
+      onFocusSessionHandled?.();
+      return;
+    }
     if (focusSessionId === `__workspace_history:${projectId}`) {
       setActiveMode('history');
       onFocusSessionHandled?.();
@@ -1010,7 +1017,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   const mountExplorer = useToolOpened(showFileWorkspace || !!openInExplorerRequest || !!explorerUpload);
   const mountGit = useToolOpened(activeMode === 'git');
   const [sessionControlsHost,setSessionControlsHost]=useState<HTMLDivElement|null>(null);
-  const [showTabSwitcher, setShowTabSwitcher] = useState(false);
   const nestedSessionNavigation = sessionNavigationExpanded !== undefined;
   const [sessionSearch, setSessionSearch] = useState('');
   const sessionTabList = useRef<HTMLElement>(null);
@@ -1189,6 +1195,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
 
 
   const currentTab = workspaceTabs.find(tab => tab.id === activeWorkspaceTab);
+  const handset = useTouchPhone();
   const sessionSwitcher = workspaceTabs.length > 0 && <button
         type="button"
         className="workspace-subtab-action workspace-compact-session-switcher"
@@ -1198,7 +1205,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
         title="切换 agent"
         onClick={() => setShowTabSwitcher(true)}
       >
-        <span>agent <ChevronDown size={14} aria-hidden="true" /></span>
+        {!handset && <span>agent <ChevronDown size={14} aria-hidden="true" /></span>}
         <strong>{currentTab?.customLabel?.trim() || currentTab?.label || '选择 agent'}</strong>
       </button>;
   const projectToolbar = (

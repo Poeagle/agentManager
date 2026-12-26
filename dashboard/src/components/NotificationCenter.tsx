@@ -11,7 +11,7 @@ import {Dialog} from './Dialog';
 import './NotificationCenter.css';
 
 const SessionConversation=lazy(()=>import('./SessionConversation').then(module=>({default:module.SessionConversation})));
-function TabDeletionNotice({ notification, onAccepted }: { notification: Notification; onAccepted: () => void }) {
+export function TabDeletionNotice({ notification, onAccepted }: { notification: Notification; onAccepted: () => void }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   async function retry() {
@@ -53,7 +53,7 @@ function NotificationDetail({notification,userId,onOpen,onRead}:{notification:No
   /></Suspense>;
 }
 
-export function NotificationCenter({userId,onOpen,onDetailChange}: {userId:string;onOpen:(n:Notification,raw?:boolean)=>void;onDetailChange:(open:boolean)=>void}) {
+export function NotificationCenter({userId,onOpen,onDetailChange,projectIds}: {projectIds?:ReadonlySet<string>;userId:string;onOpen:(n:Notification,raw?:boolean)=>void;onDetailChange:(open:boolean)=>void}) {
   const client=useQueryClient(),permissions=usePermissions(),canRead=hasPermission(permissions.data,'agent_api');
   const [selected,setSelected]=useState<Notification|null>(null);
   const [reminderIds,setReminderIds]=useState<number[]>([]);
@@ -93,7 +93,7 @@ export function NotificationCenter({userId,onOpen,onDetailChange}: {userId:strin
   const remindedTabs=new Set<string>();
   const reminders=reminderIds.flatMap(id=>{
     const row=notificationsById.get(id);
-    if(!row||remindedTabs.has(row.session_id))return [];
+    if(!row||remindedTabs.has(row.session_id)||(row.project_id&&projectIds&&!projectIds.has(row.project_id)))return [];
     remindedTabs.add(row.session_id);
     return [row];
   });

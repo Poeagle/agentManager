@@ -42,6 +42,7 @@ import { Dialog } from './Dialog';
 import {FolderBrowser} from './FolderBrowser';
 
 interface ProjectDashboardProps {
+  ownerId?: string;
   onOpenProject: (projectId: string, projectName: string, quickLaunch?: 'session' | 'terminal', cliType?: string) => void;
   onOpenHarness?: (projectId: string, projectName: string) => void;
   onOpenSession?: (projectId: string, sessionId: string) => void;
@@ -1127,7 +1128,7 @@ function CreateRepoModal({ projectPath, onClose, onCreated }: {
   );
 }
 
-export function ProjectDashboard({ onOpenProject, onOpenSession, onOpenHarness, projectOrder, onProjectOrderChange }: ProjectDashboardProps) {
+export function ProjectDashboard({ ownerId, onOpenProject, onOpenSession, onOpenHarness, projectOrder, onProjectOrderChange }: ProjectDashboardProps) {
   const [view, setView] = useState<ViewState>({ mode: 'list' });
   const queryClient = useQueryClient();
   const { data: authStatus } = useQuery({ queryKey: ['auth-status'], queryFn: () => api.auth.status(), staleTime: 60_000 });
@@ -1150,7 +1151,10 @@ export function ProjectDashboard({ onOpenProject, onOpenSession, onOpenHarness, 
     queryFn: () => api.projects.list(),
   });
 
-  const allProjects = useMemo(() => projectsData?.projects ?? [], [projectsData?.projects]);
+  const allProjects = useMemo(() => {
+    const available=projectsData?.projects ?? [];
+    return ownerId ? available.filter(project=>project.owner_id===ownerId) : available;
+  }, [projectsData?.projects,ownerId]);
   const [searchQuery, setSearchQuery] = useState('');
   const [allColumns, setAllColumns] = useState(false);
   const [draggingProjectId, setDraggingProjectId] = useState<string | null>(null);

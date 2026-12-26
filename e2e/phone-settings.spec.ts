@@ -76,3 +76,27 @@ for (const shell of [false, true]) {
     });
   });
 }
+
+test.describe('phone development server stability', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+  test('skips the dev reload socket while keeping the workspace stream', async ({ page }) => {
+    const status = await (await page.request.get('/api/auth/status')).json();
+    const login = await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+      data: { username: 'e2e-admin', password: 'test-password' },
+    });
+    expect(login.ok()).toBeTruthy();
+    const sockets: string[] = [];
+    page.on('websocket', (socket) => sockets.push(new URL(socket.url()).pathname));
+    await page.goto('/');
+    await expect(page.getByRole('navigation', { name: '手机主导航' })).toBeVisible();
+    await expect.poll(() => sockets.includes('/api/stream')).toBe(true);
+    expect(sockets).not.toContain('/');
+  });
+});
+
+test('desktop development server keeps the live update socket', async ({ page }) => {
+  const paths: string[] = [];
+  page.on('websocket', (socket) => paths.push(new URL(socket.url()).pathname));
+  await page.goto('/');
+  await expect.poll(() => paths.includes('/')).toBe(true);
+});

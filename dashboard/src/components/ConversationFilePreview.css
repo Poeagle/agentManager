@@ -64,3 +64,27 @@
   .conversation-file-preview-toolbar .file-preview-location:not(:has(span:not(.file-preview-path))) { display: none; }
   .conversation-file-preview-toolbar .file-preview-download { padding: 6px; }
 }
+
+.dialog-backdrop:has(> .phone-document) {
+  inset: var(--phone-top, 0px) 0 auto;
+  height: var(--phone-height, 100dvh);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: var(--bg-primary);
+}
+.phone-document[role=dialog] {
+  height: 100% !important;
+  max-height: 100% !important;
+  border: none;
+  border-radius: 0;
+}
+.phone-document > header { min-height: 48px; padding: 0 8px; gap: 4px; }
+.phone-document > header > h3 { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.phone-document > header > button,
+.phone-document .file-preview-download { min-height: 44px; min-width: 44px; display: grid; place-items: center; }
+.phone-document > header > button > svg,
+.phone-document .file-preview-download > svg { width: 19px; height: 19px; }
+.phone-document .file-preview-actions > :not(.file-preview-download),
+.phone-document .file-preview-location,
+.phone-document .file-preview-download span,
+.phone-document .workspace-tab:only-child .workspace-tab-close { display: none; }
+.phone-document > div { padding: 0; }

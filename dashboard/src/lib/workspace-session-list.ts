@@ -9,13 +9,14 @@ export const readNavigation = createLimitedRead(6);
 /** Restore identities before enriching the list with native runtime and preview data. */
 function workspaceSessionListOptions(
   client: QueryClient, connected: boolean, projectId?: string,
-  { background = false, active = true, previews = false }: { background?: boolean; active?: boolean; previews?: boolean } = {},
+  { background = false, active = true, previews = false, runtime = false }: { background?: boolean; active?: boolean; previews?: boolean; runtime?: boolean } = {},
 ) {
-  const queryKey = projectId ? ['project-sessions', projectId, ...(previews ? ['previews'] : [])] : ['sessions'];
+  const queryKey = projectId ? ['project-sessions', projectId, ...(previews ? ['previews'] : [])] : runtime ? ['sessions','phone'] : ['sessions'];
   return queryOptions({
     queryKey,
     queryFn: ({ signal }) => {
       const previous = client.getQueryData<Awaited<ReturnType<typeof api.sessions.list>>>(queryKey);
+      if (!projectId && runtime) return api.sessions.list(undefined, undefined, signal, 'workspace');
       if (projectId && !active) return readNavigation(signal, () => api.sessions.list(undefined, projectId, signal, 'summary'));
       if (!projectId || !previous) return api.sessions.list(undefined, projectId, signal, 'summary');
       if (previews || !connected && previous.view !== 'summary') return api.sessions.list(undefined, projectId, signal);
@@ -41,7 +42,7 @@ export function projectSessionSummaryOptions(connected: boolean, projectId: stri
   });
 }
 
-export function useWorkspaceSessionList(projectId?: string, options?: { background?: boolean; active?: boolean; previews?: boolean }) {
+export function useWorkspaceSessionList(projectId?: string, options?: { background?: boolean; active?: boolean; previews?: boolean; runtime?: boolean }) {
   const client = useQueryClient();
   const connected = useStreamStore(state => state.connected);
   return useQuery(workspaceSessionListOptions(client, connected, projectId, options));

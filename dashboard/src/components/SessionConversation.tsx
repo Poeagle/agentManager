@@ -2252,7 +2252,9 @@ export function SessionConversation({
     }
   }
   const progressTimingVisible=busy&&!reconnectable&&!ended&&!waiting&&!activeError&&!compaction.state&&(!!pendingGroupId||tail?.kind==='progress');
-  const showComposerTiming = progressTimingVisible && !notificationView;
+  const touchPhone = useTouchPhone();
+  const showStatistics = !notificationView && !touchPhone;
+  const showComposerTiming = progressTimingVisible && showStatistics;
   const hideFooterExecutionStatus=liveState==='connected'&&!reconnectable&&!compaction.state&&
     (showLiveProgress||progressTimingVisible)&&!showComposerTiming;
   const requestCount = (activities: ConversationActivity[]) => new Set(activities.flatMap(item => item.request_message_id ? [item.request_message_id] : [])).size;
@@ -2332,8 +2334,8 @@ export function SessionConversation({
   const canEditDraft = canWrite && !ended && (!waiting || childAgent) && !sendGuard.blocking;
   const canUploadDraft = canAttach && canWrite && !ended && !sending && !sendGuard.blocking;
   const childSendHint = childAgent ? "请在协调 agent 发送" : undefined;
-  const touchPhone = useTouchPhone();
-  const batchMode = composer.mode === 'batch';
+  // Never discard an existing batch on rotation. New phone drafts send directly.
+  const batchMode = composer.mode === 'batch' && (!touchPhone || !!composer.entries.length || !!composer.pending);
   const composerPlaceholder = holding?.kind==="new"&&!holding.target&&canEditDraft
     ? "正在新开会话，可先编辑草稿"
     : childAgent
@@ -2348,6 +2350,7 @@ export function SessionConversation({
   const submitDraft = batchMode ? stageBatch : canSend ? () => void send() : undefined;
   const questionActive =
     active && !waiting && !!pendingQuestion && minimizedQuestion !== pendingQuestion.id;
+  const highlightedMessage = useRef<HTMLElement | null>(null);
   const focusProgress=useRef({request:0,pages:0,refreshed:false,done:false});
   const quoteRequest=useRef(0);
   const [quoteFocus,setQuoteFocus]=useState<{sessionId:string;target:ConversationFocus;previous?:ConversationFocus|null}|null>(null);
@@ -2383,9 +2386,24 @@ export function SessionConversation({
     if(!active||!canRead||!focusTarget||((!search||focusTarget.nativeId)&&focusTarget.nativeId!==focusNativeId)||loading)return;
     if(focusProgress.current.request!==focusTarget.requestId){
       focusProgress.current={request:focusTarget.requestId,pages:0,refreshed:false,done:false};setMissingFocus(null);
+      highlightedMessage.current = null;
       readingRoot.current?.querySelectorAll<HTMLElement>('[data-notification-focus]').forEach(node=>delete node.dataset.notificationFocus);
     }
-    const progress=focusProgress.current;if(progress.done)return;
+    const progress=focusProgress.current;
+    // Replacing a streamed item with its archived frame can detach the DOM
+    // marker. Retain the highlight without scrolling or acknowledging twice.
+    if (progress.done) {
+      if (highlightedMessage.current && !highlightedMessage.current.isConnected && focusTarget.messageId) {
+        const replacement = readingRoot.current?.querySelector<HTMLElement>(
+          '[data-chat-message-id="' + CSS.escape(focusTarget.messageId) + '"]',
+        );
+        if (replacement) {
+          replacement.dataset.notificationFocus = 'true';
+          highlightedMessage.current = replacement;
+        }
+      }
+      return;
+    }
     const source=focusTarget.sourceId?.replace(/^question:/,'');
     const pending=pendingQuestions.find(message=>message.async_questions?.some(question=>question.id===source));
     if(pending&&(selectedQuestion!==pending.id||minimizedQuestion===pending.id)){
@@ -2401,6 +2419,7 @@ export function SessionConversation({
         const errorCard = node.querySelector<HTMLDetailsElement>('details.session-chat-error-card');
         if (errorCard) errorCard.open = true;
         node.scrollIntoView({block:'center'});
+        highlightedMessage.current = node;
         node.dataset.notificationFocus='true';progress.done=true;
         if(!focusedQuote)focusVisible.current?.();
       });
@@ -2585,7 +2604,7 @@ export function SessionConversation({
             : undefined
         }
         compact={compact}
-        showStatistics={!notificationView}
+        showStatistics={showStatistics}
         durationLabel={timings.get(message.id)?.label}
         agent={sessionAgent(session)}
         agentName={agentName}
@@ -2637,6 +2656,7 @@ export function SessionConversation({
     dropsByMessage.set(anchor, list);
   }
   const cacheNotices = (ids: string[]) => {
+    if(touchPhone) return [];
     const drops=ids.flatMap(id => dropsByMessage.get(id) ?? []).sort((left, right) => left.at.localeCompare(right.at));
     return drops.length?[<ConversationCacheDropGroup key={drops[0].id} drops={drops}/>]:[];
   };
@@ -2777,7 +2797,7 @@ export function SessionConversation({
             streaming={lastThought?.id===streamingId}/>}
           startedAt={slotMessage && (!slotMessage.turn_id || slotMessage.turn_id===liveTurn)
             ? completionTime(slotMessage) ?? part?.start_at ?? started : part?.start_at ?? liveProgress.started_at}
-          statistics={withObservedToolCounts(recordedPending??executionStats,slotActivities.length,liveTurn||'',requestCount(slotActivities))} liveUsage={pendingLiveUsage} now={now} connected={liveState==='connected'} showStatistics={!notificationView}/>}
+          statistics={withObservedToolCounts(recordedPending??executionStats,slotActivities.length,liveTurn||'',requestCount(slotActivities))} liveUsage={pendingLiveUsage} now={now} connected={liveState==='connected'} showStatistics={showStatistics}/>}
     </>;
     if (reply) return renderMessageGroup(reply,groupIndex+1,{
       progressCount:count,previousStep:steps[steps.length-1].message,children:entries,cacheNotices:cache,usage:summary,
@@ -2786,7 +2806,7 @@ export function SessionConversation({
       <ConversationProgressSection
         key={`progress-${group.id}`}
         cacheNotices={cache}
-        showStatistics={!notificationView}
+        showStatistics={showStatistics}
         agent={progressAgent}
         agentName={agentName}
         count={count}
@@ -2950,10 +2970,12 @@ export function SessionConversation({
           attachments={attachments.items}
           onApply={changeDraft}
         />}
+        {touchPhone && active && canRead && !notificationView &&
+          <ActiveSessionAccountStatus session={session}/>}
         <div className="session-chat-reading">
           <ConversationReadingWorkspace
             key={readingKey}
-            enabled={canRead && !notificationView}
+            enabled={!touchPhone && canRead && !notificationView}
             active={active}
             scope={{id:session.id,owner:sameOwner,root:messageRoot,artifacts:artifactDirectory,project:session.project_id??null,native:page?.native_id,generation:page?.generation,
               before:hasMore?messages[0]?.id:undefined,archiveReady:archive.state==='ready',archiveBefore:archive.query.data?.pages.at(-1)?.before}}
@@ -2963,9 +2985,9 @@ export function SessionConversation({
             loadingOlder={older}
             onLoadOlder={loadOlder}
             onNavigate={navigate}
-            usage={active && canRead && !notificationView && userId !== "local" &&
+            usage={!touchPhone && active && canRead && !notificationView && userId !== "local" &&
               <DailyUserUsageLabel key={userId} userId={userId}/>}
-            actions={active && canRead && !notificationView ? <>
+            actions={touchPhone ? undefined : active && canRead && !notificationView ? <>
               {readingActions}
               <SessionScheduledTasks session={session} projectPath={projectPath}
                 canManage={canWrite} onNavigate={navigate} />
@@ -2973,7 +2995,7 @@ export function SessionConversation({
                 <NoticeBell key={session.id} id={session.id} project={session.project_id}/>}
               {sessionTools}
             </> : sessionTools ?? readingActions}
-            context={active && canRead && (!notificationView || contextEntries.length > 0) &&
+            context={!touchPhone && active && canRead && (!notificationView || contextEntries.length > 0) &&
               <div className="conversation-session-info">
                 {!notificationView && userId !== "local" && (
                   <div className="conversation-active-account">
@@ -3091,7 +3113,7 @@ export function SessionConversation({
         {storageError&&<p role="alert" className="session-chat-error">{storageError}</p>}
 
         <footer className="session-chat-composer">
-          <div className="session-chat-status" role="status" hidden={notificationView&&liveState==='connected'&&!ended&&!reconnectable&&!compaction.state}>
+          <div className="session-chat-status" role="status" hidden={(notificationView||touchPhone&&!waiting&&!pausedForMemory&&!sendGuard.transition&&!activeError&&!sendStatus&&!pendingQuestion)&&liveState==='connected'&&!ended&&!reconnectable&&!compaction.state}>
             {sendGuard.transition&&sendGuard.notice}
             <div className="session-chat-execution-status" hidden={hideFooterExecutionStatus}>
             {!showComposerTiming && <span
@@ -3121,21 +3143,21 @@ export function SessionConversation({
                 hideTiming={progressTimingVisible||showLiveProgress}
                 fallback={
                   reconnecting
-                    ? "Reconnecting session…"
+                    ? (touchPhone ? "正在重连…" : "Reconnecting session…")
                     : reconnectable
-                      ? "Session disconnected"
+                      ? (touchPhone ? "连接已断开" : "Session disconnected")
                       : activeError
                         ? activeError.error?.will_retry
                           ? busy
                             ? "等待模型服务自动重试…"
-                            : "Retry ended"
-                          : "Turn failed; resolve the error and retry"
+                            : (touchPhone ? "重试已结束" : "Retry ended")
+                          : (touchPhone ? "执行失败，请检查后重试" : "Turn failed; resolve the error and retry")
                         : ended
-                          ? "Session ended"
+                          ? (touchPhone ? "会话已结束" : "Session ended")
                           : waiting
-                            ? (childAgent ? "等待协调 Agent 处理" : "Waiting for your response")
+                            ? (childAgent ? "等待协调 Agent 处理" : (touchPhone ? "等待回复" : "Waiting for your response"))
                             : pendingQuestion && !busy
-                              ? "Question pending · turn ended"
+                              ? (touchPhone ? "等待回答" : "Question pending · turn ended")
                               : continuingAfterFollowup
                                 ? sending
                                   ? "Sending follow-up…"
@@ -3168,7 +3190,7 @@ export function SessionConversation({
                 role="status"
                 title={liveRetrying ? "Reconnecting live stream…" : "Connecting live stream…"}
               >
-                <span>{liveRetrying ? "Reconnecting live stream…" : "Connecting live stream…"}</span>
+                <span>{touchPhone ? (liveRetrying ? "正在重连…" : "连接中…") : liveRetrying ? "Reconnecting live stream…" : "Connecting live stream…"}</span>
               </span>
             )}
             {observingStream && liveState === "unavailable" && (
@@ -3177,7 +3199,7 @@ export function SessionConversation({
                 data-state={liveRetrying ? "retrying" : "unavailable"}
                 title={liveReason}
               >
-                <span>{liveRetrying ? "Reconnecting live stream…" : "Live stream unavailable"}</span>
+                <span>{touchPhone ? (liveRetrying ? "正在重连…" : "实时连接不可用") : liveRetrying ? "Reconnecting live stream…" : "Live stream unavailable"}</span>
               </span>
             )}
             {ended && onResume && (
@@ -3189,7 +3211,7 @@ export function SessionConversation({
                     : "恢复会话"}
               </button>
             )}
-            {ended && onClose && <button onClick={onClose}>{session.my_access_level === 'write' ? '从我的视图移除' : '关闭并永久删除'}</button>}
+            {!touchPhone && ended && onClose && <button onClick={onClose}>{session.my_access_level === 'write' ? '从我的视图移除' : '关闭并永久删除'}</button>}
             {reconnectable && canWrite && (
               <button
                 type="button"
@@ -3343,12 +3365,12 @@ export function SessionConversation({
             <div className="session-chat-input-tools">
               {touchPhone && canAttach && canWrite && !childAgent && <ConversationAttachmentPicker
                 accept="image/*" disabled={!canUploadDraft || !canEditDraft} onFiles={attachments.enqueue} />}
-              {!notificationView && <button type="button" className="conversation-mobile-toggle"
+              {!touchPhone && !notificationView && <button type="button" className="conversation-mobile-toggle"
                 aria-expanded={composerOptionsOpen} onClick={() => setComposerOptionsOpen(value => !value)}>
                 {batchMode ? '批量发送' : '发送选项'}<ChevronDown size={14} />
               </button>}
-              {notificationView&&<button type="button" className="session-chat-more" aria-label="更多回复选项" aria-expanded={composerOptionsOpen} aria-controls={`notification-composer-options-${session.id}`} onClick={()=>setComposerOptionsOpen(value=>!value)}>{composer.mode==='batch'?'批量 · 更多':'更多'}<ChevronDown size={12}/></button>}
-              {(!notificationView||composerOptionsOpen)&&<div id={`notification-composer-options-${session.id}`} className="session-chat-controls-slot conversation-toolbar"><label className="conversation-control-select conversation-composer-mode"><span>模式</span><select aria-label="发送模式" value={composer.mode} disabled={sending||sendGuard.blocking||!!composer.pending} onChange={e=>persistComposer({mode:e.target.value as ComposerState['mode']})}><option value="immediate">立即发送</option><option value="batch">批量发送</option></select><ChevronDown size={12}/></label><div ref={setToolbarTarget}/></div>}
+              {!touchPhone&&notificationView&&<button type="button" className="session-chat-more" aria-label="更多回复选项" aria-expanded={composerOptionsOpen} aria-controls={`notification-composer-options-${session.id}`} onClick={()=>setComposerOptionsOpen(value=>!value)}>{composer.mode==='batch'?'批量 · 更多':'更多'}<ChevronDown size={12}/></button>}
+              {!touchPhone&&(!notificationView||composerOptionsOpen)&&<div id={`notification-composer-options-${session.id}`} className="session-chat-controls-slot conversation-toolbar"><label className="conversation-control-select conversation-composer-mode"><span>模式</span><select aria-label="发送模式" value={composer.mode} disabled={sending||sendGuard.blocking||!!composer.pending} onChange={e=>persistComposer({mode:e.target.value as ComposerState['mode']})}><option value="immediate">立即发送</option><option value="batch">批量发送</option></select><ChevronDown size={12}/></label><div ref={setToolbarTarget}/></div>}
               {!sending && !sendGuard.checking && (childSendHint || batchMode) && (
                 <span className="session-chat-send-hint">
                   {childSendHint ?? (touchPhone ? '点上箭头暂存消息' : 'Enter 加入批量 · Ctrl+Enter 发送')}
@@ -3356,7 +3378,7 @@ export function SessionConversation({
               )}
               <div className="session-chat-send-actions" data-pending={sending||sendGuard.checking||undefined}>
                 {notificationView && sendStatus}
-                {(!notificationView||composerOptionsOpen)&&<button
+                {!touchPhone&&(!notificationView||composerOptionsOpen)&&<button
                   type="button"
                   className="session-chat-enhance"
                   aria-label="优化当前输入"
@@ -3383,7 +3405,7 @@ export function SessionConversation({
               </div>
             </div>
           </form>
-          {(!notificationView||composerOptionsOpen) && agentSupports(session, "controls") &&
+          {!touchPhone && (!notificationView||composerOptionsOpen) && agentSupports(session, "controls") &&
             (!!page?.native_id || !!holding) &&
             canRead && (
               <ConversationControls
