@@ -16,7 +16,6 @@ import {getTracker} from '../session-state.js';
 import type {AgentTextMessage} from '../prompt-context.js';
 import {ChannelError} from './channels.js';
 import {type AiConfig,publicFailure} from './config.js';
-import {platformApi} from './tools.js';
 import {refreshConversation} from './live.js';
 import {notificationReplyTarget,replyTurnKey} from './quoted-replies.js';
 import {activeWebChannelTabs, channelChatDisplayName} from './channel-tabs.js';
@@ -416,6 +415,7 @@ export class ProjectNotifications {
     try {
       if (!canNotifyProject(watch, watch.session_id)) { update(300000); return; }
       if (!notificationRecipients(watch.user_id).some(item => item.id === watch.recipient_id)) { update(300000, 1, '通知渠道已停用或用户绑定已失效'); return; }
+      const {platformApi} = await import('./tools.js');
       const native = await platformApi(this.app, watch.user_id, 'GET', `/api/sessions/${encodeURIComponent(watch.session_id)}/agent-messages`);
       const messages = (native.messages || []) as AgentTextMessage[];
       const latestUser = [...messages].reverse().find(message => message.role === 'user');

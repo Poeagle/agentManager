@@ -137,13 +137,14 @@ const programApiHelp = 'Prefer platform_api:"read" for read-only reporting GET e
  * The dashboard guide and its copyable prompt both render this response.
  */
 export function getAgentApiContract() {
+  const notification = {type:'object',required:false,description:'定时任务渠道通知策略与接收范围 {site:never|alerts|always,channel:never|alerts|always|smart|custom|signal,content:result|status|summary,condition?:string,recipient_ids?:string[]}. custom requires a condition. signal uses program notify:true. Only authorized agent targets. Overrides legacy program notifications.'};
   const personalItemSelector = {
     scope:{type:'personal | private-platform | private-project',required:true},kind:{type:'memory | skill',required:true},
     item_id:{type:'string',required:true},project_id:{type:'string',required:false,description:'For private-project. In an agent this defaults to the source project.'},
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.189.0',
+    version:'3.189.1',
     updatedAt:'2026-12-26',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -765,7 +766,7 @@ export function getAgentApiContract() {
           project_id: { type: 'string | null', required: false, description: 'Required for project targets. Omit or pass null for an existing Channels session.' },
           name: { type: 'string', required: true },
           prompt: { type: 'string', required: false,description:'Required unless program is specified. For programs only used as analysis instructions.' },
-          notification:{type:'object',required:false,description:'定时任务渠道通知策略与接收范围 {site:never|alerts|always,channel:never|alerts|always|smart|custom|signal,content:result|status|summary,condition?:string,recipient_ids?:string[]}. custom requires a condition. signal uses program notify:true. Only authorized agent targets. Overrides legacy program notifications.'},
+          notification,
           program:{type:'object',required:false,description:programApiHelp + programTimeoutHelp + ' Run Python, Node or Bash in a Linux bubblewrap or macOS sandbox-exec sandbox. Requires a writable owned project agent or Channels session and project terminal permission. For Channels, pass execution_project_id inside program. {runtime: python|node|shell, script?: project-relative path OR source?: inline code, cwd?, interpreter?, args?: string[], timeout?: 1..3600 seconds (300), display?: each (legacy settings ignored), notify?: never|alerts|always, channel_notify?: boolean (also enqueue summary for subscribed project channels), analyze?: never|alerts|signal|always}. Analysis off by default. For orchestration use {runtime:"workflow", steps:[{name:"Collect",runtime:"python",timeout:30,source:"import json; print(json.dumps({\\"count\\":42}))"},{name:"Report",runtime:"ai",timeout:120,prompt:"Summarize {{previous.result}}"}]}. Each step accepts timeout, when (success or always) and depends_on (earlier stage numbers starting at 1). Omit for previous, [] for independent, [1,2] to wait for both. Same-session AI turns are serialized. Intermediate program stdout and AI final answers must be JSON. A single input passes through unchanged. Joins key inputs by stage number. Scripts read stdin. A final step may report in Markdown. All keys and meanings are task-defined. Write diagnostics to stderr. AI accepts {{previous.status}} (success or failed), {{previous.result}} (whole JSON), {{previous.result.key}} (nested paths allowed, missing fields fail before dispatch), {{previous.summary}}, {{previous.output}}, {{task_id}} and {{run_id}}. Failure is retained across reporting steps.'},
           schedule_kind: { type: 'interval | daily | weekly | cron | once', required: true },
           missed_policy: { type:'latest | skip', required:false, description:'Catch up once (default) or skip when late by at least 60 seconds.' },
@@ -803,7 +804,10 @@ export function getAgentApiContract() {
         category: 'Scheduled tasks',
         method: 'PATCH',
         path: '/api/scheduled-tasks/:id',
-        keywords: ['定时任务暂停','暂停定时任务','暂停计划任务','暂停定时程序','停用定时任务','禁用定时任务','恢复定时任务','修改定时任务阶段超时'],
+        request:{
+          notification,
+        },
+        keywords: ['修改定时任务通知','定时任务暂停','暂停定时任务','暂停计划任务','暂停定时程序','停用定时任务','禁用定时任务','恢复定时任务','修改定时任务阶段超时'],
         description: 'Set enabled=false to pause future runs without interrupting an active program. Set enabled=true to resume. ' + programApiHelp + programTimeoutHelp + ' ' + scheduleValueHelp + ' Update an owned scheduled task. Accepts any subset of the creation fields. Replace program in full. Execution type, execution_project_id and program binding are immutable. Enabled tasks cannot target a closed tab or a tab whose record is being deleted.',
       },
       {
