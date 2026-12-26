@@ -228,7 +228,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
       : [...sessionManager.listSessionsForUser(req.user!.id, status, projectId),
         ...getDb().prepare(`SELECT s.* FROM sessions s JOIN session_user_access a ON a.session_id=s.id
           WHERE a.user_id=? AND s.created_by_user_id IS NOT ? AND (? IS NULL OR s.status=?) AND (? IS NULL OR s.project_id=?)
-          ORDER BY s.created_at DESC LIMIT 100`).all(req.user!.id,req.user!.id,status??null,status??null,projectId??null,projectId??null) as sessionManager.Session[]];
+          ORDER BY s.created_at DESC LIMIT ?`).all(req.user!.id,req.user!.id,status??null,status??null,projectId??null,projectId??null,projectId && summary ? -1 : 100) as sessionManager.Session[]];
     const viewer = req.user!.id;
     const owned = userProjectIds(viewer);
     const candidates = all.filter(s => !s.project_id || owned.has(s.project_id));

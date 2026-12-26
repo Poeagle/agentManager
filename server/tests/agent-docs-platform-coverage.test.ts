@@ -951,3 +951,16 @@ it('discovers agent channel preferences, applies the signed-in selection and rej
   expect(denied.statusCode).toBe(404); // Restricted endpoints are hidden by the agent catalog.
   expect(getDb().prepare("SELECT mode FROM platform_ai_notice_preferences WHERE session_id='tab'").get()).toEqual({mode:'off'});
 });
+
+it('lists only an owned artifact catalog using the caller identity',async()=>{
+  const endpoint_id='GET /api/files/artifacts';
+  const headers={authorization:'Bearer '+memberToken};
+  const catalog=await app.inject({url:'/api/agent-docs/apis',query:{q:'整个 agent 的交付物'},headers});
+  expect(catalog.json().endpoints.map((item:{endpoint_id:string})=>item.endpoint_id)).toContain(endpoint_id);
+  const list=(session_id:string)=>invocation({endpoint_id,query:{session_id}});
+  const owned=await list('tab');
+  expect(owned.json()).toMatchObject({data:{files:[],directories:[]}});
+  getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('foreign','fixture','Private','completed','session','claude',?)").run(other.id);
+  const denied=await list('foreign');
+  expect([denied.statusCode,denied.json().result?.status_code]).toContain(403);
+});

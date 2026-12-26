@@ -1,0 +1,239 @@
+.reading-dialog {
+  border-radius: 19px;
+  box-shadow:
+    0 18px 64px #0003,
+    0 2px 8px #0001;
+  font-family: var(--font-ui, inherit);
+}
+.reading-dialog > header {
+  display: none;
+}
+.reading-dialog > div:last-child {
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  max-height: min(570px, 81dvh);
+  min-height: min(282px, 70dvh);
+  overflow: hidden;
+}
+.reading-query,
+.reading-filter,
+.reading-dialog footer,
+.reading-dialog footer span,
+.reading-result,
+.reading-result button {
+  display: flex;
+  align-items: center;
+}
+.reading-query {
+  margin: 0 19px;
+  padding: 15px 0;
+  gap: 12px;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border);
+}
+.reading-query input {
+  font-size: 21px;
+  line-height: 1.45;
+  outline: none;
+  flex: 1;
+  min-width: 0;
+  color: var(--text-primary);
+  background: none;
+}
+.reading-query input::placeholder {
+  color: var(--text-secondary);
+  opacity: 0.75;
+}
+.reading-query button,
+.reading-open {
+  padding: 6px;
+  border-radius: 8px;
+}
+.reading-query button:hover,
+.reading-open:hover {
+  background: var(--bg-tertiary);
+}
+.reading-filter {
+  gap: 6px;
+  overflow: auto;
+  flex: none;
+  padding: 11px 16px 8px;
+  scrollbar-width: none;
+}
+.reading-filter button {
+  padding: 4px 12px;
+  white-space: nowrap;
+  border-radius: 9px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  background: var(--bg-secondary);
+}
+.reading-filter button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.reading-query input::-webkit-search-cancel-button {
+  display: none;
+}
+.reading-results {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 2px 10px 8px;
+  scrollbar-width: thin;
+}
+.reading-result {
+  border-radius: 12px;
+  padding-right: 10px;
+  gap: 6px;
+  min-width: 0;
+}
+.reading-result[data-current='true'] {
+  background: color-mix(in srgb, var(--text-primary) 9%, var(--bg-primary));
+}
+.reading-result:hover {
+  background: var(--bg-tertiary);
+}
+.reading-result button:first-child {
+  min-width: 0;
+  text-align: left;
+  gap: 13px;
+  flex: 1;
+  padding: 10px;
+  border-radius: 11px;
+}
+.reading-glyph {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 9px;
+  color: var(--accent);
+  background: color-mix(in srgb, currentColor 9%, var(--bg-primary));
+}
+.reading-result[data-kind='表格'] .reading-glyph {
+  color: #239764;
+}
+.reading-result:is([data-kind='图表'], [data-kind='图片']) .reading-glyph {
+  color: #a774db;
+}
+.reading-result:is([data-kind='章节'], [data-kind='回复']) .reading-glyph {
+  color: var(--text-secondary);
+}
+.reading-info {
+  min-width: 0;
+}
+.reading-info strong,
+.reading-info small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reading-info strong {
+  font-size: 15px;
+  line-height: 1.5;
+  font-weight: 500;
+}
+.reading-info small {
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.55;
+}
+.reading-outline .reading-result[data-kind='提问'] .reading-info strong,
+.reading-outline .reading-result[data-kind='提问'] .reading-info small {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.reading-outline .reading-result[data-kind='章节'] button:first-child {
+  padding-block: 5px;
+}
+.reading-outline .reading-result[data-kind='章节'] .reading-glyph {
+  height: 26px;
+  background: transparent;
+}
+.reading-outline .reading-result[data-kind='章节'] strong {
+  font-size: 14px;
+}
+.reading-info mark {
+  background: color-mix(in srgb, #fbbf24 32%, transparent);
+  color: inherit;
+  border-radius: 3px;
+}
+.reading-dialog footer {
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  padding: 9px 19px;
+  border-top: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+.reading-dialog footer span {
+  gap: 6px;
+}
+.reading-empty,
+.reading-next {
+  text-align: center;
+  padding: 35px 10px;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+.reading-open {
+  color: var(--text-secondary);
+}
+.reading-dialog button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+@media (max-width: 550px) {
+  .reading-query {
+    margin: 0 13px;
+    gap: 8px;
+    padding: 12px 0;
+  }
+  .reading-query input {
+    font-size: 17px;
+  }
+  .reading-results {
+    padding-inline: 5px;
+  }
+  .reading-result button:first-child {
+    gap: 8px;
+    padding: 9px;
+  }
+  .reading-info strong {
+    font-size: 14px;
+  }
+  .reading-info small {
+    font-size: 11px;
+  }
+  .reading-dialog footer span:nth-child(2) {
+    display: none;
+  }
+}
+
+.reading-switch {
+  white-space: nowrap;
+  color: var(--accent);
+  font-size: 13px;
+}
+.reading-result[data-kind='章节'] {
+  margin-left: 24px;
+}
+.reading-result[data-kind='项目'] .reading-glyph {
+  color: #3289cf;
+}
+.reading-result[data-kind='交付物'] .reading-glyph {
+  color: #20966c;
+}
+.reading-dialog footer button {
+  color: var(--accent);
+}

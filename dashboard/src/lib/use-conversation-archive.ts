@@ -5,7 +5,7 @@ import { api, type ConversationArchivePage, type ConversationMessage } from './a
 type ArchiveRow = ConversationArchivePage['rows'][number];
 type HistoryItem = ConversationMessage | Exclude<ArchiveRow, {text:string}>;
 
-function asHistory(row: ArchiveRow): HistoryItem {
+export function asHistory(row: ArchiveRow): HistoryItem {
   const id = 'archive-' + row.id;
   if (!('text' in row)) return {...row,id};
   return {id, text:row.text, timestamp:row.timestamp, client_id:row.client_id, statistics:row.statistics,

@@ -803,6 +803,8 @@ export const api = {
     contextBreakdown:(sessionId:string,refresh=false,signal?:AbortSignal)=>fetchJSON<{context:ConversationContextBreakdown}>(`/sessions/${encodeURIComponent(sessionId)}/context-breakdown${refresh?'?refresh=true':''}`,{signal}),
     setControls:(sessionId:string,value:AgentModelPreference|null)=>fetchJSON<{ok:boolean;pending:AgentModelPreference|null;pending_status?:'saved'|'submitted'|null;model?:string;effort?:string;provider?:string;service_tier?:string}>(`/sessions/${encodeURIComponent(sessionId)}/controls`,{method:'PUT',body:JSON.stringify(value)}),
     conversation:(sessionId:string,query:{after?:string;before?:string;limit?:string;include_context?:'true';include_runtime?:'false'}={},signal?:AbortSignal)=>fetchJSON<ConversationPage>(`/sessions/${encodeURIComponent(sessionId)}/conversation?${new URLSearchParams(query)}`,{signal, priority: query.before || query.after ? 'auto' : 'high'}),
+    artifacts:(session:string,directory:string,offset:number,signal:AbortSignal)=>fetchJSON<{files:AgentArtifact[];directories:string[];next_offset?:number}>(
+      '/files/artifacts?'+new URLSearchParams({session_id:session,directory,offset:String(offset)}),{signal}),
     previousConversations:(sessionId:string,nativeId:string,before?:string,signal?:AbortSignal)=>
       fetchJSON<ConversationArchivePage>(`/sessions/${encodeURIComponent(sessionId)}/conversation/archive?${new URLSearchParams({expected_native_id:nativeId,...(before?{before}:{})})}`,{signal}),
     conversationBrief: (sessionId: string, nativeId: string, draftBytes: number, signal?: AbortSignal) =>
@@ -1344,6 +1346,7 @@ export interface Event {
   timestamp: string;
 }
 
+export type AgentArtifact={path:string;name:string;size:number;modified:string};
 export interface Project {
   agent_catalog?:AgentDescriptor[];
   owner_id?: string | null;

@@ -1203,8 +1203,8 @@ test('manages only the current Channels session schedules from its conversation 
     await page.reload();
     await expectToolbarAligned();
     await tools.getByRole('button', { name: '搜索对话', exact: true }).click();
-    await expect(chat.getByRole('searchbox', { name: '对话关键词' })).toBeVisible();
-    await chat.getByRole('button', { name: '关闭搜索对话' }).click();
+    await expect(page.getByRole('searchbox', { name: '对话关键词' })).toBeVisible();
+    await page.getByRole('button', { name: '关闭搜索对话' }).click();
     await expect(composer).toBeInViewport();
     await expect(chat.getByText('每日渠道检查', { exact: true })).toHaveCount(0);
     await scheduleButton.click();

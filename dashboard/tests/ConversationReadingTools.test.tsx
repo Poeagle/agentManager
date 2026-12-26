@@ -65,3 +65,56 @@ describe('conversation reading controls',()=>{
   });
 
 });
+
+import {readableText,readingMatch,searchTerms} from '../src/lib/reading-index';
+
+it('strips handoffs and old brief payloads and keeps the actual question',()=>{
+  expect(readableText({role:'user',timestamp:null,id:'q',text:'[Agent Manager handoff · source_tab_id=aa-b · message_id=123]\n以下是上一会话的记录节选，仅供参考：\n<agentmanager_brief_context>{}</agentmanager_brief_context>\n当前需求：部署验收'})).toBe('部署验收');
+});
+it('ranks phrases before unordered keywords and bounded fuzzy matches',()=>{
+  const terms=searchTerms('部署报告');
+  expect(readingMatch('部署报告',terms)?.rank).toBe(0);
+  expect(readingMatch('发布部署验收报告',terms)?.rank).toBe(3);
+  expect(readingMatch('报告 · 部署 AI',searchTerms('ai 部署'))?.rank).toBe(2);
+  expect(readingMatch('部署'+'。'.repeat(50)+'报告',terms)).toBeNull();
+});
+
+import {api,type ConversationPage} from '../src/lib/api';
+import {filePages,messagePages} from '../src/lib/reading-pages';
+
+it('searches the latest page, earlier messages and previous sessions with their original navigation IDs',async()=>{
+  const scope={id:'work',project:'project',owner:true};
+  const signal=new AbortController().signal;
+  const page=(id:string,more:boolean)=>({
+    messages:[{id,text:id,role:'user',timestamp:null}],has_more:more,reset:false,native_id:'bound',generation:'one'
+  } as ConversationPage);
+  const read=vi.spyOn(api.agent,'conversation').mockResolvedValueOnce(page('current',true)).mockResolvedValueOnce(page('early',false));
+  const archive=vi.spyOn(api.agent,'previousConversations').mockResolvedValueOnce({state:'ready',before:'end-1',rows:[
+    {id:'end-2',kind:'brief',timestamp:null},{id:'prior',kind:'user',timestamp:null,text:'第一轮'}
+  ]}).mockResolvedValueOnce({state:'ready',before:null,rows:[{id:'old',kind:'final',text:'已交付',timestamp:null}]});
+  try{
+    const ids:string[]=[];
+    for await(const part of messagePages(scope,signal,true))ids.push(...part.messages.map(m=>m.id));
+    expect(ids).toEqual(['current','early','archive-prior','archive-old']);
+    expect(read.mock.calls[0][1]).not.toHaveProperty('before');
+    expect(read.mock.calls[1][1]?.before).toBe('current');
+    expect(archive.mock.calls[1][2]).toBe('end-1');
+  }finally{read.mockRestore();archive.mockRestore()}
+});
+
+it('never enumerates owner-only files or archived turns for a shared agent and stops on cancellation',async()=>{
+  const scope={id:'shared',project:'project',native:'native',owner:false};
+  const abort=new AbortController();
+  const files=vi.spyOn(api.agent,'artifacts');
+  const archive=vi.spyOn(api.agent,'previousConversations');
+  const history=vi.spyOn(api.agent,'conversation');
+  try{
+    expect((await filePages(scope,abort.signal).next()).done).toBe(true);
+    expect((await messagePages(scope,abort.signal).next()).done).toBe(true);
+    abort.abort();
+    expect((await messagePages({...scope,owner:true},abort.signal,true).next()).done).toBe(true);
+    expect(files).not.toHaveBeenCalled();
+    expect(archive).not.toHaveBeenCalled();
+    expect(history).not.toHaveBeenCalled();
+  }finally{files.mockRestore();archive.mockRestore();history.mockRestore()}
+});

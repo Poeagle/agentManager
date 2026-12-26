@@ -113,3 +113,25 @@ it('checks a shared environment once per list response and rechecks it after a c
   await app.close();
  }
 });
+
+it('includes older authorized shared agents in a project search without including unshared records',async()=>{
+  const db=getDb();
+  db.prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('p','p','/fixture',?)").run(owner);
+  const create=db.prepare("INSERT INTO sessions(id,project_id,task,status,created_by_user_id,mode,cli_type) VALUES(?,'p','example','completed',?,'session','claude')");
+  db.transaction(()=>{
+    create.run('private',other);
+    for(let i=0;i<105;i++){
+      create.run('shared-'+i,other);
+      db.prepare("INSERT INTO session_user_access(session_id,user_id,level) VALUES(?,?,'read')").run('shared-'+i,owner);
+    }
+  })();
+  const app=Fastify();
+  app.addHook('onRequest',authHook);
+  await app.register(sessionRoutes,{prefix:'/api'});
+  try{
+    const headers={cookie:'agentmanager_session='+createAuthSession(owner)};
+    const page=await app.inject({url:'/api/sessions?project_id=p&view=summary',headers});
+    expect(page.statusCode).toBe(200);
+    expect(page.json().sessions.map((s:{id:string})=>s.id).sort()).toEqual(Array.from({length:105},(_,i)=>'shared-'+i).sort());
+  }finally{await app.close()}
+});

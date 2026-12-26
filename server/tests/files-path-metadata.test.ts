@@ -87,3 +87,21 @@ describe('preview path metadata',()=>{
  });
  it('reports missing paths',async()=>{expect((await get(join(root,'gone'))).statusCode).toBe(404);expect((await get('')).statusCode).toBe(400);});
 });
+it('indexes the whole owned agent directory across pages, excluding hidden files, links and other agents',async()=>{
+  getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES ('archive','project','Report','running','session','codex',?)").run(owner);
+  const dir=tabFileDirectory('archive','artifacts',true);
+  mkdirSync(join(dir,'2026'));
+  writeFileSync(join(dir,'2026','验收.md'),'yes');
+  for(let i=0;i<257;i++)writeFileSync(join(dir,i+'.md'),'ok');
+  writeFileSync(join(dir,'.secret'),'no');
+  symlinkSync(outside,join(dir,'alias'));
+  symlinkSync(join(dir,'0.md'),join(dir,'copy'));
+  const list=(directory='',offset=0,auth=cookie)=>app.inject({url:'/api/files/artifacts',query:{session_id:'archive',directory,offset:String(offset)},headers:{cookie:auth}});
+  expect((await list('',0,memberCookie)).statusCode).toBe(403);
+  expect((await list('..')).statusCode).toBe(400);
+  expect((await list('alias')).statusCode).toBe(403);
+  const a=(await list()).json(),b=(await list('',a.next_offset)).json();
+  expect([...a.files,...b.files]).toHaveLength(257);
+  expect([...a.directories,...b.directories]).toEqual(['2026']);
+  expect((await list('2026')).json().files).toMatchObject([{name:'验收.md',size:3,modified:expect.any(String)}]);
+});

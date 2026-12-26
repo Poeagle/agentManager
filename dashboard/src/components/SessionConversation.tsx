@@ -2366,7 +2366,8 @@ export function SessionConversation({
   const loadNotificationHistory=useRef(loadOlder);loadNotificationHistory.current=loadOlder;
   useEffect(()=>{
     const focusTarget=messageFocus;
-    if(!active||!canRead||!focusTarget||focusTarget.nativeId!==focusNativeId||loading)return;
+    const search=focusTarget?.sourceId==='search';
+    if(!active||!canRead||!focusTarget||((!search||focusTarget.nativeId)&&focusTarget.nativeId!==focusNativeId)||loading)return;
     if(focusProgress.current.request!==focusTarget.requestId){
       focusProgress.current={request:focusTarget.requestId,pages:0,refreshed:false,done:false};setMissingFocus(null);
       readingRoot.current?.querySelectorAll<HTMLElement>('[data-notification-focus]').forEach(node=>delete node.dataset.notificationFocus);
@@ -2383,7 +2384,7 @@ export function SessionConversation({
     if(node){
       pinned.current=false;setMissingFocus(null);
       const frame=requestAnimationFrame(()=>{
-        if(focusedQuote)node.closest<HTMLDetailsElement>('details:not([open])')?.setAttribute('open','');
+        if(focusedQuote||search)for(let p=node.parentElement;p&&p!==readingRoot.current;p=p.parentElement)if(p instanceof HTMLDetailsElement)p.open=true;
         const errorCard = node.querySelector<HTMLDetailsElement>('details.session-chat-error-card');
         if (errorCard) errorCard.open = true;
         node.scrollIntoView({block:'center'});
@@ -2401,9 +2402,10 @@ export function SessionConversation({
       setRefresh(value => value + 1);
       return;
     }
-    if(hasMore&&focusTarget.messageId&&!focusTarget.sourceId?.startsWith('interaction:')&&progress.pages<20){progress.pages++;void loadNotificationHistory.current();}
+    if(search&&archive.query.isFetching)return;
+    if((search?moreHistory:hasMore)&&focusTarget.messageId&&!focusTarget.sourceId?.startsWith('interaction:')&&progress.pages<(search?320:20)){progress.pages++;void loadNotificationHistory.current();}
     else if(!pending&&!requests.some(request=>request.id===focusTarget.messageId))setMissingFocus(focusTarget);
-  },[active,canRead,messageFocus,focusedQuote,loading,older,hasMore,messages,requests,pendingQuestions,selectedQuestion,minimizedQuestion,focusNativeId]);
+  },[active,canRead,messageFocus,focusedQuote,loading,older,hasMore,moreHistory,archive.query.isFetching,archive.messages,messages,requests,pendingQuestions,selectedQuestion,minimizedQuestion,focusNativeId]);
   async function ignoreQuestions(ids: string[], ignored = true) {
     if (ignoringQuestions || !ids.length) return;
     setIgnoringQuestions(true);
@@ -2913,6 +2915,8 @@ export function SessionConversation({
             key={readingKey}
             enabled={canRead && !notificationView}
             active={active}
+            scope={{id:session.id,owner:sameOwner,root:messageRoot,artifacts:artifactDirectory,project:session.project_id??null,native:page?.native_id,generation:page?.generation,
+              before:hasMore?messages[0]?.id:undefined,archiveReady:archive.state==='ready',archiveBefore:archive.query.data?.pages.at(-1)?.before}}
             messages={readingMessages}
             scroll={list}
             hasMore={moreHistory && !firstGroup}

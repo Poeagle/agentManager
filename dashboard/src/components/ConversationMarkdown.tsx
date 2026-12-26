@@ -86,7 +86,7 @@ export function conversationFileLink(source:string|undefined,root:string|undefin
 
 // Only explicit artifacts/ paths and single filenames are aliases. Never
 // reinterpret an absolute path or a traversal as a different agent's file.
-function artifactCandidate(source:string|undefined,directory:string|undefined) {
+export function artifactCandidate(source:string|undefined,directory:string|undefined) {
   if(!source||!directory)return;
   let decoded:string;
   try{decoded=decodeURIComponent(source.split(/[?#]/,1)[0]);}catch{return;}
@@ -96,7 +96,7 @@ function artifactCandidate(source:string|undefined,directory:string|undefined) {
   return normalizeExplorerPath(directory+'/'+path.replace(/^artifacts\//,''))??undefined;
 }
 
-async function resolveReference(path:string,scope:string|null,alternate:string|undefined,signal:AbortSignal) {
+export async function resolveReference(path:string,scope:string|null,alternate:string|undefined,signal:AbortSignal) {
   try{
     const info=await getConversationPathInfo(path,scope,signal);
     return {path,available:info.type==='file'||info.type==='directory'};
