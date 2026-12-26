@@ -296,7 +296,29 @@ test('renders each native delta before the item completes and keeps one progress
   await expect(toolDetails.locator('header').getByText('完成',{exact:true})).toBeVisible();
   await expect(toolDetails.getByRole('region',{name:'传入参数'})).toContainText('npm run live-check');
   await expect(toolDetails.getByRole('region',{name:'输出结果'})).toContainText('check passed');
+  const output=toolDetails.getByRole('region',{name:'输出结果'});
+  await output.tap();
+  await expect(toolDetails).toBeVisible(); // Desktop keeps explicit dismissal.
   await page.keyboard.press('Escape');
+  await page.setViewportSize({width:390,height:844});
+  await toolRow.tap();
+  await expect(output).toBeVisible();
+  const rowPosition=await toolRow.evaluate(el=>el.getBoundingClientRect().top);
+  await output.getByRole('button',{name:'复制输出结果'}).tap();
+  await expect(toolDetails).toBeVisible();
+  const bounds=(await output.boundingBox())!;
+  const drag=touchScreen(page);
+  await drag.start([bounds.x+55,bounds.y+50]);
+  await drag.move([bounds.x+55,bounds.y+10]);
+  await drag.end();
+  await drag.detach();
+  await expect(toolDetails).toBeVisible();
+  await page.screenshot({path:info.outputPath('tool-detail.png')});
+  await output.getByText('check passed',{exact:true}).tap();
+  await expect(toolDetails).toBeHidden({timeout:1500});
+  await expect(toolRow).toBeInViewport();
+  await expect.poll(async()=>Math.abs((await toolRow.boundingBox())!.y-rowPosition)).toBeLessThan(3);
+  await page.setViewportSize(desktop);
   emit('turn/completed',{threadId,turn:{id:turnId,status:'completed',completedAt:Date.now()/1000}});
 await expect(chat.getByText('Ready for your next message',{exact:true})).toBeVisible();expect(submitted).toHaveLength(1);appendFileSync(metricsLog,metricRecord('event_msg',{type:'task_complete',turn_id:turnId}));
   // Keep the rollout unchanged while a reply waits through compaction. The

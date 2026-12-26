@@ -1,5 +1,6 @@
+import {usePhonePreviewTap} from '../lib/phone-preview-tap';
 import {useTouchPhone} from '../lib/phone-workspace';
-import {lazy,Suspense,useEffect,useMemo,useRef,useState,type HTMLAttributes} from 'react';
+import {lazy,Suspense,useEffect,useMemo,useRef,useState} from 'react';
 import {Dialog} from './Dialog';
 import {PanelRight,Maximize2,Loader2,Download} from 'lucide-react';
 import {ApiError} from '../lib/api';
@@ -24,38 +25,6 @@ export function ConversationFilePreview(props:PreviewProps) {
   return <ScopedFilePreview key={JSON.stringify([file.path,file.rootPath,file.projectId,!!file.fileOnly])} {...props}/>;
 }
 
-// Let the browser own scrolling, text selection and zoom. Dismiss only on
-// the click that follows a short, stationary touch inside the document.
-function usePhoneFileTap(enabled:boolean, onClose:()=>void):HTMLAttributes<HTMLDivElement> {
-  const start=useRef<{x:number;y:number;time:number} | null>(null);
-  if (!enabled) return {};
-  function cancel() { start.current=null; }
-  function isDocumentTarget(target:EventTarget) {
-    return target instanceof Element && !target.closest(
-      'a,button,label,select,input,textarea,summary,audio,video,iframe,[contenteditable=true],[role=button],[role=link],[role=tab],[role=slider]'
-    ) && window.getSelection()?.isCollapsed!==false;
-  }
-  return {
-    onPointerDownCapture(event) {
-      start.current=event.pointerType==='touch' && event.isPrimary && isDocumentTarget(event.target)
-        ? {x:event.clientX,y:event.clientY,time:event.timeStamp} : null;
-    },
-    onPointerMoveCapture(event) {
-      const p=start.current;
-      if (p && Math.hypot(event.clientX-p.x,event.clientY-p.y)>10) cancel();
-    },
-    onPointerCancelCapture:cancel,
-    onContextMenuCapture:cancel,
-    onClick(event) {
-      const p=start.current;
-      cancel();
-      if (!p || event.defaultPrevented || event.timeStamp-p.time>500 || !isDocumentTarget(event.target)) return;
-      // Header buttons and nested dialogs can bubble through React portals.
-      if (event.target instanceof Node && event.currentTarget.contains(event.target)) onClose();
-    },
-  };
-}
-
 function SharedFilePreview({name,load,onClose}:{name:string;load:(signal:AbortSignal)=>Promise<Response>;onClose:()=>void}) {
   const pdf=/\.pdf$/i.test(name);
   const markdown=/\.(?:md|mdx|markdown)$/i.test(name);
@@ -65,7 +34,7 @@ function SharedFilePreview({name,load,onClose}:{name:string;load:(signal:AbortSi
   const [error,setError]=useState('');
   const [downloading,setDownloading]=useState(false);
   const phone = useTouchPhone();
-  const tap=usePhoneFileTap(phone,onClose);
+  const tap=usePhonePreviewTap(phone,onClose);
   const [maximized,setMaximized]=useState(false);
   const downloadController=useRef<AbortController|null>(null);
   useEffect(()=>()=>{
@@ -151,7 +120,7 @@ function ScopedFilePreview({file,onClose,dock,onDock,canDock=true,initialPath,on
   },[info,rootPath,resumePath,file.position,file.fragment]);
   const dockLabel=dock?'居中显示':'显示到侧边';
   const phone = useTouchPhone();
-  const tap=usePhoneFileTap(phone&&!directory&&!dock,onClose);
+  const tap=usePhonePreviewTap(phone&&!directory&&!dock,onClose);
   const maximized=phone||maximizedFrom!==null;
   const fillPreview=dock||maximized;
   function toggleMaximized() {
