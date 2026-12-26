@@ -4353,6 +4353,11 @@ it.each([['dev-one','platformToolInstructions'],['dev-two','platformSkillInstruc
       expect(await launch('different-project')).not.toContain(data.title);
       expect(await launch('different-owner')).not.toContain(data.title);
       const update = {...data,action:'update',base_revision:1,title:'报告使用长表格',request_id:'new-default'};
+      const schema = (await client.listTools()).tools.find(tool => tool.name === 'memory')!.inputSchema;
+      expect(schema.properties?.request_id).toMatchObject({type:'string'});
+      expect(new AjvJsonSchemaValidator().getValidator(schema)(update).valid).toBe(true);
+      expect((await run({...update,request_id:undefined,title:undefined,description:undefined})).structuredContent)
+        .toMatchObject({status_code:400,fields:['request_id','title','description']});
       expect((await run(update)).structuredContent).toMatchObject({item:{revision:2,preference:{status:'explicit'}}});
       expect((await run({...update,request_id:'old-update'})).structuredContent).toMatchObject({status_code:409});
       expect(await launch(id)).not.toContain(data.title);
