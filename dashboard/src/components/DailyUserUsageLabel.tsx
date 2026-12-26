@@ -37,7 +37,7 @@ export function DailyUserUsageLabel({userId}: {userId: string}) {
       aria-haspopup="dialog" onPointerEnter={prepare} onFocus={prepare} aria-expanded={open} onClick={() => setOpen(true)}>
       {data?.usage.requests === 0 ? <span>0 tokens · 0 rounds | 0 calls</span>
         : data ? <UsageStatisticsLabel value={data.usage} description={`Usage recorded today for your platform account (${timezone}).`}
-            quotaPercent={data.estimated_quota_percent}/>
+            quotaPercent={data.estimated_quota_percent} quotaByEngine={data.quota_by_engine}/>
           : <span title={isError ? '今日用量读取失败' : '正在读取今日用量'}>—</span>}
     </button>
     {open && <DailyUsageDialog key={day} queryKey={queryKey} timezone={timezone} day={day} connected={connected} onClose={() => setOpen(false)}/>}
@@ -102,6 +102,13 @@ function DailyUsageDialog({queryKey, timezone, day, connected, onClose}: {
       : !breakdown ? <p id={tableId} role="status" style={{height:data ? undefined : loadingHeight}}>{data ? '今日用量明细暂不可用' : '正在读取今日用量明细…'}</p>
       : <DailyUsageTable key={groupBy} id={tableId} breakdown={breakdown} engines={engines} pagerHost={pagerHost}/>}
     {audit && <footer className="daily-usage-audit" aria-label="平台用量对账">
+      {!!audit.projects?.length&&<details className="daily-usage-project-audit">
+        <summary>项目金额核对 · {audit.projects.length} 项（USD）</summary>
+        <div>仅含同一时段内与账号逐笔匹配、能确认目录和金额的订阅请求。待确认部分不计入个人。</div>
+        {audit.projects.map((entry,index)=><div key={index}>
+          <b>{entry.account} / {entry.project}</b> · {count.format(entry.requests)} 次 · {entry.total_usd.toFixed(2)} = 本人 {entry.mine_usd.toFixed(2)} + 他人 {entry.others_usd.toFixed(2)} + 待确认 {entry.pending_usd.toFixed(2)}（{count.format(entry.pending_requests)} 次）
+        </div>)}
+      </details>}
       <strong>全平台请求</strong>
       <span>已归属 <b>{count.format(audit.assigned)}</b>（其中缺少项目 {count.format(audit.missing_project)}）</span>
       <span>未归属 <b>{count.format(audit.unassigned)}</b>（{audit.unassigned_tokens == null ? 'Token 未知' : count.format(audit.unassigned_tokens)+' Token'}）</span>

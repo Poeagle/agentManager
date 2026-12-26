@@ -2,7 +2,7 @@ import {refreshDailyStatistics} from '../src/db/statistics-daily.js';
 import {readTabUsage} from '../src/services/session-tab-usage.js';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
-import { appendFile, writeFile } from 'node:fs/promises';
+import { appendFile, symlink, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import Fastify from 'fastify';
 import websocket from '@fastify/websocket';
@@ -274,7 +274,12 @@ it('shows only the signed-in user’s recorded use per permitted Engine, includi
     await app.register(authRoutes,{prefix:'/api'});
     const headers = {cookie:'agentmanager_session='+createSession(owner)};
     const url = '/api/auth/me/daily-usage?timezone=UTC';
-    expect((await app.inject({url,headers})).json()).not.toHaveProperty('engines');
+    const summary=(await app.inject({url,headers})).json();
+    expect(summary).not.toHaveProperty('engines');
+    expect(summary.quota_by_engine).toEqual([
+      {environment_id:'native',name:expect.any(String),estimated_quota_percent:null},
+      {environment_id:'account:second',name:'Second Engine',estimated_quota_percent:null},
+    ]);
     const detail = await app.inject({url:url+'&include_engines=true',headers});
     expect(detail.statusCode, detail.body).toBe(200);
     expect(detail.json()).toMatchObject({usage:{requests:7},engines:[
@@ -717,6 +722,66 @@ it('keeps a whole same-actor follow-up turn once, but rejects uncertain input, a
  expect((await read()).requests).toBe(0);
 });
 
+it('recovers incomplete input evidence only for the bound user on matching account and directory receipts',async()=>{
+ initAccountUsage();
+ const db=getDb();
+ const {usageRequestKey}=await import('../src/services/agents/codex/usage-storage.js');
+ const {superAgentWorkspaceRoot,legacyTabStorageRoot}=await import('../src/services/tab-storage.js');
+ const now=Date.now(),at=new Date(now).toISOString();
+ const submit=db.prepare("INSERT INTO statistics_input_attempts VALUES(?,?,?,?,?,?,?,?)");
+ const native=db.prepare("INSERT INTO session_statistics_events VALUES(?,?,?,1,'native',NULL,?)");
+ const add=(id:string,actor:string,dir:string,channel=false)=>{
+   if(!channel)tab(id,id,actor);
+   const key=channel?channelTab(id,null,actor):source('codex',id);
+   submit.run(key,'op',actor,channel?null:'one','start',null,now-1,'accepted');
+   for(const message of ['start','follow'])native.run(key,message,at,JSON.stringify({
+     action:'input',state:'accepted',turn_id:'turn',message_id:message,client_id:message}));
+   receipt(key,at,id);
+   db.prepare("UPDATE statistics_receipts SET input_id='follow' WHERE source=?").run(key);
+   db.prepare('INSERT INTO codex_usage_dedup_events(account,event_key,day,cwd,tokens,at) VALUES(?,?,?,?,?,?)')
+    .run('native',usageRequestKey(id),at.slice(0,10),dir,JSON.stringify({_session:id,_turn:'turn',
+      input_tokens:50,cached_input_tokens:25,output_tokens:10,reasoning_output_tokens:2,total_tokens:60}),at);
+   return key;
+ };
+ const path=join(fixture.dir,'one');
+ const mine=add('mine',owner,path);
+ const theirs=add('theirs',other,path);
+ submit.run(theirs,'op2',other,'one','follow',null,now,'accepted');
+ add('wrong',owner,path+'-other');
+ add('web',owner,join(superAgentWorkspaceRoot(),'web'),true);
+ add('old',owner,join(legacyTabStorageRoot(),'old','artifacts'),true);
+ add('spoof',owner,join(superAgentWorkspaceRoot(),'web'),true);
+ refreshDailyStatistics(db);
+ const read=(actor:string)=>readDailyUserUsage(actor,'UTC',{now,groupBy:'project',admin:actor===other});
+ expect((await read(owner)).usage.requests).toBe(3);
+ expect((await read(other)).usage.requests).toBe(1);
+ expect((await read(other)).reconciliation).toMatchObject({assigned:4,unassigned:2});
+ // Another native thread in the same physical directory has no platform sender.
+ const physical=join(fixture.dir,'physical');
+ await mkdir(physical);await symlink(physical,path,'dir');
+ const orphan=source('codex','unknown');
+ receipt(orphan,at,'unknown');
+ db.prepare('INSERT INTO codex_usage_dedup_events(account,event_key,day,cwd,tokens,at) VALUES(?,?,?,?,?,?)')
+   .run('native',usageRequestKey('unknown'),at.slice(0,10),physical,JSON.stringify({_session:'unknown',
+     input_tokens:50,cached_input_tokens:25,output_tokens:10,reasoning_output_tokens:2,total_tokens:60}),at);
+ expect((await read(other)).reconciliation).toMatchObject({projects:[{project:'one',requests:3,
+   mine_usd:1,others_usd:1,pending_usd:1,total_usd:3,pending_requests:1}]});
+ expect((await read(owner)).reconciliation).toBeUndefined();
+ expect((await read(owner)).usage.requests).toBe(3);
+ expect((await read(other)).usage.requests).toBe(1);
+ submit.run(mine,'op2',owner,'one','follow',null,now,'requested');
+ expect((await read(owner)).usage.requests).toBe(3);
+ const alter=db.prepare("UPDATE statistics_input_attempts SET actor=?,state=? WHERE source=? AND operation='op2'");
+ alter.run(other,'accepted',mine);
+ expect((await read(owner)).usage.requests).toBe(2);
+ expect((await read(other)).usage.requests).toBe(1);
+ alter.run(owner,'failed',mine);
+ expect((await read(owner)).usage.requests).toBe(2);
+ alter.run(owner,'requested',mine);
+ db.prepare("UPDATE codex_usage_records SET total_tokens=65 WHERE event_id=unhex(?)").run(usageRequestKey('mine'));
+ expect((await read(owner)).usage.requests).toBe(2);
+});
+
 it('uses matched receipts from settled intervals for daily totals, project splits and conversation boundaries',async()=>{
  const {initModelPricing}=await import('../src/services/agents/model-pricing.js');
  const {exportUsageCsv}=await import('../src/services/agents/codex/usage-csv-export.js');
@@ -806,6 +871,13 @@ it('uses matched receipts from settled intervals for daily totals, project split
    expect((await read()).estimated_quota_percent).toBeCloseTo(2);
    const {accountSources}=await import('../src/services/agents/codex/usage-sources.js');
    expect(accountSources('native',240)?.platform).toBe(60);
+   db.prepare("UPDATE codex_usage_records SET cwd=?,metadata=json_set(metadata,'$._turn','turn') WHERE event_id=unhex(?)").run(join(fixture.dir,'one'),usageRequestKey('first'));
+   db.prepare("UPDATE statistics_input_attempts SET state='requested' WHERE source=? AND client='followup'").run(first);
+   const recovered=await read();
+   expect(recovered.estimated_quota_percent).toBeCloseTo(2);
+   expect(recovered.breakdown!.rows.find(row=>row.key==='native')?.children.find(row=>row.key==='one')?.estimated_quota_percent).toBeCloseTo(2);
+   expect(accountSources('native',240)?.platform).toBe(0);
+   db.prepare("UPDATE statistics_input_attempts SET state='accepted' WHERE source=? AND client='followup'").run(first);
    db.prepare("UPDATE statistics_input_attempts SET actor=? WHERE source=? AND client='followup'").run(owner,first);
    expect((await read()).estimated_quota_percent).toBe(0);
    expect(accountSources('native',240)?.platform).toBe(0);

@@ -2,7 +2,7 @@ import type {ConversationMessage,ConversationProgressSegment} from './api';
 import {isEmptyProgress,isThinkingOnly,type ConversationGroup} from './conversation-progress';
 import {automaticConversationContext} from './conversation-context';
 import {isWaitingConversationInput} from './conversation-timeline';
-import {eventTimeMs,formatDisplayTimestamp} from './display-clock';
+import {displayTimeZone,eventTimeMs,formatDisplayTimestamp} from './display-clock';
 
 export function formatConversationTimestamp(timestamp: string | null | undefined): string {
   return formatDisplayTimestamp(timestamp);
@@ -114,3 +114,7 @@ export function conversationTimings(messages: ConversationMessage[]) {
   }
   return result;
 }
+
+export function englishMetadataDuration(label:string){return label.replace('本轮耗时 ','Total time: ').replace('耗时 ','Elapsed: ').replace('距上次更新 ','Since last update: ').replace(/(\d+)时/g,'$1h ').replace(/(\d+)分/g,'$1m ').replace(/(\d+)秒/g,'$1s').trim();}
+export function metadataDurationTitle(phase:ConversationMessage['phase']) {return phase==='final'?'Time from this task’s input or recorded execution start to the answer, including tools and retries.':'Time between native progress updates, including tools and waits; not text-generation time.';}
+export function metadataTimestampTitle(message:ConversationMessage,compact:boolean){return `${compact?'Progress completion time':'Native message time'}: ${formatConversationTimestamp(message.timestamp)} (Beijing time · ${displayTimeZone})`;}

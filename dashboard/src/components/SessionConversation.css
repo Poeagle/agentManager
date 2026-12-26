@@ -643,6 +643,8 @@
   font-size:12px;
   line-height:20px;
 }
+.daily-usage-project-audit {flex-basis:100%;min-width:0;max-height:25dvh;overflow:auto;overflow-wrap:anywhere;}
+.daily-usage-project-audit summary {cursor:pointer;color:var(--accent-ink);}
 .daily-usage-audit :is(strong,b) {font-weight:600;color:var(--text-primary);}
 .daily-usage-table-scroll.table-wrap {
   min-height:72px;

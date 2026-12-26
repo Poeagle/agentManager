@@ -1,3 +1,22 @@
+import {sep} from 'node:path';
+import {legacyTabStorageRoot,tabStorageRoot,superAgentWorkspaceRoot} from './tab-storage.js';
+
+export function workspaceAgentId(){
+ const workspace=superAgentWorkspaceRoot()+sep;
+ const roots=[legacyTabStorageRoot()+sep];
+ try{
+  const current=tabStorageRoot()+sep;
+  if(current!==roots[0])roots.unshift(current);
+ }catch{ /* An unavailable custom root must not block regular project reports. */ }
+ return (cwd:string)=>{
+  const root=cwd.startsWith(workspace)?workspace:roots.find(prefix=>cwd.startsWith(prefix));
+  if(!root)return;
+  const parts=cwd.slice(root.length).split(sep),[id,kind]=parts;
+  if(!/^[\w-]{1,100}$/.test(id)||parts.includes('..')||(root!==workspace&&kind!=='artifacts'))return;
+  return {id};
+ };
+}
+
 // Shared channel labels. Personal daily usage can additionally resolve visible sidebar names.
 export const superAgentChannelNames = new Map([['web','网页 superAgent'],['qq','QQ'],['wecom','企微'],['wechat','微信'],['webhook','Webhook']]);
 

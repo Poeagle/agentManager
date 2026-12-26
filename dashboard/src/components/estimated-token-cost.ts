@@ -47,3 +47,9 @@ export function conversationCostHeading(cost: ConversationCostEstimate | null | 
 export function formatConversationCost(cost: ConversationCostEstimate) {
   return formatEstimatedTokenCost(cost.amount, cost.unit, !cost.complete);
 }
+
+export function dailyQuotaText(value:number|null|undefined,accounts?:import('../lib/api').DailyUserUsage['quota_by_engine']){
+ const format=(share:number|null|undefined)=>share==null||!Number.isFinite(share)||share<0?null:
+   share>0&&share<0.01?'<0.01%':share.toFixed(2)+'%';
+ return accounts?.length?accounts.map(account=>account.name+' '+(format(account.estimated_quota_percent)??'—')).join(' · '):format(value);
+}

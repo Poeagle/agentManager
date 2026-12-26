@@ -128,7 +128,7 @@ agent 创建者和管理员可在其现有权限范围内管理链接。工具�
 
 ## 今日用量
 
-同轮追问的每条原生输入都须唯一匹配已接受的操作，发起人必须相同，项目必须相同或全部为空。多人混用、跨项目、缺少回执或重复关联的轮次留待确认，不按标签页所有者推断。Codex 的公开美元估值按每次请求的模型、速度和输入长度选择价目表档位，再按会话、用户、项目、日期或小时汇总。Fast 费率已含速度倍率，原始 Token 数保持不变。订阅积分按独立的积分表估算。
+项目和个人用量独立统计。同轮追问优先按唯一确认的发送人和项目计入，项目所有者不代替发送人。输入记录不全时，仅当账号、原生会话、轮次、请求、时间和五项 Token 回执相符，且原会话绑定与登记项目目录或 superAgent 专属目录一致，才补计给会话用户。多人混用、跨项目、失败、重复关联或无绑定时保留待确认。补计不改变账号总额和平台已确认发送量。管理员展开「今日用量 → 项目金额核对」可查看 reconciliation.projects。它按有权查看的账号及已登记项目列出当日可逐笔核对的订阅请求，按同一时段核对 total_usd = mine_usd + others_usd + pending_usd，requests 为已核对请求数，pending_requests 为其中发送人待确认的次数。别名目录匹配同一实际路径时合并，归属不明的部分不计入个人。同一天使用多个 Codex 订阅账号时，汇总的 estimated_quota_percent 为 null，quota_by_engine 只列出本人可见且有用量的订阅账号，每项含 environment_id、name 和 estimated_quota_percent。例如两个账号分别消耗 12% 和 3%，逐个显示，不相加。未知显示「—」，已确认零消耗显示 0.00%。Codex 的公开美元估值按每次请求的模型、速度和输入长度选择价目表档位，再按会话、用户、项目、日期或小时汇总。Fast 费率已含速度倍率，原始 Token 数保持不变。订阅积分按独立的积分表估算。
 
 网页对话阅读工具栏通过 `GET /api/auth/me/daily-usage` 读取当前用户在 IANA 时区中的当日汇总。计入本人原始请求和同一 Engine 内可追溯到本人绑定的原生子代理新增请求，排除继承记录。查询单个 agent 及下属累计用量使用 `GET /api/sessions/:id/tab-usage`，包含已确认的原生子代理。居中明细窗口使用 `group_by=model|project|engine` 获取三个层级的用量和按币种计价。三种分组的 superAgent 虚拟项目（`key=virtual:superAgent`）保留原 `children`，并提供按渠道类型分组的 `channels`。有 `agent_api` 读取权限时，渠道可通过 `agents` 进一步按本人侧栏的会话拆分，网页显示平台 agent 名，外部渠道显示机器人名和会话名。agent 的 `key` 仅在本次响应内使用，`children` 为其余统计维度。无法匹配的明细保留匿名。每层优先选择 `channels` 或 `agents`，缺少该字段再取 `children`，不能重复相加。历史归属优先使用原始绑定，归属缺失或访问权失效时计入未归属分组。`include_engines=true` 继续提供已授权 Engine 的平面汇总。订阅 Credits 按参考 USD 显示，单个 Engine 的预计周额度耗用按当天观察值及用户金额占比分摊。用户拥有多个订阅 Engine 的当日请求时，摘要的额度百分比为空。Engine 行的当前余额复用 Provider 的周额度或 API 钱包读数及其权限。仅向该用户的浏览器连接发布 `user.daily-usage` 更新通知。 [接口与界面入口](../server/src/data/agent-skills/agent-docs/references/usage.md#今日用量)
 

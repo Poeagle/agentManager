@@ -1,7 +1,8 @@
 import {ConversationBoundary} from '../src/components/ConversationBoundary';
 import {fireEvent,render,screen,within} from '@testing-library/react';
 import {describe,expect,it} from 'vitest';
-import {ConversationStatisticsLabel,englishMetadataDuration,metadataDurationTitle,metadataTimestampTitle} from '../src/components/ConversationStatisticsLabel';
+import {ConversationStatisticsLabel} from '../src/components/ConversationStatisticsLabel';
+import {englishMetadataDuration,metadataDurationTitle,metadataTimestampTitle} from '../src/lib/conversation-timing';
 const base={sequence:1,turn_id:'turn',tokens:{total_tokens:1000},requests:3,tool_calls:8,tool_rounds:4,complete:true};
 const interval={tokens:{total_tokens:200},requests:1,tool_calls:2,tool_rounds:1,complete:true,shared_messages:1};
 const label=()=>document.querySelector('.session-chat-message-statistics')!;

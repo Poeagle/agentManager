@@ -33,7 +33,8 @@ const report = {start_at:'2026-12-12T00:00:00.000Z',end_at:'2026-12-13T00:00:00.
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(api.auth.dailyUsage).mockImplementation(async (_zone, _signal, dimension) => ({
-    ...report,reconciliation:{assigned:18,copies:5,missing_project:2,unassigned:3,unassigned_tokens:4000,inherited:1},
+    ...report,reconciliation:{assigned:18,copies:5,missing_project:2,unassigned:3,unassigned_tokens:4000,inherited:1,
+      projects:[{account:'Account A',project:'Alpha',requests:20,mine_usd:15.25,others_usd:2,pending_usd:0.75,pending_requests:1,total_usd:18}]},
     ...(dimension === 'engine' && {breakdown:{dimensions:['engine','project','model'],rows:[apiEngine,free]}}),
   }));
   vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[
@@ -64,6 +65,9 @@ it.each(['admin','member'] as const)('identifies plans and shows balances only f
     if (role==='admin') {
       expect(within(dialog).getByLabelText('平台用量对账')).toHaveTextContent('已排除副本 5');
       expect(within(dialog).getByLabelText('平台用量对账')).toHaveTextContent('未归属 3（4,000 Token）');
+      await user.click(within(dialog).getByText(/项目金额核对/));
+      expect(within(dialog).getByLabelText('平台用量对账')).toHaveTextContent('Account A / Alpha');
+      expect(within(dialog).getByLabelText('平台用量对账')).toHaveTextContent('本人 15.25 + 他人 2.00 + 待确认 0.75（1 次）');
       expect(await within(table).findByText('余额 12.34')).toBeVisible();
       expect(fetchJSON).toHaveBeenCalledWith('/codex/environments/provider%3Agpt/balance');
     } else {
@@ -123,4 +127,23 @@ it('keeps personal totals separate on a phone and leaves missing estimates unkno
     view.unmount();
     client.clear();
   }
+});
+
+it('keeps quota shares separate when two subscriptions contribute to the same personal total',async()=>{
+ const client=new QueryClient();
+ const mixed={...report,estimated_quota_percent:null,quota_by_engine:[
+   {environment_id:'native',name:'First',estimated_quota_percent:31.25},
+   {environment_id:'account:two',name:'Second',estimated_quota_percent:0},
+   {environment_id:'account:three',name:'Third',estimated_quota_percent:null}],
+   usage:{...report.usage,costs:[{unit:'USD',amount:809.42,complete:true}]}};
+ vi.mocked(api.auth.dailyUsage).mockResolvedValue(mixed);
+ const view=render(<QueryClientProvider client={client}><DailyUserUsageLabel userId="fixture"/><PhoneDailyUsage userId="fixture"/></QueryClientProvider>);
+ try{
+  await screen.findAllByText(/First 31.25%/);
+  for(const item of screen.getAllByRole('group',{name:'当前用户今日用量'})){
+   expect(item).toHaveTextContent('First 31.25%');
+   expect(item).toHaveTextContent('Second 0.00%');
+   expect(item).toHaveTextContent('Third —');
+  }
+ }finally{view.unmount();client.clear();}
 });

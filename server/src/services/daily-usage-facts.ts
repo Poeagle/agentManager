@@ -1,5 +1,10 @@
 import {tokenColumns} from '../db/statistics-storage.js';
 
+export function dailyActor(binding:string) {
+ return `CASE WHEN r.at_ms>=t.since THEN COALESCE(p.actor,
+   (SELECT f.actor FROM recovered f WHERE f.source=r.source AND f.request_id=r.request_id))
+   ELSE ${binding}.binding_owner END`;
+}
 export const dayRange='BETWEEN CAST(@start/86400000 AS INTEGER) AND CAST((@end-1)/86400000 AS INTEGER)';
 // Each source/template/UTC day is represented exactly once. A dirty source-day
 // is read directly, including new templates absent from the previous rollup.
@@ -35,7 +40,7 @@ export function dailyFacts(projects=false){
    JOIN ${sources} owner ON owner.source=f.source
    LEFT JOIN tracked t ON t.source=r.source
    LEFT JOIN proven p ON p.source=r.source AND p.message=r.input_id
-   WHERE (CASE WHEN r.at_ms>=t.since THEN p.actor ELSE owner.binding_owner END)=@owner AND r.source=f.source AND r.at_ms>=max(@start,f.day*86400000) AND r.at_ms<min(@end,(f.day+1)*86400000)
+   WHERE (${dailyActor('owner')})=@owner AND r.source=f.source AND r.at_ms>=max(@start,f.day*86400000) AND r.at_ms<min(@end,(f.day+1)*86400000)
     AND r.inherited IS NOT 1 AND NOT EXISTS(SELECT 1 FROM buckets b WHERE b.source=f.source
      AND b.day=f.day AND b.template=r.template AND b.usable=1)
  )`;

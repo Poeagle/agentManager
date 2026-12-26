@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, ApiError, type ConversationControlsData, type ConversationMessage, type ConversationPage, type ConversationStatistics, type SendGuardCheck, type Session } from '../src/lib/api';
 import { SessionConversation } from '../src/components/SessionConversation';
 import * as filePreview from '../src/lib/file-preview';
-import * as metadata from '../src/components/ConversationStatisticsLabel';
+import * as metadata from '../src/lib/conversation-timing';
 import {CONVERSATION_HISTORY_HINT,parseBriefContext} from '../src/lib/conversation-brief-context';
 import {parseConversationQuote} from '../src/lib/conversation-quote';
 import {notificationFocus} from '../src/lib/notifications';

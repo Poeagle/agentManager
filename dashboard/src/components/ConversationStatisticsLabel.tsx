@@ -1,9 +1,7 @@
 import {Fragment,memo} from 'react';
-import type {ConversationCostEstimate,ConversationInterval,ConversationMessage,ConversationStatistics} from '../lib/api';
-import {formatConversationTimestamp} from '../lib/conversation-timing';
+import type {ConversationCostEstimate,ConversationInterval,ConversationStatistics} from '../lib/api';
 import {cacheHitColor,coverageReason,intervalCoverageText,recordedCachePercent,totalInputTokens,uncachedInputTokens} from '../lib/session-metadata';
-import {compactUsageCosts,formatEstimatedTokenCost} from './estimated-token-cost';
-import {displayTimeZone} from '../lib/display-clock';
+import {dailyQuotaText,compactUsageCosts,formatEstimatedTokenCost} from './estimated-token-cost';
 const number=new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1}).format;
 const percent=new Intl.NumberFormat('en',{maximumFractionDigits:2}).format;
 const integer=new Intl.NumberFormat('en').format;
@@ -19,7 +17,7 @@ export const ConversationStatisticsLabel=memo(function ConversationStatisticsLab
 });
 
 type Usage = Omit<ConversationInterval,'shared_messages'> & {shared_messages?:number; costs?:ConversationCostEstimate[]};
-export function UsageStatisticsLabel({value,description,shared=false,quotaPercent,collapsible=false}:{value:Usage|null|undefined;description:string;shared?:boolean;quotaPercent?:number|null;collapsible?:boolean}) {
+export function UsageStatisticsLabel({value,description,shared=false,quotaPercent,quotaByEngine,collapsible=false}:{value:Usage|null|undefined;description:string;shared?:boolean;quotaPercent?:number|null;quotaByEngine?:import('../lib/api').DailyUserUsage['quota_by_engine'];collapsible?:boolean}) {
  const complete=value?.complete??false,tokens=value?.tokens;
  const coverage=value?.coverage, pending=coverage==='pending';
  const coverageLabel=coverage&&intervalCoverageText(coverage,value?.reasons);
@@ -37,8 +35,7 @@ export function UsageStatisticsLabel({value,description,shared=false,quotaPercen
  const formatted=(value:number|null|undefined)=>{const n=valid(value);return n===null?'—':partialPrefix+number(n);};
  const estimates=value?.costs?.length?value.costs:value?.cost!==null?[value?.cost]:[];
  const costs=value?.costs?.length?compactUsageCosts(value.costs):estimates;
- const quota = valid(quotaPercent);
- const quotaText = quota === null ? null : quota > 0 && quota < 0.01 ? '<0.01%' : quota.toFixed(2)+'%';
+ const quotaText = dailyQuotaText(quotaPercent,quotaByEngine);
  const exact=(value:number|null|undefined)=>valid(value)===null?'unknown':integer(value!);
  const currency=(cost:ConversationCostEstimate|undefined)=>cost?.unit==='credits'?'USD':cost?.unit??'USD';
  const title=[
@@ -69,6 +66,3 @@ export function UsageStatisticsLabel({value,description,shared=false,quotaPercen
   </span></span>
  </span>;
 }
-export function englishMetadataDuration(label:string){return label.replace('本轮耗时 ','Total time: ').replace('耗时 ','Elapsed: ').replace('距上次更新 ','Since last update: ').replace(/(\d+)时/g,'$1h ').replace(/(\d+)分/g,'$1m ').replace(/(\d+)秒/g,'$1s').trim();}
-export function metadataDurationTitle(phase:ConversationMessage['phase']) {return phase==='final'?'Time from this task’s input or recorded execution start to the answer, including tools and retries.':'Time between native progress updates, including tools and waits; not text-generation time.';}
-export function metadataTimestampTitle(message:ConversationMessage,compact:boolean){return `${compact?'Progress completion time':'Native message time'}: ${formatConversationTimestamp(message.timestamp)} (Beijing time · ${displayTimeZone})`;}

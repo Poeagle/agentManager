@@ -4,7 +4,7 @@ import { signalForSession } from '../lib/session-signal-model';
 import { useStreamStore } from '../lib/websocket';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useDailyUserUsage } from '../lib/use-daily-user-usage';
-import { compactUsageCosts, formatEstimatedTokenCost } from './estimated-token-cost';
+import { dailyQuotaText, compactUsageCosts, formatEstimatedTokenCost } from './estimated-token-cost';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { queueProjectAgentDeletion, readNavigation } from '../lib/workspace-session-list';
 import { Triangle, Bot, Radio, Search, UserRound, X } from 'lucide-react';
@@ -77,11 +77,9 @@ export function PhoneDailyUsage({ userId }: { userId: string }) {
   const tokens = usage?.tokens?.total_tokens ?? (usage?.requests === 0 ? 0 : null);
   const costs = compactUsageCosts(usage?.costs?.length ? usage.costs : usage?.cost ? [usage.cost] : []);
   const cost = costs.map(item => formatEstimatedTokenCost(item.amount, item.unit, !item.complete || !usage?.complete)).join(' / ');
-  const quota = data?.estimated_quota_percent;
-  const percent = quota == null || !Number.isFinite(quota) || quota < 0 ? '—'
-    : quota > 0 && quota < 0.01 ? '<0.01%' : quota.toFixed(2) + '%';
+  const percent = dailyQuotaText(data?.estimated_quota_percent,data?.quota_by_engine) ?? '—';
   return (
-    <div className="phone-daily" role="group" aria-label="当前用户今日用量"
+    <div className="phone-daily" data-multiple={!!data?.quota_by_engine?.length} role="group" aria-label="当前用户今日用量"
       title={isError ? '今日用量读取失败' : '本人今日 Token、预估金额和预计消耗的周额度'}>
       <div>今日 <span>{tokens == null || tokens < 0 ? '—' : compactTokens.format(tokens)}</span></div>
       <div>{cost || '—'} | {percent}</div>

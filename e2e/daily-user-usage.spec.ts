@@ -69,12 +69,15 @@ test('daily use groups in a centered dialog and updates from another project', a
   page.on('websocket', socket => {
     if (new URL(socket.url()).pathname === '/api/stream') stream = socket;
   });
+  let multipleAccounts=false;
   const usagePath = '/api/auth/me/daily-usage';
   const accounts = await (await page.request.get('/api/codex/environments')).json();
   const nativeName:string = accounts.environments.find((item:{id:string}) => item.id === 'native').name;
   await page.route(url => url.pathname === usagePath && !url.searchParams.has('group_by'), async route => {
     const response = await route.fetch();
-    await route.fulfill({response,json:{...await response.json(),estimated_quota_percent:4.22}});
+    await route.fulfill({response,json:{...await response.json(),estimated_quota_percent:multipleAccounts?null:4.22,
+      ...multipleAccounts?{quota_by_engine:[{environment_id:'native',name:'First',estimated_quota_percent:4.22},
+        {environment_id:'account:second',name:'Second',estimated_quota_percent:0}]}:{}}});
   });
   await page.route(url => url.pathname === '/api/codex/environments', async route => {
     const response = await route.fetch();
@@ -277,6 +280,7 @@ test('daily use groups in a centered dialog and updates from another project', a
     Object.defineProperty(document,'visibilityState',{configurable:true,value});
     document.dispatchEvent(new Event('visibilitychange',{bubbles:true}));
   }, state);
+  multipleAccounts=true;
   await visibility('hidden');
   expect(stream).toBeDefined();
   const published = stream!.waitForEvent('framereceived', frame => String(frame.payload).includes('user.daily-usage'));
@@ -287,6 +291,7 @@ test('daily use groups in a centered dialog and updates from another project', a
   expect(refreshes).toBe(1);
   await visibility('visible');
   await expect(statistics).toContainText('4 rounds | 0 calls');
+  await expect(statistics).toContainText('First 4.22% · Second 0.00%');
   expect(refreshes).toBe(2);
 
   const apiDb = new Database(join(root, 'agentmanager.db'));
@@ -602,7 +607,7 @@ test('daily usage fits a short account list and keeps platform reconciliation se
       : [{...active,children:[{...active,name:'项目 1'}]}, {...idle,key:'wallet',name:'gpt'},
          {...idle,key:'free',name:'ym'}, {...idle,key:'other',name:'gpt'}];
     return route.fulfill({json:{usage,breakdown:{dimensions:projectView?['project']:['engine','project'],rows},
-      reconciliation:{assigned:815,missing_project:72,unassigned:1098,unassigned_tokens:156692315,copies:0,inherited:0}}});
+      reconciliation:{projects:[{account:'alex',project:'项目 1',requests:818,total_usd:66.69,mine_usd:63.69,others_usd:1,pending_usd:2,pending_requests:2}],assigned:815,missing_project:72,unassigned:1098,unassigned_tokens:156692315,copies:0,inherited:0}}});
   });
   await page.setViewportSize({width:1112,height:800});
   await page.goto('/');
@@ -613,6 +618,10 @@ test('daily usage fits a short account list and keeps platform reconciliation se
   await expect(table).toContainText('91.20');
   await expect(table).toContainText('94%');
   await expect(audit).toContainText('156,692,315 Token');
+  const auditToggle = audit.getByText(/项目金额核对/);
+  await auditToggle.click();
+  await expect(audit.getByText(/66.69 = 本人 63.69 \+ 他人 1.00 \+ 待确认 2.00/)).toBeVisible();
+  await auditToggle.click();
   await page.mouse.move(0,0);
   await dialog.screenshot({path:info.outputPath('report.png')});
   expect((await dialog.boundingBox())!.height).toBeLessThan(350);

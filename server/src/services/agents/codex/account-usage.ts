@@ -30,8 +30,8 @@ import {codexApiEstimate,codexApiPricing} from './statistics-cost.js';
 import type {TokenCostBreakdown} from '../types.js';
 import {initUsageProvenance,usageOrigins} from './usage-provenance.js';
 import {realpathSync} from 'fs';
-import {resolve,join,sep} from 'path';
-import {legacyTabStorageRoot,tabStorageRoot,superAgentWorkspaceRoot} from '../../tab-storage.js';
+import {resolve,join} from 'path';
+import {workspaceAgentId} from '../../super-agent-usage.js';
 import {homedir,userInfo} from 'os';
 import {providerRemoved,runtimeProviders} from '../management-store.js';
 import {providerCodexHome} from './management.js';
@@ -57,19 +57,13 @@ function usageHome(environment:ReturnType<typeof getCodexEnvironment>) {
 // Resolve both current workspaces and historical artifact directories. Match only
 // bound platform agents and expose no private chat titles, contacts or prompts.
 function channelWorkspaceLabels(){
- const workspace=superAgentWorkspaceRoot()+sep;
- const roots=[legacyTabStorageRoot()+sep];
- try{
-  const current=tabStorageRoot()+sep;
-  if(current!==roots[0])roots.unshift(current);
- }catch{ /* An unavailable custom root must not block regular project reports. */ }
+ const identify=workspaceAgentId();
  const lookup=getDb().prepare(superAgentChannelSql('?')).pluck();
  const cache=new Map<string,{id:string;name:string}|undefined>();
  return (cwd:string)=>{
-  const root=cwd.startsWith(workspace)?workspace:roots.find(prefix=>cwd.startsWith(prefix));
-  if(!root)return;
-  const parts=cwd.slice(root.length).split(sep),[id,kind]=parts;
-  if(!/^[\w-]{1,100}$/.test(id)||parts.includes('..')||(root!==workspace&&kind!=='artifacts'))return;
+  const result=identify(cwd);
+  if(!result)return;
+  const {id}=result;
   if(!cache.has(id)){
    const name=superAgentChannelNames.get(String(lookup.get(id)??''));
    cache.set(id,name?{id,name}:undefined);

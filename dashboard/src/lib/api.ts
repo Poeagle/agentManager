@@ -1563,7 +1563,8 @@ export interface DailyUsageGroup extends DailyUsageTotals {
   agents?: DailyUsageGroup[];
 }
 export interface DailyUserUsage extends DailyUsageTotals {
-  reconciliation?: {assigned:number; copies?:number; missing_project:number; unassigned:number; unassigned_tokens:number|null; inherited:number};
+  quota_by_engine?: Array<{environment_id:string;name:string;estimated_quota_percent:number|null}>;
+  reconciliation?: {projects?:Array<{account:string;project:string;requests:number;total_usd:number;mine_usd:number;others_usd:number;pending_usd:number;pending_requests:number}>;assigned:number; copies?:number; missing_project:number; unassigned:number; unassigned_tokens:number|null; inherited:number};
   start_at: string;
   end_at: string;
   estimated_quota_percent?: number | null;

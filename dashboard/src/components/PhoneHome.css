@@ -223,6 +223,11 @@
   white-space: nowrap;
   color: var(--text-secondary);
 }
+.phone-daily[data-multiple="true"] {
+  max-width: 50%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .phone-daily span {
   font-size: 13px;
   font-weight: 600;

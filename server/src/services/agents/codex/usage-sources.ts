@@ -1,13 +1,13 @@
 import {estimateUsageUsd,usageRateVersion} from './usage-credits.js';
 import {getDb} from '../../../db/index.js';
 import {tokenColumns} from '../../../db/statistics-storage.js';
+import {dailyActor} from '../../daily-usage-facts.js';
 import {inputEvidence} from '../../input-evidence.js';
 import {usageRequestKey} from './usage-storage.js';
 
 const registered=new WeakSet<ReturnType<typeof getDb>>();
 
-function ledgerDatabase(){
-  const db=getDb();
+export function registerUsageLedger(db:ReturnType<typeof getDb>):ReturnType<typeof getDb>{
   if(!registered.has(db)){
     db.function('ledger_request_key',{deterministic:true},usageRequestKey);
     registered.add(db);
@@ -15,7 +15,7 @@ function ledgerDatabase(){
   return db;
 }
 
-const ledgerMatch=`l.account=@account AND l.event_id=unhex(ledger_request_key(r.request_id))
+export const ledgerMatch=(account='@account')=>`l.account=${account} AND l.event_id=unhex(ledger_request_key(r.request_id))
         AND l.day IS NOT NULL AND julianday(l.at)=julianday(r.at)
         AND l.metadata->>'$._session'=s.native_id
         AND ${tokenColumns.map(k=>'l.'+k+' IS r.'+k).join(' AND ')}
@@ -24,7 +24,7 @@ const ledgerMatch=`l.account=@account AND l.event_id=unhex(ledger_request_key(r.
 // Count the intersection once. The session receipt is evidence for the
 // ledger entry, never a second contribution to the account total.
 export function accountSources(account:string,total:number){
-  const db=ledgerDatabase();
+  const db=registerUsageLedger(getDb());
   const platform=db.prepare(`WITH today AS MATERIALIZED (
       SELECT s.source,s.native_id FROM session_statistics_sources s
       WHERE s.agent='codex' AND s.environment=@account
@@ -33,7 +33,7 @@ export function accountSources(account:string,total:number){
       SELECT l.event_id,min(l.total_tokens) tokens
       FROM proven p JOIN today s USING(source)
       JOIN statistics_receipts r ON r.source=p.source AND r.input_id=p.message AND r.inherited IS NOT 1
-      JOIN codex_usage_records l ON ${ledgerMatch}
+      JOIN codex_usage_records l ON ${ledgerMatch()}
         AND (l.metadata->>'$._turn' IS NULL OR l.metadata->>'$._turn'=p.turn)
       GROUP BY l.event_id HAVING COUNT(*)=1
     ) SELECT coalesce(sum(tokens),0) FROM matched`).pluck().get({account}) as number;
@@ -50,7 +50,7 @@ export type QuotaScope =
   | {bindings:string;owner:string;projects:Map<string|null,number>;visible?:Set<string>};
 
 export function matchedQuota(account:string,identity:string,published:string,start:number,end:number,scope:QuotaScope){
-  const db=ledgerDatabase();
+  const db=registerUsageLedger(getDb());
   const daily='bindings' in scope;
   const selection=daily?scope.bindings:`WITH eligible AS (
     SELECT source,native_id,NULL project FROM session_statistics_sources
@@ -66,13 +66,13 @@ export function matchedQuota(account:string,identity:string,published:string,sta
       ${project} project,i.data->>'$.change' change,i.data->>'$.weight' weight
     FROM eligible s CROSS JOIN statistics_receipts r USING(source)
     ${daily?'LEFT JOIN tracked t ON t.source=s.source LEFT JOIN proven p ON p.source=s.source AND p.message=r.input_id':''}
-    CROSS JOIN codex_usage_records l ON ${ledgerMatch}
+    CROSS JOIN codex_usage_records l ON ${ledgerMatch()}
     CROSS JOIN codex_usage_intervals i ON i.account=l.account AND i.identity=@identity AND i.end=(
       SELECT x.end FROM codex_usage_intervals x WHERE x.account=l.account AND x.identity=@identity
        AND x.end>=strftime('%Y-%m-%dT%H:%M:%S',r.at) AND x.end<=@published
        AND julianday(x.end)>=julianday(r.at) ORDER BY x.end LIMIT 1)
     WHERE r.inherited IS NOT 1 AND r.at_ms>=@start AND r.at_ms<@end
-      AND ${daily?`(CASE WHEN r.at_ms>=t.since THEN p.actor ELSE s.binding_owner END)=@owner
+      AND ${daily?`(${dailyActor('s')})=@owner
         AND (l.metadata->>'$._turn' IS NULL OR p.turn IS NULL OR l.metadata->>'$._turn'=p.turn)`
         :'r.position>@after AND r.position<=@through'}
       AND EXISTS(SELECT 1 FROM statistics_templates price WHERE price.id=r.template AND

@@ -12,7 +12,7 @@ import { groupConversationProgress, replyAfter, isThinkingOnly, progressThinking
 import { questionReplyDisplayText } from '../lib/conversation-question-reply';
 import { makeConversationQuote, parseConversationQuote, shiftInputOffsets, splitQuotedInput, type ConversationQuote as QuoteData } from '../lib/conversation-quote';
 import { isWaitingConversationInput, type TimelineMessage } from '../lib/conversation-timeline';
-import { completionTime, progressTiming, conversationTimings, elapsedBetween, formatConversationTimestamp, formatElapsedEnglish } from '../lib/conversation-timing';
+import { englishMetadataDuration, metadataDurationTitle, metadataTimestampTitle, completionTime, progressTiming, conversationTimings, elapsedBetween, formatConversationTimestamp, formatElapsedEnglish } from '../lib/conversation-timing';
 import { displayTimeZone } from '../lib/display-clock';
 import { AgentIcon } from './AgentIcon';
 import { AiMessageImages } from './AiMessageImages';
@@ -29,7 +29,7 @@ import { ConversationMarkdown } from './ConversationMarkdown';
 import { ConversationMessageFrame } from './ConversationMessageFrame';
 import { ConversationQuote } from './ConversationQuote';
 import { ConversationRetryStatus, type ConversationRetry, type ConversationRetryPresentation } from './ConversationRetryStatus';
-import { ConversationStatisticsLabel, englishMetadataDuration, metadataDurationTitle, metadataTimestampTitle } from './ConversationStatisticsLabel';
+import { ConversationStatisticsLabel } from './ConversationStatisticsLabel';
 import { ConversationThinking } from './ConversationThinking';
 import { ConversationToolCall } from './ConversationToolCall';
 

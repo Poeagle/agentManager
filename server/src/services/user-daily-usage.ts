@@ -1,17 +1,18 @@
-import {superAgentChannelNames,superAgentChannelSql} from './super-agent-usage.js';
+import {ledgerMatch,registerUsageLedger} from './agents/codex/usage-sources.js';
+import {workspaceAgentId,superAgentChannelNames,superAgentChannelSql} from './super-agent-usage.js';
 import {channelTabs} from './platform-ai/channel-tabs.js';
 import {userHasPermission} from './rbac.js';
 import {inputEvidence} from './input-evidence.js';
 import {nativeUsageRoots} from './native-usage.js';
-import { dailyFacts, dayRange } from './daily-usage-facts.js';
-import { usageRequestKey } from './agents/codex/usage-storage.js';
+import { dailyActor, dailyFacts, dayRange } from './daily-usage-facts.js';
 import type Database from 'better-sqlite3';
 import type { DailyQuotaSnapshot } from './agents/codex/usage-reports.js';
 import { findUserById, userProjectIds } from '../auth.js';
 import { getDb } from '../db/index.js';
 import { broadcastEphemeral } from './event-store.js';
 import { agentDescriptors, getAgent } from './agents/registry.js';
-import { canUseEnvironment } from './agents/environment-access.js';
+import {realpathSync} from 'node:fs';
+import { canControlEnvironment,canUseEnvironment } from './agents/environment-access.js';
 import { CREDITS_PER_USD, registerUsageAggregate, type UsageReportMetrics } from './session-usage-report.js';
 import { recordedInterval, emptyCounter } from './session-statistics-totals.js';
 
@@ -60,8 +61,8 @@ const originalTab = `coalesce(b.binding_tab, (
   )
 ))`;
 
-function projectBindings(owner:'@owner'|'b.binding_owner', withTabs=false) {
-  return `project_bindings AS MATERIALIZED (
+function projectBindings(owner:'@owner'|'b.binding_owner', withTabs=false,name='project_bindings') {
+  return `${name} AS MATERIALIZED (
     SELECT b.receipt_source,b.binding_owner,b.agent,b.environment,b.receipt_native_id,
       b.project,${withTabs ? 'b.original_tab,' : ''}CASE WHEN b.project IS NULL AND b.binding_owner=${owner}
         THEN (${superAgentChannelSql(withTabs?'b.original_tab':originalTab,'b.binding_owner')}) END AS channel
@@ -108,13 +109,49 @@ const dailyBindings = `${inputEvidence}, ${nativeUsageRoots}, origins AS (
   ), bindings AS MATERIALIZED (
     SELECT n.*, ${sourceOwner} AS binding_owner, ${firstBinding('fact')} AS binding FROM origins n
   )`;
-const ownedToday = `
+
+// A directory identifies a project, never a sender. A missing client receipt
+// can use the original session owner only when the ledger and scope agree.
+// Keep this separate from proven, which is evidence of platform submission.
+function dailyEvidence(db:Database.Database) {
+  const empty='recovered(source,request_id,actor) AS (SELECT NULL,NULL,NULL WHERE 0)';
+  if(!db.prepare("SELECT 1 FROM sqlite_master WHERE name='codex_usage_conflicts'").get())return dailyBindings+', '+empty;
+  registerUsageLedger(db);
+  if(!workspaceRegistered.has(db)){
+    const identify=workspaceAgentId();
+    db.function('daily_workspace_agent',{deterministic:true},(cwd:unknown)=>typeof cwd==='string'?identify(cwd)?.id??null:null);
+    workspaceRegistered.add(db);
+  }
+  return `${dailyBindings}, ${projectBindings('b.binding_owner',true,'bound_projects')},
+    missing_turns AS MATERIALIZED (
+      SELECT i.source,i.turn,b.binding_owner actor,b.project,b.channel,b.original_tab,b.environment,b.receipt_native_id native_id
+      FROM inputs i JOIN bound_projects b ON b.receipt_source=i.source
+      LEFT JOIN unique_messages u USING(source,message)
+      LEFT JOIN attempts a ON a.source=i.source AND (a.client=i.client OR a.message=i.message)
+      LEFT JOIN verified v ON v.source=i.source AND v.turn=i.turn AND v.message=i.message
+      WHERE b.agent='codex' AND b.binding_owner IS NOT NULL AND (b.project IS NOT NULL OR b.channel IS NOT NULL)
+        AND NOT EXISTS(SELECT 1 FROM eligible_turns e WHERE e.source=i.source AND e.turn=i.turn)
+      GROUP BY i.source,i.turn
+      HAVING count(u.message)=count(*) AND count(*) FILTER(WHERE a.operation IS NOT NULL AND
+        (v.message IS NULL OR a.actor IS NOT b.binding_owner OR a.project IS NOT b.project OR a.state='failed'))=0
+    ), recovered AS MATERIALIZED (
+      SELECT s.source,r.request_id,s.actor
+      FROM missing_turns s JOIN (SELECT DISTINCT source,turn,message FROM inputs) i USING(source,turn)
+      CROSS JOIN statistics_receipts r ON r.source=s.source AND r.input_id=i.message
+      CROSS JOIN codex_usage_records l ON ${ledgerMatch('s.environment')}
+      WHERE r.inherited IS NOT 1 AND r.at_ms>=@start AND r.at_ms<@end AND l.metadata->>'$._turn'=s.turn
+        AND (EXISTS(SELECT 1 FROM projects d WHERE d.id=s.project AND d.path=l.cwd)
+          OR (s.channel IS NOT NULL AND daily_workspace_agent(l.cwd)=s.original_tab))
+    )`;
+}
+const workspaceRegistered=new WeakSet<Database.Database>();
+const ownedToday = (db:Database.Database)=>`
   WITH today AS MATERIALIZED (
     SELECT DISTINCT source FROM statistics_daily
     WHERE day BETWEEN CAST(@start/86400000 AS INTEGER) AND CAST((@end-1)/86400000 AS INTEGER) AND last_ms>=@start AND first_ms<@end
     UNION SELECT source FROM statistics_day_changes WHERE day ${dayRange}
   ),
-  ${dailyBindings}, owned AS MATERIALIZED (
+  ${dailyEvidence(db)}, owned AS MATERIALIZED (
     SELECT receipt_source AS source,agent,environment,receipt_native_id AS native_id,binding_owner FROM bindings b
     WHERE binding_owner=@owner OR EXISTS(SELECT 1 FROM proven p WHERE p.source=b.receipt_source AND p.actor=@owner)
   )
@@ -126,16 +163,16 @@ const usageTotals = `
     coalesce(SUM(CASE WHEN (${creditReceipt}) AND ${amount} IS NOT NULL AND r.complete=1 THEN r.requests END),0) AS priced_credits
 `;
 const creditEngine = `CASE WHEN owned.agent='codex' AND (${creditReceipt}) THEN owned.environment END`;
-const countToday = `${ownedToday}${dailyFacts()} SELECT ${usageTotals},
+const countToday = (db:Database.Database)=>`${ownedToday(db)}${dailyFacts()} SELECT ${usageTotals},
   COUNT(DISTINCT ${creditEngine}) AS credit_engines, MIN(${creditEngine}) AS credit_engine
   FROM facts r JOIN owned USING(source)
 `;
-const attributedToday = `${ownedToday}, engine_sources AS MATERIALIZED (
+const attributedToday = (db:Database.Database)=>`${ownedToday(db)}, engine_sources AS MATERIALIZED (
   SELECT owned.*, mapping.value ->> 2 AS engine FROM owned
   LEFT JOIN json_each(@engineSources) mapping
     ON mapping.value ->> 0 = owned.agent AND mapping.value ->> 1 = owned.environment
 )`;
-const countTodayByEngine = `${attributedToday}${dailyFacts()} SELECT n.engine AS environment, ${usageTotals},
+const countTodayByEngine = (db:Database.Database)=>`${attributedToday(db)}${dailyFacts()} SELECT n.engine AS environment, ${usageTotals},
   ${receiptUsage} FILTER (WHERE r.basis='api' AND ${unit}<>'credits') AS api_usage
   FROM facts r JOIN engine_sources n USING(source)
   WHERE n.engine IS NOT NULL GROUP BY n.engine
@@ -172,19 +209,15 @@ type DailyUsageGroup = ReturnType<typeof dailyTotals> & {
   estimated_quota_percent?:number|null; children:DailyUsageGroup[]; channels?:DailyUsageGroup[]; agents?:DailyUsageGroup[];
 };
 
-const usageRequestKeyRegistered = new WeakSet<Database.Database>();
 function codexLedgerProject(db: Database.Database) {
   if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='codex_usage_records'").get()) return 'NULL';
-  if (!usageRequestKeyRegistered.has(db)) {
-    db.function('daily_usage_request_key', {deterministic:true}, usageRequestKey);
-    usageRequestKeyRegistered.add(db);
-  }
+  registerUsageLedger(db);
   // Use the preserved usage receipt only when the original project binding is
   // missing. The Engine, native thread and request must all agree.
   return `(SELECT CASE WHEN COUNT(*)=1 THEN MIN(project.id) END
     FROM codex_usage_records ledger JOIN projects project ON project.path=ledger.cwd
     WHERE p.agent='codex' AND p.engine IS NOT NULL
-      AND ledger.account=p.environment AND ledger.event_id=unhex(daily_usage_request_key(r.request_id)) AND ledger.day IS NOT NULL
+      AND ledger.account=p.environment AND ledger.event_id=unhex(ledger_request_key(r.request_id)) AND ledger.day IS NOT NULL
       AND json_extract(ledger.metadata,'$._session')=p.native_id
       AND julianday(ledger.at)=julianday(${at}))`;
 }
@@ -220,7 +253,7 @@ function readBreakdown(db: Database.Database, params: {owner:string;start:number
   const allowedProjects = [...userProjectIds(params.owner)];
   const engineNames = new Map(engines.map(row => [row.environment_id, row]));
   const agents = sidebarAgents(params.owner);
-  const rows = db.prepare(`${attributedToday}, ${projectBindings('@owner',true)}, visible_agents AS MATERIALIZED (
+  const rows = db.prepare(`${attributedToday(db)}, ${projectBindings('@owner',true)}, visible_agents AS MATERIALIZED (
     SELECT key AS idx,value AS tab FROM json_each(@tabs)
   ), source_projects AS MATERIALIZED (
     SELECT receipt_source AS source,b.binding_owner, ${resolvedProject} AS project, b.channel, v.idx,
@@ -286,16 +319,61 @@ function readBreakdown(db: Database.Database, params: {owner:string;start:number
   return {dimensions:order,rows:roots};
 }
 
+// Match both sides in one transaction. An unbound native thread may share a
+// project's physical directory, but the directory never grants it a sender.
+function auditAccounts(owner:string) {
+  return userHasPermission(owner,'agent_api') ? visibleEngines(owner).filter(e=>e.agent==='codex'&&e.enabled&&canControlEnvironment(e.id,owner)) : [];
+}
+function projectAudit(db:Database.Database,params:{owner:string;start:number;end:number}) {
+  if(!db.prepare("SELECT 1 FROM sqlite_master WHERE name='codex_usage_conflicts'").get())return [];
+  const accounts=auditAccounts(params.owner);
+  if(!accounts.length)return [];
+  const projects=db.prepare('SELECT id,name,path FROM projects WHERE id IN (SELECT value FROM json_each(?))')
+    .all(JSON.stringify([...userProjectIds(params.owner)])) as {id:string;name:string;path:string}[];
+  const paths=new Map<string,string|null>();
+  for(const {id,path} of projects){
+    const aliases=new Set([path]);
+    try{aliases.add(realpathSync(path));}catch{/* A removed root can still match its registered path. */}
+    for(const alias of aliases)paths.set(alias,paths.has(alias)?null:id);
+  }
+  const rows=db.prepare(`WITH today AS MATERIALIZED (
+    SELECT source FROM statistics_daily WHERE day ${dayRange} AND last_ms>=@start AND first_ms<@end
+    UNION SELECT source FROM statistics_day_changes WHERE day ${dayRange}
+  ), ${dailyEvidence(db)}, directories AS MATERIALIZED (
+    SELECT key cwd,value project FROM json_each(@paths) WHERE value IS NOT NULL
+  ), scoped AS MATERIALIZED (
+    SELECT s.environment,l.event_id,d.project,${dailyActor('s')} actor,r.amount
+    FROM (SELECT receipt_source source,receipt_native_id native_id,environment,binding_owner FROM bindings
+      WHERE agent='codex' AND environment IN (SELECT value FROM json_each(@accounts))) s
+    CROSS JOIN statistics_receipts r USING(source)
+    LEFT JOIN tracked t ON t.source=r.source
+    LEFT JOIN proven p ON p.source=r.source AND p.message=r.input_id
+    CROSS JOIN codex_usage_records l ON ${ledgerMatch('s.environment')}
+    JOIN directories d ON d.cwd=l.cwd
+    WHERE r.inherited IS NOT 1 AND r.at_ms>=@start AND r.at_ms<@end AND r.amount IS NOT NULL
+      AND EXISTS (SELECT 1 FROM statistics_templates f WHERE f.id=r.template
+        AND f.shape->>'$.cost.basis'='public_usd_reference' AND f.shape->>'$.cost.complete'=1)
+    GROUP BY s.environment,l.event_id HAVING count(*)=1
+  ) SELECT environment,project,count(*) requests, sum(amount) total_usd,
+    total(amount) FILTER(WHERE actor=@owner) mine_usd,total(amount) FILTER(WHERE actor<>@owner) others_usd,
+    total(amount) FILTER(WHERE actor IS NULL) pending_usd,count(*) FILTER(WHERE actor IS NULL) pending_requests
+    FROM scoped GROUP BY environment,project ORDER BY total_usd DESC`)
+    .all({...params,accounts:JSON.stringify(accounts.map(e=>e.id)),paths:JSON.stringify(Object.fromEntries(paths))}) as
+    {environment:string;project:string;requests:number;total_usd:number;mine_usd:number;others_usd:number;pending_usd:number;pending_requests:number}[];
+  return rows.map(({environment,project,...metrics})=>({...metrics,
+    account:accounts.find(e=>e.id===environment)!.name,project:projects.find(p=>p.id===project)!.name}));
+}
+
 function readReconciliation(db: Database.Database, params:{start:number;end:number}){
   return db.prepare(`WITH today AS MATERIALIZED (
     SELECT source FROM statistics_daily WHERE day ${dayRange} AND last_ms>=@start AND first_ms<@end
     UNION SELECT source FROM statistics_day_changes WHERE day ${dayRange}
-  ), ${dailyBindings}, ${projectBindings('b.binding_owner')}, matches AS (
+  ), ${dailyEvidence(db)}, ${projectBindings('b.binding_owner')}, matches AS (
     SELECT count(responsible) assigned,count(*)-count(responsible) unbound,
       count(responsible) FILTER(WHERE project IS NULL) missing_project,total_tokens
     FROM (SELECT a.agent,r.*,coalesce(p.project,a.project,
-        CASE WHEN r.at_ms<t.since OR t.since IS NULL OR p.actor=a.binding_owner THEN a.channel END) project,
-      CASE WHEN r.at_ms>=t.since THEN p.actor ELSE a.binding_owner END responsible
+        CASE WHEN ${dailyActor('a')}=a.binding_owner THEN a.channel END) project,
+      ${dailyActor('a')} responsible
       FROM project_bindings a CROSS JOIN statistics_receipts r ON r.source=a.receipt_source
       LEFT JOIN tracked t USING(source)
       LEFT JOIN proven p ON p.source=r.source AND p.message=r.input_id) r
@@ -306,7 +384,7 @@ function readReconciliation(db: Database.Database, params:{start:number;end:numb
     coalesce(sum(unbound) FILTER(WHERE assigned=0 OR total_tokens IS NULL),0) unassigned,
     (SELECT count(*) FROM statistics_receipts WHERE inherited=1 AND at_ms>=@start AND at_ms<@end) inherited,
     CASE WHEN count(*) FILTER(WHERE unbound>0 AND total_tokens IS NULL)=0 THEN
-      coalesce(sum(total_tokens*unbound) FILTER(WHERE assigned=0),0) END unassigned_tokens FROM matches`).get(params);
+      coalesce(sum(total_tokens*unbound) FILTER(WHERE assigned=0),0) END unassigned_tokens FROM matches`).get(params) as {assigned:number;missing_project:number;copies:number;unassigned:number;inherited:number;unassigned_tokens:number|null};
 }
 
 export type DailyOptions = {now?:number;includeEngines?:boolean;admin?:boolean;groupBy?:DailyUsageDimension};
@@ -332,7 +410,7 @@ export function dailyAccess(owner:string,options:DailyOptions) {
   const user=findUserById(owner);
   if (!user || user.disabled || (options.admin && user.role!=='admin')) return null;
   return JSON.stringify([user.role,visibleEngines(owner).map(({agent,id,enabled,aliases})=>[agent,id,enabled,aliases]),
-    options.groupBy && [...userProjectIds(owner)].sort(),options.groupBy && sidebarAgents(owner)]);
+    options.groupBy && [...userProjectIds(owner)].sort(),options.groupBy && sidebarAgents(owner),options.admin&&options.groupBy&&auditAccounts(owner).map(e=>e.id)]);
 }
 
 export function readDailySnapshot(owner:string,timezone:string,options:DailyOptions,reports:Reports,remote?:DailyQuotaSnapshot) {
@@ -359,7 +437,7 @@ function computeDailyUsage(db:Database.Database,reports:Reports,owner:string,tim
     {includeEngines=false,groupBy,admin=false}:DailyOptions,remote?:DailyQuotaSnapshot){
     const bounds = localDayBounds(timezone, now);
     const params = {owner, start:Date.parse(bounds.start_at), end:Date.parse(bounds.end_at)};
-    const summaryRow = db.prepare(countToday).get(params) as SummaryRow;
+    const summaryRow = db.prepare(countToday(db)).get(params) as SummaryRow;
     const quotaEngine = summaryRow.credit_engines === 1 ? summaryRow.credit_engine : null;
 
     const quotaByProject=new Map<string,Map<string|null,number>>();
@@ -369,7 +447,7 @@ function computeDailyUsage(db:Database.Database,reports:Reports,owner:string,tim
     function personalQuota(id:string,credits:number){
       if(quotaByAccount.has(id))return quotaByAccount.get(id)!;
       const projects=new Map<string|null,number>();
-      const bindings=`${ownedToday}, ${visibleProjects ? projectBindings('@owner') + ',' : ''} eligible AS MATERIALIZED (
+      const bindings=`${ownedToday(db)}, ${visibleProjects ? projectBindings('@owner') + ',' : ''} eligible AS MATERIALIZED (
         SELECT o.source,o.native_id,o.binding_owner,${visibleProjects ? resolvedProject : 'NULL'} project
         FROM owned o ${visibleProjects ? 'JOIN project_bindings b ON b.receipt_source=o.source' : ''}
         WHERE o.agent='codex' AND o.environment=@account
@@ -383,13 +461,14 @@ function computeDailyUsage(db:Database.Database,reports:Reports,owner:string,tim
     const estimated_quota_percent = quotaEngine && summaryRow.credits != null && canUseEnvironment('codex',quotaEngine,owner)
       ? personalQuota(quotaEngine,summaryRow.credits) : null;
     const summary = {...bounds, ...dailyTotals(summaryRow), estimated_quota_percent};
-    if (!includeEngines && !groupBy) return summary;
+    const splitQuota=summaryRow.credit_engines>1;
+    if (!includeEngines && !groupBy && !splitQuota) return summary;
     // The recorded native source keeps its Engine even when the tab switches accounts.
     const visible = visibleEngines(owner);
     const engineSources = visible.flatMap(({agent,id,aliases}) =>
       [id,...(aliases ?? [])].map(environment => [agent,environment,id]));
     const detailParams = {...params,engineSources:JSON.stringify(engineSources)};
-    const rows = db.prepare(countTodayByEngine).all(detailParams) as EngineRow[];
+    const rows = db.prepare(countTodayByEngine(db)).all(detailParams) as EngineRow[];
     const byEngine = new Map(rows.map(row => [row.environment,row]));
     const engines = visible
       .filter(engine => engine.enabled || byEngine.has(engine.id))
@@ -400,6 +479,9 @@ function computeDailyUsage(db:Database.Database,reports:Reports,owner:string,tim
           : personalQuota(engine.id,total.estimated_credits);
         return {environment_id:engine.id, name:engine.name, ...total, estimated_api_costs:estimatedApiCosts(row?.api_usage), estimated_quota_percent};
       });
+    const quota_by_engine=splitQuota?engines.flatMap(({environment_id,name,estimated_quota_percent,estimated_credits})=>
+      estimated_credits!=null&&visible.some(item=>item.id===environment_id&&item.agent==='codex')
+        ?[{environment_id,name,estimated_quota_percent}]:[]):undefined;
     const breakdown = groupBy ? readBreakdown(db, detailParams, groupBy, engines,quotaByProject) : undefined;
     if (groupBy === 'engine' && breakdown) {
       const used = new Set(breakdown.rows.map(row => row.key));
@@ -407,8 +489,8 @@ function computeDailyUsage(db:Database.Database,reports:Reports,owner:string,tim
         if (!used.has(environment_id)) breakdown.rows.push({key:environment_id,name,...engine,children:[]});
       }
     }
-    const reconciliation=admin&&groupBy?readReconciliation(db,params):undefined;
-    return {...summary, ...(includeEngines ? {engines} : {}), ...(breakdown ? {breakdown} : {}),...(reconciliation?{reconciliation}:{})};
+    const reconciliation=admin&&groupBy?{...readReconciliation(db,params),projects:projectAudit(db,params)}:undefined;
+    return {...summary, ...(quota_by_engine?.length?{quota_by_engine}:{}), ...(includeEngines ? {engines} : {}), ...(breakdown ? {breakdown} : {}),...(reconciliation?{reconciliation}:{})};
 }
 
 export const dailyUsageEvent = 'user.daily-usage';
