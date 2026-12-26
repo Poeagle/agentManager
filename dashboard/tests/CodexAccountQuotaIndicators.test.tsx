@@ -1,4 +1,3 @@
-import {PhoneAccountHost} from '../src/lib/phone-workspace';
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, expect, it, vi} from 'vitest';
@@ -192,9 +191,9 @@ it('leaves the Claude native login status private when settings access is unavai
   expect(api.agentManagement.get).not.toHaveBeenCalled();
 });
 
-function claudeHeader(name: string) {
+function claudeHeader(name: string, phone=false) {
   const session = {cli_type: 'claude', agent_account_label: name, agent_environment_id: 'claude-provider:' + name} as Session;
-  return <QueryClientProvider client={client}><ActiveSessionAccountStatus session={session} /></QueryClientProvider>;
+  return <QueryClientProvider client={client}><ActiveSessionAccountStatus session={session} phone={phone} /></QueryClientProvider>;
 }
 
 it('shows only the bound Claude wallet and drops the previous amount on switching or failed refresh', async () => {
@@ -332,15 +331,15 @@ it('keeps subscription Credits private even with cached account details for memb
 });
 
 it('opens the phone project ranking from a zero balance and removes it on permission loss',async()=>{
-  const host=document.createElement('div');
   client.setQueryData(['auth-status'],{user:{role:'admin'}});
   client.setQueryData(['rbac-me'],{permissions:{agent_api:'read'}});
   vi.mocked(api.claudeEnvironments.list).mockResolvedValue({current:'anthropic',environments:[
     provider('claude-provider:team',{name:'team',kind:'provider',auth_mode:'api',can_control:true}),
   ]});
   vi.mocked(fetchJSON).mockResolvedValueOnce({status:'available',amount:0});
-  const ui=(name:string)=><PhoneAccountHost.Provider value={host}>{claudeHeader(name)}</PhoneAccountHost.Provider>;
+  const ui=(name:string)=>claudeHeader(name,true);
   const view=render(ui('team'));
+  const host=view.container;
   await waitFor(()=>expect(host).toHaveTextContent('0.00'));
   expect(host).not.toHaveTextContent('team');
   expect(host.querySelector('select,time')).toBeNull();

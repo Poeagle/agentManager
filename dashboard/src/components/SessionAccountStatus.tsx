@@ -1,7 +1,4 @@
 import {PhoneAccountButton, type PhoneAccountReport} from './PhoneUsage';
-import {useContext} from 'react';
-import {createPortal} from 'react-dom';
-import {PhoneAccountHost} from '../lib/phone-workspace';
 import { skipToken, useQuery } from '@tanstack/react-query';
 import { agentNativeId, sessionAgent } from '../lib/agents';
 import type { AuthStatus, MyPermissions, Session } from '../lib/api';
@@ -29,11 +26,11 @@ function SubscriptionCredits({id}: {id:string}) {
   return <span className="whitespace-nowrap" title="剩余 Credits">{balance < 0.01 ? '<0.01' : balance.toFixed(2)} Credits</span>;
 }
 
-function CodexAccount({session, isAdmin}: {session:Session; isAdmin:boolean}) {
+function CodexAccount({session, phone, isAdmin}: {session:Session; phone?:boolean; isAdmin:boolean}) {
   const id = session.agent_environment_id || 'native';
   const {query, providers, quotas, balances, grokAllowances} = useCodexProviderStatuses(isAdmin, new Set([id]));
   const provider = providers[0];
-  if (!provider) return <SessionAccountStatus session={session} />;
+  if (!provider) return <SessionAccountStatus session={session} phone={phone} />;
   const quota = quotas.get(id);
   const balance = balances.get(id);
   const allowance = grokAllowances.get(id);
@@ -47,7 +44,7 @@ function CodexAccount({session, isAdmin}: {session:Session; isAdmin:boolean}) {
     : provider.auth_mode === 'gemini'
       ? '订阅'
       : balance ? '余额 ' + (status.value ?? (balance.isPending ? '…' : '暂不可用')) : status.value;
-  return <SessionAccountStatus session={session} report={{
+  return <SessionAccountStatus session={session} phone={phone} report={{
     id,mode:provider.auth_mode==='account'?'quota':'balance',path:'/codex/environments/'+encodeURIComponent(id)+'/insights',
   }} status={{
     ...status, value, name:provider.name, plan:codexProviderPlan(provider, quota?.data?.quota),
@@ -57,22 +54,21 @@ function CodexAccount({session, isAdmin}: {session:Session; isAdmin:boolean}) {
   </SessionAccountStatus>;
 }
 
-function ClaudeAccount({session, id}: {session:Session; id:string}) {
+function ClaudeAccount({session, phone, id}: {session:Session; phone?:boolean; id:string}) {
   const status = useClaudeSessionStatus(id);
-  return <SessionAccountStatus session={session} status={status} report={{
+  return <SessionAccountStatus session={session} phone={phone} status={status} report={{
     id,mode:'provider',path:'/claude/environments/'+encodeURIComponent(id)+'/insights',
   }} />;
 }
 
-function SessionAccountStatus({session, status, report, children}: {session:Session; report?:PhoneAccountReport; status?:AccountStatus; children?:React.ReactNode}) {
-  const host = useContext(PhoneAccountHost);
+function SessionAccountStatus({session, phone, status, report, children}: {session:Session; phone?:boolean; report?:PhoneAccountReport; status?:AccountStatus; children?:React.ReactNode}) {
   const auth=useQuery<AuthStatus>({queryKey:['auth-status'],queryFn:skipToken});
-  if (host) {
+  if (phone) {
     const amount = status?.value?.replace(/^余额 /, '');
     const user=auth.data?.user;
     if (!amount || amount === '订阅' || !user || !report) return null;
-    return createPortal(<PhoneAccountButton key={report.path} amount={amount} color={status?.color}
-      account={report} userId={user.id} isAdmin={user.role==='admin'} />,host);
+    return <PhoneAccountButton key={report.path} amount={amount} color={status?.color}
+      account={report} userId={user.id} isAdmin={user.role==='admin'} />;
   }
   const name = session.agent_account_label || status?.name;
   if (!name) return null;
@@ -86,14 +82,14 @@ function SessionAccountStatus({session, status, report, children}: {session:Sess
   </span>;
 }
 
-export function ActiveSessionAccountStatus({session}: {session:Session}) {
+export function ActiveSessionAccountStatus({session,phone}: {session:Session;phone?:boolean}) {
   const auth = useQuery<AuthStatus>({queryKey:['auth-status'], queryFn:skipToken});
   const isAdmin = auth.data?.user?.role === 'admin';
   const agent = sessionAgent(session);
   const id = session.agent_environment_id;
-  if (agent.id === 'claude' && isAdmin && id) return <ClaudeAccount session={session} id={id} />;
+  if (agent.id === 'claude' && isAdmin && id) return <ClaudeAccount session={session} phone={phone} id={id} />;
   if (agent.id === 'codex' && (id || session.agent_account_label || agentNativeId(session))) {
-    return <CodexAccount session={session} isAdmin={isAdmin} />;
+    return <CodexAccount session={session} phone={phone} isAdmin={isAdmin} />;
   }
-  return <SessionAccountStatus session={session} />;
+  return <SessionAccountStatus session={session} phone={phone} />;
 }

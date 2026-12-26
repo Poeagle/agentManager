@@ -3026,8 +3026,6 @@ export function SessionConversation({
           attachments={attachments.items}
           onApply={changeDraft}
         />}
-        {touchPhone && active && canRead && !notificationView &&
-          <ActiveSessionAccountStatus session={session}/>}
         <div className="session-chat-reading">
           <ConversationReadingWorkspace
             key={readingKey}
@@ -3473,8 +3471,10 @@ export function SessionConversation({
               </div>
             </div>
           </form>
-          {touchPhone && !notificationView && active && canRead && page?.native_id &&
-            <PhoneAgentUsage sessionId={session.id} nativeId={page.native_id} userId={userId}/>}
+          {touchPhone && !notificationView && active && canRead && <div className="phone-usage-footer">
+            <ActiveSessionAccountStatus session={session} phone/>
+            {page?.native_id && <PhoneAgentUsage sessionId={session.id} nativeId={page.native_id} userId={userId}/>}
+          </div>}
           {!touchPhone && (!notificationView||composerOptionsOpen) && agentSupports(session, "controls") &&
             (!!page?.native_id || !!holding) &&
             canRead && (

@@ -1,6 +1,6 @@
 import { PhoneDailyUsage, PhoneAccountButton, PhoneAgentUsage } from '../src/components/PhoneUsage';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { DailyUserUsageLabel } from '../src/components/DailyUserUsageLabel';
@@ -203,11 +203,11 @@ it('does not carry daily amounts into a different agent or turn an unavailable r
  const show=(id:string)=><QueryClientProvider client={client}><PhoneAgentUsage userId="fixture" sessionId={id} nativeId="n"/></QueryClientProvider>;
  const view=render(show('one'));
  try {
-   await screen.findByText(/224K Token · 预估 10.00/);
+   await waitFor(()=>expect(screen.getByRole('group')).toHaveTextContent(/224K Token · 预估 10.00/));
    view.rerender(show('two'));
-   await screen.findByText(/— Token · 预估 —/);
+   await waitFor(()=>expect(screen.getByRole('group')).toHaveTextContent(/— Token · 预估 —/));
    expect(screen.queryByText(/224K/)).toBeNull();
    view.rerender(show('three'));
-   await screen.findByText(/0 Token · 预估 0.00 · 0 次/);
+   await waitFor(()=>expect(screen.getByRole('group')).toHaveTextContent(/0 Token · 预估 0.00 · 0 次/));
  }finally{view.unmount();client.clear();read.mockRestore();}
 });

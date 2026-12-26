@@ -1,7 +1,7 @@
 import {SessionTabSwitcher} from './components/SessionTabSwitcher';
 import {PhoneDailyUsage} from './components/PhoneUsage';
 import {PhoneHome,type PhonePage} from './components/PhoneHome';
-import {PhoneAccountHost, phoneLayout, useTouchPhone, usePhoneWorkspace, type PhonePanel} from './lib/phone-workspace';
+import {phoneLayout, useTouchPhone, usePhoneWorkspace, type PhonePanel} from './lib/phone-workspace';
 import {WorkspaceSearch} from './lib/reading-index';
 import { HARNESS_URL_SETTING, harnessModelSelection } from './lib/deepseek-harness';
 import { useWorkspaceSessionList } from './lib/workspace-session-list';
@@ -218,7 +218,6 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const [projectToolbarHost, setProjectToolbarHost] = useState<HTMLDivElement | null>(null);
   const [phoneNoticeHost, setPhoneNoticeHost] = useState<HTMLDivElement | null>(null);
   const [phoneSessionId, setPhoneSessionId] = useState<string | null>(null);
-  const [phoneAccountHost, setPhoneAccountHost] = useState<HTMLDivElement | null>(null);
   const [sessionSwitcherHost, setSessionSwitcherHost] = useState<HTMLDivElement | null>(null);
   const [sessionNavigationHosts, setSessionNavigationHosts] = useState(() => new Map<string, HTMLDivElement>());
   const [projectExpansion, setProjectExpansion] = useState(() => {
@@ -833,7 +832,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     return project ? [{...project, name:tab.customName?.trim() || project.name}] : [];
   }) : [];
   return (
-    <WorkspaceSearch.Provider value={searchWorkspace}><PhoneAccountHost.Provider value={phoneAccountHost}><div data-home={homeVisible} data-handset={handset} className="workspace-root h-dvh flex flex-col" style={{ background: 'var(--bg-primary)' }}>
+    <WorkspaceSearch.Provider value={searchWorkspace}><div data-home={homeVisible} data-handset={handset} className="workspace-root h-dvh flex flex-col" style={{ background: 'var(--bg-primary)' }}>
       {handset && <PhoneHome userId={authUser.id} openNotification={openNotification} visible={homeVisible} page={phonePage} navigate={navigatePhone}
         createAgent={setCreateSessionProjectId} projects={phoneProjects} sessions={sessions} channels={canReadChannels?channelTabs.data?.tabs:undefined} channelLoading={canReadChannels&&channelTabs.isPending} channelError={channelTabs.isError}
         noticeHost={canReadNotices && !homeVisible ? phoneNoticeHost : null}
@@ -883,7 +882,6 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
             {handset ? <>
               {channelsView && activeChannelConversation?.title && activeChannelConversation.title!==activeChannelTab?.name &&
                 <button type="button" onClick={phoneBack}><strong>{activeChannelConversation.title}</strong></button>}
-              <div ref={setPhoneAccountHost} className="phone-account" />
               {!homeVisible && authUser.id !== 'local' && <PhoneDailyUsage userId={authUser.id} />}
               {!homeVisible && canReadNotices && <div ref={setPhoneNoticeHost} className="phone-notice-host" />}
             </> : <>
@@ -1434,7 +1432,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
           if(project){handleOpenProject(project.id,project.name);setFocusSessionId(session??null)}
           else if(tab)activateChannel(tab,chat);
         }}/></Suspense>}
-    </div></PhoneAccountHost.Provider></WorkspaceSearch.Provider>
+    </div></WorkspaceSearch.Provider>
   );
 }
 

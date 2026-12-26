@@ -125,7 +125,14 @@ test('renders each native delta before the item completes and keeps one progress
   await expect(chat.locator('.conversation-reading-toolbar')).toBeHidden({timeout:1500});
   const bar=page.locator('.workspace-mobile-bar');
   await expect(bar).not.toContainText('本机默认 Codex');
-  await expect(bar).toContainText('73%');
+  await expect(bar).not.toContainText('73%');
+  const remaining=chat.getByRole('button',{name:/当前会话剩余额度或余额 73%/});
+  await expect(remaining).toBeInViewport({ratio:1});
+  const quotaBox=(await remaining.boundingBox())!,usageBox=(await today.boundingBox())!;
+  expect(Math.abs(quotaBox.y+quotaBox.height/2-usageBox.y-usageBox.height/2)).toBeLessThan(3);
+  expect(quotaBox.x+quotaBox.width).toBeLessThanOrEqual(usageBox.x);
+  expect(await today.locator('strong,b,em').evaluateAll(items=>new Set(items.map(el=>getComputedStyle(el).color)).size)).toBe(3);
+  await chat.locator('.session-chat-composer').screenshot({path:info.outputPath('balance-footer.png')});
   await expect(bar).not.toContainText('无关账号');
   await page.screenshot({path:info.outputPath('phone-compose.png')});
   const photo = chat.getByRole('button',{name:'添加图片', exact:true});

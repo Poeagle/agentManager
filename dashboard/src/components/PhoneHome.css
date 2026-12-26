@@ -200,19 +200,6 @@
   border-inline-start: 1px solid var(--border);
   height: 20px;
 }
-.phone-account:empty {
-  display: none;
-}
-.phone-account {
-  max-width: 20%;
-  min-width: 0;
-  margin-inline: 2px;
-  text-align: end;
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 18px;
-  font-variant-numeric: tabular-nums;
-}
 .phone-daily {
   flex: 0 0 auto;
   max-width: 50%;
@@ -225,25 +212,33 @@
   white-space: nowrap;
   color: var(--text-secondary);
 }
-.workspace-root[data-handset='true'] .workspace-mobile-bar :is(.phone-account,.phone-daily) button {
+.workspace-root[data-handset='true'] .workspace-mobile-bar .phone-daily button {
   width: 100%;
   padding-inline: 0;
   align-items: flex-end;
   font: inherit;
   color: inherit;
 }
-.workspace-mobile-bar :is(.phone-account,.phone-daily) button span {
+.workspace-mobile-bar .phone-daily button span {
   display: block;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.workspace-mobile-bar .phone-daily button strong {
-  font-size: 13px;
+.workspace-mobile-bar .phone-daily button .phone-token-counts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-height: 18px;
+  line-height: 18px;
+  font-size: 12px;
   color: var(--text-primary);
 }
-.phone-daily b {
+.phone-token-counts bdi {
+  white-space: pre;
+}
+.phone-daily b, .phone-agent-usage b {
   color: color-mix(in srgb, var(--error) 80%, var(--text-primary));
   font-weight: 700;
 }
@@ -290,16 +285,43 @@
   color: var(--accent-ink);
   padding: 6px;
 }
+.phone-usage-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  column-gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.phone-usage-footer .phone-account {
+  min-width: 44px;
+  min-height: 28px;
+  padding: 0 4px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.phone-usage-footer .phone-account + .phone-agent-usage {
+  border-inline-start: 1px solid var(--border);
+  padding-inline-start: 8px;
+}
+.phone-agent-usage strong {
+  font-weight: 700;
+  color: var(--accent-ink);
+}
+.phone-agent-usage em {
+  color: color-mix(in srgb, var(--success) 77%, var(--text-primary));
+  font-style: normal;
+  font-weight: 700;
+}
 .phone-agent-usage {
   text-align: center;
   color: var(--text-secondary);
   font: 500 11px/18px var(--app-font-family);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
-  margin-top: 2px;
 }
-.workspace-root[data-handset='true'] .session-chat-composer:has(.phone-agent-usage) {
-  padding-bottom: max(3px, calc(env(safe-area-inset-bottom) - 14px));
+.workspace-root[data-handset='true'] .session-chat-composer:has(.phone-usage-footer:not(:empty)) {
+  padding-bottom: max(2px, calc(env(safe-area-inset-bottom) - 18px));
 }
 .phone-notice-host {
   flex: none;

@@ -1,3 +1,4 @@
+import {recordedCachePercent,totalInputTokens} from '../lib/session-metadata';
 import { Fragment, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type ConversationCostEstimate, type ConversationInterval, type DailyUsageGroup } from '../lib/api';
@@ -33,13 +34,22 @@ export function PhoneDailyUsage({userId}:{userId:string}) {
   const {data,isError} = useDailyUserUsage(userId);
   const [open,setOpen] = useState(false);
   const amount = amountText(data?.usage);
+  const counters=data?.usage.tokens;
+  const cache=data?.usage.reasons?.includes('counter_mismatch') ? null : recordedCachePercent(counters);
+  const input=totalInputTokens(counters);
+  const output=counters?.output_tokens;
+  const sum=tokens(total(data?.usage));
+  const hit=cache==null?'—':Math.round(cache)+'%';
   const shares = (data?.quota_by_engine?.length
     ? data.quota_by_engine.map(account=>account.estimated_quota_percent)
     : [data?.estimated_quota_percent]).filter((n): n is number => dailyQuotaText(n) != null);
   return <div className="phone-daily" role="group" aria-label="当前用户今日用量">
     <button type="button" aria-label="查看我的今日项目排名" aria-haspopup="dialog" aria-expanded={open}
       title={isError ? '今日用量读取失败' : '本人今日 Token、预估金额和预计消耗的周额度'} onClick={()=>setOpen(true)}>
-      <strong>{tokens(total(data?.usage))}</strong>
+      <strong className="phone-token-counts" aria-label={`总量 ${sum}，输入 ${tokens(input)}，缓存率 ${hit}，输出 ${tokens(output)}`}>
+        <bdi>{sum}</bdi>{input!=null && <bdi> | {tokens(input)} ({hit})</bdi>}
+        {input!=null && output!=null && <bdi> | {tokens(output)}</bdi>}
+      </strong>
       <span>{amount && amount !== '—' ? <b>{amount}</b> : '—'} | {shares.length ? shares.map((n,i)=>
         <Fragment key={i}>{i>0 && ' · '}<em style={{color:usedColor(n)}}>{dailyQuotaText(n)}</em></Fragment>) : '—'}</span>
     </button>
@@ -114,7 +124,7 @@ export function PhoneAccountButton({account,userId,isAdmin,amount,color}:{
   const [open,setOpen]=useState(false);
   const onClose=()=>setOpen(false);
   return <>
-    <button type="button" aria-label={`当前会话剩余额度或余额 ${amount}，查看今日项目排名`} style={{color}}
+    <button type="button" className="phone-account" aria-label={`当前会话剩余额度或余额 ${amount}，查看今日项目排名`} style={{color}}
       aria-haspopup="dialog" aria-expanded={open} onClick={()=>setOpen(true)}>
       <span>{amount==='暂不可用'?'—':amount}</span>
     </button>
@@ -162,6 +172,6 @@ export function PhoneAgentUsage({sessionId,userId,nativeId}:{sessionId:string;us
   const usage=isError?null:data?.report?.rows[0]?.usage;
   const empty=!isError && data?.report?.rows.length===0;
   return <div className="phone-agent-usage" aria-label="当前 agent 今日用量" role="group">
-    今日 · {empty?'0':tokens(total(usage))} Token · 预估 {empty?'0.00':amountText(usage)||'—'} · {empty?0:usage?.requests??'—'} 次
+    今日 · <strong>{empty?'0':tokens(total(usage))}</strong> Token · 预估 <b>{empty?'0.00':amountText(usage)||'—'}</b> · <em>{empty?0:usage?.requests??'—'}</em> 次
   </div>;
 }

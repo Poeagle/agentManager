@@ -1028,7 +1028,7 @@ test.describe('mobile workspace', () => {
       ...(new URL(route.request().url()).searchParams.get('group_by')==='project'&&{breakdown:{rows:[
         projectCost('研发工作台',185300000,78.29),projectCost('数据平台与服务监控',262000000,151.66),
       ]}}),
-      usage:{requests:22,complete:true,tokens:{total_tokens:447300000},costs:[{amount:229.95,unit:'USD',complete:true}]},
+      usage:{requests:22,complete:true,tokens:{total_tokens:447300000,input_tokens:421400000,cached_input_tokens:388000000,output_tokens:25900000},costs:[{amount:229.95,unit:'USD',complete:true}]},
       estimated_quota_percent:null,
       quota_by_engine:[
         {environment_id:'native',name:'测试账号',estimated_quota_percent:10.61},
@@ -1165,8 +1165,13 @@ test.describe('mobile workspace', () => {
         expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       }
       const daily = header.getByRole('group',{name:'当前用户今日用量'});
-      const remaining = header.getByText('59%',{exact:true});
+      const remaining = page.locator('.session-chat-composer:visible').getByText('59%',{exact:true});
+      await expect(header).not.toContainText('59%');
       const tokens = daily.getByText('447.3M',{exact:true});
+      const counts=daily.locator('.phone-token-counts');
+      await expect(counts).toHaveText('447.3M | 421.4M (92%) | 25.9M');
+      await expect(counts.locator('bdi').nth(1)).toBeInViewport({ratio:1});
+      if(width===390)await expect(counts.locator('bdi').last()).toBeInViewport({ratio:1});
       const amount = daily.getByText('229.95',{exact:true});
       await expect(amount).toHaveCSS('font-weight','700');
       await expect(daily.getByText('10.61%')).toBeInViewport({ratio:1});
@@ -1176,11 +1181,13 @@ test.describe('mobile workspace', () => {
       }
       await expect(header.locator('.workspace-mobile-bar')).not.toContainText(/测试账号|备用账号|今日/);
       await header.screenshot({path:info.outputPath('phone-usage-'+width+'.png')});
-      expect((await remaining.boundingBox())!.x).toBeLessThan((await amount.boundingBox())!.x);
+      const input=(await page.locator('.session-chat-composer form:visible').boundingBox())!;
+      expect((await remaining.boundingBox())!.y).toBeGreaterThanOrEqual(input.y+input.height);
+      await page.locator('.session-chat-composer:visible').screenshot({path:info.outputPath('phone-balance-'+width+'.png')});
       expect((await tokens.boundingBox())!.y).toBeLessThan((await amount.boundingBox())!.y);
       expect(await header.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
     }
-    await header.getByText('59%',{exact:true}).tap();
+    await page.locator('.session-chat-composer:visible').getByText('59%',{exact:true}).tap();
     const accountRanking=page.getByRole('dialog',{name:'当前账号今日项目排名'});
     await expect(accountRanking.getByRole('rowheader')).toHaveText(['研发工作台','项目一','数据平台与服务监控','资料整理']);
     await expect(accountRanking).toContainText('7.82%');

@@ -1,8 +1,5 @@
 import { flushSync } from 'react-dom';
-import { createContext, useSyncExternalStore, useEffect, type RefObject } from 'react';
-
-// Only the active conversation owns the account slot, including channel chats.
-export const PhoneAccountHost = createContext<HTMLDivElement | null>(null);
+import { useSyncExternalStore, useEffect, type RefObject } from 'react';
 
 export const phoneLayout =
   '(max-width: 767px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)';
