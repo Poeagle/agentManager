@@ -1500,6 +1500,10 @@ test.describe('mobile workspace', () => {
     const add=messages.getByRole('button',{name:'在 研发工作台 新建 agent'});
     await expect(add).toBeInViewport();
     await page.route('**/api/scheduled-tasks/codex-models?*',route=>route.fulfill({json:{models:[{model:'sample-high'}]}}));
+    await page.evaluate(()=>{
+      Object.defineProperty(navigator,'standalone',{configurable:true,value:true});
+      document.documentElement.setAttribute('data-theme','midnight');
+    });
     await add.tap();
     const create=page.getByRole('dialog',{name:'新建 agent · 研发工作台'});
     await expect(create).toBeVisible();
@@ -1509,14 +1513,28 @@ test.describe('mobile workspace', () => {
     await nameField.tap();
     const ime=await page.context().newCDPSession(page);
     try {
-      await ime.send('Input.imeSetComposition',{text:'ben zhou',selectionStart:8,selectionEnd:8});
+      await ime.send('Input.imeSetComposition',{text:'xiao lian',selectionStart:9,selectionEnd:9});
       await page.evaluate(()=>{
         const viewport=window.visualViewport!;
         Object.defineProperties(viewport,{height:{configurable:true,value:350},offsetTop:{configurable:true,value:59}});
         viewport.dispatchEvent(new Event('resize'));
       });
       await expect(nameField).toBeFocused();
-      await expect(nameField).toHaveValue('ben zhou');
+      await expect(nameField).toHaveValue('xiao lian');
+      // No IME commit or synthetic Chinese input: the page must offer a real choice.
+      const words=create.getByRole('group',{name:'拼音候选'});
+      const smile=words.getByRole('button',{name:'笑脸',exact:true});
+      await expect(smile).toBeInViewport({timeout:3000});
+      await expect(words.getByRole('button',{name:'小脸',exact:true})).toBeVisible();
+      const bottom=await create.getByRole('button',{name:'新建 agent',exact:true}).boundingBox();
+      expect(bottom!.y+bottom!.height).toBeLessThanOrEqual(405);
+      await page.screenshot({path:info.outputPath('name-candidates.png')});
+      await smile.tap();
+      await expect(nameField).toHaveValue('笑脸');
+      await expect(nameField).toBeFocused();
+      await expect(words).toBeHidden();
+      await nameField.fill('');
+      await ime.send('Input.imeSetComposition',{text:'ben zhou',selectionStart:8,selectionEnd:8});
       await expect.poll(async()=>{const box=(await create.boundingBox())!;return box.y+box.height;},{timeout:1500}).toBeLessThanOrEqual(409);
       await ime.send('Input.insertText',{text:'本周'});
       await ime.send('Input.imeSetComposition',{text:'ji hua',selectionStart:6,selectionEnd:6});

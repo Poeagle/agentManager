@@ -58,3 +58,20 @@
   .project-open-form[data-phone-create] :is(.project-open-mode, .project-open-environment) {margin-bottom:6px;}
   .project-open-form[data-phone-create] .project-open-footer {margin-top:6px;padding-top:6px;}
 }
+.dialog-backdrop:has(> .phone-create-dialog .phone-pinyin) {
+  padding-block:max(4px,calc(env(safe-area-inset-top) - var(--phone-top,0px))) 4px;
+}
+.phone-create-dialog:has(.phone-pinyin) {
+  > header {padding-block:4px;}
+  > header + div {padding-bottom:4px;}
+  .phone-pinyin button {min-height:38px;}
+  .project-open-form[data-phone-create] :is(.project-open-mode, .project-open-environment) {
+    margin-bottom:2px;
+    row-gap:0;
+  }
+  .project-open-form[data-phone-create] :is(select, input[type=text], textarea, .project-open-preflight) {
+    height:38px;
+    min-height:38px;
+  }
+  .project-open-form[data-phone-create] .project-open-footer {margin-top:0;padding-top:3px;border:0;}
+}

@@ -44,6 +44,7 @@ test('renders each native delta before the item completes and keeps one progress
   });
   const desktop = page.viewportSize()!;
   await page.setViewportSize({width:390, height:844});
+  await page.addInitScript(()=>Object.defineProperty(navigator,'standalone',{configurable:true,value:true}));
   await page.goto('/');
   const groups=page.getByRole('list',{name:'我的项目'});
   await groups.getByRole('button',{name:project.name,exact:true}).tap();
@@ -57,6 +58,29 @@ test('renders each native delta before the item completes and keeps one progress
   await expect(today).toContainText('6.50');
   await expect(today).toContainText('58 次');
   await page.screenshot({path:info.outputPath('agent-daily.png')});
+  const ime=await page.context().newCDPSession(page);
+  try {
+    await page.evaluate(()=>document.documentElement.setAttribute('data-theme','midnight'));
+    await editor.tap();
+    await page.keyboard.insertText('保留草稿');
+    await ime.send('Input.imeSetComposition',{text:'xiao lian',selectionStart:9,selectionEnd:9});
+    const words=chat.getByRole('group',{name:'拼音候选'});
+    const first=words.getByRole('button',{name:'小',exact:true});
+    await expect(first).toBeInViewport({timeout:3000});
+    await page.screenshot({path:info.outputPath('chat-candidates.png')});
+    await first.tap();
+    await words.getByRole('button',{name:'莲',exact:true}).tap();
+    await expect(editor).toHaveText('保留草稿小莲');
+    await expect(editor).toBeFocused();
+    expect(submitted).toHaveLength(0);
+    await editor.fill('');
+    await ime.send('Input.imeSetComposition',{text:'zai de',selectionStart:6,selectionEnd:6});
+    await words.getByRole('button',{name:'在的',exact:true}).tap();
+    await expect(editor).toHaveText('在的');
+    await editor.fill('');
+    await editor.blur();
+    await page.evaluate(()=>document.documentElement.setAttribute('data-theme','light'));
+  } finally {await ime.detach();}
   const replyTarget=chat.getByText('等待开始。',{exact:true});
   const finger=touchScreen(page);
   const rect=(await replyTarget.boundingBox())!;
