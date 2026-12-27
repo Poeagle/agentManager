@@ -230,7 +230,7 @@ describe('conversation image preview',()=>{
     }finally{preview.mockRestore();}
   });
   it('previews local image links and paths together while retaining the original links',async()=>{
-    const preview=vi.spyOn(api.files,'preview').mockResolvedValue(new Blob(['image']));
+    const preview=vi.spyOn(api.files,'preview').mockImplementation(async path=>new Blob([path]));
     const create=vi.fn().mockReturnValue('blob:test-image'),revoke=vi.fn();
     vi.stubGlobal('URL',class extends URL {static createObjectURL=create;static revokeObjectURL=revoke;});
     try{
@@ -246,6 +246,23 @@ describe('conversation image preview',()=>{
       expect(within(row).getAllByRole('button')).toHaveLength(2);expect(preview).toHaveBeenCalledTimes(2);
       fireEvent.click(await screen.findByRole('button',{name:'预览图片 dialog.png'}));expect(screen.getByRole('dialog',{name:'图片预览 · dialog.png'})).toBeVisible();
       view.unmount();expect(revoke).toHaveBeenCalledTimes(2);
+    }finally{preview.mockRestore();vi.unstubAllGlobals();}
+  });
+  it('shows a renamed copy once, retains its link and keeps different bytes of the same size',async()=>{
+    const preview=vi.spyOn(api.files,'preview').mockImplementation(async path=>new Blob([path.endsWith('other.png')?'ABC2':'ABC1']));
+    vi.stubGlobal('URL',class extends URL {static createObjectURL=vi.fn(()=>'blob:preview');static revokeObjectURL=vi.fn();});
+    try{
+      const props={messageId:'m',projectPath:'/project',projectId:'p',onNavigate:()=>{}};
+      const copy='[下载高清原图](/tmp/renamed.png)';
+      const view=render(<ConversationMarkdown {...props} streaming content={copy}/>);
+      expect(await screen.findByRole('img',{name:'renamed.png'})).toBeVisible();
+      view.rerender(<ConversationMarkdown {...props} content={copy+'\n\n![原图](/project/source.png)\n\n[另一张](/tmp/other.png)'}/>);
+      expect(await screen.findByRole('img',{name:'other.png'})).toBeVisible();
+      await waitFor(()=>expect(screen.getAllByRole('img')).toHaveLength(2));
+      expect(screen.getByRole('img',{name:'原图'})).toBeVisible();
+      expect(screen.getByRole('link',{name:'下载高清原图'})).toHaveAttribute('href','/tmp/renamed.png');
+      view.rerender(<ConversationMarkdown {...props} content={copy}/>);
+      expect(await screen.findByRole('img',{name:'renamed.png'})).toBeVisible();
     }finally{preview.mockRestore();vi.unstubAllGlobals();}
   });
   it('previews the same image once across paragraphs and keeps its links',async()=>{

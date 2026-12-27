@@ -38,11 +38,11 @@ beforeEach(()=>{
   vi.spyOn(api.agent,'checkSend').mockResolvedValue({needs_confirmation:false,matched:false,enabled:true,context_tokens:null,context_window:null,context_percent:null,idle_minutes:null,last_completed_at:null,observed_at:null,native_id:'claude-native',checked_at:new Date().toISOString(),can_compact:false,can_new:false,token:''});
 });
 
-async function renderSnapshot(agent: Pick<Session,'id'|'project_id'|'status'|'cli_type'|'claude_session_id'|'codex_session_id'>,messages:ConvMessage[],initialTurn='turn'){
+async function renderSnapshot(agent: Pick<Session,'id'|'project_id'|'status'|'cli_type'|'claude_session_id'|'codex_session_id'|'native_session_id'>,messages:ConvMessage[],initialTurn='turn'){
   const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
   vi.spyOn(api.agent,'conversation').mockResolvedValue({
     messages:[],statistics:[],has_more:false,reset:false,available:true,generation:'g',
-    native_id:agent.claude_session_id||agent.codex_session_id,session_active:true,session_status:'running',runtime:{state:'idle'},interaction:null,
+    native_id:agent.native_session_id||agent.claude_session_id||agent.codex_session_id,session_active:true,session_status:'running',runtime:{state:'idle'},interaction:null,
   } as unknown as ConversationPage);
   const view=render(<QueryClientProvider client={client}><SessionConversation session={agent as Session} active onRaw={()=>{}}/></QueryClientProvider>);
   await waitFor(()=>expect(Socket.latest?.onmessage).toBeTruthy());
@@ -51,6 +51,25 @@ async function renderSnapshot(agent: Pick<Session,'id'|'project_id'|'status'|'cl
 }
 const failedInput={id:'user',role:'user',text:'Inspect this',timestamp:'2026-11-23T16:18:45Z',turn_id:'turn'} as const;
 const failure={id:'error',role:'assistant',phase:'error',error:{will_retry:false,code:'rate_limit'},text:'API Error: 429',timestamp:'2026-11-23T16:18:46Z',turn_id:'turn'} as const;
+it.each(['claude','codex','opencode','deepseek'] as const)('keeps one local image per %s turn across renamed copies',async agent=>{
+  const descriptor=sessionAgent({agent_id:agent});
+  const current={...session,cli_type:agent,claude_session_id:null,native_session_id:'native',
+    agent:{...descriptor,sessionHost:'managed' as const,capabilities:{...descriptor.capabilities,history:true,stream:true}}};
+  const preview=vi.spyOn(api.files,'preview').mockResolvedValue(new Blob(['same bytes']));
+  const create=vi.spyOn(URL,'createObjectURL').mockReturnValue('blob:picture');
+  const revoke=vi.spyOn(URL,'revokeObjectURL').mockImplementation(()=>{});
+  try{
+    const answer={role:'assistant',phase:'final',timestamp:'2026-11-23T16:18:46Z',text:'![原图](/project/picture.png)\n\n![副本](/project/renamed.png)'} as const;
+    const view=await renderSnapshot(current,[failedInput,{...answer,id:'first',turn_id:'turn'},
+      {...failedInput,id:'user2',turn_id:'next',timestamp:'2026-11-23T16:18:47Z'},
+      {...answer,id:'second',turn_id:'next',timestamp:'2026-11-23T16:18:48Z'}],'next');
+    await waitFor(()=>expect(view.container.querySelectorAll('.conversation-inline-image img[src]')).toHaveLength(2));
+    await waitFor(()=>expect(view.container.querySelectorAll('.conversation-inline-image')).toHaveLength(2));
+    for(const id of ['first','second'])expect(view.container.querySelectorAll(`[data-chat-message-id="${id}"] .conversation-inline-image`)).toHaveLength(1);
+    view.unmount();
+    expect(revoke).toHaveBeenCalledTimes(2);
+  }finally{preview.mockRestore();create.mockRestore();revoke.mockRestore();}
+});
 it.each(['claude','codex'] as const)('shows only the active retry for %s and clears stale details on recovery',async agent=>{
   const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
   render(<QueryClientProvider client={client}><SessionConversation session={{...session,native_session_id:'claude-native',agent:sessionAgent({cli_type:agent})}} active onRaw={()=>{}}/></QueryClientProvider>);

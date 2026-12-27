@@ -1,4 +1,5 @@
 import type {Element, Root, RootContent} from 'hast';
+import {ConversationImageCopies} from '../lib/conversation-image-copies';
 import {conversationFilePaths} from '../lib/conversation-file-paths';
 export {copyConversationText} from '../lib/conversation-clipboard';
 import {ConversationImagePreviewRoot,useConversationImagePreview,useConversationFilePreview,useConversationLocalFiles,useConversationPreviewActive} from './ConversationImagePreview';
@@ -12,10 +13,11 @@ import {ConversationMarkdownBlocks} from '../lib/conversation-markdown-blocks';
 import {getConversationPathInfo} from '../lib/file-preview';
 
 export const ConversationArtifactDirectory=createContext<string|undefined>(undefined);
+export const ConversationImageScope=createContext<ConversationImageCopies|null>(null);
 const InsideLink=createContext(false);
 const SourceOffset=createContext(0);
 const Trailing=createContext<{content:ReactNode;end:number;kind?:string}|null>(null);
-const ImagePaths=createContext<{root?:string;projectId:string|null;generatedImages?:ReadonlyMap<string,string>}>({projectId:null});
+const ImagePaths=createContext<{turnId?:string;root?:string;projectId:string|null;generatedImages?:ReadonlyMap<string,string>}>({projectId:null});
 const MarkdownSegment=memo(function MarkdownSegment({source,offset,components,footer,kind}:{source:string;offset:number;components:Components;footer?:ReactNode;kind?:string}) {
   const {root,generatedImages}=useContext(ImagePaths);
   const imagePreviews=useMemo(()=>planImagePreviews(root,generatedImages),[root,generatedImages]);
@@ -227,8 +229,12 @@ function externalImageUrl(src: string) {
   catch { return false; }
 }
 
-export function MarkdownImage({src,alt,root,projectId,projectScoped=false,optional=false}:{src?:string;alt?:string;root?:string;projectId:string|null;projectScoped?:boolean;optional?:boolean}) {
+export function MarkdownImage({src,alt,root,projectId,projectScoped=false,optional=false,turnId}:{turnId?:string;src?:string;alt?:string;root?:string;projectId:string|null;projectScoped?:boolean;optional?:boolean}) {
   const openPreview=useConversationImagePreview();
+  const copies=useContext(ConversationImageScope);
+  const paths=useContext(ImagePaths);
+  const turn=turnId??paths.turnId;
+  const [hidden,setHidden]=useState(false);
   const allowLocalFiles=useConversationLocalFiles();
   const local=allowLocalFiles?conversationFileLink(src,root):null;
   const scope=projectScoped||local&&root&&isWithinExplorerRoot(local,root)?projectId:null;
@@ -237,7 +243,7 @@ export function MarkdownImage({src,alt,root,projectId,projectScoped=false,option
   const [preview,setPreview]=useState<{local:string;alternate?:string;path:string;url:string}|null>(null);
   const [error,setError]=useState(false);
   useEffect(()=>{
-    setError(false);if(!local)return;const controller=new AbortController();let objectUrl:string|undefined;
+    setError(false);setHidden(false);if(!local)return;const controller=new AbortController();let objectUrl:string|undefined;
     const {signal}=controller;
     async function loadImage(path:string){
       if(alternate){
@@ -248,23 +254,31 @@ export function MarkdownImage({src,alt,root,projectId,projectScoped=false,option
       }
       const blob=await api.files.preview(path,signal,scope??undefined);
       if(signal.aborted)return;
-      objectUrl=URL.createObjectURL(blob);
-      setPreview({local:local!,alternate,path,url:objectUrl});
+      const show=(visible:boolean)=>{
+        setHidden(!visible);
+        if(!visible||objectUrl)return;
+        objectUrl=URL.createObjectURL(blob);
+        setPreview({local:local!,alternate,path,url:objectUrl});
+      };
+      if(copies&&turn)copies.add(turn,blob,{priority:projectScoped?2:optional?0:1,show},signal);
+      else show(true);
     }
     void loadImage(local).catch(()=>{if(!signal.aborted)setError(true);});
     return ()=>{controller.abort();if(objectUrl)URL.revokeObjectURL(objectUrl);};
-  },[local,scope,alternate]);
+  },[local,scope,alternate,copies,turn,projectScoped,optional]);
   const current=preview?.local===local&&preview?.alternate===alternate?preview:null;
   const url=local?current?.url:src && /^https?:\/\//i.test(src) && (allowLocalFiles || externalImageUrl(src))?src:undefined;
-  if(optional&&(!url||error))return null;
+  if(hidden||optional&&(!url||error))return null;
   if(!allowLocalFiles&&!url)return <span>{alt}</span>;
   return error?<span className="conversation-image-error">图片加载失败{alt?`：${alt}`:''}</span>:<button type="button" className="conversation-inline-image" data-chat-artifact={current?.path??url} data-chat-artifact-name={alt||'图片'} aria-label={`预览图片 ${alt||'图片'}`} disabled={!url} onClick={event=>{event.preventDefault();event.stopPropagation();if(url)openPreview?.({src:url,name:alt||'图片'},event.currentTarget);}}><img src={url} alt={alt||'图片'} loading="lazy" referrerPolicy={allowLocalFiles?undefined:"no-referrer"} onError={()=>setError(true)}/></button>;
 }
 
-export const ConversationMarkdown=memo(function ConversationMarkdown({content,messageId,streaming=false,projectPath,projectId,onOpenFile,onNavigate,footer,generatedImages}:{
-  content:string;messageId:string;streaming?:boolean;projectPath?:string;projectId:string|null;onOpenFile?:(path:string)=>void;onNavigate:()=>void;footer?:ReactNode;generatedImages?:ReadonlyMap<string,string>;
+export const ConversationMarkdown=memo(function ConversationMarkdown({content,messageId,streaming=false,projectPath,projectId,onOpenFile,onNavigate,footer,generatedImages,turnId}:{
+  turnId?:string;content:string;messageId:string;streaming?:boolean;projectPath?:string;projectId:string|null;onOpenFile?:(path:string)=>void;onNavigate:()=>void;footer?:ReactNode;generatedImages?:ReadonlyMap<string,string>;
 }) {
   const allowLocalFiles=useConversationLocalFiles();
+  const inherited=useContext(ConversationImageScope);
+  const copies=useMemo(()=>turnId&&inherited?inherited:new ConversationImageCopies(),[inherited,turnId]);
   const rawDocument=isRawDocument(content);
   const blockReader=useRef<ConversationMarkdownBlocks|null>(null);
   // Complete history needs just one Markdown parse. Preserve the block tree
@@ -324,7 +338,7 @@ export const ConversationMarkdown=memo(function ConversationMarkdown({content,me
         <MarkdownImage src={typeof src==='string'?src:undefined} alt={alt} root={projectPath} projectId={projectId}/>,
     };
   },[messageId,projectPath,projectId,onOpenFile,onNavigate,generatedImages,allowLocalFiles]);
-  const imagePaths=useMemo(()=>({root:projectPath,projectId,generatedImages}),[projectPath,projectId,generatedImages]);
+  const imagePaths=useMemo(()=>({turnId:turnId??messageId,root:projectPath,projectId,generatedImages}),[turnId,messageId,projectPath,projectId,generatedImages]);
   const inline=trailingKinds.has(blocks.at(-1)?.kind||'');
-  return <ConversationImagePreviewRoot><Streaming.Provider value={streaming}><ImagePaths.Provider value={imagePaths}><div className="markdown-preview conversation-markdown">{rawDocument?<CodeBlock source={content} language=""/>:blocks.map((block,index)=><MarkdownSegment key={block.key} source={block.source} offset={block.offset} components={components} kind={block.kind} footer={inline&&index===blocks.length-1?footer:undefined}/>)}{(rawDocument||!inline)&&footer&&<div className="conversation-footer-fallback">{footer}</div>}</div></ImagePaths.Provider></Streaming.Provider></ConversationImagePreviewRoot>;
+  return <ConversationImagePreviewRoot><ConversationImageScope.Provider value={copies}><Streaming.Provider value={streaming}><ImagePaths.Provider value={imagePaths}><div className="markdown-preview conversation-markdown">{rawDocument?<CodeBlock source={content} language=""/>:blocks.map((block,index)=><MarkdownSegment key={block.key} source={block.source} offset={block.offset} components={components} kind={block.kind} footer={inline&&index===blocks.length-1?footer:undefined}/>)}{(rawDocument||!inline)&&footer&&<div className="conversation-footer-fallback">{footer}</div>}</div></ImagePaths.Provider></Streaming.Provider></ConversationImageScope.Provider></ConversationImagePreviewRoot>;
 });
