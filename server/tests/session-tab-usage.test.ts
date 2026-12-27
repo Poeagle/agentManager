@@ -194,6 +194,7 @@ it.each(['codex','claude'])('reads %s interval details throughout the same tab l
   await app.register(agentRoutes,{prefix:'/api'});
   const headers={cookie:`agentmanager_session=${createSession(owner)}`};
   const url='/api/sessions/work/conversation/usage-intervals';
+  const stop=(await import('../src/services/usage-queries.js')).startUsageQueries();
   try {
     const read=async(query:Record<string,string>={})=>{
       const response=await app.inject({url:url+'?'+new URLSearchParams({scope:'tab',...query}),headers});
@@ -257,8 +258,8 @@ it.each(['codex','claude'])('reads %s interval details throughout the same tab l
     const unapproved={cookie:`agentmanager_session=${createSession(stranger)}`};
     expect((await app.inject({url:url+'?scope=tab',headers:unapproved})).statusCode).toBe(404);
     expect((await app.inject({url:reportUrl,query:{query:'{"view":"models"}'},headers:unapproved})).statusCode).toBe(404);
-  } finally {await app.close();}
-});
+  } finally {await stop();await app.close();}
+},15000);
 
 it('groups requests in the selected timezone and totals each currency without mixing units',()=>{
   const work=tab('periods','native-periods');
@@ -321,12 +322,18 @@ it.each(['claude','codex'])('uses exact clean model totals and falls back on cor
   try {
     expect(report()).toEqual(exact);
     expect(report({from:'2026-12-03',to:'2026-12-03'})).toEqual(exact);
+    for (const view of ['day','week','month','total','model','speed']) {
+      expect(report({view,timezone:'America/New_York'})[0].usage).toEqual(exact[0].usage);
+    }
+    expect(report({view:'model',group:['large','fast'],timezone:'America/New_York'})[0].label).toBe('2026-12-02');
     expect(report({from:'2026-12-03',timezone:'America/New_York'})).toEqual([]);
     expect(report({to:'2026-12-02',timezone:'America/New_York'})).toEqual(exact);
     expect(report()[0].usage).toMatchObject({requests:80,tool_calls:160,tool_rounds:80,tokens:{total_tokens:8000},cost:{amount:320}});
   } finally {registerStatisticsCodec(db);}
   add('boundary','2026-12-03T18:00:00Z');
   expect(report({from:'2026-12-03',timezone:'America/New_York'})[0].usage?.requests).toBe(1);
+  expect(report({view:'day',timezone:'America/New_York'}).map(row=>[row.label,row.usage?.requests]))
+    .toEqual([['2026-12-03',1],['2026-12-02',80]]);
   expect(report({to:'2026-12-02',timezone:'America/New_York'})[0].usage?.requests).toBe(80);
   db.prepare("DELETE FROM statistics_receipts WHERE source=? AND request_id='boundary'").run(source);
   db.prepare("DELETE FROM statistics_receipts WHERE source=? AND request_id='0'").run(source);
@@ -335,3 +342,94 @@ it.each(['claude','codex'])('uses exact clean model totals and falls back on cor
   expect(report()[0].usage?.requests).toBe(80);
   expect(report({from:'2026-12-01'})[0].usage?.requests).toBe(79);
 });
+
+it.each(['claude','codex'])('keeps %s report decoding off the server connection and enforces session access',async agent=>{
+  const work=tab('worker','report-source',null,'own',agent);
+  const source=receipt('report-source',0,0,'USD',agent);
+  const db=getDb();
+  db.prepare("INSERT INTO session_statistics_requests VALUES(?,?,'generation',0,NULL,1,?)").run(source,'current',
+    JSON.stringify({id:'current',at:null,dimensions:{model:'short'},tokens:{input_tokens:90,cached_input_tokens:10,output_tokens:10,total_tokens:100}}));
+  const app=Fastify();
+  await app.register(websocket);
+  app.addHook('onRequest',authHook);
+  await app.register(agentRoutes,{prefix:'/api'});
+  const service=await import('../src/services/usage-queries.js');
+  const stop=service.startUsageQueries();
+  const url='/api/sessions/worker/conversation/usage-report';
+  const read=(user:string)=>app.inject({url,query:{query:'{"view":"models"}'},headers:{cookie:'agentmanager_session='+createSession(user)}});
+  try{
+    const expected=readTabUsageReport(sessionAgentContext(work),tabUsageReportQuery.parse({view:'models'}));
+    expect(expected?.rows[0].usage?.tokens?.total_tokens).toBe(100);
+    db.function('decode_receipt',{varargs:true},()=>{throw Error('server decoded report');});
+    const reply=await read(owner);
+    expect(reply.statusCode,reply.body).toBe(200);
+    expect(reply.json().report).toEqual(expected);
+    expect(reply.headers['cache-control']).toBe('private, no-store');
+    const denied=await read(createUser({username:'denied',password:'password1'}).id);
+    expect(denied.statusCode).toBeGreaterThanOrEqual(403);
+    expect(denied.json()).not.toHaveProperty('report');
+    const query=service.queryUsageReport;
+    const spy=vi.spyOn(service,'queryUsageReport');
+    try {
+      spy.mockRejectedValueOnce(Object.assign(Error('reader offline'),{statusCode:503}));
+      expect((await read(owner)).statusCode).toBe(503);
+      spy.mockImplementationOnce(async(...args)=>{
+        const value=await query(...args);
+        db.prepare('UPDATE sessions SET native_session_id=? WHERE id=?').run('replacement',work.id);
+        return value;
+      });
+      const stale=await read(owner);
+      expect(stale.statusCode).toBe(404);
+      expect(stale.json()).not.toHaveProperty('report');
+    } finally {spy.mockRestore();}
+  }finally{registerStatisticsCodec(db);await stop();await app.close();}
+},15000);
+
+it('decodes an unaggregated receipt once and never decodes a filtered-out request',()=>{
+  const work=tab('details','details-source');
+  const source=receipt('details-source',0,0);
+  const db=getDb();
+  const insert=db.prepare("INSERT INTO session_statistics_requests VALUES(?,?,'generation',0,NULL,1,?)");
+  for(const [i,day] of ['01','02','03'].entries()){
+    insert.run(source,String(i),JSON.stringify({id:String(i),at:'2026-12-'+day+'T12:00:00Z',dimensions:{model:'one'}}));
+  }
+  const ids:string[]=[];
+  db.function('decode_receipt',{varargs:true},(...args:unknown[])=>{
+    ids.push(String(args[1]));
+    return JSON.stringify({dimensions:{model:'one'}});
+  });
+  try {
+    const result=readTabUsageReport(sessionAgentContext(work),tabUsageReportQuery.parse({
+      view:'models',from:'2026-12-02',to:'2026-12-02',timezone:'Asia/Taipei',
+    }));
+    expect(result?.rows[0].usage?.requests).toBe(1);
+    expect(ids).toEqual(['1']);
+  } finally {registerStatisticsCodec(db);}
+});
+
+it('invalidates repeated heavy reports on every writer commit and isolates query dimensions',async()=>{
+  const work=tab('long','legacy');
+  const source=receipt('legacy',0,0);
+  const db=getDb();
+  const insert=db.prepare("INSERT INTO session_statistics_requests VALUES(?,?,'generation',0,NULL,1,?)");
+  db.transaction(()=>{
+    for(let i=0;i<2000;i++)insert.run(source,String(i),JSON.stringify({
+      id:String(i),at:null,dimensions:{model:i%2?'first':'second',speed:'fast'},
+      tokens:{input_tokens:20,cached_input_tokens:10,output_tokens:10,total_tokens:30},
+    }));
+  })();
+  const {startUsageQueries,queryUsageReport}=await import('../src/services/usage-queries.js');
+  const stop=startUsageQueries();
+  const params=tabUsageReportQuery.parse({view:'models'});
+  const read=()=>queryUsageReport(work,params);
+  try{
+    const first=await read();
+    expect(first?.rows.map(r=>r.usage?.requests)).toEqual([1000,1000]);
+    expect(await read()).toEqual(first);
+    expect((await queryUsageReport(work,{...params,from:'2026-01-01'}))?.rows).toEqual([]);
+    expect((await queryUsageReport(tab('empty','other-source'),params))?.rows).toEqual([]);
+    await read();
+    db.prepare('DELETE FROM statistics_receipts WHERE source=? AND request_id=?').run(source,'0');
+    expect((await read())?.rows.map(r=>r.usage?.requests)).toEqual([1000,999]);
+  }finally{await stop();}
+},15000);

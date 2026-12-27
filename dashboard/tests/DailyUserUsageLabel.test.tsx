@@ -203,11 +203,19 @@ it('does not carry daily amounts into a different agent or turn an unavailable r
  const show=(id:string)=><QueryClientProvider client={client}><PhoneAgentUsage userId="fixture" sessionId={id} nativeId="n"/></QueryClientProvider>;
  const view=render(show('one'));
  try {
-   await waitFor(()=>expect(screen.getByRole('group')).toHaveTextContent(/224K Token · 预估 10.00/));
+   const check=async(calls:number,tokens:string,amount:string,requests:string)=>waitFor(()=>{
+     expect(read).toHaveBeenCalledTimes(calls);
+     expect(client.isFetching()).toBe(0);
+     const group=screen.getByRole('group',{name:'当前 agent 今日用量'});
+     expect(within(group).getByTitle('Token 用量').textContent).toBe(tokens);
+     expect(within(group).getByTitle('预估金额').textContent).toBe(amount);
+     expect(group).toHaveTextContent(requests+' 次');
+   });
+   await check(1,'224K','10.00','1');
    view.rerender(show('two'));
-   await waitFor(()=>expect(screen.getByRole('group')).toHaveTextContent(/— Token · 预估 —/));
+   await check(2,'—','—','—');
    expect(screen.queryByText(/224K/)).toBeNull();
    view.rerender(show('three'));
-   await waitFor(()=>expect(screen.getByRole('group')).toHaveTextContent(/0 Token · 预估 0.00 · 0 次/));
+   await check(3,'0','0.00','0');
  }finally{view.unmount();client.clear();read.mockRestore();}
 });

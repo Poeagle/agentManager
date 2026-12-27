@@ -644,6 +644,8 @@ export interface AgentFileHistoryPort {
     turnId?: string;
     signature: string;
   } | null;
+  /** Optional ASCII type literals for the conservative history byte filter. */
+  candidateTypes?: readonly string[];
   relevant(line: string): boolean;
   turns(
     entries: Iterable<unknown>,

@@ -1,3 +1,6 @@
+import {agentContext} from './agents/index.js';
+import {readTabUsageReport} from './session-statistics.js';
+import type {TabUsageReportQuery,UsageReportPage} from './session-usage-report.js';
 import {createServiceReader} from './service-reader.js';
 import { dailyAccess, localDayBounds, readDailyUserUsage, type DailyOptions, type DailySnapshot } from './user-daily-usage.js';
 import { dailyQuotaSnapshot, type DailyQuotaSnapshot } from './agents/codex/usage-reports.js';
@@ -6,8 +9,10 @@ import { sessionReadBinding } from './session-identity.js';
 
 type Tab = Parameters<typeof readTabUsage>[0];
 type Query = {kind:'daily';owner:string;timezone:string;options:DailyOptions;quota:DailyQuotaSnapshot}
+  | {kind:'report';tab:Tab;params:TabUsageReportQuery}
   | {kind:'tab';tab:Tab};
-type Result = {kind:'daily';data:DailySnapshot;access:string|null} | {kind:'tab';data:ReturnType<typeof readTabUsage>};
+type Result = {kind:'report';data:UsageReportPage|null}
+  | {kind:'daily';data:DailySnapshot;access:string|null} | {kind:'tab';data:ReturnType<typeof readTabUsage>};
 export type UsageRequest = {id:number;query:Query};
 export type UsageReply = {id:number;result?:Result};
 const unavailable=()=>Object.assign(new Error('Usage query temporarily unavailable'),{statusCode:503});
@@ -41,11 +46,25 @@ export async function queryDailyUsage(owner:string,timezone:string,options:Daily
 
 export async function queryTabUsage(session:Tab):Promise<ReturnType<typeof readTabUsage>>{
   if(!readers)return readTabUsage(session);
-  const {id,project_id,created_by_user_id,agent_id,cli_type,agent_environment_id,
-    native_session_id,codex_session_id,claude_session_id}=session;
-  const tab={id,project_id,created_by_user_id,agent_id,cli_type,agent_environment_id,
-    native_session_id,codex_session_id,claude_session_id};
+  const tab=tabBinding(session);
   const result=await readers.tab.run(sessionReadBinding(tab),{kind:'tab',tab});
   if(result.kind!=='tab')throw unavailable();
+  return result.data;
+}
+
+function tabBinding(session:Tab){
+  const {id,project_id,created_by_user_id,agent_id,cli_type,agent_environment_id,
+    native_session_id,codex_session_id,claude_session_id}=session;
+  return {id,project_id,created_by_user_id,agent_id,cli_type,agent_environment_id,
+    native_session_id,codex_session_id,claude_session_id};
+}
+
+// Reports share the heavy read-only connection, leaving small tab counters independent.
+export async function queryUsageReport(session:Tab,params:TabUsageReportQuery){
+  if(!readers)return readTabUsageReport(agentContext(session),params);
+  const tab=tabBinding(session);
+  const key=JSON.stringify(['report',sessionReadBinding(tab),params]);
+  const result=await readers.daily.run(key,{kind:'report',tab,params});
+  if(result.kind!=='report')throw unavailable();
   return result.data;
 }

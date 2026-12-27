@@ -166,7 +166,13 @@ test('progress badges and folding keep metadata separate from the message conten
   await page.setViewportSize({width:390,height:844});await checkRows();
   await expect.poll(()=>reply.evaluate(node=>node.scrollWidth-node.clientWidth)).toBe(0);
   await expect.poll(()=>chat.locator('.session-chat-scroll').evaluate(node=>node.scrollWidth-node.clientWidth)).toBe(0);
-  await expect(header.locator('.session-pane-switch button').first()).toHaveCSS('font-size','11px');
+  const mobileTools = header.getByRole('button', { name: '工作区工具' });
+  await mobileTools.click();
+  const mode = header.getByRole('button', { name: '对话', exact: true });
+  await expect(mode).toHaveCSS('font-size','14px');
+  await expect(mode).toBeVisible();
+  await mobileTools.click();
+  await expect(mobileTools).toHaveAttribute('aria-expanded','false');
   await expect(page.getByRole('button', { name: 'Refresh session status' })).toBeInViewport({ratio: 1});
   await expect(page.getByRole('button', { name: 'Details', exact: true })).toBeInViewport({ratio: 1});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await page.screenshot({path:info.outputPath('progress-cards-mobile.png')});

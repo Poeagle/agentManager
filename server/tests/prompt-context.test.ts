@@ -184,3 +184,55 @@ it.each(['codex','claude'])('reads %s public history off thread, never reusing a
     rmSync(root,{recursive:true,force:true});
   }
 },15000);
+
+it.each(['claude','codex'])('skips decoding large unrelated records before the %s adapter',async kind=>{
+  const dir=mkdtempSync(join(tmpdir(),'history-candidates-'));
+  const file=join(dir,'history.jsonl');
+  const {getAgent}=await import('../src/services/agents/index.js');
+  const filter=vi.spyOn(getAgent(kind).history.file!,'relevant');
+  const records=kind==='codex' ? [
+    {type:'event_msg',payload:{type:'user_message',message:'查询🙂'}},
+    {type:'event_msg',payload:{type:'task_complete',last_agent_message:'结果'}},
+  ] : [
+    {type:'user',message:{role:'user',content:'查询🙂'}},
+    {type:'assistant',message:{role:'assistant',stop_reason:'end_turn',content:'结果'}},
+  ];
+  try{
+    writeFileSync(file,[JSON.stringify(records[0],null,0),
+      JSON.stringify({type:'response_item',payload:{type:'tool_output',output:'无关'.repeat(300000)}}),
+      JSON.stringify(records[1]).replaceAll('"type":','"type" \t: '),
+    ].join('\r\n'));
+    const result=await loadPromptContextFromFile(file,kind,1);
+    expect(result).toEqual([{user:'查询🙂',assistant:'结果'}]);
+    expect(filter.mock.calls.some(([line])=>line.length>100000)).toBe(false);
+  }finally{
+    filter.mockRestore();
+    rmSync(dir,{recursive:true,force:true});
+  }
+});
+
+it('wipes shared memory and keeps concurrent files and decoding policies independent',async()=>{
+  const root=mkdtempSync(join(tmpdir(),'history-requests-'));
+  const {decodeHistoryTail}=await import('../src/services/prompt-context.js');
+  const scratch=Buffer.alloc(4096);
+  const stop=startHistoryReads();
+  try{
+    const files=Array.from({length:16},(_,i)=>{
+      const file=join(root,String(i)+'.jsonl');
+      writeFileSync(file,[{type:'user_message',message:'user'+i},{type:'task_complete',last_agent_message:'answer'+i}]
+        .map(payload=>JSON.stringify({type:'event_msg',payload})).join('\n'));
+      return file;
+    });
+    await decodeHistoryTail({kind:'codex',filePath:files[0]},undefined,scratch);
+    expect(scratch.every(v=>!v)).toBe(true);
+    await expect(decodeHistoryTail({kind:'codex',filePath:files[1]},()=>{throw Error('test');},scratch)).rejects.toThrow('test');
+    expect(scratch.every(v=>!v)).toBe(true);
+    await Promise.all(files.map(async (path,i)=>{
+      const [messages,turns]=await Promise.all([
+        loadAgentMessagesFromFile(path,'codex'),loadPromptContextFromFile(path,'codex',1),
+      ]);
+      expect(messages.map(m=>m.text)).toEqual(['user'+i,'answer'+i]);
+      expect(turns).toEqual([{user:'user'+i,assistant:'answer'+i}]);
+    }));
+  }finally{await stop();rmSync(root,{recursive:true,force:true});}
+},15000);

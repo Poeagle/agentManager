@@ -204,9 +204,9 @@ const paths = {
 // Seek only the changed or ineligible source-days plus undated receipts.
 // With date filters a UTC bucket can span two local dates. Split those
 // buckets back into individual requests before filtering by local date.
-const modelReceipts = `buckets_by_day AS MATERIALIZED (
+const groupedReceipts = `buckets_by_day AS MATERIALIZED (
   SELECT d.*,CASE WHEN priced IN (0,requests) AND ${completeDailyEvidence}
-    AND ((@from IS NULL AND @to IS NULL) OR
+    AND ((@period='models' AND @from IS NULL AND @to IS NULL) OR
       tab_usage_period(first_ms,'day')=tab_usage_period(last_ms,'day'))
     THEN 1 ELSE 0 END usable
   FROM tab_sources s CROSS JOIN statistics_daily d ON d.source=s.source
@@ -267,7 +267,9 @@ export function readTabRequestUsageReport(db: Database.Database, scope: TabUsage
   const at = !flat && ['period','day'].includes(dimension) && query.view!=='total' ? `NULLIF(${dimension},'')` : 'NULL';
   const expandable = !flat && depth+1<path.length;
   const group = `json_array(${[...Array.from({length:depth},(_,i)=>'@level'+i),groupedColumns].join(',')})`;
-  const source = flat ? modelReceipts : detailedReceipts;
+  // A local-day bucket can feed any coarser dimension. Hourly views
+  // still need individual receipt times (including repeated DST hours).
+  const source = query.view==='hour' ? detailedReceipts : groupedReceipts;
   const sql = `${tabUsageSourcesSql}, ${source}, receipts AS (
     SELECT fact,tool_calls,at,requests,tool_rounds,
       COALESCE(json_extract(fact,'$.dimensions.model'),'') AS model,

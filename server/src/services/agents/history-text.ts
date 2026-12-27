@@ -53,3 +53,10 @@ export function textCollector(messageLimit: number, includeEnvironmentContext = 
     };
     return { messages, append };
 }
+
+/** Keep the byte filter and the authoritative text predicate in sync. */
+export function historyTypes(...types:string[]) {
+    if (!types.length || types.some(type=>!/^[a-zA-Z0-9_-]{1,64}$/.test(type))) throw Error('Invalid history type');
+    const pattern=new RegExp('"type"\\s*:\\s*"(?:'+types.join('|')+')"');
+    return {candidateTypes:Object.freeze(types),relevant:(line:string)=>pattern.test(line)};
+}

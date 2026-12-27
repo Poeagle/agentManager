@@ -1,3 +1,4 @@
+import {scanBytes,type HistoryScanner} from './history-scan.js';
 import {createServiceReader} from './service-reader.js';
 import {getDb} from '../db/index.js';
 import {clipped} from './agents/history-text.js';
@@ -98,12 +99,13 @@ export function limitPromptContext(turns: PromptContextTurn[], rounds: number): 
 export {extractClaudePromptContext} from './agents/claude/prompt-context.js';
 export {extractCodexPromptContext} from './agents/codex/prompt-context.js';
 
-async function relevantTailEntries(filePath: string, kind: CliType, maxBytes: number): Promise<{ entries: unknown[]; reachedStart: boolean }> {
+async function relevantTailEntries(filePath: string, kind: CliType, maxBytes: number, scan:HistoryScanner, scratch?:Buffer): Promise<{ entries: unknown[]; reachedStart: boolean }> {
   const entries: unknown[] = [];
   const size = (await stat(filePath)).size;
   const length = Math.min(size, maxBytes);
   const offset = size - length;
-  const buffer = Buffer.allocUnsafe(length);
+  const reusable=scratch && length<=scratch.length ? scratch.subarray(0,length) : undefined;
+  const buffer=reusable ?? Buffer.allocUnsafe(length);
   const file = await open(filePath, 'r');
   try {
     let used=0;
@@ -112,16 +114,20 @@ async function relevantTailEntries(filePath: string, kind: CliType, maxBytes: nu
       if(!bytesRead)break;
       used+=bytesRead;
     }
-    const lines = buffer.toString('utf8',0,used).split('\n');
-    // The first line begins before this tail window and may be a multi-megabyte
-    // tool result. Discard it instead of attempting to parse a partial record.
-    if (offset > 0) lines.shift();
-    for (const line of lines) {
-      const relevant=getAgent(kind).history.file!.relevant(line);
-      if (!relevant) continue;
+    const codec=getAgent(kind).history.file!;
+    const parse=(line:string)=>{
+      if (!codec.relevant(line)) return;
       try { entries.push(JSON.parse(line)); } catch { /* partial line while CLI is writing */ }
+    };
+    if (codec.candidateTypes) {
+      scan(buffer.subarray(0,used),offset>0,codec.candidateTypes,(start,end)=>parse(buffer.toString('utf8',start,end)));
+    } else {
+      const lines=buffer.toString('utf8',0,used).split('\n');
+      if (offset>0) lines.shift();
+      for(const line of lines) parse(line);
     }
   } finally {
+    reusable?.fill(0);
     await file.close();
   }
   return { entries, reachedStart: offset === 0 };
@@ -164,9 +170,9 @@ export async function loadAgentMessagesFromFile(filePath:string,kind:CliType):Pr
   return 'messages' in result?result.messages:[];
 }
 
-export async function decodeHistoryTail({filePath,kind,rounds}:HistoryQuery):Promise<HistoryResult> {
+export async function decodeHistoryTail({filePath,kind,rounds}:HistoryQuery,scan:HistoryScanner=scanBytes,scratch?:Buffer):Promise<HistoryResult> {
   for(const budget of CONTEXT_TAIL_BUDGETS){
-    const {entries,reachedStart}=await relevantTailEntries(filePath,kind,budget);
+    const {entries,reachedStart}=await relevantTailEntries(filePath,kind,budget,scan,scratch);
     const done=reachedStart||budget===CONTEXT_TAIL_BUDGETS.at(-1);
     if(rounds!==undefined){
       const turns=getAgent(kind).history.file!.turns(entries,rounds);

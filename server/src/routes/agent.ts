@@ -58,11 +58,11 @@ import {readActivityCommand,type ConversationActivity} from '../services/convers
 import {ConversationProjection} from '../services/conversation-projection.js';
 
 import {notificationInputBoundary,settleNotificationsForInput} from '../services/notifications.js';
-import {beginSessionAction, readSessionMetadataDetails, readSessionUsageIntervals, readTabUsageIntervals, readTabUsageReport, updateSessionFacts, type TabUsagePageQuery} from '../services/session-statistics.js';
+import {beginSessionAction, readSessionMetadataDetails, readSessionUsageIntervals, readTabUsageIntervals, updateSessionFacts, type TabUsagePageQuery} from '../services/session-statistics.js';
 import { tabUsageReportQuery } from '../services/session-usage-report.js';
 import {previousTabConversations} from '../services/tab-conversation-memory.js';
 import {sessionRecordArchiveState} from '../services/session-record-deletion.js';
-import {queryTabUsage} from '../services/usage-queries.js';
+import {queryTabUsage,queryUsageReport} from '../services/usage-queries.js';
 
 
 function presentConversationMessages(id:string,nativeId:string|null,messages:ConversationMessage[]) {
@@ -152,7 +152,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'6.2.2',
+    version:'6.2.3',
     updatedAt:'2026-12-27',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -398,11 +398,11 @@ export function getAgentApiContract() {
       {
         category: 'Sessions', method: 'GET', path: '/api/sessions/:id/conversation/usage-report', resource: 'conversation', operations: ['usage_report'],
         keywords: ['agent 累计按模型用量', '多维度用量统计', '逐区间排序筛选', 'agent lifetime usage report'],
-        description: 'Analyze stored usage across the current and retained conversations of one accessible agent. Group native request receipts by local period, model or speed. The models view returns flat lifetime model and speed totals. Interval view sorts and filters Final or open rows across bindings and retains the Final, Progress and Item hierarchy. Copied request receipts marked inherited are excluded from request aggregates.',
+        description: 'Analyze stored usage across the current and retained conversations of one accessible agent. Access is checked again before returning. A 503 indicates temporary unavailability. Group native request receipts by local period, model or speed. The models view returns flat lifetime model and speed totals. Interval view sorts and filters Final or open rows across bindings and retains the Final, Progress and Item hierarchy. Copied request receipts marked inherited are excluded from request aggregates.',
         request: { query: {type:'JSON-encoded query parameter',required:true,description:
           'view: interval, hour, day, week, month, total, model, speed, or models. Optional timezone (IANA, default UTC), inclusive from/to (YYYY-MM-DD), sort {key,direction:asc|desc}, filters {column:{text?,min?,max?,missing?}}, and offset from next_offset. Columns: label, detail, input, cached, uncached, hit, reasoning, output, total, round, call, cost. Numeric filters apply to root rows. Group label text matches request dimensions before aggregation. Sort applies at each level. Expand using a row’s group array for aggregate views or parent=id for interval view.'} },
         response: {report:'{ rows: UsageReportRow[], next_offset: number | null } | null. Each row has usage coverage and an optional cost breakdown for uncached input, cached input, output, and reasoning. Credits including their breakdown are converted to USD equivalent in grouped views. Mixed currencies are listed separately with their own breakdowns.'},
-        errors: {400:'Invalid usage report query',404:'Session or interval source not found or not accessible'},
+        errors: {400:'Invalid usage report query',404:'Session or interval source not found or not accessible',503:'Report reader temporarily unavailable. Retry the same read later.'},
       },
       {
         category: 'Sessions',
@@ -2315,7 +2315,8 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     if (!query.success) return reply.code(400).send({error:'Invalid usage report query'});
     const binding=await refreshBoundStatistics(session,req.user!.id);
     if (!binding) return reply.code(404).send({error:'Session not found'});
-    const report=readTabUsageReport(binding.context,query.data);
+    const report=await queryUsageReport(session,query.data);
+    if (!canReturnSessionRead(req,session)) return reply.code(404).send({error:'Session not found'});
     if (!report&&query.data.parent) return reply.code(404).send({error:'Interval source not found'});
     return reply.header('Cache-Control','private, no-store').send({report});
   });

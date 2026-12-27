@@ -172,3 +172,23 @@ Stop that process and verify the port was released after the run.
 ## WeCom outbound image coverage
 
 `platform-ai-outbound-images.test.ts` covers local Markdown links, file access, fingerprints, Mermaid fences and the shared image limit. `platform-ai-wecom.test.ts` connects the official SDK to a local WebSocket peer and checks text-before-image ordering, uploaded bytes, media reuse, render failures and permission revocation. It supplies a fixture PNG for diagram delivery so the suite runs without installing Chromium. Test files, sockets, sessions and databases are isolated and released.
+
+## History scanner
+
+The recent-message and completed-turn reader uses the existing serial history worker. The Linux x64 GNU build ships an optional Node-API module. Other targets, development checkouts without a compiled module and failed self-checks use the TypeScript byte scanner. The module accepts a borrowed buffer and adapter-declared type names. It returns byte offsets only. Neither scanner decides which text is public.
+
+Use Node 22 and a stable Rust toolchain with Cargo (tested with 1.91.1) for native builds. Normal installation needs no Rust. From the repository root on Linux x64 with glibc, run
+
+```sh
+cargo test --locked --manifest-path server/native/history/Cargo.toml
+npm --prefix server run build:history
+OCTOALLY_REQUIRE_NATIVE=1 npm --prefix server test -- tests/history-scan.test.ts tests/prompt-context.test.ts
+OCTOALLY_HISTORY_RUST_PERCENT=0 npm --prefix server test -- tests/prompt-context.test.ts
+npm --prefix server run bench:history
+```
+
+The build checks the exported function before replacing the local file under `server/dist/native/`. CI builds the binary before release packaging. Rebuild on native source changes, then reload the server so newly created workers pick it up. Only load trusted release binaries. Native faults can terminate the entire process. Set `OCTOALLY_HISTORY_RUST_PERCENT=0` before restarting to bypass loading. Values 5, 25 and 100 select progressively larger stable cohorts by file path. The default is 100 when the artifact is installed. Invalid percentages bypass Rust.
+
+The scanner inspects only the bytes actually read. The first 4 MiB buffer is wiped between reads. The 32 and 128 MiB windows stay request-local. Reaching 131,072 output pairs and finding another candidate triggers a streaming TypeScript rescan. Invalid ranges and exceptions disable the module for that worker. Neither path logs input data. Reader queue saturation and timeout still return temporary unavailability.
+
+The benchmark rotates original, TypeScript and Rust readers in separate processes. Each variant alternates recent messages and completed turns, with six warmups followed by 300 uncached reads per round. Compare P95, P99, CPU per request and peak process RSS across three rounds, separately for dense and long records. It checks the decoded outputs against a reference and measures file reading plus decoding, excluding API and queue time. Also run the tab usage, reading and daily usage browser tests with isolated data. Check denied access, changed native bindings, stale data after commits and unavailable reports separately.

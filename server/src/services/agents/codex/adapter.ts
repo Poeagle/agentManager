@@ -1,3 +1,4 @@
+import {historyTypes} from '../history-text.js';
 import {mkdirSync,lstatSync,chmodSync,writeFileSync} from 'fs';
 import {createHash} from 'crypto';
 import {join,dirname} from 'path';
@@ -84,7 +85,7 @@ export const codexAdapter: AgentAdapter = {
                 unlinkSync(codexBindingFile(context.session.id));
             }
             catch { } }, discoverTerminal: discoverCodexTerminal, recover: ingestAllCodexSessionBindings, recoverInBackground: recoverLegacyCodexBindings },
-    history: { file: { turns: extractCodexPromptContext, relevant: line => /"type"\s*:\s*"(?:user_message|agent_message|task_complete|message|compacted)"/.test(line), locate: async context => context.nativeId?(await import('./account-files.js')).environmentRollout(context):null, decode: decodeCodexText, project: parseCodexMessage, contextSample: codexContextSample, replacementHistory: codexHistoryReplacementIndexes, recordLimit: codexRecordLimitWithCompaction, questionCall: codexQuestionCall,turnBoundary:codexTurnBoundary }, read: async () => null },
+    history: { file: { turns: extractCodexPromptContext, ...historyTypes('user_message','agent_message','task_complete','message','compacted'), locate: async context => context.nativeId?(await import('./account-files.js')).environmentRollout(context):null, decode: decodeCodexText, project: parseCodexMessage, contextSample: codexContextSample, replacementHistory: codexHistoryReplacementIndexes, recordLimit: codexRecordLimitWithCompaction, questionCall: codexQuestionCall,turnBoundary:codexTurnBoundary }, read: async () => null },
     runtime: {
         liveExecution(session,native,runningOnly) {
             const tracker=session.id?getTracker(session.id)?.state:undefined;

@@ -1,3 +1,4 @@
+import {historyTypes} from '../history-text.js';
 import { claudeCollaborationOptions, validateClaudeCollaborationLaunch } from "./collaboration.js";
 import { readModelPreference } from "../model-preferences.js";
 import { purgeClaudeHistory } from "./identity.js";
@@ -109,7 +110,7 @@ export const claudeAdapter: AgentDefinition = {
     file: {
       startupContext: claudeStartupContext,
       turns: extractClaudePromptContext,
-      relevant: (line) => /"type"\s*:\s*"(?:user|assistant|system)"/.test(line),
+      ...historyTypes('user','assistant','system'),
       locate: async (context) => {
         if (
           !context.nativeId ||
