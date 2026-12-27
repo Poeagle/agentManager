@@ -126,9 +126,10 @@ function bindSwipeBack({ workspace, root, header, home, onBack, settings = false
   settings?: boolean;
 }) {
   const viewport = window.visualViewport;
-  let drag: { x: number; y: number; started: number; intent: 'back' | 'quote' | null; travel: number } | null = null;
+  let drag: { x: number; y: number; started: number; intent: 'back' | 'quote' | 'dismiss' | null; travel: number } | null = null;
   let settling: Animation[] = [];
   let returning = false;
+  let card: HTMLButtonElement | null = null;
   let quote: { message: HTMLElement; action: HTMLButtonElement } | null = null;
   let origin: EventTarget | null = null;
   const release = () => {
@@ -140,6 +141,11 @@ function bindSwipeBack({ workspace, root, header, home, onBack, settings = false
   };
   const clear = () => {
     release();
+    if (card) {
+      card.style.removeProperty('transform');
+      card.style.removeProperty('opacity');
+      card = null;
+    }
     if (quote) {
       quote.message.style.removeProperty('transform');
       quote = null;
@@ -157,15 +163,25 @@ function bindSwipeBack({ workspace, root, header, home, onBack, settings = false
   };
   const translate = (distance: number) => 'translate3d(' + distance + 'px,0,0)';
   const listOffset = (remaining: number) => -remaining * 0.15;
-  const quoteThreshold = 58;
+  const leftThreshold = 58;
   // Only move the existing layers. The list keeps its filter and scroll position,
   // and the conversation remains active until the user commits the gesture.
   const settle = (commit: boolean) => {
     if (!drag?.intent || !home || !header) return clear();
     const { travel } = drag;
+    if (card) {
+      const button = card;
+      const ready = commit && travel >= leftThreshold && button.isConnected;
+      if (!ready && !window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+        button.animate([{ transform: button.style.transform, opacity: button.style.opacity },
+          { transform: 'none', opacity: 1 }], { duration: 150, easing: 'ease-out' });
+      clear();
+      if (ready) button.dispatchEvent(new Event('dismiss-card'));
+      return;
+    }
     if (quote) {
       const { message, action } = quote;
-      const ready = commit && travel >= quoteThreshold && action.isConnected;
+      const ready = commit && travel >= leftThreshold && action.isConnected;
       if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches)
         message.animate([{ transform: message.style.transform }, { transform: 'none' }], {
           duration: 150,
@@ -250,14 +266,19 @@ function bindSwipeBack({ workspace, root, header, home, onBack, settings = false
         // there is no quote action, so it cannot become a tap or a back gesture.
         event.preventDefault();
         const target = event.target;
-        if (settings || !(target instanceof Element) ||
-          target.closest('a,button:not(.session-chat-final-copy),img,pre,table')) return clear();
-        const message = target.closest<HTMLElement>('.session-chat-message');
-        const action = message?.querySelector<HTMLButtonElement>('.session-chat-quote-action');
-        if (!message || !action || action.disabled) return clear();
-        drag.intent = 'quote';
-        quote = { message, action };
-        root.style.setProperty('--quote-y', drag.y - root.getBoundingClientRect().top + 'px');
+        if (settings || !(target instanceof Element)) return clear();
+        card = target.closest<HTMLButtonElement>('button.conversation-card-trigger[data-dismissible]');
+        if (card) {
+          drag.intent = 'dismiss';
+        } else {
+          if (target.closest('a,button:not(.session-chat-final-copy),img,pre,table')) return clear();
+          const message = target.closest<HTMLElement>('.session-chat-message');
+          const action = message?.querySelector<HTMLButtonElement>('.session-chat-quote-action');
+          if (!message || !action || action.disabled) return clear();
+          drag.intent = 'quote';
+          quote = { message, action };
+          root.style.setProperty('--quote-y', drag.y - root.getBoundingClientRect().top + 'px');
+        }
       } else {
         drag.intent = 'back';
         workspace.setAttribute('data-swipe', '');
@@ -265,13 +286,18 @@ function bindSwipeBack({ workspace, root, header, home, onBack, settings = false
     }
     event.preventDefault();
     const width = root.clientWidth;
-    drag.travel = Math.min(width, Math.max(0, quote ? -dx : dx));
+    drag.travel = Math.min(width, Math.max(0, drag.intent === 'back' ? dx : -dx));
+    if (card) {
+      card.style.transform = translate(-drag.travel);
+      card.style.opacity = String(Math.max(0.15, 1 - drag.travel / (leftThreshold * 2)));
+      return;
+    }
     if (quote) {
       quote.message.style.transform = translate(
         -Math.min(drag.travel, 68 + Math.max(0, drag.travel - 68) * 0.09),
       );
-      root.style.setProperty('--quote-progress', String(Math.min(1, drag.travel / quoteThreshold)));
-      root.dataset.quoting = drag.travel >= quoteThreshold ? 'ready' : 'drag';
+      root.style.setProperty('--quote-progress', String(Math.min(1, drag.travel / leftThreshold)));
+      root.dataset.quoting = drag.travel >= leftThreshold ? 'ready' : 'drag';
       return;
     }
     const shift = translate(drag.travel);
@@ -284,8 +310,8 @@ function bindSwipeBack({ workspace, root, header, home, onBack, settings = false
     if (!drag?.intent) return clear();
     // The last move can be coalesced while the transcript is rendering.
     const touch = (event as TouchEvent).changedTouches[0];
-    if (touch) drag.travel = Math.max(0, quote ? drag.x - touch.clientX : touch.clientX - drag.x);
-    if (quote) return settle(true);
+    if (touch) drag.travel = Math.max(0, drag.intent === 'back' ? touch.clientX - drag.x : drag.x - touch.clientX);
+    if (drag.intent !== 'back') return settle(true);
     const bounds = workspace.getBoundingClientRect();
     const room = bounds.right - drag.x;
     const threshold = Math.min(48, Math.max(12, room * 0.4));
