@@ -1027,7 +1027,10 @@ it('labels channel workspaces without changing request paths, totals or interval
  `);
  const paths=[...channels.map(([id])=>join(root,id,'artifacts')),join(root,'removed','artifacts'),'/workspace/artifacts','/other/tab-memory/chat/artifacts',join(fixture.dir,'workspaces','chat','src')];
  const hour='2026-01-01T10:00:00+00:00';
- respond(paths.map(cwd=>({...row,cwd,hour,at:'2026-01-01T10:00:10Z'})));
+ await refreshModelPricing(async url=>String(url)===pricingSources.openai
+   ?new Response('### Standard pricing data\n| gpt-6.1-sol | $2 | $10 | $0.10 |')
+   :new Response(null,{status:404}));
+ respond(paths.map(cwd=>({...row,tokens:{...tokens,cached_input_tokens:0},model:'gpt-6.1-sol',cwd,hour,at:'2026-01-01T10:00:10Z'})));
  await collectAccountUsage('native',{deferExport:true});
  exportUsageCsv('native',{scheduled:true});
  const source=db.prepare("SELECT identity FROM codex_usage_sources WHERE account='native'").pluck().get();

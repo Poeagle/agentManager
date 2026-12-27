@@ -48,10 +48,10 @@ test('keeps quota, Credits, Tokens and their controls in one row at desktop and 
 
 test('period allocations remain coherent across dimensions, expansion and search',async({page})=>{
  const item=(date:string,cwd:string,n:number)=>({date,hour:`${date}T01:00:00+00:00`,cwd,project_name:cwd.slice(1),estimated_credits:1,estimated_usd:n/25,tokens:{input_tokens:n,cached_input_tokens:0,output_tokens:0,total_tokens:n},models:[{model:'fixture-model',estimated_credits:1,estimated_usd:n/25,tokens:{input_tokens:n,cached_input_tokens:0,output_tokens:0,total_tokens:n}}]});
- await page.route('**/api/codex/**',route=>route.fulfill({json:route.request().url().includes('/insights')?{usage:{storage:{kind:'csv',path:'/fixture/usage-csv/account'},checked_at:'2026-11-14T08:00:00Z',initialized:true,partial:false,timezone:'UTC',quota_hours:[{hour:'2026-11-09T01:00:00+00:00',quota:1},{hour:'2026-11-10T01:00:00+00:00',quota:3}],rows:[item('2026-11-09','/A',90),item('2026-11-09','/B',10),item('2026-11-10','/A',10),item('2026-11-10','/B',90)]}}:{account:{email:'fixture@example.invalid',plan:'pro'},resets:null}}));
+ await page.route('**/api/codex/**',route=>route.fulfill({json:route.request().url().includes('/insights')?{usage:{storage:{kind:'csv',path:'/fixture/usage-csv/account'},checked_at:'2026-11-14T08:00:00Z',initialized:true,partial:true,quota_basis:'period',timezone:'UTC',quota_hours:[{hour:'2026-11-09T01:00:00+00:00',quota:1},{hour:'2026-11-10T01:00:00+00:00',quota:3}],rows:[item('2026-11-09','/A',90),item('2026-11-09','/B',10),item('2026-11-10','/A',10),item('2026-11-10','/B',90)]}}:{account:{email:'fixture@example.invalid',plan:'pro'},resets:null}}));
  await page.goto('/tests/fixtures/usage-insights.html');const project=()=>page.getByRole('row').filter({has:page.getByText('/A',{exact:true})});
  const status=page.locator('.ci-report-status');
- await expect(status.getByText('已更新')).toBeVisible();
+ await expect(status.getByText('数据不完整')).toBeVisible();
  await expect(page.getByText(/用量报表采集：/)).toBeHidden();
  await status.getByText('采集详情').click();
  const details=page.getByRole('dialog',{name:'采集详情'});
@@ -401,7 +401,7 @@ test('keeps title, totals, pagination and close together in both ranking dialogs
  }
 });
 
-test('retains interval shares across pages, dimensions and filtered projects on mobile',async({page})=>{
+test('retains legacy interval shares when the full denominator is unavailable on mobile',async({page})=>{
  const date='2026-11-14', version='abcd'.repeat(6);
  const item=(name:string,points:number)=>{
   const metrics={estimated_usd:10,tokens:{input_tokens:100,cached_input_tokens:0,output_tokens:0,total_tokens:100}};

@@ -412,7 +412,7 @@ it('shows the scan cutoff on today, hides matching quota totals and ignores vert
   expect(dialog).not.toHaveTextContent(/已分摊|分摊差额|耗用额度按/);
   expect(dialog).toHaveTextContent('部分待确认');
   fireEvent.click(within(dialog).getByRole('button',{name:/统计说明/}));
-  expect(dialog).toHaveTextContent('耗用额度按采样变化分摊');
+  expect(dialog).toHaveTextContent('本轮账号耗用 × 项目预估金额 ÷ 同期账号预估总额');
   const point=(clientX:number,clientY=120)=>({identifier:1,clientX,clientY});
   const start=()=>fireEvent.touchStart(dialog,{touches:[point(170)]});
   const end=(x:number,y?:number)=>fireEvent.touchEnd(dialog,{touches:[],changedTouches:[point(x,y)]});

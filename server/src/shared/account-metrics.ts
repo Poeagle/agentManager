@@ -63,3 +63,44 @@ export type CycleProject = {
   name:string; requests:number; tokens:Record<string,number|null>;
   estimated_usd:number|null; usd_coverage:{covered:number;total:number}; actual_quota:number|null;
 };
+
+// One denominator per account and period. Unknown observations and zero
+// observations have different meanings. Round only for display.
+export function quotaShare(amount:number|null|undefined,total:number,points:number|null|undefined){
+ if(amount==null||!Number.isFinite(amount)||amount<0||!Number.isFinite(total)||total<=0||
+    points==null||!Number.isFinite(points)||points<0||amount>total+1e-9*Math.max(1,total))return null;
+ return points*Math.min(1,amount/total);
+}
+
+type QuotaRow=Metrics & {date:string;hour?:string|null;models?:Metrics[]};
+export type QuotaHour={hour:string;quota:number;legacy?:boolean};
+export function assignPeriodQuota(rows:QuotaRow[],hours:QuotaHour[],period:(date:string,hour?:string|null)=>string){
+ const observed=new Map<string,number>(),amounts=new Map<string,number>();
+ for(const sample of hours){
+  if(sample.legacy)continue;
+  const key=period(sample.hour.slice(0,10),sample.hour);
+  observed.set(key,(observed.get(key)??0)+sample.quota);
+ }
+ for(const row of rows){
+  const key=period(row.date,row.hour);
+  for(const item of row.models?.length?row.models:[row]){
+   const usd=item.estimated_usd;
+   if(usd!=null&&Number.isFinite(usd)&&usd>=0)amounts.set(key,(amounts.get(key)??0)+usd);
+  }
+ }
+ for(const row of rows){
+  const key=period(row.date,row.hour),total=amounts.get(key)??0,points=observed.get(key);
+  row.actual_quota=null;
+  const rate=points!=null&&points>0&&total>0?total/points:undefined;
+  row.usd_per_quota_point=rate;
+  for(const item of row.models?.length?row.models:[row]){
+   const value=quotaShare(item.estimated_usd,total,points);
+   if(item!==row){
+    item.actual_quota=value;
+    item.usd_per_quota_point=value==null?undefined:rate;
+   }
+   if(value!=null)row.actual_quota=(row.actual_quota??0)+value;
+  }
+ }
+ return observed;
+}

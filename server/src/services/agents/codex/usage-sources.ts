@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import {statisticsSchema,statisticsSchemas} from '../../../db/statistics-database.js';
-import {estimateUsageUsd,usageRateVersion} from './usage-credits.js';
+import {quotaShare} from '../../../shared/account-metrics.js';
+import {estimateUsageUsd} from './usage-credits.js';
 import {getDb} from '../../../db/index.js';
 import {tokenColumns} from '../../../db/statistics-storage.js';
 import {dailyActor,dailyAttribution,dailyStatement} from '../../daily-usage-facts.js';
@@ -67,48 +68,49 @@ export function prepareQuotaMatch(db:Database.Database,scope:{bindings:string;vi
   const project=daily&&scope.visible
     ?'coalesce(p.project,s.project,(SELECT CASE WHEN count(*)=1 THEN min(id) END FROM projects WHERE path=l.cwd))'
     :'NULL';
-  // Seek to the first closing sample. An interval is (start,end] even at
-  // midnight or when the request and the sample have different UTC offsets.
+  // Match eligible requests against the account, independently of which
+  // minute recorded a jump. The report cutoff bounds the numerator.
   const receipts=daily?'day_receipts':statisticsSchema(db,scope.source)+'.statistics_receipts';
   const priceFilter=daily?'':`AND EXISTS(SELECT 1 FROM ${statisticsSchema(db,scope.source)}.statistics_templates price
     WHERE price.id=r.template AND ${quotaPrice})`;
   return dailyStatement(db,`${selection}
     SELECT l.model,l.tier,${tokenColumns.map(k=>'l.'+k)},
-      ${project} project,i.data->>'$.change' change,i.data->>'$.weight' weight
+      ${project} project
     FROM eligible s CROSS JOIN ${receipts} r USING(source)
     ${daily?dailyAttribution:''}
     CROSS JOIN codex_usage_records l ON ${ledgerMatch()}
-    CROSS JOIN codex_usage_intervals i ON i.account=l.account AND i.identity=@identity AND i.end=(
-      SELECT x.end FROM codex_usage_intervals x WHERE x.account=l.account AND x.identity=@identity
-       AND x.end>=strftime('%Y-%m-%dT%H:%M:%S',r.at) AND x.end<=@published
-       AND julianday(x.end)>=julianday(r.at) ORDER BY x.end LIMIT 1)
     WHERE r.inherited IS NOT 1 AND r.at_ms>=@start AND r.at_ms<@end
       AND ${daily?`(${dailyActor('s')})=@owner
         AND (l.metadata->>'$._turn' IS NULL OR p.turn IS NULL OR l.metadata->>'$._turn'=p.turn)`
         :'r.position>@after AND r.position<=@through'}
       ${priceFilter}
-      AND julianday(i.start)<julianday(r.at) AND i.data->>'$.reason' IS NULL
-      AND i.data->>'$.rateVersion'=@rate AND i.data->>'$.weight'>0
+      AND r.at_ms<=@published
     GROUP BY l.event_id HAVING count(*)=1`);
 }
 
-export function matchedQuota(account:string,identity:string,published:string,start:number,end:number,scope:QuotaScope){
+export function matchedQuota(account:string,published:string,start:number,end:number,scope:QuotaScope,
+  basis:{accountUsd:number;quota:number}){
   const daily='bindings' in scope;
   const rows=prepareQuotaMatch(getDb(),scope).iterate({
-      account,identity,published,start,end,rate:usageRateVersion(),...daily?{owner:scope.owner}:scope
-    }) as Iterable<{model:string|null;tier:string|null;project:string|null;change:number;weight:number;
+      account,published:Date.parse(published),start,end,...daily?{owner:scope.owner}:scope
+    }) as Iterable<{model:string|null;tier:string|null;project:string|null;
       input_tokens:number|null;cached_input_tokens:number|null;output_tokens:number|null}>;
   let total:number|null=null;
+  const amounts=new Map<string|null,number>();
   for(const row of rows){
     const amount=estimateUsageUsd(row.model,row.tier,{input_tokens:row.input_tokens,
       cached_input_tokens:row.cached_input_tokens,output_tokens:row.output_tokens});
-    if(amount==null||!Number.isFinite(amount)||amount<0||amount>row.weight)continue;
-    const share=row.change*amount/row.weight;
-    total=(total??0)+share;
+    if(amount==null||!Number.isFinite(amount)||amount<0)continue;
+    total=(total??0)+amount;
     if(daily&&scope.visible){
       const key=row.project&&scope.visible.has(row.project)?row.project:null;
-      scope.projects.set(key,(scope.projects.get(key)??0)+share);
+      amounts.set(key,(amounts.get(key)??0)+amount);
     }
   }
-  return total;
+  const share=quotaShare(total,basis.accountUsd,basis.quota);
+  if(share!=null&&daily)for(const [key,amount] of amounts){
+    const value=quotaShare(amount,basis.accountUsd,basis.quota);
+    if(value!=null)scope.projects.set(key,value);
+  }
+  return share;
 }

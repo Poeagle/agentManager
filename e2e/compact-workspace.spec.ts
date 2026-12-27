@@ -1031,9 +1031,10 @@ test.describe('mobile workspace', () => {
       const project=(name:string,actual_quota:number|null,estimated_usd:number,total_tokens:number)=>({
         date,cwd:'/example/'+name,project_name:name,actual_quota,estimated_usd,tokens:{total_tokens},
       });
-      return route.fulfill({json:{usage:{checked_at:date+'T00:42:50+08:00',timezone:'Asia/Taipei',rows:[
-        project('项目一',2.45,91.76,143000000),project('研发工作台',7.82,88.18,234000000),
-        project('资料整理',null,98,32000000),project('数据平台与服务监控',0,1,1500000),
+      return route.fulfill({json:{usage:{checked_at:date+'T00:42:50+08:00',timezone:'Asia/Taipei',quota_basis:'period',
+        quota_hours:[{hour:date+'T00:00:00+08:00',quota:4}],partial:true,rows:[
+        project('项目一',4*35.65/114.01,35.65,58100000),project('研发工作台',4*53.85/114.01,53.85,51200000),
+        project('资料整理',4*7.16/114.01,7.16,9100000),project('数据平台与服务监控',4*17.35/114.01,17.35,17100000),
       ]}}});
     });
     let dailyReads=0;
@@ -1263,10 +1264,9 @@ test.describe('mobile workspace', () => {
     await expect(accountRanking.getByRole('button',{name:'今日'})).toHaveAttribute('aria-pressed','true');
     await expect(accountRanking).toHaveAccessibleName('账号项目排名（4）');
     await expect(accountRanking).toContainText(/00:00 至 00:42/);
-    await expect(accountRanking).toContainText('今日耗用 10.27%');
+    await expect(accountRanking).toContainText('今日耗用 4.00%');
     await expect(accountRanking.getByRole('rowheader')).toHaveText(['研发工作台','项目一','数据平台与服务监控','资料整理']);
-    await expect(accountRanking).toContainText('7.82%');
-    await expect(accountRanking).toContainText('0.00%');
+    await expect(accountRanking.locator('tbody tr td:last-child')).toHaveText(['1.89%','1.25%','0.61%','0.25%']);
     await accountRanking.screenshot({path:info.outputPath('account-projects.png')});
     await page.setViewportSize({width:320,height:844});
     expect(await accountRanking.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);

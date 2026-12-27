@@ -1,5 +1,5 @@
 import {quotaBatches,validQuotaPair} from './quota-allocation.js';
-import {estimateUsageCredits} from './usage-credits.js';
+import {estimateUsageUsd} from './usage-credits.js';
 import type {QuotaEvent,QuotaSample} from './quota-allocation.js';
 
 /** Observed changes per local hour. Splitting across an hour is an estimate;
@@ -14,7 +14,7 @@ export function quotaHours(samples:QuotaSample[],events:Iterable<QuotaEvent>,che
   if(first===last){result.set(first,(result.get(first)??0)+change);}
   else{
    const weights=new Map<string,number>();let unknown=false;
-   for(const event of batch){let value:number|null=null;try{value=estimateUsageCredits(event.model,event.tier,JSON.parse(event.tokens),'subscription');}catch{}if(value===null){unknown=true;break;}const hour=hourAt(Date.parse(event.at));weights.set(hour,(weights.get(hour)??0)+value);}
+   for(const event of batch){let value:number|null=null;try{value=estimateUsageUsd(event.model,event.tier,JSON.parse(event.tokens));}catch{}if(value===null){unknown=true;break;}const hour=hourAt(Date.parse(event.at));weights.set(hour,(weights.get(hour)??0)+value);}
    const total=[...weights.values()].reduce((a,b)=>a+b,0);if(unknown||total<=0){gaps++;continue;}
    for(const [hour,weight] of weights)result.set(hour,(result.get(hour)??0)+change*weight/total);
   }

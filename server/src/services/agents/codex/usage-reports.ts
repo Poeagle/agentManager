@@ -2,7 +2,7 @@ import {createServiceReader} from '../../service-reader.js';
 import type {BlockQuery,BlockReply} from '../../usage-block-worker.js';
 import {accumulateRanks,reportSnapshotRowLimit,usageReportPageSize,type ProjectUsage,type RankRange} from './usage-blocks.js';
 export {reportSnapshotRowLimit,usageReportPageSize} from './usage-blocks.js';
-import {aggregateMetrics,type Metrics,type UsageRank} from '../../../shared/account-metrics.js';
+import {aggregateMetrics,quotaShare,type Metrics,type UsageRank} from '../../../shared/account-metrics.js';
 import {createHash} from 'node:crypto';
 import {deflateRawSync,inflateRawSync} from 'node:zlib';
 import type { Worker } from 'node:worker_threads';
@@ -22,6 +22,7 @@ type PackedRows = { days: [string,{count:number;tokens:number|null}][]; blocks: 
 export type ReportResult = {
   source_tokens?:ReturnType<typeof import('./usage-sources.js').accountSources>;
   revisions?:Record<string,string>;
+  priceVersion?:string;
   rankings?:Partial<Record<'day'|'hour',UsageRank[]>>;
   periods?:Partial<Record<'day'|'hour',Period[]>>;
   packed?:Partial<Record<'day'|'hour',PackedRows>>;
@@ -179,9 +180,9 @@ export async function stopUsageReports() {
 }
 
 type DayBounds = {start_at:string;end_at:string};
-type QuotaBasis = {published:string} | {accountUsd:number;quota:number};
+type QuotaBasis = {accountUsd:number;quota:number;published?:string};
 
-// Transfer only the publication boundary or legacy totals, never the account's request history.
+// Transfer only period totals and the publication boundary to the reader.
 export function dailyQuotaSnapshot(bounds:DayBounds) {
   const bases = new Map<string,QuotaBasis>();
   for (const [key,report] of snapshots) {
@@ -198,38 +199,38 @@ export function estimateDailyQuotaShare(id:string,bounds:DayBounds,personalUsd:n
   const key=usageReportTarget([id],false).key;
   const basis=remote ? remote.bases.get(key) : quotaBasis(snapshots.get(key),bounds);
   if (!basis) return null;
-  if ('published' in basis) return scope ? matchedQuota(id,usageIdentity(getCodexEnvironment(id)),basis.published,
-    Date.parse(bounds.start_at),Date.parse(bounds.end_at),scope) : null;
-  if (basis.accountUsd<=0 || personalUsd>basis.accountUsd+1e-6) return null;
-  return basis.quota * Math.min(personalUsd/basis.accountUsd,1);
+  if (basis.published) return scope ? matchedQuota(id,basis.published,
+    Date.parse(bounds.start_at),Date.parse(bounds.end_at),scope,basis) : null;
+  return quotaShare(personalUsd,basis.accountUsd,basis.quota);
 }
 
 function quotaBasis(snapshot:ReportResult|undefined,bounds:DayBounds):QuotaBasis|null {
   if (!snapshot || !('timezone' in snapshot.day)) return null;
+  if(snapshot.priceVersion&&snapshot.priceVersion!==usageRateVersion())return null;
   const start = Date.parse(bounds.start_at), end = Date.parse(bounds.end_at);
-  if (Reflect.has(snapshot.day,'quota_basis')) {
-    const range='quota_range' in snapshot.day ? snapshot.day.quota_range : null;
-    if(!snapshot.day.initialized||!range?.end||!('identity_changes' in range)||range.identity_changes)return null;
-    return {published:range.end};
-  }
-  if(snapshot.packed)return null;
+  const current='quota_basis' in snapshot.day;
+  if(current && (!snapshot.day.initialized||!snapshot.day.checked_at||
+     !('quota_range' in snapshot.day)||!('identity_changes' in snapshot.day.quota_range)||
+     snapshot.day.quota_range.identity_changes))return null;
   const timezone = snapshot.day.timezone;
   const day = usageDay(start, timezone);
   const sameDay = usageDay(start - 1, timezone) !== day
     && usageDay(end - 1, timezone) === day && usageDay(end, timezone) !== day;
   const report = sameDay ? snapshot.day : snapshot.hour;
   if (!('quota_hours' in report) || !report.initialized || report.timezone !== timezone) return null;
-  if (report.rows.length >= reportSnapshotRowLimit && report.rows.at(-1)?.date === day) return null;
+  const unit=sameDay?'day':'hour';
+  const rows=snapshot.periods?.[unit]??report.rows;
+  if((snapshot.packed?.[unit]?.days.reduce((n,[,d])=>n+d.count,0)??report.rows.length)>=reportSnapshotRowLimit)return null;
 
   const hourMs = 60 * 60 * 1000;
   const inside = (at: number) => at >= start && at + hourMs <= end;
   const overlaps = (at: number) => at < end && at + hourMs > start;
   // A different browser timezone can split a cached hour. Skip that estimate
   // when either the account's costs or its quota observations cross the boundary.
-  const observations = (report.quota_hours ?? []).filter(({hour}) => overlaps(Date.parse(hour)));
+  const observations = (report.quota_hours ?? []).filter(sample => !sample.legacy && overlaps(Date.parse(sample.hour)));
   if (!observations.length || observations.some(({hour}) => !inside(Date.parse(hour)))) return null;
   let accountUsd = 0;
-  for (const row of report.rows) {
+  for (const row of rows) {
     if (sameDay) {
       if (row.date !== day) continue;
     } else {
@@ -240,7 +241,7 @@ function quotaBasis(snapshot:ReportResult|undefined,bounds:DayBounds):QuotaBasis
     }
     accountUsd += row.estimated_usd ?? 0;
   }
-  return {accountUsd,quota:observations.reduce((sum,item)=>sum+item.quota,0)};
+  return {accountUsd,...current?{published:snapshot.day.checked_at!}:{},quota:observations.reduce((sum,item)=>sum+item.quota,0)};
 }
 
 // Build the small calendar view once in the report worker. Model-level
@@ -264,6 +265,7 @@ function calendarPeriods(rows:ProjectUsage[], hourly:boolean) {
 }
 
 export function packReport(report:Omit<ReportResult,'bytes'>){
+  report.priceVersion=usageRateVersion();
   for(const dimension of ['day','hour'] as const){
     const usage=report[dimension];
     (report.periods??={})[dimension]=calendarPeriods(usage.rows as ProjectUsage[],dimension==='hour');
@@ -275,7 +277,7 @@ export function packReport(report:Omit<ReportResult,'bytes'>){
       if(groups.size>usageResponseRowLimit)break;
     }
     if(groups.size<=usageResponseRowLimit){
-      const rows=[...groups.values()];
+      const rows=rangeShares([...groups.values()],usage,dimension,{},usage.rows.length);
       if(Buffer.byteLength(JSON.stringify(rows))<=256*1024)(report.rankings??={})[dimension]=rows;
     }
     if(usage.rows.length<=usageResponseRowLimit)continue;
@@ -421,7 +423,25 @@ async function collectRankings(snapshot:ReportResult,unit:'hour'|'day',range:Ran
   const blocks=packed?.blocks.slice(Math.floor(start/usageReportPageSize),Math.ceil(end/usageReportPageSize))??[];
   const result=await readBlocks(version,{kind:'rank',blocks,rows:packed?[]:source,range,unit});
   if(result.kind!=='rank')throw Error('Invalid ranking result');
-  return result.rows;
+  return rangeShares(result.rows,snapshot[unit],unit,range,packed?.days.reduce((n,[,d])=>n+d.count,0)??source.length);
+}
+
+// Project and model ranks have the same denominator, never add both together.
+function rangeShares(rows:UsageRank[],usage:UsageReport,unit:'hour'|'day',range:RankRange,count:number){
+  if(!('quota_basis' in usage)||usage.quota_basis!=='period')return rows;
+  let points:number|null=null;
+  if(count<reportSnapshotRowLimit&&!(usage.quota_range && 'identity_changes' in usage.quota_range && usage.quota_range.identity_changes)){
+    for(const sample of usage.quota_hours){
+      const date=sample.hour.slice(0,10);
+      const at=Date.parse(unit==='hour'?sample.hour:date+'T00:00:00Z');
+      if(sample.legacy||range.from&&date<range.from||range.to&&date>range.to||
+         range.start_ms!=null&&at<range.start_ms||range.end_ms!=null&&at>range.end_ms)continue;
+      points=(points??0)+sample.quota;
+    }
+  }
+  const total=rows.reduce((sum,row)=>sum+(row.kind==='project'?row.amount??0:0),0);
+  for(const row of rows)row.quota=quotaShare(row.amount,total,points);
+  return rows;
 }
 
 export async function readUsageRankings(target:ReportTarget,unit:'hour'|'day',

@@ -65,7 +65,7 @@ export function PhoneDailyUsage({userId}:{userId:string}) {
 }
 
 type Row = {name:string; details?:{requests?:number;tokens:CycleProject['tokens']}; tokens?:number|null; amount?:number|null; unit?:string; quota?:number|null; partial?:boolean};
-type Report = {rows:Row[];cycle?:AccountCycle|null;today?:string; partial?:boolean};
+type Report = {rows:Row[];observed?:number|null;cycle?:AccountCycle|null;today?:string; partial?:boolean};
 type Toggle = {onClose:()=>void};
 
 function personalRow(row:DailyUsageGroup):Row {
@@ -115,7 +115,9 @@ async function loadAccount(account:AccountReport,day:string,signal:AbortSignal):
   if (usage.report_pending===false) throw Error('报表生成失败');
   if (usage.report_pending || usage.initialized===false) return null;
   const groups=usage.groups ?? groupUsage(usage.rows,'project');
-  return {today:todayRange(day,usage.checked_at,usage.timezone),partial:usage.partial,rows:groups.map(({label,metrics})=>{
+  const observed=usage.quota_basis==='period'&&!usage.quota_range?.identity_changes
+    ?usage.quota_hours?.reduce<number|null>((sum,sample)=>sample.legacy?sum:(sum??0)+sample.quota,null):undefined;
+  return {observed,today:todayRange(day,usage.checked_at,usage.timezone),partial:usage.partial,rows:groups.map(({label,metrics})=>{
     const apiCost=account.mode==='quota'?undefined:metrics.api_cost;
     const coverage=apiCost?.coverage ?? metrics.usd_coverage;
     // For subscription reports the pricing denominator includes unpriced requests too.
@@ -193,7 +195,7 @@ function AccountSummary({name,report,quota,partial}:{name:string;report:Report;q
   const requests=rows.every(row=>row.details?.requests!=null)?rows.reduce((n,row)=>n+row.details!.requests!,0):null;
   const shares=rows.filter(row=>row.quota!=null);
   const allocated=shares.length?shares.reduce((n,row)=>n+row.quota!,0):null;
-  // Compare the full-precision allocation only against a matching weekly window.
+  const today=report.observed===undefined?allocated:report.observed;
   const difference=cycle && allocated!=null?cycle.used_percent-allocated:null;
   const weekly=cycle ?? (quota && (!quota.resetsAt||quota.resetsAt*1000>estimatedServerNow()) ? {
     used_percent:quota.usedPercent,remaining_percent:quota.remainingPercent,stale:quota.stale,
@@ -208,7 +210,7 @@ function AccountSummary({name,report,quota,partial}:{name:string;report:Report;q
       {weekly?.quota_checked_at && <span className="ranking-detail">额度采样 {shortTime(weekly.quota_checked_at)}</span>}
       {difference!=null && Math.abs(difference)>=0.005 &&
         <span>{difference>0?'分摊差额':'分摊超出'} {dailyQuotaText(Math.abs(difference))}</span>}
-      {!cycle && allocated!=null && <span>今日耗用 {dailyQuotaText(allocated)}</span>}
+      {!cycle && today!=null && <span>今日耗用 {dailyQuotaText(today)}</span>}
     </div>
     <div>{rows.length>0 && <>
       <span title={exact(sum)}>{tokens(sum)} Token</span>
@@ -221,7 +223,7 @@ function AccountSummary({name,report,quota,partial}:{name:string;report:Report;q
     {weekly?.stale && <p role="status">额度采样已过期，显示上次读数</p>}
     {expanded && <div className="ranking-notes" data-preview-interactive="">
       {partial && <p>部分用量或金额尚未确认。</p>}
-      <p>耗用额度按采样变化分摊，未确认的项目显示「—」。合计按原始值计算，逐项四舍五入后相加可能有尾差。</p>
+      <p>按耗用额度从高到低排名。项目耗用额度 = {cycle?'本轮':'今日'}账号耗用 × 项目预估金额 ÷ 同期账号预估总额。仅计入已估价部分，缺少依据时显示「—」。逐项四舍五入后相加可能有尾差。</p>
       {cycle && allocated!=null && <p>本轮已分摊 {dailyQuotaText(allocated)}</p>}
     </div>}
   </div>;

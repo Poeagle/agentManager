@@ -302,6 +302,7 @@ it('discovers personal daily usage with a browser-only calling boundary', async 
   expect(detail.json().endpoint).toMatchObject({transport:'user',parameters:expect.stringContaining('include_engines')});
   expect(detail.json().endpoint.parameters).toContain('claude-provider:');
   expect(detail.json().endpoint.parameters).toContain('estimated_quota_percent');
+  expect(detail.json().endpoint.parameters).toContain('daily account points');
   expect(detail.json().endpoint.parameters).toContain('verified native children');
   expect(detail.json().endpoint.parameters).toContain('Same-turn follow-ups');
   expect(detail.json().endpoint.parameters).toContain('quota_by_engine');

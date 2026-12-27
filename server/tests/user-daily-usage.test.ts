@@ -88,7 +88,8 @@ it.each(['codex','claude'])('aggregates %s boundary details by receipt without c
 
 });
 
-it('scopes a boundary to retained receipts and allocates weekly quota only to its eligible cost',async()=>{
+it.each([{unit:'credits',amount:50},{unit:'USD',basis:'public_usd_reference',amount:2}])(
+ 'scopes a boundary to retained receipts and allocates weekly quota to its eligible $unit cost',async price=>{
   const session=tab('past','first',other);
   const {retainTabUsage}=await import('../src/services/session-tab-usage.js');
   const {archivedBoundaryUsage}=await import('../src/services/conversation-boundary-usage.js');
@@ -98,13 +99,13 @@ it('scopes a boundary to retained receipts and allocates weekly quota only to it
   const next=JSON.stringify(['codex','native','second']);
   const context=agentContext({...session,native_session_id:'second'});
   const read=async()=>(await archivedBoundaryUsage(context,tuple,next,next,[]))?.get(Number.MAX_SAFE_INTEGER);
-  receipt(key,'2026-11-01T14:15:00Z','own',{cost:{unit:'credits',amount:50,complete:true}});
+  receipt(key,'2026-11-01T14:15:00Z','own',{cost:{...price,complete:true}});
   receipt(key,'2026-11-01T13:30:00Z','inherited',{inherited:true});
   expect(await read()).toBeUndefined();
   retainTabUsage(session);
   const quota=vi.spyOn(usageReports,'estimateDailyQuotaShare').mockReturnValue(0.25);
   try{
-    expect(await read()).toMatchObject({total_tokens:60,estimated_quota_percent:0.25,costs:[{unit:'credits',amount:50}]});
+    expect(await read()).toMatchObject({total_tokens:60,estimated_quota_percent:0.25,costs:[price]});
     expect(quota).toHaveBeenCalledWith('native',{start_at:'2026-11-01T14:00:00.000Z',end_at:'2026-11-01T15:00:00.000Z'},2,{source:key,after:-1,through:Number.MAX_SAFE_INTEGER});
     expect(await archivedBoundaryUsage(agentContext({...session,created_by_user_id:owner}),tuple,next,next,[])).toBeUndefined();
   }finally{quota.mockRestore();}
@@ -906,8 +907,9 @@ it('recovers incomplete input evidence only for the bound user on matching accou
  }finally{sql.mockRestore();}
 });
 
-it('uses matched receipts from settled intervals for daily totals, project splits and conversation boundaries',async()=>{
- const {initModelPricing}=await import('../src/services/agents/model-pricing.js');
+it('uses one period USD denominator across jump, flat and pending intervals for daily totals, project splits and conversation boundaries',async()=>{
+ vi.stubEnv('TZ','UTC');
+ const {initModelPricing,refreshModelPricing,pricingSources}=await import('../src/services/agents/model-pricing.js');
  const {exportUsageCsv}=await import('../src/services/agents/codex/usage-csv-export.js');
  const {usageTimezone}=await import('../src/services/agents/codex/usage-time.js');
  const {usageRequestKey}=await import('../src/services/agents/codex/usage-storage.js');
@@ -934,6 +936,9 @@ it('uses matched receipts from settled intervals for daily totals, project split
     .run('native',usageRequestKey(id),day,'/test','gpt-6.1-sol',null,JSON.stringify(tokens),day+'T08:00:00+00:00',time(minute));
  }
  initModelPricing();
+ await refreshModelPricing(async url=>String(url)===pricingSources.openai
+   ?new Response('### Standard pricing data\n| gpt-6.1-sol | $2 | $10 | $0.10 |')
+   :new Response(null,{status:404}));
  db.prepare("INSERT INTO codex_usage_status VALUES('native',?,NULL,0)").run(end);
  db.prepare("INSERT INTO codex_usage_snapshots VALUES('native',1)").run();
  db.prepare("INSERT INTO codex_usage_dedup_status(account,ready) VALUES('native',1)").run();
@@ -952,7 +957,7 @@ it('uses matched receipts from settled intervals for daily totals, project split
    try{
      const url='/api/auth/me/daily-usage?timezone=UTC';
      const fetchAs=(id:string)=>app.inject({url,headers:{cookie:'agentmanager_session='+createSession(id)}});
-     expect((await fetchAs(other)).json()).toMatchObject({estimated_quota_percent:2});
+     expect((await fetchAs(other)).json()).toMatchObject({estimated_quota_percent:3});
      expect((await fetchAs(owner)).json()).toMatchObject({estimated_quota_percent:null});
      expect((await app.inject({url})).statusCode).toBe(401);
      const options={now:Date.parse(end),groupBy:'engine' as const,admin:true};
@@ -960,55 +965,55 @@ it('uses matched receipts from settled intervals for daily totals, project split
    }finally{clock.mockRestore();await stop();}
    const read=()=>readDailyUserUsage(other,'UTC',{now:Date.parse(end),groupBy:'engine'});
    const data=await read();
-   expect(data.estimated_quota_percent).toBeCloseTo(2);
+   expect(data.estimated_quota_percent).toBeCloseTo(3);
    const engine=data.breakdown?.rows.find(row=>row.key==='native');
-   expect(engine?.estimated_quota_percent).toBeCloseTo(2);
-   expect(engine?.children.find(row=>row.key==='one')?.estimated_quota_percent).toBeCloseTo(2);
-   expect(engine?.children.find(row=>row.key==='two')?.estimated_quota_percent).toBe(0);
-   // The real matched share moves with the project, including a zero-share sibling.
+   expect(engine?.estimated_quota_percent).toBeCloseTo(3);
+   expect(engine?.children.find(row=>row.key==='one')?.estimated_quota_percent).toBeCloseTo(1);
+   expect(engine?.children.find(row=>row.key==='two')?.estimated_quota_percent).toBeCloseTo(2);
+   // The real matched share moves with the project, including receipts in flat intervals.
    db.prepare("UPDATE sessions SET project_id=NULL WHERE id='first'").run();
    db.prepare(`INSERT INTO platform_ai_conversations(id,user_id,external_chat_id,external_user_id,session_id)
      VALUES('quota-web',?,'manager:quota','quota','first')`).run(other);
    const regrouped=(await read()).breakdown!.rows.find(row=>row.key==='native')!;
-   expect(regrouped.children.find(row=>row.name==='superAgent')?.estimated_quota_percent).toBeCloseTo(2);
-   expect(regrouped.children.find(row=>row.name==='two')?.estimated_quota_percent).toBe(0);
+   expect(regrouped.children.find(row=>row.name==='superAgent')?.estimated_quota_percent).toBeCloseTo(1);
+   expect(regrouped.children.find(row=>row.name==='two')?.estimated_quota_percent).toBeCloseTo(2);
    expect(regrouped.usage).toEqual(engine!.usage);
    db.prepare("UPDATE sessions SET project_id='one' WHERE id='first'").run();
    const boundary=()=>nativeBoundaryUsage(agentContext(session),[Number.MAX_SAFE_INTEGER]);
-   expect((await boundary())?.get(Number.MAX_SAFE_INTEGER)?.estimated_quota_percent).toBeCloseTo(2);
+   expect((await boundary())?.get(Number.MAX_SAFE_INTEGER)?.estimated_quota_percent).toBeCloseTo(1);
    db.prepare('UPDATE codex_usage_records SET total_tokens=61 WHERE account=? AND event_id=unhex(?)').run('native',usageRequestKey('first'));
-   expect((await read()).estimated_quota_percent).toBe(0);
+   expect((await read()).estimated_quota_percent).toBeCloseTo(2);
    expect((await boundary())?.get(Number.MAX_SAFE_INTEGER)?.estimated_quota_percent).toBeNull();
    db.prepare('UPDATE codex_usage_records SET total_tokens=60 WHERE account=? AND event_id=unhex(?)').run('native',usageRequestKey('first'));
    const {beginSessionAction}=await import('../src/services/session-statistics.js');
    beginSessionAction({...sessionAgentContext(session),actorUserId:other},'input',{client_id:'verified'})('accepted');
    db.prepare('UPDATE statistics_input_attempts SET started=? WHERE source=?').run(Date.parse(time('05')),first);
    // A later terminal input on a tracked source is outside this user’s share.
-   expect((await read()).estimated_quota_percent).toBe(0);
+   expect((await read()).estimated_quota_percent).toBeCloseTo(2);
    db.prepare("INSERT INTO session_statistics_events VALUES(?,?,?,1,'native',NULL,?)").run(first,'msg',time('05'),
     JSON.stringify({action:'input',state:'accepted',turn_id:'turn',client_id:'verified',message_id:'msg'}));
    db.prepare('UPDATE statistics_receipts SET input_id=? WHERE source=?').run('msg',first);
-   expect((await read()).estimated_quota_percent).toBeCloseTo(2);
+   expect((await read()).estimated_quota_percent).toBeCloseTo(3);
    beginSessionAction({...sessionAgentContext(session),actorUserId:other},'input',{client_id:'followup'})('accepted');
    db.prepare("INSERT INTO session_statistics_events VALUES(?,?,?,1,'native',NULL,?)").run(first,'more',time('06'),
     JSON.stringify({action:'input',state:'accepted',turn_id:'turn',client_id:'followup',message_id:'more'}));
-   expect((await read()).estimated_quota_percent).toBeCloseTo(2);
+   expect((await read()).estimated_quota_percent).toBeCloseTo(3);
    const {accountSources}=await import('../src/services/agents/codex/usage-sources.js');
    expect(accountSources('native',240)?.platform).toBe(60);
    db.prepare("UPDATE codex_usage_records SET cwd=?,metadata=json_set(metadata,'$._turn','turn') WHERE event_id=unhex(?)").run(join(fixture.dir,'one'),usageRequestKey('first'));
    db.prepare("UPDATE statistics_input_attempts SET state='requested' WHERE source=? AND client='followup'").run(first);
    const recovered=await read();
-   expect(recovered.estimated_quota_percent).toBeCloseTo(2);
-   expect(recovered.breakdown!.rows.find(row=>row.key==='native')?.children.find(row=>row.key==='one')?.estimated_quota_percent).toBeCloseTo(2);
+   expect(recovered.estimated_quota_percent).toBeCloseTo(3);
+   expect(recovered.breakdown!.rows.find(row=>row.key==='native')?.children.find(row=>row.key==='one')?.estimated_quota_percent).toBeCloseTo(1);
    expect(accountSources('native',240)?.platform).toBe(0);
    db.prepare("UPDATE statistics_input_attempts SET state='accepted' WHERE source=? AND client='followup'").run(first);
    db.prepare("UPDATE statistics_input_attempts SET actor=? WHERE source=? AND client='followup'").run(owner,first);
-   expect((await read()).estimated_quota_percent).toBe(0);
+   expect((await read()).estimated_quota_percent).toBeCloseTo(2);
    expect(accountSources('native',240)?.platform).toBe(0);
    db.prepare("UPDATE statistics_input_attempts SET actor=? WHERE source=? AND client='followup'").run(other,first);
    const original=db.prepare("SELECT shape FROM statistics_templates WHERE id=(SELECT template FROM statistics_receipts WHERE source=?)").pluck().get(first);
    db.prepare("UPDATE statistics_templates SET shape=json_set(shape,'$.cost.unit','USD','$.cost.basis','api') WHERE id=(SELECT template FROM statistics_receipts WHERE source=?)").run(first);
-   expect((await read()).estimated_quota_percent).toBe(0);
+   expect((await read()).estimated_quota_percent).toBeCloseTo(2);
    splitStatistics(db,4);
    const sql=vi.spyOn(db,'prepare');
    try{
@@ -1017,13 +1022,13 @@ it('uses matched receipts from settled intervals for daily totals, project split
      prepareDailyUsage(db);
      expect(plans()).toHaveLength(1);
      const summary=()=>readDailyUserUsage(other,'UTC',{now:Date.parse(end)});
-     expect((await summary()).estimated_quota_percent).toBe(0);
+     expect((await summary()).estimated_quota_percent).toBeCloseTo(2);
      const shard=statisticsSchema(db,first);
      db.prepare(`UPDATE ${shard}.statistics_templates SET shape=? WHERE id=(SELECT template FROM ${shard}.statistics_receipts WHERE source=?)`)
        .run(original,first);
-     expect((await summary()).estimated_quota_percent).toBeCloseTo(2);
+     expect((await summary()).estimated_quota_percent).toBeCloseTo(3);
      expect(plans()).toHaveLength(1);
-     expect((await read()).estimated_quota_percent).toBeCloseTo(2);
+     expect((await read()).estimated_quota_percent).toBeCloseTo(3);
      const statement=plans()[0]?.[0];
      expect(statement).toBeDefined();
      const steps=db.prepare('EXPLAIN QUERY PLAN '+statement).all({

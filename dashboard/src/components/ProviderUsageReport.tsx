@@ -17,7 +17,7 @@ import {TablePagination,tablePageCount,tablePageRows,useTablePagination,type Tab
 import {aggregateMetrics,groupUsage,dimensionLabels,usageProjectKey,type ApiCost,type Metrics,type UsageRow as Row,type Dimension,type UsageGroup} from './codex-usage-groups';
 import {sortGroups,useUsageTable} from './use-usage-table';
 import {usageDateRange,usageRangeLabel,usageTimestamp,type UsageSelection} from './usage-date-range';
-import {allocateUsagePeriods} from './usage-period-allocation';
+import {allocateSelection,allocateUsagePeriods} from './usage-period-allocation';
 import {ProviderDiagnostics,QuotaDiagnostics,type ProviderPage} from './ProviderDiagnostics';
 export type UsageRebuild={state:'running'|'completed'|'failed';error?:string};
 const issueLabels:Record<string,string>={
@@ -28,7 +28,7 @@ const issueLabels:Record<string,string>={
 export type Usage<T=Row>={
  rankings?:UsageRank[];cycle?:AccountCycle|null;view?:T extends UsageRank?'rankings':T extends CycleProject?'cycle':'periods';report_generated_at?:string;
  api_pricing?:{currency:string;timezone?:string;today:ApiCost&{date:string;partial:boolean}};
- source_tokens?:{platform:number;pending:number;external:number|null};next_offset?:number|null;total_rows?:number;version?:string;quota_basis?:string;storage?:{kind:'csv'|'database';path:string};quota_hours?:Array<{hour:string;quota:number}>;quota_range?:{identity_changes?:number;start:string|null;end:string|null;gaps?:number;gap_reasons?:{gap:number;window:number;rollback:number;zero_shift:number;identity:number};
+ source_tokens?:{platform:number;pending:number;external:number|null};next_offset?:number|null;total_rows?:number;version?:string;quota_basis?:string;partial_reason?:string;storage?:{kind:'csv'|'database';path:string};quota_hours?:Array<{hour:string;quota:number;legacy?:boolean}>;quota_range?:{identity_changes?:number;start:string|null;end:string|null;gaps?:number;gap_reasons?:{gap:number;window:number;rollback:number;zero_shift:number;identity:number};
  unallocated_reasons?:{pending:number;no_receipt:number;unknown_weight:number;identity:number};seconds?:number;observed?:number;unallocated?:number;legacy?:number};timezone_pending?:string|null;unassigned?:{tokens:Record<string,number|null>;requests:number;estimated_credits:number|null;estimated_usd?:number|null}|null;initialized?:boolean;report_pending?:boolean;checked_at:string|null;partial:boolean;error:string|null;rows:T[];timezone:string;credit_rate_date?:string;usd_rate_date?:string;progress?:{roots_available?:number;elapsed_ms?:number;transfer_bytes?:number;recalculated_daily_rows?:number;carried_errors?:number;issues?:Record<string,number>;history?:{verified_at:string;first_day:string|null;last_day:string|null;partial:boolean}|null;history_state?:string;history_error?:string|null;collection_error?:string|null;pages?:number;errors?:number;history_files?:number;files_selected?:number;mode?:string;day?:string;files_total:number;files_complete:number;bytes_total:number;bytes_read:number}|null};
 const sum=(rows:Metrics[],field:string):number|null=>!rows.length||rows.some(r=>r.tokens[field]==null)?null:rows.reduce((s,r)=>s+r.tokens[field]!,0);
 const estimatedMoney=(rows:Metrics[])=>{const known=rows.filter(r=>r.estimated_usd!=null);return known.length?known.reduce((s,r)=>s+r.estimated_usd!,0):null;};
@@ -145,11 +145,13 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
  const reportRange=useMemo(()=>data?.range??usageDateRange(from,to,dimension,[...(data?.rows||[]).map(row=>row.date),...(data?.quota_hours||[]).map(sample=>sample.hour.slice(0,10))]),[data,from,to,dimension]);
  const datedRows=useMemo(()=>!from&&!to?data?.rows??noRows:(data?.rows||[]).filter(r=>(!reportRange.from||r.date>=reportRange.from)&&(!reportRange.to||r.date<=reportRange.to)),[data,reportRange,from,to]);
  const agentNames=useUsageAgentNames();
+ const period=data?.quota_basis==='period'&&!data.quota_range?.identity_changes&&!data.partial_reason;
  const filteredRows=useMemo(()=>{
   if(data?.view==='periods')return datedRows;
-  // Only complete legacy reports can supply the denominator for client-side allocation.
+  // Rebuild longer periods before filtering. An old interval snapshot or a
+  // truncated account cannot supply the full denominator.
   let allocated=datedRows;
-  if(!apiMode&&!data?.partial&&!data?.quota_basis&&(data?.quota_hours||dimension==='total')){
+  if(!apiMode&&(period||(!data?.partial&&!data?.quota_basis))&&(data?.quota_hours||dimension==='total')){
    const hours=(data?.quota_hours||[]).filter(h=>(!reportRange.from||h.hour.slice(0,10)>=reportRange.from)&&(!reportRange.to||h.hour.slice(0,10)<=reportRange.to));
    allocated=allocateUsagePeriods(datedRows,hours,dimension);
   }
@@ -160,12 +162,12 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
   }):allocated;
   const term=search.toLowerCase();
   return term?named.filter(r=>`${r.cwd} ${r.project_name||''} ${r.super_agent?.name||''}`.toLowerCase().includes(term)):named;
- },[data,datedRows,reportRange,search,apiMode,dimension,agentNames]);
+ },[data,datedRows,reportRange,search,apiMode,dimension,agentNames,period]);
  const calendar=data?.view==='periods';
  const local=useUsageTable(calendar?noRows:filteredRows,dimension,calendar?noRows:datedRows,reportRange,!analysis&&!calendar);
  const {amountTotals}=local;
  const rows=calendar?datedRows:local.rows;
- // A brush narrows the analysis only, after allocation and the report filters.
+ // A brush narrows the ranking period without changing the trend axis.
  const scope=JSON.stringify([path,analysis,chartInterval,timezone,from,to,search]);
  const [brush,setBrush]=useState<(UsageSelection&{scope:string})|null>(null);
  if (brush&&brush.scope!==scope) setBrush(null);
@@ -174,9 +176,11 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
   if (next?.from!==selection?.from||next?.to!==selection?.to) setBrush(next&&{...next,scope});
  }
  const stamps=useMemo(()=>analysis?rows.map(row=>usageTimestamp(row,hourly)):[],[analysis,rows,hourly]);
- const summaryRows=useMemo(()=>selection
-  ?rows.filter((_,index)=>stamps[index]>=selection.from&&stamps[index]<=selection.to)
-  :rows,[rows,stamps,selection]);
+ const summaryRows=useMemo(()=>{
+  const visible=selection?rows.filter((_,index)=>stamps[index]>=selection.from&&stamps[index]<=selection.to):rows;
+  if(!analysis||calendar||apiMode||!period||!data?.quota_hours)return visible;
+  return allocateSelection(visible,datedRows,data.quota_hours,hourly,selection);
+ },[analysis,calendar,apiMode,period,data,datedRows,hourly,rows,stamps,selection]);
  // A ranking has its own rows. Never replace a plotted period with a group
  // total, or combine an old calendar with rankings from a newer snapshot.
  const periodSummary=analysis&&calendar;
@@ -305,7 +309,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
        .map(([key,count])=>`${issueLabels[key]??'其他异常'} ${count}`).join(' · ')}</span>}
       {!apiMode&&data?.quota_range?.start&&data.quota_range.end&&<span>额度采样 {collectionTime(data.quota_range.start)} ～ {collectionTime(data.quota_range.end)}</span>}
       {!apiMode&&data?.source_tokens&&<span>全部历史 Token · 已确认平台内 {data.source_tokens.platform.toLocaleString()} · 待确认 {data.source_tokens.pending.toLocaleString()} · 平台外 {data.source_tokens.external?.toLocaleString()??'未知'}</span>}
-      {!apiMode&&data?.quota_basis==='interval'&&data.quota_range?.start&&<span>全部历史观测 {data.quota_range.observed?.toFixed(2)} 个百分点 · 未分摊 {data.quota_range.unallocated?.toFixed(2)} · 有效覆盖 {Math.round((data.quota_range.seconds??0)/60)} 分钟</span>}
+      {!apiMode&&data?.quota_basis&&data.quota_range?.start&&<span>全部历史观测 {data.quota_range.observed?.toFixed(2)} 个百分点 · 采样时未分摊 {data.quota_range.unallocated?.toFixed(2)} · 有效覆盖 {Math.round((data.quota_range.seconds??0)/60)} 分钟</span>}
       {!apiMode&&!!data?.quota_range?.legacy&&<span>历史小时观测 {data.quota_range.legacy.toFixed(2)} 个百分点，缺少区间依据</span>}
       {!apiMode&&data?.quota_range&&<QuotaDiagnostics range={data.quota_range}/>}
       {!apiMode&&incompletePricing&&<span>部分请求无法估价</span>}
@@ -322,7 +326,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
         {!apiMode&&<ReportDetails title="统计说明">
          <p>金额按 {data?.usd_rate_date||'当前'} 官方模型 API 费率、逐请求上下文档位及 Token 用量估算为美元等值，实际账单以服务商为准。Codex Credits 另行统计。</p>
          <p>带 * 的金额只覆盖可估价的请求。无法估价时显示 —。</p>
-         <p>{data?.partial?'数据不完整，仅汇总服务端已分摊的额度。缺少依据时显示 —。':data?.quota_basis==='interval'?'额度在每个有效采样区间内按预估金额分摊，各周期直接相加。缺少依据时保留未分摊额度。':'额度按同期预估金额分摊，单位为百分点。括号内是同期每个百分点对应的美元金额。'}</p>
+         <p>分摊额度 = 同期账号耗用 × 该项预估金额 ÷ 同期账号预估总额。按所选周期分别计算，项目和模型排名使用整个选区。单位为百分点，括号内是每个百分点对应的美元金额。缺少依据时显示 —。</p>
          <p>占比以实际统计范围内{byPeriod?`对应${periodName}`:'全部范围'}全部项目及模型的预估金额为分母。搜索与字段筛选不改变分母。</p>
          <a href="https://learn.chatgpt.com/docs/pricing" target="_blank" rel="noreferrer">费率依据</a>
         </ReportDetails>}

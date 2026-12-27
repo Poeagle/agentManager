@@ -6,10 +6,10 @@ it('records same-hour account changes even without requests, and ignores gaps an
  const samples=[sample('2026-01-01T10:00:00Z',10),sample('2026-01-01T10:05:00Z',11),sample('2026-01-01T10:25:00Z',12),sample('2026-01-01T10:30:00Z',0)];
  expect(quotaHours(samples,[],'2026-01-01T11:00:00Z','UTC').hours).toEqual([{hour:'2026-01-01T10:00:00+00:00',quota:1}]);
 });
-it('splits a crossing at midnight by the credits of events on either side',()=>{
+it('splits a crossing at midnight by the USD amounts of events on either side',()=>{
  const samples=[sample('2026-01-01T23:58:00Z',10),sample('2026-01-02T00:03:00Z',14)];
  const events=[event('2026-01-01T23:59:00Z',100),event('2026-01-02T00:01:00Z',300)];
- expect(quotaHours(samples,events,'2026-01-02T00:04:00Z','UTC').hours).toEqual([{hour:'2026-01-01T23:00:00+00:00',quota:1},{hour:'2026-01-02T00:00:00+00:00',quota:3}]);
+ expect(quotaHours(samples,events,'2026-01-02T00:04:00Z','UTC').hours).toEqual([{hour:'2026-01-01T23:00:00+00:00',quota:expect.closeTo(1,12)},{hour:'2026-01-02T00:00:00+00:00',quota:expect.closeTo(3,12)}]);
  expect(quotaHours(samples,[],'2026-01-02T00:04:00Z','UTC').hours).toEqual([]);
 });
 it('handles large historical samples and request sets with bounded memory',()=>{

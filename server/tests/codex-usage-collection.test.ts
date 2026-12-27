@@ -68,10 +68,12 @@ it('uses synchronized Codex pricing for new models, including after the worker h
    await runUsageJob({kind:'publish',account:'native'});
    return JSON.parse(db.prepare('SELECT data FROM codex_usage_intervals WHERE account=?').pluck().get('native') as string);
   };
-  expect(await publish()).toMatchObject({reason:'unknown_weight',shares:[]});
+  expect(await publish()).toMatchObject({reason:'unknown_weight',weight:null});
   db.prepare('INSERT INTO agent_model_pricing VALUES(?,?,?,?)').run('codex',Date.parse(start),Date.parse(start),
    JSON.stringify({models:{'new-model':{bands:[{rates:{input:50,cached:1,output:100}}]}}}));
-  expect(await publish()).toMatchObject({reason:null,rate:day,shares:[[expect.any(String),1]]});
+  const measured=await publish();
+  expect(measured).toMatchObject({reason:null,rate:day,weight:expect.any(Number),hours:[[start,1]]});
+  expect(measured).not.toHaveProperty('shares');
  }finally{await stopUsageJobs();fixture.cleanup();}
 },30000);
 
