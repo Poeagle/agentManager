@@ -30,13 +30,12 @@
 .phone-search-row {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 8px 16px;
+  gap: 4px;
+  padding: 8px 6px 8px 16px;
 }
 .phone-search-row > button {
   flex: none;
-  font-size: 14px;
-  font-weight: 500;
+  border-radius: 10px;
 }
 .phone-search-row > button,
 .phone-empty button {
@@ -45,6 +44,39 @@
   display: grid;
   place-items: center;
   color: var(--accent-ink);
+}
+.phone-first-agent {
+  min-height: 56px;
+  font-size: 17px;
+}
+.phone-first-agent :is(span, svg) {
+  color: var(--accent-ink);
+  font-size: 14px;
+}
+.phone-first-agent:disabled {
+  opacity: .55;
+}
+.phone-project-form .project-open-preflight,
+.phone-project-browser button {
+  min-height: 44px;
+  min-width: 44px;
+}
+.phone-project-browser {
+  margin-block: 8px;
+}
+.phone-project-browser button[aria-label] {
+  display: grid;
+  place-items: center;
+  margin-left: -12px;
+}
+.phone-project-browser :has(> [title]) {
+  flex-wrap: wrap;
+}
+.phone-project-browser [title] {
+  order: -1;
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 .phone-filter {
   display: flex;

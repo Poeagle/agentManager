@@ -1,3 +1,6 @@
+import { createRequire } from 'node:module';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { touchScreen } from './phone-touch';
 import { test, expect } from '@playwright/test';
 
@@ -34,6 +37,17 @@ test('phone tabs always show agents without aggregate or orphan unread badges', 
     await expect.soft(page.getByRole('heading', { name, exact: true })).toHaveCount(0, { timeout: 400 });
     const filter = page.getByRole('searchbox', { name: '筛选消息或项目' });
     const globalSearch = page.getByRole('button', { name: '全局搜索', exact: true });
+    await expect(globalSearch).toHaveText('');
+    await expect(globalSearch.locator('svg')).toBeVisible();
+    const add = page.getByRole('button', { name: '添加项目', exact: true });
+    if (name === 'Agent') {
+      await expect(add).toBeVisible();
+      const box = (await add.boundingBox())!;
+      const searchBox = (await globalSearch.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(searchBox.x + searchBox.width);
+      expect(box.y).toBe(searchBox.y);
+      expect(box.width).toBeGreaterThanOrEqual(44);
+    } else await expect(add).toHaveCount(0);
     const field = (await filter.boundingBox())!;
     const action = (await globalSearch.boundingBox())!;
     expect.soft(field.y).toBeLessThan(32);
@@ -153,4 +167,105 @@ test('a cold Super Agent list resolves each visible runtime without opening a ch
   await expect(list.getByText('执行状态未知')).toHaveCount(0);
   expect(requests.sort()).toEqual(sessions.map(s=>s.id).sort());
   await page.screenshot({path:info.outputPath('phone-status.png')});
+});
+
+test('adds a project from the phone search row and keeps it available for its first agent', async ({ page }, info) => {
+  const status = await (await page.request.get('/api/auth/status')).json();
+  const auth = await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+    data: { username: 'e2e-admin', password: 'test-password' },
+  });
+  expect(auth.ok()).toBeTruthy();
+  const path = join(process.cwd(), '.test-data', 'e2e', 'home', 'mobile-project');
+  mkdirSync(path, { recursive: true });
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.goto('/');
+  const add = page.getByRole('button', { name: '添加项目', exact: true });
+  const filter = page.getByRole('searchbox', { name: '筛选消息或项目' });
+  await filter.fill('无匹配');
+  await expect(add).toBeInViewport({ ratio: 1 });
+  await add.tap();
+  const dialog = page.getByRole('dialog', { name: '添加项目' });
+  const name = dialog.getByLabel('项目名称');
+  const location = dialog.getByLabel('项目路径');
+  const create = dialog.getByRole('button', { name: '创建', exact: true });
+  await expect(create).toBeDisabled();
+  await dialog.getByRole('button', { name: '浏览目录' }).tap();
+  await dialog.getByRole('button', { name: 'mobile-project', exact: true }).tap();
+  await expect(dialog.getByTitle(path)).toBeVisible();
+  await expect(create).toBeDisabled();
+  expect(await dialog.getByTitle(path).evaluate(el =>
+    el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth)).toBe(true);
+  await dialog.screenshot({ path: info.outputPath('browse-project.png') });
+  await dialog.getByRole('button', { name: '选择此目录' }).tap();
+  await expect(location).toHaveValue(path);
+  await expect(name).toHaveValue('mobile-project');
+  await page.setViewportSize({ width: 320, height: 302 });
+  await name.fill('手机项目');
+  await name.press('Enter');
+  for (const field of [name, location, create]) await expect(field).toBeInViewport({ ratio: 1 });
+  await location.fill(path + '/missing');
+  await create.tap();
+  await expect(dialog.getByRole('alert')).toContainText('目录');
+  await expect(name).toHaveValue('手机项目');
+  await location.fill(path);
+  await page.screenshot({ path: info.outputPath('add-project.png') });
+  const result = page.waitForResponse(r => r.url().endsWith('/api/projects') && r.request().method() === 'POST');
+  await create.tap();
+  const { project } = await (await result).json();
+  expect(project).toMatchObject({ name: '手机项目', path });
+  await expect(dialog).toHaveCount(0);
+  await expect(filter).toHaveValue('');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const firstAgent = page.getByRole('button', { name: '在 手机项目 新建 agent' });
+  await expect(firstAgent).toBeVisible();
+  await page.reload();
+  await expect(firstAgent).toBeVisible();
+  await page.screenshot({ path: info.outputPath('new-project-row.png') });
+  await add.tap();
+  await name.fill('演示项目');
+  await location.fill('/workspace/demo');
+  await page.screenshot({ path: info.outputPath('project-form.png') });
+  await location.fill(path);
+  await create.tap();
+  await expect(dialog.getByRole('alert')).toContainText('已添加');
+  await dialog.getByRole('button', { name: '关闭添加项目' }).tap();
+  await page.route('**/api/rbac/me', route => route.fulfill({ json: { permissions: {} } }));
+  await page.reload();
+  await expect(firstAgent).toBeVisible();
+  await expect(add).toHaveCount(0);
+
+  await page.unroute('**/api/rbac/me');
+  await page.route('**/api/codex/environments', route => route.fulfill({ json: {
+    environments: [{ id: 'native', name: '测试账号', enabled: true, auth_mode: 'account', kind: 'account' }],
+  } }));
+  const { user } = await auth.json();
+  await page.route('**/api/sessions', async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    const data = route.request().postDataJSON();
+    expect(data).toMatchObject({ project_id: project.id, project_path: path, tab_name: '首次对话' });
+    const Database = createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
+    const db = new Database(join(process.cwd(), '.test-data', 'e2e', 'agentmanager.db'));
+    try {
+      db.prepare(`INSERT INTO sessions (id,project_id,task,status,mode,cli_type,created_by_user_id,created_at,updated_at)
+        VALUES (?,?,'','running','session','codex',?,datetime('now'),datetime('now'))`)
+        .run('phone-first-agent', project.id, user.id);
+      await page.request.put('/api/user-state/project%3A' + project.id, { data: { value: {
+        terminalLabels: { 'phone-first-agent': data.tab_name },
+      } } });
+      const session = db.prepare("SELECT * FROM sessions WHERE id='phone-first-agent'").get();
+      await route.fulfill({ json: { ok: true, session } });
+    } finally { db.close(); }
+  });
+  await page.reload();
+  await firstAgent.tap();
+  const agentDialog = page.getByRole('dialog', { name: '新建 agent · 手机项目' });
+  await agentDialog.getByLabel('类型').selectOption('codex');
+  await agentDialog.getByLabel('agent 名称').fill('首次对话');
+  await agentDialog.getByRole('button', { name: '新建 agent', exact: true }).tap();
+  await expect(page.getByRole('button', { name: '项目导航', exact: true })).toContainText('手机项目');
+  await expect(page.getByRole('button', { name: '切换 agent', exact: true })).toContainText('首次对话');
+  await page.reload();
+  await page.getByRole('button', { name: '手机项目', exact: true }).tap();
+  await expect(page.getByRole('button', { name: '手机项目 · 首次对话' })).toBeVisible();
+  await expect(firstAgent).toHaveCount(1);
 });

@@ -10,7 +10,8 @@ import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } f
 import { queueProjectAgentDeletion, readNavigation } from '../lib/workspace-session-list';
 import { createPortal } from 'react-dom';
 import { Dialog } from './Dialog';
-import { Activity, Plus, Megaphone, Triangle, Bot, Radio, Search, UserRound, X } from 'lucide-react';
+import { PhoneProjectDialog } from './PhoneProjectDialog';
+import { Activity, Plus, Megaphone, Triangle, Bot, Radio, ListFilter, Search, UserRound, X } from 'lucide-react';
 import { api, type Project, type Session } from '../lib/api';
 import { agentNativeId } from '../lib/agents';
 import { cacheSessionRuntimes } from '../lib/session-runtime-cache';
@@ -60,6 +61,8 @@ type Props = {
   loading: boolean;
   error: boolean;
   projectPicker?: (projects: Project[]) => React.ReactNode;
+  pendingProjects?: Project[];
+  onProjectCreated?: (project: Project) => void;
   createAgent?: (projectId:string)=>void;
   openSession: (session: Session) => void;
   openChannel: (id: string, chat?: string, note?: Notification) => void;
@@ -138,11 +141,15 @@ export function PhoneHome({
   loading,
   error,
   projectPicker,
+  pendingProjects = [],
+  onProjectCreated,
   createAgent,
   openSession,
   openChannel,
   search,
 }: Props) {
+  const [addingProject, setAddingProject] = useState(false);
+  const directory = useRef<HTMLUListElement>(null);
   const [revealed, setRevealed] = useState<string | null>(null);
   const client = useQueryClient();
   const deletion = useMutation({
@@ -288,6 +295,7 @@ export function PhoneHome({
         (!a.running ? b.latest - a.latest : 0) ||
         byName.compare(a.project.name, b.project.name),
     );
+  const newProjects = pendingProjects.filter(project => !groups.has(project.id) && matches(project.name));
   const shown = projectGroups.filter(({ items }) => items.length);
   const renderRow = (row: Conversation, activeRow=false) => (
     <PhoneRow key={row.key} row={row} open={revealed === row.key} reveal={setRevealed}
@@ -342,7 +350,7 @@ export function PhoneHome({
         <div className="phone-main" hidden={page === 'mine'}>
           <div className="phone-search-row">
             <label className="phone-filter">
-              <Search size={17} />
+              <ListFilter size={17} aria-hidden />
               <input
                 type="search"
                 aria-label="筛选消息或项目"
@@ -356,7 +364,15 @@ export function PhoneHome({
                 </button>
               )}
             </label>
-            <button type="button" onClick={search}>全局搜索</button>
+            <button type="button" aria-label="全局搜索" title="全局搜索" onClick={search}>
+              <Search size={22} aria-hidden />
+            </button>
+            {page === 'agents' && onProjectCreated && (
+              <button type="button" aria-label="添加项目" title="添加项目" aria-haspopup="dialog"
+                onClick={() => setAddingProject(true)}>
+                <Plus size={25} aria-hidden />
+              </button>
+            )}
           </div>
           {(page === 'agents' || page === 'active') && deletion.isError && (
             <div role="alert" className="phone-delete-error">
@@ -364,7 +380,24 @@ export function PhoneHome({
               <button type="button" aria-label="关闭提示" onClick={() => deletion.reset()}><X size={16} /></button>
             </div>
           )}
-          <ul hidden={page !== 'agents'} aria-label="我的项目" className="phone-directory">
+          {addingProject && onProjectCreated && <PhoneProjectDialog onClose={() => setAddingProject(false)}
+            onCreated={project => {
+              onProjectCreated(project);
+              setAddingProject(false);
+              setQuery('');
+              if (directory.current) directory.current.scrollTop = 0;
+            }} />}
+          <ul ref={directory} hidden={page !== 'agents'} aria-label="我的项目" className="phone-directory">
+            {newProjects.map(project => (
+              <li key={project.id}>
+                <button type="button" className="phone-first-agent" aria-label={`在 ${project.name} 新建 agent`}
+                  aria-haspopup="dialog" disabled={!createAgent || !projectOpenModes(project).some(option => option.mode === 'session')}
+                  onClick={() => createAgent?.(project.id)}>
+                  <strong className="min-w-0 flex-1 truncate font-medium">{project.name}</strong>
+                  <span>新建 agent</span><Plus size={20} aria-hidden />
+                </button>
+              </li>
+            ))}
             {shown.map(({ project, items }) => {
               const open = !!term || expanded.has(project.id);
               return (
@@ -395,7 +428,7 @@ export function PhoneHome({
                 </li>
               );
             })}
-            {!shown.length && (
+            {!newProjects.length && !shown.length && (
               <li className="phone-empty" role="status">
                 {loading
                   ? '正在加载项目…'

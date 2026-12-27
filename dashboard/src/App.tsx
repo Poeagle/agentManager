@@ -9,7 +9,7 @@ import { WORKSPACE_STATE_QUERY_KEY, useWorkspaceState } from './lib/workspace-st
 import { lazy, Suspense, useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { connectStream, useStreamStore, setQueryClient } from './lib/websocket';
-import { api, type AuthUser, type Session } from './lib/api';
+import { api, type AuthUser, type Project, type Session } from './lib/api';
 import { AuthGate } from './components/AuthGate';
 import { cleanupProjectStorage } from './lib/project-view-storage';
 import { confirmDiscardProject } from './lib/unsaved-files';
@@ -827,6 +827,30 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     mobileToggle.current?.focus();
   }
 
+  // The shared workspace only opens a tab when the first agent starts.
+  // Until then remember just the IDs and resolve them against the user's current projects.
+  const pendingKey = `agentmanager-phone-new-projects:${authUser.id}`;
+  const [pendingIds, setPendingIds] = useState<string[]>(() => {
+    try { return normalizeOrder(JSON.parse(localStorage.getItem(pendingKey) ?? '[]')); }
+    catch { return []; }
+  });
+  const pendingProjects = handset ? pendingIds.flatMap(id => ownedProjects.find(p => p.id === id) ?? []) : [];
+  function savePendingProjects(ids: string[]) {
+    setPendingIds(ids);
+    try {
+      if (ids.length) localStorage.setItem(pendingKey, JSON.stringify(ids));
+      else localStorage.removeItem(pendingKey);
+    } catch { /* Private browsing can disable storage. */ }
+  }
+  function addPhoneProject(project: Project) {
+    queryClient.setQueryData<typeof projectsData>(['projects'], current => {
+      if (current?.projects.some(item => item.id === project.id)) return current;
+      return { ...current, projects: [{ ...project, agent_catalog: current?.agents }, ...(current?.projects ?? [])] };
+    });
+    savePendingProjects([project.id, ...pendingProjects.map(item => item.id)]);
+    void queryClient.invalidateQueries({ queryKey: ['projects'] });
+  }
+
   const phoneProjects = handset ? projectTabs.flatMap(tab => {
     const project = projects.find(p => p.id === tab.projectId);
     return project ? [{...project, name:tab.customName?.trim() || project.name}] : [];
@@ -834,6 +858,8 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   return (
     <WorkspaceSearch.Provider value={searchWorkspace}><div data-home={homeVisible} data-handset={handset} className="workspace-root h-dvh flex flex-col" style={{ background: 'var(--bg-primary)' }}>
       {handset && <PhoneHome userId={authUser.id} openNotification={openNotification} visible={homeVisible} page={phonePage} navigate={navigatePhone}
+        onProjectCreated={hasPermission(permissionsQuery.data, 'projects_create', 'write') ? addPhoneProject : undefined}
+        pendingProjects={pendingProjects}
         createAgent={setCreateSessionProjectId} projects={phoneProjects} sessions={sessions} channels={canReadChannels?channelTabs.data?.tabs:undefined} channelLoading={canReadChannels&&channelTabs.isPending} channelError={channelTabs.isError}
         noticeHost={canReadNotices && !homeVisible ? phoneNoticeHost : null}
         activeSessionId={channelsView ? activeChannelConversation?.session_id : phoneSessionId}
@@ -1402,7 +1428,10 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
           onClose={() => setCreateSessionProjectId(null)}
           onSessionCreated={(session) => {
             if(handset)setConversationTarget(null);
-            activateProject(createSessionProject.id);
+            if (handset && pendingIds.includes(createSessionProject.id)) {
+              savePendingProjects(pendingIds.filter(id => id !== createSessionProject.id));
+              handleOpenProject(createSessionProject.id, createSessionProject.name);
+            } else activateProject(createSessionProject.id);
             setProjectExpanded(createSessionProject.id, true);
             setFocusSessionId(session.id);
           }}
