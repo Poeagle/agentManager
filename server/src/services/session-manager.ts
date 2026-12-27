@@ -619,8 +619,10 @@ export function newSessionConversation(
       const preparingSession=replacement?.copiesHistory&&!sessionStatusMayHaveProcess(session.status)
         ?{...session,status:'launching'}:session;
       const launchSession=movingSession ?? targetSession ?? (promote?{...preparingSession,mode:'session' as const}:preparingSession);
-      const [,platformTools]=await Promise.all([
-        target.lifecycle.preflight(destination),sessionPlatformTools(launchSession),
+      const checking=performance.now();
+      const [engineReady,{platformTools,toolsReady}]=await Promise.all([
+        target.lifecycle.preflight(destination).then(()=>performance.now()),
+        sessionPlatformTools(launchSession).then(platformTools=>({platformTools,toolsReady:performance.now()})),
       ]);
       if((promote||move)&&!platformTools.platformToolEnvironment)throw Error('无法配置平台身份，原会话已保留');
       const launchContext={...destination,session:launchSession,projectPath:move?.path ?? project.path,...platformTools};
@@ -791,6 +793,8 @@ export function newSessionConversation(
         // One aggregate per slow switch. Do not log identities, payloads or paths.
         console.info('[Conversation switch]',{
           kind, preparationMs:options?.preparationMs??0, preflightMs:Math.round(launchReady-started),
+          setupMs:Math.round(checking-started),engineCheckMs:Math.round(engineReady-checking),
+          toolsMs:Math.round(toolsReady-checking),
           nativeMs:Math.round(nativeReady-launchReady), recheckMs:Math.round(sourceReady-nativeReady),
           bindingMs:Math.round(bound-sourceReady),
           snapshotMs:Math.round(snapshotReady-sourceReady),stopMs:Math.round(sourceStopped-snapshotReady),

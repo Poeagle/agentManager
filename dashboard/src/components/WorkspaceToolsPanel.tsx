@@ -2,7 +2,6 @@ import type { Project, Session } from '../lib/api';
 import type { ChannelTab } from '../lib/platform-ai';
 import type { TerminalInstance } from '../lib/project-session-state';
 import type { WorkspaceTool } from '../lib/workspace-tools';
-export { prepareSkills } from './ProjectSkillsPanel';
 import { ProjectSkillsPanel } from './ProjectSkillsPanel';
 import { ScheduledTasksPanel } from './ScheduledTasksPanel';
 import { SessionHistoryPanel } from './SessionHistoryPanel';

@@ -1,5 +1,6 @@
+import {knowledgeQueries as projectKnowledgeQueries,skillQueries} from '../lib/workspace-queries';
 import { useEffect, useState } from 'react';
-import { type QueryClient, useQueries, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQueries, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Sparkles, Plus, RefreshCw, Loader2, Search, X,
   Download, ExternalLink, PackageSearch, ShieldAlert, CheckCircle2, TrendingUp, BookOpen, List,
@@ -18,10 +19,10 @@ import { SkillPackagePreview } from './CollaborationSkillPanel';
 import { KnowledgeArchiveDialog } from './KnowledgeArchiveDialog';
 import { KnowledgeFileDialog } from './KnowledgeFileDialog';
 import { PersonalKnowledgeAccessDialog } from './PersonalKnowledgeAccessDialog';
-import { ProjectKnowledgePanel, knowledgeListQuery } from './ProjectKnowledgePanel';
+import { ProjectKnowledgePanel } from './ProjectKnowledgePanel';
 import { DataTable } from './table/DataTable';
 import { useTableModel, type TableColumn } from './table/use-table-model';
-import { knowledgeApi, knowledgeEntryKey, knowledgeItemsKey, knowledgeScopeLabels, type KnowledgeEntry, type KnowledgeScope } from '../lib/shared-knowledge';
+import { knowledgeApi, knowledgeEntryKey, knowledgeScopeLabels, type KnowledgeEntry, type KnowledgeScope } from '../lib/shared-knowledge';
 import { formatDisplayTimestamp } from '../lib/display-clock';
 import { hasPermission, usePermissions } from '../lib/permissions';
 
@@ -47,36 +48,6 @@ const columns: TableColumn<SkillRow>[] = [
 const toolbarButton = 'inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-xs hover:bg-[var(--bg-secondary)] aria-pressed:bg-[var(--selection)] aria-pressed:font-semibold';
 const rowButton = 'rounded border border-[var(--border)] px-2 py-1 text-xs whitespace-nowrap hover:bg-[var(--bg-tertiary)]';
 
-// Start a bounded first page on hover/focus. The panel uses the same keys
-// so a click during the read joins it, and explicit invalidation still wins.
-const intentProjects = 8;
-function skillQueries(projects: readonly Project[], userId:string) {
-  const platform = { id: '', name: '全平台' };
-  const locations = [
-    ...(['platform', 'private-platform'] as const).map(scope => ({ scope, project: platform })),
-    ...projects.flatMap(project => (['project', 'private-project'] as const).map(scope => ({ scope, project }))),
-  ];
-  return {
-    locations,
-    library: {queryKey:['skill-library', userId], queryFn:api.skills.library, staleTime:1000},
-    knowledge: locations.map(({scope,project})=>({
-      queryKey: knowledgeItemsKey(scope, project.id, 'skill', '', false, userId),
-      queryFn: ({signal}:{signal:AbortSignal}) => knowledgeApi.list(scope, project.id, 'skill', '', false, signal),
-      retry:false, staleTime:1000,
-    })),
-    groups: projects.map(project=>({
-      queryKey:['skills',project.id,userId], queryFn:()=>api.skills.list(project.id),retry:false, staleTime:1000,
-    })),
-  };
-}
-
-export function prepareSkills(client:QueryClient,projects:readonly Project[],userId:string) {
-  const queries=skillQueries(projects.slice(0,intentProjects),userId);
-  void client.prefetchQuery(queries.library);
-  for(const query of queries.groups) void client.prefetchQuery(query);
-  for(const query of queries.knowledge) void client.prefetchQuery(query);
-}
-
 export function ProjectSkillsPanel({ projects, currentUserId }: { projects: readonly Project[]; currentUserId: string }) {
   const qc = useQueryClient();
   const permissions = usePermissions();
@@ -97,8 +68,8 @@ export function ProjectSkillsPanel({ projects, currentUserId }: { projects: read
   const groupsQueries = useQueries({queries: queries.groups});
   const knowledgeQueries = useQueries({queries: queries.knowledge});
   const prepareMemory = () => {
-    for (const project of projects.slice(0,intentProjects))
-      void qc.prefetchQuery(knowledgeListQuery('project',project.id,'memory','',currentUserId));
+    for (const query of projectKnowledgeQueries(projects.slice(0,8),'project','memory','',currentUserId))
+      void qc.prefetchQuery(query);
   };
   const projectGroups = projects.map((project, index) => ({ project, groups: groupsQueries[index].data?.groups ?? [] }));
   const writableProjects = projectGroups.filter(({ project, groups }) => project.tool_access?.access_level !== 'read'

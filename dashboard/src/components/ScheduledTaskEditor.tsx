@@ -283,6 +283,7 @@ export function ScheduledTaskEditor({
   }, [editor.id, editor.targetSessionId, editor.targetType, defaultTargetId]);
 
   const refresh = () => {
+    void queryClient.cancelQueries({queryKey:['scheduled-tasks']});
     void queryClient.invalidateQueries({queryKey:['scheduled-tasks']});
     if (editor.id) void queryClient.invalidateQueries({queryKey:['scheduled-task-runs',editor.id],exact:true});
   };
@@ -304,6 +305,8 @@ export function ScheduledTaskEditor({
   const [checked,setChecked] = useState('');
   useEffect(()=>setChecked(''),[editor,program,projectId,notice]);
   const saveMutation = useMutation({
+    mutationKey: ['scheduled-task-save'],
+    onSettled: (_data, _error, check) => { if (!check) refresh(); },
     mutationFn: async (check: boolean) => {
       setChecked('');
       if (!channelTarget && (!projectId || projects && !projectMap.has(projectId))) throw new Error('请选择有权操作的项目');
@@ -426,7 +429,6 @@ export function ScheduledTaskEditor({
         return {...old,tasks:exists ? old.tasks.map(row => row.id===task.id ? task : row) : [task,...old.tasks]};
       });
       onClose();
-      refresh();
     },
   });
 

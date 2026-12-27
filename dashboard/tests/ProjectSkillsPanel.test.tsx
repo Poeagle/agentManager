@@ -173,3 +173,61 @@ it('starts project memory and dream reads on intent and reuses each read on open
   expect(calls('kind=memory')).toBe(1);
   expect(calls('/knowledge/dreams')).toBe(1);
 });
+
+it('starts one bounded batch per scope and keeps individual project keys on intent',async()=>{
+  const {prepareSkills}=await import('../src/lib/workspace-queries');
+  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+  const projects=Array.from({length:10},(_,i)=>({id:'p'+i,name:'project '+i,path:'/fixture/'+i,description:null,color:'',created_at:''}));
+  vi.mocked(fetchJSON).mockImplementation(async url=>{
+    if(!url.includes('/workspace?'))return {items:[]};
+    const ids=new URL(url,'http://test.invalid').searchParams.get('project_ids')!.split(',');
+    return {projects:ids.map(project_id=>({project_id,data:url.startsWith('/skills')?{groups:[]}:{items:[]}}))};
+  });
+  prepareSkills(client,projects,'owner');
+  await waitFor(()=>expect(client.isFetching()).toBe(0));
+  const batches=vi.mocked(fetchJSON).mock.calls.filter(([url])=>url.includes('/workspace?'));
+  expect(batches).toHaveLength(3);
+  expect(client.getQueryData(['skills','p7','owner'])).toEqual({groups:[]});
+  expect(client.getQueryData(['skills','p7','other'])).toBeUndefined();
+  expect(client.getQueryData(['skills','p8','owner'])).toBeUndefined();
+  client.clear();
+});
+
+it('continues at page 50, isolates a denied project and cancels only the departing query',async()=>{
+  const {knowledgeQueries}=await import('../src/lib/workspace-queries');
+  const [a,b,c]=knowledgeQueries([{id:'a'},{id:'b'},{id:'c'}],'project','memory','','user');
+  const abort=new AbortController();
+  let finish!:()=>void;
+  vi.mocked(fetchJSON).mockImplementation(async (url,init)=>{
+    if(url.includes('/workspace?')){
+      await new Promise<void>(resolve=>{finish=resolve;});
+      expect(init?.signal?.aborted).toBe(false);
+      return {projects:[
+        {project_id:'c',error:404},
+        {project_id:'b',data:{items:Array.from({length:50},(_,i)=>({id:String(i)}))}},
+        {project_id:'a',data:{items:[]}},
+      ]};
+    }
+    expect(url).toContain('offset=50');
+    return {items:[{id:'next'}]};
+  });
+  const result=Promise.allSettled([a.queryFn({signal:abort.signal}),b.queryFn({signal:new AbortController().signal}),c.queryFn({signal:new AbortController().signal})]);
+  await Promise.resolve();
+  abort.abort();
+  finish();
+  const rows=await result;
+  expect(rows.map(row=>row.status)).toEqual(['rejected','fulfilled','rejected']);
+  if(rows[1].status==='fulfilled')expect(rows[1].value.items).toHaveLength(51);
+  expect(fetchJSON).toHaveBeenCalledTimes(2);
+});
+
+it('groups pending draft reads for eligible projects without combining their results',async()=>{
+  const {draftQueries}=await import('../src/lib/workspace-queries');
+  vi.mocked(fetchJSON).mockClear().mockResolvedValueOnce({projects:[
+    {project_id:'a',data:{drafts:[{id:'mine'}]}},{project_id:'b',data:{drafts:[]}},
+  ]});
+  const queries=draftQueries([{id:'a'},{id:'b'}],'project','owner');
+  const result=await Promise.all(queries.map(query=>query.queryFn({signal:new AbortController().signal})));
+  expect(fetchJSON).toHaveBeenCalledTimes(1);
+  expect(result).toEqual([{drafts:[{id:'mine'}]},{drafts:[]}]);
+});

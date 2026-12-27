@@ -3,7 +3,7 @@ import { create } from 'zustand';
 import { focusManager, type QueryClient } from '@tanstack/react-query';
 import { api, type Event, type Session } from './api';
 import { cacheServerResources, SERVER_RESOURCE_QUERY_KEY, type ServerResourceResponse } from './server-resource-cache';
-import {cacheSessionRuntimes, type RuntimeUpdate} from './session-runtime-cache';
+import {cacheSessionRuntimes, switchingLocally, type RuntimeUpdate} from './session-runtime-cache';
 
 let queryClientRef: QueryClient | null = null;
 export const DAILY_USAGE_QUERY_KEY = ['daily-user-usage'] as const;
@@ -203,8 +203,14 @@ function refreshSessionLists(client: QueryClient, cancelInFlight: boolean, proje
   }
 }
 
-function refreshScheduledTasks(client: QueryClient) {
+function refreshScheduledTasks(client: QueryClient, pushed = false) {
+  // The editor reconciles all lists on settlement, including failed writes.
+  // A check-only mutation has no such refresh. Run events must still arrive.
+  const saving = pushed && client.isMutating({
+    mutationKey: ['scheduled-task-save'], predicate: m => m.state.variables === false,
+  });
   for (const queryKey of [['scheduled-tasks'], ['scheduled-task-runs']]) {
+    if (saving && queryKey[0] === 'scheduled-tasks') continue;
     void client.cancelQueries({ queryKey });
     void client.invalidateQueries({ queryKey });
   }
@@ -361,7 +367,7 @@ export function connectStream() {
         return;
       }
       if (event.type === 'scheduled-task.changed') {
-        if (queryClientRef) refreshScheduledTasks(queryClientRef);
+        if (queryClientRef) refreshScheduledTasks(queryClientRef, true);
         return;
       }
       if (event.type === 'feedback.changed' && event.session_id) {
@@ -530,11 +536,13 @@ export function connectStream() {
       }
       const client = queryClientRef;
       if (!client) return;
-      if (rowChanged && event.session_id) {
+      const localSwitch = event.session_id && switchingLocally(client, event.session_id) &&
+        (event.type === 'session.lifecycle' || event.type === 'session_resume' || event.type === 'conversation_new');
+      if (!localSwitch && rowChanged && event.session_id) {
         void refreshSessionRow(client, event.session_id, event.project_id, event.type==='conversation_new').catch(() => {
           // A later event or reconnect reconciles a failed read.
         });
-      } else if (lifecycleChanged) {
+      } else if (!localSwitch && lifecycleChanged) {
         refreshSessionLists(client, true, event.project_id);
       }
       if (event.session_id) {

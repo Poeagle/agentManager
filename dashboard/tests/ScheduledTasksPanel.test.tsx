@@ -70,6 +70,7 @@ const historicalSession: Session = {
 function renderPanel(sessionTabs: Array<{ id: string; label: string; customLabel?: string }> = []) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   render(<QueryClientProvider client={client}><ScheduledTasksPanel projectId="project-1" sessionTabs={sessionTabs} /></QueryClientProvider>);
+  return client;
 }
 const editor = () => within(screen.getByRole('dialog'));
 
@@ -229,6 +230,31 @@ describe('ScheduledTasksPanel', () => {
     await screen.findByText(task.name);
     await user.click(screen.getByTitle('立即执行'));
     expect(await screen.findByRole('alert')).toHaveTextContent(reason);
+  });
+
+  it('reconciles the task list once when a push arrives before the create receipt', async()=>{
+    const {connectStream,setQueryClient}=await import('../src/lib/websocket');
+    let socket!: {onmessage?:(evt:{data:string})=>void};
+    vi.stubGlobal('WebSocket',class {readyState=3;close(){} constructor(){socket=this as typeof socket;}});
+    const user=userEvent.setup();
+    const client=renderPanel();
+    try {
+      setQueryClient(client);
+      connectStream();
+      await screen.findByText('每日代码巡检');
+      await user.click(screen.getByRole('button',{name:'新建任务'}));
+      await user.type(editor().getByPlaceholderText('例如：每日代码巡检'),'保存测试');
+      await setText(user,'运行测试');
+      const create=vi.mocked(api.scheduledTasks.create).getMockImplementation()!;
+      vi.mocked(api.scheduledTasks.create).mockImplementationOnce(input=>{
+        socket.onmessage?.({data:JSON.stringify({type:'scheduled-task.changed'})});
+        return create(input);
+      });
+      vi.mocked(api.scheduledTasks.list).mockClear();
+      await user.click(screen.getByRole('button',{name:'创建任务'}));
+      await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
+      expect(api.scheduledTasks.list).toHaveBeenCalledTimes(1);
+    } finally {vi.unstubAllGlobals();client.clear();}
   });
 
   it('creates a new server-side session schedule with the entered prompt', async () => {

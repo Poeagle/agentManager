@@ -1,9 +1,10 @@
-import { KnowledgeDreams, dreamSummaryQuery } from './KnowledgeDreams';
+import {draftQueries,dreamQueries,knowledgeQueries} from '../lib/workspace-queries';
+import { KnowledgeDreams } from './KnowledgeDreams';
 import type { Project } from '../lib/api';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Plus, RefreshCw, Search, X } from 'lucide-react';
-import { knowledgeApi, knowledgeEntryKey, knowledgeItemsKey, knowledgeScopeLabels, type KnowledgeChange, type KnowledgeEntry, type KnowledgeKind, type KnowledgeScope } from '../lib/shared-knowledge';
+import { knowledgeApi, knowledgeEntryKey, knowledgeScopeLabels, type KnowledgeChange, type KnowledgeEntry, type KnowledgeKind, type KnowledgeScope } from '../lib/shared-knowledge';
 import { conversationClientId } from '../lib/conversation-timeline';
 import { SkillPackagePreview } from './CollaborationSkillPanel';
 import { KnowledgeArchiveDialog } from './KnowledgeArchiveDialog';
@@ -37,14 +38,6 @@ function makeDraft(kind: KnowledgeKind, entry?: KnowledgeEntry, content?: string
 
 type ProjectKnowledgeEntry = KnowledgeEntry & { projectId: string; projectName: string; canWrite: boolean };
 
-export function knowledgeListQuery(scope:KnowledgeScope, id:string, kind:KnowledgeKind, query:string, userId?:string) {
-  return {
-    queryKey:knowledgeItemsKey(scope,id,kind,query,true,userId),
-    queryFn:({signal}:{signal:AbortSignal})=>knowledgeApi.list(scope,id,kind,query,true,signal),
-    retry:false, staleTime:1000,
-  };
-}
-
 export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
   projects: readonly Project[]; currentUserId?: string; onBack: () => void;
 }) {
@@ -68,12 +61,11 @@ export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
   const keyFor = (id: string) => [...prefix, id, scope, currentUserId] as const;
   const key = keyFor(projectId);
   const locations = range === 'platform' ? [{ id: '', name: '全平台' }] : projects;
-  const queries = useQueries({ queries: (dreams ? [] : locations).map(project =>
-    knowledgeListQuery(scope,project.id,kind,query,currentUserId)) });
+  const queries = useQueries({ queries: knowledgeQueries(dreams ? [] : locations,scope,kind,query,currentUserId) });
   function prepareDreams() {
     if (dreams || range !== 'project') return;
-    for (const project of projects.slice(0,8))
-      void client.prefetchQuery(dreamSummaryQuery(scope,project.id,currentUserId));
+    for (const query of dreamQueries(projects.slice(0,8),scope,currentUserId))
+      void client.prefetchQuery(query);
   }
   const results = queries.map((query,index) => ({ project: locations[index], query }));
   const writableProjects = results.filter(result => result.query.data?.can_write).map(result => result.project);
@@ -84,9 +76,7 @@ export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
   const canWrite = !!access?.can_write;
   const canRecover = !!access?.can_recover_drafts;
   const recoveryProjects = results.filter(result => result.query.data?.can_recover_drafts).map(result => result.project);
-  const legacyQueries = useQueries({ queries: recoveryProjects.map(({ id }) => ({
-    queryKey: [...keyFor(id), 'drafts'], queryFn: () => knowledgeApi.legacyDrafts(scope, id), retry: false,
-  })) });
+  const legacyQueries = useQueries({ queries: draftQueries(recoveryProjects,scope,currentUserId) });
   const legacyDrafts = recoveryProjects.flatMap((project, index) => (legacyQueries[index].data?.drafts ?? [])
     .map(item => ({ ...item, projectId: project.id, projectName: project.name })));
   const detail = useQuery({ queryKey: [...key, 'item', kind, selection && knowledgeEntryKey(selection)], enabled: !!selection && !draft, retry: selection?.owner_id ? false : undefined,

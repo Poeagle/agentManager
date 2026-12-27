@@ -104,7 +104,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.1.1',
+    version:'7.1.2',
     updatedAt:'2026-12-27',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -788,6 +788,14 @@ export function getAgentApiContract() {
         description:'Use memory.dream with scope, base_revision and dream_command. Settings apply to this scope, default daily at 03:00 server time. Requires knowledge write permission. Re-read on 409 or uncertain outcome.',
         request:{scope:{type:'string',required:true},version:{type:'integer',required:true},command:{type:'object',required:true,description:'action=settings with settings {enabled,time,mode:suggest|smart|auto,ai,onChanges}, run, or undo with run and optional index. suggest previews only. smart and auto consolidate without approval. Unconfigured shared projects default to AI. AI uses the platform model when enabled, otherwise an authorized account model. AI groups complementary memories and archives obsolete entries after reviewing the sources. Conflicts stay unchanged. Skill promotion requires repeated validated reuse and concrete benefits.'}},
         response:{version:'New revision',runs:'Recent results, retained conflicts and undo snapshots'},errors:{400:'Unsupported command or invalid settings',403:'Write access required',409:'Knowledge or settings changed'}},
+      {category:'Shared knowledge',method:'GET',path:'/api/knowledge/workspace',resource:'knowledge',operations:['workspace'],keywords:['批量项目知识首屏'],
+        description:'Browser session only. Read the first 50 entries or dream summaries per accessible project. Agents use memory.search or memory.dream.',
+        request:{project_ids:{type:'string',required:true,description:'1 to 8 unique comma-separated project IDs'},scope:{type:'project | private-project',required:true},view:{type:'memory | skill | dreams | drafts',required:true}},
+        response:{projects:'Ordered project_id with data or error status. Dream summaries require write access. Legacy drafts require recovery access.'}},
+      {category:'Platform Skills',method:'GET',path:'/api/skills/workspace',resource:'skill',operations:['workspace'],keywords:['批量项目技能目录'],
+        description:'Browser session only. List directory Skills for up to eight projects. Agents use platform_api.call with resource=skill and operation=installed for one project.',
+        request:{project_ids:{type:'string',required:true,description:'1 to 8 unique comma-separated project IDs'}},
+        response:{projects:'Ordered project_id with data.groups or error status',global:'Shared directory groups once per authorized batch'}},
       {category:'Shared knowledge',method:'GET',path:'/api/knowledge/dreams', resource: 'knowledge', operations: ['read_dreams'],description:'Browser-session API for scoped dream settings and snapshots. Requires knowledge write access. Query scope and project_id for project scopes. Use view=summary for the project dream table without snapshots.',keywords:['项目梦境总表','所有项目梦境','梦境汇总'],request:{scope:{type:'string',required:true},project_id:{type:'string'},view:{type:'summary'}},response:{inventory:'Eligible and pending counts',latest:'Most recent result without content',lastApplied:'Latest retained effective change; full view returns settings, related pairs and runs'}},
       {category:'Shared knowledge',method:'POST',path:'/api/knowledge/dreams', resource: 'knowledge', operations: ['manage_dreams'],description:'Browser-session API for dream settings, automatic runs and rollback. Query scope and project_id for project scopes. Send version and command as for the agent-docs endpoint.'},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/knowledge', resource: 'knowledge', operations: ['search'],keywords:['查找项目记忆', '搜索平台 Skill', '共享知识', '个人记忆', '个人 Skill', 'Agent 读取次数', '分页检索记忆', '按标题直读记忆', '分页检索技能'],

@@ -10,14 +10,14 @@ import { existsSync } from 'fs';
 import {readArchiveTask} from '../services/archive-reader.js';
 import {MAX_SKILL_TOTAL_BYTES} from '../services/skill-package.js';
 import { getDb } from '../db/index.js';
-import { userOwnsProject, userProjectIds } from '../auth.js';
+import { stillAuthorizedRead, userOwnsProject, userProjectIds } from '../auth.js';
 import { requirePermission } from '../services/rbac.js';
 import { getSession } from '../services/session-manager.js';
 import { shellSingleQuote } from '../services/agents/shell.js';
 import { privateResourcePath } from '../services/shared-resources/path-guard.js';
 import { authenticatedPlatformTab } from '../services/agent-docs.js';
 import { knowledgeReadCounts, recordKnowledgeRead, type KnowledgeUsageScope } from '../services/knowledge-usage.js';
-import { tabId } from './agent-docs-inputs.js';
+import { tabId, workspaceProjects } from './agent-docs-inputs.js';
 import { notifyOwnedPersonalSkillChange, removePersonalKnowledgeAccess } from '../services/personal-knowledge-access.js';
 import {
   deletePersonalSkill, isSkillFilePath, isValidSkillName, listPlatformSkills,
@@ -651,16 +651,45 @@ export const skillsRoutes: FastifyPluginAsync = async (app) => {
     return { ok: true };
   });
 
+  async function readGroup(loc:SkillLocation){
+    return {key:loc.key,tool:loc.tool,toolLabel:loc.toolLabel,scope:loc.scope,
+      label:loc.label,dir:loc.dir,readOnly:loc.readOnly,skills:await listSkillsIn(loc)};
+  }
+
+  app.get('/skills/workspace',async(req,reply)=>{
+    reply.header('Cache-Control','private, no-store');
+    if(req.apiKeyGrants)return reply.code(403).send({error:'仅支持网页会话'});
+    if(!requirePermission(req,reply,'agent_api','read'))return;
+    const query=req.query as Record<string,unknown>;
+    const ids=workspaceProjects.safeParse(query.project_ids);
+    if(!ids.success || Object.keys(query).length!==1)return reply.code(400).send({error:'项目列表无效'});
+    const userId=req.user!.id;
+    // User and system directories are shared within this request only.
+    let global:Promise<Awaited<ReturnType<typeof readGroup>>[]>|undefined;
+    const projects=await Promise.all(ids.data.map(async project_id=>{
+      const project=resolveProjectPath(userId,project_id);
+      if(!project.ok)return {project_id,error:project.code};
+      const locations=getLocations(project.path).filter(loc=>!privateResourcePath(loc.dir));
+      global??=Promise.all(locations.filter(loc=>loc.scope!=='project').map(readGroup));
+      const groups=await Promise.all(locations.filter(loc=>loc.scope==='project').map(readGroup));
+      return {project_id,path:project.path,groups};
+    }));
+    const shared=await global;
+    if(!stillAuthorizedRead(req))return reply.code(403).send({error:'读取权限已变化'});
+    const rows=projects.map(({project_id,path,groups,error})=>{
+      if(!groups)return {project_id,error};
+      const current=resolveProjectPath(userId,project_id);
+      return current.ok && current.path===path ? {project_id,data:{groups}} : {project_id,error:404};
+    });
+    return {projects:rows,global:rows.some(row=>row.data)?shared:[]};
+  });
+
   // List a project's skills grouped by location (project + global references).
   app.get<{ Querystring: { project_id?: string } }>('/skills', async (req, reply) => {
     const r = resolveProjectPath(req.user!.id, req.query.project_id);
     if (!r.ok) return reply.status(r.code).send({ error: r.error });
 
-    const locations=getLocations(r.path).filter(loc=>!privateResourcePath(loc.dir));
-    const groups = await Promise.all(locations.map(async loc=>({
-      key:loc.key,tool:loc.tool,toolLabel:loc.toolLabel,scope:loc.scope,
-      label:loc.label,dir:loc.dir,readOnly:loc.readOnly,skills:await listSkillsIn(loc),
-    })));
+    const groups=await Promise.all(getLocations(r.path).filter(loc=>!privateResourcePath(loc.dir)).map(readGroup));
     return { groups };
   });
 

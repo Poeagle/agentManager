@@ -196,6 +196,8 @@ const entries = [
   ]),
   ...operations('共享资料与 Skill', [
     ['GET /api/integrations/agent-docs', null, '读取内置 Agent Docs Skill 或指定文件', 'Query: file?'],
+    ['GET /api/knowledge/workspace', null, '网页批量项目知识首屏', 'Query: project_ids (1–8), scope, view. Agents use memory.search or memory.dream', 'user'],
+    ['GET /api/skills/workspace', null, '网页批量项目技能目录', 'Query: project_ids (1–8). Agents use platform_api.call with resource=skill and operation=installed', 'user'],
     ['GET /api/knowledge/dreams', null, '网页查看项目梦境总表和整理记录', 'Query: scope, project_id?, view=summary? for counts without snapshots; Agents use memory.dream', 'user'],
     ['POST /api/knowledge/dreams', null, '网页设置、自动整理和撤销梦境', 'Query: scope, project_id?; Body: version, command. Agents use memory.dream', 'user'],
     ['GET /api/knowledge', null, '查找共享记忆和 Skill', 'Query: scope?, project_id?, kind?, q?, preview?, offset?, limit?'],
