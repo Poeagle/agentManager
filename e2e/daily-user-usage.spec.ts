@@ -726,14 +726,22 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       await account.getByRole('button',{name:/查看本轮和今日项目排名/}).click();
       const ranking=page.getByRole('dialog',{name:'账号项目排名'});
       await expect(ranking.getByRole('rowheader')).toHaveText('研发工作台1 用户');
-      await expect(ranking.getByRole('cell',{name:width>=880?/892,600,000/:'892.6M'})).toBeVisible();
+      const checkHeading=async()=>{
+        if(width<1004)return;
+        const tops=await ranking.locator('header h3, .ranking-week span, .ranking-range span').evaluateAll(
+          fields=>fields.map(field=>field.getBoundingClientRect().top));
+        expect(tops.length).toBeGreaterThanOrEqual(6);
+        expect(Math.max(...tops)-Math.min(...tops)).toBeLessThan(6);
+      };
+      await checkHeading();
+      await expect(ranking.getByRole('cell',{name:'892.6M'})).toBeVisible();
       await expect(ranking.getByRole('columnheader',{name:'缓存率'})).toHaveCount(width>=880?1:0);
       if(width>=880){
         await expect(ranking.getByText('96.70%',{exact:true})).toBeVisible();
         await expect(ranking.getByText('(321.20)',{exact:true})).toBeVisible();
         await expect(ranking.getByText('(552.65)',{exact:true})).toBeVisible();
       }
-      if(width>=880)await expect(ranking.getByRole('cell',{name:'852,000,000'})).toBeVisible();
+      if(width>=880)await expect(ranking.getByTitle('852,000,000 Token')).toContainText('852M');
       expect(await ranking.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
       await ranking.getByRole('button',{name:'展开 研发工作台'}).click();
       await ranking.getByRole('button',{name:'展开 成员甲'}).click();
@@ -745,13 +753,14 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       await ranking.getByRole('button',{name:'今日'}).click();
       await expect(ranking.getByRole('rowheader')).toHaveText('今日工作台');
       await expect(ranking).toContainText('00:00 至 00:42');
-      await expect(ranking.getByRole('cell',{name:'12,500'})).toBeVisible({visible:width>=880});
+      await checkHeading();
+      await expect(ranking.getByRole('cell',{name:'12.5K'})).toBeVisible({visible:width>=880});
       await ranking.screenshot({path:info.outputPath(`today-${view}-${width}.png`)});
       await ranking.getByRole('button',{name:'用户'}).click();
       const users=page.getByRole('dialog',{name:'账号用户排名'});
       await expect(users.getByRole('rowheader')).toHaveText('成员甲');
       await expect(users.locator('header')).toContainText('00:00 至 00:42');
-      await expect(users.getByRole('cell',{name:'12,500'})).toBeVisible({visible:width>=880});
+      await expect(users.getByRole('cell',{name:'12.5K'})).toBeVisible({visible:width>=880});
       await page.keyboard.press('Escape');
       await expect(ranking).toHaveCount(0);
     }

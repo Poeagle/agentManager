@@ -147,7 +147,7 @@ it('renders long token counts compactly while retaining exact counts in titles',
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="compact" name="Compact"/></QueryClientProvider>);
  const row=(await screen.findByText('/compact')).closest('tr')!;
  expect(row).toHaveTextContent('423.2M');
- expect(row).toHaveTextContent('397.7M');
+ expect(row).toHaveTextContent('397.67M');
  expect(within(row).getByTitle('423,195,205 Token')).toBeVisible();
  const summary=screen.getByRole('group',{name:'Token 用量'});
  expect(within(summary).getByText('424.22M (—)')).toHaveAttribute('title', expect.stringContaining('总量'));

@@ -10,9 +10,8 @@ import {TablePagination,tablePageCount,useTablePagination} from './table/TablePa
 import {groupUsage,usageUserTitle,type UsageRow as Row,type Metrics,type UsageGroup} from './codex-usage-groups';
 import type {ProviderPage} from './ProviderDiagnostics';
 import {sortGroups,usageFieldDescriptions} from './use-usage-table';
-import {formatApiCost,numeric,readAccountPages,readProviderReport,tokenMetrics,treeKeys} from './usage-report-data';
+import {formatApiCost,formatUsageTokens,numeric,readAccountPages,readProviderReport,tokenMetrics,treeKeys} from './usage-report-data';
 
-const compact=new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1});
 const quotaFormatter=new Intl.NumberFormat(undefined,{maximumFractionDigits:4});
 const countFormatter=new Intl.NumberFormat();
 const quotaNumber=(n:number|null)=>n===null?'':quotaFormatter.format(n);
@@ -68,7 +67,7 @@ function MetricCells({node,fields,amountTotal,apiMode,currency}:GroupProps){
   const {count,cost}=metrics.find(metric=>metric.key===key)!;
   return <td key={key} data-field-description={description} className={key==='total'?'ci-total':undefined}
    title={count==null?undefined:`${countFormatter.format(count)} Token`}>
-   {count==null?'':compact.format(count)}<span className="ci-token-cost" title={costTitle}> ({cost})</span>
+   {count==null?'':formatUsageTokens(count)}<span className="ci-token-cost" title={costTitle}> ({cost})</span>
   </td>;
  });
 }
