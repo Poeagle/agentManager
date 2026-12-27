@@ -345,9 +345,23 @@ test('standalone phone keeps the bottom tabs at the safe area when the viewport 
     // The 61px tab bar sits immediately above the 34px home indicator inset.
     expect(await tabTop()).toBe(852 - 34 - 61);
     const searchTop = (await filter.boundingBox())!.y;
+    const visibleHeight = 852 - 59;
+    async function checkTabs() {
+      for (const name of ['Agent', 'Super Agent', '活跃', '我的']) {
+        const button = tabs.getByRole('button', { name, exact: true });
+        await expect(button).toHaveText(name);
+        const box = (await button.boundingBox())!;
+        expect(box.y + box.height).toBeLessThanOrEqual(visibleHeight);
+      }
+    }
     await setViewport(852 - 59);
     await page.screenshot({ path: info.outputPath('standalone-home.png') });
-    expect(await tabTop()).toBe(852 - 34 - 61);
+    await checkTabs();
+    expect(await tabTop()).toBe(visibleHeight - 61);
+    await tabs.getByRole('button', { name: '我的' }).tap();
+    await expect(page.getByRole('button', { name: '刷新应用' })).toBeVisible();
+    await checkTabs();
+    await tabs.getByRole('button', { name: 'Agent', exact: true }).tap();
     expect((await filter.boundingBox())!.y).toBe(searchTop);
 
     await filter.focus();
@@ -355,7 +369,7 @@ test('standalone phone keeps the bottom tabs at the safe area when the viewport 
     expect(await tabTop()).toBe(65 + 420 - 34 - 61);
     await filter.blur();
     await setViewport(852 - 59);
-    expect(await tabTop()).toBe(852 - 34 - 61);
+    await checkTabs();
     await page.evaluate(() => Reflect.deleteProperty(navigator, 'standalone'));
     await setViewport(852 - 59);
     expect(await tabTop()).toBe(852 - 59 - 34 - 61);

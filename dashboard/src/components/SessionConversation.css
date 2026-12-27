@@ -1401,7 +1401,7 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
   .conversation-reading-toolbar .conversation-reading-actions .channel-chat-name { width: auto; max-width: 100%; }
 
   .session-chat:not([data-presentation=notification]) .session-chat-composer {
-    padding: 0 8px max(8px,env(safe-area-inset-bottom));
+    padding: 0 8px max(8px,var(--phone-bottom-inset,env(safe-area-inset-bottom)));
     max-height: min(55dvh, 60%);
     overflow-y: auto;
   }
