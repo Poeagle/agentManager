@@ -964,9 +964,14 @@ export interface AgentIdentityPort {
   /** Delete the adapter-owned durable conversation source before purging the platform row. */
   purgeHistory?(context: AgentContext): Promise<void>;
 }
-/** Resolved ports used by the platform. Unsupported optional operations have
- * one shared implementation that reports an explicit capability error. */
+/** Isolated, tool-free inference using an account authorized for the actor. */
+export interface AgentBackgroundModel {
+  (userId:string, messages:{role:'system'|'user';content:string}[], signal:AbortSignal):
+    Promise<{content:string; model?:string} | undefined>;
+}
+/** Resolved ports used by the platform. */
 export interface AgentAdapter {
+  backgroundModel?: AgentBackgroundModel;
   nativeChildren?: AgentNativeChildrenPort;
   descriptor: AgentDescriptor;
   identity: AgentIdentityPort;
@@ -988,6 +993,7 @@ export interface AgentAdapter {
 /** New providers implement conversation ports and only the optional features
  * they advertise. Managed providers need no CLI command or file codec. */
 export interface AgentDefinition {
+  backgroundModel?: AgentBackgroundModel;
   nativeChildren?: AgentNativeChildrenPort;
   descriptor: AgentDescriptor;
   identity?: AgentAdapter["identity"];

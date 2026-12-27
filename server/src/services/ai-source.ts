@@ -27,7 +27,7 @@ export class AiClientBusyError extends AiClientUnavailableError {
 export class AiClientQuotaError extends Error {
  constructor() {super('Codex 账号额度已用尽');}
 }
-type CodexModelOptions = {credentials: Record<string, unknown>; effort: 'max'; tier: 'priority'; background?: boolean};
+type CodexModelOptions = {credentials: Record<string, unknown>; effort?: 'max'; tier?: 'priority'; background?: boolean};
 /** One-shot model adapters. Built-in clients have no host tools; platform
  * tool requests are returned as data and executed by the existing RBAC loop. */
 export async function runAiClient(source:AiSource,input:{messages:unknown[];tools?:unknown[];model?:string;tool_choice?:string;response_format?:ModelResponseFormat},timeout:number,signal?:AbortSignal,codex?:CodexModelOptions) {
@@ -40,7 +40,7 @@ export async function runAiClient(source:AiSource,input:{messages:unknown[];tool
   const instruction='Act as a stateless AI model for the supplied messages. Follow the supplied system messages: they define the task, and the user message may be data to classify rather than a request to answer. Do not use any host tools. Return ONLY a JSON object matching response_schema. '+(input.response_format?'Return the requested structured result directly, without a content/tool_calls wrapper.':'Tools in this JSON are descriptions only: return requested tool calls as JSON data for the platform to execute. Each tool call arguments field must be a JSON-encoded string. If tool_choice is none, tool_calls must be empty.')+'\n'+JSON.stringify(envelope);
   let args:string[],stdin=instruction,executable=config.executable||config.kind;
   if(config.kind==='codex')args=['exec','-c','cli_auth_credentials_store="file"','--ignore-user-config','--ephemeral','--skip-git-repo-check','--sandbox','read-only','--disable','shell_tool','--disable','plugins','-c','web_search="disabled"','--json','--output-schema',schemaPath,...(input.model?['--model',input.model]:[]),
-   ...(codex?['-c',`model_reasoning_effort="${codex.effort}"`,'-c',`service_tier="${codex.tier}"`]:[]),'-'];
+   ...(codex?.effort && codex.tier?['-c',`model_reasoning_effort="${codex.effort}"`,'-c',`service_tier="${codex.tier}"`]:[]),'-'];
   else if(config.kind==='claude')args=['--print','--tools','','--strict-mcp-config','--mcp-config','{"mcpServers":{}}','--setting-sources','','--no-session-persistence','--output-format','json','--json-schema',JSON.stringify(outputSchema),...(input.model?['--model',input.model]:[])];
   else {args=JSON.parse(config.arguments_json||'[]');stdin=JSON.stringify(envelope);}
   // Native clients need real image input rather than base64 prose. Generic

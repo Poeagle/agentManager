@@ -22,7 +22,7 @@ export type DreamProposal = {
   reason: string;
   before: DreamDocument[];
   after: DreamDocument[];
-  status: 'preview' | 'applied' | 'undone';
+  status: 'preview' | 'applied' | 'undone' | 'retained';
   verification?: string;
 };
 
@@ -33,11 +33,26 @@ export type DreamRun = {
   mode: DreamSettings['mode'];
   count: number;
   skipped: number;
+  reviewed?: number;
+  incremental?: boolean;
+  validated?: number;
+  modelSource?: 'account'|'platform';
+  model?: string;
   proposals: DreamProposal[];
   warning?: string;
 };
 
+export type DreamInventory = {memories:number; pending:number; skills:number; changedSkills:number};
+export type DreamTopic = Pick<DreamDocument,'id'|'title'|'description'>;
+export type DreamSummary = Pick<DreamState,'settings'|'next'|'checked'|'timezone'> & {
+  inventory: DreamInventory;
+  latest?: {at:string; applied:number; preview:number; undone:number; retained:number; warning?:string};
+  lastApplied?: string;
+};
+
 export type DreamState = {
+  inventory?: DreamInventory;
+  related?: DreamTopic[][];
   settings: DreamSettings;
   version: number;
   timezone: string;

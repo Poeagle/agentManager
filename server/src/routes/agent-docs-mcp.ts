@@ -203,7 +203,7 @@ const metadata = {
 };
 const memory = z.strictObject({
   select: readSelection,
-  dream_command: dreamCommand.optional().describe('For dream, omit to read. To change, pass base_revision from version and settings, run or undo. Runs complete automatically. suggest is preview only.'),
+  dream_command: dreamCommand.optional().describe('For dream, omit to read. To change, pass base_revision from version and settings, run or undo. Runs complete automatically. AI consolidates related memories with a separate coverage check, using an authorized account if the platform model is disabled. suggest is preview only.'),
   action: actionSchema('memory', 'search uses query and checks up to 48 memory bodies per scope. body_search_limited means partial coverage. delete archives, purge requires explicit user approval for permanent deletion. restore uses archive or retained edit or pre-merge revision. defer uses maintenance receipt. access lists eligible recipients.'),
   ...metadata,
   revision: positiveRevision.optional().describe('Restore archive or retained edit or pre-merge revision. Read retained revision with history=true.'),
