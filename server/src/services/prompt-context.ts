@@ -1,4 +1,4 @@
-import {scanBytes,type HistoryScanner} from './history-scan.js';
+import {scanBytes} from './history-scan.js';
 import {createServiceReader} from './service-reader.js';
 import {getDb} from '../db/index.js';
 import {clipped} from './agents/history-text.js';
@@ -99,7 +99,7 @@ export function limitPromptContext(turns: PromptContextTurn[], rounds: number): 
 export {extractClaudePromptContext} from './agents/claude/prompt-context.js';
 export {extractCodexPromptContext} from './agents/codex/prompt-context.js';
 
-async function relevantTailEntries(filePath: string, kind: CliType, maxBytes: number, scan:HistoryScanner, scratch?:Buffer): Promise<{ entries: unknown[]; reachedStart: boolean }> {
+async function relevantTailEntries(filePath: string, kind: CliType, maxBytes: number, scratch?:Buffer): Promise<{ entries: unknown[]; reachedStart: boolean }> {
   const entries: unknown[] = [];
   const size = (await stat(filePath)).size;
   const length = Math.min(size, maxBytes);
@@ -120,7 +120,7 @@ async function relevantTailEntries(filePath: string, kind: CliType, maxBytes: nu
       try { entries.push(JSON.parse(line)); } catch { /* partial line while CLI is writing */ }
     };
     if (codec.candidateTypes) {
-      scan(buffer.subarray(0,used),offset>0,codec.candidateTypes,(start,end)=>parse(buffer.toString('utf8',start,end)));
+      scanBytes(buffer.subarray(0,used),offset>0,codec.candidateTypes,(start,end)=>parse(buffer.toString('utf8',start,end)));
     } else {
       const lines=buffer.toString('utf8',0,used).split('\n');
       if (offset>0) lines.shift();
@@ -170,9 +170,9 @@ export async function loadAgentMessagesFromFile(filePath:string,kind:CliType):Pr
   return 'messages' in result?result.messages:[];
 }
 
-export async function decodeHistoryTail({filePath,kind,rounds}:HistoryQuery,scan:HistoryScanner=scanBytes,scratch?:Buffer):Promise<HistoryResult> {
+export async function decodeHistoryTail({filePath,kind,rounds}:HistoryQuery,scratch?:Buffer):Promise<HistoryResult> {
   for(const budget of CONTEXT_TAIL_BUDGETS){
-    const {entries,reachedStart}=await relevantTailEntries(filePath,kind,budget,scan,scratch);
+    const {entries,reachedStart}=await relevantTailEntries(filePath,kind,budget,scratch);
     const done=reachedStart||budget===CONTEXT_TAIL_BUDGETS.at(-1);
     if(rounds!==undefined){
       const turns=getAgent(kind).history.file!.turns(entries,rounds);

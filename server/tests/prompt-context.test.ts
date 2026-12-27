@@ -223,10 +223,14 @@ it('wipes shared memory and keeps concurrent files and decoding policies indepen
         .map(payload=>JSON.stringify({type:'event_msg',payload})).join('\n'));
       return file;
     });
-    await decodeHistoryTail({kind:'codex',filePath:files[0]},undefined,scratch);
+    await decodeHistoryTail({kind:'codex',filePath:files[0]},scratch);
     expect(scratch.every(v=>!v)).toBe(true);
-    await expect(decodeHistoryTail({kind:'codex',filePath:files[1]},()=>{throw Error('test');},scratch)).rejects.toThrow('test');
-    expect(scratch.every(v=>!v)).toBe(true);
+    const {getAgent}=await import('../src/services/agents/index.js');
+    const filter=vi.spyOn(getAgent('codex').history.file!,'relevant').mockImplementationOnce(()=>{throw Error('test');});
+    try {
+      await expect(decodeHistoryTail({kind:'codex',filePath:files[1]},scratch)).rejects.toThrow('test');
+      expect(scratch.every(v=>!v)).toBe(true);
+    }finally{filter.mockRestore();}
     await Promise.all(files.map(async (path,i)=>{
       const [messages,turns]=await Promise.all([
         loadAgentMessagesFromFile(path,'codex'),loadPromptContextFromFile(path,'codex',1),

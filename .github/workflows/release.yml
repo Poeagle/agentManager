@@ -28,9 +28,6 @@ jobs:
             server/package-lock.json
             dashboard/package-lock.json
 
-      - name: Build optional Linux x64 history scanner
-        run: npm --prefix server run build:history
-
       - name: Build release archive
         run: bash scripts/build-archive.sh
 
