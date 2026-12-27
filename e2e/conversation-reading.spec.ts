@@ -96,7 +96,7 @@ test('conversation controls share the project toolbar and rich content remains n
     await mobile.getByRole('list',{name:project.name+'的 agent'}).getByRole('button').first().tap();
     const last = mobile.getByText(latest,{exact:true});
     await expect(last).toBeInViewport();
-    expect.soft(knowledgeReads).toBe(0);
+    await expect.poll(() => knowledgeReads).toBeGreaterThan(0);
     await expect.soft(mobile.getByRole('button',{name:'查看消息全文'})).toHaveCount(0,{timeout:450});
     await expect(mobile.getByRole('heading',{name:'第 3 部分',exact:true})).toBeVisible({timeout:3000});
     await mobile.evaluate(()=>document.fonts.ready);

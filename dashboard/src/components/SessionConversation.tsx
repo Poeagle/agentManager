@@ -2168,18 +2168,18 @@ export function SessionConversation({
   let groups = useMemo(() => groupConversationProgress(
     duplicateImages.size ? displayed.filter(message=>!duplicateImages.has(message.id)) : displayed,
   ), [displayed, duplicateImages]);
-  const showKnowledgeChanges = !touchPhone && active && canRead && !notificationView && !!session.project_id && session.mode === 'session';
-  const showPrograms=active&&canRead&&!notificationView&&session.mode==='session';
-  const programs=useProgramMessages(session.id,showPrograms);
+  const showSessionCards = active && canRead && !notificationView && session.mode === 'session';
+  const showKnowledgeChanges = showSessionCards && !!session.project_id;
+  const programs=useProgramMessages(session.id,showSessionCards);
   // Pages are newest first, including their tie-breaker for simultaneous runs.
-  const programRows=useMemo(()=>showPrograms&&!programs.isError
+  const programRows=useMemo(()=>showSessionCards&&!programs.isError
     ? (programs.data?.pages.flatMap(page=>page.messages??[])??[]).reverse()
-    : [],[programs.data,showPrograms,programs.isError]);
+    : [],[programs.data,showSessionCards,programs.isError]);
   const latestProgram=programRows.at(-1)?.id;
   useLayoutEffect(()=>{if(latestProgram)followBottom();},[latestProgram,followBottom]);
   const { data: knowledgeUpdates } = useSessionKnowledgeChanges(session.id, agentNativeId(session), session.project_id, showKnowledgeChanges);
   const feedbackNativeId = agentNativeId(session) ?? page?.native_id;
-  const showFeedback = !touchPhone && active && canRead && !notificationView && session.mode === 'session' && Boolean(feedbackNativeId);
+  const showFeedback = showSessionCards && Boolean(feedbackNativeId);
   const { data: feedback } = useSessionFeedback(session.id, feedbackNativeId, showFeedback);
   const inputsForCards = useMemo(() => displayed.filter(message =>
     message.role === 'user' && !isWaitingConversationInput(message) && !automaticConversationContext(message.text)), [displayed]);
@@ -2962,7 +2962,7 @@ export function SessionConversation({
   // Merge only at render time. Program output never enters native history or brief context.
   const programGroups:string[][]=[];
   let programIndex=0;
-  if(showPrograms&&programs.hasNextPage)feed.push(<button type="button" key="older-programs" disabled={programs.isFetchingNextPage}
+  if(showSessionCards&&programs.hasNextPage)feed.push(<button type="button" key="older-programs" disabled={programs.isFetchingNextPage}
     onClick={()=>void programs.fetchNextPage()}>加载更早的程序结果</button>);
   const appendPrograms=(until:number)=>{
     while(programIndex<programRows.length&&Date.parse(programRows[programIndex].published_at)<=until){
