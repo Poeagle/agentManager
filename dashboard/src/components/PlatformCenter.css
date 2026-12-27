@@ -55,46 +55,103 @@
 }
 
 .phone-provider-status {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding-inline: 12px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(135px,1fr));
+  gap: 10px;
+  padding: 16px 16px 12px;
 }
+.phone-provider-status:empty { display:none; }
 .phone-provider-status button {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 5px;
-  min-height: 44px;
-  color: var(--accent-ink);
+  gap: 8px;
+  min-height: 56px;
+  white-space:nowrap;
+  padding: 0 12px;
+  border-radius: 14px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 600;
 }
+.phone-provider-status button > :last-child { margin-left:auto; color:var(--text-muted); }
 .manager-content[data-section="providers"] .agent-management-page {
   min-height: 0;
-  padding-top: 0;
+  padding: 0 16px 12px;
 }
-.manager-content[data-section="providers"] .agent-provider-table > table > thead > tr > th {
-  padding-inline: 3px;
+.phone-provider-tools > div,
+.phone-provider-tools button,
+.phone-provider-models {
+  display: flex;
+  align-items: center;
 }
-.manager-content[data-section="providers"] .agent-provider-table .smart-table-heading {
-  gap: 2px;
+.phone-provider-tools > div { border-bottom:1px solid var(--border); padding-block:2px 6px; }
+.phone-provider-tools h3 { margin-right:auto; font-size:17px; font-weight:600; }
+.phone-provider-tools h3 span { margin-left:3px; color:var(--text-secondary); font-size:14px; font-weight:400; }
+.phone-provider-tools button,
+.phone-provider-models {
+  min-width:44px;
+  min-height:44px;
+  justify-content:center;
+  gap:3px;
+  font-size:15px;
+  font-weight:500;
+  color:var(--accent-ink);
 }
-.manager-content[data-section="providers"] .agent-provider-table .table-actions-column {
-  min-width: 0;
+.phone-provider-tools button:has(.lucide-refresh-cw),
+.phone-provider-tools button[data-active="false"]:not([aria-expanded="true"]) { color:var(--text-secondary); }
+.phone-provider-tools button[data-active="true"],
+.phone-provider-tools button[aria-expanded="true"] { color:var(--accent-ink); }
+.phone-provider-tools button:disabled { opacity:.5; }
+.phone-provider-tools section {
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:6px;
+  padding-block:12px 4px;
+  border-bottom:1px solid var(--border);
 }
-.manager-content[data-section="providers"] .agent-provider-actions .table-button {
-  height: 34px;
-  min-width: 44px;
+.phone-provider-tools :is(input,select) {
+  min-width:0;
+  height:44px;
+  padding-inline:8px;
+  font-size:16px;
+  border-radius:9px;
+  background:var(--bg-secondary);
 }
-.manager-content[data-section="providers"] .agent-provider-table .row-expand {
-  height: 30px;
-  width: 22px;
+.phone-provider-tools input { grid-column:span 2; }
+.phone-provider-list { list-style:none; padding:0; margin:0; }
+.phone-provider-list > li { border-bottom:1px solid var(--border); }
+.phone-provider-row { position:relative; }
+.phone-provider-main {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto 18px;
+  align-items:center;
+  column-gap:7px;
+  row-gap:5px;
+  width:100%;
+  min-height:86px;
+  padding:15px 0;
+  font-size:14px;
+  line-height:20px;
+  text-align:left;
+  overflow-wrap:anywhere;
+  color:var(--text-secondary);
 }
-.manager-content[data-section="providers"] .agent-provider-table > table > tbody > tr > td:not(.detail-cell) {
-  padding: 6px 3px;
-  white-space: normal;
-  overflow-wrap: anywhere;
+.phone-provider-main strong {
+  font-size:17px;
+  font-weight:600;
+  line-height:23px;
+  color:var(--text-primary);
 }
-.manager-content[data-section="providers"] .agent-provider-table small {
-  display: block;
-  color: var(--text-secondary);
-  font-size: 11px;
+.phone-provider-main .agent-provider-status { grid-area:1 / 2; font-size:13px; gap:5px; }
+.phone-provider-main > svg { grid-area:1 / 3; color:var(--text-muted); }
+.phone-provider-main > span:not(.agent-provider-status) { grid-column:1 / -1; padding-right:68px; }
+.phone-provider-balance { color:var(--text-primary); font-variant-numeric:tabular-nums; }
+.phone-provider-models { position:absolute; right:0; bottom:3px; min-width:62px; font-size:14px; }
+.phone-provider-models svg { transform:rotate(90deg); }
+.phone-provider-models[aria-expanded="true"] svg { transform:rotate(-90deg); }
+.phone-provider-detail { min-width:0; overflow:auto; padding-bottom:12px; }
+:is(.phone-provider-tools,.phone-provider-list,.phone-provider-status) button:active { background:var(--bg-hover); }
+@media (max-width: 380px) {
+  .phone-provider-status button { padding-inline:8px; gap:4px; font-size:14px; }
 }

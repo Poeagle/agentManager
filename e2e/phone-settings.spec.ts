@@ -20,6 +20,33 @@ for (const shell of [false, true]) {
       await page.request.put('/api/settings', {
         data: { settings: { statusline_prompted: 'true', app_theme: 'light' } },
       });
+      // Mirror a mixed list with stale, unsupported and current balances.
+      const catalog = await (await page.request.get('/api/agent-management')).json();
+      const codex = catalog.agents.find((item:{agent:{id:string}})=>item.agent.id==='codex').state;
+      const providers = ['Atlas','North','Test-API','Luna','Edge'].map((name,index)=>({
+        ...codex.providers[0], id:'sample-'+index, name, enabled:true, status:'ready',
+        authentication:{mode:'api', method:'API Key'}, fields:[{key:'providerRateMultiplier',value:'0.2'}],
+      }));
+      codex.providers = [...providers, ...codex.providers];
+      await page.route('**/api/claude/environments', route=>route.fulfill({json:{environments:[
+        {id:'sample',name:'Test Claude',enabled:true,can_control:true},
+      ]}}));
+      await page.route('**/api/claude/environments/sample/balance*', route=>route.fulfill({json:{
+        amount:15.25,status:'available',todayActualCost:3.25,
+      }}));
+      await page.route('**/api/codex/environments', route=>route.fulfill({json:{environments:
+        providers.map(({name,id})=>({id:'provider:'+id,name,enabled:true,kind:'provider',auth_mode:'api'}))}}));
+      await page.route('**/api/agent-management', route=>route.fulfill({json:catalog}));
+      await page.route('**/api/agent-management/codex/providers/sample-*', route=>
+        route.fulfill({json:{provider:providers.find(item=>route.request().url().endsWith(item.id))}}));
+      await page.route('**/api/codex/environments/*sample-*/insights*', route=>route.fulfill({json:{usage:{
+        initialized:true,partial:false,timezone:'UTC', rows:[{date:'2026-11-30',cwd:'/mobile',tokens:{total_tokens:1234},models:[{model:'fixture',tokens:{total_tokens:1234}}]}],
+      }}}));
+      await page.route('**/api/codex/environments/*sample-*/balance', route=>{
+        const index = Number(route.request().url().split('/').at(-2)?.slice(-1));
+        return route.fulfill({json:index===3 ? {error:'unsupported'} :
+          {status:index===0?'stale':'available', amount: [91.1,90.23,0,0,48.8][index], currency:'USD', todayActualCost:2.37, origin:'https://api.example.test'}});
+      });
       await page.context().clearCookies();
       await page.goto('/');
       await expect(page.getByLabel('用户名')).toBeVisible();
@@ -93,13 +120,41 @@ for (const shell of [false, true]) {
           await content.getByRole('button',{name:'Codex 用量'}).tap();
           const usage = page.getByRole('dialog',{name:'Codex',exact:true});
           await expect(usage).toBeVisible();
+          await expect(usage.getByText('2.37',{exact:true}).first()).toBeVisible();
+          const summary = usage.getByRole('table',{name:'用量统计'});
+          await expect(summary.getByText('2026-11-30')).toBeVisible();
+          await expect(summary.getByRole('columnheader')).toHaveCount(2);
+          expect(await summary.evaluate(el=>el.scrollWidth-el.parentElement!.clientWidth)).toBeLessThanOrEqual(1);
+          await page.screenshot({path:info.outputPath('phone-usage.png')});
+          await usage.getByRole('button',{name:'完整明细'}).tap();
+          await expect(usage.getByRole('button',{name:'精简列'})).toBeVisible();
+          await usage.getByRole('button',{name:'筛选',exact:true}).tap();
+          await expect(usage.getByLabel('搜索项目或目录')).toBeVisible();
           await usage.getByRole('button',{name:'关闭Codex'}).tap();
+          await content.getByRole('button',{name:'Claude 用量'}).tap();
+          const claude = page.getByRole('dialog',{name:'Claude',exact:true});
+          await expect(claude.getByText('3.25',{exact:true})).toBeInViewport({ratio:1});
+          await claude.getByRole('button',{name:'关闭Claude'}).tap();
           await content.getByRole('button',{name:'新增 Provider'}).tap();
           const editor = page.getByRole('dialog',{name:'新增 Provider'});
           await expect(editor.getByRole('combobox',{name:'Agent',exact:true})).toBeVisible();
           await editor.getByRole('button',{name:'关闭新增 Provider'}).tap();
-          const table = content.getByRole('table',{name:'Agent Provider'});
-          await table.getByRole('button',{name:/编辑 .* · Claude/}).first().tap();
+          const list = content.getByRole('list',{name:'Agent Provider'});
+          await expect(list).toBeVisible({timeout:4000});
+          await expect(list.getByText('余额 $91.10 · 已过期')).toBeVisible();
+          await expect(list.getByText('余额 $0.00')).toBeVisible();
+          await expect(list.getByText('不支持余额查询')).toBeVisible();
+          await content.getByRole('button',{name:'筛选和排序'}).tap();
+          await content.getByRole('searchbox',{name:'搜索 Provider'}).fill('Luna');
+          await expect(list.getByRole('listitem')).toHaveCount(1);
+          await content.getByRole('button',{name:'重置',exact:true}).tap();
+          await content.getByRole('button',{name:'筛选和排序'}).tap();
+          const models = list.getByRole('button',{name:/模型/}).first();
+          await models.tap();
+          await expect(models).toHaveAttribute('aria-expanded','true');
+          await models.tap();
+          await expect(models).toHaveAttribute('aria-expanded','false');
+          await list.getByRole('button',{name:/编辑 .* · Claude/}).first().tap();
           const edit = page.getByRole('dialog',{name:/编辑 Provider · /});
           await expect(edit.getByRole('form',{name:'Claude Provider 配置'})).toBeVisible();
           await edit.getByRole('button',{name:/关闭编辑 Provider/}).tap();
@@ -117,11 +172,19 @@ for (const shell of [false, true]) {
           await expect(dialog.getByRole('button', { name: '返回管理分类' })).toBeInViewport({ ratio: 1 });
           await expect(dialog.getByRole('button', { name: '关闭平台管理' })).toBeInViewport({ ratio: 1 });
           if (name === 'Provider') {
-            const table = content.getByRole('table',{name:'Agent Provider'});
-            expect(await table.evaluate(el=>el.scrollWidth - el.parentElement!.clientWidth)).toBeLessThanOrEqual(1);
-            expect(await table.locator('thead .smart-table-sort > span').evaluateAll(labels =>
-              labels.every(label => label.scrollWidth <= label.clientWidth + 1))).toBe(true);
-            if (width === 320) await page.screenshot({path:info.outputPath('phone-providers.png')});
+            await content.getByRole('button',{name:'Codex 用量'}).evaluate(button=>button.parentElement!.scrollIntoView({block:'start'}));
+            const list = content.getByRole('list',{name:'Agent Provider'});
+            await expect(content.getByRole('table',{name:'Agent Provider'})).toHaveCount(0);
+            for (const target of [content.getByRole('button',{name:'Codex 用量'}), content.getByRole('button',{name:'Claude 用量'}),
+              content.getByRole('button',{name:'新增 Provider'}), content.getByRole('button',{name:'重新检测'}),
+              list.getByRole('button',{name:/编辑 .* · Claude/}).first(), list.getByRole('button',{name:/模型/}).first()]) {
+              const box = await target.boundingBox();
+              expect(box?.width).toBeGreaterThanOrEqual(44);
+              expect(box?.height).toBeGreaterThanOrEqual(44);
+            }
+            const shortcut = content.getByRole('button',{name:'Claude 用量'});
+            expect(await shortcut.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+            if (width !== 844) await page.screenshot({path:info.outputPath('phone-providers-'+width+'.png')});
           }
           if (width === 390 && name === '我的账户')
             await page.screenshot({ path: info.outputPath('settings.png') });

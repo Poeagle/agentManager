@@ -33,6 +33,7 @@ import {
   RefreshCw,
   Save,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
 } from "lucide-react";
 import {
@@ -50,7 +51,7 @@ import { ClaudeIcon, CodexIcon } from "./CliIcons";
 import { Dialog } from "./Dialog";
 import { DataTable,TableDetailRow,TableExpandButton } from './table/DataTable';
 import { TableActionButton, TableActions } from './table/TableActions';
-import { useTableModel, type TableColumn } from './table/use-table-model';
+import { useTableModel, type TableModel, type TableColumn } from './table/use-table-model';
 import "./AgentManagementPanel.css";
 import "./ProviderModelTable.css";
 
@@ -1360,7 +1361,38 @@ const providerColumns: TableColumn<ProviderRow>[] = [
   {key:'balance',title:'余额',value:()=>null,interactive:false},
 ];
 
-const phoneProviderColumns = providerColumns.filter(column=>column.key==='name'||column.key==='status');
+function PhoneProviderTools({table, refreshing, refresh, add}: {
+  table: TableModel<ProviderRow>;
+  refreshing: boolean;
+  refresh: () => void;
+  add?: () => void;
+}) {
+  const [open,setOpen] = useState(false);
+  return <div className="phone-provider-tools">
+    <div>
+      <h3 aria-live="polite">配置 <span>{table.rows.length}</span></h3>
+      <button type="button" aria-label="筛选和排序" aria-expanded={open} data-active={table.active}
+        onClick={()=>setOpen(!open)}><SlidersHorizontal size={19}/></button>
+      <button type="button" aria-label="重新检测" disabled={refreshing} onClick={refresh}>
+        <RefreshCw size={18} className={refreshing ? 'animate-spin' : undefined}/>
+      </button>
+      {add && <button type="button" aria-label="新增 Provider" onClick={add}><Plus size={19}/>新增</button>}
+    </div>
+    {open && <section aria-label="筛选和排序">
+      <input type="search" aria-label="搜索 Provider" placeholder="搜索 Provider" value={table.filters.name?.text ?? ''}
+        onChange={event=>table.setFilter('name',{text:event.target.value})}/>
+      <select aria-label="筛选状态" value={table.filters.status?.values?.[0] ?? ''}
+        onChange={event=>table.setFilter('status',{values:event.target.value ? [event.target.value] : []})}>
+        <option value="">全部状态</option>
+        {table.options('status').map(option=><option key={option.key} value={option.key}>{option.label}</option>)}
+      </select>
+      {['name','status'].map(key=><button type="button" key={key} onClick={()=>table.toggleSort(key)}>
+        {key==='name'?'名称':'状态'} {table.sort?.key===key ? table.sort.direction==='asc'?'↑':'↓' : '↕'}
+      </button>)}
+      <button type="button" onClick={table.reset}>重置</button>
+    </section>}
+  </div>;
+}
 
 function providerRate({provider,authMode}:ProviderRow) {
   if (authMode!=='api') return null;
@@ -1397,7 +1429,7 @@ function GrokAllowanceSummary({id}:{id:string}) {
   </span>;
 }
 
-function ProviderTableRow({phone, row, readOnly, expanded, onToggle, onOpen, onChanged, modelExpansion}: {
+function ProviderEntry({phone, row, readOnly, expanded, onToggle, onOpen, onChanged, modelExpansion}: {
   phone: boolean;
   row: ProviderRow;
   readOnly: boolean;
@@ -1415,37 +1447,49 @@ function ProviderTableRow({phone, row, readOnly, expanded, onToggle, onOpen, onC
   const rate = providerRate(row);
   const codexEnvironmentCatalog=agentId==='codex'&&(row.authMode==='account'||row.environment?.kind==='account');
   const quotaId=agentId==='codex'&&row.authMode==='account'?(row.environment?.id??'native'):undefined;
-  const balance = enabled && quotaId ? <CodexQuotaSummary id={quotaId}/>
-      : enabled && row.auth==='Grok 订阅' && row.provider ? <GrokAllowanceSummary id={'provider:'+row.provider.id}/>
-      : enabled && row.auth==='Gemini 订阅' ? '订阅'
-      : !readOnly && enabled && row.balanceId ? <BalanceSummary id={row.balanceId}/> : '—';
+  const weekly = quotaId ? <CodexQuotaSummary id={quotaId}/>
+    : row.authMode==='grok' && provider ? <GrokAllowanceSummary id={'provider:'+provider.id}/> : null;
+  const balance = !enabled ? null : weekly ? <>{phone && '周额度剩余 '}{weekly}</>
+    : row.authMode==='gemini' ? (phone ? null : '订阅')
+    : !readOnly && row.balanceId ? <BalanceSummary id={row.balanceId} phone={phone}/> : null;
+  const action = readOnly || row.harnessProvider?.editable === false ? '查看' : '编辑';
+  const name = provider?.name ?? row.name;
+  const label = action+' '+name+(row.state ? ' · '+agent.label : '');
+  const state = <span className="agent-provider-status" title={enabled ? provider?.statusText : undefined}>
+    <span className={`agent-management-dot ${enabled ? statusTone(provider?.status ?? (row.environment?.auth_mode ? 'ready' : 'unknown')) : 'unknown'}`}/>{status}
+  </span>;
+  const models = expanded && (modelExpansion ?? (codexEnvironmentCatalog
+    ? <CodexAccountModelExpansion id={row.environment?.id??'native'} enabled={!!enabled}/>
+    : provider ? <ProviderModelsExpansion agentId={agentId} provider={provider} detected={[]} readOnly={readOnly} onChanged={onChanged}/> : null));
+  const modelLabel = `Provider ${name} 的模型`;
+  if (phone) return <li>
+    <div className="phone-provider-row">
+      <button type="button" className="phone-provider-main" aria-label={label} aria-haspopup="dialog" onClick={onOpen}>
+        <strong>{name}</strong>
+        <span>{agent.label} · {row.auth}{rate != null && ` · ${rate}×`}</span>
+        {balance && <span className="phone-provider-balance">{balance}</span>}
+        {state}
+        <ChevronRight size={18} aria-hidden/>
+      </button>
+      {(row.state || row.harnessProvider) && <button type="button" className="phone-provider-models"
+        aria-label={modelLabel} aria-expanded={expanded} onClick={onToggle}>模型<ChevronRight size={14}/></button>}
+    </div>
+    {models && <div className="phone-provider-detail">{models}</div>}
+  </li>;
   return <Fragment><tr>
-    <td>{(row.state || row.harnessProvider) && <TableExpandButton expanded={expanded} label={`Provider ${row.name} 的模型`} onClick={onToggle}/>}</td>
-    <td><strong title={provider?.name ?? row.name}>{provider?.name ?? row.name}</strong>
-      {phone && <small>{agent.label} · {row.auth}{rate != null && ` · ${rate}×`}</small>}
-    </td>
-    {!phone && <>
-      <td><span className="agent-provider-agent"><AgentIcon id={agentId}/>{agent.label}</span></td>
-      <td>{row.auth}</td>
-      <td title={row.connection}>{row.connection || '—'}</td>
-      <td className="agent-provider-rate">{rate==null?'—':`${rate}×`}</td>
-    </>}
-    <td><span className="agent-provider-status" title={enabled ? provider?.statusText : undefined}>
-      <span className={`agent-management-dot ${enabled ? statusTone(provider?.status ?? (row.environment?.auth_mode ? 'ready' : 'unknown')) : 'unknown'}`} />{status}
-    </span>
-      {phone && balance !== '—' && <small className="agent-provider-balance">{balance}</small>}
-    </td>
-    {!phone && <td className="agent-provider-balance">{balance}</td>}
+    <td>{(row.state || row.harnessProvider) && <TableExpandButton expanded={expanded} label={modelLabel} onClick={onToggle}/>}</td>
+    <td><strong title={name}>{name}</strong></td>
+    <td><span className="agent-provider-agent"><AgentIcon id={agentId}/>{agent.label}</span></td>
+    <td>{row.auth}</td>
+    <td title={row.connection}>{row.connection || '—'}</td>
+    <td className="agent-provider-rate">{rate==null?'—':`${rate}×`}</td>
+    <td>{state}</td>
+    <td className="agent-provider-balance">{balance ?? '—'}</td>
     <td className="agent-provider-actions"><TableActions>
-      <TableActionButton onClick={onOpen} aria-label={`${readOnly || row.harnessProvider?.editable === false ? '查看' : '编辑'} ${provider?.name ?? row.name}${row.state?.agent.label ? ` · ${row.state.agent.label}` : ''}`}>
-        {readOnly || row.harnessProvider?.editable === false ? '查看' : <>{!phone && <Pencil size={12}/>}编辑</>}
-      </TableActionButton>
+      <TableActionButton onClick={onOpen} aria-label={label}>{action==='编辑' && <Pencil size={12}/>}{action}</TableActionButton>
     </TableActions></td>
   </tr>
-  {expanded&&<TableDetailRow columnCount={(phone ? phoneProviderColumns : providerColumns).length+2}>
-    {modelExpansion ?? (codexEnvironmentCatalog?<CodexAccountModelExpansion id={row.environment?.id??'native'} enabled={!!enabled}/>
-      :provider?<ProviderModelsExpansion agentId={agentId} provider={provider} detected={[]} readOnly={readOnly} onChanged={onChanged}/>:null)}
-  </TableDetailRow>}</Fragment>;
+  {expanded&&<TableDetailRow columnCount={providerColumns.length+2}>{models}</TableDetailRow>}</Fragment>;
 }
 
 type ProviderDialog = {type:'add'; agentId:string; kind:'api'|'account'|'grok'|'gemini'} |
@@ -1535,7 +1579,7 @@ export function AgentManagementPanel({readOnly = false, phone = false}: {readOnl
     rows.push({ key: `harness:${provider.id}`, state: null, name: provider.name, connection: provider.baseUrl,
       auth: provider.baseUrl ? 'API' : 'Harness', harnessProvider: provider });
   }
-  const table = useTableModel(rows, phone ? phoneProviderColumns : providerColumns);
+  const table = useTableModel(rows, providerColumns);
   const creatable = allStates.filter(state=>state.providerManagement?.create);
   const confirmDiscard = () => !dirty && !fileDirty || window.confirm('有未保存的修改，确定丢弃吗？');
   const finish = () => {
@@ -1575,23 +1619,31 @@ export function AgentManagementPanel({readOnly = false, phone = false}: {readOnl
     setDialog({...dialog,accountDetails:!dialog.accountDetails});
   };
   const showModels=settingsPage==='models';
+  const entries = table.rows.map(row=><ProviderEntry phone={phone} key={row.key} row={row} readOnly={readOnly} expanded={expandedProviders.has(row.key)}
+        onToggle={()=>setExpandedProviders(current=>{const next=new Set(current);if(next.has(row.key))next.delete(row.key);else next.add(row.key);return next;})}
+        onChanged={state=>client.setQueryData(['agent-management',state.agent.id],{state})}
+        modelExpansion={row.harnessProvider && <HarnessModels provider={row.harnessProvider} selection={harnessModel} readOnly={readOnly} setDefault={setHarnessModel}/>}
+        onOpen={()=>setDialog({type:'edit',row,accountDetails:readOnly||row.authMode==='account'||row.environment?.kind==='account'})}/>);
+  const emptyMessage = rows.length ? '没有符合筛选条件的 Provider' : '暂无 Provider';
+  const add = readOnly || catalog.isPending ? undefined : ()=>setDialog({type:'add',agentId:creatable[0]?.agent.id ?? harnessAgent.id,kind:'api'});
   const navigation=<>
     {!phone && <div className="agent-management-tabs" role="tablist" aria-label="Agent 配置页面">
       <button type="button" role="tab" aria-selected={settingsPage==='providers'} onClick={()=>setSettingsPage('providers')}>Provider</button>
       <button type="button" role="tab" aria-selected={showModels} onClick={()=>setSettingsPage('models')}>模型资料</button>
     </div>}
-    {!showModels&&<div className="agent-provider-toolbar">
+    {!showModels && !phone && <div className="agent-provider-toolbar">
       <span aria-live="polite">{table.rows.length} 个 Provider</span>
       <button type="button" className="agent-management-button" onClick={refresh} disabled={catalog.isFetching || accounts.isFetching}>
         <RefreshCw size={13} className={catalog.isFetching || accounts.isFetching ? 'animate-spin' : undefined}/>重新检测
       </button>
-      {!readOnly && !catalog.isPending && <button type="button" className="agent-management-button agent-management-button-primary" onClick={()=>setDialog({type:'add',agentId:creatable[0]?.agent.id ?? harnessAgent.id,kind:'api'})}>
+      {add && <button type="button" className="agent-management-button agent-management-button-primary" onClick={add}>
         <Plus size={14}/>新增 Provider
       </button>}
     </div>}
   </>;
   return <div className="agent-management-page">
-    <AgentModelInformation navigation={navigation} active={showModels}/>
+    {phone ? <PhoneProviderTools table={table} refreshing={catalog.isFetching || accounts.isFetching} refresh={refresh} add={add}/>
+      : <AgentModelInformation navigation={navigation} active={showModels}/>}
     {harness.frame}
     {!showModels&&<>
     {accounts.isError && !readOnly && <div className="agent-management-error-box" role="alert">
@@ -1609,15 +1661,13 @@ export function AgentManagementPanel({readOnly = false, phone = false}: {readOnl
       {!readOnly && <TableActionButton onClick={() => setHarnessModel.mutate(null)} disabled={setHarnessModel.isPending}>清除 Harness 默认模型</TableActionButton>}
     </div>}
     {setHarnessModel.isError && <div className="agent-management-error-box" role="alert">{setHarnessModel.error.message}</div>}
-    <DataTable label="Agent Provider" model={table} fitWidth={phone} actions actionsWidth={phone ? 60 : 168} expandable minWidth={900} className="agent-provider-table"
-      loading={catalog.isPending} error={catalog.isError ? catalog.error.message : undefined} onRetry={refresh}
-      empty={!table.rows.length} emptyMessage={rows.length ? '没有符合筛选条件的 Provider' : '暂无 Provider'}>
-      {table.rows.map(row=><ProviderTableRow phone={phone} key={row.key} row={row} readOnly={readOnly} expanded={expandedProviders.has(row.key)}
-        onToggle={()=>setExpandedProviders(current=>{const next=new Set(current);if(next.has(row.key))next.delete(row.key);else next.add(row.key);return next;})}
-        onChanged={state=>client.setQueryData(['agent-management',state.agent.id],{state})}
-        modelExpansion={row.harnessProvider && <HarnessModels provider={row.harnessProvider} selection={harnessModel} readOnly={readOnly} setDefault={setHarnessModel}/>}
-        onOpen={()=>setDialog({type:'edit',row,accountDetails:readOnly||row.authMode==='account'||row.environment?.kind==='account'})}/>)}
-    </DataTable>
+    {phone ? catalog.isPending ? <p role="status">正在读取 Provider…</p>
+      : catalog.isError ? <div role="alert" className="agent-management-error-box">{catalog.error.message}<button onClick={refresh}>重试</button></div>
+      : !table.rows.length ? <p role="status">{emptyMessage}</p>
+      : <ul className="phone-provider-list" role="list" aria-label="Agent Provider">{entries}</ul>
+      : <DataTable label="Agent Provider" model={table} actions actionsWidth={168} expandable minWidth={900} className="agent-provider-table"
+        loading={catalog.isPending} error={catalog.isError ? catalog.error.message : undefined} onRetry={refresh}
+        empty={!table.rows.length} emptyMessage={emptyMessage}>{entries}</DataTable>}
     {dialog && <Dialog appearance="manager" className="agent-provider-dialog" title={title} size="image" width={1160}
       maxWidth="calc(100vw - 32px)" busy={busy} onClose={close} initialFocus={dialogStart}
       actions={dialog.type==='edit' && editRow?.state?.agent.id==='codex' &&
