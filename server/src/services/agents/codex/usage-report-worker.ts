@@ -6,19 +6,29 @@ import { buildAccountUsageReports, cachedGroupUsage } from './account-usage.js';
 import { buildRankingIndex } from './account-cycle.js';
 import { getCodexEnvironment } from './environments.js';
 import { cachedEngineBalance } from './engine-balance.js';
-import { reportRules, rankingDay, type ReportResult, expandReport, packReport, reportSnapshotRowLimit, usageReportTarget, type ReportTarget } from './usage-reports.js';
+import { reportTransfer, reportRules, rankingDay, type ReportResult, expandReport, packReport, reportSnapshotRowLimit, usageReportTarget, type ReportTarget } from './usage-reports.js';
 import { openUsageReportCache, restoreContext } from './usage-report-cache.js';
 
 const { path, targets } = workerData as { path:string; targets:ReportTarget[] };
-let cache: ReturnType<typeof openUsageReportCache> | undefined;
-try { cache = openUsageReportCache(path, targets); } catch { /* Reports can still be generated. */ }
-openWorkerDatabase(path, true);
-try {
+const port = parentPort!;
+// Only keep the inputs of the next incremental merge, with a separate
+// budget for expanded rows. Larger accounts still use the verified file.
+const warm = new Map<string,ReportResult>();
+const warmLimit = 48 * 1024 * 1024;
+function build(targets:ReportTarget[]) {
+  let cache: ReturnType<typeof openUsageReportCache> | undefined;
+  try { cache = openUsageReportCache(path, targets); } catch { /* Reports can still be generated. */ }
+  const retained = new Set(targets.map(target=>target.key));
+  for (const key of warm.keys()) if (!retained.has(key)) warm.delete(key);
+  let retainedBytes=0;
   loadModelPricing();
   for (const target of targets) {
     try {
       const started=performance.now();
-      const previous=target.group?undefined:cache?.read(target.key);
+      const prior=warm.get(target.key);
+      warm.delete(target.key);
+      const previous=target.group?undefined:prior??cache?.read(target.key);
+      let expanded: Pick<ReportResult,'day'|'hour'> | undefined;
       let restored=0,usage=0,packed=0,ranked=0;
       // The identity and all SQLite inputs belong to the same read snapshot.
       const report = getDb().transaction(() => withMinuteProjection(() => {
@@ -38,6 +48,7 @@ try {
            next.day.checked_at===next.hour.checked_at&&next.day.checked_at===context.checkpoint)
           next.restoreContext=context.digest;
         usage=performance.now();
+        if(next.revisions)expanded={day:{...next.day},hour:{...next.hour}};
         packReport(next);
         packed=performance.now();
         const id=target.ids[0];
@@ -54,19 +65,31 @@ try {
       }
       const body = JSON.stringify(report);
       const bytes = Buffer.byteLength(body);
-      parentPort!.postMessage({ ...report, bytes });
+      port.postMessage(reportTransfer({ ...report, bytes },prior?.generatedAt===target.previousGeneration?prior:undefined));
+      if(expanded && bytes+retainedBytes <= warmLimit){
+        const size=bytes+Object.values(report.packed??{}).reduce((sum,part)=>sum+(part?.rawBytes??0),0);
+        if(size+retainedBytes <= warmLimit){
+          warm.set(target.key,{...expanded,key:target.key,generatedAt:report.generatedAt,
+            revisions:report.revisions,hierarchy:report.hierarchy,bytes});
+          retainedBytes+=size;
+        }
+      }
       try { if(!target.group)cache?.write(report, body, bytes); } catch { /* Keep serving the in-memory report. */ }
       const finished=performance.now();
       if(finished-started>=500)console.info('Usage report timings (ms)',JSON.stringify({
         restore:Math.round(restored-started),usage:Math.round(usage-restored),pack:Math.round(packed-usage),
         ranking:Math.round(ranked-packed),publish:Math.round(finished-ranked),total:Math.round(finished-started),
-        days:report.periods?.day?.length,reused:!!previous?.revisions,
+        days:report.periods?.day?.length,reused:!!previous?.revisions,warm:!!prior,
       }));
     } catch(error) {
       console.warn('Usage snapshot unavailable',(error as NodeJS.ErrnoException).code??'BUILD_FAILED');
       parentPort!.postMessage({ key: target.key });
     }
   }
-} finally {
-  closeDb();
+  port.postMessage({done:true});
 }
+
+openWorkerDatabase(path,true);
+port.once('close', closeDb);
+port.on('message',build);
+build(targets);

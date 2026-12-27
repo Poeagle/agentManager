@@ -1,4 +1,5 @@
 import type {QuotaSegment} from '../../../shared/account-metrics.js';
+import {accountIndex} from '../../../db/account-index.js';
 import {getDb} from '../../../db/index.js';
 import {quotaBatches,validQuotaPair,type QuotaEvent,type QuotaSample} from './quota-allocation.js';
 import {usageDay} from './usage-time.js';
@@ -68,11 +69,11 @@ export function* computeIntervals(samples:QuotaSample[],events:Iterable<QuotaEve
   }
 }
 
-function timed(account:string,first:string,last:string){
+function timed(account:string,first:string,last:string,timezone:string){
   return getDb().prepare(`SELECT at,day,hour,cwd,model,tier,tokens FROM codex_usage_dedup_events
-    WHERE account=? AND day>=date(?,'-1 day') AND day<=date(?,'+1 day')
+    WHERE account=? AND day BETWEEN ? AND ?
       AND at IS NOT NULL AND julianday(at)>julianday(?) AND julianday(at)<=julianday(?)
-    ORDER BY julianday(at)`).iterate(account,first,last,first,last) as Iterable<QuotaEvent>;
+    ORDER BY julianday(at)`).iterate(account,usageDay(Date.parse(first),timezone),usageDay(Date.parse(last),timezone),first,last) as Iterable<QuotaEvent>;
 }
 
 // Reopen the first affected pair, including the sample immediately before a
@@ -91,7 +92,14 @@ export function publishQuotaIntervals(account:string,timezone:string,dirty?:stri
   const upgrade=last && db.prepare("SELECT data->>'$.rateVersion' FROM codex_usage_intervals WHERE account=? AND identity=? AND end=?").pluck().get(account,source,last)!==usageRateVersion();
   let from=upgrade?null:pending??last;
   if(dirty&&from){
-    const prior=new Date(Date.parse(dirty+'T00:00:00Z')-86400000).toISOString();
+    // A request at the exact sample time belongs to the pair ending
+    // there. Include its strictly earlier endpoint, even across midnight.
+    const first=accountIndex(db.name)&&dirty!=='0001-01-01'
+      ?db.prepare(`SELECT min(first_at) FROM account_ram.changed WHERE account=? AND day<>''
+        HAVING min(day)=?`).pluck().get(account,dirty) as string|undefined:undefined;
+    const before=first?db.prepare(`SELECT max(checked_at) FROM codex_quota_samples
+      WHERE account=? AND identity=? AND checked_at<?`).pluck().get(account,source,first) as string|null:null;
+    const prior=before??new Date(Date.parse(dirty+'T00:00:00Z')-86400000).toISOString();
     if(prior<from)from=prior;
   }
   const samples=db.prepare(`SELECT checked_at,reset_at,email,used FROM codex_quota_samples
@@ -104,7 +112,7 @@ export function publishQuotaIntervals(account:string,timezone:string,dirty?:stri
   });
   for(let i=0;i<samples.length-1;i+=512){
     const page=samples.slice(i,i+513);
-    const events=timed(account,page[0].checked_at,page.at(-1)!.checked_at);
+    const events=timed(account,page[0].checked_at,page.at(-1)!.checked_at,timezone);
     commit([...computeIntervals(page,events,boundary??null,timezone)]);
   }
 }
@@ -171,7 +179,7 @@ export function quotaSummary(account:string,timezone:string,source:string,readSa
   for(const raw of db.prepare('SELECT data FROM codex_usage_intervals WHERE account=? AND identity=? ORDER BY end').pluck().iterate(account,source))add(JSON.parse(raw as string));
   const samples=end?[]:typeof readSamples==='function'?readSamples():readSamples;
   if(samples.length>1){
-    for(const item of computeIntervals(samples,timed(account,samples[0].checked_at,samples.at(-1)!.checked_at),covered,timezone))add(item);
+    for(const item of computeIntervals(samples,timed(account,samples[0].checked_at,samples.at(-1)!.checked_at,timezone),covered,timezone))add(item);
   }
   // A reused directory cannot prove which login owns each request.
   if(identity_changes){

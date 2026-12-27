@@ -20,8 +20,8 @@ import { matchedQuota, type QuotaScope } from './usage-sources.js';
 import { usageReportCacheLimit } from './usage-report-cache.js';
 
 export type UsageReport = ReturnType<typeof cachedAccountUsage> | ReturnType<typeof cachedGroupUsage>;
-export type ReportTarget = { key: string; ids: string[]; group: boolean };
-type PackedRows = { days: [string,{count:number;tokens:number|null}][]; blocks: string[] };
+export type ReportTarget = { key: string; ids: string[]; group: boolean; previousGeneration?:string };
+type PackedRows = { days: [string,{count:number;tokens:number|null}][]; blocks: string[]; rawBytes?:number };
 export type ReportResult = {
   hierarchy?:RankingIndex;
   source_tokens?:ReturnType<typeof import('./usage-sources.js').accountSources>;
@@ -38,6 +38,35 @@ export type ReportResult = {
   generatedAt: string;
   bytes: number;
 };
+// A closed day's order trees are immutable. Only elide them if the main
+// thread holds the exact base version and the worker reused the same object.
+// The restart file always contains the complete report.
+export function reportTransfer(report:ReportResult, base?:ReportResult) {
+  const hierarchy=report.hierarchy;
+  if(!hierarchy||!base?.hierarchy)return report;
+  const dates={...hierarchy.dates},reuse:string[]=[];
+  for(const [date,item] of Object.entries(dates)){
+    if(item.orders!==base.hierarchy.dates[date]?.orders)continue;
+    dates[date]={...item,orders:{}};
+    reuse.push(date);
+  }
+  return {...report,hierarchy:{...hierarchy,dates},reuse,base:base.generatedAt};
+}
+
+type PublishedReport=ReportResult & {fromDisk?:true;reuse?:string[];base?:string};
+function completeReport(report:PublishedReport, previous?:ReportResult) {
+  if(!report.reuse?.length)return true;
+  if(!report.hierarchy||!previous?.hierarchy||previous.generatedAt!==report.base)return false;
+  for(const date of report.reuse){
+    const prior=previous.hierarchy.dates[date],next=report.hierarchy.dates[date];
+    if(!prior||prior.signature!==next?.signature)return false;
+    next.orders=prior.orders;
+  }
+  delete report.base;
+  delete report.reuse;
+  return true;
+}
+
 // Bounded worker safety limit. Long reports are compressed in independently
 // readable pages, including in the persistent restart snapshot.
 const snapshots = new Map<string, ReportResult>();
@@ -46,6 +75,7 @@ const reportFailed = (target:ReportTarget) => accountIndexState==='failed'||unav
 let snapshotBytes = 0;
 let active: Promise<void> | undefined;
 let worker: Worker | undefined;
+let idleWorker: Worker | undefined;
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
 let refreshQueued = false;
 let generation = 0;
@@ -127,29 +157,41 @@ export function reportRules(){
 
 async function buildReports(runGeneration: number, restoreOnly=false) {
   const started=performance.now();
-  const targets = reportTargets();
+  const targets = reportTargets().map(target=>({...target,previousGeneration:snapshots.get(target.key)?.generatedAt}));
   const retainedKeys = new Set(targets.map(target => target.key));
   const pendingKeys = new Set(retainedKeys);
   for (const key of snapshots.keys()) if (!retainedKeys.has(key)) discard(key);
   for (const key of unavailable) if (!retainedKeys.has(key)) unavailable.delete(key);
   // Run once at startup even with no accounts to prune removed sources.
+  const reuse = !restoreOnly && targets.length ? idleWorker : undefined;
+  if (!reuse && idleWorker) await idleWorker.terminate();
+  idleWorker = undefined;
   if (!targets.length&&!restoreOnly) return;
 
-  const child = restoreOnly
+  const child = reuse ?? (restoreOnly
     ?createCodexWorker('usage-report-restore-worker',{targets,rules:reportRules()},384)
-    :createCodexWorker('usage-report-worker',{targets},384);
+    :createCodexWorker('usage-report-worker',{targets},384));
   worker = child;
+  if(!reuse && !restoreOnly){
+    // Also handle a worker failing between two scheduled collections.
+    const forget=()=>{ if(idleWorker===child)idleWorker=undefined; };
+    child.once('error',forget);
+    child.once('exit',forget);
+  }
   // One collection can publish several accounts and shared groups. Refresh
   // active dashboards once per pass, not once for every account.
   let changed=false;
   let timeout: ReturnType<typeof setTimeout> | undefined;
+  let done=false;
+  let detach: (()=>void) | undefined;
   try {
     await new Promise<void>((resolve, reject) => {
       timeout = setTimeout(() => reject(new Error('Usage report generation timed out')), 240000).unref();
-      child.on('message', (result: (ReportResult & {fromDisk?:true}) | { key: string }) => {
+      const receive = (result: PublishedReport | { key: string } | {done:true}) => {
+        if ('done' in result) { done=true; resolve(); return; }
         if (runGeneration !== generation || !retainedKeys.has(result.key)) return;
         if (!('day' in result) || !result.fromDisk) pendingKeys.delete(result.key);
-        if (!('day' in result) || snapshotBytes - (snapshots.get(result.key)?.bytes ?? 0) + result.bytes > usageReportCacheLimit) {
+        if (!('day' in result) || !completeReport(result,snapshots.get(result.key)) || snapshotBytes - (snapshots.get(result.key)?.bytes ?? 0) + result.bytes > usageReportCacheLimit) {
           unavailable.add(result.key);
           return;
         }
@@ -160,9 +202,13 @@ async function buildReports(runGeneration: number, restoreOnly=false) {
         revision++;
         snapshotBytes += result.bytes;
         changed=true;
-      });
+      };
+      const exit=(code:number)=>code===0 ? resolve() : reject(new Error('Usage report worker stopped'));
+      child.on('message',receive);
       child.once('error', reject);
-      child.once('exit', code => code === 0 ? resolve() : reject(new Error('Usage report worker stopped')));
+      child.once('exit',exit);
+      detach=()=>{child.off('message',receive);child.off('error',reject);child.off('exit',exit);};
+      if(reuse){child.ref();child.postMessage(targets);}
     });
   } catch (error) {
     if (runGeneration !== generation) return;
@@ -172,7 +218,11 @@ async function buildReports(runGeneration: number, restoreOnly=false) {
     clearTimeout(timeout);
     if(restoreOnly&&changed)console.info('Restored usage reports (ms)',Math.round(performance.now()-started));
     if(changed && runGeneration===generation) broadcastEphemeral({type:codexInsightsUpdatedEvent});
-    await child.terminate();
+    detach?.();
+    if(done && !restoreOnly && runGeneration===generation && child.threadId!==-1){
+      idleWorker=child;
+      child.unref();
+    }else await child.terminate();
     if (worker === child) worker = undefined;
   }
 }
@@ -225,7 +275,8 @@ export async function stopUsageReports() {
   refreshQueued = false;
   const reader=blockReader;
   blockReader=undefined;
-  await Promise.all([worker?.terminate(),reader?.stop()]);
+  await Promise.all([worker?.terminate(),idleWorker?.terminate(),reader?.stop()]);
+  idleWorker=undefined;
   await active?.catch(() => {});
   snapshots.clear();
   lastRanking=undefined;
@@ -389,12 +440,15 @@ export function packReport(report:Omit<ReportResult,'bytes'>){
       sum.tokens=sum.tokens==null||row.tokens?.total_tokens==null?null:sum.tokens+row.tokens.total_tokens;
       days.set(row.date,sum);
     }
+    let rawBytes=0;
     for(let i=0;i<usage.rows.length;i+=usageReportPageSize){
       const body=JSON.stringify(usage.rows.slice(i,i+usageReportPageSize));
-      if(Buffer.byteLength(body)>16*1024*1024)throw Error('Oversize usage page');
+      const size=Buffer.byteLength(body);
+      rawBytes+=size;
+      if(size>16*1024*1024)throw Error('Oversize usage page');
       blocks.push(deflateRawSync(body,{level:1}).toString('base64'));
     }
-    (report.packed??={})[dimension]={days:[...days],blocks};
+    (report.packed??={})[dimension]={days:[...days],blocks,rawBytes};
     usage.rows=[];
   }
   return report;
