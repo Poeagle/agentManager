@@ -196,3 +196,20 @@ it('seals complete minutes, overlays the open minute once and restores daily tre
   expect(rankingPage(index,{account,day,dimension:'model',secondary:'user'},false).rows[0].tokens.total_tokens).toBe(360);
  }finally{vi.useRealTimers();}
 });
+
+it('shares a minute projection within one report only and isolates different publications',async()=>{
+ const {dailyManifest,readMinuteRows,withMinuteProjection}=await import('../src/services/agents/codex/usage-csv.js');
+ const day='2026-01-01';
+ const publish=(cwd:string)=>publishUsageCsv('a',{day,timezone:'UTC',current:[[day,null,cwd,'model',null,{total_tokens:1},1]],history:[],quota:[]});
+ const read=()=>readMinuteRows('a',day,dailyManifest('a')!);
+ publish('/first');
+ const result=withMinuteProjection(()=>{
+  const first=read();
+  expect(read()).toBe(first);
+  publish('/second');
+  const second=read();
+  expect(second[0][2]).toBe('/second');
+  return second;
+ });
+ expect(read()).not.toBe(result);
+});

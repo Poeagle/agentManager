@@ -1,24 +1,24 @@
-import {accountIndex} from '../../../db/account-index.js';
 import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, readdirSync, unlinkSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { USAGE_RULE_VERSION } from './account-usage.js';
 import { writeUsageCacheFile } from './usage-csv.js';
 import type { ReportResult, ReportTarget } from './usage-reports.js';
 
 export const usageReportCacheLimit = 128 * 1024 * 1024;
 type Report = Omit<ReportResult, 'bytes'>;
-const format = `octoally-usage-report-11:${USAGE_RULE_VERSION}\n`;
+const format = `octoally-usage-report-12:${USAGE_RULE_VERSION}\n`;
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 const filename = (key: string) => `${digest(key)}.report`;
 
 /** This cache is rebuilt from usage records and is read and written only by
  * the report worker. The key binds it to the same environment and usage source. */
 export function openUsageReportCache(database: string, targets: ReportTarget[]) {
-  const ram=accountIndex(database);
-  const root=ram?join(ram,'reports'):database+'.usage-reports';
+  // Only derived aggregates survive disposal of the shared receipt index.
+  const root=join(dirname(database),'usage-csv','reports');
   mkdirSync(root, {mode:0o700, recursive:true});
-  const retained = new Set(targets.map(target => filename(target.key)));
+  if(!lstatSync(root).isDirectory())throw Error('Invalid report directory');
+  const retained = new Set(targets.filter(target=>!target.group).map(target => filename(target.key)));
   const sizes = new Map<string, number>();
   let total = 0;
   for (const file of readdirSync(root)) {

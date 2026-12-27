@@ -93,9 +93,20 @@ function minuteProjection(data:unknown[][],manifest:Manifest,date:string){
 }
 
 type Overlay=(account:string,date:string,timezone:string,start:number)=>unknown[][];
+// A synchronous report pass reads the same partition for usage, pricing and
+// rankings. Share the immutable projection only inside its read transaction.
+type Projection={digest:string;date:string;overlay?:Overlay;rows:unknown[][]};
+let currentProjection:Projection|null|undefined;
+export function withMinuteProjection<T>(build:()=>T){
+ const outer=currentProjection;
+ currentProjection=null;
+ try{return build();}finally{currentProjection=outer;}
+}
 export function readMinuteRows(account:string,date:string,manifest:Manifest,overlay?:Overlay){
  const part=manifest.dates[date];
  if(!part||manifest.account!==account)return [];
+ if(currentProjection?.digest===manifest.digest&&currentProjection.date===date&&currentProjection.overlay===overlay)
+  return currentProjection.rows;
  const data=readPart(usageCsvDirectory(account),part.usage);
  const rows=manifest.version===3?minuteProjection(data,manifest,date):data;
  if(overlay&&date===manifest.day&&manifest.liveFrom!=null&&manifest.checkpoint){
@@ -103,6 +114,8 @@ export function readMinuteRows(account:string,date:string,manifest:Manifest,over
   const legacy=new Set(rows.filter(row=>row.length<12).map(row=>JSON.stringify(row.slice(2,5))));
   for(const row of live)if(!legacy.has(JSON.stringify(row.slice(2,5))))rows.push(row);
  }
+ if(currentProjection!==undefined&&date===manifest.day&&rows.length<=25000)
+  currentProjection={digest:manifest.digest,date,overlay,rows};
  return rows;
 }
 
