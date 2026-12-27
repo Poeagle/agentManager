@@ -158,13 +158,22 @@ function dailyEvidence(db:Database.Database,priceFilter?:string) {
 }
 // Join only unique receipt matches back to the account ledger. Ambiguous
 // matches stay in the denominator without attributing them to a user.
+// A null binding may also mean multiple owners. Keep such sessions out
+// of the directory fallback, including retained tabs after deletion.
 export function accountSenders(db:Database.Database){
   return `WITH today AS MATERIALIZED (
     SELECT source FROM (
       SELECT source FROM statistics_daily WHERE day ${dayRange} AND last_ms>=@start AND first_ms<@end
       UNION SELECT source FROM statistics_day_changes WHERE day ${dayRange}
     ) JOIN session_statistics_sources USING(source) WHERE agent='codex' AND environment=@account
-  ), ${dailyEvidence(db)}, senders AS MATERIALIZED (
+  ), ${dailyEvidence(db)}, platform_sessions AS MATERIALIZED (
+    SELECT b.receipt_native_id AS native_id FROM bindings b
+    LEFT JOIN tracked t ON t.source=b.receipt_source
+    WHERE b.binding_owner IS NOT NULL OR t.source IS NOT NULL
+      OR EXISTS(SELECT 1 FROM sessions s WHERE s.agent_id=b.agent AND s.native_session_id=b.native_id
+        AND COALESCE(s.agent_environment_id,'native')=b.environment AND s.created_by_user_id IS NOT NULL)
+      OR EXISTS(SELECT 1 FROM session_tab_usage_sources h WHERE h.source=b.source AND h.owner_id IS NOT NULL)
+  ), senders AS MATERIALIZED (
     SELECT l.event_id,${dailyActor('s')} actor
     FROM (SELECT receipt_source source,receipt_native_id native_id,binding_owner FROM bindings) s
     CROSS JOIN day_receipts r USING(source)

@@ -1,7 +1,7 @@
 import {formatDisplayTimestamp} from '../lib/display-clock';
 import {usageDateRange,usageRangeLabel,type UsageDateRange} from './usage-date-range';
 import type {Metrics} from '../../../server/src/shared/account-metrics';
-import {aggregateMetrics} from '../../../server/src/shared/account-metrics';
+import {aggregateMetrics,usageProjectKey} from '../../../server/src/shared/account-metrics';
 export {aggregateMetrics};
 export type {ApiCost,Metrics} from '../../../server/src/shared/account-metrics';
 export type ModelUsage=Metrics&{model:string|null};
@@ -9,8 +9,9 @@ export type UsageRow=Metrics&{project_count?:number;date:string;hour?:string|nul
 export type Dimension='hour'|'day'|'week'|'month'|'total'|'project'|'model';
 export const dimensionLabels:Record<Dimension,string>={hour:'小时',day:'日',week:'周',month:'月',total:'总量',project:'项目',model:'模型'};
 export type UsageGroup={period?:UsageRow;key:string;label:string;title?:string;detail?:string;kind:'date'|'project'|'agent'|'model'|'user';metrics:Metrics;children:UsageGroup[];missingModels:boolean;childCount?:number;childKind?:'date'|'project'|'model'};
-export function usageProjectKey(row:UsageRow){
- return row.super_agent?'superAgent':JSON.stringify(['directory',row.cwd]);
+export {usageProjectKey};
+export function usageUserTitle(name:string,directoryRequests?:number){
+ return directoryRequests?`${name} · ${directoryRequests} 笔按工作目录归属`:undefined;
 }
 type Leaf={agent?:UsageRow['super_agent'];projectKey:string;date:string;hour?:string|null;cwd:string;project:string;model:string|null;missing:boolean;metrics:Metrics};
 /** Keep counters and denominators consistent with the records visible in the UI. */

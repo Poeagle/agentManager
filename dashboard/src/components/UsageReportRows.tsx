@@ -1,12 +1,13 @@
 import {useEffect,useEffectEvent,useMemo,useState,type ReactNode} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {rankingOrder,type RankingDimension,type AccountRankingRow} from '../../../server/src/shared/account-metrics';
-import {ChevronRight,Folder,Cpu,Bot,UserRound} from 'lucide-react';
+import {ChevronRight} from 'lucide-react';
+import {UsageTreeLabel} from './UsageTreeLabel';
 import {Dialog} from './Dialog';
 import {cacheHitColor} from '../lib/session-metadata';
 import {TableStateRow,TableDetailRow} from './table/DataTable';
 import {TablePagination,tablePageCount,useTablePagination} from './table/TablePagination';
-import {groupUsage,type UsageRow as Row,type Metrics,type UsageGroup} from './codex-usage-groups';
+import {groupUsage,usageUserTitle,type UsageRow as Row,type Metrics,type UsageGroup} from './codex-usage-groups';
 import type {ProviderPage} from './ProviderDiagnostics';
 import {sortGroups,usageFieldDescriptions} from './use-usage-table';
 import {formatApiCost,numeric,readAccountPages,readProviderReport,tokenMetrics,treeKeys} from './usage-report-data';
@@ -100,12 +101,13 @@ export function Group(props:GroupProps){
  const {node,depth,defaultOpen=false,expansion,setExpansion,remote}=props;
  const open=expansion[node.key]??defaultOpen,childKind=node.childKind??node.children[0]?.kind;
  const size=node.childCount??node.children.length;
- const count=depth===0&&props.hideProjectCount?'':node.missingModels&&childKind==='model'?'模型明细不可用':size?`${size} ${childKind==='project'?'项目':childKind==='agent'?'agent':childKind==='user'?'用户':childKind==='model'?'模型':'日期'}`:'';
  return <><tr className={depth===0?'ci-day':node.kind==='model'?'ci-model':'ci-project'}>
-   <td data-field-description={usageFieldDescriptions.label}><div className="ci-group-label" data-kind={node.kind} style={{paddingLeft:depth*14}}>
-    {size>0?<button className="ci-model-toggle" aria-label={`${open?'收起':'展开'} ${node.label}${node.kind==='project'&&childKind==='model'?' 模型':''}`} aria-expanded={open} onClick={()=>setExpansion(p=>({...p,[node.key]:!open}))}><ChevronRight size={13} style={{transform:open?'rotate(90deg)':undefined}}/></button>:<span className="ci-model-toggle-spacer" aria-hidden="true"/>}
-    {node.kind==='user'?<UserRound size={14}/>:node.kind==='agent'?<Bot size={14}/>:node.kind==='project'?<Folder size={14}/>:node.kind==='model'?<Cpu size={14}/>:null}<span className="ci-group-title" title={node.title||node.label}>{node.label}</span>{count&&<span className="ci-count">{count}</span>}
-   </div></td>
+   <td data-field-description={usageFieldDescriptions.label}>
+    <UsageTreeLabel label={node.label} title={node.title} kind={node.kind} childKind={childKind}
+      size={size} depth={depth} open={open} hideCount={depth===0&&props.hideProjectCount} missingModels={node.missingModels}
+      actionLabel={node.label+(node.kind==='project'&&childKind==='model'?' 模型':'')}
+      toggle={()=>setExpansion(p=>({...p,[node.key]:!open}))}/>
+   </td>
    <MetricCells {...props}/></tr>
    {open&&size>0&&(depth===0&&props.periodDetails?props.periodDetails(props):remote?<ChildPage {...props} remote={remote} key={remote.root+remote.version}/>:node.children.map(child=><Group {...props} key={child.key} node={child} defaultOpen={false} depth={depth+1}/>))}</>;
 }
@@ -165,7 +167,7 @@ export function RankingDetails({parent,order,date,path,queryKey,snapshot,refresh
    function groups(rows:AccountRankingRow[],prefix:string,depth:number):UsageGroup[]{
      return rows.map((row,index)=>{
        const key=JSON.stringify([prefix,row.name,row.cwd,index]);
-       return {key,kind:levels[depth],label:row.name,detail:row.cwd,metrics:row,missingModels:false,
+       return {key,kind:levels[depth],label:row.name,title:usageUserTitle(row.name,row.directory_requests),detail:row.directory_count?row.directory_count+' 个工作目录':row.cwd,metrics:row,missingModels:false,
          children:row.children?groups(row.children,key,depth+1):[]};
      });
    }

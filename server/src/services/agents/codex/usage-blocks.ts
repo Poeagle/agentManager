@@ -1,4 +1,4 @@
-import {mergeReferences,type Metrics,type UsageRank} from '../../../shared/account-metrics.js';
+import {usageProjectKey,mergeReferences,type Metrics,type UsageRank} from '../../../shared/account-metrics.js';
 
 export const reportSnapshotRowLimit = 250_000;
 export const usageReportPageSize = 100;
@@ -20,7 +20,8 @@ export function accumulateRanks(groups:Map<string,UsageRank>,row:ProjectUsage&{p
   const stamp=Date.parse(unit==='hour'?row.hour??'':row.date+'T00:00:00Z');
   if(!Number.isFinite(stamp)||start_ms!=null&&stamp<start_ms||end_ms!=null&&stamp>end_ms)return;
   const project=row.super_agent?rank('project','superAgent','superAgent'):
-    rank('project',JSON.stringify(['directory',row.cwd]),row.project_name||row.cwd.split(/[\\/]/).filter(Boolean).pop()||'未归属',row.cwd);
+    rank('project',usageProjectKey(row),row.project_name||row.cwd.split(/[\\/]/).filter(Boolean).pop()||'未归属',row.cwd);
+  if(project.path!==row.cwd)delete project.path;
   for(const leaf of row.models?.length?row.models:[row]){
     const name='model' in leaf&&typeof leaf.model==='string'?leaf.model:'';
     const model=rank('model',name,name||'未知模型');

@@ -64,9 +64,17 @@ export type RankingDimension=typeof rankingDimensions[number];
 export function rankingOrder(first:RankingDimension,second?:RankingDimension){
   return [first,...second?[second]:[],...rankingDimensions.filter(key=>key!==first&&key!==second)];
 }
+// Preserve receipt paths in the ledger, but group reports by project name.
+// Keep the virtual superAgent project distinct from a real directory of that name.
+export function usageProjectKey(row:{cwd:string;project_name?:string;super_agent?:unknown}){
+  if(row.super_agent)return 'superAgent';
+  const name=row.project_name||row.cwd?.split(/[\\/]/).filter(Boolean).pop();
+  return name&&name!=='未归属'?JSON.stringify(['project',name]):JSON.stringify(['directory',row.cwd]);
+}
+
 export type AccountRankingRow = {
-  children?:AccountRankingRow[]; cwd?:string;
-  name:string; unattributed?:true; requests:number; tokens:Record<string,number|null>; usd_breakdown?:Breakdown;
+  children?:AccountRankingRow[]; cwd?:string; directory_count?:number;
+  name:string; unattributed?:true; directory_requests?:number; requests:number; tokens:Record<string,number|null>; usd_breakdown?:Breakdown;
   estimated_usd:number|null; usd_coverage:{covered:number;total:number}; actual_quota:number|null;
 };
 

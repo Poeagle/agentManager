@@ -729,7 +729,7 @@ it('keeps the date on top while drilling through projects, submitting users and 
    const query=new URL(path,'https://example.test').searchParams;
    const dimension=query.get('dimension');
    const [a,b,c]=dimension==='user'?['成员甲','研发','模型甲']:dimension==='model'?['模型甲','成员甲','研发']:['研发','成员甲','模型甲'];
-   const rows=dimension?[{...m,name:a,children:[{...m,name:b,children:[{...m,name:c}]}]}]:[{...m,date,project_count:1,cwd:''}];
+   const rows=dimension?[{...m,name:a,directory_requests:dimension==='user'?1:undefined,children:[{...m,name:b,directory_requests:dimension==='user'?undefined:1,children:[{...m,name:c}]}]}]:[{...m,date,project_count:1,cwd:''}];
    return {usage:{report_generated_at:snapshot,view:'periods',dimension,initialized:true,timezone:'UTC',partial:false,rows}} as unknown as ReportFixture;
  });
  render(<QueryClientProvider client={new QueryClient()}><CodexAccountInsights id="cross" name="Usage"/></QueryClientProvider>);
@@ -739,6 +739,7 @@ it('keeps the date on top while drilling through projects, submitting users and 
    fireEvent.click(await screen.findByRole('button',{name:'展开 '+a}));
    fireEvent.click(await screen.findByRole('button',{name:new RegExp('展开 '+b)}));
    expect(screen.getByText(c)).toBeVisible();
+   expect(screen.getByTitle(/1 笔按工作目录归属/)).toHaveTextContent('成员甲');
    expect(screen.getByText(date)).toBeVisible();
  }
 });
