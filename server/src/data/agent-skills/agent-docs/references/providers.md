@@ -12,6 +12,16 @@
 
 已有可用项时，按[新建会话](sessions.md)选择 `project.list` 返回的 `launch_providers[].id`，勿把来源 Provider ID 直接当环境 ID。需要新建时，在「Agent 配置 → 新增 Provider」选 OpenCode 或 DeepSeek Harness SDK。填写 API Key 并探测 Responses 或 Chat Completions。网页用来源的 `agent_config.detect_provider` 与 `provider.create`，需要设置写权限。保存到 Codex 后会启动对应 Engine，共用一份配置。网页 Harness 单独配置。未确认保存结果时先刷新来源列表，避免重复创建。
 
+### 为现有 API 添加独立名称
+
+在「新增 Provider」选择 OpenCode 或 DeepSeek Harness SDK，点击「关联已有 Provider」。也可以用当前用户调用以下操作。需要设置写权限和来源使用权限。用 `shared_api.provider_ids` 中的实际 ID 替换占位符，目标 `agentId` 为 `opencode` 或 `deepseek`。请求体仅含以下三个字段，不传凭据。
+
+```json
+{"action":"call","resource":"provider","operation":"create","request_id":"<独立请求 ID>","path_params":{"agentId":"opencode"},"body":{"id":"<来源 ID>","kind":"shared_api","name":"OpenCode Provider"}}
+```
+
+核对回执的 `state.providers` 和项目的 `launch_providers`。同一引擎的来源或名称重复返回 409，来源不可用或无权访问返回 403，参数不符返回 400。关联沿用来源模型和权限，不复制密钥，不新增 Engine。只有用户要求解除时调用 `provider.delete`，路径传目标引擎的 `agentId` 和该关联的 `providerId`。使用中返回 409。解除后原来源保留。
+
 ## 协议与授权
 
 - `POST /api/codex-providers/:providerId/v1/responses` 仅供本机 Codex 运行时使用。Chat Completions 桥接返回 `400: 工具调用与结果未配对` 时核对同批调用是否共用一条 `assistant` 消息，以及每个 `tool_call_id` 是否有对应结果。

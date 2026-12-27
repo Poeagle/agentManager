@@ -5,6 +5,7 @@ import { pipeline } from 'node:stream/promises';
 import type { AgentContext } from '../types.js';
 
 export interface ModelSource {
+  bindingFor(id: string): string;
   sharedApi: NonNullable<import('../types.js').AgentManagementPort['sharedApi']>;
   choices: NonNullable<import('../types.js').AgentEnvironmentPort['choices']>;
   removed(binding: string): boolean;

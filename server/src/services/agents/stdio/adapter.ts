@@ -5,6 +5,7 @@ import { readModelPreference } from '../model-preferences.js';
 import { Journal, homeFor, purge, readPage, storedModel } from './history.js';
 import { provider, type ModelSource } from './provider.js';
 import type { Driver } from './protocol.js';
+import { linkedProviders } from './links.js';
 import { Runtime } from './runtime.js';
 
 export function stdioAdapter(
@@ -12,8 +13,9 @@ export function stdioAdapter(
   label: string,
   color: string,
   driver: Driver,
-  source: ModelSource,
+  owner: ModelSource,
 ): AgentDefinition {
+  const { source, management } = linkedProviders(id, owner);
   const providers = source.choices;
   const descriptor: AgentDefinition['descriptor'] = {
     id,
@@ -144,35 +146,31 @@ export function stdioAdapter(
       canUse: (env, user) => providers(user).some((p) => p.id === env),
       canControl: () => false,
     },
-    management: {
-      sharedApi: source.sharedApi,
-      catalogProviders: () => [],
-      inspect: async () => ({
-        agent: descriptor,
-        installation: {
-          status: 'unknown',
-          executable: null,
-          version: null,
-          latestVersion: null,
-          updateAvailable: false,
-          installCommand: '',
-          updateCommand: '',
-        },
-        authentication: { status: 'not_applicable', method: 'Provider', detail: '使用已授权的 API Provider' },
-        actions: [],
-        providers: [],
-        configFiles: [],
-        defaults: [],
-        diagnostics: [],
-        providerManagement: { create: false, delete: false, update: false, fields: [], actions: [] },
-        applySemantics: {
-          settings: 'new_session',
-          providers: 'new_session',
-          detail: '创建时选择共享的 API Provider 和模型',
-        },
-        checkedAt: new Date().toISOString(),
-      }),
-    },
+    management: management({
+      agent: descriptor,
+      installation: {
+        status: 'unknown',
+        executable: null,
+        version: null,
+        latestVersion: null,
+        updateAvailable: false,
+        installCommand: '',
+        updateCommand: '',
+      },
+      authentication: { status: 'not_applicable', method: 'Provider', detail: '使用已授权的 API Provider' },
+      actions: [],
+      providers: [],
+      configFiles: [],
+      defaults: [],
+      diagnostics: [],
+      providerManagement: { create: false, delete: true, update: false, fields: [], actions: [] },
+      applySemantics: {
+        settings: 'new_session',
+        providers: 'new_session',
+        detail: '创建时选择共享的 API Provider 和模型',
+      },
+      checkedAt: new Date().toISOString(),
+    }),
     launch: {
       supportsPlatformTools: true,
       platformSkillDiscovery: 'catalog',
