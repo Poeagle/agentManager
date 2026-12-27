@@ -144,6 +144,7 @@ function localParts(at: number, timezone: string) {
     if (part.type !== 'literal') values[part.type] = part.value;
   }
   return {
+    year: Number(values.year),
     minute: Number(values.minute),
     hour: Number(values.hour),
     day: Number(values.day),
@@ -156,8 +157,24 @@ function findNextMinute(timezone: string, fromMs: number, matches: (parts: Retur
   let candidate = Math.floor(fromMs / 60_000) * 60_000 + 60_000;
   const maxCandidate = candidate + 370 * 24 * 60 * 60_000;
   while (candidate <= maxCandidate) {
-    if (matches(localParts(candidate, timezone))) return new Date(candidate).toISOString();
-    candidate += 60_000;
+    const parts = localParts(candidate, timezone);
+    // Within a local day only hour and minute change. Verify the offset at
+    // the end of the block and halve it across a clock change so both
+    // occurrences of a repeated time remain eligible in absolute order.
+    const first = parts.hour * 60 + parts.minute;
+    let span = Math.min(1440 - first, 1 + (maxCandidate - candidate) / 60_000);
+    while (span > 1) {
+      const end = localParts(candidate + (span - 1) * 60_000, timezone);
+      if (end.year === parts.year && end.month === parts.month && end.day === parts.day &&
+          end.hour * 60 + end.minute === first + span - 1) break;
+      span = Math.floor(span / 2);
+    }
+    for (let offset = 0; offset < span; offset++) {
+      parts.hour = Math.floor((first + offset) / 60);
+      parts.minute = (first + offset) % 60;
+      if (matches(parts)) return new Date(candidate + offset * 60_000).toISOString();
+    }
+    candidate += span * 60_000;
   }
   throw new Error('无法在未来 370 天内找到下一次执行时间');
 }

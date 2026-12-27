@@ -79,7 +79,7 @@ function ProjectForm({
 }: {
   mode: 'add' | 'edit';
   project?: Project;
-  onSubmit: () => void;
+  onSubmit: (created?: Project) => void;
   onCancel: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -161,17 +161,15 @@ function ProjectForm({
   const createMutation = useMutation({
     mutationFn: () =>
       api.projects.create({ name, path, description, color: projectColor || undefined }),
-    onSuccess: async (data) => {
-      queryClient.invalidateQueries({ queryKey: ['projects'] });
-      onSubmit();
-      if (data.project?.id) {
-        setTimeout(() => {
-          const openEvent = new CustomEvent('agentmanager:open-project', {
-            detail: { id: data.project.id, name: data.project.name },
-          });
-          window.dispatchEvent(openEvent);
-        }, 0);
-      }
+    onSuccess: ({project}) => {
+      const queryKey = ['projects'];
+      void queryClient.cancelQueries({queryKey, exact:true});
+      queryClient.setQueryData<Awaited<ReturnType<typeof api.projects.list>>>(queryKey, current => {
+        if (!current || current.projects.some(row => row.id === project.id)) return current;
+        return {...current, projects:[{...project, agent_catalog:current.agents}, ...current.projects]};
+      });
+      onSubmit(project);
+      void queryClient.invalidateQueries({queryKey});
     },
     onError: (err: Error) => setError(err.message),
   });
@@ -1136,16 +1134,6 @@ export function ProjectDashboard({ ownerId, onOpenProject, onOpenSession, onOpen
   const permissionsQuery = usePermissions();
   const canCreateProjects = hasPermission(permissionsQuery.data, 'projects_create', 'write');
 
-  // Listen for open-project events from the form's create success handler
-  useEffect(() => {
-    const handler = (e: Event) => {
-      const detail = (e as CustomEvent).detail;
-      if (detail?.id && detail?.name) onOpenProject(detail.id, detail.name);
-    };
-    window.addEventListener('agentmanager:open-project', handler);
-    return () => window.removeEventListener('agentmanager:open-project', handler);
-  }, [onOpenProject]);
-
   const { data: projectsData, isLoading: loadingProjects, error: projectsError } = useQuery({
     queryKey: ['projects'],
     queryFn: () => api.projects.list(),
@@ -1357,7 +1345,10 @@ export function ProjectDashboard({ ownerId, onOpenProject, onOpenSession, onOpen
       {(view.mode === 'edit' || (view.mode === 'add' && canCreateProjects)) && <ProjectForm
         key={view.mode === 'edit' ? view.project.id : 'add'} mode={view.mode}
         project={view.mode === 'edit' ? view.project : undefined}
-        onSubmit={() => setView({ mode: 'list' })} onCancel={() => setView({ mode: 'list' })} />}
+        onSubmit={created => {
+          setView({ mode: 'list' });
+          if (created) onOpenProject(created.id, created.name);
+        }} onCancel={() => setView({ mode: 'list' })} />}
 
       {openProject && <ProjectSessionCreateDialog key={openProject.id} project={allProjects.find((project) => project.id === openProject.id) ?? openProject}
         harnessUrl={harnessUrl} onHarnessOpen={onOpenHarness ? () => onOpenHarness(openProject.id, openProject.name) : undefined}

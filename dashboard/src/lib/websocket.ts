@@ -134,15 +134,28 @@ let ws: WebSocket | null = null;
 let lastMessageAt = 0;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let watchdogInstalled = false;
-const rowUpdates = new Set(['session.final','session.title','session.identity','session.environment','session_resume','session_reconnect','session_reload']);
+const rowUpdates = new Set(['conversation_new','session.final','session.title','session.identity','session.environment','session_resume','session_reconnect','session_reload']);
 
-async function refreshSessionRow(client:QueryClient,id:string,projectId?:string) {
-  const cached = client.getQueriesData<{sessions:Session[]}>({predicate: query =>
+async function refreshSessionRow(client:QueryClient,id:string,projectId?:string,switching=false) {
+  const lists = client.getQueriesData<{sessions:Session[]}>({predicate: query =>
     query.queryKey[0]==='sessions' || query.queryKey[0]==='project-sessions' && (!projectId || query.queryKey[1]===projectId),
-  }).filter(([, data])=>data?.sessions.some(session=>session.id===id));
+  });
+  // A first read has no row to patch. Discard a response captured before
+  // the switch, and restart only those lists still awaiting initial data.
+  if (switching) for (const [queryKey,data] of lists) {
+    if (data || client.getQueryState(queryKey)?.fetchStatus!=='fetching') continue;
+    const filter={queryKey,exact:true};
+    void client.cancelQueries(filter);
+    void client.invalidateQueries(filter);
+  }
+  const cached=lists.filter(([,data])=>data?.sessions.some(session=>session.id===id));
   if (!cached.length) return;
+  // Switch events may carry just the session ID. Preserve the workspace
+  // projection when replacing an already visible project row.
+  const workspace = cached.find(([key])=>key[0]==='project-sessions' && key.length===2);
+  if (!projectId && typeof workspace?.[0][1]==='string') projectId=workspace[0][1];
   const view = cached.some(([key]) => key[2] === 'previews') ? undefined
-    : projectId && cached.some(([key]) => key[0] === 'project-sessions' && key.length === 2) ? 'workspace' : 'summary';
+    : projectId && workspace ? 'workspace' : 'summary';
   const includeUsage = cached.some(([key]) => key[2] === 'summary');
   const queryKey = ['workspace-session-update', id];
   // Cancel an older read that may have started before this event.
@@ -518,7 +531,7 @@ export function connectStream() {
       const client = queryClientRef;
       if (!client) return;
       if (rowChanged && event.session_id) {
-        void refreshSessionRow(client, event.session_id, event.project_id).catch(() => {
+        void refreshSessionRow(client, event.session_id, event.project_id, event.type==='conversation_new').catch(() => {
           // A later event or reconnect reconciles a failed read.
         });
       } else if (lifecycleChanged) {

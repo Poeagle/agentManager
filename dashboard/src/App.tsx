@@ -52,7 +52,12 @@ const loadProjectView = () => import('./components/ProjectView').then(module => 
 const ProjectView = lazy(loadProjectView);
 const ProjectSessionCreateDialog = lazy(() => import('./components/ProjectSessionCreateDialog').then((module) => ({ default: module.ProjectSessionCreateDialog })));
 const ProjectDashboard = lazy(() => import('./components/ProjectDashboard').then((module) => ({ default: module.ProjectDashboard })));
-const WorkspaceToolsPanel = lazy(() => import('./components/WorkspaceToolsPanel').then(module => ({ default: module.WorkspaceToolsPanel })));
+const workspaceToolsModule = {
+  queryKey: ['workspace-tools-module'],
+  queryFn: () => import('./components/WorkspaceToolsPanel'),
+  staleTime: Infinity,
+  retry: false,
+};
 
 function createQueryClient() {
   const queryClient = new QueryClient({
@@ -620,6 +625,15 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     setMobilePanel(null);
   }
 
+  const toolsModule = useQuery({...workspaceToolsModule, enabled:!!activeTool && !fileTool});
+  const WorkspaceToolsPanel = toolsModule.data?.WorkspaceToolsPanel;
+  function prepareWorkspaceTool(tool: WorkspaceTool) {
+    if (tool === 'explorer' || tool === 'git' || activeTool === tool) return;
+    void queryClient.fetchQuery(workspaceToolsModule).then(module => {
+      if (tool === 'skills') module.prepareSkills(queryClient, projects, authUser.id);
+    }).catch(() => {}); // The open panel owns errors and retry.
+  }
+
   function openWorkspaceTool(tool: WorkspaceTool) {
     if (tool === 'explorer' || tool === 'git') setToolProjectId(toolProject?.id);
     if (tool === 'explorer' && toolProject) revealFileTree(toolProject.id);
@@ -943,6 +957,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                 </button>}
                 {availableTools.map(({ id, title, icon: Icon }) => <button key={id} type="button" title={title} aria-label={title}
                   aria-pressed={activeTool === id} className="workspace-project-tool workspace-global-tool rounded"
+                  onPointerEnter={() => prepareWorkspaceTool(id)} onFocus={() => prepareWorkspaceTool(id)}
                   onDragOver={id === 'explorer' ? event => {
                     if (!toolProject || !isFileDrag(event.dataTransfer)) return;
                     event.preventDefault();
@@ -1304,8 +1319,10 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
         {activeTool && !fileTool && <div className="h-full">
           <ErrorBoundary key={activeTool} label={workspaceTools.find(tool => tool.id === activeTool)?.title ?? '工作区工具'}>
             <Suspense fallback={<div role="status" className="p-3 text-xs">正在加载工具…</div>}>
-              <WorkspaceToolsPanel tool={activeTool} projects={projects} userId={authUser.id}
+              {WorkspaceToolsPanel ? <WorkspaceToolsPanel tool={activeTool} projects={projects} userId={authUser.id}
                 workspaceState={workspaceState.data?.state} channelTabs={channelTabs.data?.tabs} onOpenSession={openWorkspaceSession} />
+                : toolsModule.isError ? <div role="alert">工具加载失败 <button onClick={()=>void toolsModule.refetch()}>重试</button></div>
+                : <div role="status" className="p-3 text-xs">正在加载工具…</div>}
             </Suspense>
           </ErrorBoundary>
         </div>}

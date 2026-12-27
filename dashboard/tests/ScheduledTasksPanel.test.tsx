@@ -140,10 +140,12 @@ describe('ScheduledTasksPanel', () => {
     await user.selectOptions(kind, 'weekly');
     expect(editor().getByLabelText('每周执行时间 2')).toHaveValue('20:30');
     await setText(user, '检查');
+    vi.mocked(api.scheduledTasks.list).mockImplementationOnce(() => new Promise(() => {}));
     await user.click(editor().getByRole('button', { name:'创建任务' }));
     await waitFor(() => expect(api.scheduledTasks.create).toHaveBeenCalledWith(expect.objectContaining({
       schedule_kind:'weekly', schedule_value:'0,6@09:00,20:30', start_conditions:null, daily_stop_conditions:null,
     })));
+    expect(await screen.findByText('晚间检查')).toBeVisible();
   });
 
   it('lists and creates tasks for an existing Channels session without a project', async () => {

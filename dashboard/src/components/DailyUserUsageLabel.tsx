@@ -124,7 +124,7 @@ interface DailyUsageRow {
   dimension: RowDimension;
   name: string;
   complete: boolean;
-  engine?: EnginePresentation;
+  engineKey?: string;
   metrics: ReturnType<typeof usageMetrics>;
   fee: ReturnType<typeof usageFee>;
 }
@@ -206,7 +206,7 @@ function DailyUsageTable({id, breakdown, engines, pagerHost}: {
           id:JSON.stringify(nextPath),parent,depth,dimension,
           name:dimension==='channel' && group.key==='web' ? '平台' : group.name,
           complete:group.usage.complete,
-          engine:dimension==='engine' && group.key ? engines.get(group.key) : undefined,
+          engineKey:dimension==='engine' && group.key ? group.key : undefined,
           metrics:usageMetrics(group),fee:usageFee(group),
         };
         result.push(row);
@@ -217,10 +217,13 @@ function DailyUsageTable({id, breakdown, engines, pagerHost}: {
     }
     visit(breakdown.rows,null,[],breakdown.dimensions);
     return result;
-  },[breakdown,engines]);
+  },[breakdown]);
   const columns = useMemo<TableColumn<DailyUsageRow>[]>(() => [
     {key:'name',title:dimensions[breakdown.dimensions[0]],filterMode:'text',
-      value:row=>[row.name,row.engine?.type,row.engine?.value].filter(Boolean).join(' ')},
+      value:row=>{
+        const engine=row.engineKey ? engines.get(row.engineKey) : undefined;
+        return [row.name,engine?.type,engine?.value].filter(Boolean).join(' ');
+      }},
     ...metrics.map(metric=>({
       ...metric, kind:'number' as const, filterMode:'range' as const, value:(row: DailyUsageRow)=>row.metrics[metric.key],
     })),
@@ -228,7 +231,7 @@ function DailyUsageTable({id, breakdown, engines, pagerHost}: {
       value:row=>row.fee.text || null,filterMode:'text',
       compare:(left,right)=>Number(!left.fee.unit)-Number(!right.fee.unit)
         || (left.fee.unit ?? '').localeCompare(right.fee.unit ?? '') || left.fee.amount-right.fee.amount},
-  ],[breakdown.dimensions]);
+  ],[breakdown.dimensions,engines]);
   const table = useTableModel(rows,columns,undefined,usageParent);
   const filtering = Object.keys(table.filters).length > 0;
   const headers = <TableHeaders model={{...table, setFilter(key, filter) {
@@ -247,12 +250,13 @@ function DailyUsageTable({id, breakdown, engines, pagerHost}: {
 
   function renderRows(siblings: readonly DailyUsageRow[]): ReactNode {
     return siblings.map(row => {
+      const engine=row.engineKey ? engines.get(row.engineKey) : undefined;
       const children = byParent.get(row);
       const open = expanded[row.id] ?? (filtering || children?.[0]?.dimension === 'agent');
       return <Fragment key={row.id}>
         <tr className={row.metrics.requests === 0 ? 'daily-usage-idle' : undefined}>
-          <th scope="row" title={row.engine?.title ?? `${dimensions[row.dimension]} · ${row.name}`}
-            aria-label={row.engine ? [row.name,row.engine.type,row.engine.value && `(${row.engine.value})`].filter(Boolean).join(' ') : undefined}>
+          <th scope="row" title={engine?.title ?? `${dimensions[row.dimension]} · ${row.name}`}
+            aria-label={engine ? [row.name,engine.type,engine.value && `(${engine.value})`].filter(Boolean).join(' ') : undefined}>
             <div className="daily-usage-row-name" data-dimension={row.dimension} style={{paddingInlineStart:row.depth*12}}>
               {children ? <button type="button" aria-label={`${open ? '收起' : '展开'} ${row.name}`}
                 aria-expanded={open} onClick={() => setExpanded(current => ({...current,[row.id]:!open}))}>
@@ -260,9 +264,9 @@ function DailyUsageTable({id, breakdown, engines, pagerHost}: {
               </button> : <span className="daily-usage-row-spacer"/>}
               <div className="daily-usage-account">
                 <span className="daily-usage-row-label">{row.name}</span>
-                {row.engine?.type && <span className="daily-usage-account-type">{row.engine.type}</span>}
-                {row.engine?.value && <span className="daily-usage-balance" style={{color:row.engine.color}}>
-                  {row.engine.value}
+                {engine?.type && <span className="daily-usage-account-type">{engine.type}</span>}
+                {engine?.value && <span className="daily-usage-balance" style={{color:engine.color}}>
+                  {engine.value}
                 </span>}
               </div>
             </div>

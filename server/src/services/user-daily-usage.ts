@@ -416,7 +416,8 @@ function readReconciliation(db: Database.Database, params:{start:number;end:numb
 
 export type DailyOptions = {now?:number;includeEngines?:boolean;admin?:boolean;groupBy?:DailyUsageDimension};
 type Reports = typeof import('./agents/codex/usage-reports.js');
-export type DailySnapshot = ReturnType<typeof computeDailyUsage>;
+type Reconciliation = ReturnType<typeof readReconciliation> & {projects:ReturnType<typeof projectAudit>};
+export type DailySnapshot = ReturnType<typeof computeDailyUsage> & {reconciliation?:Reconciliation};
 const snapshots = new WeakMap<Database.Database,Map<string,{
   stamp:string;start:number;end:number;expires:number;data:DailySnapshot;
 }>>();
@@ -443,25 +444,34 @@ export function dailyAccess(owner:string,options:DailyOptions) {
 export function readDailySnapshot(owner:string,timezone:string,options:DailyOptions,reports:Reports,remote?:DailyQuotaSnapshot) {
   const db=getDb(), now=options.now??Date.now();
   registerUsageAggregate(db);
-  const key=JSON.stringify([owner,timezone,!!options.admin,!!options.includeEngines,options.groupBy]);
-  const compute=()=>computeDailyUsage(db,reports,owner,timezone,now,options,remote);
-  if(db.inTransaction && !db.readonly)return compute();
+  const keyFor=(dimension?:DailyUsageDimension)=>JSON.stringify([owner,timezone,!!options.admin,!!options.includeEngines,dimension]);
+  const key=keyFor(options.groupBy);
+  if(db.inTransaction && !db.readonly)return computeDailyUsage(db,reports,owner,timezone,now,options,remote);
   let cache=snapshots.get(db);
   if(!cache)snapshots.set(db,cache=new Map());
   const stamp=[db.pragma('data_version',{simple:true}),...statisticsSchemas(db).filter(s=>s!=='main').map(s=>db.pragma(s+'.data_version',{simple:true})),db.prepare('SELECT total_changes()').pluck().get(),remote?.revision??reports.usageReportRevision()].join('/');
-  const hit=cache.get(key);
-  if(hit && hit.stamp===stamp && hit.start<=now && now<hit.end && hit.expires>performance.now())return hit.data;
+  const verified=(dimension?:DailyUsageDimension)=>{
+    const hit=cache.get(keyFor(dimension));
+    return hit && hit.stamp===stamp && hit.start<=now && now<hit.end && hit.expires>performance.now() ? hit : undefined;
+  };
+  const hit=verified(options.groupBy);
+  if(hit)return hit.data;
+  // Regrouping changes the breakdown only. Keep the original audit deadline
+  // even when the user keeps changing dimensions.
+  const previous=options.admin && options.groupBy
+    ? verified('engine') ?? verified('model') ?? verified('project') : undefined;
+  const compute=()=>computeDailyUsage(db,reports,owner,timezone,now,options,remote,previous?.data.reconciliation);
   const data=db.inTransaction?compute():db.transaction(compute)();
   if(Buffer.byteLength(JSON.stringify(data))<=512*1024){
     cache.delete(key);
     if(cache.size>=32)cache.delete(cache.keys().next().value!);
-    cache.set(key,{stamp,start:Date.parse(data.start_at),end:Date.parse(data.end_at),expires:performance.now()+30_000,data});
+    cache.set(key,{stamp,start:Date.parse(data.start_at),end:Date.parse(data.end_at),expires:previous?.expires ?? performance.now()+30_000,data});
   }
   return data;
 }
 
 function computeDailyUsage(db:Database.Database,reports:Reports,owner:string,timezone:string,now:number,
-    {includeEngines=false,groupBy,admin=false}:DailyOptions,remote?:DailyQuotaSnapshot){
+    {includeEngines=false,groupBy,admin=false}:DailyOptions,remote?:DailyQuotaSnapshot,audit?:Reconciliation){
     const bounds = localDayBounds(timezone, now);
     const params = {owner, start:Date.parse(bounds.start_at), end:Date.parse(bounds.end_at)};
     // The recorded native source keeps its Engine even when the tab switches accounts.
@@ -513,7 +523,7 @@ function computeDailyUsage(db:Database.Database,reports:Reports,owner:string,tim
         if (!used.has(environment_id)) breakdown.rows.push({key:environment_id,name,...engine,children:[]});
       }
     }
-    const reconciliation=admin&&groupBy?{...readReconciliation(db,params),projects:projectAudit(db,params)}:undefined;
+    const reconciliation=admin&&groupBy?audit ?? {...readReconciliation(db,params),projects:projectAudit(db,params)}:undefined;
     return {...summary, ...(quota_by_engine?.length?{quota_by_engine}:{}), ...(includeEngines ? {engines} : {}), ...(breakdown ? {breakdown} : {}),...(reconciliation?{reconciliation}:{})};
 }
 

@@ -155,3 +155,21 @@ describe('Platform Skill library', () => {
     expect(api.skills.removePersonal).toHaveBeenCalledWith(downloaded.id);
   });
 });
+
+it('starts project memory and dream reads on intent and reuses each read on open',async()=>{
+  const user=userEvent.setup();
+  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+  render(<QueryClientProvider client={client}>{view('project-one')}</QueryClientProvider>);
+  const shared=await screen.findByRole('button',{name:'共享知识'});
+  const calls=(part:string)=>vi.mocked(fetchJSON).mock.calls.filter(([url])=>url.includes(part)).length;
+  await user.hover(shared);
+  await waitFor(()=>expect(calls('kind=memory')).toBe(1));
+  await user.click(shared);
+  const dreams=screen.getByRole('button',{name:'梦境'});
+  vi.mocked(fetchJSON).mockImplementationOnce(()=>new Promise(()=>{}));
+  await user.hover(dreams);
+  await waitFor(()=>expect(calls('/knowledge/dreams')).toBe(1));
+  await user.click(dreams);
+  expect(calls('kind=memory')).toBe(1);
+  expect(calls('/knowledge/dreams')).toBe(1);
+});

@@ -203,6 +203,7 @@ test('workspace tools remain available from the project directory and include un
       await visitor.getByRole('combobox', { name: '搜索项目' }).press('Escape');
     }
     await page.reload();
+    await header.getByRole('button', { name: '工作区工具', exact: true }).click();
     await header.getByRole('button', { name: 'File Explorer', exact: true }).click();
     await projectPicker.click();
     await projectSearch.fill(memberProject.name);

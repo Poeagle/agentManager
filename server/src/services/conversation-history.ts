@@ -28,7 +28,9 @@ export function activateFreshConversation(sessionId:string,historyId:string,nati
   const db=getDb();db.transaction(()=>{
     const session=db.prepare('SELECT * FROM sessions WHERE id=?').get(sessionId) as AgentSession&{id:string};
     retainTabUsage(session);
-    storeAgentNativeId(target ?? session,nativeId);
+    // The account can still change and launch can roll back. Only the
+    // confirmed binding in session-manager belongs in usage statistics.
+    storeAgentNativeId(target ?? session,nativeId,'provisional');
     db.prepare('UPDATE engine_transfers SET session_id=? WHERE session_id=?').run(historyId,sessionId);
     // Deferred channel archive reads need submission IDs to reconcile transport receipts.
     db.prepare(`INSERT OR IGNORE INTO conversation_input_links(session_id,native_id,client_id,input_hash,after_offset,message_id)

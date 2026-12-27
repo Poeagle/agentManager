@@ -52,6 +52,7 @@ export function migratePlatformAi(db: Database.Database): void {
     );
     CREATE UNIQUE INDEX IF NOT EXISTS idx_platform_ai_task_active_session ON platform_ai_tasks(session_id)
       WHERE status IN ('running','blocked','uncertain');
+    CREATE INDEX IF NOT EXISTS idx_platform_ai_tasks_session ON platform_ai_tasks(session_id);
     CREATE INDEX IF NOT EXISTS idx_platform_ai_tasks_due ON platform_ai_tasks(status,next_observe_at);
     CREATE TABLE IF NOT EXISTS platform_ai_schedule_links (
       schedule_id TEXT PRIMARY KEY REFERENCES scheduled_tasks(id) ON DELETE CASCADE,

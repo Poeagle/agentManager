@@ -414,9 +414,17 @@ export function ScheduledTaskEditor({
     onSuccess: result => {
       if (!result) return;
       const {task}=result;
-      queryClient.setQueriesData<{tasks:ScheduledTask[]}>({queryKey:['scheduled-tasks']}, old => old && ({
-        tasks:old.tasks.map(row => row.id === task.id ? task : row),
-      }));
+      // A push may have published this task before the POST returned.
+      // Update only lists which can contain it, preserving unrelated scopes.
+      queryClient.setQueriesData<{tasks:ScheduledTask[]}>({
+        predicate: ({queryKey}) => queryKey[0]==='scheduled-tasks' &&
+          (queryKey[1]===undefined || queryKey[1]===task.project_id),
+      }, old => {
+        if (!old) return old;
+        const exists = old.tasks.some(row => row.id === task.id);
+        if (!exists && editor.id) return old;
+        return {...old,tasks:exists ? old.tasks.map(row => row.id===task.id ? task : row) : [task,...old.tasks]};
+      });
       onClose();
       refresh();
     },

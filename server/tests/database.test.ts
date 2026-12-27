@@ -69,6 +69,16 @@ it('keeps the WAL appendable across checkpoints during sustained writes and drai
     expect(generation()).toBe(initial);
     insert.run('idle-checkpoint-marker');
     await vi.waitFor(()=>expect(readFileSync(fixture.path).includes('idle-checkpoint-marker')).toBe(true),{timeout:4500});
+    // The marker can appear before the worker finishes the filesystem sync.
+    await vi.waitFor(()=>{
+      const [status]=db.pragma('wal_checkpoint(PASSIVE)') as {busy:number;log:number;checkpointed:number}[];
+      expect(status.busy).toBe(0);
+      expect(status.checkpointed).toBe(status.log);
+    },{timeout:2500});
+    // The marker is already in the main file. The first request after
+    // this short pause must append without a synchronous WAL restart.
+    insert.run('after-idle');
+    expect(generation()).toBe(initial);
     expect(warn).not.toHaveBeenCalled();
   }finally{await stop();}
 },12000);

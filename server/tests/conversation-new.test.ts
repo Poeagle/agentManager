@@ -1,3 +1,4 @@
+import {factId} from '../src/services/agents/session-fact-values.js';
 vi.mock('../src/services/agents/codex/account-transport.js',async original=>({...await original<typeof import('../src/services/agents/codex/account-transport.js')>(),ensureAccountTransport:vi.fn(async()=>({socket:'/fake-target',home:'/fake-home'})),closeAccountTransport:vi.fn()}));
 vi.mock('../src/services/agents/codex/controls.js',()=>({readModelPreference:vi.fn(()=>null),prepareCodexModelRecovery:vi.fn().mockResolvedValue(undefined),readConversationControls:vi.fn(),validateModelPreference:vi.fn(async(value:unknown)=>value)}));
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
@@ -109,6 +110,12 @@ describe('fresh conversation in the same agent',()=>{
    const plan=db.prepare('EXPLAIN QUERY PLAN SELECT id FROM sessions WHERE '+predicate).all(...args) as {detail:string}[];
    expect(plan.map(step=>step.detail)).not.toContainEqual(expect.stringMatching(/SCAN sessions/));
   }
+ });
+ it.each(['tasks','scheduled_task_runs','platform_ai_tasks','user_ui_state'])('moves only the old conversation records in %s',table=>{
+  const column=table==='user_ui_state'?'key':'session_id';
+  const plan=getDb().prepare('EXPLAIN QUERY PLAN UPDATE '+table+' SET '+column+'=? WHERE '+column+'=?')
+   .all('history','new-test') as {detail:string}[];
+  expect(plan.map(step=>step.detail)).toContainEqual(expect.stringContaining('SEARCH '+table+' '));
  });
  it('carries public context across successive transfers and fails closed on missing or oversized history', async()=>{
   const context=sessionAgentContext(getSession('new-test')!);
@@ -1166,12 +1173,15 @@ describe('environment replacement lifecycle',()=>{
   expect(getSession('new-test')).toMatchObject({mode:'terminal',status:'completed',native_session_id:native,
    agent_environment_id:'account:fixture',agent:{sessionHost:'terminal'}});
  });
+ const bindingSources=()=>getDb().prepare("SELECT source FROM session_statistics_events WHERE evidence='platform' AND id=?")
+  .pluck().all(factId('bind','new-test',fresh));
  it('commits environment and native identity together, keeping source history and attachments',async()=>{
   target();const prepare=vi.fn(async()=>fresh);const result=await newSessionConversation('new-test',undefined,{environmentId:'account:fixture',prepare});
   expect(result.error).toBeUndefined();expect(result).toMatchObject({ok:true});expect(getSession('new-test')).toMatchObject({agent_environment_id:'account:fixture',codex_session_id:fresh,task:'Do not submit old task'});
   expect(getSession(result.history_id!)).toMatchObject({agent_environment_id:null,codex_session_id:native});
   expect(getDb().prepare('SELECT session_id FROM conversation_attachments ORDER BY session_id').all()).toEqual(expect.arrayContaining([{session_id:'new-test'},{session_id:result.history_id}]));
   expect(prepareFreshCodexConversation).not.toHaveBeenCalled();
+  expect(bindingSources()).toEqual([factId('codex','account:fixture',fresh)]);
  });
  it('restores source environment, native identity and attachments when target activation fails',async()=>{
   target();vi.mocked(prepareCodexModelRecovery).mockRejectedValueOnce(Error('target engine unavailable'));
@@ -1179,6 +1189,7 @@ describe('environment replacement lifecycle',()=>{
   expect(getSession('new-test')).toMatchObject({agent_environment_id:null,codex_session_id:native,status:'running'});
   expect(getDb().prepare('SELECT session_id FROM conversation_attachments').all()).toEqual([{session_id:'new-test'}]);
   expect(getDb().prepare('SELECT count(*) n FROM sessions').get()).toEqual({n:1});
+  expect(bindingSources()).toEqual([]);
  });
 });
 

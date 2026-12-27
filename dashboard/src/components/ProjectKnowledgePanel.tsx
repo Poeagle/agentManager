@@ -1,4 +1,4 @@
-import { KnowledgeDreams } from './KnowledgeDreams';
+import { KnowledgeDreams, dreamSummaryQuery } from './KnowledgeDreams';
 import type { Project } from '../lib/api';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -37,6 +37,14 @@ function makeDraft(kind: KnowledgeKind, entry?: KnowledgeEntry, content?: string
 
 type ProjectKnowledgeEntry = KnowledgeEntry & { projectId: string; projectName: string; canWrite: boolean };
 
+export function knowledgeListQuery(scope:KnowledgeScope, id:string, kind:KnowledgeKind, query:string, userId?:string) {
+  return {
+    queryKey:knowledgeItemsKey(scope,id,kind,query,true,userId),
+    queryFn:({signal}:{signal:AbortSignal})=>knowledgeApi.list(scope,id,kind,query,true,signal),
+    retry:false, staleTime:1000,
+  };
+}
+
 export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
   projects: readonly Project[]; currentUserId?: string; onBack: () => void;
 }) {
@@ -60,10 +68,13 @@ export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
   const keyFor = (id: string) => [...prefix, id, scope, currentUserId] as const;
   const key = keyFor(projectId);
   const locations = range === 'platform' ? [{ id: '', name: '全平台' }] : projects;
-  const queries = useQueries({ queries: (dreams ? [] : locations).map(project => ({
-    queryKey: knowledgeItemsKey(scope, project.id, kind, query, true, currentUserId),
-    queryFn: ({ signal }: { signal: AbortSignal }) => knowledgeApi.list(scope, project.id, kind, query, true, signal), retry: false,
-  })) });
+  const queries = useQueries({ queries: (dreams ? [] : locations).map(project =>
+    knowledgeListQuery(scope,project.id,kind,query,currentUserId)) });
+  function prepareDreams() {
+    if (dreams || range !== 'project') return;
+    for (const project of projects.slice(0,8))
+      void client.prefetchQuery(dreamSummaryQuery(scope,project.id,currentUserId));
+  }
   const results = queries.map((query,index) => ({ project: locations[index], query }));
   const writableProjects = results.filter(result => result.query.data?.can_write).map(result => result.project);
   const items = results.flatMap(({ project, query }): ProjectKnowledgeEntry[] => (query.data?.items ?? []).map(item => ({
@@ -231,7 +242,10 @@ export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
       <div className="flex flex-wrap items-center gap-2 px-3 pt-1 pb-2.5">
         <div role="group" aria-label="知识类型" className="inline-flex shrink-0 rounded-md bg-[var(--bg-secondary)] p-0.5">
           {([{ value: 'memory', label: '记忆' }, { value: 'skill', label: 'Skills' }, { value: 'dreams', label: '梦境' }] as const).map(({ value, label }) =>
-            <button key={value} type="button" aria-pressed={(dreams ? 'dreams' : kind) === value} onClick={() => {
+            <button key={value} type="button"
+              onPointerEnter={value==='dreams' ? prepareDreams : undefined}
+              onFocus={value==='dreams' ? prepareDreams : undefined}
+              aria-pressed={(dreams ? 'dreams' : kind) === value} onClick={() => {
               resetSelection(); model.reset(); setDreams(value==='dreams');
               if (value !== 'dreams') setKind(value);
             }}
