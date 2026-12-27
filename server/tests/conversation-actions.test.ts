@@ -385,3 +385,16 @@ it('never wakes an unregistered source or adopts a changed recovery receipt',asy
  syncStandbySources(new Set());
  expect(standbyGaps()).toEqual({});
 });
+
+it('prepares an explicitly selected model in the background after a managed miss',async()=>{
+ syncStandbySources(new Set([old]));
+ const preference={model:'model-a',provider:'openai',effort:'high'};
+ const start=()=>prepareFreshCodexConversation(old,'/work',preference,undefined,{});
+ await expect(start()).rejects.toThrow('备用线程');
+ const starts=calls.filter(call=>call.method==='thread/start').length;
+ expect(starts).toBe(0);
+ await warmFreshCodexConversation(old,'/work',{},()=>true,false,preference);
+ expect(standbyCoverage()).toEqual({target:1,ready:1});
+ expect(await start()).toBe(fresh);
+ expect(calls.filter(call=>call.method==='thread/start')).toHaveLength(1);
+});

@@ -176,7 +176,7 @@ describe('session creation project identity', () => {
     expect(idlePool.claim(scope)).toBeUndefined();
   });
 
-  it('queues independent preparation requests behind three starts and shrinks a replenished burst', async () => {
+  async function controlledIdlePool() {
     const {idlePool,closeIdlePool}=await import('../src/services/agents/codex/idle-pool.js');
     const scope={projectId:'project-1',path:projectPath,userId:adminId,environment:'native'};
     let running=0,peak=0,unblock!:()=>void;
@@ -196,6 +196,34 @@ describe('session creation project identity', () => {
         return {thread:{id,cwd:projectPath,model:args?.model??'alpha',reasoningEffort:effort,status:{type:'idle'}}};
       },{closed:new Promise(()=>{}),userAgent:null});
     });
+    return {idlePool,closeIdlePool,scope,unblock,starts,peak:()=>peak};
+  }
+
+  it('prioritizes an explicit reservation over background replenishment', async () => {
+    const {idlePool,closeIdlePool,scope,unblock,starts}=await controlledIdlePool();
+    try {
+      unblock();
+      expect(await idlePool.warm(scope,50)).toBe(true);
+      const leases=Array.from({length:50},()=>idlePool.claim(scope)!);
+      leases.forEach(lease=>lease.release());
+      await vi.waitFor(()=>expect(starts).toHaveLength(100),{timeout:10000});
+      const other={...scope,preference:{model:'alpha',effort:'medium'}};
+      expect(await idlePool.warm(other,15)).toBe(true);
+      const prepared=Array.from({length:15},()=>idlePool.claim(other));
+      try {
+        expect(prepared.every(Boolean)).toBe(true);
+        expect(new Set(prepared.map(lease=>lease!.sessionId)).size).toBe(15);
+        expect(starts).toHaveLength(115);
+      } finally {
+        for(const lease of prepared)lease?.release();
+      }
+    } finally {
+      await closeIdlePool();
+    }
+  });
+
+  it('queues independent preparation requests behind three starts and shrinks a replenished burst', async () => {
+    const {idlePool,closeIdlePool,scope,unblock,starts,peak}=await controlledIdlePool();
     try{
       const other={...scope,preference:{model:'alpha',effort:'medium'}};
       const first=idlePool.warm(scope,6);
@@ -208,7 +236,7 @@ describe('session creation project identity', () => {
       expect(new Set(leases.map(l=>l.sessionId)).size).toBe(6);
       for(const lease of leases)lease.release();
       await vi.waitFor(()=>expect(starts.length).toBeGreaterThanOrEqual(13));
-      expect(peak).toBe(3);
+      expect(peak()).toBe(3);
       const now=Date.now();
       vi.spyOn(Date,'now').mockReturnValue(now+31_000);
       const remaining=idlePool.claim(scope)!;

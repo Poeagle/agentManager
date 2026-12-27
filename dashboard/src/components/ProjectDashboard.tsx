@@ -5,7 +5,7 @@ import { TableActionButton, TableActions } from './table/TableActions';
 import { Fragment, memo, useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query';
-import { api, type Project } from '../lib/api';
+import { api, ApiError, type Project } from '../lib/api';
 import { hasPermission, usePermissions } from '../lib/permissions';
 import { MarkdownDocument } from './MarkdownContent';
 import {
@@ -72,6 +72,51 @@ const inputStyle = {
 
 const inputClass = 'w-full px-2.5 py-1.5 rounded-md border text-[13px] outline-none';
 
+function useProjectFile(project: Project | undefined, file: string) {
+  const client = useQueryClient();
+  const key = ['project-file', project?.id, project?.path, file];
+  const path = `${project?.path}/${file}`;
+  const query = useQuery({
+    queryKey: key,
+    queryFn: async ({signal}) => {
+      try {
+        return (await api.files.read(path, project!.id, {signal})).content;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) return null;
+        throw err;
+      }
+    },
+    enabled: !!project,
+    retry: false,
+  });
+  // Pin the original content at the first edit, even when the query refreshes.
+  const [draft, setDraft] = useState<{original:string | null; value:string}>();
+  function change(value:string) {
+    const original = draft ? draft.original : query.data;
+    if (original !== undefined) setDraft({original, value});
+  }
+  async function save() {
+    if (!project || !draft || draft.value === (draft.original ?? '')) return;
+    try {
+      if (draft.original === null) {
+        const directory = path.slice(0, path.lastIndexOf('/'));
+        if (directory !== project.path) await api.files.createDirectory(directory, project.id);
+      }
+      await api.files.write(path, draft.value, draft.original, project.id);
+      await client.cancelQueries({queryKey:key, exact:true});
+      client.setQueryData(key, draft.value);
+      setDraft(undefined);
+    } catch (err) {
+      const reason = err instanceof ApiError && err.status === 409
+        ? '文件已有其他更改，请复制草稿并重新打开后核对'
+        : errorMessage(err, '写入失败');
+      return `${file}（${reason}）`;
+    }
+  }
+  return {file, value:draft?.value ?? query.data ?? '', change, save,
+    disabled:query.data === undefined && !draft, failed:query.isError && query.data === undefined, loading:query.isLoading};
+}
+
 function ProjectForm({
   mode,
   project,
@@ -89,80 +134,26 @@ function ProjectForm({
   const [path, setPath] = useState(project?.path || '');
   const [description, setDescription] = useState(project?.description || '');
   const [projectColor, setProjectColor] = useState(project?.color || '');
-  const [claudeMd, setClaudeMd] = useState('');
-  const [agentsMd, setAgentsMd] = useState('');
-  const [settingsJson, setSettingsJson] = useState('');
+  const claude = useProjectFile(project, 'CLAUDE.md');
+  const agents = useProjectFile(project, 'AGENTS.md');
+  const settings = useProjectFile(project, '.claude/settings.json');
+  const files = [claude, agents, settings];
+  const claudeMd = claude.value;
+  const agentsMd = agents.value;
+  const settingsJson = settings.value;
   const [browserPath, setBrowserPath] = useState<string | null>(null);
   const [claudeMdPreview, setClaudeMdPreview] = useState(false);
   const [agentsMdPreview, setAgentsMdPreview] = useState(false);
   const [error, setError] = useState('');
 
-  // Track initial loaded values to detect changes
-  const [initialClaudeMd, setInitialClaudeMd] = useState('');
-  const [initialAgentsMd, setInitialAgentsMd] = useState('');
-  const [initialSettingsJson, setInitialSettingsJson] = useState('');
-
   const projectPath = mode === 'edit' ? project!.path : path;
-
-  // Load CLAUDE.md (edit mode only)
-  const claudeMdQuery = useQuery({
-    queryKey: ['file-read', projectPath, 'CLAUDE.md'],
-    queryFn: () => api.files.read(`${projectPath}/CLAUDE.md`),
-    enabled: !!projectPath && mode === 'edit',
-    retry: false,
-  });
-
-  // Load AGENTS.md (edit mode only — Codex config)
-  const agentsMdQuery = useQuery({
-    queryKey: ['file-read', projectPath, 'AGENTS.md'],
-    queryFn: () => api.files.read(`${projectPath}/AGENTS.md`),
-    enabled: !!projectPath && mode === 'edit',
-    retry: false,
-  });
-
-  // Load .claude/settings.json (edit mode only)
-  const settingsQuery = useQuery({
-    queryKey: ['file-read', projectPath, '.claude/settings.json'],
-    queryFn: () => api.files.read(`${projectPath}/.claude/settings.json`),
-    enabled: !!projectPath && mode === 'edit',
-    retry: false,
-  });
-
-  // Sync loaded file contents into state
-  useEffect(() => {
-    if (claudeMdQuery.isSuccess) {
-      setClaudeMd(claudeMdQuery.data.content);
-      setInitialClaudeMd(claudeMdQuery.data.content);
-    } else if (claudeMdQuery.isError) {
-      setClaudeMd('');
-      setInitialClaudeMd('');
-    }
-  }, [claudeMdQuery.isSuccess, claudeMdQuery.isError, claudeMdQuery.data?.content]);
-
-  useEffect(() => {
-    if (agentsMdQuery.isSuccess) {
-      setAgentsMd(agentsMdQuery.data.content);
-      setInitialAgentsMd(agentsMdQuery.data.content);
-    } else if (agentsMdQuery.isError) {
-      setAgentsMd('');
-      setInitialAgentsMd('');
-    }
-  }, [agentsMdQuery.isSuccess, agentsMdQuery.isError, agentsMdQuery.data?.content]);
-
-  useEffect(() => {
-    if (settingsQuery.isSuccess) {
-      setSettingsJson(settingsQuery.data.content);
-      setInitialSettingsJson(settingsQuery.data.content);
-    } else if (settingsQuery.isError) {
-      setSettingsJson('');
-      setInitialSettingsJson('');
-    }
-  }, [settingsQuery.isSuccess, settingsQuery.isError, settingsQuery.data?.content]);
+  const saved = useRef({name, description, color:projectColor});
 
   const createMutation = useMutation({
     mutationFn: () =>
       api.projects.create({ name, path, description, color: projectColor || undefined }),
-    onSuccess: ({project}) => {
+    onSuccess: ({project, snapshot_warning}) => {
+      if (snapshot_warning) alert(snapshot_warning);
       const queryKey = ['projects'];
       void queryClient.cancelQueries({queryKey, exact:true});
       queryClient.setQueryData<Awaited<ReturnType<typeof api.projects.list>>>(queryKey, current => {
@@ -176,27 +167,25 @@ function ProjectForm({
   });
 
   const updateMutation = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       const fields: Parameters<typeof api.projects.update>[1] = {};
-      if (name !== project!.name) fields.name = name;
-      if (description !== (project!.description || '')) fields.description = description;
-      // Always send color to ensure save works even if only color changed
-      fields.color = projectColor || '';
-      return api.projects.update(project!.id, fields);
-    },
-    onSuccess: async () => {
-      const savePath = project!.path;
-      try {
-        if (claudeMd !== initialClaudeMd) await api.files.write(`${savePath}/CLAUDE.md`, claudeMd);
-        if (agentsMd !== initialAgentsMd) await api.files.write(`${savePath}/AGENTS.md`, agentsMd);
-        if (settingsJson !== initialSettingsJson)
-          await api.files.write(`${savePath}/.claude/settings.json`, settingsJson);
-      } catch {
-        // best-effort file writes
+      if (name !== saved.current.name) fields.name = name;
+      if (description !== saved.current.description) fields.description = description;
+      if (projectColor !== saved.current.color) fields.color = projectColor;
+      const metadataChanged = Object.keys(fields).length > 0;
+      if (metadataChanged) {
+        const result = await api.projects.update(project!.id, fields);
+        saved.current = {name, description, color:projectColor};
+        void queryClient.invalidateQueries({queryKey:['projects']});
+        if (result.snapshot_warning) alert(result.snapshot_warning);
       }
-      queryClient.invalidateQueries({ queryKey: ['projects'] });
-      onSubmit();
+      const failures = (await Promise.all(files.map(file => file.save()))).filter(Boolean);
+      if (failures.length) {
+        const status = metadataChanged ? '项目属性已保存。' : '';
+        throw new Error(`${status}以下文件未保存，草稿已保留。请核对后再保存。 ${failures.join('、')}`);
+      }
     },
+    onSuccess: () => onSubmit(),
     onError: (err: Error) => setError(err.message),
   });
 
@@ -212,7 +201,7 @@ function ProjectForm({
     setBrowserPath(null);
   };
 
-  const filesLoading = mode === 'edit' && (!!projectPath) && (claudeMdQuery.isLoading || agentsMdQuery.isLoading || settingsQuery.isLoading);
+  const filesLoading = files.some(file => file.loading);
 
   const isPending = createMutation.isPending || updateMutation.isPending;
 
@@ -263,7 +252,7 @@ function ProjectForm({
 
   return (
     <Dialog title={mode === 'add' ? '新增项目' : `编辑项目 · ${project!.name}`} onClose={onCancel} busy={isPending || repoCreating} size="lg">
-    <div className="compact-form">
+    <fieldset className="compact-form min-w-0" disabled={isPending}>
       <div className="w-full">
         <div
           className="rounded-lg border p-3"
@@ -596,7 +585,8 @@ function ProjectForm({
                     </div>
                     <textarea
                       value={claudeMd}
-                      onChange={(e) => setClaudeMd(e.target.value)}
+                      disabled={claude.disabled}
+                      onChange={(e) => claude.change(e.target.value)}
                       placeholder="Claude Code project instructions — file will be created on save"
                       className={`${inputClass} resize-y font-mono text-xs flex-1`}
                       style={{ ...inputStyle, minHeight: '220px' }}
@@ -649,7 +639,8 @@ function ProjectForm({
                     </div>
                     <textarea
                       value={agentsMd}
-                      onChange={(e) => setAgentsMd(e.target.value)}
+                      disabled={agents.disabled}
+                      onChange={(e) => agents.change(e.target.value)}
                       placeholder="Codex project instructions — file will be created on save"
                       className={`${inputClass} resize-y font-mono text-xs flex-1`}
                       style={{ ...inputStyle, minHeight: '220px' }}
@@ -688,7 +679,8 @@ function ProjectForm({
                   </label>
                   <textarea
                     value={settingsJson}
-                    onChange={(e) => setSettingsJson(e.target.value)}
+                    disabled={settings.disabled}
+                    onChange={(e) => settings.change(e.target.value)}
                     placeholder="File will be created on save"
                     className={`${inputClass} resize-y font-mono text-xs`}
                     style={{ ...inputStyle, minHeight: '180px' }}
@@ -697,7 +689,11 @@ function ProjectForm({
               </div>
             )}
 
-            {/* Error */}
+            {files.filter(file => file.failed).map(file => (
+              <p key={file.file} role="alert" className="text-xs" style={{color:'var(--error)'}}>
+                无法读取 {file.file}，请检查权限后重新打开。其他项目设置仍可保存。
+              </p>
+            ))}
             {error && (
               <p role="alert" className="text-xs" style={{ color: 'var(--error)' }}>{error}</p>
             )}
@@ -726,7 +722,7 @@ function ProjectForm({
           </div>
         </div>
       </div>
-    </div>
+    </fieldset>
     </Dialog>
   );
 }
@@ -1225,7 +1221,8 @@ export function ProjectDashboard({ ownerId, onOpenProject, onOpenSession, onOpen
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const deleteProjectMutation = useMutation({
     mutationFn: (id: string) => api.projects.delete(id),
-    onSuccess: () => {
+    onSuccess: (result) => {
+      if (result?.snapshot_warning) alert(result.snapshot_warning);
       queryClient.invalidateQueries({ queryKey: ['projects'] });
     },
     onError: (err: Error) => {

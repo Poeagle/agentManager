@@ -3,7 +3,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProjectDashboard } from '../src/components/ProjectDashboard';
-import { api, type Project, type Session } from '../src/lib/api';
+import { api, ApiError, type Project, type Session } from '../src/lib/api';
 import { useStreamStore } from '../src/lib/websocket';
 
 vi.mock('../src/lib/api', async (original) => {
@@ -42,7 +42,7 @@ beforeEach(() => {
   vi.mocked(api.git.branches).mockResolvedValue({ branches: [] });
   vi.mocked(api.git.ghAccounts).mockResolvedValue({ accounts: [] });
 });
-afterEach(() => client.clear());
+afterEach(() => {client.clear(); vi.restoreAllMocks();});
 async function mount() {
   const open = vi.fn();
   render(<QueryClientProvider client={client}><ProjectDashboard projectOrder={[]} onProjectOrderChange={vi.fn()} onOpenProject={vi.fn()} onOpenSession={open} /></QueryClientProvider>);
@@ -182,11 +182,10 @@ describe('project table interactions', () => {
   });
 
   it('keeps native project rule files available without the retired prompt fields', async () => {
-    const user = userEvent.setup();
-    await mount();
-    await user.click(screen.getByRole('button', { name: 'Zulu 的更多操作' }));
-    await user.click(screen.getByRole('menuitem', { name: '编辑项目' }));
-    const dialog = screen.getByRole('dialog', { name: /Edit Project|编辑项目/i });
+    vi.spyOn(api.files,'read').mockResolvedValue({content:'',path:'',extension:'md',size:0});
+    const {dialog, text} = await editInstructions();
+    await waitFor(() => expect(text).toBeEnabled());
+    expect(within(dialog).queryByRole('alert')).toBeNull();
     expect(within(dialog).getByText(/AGENTS\.md/)).toBeVisible();
     expect(within(dialog).getByText(/CLAUDE\.md/)).toBeVisible();
     expect(within(dialog).queryByText('Session Prompt', { exact: true })).not.toBeInTheDocument();
@@ -268,4 +267,53 @@ it('limits simultaneous Git reads and discards queued work after leaving the pro
   }
   await act(async()=>{await gate;});
   expect(api.git.status).toHaveBeenCalledTimes(4);
+});
+
+async function editInstructions() {
+  const user = userEvent.setup();
+  await mount();
+  await user.click(screen.getByRole('button', {name:'Zulu 的更多操作'}));
+  await user.click(screen.getByRole('menuitem', {name:'编辑项目'}));
+  const dialog = screen.getByRole('dialog', {name:/编辑项目/});
+  const text = within(dialog).getByPlaceholderText(/Codex project instructions/);
+  const save = within(dialog).getByRole('button',{name:'保存更改'});
+  return {user, dialog, text, save};
+}
+
+it('keeps failed instructions through a refetch and only retries the failed file', async () => {
+  const update = vi.spyOn(api.projects,'update').mockResolvedValue({ok:true,project:projects[0]});
+  const read = vi.spyOn(api.files,'read').mockResolvedValue({content:'',path:'',extension:'md',size:0});
+  const write = vi.spyOn(api.files,'write').mockResolvedValue({ok:true,size:5})
+    .mockRejectedValueOnce(Error('write failed'));
+  const {user,dialog,text,save} = await editInstructions();
+  await waitFor(() => expect(text).toBeEnabled());
+  await user.type(text,'draft');
+  await user.type(within(dialog).getByPlaceholderText('My Project'), '2');
+  await user.click(save);
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(/项目属性已保存.*AGENTS.md.*write failed/);
+  read.mockResolvedValue({content:'new',path:'',extension:'md',size:3});
+  await act(async () => { await client.invalidateQueries({queryKey:['project-file']}); });
+  expect(text).toHaveValue('draft');
+  await user.click(save);
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  expect(update).toHaveBeenCalledTimes(1);
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(write).toHaveBeenLastCalledWith('/workspace/Zulu/AGENTS.md','draft','','p1');
+});
+
+it('distinguishes permission failures from missing files and never overwrites a concurrent creation', async () => {
+  vi.spyOn(api.files,'read').mockImplementation(async path => {
+    throw new ApiError('unavailable',path.endsWith('AGENTS.md') ? 404 : 403);
+  });
+  const write = vi.spyOn(api.files,'write').mockRejectedValue(new ApiError('exists',409));
+  const {user,dialog,text,save} = await editInstructions();
+  await waitFor(() => expect(text).toBeEnabled());
+  expect(within(dialog).getByPlaceholderText(/Claude Code project instructions/)).toBeDisabled();
+  expect(within(dialog).getByText(/无法读取 CLAUDE.md/)).toBeVisible();
+  await user.type(text,'draft');
+  await user.click(save);
+  expect(await within(dialog).findByText(/文件已有其他更改/)).toBeVisible();
+  expect(write).toHaveBeenCalledOnce();
+  expect(write).toHaveBeenCalledWith('/workspace/Zulu/AGENTS.md','draft',null,'p1');
+  expect(text).toHaveValue('draft');
 });

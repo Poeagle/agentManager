@@ -2641,6 +2641,27 @@ it('finds the intended API from a task and reads only the selected definition', 
   expect((await app.inject({ url: '/api/projects', headers })).statusCode).toBe(401);
 });
 
+it('discovers committed project warnings and checks creation permission on agent calls', async () => {
+  const headers = header('dev-one');
+  const path = join(dirname(config.dbPath), 'registered');
+  await mkdir(path);
+  await mkdir(join(dirname(config.dbPath), 'projects.json'));
+  const query = {endpoint_id:'POST /api/projects'};
+  const found = await app.inject({url:base+'/apis', headers, query});
+  expect(found.json()).toMatchObject({endpoint:{invoke:true, response:{snapshot_warning:expect.any(String)}}});
+  const create = (request_id:string) => app.inject({method:'POST', url:base+'/invoke', headers,
+    payload:{...query, request_id, body:{path,name:'Registered'}}});
+  const result = (await create('register-project')).json();
+  expect(result).toMatchObject({result:{status:'responded', data:{ok:true, project:{name:'Registered'}, snapshot_warning:expect.any(String)}}});
+  expect((await create('register-project')).json()).toEqual(result);
+  setProjectToolAccess({projectId:'p', userId:owner, canSession:true, canTerminal:false, sessionClients:['claude'], grantedBy:owner});
+  getDb().prepare("UPDATE users SET role='member' WHERE id=?").run(owner);
+  getDb().prepare("INSERT INTO rbac_roles(id,name) VALUES ('project-reader','Project reader')").run();
+  setRoleGrants('project-reader',{agent_api:'read'});
+  setUserRoles(owner,['project-reader']);
+  expect((await create('denied-registration')).json()).toMatchObject({result:{status:'rejected', status_code:403}});
+});
+
 it('calls published JSON routes as the agent owner and applies the same role and route checks', async () => {
   const headers = header('dev-one');
   const invoke = (payload: object) => app.inject({ method: 'POST', url: base + '/invoke', headers, payload });

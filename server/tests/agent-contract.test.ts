@@ -13,7 +13,11 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.1.3');
+    expect(contract.version).toBe('7.1.4');
+    for (const method of ['POST','PATCH','DELETE']) {
+      const endpoint = contract.endpoints.find(e => e.method === method && e.path === (method === 'POST' ? '/api/projects' : '/api/projects/:id'));
+      expect(endpoint?.response?.snapshot_warning).toContain('Do not resubmit');
+    }
     expect(contract.endpoints.find(e=>e.path==='/api/scheduled-tasks/:id/logs/:runId'))
       .toMatchObject({resource:'scheduled_task',operations:['logs'],request:{after:{type:'integer'},stage:{type:'integer'}}});
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/invoke')?.request?.select?.description)

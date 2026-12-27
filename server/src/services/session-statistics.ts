@@ -22,7 +22,7 @@ import { activityContext, modelTotals, newProjection, projectProgress, projectSu
 import { countRequest, emptyCounter, type StatisticsCounter } from './session-statistics-totals.js';
 import { nativeConversationId } from './session-identity.js';
 import { affectedUsageTabs,notifyTabUsage } from './session-tab-usage.js';
-import { dailyUsageOwner,notifyDailyUserUsage } from './user-daily-usage.js';
+import { dailyUsageRecipients,notifyDailyUserUsage } from './user-daily-usage.js';
 import {broadcastEphemeral,providerUsageEvent} from './event-store.js';
 import {
   readTabRequestUsageReport, readUsageReportPage, usageFactsSql, registerUsageAggregate, registerUsageReportTime, tabUsageSourcesSql,
@@ -208,14 +208,14 @@ function statementsFor(db:Database.Database,schema:string){
   return statements;
 }
 
-function projectionSink(source: Source, revision: number, generation: string): ProjectionSink & { flush: () => void; dailyUsageChanged: boolean } {
+function projectionSink(source: Source, revision: number, generation: string): ProjectionSink & { flush: () => void; recentRequests: string[] } {
   const {db, key} = source;
   const {identity,priorReceipt,request,readItem,saveItem,event,anomaly,lookupModel,saveModel}=statementsFor(db,statisticsSchema(db,key));
   const models = new Map<string, StatisticsCounter>();
   const recent = new Date(Date.now() - 36 * 60 * 60 * 1000).toISOString();
-  let dailyUsageChanged = false;
+  const recentRequests: string[] = [];
   return {
-    get dailyUsageChanged() { return dailyUsageChanged; },
+    recentRequests,
     seen: (kind, id) => identity.run(key, kind + ':' + id).changes === 0,
     request(fact, offset, inputId, tools) {
       // Provider-specific identities already deduplicate across environments.
@@ -229,7 +229,7 @@ function projectionSink(source: Source, revision: number, generation: string): P
         total_tokens:fact.tokens?.total_tokens??null,
       }))return false;
       const changed = !!request.get({1:key,2:fact.id,3:generation,4:offset,5:inputId,6:tools,7:json(fact)});
-      if (changed && !fact.inherited && fact.at && fact.at >= recent) dailyUsageChanged = true;
+      if (changed && !fact.inherited && fact.at && fact.at >= recent) recentRequests.push(fact.id);
       return changed;
     },
     readItem(id) {
@@ -259,13 +259,14 @@ function projectionSink(source: Source, revision: number, generation: string): P
   };
 }
 
-type ScanChanges={daily:boolean;tab:boolean;owner?:string|null;tabs?:ReturnType<typeof affectedUsageTabs>};
+type ScanChanges={tab:boolean;recipients?:string[];tabs?:ReturnType<typeof affectedUsageTabs>};
 export type ScanResult={bytes:number;changes?:ScanChanges;more:boolean;error?:string};
 export type ScanRequest={session:AgentSession;nativeId:string;projectPath:string|null;actor?:string;path:string};
 export async function scanStatisticsFile(context:AgentContext,path:string,schedule?:<T>(fn:()=>Promise<T>)=>Promise<T>):Promise<ScanResult>{
   const source=sourceFor(context);
   if(!source)throw Error('Statistics source unavailable');
   const result:ScanResult={bytes:0,more:false};
+  const recentRequests:string[]=[];
   // Only one writer can own SQLite at a time. Keep writer batches short
   // and release the lock before another background slice.
   // Keep the existing first-read budget across commits. Returning after
@@ -276,17 +277,17 @@ export async function scanStatisticsFile(context:AgentContext,path:string,schedu
     const next=()=>{
       // A retry reads the same slice again. Charge its bytes only once.
       result.bytes=bytes;
-      return scan(source,context,path,result,Math.min(slice,remaining));
+      return scan(source,context,path,result,Math.min(slice,remaining),recentRequests);
     };
     result.more=await (schedule?schedule(next):next());
     if(!result.more||result.bytes===bytes)break;
   }
-  if(result.changes?.daily)result.changes.owner=dailyUsageOwner(source.db,source.key);
+  if(result.changes&&recentRequests.length)result.changes.recipients=dailyUsageRecipients(source.db,source.key,recentRequests);
   if(result.changes?.tab)result.changes.tabs=affectedUsageTabs(source.key,source.agent,source.environment,source.id);
   return result;
 }
 
-async function scan(source: Source, context: AgentContext, path: string,result:ScanResult,recordLimit:number): Promise<boolean> {
+async function scan(source: Source, context: AgentContext, path: string,result:ScanResult,recordLimit:number,recentRequests:string[]): Promise<boolean> {
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = await handle.stat();
@@ -386,10 +387,10 @@ async function scan(source: Source, context: AgentContext, path: string,result:S
         version, fileId, batch.end, stat.size, stamp, first, end, Number(batch.skipping),
         Number(batch.caughtUp), revision, json(adapterState ?? null), json(state), json(summary), key,
       );
-      return sink.dailyUsageChanged;
+      return sink.recentRequests;
     });
-    const dailyUsageChanged=hasStatisticsDatabase(db)?apply():apply.immediate();
-    result.changes={daily:dailyUsageChanged||!!result.changes?.daily,tab:tabUsageChanged||!!result.changes?.tab};
+    recentRequests.push(...(hasStatisticsDatabase(db)?apply():apply.immediate()));
+    result.changes={tab:tabUsageChanged||!!result.changes?.tab};
     return !batch.caughtUp || check.size > stat.size;
   } finally {
     await handle.close();
@@ -434,7 +435,7 @@ export async function updateSessionFacts(context: AgentContext, path: string, ba
     if(result.error)throw Object.assign(Error('Session statistics unavailable'),{code:result.error});
     if(sweep)sweep.bytes+=result.bytes;
     if(result.changes){
-      if(result.changes.daily)notifyDailyUserUsage(source.db,source.key,result.changes.owner);
+      for(const user of result.changes.recipients??[])notifyDailyUserUsage(source.db,source.key,user);
       notifyProvider(source);
       notify(source);
       if(result.changes.tab)notifyTabUsage(source.key,source.agent,source.environment,source.id,result.changes.tabs);

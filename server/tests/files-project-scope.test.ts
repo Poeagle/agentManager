@@ -86,6 +86,24 @@ describe('project-scoped file API (including administrators)', () => {
     expect(existsSync(join(outside, 'new.txt'))).toBe(false);
   });
 
+  it('creates missing project instructions exclusively, with the same scope and access checks as edits', async () => {
+    const agents = join(project, 'AGENTS.md');
+    const write = (path:string, expectedContent?:string|null, query='?project_id=project-1', auth=cookie) =>
+      app.inject({method:'PUT', url:'/api/files/write'+query, headers:{cookie:auth}, payload:{path,content:'草稿',expectedContent}});
+    expect((await get('/files/read',join(project,'.claude','settings.json'))).statusCode).toBe(404);
+    expect((await write(agents)).statusCode).toBe(404);
+    expect((await write(agents,null,'')).statusCode).toBe(400);
+    expect((await write(join(project,'other.txt'),null)).statusCode).toBe(400);
+    expect((await write(join(project,'escape','AGENTS.md'),null)).statusCode).toBe(403);
+    const member = createUser({username:'other', password:'password1'});
+    expect((await write(agents,null,undefined,'agentmanager_session='+createSession(member.id))).statusCode).toBe(403);
+    const results = await Promise.all([write(agents,null), write(agents,null)]);
+    expect(results.map(r=>r.statusCode).sort()).toEqual([200,409]);
+    expect((await write(agents,'stale')).statusCode).toBe(409);
+    expect(readFileSync(agents,'utf8')).toBe('草稿');
+    expect(existsSync(join(outside,'AGENTS.md'))).toBe(false);
+  });
+
   it('allows in-project uploads and writes', async () => {
     const response = await app.inject({ method: 'POST', url: `/api/files/upload?project_id=project-1&path=${encodeURIComponent(project)}&filename=new.txt`,
       headers: { cookie, 'content-type': 'application/octet-stream' }, payload: Buffer.from('new') });

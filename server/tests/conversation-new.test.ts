@@ -236,7 +236,7 @@ describe('fresh conversation in the same agent',()=>{
    for(const spy of spies)spy.mockRestore();
   }
  });
- it.each(['success','rollback','denied','busy','queued','shared','scheduled','stale','missing'])('moves a project agent with brief history: %s',async scenario=>{
+ it.each(['success','rollback','commit failure','denied','busy','queued','shared','scheduled','stale','missing'])('moves a project agent with brief history: %s',async scenario=>{
   const owner=createUser({username:'move-owner',password:'password1',role:'admin'});
   const db=getDb(), target=join(historyDir,'target');
   if(scenario!=='missing')mkdirSync(target);
@@ -282,11 +282,21 @@ describe('fresh conversation in the same agent',()=>{
    const request={method:'POST' as const,url:'/api/sessions/new-test/move-project',headers,payload:{
     source_project_id:'new-project',target_project_id:'target',expected_native_id:scenario==='stale'?'old':native,
    }};
-   const response=await app.inject(request);
+   if(scenario==='commit failure') {
+    db.exec("CREATE TEMP TRIGGER fail_move BEFORE INSERT ON user_ui_state WHEN NEW.key='project:target' BEGIN SELECT RAISE(ABORT,'simulated destination insert failure'); END");
+   }
+   const observed:string[]=[];
+   const stop=subscribe(e=>{if(e.type==='conversation_new'||e.type==='user.tab_state')observed.push(e.type);});
+   const response=await app.inject(request).finally(stop);
    if(scenario!=='success'){
     expect(response.statusCode,response.body).toBe(scenario==='denied'?403:409);
     if(scenario==='rollback')expect(response.json().error).toContain('fixture failed activation');
-    else expect(prepareFreshCodexConversation).not.toHaveBeenCalled();
+    else if(scenario==='commit failure') {
+     expect(response.json().error).toContain('simulated destination insert failure');
+     expect(observed).toEqual([]);
+     expect(db.prepare('SELECT count(*) FROM pending_conversation_boundaries').pluck().get()).toBe(0);
+     expect(db.prepare("SELECT count(*) FROM events WHERE type='conversation_new'").pluck().get()).toBe(0);
+    } else expect(prepareFreshCodexConversation).not.toHaveBeenCalled();
     expect(getSession('new-test')).toMatchObject({project_id:'new-project',codex_session_id:native});
     expect(readEngineHistory('new-test',defaultFresh)).toBeUndefined();
     return;

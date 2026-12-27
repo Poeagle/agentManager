@@ -76,6 +76,14 @@ JSON
 
 ## 项目任务
 
+注册已有目录需要 `projects_create` 写权限。用 `platform_api` 调用以下示例时替换目录、名称和新请求 ID。
+
+```json
+{"action":"call","resource":"project","operation":"create","body":{"name":"Demo","path":"/workspace/demo"},"request_id":"register-demo-01"}
+```
+
+`project.update` 和 `project.delete` 在 `path_params.id` 指定项目，分别需要项目写入和删除权限。更新时用 `body` 传要改的 `name`、`description` 或 `color`。这三种操作返回 `result.data.ok=true` 表示数据库已提交。可选的 `result.data.snapshot_warning` 表示配置备份暂未写入，后台会重试备份。向用户提示该告警，无需重新提交项目操作。
+
 查正在执行的项目直接用 `projects.running`。用 `projects.list` 查项目名称和 ID，`accessible_count` 是名称筛选前的可访问项目总数。项目说明通过 `projects.read` 获取。`GET /api/tasks` 按新到旧读待办，`limit` 取 1–50，默认 50。将返回的 `data.next_before` 传给下一页 `query.before`，保持筛选不变。末页省略游标。新插入的记录在刷新首页时读取。409 表示游标失效，从首页按 ID 去重。
 
 把 `project_id` 和可选的 `status` 放在 `query`，两者同时传入时都参与筛选。项目不可访问时返回空列表。

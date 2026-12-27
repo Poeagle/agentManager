@@ -57,26 +57,25 @@ export function projectMovePlan(session: Session, userId: string, target: string
     name:label.display_name,sourceLabel:'项目「'+label.project_name+'」'};
 }
 
-export function finishProjectMove(id: string, move: ProjectMove) {
+export function finishProjectMove(id: string, move: ProjectMove, afterCommit: Array<()=>void>) {
   const db = getDb();
   const {source,target,userId,name} = move;
   const key = 'project:'+target;
-  db.transaction(()=>{
-    moveNoticeSelection(id,userId,target);
-    for(const schema of statisticsSchemas(db))
-      db.prepare(`UPDATE ${schema}.session_tab_usage_sources SET project_id=? WHERE tab_id=? AND owner_id=? AND project_id=?`)
-        .run(target,id,userId,source);
-    const row = db.prepare('SELECT value FROM user_ui_state WHERE user_id=? AND key=?').get(userId,key) as {value:string}|undefined;
-    const state = JSON.parse(row?.value || '{}');
-    const other = (tab:{id:string}) => tab.id !== id;
-    state.terminalInstances = [...(state.terminalInstances ?? []).filter(other), {id,label:name,customLabel:name}];
-    state.terminalLabels = {...state.terminalLabels,[id]:name};
-    state.hiddenSessionIds = (state.hiddenSessionIds ?? []).filter((hidden:string)=>hidden!==id);
-    state.activeTerminalId = id;
-    db.prepare("INSERT INTO user_ui_state(user_id,key,value,updated_at) VALUES(?,?,?,datetime('now')) ON CONFLICT(user_id,key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at")
-      .run(userId,key,JSON.stringify(state));
-    removeSessionTabs(id,{userId,projectId:source});
-  })();
-  broadcastEphemeral({type:'user.tab_state',session_id:id,project_id:target,
-    data:{action:'move',targetUserId:userId,projectId:target,sessionId:id,name}});
+  if (!db.inTransaction) throw Error('Project move requires the switch transaction');
+  moveNoticeSelection(id,userId,target);
+  for(const schema of statisticsSchemas(db))
+    db.prepare(`UPDATE ${schema}.session_tab_usage_sources SET project_id=? WHERE tab_id=? AND owner_id=? AND project_id=?`)
+      .run(target,id,userId,source);
+  const row = db.prepare('SELECT value FROM user_ui_state WHERE user_id=? AND key=?').get(userId,key) as {value:string}|undefined;
+  const state = JSON.parse(row?.value || '{}');
+  const other = (tab:{id:string}) => tab.id !== id;
+  state.terminalInstances = [...(state.terminalInstances ?? []).filter(other), {id,label:name,customLabel:name}];
+  state.terminalLabels = {...state.terminalLabels,[id]:name};
+  state.hiddenSessionIds = (state.hiddenSessionIds ?? []).filter((hidden:string)=>hidden!==id);
+  state.activeTerminalId = id;
+  db.prepare("INSERT INTO user_ui_state(user_id,key,value,updated_at) VALUES(?,?,?,datetime('now')) ON CONFLICT(user_id,key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at")
+    .run(userId,key,JSON.stringify(state));
+  removeSessionTabs(id,{userId,projectId:source},afterCommit);
+  afterCommit.push(()=>broadcastEphemeral({type:'user.tab_state',session_id:id,project_id:target,
+    data:{action:'move',targetUserId:userId,projectId:target,sessionId:id,name}}));
 }

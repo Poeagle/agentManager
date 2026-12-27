@@ -1,3 +1,4 @@
+import {readModelPreference} from '../model-preferences.js';
 import { idlePool, closeIdlePool } from './idle-pool.js';
 import {isManagedAgentActive} from '../host.js';
 import {historyTypes} from '../history-text.js';
@@ -43,7 +44,7 @@ function managedRecoveryBinding(session: AgentSession, threadId: string): AgentS
     return current;
 }
 
-async function warmFresh(context: AgentContext,reason:'active'|'input'|'settings'|'switch'){
+async function warmFresh(context: AgentContext,reason:'active'|'input'|'settings'|'switch',requested?:import('../types.js').ModelPreference | null){
     const {actorUserId,projectPath,session,nativeId}=context;
     if(!nativeId||!projectPath||!actorUserId||session.created_by_user_id!==actorUserId||
        session.agent_session_host!=='managed'||session.mode!=='session'||session.parent_session_id||
@@ -64,7 +65,9 @@ async function warmFresh(context: AgentContext,reason:'active'|'input'|'settings
         if(!binding){forgetFreshCodexConversation(nativeId);return;}
         if(reason==='settings')forgetFreshCodexConversation(nativeId);
         const tools=agentDocsAllowed(binding)&&agentDocsEnvironment(binding);
-        if(tools)await warmFreshCodexConversation(nativeId,projectPath,tools,()=>!!current(),reason==='switch');
+        if(!tools)return;
+        const preference=requested===undefined ? readModelPreference(actorUserId,binding.id!) : requested;
+        await warmFreshCodexConversation(nativeId,projectPath,tools,()=>!!current(),reason==='switch',preference??undefined);
     });
 }
 
@@ -106,7 +109,7 @@ export const codexAdapter: AgentAdapter = {
         }),
         apply: async (context, value) => {
             const result=await inCodexThread(requireNative(context),async()=>(await import('./controls.js')).applyCodexModelSettings(requireNative(context), value));
-            void warmFresh(context,'settings').catch(()=>{});
+            void warmFresh(context,'settings',value).catch(()=>{});
             return result;
         },
     },
@@ -245,7 +248,7 @@ export const codexAdapter: AgentAdapter = {
                 requireNative(context),context.projectPath!,preference,undefined,context.platformToolEnvironment,
                 context.platformSkillInstructions,context.projectMoveBrief)).catch(async error=>{
                 if(error instanceof AgentSubmissionError && error instanceof (await import('./actions.js')).StandbyUnavailable)
-                    void warmFresh({...context,actorUserId:context.session.created_by_user_id??undefined},'input').catch(()=>{});
+                    void warmFresh({...context,actorUserId:context.session.created_by_user_id??undefined},'input',preference??null).catch(()=>{});
                 throw error;
             });
         },

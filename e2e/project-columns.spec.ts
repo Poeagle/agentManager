@@ -1,5 +1,5 @@
 import {expect,test} from '@playwright/test';
-import {mkdirSync} from 'node:fs';
+import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 
 test('project descriptions have a separate column and long values stay inside desktop columns',async({page},testInfo)=>{
@@ -30,4 +30,45 @@ test('project descriptions have a separate column and long values stay inside de
   await page.screenshot({path:testInfo.outputPath(`project-columns-${width}.png`)});
  }
  await row.getByRole('button',{name:`展开项目 ${name} 的会话`,exact:true}).click();await expect(page.getByRole('table',{name:'项目会话',exact:true})).toBeVisible();
+});
+
+test('project editor keeps a failed draft and retries only that file', async ({page}) => {
+  const status = await (await page.request.get('/api/auth/status')).json();
+  const login = await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login',
+    {data:{username:'e2e-admin', password:'test-password'}});
+  expect(login.ok()).toBeTruthy();
+  const path = join(process.cwd(), '.test-data/e2e', 'project-instructions');
+  mkdirSync(path, {recursive:true});
+  writeFileSync(join(path,'AGENTS.md'), 'initial');
+  const name = 'instructions-retry';
+  expect((await page.request.post('/api/projects',{data:{name,path}})).ok()).toBeTruthy();
+  await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true'}}});
+  await page.goto('/');
+  await page.getByRole('button',{name:'项目列表',exact:true}).click();
+  await page.getByRole('button',{name:name+' 的更多操作'}).click();
+  await page.getByRole('menuitem',{name:'编辑项目'}).click();
+  const dialog = page.getByRole('dialog',{name:/编辑项目/});
+  const agents = dialog.getByPlaceholder(/Codex project instructions/);
+  await expect(agents).toHaveValue('initial');
+  await agents.fill('edited');
+  await dialog.getByPlaceholder(/Claude Code project instructions/).fill('created');
+  await dialog.getByPlaceholder('File will be created on save', {exact:true}).fill('{}');
+  let failed = false;
+  await page.route('**/api/files/write*', route => {
+    if (failed || !route.request().postDataJSON().path.endsWith('/AGENTS.md')) return route.continue();
+    failed = true;
+    return route.fulfill({status:500,json:{error:'写入失败'}});
+  });
+  const save = dialog.getByRole('button',{name:'保存更改'});
+  await save.click();
+  await expect(dialog.getByRole('alert')).toContainText('AGENTS.md');
+  await expect(agents).toHaveValue('edited');
+  expect(readFileSync(join(path,'AGENTS.md'),'utf8')).toBe('initial');
+  expect(readFileSync(join(path,'CLAUDE.md'),'utf8')).toBe('created');
+  expect(readFileSync(join(path,'.claude/settings.json'),'utf8')).toBe('{}');
+  writeFileSync(join(path,'CLAUDE.md'), 'external edit');
+  await save.click();
+  await expect(dialog).toBeHidden();
+  expect(readFileSync(join(path,'AGENTS.md'),'utf8')).toBe('edited');
+  expect(readFileSync(join(path,'CLAUDE.md'),'utf8')).toBe('external edit');
 });

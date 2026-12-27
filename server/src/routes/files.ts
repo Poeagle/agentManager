@@ -60,7 +60,7 @@ function withinDirectory(path: string, root: string): boolean {
   return !isAbsolute(child) && child !== '..' && !child.startsWith('..' + sep);
 }
 
-// Only classify a missing stat target. Never authorize a read or write on
+// Only classify a missing read or stat target. Never authorize a read or write on
 // the strength of an ancestor. A dangling or escaping symlink stays denied.
 async function missingPathAncestor(path: string, root: string, realRoot = root, noLinks = false) {
   const absolute = resolve(path);
@@ -201,7 +201,7 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
       if (typeof query.path === 'string' && typeof query.filename === 'string' && !req.routeOptions.url?.endsWith('/files/upload')) checkedPaths.push(join(query.path, query.filename));
       for (const path of checkedPaths) {
         if (!(await withinProjectScope(path, scope)) && !isProjectUploadPath(path, scope.realRoot)) {
-          if (checkingStat) {
+          if (checkingStat || (req.method === 'GET' && req.routeOptions.url?.endsWith('/files/read'))) {
             const ancestor = await missingPathAncestor(path, scope.root, scope.realRoot);
             if (ancestor && userOwnsFilesystemPath(req.user!.id, ancestor, required)) return missing();
           }
@@ -572,7 +572,7 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
 
   // Write file contents
   app.put<{
-    Body: { path: string; content: string; expectedContent?: string };
+    Body: { path: string; content: string; expectedContent?: string | null };
   }>('/files/write', async (req, reply) => {
     const { path: filePath, content, expectedContent } = req.body || {};
     if (!filePath) return reply.status(400).send({ error: 'path is required' });
@@ -581,7 +581,22 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
     const resolved = resolve(filePath);
 
     try {
-      // Verify file exists (won't create new files)
+      // Null means that the editor observed a missing file. Publish only a
+      // complete file, and never replace a concurrent creation or a symlink.
+      if (expectedContent === null) {
+        const scope = projectScopes.get(req);
+        if (!scope || !['CLAUDE.md','AGENTS.md','.claude/settings.json'].some(name => join(scope.root,name) === resolved)) {
+          return reply.code(400).send({error:'Creation requires a scoped project instruction file'});
+        }
+        const directory = await realpath(dirname(resolved));
+        if (directory !== join(scope.realRoot, relative(scope.root, dirname(resolved)))) {
+          return reply.code(403).send({error:'Project configuration directory cannot be a link'});
+        }
+        const bytes = Buffer.from(content);
+        const size = await saveBinaryUpload(Readable.from([bytes]), join(directory,basename(resolved)), bytes.length, 0o600);
+        return {ok:true, size};
+      }
+      // An omitted or string precondition still requires an existing file.
       await stat(resolved);
       if (expectedContent !== undefined) {
         if (typeof expectedContent !== 'string') return reply.status(400).send({ error: 'expectedContent must be a string' });
@@ -595,6 +610,7 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
       return { ok: true, size: newStats.size };
     } catch (err: any) {
       if (err.code === 'ENOENT') return reply.status(404).send({ error: 'File not found' });
+      if (err.code === 'EEXIST') return reply.code(409).send({error:'File already exists'});
       return reply.status(500).send({ error: 'Failed to write file' });
     }
   });

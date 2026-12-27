@@ -19,7 +19,8 @@ import { sessionAgentContext } from '../src/services/agents/session.js';
 import { broadcastEphemeral } from '../src/services/event-store.js';
 import { getSession } from '../src/services/session-manager.js';
 import { collectSessionStatisticsInventory, recordSessionBinding, stopSessionStatistics, updateSessionFacts } from '../src/services/session-statistics.js';
-import { readDailyUserUsage } from '../src/services/user-daily-usage.js';
+import { nativeItemId } from '../src/services/agents/session-fact-values.js';
+import { dailyUsageRecipients, readDailyUserUsage } from '../src/services/user-daily-usage.js';
 import { initAccountUsage } from '../src/services/agents/codex/account-usage.js';
 import * as usageReports from '../src/services/agents/codex/usage-reports.js';
 import { createTestDatabase } from './helpers/database.js';
@@ -333,7 +334,13 @@ it('shows only the signed-in user’s recorded use per permitted Engine, includi
   }
 });
 
-it.each(['codex','claude','native child'])('publishes committed %s usage once to the signed-in owner and serves their summary', async agent => {
+it.each([
+  {agent:'codex'}, {agent:'claude'}, {agent:'native child'},
+  {agent:'codex', shared:true, shards:0}, {agent:'codex', shared:true, shards:2},
+  // Claude has no inputAttribution capability. These receipts stay on the binding.
+  {agent:'claude', shared:true, shards:0}, {agent:'claude', shared:true, shards:2},
+])('publishes committed usage once to the right user and serves their summary %j', async ({agent,shared,shards}) => {
+  if(shards)splitStatistics(getDb(),shards);
   const app = Fastify();
   const sockets: WebSocket[] = [];
   try {
@@ -353,11 +360,18 @@ it.each(['codex','claude','native child'])('publishes committed %s usage once to
     }
     const ownerEvents = await connect(owner), otherEvents = await connect(other);
     const current = tab('tab', 'native', owner, agent === 'native child' ? 'codex' : agent);
+    if (shared) {
+      const {beginSessionAction} = await import('../src/services/session-statistics.js');
+      const identifier = agent === 'claude' ? {message_id:nativeItemId('user','input')} : {client_id:'unique'};
+      beginSessionAction({...sessionAgentContext(current), actorUserId:other}, 'input', identifier)('accepted');
+    }
     const now = new Date().toISOString();
     const path = join(fixture.dir, 'native.jsonl');
     const records = agent === 'codex' ? [
       {timestamp:now,type:'session_meta',payload:{id:'native',timestamp:now}},
       {timestamp:now,type:'event_msg',payload:{type:'task_started',turn_id:'turn'}},
+      ...(shared ? [{timestamp:now,type:'response_item',payload:{type:'message',role:'user',client_id:'unique',
+        id:'input',content:[{type:'input_text',text:'fixture'}]}}] : []),
       {timestamp:now,type:'token_usage_record',payload:{response_id:'response',turn_id:'turn',model:'gpt-6.2-sol',
         usage:{input_tokens:100_000,cached_input_tokens:20_000,output_tokens:10_000,total_tokens:110_000}}},
     ] : [
@@ -382,20 +396,22 @@ it.each(['codex','claude','native child'])('publishes committed %s usage once to
     await updateSessionFacts(context, path);
     broadcastEphemeral({type:'test.barrier'});
     await expect.poll(() => otherEvents.includes('test.barrier') && ownerEvents.includes('test.barrier')).toBe(true);
-    expect(ownerEvents.filter(type => type === 'user.daily-usage')).toHaveLength(1);
-    expect(otherEvents).not.toContain('user.daily-usage');
+    const attributed = shared && agent === 'codex';
+    const [recipient, bystander] = attributed ? [other,owner] : [owner,other];
+    expect((attributed ? otherEvents : ownerEvents).filter(type => type === 'user.daily-usage')).toHaveLength(1);
+    expect(attributed ? ownerEvents : otherEvents).not.toContain('user.daily-usage');
 
     const endpoint = '/api/auth/me/daily-usage?timezone=UTC';
-    const own = await app.inject({url:endpoint,headers:headers(owner)});
+    const own = await app.inject({url:endpoint,headers:headers(recipient)});
     expect(own.statusCode).toBe(200);
     expect(own.headers['cache-control']).toBe('private, no-store');
     expect(own.json()).toMatchObject({usage:{requests:1,tokens:{total_tokens:110_000}}});
     if (agent !== 'claude') expect(own.json().estimated_credits).toBeGreaterThan(0);
     else expect(own.json().estimated_credits).toBeNull();
-    expect((await app.inject({url:endpoint+'&user_id='+owner,headers:headers(other)})).json().usage.requests).toBe(0);
+    expect((await app.inject({url:endpoint+'&user_id='+recipient,headers:headers(bystander)})).json().usage.requests).toBe(0);
     expect((await app.inject({url:endpoint})).statusCode).toBe(401);
     expect((await app.inject({url:endpoint,headers:{authorization:'Bearer auth-key'}})).statusCode).toBe(403);
-    expect((await app.inject({url:'/api/auth/me/daily-usage?timezone=invalid',headers:headers(owner)})).statusCode).toBe(400);
+    expect((await app.inject({url:'/api/auth/me/daily-usage?timezone=invalid',headers:headers(recipient)})).statusCode).toBe(400);
   } finally {
     await Promise.all(sockets.map(async socket => {const closed = once(socket, 'close'); socket.terminate(); await closed;}));
     await app.close();
@@ -700,6 +716,7 @@ it('attributes proven mixed-session receipts to the submitting actor, never the 
    db.prepare('INSERT INTO codex_usage_dedup_events(account,event_key,day,cwd,tokens,at) VALUES(?,?,?,?,?,?)')
     .run('native',createHash('sha256').update(JSON.stringify(['request',id])).digest('hex'),stamp.slice(0,10),'/fixture',JSON.stringify(tokens),stamp);
  }
+ expect(dailyUsageRecipients(db,key,['a','a'])).toEqual([other]);
  expect(accountSources('native',120)).toEqual({platform:60,pending:60,external:null});
  const mine=await readDailyUserUsage(other,'UTC',{now,groupBy:'engine'});
  const theirs=await readDailyUserUsage(owner,'UTC',{now});

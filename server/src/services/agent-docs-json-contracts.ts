@@ -442,11 +442,11 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
   },
   'POST /api/projects': {
     input: {color: body()},
-    fields: ['ok', 'project'],
+    fields: ['ok', 'project', 'snapshot_warning'],
   },
   'DELETE /api/projects/:id': {
     input: {},
-    fields: ['ok'],
+    fields: ['ok', 'snapshot_warning'],
   },
   'GET /api/projects/:id': {
     input: {},
@@ -454,7 +454,7 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
   },
   'PATCH /api/projects/:id': {
     input: {name: body(), description: body(), color: body()},
-    fields: ['ok', 'project'],
+    fields: ['ok', 'project', 'snapshot_warning'],
   },
   'GET /api/projects/:id/access': {
     input: {},
