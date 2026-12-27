@@ -38,10 +38,29 @@ describe.each(builtinAgentDescriptors())('phone status for $label', (agent) => {
       );
       expect(dot()).toHaveStyle({ background: color });
     }
+    expect(dot()).toHaveAccessibleName('空闲');
     rerender(<LiveSessionSignalDot session={{ ...session, status: 'failed' }} phone />);
     expect(dot()).toHaveStyle({ background: '#ef4444' });
     rerender(<LiveSessionSignalDot session={{ ...session, status: 'completed' }} phone />);
     expect(dot()).toHaveStyle({ background: '#22c55e' });
+  });
+  it.each(['ready', 'idle'] as const)('shows %s as available on both screens', state => {
+    const observed = {
+      ...session,
+      agent: { ...agent, capabilities: { ...agent.capabilities, runtime: true } },
+      agent_runtime: {
+        state, source: 'test', session_id: 'opaque', last_activity_at: null, observed_at: '', reason: '',
+      },
+    };
+    const { rerender } = render(<LiveSessionSignalDot session={observed} />);
+    const detail = state === 'ready' ? '新会话已就绪' : '本轮已结束';
+    expect(screen.getByRole('img', { name: `${agent.label} ${detail} · 等待输入` }))
+      .toHaveStyle({ background: '#22c55e' });
+
+    rerender(<LiveSessionSignalDot session={observed} phone />);
+    expect(screen.getByRole('img')).toHaveStyle({ background: '#22c55e' });
+    expect(screen.getByText('空闲')).toBeVisible();
+    expect(screen.getByRole('img')).toHaveAccessibleName('空闲');
   });
   it('renders observed states and outstanding questions', () => {
     const { rerender } = render(<LiveSessionSignalDot session={session} phone />);

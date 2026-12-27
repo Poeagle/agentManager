@@ -19,6 +19,10 @@ const C = {
   grey: '#6b7280',
 };
 
+const idleSignal: Signal = {
+  color: C.green, pulse: false, attention: false, lock: false, title: '空闲',
+};
+
 type LiveLike = Pick<LiveSessionState, 'processState' | 'promptType' | 'isPermission'> | undefined | null;
 
 export function isSessionEnded(status: Session['status']): boolean {
@@ -51,7 +55,7 @@ export function sessionSignal(status: string | undefined, live: LiveLike): Signa
       return { color: C.yellow, pulse: false, attention: true, lock: false, title };
     }
     if (live.processState === 'idle') {
-      return { color: C.green, pulse: false, attention: false, lock: false, title: '空闲 · 等待输入' };
+      return { ...idleSignal, title: '空闲 · 等待输入' };
     }
   }
 
@@ -84,6 +88,7 @@ export function signalForSession(session: Session, live?: LiveSessionState, phon
       !session.agent_runtime?.pending_question_count) {
     // Prefer tracker events while a visible row waits for a native observation.
     const tracker = live ?? liveFromSession(session);
+    if (tracker?.processState === 'idle') return idleSignal;
     return tracker ? sessionSignal(session.status, tracker)
       : {color:C.grey, pulse:false, attention:false, lock:false, unknown:true, title:'执行状态未知'};
   }
@@ -96,10 +101,13 @@ export function signalForSession(session: Session, live?: LiveSessionState, phon
       const suffix = native === 'running' || native === 'waiting_for_input' || native === 'idle' ? detail[native] : '';
       return { color: C.yellow, pulse: false, attention: true, lock: false, title: phone ? '待回答' : `有 ${questions} 个问题待回答${suffix}` };
     }
+    if (native === 'ready' || native === 'idle') {
+      if (phone) return idleSignal;
+      const detail = native === 'ready' ? '新会话已就绪' : '本轮已结束';
+      return { ...idleSignal, title: `${label} ${detail} · 等待输入` };
+    }
     const map: Record<string, Signal> = {
-      ready:{color:phone?C.grey:C.green,pulse:false,attention:false,lock:false,title:`${label} 新会话已就绪 · 等待输入`},
       running:{color:C.blue,pulse:true,attention:false,lock:false,title:`${label} 运行中 · 原生执行记录`},
-      idle:{color:C.green,pulse:false,attention:false,lock:false,title:`${label} 本轮已结束 · 等待输入`},
       waiting_for_input:{color:C.yellow,pulse:false,attention:true,lock:false,title:`${label} 等待用户输入`},
       interrupted:{color:C.grey,pulse:false,attention:false,lock:false,title:`${label} 本轮已中断`},
       failed:{color:C.red,pulse:false,attention:true,lock:false,title:`${label} 执行失败`},
@@ -107,7 +115,7 @@ export function signalForSession(session: Session, live?: LiveSessionState, phon
     };
     const signal=map[native];
     if (phone && signal) {
-      const titles = {ready:'已就绪', running:'运行中', idle:'已完成', waiting_for_input:'等待回答',
+      const titles = {running:'运行中', waiting_for_input:'等待回答',
         interrupted:'已中断', failed:'执行失败', unknown:'状态未知'};
       return {...signal, title:titles[native]};
     }

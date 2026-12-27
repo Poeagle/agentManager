@@ -137,7 +137,7 @@ test('a cold Super Agent list resolves each visible runtime without opening a ch
     data: { username: 'e2e-admin', password: 'test-password' },
   });
   expect(login.ok()).toBeTruthy();
-  const states = ['running','idle','waiting_for_input','failed','unknown'];
+  const states = ['running','idle','waiting_for_input','failed','unknown','ready'];
   const sessions = states.map((state,index)=>({
     id:'phone-'+state,mode:'session',status:'running',cli_type:index%2?'claude':'codex',
     native_session_id:'native-'+index,project_id:null,
@@ -145,7 +145,7 @@ test('a cold Super Agent list resolves each visible runtime without opening a ch
   const requests:string[]=[];
   await page.route('**/api/platform-ai/channel-tabs',route=>route.fulfill({json:{tabs:[
     {id:'mobile-bot',name:'协作助手',enabled:true,channel_id:null,conversations:sessions.map((session,i)=>({
-      id:'chat-'+i,title:['值班助手','日报汇总','上线确认','构建检查','备用会话'][i],session_id:session.id,kind:'web',
+      id:'chat-'+i,title:['值班助手','日报汇总','上线确认','构建检查','备用会话','新建会话'][i],session_id:session.id,kind:'web',
     }))},
   ]}}));
   await page.route(url=>url.pathname==='/api/sessions',route=>{
@@ -161,8 +161,13 @@ test('a cold Super Agent list resolves each visible runtime without opening a ch
   await page.goto('/');
   await page.getByRole('navigation',{name:'手机主导航'}).getByRole('button',{name:'Super Agent'}).tap();
   const list=page.getByRole('list',{name:'Super Agent 会话'});
-  for (const title of ['运行中','已完成','等待回答','执行失败']) {
+  for (const title of ['运行中','等待回答','执行失败']) {
     await expect(list.getByText(title,{exact:true})).toBeVisible({timeout:3500});
+  }
+  for (const name of ['日报汇总', '新建会话']) {
+    const row = list.getByRole('button', { name: new RegExp(name) });
+    await expect(row.getByText('空闲', { exact: true })).toBeVisible({ timeout: 3500 });
+    await expect(row.getByRole('img', { name: '空闲' })).toHaveCSS('background-color', 'rgb(34, 197, 94)');
   }
   await expect(list.getByText('执行状态未知')).toHaveCount(0);
   expect(requests.sort()).toEqual(sessions.map(s=>s.id).sort());
