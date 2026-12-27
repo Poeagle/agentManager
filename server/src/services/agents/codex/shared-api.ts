@@ -32,6 +32,7 @@ export const sharedApi: ModelSource = {
     agent_id: 'codex',
     provider_ids: providers(user).map(({ id }) => id.slice('provider:'.length)),
   }),
+  bindingFor: (id) => 'provider:' + id,
   choices: providers,
   removed: (binding) => providerRemoved('codex', binding.slice(9)),
   route(binding) {

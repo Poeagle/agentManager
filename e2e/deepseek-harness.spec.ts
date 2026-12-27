@@ -482,10 +482,18 @@ test('adds a shared Provider in Agent settings and selects it in both managed pr
     const row=page.getByRole('row').filter({has:page.getByRole('cell',{name:id,exact:true})});
     await expect(row).toContainText('OpenCode');
     await expect(row).toContainText('DeepSeek Harness SDK');
-    await page.getByRole('button',{name:'新增 Provider'}).click();
-    await agent.selectOption('deepseek');
-    await expect(dialog.getByText(/已可用/)).toContainText(id);
-    await dialog.getByRole('button',{name:'关闭新增 Provider'}).click();
+    for(const cli of ['opencode','deepseek']){
+      await page.getByRole('button',{name:'新增 Provider'}).click();
+      await agent.selectOption(cli);
+      await expect(dialog.getByText(/已可用/)).toContainText(id);
+      await dialog.getByRole('button',{name:'关联已有 Provider'}).click();
+      await expect(dialog.getByLabel('API Key',{exact:true})).toHaveCount(0);
+      await dialog.getByLabel('来源 Provider').selectOption(id);
+      await dialog.getByLabel('关联名称').fill('Linked '+cli);
+      await dialog.getByRole('button',{name:'添加关联'}).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByRole('cell',{name:'Linked '+cli,exact:true})).toBeVisible();
+    }
     await page.getByRole('button',{name:'关闭平台管理'}).click();
     await page.getByRole('button',{name:'项目列表',exact:true}).click();
     await page.getByRole('button',{name:'打开项目 '+projects[0]}).click();
@@ -493,6 +501,8 @@ test('adds a shared Provider in Agent settings and selects it in both managed pr
     for(const cli of ['opencode','deepseek']){
       await project.getByLabel('选择打开方式').selectOption(cli);
       await project.getByLabel('Provider',{exact:true}).selectOption('provider:'+id);
+      await expect(project.getByLabel('模型',{exact:true})).toHaveValue('fixture-gpt');
+      await project.getByLabel('Provider',{exact:true}).selectOption({label:'Linked '+cli});
       await expect(project.getByLabel('模型',{exact:true})).toHaveValue('fixture-gpt');
     }
   }finally{

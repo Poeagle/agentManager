@@ -236,17 +236,17 @@ export interface AgentManagementPort {
   sharedApi?(userId:string): {agent_id:string;provider_ids:string[]};
   /** A Provider ID from this adapter's management catalog, resolved from the persisted session binding. */
   providerForSession?(session: AgentSession): string | null;
-  inspect(force?: boolean): Promise<AgentManagementState>;
+  inspect(force?: boolean, actorUserId?:string): Promise<AgentManagementState>;
   inspectProvider?(providerId: string): Promise<AgentProviderState | null>;
   update(input: AgentManagementUpdate): Promise<AgentManagementState>;
   action(action: string): Promise<AgentManagementState>;
-  createProvider(input: AgentProviderInput): Promise<AgentManagementState>;
+  createProvider(input: AgentProviderInput, actorUserId?:string): Promise<AgentManagementState>;
   updateProvider(
     providerId: string,
     input: AgentProviderInput,
     onProgress?: AgentOperationReporter,
   ): Promise<AgentManagementState>;
-  deleteProvider(providerId: string): Promise<AgentManagementState>;
+  deleteProvider(providerId: string, actorUserId?:string): Promise<AgentManagementState>;
   providerAction(
     providerId: string,
     action: string,
