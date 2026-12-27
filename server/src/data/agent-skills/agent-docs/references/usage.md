@@ -10,6 +10,8 @@
 
 网页和渠道 superAgent 的用量按已确认的会话绑定归入虚拟项目 `virtual:superAgent`，不计入管理员的缺少项目数。例如在浏览器使用 `GET /api/auth/me/daily-usage?timezone=Asia%2FTaipei&group_by=engine`，展开 superAgent 后，在「平台」下查看 JIRA 等网页 agent，QQ、企微等显示「机器人 / 会话名」。按项目和模型分组也可查看。项目行优先读 `channels`，渠道行优先读 `agents`，缺少对应数组时读取 `children`。agent 行的 `children` 继续保留其余维度。每层只选一种展开方式，避免重复计数。名称按本人当前侧栏和 `agent_api` 读取权限解析，未匹配的用量保留匿名。agent 的 `key` 仅供本次响应内分组。
 
+手机顶部「我的今日项目排名」与合计共用一次浏览器查询 `GET /api/auth/me/daily-usage?timezone=Asia%2FShanghai&group_by=project&view=ranking`。只返回顶层项目行，不读取子分组和管理员对账，不能同时指定 `include_engines=true`。
+
 在接口目录查 `account.usage`。`GET /api/auth/me/daily-usage?timezone=Asia%2FTaipei&group_by=model` 使用浏览器会话，返回 UTC 日界 `start_at` 和 `end_at`、用量 `usage`、`estimated_credits`、`estimated_credits_complete` 和 `estimated_quota_percent`。同一天使用多个 Codex 订阅账号时，汇总的 estimated_quota_percent 为 null，quota_by_engine 只列出本人可见且有用量的订阅账号，每项含 environment_id、name 和 estimated_quota_percent。例如两个账号分别消耗 12% 和 3%，逐个显示，不相加。未知显示「—」，已确认零消耗显示 0.00%。管理员使用 `group_by` 时另返回全平台 `reconciliation` 对账汇总，包含已归属请求 `assigned`、其中缺少项目绑定的 `missing_project`、未归属请求 `unassigned`、其 Token 合计 `unassigned_tokens`（有缺失时为 `null`）、排除的继承请求 `inherited` 和已排除副本 `copies`。无绑定回执与已归属回执的 agent 类型、请求 ID、时间和五类 Token 全部一致且总量已知时，单列为副本，不再计入未归属。未改写归属，不返回来源身份，个人合计保持不变。可选 `group_by=model|project|engine` 返回 `breakdown.dimensions` 和嵌套的 `breakdown.rows`，每行有 `key`、`name`、用量、费用和 `children`。个人和 Engine 下的项目额度累计已匹配请求的区间份额，可能只覆盖部分用量。无匹配时为 null，匹配区间读数不变时为 0。有相同 Codex 请求的账本凭据时缺失关联的用量可按注册目录归入有访问权的项目。`include_engines=true` 继续提供以 `environment_id` 标识的平面 Engine 列表。浏览器收到本人的 `user.daily-usage` 时刷新摘要和已打开的明细。目录登记为 `transport: user`。
 
 查询一个 agent 和下属 agent 的累计用量时，查 `session.usage`，调用 `GET /api/sessions/:id/tab-usage`，传入父 agent 的 `path_params={"id":"<agent ID>"}`。核对 `usage.total_tokens`、`costs` 和 `complete`。累计值包括已确认的原生子代理新增用量，跨日期。返回前复核权限和会话绑定，失去访问权或绑定变化时返回 404。用量查询返回 503 时保留未知值，稍后再查，勿将缺失数据当成零。个人今日用量只包括本人当天已归属请求，共享账号日报还可能包含其他来源。
@@ -47,6 +49,12 @@ Codex 的公开美元估值按每次请求的模型、速度和输入长度选�
 额度单位是百分点，null 表示未知。version 为 null 表示快照尚不可用，不能把空行当成零用量。先检查 partial 和 next_offset，续页保持筛选条件并带 version。明细省略 view，按需用 from 和 to 缩小日期范围。
 
 同时查看趋势和项目、模型占比时，传 `query={"view":"periods","granularity":"hour","include_rankings":true}`，在无日期筛选的首页读取 `usage.rankings`。超出内嵌预算或旧快照没有此字段时，继续请求 `view=rankings`。
+
+查账号本轮重置后项目排名，管理员用 `codex_account.insights`，仅限可访问的单个 Codex 订阅账号。传 `view=cycle`，只可附加分页参数。按 `cycle.start_at`（下次重置减去周窗口时长）到 `checked_at` 的请求时间汇总。账号已用 `used_percent` 和剩余 `remaining_percent` 取自 `quota_checked_at` 的采样，`reset_at` 为下次重置。项目 `actual_quota` 只含已分摊的周额度百分点。缺失值保留 null。cycle 为 null 时无法确认本轮，勿以今日用量代替。检查 partial、cycle.stale 和 usd_coverage。续页带 version 与 offset，409 时从首页重读。
+
+```json
+{"action":"call","resource":"codex_account","operation":"insights","path_params":{"id":"native"},"query":{"view":"cycle","limit":10},"select":["usage.cycle","usage.rows.name","usage.rows.requests","usage.rows.tokens","usage.rows.estimated_usd","usage.rows.usd_coverage","usage.rows.actual_quota","usage.partial","usage.version","usage.next_offset"]}
+```
 
 同一账号或余额分组只看项目和模型占比时，管理员可用 `view=rankings`。每行按 `kind` 区分项目和模型，两组分别求和。未知值保留 null，`amount` 是美元估价，`api_amount` 是 API 计价金额，`quota` 是额度百分点。仅需选区时成对传入 `start_ms`、`end_ms`，包含两端的时段起点，日标签按 UTC 零点转换。默认最多 5000 项，可指定 limit 1–100。用同一筛选条件、version 和 offset 续页。409 重新读取，413 缩小范围，503 稍后重试。
 

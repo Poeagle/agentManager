@@ -167,7 +167,8 @@ test('renders each native delta before the item completes and keeps one progress
   const accountName = chat.locator('.phone-account-choice > span');
   await expect(accountName).toHaveText('研发账号');
   await expect(accountName).toBeVisible();
-  await expect(remaining.getByText('研发账号',{exact:true})).toBeHidden();
+  await expect(remaining).toHaveText('73%');
+  await expect(chat.locator('.phone-account-choice select')).toHaveValue('native');
   await expect(bar).not.toContainText('研发账号');
   await expect(remaining).not.toContainText('无关账号');
   await expect(remaining).toHaveCSS('font-weight', '400');

@@ -1,4 +1,4 @@
-import { PhoneDailyUsage, PhoneAccountButton, PhoneAgentUsage } from '../src/components/PhoneUsage';
+import { PhoneDailyUsage, AccountRankingButton, PhoneAgentUsage } from '../src/components/PhoneUsage';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -151,7 +151,7 @@ it('keeps quota shares separate when two subscriptions contribute to the same pe
  }finally{view.unmount();client.clear();}
 });
 
-it('opens only my projects on demand and ranks them by unrounded daily cost',async()=>{
+it('opens my projects from the same snapshot and ranks them by unrounded daily cost',async()=>{
  const user=userEvent.setup();
  const client=new QueryClient();
  vi.mocked(api.auth.dailyUsage).mockImplementation(async (_zone,_signal,dimension)=>({
@@ -169,7 +169,7 @@ it('opens only my projects on demand and ranks them by unrounded daily cost',asy
    const dialog=await screen.findByRole('dialog',{name:'我的今日项目排名'});
    await within(dialog).findByText('开发');
    expect(within(dialog).getAllByRole('rowheader').map(el=>el.textContent)).toEqual(['开发','研究','文档']);
-   expect(api.auth.dailyUsage).toHaveBeenLastCalledWith('Asia/Shanghai',expect.any(AbortSignal),'project');
+   expect(api.auth.dailyUsage).toHaveBeenCalledExactlyOnceWith('Asia/Shanghai',expect.any(AbortSignal),'project','ranking');
    await user.keyboard('{Escape}');
    expect(dialog).not.toBeInTheDocument();
  }finally{view.unmount();client.clear();}
@@ -181,7 +181,7 @@ it('limits non-admin account rankings to personal usage for the selected account
  const current={...free,children:[{...group('a','本人项目',4),estimated_quota_percent:11.75}]};
  vi.mocked(api.auth.dailyUsage).mockResolvedValue({...report,breakdown:{dimensions:['engine','project','model'],rows:[other,current]}});
  const view=render(<QueryClientProvider client={client}>
-   <PhoneAccountButton userId="member" amount="53%" isAdmin={false}
+   <AccountRankingButton name="测试账号" userId="member" amount="53%" isAdmin={false}
      account={{mode:'quota',id:free.key!,path:'/unavailable'}}/>
  </QueryClientProvider>);
  try {
@@ -256,7 +256,7 @@ it('does not repeat background reconciliation on each totals update', async () =
   } finally { view.unmount(); client.clear(); }
 });
 
-it('prepares the phone project ranking only when visible and shares it with the dialog', async () => {
+it('reads phone totals and the project ranking together without a second fetch on tap', async () => {
   const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
   const panel=render(<QueryClientProvider client={client}><PhoneDailyUsage userId="mobile"/></QueryClientProvider>);
   try {

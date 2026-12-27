@@ -277,13 +277,17 @@ function sidebarAgents(owner:string) {
 
 function readBreakdown(db: Database.Database, params: {owner:string;start:number;end:number;engineSources:string}, groupBy: DailyUsageDimension,
   engines: Array<{environment_id:string;name:string;estimated_quota_percent:number|null;estimated_credits:number|null}>,
-  quotaByProject:Map<string,Map<string|null,number>>) {
+  quotaByProject:Map<string,Map<string|null,number>>,ranking=false) {
   const order = dimensions[groupBy];
   const [first, second, third] = order;
   const projectDepth = order.indexOf('project') + 1;
   const allowedProjects = [...userProjectIds(params.owner)];
   const engineNames = new Map(engines.map(row => [row.environment_id, row]));
-  const agents = sidebarAgents(params.owner);
+  const agents = ranking ? [] : sidebarAgents(params.owner);
+  // The phone summary only consumes project totals. Keep the same receipt
+  // attribution but skip nested dimensions, channel splits and the admin audit.
+  const levels=ranking?'(1)':'(1),(2),(3)';
+  const splits=ranking?'(0)':'(0),(1),(2)';
   const rows = dailyStatement(db,`${attributedToday(db)}, ${projectBindings('@owner',true)}, visible_agents AS MATERIALIZED (
     SELECT key AS idx,value AS tab FROM json_each(@tabs)
   ), source_projects AS MATERIALIZED (
@@ -300,7 +304,7 @@ function readBreakdown(db: Database.Database, params: {owner:string;start:number
     SELECT requests,tool_rounds,fact,tool_calls,unit,amount,basis,complete,NULLIF(TRIM(json_extract(fact,'$.dimensions.model')),'') AS model,
       CASE WHEN channel IS NOT NULL OR project IN (SELECT value FROM json_each(@projectIds)) THEN project END AS project,engine,channel,idx
     FROM receipts
-  ), levels(depth) AS (VALUES (1),(2),(3)), splits(split) AS (VALUES (0),(1),(2))
+  ), levels(depth) AS (VALUES ${levels}), splits(split) AS (VALUES ${splits})
   SELECT depth,CASE WHEN split>0 THEN channel END channel_key,
     CASE WHEN split=2 THEN coalesce(idx,-1) END agent_key,json_array(${first},CASE WHEN depth>=2 THEN ${second} END,CASE WHEN depth=3 THEN ${third} END) AS group_path,
     ${usageTotals}, ${receiptUsage} FILTER (WHERE r.basis='api' AND ${unit}<>'credits') AS api_usage
@@ -414,7 +418,7 @@ function readReconciliation(db: Database.Database, params:{start:number;end:numb
       coalesce(sum(total_tokens*unbound) FILTER(WHERE assigned=0),0) END unassigned_tokens FROM matches`).get(params) as {assigned:number;missing_project:number;copies:number;unassigned:number;inherited:number;unassigned_tokens:number|null};
 }
 
-export type DailyOptions = {now?:number;includeEngines?:boolean;admin?:boolean;groupBy?:DailyUsageDimension};
+export type DailyOptions = {ranking?:boolean;now?:number;includeEngines?:boolean;admin?:boolean;groupBy?:DailyUsageDimension};
 type Reports = typeof import('./agents/codex/usage-reports.js');
 type Reconciliation = ReturnType<typeof readReconciliation> & {projects:ReturnType<typeof projectAudit>};
 export type DailySnapshot = ReturnType<typeof computeDailyUsage> & {reconciliation?:Reconciliation};
@@ -439,13 +443,13 @@ export function dailyAccess(owner:string,options:DailyOptions) {
   const user=findUserById(owner);
   if (!user || user.disabled || (options.admin && user.role!=='admin')) return null;
   return JSON.stringify([user.role,visibleEngines(owner).map(({agent,id,enabled,aliases})=>[agent,id,enabled,aliases]),
-    options.groupBy && [...userProjectIds(owner)].sort(),options.groupBy && sidebarAgents(owner),options.admin&&options.groupBy&&auditAccounts(owner).map(e=>e.id)]);
+    options.groupBy && [...userProjectIds(owner)].sort(),!options.ranking && options.groupBy && sidebarAgents(owner),!options.ranking&&options.admin&&options.groupBy&&auditAccounts(owner).map(e=>e.id)]);
 }
 
 export function readDailySnapshot(owner:string,timezone:string,options:DailyOptions,reports:Reports,remote?:DailyQuotaSnapshot) {
   const db=getDb(), now=options.now??Date.now();
   registerUsageAggregate(db);
-  const keyFor=(dimension?:DailyUsageDimension)=>JSON.stringify([owner,timezone,!!options.admin,!!options.includeEngines,dimension]);
+  const keyFor=(dimension?:DailyUsageDimension)=>JSON.stringify([owner,timezone,!!options.admin,!!options.includeEngines,!!options.ranking,dimension]);
   const key=keyFor(options.groupBy);
   if(db.inTransaction && !db.readonly)return computeDailyUsage(db,reports,owner,timezone,now,options,remote);
   let cache=snapshots.get(db);
@@ -472,7 +476,7 @@ export function readDailySnapshot(owner:string,timezone:string,options:DailyOpti
 }
 
 function computeDailyUsage(db:Database.Database,reports:Reports,owner:string,timezone:string,now:number,
-    {includeEngines=false,groupBy,admin=false}:DailyOptions,remote?:DailyQuotaSnapshot,audit?:Reconciliation,totals:DailyTotalsCache={}){
+    {includeEngines=false,groupBy,admin=false,ranking=false}:DailyOptions,remote?:DailyQuotaSnapshot,audit?:Reconciliation,totals:DailyTotalsCache={}){
     const bounds = localDayBounds(timezone, now);
     const params = {owner, start:Date.parse(bounds.start_at), end:Date.parse(bounds.end_at)};
     // The recorded native source keeps its Engine even when the tab switches accounts.
@@ -521,14 +525,14 @@ function computeDailyUsage(db:Database.Database,reports:Reports,owner:string,tim
     const quota_by_engine=splitQuota?engines.flatMap(({environment_id,name,estimated_quota_percent,estimated_credits})=>
       estimated_credits!=null&&visible.some(item=>item.id===environment_id&&item.agent==='codex')
         ?[{environment_id,name,estimated_quota_percent}]:[]):undefined;
-    const breakdown = groupBy ? readBreakdown(db, detailParams, groupBy, engines,quotaByProject) : undefined;
+    const breakdown = groupBy ? readBreakdown(db, detailParams, groupBy, engines,quotaByProject,ranking) : undefined;
     if (groupBy === 'engine' && breakdown) {
       const used = new Set(breakdown.rows.map(row => row.key));
       for (const {environment_id,name,...engine} of engines) {
         if (!used.has(environment_id)) breakdown.rows.push({key:environment_id,name,...engine,children:[]});
       }
     }
-    const reconciliation=admin&&groupBy?audit ?? {...readReconciliation(db,params),projects:projectAudit(db,params)}:undefined;
+    const reconciliation=admin&&groupBy&&!ranking?audit ?? {...readReconciliation(db,params),projects:projectAudit(db,params)}:undefined;
     return {...summary, ...(quota_by_engine?.length?{quota_by_engine}:{}), ...(includeEngines ? {engines} : {}), ...(breakdown ? {breakdown} : {}),...(reconciliation?{reconciliation}:{})};
 }
 

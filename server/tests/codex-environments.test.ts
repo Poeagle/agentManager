@@ -218,6 +218,53 @@ describe('Codex account environments and platform ACLs',()=>{
   expect(reset.statusCode).toBe(200);expect(canUseEnvironment('codex','native',other.id)).toBe(true);expect(canUseEnvironment('codex',account.id,other.id)).toBe(false);
   expect((await app.inject({method:'PUT',url:path,headers:{cookie:cookies.admin},payload:{entries:[{id:'unknown',access:'allow'}]}})).statusCode).toBe(400);
  });
+ it('ranks only receipts in the current subscription cycle, including a partial first hour',async()=>{
+  const url='/api/codex/environments/native/insights?view=cycle';
+  const read=(suffix='')=>app.inject({url:url+suffix,headers:{cookie:cookies.admin}});
+  expect((await read('&from=2026-12-01')).statusCode).toBe(400);
+  expect((await read()).json().usage).toMatchObject({cycle:null,rows:[]});
+  const {usageIdentity}=await import('../src/services/agents/codex/account-usage.js');
+  const {getCodexEnvironment}=await import('../src/services/agents/codex/environments.js');
+  const identity=usageIdentity(getCodexEnvironment('native'));
+  const db=getDb(), start=Math.floor(Date.now()/3600000)*3600000-2*86400000+1830000;
+  const at=(delta:number)=>new Date(start+delta).toISOString();
+  const reset=start/1000+604800;
+  const checked=at(86410000);
+  const insertStatus=db.prepare("INSERT OR REPLACE INTO codex_account_status VALUES('native',?,?,?,NULL)");
+  const status=(resetsAt:number)=>insertStatus.run(identity,JSON.stringify({account:{email:'fixture@example.invalid'},
+    quota:{windowDurationMins:10080,resetsAt,usedPercent:41,remainingPercent:59}}),checked);
+  status(reset);
+  db.prepare("INSERT INTO codex_usage_sources VALUES('native',?)").run(identity);
+  db.prepare("INSERT INTO codex_usage_status VALUES('native',?,NULL,0)").run(checked);
+  db.exec("INSERT INTO codex_usage_dedup_status(account,ready) VALUES('native',1)");
+  const receipt=db.prepare(`INSERT INTO codex_usage_dedup_events(account,event_key,day,hour,at,cwd,model,tokens)
+   VALUES('native',?,?,?,?,?,?,?)`);
+  const cwd='/tmp/fixture-project',model='gpt-6-astra',hour=at(-1830000);
+  for(const [i,delta] of [-1,0,30000,86400000,4*86400000].entries()){
+    receipt.run(String(i),at(delta).slice(0,10),hour,at(delta),i===3?'/tmp/other':cwd,i===3?'unknown':model,
+     JSON.stringify({input_tokens:100,cached_input_tokens:50,output_tokens:20,total_tokens:120,reasoning_output_tokens:0}));
+  }
+  const interval=db.prepare("INSERT INTO codex_usage_intervals VALUES('native',?,?,?,?)");
+  for(const [a,b,points] of [[-60000,-1,30],[1,60000,2]]){
+    interval.run(identity,at(b),at(a),JSON.stringify({reset,shares:[[JSON.stringify([at(a).slice(0,10),hour,cwd,model]),points]]}));
+  }
+  const {startUsageQueries}=await import('../src/services/usage-queries.js');
+  const stop=startUsageQueries();
+  try{
+   const response=await read('&limit=1');
+   expect(response.statusCode).toBe(200);
+   const {usage}=response.json();
+   expect(usage).toMatchObject({cycle:{start_at:at(0),reset_at:at(604800000),used_percent:41},total_rows:2,next_offset:1,
+    rows:[{name:'Project',requests:2,tokens:{total_tokens:240,input_tokens:200,cached_input_tokens:100,output_tokens:40},actual_quota:2,estimated_usd:expect.any(Number)}]});
+   expect(response.body).not.toContain('fixture@example.invalid');
+   const next='&offset=1&version='+usage.version;
+   expect((await read(next)).json().usage.rows).toMatchObject([{name:'other',requests:1,actual_quota:null,estimated_usd:null}]);
+   status(reset+60);
+   expect((await read(next)).statusCode).toBe(409);
+   status(Math.floor(Date.now()/1000)-1);
+   expect((await read()).json().usage).toMatchObject({cycle:null,rows:[]});
+  }finally{await stop();}
+ });
  it('resolves the insights account once per access check and rechecks a disabled account',async()=>{
   const url='/api/codex/environments/native/insights?granularity=hour';
   const sql=vi.spyOn(getDb(),'prepare');
@@ -328,7 +375,7 @@ describe('Codex account environments and platform ACLs',()=>{
  });
  it('protects usage caches and reset details using the same account visibility boundary',async()=>{
   const e=await create();
-  for(const endpoint of ['insights','insights?granularity=hour&view=periods','reset-credits','balance']){
+  for(const endpoint of ['insights','insights?view=cycle','insights?granularity=hour&view=periods','reset-credits','balance']){
    expect((await app.inject({url:`/api/codex/environments/${encodeURIComponent(e.id)}/${endpoint}`,headers:{cookie:cookies.owner}})).statusCode).toBe(403);
    expect((await app.inject({url:`/api/codex/environments/${encodeURIComponent(e.id)}/${endpoint}`,headers:{cookie:cookies.other}})).statusCode).toBe(404);
    expect((await app.inject({url:`/api/codex/environments/native/${endpoint}`,headers:{cookie:cookies.other}})).statusCode).toBe(404);

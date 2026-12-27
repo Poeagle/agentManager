@@ -283,6 +283,47 @@
 .phone-daily em {
   font-style: normal;
 }
+.ranking-period {
+  display: inline-flex;
+  flex: none;
+  padding: 2px;
+  background: var(--bg-secondary);
+  border-radius: 8px;
+}
+.ranking-period button {
+  padding: 5px 10px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  border-radius: 6px;
+}
+.ranking-period button[aria-pressed=true] {
+  background: var(--bg-primary);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.ranking-summary {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 10px;
+}
+.ranking-summary > div { display: flex; gap: 2px 12px; flex-wrap: wrap; }
+.ranking-summary strong { color: var(--text-primary); overflow-wrap: anywhere; }
+.ranking-summary b { color: var(--error); }
+.phone-ranking .table-wrap { max-height: 51dvh; overflow: auto; }
+.phone-ranking .table-wrap + p { margin-top: 6px; }
+.phone-ranking .ranking-compact { display: none; }
+@media (max-width: 879px) {
+  .phone-ranking .ranking-detail { display: none; }
+  .phone-ranking .ranking-compact { display: inline; }
+  .ranking-summary { font-size: 12px; }
+  .ranking-summary > div { column-gap: 8px; }
+}
+@media (min-width: 880px) {
+  .phone-ranking .phone-ranking-table :is(td, th) { padding: 8px 6px; font-size: 13px; }
+}
 .phone-ranking table {
   width: 100%;
   font-size: 12px;
@@ -342,7 +383,7 @@
   font-weight: 400;
 }
 .phone-account-slot:empty,
-.phone-account-slot:not(:empty) ~ .phone-account .phone-account-name {
+.phone-account-slot:not(:empty) + .phone-account-name {
   display: none;
 }
 .phone-account-slot {

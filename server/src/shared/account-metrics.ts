@@ -54,3 +54,12 @@ export type UsageRank = ReferencedCost & {
  kind:'project'|'model'; key:string; label:string; path?:string;
  tokens:number|null; quota:number|null; amount:number|null; api_amount:number|null;
 };
+
+export type AccountCycle = {
+  start_at:string; reset_at:string; checked_at:string; quota_checked_at:string;
+  used_percent:number; remaining_percent:number; stale:boolean;
+};
+export type CycleProject = {
+  name:string; requests:number; tokens:Record<string,number|null>;
+  estimated_usd:number|null; usd_coverage:{covered:number;total:number}; actual_quota:number|null;
+};

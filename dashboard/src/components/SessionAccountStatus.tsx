@@ -1,4 +1,4 @@
-import {PhoneAccountButton, type PhoneAccountReport} from './PhoneUsage';
+import {AccountRankingButton, type AccountReport} from './PhoneUsage';
 import { skipToken, useQuery } from '@tanstack/react-query';
 import { agentNativeId, sessionAgent } from '../lib/agents';
 import type { AuthStatus, MyPermissions, Session } from '../lib/api';
@@ -45,7 +45,7 @@ function CodexAccount({session, phone, isAdmin}: {session:Session; phone?:boolea
       ? '订阅'
       : balance ? '余额 ' + (status.value ?? (balance.isPending ? '…' : '暂不可用')) : status.value;
   return <SessionAccountStatus session={session} phone={phone} report={{
-    id,mode:provider.auth_mode==='account'?'quota':'balance',path:'/codex/environments/'+encodeURIComponent(id)+'/insights',
+    id,reset:quota?.data?.quota?.resetsAt,mode:provider.auth_mode==='account'?'quota':'balance',path:'/codex/environments/'+encodeURIComponent(id)+'/insights',
   }} status={{
     ...status, value, name:provider.name, plan:codexProviderPlan(provider, quota?.data?.quota),
   }}>
@@ -61,18 +61,14 @@ function ClaudeAccount({session, phone, id}: {session:Session; phone?:boolean; i
   }} />;
 }
 
-function SessionAccountStatus({session, phone, status, report, children}: {session:Session; phone?:boolean; report?:PhoneAccountReport; status?:AccountStatus; children?:React.ReactNode}) {
+function SessionAccountStatus({session, phone, status, report, children}: {session:Session; phone?:boolean; report?:AccountReport; status?:AccountStatus; children?:React.ReactNode}) {
   const auth=useQuery<AuthStatus>({queryKey:['auth-status'],queryFn:skipToken});
-  if (phone) {
-    const amount = status?.value?.replace(/^余额 /, '');
-    const user=auth.data?.user;
-    if (!amount || amount === '订阅' || !user || !report) return null;
-    return <PhoneAccountButton key={report.path} name={status?.name || session.agent_account_label} amount={amount} color={status?.color}
-      account={report} userId={user.id} isAdmin={user.role==='admin'} />;
-  }
-  const name = session.agent_account_label || status?.name;
-  if (!name) return null;
-  return <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 text-[11px] tabular-nums"
+  const user=auth.data?.user;
+  const access=useQuery<MyPermissions>({queryKey:['rbac-me'],queryFn:skipToken});
+  const restricted=user?.role==='admin' && (access.isError || !hasPermission(access.data,'agent_api'));
+  const name = phone ? status?.name || session.agent_account_label : session.agent_account_label || status?.name;
+  const amount = status?.value?.replace(/^余额 /, '') ?? (report?.mode==='quota'?'—':undefined);
+  const desktop = <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 text-[11px] tabular-nums"
     title={status?.title ?? name}>
     <span className="truncate font-medium">{name}</span>
     {status?.plan && <span className="daily-usage-account-type">{status.plan}</span>}
@@ -80,6 +76,9 @@ function SessionAccountStatus({session, phone, status, report, children}: {sessi
     {children}
     <AccountQuotaTime checkedAt={status?.checkedAt} />
   </span>;
+  if (restricted || !name || !report || !user || !amount || amount==='订阅') return !phone && name ? desktop : null;
+  return <AccountRankingButton key={JSON.stringify([report.path,report.mode,user.id,user.role])} name={name} amount={amount} color={status?.color}
+    account={report} userId={user.id} isAdmin={user.role==='admin'}>{!phone && desktop}</AccountRankingButton>;
 }
 
 export function ActiveSessionAccountStatus({session,phone}: {session:Session;phone?:boolean}) {

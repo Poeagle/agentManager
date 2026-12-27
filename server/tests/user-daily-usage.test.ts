@@ -296,6 +296,14 @@ it('shows only the signed-in user’s recorded use per permitted Engine, includi
     ]});
     expect(detail.body).not.toContain('Private Engine');
     expect(detail.body).not.toContain('test-user');
+    const compact=url+'&group_by=project&view=ranking';
+    const ranking=(await app.inject({url:compact,headers})).json();
+    expect(ranking.usage).toEqual(summary.usage);
+    const projects=(await app.inject({url:url+'&group_by=project',headers})).json().breakdown.rows;
+    expect(ranking.breakdown.rows).toEqual(projects.map(({channels, ...row}:any)=>({...row,children:[]})));
+    expect((await app.inject({url:compact,headers:{cookie:'agentmanager_session='+createSession(other)}})).json()).not.toHaveProperty('reconciliation');
+    expect((await app.inject({url:url+'&view=ranking&group_by=model',headers})).statusCode).toBe(400);
+    expect((await app.inject({url:compact})).statusCode).toBe(401);
     const byModel = await app.inject({url:url+'&group_by=model',headers});
     expect(byModel.statusCode,byModel.body).toBe(200);
     expect(byModel.json()).toMatchObject({estimated_quota_percent:null,breakdown:{

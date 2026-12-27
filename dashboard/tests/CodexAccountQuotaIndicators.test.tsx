@@ -358,3 +358,47 @@ it('opens the phone project ranking from a zero balance and removes it on permis
   view.unmount();
   expect(host).toBeEmptyDOMElement();
 });
+
+it('opens the full cycle on the desktop, keeps today separate and drops the report after switching accounts',async()=>{
+  client.setQueryData(['auth-status'],{user:{id:'admin',role:'admin'}});
+  client.setQueryData(['rbac-me'],{permissions:{agent_api:'read'}});
+  vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[provider('a'),provider('b')]});
+  vi.mocked(api.codexEnvironments.quota).mockResolvedValue(quota(54));
+  const at=(days:number)=>new Date(Date.now()+days*86400000).toISOString();
+  const cycle={start_at:at(-2),reset_at:at(5),checked_at:at(0),quota_checked_at:at(0),used_percent:46,remaining_percent:54};
+  vi.mocked(fetchJSON).mockImplementation(async path=>{
+    if(path.endsWith('/reset-credits'))return {};
+    if(path.includes('view=cycle'))return {usage:{cycle,rows:[{name:'上个自然日',requests:23,
+      actual_quota:1.23,estimated_usd:0.99,usd_coverage:{covered:23,total:23},
+      tokens:{input_tokens:12345,cached_input_tokens:100,output_tokens:22,total_tokens:12367}}]}};
+    return {usage:{rows:[]}};
+  });
+  const view=render(codexHeader('a'));
+  fireEvent.click(await screen.findByRole('button',{name:/查看本轮和今日/}));
+  expect(await screen.findByText('上个自然日')).toBeVisible();
+  expect(screen.getByText('12,345')).toBeVisible();
+  expect(screen.getByText('已用 46%')).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:'今日'}));
+  expect(await screen.findByText('今天暂无项目用量')).toBeVisible();
+  expect(screen.queryByText('上个自然日')).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'本轮'}));
+  expect(await screen.findByText('上个自然日')).toBeVisible();
+  view.rerender(codexHeader('b'));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  vi.mocked(fetchJSON).mockReset();
+});
+
+it('does not present an unavailable cycle as zero and retries without switching to today',async()=>{
+  client.setQueryData(['auth-status'],{user:{id:'admin',role:'admin'}});
+  client.setQueryData(['rbac-me'],{permissions:{agent_api:'read'}});
+  vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[provider('a')]});
+  vi.mocked(api.codexEnvironments.quota).mockResolvedValue(quota(80));
+  vi.mocked(fetchJSON).mockResolvedValueOnce({}).mockResolvedValueOnce({usage:{cycle:null,rows:[]}})
+    .mockRejectedValueOnce(new Error('offline'));
+  render(codexHeader('a'));
+  fireEvent.click(await screen.findByRole('button',{name:/查看本轮和今日/}));
+  expect(await screen.findByText(/本轮重置时间或用量尚未确认/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:'重试'}));
+  expect(await screen.findByRole('alert')).toHaveTextContent('无法读取项目用量');
+  expect(fetchJSON).toHaveBeenLastCalledWith('/codex/environments/a/insights?view=cycle',expect.anything());
+});

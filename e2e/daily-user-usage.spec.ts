@@ -687,6 +687,13 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
   await page.route('**/api/codex/environments/native/quota', route => route.fulfill({
     json:{quota:{remainingPercent:92,usedPercent:8,planType:'pro',checkedAt:'2026-12-26T10:31:07.123Z'}},
   }));
+  await page.route('**/api/codex/environments/native/insights?view=cycle',route=>{
+    const at=(days:number)=>new Date(Date.now()+days*86400000).toISOString();
+    const cycle={start_at:at(-3),checked_at:at(0),reset_at:at(4),quota_checked_at:at(0),used_percent:8,remaining_percent:92};
+    return route.fulfill({json:{usage:{cycle,rows:[{name:'研发工作台',requests:1623,estimated_usd:552.65,actual_quota:7.82,
+      tokens:{input_tokens:881100000,cached_input_tokens:852000000,output_tokens:11500000,total_tokens:892600000},
+      usd_coverage:{covered:1623,total:1623}}]}}});
+  });
   let balance = '58599.943133';
   await page.route('**/api/codex/environments/native/reset-credits', route => route.fulfill({
     json:{account:{plan:'pro'},usageCredits:{balance,unlimited:false},resets:null},
@@ -704,6 +711,15 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       await expect(bar.locator('.session-chat-context-panel > summary')).toBeInViewport({ratio:1});
       if (width === 1600) expect((await account.boundingBox())!.height).toBeLessThanOrEqual(16);
       await bar.screenshot({path:info.outputPath(`${view}-${width}.png`)});
+      await account.getByRole('button',{name:/查看本轮和今日项目排名/}).click();
+      const ranking=page.getByRole('dialog',{name:'账号项目排名'});
+      await expect(ranking.getByRole('rowheader')).toHaveText('研发工作台');
+      await expect(ranking.getByRole('cell',{name:width===1600?'892,600,000':'892.6M'})).toBeVisible();
+      if(width===1600)await expect(ranking.getByRole('cell',{name:'852,000,000'})).toBeVisible();
+      expect(await ranking.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
+      await ranking.screenshot({path:info.outputPath(`cycle-${view}-${width}.png`)});
+      await page.keyboard.press('Escape');
+      await expect(ranking).toHaveCount(0);
     }
   };
   await page.goto('/');
