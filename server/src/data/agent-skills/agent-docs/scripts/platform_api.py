@@ -130,7 +130,7 @@ def parse_args():
     read_knowledge.add_argument("--owner-id", metavar="VALUE", help="Use --owner-id=VALUE for IDs beginning with a hyphen. Owner ID of an item granted to you")
     read_knowledge.add_argument("--history", action="store_true", help="Include current metadata and any retained edit or pre-merge memory revision")
     read_knowledge.add_argument("--revision", type=int, help="Current change number or retained edit or pre-merge memory revision with --history")
-    write = commands.add_parser("write-knowledge", help="Write, observe, archive, restore, merge, purge or defer from JSON stdin. Private memory writes accept preference_signal (support, conflict, explicit, clear)")
+    write = commands.add_parser("write-knowledge", description="Up to 12 keywords, 1-80 characters each. Omit keywords to keep existing tags, pass [] to clear or a list to replace.", help="Write, observe, archive, restore, merge, purge or defer from JSON stdin. Private memory writes accept preference_signal (support, conflict, explicit, clear)")
     write.add_argument("--scope", choices=["project", "platform", "private-project", "private-platform"], default="project")
     for command in ("list-knowledge-access", "set-knowledge-access"):
         access = commands.add_parser(command, help="Manage read access to a personal item you own")

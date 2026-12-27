@@ -1298,6 +1298,35 @@ it.each(['dev-one', 'dev-two'])('runs the published schedule example and checks 
   }
 });
 
+it.each(['memory', 'skill'])('preserves omitted %s keywords and clears only an explicit empty list', async name => {
+  const clients = mcpClients(await app.listen({ host: '127.0.0.1', port: 0 }));
+  try {
+    const client = await clients.connect('dev-one');
+    const keywords = Array.from({ length: 12 }, (_, i) => '检索词' + i);
+    const args = { item_id: 'keyword-rule', scope: 'private-project', title: '关键词规则',
+      description: 'Test keywords', reason: 'Check keyword edits', content: 'Initial text' };
+    const write = async (revision: number, tags?: string[]) => client.callTool({ name, arguments: {
+      ...args, action: revision ? 'update' : name === 'memory' ? 'add' : 'create',
+      request_id: 'tag-edit-' + revision, base_revision: revision, content: 'Body ' + revision,
+      ...(tags !== undefined && { keywords: tags }),
+    } });
+    expect((await write(0, keywords)).structuredContent).toMatchObject({ item: { revision: 1, keywords } });
+    expect((await write(1)).structuredContent).toMatchObject({ item: { revision: 2, keywords } });
+    expect((await write(2, [...keywords, '13', '14'])).structuredContent).toMatchObject({
+      status_code: 400, fields: ['keywords'], error: expect.stringMatching(/最多 12/),
+    });
+    expect((await write(2, ['x'.repeat(81)])).structuredContent).toMatchObject({
+      status_code: 400, error: expect.stringContaining('80'),
+    });
+    expect((await write(2, [])).structuredContent).toMatchObject({ item: { revision: 3, keywords: [] } });
+    expect((await write(3, ['新词'])).structuredContent).toMatchObject({ item: { revision: 4, keywords: ['新词'] } });
+    const tool = (await client.listTools()).tools.find(tool => tool.name === name)!;
+    expect(tool.inputSchema.properties?.keywords).toMatchObject({
+      maxItems: 12, description: expect.stringMatching(/12.*80.*omit.*keep.*\[\].*clear/i),
+    });
+  } finally { await clients.close(); }
+});
+
 it('uses the same search results and live project permissions through MCP', async () => {
   const reader = createUser({ username: 'mcp-reader', password: 'isolated-password' }).id;
   setProjectToolAccess({ projectId: 'p', userId: reader, canSession: true, canTerminal: false,
@@ -1851,14 +1880,19 @@ it('writes project and platform knowledge immediately and exposes the source age
     expect.objectContaining({ id: 'table-defaults', preview: memory.content }),
     expect.objectContaining({ id: 'verify-table', preview: item.content }),
   ]));
-  const revised = { ...memory, base_revision: 1, request_id: 'pinned-note-update', content: 'Updated fixture project convention.' };
+  const discovery = await app.inject({ url: base + '/apis', query: { q: '保留记忆关键词', method: 'POST' }, headers: header('dev-one') });
+  expect(discovery.json().endpoints[0].endpoint_id).toBe('POST ' + base + '/knowledge/:scope/revisions');
+  const invalid = await write('project', { ...memory, keywords: Array(14).fill('超限') });
+  expect(invalid.statusCode).toBe(400);
+  expect(invalid.json()).toMatchObject({ fields: ['keywords'], error: expect.stringMatching(/最多 12.*80/) });
+  const revised = { ...memory, keywords: undefined, base_revision: 1, request_id: 'pinned-note-update', content: 'Updated fixture project convention.' };
   expect((await write('project', revised)).json().item.revision).toBe(2);
   const memoryDirectory = join(dirname(config.dbPath), 'knowledge', 'projects', 'p', 'memory');
   expect(await readdir(memoryDirectory)).toEqual(['table-defaults.md']);
   expect(await readFile(join(memoryDirectory, 'table-defaults.md'), 'utf8')).toBe(revised.content + '\n');
   expect((await cards(cardPath + '/project/memory/table-defaults/2')).json()).toMatchObject({
-    is_current: true, after: revised.content + '\n', change: { revision: 2 },
-    marks: { body: expect.arrayContaining([expect.objectContaining({ kind: 'modified' })]) },
+    is_current: true, after: revised.content + '\n', change: { revision: 2 }, keywords: memory.keywords,
+    marks: { keywords: [], body: expect.arrayContaining([expect.objectContaining({ kind: 'modified' })]) },
   });
   const metadataOnly = { ...revised, base_revision: 2, request_id: 'pinned-note-keywords', keywords: ['推送', '怎么推送'] };
   expect((await write('project', metadataOnly)).json().item.revision).toBe(3);

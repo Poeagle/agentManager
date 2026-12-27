@@ -263,9 +263,16 @@ export const memoryDeferFields = {
   reason: knowledgeChangeFields.reason,
   threshold: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
 };
+const keywordCount = 12;
+const keywordLength = 80;
+export const knowledgeKeywordHelp = `Up to ${keywordCount} tags of 1–${keywordLength} characters each after trimming. Omit to keep existing tags (none on creation), pass [] to clear or a list to replace.`;
+export function knowledgeKeywordHint(error: z.ZodError) {
+  return error.issues.some(issue => issue.path.includes('keywords'))
+    ? `。keywords 最多 ${keywordCount} 个关键词，每个去除首尾空白后为 1 至 ${keywordLength} 个字符` : '';
+}
 export const knowledgeWriteFields = {
   title: z.string().trim().min(1).max(120),
   description: z.string().trim().min(1).max(300),
-  keywords: z.array(z.string().trim().min(1).max(80)).max(12),
+  keywords: z.array(z.string().trim().min(1).max(keywordLength)).max(keywordCount).optional(),
   content: z.string().trim().min(1).max(sharedKnowledgeMaxBodyBytes),
 };

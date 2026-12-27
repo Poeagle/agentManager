@@ -14,7 +14,7 @@ import { tabMemoryLimits } from '../services/tab-conversation-memory.js';
 import { isValidSkillName, platformSkillSources } from '../services/platform-skills.js';
 import { MEMORY_BODY_GUIDANCE, SKILL_BODY_GUIDANCE } from '../shared/conversation-context.js';
 import { batchCreation, dispatchIntent, environmentSelection, missingEnvironmentFields, apiLimit, apiMethod, apiName, apiOffset, archiveSelector, discoverySelector, archiveOffset, archiveSearchConflict, archiveSearchFields, collaborationInputs, inputErrorFields, knowledgeChangeFields, knowledgePageSize,
-  knowledgeScope, knowledgeWriteFields, preferenceSignal, searchText, memoryDeferFields, memoryMergeSources, memoryId, platformInvocation, selection, positiveRevision, requiredScheduleFields, runDetailConflict, runListOptions, scheduledTaskFields, scheduledWrite, searchTextOrEmpty, tabId } from './agent-docs-inputs.js';
+  knowledgeScope, knowledgeKeywordHelp, knowledgeKeywordHint, knowledgeWriteFields, preferenceSignal, searchText, memoryDeferFields, memoryMergeSources, memoryId, platformInvocation, selection, positiveRevision, requiredScheduleFields, runDetailConflict, runListOptions, scheduledTaskFields, scheduledWrite, searchTextOrEmpty, tabId } from './agent-docs-inputs.js';
 
 
 // Keep a flat input object per tool for both MCP and channel function calling.
@@ -198,7 +198,7 @@ const metadata = {
   message_id: knowledgeChangeFields.message_id.describe('Optional evidence from this agent’s archived conversation.'),
   title: knowledgeWriteFields.title.optional().describe('Required for add, create and update.'),
   description: knowledgeWriteFields.description.optional().describe('Short summary. Required for add, create and update.'),
-  keywords: knowledgeWriteFields.keywords.optional(),
+  keywords: knowledgeWriteFields.keywords.describe(knowledgeKeywordHelp),
   content: knowledgeWriteFields.content.optional().describe('Full Markdown body for add, create or update.'),
 };
 const memory = z.strictObject({
@@ -208,7 +208,7 @@ const memory = z.strictObject({
   ...metadata,
   revision: positiveRevision.optional().describe('Restore archive or retained edit or pre-merge revision. Read retained revision with history=true.'),
   history: z.boolean().optional().describe('Return current metadata and retained edits and pre-merge revision when available. Requires write permission in this scope.'),
-  keywords: metadata.keywords.describe('Optional entry tags for add, update and merge. For search, pass query.'),
+  keywords: metadata.keywords.describe('For add, update and merge. ' + knowledgeKeywordHelp + ' For search, pass query.'),
   read_match: z.boolean().optional().describe('Search a full memory title in one scope. Return content only for a unique exact match.'),
   preference_signal: preferenceSignal.optional().describe('Private add/update. Title is default. observe adds support/conflict without body. explicit sets/corrects it, support adds evidence, conflict suspends inference, clear unsets. Skip temporary requests.'),
   merge_sources: memoryMergeSources.optional().describe('For merge, provide the other current memory IDs and revisions from the same scope.'),
@@ -571,7 +571,7 @@ function invokeCapability(tool: AgentCapability, raw: unknown) {
   const fields = [...new Set([...missing,...inputErrorFields(parsed.error)])];
   const hint = tool.inputSchema===scheduledTasks && action==='runs' && fields.includes('view')
     ? '。查详情只传 task_id 和 run_id，列表 view 可选 summary 或 full' : '';
-  return invalid('平台工具参数缺失或无效：'+fields.join(', ')+hint,fields);
+  return invalid('平台工具参数缺失或无效：'+fields.join(', ')+hint+knowledgeKeywordHint(parsed.error),fields);
 }
 
 // An internal hint, scoped to this one validated list call, including in a batch.

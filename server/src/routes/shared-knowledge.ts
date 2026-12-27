@@ -17,7 +17,7 @@ import { canReceivePersonalKnowledge, personalKnowledgeRecipients, personalKnowl
 import { recordKnowledgeRead, withKnowledgeReadCounts } from '../services/knowledge-usage.js';
 import { sendSkillPackageResult } from './skills.js';
 
-import { knowledgeChangeFields, knowledgeKind as kind, knowledgePageSize, knowledgeScope, knowledgeWriteFields, preferenceSignal, memoryDeferFields, memoryMergeSources,
+import { knowledgeChangeFields, knowledgeKind as kind, knowledgePageSize, knowledgeScope, knowledgeKeywordHint, knowledgeWriteFields as writeFields, preferenceSignal, memoryDeferFields, memoryMergeSources,
   inputErrorFields, positiveDecimal, positiveRevision as revision, searchText, searchTextOrEmpty, tabId as safeId } from './agent-docs-inputs.js';
 
 const draftId = z.string().regex(/^[a-f0-9]{32}$/);
@@ -37,7 +37,6 @@ const changeParams = itemParams.extend({ tabId: safeId, scope: selector.scope, r
 const abilityQuery = z.object({ read_match: z.literal('1').optional(), scope: knowledgeScope.optional(), project_id: safeId.optional(), ...browse, offset: listOffset,
   q: searchTextOrEmpty.optional(), limit: browse.limit.default(5) }).strict();
 const changeBase = { ...knowledgeChangeFields, kind };
-const writeFields = { ...knowledgeWriteFields, keywords: knowledgeWriteFields.keywords.default([]) };
 const change = z.discriminatedUnion('operation', [
   z.object({ ...changeBase, operation: z.literal('write'), ...writeFields, preference_signal: preferenceSignal.optional() }).strict(),
   z.object({ ...changeBase, operation: z.literal('archive') }).strict(),
@@ -65,7 +64,7 @@ const changeAccess = z.strictObject({ user_id: safeId, allowed: z.boolean() });
 async function respond<T>(reply: FastifyReply, task: () => Promise<T>) {
   reply.header('Cache-Control', 'private, no-store');
   try { return await task(); } catch (error) {
-    if (error instanceof z.ZodError) return reply.code(400).send({ error: '共享知识请求参数无效', fields: inputErrorFields(error) });
+    if (error instanceof z.ZodError) return reply.code(400).send({ error: '共享知识请求参数无效' + knowledgeKeywordHint(error), fields: inputErrorFields(error) });
     if (error instanceof KnowledgeError) return reply.code(error.statusCode).send({ error: error.message });
     throw error;
   }

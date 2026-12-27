@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.1.0');
+    expect(contract.version).toBe('7.1.1');
     expect(contract.endpoints.find(e=>e.path==='/api/scheduled-tasks/:id/logs/:runId'))
       .toMatchObject({resource:'scheduled_task',operations:['logs'],request:{after:{type:'integer'},stage:{type:'integer'}}});
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/invoke')?.request?.select?.description)
@@ -89,7 +89,10 @@ describe('Agent API contract', () => {
     expect(contract.endpoints.find(endpoint => endpoint.method === 'GET' && endpoint.path === '/api/agent-docs/feedback'))
       .toMatchObject({ request: { time_field: { default: 'created_at', type: expect.stringContaining('updated_at') } } });
     expect(contract.endpoints.find(e => e.path === '/api/agent-docs/knowledge/:scope/revisions')).toMatchObject({
-      keywords: expect.arrayContaining(['纠正长期偏好']), request: { preference_signal: { required:false } },
+      keywords: expect.arrayContaining(['纠正长期偏好']), request: {
+        preference_signal: { required:false },
+        keywords: { required:false, description: expect.stringMatching(/12.*80.*Omit.*keep.*\[\].*clear/) },
+      },
     });
     expect(contract.endpoints.find(endpoint => endpoint.path === '/api/agent-docs/knowledge/:scope/revisions')?.request?.revision.description)
       .toContain('pre-merge');
