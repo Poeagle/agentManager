@@ -11,18 +11,37 @@ const collectionInterval = 60_000;
 let controller: AbortController | undefined;
 let stopCollections: (() => Promise<void>) | undefined;
 
-function scheduleCollection(signal: AbortSignal, collect: () => Promise<void | boolean>, interval = maintenanceInterval, firstDelay = 1_000) {
+function scheduleCollection(signal: AbortSignal, collect: () => Promise<void | boolean>, minuteOffsetMs?: 0 | 1_000) {
+  // Recompute from wall time after each batch. An overrun skips occupied
+  // slots without overlapping jobs or shifting future minute boundaries.
+  let due = 0;
+  const delay = (started?: number, more = false) => {
+    const now = Date.now();
+    if (minuteOffsetMs !== undefined) {
+      due = now - now % collectionInterval + minuteOffsetMs;
+      if (due < now || (due === now && started !== undefined)) due += collectionInterval;
+      return due - now;
+    }
+    if (started === undefined || more) return 1_000;
+    return Math.max(1_000, maintenanceInterval - (now - started));
+  };
   let active: Promise<void> | undefined;
   const tick = () => {
     const started = Date.now();
+    // Node timers can fire slightly early. Do not scan the previous
+    // minute twice or take a quota reading before the boundary.
+    if (started < due) {
+      timer = setTimeout(tick, due - started).unref();
+      return;
+    }
     let more = false;
     active = collect().then(result => { more = result === true; }).catch(() => {
       // Retry on the next cycle without overlapping the current one.
     }).finally(() => {
-      if (!signal.aborted) timer = setTimeout(tick, more ? 1_000 : Math.max(1_000, interval - (Date.now() - started))).unref();
+      if (!signal.aborted) timer = setTimeout(tick, delay(started, more)).unref();
     });
   };
-  let timer = setTimeout(tick, firstDelay).unref();
+  let timer = setTimeout(tick, delay()).unref();
   return async () => {
     clearTimeout(timer);
     await active;
@@ -65,20 +84,20 @@ export function startAccountUsage(afterCollection?: (signal: AbortSignal) => Pro
     };
     await Promise.all([consume(), consume()]);
     if (changed && !signal.aborted) notifyAccountStatus();
-  }, collectionInterval);
+  }, 0);
   const stopCatalog = scheduleCollection(signal, () => refreshCodexLaunchCatalogs(signal));
   // Finish a bounded inventory pass between collection ticks. Waiting a full
   // interval per page leaves unopened children hours behind on large histories.
   const stopInventory = inventory && scheduleCollection(signal, async () =>
     Object.values(await inventory(signal)).some(sweep => sweep.limited));
   let nextMaintenance = 0;
-  // Leave four seconds for the independent quota query before opening
-  // the scan boundary. Slow quota reads do not block the usage worker.
+  // Start scanning at :01, independently of the :00 quota batch. Late
+  // samples are reconciled once a scan covers their actual timestamp.
   const beginScans = () => scheduleCollection(signal, async () => {
     const environments = allCodexEnvironments();
-    const started = Date.now();
-    const maintenanceDue = started >= nextMaintenance;
-    if (maintenanceDue) nextMaintenance = started + maintenanceInterval;
+    const minute = Math.floor(Date.now() / collectionInterval) * collectionInterval;
+    const maintenanceDue = minute >= nextMaintenance;
+    if (maintenanceDue) nextMaintenance = minute + maintenanceInterval;
     for (const { id, enabled } of environments) {
       if (signal.aborted) return;
       if (!enabled) {
@@ -104,7 +123,7 @@ export function startAccountUsage(afterCollection?: (signal: AbortSignal) => Pro
         }
       }
     }
-  }, collectionInterval, 5_000);
+  }, 1_000);
   let stopUsage: (()=>Promise<void>)|undefined;
   const ready=restoreBeforeScanning(signal).then(restored=>{
     if(!restored||signal.aborted)return false;
