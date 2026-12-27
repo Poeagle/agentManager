@@ -1,8 +1,16 @@
+import {createRequire} from 'node:module';
 import {tokenFields} from '../../conversation-usage.js';
-import {statSync,mkdirSync,readFileSync,writeFileSync,renameSync,openSync,fsyncSync,closeSync,existsSync,unlinkSync,readdirSync} from 'node:fs';
+import {copyFileSync,constants,statSync,mkdirSync,readFileSync,writeFileSync,renameSync,openSync,fsyncSync,closeSync,existsSync,unlinkSync,readdirSync} from 'node:fs';
 import {join,dirname} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {config} from '../../../config.js';
+
+type Codec={encodeRows:(json:string)=>string;decodeRows:(csv:string)=>string};
+const codec=(()=>{
+ try{return createRequire(import.meta.url)('../../../../node_modules/usage-native.node') as Codec;}
+ catch{return undefined;}
+})();
+export const usageCodec=codec?'rust':'js';
 
 // Increment when persisted interpretation of native usage records changes.
 export const USAGE_RULE_VERSION=8;
@@ -10,10 +18,15 @@ export const USAGE_RULE_VERSION=8;
 /** All fields are JSON encoded before CSV quoting: embedded newlines remain
  * physical single lines, so incomplete writes can never become valid rows. */
 export function encodeCsv(columns:string[],rows:unknown[][]){
+ if(codec&&rows.length>=32&&rows.every(row=>row.length))return columns.join(',')+'\n'+codec.encodeRows(JSON.stringify(rows));
  const cell=(v:unknown)=>'"'+JSON.stringify(v??null).replaceAll('"','""')+'"';
  return columns.join(',')+'\n'+rows.map(row=>row.map(cell).join(',')+'\n').join('');
 }
 export function decodeCsv(text:string):unknown[][]{
+ if(codec&&text.length>=4096){
+  if(!text.endsWith('\n'))throw Error('Incomplete CSV');
+  return JSON.parse(codec.decodeRows(text));
+ }
  const lines=text.split('\n');if(lines.pop()!=='')throw Error('Incomplete CSV');lines.shift();
  return lines.map(line=>{const fields:string[]=[];let value='',quoted=false;
   for(let i=0;i<line.length;i++){const c=line[i];if(c==='"'){if(quoted&&line[i+1]==='"'){value+='"';i++;}else quoted=!quoted;}else if(c===','&&!quoted){fields.push(value);value='';}else value+=c;}
@@ -86,7 +99,7 @@ function minuteProjection(data:unknown[][],manifest:Manifest,date:string){
  const watermark=date===manifest.day?manifest.liveFrom:undefined;
  for(const row of data){
   const [minute,id,,,day,cwd,model,tier,provider,hour,at]=row;
-  if(minute==='summary'||day==null||fallback.has(JSON.stringify([cwd,model,tier])))continue;
+  if(minute==='summary'||day==null||fallback.size&&fallback.has(JSON.stringify([cwd,model,tier])))continue;
   if(watermark!=null&&Date.parse(String(at))>=watermark)continue;
   const metadata=JSON.parse(String(row[11+tokenFields.length]));
   if(metadata._timezone&&metadata._timezone!==manifest.timezone)continue;
@@ -116,7 +129,7 @@ export function readMinuteRows(account:string,date:string,manifest:Manifest,over
  if(overlay&&date===manifest.day&&manifest.liveFrom!=null&&manifest.checkpoint){
   const live=overlay(account,date,manifest.timezone,manifest.liveFrom);
   const legacy=new Set(rows.filter(row=>row.length<12).map(row=>JSON.stringify(row.slice(2,5))));
-  for(const row of live)if(!legacy.has(JSON.stringify(row.slice(2,5))))rows.push(row);
+  for(const row of live)if(!legacy.size||!legacy.has(JSON.stringify(row.slice(2,5))))rows.push(row);
  }
  if(currentProjection!==undefined&&date===manifest.day&&rows.length<=25000)
   currentProjection={digest:manifest.digest,date,overlay,rows};
@@ -164,6 +177,7 @@ function projectRows(rows:unknown[][],current:boolean){
 
 export type ArchiveParts={
  tracked?:boolean;state:string;dates:Set<string>;dirty:Set<string>;readings:Map<string,unknown[][]>;
+ appended?:(date:string,file:string)=>unknown[][]|undefined;
  receipts:(date:string)=>unknown[][];
 };
 type DailyExport={
@@ -178,6 +192,26 @@ function fallbackRows(rows:unknown[][]){
  const legacy=new Set(rows.filter(row=>!row[1]).map(key));
  return legacy.size?rows.filter(row=>legacy.has(key(row))):[];
 }
+// Never append in place. Clone the committed prefix where the filesystem
+// supports it, then verify the actual staged bytes before switching generations.
+function appendReceipts(root:string,date:string,base:string,rows:unknown[][]){
+ const temp=join(root,randomUUID()+'.tmp');
+ try{
+  copyFileSync(join(root,base),temp,constants.COPYFILE_EXCL|constants.COPYFILE_FICLONE);
+  const prefix=readFileSync(temp);
+  const digest=createHash('sha256').update(prefix);
+  if(!base.endsWith(digest.copy().digest('hex')+'.csv'))throw Error('Usage CSV checksum mismatch');
+  const suffix=encodeCsv(receiptColumns,rows).slice(receiptColumns.join(',').length+1);
+  const name='usage-'+date+'-'+digest.update(suffix).digest('hex')+'.csv';
+  const fd=openSync(temp,'a');
+  try{writeFileSync(fd,suffix);fsyncSync(fd);}finally{closeSync(fd);}
+  renameSync(temp,join(root,name));
+  const directory=openSync(root,'r');
+  try{fsyncSync(directory);}finally{closeSync(directory);}
+  return name;
+ }finally{if(existsSync(temp))unlinkSync(temp);}
+}
+
 export function publishUsageCsv(account:string,snapshot:UsageCsvSnapshot,projection?:string,increment?:DailyExport){
  const root=usageCsvDirectory(account);
  mkdirSync(root,{recursive:true,mode:0o700});
@@ -214,7 +248,9 @@ export function publishUsageCsv(account:string,snapshot:UsageCsvSnapshot,project
   // With tracking enabled, quota-only ticks do not change a detailed
   // receipt partition. Legacy summary rows must still be compared.
   const unchanged=prior?.detailed&&detail.length===0&&increment?.from&&archive?.tracked&&!archive.dirty.has(date);
-  const file=keep||unchanged?prior.usage:save('usage',date,archive?
+  const delta=prior?.detailed&&date===day&&old?.day===day&&increment?.from===day&&!detail.length
+   ?archive?.appended?.(date,prior.usage):undefined;
+  const file=keep||unchanged?prior.usage:delta?appendReceipts(root,date,prior!.usage,delta):save('usage',date,archive?
     encodeCsv(receiptColumns,[...archive.receipts(date),...detail.map(row=>['summary',row,...Array(receiptColumns.length-2).fill(null)])]):
     encodeCsv(columns,detail));
   const detailed=keep?prior.detailed:archive?detail.length===0:detail.every(row=>row.length===columns.length);
@@ -252,13 +288,19 @@ export function publishUsageCsv(account:string,snapshot:UsageCsvSnapshot,project
  }
 }
 
-function readDaily(manifest:Manifest,days?:ReadonlySet<string>,overlay?:Overlay):UsageCsvSnapshot{
+function readDaily(manifest:Manifest,days?:ReadonlySet<string>,overlay?:Overlay,hourly=false):UsageCsvSnapshot{
  const {day,timezone,checkpoint,source,account}=manifest;
  const result:UsageCsvSnapshot={meter:manifest.meter,day,timezone,checkpoint,source,current:[],history:[],quota:[],observed:[]};
  const root=usageCsvDirectory(account);
  for(const [date,pair] of Object.entries(manifest.dates)){
   if(!days||days.has(date)){
-   const rows=projectRows(readMinuteRows(account,date,manifest,overlay),date===day);
+   const raw=readMinuteRows(account,date,manifest,overlay);
+   // Only the internal subscription report consumes these counters. Pricing
+   // bands, resets and attribution continue to read the original receipts.
+   const fold=hourly&&date===day&&manifest.version===3&&pair.detailed&&
+    raw.every(r=>typeof r[9]==='string'&&r[9].startsWith(day+'T')&&
+     typeof r[10]==='string'&&Date.parse(r[10])>=Date.parse(r[9])&&Date.parse(r[10])<Date.parse(r[9])+3600000);
+   const rows=projectRows(raw,date===day&&!fold);
    for(const row of rows)(date===day?result.current:result.history).push(row);
   }
   const quota=days&&date!==day&&stamp(join(root,pair.quota))===pair.quotaStamp?pair.observed:readPart(root,pair.quota);
@@ -279,9 +321,9 @@ function verifiedFiles(account:string,previous=false){
  return {contents,manifest};
 }
 
-export function readUsageCsv(account:string,previous=false,days?:ReadonlySet<string>,overlay?:Overlay):UsageCsvSnapshot|null{
+export function readUsageCsv(account:string,previous=false,days?:ReadonlySet<string>,overlay?:Overlay,hourly=false):UsageCsvSnapshot|null{
  const daily=dailyManifest(account,previous);
- if(daily)return readDaily(daily,days,overlay);
+ if(daily)return readDaily(daily,days,overlay,hourly);
  const generation=verifiedFiles(account,previous);
  if(!generation)return null;
  const {contents,manifest}=generation;
@@ -290,7 +332,11 @@ export function readUsageCsv(account:string,previous=false,days?:ReadonlySet<str
  function selected(text:string){
   if(!days)return decodeCsv(text);
   if(!days.size)return [];
-  const lines=text.split('\n');
+  if(codec&&text.length>=4096){
+  if(!text.endsWith('\n'))throw Error('Incomplete CSV');
+  return JSON.parse(codec.decodeRows(text));
+ }
+ const lines=text.split('\n');
   return decodeCsv(lines.filter((line,i)=>!i||!line||days.has(line.slice(3,13))).join('\n'));
  }
  return {day:manifest.day,timezone:manifest.timezone,checkpoint:manifest.checkpoint??null,source:manifest.source??null,current:selected(contents.current),history:selected(contents.history),quota:decodeCsv(contents.quota),observed:decodeCsv(contents.observed)};

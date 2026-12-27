@@ -34,7 +34,7 @@ export const USAGE_EVENT_LIMIT=500000;
 /** Run inside the selected account. Aggregate complete files before transport;
  * message bodies, tool output, credentials and byte cursors never leave it. */
 export const USAGE_SCAN = String.raw`
-import os,sys,json,pathlib,hashlib,re,datetime,math,base64
+import os,sys,json,pathlib,hashlib,re,datetime,math,base64,stat
 from zoneinfo import ZoneInfo
 o=json.load(sys.stdin)
 if 'compressed' in o:
@@ -82,8 +82,8 @@ for root in roots:
    inventory+=1
    if inventory>20000:raise RuntimeError('history inventory exceeds limit')
    p=pathlib.Path(directory,name)
-   if p.is_symlink():issue('symlink');continue
-   st=p.stat()
+   st=p.lstat()
+   if stat.S_ISLNK(st.st_mode):issue('symlink');continue
    history_files+=1;history_bytes+=st.st_size
    match=re.search(r'([0-9a-fA-F-]{36})\.jsonl$',name)
    if match:index.setdefault(match[1],[]).append((p,st.st_size))

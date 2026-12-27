@@ -53,13 +53,25 @@ export function archiveParts(db:Database.Database,account:string,timezone:string
  const table=active?'codex_usage_live':'codex_usage_records';
  const select=db.prepare(`SELECT ${fields} FROM ${table} WHERE account=? AND day=?
     UNION ALL SELECT ${fields} FROM ${table} WHERE account=? AND day IS NULL AND seen_day=?`).raw();
- return {tracked:active,dates,dirty,readings,state:encodeCsv(['relation','fields'],state),receipts(date){
+ function receipt(row:unknown[]){
+  const time=Date.parse(String(row[9]));
+  const minute=Number.isFinite(time)?new Date(Math.floor(time/60000)*60000).toISOString():null;
+  return [minute,...row.map(pack)];
+ }
+ return {tracked:active,dates,dirty,readings,state:encodeCsv(['relation','fields'],state),
+ appended(date,file){
+  if(!active||date!==from||dirty.size!==1||!dirty.has(date)||
+     !db.prepare('SELECT 1 FROM account_ram.receipt_base WHERE account=? AND day=? AND file=?').get(account,date,file))return;
+  const rows=db.prepare(`SELECT ${fields} FROM codex_usage_live WHERE account=? AND event_id IN
+    (SELECT event_id FROM account_ram.receipt_delta WHERE account=?) AND coalesce(day,seen_day)=?`)
+    .raw().all(account,account,date) as unknown[][];
+  if(rows.length)return rows.map(receipt);
+ },
+ receipts(date){
   const file=partition?.get(account,date) as string|undefined;
   const rows:unknown[][]=file?readPart(usageCsvDirectory(account),file).filter(row=>row[0]!=='summary'):[];
   for(const row of select.iterate(account,date,account,date) as Iterable<unknown[]>){
-   const time=Date.parse(String(row[9]));
-   const minute=Number.isFinite(time)?new Date(Math.floor(time/60000)*60000).toISOString():null;
-   rows.push([minute,...row.map(pack)]);
+   rows.push(receipt(row));
   }
   return rows;
  }};

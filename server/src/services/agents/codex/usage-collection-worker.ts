@@ -1,3 +1,5 @@
+import {stopResidentScans} from './usage-scan-process.js';
+import {usageCodec} from './usage-csv.js';
 import {flushUsageArchive} from './usage-archive.js';
 import { parentPort, workerData } from 'node:worker_threads';
 import {refreshStoredPricing} from '../model-pricing.js';
@@ -10,6 +12,7 @@ import type { UsageJob, UsageJobResult } from './usage-collection-jobs.js';
 const port = parentPort!;
 openWorkerDatabase(workerData.path, false);
 
+port.once('close',()=>void stopResidentScans());
 let stopping = false;
 
 async function run(job: UsageJob) {
@@ -24,7 +27,7 @@ async function run(job: UsageJob) {
   }
   switch (job.kind) {
     case 'collect':
-      await collectAccountUsage(job.account, job.options ?? {deferExport:true});
+      await collectAccountUsage(job.account, job.options ?? {deferExport:true,resident:true});
       break;
     case 'publish':
       await refreshUsageRules(job.account,true);
@@ -46,14 +49,20 @@ port.on('message', (job: UsageJob | { kind: 'stop' }) => {
     stopping = true;
     void (async () => {
       await stopUsageScans();
+      await stopResidentScans();
       await current;
       closeDb();
       port.close();
     })();
     return;
   }
+  const started=performance.now();
   current = run(job).then(
-    () => port.postMessage({ ok: true } satisfies UsageJobResult),
+    () => {
+      if(job.kind==='publish'||job.kind==='collect'&&!job.options)
+        console.info('Usage job timing (ms)',job.kind,usageCodec,Math.round(performance.now()-started));
+      port.postMessage({ ok: true } satisfies UsageJobResult);
+    },
     (error: unknown) => {
       const statusCode = (error as { statusCode?: number } | null)?.statusCode;
       const message = (statusCode === 409 || (job.kind === 'collect' && job.options?.nativeId)) && error instanceof Error

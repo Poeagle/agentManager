@@ -46,7 +46,7 @@ const hourlyPending=new Map<string,Promise<void>>();
 const controllers=new Map<string,AbortController>();
 const databaseStorage=()=>({kind:'database' as const,path:config.dbPath});
 const csvStorage=(id:string)=>({kind:'csv' as const,path:usageCsvDirectory(id)});
-function safeUsageCsv(id:string,days?:ReadonlySet<string>){try{return readUsageCsv(id,false,days,liveMinuteRows);}catch{try{return readUsageCsv(id,true);}catch{return null;}}}
+function safeUsageCsv(id:string,days?:ReadonlySet<string>){try{return readUsageCsv(id,false,days,liveMinuteRows,days!==undefined);}catch{try{return readUsageCsv(id,true);}catch{return null;}}}
 function pendingUsageProjection(id:string):UsageCsvSnapshot|null|undefined {
  const pending=usageCsvPending(id);
  if(!pending)return undefined;
@@ -171,7 +171,7 @@ function matchesLegacyProviderSource(id:string,stored:string,identity:string):bo
  } catch {return false;}
 }
 
-export async function collectAccountUsage(id:string,options:{rebuild?:boolean;preserveExisting?:boolean;nativeId?:string;deferExport?:boolean}={}):Promise<void>{
+export async function collectAccountUsage(id:string,options:{rebuild?:boolean;preserveExisting?:boolean;nativeId?:string;deferExport?:boolean;resident?:boolean}={}):Promise<void>{
  if(!options.rebuild&&!options.nativeId&&pending.has(id))return pending.get(id)!;
  while(pending.has(id))await pending.get(id)!.catch(()=>{});
  if(options.rebuild&&hourlyPending.has(id)){controllers.get('hourly:'+id)?.abort();await hourlyPending.get(id);}
@@ -241,7 +241,7 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
     rebin,baseline_at:baseline,checkpoint_version:USAGE_RULE_VERSION,
     origins:rotating?{}:usageOrigins(id),includeEvents:true,rebuildEvents:repairProjection,
     native_id:options.nativeId,checkpoints,reconcile:!!options.preserveExisting,save_checkpoints:!options.nativeId};
-   const commandOptions={timeoutMs:mode!=='daily'?300000:120000,maxOutputBytes:256*1024*1024,signal:controller.signal};
+   const commandOptions={resident:options.resident&&incremental&&mode==='daily'?id:undefined,timeoutMs:mode!=='daily'?300000:120000,maxOutputBytes:256*1024*1024,signal:controller.signal};
    const scanStartedAt=new Date().toISOString();
    const started=performance.now();let sent=0,received=0;
    const scan=async (parameters:Record<string,unknown>)=>{

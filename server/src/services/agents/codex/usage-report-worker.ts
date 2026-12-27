@@ -7,7 +7,7 @@ import { buildRankingIndex } from './account-cycle.js';
 import { getCodexEnvironment } from './environments.js';
 import { cachedEngineBalance } from './engine-balance.js';
 import { reportTransfer, reportRules, rankingDay, type ReportResult, expandReport, packReport, reportSnapshotRowLimit, usageReportTarget, type ReportTarget } from './usage-reports.js';
-import { openUsageReportCache, restoreContext } from './usage-report-cache.js';
+import { serializeReport, openUsageReportCache, restoreContext } from './usage-report-cache.js';
 
 const { path, targets } = workerData as { path:string; targets:ReportTarget[] };
 const port = parentPort!;
@@ -63,8 +63,7 @@ function build(targets:ReportTarget[]) {
         parentPort!.postMessage({ key: target.key });
         continue;
       }
-      const body = JSON.stringify(report);
-      const bytes = Buffer.byteLength(body);
+      const {body,bytes}=serializeReport(report);
       port.postMessage(reportTransfer({ ...report, bytes },prior?.generatedAt===target.previousGeneration?prior:undefined));
       if(expanded && bytes+retainedBytes <= warmLimit){
         const size=bytes+Object.values(report.packed??{}).reduce((sum,part)=>sum+(part?.rawBytes??0),0);
@@ -74,9 +73,9 @@ function build(targets:ReportTarget[]) {
           retainedBytes+=size;
         }
       }
-      try { if(!target.group)cache?.write(report, body, bytes); } catch { /* Keep serving the in-memory report. */ }
+      try { if(!target.group)cache?.write(report, body, Buffer.byteLength(body)); } catch { /* Keep serving the in-memory report. */ }
       const finished=performance.now();
-      if(finished-started>=500)console.info('Usage report timings (ms)',JSON.stringify({
+      if(finished-started>=100)console.info('Usage report timings (ms)',JSON.stringify({
         restore:Math.round(restored-started),usage:Math.round(usage-restored),pack:Math.round(packed-usage),
         ranking:Math.round(ranked-packed),publish:Math.round(finished-ranked),total:Math.round(finished-started),
         days:report.periods?.day?.length,reused:!!previous?.revisions,warm:!!prior,

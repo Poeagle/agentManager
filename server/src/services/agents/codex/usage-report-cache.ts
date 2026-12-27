@@ -1,3 +1,4 @@
+import {deflateRawSync,inflateRawSync} from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, readdirSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -6,9 +7,36 @@ import type { ReportResult, ReportTarget } from './usage-reports.js';
 
 export const usageReportCacheLimit = 128 * 1024 * 1024;
 type Report = Omit<ReportResult, 'bytes'>;
-const format = `octoally-usage-report-12:${USAGE_RULE_VERSION}\n`;
+// Read v12 until the upgraded writer replaces the last pre-upgrade snapshot.
+const legacyFormat = `octoally-usage-report-12:${USAGE_RULE_VERSION}\n`;
+const format = `octoally-usage-report-13:${USAGE_RULE_VERSION}\n`;
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 const filename = (key: string) => `${digest(key)}.report`;
+
+// Each ranking tree is immutable. Reuse only the encoded bytes of the
+// identical object. A snapshot remains self-contained across restarts.
+const encoded=new WeakMap<object,{block:string;extra:number}>();
+export function serializeReport(report:Report){
+  let extra=0;
+  const hierarchy=report.hierarchy;
+  if(!hierarchy){
+    const body=JSON.stringify(report);
+    return {body,bytes:Buffer.byteLength(body)};
+  }
+  const dates=Object.fromEntries(Object.entries(hierarchy.dates).map(([date,item])=>{
+    let cached=encoded.get(item.orders);
+    if(!cached){
+      const raw=JSON.stringify(item.orders);
+      const block=deflateRawSync(raw,{level:1}).toString('base64');
+      cached={block,extra:Buffer.byteLength(raw)-block.length-2};
+      encoded.set(item.orders,cached);
+    }
+    extra+=cached.extra;
+    return [date,{...item,orders:cached.block}];
+  }));
+  const body=JSON.stringify({...report,hierarchy:{...hierarchy,dates}});
+  return {body,bytes:Buffer.byteLength(body)+extra};
+}
 
 export type ReportRules={zone:string;inputs:unknown[]};
 export function restoreContext(account:string,rules:ReportRules,previous=false){
@@ -52,14 +80,28 @@ export function openUsageReportCache(database: string, targets: ReportTarget[]) 
       if (!size || size > usageReportCacheLimit) return;
       try {
         const text = readFileSync(join(root, file), 'utf8');
-        if (!text.startsWith(format)) return;
+        const legacy=text.startsWith(legacyFormat);
+        if (!legacy&&!text.startsWith(format)) return;
         const separator = format.length + 64;
         const body = text.slice(separator + 1);
         if (text[separator] !== '\n' || digest(body) !== text.slice(format.length, separator)) return;
         const report = JSON.parse(body) as Report;
         if (report.key !== key || !Array.isArray(report.day?.rows) || !Array.isArray(report.hour?.rows)
           || !Number.isFinite(Date.parse(report.generatedAt))) return;
-        return {...report, bytes: Buffer.byteLength(body)};
+        let bytes=Buffer.byteLength(body);
+        if(legacy)return {...report,bytes};
+        for(const item of Object.values(report.hierarchy?.dates??{})){
+          const block:unknown=item.orders;
+          if(typeof block!=='string')return;
+          const limit=usageReportCacheLimit-bytes+block.length+2;
+          if(limit<=0)return;
+          const raw=inflateRawSync(Buffer.from(block,'base64'),{maxOutputLength:limit});
+          const extra=raw.length-block.length-2;
+          item.orders=JSON.parse(raw.toString());
+          encoded.set(item.orders,{block,extra});
+          bytes+=extra;
+        }
+        return {...report,bytes};
       } catch { return undefined; }
     },
     write(report: Report, body: string, bytes: number): void {
