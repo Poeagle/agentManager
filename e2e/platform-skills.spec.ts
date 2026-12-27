@@ -615,7 +615,13 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex', phone
     };
     await page.goto('/');
     await open();
-    await write('memory', 'phone-directory', '手机项目列表显示约定', '空项目显示数量 0。');
+    const longMemory = [
+      '空项目显示数量 0。',
+      ...Array.from({ length: 24 }, (_, i) =>
+        `检查第 ${i + 1} 个项目。确认项目名、数量和加号在同一行，展开后可以查看项目里的全部会话。`),
+      '列表检查完成。',
+    ].join('\n\n');
+    await write('memory', 'phone-directory', '手机项目列表显示约定', longMemory);
     await write('skill', 'phone-check', '手机项目列表验收', '检查项目行对齐和左滑删除。');
     const feed = page.locator('.session-chat-scroll:visible');
     const entries = [
@@ -648,6 +654,9 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex', phone
       await page.screenshot({ path: test.info().outputPath('phone-cards-' + width + '.png') });
     }
     expect(detailRequests).toBe(0);
+    const device = await page.context().newCDPSession(page);
+    const insets = { top: 59, bottom: 34 };
+    await device.send('Emulation.setSafeAreaInsetsOverride', { insets });
     for (const [name, body] of entries) {
       const card = feed.getByRole('button', { name, exact: true });
       const y = (await card.boundingBox())!.y;
@@ -655,15 +664,30 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex', phone
       const dialog = page.getByRole('dialog');
       const text = dialog.getByText(body, { exact: true });
       await expect(text).toBeVisible();
+      const bounds = (await dialog.boundingBox())!;
+      if (name.includes('记忆')) {
+        await page.screenshot({ path: test.info().outputPath('phone-memory.png') });
+        const title = dialog.getByRole('heading', { name: '手机项目列表显示约定' });
+        const top = (await title.boundingBox())!.y;
+        const last = dialog.getByText('列表检查完成。', { exact: true });
+        await expect(last).not.toBeInViewport();
+        await last.scrollIntoViewIfNeeded();
+        await expect(last).toBeInViewport({ ratio: 1 });
+        expect((await title.boundingBox())!.y).toBeCloseTo(top, 0);
+        await expect(dialog.getByRole('button', { name: '关闭手机项目列表显示约定' })).toBeInViewport();
+      }
+      expect(bounds.y).toBeGreaterThanOrEqual(insets.top + 12);
+      expect(bounds.y + bounds.height).toBeLessThanOrEqual(page.viewportSize()!.height - insets.bottom - 12);
       if (name.includes('Skill')) {
         await dialog.getByRole('button', { name: '查看源码' }).tap();
         await dialog.getByRole('button', { name: '返回预览' }).tap();
         await expect(text).toBeVisible();
       }
-      await text.tap();
+      await (name.includes('记忆') ? dialog.getByText('列表检查完成。') : text).tap();
       await expect(dialog).toBeHidden({ timeout: 2000 });
       expect((await card.boundingBox())!.y).toBeCloseTo(y, 0);
     }
+    await device.detach();
     return;
   }
   const queried = page.waitForResponse(response => new URL(response.url()).pathname === changePath);

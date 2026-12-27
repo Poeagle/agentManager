@@ -370,6 +370,15 @@ select:hover {
   }
 }
 
+.dialog-backdrop.phone-card-preview {
+  inset: var(--phone-top, 0px) 0 auto;
+  height: var(--phone-height, 100dvh);
+  padding-top: max(8dvh, calc(env(safe-area-inset-top) + 16px));
+  padding-bottom: max(8dvh, calc(var(--phone-bottom-inset, env(safe-area-inset-bottom)) + 16px));
+  padding-left: calc(env(safe-area-inset-left) + 16px);
+  padding-right: calc(env(safe-area-inset-right) + 16px);
+}
+
 .manager-overlay, .dialog-backdrop { background: rgb(0 0 0 / 38%); }
 @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
   .manager-overlay, .dialog-backdrop {
