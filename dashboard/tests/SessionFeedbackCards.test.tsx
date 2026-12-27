@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import * as phoneWorkspace from '../src/lib/phone-workspace';
 import { SessionFeedbackCards } from '../src/components/SessionFeedbackCards';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -54,4 +55,35 @@ it('keeps the body first and moves only the generated metadata below the evidenc
   }
   fireEvent.click(within(header).getByRole('button', { name: '关闭外层滚动条反复出现' }));
   expect(dialog).not.toBeInTheDocument();
+});
+
+it('returns from enlarged code to feedback and then to the phone conversation one tap at a time', async () => {
+  const phone = vi.spyOn(phoneWorkspace, 'useTouchPhone').mockReturnValue(true);
+  vi.stubGlobal('fetch', async () => Response.json({ content: '检查结果\n\n```ts\nconst count = 0;\n```' }));
+  const client = new QueryClient();
+  const view = render(<QueryClientProvider client={client}><SessionFeedbackCards tabId="tab" nativeId="native" records={[
+    { id: 'code-feedback', title: '检查记录', created_at: '2026-12-10T01:30:00Z', revision: 'one' },
+  ]} /></QueryClientProvider>);
+  const tap = (target: HTMLElement) => {
+    fireEvent(target, Object.assign(new MouseEvent('pointerdown', { bubbles: true }), { pointerType: 'touch', isPrimary: true }));
+    fireEvent.click(target);
+  };
+  try {
+    tap(screen.getByRole('button', { name: /反馈.*检查记录/ }));
+    const feedback = screen.getByRole('dialog', { name: '检查记录' });
+    const body = await within(feedback).findByText('检查结果');
+    tap(within(feedback).getByRole('button', { name: '放大代码' }));
+    const code = screen.getByRole('dialog', { name: /代码预览/ });
+    tap(within(code).getByLabelText('代码内容'));
+    expect(code).not.toBeInTheDocument();
+    expect(feedback).toBeVisible();
+    fireEvent.click(body);
+    expect(feedback).toBeVisible();
+    tap(body);
+    expect(feedback).not.toBeInTheDocument();
+  } finally {
+    view.unmount();
+    client.clear();
+    phone.mockRestore();
+  }
 });

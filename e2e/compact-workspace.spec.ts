@@ -1241,7 +1241,8 @@ test.describe('mobile workspace', () => {
       expect(await myRanking.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
     }
     await myRanking.screenshot({path:info.outputPath('my-projects.png')});
-    await myRanking.getByRole('button',{name:/关闭/}).tap();
+    await myRanking.getByRole('rowheader').first().tap();
+    await expect(myRanking).toBeHidden();
     await notices.tap();
     const alerts = page.getByRole('dialog',{name:'消息通知'});
     await expect(alerts.getByRole('listitem')).toHaveCount(3);

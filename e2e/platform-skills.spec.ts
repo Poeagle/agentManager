@@ -632,7 +632,7 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex', phone
       for (const [name] of entries) {
         const button = feed.getByRole('button', { name, exact: true });
         await expect(button).toBeInViewport({ ratio: 1, timeout: 6000 });
-        expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        expect.soft((await button.boundingBox())!.height).toBe(36);
       }
       await expect(feed.getByText(/上轮简要压缩内容|上下文压缩内容/)).toHaveCount(0);
       await expect(feed.locator('.session-chat-boundary:visible, .conversation-brief-context:visible')).toHaveCount(0);
@@ -641,11 +641,20 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex', phone
     }
     expect(detailRequests).toBe(0);
     for (const [name, body] of entries) {
-      await feed.getByRole('button', { name, exact: true }).tap();
+      const card = feed.getByRole('button', { name, exact: true });
+      const y = (await card.boundingBox())!.y;
+      await card.tap();
       const dialog = page.getByRole('dialog');
-      await expect(dialog.getByText(body, { exact: true })).toBeVisible();
-      await dialog.getByRole('button', { name: /^关闭/ }).tap();
-      await expect(dialog).toBeHidden();
+      const text = dialog.getByText(body, { exact: true });
+      await expect(text).toBeVisible();
+      if (name.includes('Skill')) {
+        await dialog.getByRole('button', { name: '查看源码' }).tap();
+        await dialog.getByRole('button', { name: '返回预览' }).tap();
+        await expect(text).toBeVisible();
+      }
+      await text.tap();
+      await expect(dialog).toBeHidden({ timeout: 2000 });
+      expect((await card.boundingBox())!.y).toBeCloseTo(y, 0);
     }
     return;
   }

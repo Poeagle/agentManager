@@ -151,7 +151,7 @@ function PromptDialog({title, sections, raw, close, ...location}: ContextLocatio
   const [showRaw, setShowRaw] = useState(false);
   const [copyStatus, setCopyStatus] = useState('复制原文');
   const toggle = showRaw ? '分段查看' : '本组原文';
-  return <Dialog title={title} size="image" width={1120} onClose={close} className="conversation-detail-dialog"
+  return <Dialog dismissOnTap title={title} size="image" width={1120} onClose={close} className="conversation-detail-dialog"
     actions={<>
       {sections && raw && <button type="button" className="conversation-auto-dialog-copy" aria-label={toggle} title={toggle}
         onClick={() => setShowRaw(!showRaw)}>

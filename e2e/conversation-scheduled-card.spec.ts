@@ -153,8 +153,9 @@ for (const agent of ['codex', 'claude']) {
         await expect(feedbackDialog).toContainText('干净环境启动失败。');
         await expect(feedbackDialog).not.toContainText(feedbackTitle);
         await expect(feedbackDialog.getByRole('heading', { name: '实际影响' })).toBeVisible();
-        const metadata = feedbackDialog.getByRole('list');
-        await expect(metadata).toHaveCSS('list-style-type', 'disc');
+        const metadata = feedbackDialog.getByLabel('反馈来源').getByRole('list');
+        await expect(metadata).toHaveCSS('list-style-type', 'none');
+        await expect(metadata).toHaveCSS('font-size', '12px');
         await expect(metadata.getByRole('listitem')).toHaveText([
           '项目 ID demo-project', '用户 ID demo-user', 'agent ID demo-agent',
           '记录时间 2026-11-01T16:25:00.000Z', '改进范围 流程',
@@ -168,8 +169,9 @@ for (const agent of ['codex', 'claude']) {
         const dialogBounds = (await feedbackDialog.boundingBox())!;
         const metadataBounds = (await metadata.boundingBox())!;
         expect(dialogBounds.x + dialogBounds.width - closeBounds.x - closeBounds.width).toBeLessThan(18);
-        expect(metadataBounds.y - dialogBounds.y).toBeLessThanOrEqual(14);
-        expect(Math.abs(metadataBounds.y - closeBounds.y)).toBeLessThan(5);
+        const feedbackBody = (await feedbackDialog.getByText('干净环境启动失败。', { exact: true }).boundingBox())!;
+        expect(metadataBounds.y).toBeGreaterThan(feedbackBody.y + feedbackBody.height);
+        expect(closeBounds.y - dialogBounds.y).toBeLessThan(14);
         expect(metadataBounds.x + metadataBounds.width).toBeLessThanOrEqual(closeBounds.x - 4);
         await feedbackDialog.screenshot({path:test.info().outputPath('feedback-' + width + '.png')});
         await page.keyboard.press('Escape');

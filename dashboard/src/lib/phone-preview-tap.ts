@@ -1,4 +1,7 @@
-import {useRef, type HTMLAttributes} from 'react';
+import {createContext, useRef, type HTMLAttributes} from 'react';
+
+// A card can supply its own detail component instead of using the default dialog.
+export const CardPreviewContext = createContext(false);
 
 // Let the browser own scrolling, text selection and zoom. Dismiss only on
 // the click that follows a short, stationary touch inside the preview.

@@ -157,7 +157,7 @@ function Ranking({title,byQuota,report,query,onClose}:Toggle & {
     </TableFrame>
     {partial && <p>部分用量或金额尚未确认</p>}
   </>;
-  return <Dialog title={title} onClose={onClose} className="phone-ranking" maxHeight="80dvh">{body}</Dialog>;
+  return <Dialog dismissOnTap title={title} onClose={onClose} className="phone-ranking" maxHeight="80dvh">{body}</Dialog>;
 }
 
 export function PhoneContextUsage({usage}:{usage:ConversationControlsData['usage']}) {

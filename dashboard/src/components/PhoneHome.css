@@ -726,9 +726,9 @@
 }
 .workspace-root[data-handset='true'] :is(.session-chat-knowledge-changes, .session-chat-feedback-cards) > button {
   width: 100%;
-  min-height: 44px;
-  padding: 6px 10px;
-  border-radius: 10px;
+  min-height: 36px;
+  padding: 4px 10px;
+  border-radius: 8px;
   background: var(--bg-secondary);
   font-size: 14px;
 }

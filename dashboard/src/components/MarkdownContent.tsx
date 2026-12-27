@@ -174,7 +174,7 @@ export const PlainCodeBlock=memo(function PlainCodeBlock({source:code,language,c
       </div>
       {content}
     </div>
-    {expanded&&active&&<Dialog title={language?`代码预览 · ${language}`:'代码预览'} size="image" maxWidth="min(100%, 1400px)"
+    {expanded&&active&&<Dialog dismissOnTap title={language?`代码预览 · ${language}`:'代码预览'} size="image" maxWidth="min(100%, 1400px)"
       onClose={()=>setExpanded(false)} actions={<div className="conversation-code-actions">{actions}</div>}
       maximized={maximized} onToggleMaximized={()=>setMaximized(value=>!value)}>
       <div className={`conversation-code conversation-code-expanded${maximized?' conversation-code-maximized':''}`}>{content}</div>
