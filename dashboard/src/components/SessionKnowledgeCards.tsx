@@ -1,6 +1,6 @@
+import type { PhoneCardDismissals } from '../lib/phone-card-dismissals';
 import { useQuery } from '@tanstack/react-query';
 import { BookOpen } from 'lucide-react';
-import { ApiError } from '../lib/api';
 import { knowledgeApi, type KnowledgeMark, type TabKnowledgeChange } from '../lib/shared-knowledge';
 import { ConversationDialogCard } from './ConversationDialogCard';
 import { KnowledgeFileDialog } from './KnowledgeFileDialog';
@@ -15,34 +15,6 @@ function label(change: TabKnowledgeChange) {
   return `${change.revision === 1 ? '已创建' : '已更新'}${kind}`;
 }
 
-export function useSessionKnowledgeChanges(tabId: string, nativeId: string | null, projectId: string | null | undefined, enabled: boolean) {
-  return useQuery({ queryKey: ['tab-knowledge-changes', tabId, nativeId, projectId],
-    queryFn: ({ signal }) => knowledgeApi.tabChanges(tabId, signal), enabled,
-    retry: (count, error) => count < 2 && (error instanceof TypeError || error instanceof ApiError && error.status >= 500) });
-}
-
-export function conversationRecordsByNextInput<T extends { published_at: string }>(
-  changes: T[], inputs: { id: string; timestamp: string | null }[], hasMore: boolean,
-) {
-  const boundaries = inputs.flatMap(input => {
-    const time = Date.parse(input.timestamp ?? '');
-    return Number.isFinite(time) ? [{ id: input.id, time }] : [];
-  });
-  const result = new Map<string | null, T[]>();
-  if (!boundaries.length) return result;
-  for (const change of [...changes].reverse()) {
-    const savedAt = Date.parse(change.published_at);
-    const previous = boundaries.reduce((last, input, index) => input.time <= savedAt ? index : last, -1);
-    // Wait for older pages before placing an update that predates the visible inputs.
-    if (previous === -1 && hasMore) continue;
-    const nextId = boundaries[previous + 1]?.id ?? null;
-    const entries = result.get(nextId) ?? [];
-    entries.push(change);
-    result.set(nextId, entries);
-  }
-  return result;
-}
-
 const changeColors = {
   added: { text: '新增', color: 'var(--success)' },
   removed: { text: '删除', color: 'var(--error)' },
@@ -50,17 +22,15 @@ const changeColors = {
 };
 
 function MarkedText({ content, marks }: { content: string; marks: KnowledgeMark[] }) {
-  let offset = 0;
   const parts = marks.map(({ start, end, kind }, index) => {
-    const plain = content.slice(offset, start);
-    offset = end;
+    const plain = content.slice(marks[index - 1]?.end ?? 0, start);
     const style = { color: changeColors[kind].color };
     return <span key={index}>{plain}{kind === 'removed'
       ? <span role="img" aria-label="此处有删除" title="此处有删除" data-change={kind}
           className="mx-0.5 select-none font-semibold before:content-['−']" style={style} />
       : <span data-change={kind} title={changeColors[kind].text} style={style}>{content.slice(start, end)}</span>}</span>;
   });
-  return <>{parts}{content.slice(offset)}</>;
+  return <>{parts}{content.slice(marks.at(-1)?.end ?? 0)}</>;
 }
 
 function ChangedKeywords({ keywords, marks }: { keywords: string[]; marks: KnowledgeMark[] }) {
@@ -102,12 +72,15 @@ function KnowledgeContentDialog({ tabId, change, projectId, projectPath, onClose
   </KnowledgeFileDialog>;
 }
 
-export function SessionKnowledgeCards({ tabId, changes, projectId, projectPath }: {
-  tabId: string; changes: TabKnowledgeChange[]; projectId?: string | null; projectPath?: string;
+export function SessionKnowledgeCards({ dismissals, tabId, changes, projectId, projectPath }: {
+  dismissals?: PhoneCardDismissals; tabId: string; changes: TabKnowledgeChange[]; projectId?: string | null; projectPath?: string;
 }) {
+  const key = (change: TabKnowledgeChange) => JSON.stringify([tabId, change.scope, change.kind, change.id, change.revision, change.published_at]);
+  const visible = dismissals ? changes.filter(change => !dismissals.hidden.has(key(change))) : changes;
+  if (!visible.length) return null;
   return <section aria-label="知识更新" className="session-chat-knowledge-changes">
-    {changes.map(change => <ConversationDialogCard
-      key={`${change.scope}:${change.kind}:${change.id}:${change.revision}`} title={change.title}
+    {visible.map(change => <ConversationDialogCard key={key(change)}
+      onDismiss={dismissals && (() => dismissals.dismiss(key(change)))} title={change.title}
       summary={{icon:<BookOpen size={14}/>,label:label(change),title:change.title}}
       renderDialog={onClose => <KnowledgeContentDialog tabId={tabId} change={change} projectId={projectId} projectPath={projectPath} onClose={onClose} />} />)}
   </section>;

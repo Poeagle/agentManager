@@ -1,33 +1,11 @@
+import type { PhoneCardDismissals } from '../lib/phone-card-dismissals';
 import { useQuery } from '@tanstack/react-query';
 import { MessageSquareText } from 'lucide-react';
-import { ApiError, fetchJSON } from '../lib/api';
+import { feedbackEndpoint, type FeedbackRecord } from '../lib/session-card-records';
+import { fetchJSON } from '../lib/api';
 import { ConversationDialogCard } from './ConversationDialogCard';
 import { Dialog } from './Dialog';
 import { MarkdownFilePreview } from './MarkdownFileView';
-
-type FeedbackRecord = {
-  id: string;
-  title: string;
-  category?: 'workflow' | 'skill';
-  created_at: string;
-  revision: string;
-};
-
-const endpoint = (tabId: string, nativeId: string | null | undefined, recordId?: string) => {
-  const query = new URLSearchParams();
-  if (nativeId) query.set('native_id', nativeId);
-  if (recordId) query.set('record_id', recordId);
-  return '/sessions/' + encodeURIComponent(tabId) + '/feedback?' + query;
-};
-
-export function useSessionFeedback(tabId: string, nativeId: string | null | undefined, enabled: boolean) {
-  return useQuery({
-    queryKey: ['session-feedback', tabId, nativeId],
-    queryFn: ({ signal }) => fetchJSON<{ records: FeedbackRecord[] }>(endpoint(tabId, nativeId), { signal }),
-    enabled,
-    retry: (count, error) => count < 2 && (error instanceof TypeError || error instanceof ApiError && error.status >= 500),
-  });
-}
 
 function FeedbackPreview({ content }: { content: string }) {
   // Only move the generated header. Keep quotations and lists in the body intact.
@@ -51,7 +29,7 @@ function FeedbackDetail({ tabId, nativeId, record, onClose }: {
 }) {
   const detail = useQuery({
     queryKey: ['session-feedback-detail', tabId, nativeId, record.id, record.revision],
-    queryFn: ({ signal }) => fetchJSON<{ content: string }>(endpoint(tabId, nativeId, record.id), { signal }),
+    queryFn: ({ signal }) => fetchJSON<{ content: string }>(feedbackEndpoint(tabId, nativeId, record.id), { signal }),
     retry: false,
   });
   return <Dialog title={record.title} hideTitle className="session-feedback-detail" size="image" width={840} onClose={onClose}>
@@ -64,9 +42,13 @@ function FeedbackDetail({ tabId, nativeId, record, onClose }: {
   </Dialog>;
 }
 
-export function SessionFeedbackCards({ tabId, nativeId, records }: { tabId: string; nativeId: string; records: FeedbackRecord[] }) {
+export function SessionFeedbackCards({ dismissals, tabId, nativeId, records }: { dismissals?: PhoneCardDismissals; tabId: string; nativeId: string; records: FeedbackRecord[] }) {
+  const key = (record: FeedbackRecord) => JSON.stringify([tabId, 'feedback', nativeId, record.id, record.revision]);
+  const visible = dismissals ? records.filter(record => !dismissals.hidden.has(key(record))) : records;
+  if (!visible.length) return null;
   return <section aria-label="改进反馈" className="session-chat-feedback-cards">
-    {records.map(record => <ConversationDialogCard key={record.id} title={record.title}
+    {visible.map(record => <ConversationDialogCard key={key(record)}
+      onDismiss={dismissals && (() => dismissals.dismiss(key(record)))} title={record.title}
       summary={{icon:<MessageSquareText size={14}/>,
         label:record.category === 'skill' ? 'Skill 反馈' : record.category === 'workflow' ? '流程反馈' : '反馈',title:record.title}}
       renderDialog={onClose => <FeedbackDetail tabId={tabId} nativeId={nativeId} record={record} onClose={onClose} />} />)}

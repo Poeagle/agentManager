@@ -1,3 +1,4 @@
+import {usePhoneCardDismissals} from '../lib/phone-card-dismissals';
 import {PhoneAgentUsage,PhoneContextUsage} from './PhoneUsage';
 import { phoneTimeSeparators } from '../lib/phone-time';
 import {useTouchPhone} from '../lib/phone-workspace';
@@ -9,8 +10,9 @@ import {useConversationSendGuard} from '../lib/use-conversation-send-guard';
 import type {QuotaHandoffProgress} from '../../../server/src/shared/quota-handoff-progress';
 import {useConversationNotificationVisibility} from '../lib/use-conversation-notification-visibility';
 import type {ConversationFocus} from '../lib/notifications';
-import {conversationRecordsByNextInput, SessionKnowledgeCards, useSessionKnowledgeChanges} from './SessionKnowledgeCards';
-import {SessionFeedbackCards, useSessionFeedback} from './SessionFeedbackCards';
+import {conversationRecordsByNextInput, useSessionFeedback, useSessionKnowledgeChanges} from '../lib/session-card-records';
+import {SessionKnowledgeCards} from './SessionKnowledgeCards';
+import {SessionFeedbackCards} from './SessionFeedbackCards';
 import {composerKey,loadComposer,saveComposer,emptyComposer,combinedBatch,type ComposerState,type BatchEntry} from '../lib/batch-composer';
 import {
   ConversationStreamCursor,
@@ -2150,6 +2152,7 @@ export function SessionConversation({
     duplicateImages.size ? displayed.filter(message=>!duplicateImages.has(message.id)) : displayed,
   ), [displayed, duplicateImages]);
   const showSessionCards = active && canRead && !notificationView && session.mode === 'session';
+  const dismissals = usePhoneCardDismissals(touchPhone && showSessionCards ? userId : null);
   const showKnowledgeChanges = showSessionCards && !!session.project_id;
   const programs=useProgramMessages(session.id,showSessionCards);
   // Pages are newest first, including their tie-breaker for simultaneous runs.
@@ -2180,8 +2183,8 @@ export function SessionConversation({
     const records = feedbackByInput?.get(nextInput);
     if (!changes && !records) return;
     return <>
-      {changes && <SessionKnowledgeCards tabId={session.id} changes={changes} projectId={session.project_id} projectPath={projectPath} />}
-      {records && <SessionFeedbackCards tabId={session.id} nativeId={feedbackNativeId!} records={records} />}
+      {changes && <SessionKnowledgeCards dismissals={dismissals} tabId={session.id} changes={changes} projectId={session.project_id} projectPath={projectPath} />}
+      {records && <SessionFeedbackCards dismissals={dismissals} tabId={session.id} nativeId={feedbackNativeId!} records={records} />}
     </>;
   };
   const splitSegments = splitProgressSegments(groups);

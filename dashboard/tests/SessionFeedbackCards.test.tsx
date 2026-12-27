@@ -1,3 +1,4 @@
+import { usePhoneCardDismissals } from '../src/lib/phone-card-dismissals';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -86,4 +87,29 @@ it('returns from enlarged code to feedback and then to the phone conversation on
     client.clear();
     phone.mockRestore();
   }
+});
+
+it('limits phone dismissals to the same account, conversation and record version', () => {
+  function Cards({ user, native = 'a', revision = 'one' }: { user: string | null; native?: string; revision?: string }) {
+    const dismissals = usePhoneCardDismissals(user);
+    return <SessionFeedbackCards tabId="tab" nativeId={native} dismissals={dismissals} records={[
+      { id: 'sample', title: '示例', created_at: '2026-12-10T01:30:00Z', revision },
+    ]} />;
+  }
+  const storage = new Map<string, string>();
+  vi.stubGlobal('localStorage', { getItem: (key: string) => storage.get(key), setItem: (key: string, value: string) => storage.set(key, value) });
+  const view = render(<Cards user="owner" />);
+  const card = () => screen.queryByRole('button', { name: /反馈.*示例/ });
+  fireEvent.keyDown(card()!, { key: 'Delete' });
+  expect(card()).toBeNull();
+  view.rerender(<Cards user="owner" revision="two" />);
+  expect(card()).toBeVisible();
+  view.rerender(<Cards user="owner" native="b" />);
+  expect(card()).toBeVisible();
+  view.rerender(<Cards user="other" />);
+  expect(card()).toBeVisible();
+  view.rerender(<Cards user={null} />);
+  expect(card()).toBeVisible();
+  view.rerender(<Cards user="owner" />);
+  expect(card()).toBeNull();
 });

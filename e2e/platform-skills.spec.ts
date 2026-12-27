@@ -1,3 +1,4 @@
+import { touchScreen } from './phone-touch';
 import { BRIEF_START, BRIEF_ENDINGS } from '../server/src/shared/conversation-brief';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -698,11 +699,66 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex', phone
       await expect(dialog).toBeHidden({ timeout: 2000 });
       expect((await card.boundingBox())!.y).toBeCloseTo(y, 0);
     }
+    await page.screenshot({ path: test.info().outputPath('phone-cards-before.png') });
+    const finger = touchScreen(page);
+    const buttons = entries.map(([name]) => feed.getByRole('button', { name, exact: true }));
+    const swipe = async (card: Locator, distance: number, cancel = false) => {
+      const { x, y, width, height } = (await card.boundingBox())!;
+      const start = x + width * .8;
+      await finger.start([start, y + height / 2]);
+      await finger.move([start - distance / 2, y + height / 2]);
+      await finger.move([start - distance, y + height / 2]);
+      if (cancel) await finger.cancel();
+      else await finger.end();
+    };
+    try {
+      const box = (await buttons[0].boundingBox())!;
+      const y = box.y + box.height / 2;
+      await finger.start([255, y]);
+      await finger.move([150, y]);
+      await finger.move([250, y]);
+      await finger.end();
+      await expect(buttons[0]).toBeVisible();
+      await finger.start([255, y]);
+      await finger.move([240, y - 70]);
+      await finger.move([170, y - 110]);
+      await finger.end();
+      await expect(buttons[0]).toBeVisible();
+      await swipe(buttons[0], 30);
+      await swipe(buttons[1], 130, true);
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect(buttons[0]).toBeVisible();
+      await expect(buttons[1]).toBeVisible();
+      const feedbackY = (await buttons[2].boundingBox())!.y;
+      await swipe(buttons[1], 130);
+      await expect(buttons[1]).toHaveCount(0);
+      expect((await buttons[2].boundingBox())!.y).toBeCloseTo(feedbackY - 36, 0);
+      await expect(buttons[0]).toBeVisible();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await page.screenshot({ path: test.info().outputPath('phone-skill-hidden.png') });
+      await swipe(buttons[0], 100);
+      // Wait for the feedback row to move before sampling its next touch coordinates.
+      await expect(buttons[0]).toHaveCount(0);
+      expect((await buttons[2].boundingBox())!.y).toBeCloseTo(feedbackY - 72, 0);
+      await swipe(buttons[2], 100);
+      await expect(buttons[2]).toHaveCount(0);
+      await expect(feed.getByRole('region', { name: /知识更新|改进反馈/ })).toHaveCount(0);
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await page.screenshot({ path: test.info().outputPath('phone-cards-hidden.png') });
+    } finally {
+      await finger.detach();
+    }
+    await page.reload();
+    await open();
+    await write('memory', 'phone-directory', '手机项目列表显示约定', '保留新版本提醒。', 1);
+    await expect(feed.getByRole('button', { name: '已更新记忆 手机项目列表显示约定' })).toBeVisible();
+    for (const button of buttons) await expect(button).toHaveCount(0);
     await device.detach();
     // The same account and browser should immediately revert to the desktop preference.
     expect((await (await page.request.get('/api/settings')).json()).settings.app_font_size).toBe(desktopSize);
     await page.setViewportSize({ width: 1280, height: 800 });
     await expect(tabs).toBeHidden();
+    for (const button of buttons) await expect(button).toBeVisible();
     await expect(page.locator('html')).toHaveCSS('font-size', desktopSize + 'px');
     await expect(feed.getByText('已保存手机项目列表约定和验收步骤。', { exact: true })).toHaveCSS('font-size', desktopSize + 'px');
     return;
