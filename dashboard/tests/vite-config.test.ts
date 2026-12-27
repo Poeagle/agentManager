@@ -75,11 +75,11 @@ async function runDevServerTest(scenario: string) {
       await mkdir(root);
       await mkdir(shared, { recursive: true });
 
-      async function startServer() {
+      async function startServer(optimizeDeps = { noDiscovery: true, include: [] }) {
         const { config } = await loadConfigFromFile({ command: 'serve', mode: 'development' });
         vite = await createServer({
           ...config, configFile: false, root, logLevel: 'silent', cacheDir: join(root, '.vite'),
-          optimizeDeps: { noDiscovery: true, include: [] },
+          optimizeDeps,
           server: { watch: config.server.watch, middlewareMode: true, ws: false, fs: { allow: [workspace] } },
         });
       }
@@ -96,6 +96,51 @@ async function runDevServerTest(scenario: string) {
     await rm(workspace, { recursive: true, force: true });
   }
 }
+
+it.each(['restart', 'lockfile update'])('serves a new import after removing a cached package (%s)', async (change) => {
+  await runDevServerTest(`
+      const modules = join(root, 'node_modules');
+      const entry = join(root, 'entry.ts');
+      const optimize = { entries: ['entry.ts'], include: [] };
+      for (const name of ['old-lib', 'new-lib']) {
+        const dir = join(modules, name);
+        await mkdir(dir, { recursive: true });
+        await writeFile(join(dir, 'package.json'), JSON.stringify({ name, main: 'index.js' }));
+        await writeFile(join(dir, 'index.js'), "export const value = '" + name + "';");
+      }
+      // Vite reuses the optimizer cache if npm's hidden lockfile hasn't changed.
+      await writeFile(join(modules, '.package-lock.json'), '{}');
+      const lockfile = join(root, 'package-lock.json');
+      await writeFile(lockfile, '{}');
+      async function readDependency() {
+        const { code } = await vite.transformRequest('/entry.ts');
+        const url = code.match(/from "([^"]+)"/)[1];
+        assert.match(url, /deps.*[?]v=/);
+        return (await vite.transformRequest(url)).code;
+      }
+      await writeFile(entry, "import { value } from 'old-lib'; console.log(value);");
+      await startServer(optimize);
+      assert.match(await readDependency(), /old-lib/);
+      const restart = ${change === 'restart'};
+      if (restart) await vite.close();
+      await unlink(join(modules, 'old-lib', 'index.js'));
+      await writeFile(entry, "import { value } from 'new-lib'; console.log(value);");
+      if (restart) {
+        await startServer(optimize);
+      } else {
+        const previous = vite.environments.client;
+        await writeFile(lockfile, JSON.stringify({ dependencies: { 'new-lib': {} } }));
+        await waitFor(() => vite.environments.client !== previous, 'Vite kept the stale dependency cache');
+      }
+      assert.match(await readDependency(), /new-lib/);
+
+      // A healthy cache should still be reusable on the next startup.
+      await vite.close();
+      await startServer(optimize);
+      assert.ok(!vite.config.optimizeDeps.force);
+      assert.match(await readDependency(), /new-lib/);
+  `);
+}, 15000);
 
 it('detects recreated shared modules and serves their new exports in a running dev server', async () => {
   await runDevServerTest(`

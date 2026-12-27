@@ -1,5 +1,6 @@
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { defineConfig } from 'vite';
+import { defineConfig, normalizePath, type DepOptimizationMetadata } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
@@ -25,6 +26,27 @@ export default defineConfig(({ command, mode }) => {
         }
         const phone = '(pointer: coarse) and (max-width: 767px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)';
         return code.replace(connect, `if (!globalThis.matchMedia?.('${phone}').matches) ${connect}`);
+      },
+    }, {
+      name: 'check-optimized-dependencies',
+      apply: 'serve',
+      config({ root = process.cwd(), cacheDir }) {
+        if (!cacheDir) return;
+        const deps = resolve(root, cacheDir, 'deps');
+        try {
+          // A single missing source breaks re-optimization of every new import.
+          const { optimized }: DepOptimizationMetadata = JSON.parse(readFileSync(resolve(deps, '_metadata.json'), 'utf8'));
+          if (Object.values(optimized).some(({ src }) => src && !existsSync(resolve(deps, src)))) {
+            return { optimizeDeps: { force: true } };
+          }
+        } catch {
+          // Vite already rebuilds missing or unreadable metadata.
+        }
+      },
+      configResolved(config) {
+        // Vite 7 checks npm's hidden lockfile, which can survive a checkout
+        // that removes a package. Recheck on changes to the tracked lockfile.
+        config.configFileDependencies.push(normalizePath(resolve(config.root, 'package-lock.json')));
       },
     }, {
       name: 'watch-shared-server-sources',
