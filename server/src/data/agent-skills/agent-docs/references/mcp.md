@@ -23,7 +23,7 @@
 | `skill` | `{"action":"list"}` 查可用 Skill。 | `read` 传结果中的 `source` 和 `id`（作为 `skill_id`），以及 `file:"SKILL.md"`。预览为 `null` 时按回执[下载原文件](knowledge-use.md#下载-skill-资源)。 |
 | `platform_api` | 已知允许通用调用的接口可直接调用。例如 `{"action":"call","resource":"project_task","operation":"list","query":{"limit":5}}`。未知接口用 [discover](api.md) 传资源和动作。 | `describe` 传选中的 `endpoint_id`。按 `transport` 调用；`query` 是 `call` 的 HTTP 查询参数。 |
 | `feedback` | `record` 用 `happened`、`impact`、`evidence` 登记线索，用完整 `entry`、原 `record_id` 和 `base_revision` 补充本人记录。 | 用户要求或定时任务触发时用 `list/read` 整理，按授权用 `delete` 清理已处理的记录。[记录与整理](agent-feedback.md) |
-| `history` | `{"action":"search","limit":5}` 查当前 agent 最近归档。 | `read` 传返回的 `id`（作为 `message_id`）。 |
+| `history` | `{"action":"search","limit":5}` 查当前 agent 最近归档。全文检索与指定已授权的目标见[回查](memory.md)。 | `read` 传返回的 `id`（作为 `message_id`）。 |
 | `projects` | `{"action":"list","query":"示例项目"}` 按名称查项目。 | `read` 传结果的 `id` 作为 `project_id`。用 `next_offset` 翻页。 |
 | `scheduled_tasks` | `{"action":"list"}` 查有权访问的定时任务。 | `runs` 传 `task_id` 和 `view:"summary"`。用 `tasks[].id` 作为 `task_id`，取 `runs[].id` 作为 `run_id` 查详情。[创建和修改](scheduled-tasks.md) |
 

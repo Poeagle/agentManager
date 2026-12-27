@@ -71,7 +71,9 @@ def parse_args():
         "Daily schedule_value: 09:00,13:30,17:00. Weekly: 1,3@09:00,13:30"
     )
     commands.add_parser("write-scheduled-task", help=schedule_help, description=schedule_help)
-    memory = commands.add_parser("read-tab-memory", help="Read archived public dialogue from the current agent")
+    memory = commands.add_parser("read-tab-memory", help="Read archived public dialogue from the current or explicitly authorized agent")
+    memory.add_argument("--target-tab-id")
+    memory.add_argument("--fulltext", action="store_true")
     search_pattern = memory.add_mutually_exclusive_group()
     search_pattern.add_argument("--query")
     search_pattern.add_argument("--regex")
@@ -272,6 +274,12 @@ def make_request(args):
                 query["offset"] = args.offset
         elif args.offset is not None:
             raise ValueError("--offset 需要与 --message 一起使用")
+        if args.fulltext:
+            if not args.query:
+                raise ValueError("--fulltext 需要与 --query 一起使用")
+            query["mode"] = "fulltext"
+        if args.target_tab_id:
+            query["target_tab_id"] = args.target_tab_id
     elif command in ("list-feedback", "read-feedback"):
         route = "/feedback"
         if args.scope:

@@ -140,7 +140,7 @@ it('scopes the global scan before collecting results and keeps files reachable b
   const sessions=[{id:'a',project_id:'p',created_by_user_id:'owner',cli_type:'codex',tab_name:'Fixture'}];
   const inventory=vi.spyOn(api.sessions,'list').mockResolvedValue({sessions} as any);
   const files=vi.spyOn(api.agent,'artifacts').mockResolvedValue({files:[{name:'needle.pdf',path:'/data/needle.pdf'}],directories:[]} as any);
-  const history=vi.spyOn(api.agent,'conversation').mockResolvedValue({native_id:null,generation:'one',messages:Array.from({length:2000},(_,i)=>({id:String(i),role:'user',text:'needle'}))} as any);
+  const history=vi.spyOn(api.agent,'searchHistory').mockResolvedValue({native:null,next:null,links:[],rows:Array.from({length:2000},(_,i)=>({id:String(i),kind:'user',timestamp:null,text:'needle',match:{rank:0,start:0,hits:[[0,6]]}}))});
   try{
     const view=render(<GlobalSearch initial="needle" user="owner" projects={[{id:'p',name:'project',path:'/data'}] as any} sessions={sessions as any} go={vi.fn()} onClose={vi.fn()}/>);
     fireEvent.click(screen.getByRole('button',{name:'对话'}));
@@ -154,4 +154,33 @@ it('scopes the global scan before collecting results and keeps files reachable b
     expect(history).not.toHaveBeenCalled();expect(files).not.toHaveBeenCalled();
     view.unmount();
   }finally{inventory.mockRestore();files.mockRestore();history.mockRestore();}
+});
+
+it('checks ownership, shows the cross-project scope and grants and revokes only the selected archive',async()=>{
+  const {HistoryAccess}=await import('../src/components/HistorySearch');
+  const projects=vi.spyOn(api.projects,'list').mockResolvedValue({projects:[{id:'a',name:'来源'},{id:'b',name:'目标'}]} as any);
+  const sessions=vi.spyOn(api.sessions,'list').mockResolvedValue({sessions:[
+    {id:'source',project_id:'a',mode:'session',created_by_user_id:'owner'},
+    {id:'shared',project_id:'b',mode:'session',created_by_user_id:'other'},
+    {id:'target',project_id:'b',mode:'session',created_by_user_id:'owner'},
+  ]} as any);
+  const access=vi.spyOn(api.agent,'historyAccess').mockImplementation(async(_source,_target,action)=>({
+    expires:action==='grant'?Date.now()+1800000:0,
+  }));
+  try{
+    render(<HistoryAccess scope={{id:'source',user:'owner',project:'a',owner:true}} close={vi.fn()}/>);
+    await screen.findByText('未授权');
+    expect(screen.queryByRole('option',{name:/source/})).toBeNull();
+    fireEvent.change(screen.getByLabelText('目标项目'),{target:{value:'b'}});
+    await screen.findByRole('option',{name:/target/});
+    expect(screen.queryByRole('option',{name:/shared/})).toBeNull();
+    expect(screen.getByText('此次授权跨项目')).toBeVisible();
+    fireEvent.change(screen.getByLabelText('目标 agent'),{target:{value:'target'}});
+    await screen.findByText('未授权');
+    expect(access.mock.calls).toEqual([['source','target','check']]);
+    fireEvent.click(screen.getByRole('button',{name:'授权读取 30 分钟'}));
+    fireEvent.click(await screen.findByRole('button',{name:'撤销授权'}));
+    await screen.findByText('未授权');
+    expect(access.mock.calls.slice(1)).toEqual([['source','target','grant'],['source','target','revoke']]);
+  }finally{projects.mockRestore();sessions.mockRestore();access.mockRestore();}
 });

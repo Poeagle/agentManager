@@ -1,4 +1,5 @@
 import { programTimeoutHelp, scheduleValueHelp } from '../shared/schedule.js';
+import {registerHistorySearch} from './history-search.js';
 import {registerDiagramRoutes} from './diagrams.js';
 import { platformInvocationRoute } from '../services/platform-ai/api-registry.js';
 import { projectChannelInputs } from '../services/platform-ai/channel-inputs.js';
@@ -151,7 +152,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'6.1.3',
+    version:'6.2.0',
     updatedAt:'2026-12-27',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -171,7 +172,7 @@ export function getAgentApiContract() {
       channels: 'Agent API permissions cover channel conversations. The Channels browser connection settings use the separate channels write grant for personal provider connections. Shared connections and custom outbound gateways require platform settings and role-management write grants.',
       projects: 'GET /api/projects returns visible projects plus tool_access. Project instance levels are read, write and delete. The project level caps any direct agent grant; session and terminal creation remain separate flags.',
       sessions: 'An agent creator with project write access may also delete their own agent; project read access makes it read-only. A direct agent grant gives read, write or delete within the project ceiling. Unshared peer agents remain private. Agent grants do not confer account control or project-wide access. Administrators can monitor and interact with permitted sessions, but DELETE /api/sessions/:id may kill only their own session.',
-      conversationArchive: 'GET /api/sessions/:id/conversation/archive is browser-only for the signed-in agent owner. A final row may include statistics.conclusion for that answer. Compact rows may include before_window and after_window in tokens. Boundary usage covers the whole segment. Agents read public text through history.',
+      conversationArchive: 'Browser POST conversation/search returns excerpts or an archive window. Browser POST conversation/history-access grants or revokes directed 30-minute access to an owned archive. GET /api/sessions/:id/conversation/archive is browser-only for the signed-in agent owner. A final row may include statistics.conclusion for that answer. Compact rows may include before_window and after_window in tokens. Boundary usage covers the whole segment. Agents read public text through history.',
       scheduledTasks: 'Scheduled tasks, their run history, and existing-session targets are always restricted to the logged-in user.',
       promptEnhancer: 'Prompt enhancement can target only an agent created by the logged-in user. Its LLM configuration and API key require platform settings write permission and are never exposed by this API.',
       createSession: 'The project must already be registered. Supply project_id and its matching project_path; project_path alone is resolved only when it exactly matches a registered project. Codex Engine access is checked against the current user, including per-user overrides.',
@@ -866,16 +867,18 @@ export function getAgentApiContract() {
         response:{result:'MCP protocol result. Tool calls preserve the agent API result and receipts. Invalid arguments return isError, status_code=400 and fields in structuredContent. HTTP errors preserve the status code and available recovery information.'},
         errors:{401:'Invalid agent credential or permission revoked',403:'Origin or peer outside the local runtime boundary',405:'Only POST is supported for this stateless endpoint',413:'MCP request exceeds 384 KiB'}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/memory', resource: 'history', operations: ['search'],keywords:['回查 agent 对话记忆', '搜索历史对话', '简要压缩前的会话'],
-        description:'List recent archived user, Progress, and Final message previews for the authenticated source agent. Results are chronological within each page. Use the returned next_before token to read older matches.',
-        request: { q:{type:'string',required:false,description:'Literal keyword, up to 160 characters. Omit or leave blank to browse.'},
+        description:'List recent archived user, Progress, and Final message previews for the authenticated agent or an explicitly granted target. Results are chronological within each page. Use the returned next_before token to read older matches.',
+        request: { target_tab_id:{type:'string',required:false,description:'Only an owner-authorized target archive, expires after 30 minutes.'},
+          mode:{type:'fulltext',required:false,description:'Multi-term search with quoted phrases, from:me, from:ai and after:YYYY-MM-DD. Requires q.'},
+          q:{type:'string',required:false,description:'Literal keyword, up to 160 characters. Omit or leave blank to browse.'},
           regex:{type:'string',required:false,description:'Unicode regular expression instead of q, up to 160 characters'},
           from:{type:'ISO date or datetime',required:false}, to:{type:'ISO date or datetime, exclusive',required:false},
           from_entry:{type:'integer',required:false}, to_entry:{type:'integer',required:false,description:'Inclusive 1-based message number'},
           before:{type:'string',required:false}, limit:{type:'integer',required:false,default:12,description:'At most 20 previews'} },
         response:{messages:'Archived dialogue previews with id, role, phase, timestamp, text_offset, text, and next_offset',next_before:'Cursor for older messages, or null',archive_state:'Optional pending or failed status of a previous conversation being archived to this agent'} },
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/memory/:id', resource: 'history', operations: ['read'],keywords:['读取旧对话正文', '查看归档消息'],
-        description:'Read one archived message from the authenticated source agent. Use offset to continue a long message in chunks.',
-        request:{offset:{type:'integer',required:false,default:0}},
+        description:'Read one archived message from the authenticated agent or a granted target. Use offset to continue a long message in chunks.',
+        request:{target_tab_id:{type:'string',required:false,description:'Same authorized target as search.'},offset:{type:'integer',required:false,default:0}},
         response:{message:'Archived message identity, role, phase and timestamp',offset:'Start of the current chunk',text:'Markdown text for this chunk',next_offset:'Offset of the next chunk, or null'} },
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/feedback', resource: 'feedback', operations: ['record'],keywords:['任务结束前主动反思', '提交反馈线索', '发生了什么影响证据', '记录失败经验', '反馈交付卡点', '反馈工作流程', '反馈流程缺口', '对照产品缺陷与流程缺口', '反馈交付返工', '反馈 CI/CD 门禁', '反馈提示词偏差', '记录指引失效', '绕路复盘', 'Agent 失败报告'],
         description:'Use feedback.record with happened, impact and evidence for an improvement clue. For proactive feedback, complete and check the delivery first, then record recurring omissions with actual impact, a specific defect or a verified reusable solution. One-off corrections and routine changes need separate evidence of reusable improvement. Alternatively supply a full entry. Update an owned record by ID and revision to keep its original attribution.',
@@ -1322,7 +1325,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     }
   });
   app.addHook('preHandler', async (req, reply) => {
-    const required=req.method === 'GET' && !req.routeOptions.url?.endsWith('/agent') ? 'read' : 'write';
+    const required=(req.method === 'GET' && !req.routeOptions.url?.endsWith('/agent')) || req.routeOptions.url?.endsWith('/conversation/search') ? 'read' : 'write';
     if(!requirePermission(req, reply, 'agent_api', required))return;
     const id=(req.params as {id?:unknown}|undefined)?.id;
     if(typeof id==='string'&&req.routeOptions.url?.includes('/sessions/:id')&&getSession(id)&&!userCanAccessSession(req.user!.id,id,required)){
@@ -1331,6 +1334,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     }
   });
   registerDiagramRoutes(app);
+  registerHistorySearch(app,presentConversationMessages);
   app.get<{Querystring:{view?:string}}>('/agent/capabilities',async(req,reply)=>{
     if (req.query.view==='agents') return {agents:agentDescriptors()};
     if (req.query.view!==undefined) return reply.code(400).send({error:'Unknown view',fields:['view']});

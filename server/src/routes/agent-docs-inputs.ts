@@ -222,6 +222,8 @@ export const archivePageSize = z.number().int().min(1).max(tabMemoryLimits.page_
 export const archiveOffset = z.number().int().min(0).max(999999999);
 const archiveDate = z.union([z.iso.date(), z.iso.datetime({ offset: true })]);
 export const archiveSearchFields = {
+  target_tab_id: tabId.optional(),
+  mode: z.literal('fulltext').optional(),
   before: memoryId.optional(),
   q: searchTextOrEmpty.optional(),
   regex: z.string().min(1).max(160).optional(),
@@ -236,6 +238,7 @@ export const archiveSelector = z.union([
   z.looseObject({query:z.string().regex(/^\s*$/).optional()}),
 ]);
 export function archiveSearchConflict(query: z.infer<z.ZodObject<typeof archiveSearchFields>>) {
+  if (query.mode && !query.q?.trim()) return {error:'全文检索需要 query',fields:['query']};
   if (!archiveSelector.safeParse({query:query.q,regex:query.regex}).success) return {error:'query 和 regex 只能提供一个', fields:['query','regex']};
   if (query.from && query.to && Date.parse(query.from) >= Date.parse(query.to)) return {error:'from 必须早于 to', fields:['from','to']};
   if (query.from_entry && query.to_entry && query.from_entry > query.to_entry)

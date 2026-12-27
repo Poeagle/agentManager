@@ -2,10 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, type Session, type Project } from '../lib/api';
 import { agentNativeId, agentSupports } from '../lib/agents';
 import { type ChannelTab, platformAiApi } from '../lib/platform-ai';
-import { filePages, messagePages, type ReadingScope } from '../lib/reading-pages';
-import { plain, readableText, readingMatch, searchTerms } from '../lib/reading-index';
+import { filePages, type ReadingScope } from '../lib/reading-pages';
+import { plain, readingMatch } from '../lib/reading-index';
 import { ConversationImagePreviewRoot, useConversationFilePreview } from './ConversationImagePreview';
 import { linkedFiles } from './reading-links';
+import { parseSearch, matchesFilter, type SearchCursor } from '../../../server/src/shared/history-search';
 import { ReadingPalette, type ReadingItem } from './ReadingDialog';
 
 export type Destination = {
@@ -116,14 +117,14 @@ function SearchResults(props: Props & { loading: boolean; failures: number; refr
   const [query, setQuery] = useState(props.initial),
     [attempt, retry] = useState(0);
   const preview = useConversationFilePreview();
-  const [category,setCategory]=useState('全部');
-  const metadataOnly=category==='项目'||category==='agent';
+  const [category, setCategory] = useState('全部');
+  const metadataOnly = category === '项目' || category === 'agent';
   const [state, setState] = useState<{
     key: string;
     rows: ReadingItem[];
     busy: boolean;
     problem: string;
-    coverage?:string;
+    coverage?: string;
     more?: () => void;
   }>({ key: '', rows: [], busy: false, problem: '' });
   const all = useMemo(() => sources(props), [props.projects, props.sessions, props.tabs, props.user]);
@@ -134,28 +135,35 @@ function SearchResults(props: Props & { loading: boolean; failures: number; refr
   );
   const navigate = useRef(props.go);
   navigate.current = props.go;
-  const terms = useMemo(() => searchTerms(query), [query]);
-  const key = JSON.stringify([identity, terms, attempt,category]);
+  const parsed = useMemo(() => parseSearch(query), [query]);
+  const terms = parsed.terms;
+  const searching = !!query.trim();
+  const dialogueOnly = !!parsed.role || parsed.after !== undefined;
+  const key = JSON.stringify([identity, query, attempt, category]);
   // A completed all-category scan already contains the filtered rows. Keep
   // keyboard selection responsive while narrowing the same authorized query.
-  const covered = category!=='全部' && state.key===JSON.stringify([identity,terms,attempt,'全部'])
-    && !state.busy && !state.more && !state.problem;
+  const covered =
+    category !== '全部' &&
+    state.key === JSON.stringify([identity, query, attempt, '全部']) &&
+    !state.busy &&
+    !state.more &&
+    !state.problem;
   useEffect(() => {
-    if (!terms.length || props.loading || metadataOnly || covered) return;
+    if (!searching || props.loading || metadataOnly || covered) return;
     const controller = new AbortController(),
       signal = controller.signal;
     // Round-robin across agents and page types. Keep only matching excerpts
     // and pause long searches until the user asks to scan the next batch.
     const rows: ReadingItem[] = [];
     const seen = new Set<string>();
-    const visited=new Set<Source>();
+    const visited = new Set<Source>();
     let failures = 0,
       requests = 0;
     async function* search(s: Source, kind: 'history' | 'files' | 'receipts') {
       visited.add(s);
       const meta = s.parent + ' › ' + s.name;
       function add(message: string, name: string, time?: string | null, native?: string | null) {
-        const match = readingMatch(name, terms);
+        const match = readingMatch(name, terms, parsed.quoted);
         if (!match || !name) return;
         const id = (s.scope.id || s.chat) + ':' + message;
         if (seen.has(id)) return;
@@ -167,6 +175,7 @@ function SearchResults(props: Props & { loading: boolean; failures: number; refr
           name: name.slice(start, start + 250),
           timestamp: time,
           meta,
+          group: s.chat ?? s.session,
           match: { ...match, start: match.start - start, hits: match.hits.map(([i, j]) => [i - start, j - start]) },
           open: () => navigate.current({ ...s, message, native }),
         });
@@ -174,7 +183,7 @@ function SearchResults(props: Props & { loading: boolean; failures: number; refr
       if (kind === 'files') {
         for await (const files of filePages(s.scope, signal)) {
           for (const f of files) {
-            if (!readingMatch(f.name, terms) || seen.has(f.path)) continue;
+            if (!readingMatch(f.name, terms, parsed.quoted) || seen.has(f.path)) continue;
             seen.add(f.path);
             rows.push({
               name: f.name,
@@ -197,15 +206,53 @@ function SearchResults(props: Props & { loading: boolean; failures: number; refr
         }
       } else if (kind === 'receipts' && s.chat) {
         const data = await platformAiApi.conversation(s.chat, signal);
-        for (const m of data.messages) add(m.id, plain(m.report?.delivered_content || m.content), m.created_at);
+        for (const m of data.messages)
+          if (matchesFilter(parsed, m.role, m.created_at))
+            add(m.id, plain(m.report?.delivered_content || m.content), m.created_at);
       } else {
-        for await (const page of messagePages(s.scope, signal, true)) {
-          if(category!=='交付物')for (const m of [...page.messages].reverse()) add(m.id, plain(readableText(m)), m.timestamp, page.native);
-          if(category==='对话'){yield;continue;}
+        let cursor: SearchCursor | undefined;
+        do {
+          const page = await api.agent.searchHistory(
+            s.scope.id,
+            query,
+            cursor,
+            category !== '对话' && !dialogueOnly,
+            signal,
+          );
+          if (signal.aborted) return;
+          if (page.partial) failures++;
+          cursor = page.next ?? undefined;
+          if (category !== '交付物')
+            for (const hit of page.rows) {
+              const id = s.scope.id + ':' + hit.id;
+              if (seen.has(id)) continue;
+              seen.add(id);
+              rows.push({
+                id,
+                group: s.chat ?? s.session,
+                category: '对话',
+                name: hit.text,
+                timestamp: hit.timestamp,
+                kind: hit.kind,
+                match: hit.match,
+                meta: meta + ' · ' + (hit.kind === 'user' ? '提问' : hit.kind === 'progress' ? '进展' : '答复'),
+                window:
+                  hit.cursor && page.native
+                    ? { id: s.scope.id, native: page.native, around: hit.id, cursor: hit.cursor, query }
+                    : undefined,
+                open: () => navigate.current({ ...s, message: hit.id, native: page.native }),
+              });
+            }
           const scope = { ...s.scope, artifacts: page.artifacts, root: s.scope.root ?? page.artifacts };
-          for (const file of linkedFiles(page.messages, scope)) {
+          const references = page.links.map((path, i) => ({
+            id: String(i),
+            text: '](' + path + ')',
+            role: 'assistant' as const,
+            timestamp: null,
+          }));
+          for (const file of linkedFiles(references, scope)) {
             if (signal.aborted) return;
-            if (!readingMatch(file.name, terms) || seen.has(file.path)) continue;
+            if (!readingMatch(file.name, terms, parsed.quoted) || seen.has(file.path)) continue;
             const { available, path, directory } = await file.read(signal);
             if (available && !seen.has(path)) {
               seen.add(path);
@@ -230,17 +277,18 @@ function SearchResults(props: Props & { loading: boolean; failures: number; refr
             yield;
           }
           yield;
-        }
+        } while (cursor && !signal.aborted);
       }
     }
-    const targets=snapshot.current;
+    const targets = snapshot.current;
     const queue = targets.flatMap((s) => [
-      ...(s.scope.owner && category!=='对话' ? [search(s,'files')] : []),
-      ...(s.history && category!=='交付物' ? [search(s, 'history')] : []),
-      ...(s.chat && category!=='交付物' ? [search(s, 'receipts')] : []),
+      ...(s.scope.owner && !dialogueOnly && category !== '对话' ? [search(s, 'files')] : []),
+      ...(s.history && category !== '交付物' ? [search(s, 'history')] : []),
+      ...(s.chat && category !== '交付物' ? [search(s, 'receipts')] : []),
     ]);
     // Finish directory enumeration before inspecting legacy Markdown links.
-    const links=category==='交付物'?targets.filter(s=>s.history).map(s=>search(s,'history')):[];
+    const links =
+      category === '交付物' && !dialogueOnly ? targets.filter((s) => s.history).map((s) => search(s, 'history')) : [];
     let last = 0;
     function publish(busy: boolean, more?: () => void) {
       if (signal.aborted) return;
@@ -248,7 +296,13 @@ function SearchResults(props: Props & { loading: boolean; failures: number; refr
       const problem = rows.length >= 2000 ? '匹配较多，请缩小搜索范围' : failures ? failures + ' 处内容暂不可读' : '';
       setState({
         key,
-        coverage:'已查 '+visited.size+'/'+targets.length+' 个 agent'+(busy?' · 搜索中':''),
+        coverage:
+          '已访问 ' +
+          visited.size +
+          '/' +
+          targets.length +
+          ' 个 agent' +
+          (busy ? ' · 搜索中' : more ? ' · 还有历史未查' : ''),
         rows: [...rows].sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || '')),
         busy,
         problem,
@@ -271,9 +325,9 @@ function SearchResults(props: Props & { loading: boolean; failures: number; refr
       requests = 0;
       publish(true);
       await Promise.all([worker(), worker(), worker()]);
-      if(!queue.length && links.length && rows.length<2000){
+      if (!queue.length && links.length && rows.length < 2000) {
         queue.push(...links.splice(0));
-        await Promise.all([worker(),worker(),worker()]);
+        await Promise.all([worker(), worker(), worker()]);
       }
       publish(false, queue.length && rows.length < 2000 ? batch : undefined);
     }
@@ -282,7 +336,7 @@ function SearchResults(props: Props & { loading: boolean; failures: number; refr
       clearTimeout(timer);
       controller.abort();
     };
-  }, [key, terms, preview, props.loading,covered]);
+  }, [key, terms, parsed, query, searching, dialogueOnly, preview, props.loading, covered]);
   const active = covered || state.key === key ? state : undefined;
   const rows: ReadingItem[] = [
     ...props.projects.map((project) => ({
@@ -311,7 +365,7 @@ function SearchResults(props: Props & { loading: boolean; failures: number; refr
       draft={query}
       setDraft={setQuery}
       onClose={props.onClose}
-      pending={props.loading || (!metadataOnly && !!terms.length && (!active || active.busy))}
+      pending={props.loading || (!metadataOnly && searching && (!active || active.busy))}
       problem={props.failures ? '部分项目未加载' : (active?.problem ?? '')}
       retry={props.failures ? props.refresh : () => retry((i) => i + 1)}
       more={active?.more}

@@ -1,3 +1,4 @@
+import { historyAccess } from '../services/history-access.js';
 import { privateKnowledgeAllowedForTab } from '../services/platform-ai/channel-tabs.js';
 import { enqueueChannelUpdate, channelNoticesForInput, continueChannelNotice } from '../services/platform-ai/channel-session.js';
 import { readConversation, type ConversationMessage } from '../services/conversation-reader.js';
@@ -67,7 +68,7 @@ const memoryQuery = z.strictObject({
   to_entry: z.string().regex(positiveDecimal).transform(Number).pipe(archiveEntryNumber).optional(),
   limit: z.string().regex(positiveDecimal).transform(Number).pipe(archivePageSize).default(12),
 });
-const memoryOffset = z.strictObject({ offset: z.string().regex(/^\d{1,9}$/).transform(Number).pipe(archiveOffset).default(0) });
+const memoryOffset = z.strictObject({ target_tab_id:tabId.optional(),offset: z.string().regex(/^\d{1,9}$/).transform(Number).pipe(archiveOffset).default(0) });
 const projectDirectoryQuery = z.strictObject(workspacePageFields);
 const scheduledDirectoryQuery = projectDirectoryQuery.extend({ project_id: tabId.optional() });
 
@@ -1075,15 +1076,22 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       });
     });
 
+    function archiveTarget(req: FastifyRequest,target?:string) {
+      const actor=readActor(req);
+      if(!target||target===actor.source.id)return actor.source.id;
+      return actor.privateKnowledgeAllowed&&historyAccess(actor.userId,actor.source.id,target)?target:undefined;
+    }
     scoped.get('/memory', async (req, reply) => {
       const query = memoryQuery.safeParse(req.query);
       if (!query.success) return reply.code(400).send({ error: '无效的 agent 记忆筛选条件', fields: inputErrorFields(query.error) });
       const conflict = archiveSearchConflict(query.data);
       if (conflict) return reply.code(400).send(conflict);
       try {
-        const actor = readActor(req);
-        const result = await listTabConversationMemory(actor.source.id, query.data);
-        const archiveState = actor.source && sessionRecordArchiveState(actor.source.id);
+        const id=archiveTarget(req,query.data.target_tab_id);
+        if(!id)return reply.code(403).send({error:'未获该 agent 的归档读取授权'});
+        const result = await listTabConversationMemory(id, query.data);
+        if(archiveTarget(req,query.data.target_tab_id)!==id)return reply.code(403).send({error:'归档授权已失效'});
+        const archiveState = sessionRecordArchiveState(id);
         if (!result) return reply.code(404).send({ error: '找不到归档分页位置' });
         return archiveState ? { ...result, archive_state: archiveState } : result;
       } catch (error) {
@@ -1097,8 +1105,10 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const query = memoryOffset.safeParse(req.query);
       if (!id.success || !query.success) return reply.code(400).send({ error: '无效的归档消息参数',
         fields:[...(!id.success?['message_id']:[]),...(!query.success?inputErrorFields(query.error):[])] });
-      const actor = readActor(req);
-      const result = await readTabConversationMemory(actor.source.id, id.data, query.data.offset);
+      const target=archiveTarget(req,query.data.target_tab_id);
+      if(!target)return reply.code(403).send({error:'未获该 agent 的归档读取授权'});
+      const result = await readTabConversationMemory(target, id.data, query.data.offset);
+      if(archiveTarget(req,query.data.target_tab_id)!==target)return reply.code(403).send({error:'归档授权已失效'});
       return result ?? reply.code(404).send({ error: '找不到归档消息' });
     });
 

@@ -116,6 +116,10 @@ it('classifies every registered API route and rejects obsolete dashboard operati
       .toMatchObject({transport:'user',parameters:expect.stringContaining('project_ids')});
     expect(catalog.describe('PUT /api/platform-ai/channel-tabs/:id', {agent_api:'write'})?.parameters)
       .toContain('conversation?: {id, title}');
+    expect(catalog.search('全文检索对话',{agent_api:'read'},1,'POST'))
+      .toMatchObject([{endpoint_id:'POST /api/sessions/:id/conversation/search',transport:'user'}]);
+    expect(catalog.describe('POST /api/sessions/:id/conversation/history-access',{agent_api:'write'}))
+      .toMatchObject({transport:'user',parameters:expect.stringContaining('target_tab_id')});
     expect(catalog.search('连续对话', {agent_api:'read'}, 1, 'GET'))
       .toMatchObject([{endpoint_id:'GET /api/sessions/:id/conversation/archive',transport:'user'}]);
     expect(catalog.search('归档回答用量', {agent_api:'read'}, 1, 'GET'))

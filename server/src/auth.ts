@@ -319,7 +319,7 @@ export function apiKeyRoutePermission(method: string, path: string): [Permission
   if(path==='/api/projects'&&method==='POST')return ['projects_create','write'];
   if(/^\/api\/projects\/[^/]+\/access(?:\/|$)/.test(path))return ['project_access',read?'read':'write'];
   if(/^\/api\/projects(?:\/|$)/.test(path))return [read?'agent_api':'project_access',read?'read':'write'];
-  if(path==='/api/files/diff'&&method==='POST')return ['agent_api','read'];
+  if((path==='/api/files/diff'||/^\/api\/sessions\/[^/]+\/conversation\/search$/.test(path))&&method==='POST')return ['agent_api','read'];
   if(/^\/api\/(?:agent|sessions|scheduled-tasks|agent-quota|context|files|diagrams|git|tasks|skills|events)(?:\/|$)/.test(path))return ['agent_api',read?'read':'write'];
   if(path==='/api/prompt-enhancer/enhance')return ['agent_api',read?'read':'write'];
   if(/^\/api\/(?:prompt-enhancer|ai-sources)(?:\/|$)/.test(path))return ['settings',read?'read':'write'];

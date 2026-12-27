@@ -1,3 +1,6 @@
+import { searchDocuments, dropHistoryIndex, warmHistoryIndex } from './history-index.js';
+import { parseBriefContext } from '../shared/conversation-brief.js';
+import { parseSearch, type SearchQuery, type SearchRow } from '../shared/history-search.js';
 import { archiveCipherOverhead, archiveCiphertext, archiveEncryptionEnabled, openArchive, sealArchive } from './archive-encryption.js';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, rename, rm, type FileHandle } from 'node:fs/promises';
@@ -6,7 +9,6 @@ import { basename, join, relative } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { StringDecoder } from 'node:string_decoder';
 import { legacyTabStorageRoot, preserveReferencedTabAttachments, tabFileDirectory, tabStoragePath, tabStorageRoot, tabUserFile } from './tab-storage.js';
-import { parseBriefContext } from '../shared/conversation-brief.js';
 import { automaticConversationContext } from '../shared/conversation-context.js';
 import type { AgentContext, AgentMessage, AgentStatistics } from './agents/types.js';
 import { canonicalStoragePath } from './attachment-storage.js';
@@ -30,7 +32,7 @@ type Block = { bytes: number; chars: number };
 type Entry = { clientId?: string; id: string; kind: Kind; timestamp: string | null; start: number; bytes: number; files?: string[]; blocks?: Block[] };
 type Index = { encrypted?: true; bytes: number; sources: Source[]; entries: Entry[] };
 type CaptureResult = 'saved' | 'empty' | 'unavailable' | 'unsupported';
-type MemoryQuery = { before?: string; limit: number; q?: string; regex?: string; from?: string; to?: string; from_entry?: number; to_entry?: number };
+type MemoryQuery = { mode?: 'fulltext'; before?: string; limit: number; q?: string; regex?: string; from?: string; to?: string; from_entry?: number; to_entry?: number };
 type Match = { index: number; text_offset: number; text: string; next_offset: number | null };
 
 export const tabMemoryLimits = { page_size: 20, preview_chars: 600, message_chars: 6000 } as const;
@@ -341,7 +343,10 @@ function publicText(message: AgentMessage): { kind: Kind; text: string } | undef
   }
 }
 
-async function appendDialogue(path: string, index: Index, source: Source, spool: FileHandle, pending: Entry[], existing: Set<string>) {
+function archiveSearchKey(path:string,entry:Entry){
+  return JSON.stringify([path,entry.id,entry.start,entry.bytes]);
+}
+async function appendDialogue(path: string, index: Index, source: Source, spool: FileHandle, pending: Entry[], existing: Set<string>,warm: Map<Entry,string>) {
   const file = await openRegular(dialogueFile(path, index), constants.O_RDWR | constants.O_CREAT);
   let position = index.bytes;
   const append = async (data: Buffer) => {
@@ -359,6 +364,10 @@ async function appendDialogue(path: string, index: Index, source: Source, spool:
         const archived = { ...entry, start: position };
         position = await writeEncryptedEntry(file, path, 'body', archived, data);
         index.entries.push(archived);
+        if(data.length<=32768){
+          if(warm.size>=16)warm.delete(warm.keys().next().value!);
+          warm.set(archived,data.toString('utf8'));
+        }
       }
       await file.sync();
       index.bytes = position;
@@ -497,7 +506,8 @@ async function captureDialogue(context: AgentContext, path: string, current: () 
       (source.compactions??=[]).push(...marks.reverse());
     }
     if (hiddenTurns.size) pending = pending.filter(entry => !hiddenTurns.has(channelTurns.get(entry) ?? ''));
-    if (spool && pending.length) await appendDialogue(path, index, source, spool, pending, existing);
+    const warm=new Map<Entry,string>();
+    if (spool && pending.length) await appendDialogue(path, index, source, spool, pending, existing,warm);
     if ((prior || pending.length || marks.length) && newest && (pending.length || marks.length || source.head !== newest || source.generation !== generation)) {
       source.head = newest;
       source.generation = generation ?? null;
@@ -510,6 +520,7 @@ async function captureDialogue(context: AgentContext, path: string, current: () 
       await ensureDirectory(path,true);
     }
     await saveIndex(path, index);
+    for(const [entry,text] of warm)warmHistoryIndex(archiveTabId,archiveSearchKey(path,entry),text);
     await syncDirectory(memoryRoot());
     if (boundaries.length) {
       // Never acknowledge a newer switch that arrived during async file I/O.
@@ -748,6 +759,7 @@ export async function transferTabConversationMemory(context: AgentContext, nativ
 export async function removeTabConversationMemory(tabId: string) {
   const path = tabPath(tabId);
   await writeArchive(path, async () => {
+    dropHistoryIndex(tabId);
     await preserveReferencedTabAttachments(tabId);
     const cached = indexCache.get(path);
     if (cached) {
@@ -820,6 +832,54 @@ async function regexMatches(
   }
 }
 
+// A candidate key is local to one immutable archive entry. Bodies are always
+// read and authenticated again when the index returns a possible match.
+function archivedDocs(path:string,entries:Entry[],read:ReturnType<typeof pageReader>){
+  return entries.map(entry=>({id:entry.id, timestamp:entry.timestamp,kind:entry.kind,
+    key:archiveSearchKey(path,entry),read:async()=>(await read(entry)).toString('utf8')}));
+}
+
+export async function searchPrevious(context:AgentContext,query:SearchQuery,before?:string,files=false){
+  const id=context.session.id!,path=tabPath(id),archive=await readIndex(path);
+  const current=archive.sources.find(s=>s.key===sourceKey(context))?.number;
+  let end=before?archivePositions(archive).byId.get(before):archive.entries.length;
+  if(end===undefined)return null;
+  const entries:Entry[]=[];
+  let bytes=0;
+  while(end>0&&entries.length<scanLimit){
+    const entry=archive.entries[end-1];
+    if(parseInt(entry.id,10)===current){end--;continue;}
+    if(bytes+entry.bytes>scanBytes)break;
+    entries.push(entry);bytes+=entry.bytes;end--;
+  }
+  if(!entries.length)return {rows:[],links:[],before:null};
+  const file=await openRegular(dialogueFile(path,archive));
+  try{
+    const docs=archivedDocs(path,entries,pageReader(file,path,!!archive.encrypted,entries));
+    const result=await searchDocuments(id,docs,query,files);
+    return {...result,rows:result.rows.map(row=>({...row,id:'archive-'+row.id})),before:end?entries.at(-1)!.id:null};
+  }finally{await file.close();}
+}
+
+export async function archiveWindow(context:AgentContext,message:string){
+  const path=tabPath(context.session.id!),archive=await readIndex(path);
+  const at=archivePositions(archive).byId.get(message);
+  const source=archive.sources.find(s=>s.number===parseInt(message,10));
+  if(at===undefined||!source||source.key===sourceKey(context))return null;
+  const file=await openRegular(dialogueFile(path,archive));
+  try{
+    const rows:SearchRow[]=[];
+    const entries=archive.entries.slice(Math.max(0,at-4),at+5).filter(e=>parseInt(e.id,10)===source.number);
+    const read=pageReader(file,path,!!archive.encrypted,[...entries].reverse());
+    for(const e of entries){
+      const bytes=e.id===message?e.bytes:Math.min(e.bytes,32768);
+      const data=await read(e,bytes);
+      rows.push({id:'archive-'+e.id,kind:e.kind,timestamp:e.timestamp,text:bytes<e.bytes?new StringDecoder('utf8').write(data)+'…':data.toString('utf8')});
+    }
+    return rows;
+  }finally{await file.close();}
+}
+
 export async function listTabConversationMemory(tabId: string, query: MemoryQuery) {
   if (query.regex) {
     try { new RegExp(query.regex, 'iu'); }
@@ -862,15 +922,24 @@ export async function listTabConversationMemory(tabId: string, query: MemoryQuer
       const found = await regexMatches(read, query.regex, ranges.map(range => range.entry), query.limit);
       matches.push(...found.matches);
       scanned = found.scanned;
+    } else if (term) {
+      const queryText=query.mode==='fulltext'?parseSearch(term):{terms:[term],quoted:[term]};
+      const docs=archivedDocs(path,ranges.map(r=>r.entry),read);
+      const hits=await searchDocuments(tabId,docs,queryText,false,query.mode ?? 'literal');
+      scanned=ranges.length;
+      for(const hit of hits.rows){
+        const index=docs.findIndex(d=>d.id===hit.id);
+        const offset=Math.max(0,hit.match.start-100);
+        matches.push({index,text_offset:offset,...excerpt(hit.text,offset,tabMemoryLimits.preview_chars)});
+        if(matches.length>=query.limit){scanned=index+1;break;}
+      }
     } else {
       for (const [index, { entry }] of ranges.entries()) {
-        const bytes = term ? entry.bytes : Math.min(entry.bytes, 4 * (tabMemoryLimits.preview_chars + 1));
+        const bytes = Math.min(entry.bytes, 4 * (tabMemoryLimits.preview_chars + 1));
         const data = await read(entry, bytes);
         const text = bytes === entry.bytes ? data.toString('utf8') : new StringDecoder('utf8').write(data);
         scanned++;
-        const match = term ? text.toLowerCase().indexOf(term) : 0;
-        if (match < 0) continue;
-        const offset = Math.max(0, match - 100);
+        const offset = 0;
         matches.push({ index, text_offset: offset, ...excerpt(text, offset, tabMemoryLimits.preview_chars) });
         if (matches.length >= query.limit) break;
       }

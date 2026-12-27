@@ -3060,7 +3060,7 @@ export function SessionConversation({
             key={readingKey}
             enabled={!touchPhone && canRead && !notificationView}
             active={active}
-            scope={{id:session.id,owner:sameOwner,root:messageRoot,artifacts:artifactDirectory,project:session.project_id??null,native:page?.native_id,generation:page?.generation,
+            scope={{id:session.id,user:userId,owner:sameOwner,root:messageRoot,artifacts:artifactDirectory,project:session.project_id??null,native:page?.native_id,generation:page?.generation,
               before:hasMore?messages[0]?.id:undefined,archiveReady:archive.state==='ready',archiveBefore:archive.query.data?.pages.at(-1)?.before}}
             messages={readingMessages}
             scroll={list}

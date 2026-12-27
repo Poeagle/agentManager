@@ -4,6 +4,7 @@ import { asHistory } from './use-conversation-archive';
 export type ReadingScope = {
   id: string;
   owner: boolean;
+  user?:string;
   project: string | null;
   native?: string | null;
   generation?: string | null;

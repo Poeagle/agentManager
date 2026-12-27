@@ -589,6 +589,9 @@ test('conversation controls share the project toolbar and rich content remains n
   await expect(page.getByRole('heading',{name:'独立交付报告'})).toBeVisible();
   await page.keyboard.press('Escape');
   await input.fill('分析 部分');
+  await expect(global.getByRole('button',{name:/问题 4：分析第/})).toBeVisible();
+  await expect(global.getByRole('button',{name:/问题 2/})).toHaveCount(0);
+  await global.getByRole('button',{name:/^\d+ 条$/}).click();
   await expect(global.getByRole('button',{name:/问题 2/})).toBeVisible();
   await page.screenshot({path:testInfo.outputPath('spotlight.png')});
   const previous=page.viewportSize()!;
@@ -597,7 +600,7 @@ test('conversation controls share the project toolbar and rich content remains n
   await page.screenshot({path:testInfo.outputPath('spotlight-390.png')});
   await page.setViewportSize(previous);
   await global.getByRole('button',{name:'对话',exact:true}).click();
-  // An incomplete all-category scan starts a fresh search when narrowed.
+  await global.getByRole('button',{name:/^\d+ 条$/}).click();
   await expect(global.getByRole('button',{name:/问题 4：分析第/})).toHaveAttribute('aria-current','true');
   await input.press('ArrowDown');
   await input.press('ArrowDown');
@@ -664,5 +667,28 @@ test('conversation controls share the project toolbar and rich content remains n
   await page.setViewportSize({width:1280,height:860});await expect(feed).toBeVisible();await checkLayout();
   await nav.getByRole('button',{name:/跳转到第 1 段对话/}).click();await chat.locator('.session-chat-message.assistant').first().getByRole('link',{name:'本地说明'}).click();
   await expect(page.getByRole('heading',{name:'本地文件已打开'})).toBeVisible();
+  await page.getByRole('button',{name:'关闭文件预览 · README.md'}).click();
+  await expect(page.getByRole('dialog',{name:'文件预览 · README.md'})).toBeHidden();
+  // A fresh file revision must invalidate the warm page. An early result
+  // opens its own bounded window without rewinding the active transcript.
+  appendFileSync(log,Array.from({length:120},(_,n)=>entry('event_msg',{type:'user_message',message:'新增历史消息 '+n})).join(''));
+  await page.keyboard.press('Control+k');
+  await input.fill('from:me "问题 2"');
+  const old=global.getByRole('button',{name:/问题 2：分析第/});
+  await expect(old).toBeVisible();
+  const reads:string[]=[];
+  page.on('request',request=>{if(request.url().includes('/conversation'))reads.push(request.url());});
+  await old.click();
+  const windowDialog=page.getByRole('dialog',{name:'原消息与上下文'});
+  await expect(windowDialog.getByText('问题 2',{exact:true})).toBeInViewport();
+  await expect(windowDialog).toContainText('问题 3');
+  await page.screenshot({path:testInfo.outputPath('history-window.png')});
+  expect(reads.filter(url=>url.includes('/conversation/search'))).toHaveLength(1);
+  expect(reads.some(url=>url.includes('before='))).toBe(false);
+  await page.keyboard.press('Escape');
+  await expect(input).toHaveValue('from:me "问题 2"');
+  await input.fill('from:me "新增历史消息 118"');
+  await expect(global.getByRole('button',{name:'新增历史消息 118'})).toBeVisible();
+  await page.keyboard.press('Escape');
   await page.request.delete(`/api/sessions/${session.id}`);
 });

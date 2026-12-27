@@ -1556,7 +1556,11 @@ it('advertises the actual collaboration limits and rejects the same oversized in
     const archive = (await client.callTool({name:'platform_api',arguments:{action:'describe_tool',tool:'history',tool_action:'search'}})).structuredContent;
     expect(archive?.inputSchema).toMatchObject({properties:{
       limit: { maximum: caps.limits.tab_memory.page_size },
+      target_tab_id: expect.any(Object), mode:expect.any(Object),
     }});
+    const lookup=(target_tab_id?:string)=>client.callTool({name:'platform_api',arguments:{action:'invoke_tool',tool:'history',arguments:{action:'search',mode:'fulltext',query:'闲聊 活跃',target_tab_id}}});
+    expect((await lookup()).structuredContent).toMatchObject({messages:[]});
+    expect((await lookup('dev-two')).structuredContent).toMatchObject({status_code:403});
     const timeout = { request_id: 'invalid-timeout', timeout_seconds: caps.limits.batch_timeout_max + 1 };
     const message = { request_id: 'invalid-text', target_tab_ids: ['dev-two'], text: '字'.repeat(Math.floor(caps.limits.message_bytes / 3) + 1) };
     for (const [path, action, payload] of [['/batches', 'open_batch', timeout], ['/messages', 'send', message]] as const) {

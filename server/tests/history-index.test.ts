@@ -1,0 +1,81 @@
+import { expect, it } from 'vitest';
+import { searchDocuments, dropHistoryIndex } from '../src/services/history-index.js';
+import { parseSearch, readingMatch } from '../src/shared/history-search.js';
+
+it('verifies terms, phrases, identifiers, compatibility forms and bounded fuzzy matches', async () => {
+  const texts = [
+    '闲聊显示在活跃列表',
+    '闲聊 活跃',
+    '活跃记录之前的闲聊',
+    'ＡＰＩ reports/v0.4.0-rc.1',
+    '闲中间聊',
+    '🌊海豚',
+    '[报告](reports/%E6%B5%B7%E8%B1%9A.csv)',
+  ];
+  const docs = texts.map((text, i) => ({
+    id: String(i),
+    key: String(i),
+    timestamp: '2026-12-20T02:00:00Z',
+    kind: 'user' as const,
+    read: async () => text,
+  }));
+  const ids = async (q: string) => (await searchDocuments('words', docs, parseSearch(q))).rows.map((r) => r.id);
+  expect(await ids('闲聊 活跃')).toEqual(['0', '1', '2']);
+  expect(await ids('"闲聊 活跃"')).toEqual(['1']);
+  expect(await ids('from:me "闲聊" after:2026-12-20')).toEqual(['0', '1', '2']);
+  expect(await ids('闲聊')).toEqual(['0', '1', '2', '4']);
+  expect(await ids('from:ai 闲聊')).toEqual([]);
+  expect(await ids('after:2026-12-21 闲聊')).toEqual([]);
+  expect(await ids('api "0.4.0"')).toEqual(['3']);
+  const api = parseSearch('api');
+  expect((await searchDocuments('words', docs, api, false, 'literal')).rows).toHaveLength(0);
+  expect((await searchDocuments('words', docs, api, false, 'fulltext')).rows.map((r) => r.id)).toEqual(['3']);
+  expect(await ids('🌊')).toEqual(['5']);
+  expect(await ids('聊')).toEqual(['0', '1', '2', '4']);
+  expect(
+    (await searchDocuments('words', [{ ...docs[6], kind: 'final' }], parseSearch('海豚'), true)).links,
+  ).toHaveLength(1);
+  expect(await ids('abc OR *')).toEqual([]);
+  expect(readingMatch('闲聊' + 'x'.repeat(300) + '活跃和闲聊', ['闲聊', '活跃'])?.start).toBe(302);
+  dropHistoryIndex('words');
+});
+it('avoids re-reading unrelated bodies even for file searches, incrementally indexes additions and evicts on delete', async () => {
+  let reads = 0;
+  const docs = Array.from({ length: 120 }, (_, i) => ({
+    id: String(i),
+    key: String(i),
+    kind: 'final' as const,
+    timestamp: null,
+    read: async () => {
+      reads++;
+      return i === 72 ? '关键词 命中' : '普通回答 ' + i;
+    },
+  }));
+  const query = parseSearch('关键词');
+  await searchDocuments('agent', docs, query);
+  expect(reads).toBe(120);
+  reads = 0;
+  const result = await searchDocuments('agent', docs, query, true);
+  expect(result.rows.map((row) => row.id)).toEqual(['72']);
+  expect(reads).toBe(1);
+  const appended = {
+    ...docs[1],
+    id: '120',
+    key: '120',
+    read: async () => {
+      reads++;
+      return '额外记录';
+    },
+  };
+  reads = 0;
+  expect((await searchDocuments('agent', [appended, ...docs], parseSearch('额外'))).rows.map((r) => r.id)).toEqual([
+    '120',
+  ]);
+  expect(reads).toBe(1);
+  const unrelated = { ...docs[0], read: async () => '关键词 其他 agent' };
+  expect((await searchDocuments('other', [unrelated], query)).rows[0].text).toContain('其他');
+  dropHistoryIndex('agent');
+  expect((await searchDocuments('agent', [unrelated], query)).rows).toHaveLength(1);
+  dropHistoryIndex('agent');
+  dropHistoryIndex('other');
+});

@@ -231,3 +231,70 @@ it('keeps adjacent archive pages stable and invalidates cursors when the encrypt
   expect(await read('1-999')).toBeNull();
   expect((await read())?.before).toBe('1-960');
 });
+
+it.each(['claude','codex'] as const)('searches %s public text with bounded windows and explicit directed grants', async agent=>{
+  await enableEncryption();
+  const target=tab(agent),caller=tab(agent==='claude'?'codex':'claude');
+  // Exercise an explicit cross-project grant as well as a same-project pair.
+  if(agent==='codex'){
+    getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES ('second','Second',?,?)").run(join(database.dir,'second'),owner);
+    getDb().prepare("UPDATE sessions SET project_id='second' WHERE id=?").run(caller.id);
+    caller.session.project_id='second';
+  }
+  const reader=vi.spyOn(dialogue,'readConversation').mockResolvedValue(source(['已有结论','闲聊名称显示在活跃列表','后续确认']));
+  await captureTabConversationMemory(target.context);
+  getDb().prepare("UPDATE sessions SET native_session_id='next-native' WHERE id=?").run(target.id);
+  reader.mockResolvedValue(source(['后续讨论','当日新记录']));
+  const {registerHistorySearch}=await import('../src/routes/history-search.js');
+  const {createSession,sessionCookieName}=await import('../src/auth.js');
+  const app=Fastify();
+  app.addHook('onRequest',authHook);
+  await app.register(agentDocsRoutes,{prefix:'/api'});
+  await app.register(async a=>registerHistorySearch(a,(_id,_native,messages)=>messages),{prefix:'/api'});
+  const auth={cookie:sessionCookieName()+'='+createSession(owner)};
+  const other=createUser({username:'outsider',password:'isolated-test-only',role:'admin'}).id;
+  const peer={cookie:sessionCookieName()+'='+createSession(other)};
+  const route='/api/sessions/'+target.id+'/conversation/search';
+  const query='from:me "闲聊" 活跃';
+  const post=(payload:object,headers=auth)=>app.inject({method:'POST',url:route,headers,payload});
+  const grant=(action:string,headers=auth)=>app.inject({method:'POST',url:'/api/sessions/'+caller.id+'/conversation/history-access',
+    headers,payload:{target_tab_id:target.id,action}});
+  const history=(suffix='',params={})=>app.inject({url:'/api/agent-docs/memory'+suffix,query:{target_tab_id:target.id,...params},
+    headers:{authorization:'Bearer '+agentDocsLaunch(caller.session)!.environment.AGENT_MANAGER_COLLABORATION_SESSION}});
+  try {
+    const first=await post({query});
+    expect(first.statusCode).toBe(200);
+    expect(first.json()).toMatchObject({rows:[],next:{archive:true}});
+    const cursor=first.json().next;
+    const result=(await post({query,cursor})).json();
+    expect(result).toMatchObject({rows:[{text:'闲聊名称显示在活跃列表',kind:'user'}],next:null});
+    const around=result.rows[0].id;
+    expect((await post({around,native:'next-native'})).json().rows.map((r:any)=>r.text)).toEqual(['已有结论','闲聊名称显示在活跃列表','后续确认']);
+    expect((await post({around,native:'stale'})).statusCode).toBe(409);
+    expect((await post({around,native:'next-native'},peer)).statusCode).not.toBe(200);
+    expect((await post({query,cursor},peer)).statusCode).not.toBe(200);
+    expect((await post({query,cursor:{...cursor,native:'stale'}})).statusCode).toBe(409);
+    expect((await post({query:' '})).statusCode).toBe(400);
+    expect((await history()).statusCode).toBe(403);
+    expect((await grant('grant',peer)).statusCode).toBe(403);
+    expect((await grant('grant')).json().expires).toBeGreaterThan(Date.now());
+    const hits=await history('',{mode:'fulltext',q:query});
+    expect(hits.json()).toMatchObject({messages:[{id:around.slice(8),text:'闲聊名称显示在活跃列表'}]});
+    expect((await history('/'+around.slice(8))).json().text).toBe('闲聊名称显示在活跃列表');
+    expect((await grant('revoke')).json()).toEqual({expires:0});
+    expect((await history('/'+around.slice(8))).statusCode).toBe(403);
+    const {historyAccess}=await import('../src/services/history-access.js');
+    const expires=(await grant('grant')).json().expires;
+    const clock=vi.spyOn(Date,'now').mockReturnValue(expires);
+    try{expect(historyAccess(owner,caller.id,target.id)).toBe(0);}finally{clock.mockRestore();}
+    expect((await history()).statusCode).toBe(403);
+    await grant('grant');
+    getDb().prepare("INSERT INTO session_user_access(session_id,user_id,level) VALUES(?,?,'read')").run(caller.id,other);
+    expect((await history()).statusCode).toBe(403);
+    expect((await grant('grant')).statusCode).toBe(403);
+    getDb().prepare('DELETE FROM session_user_access WHERE session_id=? AND user_id=?').run(caller.id,other);
+    expect((await grant('grant')).json().expires).toBeGreaterThan(Date.now());
+    getDb().prepare("UPDATE sessions SET native_session_id='new-binding' WHERE id=?").run(target.id);
+    expect((await history()).statusCode).toBe(403);
+  }finally{await app.close();}
+});

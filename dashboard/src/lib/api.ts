@@ -813,6 +813,12 @@ export const api = {
     conversation:(sessionId:string,query:{after?:string;before?:string;limit?:string;include_context?:'true';include_runtime?:'false'}={},signal?:AbortSignal)=>fetchJSON<ConversationPage>(`/sessions/${encodeURIComponent(sessionId)}/conversation?${new URLSearchParams(query)}`,{signal, priority: query.before || query.after ? 'auto' : 'high'}),
     artifacts:(session:string,directory:string,offset:number,signal:AbortSignal)=>fetchJSON<{files:AgentArtifact[];directories:string[];next_offset?:number}>(
       '/files/artifacts?'+new URLSearchParams({session_id:session,directory,offset:String(offset)}),{signal}),
+    searchHistory:(id:string,query:string,cursor:import('../../../server/src/shared/history-search').SearchCursor|undefined,files:boolean,signal:AbortSignal)=>
+      fetchJSON<import('../../../server/src/shared/history-search').SearchPage>(`/sessions/${encodeURIComponent(id)}/conversation/search`,{method:'POST',body:JSON.stringify({query,cursor,files}),signal}),
+    historyWindow:({id,...target}:import('../../../server/src/shared/history-search').HistoryTarget,signal:AbortSignal)=>
+      fetchJSON<{rows:import('../../../server/src/shared/history-search').SearchRow[]}>(`/sessions/${encodeURIComponent(id)}/conversation/search`,{method:'POST',body:JSON.stringify(target),signal}),
+    historyAccess:(id:string,target_tab_id:string,action:'check'|'grant'|'revoke')=>
+      fetchJSON<{expires:number}>(`/sessions/${encodeURIComponent(id)}/conversation/history-access`,{method:'POST',body:JSON.stringify({action,target_tab_id})}),
     previousConversations:(sessionId:string,nativeId:string,before?:string,signal?:AbortSignal)=>
       fetchJSON<ConversationArchivePage>(`/sessions/${encodeURIComponent(sessionId)}/conversation/archive?${new URLSearchParams({expected_native_id:nativeId,...(before?{before}:{})})}`,{signal}),
     conversationBrief: (sessionId: string, nativeId: string, draftBytes: number, signal?: AbortSignal) =>

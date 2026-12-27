@@ -1,4 +1,4 @@
-# 回查当前 agent 的对话归档
+# 回查当前或已授权 agent 的对话归档
 
 agent 归档在磁盘按消息加密。按当前 agent 权限使用 `history` 回查，平台只解密请求涉及的消息或搜索范围。
 
@@ -16,11 +16,24 @@ agent 归档在磁盘按消息加密。按当前 agent 权限使用 `history` �
 {"action":"invoke_tool","tool":"history","arguments":{"action":"read","message_id":"<搜索返回的 id>"}}
 ```
 
+默认只读当前 agent。检索多个关键词时加 `mode:"fulltext"`，支持双引号连续短语、`from:me`、`from:ai` 和 `after:YYYY-MM-DD`（UTC 当日及以后）。省略 mode 时 query 仍是字面子串，正则请单独用 regex。
+
+跨 agent 或跨项目回查须由用户在来源 agent 的「搜索对话 → 回查授权」选择目标。仅限本人未共享的项目来源和本人可读的项目目标。授权最长 30 分钟，可随时撤销。搜索和读取均传同一 `target_tab_id`，收到 403 时停止回查该目标。
+
+```json
+{"action":"invoke_tool","tool":"history","arguments":{"action":"search","target_tab_id":"<已授权的目标 ID>","mode":"fulltext","query":"from:me 闲聊 活跃"}}
+```
+
+```json
+{"action":"invoke_tool","tool":"history","arguments":{"action":"read","target_tab_id":"<已授权的目标 ID>","message_id":"<命中的消息 ID>"}}
+```
+
 连接失败时用当前 agent 凭据运行下方 `read-tab-memory`。服务重载期间客户端最多等待 45 秒，连接错误和无匹配结果由回执区分。
 
 `history.search` 每页 1–20 条，默认 12 条。读取更早的记录时把 `next_before` 传回 `before`。
 
 ```sh
+python3 scripts/platform_api.py read-tab-memory --target-tab-id "$target" --fulltext --query "闲聊 活跃"
 python3 scripts/platform_api.py read-tab-memory --query "表格列宽" --limit 5
 python3 scripts/platform_api.py read-tab-memory --from 2026-11-01 --to 2026-11-08 --limit 5
 python3 scripts/platform_api.py read-tab-memory --from-entry 30 --to-entry 45 --regex '列宽|表格溢出'
