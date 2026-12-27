@@ -106,8 +106,6 @@ export function ConversationControls({sessionId,active,phone=false,accountTarget
   const fastTier=model?.service_tiers?.find(tier=>tier.name.trim().toLowerCase()==='fast');
   const fastEnabled=!!fastTier&&(data?.pending?.service_tier??data?.service_tier??model?.default_service_tier)===fastTier.id;
   const limits=selector==='account'&&currentEnvironment?.auth_mode!=='account'?[]:data?.limits||[];
-  const weekly=limits.find(limit=>limit.minutes>=6*24*60);
-  const weeklyRemaining=weekly?Math.round(100-weekly.used_percent):null;
   const shortLimit=limits.find(limit=>limit.minutes>0&&limit.minutes<6*24*60);
   const canEdit=(feature:AgentFeature)=>data?.can_edit_features?.[feature]??data?.can_edit??false;
   const compactReason=compacting?'上下文正在压缩中，请等待完成':!data?.can_edit?'此会话尚未接入实时控制，暂时无法压缩':busy?'停止当前执行后压缩':saving?'正在保存设置':operation?'正在处理会话操作':'压缩当前会话上下文，保留对话记录';
@@ -211,7 +209,6 @@ export function ConversationControls({sessionId,active,phone=false,accountTarget
         <div className="conversation-status-metrics">
           {data.native_id&&cacheRate!==null&&<span className="conversation-control-cache" aria-label={`Cache hit rate ${cacheRate}%`} title="Cumulative cached input tokens divided by cumulative input tokens"><i aria-hidden="true" style={{background:`conic-gradient(${cacheColor} ${cacheRate}%, var(--border) 0)`}}/>Cache <strong style={{color:cacheColor,font:'inherit'}}>{cacheRate}%</strong></span>}
           {data.native_id&&context!==null&&<button type="button" className="conversation-control-context" aria-label="View context token details" aria-haspopup="dialog" title={`Context window: ${usage?.window?.toLocaleString()} tokens; latest request: ${usage?.last.total_tokens?.toLocaleString()} tokens (${context}% used). Click for details.`} onClick={()=>setContextOpen(true)}><i aria-hidden="true" style={{background:`conic-gradient(var(--accent) ${context}%, var(--border) 0)`}}/>Context {compact(usage!.window!)} | {context}%</button>}
-          {weekly&&weeklyRemaining!==null&&<span className="conversation-control-weekly" aria-label={`Weekly remaining ${weeklyRemaining}%`} title={weekly.resets_at?`Resets: ${formatDisplayTimestamp(weekly.resets_at*1000)}`:undefined}><i aria-hidden="true" style={{background:`conic-gradient(${quotaColor(weeklyRemaining)} ${weeklyRemaining}%, var(--border) 0)`}}/>Weekly remaining <strong style={{color:quotaColor(weeklyRemaining),font:'inherit'}}>{weeklyRemaining}%</strong></span>}
           {shortLimit&&<span title={shortLimit.resets_at?`Resets: ${formatDisplayTimestamp(shortLimit.resets_at*1000)}`:undefined}>{shortLimit.minutes%60===0?`${shortLimit.minutes/60}h`:`${shortLimit.minutes}m`} remaining {Math.round(100-shortLimit.used_percent)}%</span>}
           <span className="conversation-control-environment" aria-label="Session information">
             {tokenMetrics.length>0&&<span aria-label="Cumulative token usage">Tokens {tokenMetrics.map(([name,value],index)=><Fragment key={name}>{index>0&&'｜'}<span title={`${tokenMetricDescriptions[name]}（${value.toLocaleString()}）`}>{name}</span></Fragment>)} : {tokenMetrics.map(([name,value],index)=><Fragment key={name}>{index>0&&'｜'}<span title={`${tokenMetricDescriptions[name]}（${value.toLocaleString()}）`}>{compact(value)}</span></Fragment>)}</span>}

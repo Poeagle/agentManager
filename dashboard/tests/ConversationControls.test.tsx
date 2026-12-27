@@ -222,9 +222,12 @@ describe('compact conversation controls',()=>{
   data={...data,usage};mount();await screen.findByRole('button',{name:'Details'});
   expect(screen.queryByRole('button',{name:'View context token details'})).not.toBeInTheDocument();
  });
- it.each([[80,'var(--success)'],[35,'#b7790b'],[20,'#e57b18'],[10,'var(--error)']] as const)('colors weekly remaining %s%% consistently with account quota',async(remaining,color)=>{
-  data={...data,limits:[{used_percent:100-remaining,minutes:10080,resets_at:null}]};mount();const weekly=await screen.findByLabelText(`Weekly remaining ${remaining}%`);
-  expect(weekly.querySelector('i')).toHaveAttribute('style',expect.stringContaining(color));expect(weekly.querySelector('strong')).toHaveStyle({color});
+ it.each(['codex','claude'])('omits weekly quota but keeps shorter limits in the %s status bar',async agent=>{
+  data={...data,agent:sessionAgent({cli_type:agent}),limits:[...data.limits,{used_percent:40,minutes:300,resets_at:null}]};
+  mount();
+  expect(await screen.findByText('5h remaining 60%')).toBeVisible();
+  expect(screen.queryByText(/Weekly remaining/)).not.toBeInTheDocument();
+  expect(screen.queryByLabelText(/Weekly remaining/)).not.toBeInTheDocument();
  });
  it('dismisses model details while selecting and restores them after focus leaves',async()=>{
   mount();const select=await screen.findByRole('combobox',{name:'选择模型'}),label=select.closest('label')!;
@@ -302,7 +305,7 @@ describe('compact conversation controls',()=>{
  });
  it('reads context categories only after clicking the usage indicator without reloading controls',async()=>{
   vi.mocked(api.agent.contextBreakdown).mockReset().mockResolvedValue({context:{source:'jsonl',exact:false,method:'characters_div_3',checked_at:'2026-11-11T12:00:00Z',observed_at:null,model:'model-a',usage:null,partial:false,warnings:[],files_read:1,records_read:1,bytes_read:100,compactions:0,categories:[{id:'user',name:'用户消息',tokens:100,count:1,detail:[]}]}});
-  mount();await screen.findByText('Context 40K | 30%');const weekly=await screen.findByLabelText('Weekly remaining 75%');expect(screen.queryByText(/Tokens Window/)).not.toBeInTheDocument();expect(screen.getByText('Context 40K | 30%').compareDocumentPosition(weekly)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();expect(weekly.querySelector('i')).toHaveAttribute('aria-hidden','true');expect(weekly.querySelector('i')).toHaveAttribute('style',expect.stringContaining('75%'));expect(api.agent.contextBreakdown).not.toHaveBeenCalled();const calls=vi.mocked(api.agent.controls).mock.calls.length;
+  mount();await screen.findByText('Context 40K | 30%');expect(screen.queryByText(/Tokens Window/)).not.toBeInTheDocument();expect(api.agent.contextBreakdown).not.toHaveBeenCalled();const calls=vi.mocked(api.agent.controls).mock.calls.length;
   fireEvent.click(screen.getByRole('button',{name:'View context token details'}));const dialog=await screen.findByRole('dialog',{name:'上下文 Token 详情'});expect(await within(dialog).findByRole('rowheader',{name:'用户消息'})).toBeVisible();expect(api.agent.controls).toHaveBeenCalledTimes(calls);expect(api.agent.contextBreakdown).toHaveBeenCalledTimes(1);fireEvent.keyDown(dialog,{key:'Escape'});expect(screen.queryByRole('dialog')).toBeNull();
  });
  it('places editable controls in the composer slot and keeps usage below',async()=>{
@@ -361,7 +364,7 @@ describe('compact conversation controls',()=>{
  it('opens the overview and switches among three table pages by keyboard',async()=>{
   mount();
   expect(await screen.findByText('Context 40K | 30%')).toBeVisible();
-  expect(await screen.findByLabelText('Weekly remaining 75%')).toBeVisible();
+  expect(screen.queryByText(/Weekly remaining/)).not.toBeInTheDocument();
   const details=screen.getByRole('button',{name:'Details'});
   details.focus();
   fireEvent.click(details);
