@@ -104,10 +104,15 @@ test('conversation controls share the project toolbar and rich content remains n
     const area = mobile.locator('.session-chat-scroll:visible');
     const editor = mobile.locator('.session-chat-composer:visible');
     const header = mobile.locator('.workspace-header');
-    const box = (await area.boundingBox())!;
+    // Measure both edges in one frame while the usage footer loads.
+    const box = await area.evaluate(el => {
+      const { y, height, bottom } = el.getBoundingClientRect();
+      const composer = el.closest('.session-chat')!.querySelector('.session-chat-composer')!;
+      return { y, height, bottom, editorTop: composer.getBoundingClientRect().top, scrollHeight: el.scrollHeight };
+    });
     expect(box.y).toBeCloseTo((await header.boundingBox())!.height,0);
-    expect(box.y+box.height).toBeCloseTo((await editor.boundingBox())!.y,0);
-    expect(await area.evaluate(el=>el.scrollHeight)).toBeGreaterThan(box.height);
+    expect(box.bottom).toBeCloseTo(box.editorTop,0);
+    expect(box.scrollHeight).toBeGreaterThan(box.height);
     await expect(last).toBeInViewport();
     expect(previousPages).toBe(1);
     await mobile.screenshot({path:testInfo.outputPath('chat-full.png')});
@@ -411,8 +416,13 @@ test('conversation controls share the project toolbar and rich content remains n
   } finally { await phone.close(); await page.bringToFront(); }
   await page.goto('/');
   const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});await expect(chat.getByRole('heading',{name:'第 4 部分',exact:true})).toBeVisible();
-  const toolbar=page.getByRole('toolbar',{name:'项目工具栏'});const modes=page.getByRole('group',{name:'会话显示方式'});
-  const toolbarBox=await toolbar.boundingBox(),modeBox=await modes.boundingBox();expect(Math.abs(toolbarBox!.y+toolbarBox!.height/2-modeBox!.y-modeBox!.height/2)).toBeLessThan(2);await expect(page.locator('.session-pane-toolbar')).toHaveCount(0);
+  const toolbar = page.getByRole('toolbar', { name: '项目工具栏' });
+  const conversation = toolbar.getByRole('button', { name: '对话', exact: true });
+  await expect(conversation).toHaveAttribute('aria-pressed', 'true');
+  const toolbarBox = (await toolbar.boundingBox())!;
+  const buttonBox = (await conversation.boundingBox())!;
+  expect(Math.abs(toolbarBox.y + toolbarBox.height / 2 - buttonBox.y - buttonBox.height / 2)).toBeLessThan(2);
+  await expect(page.locator('.session-pane-toolbar')).toHaveCount(0);
   const feed = chat.locator('.session-chat-feed');
   const form = chat.locator('.session-chat-composer form');
   await page.getByRole('button',{name:'任务跟踪',exact:true}).click();
