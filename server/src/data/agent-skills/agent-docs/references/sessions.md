@@ -2,6 +2,18 @@
 
 平台仅启动托管会话。使用 `POST /api/sessions` 时传 `mode=session`。通过 `GET /api/sessions/:id/agent-messages` 查看自己的对话，按消息投递规则发送后续输入。已停用独立 Shell、原始终端及屏幕回放。历史记录保留，关联原生对话的旧记录可按原权限查看。程序任务仍需执行项目的程序执行权限。
 
+## 新建 OpenCode 或 DeepSeek Harness SDK 会话
+
+调用 `platform_api.call` 的 `project.list`，取项目的 `tool_access.session_clients` 和 `agents`。对允许的 `opencode` 或 `deepseek`，从对应的 `launch_providers` 选择有权使用的条目。空数组表示暂无可用的 API Provider。DeepSeek Harness 网页入口仍由用户在浏览器打开。
+
+调用 `session.create` 时用实际返回的项目、Provider 和模型替换下面的占位符。省略 `launch_preference` 时使用该 Provider 的默认模型。每次新建使用独立的请求 ID。
+
+```json
+{"action":"call","resource":"session","operation":"create","request_id":"<新请求 ID>","body":{"project_id":"<项目 ID>","project_path":"<项目目录>","mode":"session","cli_type":"opencode","environment_id":"<launch_providers 中的 id>","launch_preference":{"model_id":"<models 中的模型>"}}}
+```
+
+选择 DeepSeek Harness SDK 时用 `cli_type=deepseek`。缺少环境返回 400，授权失败返回 403，模型不匹配返回 409。重新读取项目和授权后再处理，切勿提交 API Key。发送超时先核对原请求和历史。未声明的模型切换、附件、用量和额度能力保持不可用。
+
 ## 常用平台接口
 
 通过 [MCP 工具](mcp.md) 查项目或管理定时任务。工具不可用时使用 `list-projects`、`read-project` 和[定时任务 Python 命令](scheduled-tasks.md)。下列路径使用当前用户的 agent 凭据。需要字段定义时用 `describe-api "METHOD /api/path"`。

@@ -19,7 +19,9 @@ flowchart TB
   Registry --> Ports[按功能组合的接口]
   Ports --> Codex[Codex 适配器：app-server、rollout、CLI]
   Ports --> Claude[Claude 适配器：Agent SDK、原生历史]
-  Ports --> Remote[后续 Agent：SDK、HTTP 或 WebSocket]
+  Ports --> Stdio[托管进程与公开消息记录]
+  Stdio --> OpenCode[OpenCode ACP]
+  Stdio --> SDK[DeepSeek Harness SDK]
 ```
 
 DeepSeek Harness 网页 agent 通过浏览器桥接连接独立的 Harness 实例。Agent Manager 的 Provider 表格复用上游与模型的展示形式，Harness 插件负责读写其原生 Provider、凭据和模型选择，Agent Manager 保存与当前实例绑定的默认 Provider 和模型标识。此能力由网页 agent 使用，运行在 Harness 的对话由其自身管理。[DeepSeek Harness 网页 agent](deepseek-harness-web.md)
@@ -418,7 +420,7 @@ Codex App Server 冷恢复已有 agent 时，首次原生 `thread/resume` 使用
 
 平台在压缩、简要压缩、新开和重载时，通过 Agent 中立历史读取器归档用户消息、Progress 和 Final。归档按稳定的 agent ID 保存在[实例数据目录](instance-data.md)。网页通过[连续对话](tab-memory-and-knowledge.md#连续对话)分页展示同一 agent 先前的公开消息，不改变原生会话输入。原生历史删除前先确认归档完成。批量摘要、思考、工具输出和自动注入上下文不进入归档。后续会话收到 `read-tab-memory` 回查指引。agent 凭据只能搜索和分段读取本 agent 的归档。跨 agent 和跨项目检索仅供网页用户按权限操作。网页检索复用中立历史分页和归档消息标识，无需适配器提供独立检索服务。明确永久删除 agent 记录时，同时删除其归档。
 
-受平台管理的 Codex Engine 会话和 Claude Harness 会话在启动时收到技能索引及仅供运行时使用的 agent 凭据。凭据绑定 agent 创建者与项目。协作 API 独立验证身份和权限，沿用平台的会话创建、启动配置和发送保护。重新连接浏览器时不会另发一张凭据。已有 Codex 原生线程需要新开平台会话来加载其专用工具环境。DeepSeek 网页 agent 当前保留原有 iframe 会话模型，受管会话接入见下节。
+受平台管理的 Codex Engine 会话和 Claude Harness 会话在启动时收到技能索引及仅供运行时使用的 agent 凭据。凭据绑定 agent 创建者与项目。协作 API 独立验证身份和权限，沿用平台的会话创建、启动配置和发送保护。重新连接浏览器时不会另发一张凭据。已有 Codex 原生线程需要新开平台会话来加载其专用工具环境。OpenCode 和 DeepSeek SDK 使用同一平台身份入口。DeepSeek 网页 agent 保留原有 iframe 会话模型。
 
 通过协作 API 创建的子 agent 用 `parent_session_id` 识别。平台在子 agent 启动和接收协作任务时提供子 Agent 身份和 Skill 路径。子 Agent 先读 Skill，再按任务正文执行。父 Agent 的正文只需提供具体工作与验收条件。子 agent 保留对话输入区、用量和模型、账号等会话设置，编辑草稿和更改设置沿用会话权限与能力限制。网页禁用直接发送，用户在协调 Agent 会话中沟通。平台复用共享的实时流和历史观察，将子 agent 的原生提问、授权请求和执行报错写入直属父 agent 的协作收件箱，并以原生会话和事件标识去重。父 Agent 收到后可以自行协调，或在必要时向上一级回传。网页通知和企微项目通知只发布面向用户的 Agent 会话事件。原生审批权限沿用原有边界。
 
@@ -451,7 +453,19 @@ Codex 对话从原生历史恢复 `agent-docs` 技能索引，并在“自动信
 不创建平台会话记录，也不注册 Agent 对话能力。部署和模型接入见
 [DeepSeek Harness 网页 agent](deepseek-harness-web.md)。
 
-官方也提供 `dsh sdk`（stdio JSON-RPC）与 `dsh acp`（stdio ACP），可用于未来的受管 Agent 接入。
+## OpenCode 与 DeepSeek Harness 托管会话
+
+项目的「打开」和「＋」提供 OpenCode（`opencode`）和 DeepSeek Harness SDK（`deepseek`）。两者复用已启用、有使用权限的 Codex API Provider，支持 Responses 和 Chat Completions。选择模型后新建，模型在当前原生会话内保持固定。项目授权和 Provider 使用权限分别检查。对已保存授权名单的成员，项目管理员需按需开放新增类型。
+
+服务端使用服务账号 PATH 中的 `opencode acp` 和 `dsh --profile sdk`。也可将运行入口安装在数据库目录下的 `managed-tools/bin`，或由服务管理员指定 `AGENTMANAGER_OPENCODE_BIN` 和 `AGENTMANAGER_DSH_BIN` 的可执行路径。程序直接接收参数，无需在路径中拼接选项。本机验收版本为 OpenCode 1.19.6、@deepseek-ai/dsh 0.4.0-rc.1（独立使用 Node 24.24.0）。OpenCode 需支持 ACP v1 的 session/resume 和 HTTP MCP。SDK 需支持 session/prompt 回执、session/wait 和 session/resume。运行时未安装或协议不兼容时启动失败，不切换到其他引擎。
+
+每个原生绑定在数据库目录下的 `managed-sessions` 中使用独立的 HOME、工作状态和公开消息 SQLite 日志。原生标识只作为数据保存。程序使用受限环境变量和单独进程组，模型请求经临时回环服务转发。回环凭据只允许请求该次启动指定的模型，服务逐次检查来源授权，真实模型密钥留在平台。平台工具按当前会话提供 HTTP MCP 身份。进程隔离不提供操作系统级文件沙箱，部署时仍需限制服务账号可访问的目录。
+
+`stdio` 实现进程管理、JSON-RPC、运行状态、公开历史、交互转发与释放。ACP 标准事件由 ACP 客户端转换。DeepSeek 适配器实现 SDK 公开的 JSON-RPC 协议，按已提交的消息块显示回答。SDK 暂无单轮取消接口，停止时关闭独立进程，下次输入通过原生恢复继续。ACP 先请求取消，超时才关闭进程。空闲五分钟释放进程和临时转发端口。浏览器订阅只读已有状态，重启后第一次输入才恢复原生上下文。
+
+公开历史只覆盖平台接入后提交的问答。正在流式生成的未完成片段、原生思考和工具详情不作为完整历史。原网页会话仍留在 Harness。未声明运行中切换模型、自动重试、原生压缩、附件、用量及额度等能力。新开走统一生命周期，旧记录归档后清理绑定目录。
+
+参考 [OpenCode ACP](https://opencode.ai/docs/cli/acp/) 和 [DeepSeek SDK 协议](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/sdk/protocol/README.md)。
 
 ## Codex 账号环境
 

@@ -1,0 +1,112 @@
+import Database from 'better-sqlite3';
+import { join, dirname } from 'node:path';
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { config } from '../../../config.js';
+import { NATIVE_SESSION_ID_RE } from '../native-identifiers.js';
+import type { AgentContext, AgentHistoryQuery, AgentMessage } from '../types.js';
+
+// The platform handle names an isolated installation home. The engine's opaque
+// ID stays in the journal, never in a filesystem path.
+export function homeFor(agent: string, id: string) {
+  if (!NATIVE_SESSION_ID_RE.test(id)) throw Error('无效的会话标识');
+  return join(dirname(config.dbPath), 'managed-sessions', agent, id);
+}
+export type Binding = { owner: string; remote: string; model: string; environment: string };
+export class Journal {
+  private db: Database.Database;
+  constructor(
+    readonly home: string,
+    create = false,
+  ) {
+    if (create) mkdirSync(home, { recursive: true, mode: 0o700 });
+    this.db = new Database(join(home, 'public.sqlite'), { fileMustExist: !create, timeout: 200 });
+    if (create)
+      this.db.exec(
+        'CREATE TABLE binding(owner TEXT,remote TEXT,model TEXT,environment TEXT); CREATE TABLE messages(seq INTEGER PRIMARY KEY,id TEXT UNIQUE,body TEXT NOT NULL, accepted INTEGER NOT NULL DEFAULT 0)',
+      );
+  }
+  bind(b: Binding) {
+    this.db.prepare('INSERT INTO binding VALUES(@owner,@remote,@model,@environment)').run(b);
+  }
+  binding(c: AgentContext) {
+    const b = this.db.prepare('SELECT * FROM binding').get() as Binding | undefined;
+    if (!b || b.owner !== c.session.created_by_user_id || b.environment !== c.session.agent_environment_id)
+      throw Error('无法确认原生会话归属');
+    return b;
+  }
+  prior(id: string) {
+    const row = this.db.prepare('SELECT body,accepted FROM messages WHERE id=?').get(id) as
+      { body: string; accepted: number } | undefined;
+    return row ? { message: JSON.parse(row.body) as AgentMessage, accepted: !!row.accepted } : undefined;
+  }
+  accept(id: string) {
+    this.db.prepare('UPDATE messages SET accepted=1 WHERE id=?').run(id);
+  }
+  save(message: AgentMessage) {
+    this.db.prepare('INSERT INTO messages(id,body) VALUES(?,?)').run(message.id, JSON.stringify(message));
+  }
+  page(generation: string, q: AgentHistoryQuery = {}) {
+    const limit = Math.max(1, Math.min(q.limit || 60, 500));
+    const cursor = q.after || q.before;
+    const row = cursor
+      ? (this.db.prepare('SELECT seq FROM messages WHERE id=?').get(cursor) as { seq: number } | undefined)
+      : undefined;
+    const forward = !!q.after && !!row;
+    const sql = forward ? 'seq>? ORDER BY seq ASC' : 'seq<? ORDER BY seq DESC';
+    const records = this.db
+      .prepare('SELECT body FROM messages WHERE ' + sql + ' LIMIT ?')
+      .iterate(row?.seq ?? Number.MAX_SAFE_INTEGER, limit + 1);
+    const messages: AgentMessage[] = [];
+    let size = 0,
+      has_more = false;
+    for (const entry of records) {
+      const body = (entry as { body: string }).body;
+      if (messages.length === limit || (messages.length && size + body.length > 4 * 1024 * 1024)) {
+        has_more = true;
+        break;
+      }
+      size += body.length;
+      const message: AgentMessage = JSON.parse(body);
+      messages.push(message);
+    }
+    if (!forward) messages.reverse();
+    return { messages, has_more, reset: !!cursor && !row, available: true, generation };
+  }
+  close() {
+    this.db.close();
+  }
+}
+
+export function storedModel(agent: string, c: AgentContext) {
+  if (!c.nativeId) return;
+  const log = new Journal(homeFor(agent, c.nativeId));
+  try {
+    return log.binding(c).model;
+  } finally {
+    log.close();
+  }
+}
+export function readPage(agent: string, c: AgentContext, q: AgentHistoryQuery) {
+  if (!c.nativeId || !NATIVE_SESSION_ID_RE.test(c.nativeId)) return null;
+  const path = homeFor(agent, c.nativeId);
+  if (!existsSync(join(path, 'public.sqlite'))) return null;
+  const log = new Journal(path);
+  try {
+    log.binding(c);
+    return log.page(c.nativeId, q);
+  } finally {
+    log.close();
+  }
+}
+export function purge(agent: string, c: AgentContext) {
+  if (!c.nativeId) return;
+  const path = homeFor(agent, c.nativeId);
+  if (!existsSync(path)) return;
+  const log = new Journal(path);
+  try {
+    log.binding(c);
+  } finally {
+    log.close();
+  }
+  rmSync(path, { recursive: true, force: true });
+}

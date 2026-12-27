@@ -3,6 +3,7 @@
 .project-open-path {display:flex;align-items:center;gap:7px;margin:0 0 20px;color:var(--text-muted);font-size:12px;min-width:0;}
 .project-open-path svg {flex-shrink:0;}
 .project-open-path span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.project-open-form:not([data-phone-create]) .project-open-mode + .project-open-mode {margin-top:10px;}
 .project-open-mode {display:flex;align-items:center;gap:10px;}
 .project-open-mode label,.project-open-environment-label {color:var(--text-secondary);font-size:12px;font-weight:600;}
 .project-open-mode label {flex-shrink:0;}

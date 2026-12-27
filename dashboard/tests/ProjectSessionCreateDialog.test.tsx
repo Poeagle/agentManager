@@ -227,3 +227,37 @@ it.each(['codex','claude'])('creates a named phone %s agent after the keyboard c
     expect(body).not.toHaveProperty('launch_preference');
   }finally{view.unmount();client.clear();models.mockRestore();}
 });
+
+describe('catalog-based managed launchers',()=>{
+  it.each(['opencode','deepseek'])('submits the authorized provider and model on %s',async id=>{
+    const client=new QueryClient();
+    const agent={...builtinAgentDescriptors()[0],id,label:id,launch_providers:[
+      {id:'provider:mock',name:'Mock',models:['one','two'],defaultModel:'one'},
+      {id:'provider:second',name:'Second',models:['other'],defaultModel:'other'}]};
+    const fixture={...project,agent_catalog:[agent],tool_access:{...project.tool_access!,session_clients:[id]}};
+    const providerLabel=id==='deepseek'?'账号':'Provider';
+    const view=render(<QueryClientProvider client={client}><ProjectSessionCreateDialog project={fixture}
+      phone={id==='deepseek'?{userId:'u',sessions:[]}:undefined} onClose={()=>{}} onSessionCreated={()=>{}}/></QueryClientProvider>);
+    try {
+      expect(screen.getByLabelText('模型')).toHaveValue('one');
+      fireEvent.change(screen.getByLabelText(providerLabel),{target:{value:'provider:second'}});
+      expect(screen.getByLabelText('模型')).toHaveValue('other');
+      fireEvent.change(screen.getByLabelText(providerLabel),{target:{value:'provider:mock'}});
+      fireEvent.change(screen.getByLabelText('模型'),{target:{value:'two'}});
+      await userEvent.click(screen.getByRole('button',{name:'新建 agent'}));
+      await waitFor(()=>expect(api.sessions.create).toHaveBeenCalledWith(expect.objectContaining({
+        cli_type:id,environment_id:'provider:mock',launch_preference:{model_id:'two'}})));
+    } finally{view.unmount();client.clear();}
+  });
+  it('blocks creation without an accessible provider',()=>{
+    const client=new QueryClient();
+    const agent={...builtinAgentDescriptors()[0],id:'custom',launch_providers:[]};
+    const view=render(<QueryClientProvider client={client}><ProjectSessionCreateDialog
+      project={{...project,agent_catalog:[agent],tool_access:{...project.tool_access!,session_clients:['custom']}}}
+      onClose={()=>{}} onSessionCreated={()=>{}}/></QueryClientProvider>);
+    try {
+      expect(screen.getByRole('alert')).toHaveTextContent('暂无已授权');
+      expect(screen.getByRole('button',{name:'新建 agent'})).toBeDisabled();
+    }finally{view.unmount();client.clear();}
+  });
+});

@@ -1,0 +1,323 @@
+import { randomUUID } from 'node:crypto';
+import { rmSync } from 'node:fs';
+import { capabilities, type AgentContext, type AgentDefinition, type ModelPreference } from '../types.js';
+import { readModelPreference } from '../model-preferences.js';
+import { Journal, homeFor, purge, readPage, storedModel } from './history.js';
+import { provider, type ModelSource } from './provider.js';
+import type { Driver } from './protocol.js';
+import { Runtime } from './runtime.js';
+
+export function stdioAdapter(
+  id: string,
+  label: string,
+  color: string,
+  driver: Driver,
+  source: ModelSource,
+): AgentDefinition {
+  const providers = source.choices;
+  const descriptor: AgentDefinition['descriptor'] = {
+    id,
+    label,
+    sessionHost: 'managed',
+    presentation: { icon: 'agent', color, order: 30 },
+    capabilities: capabilities([
+      'history',
+      'runtime',
+      'input',
+      'stream',
+      'controls',
+      'questions',
+      'newConversation',
+      'launch',
+      'resume',
+      'interrupt',
+      'stopTurn',
+    ]),
+  };
+  // A recovered platform binding may be observed before the first input.
+  // Attaching viewers must never spawn a native process.
+  const subscriptions = new Map<string, Set<(frame: import('../events.js').AgentStreamFrame) => void>>();
+  const changes = new Map<string, Set<() => void>>();
+  const key = (c: AgentContext) => JSON.stringify([c.session.id, c.nativeId, c.session.agent_environment_id]);
+  function subscribe<T>(store: Map<string, Set<T>>, c: AgentContext, value: T) {
+    const k = key(c),
+      set = store.get(k) ?? new Set<T>();
+    set.add(value);
+    store.set(k, set);
+    return () => {
+      set.delete(value);
+      if (!set.size) store.delete(k);
+    };
+  }
+  const live = new Map<string, Runtime>();
+  const get = (c: AgentContext) => {
+    const runtime = c.nativeId ? live.get(c.nativeId) : undefined;
+    if (
+      runtime &&
+      (runtime.context.session.id !== c.session.id ||
+        runtime.context.session.agent_environment_id !== c.session.agent_environment_id)
+    )
+      throw Error('会话绑定已变化');
+    return runtime;
+  };
+  const closing = new Map<string, Promise<void>>();
+  async function release(c: AgentContext) {
+    const handle = c.nativeId;
+    if (!handle) return;
+    const runtime = get(c);
+    if (!runtime) return closing.get(handle);
+    live.delete(handle);
+    const done = runtime.close().finally(() => closing.delete(handle));
+    closing.set(handle, done);
+    await done;
+  }
+  async function discard(c: AgentContext) {
+    await release(c);
+    purge(id, c);
+  }
+  async function launch(c: AgentContext, resume = false, requested?: ModelPreference) {
+    if (!c.projectPath || !c.session.id || !c.session.created_by_user_id)
+      throw Error('缺少会话身份或工作目录');
+    const item = provider(source, c);
+    if (resume && c.nativeId && closing.has(c.nativeId)) await closing.get(c.nativeId);
+    const existing = resume && get(c);
+    if (existing) {
+      await existing.start();
+      return existing;
+    }
+    const handle = resume ? c.nativeId : randomUUID();
+    if (!handle) throw Error('会话标识缺失');
+    const home = homeFor(id, handle);
+    const journal = new Journal(home, !resume);
+    let runtime: Runtime | undefined;
+    try {
+      const binding = resume ? journal.binding(c) : undefined;
+      const model =
+        binding?.model ??
+        requested?.model ??
+        readModelPreference(c.session.created_by_user_id, c.session.id)?.model ??
+        item.defaultModel;
+      if (!item.models.includes(model)) throw Error('模型已不在 Provider 的可用列表');
+      runtime = new Runtime(
+        driver,
+        source,
+        { ...c, nativeId: handle },
+        journal,
+        model,
+        () => {
+          if (runtime && live.get(handle) === runtime) void release(runtime.context);
+        },
+        binding?.remote,
+      );
+      const k = key(runtime.context);
+      runtime.listeners.add((frame) => {
+        for (const emit of subscriptions.get(k) ?? []) emit(frame);
+      });
+      runtime.watchers.add(() => {
+        for (const changed of changes.get(k) ?? []) changed();
+      });
+      live.set(handle, runtime);
+      await runtime.start();
+      return runtime;
+    } catch (error) {
+      if (live.get(handle) === runtime) live.delete(handle);
+      if (runtime) await runtime.close();
+      else journal.close();
+      if (!resume) rmSync(home, { recursive: true, force: true });
+      throw error;
+    }
+  }
+  const messageId = (value: string) => 'user-' + value;
+  return {
+    descriptor,
+    identity: {
+      read: (s) => s.native_session_id ?? null,
+      purgeHistory: discard,
+      providerRemoved: (s) => source.removed(s.agent_environment_id ?? ''),
+      accountLabel: (s) =>
+        s.created_by_user_id
+          ? providers(s.created_by_user_id).find((p) => p.id === s.agent_environment_id)?.name
+          : undefined,
+    },
+    environment: {
+      choices: providers,
+      canUse: (env, user) => providers(user).some((p) => p.id === env),
+      canControl: () => false,
+    },
+    management: {
+      catalogProviders: () => [],
+      inspect: async () => ({
+        agent: descriptor,
+        installation: {
+          status: 'unknown',
+          executable: null,
+          version: null,
+          latestVersion: null,
+          updateAvailable: false,
+          installCommand: '',
+          updateCommand: '',
+        },
+        authentication: { status: 'not_applicable', method: 'Provider', detail: '使用已授权的 API Provider' },
+        actions: [],
+        providers: [],
+        configFiles: [],
+        defaults: [],
+        diagnostics: [],
+        providerManagement: { create: false, delete: false, update: false, fields: [], actions: [] },
+        applySemantics: {
+          settings: 'new_session',
+          providers: 'new_session',
+          detail: '创建时选择共享的 API Provider 和模型',
+        },
+        checkedAt: new Date().toISOString(),
+      }),
+    },
+    launch: {
+      supportsPlatformTools: true,
+      platformSkillDiscovery: 'catalog',
+      supportsInitialClientId: true,
+      collaborationEnvironmentId: (s) => s.agent_environment_id ?? '',
+      collaborationOptions: async (user, _project, quota, env) =>
+        providers(user)
+          .filter((p) => !env || p.id === env)
+          .map((p) => ({
+            agent_id: id,
+            environment_id: p.id,
+            name: p.name,
+            models: p.models.map((model_id) => ({ model_id, reasoning_efforts: [], service_tiers: [] })),
+            ...(quota ? { quota: { status: 'unknown' as const, windows: [] } } : {}),
+          })),
+      validateCollaborationLaunch: async (user, _project, s) => {
+        const p = providers(user).find((item) => item.id === s.environment_id);
+        if (!p || s.reasoning_effort || s.service_tier || (s.model_id && !p.models.includes(s.model_id)))
+          return { error: '无权使用所选 Provider 或模型配置不可用' };
+        return { preference: { model: s.model_id || p.defaultModel, effort: '' } };
+      },
+      prepare: async (c, task, resume, clientId) => {
+        const runtime = await launch(c, resume);
+        const nativeId = runtime.context.nativeId!;
+        if (!resume && task.trim()) {
+          const initialMessageId = messageId(clientId ?? randomUUID());
+          try {
+            await runtime.submit(task, initialMessageId);
+          } catch (e) {
+            await discard(runtime.context);
+            throw e;
+          }
+          return { nativeId, initialMessageId };
+        }
+        return { nativeId };
+      },
+    },
+    history: {
+      read: async (c, q) => readPage(id, c, q),
+      context: async (c, rounds) => {
+        const messages = readPage(id, c, { limit: rounds * 2 })?.messages ?? [];
+        return messages.flatMap((m, i) =>
+          m.role === 'user'
+            ? [{ user: m.text, assistant: messages[i + 1]?.role === 'assistant' ? messages[i + 1].text : '' }]
+            : [],
+        );
+      },
+    },
+    runtime: {
+      read: async (c) =>
+        get(c)?.state() ?? {
+          source: 'managed_stdio',
+          state: 'unknown',
+          session_id: c.nativeId,
+          reason: 'detached',
+          observed_at: new Date().toISOString(),
+          last_activity_at: null,
+        },
+      liveExecution: (_, native) => live.get(native)?.state().state,
+      subscribe: (c, changed) => subscribe(changes, c, changed),
+    },
+    controls: {
+      read: async (c) => {
+        const runtime = get(c);
+        const selected = provider(source, c);
+        const model = runtime?.model ?? storedModel(id, c) ?? null;
+        return {
+          model,
+          effort: null,
+          provider: selected.name,
+          cwd: c.projectPath,
+          cli_version: null,
+          engine_version: null,
+          installed_cli_version: null,
+          git: null,
+          state: runtime?.state().state ?? null,
+          permission: null,
+          approval: null,
+          service_tier: null,
+          usage: null,
+          limits: [],
+          usage_observed_at: null,
+          models: [],
+          loaded: !!model,
+          warning: null,
+          native_id: c.nativeId!,
+          checked_at: new Date().toISOString(),
+        };
+      },
+    },
+    input: {
+      supportsClientIdentity: true,
+      supportsInitialClientIdentity: true,
+      messageId,
+      submit: async (c, text, clientId, attachments, options) => {
+        if (attachments?.length || options?.afterCurrentTurn) return false;
+        provider(source, c);
+        const runtime =
+          get(c) ??
+          (await launch(
+            { ...c, ...(await (await import('../session.js')).sessionPlatformTools(c.session)) },
+            true,
+          ));
+        return runtime.submit(text, messageId(clientId ?? randomUUID()));
+      },
+    },
+    stream: {
+      scope: (c) => c.session.id ?? '',
+      observe: (c, emit) => {
+        const runtime = get(c);
+        if (runtime) emit(runtime.snapshot());
+        else
+          emit({
+            type: 'snapshot',
+            messages: readPage(id, c, { limit: 32 })?.messages ?? [],
+            connected: true,
+            interactions: [],
+            activities: [],
+            compaction: null,
+            busy: false,
+            turn_id: null,
+            started_at: null,
+            completed_at: null,
+            stage: 'idle',
+          });
+        return Object.assign(subscribe(subscriptions, c, emit), {
+          respond: (id: string, answer: unknown) => {
+            const current = get(c);
+            if (!current) throw Error('会话未连接');
+            current.respond(id, answer);
+          },
+        });
+      },
+      shutdown: async () => {
+        await Promise.all([...closing.values(), ...[...live.values()].map((r) => release(r.context))]);
+      },
+    },
+    lifecycle: {
+      release,
+      discardFresh: discard,
+      prepareFresh: async (c, preference) => {
+        const model = preference?.model ?? get(c)?.model ?? storedModel(id, c);
+        return (await launch(c, false, model ? { model, effort: '' } : undefined)).context.nativeId!;
+      },
+      interrupt: release,
+      stopTurn: async (c, turn) => (await get(c)?.interrupt(turn)) ?? false,
+    },
+  };
+}

@@ -1,4 +1,4 @@
-import {agentDescriptors} from '../services/agents/index.js';
+import {agentDescriptors,getAgent} from '../services/agents/index.js';
 import {FastifyPluginAsync} from 'fastify';
 import {getDb} from '../db/index.js';
 import {nanoid} from 'nanoid';
@@ -264,7 +264,10 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
         owner_key:string|null; owner_name:string|null; owner_display:string|null;
       })[];
     const accessFor = projectListAccess(userId);
-    return {agents:agentDescriptors(),
+    return {agents:agentDescriptors().map(agent=>{
+      const choices=getAgent(agent.id).environment?.choices;
+      return choices?{...agent,launch_providers:choices(userId)}:agent;
+    }),
       projects: projects.map(({owner_key,owner_name,owner_display,...project}) => {
         const access = accessFor(project);
         return {

@@ -1,0 +1,102 @@
+import { randomBytes } from 'node:crypto';
+import { createServer } from 'node:http';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import type { AgentContext } from '../types.js';
+
+export interface ModelSource {
+  choices: NonNullable<import('../types.js').AgentEnvironmentPort['choices']>;
+  removed(binding: string): boolean;
+  route(binding: string): { baseUrl: string; chat: boolean; key: string };
+}
+export function provider(source: ModelSource, context: AgentContext) {
+  const { created_by_user_id, agent_environment_id } = context.session;
+  const selected =
+    created_by_user_id && source.choices(created_by_user_id).find((item) => item.id === agent_environment_id);
+  if (!selected || (context.environmentAccess && !context.environmentAccess(selected.id)))
+    throw Error('请先选择有权使用的 API Provider');
+  return selected;
+}
+
+// A short-lived loopback credential is scoped to one process, one model and one route.
+// Recheck source authorization on every request, including native tool continuations.
+export async function openGateway(source: ModelSource, context: AgentContext, model: string) {
+  const binding = provider(source, context).id;
+  const { chat } = source.route(binding);
+  const suffix = chat ? '/chat/completions' : '/responses';
+  const token = randomBytes(32).toString('hex');
+  const server = createServer({ requestTimeout: 30000, headersTimeout: 10000 }, async (req, res) => {
+    const controller = new AbortController();
+    res.once('close', () => controller.abort());
+    try {
+      if (
+        req.method !== 'POST' ||
+        req.url !== '/v1' + suffix ||
+        req.headers.authorization !== 'Bearer ' + token ||
+        !source
+          .choices(context.session.created_by_user_id!)
+          .some((p) => p.id === binding && p.models.includes(model))
+      ) {
+        res.writeHead(403).end();
+        return;
+      }
+      const chunks: Buffer[] = [];
+      let bytes = 0;
+      for await (const chunk of req) {
+        if ((bytes += chunk.length) > 32 * 1024 * 1024) {
+          res.writeHead(413).end();
+          return;
+        }
+        chunks.push(chunk);
+      }
+      const body = Buffer.concat(chunks);
+      if (JSON.parse(body.toString()).model !== model) {
+        res.writeHead(403).end();
+        return;
+      }
+      const route = source.route(binding);
+      if (chat !== route.chat || !provider(source, context).models.includes(model)) throw Error();
+      const url = new URL(route.baseUrl);
+      url.pathname =
+        url.pathname.replace(/\/+$/, '').replace(/\/(responses|chat\/completions|models)$/i, '') + suffix;
+      const key = route.key;
+      const result = await fetch(url, {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' },
+        redirect: 'error',
+        body,
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(600000)]),
+      });
+      if (!result.ok || !result.body) {
+        await result.body?.cancel();
+        res
+          .writeHead(result.status, { 'content-type': 'application/json' })
+          .end(JSON.stringify({ error: { message: 'Provider HTTP ' + result.status } }));
+        return;
+      }
+      res.writeHead(result.status, {
+        'content-type': result.headers.get('content-type') || 'application/json',
+      });
+      await pipeline(Readable.fromWeb(result.body as any), res);
+    } catch {
+      if (!res.headersSent) res.writeHead(502);
+      res.end();
+    }
+  });
+  server.maxConnections = 8;
+  await new Promise<void>((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  if (!address || typeof address === 'string') throw Error('Provider 代理启动失败');
+  return {
+    chat,
+    model,
+    url: 'http://127.0.0.1:' + address.port + '/v1',
+    token,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      }),
+  };
+}
+export type Gateway = Awaited<ReturnType<typeof openGateway>>;
