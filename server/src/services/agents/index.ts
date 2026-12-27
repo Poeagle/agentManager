@@ -10,5 +10,5 @@ import { deepSeek } from './deepseek/driver.js';
 import { openCode } from './opencode/driver.js';
 registerAgent(codexAdapter);
 registerAgent(claudeAdapter);
-registerAgent(stdioAdapter('opencode', 'OpenCode', '#2563eb', openCode, sharedApi));
-registerAgent(stdioAdapter('deepseek', 'DeepSeek Harness SDK', '#4d6bfe', deepSeek, sharedApi));
+registerAgent(stdioAdapter('opencode', 'openCode', '#2563eb', openCode, sharedApi));
+registerAgent(stdioAdapter('deepseek', 'dsh', '#4d6bfe', deepSeek, sharedApi));

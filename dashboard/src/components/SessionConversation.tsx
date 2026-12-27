@@ -373,7 +373,8 @@ export function SessionConversation({
   const composerRef=useRef({key:storageKey,value:composer});
   const [draft, setDraft] = useState(composer.draft);
   function persistComposer(change:Partial<ComposerState>) {
-    const next={...composerRef.current.value,...change};
+    const edited='draft' in change||'draftQuote' in change||'draftAttachments' in change;
+    const next={...composerRef.current.value,...(edited&&{restoredInput:undefined}),...change};
     try{loadComposer(composerRef.current.key);}catch{setStorageError('保存的草稿无法读取，请保留浏览器数据。');return false;}
     try{saveComposer(composerRef.current.key,next);setStorageError('');}
     catch{setStorageError('草稿保存失败，请保留此页面并复制内容备份。');return false;}
@@ -522,6 +523,7 @@ export function SessionConversation({
   const initialHistoryPage = useEffectEvent(() => touchPhone ? phoneHistoryPage : {});
   const pinned = useRef(true);
   const lastScrollTop = useRef(0);
+  const lastViewportHeight = useRef(0);
   const initialHistoryScroll = useRef(false);
   const sendingRef = useRef(false);
   const submissionIdentity = useRef<{ fingerprint: string; id: string } | null>(
@@ -542,7 +544,7 @@ export function SessionConversation({
   }, [messages]);
   const draftRef = useRef(draft);
   draftRef.current = draft;
-  const changeDraft = useCallback((text: string, extra?: Pick<ComposerState, 'draftQuote'>) => {
+  const changeDraft = useCallback((text: string, extra?: Pick<ComposerState, 'draftQuote'|'restoredInput'>) => {
     draftVersion.current++;
     draftRef.current = text;
     setDraft(text);
@@ -554,11 +556,18 @@ export function SessionConversation({
     readingRoot.current?.querySelector<HTMLElement>('.session-chat-editor')?.focus({preventScroll:true});
   }, []);
   useEffect(()=>{
+    // A page reload can abort HTTP after the engine accepted the input.
+    // Retire only its unedited recovery copy, never a new draft or an active retry.
+    const restored=composerRef.current.value.restoredInput;
+    if(restored && restored.nativeId===page?.native_id && !submissionIdentity.current &&
+       messages.some(m=>m.role==='user'&&!m.optimistic&&!m.queued&&m.client_id===restored.clientId)){
+      changeDraft('',{draftQuote:undefined});
+    }
     const pending=composerRef.current.value.pending;
     if(pending&&messages.some(m=>m.role==='user'&&m.client_id===pending.id&&!m.optimistic)){
       persistComposer({pending:null,entries:composerRef.current.value.entries.filter(e=>!pending.entryIds.includes(e.id))});
     }
-  },[messages]);
+  },[messages,page?.native_id,changeDraft]);
   function stageBatch(){
     if(!canWrite||sendGuard.blocking||attachments.uploading||attachments.failed||sendingRef.current)return;
     const text=draftRef.current,values=attachments.values().map((a,index)=>({...a,offset:attachmentPositions.current?.().get(attachments.items.filter(i=>i.status==='ready'&&i.path)[index]?.id)??text.length}));
@@ -609,6 +618,7 @@ export function SessionConversation({
     if (area && pinned.current) {
       area.scrollTop = area.scrollHeight;
       lastScrollTop.current = area.scrollTop;
+      lastViewportHeight.current = area.clientHeight;
     }
   }, []);
   const focusedQuestion = useRef<string | null>(null);
@@ -1868,7 +1878,8 @@ export function SessionConversation({
           throw failure;
         }
         if (draftUnchanged) {
-          changeDraft(text,{draftQuote:quote});
+          changeDraft(text,{draftQuote:quote,...(!rejected&&sendNativeId&&!savedAttachments.length&&
+            {restoredInput:{clientId,nativeId:sendNativeId}})});
           attachments.restore(savedAttachments);
           if (requiresChoice) return requiresChoice;
         } else {
@@ -3105,7 +3116,13 @@ export function SessionConversation({
               const area = list.current;
               if (!area || !active || !area.clientHeight) return;
               const {scrollTop, scrollHeight, clientHeight} = area;
-              const upward = scrollTop < lastScrollTop.current;
+              // A taller viewport can clamp scrollTop against the old bottom before
+              // ResizeObserver sees the rewrapped feed. Keep following that bottom.
+              const growth = clientHeight - lastViewportHeight.current;
+              const clamped = pinned.current && growth > 0 &&
+                Math.abs(lastScrollTop.current - scrollTop - growth) <= 2;
+              lastViewportHeight.current = clientHeight;
+              const upward = !clamped && scrollTop < lastScrollTop.current;
               const distance = scrollHeight - scrollTop - clientHeight;
               // A short page can end inside the older-page trigger zone. Opening
               // it or changing the keyboard height is not a request for history.
@@ -3113,7 +3130,7 @@ export function SessionConversation({
               else if (upward) pinned.current = false;
               lastScrollTop.current = scrollTop;
               if (scrollTop > 48) pendingScroll.current = null;
-              if (scrollTop <= 48 && scrollHeight > clientHeight && (!touchPhone || (upward && distance > 2)) &&
+              if (!clamped && scrollTop <= 48 && scrollHeight > clientHeight && (!touchPhone || (upward && distance > 2)) &&
                   !firstGroup && !older && !archive.query.isError && !messageFocus) {
                 if (holding) pendingScroll.current = {transcript:holding.transcript};
                 else if (moreHistory) void loadOlder();

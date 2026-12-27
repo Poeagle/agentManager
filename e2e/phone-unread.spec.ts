@@ -1,3 +1,4 @@
+import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -275,6 +276,18 @@ test('adds a project on the phone and keeps it after the last agent is deleted u
   await page.route('**/api/codex/environments', route => route.fulfill({ json: {
     environments: [{ id: 'native', name: '测试账号', enabled: true, auth_mode: 'account', kind: 'account' }],
   } }));
+  // The simulated session needs an idle native thread for the real cleanup path.
+  const server=createServer();
+  const {WebSocketServer}=createRequire(import.meta.url)('../server/node_modules/ws');
+  const wss=new WebSocketServer({server});
+  wss.on('connection',(socket:any)=>socket.on('message',(bytes:Buffer)=>{
+    const {id,method,params}=JSON.parse(bytes.toString());
+    if(method&&id)socket.send(JSON.stringify({id,result:method==='thread/read'
+      ?{thread:{id:params.threadId,status:{type:'idle'}}}:{data:[]}}));
+  }));
+  await new Promise<void>(resolve=>server.listen(join(process.cwd(),'.test-data','e2e','codex.sock'),resolve));
+  try {
+  await page.route('**/api/sessions/prepare',route=>route.fulfill({json:{ready:true,count:1}}));
   const { user } = await auth.json();
   await page.route('**/api/sessions', async route => {
     if (route.request().method() !== 'POST') return route.fallback();
@@ -283,8 +296,8 @@ test('adds a project on the phone and keeps it after the last agent is deleted u
     const Database = createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
     const db = new Database(join(process.cwd(), '.test-data', 'e2e', 'agentmanager.db'));
     try {
-      db.prepare(`INSERT INTO sessions (id,project_id,task,status,mode,cli_type,created_by_user_id,created_at,updated_at)
-        VALUES (?,?,'','running','session','codex',?,datetime('now'),datetime('now'))`)
+      db.prepare(`INSERT INTO sessions (id,project_id,task,status,mode,cli_type,created_by_user_id,created_at,updated_at,codex_session_id,agent_session_host)
+        VALUES (?,?,'','running','session','codex',?,datetime('now'),datetime('now'),'019ff001-1234-7234-8234-123456789fc1','managed')`)
         .run('phone-first-agent', project.id, user.id);
       await page.request.put('/api/user-state/project%3A' + project.id, { data: { value: {
         terminalLabels: { 'phone-first-agent': data.tab_name },
@@ -373,6 +386,11 @@ test('adds a project on the phone and keeps it after the last agent is deleted u
   await page.reload();
   await expect(add).toBeVisible();
   await expect(group).toHaveCount(0);
+  } finally {
+    for (const socket of wss.clients) socket.terminate();
+    await new Promise<void>(resolve=>wss.close(()=>resolve()));
+    await new Promise<void>(resolve=>server.close(()=>resolve()));
+  }
 });
 
 test('phone directory toolbar keeps short paths inline and scrolls in whole rows', async ({ page }, info) => {

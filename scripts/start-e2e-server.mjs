@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'url';
@@ -29,6 +29,9 @@ async function startFixtureServer(testRoot, scratch) {
 
   mkdirSync(fakeHome, { recursive: true });
   mkdirSync(fixtureBin, { recursive: true });
+  const managedEngine = join(fixtureBin, 'managed-engine.cjs');
+  writeFileSync(managedEngine, '#!' + process.execPath + '\n' +
+    readFileSync(join(repoRoot, 'server/tests/helpers/managed-engine.cjs'), 'utf8'), {mode:0o700});
   // Reload verifies the installed client version before attaching the fake TUI.
   // The browser suite supplies that version without launching an installed CLI.
   writeFileSync(join(fixtureBin, 'codex'), `#!/bin/sh
@@ -45,6 +48,8 @@ async function startFixtureServer(testRoot, scratch) {
       ? join(homedir(), 'Library/Caches') : process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'ms-playwright'),
     AGENTMANAGER_DIAGRAM_ASSETS: join(repoRoot, 'dashboard/.test-data', 'renderer-' + (process.env.E2E_API_PORT || '43110')),
     HOME: fakeHome,
+    AGENTMANAGER_OPENCODE_BIN: managedEngine,
+    AGENTMANAGER_DSH_BIN: managedEngine,
     TMPDIR: scratch,
     XDG_CONFIG_HOME: join(scratch, 'config'),
     AGENTMANAGER_ARCHIVE_KEY_FILE: 'auto',

@@ -1,4 +1,4 @@
-import {agentSupports} from './agents';
+import {sessionAgent,agentSupports} from './agents';
 import {estimatedServerNow,subscribeServerClock,formatDisplayTimestamp,displayTimeZone} from './display-clock';
 import { memo, useMemo, useSyncExternalStore } from 'react';
 import type { Session } from './api';
@@ -88,8 +88,9 @@ export const SessionTabTitle = memo(function SessionTabTitle({ session, label, d
   const activityAt = useStreamStore(state => session ? sessionActivityMs(session, state.activityAt[session.id]) : null);
   const native = !!session&&agentSupports(session,'runtime') ? session.agent_runtime : undefined;
   const states = {ready:'新会话就绪，等待输入',running:'运行中',idle:'本轮已结束，等待输入',waiting_for_input:'等待用户输入',interrupted:'本轮已中断',failed:'执行失败',unknown:'状态未知'};
+  const product=session && sessionAgent(session).label;
   const description = !!session&&agentSupports(session,'runtime')
-    ? `${detail || 'Codex'}\nCodex 原生状态：${states[native?.state || 'unknown']}\n${native?.reason || '尚无原生活动记录'}` : detail;
+    ? `${detail || product}\n${product} 原生状态：${states[native?.state || 'unknown']}\n${native?.reason || '尚无原生活动记录'}` : detail;
   return <><TabLabel label={label} detail={description} activityAt={activityAt} />
     {!!unread && <span className="notification-tab-count" aria-hidden="true">{unread}</span>}
     <SessionTabBadges account={session?.agent_account_label} activityAt={showActivity ? activityAt : null} /></>;

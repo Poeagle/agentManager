@@ -455,7 +455,7 @@ Codex 对话从原生历史恢复 `agent-docs` 技能索引，并在“自动信
 
 ## OpenCode 与 DeepSeek Harness 托管会话
 
-项目的「打开」和「＋」提供 OpenCode（`opencode`）和 DeepSeek Harness SDK（`deepseek`）。各自的 API Provider 支持 Responses 和 Chat Completions。选择模型后新建，模型在当前原生会话内保持固定。项目授权和 Provider 使用权限分别检查。对已保存授权名单的成员，项目管理员需按需开放新增类型。
+项目的「打开」和「＋」提供 openCode（OpenCode，`opencode`）和 dsh（DeepSeek Harness SDK，`deepseek`）。各自的 API Provider 支持 Responses 和 Chat Completions。选择模型后新建，模型在当前原生会话内保持固定。项目授权和 Provider 使用权限分别检查。对已保存授权名单的成员，项目管理员需按需开放新增类型。
 
 「Agent 配置 → 新增 Provider」按 `providerManagement.create` 提供选项，`editor=api` 复用 API Key 表单。地址、加密密钥、可选与启用模型、默认模型以及上下文与图片设置按引擎和 ID 隔离。探测与写入要求设置写权限。更换地址必须提供新密钥。删除使用中的 Provider 返回 409。DeepSeek Harness（网页）仍独立配置。
 
@@ -467,7 +467,11 @@ Codex 对话从原生历史恢复 `agent-docs` 技能索引，并在“自动信
 
 `stdio` 实现进程管理、JSON-RPC、运行状态、公开历史、交互转发与释放。ACP 标准事件由 ACP 客户端转换。DeepSeek 适配器实现 SDK 公开的 JSON-RPC 协议，按已提交的消息块显示回答。SDK 暂无单轮取消接口，停止时关闭独立进程，下次输入通过原生恢复继续。ACP 先请求取消，超时才关闭进程。空闲五分钟释放进程和临时转发端口。浏览器订阅只读已有状态，重启后第一次输入才恢复原生上下文。
 
-公开历史只覆盖平台接入后提交的问答。正在流式生成的未完成片段、原生思考和工具详情不作为完整历史。原网页会话仍留在 Harness。未声明运行中切换模型、自动重试、原生压缩、附件、用量及额度等能力。新开走统一生命周期，旧记录归档后清理绑定目录。
+平台在实时、历史和归档中使用同一公开消息 ID。用户消息还保留 `client_id`，同文发送按独立 ID 关联。写入顺序由日志序号确定。历史日志在核对归属后一次性转换索引，保留正文、接受状态和原始顺序。已应用的启动模型由适配器确认，固定模型的会话不支持进行中切换。
+
+管理员本人在自己创建的项目 agent 内提交输入时，适配器对原生工具审批使用单次允许。其他用户、共享代发、无法确认发起者或协议不提供单次允许时保留交互。用户提问始终保留，项目和 Provider 授权不变。
+
+新回复按轮次汇总经本机转发的 Responses 或 Chat Completions 请求和用量回执，按原生工具 ID 计次。单次请求只采信一份用量。缺回执标为不完整，无计价依据时费用未知。单轮统计随公开消息保存，尚未接入跨会话累计用量和额度报表。旧消息不会补造用量。正在流式生成的未完成片段、原生思考和工具详情不作为完整历史。原网页会话仍留在 Harness。未声明自动重试、原生压缩和附件能力。新开走统一生命周期，旧记录归档后清理绑定目录。
 
 参考 [OpenCode ACP](https://opencode.ai/docs/cli/acp/) 和 [DeepSeek SDK 协议](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/sdk/protocol/README.md)。
 

@@ -1,3 +1,4 @@
+import { conversationMessageId } from '../../conversation-reader.js';
 import Database from 'better-sqlite3';
 import { join, dirname } from 'node:path';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
@@ -32,7 +33,29 @@ export class Journal {
     const b = this.db.prepare('SELECT * FROM binding').get() as Binding | undefined;
     if (!b || b.owner !== c.session.created_by_user_id || b.environment !== c.session.agent_environment_id)
       throw Error('无法确认原生会话归属');
+    this.upgradeMessageIds();
     return b;
+  }
+  // Older journals used user-<client_id> and UUIDs. Re-key the index only
+  // after checking ownership. Keep the original body and acceptance receipt.
+  private upgradeMessageIds() {
+    if (this.db.pragma('user_version', { simple: true }) !== 0) return;
+    this.db.transaction(() => {
+      const rows = this.db.prepare('SELECT seq,id FROM messages WHERE seq>? ORDER BY seq LIMIT 128');
+      const update = this.db.prepare('UPDATE messages SET id=? WHERE seq=?');
+      let last = 0;
+      while (true) {
+        const batch = rows.all(last) as { seq: number; id: string }[];
+        for (const { seq, id } of batch) {
+          last = seq;
+          if (/^[a-f0-9]{32}$/.test(id)) continue;
+          const client = id.startsWith('user-') ? id.slice(5) : undefined;
+          update.run(conversationMessageId('', client ? 'user' : 'assistant', client ?? id), seq);
+        }
+        if (batch.length < 128) break;
+      }
+      this.db.pragma('user_version=1');
+    })();
   }
   prior(id: string) {
     const row = this.db.prepare('SELECT body,accepted FROM messages WHERE id=?').get(id) as
@@ -43,7 +66,10 @@ export class Journal {
     this.db.prepare('UPDATE messages SET accepted=1 WHERE id=?').run(id);
   }
   save(message: AgentMessage) {
-    this.db.prepare('INSERT INTO messages(id,body) VALUES(?,?)').run(message.id, JSON.stringify(message));
+    return Number(
+      this.db.prepare('INSERT INTO messages(id,body) VALUES(?,?)').run(message.id, JSON.stringify(message))
+        .lastInsertRowid,
+    );
   }
   page(generation: string, q: AgentHistoryQuery = {}) {
     const limit = Math.max(1, Math.min(q.limit || 60, 500));
@@ -54,20 +80,23 @@ export class Journal {
     const forward = !!q.after && !!row;
     const sql = forward ? 'seq>? ORDER BY seq ASC' : 'seq<? ORDER BY seq DESC';
     const records = this.db
-      .prepare('SELECT body FROM messages WHERE ' + sql + ' LIMIT ?')
+      .prepare('SELECT seq,id,body FROM messages WHERE ' + sql + ' LIMIT ?')
       .iterate(row?.seq ?? Number.MAX_SAFE_INTEGER, limit + 1);
     const messages: AgentMessage[] = [];
     let size = 0,
       has_more = false;
     for (const entry of records) {
-      const body = (entry as { body: string }).body;
+      const { seq, id, body } = entry as { seq: number; id: string; body: string };
       if (messages.length === limit || (messages.length && size + body.length > 4 * 1024 * 1024)) {
         has_more = true;
         break;
       }
       size += body.length;
       const message: AgentMessage = JSON.parse(body);
-      messages.push(message);
+      if (message.role === 'user' && !message.client_id && message.id.startsWith('user-'))
+        message.client_id = message.id.slice(5);
+      if (message.statistics) message.statistics.sequence = seq;
+      messages.push({ ...message, id, sequence: seq });
     }
     if (!forward) messages.reverse();
     return { messages, has_more, reset: !!cursor && !row, available: true, generation };

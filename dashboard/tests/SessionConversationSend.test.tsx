@@ -7,6 +7,7 @@ import { act, fireEvent, render, screen, waitFor,within } from '@testing-library
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, ApiError, type ConversationControlsData, type ConversationMessage, type ConversationPage, type ConversationStatistics, type SendGuardCheck, type Session } from '../src/lib/api';
+import { SessionTabTitle } from '../src/lib/session-activity';
 import { SessionConversation } from '../src/components/SessionConversation';
 import * as filePreview from '../src/lib/file-preview';
 import * as metadata from '../src/lib/conversation-timing';
@@ -315,7 +316,7 @@ describe('conversation send transaction', () => {
     expect(read.mock.calls[2][2]).toBe('end-1');
   });
 
-  for(const agent of ['claude','codex'] as const)it.each(['new','brief'] as const)(
+  for(const agent of ['claude','codex','opencode','deepseek'] as const)it.each(['new','brief'] as const)(
     'follows the sent message as '+agent+' history resizes after %s until the reader scrolls up',async kind=>{
       const observers=new Map<()=>void,Set<Element>>();
       vi.stubGlobal('ResizeObserver',class {
@@ -330,14 +331,15 @@ describe('conversation send transaction', () => {
       ]});
       const receipt=deferred<SendResult>();
       vi.spyOn(api.agent,'sendInput').mockReturnValue(receipt.promise);
-      const view=await mount({...session,created_by_user_id:'local',cli_type:agent,native_session_id:'native'});
+      const descriptor=agent==='claude'||agent==='codex'?undefined:{...sessionAgent(session),id:agent,label:agent};
+      const view=await mount({...session,created_by_user_id:'local',cli_type:agent,native_session_id:'native',agent:descriptor});
       await screen.findByText('旧图表');
       const area=view.container.querySelector<HTMLElement>('.session-chat-scroll')!;
       const feed=area.querySelector('.session-chat-feed')!;
       const resizeFeed=()=>act(()=>{for(const [notify,targets] of observers)if(targets.has(feed))notify();});
-      let height=1100,top=100;
-      Object.defineProperties(area,{clientHeight:{value:500},scrollHeight:{get:()=>height},
-        scrollTop:{get:()=>top,set:(value:number)=>{top=Math.min(value,height-500);}}});
+      let height=1100,top=100,viewport=500;
+      Object.defineProperties(area,{clientHeight:{get:()=>viewport},scrollHeight:{get:()=>height},
+        scrollTop:{get:()=>top,set:(value:number)=>{top=Math.min(value,height-viewport);}}});
       fireEvent.scroll(area);
       input('分割线后的问题');
       fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
@@ -345,6 +347,13 @@ describe('conversation send transaction', () => {
       height+=400;
       resizeFeed();
       expect(area.scrollTop).toBe(1000);
+      // Chromium clamps the old scroll position before the rewrapped text is observed.
+      viewport=580;
+      top=920;
+      height+=212;
+      fireEvent.scroll(area);
+      resizeFeed();
+      expect(area.scrollTop).toBe(1132);
       area.scrollTop=300;
       fireEvent.scroll(area);
       await act(async()=>receipt.resolve({status:'submitted'} as SendResult));
@@ -1525,6 +1534,26 @@ describe('conversation send transaction', () => {
     await act(async () => send.reject(new ApiError('响应超时', 503, 'unknown')));
     expect(editor.textContent).toBe(''); expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(document.querySelectorAll('.session-chat-message.user')).toHaveLength(1);
+  });
+  it.each([false,true])('reconciles a restored draft by receipt after reload, preserving edits (%s)',async(edited)=>{
+    const submit=vi.spyOn(api.agent,'sendInput').mockRejectedValue(new ApiError('unknown',503,'unknown'));
+    const first=await mount();
+    fireEvent.keyDown(input('post-reset'),{key:'Enter'});
+    await screen.findByRole('alert');
+    const client_id=submit.mock.calls[0][2];
+    first.unmount();
+    await mount();
+    const editor=screen.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
+    expect(editor.textContent).toBe('post-reset');
+    if(edited)input('my new draft');
+    act(()=>Socket.latest.emit({type:'snapshot',messages:[{id:'confirmed',client_id,role:'user',text:'post-reset'}],busy:false,stage:'idle'}));
+    await waitFor(()=>expect(editor.textContent).toBe(edited?'my new draft':''));
+    expect(submit).toHaveBeenCalledOnce();
+  });
+  it.each(['openCode','dsh','Claude','Codex'])('uses the %s product name for native activity',label=>{
+    const agent={...sessionAgent(session),id:'fixture',label};
+    render(<SessionTabTitle session={{...session,agent}} label="current" showActivity/>);
+    expect(screen.getByText('current').title).toContain(label+' 原生状态');
   });
   it('clears an uncertain delivery warning when the native receipt arrives later without resending',async()=>{
     const send=deferred<SendResult>(),submit=vi.spyOn(api.agent,'sendInput').mockReturnValue(send.promise);await mount();const editor=input('等待回执');fireEvent.keyDown(editor,{key:'Enter'});

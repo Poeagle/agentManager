@@ -2,7 +2,15 @@
 
 平台仅启动托管会话。使用 `POST /api/sessions` 时传 `mode=session`。通过 `GET /api/sessions/:id/agent-messages` 查看自己的对话，按消息投递规则发送后续输入。已停用独立 Shell、原始终端及屏幕回放。历史记录保留，关联原生对话的旧记录可按原权限查看。程序任务仍需执行项目的程序执行权限。
 
-## 新建 OpenCode 或 DeepSeek Harness SDK 会话
+## 新建 openCode（OpenCode）或 dsh（DeepSeek Harness SDK）会话
+
+授权范围内可用 `conversation.read` 读取当前 agent。用 `messages[].client_id` 匹配同一条输入，`sequence` 确定顺序。将已返回的消息 `id` 传给 `after` 或 `before`，两者互斥。代理凭据只能读取本 agent，越权返回 404。重复文本不能作为重发或去重的依据。
+
+```json
+{"action":"call","resource":"conversation","operation":"read","path_params":{"id":"<当前 agent ID>"},"query":{"limit":"10","include_runtime":"false"},"select":["messages.id","messages.role","messages.sequence"]}
+```
+
+新回复的 `messages[].statistics` 可含模型请求数、原生工具调用数、Token 和费用估算。缺失表示未知，`complete=false` 表示只收到部分回执。不要把单轮数据当成账号账单。管理员本人在自己创建的项目 agent 中发送时，系统可自动批准当前工具调用，交互提问仍要由用户回答。
 
 调用 `platform_api.call` 的 `project.list`，取项目的 `tool_access.session_clients` 和 `agents`。对允许的 `opencode` 或 `deepseek`，从对应的 `launch_providers` 选择有权使用的条目。空数组表示暂无可用的 API Provider。DeepSeek Harness 网页入口仍由用户在浏览器打开。
 

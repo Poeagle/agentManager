@@ -43,7 +43,7 @@ describe('Session clients and Terminal authorization', () => {
     const response = await app.inject({ url: '/api/projects/project-1/access', headers: adminHeaders });
     const clients = [
       { id: 'claude', label: 'Claude' }, { id: 'codex', label: 'Codex' },
-      { id: 'opencode', label: 'OpenCode' }, { id: 'deepseek', label: 'DeepSeek Harness SDK' },
+      { id: 'opencode', label: 'openCode' }, { id: 'deepseek', label: 'dsh' },
     ];
     expect(response.json().clients).toEqual(clients);
     expect(projects.json().projects[0].tool_access).toEqual({ access_level: 'delete', can_session: true, can_terminal: true, session_clients: clients.map(client => client.id) });
