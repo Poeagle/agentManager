@@ -920,6 +920,9 @@ it('groups directory users without a platform account, but keeps verified sender
  initAccountUsage();
  const db=getDb(),checked_at='2026-12-22T13:00:00Z';
  const day={date:checked_at.slice(0,10),checked_at,timezone:'UTC',observed:9,partial:false};
+ // A registration for the entire personal workspace must not rename all its projects.
+ db.prepare('INSERT INTO projects(id,name,path,owner_id) VALUES(?,?,?,?)')
+   .run('workspace','My workspace','/home/xlli/ymchen',owner);
  const paths=['/data/alice/shared','/data/alice/docs/english','/home/bob','/home/xlli/bob/app',
    '/home/xlli','/tmp/other','/data/alice/shared','/data/bob/shared','/home/daily-other/work',
    '/home/xlli/ai_backtest','/home/xlli/ymchen/app','/home/xlli/ymchen','/home/xlli/another_project/'];

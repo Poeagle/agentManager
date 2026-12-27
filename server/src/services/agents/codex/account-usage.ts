@@ -1,4 +1,4 @@
-import {assignPeriodQuota,type QuotaHour,type Metrics} from '../../../shared/account-metrics.js';
+import {usageProjectName,assignPeriodQuota,type QuotaHour,type Metrics} from '../../../shared/account-metrics.js';
 import {superAgentChannelNames,superAgentChannelSql} from '../../super-agent-usage.js';
 import {accountSources} from './usage-sources.js';
 import {deflateSync} from 'node:zlib';
@@ -80,13 +80,17 @@ export function usageDirectoryPresenter(){
  const channelLabel=channelWorkspaceLabels();
  const resolved=new Map<string,string>();
  const canonical=(path:string)=>{if(resolved.has(path))return resolved.get(path)!;let value=path;if(path.startsWith('/'))try{value=realpathSync(path);}catch{}resolved.set(path,value);return value;};
- const projects=(getDb().prepare('SELECT name,path FROM projects').all() as {name:string;path:string}[]).map(project=>({...project,canonical:canonical(project.path)})).sort((a,b)=>b.canonical.length-a.canonical.length);
+ const projects=(getDb().prepare('SELECT name,path FROM projects').all() as {name:string;path:string}[])
+  // This workspace can itself appear in the project list. Its display
+  // alias must not swallow projects nested under the user's home.
+  .filter(project=>project.path.replace(/\/+$/,'')!=='/home/xlli/ymchen')
+  .map(project=>({...project,canonical:canonical(project.path)})).sort((a,b)=>b.canonical.length-a.canonical.length);
  return (path:string):{cwd:string;project_name:string;super_agent?:{id:string;name:string}}=>{
   const value=canonical(path);
   const label=channelLabel(value);
   if(label)return {cwd:value,...label};
   const project=projects.find(project=>value===project.canonical||value.startsWith(project.canonical.replace(/\/$/,'')+'/'));
-  return {cwd:project&&value===project.canonical?project.path:value,project_name:project?.name??(value.split('/').filter(Boolean).pop()||'未归属')};
+  return {cwd:project&&value===project.canonical?project.path:value,project_name:usageProjectName({cwd:value,project_name:project?.name})};
  };
 }
 /** Source locations only; never return account credentials or source identities. */
