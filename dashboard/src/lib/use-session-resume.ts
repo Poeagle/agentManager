@@ -71,8 +71,15 @@ export function useSessionResume(projectId: string) {
         setStates((current)=>{const next={...current};delete next[sessionId];return next;});
         successTimers.current.delete(sessionId);
       },3000));
-      void queryClient.invalidateQueries({ queryKey: ['sessions'] });
-      void queryClient.invalidateQueries({ queryKey: ['project-sessions', projectId] });
+      // The receipt already supplied the new row. Stream events reconcile
+      // individual rows. A retained history or a failed cleanup needs a full list.
+      const switched = action==='new' && deletionQueued && !warning;
+      for (const queryKey of [['sessions'], ['project-sessions',projectId]]) {
+        if (switched) {
+          void queryClient.invalidateQueries({queryKey,exact:true,refetchType:'none'});
+          void queryClient.invalidateQueries({queryKey,predicate:q=>q.queryKey.length>queryKey.length});
+        } else void queryClient.invalidateQueries({queryKey});
+      }
       void queryClient.invalidateQueries({queryKey:['conversation-controls',sessionId]});
       if('account_handoff' in result&&result.account_handoff)
         void queryClient.invalidateQueries({queryKey:['session-environments',sessionId]});

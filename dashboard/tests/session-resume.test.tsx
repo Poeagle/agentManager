@@ -1,5 +1,5 @@
 import {calibrateServerClock,resetServerClock} from '../src/lib/display-clock';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryObserver, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
@@ -151,4 +151,23 @@ describe('manual session resume feedback', () => {
     fireEvent.click(screen.getByRole('button', { name: '关闭错误提示' }));
     expect(onDismiss).toHaveBeenCalledOnce();
   });
+});
+
+it.each([ended,managed])('applies the $cli_type switch receipt without refetching both active lists',async session=>{
+  const {client,result}=setup();
+  const keys=[['sessions'],['project-sessions','project-1']];
+  const read=vi.fn(async()=>({sessions:[session]}));
+  const unsubscribe=keys.map(queryKey=>new QueryObserver(client,{queryKey,queryFn:read,refetchOnMount:false}).subscribe(()=>{}));
+  const next={...session,task:'fresh'};
+  try {
+    for(const brief of [false,true]){
+      vi.mocked(api.sessions.newConversation).mockResolvedValue({ok:true,session:next,previous_conversation_deletion:'pending'});
+      await act(()=>result.current.newConversation(session.id,undefined,undefined,undefined,brief));
+      for(const key of keys)expect(client.getQueryData<{sessions:Session[]}>(key)?.sessions[0]).toEqual(next);
+      expect(read).not.toHaveBeenCalled();
+    }
+    vi.mocked(api.sessions.newConversation).mockResolvedValue({ok:true,session:next,previous_conversation_deletion:'failed',warning:'cleanup failed'});
+    await act(()=>result.current.newConversation(session.id));
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally {unsubscribe.forEach(stop=>stop());client.clear();}
 });

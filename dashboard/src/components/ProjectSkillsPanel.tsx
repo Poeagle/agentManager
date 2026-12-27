@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useQueries, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, useQueries, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Sparkles, Plus, RefreshCw, Loader2, Search, X,
   Download, ExternalLink, PackageSearch, ShieldAlert, CheckCircle2, TrendingUp, BookOpen, List,
@@ -18,7 +18,7 @@ import { SkillPackagePreview } from './CollaborationSkillPanel';
 import { KnowledgeArchiveDialog } from './KnowledgeArchiveDialog';
 import { KnowledgeFileDialog } from './KnowledgeFileDialog';
 import { PersonalKnowledgeAccessDialog } from './PersonalKnowledgeAccessDialog';
-import { ProjectKnowledgePanel } from './ProjectKnowledgePanel';
+import { ProjectKnowledgePanel, knowledgeListQuery } from './ProjectKnowledgePanel';
 import { DataTable } from './table/DataTable';
 import { useTableModel, type TableColumn } from './table/use-table-model';
 import { knowledgeApi, knowledgeEntryKey, knowledgeItemsKey, knowledgeScopeLabels, type KnowledgeEntry, type KnowledgeScope } from '../lib/shared-knowledge';
@@ -47,6 +47,36 @@ const columns: TableColumn<SkillRow>[] = [
 const toolbarButton = 'inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-xs hover:bg-[var(--bg-secondary)] aria-pressed:bg-[var(--selection)] aria-pressed:font-semibold';
 const rowButton = 'rounded border border-[var(--border)] px-2 py-1 text-xs whitespace-nowrap hover:bg-[var(--bg-tertiary)]';
 
+// Start a bounded first page on hover/focus. The panel uses the same keys
+// so a click during the read joins it, and explicit invalidation still wins.
+const intentProjects = 8;
+function skillQueries(projects: readonly Project[], userId:string) {
+  const platform = { id: '', name: '全平台' };
+  const locations = [
+    ...(['platform', 'private-platform'] as const).map(scope => ({ scope, project: platform })),
+    ...projects.flatMap(project => (['project', 'private-project'] as const).map(scope => ({ scope, project }))),
+  ];
+  return {
+    locations,
+    library: {queryKey:['skill-library', userId], queryFn:api.skills.library, staleTime:1000},
+    knowledge: locations.map(({scope,project})=>({
+      queryKey: knowledgeItemsKey(scope, project.id, 'skill', '', false, userId),
+      queryFn: ({signal}:{signal:AbortSignal}) => knowledgeApi.list(scope, project.id, 'skill', '', false, signal),
+      retry:false, staleTime:1000,
+    })),
+    groups: projects.map(project=>({
+      queryKey:['skills',project.id,userId], queryFn:()=>api.skills.list(project.id),retry:false, staleTime:1000,
+    })),
+  };
+}
+
+export function prepareSkills(client:QueryClient,projects:readonly Project[],userId:string) {
+  const queries=skillQueries(projects.slice(0,intentProjects),userId);
+  void client.prefetchQuery(queries.library);
+  for(const query of queries.groups) void client.prefetchQuery(query);
+  for(const query of queries.knowledge) void client.prefetchQuery(query);
+}
+
 export function ProjectSkillsPanel({ projects, currentUserId }: { projects: readonly Project[]; currentUserId: string }) {
   const qc = useQueryClient();
   const permissions = usePermissions();
@@ -60,21 +90,16 @@ export function ProjectSkillsPanel({ projects, currentUserId }: { projects: read
   const [searchInput, setSearchInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [lastInstalled, setLastInstalled] = useState<string | null>(null);
-  const libraryKey = ['skill-library', currentUserId];
+  const queries = skillQueries(projects,currentUserId);
+  const {locations,library:{queryKey:libraryKey}} = queries;
   const marketKey = ['skill-marketplace', currentUserId];
-  const library = useQuery({ queryKey: libraryKey, queryFn: api.skills.library });
-  const platform = { id: '', name: '全平台' };
-  const locations = [
-    ...(['platform', 'private-platform'] as const).map(scope => ({ scope, project: platform })),
-    ...projects.flatMap(project => (['project', 'private-project'] as const).map(scope => ({ scope, project }))),
-  ];
-  const knowledgeQueries = useQueries({ queries: locations.map(({ scope, project }) => ({
-    queryKey: knowledgeItemsKey(scope, project.id, 'skill', '', false, currentUserId),
-    queryFn: ({ signal }: { signal: AbortSignal }) => knowledgeApi.list(scope, project.id, 'skill', '', false, signal), retry: false,
-  })) });
-  const groupsQueries = useQueries({ queries: projects.map(project => ({
-    queryKey: ['skills', project.id], queryFn: () => api.skills.list(project.id), retry: false,
-  })) });
+  const library = useQuery(queries.library);
+  const groupsQueries = useQueries({queries: queries.groups});
+  const knowledgeQueries = useQueries({queries: queries.knowledge});
+  const prepareMemory = () => {
+    for (const project of projects.slice(0,intentProjects))
+      void qc.prefetchQuery(knowledgeListQuery('project',project.id,'memory','',currentUserId));
+  };
   const projectGroups = projects.map((project, index) => ({ project, groups: groupsQueries[index].data?.groups ?? [] }));
   const writableProjects = projectGroups.filter(({ project, groups }) => project.tool_access?.access_level !== 'read'
     && project.tool_access !== null && groups.some(group => !group.readOnly));
@@ -184,7 +209,7 @@ export function ProjectSkillsPanel({ projects, currentUserId }: { projects: read
         <button type="button" className={toolbarButton} aria-pressed={view === 'library'} onClick={() => setView('library')}>
           <List size={14} aria-hidden="true" />技能库
         </button>
-        <button type="button" className={toolbarButton} onClick={() => setView('knowledge')}>
+        <button type="button" className={toolbarButton} onPointerEnter={prepareMemory} onFocus={prepareMemory} onClick={() => setView('knowledge')}>
           <BookOpen size={14} aria-hidden="true" />共享知识
         </button>
         <button type="button" className={toolbarButton} aria-label="浏览 Skill 市场" aria-pressed={view === 'market'} disabled={!marketProjectId} onClick={() => setView('market')}>

@@ -115,9 +115,11 @@ describe('project table interactions', () => {
     await act(async () => reject(new Error('目录不存在')));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('目录不存在');
     expect(within(dialog).getByRole('textbox', { name: '项目路径' })).toHaveValue('/workspace/New');
+    vi.mocked(api.projects.list).mockImplementationOnce(() => new Promise(() => {}));
     vi.mocked(api.projects.create).mockResolvedValue({ ok: true, project: project('new-project', 'New', ['claude']) });
     await user.click(within(dialog).getByRole('button', { name: '新增项目', exact: true }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(await screen.findByRole('button', {name:'打开项目 New'})).toBeVisible();
     expect(api.projects.create).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'New', path: '/workspace/New' }));
   });
 

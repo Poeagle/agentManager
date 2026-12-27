@@ -1284,10 +1284,17 @@ export async function knowledgeStartupCatalog(projectId?: string, privateUserId?
   // Resolve ownership before truncation, including entries beyond both
   // the five defaults and the twenty startup titles.
   const localScope=scopes.find(scope=>scope.scope==='private-project');
-  const overrides=localScope ? await withCatalog(localScope,async data=>new Set(data.items.flatMap(item=>{
-    const v=item.versions.at(-1);
-    return item.kind==='memory' && v && !v.archived && confirmedPreference(effectivePreference(v.preference)) ? [item.id] : [];
-  }))).catch(()=>null) : new Set<string>();
+  const options = { preferRead:true, startupOnly:true };
+  const startupFilter = {kind:'memory' as const,limit:21};
+  // Derive overrides and visible titles from the same locked revision.
+  // Only the private platform profile depends on the override set.
+  const localCatalog = localScope && withCatalog(localScope,async data=>{
+    const overrides=new Set(data.items.flatMap(item=>{
+      const v=item.versions.at(-1);
+      return item.kind==='memory' && v && !v.archived && confirmedPreference(effectivePreference(v.preference)) ? [item.id] : [];
+    }));
+    return {overrides,items:await listCatalogKnowledge(localScope,data,startupFilter,options)};
+  });
   let truncated=false;
   const blocks = await Promise.allSettled(scopes.map(async scope => {
     const filter = { kind: 'memory' as const, limit: 20 };
@@ -1317,12 +1324,15 @@ export async function knowledgeStartupCatalog(projectId?: string, privateUserId?
           maintenance: maintenance.active_count >= maintenance.threshold ? maintenance : undefined };
       });
     }
-    const options = { preferRead:true, startupOnly:true };
-    const own = await withCatalog(scope,async data=>{
-      const catalog=scope.scope!=='private-platform'?data:{...data,items:data.items.filter(item=>
-        !item.versions.at(-1)?.preference || (overrides!==null && !overrides.has(item.id)))};
-      return listCatalogKnowledge(scope,catalog,{...filter,limit:21},options);
-    });
+    // A failed local read must not reveal potentially overridden defaults.
+    const overrides=scope.scope==='private-platform' && localCatalog
+      ? await localCatalog.then(result=>result.overrides,()=>null) : undefined;
+    const own = scope.scope==='private-project' && localCatalog ? (await localCatalog).items
+      : await withCatalog(scope,async data=>{
+          const catalog=overrides===undefined?data:{...data,items:data.items.filter(item=>
+            !item.versions.at(-1)?.preference || (overrides!==null && !overrides.has(item.id)))};
+          return listCatalogKnowledge(scope,catalog,startupFilter,options);
+        });
     const granted = await listGrantedKnowledge(scope, filter, options);
     // Only owner-authored summaries belong in a profile. Grants are discovery labels.
     const profile: {id:string;summary:string}[] = [];
@@ -1355,5 +1365,5 @@ export async function knowledgeStartupCatalog(projectId?: string, privateUserId?
     if (global.length) preferences['private-platform'] = global;
     else delete preferences['private-platform'];
   }
-  return { titlesByScope, preferences, projectMaintenance, truncated, unavailable:overrides===null || blocks.some(b=>b.status==='rejected') };
+  return { titlesByScope, preferences, projectMaintenance, truncated, unavailable:blocks.some(b=>b.status==='rejected') };
 }

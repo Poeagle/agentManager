@@ -18,7 +18,7 @@ export function gitReader() {
   function start() {
     const source=import.meta.url.endsWith('.ts');
     const worker=fork(new URL(source?'./git-read-worker.ts':'./git-read-worker.js',import.meta.url),[],{
-      execArgv:source?['--import','tsx']:[], serialization:'advanced',
+      execArgv:source?['--import',import.meta.resolve('tsx')]:[], serialization:'advanced',
       stdio:['ignore','ignore','ignore','ipc'],
     });
     child=worker;

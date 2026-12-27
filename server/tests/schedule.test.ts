@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { isWithinDailyWindow, nextScheduledAt, validateDailyWindow, validateSchedule } from '../src/shared/schedule.js';
 
 describe('scheduled task recurrence', () => {
@@ -75,4 +75,17 @@ it('uses the task zone for a single local date and rejects clock gaps or past tr
   expect(()=>nextScheduledAt('once','2026-03-08T02:30','America/New_York',0)).toThrow();
   expect(nextScheduledAt('once','2026-11-01T01:30','America/New_York',0)).toBe('2026-11-01T05:30:00.000Z');
   expect(()=>nextScheduledAt('once','2000-01-01T00:00','UTC',Date.parse('2001-01-01'))).toThrow();
+});
+
+it('bounds timezone conversions for weekly schedules and finds the second occurrence after a clock rollback', () => {
+  expect(nextScheduledAt('daily','01:30','America/New_York',Date.parse('2026-11-01T05:45Z')))
+    .toBe('2026-11-01T06:30:00.000Z');
+  expect(nextScheduledAt('daily','01:45','Australia/Lord_Howe',Date.parse('2026-04-04T14:50Z')))
+    .toBe('2026-04-04T15:15:00.000Z');
+  const conversions = vi.spyOn(Intl.DateTimeFormat.prototype, 'formatToParts');
+  try {
+    expect(nextScheduledAt('weekly','1@09:00','Asia/Taipei',Date.parse('2026-08-17T01:00Z')))
+      .toBe('2026-08-24T01:00:00.000Z');
+    expect(conversions.mock.calls.length).toBeLessThan(40);
+  } finally { conversions.mockRestore(); }
 });

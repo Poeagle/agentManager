@@ -710,11 +710,13 @@ export function newSessionConversation(
       if(cancelledSessionLifecycles.has(sessionId))throw Error('新开已取消');
       const sourceReady=performance.now();
       history=snapshotConversation(sessionId);
+      const snapshotReady=performance.now();
       // This row is the rollback source until the replacement is ready.
       sessionLifecyclePromises.set(history,sessionLifecyclePromises.get(sessionId)!);
 
       await killSession(sessionId,{preserveLifecycle:true});
       stopped=true;
+      const sourceStopped=performance.now();
       if(cancelledSessionLifecycles.has(sessionId))throw Error('新开已取消');
       checkSource();
       if (!replacement?.copiesHistory && !archiveInBackground) memoryUnavailable = await captureTabConversationMemory(context) === 'unavailable';
@@ -757,6 +759,7 @@ export function newSessionConversation(
           getDb().prepare('UPDATE conversation_input_links SET native_id=? WHERE session_id=?').run(fresh,sessionId);
         }
       })();activated=true;
+      const identityStored=performance.now();
       if (targetSession || move) await target.lifecycle.bind(destination, fresh);
       else await binding(fresh);
       const bound=performance.now();
@@ -779,18 +782,25 @@ export function newSessionConversation(
       if (!replacement?.copiesHistory && transfer?.mode !== 'full')
         await finishTabConversation(context,kind,Math.round(active-started)+(options?.preparationMs??0));
       const finished=performance.now();
-      if (archiveInBackground && finished-started>10) {
+      insertEvent({session_id:sessionId,type:'conversation_new',data:{previousSessionId:history,nativeSessionId:fresh}});
+      recordNew('completed',{related_native_id:fresh});
+      const eventStored=performance.now();
+      recordSessionBinding(current,fresh,context.nativeId);
+      const recorded=performance.now();
+      if (archiveInBackground && recorded-started>10) {
         // One aggregate per slow switch. Do not log identities, payloads or paths.
         console.info('[Conversation switch]',{
           kind, preparationMs:options?.preparationMs??0, preflightMs:Math.round(launchReady-started),
           nativeMs:Math.round(nativeReady-launchReady), recheckMs:Math.round(sourceReady-nativeReady),
-          bindingMs:Math.round(bound-sourceReady), activationMs:Math.round(active-bound),
+          bindingMs:Math.round(bound-sourceReady),
+          snapshotMs:Math.round(snapshotReady-sourceReady),stopMs:Math.round(sourceStopped-snapshotReady),
+          dbMs:Math.round(identityStored-sourceStopped),fileMs:Math.round(bound-identityStored),
+          activationMs:Math.round(active-bound),
           boundaryMs:Math.round(finished-active), serverMs:Math.round(finished-started),
+          eventMs:Math.round(eventStored-finished),statisticsMs:Math.round(recorded-eventStored),
+          throughStatisticsMs:Math.round(recorded-started),
         });
       }
-      insertEvent({session_id:sessionId,type:'conversation_new',data:{previousSessionId:history,nativeSessionId:fresh}});
-      recordNew('completed',{related_native_id:fresh});
-      recordSessionBinding(current,fresh,context.nativeId);
       if(replacement)beginSessionAction(sessionAgentContext(current),'environment',{related_native_id:context.nativeId??undefined})('completed');
       if(replacement?.copiesHistory)await transferTabConversationMemory(context,fresh,replacement.environmentId??'native');
       if (move) {

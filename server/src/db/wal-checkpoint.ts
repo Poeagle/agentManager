@@ -17,9 +17,10 @@ export function startWalCheckpointWorker(db: Database.Database, warn: (error: Er
       function watch(path) {
         const db = new Database(path, { fileMustExist: true, timeout: 0 });
         db.pragma('synchronous = NORMAL');
-        // A full checkpoint makes the next writer restart and sync the WAL header.
-        // Keep one previous read mark during a burst so PASSIVE can flush older
-        // frames without putting that sync back on the request thread each second.
+        // A read mark at the latest frame allows PASSIVE to flush through
+        // that frame while preventing the next writer from having to restart
+        // and sync the WAL header. Move it on writes and expire it at idle.
+        let releaseAt = 0;
         const cursor = new Database(path, { readonly: true, timeout: 0 });
         const read = cursor.prepare('SELECT count(*) FROM sqlite_schema');
         const release = () => { if (cursor.inTransaction) cursor.exec('ROLLBACK'); };
@@ -35,23 +36,21 @@ export function startWalCheckpointWorker(db: Database.Database, warn: (error: Er
           try {
             const next = db.pragma('data_version', { simple: true });
             const changed = version !== next;
-            if (!remaining && !changed && !cursor.inTransaction) return;
-            const rolling = changed && version !== undefined && !oversized();
-            if (rolling && !cursor.inTransaction && !remaining) {
+            if (!changed && performance.now() >= releaseAt) release();
+            if (!remaining && !changed) return;
+            if (oversized()) release();
+            else if (changed) {
               pin();
-              version = next;
-              return;
+              releaseAt = performance.now() + 15_000;
             }
-            if (!rolling) release();
             const [result] = db.pragma('wal_checkpoint(PASSIVE)');
             remaining = result.busy !== 0 || result.checkpointed < result.log;
-            release();
-            // Release even the last read mark on idle or at the size limit.
-            // Never wait on an external reader or writer.
+            if (result.log <= 0) release();
+            // Do not hold our own reader across a truncate, including when
+            // the log crossed the size limit during the checkpoint.
             if (!remaining && oversized()) {
+              release();
               remaining = db.pragma('wal_checkpoint(TRUNCATE)')[0].busy !== 0;
-            } else if (rolling && remaining) {
-              pin();
             }
             version = next;
           } catch (error) {

@@ -156,7 +156,7 @@ describe('shared resource stream cache', () => {
     }
   });
 
-  it('reads only the session that completed a turn and preserves other rows',async()=>{
+  it.each(['session.final','conversation_new'])('refreshes one agent for %s and preserves other rows',async type=>{
     const audience={id:'a',project_id:'p',task:'initial'} as Session;
     const sibling={id:'b',project_id:'p',task:'separate'} as Session;
     const updated={...audience,content_summary:'latest reply'};
@@ -165,7 +165,7 @@ describe('shared resource stream cache', () => {
       client.setQueryData(['sessions'],{sessions:[audience,sibling]});
       client.setQueryData(['project-sessions','p'],{sessions:[audience,sibling]});
       client.setQueryData(['project-sessions','other'],{sessions:[]});
-      socket.onmessage?.({data:JSON.stringify({type:'session.final',session_id:'a',project_id:'p'})});
+      socket.onmessage?.({data:JSON.stringify({type,session_id:'a',project_id:type==='conversation_new'?undefined:'p'})});
       await vi.advanceTimersByTimeAsync(0);
       expect(list).toHaveBeenCalledExactlyOnceWith(undefined,'p',expect.any(AbortSignal),'workspace','a');
       for(const key of [['sessions'],['project-sessions','p']]){
@@ -318,7 +318,7 @@ describe('shared resource stream cache', () => {
     expect(useStreamStore.getState().liveStates.s1).toBeUndefined();
   });
 
-  it('cancels the initial read for the affected project when lifecycle changes', async () => {
+  it.each(['session.lifecycle','conversation_new'])('cancels the initial read for the affected project on %s', async type => {
     const affected = ['project-sessions', 'p1'];
     const other = ['project-sessions', 'p2'];
     client.setQueryData(other, { sessions: [] });
@@ -327,7 +327,7 @@ describe('shared resource stream cache', () => {
       signal.addEventListener('abort', () => resolve({ sessions: [] }));
       complete = resolve;
     }) }).catch(() => undefined);
-    socket.onmessage?.({ data: JSON.stringify({ type: 'session.lifecycle', session_id: 's1', project_id: 'p1' }) });
+    socket.onmessage?.({ data: JSON.stringify({ type, session_id: 's1', project_id: 'p1' }) });
     complete({ sessions: [{ id: 's1', status: 'running' }] });
     await initial;
     expect(client.getQueryData(affected)).toBeUndefined();

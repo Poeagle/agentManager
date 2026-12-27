@@ -1,3 +1,5 @@
+import {writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { prepareBriefPrefix, prependBriefPayload, parseBriefContext, type BriefMessage } from '../src/shared/conversation-brief.js';
 import { createTestDatabase } from './helpers/database.js';
@@ -122,6 +124,10 @@ it('deduplicates and budgets startup defaults, honoring project overrides only w
     const scoped = await knowledgeStartupCatalog('foo','alice');
     expect(JSON.stringify(scoped)).not.toContain('全局报告用简体');
     expect(JSON.stringify(scoped)).toContain('项目报告用繁体');
+    await writeFile(join(fixture.dir,'knowledge','projects','foo','alice','index.json'),'{');
+    const unavailable = await knowledgeStartupCatalog('foo','alice');
+    expect(unavailable.unavailable).toBe(true);
+    expect(JSON.stringify(unavailable)).not.toContain('全局报告用简体');
     expect(JSON.stringify(await knowledgeStartupCatalog('else','alice'))).toContain('全局报告用简体');
     await save('variant','全局报告用简体  SQL');
     await save('variant2','全局报告用简体 sql');

@@ -1179,3 +1179,18 @@ it('precompiles the sharded summary without reading receipts and reuses it acros
    expect(summaryPlans()).toHaveLength(1);
  } finally {sql.mockRestore();}
 });
+
+it('shares the same verified reconciliation across dimensions only until a write or day change', async () => {
+  const now = Date.parse('2026-12-01T12:00Z');
+  const first = await readDailyUserUsage(other,'UTC',{now,admin:true,groupBy:'engine'});
+  expect(first.reconciliation).toBeDefined();
+  const regrouped = await readDailyUserUsage(other,'UTC',{now,admin:true,groupBy:'project'});
+  expect(regrouped.reconciliation).toBe(first.reconciliation);
+  expect(regrouped.breakdown?.dimensions[0]).toBe('project');
+  expect((await readDailyUserUsage(other,'UTC',{now,groupBy:'model'})).reconciliation).toBeUndefined();
+  expect((await readDailyUserUsage(other,'UTC',{now:now+86400000,admin:true,groupBy:'model'})).reconciliation)
+    .not.toBe(first.reconciliation);
+  tab('unrelated','new-thread',owner);
+  expect((await readDailyUserUsage(other,'UTC',{now,admin:true,groupBy:'model'})).reconciliation)
+    .not.toBe(first.reconciliation);
+});
