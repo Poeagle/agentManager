@@ -26,6 +26,14 @@ export function provider(source: ModelSource, context: AgentContext) {
   return selected;
 }
 
+// Only advertise the Responses models verified to accept all three efforts.
+// A provider alias or a chat-completions route alone is insufficient evidence.
+export function reasoningEfforts(model: string, chat: boolean): string[] {
+  return !chat && (model === 'gpt-6.2-sol' || model === 'gpt-6.3-astra')
+    ? ['default', 'low', 'medium', 'high']
+    : [];
+}
+
 // A short-lived loopback credential is scoped to one process, one model and one route.
 // Recheck source authorization on every request, including native tool continuations.
 export async function openGateway(
@@ -34,6 +42,7 @@ export async function openGateway(
   model: string,
   usage?: () => TurnUsage | undefined,
   observe?: () => ProviderEvents | undefined,
+  turnEffort?: () => string,
 ) {
   const binding = provider(source, context).id;
   const { chat } = source.route(binding);
@@ -80,6 +89,17 @@ export async function openGateway(
       url.pathname =
         url.pathname.replace(/\/+$/, '').replace(/\/(responses|chat\/completions|models)$/i, '') + suffix;
       let changed = false;
+      const efforts = reasoningEfforts(model, chat);
+      // Reuse the SDK's opaque cache key for gateways that route on session
+      // headers. No cross-turn state in the proxy, and no client header passthrough.
+      const cacheKey = payload.prompt_cache_key;
+      const affinity = efforts.length && typeof cacheKey === 'string' &&
+        /^[A-Za-z0-9_-]{16,64}$/.test(cacheKey) ? cacheKey : undefined;
+      const effort = turnEffort?.();
+      if (events && effort && effort !== 'default' && efforts.includes(effort)) {
+        payload.reasoning = { ...payload.reasoning, effort };
+        changed = true;
+      }
       // Some Responses backends reject Draft 7 dependencies. Omit only the
       // model-facing action rules. MCP still validates the full action contract.
       if (Array.isArray(payload.tools)) {
@@ -111,6 +131,7 @@ export async function openGateway(
           'content-type': 'application/json',
           accept: payload.stream ? 'text/event-stream' : 'application/json',
           'accept-encoding': 'identity',
+          ...(affinity ? { 'session-id': affinity, session_id: affinity } : {}),
         },
         redirect: 'error',
         body,

@@ -8,6 +8,7 @@ import { agentContext, getAgent } from '../src/services/agents/index.js';
 import { loadRecentPromptContext } from '../src/services/prompt-context.js';
 import { agentDocsLaunch } from '../src/services/agent-docs.js';
 import { agentDocsRoutes } from '../src/routes/agent-docs.js';
+import { openCode } from '../src/services/agents/opencode/driver.js';
 import { providerStream } from '../src/services/agents/stdio/stream.js';
 import { agentRoutes } from '../src/routes/agent.js';
 import { projectRoutes } from '../src/routes/projects.js';
@@ -275,6 +276,48 @@ describe.each(['opencode', 'deepseek'])('%s managed sessions', (agent) => {
       upstream.mockRestore();
     }
   });
+  if (agent === 'opencode') it('disables extra first-turn native title generation without disabling the main model', () => {
+    const program = openCode.program({
+      context: agentContext({ agent_id: agent }),
+      env: { XDG_CONFIG_HOME: db.dir },
+      home: db.dir,
+      gateway: { url: 'http://127.0.0.1:1/v1', model: 'model1', chat: false, token: 'fixture', close: async () => {} },
+    });
+    expect(JSON.parse(program.env.OPENCODE_CONFIG_CONTENT)).toMatchObject({
+      model: 'octo/model1',
+      agent: { title: { disable: true } },
+    });
+  });
+  it('reuses the native Responses cache identity without forwarding arbitrary client headers', async () => {
+    const model = 'gpt-6.3-astra';
+    const c = agentContext({ agent_id: agent, created_by_user_id: user, agent_environment_id: binding });
+    const source = managedProviders(agent, sharedApi).source;
+    const gateway = await openGateway({
+      ...source,
+      choices: (owner, id) => source.choices(owner, id).map(p => ({ ...p, models: [model] })),
+    }, c, model);
+    const send = globalThis.fetch;
+    const received: Headers[] = [];
+    const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
+      received.push(new Headers(init?.headers));
+      return new Response('{}');
+    });
+    try {
+      const key = randomUUID();
+      for (const identity of [key, key, 'invalid key', undefined]) {
+        await (await send(gateway.url + '/responses', {
+          method: 'POST',
+          headers: { authorization: 'Bearer ' + gateway.token, 'session-id': 'untrusted' },
+          body: JSON.stringify({ model, prompt_cache_key: identity, tools: [{ type: 'function', name: 'read' }] }),
+        })).text();
+      }
+      for (const name of ['session-id', 'session_id'])
+        expect(received.map(h => h.get(name))).toEqual([key, key, null, null]);
+    } finally {
+      upstream.mockRestore();
+      await gateway.close();
+    }
+  });
   it('denies mismatched gateway credentials, routes, models and revoked bindings', async () => {
     const context = agentContext({
       agent_id: agent,
@@ -431,6 +474,53 @@ describe.each(['opencode', 'deepseek'])('%s managed sessions', (agent) => {
     expect((await engine.history.read(c, { after: middle.messages.at(-1)!.id }))!.messages).toEqual(
       end.messages,
     );
+  });
+  it('offers faster reasoning only on compatible Responses models and restores the selection', async () => {
+    const model = 'gpt-6.3-astra';
+    const edit = (protocol: string) => app.inject({
+      url: path + '/fixture',
+      method: 'PUT',
+      headers: write,
+      payload: { ...data, fields: { ...data.fields, protocol, models: [...data.fields.models, model] } },
+    });
+    expect((await edit('responses')).statusCode).toBe(200);
+    const { session } = (await create(binding)).json();
+    const c = agentContext({ ...session, project_path: db.dir });
+    const token = agentDocsLaunch(manager.getSession(session.id)!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION;
+    const headers = { authorization: 'Bearer ' + token };
+    const url = '/api/agent-docs/tabs/' + session.id + '/controls';
+    const read = async () => (await app.inject({ url, headers })).json();
+    const set = async (execution: object) => (await app.inject({
+      method: 'POST', url, headers, payload: { request_id: randomUUID(), execution },
+    })).json().result;
+    expect((await read()).models.at(-1)).toMatchObject({
+      model_id: model, reasoning_efforts: ['default', 'low', 'medium', 'high'],
+    });
+    expect(await set({ model_id: model, reasoning_effort: 'low' })).toMatchObject({
+      status: 'applied', execution: { model_id: model, reasoning_effort: 'low' },
+    });
+    expect(await set({ reasoning_effort: 'invalid' })).toMatchObject({ status: 'rejected' });
+    await engine.lifecycle.release(c);
+    expect((await read()).execution.reasoning_effort).toBe('low');
+    await engine.input.submit(c, 'model');
+    await vi.waitFor(async () => expect((await engine.runtime.read(c)).state).toBe('idle'));
+    expect((await read()).execution.reasoning_effort).toBe('low');
+    await engine.lifecycle.release(c);
+    const legacy = new Database(join(homeFor(agent, c.nativeId!), 'public.sqlite'), { fileMustExist: true });
+    try {
+      legacy.exec('ALTER TABLE binding DROP COLUMN effort');
+    } finally {
+      legacy.close();
+    }
+    expect((await read()).execution.reasoning_effort).toBe('default');
+    expect(await set({ reasoning_effort: 'medium' })).toMatchObject({ status: 'applied' });
+    expect((await read()).execution.reasoning_effort).toBe('medium');
+    expect(await set({ reasoning_effort: 'default' })).toMatchObject({ status: 'applied' });
+    expect(await set({ model_id: 'model1' })).toMatchObject({ status: 'applied' });
+    expect(await set({ reasoning_effort: 'low' })).toMatchObject({ status: 'unsupported' });
+    await engine.lifecycle.release(c);
+    expect((await edit('chat_completions')).statusCode).toBe(200);
+    expect((await read()).models.at(-1).reasoning_efforts).toEqual([]);
   });
   it('exposes model-only controls to the authorized agent and rejects unsupported settings', async () => {
     const { session } = (await create(binding)).json();

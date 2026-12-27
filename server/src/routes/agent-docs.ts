@@ -1334,6 +1334,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       if (!current || nativeConversationId(current) !== native || current.agent_environment_id !== target.agent_environment_id)
         return reply.code(409).send({ error: 'agent 已切换对话或账号，请重新读取' });
       const models = inPlaceModelChoices(data);
+      supported.reasoning_effort &&= models.some(model => model.efforts.length > 0);
       return { ...binding, supported, loaded: data.loaded, execution: executionSelection(data),
         can_update: canControlTab(scope, current) && data.can_edit && models.length > 0,
         pending_execution: data.pending ? executionSelection(data.pending) : null, pending_status: data.pending_status,

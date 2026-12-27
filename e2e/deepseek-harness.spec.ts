@@ -498,13 +498,19 @@ for(const cli of ['opencode','deepseek'])test(cli+' reconciles live sends, tool 
   await prepareProjects(page);
   let advance: (() => void) | undefined;
   const requested:string[]=[];
+  const efforts:(string|undefined)[]=[];
+  let meterRequests=0;
   const server=createServer(async(req,res)=>{
     let body='';
     for await(const chunk of req)body+=chunk;
     const input=JSON.parse(body);
     requested.push(input.model);
+    efforts.push(input.reasoning?.effort);
     if(input.test==='reject'){ res.writeHead(429).end('private upstream'); return; }
     res.writeHead(200,{'Content-Type':'text/event-stream'});
+    if(input.test==='meter'&&++meterRequests===1){
+      await new Promise<void>(resolve=>{advance=resolve;res.once('close',resolve);});
+    }
     if(input.test==='stream'){
       const delta=(text:string)=>res.write('data: '+JSON.stringify({type:'response.output_text.delta',delta:text})+'\n\n');
       const pause=()=>new Promise<void>(resolve=>{advance=resolve;res.once('close',resolve);});
@@ -575,7 +581,11 @@ for(const cli of ['opencode','deepseek'])test(cli+' reconciles live sends, tool 
     await assertSettled();
     const models=chat.getByLabel('选择模型',{exact:true});
     await expect(models).toBeEnabled();
+    const effort=chat.getByLabel('选择推理强度',{exact:true});
+    await expect(effort).toHaveValue('default');
+    expect(efforts.at(-1)).toBeUndefined();
     await models.selectOption('model1');
+    await expect(effort).toHaveCount(0);
     await expect(models).toHaveValue('model1');
     await send('stream');
     await expect(chat.getByText('模型已响应，等待正文',{exact:true})).toBeVisible();
@@ -601,6 +611,8 @@ for(const cli of ['opencode','deepseek'])test(cli+' reconciles live sends, tool 
     await expect(models).toHaveValue('model1');
     await models.selectOption('gpt-6.2-sol');
     await expect(models).toHaveValue('gpt-6.2-sol');
+    await effort.selectOption('low');
+    await expect(effort).toHaveValue('low');
     advance!();
     await expect(chat.getByText('首段追加完毕',{exact:true})).toBeVisible();
     await expect(toolProgress).toHaveCount(0);
@@ -611,11 +623,17 @@ for(const cli of ['opencode','deepseek'])test(cli+' reconciles live sends, tool 
     await expect(chat.getByText(/HTTP 429/).first()).toBeVisible();
     await expect(chat.getByText('private upstream')).toHaveCount(0);
     expect(requested.at(-1)).toBe('gpt-6.2-sol');
+    expect(efforts.at(-1)).toBe('low');
     await send('approve');
     await expect(chat.getByText('approved',{exact:true})).toBeVisible();
     await send('meter');
+    await expect.poll(()=>meterRequests).toBe(1);
+    await effort.selectOption('medium');
+    await expect(effort).toHaveValue('medium');
+    advance!();
     const stats=chat.locator('article[data-phase="final"] .session-chat-message-statistics').filter({hasText:/2 rounds.*1 call/});
     await expect(stats.first()).toHaveAttribute('title',/Total 240.*Cache 120.*Output 40[\s\S]*Estimated USD: (?!unknown)/);
+    expect(efforts.slice(-2)).toEqual(['low','low']);
     await page.reload();
     await expect.poll(rows).toEqual([...first,'stream','首段追加完毕','reject','approve','approved','meter','measured']);
     await expect(stats.first()).toHaveAttribute('title',/Total 240[\s\S]*Estimated USD: (?!unknown)/);
@@ -630,7 +648,10 @@ for(const cli of ['opencode','deepseek'])test(cli+' reconciles live sends, tool 
     await expect(chat.getByText('任务已停止',{exact:true}).first()).toBeVisible();
     await send('1');
     await expect(chat.getByText('first reply',{exact:true})).toHaveCount(2);
-    await expect(chat.getByLabel('选择推理强度')).toHaveCount(0);
+    expect(efforts.at(-1)).toBe('medium');
+    await expect(effort).toHaveValue('medium');
+    await effort.selectOption('default');
+    await expect(effort).toHaveValue('default');
     await expect(chat.getByRole('button',{name:'开启 Fast 模式'})).toHaveCount(0);
     await expect(chat.getByRole('button',{name:'压缩',exact:true})).toHaveCount(0);
     await expect(chat.getByRole('button',{name:'添加附件'})).toHaveCount(0);

@@ -18,6 +18,9 @@ export const openCode: Driver = {
       enabled_providers: ['octo'],
       model: 'octo/' + model,
       small_model: 'octo/' + model,
+      // The platform owns the visible title. Avoid a second model request
+      // competing with the first reply for the same provider slot.
+      agent: { title: { disable: true } },
       provider: {
         octo: {
           name: 'OctoAlly',

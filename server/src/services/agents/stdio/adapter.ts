@@ -4,7 +4,7 @@ import { rmSync } from 'node:fs';
 import { capabilities, type AgentContext, type AgentDefinition, type ModelPreference } from '../types.js';
 import { readModelPreference } from '../model-preferences.js';
 import { Journal, homeFor, purge, readPage, storedModel } from './history.js';
-import { provider, type ModelSource } from './provider.js';
+import { provider, reasoningEfforts, type ModelSource } from './provider.js';
 import type { Driver } from './protocol.js';
 import { managedProviders } from './providers.js';
 import { Runtime } from './runtime.js';
@@ -29,6 +29,7 @@ export function stdioAdapter(
       'stream',
       'controls',
       'model',
+      'effort',
       'questions',
       'newConversation',
       'launch',
@@ -95,11 +96,8 @@ export function stdioAdapter(
     let runtime: Runtime | undefined;
     try {
       const binding = resume ? journal.binding(c) : undefined;
-      const model =
-        binding?.model ??
-        requested?.model ??
-        readModelPreference(c.session.created_by_user_id, c.session.id)?.model ??
-        item.defaultModel;
+      const preference = binding ?? requested ?? readModelPreference(c.session.created_by_user_id, c.session.id);
+      const model = preference?.model ?? item.defaultModel;
       if (!item.models.includes(model)) throw Error('模型已不在 Provider 的可用列表');
       runtime = new Runtime(
         driver,
@@ -107,6 +105,7 @@ export function stdioAdapter(
         { ...c, nativeId: handle },
         journal,
         model,
+        preference?.effort ?? '',
         () => {
           if (runtime && live.get(handle) === runtime) void release(runtime.context);
         },
@@ -239,25 +238,26 @@ export function stdioAdapter(
       validate: async (c, raw) => {
         const value = raw as Partial<ModelPreference> | null;
         const selected = provider(source, c);
+        const efforts = value?.model ? reasoningEfforts(value.model, source.route(selected.id).chat) : [];
         if (
           !value ||
           typeof value.model !== 'string' ||
           !selected.models.includes(value.model) ||
-          value.effort !== '' ||
+          (value.effort !== '' && !efforts.includes(value.effort ?? '')) ||
           value.service_tier !== undefined ||
           (value.provider !== undefined && value.provider !== selected.name)
         )
-          throw Error('请从当前 Provider 选择模型，不支持调整推理强度或服务档位');
-        return { model: value.model, effort: '' };
+          throw Error('请从当前 Provider 选择可用的模型和推理强度，不支持调整服务档位');
+        return { model: value.model, effort: value.effort || efforts[0] || '' };
       },
       apply: async (c, value) => {
         if (!c.nativeId || !provider(source, c).models.includes(value.model)) throw Error('模型不可用');
         const runtime = get(c);
-        if (runtime) runtime.selectModel(value.model);
+        if (runtime) runtime.selectModel(value.model, value.effort);
         else {
           const journal = new Journal(homeFor(id, c.nativeId));
           try {
-            journal.selectModel(c, value.model);
+            journal.selectModel(c, value.model, value.effort);
           } finally {
             journal.close();
           }
@@ -267,16 +267,33 @@ export function stdioAdapter(
       confirmed: (_context, value, data) =>
         data.loaded &&
         value.model === data.model &&
-        !value.effort &&
+        (value.effort || 'default') === (data.effort || 'default') &&
         !value.service_tier &&
         (!value.provider || value.provider === data.provider),
       read: async (c) => {
         const runtime = get(c);
         const selected = provider(source, c);
-        const model = runtime?.model ?? storedModel(id, c) ?? null;
+        const preference = runtime ?? storedModel(id, c);
+        const model = preference?.model ?? null;
+        const chat = source.route(selected.id).chat;
+        const choices = selected.models.map((model) => {
+          const levels = reasoningEfforts(model, chat);
+          return {
+            model,
+            name: model,
+            description: '从下一轮消息开始使用',
+            efforts: levels.map((value) => ({
+              value,
+              description: value === 'default' ? '沿用客户端和 Provider 默认值' : '从下一轮消息开始使用',
+            })),
+            defaultEffort: levels[0] ?? '',
+          };
+        });
+        const current = choices.find((item) => item.model === model);
         return {
           model,
-          effort: null,
+          effort: current?.efforts.find((item) => item.value === preference?.effort)?.value ||
+            current?.defaultEffort || null,
           provider: selected.name,
           cwd: c.projectPath,
           cli_version: null,
@@ -290,13 +307,7 @@ export function stdioAdapter(
           usage: null,
           limits: [],
           usage_observed_at: null,
-          models: selected.models.map((model) => ({
-            model,
-            name: model,
-            description: '从下一轮消息开始使用',
-            efforts: [],
-            defaultEffort: '',
-          })),
+          models: choices,
           loaded: !!model,
           warning: null,
           native_id: c.nativeId!,
@@ -356,8 +367,8 @@ export function stdioAdapter(
       release,
       discardFresh: discard,
       prepareFresh: async (c, preference) => {
-        const model = preference?.model ?? get(c)?.model ?? storedModel(id, c);
-        return (await launch(c, false, model ? { model, effort: '' } : undefined)).context.nativeId!;
+        const selection = preference ?? get(c) ?? storedModel(id, c);
+        return (await launch(c, false, selection && { model: selection.model, effort: selection.effort })).context.nativeId!;
       },
       interrupt: release,
       stopTurn: async (c, turn) => (await get(c)?.interrupt(turn)) ?? false,

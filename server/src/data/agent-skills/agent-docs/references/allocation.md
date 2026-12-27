@@ -8,7 +8,11 @@
 
 ## 修改已有 agent 的模型
 
-openCode 和 dsh 仅传 `model_id`，从当前 Provider 返回的目录选择。正在执行的轮次及其工具调用使用原模型，下一条输入使用新模型并保留历史。
+openCode 和 dsh 从当前 Provider 返回的目录选择 `model_id`。先查 `agents.controls`，仅在目标模型的 `reasoning_efforts` 列出相应值时修改强度。用户选择低延迟时可用 `low` 减少推理，复杂任务可能受影响。用 `default` 恢复客户端默认行为。当前轮次及其工具续写保留原设置，下一条输入应用选择并保留历史。
+
+```json
+{"action":"update_controls","tab_id":"<目标 agent ID>","request_id":"<新的请求 ID>","execution":{"reasoning_effort":"low"}}
+```
 
 ```json
 {"action":"update_controls","tab_id":"<目标 agent ID>","request_id":"<新的请求 ID>","execution":{"model_id":"<可用模型 ID>"}}

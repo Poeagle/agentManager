@@ -13,9 +13,9 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.7.1');
+    expect(contract.version).toBe('7.7.2');
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/tabs/:id/controls'&&e.method==='POST')?.description)
-      .toContain('openCode and dsh send only model_id');
+      .toContain('openCode and dsh send model_id or an advertised reasoning_effort');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation/stream')?.description)
       .toContain('progress_label');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation')?.response?.messages).toContain('client_id');

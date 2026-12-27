@@ -12,7 +12,7 @@ export function homeFor(agent: string, id: string) {
   if (!NATIVE_SESSION_ID_RE.test(id)) throw Error('无效的会话标识');
   return join(dirname(config.dbPath), 'managed-sessions', agent, id);
 }
-export type Binding = { owner: string; remote: string; model: string; environment: string };
+export type Binding = { owner: string; remote: string; model: string; effort?: string; environment: string };
 export class Journal {
   private db: Database.Database;
   constructor(
@@ -23,11 +23,12 @@ export class Journal {
     this.db = new Database(join(home, 'public.sqlite'), { fileMustExist: !create, timeout: 200 });
     if (create)
       this.db.exec(
-        'CREATE TABLE binding(owner TEXT,remote TEXT,model TEXT,environment TEXT); CREATE TABLE messages(seq INTEGER PRIMARY KEY,id TEXT UNIQUE,body TEXT NOT NULL, accepted INTEGER NOT NULL DEFAULT 0)',
+        'CREATE TABLE binding(owner TEXT,remote TEXT,model TEXT,environment TEXT,effort TEXT); CREATE TABLE messages(seq INTEGER PRIMARY KEY,id TEXT UNIQUE,body TEXT NOT NULL, accepted INTEGER NOT NULL DEFAULT 0)',
       );
   }
   bind(b: Binding) {
-    this.db.prepare('INSERT INTO binding VALUES(@owner,@remote,@model,@environment)').run(b);
+    this.db.prepare('INSERT INTO binding(owner,remote,model,environment,effort) VALUES(@owner,@remote,@model,@environment,@effort)')
+      .run({ ...b, effort: b.effort ?? '' });
   }
   binding(c: AgentContext) {
     const b = this.db.prepare('SELECT * FROM binding').get() as Binding | undefined;
@@ -36,10 +37,12 @@ export class Journal {
     this.upgradeMessageIds();
     return b;
   }
-  selectModel(c: AgentContext, model: string) {
+  selectModel(c: AgentContext, model: string, effort: string) {
+    // Existing journals need no migration on read or resume.
+    if (this.binding(c).effort === undefined) this.db.exec("ALTER TABLE binding ADD COLUMN effort TEXT DEFAULT ''");
     const result = this.db
-      .prepare('UPDATE binding SET model=? WHERE owner=? AND environment=?')
-      .run(model, c.session.created_by_user_id, c.session.agent_environment_id);
+      .prepare('UPDATE binding SET model=?,effort=? WHERE owner=? AND environment=?')
+      .run(model, effort, c.session.created_by_user_id, c.session.agent_environment_id);
     if (result.changes !== 1) throw Error('无法确认原生会话归属');
   }
   // Older journals used user-<client_id> and UUIDs. Re-key the index only
@@ -116,7 +119,8 @@ export function storedModel(agent: string, c: AgentContext) {
   if (!c.nativeId) return;
   const log = new Journal(homeFor(agent, c.nativeId));
   try {
-    return log.binding(c).model;
+    const { model, effort } = log.binding(c);
+    return { model, effort: effort ?? '' };
   } finally {
     log.close();
   }

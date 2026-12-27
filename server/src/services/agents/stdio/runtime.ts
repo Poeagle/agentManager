@@ -45,6 +45,7 @@ export class Runtime implements Events {
   private idleTimer?: NodeJS.Timeout;
   private interruptTimer?: NodeJS.Timeout;
   private prefix: string;
+  private turnEffort = '';
   readonly listeners = new Set<(frame: AgentStreamFrame) => void>();
   readonly watchers = new Set<() => void>();
   constructor(
@@ -53,6 +54,7 @@ export class Runtime implements Events {
     readonly context: AgentContext,
     readonly journal: Journal,
     public model: string,
+    public effort: string,
     private onIdle: () => void,
     remote?: string,
   ) {
@@ -124,8 +126,9 @@ export class Runtime implements Events {
   }
   // A live turn keeps its own process and single-model gateway. Reconnect the
   // same native session only when the next input actually needs another model.
-  selectModel(model: string) {
-    this.journal.selectModel(this.context, model);
+  selectModel(model: string, effort: string) {
+    this.journal.selectModel(this.context, model, effort);
+    this.effort = effort;
     this.model = model;
   }
   async start() {
@@ -182,6 +185,7 @@ export class Runtime implements Events {
           },
         };
       },
+      () => this.turnEffort,
     ));
     try {
       const setup = { context: this.context, home, env, gateway, remote: this.remote || undefined };
@@ -215,6 +219,7 @@ export class Runtime implements Events {
           owner: this.context.session.created_by_user_id!,
           remote,
           model: gateway.model,
+          effort: this.effort,
           environment: this.context.session.agent_environment_id!,
         });
       this.remote = remote;
@@ -390,6 +395,8 @@ export class Runtime implements Events {
     const timestamp = now();
     this.append({ id, text, timestamp, role: 'user', turn_id: turn, client_id: clientId });
     this.actor = actor;
+    // An edit during generation must not change subsequent tool calls in this turn.
+    this.turnEffort = this.effort;
     this.usage = new TurnUsage();
     clearTimeout(this.idleTimer);
     this.turn = turn;
