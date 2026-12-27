@@ -171,3 +171,31 @@ it.each([ended,managed])('applies the $cli_type switch receipt without refetchin
     expect(read).toHaveBeenCalledTimes(2);
   } finally {unsubscribe.forEach(stop=>stop());client.clear();}
 });
+
+it.each([ended,managed])('does not pull intermediate $cli_type lists during a local switch and still observes other tabs',async session=>{
+  const {connectStream,setQueryClient}=await import('../src/lib/websocket');
+  let socket!: {onmessage?:(evt:{data:string})=>void};
+  vi.stubGlobal('WebSocket',class { readyState=3;close(){} constructor(){socket=this as typeof socket;} });
+  const {client,result}=setup();
+  let finish!:(value:{ok:true;session:Session;previous_conversation_deletion:'pending'})=>void;
+  vi.mocked(api.sessions.newConversation).mockReturnValue(new Promise(resolve=>{finish=resolve;}));
+  const target=['project-sessions','project-1'];
+  client.setQueryData(target,{sessions:[session]});
+  const read=vi.fn(async()=>({sessions:[session]}));
+  const stop=new QueryObserver(client,{queryKey:target,queryFn:read,refetchOnMount:false}).subscribe(()=>{});
+  const row=vi.spyOn(api.sessions,'list').mockResolvedValue({sessions:[session]});
+  const send=(type:string,id=session.id)=>socket.onmessage?.({data:JSON.stringify({type,session_id:id,project_id:'project-1'})});
+  let pending!:Promise<unknown>;
+  try{
+    setQueryClient(client);connectStream();
+    act(()=>{pending=result.current.newConversation(session.id);});
+    await act(async()=>{send('session.lifecycle');send('session_resume');send('conversation_new');});
+    expect(read).not.toHaveBeenCalled();
+    expect(row).not.toHaveBeenCalled();
+    await act(async()=>{send('session.lifecycle','sibling');});
+    expect(read).toHaveBeenCalledTimes(1);
+    await act(async()=>{finish({ok:true,session,previous_conversation_deletion:'pending'});await pending;});
+    await act(async()=>{send('session.lifecycle');});
+    expect(read).toHaveBeenCalledTimes(2);
+  }finally{stop();row.mockRestore();client.clear();vi.unstubAllGlobals();}
+});

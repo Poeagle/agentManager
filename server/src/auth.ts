@@ -552,17 +552,32 @@ function mapProjectToolAccess(projectId: string, row: RawProjectAccess | undefin
   return access;
 }
 
+function fullProjectAccess(projectId:string):ProjectToolAccess {
+  return {
+    project_id: projectId,
+    accessLevel:'delete',
+    canSession: true,
+    canTerminal: true,
+    sessionClients: sessionClients().map((client) => client.id),
+  };
+}
+
+// Request-local lookup for an already visibility-filtered project list.
+// An explicit denial must take precedence over legacy ownership.
+export function projectListAccess(userId:string) {
+  if (isAdmin(userId)) return ({id}:{id:string;owner_id:string|null}) => fullProjectAccess(id);
+  const grants = getDb().prepare(`SELECT project_id,access_level,can_session,can_terminal,session_clients
+    FROM project_user_access WHERE user_id=?`).all(userId) as (RawProjectAccess & {project_id:string})[];
+  const byProject = new Map(grants.map(row=>[row.project_id,row]));
+  return ({id,owner_id}:{id:string;owner_id:string|null}) => {
+    const explicit = byProject.get(id);
+    return explicit ? mapProjectToolAccess(id,explicit) : owner_id===userId ? fullProjectAccess(id) : null;
+  };
+}
+
 export function getProjectToolAccess(userId: string, projectId: string | null | undefined): ProjectToolAccess | null {
   if (!projectId) return null;
-  if (isAdmin(userId)) {
-    return {
-      project_id: projectId,
-      accessLevel:'delete',
-      canSession: true,
-      canTerminal: true,
-      sessionClients: sessionClients().map((client) => client.id),
-    };
-  }
+  if (isAdmin(userId)) return fullProjectAccess(projectId);
 
   const explicit = getDb()
     .prepare('SELECT access_level,can_session, can_terminal, session_clients FROM project_user_access WHERE project_id = ? AND user_id = ?')
@@ -571,17 +586,7 @@ export function getProjectToolAccess(userId: string, projectId: string | null | 
 
   // Fallback for old owner_id models.
   const ownerMatch = getDb().prepare('SELECT 1 FROM projects WHERE id = ? AND owner_id = ?').get(projectId, userId);
-  if (ownerMatch) {
-    return {
-      project_id: projectId,
-      accessLevel:'delete',
-      canSession: true,
-      canTerminal: true,
-      sessionClients: sessionClients().map((client) => client.id),
-    };
-  }
-
-  return null;
+  return ownerMatch ? fullProjectAccess(projectId) : null;
 }
 
 export function userProjectIds(userId: string): Set<string> {

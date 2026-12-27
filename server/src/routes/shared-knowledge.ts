@@ -2,7 +2,7 @@ import { changeDream, readDream, readDreamSummary } from '../services/knowledge-
 import { dreamCommand } from './dream-inputs.js';
 import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { isAdmin, userHasProjectLevel, userOwnsProject, userProjectIds } from '../auth.js';
+import { stillAuthorizedRead, isAdmin, userHasProjectLevel, userOwnsProject, userProjectIds } from '../auth.js';
 import { getDb } from '../db/index.js';
 import { knowledgeTitleKey, getKnowledge, getLegacyKnowledgeDraft, KnowledgeError, listGrantedKnowledge, listKnowledge, listLegacyKnowledgeDrafts,
   listTabKnowledgeChanges, withTabKnowledgeChange, readTabKnowledgeChange, saveLegacyKnowledgeDraft, searchTabKnowledge, writeKnowledge,
@@ -18,7 +18,7 @@ import { recordKnowledgeRead, withKnowledgeReadCounts } from '../services/knowle
 import { sendSkillPackageResult } from './skills.js';
 
 import { knowledgeChangeFields, knowledgeKind as kind, knowledgePageSize, knowledgeScope, knowledgeKeywordHint, knowledgeWriteFields as writeFields, preferenceSignal, memoryDeferFields, memoryMergeSources,
-  inputErrorFields, positiveDecimal, positiveRevision as revision, searchText, searchTextOrEmpty, tabId as safeId } from './agent-docs-inputs.js';
+  inputErrorFields, positiveDecimal, positiveRevision as revision, searchText, searchTextOrEmpty, workspaceProjects, tabId as safeId } from './agent-docs-inputs.js';
 
 const draftId = z.string().regex(/^[a-f0-9]{32}$/);
 const selector = { scope: knowledgeScope.default('project'), project_id: safeId.optional() };
@@ -200,9 +200,8 @@ export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
     return sendSkillPackageResult(reply, result, query.file);
   }));
 
-  app.get('/knowledge', (req, reply) => respond(reply, async () => {
-    const query = parse(browserList, req.query);
-    const access = browserAccess(req.user!.id, query);
+  async function listForBrowser(userId:string, query:z.output<typeof browserList>) {
+    const access = browserAccess(userId, query);
     const includePreview = query.preview === '1';
     const availableGrants = await listGrantedKnowledge(access.scope, { ...query, limit: query.offset + query.limit }, { includePreview });
     const granted = availableGrants.slice(query.offset);
@@ -212,7 +211,39 @@ export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
     }) : [];
     return { items: [...granted, ...withKnowledgeReadCounts(access.scope, items)], can_write: access.canWrite,
       can_recover_drafts: access.canRecover, can_promote: access.canPromote,
-      can_purge_memory: access.canWrite && canPurgeMemory(req.user!.id, query.scope, query.project_id) };
+      can_purge_memory: access.canWrite && canPurgeMemory(userId, query.scope, query.project_id) };
+  }
+
+  app.get('/knowledge', (req, reply) => respond(reply, () =>
+    listForBrowser(req.user!.id,parse(browserList,req.query))));
+
+  const workspaceQuery=z.strictObject({
+    project_ids:workspaceProjects, scope:z.enum(['project','private-project']), view:z.enum(['memory','skill','dreams','drafts']),
+  });
+  app.get('/knowledge/workspace',(req,reply)=>respond(reply,async()=>{
+    const {project_ids,scope,view}=parse(workspaceQuery,req.query);
+    const userId=req.user!.id;
+    const projects=await Promise.all(project_ids.map(async project_id=>{
+      try {
+        const query={scope,project_id};
+        let data;
+        if(view==='drafts'){
+          data=await legacyDrafts(userId,query);
+        } else if(view==='dreams'){
+          const access=browserAccess(userId,query);
+          if(!access.canWrite)throw new KnowledgeError(403,'缺少知识写权限');
+          data=await readDreamSummary(access.scope,userId);
+        } else {
+          data=await listForBrowser(userId,{...query,kind:view,limit:50,offset:0,preview:view==='memory'?'1':undefined});
+        }
+        return {project_id,data};
+      } catch(error) {
+        return {project_id,error:error instanceof KnowledgeError?error.statusCode:500};
+      }
+    }));
+    if(!stillAuthorizedRead(req))throw new KnowledgeError(403,'读取权限已变化');
+    return {projects:projects.map(row=>row.data && !userOwnsProject(userId,row.project_id)
+      ? {project_id:row.project_id,error:404} : row)};
   }));
 
   async function browserItemScope(userId: string, query: z.output<typeof detailQuery>, kind: 'memory' | 'skill', id: string) {
@@ -257,11 +288,13 @@ export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
     return { item: await writeKnowledge(access.scope, input, { user_id: req.user!.id }) };
   }));
 
-  app.get('/knowledge/drafts', (req, reply) => respond(reply, async () => {
-    const access = browserAccess(req.user!.id, parse(projectQuery, req.query));
+  async function legacyDrafts(userId:string,query:z.output<typeof projectQuery>) {
+    const access = browserAccess(userId,query);
     if (!access.canRecover) throw new KnowledgeError(403, '缺少读取旧版草稿的权限');
     return { drafts: await listLegacyKnowledgeDrafts(access.scope) };
-  }));
+  }
+  app.get('/knowledge/drafts', (req, reply) => respond(reply, () =>
+    legacyDrafts(req.user!.id, parse(projectQuery, req.query))));
 
   app.get('/knowledge/drafts/:id', (req, reply) => respond(reply, async () => {
     const access = browserAccess(req.user!.id, parse(projectQuery, req.query));

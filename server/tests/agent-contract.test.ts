@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.1.1');
+    expect(contract.version).toBe('7.1.2');
     expect(contract.endpoints.find(e=>e.path==='/api/scheduled-tasks/:id/logs/:runId'))
       .toMatchObject({resource:'scheduled_task',operations:['logs'],request:{after:{type:'integer'},stage:{type:'integer'}}});
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/invoke')?.request?.select?.description)

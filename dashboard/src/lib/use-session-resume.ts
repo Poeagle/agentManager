@@ -1,3 +1,4 @@
+import { beginLocalSwitch } from './session-runtime-cache';
 import {estimatedServerNow} from './display-clock';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -38,6 +39,7 @@ export function useSessionResume(projectId: string) {
     successTimers.current.delete(sessionId);
     const startedAt = estimatedServerNow();
     setStates((current) => ({ ...current, [sessionId]: { phase: 'starting', startedAt,action } }));
+    const finishSwitch = action === 'new' ? beginLocalSwitch(queryClient, sessionId) : undefined;
     try {
       let request;
       if(action==='reload')request=api.sessions.reload(sessionId);
@@ -94,6 +96,8 @@ export function useSessionResume(projectId: string) {
       void queryClient.invalidateQueries({queryKey:['sessions']});
       void queryClient.invalidateQueries({queryKey:['project-sessions',projectId]});
       if(action!=='resume'||expectedNativeId&&(error instanceof TypeError||error instanceof ApiError&&error.status>=500))throw error;
+    } finally {
+      finishSwitch?.();
     }
   }, [projectId, queryClient]);
 

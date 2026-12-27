@@ -314,6 +314,12 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
     input: {file: query()},
     fields: ['content', 'file_path', 'file', 'root', 'files', 'agent_read_count', 'download'],
   },
+  'GET /api/knowledge/workspace': {
+    input:{project_ids:query('string',true),scope:query('project|private-project',true),view:query('memory|skill|dreams|drafts',true)},fields:['projects'],
+  },
+  'GET /api/skills/workspace': {
+    input:{project_ids:query('string',true)},fields:['projects','global'],
+  },
   'GET /api/knowledge': {
     input: {scope: query(), project_id: query(), kind: query(), q: query(), preview: query('1'), offset: query('integer'), limit: query('integer')},
     fields: ['items', 'can_write', 'can_recover_drafts', 'can_promote', 'can_purge_memory'],

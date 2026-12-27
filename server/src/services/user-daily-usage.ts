@@ -418,8 +418,9 @@ export type DailyOptions = {now?:number;includeEngines?:boolean;admin?:boolean;g
 type Reports = typeof import('./agents/codex/usage-reports.js');
 type Reconciliation = ReturnType<typeof readReconciliation> & {projects:ReturnType<typeof projectAudit>};
 export type DailySnapshot = ReturnType<typeof computeDailyUsage> & {reconciliation?:Reconciliation};
+type DailyTotalsCache = {sources?:string; rows?:SummaryRow[]};
 const snapshots = new WeakMap<Database.Database,Map<string,{
-  stamp:string;start:number;end:number;expires:number;data:DailySnapshot;
+  stamp:string;start:number;end:number;expires:number;data:DailySnapshot;totals:DailyTotalsCache;
 }>>();
 
 // Any local write (including permissions), commit from a worker or new
@@ -456,22 +457,22 @@ export function readDailySnapshot(owner:string,timezone:string,options:DailyOpti
   };
   const hit=verified(options.groupBy);
   if(hit)return hit.data;
-  // Regrouping changes the breakdown only. Keep the original audit deadline
-  // even when the user keeps changing dimensions.
-  const previous=options.admin && options.groupBy
-    ? verified('engine') ?? verified('model') ?? verified('project') : undefined;
-  const compute=()=>computeDailyUsage(db,reports,owner,timezone,now,options,remote,previous?.data.reconciliation);
+  // All dimensions share the same daily totals. Do not extend the original
+  // deadline as the user switches views, or expose raw rows in the response.
+  const previous=verified('engine') ?? verified('model') ?? verified('project') ?? verified();
+  const totals:DailyTotalsCache={...previous?.totals};
+  const compute=()=>computeDailyUsage(db,reports,owner,timezone,now,options,remote,previous?.data.reconciliation,totals);
   const data=db.inTransaction?compute():db.transaction(compute)();
-  if(Buffer.byteLength(JSON.stringify(data))<=512*1024){
+  if(Buffer.byteLength(JSON.stringify([data,totals]))<=512*1024){
     cache.delete(key);
     if(cache.size>=32)cache.delete(cache.keys().next().value!);
-    cache.set(key,{stamp,start:Date.parse(data.start_at),end:Date.parse(data.end_at),expires:previous?.expires ?? performance.now()+30_000,data});
+    cache.set(key,{stamp,start:Date.parse(data.start_at),end:Date.parse(data.end_at),expires:previous?.expires ?? performance.now()+30_000,data,totals});
   }
   return data;
 }
 
 function computeDailyUsage(db:Database.Database,reports:Reports,owner:string,timezone:string,now:number,
-    {includeEngines=false,groupBy,admin=false}:DailyOptions,remote?:DailyQuotaSnapshot,audit?:Reconciliation){
+    {includeEngines=false,groupBy,admin=false}:DailyOptions,remote?:DailyQuotaSnapshot,audit?:Reconciliation,totals:DailyTotalsCache={}){
     const bounds = localDayBounds(timezone, now);
     const params = {owner, start:Date.parse(bounds.start_at), end:Date.parse(bounds.end_at)};
     // The recorded native source keeps its Engine even when the tab switches accounts.
@@ -479,7 +480,11 @@ function computeDailyUsage(db:Database.Database,reports:Reports,owner:string,tim
     const engineSources = visible.flatMap(({agent,id,aliases}) =>
       [id,...(aliases ?? [])].map(environment => [agent,environment,id]));
     const detailParams = {...params,engineSources:JSON.stringify(engineSources)};
-    const rows = dailyStatement(db,countToday(db)).all(detailParams) as SummaryRow[];
+    if (!totals.rows || totals.sources !== detailParams.engineSources) {
+      totals.sources = detailParams.engineSources;
+      totals.rows = dailyStatement(db,countToday(db)).all(detailParams) as SummaryRow[];
+    }
+    const rows = totals.rows;
     const summaryRow = rows.find(row=>row.environment===null);
     const quotaEngine = summaryRow?.credit_engines === 1 ? summaryRow.credit_engine : null;
 

@@ -80,8 +80,26 @@ export async function prepareFreshCodexConversation(threadId:string,cwd:string,p
   const started=performance.now();
   return withFreshPlan(threadId,cwd,preference,environmentEngine,toolEnvironment,async(target,params)=>{
     const prepared=performance.now();
+    // Parallel probes overlap. Record only elapsed times, never RPC parameters,
+    // replies or thread identifiers. An effort update requires a second probe.
+    const timings={probes:0,blankReadMs:0,queueMs:0,turnsMs:0,settingsMs:0,injectMs:0,verifyMs:0};
+    const measured:CodexRequest=async(method,args)=>{
+      const start=performance.now();
+      try { return await target(method,args); }
+      finally {
+        const ms=Math.round(performance.now()-start);
+        switch(method){
+          case 'thread/read': timings.probes++; timings.blankReadMs+=ms; break;
+          case 'thread/queue/list': timings.queueMs+=ms; break;
+          case 'thread/turns/list': timings.turnsMs+=ms; break;
+          case 'thread/settings/update': timings.settingsMs+=ms; break;
+          case 'thread/inject_items': timings.injectMs+=ms; break;
+          case 'thread/resume': timings.verifyMs+=ms; break;
+        }
+      }
+    };
     // Source-specific roots and prewarmed threads cannot cross project boundaries.
-    const warm=environmentEngine||projectMoveBrief!==undefined?undefined:await takeFresh(threadId,target,params);
+    const warm=environmentEngine||projectMoveBrief!==undefined?undefined:await takeFresh(threadId,measured,params);
     const result=warm?{thread:{id:warm}}:await target('thread/start',params).catch(error=>{
       if(error instanceof CodexRpcError){
         if(error.handoffReason)throw new AgentAccountHandoffError(error.handoffReason,error.message);
@@ -94,7 +112,7 @@ export async function prepareFreshCodexConversation(threadId:string,cwd:string,p
       throw new AgentSubmissionError('新原生会话是否创建尚未确认，原会话已保留','unknown');
     try {
       const ready=performance.now();
-      await persistIdleCodexThread(target,id,projectMoveBrief,skillInstructions,settings=>{
+      await persistIdleCodexThread(measured,id,projectMoveBrief,skillInstructions,settings=>{
         const actualCwd = settings.cwd ?? settings.thread.cwd;
         if (projectMoveBrief !== undefined && actualCwd !== cwd) {
           try {
@@ -115,7 +133,7 @@ export async function prepareFreshCodexConversation(threadId:string,cwd:string,p
       });
       const done=performance.now();
       console.info('[Codex fresh]',{warm:!!warm,planMs:Math.round(prepared-started),startMs:Math.round(ready-prepared),
-        persistAndVerifyMs:Math.round(done-ready)});
+        persistAndVerifyMs:Math.round(done-ready),...timings});
       return id;
     } catch(error){
       forgetFreshCodexConversation(id);

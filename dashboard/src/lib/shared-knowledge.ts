@@ -71,6 +71,8 @@ function tabRevisionEndpoint(tabId: string, change: TabKnowledgeChange) {
   return `/knowledge/tabs/${encodeURIComponent(tabId)}/changes/${change.scope}/${change.kind}/${encodeURIComponent(change.id)}/${change.revision}`;
 }
 
+export type KnowledgePage = { items: KnowledgeEntry[]; can_write: boolean; can_recover_drafts: boolean; can_promote: boolean; can_purge_memory?: boolean };
+
 export const knowledgeApi = {
   dreamSummary: (scope:KnowledgeScope, projectId:string, signal:AbortSignal) =>
     fetchJSON<DreamSummary>(endpoint(scope,projectId,'/dreams',{view:'summary'}),{signal}),
@@ -94,14 +96,16 @@ export const knowledgeApi = {
       tabRevisionEndpoint(tabId, change));
   },
   tabChangeFiles(tabId: string, change: TabKnowledgeChange) { return tabRevisionEndpoint(tabId, change) + '/files'; },
-  async list(scope: KnowledgeScope, projectId: string, kind: KnowledgeKind, search: string, preview = false, signal?: AbortSignal) {
-    type Page = { items: KnowledgeEntry[]; can_write: boolean; can_recover_drafts: boolean; can_promote: boolean; can_purge_memory?: boolean };
-    const limit = 50;
-    const params: Record<string, string> = { kind, limit: String(limit) };
-    if (preview) params.preview = '1';
-    if (search) params.q = search;
-    const readPage = (offset: number) => fetchJSON<Page>(endpoint(scope, projectId, '', { ...params, offset: String(offset) }), { signal });
-    const first = await readPage(0);
+  page(scope:KnowledgeScope,projectId:string,kind:KnowledgeKind,search:string,preview:boolean,offset:number,signal?:AbortSignal) {
+    const params:Record<string,string>={kind,limit:'50',offset:String(offset)};
+    if(preview)params.preview='1';
+    if(search)params.q=search;
+    return fetchJSON<KnowledgePage>(endpoint(scope,projectId,'',params),{signal});
+  },
+  async list(scope: KnowledgeScope, projectId: string, kind: KnowledgeKind, search: string, preview = false, signal?: AbortSignal, firstPage?:Promise<KnowledgePage>) {
+    const limit=50;
+    const readPage=(offset:number)=>knowledgeApi.page(scope,projectId,kind,search,preview,offset,signal);
+    const first=await (firstPage??readPage(0));
     const items = new Map(first.items.map(item => [knowledgeEntryKey(item), item]));
     for (let offset = limit, size = first.items.length; size === limit; offset += limit) {
       const page = await readPage(offset);

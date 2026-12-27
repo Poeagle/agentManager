@@ -31,6 +31,10 @@ journalctl -u octoally-dev.service --since "$sample_start" --until "$sample_end"
 
 后台归档模式下，从进入切换到完成统计绑定超过 10 毫秒时，`[Conversation switch]` 按顺序记录准备与预检、原生准备、原会话复核、停止与重新绑定、激活和分界写入。`serverMs` 只统计以上服务端步骤，`preparationMs` 是单列的前端准备时间。`[Codex fresh]` 的各阶段已包含在 `nativeMs` 中。多请求并发时不能按相邻日志推断它们属于同一次切换。
 
+查看 `preflightMs` 时，先看进入并行检查前的 `setupMs`，再比较引擎预检 `engineCheckMs` 和平台工具与知识准备 `toolsMs`。后两项同时启动，不能相加。
+
+命中预热时，`[Codex fresh]` 中的 `startMs` 仍包含取得预留会话和核验空会话的时间。`probes` 记录读取空会话的次数，`blankReadMs`、`queueMs` 和 `turnsMs` 分别累计会话、队列和轮次的读取时间，每轮三项并行。显式更新推理强度耗时记为 `settingsMs`，更新后重新核验。`persistAndVerifyMs` 中的 `injectMs` 和 `verifyMs` 分别记录注入上下文与恢复核验。所有耗时按毫秒取整，不记录请求参数、内容或身份。
+
 `bindingMs` 包含旧会话快照 `snapshotMs`、停止 `stopMs`、复核及数据库迁移 `dbMs` 和原生绑定 `fileMs`。分界之后的事件写入和原会话完成记录计入 `eventMs`，新会话的统计绑定计入 `statisticsMs`。`throughStatisticsMs` 从服务端切换开始计到统计绑定完成，包含 `serverMs`，不含后续清理排队、响应传输与页面渲染。不同版本改变统计写入位置时，优先比较完整 HTTP 请求和浏览器端耗时。
 
 浏览器自动采样可用点击捕获、MutationObserver 观察已确认的会话分界，再记下首次 requestAnimationFrame 回调。分别报告 DOM 就绪和下一帧回调时间。回调发生在浏览器绘制之前，不能据此确认像素已显示。悬停或键盘聚焦触发的预读可能早于点击，应注明入口与预读条件。

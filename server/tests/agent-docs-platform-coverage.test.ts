@@ -1572,3 +1572,47 @@ it('publishes browser account switching as user-only and rejects delegated use',
   const denied=await app.inject({method:'POST',url:'/api/auth/accounts/switch',headers:{cookie},payload:{user_id:other.id}});
   expect(denied.statusCode).toBe(403);
 });
+
+it('batches workspace listings with per-project access and no automation route',async()=>{
+  const owner={cookie:'agentmanager_session='+createSession(member.id)};
+  const stranger={cookie:'agentmanager_session='+createSession(other.id)};
+  for(const family of ['knowledge','skills']){
+    const url='/api/'+family+'/workspace';
+    const query={project_ids:'fixture,missing',...(family==='knowledge'?{scope:'project',view:'memory'}:{})};
+    const response=await app.inject({url,headers:owner,query});
+    expect(response.statusCode).toBe(200);
+    expect(response.json().projects).toMatchObject([{project_id:'fixture',data:family==='skills'?{groups:expect.any(Array)}:{items:[]}},{project_id:'missing',error:404}]);
+    expect(response.json().projects[1]).not.toHaveProperty('data');
+    expect((await app.inject({url,query,headers:stranger})).json().projects).toEqual([{project_id:'fixture',error:404},{project_id:'missing',error:404}]);
+    for(const project_ids of ['fixture,fixture','fixture,','a,b,c,d,e,f,g,h,i','../x']){
+      expect((await app.inject({url,headers:owner,query:{...query,project_ids}})).statusCode).toBe(400);
+    }
+    const headers={authorization:'Bearer '+memberToken};
+    const endpoint_id='GET '+url;
+    const detail=await app.inject({url:'/api/agent-docs/apis',query:{endpoint_id},headers});
+    expect(detail.json().endpoint).toMatchObject({endpoint_id,access:'user'});
+    expect((await app.inject({method:'POST',url:'/api/agent-docs/invoke',headers,payload:{endpoint_id,query}})).statusCode).toBeGreaterThanOrEqual(400);
+  }
+  const url='/api/knowledge/workspace';
+  for(const scope of ['project','private-project']){
+    for(const view of ['skill','memory','dreams']){
+      const batch=await app.inject({url,headers:owner,query:{project_ids:'fixture',view,scope}});
+      const single=await app.inject({url:view==='dreams'?'/api/knowledge/dreams':'/api/knowledge',headers:owner,
+        query:{scope,project_id:'fixture',...(view==='dreams'?{view:'summary'}:{kind:view,limit:'50',...(view==='memory'?{preview:'1'}:{})})}});
+      expect(batch.json().projects[0].data).toEqual(single.json());
+    }
+  }
+  const drafts=await app.inject({url,headers:owner,query:{project_ids:'fixture',view:'drafts',scope:'project'}});
+  expect(drafts.json().projects).toEqual([{project_id:'fixture',data:{drafts:[]}}]);
+  saveFeatureLimits('user_id',member.id,{knowledge:'read'});
+  const blocked=await app.inject({url,headers:owner,query:{project_ids:'fixture',view:'dreams',scope:'project'}});
+  expect(blocked.json().projects).toEqual([{project_id:'fixture',error:403}]);
+  // Draft listing follows the single-project recovery rules. A collaborator
+  // with project write access is not automatically a recovery manager.
+  setProjectToolAccess({projectId:'fixture',userId:other.id,accessLevel:'write',
+    canSession:true,canTerminal:false,sessionClients:['claude'],grantedBy:member.id});
+  const denied=await app.inject({url,headers:stranger,query:{project_ids:'fixture',view:'drafts',scope:'project'}});
+  expect(denied.json().projects).toEqual([{project_id:'fixture',error:403}]);
+  const single=await app.inject({url:'/api/knowledge/drafts',headers:stranger,query:{project_id:'fixture',scope:'project'}});
+  expect(single.statusCode).toBe(403);
+});

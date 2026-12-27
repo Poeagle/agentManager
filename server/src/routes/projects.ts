@@ -7,7 +7,7 @@ import {access,readdir,mkdir,readFile,realpath,rename,rm,stat,writeFile} from 'f
 import {dirname,join,resolve,basename} from 'path';
 import {homedir} from 'os';
 
-import {getProjectToolAccess,isAdmin as isAdminUser,setProjectToolAccess,removeProjectUserAccess,userOwnsProject,userHasProjectLevel,userProjectIds,userCanCreateProjects,sessionAccessChanged,type SessionAccessLevel} from '../auth.js';
+import {projectListAccess,isAdmin as isAdminUser,setProjectToolAccess,removeProjectUserAccess,userOwnsProject,userHasProjectLevel,userProjectIds,userCanCreateProjects,sessionAccessChanged,type SessionAccessLevel} from '../auth.js';
 import {userHasPermission} from '../services/rbac.js';
 import {sessionClients,parseSessionClients} from '../services/session-clients.js';
 import {killSession} from '../services/session-manager.js';
@@ -201,19 +201,23 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
   // List projects
   app.get('/projects', async (req,reply) => {
     const db = getDb();
-    const isAdmin = isAdminUser(req.user!.id) || userHasPermission(req.user!.id, 'project_access');
-    const allowedProjectIds = [...userProjectIds(req.user!.id)];
-    if (!isAdmin && allowedProjectIds.length === 0) return { projects: [] };
-
-    const projects = isAdmin
-      ? db.prepare(`SELECT ${projectFields} FROM projects ORDER BY name COLLATE NOCASE`).all()
-      : db.prepare(`SELECT ${projectFields} FROM projects WHERE id IN (${allowedProjectIds.map(() => '?').join(',')}) ORDER BY name COLLATE NOCASE`).all(...allowedProjectIds);
+    const userId=req.user!.id;
+    const listAll = isAdminUser(userId) || userHasPermission(userId, 'project_access');
+    const ids = listAll ? [] : [...userProjectIds(userId)];
+    if (!listAll && !ids.length) return { projects: [] };
+    const filter = listAll ? '' : `WHERE id IN (${ids.map(() => '?').join(',')})`;
+    const projects = db.prepare(`SELECT p.*, u.id AS owner_key, u.username AS owner_name, u.display_name AS owner_display
+      FROM (SELECT ${projectFields} FROM projects ${filter}) p LEFT JOIN users u ON u.id=p.owner_id
+      ORDER BY p.name COLLATE NOCASE`).all(...ids) as (Project & {
+        owner_key:string|null; owner_name:string|null; owner_display:string|null;
+      })[];
+    const accessFor = projectListAccess(userId);
     return {agents:agentDescriptors(),
-      projects: (projects as Project[]).map((project) => {
-        const access = getProjectToolAccess(req.user!.id, project.id);
+      projects: projects.map(({owner_key,owner_name,owner_display,...project}) => {
+        const access = accessFor(project);
         return {
           ...project,
-          owner: project.owner_id ? db.prepare('SELECT id, username, display_name FROM users WHERE id = ?').get(project.owner_id) ?? null : null,
+          owner: owner_key ? {id:owner_key,username:owner_name,display_name:owner_display} : null,
           tool_access: access ? {
             access_level: access.accessLevel,
             can_session: access.canSession,
@@ -256,17 +260,19 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
     const existing = db.prepare('SELECT id FROM projects WHERE path = ?').get(canonicalPath);
     if (existing) return reply.status(409).send({ error: 'Project with this path already exists' });
 
-    db.prepare('INSERT INTO projects (id, name, path, description, color, owner_id) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(id, name.trim(), canonicalPath, description || null, color || '', req.user!.id);
+    db.transaction(() => {
+      db.prepare('INSERT INTO projects (id, name, path, description, color, owner_id) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(id, name.trim(), canonicalPath, description || null, color || '', req.user!.id);
 
-    setProjectToolAccess({
-      projectId: id,
-      userId: req.user!.id,
-      canSession: true,
-      canTerminal: true,
-      sessionClients: sessionClients().map((client) => client.id),
-      grantedBy: req.user!.id,
-    });
+      setProjectToolAccess({
+        projectId: id,
+        userId: req.user!.id,
+        canSession: true,
+        canTerminal: true,
+        sessionClients: sessionClients().map((client) => client.id),
+        grantedBy: req.user!.id,
+      });
+    })();
     // A new registered project must immediately become invisible inside every
     // member's existing OS sandbox.
     await stopAllMemberSessions();

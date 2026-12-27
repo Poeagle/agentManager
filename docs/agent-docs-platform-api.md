@@ -90,6 +90,8 @@ agent 协作和近期进展、项目与平台记忆、Skill 目录与文件、�
 
 开始条件「目标 agent 空闲」在托管会话中读取 Agent 运行状态。目标正在执行、等待交互或有已知待处理输入时，空闲条件不成立。状态无法确认时暂缓派发，按该任务的跳过或等待配置处理，并在任务详情中说明原因。
 
+网页跨项目查看 Skill、记忆和梦境时，使用 `GET /api/skills/workspace` 读取目录，使用 `GET /api/knowledge/workspace` 读取知识首屏或梦境摘要。两者仅限浏览器，`project_ids` 每批传入 1 至 8 个不重复的项目 ID，以英文逗号分隔。知识入口还需要 `scope=project|private-project` 和 `view=skill|memory|dreams`。每个项目单独核验权限，结果按输入顺序返回 `data` 或 `error`，梦境要求写权限，旧草稿要求恢复权限。目录响应中的全局目录只返回一份。知识列表后续分页仍走单项目入口。agent 按项目使用 `skill` 和 `memory` 工具。
+
 Dashboard 一键永久关闭 agent 时，服务端在受理请求时删除其目标定时任务和分享链接。该模式使用浏览器登录，详情可在目录以「一键关闭并永久删除 agent」查找。保留历史的停止并关闭、项目历史清理及 agent 协作仍检查启用的关联任务。协作接口返回 `scheduled_tasks_enabled` 时，停用任务后使用新的请求 ID 重试。
 
 ## 自动精简记忆

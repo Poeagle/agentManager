@@ -145,3 +145,28 @@ it('migrates version 6 users with permission disabled and preserves their role',
   expect(findUserById(member.id)).toMatchObject({ role: 'member', can_create_projects: 0 });
   expect(findUserById(admin.id)).toMatchObject({ role: 'admin', can_create_projects: 0 });
 });
+
+it('lists project owners and grants without a database round trip for each row', async()=>{
+  const db=getDb();
+  const add=db.prepare('INSERT INTO projects(id,name,path,owner_id) VALUES(?,?,?,?)');
+  for(let i=0;i<40;i++)add.run('p'+i,'p'+i,projectPath+i,member.id);
+  db.prepare("INSERT INTO project_user_access(project_id,user_id,access_level,can_session,can_terminal,session_clients,granted_by) VALUES('p1',?,'read',0,0,'[]',?)").run(member.id,admin.id);
+  for(const cookie of [adminCookie,memberCookie]){
+    const sql=vi.spyOn(db,'prepare');
+    try{
+      const result=await app.inject({url:'/api/projects',headers:{cookie}});
+      const rows=result.json().projects;
+      expect(rows).toHaveLength(40);
+      expect(rows[0]).toMatchObject({owner:{id:member.id,username:'member'},tool_access:{access_level:'delete'}});
+      expect(rows[1].tool_access.access_level).toBe(cookie===memberCookie?'read':'delete');
+      expect(sql.mock.calls.filter(([s])=>/FROM users|FROM project_user_access/i.test(String(s))).length).toBeLessThan(20);
+    } finally {sql.mockRestore();}
+  }
+});
+
+it('rolls back project registration if the owner grant cannot be persisted',async()=>{
+  const db=getDb();
+  db.exec("CREATE TRIGGER reject_owner BEFORE INSERT ON project_user_access BEGIN SELECT RAISE(ABORT,'blocked'); END");
+  expect((await createProject(adminCookie)).statusCode).toBe(500);
+  expect(db.prepare('SELECT id FROM projects').all()).toHaveLength(0);
+});

@@ -1194,3 +1194,22 @@ it('shares the same verified reconciliation across dimensions only until a write
   expect((await readDailyUserUsage(other,'UTC',{now,admin:true,groupBy:'model'})).reconciliation)
     .not.toBe(first.reconciliation);
 });
+
+it('shares daily totals between the label and breakdowns only while the same user snapshot is valid', async()=>{
+ const facts=await import('../src/services/daily-usage-facts.js');
+ tab('regroup','regroup',owner);
+ const key=source('codex','regroup'),at='2026-11-01T17:20:00.000Z',now=Date.parse(at);
+ receipt(key,at,'one');
+ const statements=vi.spyOn(facts,'dailyStatement');
+ const totals=()=>statements.mock.calls.filter(([,sql])=>sql.includes('AS credit_engines')).length;
+ try {
+   for(const groupBy of [undefined,'engine','project','model'] as const){
+     expect((await readDailyUserUsage(owner,'UTC',{now,groupBy})).usage.requests).toBe(1);
+   }
+   expect(totals()).toBe(1);
+   expect((await readDailyUserUsage(other,'UTC',{now,groupBy:'model'})).usage.requests).toBe(0);
+   receipt(key,at,'two');
+   expect((await readDailyUserUsage(owner,'UTC',{now,groupBy:'project'})).usage.requests).toBe(2);
+   expect(totals()).toBe(3);
+ }finally{statements.mockRestore();}
+});

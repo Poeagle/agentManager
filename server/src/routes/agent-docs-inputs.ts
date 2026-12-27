@@ -13,6 +13,8 @@ import { tabMemoryLimits } from '../services/tab-conversation-memory.js';
 export const LIMITS = { page_size: 50, targets: 8, pending_submissions: 20, message_bytes: 48 * 1024,
   operation_retention_seconds: 7 * 24 * 60 * 60, retained_children: 500, ...agentDocsBatchLimits };
 export const tabId = z.string().regex(/^[\w-]{1,100}$/);
+export const workspaceProjects = z.string().max(807).transform(value=>value.split(','))
+  .pipe(z.array(tabId).min(1).max(8).refine(ids=>new Set(ids).size===ids.length));
 export function inputErrorFields(error: z.ZodError): string[] {
   const fields = error.issues.flatMap(issue => {
     const path = issue.path.map(String);

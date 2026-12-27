@@ -55,3 +55,7 @@ Python 备用为 `write-knowledge --scope <scope>`，标准 JSON 用 `operation:
 按 runs 中的 id 和 proposals 从零开始的 index 撤销已生效的变更，如 `{"action":"undo","run":"运行 ID","index":0}`。整次撤销省略 index。状态为 applied、undone 或 preview。每次使用最新版本，409 或结果不明时先读回核对，切勿用新版覆盖后续编辑。
 
 备用命令 `python3 scripts/platform_api.py dream project`，写入加 `--write` 并从标准输入传 `{"version":2,"command":{"action":"run"}}`。
+
+## 网页按项目批量读取
+
+浏览器登录后可用 `GET /api/knowledge/workspace?project_ids=p1,p2&scope=project&view=memory` 读取各项目首批 50 条。scope 支持 project 和 private-project，view 支持 memory、skill、dreams 和 drafts。记忆带预览，梦境只返回摘要且要求写权限，旧草稿要求恢复权限。后续页继续用单项目接口。目录型技能用 `GET /api/skills/workspace?project_ids=p1,p2`，全局目录只返回一次。两个接口都接受 1 至 8 个不重复的项目 ID，按请求顺序返回各项目数据或错误码，无权项目不返回内容。Agent 查阅记忆用 memory.search，整理用 memory.dream，查询项目目录型技能用 platform_api.call 的 skill.installed 并指定 project_id。

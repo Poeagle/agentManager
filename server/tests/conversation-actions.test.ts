@@ -224,6 +224,19 @@ it('takes a prepared empty thread once without waiting for another cold start',a
  await expect(prepareFreshCodexConversation(old,'/work',undefined,undefined,{})).rejects.toThrow('cold start blocked');
 });
 
+it('separates warm probes, settings and durable writes without logging thread or project data',async()=>{
+ effort=null;
+ await warmFreshCodexConversation(old,'/work',{});
+ const log=vi.spyOn(console,'info').mockImplementation(()=>{});
+ try{
+   await prepareFreshCodexConversation(old,'/work',{model:'model-a',provider:'openai',effort:'high'},undefined,{},'private instructions');
+   const details=log.mock.calls.find(([label])=>label==='[Codex fresh]')?.[1];
+   expect(details).toMatchObject({warm:true,probes:2,blankReadMs:expect.any(Number),queueMs:expect.any(Number),
+     turnsMs:expect.any(Number),settingsMs:expect.any(Number),injectMs:expect.any(Number),verifyMs:expect.any(Number)});
+   expect(Object.values(details).every(value=>typeof value==='number'||typeof value==='boolean')).toBe(true);
+ }finally{log.mockRestore();}
+});
+
 it('applies the explicit toolbar effort to a blank prepared with the implicit engine default',async()=>{
  effort=null;
  await warmFreshCodexConversation(old,'/work',{});

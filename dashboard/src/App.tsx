@@ -1,3 +1,4 @@
+import {prepareSkills} from './lib/workspace-queries';
 import {SessionTabSwitcher} from './components/SessionTabSwitcher';
 import {PhoneDailyUsage} from './components/PhoneUsage';
 import {PhoneHome,type PhonePage} from './components/PhoneHome';
@@ -629,9 +630,9 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const WorkspaceToolsPanel = toolsModule.data?.WorkspaceToolsPanel;
   function prepareWorkspaceTool(tool: WorkspaceTool) {
     if (tool === 'explorer' || tool === 'git' || activeTool === tool) return;
-    void queryClient.fetchQuery(workspaceToolsModule).then(module => {
-      if (tool === 'skills') module.prepareSkills(queryClient, projects, authUser.id);
-    }).catch(() => {}); // The open panel owns errors and retry.
+    // Data requests do not depend on the panel's code chunk.
+    void queryClient.prefetchQuery(workspaceToolsModule);
+    if (tool === 'skills') prepareSkills(queryClient, projects, authUser.id);
   }
 
   function openWorkspaceTool(tool: WorkspaceTool) {

@@ -62,3 +62,22 @@ export function cacheSessionRuntimes(client: QueryClient, updates: readonly Runt
     }
   }
 }
+
+// A local switch writes the final row from its receipt, or reloads both lists
+// on failure. Its intermediate lifecycle events can otherwise restore old rows.
+const switches = new WeakMap<QueryClient, Map<string, number>>();
+
+export function beginLocalSwitch(client: QueryClient, id: string) {
+  let pending = switches.get(client);
+  if (!pending) switches.set(client, pending = new Map());
+  pending.set(id, (pending.get(id) ?? 0) + 1);
+  return () => {
+    const count = pending.get(id) ?? 0;
+    if (count > 1) pending.set(id, count - 1);
+    else pending.delete(id);
+  };
+}
+
+export function switchingLocally(client: QueryClient, id: string) {
+  return switches.get(client)?.has(id) ?? false;
+}

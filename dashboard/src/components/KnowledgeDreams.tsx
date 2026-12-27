@@ -1,3 +1,4 @@
+import {dreamQueries} from '../lib/workspace-queries';
 import {formatDisplayTimestamp} from '../lib/display-clock';
 import { useState } from 'react';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -320,20 +321,12 @@ const columns:TableColumn<Row>[] = [
   {key:'next',title:'下次检查',value:r=>r.data?.next,kind:'date'},
 ];
 
-export function dreamSummaryQuery(scope:KnowledgeScope, projectId:string, userId?:string) {
-  return {
-    queryKey:['shared-knowledge',projectId,scope,userId,'dream-summary'],
-    queryFn:({signal}:{signal:AbortSignal})=>knowledgeApi.dreamSummary(scope,projectId,signal),
-    retry:false, staleTime:1000, gcTime:5000,
-  };
-}
-
 export function KnowledgeDreams({scope,projects,userId}:{
   scope:KnowledgeScope;projects:readonly ProjectRef[];userId?:string;
 }) {
   const [selected,setSelected] = useState<string>();
   const platform = scope==='platform' || scope==='private-platform';
-  const queries = useQueries({queries: (platform ? [] : projects).map(p=>dreamSummaryQuery(scope,p.id,userId))});
+  const queries = useQueries({queries: dreamQueries(platform ? [] : projects,scope,userId)});
   const rows = queries.map(({data,error},i)=>({
     ...projects[i],data:error ? undefined : data,error:error?.message,
     result:error ? '读取失败' : data ? resultText(data) : '读取中…',
