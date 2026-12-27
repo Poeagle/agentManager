@@ -1077,9 +1077,14 @@ it('keeps daily and tab aggregation off the request connection and observes comm
     expect((await daily()).usage.requests).toBe(2);
     expect((await service.queryDailyUsage(other,'UTC',{now,admin:true})).usage.requests).toBe(0);
     const pressure=Array.from({length:33},(_,i)=>service.queryDailyUsage(owner,'UTC',{now:now+i}));
+    // Dispatch before yielding. All daily slots are still occupied.
+    const list=Promise.allSettled([service.querySessionListUsage([session])]);
     await expect(pressure[32]).rejects.toMatchObject({statusCode:503});
     expect(await service.queryTabUsage(session)).toEqual(tabExpected);
     await Promise.all(pressure.slice(0,32));
+    const [result]=await list;
+    expect(result.status).toBe('fulfilled');
+    if(result.status==='fulfilled')expect(result.value.get(session.id)?.requests).toBe(2);
     const pending=daily();
     getDb().prepare("UPDATE users SET disabled=1 WHERE id=?").run(owner);
     await expect(pending).rejects.toMatchObject({statusCode:403});

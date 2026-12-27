@@ -22,13 +22,13 @@ const createReader=()=>createServiceReader<Query,Result>('usage-query-worker',25
 
 // An account reconciliation must never queue a small agent read behind it.
 type Reader=ReturnType<typeof createReader>;
-let readers:{daily:Reader;tab:Reader}|undefined;
+let readers:{daily:Reader;tab:Reader;list:Reader}|undefined;
 export function startUsageQueries() {
   if(readers)throw new Error('Usage readers already running');
-  const current=readers={daily:createReader(),tab:createReader()};
+  const current=readers={daily:createReader(),tab:createReader(),list:createReader()};
   return async()=>{
     if(readers===current)readers=undefined;
-    await Promise.all([current.daily.stop(),current.tab.stop()]);
+    await Promise.all([current.daily.stop(),current.tab.stop(),current.list.stop()]);
   };
 }
 
@@ -70,12 +70,12 @@ export async function queryUsageReport(session:Tab,params:TabUsageReportQuery){
   return result.data;
 }
 
-// Use the existing heavy reader. Never send CLI environment data, titles
-// or message text to a query that only needs native binding identities.
+// Daily reconciliation can occupy every slot for seconds. Keep list reads
+// independent and pass only the identifiers required to resolve bindings.
 export async function querySessionListUsage(sessions:readonly Tab[]){
   if(!readers||!sessions.length)return readSessionListUsage(sessions);
   const tabs=sessions.map(tabBinding);
-  const result=await readers.daily.run(JSON.stringify(['list',tabs]),{kind:'list',tabs});
+  const result=await readers.list.run(JSON.stringify(tabs),{kind:'list',tabs});
   if(result.kind!=='list')throw unavailable();
   return result.data;
 }
