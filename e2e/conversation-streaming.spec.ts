@@ -519,6 +519,19 @@ test('publishes generated Codex images during an active stream and after reload'
 
 async function galleryPreview(page:import('@playwright/test').Page,chat:import('@playwright/test').Locator){
  const gallery=chat.getByRole('group',{name:'图片缩略图'});
+ // Chromium has no system share sheet in CI. Check the actual File handoff.
+ await page.evaluate(()=>{
+   Object.defineProperties(navigator,{
+     canShare:{configurable:true,value:({files}:ShareData)=>files?.length===1 && files[0] instanceof File},
+     share:{configurable:true,value:async({files}:ShareData)=>{
+       const file=files![0];
+       const bytes=new Uint8Array(await file.slice(0,8).arrayBuffer());
+       document.body.dataset.imageShare=JSON.stringify([file.name,file.type,...bytes]);
+       document.body.dataset.shares=String(Number(document.body.dataset.shares??0)+1);
+       throw new DOMException('cancel','AbortError');
+     }},
+   });
+ });
  await page.setViewportSize({width:1280,height:690});
  const trigger=gallery.getByRole('button',{name:'预览图片 studio-preview-2.png'});
  await trigger.click();
@@ -575,6 +588,12 @@ async function galleryPreview(page:import('@playwright/test').Page,chat:import('
  await expect(dialog.getByRole('button',{name:'复制图片'})).toBeHidden();
  await expect(dialog.getByRole('button',{name:'下载图片'})).toBeInViewport();
  await page.screenshot({path:test.info().outputPath('phone-picture.png')});
+ const unexpected:string[]=[];
+ page.on('download',item=>unexpected.push(item.suggestedFilename()));
+ const shared=(name:string)=>JSON.stringify([name,'image/png',137,80,78,71,13,10,26,10]);
+ await dialog.getByRole('button',{name:'下载图片'}).tap();
+ await expect(page.locator('body')).toHaveAttribute('data-image-share',shared('studio-preview-2.png'));
+ await expect(dialog.getByRole('alert')).toHaveCount(0);
  const fingers=touchScreen(page);
  await fingers.start([155,380],[235,380]);
  await fingers.move([95,380],[295,380]);
@@ -593,6 +612,14 @@ async function galleryPreview(page:import('@playwright/test').Page,chat:import('
  await expect(third.getByText('3 / 16')).toBeVisible();
  await expect.poll(async ()=>(await third.getByRole('img').boundingBox())?.width).toBe(390);
  await expect.poll(async ()=>(await third.getByRole('img').boundingBox())?.height).toBe(195);
+ await third.getByRole('button',{name:'下载图片'}).tap();
+ await expect(page.locator('body')).toHaveAttribute('data-image-share',shared('studio-preview-3.png'));
+ await expect(page.locator('body')).toHaveAttribute('data-shares','2');
+ expect(unexpected).toEqual([]);
+ await page.evaluate(()=>Reflect.deleteProperty(navigator,'share'));
+ await third.getByRole('button',{name:'下载图片'}).tap();
+ await expect(third.getByRole('alert')).toContainText('长按图片');
+ await expect(third.getByRole('button',{name:'下载文件'})).toBeInViewport();
  await fingers.start([75,320]);
  await fingers.move([270,322]);
  await fingers.end();

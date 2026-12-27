@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '../src/lib/api';
 import { builtinAgentDescriptors } from '../src/lib/agents';
-import { LiveSessionSignalDot } from '../src/lib/session-signal';
+import { PhoneProjectCounts, PhoneAgentDot, LiveSessionSignalDot } from '../src/lib/session-signal';
 import { useStreamStore } from '../src/lib/websocket';
 
 afterEach(() =>
@@ -19,6 +19,21 @@ describe.each(builtinAgentDescriptors())('phone status for $label', (agent) => {
     mode: 'session',
     native_session_id: 'opaque',
   } as Session;
+  it('counts each agent once and updates the small dot and project together',()=>{
+    const items=['running','idle','ready','failed','waiting_for_input'].map((state,i)=>({
+      ...session,id:String(i),agent_runtime:{state,session_id:'opaque',source:'test',observed_at:'',last_activity_at:null,reason:''},
+    } as Session));
+    render(<><PhoneProjectCounts sessions={[...items,session]}/><PhoneAgentDot session={session}/></>);
+    const group=screen.getByRole('group');
+    expect(group).toHaveTextContent('(:1:1:2:1:1)');
+    expect(within(group).getByRole('img',{name:'已完成或就绪 2'})).toHaveStyle({background:'#22c55e'});
+    act(()=>useStreamStore.getState().setLiveState(session.id,{processState:'waiting_for_input',promptType:null,isPermission:true,at:Date.now()}));
+    expect(screen.getByRole('img',{name:'等待授权'})).toHaveStyle({background:'#eab308'});
+    expect(within(group).getByRole('img',{name:'待回答或授权 2'})).toBeVisible();
+    expect(within(group).queryByRole('img',{name:/其他/})).toBeNull();
+    act(()=>useStreamStore.getState().setLiveState(session.id,{processState:'busy',promptType:null,isPermission:false,at:Date.now()}));
+    expect(within(group).getByRole('img',{name:'运行中 2'})).toHaveStyle({background:'#3b82f6'});
+  });
   it('updates on process events without reopening the chat', () => {
     const { rerender } = render(<LiveSessionSignalDot session={session} phone />);
     const dot = () => screen.getByRole('img');

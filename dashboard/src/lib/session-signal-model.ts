@@ -19,6 +19,14 @@ const C = {
   grey: '#6b7280',
 };
 
+export const phoneSignalGroups = [
+  { color:C.blue, label:'运行中' },
+  { color:C.yellow, label:'待回答或授权' },
+  { color:C.green, label:'已完成或就绪' },
+  { color:C.red, label:'报错' },
+  { color:C.grey, label:'其他或未知' },
+] as const;
+
 const idleSignal: Signal = {
   color: C.green, pulse: false, attention: false, lock: false, title: '空闲',
 };

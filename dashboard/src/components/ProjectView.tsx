@@ -1,3 +1,4 @@
+import {PhoneAgentDot} from '../lib/session-signal';
 import {useTouchPhone} from '../lib/phone-workspace';
 import { ReadingToolButton } from './ReadingToolButton';
 import { useWorkspaceState } from '../lib/workspace-state';
@@ -55,6 +56,7 @@ interface ProjectViewProps {
   notificationUnread?:Record<string,number>;
   toolbarHost?: HTMLElement | null;
   sessionSwitcherHost?: HTMLElement | null;
+  phoneAgents?:Session[];
   fileTreeReveal?: number;
   workspaceMode?: 'explorer' | 'git';
   fileToolbarHost?: HTMLElement | null;
@@ -189,7 +191,7 @@ function persistState(userId: string, projectId: string, state: PersistedState) 
 // handlers), so the shallow compare holds.
 export const ProjectView = memo(ProjectViewImpl);
 
-function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true, focusSessionId, onFocusSessionHandled, configuredHarnessUrl = '', configuredHarnessModel, focusHarness, onFocusHarnessHandled, conversationTarget, notificationUnread, toolbarHost, sessionSwitcherHost, fileTreeReveal, workspaceMode, fileToolbarHost, workspaceUpload, onOpenWorkspaceFiles, onDragAgents, onMoveAgents, onActiveSessionChange, onSessionTabsChanged, sessionNavigationHost, sessionNavigationExpanded, navigationFilter = '', matchProject, navigationOnly, onActivateProject }: ProjectViewProps) {
+function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true, focusSessionId, onFocusSessionHandled, configuredHarnessUrl = '', configuredHarnessModel, focusHarness, onFocusHarnessHandled, conversationTarget, notificationUnread, toolbarHost, phoneAgents, sessionSwitcherHost, fileTreeReveal, workspaceMode, fileToolbarHost, workspaceUpload, onOpenWorkspaceFiles, onDragAgents, onMoveAgents, onActiveSessionChange, onSessionTabsChanged, sessionNavigationHost, sessionNavigationExpanded, navigationFilter = '', matchProject, navigationOnly, onActivateProject }: ProjectViewProps) {
   const queryClient = useQueryClient();
   const sessionResume = useSessionResume(projectId);
 
@@ -1014,6 +1016,9 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
 
   const currentTab = workspaceTabs.find(tab => tab.id === activeWorkspaceTab);
   const handset = useTouchPhone();
+  const phoneLookup=useMemo(()=>new Map(phoneAgents?.map(session=>[session.id,session])),[phoneAgents]);
+  const phoneSession=(id:string)=>phoneLookup.get(id)??allSessionLookup.get(id);
+  const currentAgent=handset && currentTab ? phoneSession(currentTab.id) : undefined;
   const sessionSwitcher = workspaceTabs.length > 0 && <button
         type="button"
         className="workspace-subtab-action workspace-compact-session-switcher"
@@ -1024,6 +1029,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
         onClick={() => setShowTabSwitcher(true)}
       >
         {!handset && <span>agent <ChevronDown size={14} aria-hidden="true" /></span>}
+        {currentAgent && <PhoneAgentDot session={currentAgent}/>}
         <strong>{currentTab?.customLabel?.trim() || currentTab?.label || '选择 agent'}</strong>
       </button>;
   const projectToolbar = (
@@ -1438,6 +1444,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
             id: tab.id,
             label,
             schedule: scheduleForSession(tab.id, label),
+            session: handset ? phoneSession(tab.id) : undefined,
             account: allSessionLookup.get(tab.id)?.agent_account_label,
           };
         })}
