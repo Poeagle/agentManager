@@ -23,7 +23,6 @@ const contract: AgentApiContract = {
   quickstart: ['1. Read capabilities', '2. Call the dynamic endpoint'],
   stateMachine: {
     states: { idle: 'Ready' },
-    transitions: [],
   },
   promptTypes: { text: 'Free-form input' },
   endpoints: [{
@@ -42,6 +41,7 @@ describe('Agent guide generation', () => {
     const guide = generateGuide(contract, 'https://agent.example');
 
     expect(guide).toContain('# Agents · Agent API');
+    expect(guide).toContain('- idle: Ready');
     expect(guide).not.toContain('AgentManager');
     expect(guide).toContain('Contract version: 9.9.9');
     expect(guide).toContain('https://agent.example/api/custom-login');

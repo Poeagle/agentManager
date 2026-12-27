@@ -1,5 +1,5 @@
 import { useTouchPhone } from '../lib/phone-workspace';
-import { memo, useState, type ComponentProps, type ReactNode } from 'react';
+import { createContext, memo, useContext, useState, type ComponentProps, type ReactNode } from 'react';
 import { AlertTriangle, CalendarClock, Check, ChevronDown, ChevronRight, Clock3, Copy, FileText, Loader2, MessagesSquare, Quote, RotateCw, UserRound } from 'lucide-react';
 import type { QuotaHandoffProgress } from '../../../server/src/shared/quota-handoff-progress';
 import type { AgentDescriptor } from '../lib/agents';
@@ -177,8 +177,12 @@ function InputDeliveryStatus({message}:{message:TimelineMessage}) {
   </span>;
 }
 
+// Only the quote control depends on transient composer state. Keep existing
+// messages memoized while checking or submitting a draft.
+export const ConversationQuoteEnabled = createContext(true);
 function ActiveQuote({children}: {children: ReactNode}) {
-  return useConversationPreviewActive() ? children : null;
+  const enabled=useContext(ConversationQuoteEnabled);
+  return useConversationPreviewActive() && enabled ? children : null;
 }
 
 function UserMessageCard({sentAt, qqQuote, ...content}: ComponentProps<typeof ConversationMessageAttachments> & {sentAt?:string|null;qqQuote?:string|null}) {

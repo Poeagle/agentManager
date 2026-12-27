@@ -960,3 +960,17 @@ describe('public conversation pages',()=>{
     expect(messages).toMatchObject([{text:'正在检查文件',phase:'final'}]);
   });
 });
+
+it('reuses a stable plain-text window but reflects appends and same-size replacements',async()=>{
+  const initial=Array.from({length:180},(_,i)=>user('ask '+i)+final('response '+i)).join('');
+  writeFileSync(file,initial);
+  const read=()=>readConversation(binding,{plainText:true,limit:80});
+  const page=await read();
+  expect(page.messages).toHaveLength(80);
+  expect((await read()).messages).toEqual(page.messages);
+  appendFileSync(file,user('next')+final('more'));
+  const delta=await readConversation(binding,{plainText:true,after:page.messages.at(-1)!.id});
+  expect(delta.messages.map(m=>m.text)).toEqual(['next','more']);
+  writeFileSync(file,initial+user('next')+final('edit'));
+  expect((await read()).messages.at(-1)?.text).toBe('edit');
+});

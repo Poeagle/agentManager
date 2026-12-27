@@ -1,5 +1,6 @@
 import {scopedExecutionIndex,executionCheckpoint,saveExecutionCheckpoint,fileMetadata} from '../execution-checkpoints.js';
 import {open} from 'fs/promises';
+import {publicTokenCounters,type ConversationUsage} from '../../conversation-usage.js';
 import type {Stats} from 'fs';
 import {join,sep} from 'path';
 import {homedir} from 'os';
@@ -18,6 +19,7 @@ interface RuntimeCursor {
   questions?:PendingQuestionGroup[];
   completedTurn?:string;
   completedAt?:string;
+  telemetry?:{usage:ConversationUsage;observed_at:string|null};
 }
 const MAX_READ = 4 * 1024 * 1024;
 const executionIndex=scopedExecutionIndex(db=>({
@@ -41,14 +43,15 @@ function restoreCursor(native:string,path:string,stats:Stats):RuntimeCursor|unde
 
 /** Skip engine discovery and reopening an unchanged rollout. Always recheck the
  * binding and file identity. Active states still require process verification. */
-export async function unchangedCodexExecution(native:string, environment:string):Promise<CodexState|undefined> {
+async function unchangedCursor(native:string, expected?:string) {
   const {paths,cursors,inFlight}=executionIndex();
   const path=paths.get(native);
   if(!path)return;
   const cursor=cursors.get(path);
   if(!cursor || cursor.state==='unknown' || inFlight.has(path))return;
   const binding=boundCodexEnvironment(native);
-  if((binding??'native')!==environment)return;
+  const environment=binding??'native';
+  if(expected!==undefined&&expected!==environment)return;
   if(environment==='native'){
     const home=process.env.CODEX_HOME||join(homedir(),'.codex');
     if(!['sessions','archived_sessions'].some(dir=>path.startsWith(join(home,dir)+sep)))return;
@@ -59,7 +62,32 @@ export async function unchangedCodexExecution(native:string, environment:string)
   const info=await fileMetadata(path);
   if(!info||!unchanged(cursor,info)||
      cursors.get(path)!==cursor||cursor.state!==state||inFlight.has(path))return;
-  return liveCodexState(native)??cursor.state;
+  if(paths.get(native)!==path||boundCodexEnvironment(native)!==binding||
+     (environment!=='native'&&currentAccountRollout(environment,native)!==path))return;
+  return cursor;
+}
+
+export async function unchangedCodexExecution(native:string, environment:string):Promise<CodexState|undefined> {
+  const cursor=await unchangedCursor(native,environment);
+  if(cursor)return liveCodexState(native)??cursor.state;
+}
+
+function executionRuntime(native:string,cursor:RuntimeCursor){
+  return projectCodexRuntime({source:'codex_rollout',session_id:native,state:cursor.state,
+    last_activity_at:cursor.last,last_turn_ended_at:cursor.completedAt??null,observed_at:new Date().toISOString(),completed_turn_id:cursor.completedTurn,
+    reason:'依据 Codex 原生执行事件'});
+}
+
+export async function indexedCodexGuard(native:string,environment:string){
+  const cursor=await unchangedCursor(native,environment);
+  if(!cursor?.telemetry||cursor.partial.length)return;
+  return {...cursor.telemetry,runtime:executionRuntime(native,cursor)};
+}
+
+export function codexUsageCounters(info:any):ConversationUsage{
+  const window=info.model_context_window;
+  return {total:publicTokenCounters(info.total_token_usage),last:publicTokenCounters(info.last_token_usage),
+    window:typeof window==='number'&&Number.isFinite(window)&&window>=0?window:null};
 }
 
 /** Only native execution records affect this clock. Reading/repainting a PTY cannot update it. */
@@ -68,6 +96,12 @@ function applyRecord(cursor: RuntimeCursor, entry: any, sessionId: string): void
   if (!p || typeof p !== 'object' || (p.thread_id && p.thread_id !== sessionId)) return;
   if (entry.type === 'session_meta' && p.id === sessionId && cursor.state === 'unknown' && !cursor.last) cursor.state='ready';
   const event = entry.type === 'event_msg' ? p.type : '';
+  if(event==='token_count'&&p.info){
+    // Keep the latest public counters alongside the execution cursor. A quota-only
+    // notification must not reset the counters or move the idle clock.
+    cursor.telemetry={usage:codexUsageCounters(p.info),observed_at:typeof entry.timestamp==='string'?entry.timestamp:null};
+    return;
+  }
   const response = entry.type === 'response_item' ? p.type : '';
   if (response === 'message' && !['user','assistant'].includes(p.role)) return;
   if (response === 'message' && p.role === 'user' && Array.isArray(p.content)
@@ -106,6 +140,10 @@ function applyRecord(cursor: RuntimeCursor, entry: any, sessionId: string): void
 export async function readCodexRuntime(sessionId: string | null | undefined, {executionOnly=false}={}): Promise<CodexRuntime> {
   const unavailable = (reason: string): CodexRuntime => projectCodexRuntime({source:'codex_rollout',session_id:sessionId || null,state:'unknown',last_activity_at:null,observed_at:new Date().toISOString(),reason});
   if (!sessionId) return unavailable('尚未绑定 Codex 原生会话');
+  if(executionOnly){
+    const cursor=await unchangedCursor(sessionId);
+    if(cursor)return executionRuntime(sessionId,cursor);
+  }
   const filePath = await findCodexRollout(sessionId);
   if (!filePath) return unavailable('未找到绑定的 Codex 原生记录');
   const {db,paths,cursors,inFlight}=executionIndex();
@@ -153,9 +191,7 @@ export async function readCodexRuntime(sessionId: string | null | undefined, {ex
       }
       if (cursors.size >= 256 && !cursors.has(filePath)) cursors.delete(cursors.keys().next().value!);
       cursors.set(filePath,cursor);
-      if(executionOnly)return projectCodexRuntime({source:'codex_rollout',session_id:sessionId,state:cursor.state,
-        last_activity_at:cursor.last,observed_at:new Date().toISOString(),completed_turn_id:cursor.completedTurn,
-        reason:'依据 Codex 原生执行事件'});
+      if(executionOnly)return executionRuntime(sessionId,cursor);
       // Idle history is polled too. Reuse its metadata rather than reopening
       // the independent question index and churning its bounded LRU cache.
       const questions = !changed&&cursor.questions ? cursor.questions : await readPendingQuestions(filePath, sessionId);

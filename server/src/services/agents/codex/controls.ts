@@ -16,7 +16,8 @@ import {withCodexConnection} from './stream.js';
 import {installedCodexVersion} from './version.js';
 import {execFile} from 'child_process';
 import {promisify} from 'util';
-import {publicTokenCounters} from '../../conversation-usage.js';
+import type {ConversationUsage} from '../../conversation-usage.js';
+import {codexUsageCounters} from './runtime.js';
 import {safeGitEnv} from '../../git-config.js';
 import {codexPlatformToolConfig} from './commands.js';
 const execute=promisify(execFile);
@@ -24,14 +25,13 @@ const execute=promisify(execFile);
 export interface ModelChoice extends AgentModelMetadata {input_modalities?:string[];default_service_tier?:string|null;service_tiers?:Array<{id:string;name:string;description:string}>;provider?:string;model:string;name:string;description:string;efforts:Array<{value:string;description:string}>;defaultEffort:string}
 export type {ModelPreference} from '../types.js';
 const finite=(n:unknown):number|null=>typeof n==='number'&&Number.isFinite(n)&&n>=0?n:null;
-const tokens=publicTokenCounters;
 function windows(value:any,camel=false) {return [value?.primary,value?.secondary].flatMap(window=>{
   const used=finite(camel?window?.usedPercent:window?.used_percent),minutes=finite(camel?window?.windowDurationMins:window?.window_minutes);
   return used===null||minutes===null?[]:[{used_percent:Math.min(100,used),minutes,resets_at:finite(camel?window?.resetsAt:window?.resets_at)}];
 });}
-interface Telemetry {model:string|null;effort:string|null;permission:string|null;approval:string|null;service_tier:string|null;usage:{total:ReturnType<typeof tokens>;last:ReturnType<typeof tokens>;window:number|null}|null;limits:ReturnType<typeof windows>;observed_at:string|null}
+interface Telemetry {model:string|null;effort:string|null;permission:string|null;approval:string|null;service_tier:string|null;usage:ConversationUsage|null;limits:ReturnType<typeof windows>;observed_at:string|null}
 const empty=():Telemetry=>({model:null,effort:null,permission:null,approval:null,service_tier:null,usage:null,limits:[],observed_at:null});
-const telemetryCache=new Map<string,{size:number;inode:number;mtime:number;partial:Buffer;data:Telemetry}>();
+const telemetryCache=new Map<string,{size:number;inode:number;device:number;mtime:number;ctime:number;partial:Buffer;data:Telemetry}>();
 /** Only allowlisted public counters and settings are retained. No tool output,
  * credentials, prompts or reasoning text is sent to the browser. */
 export async function readConversationTelemetry(threadId:string):Promise<Telemetry> {
@@ -39,8 +39,8 @@ export async function readConversationTelemetry(threadId:string):Promise<Telemet
   const handle=await open(path,'r');
   try {
     const stat=await handle.stat(),saved=telemetryCache.get(path);
-    if(saved&&saved.size===stat.size&&saved.inode===stat.ino&&saved.mtime===stat.mtimeMs)return saved.data;
-    const resumed=!!saved&&saved.inode===stat.ino&&saved.size<stat.size;
+    if(saved&&saved.size===stat.size&&saved.inode===stat.ino&&saved.device===stat.dev&&saved.mtime===stat.mtimeMs&&saved.ctime===stat.ctimeMs)return saved.data;
+    const resumed=!!saved&&saved.inode===stat.ino&&saved.device===stat.dev&&saved.size<stat.size;
     const data:Telemetry=resumed?{...saved.data}:empty();
     const start=resumed?Math.max(saved.size,stat.size-2*1024*1024):Math.max(0,stat.size-2*1024*1024);
     const buffer=Buffer.alloc(stat.size-start);await handle.read(buffer,0,buffer.length,start);
@@ -60,11 +60,11 @@ export async function readConversationTelemetry(threadId:string):Promise<Telemet
         data.approval=typeof p.approval_policy==='string'?p.approval_policy:null;
         data.service_tier=typeof p.service_tier==='string'?p.service_tier:null;
       } else if(record.type==='event_msg'&&p?.type==='token_count') {
-        if(p.info){data.usage={total:tokens(p.info.total_token_usage),last:tokens(p.info.last_token_usage),window:finite(p.info.model_context_window)};if(typeof record.timestamp==='string')data.observed_at=record.timestamp;}
+        if(p.info){data.usage=codexUsageCounters(p.info);if(typeof record.timestamp==='string')data.observed_at=record.timestamp;}
         if(p.rate_limits)data.limits=windows(p.rate_limits);
       }
     }
-    telemetryCache.delete(path);telemetryCache.set(path,{size:stat.size,inode:stat.ino,mtime:stat.mtimeMs,partial:partial.length<=256*1024?Buffer.from(partial):Buffer.alloc(0),data});
+    telemetryCache.delete(path);telemetryCache.set(path,{size:stat.size,inode:stat.ino,device:stat.dev,mtime:stat.mtimeMs,ctime:stat.ctimeMs,partial:partial.length<=256*1024?Buffer.from(partial):Buffer.alloc(0),data});
     if(telemetryCache.size>64)telemetryCache.delete(telemetryCache.keys().next().value!);
     return data;
   }finally{await handle.close();}
@@ -364,9 +364,22 @@ export async function prepareCodexModelRecovery(threadId:string,preference:Model
   if(!value)return;
   // A loaded thread already reports its model and effort. An explicit tier
   // is only verifiable through resume, so keep that confirmation path.
-  if(thread.status?.type==='idle' && value.service_tier===undefined &&
-     thread.model===value.model && thread.reasoningEffort===value.effort &&
-     (!value.provider||thread.modelProvider===value.provider))return;
+  if(thread.status?.type==='idle' && thread.model===value.model && thread.reasoningEffort===value.effort &&
+     (!value.provider||thread.modelProvider===value.provider)){
+    if(value.service_tier===undefined)return;
+    const settings=await request('thread/resume',{threadId,excludeTurns:true});
+    const current=settings.thread;
+    if(current?.id!==threadId||current.status?.type==='notLoaded')throw Error('原生会话尚未恢复');
+    if(current.status?.type==='active')return 'active';
+    if(current.status?.type==='idle' && settings.serviceTier!==undefined &&
+       (settings.serviceTier??'default')===value.service_tier &&
+       (settings.model??current.model)===value.model &&
+       (settings.reasoningEffort??current.reasoningEffort)===value.effort &&
+       (!value.provider||(settings.modelProvider??current.modelProvider)===value.provider)){
+      rememberCodexSettings(threadId,settings);
+      return;
+    }
+  }
   await request('thread/settings/update',{threadId,model:value.model,effort:value.effort,...value.service_tier!==undefined?{serviceTier:value.service_tier}:{}});
     if(value.service_tier!==undefined){
       const settings=await request('thread/resume',{threadId,excludeTurns:true});rememberCodexSettings(threadId,settings);

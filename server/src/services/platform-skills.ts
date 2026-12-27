@@ -247,7 +247,7 @@ async function readRegularFile(root: string, file: string, limit: number, prefix
       if (!bytesRead) break;
       offset += bytesRead;
     }
-    return result.subarray(0, offset);
+    return {bytes:result.subarray(0, offset),updatedAt:stat.mtime.toISOString()};
   } finally {
     await handle.close();
   }
@@ -263,8 +263,7 @@ export function platformSkillSummary(id: string, source: PlatformSkillSource, co
 async function summarize(root: string, id: string, source: PlatformSkillSource): Promise<SkillSummary | undefined> {
   const entry = await readRegularFile(root, 'SKILL.md', MAX_METADATA_BYTES, true);
   if (!entry) return;
-  const metadata = await lstat(join(root, 'SKILL.md')).catch(() => undefined);
-  return { ...platformSkillSummary(id, source, entry), ...(metadata?.isFile() && { updated_at: metadata.mtime.toISOString() }) };
+  return { ...platformSkillSummary(id, source, entry.bytes), updated_at: entry.updatedAt };
 }
 
 export async function listGrantedMarketSkills(userId?: string, tabId?: string, limit?: number) {
@@ -282,24 +281,30 @@ export async function listGrantedMarketSkills(userId?: string, tabId?: string, l
 export async function listPlatformSkills(userId: string, projectId?: string | null, startupLimits?: { project: number; platform: number; onLimited?:(reason:'more'|'unavailable')=>void },
   privateContext: PrivateSkillContext = {}) {
   const bundled = nativeSkills(builtinProject(await initializePlatformSkills()));
-  const personal = await personalSkillDirectory(userId);
+  const allowed = privateContext.allowed !== false;
   async function list(root: string | undefined, source: PlatformSkillSource) {
     if (!root) return [];
     const skills: SkillSummary[] = [];
-    for (const entry of await readdir(root, { withFileTypes: true })) {
-      if (!entry.isDirectory() || !isValidSkillName(entry.name) || entry.name.startsWith('.')) continue;
-      const item = await summarize(join(root, entry.name), entry.name, source);
-      if (item) skills.push(item);
+    const entries = (await readdir(root, { withFileTypes: true }))
+      .filter(entry => entry.isDirectory() && isValidSkillName(entry.name) && !entry.name.startsWith('.'));
+    // Limit open handles even for a large personal library.
+    for (let i = 0; i < entries.length; i += 4) {
+      const batch = await Promise.all(entries.slice(i, i + 4)
+        .map(({name}) => summarize(join(root, name), name, source)));
+      for (const item of batch) if (item) skills.push(item);
     }
     return skills.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   }
-  const shared = (await knowledgeSkillSummaries(projectId, privateContext.allowed === false ? undefined : userId, privateContext.tabId, startupLimits))
-    .map((item): SkillSummary => ({ source: item.scope, id: item.id, name: item.title, description: item.description,
+  const [builtins, summaries, granted, downloads] = await Promise.all([
+    list(bundled, 'builtin'),
+    knowledgeSkillSummaries(projectId, allowed ? userId : undefined, privateContext.tabId, startupLimits),
+    listGrantedMarketSkills(allowed ? userId : undefined, privateContext.tabId, startupLimits?.platform),
+    allowed ? personalSkillDirectory(userId).then(root => list(root, 'personal')) : [],
+  ]);
+  const shared = summaries.map((item): SkillSummary => ({ source: item.scope, id: item.id, name: item.title, description: item.description,
       entry: 'SKILL.md', updated_at: item.published_at, ...(item.owner_id && { owner_id: item.owner_id, owner_name: item.owner_name }) }));
-  const granted = await listGrantedMarketSkills(privateContext.allowed === false ? undefined : userId, privateContext.tabId, startupLimits?.platform);
-  const downloads = privateContext.allowed === false ? [] : await list(personal, 'personal');
   const own = downloads.length && allowPersonalSkills(userId, privateContext) ? downloads : [];
-  return [...await list(bundled, 'builtin'), ...shared, ...granted, ...own];
+  return [...builtins, ...shared, ...granted, ...own];
 }
 
 /** Keep the catalog small and treat marketplace metadata as data in the prompt. */
@@ -403,7 +408,8 @@ export async function readSkillPackage(root: string, title: string, { file, down
     }
   }
   if (!isSkillFilePath(file) || hideDotfiles && file.split('/').some(part => part.startsWith('.'))) return;
-  const content = await readRegularFile(root, file, download ? MAX_SKILL_FILE_BYTES : MAX_PREVIEW_BYTES);
+  const entry = await readRegularFile(root, file, download ? MAX_SKILL_FILE_BYTES : MAX_PREVIEW_BYTES);
+  const content = entry && entry.bytes;
   if (content === undefined) return;
   if (download) return content;
   const document = { file, ...(includeFilePath ? { file_path: join(root, file) } : {}), content: null };

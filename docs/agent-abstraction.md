@@ -83,6 +83,10 @@ Codex 将原生历史里已经成功完成的生图事件映射为助手图片�
 
 ### 发送前上下文保护
 
+同一项目、同一账号直接新开或简要压缩时，声明 `platformSkillDiscovery: 'catalog'` 的适配器在 `prepareFresh` 中持久化传入的 Skill 目录。激活同一新会话时平台重新检查工具访问权限，跳过该次重复整理。目录发现型适配器、切换账号、跨项目移动、引擎迁移和独立恢复仍按各自启动流程读取。
+
+适配器可通过 `telemetry.indexedGuard` 提供同一份原生记录的执行状态、最近轮次结束时间和公开用量。Codex 在增量读取执行事件时保留这些读数。复用前核对账号、会话、文件身份和版本，记录不完整、正在更新或来源变化时回到常规读取。Claude 等未提供该能力的适配器继续并行读取用量与执行状态。`executionOnly` 必须保留时间信息，可略过问题详情。权限、当前规则、空闲时长和本次输入的确认仍在请求时核对。
+
 Claude 的启动参数、会话控件和 `telemetry.read` 共用窗口取值顺序，依次读取 Provider 显式窗口、所选模型的配置和模型目录。窗口未知时保留空值。Claude 使用共享 Codex Provider 时，依次读取 `config.toml` 的 `model_context_window`、模型手动覆盖或 Codex 运行目录中的 `context_window`，乘以该模型的 `effective_context_window_percent` 后取整。Codex 使用共享 Claude Provider 时，优先采用 Claude 显式窗口，其次采用模型配置，已确认的可用窗口按 100% 写入共享目录。当前模型浮层和底栏以同一会话的 `usage.window` 展示可用窗口，模型目录和官方上限有差异时单列。
 
 共享 Provider 在 Messages 与 Responses 或 Chat Completions 之间转换时，平台输入合计包含缓存读取和写入，输出合计包含推理。流式转换保留末帧用量，Claude Code 补零时通过代理标记的单次采样记录保留缺失项。Codex 使用共享 Claude Provider 时按来源费率计价，缓存写入仅有总量且缺少 5 分钟和 1 小时拆分时保留费用未知。

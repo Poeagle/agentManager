@@ -301,3 +301,34 @@ describe('native conversation controls',()=>{
   await readConversationTelemetry(native);appendFileSync(log,record('event_msg',{type:'token_count',info:{last_token_usage:{total_tokens:20000},model_context_window:40000}}));const value=await readConversationTelemetry(native);expect(value.usage?.last.total_tokens).toBe(20000);expect(value.usage?.last.input_tokens).toBeNull();expect(value.usage?.total.total_tokens).toBeNull();appendFileSync(log,JSON.stringify({type:'event_msg',timestamp:'2030-01-01T00:00:00Z',payload:{type:'token_count',info:null,rate_limits:{primary:{used_percent:55,window_minutes:10080}}}})+'\n');const unchanged=await readConversationTelemetry(native);expect(unchanged.observed_at).toBe('2026-10-31T02:00:00Z');expect(unchanged.limits[0].used_percent).toBe(55);
  });
 });
+
+it('prepares guard facts during execution reads but checks current policy, payload, time and file changes on every send',async()=>{
+ const {readCodexRuntime}=await import('../src/services/agents/codex/runtime.js');
+ const {SEND_GUARD_KEY}=await import('../src/services/send-guard-policy.js');
+ const adapter=getAgent('codex');
+ const policy=(minutes:number)=>getDb().prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)')
+   .run(SEND_GUARD_KEY,JSON.stringify({enabled:true,rules:[{action:'brief',conditions:{operator:'and',conditions:[
+     {type:'context_percent',value:20},{type:'idle_minutes',value:minutes}]}}]}));
+ const now=Date.now(),ended=new Date(now-10*60000).toISOString();
+ appendFileSync(log,JSON.stringify({timestamp:ended,type:'event_msg',payload:{type:'task_complete',turn_id:'last'}})+'\n');
+ await readCodexRuntime(native);
+ const telemetry=vi.spyOn(adapter.telemetry,'read');
+ const check=async(input:string)=>{
+   const response=await app.inject({method:'POST',url:'/api/sessions/s/input-check',headers:{cookie},payload:{input}});
+   expect(response.statusCode).toBe(200);
+   return response.json();
+ };
+ policy(15);
+ const first=await check('one');
+ expect(first).toMatchObject({context_tokens:12000,context_percent:30,last_completed_at:ended,required_action:null});
+ expect(telemetry).not.toHaveBeenCalled();
+ expect((await check('two')).token).not.toBe(first.token);
+ policy(5);
+ expect((await check('one')).required_action).toBe('brief');
+ policy(15);
+ const clock=vi.spyOn(Date,'now').mockReturnValue(now+6*60000);
+ try{expect((await check('one')).required_action).toBe('brief');}finally{clock.mockRestore();}
+ appendFileSync(log,record('event_msg',{type:'token_count',info:{last_token_usage:{total_tokens:2400},model_context_window:40000}}));
+ expect(await check('one')).toMatchObject({context_tokens:2400,context_percent:6,required_action:null});
+ expect(telemetry).toHaveBeenCalledOnce();
+});

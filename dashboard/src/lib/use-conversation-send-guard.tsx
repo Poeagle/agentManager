@@ -31,6 +31,12 @@ export function useConversationSendGuard(sessionId:string,active:boolean,compact
   return new Promise((resolve,reject)=>{
    const p:Pending={sessionId,payload,resolve,reject,controller:new AbortController(),check:null,phase:'checking',preferredBrief:preferredAction==='brief'};current.current=p;publish(p);
    const timeout=setTimeout(()=>p.controller.abort(),15000);
+   // A manual click names the visible source. Only the two authorized reads
+   // overlap. Never replace or submit before the guard confirms that identity.
+   const startedAt=estimatedServerNow();
+   const preparing=preferredAction==='brief'&&expectedNativeId&&onNew&&!initialCheck&&!parseBriefContext(payload.input)
+     ? prepareBriefSend(sessionId,expectedNativeId,payload,p.controller.signal)
+         .then(value=>({value}),error=>({error})) : undefined;
    void (initialCheck?Promise.resolve(initialCheck):api.agent.checkSend(sessionId,payload,p.controller.signal)).then(check=>{if(current.current!==p)return;
     if(expectedNativeId&&check.native_id!==expectedNativeId)throw Error('原生会话已变化，简要压缩未执行，草稿已保留。');
     p.check=check;
@@ -45,13 +51,13 @@ export function useConversationSendGuard(sessionId:string,active:boolean,compact
       publish(p);
       return;
      }
-     void choose(p.automatic);
+     void choose(p.automatic,preparing,startedAt);
      return;
     }
     // Disabled send protection does not collect runtime; the new-session
     // endpoint still checks identity, permissions and idle state itself.
-    if(preferredAction==='brief'){if((check.enabled&&!check.can_new)||!check.native_id||!onNew)throw Error('当前会话暂不能简要压缩，请等待任务结束并确认权限。');p.phase='choice';publish(p);void choose('brief');return;}
-    if(!check.needs_confirmation){finish(p,check.token);return;}if(!activeRef.current){finish(p,null);return;}p.phase='choice';publish(p);}).catch(error=>{if(current.current===p){current.current=null;setView(null);reject(error);}}).finally(()=>clearTimeout(timeout));
+    if(preferredAction==='brief'){if((check.enabled&&!check.can_new)||!check.native_id||!onNew)throw Error('当前会话暂不能简要压缩，请等待任务结束并确认权限。');p.phase='choice';publish(p);void choose('brief',preparing,startedAt);return;}
+    if(!check.needs_confirmation){finish(p,check.token);return;}if(!activeRef.current){finish(p,null);return;}p.phase='choice';publish(p);}).catch(error=>{if(current.current===p){p.controller.abort();current.current=null;setView(null);reject(error);}}).finally(()=>clearTimeout(timeout));
   });
  }
  const recheck=useCallback(async(p:Pending,fresh=false,expectedFreshId?:string)=>{
@@ -74,18 +80,23 @@ export function useConversationSendGuard(sessionId:string,active:boolean,compact
    publish(p);
   }finally{clearTimeout(timeout);}
  },[sessionId,finish,publish]);
- async function choose(action:'continue'|'compact'|'new'|'brief'){
+ async function choose(action:'continue'|'compact'|'new'|'brief',
+   preparing?:Promise<{value:SendGuardPayload}|{error:unknown}>,startedAt=estimatedServerNow()){
   const p=current.current;if(!p||p.phase!=='choice'||!p.check)return;
   if(action==='continue'){finish(p,p.check.token);return;}
   const originalPayload=p.payload,originalNativeId=p.check.native_id;
-  p.action=action;p.phase=action==='compact'?'compacting':action==='brief'?'preparing':'new';p.error=undefined;p.startedAt=estimatedServerNow();publish(p);
+  p.action=action;p.phase=action==='compact'?'compacting':action==='brief'?'preparing':'new';p.error=undefined;p.startedAt=action==='brief'&&preparing?startedAt:estimatedServerNow();publish(p);
   try{
    if(action==='compact')await (p.automatic&&originalNativeId?compaction.start(originalNativeId):compaction.start());
    else {
     if(action==='brief'){
      if(!originalNativeId)throw Error('原生会话身份未知，无法读取历史。');
      if(parseBriefContext(p.payload.input))throw Error('草稿已有关联的简要历史，请移除后重试。');
-     p.payload=await prepareBriefSend(sessionId,originalNativeId,p.payload,p.controller.signal);
+     if(preparing){
+      const result=await preparing;
+      if('error' in result)throw result.error;
+      p.payload=result.value;
+     }else p.payload=await prepareBriefSend(sessionId,originalNativeId,p.payload,p.controller.signal);
      if(current.current!==p||p.phase!=='preparing')return;
      p.phase='new';publish(p);
     }

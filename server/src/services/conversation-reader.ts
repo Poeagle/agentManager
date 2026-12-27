@@ -942,7 +942,10 @@ export async function readConversation(
               ),
             ),
           );
-        index.messages = bind(index.messages);
+        // Normalization walks every indexed turn. A stable file already
+        // has a bound index; expanding older pages binds the merged window below.
+        if (index !== previousIndex || index.offset !== previousOffset)
+          index.messages = bind(index.messages);
         const prependWindow = async () => {
           const { start, buffer, skip, nextStart } = await previousWindow(
             handle,

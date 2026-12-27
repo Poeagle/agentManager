@@ -199,3 +199,25 @@ it.each([
  fireEvent.click(screen.getByRole('button',{name:'原样发送'}));
  await waitFor(()=>expect(done).toHaveBeenCalledExactlyOnceWith('original'));
 });
+
+function ManualBrief(){
+ const guard=useConversationSendGuard('s',true,{state:null,start},newSession);
+ return <button onClick={()=>void guard.confirm({input:'draft'},'brief',undefined,'native')
+   .then(result=>done(result?.token),()=>done('rejected'))}>简要压缩</button>;
+}
+it.each(['same','changed','denied'])('overlaps manual brief reading with checks but waits for the correct identity: %s',async scenario=>{
+ let checked!:(check:SendGuardCheck)=>void;
+ vi.mocked(api.agent.checkSend).mockReturnValueOnce(new Promise(resolve=>{checked=resolve;}))
+   .mockResolvedValueOnce({...check,native_id:'fresh',token:'ready'});
+ vi.spyOn(api.agent,'conversation').mockResolvedValue({session_id:'s',native_id:'native',available:true,generation:'one',reset:false,has_more:false,
+   messages:[{id:'user',role:'user',text:'earlier',timestamp:null}]} as any);
+ render(<ManualBrief/>);
+ fireEvent.click(screen.getByRole('button',{name:'简要压缩'}));
+ await act(async()=>{});
+ expect(api.agent.conversationBrief).toHaveBeenCalledOnce();
+ expect(newSession).not.toHaveBeenCalled();
+ await act(async()=>checked({...check,native_id:scenario==='changed'?'replacement':'native',can_new:scenario!=='denied'}));
+ await waitFor(()=>expect(done).toHaveBeenCalledExactlyOnceWith(scenario==='same'?'ready':'rejected'));
+ expect(newSession).toHaveBeenCalledTimes(scenario==='same'?1:0);
+ expect(api.agent.conversationBrief).toHaveBeenCalledOnce();
+});
