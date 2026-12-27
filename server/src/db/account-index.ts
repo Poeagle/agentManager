@@ -8,6 +8,12 @@ import {getEnvironmentData,setEnvironmentData} from 'node:worker_threads';
 // scan cursors. The index has no stable filename or authority across restarts.
 const key='octoally.account-index';
 type Location={database:string;root:string};
+// Only the main thread schedules writes. Readers attach the empty schema
+// early and see the restored rows together after the worker commits.
+export let accountIndexState:'loading'|'failed'|'ready'='ready';
+export function setAccountIndexState(state:typeof accountIndexState){
+ accountIndexState=state;
+}
 let release:(()=>void)|undefined;
 export function accountIndex(database:string){
  const location=getEnvironmentData(key) as Location|undefined;
@@ -36,6 +42,7 @@ export function createAccountIndex(database:string){
 }
 export function releaseAccountIndex(){
  if(!release)return;
+ accountIndexState='ready';
  process.off('exit',release);
  setEnvironmentData(key,undefined);
  release();

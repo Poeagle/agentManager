@@ -1,3 +1,5 @@
+import {setTimeout as wait} from 'node:timers/promises';
+import {restoreUsageArchive} from './usage-archive.js';
 import { collectAccountStatus, notifyAccountStatus, initAccountStatus, stopAccountStatus } from './account-status.js';
 import { initAccountUsage } from './account-usage.js';
 import { refreshCodexLaunchCatalogs } from './controls.js';
@@ -27,8 +29,22 @@ function scheduleCollection(signal: AbortSignal, collect: () => Promise<void | b
   };
 }
 
+async function restoreBeforeScanning(signal:AbortSignal) {
+  for(let attempt=1;!signal.aborted;attempt++){
+    try {
+      await restoreUsageArchive(signal);
+      return !signal.aborted;
+    } catch(error) {
+      console.warn('Account usage index unavailable',{attempt,code:(error as NodeJS.ErrnoException).code??'RESTORE_FAILED'});
+      if(attempt===4)return false;
+      await wait(30_000,undefined,{signal,ref:false}).catch(()=>{});
+    }
+  }
+  return false;
+}
+
 export function startAccountUsage(afterCollection?: (signal: AbortSignal) => Promise<void>, inventory?: (signal:AbortSignal)=>Promise<Record<string,{limited:boolean}>>) {
-  if (controller) return;
+  if (controller) return Promise.resolve(false);
   initAccountUsage();
   initAccountStatus();
   const signal = (controller = new AbortController()).signal;
@@ -58,7 +74,7 @@ export function startAccountUsage(afterCollection?: (signal: AbortSignal) => Pro
   let nextMaintenance = 0;
   // Leave four seconds for the independent quota query before opening
   // the scan boundary. Slow quota reads do not block the usage worker.
-  const stopUsage = scheduleCollection(signal, async () => {
+  const beginScans = () => scheduleCollection(signal, async () => {
     const environments = allCodexEnvironments();
     const started = Date.now();
     const maintenanceDue = started >= nextMaintenance;
@@ -89,9 +105,16 @@ export function startAccountUsage(afterCollection?: (signal: AbortSignal) => Pro
       }
     }
   }, collectionInterval, 5_000);
+  let stopUsage: (()=>Promise<void>)|undefined;
+  const ready=restoreBeforeScanning(signal).then(restored=>{
+    if(!restored||signal.aborted)return false;
+    stopUsage=beginScans();
+    return true;
+  });
   stopCollections = async () => {
-    await Promise.all([stopQuota(), stopUsage(), stopInventory?.(), stopCatalog()]);
+    await Promise.all([stopQuota(), ready, stopUsage?.(), stopInventory?.(), stopCatalog()]);
   };
+  return ready;
 }
 
 export async function stopAccountUsage(): Promise<void> {

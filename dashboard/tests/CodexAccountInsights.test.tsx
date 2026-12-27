@@ -109,12 +109,15 @@ it('shows the initial background report state until a memory snapshot is availab
  mockReport(()=>({usage:ready
   ?{initialized:true,partial:false,timezone:'UTC',rows:[{date:'2026-11-30',cwd:'/ready',tokens:{total_tokens:12}}]}
   :{report_pending:true,initialized:false,timezone:'UTC',rows:[]}}));
- render(<QueryClientProvider client={new QueryClient()}><CodexAccountInsights id="warmup" name="Warmup"/></QueryClientProvider>);
- expect(await screen.findByText('等待后台生成报表')).toBeVisible();
+ render(<QueryClientProvider client={new QueryClient()}><CodexAccountInsights id="warmup" name="Warmup" canRebuild/></QueryClientProvider>);
+ expect(await screen.findByText('统计数据加载中…')).toBeVisible();
+ expect(screen.getByRole('button',{name:'重建用量'})).toBeDisabled();
+ expect(screen.getByRole('group',{name:'Token 用量'})).not.toHaveTextContent('0.00');
  ready=true;
  fireEvent.click(screen.getByRole('button',{name:'刷新缓存'}));
  expect(await screen.findByText('/ready')).toBeVisible();
- expect(screen.queryByText('等待后台生成报表')).not.toBeInTheDocument();
+ expect(screen.queryByText('统计数据加载中…')).not.toBeInTheDocument();
+ expect(screen.getByRole('button',{name:'重建用量'})).toBeEnabled();
 });
 it('shows a generation failure when the startup report is unavailable',async()=>{
  vi.mocked(fetchJSON).mockImplementation(async url=>String(url).split('?')[0].endsWith('/insights')

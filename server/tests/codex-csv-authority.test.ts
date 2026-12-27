@@ -1,12 +1,12 @@
-import {afterEach,expect,it} from 'vitest';
+import {afterEach,expect,it,vi} from 'vitest';
 import {join} from 'node:path';
-import {writeFileSync} from 'node:fs';
+import {readFileSync,writeFileSync} from 'node:fs';
 import {createTestDatabase} from './helpers/database.js';
 import {closeDb,getDb,initDb} from '../src/db/index.js';
 import {initAccountUsage} from '../src/services/agents/codex/account-usage.js';
 import {initAccountStatus} from '../src/services/agents/codex/account-status.js';
 import {dailyManifest,usageCsvDirectory,readMinuteRows} from '../src/services/agents/codex/usage-csv.js';
-import {startUsageArchive,flushUsageArchive} from '../src/services/agents/codex/usage-archive.js';
+import {startUsageArchive,flushUsageArchive,restoreUsageArchive} from '../src/services/agents/codex/usage-archive.js';
 
 let fixture:ReturnType<typeof createTestDatabase>;
 afterEach(()=>fixture?.cleanup());
@@ -43,6 +43,7 @@ it('retires account tables only after a lossless CSV cutover and replays identit
  closeDb();
  await initDb();
  startUsageArchive();
+ await restoreUsageArchive(new AbortController().signal);
  db=getDb();
  expect(durable()).toEqual([]);
  expect(raw()).toHaveLength(3);
@@ -50,12 +51,26 @@ it('retires account tables only after a lossless CSV cutover and replays identit
  expect(db.prepare('SELECT used FROM codex_quota_samples').pluck().get()).toBe(15);
  expect(db.prepare('SELECT data FROM codex_usage_intervals').pluck().get()).toBe('{"hours":[]}');
  expect(db.prepare('SELECT checkpoint FROM codex_usage_file_checkpoints').pluck().get()).toBe('{"offset":10}');
- const name=dailyManifest('native')!.dates[day].usage;
+ const file=join(usageCsvDirectory('native'),dailyManifest('native')!.dates[day].usage);
+ const contents=readFileSync(file);
  closeDb();
- writeFileSync(join(usageCsvDirectory('native'),name),'bad');
+ writeFileSync(file,'bad');
  await initDb();
- expect(()=>startUsageArchive()).toThrow(/checksum/i);
-});
+ startUsageArchive();
+ const {readUsageReport,usageReportTarget}=await import('../src/services/agents/codex/usage-reports.js');
+ const {tryRunUsageJob}=await import('../src/services/agents/codex/usage-collection-jobs.js');
+ const target=usageReportTarget(['native'],false);
+ await expect(restoreUsageArchive(new AbortController().signal)).rejects.toThrow(/checksum/i);
+ db=getDb();
+ expect(raw()).toEqual([]);
+ expect(db.prepare('SELECT count(*) FROM codex_usage_file_checkpoints').pluck().get()).toBe(0);
+ expect(tryRunUsageJob({kind:'publish',account:'native'})).toBeUndefined();
+ expect(await readUsageReport(target,'day')).toMatchObject({report_pending:false,partial:true,rows:[],error:expect.stringContaining('加载失败')});
+ writeFileSync(file,contents);
+ await restoreUsageArchive(new AbortController().signal);
+ expect(raw()).toHaveLength(3);
+ expect(raw()).toEqual(expect.arrayContaining(expected));
+},30000);
 
 it('replays quota samples after an interrupted publish and shares the index with a collection worker',async()=>{
  fixture=createTestDatabase();
@@ -75,6 +90,7 @@ it('replays quota samples after an interrupted publish and shares the index with
  expect(existsSync(root)).toBe(false);
  await initDb();
  startUsageArchive();
+ await restoreUsageArchive(new AbortController().signal);
  const db=getDb();
  expect(db.prepare("SELECT count(*) FROM codex_quota_samples").pluck().get()).toBe(1);
  db.prepare("INSERT INTO codex_account_status(account,identity) VALUES('native','identity')").run();
@@ -91,6 +107,7 @@ it('replays quota samples after an interrupted publish and shares the index with
  closeDb();
  await initDb();
  startUsageArchive();
+ await restoreUsageArchive(new AbortController().signal);
  expect(getDb().prepare('SELECT count(*) FROM codex_quota_samples').pluck().get()).toBe(1);
  expect(getDb().prepare('SELECT count(*) FROM codex_usage_csv_pending').pluck().get()).toBe(0);
 },30000);
@@ -120,6 +137,36 @@ it('boots and restores an empty archive alongside the two independent session st
  flushUsageArchive('native');
  closeDb();
  expect((await initDb(startUsageArchive)).backup).toBe('none');
+ await restoreUsageArchive(new AbortController().signal);
  expect(getDb().prepare('SELECT count(*) FROM codex_usage_event_ids').pluck().get()).toBe(1);
  expect(getDb().prepare('SELECT count(*) FROM session_statistics_sources').pluck().get()).toBe(0);
+},30000);
+
+it('stages quota during restore, cancels without publishing and replays the sample once',async()=>{
+ fixture=createTestDatabase();
+ startUsageArchive();
+ closeDb();
+ await initDb(startUsageArchive);
+ const {collectAccountStatus}=await import('../src/services/agents/codex/account-status.js');
+ const {accountIndexState}=await import('../src/db/account-index.js');
+ expect(accountIndexState).toBe('loading');
+ const stream=await import('../src/services/agents/codex/stream.js');
+ const request=async(method:string)=>method==='account/read'
+    ?{account:{type:'chatgpt',email:'test@example.invalid'}}
+    :{rateLimits:{secondary:{usedPercent:27,windowDurationMins:10080,resetsAt:Date.now()/1000+604800}}};
+ vi.spyOn(stream,'withCodexConnection').mockImplementation(async callback=>callback(request));
+ await collectAccountStatus('native',undefined,()=>{});
+ const samples=()=>getDb().prepare('SELECT used FROM codex_quota_samples').pluck().all();
+ expect(samples()).toEqual([]);
+ const controller=new AbortController();
+ const loading=restoreUsageArchive(controller.signal);
+ controller.abort();
+ await loading;
+ expect(samples()).toEqual([]);
+ await restoreUsageArchive(new AbortController().signal);
+ expect(samples()).toEqual([27]);
+ closeDb();
+ await initDb(startUsageArchive);
+ await restoreUsageArchive(new AbortController().signal);
+ expect(samples()).toEqual([27]);
 },30000);

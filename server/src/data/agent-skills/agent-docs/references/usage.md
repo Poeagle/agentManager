@@ -26,7 +26,7 @@
 
 ## Codex 账号项目用量
 
-账号用量和额度分别按本地日期保存为 CSV。后台每分钟增量更新内存报表。启动重建期间等快照就绪后再查 `codex_account.insights`，不要把尚未就绪解释成零用量。排查时通过接口核对 `usage.checked_at`、`usage.partial` 和 `quota_range`，避免直接读取包含身份与目录信息的归档。
+账号用量和额度分别按本地日期保存为 CSV。后台每分钟增量更新内存报表。服务重启后登录和项目操作可先恢复。`codex_account.insights` 返回 `usage.report_pending=true` 时，等后台索引和首份报表就绪后再查。若该值为 `false` 且没有快照，按加载失败处理，核对 `usage.error`。这两种情况都不能当成零用量。排查时通过接口核对 `usage.checked_at`、`usage.partial` 和 `quota_range`，避免直接读取包含身份与目录信息的归档。
 
 查询「Codex 渠道用量归属」时，账号和余额分组报表都保留工作目录 `cwd`。带 `super_agent` 的行统一归入虚拟项目 `superAgent`，再按 `super_agent.id` 合并，显示 `super_agent.name`。例如同一个 agent 的旧产物目录和新工作目录只占一个明细分组，两个 QQ 会话的 ID 不同就分开统计。其余行按工作目录分组。平台专属目录缺少绑定时显示「未归属」。工作目录归类不能认定请求发起人或被委派的项目。
 

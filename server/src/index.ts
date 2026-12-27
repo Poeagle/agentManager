@@ -147,11 +147,6 @@ async function start() {
   startScheduledTaskScheduler();
   stopDreams = startDreamScheduler();
   startEngineBalance();
-  startModelPricing(async signal => {
-    const started = performance.now();
-    const changed = await repairSessionPrices(signal);
-    if (!signal.aborted) app.log.info({changed, elapsedMs:Math.round(performance.now()-started)}, 'Price repair worker finished');
-  });
   startSessionStatistics();
   stopHistoryReads=startHistoryReads();
   startProviderBillingSync();
@@ -220,10 +215,20 @@ async function start() {
   void restoreUsageReports().catch(() => app.log.warn('Unable to restore account usage reports'));
   const refreshReports = () => refreshUsageReports().catch((error: NodeJS.ErrnoException) =>
     app.log.warn({code: error.code, errorType: error.name}, 'Codex usage reports unavailable; background retry scheduled'));
-  // Report refreshes are single-flight and coalesce later publications.
-  // A cold history build must not postpone the next minute scan.
-  startAccountUsage(async () => { void refreshReports(); }, collectSessionStatisticsInventory);
-  void refreshReports();
+  // Start quota sampling and inventory immediately. Only scans, recalculation
+  // and receipt reconciliation wait for the account index.
+  const usageReady = startAccountUsage(async () => { void refreshReports(); }, collectSessionStatisticsInventory);
+  void usageReady.then(ready => {
+    if (ready && !shuttingDown) void refreshReports();
+  });
+  startModelPricing(async signal => {
+    // A retained provider receipt needs the restored account ledger.
+    await usageReady;
+    if (signal.aborted) return;
+    const started = performance.now();
+    const changed = await repairSessionPrices(signal);
+    if (!signal.aborted) app.log.info({changed, elapsedMs:Math.round(performance.now()-started)}, 'Price repair worker finished');
+  });
   void backfillTabConversationMemory(() => !shuttingDown).then(result => {
     if (result) app.log.info(result,'Agent conversation archive backfill');
   }, err => app.log.warn({err},'Agent conversation archive backfill failed'));

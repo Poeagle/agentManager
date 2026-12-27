@@ -1,3 +1,4 @@
+import {accountIndexState} from '../../../db/account-index.js';
 import {rankingPage,type RankingIndex,type CycleQuery} from './account-cycle.js';
 import {createServiceReader} from '../../service-reader.js';
 import type {BlockQuery,BlockReply} from '../../usage-block-worker.js';
@@ -40,6 +41,7 @@ export type ReportResult = {
 // readable pages, including in the persistent restart snapshot.
 const snapshots = new Map<string, ReportResult>();
 const unavailable = new Set<string>();
+const reportFailed = (target:ReportTarget) => accountIndexState==='failed'||unavailable.has(target.key);
 let snapshotBytes = 0;
 let active: Promise<void> | undefined;
 let worker: Worker | undefined;
@@ -52,7 +54,7 @@ export const usageReportRevision = () => revision;
 // Take the same observation and cutoff as the daily project report.
 export function readAccountRanking(target:ReportTarget,query:Omit<CycleQuery,'account'|'day'>&{date?:string}){
   const snapshot=snapshots.get(target.key);
-  const failed=unavailable.has(target.key);
+  const failed=reportFailed(target);
   const day=query.date&&snapshot?snapshot.hierarchy?.dates[query.date]?.day??rankingDay(snapshot,query.date):undefined;
   if(query.date&&!day)return {initialized:false,report_pending:!failed,partial:true,rows:[],dimension:query.dimension};
   return rankingPage(snapshot?.hierarchy,{...query,account:target.ids[0],day},failed);
@@ -402,12 +404,12 @@ export async function readUsageReport(target: ReportTarget, granularity: 'day' |
   const { from, to, limit, offset } = options;
   const scoped = from !== undefined || to !== undefined || limit !== undefined || offset !== undefined;
   const snapshot = snapshots.get(target.key);
-  const failed = unavailable.has(target.key);
+  const failed = reportFailed(target);
   const version=createHash('sha256').update(JSON.stringify([target.key,snapshot?.generatedAt,granularity,from,to,options.view,!!options.include_rankings])).digest('hex').slice(0,24);
   if(options.version&&(!snapshot||version!==options.version))throw Object.assign(Error('报表已更新，请从首页重新查询'),{statusCode:409});
   if (!snapshot) return {
     initialized: false, checked_at: null, report_pending: !failed, partial: true, timezone: usageTimezone(), rows: [],
-    error: failed ? '用量报表生成失败，等待后台重试' : null,
+    error: accountIndexState==='failed' ? '统计数据加载失败，请检查账号用量归档' : failed ? '用量报表生成失败，等待后台重试' : null,
     // Keep the same selectable keys during a cold start. A null version
     // means there is no snapshot to page through yet.
     ...(options.view === 'periods'
@@ -541,7 +543,7 @@ export async function readUsageRankings(target:ReportTarget,unit:'hour'|'day',
   const {from,to,start_ms,end_ms,limit=usageResponseRowLimit,offset=0}=options;
   const version=createHash('sha256').update(JSON.stringify([target.key,snapshot?.generatedAt,unit,from,to,'rankings',start_ms,end_ms])).digest('hex').slice(0,24);
   if(options.version&&(!snapshot||options.version!==version))throw Object.assign(Error('占比已更新，请从首页重新查询'),{statusCode:409});
-  const failed=unavailable.has(target.key);
+  const failed=reportFailed(target);
   if(!snapshot)return {view:'rankings',initialized:false,report_pending:!failed,partial:true,
     version:null,rows:[] as UsageRank[],total_rows:null,next_offset:null,timezone:usageTimezone()};
   let rows=lastRanking?.version===version?lastRanking.rows:

@@ -1,3 +1,4 @@
+import {accountIndexState} from '../../../db/account-index.js';
 import type { Worker } from 'node:worker_threads';
 import type { collectAccountUsage } from './account-usage.js';
 import { getDb } from '../../../db/index.js';
@@ -43,7 +44,7 @@ export function runUsageJob(job: UsageJob): Promise<void> {
 }
 
 export function tryRunUsageJob(job: UsageJob): Promise<void> | undefined {
-  if (stopping || outstanding >= 32) return;
+  if (accountIndexState !== 'ready' || stopping || outstanding >= 32) return;
   outstanding++;
   const task = tail.then(async () => {
     if (stopping) throw new Error(unavailable.message);

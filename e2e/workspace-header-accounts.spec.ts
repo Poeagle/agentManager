@@ -83,7 +83,7 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
     return route.fulfill({json: {auth_mode: 'api', status: 'available',
       amount: ['provider:1','provider:2'].includes(id) ? 63.17 : 24.68, currency: 'USD'}});
   });
-  await page.route('**/api/codex/environments/*/insights', route => route.fulfill({
+  await page.route(/\/api\/codex\/environments\/[^/]+\/insights(?:\?.*)?$/, route => route.fulfill({
     json: {usage: {rows: [], timezone: 'UTC', initialized: true, checked_at: reportCheckpoint}},
   }));
   await page.route('**/api/codex/environments/*/reset-credits', route => route.fulfill({
@@ -332,7 +332,7 @@ test('redeems one Codex reset and refreshes quota in the Provider page', async (
   await page.route('**/api/codex/environments', route => route.fulfill({ json: {
     environments: [{ id: 'account:fixture-reset', name: 'Reset fixture', kind: 'account', enabled: true, auth_mode: 'account' }],
   } }));
-  await page.route('**/api/codex/environments/*/insights', route => route.fulfill({ json: { usage: { rows: [], timezone: 'UTC' } } }));
+  await page.route(/\/api\/codex\/environments\/[^/]+\/insights(?:\?.*)?$/, route => route.fulfill({ json: { usage: { rows: [], timezone: 'UTC' } } }));
   await page.route('**/api/codex/environments/*/quota', route => route.fulfill({ json: {
     quota: hasQuotaSnapshot ? {
       remainingPercent: redemptions ? 100 : 0, usedPercent: redemptions ? 0 : 100, checkedAt: '2026-01-01T00:00:00.000Z',

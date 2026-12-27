@@ -139,7 +139,7 @@ export function CodexAccountInsights({id,name,groupId,apiOverview,quotaQuery,can
   <button className="ci-button ci-refresh-action" title="重新读取后台缓存，不触发采集" onClick={refresh} disabled={usage.isFetching||resets.isFetching||quotaQuery?.isFetching}><RefreshCw size={14}/>刷新缓存</button>
  </div>;
  const actions=canRebuild&&<>
-      <button type="button" className="ci-button" disabled={rebuild.isPending||rebuildState?.state==='running'}
+      <button type="button" className="ci-button" disabled={usage.isPending||usage.data?.usage.report_pending||rebuild.isPending||rebuildState?.state==='running'}
         onClick={()=>rebuild.mutate()}>重建用量</button>
       {(rebuild.isPending||rebuildState)&&<span role="status">{rebuild.isPending?'正在提交重建…':
         rebuildState?.state==='running'?'正在重建，继续显示已有报表':

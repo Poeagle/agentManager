@@ -1,5 +1,5 @@
 import {stageQuotaSample} from './usage-archive-data.js';
-import {accountIndex} from '../../../db/account-index.js';
+import {accountIndex,accountIndexState} from '../../../db/account-index.js';
 import {getDb} from '../../../db/index.js';
 import {broadcastEphemeral,codexAccountStatusUpdatedEvent} from '../../event-store.js';
 import {allCodexEnvironments,getCodexEnvironment,engineForEnvironment,sessionEnvironmentId,type CodexEnvironment} from './environments.js';
@@ -83,7 +83,9 @@ export async function collectAccountStatus(id:string,collectionStartedAt=new Dat
     {
      const sample=[id,source,data.account.email,checkedAt,weekly.resetsAt,weekly.usedPercent];
      if(accountIndex(db.name))stageQuotaSample(sample);
-     db.prepare('INSERT OR IGNORE INTO codex_quota_samples VALUES(?,?,?,?,?,?)').run(...sample);
+     // The restore worker owns the index writer. Its replay or the next
+     // publication consumes this durable sample even if startup is interrupted.
+     if(accountIndexState==='ready')db.prepare('INSERT OR IGNORE INTO codex_quota_samples VALUES(?,?,?,?,?,?)').run(...sample);
     }
    })();
   }catch{

@@ -617,3 +617,21 @@ test('hourly amounts remain visible with gaps and a partial history',async({page
  await page.getByRole('button',{name:'上一段时间'}).click();
  await expect(slider).toHaveAttribute('aria-valuemax','4');
 });
+
+test('replaces the startup loading state automatically when the account report is published',async({page})=>{
+ let ready=false;
+ await page.route('**/api/codex/**',route=>route.fulfill({json:route.request().url().includes('/insights')
+  ? {usage:ready
+   ? {initialized:true,partial:false,timezone:'UTC',rows:[{date:'2026-11-30',cwd:'/restored',tokens:{total_tokens:12}}]}
+   : {report_pending:true,initialized:false,partial:true,timezone:'UTC',rows:[]}}
+  : {account:{},resets:null}}));
+ await page.goto('/tests/fixtures/usage-insights.html');
+ const loading=page.getByText('统计数据加载中…',{exact:true});
+ await expect(loading).toBeVisible();
+ await expect(page.getByText('所选范围暂无用量记录')).toHaveCount(0);
+ await page.setViewportSize({width:390,height:844});
+ await expect(loading).toBeVisible();
+ ready=true;
+ await expect(page.getByText('/restored',{exact:true})).toBeVisible({timeout:12000});
+ await expect(loading).toHaveCount(0);
+});

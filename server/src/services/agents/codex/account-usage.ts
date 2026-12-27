@@ -1,4 +1,4 @@
-import {accountIndex} from '../../../db/account-index.js';
+import {accountIndex,accountIndexState} from '../../../db/account-index.js';
 import {usageProjectName,assignPeriodQuota,type QuotaHour,type Metrics} from '../../../shared/account-metrics.js';
 import {superAgentChannelNames,superAgentChannelSql} from '../../super-agent-usage.js';
 import {accountSources} from './usage-sources.js';
@@ -120,6 +120,7 @@ export function initAccountUsage(){
  WHEN NEW.agent_id='codex' AND (OLD.config IS NOT NEW.config OR OLD.enabled<>NEW.enabled)
  BEGIN INSERT INTO codex_usage_config_versions VALUES(NEW.id,1) ON CONFLICT(account) DO UPDATE SET revision=revision+1; END;
  `);
+ if(accountIndexState!=='ready')return;
  if(!accountIndex(db.name))initCollectorTables(db);
  // Accounts collected before day versions have no generation marker. Seed
  // exactly once. A rebuild or a source replacement still rotates the marker.

@@ -3,7 +3,8 @@ import {existsSync,lstatSync,readFileSync,readdirSync,unlinkSync,rmdirSync} from
 import {join} from 'node:path';
 import {compactMain} from '../../../db/maintenance.js';
 import {getDb} from '../../../db/index.js';
-import {accountIndex,attachAccountIndex,createAccountIndex} from '../../../db/account-index.js';
+import {createCodexWorker} from './worker.js';
+import {accountIndex,attachAccountIndex,createAccountIndex,setAccountIndexState,accountIndexState} from '../../../db/account-index.js';
 import {initAccountStatus,initSampleTable} from './account-status.js';
 import {initAccountUsage,initCollectorTables} from './account-usage.js';
 import {createUsageStorage,createUsageViews} from './usage-storage.js';
@@ -78,13 +79,7 @@ function verifyMigration(db:Database.Database){
  }
 }
 
-export function startUsageArchive(){
- const db=getDb();
- if(accountIndex(db.name))return;
- const legacy=!db.prepare("SELECT 1 FROM main.sqlite_schema WHERE name='codex_csv_accounts'").get();
- if(legacy){initAccountUsage();initAccountStatus();}
- const registered=new Set(db.prepare(legacy?archiveTables.map(t=>'SELECT account FROM main.'+t).join(' UNION '):
-    'SELECT account FROM codex_csv_accounts').pluck().all() as string[]);
+export function restoreArchiveRows(index:Database.Database,registered:Set<string>,legacy?:Database.Database){
  const accounts=new Set(registered);
  // A first publication can be interrupted just after its manifest swap but
  // before inserting the account into the business catalog.
@@ -97,26 +92,51 @@ export function startUsageArchive(){
   if(manifest.version===3&&typeof manifest.account==='string'&&usageCsvDirectory(manifest.account)===join(base,directory.name))
    accounts.add(manifest.account);
  }
+ index.pragma('cache_size=-32768');
+ index.pragma('synchronous=OFF');
+ // Tracking is installed in the same commit as the last row. If a worker
+ // exits after commit but before acknowledgement, retry only publication.
+ if(!index.prepare("SELECT 1 FROM sqlite_schema WHERE name='changed'").get()){
+  index.transaction(()=>{
+   for(const account of accounts){
+    if(legacy&&registered.has(account))migrateAccount(legacy,account);
+    restoreAccount(index,account);
+   }
+   installTracking(index);
+   if(!legacy)pendingSamples(index);
+  })();
+ }
+ return accounts;
+}
+
+export function startUsageArchive(){
+ const db=getDb();
+ if(accountIndex(db.name))return;
+ const legacy=!db.prepare("SELECT 1 FROM main.sqlite_schema WHERE name='codex_csv_accounts'").get();
+ let registered=new Set<string>(),accounts=new Set<string>();
+ if(legacy){
+  initAccountUsage();
+  initAccountStatus();
+  registered=new Set(db.prepare(archiveTables.map(t=>'SELECT account FROM main.'+t).join(' UNION ')).pluck().all() as string[]);
+ }
  const index=new Database(createAccountIndex(db.name));
  try{
   index.pragma('journal_mode=WAL');
-  index.pragma('cache_size=-32768');
-  index.pragma('synchronous=OFF');
   createUsageStorage(index);
   createUsageViews(index);
   index.exec('CREATE INDEX codex_usage_detail_days ON codex_usage_records(account,day) WHERE day IS NOT NULL');
   initCollectorTables(index);
   initSampleTable(index);
-  index.transaction(()=>{
-   for(const account of accounts){
-    if(legacy&&registered.has(account))migrateAccount(db,account);
-    restoreAccount(index,account);
-   }
-  })();
-  installTracking(index);
+  if(legacy)accounts=restoreArchiveRows(index,registered,db);
  }finally{index.close();}
  attachAccountIndex(db);
- if(legacy)db.transaction(()=>{
+ if(!legacy){
+  setAccountIndexState('loading');
+  return;
+ }
+ // The one-time cutover must finish under the migration backup before
+ // exposing the database or allowing any concurrent writes.
+ db.transaction(()=>{
   if(registered.size)verifyMigration(db);
   db.exec('CREATE TABLE codex_csv_accounts(account TEXT PRIMARY KEY) WITHOUT ROWID');
   const remember=db.prepare('INSERT INTO codex_csv_accounts VALUES(?)');
@@ -124,20 +144,60 @@ export function startUsageArchive(){
   db.exec('DROP VIEW main.codex_usage_event_ids; DROP VIEW main.codex_usage_dedup_events');
   for(const table of archiveTables)db.exec('DROP TABLE main.'+table);
  }).immediate();
- if(legacy){
-  const pages=compactMain(db);
-  console.log('Verified account CSV migration',{accounts:accounts.size,tables:archiveTables.length,...pages});
-  for(const account of accounts)retireLegacyFiles(account);
- }
- if(!legacy&&registered.size!==accounts.size){
-  const remember=db.prepare('INSERT OR IGNORE INTO codex_csv_accounts VALUES(?)');
-  for(const account of accounts)remember.run(account);
- }
+ const pages=compactMain(db);
+ console.log('Verified account CSV migration',{accounts:accounts.size,tables:archiveTables.length,...pages});
+ for(const account of accounts)retireLegacyFiles(account);
  pendingSamples(db);
+ removeOldReportCache(db);
+}
+
+function removeOldReportCache(db:Database.Database){
  const oldCache=db.name+'.usage-reports';
  if(existsSync(oldCache)&&lstatSync(oldCache).isDirectory()){
   for(const file of readdirSync(oldCache))if(/^[a-f0-9]{64}\.report$/.test(file))unlinkSync(join(oldCache,file));
   if(!readdirSync(oldCache).length)rmdirSync(oldCache);
+ }
+}
+
+export async function restoreUsageArchive(signal:AbortSignal){
+ if(signal.aborted||accountIndexState==='ready')return;
+ const db=getDb();
+ const started=performance.now();
+ setAccountIndexState('loading');
+ try{
+  const registered=db.prepare('SELECT account FROM codex_csv_accounts').pluck().all() as string[];
+  const child=createCodexWorker('usage-restore-worker',{registered},768);
+  const accounts=await new Promise<string[]>((resolve,reject)=>{
+   let result:string[]|undefined;
+   let failure:Error|undefined;
+   const cancel=()=>{void child.terminate();};
+   const timer=setTimeout(()=>{
+    failure=Object.assign(Error('Account index restore timed out'),{code:'ETIMEDOUT'});
+    cancel();
+   },600_000).unref();
+   signal.addEventListener('abort',cancel,{once:true});
+   child.once('message',ids=>{result=ids;});
+   child.once('error',error=>{failure=error;});
+   child.once('exit',code=>{
+    clearTimeout(timer);
+    signal.removeEventListener('abort',cancel);
+    if(!failure&&code===0&&result)resolve(result);
+    else reject(failure??Error('Account index worker stopped'));
+   });
+  });
+  if(signal.aborted)return;
+  if(registered.length!==accounts.length){
+   const remember=db.prepare('INSERT OR IGNORE INTO codex_csv_accounts VALUES(?)');
+   db.transaction(()=>{for(const account of accounts)remember.run(account);})();
+  }
+  removeOldReportCache(db);
+  setAccountIndexState('ready');
+  initAccountUsage();
+  console.log('Account usage index ready',{accounts:accounts.length,durationMs:Math.round(performance.now()-started)});
+ }catch(error){
+  if(signal.aborted)return;
+  setAccountIndexState('failed');
+  throw error;
  }
 }
 
