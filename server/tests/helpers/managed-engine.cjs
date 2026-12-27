@@ -90,7 +90,7 @@ require('node:readline')
           : mode === 'post-reset'
             ? 'fresh answer'
             : undefined;
-    if (mode === 'meter' || ordinary) {
+    if (mode === 'meter' || ['model', 'stream', 'reject'].includes(mode) || ordinary) {
       const target = sdk
         ? JSON.parse(require('node:fs').readFileSync(process.env.DSH_HOME + '/cordis.patch.yml'))[0].config
             .providers.octo
@@ -99,12 +99,37 @@ require('node:readline')
       const model = sdk
         ? target.models[0].id
         : JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).model.slice(5);
+      if (mode === 'model') return finish(model);
       const call = () =>
         fetch(target.baseURL + '/responses', {
           method: 'POST',
           headers: { Authorization: 'Bearer ' + key },
-          body: JSON.stringify({ model, stream: true }),
-        }).then((r) => r.text());
+          body: JSON.stringify({
+            model,
+            stream: true,
+            tools: [{ type: 'function', name: 'read' }],
+            test: mode,
+          }),
+        }).then(async (r) => {
+          if (sdk || mode !== 'stream') return r.text();
+          let pending = '';
+          for await (const text of r.body.pipeThrough(new TextDecoderStream())) {
+            const frames = (pending + text).split('\n\n');
+            pending = frames.pop();
+            for (const frame of frames) {
+              if (!frame.startsWith('data: {')) continue;
+              const event = JSON.parse(frame.slice(5));
+              if (event.type === 'response.output_text.delta') output(event.delta);
+            }
+          }
+        });
+      if (mode === 'stream' || mode === 'reject')
+        return call().then(() => {
+          if (mode === 'reject')
+            return send({ id: turn, error: { code: -32000, message: 'private upstream' } });
+          if (sdk) finish('首段追加完毕');
+          else send({ id: turn, result: { stopReason: 'end_turn' } });
+        });
       if (ordinary) return model === 'fixture' ? finish(ordinary) : call().then(() => finish(ordinary));
       return call()
         .then(() => {

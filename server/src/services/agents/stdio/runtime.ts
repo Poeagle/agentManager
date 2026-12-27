@@ -39,6 +39,9 @@ export class Runtime implements Events {
   private activities: ConversationActivity[] = [];
   private messages: AgentMessage[];
   private output?: AgentMessage;
+  private previewing = false;
+  private progress?: string;
+  private providerError = '';
   private idleTimer?: NodeJS.Timeout;
   private interruptTimer?: NodeJS.Timeout;
   private prefix: string;
@@ -49,7 +52,7 @@ export class Runtime implements Events {
     private source: ModelSource,
     readonly context: AgentContext,
     readonly journal: Journal,
-    readonly model: string,
+    public model: string,
     private onIdle: () => void,
     remote?: string,
   ) {
@@ -95,6 +98,7 @@ export class Runtime implements Events {
       turn_id: this.turn ?? null,
       started_at: this.started,
       completed_at: this.ended,
+      progress_label: this.progress,
       stage: !this.turn
         ? 'idle'
         : this.output
@@ -112,6 +116,12 @@ export class Runtime implements Events {
   private scheduleIdle() {
     clearTimeout(this.idleTimer);
     if (!this.turn && !this.retired) this.idleTimer = setTimeout(this.onIdle, 300000).unref();
+  }
+  // A live turn keeps its own process and single-model gateway. Reconnect the
+  // same native session only when the next input actually needs another model.
+  selectModel(model: string) {
+    this.journal.selectModel(this.context, model);
+    this.model = model;
   }
   async start() {
     if (this.stopping) await this.stopping;
@@ -142,6 +152,30 @@ export class Runtime implements Events {
       this.context,
       this.model,
       () => this.usage,
+      () => {
+        const turn = this.turn;
+        // A delegated request can share this gateway during a tool call.
+        // Only the root driver may commit a message to this conversation.
+        if (!turn || this.activities.some((activity) => activity.status === 'running')) return;
+        this.providerError = '';
+        return {
+          progress: (label) => {
+            if (this.turn !== turn || this.progress === label) return;
+            this.progress = label;
+            this.publish(false);
+          },
+          preview: this.driver.completedMessagesOnly
+            ? (text) => {
+                if (this.turn !== turn || (this.output && !this.previewing)) return;
+                this.previewing = true;
+                this.appendText(text);
+              }
+            : undefined,
+          failed: (message) => {
+            if (this.turn === turn) this.providerError ||= message;
+          },
+        };
+      },
     ));
     try {
       const setup = { context: this.context, home, env, gateway, remote: this.remote || undefined };
@@ -174,7 +208,7 @@ export class Runtime implements Events {
         this.journal.bind({
           owner: this.context.session.created_by_user_id!,
           remote,
-          model: this.model,
+          model: gateway.model,
           environment: this.context.session.agent_environment_id!,
         });
       this.remote = remote;
@@ -209,6 +243,20 @@ export class Runtime implements Events {
   }
   text(value: string) {
     if (!this.turn || !value) return;
+    // The SDK's committed message replaces its transient preview in place.
+    if (this.previewing && this.output) {
+      this.previewing = false;
+      if (value.length > 2 * 1024 * 1024) throw Error('输出超过上限');
+      if (this.output.text !== value) {
+        this.output = { ...this.output, text: value };
+        this.publish(false);
+      }
+      return;
+    }
+    this.appendText(value);
+  }
+  private appendText(value: string) {
+    this.progress = undefined;
     const previous = this.output;
     if ((previous?.text.length ?? 0) + value.length > 2 * 1024 * 1024) throw Error('输出超过上限');
     this.output = {
@@ -234,6 +282,8 @@ export class Runtime implements Events {
   }
   activity(id: string, label: string, done = false, failed = false) {
     if (!this.turn || !id) return;
+    this.progress = undefined;
+    this.previewing = false;
     const old = this.activities.find((a) => a.id === id);
     if (!old) {
       this.usage?.tool(id);
@@ -319,8 +369,11 @@ export class Runtime implements Events {
     }
     if (this.turn) return false;
     try {
-      provider(this.source, this.context);
+      if (!provider(this.source, this.context).models.includes(this.model))
+        throw Error('模型已停用，请切换到可用模型');
+      if (this.gateway && this.gateway.model !== this.model && !this.starting) await this.disconnect();
       await this.start();
+      if (this.gateway?.model !== this.model) throw Error('模型设置已变化，请重新发送');
     } catch (e) {
       throw submissionFailure(e, false);
     }
@@ -335,6 +388,7 @@ export class Runtime implements Events {
     this.started = timestamp;
     this.ended = null;
     this.failure = '';
+    this.providerError = '';
     this.interrupted = false;
     this.activities = [];
     const prompt = this.prefix ? this.prefix + '\n\n' + text : text;
@@ -362,7 +416,10 @@ export class Runtime implements Events {
   private finish(turn: string, reason = '') {
     if (this.turn !== turn) return;
     clearTimeout(this.interruptTimer);
-    this.failure = this.interrupted ? '' : reason || this.failure;
+    this.progress = undefined;
+    const failure = reason || this.failure || (this.previewing || !this.output ? '未收到完整的模型回复' : '');
+    this.failure = this.interrupted || !failure ? '' : this.providerError || failure;
+    this.previewing = false;
     try {
       if (this.output)
         this.append({

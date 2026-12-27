@@ -61,7 +61,7 @@ export function mergeExecutionSettings(
     if (!model) throw Error('当前绑定下没有可用的目标模型，请先查询 agent 设置');
     const currentEffort = base?.effort ?? controls.effort;
     const effort = patch.reasoning_effort ?? model.efforts.find(item => item.value === currentEffort)?.value ?? model.defaultEffort;
-    if (!model.efforts.some(item => item.value === effort)) throw Error('当前模型不支持所选推理强度');
+    if (capabilities.effort && !model.efforts.some(item => item.value === effort)) throw Error('当前模型不支持所选推理强度');
     const tier = patch.service_tier ?? base?.service_tier;
     const retainedTier = tier ?? controls.service_tier;
     if (capabilities.serviceTier && retainedTier && retainedTier !== 'default' &&

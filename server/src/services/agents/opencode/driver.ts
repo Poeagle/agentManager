@@ -1,8 +1,19 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { acp } from '../stdio/acp.js';
 import type { Driver } from '../stdio/protocol.js';
 export const openCode: Driver = {
   ...acp((id) => 'octo/' + id),
   program({ env, gateway: { chat, model, url, token } }) {
+    // OpenCode also runs a background plugin install when default plugins
+    // are disabled. Scope offline mode to its private config, never the project.
+    const dir = join(env.XDG_CONFIG_HOME, 'opencode');
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    try {
+      writeFileSync(join(dir, '.npmrc'), 'offline=true\n', { flag: 'wx', mode: 0o600 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    }
     const config = {
       enabled_providers: ['octo'],
       model: 'octo/' + model,

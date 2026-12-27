@@ -8,6 +8,12 @@
 
 ## 修改已有 agent 的模型
 
+openCode 和 dsh 仅传 `model_id`，从当前 Provider 返回的目录选择。正在执行的轮次及其工具调用使用原模型，下一条输入使用新模型并保留历史。
+
+```json
+{"action":"update_controls","tab_id":"<目标 agent ID>","request_id":"<新的请求 ID>","execution":{"model_id":"<可用模型 ID>"}}
+```
+
 用 `agents.controls`（备用命令 `tab-controls`）查询目标当前绑定的模型目录和执行设置。从 `list-tabs` 确认目标，当前 agent 直接用 `capabilities` 返回的 `source_tab_id`。响应里的 `can_update` 标明是否可修改，`supported` 标明可修改的参数。比较 `execution` 与 `pending_execution` 可以区分现有设置和待应用设置。修改自己 agent 的 Fast 时使用该账号目录返回的 `service_tiers` ID。独立 Codex 账号通过已经绑定的引擎应用设置。
 
 ```sh

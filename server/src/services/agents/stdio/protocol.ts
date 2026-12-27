@@ -23,6 +23,8 @@ export type Setup = {
   remote?: string;
 };
 export interface Driver {
+  /** The driver sends complete public messages only, with no native deltas. */
+  completedMessagesOnly?: boolean;
   program(setup: Setup): Program;
   start(rpc: Rpc, setup: Setup): Promise<string>;
   receive(

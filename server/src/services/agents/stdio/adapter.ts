@@ -28,6 +28,7 @@ export function stdioAdapter(
       'input',
       'stream',
       'controls',
+      'model',
       'questions',
       'newConversation',
       'launch',
@@ -235,6 +236,34 @@ export function stdioAdapter(
       subscribe: (c, changed) => subscribe(changes, c, changed),
     },
     controls: {
+      validate: async (c, raw) => {
+        const value = raw as Partial<ModelPreference> | null;
+        const selected = provider(source, c);
+        if (
+          !value ||
+          typeof value.model !== 'string' ||
+          !selected.models.includes(value.model) ||
+          value.effort !== '' ||
+          value.service_tier !== undefined ||
+          (value.provider !== undefined && value.provider !== selected.name)
+        )
+          throw Error('请从当前 Provider 选择模型，不支持调整推理强度或服务档位');
+        return { model: value.model, effort: '' };
+      },
+      apply: async (c, value) => {
+        if (!c.nativeId || !provider(source, c).models.includes(value.model)) throw Error('模型不可用');
+        const runtime = get(c);
+        if (runtime) runtime.selectModel(value.model);
+        else {
+          const journal = new Journal(homeFor(id, c.nativeId));
+          try {
+            journal.selectModel(c, value.model);
+          } finally {
+            journal.close();
+          }
+        }
+        return value;
+      },
       confirmed: (_context, value, data) =>
         data.loaded &&
         value.model === data.model &&
@@ -261,7 +290,13 @@ export function stdioAdapter(
           usage: null,
           limits: [],
           usage_observed_at: null,
-          models: [],
+          models: selected.models.map((model) => ({
+            model,
+            name: model,
+            description: '从下一轮消息开始使用',
+            efforts: [],
+            defaultEffort: '',
+          })),
           loaded: !!model,
           warning: null,
           native_id: c.nativeId!,

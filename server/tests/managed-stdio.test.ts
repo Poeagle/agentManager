@@ -1,10 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { join } from 'node:path';
+import Database from 'better-sqlite3';
 import { readFileSync, existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { agentContext, getAgent } from '../src/services/agents/index.js';
 import { loadRecentPromptContext } from '../src/services/prompt-context.js';
+import { agentDocsLaunch } from '../src/services/agent-docs.js';
+import { agentDocsRoutes } from '../src/routes/agent-docs.js';
+import { providerStream } from '../src/services/agents/stdio/stream.js';
 import { agentRoutes } from '../src/routes/agent.js';
 import { projectRoutes } from '../src/routes/projects.js';
 import { sessionRoutes } from '../src/routes/sessions.js';
@@ -86,6 +90,7 @@ describe.each(['opencode', 'deepseek'])('%s managed sessions', (agent) => {
     await app.register(projectRoutes, { prefix: '/api' });
     await app.register(sessionRoutes, { prefix: '/api' });
     await app.register(agentRoutes, { prefix: '/api' });
+    await app.register(agentDocsRoutes, { prefix: '/api' });
     write = {
       cookie:
         'agentmanager_session=' +
@@ -338,20 +343,30 @@ describe.each(['opencode', 'deepseek'])('%s managed sessions', (agent) => {
     const { session } = (await create(binding)).json();
     const c = agentContext({ ...session, project_path: db.dir });
     await engine.lifecycle.release(c);
-    const log = new Journal(homeFor(agent, c.nativeId!));
+    // Seed the legacy schema in one transaction. The test covers migration
+    // and ordering, without requiring 144 synchronous disk commits.
+    const legacy = new Database(join(homeFor(agent, c.nativeId!), 'public.sqlite'), { fileMustExist: true });
     try {
-      for (let i = 0; i < 72; i++) {
-        log.save({ id: 'user-line-' + i, role: 'user', text: 'same', timestamp: null });
-        log.save({
-          id: randomUUID(),
-          role: 'assistant',
-          phase: 'final',
-          text: 'answer ' + i,
-          timestamp: null,
-        });
-      }
+      const insert = legacy.prepare('INSERT INTO messages(id,body) VALUES(?,?)');
+      legacy.transaction(() => {
+        for (let i = 0; i < 72; i++) {
+          const userId = 'user-line-' + i;
+          const replyId = randomUUID();
+          insert.run(userId, JSON.stringify({ id: userId, role: 'user', text: 'same', timestamp: null }));
+          insert.run(
+            replyId,
+            JSON.stringify({
+              id: replyId,
+              role: 'assistant',
+              phase: 'final',
+              text: 'answer ' + i,
+              timestamp: null,
+            }),
+          );
+        }
+      })();
     } finally {
-      log.close();
+      legacy.close();
     }
     const read = async (before?: string) => (await engine.history.read(c, { limit: 60, before }))!;
     const end = await read(),
@@ -365,6 +380,96 @@ describe.each(['opencode', 'deepseek'])('%s managed sessions', (agent) => {
       end.messages,
     );
   });
+  it('exposes model-only controls to the authorized agent and rejects unsupported settings', async () => {
+    const { session } = (await create(binding)).json();
+    const token = agentDocsLaunch(manager.getSession(session.id)!)!.environment
+      .AGENT_MANAGER_COLLABORATION_SESSION;
+    const headers = { authorization: 'Bearer ' + token };
+    const url = '/api/agent-docs/tabs/' + session.id + '/controls';
+    expect((await app.inject({ url, headers })).json()).toMatchObject({
+      can_update: true,
+      supported: { model: true, reasoning_effort: false, service_tier: false },
+      models: [
+        { model_id: 'model1', reasoning_efforts: [] },
+        { model_id: 'model2', reasoning_efforts: [] },
+      ],
+    });
+    const update = async (execution: object) =>
+      (
+        await app.inject({
+          url,
+          headers,
+          method: 'POST',
+          payload: { request_id: randomUUID(), execution },
+        })
+      ).json().result;
+    expect(await update({ reasoning_effort: 'high' })).toMatchObject({ status: 'unsupported' });
+    expect(await update({ model_id: 'missing' })).toMatchObject({ status: 'rejected' });
+    expect(await update({ model_id: 'model1' })).toMatchObject({
+      status: 'applied',
+      execution: { model_id: 'model1' },
+    });
+    expect((await app.inject({ url, headers })).json().execution.model_id).toBe('model1');
+  });
+  it('changes only the next turn on this binding and restores the selected model', async () => {
+    const { session } = (await create(binding)).json();
+    const c = agentContext({ ...session, project_path: db.dir });
+    if (agent === 'opencode') {
+      expect(readFileSync(join(homeFor(agent, c.nativeId!), '.config/opencode/.npmrc'), 'utf8')).toContain(
+        'offline=true',
+      );
+      expect(existsSync(join(db.dir, '.npmrc'))).toBe(false);
+    }
+    const url = '/api/sessions/' + session.id + '/controls';
+    const read = async () => (await app.inject({ url, headers: { cookie } })).json();
+    const set = (payload: object, auth = cookie) =>
+      app.inject({ url, method: 'PUT', headers: { cookie: auth }, payload });
+    expect(await read()).toMatchObject({
+      can_edit: true,
+      model: 'model2',
+      models: [{ model: 'model1' }, { model: 'model2' }],
+    });
+    const change = { model: 'model1', effort: '' };
+    const outsider = createUser({ username: 'other', password: 'password2' }).id;
+    expect([403, 404]).toContain(
+      (await set(change, 'agentmanager_session=' + createSession(outsider))).statusCode,
+    );
+    for (const invalid of [
+      { model: 'missing' },
+      { effort: 'high' },
+      { provider: 'other' },
+      { service_tier: 'fast' },
+    ])
+      expect((await set({ ...change, ...invalid })).statusCode).toBeGreaterThanOrEqual(400);
+    await engine.input.submit(c, 'wait');
+    expect((await set(change)).json()).toMatchObject({ ok: true, model: 'model1', pending: null });
+    expect((await engine.runtime.read(c)).state).toBe('running');
+    await engine.lifecycle.stopTurn(c);
+    await vi.waitFor(async () => expect((await engine.runtime.read(c)).state).toBe('interrupted'));
+    await engine.input.submit(c, 'model');
+    await vi.waitFor(async () =>
+      expect((await engine.history.read(c, {}))!.messages.at(-1)?.text).toBe('model1'),
+    );
+    await engine.lifecycle.release(c);
+    expect(await read()).toMatchObject({ model: 'model1', pending: null });
+    const patch = {
+      expected_native_id: c.nativeId,
+      expected_environment_id: binding,
+      execution: { model_id: 'model2' },
+    };
+    expect((await set({ ...patch, expected_native_id: 'stale' })).statusCode).toBe(409);
+    expect((await set(patch)).json()).toMatchObject({ ok: true, model: 'model2' });
+    await engine.input.submit(c, 'model');
+    await vi.waitFor(async () =>
+      expect((await engine.history.read(c, {}))!.messages.at(-1)?.text).toBe('model2'),
+    );
+    expect((await engine.history.read(c, {}))!.messages.slice(-4).map((m) => m.text)).toEqual([
+      'model',
+      'model1',
+      'model',
+      'model2',
+    ]);
+  }, 15000);
   it('creates via HTTP, streams, paginates and restores without sending on reattach', async () => {
     const response = await create(binding);
     expect(response.statusCode, response.body.slice(0, 240)).toBeLessThan(300);
@@ -569,5 +674,43 @@ describe('managed model receipts', () => {
       tokens: { total_tokens: 3, cached_input_tokens: null, reasoning_output_tokens: null },
       cost: null,
     });
+  });
+});
+
+describe('managed provider events', () => {
+  it('preserves split Unicode and only previews public text across both protocols', async () => {
+    const preview = vi.fn(),
+      progress = vi.fn(),
+      failed = vi.fn();
+    const tap = providerStream({ preview, progress, failed });
+    const frames = [
+      'event: ping',
+      ': PING',
+      'event: keepalive\ndata: ping',
+      'data: {"type":"response.created"}',
+      'data: {"type":"response.output_item.added","item":{"type":"reasoning"}}',
+      'data: {"type":"response.reasoning_summary_text.delta","delta":"hidden"}',
+      'data: {"type":"response.function_call_arguments.delta","delta":"private"}',
+      'data: {"type":"response.output_text.delta","delta":"正文😀"}',
+      'data: {"choices":[{"delta":{"reasoning_content":"hidden","content":"追加"}}]}',
+      'data: [DONE]  ',
+    ];
+    for (const byte of Buffer.from(frames.join('\r\n\r\n'))) tap.write(Buffer.from([byte]));
+    tap.end();
+    let forwarded = '';
+    for await (const bytes of tap) forwarded += bytes;
+    expect(forwarded).not.toContain('event: ping');
+    expect(forwarded).toContain('private');
+    expect(forwarded).toContain('data: [DONE]\n\n');
+    expect(preview.mock.calls).toEqual([['正文😀'], ['追加']]);
+    expect(progress.mock.calls).toEqual([['模型已响应，等待正文'], ['模型正在推理'], ['正在生成工具调用']]);
+    expect(failed).not.toHaveBeenCalled();
+  });
+  it('fails on damaged model data without exposing the payload', async () => {
+    const failed = vi.fn();
+    const tap = providerStream({ progress: vi.fn(), failed });
+    tap.end('data: {"private":\n\n');
+    await expect(tap.toArray()).rejects.toThrow('Invalid provider event');
+    expect(failed).toHaveBeenCalledWith('Provider 的流式响应格式无效，请检查接口协议');
   });
 });

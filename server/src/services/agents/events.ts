@@ -30,6 +30,8 @@ type AgentStreamEvent = {
     completed_at: string | null;
     /** Current native retry notice. Null confirms the wait ended. */
     native_retry?: {message_id: string; started_at: string} | null;
+    /** Transient public progress before the next text or native tool event. */
+    progress_label?: string;
     stage: 'waiting' | 'tools' | 'answering' | 'finishing' | 'idle';
 } | {
     type: 'unavailable';

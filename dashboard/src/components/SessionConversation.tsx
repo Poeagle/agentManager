@@ -142,6 +142,7 @@ import { estimatedServerNow, formatDisplayTimestamp, useServerClockSample } from
 import "./SessionConversation.css";
 
 interface LiveProgress {
+  progress_label?: string;
   turn_id: string | null;
   started_at: string | null;
   completed_at?: string | null;
@@ -1071,6 +1072,7 @@ export function SessionConversation({
           activities: Array.isArray(frame.activities) ? frame.activities : [],
           native_retry: frame.native_retry,
           stage: frame.stage,
+          progress_label: frame.progress_label,
         });
       if (!frame.busy && frame.stage && !["waiting", "tools", "answering", "finishing"].includes(frame.stage))
         completedTurn.current = frame.turn_id || null;
@@ -2922,7 +2924,7 @@ export function SessionConversation({
               ? "Sending follow-up…"
               : liveProgress.stage === "tools"
                 ? `${agentName} is working`
-                : `Waiting for ${agentName}`}
+                : liveProgress.progress_label || `Waiting for ${agentName}`}
           </span>
           {!notificationView&&elapsed!==null&&<time className="session-chat-elapsed" style={{color:timeColor(elapsed)}}>{elapsed}s</time>}
           </div>

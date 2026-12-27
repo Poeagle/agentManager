@@ -23,7 +23,7 @@ description: Use Agents tools for agents, Codex accounts, history and platform A
 | 派工、追问或验收 | [派工与验收](references/collaboration.md#派工与验收)用 `agents.send` 或 `agents.create`。[轮后投递](references/messages.md#投递机制) | 在 `agents.inbox` 定位回传，`agents.read_message` 核实结果和交付物 |
 | 多项任务集中验收 | [开批、派工、封批](references/batches.md) | `agents.read_batch` 逐项查结果和未完成项 |
 | 创建、停止或关闭 agent | [生命周期](references/lifecycle.md) | 分别确认首条任务、轮次停止或历史保留状态 |
-| 切换 Codex 账号或调整模型 | `agents.switch_environment` 或 `agents.update_controls`。[配置与换号](references/allocation.md) | 读回绑定和生效设置，换号核对历史连续性 |
+| 切换 Codex 账号或调整模型（含 openCode、dsh） | `agents.switch_environment` 或 `agents.update_controls`。[配置与换号](references/allocation.md) | 读回绑定和生效设置，换号核对历史连续性 |
 | 跨项目移动 agent | 查 `session.move_project`，核对目标项目和当前原生标识。[移动与验收](references/engine.md#移动到项目) | 核对原 agent、目标项目、新原生标识与历史 |
 | 切换 Engine | 查 `session.switch_engine`，按用户选择[迁移历史](references/engine.md) | 核对目标引擎、模型和对话 |
 | 设置渠道通知、QQ 私聊、企微中途回复与通知续接 | [通知设置](references/notices.md) · [渠道发信与回执](references/channels.md) | superAgent 用 `agents.channel_update` 回复当前消息。项目 agent 无法主动直发 QQ，核对投递回执 |

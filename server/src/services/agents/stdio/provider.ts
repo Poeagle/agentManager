@@ -1,3 +1,4 @@
+import { providerStream, type ProviderEvents } from './stream.js';
 import type { TurnUsage } from './usage.js';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -32,6 +33,7 @@ export async function openGateway(
   context: AgentContext,
   model: string,
   usage?: () => TurnUsage | undefined,
+  observe?: () => ProviderEvents | undefined,
 ) {
   const binding = provider(source, context).id;
   const { chat } = source.route(binding);
@@ -39,6 +41,7 @@ export async function openGateway(
   const token = randomBytes(32).toString('hex');
   const server = createServer({ requestTimeout: 30000, headersTimeout: 10000 }, async (req, res) => {
     const accounting = usage?.();
+    let events: ProviderEvents | undefined;
     const controller = new AbortController();
     res.once('close', () => controller.abort());
     try {
@@ -68,6 +71,9 @@ export async function openGateway(
         res.writeHead(403).end();
         return;
       }
+      // Title and other auxiliary requests must never enter the public reply.
+      if (Array.isArray(payload.tools) && payload.tools.length && accounting && usage?.() === accounting)
+        events = observe?.();
       const route = source.route(binding);
       if (chat !== route.chat || !provider(source, context).models.includes(model)) throw Error();
       const url = new URL(route.baseUrl);
@@ -80,12 +86,18 @@ export async function openGateway(
       const key = route.key;
       const result = await fetch(url, {
         method: 'POST',
-        headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' },
+        headers: {
+          authorization: 'Bearer ' + key,
+          'content-type': 'application/json',
+          accept: payload.stream ? 'text/event-stream' : 'application/json',
+          'accept-encoding': 'identity',
+        },
         redirect: 'error',
         body,
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(600000)]),
       });
       if (!result.ok || !result.body) {
+        events?.failed('Provider 请求失败（HTTP ' + result.status + '）');
         await result.body?.cancel();
         res
           .writeHead(result.status, { 'content-type': 'application/json' })
@@ -98,9 +110,22 @@ export async function openGateway(
       const upstream = Readable.fromWeb(result.body as any);
       const stream =
         result.headers.get('content-type')?.includes('text/event-stream') ?? payload.stream === true;
-      if (accounting) await pipeline(upstream, accounting.request(route.baseUrl, model, stream), res);
+      if (stream && accounting)
+        await pipeline(
+          upstream,
+          providerStream(events),
+          accounting.request(route.baseUrl, model, stream),
+          res,
+        );
+      else if (accounting) await pipeline(upstream, accounting.request(route.baseUrl, model, false), res);
       else await pipeline(upstream, res);
-    } catch {
+    } catch (error) {
+      if (!controller.signal.aborted)
+        events?.failed(
+          error instanceof Error && error.name === 'TimeoutError'
+            ? 'Provider 请求超时'
+            : 'Provider 连接中断，请检查本轮执行结果',
+        );
       if (!res.headersSent) res.writeHead(502);
       res.end();
     }

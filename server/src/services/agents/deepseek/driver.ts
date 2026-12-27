@@ -8,6 +8,7 @@ import type { Json } from '../stdio/rpc.js';
 
 // The SDK stdio profile uses the public dsh-sdk-protocol wire contract.
 export const deepSeek: Driver = {
+  completedMessagesOnly: true,
   program({ env, home, context, gateway: { model, chat, url, token } }) {
     const mcp = agentDocsMcpConnection(context.platformToolEnvironment);
     const servers = mcp
@@ -73,12 +74,21 @@ export const deepSeek: Driver = {
     if (method === 'session.event') {
       const { type, data } = p.event;
       if (type === 'assistant/message') {
-        for (const block of data.message.content ?? []) if (block.type === 'text') events.text(block.text);
+        events.text(
+          (data.message.content ?? [])
+            .filter((b: Json) => b.type === 'text')
+            .map((b: Json) => b.text)
+            .join(''),
+        );
       } else if (type === 'tool/call') events.activity(data.callId, data.name);
       else if (type === 'tool/result')
         events.activity(data.message.toolCallId, data.message.toolName, true, !!data.message.isError);
       else if (type === 'turn/end' && data.reason?.kind === 'error')
-        events.error('DeepSeek Harness 执行失败，请检查 Provider、模型和工具配置');
+        events.error(
+          data.reason.error?.message?.includes('malformed server-sent event JSON')
+            ? 'Provider 返回了无法解析的流式响应'
+            : 'dsh 未完成本轮请求，请检查模型和工具配置',
+        );
       return true;
     }
     if (method === 'user-question.cancelled') {

@@ -36,6 +36,12 @@ export class Journal {
     this.upgradeMessageIds();
     return b;
   }
+  selectModel(c: AgentContext, model: string) {
+    const result = this.db
+      .prepare('UPDATE binding SET model=? WHERE owner=? AND environment=?')
+      .run(model, c.session.created_by_user_id, c.session.agent_environment_id);
+    if (result.changes !== 1) throw Error('无法确认原生会话归属');
+  }
   // Older journals used user-<client_id> and UUIDs. Re-key the index only
   // after checking ownership. Keep the original body and acceptance receipt.
   private upgradeMessageIds() {

@@ -494,10 +494,28 @@ test('creates and edits independent API Providers and selects them in managed pr
 });
 
 for(const cli of ['opencode','deepseek'])test(cli+' reconciles live sends, tool receipts, history and reload',async({page},info)=>{
+  test.setTimeout(90_000);
   await prepareProjects(page);
-  const server=createServer((req,res)=>{
-    req.resume();
+  let advance: (() => void) | undefined;
+  const requested:string[]=[];
+  const server=createServer(async(req,res)=>{
+    let body='';
+    for await(const chunk of req)body+=chunk;
+    const input=JSON.parse(body);
+    requested.push(input.model);
+    if(input.test==='reject'){ res.writeHead(429).end('private upstream'); return; }
     res.writeHead(200,{'Content-Type':'text/event-stream'});
+    if(input.test==='stream'){
+      const delta=(text:string)=>res.write('data: '+JSON.stringify({type:'response.output_text.delta',delta:text})+'\n\n');
+      const pause=()=>new Promise<void>(resolve=>{advance=resolve;res.once('close',resolve);});
+      res.write('event: ping\n\n: PING\n\ndata: {"type":"response.created"}\n\n');
+      await pause();
+      delta('首段');
+      await pause();
+      delta('追加');
+      await pause();
+      delta('完毕');
+    }
     const data=JSON.stringify({type:'response.completed',response:{usage:{input_tokens:100,output_tokens:20,total_tokens:120,input_tokens_details:{cached_tokens:60},output_tokens_details:{reasoning_tokens:4}}}});
     res.write('data: '+data.slice(0,25));
     res.end(data.slice(25)+'\n\ndata: [DONE]\n\n');
@@ -544,13 +562,35 @@ for(const cli of ['opencode','deepseek'])test(cli+' reconciles live sends, tool 
     await expect(chat.locator('article[data-phase="final"] .session-chat-message-statistics').filter({hasText:/1 round.*0 calls/})).toHaveCount(2);
     await page.screenshot({path:info.outputPath(cli+'-ordinary.png')});
     await assertSettled();
+    const models=chat.getByLabel('选择模型',{exact:true});
+    await expect(models).toBeEnabled();
+    await models.selectOption('model1');
+    await expect(models).toHaveValue('model1');
+    await send('stream');
+    await expect(chat.getByText('模型已响应，等待正文',{exact:true})).toBeVisible();
+    expect(requested.at(-1)).toBe('model1');
+    advance!();
+    await expect(chat.getByText('首段',{exact:true})).toBeVisible();
+    advance!();
+    await expect(chat.getByText('首段追加',{exact:true})).toBeVisible();
+    await page.reload();
+    await expect(chat.getByText('首段追加',{exact:true})).toBeVisible();
+    await expect(models).toHaveValue('model1');
+    await models.selectOption('gpt-6.2-sol');
+    await expect(models).toHaveValue('gpt-6.2-sol');
+    advance!();
+    await expect(chat.getByText('首段追加完毕',{exact:true})).toBeVisible();
+    await send('reject');
+    await expect(chat.getByText(/HTTP 429/).first()).toBeVisible();
+    await expect(chat.getByText('private upstream')).toHaveCount(0);
+    expect(requested.at(-1)).toBe('gpt-6.2-sol');
     await send('approve');
     await expect(chat.getByText('approved',{exact:true})).toBeVisible();
     await send('meter');
     const stats=chat.locator('article[data-phase="final"] .session-chat-message-statistics').filter({hasText:/2 rounds.*1 call/});
     await expect(stats.first()).toHaveAttribute('title',/Total 240.*Cache 120.*Output 40[\s\S]*Estimated USD: (?!unknown)/);
     await page.reload();
-    await expect.poll(rows).toEqual([...first,'approve','approved','meter','measured']);
+    await expect.poll(rows).toEqual([...first,'stream','首段追加完毕','reject','approve','approved','meter','measured']);
     await expect(stats.first()).toHaveAttribute('title',/Total 240[\s\S]*Estimated USD: (?!unknown)/);
     await assertSettled();
     await page.screenshot({path:info.outputPath(cli+'-receipts.png')});
@@ -615,7 +655,7 @@ test.describe('managed mobile conversation',()=>{
     await prepareProjects(page);
     const id='mobile'+cli+info.retry;
     const created=await page.request.post('/api/agent-management/'+cli+'/providers',{data:{
-      id,name:id,kind:'api',apiKey:'fixture-only',fields:{baseUrl:'http://127.0.0.1:1/v1',models:['fixture'],protocol:'responses'}
+      id,name:id,kind:'api',apiKey:'fixture-only',fields:{baseUrl:'http://127.0.0.1:1/v1',models:['fixture','other'],defaultModel:'other',protocol:'responses'}
     }});
     expect(created.ok()).toBeTruthy();
     await page.goto('/');
@@ -625,6 +665,10 @@ test.describe('managed mobile conversation',()=>{
     await dialog.getByLabel('账号',{exact:true}).selectOption({label:id});
     await dialog.getByRole('button',{name:'新建 agent',exact:true}).tap();
     const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});
+    const models=chat.getByLabel('选择模型',{exact:true});
+    await expect(models).toBeEnabled();
+    await models.selectOption('fixture');
+    await expect(models).toHaveValue('fixture');
     for(const [text,reply] of [['1','first reply'],['在不在啊','second reply']]){
       await chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'}).fill(text);
       await chat.getByRole('button',{name:'发送消息',exact:true}).tap();
