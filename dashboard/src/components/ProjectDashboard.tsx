@@ -1,7 +1,8 @@
+import { createLimitedRead } from '../lib/limited-read';
 import {formatDisplayTimestamp, estimatedServerNow} from '../lib/display-clock';
 import { useWorkspaceSessionList } from '../lib/workspace-session-list';
 import { TableActionButton, TableActions } from './table/TableActions';
-import { Fragment, useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { Fragment, memo, useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type Project } from '../lib/api';
@@ -730,7 +731,14 @@ function ProjectForm({
   );
 }
 
-function GitInfoBadge({ projectPath }: { projectPath: string }) {
+// Directory rows and filters share the same status. Leave bandwidth for
+// foreground requests and skip queued work as soon as its observer leaves.
+const readGit = createLimitedRead(4);
+
+const GitInfoBadge = memo(function GitInfoBadge({ projectPath, gitStatus }: {
+  projectPath: string;
+  gitStatus: Awaited<ReturnType<typeof api.git.status>> | null | undefined;
+}) {
   const queryClient = useQueryClient();
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [switchTarget, setSwitchTarget] = useState<{ name: string; isRemote: boolean } | null>(null);
@@ -764,13 +772,6 @@ function GitInfoBadge({ projectPath }: { projectPath: string }) {
       window.removeEventListener('scroll', updatePos, true);
     };
   }, [dropdownOpen, updatePos]);
-
-  const { data: gitStatus } = useQuery({
-    queryKey: ['git-status', projectPath],
-    queryFn: () => api.git.status(projectPath).catch(() => null),
-    staleTime: 30_000,
-    retry: false,
-  });
 
   const { data: branchData } = useQuery({
     queryKey: ['git-branches', projectPath],
@@ -961,7 +962,7 @@ function GitInfoBadge({ projectPath }: { projectPath: string }) {
       )}
     </>
   );
-}
+});
 
 function CreateRepoModal({ projectPath, onClose, onCreated }: {
   projectPath: string;
@@ -1199,10 +1200,11 @@ export function ProjectDashboard({ ownerId, onOpenProject, onOpenSession, onOpen
     return map;
   }, [sessionsData]);
 
-  const gitQueries = useQueries({ queries: allProjects.map((project) => ({
-    queryKey: ['git-status', project.path], queryFn: () => api.git.status(project.path).catch(() => null),
+  const statusQueries = useMemo(() => allProjects.map((project) => ({
+    queryKey: ['git-status', project.path], queryFn: ({signal}:{signal:AbortSignal}) => readGit(signal, () => api.git.status(project.path, signal).catch(() => null)),
     enabled: projectOpenModes(project).length > 0, staleTime: 30_000, retry: false,
-  })) });
+  })), [allProjects]);
+  const gitQueries = useQueries({queries:statusQueries});
   const gitById = new Map(allProjects.map((project, index) => [project.id, gitQueries[index]?.data]));
   const projectTable = useTableModel(projects, [
     { key: 'name', title: '项目', value: (project) => project.name },
@@ -1331,7 +1333,7 @@ export function ProjectDashboard({ ownerId, onOpenProject, onOpenSession, onOpen
                     <td><div className="line-clamp-2 break-words" style={{color:'var(--text-secondary)'}} title={project.description || undefined}>{project.description || '—'}</div></td>
                     <td><div className="truncate" title={project.owner ? `${project.owner.display_name || project.owner.username} @${project.owner.username}` : undefined}>{project.owner ? <><span>{project.owner.display_name || project.owner.username}</span>{project.owner.display_name && project.owner.display_name !== project.owner.username && <span className="ml-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>@{project.owner.username}</span>}</> : '未分配'}</div></td>
                     <td><div className="truncate" title={project.path}>{project.path}</div></td>
-                    <td>{projectOpenModes(project).length ? <GitInfoBadge projectPath={project.path} /> : '未授权'}</td>
+                    <td>{projectOpenModes(project).length ? <GitInfoBadge projectPath={project.path} gitStatus={gitById.get(project.id)} /> : '未授权'}</td>
                     <td>{activeSessionsByProject[project.id] ?? 0}</td>
                     <td><TableActions>
                       <TableActionButton  aria-label={`打开项目 ${project.name}`} disabled={projectOpenModes(project, harnessUrl).length === 0} onClick={() => { setOpenProject(project); }}>打开</TableActionButton>

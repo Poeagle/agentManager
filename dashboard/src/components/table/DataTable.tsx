@@ -51,7 +51,15 @@ export function DataTable<T>({ label, model, children, minWidth = 640, fitWidth 
   selectionHeader, actionsWidth, className = '', loading = false, error, empty = false, emptyMessage = '暂无数据', onRetry, pagination, resetPageKey }: DataTableProps<T>) {
   const columnCount = model.columns.length + Number(expandable) + Number(actions) + Number(selectionHeader!==undefined);
   const textWidth=(value:string)=>{let width=0;for(const c of value){width+=c.charCodeAt(0)>255?12:7;if(width>=300)break;}return width;};
-  const widths=fitWidth?[]:model.columns.map(column=>model.rows.reduce((width,row)=>Math.min(320,Math.max(width,textWidth(String(column.format?.(column.value(row))??column.value(row)??''))+20)),Math.max(/授权|级别/.test(column.title)?160:96,textWidth(column.title)+48)));
+  const widths = fitWidth ? [] : model.columns.map(column => {
+    let width = Math.max(/授权|级别/.test(column.title) ? 160 : 96, textWidth(column.title)+48);
+    for (const row of model.rows) {
+      if (width >= 320) return 320;
+      const value = column.value(row);
+      width = Math.max(width, textWidth(String(column.format?.(value) ?? value ?? ''))+20);
+    }
+    return model.rows.length ? Math.min(width, 320) : width;
+  });
   const actionWidth=actionsWidth??(className.includes('user-management-table')?264:140);
   const natural=widths.reduce((n,w)=>n+w,0)+(expandable?28:0)+(selectionHeader!==undefined?32:0)+(actions?actionWidth:0);
   return <TableFrame label={label} className={className} loading={loading} fitWidth={fitWidth} pagination={error || empty ? false : pagination}

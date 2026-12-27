@@ -1,29 +1,6 @@
-import { useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { api, type ScheduledTask } from '../lib/api';
 import { executionLabels, formatScheduledDate, programLabels, outcomeText } from '../lib/scheduled-tasks';
-
-export function useRunSchedule(setFormError: (message: string) => void) {
-  const queryClient = useQueryClient();
-  const [submitting, setSubmitting] = useState<ReadonlySet<string>>(new Set());
-  const [manualRuns, setManualRuns] = useState<Record<string, string>>({});
-  const runNow = async (task: ScheduledTask) => {
-    setSubmitting((previous) => new Set(previous).add(task.id));
-    setFormError('');
-    try {
-      const { run } = await api.scheduledTasks.run(task.id, true);
-      setManualRuns((previous) => ({ ...previous, [task.id]: run.id }));
-      void queryClient.invalidateQueries({ queryKey: ['scheduled-task-runs', task.id] });
-    } catch (error) {
-      setFormError(error instanceof Error ? error.message : '执行失败');
-    } finally {
-      setSubmitting((previous) => new Set([...previous].filter((id) => id !== task.id)));
-      void queryClient.invalidateQueries({ queryKey: ['scheduled-tasks'] });
-    }
-  };
-
-  return { runNow, submitting, runs: manualRuns };
-}
 
 export function LastRun({ task, runId }: { task: ScheduledTask; runId?: string }) {
   if (runId) return <ScheduledRunReceipt taskId={task.id} runId={runId} program={!!task.program} />;

@@ -1,5 +1,5 @@
 import {prepareWhenIdle} from '../lib/idle-preparation';
-import {knowledgeQueries as projectKnowledgeQueries,preparationLimit,skillQueries} from '../lib/workspace-queries';
+import {knowledgeQueries as projectKnowledgeQueries,prepareProjectBatches,skillQueries} from '../lib/workspace-queries';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useQueries, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -69,13 +69,16 @@ export function ProjectSkillsPanel({ projects, currentUserId }: { projects: read
   const library = useQuery(queries.library);
   const groupsQueries = useQueries({queries: queries.groups});
   const knowledgeQueries = useQueries({queries: queries.knowledge});
-  const prepareMemory = useCallback(() => {
-    for (const query of projectKnowledgeQueries(projects.slice(0, preparationLimit), 'project', 'memory', '', currentUserId))
-      void qc.prefetchQuery(query);
-  }, [qc, projects, currentUserId]);
+  const prepareMemory = useCallback((batch: readonly Project[]) => Promise.all(
+    projectKnowledgeQueries(batch, 'project', 'memory', '', currentUserId).map(query => qc.prefetchQuery(query))
+  ), [qc, currentUserId]);
+  const onMemoryIntent = () => { void prepareMemory(projects.slice(0, 8)); };
   useEffect(() => {
-    if (view === 'library') return prepareWhenIdle(prepareMemory, 0);
-  }, [view, prepareMemory]);
+    if (view !== 'library') return;
+    return prepareWhenIdle(cancelled => {
+      void prepareProjectBatches(projects, cancelled, prepareMemory);
+    }, 0);
+  }, [view, projects, prepareMemory]);
   const projectGroups = projects.map((project, index) => ({ project, groups: groupsQueries[index].data?.groups ?? [] }));
   const writableProjects = projectGroups.filter(({ project, groups }) => project.tool_access?.access_level !== 'read'
     && project.tool_access !== null && groups.some(group => !group.readOnly));
@@ -185,7 +188,7 @@ export function ProjectSkillsPanel({ projects, currentUserId }: { projects: read
         <button type="button" className={toolbarButton} aria-pressed={view === 'library'} onClick={() => setView('library')}>
           <List size={14} aria-hidden="true" />技能库
         </button>
-        <button type="button" className={toolbarButton} onPointerEnter={prepareMemory} onFocus={prepareMemory} onClick={() => setView('knowledge')}>
+        <button type="button" className={toolbarButton} onPointerEnter={onMemoryIntent} onFocus={onMemoryIntent} onClick={() => setView('knowledge')}>
           <BookOpen size={14} aria-hidden="true" />共享知识
         </button>
         <button type="button" className={toolbarButton} aria-label="浏览 Skill 市场" aria-pressed={view === 'market'} disabled={!marketProjectId} onClick={() => setView('market')}>

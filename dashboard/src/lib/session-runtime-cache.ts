@@ -14,7 +14,12 @@ export function mergeSessionSnapshots(previous: Session | undefined, incoming: S
   if (!previous || previous === incoming) return incoming;
   const olderRow = Date.parse(previous.updated_at ?? '') > Date.parse(incoming.updated_at ?? '');
   const [older, current] = olderRow ? [incoming, previous] : [previous, incoming];
-  if (older.status !== current.status || older.started_at !== current.started_at ||
+  // A first attach can fill started_at after a live question arrived but
+  // before its history was available. A real restart still resets runtime.
+  const firstAttach = older.started_at == null && !!current.started_at && current.status === 'running' &&
+    !current.agent_runtime && !!older.agent_runtime?.pending_questions?.length &&
+    !!older.agent_runtime.session_id && older.agent_runtime.session_id === agentNativeId(current);
+  if (older.status !== current.status || (older.started_at !== current.started_at && !firstAttach) ||
       older.agent_environment_id !== current.agent_environment_id ||
       sessionAgent(older).id !== sessionAgent(current).id || agentNativeId(older) !== agentNativeId(current) ||
       observationTime(older.agent_runtime) <= observationTime(current.agent_runtime)) return current;

@@ -59,6 +59,7 @@ describe('immediate session input',()=>{
     const native='019ff001-8888-7888-8888-888888888888';
     getDb().prepare("UPDATE sessions SET mode='session',agent_session_host='managed',codex_session_id=? WHERE id='own'").run(native);
     vi.spyOn(conversation,'observeCodexConversation').mockImplementation(()=>Object.assign(vi.fn(),{respond:vi.fn()}));
+    const probe=vi.spyOn(getAgent('codex').lifecycle,'probeFresh').mockImplementation(()=>{});
     const warm=vi.spyOn(getAgent('codex').lifecycle,'warmFresh').mockResolvedValue(undefined);
     const open=()=>app.injectWS('/api/sessions/own/conversation/stream?protocol=2',{headers:{cookie}});
     const socket=await open();
@@ -67,6 +68,7 @@ describe('immediate session input',()=>{
       socket.send(hint(native));
       await new Promise(resolve=>setImmediate(resolve));
       expect(warm).not.toHaveBeenCalled();
+      expect(probe).not.toHaveBeenCalled();
       getDb().prepare("UPDATE users SET role='admin' WHERE username='owner'").run();
       const admin=await open();
       try{
@@ -76,6 +78,8 @@ describe('immediate session input',()=>{
         admin.send(hint(native));
         admin.send(hint(native));
         await vi.waitFor(()=>expect(warm).toHaveBeenCalledTimes(1));
+        expect(probe).toHaveBeenCalledTimes(1);
+        expect(probe).toHaveBeenCalledWith(expect.objectContaining({nativeId:native}));
         expect(warm).toHaveBeenCalledWith(expect.objectContaining({nativeId:native}),'active');
       }finally{admin.close();}
     }finally{socket.close();detachManagedAgent('own');}

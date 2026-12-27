@@ -22,6 +22,18 @@ describe('real-time session runtime cache',()=>{
   expect(mergeSessionSnapshots(stopped,active)).toEqual(stopped);
   expect(mergeSessionSnapshots(active,stopped)).toEqual(stopped);
  });
+ it('keeps a live question through first attachment only for the same running conversation',()=>{
+  const pending={...runtime(3,'idle'),pending_question_count:1,
+    pending_questions:[{id:'request',timestamp:null,questions:[{id:'q',title:'Choose',options:null}]}]};
+  const previous={...session,status:'running' as const,started_at:null,last_activity_at:null,agent_runtime:pending};
+  const attached={...previous,started_at:'2026-11-03T00:00:04Z',agent_runtime:undefined};
+  expect(mergeSessionSnapshots(previous,attached)).toEqual({...attached,agent_runtime:pending,last_activity_at:null});
+  expect(mergeSessionSnapshots(previous,{...attached,agent_runtime:runtime(4,'idle')}).agent_runtime).toEqual(runtime(4,'idle'));
+  expect(mergeSessionSnapshots(previous,{...attached,codex_session_id:'other'}).agent_runtime).toBeUndefined();
+  expect(mergeSessionSnapshots(previous,{...attached,agent_environment_id:'other'}).agent_runtime).toBeUndefined();
+  expect(mergeSessionSnapshots({...previous,started_at:'2026-11-03T00:00:01Z'},attached).agent_runtime).toBeUndefined();
+  expect(mergeSessionSnapshots({...previous,agent_runtime:runtime(3)},attached).agent_runtime).toBeUndefined();
+ });
  it('does not advance lifecycle cache timestamps on runtime observations or unrelated tabs',()=>{
   const client=new QueryClient();
   for(const key of [['sessions'],['project-sessions','p']]) client.setQueryData(key,{sessions:[session]},{updatedAt:17});

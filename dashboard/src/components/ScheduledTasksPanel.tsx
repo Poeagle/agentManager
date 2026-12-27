@@ -1,10 +1,11 @@
-import { LastRun, useRunSchedule } from './ScheduledRun';
+import { LastRun } from './ScheduledRun';
+import { useRunSchedule } from '../lib/use-run-schedule';
 import { useWorkspaceSessionList } from '../lib/workspace-session-list';
 import { TableActions, TableActionButton } from './table/TableActions';
 import { useTableModel } from './table/use-table-model';
 import { DataTable } from './table/DataTable';
 import { RowActionsMenu } from './table/RowActionsMenu';
-import { useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Copy, History, Loader2, Pause, Pencil, Play, Plus, Trash2 } from 'lucide-react';
 import { api, type Project, type ScheduledTask } from '../lib/api';
@@ -12,6 +13,8 @@ import type { ChannelTab } from '../lib/platform-ai';
 import { formatScheduledDate, scheduleDescription, scheduledTaskStatus } from '../lib/scheduled-tasks';
 import { ScheduledTaskEditor } from './ScheduledTaskEditor';
 import './ScheduledTasksPanel.css';
+
+type Editor = { task?: ScheduledTask; copyFrom?: ScheduledTask; showRuns?: boolean };
 
 export function ScheduledTasksPanel({
   projectId: scopedProjectId,
@@ -25,7 +28,7 @@ export function ScheduledTasksPanel({
   sessionTabs?: readonly { id: string; label: string; customLabel?: string }[];
 }) {
   const queryClient = useQueryClient();
-  const [editor, setEditor] = useState<{ task?: ScheduledTask; copyFrom?: ScheduledTask; showRuns?: boolean } | null>(null);
+  const [editor, setEditor] = useState<Editor | null>(null);
   const [formError, setFormError] = useState('');
   const manual = useRunSchedule(setFormError);
   const [search, setSearch] = useState('');
@@ -49,14 +52,13 @@ export function ScheduledTasksPanel({
     ...channelSessions.map((session) => [session.id, session.label] as const),
   ]), [sessionTabs, channelSessions]);
   const scopeLabel = (task: ScheduledTask) => task.project_id === null ? '渠道会话' : projectMap.get(task.project_id)?.name;
-  const reconcile = () => { void queryClient.invalidateQueries({queryKey:['scheduled-tasks']}); };
-  const updateTaskRow = (id: string, update: (task:ScheduledTask) => ScheduledTask | null) => {
+  const updateTaskRow = useCallback((id: string, update: (task:ScheduledTask) => ScheduledTask | null) => {
     queryClient.setQueriesData<{tasks:ScheduledTask[]}>({queryKey:['scheduled-tasks']}, old =>
       old && {tasks:old.tasks.flatMap(task => task.id === id ? update(task) ?? [] : [task])});
-    reconcile();
-  };
+    void queryClient.invalidateQueries({queryKey:['scheduled-tasks']});
+  }, [queryClient]);
 
-  const toggleTask = async (task: ScheduledTask) => {
+  const toggleTask = useCallback(async (task: ScheduledTask) => {
     try {
       setFormError('');
       const result = await api.scheduledTasks.update(task.id, {enabled:!task.enabled});
@@ -64,9 +66,9 @@ export function ScheduledTasksPanel({
     } catch (error) {
       setFormError(error instanceof Error ? error.message : '更新失败');
     }
-  };
+  }, [updateTaskRow]);
 
-  const deleteTask = async (task: ScheduledTask) => {
+  const deleteTask = useCallback(async (task: ScheduledTask) => {
     if (!window.confirm(`删除定时任务“${task.name}”？执行历史也会一并删除。`)) return;
     try {
       await api.scheduledTasks.delete(task.id);
@@ -75,12 +77,12 @@ export function ScheduledTasksPanel({
     } catch (error) {
       setFormError(error instanceof Error ? error.message : '删除失败');
     }
-  };
+  }, [queryClient, updateTaskRow]);
 
-  const openEditor = (task?: ScheduledTask) => {
+  const openEditor = useCallback((task?: ScheduledTask) => {
     setFormError('');
     setEditor({ task });
-  };
+  }, []);
 
   const targetName = (task: ScheduledTask) => task.target_type === 'existing'
     ? tabNames.get(task.target_session_id ?? '') ?? '现有 agent'
@@ -135,46 +137,11 @@ export function ScheduledTasksPanel({
               <DataTable label="定时任务列表" model={taskTable} resetPageKey={search} className="schedule-main-table" minWidth={850} actions columnWidths={[...(projects ? ['w-36'] : []), 'w-[22%]', '', 'w-[14%]', 'w-28', 'w-44']}
                 loading={tasksQuery.isLoading} error={tasksQuery.error?.message} onRetry={() => { void tasksQuery.refetch(); }}
                 empty={taskTable.rows.length === 0} emptyMessage={tasks.length ? '没有匹配的任务' : '还没有定时任务'}>
-                {taskTable.rows.map((task) => {
-                  const failed = task.last_status === 'failed';
-                  const stopped = !!task.stop_reason;
-                  const state = scheduledTaskStatus(task);
-                  const dailyPaused = state === '今日暂停';
-                  const targetLabel = targetName(task);
-                  return (
-                    <tr key={task.id} className="schedule-row">
-                      {projects && <td>{scopeLabel(task)}</td>}
-                      <td >
-                        <button onClick={() => openEditor(task)} className="block max-w-full truncate text-left font-medium hover:underline" style={{ color: 'var(--accent)' }} title={task.name} aria-label={`查看任务 ${task.name}`}>{task.program?'程序 · ':''}{task.name}</button>
-                      </td>
-                      <td ><div className="text-[11px] leading-relaxed">{scheduleDescription(task)}</div><div className="mt-0.5 text-[10px]" style={{ color: 'var(--text-muted)' }}>{task.timezone}</div></td>
-                      <td ><div className="truncate text-[11px]" title={targetLabel}>{targetLabel}</div></td>
-                      <td >
-                          <span className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-medium" style={{ color: task.enabled ? failed ? 'var(--error)' : 'var(--success)' : stopped ? '#f59e0b' : 'var(--text-muted)', background: 'var(--bg-tertiary)' }}>
-                            {state}
-                          </span>
-                        <LastRun task={task} runId={manual.runs[task.id]} />
-                        {(task.stop_reason || task.last_error || task.waiting_reason || dailyPaused) && <p className="mt-1 truncate text-[10px]" title={task.stop_reason || task.last_error || task.waiting_reason || task.daily_pause_reason || ''} style={{ color: stopped || dailyPaused ? '#f59e0b' : task.last_error ? 'var(--error)' : 'var(--text-muted)' }}>{task.stop_reason || task.last_error || task.waiting_reason || task.daily_pause_reason}</p>}
-
-                      </td>
-                      <td ><time className="whitespace-nowrap font-mono text-[11px] tabular-nums" style={{ color: task.enabled ? 'var(--accent)' : 'var(--text-muted)' }}>
-                            {formatScheduledDate(task.next_run_at)}
-                      </time></td>
-                      <td ><TableActions>
-                        <TableActionButton onClick={() => void manual.runNow(task)} disabled={manual.submitting.has(task.id) || stopped}  title={stopped ? '请先重新启用任务' : '立即执行'} style={{ color: 'var(--accent)' }}>
-                          {manual.submitting.has(task.id) ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
-                        </TableActionButton>
-                        <RowActionsMenu label={`${task.name} 的更多操作`} actions={[
-                          { label: task.enabled ? '暂停' : stopped ? '重新启用' : '启用', icon: task.enabled ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />, onClick: () => { void toggleTask(task); } },
-                          { label: '执行记录', icon: <History size={14}/>, onClick: () => setEditor({task, showRuns:true}) },
-                          { label: '复制任务', icon: <Copy size={14}/>, onClick: () => setEditor({copyFrom: task}) },
-                          { label: '编辑', icon: <Pencil className="h-3.5 w-3.5" />, onClick: () => openEditor(task) },
-                          { label: '删除', icon: <Trash2 className="h-3.5 w-3.5" />, danger: true, onClick: () => { void deleteTask(task); } },
-                        ]} />
-                      </TableActions></td>
-                    </tr>
-                  );
-                })}
+                {taskTable.rows.map(task => <TaskRow key={task.id} task={task}
+                  project={projects ? scopeLabel(task) ?? '' : null} targetLabel={targetName(task)}
+                  state={scheduledTaskStatus(task)} runId={manual.runs[task.id]} submitting={manual.submitting.has(task.id)}
+                  runNow={manual.runNow} openEditor={openEditor} setEditor={setEditor} toggleTask={toggleTask} deleteTask={deleteTask}
+                />)}
                   </DataTable>
 
           </section>
@@ -188,3 +155,51 @@ export function ScheduledTasksPanel({
     </div>
   );
 }
+
+// Time-dependent status and labels are evaluated on every parent update.
+// Unchanged rows keep their controls while other tasks are edited or run.
+const TaskRow = memo(function TaskRow({
+  task, project, targetLabel, state, runId, submitting, runNow, openEditor, setEditor, toggleTask, deleteTask,
+}: {
+  task: ScheduledTask; project: string | null; targetLabel: string; state: string;
+  runId?: string; submitting: boolean; setEditor: (editor: Editor) => void;
+  runNow: (task: ScheduledTask) => void; openEditor: (task: ScheduledTask) => void;
+  toggleTask: (task: ScheduledTask) => void; deleteTask: (task: ScheduledTask) => void;
+}) {
+  const failed = task.last_status === 'failed';
+  const stopped = !!task.stop_reason;
+  const dailyPaused = state === '今日暂停';
+  return (
+    <tr className="schedule-row">
+      {project !== null && <td>{project}</td>}
+      <td >
+        <button onClick={() => openEditor(task)} className="block max-w-full truncate text-left font-medium hover:underline" style={{ color: 'var(--accent)' }} title={task.name} aria-label={`查看任务 ${task.name}`}>{task.program?'程序 · ':''}{task.name}</button>
+      </td>
+      <td ><div className="text-[11px] leading-relaxed">{scheduleDescription(task)}</div><div className="mt-0.5 text-[10px]" style={{ color: 'var(--text-muted)' }}>{task.timezone}</div></td>
+      <td ><div className="truncate text-[11px]" title={targetLabel}>{targetLabel}</div></td>
+      <td >
+          <span className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-medium" style={{ color: task.enabled ? failed ? 'var(--error)' : 'var(--success)' : stopped ? '#f59e0b' : 'var(--text-muted)', background: 'var(--bg-tertiary)' }}>
+            {state}
+          </span>
+        <LastRun task={task} runId={runId} />
+        {(task.stop_reason || task.last_error || task.waiting_reason || dailyPaused) && <p className="mt-1 truncate text-[10px]" title={task.stop_reason || task.last_error || task.waiting_reason || task.daily_pause_reason || ''} style={{ color: stopped || dailyPaused ? '#f59e0b' : task.last_error ? 'var(--error)' : 'var(--text-muted)' }}>{task.stop_reason || task.last_error || task.waiting_reason || task.daily_pause_reason}</p>}
+
+      </td>
+      <td ><time className="whitespace-nowrap font-mono text-[11px] tabular-nums" style={{ color: task.enabled ? 'var(--accent)' : 'var(--text-muted)' }}>
+            {formatScheduledDate(task.next_run_at)}
+      </time></td>
+      <td ><TableActions>
+        <TableActionButton onClick={() => void runNow(task)} disabled={submitting || stopped}  title={stopped ? '请先重新启用任务' : '立即执行'} style={{ color: 'var(--accent)' }}>
+          {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+        </TableActionButton>
+        <RowActionsMenu label={`${task.name} 的更多操作`} actions={[
+          { label: task.enabled ? '暂停' : stopped ? '重新启用' : '启用', icon: task.enabled ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />, onClick: () => { void toggleTask(task); } },
+          { label: '执行记录', icon: <History size={14}/>, onClick: () => setEditor({task, showRuns:true}) },
+          { label: '复制任务', icon: <Copy size={14}/>, onClick: () => setEditor({copyFrom: task}) },
+          { label: '编辑', icon: <Pencil className="h-3.5 w-3.5" />, onClick: () => openEditor(task) },
+          { label: '删除', icon: <Trash2 className="h-3.5 w-3.5" />, danger: true, onClick: () => { void deleteTask(task); } },
+        ]} />
+      </TableActions></td>
+    </tr>
+  );
+});

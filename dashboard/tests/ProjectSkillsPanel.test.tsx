@@ -235,10 +235,10 @@ it('groups pending draft reads for eligible projects without combining their res
   expect(result).toEqual([{drafts:[{id:'mine'}]},{drafts:[]}]);
 });
 
-it('prepares two bounded groups for the workspace and only rereads invalidated skills',async()=>{
+it('prepares larger workspaces in bounded batches and only rereads invalidated skills',async()=>{
   const {prepareWorkspaceSkills}=await import('../src/lib/workspace-queries');
   const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
-  const projects=Array.from({length:19},(_,i)=>({id:'w'+i,name:'p'+i,path:'/work/'+i,description:null,color:'',created_at:''}));
+  const projects=Array.from({length:100},(_,i)=>({id:'w'+i,name:'p'+i,path:'/work/'+i,description:null,color:'',created_at:''}));
   const sizes:number[]=[];
   vi.mocked(fetchJSON).mockImplementation(async url=>{
     if(!url.includes('/workspace?'))return {items:[]};
@@ -248,15 +248,16 @@ it('prepares two bounded groups for the workspace and only rereads invalidated s
   });
   try {
     await prepareWorkspaceSkills(client,projects,'owner');
-    expect(sizes).toEqual([8,8,8,8,8,8]);
+    expect(sizes).toEqual(Array(24).fill(8));
     expect(client.getQueryData(['skills','w15','owner'])).toEqual({groups:[]});
-    expect(client.getQueryData(['skills','w16','owner'])).toBeUndefined();
+    expect(client.getQueryData(['skills','w63','owner'])).toEqual({groups:[]});
+    expect(client.getQueryData(['skills','w64','owner'])).toBeUndefined();
     expect(client.getQueryData(['skills','w15','other'])).toBeUndefined();
     await client.invalidateQueries({queryKey:['skills','w15']});
     await prepareWorkspaceSkills(client,projects,'owner');
     expect(api.skills.list).toHaveBeenCalledTimes(1);
     expect(api.skills.list).toHaveBeenCalledWith('w15');
-    expect(sizes).toHaveLength(6);
+    expect(sizes).toHaveLength(24);
   } finally {client.clear();}
 });
 
@@ -275,4 +276,22 @@ it('starts the dream summary when shared memory opens even without a browser idl
     client.clear();
     vi.unstubAllGlobals();
   }
+});
+
+it('stops speculative work after the first batch if the workspace is no longer current', async () => {
+  const {prepareWorkspaceSkills} = await import('../src/lib/workspace-queries');
+  const client = new QueryClient({defaultOptions:{queries:{retry:false}}});
+  const projects = Array.from({length:200},(_,i)=>({id:'s'+i,name:'p',path:'/fixture/'+i,description:null,color:null,created_at:''}));
+  let cancelled = false;
+  vi.mocked(fetchJSON).mockImplementation(async url=>{
+    if (!url.includes('/workspace?')) return {items:[]};
+    cancelled=true;
+    const ids=new URL(url,'http://test.invalid').searchParams.get('project_ids')!.split(',');
+    return {projects:ids.map(project_id=>({project_id,data:url.startsWith('/skills')?{groups:[]}:{items:[]}}))};
+  });
+  try {
+    await prepareWorkspaceSkills(client,projects,'owner',()=>cancelled);
+    expect(client.getQueryData(['skills','s7','owner'])).toEqual({groups:[]});
+    expect(client.getQueryState(['skills','s8','owner'])).toBeUndefined();
+  } finally {client.clear();}
 });

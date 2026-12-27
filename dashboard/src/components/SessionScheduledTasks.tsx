@@ -1,4 +1,5 @@
-import { LastRun, useRunSchedule } from './ScheduledRun';
+import { LastRun } from './ScheduledRun';
+import { useRunSchedule } from '../lib/use-run-schedule';
 import { ScriptPreview } from './ScriptPreview';
 import { ReadingToolButton } from './ReadingToolButton';
 import { useId, useRef, useState } from 'react';

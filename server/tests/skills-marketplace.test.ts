@@ -290,8 +290,22 @@ it('keeps personal skill summaries sorted, private and fresh across batches',asy
   entries[0].name = 'Mutated';
   expect((await personal(true))[0].name).toBe('Topic 0');
   const file = join(base,'test-8','SKILL.md');
-  writeFileSync(file,'# Updated\n');
-  expect((await personal(true)).at(-1)).toMatchObject({id:'test-8',name:'Updated'});
+  for (const name of ['Updated', 'Changed', 'Updated']) {
+    writeFileSync(file,'# '+name+'\n');
+    expect((await personal(true)).find(item=>item.id==='test-8')?.name).toBe(name);
+  }
+  const [publicOnly, complete] = await Promise.all([
+    listPlatformSkills(ownerId,undefined,undefined,{allowed:false}),
+    listPlatformSkills(ownerId),
+  ]);
+  expect(publicOnly.some(item=>item.source==='personal')).toBe(false);
+  expect(complete.filter(item=>item.source==='personal')).toHaveLength(9);
+  const shared=publicOnly.find(item=>item.source==='builtin')!;
+  const other=complete.find(item=>item.source==='builtin' && item.id===shared.id)!;
+  expect(shared).toEqual(other);
+  expect(shared).not.toBe(other);
+  shared.name='local edit';
+  expect(other.name).not.toBe('local edit');
   expect(await personal(false)).toEqual([]);
   unlinkSync(file);
   symlinkSync(join(base,'test-0','SKILL.md'),file);
