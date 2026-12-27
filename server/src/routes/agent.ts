@@ -104,7 +104,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.2.1',
+    version:'7.2.2',
     updatedAt:'2026-12-28',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -1219,10 +1219,11 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     if(!requirePermission(req,reply,'settings','read'))return;
     const agents=agentDescriptors();
     if (selectsOnly(req,'agents.agent.id')) return {agents:agents.map(agent=>({agent}))};
-    const management=await Promise.all(agents.map(async agent=>({
-      agent,
-      state:await getAgent(agent.id).management.inspect(false).catch(error=>({error:error instanceof Error?error.message:'无法读取 Agent 配置'})),
-    })));
+    const management=await Promise.all(agents.map(async agent=>{
+      const port=getAgent(agent.id).management;
+      const state=await port.inspect(false).catch(error=>({error:error instanceof Error?error.message:'无法读取 Agent 配置'}));
+      return {agent,state,...(port.sharedApi && {shared_api:port.sharedApi(req.user!.id)})};
+    }));
     return {agents:management};
   });
   app.get('/agent-management/model-catalog',async(req,reply)=>{

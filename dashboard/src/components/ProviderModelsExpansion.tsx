@@ -29,6 +29,7 @@ export function ProviderModelsExpansion({agentId,provider,readOnly,detected,onCh
   onChanged(state);
   await Promise.all([
    client.invalidateQueries({queryKey:['agent-management-list']}),
+   client.invalidateQueries({queryKey:['projects']}),
    client.invalidateQueries({queryKey:['agent-model-configs',agentId]}),
    client.invalidateQueries({queryKey:['agent-model-catalog']}),
    client.invalidateQueries({queryKey:['conversation-controls']}),

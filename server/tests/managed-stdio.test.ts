@@ -132,10 +132,14 @@ describe.each(['opencode', 'deepseek'])('%s managed sessions', (agent) => {
     expect(await choices()).toEqual([
       { id: binding, name: 'Fixture', models: ['model1', 'model2'], defaultModel: 'model1' },
     ]);
+    const shared = async () => (await app.inject({url:'/api/agent-management',headers:{cookie}})).json()
+      .agents.find((item:{agent:{id:string}})=>item.agent.id===agent).shared_api;
+    expect(await shared()).toEqual({agent_id:'codex',provider_ids:['fixture']});
     expect((await create()).statusCode).toBe(400);
     expect((await create(binding, 'unavailable')).statusCode).toBe(409);
     deny();
     expect(await choices()).toEqual([]);
+    expect(await shared()).toEqual({agent_id:'codex',provider_ids:[]});
     expect((await create(binding)).statusCode).toBe(403);
   });
   it('rejects a failed handshake before dispatch and cleans its isolated home', async () => {

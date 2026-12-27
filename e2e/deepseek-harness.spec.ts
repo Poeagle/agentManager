@@ -442,3 +442,62 @@ for (const phone of [false, true]) {
     });
   });
 }
+
+test('adds a shared Provider in Agent settings and selects it in both managed project dialogs', async ({page}, info) => {
+  await prepareProjects(page);
+  // Exercise the real save and both permission-filtered catalogs. Only the source
+  // engine handshake and model discovery are simulated in the disposable E2E home.
+  const {WebSocketServer}=createRequire(import.meta.url)('../server/node_modules/ws');
+  const directory=join(process.cwd(),'.test-data','e2e','codex-providers');
+  await mkdir(directory,{recursive:true});
+  const id='oa'+info.retry;
+  const server=createServer();
+  const sockets=new WebSocketServer({server});
+  sockets.on('connection',(socket:any)=>socket.on('message',(raw:Buffer)=>{
+    const frame=JSON.parse(raw.toString());
+    if(frame.id)socket.send(JSON.stringify({id:frame.id,result:{}}));
+  }));
+  server.listen(join(directory,id+'.sock'));
+  await once(server,'listening');
+  try {
+    await page.route('**/api/agent-management/codex/detect-provider',route=>route.fulfill({json:{
+      protocol:'responses',models:[{model:'fixture-gpt',name:'Test GPT',description:'',efforts:[]}]
+    }}));
+    await page.goto('/');
+    await showProviderSettings(page);
+    await page.getByRole('button',{name:'新增 Provider'}).click();
+    const dialog=page.getByRole('dialog',{name:'新增 Provider'});
+    const agent=dialog.getByRole('combobox',{name:'Agent',exact:true});
+    await expect(agent.locator('option')).toContainText(['Codex','Claude','OpenCode','DeepSeek Harness SDK','DeepSeek Harness（网页）']);
+    await agent.selectOption('opencode');
+    await expect(dialog.getByText(/与 Codex 共享/)).toBeVisible();
+    await dialog.getByLabel('Provider ID',{exact:true}).fill(id);
+    await dialog.getByLabel('OpenAI 兼容 API 地址',{exact:true}).fill('http://127.0.0.1:1/v1');
+    await dialog.getByLabel('API Key',{exact:true}).fill('fixture-only');
+    await dialog.getByRole('button',{name:/探测.*模型/}).click();
+    const saved=page.waitForResponse(r=>r.url().endsWith('/api/agent-management/codex/providers')&&r.request().method()==='POST');
+    await dialog.getByRole('button',{name:'添加 Provider'}).click();
+    expect((await saved).ok()).toBeTruthy();
+    await expect(dialog).toHaveCount(0);
+    const row=page.getByRole('row').filter({has:page.getByRole('cell',{name:id,exact:true})});
+    await expect(row).toContainText('OpenCode');
+    await expect(row).toContainText('DeepSeek Harness SDK');
+    await page.getByRole('button',{name:'新增 Provider'}).click();
+    await agent.selectOption('deepseek');
+    await expect(dialog.getByText(/已可用/)).toContainText(id);
+    await dialog.getByRole('button',{name:'关闭新增 Provider'}).click();
+    await page.getByRole('button',{name:'关闭平台管理'}).click();
+    await page.getByRole('button',{name:'项目列表',exact:true}).click();
+    await page.getByRole('button',{name:'打开项目 '+projects[0]}).click();
+    const project=page.getByRole('dialog').last();
+    for(const cli of ['opencode','deepseek']){
+      await project.getByLabel('选择打开方式').selectOption(cli);
+      await project.getByLabel('Provider',{exact:true}).selectOption('provider:'+id);
+      await expect(project.getByLabel('模型',{exact:true})).toHaveValue('fixture-gpt');
+    }
+  }finally{
+    for(const socket of sockets.clients)socket.terminate();
+    await new Promise<void>(resolve=>sockets.close(()=>resolve()));
+    await new Promise<void>(resolve=>server.close(()=>resolve()));
+  }
+});

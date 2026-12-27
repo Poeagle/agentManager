@@ -232,6 +232,8 @@ export interface AgentProviderDetection {
   }>;
 }
 export interface AgentManagementPort {
+  /** Authorized API sources are edited on the owning agent. This grants no new write access. */
+  sharedApi?(userId:string): {agent_id:string;provider_ids:string[]};
   /** A Provider ID from this adapter's management catalog, resolved from the persisted session binding. */
   providerForSession?(session: AgentSession): string | null;
   inspect(force?: boolean): Promise<AgentManagementState>;
