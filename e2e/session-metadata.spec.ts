@@ -898,8 +898,9 @@ test('waits for actual usage after commentary and counts a reasoning-only reques
   await expect(header).toHaveText('等待用量回执');
   await expect(item).toHaveText('等待用量回执');
   const footer=page.getByLabel('Session information').filter({visible:true});
-  // This fixture has no live terminal, so its unresolved receipt is partial.
-  await expect(footer.getByText('记录不完整',{exact:true})).toBeVisible();
+  // The detached native turn is still open and can receive the next receipt.
+  await expect(footer.getByText('等待用量回执',{exact:true})).toBeVisible();
+  await expect(footer.getByText('记录不完整',{exact:true})).toHaveCount(0);
   appendFileSync(session.log,record(24.121,'token_usage_record',{turn_id:turn,response_id:'visible-receipt',
     usage:{total_tokens:281353,input_tokens:279734,cached_input_tokens:278784,output_tokens:1619,reasoning_output_tokens:1500}}));
   await expect(item).toHaveAttribute('title',/Total 281,353;/);
