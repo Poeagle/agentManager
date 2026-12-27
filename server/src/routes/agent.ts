@@ -104,8 +104,8 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.1.5',
-    updatedAt:'2026-12-27',
+    version:'7.2.0',
+    updatedAt:'2026-12-28',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
     authentication: {
@@ -183,9 +183,9 @@ export function getAgentApiContract() {
         category: 'Projects',
         method: 'GET',
         path: '/api/projects', resource: 'project', operations: ['list'],
-        keywords: ['查找项目', '项目列表', '列出项目', '可访问项目'],
+        keywords: ['查找项目', '项目列表', '列出项目', '可访问项目', 'OpenCode ACP', 'DeepSeek Harness SDK', 'launch_providers'],
         description: 'List projects visible to the authenticated user. Each project includes tool_access flags: can_session, can_terminal, and session_clients.',
-        response: { projects: 'Project[] with tool_access' },
+        response: { projects: 'Project[] with tool_access', agents:'Registered engines with optional launch_providers (authorized id, name, models and defaultModel). Intersect with project session_clients.' },
       },
       {
         category: 'Projects',
@@ -358,6 +358,7 @@ export function getAgentApiContract() {
         category: 'Sessions',
         method: 'POST',
         path: '/api/sessions', resource: 'session', operations: ['create'],
+        keywords: ['OpenCode', 'ACP', 'DeepSeek Harness SDK', '新建托管 agent'],
         description: 'Create a session in a registered project using a mode and CLI permitted by the authenticated user. Managed conversations start on the server and return once their native thread is ready.',
         request: {
           project_id: { type: 'string', required: false, recommended: true, description: 'ID returned by GET /api/projects.' },
@@ -370,7 +371,7 @@ export function getAgentApiContract() {
           task: { type: 'string', required: false, description: 'Optional initial message for Session mode. Omit or leave blank to open an idle session without sending input.' },
           mode: { type: 'session', required: false, default: 'session' },
           cli_type: { type:'registered Agent ID', required: false, default: 'claude', description: 'Used by Session mode.' },
-          environment_id: { type:'string', required:false, description:'Authorized Codex Engine ID for a new Codex session. If omitted, the default native environment must be authorized.' },
+          environment_id: { type:'string', required:false, description:'For agents with launch_providers (opencode, deepseek), required. Choose its id from GET /api/projects, optionally set launch_preference.model_id. Missing binding returns 400, denied 403, invalid model 409. For Codex the default native environment requires authorization.' },
         },
         response: { ok: 'true', session: 'Created session with its effective agent.sessionHost, native identity when ready, and optional agent_account_label. Use session.id for control endpoints.' },
         errors: { 400: 'Missing required fields', 401: 'Not authenticated', 403: 'Project or requested tool combination is not permitted', 429: 'Active agent limit reached' },

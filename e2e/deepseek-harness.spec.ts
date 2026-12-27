@@ -404,3 +404,41 @@ test('opens both projects through the real Harness Web bridge', async ({ page })
     await expect(reply()).toBeVisible();
   }
 });
+
+for (const phone of [false, true]) {
+  test.describe(phone ? 'managed phone' : 'managed desktop', () => {
+    if (phone) test.use({hasTouch:true,isMobile:true,viewport:{width:375,height:812},
+      userAgent:'Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148'});
+    test('shows authorized managed engines and preserves the form on refusal', async ({page}) => {
+      await prepareProjects(page);
+      await page.route('**/api/projects', async route => {
+        const response=await route.fetch();
+        const body=await response.json();
+        for(const agent of body.agents)if(agent.launch_providers)agent.launch_providers=[
+          {id:'provider:mock',name:'Mock',defaultModel:'default',models:['default','alternative']}];
+        await route.fulfill({response,json:body});
+      });
+      await page.route('**/api/sessions',async route=>{
+        if(route.request().method()!=='POST')return route.fallback();
+        await route.fulfill({status:403,json:{error:'测试环境已停用'}});
+      });
+      await page.goto('/');
+      if(phone)await page.getByRole('button',{name:'在 '+projects[0]+' 新建 agent'}).tap();
+      else{
+        await page.getByRole('button',{name:'项目列表',exact:true}).click();
+        await page.getByRole('button',{name:'打开项目 '+projects[0]}).click();
+      }
+      const dialog=page.getByRole('dialog').last();
+      for(const cli_type of ['opencode','deepseek']){
+        await dialog.getByLabel(phone?'类型':'选择打开方式').selectOption(cli_type);
+        await expect(dialog.getByLabel(phone?'账号':'Provider',{exact:true})).toHaveValue('provider:mock');
+        await dialog.getByLabel('模型',{exact:true}).selectOption('alternative');
+        expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+        const pending=page.waitForRequest(req=>req.method()==='POST'&&req.url().endsWith('/api/sessions'));
+        await dialog.getByRole('button',{name:'新建 agent',exact:true}).click();
+        expect((await pending).postDataJSON()).toMatchObject({cli_type,environment_id:'provider:mock',launch_preference:{model_id:'alternative'}});
+        await expect(dialog.getByRole('alert')).toContainText('测试环境已停用');
+      }
+    });
+  });
+}

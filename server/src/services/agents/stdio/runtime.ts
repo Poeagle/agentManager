@@ -1,0 +1,370 @@
+import { randomUUID } from 'node:crypto';
+import { dirname, join, delimiter } from 'node:path';
+import { config } from '../../../config.js';
+import { activityLabelPreview, type ConversationActivity } from '../../conversation-activity.js';
+import { nativeInteractionAnswer, type ConversationInteraction } from '../../conversation-interactions.js';
+import type { AgentContext, AgentMessage, AgentRuntime } from '../types.js';
+import type { AgentStreamFrame, AgentStreamSnapshot } from '../events.js';
+import { AgentSubmissionError, submissionFailure } from '../submission.js';
+import { Journal } from './history.js';
+import { openGateway, provider, type Gateway, type ModelSource } from './provider.js';
+import type { Driver, Events, Interaction } from './protocol.js';
+import { Rpc } from './rpc.js';
+
+const now = () => new Date().toISOString();
+export function toolPath() {
+  return [join(dirname(config.dbPath), 'managed-tools', 'bin'), process.env.PATH]
+    .filter(Boolean)
+    .join(delimiter);
+}
+type Pending = { card: ConversationInteraction; interaction: Interaction; rpcId: string | number };
+export class Runtime implements Events {
+  private rpc?: Rpc;
+  private gateway?: Gateway;
+  private remote = '';
+  private starting?: Promise<void>;
+  private stopping?: Promise<void>;
+  private turn?: string;
+  private started: string | null = null;
+  private ended: string | null = null;
+  private failure = '';
+  private interrupted = false;
+  private retired = false;
+  private interactions = new Map<string, Pending>();
+  private activities: ConversationActivity[] = [];
+  private messages: AgentMessage[];
+  private output?: AgentMessage;
+  private idleTimer?: NodeJS.Timeout;
+  private interruptTimer?: NodeJS.Timeout;
+  private prefix: string;
+  readonly listeners = new Set<(frame: AgentStreamFrame) => void>();
+  readonly watchers = new Set<() => void>();
+  constructor(
+    private driver: Driver,
+    private source: ModelSource,
+    readonly context: AgentContext,
+    readonly journal: Journal,
+    readonly model: string,
+    private onIdle: () => void,
+    remote?: string,
+  ) {
+    this.remote = remote ?? '';
+    this.messages = journal.page(context.nativeId!, { limit: 32 }).messages;
+    this.prefix = this.messages.length
+      ? ''
+      : [context.platformSkillInstructions, context.projectMoveBrief].filter(Boolean).join('\n\n');
+  }
+  state(): AgentRuntime {
+    const state = this.interactions.size
+      ? 'waiting_for_input'
+      : this.turn
+        ? 'running'
+        : this.interrupted
+          ? 'interrupted'
+          : this.failure
+            ? 'failed'
+            : 'idle';
+    return {
+      source: 'managed_stdio',
+      session_id: this.context.nativeId,
+      state,
+      reason: state,
+      observed_at: now(),
+      last_activity_at: this.ended ?? this.started,
+      last_turn_ended_at: this.ended,
+      pending_question_count: this.interactions.size,
+    };
+  }
+  snapshot(): AgentStreamSnapshot {
+    return {
+      type: 'snapshot',
+      messages: this.output ? [...this.messages, this.output] : this.messages,
+      interactions: [...this.interactions.values()].map((v) => v.card),
+      activities: this.activities,
+      compaction: null,
+      busy: !!this.turn,
+      connected: true,
+      turn_id: this.turn ?? null,
+      started_at: this.started,
+      completed_at: this.ended,
+      stage: !this.turn
+        ? 'idle'
+        : this.output
+          ? 'answering'
+          : this.activities.some((a) => a.status === 'running')
+            ? 'tools'
+            : 'waiting',
+    };
+  }
+  private publish(state = true) {
+    const snapshot = this.snapshot();
+    for (const emit of this.listeners) emit(snapshot);
+    if (state) for (const changed of this.watchers) changed();
+  }
+  private scheduleIdle() {
+    clearTimeout(this.idleTimer);
+    if (!this.turn && !this.retired) this.idleTimer = setTimeout(this.onIdle, 300000).unref();
+  }
+  async start() {
+    if (this.stopping) await this.stopping;
+    if (this.retired) throw Error('会话已释放');
+    if (this.starting) return this.starting;
+    if (this.rpc) return;
+    this.starting = this.connect();
+    try {
+      await this.starting;
+    } finally {
+      this.starting = undefined;
+    }
+  }
+  private async connect() {
+    const home = this.journal.home;
+    const env = {
+      HOME: home,
+      XDG_CONFIG_HOME: join(home, '.config'),
+      XDG_CACHE_HOME: join(home, '.cache'),
+      XDG_DATA_HOME: join(home, '.local', 'share'),
+      XDG_STATE_HOME: join(home, '.local', 'state'),
+      PATH: toolPath(),
+      LANG: process.env.LANG || 'C.UTF-8',
+      SHELL: process.env.SHELL || '/bin/sh',
+    };
+    const gateway = (this.gateway = await openGateway(this.source, this.context, this.model));
+    try {
+      const setup = { context: this.context, home, env, gateway, remote: this.remote || undefined };
+      const program = this.driver.program(setup);
+      if (this.retired) throw Error('会话已释放');
+      const rpc = (this.rpc = new Rpc(
+        program,
+        this.context.projectPath!,
+        (method, p, id) => {
+          if (this.rpc !== rpc) return;
+          const handled = this.driver.receive(this, method, p, id, this.remote);
+          if (!handled && id !== undefined)
+            rpc.send({ id, error: { code: -32601, message: 'Unsupported request' } });
+        },
+        () => {
+          if (this.rpc !== rpc) return;
+          if (this.turn) this.finish(this.turn, '进程已断开，请检查历史后再继续');
+          void this.disconnect();
+          this.scheduleIdle();
+        },
+      ));
+      // No user input can have been submitted during initialization or resume.
+      const remote = await this.driver.start(rpc, setup).catch((error) => {
+        if (error instanceof AgentSubmissionError)
+          throw new AgentSubmissionError('Agent 启动失败，请检查运行程序和版本，消息未发送', 'rejected');
+        throw error;
+      });
+      if (this.rpc !== rpc || this.retired) throw Error('会话启动已中断');
+      if (!this.remote)
+        this.journal.bind({
+          owner: this.context.session.created_by_user_id!,
+          remote,
+          model: this.model,
+          environment: this.context.session.agent_environment_id!,
+        });
+      this.remote = remote;
+      this.scheduleIdle();
+    } catch (error) {
+      await this.disconnect();
+      throw error;
+    }
+  }
+  private async disconnect() {
+    if (this.stopping) return this.stopping;
+    const rpc = this.rpc,
+      gateway = this.gateway;
+    this.rpc = undefined;
+    this.gateway = undefined;
+    clearTimeout(this.idleTimer);
+    this.stopping = Promise.all([rpc?.stop(), gateway?.close()]).then(() => {});
+    try {
+      await this.stopping;
+    } finally {
+      this.stopping = undefined;
+    }
+  }
+  async close() {
+    this.retired = true;
+    if (this.turn) this.finish(this.turn, '会话已关闭');
+    await this.disconnect();
+    await this.starting?.catch(() => {});
+    this.watchers.clear();
+    this.listeners.clear();
+    this.journal.close();
+  }
+  text(value: string) {
+    if (!this.turn || !value) return;
+    const previous = this.output;
+    if ((previous?.text.length ?? 0) + value.length > 2 * 1024 * 1024) throw Error('输出超过上限');
+    this.output = {
+      id: previous?.id ?? randomUUID(),
+      turn_id: this.turn,
+      timestamp: previous?.timestamp ?? now(),
+      role: 'assistant',
+      text: (previous?.text ?? '') + value,
+      streaming: true,
+      phase: 'final',
+    };
+    if (previous) {
+      for (const emit of this.listeners)
+        emit({
+          type: 'patch',
+          upserts: [],
+          deltas: [{ id: previous.id, offset: previous.text.length, text: value }],
+        });
+    } else this.publish(false);
+  }
+  error(reason: string) {
+    this.failure = reason;
+  }
+  activity(id: string, label: string, done = false, failed = false) {
+    if (!this.turn || !id) return;
+    const old = this.activities.find((a) => a.id === id);
+    this.activities = [
+      ...this.activities.filter((a) => a.id !== id).slice(-49),
+      {
+        id,
+        label: activityLabelPreview(label || old?.label || '工具'),
+        status: failed ? 'failed' : done ? 'completed' : 'running',
+        turn_id: this.turn,
+        started_at: old?.started_at ?? now(),
+        completed_at: done ? now() : null,
+        duration_ms: null,
+      },
+    ];
+    this.publish(false);
+  }
+  ask(rpcId: number | string, interaction: Interaction) {
+    if (!this.turn || this.interactions.size >= 20) throw Error('没有可交互的任务');
+    const id = randomUUID();
+    this.interactions.set(id, {
+      interaction,
+      rpcId,
+      card: { ...interaction.card, id, turn_id: this.turn, blocking: true, submitted: false },
+    });
+    this.publish();
+  }
+  cancelQuestion(id: string) {
+    for (const [key, item] of this.interactions)
+      if (item.interaction.requestId === id) this.interactions.delete(key);
+    this.publish();
+  }
+  respond(id: string, value: unknown) {
+    const pending = this.interactions.get(id);
+    if (!pending || !this.rpc) throw Error('交互已结束');
+    const answer = nativeInteractionAnswer(pending.card, {}, value);
+    this.rpc.send({ id: pending.rpcId, result: pending.interaction.answer(answer as Record<string, any>) });
+    this.interactions.delete(id);
+    this.publish();
+  }
+  private append(message: AgentMessage) {
+    this.journal.save(message);
+    this.messages = [...this.messages.slice(-31), message];
+  }
+  async submit(text: string, id: string) {
+    const prior = this.journal.prior(id);
+    if (prior) {
+      if (prior.message.role !== 'user' || prior.message.text !== text)
+        throw new AgentSubmissionError('消息标识已被其他内容使用', 'rejected');
+      if (!prior.accepted) throw new AgentSubmissionError('上次提交结果未知，请先核对历史', 'unknown');
+      return true;
+    }
+    if (this.turn) return false;
+    try {
+      provider(this.source, this.context);
+      await this.start();
+    } catch (e) {
+      throw submissionFailure(e, false);
+    }
+    if (this.turn || !this.rpc || this.retired) return false;
+    const turn = randomUUID();
+    const timestamp = now();
+    this.append({ id, text, timestamp, role: 'user', turn_id: turn });
+    clearTimeout(this.idleTimer);
+    this.turn = turn;
+    this.started = timestamp;
+    this.ended = null;
+    this.failure = '';
+    this.interrupted = false;
+    this.activities = [];
+    const prompt = this.prefix ? this.prefix + '\n\n' + text : text;
+    this.prefix = '';
+    this.publish();
+    const { accepted, finished } = this.driver.submit(this.rpc, this.remote, prompt);
+    void finished.then(
+      () => this.finish(turn),
+      (err) => {
+        this.finish(turn, 'Agent 未能完成请求，请检查 Provider 或运行环境');
+        if (err instanceof AgentSubmissionError) {
+          void this.disconnect();
+          this.scheduleIdle();
+        }
+      },
+    );
+    try {
+      if (accepted) await accepted;
+      this.journal.accept(id);
+    } catch (e) {
+      throw submissionFailure(e, true);
+    }
+    return true;
+  }
+  private finish(turn: string, reason = '') {
+    if (this.turn !== turn) return;
+    clearTimeout(this.interruptTimer);
+    this.failure = this.interrupted ? '' : reason || this.failure;
+    try {
+      if (this.output) this.append({ ...this.output, streaming: false });
+      if (this.failure || this.interrupted)
+        this.append({
+          role: 'assistant',
+          turn_id: turn,
+          id: randomUUID(),
+          timestamp: now(),
+          phase: 'error',
+          text: this.interrupted ? '任务已停止' : this.failure,
+        });
+    } catch {
+      this.failure = '无法保存回复，请检查存储空间';
+      this.messages = [
+        ...this.messages.slice(-31),
+        {
+          role: 'assistant',
+          turn_id: turn,
+          id: randomUUID(),
+          timestamp: now(),
+          phase: 'error',
+          text: this.failure,
+        },
+      ];
+    }
+    this.output = undefined;
+    this.turn = undefined;
+    this.ended = now();
+    this.interactions.clear();
+    this.activities = this.activities.map((a) =>
+      a.status === 'running' ? { ...a, status: 'failed', completed_at: this.ended } : a,
+    );
+    this.publish();
+    this.scheduleIdle();
+  }
+  async interrupt(expected?: string) {
+    const turn = this.turn;
+    if (!turn || (expected && turn !== expected) || !this.rpc) return false;
+    this.interrupted = true;
+    const stop = () => {
+      if (this.turn === turn) {
+        this.finish(turn);
+        return this.disconnect();
+      }
+    };
+    if (this.driver.cancel) {
+      this.driver.cancel(this.rpc, this.remote);
+      clearTimeout(this.interruptTimer);
+      this.interruptTimer = setTimeout(stop, 5000).unref();
+    } else await stop();
+    return true;
+  }
+}

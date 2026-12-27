@@ -67,6 +67,8 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
   const [model,setModel]=useState('');
   const [engine,setEngine]=useState(()=>projectOpenModes(project)[0]?.id);
   const [environmentId,setEnvironmentId]=useState<string|undefined>(),[environmentReady,setEnvironmentReady]=useState(false);
+  const providers=project.agent_catalog?.find(agent=>agent.id===engine)?.launch_providers;
+  const selected=providers?.find(item=>item.id===environmentId)??providers?.[0];
   const [allowPrivateKnowledge, setAllowPrivateKnowledge] = useState(true);
   const claudeInitialClientId=useRef(conversationClientId());
   const chooseEnvironment=useCallback((id:string|undefined)=>{
@@ -88,7 +90,8 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
       const clientId=mode==='session'&&cli==='claude'?claudeInitialClientId.current:undefined;
       const result=await api.sessions.create({ project_id: project.id, project_path: project.path, mode,
         ...(phone && name ? {tab_name:name} : {}),
-        ...(phone && model.trim() && environmentId ? {launch_preference:{model_id:model.trim()}} : {}),
+        ...(selected?{environment_id:selected.id,launch_preference:{model_id:selected.models.includes(model)?model:selected.defaultModel}}:{}),
+        ...(phone && !providers && model.trim() && environmentId ? {launch_preference:{model_id:model.trim()}} : {}),
         ...(clientId?{client_id:clientId}:{}),
         ...(mode==='session'&&(cli==='codex'||cli==='claude')&&environmentId?{environment_id:environmentId}:{}),
         ...(mode === 'session' ? { cli_type: cli, ...(cli==='codex'&&{require_prepared:true}), ...(!allowPrivateKnowledge && { allow_private_knowledge: false }) } : {}),
@@ -137,6 +140,24 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
             event.currentTarget.blur();
           }}/>
       </div>}
+      {providers && (selected ? <>
+        <div className="project-open-mode">
+          <label htmlFor="launch-provider">{phone?'账号':'Provider'}</label>
+          <div className="project-open-select-wrap">
+            <select id="launch-provider" value={selected.id} onChange={e=>chooseEnvironment(e.target.value)}>
+              {providers.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+            </select><ChevronDown size={15} aria-hidden/>
+          </div>
+        </div>
+        <div className="project-open-mode">
+          <label htmlFor="launch-model">模型</label>
+          <div className="project-open-select-wrap">
+            <select id="launch-model" value={selected.models.includes(model)?model:selected.defaultModel} onChange={e=>setModel(e.target.value)}>
+              {selected.models.map(m=><option key={m} value={m}>{m}</option>)}
+            </select><ChevronDown size={15} aria-hidden/>
+          </div>
+        </div>
+      </> : <p role="alert" className="project-open-error">暂无已授权的 API Provider，请先在 Agent 配置中添加或启用。</p>)}
       {cli === 'codex' ? <CodexCreateEnvironment phone={!!phone} projectId={project.id} onChange={chooseEnvironment} onReady={markEnvironmentReady} />
         : cli === 'claude' ? <ClaudeCreateEnvironment phone={!!phone} onChange={chooseEnvironment} onReady={markEnvironmentReady} /> : null}
       {cli==='codex' && environmentReady && (standby.isError
@@ -152,7 +173,7 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
         使用个人记忆与 Skill<StatusToggle aria-label="使用个人记忆与 Skill" checked={allowPrivateKnowledge} onChange={event => setAllowPrivateKnowledge(event.target.checked)} /></label>}
     </>}
     isChoiceReady={(mode,cli)=>
-      mode!=='session'||(cli!=='codex'&&cli!=='claude')||(environmentReady && (cli!=='codex'||(!!standby.data?.ready&&!standby.isError)))}
+      providers ? !!selected : mode!=='session'||(cli!=='codex'&&cli!=='claude')||(environmentReady && (cli!=='codex'||(!!standby.data?.ready&&!standby.isError)))}
     onOpen={(mode, cli) => {
       if (mode === 'deepseek-harness') {
         onHarnessOpen?.();

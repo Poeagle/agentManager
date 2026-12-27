@@ -1,0 +1,42 @@
+import type { AgentContext } from '../types.js';
+import type { Gateway } from './provider.js';
+import type { Json, Program, Rpc } from './rpc.js';
+import type { ConversationInteraction } from '../../conversation-interactions.js';
+
+export interface Interaction {
+  card: Omit<ConversationInteraction, 'turn_id' | 'id' | 'blocking' | 'submitted'>;
+  answer: (value: Record<string, any>) => Json;
+  requestId?: string;
+}
+export interface Events {
+  text(value: string): void;
+  activity(id: string, label: string, done?: boolean, failed?: boolean): void;
+  ask(id: number | string, interaction: Interaction): void;
+  cancelQuestion(id: string): void;
+  error(reason: string): void;
+}
+export type Setup = {
+  context: AgentContext;
+  home: string;
+  env: Record<string, string>;
+  gateway: Gateway;
+  remote?: string;
+};
+export interface Driver {
+  program(setup: Setup): Program;
+  start(rpc: Rpc, setup: Setup): Promise<string>;
+  receive(
+    events: Events,
+    method: string,
+    params: Json,
+    id: number | string | undefined,
+    remote: string,
+  ): boolean;
+  // ACP settles a long-running prompt, SDK returns a durable enqueue receipt.
+  submit(rpc: Rpc, remote: string, text: string): { accepted?: Promise<unknown>; finished: Promise<unknown> };
+  cancel?(rpc: Rpc, remote: string): void;
+}
+export function decision(value: Json) {
+  if (!['accept', 'decline', 'cancel'].includes(value.decision)) throw Error('请选择允许本次、拒绝或取消');
+  return value.decision;
+}

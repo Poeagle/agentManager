@@ -1,0 +1,139 @@
+import { randomUUID } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { agentDocsMcpConnection } from '../../agent-docs-mcp.js';
+import { conversationQuestions } from '../../conversation-interactions.js';
+import { decision, type Driver } from '../stdio/protocol.js';
+import type { Json } from '../stdio/rpc.js';
+
+// The SDK stdio profile uses the public dsh-sdk-protocol wire contract.
+export const deepSeek: Driver = {
+  program({ env, home, context, gateway: { model, chat, url, token } }) {
+    const mcp = agentDocsMcpConnection(context.platformToolEnvironment);
+    const servers = mcp
+      ? {
+          agent_manager: {
+            transport: 'streamable-http',
+            url: mcp.url,
+            enabled: true,
+            headers: { Authorization: 'Bearer ${credential:OCTO_MCP}' },
+          },
+        }
+      : {};
+    const profile = [
+      {
+        id: 'llm-pi-ai',
+        config: {
+          providers: {
+            octo: {
+              apiKeyEnv: 'OCTO_KEY',
+              api: chat ? 'openai-completions' : 'openai-responses',
+              baseURL: url,
+              models: [{ id: model, contextWindow: 128000, maxTokens: 8192 }],
+              retryPolicy: { mode: 'normal', maxRetries: 0 },
+            },
+          },
+        },
+      },
+      { id: 'mcp-manager', config: { servers } },
+    ];
+    writeFileSync(join(home, 'cordis.patch.yml'), JSON.stringify(profile), { mode: 0o600 });
+    return {
+      command: process.env.AGENTMANAGER_DSH_BIN || 'dsh',
+      args: ['--profile', 'sdk'],
+      env: {
+        ...env,
+        DSH_HOME: home,
+        OCTO_KEY: token,
+        ...(mcp ? { OCTO_MCP: mcp.headers.Authorization.slice(7) } : {}),
+      },
+    };
+  },
+  async start(rpc, { context, gateway, remote }) {
+    const hello = await rpc.call('initialize', {
+      cwd: context.projectPath,
+      provider: 'octo',
+      model: gateway.model,
+      approvalRequests: true,
+      capabilities: { userQuestions: true },
+    });
+    if (hello.serverInfo?.name !== 'deepseek-harness-sdk-runtime') throw Error('无效的 DeepSeek SDK 服务');
+    const sessionId = remote ?? randomUUID();
+    if (remote) await rpc.call('session/resume', { sessionId });
+    await rpc.call('session/working-directory/get', { sessionId });
+    return sessionId;
+  },
+  receive(events, method, p, id, remote) {
+    if (!remote) return false;
+    if (p.parentSessionId === remote && method.startsWith('subagent.')) {
+      events.activity(p.childSessionId, '子 agent', method === 'subagent.finished');
+      return true;
+    }
+    if (p.sessionId !== remote) return false;
+    if (method === 'session.event') {
+      const { type, data } = p.event;
+      if (type === 'assistant/message') {
+        for (const block of data.message.content ?? []) if (block.type === 'text') events.text(block.text);
+      } else if (type === 'tool/call') events.activity(data.callId, data.name);
+      else if (type === 'tool/result')
+        events.activity(data.message.toolCallId, data.message.toolName, true, !!data.message.isError);
+      else if (type === 'turn/end' && data.reason?.kind === 'error')
+        events.error('DeepSeek Harness 执行失败，请检查 Provider、模型和工具配置');
+      return true;
+    }
+    if (method === 'user-question.cancelled') {
+      events.cancelQuestion(p.requestId);
+      return true;
+    }
+    if (id !== undefined && method === 'approval/request') {
+      events.ask(id, {
+        card: {
+          kind: 'command',
+          title: '请求操作权限',
+          detail: [p.toolName, p.reason].filter(Boolean).join('\n').slice(0, 4000),
+        },
+        answer: (value) => ({
+          outcome:
+            decision(value) === 'accept'
+              ? 'allowed-once'
+              : value.decision === 'cancel'
+                ? 'cancelled'
+                : 'rejected',
+        }),
+      });
+      return true;
+    }
+    if (id !== undefined && method === 'user-question/ask' && Array.isArray(p.questions)) {
+      const questions = conversationQuestions(
+        p.questions.map((q: Json) => ({
+          ...q,
+          question: [q.question, q.detail].filter(Boolean).join('\n'),
+          isOther: !q.intent,
+        })),
+      );
+      if (!questions) return false;
+      events.ask(id, {
+        requestId: p.requestId,
+        card: { kind: 'question', title: 'Agent 需要你的回答', detail: '', questions },
+        answer: (value) => ({
+          answers: questions.map((q) => {
+            const input = value.answers[q.id].answers[0];
+            return q.options?.some((o) => o.label === input)
+              ? { id: q.id, selected: [input] }
+              : { id: q.id, selected: [], custom: input };
+          }),
+        }),
+      });
+      return true;
+    }
+    return false;
+  },
+  submit(rpc, sessionId, text) {
+    const accepted = rpc
+      .call('session/prompt', { sessionId, contentBlocks: [{ type: 'text', text }] })
+      .then((r) => {
+        if (!r.messageId) throw Error('SDK 缺少消息回执');
+      });
+    return { accepted, finished: accepted.then(() => rpc.call('session/wait', { sessionId }, 3600000)) };
+  },
+};
