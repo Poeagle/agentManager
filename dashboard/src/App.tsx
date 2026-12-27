@@ -859,6 +859,10 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     <WorkspaceSearch.Provider value={searchWorkspace}><div data-home={homeVisible} data-handset={handset} className="workspace-root h-dvh flex flex-col" style={{ background: 'var(--bg-primary)' }}>
       {handset && <PhoneHome userId={authUser.id} openNotification={openNotification} visible={homeVisible} page={phonePage} navigate={navigatePhone}
         onProjectCreated={hasPermission(permissionsQuery.data, 'projects_create', 'write') ? addPhoneProject : undefined}
+        onProjectDeleted={id => {
+          savePendingProjects(pendingIds.filter(pending => pending !== id));
+          removeProjectTab(id);
+        }}
         pendingProjects={pendingProjects}
         createAgent={setCreateSessionProjectId} projects={phoneProjects} sessions={sessions} channels={canReadChannels?channelTabs.data?.tabs:undefined} channelLoading={canReadChannels&&channelTabs.isPending} channelError={channelTabs.isError}
         noticeHost={canReadNotices && !homeVisible ? phoneNoticeHost : null}

@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { touchScreen } from './phone-touch';
 import { test, expect } from '@playwright/test';
@@ -169,7 +169,7 @@ test('a cold Super Agent list resolves each visible runtime without opening a ch
   await page.screenshot({path:info.outputPath('phone-status.png')});
 });
 
-test('adds a project from the phone search row and keeps it available for its first agent', async ({ page }, info) => {
+test('adds a project on the phone and keeps it after the last agent is deleted until project deletion is confirmed', async ({ page }, info) => {
   const status = await (await page.request.get('/api/auth/status')).json();
   const auth = await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
     data: { username: 'e2e-admin', password: 'test-password' },
@@ -221,6 +221,38 @@ test('adds a project from the phone search row and keeps it available for its fi
   await page.reload();
   await expect(firstAgent).toBeVisible();
   await page.screenshot({ path: info.outputPath('new-project-row.png') });
+  const group = page.getByRole('button', { name: '手机项目', exact: true });
+  await expect(group).toHaveAttribute('aria-expanded', 'false');
+  await expect(group.locator('span')).toHaveText('0');
+  await expect(firstAgent).toHaveText('');
+  const layout = async () => Promise.all([group, group.locator('svg'), group.locator('strong'),
+    group.locator('span'), firstAgent].map(async element => {
+      const { x, height } = (await element.boundingBox())!;
+      return { x, height };
+    }));
+  const emptyLayout = await layout();
+  const remove = page.getByRole('button', { name: '删除项目 手机项目' });
+  const swipe = async (distance: number, target = group) => {
+    const box = (await target.boundingBox())!;
+    const y = box.y + box.height / 2;
+    const finger = touchScreen(page);
+    try {
+      await finger.start([150, y]);
+      await finger.move([150 + distance / 2, y]);
+      await finger.move([150 + distance, y]);
+      await finger.end();
+    } finally { await finger.detach(); }
+  };
+  const deletes: string[] = [];
+  page.on('request', request => {
+    if (request.method() === 'DELETE') deletes.push(new URL(request.url()).pathname);
+  });
+  await swipe(-95);
+  await expect(remove).toBeInViewport({ ratio: 1 });
+  await swipe(95);
+  await expect(remove).toBeHidden();
+  await expect(group).toHaveAttribute('aria-expanded', 'false');
+  expect(deletes).toEqual([]);
   await add.tap();
   await name.fill('演示项目');
   await location.fill('/workspace/demo');
@@ -265,9 +297,77 @@ test('adds a project from the phone search row and keeps it available for its fi
   await expect(page.getByRole('button', { name: '项目导航', exact: true })).toContainText('手机项目');
   await expect(page.getByRole('button', { name: '切换 agent', exact: true })).toContainText('首次对话');
   await page.reload();
-  await page.getByRole('button', { name: '手机项目', exact: true }).tap();
+  await expect(group.locator('span')).toHaveText('1');
+  expect(await layout()).toEqual(emptyLayout);
+  const secondPath = join(path, 'sample');
+  mkdirSync(secondPath, { recursive: true });
+  await add.tap();
+  await name.fill('测试');
+  await location.fill(secondPath);
+  await create.tap();
+  const second = page.getByRole('button', { name: '测试', exact: true });
+  await expect(second).toHaveText('测试0');
+  await page.screenshot({ path: info.outputPath('project-rows.png') });
+  await page.setViewportSize({ width: 320, height: 700 });
+  await swipe(-95, second);
+  const removeEmpty = page.getByRole('button', { name: '删除项目 测试' });
+  await expect(removeEmpty).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: info.outputPath('project-swipe.png') });
+  await removeEmpty.tap();
+  await page.getByRole('button', { name: '确认删除' }).tap();
+  await expect(second).toHaveCount(0);
+  await expect(group).toHaveText('手机项目1');
+  expect(deletes).toHaveLength(1);
+  deletes.length = 0;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await group.tap();
   await expect(page.getByRole('button', { name: '手机项目 · 首次对话' })).toBeVisible();
   await expect(firstAgent).toHaveCount(1);
+  await swipe(-95);
+  await expect(remove).toBeInViewport({ ratio: 1 });
+  await expect(group).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('button', { name: '手机项目 · 首次对话' })).toBeVisible();
+  await remove.tap();
+  const confirm = page.getByRole('dialog', { name: '删除项目' });
+  await expect(confirm).toContainText('手机项目');
+  await expect(firstAgent).toBeInViewport({ ratio: 1 });
+  await expect.poll(async () => (await firstAgent.boundingBox())!.x).toBe(emptyLayout[4].x);
+  await page.screenshot({ path: info.outputPath('project-confirm.png') });
+  await confirm.getByRole('button', { name: '取消' }).tap();
+  expect(deletes).toEqual([]);
+  const agent = page.getByRole('button', { name: '手机项目 · 首次对话' });
+  await swipe(-95, agent);
+  const deleteAgent = page.getByRole('button', { name: '删除 首次对话' });
+  await expect(deleteAgent).toBeInViewport({ ratio: 1 });
+  await expect(remove).toBeHidden();
+  await deleteAgent.tap();
+  await expect(agent).toHaveCount(0);
+  await expect(group.locator('span')).toHaveText('0');
+  await page.reload();
+  await expect(group.locator('span')).toHaveText('0');
+  await expect(second).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('after-last-agent.png') });
+  await firstAgent.tap();
+  await expect(agentDialog).toBeVisible();
+  await agentDialog.getByRole('button', { name: '关闭新建 agent · 手机项目' }).tap();
+  const endpoint = '/api/projects/' + project.id;
+  await page.route(endpoint, route => route.fulfill({ status: 403, json: { error: '无权删除项目' } }), { times: 1 });
+  for (const failed of [true, false]) {
+    await swipe(-95);
+    await expect(remove).toBeInViewport({ ratio: 1 });
+    await remove.tap();
+    await confirm.getByRole('button', { name: '确认删除' }).tap();
+    if (failed) {
+      await expect(page.getByRole('alert')).toContainText('无权删除项目');
+      await expect(group).toBeVisible();
+    }
+  }
+  await expect(group).toHaveCount(0);
+  expect(deletes).toEqual(['/api/sessions/phone-first-agent/record', endpoint, endpoint]);
+  expect(existsSync(path)).toBe(true);
+  await page.reload();
+  await expect(add).toBeVisible();
+  await expect(group).toHaveCount(0);
 });
 
 test('phone directory toolbar keeps short paths inline and scrolls in whole rows', async ({ page }, info) => {

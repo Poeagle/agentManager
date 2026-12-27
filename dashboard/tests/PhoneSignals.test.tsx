@@ -117,9 +117,17 @@ it('ranks projects by their busiest agent, using names for concurrent runs and t
   const { rerender } = render(view([...idle, session('Beta', 28, true), session('Alpha', 11, true)]));
   const names = () =>
     [...screen.getByRole('list', { name: '我的项目' }).querySelectorAll('strong')].map((n) => n.textContent);
-  expect(names()).toEqual(['Alpha', 'Beta', 'Delta', 'Charlie', 'Zero']);
+  const empty = ['Empty', 'Hidden', 'Stopped'];
+  expect(names()).toEqual(['Alpha', 'Beta', 'Delta', 'Charlie', 'Zero', ...empty]);
   rerender(view([...idle, session('Beta', 28), session('Alpha', 11)]));
-  expect(names()).toEqual(['Delta', 'Beta', 'Charlie', 'Zero', 'Alpha']);
+  expect(names()).toEqual(['Delta', 'Beta', 'Charlie', 'Zero', 'Alpha', ...empty]);
+  rerender(view(idle));
+  for (const name of ['Alpha', 'Beta', ...empty]) {
+    expect(screen.getByRole('button', { name })).toHaveTextContent(name + '0');
+  }
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Alpha' } });
+  expect(names()).toEqual(['Alpha']);
+  expect(screen.getByText('暂无 agent')).toBeVisible();
   client.clear();
 });
 
