@@ -17,7 +17,7 @@ import { ingestAllCodexSessionBindings, recoverLegacyCodexBindings } from './bin
 import { extractCodexPromptContext } from './prompt-context.js';
 import { decodeCodexText } from './text.js';
 import { codexContextSample, parseCodexMessage, codexRecordLimitWithCompaction, codexQuestionCall,codexTurnBoundary,codexHistoryReplacementIndexes } from './history.js';
-import { codexStartupConflict, readCodexRuntime, unchangedCodexExecution } from './runtime.js';
+import { codexStartupConflict, readCodexRuntime, unchangedCodexExecution, indexedCodexGuard } from './runtime.js';
 import { liveCodexState, subscribeCodexRuntimeSignals } from './runtime-signals.js';
 import {codexPermissions} from './commands.js';
 import { capabilities, requireNative, type AgentAdapter, type AgentContext, type AgentSession, type AgentLaunchPlan } from '../types.js';
@@ -109,7 +109,9 @@ export const codexAdapter: AgentAdapter = {
             return result;
         },
     },
-    telemetry: { read: async (context) => inCodexThread(requireNative(context),async()=> (await import('./controls.js')).readConversationTelemetry(requireNative(context))),contextBreakdown:async context=>inCodexThread(requireNative(context),async()=>(await import('./context-breakdown.js')).readCodexContextBreakdown(context)) },
+    telemetry: {
+        indexedGuard: context => indexedCodexGuard(requireNative(context),sessionEnvironmentId(context.session)),
+        read: async (context) => inCodexThread(requireNative(context),async()=> (await import('./controls.js')).readConversationTelemetry(requireNative(context))),contextBreakdown:async context=>inCodexThread(requireNative(context),async()=>(await import('./context-breakdown.js')).readCodexContextBreakdown(context)) },
     statistics: {
         usageEngines: visibleCodexEnvironments,
         estimateQuotaShare: async (id,bounds,usd,segment) =>

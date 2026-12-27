@@ -629,13 +629,18 @@ describe('conversation send transaction', () => {
     const source={id:'source',role:'user',text:'请核对文件。',timestamp:'2026-11-23T04:02:00Z'} as const;
     const existing=await api.agent.conversation(session.id);
     vi.mocked(api.agent.conversation).mockResolvedValue({...existing,messages:[source]});
+    const receipt=deferred<SendResult>();
     const submit=vi.spyOn(api.agent,'sendInput')
-      .mockRejectedValueOnce(new ApiError('请重新提交',409,'rejected'))
+      .mockReturnValueOnce(receipt.promise)
       .mockResolvedValue({status:'submitted'} as SendResult);
     await mount();
     fireEvent.click(await screen.findByRole('button',{name:'引用这条消息'}));
     input('调整这个检查。');
     fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
+    await waitFor(()=>expect(submit).toHaveBeenCalledOnce());
+    expect(screen.queryByRole('button',{name:'引用这条消息'})).toBeNull();
+    await act(async()=>receipt.reject(new ApiError('请重新提交',409,'rejected')));
+    expect(await screen.findByRole('button',{name:'引用这条消息'})).toBeVisible();
     expect(await screen.findByRole('alert')).toHaveTextContent('请重新提交');
     expect(screen.getByRole('group',{name:'待发送引用'})).toHaveTextContent(source.text);
     expect(screen.getByRole('textbox',{name:'发送给当前 Agent 的消息'})).toHaveTextContent('调整这个检查。');

@@ -278,4 +278,8 @@ it('keeps unchanged settings on a loaded model and rechecks explicit tier prefer
  tier='default';
  await prepareCodexModelRecovery(old,{...preference,service_tier:'default'});
  expect(calls.some(c=>c.method==='thread/resume')).toBe(true);
+ expect(calls.filter(c=>c.method==='thread/settings/update')).toHaveLength(0);
+ tier='priority';
+ await expect(prepareCodexModelRecovery(old,{...preference,service_tier:'default'})).rejects.toThrow('Fast');
+ expect(calls.filter(c=>c.method==='thread/settings/update')).toHaveLength(1);
 });

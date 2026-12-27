@@ -1582,7 +1582,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.post<{Params:{id:string};Body:{input?:unknown;attachments?:unknown;batch?:unknown}}>('/sessions/:id/input-check',async(req,reply)=>{
-    const session=getSession(req.params.id);if(!session||!canAccessAgentSession(req.user!.id,session.id))return reply.code(404).send({error:'Session not found'});
+    const session=getSession(req.params.id);if(!session||!canAccessAgentSession(req.user!.id,session))return reply.code(404).send({error:'Session not found'});
     if(session.parent_session_id)return reply.code(403).send({error:CHILD_AGENT_INPUT_ERROR});
     if(!requirePermission(req,reply,'agent_api','write'))return;
     if(typeof req.body?.input!=='string'||Buffer.byteLength(req.body.input)>MAX_INPUT_BYTES)return reply.code(400).send({error:'Invalid input'});

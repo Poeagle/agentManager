@@ -20,7 +20,7 @@ import {
 import { sessionAgent, agentNativeId, agentSupports } from "../lib/agents";
 import { isSessionEnded } from '../lib/session-signal-model';
 import { AgentIcon } from "./AgentIcon";
-import { ConversationBubble, ConversationProgressSection, recordedConversationRows, type ReplySteps, timeColor } from "./ConversationTranscript";
+import { ConversationBubble, ConversationQuoteEnabled, ConversationProgressSection, recordedConversationRows, type ReplySteps, timeColor } from "./ConversationTranscript";
 import {
   quotaHandoffLabel,
   type ConversationRetry,
@@ -1682,7 +1682,7 @@ export function SessionConversation({
     async function resolveGuard(check?:SendGuardCheck) {
       const version = draftVersion.current;
       try {
-        const confirmation = await sendGuard.confirm(sendPayload, brief ? 'brief' : undefined, check, expectedBriefNativeId);
+        const confirmation = await sendGuard.confirm(sendPayload, brief ? 'brief' : undefined, check, expectedBriefNativeId ?? (brief ? sendNativeId ?? undefined : undefined));
         if (!confirmation) return false;
         if ((!fromQuestion && draftVersion.current !== version) ||
             (fromBatch && guardEntries !== JSON.stringify(composerRef.current.value.entries.map(e=>e.id)))) {
@@ -2676,7 +2676,7 @@ export function SessionConversation({
         projectId={session.project_id}
         onOpenFile={onOpenFile}
         onNavigate={navigate}
-        onQuote={canEditDraft&&!questionActive&&!sending?setDraftQuote:undefined}
+        onQuote={canWrite?setDraftQuote:undefined}
         onQuoteJump={jumpToQuote}
       />
     );
@@ -3112,7 +3112,9 @@ export function SessionConversation({
             }}
           >
             <div className={`session-chat-feed${loading && !holding && canRead && !groups.length ? " session-chat-feed-loading" : ""}`}>
-              {feed}
+              <ConversationQuoteEnabled.Provider value={canEditDraft&&!questionActive&&!sending}>
+                {feed}
+              </ConversationQuoteEnabled.Provider>
               {nativePending && <ConversationBoundary kind="compact" before_window={contextWindow} before_tokens={contextTokens} startedAt={nativePending}/>}
               {error && (
                 <p role="alert" className="session-chat-error">

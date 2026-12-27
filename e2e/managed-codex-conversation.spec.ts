@@ -383,7 +383,22 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live','move'
         sample();
         return result;
       });
-      await chat.getByRole('button',{name:scenario==='new'?'新开':'简要压缩',exact:true}).click();
+      if(scenario==='brief'){
+        // Delay only the first read-only guard. History must start before
+        // it completes, but the source must stay attached until it succeeds.
+        const history=page.waitForRequest('**/conversation/brief?*');
+        let releaseCheck!:()=>void;
+        const checking=new Promise<void>(resolve=>{releaseCheck=resolve;});
+        let replacing=false;
+        page.on('request',req=>{if(req.url().endsWith('/new-conversation'))replacing=true;});
+        await page.route('**/input-check',async route=>{await checking;await route.continue();},{times:1});
+        try{
+          await chat.getByRole('button',{name:'简要压缩',exact:true}).click();
+          await history;
+          expect(replacing).toBe(false);
+          expect(sent).toHaveLength(0);
+        }finally{releaseCheck();}
+      }else await chat.getByRole('button',{name:'新开',exact:true}).click();
       await expect(chat.getByRole('separator',{name:scenario==='new'?'新开会话':'简要压缩'})).toBeVisible();
       if(scenario==='new')await chat.getByRole('button',{name:'发送消息',exact:true}).click();
       await expect.poll(()=>sent.length).toBe(1);

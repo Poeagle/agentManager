@@ -310,7 +310,7 @@ export interface AgentContext {
   actorUserId?: string;
   force?: boolean;
   verifyProcess?: boolean;
-  /** The caller only consumes state and observed_at. Live runtimes can omit history enrichment. */
+  /** State and timing only. Live runtimes can omit questions and other history enrichment. */
   executionOnly?: boolean;
   /** Only distinguish confirmed running, confirmed inactive and unknown. */
   runningOnly?: boolean;
@@ -700,6 +700,10 @@ export interface AgentControlsPort {
   ): Promise<AgentControlResult>;
 }
 export interface AgentTelemetryPort {
+  /** Optional facts from one validated native revision. Never cache a send decision or confirmation. */
+  indexedGuard?(context:AgentContext):Promise<{
+    runtime:AgentRuntime;usage:AgentControls['usage'];observed_at:string|null;
+  }|undefined>;
   /** Forward transcript usage even while the native stream supplies messages. */
   liveUsageFromFile?: boolean;
   contextBreakdown?(context:AgentContext):Promise<AgentContextBreakdown>;
@@ -880,6 +884,8 @@ export interface AgentLaunchPort {
   /** An opt-in target must prepare without submitting a task and preserve imported context. */
   transferEnvironments?(userId: string): Array<{id: string; name: string}>;
   supportsPlatformTools?: boolean;
+  /** Catalog agents persist supplied platformSkillInstructions in prepareFresh.
+   * Activation of that same fresh thread need not inject them a second time. */
   platformSkillDiscovery?: 'catalog' | 'directories';
   /** Runtimes where developer input can continue an active turn must wait for idle. */
   knowledgeDelivery?: 'idle';

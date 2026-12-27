@@ -270,3 +270,23 @@ describe('Skill marketplace packages', () => {
     }
   });
 });
+
+it('keeps personal skill summaries sorted, private and fresh across batches',async()=>{
+  const {personalSkillDirectory,listPlatformSkills}=await import('../src/services/platform-skills.js');
+  const base=(await personalSkillDirectory(ownerId,true))!;
+  for(let i=0;i<9;i++){
+    const dir=join(base,'test-'+i);
+    mkdirSync(dir);
+    writeFileSync(join(dir,'SKILL.md'),'# Topic '+(8-i)+'\n');
+  }
+  mkdirSync(join(base,'linked'));
+  symlinkSync(join(base,'test-0','SKILL.md'),join(base,'linked','SKILL.md'));
+  const personal=async(allowed:boolean)=>(await listPlatformSkills(ownerId,undefined,undefined,{allowed}))
+    .filter(s=>s.source==='personal');
+  expect(await personal(false)).toEqual([]);
+  const entries=await personal(true);
+  expect(entries.map(s=>s.name)).toEqual(Array.from({length:9},(_,i)=>'Topic '+i));
+  expect(entries[0]).toMatchObject({id:'test-8',updated_at:expect.any(String)});
+  writeFileSync(join(base,'test-8','SKILL.md'),'# Updated\n');
+  expect((await personal(true)).at(-1)).toMatchObject({id:'test-8',name:'Updated'});
+});

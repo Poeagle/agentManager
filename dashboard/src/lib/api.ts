@@ -348,7 +348,6 @@ export interface AgentApiContract {
   quickstart: string[];
   stateMachine: {
     states: Record<string, string>;
-    transitions: Array<{ from: string; to: string; trigger: string }>;
   };
   promptTypes: Record<string, string>;
   endpoints: AgentApiEndpoint[];

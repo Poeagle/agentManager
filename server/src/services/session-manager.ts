@@ -299,7 +299,7 @@ export function startPendingSessionWatchdog(): void {
   }, 30_000); // check every 30s
 }
 
-async function resumeCrashedSessionUnlocked(staleSession: Session, projectPath: string, skipCircuitBreaker = false, fresh = false): Promise<void> {
+async function resumeCrashedSessionUnlocked(staleSession: Session, projectPath: string, skipCircuitBreaker = false, fresh = false, catalogInjected = false): Promise<void> {
   const db = getDb();
   const sessionId = staleSession.id;
   if(isManagedAgentActive(sessionId))return;
@@ -308,7 +308,8 @@ async function resumeCrashedSessionUnlocked(staleSession: Session, projectPath: 
   const adapter=agentForSession(staleSession);
   const context=sessionAgentContext(staleSession,{projectPath,sharedAccess:!staleSession.created_by_user_id||isAdmin(staleSession.created_by_user_id),
     // An explicit reload stops the old worker before preparing the new launch.
-    ...await sessionPlatformTools({...staleSession,status:'launching'})});
+    // Always reauthorize tool access, even for a thread we just prepared.
+    ...await sessionPlatformTools({...staleSession,status:'launching'},!catalogInjected)});
   const launch=await adapter.launch.prepare(context,'',true);
   if (cancelledSessionLifecycles.has(sessionId)) throw Error('会话恢复已取消');
   const task = staleSession.task;
@@ -629,6 +630,7 @@ export function newSessionConversation(
           AND COALESCE(native_session_id,codex_session_id,claude_session_id)=?`):undefined;
       if(setLaunchStatus&&setLaunchStatus.run('launching',sessionId,session.status,context.nativeId).changes!==1)
         throw Error('agent 状态已变化，切换尚未执行');
+      const launchReady=performance.now();
       let prepared:string;
       try{
         if(preference&&!replacement&&!environmentChange&&!transfer){
@@ -688,6 +690,7 @@ export function newSessionConversation(
       }finally{
         setLaunchStatus?.run(session.status,sessionId,'launching',context.nativeId);
       }
+      const nativeReady=performance.now();
       const existingIdentity=getDb().prepare(`SELECT 1 FROM sessions WHERE COALESCE(agent_id,cli_type)=?
         AND COALESCE(native_session_id,codex_session_id,claude_session_id)=? LIMIT 1`).get(target.descriptor.id,prepared);
       if(!prepared||prepared===context.nativeId||existingIdentity)throw Error('新会话未返回独立的原生标识');
@@ -705,6 +708,7 @@ export function newSessionConversation(
       checkHandoffAccess?.();
       checkSource();
       if(cancelledSessionLifecycles.has(sessionId))throw Error('新开已取消');
+      const sourceReady=performance.now();
       history=snapshotConversation(sessionId);
       // This row is the rollback source until the replacement is ready.
       sessionLifecyclePromises.set(history,sessionLifecyclePromises.get(sessionId)!);
@@ -755,7 +759,12 @@ export function newSessionConversation(
       })();activated=true;
       if (targetSession || move) await target.lifecycle.bind(destination, fresh);
       else await binding(fresh);
-      await resumeCrashedSessionUnlocked(getSession(sessionId)!,move?.path ?? project.path,true,true);
+      const bound=performance.now();
+      // Only the same project and account can reuse the catalog injected by
+      // prepareFresh. Directory-based agents need their launch instructions.
+      const catalogInjected=!!session.project_id && !move && !transfer && !replacement && !environmentChange &&
+        target.launch.platformSkillDiscovery==='catalog' && !!platformTools.platformSkillInstructions;
+      await resumeCrashedSessionUnlocked(getSession(sessionId)!,move?.path ?? project.path,true,true,catalogInjected);
       const current=getSession(sessionId);
       if(!current||nativeConversationId(current)!==fresh||!isSessionActive(sessionId))throw Error('新会话尚未就绪');
       if (move) {
@@ -765,9 +774,20 @@ export function newSessionConversation(
         sessionAccessChanged(sessionId);
         broadcastEphemeral({type:'session.environment', session_id:sessionId, project_id:session.project_id??undefined});
       }
+      const active=performance.now();
+      const kind=options?.brief || transfer?.mode === 'brief' ? 'brief' : 'new';
       if (!replacement?.copiesHistory && transfer?.mode !== 'full')
-        await finishTabConversation(context, options?.brief || transfer?.mode === 'brief' ? 'brief' : 'new',
-          Math.round(performance.now() - started) + (options?.preparationMs ?? 0));
+        await finishTabConversation(context,kind,Math.round(active-started)+(options?.preparationMs??0));
+      const finished=performance.now();
+      if (archiveInBackground && finished-started>10) {
+        // One aggregate per slow switch. Do not log identities, payloads or paths.
+        console.info('[Conversation switch]',{
+          kind, preparationMs:options?.preparationMs??0, preflightMs:Math.round(launchReady-started),
+          nativeMs:Math.round(nativeReady-launchReady), recheckMs:Math.round(sourceReady-nativeReady),
+          bindingMs:Math.round(bound-sourceReady), activationMs:Math.round(active-bound),
+          boundaryMs:Math.round(finished-active), serverMs:Math.round(finished-started),
+        });
+      }
       insertEvent({session_id:sessionId,type:'conversation_new',data:{previousSessionId:history,nativeSessionId:fresh}});
       recordNew('completed',{related_native_id:fresh});
       recordSessionBinding(current,fresh,context.nativeId);

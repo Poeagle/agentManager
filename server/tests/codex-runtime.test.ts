@@ -38,6 +38,24 @@ describe('Codex native execution status',()=>{
     expect(states.every(s=>s.state==='idle')).toBe(true);
     expect(scan.mock.calls.filter(([path])=>path===join(dir,'sessions'))).toHaveLength(1);
   });
+  it('rechecks file identity and live events without rediscovering an unchanged source during a switch',async()=>{
+    const finder=await import('../src/services/prompt-context.js');
+    const signals=await import('../src/services/agents/codex/runtime-signals.js');
+    const lookup=vi.spyOn(finder,'findCodexRollout');
+    writeFileSync(file,event('task_complete',1,{turn_id:'first'}));
+    const first=await readCodexRuntime(id);
+    const state=()=>readCodexRuntime(id,{executionOnly:true});
+    lookup.mockClear();
+    expect(await state()).toMatchObject({state:'idle',last_activity_at:first.last_activity_at,completed_turn_id:'first'});
+    expect(lookup).not.toHaveBeenCalled();
+    signals.setLiveCodexRuntime(id,'test','running');
+    try{expect((await state()).state).toBe('running');}finally{signals.clearLiveCodexRuntime(id,'test');}
+    appendFileSync(file,event('task_started',2));
+    expect((await state()).state).toBe('running');
+    expect(lookup).toHaveBeenCalled();
+    rmSync(file);
+    expect((await state()).state).toBe('unknown');
+  });
   it('restores an unchanged execution checkpoint after restart without replay and rejects rewritten files',async()=>{
     const database=createTestDatabase();
     const {open}=await import('fs/promises');

@@ -112,6 +112,7 @@ test('retires web dispatch, preserves records and runs a signed channel without 
     await expect(navigation.getByRole('button',{name:'平台 AI',exact:true})).toHaveCount(0);
     expect((await page.request.post('/api/platform-ai/messages',{data:{content:'test',request_id:'removed'}})).status()).toBe(404);
     await navigation.getByRole('button',{name:'Agent API',exact:true}).click();
+    await expect(page.getByText('平台能力目录',{exact:true})).toBeVisible();
     await page.getByText('平台能力目录',{exact:true}).click();
     await page.getByLabel('搜索平台能力').fill('platform-ai/deliveries');
     await expect(page.getByText('GET /api/platform-ai/deliveries',{exact:true})).toBeVisible();
@@ -780,7 +781,7 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   const icons = workspace.getByRole('group',{name:'对话阅读工具'});
   const iconOrder = ['搜索对话','交付物索引','固定章节目录','任务跟踪','定时任务','会话设置','通知记录'];
   const checkToolbar = async () => {
-    await expect(displayMode).toBeInViewport();
+    await expect(displayMode).toHaveCount(0);
     const tools = iconOrder.map(name=>icons.getByRole('button',{name,exact:true}));
     const positions = [];
     for (const tool of tools) {
@@ -789,7 +790,7 @@ test('Channels has one persistent workspace per bot and can switch chats and add
       positions.push((await tool.boundingBox())!.x);
     }
     expect(positions).toEqual([...positions].sort((a,b)=>a-b));
-    expect((await displayMode.boundingBox())!.y).toBeLessThan((await icons.boundingBox())!.y);
+    await expect(icons).toBeInViewport();
   };
   await checkToolbar();
   await icons.getByRole('button',{name:'通知记录'}).click();
@@ -955,7 +956,7 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await expect(nav.getByRole('button',{name:/研发协调 的会话/})).toHaveCount(0);
   const settingsButton = manager.getByRole('button',{name:'渠道设置'});
   await expect(manager.getByRole('group',{name:'对话阅读工具'}).getByRole('button',{name:'渠道设置'})).toBeVisible();
-  await expect(displayMode).toBeVisible();
+  await expect(displayMode).toHaveCount(0);
   await expect(manager.getByText(/Luna Max Fast · 优先|使用 Codex Engine 默认模型/)).toHaveCount(0);
   await settingsButton.click();
   const settings = page.getByRole('dialog',{name:'渠道设置'});

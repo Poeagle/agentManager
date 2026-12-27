@@ -207,13 +207,6 @@ export function AgentGuideModal({
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
                 <Section title="Session states">
                   <DefinitionList values={contract.stateMachine.states} />
-                  <div className="mt-3 space-y-1.5">
-                    {contract.stateMachine.transitions.map((transition) => (
-                      <div key={`${transition.from}-${transition.to}-${transition.trigger}`} className="text-xs">
-                        <code>{transition.from}</code> → <code>{transition.to}</code>: {transition.trigger}
-                      </div>
-                    ))}
-                  </div>
                 </Section>
                 <Section title="Prompt types">
                   <DefinitionList values={contract.promptTypes} />
@@ -438,7 +431,6 @@ export function generateGuide(contract: AgentApiContract, baseUrl: string, conte
     '',
     '## Session states',
     ...Object.entries(contract.stateMachine.states).map(([name, value]) => `- ${name}: ${value}`),
-    ...contract.stateMachine.transitions.map((transition) => `- ${transition.from} -> ${transition.to}: ${transition.trigger}`),
     '',
     '## Prompt types',
     ...Object.entries(contract.promptTypes).map(([name, value]) => `- ${name}: ${value}`),

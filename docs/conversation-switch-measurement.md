@@ -5,7 +5,7 @@
 ## 采样
 
 1. 记录实例、Git 提交、App Server 版本、入口（Projects 或 SuperAgent）、操作（新开或简要压缩）、同账号或跨账号、当前对话规模、累计归档条数、同时活跃的会话数以及是否带附件。同一轮只改变一个条件。单独测首次冷切换、前台操作后预热命中和连续切换，保留失败及未知结果。
-2. 网页开发者工具的 Network 和 Performance 分开记点击到新会话可用、提交输入到接收确认、接收到首个可见回复。Network 分开记录 `GET .../conversation/brief`、`POST .../new-conversation`、归档首批加载和输入提交。新开通常没有简要读取或自动提交。没有观察到的阶段留空。
+2. 网页开发者工具的 Network 和 Performance 分开记点击到新会话可用、提交输入到接收确认、接收到首个可见回复。Network 分开记录切换前后的 `POST .../input-check`、`GET .../conversation/brief`、`POST .../new-conversation`、归档首批加载和输入提交。新开通常没有简要读取或自动提交。没有观察到的阶段留空。
 3. 在平台日志按请求 ID 配对请求起止，读取 `responseTime`。对照同一次切换的 `[Codex fresh]` 记录。该行目前没有请求 ID，按时间窗及串行操作匹配。并发切换或同窗有多条候选时，HTTP 耗时仍可按请求 ID 使用，原生阶段只能作为独立样本。采样尽量串行，记录每组样本数、中位数、P90 和失败数。
 4. 同时检查切换成功后可读取旧对话分界、草稿保留及后续输入只接收一次。主动复现结束后，先确认 Engine、模型响应服务和平台测试进程退出，端口与 Socket 释放，再清理数据目录。
 
@@ -13,7 +13,7 @@ Linux systemd 开发实例可使用下列日志入口。填入该次采样的时
 
 ```bash
 journalctl -u octoally-dev.service --since "$sample_start" --until "$sample_end" --no-pager -o cat |
-  rg 'incoming request|request completed|reqId|responseTime|statusCode|/conversation/brief|/new-conversation|\[Codex fresh\]'
+  rg 'incoming request|request completed|reqId|responseTime|statusCode|/conversation/brief|/new-conversation|\[Codex fresh\]|\[Conversation switch\]'
 ```
 
 本地前台启动的服务可对标准输出使用同一筛选式。`[Codex fresh]` 在原生准备成功后输出，不能据此确认整个切换成功。
@@ -27,7 +27,11 @@ journalctl -u octoally-dev.service --since "$sample_start" --until "$sample_end"
 | HTTP `responseTime` | 单次 HTTP 请求。切换接口还包含平台会话状态检查、绑定与分界写入 |
 | 归档分界及索引 | 浏览器切换将待合并分界写入 SQLite。后台归档保存索引并确认分界已合并。分别观察切换回执和历史归档可读时间 |
 
-平台日志不会单独量出原生内部步骤、数据库分界写入或索引合并耗时。如需拆分，在隔离进程中对对应调用采样。用相同累计条数比较版本，确认返回前索引字节未被改写、重启后仍可读分界、后续归档合并。已有确定性回归可单独执行。
+手动简要压缩在已知原生会话身份时同时开始发送检查和历史读取。两项均通过后才发起切换，重叠时间只算一次。分隔线记录前端准备时间加服务端从进入切换流程到确认新绑定可用的时间。它不含切换请求的完整往返、分界写入、后续复查和输入确认。验收 10 毫秒目标时，从浏览器点击开始，到新会话可用为止。切换回执只能给出这一过程的时间下限。单独列出输入接收确认和模型首字。
+
+后台归档模式下，服务端成功写入分界且内部耗时超过 10 毫秒时，`[Conversation switch]` 按顺序记录准备与预检、原生准备、原会话复核、停止与重新绑定、激活和分界写入。`serverMs` 只统计以上服务端步骤，`preparationMs` 是单列的前端准备时间。`[Codex fresh]` 的各阶段已包含在 `nativeMs` 中。多请求并发时不能按相邻日志推断它们属于同一次切换。
+
+平台日志不会单独量出原生内部步骤或索引合并耗时。如需拆分，在隔离进程中对对应调用采样。用相同累计条数比较版本，确认返回前索引字节未被改写、重启后仍可读分界、后续归档合并。已有确定性回归可单独执行。
 
 ```bash
 npm --prefix server test -- --run tests/conversation-reader.test.ts -t 'persists a switch without rewriting the index'

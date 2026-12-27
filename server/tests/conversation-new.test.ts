@@ -434,6 +434,7 @@ describe('fresh conversation in the same agent',()=>{
   }finally{await app.close();}
  });
  it.each(['new', 'brief', 'reload', 'compact'] as const)('keeps the platform identity through %s', async operation => {
+  const catalog=vi.spyOn(await import('../src/services/platform-skills.js'),'platformSkillCatalog');
   const user = createUser({username:'tab-owner',password:'password1',role:'admin'});
   getDb().prepare("UPDATE sessions SET created_by_user_id=? WHERE id='new-test'").run(user.id);
   writeFileSync(rollout(native),codexRecord('session_meta',{id:native})+
@@ -453,6 +454,10 @@ describe('fresh conversation in the same agent',()=>{
      : await compactSessionConversation('new-test',native);
    expect(result).toMatchObject({ok:true});
    if(replaces){
+     expect(catalog).toHaveBeenCalledOnce();
+     expect(prepareCodexModelRecovery).toHaveBeenCalledWith(defaultFresh,null,expect.objectContaining({
+       AGENT_MANAGER_COLLABORATION_SESSION:expect.any(String),
+     }));
      expect(runtime.mock.calls.filter(([c])=>c.nativeId===native&&c.executionOnly)).toHaveLength(2);
    }
    const current = getSession('new-test')!;

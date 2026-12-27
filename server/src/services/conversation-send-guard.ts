@@ -39,8 +39,19 @@ export function validGuardToken(token:unknown,session:AgentSession,userId:string
 /** Read neutral telemetry and runtime without changing the session. */
 export async function inspectSendGuard(session:AgentSession,userId:string,payload:unknown,policy=sendGuardPolicy()){
  const adapter=agentForSession(session),context=sessionAgentContext(session,{actorUserId:userId});
- const now=Date.now();let usage:Awaited<ReturnType<typeof adapter.telemetry.read>>|null=null,runtime:Awaited<ReturnType<typeof adapter.runtime.read>>|null=null;
- if(policy.enabled&&context.nativeId){const results=await Promise.allSettled([adapter.telemetry.read(context),adapter.runtime.read(context)]);if(results[0].status==='fulfilled')usage=results[0].value;if(results[1].status==='fulfilled')runtime=results[1].value;}
+ let usage:Awaited<ReturnType<typeof adapter.telemetry.read>>|null=null,runtime:Awaited<ReturnType<typeof adapter.runtime.read>>|null=null;
+ if(policy.enabled&&context.nativeId){
+  const prepared=await adapter.telemetry.indexedGuard?.(context).catch(()=>undefined);
+  if(prepared){
+   usage=prepared;
+   runtime=prepared.runtime;
+  }else{
+   const results=await Promise.allSettled([adapter.telemetry.read(context),adapter.runtime.read({...context,executionOnly:true})]);
+   if(results[0].status==='fulfilled')usage=results[0].value;
+   if(results[1].status==='fulfilled')runtime=results[1].value;
+  }
+ }
+ const now=Date.now();
  const finite=(value:unknown):number|null=>typeof value==='number'&&Number.isFinite(value)&&value>=0?value:null;
  const tokens=finite(usage?.usage?.last.total_tokens),window=finite(usage?.usage?.window),percent=tokens!==null&&window&&window>0?Math.min(100,tokens/window*100):null;
  const idle=!!runtime&&['idle','interrupted','failed'].includes(runtime.state),last=idle&&runtime?.last_turn_ended_at?Date.parse(runtime.last_turn_ended_at):NaN;
