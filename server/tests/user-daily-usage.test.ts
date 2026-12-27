@@ -867,6 +867,18 @@ it('recovers incomplete input evidence only for the bound user on matching accou
  alter.run(owner,'requested',mine);
  db.prepare("UPDATE codex_usage_records SET total_tokens=65 WHERE event_id=unhex(?)").run(usageRequestKey('mine'));
  expect((await read(owner)).usage.requests).toBe(2);
+ const before=await read(other);
+ splitStatistics(db,4);
+ const sql=vi.spyOn(db,'prepare');
+ try{
+   expect((await read(other)).reconciliation).toEqual(before.reconciliation);
+   const queries=sql.mock.calls.map(([q])=>String(q)).filter(q=>q.includes('directories AS MATERIALIZED')||q.includes('matches AS ('));
+   expect(queries).toHaveLength(2);
+   const steps=queries.flatMap(q=>db.prepare('EXPLAIN QUERY PLAN '+q).all({
+     owner:other,start:now-1000,end:now+1000,accounts:'["native"]',paths:'{}',
+   }) as {detail:string}[]);
+   expect(steps.map(s=>s.detail).filter(d=>/^SCAN (f$|usage\d+\.statistics_templates)/.test(d))).toEqual([]);
+ }finally{sql.mockRestore();}
 });
 
 it('uses matched receipts from settled intervals for daily totals, project splits and conversation boundaries',async()=>{
@@ -969,8 +981,24 @@ it('uses matched receipts from settled intervals for daily totals, project split
    expect((await read()).estimated_quota_percent).toBe(0);
    expect(accountSources('native',240)?.platform).toBe(0);
    db.prepare("UPDATE statistics_input_attempts SET actor=? WHERE source=? AND client='followup'").run(other,first);
+   const original=db.prepare("SELECT shape FROM statistics_templates WHERE id=(SELECT template FROM statistics_receipts WHERE source=?)").pluck().get(first);
    db.prepare("UPDATE statistics_templates SET shape=json_set(shape,'$.cost.unit','USD','$.cost.basis','api') WHERE id=(SELECT template FROM statistics_receipts WHERE source=?)").run(first);
    expect((await read()).estimated_quota_percent).toBe(0);
+   splitStatistics(db,4);
+   const sql=vi.spyOn(db,'prepare');
+   try{
+     expect((await read()).estimated_quota_percent).toBe(0);
+     const shard=statisticsSchema(db,first);
+     db.prepare(`UPDATE ${shard}.statistics_templates SET shape=? WHERE id=(SELECT template FROM ${shard}.statistics_receipts WHERE source=?)`)
+       .run(original,first);
+     expect((await read()).estimated_quota_percent).toBeCloseTo(2);
+     const statement=sql.mock.calls.find(([q])=>String(q).includes('FROM eligible s CROSS JOIN'))?.[0];
+     expect(statement).toBeDefined();
+     const steps=db.prepare('EXPLAIN QUERY PLAN '+statement).all({
+       account:'native',identity,published:end,owner:other,rate:'test',start:Date.parse(time('00')),end:Date.parse(end),
+     }) as {detail:string}[];
+     expect(steps.map(step=>step.detail).filter(d=>/^SCAN (price\b|usage\d+\.statistics_templates)/.test(d))).toEqual([]);
+   }finally{sql.mockRestore();}
  }finally{await app.close();await usageReports.stopUsageReports();}
 },30000);
 

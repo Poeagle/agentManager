@@ -16,10 +16,14 @@ export function dailyStatement(db:Database.Database,sql:string):Database.Stateme
  return statement;
 }
 
+// Match one row per receipt. A verified message has a unique turn and
+// recovery is keyed by the receipt. Correlated subqueries inside GROUP BY
+// otherwise rescan the recovery table for each aggregate.
+export const dailyAttribution=`LEFT JOIN tracked t ON t.source=r.source
+   LEFT JOIN proven p ON p.source=r.source AND p.message=r.input_id
+   LEFT JOIN recovered f ON f.source=r.source AND f.request_id=r.request_id`;
 export function dailyActor(binding:string) {
- return `CASE WHEN r.at_ms>=t.since THEN COALESCE(p.actor,
-   (SELECT f.actor FROM recovered f WHERE f.source=r.source AND f.request_id=r.request_id))
-   ELSE ${binding}.binding_owner END`;
+ return `CASE WHEN r.at_ms>=t.since THEN COALESCE(p.actor,f.actor) ELSE ${binding}.binding_owner END`;
 }
 export const dayRange='BETWEEN CAST(@start/86400000 AS INTEGER) AND CAST((@end-1)/86400000 AS INTEGER)';
 // SQL aliases b and t are the bucket and its immutable template.
@@ -50,8 +54,7 @@ export function dailyFacts(db:Database.Database,projects=false){
    SELECT r.source,r.request_id,r.at_ms/86400000 AS day,r.template,r.at,r.amount,r.tool_calls,p.project,
      ${dailyActor('s')} actor ${projects?',s.project AS original_project':''}
    FROM day_receipts r JOIN ${sources} s ON s.source=r.source
-   LEFT JOIN tracked t ON t.source=r.source
-   LEFT JOIN proven p ON p.source=r.source AND p.message=r.input_id
+   ${dailyAttribution}
  ), credited AS MATERIALIZED (
    SELECT source,day,template,count(*) seen,
      count(*) FILTER (WHERE actor=@owner

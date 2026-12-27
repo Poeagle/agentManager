@@ -2,7 +2,7 @@ import {statisticsSchema,statisticsSchemas} from '../../../db/statistics-databas
 import {estimateUsageUsd,usageRateVersion} from './usage-credits.js';
 import {getDb} from '../../../db/index.js';
 import {tokenColumns} from '../../../db/statistics-storage.js';
-import {dailyActor,dailyStatement} from '../../daily-usage-facts.js';
+import {dailyActor,dailyAttribution,dailyStatement} from '../../daily-usage-facts.js';
 import {inputEvidence} from '../../input-evidence.js';
 import {usageRequestKey} from './usage-storage.js';
 
@@ -48,6 +48,10 @@ export function accountSources(account:string,total:number){
 
 // Both selectors run against the same request index. Daily totals restrict
 // ownership before matching. A conversation segment uses native file positions.
+// The day query checks this on the local shard, before namespacing template IDs.
+export const quotaPrice=`(price.shape->>'$.cost.unit'='credits' OR
+  (price.shape->>'$.cost.unit'='USD' AND price.shape->>'$.cost.basis'='public_usd_reference'))`;
+
 export type QuotaScope =
   | {source:string;after:number;through:number}
   | {bindings:string;owner:string;projects:Map<string|null,number>;visible?:Set<string>};
@@ -65,12 +69,13 @@ export function matchedQuota(account:string,identity:string,published:string,sta
   // Seek to the first closing sample. An interval is (start,end] even at
   // midnight or when the request and the sample have different UTC offsets.
   const receipts=daily?'day_receipts':statisticsSchema(db,scope.source)+'.statistics_receipts';
-  const templates=daily?'statistics_templates':statisticsSchema(db,scope.source)+'.statistics_templates';
+  const priceFilter=daily?'':`AND EXISTS(SELECT 1 FROM ${statisticsSchema(db,scope.source)}.statistics_templates price
+    WHERE price.id=r.template AND ${quotaPrice})`;
   const rows=dailyStatement(db,`${selection}
     SELECT l.model,l.tier,${tokenColumns.map(k=>'l.'+k)},
       ${project} project,i.data->>'$.change' change,i.data->>'$.weight' weight
     FROM eligible s CROSS JOIN ${receipts} r USING(source)
-    ${daily?'LEFT JOIN tracked t ON t.source=s.source LEFT JOIN proven p ON p.source=s.source AND p.message=r.input_id':''}
+    ${daily?dailyAttribution:''}
     CROSS JOIN codex_usage_records l ON ${ledgerMatch()}
     CROSS JOIN codex_usage_intervals i ON i.account=l.account AND i.identity=@identity AND i.end=(
       SELECT x.end FROM codex_usage_intervals x WHERE x.account=l.account AND x.identity=@identity
@@ -80,9 +85,7 @@ export function matchedQuota(account:string,identity:string,published:string,sta
       AND ${daily?`(${dailyActor('s')})=@owner
         AND (l.metadata->>'$._turn' IS NULL OR p.turn IS NULL OR l.metadata->>'$._turn'=p.turn)`
         :'r.position>@after AND r.position<=@through'}
-      AND EXISTS(SELECT 1 FROM ${templates} price WHERE price.id=r.template AND
-        (price.shape->>'$.cost.unit'='credits' OR
-         (price.shape->>'$.cost.unit'='USD' AND price.shape->>'$.cost.basis'='public_usd_reference')))
+      ${priceFilter}
       AND julianday(i.start)<julianday(r.at) AND i.data->>'$.reason' IS NULL
       AND i.data->>'$.rateVersion'=@rate AND i.data->>'$.weight'>0
     GROUP BY l.event_id HAVING count(*)=1`).iterate({

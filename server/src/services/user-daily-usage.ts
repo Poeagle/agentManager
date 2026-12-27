@@ -1,12 +1,12 @@
 import {tokenColumns} from '../db/statistics-storage.js';
 import {statisticsSchemas,statisticsLocalId} from '../db/statistics-database.js';
-import {ledgerMatch,registerUsageLedger} from './agents/codex/usage-sources.js';
+import {ledgerMatch,quotaPrice,registerUsageLedger} from './agents/codex/usage-sources.js';
 import {workspaceAgentId,superAgentChannelNames,superAgentChannelSql} from './super-agent-usage.js';
 import {channelTabs} from './platform-ai/channel-tabs.js';
 import {userHasPermission} from './rbac.js';
 import {inputEvidence} from './input-evidence.js';
 import {nativeUsageRoots} from './native-usage.js';
-import { dailyActor, dailyFacts, dailyStatement, dayRange } from './daily-usage-facts.js';
+import { dailyActor, dailyAttribution, dailyFacts, dailyStatement, dayRange } from './daily-usage-facts.js';
 import type Database from 'better-sqlite3';
 import type { DailyQuotaSnapshot } from './agents/codex/usage-reports.js';
 import { findUserById, userProjectIds } from '../auth.js';
@@ -115,7 +115,7 @@ const dailyBindings = (db:Database.Database)=>`${inputEvidence(db)}, ${nativeUsa
 // A directory identifies a project, never a sender. A missing client receipt
 // can use the original session owner only when the ledger and scope agree.
 // Keep this separate from proven, which is evidence of platform submission.
-function dailyEvidence(db:Database.Database) {
+function dailyEvidence(db:Database.Database,priceFilter?:string) {
   // Bound receipt joins before combining shards. The global union can
   // otherwise expand all historical rows when even one day is dirty.
   const schemas=statisticsSchemas(db);
@@ -123,6 +123,7 @@ function dailyEvidence(db:Database.Database) {
     ${schemas.map((schema,i)=>`SELECT r.source,r.request_id,r.input_id,r.at,r.at_ms,r.amount,r.tool_calls,
       r.inherited,${statisticsLocalId('r.template',i,schemas.length)} AS template,${tokenColumns.map(k=>'r.'+k)}
       FROM today t CROSS JOIN ${schema}.statistics_receipts r USING(source)
+      ${priceFilter?`CROSS JOIN ${schema}.statistics_templates price ON price.id=r.template AND ${priceFilter}`:''}
       WHERE r.inherited IS NOT 1 AND r.at_ms>=@start AND r.at_ms<@end`).join(' UNION ALL ')}
   )`;
   const empty='recovered(source,request_id,actor) AS (SELECT NULL,NULL,NULL WHERE 0)';
@@ -146,7 +147,7 @@ function dailyEvidence(db:Database.Database) {
       HAVING count(u.message)=count(*) AND count(*) FILTER(WHERE a.operation IS NOT NULL AND
         (v.message IS NULL OR a.actor IS NOT b.binding_owner OR a.project IS NOT b.project OR a.state='failed'))=0
     ), recovered AS MATERIALIZED (
-      SELECT s.source,r.request_id,s.actor
+      SELECT DISTINCT s.source,r.request_id,s.actor
       FROM missing_turns s JOIN (SELECT DISTINCT source,turn,message FROM inputs) i USING(source,turn)
       CROSS JOIN day_receipts r ON r.source=s.source AND r.input_id=i.message
       CROSS JOIN codex_usage_records l ON ${ledgerMatch('s.environment')}
@@ -156,13 +157,13 @@ function dailyEvidence(db:Database.Database) {
     )`;
 }
 const workspaceRegistered=new WeakSet<Database.Database>();
-const ownedToday = (db:Database.Database)=>`
+const ownedToday = (db:Database.Database,quotaOnly=false)=>`
   WITH today AS MATERIALIZED (
     SELECT DISTINCT source FROM statistics_daily
     WHERE day BETWEEN CAST(@start/86400000 AS INTEGER) AND CAST((@end-1)/86400000 AS INTEGER) AND last_ms>=@start AND first_ms<@end
     UNION SELECT source FROM statistics_day_changes WHERE day ${dayRange}
   ),
-  ${dailyEvidence(db)}, owned AS MATERIALIZED (
+  ${dailyEvidence(db,quotaOnly?quotaPrice:undefined)}, owned AS MATERIALIZED (
     SELECT receipt_source AS source,agent,environment,receipt_native_id AS native_id,binding_owner FROM bindings b
     WHERE binding_owner=@owner OR EXISTS(SELECT 1 FROM proven p WHERE p.source=b.receipt_source AND p.actor=@owner)
   )
@@ -359,20 +360,17 @@ function projectAudit(db:Database.Database,params:{owner:string;start:number;end
   const rows=dailyStatement(db,`WITH today AS MATERIALIZED (
     SELECT source FROM statistics_daily WHERE day ${dayRange} AND last_ms>=@start AND first_ms<@end
     UNION SELECT source FROM statistics_day_changes WHERE day ${dayRange}
-  ), ${dailyEvidence(db)}, directories AS MATERIALIZED (
+  ), ${dailyEvidence(db,"price.shape->>'$.cost.basis'='public_usd_reference' AND price.shape->>'$.cost.complete'=1")}, directories AS MATERIALIZED (
     SELECT key cwd,value project FROM json_each(@paths) WHERE value IS NOT NULL
   ), scoped AS MATERIALIZED (
     SELECT s.environment,l.event_id,d.project,${dailyActor('s')} actor,r.amount
     FROM (SELECT receipt_source source,receipt_native_id native_id,environment,binding_owner FROM bindings
       WHERE agent='codex' AND environment IN (SELECT value FROM json_each(@accounts))) s
     CROSS JOIN day_receipts r USING(source)
-    LEFT JOIN tracked t ON t.source=r.source
-    LEFT JOIN proven p ON p.source=r.source AND p.message=r.input_id
+    ${dailyAttribution}
     CROSS JOIN codex_usage_records l ON ${ledgerMatch('s.environment')}
-    JOIN directories d ON d.cwd=l.cwd
+    CROSS JOIN directories d ON d.cwd=l.cwd
     WHERE r.inherited IS NOT 1 AND r.at_ms>=@start AND r.at_ms<@end AND r.amount IS NOT NULL
-      AND EXISTS (SELECT 1 FROM statistics_templates f WHERE f.id=r.template
-        AND f.shape->>'$.cost.basis'='public_usd_reference' AND f.shape->>'$.cost.complete'=1)
     GROUP BY s.environment,l.event_id HAVING count(*)=1
   ) SELECT environment,project,count(*) requests, sum(amount) total_usd,
     total(amount) FILTER(WHERE actor=@owner) mine_usd,total(amount) FILTER(WHERE actor<>@owner) others_usd,
@@ -395,8 +393,7 @@ function readReconciliation(db: Database.Database, params:{start:number;end:numb
         CASE WHEN ${dailyActor('a')}=a.binding_owner THEN a.channel END) project,
       ${dailyActor('a')} responsible
       FROM project_bindings a CROSS JOIN day_receipts r ON r.source=a.receipt_source
-      LEFT JOIN tracked t USING(source)
-      LEFT JOIN proven p ON p.source=r.source AND p.message=r.input_id) r
+      ${dailyAttribution}) r
     WHERE r.inherited IS NOT 1 AND at_ms>=@start AND at_ms<@end
     GROUP BY agent,request_id,at_ms,input_tokens,cached_input_tokens,output_tokens,reasoning_output_tokens,total_tokens
   ) SELECT coalesce(sum(assigned),0) assigned,coalesce(sum(missing_project),0) missing_project,
@@ -473,7 +470,7 @@ function computeDailyUsage(db:Database.Database,reports:Reports,owner:string,tim
     function personalQuota(id:string,credits:number){
       if(quotaByAccount.has(id))return quotaByAccount.get(id)!;
       const projects=new Map<string|null,number>();
-      const bindings=`${ownedToday(db)}, ${visibleProjects ? projectBindings('@owner') + ',' : ''} eligible AS MATERIALIZED (
+      const bindings=`${ownedToday(db,true)}, ${visibleProjects ? projectBindings('@owner') + ',' : ''} eligible AS MATERIALIZED (
         SELECT o.source,o.native_id,o.binding_owner,${visibleProjects ? resolvedProject : 'NULL'} project
         FROM owned o ${visibleProjects ? 'JOIN project_bindings b ON b.receipt_source=o.source' : ''}
         WHERE o.agent='codex' AND o.environment=@account
