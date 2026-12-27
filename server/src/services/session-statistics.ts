@@ -794,6 +794,19 @@ export function readTabUsageIntervals(context: AgentContext, {source,parent,befo
   return {...page,rows,next_before:next ? json([next,null]) : null};
 }
 
+/** Read in the same transaction as the aggregate, including retained bindings
+ * without receipts and sources predating the revision triggers. */
+export function tabReportRevision(context: AgentContext) {
+  const current=sourceFor(context);
+  if(!current)return null;
+  const {db,key}=current;
+  const scope={current:key,tab:context.session.id??null,project:context.session.project_id??null,owner:current.owner};
+  return db.prepare(tabUsageSourcesSql+`
+    SELECT group_concat(t.source||':'||(s.source IS NOT NULL)||hex(v.revision), ',' ORDER BY t.source)
+    FROM tab_sources t LEFT JOIN session_statistics_sources s USING(source)
+    LEFT JOIN statistics_report_versions v USING(source)`).pluck().get(scope) as string;
+}
+
 /** Sort and filter across every retained binding. Expand historical rows through the same scoped ids. */
 export function readTabUsageReport(context: AgentContext, query: TabUsageReportQuery): UsageReportPage | null {
   const current=sourceFor(context);

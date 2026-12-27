@@ -40,6 +40,16 @@ Codex 的公开美元估值按每次请求的模型、速度和输入长度选�
 
 额度单位是百分点，null 表示未知。version 为 null 表示快照尚不可用，不能把空行当成零用量。先检查 partial 和 next_offset，续页保持筛选条件并带 version。明细省略 view，按需用 from 和 to 缩小日期范围。
 
+同时查看趋势和项目、模型占比时，传 `query={"view":"periods","granularity":"hour","include_rankings":true}`，在无日期筛选的首页读取 `usage.rankings`。超出内嵌预算或旧快照没有此字段时，继续请求 `view=rankings`。
+
+同一账号或余额分组只看项目和模型占比时，管理员可用 `view=rankings`。每行按 `kind` 区分项目和模型，两组分别求和。未知值保留 null，`amount` 是美元估价，`api_amount` 是 API 计价金额，`quota` 是额度百分点。仅需选区时成对传入 `start_ms`、`end_ms`，包含两端的时段起点，日标签按 UTC 零点转换。默认最多 5000 项，可指定 limit 1–100。用同一筛选条件、version 和 offset 续页。409 重新读取，413 缩小范围，503 稍后重试。
+
+```json
+{"action":"call","resource":"codex_account","operation":"insights","path_params":{"id":"native"},"query":{"view":"rankings","granularity":"hour","limit":10},"select":["usage.rows.kind","usage.rows.label","usage.rows.tokens","usage.version","usage.next_offset"]}
+```
+
+查询 `codex_account.read` 时登录身份和运行配置实时读取，安装信息复用 10 秒，模型目录按环境缓存。需要重新探测时传 `query={"refresh":true}`。只取 details.id 跳过探测。管理员查询 `monitor.breakdown` 时 CPU 和内存可共用 5 秒内的同一次采样，传 `query={"kind":"cpu","refresh":true}` 可立即重新采样。
+
 明细读取后台生成的内存报表。普通 HTTP 请求可通过 `Accept-Encoding: gzip` 协商压缩。MCP 查询大范围历史时继续按日期分页。首次生成时 `usage.report_pending` 为 `true`，空行表示报表尚未就绪。读取就绪报表时可用 `usage.report_generated_at` 核对各页属于同一代。API 钱包分组通过 `GET /api/codex/balance-groups/:group/insights` 读取，`path_params.group` 使用 Engine 列表的 `balance_group`，可传 `granularity=hour`。
 
 ```sh

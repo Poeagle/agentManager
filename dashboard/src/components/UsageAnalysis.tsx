@@ -1,3 +1,4 @@
+import type {UsageRank} from '../../../server/src/shared/account-metrics';
 import {useEffect, useId, useMemo, useRef, useState, type PointerEvent, type ReactNode} from 'react';
 import {ChevronLeft, ChevronRight, X} from 'lucide-react';
 import {usageProjectKey,type UsageRow} from './codex-usage-groups';
@@ -272,8 +273,8 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect}:Range
  </section>;
 }
 
-export function UsageAnalysis({rankingControl,rows,summaryRows,selection,onSelect,hourly,timezone,gaps,partial,empty,apiMode,currency}:RangeProps&{
- rankingControl?:ReactNode;
+export function UsageAnalysis({ranks,rankingControl,rows,summaryRows,selection,onSelect,hourly,timezone,gaps,partial,empty,apiMode,currency}:RangeProps&{
+ ranks?:UsageRank[];rankingControl?:ReactNode;
  summaryRows:UsageRow[];
  apiMode:boolean;currency?:string;
  rows:UsageRow[];hourly:boolean;timezone:string;gaps?:number;partial?:boolean;empty:ReactNode;
@@ -281,6 +282,15 @@ export function UsageAnalysis({rankingControl,rows,summaryRows,selection,onSelec
  const overview=useMemo(()=>summarize(rows,hourly,apiMode),[rows,hourly,apiMode]);
  const summary=useMemo(()=>summaryRows===rows?overview:summarize(summaryRows,hourly,apiMode),
   [summaryRows,rows,overview,hourly,apiMode]);
+ const ranking=useMemo(()=>{
+  if(!ranks)return summary;
+  const projects=new Map<string,Entry>(),models=new Map<string,Entry>();
+  for(const item of ranks){
+   (item.kind==='project'?projects:models).set(item.key,{label:item.label,path:item.path,
+    totals:{amount:apiMode?item.api_amount:item.amount,tokens:item.tokens,quota:item.quota}});
+  }
+  return {projects,models};
+ },[summary,ranks,apiMode]);
  const [selected,setMetric]=useState<Metric>('amount');
  if (!rows.length) return <p className="ci-muted">{empty}</p>;
  const {rates,totals,incomplete}=summary;
@@ -305,8 +315,8 @@ export function UsageAnalysis({rankingControl,rows,summaryRows,selection,onSelec
   <Trend selection={selection} onSelect={onSelect} overview={fullRate}
    key={[metric,hourly,fullRate.points[0]?.at,fullRate.points.at(-1)?.at].join('-')} rate={rate} currency={currency} hourly={hourly} timezone={timezone}/>
   {rankingControl??<div className="ci-rankings">
-   <Ranking currency={currency} title="项目占比" entries={summary.projects} metric={metric} total={totals[metric]}/>
-   <Ranking currency={currency} title="模型占比" entries={summary.models} metric={metric} total={totals[metric]}/>
+   <Ranking currency={currency} title="项目占比" entries={ranking.projects} metric={metric} total={totals[metric]}/>
+   <Ranking currency={currency} title="模型占比" entries={ranking.models} metric={metric} total={totals[metric]}/>
   </div>}
   <p className="ci-muted">按 {timezone} 统计。横轴和统计只包含有读数的{hourly?'小时':'日期'}，含未结束时段。占比以{selection?'选区内':'筛选后'}该指标的已知总量为基数。{apiMode?'金额按 API 报表费率估算，实际扣费以钱包为准。':'金额按 API 费率估算，非实际账单。周额度按采样区间内预估金额分摊，1 点为 1 个百分点。'}</p>
  </div>;

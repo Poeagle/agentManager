@@ -1,6 +1,7 @@
-import {aggregateMetrics,type Metrics} from '../../../shared/account-metrics.js';
+import {promisify} from 'node:util';
+import {aggregateMetrics,type Metrics,type UsageRank} from '../../../shared/account-metrics.js';
 import {createHash} from 'node:crypto';
-import {deflateRawSync,inflateRawSync} from 'node:zlib';
+import {deflateRawSync,inflateRawSync,inflateRaw} from 'node:zlib';
 import type { Worker } from 'node:worker_threads';
 import { broadcastEphemeral, codexInsightsUpdatedEvent } from '../../event-store.js';
 import { createCodexWorker } from './worker.js';
@@ -18,6 +19,7 @@ type PackedRows = { days: [string,{count:number;tokens:number|null}][]; blocks: 
 export type ReportResult = {
   source_tokens?:ReturnType<typeof import('./usage-sources.js').accountSources>;
   revisions?:Record<string,string>;
+  rankings?:Partial<Record<'day'|'hour',UsageRank[]>>;
   periods?:Partial<Record<'day'|'hour',Period[]>>;
   packed?:Partial<Record<'day'|'hour',PackedRows>>;
   key: string;
@@ -75,6 +77,7 @@ function discard(key: string) {
   if (!value) return;
   snapshotBytes -= value.bytes;
   snapshots.delete(key);
+  if(lastRanking?.key===key)lastRanking=undefined;
   revision++;
 }
 
@@ -166,6 +169,7 @@ export async function stopUsageReports() {
   await worker?.terminate();
   await active?.catch(() => {});
   snapshots.clear();
+  lastRanking=undefined;
   revision++;
   unavailable.clear();
   snapshotBytes = 0;
@@ -261,6 +265,17 @@ export function packReport(report:Omit<ReportResult,'bytes'>){
   for(const dimension of ['day','hour'] as const){
     const usage=report[dimension];
     (report.periods??={})[dimension]=calendarPeriods(usage.rows as ProjectUsage[],dimension==='hour');
+    // Reuse the worker's expanded rows for the default chart. Leave unusual
+    // high-cardinality snapshots on the same lazy path as filtered ranges.
+    const groups=new Map<string,UsageRank>();
+    for(const row of usage.rows){
+      accumulateRanks(groups,row,dimension,{});
+      if(groups.size>usageResponseRowLimit)break;
+    }
+    if(groups.size<=usageResponseRowLimit){
+      const rows=[...groups.values()];
+      if(Buffer.byteLength(JSON.stringify(rows))<=256*1024)(report.rankings??={})[dimension]=rows;
+    }
     if(usage.rows.length<=usageResponseRowLimit)continue;
     const days=new Map<string,{count:number;tokens:number|null}>(),blocks:string[]=[];
     for(const row of usage.rows){
@@ -293,12 +308,12 @@ export function expandReport(report:ReportResult){
 }
 
 export function readUsageReport(target: ReportTarget, granularity: 'day' | 'hour',
-  options: { view?:'periods'; from?: string; to?: string; limit?: number; offset?: number; version?:string } = {}) {
+  options: { view?:'periods'; include_rankings?:boolean; from?: string; to?: string; limit?: number; offset?: number; version?:string } = {}) {
   const { from, to, limit, offset } = options;
   const scoped = from !== undefined || to !== undefined || limit !== undefined || offset !== undefined;
   const snapshot = snapshots.get(target.key);
   const failed = unavailable.has(target.key);
-  const version=createHash('sha256').update(JSON.stringify([target.key,snapshot?.generatedAt,granularity,from,to,options.view])).digest('hex').slice(0,24);
+  const version=createHash('sha256').update(JSON.stringify([target.key,snapshot?.generatedAt,granularity,from,to,options.view,!!options.include_rankings])).digest('hex').slice(0,24);
   if(options.version&&(!snapshot||version!==options.version))throw Object.assign(Error('报表已更新，请从首页重新查询'),{statusCode:409});
   if (!snapshot) return {
     initialized: false, checked_at: null, report_pending: !failed, partial: true, timezone: usageTimezone(), rows: [],
@@ -318,6 +333,8 @@ export function readUsageReport(target: ReportTarget, granularity: 'day' | 'hour
     const list=from||to?all.filter(p=>includes(p.date)):all;
     const {rows:_,...metadata}=usage;
     return {...metadata,quota_hours:undefined,view:'periods' as const,
+      ...(options.include_rankings&&!from&&!to&&start===0&&snapshot.rankings?.[granularity]
+        ?{rankings:snapshot.rankings[granularity]}:{}),
       rows:list.slice(start,start+size),total_rows:list.length,version,
       ...(!from&&!to&&snapshot.source_tokens?{source_tokens:snapshot.source_tokens}:{}),
       ...(usage.partial&&(snapshot.packed?.[granularity]?.days.reduce((n,[,day])=>n+day.count,0)??usage.rows.length)>=reportSnapshotRowLimit?{partial_reason:'snapshot_limit'}:{}),
@@ -364,4 +381,97 @@ export function readUsageReport(target: ReportTarget, granularity: 'day' | 'hour
     report_generated_at:snapshot.generatedAt,partial:usage.partial||failed,
     error:failed?'报表更新失败，已保留上次的结果':usage.error,
   };
+}
+
+type RankRange={from?:string;to?:string;start_ms?:number;end_ms?:number};
+const inflate=promisify(inflateRaw);
+const rankingReads=new Map<string,Promise<UsageRank[]>>();
+let lastRanking:{key:string;version:string;rows:UsageRank[]}|undefined;
+
+function accumulateRanks(groups:Map<string,UsageRank>,row:ProjectUsage&{project_name?:string},
+  unit:'day'|'hour',{start_ms,end_ms}:RankRange){
+  function rank(kind:UsageRank['kind'],key:string,label:string,path?:string){
+    const id=kind+':'+key;
+    let entry=groups.get(id);
+    if(!entry){
+      if(groups.size>=reportSnapshotRowLimit)throw Object.assign(Error('占比条目过多，请缩小范围'),{statusCode:413});
+      entry={kind,key,label,path,tokens:null,quota:null,amount:null,api_amount:null};
+      groups.set(id,entry);
+    }
+    return entry;
+  }
+  const stamp=Date.parse(unit==='hour'?row.hour??'':row.date+'T00:00:00Z');
+  if(!Number.isFinite(stamp)||start_ms!=null&&stamp<start_ms||end_ms!=null&&stamp>end_ms)return;
+  const project=row.super_agent?rank('project','superAgent','superAgent'):
+    rank('project',JSON.stringify(['directory',row.cwd]),row.project_name||row.cwd.split(/[\\/]/).filter(Boolean).pop()||'未归属',row.cwd);
+  for(const leaf of row.models?.length?row.models:[row]){
+    const name='model' in leaf&&typeof leaf.model==='string'?leaf.model:'';
+    const model=rank('model',name,name||'未知模型');
+    for(const group of [project,model]){
+      const add=(key:'tokens'|'quota'|'amount'|'api_amount',value?:number|null)=>{
+        if(value!=null&&Number.isFinite(value)&&value>=0)group[key]=(group[key]??0)+value;
+      };
+      add('tokens',leaf.tokens.total_tokens);
+      add('amount',leaf.estimated_usd);
+      add('api_amount',leaf.api_cost?.amount);
+      add('quota',leaf.actual_quota);
+    }
+  }
+}
+
+// Walk only intersecting pages of the immutable snapshot. Never expand a
+// complete compressed report on the event loop or add parents to their leaves.
+async function collectRankings(snapshot:ReportResult,unit:'hour'|'day',range:RankRange){
+  const {from,to}=range;
+  const includes=(day:string)=>(!from||day>=from)&&(!to||day<=to);
+  const groups=new Map<string,UsageRank>();
+  const packed=snapshot.packed?.[unit],source=snapshot[unit].rows;
+  let start=0,end=source.length;
+  if(packed){
+    end=0;
+    for(const [date,day] of packed.days){
+      if(to&&date>to)start+=day.count;
+      if(!from||date>=from)end+=day.count;
+    }
+  }
+  for(let i=Math.floor(start/usageReportPageSize)*usageReportPageSize;i<end;i+=usageReportPageSize){
+    if(i)await new Promise<void>(resolve=>setImmediate(resolve));
+    const page:(ProjectUsage&{project_name?:string})[]=packed
+      ?JSON.parse((await inflate(Buffer.from(packed.blocks[i/usageReportPageSize],'base64'),{maxOutputLength:16*1024*1024})).toString())
+      :source.slice(i,i+usageReportPageSize);
+    for(const row of page){
+      if(!includes(row.date))continue;
+      accumulateRanks(groups,row,unit,range);
+    }
+  }
+  return [...groups.values()];
+}
+
+export async function readUsageRankings(target:ReportTarget,unit:'hour'|'day',
+  options:RankRange&{limit?:number;offset?:number;version?:string}){
+  const snapshot=snapshots.get(target.key);
+  const {from,to,start_ms,end_ms,limit=usageResponseRowLimit,offset=0}=options;
+  const version=createHash('sha256').update(JSON.stringify([target.key,snapshot?.generatedAt,unit,from,to,'rankings',start_ms,end_ms])).digest('hex').slice(0,24);
+  if(options.version&&(!snapshot||options.version!==version))throw Object.assign(Error('占比已更新，请从首页重新查询'),{statusCode:409});
+  const failed=unavailable.has(target.key);
+  if(!snapshot)return {view:'rankings',initialized:false,report_pending:!failed,partial:true,
+    version:null,rows:[] as UsageRank[],total_rows:null,next_offset:null,timezone:usageTimezone()};
+  let rows=lastRanking?.version===version?lastRanking.rows:
+    !from&&!to&&start_ms==null&&end_ms==null?snapshot.rankings?.[unit]:undefined;
+  if(!rows){
+    let pending=rankingReads.get(version);
+    if(!pending){
+      if(rankingReads.size>=4)throw Object.assign(Error('占比查询繁忙，请稍后重试'),{statusCode:503});
+      pending=collectRankings(snapshot,unit,options).finally(()=>rankingReads.delete(version));
+      rankingReads.set(version,pending);
+    }
+    rows=await pending;
+    if(snapshots.get(target.key)!==snapshot)throw Object.assign(Error('占比已更新，请重试'),{statusCode:409});
+    if(rows.length<=20000&&rows.reduce((n,r)=>n+r.key.length+r.label.length+(r.path?.length??0),0)<=1024*1024)
+      lastRanking={key:target.key,version,rows};
+  }
+  const usage=snapshot[unit];
+  return {view:'rankings',version,rows:rows.slice(offset,offset+limit),total_rows:rows.length,
+    next_offset:offset+limit<rows.length?offset+limit:null,report_generated_at:snapshot.generatedAt,
+    timezone:usage.timezone,initialized:usage.initialized,partial:usage.partial||failed};
 }

@@ -84,24 +84,17 @@ export const gitRoutes: FastifyPluginAsync = async (app) => {
     if (!(await isGitRepo(path,readGit))) return reply.status(400).send({ error: 'Not a git repository' });
 
     try {
-      const branchName = readGit(path, ['symbolic-ref', '--short', 'HEAD'])
-        .catch(()=>readGit(path, ['rev-parse', '--abbrev-ref', 'HEAD']));
-      const [branchOut, statusOut, aheadBehindOut, remoteOut] = await Promise.all([
-        branchName,
-        readGit(path, ['status', '--porcelain=v1']),
-        readGit(path, ['rev-list', '--left-right', '--count', 'HEAD...@{upstream}']).catch(() => ''),
-        readGit(path, ['remote', 'get-url', 'origin']).catch(() => ''),
+      const [status,remoteOut] = await Promise.all([
+        readGit(path,['status','--porcelain=v1','--branch','--ahead-behind']),
+        readGit(path,['remote','get-url','origin']).catch(()=>''),
       ]);
-
-      const branch = branchOut.trim();
-      let ahead = 0;
-      let behind = 0;
-      if (aheadBehindOut.trim()) {
-        const parts = aheadBehindOut.trim().split(/\s+/);
-        ahead = parseInt(parts[0]) || 0;
-        behind = parseInt(parts[1]) || 0;
-      }
-
+      // Keep v1 filename quoting. Branch names cannot contain spaces or '..'.
+      const newline=status.indexOf('\n');
+      const header=status.slice(3,newline).replace(/^(No commits yet on |Initial commit on )/,'');
+      const branch=header.split(/\.\.\.| /,1)[0];
+      const ahead=Number(header.match(/\bahead (\d+)/)?.[1]??0);
+      const behind=Number(header.match(/\bbehind (\d+)/)?.[1]??0);
+      const statusOut=status.slice(newline+1);
       const files = statusOut
         .split('\n')
         .filter((l) => l.length > 0)

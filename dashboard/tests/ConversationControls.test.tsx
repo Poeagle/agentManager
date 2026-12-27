@@ -395,6 +395,24 @@ describe('compact conversation controls',()=>{
   expect(table.getByRole('cell',{name:amount,exact:true})).toBeVisible();
   expect(table.getByRole('cell',{name:/^5,000\s*\(/})).toHaveTextContent(`5,000 (${amount})`);
  });
+ it('reads the next 50 agent usage intervals only after navigation',async()=>{
+  const load=vi.mocked(api.agent.conversationUsageIntervals).mockClear();
+  const row=(id:string)=>({id,kind:'final' as const,at:null,usage:null,expandable:false});
+  load.mockImplementation(async(_id,query)=>({intervals:{
+    native_id:'native',generation:'same',revision:1,
+    rows:query.before?[row('last')]:Array.from({length:50},(_,i)=>row(String(i))),
+    next_before:query.before?null:'older-cursor',
+  }}));
+  mount();fireEvent.click(await screen.findByRole('button',{name:'Details'}));
+  fireEvent.click(screen.getByRole('tab',{name:'会话详情'}));
+  const pages=within(await screen.findByRole('group',{name:'agent 用量分页'}));
+  await waitFor(()=>expect(load).toHaveBeenCalled());
+  expect(load.mock.calls.some(([,q])=>q.before)).toBe(false);
+  expect(pages.getByRole('combobox',{name:'每页条数'})).toHaveValue('50');
+  fireEvent.click(pages.getByRole('button',{name:'下一页'}));
+  await waitFor(()=>expect(load.mock.calls.some(([,q])=>q.before==='older-cursor')).toBe(true));
+  expect(await pages.findByText('2 / 2')).toBeVisible();
+ });
  it('removes the open interval on settlement while retaining loaded earlier Final rows',async()=>{
   let settled=false;
   const usage={coverage:'complete' as const,complete:true,tokens:{total_tokens:5010},requests:1,tool_rounds:0,tool_calls:0,shared_messages:1};
@@ -410,7 +428,7 @@ describe('compact conversation controls',()=>{
   fireEvent.click(screen.getByRole('tab',{name:'会话详情'}));
   const table=screen.getByRole('table',{name:'agent 用量'});
   expect(await within(table).findByText('未完成答复')).toBeVisible();
-  expect(within(screen.getByRole('group',{name:'agent 用量分页'})).getByRole('combobox',{name:'每页条数'})).toHaveValue('all');
+  expect(within(screen.getByRole('group',{name:'agent 用量分页'})).getByRole('combobox',{name:'每页条数'})).toHaveValue('50');
   expect(await within(table).findByText('4,030')).toBeVisible();
   settled=true;
   await act(async()=>{await client.invalidateQueries({queryKey:['conversation-usage-intervals','s']});});

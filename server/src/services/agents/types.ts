@@ -120,6 +120,7 @@ export interface AgentModelConfigUpdate {
   effectiveContextWindowPercent?: number | null;
   supportsImages?: boolean | null;
 }
+export type CatalogProvider = Pick<AgentProviderState,'id'|'name'|'models'|'fields'>;
 export interface AgentProviderState {
   id: string;
   name: string;
@@ -267,6 +268,8 @@ export interface AgentManagementPort {
   detectProvider?(input?: AgentProviderDetectionInput): Promise<AgentProviderDetection>;
   refreshProviderBilling?(providerId?:string):Promise<void>;
   refreshProviderModels?(providerId?:string):Promise<Array<{providerId:string;models:Array<AgentModelMetadata&{model:string;name:string;description?:string;efforts?:Array<{value:string;description:string}>;defaultEffort?:string}>}>>;
+  /** Catalog metadata only, without probing processes or authenticating. */
+  catalogProviders?(): CatalogProvider[];
   readModelConfigs?(): Promise<AgentModelConfig[]>;
   updateModelConfigs?(
     updates: AgentModelConfigUpdate[],

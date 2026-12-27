@@ -5,6 +5,7 @@ import { api, type ConversationControlsData, type ConversationCostEstimate, type
 import { displayTimeZone, formatDisplayTimestamp } from '../lib/display-clock';
 import { dailyBreakdown, useBeijingDay, useDailyUserUsage } from '../lib/use-daily-user-usage';
 import { DAILY_USAGE_QUERY_KEY } from '../lib/websocket';
+import {TableFrame} from './table/DataTable';
 import { Dialog } from './Dialog';
 import { compactUsageCosts, dailyQuotaText, estimatedTokenAmount, formatEstimatedTokenCost } from './estimated-token-cost';
 import { groupUsage } from './codex-usage-groups';
@@ -144,16 +145,16 @@ function Ranking({title,byQuota,report,query,onClose}:Toggle & {
   else if(query.isPending || report===null)body=<p role="status">正在读取今日项目用量…</p>;
   else if(!rows?.length)body=<p role="status">{rows && !partial?'今天暂无项目用量':'项目用量暂不可用'}</p>;
   else body=<>
-    <table aria-label={title}>
-      <thead><tr><th>排名</th><th>项目</th><th>Token</th>
+    <TableFrame label={title} fitWidth pagination={false} tableClassName="phone-ranking-table"
+      header={<><th>排名</th><th>项目</th><th>Token</th>
         <th aria-sort={byQuota?undefined:'descending'}>预估金额</th>{byQuota&&<th aria-sort="descending">耗用额度</th>}
-      </tr></thead>
-      <tbody>{rows.map((row,index)=><tr key={index}>
+      </>}>
+      {rows.map((row,index)=><tr key={index}>
         <td>{row[key]==null?'—':index+1}</td><th scope="row">{row.name}</th>
         <td>{tokens(row.tokens)}</td><td>{formatEstimatedTokenCost(row.amount,row.unit??'',!!row.partial)}</td>
         {byQuota && <td>{dailyQuotaText(row.quota)??'—'}</td>}
-      </tr>)}</tbody>
-    </table>
+      </tr>)}
+    </TableFrame>
     {partial && <p>部分用量或金额尚未确认</p>}
   </>;
   return <Dialog title={title} onClose={onClose} className="phone-ranking" maxHeight="80dvh">{body}</Dialog>;

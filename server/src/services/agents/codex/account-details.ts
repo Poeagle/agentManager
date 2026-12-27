@@ -1,4 +1,5 @@
 import {createHash} from 'crypto';
+import {getDb} from '../../../db/index.js';
 import {config} from '../../../config.js';
 import {accountCommand,localCommandInput} from './account-transport.js';
 import {nativeEngineConfig} from './native-engine-config.js';
@@ -9,15 +10,37 @@ import {runInCodexEngine} from './engine-context.js';
 import {withCodexConnection} from './stream.js';
 import {readEngineModelsForEnvironment} from './controls.js';
 
+// Cache the bounded output of the installation probe, never authentication,
+// runtime RPCs, transport credentials or a caller-specific response.
+const probes=new WeakMap<ReturnType<typeof getDb>,Map<string,{until:number;value:Promise<string>}>>();
+export function invalidateAccountProbes(){
+  probes.delete(getDb());
+}
+function probe(key:string,force:boolean,load:()=>Promise<string>){
+  const db=getDb();
+  const cache=probes.get(db)??new Map();
+  probes.set(db,cache);
+  const hit=cache.get(key);
+  if(!force&&hit&&hit.until>Date.now())return hit.value;
+  const value=load().then(text=>{
+    JSON.parse(text);
+    return text;
+  }).catch(error=>{
+    if(cache.get(key)?.value===value)cache.delete(key);
+    throw error;
+  });
+  if(cache.size>=32)cache.delete(cache.keys().next().value!);
+  cache.set(key,{value,until:Date.now()+10000});
+  return value;
+}
+
 /** Read only the selected account. Raw auth/config documents are never returned. */
-export async function readCodexAccountDetails(id:string) {
+export async function readCodexAccountDetails(id:string,force=false) {
   const environment=getCodexEnvironment(id);
   if(environment.kind!=='account'&&environment.kind!=='native')throw Object.assign(Error('此详情接口仅适用于 Codex 登录账号'),{statusCode:400});
   const engine=await engineForEnvironment(id);
-  const {auth,runtime}=await runInCodexEngine(engine,()=>withCodexConnection(async request=>({auth:await request('account/read',{}),runtime:await request('config/read',{}).catch(()=>null)})));
-  const models=await readEngineModelsForEnvironment(id,true,auth.account?.type==='chatgpt');
   const native=environment.kind==='native';
-  const connection=native?{codexCommand:nativeEngineConfig().command,codexHome:process.env.CODEX_HOME||'',username:userInfo().username}:environmentConnection(environment);
+  const connection=native?{codexCommand:nativeEngineConfig().command,codexHome:process.env.CODEX_HOME||'',username:userInfo().username}:environment.connection!;
   const tag=createHash('sha256').update(config.dbPath+':'+id).digest('hex').slice(0,12);
   const metadataScript=`import os,pathlib,shutil,subprocess,json,sys,urllib.parse
 home=pathlib.Path.home()
@@ -46,8 +69,17 @@ pid=None
 try:pid=int((home/'.agentmanager-codex'/${JSON.stringify(tag)}/'pid').read_text())
 except (OSError,ValueError):pass
 print(json.dumps({'executable':command,'version':result.stdout.strip()[:200],'home':str(directory),'config':{'path':str(path),'exists':path.is_file(),'notice':notice},'settings':settings,'pid':pid}))`;
-  const metadata=JSON.parse(native?await localCommandInput(metadataScript,''):await accountCommand(environmentConnection(environment),metadataScript,15000));
-  if(native)metadata.pid=(await inspectNativeCodexEngine()).pid;
+  const key=JSON.stringify([id,engine.socket,engine.accountHome,native?connection:environment.connection]);
+  const [raw,pid,[auth,runtime]]=await Promise.all([
+    probe(key,force,()=>native?localCommandInput(metadataScript,''):accountCommand(environmentConnection(environment),metadataScript,15000)),
+    native?Promise.resolve(inspectNativeCodexEngine()).then(state=>state.pid):null,
+    runInCodexEngine(engine,()=>withCodexConnection(request=>Promise.all([
+      request('account/read',{}),request('config/read',{}).catch(()=>null),
+    ]))),
+  ]);
+  const metadata=JSON.parse(raw);
+  if(native)metadata.pid=pid;
+  const models=await readEngineModelsForEnvironment(id,force,auth.account?.type==='chatgpt');
   const text=(value:unknown)=>typeof value==='string'?value.slice(0,500):null;
   const live=runtime?.config,provider=live?.model_providers?.[live?.model_provider];
   const safeUrl=(value:unknown)=>{if(typeof value!=='string')return null;try{const url=new URL(value);if(!['http:','https:'].includes(url.protocol))return null;url.username='';url.password='';url.search='';url.hash='';return url.toString().slice(0,500);}catch{return null;}};

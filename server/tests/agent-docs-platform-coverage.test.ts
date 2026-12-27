@@ -671,6 +671,30 @@ it('finds and pages account usage for a date range through MCP when full history
     expect(calendar.structuredContent).toMatchObject({ data: { usage: {
       view: 'periods', rows: [{ date: day, tokens: { total_tokens: 300 }, actual_quota: null }],
     } } });
+    const rankings = {...args,query:{granularity:'day',view:'rankings',from:day,to:day},
+      select:['usage.view','usage.rows.kind','usage.rows.tokens','usage.rows.quota','usage.rows.path']};
+    expect((await call(rankings)).structuredContent).toMatchObject({data:{usage:{view:'rankings',
+      rows:expect.arrayContaining([expect.objectContaining({kind:'project',path:'/fixture/project-a',quota:null}),
+        expect.objectContaining({kind:'model'})])}}});
+    const embedded=await app.inject({url:url+'&view=periods&include_rankings=true',headers:{cookie}});
+    // 1,602 distinct directories exceed the embedded byte budget.
+    expect(embedded.statusCode).toBe(200);
+    expect(embedded.json().usage).not.toHaveProperty('rankings');
+    const fallback=await app.inject({url:url+'&view=rankings',headers:{cookie}});
+    expect(fallback.json().usage.rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({kind:'project',path:'/fixture/project-a',tokens:150}),
+    ]));
+    const stamp=Date.parse(day+'T'+hour+':00:00'+offset);
+    const brush=await call({...rankings,query:{granularity:'hour',view:'rankings',start_ms:String(stamp),end_ms:String(stamp)}});
+    expect(brush.structuredContent).toMatchObject({data:{usage:{rows:expect.arrayContaining([
+      expect.objectContaining({kind:'model',tokens:300}),
+    ])}}});
+    expect((await app.inject({url:url+'&view=rankings'})).statusCode).toBe(401);
+    const member=createUser({username:'rank-member',password:'fixture-password',role:'member'});
+    const deniedRanking=await app.inject({url:url+'&view=rankings',headers:{cookie:'agentmanager_session='+createSession(member.id)}});
+    expect([403,404]).toContain(deniedRanking.statusCode);
+    expect(deniedRanking.body).not.toContain('project-a');
+    expect((await app.inject({url:url+'&view=rankings&start_ms=8&end_ms=2',headers:{cookie}})).statusCode).toBe(400);
     const first = await call({ ...args, query });
     expect(first.structuredContent).toMatchObject({ data: { usage: {
       rows: [expect.objectContaining({ date: day, cwd: '/fixture/project-a', models: [expect.objectContaining({ actual_quota: null })] })],

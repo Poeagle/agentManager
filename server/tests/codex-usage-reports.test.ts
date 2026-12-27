@@ -164,6 +164,11 @@ it('pages the full selection beyond both former limits and rejects a stale revis
   await refreshUsageReports();
   const periods=readUsageReport(target,'day',{view:'periods',limit:1});
   expect(periods).toMatchObject({view:'periods',total_rows:2,next_offset:1,rows:[{date:'2026-12-02',tokens:{total_tokens:5001},actual_quota:null}]});
+  const {readUsageRankings}=await import('../src/services/agents/codex/usage-reports.js');
+  const selected=await readUsageRankings(target,'day',{from:'2026-12-02',to:'2026-12-02',limit:2});
+  expect(selected).toMatchObject({view:'rankings',total_rows:5002,next_offset:2});
+  expect(selected.rows.find(r=>r.kind==='model')).toMatchObject({tokens:5001,quota:null});
+  await expect(readUsageRankings(target,'day',{version:selected.version!,from:'2026-12-01'})).rejects.toMatchObject({statusCode:409});
   expect(periods.rows[0]).not.toHaveProperty('cwd');
   expect(()=>readUsageReport(target,'day',{version:periods.version})).toThrow();
   for(const [from,n] of [['2026-12-01',20001],['2026-12-02',5001]] as const){
@@ -173,5 +178,33 @@ it('pages the full selection beyond both former limits and rejects a stale revis
   const older=readUsageReport(target,'hour',{to:'2026-12-01',offset:14999,limit:1});
   expect(older).toMatchObject({total_rows:15000,summary:{total_tokens:15000},rows:[{cwd:'20000'}]});
   expect(()=>readUsageReport(target,'day',{offset:100,version:'000000000000000000000000'})).toThrow();
+ }finally{await stopUsageReports();create.mockRestore();fixture.cleanup();}
+});
+
+it('prepares compact hour shares with separate model leaves and excludes undated rows',async()=>{
+ const stamp='2026-12-02T00:00:00Z',date=stamp.slice(0,10);
+ const base={date,hour:stamp,cwd:'/example',tokens:{total_tokens:9999},models:[
+  {model:'a',tokens:{total_tokens:33},actual_quota:2,estimated_usd:3,api_cost:{amount:1,coverage:{covered:1,total:1}}},
+  {model:'b',tokens:{total_tokens:12},actual_quota:null,estimated_usd:0},
+ ]};
+ const rows=[base,{...base,hour:null},{...base,cwd:'/old',super_agent:{id:'one'}},{...base,cwd:'/new',super_agent:{id:'two'}}];
+ const report=packReport({day:{rows:[]},hour:{rows}} as any);
+ const ranks=report.rankings?.hour;
+ expect(ranks).toHaveLength(4);
+ expect(ranks?.find(row=>row.key==='superAgent')).toMatchObject({tokens:90,amount:6,api_amount:2,quota:4});
+ expect(ranks?.find(row=>row.key==='a')).toMatchObject({tokens:99,amount:9,api_amount:3,quota:6});
+ expect(ranks?.find(row=>row.key==='b')).toMatchObject({tokens:36,amount:0,api_amount:null,quota:null});
+ const fixture=createTestDatabase();
+ const target=usageReportTarget(['native'],false);
+ const create=vi.spyOn(workers,'createCodexWorker').mockImplementation(()=>{
+  const child=Object.assign(new EventEmitter(),{terminate:async()=>0});
+  queueMicrotask(()=>{child.emit('message',{...report,key:target.key,bytes:1000,generatedAt:stamp});child.emit('exit',0);});
+  return child as unknown as Worker;
+ });
+ try{
+  await refreshUsageReports();
+  expect(readUsageReport(target,'hour',{view:'periods',include_rankings:true})).toMatchObject({rankings:ranks});
+  expect(readUsageReport(target,'hour',{view:'periods'})).not.toHaveProperty('rankings');
+  expect(readUsageReport(target,'hour',{view:'periods',include_rankings:true,from:date})).not.toHaveProperty('rankings');
  }finally{await stopUsageReports();create.mockRestore();fixture.cleanup();}
 });

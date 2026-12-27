@@ -1,7 +1,7 @@
 import {parentPort,workerData} from 'node:worker_threads';
 import {getDb,openWorkerDatabase} from '../db/index.js';
 import {agentContext} from './agents/index.js';
-import {readTabUsageReport} from './session-statistics.js';
+import {readTabUsageReport,tabReportRevision} from './session-statistics.js';
 import {loadModelPricing} from './agents/model-pricing.js';
 import * as reports from './agents/codex/usage-reports.js';
 import {dailyAccess,readDailySnapshot} from './user-daily-usage.js';
@@ -10,21 +10,30 @@ import type {UsageRequest,UsageReply} from './usage-queries.js';
 
 openWorkerDatabase(workerData.path,true);
 const db=getDb();
-// Only this read-only connection owns the last expensive aggregate. Any
-// commit on any writer invalidates it, even a correction to an old receipt.
-const revision=db.prepare('PRAGMA data_version').pluck();
-let lastReport:{version:number;key:string;data:ReturnType<typeof readTabUsageReport>}|undefined;
+// Worker-local only. Recheck source membership and receipt revisions inside
+// each read transaction. Session access is checked separately on return.
+const reportsByQuery=new Map<string,{revision:string;data:ReturnType<typeof readTabUsageReport>}>();
 let priceVersion:string|undefined;
 const read=db.transaction(({id,query}:UsageRequest):UsageReply=>{
   if(query.kind==='report'){
-    const version=revision.get() as number;
-    if(lastReport && lastReport.version!==version)lastReport=undefined;
-    const key=JSON.stringify(query);
-    if(lastReport?.key===key)return {id,result:{kind:'report',data:lastReport.data}};
-    const start=performance.now();
-    const data=readTabUsageReport(agentContext(query.tab),query.params);
-    if(query.params.view!=='interval' && data && performance.now()-start>=10 &&
-       Buffer.byteLength(JSON.stringify(data))<=64*1024) lastReport={key,version,data};
+    const context=agentContext(query.tab);
+    const revision=query.params.view==='interval'?null:tabReportRevision(context);
+    const key=revision&&JSON.stringify(query);
+    if(key){
+      const hit=reportsByQuery.get(key);
+      if(hit){
+        reportsByQuery.delete(key);
+        if(hit.revision===revision){
+          reportsByQuery.set(key,hit);
+          return {id,result:{kind:'report',data:hit.data}};
+        }
+      }
+    }
+    const data=readTabUsageReport(context,query.params);
+    if(key&&revision&&data&&key.length+revision.length<=16384&&Buffer.byteLength(JSON.stringify(data))<=64*1024){
+      if(reportsByQuery.size>=16)reportsByQuery.delete(reportsByQuery.keys().next().value!);
+      reportsByQuery.set(key,{revision,data});
+    }
     return {id,result:{kind:'report',data}};
   }
   if(query.kind==='tab')return {id,result:{kind:'tab',data:readTabUsage(query.tab)}};

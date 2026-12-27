@@ -178,6 +178,7 @@ export function claudeManagement(descriptor: AgentDescriptor): AgentManagementPo
     },
     inspect,
     refreshProviderBilling:async providerId=>refreshStoredProviderBilling('claude',provider=>claudeProviderApiKey(provider.id),{providerId}),
+    catalogProviders:()=>enabledClaudeProviders(),
     readModelConfigs:async()=>{
       const stored=readAgentManagement('claude').providers;
       return [nativeClaudeProviderState(),...stored.filter(provider=>provider.id!=='anthropic').map(provider=>claudeProviderState(provider,{resolveSecret:false}))].flatMap(provider=>{

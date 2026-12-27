@@ -8,16 +8,26 @@ type Result=Awaited<ReturnType<typeof decodeHistoryTail>>;
 // before handoff. Larger windows stay request-local.
 const scratch=Buffer.alloc(4*1024*1024);
 const recent=new Map<string,string>();
-async function read(query:HistoryQuery){
-  const key=await historyKey(query);
-  const cached=recent.get(key);
-  if(cached)return JSON.parse(cached) as Result;
-  const result=await decodeHistoryTail(query,scratch);
+function remember(key:string,result:Result){
   // A short slice can retain the backing string for an entire log record.
   const summary=JSON.stringify(result);
-  if(Buffer.byteLength(summary)<=64*1024 && key===await historyKey(query)){
-    if(recent.size>=64)recent.delete(recent.keys().next().value!);
-    recent.set(key,summary);
+  if(Buffer.byteLength(summary)>64*1024)return;
+  if(recent.size>=64)recent.delete(recent.keys().next().value!);
+  recent.set(key,summary);
+}
+
+async function read(query:HistoryQuery){
+  const file={...query,rounds:undefined};
+  const revision=await historyKey(file);
+  const key=revision+':'+(query.rounds??'messages');
+  const cached=recent.get(key);
+  if(cached)return JSON.parse(cached) as Result;
+  const other=revision+':'+(query.rounds===undefined?1:'messages');
+  let companion:Result|undefined;
+  const result=await decodeHistoryTail(query,scratch,recent.has(other)?undefined:value=>{companion=value;});
+  if(revision===await historyKey(file)){
+    if(companion)remember(other,companion);
+    remember(key,result);
   }
   return result;
 }

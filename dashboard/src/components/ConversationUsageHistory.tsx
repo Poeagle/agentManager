@@ -59,13 +59,14 @@ function useEarlierRows<T extends {id: string}>(current: HistoryPage<T>,
 
 function useHistoryPagination<T extends {id:string}>(history: ReturnType<typeof useEarlierRows<T>>,
   rows = history.rows, enabled = true, resetKey = '') {
-  const pagination = useTablePagination(history.before ? undefined : rows.length, {resetKey});
+  const pagination = useTablePagination(history.before ? undefined : rows.length, {resetKey,initialPageSize:resetKey ? 50 : 'all'});
   const {page,pageSize} = pagination;
   const end = pageSize === 'all' ? Infinity : (page + 1) * pageSize;
   const needsRows = enabled && !!history.before && rows.length < end;
+  const {loading,error,load}=history;
   useEffect(() => {
-    if (needsRows && !history.loading && !history.error) void history.load();
-  }, [needsRows,history.loading,history.error,history.load]);
+    if (needsRows && !loading && !error) void load();
+  }, [needsRows,loading,error,load]);
   return {pagination,visible:tablePageRows(rows,pagination),hasNext:rows.length>end || !!history.before};
 }
 
@@ -216,12 +217,13 @@ function useUsageLevel(scope:UsageScope,parent?:UsageReportRow,depth=0) {
     queryFn: ({signal})=>read(undefined,signal),
     enabled: enabled && !!nativeId, retry: false, refetchOnWindowFocus:false,
   });
-  const first = query.data;
+  const {data:first,refetch}=query;
+  const loadedRevision=first?.revision;
   useEffect(() => {
-    if (!enabled || !first || !revision || first.revision===undefined || first.revision >= revision) return;
-    const timer = setTimeout(() => void query.refetch(), 500);
+    if (!enabled || !revision || loadedRevision===undefined || loadedRevision >= revision) return;
+    const timer = setTimeout(() => void refetch(), 500);
     return () => clearTimeout(timer);
-  }, [enabled, revision, first?.revision, query.refetch]);
+  }, [enabled,revision,loadedRevision,refetch]);
   const history = useEarlierRows({rows: first?.rows ?? [], next: first?.next ?? null}, async (before, signal) => {
     const result = await read(before,signal);
     if (!result) throw new Error('Interval history changed');

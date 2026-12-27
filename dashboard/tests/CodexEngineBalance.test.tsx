@@ -69,6 +69,6 @@ it('offers hourly analysis for API providers without a wallet group',async()=>{
   expect(await screen.findByRole('slider')).toHaveAttribute('aria-valuetext','2026-11-12 18:00 · 2.00');
   expect(screen.getByRole('region',{name:'消耗趋势'})).toHaveTextContent('币种未提供');
   expect(screen.queryByRole('button',{name:/重置卡|分摊额度/})).toBeNull();
-  expect(fetchJSON).toHaveBeenCalledWith('/codex/environments/solo/insights?granularity=hour&view=periods',expect.anything());
+  expect(fetchJSON).toHaveBeenCalledWith('/codex/environments/solo/insights?granularity=hour&view=periods&include_rankings=true',expect.anything());
  } finally {view.unmount();client.clear();}
 });

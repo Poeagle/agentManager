@@ -1,6 +1,7 @@
+import {useCodexAccountQuota} from './codex-account-status';
 import {formatDisplayTimestamp} from '../lib/display-clock';
 import {CodexAccountConfigFiles} from './CodexAccountConfigFiles';
-import {useCallback,useState} from 'react';
+import {useCallback,useRef,useState} from 'react';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
 import {CheckCircle2,Edit3,Loader2,RefreshCw,ShieldCheck,Trash2,UserRound} from 'lucide-react';
 import {api,type AgentProviderState,type CodexAccountDetails,type CodexEnvironment} from '../lib/api';
@@ -10,18 +11,13 @@ import {useEngineBalance,balanceError} from './CodexEngineBalance';
 import {ModelCatalogTable} from './ModelCatalogTable';
 
 function useAccountDetails(id:string,enabled=true) {
-  return useQuery({queryKey:['codex-account-details',id],queryFn:()=>api.codexEnvironments.details(id),enabled,retry:false,staleTime:10000});
-}
-
-export function useCodexAccountQuota(id:string,enabled=true) {
-  return useQuery({
-    queryKey:['agent-weekly-quota','codex',id],
-    queryFn:()=>api.codexEnvironments.quota(id),
-    enabled,
-    retry:false,
-    staleTime:300_000,
-    refetchInterval:300_000,
-  });
+  const refresh=useRef<string|null>(null);
+  const query=useQuery({queryKey:['codex-account-details',id],queryFn:()=>{
+    const force=refresh.current===id;
+    refresh.current=null;
+    return force?api.codexEnvironments.details(id,true):api.codexEnvironments.details(id);
+  },enabled,retry:false,staleTime:10000});
+  return {...query,refresh:()=>{refresh.current=id;return query.refetch();}};
 }
 
 export function CodexAccountModelExpansion({id,enabled}:{id:string;enabled:boolean}) {
@@ -38,7 +34,7 @@ export function CodexAccountModelExpansion({id,enabled}:{id:string;enabled:boole
   }));
   return <div className="provider-model-expansion">
     <ModelCatalogTable rows={rows} loading={query.isLoading} error={enabled?query.error?.message:undefined}
-      onRetry={()=>void query.refetch()} emptyMessage={enabled?'Codex 未返回可用模型':'Provider 已停用'}
+      onRetry={()=>void query.refresh()} emptyMessage={enabled?'Codex 未返回可用模型':'Provider 已停用'}
       renderContext={configuredWindow?()=> <span title="Codex 配置窗口。会话的有效窗口以运行时上报为准。">{configuredWindow.toLocaleString()}（配置）</span>:undefined}/>
   </div>;
 }
@@ -60,10 +56,10 @@ export function CodexAccountProvider({environment,readOnly=false,onDirtyChange,o
   const changed=useCallback((value:boolean)=>{setDirty(value);onDirtyChange?.(value);},[onDirtyChange]);
   function cancelEdit(){if(dirty&&!window.confirm('放弃未保存的账号配置修改吗？'))return;changed(false);setEditing(false);}
   async function remove(){await api.codexEnvironments.remove(environment.id);await client.invalidateQueries({queryKey:['codex-environment-management']});}
-  if(editing)return <CodexAccountProviderEditor environment={environment} readOnly={readOnly} onDirtyChange={changed} onCancel={cancelEdit} onSaved={()=>{changed(false);setEditing(false);void query.refetch();}}/>;
+  if(editing)return <CodexAccountProviderEditor environment={environment} readOnly={readOnly} onDirtyChange={changed} onCancel={cancelEdit} onSaved={()=>{changed(false);setEditing(false);void query.refresh();}}/>;
   return <section className="agent-management-provider-detail codex-account-editor" aria-label={apiMode?'Codex API Provider':'Codex 账号 Provider'}>
     <header className="codex-account-heading"><div className="codex-account-heading-icon"><UserRound size={21}/></div><div className="codex-account-heading-copy"><span className="agent-management-eyebrow">{apiMode?'CODEX API':environment.auth_mode==='account'||details?.authentication.type==='chatgpt'?'CODEX 登录账号':'CODEX 认证方式待检测'}</span><h3>{environment.name}</h3><p>{native?'本机托管':'指定系统用户'} · 查看 {details?.system_user||environment.connection?.username||'当前'} 用户的实际 Codex 环境。</p></div><span className={`agent-management-pill ${environment.enabled?'ready':''}`}>{environment.enabled?'已启用':'已停用'}</span></header>
-    <div className="codex-account-detail-actions"><span><ShieldCheck size={13}/>管理员默认拥有全部权限</span><div><button type="button" className="agent-management-button" onClick={()=>void query.refetch()} disabled={query.isFetching}><RefreshCw size={13} className={query.isFetching?'animate-spin':''}/>刷新详情</button>{!readOnly&&<button type="button" className="agent-management-button agent-management-button-primary" onClick={()=>onNativeEdit?onNativeEdit():setEditing(true)}><Edit3 size={13}/>编辑配置</button>}</div></div>
+    <div className="codex-account-detail-actions"><span><ShieldCheck size={13}/>管理员默认拥有全部权限</span><div><button type="button" className="agent-management-button" onClick={()=>void query.refresh()} disabled={query.isFetching}><RefreshCw size={13} className={query.isFetching?'animate-spin':''}/>刷新详情</button>{!readOnly&&<button type="button" className="agent-management-button agent-management-button-primary" onClick={()=>onNativeEdit?onNativeEdit():setEditing(true)}><Edit3 size={13}/>编辑配置</button>}</div></div>
     {query.isPending&&!details?<div className="codex-account-detail-loading" role="status"><Loader2 size={18} className="animate-spin"/>正在读取该系统用户的 Codex 详情…</div>:query.isError?<div className="codex-account-card" role="alert"><strong>配置已保存，当前无法读取账号详情</strong><p className="agent-management-error">{query.error instanceof Error?query.error.message:'读取失败，请检查连接配置'}</p><p className="codex-account-description">可先编辑配置修正连接，再重新预检或刷新详情。</p></div>:null}
     {details&&<div className="codex-account-detail-sections">
       {apiMode?<section className="codex-account-card"><h4><CheckCircle2 size={15}/>API 与运行状态</h4><dl className="codex-account-detail-grid"><div><dt>认证方式</dt><dd>API Key</dd></div><div><dt>接口地址</dt><dd>{details.settings.base_url||'未提供'}</dd></div><div><dt>Key 状态</dt><dd>{balance.data?.error==='unauthorized'?'无效或无权限':balance.data?.error==='missing_key'?'未配置':balance.data?.status==='available'?'有效':'未确认'}</dd></div><div><dt>当前余额</dt><dd>{readOnly?'仅管理员可查看':balance.data?.amount!==undefined?`${balance.data.currency||''} ${balance.data.amount.toFixed(2)}${balance.data.status==='stale'?' · 已过期':''}`:'暂不可用'}</dd></div><div><dt>今日实际扣费</dt><dd>{balance.data?.todayActualCost!=null?`${balance.data.currency||''} ${balance.data.todayActualCost.toFixed(2)}`:'未提供'}</dd></div><div><dt>钱包模式</dt><dd>{balance.data?.mode||'未提供'}</dd></div><div><dt>读取时间</dt><dd>{balance.data?.checkedAt?formatDisplayTimestamp(balance.data.checkedAt):'未提供'} · 默认每 5 分钟更新</dd></div><div><dt>订阅额度</dt><dd>此认证方式不提供订阅额度</dd></div></dl>{balance.data?.error&&<p role="status">{balanceError(balance.data.error)}</p>}</section>:<section className="codex-account-card"><h4><CheckCircle2 size={15}/>账号与运行状态</h4><dl className="codex-account-detail-grid"><div><dt>登录状态</dt><dd>{details.authentication.status==='authenticated'?'已登录':details.authentication.status==='unauthenticated'?'未登录':'未提供'}</dd></div><div><dt>账号身份</dt><dd>{details.authentication.email||'该接入未提供邮箱'}</dd></div><div><dt>登录方式 / 套餐</dt><dd>{[details.authentication.type,details.authentication.plan].filter(Boolean).join(' · ')||'未提供'}</dd></div><div><dt>Codex 引擎</dt><dd>{details.engine.state==='connected'?'已连接':details.engine.state==='disconnected'?'未连接':'未知'}{details.engine.pid?` · PID ${details.engine.pid}`:''}</dd></div><div><dt>周额度剩余</dt><dd>{!environment.enabled?'已停用':quota.isPending?'读取中…':quota.data?.quota?<span className="codex-account-quota"><progress aria-label="周额度剩余" max={100} value={quota.data.quota.remainingPercent}/><strong>{quota.data.quota.remainingPercent}%</strong></span>:quota.data?.reason==='not_applicable'?'此登录方式未提供':'暂不可用'}</dd></div><div><dt>额度重置时间</dt><dd>{quota.data?.quota?.resetsAt?formatDisplayTimestamp(quota.data.quota.resetsAt*1000):'未知'}</dd></div><div><dt>执行用户</dt><dd>{details.system_user||environment.connection?.username||'未提供'}</dd></div><div><dt>Codex 版本</dt><dd>{details.version||'未提供'}</dd></div></dl></section> }

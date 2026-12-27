@@ -23,12 +23,22 @@ describe('selected system-user Codex account details',()=>{
  it('returns live identity, version, resolved paths, public defaults and models without auth or configuration secrets',async()=>{
   const r=await app.inject({url:'/api/codex/environments/'+encodeURIComponent(id)+'/details',headers:{cookie:adminCookie}});expect(r.statusCode).toBe(200);
   expect(r.json().details).toMatchObject({id,version:'codex-cli 0.fixture',home:'/fixture/user/.codex',authentication:{status:'authenticated',email:'fixture@example.invalid',plan:'fixture-plan'},settings:{model:'fixture-model',model_provider:'openai',model_context_window:'700000'},engine:{state:'connected',pid:123},models:[{model:'fixture-model'}]});
-  expect(r.body).not.toContain('DO_NOT_RETURN');expect(r.body).not.toContain('accessToken');expect(state.models).toHaveBeenCalledWith(id,true,true);expect(state.rpc).toHaveBeenCalledWith('account/read',{});expect(state.rpc.mock.calls.map(call=>call[0])).not.toContain('turn/start');
+  expect(r.body).not.toContain('DO_NOT_RETURN');expect(r.body).not.toContain('accessToken');expect(state.models).toHaveBeenCalledWith(id,false,true);expect(state.rpc).toHaveBeenCalledWith('account/read',{});expect(state.rpc.mock.calls.map(call=>call[0])).not.toContain('turn/start');
  });
  it('provides the same native account details and redacts identity for unprivileged settings readers',async()=>{
   const adminResult=await app.inject({url:'/api/codex/environments/native/details',headers:{cookie:adminCookie}});expect(adminResult.statusCode).toBe(200);expect(adminResult.json().details).toMatchObject({id:'native',authentication:{email:'fixture@example.invalid',plan:'fixture-plan'},engine:{pid:456},models:[{model:'fixture-model'}]});
-  expect(state.models).toHaveBeenCalledWith('native',true,true);expect(adminResult.body).not.toContain('DO_NOT_RETURN');
+  expect(state.models).toHaveBeenCalledWith('native',false,true);expect(adminResult.body).not.toContain('DO_NOT_RETURN');
   const memberResult=await app.inject({url:'/api/codex/environments/native/details',headers:{cookie:memberCookie}});expect(memberResult.statusCode).toBe(200);expect(memberResult.json().details.authentication).toMatchObject({email:null,plan:null});expect(memberResult.body).not.toContain('fixture@example.invalid');
+ });
+ it('reuses only installation metadata and refreshes it explicitly',async()=>{
+  const url='/api/codex/environments/'+encodeURIComponent(id)+'/details',headers={cookie:adminCookie};
+  await Promise.all([app.inject({url,headers}),app.inject({url,headers})]);
+  state.rpc.mockResolvedValue({account:null});
+  expect((await app.inject({url,headers})).json().details.authentication.email).toBeNull();
+  expect(state.command).toHaveBeenCalledTimes(1);
+  expect((await app.inject({url:url+'?refresh=true',headers})).statusCode).toBe(200);
+  expect(state.command).toHaveBeenCalledTimes(2);
+  expect(state.models).toHaveBeenLastCalledWith(id,true,false);
  });
  it('prefers the resolved Codex window and uses the account file when it is unavailable',async()=>{
   state.rpc.mockImplementation(async(method:string)=>method==='account/read'?{account:{type:'chatgpt'}}:{config:{model_context_window:600000}});
