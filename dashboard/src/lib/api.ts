@@ -28,6 +28,8 @@ export interface SendGuardCheck {
   can_new: boolean;
   token: string | null;
 }
+// Scoped to one brief send. Never put the input or the token into query data.
+export interface BriefCheck { input: string; onChecked: (check:SendGuardCheck)=>void }
 export interface SendGuardPayload {input:string;attachments?:ConversationAttachment[];batch?:Array<{length:number;attachments:number}>}
 export class ApiError extends Error {
   readonly status: number;
@@ -460,7 +462,12 @@ export const api = {
     nativeChildren: (id: string, signal?: AbortSignal) => fetchJSON<{children: NativeAgentChild[]}>(`/sessions/${encodeURIComponent(id)}/native-children`, {signal}),
     nativeChildReplies: (id: string, childId: string, signal?: AbortSignal) => fetchJSON<{replies: string[]}>(`/sessions/${encodeURIComponent(id)}/native-children?child_id=${encodeURIComponent(childId)}`, {signal}),
     ignoreQuestions:(id:string,questionIds:string[],ignored=true)=>fetchJSON<{ok:boolean;ignored_question_ids:string[]}>(`/sessions/${encodeURIComponent(id)}/questions/ignore`,{method:'POST',body:JSON.stringify({question_ids:questionIds,ignored})}),
-    create: (data: { project_path: string; tab_name?:string; launch_preference?:{model_id:string}; allow_private_knowledge?: boolean; task?: string; mode?: 'session'; project_id?: string; cli_type?: string;environment_id?:string;client_id?:string;background_start?:boolean }) =>
+    prepare: (project:Pick<Project,'id'|'path'>, environment:string, model?:string,count?:number) =>
+      fetchJSON<{ready:true;count:number}>('/sessions/prepare',{method:'POST',body:JSON.stringify({
+        project_id:project.id,project_path:project.path,cli_type:'codex',environment_id:environment,count,
+        ...(model?{launch_preference:{model_id:model}}:{}),
+      })}),
+    create: (data: { project_path: string; require_prepared?:boolean; tab_name?:string; launch_preference?:{model_id:string}; allow_private_knowledge?: boolean; task?: string; mode?: 'session'; project_id?: string; cli_type?: string;environment_id?:string;client_id?:string;background_start?:boolean }) =>
       fetchJSON<{ ok: boolean; session: Session }>('/sessions', {
         method: 'POST',
         body: JSON.stringify(data),
@@ -492,7 +499,7 @@ export const api = {
       `/sessions/${encodeURIComponent(id)}/move-project`,{method:'POST',body:JSON.stringify({
         source_project_id:source,target_project_id:target,expected_native_id:native,
       })}),
-    newConversation:(id:string,preference?:AgentModelPreference,expectedNativeId?:string,environmentId?:string,brief?:boolean,preparationMs?:number)=>fetchJSON<{ok:boolean;session:Session;previous_conversation_deletion:'pending'|'failed';history_id?:string;warning?:string;account_handoff?:{native_id:string;environment_id:string}}>(`/sessions/${encodeURIComponent(id)}/new-conversation`,{method:'POST',body:JSON.stringify({preference,expected_native_id:expectedNativeId,environment_id:environmentId,brief,preparation_ms:preparationMs})}),
+    newConversation:(id:string,preference?:AgentModelPreference,expectedNativeId?:string,environmentId?:string,brief?:boolean,preparationMs?:number,briefCheckInput?:string)=>fetchJSON<{ok:boolean;session:Session;send_guard?:SendGuardCheck;previous_conversation_deletion:'pending'|'failed';history_id?:string;warning?:string;account_handoff?:{native_id:string;environment_id:string}}>(`/sessions/${encodeURIComponent(id)}/new-conversation`,{method:'POST',body:JSON.stringify({preference,expected_native_id:expectedNativeId,environment_id:environmentId,brief,preparation_ms:preparationMs,brief_check_input:briefCheckInput})}),
     compactConversation:(id:string,expectedNativeId?:string)=>fetchJSON<{ok:boolean}>(`/sessions/${encodeURIComponent(id)}/compact`,{
       method:'POST',...(expectedNativeId?{body:JSON.stringify({expected_native_id:expectedNativeId})}:{}),
     }),

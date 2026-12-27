@@ -59,7 +59,7 @@ export function broadcastEphemeral(input: EventInput): void {
   } as Event);
 }
 
-export function insertEvent(input: EventInput, timestamp?: string): Event {
+export function insertEvent(input: EventInput, timestamp?: string, afterCommit?: Array<() => void>): Event {
   const db = getDb();
   const stmt = db.prepare(`
     INSERT INTO events (session_id, project_id, type, tool_name, data, timestamp)
@@ -76,7 +76,8 @@ export function insertEvent(input: EventInput, timestamp?: string): Event {
   );
 
   const event = db.prepare('SELECT * FROM events WHERE id = ?').get(result.lastInsertRowid) as Event;
-  notifyListeners(event);
+  if (afterCommit) afterCommit.push(() => notifyListeners(event));
+  else notifyListeners(event);
   return event;
 }
 

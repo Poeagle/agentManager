@@ -243,6 +243,7 @@ export function SessionConversation({
     environmentId?: string,
     brief?: boolean,
     preparationMs?: number,
+    briefCheck?: import("../lib/api").BriefCheck,
   ) => Promise<string|void>;
   onClose?: () => void;
   resuming?: boolean;
@@ -265,7 +266,7 @@ export function SessionConversation({
   const [replacement,setReplacement]=useState<ConversationSwitch|null>(null);
   const lastTranscript=useRef<ConversationSwitch['transcript']>({history:[],live:[],boundary:null});
   const nativeId=agentNativeId(session);
-  const replace:NonNullable<typeof onNewConversation>=async (preference,expected,environment,brief,preparationMs)=>{
+  const replace:NonNullable<typeof onNewConversation>=async (preference,expected,environment,brief,preparationMs,briefCheck)=>{
     if(!onNewConversation)return;
     const request:ConversationSwitch={
       sessionId:session.id,userId,source:nativeId??'',kind:brief?'brief':'new',
@@ -275,7 +276,9 @@ export function SessionConversation({
     setReplacement(request);
     let target:string|void=undefined;
     try{
-      target=await onNewConversation(preference,expected,environment,brief,preparationMs);
+      target=await (briefCheck
+        ? onNewConversation(preference,expected,environment,brief,preparationMs,briefCheck)
+        : onNewConversation(preference,expected,environment,brief,preparationMs));
       return target;
     }finally{
       const confirmed=target, elapsed=Math.max(0,estimatedServerNow()-request.startedAt);
@@ -284,7 +287,7 @@ export function SessionConversation({
     }
   };
   const sendGuard = useConversationSendGuard(session.id, active, compaction, onNewConversation
-    ? (expectedNativeId, brief, preparationMs) => replace(undefined, expectedNativeId, undefined, brief, preparationMs)
+    ? (expectedNativeId, brief, preparationMs, briefCheck) => replace(undefined, expectedNativeId, undefined, brief, preparationMs, briefCheck)
     : undefined);
   const permissions = usePermissions();
   const queryClient = useQueryClient();
@@ -2765,7 +2768,8 @@ export function SessionConversation({
       </div>
     )}
   </>}];
-  if (!firstGroup) {
+  // A frozen transcript supplies these rows until the replacement binds.
+  if (!holding && !firstGroup) {
     // Keep answer keys across handoff, and never pair across an archive boundary.
     let messages:ConversationMessage[]=[];
     const flush=()=>{
@@ -2884,7 +2888,7 @@ export function SessionConversation({
       </ConversationProgressSection>
     );
   };
-  groups.forEach((group, index) => {
+  if (!holding || switched || awaitingFirstPage) groups.forEach((group, index) => {
     const node = renderGroup(group, index);
     if (!node) return;
     const owner=progressSections[index]?.reply ?? group;

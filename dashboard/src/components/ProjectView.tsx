@@ -353,10 +353,15 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
         : next;
     });
   }, [terminalInstances]);
-  const mountedTerminalInstances = useMemo(
-    () => orderItemsByKeys(terminalInstances, terminalMountOrder, (terminal) => terminal.id),
-    [terminalInstances, terminalMountOrder],
-  );
+  // The creation response already populated the session list. Mount the
+  // requested composer in this commit while the tab strip reconciles below.
+  const opening = projHydrated && active && focusSessionId && !terminalInstances.some(tab => tab.id === focusSessionId)
+    ? allSessionLookup.get(focusSessionId) : undefined;
+  const openingId = opening?.project_id === projectId && !opening.tab_closed ? opening.id : undefined;
+  const mountedTerminalInstances = useMemo(() => {
+    const ordered = orderItemsByKeys(terminalInstances, terminalMountOrder, (terminal) => terminal.id);
+    return openingId ? [...ordered, {id:openingId,label:''}] : ordered;
+  }, [terminalInstances, terminalMountOrder, openingId]);
   const locallyOpenedSessionIds = useRef(new Set<string>());
   const [activeTerminalId, setActiveTerminalId] = useState<string | null>(
     initialized?.activeTerminalId ?? null
@@ -1310,7 +1315,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
               {/* Terminal instances stay mounted so tab switches preserve terminal state. */}
               <div className="h-full absolute inset-0" style={{ pointerEvents: 'none' }}>
                 {mountedTerminalInstances.map((term) => {
-                  const isSingleActive = activeMode==='terminal' && activeTerminalId === term.id;
+                  const isSingleActive = activeMode==='terminal' && (openingId ?? activeTerminalId) === term.id;
                   const termVisible = isSingleActive && active;
 
                   if (termVisible) mountedTerminals.current.add(term.id);
@@ -1348,7 +1353,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                         resuming={resuming} resumeFailed={resumeState?.phase==='error'}
                         onResume={canResume || resuming ? () => { void sessionResume.resume(term.id); } : undefined}
                         onRecoverOnOpen={sessionResume.recoverOnOpen}
-                        onNewConversation={endedSession.my_access_level!=='read'&&agentSupports(endedSession,'newConversation')&&agentNativeId(endedSession)?async(preference,expectedNativeId,environmentId,brief,preparationMs)=>{const nativeId=await sessionResume.newConversation(term.id,preference,expectedNativeId,environmentId,brief,preparationMs);return nativeId;}:undefined}
+                        onNewConversation={endedSession.my_access_level!=='read'&&agentSupports(endedSession,'newConversation')&&agentNativeId(endedSession)?async(preference,expectedNativeId,environmentId,brief,preparationMs,briefCheck)=>{const nativeId=await sessionResume.newConversation(term.id,preference,expectedNativeId,environmentId,brief,preparationMs,briefCheck);return nativeId;}:undefined}
                         onClose={isEnded&&endedSession.my_access_level!=='read' ? () => closeTerminal(term.id, term.customLabel || term.label) : undefined}
                       /> : <RestoreSessionRecord sessionId={term.id} projectId={projectId} onRestore={restoreRecord}/>}
                       {resumeState && (!resumeState.scheduled||endedSession?.mode==='terminal') &&

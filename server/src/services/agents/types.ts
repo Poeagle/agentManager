@@ -841,6 +841,9 @@ export interface AgentLifecyclePort {
   /** Best-effort only. No input, binding change or durable history is allowed.
    * Foreground preparation still validates the actual settings and ownership. */
   warmFresh?(context: AgentContext, reason: 'active'|'input'|'settings'|'switch'): Promise<void>;
+  /** Overlap a read-only check of an existing reservation with foreground work.
+   * No creation, binding changes or cached authorization. */
+  probeFresh?(context: AgentContext): void;
   preflight(context: AgentContext): Promise<string | null>;
   /** Some Engines must replace the native thread to add conversation tools. */
   promoteTerminalConversation?(context: AgentContext): Promise<{ok:boolean;error?:string;warning?:string}>;
@@ -880,7 +883,24 @@ export interface AgentCollaborationEnvironment {
   quota?: unknown;
   status?: string;
 }
+export interface IdleLaunchScope {
+  userId: string;
+  projectId: string;
+  path: string;
+  environment: string;
+  preference?: ModelPreference;
+}
+export interface IdleLaunch {
+  sessionId: string;
+  activate(context: AgentContext): Promise<AgentLaunchPlan>;
+  release(): void;
+}
 export interface AgentLaunchPort {
+  /** Preparation must not create a platform session or send a turn. A miss never launches synchronously. */
+  idlePool?: {
+    warm(scope: IdleLaunchScope,count?:number): Promise<boolean>;
+    claim(scope: IdleLaunchScope): IdleLaunch | undefined;
+  };
   /** An opt-in target must prepare without submitting a task and preserve imported context. */
   transferEnvironments?(userId: string): Array<{id: string; name: string}>;
   supportsPlatformTools?: boolean;

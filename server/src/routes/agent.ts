@@ -104,7 +104,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.1.2',
+    version:'7.1.3',
     updatedAt:'2026-12-27',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -345,6 +345,13 @@ export function getAgentApiContract() {
         errors: {400:'Invalid usage report query',404:'Session or interval source not found or not accessible',503:'Report reader temporarily unavailable. Retry the same read later.'},
       },
       {
+        category:'Sessions',method:'POST',path:'/api/sessions/prepare',resource:'session',operations:['prepare'],keywords:['创建 agent 前预热','批量准备备用线程','prepare standby threads'],
+        description:'Browser only. Prepare unbound blanks for new idle agents. Requires the same project, environment and model permissions as creation. Does not submit input or create an agent.',
+        request:{count:{type:'integer',required:false,default:1,description:'Number of standby threads, from 1 to 50.'},project_id:{type:'string',required:true},project_path:{type:'string',required:true},cli_type:{type:'string',required:true},environment_id:{type:'string',required:true},launch_preference:{type:'object',required:false,description:'Same model_id, reasoning_effort and service_tier as creation.'}},
+        response:{count:'Number requested',ready:'true when every requested standby is ready. Creation must still claim it with require_prepared.'},
+        errors:{403:'Browser session or access required',503:'No standby available'},
+      },
+      {
         category: 'Sessions',
         method: 'POST',
         path: '/api/sessions', resource: 'session', operations: ['create'],
@@ -355,6 +362,7 @@ export function getAgentApiContract() {
           tab_name: {type:'string',required:false,description:'Initial visible name for an agent.'},
           allow_private_knowledge: {type:'boolean',required:false,default:true,description:'Set false for a shareable agent that skips personal memory and Skills.'},
           launch_preference: {type:'object',required:false,description:'Optional model_id, reasoning_effort and service_tier. Validated by the selected Agent and environment before launch.'},
+          require_prepared:{type:'boolean',required:false,description:'Browser only. Require an existing matching idle thread. No inline launch on a miss (409).'},
           background_start: {type:'boolean',required:false,default:false,description:'For an empty Session, accept managed startup with HTTP 202 and a launching session. Follow up by session.id until running or failed. Leave false when sending initial input.'},
           task: { type: 'string', required: false, description: 'Optional initial message for Session mode. Omit or leave blank to open an idle session without sending input.' },
           mode: { type: 'session', required: false, default: 'session' },
@@ -520,8 +528,8 @@ export function getAgentApiContract() {
       {category:'Session control',method:'POST',path:'/api/sessions/:id/environment', resource: 'session', operations: ['switch_environment'],description:'Switch a session to an authorized environment through the dashboard session API. Read the target model snapshot first. If the user selected a switch during execution, request stop with wait_for_idle before transferring. For Codex, copy and verify native history before replacing the active binding. agents should use POST /api/agent-docs/tabs/:id/environments.',
         request:{environment_id:{type:'string',required:true},model:{type:'string',required:false,description:'Supply with effort for an explicit selection. Required for Claude and for Codex without expected_native_id.'},effort:{type:'string',required:false,description:'Supply with model. For Codex with expected_native_id, omit both to preserve the source settings.'},provider:{type:'string',required:false},expected_native_id:{type:'string',required:false,description:'Compare the current native binding for Codex or Claude and require an idle source. Codex requires this field when preserving model and effort.'}}},
       {category:'Session control',method:'POST',path:'/api/sessions/:id/new-conversation', resource: 'session', operations: ['new_conversation'],keywords:['新开自动切号','原模型当前不可用','新会话备用订阅账号','fresh conversation automatic account fallback'],description:'Create an empty native conversation in the same agent with guidance to look up earlier dialogue through the platform MCP history tool. Return once the new session is ready. Background cleanup writes the previous public dialogue to the agent archive before deleting old native and platform records. A failed archive leaves the previous history available in its project. During background work the history search can return archive_state=pending. The session owner must have agent write permission and be an administrator. On a confirmed Codex subscription rejection or unavailable model, an implicit environment can switch to an authorized subscription that can create the same model and effort. Optional environment_id selects an authorized target environment and requires expected_native_id to match an idle source conversation. Unsupported targets are rejected.',
-        request:{preparation_ms:{type:'integer',required:false,description:'Optional client-measured preparation time in milliseconds (0–120000), only with brief=true. Added to the displayed handoff duration.'},brief:{type:'boolean',required:false,description:'Mark a prepared brief handoff in the browser timeline. This flag does not import or send messages.'},preference:{type:'object',required:false,description:'Optional model, effort, provider and service_tier preference; the current model is used when omitted.'},expected_native_id:{type:'string',required:false,description:'Expected source native conversation identity; required when environment_id is supplied.'},environment_id:{type:'string',required:false,description:'Authorized target Agent environment; omit to try the current environment first and allow account fallback.'}},
-        response:{session:'Fresh platform session with a new native identity and its environment',account_handoff:'Present after automatic account fallback, with the verified native_id and environment_id',previous_conversation_deletion:'pending | failed — pending means durably queued for background cleanup',history_id:'Previous platform record ID for tracking the deletion',warning:'Optional warning when the new conversation is ready but deletion could not be scheduled'},
+        request:{brief_check_input:{type:'string',required:false,description:'Browser cookie only. With brief=true and expected_native_id, check the exact prepared text (up to 64 KiB) on the fresh session. No attachments, batches or submission.'},preparation_ms:{type:'integer',required:false,description:'Optional client-measured preparation time in milliseconds (0–120000), only with brief=true. Added to the displayed handoff duration.'},brief:{type:'boolean',required:false,description:'Mark a prepared brief handoff in the browser timeline. This flag does not import or send messages.'},preference:{type:'object',required:false,description:'Optional model, effort, provider and service_tier preference; the current model is used when omitted.'},expected_native_id:{type:'string',required:false,description:'Expected source native conversation identity; required when environment_id is supplied.'},environment_id:{type:'string',required:false,description:'Authorized target Agent environment; omit to try the current environment first and allow account fallback.'}},
+        response:{send_guard:'Optional fresh input-check for brief_check_input. When absent, call input-check separately. Never repeat a successful switch.',session:'Fresh platform session with a new native identity and its environment',account_handoff:'Present after automatic account fallback, with the verified native_id and environment_id',previous_conversation_deletion:'pending | failed — pending means durably queued for background cleanup',history_id:'Previous platform record ID for tracking the deletion',warning:'Optional warning when the new conversation is ready but deletion could not be scheduled'},
         errors:{409:'The operation was rejected. The original binding is retained when no eligible account can create the requested conversation.',503:'Native conversation creation could not be confirmed. Check the current binding before attempting again.'}},
       {category:'Sessions',method:'GET',path:'/api/sessions/:id/native-children', resource: 'session', operations: ['native_children'],
         keywords:['查看 Codex 原生子 Agent', '查看 Claude 原生子 Agent', '左侧子 Agent 状态', 'native subagent tree'],
@@ -1108,7 +1116,11 @@ export function getAgentApiContract() {
 
 export const agentRoutes: FastifyPluginAsync = async (app) => {
   app.addHook('onClose',async()=>{await closeAccountTransports();});
-  app.addHook('onClose',async()=>{for(const descriptor of agentDescriptors())await getAgent(descriptor.id).stream.shutdown?.();});
+  let stopStandbys:(()=>Promise<void>)|undefined;
+  app.addHook('onClose',async()=>{
+    await stopStandbys?.();
+    for(const descriptor of agentDescriptors())await getAgent(descriptor.id).stream.shutdown?.();
+  });
   const retryAgent=(nativeId:string)=>{
     const rows=getDb().prepare('SELECT * FROM sessions WHERE native_session_id=? OR codex_session_id=? OR claude_session_id=?').all(nativeId,nativeId,nativeId) as import('../services/session-manager.js').Session[];
     const providers=new Set(rows.map(row=>agentForSession(row).descriptor.id));if(providers.size!==1||!rows.length)throw Error('重试目标不明确');
@@ -1165,6 +1177,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
   app.addHook('onClose', async () => { await stopNativeEngineRecovery?.(); });
   app.addHook('onListen',async()=>{
     if(!config.manageCodexEngines)return;
+    stopStandbys=(await import('../services/agents/codex/standbys.js')).startStandbys();
     stopNativeEngineRecovery = startNativeCodexEngineRecovery({
       onError: err => app.log.warn({err}, '原生 Codex Engine 自动恢复失败，将重试'),
       onRecovered: ({pid}) => app.log.info({pid}, '原生 Codex Engine 已自动恢复'),
@@ -2151,6 +2164,8 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     const native = nativeConversationId(session);
     if (!native || native !== expected) return reply.code(409).send({ error: '原生会话已变化，请重新读取' });
     const context = sessionAgentContext(session);
+    if(req.user!.role==='admin' && session.created_by_user_id===req.user!.id && !req.apiKeyGrants &&
+       userHasPermission(req.user!.id,'agent_api','write'))agentForSession(session).lifecycle.probeFresh?.(context);
     const binding = { ...session, cli_type: session.cli_type ?? null, project_path: context.projectPath ?? null };
     try {
       const prefix = await prepareBriefPrefix(id, native, Number(size), async ({ before, limit }) => {

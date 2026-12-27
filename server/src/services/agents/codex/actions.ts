@@ -1,5 +1,5 @@
 import {realpathSync} from 'node:fs';
-import {forgetFreshCodexConversation,reserveFresh,takeFresh,type StartParams} from './fresh-reservation.js';
+import {hasDedicatedStandbySource,forgetFreshCodexConversation,reserveFresh,takeFresh,type StartParams} from './fresh-reservation.js';
 import {submissionFailure,AgentAccountHandoffError,AgentSubmissionError} from '../submission.js';
 import {runInCodexEngine,engineForProvider,currentCodexEngine,type CodexEngine} from './engine-context.js';
 import {validateModelPreference,findFreshCodexModel,codexFreshModelUnavailable} from './controls.js';
@@ -8,6 +8,10 @@ import {type CodexRequest,CodexRpcError,withCodexConnection,persistIdleCodexThre
 import {codexPlatformToolConfig} from './commands.js';
 
 /** Native RPCs only: no PTY keystrokes and no synthetic model turn. */
+export class StandbyUnavailable extends AgentSubmissionError {
+  constructor(){super('备用线程正在重新准备，原会话已保留，请稍后重试','rejected');}
+}
+
 export async function compactCodexConversation(threadId:string) {
   let dispatched=false;
   await withCodexConnection(async request=>{
@@ -82,7 +86,7 @@ export async function prepareFreshCodexConversation(threadId:string,cwd:string,p
     const prepared=performance.now();
     // Parallel probes overlap. Record only elapsed times, never RPC parameters,
     // replies or thread identifiers. An effort update requires a second probe.
-    const timings={probes:0,blankReadMs:0,queueMs:0,turnsMs:0,settingsMs:0,injectMs:0,verifyMs:0};
+    const timings={probeLeadMs:0,probes:0,blankReadMs:0,queueMs:0,turnsMs:0,settingsMs:0,injectMs:0,verifyMs:0};
     const measured:CodexRequest=async(method,args)=>{
       const start=performance.now();
       try { return await target(method,args); }
@@ -99,7 +103,9 @@ export async function prepareFreshCodexConversation(threadId:string,cwd:string,p
       }
     };
     // Source-specific roots and prewarmed threads cannot cross project boundaries.
-    const warm=environmentEngine||projectMoveBrief!==undefined?undefined:await takeFresh(threadId,measured,params);
+    const warm=environmentEngine||projectMoveBrief!==undefined?undefined:await takeFresh(threadId,measured,params,timings);
+    if(!warm&&!environmentEngine&&projectMoveBrief===undefined&&!preference&&hasDedicatedStandbySource(threadId))
+      throw new StandbyUnavailable();
     const result=warm?{thread:{id:warm}}:await target('thread/start',params).catch(error=>{
       if(error instanceof CodexRpcError){
         if(error.handoffReason)throw new AgentAccountHandoffError(error.handoffReason,error.message);

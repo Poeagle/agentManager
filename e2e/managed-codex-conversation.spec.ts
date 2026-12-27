@@ -63,6 +63,7 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live','move'
   const workspaces=new Map<string,string>();
   const extra:string[]=[];
   const blanks=new Set<string>();
+  const switchBlanks=new Set<string>();
   const created:string[]=[], sent:Array<{threadId:string;input:Array<{text:string}>}>=[];
   let forkHasPlatformTools=false;
   sockets.on('connection',socket=>socket.on('message',raw=>{
@@ -72,6 +73,9 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live','move'
     let threadId=params?.threadId;
     if (method==='thread/start') {
       threadId=randomUUID();blanks.add(threadId);workspaces.set(threadId,params.cwd);
+      // A project creation slot must never satisfy a different agent's switch.
+      if(sessionId && params.config?.shell_environment_policy?.set?.AGENT_MANAGER_COLLABORATION_SESSION?.startsWith('ad1.'+sessionId+'.'))
+        switchBlanks.add(threadId);
     }
     if(method==='thread/delete')blanks.delete(threadId);
     if(method==='thread/turns/list'&&blanks.has(threadId)){
@@ -271,8 +275,8 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live','move'
       await expect.poll(()=>!!releaseStream).toBe(true);
       await composer.press('End');
       releaseStream!();
-      await expect.poll(()=>blanks.size).toBeGreaterThan(0);
-      prewarmed=new Set(blanks);
+      await expect.poll(()=>switchBlanks.size).toBeGreaterThan(0);
+      prewarmed=new Set(switchBlanks);
       expect(sent).toEqual([]);
     }
     if(scenario==='live'){
@@ -383,6 +387,8 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live','move'
         sample();
         return result;
       });
+      let checks=0;
+      page.on('request',req=>{if(req.url().endsWith('/input-check'))checks++;});
       if(scenario==='brief'){
         // Delay only the first read-only guard. History must start before
         // it completes, but the source must stay attached until it succeeds.
@@ -402,6 +408,7 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live','move'
       await expect(chat.getByRole('separator',{name:scenario==='new'?'新开会话':'简要压缩'})).toBeVisible();
       if(scenario==='new')await chat.getByRole('button',{name:'发送消息',exact:true}).click();
       await expect.poll(()=>sent.length).toBe(1);
+      if(scenario==='brief')expect(checks).toBe(1);
       if(prewarmed)expect(prewarmed.has(sent[0].threadId)).toBe(true);
       const figure=scroll.locator('[data-archive-item] .mermaid-diagram');
       if (scenario === 'brief') {

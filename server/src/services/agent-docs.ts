@@ -63,6 +63,22 @@ export async function withPreparingConversation<T>(source: Session, prepare: () 
   finally { preparingConversation.delete(source.id); }
 }
 
+// Allow the local server to negotiate capabilities before an ID exists in
+// sessions. These credentials are not accepted by authenticatedPlatformTab.
+type StandbyIdentity={id:string;project_id:string;created_by_user_id:string;cli_type:string};
+const standbyHandshakes=new Map<string,StandbyIdentity>();
+export async function withStandbyHandshake<T>(identity:StandbyIdentity,work:()=>Promise<T>){
+  const header='Bearer '+agentDocsEnvironment(identity).AGENT_MANAGER_COLLABORATION_SESSION;
+  standbyHandshakes.set(header,identity);
+  try{return await work();}
+  finally{standbyHandshakes.delete(header);}
+}
+export function standbyHandshakeOwner(header:string|undefined){
+  const identity=header&&standbyHandshakes.get(header);
+  if(identity&&userCanUseToolForProject(identity.created_by_user_id,identity.project_id,'session',identity.cli_type))
+    return identity.created_by_user_id;
+}
+
 // Only used for the local MCP initialization handshake. Data and tool calls
 // must continue to authenticate against the committed session row.
 export function preparingProjectTab(header: string | undefined) {
@@ -256,16 +272,19 @@ export function agentDocsTabInstructions(session: AgentSession) {
 export function agentDocsLaunch(session: AgentSession) {
   const instructions = agentDocsTabInstructions(session);
   if (!instructions) return;
+  return {instructions,environment:agentDocsEnvironment(session)};
+}
+
+// A reserved ID has no database entry and therefore cannot authorize any tool.
+// Only backend-owned identities may be passed here. Never return this to clients.
+export function agentDocsEnvironment(session:AgentSession) {
   const ipv6Only = config.host.includes(':') && config.host !== '::';
   const host = ipv6Only ? '[::1]' : '127.0.0.1';
   return {
-    instructions,
-    environment: {
       AGENT_MANAGER_SKILLS_URL: `http://${host}:${config.port}/api/skills/tab`,
       AGENT_MANAGER_COLLABORATION_URL: `http://${host}:${config.port}${agentDocsApiPath}`,
       AGENT_MANAGER_COLLABORATION_SESSION: `ad1.${session.id}.${signature(session)}`,
       AGENT_MANAGER_MCP_URL: `http://${host}:${config.port}${agentDocsMcpPath}`,
-    },
   };
 }
 

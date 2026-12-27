@@ -1,5 +1,5 @@
 import Fastify, { type FastifyInstance } from 'fastify';
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'fs';
+import { existsSync, unlinkSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -287,6 +287,13 @@ it('keeps personal skill summaries sorted, private and fresh across batches',asy
   const entries=await personal(true);
   expect(entries.map(s=>s.name)).toEqual(Array.from({length:9},(_,i)=>'Topic '+i));
   expect(entries[0]).toMatchObject({id:'test-8',updated_at:expect.any(String)});
-  writeFileSync(join(base,'test-8','SKILL.md'),'# Updated\n');
+  entries[0].name = 'Mutated';
+  expect((await personal(true))[0].name).toBe('Topic 0');
+  const file = join(base,'test-8','SKILL.md');
+  writeFileSync(file,'# Updated\n');
   expect((await personal(true)).at(-1)).toMatchObject({id:'test-8',name:'Updated'});
+  expect(await personal(false)).toEqual([]);
+  unlinkSync(file);
+  symlinkSync(join(base,'test-0','SKILL.md'),file);
+  expect((await personal(true)).find(item=>item.id==='test-8')).toBeUndefined();
 });

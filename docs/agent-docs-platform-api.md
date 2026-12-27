@@ -229,3 +229,7 @@ agent 负责理解自然语言。服务端只对结构化标识做精确匹配�
 ### 项目与定时任务目录
 
 `projects.list` 和 `scheduled_tasks.list` 使用 `query` 搜索名称，HTTP 对应参数为 `q`。按 NFKC 归一化后忽略大小写匹配子串。每页 1–50 条，默认 20 条，按名定位可从 5 条开始。下一页传入同一条件和 `offset=next_offset`，并发修改时按 ID 核对。定时目录只为当前页查询最近一次运行，沿用程序执行项目权限检查。执行回执损坏时，保留派发结果，目录中的 `latest_run.state` 为空，运行列表和详情省略无法使用的执行证据。
+
+## 网页创建和简要压缩
+
+`POST /api/sessions/prepare`、创建的 `require_prepared` 及简要压缩的 `brief_check_input` 仅供已登录网页使用。能力目录描述参数和边界，服务端拒绝 API Key 和托管 agent 代调。普通创建和独立的发送检查保持原有调用方式。详见内置 [会话操作指引](../server/src/data/agent-skills/agent-docs/references/sessions.md)。

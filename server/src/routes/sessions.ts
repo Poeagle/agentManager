@@ -1,3 +1,4 @@
+import { warmSharedIndex } from '../services/shared-knowledge.js';
 import { registerConversationFeedback } from './agent-feedback.js';
 import { sessionWorkspacePath } from '../services/agents/session.js';
 import {readArchiveSnapshot,writeArchiveSnapshot} from '../services/archive-encryption.js';
@@ -15,7 +16,8 @@ import {createRequire} from 'module';
 const require = createRequire(import.meta.url);
 import * as sessionManager from '../services/session-manager.js';
 import {getDb} from '../db/index.js';
-import {stillAuthorizedRead,selectsOnly,getUserTabUsage,isAdmin,userCanAccessSession,sessionAccessLevel,readableSessionLevels,sessionAccessChanged,userHasProjectLevel,userCanUseToolForProject,userOwnsProject,userOwnsProjectPath,userProjectIds,hashApiKey,readSessionCookie,type SessionAccessLevel} from '../auth.js';
+import {inspectSendGuard} from '../services/conversation-send-guard.js';
+import {managedTabTransport,userCanUseSessionTool,requestSessionUser,stillAuthorizedRead,selectsOnly,getUserTabUsage,isAdmin,userCanAccessSession,sessionAccessLevel,readableSessionLevels,sessionAccessChanged,userHasProjectLevel,userCanUseToolForProject,userOwnsProject,userOwnsProjectPath,userProjectIds,hashApiKey,readSessionCookie,type SessionAccessLevel} from '../auth.js';
 import {scanClaudeHistory} from '../services/session-scanner.js';
 import {deleteClaudeSession} from '../services/claude-history.js';
 import {beginSessionAction,flushSessionFactsBeforeDelete} from '../services/session-statistics.js';
@@ -101,6 +103,12 @@ function memoryPausedSessions(sessions: Pick<sessionManager.Session, 'id' | 'sta
     )
   `).all(JSON.stringify(cancelled)) as { id: string }[];
   return new Set(rows.map(row => row.id));
+}
+
+function browserOwner(req:import('fastify').FastifyRequest){
+  return !req.apiKeyGrants && !managedTabTransport(req) && !!req.user &&
+    !!getDb().prepare("SELECT 1 FROM auth_sessions WHERE token=? AND user_id=? AND session_kind='browser'")
+      .get(readSessionCookie(req),req.user.id) && requestSessionUser(req)?.id===req.user.id;
 }
 
 export const sessionRoutes: FastifyPluginAsync = async (app) => {
@@ -638,7 +646,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     return {...result,session:sessionManager.getSession(session.id)};
   });
 
-  for(const action of ['compact','new-conversation'] as const)app.post<{Params:{id:string};Body?:{preference?:import('../services/agents/types.js').ModelPreference;expected_native_id?:unknown;environment_id?:unknown;brief?:boolean;preparation_ms?:number}}>(`/sessions/:id/${action}`,async(req,reply)=>{
+  for(const action of ['compact','new-conversation'] as const)app.post<{Params:{id:string};Body?:{preference?:import('../services/agents/types.js').ModelPreference;expected_native_id?:unknown;environment_id?:unknown;brief?:boolean;preparation_ms?:number;brief_check_input?:unknown}}>(`/sessions/:id/${action}`,async(req,reply)=>{
     const session=sessionManager.getSession(req.params.id);
     if(!session||session.created_by_user_id!==req.user!.id||!canAccessSessionByRow(req.user!.id,session))return reply.code(404).send({error:'Session not found'});
     if(!requirePermission(req,reply,'agent_api','write'))return reply;
@@ -650,12 +658,36 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     if(environment!==undefined&&(action!=='new-conversation'||typeof expected!=='string'))return reply.code(400).send({error:'Target environment requires expected_native_id'});
     if(req.body?.brief!==undefined && (action!=='new-conversation'||typeof req.body.brief!=='boolean'))
       return reply.code(400).send({error:'Invalid brief flag'});
+    const text=req.body?.brief_check_input;
+    if(text!==undefined){
+      if(action!=='new-conversation'||req.body?.brief!==true||!expected||
+          typeof text!=='string'||!text.trim()||Buffer.byteLength(text)>64*1024)
+        return reply.code(400).send({error:'Brief check requires expected_native_id and up to 64 KiB of text'});
+      if(!browserOwner(req)||session.parent_session_id||
+         !userCanUseSessionTool(req.user!.id,session.id,agentForSession(session).descriptor.id,session.mode==='terminal'?'terminal':'session'))
+        return reply.code(403).send({error:'Brief check requires an authorized browser conversation'});
+    }
     const preparationMs=req.body?.preparation_ms;
     if(preparationMs!==undefined && (!req.body?.brief || !Number.isSafeInteger(preparationMs) || preparationMs<0 || preparationMs>120000))
       return reply.code(400).send({error:'Invalid brief preparation duration'});
     const result=await (action==='compact'?sessionManager.compactSessionConversation(session.id,expected):sessionManager.newSessionConversation(session.id,req.body?.preference,undefined,expected as string|undefined,environment as string|undefined,{deferArchive:true,brief:req.body?.brief,...(preparationMs!==undefined?{preparationMs}:{}),autoHandoffUserId:req.user!.id}));
     if(!result.ok)return reply.code(result.submission==='unknown'?503:409).send({error:result.error,...result.submission?{submission:result.submission}:{}});
-    return {...result,session:sessionManager.getSession(session.id)};
+    const current=sessionManager.getSession(session.id);
+    // A failed optional check must not turn a committed switch into an
+    // ambiguous write. Older clients and missing checks use input-check.
+    if(typeof text==='string' && current && nativeConversationId(current)!==expected){
+      reply.header('Cache-Control','private, no-store');
+      try{
+        const checked=await inspectSendGuard(current,req.user!.id,{input:text,attachments:[],batch:null});
+        const latest=sessionManager.getSession(session.id);
+        if(latest && !latest.parent_session_id && latest.created_by_user_id===req.user!.id &&
+          sessionReadBinding(latest)===sessionReadBinding(current) && requestSessionUser(req)?.id===req.user!.id &&
+          isAdmin(req.user!.id) && userHasPermission(req.user!.id,'agent_api','write') &&
+          userCanUseSessionTool(req.user!.id,latest.id,agentForSession(latest).descriptor.id,latest.mode==='terminal'?'terminal':'session'))
+          return {...result,session:current,send_guard:checked};
+      }catch{ /* A standalone input-check can be retried without repeating the switch. */ }
+    }
+    return {...result,session:current};
   });
 
   app.delete<{Params: {id: string}}>('/platform-ai/conversations/:id', {
@@ -940,8 +972,8 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     return { ok: true };
   });
 
-  // Create and start a new session
-  app.post<{
+  // Both routes must enforce the same project, account and model policy.
+  for(const prepareOnly of [true,false])app.post<{
     Body: {
       project_path: string;
       task?: string;
@@ -954,8 +986,10 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
       allow_private_knowledge?: boolean;
       launch_preference?: { model_id?: string; reasoning_effort?: string; service_tier?: string };
       background_start?: boolean;
+      require_prepared?: boolean;
+      count?: number;
     };
-  }>('/sessions', async (req, reply) => {
+  }>(prepareOnly?'/sessions/prepare':'/sessions', async (req, reply) => {
     const { project_path, task, project_id, mode, cli_type, client_id } = req.body as any;
     if(client_id!==undefined&&(typeof client_id!=='string'||!/^[a-zA-Z0-9_-]{1,100}$/.test(client_id)))return reply.status(400).send({error:'Invalid client_id'});
     const { allow_private_knowledge: allowPrivateKnowledge, background_start: backgroundStart } = req.body;
@@ -1002,7 +1036,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     const {tab_name: tabName, launch_preference: requested} = req.body;
     if(tabName!==undefined && (typeof tabName!=='string'||!tabName.trim()||tabName.length>120))
       return reply.code(400).send({error:'无效的 agent 名称'});
-    let launchPreference;
+    let launchPreference:import("../services/agents/types.js").ModelPreference|undefined;
     if(requested!==undefined){
       if(!requested||typeof requested!=='object'||Array.isArray(requested)||
           Object.entries(requested).some(([key,value])=>!['model_id','reasoning_effort','service_tier'].includes(key)||typeof value!=='string'||value.length>160))
@@ -1014,12 +1048,49 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
       launchPreference=checked.preference;
     }
 
-    const parent = agentDocsParent(req.user!.id, resolvedProjectId);
-    const session = sessionManager.createSession(canonicalProjectPath, initialTask, resolvedProjectId, cliType, req.user!.id, 'session', parent);
-    if (allowPrivateKnowledge === false)
-      getDb().prepare("UPDATE sessions SET private_knowledge_state='disabled' WHERE id=?").run(session.id);
-    if(tabName)rememberNewTabName(session.id,req.user!.id,resolvedProjectId,tabName.trim());
-    if(launchPreference)saveModelPreference(req.user!.id,session.id,launchPreference);
+    const userId=req.user!.id;
+    const parent=agentDocsParent(userId,resolvedProjectId);
+    const pool=getAgent(cliType).launch.idlePool;
+    const required=req.body.require_prepared;
+    const count=req.body.count===undefined?1:req.body.count;
+    if((req.body.count!==undefined&&!prepareOnly)||!Number.isSafeInteger(count)||count<1||count>50)
+      return reply.code(400).send({error:'Only preparation accepts a count from 1 to 50'});
+    if(required!==undefined&&typeof required!=='boolean')return reply.code(400).send({error:'Invalid require_prepared'});
+    const scope={userId,projectId:resolvedProjectId,path:canonicalProjectPath,environment:environmentId as string,preference:launchPreference};
+    if(prepareOnly||required){
+      if(!pool||!environmentId||initialTask.trim()||backgroundStart||parent)return reply.code(400).send({error:'Only a new idle agent with a selected account can reserve a thread'});
+      if(!browserOwner(req))
+        return reply.code(403).send({error:'Browser session required'});
+      if(!getUserTabUsage(userId).allowed||!userCanUseToolForProject(userId,resolvedProjectId,'session',cliType))
+        return reply.code(403).send({error:'当前项目或账号不可用'});
+      reply.header('Cache-Control','private, no-store');
+      if(prepareOnly){
+        if(count>usage.limit-usage.used)return reply.code(429).send({error:'已达到活动 agent 上限'});
+        const [ready]=await Promise.all([pool.warm(scope,count),
+          warmSharedIndex({scope:'project',projectId:resolvedProjectId}),warmSharedIndex({scope:'platform'})]);
+        if(!ready)return reply.code(503).send({error:'引擎尚未就绪，请检查账号或重试准备'});
+        return {ready:true,count};
+      }
+    }
+    const storedEnvironmentId=typeof environmentId==='string'
+      ? getAgent(cliType).environment?.storageId?.(environmentId)||environmentId
+      : undefined;
+    const prepared=required?pool!.claim(scope):undefined;
+    if(required&&!prepared)return reply.code(409).send({error:'备用线程不可用，请重新准备'});
+    const afterCommit:Array<()=>void>=[];
+    let session:sessionManager.Session;
+    try{
+      session=getDb().transaction(()=>{
+        const row=sessionManager.createSession(canonicalProjectPath,initialTask,resolvedProjectId,cliType,userId,'session',parent,prepared?.sessionId);
+        if(allowPrivateKnowledge===false)getDb().prepare("UPDATE sessions SET private_knowledge_state='disabled' WHERE id=?").run(row.id);
+        if(tabName)rememberNewTabName(row.id,userId,resolvedProjectId,tabName.trim(),false,afterCommit);
+        if(launchPreference)saveModelPreference(userId,row.id,launchPreference);
+        if(storedEnvironmentId)getDb().prepare('UPDATE sessions SET agent_environment_id=? WHERE id=?').run(storedEnvironmentId,row.id);
+        if(backgroundStart)getDb().prepare("UPDATE sessions SET status='launching',agent_session_host='managed' WHERE id=?").run(row.id);
+        return row;
+      })();
+    }catch(error){prepared?.release();throw error;}
+    for(const publish of afterCommit)publish();
     // The first managed Claude input predates its JSONL file. Preserve the
     // browser identity now so durable history can merge its echo immediately.
     if(client_id&&initialTask.trim()&&cliType==='claude'&&getAgent(cliType).input.supportsInitialClientIdentity) {
@@ -1030,16 +1101,13 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
         initialTask,
       ).catch(()=>{});
     }
-    const storedEnvironmentId=typeof environmentId==='string'
-      ? getAgent(cliType).environment?.storageId?.(environmentId)||environmentId
-      : undefined;
-    if(storedEnvironmentId)getDb().prepare('UPDATE sessions SET agent_environment_id=? WHERE id=?').run(storedEnvironmentId,session.id);
     {
-      const launch = () => sessionManager.spawnSession(session.id,canonicalProjectPath,initialTask, cliType,client_id);
+      const launch = () => prepared
+        ? sessionManager.spawnSession(session.id,canonicalProjectPath,initialTask,cliType,client_id,prepared)
+        : sessionManager.spawnSession(session.id,canonicalProjectPath,initialTask,cliType,client_id);
       const fail = () => getDb().prepare(`UPDATE sessions SET status='failed',completed_at=datetime('now'),updated_at=datetime('now')
         WHERE id=? AND status IN ('pending','launching')`).run(session.id).changes > 0;
       if (backgroundStart) {
-        getDb().prepare("UPDATE sessions SET status='launching',agent_session_host='managed' WHERE id=?").run(session.id);
         const starting = sessionManager.getSession(session.id)!;
         const job = launch().catch(error => {
           if (!fail()) return;
@@ -1056,6 +1124,8 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
       catch (error) {
         fail();
         return reply.code(409).send({error:error instanceof Error?error.message:'会话启动失败'});
+      }finally{
+        prepared?.release();
       }
     }
     const created = sessionManager.getSession(session.id);

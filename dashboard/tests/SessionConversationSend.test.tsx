@@ -862,7 +862,7 @@ describe('conversation send transaction', () => {
     await mount(session,newSession);input('这次的新需求');fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
     fireEvent.click(within(await screen.findByRole('dialog',{name:'发送前检查'})).getByRole('button',{name:'简要压缩后发送'}));
     await waitFor(()=>expect(submit).toHaveBeenCalledTimes(2));
-    expect(newSession).toHaveBeenCalledExactlyOnceWith(undefined,'native',undefined,true,expect.any(Number));
+    expect(newSession).toHaveBeenCalledExactlyOnceWith(undefined,'native',undefined,true,expect.any(Number),expect.objectContaining({input:expect.any(String)}));
     const sent=submit.mock.calls[1][1],brief=parseBriefContext(sent)!;
     expect(brief.input).toBe('这次的新需求');expect(brief.context.turns.map(turn=>turn.input)).toEqual(['旧需求 2','旧需求 3','旧需求 4','旧需求 5','旧需求 6']);
     expect(sent).toContain(CONVERSATION_HISTORY_HINT);
@@ -925,7 +925,7 @@ describe('conversation send transaction', () => {
     }else{
       await waitFor(()=>expect(submit).toHaveBeenCalledTimes(2));
       expect(cursors).toEqual([undefined,'stale',undefined]);
-      expect(newSession).toHaveBeenCalledExactlyOnceWith(undefined,'native',undefined,true,expect.any(Number));
+      expect(newSession).toHaveBeenCalledExactlyOnceWith(undefined,'native',undefined,true,expect.any(Number),expect.objectContaining({input:expect.any(String)}));
       const brief=parseBriefContext(submit.mock.calls[1][1]);
       expect(brief?.context.turns).toEqual([{input:'恢复后的历史'}]);
       expect(brief?.input).toBe('自动发送的原草稿');

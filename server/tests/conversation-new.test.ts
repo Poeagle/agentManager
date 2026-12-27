@@ -85,6 +85,45 @@ const saved={useTmux:config.useTmux,useDtach:config.useDtach},native='019ff001-3
 beforeEach(()=>{vi.useFakeTimers({toFake:['setTimeout','clearTimeout','setInterval','clearInterval']});vi.clearAllMocks();vi.mocked(prepareCodexModelRecovery).mockReset().mockResolvedValue(undefined);vi.mocked(withCodexConnection).mockReset();const db=createTestDatabase();cleanup=db.cleanup;vi.stubEnv('CODEX_HOME',db.dir);historyDir=join(db.dir,'sessions');mkdirSync(historyDir);config.useTmux=false;config.useDtach=false;vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/fake');getDb().prepare("INSERT INTO projects(id,name,path) VALUES('new-project','New',?)").run(db.dir);getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id) VALUES('new-test','new-project','Do not submit old task','running','session','codex',?)").run(native);getDb().prepare("INSERT INTO conversation_attachments(session_id,client_id,input_key,input_text,attachments) VALUES('new-test','attachment','k','text','[]')").run();initAccountUsage();});
 afterEach(async()=>{await stopUsageJobs();await killSession('new-test');vi.clearAllTimers();vi.useRealTimers();vi.unstubAllEnvs();Object.assign(config,saved);cleanup();});
 describe('fresh conversation in the same agent',()=>{
+ it('publishes a switch only after both statistics records and the boundary commit',async()=>{
+  const db=getDb(),owner=createUser({username:'receipt-owner',password:'password1',role:'admin'});
+  db.prepare("UPDATE sessions SET created_by_user_id=? WHERE id='new-test'").run(owner.id);
+  const {subscribe}=await import('../src/services/event-store.js');
+  const observed:unknown[]=[];
+  const stop=subscribe(event=>{
+   if(event.type!=='conversation_new')return;
+   observed.push([db.inTransaction,db.prepare('SELECT count(*) FROM pending_conversation_boundaries').pluck().get(),
+     db.prepare("SELECT count(*) FROM session_statistics_events WHERE evidence='platform'").pluck().get()]);
+  });
+  try{
+   const result=await newSessionConversation('new-test',undefined,undefined,undefined,undefined,{deferArchive:true});
+   expect(result.ok).toBe(true);
+   const count=db.prepare("SELECT count(*) FROM session_statistics_events WHERE evidence='platform'").pluck().get();
+   expect(count).toBeGreaterThanOrEqual(3);
+   expect(observed).toEqual([[false,1,count]]);
+  }finally{stop();}
+ });
+
+ it('does not publish or retain a false success when the final binding write fails',async()=>{
+  const db=getDb(),owner=createUser({username:'failed-owner',password:'password1',role:'admin'});
+  db.prepare("UPDATE sessions SET created_by_user_id=? WHERE id='new-test'").run(owner.id);
+  const {subscribe}=await import('../src/services/event-store.js');
+  const observed:string[]=[];
+  const stop=subscribe(event=>{if(event.type==='conversation_new')observed.push(event.type);});
+  const interrupt=vi.spyOn(getAgent('codex').lifecycle,'interrupt').mockResolvedValue(undefined);
+  const key=factId('bind','new-test','019ff001-3333-7333-8333-333333333333');
+  db.exec(`CREATE TRIGGER fail_binding BEFORE INSERT ON session_statistics_events WHEN NEW.id='${key}'
+    BEGIN SELECT RAISE(ABORT,'statistics unavailable'); END`);
+  try{
+   const result=await newSessionConversation('new-test');
+   expect(result.ok).toBe(false);
+   expect(getSession('new-test')?.codex_session_id).toBe(native);
+   expect(observed).toEqual([]);
+   expect(db.prepare("SELECT id FROM events WHERE type='conversation_new'").all()).toEqual([]);
+   expect(db.prepare('SELECT id FROM pending_conversation_boundaries').all()).toEqual([]);
+  }finally{stop();interrupt.mockRestore();}
+ });
+
  it('keeps an existing channel agent workspace through native conversation replacement',async()=>{
   const db=getDb();
   const owner=createUser({username:'workspace-owner',password:'password1',role:'admin'});
@@ -638,6 +677,37 @@ describe('fresh conversation in the same agent',()=>{
    source.mockRestore();target.mockRestore();listed.mockRestore();verified.mockRestore();launch.mockRestore();observe.mockRestore();
   }
  });
+ it('checks brief text only after switching, binds confirmation to the exact text and refuses other users',async()=>{
+  const owner=createUser({username:'brief-owner',password:'password1',role:'admin'});
+  const other=createUser({username:'not-owner',password:'password1',role:'admin'});
+  const db=getDb();
+  db.prepare("UPDATE sessions SET created_by_user_id=? WHERE id='new-test'").run(owner.id);
+  const app=Fastify();
+  app.addHook('onRequest',authHook);
+  await app.register(sessionRoutes,{prefix:'/api'});
+  const headers={cookie:'agentmanager_session='+createAuthSession(owner.id)};
+  const runtime=vi.spyOn(getAgent('codex').runtime,'read').mockResolvedValue({state:'idle'} as any);
+  const url='/api/sessions/new-test/new-conversation';
+  const payload={brief:true,expected_native_id:native,brief_check_input:'上下文和草稿'};
+  try{
+   expect((await app.inject({method:'POST',url,payload,headers:{cookie:'agentmanager_session='+createAuthSession(other.id)}})).statusCode).toBe(404);
+   for(const invalid of [{brief:false},{expected_native_id:undefined},{brief_check_input:12},{brief_check_input:'量'.repeat(22000)}]){
+    expect((await app.inject({method:'POST',url,payload:{...payload,...invalid},headers})).statusCode).toBe(400);
+   }
+   expect(prepareFreshCodexConversation).not.toHaveBeenCalled();
+   const reply=await app.inject({method:'POST',url,payload,headers});
+   expect(reply.statusCode).toBe(200);
+   const {session,send_guard}=reply.json();
+   expect(send_guard).toMatchObject({native_id:defaultFresh,token:expect.any(String)});
+   const {validGuardToken}=await import('../src/services/conversation-send-guard.js');
+   const input={input:payload.brief_check_input,attachments:[],batch:null};
+   expect(validGuardToken(send_guard.token,session,owner.id,input)).toBe(true);
+   expect(validGuardToken(send_guard.token,session,owner.id,{...input,input:'changed'})).toBe(false);
+   expect(validGuardToken(send_guard.token,session,other.id,input)).toBe(false);
+   expect(submitStreamingCodexInput).not.toHaveBeenCalled();
+  }finally{runtime.mockRestore();await app.close();}
+ });
+
  it('returns a ready conversation while its old history is still being archived', async () => {
   const user = createUser({ username: 'archive-owner', password: 'password1', role: 'admin' });
   getDb().prepare("UPDATE sessions SET created_by_user_id=? WHERE id='new-test'").run(user.id);

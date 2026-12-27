@@ -566,6 +566,7 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
   'GET /api/sessions': {
     fields: ['view', 'sessions'],
   },
+  'POST /api/sessions/prepare': {fields:['ready','count']},
   'POST /api/sessions': {
     fields: ['ok', 'session'],
   },
@@ -668,7 +669,7 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
     fields: ['replies', 'children'],
   },
   'POST /api/sessions/:id/new-conversation': {
-    fields: ['ok', 'session'],
+    fields: ['ok', 'session', 'send_guard'],
   },
   'POST /api/sessions/:id/questions/ignore': {
     input: {question_ids: body('string[]',true), ignored: body('boolean')},

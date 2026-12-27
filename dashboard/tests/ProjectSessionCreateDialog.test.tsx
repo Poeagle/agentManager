@@ -8,14 +8,14 @@ import { builtinAgentDescriptors } from '../src/lib/agents';
 
 vi.mock('../src/lib/api', async (original) => {
   const actual = await original<typeof import('../src/lib/api')>();
-  return { ...actual, api: { ...actual.api, codexEnvironments: { ...actual.api.codexEnvironments, list: vi.fn(async()=>({environments:[{id:"native",name:"默认 Codex",kind:"native",enabled:true,allowed_user_ids:null}]})) }, sessions: { ...actual.api.sessions, create: vi.fn() } } };
+  return { ...actual, api: { ...actual.api, codexEnvironments: { ...actual.api.codexEnvironments, scheduledModels:vi.fn(async()=>({models:[]})), list: vi.fn(async()=>({environments:[{id:"native",name:"默认 Codex",kind:"native",enabled:true,allowed_user_ids:null}]})) }, sessions: { ...actual.api.sessions, prepare:vi.fn(async()=>({ready:true})), create: vi.fn() } } };
 });
 const project: Project = {
   id: 'p1', name: 'DolphinDB Manager', path: '/workspace/dolphindb-manager', description: null,
   color: '', created_at: '2026-10-14T00:00:00Z',
   tool_access: { can_session: true, can_terminal: true, session_clients: ['codex'] },
 };
-const created: Session = { id: 'new-session', project_id: 'p1', task: 'Test task', status: 'pending', pid: null, started_at: null, completed_at: null, exit_code: null, created_at: '2026-10-14T00:00:00Z' };
+const created: Session = { id: 'new-session', project_id: 'p1', task: 'Test task', status: 'running', native_session_id:'native-ready', pid: null, started_at: null, completed_at: null, exit_code: null, created_at: '2026-10-14T00:00:00Z' };
 beforeEach(() => { vi.clearAllMocks(); vi.mocked(api.sessions.create).mockResolvedValue({ ok: true, session: created }); });
 function mount(selectSession?: (client: QueryClient) => void) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -24,6 +24,36 @@ function mount(selectSession?: (client: QueryClient) => void) {
   return { client, onClose, onSessionCreated, dispose: () => { view.unmount(); client.clear(); } };
 }
 describe('shared project creation dialog', () => {
+  it.each([{status:'launching',native_session_id:'tentative'},{status:'running',native_session_id:null}] as const)(
+    'does not open a new agent without a ready engine and a binding (%j)',async incomplete=>{
+      vi.mocked(api.sessions.create).mockResolvedValueOnce({ok:true,session:{...created,...incomplete}});
+      const mounted=mount();
+      try {
+        const submit=screen.getByRole('button',{name:'新建 agent'});
+        await waitFor(()=>expect(submit).toBeEnabled());
+        await userEvent.click(submit);
+        expect(await screen.findByText(/尚未确认引擎就绪/)).toBeVisible();
+        expect(mounted.onSessionCreated).not.toHaveBeenCalled();
+        expect(mounted.onClose).not.toHaveBeenCalled();
+        expect(api.sessions.create).toHaveBeenCalledOnce();
+      } finally {mounted.dispose();}
+    });
+  it('requires a verified blank before allowing creation without starting a hidden agent',async()=>{
+    let ready!:()=>void;
+    vi.mocked(api.sessions.prepare).mockImplementationOnce(()=>new Promise(resolve=>{ready=()=>resolve({ready:true,count:1});}));
+    const mounted=mount();
+    try {
+      await waitFor(()=>expect(api.sessions.prepare).toHaveBeenCalledWith(project,'native',undefined));
+      const button=screen.getByRole('button',{name:'新建 agent'});
+      expect(button).toBeDisabled();
+      expect(api.sessions.create).not.toHaveBeenCalled();
+      ready();
+      await waitFor(()=>expect(button).toBeEnabled());
+      await userEvent.click(button);
+      await waitFor(()=>expect(mounted.onSessionCreated).toHaveBeenCalledWith(created));
+      expect(api.sessions.create).toHaveBeenCalledTimes(1);
+    } finally { mounted.dispose(); }
+  });
   it('shows authorized choices directly and cancels without creating a session', async () => {
     const user = userEvent.setup(), mounted = mount();
     try {
@@ -42,7 +72,7 @@ describe('shared project creation dialog', () => {
     try {
       const submit=screen.getByRole('button',{name:'新建 agent'});await waitFor(()=>expect(submit).toBeEnabled());await user.click(submit);
       await waitFor(() => expect(mounted.onSessionCreated).toHaveBeenCalledWith(created));
-      expect(api.sessions.create).toHaveBeenCalledWith({project_id:'p1',project_path:project.path,mode:'session',cli_type:'codex',environment_id:'native',background_start:true});
+      expect(api.sessions.create).toHaveBeenCalledWith({project_id:'p1',project_path:project.path,mode:'session',cli_type:'codex',environment_id:'native',require_prepared:true});
       expect(mounted.client.getQueryData(['sessions'])).toEqual({ sessions: [created] });
       expect(mounted.client.getQueryData(['project-sessions', project.id])).toEqual({ sessions: [created] });
     } finally { mounted.dispose(); }
@@ -52,7 +82,7 @@ describe('shared project creation dialog', () => {
     const mounted = mount(client => {
       for (const queryKey of keys) expect(client.getQueryData(queryKey)).toEqual({ sessions: [created] });
     });
-    const running = { ...created, status: 'running' as const };
+    const running = { ...created, status: 'running' as const, started_at:'2026-12-27T00:00:00Z' };
     const subscriptions = keys.map(queryKey => {
       mounted.client.setQueryData(queryKey, { sessions: [] });
       return new QueryObserver(mounted.client, {
@@ -161,7 +191,7 @@ it.each(['codex','claude'])('uses the chosen phone name, account and model for %
    await waitFor(()=>expect(api.sessions.create).toHaveBeenCalledTimes(1));
    const body=vi.mocked(api.sessions.create).mock.calls[0][0];
    expect(body).toMatchObject({tab_name:'日志核查',project_id:p.id,mode:'session',cli_type:cli,
-     environment_id:'b',launch_preference:{model_id:'model-b'},background_start:true});
+     environment_id:'b',launch_preference:{model_id:'model-b'}});
    expect(body).not.toHaveProperty('task');
  }finally{view.unmount();client.clear();read.mockRestore();providers.mockRestore();}
 });

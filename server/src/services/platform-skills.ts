@@ -90,7 +90,7 @@ async function provisionBuiltins(root: string, source = fileURLToPath(bundledSki
     .map(entry => entry.name).sort();
   const files = await Promise.all(entries.map(id => listSkillPackageFiles(join(source, id), true)));
   const revision = createHash('sha256');
-  const packages = [];
+  const packages: { id: string; contents: { file: string; data: Buffer }[] }[] = [];
   for (const [index, id] of entries.entries()) {
     if (!files[index].includes('SKILL.md')) continue;
     const contents = [];
@@ -103,7 +103,10 @@ async function provisionBuiltins(root: string, source = fileURLToPath(bundledSki
   }
   const version = revision.digest('hex');
   const stamp = join(parent, '.bundle-version');
-  if (await directory(target) && await readFile(stamp, 'utf8').catch(() => undefined) === version) return;
+  async function preload() {
+    for (const { id } of packages) await summarize(join(target, id), id, 'builtin').catch(() => undefined);
+  }
+  if (await directory(target) && await readFile(stamp, 'utf8').catch(() => undefined) === version) return preload();
 
   const staging = await mkdtemp(join(parent, '.bundle-'));
   const next = await ensureDirectory(join(staging, 'next'));
@@ -128,6 +131,7 @@ async function provisionBuiltins(root: string, source = fileURLToPath(bundledSki
       throw error;
     }
     await rename(join(staging, 'version'), stamp);
+    await preload();
   } finally {
     await rm(staging, { recursive: true, force: true });
   }
@@ -227,7 +231,8 @@ async function skillDirectory(userId: string, source: string, id: string) {
   if (root) return directory(join(root, id));
 }
 
-async function readRegularFile(root: string, file: string, limit: number, prefix = false) {
+async function withRegularFile<T>(root: string, file: string,
+  inspect: (stat: import('node:fs').Stats, read: (limit: number) => Promise<Buffer>) => Promise<T>) {
   const path = join(root, file);
   // Require exactly the expected path, including intermediate directories.
   if (await realpath(path).catch(() => null) !== path) return;
@@ -239,15 +244,16 @@ async function readRegularFile(root: string, file: string, limit: number, prefix
   try {
     const stat = await handle.stat();
     if (!stat.isFile()) return;
-    if (stat.size > limit && !prefix) return null;
-    const result = Buffer.alloc(Math.min(stat.size, limit));
-    let offset = 0;
-    while (offset < result.length) {
-      const { bytesRead } = await handle.read(result, offset, result.length - offset, offset);
-      if (!bytesRead) break;
-      offset += bytesRead;
-    }
-    return {bytes:result.subarray(0, offset),updatedAt:stat.mtime.toISOString()};
+    return await inspect(stat, async limit => {
+      const result = Buffer.alloc(Math.min(Number(stat.size), limit));
+      let offset = 0;
+      while (offset < result.length) {
+        const { bytesRead } = await handle.read(result, offset, result.length - offset, offset);
+        if (!bytesRead) break;
+        offset += bytesRead;
+      }
+      return result.subarray(0, offset);
+    });
   } finally {
     await handle.close();
   }
@@ -260,10 +266,21 @@ export function platformSkillSummary(id: string, source: PlatformSkillSource, co
   return { id, source, name: (name || fallback).slice(0, 160), description: description?.slice(0, 500) || '', entry: 'SKILL.md' };
 }
 
+// Cache derived labels only. Reopen the canonical file with O_NOFOLLOW on
+// every lookup, including hits, so replacement and access checks still apply.
+const labels = new Map<string, { version: string; summary: SkillSummary }>();
 async function summarize(root: string, id: string, source: PlatformSkillSource): Promise<SkillSummary | undefined> {
-  const entry = await readRegularFile(root, 'SKILL.md', MAX_METADATA_BYTES, true);
-  if (!entry) return;
-  return { ...platformSkillSummary(id, source, entry.bytes), updated_at: entry.updatedAt };
+  return withRegularFile(root, 'SKILL.md', async (stat, read) => {
+    const version = [source, id, stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
+    const cached = labels.get(root);
+    const summary = cached?.version === version ? cached.summary : {
+      ...platformSkillSummary(id, source, await read(MAX_METADATA_BYTES)), updated_at: stat.mtime.toISOString(),
+    };
+    labels.delete(root);
+    labels.set(root, { version, summary });
+    if (labels.size > 256) labels.delete(labels.keys().next().value!);
+    return { ...summary };
+  });
 }
 
 export async function listGrantedMarketSkills(userId?: string, tabId?: string, limit?: number) {
@@ -408,8 +425,8 @@ export async function readSkillPackage(root: string, title: string, { file, down
     }
   }
   if (!isSkillFilePath(file) || hideDotfiles && file.split('/').some(part => part.startsWith('.'))) return;
-  const entry = await readRegularFile(root, file, download ? MAX_SKILL_FILE_BYTES : MAX_PREVIEW_BYTES);
-  const content = entry && entry.bytes;
+  const limit = download ? MAX_SKILL_FILE_BYTES : MAX_PREVIEW_BYTES;
+  const content = await withRegularFile(root, file, async (stat, read) => stat.size > limit ? null : read(limit));
   if (content === undefined) return;
   if (download) return content;
   const document = { file, ...(includeFilePath ? { file_path: join(root, file) } : {}), content: null };

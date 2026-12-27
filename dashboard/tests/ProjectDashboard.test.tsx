@@ -12,7 +12,7 @@ vi.mock('../src/lib/api', async (original) => {
     claudeEnvironments: { list: vi.fn(async()=>({current:'anthropic',environments:[{id:'anthropic',name:'Anthropic 原生',kind:'native',enabled:true,allowed_user_ids:null,can_control:true}]})) },
     auth: { ...actual.api.auth, status: vi.fn() }, rbac: { ...actual.api.rbac, me: vi.fn() },
     projects: { ...actual.api.projects, list: vi.fn(), create: vi.fn(), delete: vi.fn() }, settings: { ...actual.api.settings, get: vi.fn() },
-    sessions: { ...actual.api.sessions, list: vi.fn(), create: vi.fn() },
+    sessions: { ...actual.api.sessions, list: vi.fn(), prepare:vi.fn(async()=>({ready:true})), create: vi.fn() },
     git: { ...actual.api.git, status: vi.fn(), branches: vi.fn(), ghAccounts: vi.fn() },
   } };
 });
@@ -37,7 +37,7 @@ beforeEach(() => {
   vi.mocked(api.projects.list).mockResolvedValue({ projects });
   vi.mocked(api.settings.get).mockResolvedValue({ settings: { statusline_prompted: 'true' } });
   vi.mocked(api.sessions.list).mockImplementation(async (_status, projectId) => ({ sessions: projectId ? [session].filter((item) => item.project_id === projectId) : [session] }));
-  vi.mocked(api.sessions.create).mockImplementation(async (input) => ({ ok: true, session: { ...session, id: 'new-session', project_id: input.project_id ?? null, mode: input.mode, cli_type: input.cli_type } }));
+  vi.mocked(api.sessions.create).mockImplementation(async (input) => ({ ok: true, session: { ...session, id: 'new-session', native_session_id:'confirmed-native', project_id: input.project_id ?? null, mode: input.mode, cli_type: input.cli_type } }));
   vi.mocked(api.git.status).mockResolvedValue({ branch: 'main', ahead: 0, behind: 0, files: [], remoteUrl: null });
   vi.mocked(api.git.branches).mockResolvedValue({ branches: [] });
   vi.mocked(api.git.ghAccounts).mockResolvedValue({ accounts: [] });
@@ -186,6 +186,7 @@ describe('project table interactions', () => {
     expect(within(dialog).queryByRole('option', { name: 'Claude' })).not.toBeInTheDocument();
     expect(within(dialog).getByRole('combobox', { name: '选择打开方式' })).toHaveValue('codex');
     expect(api.sessions.create).not.toHaveBeenCalled();
+    await waitFor(()=>expect(within(dialog).getByRole('button',{name:'新建 agent'})).toBeEnabled());
     await user.click(within(dialog).getByRole('button', { name: '新建 agent' }));
     await waitFor(() => expect(api.sessions.create).toHaveBeenCalledWith(expect.objectContaining({ project_id: 'p2', mode: 'session', cli_type: 'codex' })));
     expect(vi.mocked(api.sessions.create).mock.calls[0][0]).not.toHaveProperty('task');
