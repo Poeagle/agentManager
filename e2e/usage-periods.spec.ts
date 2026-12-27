@@ -220,7 +220,9 @@ test('compares daily and hourly consumption, shares and missing periods on deskt
  const handle=slider.locator('[data-edge=end]');
  const grip=(await handle.boundingBox())!;
  expect(grip.width).toBeGreaterThanOrEqual(16);
- expect(await handle.evaluate(node=>parseFloat(getComputedStyle(node,'::before').width))).toBeLessThanOrEqual(3);
+ // Both edges remain draggable without a thick mark over the chart.
+ expect(await slider.locator('[data-edge]').evaluateAll(edges=>
+  edges.map(edge=>getComputedStyle(edge,'::before').content))).toEqual(['none','none']);
  await page.mouse.move(grip.x+grip.width/2,grip.y+grip.height/2);
  await page.mouse.down();
  await page.mouse.move(grip.x+grip.width/2-box.width/30,grip.y+grip.height/2);
