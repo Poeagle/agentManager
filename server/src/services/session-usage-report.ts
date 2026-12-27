@@ -1,3 +1,4 @@
+import {statisticsSchemas} from '../db/statistics-database.js';
 import type Database from 'better-sqlite3';
 import { completeDailyEvidence, dailyFact } from './daily-usage-facts.js';
 import { z } from 'zod';
@@ -204,43 +205,52 @@ const paths = {
 // Seek only the changed or ineligible source-days plus undated receipts.
 // With date filters a UTC bucket can span two local dates. Split those
 // buckets back into individual requests before filtering by local date.
-const groupedReceipts = `buckets_by_day AS MATERIALIZED (
+const groupedReceipts = (schema:string,lifetime:boolean)=>`buckets_by_day AS MATERIALIZED (
   SELECT d.*,CASE WHEN priced IN (0,requests) AND ${completeDailyEvidence}
-    AND ((@period='models' AND @from IS NULL AND @to IS NULL) OR
-      tab_usage_period(first_ms,'day')=tab_usage_period(last_ms,'day'))
+    AND ${lifetime?'1':`((@period='models' AND @from IS NULL AND @to IS NULL) OR
+      tab_usage_period(first_ms,'day')=tab_usage_period(last_ms,'day'))`}
     THEN 1 ELSE 0 END usable
-  FROM tab_sources s CROSS JOIN statistics_daily d ON d.source=s.source
+  FROM tab_sources s CROSS JOIN ${schema}.statistics_daily d ON d.source=s.source
   WHERE d.day>0 AND NOT EXISTS (
-    SELECT 1 FROM statistics_day_changes c WHERE c.source=d.source AND c.day=d.day
+    SELECT 1 FROM ${schema}.statistics_day_changes c WHERE c.source=d.source AND c.day=d.day
   )
 ), fallback AS MATERIALIZED (
   SELECT source,day FROM buckets_by_day WHERE usable=0
   UNION
-  SELECT source,day FROM statistics_day_changes JOIN tab_sources USING(source) WHERE day>0
+  SELECT source,day FROM ${schema}.statistics_day_changes JOIN tab_sources USING(source) WHERE day>0
 ), facts AS (
-  SELECT ${dailyFact} AS fact,b.tool_calls,b.first_ms AS at,b.requests,b.tool_rounds
-  FROM buckets_by_day b JOIN statistics_templates t ON t.id=b.template WHERE b.usable=1
+  SELECT b.source,${dailyFact} AS fact,b.tool_calls,b.first_ms AS at,b.requests,b.tool_rounds
+  FROM buckets_by_day b JOIN ${schema}.statistics_templates t ON t.id=b.template WHERE b.usable=1
   UNION ALL
-  SELECT r.fact,r.tool_calls,r.at,1,r.tool_calls>0
-  FROM fallback f CROSS JOIN statistics_request_details r ON r.source=f.source
+  SELECT r.source,r.fact,r.tool_calls,r.at,1,r.tool_calls>0
+  FROM fallback f CROSS JOIN ${schema}.statistics_request_details r ON r.source=f.source
   WHERE r.inherited IS NOT 1 AND r.at_ms>=f.day*86400000 AND r.at_ms<(f.day+1)*86400000
     AND NOT EXISTS (
       SELECT 1 FROM buckets_by_day b WHERE b.source=f.source AND b.day=f.day AND b.template=r.template AND b.usable=1
     )
   UNION ALL
-  SELECT r.fact,r.tool_calls,r.at,1,r.tool_calls>0
-  FROM tab_sources s CROSS JOIN statistics_request_details r ON r.source=s.source
+  SELECT r.source,r.fact,r.tool_calls,r.at,1,r.tool_calls>0
+  FROM tab_sources s CROSS JOIN ${schema}.statistics_request_details r ON r.source=s.source
   WHERE r.inherited IS NOT 1 AND r.at_ms IS NULL
   UNION ALL
-  SELECT r.fact,r.tool_calls,r.at,1,r.tool_calls>0
-  FROM tab_sources s CROSS JOIN statistics_request_details r ON r.source=s.source
+  SELECT r.source,r.fact,r.tool_calls,r.at,1,r.tool_calls>0
+  FROM tab_sources s CROSS JOIN ${schema}.statistics_request_details r ON r.source=s.source
   WHERE r.inherited IS NOT 1 AND r.at_ms<86400000
 )`;
-const detailedReceipts = `facts AS MATERIALIZED (
-  SELECT r.fact,r.tool_calls,r.at,1 AS requests,r.tool_calls>0 AS tool_rounds
-  FROM tab_sources s CROSS JOIN statistics_request_details r ON r.source=s.source
+const detailedReceipts = (schema:string)=>`facts AS MATERIALIZED (
+  SELECT r.source,r.fact,r.tool_calls,r.at,1 AS requests,r.tool_calls>0 AS tool_rounds
+  FROM tab_sources s CROSS JOIN ${schema}.statistics_request_details r ON r.source=s.source
   WHERE r.inherited IS NOT 1
 )`;
+
+// Join local tables before combining shards. Joining a UNION view to a CTE
+// can materialize and decode the entire request history before filtering.
+export function usageFactsSql(db:Database.Database,mode:'lifetime'|'hour'|'grouped'){
+  return statisticsSchemas(db).map(schema=>{
+    const sql=mode==='hour'?detailedReceipts(schema):groupedReceipts(schema,mode==='lifetime');
+    return `SELECT * FROM (WITH ${sql} SELECT * FROM facts)`;
+  }).join(' UNION ALL ');
+}
 
 export function readTabRequestUsageReport(db: Database.Database, scope: TabUsageSourceScope, query: TabUsageReportQuery): UsageReportPage {
   if (query.view==='interval') return {rows:[],next_offset:null};
@@ -269,8 +279,8 @@ export function readTabRequestUsageReport(db: Database.Database, scope: TabUsage
   const group = `json_array(${[...Array.from({length:depth},(_,i)=>'@level'+i),groupedColumns].join(',')})`;
   // A local-day bucket can feed any coarser dimension. Hourly views
   // still need individual receipt times (including repeated DST hours).
-  const source = query.view==='hour' ? detailedReceipts : groupedReceipts;
-  const sql = `${tabUsageSourcesSql}, ${source}, receipts AS (
+  const source=usageFactsSql(db,query.view==='hour'?'hour':'grouped');
+  const sql = `${tabUsageSourcesSql}, facts AS (${source}), receipts AS (
     SELECT fact,tool_calls,at,requests,tool_rounds,
       COALESCE(json_extract(fact,'$.dimensions.model'),'') AS model,
       COALESCE(json_extract(fact,'$.dimensions.speed'),'') AS speed

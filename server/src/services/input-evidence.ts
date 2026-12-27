@@ -1,15 +1,17 @@
+import type Database from 'better-sqlite3';
+import {statisticsSchemas} from '../db/statistics-database.js';
 // Restrict native input matching to sources in the requested window. A
 // follow-up turn is attributable only when every input has the same owner
 // and project. Never let a missing or ambiguous match disappear in a join.
-export const inputEvidence = `attempts AS MATERIALIZED (
-   SELECT a.* FROM today CROSS JOIN statistics_input_attempts a USING(source)
+export const inputEvidence = (db:Database.Database)=>`attempts AS MATERIALIZED (
+   ${statisticsSchemas(db).map(schema=>`SELECT a.* FROM today CROSS JOIN ${schema}.statistics_input_attempts a USING(source)`).join(' UNION ALL ')}
  ), tracked AS MATERIALIZED (
    SELECT source,min(started) AS since FROM attempts GROUP BY source
  ), inputs AS MATERIALIZED (
-   SELECT e.source,e.fact->>'$.turn_id' turn,e.fact->>'$.message_id' message,
+   ${statisticsSchemas(db).map(schema=>`SELECT e.source,e.fact->>'$.turn_id' turn,e.fact->>'$.message_id' message,
      e.fact->>'$.client_id' client
-   FROM tracked CROSS JOIN session_statistics_events e USING(source)
-   WHERE e.evidence='native' AND e.fact->>'$.action'='input' AND e.fact->>'$.state'='accepted'
+   FROM tracked CROSS JOIN ${schema}.session_statistics_events e USING(source)
+   WHERE e.evidence='native' AND e.fact->>'$.action'='input' AND e.fact->>'$.state'='accepted'`).join(' UNION ALL ')}
  ), unique_messages AS (
    SELECT source,message FROM inputs GROUP BY source,message
    HAVING count(DISTINCT turn)=1 AND count(turn)=count(*)

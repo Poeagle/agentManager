@@ -25,8 +25,8 @@ import { affectedUsageTabs,notifyTabUsage } from './session-tab-usage.js';
 import { dailyUsageOwner,notifyDailyUserUsage } from './user-daily-usage.js';
 import {broadcastEphemeral,providerUsageEvent} from './event-store.js';
 import {
-  readTabRequestUsageReport, readUsageReportPage, registerUsageAggregate, registerUsageReportTime, tabUsageSourcesSql,
-  type TabUsageReportQuery, type UsageReportPage,
+  readTabRequestUsageReport, readUsageReportPage, usageFactsSql, registerUsageAggregate, registerUsageReportTime, tabUsageSourcesSql,
+  type TabUsageReportQuery, type UsageReportPage, type UsageReportMetrics,
 } from './session-usage-report.js';
 
 const RECORD_MAX = 16 * 1024 * 1024;
@@ -558,19 +558,12 @@ export async function collectSessionStatisticsInventory(signal: AbortSignal) {
   return results;
 }
 
-/** Aggregate the same retained, non-inherited requests as the agent usage report. */
-export function readSessionListUsage(sessions: readonly (AgentSession & {id:string})[]) {
-  const requested = sessions.flatMap(session => {
-    const adapter = agentForSession(session);
-    const native = nativeConversationId(session);
-    return native && adapter.statistics.facts
-      ? [{id:session.id, project:session.project_id ?? null, owner:session.created_by_user_id ?? null,
-        source:factId(adapter.descriptor.id, session.agent_environment_id || 'native', native)}]
-      : [];
-  });
-  const db = getDb();
-  registerUsageAggregate(db);
-  const rows = db.prepare(`
+// Correlated primary-key probes avoid materializing all attached source
+// tables just to check the revisions of one visible agent.
+const reportStamp=`group_concat(t.source||':'||EXISTS(
+  SELECT 1 FROM session_statistics_sources s WHERE s.source=t.source
+)||hex((SELECT revision FROM statistics_report_versions v WHERE v.source=t.source)), ',' ORDER BY t.source)`;
+const listSources=`
     WITH requested AS (
       SELECT json_extract(value,'$.id') AS id, json_extract(value,'$.project') AS project,
         json_extract(value,'$.owner') AS owner, json_extract(value,'$.source') AS source
@@ -580,15 +573,55 @@ export function readSessionListUsage(sessions: readonly (AgentSession & {id:stri
       UNION
       SELECT r.id,h.source FROM requested r JOIN session_tab_usage_sources h
         ON h.tab_id=r.id AND h.project_id IS r.project AND h.owner_id IS r.owner AND h.source<>''
-    )
-    SELECT sources.id,tab_usage_aggregate(json_set(fact,'$.report_tools',tool_calls)) AS usage
-    FROM sources CROSS JOIN statistics_request_details r ON r.source=sources.source
-    WHERE r.inherited IS NOT 1
+    )`;
+export type ListUsageCache=Map<string,{revision:string;usage:UsageReportMetrics}>;
+
+/** Aggregate the same retained, non-inherited requests as the agent usage report. */
+export function readSessionListUsage(sessions: readonly (AgentSession & {id:string})[], cache?:ListUsageCache) {
+  let requested = sessions.flatMap(session => {
+    const adapter = agentForSession(session);
+    const native = nativeConversationId(session);
+    return native && adapter.statistics.facts
+      ? [{id:session.id, project:session.project_id ?? null, owner:session.created_by_user_id ?? null,
+        source:factId(adapter.descriptor.id, session.agent_environment_id || 'native', native)}]
+      : [];
+  });
+  const db = getDb();
+  const result=new Map<string,UsageReportMetrics>();
+  const versions=new Map<string,string>();
+  // The worker pins one snapshot across version lookup and aggregation.
+  if(cache&&db.inTransaction&&requested.length){
+    const stamps=db.prepare(`${listSources}
+      SELECT t.id,${reportStamp} AS revision FROM sources t GROUP BY t.id
+    `).all(json(requested)) as {id:string;revision:string}[];
+    for(const {id,revision} of stamps){
+      const hit=cache.get(id);
+      if(hit?.revision===revision)result.set(id,hit.usage);
+      else versions.set(id,revision);
+    }
+    requested=requested.filter(row=>!result.has(row.id));
+  }
+  if(!requested.length)return result;
+  registerUsageAggregate(db);
+  const rows = db.prepare(`${listSources}, tab_sources AS MATERIALIZED (SELECT DISTINCT source FROM sources),
+    selected AS (${usageFactsSql(db,'lifetime')})
+    SELECT sources.id,tab_usage_aggregate(json_set(fact,'$.report_tools',tool_calls),requests,tool_rounds) AS usage
+    FROM selected CROSS JOIN sources USING(source)
     GROUP BY sources.id
   `).all(json(requested)) as {id:string;usage:string}[];
-  const result = new Map(rows.map(row => [row.id, readJson<import('./session-usage-report.js').UsageReportMetrics>(row.usage)]));
+  for(const row of rows){
+    const usage=readJson<UsageReportMetrics>(row.usage);
+    result.set(row.id,usage);
+    const revision=versions.get(row.id);
+    if(cache&&revision&&revision.length+row.usage.length<=16384){
+      cache.delete(row.id);
+      if(cache.size>=256)cache.delete(cache.keys().next().value!);
+      cache.set(row.id,{revision,usage});
+    }
+  }
   // Legacy summaries can predate individual saved request facts.
   const missing = requested.filter(row => !result.has(row.id));
+  if(!missing.length)return result;
   const summaries = db.prepare(
     "SELECT json_extract(requested.value,'$.id') AS id, s.summary FROM json_each(?) requested " +
     "JOIN session_statistics_sources s ON s.source=json_extract(requested.value,'$.source') " +
@@ -811,8 +844,8 @@ function readUsageLevel(source: IntervalSource, {parent,before}:SessionUsagePage
   return {rows,before:results.length>take ? next : null};
 }
 
-const tabIntervalBindings = `${tabUsageSourcesSql}, ordered AS (
-    SELECT s.source, s.source=@current AS active, s.rowid AS sequence, COALESCE((
+const tabIntervalBindings = `${tabUsageSourcesSql}, ordered AS MATERIALIZED (
+    SELECT s.source, s.source=@current AS active, s.source AS sequence, COALESCE((
       SELECT occurred_at FROM session_statistics_events e WHERE e.source=s.source AND e.evidence='platform'
         AND e.owner_id IS @owner AND json_extract(e.fact,'$.platform_session_id')=@tab
         AND json_extract(e.fact,'$.action') IN ('create','resume') AND json_extract(e.fact,'$.state')='accepted'
@@ -834,7 +867,7 @@ const tabIntervalBindings = `${tabUsageSourcesSql}, ordered AS (
         AND original.source<>s.source
       ORDER BY e.occurred_at DESC LIMIT 1) AS copiedFrom
     FROM tab_sources t JOIN session_statistics_sources s ON s.source=t.source
-    WHERE EXISTS (SELECT 1 FROM statistics_message_details i WHERE i.source=s.source)
+    WHERE EXISTS (SELECT 1 FROM statistics_messages i WHERE i.source=s.source)
   )`;
 
 /** Read previous bindings from their saved projections, independently of the native files. */
@@ -883,9 +916,7 @@ export function tabReportRevision(context: AgentContext) {
   const {db,key}=current;
   const scope={current:key,tab:context.session.id??null,project:context.session.project_id??null,owner:current.owner};
   return db.prepare(tabUsageSourcesSql+`
-    SELECT group_concat(t.source||':'||(s.source IS NOT NULL)||hex(v.revision), ',' ORDER BY t.source)
-    FROM tab_sources t LEFT JOIN session_statistics_sources s USING(source)
-    LEFT JOIN statistics_report_versions v USING(source)`).pluck().get(scope) as string;
+    SELECT ${reportStamp} FROM tab_sources t`).pluck().get(scope) as string;
 }
 
 /** Sort and filter across every retained binding. Expand historical rows through the same scoped ids. */
@@ -928,28 +959,28 @@ export function readTabUsageReport(context: AgentContext, query: TabUsageReportQ
   registerUsageReportTime(db,query.timezone);
   const copied=(terminal:boolean)=>`NOT (
     b.copiedFrom IS NOT NULL AND b.copiedThrough IS NOT NULL AND i.position<=b.copiedThrough
-    AND EXISTS (SELECT 1 FROM statistics_message_details original WHERE original.source=b.copiedFrom
+    AND EXISTS (SELECT 1 FROM statistics_messages original WHERE original.source=b.copiedFrom
       AND original.item_id=i.item_id ${terminal?'AND '+finalBoundary:''})
   )`;
-  const sql=`${tabIntervalBindings}, intervals AS (
+  // Seek from each retained source into its local indexes. While walking
+  // backwards, a final (even a copied one) closes every earlier open item.
+  const intervals=statisticsSchemas(db).map(schema=>`
     SELECT b.source||':final:'||i.item_id AS id,'final' AS kind,json_extract(i.facts,'$.conclusion.end_at') AS at,
       json_extract(i.facts,'$.conclusion') AS usage,0 AS historical
-    FROM ordered b JOIN statistics_message_details i ON i.source=b.source
+    FROM ordered b CROSS JOIN ${schema}.statistics_message_details i ON i.source=b.source
     WHERE ${finalBoundary} AND ${copied(true)}
     UNION ALL
     SELECT b.source||':open','open',
       COALESCE(json_extract(i.facts,'$.segment.last_request_at'),json_extract(i.facts,'$.item_at'),
         json_extract(i.facts,'$.segment.end_at'),json_extract(i.facts,'$.segment.start_at')),
       NULL,b.source<>@current
-    FROM ordered b JOIN statistics_message_details i ON i.source=b.source AND i.item_id=(
-      SELECT i.item_id FROM statistics_message_details i WHERE i.source=b.source AND ${copied(false)}
-        AND NOT EXISTS (
-          SELECT 1 FROM statistics_message_details f WHERE f.source=b.source AND ${finalBoundary}
-            AND (f.position,f.item_id)>=(i.position,i.item_id)
-        )
+    FROM ordered b CROSS JOIN ${schema}.statistics_message_details i ON i.source=b.source AND i.is_final IS NOT 1 AND i.item_id=(
+      SELECT i.item_id FROM ${schema}.statistics_messages i
+      WHERE i.source=b.source AND (i.is_final=1 OR ${copied(false)})
       ORDER BY i.position DESC,i.item_id DESC LIMIT 1
     )
-  ), report_rows AS (
+  `).join(' UNION ALL ');
+  const sql=`${tabIntervalBindings}, intervals AS MATERIALIZED (${intervals}  ), report_rows AS (
     SELECT *,NULL AS label,NULL AS detail,json_object('id',id,'kind',kind,'at',at,'usage',json(usage),
       'historical',json(CASE WHEN historical THEN 'true' ELSE 'false' END),'expandable',json('true')) AS payload
     FROM intervals

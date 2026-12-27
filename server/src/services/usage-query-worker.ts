@@ -1,7 +1,7 @@
 import {parentPort,workerData} from 'node:worker_threads';
 import {getDb,openWorkerDatabase} from '../db/index.js';
 import {agentContext} from './agents/index.js';
-import {readSessionListUsage,readTabUsageReport,tabReportRevision} from './session-statistics.js';
+import {type ListUsageCache,readSessionListUsage,readTabUsageReport,tabReportRevision} from './session-statistics.js';
 import {loadModelPricing} from './agents/model-pricing.js';
 import * as reports from './agents/codex/usage-reports.js';
 import {dailyAccess,readDailySnapshot} from './user-daily-usage.js';
@@ -12,6 +12,7 @@ openWorkerDatabase(workerData.path,true);
 const db=getDb();
 // Worker-local only. Recheck source membership and receipt revisions inside
 // each read transaction. Session access is checked separately on return.
+const listUsage:ListUsageCache=new Map();
 const reportsByQuery=new Map<string,{revision:string;data:ReturnType<typeof readTabUsageReport>}>();
 let priceVersion:string|undefined;
 const read=db.transaction(({id,query}:UsageRequest):UsageReply=>{
@@ -36,7 +37,7 @@ const read=db.transaction(({id,query}:UsageRequest):UsageReply=>{
     }
     return {id,result:{kind:'report',data}};
   }
-  if(query.kind==='list')return {id,result:{kind:'list',data:readSessionListUsage(query.tabs)}};
+  if(query.kind==='list')return {id,result:{kind:'list',data:readSessionListUsage(query.tabs,listUsage)}};
   if(query.kind==='tab')return {id,result:{kind:'tab',data:readTabUsage(query.tab)}};
   const {owner,timezone,options,quota}=query;
   if(priceVersion!==quota.priceVersion){

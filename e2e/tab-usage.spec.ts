@@ -1,5 +1,6 @@
+import {registerStatisticsCodec} from '../server/src/db/statistics-storage';
 import {seedConversation} from './session-fixture';
-import {attachStatistics} from '../server/src/db/statistics-database';
+import {attachStatistics,statisticsSchema} from '../server/src/db/statistics-database';
 import {expect,test} from '@playwright/test';
 import {createHash} from 'node:crypto';
 import {mkdirSync} from 'node:fs';
@@ -26,14 +27,15 @@ test('shows lifetime usage with children after tab changes and reload',async({pa
   const db=new Database(join(root,'agentmanager.db'));
   try {
     const bind=db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=?,parent_session_id=? WHERE id=?');
+    registerStatisticsCodec(db);
     attachStatistics(db);
-    const totals=db.prepare(`INSERT OR REPLACE INTO session_statistics_sources VALUES(?,?,?,'native',100,'fixture',0,0,'','','',0,1,1,'null','{}',?)`);
     for(const [id,native,ancestor,tokens,amount] of [
       [parent,nativeParent,null,4000000,22.5],
       [child,nativeChild,parent,2000000,12.5],
     ] as const){
       bind.run('codex',native,ancestor,id);
       const key=createHash('sha256').update(JSON.stringify(['codex','native',native])).digest('hex').slice(0,32);
+      const totals=db.prepare(`INSERT OR REPLACE INTO ${statisticsSchema(db,key)}.session_statistics_sources VALUES(?,?,?,'native',100,'fixture',0,0,'','','',0,1,1,'null','{}',?)`);
       totals.run(key,'codex',native,JSON.stringify({native_id:native,status:'complete',reasons:[],revision:1,observed_at:now,
         totals:{tokens:{total_tokens:tokens},requests:1,tool_calls:0,tool_rounds:0,cost:{amount,unit:'credits',complete:true}}}));
     }

@@ -1,3 +1,4 @@
+import {statisticsSchema,statisticsSchemas} from '../../../db/statistics-database.js';
 import {estimateUsageUsd,usageRateVersion} from './usage-credits.js';
 import {getDb} from '../../../db/index.js';
 import {tokenColumns} from '../../../db/statistics-storage.js';
@@ -29,13 +30,15 @@ export function accountSources(account:string,total:number){
       SELECT s.source,s.native_id FROM session_statistics_sources s
       WHERE s.agent='codex' AND s.environment=@account
         AND EXISTS(SELECT 1 FROM statistics_input_attempts a WHERE a.source=s.source)
-    ), ${inputEvidence}, matched AS (
-      SELECT l.event_id,min(l.total_tokens) tokens
+    ), ${inputEvidence(db)}, candidates_by_event AS (
+      ${statisticsSchemas(db).map(schema=>`SELECT l.event_id,l.total_tokens
       FROM proven p JOIN today s USING(source)
-      JOIN statistics_receipts r ON r.source=p.source AND r.input_id=p.message AND r.inherited IS NOT 1
+      CROSS JOIN ${schema}.statistics_receipts r ON r.source=p.source AND r.input_id=p.message AND r.inherited IS NOT 1
       JOIN codex_usage_records l ON ${ledgerMatch()}
         AND (l.metadata->>'$._turn' IS NULL OR l.metadata->>'$._turn'=p.turn)
-      GROUP BY l.event_id HAVING COUNT(*)=1
+      `).join(' UNION ALL ')}
+    ), matched AS (
+      SELECT event_id,min(total_tokens) tokens FROM candidates_by_event GROUP BY event_id HAVING COUNT(*)=1
     ) SELECT coalesce(sum(tokens),0) FROM matched`).pluck().get({account}) as number;
   // Unmatched receipts may be delayed. No reliable per-turn negative
   // evidence is available from the local CLI.
@@ -61,10 +64,12 @@ export function matchedQuota(account:string,identity:string,published:string,sta
     :'NULL';
   // Seek to the first closing sample. An interval is (start,end] even at
   // midnight or when the request and the sample have different UTC offsets.
+  const receipts=daily?'day_receipts':statisticsSchema(db,scope.source)+'.statistics_receipts';
+  const templates=daily?'statistics_templates':statisticsSchema(db,scope.source)+'.statistics_templates';
   const rows=db.prepare(`${selection}
     SELECT l.model,l.tier,${tokenColumns.map(k=>'l.'+k)},
       ${project} project,i.data->>'$.change' change,i.data->>'$.weight' weight
-    FROM eligible s CROSS JOIN statistics_receipts r USING(source)
+    FROM eligible s CROSS JOIN ${receipts} r USING(source)
     ${daily?'LEFT JOIN tracked t ON t.source=s.source LEFT JOIN proven p ON p.source=s.source AND p.message=r.input_id':''}
     CROSS JOIN codex_usage_records l ON ${ledgerMatch()}
     CROSS JOIN codex_usage_intervals i ON i.account=l.account AND i.identity=@identity AND i.end=(
@@ -75,7 +80,7 @@ export function matchedQuota(account:string,identity:string,published:string,sta
       AND ${daily?`(${dailyActor('s')})=@owner
         AND (l.metadata->>'$._turn' IS NULL OR p.turn IS NULL OR l.metadata->>'$._turn'=p.turn)`
         :'r.position>@after AND r.position<=@through'}
-      AND EXISTS(SELECT 1 FROM statistics_templates price WHERE price.id=r.template AND
+      AND EXISTS(SELECT 1 FROM ${templates} price WHERE price.id=r.template AND
         (price.shape->>'$.cost.unit'='credits' OR
          (price.shape->>'$.cost.unit'='USD' AND price.shape->>'$.cost.basis'='public_usd_reference')))
       AND julianday(i.start)<julianday(r.at) AND i.data->>'$.reason' IS NULL

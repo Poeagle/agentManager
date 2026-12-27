@@ -1,4 +1,4 @@
-import {splitStatistics} from '../src/db/statistics-database.js';
+import {splitStatistics,statisticsSchema} from '../src/db/statistics-database.js';
 import {registerStatisticsCodec} from '../src/db/statistics-storage.js';
 import { unlink, writeFile } from 'node:fs/promises';
 import Fastify from 'fastify';
@@ -152,7 +152,7 @@ it('reconstructs known agent bindings when upgrading a database and protects the
   } finally {await stop();await app.close();}
 },15000);
 
-it.each(['codex','claude'])('reads %s interval details throughout the same tab lifecycle',async agent=>{
+it.each([['codex',0],['claude',0],['codex',4],['claude',2]] as const)('reads %s interval details throughout the same tab lifecycle with %i shards',async (agent,count)=>{
   const work=tab('work','first',null,'own',agent);
   const time=(step:number)=>new Date(Date.UTC(2026,10,20,0,0,step)).toISOString();
   const usage=(input:number)=>({input_tokens:input,cached_input_tokens:20,output_tokens:10,total_tokens:input+10});
@@ -188,6 +188,7 @@ it.each(['codex','claude'])('reads %s interval details throughout the same tab l
   activateFreshConversation(work.id,snapshotConversation(work.id),'third');
   const foreign=tab('unrelated','unrelated',work.id,'other',agent);
   await project(foreign,'unrelated',3,true);
+  if(count)splitStatistics(getDb(),count);
   closeDb();await initDb();
 
   const app=Fastify();
@@ -322,6 +323,7 @@ it.each(['claude','codex'])('uses exact clean model totals and falls back on cor
   db.exec('ROLLBACK TO detailed; RELEASE detailed');
   db.function('decode_receipt',{varargs:true},()=>{throw Error('unnecessary detail read');});
   try {
+    expect(readSessionListUsage([work]).get(work.id)).toEqual(exact[0].usage);
     expect(report()).toEqual(exact);
     expect(report({from:'2026-12-03',to:'2026-12-03'})).toEqual(exact);
     for (const view of ['day','week','month','total','model','speed']) {
@@ -342,6 +344,8 @@ it.each(['claude','codex'])('uses exact clean model totals and falls back on cor
   expect(report()[0].usage?.requests).toBe(79);
   add('untimed',null);
   expect(report()[0].usage?.requests).toBe(80);
+  splitStatistics(db,4);
+  expect(readSessionListUsage([work]).get(work.id)).toEqual(report()[0].usage);
   expect(report({from:'2026-12-01'})[0].usage?.requests).toBe(79);
 });
 
@@ -436,6 +440,31 @@ it('invalidates repeated heavy reports on historical corrections and isolates qu
     expect((await read())?.rows.map(r=>r.usage?.requests)).toEqual([1000,999]);
   }finally{await stop();}
 },15000);
+
+it('reuses unchanged list totals and invalidates corrections and retained bindings independently on four shards',()=>{
+  const work=tab('cache','cache-native');
+  const other=tab('unrelated','other-native');
+  const db=getDb(),source=receipt('cache-native',0,0),second=receipt('other-native',0,0);
+  const add=db.prepare("INSERT INTO session_statistics_requests VALUES(?,?,'generation',0,NULL,0,?)");
+  for(const key of [source,second])for(const id of ['first','last']){
+    add.run(key,id,JSON.stringify({id,at:null,tokens:{total_tokens:25}}));
+  }
+  splitStatistics(db,4);
+  const cache=new Map();
+  const read=db.transaction(()=>readSessionListUsage([work,other],cache));
+  expect(read().get(work.id)?.requests).toBe(2);
+  db.function('decode_receipt',{varargs:true},()=>{throw Error('unchanged receipts decoded');});
+  try{expect(read().get(other.id)?.requests).toBe(2);}
+  finally{registerStatisticsCodec(db);}
+  const schema=statisticsSchema(db,source);
+  db.prepare(`DELETE FROM ${schema}.statistics_receipts WHERE source=? AND request_id='first'`).run(source);
+  expect(read().get(work.id)?.requests).toBe(1);
+  db.prepare(`INSERT INTO ${schema}.session_tab_usage_sources VALUES(?,?,NULL,?,?)`)
+    .run(other.id,source,other.project_id,owner);
+  expect(read().get(other.id)?.requests).toBe(3);
+  db.prepare(`UPDATE ${schema}.session_tab_usage_sources SET owner_id=NULL WHERE source=?`).run(source);
+  expect(read().get(other.id)?.requests).toBe(2);
+});
 
 it('tracks only bound receipt changes, including undated corrections and source moves',async()=>{
   const {tabReportRevision}=await import('../src/services/session-statistics.js');

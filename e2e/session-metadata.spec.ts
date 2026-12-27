@@ -1,4 +1,5 @@
-import {attachStatistics} from '../server/src/db/statistics-database';
+import {registerStatisticsCodec} from '../server/src/db/statistics-storage';
+import {attachStatistics,statisticsSchema} from '../server/src/db/statistics-database';
 import { expect, test, type Page } from '@playwright/test';
 import type { Locator } from '@playwright/test';
 import { appendFileSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -274,6 +275,7 @@ test('Claude uses the same session details and persists request facts before rem
   const db=new Database(join(root,'agentmanager.db'),{readonly:true});
   try {
     // The standalone read-only connection only counts stored receipts and has no server decode functions.
+    registerStatisticsCodec(db);
     attachStatistics(db);
     expect(db.prepare(`SELECT count(*) n FROM statistics_receipts r JOIN session_statistics_sources s
       ON s.source=r.source WHERE s.agent='claude' AND s.native_id=?`).get(session.nativeId)).toEqual({n:1});
@@ -371,9 +373,10 @@ test('shows retained interval pages and their details after a same-tab replaceme
   const oldSource=createHash('sha256').update(JSON.stringify(['codex','native',session.nativeId])).digest('hex').slice(0,32);
   const db=new Database(join(root,'agentmanager.db'));
   try {
+    registerStatisticsCodec(db);
     attachStatistics(db);
     db.transaction(()=>{
-      db.prepare('INSERT INTO session_tab_usage_sources SELECT id,?,parent_session_id,project_id,created_by_user_id FROM sessions WHERE id=?')
+      db.prepare(`INSERT INTO ${statisticsSchema(db,oldSource)}.session_tab_usage_sources SELECT id,?,parent_session_id,project_id,created_by_user_id FROM sessions WHERE id=?`)
         .run(oldSource,session.id);
       db.prepare('UPDATE sessions SET native_session_id=?,codex_session_id=? WHERE id=?').run(next,next,session.id);
     })();

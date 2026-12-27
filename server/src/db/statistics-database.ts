@@ -61,6 +61,9 @@ const validId=(id:unknown):id is string=>typeof id==='string'&&/^[0-9a-f]{8}-([0
 // Cross-source reports see a disjoint union. Only template and segment
 // references are local integers; namespace them without changing stored IDs.
 // Source-specific writes always target a physical database, never this view.
+export function statisticsLocalId(column:string,index:number,count:number){
+  return count===1?column:`(${column}*8+${index})`;
+}
 function installViews(db:Database.Database,schemas:string[]){
   if(schemas.length===1)return;
   for(const table of [...tables,...views]){
@@ -70,7 +73,7 @@ function installViews(db:Database.Database,schemas:string[]){
       :['statistics_messages','statistics_message_details'].includes(table)?'segment':null;
     const names=localKey?db.prepare("SELECT name FROM pragma_table_xinfo(?,'usage0') ORDER BY cid").pluck().all(table) as string[]:[];
     const union=schemas.map((schema,i)=>{
-      const fields=localKey?names.map(n=>n===localKey?`(${n}*8+${i}) AS ${n}`:`"${n}"`).join(','):'*';
+      const fields=localKey?names.map(n=>n===localKey?`${statisticsLocalId(n,i,schemas.length)} AS ${n}`:`"${n}"`).join(','):'*';
       return `SELECT ${fields} FROM ${schema}.${table}`;
     });
     db.exec(`CREATE TEMP VIEW ${table} AS ${union.join(' UNION ALL ')}`);

@@ -1,3 +1,5 @@
+import type Database from 'better-sqlite3';
+import {statisticsLocalId,statisticsSchemas} from '../db/statistics-database.js';
 import {tokenColumns} from '../db/statistics-storage.js';
 
 export function dailyActor(binding:string) {
@@ -19,7 +21,8 @@ export const dailyFact = `CASE WHEN json_type(t.shape,'$.cost')='object' THEN
 
 // Each source/template/UTC day is represented exactly once. A dirty source-day
 // is read directly, including new templates absent from the previous rollup.
-export function dailyFacts(projects=false){
+export function dailyFacts(db:Database.Database,projects=false){
+ const schemas=statisticsSchemas(db);
  const sources=projects?'source_projects':'owned';
  return `, buckets AS MATERIALIZED (
    SELECT d.*,CASE WHEN first_ms>=@start AND last_ms<@end AND priced IN (0,requests)
@@ -39,13 +42,13 @@ export function dailyFacts(projects=false){
     ${dailyFact} fact
    FROM buckets b JOIN statistics_templates t ON t.id=b.template WHERE b.usable=1
    UNION ALL
-   SELECT p.project actor_project,r.source,r.request_id,r.at,1,r.tool_calls,r.tool_calls>0,r.amount,r.unit,r.basis,r.complete,r.fact
-   FROM fallback f CROSS JOIN statistics_request_details r
+   ${schemas.map((schema,i)=>`SELECT p.project actor_project,r.source,r.request_id,r.at,1,r.tool_calls,r.tool_calls>0,r.amount,r.unit,r.basis,r.complete,r.fact
+   FROM fallback f CROSS JOIN ${schema}.statistics_request_details r
    JOIN ${sources} owner ON owner.source=f.source
    LEFT JOIN tracked t ON t.source=r.source
    LEFT JOIN proven p ON p.source=r.source AND p.message=r.input_id
    WHERE (${dailyActor('owner')})=@owner AND r.source=f.source AND r.at_ms>=max(@start,f.day*86400000) AND r.at_ms<min(@end,(f.day+1)*86400000)
     AND r.inherited IS NOT 1 AND NOT EXISTS(SELECT 1 FROM buckets b WHERE b.source=f.source
-     AND b.day=f.day AND b.template=r.template AND b.usable=1)
+     AND b.day=f.day AND b.template=${statisticsLocalId('r.template',i,schemas.length)} AND b.usable=1)`).join(' UNION ALL ')}
  )`;
 }

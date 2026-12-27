@@ -1,4 +1,4 @@
-import {attachStatistics} from '../server/src/db/statistics-database';
+import {attachStatistics,statisticsSchema} from '../server/src/db/statistics-database';
 import { expect, test, type Locator, type WebSocket } from '@playwright/test';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -297,17 +297,17 @@ test('daily use groups in a centered dialog and updates from another project', a
 
   const apiDb = new Database(join(root, 'agentmanager.db'));
   try {
-    attachStatistics(apiDb);
     registerStatisticsCodec(apiDb);
+    attachStatistics(apiDb);
     // An unopened native child has no platform tab. Only its own receipt
     // contributes to the parent project in the shared daily usage dialog.
     const parent=apiDb.prepare("SELECT source FROM session_statistics_sources WHERE native_id=?").get(other.native);
-    apiDb.prepare(`INSERT INTO session_statistics_sources
+    apiDb.prepare(`INSERT INTO ${statisticsSchema(apiDb,'child-source')}.session_statistics_sources
       VALUES('child-source','codex','child-thread','native',100,'file',0,0,'','','',0,1,1,'null','{}','{}')`).run();
-    apiDb.prepare("INSERT INTO statistics_native_parents VALUES('child-source',?,?)").run(parent.source,other.native);
+    apiDb.prepare(`INSERT INTO ${statisticsSchema(apiDb,'child-source')}.statistics_native_parents VALUES('child-source',?,?)`).run(parent.source,other.native);
     for(const inherited of [true,false]){
       const id=inherited?'copied-receipt':'new-receipt';
-      apiDb.prepare(`INSERT INTO session_statistics_requests VALUES('child-source',?,'generation',0,NULL,1,?)`)
+      apiDb.prepare(`INSERT INTO ${statisticsSchema(apiDb,'child-source')}.session_statistics_requests VALUES('child-source',?,'generation',0,NULL,1,?)`)
         .run(id,JSON.stringify({id,inherited,at:new Date().toISOString(),dimensions:{model:'gpt-6.2-sol'},
           tokens:{input_tokens:1000,cached_input_tokens:100,output_tokens:200,reasoning_output_tokens:20,total_tokens:1200},
           cost:{unit:'USD',basis:'public_usd_reference',amount:0.25,complete:true}}));
@@ -318,9 +318,9 @@ test('daily use groups in a centered dialog and updates from another project', a
     }));
     apiDb.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id,native_session_id,agent_environment_id)
       VALUES('claude-usage-tab',?,'Claude work','completed','session','claude',?,'claude-native','claude-provider:gateway-usage')`).run(other.project.id,user.id);
-    apiDb.prepare(`INSERT INTO session_statistics_sources
+    apiDb.prepare(`INSERT INTO ${statisticsSchema(apiDb,'claude-source')}.session_statistics_sources
       VALUES('claude-source','claude','claude-native','claude-provider:gateway-usage',100,'file',0,0,'','','',0,1,1,'null','{}','{}')`).run();
-    apiDb.prepare(`INSERT INTO session_statistics_requests VALUES('claude-source','claude-receipt','generation',0,NULL,10,?)`)
+    apiDb.prepare(`INSERT INTO ${statisticsSchema(apiDb,'claude-source')}.session_statistics_requests VALUES('claude-source','claude-receipt','generation',0,NULL,10,?)`)
       .run(JSON.stringify({id:'claude-receipt',at:new Date().toISOString(),dimensions:{model:'claude-opus-5-5'},
         tokens:{input_tokens:702000,cached_input_tokens:500000,output_tokens:960,reasoning_output_tokens:0,total_tokens:702960},
         cost:{unit:'USD',basis:'api',amount:0.04,complete:true}}));
@@ -330,9 +330,9 @@ test('daily use groups in a centered dialog and updates from another project', a
     }));
     apiDb.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id,native_session_id,agent_environment_id)
       VALUES('metered-tab',?,'API work','completed','session','codex',?,'metered-native','provider:metered')`).run(other.project.id,user.id);
-    apiDb.prepare(`INSERT INTO session_statistics_sources
+    apiDb.prepare(`INSERT INTO ${statisticsSchema(apiDb,'metered-source')}.session_statistics_sources
       VALUES('metered-source','codex','metered-native','provider:metered',100,'file',0,0,'','','',0,1,1,'null','{}','{}')`).run();
-    const insertReceipt = apiDb.prepare(`INSERT INTO session_statistics_requests VALUES('metered-source',?,'generation',0,NULL,0,?)`);
+    const insertReceipt = apiDb.prepare(`INSERT INTO ${statisticsSchema(apiDb,'metered-source')}.session_statistics_requests VALUES('metered-source',?,'generation',0,NULL,0,?)`);
     for (const [unit, amount] of [['USD',0.02],['CNY',0.03]] as const) {
       const id = 'metered-receipt-'+unit;
       insertReceipt.run(id,JSON.stringify({
@@ -500,8 +500,8 @@ test('verified superAgent usage drills down by channel without double counting',
   const {reconciliation} = await baseline.json();
   const db=new Database(join(process.cwd(),'.test-data/e2e/agentmanager.db'));
   try {
-    attachStatistics(db);
     registerStatisticsCodec(db);
+    attachStatistics(db);
     const at=new Date().toISOString();
     for(const [kind,rounds,total,cached,output,reasoning,calls,cost] of [
       ['web',40,4927184,4821749,12311,529,38,3.385],
@@ -522,10 +522,10 @@ test('verified superAgent usage drills down by channel without double counting',
         db.prepare("UPDATE platform_ai_channels SET name=? WHERE id=?").run(kind==='qq'?'QQ 机器人':'运维平台群聊',id);
         db.prepare("UPDATE platform_ai_conversations SET title=? WHERE id=?").run(kind==='qq'?'Demo':'AI 运维平台',id);
       }
-      db.prepare(`INSERT INTO session_statistics_sources VALUES(?,'codex',?,'native',100,'file',0,0,'','','',0,1,1,'null','{}','{}')`).run(id,id);
-      db.prepare("INSERT INTO session_statistics_events VALUES(?,'binding',?,1,'platform',?,?)").run(id,at,owner,
+      db.prepare(`INSERT INTO ${statisticsSchema(db,id)}.session_statistics_sources VALUES(?,'codex',?,'native',100,'file',0,0,'','','',0,1,1,'null','{}','{}')`).run(id,id);
+      db.prepare(`INSERT INTO ${statisticsSchema(db,id)}.session_statistics_events VALUES(?,'binding',?,1,'platform',?,?)`).run(id,at,owner,
         JSON.stringify({action:'create',state:'accepted',platform_session_id:id}));
-      const insert=db.prepare("INSERT INTO session_statistics_requests VALUES(?,?,'generation',?,NULL,?,?)");
+      const insert=db.prepare(`INSERT INTO ${statisticsSchema(db,id)}.session_statistics_requests VALUES(?,?,'generation',?,NULL,?,?)`);
       for(let i=0;i<rounds;i++){
         const part=(n:number)=>Math.floor(n/rounds)+Number(i<n%rounds);
         const output_tokens=part(output),total_tokens=part(total);

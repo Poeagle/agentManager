@@ -421,16 +421,34 @@ it('reuses an unchanged daily snapshot without aggregating again and drops it on
  expect((await readDailyUserUsage(other,'Asia/Shanghai',{now:Date.parse(at),groupBy:'project'})).usage.requests).toBe(0);
 });
 
-it('answers complete local buckets without decompressing receipts and ignores unrelated dirty days',async()=>{
+it.each([0,4])('answers complete local buckets without decompressing receipts or unrelated dirty days with %i shards',async count=>{
  tab('fast','fast',owner);
  const key=source('codex','fast'),at='2026-11-01T17:20:00.000Z';
  for(let i=0;i<30;i++)receipt(key,at,String(i));
  const db=getDb();
  db.prepare('INSERT INTO statistics_day_changes VALUES(1,?)').run(key);
+ if(count)splitStatistics(db,count);
  db.function('decode_receipt',{varargs:true},()=>{throw Error('unexpected full receipt decode');});
  const summary=await readDailyUserUsage(owner,'America/Los_Angeles',{now:Date.parse(at)});
  expect(summary).toMatchObject({usage:{requests:30,tool_calls:60,tool_rounds:30,tokens:{total_tokens:1800},cost:{amount:30}},estimated_credits:750});
  expect(db.prepare('SELECT day FROM statistics_day_changes').pluck().get()).toBe(1);
+});
+
+it('decodes only the requested day when a sharded daily rollup needs correction',async()=>{
+ tab('limited','limited',owner);
+ const key=source('codex','limited'),db=getDb(),at='2026-11-01T17:20:00.000Z';
+ receipt(key,at,'current');
+ receipt(key,'2026-10-01T17:20:00.000Z','older');
+ db.exec("UPDATE statistics_receipts SET tool_calls=4 WHERE request_id='current'");
+ splitStatistics(db,4);
+ const decoded:string[]=[];
+ db.function('decode_receipt',{varargs:true},(...args:unknown[])=>{
+   decoded.push(String(args[1]));
+   return JSON.stringify({tokens:{total_tokens:60}});
+ });
+ const result=await readDailyUserUsage(owner,'America/Los_Angeles',{now:Date.parse(at)});
+ expect(decoded).toEqual(['current']);
+ expect(result.usage.requests).toBe(1);
 });
 
 it('matches detail replay on a 23-hour day and sees corrected receipts before the worker catches up',async()=>{
