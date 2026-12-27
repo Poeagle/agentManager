@@ -241,3 +241,24 @@ it('keeps cache writes on request receipts without adding them to totals',async(
   expect(result.events).toMatchObject([{tokens:usage}]);
   expect(result.rows).toMatchObject([{requests:1,tokens:{total_tokens:120}}]);
 });
+
+it('returns the same real incremental scan as a fresh parser after an append and a truncation',async()=>{
+ const {localCommandInput,stopResidentScans}=await import('../src/services/agents/codex/account-transport.js');
+ const day='2026-01-02';
+ let checkpoints={};
+ const compare=async()=>{
+  const options={save_checkpoints:true,includeEvents:true,checkpoints};
+  const body=JSON.stringify({home,mode:'daily',day,...options});
+  const result=JSON.parse(await localCommandInput(USAGE_SCAN,body,{resident:'fixture'}));
+  expect(result).toEqual(await scan('daily',day,options));
+  checkpoints={...checkpoints,...result.checkpoints};
+ };
+ try{
+  await writeFile(file,meta+context+record(day+'T12:00:00Z',10,10));
+  await compare();
+  await appendFile(file,record(day+'T12:01:00Z',30,20));
+  await compare();
+  await writeFile(file,meta+context);
+  await compare();
+ }finally{await stopResidentScans();}
+});

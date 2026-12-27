@@ -1,7 +1,7 @@
 import {freezePublishedDays} from './usage-partitions.js';
 import {archiveParts,pendingSamples} from './usage-archive-data.js';
 import {accountIndex} from '../../../db/account-index.js';
-import {usageAggregates} from './usage-aggregates.js';
+import {projectedUsageAggregates,usageAggregates,aggregateKey} from './usage-aggregates.js';
 import {pruneUsageCsvDuplicates} from './usage-csv-prune.js';
 import {getDb} from '../../../db/index.js';
 import {publishQuotaIntervals,quotaSummary} from './quota-ledger.js';
@@ -38,6 +38,23 @@ export function projectUsageCsv(account:string,options:{rebuild?:boolean;fromDay
  const source=(db.prepare('SELECT identity FROM codex_usage_sources WHERE account=?').get(account) as {identity:string}|undefined)?.identity??null;
  const canReuse=!damaged&&prior&&(prior.source??null)===source&&prior.timezone===timezone&&prior.day<=today&&!options.rebuild;
  const from=canReuse&&prior?(options.fromDay&&options.fromDay<prior.day?options.fromDay:prior.day):null;
+ // A v3 publication writes receipts directly. Unless a legacy aggregate
+ // disagrees, it needs no per-request UI projection to discover summary rows.
+ if(options.incremental&&from===today&&accountIndex(db.name)&&
+    !db.prepare('SELECT 1 FROM account_ram.codex_usage_live WHERE account=? AND day>=? AND (day>? OR at IS NULL) LIMIT 1').get(account,today,today)){
+  const detail=new Map(projectedUsageAggregates(account,from).map(r=>[r.event_key,JSON.parse(r.tokens)]));
+  const seen=new Set<string>();
+  const matches=usageAggregates(account,from).every(row=>{
+    const counters=JSON.parse(row.tokens),key=aggregateKey(row,counters),actual=detail.get(key);
+    if(!actual||seen.has(key))return false;
+    seen.add(key);
+    return (counters.requests??1)===actual.requests&&tokenFields.every(k=>(counters[k]??null)===actual[k]);
+  });
+  if(matches&&seen.size===detail.size){
+   const checkpoint=db.prepare('SELECT checked_at FROM codex_usage_status WHERE account=?').pluck().get(account) as string|undefined;
+   return {day:today,timezone,checkpoint:checkpoint??null,source,current:[],history:[],...projectQuota(account,timezone,today,source,prior,from)};
+  }
+ }
  const rows=db.prepare(`SELECT day,hour,at,cwd,model,tier,provider,tokens FROM codex_usage_dedup_events WHERE account=?${from?' AND day>=?':''}`)
   .iterate(account,...(from?[from]:[])) as Iterable<{day:string;hour:string|null;at:string|null;cwd:string;model:string|null;tier:string|null;provider?:string|null;tokens:string}>;
  for(const row of rows){const tokens=JSON.parse(row.tokens);if(from&&row.day<from||tokens._timezone&&tokens._timezone!==timezone)continue;const session=tokens._session??null,bucket=row.day===today?row.at:row.hour,key=JSON.stringify([row.day,bucket,row.cwd,row.model,row.tier,session,row.provider??null,tokenFields.map(k=>tokens[k]==null?0:1)]);let entry=groups.get(key);
@@ -135,7 +152,7 @@ export function exportUsageCsv(account:string,options:{rebuild?:boolean;schedule
  // Preserve the observation window with the same projection as the hours.
  // Never age out the only raw sample before the manifest has been committed.
  if(status?.identity&&status.checked_at&&samples){
-  const meter=quotaSummary(account,timezone,status.identity,[],status.started_at,snapshot.observed,status.checked_at);
+  const meter=quotaSummary(account,timezone,status.identity,[],status.started_at,snapshot.observed,status.checked_at,active);
   if(meter.range.end)snapshot.meter=meter;
  }
  const cutoff=Date.parse(snapshot.checkpoint??'');
@@ -151,6 +168,10 @@ export function exportUsageCsv(account:string,options:{rebuild?:boolean;schedule
  pruneUsageCsvDuplicates(account,snapshot.day);
  if(active)db.transaction(()=>{
   freezePublishedDays(db,account);
+  const part=dailyManifest(account)?.dates[today];
+  db.prepare('DELETE FROM account_ram.receipt_delta WHERE account=?').run(account);
+  db.prepare('DELETE FROM account_ram.receipt_base WHERE account=?').run(account);
+  if(part?.detailed)db.prepare('INSERT INTO account_ram.receipt_base VALUES(?,?,?)').run(account,today,part.usage);
   db.prepare('DELETE FROM account_ram.changed WHERE account=?').run(account);
  })();
 }

@@ -1,3 +1,5 @@
+import {residentScan,scannerScript} from './usage-scan-process.js';
+export {stopResidentScans} from './usage-scan-process.js';
 import {spawn,execFile,type ChildProcess} from 'child_process';
 import {promisify} from 'util';
 import {createHash} from 'crypto';
@@ -70,7 +72,7 @@ export async function accountCommand(connection:AccountConnection,script:string,
  catch(e){if(e instanceof AccountConnectionError)throw e;const error=e as {stderr?:string;code?:string};if(error.code==='ENOENT')throw new AccountConnectionError('ssh_executable','平台运行环境找不到 ssh 命令');throw accountFailureGuidance(connectionFailure(error.stderr||String(error.code||'')),connection);}
 }
 /** Send file content over stdin; it never appears in command arguments or logs. */
-type InputOptions={timeoutMs?:number;maxOutputBytes?:number;signal?:AbortSignal};
+type InputOptions={resident?:string;timeoutMs?:number;maxOutputBytes?:number;signal?:AbortSignal};
 async function commandInput(command:string,args:string[],env:NodeJS.ProcessEnv,input:string,options:InputOptions={}):Promise<string> {
  return new Promise((resolve,reject)=>{
   const child=spawn(command,args,{stdio:['pipe','pipe','pipe'],env,signal:options.signal});
@@ -86,10 +88,12 @@ async function commandInput(command:string,args:string[],env:NodeJS.ProcessEnv,i
  });
 }
 export async function accountCommandInput(connection:AccountConnection,script:string,input:string,options?:InputOptions):Promise<string> {
+ if(options?.resident)return residentScan(options.resident,'ssh',[...sshArguments(connection),`${connection.username}@127.0.0.1`,`python3 -u -c ${shellSingleQuote(scannerScript(script))}`],await sshEnvironment(connection),input,options);
  return commandInput('ssh',[...sshArguments(connection),`${connection.username}@127.0.0.1`,`python3 -c ${shellSingleQuote(script)}`],await sshEnvironment(connection),input,options);
 }
 export async function localCommandInput(script:string,input:string,options?:InputOptions):Promise<string> {
  const env:NodeJS.ProcessEnv={PATH:process.env.PATH,HOME:process.env.HOME,CODEX_HOME:process.env.CODEX_HOME,LANG:process.env.LANG};
+ if(options?.resident)return residentScan(options.resident,'python3',['-u','-c',scannerScript(script)],env,input,options);
  return commandInput('python3',['-c',script],env,input,options);
 }
 const launchScript=(c:AccountConnection,tag:string)=>`import os,pathlib,shutil,socket,subprocess,json,sys

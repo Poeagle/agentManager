@@ -262,3 +262,59 @@ it('keeps unchanged quota intervals intact and revisits the exact pair for a lat
   expect(reason(1)).toBe('no_receipt');
  }finally{vi.unstubAllEnvs();}
 },30000);
+
+it('appends new receipts in publication order, preserves the prior generation and replaces edits',async()=>{
+ fixture=createTestDatabase();
+ initAccountUsage();initAccountStatus();
+ startUsageArchive();
+ const {usageDay,usageTimezone}=await import('../src/services/agents/codex/usage-time.js');
+ const {readPart}=await import('../src/services/agents/codex/usage-csv.js');
+ const timezone=usageTimezone(),day=usageDay(Date.now(),timezone),root=usageCsvDirectory('native');
+ const insert=(id:number)=>getDb().prepare('INSERT INTO codex_usage_event_ids VALUES(?,?,?,?)')
+   .run('native',Buffer.alloc(32,id),day,timezone);
+ const publish=()=>{
+  flushUsageArchive('native');
+  return dailyManifest('native')!.dates[day].usage;
+ };
+ insert(5);
+ const first=publish(),prefix=readFileSync(join(root,first),'utf8');
+ insert(2);
+ const second=publish();
+ expect(readFileSync(join(root,second),'utf8').startsWith(prefix)).toBe(true);
+ expect(readFileSync(join(root,first),'utf8')).toBe(prefix);
+ expect(readPart(root,second)).toHaveLength(2);
+ getDb().prepare('DELETE FROM codex_usage_event_ids WHERE account=? AND event_id=?').run('native',Buffer.alloc(32,2));
+ expect(readPart(root,publish())).toHaveLength(1);
+ insert(1);
+ writeFileSync(join(root,first),prefix.slice(0,-5));
+ expect(readPart(root,publish())).toHaveLength(2);
+ closeDb();
+ await initDb(startUsageArchive);
+ await restoreUsageArchive(new AbortController().signal);
+ expect(getDb().prepare('SELECT count(*) FROM codex_usage_records').pluck().get()).toBe(2);
+});
+
+it('reuses prior quota hours, invalidates corrected intervals and preserves a reset inside today',async()=>{
+ fixture=createTestDatabase();
+ initAccountUsage();initAccountStatus();startUsageArchive();
+ const {quotaSummary}=await import('../src/services/agents/codex/quota-ledger.js');
+ const db=getDb(),day='2026-12-28',cutoff=day+'T17:00:00Z';
+ const save=(date:string,value:number|null)=>{
+  const start=date+'T12:00:00Z',end=date+'T12:01:00Z';
+  const data={start,end,change:value,reason:value===null?'window':null,
+    reset:Date.parse(end)/1000+7*86400,hours:[[start,value]]};
+  db.prepare('INSERT OR REPLACE INTO codex_usage_intervals VALUES(?,?,?,?,?)').run('native','a',end,start,JSON.stringify(data));
+ };
+ const summary=(use:boolean)=>quotaSummary('native','UTC','a',[],null,[],cutoff,use);
+ save('2026-11-01',5);
+ expect(summary(true)).toEqual(summary(false));
+ save(day,null);
+ expect(summary(true)).toEqual(summary(false));
+ expect(summary(true).segments).toHaveLength(2);
+ save('2026-11-01',8);
+ expect(summary(true).range.observed).toBe(8);
+ expect(summary(true)).toEqual(summary(false));
+ db.prepare('DELETE FROM codex_usage_intervals WHERE end<?').run(day);
+ expect(summary(true)).toEqual(summary(false));
+ expect(summary(true).range.observed).toBe(0);
+});

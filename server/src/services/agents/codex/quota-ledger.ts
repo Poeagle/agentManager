@@ -118,7 +118,7 @@ export function publishQuotaIntervals(account:string,timezone:string,dirty?:stri
 }
 
 export function quotaSummary(account:string,timezone:string,source:string,readSamples:QuotaSample[]|(()=>QuotaSample[]),covered:string|null,
-  legacy:unknown[][]=[],cutoff?:string|null){
+  legacy:unknown[][]=[],cutoff?:string|null,cachePrefix=false){
   const date=cutoff?usageDay(Date.parse(cutoff),timezone):null;
   const clock=date?new Intl.DateTimeFormat('en-GB',{timeZone:timezone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}):null;
   const segments:QuotaSegment[]=clock?[{start:'00:00',end:clock.format(Date.parse(cutoff!)),quota:null}]:[];
@@ -176,7 +176,31 @@ export function quotaSummary(account:string,timezone:string,source:string,readSa
       unallocated_reasons[reason]+=item.change;
     }
   }
-  for(const raw of db.prepare('SELECT data FROM codex_usage_intervals WHERE account=? AND identity=? ORDER BY end').pluck().iterate(account,source))add(JSON.parse(raw as string));
+  // The boundary precedes local midnight in every supported timezone.
+  // Today's reset segments always come from the live suffix. Cache before
+  // applying legacy hours or identity-change policy so they are applied once.
+  const before=cachePrefix&&date&&accountIndex(db.name)
+    ?new Date(Date.parse(date)-86400000).toISOString():'';
+  if(before){
+    const raw=db.prepare('SELECT body FROM account_ram.quota_prefix WHERE account=? AND identity=? AND zone=? AND before=?')
+      .pluck().get(account,source,timezone,before) as string|undefined;
+    if(raw){
+      const prefix=JSON.parse(raw);
+      ({start,end,gaps,unallocated,seconds,observed,identity_changes}=prefix);
+      Object.assign(gap_reasons,prefix.gap_reasons);
+      Object.assign(unallocated_reasons,prefix.unallocated_reasons);
+      for(const [hour,value] of prefix.hours)hours.set(hour,value);
+    }else{
+      const old=db.prepare('SELECT data FROM codex_usage_intervals WHERE account=? AND identity=? AND end<? ORDER BY end');
+      for(const value of old.pluck().iterate(account,source,before))add(JSON.parse(value as string));
+      const body=JSON.stringify({start,end,gaps,unallocated,seconds,observed,identity_changes,
+        gap_reasons,unallocated_reasons,hours:[...hours]});
+      if(Buffer.byteLength(body)<=1024*1024)
+        db.prepare('INSERT OR REPLACE INTO account_ram.quota_prefix VALUES(?,?,?,?,?)').run(account,source,timezone,before,body);
+    }
+  }
+  const suffix=db.prepare('SELECT data FROM codex_usage_intervals WHERE account=? AND identity=? AND end>=? ORDER BY end');
+  for(const raw of suffix.pluck().iterate(account,source,before))add(JSON.parse(raw as string));
   const samples=end?[]:typeof readSamples==='function'?readSamples():readSamples;
   if(samples.length>1){
     for(const item of computeIntervals(samples,timed(account,samples[0].checked_at,samples.at(-1)!.checked_at,timezone),covered,timezone))add(item);

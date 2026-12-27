@@ -255,18 +255,23 @@ it('counts same-name project directories once in calendars and rankings, retaini
 it('keeps only the derived report across disposal of the volatile index and rejects damaged snapshots', async () => {
   const fixture = createTestDatabase();
   const {createAccountIndex,releaseAccountIndex}=await import('../src/db/account-index.js');
-  const {openUsageReportCache}=await import('../src/services/agents/codex/usage-report-cache.js');
+  const {openUsageReportCache,serializeReport}=await import('../src/services/agents/codex/usage-report-cache.js');
   const {readdirSync,appendFileSync}=await import('node:fs');
   try {
     const target={key:'fixture',group:false,ids:['fixture']};
     const report={key:target.key,day:{initialized:true,rows:[]},hour:{initialized:true,rows:[]},generatedAt:new Date().toISOString()};
-    const body=JSON.stringify(report);
+    const tree={user:{rows:Array.from({length:150},(_,i)=>({name:'user'+i,requests:100}))}};
+    const saved={...report,hierarchy:{dates:{'2026-12-01':{orders:tree}}}};
+    const {body,bytes}=serializeReport(saved as never);
+    expect(bytes).toBe(Buffer.byteLength(JSON.stringify(saved)));
+    expect(Buffer.byteLength(body)).toBeLessThan(bytes);
+    expect(serializeReport(saved as never)).toEqual({body,bytes});
     createAccountIndex(fixture.path);
     openUsageReportCache(fixture.path,[target]).write(report as never,body,Buffer.byteLength(body));
     releaseAccountIndex();
     createAccountIndex(fixture.path);
     const cache=openUsageReportCache(fixture.path,[target]);
-    expect(cache.read(target.key)).toMatchObject(report);
+    expect(cache.read(target.key)).toEqual({...saved,bytes});
     expect(cache.read('wrong-source')).toBeUndefined();
     const dir=join(fixture.dir,'usage-csv','reports');
     const files=readdirSync(dir);

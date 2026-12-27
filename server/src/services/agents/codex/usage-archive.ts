@@ -56,6 +56,22 @@ function retireLegacyFiles(account:string){
 
 function installTracking(index:Database.Database){
  index.exec('CREATE TABLE changed(account TEXT,day TEXT,first_at TEXT,PRIMARY KEY(account,day)) WITHOUT ROWID');
+ // Append only while all mutations since the last committed generation
+ // belong to newly inserted identities. An edit of any older row invalidates it.
+ index.exec(`CREATE TABLE receipt_base(account TEXT PRIMARY KEY,day TEXT,file TEXT) WITHOUT ROWID;
+   CREATE TABLE receipt_delta(account TEXT,event_id BLOB,PRIMARY KEY(account,event_id)) WITHOUT ROWID;
+   CREATE TRIGGER new_receipt AFTER INSERT ON codex_usage_live
+    WHEN EXISTS(SELECT 1 FROM receipt_base WHERE account=NEW.account AND day=coalesce(NEW.day,NEW.seen_day))
+    BEGIN INSERT INTO receipt_delta VALUES(NEW.account,NEW.event_id) ON CONFLICT DO NOTHING; END;
+   CREATE TRIGGER remove_receipt AFTER DELETE ON codex_usage_live
+    BEGIN DELETE FROM receipt_base WHERE account=OLD.account; END;
+   CREATE TRIGGER edit_receipt AFTER UPDATE ON codex_usage_live
+    WHEN OLD.account<>NEW.account OR OLD.event_id<>NEW.event_id OR
+      NOT EXISTS(SELECT 1 FROM receipt_delta WHERE account=OLD.account AND event_id=OLD.event_id)
+    BEGIN DELETE FROM receipt_base WHERE account IN (OLD.account,NEW.account); END;`);
+ // This prefix lives only in the volatile writer index. Corrections to
+ // either an interval or its original sample invalidate the affected account.
+ index.exec(`CREATE TABLE quota_prefix(account TEXT PRIMARY KEY,identity TEXT,zone TEXT,before TEXT,body TEXT) WITHOUT ROWID`);
  for(const name of archiveTables){
   const table=name==='codex_usage_records'?'codex_usage_live':name;
   for(const [action,side] of [['INSERT','NEW'],['DELETE','OLD'],['UPDATE','OLD'],['UPDATE','NEW']]){
@@ -65,8 +81,10 @@ function installTracking(index:Database.Database){
    const at=name==='codex_usage_records'
     ?`CASE WHEN ${side}.day IS NOT NULL THEN coalesce(strftime('%Y-%m-%dT%H:%M:%fZ',${side}.at),'') END`
     :'NULL';
+   const endpoint=name==='codex_usage_intervals'?'end':name==='codex_quota_samples'?'checked_at':null;
+   const invalidate=endpoint?`DELETE FROM quota_prefix WHERE account=${side}.account AND ${side}.${endpoint}<before;`:'';
    index.exec(`CREATE TRIGGER dirty_${table}_${action}_${side} AFTER ${action} ON ${table}
-    BEGIN INSERT INTO changed VALUES(${side}.account,${day},${at})
+    BEGIN ${invalidate} INSERT INTO changed VALUES(${side}.account,${day},${at})
      ON CONFLICT(account,day) DO UPDATE SET first_at=excluded.first_at
      WHERE excluded.first_at IS NOT NULL AND (first_at IS NULL OR excluded.first_at<first_at);
     END;`);
