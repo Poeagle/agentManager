@@ -1017,21 +1017,30 @@ test.describe('mobile workspace', () => {
     });
     await page.route('**/api/codex/environments/native/insights?*',route=>{
       const params=new URL(route.request().url()).searchParams;
+      const users=params.get('dimension')==='user';
       if(params.get('view')==='cycle'){
         const at=(days:number)=>new Date(Date.now()+days*86400000).toISOString();
         const cycle={start_at:at(-3),checked_at:at(0),reset_at:at(4),quota_checked_at:at(0),used_percent:41,remaining_percent:59};
         const row=(name:string,actual_quota:number|null)=>({name,requests:1623,estimated_usd:552.65,actual_quota,
           tokens:{total_tokens:892600000},usd_coverage:{covered:1623,total:1623}});
-        return route.fulfill({json:{usage:{cycle,rows:[row('资料整理',null),row('研发工作台',23.72),row('数据平台与服务监控',12.1),
+        if(users)return route.fulfill({json:{usage:{cycle,dimension:'user',rows:[row('测试成员',41)]}}});
+        return route.fulfill({json:{usage:{cycle,dimension:'project',rows:[row('资料整理',null),row('研发工作台',23.72),row('数据平台与服务监控',12.1),
           ...Array.from({length:9},(_,i)=>row('示例项目'+(i+1),0))]}}});
       }
       const date=params.get('from');
       expect(date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
       expect(params.get('to')).toBe(date);
+      if(users)return route.fulfill({json:{usage:{dimension:'user',checked_at:date+'T00:42:50+08:00',timezone:'Asia/Taipei',
+        quota_segments:[{start:'00:00',end:'00:17',quota:1.5},{start:'00:17',end:'00:42',quota:2.5}],
+        observed:4,partial:true,rows:[{name:'成员甲',requests:42,tokens:{total_tokens:145000000},estimated_usd:112,actual_quota:3.93,
+        usd_coverage:{covered:42,total:42},children:[{name:'研发平台',requests:42,tokens:{total_tokens:145000000},
+          estimated_usd:112,actual_quota:3.93,usd_coverage:{covered:42,total:42},children:[
+            {name:'测试模型',requests:42,tokens:{total_tokens:145000000},estimated_usd:112,actual_quota:3.93,usd_coverage:{covered:42,total:42}}]}]},{name:'未归属',requests:1,unattributed:true,tokens:{total_tokens:600000},estimated_usd:2.01,
+        actual_quota:0.07,usd_coverage:{covered:1,total:1}}]}}});
       const project=(name:string,actual_quota:number|null,estimated_usd:number,total_tokens:number)=>({
-        date,cwd:'/example/'+name,project_name:name,actual_quota,estimated_usd,tokens:{total_tokens},
+        name,actual_quota,estimated_usd,tokens:{total_tokens},requests:1,usd_coverage:{covered:1,total:1},
       });
-      return route.fulfill({json:{usage:{checked_at:date+'T00:42:50+08:00',timezone:'Asia/Taipei',quota_basis:'period',
+      return route.fulfill({json:{usage:{dimension:'project',observed:4,checked_at:date+'T00:42:50+08:00',timezone:'Asia/Taipei',quota_basis:'period',
         quota_hours:[{hour:date+'T00:00:00+08:00',quota:4}],partial:true,rows:[
         project('项目一',4*35.65/114.01,35.65,58100000),project('研发工作台',4*53.85/114.01,53.85,51200000),
         project('资料整理',4*7.16/114.01,7.16,9100000),project('数据平台与服务监控',4*17.35/114.01,17.35,17100000),
@@ -1292,6 +1301,25 @@ test.describe('mobile workspace', () => {
     await page.emulateMedia({reducedMotion:'reduce'});
     expect(await motion()).toEqual({slider:'0s',report:'none'});
     await page.emulateMedia({reducedMotion:'no-preference'});
+    await accountRanking.getByRole('button',{name:'用户'}).tap();
+    const users=page.getByRole('dialog',{name:'账号用户排名'});
+    await expect(users.getByRole('rowheader')).toHaveText(['成员甲','未归属']);
+    await expect(users.locator('header')).toContainText('00:00 至 00:42');
+    await expect(users.locator('header')).toContainText('剩余 59%');
+    await expect(users.locator('header')).toContainText('重置后 00:17–00:42 2.50%');
+    await expect(users).not.toContainText('账号用户排名');
+    expect(await users.locator('header').evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
+    await users.getByRole('button',{name:'展开 成员甲'}).tap();
+    await users.getByRole('button',{name:'展开 研发平台'}).tap();
+    await expect(users.getByRole('rowheader',{name:'测试模型'})).toBeVisible();
+    await users.screenshot({path:info.outputPath('users-320.png')});
+    await page.setViewportSize({width:393,height:852});
+    await users.screenshot({path:info.outputPath('users-393.png')});
+    await page.setViewportSize({width:320,height:844});
+    await users.getByRole('button',{name:'本轮'}).tap();
+    await expect(users.getByRole('rowheader')).toHaveText('测试成员');
+    await users.getByRole('button',{name:'项目'}).tap();
+    await expect(accountRanking.getByRole('rowheader')).toHaveCount(12);
     await accountRanking.getByRole('button',{name:/关闭/}).tap();
     const beforeTap=dailyReads;
     const tapTime=performance.now();

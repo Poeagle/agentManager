@@ -2,7 +2,7 @@ import {createServiceReader} from '../../service-reader.js';
 import type {BlockQuery,BlockReply} from '../../usage-block-worker.js';
 import {accumulateRanks,reportSnapshotRowLimit,usageReportPageSize,type ProjectUsage,type RankRange} from './usage-blocks.js';
 export {reportSnapshotRowLimit,usageReportPageSize} from './usage-blocks.js';
-import {aggregateMetrics,quotaShare,type Metrics,type UsageRank} from '../../../shared/account-metrics.js';
+import {aggregateMetrics,quotaShare,type Metrics,type RankingDimension,type UsageRank} from '../../../shared/account-metrics.js';
 import {createHash} from 'node:crypto';
 import {deflateRawSync,inflateRawSync} from 'node:zlib';
 import type { Worker } from 'node:worker_threads';
@@ -44,6 +44,24 @@ let refreshQueued = false;
 let generation = 0;
 let revision = 0;
 export const usageReportRevision = () => revision;
+
+// Take the same observation and cutoff as the daily project report.
+export function accountRankingDay(target:ReportTarget,date:string,dimension:RankingDimension){
+  const snapshot=snapshots.get(target.key),report=snapshot?.day;
+  const failed=unavailable.has(target.key);
+  if(!snapshot||!report?.initialized||!report.checked_at)
+    return {initialized:false,report_pending:!failed,partial:true,rows:[],dimension};
+  const count=snapshot.packed?.day?.days.reduce((n,[,d])=>n+d.count,0)??report.rows.length;
+  const observed='quota_basis' in report && report.quota_basis==='period' && count<reportSnapshotRowLimit &&
+    'identity_changes' in report.quota_range && !report.quota_range.identity_changes
+    ?report.quota_hours.reduce<number|null>((sum,sample)=>sample.legacy||sample.hour.slice(0,10)!==date?sum:(sum??0)+sample.quota,null)
+    :null;
+  const period=snapshot.periods?.day?.find(row=>row.date===date);
+  const quota_segments='quota_segments' in report&&date===usageDay(Date.parse(report.checked_at),report.timezone)
+    ?report.quota_segments:undefined;
+  return {date,checked_at:report.checked_at,timezone:report.timezone,observed,quota_segments,
+    report_generated_at:snapshot.generatedAt,accountUsd:period?.estimated_usd,partial:report.partial||failed};
+}
 
 export function usageTargetForEnvironments(environments: CodexEnvironment[], group: boolean): ReportTarget {
   const ordered = [...environments].sort((a, b) => a.id.localeCompare(b.id));
@@ -378,8 +396,10 @@ export async function readUsageReport(target: ReportTarget, granularity: 'day' |
     if(!options.metadataOnly)rows.push(...selected.slice(start,start+size));
   }
   const hours='quota_hours' in usage?usage.quota_hours:undefined;
+  const segments='quota_segments' in usage&&usage.quota_segments&&usage.checked_at&&
+    includes(usageDay(Date.parse(usage.checked_at),usage.timezone))?usage.quota_segments:undefined;
   return {
-    ...usage, rows, total_rows:total, version,
+    ...usage, quota_segments:segments, rows, total_rows:total, version,
     ...(options.metadataOnly?{quota_hours:undefined}:{}),
     summary:{total_tokens:total&&Number.isSafeInteger(tokens)?tokens:null},
     ...(usage.partial&&(packed?packed.days.reduce((n,[,day])=>n+day.count,0):usage.rows.length)>=reportSnapshotRowLimit?{partial_reason:'snapshot_limit'}:{}),

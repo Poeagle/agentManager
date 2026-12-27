@@ -8,7 +8,7 @@ export type ModelUsage=Metrics&{model:string|null};
 export type UsageRow=Metrics&{project_count?:number;date:string;hour?:string|null;cwd:string;project_name?:string;super_agent?:{id:string;name:string};models?:ModelUsage[]};
 export type Dimension='hour'|'day'|'week'|'month'|'total'|'project'|'model';
 export const dimensionLabels:Record<Dimension,string>={hour:'小时',day:'日',week:'周',month:'月',total:'总量',project:'项目',model:'模型'};
-export type UsageGroup={period?:UsageRow;key:string;label:string;title?:string;detail?:string;kind:'date'|'project'|'agent'|'model';metrics:Metrics;children:UsageGroup[];missingModels:boolean;childCount?:number;childKind?:'date'|'project'|'model'};
+export type UsageGroup={period?:UsageRow;key:string;label:string;title?:string;detail?:string;kind:'date'|'project'|'agent'|'model'|'user';metrics:Metrics;children:UsageGroup[];missingModels:boolean;childCount?:number;childKind?:'date'|'project'|'model'};
 export function usageProjectKey(row:UsageRow){
  return row.super_agent?'superAgent':JSON.stringify(['directory',row.cwd]);
 }

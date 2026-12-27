@@ -1,3 +1,4 @@
+import type {QuotaSegment} from '../../../shared/account-metrics.js';
 import {getDb} from '../../../db/index.js';
 import {quotaBatches,validQuotaPair,type QuotaEvent,type QuotaSample} from './quota-allocation.js';
 import {usageDay} from './usage-time.js';
@@ -112,7 +113,10 @@ export function publishQuotaIntervals(account:string,timezone:string,dirty?:stri
 }
 
 export function quotaSummary(account:string,timezone:string,source:string,readSamples:QuotaSample[]|(()=>QuotaSample[]),covered:string|null,
-  legacy:unknown[][]=[]){
+  legacy:unknown[][]=[],cutoff?:string|null){
+  const date=cutoff?usageDay(Date.parse(cutoff),timezone):null;
+  const clock=date?new Intl.DateTimeFormat('en-GB',{timeZone:timezone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}):null;
+  const segments:QuotaSegment[]=clock?[{start:'00:00',end:clock.format(Date.parse(cutoff!)),quota:null}]:[];
   const db=getDb(),hours=new Map<string,number>();
   const gap_reasons={identity:0,gap:0,zero_shift:0,rollback:0,window:0};
   const unallocated_reasons={identity:0,pending:0,no_receipt:0,unknown_weight:0};
@@ -128,6 +132,21 @@ export function quotaSummary(account:string,timezone:string,source:string,readSa
     end=item.end;start??=item.start;
     if(item.change===null){
       gaps++;
+      // The new weekly deadline identifies the reset even mid-hour. A
+      // rollback alone, or a moving deadline at zero, is not evidence.
+      const reset=(item.reset-7*86400)*1000;
+      if(clock && item.reason!=='zero_shift' && item.reason!=='identity' &&
+         reset>Date.parse(item.start) && reset<=Date.parse(item.end) && reset<=Date.parse(cutoff!) &&
+         usageDay(reset,timezone)===date){
+        const time=clock.format(reset);
+        if(time!=='00:00'){
+          const previous=segments.at(-1)!;
+          segments.push({start:time,end:previous.end,quota:null});
+          previous.end=time;
+        }
+      }else if(date && item.end<=cutoff! && usageDay(Date.parse(item.end),timezone)===date){
+        segments.at(-1)!.partial=true;
+      }
       let reason=item.reason;
       if(reason==='window'){
         const before=sample(item.start),after=sample(item.end);
@@ -139,7 +158,13 @@ export function quotaSummary(account:string,timezone:string,source:string,readSa
     }
     seconds+=(Date.parse(item.end)-Date.parse(item.start))/1000;
     observed+=item.change;
-    if(item.reason!=='pending')for(const [hour,value] of item.hours)hours.set(hour,(hours.get(hour)??0)+value);
+    if(item.reason!=='pending')for(const [hour,value] of item.hours){
+      hours.set(hour,(hours.get(hour)??0)+value);
+      if(date&&hour.startsWith(date)){
+        const current=segments.at(-1)!;
+        current.quota=(current.quota??0)+value;
+      }
+    }
     if(item.reason){
       unallocated+=item.change;
       const reason=item.reason==='pending'||item.reason==='no_receipt'?item.reason:'unknown_weight';
@@ -161,6 +186,6 @@ export function quotaSummary(account:string,timezone:string,source:string,readSa
   for(const [h,q] of legacy)if(typeof h==='string'&&typeof q==='number'&&(!firstDay||h.slice(0,10)<firstDay)){
     hours.set(h,q);inherited+=q;
   }
-  return {hours:[...hours].sort(([a],[b])=>a.localeCompare(b)).map(([hour,quota])=>({hour,quota,...(!firstDay||hour.slice(0,10)<firstDay?{legacy:true}:{})})),
+  return {segments:!identity_changes&&segments.length>1?segments:undefined,hours:[...hours].sort(([a],[b])=>a.localeCompare(b)).map(([hour,quota])=>({hour,quota,...(!firstDay||hour.slice(0,10)<firstDay?{legacy:true}:{})})),
     range:{start:start as string|null,end:end as string|null,gaps,gap_reasons,identity_changes,seconds,observed,unallocated,unallocated_reasons,legacy:inherited}};
 }

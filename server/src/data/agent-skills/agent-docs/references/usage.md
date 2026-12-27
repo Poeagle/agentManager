@@ -50,10 +50,20 @@ Codex 的公开美元估值按每次请求的模型、速度和输入长度选�
 
 同时查看趋势和项目、模型占比时，传 `query={"view":"periods","granularity":"hour","include_rankings":true}`，在无日期筛选的首页读取 `usage.rankings`。超出内嵌预算或旧快照没有此字段时，继续请求 `view=rankings`。
 
-查账号本轮重置后项目排名，管理员用 `codex_account.insights`，仅限可访问的单个 Codex 订阅账号。传 `view=cycle`，只可附加分页参数。按 `cycle.start_at`（下次重置减去周窗口时长）到 `checked_at` 的请求时间汇总。账号已用 `used_percent` 和剩余 `remaining_percent` 取自 `quota_checked_at` 的采样，`reset_at` 为下次重置。项目 `actual_quota` = 本轮 used_percent × 项目本轮预估金额 ÷ 账号本轮全部已计价金额，先分配再分页。缺失值保留 null。cycle 为 null 时无法确认本轮，勿以今日用量代替。检查 partial、cycle.stale 和 usd_coverage。续页带 version 与 offset，409 时从首页重读。
+查账号本轮重置后项目排名，管理员用 `codex_account.insights`，仅限可访问的单个 Codex 订阅账号。传 `view=cycle`，可附加分组和分页参数。按 `cycle.start_at`（下次重置减去周窗口时长）到 `checked_at` 的请求时间汇总。账号已用 `used_percent` 和剩余 `remaining_percent` 取自 `quota_checked_at` 的采样，`reset_at` 为下次重置。项目 `actual_quota` = 本轮 used_percent × 项目本轮预估金额 ÷ 账号本轮全部已计价金额，先分配再分页。缺失值保留 null。cycle 为 null 时无法确认本轮，勿以今日用量代替。检查 partial、cycle.stale 和 usd_coverage。续页带 version 与 offset，409 时从首页重读。
 
 ```json
 {"action":"call","resource":"codex_account","operation":"insights","path_params":{"id":"native"},"query":{"view":"cycle","limit":10},"select":["usage.cycle","usage.rows.name","usage.rows.requests","usage.rows.tokens","usage.rows.estimated_usd","usage.rows.usd_coverage","usage.rows.actual_quota","usage.partial","usage.version","usage.next_offset"]}
+```
+
+查账号项目、用户、模型交叉用量，管理员对单个订阅账号传 `dimension` 选择首层，`secondary` 可选不同的第二层，值为 `project`、`user`、`model`。未指定层级按项目、用户、模型补齐。只累计同一层的行，逐层读 `children`，子行已计入父行。本轮加 `view=cycle`，单日改传相同的 `from` 和 `to`，省略 view 和 granularity。重置日的单日报表包含重置前后的用量，`observed` 汇总当天可确认的额度增量。采集截止日发生重置时，读 `quota_segments` 的本地起止时间和耗用值，缺失值保留 null。用户跨项目合并，`unattributed=true` 的未归属行保留在分母。用户额度按同一时段用户预估金额占账号已计价总额的比例分摊。`usd_breakdown` 中 input 不含 cache，展示输入金额时二者相加，缓存率为 cached_input_tokens 除以 input_tokens。查询其他维度或时段时从首页重新读取。
+
+```json
+{"action":"call","resource":"codex_account","operation":"insights","path_params":{"id":"native"},"query":{"dimension":"user","view":"cycle"},"select":["usage.cycle","usage.rows","usage.partial","usage.version","usage.next_offset"]}
+```
+
+```json
+{"action":"call","resource":"codex_account","operation":"insights","path_params":{"id":"native"},"query":{"dimension":"project","secondary":"user","from":"2026-12-28","to":"2026-12-28"},"select":["usage.checked_at","usage.observed","usage.quota_segments","usage.rows","usage.partial","usage.version","usage.next_offset"]}
 ```
 
 同一账号或余额分组只看项目和模型占比时，管理员可用 `view=rankings`。每行按 `kind` 区分项目和模型，两组分别求和。未知值保留 null，`amount` 是美元估价，`api_amount` 是 API 计价金额，`quota` 是额度百分点。仅需选区时成对传入 `start_ms`、`end_ms`，包含两端的时段起点，日标签按 UTC 零点转换。默认最多 5000 项，可指定 limit 1–100。用同一筛选条件、version 和 offset 续页。409 重新读取，413 缩小范围，503 稍后重试。

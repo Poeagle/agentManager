@@ -156,6 +156,24 @@ function dailyEvidence(db:Database.Database,priceFilter?:string) {
           OR (s.channel IS NOT NULL AND daily_workspace_agent(l.cwd)=s.original_tab))
     )`;
 }
+// Join only unique receipt matches back to the account ledger. Ambiguous
+// matches stay in the denominator without attributing them to a user.
+export function accountSenders(db:Database.Database){
+  return `WITH today AS MATERIALIZED (
+    SELECT source FROM (
+      SELECT source FROM statistics_daily WHERE day ${dayRange} AND last_ms>=@start AND first_ms<@end
+      UNION SELECT source FROM statistics_day_changes WHERE day ${dayRange}
+    ) JOIN session_statistics_sources USING(source) WHERE agent='codex' AND environment=@account
+  ), ${dailyEvidence(db)}, senders AS MATERIALIZED (
+    SELECT l.event_id,${dailyActor('s')} actor
+    FROM (SELECT receipt_source source,receipt_native_id native_id,binding_owner FROM bindings) s
+    CROSS JOIN day_receipts r USING(source)
+    ${dailyAttribution}
+    CROSS JOIN codex_usage_records l ON ${ledgerMatch()}
+    WHERE l.metadata->>'$._turn' IS NULL OR p.turn IS NULL OR l.metadata->>'$._turn'=p.turn
+    GROUP BY l.event_id HAVING count(*)=1
+  )`;
+}
 const workspaceRegistered=new WeakSet<Database.Database>();
 const ownedToday = (db:Database.Database,quotaOnly=false)=>`
   WITH today AS MATERIALIZED (

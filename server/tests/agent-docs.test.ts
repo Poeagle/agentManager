@@ -4506,6 +4506,8 @@ it('keeps schedule discovery on the requested object across Chinese word order',
   for (const [q,expected] of [
     ['删除定时任务','DELETE /api/scheduled-tasks/:id'],['删除计划任务','DELETE /api/scheduled-tasks/:id'],
     ['定时任务列表','GET /api/scheduled-tasks'],['账号用量','GET /api/codex/environments/:id/insights'],
+    ['项目用户模型交叉用量','GET /api/codex/environments/:id/insights'],
+    ['账号用户排名','GET /api/codex/environments/:id/insights'],
     ['账号本轮重置后项目排名','GET /api/codex/environments/:id/insights'],
     ['Codex 渠道用量归属','GET /api/codex/environments/:id/insights'],
     ['DELETE /api/sessions/:id/record','DELETE /api/sessions/:id/record'],
@@ -4791,6 +4793,10 @@ it('projects only authorized identities without reading configuration, account r
   expect(selected.json().data.agents).toEqual(expect.arrayContaining([{agent:{id:'claude'}},{agent:{id:'codex'}}]));
   for (const probe of inspect) expect(probe).not.toHaveBeenCalled();
   const params={path_params:{id:'native'}};
+  const ranking=await call('codex_account','insights',['usage.dimension','usage.rows'],{
+    ...params,query:{view:'cycle',dimension:'user',secondary:'project'},
+  });
+  expect(ranking.json()).toEqual({data:{usage:{dimension:'user',rows:[],next_offset:null}}});
   const tabs=await call('codex_account','usage',['tabs.id'],params);
   expect(tabs.json()).toEqual({data:{tabs:[{id:'dev-two'}]}});
   expect(runtime).not.toHaveBeenCalled();

@@ -259,6 +259,18 @@ describe('Codex account environments and platform ACLs',()=>{
    expect(response.body).not.toContain('fixture@example.invalid');
    const next='&offset=1&version='+usage.version;
    expect((await read(next)).json().usage.rows).toMatchObject([{name:'other',requests:1,actual_quota:null,estimated_usd:null}]);
+   const users=await read('&dimension=user');
+   expect(users.json().usage).toMatchObject({dimension:'user',partial:true,total_rows:1,
+    rows:[{name:'未归属',unattributed:true,requests:3,tokens:{total_tokens:360},actual_quota:41}]});
+   expect((await read(next+'&dimension=user')).statusCode).toBe(409);
+   expect((await read('&dimension=invalid')).statusCode).toBe(400);
+   expect((await read('&secondary=user')).statusCode).toBe(400);
+   expect((await read('&dimension=user&secondary=user')).statusCode).toBe(400);
+   const nested=await read('&dimension=model&secondary=user');
+   expect(nested.json().usage.rows[0]).toMatchObject({name:model,children:[{name:'未归属',
+     children:[{name:'Project',requests:2,actual_quota:41}]}]});
+   expect((await read('&dimension=model&secondary=project&version='+nested.json().usage.version)).statusCode).toBe(409);
+   expect((await app.inject({url:url+'&dimension=user',headers:{cookie:cookies.other}})).statusCode).toBe(404);
    status(reset+60);
    expect((await read(next)).statusCode).toBe(409);
    status(Math.floor(Date.now()/1000)-1);
@@ -375,7 +387,7 @@ describe('Codex account environments and platform ACLs',()=>{
  });
  it('protects usage caches and reset details using the same account visibility boundary',async()=>{
   const e=await create();
-  for(const endpoint of ['insights','insights?view=cycle','insights?granularity=hour&view=periods','reset-credits','balance']){
+  for(const endpoint of ['insights','insights?view=cycle','insights?view=cycle&dimension=user','insights?granularity=hour&view=periods','reset-credits','balance']){
    expect((await app.inject({url:`/api/codex/environments/${encodeURIComponent(e.id)}/${endpoint}`,headers:{cookie:cookies.owner}})).statusCode).toBe(403);
    expect((await app.inject({url:`/api/codex/environments/${encodeURIComponent(e.id)}/${endpoint}`,headers:{cookie:cookies.other}})).statusCode).toBe(404);
    expect((await app.inject({url:`/api/codex/environments/native/${endpoint}`,headers:{cookie:cookies.other}})).statusCode).toBe(404);
