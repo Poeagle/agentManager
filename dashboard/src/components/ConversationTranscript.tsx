@@ -448,6 +448,7 @@ export const ConversationBubble = memo(function ConversationBubble({
       {briefCard}
       <article className="session-chat-sourced" data-input-source={message.input_source.kind} data-chat-message-id={message.id}>
         <ConversationDialogCard
+          dismissOnTap={phone && scheduled}
           title={handoff || projectResult ? message.input_source.label : `${sourceLabel} · ${message.input_source.label}`}
           summary={{
             icon:projectResult ? <FileText size={14}/> : handoff ? <MessagesSquare size={14}/> : <CalendarClock size={14}/>,

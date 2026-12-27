@@ -10,6 +10,7 @@ import { flushSync } from 'react-dom';
 import { ConversationDialogCard } from './ConversationDialogCard';
 import { TableActionButton } from './table/TableActions';
 import { ScheduleDialog } from './ScheduleDialog';
+import { useTouchPhone } from '../lib/phone-workspace';
 import './ProgramResults.css';
 
 import { outcomeText, programLabels } from '../lib/scheduled-tasks';
@@ -33,6 +34,7 @@ function ProgramChart({ block }: { block: Extract<ProgramBlock, { type: 'chart' 
         {labels[index]} <strong>{values[index]}</strong>
       </figcaption>
       <svg
+        data-preview-interactive
         viewBox="0 0 600 152"
         role="img"
         aria-label={block.title || '趋势图'}
@@ -303,11 +305,13 @@ function ProgramLogDialog({
   close: () => void;
   footer?: ReactNode;
 }) {
+  const phone = useTouchPhone();
   const start = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
   const frame = (content: ReactNode, actions?: ReactNode) => (
     <ScheduleDialog
       title={'执行日志 · ' + name}
+      dismissOnTap={phone}
       className="program-log-dialog"
       initialFocus={start}
       onClose={close}

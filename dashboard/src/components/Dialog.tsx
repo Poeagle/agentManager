@@ -1,17 +1,20 @@
 import { useEffect, useId, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { Maximize2, Minimize2, X } from 'lucide-react';
+import { usePhonePreviewTap } from '../lib/phone-preview-tap';
 import './ManagerUI.css';
 
 /** Shared centered frame for workspace forms. */
-export function Dialog({ open = true, title, hideTitle = false, children, onClose, busy = false, size = 'md', initialFocus,onKeyDown,actions,dock,width,appearance,wrapHeader=false,maxWidth,maxHeight='calc(100dvh - 32px)',className='',maximized=false,onToggleMaximized }: {
+export function Dialog({ open = true, title, hideTitle = false, children, onClose, busy = false, size = 'md', initialFocus,onKeyDown,actions,dock,width,appearance,wrapHeader=false,maxWidth,maxHeight='calc(100dvh - 32px)',className='',maximized=false,onToggleMaximized,dismissOnTap=false }: {
   /** Hide the portal without unmounting draft editors or cancelling uploads. */
   open?: boolean;
   title: string; onKeyDown?:React.KeyboardEventHandler<HTMLDivElement>; hideTitle?: boolean; children: ReactNode; onClose: () => void; busy?: boolean; size?: 'md' | 'lg' | 'image';initialFocus?:RefObject<HTMLElement|null>;actions?:ReactNode;dock?:{left:number;top:number;width:number;height:number};width?:number;appearance?:'manager';wrapHeader?:boolean;maxWidth?:string;className?:string;
+  dismissOnTap?: boolean;
   maxHeight?: string;
   maximized?: boolean;
   onToggleMaximized?: () => void;
 }) {
+  const tap = usePhonePreviewTap(dismissOnTap && open && !busy, onClose);
   const titleId = useId();
   const frame = useRef<HTMLDivElement>(null);
   const windowAction = maximized ? '还原预览窗口' : '最大化预览窗口';
@@ -77,7 +80,7 @@ export function Dialog({ open = true, title, hideTitle = false, children, onClos
         </button>}
         <button type="button" aria-label={`关闭${title}`} disabled={busy} onClick={onClose} className="grid h-7 w-7 shrink-0 place-items-center rounded-full only:ms-auto bg-[var(--bg-secondary)] hover:bg-[var(--bg-tertiary)] disabled:opacity-40"><X className="h-4 w-4" /></button>
       </header>
-      <div className={`min-h-0 overflow-y-auto px-4 pb-4${dock||maximized?' flex flex-1 flex-col':''}`}>{children}</div>
+      <div {...tap} className={`min-h-0 overflow-y-auto px-4 pb-4${dock||maximized?' flex flex-1 flex-col':''}`}>{children}</div>
     </div>
   </div>, document.body);
 }

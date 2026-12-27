@@ -7,7 +7,7 @@ import { join } from 'node:path';
 test.use({ timezoneId: 'Asia/Taipei' });
 
 for (const agent of ['codex', 'claude']) {
-  test(`restores scheduled input and brief history in ${agent} at desktop and narrow widths`, async ({ page }) => {
+  test(`restores scheduled input and brief history in ${agent} at desktop and narrow widths`, async ({ page, browser }) => {
     const auth = await (await page.request.get('/api/auth/status')).json();
     expect((await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
       data: { username: 'e2e-admin', password: 'test-password' },
@@ -432,6 +432,35 @@ print(json.dumps({
         expect((await notices()).unread_by_project[project.id]??0).toBe(0);
         await expect(page.locator('.notification-tab-count')).toHaveCount(0);
         await expect(chat.getByLabel('程序运行历史')).toHaveCount(0);
+        const phone = await browser.newPage({
+          hasTouch: true, isMobile: true, viewport: { width: 393, height: 852 },
+          storageState: await page.context().storageState(),
+        });
+        try {
+          await phone.routeWebSocket('**/conversation/stream*', socket => {
+            socket.send(JSON.stringify({ type: 'snapshot', messages: [], busy: false, stage: 'idle' }));
+          });
+          await phone.goto(page.url());
+          await phone.getByRole('button', { name: '定时卡片', exact: true }).tap();
+          await phone.getByRole('button', { name: /^定时卡片 · / }).first().tap();
+          const promptCard = phone.getByRole('button', { name: /定时任务 每日巡检/ });
+          await promptCard.scrollIntoViewIfNeeded();
+          const top = (await promptCard.boundingBox())!.y;
+          await promptCard.tap();
+          const promptDialog = phone.getByRole('dialog', { name: '定时任务 · 每日巡检' });
+          await promptDialog.getByText('读取记录', { exact: true }).tap();
+          await expect(promptDialog).toBeHidden();
+          expect((await promptCard.boundingBox())!.y).toBeCloseTo(top, 0);
+          const resultCard = phone.getByRole('button', { name: /查看执行详情 自动检查/ });
+          await resultCard.tap();
+          const detail = phone.getByRole('dialog', { name: '执行日志 · 自动检查' });
+          await detail.getByRole('button', { name: '原始输出' }).tap();
+          await detail.getByLabel('标准输出').tap({ position: { x: 12, y: 12 } });
+          await expect(detail).toBeHidden();
+          await expect(resultCard).toBeInViewport();
+        } finally {
+          await phone.context().close();
+        }
         await scheduleButton.click();
         await schedules.getByRole('button', { name: '编辑 自动检查', exact: true }).click();
         await page.getByRole('tab',{name:'执行记录'}).click();

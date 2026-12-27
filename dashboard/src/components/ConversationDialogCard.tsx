@@ -4,13 +4,13 @@ import {useConversationPreviewActive} from './ConversationImagePreview';
 import {Dialog} from './Dialog';
 
 /** Compact conversation entry with a centered, scrollable detail view. */
-type Props={title:string;triggerLabel?:string;summary:ConversationCardHeading;children?:ReactNode;actions?:ReactNode;active?:boolean;dialogWidth?:number;
+type Props={title:string;triggerLabel?:string;summary:ConversationCardHeading;children?:ReactNode;actions?:ReactNode;active?:boolean;dismissOnTap?:boolean;dialogWidth?:number;
   onClose?:()=>void;renderDialog?:(onClose:()=>void)=>ReactNode};
 export function ConversationDialogCard(props:Props) {
   const active = useConversationPreviewActive() && props.active !== false;
   return <DialogCardState key={active?'active':'inactive'} {...props} active={active}/>;
 }
-function DialogCardState({title,triggerLabel,summary,children,actions,active=true,dialogWidth=1120,renderDialog,onClose}:Props) {
+function DialogCardState({title,triggerLabel,summary,children,actions,active=true,dismissOnTap,dialogWidth=1120,renderDialog,onClose}:Props) {
   const [open,setOpen]=useState(false);
   const close=()=>{setOpen(false);onClose?.();};
   return <>
@@ -19,6 +19,7 @@ function DialogCardState({title,triggerLabel,summary,children,actions,active=tru
     </button>
     {open&&active&&(renderDialog ? renderDialog(close) : <Dialog
       title={title}
+      dismissOnTap={dismissOnTap}
       size="image"
       width={dialogWidth}
       maxHeight="calc(100dvh - 2 * clamp(24px, 6dvh, 64px))"

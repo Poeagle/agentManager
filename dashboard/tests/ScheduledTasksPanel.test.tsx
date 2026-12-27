@@ -1,3 +1,4 @@
+import * as phoneWorkspace from '../src/lib/phone-workspace';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -877,4 +878,24 @@ it('preserves the deadline instant while editing the task time zone',async()=>{
   fireEvent.change(editor().getByLabelText('时区'),{target:{value:'Asia/'}});
   fireEvent.change(editor().getByLabelText('时区'),{target:{value:'Asia/Taipei'}});
   expect(editor().getByLabelText('指定停止日期时间')).toHaveValue('2099-01-03T09:05');
+});
+
+it('returns from the program log on a phone tap but keeps chart and output controls usable', async () => {
+  const phone = vi.spyOn(phoneWorkspace, 'useTouchPhone').mockReturnValue(true);
+  const tap = (target: HTMLElement) => {
+    fireEvent(target, Object.assign(new MouseEvent('pointerdown', { bubbles: true }), { pointerType: 'touch', isPrimary: true }));
+    fireEvent.click(target);
+  };
+  try {
+    vi.mocked(api.scheduledTasks.result).mockResolvedValue({ runs: [runDetail] });
+    const user = await renderResult();
+    const trigger = screen.getByRole('button', { name: /查看执行详情 待办检查/ });
+    await user.click(trigger);
+    const log = within(screen.getByRole('dialog'));
+    tap(await log.findByRole('img', { name: '趋势图' }));
+    tap(log.getByRole('button', { name: '原始输出' }));
+    tap(log.getByText(runDetail.stdout));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(trigger).toHaveFocus();
+  } finally { phone.mockRestore(); }
 });

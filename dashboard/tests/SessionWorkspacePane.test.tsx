@@ -1,3 +1,4 @@
+import * as phoneWorkspace from '../src/lib/phone-workspace';
 import {sessionAgent} from '../src/lib/agents';
 import {StrictMode,useEffect} from 'react';
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
@@ -764,4 +765,30 @@ describe('chat/raw terminal display',()=>{
     act(()=>sockets[0].onmessage?.({data:JSON.stringify({type:'snapshot',messages:[{id:'followup',role:'user',text:'继续核对',turn_id:'turn-two',timestamp:null},{...progress,id:'next-progress',text:'新一轮进展',turn_id:'turn-two'}],busy:true,stage:'answering',turn_id:'turn-two'})}));
     expect(screen.getAllByRole('region',{name:'codex 进展'})).toHaveLength(2);expect(screen.getAllByRole('region',{name:'codex 进展'})[1]).toHaveTextContent('新一轮进展');
   });
+});
+
+it('returns from a scheduled message on a phone tap without interrupting selection or scrolling',async()=>{
+  const phone=vi.spyOn(phoneWorkspace,'useTouchPhone').mockReturnValue(true);
+  const selection=window.getSelection()!;
+  try {
+    page.messages=[{id:'scheduled',role:'user',text:'巡检正文',timestamp:null,input_source:{kind:'scheduled',label:'每日检查'}}];
+    mount();
+    const trigger=(await screen.findByText('每日检查')).closest('button')!;
+    trigger.focus();
+    fireEvent.click(trigger);
+    const text=await screen.findByText('巡检正文');
+    const down=()=>fireEvent(text,Object.assign(new MouseEvent('pointerdown',{bubbles:true}),{pointerType:'touch',isPrimary:true}));
+    selection.selectAllChildren(text);
+    down();
+    fireEvent.click(text);
+    selection.removeAllRanges();
+    down();
+    fireEvent.pointerMove(text,{clientY:70});
+    fireEvent.click(text);
+    expect(screen.getByRole('dialog')).toBeVisible();
+    down();
+    fireEvent.click(text);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(trigger).toHaveFocus();
+  } finally {selection.removeAllRanges();phone.mockRestore();}
 });

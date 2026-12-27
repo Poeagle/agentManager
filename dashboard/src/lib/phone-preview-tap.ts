@@ -8,7 +8,7 @@ export function usePhonePreviewTap(enabled:boolean, onClose:()=>void):HTMLAttrib
   function cancel() { start.current=null; }
   function isDocumentTarget(target:EventTarget) {
     return target instanceof Element && !target.closest(
-      'a,button,label,select,input,textarea,summary,audio,video,iframe,[contenteditable=true],[role=button],[role=link],[role=tab],[role=slider]'
+      'a,button,label,select,input,textarea,summary,audio,video,iframe,[contenteditable=true],[role=button],[role=link],[role=tab],[role=slider],[data-preview-interactive]'
     ) && window.getSelection()?.isCollapsed!==false;
   }
   return {
