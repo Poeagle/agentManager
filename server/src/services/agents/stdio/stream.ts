@@ -20,7 +20,8 @@ export function providerStream(events?: ProviderEvents) {
     label = next;
   };
   let heartbeats = 0;
-  let phase = '等待模型响应';
+  let phase = '已连接模型服务，等待正文';
+  progress(phase);
   let characters = 0;
   let reported = 0;
   let lastReport = -Infinity;

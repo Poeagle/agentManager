@@ -224,6 +224,36 @@ describe.each(['opencode', 'deepseek'])('%s managed sessions', (agent) => {
     const parent = join(homeFor(agent, randomUUID()), '..');
     expect(readdirSync(parent)).toEqual([]);
   });
+  it('forwards stream headers and reports the connection before the first body byte', async () => {
+    const c = agentContext({ agent_id: agent, created_by_user_id: user, agent_environment_id: binding });
+    const source = managedProviders(agent, sharedApi).source;
+    const send = globalThis.fetch;
+    const progress = vi.fn(), preview = vi.fn();
+    const usage = new TurnUsage();
+    const gateway = await openGateway({ ...source, route: id => ({ ...source.route(id), chat: false }) },
+      c, 'model1', () => usage, () => ({ progress, preview, failed: vi.fn() }));
+    let body!: ReadableStreamDefaultController<Uint8Array>;
+    const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      new Response(new ReadableStream<Uint8Array>({ start(controller) { body = controller; } }),
+        { headers: { 'content-type': 'text/event-stream' } }));
+    const request = send(gateway.url + '/responses', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + gateway.token },
+      body: JSON.stringify({ model: 'model1', stream: true, tools: [{ type: 'function', name: 'read' }], input: 'hello' }),
+    });
+    let headers = false;
+    void request.then(() => { headers = true; }, () => {});
+    try {
+      await vi.waitFor(() => expect(headers).toBe(true), { timeout: 2000 });
+      expect(progress.mock.calls.flat()).toEqual(['等待模型响应', '已连接模型服务，等待正文']);
+      expect(preview).not.toHaveBeenCalled();
+      body.enqueue(Buffer.from('data: {"type":"response.output_text.delta","delta":"首字"}\n\n'));
+      await vi.waitFor(() => expect(preview).toHaveBeenCalledWith('首字'));
+    } finally {
+      body?.close();
+      upstream.mockRestore();
+      await request.then(res => res.text()).finally(() => gateway.close());
+    }
+  });
   it('sends compatible platform tool schemas while preserving fields, tool inputs and unrelated tools', async () => {
     const c = agentContext({ agent_id: agent, created_by_user_id: user, agent_environment_id: binding });
     const source = managedProviders(agent, sharedApi).source;
@@ -870,9 +900,10 @@ describe('managed provider events', () => {
     expect(forwarded).toContain('data: [DONE]\n\n');
     expect(preview.mock.calls).toEqual([['正文😀'], ['追加']]);
     expect(progress.mock.calls.flat()).toEqual([
-      '等待模型响应 · 上游心跳 1 次',
-      '等待模型响应 · 上游心跳 2 次',
-      '等待模型响应 · 上游心跳 3 次',
+      '已连接模型服务，等待正文',
+      '已连接模型服务，等待正文 · 上游心跳 1 次',
+      '已连接模型服务，等待正文 · 上游心跳 2 次',
+      '已连接模型服务，等待正文 · 上游心跳 3 次',
       '模型已响应，等待正文',
       '模型正在推理',
       '正在生成工具参数 · 已接收 7 个字符',
@@ -897,6 +928,7 @@ describe('managed provider events', () => {
     await tap.toArray();
     expect(preview.mock.calls).toEqual([['正文']]);
     expect(progress.mock.calls.flat()).toEqual([
+      '已连接模型服务，等待正文',
       '等待模型继续输出',
       '等待模型继续输出 · 上游心跳 1 次',
       '等待模型继续输出 · 上游心跳 2 次',
@@ -913,6 +945,7 @@ describe('managed provider events', () => {
     await tap.toArray();
     expect(preview).not.toHaveBeenCalled();
     expect(progress.mock.calls.flat()).toEqual([
+      '已连接模型服务，等待正文',
       '正在生成工具参数 · 已接收 3 个字符',
       '正在生成工具参数 · 已接收 300 个字符',
     ]);

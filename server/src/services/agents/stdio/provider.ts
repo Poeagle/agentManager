@@ -151,6 +151,8 @@ export async function openGateway(
       const upstream = Readable.fromWeb(result.body as any);
       const stream =
         result.headers.get('content-type')?.includes('text/event-stream') ?? payload.stream === true;
+      // A successful SSE connection can precede the first model event by seconds.
+      if (stream) res.flushHeaders();
       if (stream && accounting)
         await pipeline(
           upstream,

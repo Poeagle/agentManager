@@ -514,6 +514,8 @@ for(const cli of ['opencode','deepseek'])test(cli+' reconciles live sends, tool 
     if(input.test==='stream'){
       const delta=(text:string)=>res.write('data: '+JSON.stringify({type:'response.output_text.delta',delta:text})+'\n\n');
       const pause=()=>new Promise<void>(resolve=>{advance=resolve;res.once('close',resolve);});
+      res.flushHeaders();
+      await pause();
       res.write('event: ping\n\n: PING\n\ndata: {"type":"response.created"}\n\n');
       await pause();
       delta('首段');
@@ -588,6 +590,9 @@ for(const cli of ['opencode','deepseek'])test(cli+' reconciles live sends, tool 
     await expect(effort).toHaveCount(0);
     await expect(models).toHaveValue('model1');
     await send('stream');
+    await expect(chat.getByText('已连接模型服务，等待正文',{exact:true})).toBeVisible();
+    await expect(chat.getByText('首段',{exact:true})).toHaveCount(0);
+    advance!();
     await expect(chat.getByText('模型已响应，等待正文',{exact:true})).toBeVisible();
     expect(requested.at(-1)).toBe('model1');
     advance!();
