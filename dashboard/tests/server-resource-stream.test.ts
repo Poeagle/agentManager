@@ -221,6 +221,32 @@ describe('shared resource stream cache', () => {
     for(const key of [peer,library,usage])expect(client.getQueryData(key)).toBeUndefined();
   });
 
+  it('finishes a slow daily ranking through repeated notices and refreshes once after it resolves',async()=>{
+    const queryKey=['daily-user-usage','u','Asia/Shanghai',1,'ranking'];
+    const first=Promise.withResolvers<number>();
+    const second=Promise.withResolvers<number>();
+    const load=vi.fn(({signal}:{signal:AbortSignal})=>signal.aborted?Promise.reject():first.promise)
+      .mockImplementationOnce(({signal})=>signal.aborted?Promise.reject():first.promise)
+      .mockImplementationOnce(()=>second.promise);
+    const observer=new QueryObserver(client,{queryKey,queryFn:load,staleTime:Infinity});
+    const close=observer.subscribe(()=>{});
+    try{
+      for(const type of ['user.daily-usage','codex.insights.updated','user.daily-usage']){
+        socket.onmessage?.({data:JSON.stringify({type,data:JSON.stringify({user_id:'u'})})});
+        await vi.advanceTimersByTimeAsync(1600);
+      }
+      expect(load.mock.calls[0][0].signal.aborted).toBe(false);
+      expect(load).toHaveBeenCalledTimes(1);
+      first.resolve(1);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(observer.getCurrentResult().data).toBe(1);
+      expect(load).toHaveBeenCalledTimes(2);
+      second.resolve(2);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(observer.getCurrentResult().data).toBe(2);
+    }finally{close();}
+  });
+
   it('discards closed reports and stale knowledge when their sources publish changes',async()=>{
     const usage=['daily-user-usage','u','Asia/Shanghai',1,'breakdown','engine'];
     const other=['daily-user-usage','v','Asia/Shanghai',1,'breakdown','engine'];

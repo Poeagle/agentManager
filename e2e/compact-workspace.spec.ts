@@ -1017,6 +1017,13 @@ test.describe('mobile workspace', () => {
     });
     await page.route('**/api/codex/environments/native/insights?*',route=>{
       const params=new URL(route.request().url()).searchParams;
+      if(params.get('view')==='cycle'){
+        const at=(days:number)=>new Date(Date.now()+days*86400000).toISOString();
+        const cycle={start_at:at(-3),checked_at:at(0),reset_at:at(4),quota_checked_at:at(0),used_percent:41,remaining_percent:59};
+        const row=(name:string,actual_quota:number|null)=>({name,requests:1623,estimated_usd:552.65,actual_quota,
+          tokens:{total_tokens:892600000},usd_coverage:{covered:1623,total:1623}});
+        return route.fulfill({json:{usage:{cycle,rows:[row('资料整理',null),row('研发工作台',23.72),row('数据平台与服务监控',12.1)]}}});
+      }
       const date=params.get('from');
       expect(date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
       expect(params.get('to')).toBe(date);
@@ -1028,7 +1035,10 @@ test.describe('mobile workspace', () => {
         project('资料整理',null,98,32000000),project('数据平台与服务监控',0,1,1500000),
       ]}}});
     });
-    await page.route(url => url.pathname === '/api/auth/me/daily-usage', route => route.fulfill({json:{
+    let dailyReads=0;
+    await page.route(url => url.pathname === '/api/auth/me/daily-usage', route => {
+      dailyReads++;
+      return route.fulfill({json:{
       ...(new URL(route.request().url()).searchParams.get('group_by')==='project'&&{breakdown:{rows:[
         projectCost('研发工作台',185300000,78.29),projectCost('数据平台与服务监控',262000000,151.66),
       ]}}),
@@ -1038,7 +1048,8 @@ test.describe('mobile workspace', () => {
         {environment_id:'native',name:'测试账号',estimated_quota_percent:10.61},
         {environment_id:'account:other',name:'备用账号',estimated_quota_percent:null},
       ],
-    }}));
+      }});
+    });
     let notify: () => void;
     let rename: (name:string) => void;
     let incoming = false;
@@ -1221,7 +1232,14 @@ test.describe('mobile workspace', () => {
       expect(await header.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
     }
     await page.locator('.session-chat-composer:visible').getByText('59%',{exact:true}).tap();
-    const accountRanking=page.getByRole('dialog',{name:'当前账号今日项目排名'});
+    const accountRanking=page.getByRole('dialog',{name:'账号项目排名'});
+    await expect(accountRanking.getByRole('rowheader')).toHaveText(['研发工作台','数据平台与服务监控','资料整理']);
+    await expect(accountRanking).toContainText('已分摊 35.82%');
+    await expect(accountRanking.getByRole('columnheader',{name:'请求次数'})).toHaveCount(0);
+    await page.setViewportSize({width:320,height:844});
+    expect(await accountRanking.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
+    await accountRanking.screenshot({path:info.outputPath('cycle-320.png')});
+    await accountRanking.getByRole('button',{name:'今日'}).tap();
     await expect(accountRanking.getByRole('rowheader')).toHaveText(['研发工作台','项目一','数据平台与服务监控','资料整理']);
     await expect(accountRanking).toContainText('7.82%');
     await expect(accountRanking).toContainText('0.00%');
@@ -1230,9 +1248,13 @@ test.describe('mobile workspace', () => {
     expect(await accountRanking.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
     await accountRanking.screenshot({path:info.outputPath('account-320.png')});
     await accountRanking.getByRole('button',{name:/关闭/}).tap();
+    const beforeTap=dailyReads;
+    const tapTime=performance.now();
     await header.getByText('447.3M').tap();
     const myRanking=page.getByRole('dialog',{name:'我的今日项目排名'});
     await expect(myRanking.getByRole('rowheader')).toHaveText(['数据平台与服务监控','研发工作台']);
+    console.log('Phone ranking tap to visible rows (ms)', Math.round(performance.now()-tapTime));
+    expect(dailyReads).toBe(beforeTap);
     for (const width of [320,390]){
       await page.setViewportSize({width,height:844});
       const bounds=(await myRanking.boundingBox())!;
@@ -1535,6 +1557,7 @@ test.describe('mobile workspace', () => {
     } finally { await swipe.detach(); }
     const add=messages.getByRole('button',{name:'在 研发工作台 新建 agent'});
     await expect(add).toBeInViewport();
+    await page.route('**/api/sessions/prepare',route=>route.fulfill({json:{ready:true,count:1}}));
     await page.route('**/api/scheduled-tasks/codex-models?*',route=>route.fulfill({json:{models:[{model:'sample-high'}]}}));
     await page.evaluate(()=>{
       Object.defineProperty(navigator,'standalone',{configurable:true,value:true});
@@ -1611,7 +1634,7 @@ test.describe('mobile workspace', () => {
       if(writes.length===1)return route.fulfill({status:409,json:{error:'所选模型不可用'}});
       const fixture = new Database(join(root,'agentmanager.db'));
       try{
-        fixture.prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id,created_at,updated_at) VALUES (?,?,?,'running','session','codex',?,datetime('now'),datetime('now'))")
+        fixture.prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,native_session_id,created_by_user_id,created_at,updated_at) VALUES (?,?,?,'running','session','codex','phone-new-native',?,datetime('now'),datetime('now'))")
           .run('phone-new',data.project_id,'',user.id);
         const session=fixture.prepare("SELECT * FROM sessions WHERE id='phone-new'").get();
         await route.fulfill({json:{ok:true,session}});

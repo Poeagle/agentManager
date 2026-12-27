@@ -642,6 +642,8 @@ it('finds and pages account usage for a date range through MCP when full history
     await client.connect(new StreamableHTTPClientTransport(new URL(base + '/api/agent-docs/mcp'),
       { requestInit: { headers: { authorization: 'Bearer ' + launch.environment.AGENT_MANAGER_COLLABORATION_SESSION } } }));
     const call = (arguments_: object) => client.callTool({ name: 'platform_api', arguments: { ...arguments_ } });
+    expect((await call({...args,query:{view:'cycle'}})).structuredContent)
+      .toMatchObject({data:{usage:{view:'cycle',cycle:null,rows:[]}}});
     const cold = await call({ ...args, query });
     expect(cold.structuredContent).toMatchObject({ data: { usage: { report_pending: true, rows: [] } } });
     const periods = { ...args, query: { ...query, view: 'periods' },

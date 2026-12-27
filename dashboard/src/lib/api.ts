@@ -393,8 +393,9 @@ export const api = {
       const timeout = AbortSignal.timeout(10_000);
       return fetchJSON<AuthStatus>('/auth/status', { signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
     },
-    dailyUsage: (timezone: string, signal?: AbortSignal, groupBy?: DailyUsageDimension) => fetchJSON<DailyUserUsage>(
-      '/auth/me/daily-usage?' + new URLSearchParams({timezone, ...groupBy && {group_by:groupBy}}), {signal}),
+    dailyUsage: (timezone: string, signal?: AbortSignal, groupBy?: DailyUsageDimension, view?:'ranking') => fetchJSON<DailyUserUsage>(
+      '/auth/me/daily-usage?' + new URLSearchParams({timezone, ...groupBy && {group_by:groupBy}, ...view && {view}}),
+      {signal:AbortSignal.any([AbortSignal.timeout(16_000),...signal?[signal]:[]])}),
     setup: (data: AuthCredentials) => fetchJSON<{ user: AuthUser }>('/auth/setup', { method: 'POST', body: JSON.stringify(data) }),
     login: (data: AuthCredentials & {keep_user_id?:string}) => fetchJSON<{ user: AuthUser }>('/auth/login', { method: 'POST', body: JSON.stringify(data) }),
     accounts: (signal?:AbortSignal) => fetchJSON<{accounts:Pick<AuthUser,'id'|'username'|'display_name'>[]}>('/auth/accounts',{signal}),

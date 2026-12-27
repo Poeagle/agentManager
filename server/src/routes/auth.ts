@@ -248,7 +248,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
   // Authenticated: who am I.
   app.get('/auth/me', async (req) => ({ user: req.user ?? null }));
 
-  app.get<{Querystring:{timezone?:string;include_engines?:string;group_by?:string}}>('/auth/me/daily-usage', async (req, reply) => {
+  app.get<{Querystring:{timezone?:string;include_engines?:string;group_by?:string;view?:string}}>('/auth/me/daily-usage', async (req, reply) => {
     if (!readSessionCookie(req) || req.headers.authorization) return reply.code(403).send({error:'请在网页登录后查看今日用量'});
     const timezone = usageReportTimezone.safeParse(req.query.timezone);
     if (!timezone.success) return reply.code(400).send({error:'无效的时区'});
@@ -259,7 +259,10 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     const groupBy = req.query.group_by;
     if (groupBy !== undefined && !isDailyUsageDimension(groupBy)) return reply.code(400).send({error:'无效的 group_by 参数'});
     reply.header('Cache-Control','private, no-store');
-    const result=await queryDailyUsage(req.user!.id, timezone.data, {includeEngines:includeEngines === 'true',groupBy,admin:req.user!.role==='admin'});
+    const ranking=req.query.view==='ranking';
+    if(req.query.view!==undefined && (!ranking || groupBy!=='project' || includeEngines==='true'))
+      return reply.code(400).send({error:'排名仅支持按项目汇总'});
+    const result=await queryDailyUsage(req.user!.id, timezone.data, {ranking,includeEngines:includeEngines === 'true',groupBy,admin:req.user!.role==='admin'});
     if(!stillAuthorizedRead(req))return reply.code(403).send({error:'Usage access changed'});
     return result;
   });

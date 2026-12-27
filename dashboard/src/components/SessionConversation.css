@@ -579,11 +579,13 @@
 .conversation-daily-usage {display:flex;align-items:center;min-width:0;overflow:hidden;white-space:nowrap;font-variant-numeric:tabular-nums;}
 .conversation-session-info {display:flex;align-items:center;gap:12px;margin-inline-start:auto;max-width:100%;}
 .conversation-active-account {display:flex;min-width:0;font-size:11px;font-variant-numeric:tabular-nums;color:var(--text-primary);}
-.conversation-active-account > span {flex-wrap:nowrap;column-gap:4px;}
-.conversation-active-account > span > .truncate {min-width:0;}
+.conversation-active-account span.inline-flex {flex-wrap:nowrap;column-gap:4px;}
+.conversation-active-account span.inline-flex > .truncate {min-width:0;}
 .conversation-active-account span {font-weight:700;line-height:14px;}
 .conversation-active-account time {font-weight:400;line-height:14px;color:var(--text-primary);}
 .conversation-active-account .daily-usage-account-type {display:inline-flex;align-items:center;box-sizing:border-box;height:14px;line-height:14px;font-size:11px;font-weight:500;color:var(--text-secondary);border:0;border-radius:0;padding-inline:0;background:transparent;}
+.desktop-account { display: inline-flex; min-width: 0; cursor: pointer; }
+.desktop-account:hover .truncate, .desktop-account:focus-visible .truncate { color: var(--accent-ink); text-decoration: underline; }
 .conversation-active-account:empty {display:none;}
 .conversation-daily-usage-trigger {min-width:0;overflow:hidden;text-overflow:ellipsis;text-align:start;color:inherit;font:inherit;line-height:1.2;cursor:pointer;}
 .conversation-daily-usage-trigger:hover {text-decoration:underline;text-underline-offset:2px;}
@@ -1402,7 +1404,7 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
   }
   .conversation-reading-toolbar:not([data-section=tools]) .conversation-reading-actions,
   .conversation-reading-toolbar:not([data-section=usage]) :is(.conversation-active-account, .conversation-daily-usage) { display: none; }
-  .conversation-reading-toolbar .conversation-active-account > span { flex-wrap: wrap; }
+  .conversation-reading-toolbar .conversation-active-account span.inline-flex { flex-wrap: wrap; }
   .conversation-reading-toolbar .conversation-reading-actions { justify-content: space-between; flex-wrap: wrap; }
   .conversation-reading-toolbar .conversation-reading-actions button { width: 38px; height: 40px; }
   .conversation-reading-toolbar .conversation-reading-actions button > svg { width: 18px; height: 18px; }

@@ -75,7 +75,7 @@ function channelWorkspaceLabels(){
 }
 /** Resolve aliases only for report grouping. Raw event paths and fingerprints
  * remain unchanged so normalization cannot merge distinct request identities. */
-function usageDirectoryPresenter(){
+export function usageDirectoryPresenter(){
  const channelLabel=channelWorkspaceLabels();
  const resolved=new Map<string,string>();
  const canonical=(path:string)=>{if(resolved.has(path))return resolved.get(path)!;let value=path;if(path.startsWith('/'))try{value=realpathSync(path);}catch{}resolved.set(path,value);return value;};

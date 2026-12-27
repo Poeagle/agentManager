@@ -22,24 +22,39 @@ function discardPrepared(client:QueryClient, queryKey:readonly unknown[]){
   client.removeQueries({queryKey,predicate:q=>q.getObserversCount()===0});
 }
 
-function refreshDailyUsage(userId?: string) {
-  const queryKey=userId ? [...DAILY_USAGE_QUERY_KEY, userId] : DAILY_USAGE_QUERY_KEY;
-  if(queryClientRef){
-    discardPrepared(queryClientRef,queryKey);
-    if(userId)void queryClientRef.cancelQueries({queryKey});
+// A steady stream of receipts can outpace the read. Finish the current
+// snapshot and collapse all intervening notices into one trailing refresh.
+const pendingUsageRefresh=new WeakSet<Promise<unknown>>();
+function refreshUsage(queryKey:readonly unknown[],discard=false){
+  const client=queryClientRef;
+  if(!client)return;
+  if(discard)discardPrepared(client,queryKey);
+  for(const query of client.getQueryCache().findAll({queryKey,type:'active'})){
+    const pending=query.promise;
+    if(!pending||query.state.fetchStatus!=='fetching'||pendingUsageRefresh.has(pending))continue;
+    pendingUsageRefresh.add(pending);
+    const refresh=()=>{
+      if(queryClientRef!==client||!query.isActive()||client.getQueryCache().get(query.queryHash)!==query)return;
+      void client.invalidateQueries({queryKey:query.queryKey,exact:true,
+        refetchType:focusManager.isFocused()?'active':'none'},{cancelRefetch:false});
+    };
+    void pending.then(refresh,refresh);
   }
-  void queryClientRef?.invalidateQueries({
-    queryKey,
-    refetchType: focusManager.isFocused() ? 'active' : 'none',
-  });
+  void client.invalidateQueries({queryKey,refetchType:focusManager.isFocused()?'active':'none'},{cancelRefetch:false});
+}
+
+function refreshDailyUsage(userId?: string) {
+  refreshUsage(userId ? [...DAILY_USAGE_QUERY_KEY,userId] : DAILY_USAGE_QUERY_KEY,true);
 }
 
 function refreshCodexQueries(group: CodexQueryGroup) {
   clearTimeout(codexRefreshTimers[group]);
   delete codexRefreshTimers[group];
   for (const queryKey of codexQueryGroups[group]) {
-    // An initial read may have started before the new snapshot was published.
-    if(queryKey===DAILY_USAGE_QUERY_KEY&&queryClientRef)discardPrepared(queryClientRef,queryKey);
+    if(group==='insights'){
+      refreshUsage(queryKey,queryKey===DAILY_USAGE_QUERY_KEY);
+      continue;
+    }
     void queryClientRef?.cancelQueries({ queryKey });
     void queryClientRef?.invalidateQueries({ queryKey });
   }

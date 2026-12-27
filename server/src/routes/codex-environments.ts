@@ -1,3 +1,4 @@
+import {queryAccountCycle} from '../services/usage-queries.js';
 import {tryRunUsageJob} from '../services/agents/codex/usage-collection-jobs.js';
 import {accountConfigFiles} from '../services/agents/codex/account-config-files.js';
 import {accountUsageSources,initAccountUsage} from '../services/agents/codex/account-usage.js';
@@ -61,7 +62,7 @@ const providerQuery=z.strictObject({
 }).refine(q=>(!q.from||!q.to||q.from<=q.to)&&(!q.parent?.length||q.version));
 const usagePageNumber = z.string().regex(/^\d{1,4}$/).transform(Number);
 const accountInsightsQuery = z.object({
- view: z.enum(['periods','rankings']).optional(),
+ view: z.enum(['periods','rankings','cycle']).optional(),
  include_rankings:z.enum(['true','false']).transform(v=>v==='true').optional(),
  start_ms:z.string().regex(/^-?\d{1,15}$/).transform(Number).optional(),
  end_ms:z.string().regex(/^-?\d{1,15}$/).transform(Number).optional(),
@@ -72,6 +73,7 @@ const accountInsightsQuery = z.object({
  offset: z.string().regex(/^\d{1,6}$/).transform(Number).optional(),
  version: z.string().regex(/^[a-f0-9]{24}$/).optional(),
 }).refine(q => !q.from || !q.to || q.from <= q.to)
+  .refine(q=>q.view!=='cycle'||!q.from&&!q.to&&!q.granularity&&q.include_rankings==null)
   .refine(q=>!q.include_rankings||q.view==='periods')
   .refine(q=>q.start_ms==null&&q.end_ms==null||q.view==='rankings'&&q.start_ms!=null&&q.end_ms!=null&&q.start_ms<=q.end_ms);
 
@@ -97,11 +99,17 @@ async function accountReport(req:import('fastify').FastifyRequest,reply:import('
  const metadataOnly=selectsOnly(req,'usage.version','usage.total_rows','usage.partial','usage.next_offset',
    'usage.initialized','usage.view','usage.report_generated_at','usage.timezone','usage.summary.total_tokens');
  let encoded:string|undefined;
- const usage=view==='rankings'?await readUsageRankings(target,granularity,options):
+ if(view==='cycle'&&target.group)return reply.code(400).send({error:'本轮排名仅适用于单个订阅账号'});
+ const usage=view==='cycle'?await queryAccountCycle({account:target.ids[0],limit:options.limit,offset:options.offset}):
+   view==='rankings'?await readUsageRankings(target,granularity,options):
    await readUsageReport(target,granularity,{...options,view,metadataOnly,encodedRows:json=>{encoded=json;}});
- if((encoded||view==='rankings')&&(!stillAuthorizedRead(req)||!isAdmin(req.user!.id)||
+ if((encoded||view==='rankings'||view==='cycle')&&(!stillAuthorizedRead(req)||!isAdmin(req.user!.id)||
      !userHasPermission(req.user!.id,'agent_api')||!stillVisibleReport(target,req.user!.id,(req.params as {group?:string}).group))){
    return reply.code(403).send({error:'账号访问权限已变更'});
+ }
+ if('cycle' in usage){
+   if('overflow' in usage)return reply.code(413).send({error:'项目数量过多'});
+   if(options.version&&options.version!==usage.version)return reply.code(409).send({error:'本轮报表已更新，请重试'});
  }
  if(!encoded)return {...envelope,usage};
  // Only the worker can supply the validated array. Keep authorization,
