@@ -6,15 +6,19 @@ import type { AgentContext } from '../types.js';
 
 export interface ModelSource {
   bindingFor(id: string): string;
-  sharedApi: NonNullable<import('../types.js').AgentManagementPort['sharedApi']>;
-  choices: NonNullable<import('../types.js').AgentEnvironmentPort['choices']>;
+  probe(endpoint: string, key: string): Promise<import('../types.js').AgentProviderDetection>;
+  choices(
+    user: string,
+    binding?: string | null,
+  ): ReturnType<NonNullable<import('../types.js').AgentEnvironmentPort['choices']>>;
   removed(binding: string): boolean;
   route(binding: string): { baseUrl: string; chat: boolean; key: string };
 }
 export function provider(source: ModelSource, context: AgentContext) {
   const { created_by_user_id, agent_environment_id } = context.session;
   const selected =
-    created_by_user_id && source.choices(created_by_user_id).find((item) => item.id === agent_environment_id);
+    created_by_user_id &&
+    source.choices(created_by_user_id, agent_environment_id).find((item) => item.id === agent_environment_id);
   if (!selected || (context.environmentAccess && !context.environmentAccess(selected.id)))
     throw Error('请先选择有权使用的 API Provider');
   return selected;
@@ -36,7 +40,7 @@ export async function openGateway(source: ModelSource, context: AgentContext, mo
         req.url !== '/v1' + suffix ||
         req.headers.authorization !== 'Bearer ' + token ||
         !source
-          .choices(context.session.created_by_user_id!)
+          .choices(context.session.created_by_user_id!, binding)
           .some((p) => p.id === binding && p.models.includes(model))
       ) {
         res.writeHead(403).end();

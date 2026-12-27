@@ -2,25 +2,23 @@
 
 ## OpenCode 与 DeepSeek Harness SDK
 
-有设置读取权限时，调用 `platform_api` 查管理来源和当前用户已获授权的 Provider ID。
+在「Agent 配置 → 新增 Provider」选择 OpenCode 或 DeepSeek Harness SDK，填写独立的 ID、显示名称、OpenAI 兼容 API 地址和 API Key。探测并启用模型后保存。编辑时留空保留原密钥，更换地址须重新填写。不要在对话中索要或输出密钥。
+
+用当前用户调用 `platform_api`。读取配置需要设置读权限，探测和写入需要设置写权限，权限不足返回 403。
 
 ```json
-{"action":"call","resource":"agent_config","operation":"list","select":["agents.agent.id","agents.shared_api"]}
+{"action":"call","resource":"agent_config","operation":"list","select":["agents.agent.id","agents.state.providerManagement","agents.state.providers.id"]}
 ```
 
-`GET /api/agent-management` 的 `agents[].shared_api` 只在共享 API 的引擎上出现。`agent_id` 是管理来源，`provider_ids` 是可用 ID，不含密钥。用来源的 `state.providers` 匹配名称。有权限但没有可用项时返回空列表。缺少设置读取权限返回 403。
-
-已有可用项时，按[新建会话](sessions.md)选择 `project.list` 返回的 `launch_providers[].id`，勿把来源 Provider ID 直接当环境 ID。需要新建时，在「Agent 配置 → 新增 Provider」选 OpenCode 或 DeepSeek Harness SDK。填写 API Key 并探测 Responses 或 Chat Completions。网页用来源的 `agent_config.detect_provider` 与 `provider.create`，需要设置写权限。保存到 Codex 后会启动对应 Engine，共用一份配置。网页 Harness 单独配置。未确认保存结果时先刷新来源列表，避免重复创建。
-
-### 为现有 API 添加独立名称
-
-在「新增 Provider」选择 OpenCode 或 DeepSeek Harness SDK，点击「关联已有 Provider」。也可以用当前用户调用以下操作。需要设置写权限和来源使用权限。用 `shared_api.provider_ids` 中的实际 ID 替换占位符，目标 `agentId` 为 `opencode` 或 `deepseek`。请求体仅含以下三个字段，不传凭据。
+`state.providerManagement.editor=api` 表示在目标引擎直接管理。对 `agentId=opencode` 或 `deepseek`，用 `agent_config.detect_provider` 传已保存的 `providerId`，或通过安全客户端传 `endpoint` 和 `apiKey`。`provider.create` 接收 `id`、`name`、`kind=api`、`apiKey`、`fields`，其中包含 `baseUrl`、`protocol`（`responses` 或 `chat_completions`）、`models`，可附 `availableModels` 和已启用的 `defaultModel`。同一引擎内 ID 或名称重复返回 409，参数错误返回 400。
 
 ```json
-{"action":"call","resource":"provider","operation":"create","request_id":"<独立请求 ID>","path_params":{"agentId":"opencode"},"body":{"id":"<来源 ID>","kind":"shared_api","name":"OpenCode Provider"}}
+{"action":"call","resource":"provider","operation":"update","request_id":"<新请求 ID>","path_params":{"agentId":"opencode","providerId":"<实际 ID>"},"body":{"name":"OpenCode Provider"}}
 ```
 
-核对回执的 `state.providers` 和项目的 `launch_providers`。同一引擎的来源或名称重复返回 409，来源不可用或无权访问返回 403，参数不符返回 400。关联沿用来源模型和权限，不复制密钥，不新增 Engine。只有用户要求解除时调用 `provider.delete`，路径传目标引擎的 `agentId` 和该关联的 `providerId`。使用中返回 409。解除后原来源保留。
+用 `provider.read` 核对配置，用 `project.list` 的 `launch_providers` 选择[会话](sessions.md)环境。只有用户要求时才用 `provider.delete` 删除配置和密钥，使用中返回 409。
+
+历史 `shared_api` 仅在用户要求转为独立配置时由有来源权限的管理员对原记录调用 `provider.update`，请求体仅传 `{"kind":"api"}`。一次复制当前连接、密钥、启用模型和使用权限，原 Provider 保留，之后分别维护。
 
 ## 协议与授权
 

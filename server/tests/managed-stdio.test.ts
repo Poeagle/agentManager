@@ -12,6 +12,7 @@ import { getDb } from '../src/db/index.js';
 import { detachManagedAgents } from '../src/services/agents/host.js';
 import { sealAgentSecret, writeAgentManagement } from '../src/services/agents/management-store.js';
 import type { AgentStreamSnapshot } from '../src/services/agents/events.js';
+import { managedProviders } from '../src/services/agents/stdio/providers.js';
 import { openGateway } from '../src/services/agents/stdio/provider.js';
 import { sharedApi } from '../src/services/agents/codex/shared-api.js';
 import { homeFor } from '../src/services/agents/stdio/history.js';
@@ -58,7 +59,22 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
 describe.each(['opencode', 'deepseek'])('%s managed sessions', (agent) => {
   let db: ReturnType<typeof createTestDatabase>, app: FastifyInstance, user: string, cookie: string;
   const engine = getAgent(agent);
-  const binding = 'provider:fixture';
+  const binding = 'api:' + agent + ':fixture';
+  const other = agent === 'opencode' ? 'deepseek' : 'opencode';
+  let write: { cookie: string };
+  const path = '/api/agent-management/' + agent + '/providers';
+  const data = {
+    id: 'fixture',
+    name: 'Fixture',
+    kind: 'api',
+    apiKey: 'test-key-only',
+    fields: {
+      protocol: 'responses',
+      models: ['model1', 'model2'],
+      defaultModel: 'model1',
+      baseUrl: 'http://127.0.0.1:1/v1',
+    },
+  };
   beforeEach(async () => {
     db = createTestDatabase();
     const binary = join(db.dir, 'agent.cjs');
@@ -98,6 +114,14 @@ describe.each(['opencode', 'deepseek'])('%s managed sessions', (agent) => {
     await app.register(projectRoutes, { prefix: '/api' });
     await app.register(sessionRoutes, { prefix: '/api' });
     await app.register(agentRoutes, { prefix: '/api' });
+    write = {
+      cookie:
+        'agentmanager_session=' +
+        createSession(createUser({ username: 'manager', password: 'password1', role: 'admin' }).id),
+    };
+    const response = await app.inject({ url: path, method: 'POST', headers: write, payload: data });
+    expect(response.statusCode).toBe(200);
+    expect(response.body).not.toContain(data.apiKey);
   });
   afterEach(async () => {
     detachManagedAgents();
@@ -132,62 +156,78 @@ describe.each(['opencode', 'deepseek'])('%s managed sessions', (agent) => {
     expect(await choices()).toEqual([
       { id: binding, name: 'Fixture', models: ['model1', 'model2'], defaultModel: 'model1' },
     ]);
-    const shared = async () =>
-      (await app.inject({ url: '/api/agent-management', headers: { cookie } }))
-        .json()
-        .agents.find((item: { agent: { id: string } }) => item.agent.id === agent).shared_api;
-    expect(await shared()).toEqual({ agent_id: 'codex', provider_ids: ['fixture'] });
+    expect(getAgent(other).environment!.choices!(user)).toEqual([]);
     expect((await create()).statusCode).toBe(400);
+    expect((await create('provider:fixture')).statusCode).toBe(403);
+    expect((await create('api:' + other + ':fixture')).statusCode).toBe(403);
     expect((await create(binding, 'unavailable')).statusCode).toBe(409);
     deny();
     expect(await choices()).toEqual([]);
-    expect(await shared()).toEqual({ agent_id: 'codex', provider_ids: [] });
     expect((await create(binding)).statusCode).toBe(403);
   });
-  it('creates a scoped Provider link, launches through it, and rechecks source grants', async () => {
-    const admin = createUser({ username: 'manager', password: 'password1', role: 'admin' }).id;
-    const write = { cookie: 'agentmanager_session=' + createSession(admin) };
-    const url = '/api/agent-management/' + agent + '/providers';
-    const payload = { kind: 'shared_api', id: 'fixture', name: 'Linked' };
-    const add = (headers: typeof write, data: Record<string, unknown> = payload) =>
-      app.inject({ method: 'POST', url, headers, payload: data });
-    expect((await add({ cookie })).statusCode).toBe(403);
-    expect((await add(write, { ...payload, apiKey: 'forbidden' })).statusCode).toBe(400);
-    expect((await add(write, { ...payload, id: 'missing' })).statusCode).toBe(403);
-    const result = await add(write);
-    expect(result.statusCode).toBe(200);
-    expect(result.json().state.providers).toMatchObject([
-      { name: 'Linked', kind: 'shared_api', models: ['model1', 'model2'] },
-    ]);
-    const read = await app.inject({ url: url + '/fixture', headers: { cookie } });
-    expect(read.statusCode).toBe(200);
-    expect(read.json().provider).toMatchObject({
-      kind: 'shared_api',
-      name: 'Linked',
-      defaultModel: 'model1',
-    });
-    expect((await add(write)).statusCode).toBe(409);
+  it('owns credentials and model edits independently without changing the source or other engines', async () => {
+    const url = path + '/fixture';
+    const update = (payload: unknown) =>
+      app.inject({ url, method: 'PUT', headers: write, payload: payload as any });
     expect(
-      (await app.inject({ method: 'DELETE', url: url + '/fixture', headers: { cookie } })).statusCode,
+      (await app.inject({ url: path, method: 'POST', headers: { cookie }, payload: data })).statusCode,
     ).toBe(403);
-    expect((await app.inject({ method: 'DELETE', url: url + '/fixture', headers: write })).statusCode).toBe(
-      200,
-    );
-    expect(engine.environment!.choices!(user).map((item) => item.id)).toEqual([binding]);
-    expect((await add(write)).statusCode).toBe(200);
-    const link = engine.environment!.choices!(user).find((p) => p.name === 'Linked')!;
-    expect(link.id).not.toBe(binding);
-    const created = await create(link.id);
-    expect(created.statusCode).toBe(200);
-    const c = agentContext({ ...created.json().session, project_path: db.dir });
-    expect((await engine.controls.read(c)).provider).toBe('Linked');
-    expect((await app.inject({ method: 'DELETE', url: url + '/fixture', headers: write })).statusCode).toBe(
+    expect((await app.inject({ url: path, method: 'POST', headers: write, payload: data })).statusCode).toBe(
       409,
     );
-    deny();
+    expect((await update({ fields: { baseUrl: 'https://other.invalid' } })).statusCode).toBe(400);
+    expect(
+      (
+        await app.inject({
+          url: path.replace('providers', 'detect-provider'),
+          method: 'POST',
+          headers: write,
+          payload: { providerId: 'fixture', endpoint: 'https://other.invalid' },
+        })
+      ).statusCode,
+    ).toBe(400);
+    const own = managedProviders(agent, sharedApi).source;
+    expect(own.route(binding).key === data.apiKey).toBe(true);
+    const saved = await update({
+      name: 'Edited',
+      apiKey: 'rotated-fixture',
+      fields: {
+        models: ['model2'],
+        defaultModel: 'model2',
+        availableModels: ['model1', 'model2'],
+        protocol: 'chat_completions',
+      },
+    });
+    expect(saved.body).not.toContain('rotated-fixture');
+    expect(own.route(binding).key === 'rotated-fixture').toBe(true);
+    expect(own.route(binding).chat).toBe(true);
+    expect(saved.statusCode).toBe(200);
+    expect(saved.body).not.toContain(data.apiKey);
+    expect(engine.environment!.choices!(user)).toMatchObject([{ name: 'Edited', models: ['model2'] }]);
+    expect(sharedApi.choices(user)).toMatchObject([{ name: 'Fixture', models: ['model1', 'model2'] }]);
+    expect((await app.inject({ url, method: 'DELETE', headers: write })).statusCode).toBe(200);
     expect(engine.environment!.choices!(user)).toEqual([]);
-    await expect(engine.input.submit(c, 'blocked')).rejects.toThrow();
-    expect((await app.inject({ url: url + '/fixture', headers: { cookie } })).statusCode).toBe(404);
+  });
+  it('converts old links once without breaking the saved session handle', async () => {
+    writeAgentManagement(agent, {
+      defaults: {},
+      providers: [{ id: 'fixture', name: 'Old', kind: 'shared_api', enabled: true, fields: {} }],
+    });
+    const url = path + '/fixture';
+    const convert = () => app.inject({ url, method: 'PUT', headers: write, payload: { kind: 'api' } });
+    const own = managedProviders(agent, sharedApi).source;
+    const oldKey = sharedApi.route('provider:fixture').key;
+    await expect(
+      engine.management.updateProvider('fixture', { kind: 'api' }, undefined, user),
+    ).rejects.toMatchObject({ statusCode: 403 });
+    expect((await convert()).statusCode).toBe(200);
+    writeAgentManagement('codex', { defaults: {}, providers: [] });
+    const option = engine.environment!.choices!(user)[0];
+    expect(own.route(option.id).key === oldKey).toBe(true);
+    expect(own.choices(createUser({ username: 'late', password: 'password1' }).id)).toEqual([]);
+    expect(option).toMatchObject({ name: 'Old', id: 'linked:' + agent + ':fixture' });
+    expect((await create(option.id)).statusCode).toBe(200);
+    expect((await app.inject({ url, method: 'DELETE', headers: write })).statusCode).toBe(409);
   });
   it('rejects a failed handshake before dispatch and cleans its isolated home', async () => {
     const missing = join(db.dir, 'missing-cli');
@@ -212,7 +252,7 @@ describe.each(['opencode', 'deepseek'])('%s managed sessions', (agent) => {
       created_by_user_id: user,
       agent_environment_id: binding,
     });
-    const gateway = await openGateway(sharedApi, context, 'model1');
+    const gateway = await openGateway(managedProviders(agent, sharedApi).source, context, 'model1');
     const post = (model: string, token = gateway.token, path = '/responses') =>
       fetch(gateway.url + path, {
         method: 'POST',

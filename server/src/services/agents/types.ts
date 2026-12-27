@@ -179,6 +179,7 @@ export interface AgentManagementState {
     available: boolean;
   }>;
   providerManagement: {
+    editor?: 'api';
     create: boolean;
     update: boolean;
     delete: boolean;
@@ -232,8 +233,6 @@ export interface AgentProviderDetection {
   }>;
 }
 export interface AgentManagementPort {
-  /** Authorized API sources are edited on the owning agent. This grants no new write access. */
-  sharedApi?(userId:string): {agent_id:string;provider_ids:string[]};
   /** A Provider ID from this adapter's management catalog, resolved from the persisted session binding. */
   providerForSession?(session: AgentSession): string | null;
   inspect(force?: boolean, actorUserId?:string): Promise<AgentManagementState>;
@@ -245,6 +244,7 @@ export interface AgentManagementPort {
     providerId: string,
     input: AgentProviderInput,
     onProgress?: AgentOperationReporter,
+    actorUserId?: string,
   ): Promise<AgentManagementState>;
   deleteProvider(providerId: string, actorUserId?:string): Promise<AgentManagementState>;
   providerAction(

@@ -5,7 +5,7 @@ import { readModelPreference } from '../model-preferences.js';
 import { Journal, homeFor, purge, readPage, storedModel } from './history.js';
 import { provider, type ModelSource } from './provider.js';
 import type { Driver } from './protocol.js';
-import { linkedProviders } from './links.js';
+import { managedProviders } from './providers.js';
 import { Runtime } from './runtime.js';
 
 export function stdioAdapter(
@@ -15,8 +15,7 @@ export function stdioAdapter(
   driver: Driver,
   owner: ModelSource,
 ): AgentDefinition {
-  const { source, management } = linkedProviders(id, owner);
-  const providers = source.choices;
+  const { source, management, providers } = managedProviders(id, owner);
   const descriptor: AgentDefinition['descriptor'] = {
     id,
     label,
@@ -138,12 +137,14 @@ export function stdioAdapter(
       providerRemoved: (s) => source.removed(s.agent_environment_id ?? ''),
       accountLabel: (s) =>
         s.created_by_user_id
-          ? providers(s.created_by_user_id).find((p) => p.id === s.agent_environment_id)?.name
+          ? source
+              .choices(s.created_by_user_id, s.agent_environment_id)
+              .find((p) => p.id === s.agent_environment_id)?.name
           : undefined,
     },
     environment: {
       choices: providers,
-      canUse: (env, user) => providers(user).some((p) => p.id === env),
+      canUse: (env, user) => source.choices(user, env).some((p) => p.id === env),
       canControl: () => false,
     },
     management: management({
@@ -163,11 +164,18 @@ export function stdioAdapter(
       configFiles: [],
       defaults: [],
       diagnostics: [],
-      providerManagement: { create: false, delete: true, update: false, fields: [], actions: [] },
+      providerManagement: {
+        editor: 'api',
+        create: true,
+        delete: true,
+        update: true,
+        fields: [],
+        actions: [],
+      },
       applySemantics: {
         settings: 'new_session',
         providers: 'new_session',
-        detail: '创建时选择共享的 API Provider 和模型',
+        detail: '创建时选择独立的 API Provider 和模型',
       },
       checkedAt: new Date().toISOString(),
     }),
