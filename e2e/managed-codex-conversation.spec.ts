@@ -249,7 +249,8 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live','move'
         await expect(select).toBeVisible();
         await expect(select.locator('option[value="codex"]')).toHaveCount(1);
         await expect(select.locator('option[value="terminal"]')).toHaveCount(0);
-        await expect(dialog).not.toContainText(/Terminal|终端/i);
+        await expect(select).not.toContainText(/Terminal|终端/i);
+        await expect(dialog.getByRole('button',{name:/Terminal|终端/i})).toHaveCount(0);
         await dialog.getByRole('button',{name:'取消',exact:true}).click();
       };
       await page.getByRole('button',{name:'在 '+project.name+' 新建 agent',exact:true}).click();

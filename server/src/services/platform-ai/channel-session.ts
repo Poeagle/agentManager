@@ -84,7 +84,7 @@ export function ensureChannelSession(conversation: Conversation, userId: string,
     const setEnvironment=db.prepare('UPDATE sessions SET agent_environment_id=? WHERE id=? AND native_session_id IS NULL');
     const start=async()=>{
       db.prepare("UPDATE sessions SET status='launching' WHERE id=?").run(session.id);
-      try { await spawnSession(session.id,workspace,'',180,40,engine); }
+      try { await spawnSession(session.id,workspace,'', engine); }
       catch(error) {
         db.prepare("UPDATE sessions SET status='failed' WHERE id=? AND status='launching'").run(session.id);
         throw error;

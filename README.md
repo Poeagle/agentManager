@@ -1,24 +1,19 @@
 # Agents
 
 A self-hosted web dashboard for running and managing AI coding sessions with
-**Claude Code** and **OpenAI Codex**. Launch AI sessions and interactive
-terminals, watch their output stream live, and review and commit the changes
-with built-in git — all from one place, with sessions that survive restarts.
+**Claude Code** and **OpenAI Codex**. Follow live conversations, inspect files,
+and review and commit changes from the browser.
 
 ## What it is
 
-A single web UI on top of the Claude Code and Codex CLIs. It runs the CLIs for
-you as persistent terminal sessions on the host machine, streams their output in
-real time, and adds project management, git, a file explorer, and multi-user
-access around them.
+Agents connects to managed runtimes for coding tasks. Projects, conversations,
+files and Git share the same dashboard and permission controls.
 
 For scoped, expiring API access, see [API keys](docs/api-keys.md).
 
 Key features:
 
 - **AI coding sessions** — Launch Claude or Codex Sessions per project.
-- **Persistent terminals** — Full terminals backed by tmux, managed directly
-  in the browser. Sessions survive server restarts and reboots with full scrollback.
 - **Git & files** — Side-by-side diffs, staged/unstaged changes, commit history,
   and a file explorer to review and commit what the agents changed.
 - **Multi-user** — Username/password login with project/session access controls;
@@ -31,22 +26,11 @@ Key features:
 - **Dual CLI** — Use Claude Code or Codex per session, each with its own command,
   icon, and settings.
 
-## Why
-
-Running AI coding agents in raw terminals means output you can't get back, dead
-sessions when you disconnect, and no shared view across projects. Agents
-keeps every session alive with tmux, streams it live, and puts projects, git,
-files, and agents behind one UI you can reach from any browser on your network —
-shared across a team if you want.
-
 ## How it works
 
-Agents is a thin orchestration layer over the Claude Code and Codex CLIs:
-
-- The **Fastify** server spawns each session as a local PTY inside tmux/dtach and
-  streams it to the **React** dashboard over WebSocket. State lives in **SQLite**.
-- The CLIs run **locally** on the machine hosting the server; the actual model
-  inference happens in Anthropic's / OpenAI's cloud (the CLIs are API clients).
+- The **Fastify** server connects to the Claude SDK and Codex App Server.
+  The **React** dashboard receives conversation events over WebSocket.
+  **SQLite** stores project and session metadata. The browser offers no shell.
 - Claude Code uses `CLAUDE.md` and Codex uses `AGENTS.md` for per-project
   instructions.
 
@@ -56,7 +40,6 @@ Agents is a thin orchestration layer over the Claude Code and Codex CLIs:
 - **Claude Code** — `npm install -g @anthropic-ai/claude-code`, then run `claude`
   once to sign in and accept the terms.
 - **OpenAI Codex** *(optional)* — `npm install -g @openai/codex`
-- **tmux** — for session persistence: `sudo apt install tmux`
 
 ### File and document previews
 
@@ -177,14 +160,13 @@ WeCom/QQ/WeChat public-account/Webhook channels and external user bindings in
 **平台 AI**. It is disabled by default.
 
 Use `npm run dev:platform-ai` in a feature worktree for separate database,
-ports and terminal resources. See [platform AI setup and architecture](docs/platform-ai.md)
+ports and database paths. See [platform AI setup and architecture](docs/platform-ai.md)
 for channel requirements, task completion evidence and recovery semantics.
 
 ### Session recovery and quota polling
 
-Server startup reconnects surviving tmux/dtach sessions. Sessions whose processes
-have exited retain their history and native conversation IDs; use **Resume** in
-the dashboard to start them again. Restoring browser tabs does not start AI CLIs.
+Server startup reattaches managed conversations by their saved native identity.
+Ended conversations retain their history. Use **Resume** to continue one.
 
 Sending from chat immediately clears the submitted text and attachments so you
 can compose the next message while acknowledgement is pending. Failed sends
@@ -193,7 +175,7 @@ already exists. A confirmed native message echo takes precedence over a late
 HTTP error, avoiding duplicate drafts of messages that were already accepted.
 
 Codex agent activity and status use the exact bound native rollout conversation.
-Native task, message and tool events advance its activity clock; terminal redraws,
+Native task, message and tool events advance its activity clock. Browser refreshes,
 agent switches and reconnects do not. Status distinguishes running, waiting for input,
 turn ended, interrupted and unknown. A finished turn is not proof of business task
 completion. Native stream events remain usable before the log exists. Without
@@ -253,8 +235,6 @@ actual dispatch count and persist a reason such as new input, a newer turn,
 changed access, or an actual final answer. Historical records without a reason
 are identified explicitly.
 
-Codex terminals attached to a platform-managed isolated engine use `--disable plugins`, matching that engine. Agents starts and recovers the default Engine and every configured Provider Engine; production startup disables legacy `com.ymchen.codex-engine*` launchd jobs so two owners cannot race to restart the same socket. The process remains detached across a restart of Agents and is adopted from its PID metadata when the platform returns. Embedded Codex terminals preserve the user daemon’s plugin and hook feature settings. An incompatible native startup menu is displayed as waiting for input, with an explanation in the conversation status. The default socket is `<database-directory>/codex-engine/codex.sock`; `AGENTMANAGER_CODEX_STREAM_SOCKET` can override it.
-
 The quota indicator refreshes every five minutes while visible and shares a
 five-minute server cache across browsers. Manual refresh uses the same dedicated
 Codex reader. That reader disables plugins, apps and analytics, and backs off
@@ -295,7 +275,7 @@ the platform never infers credential routing from a model name or description.
 Each route is checked against the engine’s reported provider. Provider changes
 open a confirmation dialog with model/effort choices, create the replacement on
 the target engine, and retain the previous conversation. All control, input,
-retry, streaming and terminal connections use the bound engine. Existing thread
+retry and streaming connections use the bound engine. Existing thread
 routes are recovered from bounded native metadata after a platform restart.
 The platform starts and reloads these engines, edits declared Provider files,
 and retains the source Engine for existing threads. It does not install agents
@@ -343,27 +323,15 @@ Optional — copy `server/.env.example` to `server/.env`:
 | `AGENTMANAGER_HOOK_SECRET` | generated | Master secret used to authenticate project event hooks |
 | `AGENTMANAGER_ALLOW_LEGACY_LOCAL_HOOKS` | `true` | Temporarily accept secretless hooks from loopback; set `false` after reinstalling hooks |
 | `LOG_LEVEL` | `info` | Log verbosity (`trace`/`debug`/`info`/`warn`/`error`) |
-| `AGENTMANAGER_USE_TMUX` | `true` | Use tmux for session persistence |
-| `AGENTMANAGER_USE_DTACH` | `true` | Use dtach for detach/reattach |
 
 Changing project access or registering a new project stops existing member
 sessions so the operating-system sandbox can be rebuilt with the new policy.
 
-Users with platform settings write permission can enable **automatic idle-session cleanup** in **平台管理 → 平台设置 →
-Server**. It is disabled by default; the initial memory threshold is **85%** and
-the minimum idle time is **10 minutes**. Saved changes take effect without a
-restart. A single server sampler collects CPU, memory and disk every five
-seconds. The header, monitoring page and idle-session cleanup all consume the
+One sampler collects CPU, memory and disk every five seconds.
+The header and monitoring page use the
 same timestamped snapshot. Samples are pushed to the dashboard over WebSocket;
 REST reads return the cached snapshot without triggering another collection.
 Memory uses Linux `MemAvailable`, or on macOS an estimate from the free, inactive and speculative queues reported by `vm_stat` (using its reported page size). Purgeable pages overlap other queues and are not added twice; the [Apple vm_stat source](https://github.com/apple-oss-distributions/system_cmds/blob/main/vm_stat/vm_stat.c) documents the displayed queues. Collection is asynchronous and shared by the five-second sampler. If the platform cannot provide a reliable available-memory sample, the portable estimate is display-only and automatic memory cleanup is skipped.
-After 30 seconds at or above the threshold, the platform can pause one eligible
-session. Memory must remain below the threshold for 30 seconds before automatic
-cleanup can act again. Only resumable local Agent sessions confirmed idle by
-both the terminal tracker and the native runtime are eligible. Shell agents and
-sessions waiting for input are left open. The saved screen and conversation
-remain accessible, and the agent shows the memory pressure reason and Resume
-action.
 
 ### Platform management and roles
 
@@ -393,27 +361,20 @@ administrator cannot be removed or disabled.
 Platform roles control management features. **项目授权** separately controls which
 projects an account may access. Each project has two authorization columns:
 **Session**, with a multi-select of available clients (currently Claude and Codex),
-and **Terminal**, with independent shell access.
-Delegated monitoring access does not grant an interactive terminal on another
-user's session. Existing administrator/member accounts and project creation
-permissions migrate automatically. Legacy Agent sessions and scheduled targets
-become Sessions, while native conversation identities and history are retained.
+and **执行程序**, for sandboxed programs. Existing project permissions,
+conversation identities and history are retained.
 Previously assigned extra default roles become custom roles; unused ones are removed.
 
-Ended agents show **恢复会话** and **关闭 agent** in the center of the terminal.
+Ended agents show **恢复会话** and **关闭 agent** in the conversation.
 Close releases session resources and removes the saved agent; a cleanup failure
 keeps the agent open with a retryable error. Conversation history remains available
 through the existing history views.
 
 ### Security model
 
-Agents runs local developer tools under the host account. On Linux,
-member terminals require a systemd sandbox and hide other registered projects,
-Agents state, host credentials, and shared temporary sockets. This is a
-defense-in-depth boundary for a trusted team, not a substitute for separate OS
-users or containers against hostile tenants. Administrators run unsandboxed by
-design; grant access only to people trusted with the host and its configured AI
-CLI credentials.
+Agents runs local developer tools with access to host resources. Grant access
+only to users you trust with the host and configured accounts. Use separate
+OS accounts or containers for mutually untrusted tenants.
 
 ## License
 

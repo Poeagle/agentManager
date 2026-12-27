@@ -10,7 +10,6 @@ import {linkConversationInputs} from '../src/services/conversation-input-links.j
 import {readConversation} from '../src/services/conversation-reader.js';
 import {loadRecentPromptContext} from '../src/services/prompt-context.js';
 import {nativeConversationId} from '../src/services/session-identity.js';
-import {buildSessionCommand} from '../src/services/cli-command.js';
 import {sessionClients} from '../src/services/session-clients.js';
 import {createTestDatabase} from './helpers/database.js';
 import {getDb} from '../src/db/index.js';
@@ -29,9 +28,9 @@ function fixture(path:string):AgentAdapter {
   runtime:{read:async context=>({source:'fixture_events',session_id:context.nativeId,state:'idle',last_activity_at:null,observed_at:new Date().toISOString(),reason:'fixture'}),subscribe:()=>()=>{}},
   controls:{read:async context=>controls(context.nativeId!),validate:async(_context,value)=>value as {model:string;effort:string},apply:vi.fn(async(_context,value)=>value)},
   telemetry:{read:async()=>({usage:null,observed_at:null})},statistics:{read:async()=>[]},quota:{read:async()=>{throw Error('unsupported');}},retry:{retryable:()=>false,inspect:async()=>{throw Error('unsupported');},start:async()=>{throw Error('unsupported');}},
-  input:{submit:vi.fn(async()=>true),afterTerminalSubmit:async()=>{}},stream:{observe:()=>Object.assign(()=>{},{respond:()=>{}})},
+  input:{submit:vi.fn(async()=>true)},stream:{observe:()=>Object.assign(()=>{},{respond:()=>{}})},
   lifecycle:{preflight:async()=>null,bind:async()=>{},compact:async()=>{},prepareFresh:async()=> 'opaque/new/thread',release:async()=>{},interrupt:async()=>{}},
-  launch:{prepare:async()=>({nativeId:'opaque/thread:1'}),ready:async()=>{}},commands:{configure:command=>command,build:options=>`fixture --native ${options.resumeId||options.assignId||'new'}`,permissions:command=>command,withInstructions:command=>command},
+  launch:{prepare:async()=>({nativeId:'opaque/thread:1'})},
  };
 }
 let unregister:(()=>void)|undefined;
@@ -47,7 +46,6 @@ describe('provider-neutral agent features',()=>{
    expect(sessionClients()).toContainEqual({id:'fixture_agent',label:'Fixture Agent'});
    expect((await readConversation(binding)).messages.map(message=>message.text)).toEqual(['question','answer']);
    expect(await loadRecentPromptContext(binding,1)).toEqual([{user:'question',assistant:'answer'}]);
-   expect(buildSessionCommand('',false,'fixture','fixture_agent','opaque/thread:1')).toBe('fixture --native opaque/thread:1');
    expect(()=>registerAgent(adapter)).toThrow('already registered');
    expect(()=>getAgent('unknown_provider')).toThrow('Unknown agent');
   }finally{rmSync(dir,{recursive:true,force:true});}
@@ -62,8 +60,8 @@ describe('provider-neutral agent features',()=>{
    vi.spyOn(manager,'isSessionActive').mockReturnValue(true);
    app.addHook('onRequest',authHook);await app.register(agentRoutes,{prefix:'/api'});await app.register(sessionRoutes,{prefix:'/api'});
    expect(userCanUseToolForProject(user.id,'adapter-p','session','fixture_agent')).toBe(true);
-   vi.spyOn(adapter.commands,'configure').mockImplementation(()=>{throw Error('A service agent must not start a terminal');});
-   await manager.spawnSession('adapter-s',database.dir,'Fixture task',120,40,'fixture_agent');expect(isManagedAgentActive('adapter-s')).toBe(true);
+   expect(getAgent('fixture_agent').commands).not.toHaveProperty('build');
+   await manager.spawnSession('adapter-s',database.dir,'Fixture task', 'fixture_agent');expect(isManagedAgentActive('adapter-s')).toBe(true);
    const read=await app.inject({url:'/api/sessions/adapter-s/controls',headers:{cookie}});expect(read.statusCode).toBe(200);expect(read.json()).toMatchObject({agent:{id:'fixture_agent'},native_id:'opaque/thread:1',can_edit:true});
    const update=await app.inject({method:'PUT',url:'/api/sessions/adapter-s/controls',headers:{cookie},payload:{model:'future-model',effort:'standard'}});expect(update.statusCode).toBe(200);expect(adapter.controls.apply).toHaveBeenCalledOnce();
    const sent=await app.inject({method:'POST',url:'/api/sessions/adapter-s/input',headers:{cookie},payload:{input:'Continue',source:'conversation',client_id:'fixture-client'}});expect(sent.statusCode).toBe(202);expect(adapter.input.submit).toHaveBeenCalledOnce();

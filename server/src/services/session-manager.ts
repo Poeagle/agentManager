@@ -118,7 +118,7 @@ export async function waitForSessionLifecycle(sessionId: string): Promise<boolea
   return isSessionActive(sessionId);
 }
 
-export {codexBindingPath,watchCodexSessionBinding} from './agents/codex/binding.js';
+
 
 export function createSession(
   _projectPath: string,
@@ -126,7 +126,7 @@ export function createSession(
   projectId?: string,
   cliType: string = 'claude',
   createdByUserId?: string,
-  mode: 'session' | 'terminal' = 'session',
+  mode: 'session' = 'session',
   parentSessionId?: string,
   id = nanoid(12),
 ): Session {
@@ -135,12 +135,12 @@ export function createSession(
   db.prepare(`
     INSERT INTO sessions (id, project_id, task, status, cli_type, created_by_user_id, mode, parent_session_id)
     VALUES (?, ?, ?, 'pending', ?, ?, ?, ?)
-  `).run(id, projectId || null, task, cliType || 'claude', createdByUserId || null, mode || 'session', parentSessionId ?? null);
+  `).run(id, projectId || null, task, cliType || 'claude', createdByUserId || null, mode, parentSessionId ?? null);
 
   return db.prepare('SELECT * FROM sessions WHERE id = ?').get(id) as Session;
 }
 
-async function spawnSessionUnlocked(sessionId: string, projectPath: string, task: string, cols = 180, rows = 40, cliType: string = 'claude',initialClientId?:string): Promise<void> {
+async function spawnSessionUnlocked(sessionId: string, projectPath: string, task: string, cliType: string = 'claude',initialClientId?:string): Promise<void> {
   if (isManagedAgentActive(sessionId)) return;
   const creator = getDb().prepare('SELECT created_by_user_id FROM sessions WHERE id = ?').get(sessionId) as { created_by_user_id: string | null } | undefined;
   const adapter=getAgent(cliType);
@@ -171,18 +171,17 @@ async function spawnSessionUnlocked(sessionId: string, projectPath: string, task
   throw Error('此会话需要托管引擎');
 }
 
-export function spawnSession(sessionId: string, projectPath: string, task: string, cols = 180, rows = 40, cliType: string = 'claude',initialClientId?:string): Promise<void> {
+export function spawnSession(sessionId: string, projectPath: string, task: string, cliType: string = 'claude',initialClientId?:string): Promise<void> {
   return runSessionLifecycle(
     sessionId,
-    () => spawnSessionUnlocked(sessionId, projectPath, task, cols, rows, cliType,initialClientId),
+    () => spawnSessionUnlocked(sessionId, projectPath, task, cliType,initialClientId),
     () => undefined,
   );
 }
-export async function killSession(sessionId: string, options?:{preserveLifecycle?:boolean; ifIdle?:()=>boolean}): Promise<boolean> {
+export async function killSession(sessionId: string, options?:{preserveLifecycle?:boolean}): Promise<boolean> {
   const session = getSession(sessionId);
   if (!session) return false;
-  if (options?.ifIdle && (!isManagedAgentActive(sessionId) || sessionLifecyclePromises.has(sessionId) || !options.ifIdle())) return false;
-  if(!options?.ifIdle && nativeConversationId(session) && (sessionStatusMayHaveProcess(session.status) || isManagedAgentActive(sessionId))) {
+  if(nativeConversationId(session) && (sessionStatusMayHaveProcess(session.status) || isManagedAgentActive(sessionId))) {
     const context=sessionAgentContext(session);
     const interrupt=beginSessionAction(context,'interrupt');
     try {

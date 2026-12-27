@@ -332,7 +332,7 @@ async function createScheduledSession(task: ScheduledTaskRow, projectPath: strin
     }
       const clientId=randomUUID();
       rememberInputSource(session.id,clientId,{kind:'scheduled',label:task.name},task.dispatchRunId);
-      await sessionManager.spawnSession(session.id, projectPath, task.prompt, 120, 40, cliType,clientId);
+      await sessionManager.spawnSession(session.id, projectPath, task.prompt, cliType,clientId);
     return session.id;
   } catch (error) {
     if (!(error instanceof AgentSubmissionError && error.submission==='unknown')) failSessionSpawn(session.id);

@@ -846,7 +846,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
     manager.spawnSession.mockImplementation(async(...args)=>{
       expect(getDb().prepare('SELECT agent_environment_id FROM sessions WHERE id=?').get('scheduled-codex')).toEqual({agent_environment_id:'native'});
       const source=getDb().prepare('SELECT client_id,kind,label FROM conversation_input_sources WHERE session_id=?').get('scheduled-codex');
-      expect(source).toEqual({client_id:args[6],kind:'scheduled',label:'Codex'});expect(args[2]).toBe('inspect');
+      expect(source).toEqual({client_id:args[4],kind:'scheduled',label:'Codex'});expect(args[2]).toBe('inspect');
       const state=getDb().prepare('SELECT value FROM user_ui_state WHERE user_id=? AND key=?').get(ownerId,'session-control:scheduled-codex') as {value:string};
       expect(JSON.parse(state.value)).toEqual(preference);
     });
@@ -1087,7 +1087,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
     expect(created.statusCode, created.body).toBe(200);
     const run = await app.inject({ method: 'POST', url: `/api/scheduled-tasks/${created.json().task.id}/run`, headers: { cookie } });
     expect(run.json().run, run.body).toMatchObject({ status: 'success', session_id: id });
-    expect(manager.spawnSession).toHaveBeenCalledExactlyOnceWith(id, expect.any(String), '', 180, 40, 'codex');
+    expect(manager.spawnSession).toHaveBeenCalledExactlyOnceWith(id, expect.any(String), '', 'codex');
     expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ nativeId: native }),
       'Start in place', expect.any(String), undefined, { afterCurrentTurn: true });
     expect(db.prepare('SELECT session_id FROM platform_ai_conversations WHERE id=?').get('manager')).toEqual({ session_id: id });

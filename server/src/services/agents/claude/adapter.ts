@@ -14,11 +14,7 @@ import { conversationMessageId } from "../../conversation-reader.js";
 import { rememberConversationInputMessage } from "../../conversation-input-links.js";
 import { resolveClaudeDir } from "./archive.js";
 import { existsSync } from 'node:fs';
-import {
-  claudeCommand,
-  claudePermissions,
-  claudeInstructions,
-} from "./commands.js";
+import {claudePermissions} from "./commands.js";
 import {
   capabilities,
   requireNative,
@@ -382,14 +378,8 @@ export const claudeAdapter: AgentDefinition = {
       if (!resume && task.trim()) await runtime.submit(task, initialClientId, [], userId);
       return { nativeId, ...userId ? {initialMessageId:conversationMessageId('', 'user', userId)} : {} };
     },
-    ready: async () => {},
   },
-  commands: {
-    configure: claudePermissions,
-    build: claudeCommand,
-    permissions: claudePermissions,
-    withInstructions: claudeInstructions,
-  },
+  commands: {permissions:claudePermissions},
   management: claudeManagement(descriptor),
 };
 

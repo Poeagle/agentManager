@@ -190,7 +190,7 @@ describe('session creation project identity', () => {
       agent_environment_id: 'claude-provider:anthropic',
     });
     expect(sessionManager.spawnSession).toHaveBeenCalledWith(
-      sessionId, projectPath, 'Reply exactly OK.', 120, 40, 'claude',
+      sessionId, projectPath, 'Reply exactly OK.', 'claude',
       undefined,
     );
   });

@@ -14,7 +14,7 @@ import {createRequire} from 'module';
 const require = createRequire(import.meta.url);
 import * as sessionManager from '../services/session-manager.js';
 import {getDb} from '../db/index.js';
-import {stillAuthorizedRead,selectsOnly,getUserTabUsage,isAdmin,userCanUseSessionTool,userCanAccessSession,sessionAccessLevel,readableSessionLevels,sessionAccessChanged,userHasProjectLevel,userCanUseToolForProject,userOwnsProject,userOwnsProjectPath,userProjectIds,hashApiKey,readSessionCookie,type SessionAccessLevel} from '../auth.js';
+import {stillAuthorizedRead,selectsOnly,getUserTabUsage,isAdmin,userCanAccessSession,sessionAccessLevel,readableSessionLevels,sessionAccessChanged,userHasProjectLevel,userCanUseToolForProject,userOwnsProject,userOwnsProjectPath,userProjectIds,hashApiKey,readSessionCookie,type SessionAccessLevel} from '../auth.js';
 import {scanClaudeHistory} from '../services/session-scanner.js';
 import {deleteClaudeSession} from '../services/claude-history.js';
 import {beginSessionAction,flushSessionFactsBeforeDelete,readSessionListUsage} from '../services/session-statistics.js';
@@ -65,15 +65,6 @@ function imageExtension(mime: string, bytes: Buffer): string | null {
   return null;
 }
 
-function normalizeMode(mode: string | null | undefined): 'session' | 'terminal' {
-  if (mode === 'terminal') return mode;
-  return 'session';
-}
-
-function normalizeCliType(cliType: string | null | undefined): string {
-  return getAgent(cliType||'claude').descriptor.id;
-}
-
 function browserCanCloseTab(req: FastifyRequest) {
   return !req.apiKeyGrants && !!getDb().prepare(`SELECT 1 FROM auth_sessions
     WHERE token=? AND user_id=? AND session_kind='browser' AND expires_at>datetime('now')`)
@@ -88,10 +79,6 @@ function canAccessSessionByRow(userId: string, row: {
   created_by_user_id: string | null;
 }): boolean {
   return userCanAccessSession(userId,row.id);
-}
-
-function canAccessSessionById(userId: string, sessionId: string, mode: 'session' | 'terminal', cliType: string): boolean {
-  return userCanUseSessionTool(userId, sessionId, cliType, mode);
 }
 
 function sqliteUtcToIso(value: string | null | undefined): string | null {
@@ -539,7 +526,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
       const acquired=getDb().prepare(`UPDATE sessions SET status='launching' WHERE id=? AND status IN ('completed','cancelled','failed') AND native_session_id IS NULL`).run(id);
       if(!acquired.changes) return reply.code(409).send({error:'共享对话正在启动，请刷新'});
       try {
-        await sessionManager.spawnSession(id,projectPath,prompt,120,40,agentForSession(session).descriptor.id);
+        await sessionManager.spawnSession(id,projectPath,prompt, agentForSession(session).descriptor.id);
       } catch (error) {
         getDb().prepare("UPDATE sessions SET status='failed' WHERE id=? AND status='launching'").run(id);
         throw error;
@@ -1027,7 +1014,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
       : undefined;
     if(storedEnvironmentId)getDb().prepare('UPDATE sessions SET agent_environment_id=? WHERE id=?').run(storedEnvironmentId,session.id);
     {
-      const launch = () => sessionManager.spawnSession(session.id,canonicalProjectPath,initialTask,120,40,cliType,client_id);
+      const launch = () => sessionManager.spawnSession(session.id,canonicalProjectPath,initialTask, cliType,client_id);
       const fail = () => getDb().prepare(`UPDATE sessions SET status='failed',completed_at=datetime('now'),updated_at=datetime('now')
         WHERE id=? AND status IN ('pending','launching')`).run(session.id).changes > 0;
       if (backgroundStart) {

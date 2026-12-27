@@ -427,7 +427,7 @@ export class ProjectNotifications {
         const key = hash(['prompt', latestUser?.task_reference || latestUser?.timestamp || watch.since_ms, display.choices || [], display.promptType]);
         if (!this.seen(watch, key)) {
           const choices: string[] = display.choices || [];
-          this.record(watch, key, 'input', `工作 Agent 正在等待${'交互'}确认，请打开对应 agent 处理。${choices.length ? '\n\n' + choices.join('\n') : ''}`,replyTurnKey(latestUser));
+          this.record(watch, key, 'input', `工作 Agent 正在等待交互确认，请打开对应 agent 处理。${choices.length ? '\n\n' + choices.join('\n') : ''}`,replyTurnKey(latestUser));
         }
       }
       if(nativeId){

@@ -6,7 +6,25 @@ import {createRequire} from 'node:module';
 import {join} from 'node:path';
 
 let nativeServer:any,nativeWss:any;
-test.beforeEach(async()=>{const require=createRequire(import.meta.url),{WebSocketServer}=require('../server/node_modules/ws');nativeServer=createServer();nativeWss=new WebSocketServer({server:nativeServer});nativeWss.on('connection',(socket:any)=>socket.on('message',(bytes:any)=>{const frame=JSON.parse(bytes.toString());if(!frame.method||!frame.id)return;socket.send(JSON.stringify({id:frame.id,result:frame.method==='thread/read'?{thread:{status:{type:'notLoaded'}}}:{}}));}));await new Promise<void>(resolve=>nativeServer.listen(join(process.cwd(),'.test-data/e2e/codex.sock'),resolve));});
+let sentThread:string|undefined;
+test.beforeEach(async()=>{
+  const {WebSocketServer}=createRequire(import.meta.url)('../server/node_modules/ws');
+  nativeServer=createServer();
+  nativeWss=new WebSocketServer({server:nativeServer});
+  nativeWss.on('connection',(socket:any)=>socket.on('message',(bytes:any)=>{
+    const {id,method,params}=JSON.parse(bytes.toString());
+    if(!method||!id)return;
+    let result:unknown={};
+    if(method==='initialize') result={userAgent:'codex/0.166.0'};
+    if(method==='thread/read'||method==='thread/resume') result={thread:{
+      id:params.threadId,status:{type:'idle'},cwd:join(process.cwd(),'.test-data','e2e','conversation-project'),modelProvider:'openai'
+    }};
+    if(method==='thread/turns/list'||method==='thread/queue/list') result={data:[]};
+    if(method==='turn/start'){sentThread=params.threadId;result={turn:{id:'current',status:'inProgress'}};}
+    socket.send(JSON.stringify({id,result}));
+  }));
+  await new Promise<void>(resolve=>nativeServer.listen(join(process.cwd(),'.test-data/e2e/codex.sock'),resolve));
+});
 test.afterEach(async()=>{for(const client of nativeWss.clients)client.terminate();await new Promise<void>(resolve=>nativeWss.close(()=>resolve()));await new Promise<void>(resolve=>nativeServer.close(()=>resolve()));});
 
 test('chat hides tool logs, sends to the same live session without a terminal',async({page},testInfo)=>{
@@ -32,7 +50,7 @@ test('chat hides tool logs, sends to the same live session without a terminal',a
     +assistant('progress-two','已核对项目结构，继续检查配置。')+entry('response_item',{type:'custom_tool_call',call_id:'tool-three',input:'PRIVATE TOOL ARGS'})+counters(1200,200)
     +assistant('final','检查已完成。\n\n- 已整理结果\n- 可以继续提问','final_answer'));
   const require=createRequire(import.meta.url);const Database=require('../server/node_modules/better-sqlite3');const db=new Database(join(root,'agentmanager.db'));
-  try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',id,session.id);}finally{db.close();}
+  try{db.prepare('UPDATE sessions SET native_session_id=?,codex_session_id=? WHERE id=?').run(id,id,session.id);}finally{db.close();}
   await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});
   await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});
   await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{terminalInstances:[{id:session.id,label:'对话试用'}],activeTerminalId:session.id,explorerInstances:[],hiddenSessionIds:[]}}});
@@ -80,13 +98,11 @@ test('chat hides tool logs, sends to the same live session without a terminal',a
   await expect(userCard).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
   await expect(userCard.getByRole('button',{name:'查看消息全文'})).toBeVisible();
   await expect.poll(async()=>{const data=await(await page.request.get('/api/sessions')).json();return data.sessions.find((item:{id:string})=>item.id===session.id)?.status;}).toBe('running');
-  const pid=(await(await page.request.get('/api/sessions')).json()).sessions.find((item:{id:string})=>item.id===session.id).pid;
   await expect(chat.getByRole('status').last()).toContainText('Ready for your next message');
   await chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'}).fill("printf 'chat-input-ok\\n'");
   const sent=page.waitForResponse(response=>response.url().endsWith(`/api/sessions/${session.id}/input`)&&response.request().method()==='POST');
-  // Exercise the legacy busy-engine fallback; idle engines now migrate before sending.
-  appendFileSync(log,entry('event_msg',{type:'task_started',turn_id:'current'}));
-  await chat.getByRole('button',{name:'发送消息',exact:true}).click();expect((await sent).status()).toBe(202);
+  await chat.getByRole('button',{name:'发送消息',exact:true}).click();const response=await sent;expect(response.status(),await response.text()).toBe(202);
+  expect(sentThread).toBe(id);
   appendFileSync(log,entry('event_msg',{type:'user_message',message:"printf 'chat-input-ok\\n'"})+entry('event_msg',{type:'task_complete',last_agent_message:'本轮答复已更新。'}));
   await expect(chat.getByText('本轮答复已更新。',{exact:true})).toBeVisible();
   await page.screenshot({path:testInfo.outputPath('conversation-view.png')});

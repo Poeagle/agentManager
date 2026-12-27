@@ -557,15 +557,6 @@ export interface AgentControls {
   native_id: string;
   checked_at: string;
 }
-export interface AgentCommandOptions {
-  task: string;
-  direct?: boolean;
-  command?: string;
-  resumeId?: string;
-  assignId?: string;
-  bindingPath?: string;
-  streamSocket?: string | null;
-}
 export interface AgentHistoryQuery {
   after?: string;
   before?: string;
@@ -912,17 +903,9 @@ export interface AgentLaunchPort {
     resume?: boolean,
     initialClientId?: string,
   ): Promise<AgentLaunchPlan>;
-  ready(context: AgentContext): Promise<void>;
 }
 export interface AgentCommandPort {
-  configure(
-    command: string,
-    projectPath?: string,
-    streamSocket?: string | null,
-  ): string;
-  build(options: AgentCommandOptions): string;
   permissions(command: string): string;
-  withInstructions(command: string, instructions: string): string;
 }
 export interface AgentIdentityPort {
   read(session: AgentSession): string | null;

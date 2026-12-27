@@ -33,8 +33,8 @@ test('copying an enhanced prompt keeps the preview open and never writes to the 
   expect((await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`, {
     data: {
       value: {
-        terminalLabels: { [session.id]: 'prompt-copy-terminal' },
-        terminalInstances: [{ id: session.id, label: 'Terminal 1', customLabel: 'prompt-copy-terminal' }],
+        terminalLabels: { [session.id]: 'prompt-copy-agent' },
+        terminalInstances: [{ id: session.id, label: 'Agent 1', customLabel: 'prompt-copy-agent' }],
         activeTerminalId: session.id,
         hiddenSessionIds: [],
         explorerInstances: [],
@@ -56,6 +56,7 @@ test('copying an enhanced prompt keeps the preview open and never writes to the 
     });
   });
 
+  await page.context().grantPermissions(['clipboard-read','clipboard-write']);
   await page.goto('/');
   const draft=page.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
   await draft.fill('Original draft');
@@ -63,7 +64,7 @@ test('copying an enhanced prompt keeps the preview open and never writes to the 
   await page.getByRole('button', { name: '优化当前输入' }).click();
   const preview = page.getByRole('dialog', { name: '优化当前输入' });
   await expect(preview).toBeVisible();
-  const enhancedEditor = preview.getByLabel('优化结果');
+  const enhancedEditor = preview.getByRole('textbox',{name:'优化结果'});
   await expect(enhancedEditor).toHaveValue('Enhanced copy-only prompt');
   await expect(preview.getByText('已参考最近 2 轮对话')).toBeVisible();
 
@@ -80,7 +81,7 @@ test('copying an enhanced prompt keeps the preview open and never writes to the 
   await preview.getByRole('button', { name: '复制优化结果' }).click();
   await expect(preview).toBeVisible();
   await expect(preview.getByText('已复制')).toBeVisible();
-  await page.waitForTimeout(300);
+  expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe('Enhanced copy-only prompt');
   expect(writes).toEqual([]);
 
   await preview.getByRole('button', { name: '取消' }).click();

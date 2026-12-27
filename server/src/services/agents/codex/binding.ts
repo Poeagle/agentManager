@@ -1,9 +1,8 @@
 import { performance } from 'node:perf_hooks';
 import { getDb } from '../../../db/index.js';
-import { codexBindingFile, ingestCodexSessionBinding } from './identity.js';
+import { ingestCodexSessionBinding } from './identity.js';
 import { createCodexWorker } from './worker.js';
 
-export { codexBindingFile as codexBindingPath };
 
 /** Pick up exact bindings written by SessionStart just before a crash/reboot. */
 export function ingestAllCodexSessionBindings(): void {
@@ -33,11 +32,4 @@ export async function recoverLegacyCodexBindings(signal: AbortSignal): Promise<v
       else reject(failure ?? new Error(`Codex legacy binding worker exited with code ${code}`));
     });
   });
-}
-
-/** Poll briefly after launch so the mapping reaches SQLite immediately. */
-export function watchCodexSessionBinding(sessionId: string, attempts = 150): void {
-  if (ingestCodexSessionBinding(sessionId) || attempts <= 0) return;
-  const timer = setTimeout(() => watchCodexSessionBinding(sessionId, attempts - 1), 200);
-  timer.unref();
 }

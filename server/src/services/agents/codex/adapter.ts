@@ -19,8 +19,7 @@ import { decodeCodexText } from './text.js';
 import { codexContextSample, parseCodexMessage, codexRecordLimitWithCompaction, codexQuestionCall,codexTurnBoundary,codexHistoryReplacementIndexes } from './history.js';
 import { codexStartupConflict, readCodexRuntime, unchangedCodexExecution } from './runtime.js';
 import { liveCodexState, subscribeCodexRuntimeSignals } from './runtime-signals.js';
-import { shellSingleQuote } from '../shell.js';
-import { codexCommand, codexPermissions, codexInstructions } from './commands.js';
+import {codexPermissions} from './commands.js';
 import { capabilities, requireNative, type AgentAdapter, type AgentContext, type AgentSession, type AgentLaunchPlan } from '../types.js';
 import {codexCollaborationOptions,validateCodexCollaborationLaunch} from './collaboration.js';
 import {codexManagement} from './management.js';
@@ -28,7 +27,6 @@ import {codexSessionFacts} from './session-facts.js';
 import {codexHandoffAccounts,codexSubscriptionHandoffReason,verifyCodexHandoffAccount} from './account-status.js';
 import {codexNativeChildren} from './native-children.js';
 import {AccountConnectionError} from './account-transport.js';
-import {applyManagedCommandDefaults} from '../management-store.js';
 import {getDb} from '../../../db/index.js';
 function managedRecoveryBinding(session: AgentSession, threadId: string): AgentSession | null {
     if (!session.id || session.agent_session_host !== 'managed') return null;
@@ -288,12 +286,8 @@ export const codexAdapter: AgentAdapter = {
         }, invalidatePlatformKnowledge: async context => {
             const nativeId = requireNative(context);
             await inCodexThread(nativeId, async () => (await import('./stream.js')).invalidateCodexPlatformSkills(nativeId));
-        }, ready: async (context) => { if (context.session.id)
-            (await import('../../session-manager.js')).watchCodexSessionBinding(context.session.id); } },
-    commands: { configure: (command, projectPath, streamSocket) => {
-        const configured=applyManagedCommandDefaults('codex',command);
-        return streamSocket && projectPath ? configured.replace(/(?:^|\s)(?:--dangerously-bypass-approvals-and-sandbox|--yolo)(?=\s|$)/g, ' ').trim() + ` --cd ${shellSingleQuote(projectPath)}` : codexPermissions(configured);
-    }, build: codexCommand, permissions: codexPermissions, withInstructions: codexInstructions },
+        } },
+    commands: { permissions: codexPermissions },
     management: codexManagement({ launchCommand: 'codex --dangerously-bypass-approvals-and-sandbox', sessionHost: 'managed', id: 'codex', label: 'Codex', presentation: { icon: 'codex', order: 20, color: '#60a5fa' }, capabilities: capabilities(['history', 'runtime', 'input', 'cancelQueuedInput', 'stream', 'controls', 'serviceTier', 'model', 'effort', 'compact', 'newConversation', 'reload', 'interrupt', 'stopTurn', 'questions', 'usage', 'statistics', 'retry', 'launch', 'resume', 'attachments', 'quota']) }),
 
 };

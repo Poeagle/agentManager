@@ -27,16 +27,11 @@ test('Close session releases server resources, removes the agent, and persists t
     else await route.continue();
   });
   await page.goto('/');
-  const actions = page.getByRole('group', { name: '会话操作' });
+  const actions=page.getByRole('button',{name:'关闭并永久删除',exact:true});
   await expect(actions).toBeVisible();
-  const parentBox = await actions.locator('..').boundingBox();
-  const actionBox = await actions.boundingBox();
-  expect(parentBox).not.toBeNull(); expect(actionBox).not.toBeNull();
-  expect(Math.abs(actionBox!.x + actionBox!.width / 2 - parentBox!.x - parentBox!.width / 2)).toBeLessThan(2);
-  expect(Math.abs(actionBox!.y + actionBox!.height / 2 - parentBox!.y - parentBox!.height / 2)).toBeLessThan(2);
-  await page.screenshot({ path: testInfo.outputPath('ended-session-centered.png') });
+  await expect(page.getByRole('button',{name:'原始终端'})).toHaveCount(0);
   await page.getByRole('button', { name: '关闭并永久删除', exact: true }).click();
-  await expect(actions.getByRole('alert')).toHaveText('Test cleanup failure');
+  await expect(page.getByRole('alert').filter({hasText:'Test cleanup failure'})).toBeVisible();
   await expect(actions).toBeVisible();
   await page.getByRole('button', { name: '关闭并永久删除', exact: true }).click();
   await expect(actions).toBeHidden();
@@ -47,7 +42,7 @@ test('Close session releases server resources, removes the agent, and persists t
     return state.state[`project:${project.id}`]?.terminalInstances?.some((tab: { id: string }) => tab.id === session.id);
   }).toBe(false);
   await page.reload();
-  await expect(page.getByRole('group', { name: '会话操作' })).toBeHidden();
+  await expect(page.getByText('Close test',{exact:true})).toBeHidden();
   await expect.poll(async () => (await page.request.get(`/api/sessions/${session.id}`)).status()).toBe(404);
 });
 

@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import { join } from 'path';
 import { mkdirSync } from 'node:fs';
 
-test('restores project and terminal agents from server state after browser storage is lost', async ({ page }) => {
+test('restores the project and its agents from server state after browser storage is lost', async ({ page }) => {
   const status = await (await page.request.get('/api/auth/status')).json();
   const auth = await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
     data: { username: 'e2e-admin', display_name: 'E2E Admin', password: 'test-password' },
@@ -67,7 +67,7 @@ test('restores project and terminal agents from server state after browser stora
 });
 
 
-test('reopening a project restores a agent name saved while that project was closed', async ({ page }) => {
+test('reopening a project restores an agent name saved while that project was closed', async ({ page }) => {
   const status = await (await page.request.get('/api/auth/status')).json();
   expect((await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
     data: { username: 'e2e-admin', password: 'test-password' },
