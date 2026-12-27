@@ -155,7 +155,7 @@ function AccountRanking({account,name,userId,onClose}:{account:AccountReport;nam
     const timer=setTimeout(()=>void refetch(),Math.max(0,deadline-estimatedServerNow()));
     return ()=>clearTimeout(timer);
   },[deadline,refetch]);
-  const actions=subscription && <div className="ranking-period" role="group" aria-label="统计范围">
+  const actions=subscription && <div className="ranking-period" data-period={cycle?'cycle':'today'} role="group" aria-label="统计范围">
     <button type="button" aria-pressed={cycle} onClick={()=>setCycle(true)}>本轮</button>
     <button type="button" aria-pressed={!cycle} onClick={()=>setCycle(false)}>今日</button>
   </div>;
@@ -270,9 +270,9 @@ function Ranking({title,byQuota,report,query,onClose,name,cycle,actions,onPeriod
   else if(cycle && (!report?.cycle || Date.parse(report.cycle.reset_at)<=estimatedServerNow()))
     body=<p role="status">本轮重置时间或用量尚未确认，可切换到今日。{retry}</p>;
   else body=<>
-    {subscription && report && <AccountSummary key={cycle?'cycle':'today'} name={name!} report={report} quota={quota} partial={!!partial}/>}
+    {subscription && report && <AccountSummary name={name!} report={report} quota={quota} partial={!!partial}/>}
     {!rows?.length ? <p role="status">{rows && !partial?(cycle?'本轮暂无项目用量':'今天暂无项目用量'):'项目用量暂不可用'}</p> :
-    <TableFrame key={cycle?'cycle':'today'} label={title} fitWidth pagination={false} tableClassName="phone-ranking-table"
+    <TableFrame label={title} fitWidth pagination={false} tableClassName="phone-ranking-table"
       header={<><th>排名</th><th>项目</th>
         {subscription && <><th className="ranking-detail">请求次数</th><th className="ranking-detail">输入</th>
           <th className="ranking-detail" title="已包含在输入中">缓存输入</th><th className="ranking-detail">输出</th></>}
@@ -294,7 +294,9 @@ function Ranking({title,byQuota,report,query,onClose,name,cycle,actions,onPeriod
   </>;
   const heading=subscription && rows?.length && !query.isError?title+'（'+rows.length+'）':title;
   return <Dialog dismissOnTap title={heading} actions={actions} onClose={onClose} size={subscription?'lg':'md'}
-    touchHandlers={touchHandlers} className={subscription?'phone-ranking account-ranking':'phone-ranking'} maxHeight="80dvh">{body}</Dialog>;
+    touchHandlers={touchHandlers} className={subscription?'phone-ranking account-ranking':'phone-ranking'} maxHeight="80dvh">
+    {subscription ? <div key={cycle?'cycle':'today'} className="ranking-report" data-period={cycle?'cycle':'today'}>{body}</div> : body}
+  </Dialog>;
 }
 
 export function PhoneContextUsage({usage}:{usage:ConversationControlsData['usage']}) {

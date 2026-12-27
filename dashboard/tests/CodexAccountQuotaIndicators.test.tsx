@@ -431,6 +431,15 @@ it('shows the scan cutoff on today, hides matching quota totals and ignores vert
   start();end(270);
   expect(await screen.findByRole('rowheader',{name:'项目'})).toBeVisible();
   expect(within(dialog).getByRole('button',{name:'本轮'})).toHaveAttribute('aria-pressed','true');
+  // Both reports are cached now. Switch without a loading state between them.
+  for(const period of ['今日','本轮','今日','本轮','今日']){
+    fireEvent.click(within(dialog).getByRole('button',{name:period}));
+    expect(within(dialog).getAllByRole('button',{name:'统计说明'})).toHaveLength(1);
+    expect(within(dialog).getByRole('button',{name:'统计说明'})).toHaveAttribute('aria-expanded','false');
+    expect(within(dialog).getAllByRole('table')).toHaveLength(1);
+    expect(within(dialog).getByRole('rowheader')).toHaveTextContent(period==='今日'?'今日项目':'项目');
+    expect(within(dialog).queryAllByText(/今日耗用/)).toHaveLength(period==='今日'?1:0);
+  }
   vi.mocked(fetchJSON).mockReset();
 });
 
