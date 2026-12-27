@@ -126,7 +126,7 @@ function bindSwipeBack({ workspace, root, header, home, onBack, settings = false
   settings?: boolean;
 }) {
   const viewport = window.visualViewport;
-  let drag: { x: number; y: number; started: number; direction: number; travel: number } | null = null;
+  let drag: { x: number; y: number; started: number; intent: 'back' | 'quote' | null; travel: number } | null = null;
   let settling: Animation[] = [];
   let returning = false;
   let quote: { message: HTMLElement; action: HTMLButtonElement } | null = null;
@@ -145,6 +145,7 @@ function bindSwipeBack({ workspace, root, header, home, onBack, settings = false
       quote = null;
       root.removeAttribute('data-quoting');
       root.style.removeProperty('--quote-y');
+      root.style.removeProperty('--quote-progress');
     }
     for (const animation of settling) animation.cancel();
     settling = [];
@@ -155,18 +156,16 @@ function bindSwipeBack({ workspace, root, header, home, onBack, settings = false
     home?.style.removeProperty('opacity');
   };
   const translate = (distance: number) => 'translate3d(' + distance + 'px,0,0)';
-  // A left swipe exposes the leading edge of the list too, so names are
-  // readable before release rather than just the trailing timestamps.
-  const listOffset = (direction: number, remaining: number) =>
-    direction < 0 ? remaining * 0.92 : -remaining * 0.15;
+  const listOffset = (remaining: number) => -remaining * 0.15;
+  const quoteThreshold = 58;
   // Only move the existing layers. The list keeps its filter and scroll position,
   // and the conversation remains active until the user commits the gesture.
   const settle = (commit: boolean) => {
-    if (!drag?.direction || !home || !header) return clear();
-    const { direction, travel } = drag;
+    if (!drag?.intent || !home || !header) return clear();
+    const { travel } = drag;
     if (quote) {
       const { message, action } = quote;
-      const ready = commit && travel >= 58 && action.isConnected;
+      const ready = commit && travel >= quoteThreshold && action.isConnected;
       if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches)
         message.animate([{ transform: message.style.transform }, { transform: 'none' }], {
           duration: 150,
@@ -190,8 +189,8 @@ function bindSwipeBack({ workspace, root, header, home, onBack, settings = false
       easing: 'cubic-bezier(.2,.72,.25,1)',
       fill: 'forwards',
     };
-    const front = { transform: translate(direction * to) };
-    const back = { transform: translate(listOffset(direction, width - to)), opacity: commit ? 1 : 0.68 };
+    const front = { transform: translate(to) };
+    const back = { transform: translate(listOffset(width - to)), opacity: commit ? 1 : 0.68 };
     const animations = [
       header.animate([front], options),
       root.animate([front], options),
@@ -229,7 +228,7 @@ function bindSwipeBack({ workspace, root, header, home, onBack, settings = false
     )
       return;
     const { clientX: x, clientY: y } = event.touches[0];
-    drag = { x, y, started: event.timeStamp, direction: 0, travel: 0 };
+    drag = { x, y, started: event.timeStamp, intent: null, travel: 0 };
     // Touch events stay on the initial node even when the live transcript
     // replaces it. A detached node no longer bubbles events to the workspace.
     origin = target;
@@ -242,47 +241,53 @@ function bindSwipeBack({ workspace, root, header, home, onBack, settings = false
     if (event.touches.length !== 1 || !event.cancelable) return cancel();
     const dx = event.touches[0].clientX - drag.x,
       dy = event.touches[0].clientY - drag.y;
-    if (!drag.direction) {
+    if (!drag.intent) {
       if (Math.max(Math.abs(dx), Math.abs(dy)) < 7) return;
       if (Math.abs(dy) > Math.abs(dx) * 1.2) return cancel();
       if (Math.abs(dx) < Math.abs(dy) * 1.2) return;
-      if (settings && dx < 0) return cancel();
-      drag.direction = Math.sign(dx);
-      const target = event.target;
-      const message =
-        dx < 0 && target instanceof Element && !target.closest('a,button:not(.session-chat-final-copy),img,pre,table')
-          ? target.closest<HTMLElement>('.session-chat-message')
-          : null;
-      const action = message?.querySelector<HTMLButtonElement>('.session-chat-quote-action');
-      if (message && action && !action.disabled) {
+      if (dx < 0) {
+        // This horizontal drag is outside native scrollers. Consume it even if
+        // there is no quote action, so it cannot become a tap or a back gesture.
+        event.preventDefault();
+        const target = event.target;
+        if (settings || !(target instanceof Element) ||
+          target.closest('a,button:not(.session-chat-final-copy),img,pre,table')) return clear();
+        const message = target.closest<HTMLElement>('.session-chat-message');
+        const action = message?.querySelector<HTMLButtonElement>('.session-chat-quote-action');
+        if (!message || !action || action.disabled) return clear();
+        drag.intent = 'quote';
         quote = { message, action };
         root.style.setProperty('--quote-y', drag.y - root.getBoundingClientRect().top + 'px');
-      } else workspace.setAttribute('data-swipe', '');
+      } else {
+        drag.intent = 'back';
+        workspace.setAttribute('data-swipe', '');
+      }
     }
     event.preventDefault();
     const width = root.clientWidth;
-    drag.travel = Math.min(width, Math.max(0, dx * drag.direction));
+    drag.travel = Math.min(width, Math.max(0, quote ? -dx : dx));
     if (quote) {
       quote.message.style.transform = translate(
         -Math.min(drag.travel, 68 + Math.max(0, drag.travel - 68) * 0.09),
       );
-      root.dataset.quoting = drag.travel >= 58 ? 'ready' : 'drag';
+      root.style.setProperty('--quote-progress', String(Math.min(1, drag.travel / quoteThreshold)));
+      root.dataset.quoting = drag.travel >= quoteThreshold ? 'ready' : 'drag';
       return;
     }
-    const shift = translate(drag.travel * drag.direction);
+    const shift = translate(drag.travel);
     root.style.transform = shift;
     header!.style.transform = shift;
-    home!.style.transform = translate(listOffset(drag.direction, width - drag.travel));
+    home!.style.transform = translate(listOffset(width - drag.travel));
     home!.style.opacity = String(0.68 + (0.32 * drag.travel) / width);
   };
   const end = (event: Event) => {
-    if (!drag?.direction) return clear();
+    if (!drag?.intent) return clear();
     // The last move can be coalesced while the transcript is rendering.
     const touch = (event as TouchEvent).changedTouches[0];
-    if (touch) drag.travel = Math.max(0, (touch.clientX - drag.x) * drag.direction);
+    if (touch) drag.travel = Math.max(0, quote ? drag.x - touch.clientX : touch.clientX - drag.x);
     if (quote) return settle(true);
     const bounds = workspace.getBoundingClientRect();
-    const room = drag.direction > 0 ? bounds.right - drag.x : drag.x - bounds.left;
+    const room = bounds.right - drag.x;
     const threshold = Math.min(48, Math.max(12, room * 0.4));
     const duration = event.timeStamp - drag.started;
     const flick = duration > 0 && drag.travel >= 30 && drag.travel / duration >= 0.4;

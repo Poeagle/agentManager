@@ -36,10 +36,12 @@ test('renders each native delta before the item completes and keeps one progress
     return route.fulfill({json:{report:{rows:[{usage:{requests:58,complete:true,tokens:{total_tokens:3850000},
       costs:[{amount:162.5,unit:'credits',complete:true}]}}],next_offset:null}}});
   });
-  await page.route('**/api/codex/environments',route=>route.fulfill({json:{environments:[
+  const accounts=[
     {id:'account:other',name:'无关账号',enabled:true,auth_mode:'account',kind:'account'},
     {id:'native',name:'研发账号',enabled:true,auth_mode:'account',kind:'account'},
-  ]}}));
+  ];
+  await page.route('**/api/codex/environments',route=>route.fulfill({json:{environments:accounts}}));
+  await page.route(`**/api/sessions/${session.id}/environments`,route=>route.fulfill({json:{current:'native',environments:accounts}}));
   await page.route('**/api/codex/environments/*/quota',route=>route.fulfill({json:{quota:{
     remainingPercent:route.request().url().includes('native')?73:45, checkedAt:new Date().toISOString(),
   }}}));
@@ -89,8 +91,16 @@ test('renders each native delta before the item completes and keeps one progress
   const x=rect.x+rect.width-4;
   await finger.start([x,y]);
   await finger.move([x-35,y]);
+  const indicator=page.locator('.phone-quote-indicator');
+  await expect(indicator.locator('svg')).toBeVisible();
+  await expect(page.locator('.workspace-app-layout')).toHaveAttribute('data-quoting','drag');
+  await page.screenshot({path:info.outputPath('quote-drag.png')});
   await finger.move([x-86,y]);
+  await expect(page.locator('.workspace-app-layout')).toHaveAttribute('data-quoting','ready');
+  await expect(page.locator('.workspace-root')).not.toHaveAttribute('data-swipe','');
+  await page.screenshot({path:info.outputPath('quote-ready.png')});
   await finger.end();
+  await expect(indicator).toBeHidden();
   await finger.detach();
   const quote=chat.getByRole('group',{name:'待发送引用'});
   await expect(quote).toContainText('等待开始。',{timeout:1800});
@@ -153,8 +163,10 @@ test('renders each native delta before the item completes and keeps one progress
   await expect(bar).not.toContainText('73%');
   const remaining=chat.getByRole('button',{name:/当前会话剩余额度或余额 73%/});
   await expect(remaining).toBeInViewport({ratio:1});
-  const accountName = remaining.getByText('研发账号', { exact: true });
+  const accountName = chat.locator('.phone-account-choice > span');
+  await expect(accountName).toHaveText('研发账号');
   await expect(accountName).toBeVisible();
+  await expect(remaining.getByText('研发账号',{exact:true})).toBeHidden();
   await expect(bar).not.toContainText('研发账号');
   await expect(remaining).not.toContainText('无关账号');
   await expect(remaining).toHaveCSS('font-weight', '400');
@@ -269,8 +281,15 @@ test('renders each native delta before the item completes and keeps one progress
   const textBox = (await first.boundingBox())!;
   const lineY = textBox.y + textBox.height / 2;
   try {
+    await liveSwipe.start([textBox.x + 95, lineY]);
+    await liveSwipe.move([textBox.x + 8, lineY]);
+    await expect(page.locator('.workspace-root')).not.toHaveAttribute('data-swipe','');
+    await expect(indicator).toBeHidden();
+    await liveSwipe.end();
+    await expect(first).toBeVisible();
     await liveSwipe.start([textBox.x + 8, lineY]);
     await liveSwipe.move([textBox.x + 60, lineY + 2]);
+    await expect(page.locator('.workspace-root')).toHaveAttribute('data-swipe','',{timeout:1000});
     emit('item/agentMessage/delta',{threadId,turnId,itemId,delta:'第二段继续到达。'});await expect(chat.getByText('第一段已经到达。第二段继续到达。',{exact:true})).toBeVisible({timeout:1000});await expect(chat.getByRole('region',{name:'codex 进展'}).locator('article')).toHaveCount(1);
     await liveSwipe.move([textBox.x + 112, lineY + 3]);
     await expect.poll(async () => (await page.locator('.workspace-header').boundingBox())!.x).toBeCloseTo(104, 0);
