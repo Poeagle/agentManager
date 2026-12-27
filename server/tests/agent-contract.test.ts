@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.6.0');
+    expect(contract.version).toBe('7.6.1');
     const create = contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST');
     expect(create?.request?.environment_id?.description).toContain('launch_providers');
     expect(contract.endpoints.find(e=>e.path==='/api/projects'&&e.method==='GET')?.response?.agents).toContain('launch_providers');
@@ -35,6 +35,7 @@ describe('Agent API contract', () => {
     expect(contract.endpoints.find(e=>e.path==='/api/codex/environments/:id/insights')?.request?.dimension?.type).toBe('project | user | model');
     expect(quota).toContain('unattributed');
     expect(quota).toContain('directory_requests');
+    expect(quota).toContain('/home/xlli/<project> belongs to xlli');
     expect(quota).toContain('directory_count');
     expect(quota).toContain('view=cycle');
     expect(quota).toContain('quota_basis=period');

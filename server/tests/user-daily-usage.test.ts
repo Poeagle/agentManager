@@ -921,7 +921,8 @@ it('groups directory users without a platform account, but keeps verified sender
  const db=getDb(),checked_at='2026-12-22T13:00:00Z';
  const day={date:checked_at.slice(0,10),checked_at,timezone:'UTC',observed:9,partial:false};
  const paths=['/data/alice/shared','/data/alice/docs/english','/home/bob','/home/xlli/bob/app',
-   '/home/xlli','/tmp/other','/data/alice/shared','/data/bob/shared','/home/daily-other/work'];
+   '/home/xlli','/tmp/other','/data/alice/shared','/data/bob/shared','/home/daily-other/work',
+   '/home/xlli/ai_backtest','/home/xlli/ymchen/app','/home/xlli/ymchen','/home/xlli/another_project/'];
  for(const [i,cwd] of paths.entries()){
    const id='event-'+i;
    if(i===6)tab(id,id,other);
@@ -932,7 +933,11 @@ it('groups directory users without a platform account, but keeps verified sender
  }
  refreshDailyStatistics(db);
  const users=accountCycle({account:'native',dimension:'user',day}).rows;
- expect(users.map(r=>r.name).sort()).toEqual(['alice','bob','daily-other','xlli','未归属']);
+ expect(users.map(r=>r.name).sort()).toEqual(['alice','bob','daily-other','xlli','ymchen','未归属']);
+ expect(users.find(r=>r.name==='xlli')).toMatchObject({requests:3,directory_requests:3,
+   children:expect.arrayContaining([expect.objectContaining({name:'ai_backtest',requests:1})])});
+ expect(users.find(r=>r.name==='ymchen')).toMatchObject({requests:2,directory_requests:2,
+   children:expect.arrayContaining([expect.objectContaining({name:'ymchen',requests:1}),expect.objectContaining({name:'app',requests:1})])});
  expect(users.find(r=>r.name==='alice')).toMatchObject({requests:2,directory_requests:2});
  expect(users.find(r=>r.name==='bob')).toMatchObject({requests:3,directory_requests:3});
  expect(users.find(r=>r.name==='未归属')).toMatchObject({requests:1,unattributed:true});
@@ -941,7 +946,7 @@ it('groups directory users without a platform account, but keeps verified sender
  expect(shared.cwd).toBeUndefined();
  expect(shared.children!.map(r=>r.name).sort()).toEqual(['alice','bob','daily-other']);
  expect(users.find(r=>r.name==='daily-other')).toMatchObject({requests:2,directory_requests:1});
- expect(users.reduce((n,r)=>n+r.requests,0)).toBe(9);
+ expect(users.reduce((n,r)=>n+r.requests,0)).toBe(paths.length);
  expect(users.reduce((n,r)=>n+r.actual_quota!,0)).toBeCloseTo(9);
 });
 
