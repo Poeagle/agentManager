@@ -85,8 +85,9 @@ export function ScheduledTasksPanel({
   const targetName = (task: ScheduledTask) => task.target_type === 'existing'
     ? tabNames.get(task.target_session_id ?? '') ?? '现有 agent'
     : task.new_mode === 'terminal' ? '旧终端任务（不再支持）' : '新建 agent';
-  const visible = tasks.filter(task => [task.name, scopeLabel(task), tabNames.get(task.target_session_id ?? ''), task.program?.script,
-    ...(task.program?.steps??[]).flatMap(s=>[s.name,s.runtime==='ai'?'':s.script]),scheduleDescription(task), scheduledTaskStatus(task)].some(value => value?.toLowerCase().includes(search.trim().toLowerCase())));
+  const term = search.trim().toLowerCase();
+  const visible = !term ? tasks : tasks.filter(task => [task.name, scopeLabel(task), tabNames.get(task.target_session_id ?? ''), task.program?.script,
+    ...(task.program?.steps??[]).flatMap(s=>[s.name,s.runtime==='ai'?'':s.script]),scheduleDescription(task), scheduledTaskStatus(task)].some(value => value?.toLowerCase().includes(term)));
   const taskTable = useTableModel(visible, [
     ...(projects ? [{ key: 'project', title: '所属项目', filterMode: 'enum' as const, value: scopeLabel }] : []),
     { key: 'name', title: '任务名称', value: (task) => task.name },

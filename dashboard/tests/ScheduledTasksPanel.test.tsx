@@ -257,6 +257,29 @@ describe('ScheduledTasksPanel', () => {
     } finally {vi.unstubAllGlobals();client.clear();}
   });
 
+  it('locks the draft during submission and keeps it available on failure', async () => {
+    let reject!: (error: Error) => void;
+    vi.mocked(api.scheduledTasks.create).mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+    const user = userEvent.setup();
+    renderPanel();
+    await screen.findByText('每日代码巡检');
+    await user.click(screen.getByRole('button', {name:'新建任务'}));
+    const name = editor().getByPlaceholderText('例如：每日代码巡检');
+    await user.type(name, '并发保护');
+    await setText(user, '保留草稿');
+    const submit = screen.getByRole('button', {name:'创建任务'});
+    await user.click(submit);
+    await waitFor(() => expect(submit).toBeDisabled());
+    expect(name).toBeDisabled();
+    await user.click(submit);
+    await user.keyboard('{Escape}');
+    expect(api.scheduledTasks.create).toHaveBeenCalledTimes(1);
+    reject(new Error('保存暂时失败'));
+    expect(await screen.findByText('保存暂时失败')).toBeVisible();
+    expect(name).toHaveValue('并发保护');
+    expect(name).toBeEnabled();
+  });
+
   it('creates a new server-side session schedule with the entered prompt', async () => {
     const user = userEvent.setup();
     renderPanel();

@@ -203,6 +203,37 @@ describe('shared resource stream cache', () => {
     expect(client.getQueryState(second)?.isInvalidated).toBe(true);
   });
 
+  it('drops inactive workspace reads across access changes and ignores late responses',async()=>{
+    const first=['skills','one','u'],peer=['skills','two','u'];
+    const memory=['shared-knowledge','one','project','items','memory','','u'];
+    const usage=['daily-user-usage','u','Asia/Shanghai',1,'breakdown','engine'];
+    const library=['skill-library','u'];
+    for(const key of [first,peer,usage,library])client.setQueryData(key,'before');
+    let release!:()=>void;
+    const reading=client.prefetchQuery({queryKey:memory,queryFn:()=>new Promise<string>(resolve=>{release=()=>resolve('old');})});
+    socket.onmessage?.({data:JSON.stringify({type:'project.access.changed',project_id:'one'})});
+    release();
+    await reading;
+    expect(client.getQueryData(memory)).toBeUndefined();
+    expect(client.getQueryData(first)).toBeUndefined();
+    expect(client.getQueryData(peer)).toBe('before');
+    socket.onmessage?.({data:JSON.stringify({type:'rbac.changed'})});
+    for(const key of [peer,library,usage])expect(client.getQueryData(key)).toBeUndefined();
+  });
+
+  it('discards closed reports and stale knowledge when their sources publish changes',async()=>{
+    const usage=['daily-user-usage','u','Asia/Shanghai',1,'breakdown','engine'];
+    const other=['daily-user-usage','v','Asia/Shanghai',1,'breakdown','engine'];
+    const memory=['shared-knowledge','one','project','items','memory','','u'];
+    for(const key of [usage,other,memory])client.setQueryData(key,'old');
+    socket.onmessage?.({data:JSON.stringify({type:'knowledge.published',data:JSON.stringify({scope:'project',project_id:'one',kind:'memory'})})});
+    socket.onmessage?.({data:JSON.stringify({type:'user.daily-usage',data:JSON.stringify({user_id:'u'})})});
+    await vi.advanceTimersByTimeAsync(1600);
+    expect(client.getQueryData(usage)).toBeUndefined();
+    expect(client.getQueryData(other)).toBe('old');
+    expect(client.getQueryData(memory)).toBeUndefined();
+  });
+
   it('loads saved knowledge when a change arrives before the agent’s first list response', async () => {
     const key = ['tab-knowledge-changes', 'tab-a', 'native-a'];
     const sibling = ['tab-knowledge-changes', 'tab-b', 'native-b'];

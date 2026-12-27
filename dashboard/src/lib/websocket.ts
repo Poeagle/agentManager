@@ -16,9 +16,20 @@ const codexQueryGroups = {
 type CodexQueryGroup = keyof typeof codexQueryGroups;
 const codexRefreshTimers: Partial<Record<CodexQueryGroup, ReturnType<typeof setTimeout>>> = {};
 
+// An invalidated but unobserved result would otherwise render on the next
+// open before its replacement arrives. Removing it also cancels late reads.
+function discardPrepared(client:QueryClient, queryKey:readonly unknown[]){
+  client.removeQueries({queryKey,predicate:q=>q.getObserversCount()===0});
+}
+
 function refreshDailyUsage(userId?: string) {
+  const queryKey=userId ? [...DAILY_USAGE_QUERY_KEY, userId] : DAILY_USAGE_QUERY_KEY;
+  if(queryClientRef){
+    discardPrepared(queryClientRef,queryKey);
+    if(userId)void queryClientRef.cancelQueries({queryKey});
+  }
   void queryClientRef?.invalidateQueries({
-    queryKey: userId ? [...DAILY_USAGE_QUERY_KEY, userId] : DAILY_USAGE_QUERY_KEY,
+    queryKey,
     refetchType: focusManager.isFocused() ? 'active' : 'none',
   });
 }
@@ -28,6 +39,7 @@ function refreshCodexQueries(group: CodexQueryGroup) {
   delete codexRefreshTimers[group];
   for (const queryKey of codexQueryGroups[group]) {
     // An initial read may have started before the new snapshot was published.
+    if(queryKey===DAILY_USAGE_QUERY_KEY&&queryClientRef)discardPrepared(queryClientRef,queryKey);
     void queryClientRef?.cancelQueries({ queryKey });
     void queryClientRef?.invalidateQueries({ queryKey });
   }
@@ -308,7 +320,10 @@ export function connectStream() {
     void queryClientRef?.invalidateQueries({ queryKey: ['session-feedback'] });
     void queryClientRef?.invalidateQueries({ queryKey: ['session-feedback-detail'] });
     void queryClientRef?.invalidateQueries({ queryKey: ['tab-knowledge-change'] });
-    void queryClientRef?.invalidateQueries({ queryKey: ['shared-knowledge'] });
+    if(queryClientRef)for(const key of ['shared-knowledge','skill-library','skills']){
+      discardPrepared(queryClientRef,[key]);
+      void queryClientRef.invalidateQueries({queryKey:[key]});
+    }
     void queryClientRef?.invalidateQueries({ queryKey: ['conversation-controls'] });
     void queryClientRef?.invalidateQueries({ queryKey: ['tab-usage'] });
     refreshCodexQueries('account');
@@ -386,8 +401,14 @@ export function connectStream() {
         const data = JSON.parse(event.data || '{}');
         const projectId = data.scope === 'project' || data.scope === 'private-project' ? data.project_id : undefined;
         scheduleKnowledgeCardsRefresh({ projectId });
-        void queryClientRef?.invalidateQueries({ queryKey: projectId ? ['shared-knowledge', projectId] : ['shared-knowledge'] });
+        const queryKey = projectId ? ['shared-knowledge', projectId] : ['shared-knowledge'];
+        if (queryClientRef) {
+          discardPrepared(queryClientRef,queryKey);
+          void queryClientRef.cancelQueries({queryKey});
+          void queryClientRef.invalidateQueries({queryKey});
+        }
         if (data.kind !== 'memory') {
+          if(queryClientRef)discardPrepared(queryClientRef,['skill-library']);
           void queryClientRef?.invalidateQueries({ queryKey: ['skill-library'] });
           void queryClientRef?.invalidateQueries({ queryKey: ['skill-package'], predicate: query =>
             typeof query.queryKey[2] === 'string' && new URLSearchParams(query.queryKey[2].split('?')[1]).has('owner_id') });
@@ -501,6 +522,8 @@ export function connectStream() {
       }
 
       if (event.type === 'rbac.changed') {
+        for (const key of ['skills','skill-library','skill-package','shared-knowledge','daily-user-usage'])
+          void queryClientRef?.resetQueries({queryKey:[key]});
         void queryClientRef?.invalidateQueries({queryKey:['notifications']});
         for (const key of ['rbac-me', 'rbac-roles', 'rbac-assignable-roles', 'user-features', 'user-engine-access', 'auth-status', 'users', 'projects', 'project-access', 'session-access']) {
           void queryClientRef?.invalidateQueries({ queryKey: [key] });
@@ -511,6 +534,10 @@ export function connectStream() {
       if(event.type==='project.access.changed'){
         const client=queryClientRef;
         if(client){
+          if(event.project_id){
+            for(const key of ['skills','shared-knowledge'])
+              void client.resetQueries({queryKey:[key,event.project_id]});
+          }
           void client.invalidateQueries({queryKey:['projects']});
           void client.invalidateQueries({queryKey:['project-access',event.project_id]});
           refreshSessionLists(client,true,event.project_id);

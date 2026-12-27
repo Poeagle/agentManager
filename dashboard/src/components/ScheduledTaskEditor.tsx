@@ -1,4 +1,3 @@
-import {displayTimeZone} from '../lib/display-clock';
 import {localScheduleTime, scheduleInstant} from '../../../server/src/shared/schedule';
 import {outcomeText,scheduleDescription} from '../lib/scheduled-tasks';
 import { ScheduleTiming, scheduleValue, timingError, timingFromTask, type Timing } from './ScheduleTiming';
@@ -8,12 +7,12 @@ import {ProgramHistory} from './ProgramResults';
 import type {ScheduledProgram} from '../lib/api';
 import {StatusToggle} from './StatusToggle';
 import { flushSync } from 'react-dom';
-import { useEffect, useId, useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { type UseMutationOptions, type UseMutationResult, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Gauge, Loader2, Plus, XCircle } from 'lucide-react';
 import { agentSupports, builtinAgentDescriptors } from '../lib/agents';
 import { api, type Project, type ScheduledNewMode, type ScheduledTask, type ScheduledTaskInput, type ScheduledTaskRun, type ScheduledConditionGroup, type Session } from '../lib/api';
-import { formatScheduledDate } from '../lib/scheduled-tasks';
+import { formatScheduledDate, scheduleTimeFormatter } from '../lib/scheduled-tasks';
 import { ScheduleDialog } from './ScheduleDialog';
 import { ScheduleText } from './ScheduleText';
 import { ScheduleConditionsEditor } from './ScheduleConditionsEditor';
@@ -147,10 +146,7 @@ function editorFromTask(task: ScheduledTask): EditorState {
 
 function formatEpochSeconds(value: number | null): string {
   if (!value) return '未知';
-  return new Intl.DateTimeFormat('zh-CN', {
-    timeZone: displayTimeZone,
-    month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
-  }).format(new Date(value * 1000));
+  return scheduleTimeFormatter.format(new Date(value * 1000));
 }
 
 function sessionDateLabel(value: string | null | undefined): string {
@@ -158,14 +154,7 @@ function sessionDateLabel(value: string | null | undefined): string {
   const normalized = /Z$|[+-]\d\d:\d\d$/.test(value) ? value : `${value.replace(' ', 'T')}Z`;
   const date = new Date(normalized);
   if (Number.isNaN(date.getTime())) return '未知时间';
-  return new Intl.DateTimeFormat('zh-CN', {
-    timeZone: displayTimeZone,
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(date);
+  return scheduleTimeFormatter.format(date);
 }
 
 function sessionLabel(session: Session, tabName?: string): string {
@@ -181,6 +170,19 @@ const fieldClass = 'w-full min-w-0 rounded-md border px-2.5 py-1.5 text-[13px] o
 const fieldStyle = { background: 'var(--bg-primary)', borderColor: 'var(--border)', color: 'var(--text-primary)' };
 
 type TargetTab = { id: string; label: string; canSend: boolean };
+
+type SaveResult = Awaited<ReturnType<typeof api.scheduledTasks.create>> | undefined;
+type SaveOptions = UseMutationOptions<SaveResult, Error, boolean>;
+
+// Keep pending/error updates local to the dialog. The unchanged editor fields
+// retain their React element identity while the request is in flight.
+function ScheduleSubmission({ options, children }: {
+  options: SaveOptions;
+  children: (save: UseMutationResult<SaveResult, Error, boolean>) => ReactNode;
+}) {
+  const save = useMutation(options);
+  return children(save);
+}
 
 export function ScheduledTaskEditor({
   task: selectedTask, copyFrom, showRuns, scopedProjectId, projects, sessions = [], channelSessions = [],
@@ -269,12 +271,15 @@ export function ScheduledTaskEditor({
     staleTime: 30_000,
     retry: false,
   });
-  const availableTargets = channelTarget
-    ? channelSessions.filter(session => session.canSend || session.id === editor.targetSessionId)
-    : [...tabNames].flatMap(([id, label]) => {
-      const target = sessions.find(session => session.id === id && session.project_id === projectId);
-      return target && (!program||target.mode!=='terminal') ? [{ id, label: sessionLabel(target, label), canSend: true }] : [];
+  const hasProgram = !!program;
+  const availableTargets = useMemo(() => {
+    if (channelTarget) return channelSessions.filter(session => session.canSend || session.id === editor.targetSessionId);
+    const byId = new Map(sessions.filter(session => session.project_id === projectId).map(session => [session.id, session]));
+    return [...tabNames].flatMap(([id, label]) => {
+      const target = byId.get(id);
+      return target && (!hasProgram || target.mode !== 'terminal') ? [{ id, label: sessionLabel(target, label), canSend: true }] : [];
     });
+  }, [channelTarget, channelSessions, editor.targetSessionId, sessions, projectId, tabNames, hasProgram]);
   const defaultTargetId = availableTargets.find(session => session.canSend)?.id;
   useEffect(() => {
     if (!editor.id && editor.targetType === 'existing' && !editor.targetSessionId && defaultTargetId) {
@@ -304,7 +309,7 @@ export function ScheduledTaskEditor({
   }
   const [checked,setChecked] = useState('');
   useEffect(()=>setChecked(''),[editor,program,projectId,notice]);
-  const saveMutation = useMutation({
+  const saveOptions: SaveOptions = {
     mutationKey: ['scheduled-task-save'],
     onSettled: (_data, _error, check) => { if (!check) refresh(); },
     mutationFn: async (check: boolean) => {
@@ -430,7 +435,7 @@ export function ScheduledTaskEditor({
       });
       onClose();
     },
-  });
+  };
 
   const addStopCondition = () => {
     const used = new Set(editor.stopConditions.map((condition) => condition.type));
@@ -469,47 +474,7 @@ export function ScheduledTaskEditor({
     </select>
   </label>;
 
-  return <ScheduleDialog
-        className="schedule-dialog"
-        title={editor.id ? '编辑定时任务' : '新建定时任务'}
-        onClose={onClose}
-        initialFocus={showRuns ? undefined : nameInput}
-        busy={saveMutation.isPending}
-        actions={<div className="flex shrink-0 items-center gap-3">
-          <label className="flex items-center gap-1.5 whitespace-nowrap text-xs"><StatusToggle disabled={saveMutation.isPending} aria-label="启用" checked={editor.enabled} onChange={(event) => setEditor({ ...editor, enabled: event.target.checked })} /></label>
-          {boundSession && <TableActionButton disabled={saveMutation.isPending} onClick={onClose}>取消</TableActionButton>}
-          <button type="submit" form={formId} disabled={saveMutation.isPending} className="flex h-8 items-center gap-1.5 rounded border px-3 text-xs font-medium disabled:opacity-50">
-            {saveMutation.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            {editor.id ? '保存更改' : '创建任务'}
-          </button>
-        </div>}
-      >
-        {(selectedTask || program?.steps) && <ScheduleTabs formId={formId} tab={tab} setTab={setTab} hasRuns={!!selectedTask} workflow={!!program?.steps}/>}
-        {saveMutation.error && <p id={formId + '-error'} tabIndex={-1} role="alert" className="mb-3 text-xs text-[var(--error)]">{saveMutation.error.message}</p>}
-        <form id={formId} className="schedule-editor" onInvalid={event => {
-          const field=event.target as HTMLElement;
-          if (field!==event.currentTarget.querySelector('input:invalid,select:invalid,textarea:invalid')) return;
-          const page=field.closest('[role=tabpanel]')?.id===formId+'-workflow'?'workflow':'settings';
-          if(tab!==page)flushSync(()=>setTab(page));
-          field.closest('details')?.setAttribute('open','');
-        }} onSubmit={event => {
-          event.preventDefault();
-          if (saveMutation.isPending) return;
-          if (error) {
-            if(tab!=='settings')flushSync(()=>setTab('settings'));
-            event.currentTarget.querySelector<HTMLElement>('.schedule-cycle [role=alert]')?.focus();
-            return;
-          }
-          if ((!program && !editor.prompt.trim()) || (program?.source !== undefined && !program.source.trim())) {
-            if(tab!=='settings')flushSync(()=>setTab('settings'));
-            const button = program ? event.currentTarget.querySelector<HTMLButtonElement>('[data-code-editor]') : promptButton.current;
-            button?.focus();
-            button?.click();
-            return;
-          }
-          saveMutation.mutate((event.nativeEvent as SubmitEvent).submitter?.getAttribute('value')==='check');
-        }}>
-          <fieldset disabled={saveMutation.isPending} className="min-w-0">
+  const fields = <>
           {tab !== 'runs' && <div className="schedule-summary">
             <span>{summary}</span>
             <button type="submit" value="check" className="shrink-0 text-[var(--accent)]" title="仅检查配置，不执行或计数">检查配置</button>
@@ -689,6 +654,51 @@ export function ScheduledTaskEditor({
 
             </div>
           </div>
+  </>;
+
+  return <ScheduleSubmission options={saveOptions}>
+    {saveMutation => <ScheduleDialog
+        className="schedule-dialog"
+        title={editor.id ? '编辑定时任务' : '新建定时任务'}
+        onClose={onClose}
+        initialFocus={showRuns ? undefined : nameInput}
+        busy={saveMutation.isPending}
+        actions={<div className="flex shrink-0 items-center gap-3">
+          <label className="flex items-center gap-1.5 whitespace-nowrap text-xs"><StatusToggle disabled={saveMutation.isPending} aria-label="启用" checked={editor.enabled} onChange={(event) => setEditor({ ...editor, enabled: event.target.checked })} /></label>
+          {boundSession && <TableActionButton disabled={saveMutation.isPending} onClick={onClose}>取消</TableActionButton>}
+          <button type="submit" form={formId} disabled={saveMutation.isPending} className="flex h-8 items-center gap-1.5 rounded border px-3 text-xs font-medium disabled:opacity-50">
+            {saveMutation.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            {editor.id ? '保存更改' : '创建任务'}
+          </button>
+        </div>}
+      >
+        {(selectedTask || program?.steps) && <ScheduleTabs formId={formId} tab={tab} setTab={setTab} hasRuns={!!selectedTask} workflow={!!program?.steps}/>}
+        {saveMutation.error && <p id={formId + '-error'} tabIndex={-1} role="alert" className="mb-3 text-xs text-[var(--error)]">{saveMutation.error.message}</p>}
+        <form id={formId} className="schedule-editor" onInvalid={event => {
+          const field=event.target as HTMLElement;
+          if (field!==event.currentTarget.querySelector('input:invalid,select:invalid,textarea:invalid')) return;
+          const page=field.closest('[role=tabpanel]')?.id===formId+'-workflow'?'workflow':'settings';
+          if(tab!==page)flushSync(()=>setTab(page));
+          field.closest('details')?.setAttribute('open','');
+        }} onSubmit={event => {
+          event.preventDefault();
+          if (saveMutation.isPending) return;
+          if (error) {
+            if(tab!=='settings')flushSync(()=>setTab('settings'));
+            event.currentTarget.querySelector<HTMLElement>('.schedule-cycle [role=alert]')?.focus();
+            return;
+          }
+          if ((!program && !editor.prompt.trim()) || (program?.source !== undefined && !program.source.trim())) {
+            if(tab!=='settings')flushSync(()=>setTab('settings'));
+            const button = program ? event.currentTarget.querySelector<HTMLButtonElement>('[data-code-editor]') : promptButton.current;
+            button?.focus();
+            button?.click();
+            return;
+          }
+          saveMutation.mutate((event.nativeEvent as SubmitEvent).submitter?.getAttribute('value')==='check');
+        }}>
+          <fieldset disabled={saveMutation.isPending} className="min-w-0">
+            {fields}
           </fieldset>
           </form>
 
@@ -697,7 +707,8 @@ export function ScheduledTaskEditor({
               {tab==='runs'&&<ScheduleHistory task={selectedTask} sessions={sessions} tabNames={tabNames}/>}
             </div>
           )}
-  </ScheduleDialog>;
+    </ScheduleDialog>}
+  </ScheduleSubmission>;
 }
 
 function initialWorkflow(program?:ScheduledProgram, scriptsOnly=false):ScheduledProgram {

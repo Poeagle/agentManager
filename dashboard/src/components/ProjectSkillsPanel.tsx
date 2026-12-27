@@ -1,5 +1,6 @@
-import {knowledgeQueries as projectKnowledgeQueries,skillQueries} from '../lib/workspace-queries';
-import { useEffect, useState } from 'react';
+import {prepareWhenIdle} from '../lib/idle-preparation';
+import {knowledgeQueries as projectKnowledgeQueries,preparationLimit,skillQueries} from '../lib/workspace-queries';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useQueries, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Sparkles, Plus, RefreshCw, Loader2, Search, X,
@@ -14,7 +15,6 @@ import {
   type SkillMarketplaceSearchResponse,
 } from '../lib/api';
 import { ConfirmModal } from './ConfirmModal';
-import { FileExplorer } from './FileExplorer';
 import { SkillPackagePreview } from './CollaborationSkillPanel';
 import { KnowledgeArchiveDialog } from './KnowledgeArchiveDialog';
 import { KnowledgeFileDialog } from './KnowledgeFileDialog';
@@ -25,6 +25,8 @@ import { useTableModel, type TableColumn } from './table/use-table-model';
 import { knowledgeApi, knowledgeEntryKey, knowledgeScopeLabels, type KnowledgeEntry, type KnowledgeScope } from '../lib/shared-knowledge';
 import { formatDisplayTimestamp } from '../lib/display-clock';
 import { hasPermission, usePermissions } from '../lib/permissions';
+
+const FileExplorer = lazy(()=>import('./FileExplorer').then(module=>({default:module.FileExplorer})));
 
 type DirectorySkill = { kind: 'directory'; projectId: string; tool: string; scope: string; dirName: string; name: string; path: string; readOnly: boolean };
 type LibrarySkill = { kind: 'library'; skill: PlatformSkill };
@@ -61,16 +63,19 @@ export function ProjectSkillsPanel({ projects, currentUserId }: { projects: read
   const [searchInput, setSearchInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [lastInstalled, setLastInstalled] = useState<string | null>(null);
-  const queries = skillQueries(projects,currentUserId);
+  const queries = useMemo(()=>skillQueries(projects,currentUserId),[projects,currentUserId]);
   const {locations,library:{queryKey:libraryKey}} = queries;
   const marketKey = ['skill-marketplace', currentUserId];
   const library = useQuery(queries.library);
   const groupsQueries = useQueries({queries: queries.groups});
   const knowledgeQueries = useQueries({queries: queries.knowledge});
-  const prepareMemory = () => {
-    for (const query of projectKnowledgeQueries(projects.slice(0,8),'project','memory','',currentUserId))
+  const prepareMemory = useCallback(() => {
+    for (const query of projectKnowledgeQueries(projects.slice(0, preparationLimit), 'project', 'memory', '', currentUserId))
       void qc.prefetchQuery(query);
-  };
+  }, [qc, projects, currentUserId]);
+  useEffect(() => {
+    if (view === 'library') return prepareWhenIdle(prepareMemory, 0);
+  }, [view, prepareMemory]);
   const projectGroups = projects.map((project, index) => ({ project, groups: groupsQueries[index].data?.groups ?? [] }));
   const writableProjects = projectGroups.filter(({ project, groups }) => project.tool_access?.access_level !== 'read'
     && project.tool_access !== null && groups.some(group => !group.readOnly));
@@ -270,8 +275,10 @@ function SkillDetails({ target, ownerKey, onClose, onFileSaved, onManageAccess }
   if (target.kind === 'directory') {
     return <KnowledgeFileDialog title={target.name} wide onClose={onClose}>
       <div className="h-[min(66dvh,720px)] overflow-hidden rounded border border-[var(--border)]">
-        <FileExplorer rootPath={target.path} instanceId={`skill-${target.projectId}-${target.tool}-${target.scope}-${target.dirName}`}
+        <Suspense fallback={<p role="status">正在读取文件…</p>}>
+          <FileExplorer rootPath={target.path} instanceId={`skill-${target.projectId}-${target.tool}-${target.scope}-${target.dirName}`}
           readOnly={target.readOnly} openFileRequest={{ path: `${target.path}/SKILL.md`, key: 1 }} onFileSaved={onFileSaved} stackOnNarrow />
+        </Suspense>
       </div>
     </KnowledgeFileDialog>;
   }

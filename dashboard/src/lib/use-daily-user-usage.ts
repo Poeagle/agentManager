@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type DailyUsageDimension } from './api';
 import { displayTimeZone, estimatedServerNow, formatDisplayTimestamp, useServerClockSample } from './display-clock';
@@ -39,7 +39,7 @@ export function useDailyUserUsage(userId: string) {
   const day = useBeijingDay();
   const connected = useStreamStore(state => state.connected);
   const timezone = displayTimeZone;
-  const queryKey = [...DAILY_USAGE_QUERY_KEY, userId, timezone, day];
+  const queryKey = useMemo(()=>[...DAILY_USAGE_QUERY_KEY, userId, timezone, day],[userId,timezone,day]);
   const {data, isError} = useQuery({
     queryKey,
     queryFn: ({signal}) => api.auth.dailyUsage(timezone, signal),

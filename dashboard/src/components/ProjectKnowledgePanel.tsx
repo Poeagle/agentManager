@@ -1,7 +1,7 @@
-import {draftQueries,dreamQueries,knowledgeQueries} from '../lib/workspace-queries';
+import {draftQueries,dreamQueries,knowledgeQueries,preparationLimit} from '../lib/workspace-queries';
 import { KnowledgeDreams } from './KnowledgeDreams';
 import type { Project } from '../lib/api';
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Plus, RefreshCw, Search, X } from 'lucide-react';
 import { knowledgeApi, knowledgeEntryKey, knowledgeScopeLabels, type KnowledgeChange, type KnowledgeEntry, type KnowledgeKind, type KnowledgeScope } from '../lib/shared-knowledge';
@@ -62,11 +62,14 @@ export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
   const key = keyFor(projectId);
   const locations = range === 'platform' ? [{ id: '', name: '全平台' }] : projects;
   const queries = useQueries({ queries: knowledgeQueries(dreams ? [] : locations,scope,kind,query,currentUserId) });
-  function prepareDreams() {
+  const prepareDreams = useCallback(() => {
     if (dreams || range !== 'project') return;
-    for (const query of dreamQueries(projects.slice(0,8),scope,currentUserId))
+    for (const query of dreamQueries(projects.slice(0, preparationLimit), scope, currentUserId))
       void client.prefetchQuery(query);
-  }
+  }, [client, projects, currentUserId, dreams, range, scope]);
+  useEffect(() => {
+    if (!dreams && scope === 'project' && document.visibilityState !== 'hidden') prepareDreams();
+  }, [prepareDreams, dreams, scope]);
   const results = queries.map((query,index) => ({ project: locations[index], query }));
   const writableProjects = results.filter(result => result.query.data?.can_write).map(result => result.project);
   const items = results.flatMap(({ project, query }): ProjectKnowledgeEntry[] => (query.data?.items ?? []).map(item => ({

@@ -170,3 +170,15 @@ it('rolls back project registration if the owner grant cannot be persisted',asyn
   expect((await createProject(adminCookie)).statusCode).toBe(500);
   expect(db.prepare('SELECT id FROM projects').all()).toHaveLength(0);
 });
+
+it('persists all concurrently confirmed projects in one complete config snapshot', async () => {
+  const names = Array.from({length:12}, (_, i) => 'parallel-'+i);
+  const responses = await Promise.all(names.map(name => {
+    const path = join(projectPath, name);
+    mkdirSync(path);
+    return app.inject({method:'POST', url:'/api/projects', headers:{cookie:adminCookie}, payload:{name,path}});
+  }));
+  expect(responses.map(r=>r.statusCode)).toEqual(names.map(()=>200));
+  const {projects} = JSON.parse(readFileSync(join(dirname(config.dbPath), 'projects.json'), 'utf8'));
+  expect(projects.map((p:{name:string})=>p.name).sort()).toEqual(names.sort());
+});

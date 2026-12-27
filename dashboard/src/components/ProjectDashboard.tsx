@@ -223,9 +223,10 @@ function ProjectForm({
   const [repoCreating, setRepoCreating] = useState(false);
   const [repoResult, setRepoResult] = useState<{ ok: boolean; message: string } | null>(null);
 
-  const { data: accountsData } = useQuery({
+  const { data: accountsData, isPending: loadingAccounts } = useQuery({
     queryKey: ['gh-accounts'],
     queryFn: () => api.git.ghAccounts(),
+    enabled: createRepo,
   });
   const ghAccounts = useMemo(() => accountsData?.accounts ?? [], [accountsData?.accounts]);
 
@@ -241,11 +242,18 @@ function ProjectForm({
     if (ghAccounts.length > 0 && !repoOwner) setRepoOwner(ghAccounts[0]);
   }, [ghAccounts, repoOwner]);
 
-  // Check git status for the project path
-  const { data: gitStatusData } = useQuery({
-    queryKey: ['git-status', projectPath],
-    queryFn: () => api.git.status(projectPath).catch(() => null),
-    enabled: !!projectPath,
+  // Repository inspection is independent of saving the project.
+  const [settledPath, setSettledPath] = useState('');
+  useEffect(() => {
+    if (mode === 'edit' || !projectPath) return;
+    const timer = setTimeout(() => setSettledPath(projectPath), 200);
+    return () => clearTimeout(timer);
+  }, [mode, projectPath]);
+  const gitPath = mode === 'edit' || settledPath === projectPath ? projectPath : '';
+  const { data: gitStatusData, isPending: checkingRepo } = useQuery({
+    queryKey: ['git-status', gitPath],
+    queryFn: () => api.git.status(gitPath).catch(() => null),
+    enabled: !!gitPath,
     retry: false,
   });
 
@@ -389,6 +397,8 @@ function ProjectForm({
                   <p className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>
                     Select a folder path first.
                   </p>
+                ) : !gitPath || checkingRepo ? (
+                  <p role="status" className="text-[10px]">正在检查仓库…</p>
                 ) : hasRemote ? (
                   <div className="flex flex-col gap-1.5">
                     <div className="flex items-center gap-1.5 text-[10px]" style={{ color: '#22c55e' }}>
@@ -433,11 +443,11 @@ function ProjectForm({
                   </>
                 )}
 
-                {createRepo && (
+                {createRepo && !!gitPath && !checkingRepo && !hasRemote && (
                   <div className="flex flex-col gap-2.5 pt-1" style={{ borderTop: '1px solid var(--border)' }}>
                     <div>
                       <label className="text-[10px] font-semibold uppercase mb-1 block" style={{ color: 'var(--text-secondary)' }}>Account</label>
-                      {ghAccounts.length === 0 ? (
+                      {loadingAccounts ? <p role="status" className="text-[10px]">正在读取账号…</p> : ghAccounts.length === 0 ? (
                         <p className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>
                           No accounts. Run <code className="px-1 py-0.5 rounded" style={{ background: 'var(--bg-tertiary)', fontSize: '9px' }}>gh auth login</code>
                         </p>

@@ -219,3 +219,39 @@ it('does not carry daily amounts into a different agent or turn an unavailable r
    await check(3,'0','0.00','0');
  }finally{view.unmount();client.clear();read.mockRestore();}
 });
+
+it('warms visible daily details once and shares the result with direct open',async()=>{
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ const view=render(<QueryClientProvider client={client}><DailyUserUsageLabel userId="visible"/></QueryClientProvider>);
+ try{
+   const button=screen.getByRole('button',{name:'查看今日 Token 用量'});
+   vi.spyOn(button,'getClientRects').mockReturnValue([new DOMRect(0,0,100,20)] as unknown as DOMRectList);
+   const details=()=>vi.mocked(api.auth.dailyUsage).mock.calls.filter(args=>args[2]==='engine');
+   await waitFor(()=>expect(details()).toHaveLength(1));
+   expect(screen.queryByRole('dialog')).toBeNull();
+   expect(api.codexEnvironments.quota).not.toHaveBeenCalled();
+   await userEvent.click(button);
+   await screen.findByRole('table',{name:'今日用量明细'});
+   expect(details()).toHaveLength(1);
+ }finally{view.unmount();client.clear();}
+});
+
+it('does not repeat background reconciliation on each totals update', async () => {
+  const client = new QueryClient({defaultOptions:{queries:{retry:false}}});
+  const view = render(<QueryClientProvider client={client}><DailyUserUsageLabel userId="updates"/></QueryClientProvider>);
+  try {
+    const button = screen.getByRole('button', {name:'查看今日 Token 用量'});
+    vi.spyOn(button, 'getClientRects').mockReturnValue([new DOMRect(0,0,100,20)] as unknown as DOMRectList);
+    const details = () => vi.mocked(api.auth.dailyUsage).mock.calls.filter(args=>args[2]==='engine');
+    await waitFor(() => expect(details()).toHaveLength(1));
+    const totals = client.getQueryCache().find({queryKey:['daily-user-usage','updates'], exact:false})!;
+    client.removeQueries({queryKey:[...totals.queryKey,'breakdown']});
+    client.setQueryData(totals.queryKey, {...report, usage:{...report.usage, requests:2}});
+    await waitFor(() => expect(button).toHaveTextContent('2 rounds'));
+    await new Promise(resolve => setTimeout(resolve,350));
+    expect(details()).toHaveLength(1);
+    await userEvent.click(button);
+    await screen.findByRole('table',{name:'今日用量明细'});
+    expect(details()).toHaveLength(2);
+  } finally { view.unmount(); client.clear(); }
+});

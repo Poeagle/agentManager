@@ -37,19 +37,18 @@ export function scheduleDescription(task: Pick<ScheduledTask, 'schedule_kind' | 
   return `Cron · ${task.schedule_value}`;
 }
 
+const dateOptions = {
+  timeZone: displayTimeZone, month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hour12: false,
+} as const;
+export const scheduleTimeFormatter = new Intl.DateTimeFormat('zh-CN', dateOptions);
+const preciseTimeFormatter = new Intl.DateTimeFormat('zh-CN', { ...dateOptions, year: 'numeric', second: '2-digit' });
+
 export function formatScheduledDate(value: string | null, precise = false): string {
   if (!value) return '未安排';
   const date = new Date(eventTimeMs(value));
   if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat('zh-CN', {
-    timeZone: displayTimeZone,
-    ...(precise ? { year: 'numeric' as const, second: '2-digit' as const } : {}),
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(date);
+  return (precise ? preciseTimeFormatter : scheduleTimeFormatter).format(date);
 }
 
 export function scheduledTaskStatus(task: ScheduledTask): string {
