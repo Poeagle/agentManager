@@ -96,6 +96,7 @@ test('creates, opens and revokes a agent share link without guest login', async 
     return { backgroundColor, borderRadius, display, padding };
   };
   const ownerQuestionStyle = await ownerQuestion.evaluate(bubbleStyle);
+  await page.getByRole('button', {name:'对话工具',exact:true}).click();
   await shareButton.click();
   const dialog = page.getByRole('dialog', { name: /共享链接/ });
   await expect(dialog).toHaveAccessibleName('共享链接 · 共享验收标签');

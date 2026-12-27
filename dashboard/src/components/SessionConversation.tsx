@@ -523,6 +523,7 @@ export function SessionConversation({
   const initialHistoryPage = useEffectEvent(() => touchPhone ? phoneHistoryPage : {});
   const pinned = useRef(true);
   const lastScrollTop = useRef(0);
+  const lastViewportHeight = useRef(0);
   const initialHistoryScroll = useRef(false);
   const sendingRef = useRef(false);
   const submissionIdentity = useRef<{ fingerprint: string; id: string } | null>(
@@ -617,6 +618,7 @@ export function SessionConversation({
     if (area && pinned.current) {
       area.scrollTop = area.scrollHeight;
       lastScrollTop.current = area.scrollTop;
+      lastViewportHeight.current = area.clientHeight;
     }
   }, []);
   const focusedQuestion = useRef<string | null>(null);
@@ -3114,7 +3116,13 @@ export function SessionConversation({
               const area = list.current;
               if (!area || !active || !area.clientHeight) return;
               const {scrollTop, scrollHeight, clientHeight} = area;
-              const upward = scrollTop < lastScrollTop.current;
+              // A taller viewport can clamp scrollTop against the old bottom before
+              // ResizeObserver sees the rewrapped feed. Keep following that bottom.
+              const growth = clientHeight - lastViewportHeight.current;
+              const clamped = pinned.current && growth > 0 &&
+                Math.abs(lastScrollTop.current - scrollTop - growth) <= 2;
+              lastViewportHeight.current = clientHeight;
+              const upward = !clamped && scrollTop < lastScrollTop.current;
               const distance = scrollHeight - scrollTop - clientHeight;
               // A short page can end inside the older-page trigger zone. Opening
               // it or changing the keyboard height is not a request for history.
@@ -3122,7 +3130,7 @@ export function SessionConversation({
               else if (upward) pinned.current = false;
               lastScrollTop.current = scrollTop;
               if (scrollTop > 48) pendingScroll.current = null;
-              if (scrollTop <= 48 && scrollHeight > clientHeight && (!touchPhone || (upward && distance > 2)) &&
+              if (!clamped && scrollTop <= 48 && scrollHeight > clientHeight && (!touchPhone || (upward && distance > 2)) &&
                   !firstGroup && !older && !archive.query.isError && !messageFocus) {
                 if (holding) pendingScroll.current = {transcript:holding.transcript};
                 else if (moreHistory) void loadOlder();

@@ -316,7 +316,7 @@ describe('conversation send transaction', () => {
     expect(read.mock.calls[2][2]).toBe('end-1');
   });
 
-  for(const agent of ['claude','codex'] as const)it.each(['new','brief'] as const)(
+  for(const agent of ['claude','codex','opencode','deepseek'] as const)it.each(['new','brief'] as const)(
     'follows the sent message as '+agent+' history resizes after %s until the reader scrolls up',async kind=>{
       const observers=new Map<()=>void,Set<Element>>();
       vi.stubGlobal('ResizeObserver',class {
@@ -331,14 +331,15 @@ describe('conversation send transaction', () => {
       ]});
       const receipt=deferred<SendResult>();
       vi.spyOn(api.agent,'sendInput').mockReturnValue(receipt.promise);
-      const view=await mount({...session,created_by_user_id:'local',cli_type:agent,native_session_id:'native'});
+      const descriptor=agent==='claude'||agent==='codex'?undefined:{...sessionAgent(session),id:agent,label:agent};
+      const view=await mount({...session,created_by_user_id:'local',cli_type:agent,native_session_id:'native',agent:descriptor});
       await screen.findByText('旧图表');
       const area=view.container.querySelector<HTMLElement>('.session-chat-scroll')!;
       const feed=area.querySelector('.session-chat-feed')!;
       const resizeFeed=()=>act(()=>{for(const [notify,targets] of observers)if(targets.has(feed))notify();});
-      let height=1100,top=100;
-      Object.defineProperties(area,{clientHeight:{value:500},scrollHeight:{get:()=>height},
-        scrollTop:{get:()=>top,set:(value:number)=>{top=Math.min(value,height-500);}}});
+      let height=1100,top=100,viewport=500;
+      Object.defineProperties(area,{clientHeight:{get:()=>viewport},scrollHeight:{get:()=>height},
+        scrollTop:{get:()=>top,set:(value:number)=>{top=Math.min(value,height-viewport);}}});
       fireEvent.scroll(area);
       input('分割线后的问题');
       fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
@@ -346,6 +347,13 @@ describe('conversation send transaction', () => {
       height+=400;
       resizeFeed();
       expect(area.scrollTop).toBe(1000);
+      // Chromium clamps the old scroll position before the rewrapped text is observed.
+      viewport=580;
+      top=920;
+      height+=212;
+      fireEvent.scroll(area);
+      resizeFeed();
+      expect(area.scrollTop).toBe(1132);
       area.scrollTop=300;
       fireEvent.scroll(area);
       await act(async()=>receipt.resolve({status:'submitted'} as SendResult));
