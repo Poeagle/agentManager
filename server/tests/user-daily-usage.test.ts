@@ -951,6 +951,20 @@ it('groups directory users without a platform account, but keeps verified sender
  expect(users.find(r=>r.name==='daily-other')).toMatchObject({requests:2,directory_requests:1});
  expect(users.reduce((n,r)=>n+r.requests,0)).toBe(paths.length);
  expect(users.reduce((n,r)=>n+r.actual_quota!,0)).toBeCloseTo(9);
+ // Exercise the same evidence join against published files, including a
+ // verified sender whose name differs from the owner of the directory.
+ const {buildRankingIndex,rankingPage}=await import('../src/services/agents/codex/account-cycle.js');
+ const {usageIdentity}=await import('../src/services/agents/codex/account-usage.js');
+ const {getCodexEnvironment}=await import('../src/services/agents/codex/environments.js');
+ const {exportUsageCsv}=await import('../src/services/agents/codex/usage-csv-export.js');
+ db.prepare("UPDATE codex_usage_dedup_events SET hour=? WHERE account='native'").run('2026-12-22T13:00:00Z');
+ db.prepare("INSERT INTO codex_usage_sources VALUES('native',?)").run(usageIdentity(getCodexEnvironment('native')));
+ db.prepare("INSERT INTO codex_usage_status VALUES('native',?,NULL,0)").run(checked_at);
+ exportUsageCsv('native');
+ const index=buildRankingIndex('native',[day]);
+ const read=(dimension:'user'|'project')=>rankingPage(index,{account:'native',dimension,day},false).rows;
+ expect(read('user')).toEqual(users);
+ expect(read('project').find(row=>row.name==='shared')).toEqual(shared);
 });
 
 it('never treats conflicting platform bindings as an external directory user',async()=>{

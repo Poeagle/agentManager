@@ -119,7 +119,7 @@ test('keeps large counts and costs readable and pins project names while scrolli
  await expect(path).toHaveCSS('text-overflow','ellipsis');
  expect(await scroll.evaluate(node=>node.scrollWidth>node.clientWidth)).toBe(true);
  await expect(table.getByRole('columnheader').nth(1)).toHaveAttribute('aria-label','总量');
- await expect(row.locator('td').nth(1)).toHaveText('855.1M (150.29)');
+ await expect(row.locator('td').nth(1)).toHaveText('855.11M (150.29)');
  await expect(row.locator('.ci-total')).toBeInViewport();
  const left=(await label.boundingBox())!.x;
  await scroll.evaluate(node=>{node.scrollLeft=node.scrollWidth;});

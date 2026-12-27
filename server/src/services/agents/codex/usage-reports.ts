@@ -1,8 +1,9 @@
+import {rankingPage,type RankingIndex,type CycleQuery} from './account-cycle.js';
 import {createServiceReader} from '../../service-reader.js';
 import type {BlockQuery,BlockReply} from '../../usage-block-worker.js';
 import {accumulateRanks,reportSnapshotRowLimit,usageReportPageSize,type ProjectUsage,type RankRange} from './usage-blocks.js';
 export {reportSnapshotRowLimit,usageReportPageSize} from './usage-blocks.js';
-import {usageProjectKey,aggregateMetrics,quotaShare,type Metrics,type RankingDimension,type UsageRank} from '../../../shared/account-metrics.js';
+import {mergeReferences,usageProjectKey,aggregateMetrics,quotaShare,type Metrics,type RankingDimension,type UsageRank} from '../../../shared/account-metrics.js';
 import {createHash} from 'node:crypto';
 import {deflateRawSync,inflateRawSync} from 'node:zlib';
 import type { Worker } from 'node:worker_threads';
@@ -20,9 +21,11 @@ export type UsageReport = ReturnType<typeof cachedAccountUsage> | ReturnType<typ
 export type ReportTarget = { key: string; ids: string[]; group: boolean };
 type PackedRows = { days: [string,{count:number;tokens:number|null}][]; blocks: string[] };
 export type ReportResult = {
+  hierarchy?:RankingIndex;
   source_tokens?:ReturnType<typeof import('./usage-sources.js').accountSources>;
   revisions?:Record<string,string>;
   priceVersion?:string;
+  rankBuckets?:Partial<Record<'day'|'hour',RankBucket[]>>;
   rankings?:Partial<Record<'day'|'hour',UsageRank[]>>;
   periods?:Partial<Record<'day'|'hour',Period[]>>;
   packed?:Partial<Record<'day'|'hour',PackedRows>>;
@@ -46,11 +49,17 @@ let revision = 0;
 export const usageReportRevision = () => revision;
 
 // Take the same observation and cutoff as the daily project report.
-export function accountRankingDay(target:ReportTarget,date:string,dimension:RankingDimension){
-  const snapshot=snapshots.get(target.key),report=snapshot?.day;
+export function readAccountRanking(target:ReportTarget,query:Omit<CycleQuery,'account'|'day'>&{date?:string}){
+  const snapshot=snapshots.get(target.key);
   const failed=unavailable.has(target.key);
-  if(!snapshot||!report?.initialized||!report.checked_at)
-    return {initialized:false,report_pending:!failed,partial:true,rows:[],dimension};
+  const day=query.date&&snapshot?snapshot.hierarchy?.dates[query.date]?.day??rankingDay(snapshot,query.date):undefined;
+  if(query.date&&!day)return {initialized:false,report_pending:!failed,partial:true,rows:[],dimension:query.dimension};
+  return rankingPage(snapshot?.hierarchy,{...query,account:target.ids[0],day},failed);
+}
+
+export function rankingDay(snapshot:Omit<ReportResult,'bytes'>,date:string){
+  const report=snapshot.day;
+  if(!report.initialized||!report.checked_at)return;
   const count=snapshot.packed?.day?.days.reduce((n,[,d])=>n+d.count,0)??report.rows.length;
   const observed='quota_basis' in report && report.quota_basis==='period' && count<reportSnapshotRowLimit &&
     'identity_changes' in report.quota_range && !report.quota_range.identity_changes
@@ -60,7 +69,7 @@ export function accountRankingDay(target:ReportTarget,date:string,dimension:Rank
   const quota_segments='quota_segments' in report&&date===usageDay(Date.parse(report.checked_at),report.timezone)
     ?report.quota_segments:undefined;
   return {date,checked_at:report.checked_at,timezone:report.timezone,observed,quota_segments,
-    report_generated_at:snapshot.generatedAt,accountUsd:period?.estimated_usd,partial:report.partial||failed};
+    report_generated_at:snapshot.generatedAt,accountUsd:period?.estimated_usd,partial:report.partial};
 }
 
 export function usageTargetForEnvironments(environments: CodexEnvironment[], group: boolean): ReportTarget {
@@ -118,7 +127,7 @@ async function buildReports(runGeneration: number) {
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
     await new Promise<void>((resolve, reject) => {
-      timeout = setTimeout(() => reject(new Error('Usage report generation timed out')), 120000).unref();
+      timeout = setTimeout(() => reject(new Error('Usage report generation timed out')), 240000).unref();
       child.on('message', (result: (ReportResult & {fromDisk?:true}) | { key: string }) => {
         if (runGeneration !== generation || !retainedKeys.has(result.key)) return;
         if (!('day' in result) || !result.fromDisk) pendingKeys.delete(result.key);
@@ -282,11 +291,57 @@ function calendarPeriods(rows:ProjectUsage[], hourly:boolean) {
   });
 }
 
+type RankBucket={date:string;at:number;rows:UsageRank[]};
+
+// Group once on publication. Arbitrary chart brushes combine only the selected
+// period totals, without decoding the detail pages or revisiting model leaves.
+function rankBuckets(rows:ProjectUsage[],unit:'day'|'hour'){
+  const buckets=new Map<string,Map<string,UsageRank>>();
+  let count=0;
+  for(const row of rows){
+    const key=unit==='day'?row.date:row.hour;
+    if(!key)continue;
+    let group=buckets.get(key);
+    if(!group)buckets.set(key,group=new Map());
+    count-=group.size;
+    accumulateRanks(group,row,unit,{});
+    count+=group.size;
+    // Very high cardinality stays in compressed in-memory blocks.
+    if(count>30000)return;
+  }
+  const result=Array.from(buckets,([key,group])=>({date:key.slice(0,10),at:Date.parse(key),rows:[...group.values()]}));
+  if(Buffer.byteLength(JSON.stringify(result))<=6*1024*1024)return result;
+}
+
+function combineBuckets(buckets:RankBucket[],range:RankRange){
+  const sums=new Map<string,UsageRank>();
+  for(const {date,at,rows} of buckets){
+    if(range.from&&date<range.from||range.to&&date>range.to||
+       range.start_ms!=null&&at<range.start_ms||range.end_ms!=null&&at>range.end_ms)continue;
+    for(const row of rows){
+      const key=row.kind+':'+row.key;
+      const entry=sums.get(key);
+      if(!entry){
+        sums.set(key,{...row,...row.usd_references?{usd_references:row.usd_references.map(r=>({...r}))}:{}});
+        continue;
+      }
+      if(entry.path!==row.path)delete entry.path;
+      mergeReferences(entry,row);
+      for(const field of ['tokens','amount','api_amount','quota'] as const){
+        if(row[field]!=null)entry[field]=(entry[field]??0)+row[field]!;
+      }
+    }
+  }
+  return [...sums.values()];
+}
+
 export function packReport(report:Omit<ReportResult,'bytes'>){
   report.priceVersion=usageRateVersion();
   for(const dimension of ['day','hour'] as const){
     const usage=report[dimension];
     (report.periods??={})[dimension]=calendarPeriods(usage.rows as ProjectUsage[],dimension==='hour');
+    const buckets=rankBuckets(usage.rows as ProjectUsage[],dimension);
+    if(buckets)(report.rankBuckets??={})[dimension]=buckets;
     // Reuse the worker's expanded rows for the default chart. Leave unusual
     // high-cardinality snapshots on the same lazy path as filtered ranges.
     const groups=new Map<string,UsageRank>();
@@ -432,6 +487,9 @@ async function readBlocks(key:string,query:BlockQuery) {
 async function collectRankings(snapshot:ReportResult,unit:'hour'|'day',range:RankRange,version:string){
   const {from,to}=range;
   const packed=snapshot.packed?.[unit],source=snapshot[unit].rows;
+  const buckets=snapshot.rankBuckets?.[unit];
+  if(buckets)return rangeShares(combineBuckets(buckets,range),snapshot[unit],unit,range,
+    packed?.days.reduce((n,[,d])=>n+d.count,0)??source.length);
   let start=0,end=source.length;
   if(packed){
     end=0;

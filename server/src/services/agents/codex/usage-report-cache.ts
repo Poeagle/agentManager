@@ -5,9 +5,9 @@ import { USAGE_RULE_VERSION } from './account-usage.js';
 import { writeUsageCacheFile } from './usage-csv.js';
 import type { ReportResult, ReportTarget } from './usage-reports.js';
 
-export const usageReportCacheLimit = 64 * 1024 * 1024;
+export const usageReportCacheLimit = 128 * 1024 * 1024;
 type Report = Omit<ReportResult, 'bytes'>;
-const format = `octoally-usage-report-10:${USAGE_RULE_VERSION}\n`;
+const format = `octoally-usage-report-11:${USAGE_RULE_VERSION}\n`;
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 const filename = (key: string) => `${digest(key)}.report`;
 

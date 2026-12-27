@@ -17,14 +17,22 @@ it('atomically replaces daily files while preserving history across a rollover a
  publishUsageCsv('account',{day:'2026-01-02',timezone:'UTC',current:[],history,quota:[]});expect(readdirSync(usageCsvDirectory('account')).filter(f=>f.endsWith('.csv')).length).toBeLessThanOrEqual(8);
 });
 it('detects corruption rather than publishing silently changed usage',()=>{
- publishUsageCsv('a',{day:'2026-01-01',timezone:'UTC',current:[],history:[],quota:[]});const dir=usageCsvDirectory('a'),file=readdirSync(dir).find(f=>f.startsWith('hourly-'))!;writeFileSync(join(dir,file),'broken');expect(()=>readUsageCsv('a')).toThrow('checksum');publishUsageCsv('a',{day:'2026-01-01',timezone:'UTC',current:[],history:[],quota:[]});expect(readUsageCsv('a')?.history).toEqual([]);
+ publishUsageCsv('a',{day:'2026-01-01',timezone:'UTC',current:[],history:[],quota:[]});const dir=usageCsvDirectory('a'),file=readdirSync(dir).find(f=>f.startsWith('usage-'))!;writeFileSync(join(dir,file),'broken');expect(()=>readUsageCsv('a')).toThrow('checksum');publishUsageCsv('a',{day:'2026-01-01',timezone:'UTC',current:[],history:[],quota:[]});expect(readUsageCsv('a')?.history).toEqual([]);
 });
 it('migrates precise hourly usage, preserves speed and session, and rolls today into history',async()=>{
  const {vi}=await import('vitest');const {getDb}=await import('../src/db/index.js');const {initAccountUsage}=await import('../src/services/agents/codex/account-usage.js');const {exportUsageCsv}=await import('../src/services/agents/codex/usage-csv-export.js');
  vi.useFakeTimers();vi.setSystemTime(new Date('2026-01-02T12:00:00Z'));initAccountUsage();const db=getDb();const tokens={input_tokens:100,cached_input_tokens:20,output_tokens:10,total_tokens:110,reasoning_output_tokens:0,requests:1,_timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,_session:'session'};
  try{
  db.prepare('INSERT INTO codex_usage_events VALUES(?,?,?,?,?,?,?)').run('a','aggregate','2026-01-02','/project','gpt-6.1-sol','fast',JSON.stringify(tokens));db.prepare('INSERT INTO codex_usage_dedup_events(account,event_key,day,cwd,model,tier,tokens,hour,at) VALUES(?,?,?,?,?,?,?,?,?)').run('a','event','2026-01-02','/project','gpt-6.1-sol','fast',JSON.stringify(tokens),'2026-01-02T10:00:00+00:00','2026-01-02T10:02:00Z');
- db.prepare("UPDATE codex_usage_dedup_events SET provider='api-provider' WHERE account='a'").run();exportUsageCsv('a');expect(readUsageCsv('a')?.current).toHaveLength(1);expect(readUsageCsv('a')?.current[0][8]).toBe('api-provider');vi.setSystemTime(new Date('2026-01-03T12:00:00Z'));exportUsageCsv('a');const snapshot=readUsageCsv('a')!;expect(snapshot.current).toEqual([]);expect(snapshot.history).toHaveLength(1);expect(snapshot.history[0][1]).toBe('2026-01-02T10:00:00+00:00');expect(snapshot.history[0][4]).toBe('fast');expect(snapshot.history[0][7]).toBe('session');expect(snapshot.history[0][8]).toBe('api-provider');expect(snapshot.history[0][5]).toMatchObject({total_tokens:110});db.prepare('DELETE FROM codex_usage_dedup_events WHERE account=?').run('a');db.prepare('DELETE FROM codex_usage_events WHERE account=?').run('a');exportUsageCsv('a');expect(readUsageCsv('a')?.history).toEqual(snapshot.history);
+ db.prepare("UPDATE codex_usage_dedup_events SET provider='api-provider' WHERE account='a'").run();exportUsageCsv('a');expect(readUsageCsv('a')?.current).toHaveLength(1);expect(readUsageCsv('a')?.current[0][8]).toBe('api-provider');vi.setSystemTime(new Date('2026-01-03T12:00:00Z'));exportUsageCsv('a');const snapshot=readUsageCsv('a')!;expect(snapshot.current).toEqual([]);expect(snapshot.history).toHaveLength(1);expect(snapshot.history[0][1]).toBe('2026-01-02T10:00:00+00:00');expect(snapshot.history[0][4]).toBe('fast');expect(snapshot.history[0][7]).toBe('session');expect(snapshot.history[0][8]).toBe('api-provider');expect(snapshot.history[0][5]).toMatchObject({total_tokens:110});
+ const root=usageCsvDirectory('a');
+ const files=JSON.parse(readFileSync(join(root,'manifest.json'),'utf8')).dates;
+ expect(Object.keys(files)).toEqual(['2026-01-02','2026-01-03']);
+ const {usage,quota}=files['2026-01-02'];
+ expect(usage).toMatch(/^usage-2026-01-02-/);
+ expect(quota).toMatch(/^quota-2026-01-02-/);
+ expect(readFileSync(join(root,usage),'utf8')).toContain('2026-01-02T10:02:00.000Z');
+ db.prepare('DELETE FROM codex_usage_dedup_events WHERE account=?').run('a');db.prepare('DELETE FROM codex_usage_events WHERE account=?').run('a');exportUsageCsv('a');expect(readUsageCsv('a')?.history).toEqual(snapshot.history);
  }finally{vi.useRealTimers();}
 });
 it('archives 100000 requests into bounded hourly rows with conserved totals',async()=>{
@@ -34,7 +42,7 @@ it('archives 100000 requests into bounded hourly rows with conserved totals',asy
 },30000);
 it('keeps a validated previous generation available for recovery',()=>{
  const snapshot={day:'2026-01-01',timezone:'UTC',current:[],history:[],quota:[],observed:[['2025-01-01T00:00:00+00:00',1]]};publishUsageCsv('backup',snapshot);publishUsageCsv('backup',{...snapshot,day:'2026-01-02',history:[['2026-01-01',null,'/p',null,null,{total_tokens:1},1,null]]});
- const root=usageCsvDirectory('backup'),manifest=JSON.parse(requireRead(join(root,'manifest.json')));writeFileSync(join(root,manifest.files.history),'bad');expect(()=>readUsageCsv('backup')).toThrow();expect(readUsageCsv('backup',true)?.observed).toEqual(snapshot.observed);
+ const root=usageCsvDirectory('backup'),manifest=JSON.parse(requireRead(join(root,'manifest.json')));writeFileSync(join(root,Object.values<{usage:string}>(manifest.dates).find(x=>readFileSync(join(root,x.usage),'utf8').split('\n').length>2)!.usage),'bad');expect(()=>readUsageCsv('backup')).toThrow();expect(readUsageCsv('backup',true)?.observed).toEqual(snapshot.observed);
 });
 function requireRead(path:string){return readFileSync(path,'utf8');}
 
@@ -139,4 +147,52 @@ it('distinguishes a moving zero window, a rollback, a gap and missing prices wit
  expect(report.hours.map(h=>h.quota)).toEqual([2]);
  db.prepare("UPDATE codex_usage_intervals SET data=json_set(data,'$.reason','window') WHERE account=? AND json_extract(data,'$.change') IS NULL AND end<=?").run(id,at(10));
  expect(summary().range).toEqual(report.range);
+});
+
+it('seals complete minutes, overlays the open minute once and restores daily trees from CSV',async()=>{
+ const {vi}=await import('vitest');
+ const {getDb}=await import('../src/db/index.js');
+ const {initAccountUsage,cachedAccountUsage,usageIdentity}=await import('../src/services/agents/codex/account-usage.js');
+ const {getCodexEnvironment}=await import('../src/services/agents/codex/environments.js');
+ const {initAccountStatus}=await import('../src/services/agents/codex/account-status.js');
+ const {exportUsageCsv}=await import('../src/services/agents/codex/usage-csv-export.js');
+ const {buildRankingIndex,rankingPage}=await import('../src/services/agents/codex/account-cycle.js');
+ const {usageDay,usageTimezone}=await import('../src/services/agents/codex/usage-time.js');
+ vi.useFakeTimers();
+ try{
+  const account='native',timezone=usageTimezone();
+  const at=(seconds:number)=>new Date(Date.parse('2026-12-10T10:00:00Z')+seconds*1000).toISOString();
+  vi.setSystemTime(new Date(at(95)));
+  initAccountUsage();initAccountStatus();
+  const db=getDb(),identity=usageIdentity(getCodexEnvironment(account)),date=usageDay(Date.now(),timezone);
+  db.prepare("INSERT INTO codex_usage_sources VALUES('native',?)").run(identity);
+  db.prepare("INSERT INTO codex_usage_ledger(account,last_day,timezone) VALUES('native',?,?)").run(date,timezone);
+  db.prepare("INSERT INTO codex_usage_status VALUES('native',?,NULL,0)").run(at(95));
+  db.prepare("INSERT INTO codex_account_status VALUES('native',?,'{}',?,NULL)").run(identity,at(95));
+  db.prepare("INSERT INTO codex_quota_samples VALUES('native',?,'fixture@example.invalid',?,?,3)").run(identity,at(60),Date.parse(at(604800))/1000);
+  const add=(id:string,user:string,sec:number)=>db.prepare(`INSERT INTO codex_usage_dedup_events(account,event_key,day,cwd,model,tokens,hour,at)
+    VALUES('native',?,?,?,'gpt-6-astra',?,?,?)`).run(id,date,'/data/'+user+'/app',JSON.stringify({_timezone:timezone,
+     input_tokens:100,cached_input_tokens:50,reasoning_output_tokens:0,output_tokens:20,total_tokens:120}),at(0),at(sec));
+  add('a','alice',59);add('b','bob',60);
+  const publish=()=>exportUsageCsv(account,{scheduled:true});
+  publish();
+  const disk=()=>readUsageCsv(account)!;
+  expect(disk().current).toHaveLength(1);
+  expect(disk().quota).toHaveLength(1);
+  expect(cachedAccountUsage(account).rows.reduce((sum,r)=>sum+r.tokens.total_tokens!,0)).toBe(240);
+  publish();
+  expect(disk().current).toHaveLength(1);
+  add('late','alice',50);
+  vi.setSystemTime(new Date(at(125)));
+  db.prepare("UPDATE codex_usage_status SET checked_at=? WHERE account='native'").run(at(125));
+  publish();publish();
+  expect(disk().current).toHaveLength(3);
+  db.prepare("DELETE FROM codex_usage_dedup_events WHERE account='native'").run();
+  const day={date,checked_at:at(125),timezone,observed:6,partial:false};
+  const index=buildRankingIndex(account,[day]);
+  expect(rankingPage(index,{account,day,dimension:'project'},false).rows).toMatchObject([
+    {name:'app',requests:3,actual_quota:6,children:[{name:'alice',requests:2},{name:'bob',requests:1}]}
+  ]);
+  expect(rankingPage(index,{account,day,dimension:'model',secondary:'user'},false).rows[0].tokens.total_tokens).toBe(360);
+ }finally{vi.useRealTimers();}
 });

@@ -50,6 +50,8 @@ Codex 的公开美元估值按每次请求的模型、速度和输入长度选�
 
 同时查看趋势和项目、模型占比时，传 `query={"view":"periods","granularity":"hour","include_rankings":true}`，在无日期筛选的首页读取 `usage.rankings`。超出内嵌预算或旧快照没有此字段时，继续请求 `view=rankings`。
 
+订阅账号的日报、小时统计和分层排名读取后台发布的内存快照。已结束的分钟按账号和日期分别归档用量与额度，正在采集的分钟只合并到当次报表。首次生成时 `report_pending=true` 表示等待发布，不能解读为零用量。翻页遇到 409 时从首页读取新版本。示例查询 `codex_account.insights` 时传 `query={"view":"cycle","dimension":"project","secondary":"user"}`，依次展开项目、用户和模型。
+
 查账号本轮重置后项目排名，管理员用 `codex_account.insights`，仅限可访问的单个 Codex 订阅账号。传 `view=cycle`，可附加分组和分页参数。按 `cycle.start_at`（下次重置减去周窗口时长）到 `checked_at` 的请求时间汇总。账号已用 `used_percent` 和剩余 `remaining_percent` 取自 `quota_checked_at` 的采样，`reset_at` 为下次重置。项目 `actual_quota` = 本轮 used_percent × 项目本轮预估金额 ÷ 账号本轮全部已计价金额，先分配再分页。缺失值保留 null。cycle 为 null 时无法确认本轮，勿以今日用量代替。检查 partial、cycle.stale 和 usd_coverage。续页带 version 与 offset，409 时从首页重读。
 
 ```json

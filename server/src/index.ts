@@ -218,7 +218,9 @@ async function start() {
   }));
   const refreshReports = () => refreshUsageReports().catch((error: NodeJS.ErrnoException) =>
     app.log.warn({code: error.code, errorType: error.name}, 'Codex usage reports unavailable; background retry scheduled'));
-  startAccountUsage(async () => { await refreshReports(); }, collectSessionStatisticsInventory);
+  // Report refreshes are single-flight and coalesce later publications.
+  // A cold history build must not postpone the next minute scan.
+  startAccountUsage(async () => { void refreshReports(); }, collectSessionStatisticsInventory);
   void refreshReports();
   void backfillTabConversationMemory(() => !shuttingDown).then(result => {
     if (result) app.log.info(result,'Agent conversation archive backfill');

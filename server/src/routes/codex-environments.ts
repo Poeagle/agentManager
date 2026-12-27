@@ -1,9 +1,8 @@
 import {rankingDimensions} from '../shared/account-metrics.js';
-import {queryAccountCycle} from '../services/usage-queries.js';
 import {tryRunUsageJob} from '../services/agents/codex/usage-collection-jobs.js';
 import {accountConfigFiles} from '../services/agents/codex/account-config-files.js';
 import {accountUsageSources,initAccountUsage} from '../services/agents/codex/account-usage.js';
-import {accountRankingDay,readUsageRankings,readUsageReport,refreshUsageReports,usageReportPageSize,usageTargetForEnvironments} from '../services/agents/codex/usage-reports.js';
+import {readAccountRanking,readUsageRankings,readUsageReport,refreshUsageReports,usageReportPageSize,usageTargetForEnvironments} from '../services/agents/codex/usage-reports.js';
 import {cachedAccountStatus,initAccountStatus,publicAccountStatus,redeemAccountReset} from '../services/agents/codex/account-status.js';
 import {cachedEngineBalance,cachedEngineModelCatalog,initEngineBalance} from '../services/agents/codex/engine-balance.js';
 import {grokCredentialConfigured, readGrokAllowance} from '../services/agents/codex/grok-subscription.js';
@@ -107,9 +106,7 @@ async function accountReport(req:import('fastify').FastifyRequest,reply:import('
  if(view==='cycle'&&target.group)return reply.code(400).send({error:'本轮排名仅适用于单个订阅账号'});
  if(dimension&&(target.group||getCodexEnvironment(target.ids[0]).kind==='provider'||cachedEngineBalance(target.ids[0]).auth_mode==='api'))
    return reply.code(400).send({error:'分层排名仅适用于单个订阅账号'});
- const day=dimension&&options.from?accountRankingDay(target,options.from,dimension):undefined;
- const usage=day&&'report_pending' in day?day:
-   view==='cycle'||dimension?await queryAccountCycle({account:target.ids[0],dimension,secondary,day,limit:options.limit,offset:options.offset}):
+ const usage=view==='cycle'||dimension?readAccountRanking(target,{dimension,secondary,date:options.from,limit:options.limit,offset:options.offset}):
    view==='rankings'?await readUsageRankings(target,granularity,options):
    await readUsageReport(target,granularity,{...options,view,metadataOnly,encodedRows:json=>{encoded=json;}});
  if((encoded||dimension||view==='rankings'||view==='cycle')&&(!stillAuthorizedRead(req)||!isAdmin(req.user!.id)||

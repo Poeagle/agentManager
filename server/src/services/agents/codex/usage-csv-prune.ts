@@ -8,7 +8,7 @@ import {aggregateKey,projectedUsageAggregates,type UsageAggregate} from './usage
  * Keep today/yesterday writable for normal collection and midnight recovery. */
 export function pruneUsageCsvDuplicates(account:string):number{
  const db=getDb();let snapshot:ReturnType<typeof readUsageCsv>;
- try{snapshot=readUsageCsv(account);}catch{return 0;}
+ try{snapshot=readUsageCsv(account,false,new Set());}catch{return 0;}
  if(!snapshot)return 0;
  const status=db.prepare('SELECT checked_at FROM codex_usage_status WHERE account=?').get(account) as {checked_at:string|null}|undefined;
  const source=db.prepare('SELECT identity FROM codex_usage_sources WHERE account=?').get(account) as {identity:string}|undefined;
@@ -19,6 +19,8 @@ export function pruneUsageCsvDuplicates(account:string):number{
  if(!stored.length)return 0;
  const keys=new Set<string>();for(const row of stored){const tokens=JSON.parse(row.tokens);if(row.event_key===aggregateKey(row,tokens))keys.add(row.event_key);}
  if(!keys.size)return 0;
+ try{snapshot=readUsageCsv(account,false,new Set(stored.map(row=>row.day)));}catch{return 0;}
+ if(!snapshot)return 0;
  const csv=new Map<string,Record<string,number|null>>();
  for(const [day,,cwd,model,tier,raw,requests] of [...snapshot.history,...snapshot.current]){
   if(typeof day!=='string'||day>=cutoff)continue;

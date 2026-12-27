@@ -1,5 +1,3 @@
-import {accountCycle,type CycleQuery} from './agents/codex/account-cycle.js';
-import {usageRateVersion} from './agents/codex/usage-credits.js';
 import {agentContext} from './agents/index.js';
 import {readTabUsageReport,readSessionListUsage} from './session-statistics.js';
 import type {TabUsageReportQuery,UsageReportPage} from './session-usage-report.js';
@@ -10,13 +8,11 @@ import { readTabUsage } from './session-tab-usage.js';
 import { sessionReadBinding } from './session-identity.js';
 
 type Tab = Parameters<typeof readTabUsage>[0];
-type Query = {kind:'cycle';params:CycleQuery;priceVersion:string}
-  | {kind:'daily';owner:string;timezone:string;options:DailyOptions;quota:DailyQuotaSnapshot}
+type Query = {kind:'daily';owner:string;timezone:string;options:DailyOptions;quota:DailyQuotaSnapshot}
   | {kind:'list';tabs:Tab[]}
   | {kind:'report';tab:Tab;params:TabUsageReportQuery}
   | {kind:'tab';tab:Tab};
-type Result = {kind:'cycle';data:ReturnType<typeof accountCycle>}
-  | {kind:'list';data:ReturnType<typeof readSessionListUsage>} | {kind:'report';data:UsageReportPage|null}
+type Result = {kind:'list';data:ReturnType<typeof readSessionListUsage>} | {kind:'report';data:UsageReportPage|null}
   | {kind:'daily';data:DailySnapshot;access:string|null} | {kind:'tab';data:ReturnType<typeof readTabUsage>};
 export type UsageRequest = {id:number;query:Query};
 export type UsageReply = {id:number;result?:Result};
@@ -81,13 +77,5 @@ export async function querySessionListUsage(sessions:readonly Tab[]){
   const tabs=sessions.map(tabBinding);
   const result=await readers.list.run(JSON.stringify(tabs),{kind:'list',tabs});
   if(result.kind!=='list')throw unavailable();
-  return result.data;
-}
-
-export async function queryAccountCycle(params:CycleQuery){
-  if(!readers)return accountCycle(params);
-  const query={kind:'cycle' as const,params,priceVersion:usageRateVersion()};
-  const result=await readers.daily.run(JSON.stringify(query),query);
-  if(result.kind!=='cycle')throw unavailable();
   return result.data;
 }

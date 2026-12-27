@@ -50,11 +50,11 @@ it.each(['checkpoint','source','timezone','corrupt','projection','counter'] as c
  if(kind==='timezone')db.prepare('UPDATE codex_usage_ledger SET timezone=?').run('Asia/Taipei');
  if(kind==='projection')db.prepare('DELETE FROM codex_usage_dedup_events').run();
  if(kind==='counter')db.prepare("UPDATE codex_usage_events SET tokens=json_set(tokens,'$.total_tokens',101)").run();
- if(kind==='corrupt'){const dir=usageCsvDirectory('native'),manifest=JSON.parse(readFileSync(join(dir,'manifest.json'),'utf8'));writeFileSync(join(dir,manifest.files.history),'bad');}
+ if(kind==='corrupt'){const dir=usageCsvDirectory('native'),manifest=JSON.parse(readFileSync(join(dir,'manifest.json'),'utf8'));writeFileSync(join(dir,Object.values<{usage:string}>(manifest.dates).find(x=>readFileSync(join(dir,x.usage),'utf8').split('\n').length>2)!.usage),'bad');}
  expect(pruneUsageCsvDuplicates('native')).toBe(0);expect(db.prepare('SELECT COUNT(*) n FROM codex_usage_events').get()).toEqual({n:1});
 });
 it('keeps historical data available after CSV corruption and repairs the archive from retained request identities',()=>{
- add('2026-01-01',100);const before=cachedAccountUsage('native').rows;exportUsageCsv('native');const dir=usageCsvDirectory('native'),manifest=JSON.parse(readFileSync(join(dir,'manifest.json'),'utf8'));writeFileSync(join(dir,manifest.files.history),'bad');
+ add('2026-01-01',100);const before=cachedAccountUsage('native').rows;exportUsageCsv('native');const dir=usageCsvDirectory('native'),manifest=JSON.parse(readFileSync(join(dir,'manifest.json'),'utf8'));writeFileSync(join(dir,Object.values<{usage:string}>(manifest.dates).find(x=>readFileSync(join(dir,x.usage),'utf8').split('\n').length>2)!.usage),'bad');
  expect(cachedAccountUsage('native').rows).toEqual(before);expect(cachedAccountUsage('native').storage.kind).toBe('database');exportUsageCsv('native',{rebuild:true});expect(readUsageCsv('native')?.history).toHaveLength(1);expect(cachedAccountUsage('native').rows).toEqual(before);
 });
 it('preserves unknown counters and retains legacy summaries that lack a canonical recoverable identity',()=>{

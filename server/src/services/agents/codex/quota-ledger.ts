@@ -76,7 +76,7 @@ function timed(account:string,first:string,last:string){
 
 // Reopen the first affected pair, including the sample immediately before a
 // late receipt. Never age an endpoint out until its adjoining pair is durable.
-export function publishQuotaIntervals(account:string,timezone:string,dirty?:string,onUpgrade?:(firstDay:string)=>void){
+export function publishQuotaIntervals(account:string,timezone:string,dirty?:string,onUpgrade?:(firstDay:string)=>void,deferPrune=false){
   const db=getDb();
   if(!db.prepare("SELECT 1 FROM sqlite_master WHERE name='codex_quota_samples'").get())return;
   const source=db.prepare('SELECT identity FROM codex_account_status WHERE account=?').pluck().get(account) as string|undefined;
@@ -98,7 +98,6 @@ export function publishQuotaIntervals(account:string,timezone:string,dirty?:stri
   if(samples.length<2)return;
   if(upgrade)onUpgrade?.(usageDay(Date.parse(samples[0].checked_at),timezone));
   const save=db.prepare('INSERT OR REPLACE INTO codex_usage_intervals VALUES(?,?,?,?,?)');
-  const cutoff=new Date(Date.now()-90*86400000).toISOString();
   const commit=db.transaction((batch:Interval[])=>{
     for(const item of batch)save.run(account,source,item.end,item.start,JSON.stringify(item));
   });
@@ -107,7 +106,12 @@ export function publishQuotaIntervals(account:string,timezone:string,dirty?:stri
     const events=timed(account,page[0].checked_at,page.at(-1)!.checked_at);
     commit([...computeIntervals(page,events,boundary??null,timezone)]);
   }
-  db.prepare(`DELETE FROM codex_quota_samples AS q WHERE account=? AND identity=? AND checked_at<?
+  if(!deferPrune)pruneQuotaSamples(account,source);
+}
+
+export function pruneQuotaSamples(account:string,source:string){
+  const cutoff=new Date(Date.now()-90*86400000).toISOString();
+  getDb().prepare(`DELETE FROM codex_quota_samples AS q WHERE account=? AND identity=? AND checked_at<?
     AND EXISTS(SELECT 1 FROM codex_usage_intervals i WHERE i.account=q.account AND i.identity=q.identity
       AND i.start=q.checked_at AND i.end<? AND json_extract(i.data,'$.reason') IS NOT 'pending')`).run(account,source,cutoff,cutoff);
 }

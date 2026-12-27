@@ -219,6 +219,9 @@ describe('Codex account environments and platform ACLs',()=>{
   expect((await app.inject({method:'PUT',url:path,headers:{cookie:cookies.admin},payload:{entries:[{id:'unknown',access:'allow'}]}})).statusCode).toBe(400);
  });
  it('ranks only receipts in the current subscription cycle, including a partial first hour',async()=>{
+  (await import('../src/services/agents/codex/account-usage.js')).initAccountUsage();
+  (await import('../src/services/agents/codex/account-status.js')).initAccountStatus();
+  (await import('../src/services/agents/model-pricing.js')).initModelPricing();
   const url='/api/codex/environments/native/insights?view=cycle';
   const read=(suffix='')=>app.inject({url:url+suffix,headers:{cookie:cookies.admin}});
   expect((await read('&from=2026-12-01')).statusCode).toBe(400);
@@ -246,11 +249,14 @@ describe('Codex account environments and platform ACLs',()=>{
   }
   const interval=db.prepare("INSERT INTO codex_usage_intervals VALUES('native',?,?,?,?)");
   for(const [a,b,points] of [[-60000,-1,30],[1,60000,2]]){
-    interval.run(identity,at(b),at(a),JSON.stringify({reset,shares:[[JSON.stringify([at(a).slice(0,10),hour,cwd,model]),points]]}));
+    interval.run(identity,at(b),at(a),JSON.stringify({reset,start:at(a),end:at(b),change:points,hours:[[hour,points]],shares:[[JSON.stringify([at(a).slice(0,10),hour,cwd,model]),points]]}));
   }
-  const {startUsageQueries}=await import('../src/services/usage-queries.js');
-  const stop=startUsageQueries();
+  const {refreshUsageReports,stopUsageReports}=await import('../src/services/agents/codex/usage-reports.js');
   try{
+   await refreshUsageReports();
+   // Simulate a new collection in progress. All permutations and pages must
+   // still come from the last atomic publication.
+   db.prepare("DELETE FROM codex_usage_dedup_events WHERE account='native'").run();
    const response=await read('&limit=1');
    expect(response.statusCode).toBe(200);
    const {usage}=response.json();
@@ -272,11 +278,13 @@ describe('Codex account environments and platform ACLs',()=>{
    expect((await read('&dimension=model&secondary=project&version='+nested.json().usage.version)).statusCode).toBe(409);
    expect((await app.inject({url:url+'&dimension=user',headers:{cookie:cookies.other}})).statusCode).toBe(404);
    status(reset+60);
+   await refreshUsageReports();
    expect((await read(next)).statusCode).toBe(409);
    status(Math.floor(Date.now()/1000)-1);
+   await refreshUsageReports();
    expect((await read()).json().usage).toMatchObject({cycle:null,rows:[]});
-  }finally{await stop();}
- });
+  }finally{await stopUsageReports();}
+ },60000);
  it('resolves the insights account once per access check and rechecks a disabled account',async()=>{
   const url='/api/codex/environments/native/insights?granularity=hour';
   const sql=vi.spyOn(getDb(),'prepare');
