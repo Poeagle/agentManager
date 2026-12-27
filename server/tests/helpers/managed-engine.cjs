@@ -82,7 +82,15 @@ require('node:readline')
         });
       else update({ sessionUpdate: 'tool_call', toolCallId: 'read', title: 'read', status: 'in_progress' });
     }
-    if (mode === 'meter') {
+    const ordinary =
+      mode === '1'
+        ? 'first reply'
+        : mode === '在不在啊'
+          ? 'second reply'
+          : mode === 'post-reset'
+            ? 'fresh answer'
+            : undefined;
+    if (mode === 'meter' || ordinary) {
       const target = sdk
         ? JSON.parse(require('node:fs').readFileSync(process.env.DSH_HOME + '/cordis.patch.yml'))[0].config
             .providers.octo
@@ -97,6 +105,7 @@ require('node:readline')
           headers: { Authorization: 'Bearer ' + key },
           body: JSON.stringify({ model, stream: true }),
         }).then((r) => r.text());
+      if (ordinary) return model === 'fixture' ? finish(ordinary) : call().then(() => finish(ordinary));
       return call()
         .then(() => {
           if (sdk)
@@ -119,5 +128,5 @@ require('node:readline')
         })
         .then(() => finish('measured'));
     }
-    finish(mode === '1' ? 'first reply' : mode === '在不在啊' ? 'second reply' : 'done');
+    finish('done');
   });

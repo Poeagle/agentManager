@@ -286,6 +286,24 @@ describe.each(['opencode', 'deepseek'])('%s managed sessions', (agent) => {
     expect(new Set(rows.map((m) => m.turn_id)).size).toBe(1);
     expect(await loadRecentPromptContext(current, 1)).toEqual([{ user: 'progress', assistant: 'done' }]);
   });
+  it('accepts stop-and-wait for the just-finished turn but never another turn', async () => {
+    const { session } = (await create(binding)).json();
+    const c = agentContext({ ...session, project_path: db.dir });
+    const stop = (turn_id: string) =>
+      app.inject({
+        method: 'POST',
+        headers: { cookie },
+        url: '/api/sessions/' + session.id + '/conversation/stop',
+        payload: { expected_native_id: c.nativeId, turn_id, wait_for_idle: true },
+      });
+    await engine.input.submit(c, 'first');
+    await vi.waitFor(async () => expect((await engine.runtime.read(c)).state).toBe('idle'));
+    const turn = (await engine.history.read(c, {}))!.messages.at(-1)!.turn_id!;
+    expect((await stop(turn)).statusCode).toBe(200);
+    await engine.input.submit(c, 'second');
+    await vi.waitFor(async () => expect((await engine.runtime.read(c)).state).toBe('idle'));
+    expect((await stop(turn)).statusCode).toBe(409);
+  });
   it('clears a confirmed launch preference in the composer', async () => {
     const { session } = (await create(binding)).json();
     const data = await app.inject({ url: '/api/sessions/' + session.id + '/controls', headers: { cookie } });

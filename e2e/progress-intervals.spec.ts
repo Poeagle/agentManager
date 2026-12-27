@@ -24,7 +24,8 @@ test('progress badges and folding keep metadata separate from the message conten
   const header = page.locator('.workspace-header');
   const tools = header.locator('.workspace-global-tool');
   await expect(tools.first()).toBeVisible();
-  await expect(header.locator('.session-pane-switch button').first()).toBeVisible();
+  const activeChat=header.getByRole('button',{name:'对话',exact:true,pressed:true});
+  await expect(activeChat).toBeVisible();
   await expect(chat.locator('.session-chat-editor')).toBeVisible();
   await page.screenshot({path:info.outputPath('desktop-workspace.png')});
   const geometry = await page.evaluate(() => {
@@ -38,13 +39,13 @@ test('progress badges and folding keep metadata separate from the message conten
       label: tools.map(tool => tool.textContent?.trim()).join(''),
       toolWidths: [...new Set(tools.map(tool => tool.getBoundingClientRect().width))],
       toolGap: tools[1].getBoundingClientRect().left - tools[0].getBoundingClientRect().right,
-      mode: box('.session-pane-switch button').height,
+      mode: box('.workspace-project-tool[aria-pressed=true]').height,
       messageGap: getComputedStyle(document.querySelector('.session-chat-message')!).marginBottom,
       userPadding: getComputedStyle(document.querySelector('.conversation-user-card')!).padding,
     };
   });
   expect(geometry).toEqual({header:32, sidebar:232, project:26, session:24, label:'',
-    toolWidths:[28], toolGap:2, mode:24, messageGap:'16px', userPadding:'4px 0px'});
+    toolWidths:[28], toolGap:2, mode:26, messageGap:'16px', userPadding:'4px 0px'});
   await expect(header).toHaveCSS('background-color','rgb(255, 255, 255)');
   const brand = header.getByRole('heading', {name: 'Agents', exact: true});
   await expect(brand).toHaveText('Agents');
@@ -56,13 +57,13 @@ test('progress badges and folding keep metadata separate from the message conten
   await expect(page.locator('.workspace-navigation')).toHaveCSS('background-color', conversationBackground);
   await expect(page.locator('.workspace-session-sidebar:visible').first()).toHaveCSS('background-color', conversationBackground);
   await expect(page.locator('.workspace-session-list .workspace-tab[data-active=true]').first()).toHaveCSS('background-color','rgb(243, 244, 247)');
-  await expect(header.locator('.session-pane-switch [aria-pressed=true]')).toHaveCSS('color','rgb(37, 99, 235)');
+  await expect(activeChat).toHaveCSS('color','rgb(37, 99, 235)');
   const fontSizes = await header.evaluate(el => {
     const sizes = (selector: string) => Array.from(el.querySelectorAll(selector), node => getComputedStyle(node).fontSize);
     return {brand: sizes('.workspace-brand'),
-      modes: [...new Set(sizes('.session-pane-switch button'))]};
+      icons: [...new Set(Array.from(el.querySelectorAll('.workspace-project-tool svg'),icon=>icon.getBoundingClientRect().width))]};
   });
-  expect(fontSizes).toEqual({brand:['13px'], modes:['11px']});
+  expect(fontSizes).toEqual({brand:['13px'], icons:[16]});
   await expect(chat.locator('.session-chat-editor')).toHaveCSS('font-size', '16px');
   await expect(chat.locator('.conversation-user-card .session-chat-user-text').first()).toHaveCSS('font-size','16px');
   await expect(chat.locator('.session-chat-message.user time').first()).toHaveCSS('font-size','11px');

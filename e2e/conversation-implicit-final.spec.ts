@@ -43,6 +43,7 @@ test('renders an unphased Codex completion as the conclusion across reload',asyn
     await page.goto('/');
     const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});
     await expect(chat.getByText('Event stream connected',{exact:true})).toBeVisible();
+    for(const client of wss.clients)client.send(JSON.stringify({method:'turn/started',params:{threadId:native,turn:{id:turn}}}));
     appendFileSync(log,
       record('event_msg',{type:'task_started',turn_id:turn})
       +record('event_msg',{type:'user_message',message:'介绍你自己'})
@@ -50,6 +51,7 @@ test('renders an unphased Codex completion as the conclusion across reload',asyn
       +record('response_item',{type:'message',id:'native-answer',role:'assistant',internal_chat_message_metadata_passthrough:{turn_id:turn},content:[{type:'output_text',text:answer}]})
       +record('event_msg',{type:'token_count',info:{total_token_usage:{total_tokens:100},last_token_usage:{total_tokens:100,input_tokens:80,output_tokens:20}}})
       +record('event_msg',{type:'task_complete',turn_id:turn,last_agent_message:answer}));
+    for(const client of wss.clients)client.send(JSON.stringify({method:'item/completed',params:{threadId:native,turnId:turn,item:{type:'agentMessage',id:'native-answer',text:answer}}}));
     for(const client of wss.clients)client.send(JSON.stringify({method:'turn/completed',params:{threadId:native,turn:{id:turn,status:'completed'}}}));
     const conclusions=chat.locator('article[data-phase="final"]').filter({hasText:answer});
     await expect(conclusions).toHaveCount(1);

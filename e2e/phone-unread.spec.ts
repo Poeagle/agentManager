@@ -275,6 +275,8 @@ test('adds a project on the phone and keeps it after the last agent is deleted u
   await page.route('**/api/codex/environments', route => route.fulfill({ json: {
     environments: [{ id: 'native', name: '测试账号', enabled: true, auth_mode: 'account', kind: 'account' }],
   } }));
+  // This test supplies the session itself, including the managed-engine readiness check.
+  await page.route('**/api/sessions/prepare',route=>route.fulfill({json:{ready:true,count:1}}));
   const { user } = await auth.json();
   await page.route('**/api/sessions', async route => {
     if (route.request().method() !== 'POST') return route.fallback();

@@ -541,16 +541,19 @@ for(const cli of ['opencode','deepseek'])test(cli+' reconciles live sends, tool 
     await expect(chat.getByText('second reply',{exact:true})).toBeVisible();
     const first=['1','first reply','在不在啊','second reply'];
     await expect.poll(rows).toEqual(first);
+    await expect(chat.locator('article[data-phase="final"] .session-chat-message-statistics').filter({hasText:/1 round.*0 calls/})).toHaveCount(2);
+    await page.screenshot({path:info.outputPath(cli+'-ordinary.png')});
     await assertSettled();
     await send('approve');
     await expect(chat.getByText('approved',{exact:true})).toBeVisible();
     await send('meter');
-    const stats=chat.locator('.session-chat-message-statistics').filter({hasText:/2 rounds.*1 call/});
+    const stats=chat.locator('article[data-phase="final"] .session-chat-message-statistics').filter({hasText:/2 rounds.*1 call/});
     await expect(stats.first()).toHaveAttribute('title',/Total 240.*Cache 120.*Output 40[\s\S]*Estimated USD: (?!unknown)/);
     await page.reload();
     await expect.poll(rows).toEqual([...first,'approve','approved','meter','measured']);
     await expect(stats.first()).toHaveAttribute('title',/Total 240[\s\S]*Estimated USD: (?!unknown)/);
     await assertSettled();
+    await page.screenshot({path:info.outputPath(cli+'-receipts.png')});
     await send('ask');
     await page.getByRole('textbox',{name:'Which?',exact:true}).fill('chosen');
     await page.getByRole('button',{name:'提交回答',exact:true}).click();
@@ -590,14 +593,47 @@ for(const cli of ['opencode','deepseek'])test(cli+' reconciles live sends, tool 
     await expect(chat.getByText('post-reset',{exact:true})).toBeVisible();
     await page.reload();
     await expect(chat.getByText('post-reset',{exact:true})).toHaveCount(1);
-    await expect(chat.getByText('done',{exact:true}).last()).toBeVisible();
+    await expect(chat.getByText('fresh answer',{exact:true})).toHaveCount(1);
+    await expect(chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'})).toHaveText('');
     await page.setViewportSize({width:390,height:844});
     await expect(chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'})).toBeInViewport();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+    await expect(chat.getByText('fresh answer',{exact:true})).toBeInViewport();
+    await page.screenshot({path:info.outputPath(cli+'-narrow.png')});
     await page.setViewportSize({width:1280,height:720});
     await assertSettled();
   } finally {
     server.closeAllConnections();
     await new Promise<void>(resolve=>server.close(()=>resolve()));
   }
+});
+
+test.describe('managed mobile conversation',()=>{
+  test.use({hasTouch:true,isMobile:true,viewport:{width:375,height:812},
+    userAgent:'Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148'});
+  for(const cli of ['opencode','deepseek'])test(cli+' sends twice on a phone without duplicate or pending rows',async({page}, info)=>{
+    await prepareProjects(page);
+    const id='mobile'+cli+info.retry;
+    const created=await page.request.post('/api/agent-management/'+cli+'/providers',{data:{
+      id,name:id,kind:'api',apiKey:'fixture-only',fields:{baseUrl:'http://127.0.0.1:1/v1',models:['fixture'],protocol:'responses'}
+    }});
+    expect(created.ok()).toBeTruthy();
+    await page.goto('/');
+    await page.getByRole('button',{name:'在 '+projects[0]+' 新建 agent'}).tap();
+    const dialog=page.getByRole('dialog').last();
+    await dialog.getByLabel('类型').selectOption(cli);
+    await dialog.getByLabel('账号',{exact:true}).selectOption({label:id});
+    await dialog.getByRole('button',{name:'新建 agent',exact:true}).tap();
+    const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});
+    for(const [text,reply] of [['1','first reply'],['在不在啊','second reply']]){
+      await chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'}).fill(text);
+      await chat.getByRole('button',{name:'发送消息',exact:true}).tap();
+      await expect(chat.getByText(reply,{exact:true})).toBeVisible();
+    }
+    await expect(chat.locator('.session-chat-user-text')).toHaveText(['1','在不在啊']);
+    await expect(chat.getByText(/等待 Agent 接收|分页标识无效|恢复或重载时应用/)).toHaveCount(0);
+    await expect(chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'})).toBeInViewport();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+    await page.screenshot({path:info.outputPath(cli+'-phone.png')});
+  });
 });

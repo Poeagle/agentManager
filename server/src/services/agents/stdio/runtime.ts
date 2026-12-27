@@ -77,6 +77,9 @@ export class Runtime implements Events {
       observed_at: now(),
       last_activity_at: this.ended ?? this.started,
       last_turn_ended_at: this.ended,
+      // A stop-and-wait can race the final frame. Only this exact idle
+      // turn may authorize a subsequent brief or new conversation.
+      completed_turn_id: this.ended ? (this.messages.at(-1)?.turn_id ?? undefined) : undefined,
       pending_question_count: this.interactions.size,
     };
   }
