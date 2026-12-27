@@ -53,21 +53,18 @@ export function usePhoneWorkspace(
       // Track Safari's focus zoom while typing, but ignore zoom in file previews.
       const editing = document.activeElement?.matches('input,textarea,[contenteditable="true"]');
       if (viewport.scale !== 1 && !editing) return;
-      // The standalone viewport can exclude the status bar even though the
-      // workspace already reserves it as top padding. Keep keyboard pans intact.
-      let height = viewport.height;
-      const gap = screen.height - height;
-      if (
-        gap > 0 && viewport.scale === 1 && viewport.offsetTop === 0 &&
+      // Never draw outside the visual viewport. A standalone window can end
+      // above the home indicator, already leaving the bottom inset clear.
+      const gap = screen.height - viewport.height;
+      const bottomCovered = gap > 0 && viewport.scale === 1 && viewport.offsetTop === 0 &&
         Math.round(viewport.width) === screen.width &&
-        (standalone.matches || ('standalone' in navigator && navigator.standalone === true))
-      ) {
-        const inset = parseFloat(getComputedStyle(workspace).paddingTop);
-        if (inset > 0 && Math.abs(gap - inset) < 1) height = screen.height;
-      }
+        (standalone.matches || ('standalone' in navigator && navigator.standalone === true)) &&
+        Math.abs(gap - parseFloat(getComputedStyle(workspace).paddingTop)) < 1;
+      if (bottomCovered) style.setProperty('--phone-bottom-inset', '0px');
+      else style.removeProperty('--phone-bottom-inset');
       style.setProperty('--phone-width', viewport.width + 'px');
       style.setProperty('--phone-left', Math.max(0, viewport.offsetLeft) + 'px');
-      style.setProperty('--phone-height', height + 'px');
+      style.setProperty('--phone-height', viewport.height + 'px');
       style.setProperty('--phone-top', Math.max(0, viewport.offsetTop) + 'px');
     }
     // In standalone mode the first event can precede the keyboard animation.
@@ -100,6 +97,7 @@ export function usePhoneWorkspace(
       style.removeProperty('--phone-width');
       style.removeProperty('--phone-left');
       style.removeProperty('--phone-height');
+      style.removeProperty('--phone-bottom-inset');
       style.removeProperty('--phone-top');
     };
   }, [mobile, layout, onBack]);

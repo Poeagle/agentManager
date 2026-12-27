@@ -1259,6 +1259,28 @@ test.describe('mobile workspace', () => {
     incoming = false;
     notify!();
     await expect(notices).toHaveText('');
+    // A standalone phone may clip painting below the reported visual viewport.
+    const device = await page.context().newCDPSession(page);
+    try {
+      await device.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 59, bottom: 34 } });
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, 'standalone', { configurable: true, value: true });
+        Object.defineProperty(window.visualViewport!, 'height', { configurable: true, value: screen.height - 59 });
+        window.visualViewport!.dispatchEvent(new Event('resize'));
+      });
+      const composer = page.locator('.session-chat-composer:visible');
+      await expect(composer.getByRole('button', { name: '发送消息' })).toBeVisible();
+      const bounds = (await composer.boundingBox())!;
+      expect(bounds.y + bounds.height).toBeLessThanOrEqual(844 - 59);
+    } finally {
+      await device.send('Emulation.setSafeAreaInsetsOverride', { insets: {} });
+      await device.detach();
+      await page.evaluate(() => {
+        Reflect.deleteProperty(navigator, 'standalone');
+        Reflect.deleteProperty(window.visualViewport!, 'height');
+        window.visualViewport!.dispatchEvent(new Event('resize'));
+      });
+    }
     // Mobile Safari can pan its visual viewport independently of layout when editing.
     await page.evaluate(() => {
       const viewport = window.visualViewport!;
