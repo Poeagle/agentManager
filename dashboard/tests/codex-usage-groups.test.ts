@@ -1,7 +1,7 @@
 import {expect,it} from 'vitest';
 import {groupUsage,estimatableUsageRows,type UsageRow,type UsageGroup,type Dimension} from '../src/components/codex-usage-groups';
 const metrics=(input:number,cached:number|null)=>({tokens:{input_tokens:input,cached_input_tokens:cached,output_tokens:0,total_tokens:input},estimated_credits:input/100,credit_coverage:{covered:1,total:1}});
-const row=(date:string,cwd:string,model:string,input:number,cached:number|null):UsageRow=>({date,cwd,project_name:'Same name',...metrics(input,cached),models:[{model,...metrics(input,cached)}]});
+const row=(date:string,cwd:string,model:string,input:number,cached:number|null):UsageRow=>({date,cwd,project_name:cwd.split('/').pop(),...metrics(input,cached),models:[{model,...metrics(input,cached)}]});
 const rows=[row('2026-12-31','/a','large',900,900),row('2027-01-01','/a','small',100,0),row('2027-01-03','/b','large',200,100),row('2027-01-04','/a','large',50,25)];
 function verify(nodes:UsageGroup[]){for(const node of nodes){if(node.children.length){expect(node.children.reduce((sum,n)=>sum+n.metrics.tokens.total_tokens!,0)).toBe(node.metrics.tokens.total_tokens);expect(node.children.reduce((sum,n)=>sum+(n.metrics.estimated_credits??0),0)).toBeCloseTo(node.metrics.estimated_credits!);verify(node.children);}}}
 it('preserves totals and credit estimates at every level for all supported dimensions',()=>{
@@ -54,4 +54,9 @@ it('preserves superAgent shares in every dimension and separates same-channel ag
 it('keeps separate dates when the exact hour is unknown',()=>{
  const entries=rows.slice(0,2).map(entry=>({...entry,super_agent:{id:'web',name:'网页 superAgent'}}));
  expect(groupUsage(entries,'hour').map(group=>group.label)).toEqual(['2027-01-01 time unknown','2026-12-31 time unknown']);
+});
+
+it('combines same-name projects across users and counts distinct directories',()=>{
+ const groups=groupUsage(['/data/alice/app','/data/bob/app'].map(cwd=>row('2026-12-28',cwd,'model',100,25)),'day');
+ expect(groups[0].children).toMatchObject([{label:'app',detail:'2 个工作目录',metrics:{tokens:{total_tokens:200}}}]);
 });

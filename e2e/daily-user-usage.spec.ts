@@ -725,7 +725,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       await bar.screenshot({path:info.outputPath(`${view}-${width}.png`)});
       await account.getByRole('button',{name:/查看本轮和今日项目排名/}).click();
       const ranking=page.getByRole('dialog',{name:'账号项目排名'});
-      await expect(ranking.getByRole('rowheader')).toHaveText('研发工作台');
+      await expect(ranking.getByRole('rowheader')).toHaveText('研发工作台1 用户');
       await expect(ranking.getByRole('cell',{name:width>=880?/892,600,000/:'892.6M'})).toBeVisible();
       await expect(ranking.getByRole('columnheader',{name:'缓存率'})).toHaveCount(width>=880?1:0);
       if(width>=880){
@@ -737,7 +737,10 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       expect(await ranking.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
       await ranking.getByRole('button',{name:'展开 研发工作台'}).click();
       await ranking.getByRole('button',{name:'展开 成员甲'}).click();
-      await expect(ranking.getByRole('rowheader')).toHaveText(['研发工作台','成员甲','测试模型']);
+      await expect(ranking.getByRole('rowheader')).toHaveText(['研发工作台1 用户','成员甲1 模型','测试模型']);
+      const offsets=await ranking.locator('.ci-group-title').evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().left));
+      expect(offsets[0]).toBeLessThan(offsets[1]);
+      expect(offsets[1]).toBeLessThan(offsets[2]);
       await ranking.screenshot({path:info.outputPath(`cycle-${view}-${width}.png`)});
       await ranking.getByRole('button',{name:'今日'}).click();
       await expect(ranking.getByRole('rowheader')).toHaveText('今日工作台');

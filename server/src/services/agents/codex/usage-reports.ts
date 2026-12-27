@@ -2,7 +2,7 @@ import {createServiceReader} from '../../service-reader.js';
 import type {BlockQuery,BlockReply} from '../../usage-block-worker.js';
 import {accumulateRanks,reportSnapshotRowLimit,usageReportPageSize,type ProjectUsage,type RankRange} from './usage-blocks.js';
 export {reportSnapshotRowLimit,usageReportPageSize} from './usage-blocks.js';
-import {aggregateMetrics,quotaShare,type Metrics,type RankingDimension,type UsageRank} from '../../../shared/account-metrics.js';
+import {usageProjectKey,aggregateMetrics,quotaShare,type Metrics,type RankingDimension,type UsageRank} from '../../../shared/account-metrics.js';
 import {createHash} from 'node:crypto';
 import {deflateRawSync,inflateRawSync} from 'node:zlib';
 import type { Worker } from 'node:worker_threads';
@@ -277,7 +277,7 @@ function calendarPeriods(rows:ProjectUsage[], hourly:boolean) {
     const first=items[0];
     const estimates=items.flatMap(row=>row.models?.length?row.models:[row]);
     return {date:first.date,...hourly?{hour:first.hour??null}:{},
-      project_count:new Set(items.map(r=>r.super_agent?null:r.cwd)).size,
+      project_count:new Set(items.map(usageProjectKey)).size,
       ...aggregateMetrics(estimates)};
   });
 }

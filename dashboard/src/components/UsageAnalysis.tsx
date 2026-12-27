@@ -32,7 +32,7 @@ function entry(map:Map<string,Entry>, id:string, label:string, path?:string) {
  if (!item) {
   item={label,path,totals:blank()};
   map.set(id,item);
- }
+ }else if(item.path!==path)delete item.path;
  return item.totals;
 }
 

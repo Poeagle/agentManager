@@ -723,7 +723,7 @@ it('attributes proven mixed-session receipts to the submitting actor, never the 
    const stamp=new Date(now).toISOString();
    const tokens={_session:'mixed',_turn:id,input_tokens:50,cached_input_tokens:25,output_tokens:10,reasoning_output_tokens:2,total_tokens:60};
    db.prepare('INSERT INTO codex_usage_dedup_events(account,event_key,day,cwd,tokens,at) VALUES(?,?,?,?,?,?)')
-    .run('native',createHash('sha256').update(JSON.stringify(['request',id])).digest('hex'),stamp.slice(0,10),'/fixture',JSON.stringify(tokens),stamp);
+    .run('native',createHash('sha256').update(JSON.stringify(['request',id])).digest('hex'),stamp.slice(0,10),'/data/teammate/fixture',JSON.stringify(tokens),stamp);
  }
  expect(dailyUsageRecipients(db,key,['a','a'])).toEqual([other]);
  expect(accountSources('native',120)).toEqual({platform:60,pending:60,external:null});
@@ -912,6 +912,53 @@ it('recovers incomplete input evidence only for the bound user on matching accou
    }) as {detail:string}[]);
    expect(steps.map(s=>s.detail).filter(d=>/^SCAN (f$|usage\d+\.statistics_templates)/.test(d))).toEqual([]);
  }finally{sql.mockRestore();}
+});
+
+it('groups directory users without a platform account, but keeps verified senders on shared projects',async()=>{
+ const {accountCycle}=await import('../src/services/agents/codex/account-cycle.js');
+ const {usageRequestKey}=await import('../src/services/agents/codex/usage-storage.js');
+ initAccountUsage();
+ const db=getDb(),checked_at='2026-12-22T13:00:00Z';
+ const day={date:checked_at.slice(0,10),checked_at,timezone:'UTC',observed:9,partial:false};
+ const paths=['/data/alice/shared','/data/alice/docs/english','/home/bob','/home/xlli/bob/app',
+   '/home/xlli','/tmp/other','/data/alice/shared','/data/bob/shared','/home/daily-other/work'];
+ for(const [i,cwd] of paths.entries()){
+   const id='event-'+i;
+   if(i===6)tab(id,id,other);
+   if(i!==1)receipt(source('codex',id),checked_at,id);
+   const tokens={_session:id,input_tokens:50,cached_input_tokens:25,output_tokens:10,reasoning_output_tokens:2,total_tokens:60};
+   db.prepare("INSERT INTO codex_usage_dedup_events(account,event_key,day,cwd,model,tokens,at) VALUES('native',?,?,?,?,?,?)")
+     .run(usageRequestKey(id),day.date,cwd,'gpt-6-sol',JSON.stringify(tokens),checked_at);
+ }
+ refreshDailyStatistics(db);
+ const users=accountCycle({account:'native',dimension:'user',day}).rows;
+ expect(users.map(r=>r.name).sort()).toEqual(['alice','bob','daily-other','xlli','未归属']);
+ expect(users.find(r=>r.name==='alice')).toMatchObject({requests:2,directory_requests:2});
+ expect(users.find(r=>r.name==='bob')).toMatchObject({requests:3,directory_requests:3});
+ expect(users.find(r=>r.name==='未归属')).toMatchObject({requests:1,unattributed:true});
+ const shared=accountCycle({account:'native',dimension:'project',day}).rows.find(r=>r.name==='shared')!;
+ expect(shared).toMatchObject({requests:3,directory_count:2});
+ expect(shared.cwd).toBeUndefined();
+ expect(shared.children!.map(r=>r.name).sort()).toEqual(['alice','bob','daily-other']);
+ expect(users.find(r=>r.name==='daily-other')).toMatchObject({requests:2,directory_requests:1});
+ expect(users.reduce((n,r)=>n+r.requests,0)).toBe(9);
+ expect(users.reduce((n,r)=>n+r.actual_quota!,0)).toBeCloseTo(9);
+});
+
+it('never treats conflicting platform bindings as an external directory user',async()=>{
+ const {accountCycle}=await import('../src/services/agents/codex/account-cycle.js');
+ const {usageRequestKey}=await import('../src/services/agents/codex/usage-storage.js');
+ initAccountUsage();
+ const db=getDb(),checked_at='2026-12-22T13:00:00Z',id='shared-binding';
+ const day={date:checked_at.slice(0,10),checked_at,timezone:'UTC',observed:1,partial:false};
+ tab('one-user',id,owner);
+ tab('other-user',id,other);
+ receipt(source('codex',id),checked_at,id);
+ const tokens={_session:id,input_tokens:50,cached_input_tokens:25,output_tokens:10,reasoning_output_tokens:2,total_tokens:60};
+ db.prepare("INSERT INTO codex_usage_dedup_events(account,event_key,day,cwd,model,tokens,at) VALUES('native',?,?,?,?,?,?)")
+   .run(usageRequestKey(id),day.date,'/data/alice/shared','gpt-6-sol',JSON.stringify(tokens),checked_at);
+ refreshDailyStatistics(db);
+ expect(accountCycle({account:'native',dimension:'user',day}).rows).toMatchObject([{unattributed:true,requests:1}]);
 });
 
 it('splits daily and weekly quota by USD when users have identical request and token counts',async()=>{

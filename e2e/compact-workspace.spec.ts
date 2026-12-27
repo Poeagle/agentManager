@@ -1303,7 +1303,7 @@ test.describe('mobile workspace', () => {
     await page.emulateMedia({reducedMotion:'no-preference'});
     await accountRanking.getByRole('button',{name:'用户'}).tap();
     const users=page.getByRole('dialog',{name:'账号用户排名'});
-    await expect(users.getByRole('rowheader')).toHaveText(['成员甲','未归属']);
+    await expect(users.getByRole('rowheader')).toHaveText(['成员甲1 项目','未归属']);
     await expect(users.locator('header')).toContainText('00:00 至 00:42');
     await expect(users.locator('header')).toContainText('剩余 59%');
     await expect(users.locator('header')).toContainText('重置后 00:17–00:42 2.50%');
@@ -1312,6 +1312,7 @@ test.describe('mobile workspace', () => {
     await users.getByRole('button',{name:'展开 成员甲'}).tap();
     await users.getByRole('button',{name:'展开 研发平台'}).tap();
     await expect(users.getByRole('rowheader',{name:'测试模型'})).toBeVisible();
+    expect(await users.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
     await users.screenshot({path:info.outputPath('users-320.png')});
     await page.setViewportSize({width:393,height:852});
     await users.screenshot({path:info.outputPath('users-393.png')});

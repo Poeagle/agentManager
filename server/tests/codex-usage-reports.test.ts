@@ -232,3 +232,13 @@ it('uses the entire ranked range for projects and models when daily quota jumps 
  const report=packReport({day,hour:{rows:[]}} as unknown as Parameters<typeof packReport>[0]);
  expect(report.rankings?.day?.map(r=>r.quota)).toEqual([2,2,2,2]);
 });
+
+it('counts same-name project directories once in calendars and rankings, retaining raw detail',()=>{
+ const rows=['alice','bob'].map(user=>({date:'2026-12-28',cwd:'/data/'+user+'/app',tokens:{total_tokens:25}}));
+ const report=packReport({day:{rows},hour:{rows:[]}} as unknown as Parameters<typeof packReport>[0]);
+ expect(report.periods?.day).toMatchObject([{project_count:1}]);
+ const projects=report.rankings?.day?.filter(r=>r.kind==='project');
+ expect(projects).toMatchObject([{label:'app',tokens:50}]);
+ expect(projects![0].path).toBeUndefined();
+ expect(report.day.rows).toHaveLength(2);
+});
