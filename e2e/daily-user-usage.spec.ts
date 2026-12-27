@@ -436,7 +436,7 @@ test('Claude wallet follows the bound session in Projects and Channels', async (
   }));
   const checkWallet = async (scope:Locator, view:string) => {
     const account = scope.locator('.conversation-reading-toolbar .conversation-active-account');
-    for (const width of [1600,390,320]) {
+    for (const width of [1600,1004,390,320]) {
       await page.setViewportSize({width,height:900});
       if (width === 390) await scope.getByRole('button',{name:'账号用量',exact:true}).click();
       await expect(account.getByText('Gateway')).toBeVisible();
@@ -689,16 +689,22 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
   }));
   await page.route('**/api/codex/environments/native/insights?from=*',route=>{
     const date=new URL(route.request().url()).searchParams.get('from');
-    return route.fulfill({json:{usage:{checked_at:date+'T00:42:50+08:00',timezone:'Asia/Taipei',
-      rows:[{date,cwd:'/workspace',project_name:'今日工作台',estimated_usd:77.35,actual_quota:1.5,
+    if(route.request().url().includes('dimension=user'))return route.fulfill({json:{usage:{dimension:'user',observed:1.5,
+      checked_at:date+'T00:42:50+08:00',timezone:'Asia/Taipei',rows:[{name:'成员甲',estimated_usd:77.35,actual_quota:1.5,
+      requests:33,tokens:{input_tokens:12500,total_tokens:13000},usd_coverage:{covered:33,total:33}}]}}});
+    return route.fulfill({json:{usage:{dimension:'project',checked_at:date+'T00:42:50+08:00',timezone:'Asia/Taipei',
+      rows:[{date,requests:33,name:'今日工作台',estimated_usd:77.35,actual_quota:1.5,
         tokens:{input_tokens:12500,cached_input_tokens:200,output_tokens:500,total_tokens:13000},usd_coverage:{covered:33,total:33}}]}}});
   });
-  await page.route('**/api/codex/environments/native/insights?view=cycle',route=>{
+  await page.route('**/api/codex/environments/native/insights?view=cycle&dimension=project',route=>{
     const at=(days:number)=>new Date(Date.now()+days*86400000).toISOString();
     const cycle={start_at:at(-3),checked_at:at(0),reset_at:at(4),quota_checked_at:at(0),used_percent:8,remaining_percent:92};
-    return route.fulfill({json:{usage:{cycle,rows:[{name:'研发工作台',requests:1623,estimated_usd:552.65,actual_quota:7.82,
+    const details={requests:1623,estimated_usd:552.65,actual_quota:8,
+      usd_breakdown:{input:201.1,cache:120.1,output:231.45,reasoning:null},
       tokens:{input_tokens:881100000,cached_input_tokens:852000000,output_tokens:11500000,total_tokens:892600000},
-      usd_coverage:{covered:1623,total:1623}}]}}});
+      usd_coverage:{covered:1623,total:1623}};
+    return route.fulfill({json:{usage:{cycle,dimension:'project',rows:[{name:'研发工作台',...details,children:[
+      {name:'成员甲',...details,children:[{name:'测试模型',...details}]}]}]}}});
   });
   let balance = '58599.943133';
   await page.route('**/api/codex/environments/native/reset-credits', route => route.fulfill({
@@ -707,7 +713,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
   const check = async (scope:Locator, view:string) => {
     const bar = scope.locator('.conversation-reading-toolbar');
     const account = bar.locator('.conversation-active-account');
-    for (const width of [1600,390,320]) {
+    for (const width of [1600,1004,390,320]) {
       await page.setViewportSize({width,height:900});
       if (width === 390) await scope.getByRole('button',{name:'账号用量',exact:true}).click();
       await expect(account.getByText('(92%)')).toBeInViewport({ratio:1});
@@ -720,15 +726,29 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       await account.getByRole('button',{name:/查看本轮和今日项目排名/}).click();
       const ranking=page.getByRole('dialog',{name:'账号项目排名'});
       await expect(ranking.getByRole('rowheader')).toHaveText('研发工作台');
-      await expect(ranking.getByRole('cell',{name:width===1600?'892,600,000':'892.6M'})).toBeVisible();
-      if(width===1600)await expect(ranking.getByRole('cell',{name:'852,000,000'})).toBeVisible();
+      await expect(ranking.getByRole('cell',{name:width>=880?/892,600,000/:'892.6M'})).toBeVisible();
+      await expect(ranking.getByRole('columnheader',{name:'缓存率'})).toHaveCount(width>=880?1:0);
+      if(width>=880){
+        await expect(ranking.getByText('96.70%',{exact:true})).toBeVisible();
+        await expect(ranking.getByText('(321.20)',{exact:true})).toBeVisible();
+        await expect(ranking.getByText('(552.65)',{exact:true})).toBeVisible();
+      }
+      if(width>=880)await expect(ranking.getByRole('cell',{name:'852,000,000'})).toBeVisible();
       expect(await ranking.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
+      await ranking.getByRole('button',{name:'展开 研发工作台'}).click();
+      await ranking.getByRole('button',{name:'展开 成员甲'}).click();
+      await expect(ranking.getByRole('rowheader')).toHaveText(['研发工作台','成员甲','测试模型']);
       await ranking.screenshot({path:info.outputPath(`cycle-${view}-${width}.png`)});
       await ranking.getByRole('button',{name:'今日'}).click();
       await expect(ranking.getByRole('rowheader')).toHaveText('今日工作台');
       await expect(ranking).toContainText('00:00 至 00:42');
-      await expect(ranking.getByRole('cell',{name:'12,500'})).toBeVisible({visible:width===1600});
+      await expect(ranking.getByRole('cell',{name:'12,500'})).toBeVisible({visible:width>=880});
       await ranking.screenshot({path:info.outputPath(`today-${view}-${width}.png`)});
+      await ranking.getByRole('button',{name:'用户'}).click();
+      const users=page.getByRole('dialog',{name:'账号用户排名'});
+      await expect(users.getByRole('rowheader')).toHaveText('成员甲');
+      await expect(users.locator('header')).toContainText('00:00 至 00:42');
+      await expect(users.getByRole('cell',{name:'12,500'})).toBeVisible({visible:width>=880});
       await page.keyboard.press('Escape');
       await expect(ranking).toHaveCount(0);
     }

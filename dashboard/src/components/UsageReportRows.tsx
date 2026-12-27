@@ -1,6 +1,7 @@
 import {useEffect,useEffectEvent,useMemo,useState,type ReactNode} from 'react';
 import {useQuery} from '@tanstack/react-query';
-import {ChevronRight,Folder,Cpu,Bot} from 'lucide-react';
+import {rankingOrder,type RankingDimension,type AccountRankingRow} from '../../../server/src/shared/account-metrics';
+import {ChevronRight,Folder,Cpu,Bot,UserRound} from 'lucide-react';
 import {Dialog} from './Dialog';
 import {cacheHitColor} from '../lib/session-metadata';
 import {TableStateRow,TableDetailRow} from './table/DataTable';
@@ -71,7 +72,7 @@ function MetricCells({node,fields,amountTotal,apiMode,currency}:GroupProps){
  });
 }
 type Remote={root:string;version:string;queryKey:string[];refresh:()=>void};
-export type GroupProps={node:UsageGroup;periodDetails?:(parent:GroupProps)=>ReactNode;fields:string[];remote?:Remote;amountTotal:number|null;depth:number;apiMode:boolean;currency?:string;defaultOpen?:boolean;expansion:Record<string,boolean>;setExpansion:React.Dispatch<React.SetStateAction<Record<string,boolean>>>};
+export type GroupProps={node:UsageGroup;periodDetails?:(parent:GroupProps)=>ReactNode;hideProjectCount?:boolean;fields:string[];remote?:Remote;amountTotal:number|null;depth:number;apiMode:boolean;currency?:string;defaultOpen?:boolean;expansion:Record<string,boolean>;setExpansion:React.Dispatch<React.SetStateAction<Record<string,boolean>>>};
 function ChildPage(props:GroupProps&{remote:Remote}){
  const {remote,node}=props;
  const pagination=useTablePagination();
@@ -99,11 +100,11 @@ export function Group(props:GroupProps){
  const {node,depth,defaultOpen=false,expansion,setExpansion,remote}=props;
  const open=expansion[node.key]??defaultOpen,childKind=node.childKind??node.children[0]?.kind;
  const size=node.childCount??node.children.length;
- const count=node.missingModels&&childKind==='model'?'模型明细不可用':size?`${size} ${childKind==='project'?'项目':childKind==='agent'?'agent':childKind==='model'?'模型':'日期'}`:'';
+ const count=depth===0&&props.hideProjectCount?'':node.missingModels&&childKind==='model'?'模型明细不可用':size?`${size} ${childKind==='project'?'项目':childKind==='agent'?'agent':childKind==='user'?'用户':childKind==='model'?'模型':'日期'}`:'';
  return <><tr className={depth===0?'ci-day':node.kind==='model'?'ci-model':'ci-project'}>
    <td data-field-description={usageFieldDescriptions.label}><div className="ci-group-label" data-kind={node.kind} style={{paddingLeft:depth*14}}>
     {size>0?<button className="ci-model-toggle" aria-label={`${open?'收起':'展开'} ${node.label}${node.kind==='project'&&childKind==='model'?' 模型':''}`} aria-expanded={open} onClick={()=>setExpansion(p=>({...p,[node.key]:!open}))}><ChevronRight size={13} style={{transform:open?'rotate(90deg)':undefined}}/></button>:<span className="ci-model-toggle-spacer" aria-hidden="true"/>}
-    {node.kind==='agent'?<Bot size={14}/>:node.kind==='project'?<Folder size={14}/>:node.kind==='model'?<Cpu size={14}/>:null}<span className="ci-group-title" title={node.title||node.label}>{node.label}</span>{count&&<span className="ci-count">{count}</span>}
+    {node.kind==='user'?<UserRound size={14}/>:node.kind==='agent'?<Bot size={14}/>:node.kind==='project'?<Folder size={14}/>:node.kind==='model'?<Cpu size={14}/>:null}<span className="ci-group-title" title={node.title||node.label}>{node.label}</span>{count&&<span className="ci-count">{count}</span>}
    </div></td>
    <MetricCells {...props}/></tr>
    {open&&size>0&&(depth===0&&props.periodDetails?props.periodDetails(props):remote?<ChildPage {...props} remote={remote} key={remote.root+remote.version}/>:node.children.map(child=><Group {...props} key={child.key} node={child} defaultOpen={false} depth={depth+1}/>))}</>;
@@ -139,4 +140,42 @@ export function PeriodDetails({parent,period,path,queryKey,hourly,snapshot,refre
  const expansion=expandAll?{...Object.fromEntries(treeKeys(children).map(key=>[key,true])),...parent.expansion}:parent.expansion;
  return <>{children.map(child=><Group {...parent} key={child.key} node={child} depth={1} defaultOpen={expandAll}
   expansion={expansion}/>)}</>;
+}
+
+
+// Expand only the requested day. All three levels use the day's full USD
+// denominator, even when the user opens just one project or one model.
+export function RankingDetails({parent,order,date,path,queryKey,snapshot,refresh,sort,expandAll}:{
+ parent:GroupProps;order:string;date:string;path:string;queryKey:string[];snapshot:string;refresh:()=>void;
+ sort:Parameters<typeof sortGroups>[1];expandAll:boolean;
+}){
+ const [dimension,secondary]=order.split('-') as RankingDimension[];
+ const url=path+'?'+new URLSearchParams({from:date,to:date,dimension,secondary});
+ const result=useQuery({
+   queryKey:[...queryKey,url,snapshot],staleTime:300_000,gcTime:60_000,retry:false,
+   queryFn:({signal})=>readAccountPages<AccountRankingRow>(url,AbortSignal.any([signal,AbortSignal.timeout(20_000)])),
+ });
+ const usage=result.data?.usage;
+ const obsolete=!!usage?.report_generated_at&&usage.report_generated_at!==snapshot;
+ const reload=useEffectEvent(refresh);
+ useEffect(()=>{if(obsolete)reload();},[obsolete]);
+ const children=useMemo(()=>{
+   if(!usage||obsolete||usage.dimension!==dimension)return [];
+   const levels=rankingOrder(dimension,secondary);
+   function groups(rows:AccountRankingRow[],prefix:string,depth:number):UsageGroup[]{
+     return rows.map((row,index)=>{
+       const key=JSON.stringify([prefix,row.name,row.cwd,index]);
+       return {key,kind:levels[depth],label:row.name,detail:row.cwd,metrics:row,missingModels:false,
+         children:row.children?groups(row.children,key,depth+1):[]};
+     });
+   }
+   return sortGroups(groups(usage.rows,date+order,0),sort);
+ },[usage,obsolete,dimension,secondary,sort,date,order]);
+ const columnCount=parent.fields.length+1;
+ if(result.isError||usage&&(!usage.report_generated_at||usage.dimension!==dimension))
+   return <TableStateRow columnCount={columnCount} error onRetry={()=>void result.refetch()}>读取用量明细失败</TableStateRow>;
+ if(!usage||obsolete)return <TableStateRow columnCount={columnCount} loading>读取用量明细中…</TableStateRow>;
+ if(!children.length)return <TableStateRow columnCount={columnCount}>该日期暂无可归属的请求明细</TableStateRow>;
+ const expansion=expandAll?{...Object.fromEntries(treeKeys(children).map(key=>[key,true])),...parent.expansion}:parent.expansion;
+ return <>{children.map(child=><Group {...parent} key={child.key} node={child} depth={1} defaultOpen={expandAll} expansion={expansion}/>)}</>;
 }

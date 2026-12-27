@@ -502,7 +502,7 @@ function applyReportQuota(report:{rows:(Metrics & {date:string;hour?:string|null
  // Periods without priced usage have no project denominator.
  return [...observed.values()].every(value=>Math.abs(value)<1e-8);
 }
-function addBreakdown(a:TokenCostBreakdown|undefined,b:TokenCostBreakdown):TokenCostBreakdown{
+export function addBreakdown(a:TokenCostBreakdown|undefined,b:TokenCostBreakdown):TokenCostBreakdown{
  return a?{input:a.input+b.input,cache:a.cache+b.cache,output:a.output+b.output,reasoning:a.reasoning===null||b.reasoning===null?null:a.reasoning+b.reasoning}:{...b};
 }
 type OfficialApiEstimate=ReferencedCost&{amount:number;coverage:{covered:number;total:number};breakdown:TokenCostBreakdown};
@@ -753,12 +753,12 @@ export function cachedAccountUsage(id:string,input?:UsageInput,range:UsageDateRa
   }
  }
  const boundary=db.prepare('SELECT started_at FROM codex_usage_scan_boundary WHERE account=?').pluck().get(id) as string|undefined;
- const summary=quotaSummary(id,timezone,usageIdentity(environment),()=>quotaSamples(id),boundary??null,csv?.observed);
+ const summary=quotaSummary(id,timezone,usageIdentity(environment),()=>quotaSamples(id),boundary??null,csv?.observed,status?.checked_at);
  const {range:quota_range}=summary;
  const quota_hours=summary.hours.filter(sample=>inUsageDateRange(sample.hour.slice(0,10),range));
  const progress=db.prepare('SELECT data FROM codex_usage_progress WHERE account=?').get(id) as {data:string}|undefined;
  const initialized=!!db.prepare('SELECT account FROM codex_usage_snapshots WHERE account=? AND initialized=1').get(id);
- const report={quota_basis:"period",storage:fileBreakdown!==null&&published?csvStorage(id):databaseStorage(),initialized,checked_at:status?.checked_at??null,quota_range,quota_hours,error:ruleWarning??(quota_range.identity_changes?'历史目录存在多个登录身份，按来源保留用量，停止项目额度分摊':null)??status?.error??(timezone_pending?'正在按本地时间重建历史统计':unassigned?'部分历史原始日志缺失，已保留用量但无法按本地日期归属':null),partial:!!quota_range.identity_changes||!!ruleWarning||status?.partial!==0||dayRows.length>rowLimit||!!timezone_pending||!!unassigned,timezone_pending,unassigned,progress:progress?{...JSON.parse(progress.data),history_state:rule?.state??'pending',history_error:rule?.reason??null,collection_error:status?.error??null}:null,timezone,credit_rate_date:creditRateDate(),usd_rate_date:officialApi.rateDate??'未提供',rows:dayRows.slice(0,rowLimit).map(row=>{
+ const report={quota_basis:"period",quota_segments:summary.segments,storage:fileBreakdown!==null&&published?csvStorage(id):databaseStorage(),initialized,checked_at:status?.checked_at??null,quota_range,quota_hours,error:ruleWarning??(quota_range.identity_changes?'历史目录存在多个登录身份，按来源保留用量，停止项目额度分摊':null)??status?.error??(timezone_pending?'正在按本地时间重建历史统计':unassigned?'部分历史原始日志缺失，已保留用量但无法按本地日期归属':null),partial:!!quota_range.identity_changes||!!ruleWarning||status?.partial!==0||dayRows.length>rowLimit||!!timezone_pending||!!unassigned,timezone_pending,unassigned,progress:progress?{...JSON.parse(progress.data),history_state:rule?.state??'pending',history_error:rule?.reason??null,collection_error:status?.error??null}:null,timezone,credit_rate_date:creditRateDate(),usd_rate_date:officialApi.rateDate??'未提供',rows:dayRows.slice(0,rowLimit).map(row=>{
 
   const estimate=estimates.get(JSON.stringify([row.day,row.cwd]));
   const modelRows=[...(models.get(JSON.stringify([row.day,row.cwd]))?.values()||[])];

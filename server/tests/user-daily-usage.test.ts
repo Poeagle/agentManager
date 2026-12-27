@@ -727,12 +727,19 @@ it('attributes proven mixed-session receipts to the submitting actor, never the 
  }
  expect(dailyUsageRecipients(db,key,['a','a'])).toEqual([other]);
  expect(accountSources('native',120)).toEqual({platform:60,pending:60,external:null});
+ const {accountCycle}=await import('../src/services/agents/codex/account-cycle.js');
+ const users=()=>accountCycle({account:'native',dimension:'user',day:{date:new Date(now).toISOString().slice(0,10),
+   checked_at:new Date(now).toISOString(),timezone:'UTC',partial:false,observed:null}}).rows;
+ expect(users()).toHaveLength(2);
+ expect(users()).toEqual(expect.arrayContaining([expect.objectContaining({name:'daily-other',requests:1}),
+   expect.objectContaining({name:'未归属',requests:1,unattributed:true})]));
  const mine=await readDailyUserUsage(other,'UTC',{now,groupBy:'engine'});
  const theirs=await readDailyUserUsage(owner,'UTC',{now});
  expect(mine.usage.tokens?.total_tokens).toBe(60);
  expect(theirs.usage.tokens?.total_tokens??0).toBe(0);
  event.run(key,'overlap',at,JSON.stringify({action:'input',state:'accepted',turn_id:'a',message_id:'another'}));
  expect(accountSources('native',120)).toEqual({platform:0,pending:120,external:null});
+ expect(users()).toMatchObject([{name:'未归属',requests:2,actual_quota:null}]);
  expect((await readDailyUserUsage(other,'UTC',{now})).usage.tokens?.total_tokens??0).toBe(0);
 });
 
@@ -907,6 +914,95 @@ it('recovers incomplete input evidence only for the bound user on matching accou
  }finally{sql.mockRestore();}
 });
 
+it('splits daily and weekly quota by USD when users have identical request and token counts',async()=>{
+ const {accountCycle}=await import('../src/services/agents/codex/account-cycle.js');
+ const {usageRequestKey}=await import('../src/services/agents/codex/usage-storage.js');
+ const {initAccountStatus}=await import('../src/services/agents/codex/account-status.js');
+ const {usageIdentity}=await import('../src/services/agents/codex/account-usage.js');
+ const {getCodexEnvironment}=await import('../src/services/agents/codex/environments.js');
+ initAccountUsage();initAccountStatus();
+ const db=getDb(),identity=usageIdentity(getCodexEnvironment('native'));
+ const now=Math.floor(Date.now()/1000),checked_at=new Date(now*1000).toISOString();
+ const day={date:checked_at.slice(0,10),checked_at,timezone:'UTC',partial:false,observed:6};
+ db.prepare("INSERT INTO codex_account_status VALUES('native',?,?,?,NULL)").run(identity,JSON.stringify({
+   account:{email:'fixture@example.invalid'},quota:{windowDurationMins:10080,resetsAt:now+86400,usedPercent:12,remainingPercent:88}
+ }),checked_at);
+ db.prepare("INSERT INTO codex_usage_sources VALUES('native',?)").run(identity);
+ db.prepare("INSERT INTO codex_usage_status VALUES('native',?,NULL,0)").run(checked_at);
+ db.prepare("INSERT INTO codex_usage_dedup_status(account,ready) VALUES('native',1)").run();
+ for(const [id,actor,model] of [['first',owner,'gpt-6-sol'],['second',other,'gpt-6-astra']]){
+   tab(id,id,actor);
+   receipt(source('codex',id),checked_at,id);
+   const tokens={_session:id,input_tokens:50,cached_input_tokens:25,output_tokens:10,reasoning_output_tokens:2,total_tokens:60};
+   db.prepare("INSERT INTO codex_usage_dedup_events(account,event_key,day,cwd,model,tokens,at) VALUES('native',?,?,?,?,?,?)")
+     .run(usageRequestKey(id),day.date,'/same',model,JSON.stringify(tokens),checked_at);
+ }
+ refreshDailyStatistics(db);
+ const users=accountCycle({account:'native',dimension:'user',day});
+ expect(users.rows).toMatchObject([{name:'daily-other',requests:1,tokens:{total_tokens:60}},
+   {name:'daily-owner',requests:1,tokens:{total_tokens:60}}]);
+ expect(users.rows[0].estimated_usd).toBeCloseTo(users.rows[1].estimated_usd!*5,10);
+ expect(users.rows[0].actual_quota).toBeCloseTo(5);
+ expect(users.rows[1].actual_quota).toBeCloseTo(1);
+ const weekly=accountCycle({account:'native',dimension:'user'});
+ expect(weekly.rows[0].actual_quota).toBeCloseTo(10);
+ expect(weekly.rows[1].actual_quota).toBeCloseTo(2);
+ const projects=accountCycle({account:'native',dimension:'project'});
+ expect(projects.rows).toMatchObject([{name:'same',requests:2,children:[
+   {name:'daily-other',requests:1,children:[{name:'gpt-6-astra',requests:1}]},
+   {name:'daily-owner',requests:1,children:[{name:'gpt-6-sol',requests:1}]}]}]);
+ expect(projects.rows[0].children![0].actual_quota).toBeCloseTo(10);
+ expect(accountCycle({account:'native',dimension:'model',secondary:'user'}).rows[0])
+   .toMatchObject({name:'gpt-6-astra',children:[{name:'daily-other',children:[{name:'same',requests:1}]}]});
+
+ const project=accountCycle({account:'native'}).rows[0];
+ expect(project.actual_quota).toBe(12);
+ for(const row of [...weekly.rows,...users.rows,project]){
+   const {input,cache,output}=row.usd_breakdown!;
+   expect(input+cache+output).toBeCloseTo(row.estimated_usd!,10);
+ }
+ expect(project.estimated_usd).toBeCloseTo(weekly.rows[0].estimated_usd!+weekly.rows[1].estimated_usd!,10);
+});
+
+it('counts both sides of a same-day reset for today but only post-reset receipts for the cycle',async()=>{
+ const {accountCycle}=await import('../src/services/agents/codex/account-cycle.js');
+ const {initAccountStatus}=await import('../src/services/agents/codex/account-status.js');
+ const {usageIdentity}=await import('../src/services/agents/codex/account-usage.js');
+ const {getCodexEnvironment}=await import('../src/services/agents/codex/environments.js');
+ const {computeIntervals,quotaSummary}=await import('../src/services/agents/codex/quota-ledger.js');
+ initAccountUsage();initAccountStatus();
+ const db=getDb(),identity=usageIdentity(getCodexEnvironment('native'));
+ const date='2026-12-28',at=(minute:string)=>date+'T07:'+minute+':00.000Z';
+ const reset=Date.parse(at('07'))/1000,next=reset+604800,email='fixture@example.invalid';
+ const samples=['01','06','07','12'].map((minute,i)=>({checked_at:at(minute),email,reset_at:i<2?reset:next,used:[80,83,0,2][i]}));
+ const intervals=[...computeIntervals(samples,[],at('12'),'UTC')];
+ expect(intervals.map(item=>item.change)).toEqual([3,null,2]);
+ const observed=intervals.flatMap(item=>item.hours).reduce((sum,[,value])=>sum+value,0);
+ expect(observed).toBe(5);
+ const split=quotaSummary('native','UTC',identity,samples,at('12'),[],at('12')).segments;
+ expect(split).toMatchObject([{start:'00:00',end:'07:07',quota:3},{start:'07:07',end:'07:12',quota:2}]);
+ expect(quotaSummary('native','UTC',identity,samples.slice(0,3),at('07'),[],at('07')).segments?.[1].quota).toBeNull();
+ expect(quotaSummary('native','UTC',identity,samples.slice(0,2),at('06'),[],at('06')).segments).toBeUndefined();
+ db.prepare("INSERT INTO codex_account_status VALUES('native',?,?,?,NULL)").run(identity,JSON.stringify({
+   account:{email},quota:{windowDurationMins:10080,resetsAt:next,usedPercent:2,remainingPercent:98}
+ }),at('12'));
+ db.prepare("INSERT INTO codex_usage_sources VALUES('native',?)").run(identity);
+ db.prepare("INSERT INTO codex_usage_status VALUES('native',?,NULL,0)").run(at('12'));
+ db.prepare("INSERT INTO codex_usage_dedup_status(account,ready) VALUES('native',1)").run();
+ for(const minute of ['05','07','11']){
+   const tokens={input_tokens:50,cached_input_tokens:25,output_tokens:10,total_tokens:60};
+   db.prepare("INSERT INTO codex_usage_dedup_events(account,event_key,day,cwd,model,tokens,at) VALUES('native',?,?,?,'gpt-6-sol',?,?)")
+     .run(minute,date,'/same',JSON.stringify(tokens),at(minute));
+ }
+ const clock=vi.spyOn(Date,'now').mockReturnValue(Date.parse(at('12')));
+ try{
+   const query={account:'native',dimension:'user' as const};
+   expect(accountCycle(query)).toMatchObject({cycle:{start_at:at('07')},rows:[{requests:2,actual_quota:2}]});
+   expect(accountCycle({...query,day:{date,observed,timezone:'UTC',checked_at:at('12'),partial:false}}))
+     .toMatchObject({rows:[{requests:3,actual_quota:5}]});
+ }finally{clock.mockRestore();}
+});
+
 it('uses one period USD denominator across jump, flat and pending intervals for daily totals, project splits and conversation boundaries',async()=>{
  vi.stubEnv('TZ','UTC');
  const {initModelPricing,refreshModelPricing,pricingSources}=await import('../src/services/agents/model-pricing.js');
@@ -933,7 +1029,7 @@ it('uses one period USD denominator across jump, flat and pending intervals for 
    if(id!=='outside')receipt(id==='first'?first:second,time(minute),id,id==='first'?{cost}:{});
    const tokens={input_tokens:50,cached_input_tokens:25,output_tokens:10,reasoning_output_tokens:2,total_tokens:60,_session:id==='pending'?'second':id};
    db.prepare('INSERT INTO codex_usage_dedup_events(account,event_key,day,cwd,model,tier,tokens,hour,at) VALUES(?,?,?,?,?,?,?,?,?)')
-    .run('native',usageRequestKey(id),day,'/test','gpt-6.1-sol',null,JSON.stringify(tokens),day+'T08:00:00+00:00',time(minute));
+    .run('native',usageRequestKey(id),day,id==='first'?'/one':'/test','gpt-6.1-sol',null,JSON.stringify(tokens),day+'T08:00:00+00:00',time(minute));
  }
  initModelPricing();
  await refreshModelPricing(async url=>String(url)===pricingSources.openai
@@ -948,13 +1044,29 @@ it('uses one period USD denominator across jump, flat and pending intervals for 
  try{
    await usageReports.refreshUsageReports();
    const report=await usageReports.readUsageReport(usageReports.usageReportTarget(['native'],false),'day');
-   expect(report.rows).toMatchObject([{models:[{actual_quota:4}]}]);
+   expect(report.rows.reduce((sum,row)=>sum+(row.actual_quota??0),0)).toBeCloseTo(4);
    app.addHook('onRequest',authHook);
    await app.register(authRoutes,{prefix:'/api'});
+   const {codexEnvironmentRoutes}=await import('../src/routes/codex-environments.js');
+   await app.register(codexEnvironmentRoutes,{prefix:'/api'});
    const queries=await import('../src/services/usage-queries.js');
    const stop=queries.startUsageQueries();
    const clock=vi.spyOn(Date,'now').mockReturnValue(Date.parse(end));
    try{
+     const ranking=(to:string)=>app.inject({url:'/api/codex/environments/native/insights?dimension=user&from='+day+'&to='+to,
+       headers:{cookie:'agentmanager_session='+createSession(other)}});
+     expect((await ranking('2027-01-02')).statusCode).toBe(400);
+     // A newly scanned request must not run ahead of the published project report.
+     db.prepare(`INSERT INTO codex_usage_dedup_events(account,event_key,day,cwd,model,tokens,at)
+       VALUES('native','later',?,'/test','gpt-6.1-sol',?,?)`)
+       .run(day,JSON.stringify({input_tokens:50,cached_input_tokens:25,output_tokens:10,total_tokens:60}),time('21'));
+     const result=await ranking(day);
+     db.prepare("DELETE FROM codex_usage_dedup_events WHERE event_key='later'").run();
+     expect(result.statusCode,result.body).toBe(200);
+     expect(result.json().usage).toMatchObject({dimension:'user',observed:4,partial:true,total_rows:2,
+       rows:[{name:'daily-other',requests:3,tokens:{total_tokens:180},actual_quota:3,
+         children:[{name:'test',requests:2,actual_quota:2},{name:'one',requests:1,actual_quota:1}]},
+         {name:'未归属',requests:1,tokens:{total_tokens:60},actual_quota:1}]});
      const url='/api/auth/me/daily-usage?timezone=UTC';
      const fetchAs=(id:string)=>app.inject({url,headers:{cookie:'agentmanager_session='+createSession(id)}});
      expect((await fetchAs(other)).json()).toMatchObject({estimated_quota_percent:3});

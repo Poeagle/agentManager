@@ -1,10 +1,10 @@
 import {useTouchPhone} from '../lib/phone-workspace';
-import type {UsageRank,AccountCycle,CycleProject} from '../../../server/src/shared/account-metrics';
+import type {UsageRank,AccountCycle,AccountRankingRow,QuotaSegment,RankingDimension} from '../../../server/src/shared/account-metrics';
 import {displayTimeZone,eventTimeMs} from '../lib/display-clock';
 import {useEffect,useEffectEvent,useMemo,useState,useSyncExternalStore,type ReactNode} from 'react';
 import {skipToken,useQuery} from '@tanstack/react-query';
 import {Search} from 'lucide-react';
-import {Group,ReportDetails,PeriodDetails} from './UsageReportRows';
+import {RankingDetails,Group,ReportDetails,PeriodDetails} from './UsageReportRows';
 import {formatApiCost,numeric,readAccountPages,readProviderReport,tokenMetrics,treeKeys} from './usage-report-data';
 import type {AuthStatus,MyPermissions} from '../lib/api';
 import {channelTabsKey,type ChannelTab} from '../lib/platform-ai';
@@ -26,7 +26,7 @@ const issueLabels:Record<string,string>={
   oversize:'记录超限',symlink:'跳过符号链接',primary_fields:'缺少请求字段',changed_no_usage:'缺少用量明细',
 };
 export type Usage<T=Row>={
- rankings?:UsageRank[];cycle?:AccountCycle|null;view?:T extends UsageRank?'rankings':T extends CycleProject?'cycle':'periods';report_generated_at?:string;
+ dimension?:RankingDimension;quota_segments?:QuotaSegment[];observed?:number|null;rankings?:UsageRank[];cycle?:AccountCycle|null;view?:T extends UsageRank?'rankings':T extends AccountRankingRow?'cycle'|'day':'periods';report_generated_at?:string;
  api_pricing?:{currency:string;timezone?:string;today:ApiCost&{date:string;partial:boolean}};
  source_tokens?:{platform:number;pending:number;external:number|null};next_offset?:number|null;total_rows?:number;version?:string;quota_basis?:string;partial_reason?:string;storage?:{kind:'csv'|'database';path:string};quota_hours?:Array<{hour:string;quota:number;legacy?:boolean}>;quota_range?:{identity_changes?:number;start:string|null;end:string|null;gaps?:number;gap_reasons?:{gap:number;window:number;rollback:number;zero_shift:number;identity:number};
  unallocated_reasons?:{pending:number;no_receipt:number;unknown_weight:number;identity:number};seconds?:number;observed?:number;unallocated?:number;legacy?:number};timezone_pending?:string|null;unassigned?:{tokens:Record<string,number|null>;requests:number;estimated_credits:number|null;estimated_usd?:number|null}|null;initialized?:boolean;report_pending?:boolean;checked_at:string|null;partial:boolean;error:string|null;rows:T[];timezone:string;credit_rate_date?:string;usd_rate_date?:string;progress?:{roots_available?:number;elapsed_ms?:number;transfer_bytes?:number;recalculated_daily_rows?:number;carried_errors?:number;issues?:Record<string,number>;history?:{verified_at:string;first_day:string|null;last_day:string|null;partial:boolean}|null;history_state?:string;history_error?:string|null;collection_error?:string|null;pages?:number;errors?:number;history_files?:number;files_selected?:number;mode?:string;day?:string;files_total:number;files_complete:number;bytes_total:number;bytes_read:number}|null};
@@ -58,6 +58,11 @@ function rowTotals(rows:Row[]){
  return totals;
 }
 const noRows:Row[]=[];
+const dayOrders:Record<string,string>={
+  'project-user':'项目 → 用户 → 模型','user-project':'用户 → 项目 → 模型',
+  'model-project':'模型 → 项目 → 用户','model-user':'模型 → 用户 → 项目',
+  'project-model':'项目 → 模型 → 用户','user-model':'用户 → 模型 → 项目',
+};
 const narrowScreen=typeof window!=='undefined'?window.matchMedia?.('(max-width: 800px)'):undefined;
 function subscribeWidth(notify:()=>void) {
  narrowScreen?.addEventListener('change',notify);
@@ -93,6 +98,7 @@ function useUsageAgentNames() {
 export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean, {numericOnly=false,live=false,analysis=false}={}) {
  const [expansion,setExpansion]=useState<Record<string,boolean>>({});
  const [tableDimension,setDimension]=useState<Dimension>('day');
+ const [order,setOrder]=useState('');
  const [chartInterval,setChartInterval]=useState<'day'|'hour'>('day');
  const dimension=analysis?chartInterval:tableDimension;
  const [search,setSearch]=useState(''),[from,setFrom]=useState(''),[to,setTo]=useState('');
@@ -251,7 +257,11 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
  const [showColumns,setShowColumns]=useState(false);
  const [showFilters,setShowFilters]=useState(false);
  const compact=phone&&!showColumns;
- const displayTable={...table,columns:compact?columns.filter(column=>column.key==='label'||column.key==='total'):columns};
+ const canOrder=!analysis&&!live&&!apiMode&&dimension==='day'&&periods;
+ const drill=canOrder&&calendar?order:'';
+ const visibleColumns=compact?columns.filter(column=>column.key==='label'||column.key==='total'):columns;
+ const displayTable={...table,columns:drill?visibleColumns.map(column=>column.key==='label'
+   ?{...column,title:'日期 ｜ '+dayOrders[drill].replaceAll(' → ',' ｜ ')}:column):visibleColumns};
  const fields=displayTable.columns.slice(1).map(column=>column.key);
  const periodName=dimension==='total'?'范围':dimension==='hour'?'小时':dimension==='day'?'日期':dimension==='week'?'周期':'月份';
  const usageColumns=<colgroup>{displayTable.columns.map(({key})=><col key={key} className={`ci-usage-col-${key}`}/>)}</colgroup>;
@@ -279,10 +289,15 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
      {analysis?<div className="ci-interval">
       {(['day','hour'] as const).map(key=><button key={key} aria-pressed={chartInterval===key} onClick={()=>setChartInterval(key)}>按{dimensionLabels[key]}</button>)}
      </div>:<label className="ci-dimension"><span>统计维度</span><select aria-label="统计维度" value={dimension} onChange={e=>{setDimension(e.target.value as Dimension);setPage(0);setExpansion({});setExpandedPage(false);}}>{Object.entries(dimensionLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>}
+     {canOrder&&<select aria-label="展开顺序" title="按日期展开明细" value={order}
+       onChange={e=>{setOrder(e.target.value);setExpansion({});setExpandedPage(false);}}>
+       <option value="">项目 → 模型</option>
+       {Object.entries(dayOrders).map(([key,label])=><option key={key} value={key}>{label}</option>)}
+     </select>}
      <label className="ci-search"><Search size={14} aria-hidden="true"/><input aria-label="搜索项目或目录" placeholder={live?"搜索项目名称或工作目录":"搜索项目、agent 或工作目录"} value={search} onChange={e=>{setSearch(e.target.value);setPage(0);}}/></label>
      {analysis&&[7,30].map(days=><button key={days} className="ci-button" disabled={!data?.rows.length} title="截至报表最后有记录的日期" onClick={()=>recent(days)}>近 {days} 天</button>)}
      <label className="ci-dates">日期 <input type="date" aria-label="开始日期" value={from} onChange={e=>{setFrom(e.target.value);setPage(0);}}/>—<input type="date" aria-label="结束日期" value={to} onChange={e=>{setTo(e.target.value);setPage(0);}}/></label>
-     <button className="ci-button" onClick={()=>{table.reset();setDetails(false);setExpansion({});setExpandedPage(false);setBrush(null);setSearch('');setFrom('');setTo('');setPage(0);}}>清除全部</button>
+     <button className="ci-button" onClick={()=>{table.reset();setOrder('');setDetails(false);setExpansion({});setExpandedPage(false);setBrush(null);setSearch('');setFrom('');setTo('');setPage(0);}}>清除全部</button>
      {!analysis&&<><button className="ci-button" onClick={()=>{setExpandedPage(true);setExpansion(Object.fromEntries(treeKeys(shown).map(key=>[key,true])));}}>展开本页</button><button className="ci-button" onClick={()=>{setExpandedPage(false);setExpansion(Object.fromEntries(treeKeys(groups).map(key=>[key,false])));}}>收起全部</button>
       {actions}</>}
      </>}
@@ -333,7 +348,9 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
         <TablePagination label="用量统计" pagination={footerPagination}/>
       </div>}>
      {!groups.length&&<TableStateRow columnCount={displayTable.columns.length}>{empty}</TableStateRow>}
-     {shown.map((node,index)=><Group key={node.period?index:node.key} fields={fields} remote={children} periodDetails={node.period&&data?.report_generated_at?(parent)=>
+     {shown.map((node,index)=><Group key={node.period?index:node.key} hideProjectCount={!!drill&&!drill.startsWith('project-')} fields={fields} remote={children} periodDetails={node.period&&data?.report_generated_at?(parent)=>
+       drill?<RankingDetails parent={parent} order={drill} date={node.period!.date} path={path} queryKey={queryKey}
+         snapshot={data.report_generated_at!} refresh={()=>void usage.refetch()} sort={model.sort} expandAll={expandedPage}/>:
        <PeriodDetails parent={parent} path={path} queryKey={queryKey} snapshot={data.report_generated_at!} hourly={hourly}
          period={node.period!} names={agentNames} refresh={()=>void usage.refetch()} sort={model.sort} expandAll={expandedPage}/>:undefined} node={node} amountTotal={node.period?node.metrics.estimated_usd??null:byPeriod?amountTotals.get(node.key)??null:rangeTotal} depth={0} apiMode={apiMode} currency={currency} defaultOpen={!remoteGroups&&currentPage===0&&index===0} expansion={expansion} setExpansion={setExpansion}/>)}
     </TableFrame>

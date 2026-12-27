@@ -1,8 +1,9 @@
+import {rankingDimensions} from '../shared/account-metrics.js';
 import {queryAccountCycle} from '../services/usage-queries.js';
 import {tryRunUsageJob} from '../services/agents/codex/usage-collection-jobs.js';
 import {accountConfigFiles} from '../services/agents/codex/account-config-files.js';
 import {accountUsageSources,initAccountUsage} from '../services/agents/codex/account-usage.js';
-import {readUsageRankings,readUsageReport,refreshUsageReports,usageReportPageSize,usageTargetForEnvironments} from '../services/agents/codex/usage-reports.js';
+import {accountRankingDay,readUsageRankings,readUsageReport,refreshUsageReports,usageReportPageSize,usageTargetForEnvironments} from '../services/agents/codex/usage-reports.js';
 import {cachedAccountStatus,initAccountStatus,publicAccountStatus,redeemAccountReset} from '../services/agents/codex/account-status.js';
 import {cachedEngineBalance,cachedEngineModelCatalog,initEngineBalance} from '../services/agents/codex/engine-balance.js';
 import {grokCredentialConfigured, readGrokAllowance} from '../services/agents/codex/grok-subscription.js';
@@ -62,6 +63,8 @@ const providerQuery=z.strictObject({
 }).refine(q=>(!q.from||!q.to||q.from<=q.to)&&(!q.parent?.length||q.version));
 const usagePageNumber = z.string().regex(/^\d{1,4}$/).transform(Number);
 const accountInsightsQuery = z.object({
+ dimension:z.enum(rankingDimensions).optional(),
+ secondary:z.enum(rankingDimensions).optional(),
  view: z.enum(['periods','rankings','cycle']).optional(),
  include_rankings:z.enum(['true','false']).transform(v=>v==='true').optional(),
  start_ms:z.string().regex(/^-?\d{1,15}$/).transform(Number).optional(),
@@ -73,6 +76,8 @@ const accountInsightsQuery = z.object({
  offset: z.string().regex(/^\d{1,6}$/).transform(Number).optional(),
  version: z.string().regex(/^[a-f0-9]{24}$/).optional(),
 }).refine(q => !q.from || !q.to || q.from <= q.to)
+  .refine(q=>!q.secondary||q.dimension&&q.dimension!==q.secondary)
+  .refine(q=>!q.dimension||q.view==='cycle'||(!q.view&&q.from&&q.from===q.to&&!q.granularity&&q.include_rankings==null))
   .refine(q=>q.view!=='cycle'||!q.from&&!q.to&&!q.granularity&&q.include_rankings==null)
   .refine(q=>!q.include_rankings||q.view==='periods')
   .refine(q=>q.start_ms==null&&q.end_ms==null||q.view==='rankings'&&q.start_ms!=null&&q.end_ms!=null&&q.start_ms<=q.end_ms);
@@ -93,23 +98,27 @@ function stillVisibleReport(target:ReturnType<typeof usageTargetForEnvironments>
 
 async function accountReport(req:import('fastify').FastifyRequest,reply:import('fastify').FastifyReply,
  target:ReturnType<typeof usageTargetForEnvironments>,query:z.infer<typeof accountInsightsQuery>,envelope:object){
- const {granularity='day',view,...options}=query;
+ const {granularity='day',view,dimension,secondary,...options}=query;
  reply.header('Cache-Control','private, no-store');
 
  const metadataOnly=selectsOnly(req,'usage.version','usage.total_rows','usage.partial','usage.next_offset',
    'usage.initialized','usage.view','usage.report_generated_at','usage.timezone','usage.summary.total_tokens');
  let encoded:string|undefined;
  if(view==='cycle'&&target.group)return reply.code(400).send({error:'本轮排名仅适用于单个订阅账号'});
- const usage=view==='cycle'?await queryAccountCycle({account:target.ids[0],limit:options.limit,offset:options.offset}):
+ if(dimension&&(target.group||getCodexEnvironment(target.ids[0]).kind==='provider'||cachedEngineBalance(target.ids[0]).auth_mode==='api'))
+   return reply.code(400).send({error:'分层排名仅适用于单个订阅账号'});
+ const day=dimension&&options.from?accountRankingDay(target,options.from,dimension):undefined;
+ const usage=day&&'report_pending' in day?day:
+   view==='cycle'||dimension?await queryAccountCycle({account:target.ids[0],dimension,secondary,day,limit:options.limit,offset:options.offset}):
    view==='rankings'?await readUsageRankings(target,granularity,options):
    await readUsageReport(target,granularity,{...options,view,metadataOnly,encodedRows:json=>{encoded=json;}});
- if((encoded||view==='rankings'||view==='cycle')&&(!stillAuthorizedRead(req)||!isAdmin(req.user!.id)||
+ if((encoded||dimension||view==='rankings'||view==='cycle')&&(!stillAuthorizedRead(req)||!isAdmin(req.user!.id)||
      !userHasPermission(req.user!.id,'agent_api')||!stillVisibleReport(target,req.user!.id,(req.params as {group?:string}).group))){
    return reply.code(403).send({error:'账号访问权限已变更'});
  }
  if('cycle' in usage){
-   if('overflow' in usage)return reply.code(413).send({error:'项目数量过多'});
-   if(options.version&&options.version!==usage.version)return reply.code(409).send({error:'本轮报表已更新，请重试'});
+   if('overflow' in usage)return reply.code(413).send({error:'排名条目过多'});
+   if(options.version&&options.version!==usage.version)return reply.code(409).send({error:'排名报表已更新，请重试'});
  }
  if(!encoded)return {...envelope,usage};
  // Only the worker can supply the validated array. Keep authorization,

@@ -484,7 +484,7 @@ test('rolls up historical and current superAgent paths with separate agent drill
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
 
-test('opens cached account periods and reads only expanded dates without replaying historical pages',async({page})=>{
+test('opens cached account periods and reads only expanded dates without replaying historical pages',async({page},info)=>{
  const queries:string[]=[];
  const tokens={input_tokens:91,cached_input_tokens:5,output_tokens:9,reasoning_output_tokens:0,total_tokens:100};
  const row={tokens,actual_quota:1,estimated_usd:2};
@@ -492,6 +492,12 @@ test('opens cached account periods and reads only expanded dates without replayi
   const url=new URL(route.request().url()),params=url.searchParams;
   if(!url.pathname.endsWith('/insights'))return route.fulfill({json:{account:{email:null,plan:'pro'},resets:null}});
   queries.push(url.search);
+  const dimension=params.get('dimension');
+  if(dimension){
+    const detail={...row,requests:1,usd_coverage:{covered:1,total:1},usd_breakdown:{input:1,cache:0.2,output:0.8,reasoning:0}};
+    return route.fulfill({json:{usage:{dimension,report_generated_at:'2026-12-26T13:00:00Z',
+      rows:[{...detail,name:'成员甲',children:[{...detail,name:'研发工作台',cwd:'/workspace',children:[{...detail,name:'测试模型'}]}]}]}}});
+  }
   const hourly=params.get('granularity')==='hour';
   const periods=params.get('view')==='periods';
   const rows=Array.from({length:periods?(hourly?1500:100):1},(_,n)=>{
@@ -516,6 +522,16 @@ test('opens cached account periods and reads only expanded dates without replayi
  await expect(page.getByText('2026-12-26 00:00',{exact:true})).toBeVisible();
  await expect(page.locator('tr.ci-day')).toHaveCount(10);
  expect(queries).toHaveLength(4);
+ await page.getByLabel('统计维度').selectOption('day');
+ await page.setViewportSize({width:1560,height:860});
+ await page.emulateMedia({colorScheme:'light'});
+ await page.getByLabel('展开顺序').selectOption('user-project');
+ await page.getByRole('button',{name:'展开 成员甲'}).click();
+ await page.getByRole('button',{name:'展开 研发工作台 模型'}).click();
+ await expect(page.getByText('测试模型',{exact:true})).toBeVisible();
+ await expect(page.locator('tr.ci-day')).toHaveCount(10);
+ expect(queries.at(-1)).toContain('dimension=user&secondary=project');
+ await page.locator('.ci-section').screenshot({path:info.outputPath('daily-users.png')});
 });
 
 test('hourly analysis renders all 2130 periods without requesting 7439 project rows',async({page})=>{

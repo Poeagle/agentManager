@@ -59,8 +59,14 @@ export type AccountCycle = {
   start_at:string; reset_at:string; checked_at:string; quota_checked_at:string;
   used_percent:number; remaining_percent:number; stale:boolean;
 };
-export type CycleProject = {
-  name:string; requests:number; tokens:Record<string,number|null>;
+export const rankingDimensions=['project','user','model'] as const;
+export type RankingDimension=typeof rankingDimensions[number];
+export function rankingOrder(first:RankingDimension,second?:RankingDimension){
+  return [first,...second?[second]:[],...rankingDimensions.filter(key=>key!==first&&key!==second)];
+}
+export type AccountRankingRow = {
+  children?:AccountRankingRow[]; cwd?:string;
+  name:string; unattributed?:true; requests:number; tokens:Record<string,number|null>; usd_breakdown?:Breakdown;
   estimated_usd:number|null; usd_coverage:{covered:number;total:number}; actual_quota:number|null;
 };
 
@@ -73,6 +79,7 @@ export function quotaShare(amount:number|null|undefined,total:number,points:numb
 }
 
 type QuotaRow=Metrics & {date:string;hour?:string|null;models?:Metrics[]};
+export type QuotaSegment={start:string;end:string;quota:number|null;partial?:boolean};
 export type QuotaHour={hour:string;quota:number;legacy?:boolean};
 export function assignPeriodQuota(rows:QuotaRow[],hours:QuotaHour[],period:(date:string,hour?:string|null)=>string){
  const observed=new Map<string,number>(),amounts=new Map<string,number>();

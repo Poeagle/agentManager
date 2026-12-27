@@ -722,6 +722,27 @@ it('labels account usage from the current sidebar only and drops names on rename
  expect(rows[0].super_agent.name).toBe('网页 superAgent');
 });
 
+it('keeps the date on top while drilling through projects, submitting users and models',async()=>{
+ const date='2026-12-20',snapshot='2026-12-20T11:00:00Z';
+ const m={tokens:{total_tokens:100},estimated_usd:5,actual_quota:2,requests:1,usd_coverage:{covered:1,total:1}};
+ mockReport(path=>{
+   const query=new URL(path,'https://example.test').searchParams;
+   const dimension=query.get('dimension');
+   const [a,b,c]=dimension==='user'?['成员甲','研发','模型甲']:dimension==='model'?['模型甲','成员甲','研发']:['研发','成员甲','模型甲'];
+   const rows=dimension?[{...m,name:a,children:[{...m,name:b,children:[{...m,name:c}]}]}]:[{...m,date,project_count:1,cwd:''}];
+   return {usage:{report_generated_at:snapshot,view:'periods',dimension,initialized:true,timezone:'UTC',partial:false,rows}} as unknown as ReportFixture;
+ });
+ render(<QueryClientProvider client={new QueryClient()}><CodexAccountInsights id="cross" name="Usage"/></QueryClientProvider>);
+ expect(await screen.findByText(date)).toBeVisible();
+ for(const [order,a,b,c] of [['project-user','研发','成员甲','模型甲'],['user-project','成员甲','研发','模型甲'],['model-user','模型甲','成员甲','研发']]){
+   fireEvent.change(screen.getByLabelText('展开顺序'),{target:{value:order}});
+   fireEvent.click(await screen.findByRole('button',{name:'展开 '+a}));
+   fireEvent.click(await screen.findByRole('button',{name:new RegExp('展开 '+b)}));
+   expect(screen.getByText(c)).toBeVisible();
+   expect(screen.getByText(date)).toBeVisible();
+ }
+});
+
 it('opens period totals before details and reuses a single authorized date across hourly expansions',async()=>{
  const calls:string[]=[];
  const date='2026-12-20',hour=date+'T10:00:00+08:00';
