@@ -2,9 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { mkdirSync, readFileSync, existsSync, readdirSync, writeFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { agentContext, getAgent } from '../src/services/agents/index.js';
+import { captureTabConversationMemory, listTabConversationMemory } from '../src/services/tab-conversation-memory.js';
+import { tabStoragePath } from '../src/services/tab-storage.js';
 import { loadRecentPromptContext } from '../src/services/prompt-context.js';
 import { agentDocsLaunch } from '../src/services/agent-docs.js';
 import { agentDocsRoutes } from '../src/routes/agent-docs.js';
@@ -712,6 +714,65 @@ describe.each(['opencode', 'deepseek'])('%s managed sessions', (agent) => {
     } finally {
       watch();
     }
+  });
+  it.each(['encrypted', 'legacy'])('keeps archived answers paired with receipts after deleting the old journal (%s)', async format => {
+    if (format === 'encrypted') {
+      const key = join(db.dir, 'archive.key');
+      writeFileSync(key, randomBytes(32), { mode: 0o600 });
+      vi.stubEnv('AGENTMANAGER_ARCHIVE_KEY_FILE', key);
+    } else vi.stubEnv('AGENTMANAGER_ARCHIVE_KEY_FILE', '');
+    const { session } = (await create(binding)).json();
+    const c = agentContext({ ...session, project_path: db.dir });
+    const home = homeFor(agent, c.nativeId!);
+    const journal = new Journal(home);
+    try {
+      // Repeated text and equal timestamps must not transfer a receipt to a different answer.
+      for (let i = 0; i < 83; i++) {
+        const id = randomUUID().replaceAll('-', '');
+        const time = '2026-01-01T01:00:00.000Z';
+        const stats = {
+          requests: i + 1, tool_calls: 1, tool_rounds: 1, tokens: { total_tokens: i + 100 },
+          complete: i !== 0, cost: i ? { amount: 0.25, unit: 'USD', complete: true } : null,
+        };
+        journal.save({
+          id, turn_id: id, role: 'assistant', phase: 'final', text: 'same', timestamp: time,
+          statistics: i === 1 ? undefined : {
+            ...stats, sequence: i + 1, message_id: id, turn_id: id,
+            conclusion: { ...stats, shared_messages: 1, elapsed_ms: 1234, start_at: null, end_at: time },
+          },
+        });
+      }
+    } finally {
+      journal.close();
+    }
+    const expected = (await engine.history.read(c, { limit: 100 }))!.messages.map(m => m.statistics);
+    if (format === 'legacy') {
+      // Previous releases could have indexed all text already, including the current head.
+      await captureTabConversationMemory(c);
+      const path = join(tabStoragePath(session.id), 'index.json');
+      const index = JSON.parse(readFileSync(path, 'utf8'));
+      delete index.sources[0].inlineStatistics;
+      for (const item of index.entries) delete item.statistics;
+      writeFileSync(path, JSON.stringify(index));
+    }
+    const receipt = await manager.newSessionConversation(session.id, undefined, undefined, c.nativeId!);
+    expect(receipt).toMatchObject({ ok: true, previous_conversation_deletion: 'pending' });
+    expect(await manager.purgeSessionRecord(receipt.history_id!, { background: true })).toMatchObject({ ok: true });
+    expect(existsSync(home)).toBe(false);
+    const current = manager.getSession(session.id)!;
+    const url = '/api/sessions/' + session.id + '/conversation/archive?expected_native_id=' + current.native_session_id;
+    const read = async (suffix = '') => (await app.inject({ url: url + suffix, headers: { cookie } })).json();
+    const newest = await read();
+    expect(newest.before).toBeTruthy();
+    const older = await read('&before=' + newest.before);
+    const oldest = await read('&before=' + older.before);
+    expect(oldest.before).toBeNull();
+    const rows = [...oldest.rows, ...older.rows, ...newest.rows].filter(row => row.kind === 'final');
+    expect(rows).toHaveLength(83);
+    expect((await listTabConversationMemory(session.id, { limit: 1 })).messages[0]).not.toHaveProperty('statistics');
+    for (const [i, row] of rows.entries()) expect(row.statistics).toEqual(expected[i]);
+    expect((await read()).rows).toEqual(newest.rows);
+    expect((await app.inject({ url, headers: write })).statusCode).toBe(404);
   });
   it('creates an independent replacement, archives the previous binding and cleans its storage', async () => {
     const created = await create(binding);

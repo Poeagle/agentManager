@@ -680,12 +680,20 @@ for(const cli of ['opencode','deepseek'])test(cli+' reconciles live sends, tool 
     await expect(chat.getByRole('separator',{name:'简要压缩'})).toBeVisible();
     await expect(chat.getByText('brief check',{exact:true}).last()).toBeVisible();
     await expect(chat.getByText('done',{exact:true}).last()).toBeVisible();
+    const checkArchivedUsage=async()=>{
+      await expect(chat.getByText('measured',{exact:true})).toHaveCount(1);
+      await expect(stats).toHaveCount(1);
+      await expect(stats).toHaveAttribute('title',/Total 240.*Cache 120.*Output 40[\s\S]*Estimated USD: (?!unknown)/);
+    };
+    await checkArchivedUsage();
     await chat.getByRole('button',{name:'新开',exact:true}).click();
     await expect(chat.getByRole('separator',{name:'新开会话'})).toBeVisible();
+    await checkArchivedUsage();
     await send('post-reset');
     await expect(chat.getByText('post-reset',{exact:true})).toBeVisible();
     await page.reload();
     await expect(chat.getByText('post-reset',{exact:true})).toHaveCount(1);
+    await checkArchivedUsage();
     await expect(chat.getByText('fresh answer',{exact:true})).toHaveCount(1);
     await expect(chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'})).toHaveText('');
     await page.setViewportSize({width:390,height:844});

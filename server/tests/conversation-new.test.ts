@@ -528,6 +528,10 @@ describe('fresh conversation in the same agent',()=>{
    expect(instructions).toContain('8–12 个这个领域专家会用的专业词');
    expect((await listTabConversationMemory('new-test',{limit:10})).messages.map(message=>message.text)).toEqual(['归档问题','归档答复']);
    if (replaces) {
+    const archived = await previousTabConversations(sessionAgentContext(current));
+    expect(archived?.rows.find(row => row.kind === 'final')?.statistics?.conclusion).toMatchObject({
+     requests:1,tokens:{total_tokens:110},
+    });
     const launchInstructions = vi.mocked(prepareFreshCodexConversation).mock.calls[0][5];
     expect(launchInstructions).toContain(identity);
     expect(launchInstructions).toContain(CONVERSATION_HISTORY_HINT);

@@ -15,6 +15,7 @@ import { canonicalStoragePath } from './attachment-storage.js';
 import { decorateConversationAttachments } from './conversation-attachments.js';
 import { sessionAgentContext } from './agents/session.js';
 import { getDb } from '../db/index.js';
+import { sessionFactsEnabled } from './session-statistics.js';
 import { nativeConversationId } from './session-identity.js';
 import { projectChannelInputs } from './platform-ai/channel-inputs.js';
 import { linkConversationInputs } from './conversation-input-links.js';
@@ -27,9 +28,9 @@ type Boundary = { action: 'new' | 'brief'; timestamp: string; duration_ms?:numbe
 // never a public message or a searchable entry in the agent archive.
 type CompactMark = {kind:'compact';id:string;timestamp:string|null;at:number;position:number;
   before_tokens:number|null;after_tokens:number|null;before_window?:number;after_window?:number;duration_ms:number|null};
-type Source = { compactions?:CompactMark[]; end?: Boundary; number: number; key: string; generation: string | null; head: string | null };
+type Source = { inlineStatistics?: true; compactions?:CompactMark[]; end?: Boundary; number: number; key: string; generation: string | null; head: string | null };
 type Block = { bytes: number; chars: number };
-type Entry = { clientId?: string; id: string; kind: Kind; timestamp: string | null; start: number; bytes: number; files?: string[]; blocks?: Block[] };
+type Entry = { statistics?: AgentStatistics; clientId?: string; id: string; kind: Kind; timestamp: string | null; start: number; bytes: number; files?: string[]; blocks?: Block[] };
 type Index = { encrypted?: true; bytes: number; sources: Source[]; entries: Entry[] };
 type CaptureResult = 'saved' | 'empty' | 'unavailable' | 'unsupported';
 type MemoryQuery = { mode?: 'fulltext'; before?: string; limit: number; q?: string; regex?: string; from?: string; to?: string; from_entry?: number; to_entry?: number };
@@ -411,7 +412,13 @@ async function captureDialogue(context: AgentContext, path: string, current: () 
   const key = sourceKey(context);
   const prior = index.sources.find(entry => entry.key === key);
   const source: Source = prior ?? { number: (index.sources.at(-1)?.number ?? 0) + 1, key, generation: null, head: null };
-  const existing = new Set(index.entries.filter(entry => entry.id.startsWith(source.number + '-')).map(entry => entry.id));
+  // Some histories carry their only usage receipt on the final message.
+  // Revisit pre-upgrade entries once while the original history is still available.
+  const inline = !sessionFactsEnabled(context);
+  const backfill = inline && prior && !prior.inlineStatistics;
+  const existingRows = index.entries.filter(entry => entry.id.startsWith(source.number + '-'));
+  const previous = backfill ? new Map(existingRows.map(entry => [entry.id, entry])) : undefined;
+  const existing = new Set(existingRows.map(entry => entry.id));
   const seen = new Set(existing);
   for(const mark of source.compactions??[])seen.add(mark.id);
   const marks:CompactMark[]=[];
@@ -456,7 +463,12 @@ async function captureDialogue(context: AgentContext, path: string, current: () 
           continue;
         }
         const id = archiveMessageId(source.number, message.id);
-        if (seen.has(id)) continue;
+        if (seen.has(id)) {
+          const old = previous?.get(id);
+          if (old?.kind === 'final' && !old.statistics && message.statistics && publicText(message)?.kind === 'final')
+            old.statistics = message.statistics;
+          continue;
+        }
         if(message.presentation==='compaction_summary'&&message.compaction&&message.sequence!=null){
           const {before_tokens,after_tokens,before_window,after_window,duration_ms}=message.compaction;
           marks.push({kind:'compact',id,timestamp:message.timestamp,at:pending.length,
@@ -478,7 +490,9 @@ async function captureDialogue(context: AgentContext, path: string, current: () 
           const file = tabUserFile(item.path);
           return file && file.id === session.id ? [relative(path, file.path)] : [];
         });
-        const entry = { id, kind: content.kind, ...(!session.project_id && message.client_id ? { clientId: message.client_id } : {}), timestamp: Number.isFinite(time) ? new Date(time).toISOString() : null,
+        const entry: Entry = { id, kind: content.kind,
+          ...(inline && content.kind === 'final' && message.statistics ? { statistics: message.statistics } : {}),
+          ...(!session.project_id && message.client_id ? { clientId: message.client_id } : {}), timestamp: Number.isFinite(time) ? new Date(time).toISOString() : null,
           start: spoolBytes, bytes: body.length, ...(files.length ? { files } : {}) };
         if (!session.project_id && message.turn_id) channelTurns.set(entry,message.turn_id);
         pending.push(entry);
@@ -489,7 +503,7 @@ async function captureDialogue(context: AgentContext, path: string, current: () 
         }
         seen.add(id);
       }
-      if (!page.has_more || (!includeGeneratedImages && source.head && generation === source.generation && page.messages.some(message => message.id === source.head))) break;
+      if (!page.has_more || (!backfill && !includeGeneratedImages && source.head && generation === source.generation && page.messages.some(message => message.id === source.head))) break;
       before = next;
     }
 
@@ -508,7 +522,8 @@ async function captureDialogue(context: AgentContext, path: string, current: () 
     if (hiddenTurns.size) pending = pending.filter(entry => !hiddenTurns.has(channelTurns.get(entry) ?? ''));
     const warm=new Map<Entry,string>();
     if (spool && pending.length) await appendDialogue(path, index, source, spool, pending, existing,warm);
-    if ((prior || pending.length || marks.length) && newest && (pending.length || marks.length || source.head !== newest || source.generation !== generation)) {
+    if ((prior || pending.length || marks.length) && newest && (backfill || pending.length || marks.length || source.head !== newest || source.generation !== generation)) {
+      if (inline) source.inlineStatistics = true;
       source.head = newest;
       source.generation = generation ?? null;
       if (!prior) index.sources.push(source);
@@ -728,12 +743,13 @@ export async function previousTabConversations(context: AgentContext, before?: s
           .filter((e):e is Entry=>'bytes' in e).reverse());
         const body = await readPage(entry);
         bytes += entry.bytes;
-        if (entry.kind === 'final' && !answers) {
+        if (entry.kind === 'final' && !entry.statistics && !answers) {
           const page = entries.slice(Math.max(0, j - remaining + 1), j + 1);
           answers = archivedAnswerStatistics(context, source, page.filter(item => item.kind === 'final').map(item => item.id));
         }
+        const statistics = entry.statistics ?? answers?.get(id);
         rows.push({id, kind:entry.kind, timestamp:entry.timestamp, text:body.toString('utf8'),
-          ...(answers?.has(id) ? {statistics:answers.get(id)} : {}),
+          ...(statistics ? {statistics} : {}),
           ...(entry.clientId ? {client_id:entry.clientId} : {})});
       }
     }
