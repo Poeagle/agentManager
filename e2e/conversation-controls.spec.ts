@@ -86,6 +86,18 @@ test('model controls use native capabilities and a docked file stays readable wh
     const phone = await page.context().browser()!.newPage({
       storageState: await page.context().storageState(), isMobile: true, hasTouch: true, viewport: {width:390,height:844},
     });
+    let current = 'native';
+    await phone.route(`**/api/sessions/${session.id}/environments`,route=>route.fulfill({json:{current,environments:[
+      {id:'native',name:'当前账号',kind:'native',enabled:true,can_control:true},
+      {id:'account:review',name:'备用账号名称很长很长很长',kind:'account',enabled:true,can_control:true},
+    ]}}));
+    await phone.route(`**/api/sessions/${session.id}/environments/*/models`,route=>route.fulfill({json:{
+      state:'ready',models:[{model:'model-a',name:'Model A',efforts:[{value:'high'}],defaultEffort:'high'}],
+    }}));
+    await phone.route(`**/api/sessions/${session.id}/environment`,route=>{
+      current=route.request().postDataJSON().environment_id;
+      return route.fulfill({json:{ok:true}});
+    });
     await phone.goto(testInfo.project.use.baseURL!);
     await phone.getByRole('button',{name:project.name,exact:true}).tap();
     await phone.getByRole('button',{name:/会话控制与侧边预览 · 控制验证/}).tap();
@@ -112,6 +124,15 @@ test('model controls use native capabilities and a docked file stays readable wh
     await phone.screenshot({path:testInfo.outputPath('phone-progress.png')});
     const draft = phone.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
     await draft.fill('保留此草稿');
+    const account = phone.getByRole('combobox',{name:'选择 Codex 账号环境'});
+    await expect(account).toHaveValue('native');
+    await account.selectOption('account:review');
+    await expect(account).toHaveValue('account:review');
+    await expect(draft).toHaveText('保留此草稿');
+    for (const control of [account.locator('..'),choose.locator('..'),level.locator('..'),fast]) {
+      await expect(control).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+      await expect(control.locator('svg')).toHaveCount(0);
+    }
     await phone.route(`**/api/sessions/${session.id}/controls`,route=>route.request().method()==='PUT'
       ? route.fulfill({status:409,json:{error:'当前模型暂不可用'}}) : route.continue());
     await fast.tap();
@@ -137,6 +158,8 @@ test('model controls use native capabilities and a docked file stays readable wh
       }
       expect(await bar.evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
       await expect(contextUsage).toBeInViewport({ratio:1});
+      await expect(account).toBeInViewport({ratio:1});
+      await expect(account).toBeEnabled();
       const footer=phone.locator('.phone-usage-footer:visible');
       expect(await footer.evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
       await phone.locator('.session-chat-composer:visible').screenshot({path:testInfo.outputPath('phone-controls-'+width+'.png')});

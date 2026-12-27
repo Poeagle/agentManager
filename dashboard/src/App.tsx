@@ -1443,7 +1443,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
       </Suspense>
 
       <Suspense fallback={null}>
-        {platformSection && <PlatformCenter phoneAppearance={phoneAppearance} fromPhoneHome={homeVisible} currentUser={authUser} onLogout={onLogout} initialSection={platformSection} onClose={closePlatformCenter} onOpenSession={(projectId, sessionId) => {
+        {platformSection && <PlatformCenter agents={projectsData?.agents} phoneAppearance={phoneAppearance} fromPhoneHome={homeVisible} currentUser={authUser} onLogout={onLogout} initialSection={platformSection} onClose={closePlatformCenter} onOpenSession={(projectId, sessionId) => {
           const project = projects.find((value) => value.id === projectId);
           if (!project) return;
           handleOpenProject(projectId, project.name);

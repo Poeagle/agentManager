@@ -1360,6 +1360,8 @@ const providerColumns: TableColumn<ProviderRow>[] = [
   {key:'balance',title:'余额',value:()=>null,interactive:false},
 ];
 
+const phoneProviderColumns = providerColumns.filter(column=>column.key==='name'||column.key==='status');
+
 function providerRate({provider,authMode}:ProviderRow) {
   if (authMode!=='api') return null;
   const field=provider?.fields.find(item=>item.key==='providerRateMultiplier');
@@ -1395,7 +1397,8 @@ function GrokAllowanceSummary({id}:{id:string}) {
   </span>;
 }
 
-function ProviderTableRow({row, readOnly, expanded, onToggle, onOpen, onChanged, modelExpansion}: {
+function ProviderTableRow({phone, row, readOnly, expanded, onToggle, onOpen, onChanged, modelExpansion}: {
+  phone: boolean;
   row: ProviderRow;
   readOnly: boolean;
   expanded:boolean;
@@ -1412,27 +1415,34 @@ function ProviderTableRow({row, readOnly, expanded, onToggle, onOpen, onChanged,
   const rate = providerRate(row);
   const codexEnvironmentCatalog=agentId==='codex'&&(row.authMode==='account'||row.environment?.kind==='account');
   const quotaId=agentId==='codex'&&row.authMode==='account'?(row.environment?.id??'native'):undefined;
+  const balance = enabled && quotaId ? <CodexQuotaSummary id={quotaId}/>
+      : enabled && row.auth==='Grok 订阅' && row.provider ? <GrokAllowanceSummary id={'provider:'+row.provider.id}/>
+      : enabled && row.auth==='Gemini 订阅' ? '订阅'
+      : !readOnly && enabled && row.balanceId ? <BalanceSummary id={row.balanceId}/> : '—';
   return <Fragment><tr>
     <td>{(row.state || row.harnessProvider) && <TableExpandButton expanded={expanded} label={`Provider ${row.name} 的模型`} onClick={onToggle}/>}</td>
-    <td><strong title={provider?.name ?? row.name}>{provider?.name ?? row.name}</strong></td>
-    <td><span className="agent-provider-agent"><AgentIcon id={agentId}/>{agent.label}</span></td>
-    <td>{row.auth}</td>
-    <td title={row.connection}>{row.connection || '—'}</td>
-    <td className="agent-provider-rate">{rate==null?'—':`${rate}×`}</td>
+    <td><strong title={provider?.name ?? row.name}>{provider?.name ?? row.name}</strong>
+      {phone && <small>{agent.label} · {row.auth}{rate != null && ` · ${rate}×`}</small>}
+    </td>
+    {!phone && <>
+      <td><span className="agent-provider-agent"><AgentIcon id={agentId}/>{agent.label}</span></td>
+      <td>{row.auth}</td>
+      <td title={row.connection}>{row.connection || '—'}</td>
+      <td className="agent-provider-rate">{rate==null?'—':`${rate}×`}</td>
+    </>}
     <td><span className="agent-provider-status" title={enabled ? provider?.statusText : undefined}>
       <span className={`agent-management-dot ${enabled ? statusTone(provider?.status ?? (row.environment?.auth_mode ? 'ready' : 'unknown')) : 'unknown'}`} />{status}
-    </span></td>
-    <td className="agent-provider-balance">{enabled && quotaId ? <CodexQuotaSummary id={quotaId}/>
-      : enabled && row.auth==='Grok 订阅' && row.provider ? <GrokAllowanceSummary id={'provider:'+row.provider.id}/>
-      : enabled && row.auth==='Gemini 订阅' ? '订阅' 
-      : !readOnly && enabled && row.balanceId ? <BalanceSummary id={row.balanceId}/> : '—'}</td>
+    </span>
+      {phone && balance !== '—' && <small className="agent-provider-balance">{balance}</small>}
+    </td>
+    {!phone && <td className="agent-provider-balance">{balance}</td>}
     <td className="agent-provider-actions"><TableActions>
       <TableActionButton onClick={onOpen} aria-label={`${readOnly || row.harnessProvider?.editable === false ? '查看' : '编辑'} ${provider?.name ?? row.name}${row.state?.agent.label ? ` · ${row.state.agent.label}` : ''}`}>
-        {readOnly || row.harnessProvider?.editable === false ? '查看' : <><Pencil size={12}/>编辑</>}
+        {readOnly || row.harnessProvider?.editable === false ? '查看' : <>{!phone && <Pencil size={12}/>}编辑</>}
       </TableActionButton>
     </TableActions></td>
   </tr>
-  {expanded&&<TableDetailRow columnCount={providerColumns.length+2}>
+  {expanded&&<TableDetailRow columnCount={(phone ? phoneProviderColumns : providerColumns).length+2}>
     {modelExpansion ?? (codexEnvironmentCatalog?<CodexAccountModelExpansion id={row.environment?.id??'native'} enabled={!!enabled}/>
       :provider?<ProviderModelsExpansion agentId={agentId} provider={provider} detected={[]} readOnly={readOnly} onChanged={onChanged}/>:null)}
   </TableDetailRow>}</Fragment>;
@@ -1441,7 +1451,7 @@ function ProviderTableRow({row, readOnly, expanded, onToggle, onOpen, onChanged,
 type ProviderDialog = {type:'add'; agentId:string; kind:'api'|'account'|'grok'|'gemini'} |
   {type:'edit'; row:ProviderRow; accountDetails:boolean};
 
-export function AgentManagementPanel({readOnly = false}: {readOnly?:boolean}) {
+export function AgentManagementPanel({readOnly = false, phone = false}: {readOnly?:boolean; phone?:boolean}) {
   const client = useQueryClient();
   const { data: settingsData } = useQuery({ queryKey: ['settings'], queryFn: api.settings.get, staleTime: 30_000 });
   const harnessUrl = settingsData?.settings?.[HARNESS_URL_SETTING] ?? '';
@@ -1504,7 +1514,7 @@ export function AgentManagementPanel({readOnly = false}: {readOnly?:boolean}) {
     });
     return providers;
   });
-  const accountRows = readOnly || settingsPage!=='providers' ? [] : providerRows.filter(row=>row.state?.agent.id==='codex'&&row.authMode==='account'
+  const accountRows = phone || readOnly || settingsPage!=='providers' ? [] : providerRows.filter(row=>row.state?.agent.id==='codex'&&row.authMode==='account'
     && (row.environment?.enabled ?? row.provider?.enabled));
   const accountIdentities = useQueries({queries:accountRows.map(row=>{
     const id=row.environment?.id??'native';
@@ -1525,7 +1535,7 @@ export function AgentManagementPanel({readOnly = false}: {readOnly?:boolean}) {
     rows.push({ key: `harness:${provider.id}`, state: null, name: provider.name, connection: provider.baseUrl,
       auth: provider.baseUrl ? 'API' : 'Harness', harnessProvider: provider });
   }
-  const table = useTableModel(rows, providerColumns);
+  const table = useTableModel(rows, phone ? phoneProviderColumns : providerColumns);
   const creatable = allStates.filter(state=>state.providerManagement?.create);
   const confirmDiscard = () => !dirty && !fileDirty || window.confirm('有未保存的修改，确定丢弃吗？');
   const finish = () => {
@@ -1566,10 +1576,10 @@ export function AgentManagementPanel({readOnly = false}: {readOnly?:boolean}) {
   };
   const showModels=settingsPage==='models';
   const navigation=<>
-    <div className="agent-management-tabs" role="tablist" aria-label="Agent 配置页面">
+    {!phone && <div className="agent-management-tabs" role="tablist" aria-label="Agent 配置页面">
       <button type="button" role="tab" aria-selected={settingsPage==='providers'} onClick={()=>setSettingsPage('providers')}>Provider</button>
       <button type="button" role="tab" aria-selected={showModels} onClick={()=>setSettingsPage('models')}>模型资料</button>
-    </div>
+    </div>}
     {!showModels&&<div className="agent-provider-toolbar">
       <span aria-live="polite">{table.rows.length} 个 Provider</span>
       <button type="button" className="agent-management-button" onClick={refresh} disabled={catalog.isFetching || accounts.isFetching}>
@@ -1599,10 +1609,10 @@ export function AgentManagementPanel({readOnly = false}: {readOnly?:boolean}) {
       {!readOnly && <TableActionButton onClick={() => setHarnessModel.mutate(null)} disabled={setHarnessModel.isPending}>清除 Harness 默认模型</TableActionButton>}
     </div>}
     {setHarnessModel.isError && <div className="agent-management-error-box" role="alert">{setHarnessModel.error.message}</div>}
-    <DataTable label="Agent Provider" model={table} actions actionsWidth={168} expandable minWidth={900} className="agent-provider-table"
+    <DataTable label="Agent Provider" model={table} fitWidth={phone} actions actionsWidth={phone ? 60 : 168} expandable minWidth={900} className="agent-provider-table"
       loading={catalog.isPending} error={catalog.isError ? catalog.error.message : undefined} onRetry={refresh}
       empty={!table.rows.length} emptyMessage={rows.length ? '没有符合筛选条件的 Provider' : '暂无 Provider'}>
-      {table.rows.map(row=><ProviderTableRow key={row.key} row={row} readOnly={readOnly} expanded={expandedProviders.has(row.key)}
+      {table.rows.map(row=><ProviderTableRow phone={phone} key={row.key} row={row} readOnly={readOnly} expanded={expandedProviders.has(row.key)}
         onToggle={()=>setExpandedProviders(current=>{const next=new Set(current);if(next.has(row.key))next.delete(row.key);else next.add(row.key);return next;})}
         onChanged={state=>client.setQueryData(['agent-management',state.agent.id],{state})}
         modelExpansion={row.harnessProvider && <HarnessModels provider={row.harnessProvider} selection={harnessModel} readOnly={readOnly} setDefault={setHarnessModel}/>}

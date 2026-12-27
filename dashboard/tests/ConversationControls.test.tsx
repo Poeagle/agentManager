@@ -22,6 +22,46 @@ describe('compact conversation controls',()=>{
   expect(screen.getAllByRole('combobox')).toHaveLength(1);
   expect(screen.queryByRole('button',{name:/Fast/})).toBeNull();
  });
+ it.each(['codex','claude'])('keeps the current %s account on failed phone transfer and locks sending only during transfer',async agent=>{
+  data.agent=sessionAgent({cli_type:agent});
+  data.can_edit=false;
+  const saving=vi.fn(), slot=document.createElement('div');
+  const transfer=vi.mocked(api.codexEnvironments.transfer).mockClear().mockRejectedValueOnce(Error('目标不可用'));
+  const controls=(busy:boolean)=><QueryClientProvider client={client}>
+   <ConversationControls active phone sessionId="s" busy={busy} accountTarget={slot} onSavingChange={saving}/>
+  </QueryClientProvider>;
+  const view=render(controls(true));
+  const select=await within(slot).findByRole('combobox',{name:agent==='codex'?'选择 Codex 账号环境':'选择 Claude Provider'});
+  expect(select).toHaveDisplayValue('A');
+  expect(select).toBeDisabled();
+  view.rerender(controls(false));
+  expect(select).toBeEnabled();
+  fireEvent.change(select,{target:{value:'provider:provider-b'}});
+  expect(select).toBeDisabled();
+  expect(select).toHaveDisplayValue('A');
+  expect(await screen.findByRole('alert')).toHaveTextContent('目标不可用');
+  expect(select).toHaveDisplayValue('A');
+  expect(select).toBeEnabled();
+  expect(saving.mock.calls).toEqual([[true],[false]]);
+  expect(transfer).toHaveBeenCalledWith('s',{environment_id:'provider:provider-b',model:'model-b',
+   effort:agent==='codex'?'low':'',...(agent==='codex'?{provider:'provider-b'}:{}),expected_native_id:'native'});
+  fireEvent.click(screen.getByRole('button',{name:'关闭'}));
+  expect(screen.queryByRole('alert')).toBeNull();
+ });
+ it('shows a phone account without switching rights and hides unauthorized alternatives',async()=>{
+  vi.mocked(api.codexEnvironments.forSession).mockResolvedValueOnce({current:'shared',environments:[
+   {id:'shared',name:'只读',kind:'account',enabled:true,allowed_user_ids:null,can_control:false},
+   {id:'hidden',name:'其他账号',kind:'account',enabled:true,allowed_user_ids:null,can_control:false},
+   {id:'offline',name:'停用',kind:'account',enabled:false,allowed_user_ids:null,can_control:true},
+  ]});
+  const slot=document.createElement('div');
+  render(<QueryClientProvider client={client}><ConversationControls active phone accountTarget={slot} sessionId="s"/></QueryClientProvider>);
+  const select=await within(slot).findByRole('combobox');
+  expect(select).toHaveDisplayValue('只读');
+  expect(select).toBeDisabled();
+  expect(within(select).queryByRole('option',{name:'其他账号'})).toBeNull();
+  expect(within(select).getByRole('option',{name:'停用'})).toBeDisabled();
+ });
  it('keeps the phone model and unlocks the composer after a failed change',async()=>{
   const saving=vi.fn();
   vi.mocked(api.agent.setControls).mockRejectedValueOnce(new Error('未能保存模型'));

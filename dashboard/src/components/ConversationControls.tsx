@@ -22,7 +22,7 @@ const choiceKey=(value:{provider?:string;model:string})=>value.provider?JSON.str
 const cacheRateFromCounters=(input:number|null|undefined,cache:number|null|undefined)=>
   input!=null&&cache!=null&&input>0&&cache>=0&&cache<=input?100*cache/input:null;
 const tokenMetricDescriptions:Record<string,string>={Total:'会话累计 Token，包含重复上下文',Input:'累计未缓存输入 Token',Cache:'累计命中缓存的输入 Token',Reasoning:'累计推理 Token，包含在输出中',Output:'累计输出 Token，包含推理 Token'};
-export function ConversationControls({sessionId,active,phone=false,onSavingChange,busy=false,replacing=false,compacting=false,onCompact,onBrief,beforeBusyAction,blocked=false,briefDisabled=false,onNewConversation,toolbarTarget,metadata}:{phone?:boolean;onSavingChange?:(saving:boolean)=>void;toolbarTarget?:HTMLElement|null;sessionId:string;active:boolean;busy?:boolean;replacing?:boolean;compacting?:boolean;onCompact?:(expectedNativeId?:string)=>Promise<void>;onBrief?:(expectedNativeId?:string)=>Promise<void>|void;beforeBusyAction?:()=>Promise<string>;blocked?:boolean;briefDisabled?:boolean;onNewConversation?:(preference?:import('../lib/api').AgentModelPreference)=>Promise<unknown>;metadata?:SessionMetadata|null}) {
+export function ConversationControls({sessionId,active,phone=false,accountTarget=null,onSavingChange,busy=false,replacing=false,compacting=false,onCompact,onBrief,beforeBusyAction,blocked=false,briefDisabled=false,onNewConversation,toolbarTarget,metadata}:{phone?:boolean;accountTarget?:HTMLElement|null;onSavingChange?:(saving:boolean)=>void;toolbarTarget?:HTMLElement|null;sessionId:string;active:boolean;busy?:boolean;replacing?:boolean;compacting?:boolean;onCompact?:(expectedNativeId?:string)=>Promise<void>;onBrief?:(expectedNativeId?:string)=>Promise<void>|void;beforeBusyAction?:()=>Promise<string>;blocked?:boolean;briefDisabled?:boolean;onNewConversation?:(preference?:import('../lib/api').AgentModelPreference)=>Promise<unknown>;metadata?:SessionMetadata|null}) {
   const queryClient=useQueryClient(),[expanded,setExpanded]=useState(false),[saving,setSaving]=useState(false),[applied,setApplied]=useState(false),[error,setError]=useState('');
   const [operation,setOperation]=useState<'compact'|'brief'|'new'|null>(null),[notice,setNotice]=useState('');
   const [transferring,setTransferring]=useState(false);
@@ -145,15 +145,15 @@ export function ConversationControls({sessionId,active,phone=false,onSavingChang
     if (!data) return query.isError
       ? inToolbar(<button className="phone-settings-retry" type="button" onClick={refresh}>重试加载模型</button>) : null;
     const disabled = operating || blocked || compacting;
-    // A provider change needs the desktop account transfer workflow.
+    // Change accounts explicitly before selecting a model from another provider.
     const choices = data.models.filter(item => !item.provider || !data.provider || item.provider === data.provider);
     const showModel = data.agent?.capabilities.model !== false && canEdit('model') && choices.length > 0;
     const showEffort = data.agent?.capabilities.effort !== false && canEdit('effort') && !!model?.efforts.length;
     const showFast = data.agent?.capabilities.serviceTier && canEdit('serviceTier') && fastTier;
-    if (!showModel && !showEffort && !showFast && !error && !data.pending) return null;
+    const showTools = showModel || showEffort || showFast;
     const tools = <div className="phone-model-tools" role="group" aria-label="模型设置" aria-busy={saving}>
       {showModel && <label className="phone-model-choice">
-        <span>{model?.name || selected.model || '模型'}</span><ChevronDown size={12}/>
+        <span>{model?.name || selected.model || '模型'}</span>
         <select aria-label="选择模型" disabled={disabled} value={model ? choiceKey(model) : selected.model}
           onChange={event => chooseModel(event.target.value)}>
           {!model && <option value={selected.model}>{selected.model || '选择模型'}</option>}
@@ -162,10 +162,10 @@ export function ConversationControls({sessionId,active,phone=false,onSavingChang
       </label>}
       {showFast && <button type="button" aria-label={fastEnabled?'关闭 Fast 模式':'开启 Fast 模式'}
         aria-pressed={fastEnabled} disabled={disabled} onClick={toggleFast}>
-        <Zap size={13} fill={fastEnabled ? 'currentColor' : 'none'}/>Fast
+        Fast
       </button>}
       {showEffort && <label>
-        <span>{effortNames[selected.effort] || selected.effort || '强度'}</span><ChevronDown size={12}/>
+        <span>{effortNames[selected.effort] || selected.effort || '强度'}</span>
         <select aria-label="选择推理强度" disabled={disabled} value={selected.effort}
           onChange={event => chooseEffort(event.target.value)}>
           {!model.efforts.some(e=>e.value===selected.effort) && <option value={selected.effort}>{selected.effort || '默认'}</option>}
@@ -174,7 +174,13 @@ export function ConversationControls({sessionId,active,phone=false,onSavingChang
       </label>}
     </div>;
     return <>
-      {inToolbar(tools)}
+      {showTools && inToolbar(tools)}
+      {accountTarget && selector && data.agent && <ConversationEnvironmentSelector
+        phoneTarget={accountTarget} agent={data.agent} sessionId={sessionId} active={active}
+        busy={busy || disabled || !!data.pending} nativeId={data.native_id}
+        currentModel={data.model} currentEffort={data.effort}
+        onWorkingChange={working => { setTransferring(working); onSavingChange?.(working); }}
+      />}
       {(error || data.pending) && <div className="phone-model-notice" role={error ? 'alert' : 'status'}>
         {error || (data.pending_status === 'submitted' ? '等待模型确认' : '恢复或重载时生效')}
         <button type="button" disabled={disabled} onClick={()=>error ? setError('') : void save(null)}>{error?'关闭':'取消'}</button>

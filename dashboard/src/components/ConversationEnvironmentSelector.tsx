@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { ChevronDown } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -8,9 +9,10 @@ import { environmentSelector, type AgentDescriptor } from '../lib/agents';
 type RequestedModel = { provider: string; model: string; effort: string };
 
 export function ConversationEnvironmentSelector({
-  agent,
+  agent, phoneTarget,
   sessionId, busy, active = true, beforeTransfer, onWorkingChange, onTransferred, requested, onRequestHandled, nativeId, currentModel, currentEffort,
 }: {
+  phoneTarget?: HTMLElement;
   agent: AgentDescriptor; sessionId: string; busy: boolean; active?: boolean; onTransferred?: () => void;
   beforeTransfer?: () => Promise<string>; onWorkingChange?: (working: boolean) => void;
   requested?: RequestedModel; onRequestHandled?: () => void;
@@ -110,23 +112,36 @@ export function ConversationEnvironmentSelector({
     void transfer(destination.id, requested);
   }, [active, busy, onRequestHandled, query.data, requested, transfer]);
 
-  if (!query.data) return null;
+  if (!query.data) return phoneTarget && query.isError
+    ? createPortal(<button type="button" className="phone-account-choice" disabled={query.isFetching}
+        onClick={() => void query.refetch()}>重试加载{providerSelector ? '服务' : '账号'}</button>, phoneTarget)
+    : null;
   const { current } = query.data;
   const environments = query.data.environments.filter(environment => environment.can_control || environment.id === current);
   const canSwitch = environments.some(environment => environment.id !== current && environment.can_control && environment.enabled !== false);
   const destination = environments.find(environment => environment.id === target);
-  return <>
-    <label className="conversation-control-select">
-      <span>{providerSelector ? 'Provider' : '账号'}</span>
+  const currentName = environments.find(environment => environment.id === current)?.name ?? '当前环境不可用';
+  const choice = <label className={phoneTarget ? 'phone-account-choice' : 'conversation-control-select'}>
+      <span>{phoneTarget ? currentName : providerSelector ? 'Provider' : '账号'}</span>
       <select aria-label={`选择 ${agent.label} ${providerSelector ? 'Provider' : '账号环境'}`}
-        disabled={busy || !!target || !canSwitch} value={target || current}
+        disabled={busy || !!target || !canSwitch} value={phoneTarget ? current : target || current}
         onChange={event => void transfer(event.target.value)}>
         {!environments.some(environment => environment.id === current) && <option value={current} disabled>当前环境不可用</option>}
         {environments.map(environment => <option key={environment.id} value={environment.id}
           disabled={!environment.can_control || environment.enabled === false}>{environment.name}</option>)}
       </select>
-      <ChevronDown size={12} />
-    </label>
+      {!phoneTarget && <ChevronDown size={12} />}
+    </label>;
+  if (phoneTarget) return <>
+    {createPortal(choice, phoneTarget)}
+    {destination && <div className="phone-model-notice" role="status">正在切换到 {destination.name}…</div>}
+    {error && <div className="phone-model-notice" role="alert">
+      <EnvironmentDiagnostic message={error} />
+      <button type="button" onClick={() => setError('')}>关闭</button>
+    </div>}
+  </>;
+  return <>
+    {choice}
     {destination && <span role="status">正在切换到 {destination.name}…</span>}
     {error && <span className="min-w-0 max-w-full" role="alert"><EnvironmentDiagnostic message={error} /></span>}
   </>;

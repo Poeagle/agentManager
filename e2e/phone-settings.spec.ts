@@ -9,7 +9,7 @@ for (const shell of [false, true]) {
       viewport: { width: 390, height: 844 },
       userAgent: 'Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148' + (shell ? ' AgentsMobile/2' : ''),
     });
-    test('phone settings offers only account, appearance and reload', async ({
+    test('phone settings offers account, Provider, appearance and reload', async ({
       page,
     }, info) => {
       const status = await (await page.request.get('/api/auth/status')).json();
@@ -37,7 +37,7 @@ for (const shell of [false, true]) {
       const themes = nav.getByRole('button', { name: '外观', exact: true });
       const account = nav.getByRole('button', { name: '我的账户', exact: true });
       const appearance = dialog.getByRole('group', { name: '手机外观' });
-      await expect(nav.getByRole('button')).toHaveText(['我的账户','外观','刷新应用'], {timeout:1800});
+      await expect(nav.getByRole('button')).toHaveText(['我的账户','Provider','外观','刷新应用'], {timeout:1800});
       await expect(appearance).toBeHidden();
       await expect(change).toHaveCount(0);
       await expect(dialog.getByRole('heading', { name: '我的' })).toHaveCount(0);
@@ -84,11 +84,26 @@ for (const shell of [false, true]) {
       await expect(html).toHaveAttribute('data-theme', 'light');
       await checkStatusSurface('#ffffff', 'rgb(255, 255, 255)');
       await dialog.getByRole('button',{name:'返回管理分类'}).tap();
-      for (const name of ['我的账户', '外观']) {
+      for (const name of ['我的账户', 'Provider', '外观']) {
         await nav.getByRole('button', { name, exact: true }).tap();
         await expect(dialog.locator('.manager-navigation')).toBeHidden();
         const content = dialog.locator('.manager-content');
         await expect(content).toBeVisible();
+        if (name === 'Provider') {
+          await content.getByRole('button',{name:'Codex 用量'}).tap();
+          const usage = page.getByRole('dialog',{name:'Codex',exact:true});
+          await expect(usage).toBeVisible();
+          await usage.getByRole('button',{name:'关闭Codex'}).tap();
+          await content.getByRole('button',{name:'新增 Provider'}).tap();
+          const editor = page.getByRole('dialog',{name:'新增 Provider'});
+          await expect(editor.getByRole('combobox',{name:'Agent',exact:true})).toBeVisible();
+          await editor.getByRole('button',{name:'关闭新增 Provider'}).tap();
+          const table = content.getByRole('table',{name:'Agent Provider'});
+          await table.getByRole('button',{name:/编辑 .* · Claude/}).first().tap();
+          const edit = page.getByRole('dialog',{name:/编辑 Provider · /});
+          await expect(edit.getByRole('form',{name:'Claude Provider 配置'})).toBeVisible();
+          await edit.getByRole('button',{name:/关闭编辑 Provider/}).tap();
+        }
         await expect(content.getByText('正在加载…', { exact: true })).toHaveCount(0);
         await expect(content).not.toBeEmpty();
         for (const width of [320, 390, 844]) {
@@ -101,6 +116,13 @@ for (const shell of [false, true]) {
             .toBeLessThanOrEqual(1);
           await expect(dialog.getByRole('button', { name: '返回管理分类' })).toBeInViewport({ ratio: 1 });
           await expect(dialog.getByRole('button', { name: '关闭平台管理' })).toBeInViewport({ ratio: 1 });
+          if (name === 'Provider') {
+            const table = content.getByRole('table',{name:'Agent Provider'});
+            expect(await table.evaluate(el=>el.scrollWidth - el.parentElement!.clientWidth)).toBeLessThanOrEqual(1);
+            expect(await table.locator('thead .smart-table-sort > span').evaluateAll(labels =>
+              labels.every(label => label.scrollWidth <= label.clientWidth + 1))).toBe(true);
+            if (width === 320) await page.screenshot({path:info.outputPath('phone-providers.png')});
+          }
           if (width === 390 && name === '我的账户')
             await page.screenshot({ path: info.outputPath('settings.png') });
         }
@@ -228,6 +250,13 @@ test.describe('mobile account sessions',()=>{
     const dialog=page.getByRole('dialog',{name:'平台管理'});
     async function accounts(username:string){
       await me.tap();
+      if (username === other.username) {
+        await dialog.getByRole('button',{name:'Provider',exact:true}).tap();
+        await expect(dialog.getByRole('button',{name:/查看 .* · Claude/}).first()).toBeVisible();
+        await expect(dialog.getByRole('button',{name:/新增 Provider|编辑 .* ·/})).toHaveCount(0);
+        expect((await page.request.post('/api/agent-management/claude/providers',{data:{}})).status()).toBe(403);
+        await dialog.getByRole('button',{name:'返回管理分类'}).tap();
+      }
       await dialog.getByRole('button',{name:'我的账户'}).tap();
       await expect(dialog.locator('.account-identity')).toContainText(username);
       await dialog.getByRole('button',{name:'切换用户'}).tap({timeout:1800});
