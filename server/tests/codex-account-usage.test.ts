@@ -989,6 +989,18 @@ it('reuses unchanged dates and refreshes only the dirty date with full rebuild p
  const mismatch=buildAccountUsageReports('native',20000);
  expect(mismatch.day).toMatchObject({partial:true,error:expect.stringContaining('核对')});
  expect(mismatch.hour.partial).toBe(true);
+ // An observed hour without billable usage must not invalidate the entire
+ // account's immutable usage history on every subsequent minute tick.
+ const reused=buildAccountUsageReports('native',20000,{...mismatch,key:'fixture',bytes:0,generatedAt:end});
+ expect(reused.day.progress.recalculated_daily_rows).toBe(0);
+ expect(reused.day.rows).toEqual(mismatch.day.rows);
+ expect(reused.hour.rows).toEqual(mismatch.hour.rows);
+ expect(reused.hour.partial).toBe(true);
+ expect(reused.day.partial).toBe(true);
+ db.prepare("DELETE FROM codex_usage_intervals WHERE account='native'").run();
+ const repaired=buildAccountUsageReports('native',20000,{...reused,key:'fixture',bytes:0,generatedAt:end});
+ expect(repaired.day.progress.recalculated_daily_rows).toBe(0);
+ expect(repaired.day).toMatchObject({partial:false,error:null});
 });
 
 it('does not restore stale token totals from the previous generation after quota-only export corruption',async()=>{
