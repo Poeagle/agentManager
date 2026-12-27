@@ -270,3 +270,36 @@
 @container (max-width: 480px) {
   .program-card-date { display:none; }
 }
+
+.program-detail .program-output-switch { flex-wrap: wrap; gap: 0 14px; }
+.program-log { min-width: 0; font-size: 12px; }
+.program-log-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  color: var(--text-secondary);
+  gap: 3px 12px;
+  margin-bottom: 4px;
+}
+.program-log-tools > :first-child { margin-right: auto; }
+.program-detail .program-log button { min-height: 30px; color: var(--accent-ink); }
+.program-log button:disabled { opacity: .5; }
+.program-log [role=log] {
+  padding: 10px;
+  background: var(--bg-secondary);
+  border-radius: 6px;
+  font: 12px/1.6 ui-monospace, monospace;
+  height: clamp(130px, 47dvh, 600px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.program-log-entry {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  gap: 0 1ch;
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 1.6em;
+}
+.program-log-entry :is(time,span) { color: var(--text-secondary); }
+.program-log-entry code { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.program-log-entry[data-stream=stderr] :is(span,code), .program-log [role=alert] { color: var(--error); }

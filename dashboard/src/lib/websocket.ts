@@ -124,6 +124,12 @@ export const useStreamStore = create<StreamState>((set) => ({
   clearEvents: () => set({ events: [] }),
 }));
 
+const logReaders = new Set<(run?:string, stage?:number)=>void>();
+export function watchProgramLogs(reader:(run?:string, stage?:number)=>void) {
+  logReaders.add(reader);
+  return () => { logReaders.delete(reader); };
+}
+
 let ws: WebSocket | null = null;
 let lastMessageAt = 0;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -274,6 +280,7 @@ export function connectStream() {
     reconnectAttempt = 0;
     lastMessageAt = Date.now();
     useStreamStore.getState().setConnected(true);
+    for (const reader of logReaders) reader();
     void queryClientRef?.invalidateQueries({ queryKey: SERVER_RESOURCE_QUERY_KEY });
     void queryClientRef?.invalidateQueries({ queryKey: ['notifications'] });
     if (queryClientRef) refreshScheduledTasks(queryClientRef);
@@ -334,6 +341,11 @@ export function connectStream() {
       }
       if(event.type==='notification.changed'){
         void queryClientRef?.invalidateQueries({queryKey:['notifications']});return;
+      }
+      if (event.type === 'program-log.changed') {
+        const {run_id, stage} = JSON.parse(event.data);
+        for (const reader of logReaders) reader(run_id,stage);
+        return;
       }
       if (event.type === 'scheduled-task.changed') {
         if (queryClientRef) refreshScheduledTasks(queryClientRef);

@@ -1,4 +1,5 @@
 import {finishNotices} from './scheduled-notices.js';
+import {removeProgramLogs} from './program-logs.js';
 import {executeWorkflow} from './program-workflow.js';
 import {executeProgram,programRoot,programSchema,restartReason,shutdownPrograms,type Execution} from './program-execution.js';
 import {notifyProgram,recordProgram,startProgramCard} from './program-results.js';
@@ -665,7 +666,7 @@ async function runProgramTask(task: ScheduledTaskRow, runId: string, resumedAt?:
   const status = execution.interrupted ? 'unknown' : execution.cancelled ? 'stopped' : execution.failure ? 'failed' : 'success';
   const result = { runId, status, sessionId, error: execution.failure } as ScheduledRunResult;
   if (!db.prepare('SELECT 1 FROM scheduled_tasks WHERE id=?').get(task.id)) return result;
-  const { alert, recovery } = db.transaction(() => {
+  const { alert, recovery, expired } = db.transaction(() => {
     const projection = recordProgram(task, runId, execution);
     if(task.notification&&!execution.cancelled&&!execution.interrupted){
       const body=programNoticeBody(execution);
@@ -692,6 +693,7 @@ async function runProgramTask(task: ScheduledTaskRow, runId: string, resumedAt?:
     else if (task.stop_on_target_unavailable && unavailable) stopTask(task.id, execution.failure!);
     return projection;
   })();
+  for (const row of expired) await removeProgramLogs(row.run_id);
   // A rejected or ambiguous analysis submission must never retry the program or change its outcome.
   if (!execution.cancelled && !execution.interrupted) {
     if (!task.notification && config.notify && config.notify !== 'never') {

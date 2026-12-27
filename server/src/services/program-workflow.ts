@@ -1,3 +1,4 @@
+import { storedSteps } from './program-logs.js';
 import { stageDependencies } from '../shared/schedule.js';
 import { getDb } from '../db/index.js';
 import { agentForSession, type AgentContext, type AgentConnection } from './agents/index.js';
@@ -166,7 +167,7 @@ export function executeWorkflow(
     const publish = () => {
       getDb()
         .prepare("UPDATE program_results SET result=json_set(result,'$.steps',json(?)) WHERE run_id=? AND finished=''")
-        .run(JSON.stringify(steps), runId);
+        .run(JSON.stringify(storedSteps(steps)), runId);
       changed();
     };
 
@@ -182,6 +183,7 @@ export function executeWorkflow(
         signal.throwIfAborted();
         const root = programRoot(task.user_id, task);
         const values = parents.map((p) => {
+          if (p.output?.stdout_truncated) return 'null';
           const value = p.output?.stdout ?? '';
           if (p.status === 'success') return value;
           try {
@@ -246,7 +248,7 @@ export function executeWorkflow(
           }
         } else {
           row.input = input;
-          result = await executeProgram(runId + ':' + i, root, stage, input, signal, false, task);
+          result = await executeProgram(runId, root, stage, input, signal, false, task, i + 1);
           for (const block of result.content) {
             if (block && typeof block === 'object' && 'index' in block && typeof block.index === 'number')
               block.index += files.length;
@@ -258,9 +260,12 @@ export function executeWorkflow(
         }
         if (!result.failure && intermediate.has(i + 1)) {
           try {
+            if (result.stdout_truncated) throw Error();
             JSON.parse(result.stdout);
           } catch {
-            result.failure = result.summary = '后续阶段需要 JSON，当前输出格式无效';
+            result.failure = result.summary = result.stdout_truncated
+              ? '阶段 JSON 超过 64 KiB，请将进度写到标准错误，大结果请传文件位置'
+              : '后续阶段需要 JSON，当前输出格式无效';
             result.level = 'error';
           }
         }

@@ -536,6 +536,9 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
   'POST /api/scheduled-tasks/:id/run': {
     fields: ['ok', 'run'],
   },
+  'GET /api/scheduled-tasks/:id/logs/:runId': {
+    fields: ['entries','first','next','more','reset','truncated'],
+  },
   'GET /api/scheduled-tasks/:id/runs': {
     fields: ['next_before', 'runs'],
   },

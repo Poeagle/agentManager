@@ -69,6 +69,7 @@ describe('scheduled task API', () => {
     });
     const database = createTestDatabase();
     cleanup = database.cleanup;
+    (await import('node:fs')).mkdirSync(database.dir + '/project');
     const owner = createUser({ username: 'schedule-owner', password: 'password1' });
     const other = createUser({ username: 'schedule-other', password: 'password2' });
     const admin = createUser({ username: 'schedule-admin', password: 'password3', role: 'admin' });
@@ -76,7 +77,7 @@ describe('scheduled task API', () => {
     otherId = other.id;
     cookie = `agentmanager_session=${createAuthSession(owner.id)}`;
     getDb().prepare('INSERT INTO projects (id, name, path, owner_id) VALUES (?, ?, ?, ?)')
-      .run('project-1', 'Project', database.dir, admin.id);
+      .run('project-1', 'Project', database.dir + '/project', admin.id);
     setProjectToolAccess({
       projectId: 'project-1', userId: owner.id, canSession: true,
       canTerminal: true, sessionClients: ['claude', 'codex'], grantedBy: admin.id,
@@ -246,6 +247,49 @@ describe('scheduled task API', () => {
         .messages;
     return { id, base, request, run, feed };
   }
+
+  it('keeps a final report after verbose diagnostics instead of killing the program', async () => {
+    const task = await program({source: `import sys
+print('x'*1200000, file=sys.stderr)
+print('done', file=sys.stderr)
+print('{"summary":"still valid","level":"success"}')`});
+    const receipt = await task.run();
+    expect(receipt.status, receipt.error).toBe('success');
+    const row = (await task.request('/runs?run_id='+receipt.id)).json().runs[0];
+    expect(row.result.summary).toBe('still valid');
+    expect(row.stderr).toContain('done');
+    const log = (await task.request('/logs/'+receipt.id)).json();
+    expect(log).toMatchObject({truncated:true,more:true});
+  });
+
+  it.each(['claude','codex'])('reads live logs before exit and resumes by cursor for %s',async agent=>{
+    const task=await program({source:`import time,sys
+print("进度一")
+print("检查中",file=sys.stderr)
+time.sleep(10)`},agent);
+    const id=(await task.request('/run?background=true','POST')).json().run.id;
+    const path='/logs/'+id;
+    try {
+      await vi.waitFor(async()=>{
+        const page=await task.request(path);
+        expect(page.statusCode).toBe(200);
+        expect(page.body).toContain('进度一');
+        expect(page.body).toContain('检查中');
+      });
+      const page=(await task.request(path)).json();
+      expect((await task.request(path+'?after='+page.next)).json().entries).toEqual([]);
+      expect((await task.request(path+'?after=-1')).statusCode).toBe(400);
+      expect((await task.request(path,'GET',undefined,'agentmanager_session='+createAuthSession(otherId))).statusCode).toBe(404);
+      expect((await task.feed())[0].status).toBe('running');
+    } finally {
+      await task.request('/stop','POST',{run_id:id});
+      await vi.waitFor(async()=>expect((await task.feed())[0].status).toBe('stopped'));
+    }
+    expect((await task.request(path)).body).toContain('进度一');
+    expect(getDb().prepare('SELECT stdout,stderr FROM program_results WHERE run_id=?').get(id)).toEqual({stdout:'',stderr:''});
+    setProjectToolAccess({projectId:'project-1',userId:ownerId,canTerminal:false,canSession:true,sessionClients:[agent],grantedBy:otherId});
+    expect((await task.request(path)).statusCode).toBe(403);
+  });
 
   it.each(['claude', 'codex'])('runs a project program for %s without dispatching any model input', async (agent) => {
     const { id, request, run, feed } = await program(
