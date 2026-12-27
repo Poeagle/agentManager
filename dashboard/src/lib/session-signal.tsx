@@ -1,7 +1,8 @@
 import { Lock } from 'lucide-react';
 import type { Session } from './api';
 import { useStreamStore } from './websocket';
-import { signalForSession, type Signal } from './session-signal-model';
+import {useShallow} from 'zustand/react/shallow';
+import { phoneSignalGroups, signalForSession, type Signal } from './session-signal-model';
 
 /**
  * A session signal dot that subscribes to ONLY its own session's live state.
@@ -64,4 +65,30 @@ export function SessionSignalDot({
       }}
     />
   );
+}
+
+// The compact picker uses dots only, including for permission prompts.
+export function PhoneAgentDot({session}:{session:Session}) {
+  const live=useStreamStore(state=>state.liveStates[session.id]);
+  const signal=signalForSession(session,live,true);
+  return signal && <SessionSignalDot signal={{...signal,lock:false}} size={8}/>;
+}
+
+export function PhoneProjectCounts({sessions}:{sessions:Session[]}) {
+  const counts=useStreamStore(useShallow(state=>{
+    const totals=phoneSignalGroups.map(()=>0);
+    for(const session of sessions){
+      const signal=signalForSession(session,state.liveStates[session.id],true);
+      const index=phoneSignalGroups.findIndex(group=>group.color===signal?.color);
+      if(index>=0)totals[index]++;
+    }
+    return totals;
+  }));
+  const groups=phoneSignalGroups.flatMap((group,i)=>counts[i]?[{...group,count:counts[i]}]:[]);
+  if(!groups.length)return null;
+  return <span className="phone-project-counts" role="group" aria-label="项目中的 agent 状态">
+    ({groups.map(({color,label,count})=><span key={color} title={label+' '+count}>
+      <i role="img" aria-label={label+' '+count} style={{background:color}}/>:{count}
+    </span>)})
+  </span>;
 }

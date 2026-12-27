@@ -1,7 +1,7 @@
 import {projectOpenModes} from './project-open-modes';
 import { estimatedServerNow, formatDisplayTimestamp } from '../lib/display-clock';
 import { useBeijingDay } from '../lib/use-daily-user-usage';
-import { isLiveSessionStatus } from '../lib/project-session-state';
+import { isPhoneAgent } from '../lib/project-session-state';
 import { sessionActivityMs } from '../lib/session-activity-model';
 import { signalForSession } from '../lib/session-signal-model';
 import { useStreamStore } from '../lib/websocket';
@@ -229,15 +229,7 @@ export function PhoneHome({
     const list: Conversation[] = [];
     for (const session of sessions) {
       const group = session.project_id && projectNames.get(session.project_id);
-      if (
-        !group ||
-        hidden.has(session.id) ||
-        session.tab_closed ||
-        session.parent_session_id ||
-        session.record_deletion === 'pending'
-      )
-        continue;
-      if (!isLiveSessionStatus(session.status)) continue;
+      if (!group || !isPhoneAgent(session,hidden)) continue;
       const note = latest.get(session.id);
       const preview = session.content_summary === '暂无对话内容' ? '' : session.content_summary;
       const saved = fallbackNames.get(session.id);

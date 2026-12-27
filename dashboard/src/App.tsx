@@ -1,3 +1,5 @@
+import {PhoneProjectCounts} from './lib/session-signal';
+import {isPhoneAgent} from './lib/project-session-state';
 import {prepareWhenIdle} from './lib/idle-preparation';
 import {prepareSkills,prepareWorkspaceSkills} from './lib/workspace-queries';
 import {SessionTabSwitcher} from './components/SessionTabSwitcher';
@@ -497,6 +499,22 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   }, [queryClient]);
 
   const workspaceState = useWorkspaceState(authUser.id);
+  const phoneAgents=useMemo(()=>{
+    const groups=new Map<string,Session[]>();
+    if(!handset)return groups;
+    const hidden=new Set<string>();
+    for(const {projectId} of projectTabs){
+      const saved=workspaceState.data?.state['project:'+projectId] as {hiddenSessionIds?:string[]}|undefined;
+      if(Array.isArray(saved?.hiddenSessionIds))for(const id of saved.hiddenSessionIds)hidden.add(id);
+    }
+    for(const session of sessions){
+      const id=session.project_id;
+      if(!id || !isPhoneAgent(session,hidden))continue;
+      if(!groups.has(id))groups.set(id,[]);
+      groups.get(id)!.push(session);
+    }
+    return groups;
+  },[handset,sessions,projectTabs,workspaceState.data]);
   const usedDirectories = new Set(channelTabs.data?.tabs.map(channelDirectoryFor));
   const channelDirectories = CHANNEL_DIRECTORIES.filter(directory => usedDirectories.has(directory.id)
     || workspaceState.data?.state[channelDirectoryKey(directory.id)] === true);
@@ -914,7 +932,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
         }} search={()=>searchWorkspace('')}
         projectPicker={available=>mobilePanel==='picker' && <SessionTabSwitcher
         projects={openProjectDirectory} activeId={activeProjectId}
-        tabs={available.map(project=>({id:project.id,label:project.name}))}
+        tabs={available.map(project=>({id:project.id,label:project.name,sessions:phoneAgents.get(project.id)}))}
         onClose={()=>setMobilePanel(null)} onSelect={id=>{
           const project=projects.find(item=>item.id===id);
           if(!project)return;
@@ -942,6 +960,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                 onClick={() => setMobilePanel(mobileProjectsOpen ? null : handset?'picker':'projects')}>
                 {mobileProjectsOpen ? <><X size={20} />收起</> : <>
                   {!handset && <span>项目 <ChevronDown size={14} /></span>}<strong>{mobileTitle}</strong>
+                  {handset && activeProjectId && <PhoneProjectCounts sessions={phoneAgents.get(activeProjectId)??[]}/>}
                 </>}
               </button>}
             <div ref={setSessionSwitcherHost} className="workspace-compact-session-host"
@@ -1397,6 +1416,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                     onActiveSessionChange={handset && isActive ? setPhoneSessionId : undefined}
                     onSessionTabsChanged={searchOnly ? undefined : handleSessionTabsChanged}
                     toolbarHost={isActive ? projectToolbarHost : null}
+                    phoneAgents={handset && isActive ? phoneAgents.get(tab.projectId) : undefined}
                     sessionSwitcherHost={isActive ? sessionSwitcherHost : null}
                     sessionNavigationHost={sessionNavigationHosts.get(tab.projectId) ?? null}
                     sessionNavigationExpanded={expanded}

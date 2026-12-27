@@ -1,4 +1,4 @@
-import {phoneLayout} from '../lib/phone-workspace';
+import {phoneLayout,useTouchPhone} from '../lib/phone-workspace';
 import {needsLightPaper,usePhoneImage} from '../lib/phone-image';
 import {useNodeTrace} from './MermaidTrace';
 import type {FlowTrace} from '../lib/mermaid-trace';
@@ -21,21 +21,35 @@ const PreviewActive = createContext(true);
 const Preview=createContext<{allowLocalFiles:boolean;loadAttachment?:AttachmentLoader;image:(image:PreviewImage, trigger?:HTMLElement)=>void;file:(file:ConversationPreviewFile)=>void;hover:{show:(image:PreviewImage,anchor:HTMLElement)=>void;hide:()=>void}}|null>(null);
 const sidebarWidthKey='conversation-preview-width';
 function savedSidebarWidth(){try{const value=Number(localStorage.getItem(sidebarWidthKey));if(value>=.2&&value<=.7)return value;}catch{/* Storage may be unavailable. */}return .46;}
-function usePreviewImageSource(image:PreviewImage) {
-  const [source,setSource]=useState<{src?:string;failed?:boolean;mimeType?:string}>({});
+function usePreviewImageSource(image:PreviewImage,prepareShare=false) {
+  // On phones use one local blob for both display and sharing. Fetching after
+  // the tap can lose Safari's transient user activation on a slow connection.
+  const load=image.load;
+  const local=prepareShare && !load && /^(?:blob:|data:image\/|\/(?!\/))/.test(image.src)?image.src:undefined;
+  const [source,setSource]=useState<{src?:string;failed?:boolean;mimeType?:string;blob?:Blob;key?:string|PreviewImage['load']}>({});
   useEffect(()=>{
-    if(!image.load)return;
+    if(!load&&!local)return;
     const controller=new AbortController();
+    const {signal}=controller;
     let url:string|undefined;
-    void image.load(controller.signal).then(response=>response.blob()).then(blob=>{
-      if(controller.signal.aborted)return;
+    const response=load?load(signal):fetch(local!,{credentials:'same-origin',signal});
+    void response.then(result=>{
+      if(!result.ok)throw Error('图片读取失败');
+      return result.blob();
+    }).then(blob=>{
+      if(signal.aborted)return;
       url=URL.createObjectURL(blob);
-      setSource({src:url,mimeType:blob.type});
-    }).catch(()=>{if(!controller.signal.aborted)setSource({failed:true});});
+      setSource({key:load??local,src:url,mimeType:blob.type,blob});
+    }).catch(()=>{if(!signal.aborted)setSource({key:load??local,failed:true});});
     return ()=>{controller.abort();if(url)URL.revokeObjectURL(url);};
-  },[image.load]);
-  return image.load?source:{src:image.src,mimeType:image.mimeType};
+  },[load,local]);
+  if(load||local){
+    if(source.key!==(load??local))return {};
+    if(!source.failed||load)return source;
+  }
+  return {src:image.src,mimeType:image.mimeType};
 }
+
 export function MessageDetailImage({path,name,projectId}:{path:string;name:string;projectId:string|null}) {
   const preview=useConversationImagePreview();
   const loadShared=useConversationAttachmentLoader();
@@ -180,7 +194,12 @@ const imageInset=24; // Breathing room around a fitted image.
 const frameSides=18,frameBottom=10; // Dialog border and image body padding.
 
 export function ImagePreview({image,onClose,initiallyMaximized=false,index=0,count=1,step}:{image:PreviewImage;onClose:()=>void;initiallyMaximized?:boolean;index?:number;count?:number;step?:(delta:number)=>void}) {
-  const source=usePreviewImageSource(image);
+  const phone = window.matchMedia?.(phoneLayout).matches ?? false;
+  const touch=useTouchPhone();
+  const shareSupported=touch && typeof navigator.share==='function' && typeof navigator.canShare==='function';
+  const source=usePreviewImageSource(image,shareSupported);
+  const [manualSave,setManualSave]=useState(false);
+  const lastTouchExport=useRef(-Infinity);
   const stage=useRef<HTMLDivElement>(null),frame=useRef<HTMLDivElement>(null);
   const [natural,setNatural]=useState({width:0,height:0,lightPaper:false});
   const [viewport,setViewport]=useState(()=>({width:window.innerWidth,height:window.innerHeight}));
@@ -189,7 +208,6 @@ export function ImagePreview({image,onClose,initiallyMaximized=false,index=0,cou
   const [zoom,setZoom]=useState<{value:number;detail:boolean}|null>(null),[failed,setFailed]=useState(false);
   const [format,setFormat]=useState<ImageExportFormat>('png'),[exporting,setExporting]=useState<'copy'|'download'|null>(null),[exportError,setExportError]=useState(''),[exportNotice,setExportNotice]=useState('');
   const formats=useMemo(()=>imageExportFormats({...image,mimeType:source.mimeType||image.mimeType}),[image,source.mimeType]);
-  const phone = window.matchMedia?.(phoneLayout).matches ?? false;
   const preferred = phone ? 'original' : format;
   const selectedFormat=formats.some(option=>option.value===preferred)?preferred:'png';
   const exportController=useRef<AbortController|null>(null);
@@ -209,7 +227,7 @@ export function ImagePreview({image,onClose,initiallyMaximized=false,index=0,cou
     const timer = window.setTimeout(() => setExportNotice(''), 3000);
     return () => window.clearTimeout(timer);
   }, [exportNotice]);
-  async function exportImageTo(destination:'copy'|'download') {
+  async function exportImageTo(destination:'copy'|'download',fileOnly=false) {
     if(exportController.current||!source.src)return;
     const controller=new AbortController();exportController.current=controller;setExporting(destination);setExportError('');setExportNotice('');
     try {
@@ -243,7 +261,28 @@ export function ImagePreview({image,onClose,initiallyMaximized=false,index=0,cou
         }
         return;
       }
-      const result=await exportBlobToLocalFolder(()=>imageExportBlob(exportImage,selectedFormat,{signal:controller.signal,background}),imageExportName(image.name,selectedFormat,source.mimeType|| (isSvgImage(image)?'image/svg+xml':undefined)),{signal:controller.signal});
+      const {signal}=controller;
+      const original=selectedFormat==='original'?source.blob:undefined;
+      const name=imageExportName(image.name,selectedFormat,source.mimeType|| (isSvgImage(image)?'image/svg+xml':undefined));
+      const read=()=>imageExportBlob(exportImage,selectedFormat,{signal,background});
+      if(phone && touch && !fileOnly){
+        setManualSave(false);
+        if(!shareSupported){setManualSave(true);return;}
+        try{
+          const blob=original??await read();
+          signal.throwIfAborted();
+          const type=blob.type.split(';')[0]||imageExportMimeType(exportImage,selectedFormat);
+          if(!blob.size||!type?.startsWith('image/')){setManualSave(true);return;}
+          const payload={files:[new File([blob],imageExportName(image.name,selectedFormat,type),{type})]};
+          if(!navigator.canShare(payload)){setManualSave(true);return;}
+          await navigator.share(payload);
+        }catch(error){
+          if(!signal.aborted && (error as DOMException)?.name!=='AbortError')setManualSave(true);
+        }
+        return;
+      }
+      const result=await exportBlobToLocalFolder(()=>original?Promise.resolve(original):read(),name,{signal});
+      if(!signal.aborted)setManualSave(false);
       if(!controller.signal.aborted&&result.kind!=='cancelled')setExportNotice(result.kind==='saved'?'图片已保存':'已开始下载图片');
     }catch(error){
       if(!controller.signal.aborted) {
@@ -336,7 +375,7 @@ export function ImagePreview({image,onClose,initiallyMaximized=false,index=0,cou
     event.stopPropagation();
   }
   const trace=useNodeTrace(image.trace);
-  const exportDisabled=!natural.width||failed||!!exporting;
+  const exportDisabled=!source.src||!natural.width||failed||!!exporting;
   const toolbar=!phone && (
     <div className="conversation-image-preview-toolbar" role="group" aria-label="图片缩放">
       <strong title={image.name}>{image.name}</strong>
@@ -365,7 +404,19 @@ export function ImagePreview({image,onClose,initiallyMaximized=false,index=0,cou
         onPointerUp={event=>{
           if (event.pointerType==='touch' && event.currentTarget.contains(document.elementFromPoint(event.clientX,event.clientY))) setZoom(null);
         }} onClick={()=>setZoom(null)}><Scan size={20}/></button>}
-      <button type="button" aria-label="下载图片" disabled={exportDisabled} onClick={()=>void exportImageTo('download')}>
+      <button type="button" aria-label="下载图片" disabled={exportDisabled}
+        onPointerUp={event=>{
+          // A gallery swipe can suppress the next compatibility click. Share
+          // during the touch gesture and ignore only its synthesized click.
+          if(event.pointerType!=='touch'||!event.isPrimary||exportDisabled||
+             !event.currentTarget.contains(document.elementFromPoint(event.clientX,event.clientY)))return;
+          lastTouchExport.current=event.timeStamp;
+          void exportImageTo('download');
+        }}
+        onClick={event=>{
+          if(event.detail && event.timeStamp-lastTouchExport.current<700)return;
+          void exportImageTo('download');
+        }}>
         {exporting?<Loader2 size={20} className="animate-spin"/>:<Download size={20}/>}
       </button>
       <button type="button" aria-label={`关闭图片预览 · ${image.name}`} disabled={!!exporting} onClick={onClose}><X size={23}/></button>
@@ -383,6 +434,10 @@ export function ImagePreview({image,onClose,initiallyMaximized=false,index=0,cou
     </div>
     {toolbar}
     {trace.details}
+    {phone && manualSave && <div className="phone-image-save" role="alert">
+      <span>未能打开系统分享，可长按图片保存</span>
+      <button type="button" disabled={exportDisabled} onClick={()=>void exportImageTo('download',true)}>下载文件</button>
+    </div>}
     {exportError&&<p role="alert" className="conversation-image-export-error">{exportError}</p>}
     <p role="status" className="conversation-image-preview-hint">{exportNotice}</p>
     </div>

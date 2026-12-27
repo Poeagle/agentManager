@@ -1,3 +1,5 @@
+import {PhoneAgentDot,PhoneProjectCounts} from '../lib/session-signal';
+import type {Session} from '../lib/api';
 import { useTouchPhone } from '../lib/phone-workspace';
 import { useRef, useState } from 'react';
 import { Dialog } from './Dialog';
@@ -12,7 +14,7 @@ export function SessionTabSwitcher({
   onClose,
 }: {
   projects?: () => void;
-  tabs: { id: string; label: string; schedule?: SessionScheduleAction; account?: string }[];
+  tabs: { id: string; label: string; schedule?: SessionScheduleAction; account?: string; session?:Session; sessions?:Session[] }[];
   activeId?: string | null;
   scheduleError?: string | null;
   onSelect: (id: string) => void;
@@ -74,9 +76,12 @@ export function SessionTabSwitcher({
                 aria-description={tab.account ? `账号：${tab.account}` : undefined}
                 onClick={() => onSelect(tab.id)}
                 className="flex min-w-0 flex-1 items-center max-md:min-h-11 gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-[var(--bg-tertiary)] aria-[current=true]:font-semibold aria-[current=true]:bg-[var(--selection)]"
+                aria-label={phone?tab.label:undefined}
                 title={tab.label}
               >
+                {phone && tab.session && <PhoneAgentDot session={tab.session}/>}
                 <span className="truncate">{tab.label}</span>
+                {phone && tab.sessions && <PhoneProjectCounts sessions={tab.sessions}/>}
                 {!phone && <SessionTabBadges account={tab.account} />}
               </button>
               {!phone && tab.schedule && <SessionScheduleButton {...tab.schedule} />}

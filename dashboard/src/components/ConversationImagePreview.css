@@ -140,5 +140,8 @@
     align-items: center;
     justify-content: center;
   }
+  .conversation-image-lightbox-frame:has(.phone-image-save) .conversation-image-preview-canvas img { -webkit-touch-callout: default; }
+  .phone-image-save { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0 10px; font-size: 13px; }
+  .phone-image-save button { flex: none; min-height: 44px; font-weight: 600; text-decoration: underline; }
   .conversation-image-lightbox .conversation-image-export-error { max-height: 30%; overflow: auto; padding: 6px; color: var(--image-error, #ffabab); }
 }

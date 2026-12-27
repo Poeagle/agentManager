@@ -1202,6 +1202,10 @@ test.describe('mobile workspace', () => {
       await expect(header.locator('.phone-back')).toBeHidden();
       expect((await header.boundingBox())!.height).toBeLessThanOrEqual(45);
       await expect(projects.locator('strong')).toHaveCSS('font-size','14px');
+      await expect(projects.getByRole('img',{name:'运行中 1'})).toBeVisible();
+      await expect(projects.getByRole('img',{name:'已完成或就绪 2'})).toBeVisible();
+      await expect(agents.getByRole('img')).toHaveCSS('background-color','rgb(34, 197, 94)');
+      expect(await projects.locator('.phone-project-counts').evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
       await expect(header.getByText(/^(项目|agent)$/)).toHaveCount(0);
       for (const button of [projects, agents]) {
         await expect(button).toBeInViewport({ratio:1});
@@ -1467,6 +1471,9 @@ test.describe('mobile workspace', () => {
     const picker=page.getByRole('dialog',{name:'切换项目'});
     await expect(picker).toBeVisible();
     await expect(picker.getByText(/其他账号项目|未归属项目/)).toHaveCount(0);
+    const projectRow=picker.getByRole('button',{name:'研发工作台',exact:true});
+    await expect(projectRow.getByRole('img',{name:'运行中 1'})).toBeVisible();
+    await expect(projectRow.getByRole('img',{name:'已完成或就绪 2'})).toBeVisible();
     expect((await picker.boundingBox())!.y).toBeCloseTo((await header.boundingBox())!.height-1,0);
     await page.screenshot({path:info.outputPath('navigation.png')});
     const manifestLink = page.locator('link[rel=manifest]');
@@ -1485,9 +1492,11 @@ test.describe('mobile workspace', () => {
     await expect(dialog.getByRole('searchbox')).not.toBeFocused();
     const sheet = (await dialog.boundingBox())!;
     expect(sheet.y).toBeCloseTo((await header.boundingBox())!.height-1,0);
+    await expect(dialog.getByRole('button',{name:'日志分析',exact:true}).getByRole('img')).toHaveCSS('background-color','rgb(59, 130, 246)');
     await page.screenshot({ path: info.outputPath('switcher.png') });
     await dialog.getByRole('button', { name: '日志分析', exact: true }).tap();
     await expect(agents).toContainText('日志分析');
+    await expect(agents.getByRole('img')).toHaveCSS('background-color','rgb(59, 130, 246)');
     await agents.tap();
     await expect(dialog).toBeVisible();
     expect((await dialog.boundingBox())!.y).toBeCloseTo((await header.boundingBox())!.height-1,0);
@@ -1524,6 +1533,7 @@ test.describe('mobile workspace', () => {
     await page.getByRole('button',{name:'精简列'}).tap();
     await project.tap();
     await expect(agents).toContainText('日志分析');
+    await expect(agents.getByRole('img')).toHaveCSS('background-color','rgb(59, 130, 246)');
     await expect(header.getByText('229.95 | 10.61%', {exact:true})).toBeVisible();
 
     await backFromChat(page);

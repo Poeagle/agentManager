@@ -1,6 +1,7 @@
 vi.mock('../src/lib/api',async()=>{const actual=await vi.importActual<typeof import('../src/lib/api')>('../src/lib/api');return {...actual,fetchJSON:vi.fn(async(url:string)=>({path:new URL(url,'http://test').searchParams.get('path'),type:'file'}))};});
 import {fireEvent,render,screen,within,waitFor} from '@testing-library/react';
 import {describe,expect,it,vi} from 'vitest';
+import * as phoneWorkspace from '../src/lib/phone-workspace';
 import {ConversationMessageAttachments} from '../src/components/ConversationAttachments';
 import {ConversationImagePreviewRoot,ImagePreview} from '../src/components/ConversationImagePreview';
 import {ConversationMarkdown} from '../src/components/ConversationMarkdown';
@@ -8,6 +9,52 @@ import {api,ApiError,fetchJSON} from '../src/lib/api';
 vi.mock('../src/components/FileExplorer',()=>({FileExplorer:({openFileRequest,readOnly}:{openFileRequest:{path:string};readOnly:boolean})=><div data-testid="preview-file" data-readonly={readOnly}>{openFileRequest.path}</div>}));
 const image={kind:'image' as const,name:'截图.png',path:'/project/.agentmanager/pastes/test.png'};
 describe('conversation image preview',()=>{
+  it('shares the original phone image on tap, cancels quietly and offers a manual fallback',async()=>{
+    const share=vi.fn().mockResolvedValue(undefined);
+    const canShare=vi.fn().mockReturnValue(true);
+    const click=vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{});
+    const original=new Blob(['image bytes'],{type:'image/png'});
+    const read=vi.fn(async()=>({ok:true,blob:async()=>original}));
+    vi.spyOn(phoneWorkspace,'useTouchPhone').mockReturnValue(true);
+    vi.stubGlobal('matchMedia',vi.fn(()=>({matches:true,addEventListener:vi.fn(),removeEventListener:vi.fn()})));
+    vi.stubGlobal('navigator',Object.assign(Object.create(navigator),{share,canShare}));
+    vi.stubGlobal('fetch',read);
+    vi.spyOn(URL,'createObjectURL').mockReturnValue('blob:phone');
+    const release=vi.spyOn(URL,'revokeObjectURL').mockImplementation(()=>{});
+    try{
+      const view=render(<ImagePreview image={{name:'folder/截图.png',src:'/image.png'}} onClose={()=>{}}/>);
+      const picture=await screen.findByRole('img');
+      Object.defineProperties(picture,{naturalWidth:{value:1600},naturalHeight:{value:900}});
+      fireEvent.load(picture);
+      const button=screen.getByRole('button',{name:'下载图片'});
+      fireEvent.click(button);
+      expect(share).toHaveBeenCalledOnce();
+      const payload=share.mock.calls[0][0];
+      expect(Object.keys(payload)).toEqual(['files']);
+      expect(payload.files[0]).toMatchObject({name:'截图.png',type:'image/png',size:original.size});
+      expect(canShare).toHaveBeenCalledWith(payload);
+      await waitFor(()=>expect(button).toBeEnabled());
+      share.mockRejectedValueOnce(new DOMException('cancelled','AbortError'));
+      fireEvent.click(button);
+      await waitFor(()=>expect(button).toBeEnabled());
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.queryByText(/已保存|已开始下载/)).toBeNull();
+      expect(click).not.toHaveBeenCalled();
+      share.mockRejectedValueOnce(new DOMException('denied','NotAllowedError'));
+      fireEvent.click(button);
+      expect(await screen.findByRole('alert')).toHaveTextContent('长按图片');
+      canShare.mockReturnValue(false);
+      fireEvent.click(button);
+      expect(await screen.findByRole('button',{name:'下载文件'})).toBeEnabled();
+      expect(share).toHaveBeenCalledTimes(3);
+      expect(click).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button',{name:'下载文件'}));
+      await waitFor(()=>expect(click).toHaveBeenCalledOnce());
+      expect(read).toHaveBeenCalledOnce();
+      view.unmount();
+      expect(release).toHaveBeenCalledWith('blob:phone');
+    }finally{vi.restoreAllMocks();vi.unstubAllGlobals();}
+  });
   it('groups adjacent detail images and keeps captions in reading order',()=>{
     const items=[image,{...image,name:'第二张.png'},{...image,name:'第三张.png',offset:4}];
     render(<ConversationMessageAttachments detail projectId="p" text="前文说明后文" items={items.map(item=>({offset:2,...item}))}/>);

@@ -1,3 +1,10 @@
+import type {Session} from './api';
+
+export function isPhoneAgent(session:Session,hidden:ReadonlySet<string>) {
+  return !hidden.has(session.id) && !session.tab_closed && !session.parent_session_id &&
+    session.record_deletion!=='pending' && isLiveSessionStatus(session.status);
+}
+
 export function isLiveSessionStatus(status: string) {
   return status === 'running'
     || status === 'detached'
