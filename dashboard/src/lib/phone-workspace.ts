@@ -47,12 +47,39 @@ export function usePhoneWorkspace(
     const standalone = window.matchMedia('(display-mode: standalone)');
     const viewport = window.visualViewport;
     const style = document.documentElement.style;
+    const home = workspace.querySelector<HTMLElement>('.phone-home');
+    const tabs = home?.querySelector('nav');
+    let restingTabs: { top: number; bottom: number; width: number } | undefined;
+    function resetTabs() {
+      home?.style.removeProperty('--filter-tabs-top');
+      home?.removeAttribute('data-filter-keyboard');
+      if (tabs) tabs.inert = false;
+      restingTabs = undefined;
+    }
     function measure() {
       // Safari can pan the visual viewport without resizing it when moving the caret.
       if (!viewport || viewport.height <= 0 || viewport.width <= 0) return;
       // Track Safari's focus zoom while typing, but ignore zoom in file previews.
       const editing = document.activeElement?.matches('input,textarea,[contenteditable="true"]');
       if (viewport.scale !== 1 && !editing) return;
+      // Keep home tabs at their pre-keyboard position through Safari's resize and pan,
+      // including the interval between blur and keyboard dismissal.
+      const filtering = editing && document.activeElement?.matches('.phone-filter input');
+      if (filtering && tabs && !restingTabs) {
+        const { top, bottom } = tabs.getBoundingClientRect();
+        restingTabs = { top, bottom, width: window.innerWidth };
+      }
+      if (restingTabs && home && tabs) {
+        const bottom = viewport.offsetTop + viewport.height;
+        const shrink = Math.round(restingTabs.bottom - bottom);
+        if (window.innerWidth !== restingTabs.width || shrink < 0 || (!filtering && shrink === 0)) {
+          resetTabs();
+        } else {
+          home.style.setProperty('--filter-tabs-top', (restingTabs.top - viewport.offsetTop) + 'px');
+          home.toggleAttribute('data-filter-keyboard', shrink > 0);
+          tabs.inert = bottom <= restingTabs.top;
+        }
+      }
       // Never draw outside the visual viewport. A standalone window can end
       // above the home indicator, already leaving the bottom inset clear.
       const gap = screen.height - viewport.height;
@@ -82,11 +109,11 @@ export function usePhoneWorkspace(
     viewport?.addEventListener('scroll', measure);
 
     const header = workspace.querySelector<HTMLElement>('.workspace-header');
-    const home = workspace.querySelector<HTMLElement>('.phone-home');
     const unbind = bindSwipeBack({ workspace, root, header, home, onBack });
     window.addEventListener('resize', remeasure);
     return () => {
       unbind();
+      resetTabs();
       window.removeEventListener('resize', remeasure);
       viewport?.removeEventListener('resize', measure);
       viewport?.removeEventListener('scroll', measure);

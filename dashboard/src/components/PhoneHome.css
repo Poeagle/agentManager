@@ -194,6 +194,13 @@
   text-align: center;
   font: 600 12px/19px system-ui;
 }
+.phone-home[data-filter-keyboard] .phone-main {
+  max-height: calc(var(--filter-tabs-top) - env(safe-area-inset-top));
+}
+.phone-home[data-filter-keyboard] nav {
+  position: absolute;
+  inset: var(--filter-tabs-top) env(safe-area-inset-right) auto env(safe-area-inset-left);
+}
 .phone-home nav {
   margin-top: auto;
   flex: none;
