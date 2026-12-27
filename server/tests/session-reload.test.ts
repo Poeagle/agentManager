@@ -1,6 +1,5 @@
 vi.mock('../src/services/agents/codex/controls.js',()=>({readModelPreference:vi.fn(()=>null),prepareCodexModelRecovery:vi.fn().mockResolvedValue(undefined)}));
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
-vi.mock('../src/services/agents/codex/terminal-bridge.js',()=>({ensureCodexTerminalBridge:vi.fn(async(path:string)=>path)}));
 vi.mock('../src/services/agents/codex/version.js',()=>({prepareCodexReload:vi.fn().mockResolvedValue('0.166.0')}));
 vi.mock('../src/services/agents/codex/runtime.js',()=>({readCodexRuntime:vi.fn().mockResolvedValue({state:'idle'})}));
 vi.mock('child_process',async original=>{
@@ -19,8 +18,8 @@ import {readCodexRuntime} from '../src/services/agents/codex/runtime.js';
 import * as stream from '../src/services/agents/codex/stream.js';
 let cleanup:()=>void;
 const saved={useTmux:config.useTmux,useDtach:config.useDtach},native='019ff001-3434-7434-8434-343434343434';
-beforeEach(()=>{vi.useFakeTimers({toFake:['setTimeout','clearTimeout','setInterval','clearInterval']});vi.clearAllMocks();vi.mocked(readCodexRuntime).mockResolvedValue({state:'idle'} as any);vi.mocked(prepareCodexReload).mockResolvedValue('0.166.0');const db=createTestDatabase();cleanup=db.cleanup;vi.stubEnv('CODEX_HOME',db.dir);config.useTmux=false;config.useDtach=false;vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','');vi.stubEnv('AGENTMANAGER_CODEX_PROVIDER_ENGINES','');getDb().prepare("INSERT INTO projects(id,name,path) VALUES('reload-project','Reload',?)").run(db.dir);getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id) VALUES('reload-test','reload-project','Do not submit this old task','running','session','codex',?)").run(native);getDb().prepare("INSERT INTO conversation_attachments(session_id,client_id,input_key,input_text,attachments) VALUES('reload-test','attachment','k','text','[]')").run();initAccountUsage();});
-afterEach(async()=>{await stopUsageJobs();await killSession('reload-test');vi.clearAllTimers();vi.useRealTimers();vi.unstubAllEnvs();Object.assign(config,saved);cleanup();});
+beforeEach(()=>{vi.useFakeTimers({toFake:['setTimeout','clearTimeout','setInterval','clearInterval']});vi.clearAllMocks();vi.spyOn(stream,'interruptStreamingCodexThread').mockResolvedValue();vi.mocked(readCodexRuntime).mockResolvedValue({state:'idle'} as any);vi.mocked(prepareCodexReload).mockResolvedValue('0.166.0');const db=createTestDatabase();cleanup=db.cleanup;vi.stubEnv('CODEX_HOME',db.dir);config.useTmux=false;config.useDtach=false;vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/fixture.sock');vi.stubEnv('AGENTMANAGER_CODEX_PROVIDER_ENGINES','');getDb().prepare("INSERT INTO projects(id,name,path) VALUES('reload-project','Reload',?)").run(db.dir);getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id) VALUES('reload-test','reload-project','Do not submit this old task','running','session','codex',?)").run(native);getDb().prepare("INSERT INTO conversation_attachments(session_id,client_id,input_key,input_text,attachments) VALUES('reload-test','attachment','k','text','[]')").run();initAccountUsage();});
+afterEach(async()=>{await stopUsageJobs();await killSession('reload-test');vi.restoreAllMocks();vi.clearAllTimers();vi.useRealTimers();vi.unstubAllEnvs();Object.assign(config,saved);cleanup();});
 describe('explicit agent reload',()=>{
  it('leaves a busy legacy engine untouched when an automatic streaming upgrade is requested',async()=>{
   vi.mocked(readCodexRuntime).mockResolvedValue({state:'running'} as any);
@@ -33,13 +32,13 @@ describe('explicit agent reload',()=>{
  it('upgrades an idle legacy wrapper onto the exact native thread without starting a model turn',async()=>{
   vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/tmp/streaming-upgrade-test.sock');const methods:string[]=[];
   const interrupt=vi.spyOn(stream,'interruptStreamingCodexThread').mockResolvedValue();const rpc=vi.spyOn(stream,'withCodexConnection').mockImplementation(async action=>action(async(method)=>{methods.push(method);return {thread:{status:{type:'notLoaded'}}};},{userAgent:'codex/0.166.0'}));
-  try{expect(await ensureCodexConversationStreaming('reload-test')).toBe(true);expect(getSession('reload-test')?.codex_session_id).toBe(native);expect(methods).toEqual(['thread/read','thread/resume']);expect(fork).not.toHaveBeenCalled();expect(getSession('reload-test')?.agent?.sessionHost).toBe('managed');}finally{await killSession('reload-test');vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','');rpc.mockRestore();interrupt.mockRestore();}
+  try{expect(await ensureCodexConversationStreaming('reload-test')).toBe(true);expect(getSession('reload-test')?.codex_session_id).toBe(native);expect(methods).toEqual(['thread/read','thread/resume']);expect(fork).not.toHaveBeenCalled();expect(getSession('reload-test')?.agent?.sessionHost).toBe('managed');}finally{await killSession('reload-test');vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/fixture.sock');rpc.mockRestore();}
  });
- it('restarts one terminal on the same native thread and preserves its record and attachments',async()=>{
-  expect(await reloadCodexSessionById('reload-test')).toMatchObject({ok:true,client_version:'0.166.0'});expect(getSession('reload-test')).toMatchObject({id:'reload-test',codex_session_id:native,status:'running'});const worker=vi.mocked(fork).mock.results[0].value as any;expect(worker.send).toHaveBeenCalledWith(expect.objectContaining({type:'spawn',resumeSessionId:native,agentCommand:expect.stringContaining(native)}));expect(getDb().prepare("SELECT count(*) n FROM conversation_attachments WHERE session_id='reload-test'").get()).toEqual({n:1});expect(fork).toHaveBeenCalledTimes(1);
+ it('reconnects the managed host on the same native thread and preserves its record and attachments',async()=>{
+  expect(await reloadCodexSessionById('reload-test')).toMatchObject({ok:true,client_version:'0.166.0'});expect(getSession('reload-test')).toMatchObject({id:'reload-test',codex_session_id:native,status:'running'});expect(getDb().prepare("SELECT count(*) n FROM conversation_attachments WHERE session_id='reload-test'").get()).toEqual({n:1});expect(fork).not.toHaveBeenCalled();
  });
  it('shares duplicate reload requests and does not fork duplicate clients',async()=>{
-  const [a,b]=await Promise.all([reloadCodexSessionById('reload-test'),reloadCodexSessionById('reload-test')]);expect(a).toEqual(b);expect(a.ok).toBe(true);expect(fork).toHaveBeenCalledTimes(1);
+  const [a,b]=await Promise.all([reloadCodexSessionById('reload-test'),reloadCodexSessionById('reload-test')]);expect(a).toEqual(b);expect(a.ok).toBe(true);expect(fork).not.toHaveBeenCalled();
  });
  it('preserves the running session when installed and engine versions cannot be matched',async()=>{
   vi.mocked(prepareCodexReload).mockRejectedValueOnce(new Error('请先升级共享服务'));expect(await reloadCodexSessionById('reload-test')).toMatchObject({ok:false,error:'请先升级共享服务'});expect(getSession('reload-test')?.status).toBe('running');expect(fork).not.toHaveBeenCalled();

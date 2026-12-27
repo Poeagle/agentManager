@@ -1,3 +1,4 @@
+import * as host from '../src/services/agents/host.js';
 import { agentRoutes } from '../src/routes/agent.js';
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {appendFileSync,mkdirSync,mkdtempSync,rmSync,writeFileSync,utimesSync} from 'fs';
@@ -217,8 +218,7 @@ describe('Codex native execution status',()=>{
       const cookie=`agentmanager_session=${createSession(user.id)}`;
       getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES ('native-p','Native',?,?)").run(dir,user.id);
       getDb().prepare("INSERT INTO sessions(id,project_id,task,status,cli_type,codex_session_id,created_by_user_id) VALUES ('native-s','native-p','Task','running','codex',?,?)").run(id,user.id);
-      getDb().prepare("INSERT INTO pty_output(session_id,seq,data,created_at) VALUES ('native-s',1,'screen repaint','2099-01-01 00:00:00')").run();
-      writeFileSync(file,event('task_started',1));vi.spyOn(manager,'getLiveWorkAgent').mockResolvedValue('codex');
+      writeFileSync(file,event('task_started',1));vi.spyOn(host,'isManagedAgentActive').mockReturnValue(true);
       app.addHook('onRequest',authHook); await app.register(sessionRoutes,{prefix:'/api'});
       await app.register(agentRoutes,{prefix:'/api'});
       const first=await app.inject({url:'/api/sessions',headers:{cookie}});
@@ -227,7 +227,7 @@ describe('Codex native execution status',()=>{
       expect(second.json().sessions[0].last_activity_at).toBe(first.json().sessions[0].last_activity_at);
       const details = () => app.inject({url:'/api/sessions/native-s/conversation',headers:{cookie}});
       expect((await details()).json().runtime.state).toBe('running');
-      vi.mocked(manager.getLiveWorkAgent).mockResolvedValue(null);
+      vi.mocked(host.isManagedAgentActive).mockReturnValue(false);
       expect((await app.inject({url:'/api/sessions',headers:{cookie}})).json().sessions[0].agent_runtime.state).toBe('unknown');
       expect((await details()).json().runtime.state).toBe('unknown');
       const other=createUser({username:'native-other',password:'password1'});

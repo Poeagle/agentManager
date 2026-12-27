@@ -27,7 +27,7 @@ describe('Session clients and Terminal authorization', () => {
     app = Fastify(); app.addHook('onRequest', authHook);
     await app.register(projectRoutes, { prefix: '/api' });
     await app.register(sessionRoutes, { prefix: '/api' });
-    vi.spyOn(sessionManager, 'spawnTerminal').mockResolvedValue(undefined);
+    vi.spyOn(sessionManager, 'spawnSession').mockResolvedValue(undefined);
   });
   afterEach(async () => { vi.restoreAllMocks(); await app.close(); cleanup(); });
 
@@ -52,7 +52,8 @@ describe('Session clients and Terminal authorization', () => {
     const projectPath = (getDb().prepare("SELECT path FROM projects WHERE id = 'project-1'").get() as { path: string }).path;
     const create = (mode: string, cli_type: string) => app.inject({ method: 'POST', url: '/api/sessions', headers: memberHeaders, payload: { project_id: 'project-1', project_path: projectPath, task: 'Work', mode, cli_type } });
     expect((await create('session', 'claude')).statusCode).toBe(403);
-    for (const [mode, cli] of [['session', 'codex'], ['terminal', 'claude']]) {
+    expect((await create('terminal','claude')).statusCode).toBe(400);
+    for (const [mode, cli] of [['session', 'codex']]) {
       const result = await create(mode, cli);
       expect(result.statusCode, result.body).toBe(200);
       await sessionManager.killSession(result.json().session.id);
@@ -80,14 +81,12 @@ describe('Session clients and Terminal authorization', () => {
       ALTER TABLE scheduled_tasks ADD COLUMN new_agent_type TEXT;`);
     db.prepare('UPDATE project_user_access SET can_agent = 1, can_codex = 1 WHERE user_id = ?').run(memberId);
     db.prepare("INSERT INTO sessions (id, project_id, task, status, mode, cli_type, codex_session_id, agent_type, created_by_user_id) VALUES ('legacy-session', 'project-1', 'Previous task', 'completed', 'agent', 'codex', 'native-conversation', 'reviewer', ?)").run(memberId);
-    db.prepare("INSERT INTO session_snapshots (session_id, rendered) VALUES ('legacy-session', 'saved screen')").run();
     db.prepare("INSERT INTO scheduled_tasks (id, user_id, project_id, name, prompt, schedule_kind, schedule_value, target_type, new_mode, new_agent_type, enabled) VALUES ('legacy-task', ?, 'project-1', 'Legacy task', 'Work', 'interval', '60', 'new', 'agent', 'reviewer', 0)").run(memberId);
     for (const id of ['observer', 'operator']) db.prepare('INSERT INTO rbac_roles (id, name, builtin) VALUES (?, ?, 1)').run(id, id);
     setRoleGrants('observer', { monitor: 'read' }); setUserRoles(memberId, ['observer']);
     db.pragma('user_version = 9'); closeDb(); await initDb();
     expect(getDb().prepare('SELECT can_session, can_terminal, session_clients FROM project_user_access WHERE user_id = ?').get(memberId)).toEqual({ can_session: 1, can_terminal: 1, session_clients: '["codex"]' });
     expect(getDb().prepare("SELECT mode, codex_session_id FROM sessions WHERE id = 'legacy-session'").get()).toEqual({ mode: 'session', codex_session_id: 'native-conversation' });
-    expect(getDb().prepare("SELECT rendered FROM session_snapshots WHERE session_id = 'legacy-session'").get()).toEqual({ rendered: 'saved screen' });
     expect(getDb().prepare("SELECT new_mode, enabled FROM scheduled_tasks WHERE id = 'legacy-task'").get()).toEqual({ new_mode: 'session', enabled: 0 });
     expect(getDb().prepare("SELECT builtin FROM rbac_roles WHERE id = 'observer'").get()).toEqual({ builtin: 0 });
     expect(getDb().prepare("SELECT id FROM rbac_roles WHERE id = 'operator'").get()).toBeUndefined();

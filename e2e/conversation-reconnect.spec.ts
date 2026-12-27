@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import {test,expect} from '@playwright/test';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -8,7 +9,7 @@ test('a detached chat reconnects independently of the raw terminal and preserves
  expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
  const root=join(process.cwd(),'.test-data/e2e'),path=join(root,'reconnect-project');mkdirSync(path,{recursive:true});
  const {project}=await(await page.request.post('/api/projects',{data:{name:'会话重连验证',path}})).json();
- const {session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:path,mode:'terminal'}})).json();
+ const {session}=await(await seedConversation(page, project.id)).json();
  const native='019ff001-dead-7bee-8bee-deadbeef1237',dir=join(root,'home/.codex/sessions');mkdirSync(dir,{recursive:true});
  writeFileSync(join(dir,`rollout-${native}.jsonl`),JSON.stringify({type:'event_msg',timestamp:new Date().toISOString(),payload:{type:'task_complete',last_agent_message:'原会话历史保持不变。'}})+'\n');
  const require=createRequire(import.meta.url),Database=require('../server/node_modules/better-sqlite3'),db=new Database(join(root,'agentmanager.db'));
@@ -49,9 +50,7 @@ test('a sidebar question is actionable before conversation history catches up', 
   const path = join(process.cwd(), '.test-data/e2e/pending-question-project');
   mkdirSync(path, {recursive: true});
   const {project} = await (await page.request.post('/api/projects', {data: {name: '待答事项', path}})).json();
-  const {session} = await (await page.request.post('/api/sessions', {
-    data: {project_id: project.id, project_path: path, mode: 'terminal'},
-  })).json();
+  const {session} = await (await seedConversation(page, project.id)).json();
   const native = '019ff001-dead-7bee-8bee-deadbeef1242';
   const require = createRequire(import.meta.url);
   const Database = require('../server/node_modules/better-sqlite3');

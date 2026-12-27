@@ -8,7 +8,6 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, unlinkSync } from '
 import { fileURLToPath } from 'url';
 import { requirePermission } from '../services/rbac.js';
 import { withAllPermissions, type CliType } from '../services/cli-command.js';
-import { MEMORY_REAPER_DEFAULTS, memoryCleanupSettingError } from '../services/memory-session-reaper-config.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -28,11 +27,9 @@ function normalizeHarnessUrl(value: unknown): string {
 const DEFAULTS: Record<string, string> = {
   [DEEPSEEK_HARNESS_URL]: '',
   [DEEPSEEK_HARNESS_MODEL]: '',
-  ...MEMORY_REAPER_DEFAULTS,
   [SEND_GUARD_KEY]:JSON.stringify(DEFAULT_SEND_GUARD),
   session_claude_command: 'claude --dangerously-skip-permissions',
   session_codex_command: 'codex --dangerously-bypass-approvals-and-sandbox',
-  terminal_font_size: '12',
   app_font_size: '16',
   app_font_family: '',
   app_theme: 'midnight',           // UI theme id (see dashboard/src/lib/themes.ts)
@@ -107,8 +104,6 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
       && settings[DEEPSEEK_HARNESS_URL] !== getSetting(DEEPSEEK_HARNESS_URL)) {
       settings[DEEPSEEK_HARNESS_MODEL] = '';
     }
-    const cleanupError = memoryCleanupSettingError(settings);
-    if (cleanupError) return reply.status(400).send({ error: cleanupError });
     if(Object.prototype.hasOwnProperty.call(settings,'app_font_family')&&
       (typeof settings.app_font_family!=='string'||! /^[\p{L}\p{N} _.-]{0,100}$/u.test(settings.app_font_family))) {
       return reply.status(400).send({error:'字体名称最多 100 字符，可包含中英文、数字、空格、点、横线和下划线。'});

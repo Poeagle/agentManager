@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import {expect,test} from '@playwright/test';
 import {appendFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
@@ -10,7 +11,7 @@ test('a quoted reply remains linked to the original message after native history
   const projectPath=join(root,'quote-project');
   mkdirSync(projectPath,{recursive:true});
   const {project}=await(await page.request.post('/api/projects',{data:{name:'引用测试',path:projectPath}})).json();
-  const {session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:projectPath,mode:'terminal'}})).json();
+  const {session}=await(await seedConversation(page, project.id)).json();
   const native='019ff001-8888-7888-8888-888888888888';
   const directory=join(root,'home/.codex/sessions');
   mkdirSync(directory,{recursive:true});

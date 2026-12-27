@@ -2,7 +2,7 @@
 
 问哪些项目在跑，直接用 `projects.running`，可传 `project_id`。每页最多检查 100 个项目 agent，按项目分组返回确认执行中的 agent。返回 `checked_count`、`running_count`、`unknown_count`。有 `next_cursor` 时即使本页为空也传 `cursor` 继续，同一项目可能跨页，按 ID 合并。备用命令 `running-projects [--project-id ID] [--cursor CURSOR]`。一次调用返回执行概览，无需逐个读取会话。状态来自实时事件或已核验的原生记录，断连且无法核验时计入 `unknown_count`，不要据此断言全部空闲。只关心一个项目时传 `project_id`。需要具体工作内容再按目标查进度。
 
-排查账号占用时用 `codex_account.usage`，传 `path_params.id`，可选取 `verified`、`busy`、`tabs.id`、`tabs.busy`。只有 verified 为 true 且 busy 为 false 才确认空闲，单项 null 表示未知。查询项目活动优先用运行概览。终端 `session.state` 依赖活动终端跟踪器，托管 agent 可能返回 404。
+排查账号占用时用 `codex_account.usage`，传 `path_params.id`，可选取 `verified`、`busy`、`tabs.id`、`tabs.busy`。只有 verified 为 true 且 busy 为 false 才确认空闲，单项 null 表示未知。查询项目活动优先用运行概览。`GET /api/sessions/:id/state` 返回运行中或已分离会话的原生状态。
 
 查看自身的最近公开消息用 `session.messages`，只需要最后一组已完成的用户提问和最终答复用 `session.completed_turn`。两者传 `path_params.id`，返回前复核权限和原生绑定。404 表示会话已变更或无权访问，503 表示暂时无法读取。空结果不能证明任务已完成。
 
@@ -24,7 +24,7 @@ python3 scripts/platform_api.py list-tabs --project-name dolphindb_manager --inc
 | --- | --- |
 | `state` | 当前执行状态。常用值为 `running`、`idle`、`waiting_for_input` 和 `unknown`，也可为 `ready`、`failed` 或 `interrupted`。 |
 | `session_status` | 会话生命周期，如 `running`、`released` 或 `cancelled`。 |
-| `state_source` | 读取到原生状态时为 `agent_runtime`，使用活动终端时为 `terminal`，无法确认时为 `unavailable`。 |
+| `state_source` | 读取到原生状态时为 `agent_runtime`，无法确认时为 `unavailable`。 |
 | `state_observed_at` | 状态观测时间，以 ISO 格式返回。没有观测结果时为 `null`。 |
 
 统计当前执行中的 agent 用 `state=running`。空闲 agent 仍可能有待完成的项目事项，需根据任务记录核对。

@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import {test,expect} from '@playwright/test';
 import {createRequire} from 'node:module';
 import {mkdirSync,writeFileSync,readFileSync} from 'node:fs';
@@ -38,7 +39,7 @@ test('directory links open a navigable readonly tree with file previews and reta
   record('event_msg',{type:'task_complete',last_agent_message:i===0?'隔离的历史检索词早期验收':i===1?'[旧版交付说明](docs/旧版交付说明.md)':'历史回复 '+(i+1)})).join('');
  writeFileSync(join(logs,`rollout-${native}.jsonl`),olderHistory+record('event_msg',{type:'user_message',message:'浏览目录'})+record('event_msg',{type:'task_complete',last_agent_message:content}));
  const auth=await(await page.request.get('/api/auth/status')).json();expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
- const {project}=await(await page.request.post('/api/projects',{data:{name:'目录预览验证',path:directory}})).json();const {session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:directory,mode:'terminal'}})).json();
+ const {project}=await(await page.request.post('/api/projects',{data:{name:'目录预览验证',path:directory}})).json();const {session}=await(await seedConversation(page, project.id)).json();
  const db=new Database(join(root,'agentmanager.db'));try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,session.id);}finally{db.close();}
  await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{terminalInstances:[{id:session.id,label:'目录预览'}],activeTerminalId:session.id,explorerInstances:[],hiddenSessionIds:[]}}});
  const readDirectories:string[]=[];page.on('request',request=>{const url=new URL(request.url());if(url.pathname==='/api/files/read'&&[docs,join(docs,'nested')].includes(url.searchParams.get('path')||''))readDirectories.push(url.toString());});

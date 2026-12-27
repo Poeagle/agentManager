@@ -11,14 +11,12 @@ import {renameCodexProvider} from '../src/services/agents/codex/management.js';
 import {getDb} from '../src/db/index.js';
 import {codexEnvironmentRoutes} from '../src/routes/codex-environments.js';
 import {sessionRoutes} from '../src/routes/sessions.js';
-import {saveCodexEnvironment,visibleCodexEnvironments,engineForEnvironment,environmentConnection,restoreActiveTerminalTransports} from '../src/services/agents/codex/environments.js';
+import {saveCodexEnvironment,visibleCodexEnvironments,engineForEnvironment,environmentConnection} from '../src/services/agents/codex/environments.js';
 import {watchSessionEnvironment,canUseEnvironment,canControlEnvironment} from '../src/services/agents/environment-access.js';
 import {engineForThread,rememberCodexThread,runInCodexEngine} from '../src/services/agents/codex/engine-context.js';
 import {getAgent} from '../src/services/agents/index.js';
 import {updateAgentManagement} from '../src/services/agents/management-store.js';
 import * as transport from '../src/services/agents/codex/account-transport.js';
-import * as bridge from '../src/services/agents/codex/terminal-bridge.js';
-vi.mock('../src/services/agents/codex/terminal-bridge.js',()=>({ensureCodexTerminalBridge:vi.fn(async(path:string)=>path)}));
 import {join} from 'node:path';
 import {stopUsageJobs} from '../src/services/agents/codex/usage-collection-jobs.js';
 import {collectAccountStatus} from '../src/services/agents/codex/account-status.js';
@@ -292,15 +290,6 @@ describe('Codex account environments and platform ACLs',()=>{
   const key='amk_'+Buffer.alloc(32,9).toString('base64url');getDb().prepare('INSERT INTO api_keys(id,user_id,name,token_hash,grants,created_at,expires_at) VALUES(?,?,?,?,?,?,?)').run('fixture-key',admin.id,'fixture',hashApiKey(key),JSON.stringify({settings:'write',agent_api:'write'}),new Date().toISOString(),new Date(Date.now()+3600000).toISOString());
   expect((await app.inject({method:'POST',url:path,headers:{authorization:`Bearer ${key}`}})).statusCode).toBe(200);
   const hourly=await app.inject({url:'/api/codex/environments/native/insights?granularity=hour',headers:{cookie:cookies.admin}});expect(hourly.statusCode).toBe(200);expect(hourly.json().usage.rows).toEqual([]);expect(hourly.json().sources).toEqual([expect.objectContaining({history:[expect.stringMatching(/\/sessions$/),expect.stringMatching(/\/archived_sessions$/)],cache:expect.stringContaining('/usage-csv/')})]);
- });
- it('restores only enabled account tunnels used by running or detached sessions',async()=>{
-  const active=await create(),disabled=await create(),closed=await create();
-  getDb().prepare('UPDATE agent_environments SET enabled=0 WHERE id=?').run(disabled.id);
-  const add=getDb().prepare("INSERT INTO sessions(id,task,status,cli_type,agent_environment_id) VALUES(?,?,?,'codex',?)");
-  add.run('active','fixture','running',active.id);add.run('detached','fixture','detached',active.id);add.run('disabled','fixture','running',disabled.id);add.run('closed','fixture','stopped',closed.id);
-  add.run('native-unconfigured','fixture','running',null);
-  vi.mocked(transport.ensureAccountTransport).mockClear();vi.mocked(bridge.ensureCodexTerminalBridge).mockClear();await restoreActiveTerminalTransports();
-  expect(transport.ensureAccountTransport).toHaveBeenCalledOnce();expect(transport.ensureAccountTransport).toHaveBeenCalledWith(active.id,expect.objectContaining({username:'ymchen'}));expect(bridge.ensureCodexTerminalBridge).toHaveBeenCalledExactlyOnceWith('/fixture/'+active.id+'.sock');
  });
  it('returns empty status caches without contacting Codex even on repeated or forced HTTP reads',async()=>{
   const e=await create(),read=vi.spyOn(stream,'withCodexConnection');

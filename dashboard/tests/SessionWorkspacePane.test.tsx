@@ -14,7 +14,6 @@ vi.mock('../src/lib/api',async(original)=>{
 });
 const session={id:'chat',project_id:'p',task:'Work',status:'running',mode:'session',cli_type:'codex',codex_session_id:'native',pid:null,started_at:null,completed_at:null,exit_code:null,created_at:'2026-10-29T10:00:00Z'} satisfies Session;
 let client:QueryClient;let page:ConversationPage;
-function Raw({visible,suspended,ready}:{visible:boolean;suspended:boolean;ready:()=>void}) {useEffect(()=>{ready();},[]);return <div data-testid="raw" data-suspended={suspended} data-visible={visible}>raw tool result</div>;}
 beforeEach(()=>{
   localStorage.clear();sessionStorage.clear();vi.clearAllMocks();Element.prototype.scrollIntoView=vi.fn();
   vi.mocked(api.agent.checkSend).mockResolvedValue({needs_confirmation:false,matched:false,enabled:false,context_tokens:null,context_window:null,context_percent:null,idle_minutes:null,last_completed_at:null,observed_at:null,native_id:'native',checked_at:'2026-11-14T00:00:00Z',can_compact:false,can_new:false,token:''});
@@ -26,13 +25,13 @@ beforeEach(()=>{
 });
 afterEach(()=>{client.clear();vi.unstubAllGlobals();});
 function typeDraft(node:HTMLElement,value:string){node.textContent=value;fireEvent.input(node);}
-function mount() {return render(<QueryClientProvider client={client}><SessionWorkspacePane session={session} userId="u" active renderTerminal={(visible,suspended,ready)=><Raw visible={visible} suspended={suspended} ready={ready}/>} /></QueryClientProvider>);}
-describe('chat/raw terminal display',()=>{
+function mount() {return render(<QueryClientProvider client={client}><SessionWorkspacePane session={session} userId="u" active /></QueryClientProvider>);}
+describe('managed conversations',()=>{
   it.each(['codex','claude'] as const)('requests the initial %s transcript once when effects remount',async agent=>{
     client.setQueryData(['rbac-me'],{permissions:{agent_api:'write'},roles:[],catalog:[]});
     const row={...session,cli_type:agent,agent:sessionAgent({cli_type:agent}),native_session_id:'native'};
     render(<StrictMode><QueryClientProvider client={client}>
-      <SessionWorkspacePane session={row} userId="u" active renderTerminal={()=>null}/>
+      <SessionWorkspacePane session={row} userId="u" active/>
     </QueryClientProvider></StrictMode>);
     expect(await screen.findByText('检查已完成。')).toBeVisible();
     expect(api.agent.conversation).toHaveBeenCalledTimes(1);
@@ -47,7 +46,7 @@ describe('chat/raw terminal display',()=>{
       {id:'u'+i,role:'user' as const,text:'问题 '+i,timestamp:null},
       {id:'a'+i,role:'assistant' as const,phase:'final' as const,text:'答复 '+i,timestamp:null},
     ]).flat();
-    render(<QueryClientProvider client={client}><SessionWorkspacePane session={row} userId="u" active renderTerminal={()=>null}/></QueryClientProvider>);
+    render(<QueryClientProvider client={client}><SessionWorkspacePane session={row} userId="u" active/></QueryClientProvider>);
     const latest=await screen.findByText('答复 19');
     expect(screen.queryByText('答复 0')).toBeNull();
     for(let i=0;i<2;i++){
@@ -61,21 +60,20 @@ describe('chat/raw terminal display',()=>{
   it('keeps the draft on legacy migration without a reload button',async()=>{
     const legacy={...session,mode:'terminal' as const};
     const pane=(row:Session)=><QueryClientProvider client={client}><SessionWorkspacePane session={row} userId="u" active
-      renderTerminal={(visible,suspended,ready)=><Raw visible={visible} suspended={suspended} ready={ready}/>} /></QueryClientProvider>;
+      /></QueryClientProvider>;
     const view=render(pane(legacy));
     const composer=await screen.findByRole('textbox',{name:'发送给当前 Agent 的消息'});
     typeDraft(composer,'这条草稿继续保留');
-    fireEvent.click(screen.getByRole('button',{name:'原始终端',exact:true}));
+    expect(screen.queryByRole('button',{name:/原始终端/})).not.toBeInTheDocument();
     expect(screen.queryByRole('button',{name:'重载 agent'})).not.toBeInTheDocument();
     view.rerender(pane({...session,native_session_id:'promoted-native',agent:{...sessionAgent(session),sessionHost:'managed'}}));
-    expect(screen.getByRole('button',{name:'对话',exact:true})).toHaveAttribute('aria-pressed','true');
     expect(screen.getByRole('textbox',{name:'发送给当前 Agent 的消息'})).toHaveTextContent('这条草稿继续保留');
     expect(screen.queryByRole('dialog')).toBeNull();
   });
   it.each(['full','notification'] as const)('keeps message and progress statistics scoped to the %s presentation',async presentation=>{
     const statistics={turn_id:'turn',sequence:1,complete:true,requests:1,tool_calls:3,tool_rounds:2,tokens:{total_tokens:500,input_tokens:400,output_tokens:100}};
     page.messages=[page.messages[0],{id:'progress',role:'assistant',phase:'commentary',text:'检查进展',timestamp:'2026-11-17T00:00:01Z',turn_id:'turn',statistics},{...page.messages[1],phase:'final',turn_id:'turn',statistics}];
-    render(<QueryClientProvider client={client}><SessionConversation session={session} userId="u" active presentation={presentation} onRaw={()=>{}}/></QueryClientProvider>);
+    render(<QueryClientProvider client={client}><SessionConversation session={session} userId="u" active presentation={presentation}/></QueryClientProvider>);
     await screen.findByText('检查已完成。');
     if(presentation==='notification'){
       expect(document.querySelectorAll('.session-chat-message-statistics,.session-chat-message-duration')).toHaveLength(0);
@@ -88,48 +86,39 @@ describe('chat/raw terminal display',()=>{
   });
   it('retains an unconfirmed reply in the compact notification composer',async()=>{
     vi.mocked(api.agent.sendInput).mockRejectedValueOnce(new Error('连接中断，接收结果待核对'));
-    render(<QueryClientProvider client={client}><SessionConversation session={session} userId="u" draftScope="notifications" active presentation="notification" onRaw={()=>{}}/></QueryClientProvider>);
+    render(<QueryClientProvider client={client}><SessionConversation session={session} userId="u" draftScope="notifications" active presentation="notification"/></QueryClientProvider>);
     const input=await screen.findByRole('textbox',{name:'发送给当前 Agent 的消息'});typeDraft(input,'保留这条回复');
     await waitFor(()=>expect(screen.getByRole('button',{name:'发送消息'})).toBeEnabled());
     fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
     await waitFor(()=>expect(screen.getByRole('alert')).toHaveTextContent('连接中断'));
     expect(input).toHaveTextContent('保留这条回复');expect(api.agent.sendInput).toHaveBeenCalledTimes(1);
   });
-  it('opens the raw terminal when an error notification explicitly requests it',async()=>{
-    render(<QueryClientProvider client={client}><SessionWorkspacePane session={session} userId="u" active focusTarget={{nativeId:'native',requestId:1,view:'terminal'}} renderTerminal={(visible,suspended,ready)=><Raw visible={visible} suspended={suspended} ready={ready}/>} /></QueryClientProvider>);
-    await waitFor(()=>expect(screen.getByTestId('raw')).toHaveAttribute('data-visible','true'));
-    expect(screen.getByRole('button',{name:'原始终端',exact:true})).toHaveAttribute('aria-pressed','true');
-  });
   it('switches to chat and locates the source message when opening a notification from a saved raw view',async()=>{
     localStorage.setItem('agentmanager-session-view:u:chat','terminal');
-    render(<QueryClientProvider client={client}><SessionWorkspacePane session={session} userId="u" active focusTarget={{nativeId:'native',messageId:'b'.repeat(32),requestId:2,view:'chat'}} renderTerminal={(visible,suspended,ready)=><Raw visible={visible} suspended={suspended} ready={ready}/>} /></QueryClientProvider>);
+    render(<QueryClientProvider client={client}><SessionWorkspacePane session={session} userId="u" active focusTarget={{nativeId:'native',messageId:'b'.repeat(32),requestId:2,view:'chat'}} /></QueryClientProvider>);
     const source=await screen.findByText('检查已完成。');await waitFor(()=>expect(source.closest('[data-chat-message-id]')).toHaveAttribute('data-notification-focus','true'));
-    expect(screen.getByRole('button',{name:'对话',exact:true})).toHaveAttribute('aria-pressed','true');expect(api.agent.sendInput).not.toHaveBeenCalled();
+    expect(api.agent.sendInput).not.toHaveBeenCalled();
   });
-  it('mounts a plain terminal even when its default agent descriptor uses a managed host',async()=>{
+  it('keeps an unbound legacy shell record read-only',async()=>{
     const plain={...session,mode:'terminal' as const,cli_type:'claude',codex_session_id:null,native_session_id:null,agent:{...sessionAgent(session),id:'claude',sessionHost:'managed' as const}};
-    render(<QueryClientProvider client={client}><SessionWorkspacePane session={plain} userId="u" active renderTerminal={(visible,suspended,ready)=><Raw visible={visible} suspended={suspended} ready={ready}/>} /></QueryClientProvider>);
-    expect(await screen.findByTestId('raw')).toHaveAttribute('data-visible','true');
+    render(<QueryClientProvider client={client}><SessionWorkspacePane session={plain} userId="u" active /></QueryClientProvider>);
+    expect(await screen.findByText('此历史记录没有关联的对话。')).toBeVisible();
   });
   it('renders a service-backed agent without mounting a terminal or showing terminal controls',async()=>{
     const remote={...session,cli_type:'remote_agent',native_session_id:'opaque/session',agent:{...sessionAgent(session),id:'remote_agent',label:'Remote Agent',sessionHost:'managed' as const}};page.native_id='opaque/session';
-    const terminal=vi.fn(()=>null);render(<QueryClientProvider client={client}><SessionWorkspacePane session={remote} userId="u" active renderTerminal={terminal}/></QueryClientProvider>);
-    await screen.findByText('检查已完成。');expect(screen.queryByRole('button',{name:'原始终端',exact:true})).not.toBeInTheDocument();expect(terminal).not.toHaveBeenCalled();
+    render(<QueryClientProvider client={client}><SessionWorkspacePane session={remote} userId="u" active/></QueryClientProvider>);
+    await screen.findByText('检查已完成。');expect(screen.queryByRole('button',{name:'原始终端',exact:true})).not.toBeInTheDocument();
   });
 
-  it('sends from managed Codex and mounts its terminal only while requested',async()=>{
+  it('sends from managed Codex without raw access',async()=>{
     const descriptor=sessionAgent(session);
-    const managed={...session,agent:{...descriptor,sessionHost:'managed' as const,terminal:{...descriptor.terminal!,onDemand:true}}};
-    render(<QueryClientProvider client={client}><SessionWorkspacePane session={managed} userId="u" active renderTerminal={(visible,suspended,ready)=><Raw visible={visible} suspended={suspended} ready={ready}/>} /></QueryClientProvider>);
+    const managed={...session,agent:{...descriptor,sessionHost:'managed' as const}};
+    render(<QueryClientProvider client={client}><SessionWorkspacePane session={managed} userId="u" active /></QueryClientProvider>);
     await screen.findByText('检查已完成。');
-    expect(screen.queryByTestId('raw')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button',{name:/原始终端/})).not.toBeInTheDocument();
     typeDraft(screen.getByRole('textbox',{name:'发送给当前 Agent 的消息'}),'直接提交');
     fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
     await waitFor(()=>expect(api.agent.sendInput).toHaveBeenCalledOnce());
-    fireEvent.click(screen.getByRole('button',{name:'原始终端',exact:true}));
-    expect(await screen.findByTestId('raw')).toHaveAttribute('data-visible','true');
-    fireEvent.click(screen.getByRole('button',{name:'对话',exact:true}));
-    expect(screen.queryByTestId('raw')).not.toBeInTheDocument();
   });
 
   it('shows statistics during streaming while keeping completion time until the message finishes',async()=>{
@@ -178,7 +167,7 @@ describe('chat/raw terminal display',()=>{
     const pane = (agent_runtime: Session['agent_runtime']) => (
       <QueryClientProvider client={client}>
         <SessionWorkspacePane session={{ ...session, agent_runtime }} userId="u" active
-          renderTerminal={(visible, suspended, ready) => <Raw visible={visible} suspended={suspended} ready={ready} />} />
+          />
       </QueryClientProvider>
     );
     const view = render(pane({ ...sidebar, session_id: 'previous-native' }));
@@ -237,28 +226,22 @@ describe('chat/raw terminal display',()=>{
     page={...page,session_active:false,session_status:'detached'};
     let finish!:()=>void;vi.mocked(api.sessions.reconnect).mockImplementation(()=>new Promise(resolve=>{finish=()=>{page={...page,session_active:true,session_status:'running'};resolve({ok:true,session});};}));
     mount();const input=await screen.findByRole('textbox',{name:'发送给当前 Agent 的消息'});typeDraft(input,'继续处理');
-    await screen.findByRole('button',{name:'正在重新连接…'});expect(api.sessions.reconnect).toHaveBeenCalledExactlyOnceWith('chat');expect(screen.getByRole('button',{name:'发送消息'})).toBeDisabled();expect(screen.getByTestId('raw')).not.toBeVisible();
+    await screen.findByRole('button',{name:'正在重新连接…'});expect(api.sessions.reconnect).toHaveBeenCalledExactlyOnceWith('chat');expect(screen.getByRole('button',{name:'发送消息'})).toBeDisabled();expect(screen.queryByRole('button',{name:'原始终端'})).toBeNull();
     await act(async()=>finish());await waitFor(()=>expect(screen.getByRole('button',{name:'发送消息'})).toBeEnabled());expect(input).toHaveTextContent('继续处理');fireEvent.click(screen.getByRole('button',{name:'发送消息'}));await waitFor(()=>expect(api.agent.sendInput).toHaveBeenCalledExactlyOnceWith('chat','继续处理',expect.any(String),undefined,undefined,undefined,'native'));
   });
   it('shows a failed reattachment and retries explicitly instead of looping forever',async()=>{
-    page={...page,session_active:false,session_status:'detached'};vi.mocked(api.sessions.reconnect).mockRejectedValueOnce(new Error('现有终端暂不可用'));
-    mount();expect(await screen.findByRole('alert')).toHaveTextContent('现有终端暂不可用');expect(api.sessions.reconnect).toHaveBeenCalledTimes(1);
+    page={...page,session_active:false,session_status:'detached'};vi.mocked(api.sessions.reconnect).mockRejectedValueOnce(new Error('托管会话暂不可用'));
+    mount();expect(await screen.findByRole('alert')).toHaveTextContent('托管会话暂不可用');expect(api.sessions.reconnect).toHaveBeenCalledTimes(1);
     vi.mocked(api.sessions.reconnect).mockImplementation(async()=>{page={...page,session_active:true,session_status:'running'};return {ok:true,session};});
     fireEvent.click(screen.getByRole('button',{name:'重新连接',exact:true}));await waitFor(()=>expect(screen.queryByText('会话连接已断开')).not.toBeInTheDocument());expect(api.sessions.reconnect).toHaveBeenCalledTimes(2);
   });
   it.each(['failed','completed','cancelled','released','pending','launching'] as const)('never automatically resumes or starts a %s session',async status=>{
     page={...page,session_active:false,session_status:status};mount();await screen.findByText('检查已完成。');expect(api.sessions.reconnect).not.toHaveBeenCalled();expect(api.agent.sendInput).not.toHaveBeenCalled();
   });
-  it('refreshes stale startup permissions once the terminal becomes ready without waiting five minutes',async()=>{
-    const cached={model:'a',effort:'high',models:[{model:'a',name:'A',efforts:[{value:'high'}],defaultEffort:'high'}],usage:null,limits:[],loaded:true,can_edit:false,pending:null};
-    client.setQueryData(['conversation-controls',session.id],cached);
-    const get=vi.spyOn(api.agent,'controls').mockResolvedValue({...cached,can_edit:true} as Awaited<ReturnType<typeof api.agent.controls>>);
-    try{render(<QueryClientProvider client={client}><SessionWorkspacePane session={session} userId="u" active renderTerminal={(_visible,_suspended,ready)=><button onClick={ready}>测试终端就绪</button>}/></QueryClientProvider>);const select=await screen.findByRole('combobox',{name:'选择模型'});expect(select).toBeDisabled();fireEvent.click(screen.getByText('测试终端就绪'));await waitFor(()=>expect(select).toBeEnabled());expect(get).toHaveBeenCalledTimes(1);}finally{get.mockRestore();}
-  });
   it.each(['codex','claude'] as const)('retains %s content while hiding quote actions and message details in the background', async agent => {
     const row={...session,cli_type:agent,agent:sessionAgent({cli_type:agent}),native_session_id:'native'};
     const pane=(active:boolean)=><QueryClientProvider client={client}>
-      <SessionWorkspacePane session={row} userId="u" active={active} renderTerminal={()=>null}/>
+      <SessionWorkspacePane session={row} userId="u" active={active}/>
     </QueryClientProvider>;
     const view=render(pane(true));
     const answer=await screen.findByText('检查已完成。');
@@ -278,7 +261,7 @@ describe('chat/raw terminal display',()=>{
   });
   it('opens the complete ordinary message while keeping the attachment independently accessible',async()=>{
     page.messages=[{id:'image-user',role:'user',text:'查看结果\n第二行',timestamp:null,attachments:[{kind:'image',name:'image.png',path:'/project/image.png',offset:0}]}];
-    const pane=(active:boolean)=><QueryClientProvider client={client}><SessionWorkspacePane session={session} userId="u" active={active} renderTerminal={()=>null}/></QueryClientProvider>;
+    const pane=(active:boolean)=><QueryClientProvider client={client}><SessionWorkspacePane session={session} userId="u" active={active}/></QueryClientProvider>;
     const view=render(pane(true));
     const image=await screen.findByRole('button',{name:'打开附件 image.png'});
     const open=screen.getByRole('button',{name:'查看消息全文'});
@@ -361,7 +344,7 @@ describe('chat/raw terminal display',()=>{
     page.messages.push({id:'update',role:'user',timestamp:null,text:update});
     page.messages.unshift(snapshot('replayed','/previous/workspace',2), snapshot('current','/current/workspace',3));
     render(<QueryClientProvider client={client}><SessionConversation session={{...session,cli_type,native_session_id:'native'}}
-      userId="u" active onRaw={()=>{}}/></QueryClientProvider>);
+      userId="u" active/></QueryClientProvider>);
     await screen.findByText('检查已完成。');
     fireEvent.click(screen.getByText(/^会话上下文/));
     const list = within(screen.getByRole('list',{name:'已注入的上下文'}));
@@ -414,14 +397,14 @@ describe('chat/raw terminal display',()=>{
   });
   it('closes the scheduled detail when its session becomes inactive',async()=>{
     page.messages=[{id:'scheduled',role:'user',text:'定时正文',timestamp:null,input_source:{kind:'scheduled',label:'切换检查'}}];
-    const pane=(active:boolean)=><QueryClientProvider client={client}><SessionWorkspacePane session={session} userId="u" active={active} renderTerminal={(visible,suspended,ready)=><Raw visible={visible} suspended={suspended} ready={ready}/>} /></QueryClientProvider>;
+    const pane=(active:boolean)=><QueryClientProvider client={client}><SessionWorkspacePane session={session} userId="u" active={active} /></QueryClientProvider>;
     const view=render(pane(true));fireEvent.click(await screen.findByRole('button',{name:/切换检查/}));expect(screen.getByRole('dialog',{name:'定时任务 · 切换检查'})).toBeVisible();
     view.rerender(pane(false));expect(screen.queryByRole('dialog')).toBeNull();view.rerender(pane(true));expect(screen.queryByRole('dialog')).toBeNull();
   });
   it.each(['codex','claude'] as const)('keeps %s question state when the dialog is deferred or the agent is inactive', async agent => {
     const row={...session,cli_type:agent,agent:sessionAgent({cli_type:agent})};
     page.messages=[{id:'pending',role:'assistant',text:'选一个',timestamp:null,async_questions:[{id:'q',title:'选一个',options:['第一项','第二项']}]}];
-    const pane=(active:boolean)=><QueryClientProvider client={client}><SessionWorkspacePane session={row} userId="u" active={active} renderTerminal={()=>null}/></QueryClientProvider>;
+    const pane=(active:boolean)=><QueryClientProvider client={client}><SessionWorkspacePane session={row} userId="u" active={active}/></QueryClientProvider>;
     const view=render(pane(true));
     await screen.findByRole('dialog',{name:/向你提问/});
     const option=screen.getByRole('radio',{name:/第二项/});
@@ -454,7 +437,7 @@ describe('chat/raw terminal display',()=>{
     const row={...session,cli_type:agent,agent:sessionAgent({cli_type:agent})};
     const question='安装目录是否需要递归列出全部文件？',answer='只说明一级目录，保留完整解释。';
     page.messages=[{id:'question',role:'assistant',text:question,timestamp:null,phase:'final',async_questions:[{id:'q',title:question,options:['只处理一级','递归全部']}]},{id:'reply',role:'user',text:`回复你的提问：\n1. ${question}\n我的回答：${answer}`,timestamp:null,question_replies:[{question_id:'q',question,answer}]}];
-    render(<QueryClientProvider client={client}><SessionWorkspacePane session={row} userId="u" active renderTerminal={()=>null}/></QueryClientProvider>);
+    render(<QueryClientProvider client={client}><SessionWorkspacePane session={row} userId="u" active/></QueryClientProvider>);
     await screen.findByText('已回答');
     expect(document.querySelector('[data-chat-message-id="reply"]')).toBeNull();
     const summary=document.querySelector('.session-chat-question-summary')!;
@@ -502,15 +485,15 @@ describe('chat/raw terminal display',()=>{
     act(()=>sockets[0].onmessage?.({data:JSON.stringify({type:'snapshot',busy:true,stage:'tools',turn_id:'failed',messages:[failure]})}));
     const alert=await screen.findByRole('alert');expect(alert).toHaveTextContent(failure.text);expect(alert).toHaveTextContent('当前模型繁忙');expect(alert.querySelector('time')).toHaveAttribute('datetime',failure.timestamp);
     expect(screen.getByText('Turn failed; resolve the error and retry')).toBeVisible();expect(document.querySelectorAll('.session-chat-caret')).toHaveLength(0);
-    fireEvent.click(screen.getByRole('button',{name:'查看原始终端',exact:true}));expect(screen.getByTestId('raw')).toBeVisible();
-    fireEvent.click(screen.getByRole('button',{name:'对话',exact:true}));expect(await screen.findAllByRole('alert')).toHaveLength(1);
+    expect(screen.queryByRole('button',{name:/原始终端/})).not.toBeInTheDocument();
+    expect(await screen.findAllByRole('alert')).toHaveLength(1);
   });
   it.each(['codex','claude'] as const)('shows a single error line and keeps the complete original text available for %s',async(agent)=>{
     const heading='Request failed';
     const text=`${heading}\n${heading}\nUpstream returned 503`;
     page.messages=[page.messages[0],{id:'native-error',role:'assistant',phase:'error',text,turn_id:'failed',timestamp:null,error:{will_retry:false}}];
     const current={...session,cli_type:agent,native_session_id:'native',agent:{...sessionAgent(session),id:agent}};
-    render(<QueryClientProvider client={client}><SessionConversation session={current} userId="u" active onRaw={()=>{}}/></QueryClientProvider>);
+    render(<QueryClientProvider client={client}><SessionConversation session={current} userId="u" active/></QueryClientProvider>);
     const card=await screen.findByRole('alert');
     const details = card.querySelector('details.conversation-card')!;
     const summary = details.querySelector('summary')!;
@@ -576,18 +559,14 @@ describe('chat/raw terminal display',()=>{
     send([failure(2),failure(3),failure(4)]);expect(screen.getAllByRole('alert')).toHaveLength(1);expect(screen.getByRole('alert')).toBe(card);expect(card).toHaveTextContent('重连 4/5');expect(card).not.toHaveTextContent('重连 2/5');
     page.messages=[...page.messages,failure(2),failure(3),failure(4)];view.unmount();mount();await screen.findByText('检查已完成。');expect(screen.getAllByRole('alert')).toHaveLength(1);expect(screen.getByRole('alert')).toHaveTextContent('重连 4/5');
   });
-  it('shows only dialogue by default and switches the same terminal without remounting it',async()=>{
-    mount();expect(await screen.findByText('检查已完成。')).toBeVisible();expect(screen.getByText('raw tool result')).not.toBeVisible();
-    const raw=screen.getByTestId('raw');expect(raw).toHaveAttribute('data-suspended','true');
-    fireEvent.click(screen.getByRole('button',{name:'原始终端',exact:true}));
-    expect(raw).toBeVisible();expect(raw).toHaveAttribute('data-suspended','false');expect(screen.queryByRole('button',{name:'优化当前输入'})).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button',{name:'对话',exact:true}));expect(screen.getByTestId('raw')).toBe(raw);
+  it('only shows conversation content with no raw view',async()=>{
+    mount();await screen.findByText('检查已完成。');expect(screen.queryByRole('button',{name:/原始终端/})).not.toBeInTheDocument();
     expect(screen.getByText('检查已完成。')).toBeVisible();
   });
   it('sends directly to the current session once and keeps composer drafts through switching',async()=>{
     mount();const input=await screen.findByRole('textbox',{name:'发送给当前 Agent 的消息'});
     await screen.findByText('检查已完成。');
-    typeDraft(input,'继续修复');fireEvent.click(screen.getByRole('button',{name:'原始终端',exact:true}));fireEvent.click(screen.getByRole('button',{name:'对话',exact:true}));
+    typeDraft(input,'继续修复');
     expect(input).toHaveTextContent('继续修复');fireEvent.click(screen.getByRole('button',{name:'发送消息',exact:true}));
     await waitFor(()=>expect(api.agent.sendInput).toHaveBeenCalledWith('chat','继续修复',expect.any(String),undefined,undefined,undefined,'native'));
     expect(api.agent.sendInput).toHaveBeenCalledTimes(1);await waitFor(()=>expect(input).toHaveTextContent(''));
@@ -615,13 +594,13 @@ describe('chat/raw terminal display',()=>{
     page={...page,messages:[...page.messages,{...echo,sequence:200},{...answer,sequence:300,streaming:false}]};
     act(()=>sockets[0].onmessage?.({data:JSON.stringify({type:'snapshot',messages:[echo,{...answer,streaming:false}],busy:false})}));
     await waitFor(()=>expect(document.querySelector(`[data-chat-message-id="${answer.id}"]`)).toHaveAttribute('data-streaming','false'));
-    fireEvent.click(screen.getByRole('button',{name:'原始终端',exact:true}));fireEvent.click(screen.getByRole('button',{name:'对话',exact:true}));
+
     await waitFor(()=>expect(api.agent.conversation).toHaveBeenCalled());
     expect(order()).toEqual(['检查代码','检查已完成。','继续修复','本轮答复']);
   });
   it('exposes recovery retry in chat after failure and disables it while resuming',async()=>{
     const resume=vi.fn(),ended={...session,status:'completed' as const};
-    const pane=(resuming:boolean)=><QueryClientProvider client={client}><SessionWorkspacePane session={ended} userId="u" active resumeFailed resuming={resuming} onResume={resume} renderTerminal={(visible,suspended,ready)=><Raw visible={visible} suspended={suspended} ready={ready}/>} /></QueryClientProvider>;
+    const pane=(resuming:boolean)=><QueryClientProvider client={client}><SessionWorkspacePane session={ended} userId="u" active resumeFailed resuming={resuming} onResume={resume} /></QueryClientProvider>;
     const view=render(pane(false));
     fireEvent.click(await screen.findByRole('button',{name:'重试恢复会话',exact:true}));expect(resume).toHaveBeenCalledTimes(1);
     view.rerender(pane(true));expect(screen.getByRole('button',{name:'正在恢复…',exact:true})).toBeDisabled();
@@ -632,7 +611,7 @@ describe('chat/raw terminal display',()=>{
     await waitFor(()=>expect(api.sessions.pasteImage).toHaveBeenCalledTimes(1));await waitFor(()=>expect(screen.queryByText('正在上传…')).not.toBeInTheDocument());
     fireEvent.paste(input,{clipboardData:{files:[new File(['report'],'报告.txt',{type:'text/plain'})]}});
     await waitFor(()=>expect(api.sessions.pasteFile).toHaveBeenCalledTimes(1));await waitFor(()=>expect(screen.queryByText('正在上传…')).not.toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button',{name:'原始终端',exact:true}));fireEvent.click(screen.getByRole('button',{name:'对话',exact:true}));
+
     expect(screen.getByRole('button',{name:'预览待发送图片 截图.png'})).toHaveTextContent('图片 1');expect(screen.getByRole('button',{name:'预览待发送文件 报告.txt'})).toHaveTextContent('报告.txt');
     fireEvent.click(screen.getByRole('button',{name:'发送消息',exact:true}));
     await waitFor(()=>expect(api.agent.sendInput).toHaveBeenCalledWith('chat','',expect.any(String),[{kind:'image',name:'截图.png',path:'/project/.agentmanager/pastes/image.png',offset:0},{kind:'file',name:'报告.txt',path:'/project/.agentmanager/pastes/note.txt',offset:0}],undefined,undefined,'native'));
@@ -645,11 +624,11 @@ describe('chat/raw terminal display',()=>{
     expect(await screen.findByRole('alert')).toHaveTextContent('上传失败');expect(screen.getByRole('button',{name:'发送消息',exact:true})).toBeDisabled();expect(screen.getByRole('textbox')).toHaveTextContent('保留文字');expect(api.agent.sendInput).not.toHaveBeenCalled();
     fireEvent.keyDown(screen.getByRole('button',{name:'预览待发送文件 报告.txt'}),{key:'Backspace'});expect(screen.queryByLabelText('待发送附件')).not.toBeInTheDocument();expect(screen.getByRole('button',{name:'发送消息',exact:true})).toBeEnabled();
   });
-  it('keeps interactive confirmation visible and routes it to the original terminal',async()=>{
+  it('keeps interactive confirmation visible without a terminal action',async()=>{
     page={...page,interaction:{processState:'waiting_for_input',promptType:'choice',isPermission:true,choices:['Allow','Deny']}};
     mount();expect(await screen.findByText('Agent 需要授权')).toBeVisible();
     expect(screen.getByRole('button',{name:'发送消息',exact:true})).toBeDisabled();
-    fireEvent.click(screen.getByRole('button',{name:'切到原始终端处理'}));expect(screen.getByTestId('raw')).toBeVisible();
+    expect(screen.queryByRole('button',{name:/原始终端/})).not.toBeInTheDocument();
   });
   it.each(['idle','running','failed'] as const)('does not turn Outlook instructions into a choice prompt when native Codex is %s',async state=>{
     page={...page,runtime:{source:'codex_rollout',session_id:'native',state,last_activity_at:null,observed_at:new Date().toISOString(),reason:'native execution'},interaction:{processState:'waiting_for_input',promptType:'choice',isPermission:false,choices:['打开齿轮 → 邮件 → 规则','点击 ▶ 立即运行规则']}};
@@ -664,21 +643,7 @@ describe('chat/raw terminal display',()=>{
     vi.mocked(api.agent.sendInput).mockRejectedValue(new Error('发送未能确认'));
     mount();await screen.findByText('检查已完成。');const input=screen.getByRole('textbox');typeDraft(input,'保留草稿');
     await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'发送消息',exact:true}));});
-    expect(await screen.findByRole('alert')).toHaveTextContent('请查看原始终端确认后再重试');expect(input).toHaveTextContent('保留草稿');expect(api.agent.sendInput).toHaveBeenCalledTimes(1);
-  });
-  it('keeps a native terminal draft from being combined with chat input',async()=>{
-    mount();await screen.findByText('检查已完成。');
-    fireEvent.click(screen.getByRole('button',{name:'原始终端',exact:true}));
-    const listener=(event:Event)=>(event as CustomEvent).detail.respond(true);
-    window.addEventListener('agentmanager:check-terminal-draft',listener);
-    try {
-      fireEvent.click(screen.getByRole('button',{name:'对话',exact:true}));
-      expect(screen.getByTestId('raw')).toBeVisible();
-      expect(screen.getByRole('alert')).toHaveTextContent('还有未发送的内容');
-      expect(api.agent.sendInput).not.toHaveBeenCalled();
-    } finally {window.removeEventListener('agentmanager:check-terminal-draft',listener);}
-    fireEvent.click(screen.getByRole('button',{name:'对话',exact:true}));
-    expect(screen.getByText('检查已完成。')).toBeVisible();
+    expect(await screen.findByRole('alert')).toHaveTextContent('请核对会话记录后再重试');expect(input).toHaveTextContent('保留草稿');expect(api.agent.sendInput).toHaveBeenCalledTimes(1);
   });
   it('updates a single live answer in place and keeps it after settlement and a view switch',async()=>{
     const sockets:Array<{onmessage:((event:{data:string})=>void)|null;close:ReturnType<typeof vi.fn>}> = [];
@@ -704,8 +669,7 @@ describe('chat/raw terminal display',()=>{
     act(()=>sockets[0].onmessage?.({data:JSON.stringify({type:'snapshot',messages:[{...message,text:'真正的流式回复',streaming:false}],busy:false})}));
     await waitFor(()=>expect(bubble).toHaveAttribute('data-streaming','false'));
     expect(screen.getAllByText('真正的流式回复')).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button',{name:'原始终端',exact:true}));expect(sockets[0].close).toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button',{name:'对话',exact:true}));expect(screen.getAllByText('真正的流式回复')).toHaveLength(1);
+    expect(screen.getAllByText('真正的流式回复')).toHaveLength(1);
   });
   it('keeps an executing task active while a followup waits and starts the new Progress on native work',async()=>{
     const sockets:Array<{onmessage:((event:{data:string})=>void)|null}>=[];

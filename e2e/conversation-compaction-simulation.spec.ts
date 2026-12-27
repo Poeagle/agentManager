@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import {expect,test} from '@playwright/test';
 import {appendFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
@@ -8,7 +9,7 @@ test('compaction refreshes the timeline and shows its summary once',async({page}
  expect((await page.request.post(status.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
  const root=join(process.cwd(),'.test-data/e2e'),path=join(root,'compaction-simulation-project'),directory=join(root,'home/.codex/sessions');mkdirSync(path,{recursive:true});mkdirSync(directory,{recursive:true});
  const {project}=await(await page.request.post('/api/projects',{data:{name:'Compaction simulation',path}})).json();
- const {session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:path,mode:'terminal'}})).json();
+ const {session}=await(await seedConversation(page, project.id)).json();
  const native='019ff001-abcd-7abc-8abc-abcdefabcdef',file=join(directory,`rollout-${native}.jsonl`);
  const record=(type:string,payload:unknown)=>JSON.stringify({type,timestamp:'2026-11-09T12:00:00Z',payload})+'\n';
  const user=(id:string,text:string)=>({type:'message',id,role:'user',content:[{type:'input_text',text}]});

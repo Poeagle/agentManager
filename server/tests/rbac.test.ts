@@ -167,12 +167,12 @@ describe('platform RBAC', () => {
     expect(getDb().prepare("SELECT id FROM rbac_roles WHERE name = 'Invalid role'").get()).toBeUndefined();
   });
 
-  it('requires Agent API read for inspection and write for commands, even over WebSocket', async () => {
+  it('requires Agent API read for inspection and write for commands, and retires the terminal WebSocket', async () => {
     const role = await customRole({ agent_api: 'read' });
     await assign(memberId, [role.id]);
     expect((await app.inject({ url: '/api/agent/capabilities', headers: memberHeaders })).statusCode).toBe(200);
-    expect((await app.inject({ method: 'POST', url: '/api/sessions/any/execute', headers: memberHeaders, payload: { prompt: 'Run command' } })).statusCode).toBe(403);
-    expect((await app.inject({ url: '/api/sessions/any/agent', headers: memberHeaders })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'POST', url: '/api/sessions/any/input', headers: memberHeaders, payload: { prompt: 'Run command' } })).statusCode).toBe(403);
+    expect((await app.inject({ url: '/api/sessions/any/agent', headers: memberHeaders })).statusCode).toBe(404);
     await assign(memberId, ['observer']);
     expect((await app.inject({ url: '/api/agent/capabilities', headers: memberHeaders })).statusCode).toBe(403);
   });

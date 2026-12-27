@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import {expect,test} from '@playwright/test';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -12,7 +13,7 @@ test('progress uses Beijing time across reload, shows completion metadata and al
  const root=join(process.cwd(),'.test-data/e2e'),path=join(root,'timezone-project-'+skew),logs=join(root,'home/.codex/sessions'),native=skew<0?'019ff001-7777-7777-8777-777777777795':'019ff001-7777-7777-8777-777777777796';mkdirSync(path,{recursive:true});mkdirSync(logs,{recursive:true});
  const start='2026-11-03T07:00:00Z',end='2026-11-03T07:01:45Z',record=(payload:unknown,timestamp:string)=>JSON.stringify({type:'event_msg',payload,timestamp})+'\n';
  writeFileSync(join(logs,`rollout-${native}.jsonl`),record({type:'user_message',message:'检查显示时区'},start)+record({type:'agent_message',message:'进展已经输出完成。'},end));
- const {project}=await(await page.request.post('/api/projects',{data:{name:'时区验证'+skew,path}})).json(),{session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:path,mode:'terminal'}})).json();
+ const {project}=await(await page.request.post('/api/projects',{data:{name:'时区验证'+skew,path}})).json(),{session}=await(await seedConversation(page, project.id)).json();
  const require=createRequire(import.meta.url),Database=require('../server/node_modules/better-sqlite3'),db=new Database(join(root,'agentmanager.db'));try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,session.id);}finally{db.close();}
  let push:(value:unknown)=>void=()=>{};await page.routeWebSocket('**/conversation/stream*',socket=>{push=value=>socket.send(JSON.stringify(value));socket.send(JSON.stringify({type:'snapshot',messages:[],busy:true,stage:'tools',turn_id:'turn'}));});
  await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{terminalInstances:[{id:session.id,label:'时区验证'}],activeTerminalId:session.id,explorerInstances:[],hiddenSessionIds:[]}}});

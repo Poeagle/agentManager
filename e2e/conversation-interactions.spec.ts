@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import {test,expect} from '@playwright/test';
 import {createServer} from 'http';
 import {createRequire} from 'module';
@@ -23,7 +24,7 @@ test('native questions and approvals survive refresh and submit through the actu
   try {
     const auth=await(await page.request.get('/api/auth/status')).json();expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
     const projectPath=join(root,'interaction-project');mkdirSync(projectPath,{recursive:true});const {project}=await(await page.request.post('/api/projects',{data:{name:'交互验证',path:projectPath}})).json();
-    const {session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:projectPath,mode:'terminal'}})).json();
+    const {session}=await(await seedConversation(page, project.id)).json();
     const dir=join(root,'home/.codex/sessions');mkdirSync(dir,{recursive:true});writeFileSync(join(dir,`rollout-${native}.jsonl`),JSON.stringify({type:'event_msg',timestamp:new Date().toISOString(),payload:{type:'user_message',message:'请先询问部署环境，然后等待我的选择。'}})+'\n');
     const db=new Database(join(root,'agentmanager.db'));try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,session.id);}finally{db.close();}
     await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});

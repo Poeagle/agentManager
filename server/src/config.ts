@@ -1,26 +1,8 @@
 import dotenv from 'dotenv';
-import { workerData } from 'node:worker_threads';
-import { delimiter, dirname, join } from 'path';
+import { dirname, join } from 'path';
 import { homedir } from 'os';
-import { accessSync, constants, mkdirSync, statSync } from 'fs';
+import { mkdirSync } from 'fs';
 dotenv.config();
-
-// Service workers inherit the server's decision. Neither startup nor
-// creating a worker needs to launch a terminal process just to probe PATH.
-function binaryAvailable(name: string): boolean {
-  return (process.env.PATH ?? '/usr/bin:/bin').split(delimiter).some(dir => {
-    const path=join(dir,name);
-    try {
-      accessSync(path,constants.X_OK);
-      return statSync(path).isFile();
-    } catch { return false; }
-  });
-}
-
-const wantDtach = process.env.AGENTMANAGER_USE_DTACH !== 'false';
-const hasDtach = workerData?.terminalSupport?.useDtach ?? binaryAvailable('dtach');
-const wantTmux = process.env.AGENTMANAGER_USE_TMUX !== 'false';
-const hasTmux = workerData?.terminalSupport?.useTmux ?? binaryAvailable('tmux');
 
 function positiveInt(value: string | undefined, fallback: number): number {
   const parsed = Number.parseInt(value || '', 10);
@@ -31,13 +13,6 @@ function positiveInt(value: string | undefined, fallback: number): number {
 export function resolveListenHost(env: NodeJS.ProcessEnv = process.env): string {
   if (env.HOST?.trim()) return env.HOST.trim();
   return env.AGENTMANAGER_ALLOW_LAN === 'true' ? '::' : '127.0.0.1';
-}
-
-if (wantDtach && !hasDtach) {
-  console.warn('  dtach not found — falling back to direct mode. Install with: sudo apt install dtach');
-}
-if (wantTmux && !hasTmux) {
-  console.warn('  tmux not found — plain terminals will use dtach/direct mode. Install with: sudo apt install tmux');
 }
 
 const dbPath = process.env.AGENTMANAGER_DB_PATH || (() => {
@@ -69,9 +44,4 @@ export const config = {
   manageCodexEngines: process.env.AGENTMANAGER_MANAGE_CODEX_ENGINES !== 'false',
   /** Disable legacy launchd Engine jobs when the production platform starts. */
   takeoverCodexLaunchAgents: process.env.AGENTMANAGER_TAKEOVER_CODEX_LAUNCH_AGENTS !== 'false',
-  /** Use dtach to persist sessions across server restarts. Enabled by default, set AGENTMANAGER_USE_DTACH=false to disable. */
-  useDtach: wantDtach && hasDtach,
-  /** Use tmux for plain terminal sessions. Provides proper resize/reflow handling
-   *  and scrollback preservation. Enabled by default, set AGENTMANAGER_USE_TMUX=false to disable. */
-  useTmux: wantTmux && hasTmux,
 };

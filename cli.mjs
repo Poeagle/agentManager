@@ -218,10 +218,10 @@ function installDependencies(stagedDir) {
     stdio: "pipe",
   });
 
-  const nativeCheck = ["-e", "require('better-sqlite3'); require('node-pty-prebuilt-multiarch')"];
+  const nativeCheck = ["-e", "require('better-sqlite3')"];
   if (!tryRun(process.execPath, nativeCheck, { cwd: serverDir, stdio: "pipe" })) {
     log(CYAN, "Rebuilding native modules for current Node...");
-    run("npm", ["rebuild", "better-sqlite3", "node-pty-prebuilt-multiarch", "--prefix", serverDir], {
+    run("npm", ["rebuild", "better-sqlite3", "--prefix", serverDir], {
       stdio: "inherit",
     });
   }

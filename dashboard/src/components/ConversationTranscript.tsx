@@ -1,6 +1,6 @@
 import { useTouchPhone } from '../lib/phone-workspace';
 import { memo, useState, type ComponentProps, type ReactNode } from 'react';
-import { AlertTriangle, CalendarClock, Check, ChevronDown, ChevronRight, Clock3, Copy, FileText, Loader2, MessagesSquare, Quote, RotateCw, TerminalSquare, UserRound } from 'lucide-react';
+import { AlertTriangle, CalendarClock, Check, ChevronDown, ChevronRight, Clock3, Copy, FileText, Loader2, MessagesSquare, Quote, RotateCw, UserRound } from 'lucide-react';
 import type { QuotaHandoffProgress } from '../../../server/src/shared/quota-handoff-progress';
 import type { AgentDescriptor } from '../lib/agents';
 import type { ConversationMessage } from '../lib/api';
@@ -208,7 +208,6 @@ function UserMessageCard({sentAt, qqQuote, ...content}: ComponentProps<typeof Co
 export const ConversationBubble = memo(function ConversationBubble({
   message,
   streaming,
-  allowRaw = true,
   retrying = false,
   autoRetry,
   quotaHandoff,
@@ -226,7 +225,6 @@ export const ConversationBubble = memo(function ConversationBubble({
   onQuote,
   onQuoteJump,
   durationLabel,
-  onRaw,
   answerNotices,
   generatedImages,
   steps,
@@ -234,7 +232,6 @@ export const ConversationBubble = memo(function ConversationBubble({
   steps?: ReplySteps;
   answerNotices?: ReactNode;
   generatedImages?: ReadonlyMap<string,string>;
-  allowRaw?: boolean;
   durationLabel?: string;
   retrying?: boolean;
   autoRetry?: ConversationRetry;
@@ -242,7 +239,6 @@ export const ConversationBubble = memo(function ConversationBubble({
   onCancelRetry?: () => Promise<void>;
   onRetryTurn?: () => void;
   onCancelQueued?: () => Promise<void>;
-  onRaw?: () => void;
   message: ConversationMessage;
   streaming: boolean;
   compact?: boolean;
@@ -572,11 +568,6 @@ export const ConversationBubble = memo(function ConversationBubble({
           {onRetryTurn && <button type="button" onClick={onRetryTurn} aria-label="重试本轮" title="重试本轮">
             <RotateCw size={14} aria-hidden="true" />
           </button>}
-          {allowRaw && onRaw && (
-            <button type="button" onClick={onRaw} aria-label="查看原始终端" title="查看原始终端">
-              <TerminalSquare size={14} aria-hidden="true" />
-            </button>
-          )}
           <button type="button" onClick={() => void copy()} aria-label={copied ? "已复制" : "复制错误信息"} title={copied ? "已复制" : "复制错误信息"}>
             {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
           </button>
@@ -698,7 +689,7 @@ export function recordedConversationRows(messages:ConversationMessage[], {archiv
   const timings=conversationTimings(messages);
   const bubble=(message:ConversationMessage,compact=false,steps?:ReplySteps) =>
     <ConversationBubble key={archived && !compact ? 'answer' : message.id} {...props} message={message} compact={compact} streaming={false}
-      steps={steps} allowRaw={false} showStatistics={!archived || message.phase==='final'} durationLabel={timings.get(message.id)?.label}/>;
+      steps={steps} showStatistics={!archived || message.phase==='final'} durationLabel={timings.get(message.id)?.label}/>;
 
   const rows:{key:string;node:ReactNode;message:ConversationMessage}[]=[];
   groups.forEach((group,index) => {

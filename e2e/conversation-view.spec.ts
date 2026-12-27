@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import {createServer} from 'node:http';
 import {expect,test} from '@playwright/test';
 import {mkdirSync,writeFileSync,appendFileSync} from 'node:fs';
@@ -8,12 +9,12 @@ let nativeServer:any,nativeWss:any;
 test.beforeEach(async()=>{const require=createRequire(import.meta.url),{WebSocketServer}=require('../server/node_modules/ws');nativeServer=createServer();nativeWss=new WebSocketServer({server:nativeServer});nativeWss.on('connection',(socket:any)=>socket.on('message',(bytes:any)=>{const frame=JSON.parse(bytes.toString());if(!frame.method||!frame.id)return;socket.send(JSON.stringify({id:frame.id,result:frame.method==='thread/read'?{thread:{status:{type:'notLoaded'}}}:{}}));}));await new Promise<void>(resolve=>nativeServer.listen(join(process.cwd(),'.test-data/e2e/codex.sock'),resolve));});
 test.afterEach(async()=>{for(const client of nativeWss.clients)client.terminate();await new Promise<void>(resolve=>nativeWss.close(()=>resolve()));await new Promise<void>(resolve=>nativeServer.close(()=>resolve()));});
 
-test('chat hides tool logs, sends to the same live session and switches to its original terminal',async({page},testInfo)=>{
+test('chat hides tool logs, sends to the same live session without a terminal',async({page},testInfo)=>{
   const status=await(await page.request.get('/api/auth/status')).json();
   const auth=await page.request.post(status.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}});expect(auth.ok()).toBeTruthy();
   const root=join(process.cwd(),'.test-data','e2e');const projectPath=join(root,'conversation-project');mkdirSync(projectPath,{recursive:true});
   const projectResponse=await page.request.post('/api/projects',{data:{name:'Conversation Preview',path:projectPath}});expect(projectResponse.ok()).toBeTruthy();const {project}=await projectResponse.json();
-  const created=await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:projectPath,mode:'terminal'}});expect(created.ok()).toBeTruthy();const {session}=await created.json();
+  const created=await seedConversation(page, project.id);expect(created.ok()).toBeTruthy();const {session}=await created.json();
   const id='019ff001-7777-7777-8777-7777777777e1';const logDir=join(root,'home','.codex','sessions');mkdirSync(logDir,{recursive:true});const log=join(logDir,`rollout-chat-${id}.jsonl`);
   const started=Date.now()-56000;
   let clock=started;
@@ -89,15 +90,8 @@ test('chat hides tool logs, sends to the same live session and switches to its o
   appendFileSync(log,entry('event_msg',{type:'user_message',message:"printf 'chat-input-ok\\n'"})+entry('event_msg',{type:'task_complete',last_agent_message:'本轮答复已更新。'}));
   await expect(chat.getByText('本轮答复已更新。',{exact:true})).toBeVisible();
   await page.screenshot({path:testInfo.outputPath('conversation-view.png')});
-  await page.getByRole('button',{name:'原始终端',exact:true}).click();await expect(page.locator('.xterm').filter({visible:true})).toBeVisible();
-  const next=(await(await page.request.get('/api/sessions')).json()).sessions.find((item:{id:string})=>item.id===session.id);expect(next.pid).toBe(pid);
-  await page.screenshot({path:testInfo.outputPath('original-terminal-view.png')});
-  const nativeInput=page.locator('.xterm-helper-textarea').filter({visible:true});
-  await nativeInput.focus();await nativeInput.pressSequentially('unfinished draft');
-  await page.getByRole('button',{name:'对话',exact:true}).click();
-  await expect(page.getByRole('alert')).toContainText('还有未发送的内容');
-  await nativeInput.focus();await nativeInput.press('Control+u');
-  await page.getByRole('button',{name:'对话',exact:true}).click();await expect(chat.getByText('本轮答复已更新。',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'原始终端'})).toHaveCount(0);
+  await expect(chat.getByText('本轮答复已更新。',{exact:true})).toBeVisible();
   await page.setViewportSize({width:390,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
   await page.screenshot({path:testInfo.outputPath('conversation-mobile.png')});
   await page.request.delete(`/api/sessions/${session.id}`);

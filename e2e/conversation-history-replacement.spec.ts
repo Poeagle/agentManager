@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import {expect,test} from '@playwright/test';
 import {mkdirSync,renameSync,writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
@@ -9,7 +10,7 @@ test('replacing durable history during a live turn preserves older bubbles befor
  expect((await page.request.post(status.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
  const root=join(process.cwd(),'.test-data/e2e'),path=join(root,'history-replacement-project');mkdirSync(path,{recursive:true});
  const {project}=await(await page.request.post('/api/projects',{data:{name:'History replacement',path}})).json();
- const {session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:path,mode:'terminal'}})).json();
+ const {session}=await(await seedConversation(page, project.id)).json();
  const native='019ff001-bbbb-7bbb-8bbb-bbbbbbbbbbbb',directory=join(root,'home/.codex/sessions');mkdirSync(directory,{recursive:true});
  const file=join(directory,`rollout-replacement-${native}.jsonl`);
  const record=(role:string,id:string,text:string)=>JSON.stringify({type:'response_item',timestamp:'2026-11-09T12:00:00Z',payload:{type:'message',id,role,phase:role==='assistant'?'final_answer':undefined,content:[{type:role==='user'?'input_text':'output_text',text}]}})+'\n';

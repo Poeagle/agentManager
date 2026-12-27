@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import {expect,test} from '@playwright/test';
 import {appendFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {createServer} from 'node:http';
@@ -31,7 +32,7 @@ test('renders an unphased Codex completion as the conclusion across reload',asyn
       record=(type:string,payload:unknown)=>JSON.stringify({timestamp:new Date().toISOString(),type,payload})+'\n';
     writeFileSync(log,'');
     const {project}=await(await page.request.post('/api/projects',{data:{name:'无阶段最终回答回归',path}})).json(),
-      {session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:path,mode:'terminal'}})).json();
+      {session}=await(await seedConversation(page, project.id)).json();
     sessionId=session.id;
     const db=new Database(join(root,'agentmanager.db'));
     try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,session.id);}

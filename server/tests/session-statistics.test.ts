@@ -1026,17 +1026,16 @@ it.each([codex,claude])('commits $session.agent_id scans off-thread and publishe
   } finally {off();}
 },20000);
 
-it('scans terminal identity and legacy conversation heads without synchronous reads on the server',async()=>{
+it('scans legacy conversation heads without synchronous reads on the server',async()=>{
   vi.stubEnv('HOME',fixture.dir);
   const folder=join(fixture.dir,'.claude','projects','-sample');
   await mkdir(folder,{recursive:true});
   await writeFile(join(folder,'12121212.jsonl'),JSON.stringify({type:'user',message:{content:'fixture'}})+'\n');
   const service=await import('../src/services/session-statistics.js');
   const fs=await import('node:fs');
-  const {scanTerminal,scanClaudeHistory}=await import('../src/services/session-scanner.js');
+  const {scanClaudeHistory}=await import('../src/services/session-scanner.js');
   service.startSessionStatistics();
   const sync=vi.spyOn(fs.default,'readdirSync');
-  expect(await scanTerminal({rootPid:2147483647})).toBeNull();
   expect(await scanClaudeHistory('/sample')).toMatchObject([{uuid:'12121212',title:'fixture'}]);
   expect(sync.mock.calls.some(([path])=>path===folder)).toBe(false);
 },20000);

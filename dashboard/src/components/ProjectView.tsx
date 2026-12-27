@@ -31,7 +31,6 @@ import { useSessionSchedules } from '../lib/use-session-schedules';
 import { sessionActivityMs } from '../lib/session-activity-model';
 import { sessionTabTree } from '../lib/session-tab-tree';
 import { useStreamStore } from '../lib/websocket';
-import { promoteWarmTerminal, TERMINAL_COLD_DELAY_MS } from '../lib/warm-terminal-pool';
 import {
   isLiveSessionStatus, reconcileHydratedTerminalInstances, uniqueTabName, nextDefaultTabName, automaticSessionTabName, applySessionTabTasks,
   type TerminalInstance,
@@ -45,8 +44,6 @@ interface ProjectViewProps {
   projectPath: string;
   projectName: string;
   active?: boolean;
-  /** When true, disconnect terminal WebSockets while a global monitor is visible. */
-  terminalsSuspended?: boolean;
   /** Workspace navigation request, cleared when handled */
   focusSessionId?: string | null;
   onFocusSessionHandled?: () => void;
@@ -75,8 +72,6 @@ interface ProjectViewProps {
   onActivateProject?: (projectId: string) => void;
 }
 
-const Terminal = lazy(() => import('./Terminal').then(module => ({ default: module.Terminal })));
-const HistoryViewer = lazy(() => import('./HistoryViewer').then(module => ({ default: module.HistoryViewer })));
 const FileExplorer = lazy(() => import('./FileExplorer').then(module => ({ default: module.FileExplorer })));
 const GitPanel = lazy(() => import('./GitPanel').then(module => ({ default: module.GitPanel })));
 
@@ -194,10 +189,9 @@ function persistState(userId: string, projectId: string, state: PersistedState) 
 // handlers), so the shallow compare holds.
 export const ProjectView = memo(ProjectViewImpl);
 
-function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true, terminalsSuspended = false, focusSessionId, onFocusSessionHandled, configuredHarnessUrl = '', configuredHarnessModel, focusHarness, onFocusHarnessHandled, conversationTarget, notificationUnread, toolbarHost, sessionSwitcherHost, fileTreeReveal, workspaceMode, fileToolbarHost, workspaceUpload, onOpenWorkspaceFiles, onDragAgents, onMoveAgents, onActiveSessionChange, onSessionTabsChanged, sessionNavigationHost, sessionNavigationExpanded, navigationFilter = '', matchProject, navigationOnly, onActivateProject }: ProjectViewProps) {
+function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true, focusSessionId, onFocusSessionHandled, configuredHarnessUrl = '', configuredHarnessModel, focusHarness, onFocusHarnessHandled, conversationTarget, notificationUnread, toolbarHost, sessionSwitcherHost, fileTreeReveal, workspaceMode, fileToolbarHost, workspaceUpload, onOpenWorkspaceFiles, onDragAgents, onMoveAgents, onActiveSessionChange, onSessionTabsChanged, sessionNavigationHost, sessionNavigationExpanded, navigationFilter = '', matchProject, navigationOnly, onActivateProject }: ProjectViewProps) {
   const queryClient = useQueryClient();
   const sessionResume = useSessionResume(projectId);
-  const [terminalConnectionVersions, setTerminalConnectionVersions] = useState<Record<string, number>>({});
 
   const { data: projectsData } = useQuery({
     queryKey: ['projects'],
@@ -344,7 +338,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       return changed ? seen : previous;
     });
   }, [terminalInstances]);
-  // Reordering the tab strip must not reorder the mounted xterm DOM nodes.
+  // Reordering the tab strip must not reorder the mounted conversations.
   // Moving a live WebGL canvas through the DOM can invalidate its painted
   // surface, leaving only the terminal background visible.
   const [terminalMountOrder, setTerminalMountOrder] = useState(() =>
@@ -378,11 +372,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   activeProjectSessionIdsRef.current = new Set(projectSessions.map((session) => session.id));
 
   // ── Inline tab rename ──────────────────────────────────────────────
-  // ProjectView refocuses the active terminal (xterm) on session updates / tab
-  // clicks via the `agentmanager:focus-terminal` event, which steals focus from a
-  // rename <input> and would dismiss it on blur. So we never commit on blur —
-  // blur just grabs focus back. Commit = Enter or a real outside mousedown;
-  // cancel = Escape.
+  // Commit on Enter or outside click so a focus change cannot discard a rename.
   const [editingTabId, setEditingTabId] = useState<string | null>(null);
   const [editingTabValue, setEditingTabValue] = useState('');
   const [selectedAgents,setSelectedAgents] = useState<string[]>([]);
@@ -444,97 +434,9 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     return () => document.removeEventListener('mousedown', onDocPointerDown, true);
   }, [editingTabId, commitTabRename]);
 
-  // Lazy-mount: only create xterm instances for terminals the user has actually viewed.
-  // Prevents 8+ xterm instances from initializing simultaneously on page refresh.
+  // Mount only conversations already visited in this workspace.
   const mountedTerminals = useRef(new Set<string>());
 
-  // Keep the three most recently used terminals hot. Older terminals retain
-  // their painted xterm buffer for a grace period, then disconnect and resume
-  // incrementally from a display cursor the next time they are selected.
-  const initialWarmTerminalId = active ? activeTerminalId : null;
-  const [warmTerminalIds, setWarmTerminalIds] = useState<Set<string>>(
-    () => new Set(initialWarmTerminalId ? [initialWarmTerminalId] : []),
-  );
-  const warmTerminalIdsRef = useRef(warmTerminalIds);
-  const recentWarmTerminalIdsRef = useRef<string[]>(initialWarmTerminalId ? [initialWarmTerminalId] : []);
-  const coolingTimersRef = useRef(new Map<string, number>());
-  const foregroundTerminalIdRef = useRef<string | null>(initialWarmTerminalId);
-
-  const updateWarmTerminalIds = useCallback((update: (current: Set<string>) => Set<string>) => {
-    setWarmTerminalIds((current) => {
-      const next = update(current);
-      warmTerminalIdsRef.current = next;
-      return next;
-    });
-  }, []);
-
-  const scheduleTerminalCooling = useCallback((terminalId: string, forceWhenBackground = false) => {
-    const existing = coolingTimersRef.current.get(terminalId);
-    if (existing !== undefined) window.clearTimeout(existing);
-    const timer = window.setTimeout(() => {
-      coolingTimersRef.current.delete(terminalId);
-      if (foregroundTerminalIdRef.current === terminalId) return;
-      if (!forceWhenBackground && recentWarmTerminalIdsRef.current.includes(terminalId)) return;
-      updateWarmTerminalIds((current) => {
-        if (!current.has(terminalId)) return current;
-        const next = new Set(current);
-        next.delete(terminalId);
-        return next;
-      });
-    }, TERMINAL_COLD_DELAY_MS);
-    coolingTimersRef.current.set(terminalId, timer);
-  }, [updateWarmTerminalIds]);
-
-  const keepTerminalWarm = useCallback((terminalId: string) => {
-    const cooling = coolingTimersRef.current.get(terminalId);
-    if (cooling !== undefined) {
-      window.clearTimeout(cooling);
-      coolingTimersRef.current.delete(terminalId);
-    }
-    const promoted = promoteWarmTerminal(recentWarmTerminalIdsRef.current, terminalId);
-    recentWarmTerminalIdsRef.current = promoted.recent;
-    updateWarmTerminalIds((current) => {
-      if (current.has(terminalId)) return current;
-      const next = new Set(current);
-      next.add(terminalId);
-      return next;
-    });
-    for (const coolingId of promoted.cooling) scheduleTerminalCooling(coolingId);
-  }, [scheduleTerminalCooling, updateWarmTerminalIds]);
-
-  useEffect(() => {
-    const foregroundId = active
-      && activeMode === 'terminal'
-      ? activeTerminalId
-      : null;
-    foregroundTerminalIdRef.current = foregroundId;
-    if (foregroundId) {
-      keepTerminalWarm(foregroundId);
-      return;
-    }
-    for (const terminalId of warmTerminalIdsRef.current) {
-      scheduleTerminalCooling(terminalId, true);
-    }
-  }, [active, activeMode, activeTerminalId, keepTerminalWarm, scheduleTerminalCooling]);
-
-  useEffect(() => {
-    const existingIds = new Set(terminalInstances.map((terminal) => terminal.id));
-    recentWarmTerminalIdsRef.current = recentWarmTerminalIdsRef.current.filter((id) => existingIds.has(id));
-    for (const [id, timer] of coolingTimersRef.current) {
-      if (existingIds.has(id)) continue;
-      window.clearTimeout(timer);
-      coolingTimersRef.current.delete(id);
-    }
-    updateWarmTerminalIds((current) => {
-      const next = new Set([...current].filter((id) => existingIds.has(id)));
-      return next.size === current.size ? current : next;
-    });
-  }, [terminalInstances, updateWarmTerminalIds]);
-
-  useEffect(() => () => {
-    for (const timer of coolingTimersRef.current.values()) window.clearTimeout(timer);
-    coolingTimersRef.current.clear();
-  }, []);
 
   const closingTabs = useRef(new Set<string>());
   const [closeError, setCloseError] = useState('');
@@ -647,30 +549,20 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       onFocusSessionHandled?.();
       return;
     }
-    if (focusSessionId === '__workspace_terminal') {
+    if (focusSessionId === '__workspace_conversation') {
       setActiveMode(harnessOpen ? lastSessionMode : 'terminal');
-      if (activeTerminalId && lastSessionMode === 'terminal') focusTerminalById(activeTerminalId);
       onFocusSessionHandled?.();
       return;
     }
 
-    // Voice command / quick-launch: create new terminal or session (optionally with cli type)
-    const createMatch = focusSessionId.match(/^__voice_create_(terminal|session)(?:_([a-z][a-z0-9_-]{0,63}))?$/);
+    // Voice command / quick-launch: create a managed session (optionally with cli type)
+    const createMatch = focusSessionId.match(/^__voice_create_(session)(?:_([a-z][a-z0-9_-]{0,63}))?$/);
     if (createMatch) {
       if (!projectPath) return;
-      const type = createMatch[1] as 'terminal' | 'session';
+      const type = createMatch[1];
       const cliType = (createMatch[2] as string | undefined) || 'claude';
       console.log(`[QuickLaunch] Creating new ${type} (${cliType})`);
-      if (type === 'terminal') {
-        api.sessions.create({ project_path: projectPath, mode: 'terminal', project_id: projectId })
-          .then((data) => {
-            if (data.session?.id) {
-              handleSessionCreated(data.session);
-              queryClient.invalidateQueries({ queryKey: ['sessions'] });
-            }
-          })
-          .catch((err) => console.error(`[QuickLaunch] Failed to create terminal:`, err));
-      } else {
+      {
         api.sessions.create({
           project_path: projectPath,
           mode: 'session',
@@ -710,7 +602,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
 
       setActiveMode('terminal');
       onFocusSessionHandled?.();
-      focusTerminalById(focusSessionId);
     }
   }, [focusSessionId, onFocusSessionHandled, projectId, projectPath, queryClient, allSessionLookup, terminalInstances, projHydrated, setActiveMode, harnessOpen, lastSessionMode, activeTerminalId]);
 
@@ -882,12 +773,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     locallyOpenedSessionIds.current.delete(id);
     mountedTerminals.current.delete(id);
     sessionResume.forget(id);
-    setTerminalConnectionVersions((current) => {
-      if (!(id in current)) return current;
-      const next = { ...current };
-      delete next[id];
-      return next;
-    });
     delete terminalLabelsRef.current[id];
     setClosedIdsVersion((v) => v + 1);
     setTerminalInstances(current => current.filter(tab => tab.id !== id));
@@ -913,68 +798,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       void queryClient.invalidateQueries({queryKey:['sessions']});
       void queryClient.invalidateQueries({queryKey:['project-sessions',projectId]});
     }
-  }
-
-  async function reconnectTerminal(oldId: string) {
-    try {
-      const { session: oldSession } = await api.sessions.get(oldId).catch(() => ({ session: null }));
-      // A restored CLI may already be running while its browser connection
-      // failed. Reattach the same session instead of launching another CLI.
-      if (oldSession && ['running', 'pending', 'launching'].includes(oldSession.status)) {
-        setTerminalConnectionVersions((current) => ({ ...current, [oldId]: (current[oldId] ?? 0) + 1 }));
-        return;
-      }
-      if (oldSession?.status === 'detached') {
-        await api.sessions.reconnect(oldId);
-        setTerminalInstances((prev) =>
-          prev.map((t) => (t.id === oldId ? { ...t, id: oldId + '_reconnecting' } : t))
-        );
-        setTimeout(() => {
-          setTerminalInstances((prev) =>
-            prev.map((t) => (t.id === oldId + '_reconnecting' ? { ...t, id: oldId } : t))
-          );
-          setActiveTerminalId(oldId);
-        }, 50);
-        return;
-      }
-
-      // Ended session (completed/failed/cancelled): resume it in place — reuses
-      // the same id and reloads the native Claude/Codex conversation. Once it's running again,
-      // the tab re-renders from the ended (HistoryViewer) view to a live Terminal.
-      if (oldSession && ['completed', 'failed', 'cancelled'].includes(oldSession.status)) {
-        const resumable=agentSupports(oldSession,'resume')&&!!agentNativeId(oldSession);
-        if (resumable) {
-          await sessionResume.resume(oldId);
-          setActiveTerminalId(oldId);
-          return;
-        }
-        // Not resumable (plain terminal or an old uncaptured CLI session) —
-        // fall through to a fresh session.
-      }
-
-      const result = await api.sessions.create({
-        project_path: projectPath,
-        project_id: projectId,
-      });
-      const newId = result.session.id;
-      setTerminalInstances((prev) =>
-        prev.map((t) => (t.id === oldId ? { ...t, id: newId } : t))
-      );
-      setActiveTerminalId(newId);
-    } catch (err) {
-      console.error('Failed to reconnect terminal:', err);
-    }
-  }
-
-  // Focus a terminal's xterm textarea after switching views
-  function focusTerminalById(sessionId: string) {
-    // Terminals stay mounted, sized and connected, so switching only needs to wait
-    // for the visibility flip to commit before focusing — one frame, not a fixed 100ms.
-    requestAnimationFrame(() => {
-      window.dispatchEvent(new CustomEvent('agentmanager:focus-terminal', {
-        detail: { sessionId },
-      }));
-    });
   }
 
   // Cross-tab refresh coordination
@@ -1008,7 +831,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   const showFileWorkspace = activeMode === 'explorer';
   const mountExplorer = useToolOpened(showFileWorkspace || !!openInExplorerRequest || !!explorerUpload);
   const mountGit = useToolOpened(activeMode === 'git');
-  const [sessionControlsHost,setSessionControlsHost]=useState<HTMLDivElement|null>(null);
   const nestedSessionNavigation = sessionNavigationExpanded !== undefined;
   const [sessionSearch, setSessionSearch] = useState('');
   const sessionTabList = useRef<HTMLElement>(null);
@@ -1182,7 +1004,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     if (!projHydrated) selectedBeforeHydration.current = id;
     setActiveTerminalId(id);
     setActiveMode('terminal');
-    focusTerminalById(id);
   }
 
 
@@ -1203,7 +1024,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   const projectToolbar = (
     <div className="workspace-project-toolbar">
       {sessionSwitcherHost === undefined && sessionSwitcher}
-      {activeMode === 'terminal' && <div ref={setSessionControlsHost} className="session-pane-controls-slot" />}
     </div>
   );
 
@@ -1275,7 +1095,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
           // Status signal light — a leaf component subscribes to just this
           // session's live state, so a state tick doesn't re-render the view.
           const resumeState = sessionResume.states[inst.id];
-          const resuming = resumeState?.action === 'resume' && (resumeState.phase === 'starting' || resumeState.phase === 'connecting');
+          const resuming = resumeState?.action === 'resume' && (resumeState.phase === 'starting');
           const tabKind = session ? sessionTabKind(session) : 'session';
           const isTerminal = tabKind === 'terminal';
           const iconClass = 'workspace-tab-icon w-3 h-3 shrink-0';
@@ -1498,55 +1318,9 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
 
                   const endedSession = allSessionLookup.get(term.id);
                   const resumeState = sessionResume.states[term.id];
-                  const resuming = resumeState?.phase === 'starting' || resumeState?.phase === 'connecting';
+                  const resuming = resumeState?.phase === 'starting';
                   const isEnded = !!endedSession && isSessionEnded(endedSession.status);
                   const canResume=isEnded&&endedSession?.my_access_level!=='read'&&agentSupports(endedSession!,'resume')&&!!agentNativeId(endedSession!);
-
-                  const renderTerminal = (rawVisible: boolean, chatSuspended: boolean, markReady: () => void) => (
-                    <Suspense fallback={<p role="status" className="p-3 text-sm">正在加载终端…</p>}>
-                      {(isEnded || resumeState?.phase === 'starting') ? (
-                        <div className="relative h-full w-full">
-                          <HistoryViewer
-                            sessionId={term.id}
-                            ended
-                            stopReason={endedSession?.stop_reason}
-                            onResume={canResume || resuming ? () => { void sessionResume.resume(term.id); } : undefined}
-                            resuming={resuming}
-                            resumeFailed={resumeState?.phase === 'error'}
-                            closeActionLabel={endedSession?.my_access_level === 'write' ? '从我的视图移除' : '关闭并永久删除'}
-                            onClose={endedSession?.my_access_level==='read'?undefined:() => closeTerminal(term.id, term.customLabel || term.label, false)}
-                          />
-                        </div>
-                      ) : (
-                        <Terminal
-                          key={terminalConnectionVersions[term.id] ?? 0}
-                          sessionId={term.id}
-                          visible={rawVisible}
-                          suspended={terminalsSuspended || !warmTerminalIds.has(term.id) || chatSuspended}
-                          passiveResize={endedSession?.my_access_level==='read'}
-                          hideCursor={sessionLookup.has(term.id) && sessionLookup.get(term.id)?.task !== 'Terminal'}
-                          cliType={sessionLookup.get(term.id)?.cli_type as string | undefined}
-                          agent={sessionLookup.get(term.id)?.agent}
-                          onExit={() => {
-                            sessionResume.terminalExited(term.id);
-                            // The terminal socket reports its exit immediately, while the
-                            // cached session query otherwise still renders the dead xterm.
-                            // Refresh both sources so an ended native conversation switches
-                            // to HistoryViewer and exposes its in-place Resume action.
-                            void queryClient.invalidateQueries({ queryKey: ['sessions'] });
-                            void queryClient.invalidateQueries({ queryKey: ['project-sessions', projectId] });
-                          }}
-                          onReady={(id) => { sessionResume.terminalReady(id); markReady(); }}
-                          onConnectionError={(id, message) => {
-                            sessionResume.terminalFailed(id, message);
-                            void queryClient.invalidateQueries({ queryKey: ['sessions'] });
-                            void queryClient.invalidateQueries({ queryKey: ['project-sessions', projectId] });
-                          }}
-                          onReconnect={resuming ? undefined : () => reconnectTerminal(term.id)}
-                        />
-                      )}
-                    </Suspense>
-                  );
 
                   return (
                     <div
@@ -1562,7 +1336,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                         <SharedHistoryPane session={endedSession}/> : endedSession ? <SessionWorkspacePane
                         session={endedSession} userId={currentUserId} active={termVisible}
                         focusTarget={conversationTarget?.sessionId===term.id?conversationTarget.focus:null}
-                        controlsHost={sessionControlsHost}
+
                         shareAction={termVisible && endedSession.can_manage_access && (endedSession.mode !== 'terminal' || agentNativeId(endedSession)) ? (
                           <ReadingToolButton className="conversation-share-action"
                             aria-label="共享链接" aria-haspopup="dialog"
@@ -1571,10 +1345,10 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                           </ReadingToolButton>
                         ) : undefined}
                         projectPath={projectPath} onOpenFile={handleOpenInExplorer}
-                        renderTerminal={renderTerminal} resuming={resuming} resumeFailed={resumeState?.phase==='error'}
+                        resuming={resuming} resumeFailed={resumeState?.phase==='error'}
                         onResume={canResume || resuming ? () => { void sessionResume.resume(term.id); } : undefined}
                         onRecoverOnOpen={sessionResume.recoverOnOpen}
-                        onNewConversation={endedSession.my_access_level!=='read'&&agentSupports(endedSession,'newConversation')&&agentNativeId(endedSession)?async(preference,expectedNativeId,environmentId,brief,preparationMs)=>{const nativeId=await sessionResume.newConversation(term.id,preference,expectedNativeId,environmentId,brief,preparationMs);setTerminalConnectionVersions(current=>({...current,[term.id]:(current[term.id]??0)+1}));return nativeId;}:undefined}
+                        onNewConversation={endedSession.my_access_level!=='read'&&agentSupports(endedSession,'newConversation')&&agentNativeId(endedSession)?async(preference,expectedNativeId,environmentId,brief,preparationMs)=>{const nativeId=await sessionResume.newConversation(term.id,preference,expectedNativeId,environmentId,brief,preparationMs);return nativeId;}:undefined}
                         onClose={isEnded&&endedSession.my_access_level!=='read' ? () => closeTerminal(term.id, term.customLabel || term.label) : undefined}
                       /> : <RestoreSessionRecord sessionId={term.id} projectId={projectId} onRestore={restoreRecord}/>}
                       {resumeState && (!resumeState.scheduled||endedSession?.mode==='terminal') &&

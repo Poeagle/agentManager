@@ -46,7 +46,7 @@ beforeEach(async()=>{
  app=Fastify();app.addHook('onRequest',authHook);
  app.get<{Params:{id:string}}>('/api/sessions/:id',req=>({session:getDb().prepare('SELECT * FROM sessions WHERE id=?').get(req.params.id)}));
  app.get<{Params:{id:string}}>('/api/sessions/:id/agent-messages',req=>({messages:[{role:'user',phase:'user',timestamp:'2026-11-17T00:00:00Z',text:'request',task_reference:currentRef[req.params.id]},...finalText?[{role:'assistant',phase:'final',text:finalText,timestamp:'2026-11-17T00:00:01Z',task_reference:currentRef[req.params.id]}]:[]]}));
- app.get('/api/sessions/:id/display',()=>{beforeDisplay?.();return {cursor:0,processState:'idle',promptType};});
+ app.get('/api/sessions/:id/state',()=>{beforeDisplay?.();return {cursor:0,processState:'idle',promptType};});
  app.get('/api/sessions/:id/completed-turn',()=>({turns:[]}));
  app.post<{Params:{id:string};Body:any}>('/api/sessions/:id/input',(req,reply)=>{
   inputs.push({id:req.params.id,body:req.body});

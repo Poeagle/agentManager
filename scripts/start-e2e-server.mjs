@@ -39,9 +39,6 @@ async function startFixtureServer(testRoot, scratch) {
   esac
   `, {mode:0o700});
   for (const projectPath of projectPaths) mkdirSync(projectPath, { recursive: true });
-  // Prevent zsh's first-run wizard from consuming the first terminal keystroke
-  // in browser tests that exercise draft input.
-  writeFileSync(join(fakeHome, '.zshrc'), '');
   Object.assign(process.env, {
     // The isolated home has no browser install. Keep the test bundle away from deployed assets.
     PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH || join(process.platform === 'darwin'
@@ -62,13 +59,9 @@ async function startFixtureServer(testRoot, scratch) {
     AGENTMANAGER_DB_PATH: join(testRoot, 'agentmanager.db'),
     AGENTMANAGER_CODEX_STREAM_SOCKET: join(testRoot, 'codex.sock'),
     AGENTMANAGER_MANAGE_CODEX_ENGINES: 'false',
-    AGENTMANAGER_USE_TMUX: 'false',
-    AGENTMANAGER_USE_DTACH: 'false',
     AGENTMANAGER_SKIP_UPDATE_CHECK: '1',
   });
 
-  const { bindCodexTerminalBridgesToCurrentProcess } = await import('../server/src/services/agents/codex/terminal-bridge.ts');
-  bindCodexTerminalBridgesToCurrentProcess();
   await import('../server/src/index.ts');
   process.off('SIGINT', interruptSetup);
   process.off('SIGTERM', interruptSetup);

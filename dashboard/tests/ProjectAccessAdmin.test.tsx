@@ -23,21 +23,21 @@ beforeEach(() => {
   vi.mocked(api.projects.removeAccess).mockResolvedValue({ ok: true });
 });
 
-describe('project authorization with Session clients and Terminal', () => {
-  it('offers only two tool columns, multi-selects clients, and saves Terminal independently', async () => {
+describe('project authorization with Session clients and program access', () => {
+  it('offers only two tool columns, multi-selects clients, and saves program access independently', async () => {
     const user = userEvent.setup(); render(<ProjectAccessAdmin />);
     const table = await screen.findByRole('table', { name: '项目授权' });
-    expect(within(table).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['用户', 'Session', 'Terminal', '操作']);
+    expect(within(table).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['用户', 'Session', '执行程序', '操作']);
     await user.click(screen.getByRole('button', { name: '配置 member 的 Session 客户端' }));
     await user.click(screen.getByRole('checkbox', { name: 'Claude' }));
     await user.click(screen.getByRole('checkbox', { name: 'Codex' }));
-    await user.click(screen.getByRole('checkbox', { name: '允许 member 使用 Terminal' }));
+    await user.click(screen.getByRole('checkbox', { name: '允许 member 执行程序' }));
     await user.click(screen.getByRole('button', { name: '保存' }));
     await waitFor(() => expect(api.projects.setAccess).toHaveBeenCalledWith('project-1', 'member-1', { can_session: true, can_terminal: true, session_clients: ['claude', 'codex'] }));
     expect(await screen.findByRole('button', { name: '配置 member 的 Session 客户端' })).toHaveTextContent('Claude、Codex');
   });
 
-  it('removes Session access when the last selected client is cleared without revoking Terminal', async () => {
+  it('removes Session access when the last selected client is cleared without revoking program access', async () => {
     grants = [{ user_id: 'member-1', username: 'member', display_name: 'Member', role: 'member', can_session: true, can_terminal: true, session_clients: ['codex'] }];
     const user = userEvent.setup(); render(<ProjectAccessAdmin />);
     await user.click(await screen.findByRole('button', { name: '配置 member 的 Session 客户端' }));

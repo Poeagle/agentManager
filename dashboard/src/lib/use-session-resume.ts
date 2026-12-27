@@ -6,7 +6,7 @@ import {agentNativeId} from './agents';
 
 export interface SessionResumeState {
   action?:'resume'|'reload'|'new';
-  phase: 'starting' | 'connecting' | 'ready' | 'error';
+  phase: 'starting' | 'ready' | 'error';
   startedAt: number;
   error?: string;
   warning?:string;
@@ -21,7 +21,6 @@ export function useSessionResume(projectId: string) {
   const pending = useRef(new Set<string>());
   const automaticRecovery = useRef(new Map<string,Promise<Session|undefined>>());
   const replacing=useRef(new Set<string>());
-  const failedConnections = useRef(new Set<string>());
   const successTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
   useEffect(() => {
@@ -34,7 +33,6 @@ export function useSessionResume(projectId: string) {
     if (pending.current.has(sessionId)) return;
     pending.current.add(sessionId);
     if(action!=='resume')replacing.current.add(sessionId);
-    failedConnections.current.delete(sessionId);
     const timer = successTimers.current.get(sessionId);
     if (timer) clearTimeout(timer);
     successTimers.current.delete(sessionId);
@@ -65,12 +63,11 @@ export function useSessionResume(projectId: string) {
           sessions: [session, ...(current?.sessions ?? []).filter((row) => row.id !== sessionId)],
         }));
       }
-      const managed=session.agent?.sessionHost==='managed';
-      if(managed)pending.current.delete(sessionId);
+      pending.current.delete(sessionId);
       const warning='warning' in result&&typeof result.warning==='string'?result.warning:undefined;
       const deletionQueued='previous_conversation_deletion' in result&&result.previous_conversation_deletion==='pending';
-      setStates((current) => ({ ...current, [sessionId]: { phase: managed?'ready':'connecting', startedAt,action,warning,deletionQueued } }));
-      if(managed&&!warning)successTimers.current.set(sessionId,setTimeout(()=>{
+      setStates((current) => ({ ...current, [sessionId]: { phase: 'ready', startedAt,action,warning,deletionQueued } }));
+      if(!warning)successTimers.current.set(sessionId,setTimeout(()=>{
         setStates((current)=>{const next={...current};delete next[sessionId];return next;});
         successTimers.current.delete(sessionId);
       },3000));
@@ -93,47 +90,9 @@ export function useSessionResume(projectId: string) {
     }
   }, [projectId, queryClient]);
 
-  const terminalReady = useCallback((sessionId: string) => {
-    const wasPending = pending.current.delete(sessionId);
-    const wasConnectionFailure = failedConnections.current.delete(sessionId);
-    if (!wasPending && !wasConnectionFailure) return;
-    setStates((current) => ({ ...current, [sessionId]: { ...current[sessionId], phase: 'ready' } }));
-    successTimers.current.set(sessionId, setTimeout(() => {
-      setStates((current) => {
-        if(current[sessionId]?.warning)return current;
-        const next = { ...current };
-        delete next[sessionId];
-        return next;
-      });
-      successTimers.current.delete(sessionId);
-    }, 3000));
-  }, []);
-
-  const terminalFailed = useCallback((sessionId: string, error: string) => {
-    if(replacing.current.has(sessionId))return;
-    if (!pending.current.delete(sessionId)) return;
-    failedConnections.current.add(sessionId);
-    setStates((current) => ({
-      ...current,
-      [sessionId]: { ...current[sessionId], phase: 'error', error },
-    }));
-  }, []);
-
-  const terminalExited = useCallback((sessionId: string) => {
-    if(replacing.current.has(sessionId))return;
-    const wasPending = pending.current.delete(sessionId);
-    const wasConnectionFailure = failedConnections.current.delete(sessionId);
-    if (!wasPending && !wasConnectionFailure) return;
-    setStates((current) => ({
-      ...current,
-      [sessionId]: { ...current[sessionId], phase: 'error', error: 'The session exited before the terminal connected. Try Resume again.' },
-    }));
-  }, []);
-
   const forget = useCallback((sessionId: string) => {
     replacing.current.delete(sessionId);
     pending.current.delete(sessionId);
-    failedConnections.current.delete(sessionId);
     const timer = successTimers.current.get(sessionId);
     if (timer !== undefined) clearTimeout(timer);
     successTimers.current.delete(sessionId);
@@ -158,5 +117,5 @@ export function useSessionResume(projectId: string) {
   const newConversation=useCallback(async(id:string,preference?:import('./api').AgentModelPreference,expectedNativeId?:string,environmentId?:string,brief?:boolean,preparationMs?:number)=>{
     const session=await run(id,'new',preference,expectedNativeId,environmentId,brief,preparationMs);return session?agentNativeId(session)??undefined:undefined;
   },[run]);
-  return { states, resume,recoverOnOpen,reload,newConversation, terminalReady, terminalExited, terminalFailed, forget };
+  return { states, resume,recoverOnOpen,reload,newConversation, forget };
 }

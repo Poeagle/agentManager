@@ -43,7 +43,7 @@ import {FolderBrowser} from './FolderBrowser';
 
 interface ProjectDashboardProps {
   ownerId?: string;
-  onOpenProject: (projectId: string, projectName: string, quickLaunch?: 'session' | 'terminal', cliType?: string) => void;
+  onOpenProject: (projectId: string, projectName: string, quickLaunch?: 'session', cliType?: string) => void;
   onOpenHarness?: (projectId: string, projectName: string) => void;
   onOpenSession?: (projectId: string, sessionId: string) => void;
   projectOrder: string[];
@@ -1192,14 +1192,10 @@ export function ProjectDashboard({ ownerId, onOpenProject, onOpenSession, onOpen
   const { data: sessionsData } = useWorkspaceSessionList();
 
   const activeSessionsByProject = useMemo(() => {
-    const map: Record<string, { session: number; terminal: number; total: number }> = {};
+    const map: Record<string, number> = {};
     for (const s of sessionsData?.sessions || []) {
       if (s.project_id && ['running', 'detached', 'pending', 'launching', 'released'].includes(s.status)) {
-        if (!map[s.project_id]) map[s.project_id] = { session: 0, terminal: 0, total: 0 };
-        const entry = map[s.project_id];
-        entry.total++;
-        if (s.task === 'Terminal') entry.terminal++;
-        else entry.session++;
+        map[s.project_id] = (map[s.project_id] ?? 0) + 1;
       }
     }
     return map;
@@ -1217,7 +1213,7 @@ export function ProjectDashboard({ ownerId, onOpenProject, onOpenSession, onOpen
     { key: 'path', title: '路径', value: (project) => project.path },
     { key: 'git', title: 'Git', value: (project) => projectOpenModes(project).length === 0 ? '未授权'
       : gitById.get(project.id) === null ? '无 Git 仓库' : gitById.get(project.id) ? `${gitById.get(project.id)?.branch ?? ''} ${gitById.get(project.id)?.remoteUrl ?? 'local only'}` : null },
-    { key: 'sessions', title: '活动会话', value: (project) => activeSessionsByProject[project.id]?.total ?? 0 },
+    { key: 'sessions', title: '活动会话', value: (project) => activeSessionsByProject[project.id] ?? 0 },
   ]);
   const canReorderProjects = !searchQuery.trim() && !projectTable.active;
   const [expandedProjects, setExpandedProjects] = useState<Set<string>>(() => new Set());
@@ -1338,7 +1334,7 @@ export function ProjectDashboard({ ownerId, onOpenProject, onOpenSession, onOpen
                     <td><div className="truncate" title={project.owner ? `${project.owner.display_name || project.owner.username} @${project.owner.username}` : undefined}>{project.owner ? <><span>{project.owner.display_name || project.owner.username}</span>{project.owner.display_name && project.owner.display_name !== project.owner.username && <span className="ml-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>@{project.owner.username}</span>}</> : '未分配'}</div></td>
                     <td><div className="truncate" title={project.path}>{project.path}</div></td>
                     <td>{projectOpenModes(project).length ? <GitInfoBadge projectPath={project.path} /> : '未授权'}</td>
-                    <td>{activeSessionsByProject[project.id]?.total ?? 0}</td>
+                    <td>{activeSessionsByProject[project.id] ?? 0}</td>
                     <td><TableActions>
                       <TableActionButton  aria-label={`打开项目 ${project.name}`} disabled={projectOpenModes(project, harnessUrl).length === 0} onClick={() => { setOpenProject(project); }}>打开</TableActionButton>
                       <RowActionsMenu label={`${project.name} 的更多操作`} actions={[

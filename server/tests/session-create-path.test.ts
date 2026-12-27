@@ -11,7 +11,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { authHook, createSession as createAuthSession, createUser } from '../src/auth.js';
 import { getDb } from '../src/db/index.js';
 import { sessionRoutes } from '../src/routes/sessions.js';
-import { consumePendingSpawn } from '../src/services/session-manager.js';
 import * as sessionManager from '../src/services/session-manager.js';
 import { createTestDatabase } from './helpers/database.js';
 import { createClaudeProvider, nativeClaudeProviderState, updateNativeClaudeProvider } from '../src/services/agents/claude/providers.js';
@@ -62,7 +61,6 @@ describe('session creation project identity', () => {
       expect(response.statusCode).toBe(200);
       const {session} = response.json();
       expect(session).toMatchObject({status:'running',pid:null,native_session_id:nativeId,agent:{sessionHost:'managed'}});
-      expect(sessionManager.getPendingSpawn(session.id)).toBeUndefined();
       expect(sessionManager.isSessionActive(session.id)).toBe(true);
       expect(create).toHaveBeenCalledOnce();
     } finally { vi.unstubAllEnvs(); }
@@ -134,7 +132,7 @@ describe('session creation project identity', () => {
       payload: {
         project_id: 'project-1',
         project_path: join(projectPath, 'not-the-registered-root'),
-        mode: 'terminal',
+        mode: 'session',
         task: 'Terminal',
       },
     });
@@ -144,7 +142,7 @@ describe('session creation project identity', () => {
     expect((getDb().prepare('SELECT COUNT(*) AS count FROM sessions').get() as { count: number }).count).toBe(0);
   });
 
-  it('stores and queues the registered project path', async () => {
+  it('rejects the retired shell before inserting a record', async () => {
     const response = await app.inject({
       method: 'POST',
       url: '/api/sessions',
@@ -157,15 +155,8 @@ describe('session creation project identity', () => {
       },
     });
 
-    expect(response.statusCode).toBe(200);
-    const sessionId = response.json().session.id as string;
-    expect(getDb().prepare('SELECT project_id FROM sessions WHERE id = ?').get(sessionId)).toMatchObject({
-      project_id: 'project-1',
-    });
-    expect(consumePendingSpawn(sessionId)).toMatchObject({
-      projectId: 'project-1',
-      projectPath,
-    });
+    expect(response.statusCode).toBe(400);
+    expect(getDb().prepare('SELECT count(*) FROM sessions').pluck().get()).toBe(0);
   });
 
   it.each([
@@ -212,10 +203,7 @@ describe('session creation project identity', () => {
     `);
     insert.run('own-session', 'Own work', adminId);
     insert.run('other-session', 'Other admin work', otherAdmin.id);
-    getDb().prepare(`
-      INSERT INTO pty_output (session_id, seq, data, created_at)
-      VALUES ('own-session', 1, 'latest output', '2026-08-05 06:30:00')
-    `).run();
+    getDb().prepare("UPDATE sessions SET updated_at='2026-08-05 06:30:00' WHERE id='own-session'").run();
 
     const response = await app.inject({
       method: 'GET',
@@ -276,7 +264,6 @@ describe('session creation project identity', () => {
     } });
     expect(created.statusCode).toBe(200);
     expect(created.json().session).toHaveProperty('agent_account_label', 'Review account');
-    expect(sessionManager.getPendingSpawn(created.json().session.id)).toBeUndefined();
     const insert = getDb().prepare(`
       INSERT INTO sessions (id, project_id, task, status, mode, cli_type, agent_environment_id, created_by_user_id)
       VALUES (?, 'project-1', 'Review', 'completed', ?, ?, ?, ?)

@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import {test,expect} from '@playwright/test';
 import {mkdirSync} from 'node:fs';
 import {join} from 'node:path';
@@ -117,7 +118,7 @@ test('projects and engines can be compared and edited in rows on desktop and pho
   const first = table.getByRole('row').filter({hasText:'Console'});
   const second = table.getByRole('row').filter({hasText:'Dashboard'});
   await expect(first).toContainText('无权限');
-  for (const name of ['项目权限','新建 Claude','新建 Codex','新建 Terminal']) {
+  for (const name of ['项目权限','新建 Claude','新建 Codex','执行程序']) {
     await expect(table.getByRole('columnheader',{name,exact:true})).toBeVisible();
   }
   await expect(first.getByRole('combobox')).toHaveCount(0);
@@ -140,7 +141,7 @@ test('projects and engines can be compared and edited in rows on desktop and pho
   await first.getByRole('combobox').selectOption('write');
   await expect(first.getByText('待保存')).toBeVisible();
   await first.getByLabel('Codex').check();
-  await first.getByLabel('Terminal').check();
+  await first.getByLabel('执行程序').check();
   await second.getByRole('combobox').selectOption('read');
   await users.getByRole('button',{name:'e2e-admin',exact:true}).click();
   await expect(panel.getByRole('region',{name:'project-member 权限'})).toHaveCount(0);
@@ -154,7 +155,7 @@ test('projects and engines can be compared and edited in rows on desktop and pho
     await expect(first.getByLabel('Codex')).toBeChecked();
     // Earlier specs can add projects above Console in the shared test database.
     await first.scrollIntoViewIfNeeded();
-    await expect(first.getByLabel('Terminal')).toBeInViewport();
+    await expect(first.getByLabel('执行程序')).toBeInViewport();
     if (width === 1440) {
       expect((await first.boundingBox())!.height).toBeLessThanOrEqual(36);
       const search = await panel.getByLabel('搜索项目',{exact:true}).boundingBox();
@@ -278,7 +279,7 @@ test('a project reader sees only a shared agent and cannot create or delete it',
   expect(userResponse.ok()).toBe(true);
   const member=(await userResponse.json()).user;
   const create=async()=>{
-    const response=await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:path,mode:'terminal'}});
+    const response=await seedConversation(page, project.id);
     expect(response.ok()).toBe(true);
     return (await response.json()).session.id as string;
   };
@@ -335,7 +336,7 @@ test('a project reader sees only a shared agent and cannot create or delete it',
     const detail=await reader.request.get(`/api/sessions/${shared}`);
     expect((await detail.json()).session.my_access_level).toBe('read');
     expect((await reader.request.get(`/api/sessions/${privateTab}`)).status()).toBe(404);
-    expect((await reader.request.post('/api/sessions',{data:{project_id:project.id,project_path:path,mode:'terminal'}})).status()).toBe(403);
+    expect((await reader.request.post('/api/sessions',{data:{project_id:project.id,project_path:path,mode:'session'}})).status()).toBe(403);
     expect((await reader.request.delete(`/api/sessions/${shared}/record`)).status()).toBe(403);
     await grant('write','只读');
     await page.getByRole('button',{name:'退出编辑'}).click();

@@ -204,8 +204,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   useEffect(()=>{
     function shortcut(event:KeyboardEvent){
       if(event.defaultPrevented||event.isComposing||event.altKey||event.shiftKey||!(event.ctrlKey||event.metaKey)||
-        event.key.toLowerCase()!=='k'||document.querySelector('[aria-modal=true]')||
-        (event.target instanceof Element&&event.target.closest('.xterm')))return;
+        event.key.toLowerCase()!=='k'||document.querySelector('[aria-modal=true]'))return;
       event.preventDefault();
       searchWorkspace('');
     }
@@ -326,13 +325,13 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   );
   const projectTabs=useMemo(()=>phoneProjectIds?sharedTabs.filter(tab=>phoneProjectIds.has(tab.projectId)):sharedTabs,[phoneProjectIds,sharedTabs]);
   // Tab order is user-controlled, but mounted project views may contain live
-  // WebGL terminal canvases. Keep their DOM order stable so reordering a tab
-  // never detaches and reinserts the underlying terminal page.
+  // conversation panes. Keep their DOM order stable so reordering a tab
+  // never detaches and reinserts the underlying conversation page.
   const [projectMountOrder, setProjectMountOrder] = useState(() =>
     projectTabsState.map((tab) => tab.projectId),
   );
   useEffect(() => {
-    // Project tabs can hydrate or close outside the drag handlers; preserve mounted terminal DOM order.
+    // Project tabs can hydrate or close outside the drag handlers; preserve mounted conversation DOM order.
     setProjectMountOrder((current) => {
       const next = orderItemsByKeys(projectTabs, current, (tab) => tab.projectId)
         .map((tab) => tab.projectId);
@@ -663,14 +662,14 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const handleOpenProject = useCallback((
     projectId: string,
     projectName: string,
-    quickLaunch?: 'session' | 'terminal',
+    quickLaunch?: 'session',
     cliType?: string,
   ) => {
     setPlatformSection(null);
     if (quickLaunch) {
       const access = projects.find((project) => project.id === projectId)?.tool_access;
-      const modeAllowed = !access || (quickLaunch === 'terminal' ? access.can_terminal : access.can_session);
-      const cliAllowed = quickLaunch === 'terminal' || !access || access.session_clients.includes(cliType ?? 'claude');
+      const modeAllowed = !access || access.can_session;
+      const cliAllowed = !access || access.session_clients.includes(cliType ?? 'claude');
       if (!modeAllowed || !cliAllowed) return;
     }
     if (!projectTabs.some(tab => tab.projectId === projectId)) refreshWorkspaceState();
@@ -700,10 +699,10 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     setFocusHarnessProjectId(projectId);
   }, [handleOpenProject]);
 
-  const openNotification=useCallback((notification:Notification,raw=false)=>{
+  const openNotification=useCallback((notification:Notification)=>{
     if(!notification.project_id || (phoneProjectIds && !phoneProjectIds.has(notification.project_id)))return;
     handleOpenProject(notification.project_id,notification.project_name);
-    setConversationTarget({sessionId:notification.session_id,focus:{...notificationFocus(notification),view:raw?'terminal':'chat'}});
+    setConversationTarget({sessionId:notification.session_id,focus:{...notificationFocus(notification),view:'chat'}});
     setFocusSessionId(notification.session_id);
   },[handleOpenProject,phoneProjectIds]);
 
@@ -933,9 +932,9 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
           <div className="workspace-header-project-tools">
             <div className="workspace-project-toolbar">
               <div role="toolbar" aria-label="项目工具栏" className="workspace-project-tools">
-                {lastProject && <button type="button" title="Terminal" aria-label="Terminal" aria-pressed={!!activeProjectId}
+                {lastProject && <button type="button" title="对话" aria-label="对话" aria-pressed={!!activeProjectId}
                   className="workspace-project-tool workspace-global-tool rounded"
-                  onClick={() => { activateProject(activeProjectId ?? lastProject.projectId); setFocusSessionId('__workspace_terminal'); }}>
+                  onClick={() => { activateProject(activeProjectId ?? lastProject.projectId); setFocusSessionId('__workspace_conversation'); }}>
                   <Monitor size={16} aria-hidden="true" />
                 </button>}
                 {availableTools.map(({ id, title, icon: Icon }) => <button key={id} type="button" title={title} aria-label={title}
@@ -1258,7 +1257,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
         </aside>
         <NavigationResizeHandle layout={workspaceLayout} storageKey={`agentmanager-navigation-width:${authUser.id}`} />
 
-      {/* Keep visited workspaces mounted to preserve terminal state. */}
+      {/* Keep visited workspaces mounted to preserve conversation state. */}
       <main inert={mobileProjectsOpen} className="workspace-tool-main flex-1 min-w-0 min-h-0 overflow-hidden relative isolate">
         {activeTab === 'home' && (serverHydrated || workspaceState.isError) && (
           <p className="h-full grid place-items-center p-4 text-center text-xs" style={{ color: 'var(--text-secondary)' }}>
@@ -1360,7 +1359,6 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                     onActivateProject={activateFromNavigation}
                     conversationTarget={conversationTarget}
                     notificationUnread={notifications.data?.unread_by_session}
-                    terminalsSuspended={showPlatformCenter}
                     focusSessionId={isActive ? focusSessionId : null}
                     onFocusSessionHandled={handleFocusSessionHandled}
                     configuredHarnessUrl={harnessUrl}

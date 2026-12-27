@@ -1,3 +1,4 @@
+import * as host from '../src/services/agents/host.js';
 import {getDb} from '../src/db/index.js';
 import {readSessionExecutionState} from '../src/services/session-execution-state.js';
 import type {Session} from '../src/services/session-manager.js';
@@ -17,7 +18,7 @@ const record=(type:string,second:number,extra={})=>JSON.stringify({type:'event_m
 beforeEach(()=>{
  cleanup=createTestDatabase().cleanup;
  dir=mkdtempSync(join(tmpdir(),'runtime-watch-'));mkdirSync(join(dir,'sessions'));vi.stubEnv('CODEX_HOME',dir);file=join(dir,'sessions',`rollout-${native}.jsonl`);
- vi.spyOn(manager,'getLiveWorkAgent').mockResolvedValue('codex');events=[];unsubscribe=subscribe(event=>{if(event.type==='session.runtime')events.push(JSON.parse(event.data!));});
+ vi.spyOn(host,'isManagedAgentActive').mockReturnValue(true);events=[];unsubscribe=subscribe(event=>{if(event.type==='session.runtime')events.push(JSON.parse(event.data!));});
 });
 afterEach(()=>{stopSessionRuntimeWatches();unsubscribe();vi.restoreAllMocks();vi.unstubAllEnvs();rmSync(dir,{recursive:true,force:true});cleanup();});
 it('shares the native observer, coalesces write bursts and emits state and question changes without polling',async()=>{
@@ -45,7 +46,7 @@ it('cancels an obsolete asynchronous attachment when a agent changes its native 
 it('pushes live lifecycle changes before any rollout append, coalescing unchanged signals',async()=>{
  writeFileSync(file,record('task_complete',1));await watchSessionRuntime({id:'s',project_id:'p',codex_session_id:native});
  await vi.waitFor(()=>expect(events.at(-1)?.runtime.state).toBe('idle'));
- vi.mocked(manager.getLiveWorkAgent).mockResolvedValue(null);
+ vi.mocked(host.isManagedAgentActive).mockReturnValue(false);
  setLiveCodexRuntime(native,'observer','running');
  await vi.waitFor(()=>expect(events.at(-1)?.runtime).toMatchObject({source:'codex_stream',state:'running'}),{timeout:1000,interval:10});
  const count=events.length;for(let i=0;i<100;i++)setLiveCodexRuntime(native,'observer','running');
@@ -94,7 +95,7 @@ it('checks unchanged idle rollouts by metadata only, invalidating on append, rep
  expect(locate).not.toHaveBeenCalled();
  appendFileSync(file,record('task_started',2));
  expect((await read()).state).toBe('running');
- vi.mocked(manager.getLiveWorkAgent).mockResolvedValue(null);
+ vi.mocked(host.isManagedAgentActive).mockReturnValue(false);
  expect((await read()).state).toBe('unknown');
  writeFileSync(file+'.new',record('task_complete',3));
  renameSync(file+'.new',file);
@@ -110,7 +111,7 @@ it('checks unchanged idle rollouts by metadata only, invalidating on append, rep
 
 it('keeps a detached managed execution unknown without reopening an unchanged active record',async()=>{
  const session={id:'s',status:'running',mode:'session',agent_session_host:'managed',project_id:'p',agent_id:'codex',codex_session_id:native} as Session;
- vi.mocked(manager.getLiveWorkAgent).mockResolvedValue(null);
+ vi.mocked(host.isManagedAgentActive).mockReturnValue(false);
  const locate=vi.spyOn(promptContext,'findCodexRollout');
  writeFileSync(file,record('task_started',1));
  const read=()=>readSessionExecutionState(session,{runningOnly:true});
@@ -150,6 +151,6 @@ it('uses a live idle signal for the running filter, while full status still dist
  writeFileSync(file,record('task_started',1));
  locate.mockRestore();
  expect((await readSessionExecutionState(session,{runningOnly:true})).state).toBe('running');
- vi.mocked(manager.getLiveWorkAgent).mockResolvedValue(null);
+ vi.mocked(host.isManagedAgentActive).mockReturnValue(false);
  expect((await readSessionExecutionState(session,{runningOnly:true})).state).toBe('unknown');
 });

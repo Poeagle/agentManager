@@ -47,7 +47,7 @@ beforeEach(async()=>{
   owner=createUser({username:'owner',password:'password1',role:'admin'}).id;cookie=`agentmanager_session=${createSession(owner)}`;
   getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES ('p','Project',?,?)").run(dir,owner);
   getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id,created_by_user_id) VALUES ('s','p','Task','running','terminal','codex',?,?)").run(native,owner);
-  vi.spyOn(manager,'isSessionActive').mockReturnValue(true);vi.spyOn(manager,'writeToSession').mockReturnValue(true);
+  vi.spyOn(manager,'isSessionActive').mockReturnValue(true);
   app=Fastify();await app.register(websocket);app.addHook('onRequest',authHook);await app.register(agentRoutes,{prefix:'/api'});await app.register(agentDocsRoutes,{prefix:'/api'});
 });
 afterEach(async()=>{await app.close();for(const ws of wss.clients)ws.terminate();await new Promise<void>(r=>wss.close(()=>r()));await new Promise<void>(r=>server.close(()=>r()));vi.restoreAllMocks();vi.unstubAllEnvs();cleanup();});
@@ -175,7 +175,7 @@ describe('native conversation controls',()=>{
  });
  it('applies settings immediately through the TUI settings-only RPC without submitting a user turn',async()=>{
   expect((await set({model:'model-b',effort:'medium'})).statusCode).toBe(200);expect(inputs).toHaveLength(0);expect(methods).toContain('thread/settings/update');expect((await get()).json()).toMatchObject({model:'model-b',effort:'medium',pending:null});expect(readModelPreference(owner,'s')).toBeNull();
-  expect((await send()).statusCode).toBe(202);expect(inputs[0]).not.toHaveProperty('model');expect(manager.writeToSession).not.toHaveBeenCalled();
+  expect((await send()).statusCode).toBe(202);expect(inputs[0]).not.toHaveProperty('model');
  });
  it('changes a running child in place through the agent credential, preserving omitted fields',async()=>{
   getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id,native_session_id) VALUES ('parent','p','Parent','running','session','codex',?,?)").run(owner,'parent-native');
@@ -272,7 +272,7 @@ describe('native conversation controls',()=>{
   active=true;expect((await set({model:'model-b',effort:'low'})).statusCode).toBe(200);expect(inputs).toHaveLength(0);expect(methods).not.toContain('turn/interrupt');expect((await get()).json()).toMatchObject({model:'model-b',effort:'low',pending:null});
  });
  it('does not claim a failed update applied or send it through the terminal, and clears legacy pending state only on success',async()=>{
-  saveModelPreference(owner,'s',{model:'model-b',effort:'low'});fail=true;expect((await set({model:'model-b',effort:'low'})).statusCode).toBe(503);expect(readModelPreference(owner,'s')).not.toBeNull();expect(manager.writeToSession).not.toHaveBeenCalled();expect(inputs).toHaveLength(0);fail=false;expect((await set({model:'model-b',effort:'low'})).statusCode).toBe(200);expect(readModelPreference(owner,'s')).toBeNull();
+  saveModelPreference(owner,'s',{model:'model-b',effort:'low'});fail=true;expect((await set({model:'model-b',effort:'low'})).statusCode).toBe(503);expect(readModelPreference(owner,'s')).not.toBeNull();expect(inputs).toHaveLength(0);fail=false;expect((await set({model:'model-b',effort:'low'})).statusCode).toBe(200);expect(readModelPreference(owner,'s')).toBeNull();
  });
  it('manual refresh updates the catalog without querying account quota',async()=>{
   await get();methods=[];const response=await app.inject({url:'/api/sessions/s/controls?refresh=true',headers:{cookie}});expect(response.statusCode).toBe(200);expect(methods).toContain('model/list');expect(methods).not.toContain('account/rateLimits/read');

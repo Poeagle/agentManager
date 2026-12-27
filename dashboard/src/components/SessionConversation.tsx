@@ -17,7 +17,7 @@ import {
   applyConversationPatches,
   type ConversationPatch,
 } from "../lib/conversation-stream";
-import { sessionAgent, agentNativeId, agentHasTerminal, agentSupports } from "../lib/agents";
+import { sessionAgent, agentNativeId, agentSupports } from "../lib/agents";
 import { isSessionEnded } from '../lib/session-signal-model';
 import { AgentIcon } from "./AgentIcon";
 import { ConversationBubble, ConversationProgressSection, recordedConversationRows, type ReplySteps, timeColor } from "./ConversationTranscript";
@@ -216,7 +216,6 @@ interface ConversationSwitch {
 export function SessionConversation({
   session,
   active,
-  onRaw,
   onResume,
   onNewConversation,
   onClose,
@@ -235,7 +234,6 @@ export function SessionConversation({
 }: {
   session: Session;
   active: boolean;
-  onRaw: () => void;
   onResume?: () => void;
   onNewConversation?: (
     preference?: import("../lib/api").AgentModelPreference,
@@ -402,7 +400,7 @@ export function SessionConversation({
   const attachmentPositions = useRef<(() => Map<string, number>) | null>(null);
   const [sending, setSending] = useState(false);
   // A confirmed compact-and-send keeps its original subscription through dispatch,
-  // even while another tab or the raw terminal is visible.
+  // even while another tab is visible.
   const receiveUpdates=active||sendGuard.background||sending;
   const [unread, setUnread] = useState(false);
   const [refresh, setRefresh] = useState(0);
@@ -1665,23 +1663,6 @@ export function SessionConversation({
         throw new Error("当前无法提交回答，请等待会话就绪或完成其他交互");
       return;
     }
-    let terminalDraft = false;
-    window.dispatchEvent(
-      new CustomEvent("agentmanager:check-terminal-draft", {
-        detail: {
-          sessionId: session.id,
-          respond: (value: boolean) => {
-            terminalDraft ||= value;
-          },
-        },
-      }),
-    );
-    if (terminalDraft) {
-      const message = "原始终端还有未发送内容，请先发送或清空后再从对话发送。";
-      if (fromQuestion) throw new Error(message);
-      setSendError(message);
-      return;
-    }
     const input = prefix + text;
     if (new TextEncoder().encode(input).byteLength > 64 * 1024) {
       if (fromQuestion) throw new Error("回答超过 64 KB，请缩短后发送");
@@ -1894,7 +1875,7 @@ export function SessionConversation({
           failure instanceof ApiError &&
             ["rejected", "unknown"].includes(failure.submission || "")
             ? failure.message
-            : `${failure instanceof Error ? failure.message : "发送失败"}。${sessionAgent(session).sessionHost === "managed" ? "请核对会话记录后再重试。" : "请查看原始终端确认后再重试。"}`,
+            : `${failure instanceof Error ? failure.message : "发送失败"}。请核对会话记录后再重试。`,
         );
       } finally {
         sendingRef.current = false;
@@ -2697,8 +2678,6 @@ export function SessionConversation({
         onNavigate={navigate}
         onQuote={canEditDraft&&!questionActive&&!sending?setDraftQuote:undefined}
         onQuoteJump={jumpToQuote}
-        onRaw={message.phase==='error'?onRaw:undefined}
-        allowRaw={!childAgent && agentHasTerminal(session)}
       />
     );
   const dropsByMessage = new Map<string, SessionCacheDrop[]>();
@@ -2939,9 +2918,6 @@ export function SessionConversation({
           {page?.available
             ? "还没有对话记录。"
             : "尚未读取到绑定的原生对话记录。"}
-          {!childAgent && agentHasTerminal(session) && (
-            <button onClick={onRaw}>查看原始终端</button>
-          )}
         </p>
         </>}
       </div>
@@ -3177,7 +3153,6 @@ export function SessionConversation({
                   enabled: canAttach,
                 }}
                 onAnswer={answerRequest}
-                onRaw={onRaw}
               />
             ))}
           </div>
@@ -3192,7 +3167,7 @@ export function SessionConversation({
             {interaction?.choices?.length ? (
               <p>{interaction.choices.join(" ｜ ")}</p>
             ) : null}
-            <button onClick={onRaw}>切到原始终端处理</button>
+            <p>暂未收到可处理的请求，请刷新对话后重试。</p>
           </div>
         )}
         {storageError&&<p role="alert" className="session-chat-error">{storageError}</p>}
@@ -3386,7 +3361,6 @@ export function SessionConversation({
                     enabled: canAttach,
                   }}
                   onReply={send}
-                  onRaw={onRaw}
                   onMinimize={deferQuestion}
                 />
               </Dialog>

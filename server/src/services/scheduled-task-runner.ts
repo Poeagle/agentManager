@@ -27,12 +27,10 @@ import {ensureChannelSession,recordChannelSubmission} from './platform-ai/channe
 import {channelConversationForSession} from './platform-ai/channel-tabs.js';
 import {withConversationInput} from './conversation-input-queue.js';
 import {isSessionTabHidden} from './session-tabs.js';
-import {withTerminalInput} from './agents/terminal-input.js';
 import {RetrySuperseded} from './conversation-retry.js';
 import {canTryAnotherHandoffAccount,quotaHandoffFailureMessage,switchExhaustedConversation} from './conversation-quota-handoff.js';
 import {nativeConversationId} from './session-identity.js';
 
-import {getTracker} from './session-state.js';
 import {evaluateTaskConditions,flattenTaskConditions,localDateKey,nextConditionDay,parseTaskConditions,type ConditionContext} from './scheduled-task-conditions.js';
 
 export type ScheduledTargetType = 'existing' | 'new';
@@ -112,9 +110,6 @@ class ScheduledTargetBusyError extends Error {}
 interface ScheduledDispatch { sessionId: string; queued?: boolean }
 
 async function needsScheduledFollowUp(session: sessionManager.Session): Promise<boolean> {
-  const tracker = getTracker(session.id);
-  if (tracker?.hasPendingExecute || tracker?.state.processState === 'busy' || tracker?.state.isPermission
-    || ['confirmation', 'choice'].includes(tracker?.state.promptType || '')) return true;
   const runtime = await readAgentRuntime(session).catch(() => null);
   if (runtime?.state === 'running' || runtime?.state === 'waiting_for_input') return true;
   return await agentForSession(session).input.hasQueuedFollowUp?.(sessionAgentContext(session)).catch(() => false) ?? false;
@@ -124,12 +119,6 @@ interface ConditionDecision { allowed: boolean; reason?: string; pausedUntil?: s
 
 async function scheduledTargetIdle(session: sessionManager.Session): Promise<boolean | null> {
   if (!sessionManager.isSessionActive(session.id)) return true;
-  const tracker = getTracker(session.id);
-  if (tracker?.hasPendingExecute) return false;
-  if (tracker && sessionAgentHost(session) === 'terminal') {
-    const { processState, promptType, isPermission } = tracker.state;
-    return processState === 'idle' || (processState === 'waiting_for_input' && promptType === 'text' && !isPermission);
-  }
 
   const runtime = await readAgentRuntime(session, true).catch(() => null);
   if (!runtime || runtime.state === 'unknown') return null;
@@ -302,10 +291,11 @@ function failSessionSpawn(sessionId: string): void {
 async function createScheduledSession(task: ScheduledTaskRow, projectPath: string, projectId: string): Promise<string> {
   await assertStartConditions(task);
   assertExecutionWindow(task);
-  const mode = task.new_mode ?? 'session';
+  if(task.new_mode==='terminal') throw new TargetUnavailableError('已停止支持终端任务');
+  const mode = 'session';
   const cliType = getAgent(task.new_cli_type||'claude').descriptor.id;
   if(mode==='session'&&!getAgent(cliType).launch.supportsInitialClientId)throw new Error('此 Agent 不支持关联新会话的定时输入');
-  if (!userCanUseToolForProject(task.user_id, task.project_id, mode, mode === 'terminal' ? 'claude' : cliType)) {
+  if (!userCanUseToolForProject(task.user_id, task.project_id, mode, cliType)) {
     throw new Error('用户已无权在该项目创建此类 agent');
   }
   let preference: import('./agents/types.js').ModelPreference | null = null;
@@ -323,9 +313,7 @@ async function createScheduledSession(task: ScheduledTaskRow, projectPath: strin
   const usage = getUserTabUsage(task.user_id);
   if (!usage.allowed) throw new Error(`已达到活动 agent 上限（${usage.limit}）`);
 
-  const label = mode === 'terminal'
-    ? 'Terminal'
-    : task.prompt;
+  const label = task.prompt;
   const session = sessionManager.createSession(
     projectPath,
     label,
@@ -342,16 +330,9 @@ async function createScheduledSession(task: ScheduledTaskRow, projectPath: strin
       if (task.new_environment_id) getDb().prepare('UPDATE sessions SET agent_environment_id = ? WHERE id = ?').run(task.new_environment_id, session.id);
       if (preference) saveModelPreference(task.user_id, session.id, preference);
     }
-    if (mode === 'terminal') {
-      await sessionManager.spawnTerminal(session.id, projectPath, 120, 40);
-      if (!sessionManager.writeToSession(session.id, task.prompt, true)) throw new Error('新终端已创建，但提示词发送失败');
-      if (!sessionManager.writeToSession(session.id, '\r')) throw new AgentSubmissionError('提示词已粘贴，但提交结果未知，请先核对终端再决定是否重发','unknown');
-
-    } else {
       const clientId=randomUUID();
       rememberInputSource(session.id,clientId,{kind:'scheduled',label:task.name},task.dispatchRunId);
       await sessionManager.spawnSession(session.id, projectPath, task.prompt, 120, 40, cliType,clientId);
-    }
     return session.id;
   } catch (error) {
     if (!(error instanceof AgentSubmissionError && error.submission==='unknown')) failSessionSpawn(session.id);
@@ -373,7 +354,7 @@ async function restoreExistingSession(task: ScheduledTaskRow, session: sessionMa
 
   let restored = false;
   if (session.status === 'released') {
-    restored = await sessionManager.reconnectSession(session.id);
+    throw new TargetUnavailableError('旧终端会话需先恢复为托管对话');
   } else if (['completed', 'failed', 'cancelled'].includes(session.status)) {
     const usage = getUserTabUsage(task.user_id);
     if (!usage.allowed) throw new Error(`已达到活动 agent 上限（${usage.limit}）`);
@@ -402,11 +383,12 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string, w
     || session.project_id !== task.project_id) {
     throw new TargetUnavailableError('目标 agent 不存在或不属于任务创建者');
   }
+  if(session.mode==='terminal' && !nativeConversationId(session))throw new TargetUnavailableError('目标记录没有关联的对话');
   if(task.program&&session.mode!=='session')throw new TargetUnavailableError('分析目标已变更');
   const mode = session.mode === 'terminal' ? 'terminal' : 'session';
   const cliType = agentForSession(session).descriptor.id;
   const allowed = () => task.project_id === null ? canScheduleChannelSession(sessionId, task.user_id)
-    : userCanUseToolForProject(task.user_id, task.project_id, mode, mode === 'terminal' ? 'claude' : cliType);
+    : userCanUseToolForProject(task.user_id, task.project_id, mode, cliType);
   const unavailable = () => sessionManager.isSessionRecordDeleting(sessionId) ||
     (task.project_id !== null && isSessionTabHidden(sessionId, task.user_id, task.project_id));
   if (unavailable()) throw new TargetUnavailableError('目标 agent 已关闭或正在删除');
@@ -506,7 +488,6 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string, w
     }
   };
   if(watch && (!nativeConversationId(current) || !agentForSession(current).input.supportsClientIdentity)) throw new TargetUnavailableError('编排需要可跟踪原生输入的 agent');
-  let fallback:{clientId:string;binding:Parameters<typeof rememberConversationInput>[1]}|undefined;
   if(mode==='session'||!!nativeConversationId(current)) {
     const adapter=agentForSession(current);
     const clientId=randomUUID();
@@ -574,32 +555,9 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string, w
         throw new TargetUnavailableError('目标 Agent 未接受提示词');
       }
     }
-    if(task.program || task.project_id === null || sessionAgentHost(current,adapter)==='managed'){
-      discardScheduledInput(session.id,clientId);
-      throw new TargetUnavailableError('此 Agent 不支持关联定时输入');
-    }
-    fallback={clientId,binding};
+    discardScheduledInput(session.id,clientId);
   }
-  await withTerminalInput(session.id,async()=>{
-    assertCurrentTarget(fallback?.clientId);
-    if(fallback){
-      if (await needsScheduledFollowUp(current)) {
-        discardScheduledInput(session.id,fallback.clientId);
-        throw new ScheduledTargetBusyError('目标会话的队列当前不可用，本次未发送');
-      }
-      getDb().prepare('DELETE FROM conversation_input_links WHERE session_id=? AND client_id=? AND message_id IS NULL').run(session.id,fallback.clientId);
-      const linked=await rememberConversationInput(session.id,fallback.binding,fallback.clientId,prompt).catch(()=>false);
-      if(!linked){discardScheduledInput(session.id,fallback.clientId);throw new TargetUnavailableError('无法关联定时消息的原生记录，提示词未发送');}
-      assertCurrentTarget(fallback.clientId);
-    }
-    if (!sessionManager.writeToSession(session.id, prompt, true)) {
-      if(fallback)discardScheduledInput(session.id,fallback.clientId);
-      throw new TargetUnavailableError('目标 agent 提示词发送失败');
-    }
-    await new Promise(resolve=>setTimeout(resolve,50));
-    if (!sessionManager.writeToSession(session.id, '\r')) throw new AgentSubmissionError('提示词已粘贴，但提交结果未知，请先核对终端再决定是否重发','unknown');
-  });
-  return {sessionId:session.id};
+  throw new TargetUnavailableError('目标 agent 不支持托管输入');
 }
 
 function discardScheduledInput(sessionId:string,clientId:string) {

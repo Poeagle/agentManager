@@ -7,10 +7,8 @@ import {join} from 'path';
 import {inCodexThread,engineForProvider,rememberCodexProvider,runInCodexEngine} from '../src/services/agents/codex/engine-context.js';
 import {withCodexConnection,publicCodexRpcMessage,createStreamingCodexThread} from '../src/services/agents/codex/stream.js';
 import {prepareCodexModelRecovery,readCodexModels,readConversationControls,validateModelPreference} from '../src/services/agents/codex/controls.js';
-import {ensureCodexTerminalBridge} from '../src/services/agents/codex/terminal-bridge.js';
 import {codexAdapter} from '../src/services/agents/codex/adapter.js';
 import {agentContext} from '../src/services/agents/index.js';
-vi.mock('../src/services/agents/codex/terminal-bridge.js',()=>({ensureCodexTerminalBridge:vi.fn(async(path:string)=>path)}));
 import {prepareFreshCodexConversation} from '../src/services/agents/codex/actions.js';
 let dir:string,servers:Server[],sockets:WebSocketServer[],calls:Array<{provider:string;connection:number;method:string;params:any}>,connections:number;
 const native='019ff001-1212-7212-8212-121212121212',fresh='019ff001-1313-7313-8313-131313131313';
@@ -74,7 +72,7 @@ it('recovers a cold thread route from native metadata and uses it for live strea
  const context=agentContext({cli_type:'codex',codex_session_id:cold},{projectPath:dir,sharedAccess:true});
  const stop=codexAdapter.stream.observe(context,()=>{});
  try {await vi.waitFor(()=>expect(calls.some(c=>c.provider==='provider-b'&&c.method==='thread/read')).toBe(true));expect(calls.filter(c=>c.method==='thread/read').every(c=>c.provider==='provider-b')).toBe(true);}finally{stop();}
- const plan=await codexAdapter.launch.prepare(context,'do not replay',true);expect(plan).toEqual({nativeId:cold,sessionHost:'managed'});expect(ensureCodexTerminalBridge).not.toHaveBeenCalled();expect(calls.filter(c=>c.method==='thread/read').every(c=>c.provider==='provider-b')).toBe(true);expect(calls.some(c=>c.method==='turn/start')).toBe(false);
+ const plan=await codexAdapter.launch.prepare(context,'do not replay',true);expect(plan).toEqual({nativeId:cold,sessionHost:'managed'});expect(calls.filter(c=>c.method==='thread/read').every(c=>c.provider==='provider-b')).toBe(true);expect(calls.some(c=>c.method==='turn/start')).toBe(false);
 });
 it('blocks an unavailable persisted model and resumes an unloaded session with an explicit correction before updating settings',async()=>{
  model='removed-model';loaded=false;

@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import {expect,test,type Locator} from '@playwright/test';
 import {appendFileSync,mkdirSync,writeFileSync,readFileSync,unlinkSync,utimesSync} from 'node:fs';
 import {createRequire} from 'node:module';
@@ -42,7 +43,7 @@ test('chat uploads pasted images and dropped files, retains drafts, and restores
   const created=await page.request.post('/api/projects',{data:{name:'Chat Attachments',path}});
   expect(created.ok()).toBe(true);
   const {project}=await created.json();
-  const {session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:path,mode:'terminal'}})).json();
+  const {session}=await(await seedConversation(page, project.id)).json();
   const id=`019ff001-7777-7777-8777-77777777777${testInfo.retry}`,directory=join(root,'home','.codex','sessions');mkdirSync(directory,{recursive:true});
   const log=join(directory,`rollout-attachments-${id}.jsonl`),entry=(type:string,payload:unknown)=>JSON.stringify({timestamp:new Date().toISOString(),type,payload})+'\n';
   writeFileSync(log,entry('event_msg',{type:'user_message',message:'附件测试'})+entry('event_msg',{type:'task_complete',last_agent_message:'可以发附件。'}));
@@ -121,8 +122,7 @@ test('chat uploads pasted images and dropped files, retains drafts, and restores
   await expect(copy).toBeInViewport();
   await expect.poll(()=>pendingPreview.boundingBox()).toEqual(frameSize);
   await page.keyboard.press('Escape');await expect(pendingPreview).toHaveCount(0);await expect(input).toContainText('图片 1');
-  await page.getByRole('button',{name:'原始终端',exact:true}).click();await expect(page.locator('.xterm').filter({visible:true})).toBeVisible();
-  await page.getByRole('button',{name:'对话',exact:true}).click();await expect(input).toContainText('图片 1');
+  await expect(input).toContainText('图片 1');
   await expect(chat.getByText('Event stream connected',{exact:true})).toBeVisible();
   await expect(send).toBeEnabled();
   let posted:any;
@@ -218,7 +218,7 @@ test('chat uploads pasted images and dropped files, retains drafts, and restores
 test('uploads dropped directories as ZIP attachments with nested paths intact',async({page})=>{
  const auth=await(await page.request.get('/api/auth/status')).json();expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
  const root=join(process.cwd(),'.test-data/e2e'),projectPath=join(root,'directory-upload-project'),source=join(root,'folder-source');mkdirSync(projectPath,{recursive:true});mkdirSync(join(source,'子目录'),{recursive:true});writeFileSync(join(source,'说明.txt'),'目录说明');writeFileSync(join(source,'子目录','data.csv'),'a,b\n1,2');
- const {project}=await(await page.request.post('/api/projects',{data:{name:'目录上传',path:projectPath}})).json();const {session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:projectPath,mode:'terminal'}})).json();
+ const {project}=await(await page.request.post('/api/projects',{data:{name:'目录上传',path:projectPath}})).json();const {session}=await(await seedConversation(page, project.id)).json();
  const native='019ff001-7777-7777-8777-777777777779',logs=join(root,'home/.codex/sessions');mkdirSync(logs,{recursive:true});writeFileSync(join(logs,`rollout-${native}.jsonl`),JSON.stringify({timestamp:new Date().toISOString(),type:'event_msg',payload:{type:'task_complete',last_agent_message:'可以上传目录。'}})+'\n');
  const require=createRequire(import.meta.url),Database=require('../server/node_modules/better-sqlite3'),{unzipSync,strFromU8}=require('../server/node_modules/fflate'),db=new Database(join(root,'agentmanager.db'));try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,session.id);}finally{db.close();}
  await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{terminalInstances:[{id:session.id,label:'目录上传'}],activeTerminalId:session.id,explorerInstances:[],hiddenSessionIds:[]}}});
@@ -251,9 +251,7 @@ test('captures dropped desktop file bytes through retries and recovers a stale b
   const projectPath = join(root, 'native-drop-project');
   mkdirSync(projectPath, {recursive: true});
   const {project} = await (await page.request.post('/api/projects', {data: {name: 'Native Drop', path: projectPath}})).json();
-  const {session} = await (await page.request.post('/api/sessions', {
-    data: {project_id: project.id, project_path: projectPath, mode: 'terminal'},
-  })).json();
+  const {session} = await (await seedConversation(page, project.id)).json();
   const nativeId = '019ff001-7777-7777-8777-777777777780';
   const logs = join(root, 'home/.codex/sessions');
   mkdirSync(logs, {recursive: true});

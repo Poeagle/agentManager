@@ -1,7 +1,8 @@
+import {seedConversation} from './session-fixture';
 import { expect, test } from '@playwright/test';
 import { join } from 'path';
 
-test('copying an enhanced prompt keeps the preview open and never writes to the terminal', async ({ page }) => {
+test('copying an enhanced prompt keeps the preview open and never writes to the conversation', async ({ page }) => {
   const auth = await (await page.request.get('/api/auth/status')).json();
   expect((await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
     data: { username: 'e2e-admin', display_name: 'E2E Admin', password: 'test-password' },
@@ -17,9 +18,7 @@ test('copying an enhanced prompt keeps the preview open and never writes to the 
   expect(projectResponse.ok()).toBeTruthy();
   const { project } = await projectResponse.json();
 
-  const sessionResponse = await page.request.post('/api/sessions', {
-    data: { project_path: projectPath, project_id: project.id, mode: 'terminal' },
-  });
+  const sessionResponse = await seedConversation(page, project.id);
   expect(sessionResponse.ok()).toBeTruthy();
   const { session } = await sessionResponse.json();
 
@@ -43,17 +42,8 @@ test('copying an enhanced prompt keeps the preview open and never writes to the 
     },
   })).ok()).toBeTruthy();
 
-  const terminalWrites: string[] = [];
-  page.on('websocket', (socket) => {
-    if (!socket.url().includes(`/api/terminal/${session.id}`)) return;
-    socket.on('framesent', ({ payload }) => {
-      const text = typeof payload === 'string' ? payload : payload.toString();
-      try {
-        const message = JSON.parse(text);
-        if (message.type === 'input' || message.type === 'replace-input') terminalWrites.push(text);
-      } catch { /* terminal protocol is JSON-only */ }
-    });
-  });
+  const writes:string[]=[];
+  page.on('request',request=>{if(request.url().endsWith('/input'))writes.push(request.url());});
 
   await page.route('**/api/prompt-enhancer/enhance', async (route) => {
     await route.fulfill({
@@ -67,41 +57,33 @@ test('copying an enhanced prompt keeps the preview open and never writes to the 
   });
 
   await page.goto('/');
-  const terminalInput = page.locator('.xterm-helper-textarea').last();
-  await expect(terminalInput).toBeVisible();
-  await terminalInput.click();
-  await page.keyboard.type('Original terminal draft');
-  const renderedTerminal = async () => {
-    const response = await page.request.get(`/api/sessions/${session.id}/rendered-output`);
-    expect(response.ok()).toBeTruthy();
-    return (await response.json()).rendered as string;
-  };
-  await expect.poll(renderedTerminal).toContain('Original terminal draft');
+  const draft=page.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
+  await draft.fill('Original draft');
 
   await page.getByRole('button', { name: '优化当前输入' }).click();
-  const preview = page.getByRole('dialog', { name: '提示词优化预览' });
+  const preview = page.getByRole('dialog', { name: '优化当前输入' });
   await expect(preview).toBeVisible();
-  const enhancedEditor = preview.getByLabel('编辑优化后的提示词');
+  const enhancedEditor = preview.getByLabel('优化结果');
   await expect(enhancedEditor).toHaveValue('Enhanced copy-only prompt');
-  await expect(preview.getByText('已参考最近 2 轮')).toBeVisible();
+  await expect(preview.getByText('已参考最近 2 轮对话')).toBeVisible();
 
-  terminalWrites.length = 0;
+  writes.length = 0;
   await enhancedEditor.focus();
   await page.keyboard.press('ControlOrMeta+A');
   await page.keyboard.press('ControlOrMeta+C');
   await expect(preview).toBeVisible();
   await page.waitForTimeout(100);
-  expect(terminalWrites).toEqual([]);
-  await expect.poll(renderedTerminal).toContain('Original terminal draft');
+  expect(writes).toEqual([]);
+  await expect(draft).toHaveText('Original draft');
 
-  terminalWrites.length = 0;
+  writes.length = 0;
   await preview.getByRole('button', { name: '复制优化结果' }).click();
   await expect(preview).toBeVisible();
-  await expect(preview.getByText('已复制；预览保持打开，终端原输入未修改')).toBeVisible();
+  await expect(preview.getByText('已复制')).toBeVisible();
   await page.waitForTimeout(300);
-  expect(terminalWrites).toEqual([]);
+  expect(writes).toEqual([]);
 
-  await preview.getByRole('button', { name: '保留原输入' }).click();
+  await preview.getByRole('button', { name: '取消' }).click();
   await expect(preview).toBeHidden();
-  await expect.poll(renderedTerminal).toContain('Original terminal draft');
+  await expect(draft).toHaveText('Original draft');
 });

@@ -258,7 +258,7 @@ it('shows no effective project tools for a disabled account with a saved grant',
   await user.click(button('项目与工具'));
   const table = await screen.findByRole('table',{name:'项目与工具权限'});
   expect(await within(table).findByText('无权限')).toBeVisible();
-  for (const tool of ['codex','Terminal']) expect(within(table).getByRole('checkbox',{name:tool})).not.toBeChecked();
+  for (const tool of ['codex','执行程序']) expect(within(table).getByRole('checkbox',{name:tool})).not.toBeChecked();
 });
 
 it('keeps edits across project pages and skips reverted rows', async () => {
@@ -304,10 +304,10 @@ it('edits projects in parallel rows and retries only the failed project', async 
   await user.selectOptions(await alpha.findByRole('combobox'), 'write');
   await user.click(alpha.getByRole('checkbox', {name:'codex'}));
   await user.selectOptions(beta.getByRole('combobox'), 'write');
-  await user.click(beta.getByRole('checkbox', {name:'Terminal'}));
+  await user.click(beta.getByRole('checkbox', {name:'执行程序'}));
   await user.selectOptions(beta.getByRole('combobox'), 'read');
-  expect(beta.getByRole('checkbox', {name:'Terminal'})).toBeDisabled();
-  expect(beta.getByRole('checkbox', {name:'Terminal'})).not.toBeChecked();
+  expect(beta.getByRole('checkbox', {name:'执行程序'})).toBeDisabled();
+  expect(beta.getByRole('checkbox', {name:'执行程序'})).not.toBeChecked();
   await user.click(button('保存项目权限'));
   expect(await alpha.findByRole('alert')).toHaveTextContent('授权失败');
   expect(alpha.getByRole('checkbox', {name:'codex'})).toBeChecked();

@@ -76,7 +76,7 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
     setEnvironmentReady(ready);
   },[]);
   const mutation = useMutation({
-    mutationFn: ({ mode, cli, name }: { name:string; mode: 'session' | 'terminal'; cli?: string }) => {
+    mutationFn: ({ mode, cli, name }: { name:string; mode: 'session'; cli?: string }) => {
       if (!projectOpenModes(project).some((option) => option.mode === mode && option.cli === cli)) throw new Error('该打开方式未获授权');
       const clientId=mode==='session'&&cli==='claude'?claudeInitialClientId.current:undefined;
       return api.sessions.create({ project_id: project.id, project_path: project.path, mode,

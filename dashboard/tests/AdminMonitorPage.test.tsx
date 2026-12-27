@@ -186,7 +186,7 @@ describe('administrator monitor page', () => {
     await user.click(screen.getByRole('button', {name: '展开项目 DolphinDB Manager'}));
     expect(screen.getByText('已取消')).toBeVisible();
     expect(screen.queryByText('本轮任务已完成')).not.toBeInTheDocument();
-    expect(screen.getByText('终端输出静默')).toBeVisible();
+    expect(screen.getAllByText('空闲')[0]).toBeVisible();
     expect(screen.getAllByText('（已采样 1/2）')).toHaveLength(2);
   });
 

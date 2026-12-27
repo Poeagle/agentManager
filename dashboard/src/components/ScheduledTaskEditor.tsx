@@ -574,7 +574,6 @@ export function ScheduledTaskEditor({
                   </div>
                 ) : (
                   <div className="schedule-agent mt-2 flex flex-wrap items-start gap-3">
-                    <label className="block w-44 space-y-1 text-xs"><span style={{ color: 'var(--text-secondary)' }}>agent 类型</span><select aria-label="新建 agent 类型" value={editor.newMode} onChange={(event) => setEditor({ ...editor, newMode: event.target.value as ScheduledNewMode })} className={fieldClass} style={fieldStyle}><option value="session">Session</option><option value="terminal">Terminal</option></select></label>
                     {editor.newMode!=='terminal'&&<label className="block w-56 space-y-1 text-xs"><span style={{ color: 'var(--text-secondary)' }}>Agent</span><select aria-label="Agent 类型" value={editor.newCliType} onChange={(event) => setEditor({...editor,newCliType:event.target.value})} className={fieldClass} style={fieldStyle}>{providers.map(agent=><option key={agent.id} value={agent.id}>{agent.label}</option>)}</select></label>}
                     {showCodexSettings && <>
                       <label className="block w-56 space-y-1 text-xs"><span style={{color:'var(--text-secondary)'}}>Engine</span><select aria-label="Engine" className={fieldClass} style={fieldStyle} value={editor.newEnvironmentId} onChange={e=>setEditor({...editor,newEnvironmentId:e.target.value,newModel:'',newProvider:'',newEffort:'',newTier:''})}><option value="">{environmentsQuery.isPending?'读取中…':'请选择 Engine'}</option>{environmentsQuery.data?.environments.map(e=><option key={e.id} value={e.id} disabled={!e.enabled}>{e.name}</option>)}</select></label>
@@ -583,7 +582,6 @@ export function ScheduledTaskEditor({
                       {!!selectedModel?.service_tiers?.length && <label className="block w-40 space-y-1 text-xs"><span style={{color:'var(--text-secondary)'}}>服务档位</span><select aria-label="服务档位" className={fieldClass} style={fieldStyle} value={editor.newTier} onChange={e=>setEditor({...editor,newTier:e.target.value})}><option value="">默认</option>{selectedModel.service_tiers.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>}
                       {(environmentsQuery.isError || modelsQuery.isError) && <span role="alert" className="text-xs" style={{color:'var(--error)'}}>读取 Engine 或模型失败，请重新选择或稍后重试。</span>}
                     </>}
-                    {editor.newMode === 'terminal' && <p className="rounded-lg px-3 py-2 text-[10px] leading-relaxed" style={{ background: 'color-mix(in srgb, #f59e0b 9%, transparent)', color: '#f59e0b' }}>Terminal 会把提示词作为终端输入提交；如果 agent 处于 Shell，这段文字会被当作命令执行。</p>}
                   </div>
                 )}
                 </>}

@@ -32,12 +32,11 @@ import {startDreamScheduler} from './services/knowledge-dreams.js';
 import {startScheduledTaskScheduler,stopScheduledTaskScheduler} from './services/scheduled-task-runner.js';
 import {initializePlatformSkills, watchBuiltinSkills} from './services/platform-skills.js';
 import {migrateLegacyPromptSettings} from './services/legacy-prompt-migration.js';
-import {memorySessionReaper} from './services/memory-session-reaper.js';
 import {serverResourceSampler} from './services/server-resources.js';
 import {backfillTabConversationMemory} from './services/tab-conversation-memory.js';
 import {migrateTabStorage,prepareSuperAgentWorkspaces} from './services/tab-storage.js';
 import {sweepAllPastes} from './services/paste-cleanup.js';
-import {killAllSessions,cleanupStaleRunningSessions,autoReconnectDetachedSessions,flushPendingPtyOutputWithRetry,startPendingSessionWatchdog,} from './services/session-manager.js';
+import {cleanupStaleRunningSessions,startPendingSessionWatchdog,} from './services/session-manager.js';
 import {agentDescriptors,getAgent} from './services/agents/index.js';
 import {detachManagedAgents} from './services/agents/host.js';
 import {config} from './config.js';
@@ -129,13 +128,6 @@ async function start() {
   if (Object.values(migrated).some(Boolean)) app.log.info(migrated, 'Agent storage migration');
   void sweepAllPastes();
   setInterval(sweepAllPastes, 12 * 60 * 60 * 1000).unref();
-  // Auto-reconnect detached sessions in background — don't block server startup.
-  // Sessions become available as their workers connect.
-  autoReconnectDetachedSessions().catch((err) => {
-    console.error('Auto-reconnect failed:', err);
-  });
-  // Watchdog: auto-fail sessions stuck in "pending" for >90s (e.g. browser closed
-  // before WebSocket connected, or spawn command hangs on registry check/npm install)
   startPendingSessionWatchdog();
   startScheduledTaskScheduler();
   stopDreams = startDreamScheduler();
@@ -150,7 +142,6 @@ async function start() {
   stopHistoryReads=startHistoryReads();
   startProviderBillingSync();
   serverResourceSampler.start();
-  memorySessionReaper.start();
 
   // Plugins
   await app.register(cors, {
@@ -267,19 +258,10 @@ async function shutdown(exitCode = 0): Promise<void> {
   const forceExit = setTimeout(() => process.exit(exitCode || 1), 5000);
   forceExit.unref();
 
-  // Start closing listeners first, then tear down the long-lived terminal
-  // workers that may otherwise keep WebSocket requests open.
   identityRecovery.abort();
   const closeServer = server?.close().catch((error) => recordFailure('server close', error));
-  try { await memorySessionReaper.stop(); } catch (error) { recordFailure('memory cleanup stop', error); }
   try { await serverResourceSampler.stop(); } catch (error) { recordFailure('resource sampler stop', error); }
-  try {
-    if (!(await flushPendingPtyOutputWithRetry())) {
-      recordFailure('PTY flush', new Error('queued terminal output could not be persisted after retries'));
-    }
-  } catch (error) { recordFailure('PTY flush', error); }
   try { await Promise.all([stopAccountUsage(),stopUsageReports(),stopEngineBalance(),stopModelPricing(),stopProviderBillingSync()]); } catch (error) { recordFailure('scheduler stop', error); }
-  try { killAllSessions(); } catch (error) { recordFailure('session detach', error); }
   try { detachManagedAgents();for(const descriptor of agentDescriptors())await getAgent(descriptor.id).quota.shutdown?.(); } catch (error) { recordFailure('quota reader stop', error); }
   phase = 'server connections and close hooks';
   if (closeServer) await closeServer;

@@ -24,19 +24,14 @@ describe('settings defaults', () => {
     });
   });
 
-  it('defaults to disabled cleanup and exposes persisted memory settings without exposing private keys', () => {
-    expect(effectiveSettings([])).toMatchObject({
-      memory_cleanup_enabled: 'false',
-      memory_cleanup_threshold_percent: '85',
-      memory_cleanup_idle_minutes: '10',
-    });
+  it('does not publish legacy cleanup settings or private keys',()=>{
     const settings = effectiveSettings([
       { key: 'memory_cleanup_enabled', value: 'true' },
       { key: 'memory_cleanup_threshold_percent', value: '90.5' },
       { key: 'memory_cleanup_idle_minutes', value: '15' },
       { key: 'llm_api_key', value: 'private' },
     ]);
-    expect(settings).toMatchObject({ memory_cleanup_enabled: 'true', memory_cleanup_threshold_percent: '90.5', memory_cleanup_idle_minutes: '15' });
+    expect(Object.keys(settings).some(key=>key.startsWith('memory_cleanup_'))).toBe(false);
     expect(settings).not.toHaveProperty('llm_api_key');
   });
 });
@@ -77,15 +72,6 @@ describe('memory cleanup settings API', () => {
     } finally {vi.unstubAllEnvs();}
   });
 
-  it('persists valid configuration and immediately exposes it to the server and settings page', async () => {
-    const settings = { memory_cleanup_enabled: 'true', memory_cleanup_threshold_percent: '90.5', memory_cleanup_idle_minutes: '15' };
-    const update = await app.inject({ method: 'PUT', url: '/api/settings', headers: adminHeaders, payload: { settings } });
-    expect(update.statusCode).toBe(200);
-    expect(update.json().settings).toMatchObject(settings);
-    expect(getSetting('memory_cleanup_threshold_percent')).toBe('90.5');
-    const read = await app.inject({ url: '/api/settings', headers: adminHeaders });
-    expect(read.json().settings).toMatchObject(settings);
-  });
 
   it('saves, normalizes and clears the Harness root URL without storing credentials', async () => {
     const write = (value: unknown, headers = adminHeaders) => app.inject({
@@ -130,26 +116,11 @@ describe('memory cleanup settings API', () => {
     }
   });
 
-  it('rejects invalid values before writing any part of the settings request', async () => {
-    const invalid = [
-      { memory_cleanup_enabled: 'yes' },
-      ...['', '0', '101', 'NaN', 'Infinity'].map((value) => ({ memory_cleanup_threshold_percent: value })),
-      ...['', '0', '-1', '1.5', '10081', 'NaN'].map((value) => ({ memory_cleanup_idle_minutes: value })),
-    ];
-    for (const settings of invalid) {
-      const response = await app.inject({ method: 'PUT', url: '/api/settings', headers: adminHeaders,
-        payload: { settings: { server_port: '43000', memory_cleanup_enabled: 'true', ...settings } } });
-      expect(response.statusCode).toBe(400);
-      expect(getDb().prepare('SELECT COUNT(*) AS count FROM settings').get()).toEqual({ count: 0 });
-    }
-  });
-
-  it('allows members to read cleanup settings but only admins to change them', async () => {
+  it('rejects member settings writes even with retired keys', async () => {
     const member = createUser({ username: 'member', password: 'password2' });
     const headers = { cookie: `agentmanager_session=${createSession(member.id)}` };
-    expect((await app.inject({ url: '/api/settings', headers })).json().settings.memory_cleanup_enabled).toBe('false');
+    expect((await app.inject({url:'/api/settings',headers})).json().settings).not.toHaveProperty('memory_cleanup_enabled');
     const response = await app.inject({ method: 'PUT', url: '/api/settings', headers, payload: { settings: { memory_cleanup_enabled: 'true' } } });
     expect(response.statusCode).toBe(403);
-    expect(getSetting('memory_cleanup_enabled')).toBe('false');
   });
 });

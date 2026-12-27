@@ -2,7 +2,6 @@ import type { FastifyInstance } from 'fastify';
 import { readFileSync } from 'node:fs';
 import { isAdmin } from './auth.js';
 import { config } from './config.js';
-import { getReconnectStatus } from './services/session-manager.js';
 
 export function registerStartupRoutes(app: FastifyInstance, shutdown: (code: number) => Promise<void>) {
   // Version check via GitHub releases — used by dashboard and desktop app
@@ -109,15 +108,11 @@ export function registerStartupRoutes(app: FastifyInstance, shutdown: (code: num
   } catch {}
 
   app.get('/api/health', { logLevel: 'silent' }, async () => {
-    const reconnect = getReconnectStatus();
     return {
       name: 'agentmanager',
       version: serverVersion,
       status: 'running',
       uptime: process.uptime(),
-      reconnecting: reconnect.reconnecting,
-      reconnectTotal: reconnect.total,
-      reconnectDone: reconnect.done,
     };
   });
 

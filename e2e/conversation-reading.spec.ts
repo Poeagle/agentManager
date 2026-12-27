@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import {touchScreen} from './phone-touch';
 import {expect,test} from '@playwright/test';
 import {xlsxFixture} from '../server/tests/helpers/office-fixtures';
@@ -14,7 +15,7 @@ test('conversation controls share the project toolbar and rich content remains n
   mkdirSync(join(projectPath,'etc','security'),{recursive:true});
   writeFileSync(join(projectPath,'etc','security','limits.conf'),'fixture\n'.repeat(100));
   const {project}=await(await page.request.post('/api/projects',{data:{name:'Reading controls',path:projectPath}})).json();
-  const {session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:projectPath,mode:'terminal'}})).json();
+  const {session}=await(await seedConversation(page, project.id)).json();
   const native='019ff001-9999-7999-8999-999999999999';const dir=join(root,'home/.codex/sessions');mkdirSync(dir,{recursive:true});const log=join(dir,`rollout-reading-${native}.jsonl`);
   let ordinal=0;const entry=(type:string,payload:unknown)=>JSON.stringify({type,timestamp:new Date(Date.UTC(2026,9,29,10,0,ordinal++)).toISOString(),payload})+'\n';
   const code=`const result = ${JSON.stringify('长代码需要横向滚动'.repeat(20))};\nconsole.log(result);`;

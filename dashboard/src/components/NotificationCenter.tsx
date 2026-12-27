@@ -35,7 +35,7 @@ export function TabDeletionNotice({ notification, onAccepted }: { notification: 
 
 const reminderStatus:Record<Notification['kind'],string>={result:'完成',error:'报错',question:'等待输入',approval:'等待授权'};
 
-function NotificationDetail({notification,userId,onOpen,onRead}:{notification:Notification;userId:string;onOpen:(n:Notification,raw?:boolean)=>void;onRead:(ids:number[])=>void}) {
+function NotificationDetail({notification,userId,onOpen,onRead}:{notification:Notification;userId:string;onOpen:(n:Notification)=>void;onRead:(ids:number[])=>void}) {
   const session=useQuery({queryKey:['session-record',notification.session_id],queryFn:()=>api.sessions.get(notification.session_id),retry:false});
   const [focus]=useState(()=>notificationFocus(notification));
   const viewed=useRef(false),targetReached=useRef(false);
@@ -47,13 +47,13 @@ function NotificationDetail({notification,userId,onOpen,onRead}:{notification:No
   if(session.isError||!current)return <div className="notification-empty" role="alert">{session.error?.message||'会话暂不可用'}<button onClick={()=>void session.refetch()}>重试</button></div>;
   if(agentNativeId(current)!==notification.native_id)return <div className="notification-historical"><p>此通知来自该 agent 之前的对话，当前 agent 已切换到新的对话。</p><pre className="conversation-text">{notification.body}</pre><button onClick={()=>onOpen(notification)}>打开当前 agent</button></div>;
   return <Suspense fallback={<div className="notification-empty" role="status">正在加载对话…</div>}><SessionConversation
-    session={current} userId={userId} draftScope="notifications" presentation="notification" active onRaw={()=>onOpen(notification,true)}
+    session={current} userId={userId} draftScope="notifications" presentation="notification" active
     focusTarget={focus} onFocusTargetVisible={ready}
     onResume={()=>onOpen(notification)}
   /></Suspense>;
 }
 
-export function NotificationCenter({userId,onOpen,onDetailChange,projectIds}: {projectIds?:ReadonlySet<string>;userId:string;onOpen:(n:Notification,raw?:boolean)=>void;onDetailChange:(open:boolean)=>void}) {
+export function NotificationCenter({userId,onOpen,onDetailChange,projectIds}: {projectIds?:ReadonlySet<string>;userId:string;onOpen:(n:Notification)=>void;onDetailChange:(open:boolean)=>void}) {
   const client=useQueryClient(),permissions=usePermissions(),canRead=hasPermission(permissions.data,'agent_api');
   const [selected,setSelected]=useState<Notification|null>(null);
   const [reminderIds,setReminderIds]=useState<number[]>([]);
@@ -117,7 +117,7 @@ export function NotificationCenter({userId,onOpen,onDetailChange,projectIds}: {p
         ? <TabDeletionNotice notification={selected} onAccepted={() => { setSelected(null); void refresh(); }} />
         : <div className="notification-detail-chat">
           <NotificationDetail key={selected.id} notification={selected} userId={userId}
-            onOpen={(notification,raw)=>{setSelected(null);onOpen(notification,raw);}} onRead={read}/>
+            onOpen={(notification)=>{setSelected(null);onOpen(notification);}} onRead={read}/>
         </div>}
     </Dialog>}
   </>;

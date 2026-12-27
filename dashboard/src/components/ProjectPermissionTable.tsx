@@ -139,7 +139,7 @@ function ProjectPermissionTable({rows, members = false, canWrite, loading, error
     {key:'level', title:'项目权限', value:row => row.grant.access_level ? levels[row.grant.access_level] : '无权限', interactive:members},
     ...clients.map(tool => ({key:`client-${tool.id}`, title:`新建 ${tool.label}`, interactive:false,
       value:(row:typeof data[number]) => row.grant.session_clients.includes(tool.id)})),
-    {key:'terminal', title:'新建 Terminal', interactive:false, value:row => row.grant.can_terminal},
+    {key:'terminal', title:'执行程序', interactive:false, value:row => row.grant.can_terminal},
   ]);
   const changes = canWrite ? Object.entries(drafts) : [];
   const agentChanges = agents?.editable ? Object.values(agentDrafts) : [];
@@ -262,7 +262,7 @@ function ProjectPermissionTable({rows, members = false, canWrite, loading, error
                 const ids = event.target.checked ? [...grant.session_clients, tool.id] : grant.session_clients.filter(id => id !== tool.id);
                 edit(row, {...grant, session_clients:ids, can_session:ids.length > 0});
               }}/></td>)}
-            <td><label><StatusToggle states={['禁止','允许']} aria-label="Terminal" disabled={toolsDisabled} checked={grant.can_terminal}
+            <td><label><StatusToggle states={['禁止','允许']} aria-label="执行程序" disabled={toolsDisabled} checked={grant.can_terminal}
               onChange={event => edit(row, {...grant, can_terminal:event.target.checked})}/></label></td>
             {members && canWrite && <td>{row.existing && <button disabled={saving} className="text-[var(--error)]"
               onClick={() => edit(row, row.draft?.grant === null ? row.original : null)}>

@@ -48,12 +48,9 @@ it('returns authorized workspace identities without opening native history for t
  }
 });
 
-it('shows the latest terminal sequence time and falls back to the session row without output', async () => {
+it('uses session activity time even for legacy records', async () => {
  const db = getDb();
  db.prepare("UPDATE sessions SET updated_at = '2026-11-01 01:00:00', mode = 'terminal' WHERE id IN ('old-running', 'old-detached')").run();
- const output = db.prepare('INSERT INTO pty_output(session_id, seq, data, created_at) VALUES (?, ?, ?, ?)');
- output.run('old-running', 3, 'latest sequence', '2026-11-02 00:00:00');
- output.run('old-running', 2, 'arrived later', '2026-11-03 00:00:00');
  const app = Fastify();
  app.addHook('onRequest', authHook);
  await app.register(sessionRoutes, { prefix: '/api' });
@@ -63,7 +60,7 @@ it('shows the latest terminal sequence time and falls back to the session row wi
   });
   expect(response.statusCode).toBe(200);
   expect(response.json().sessions).toEqual(expect.arrayContaining([
-   expect.objectContaining({ id: 'old-running', last_activity_at: '2026-11-02T00:00:00Z' }),
+   expect.objectContaining({ id: 'old-running', last_activity_at: '2026-11-01T01:00:00Z' }),
    expect.objectContaining({ id: 'old-detached', last_activity_at: '2026-11-01T01:00:00Z' }),
   ]));
  } finally {

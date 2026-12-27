@@ -27,7 +27,7 @@ test('workspace tools remain available from the project directory and include un
     projects.push(project);
     expect((await page.request.post('/api/scheduled-tasks', { data: {
       project_id: project.id, name: `Workspace task ${suffix}`, prompt: 'Fixture', schedule_kind: 'daily',
-      schedule_value: '09:00', timezone: 'UTC', target_type: 'new', new_mode: 'terminal', enabled: false,
+      schedule_value: '09:00', timezone: 'UTC', target_type: 'new', new_mode: 'session', enabled: false,
     } })).ok()).toBe(true);
     expect((await page.request.post(`/api/knowledge/revisions?scope=project&project_id=${project.id}`, { data: {
       kind: 'memory', operation: 'write', item_id: 'workspace-memory', request_id: `workspace-${suffix}`,

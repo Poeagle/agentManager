@@ -46,9 +46,6 @@ function EngineDialog({sessionId, nativeId, agent, target, disabled, onWorking, 
 
   async function transfer() {
     if (pending.current || disabled || !model) return;
-    let terminalDraft = false;
-    window.dispatchEvent(new CustomEvent('agentmanager:check-terminal-draft',{detail:{sessionId,respond:(draft:boolean)=>{terminalDraft ||= draft;}}}));
-    if (terminalDraft) {setError('原始终端还有未发送内容，请先发送或清空。');return;}
     pending.current = true;
     setWorking(true);
     onWorking(true);

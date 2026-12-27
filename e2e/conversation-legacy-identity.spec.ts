@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import {expect,test} from '@playwright/test';
 import {createServer} from 'node:http';
 import {createRequire} from 'node:module';
@@ -15,7 +16,7 @@ test('legacy rollout echoes reconcile live conclusions once across turns, agent 
   const path=join(root,'legacy-identity-project'),logs=join(root,'home/.codex/sessions');mkdirSync(path,{recursive:true});mkdirSync(logs,{recursive:true});
   const log=join(logs,`rollout-${native}.jsonl`),record=(type:string,payload:unknown)=>JSON.stringify({timestamp:new Date().toISOString(),type,payload})+'\n';
   writeFileSync(log,record('event_msg',{type:'task_complete',turn_id:'prior',last_agent_message:'等待输入。'}));
-  const {project}=await(await page.request.post('/api/projects',{data:{name:'旧版原生日志身份回归',path}})).json(),{session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:path,mode:'terminal'}})).json();sessionId=session.id;
+  const {project}=await(await page.request.post('/api/projects',{data:{name:'旧版原生日志身份回归',path}})).json(),{session}=await(await seedConversation(page, project.id)).json();sessionId=session.id;
   const db=new Database(join(root,'agentmanager.db'));try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,session.id);}finally{db.close();}
   await page.request.put('/api/settings',{data:{settings:{app_theme:'light',statusline_prompted:'true'}}});await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{terminalInstances:[{id:session.id,label:'原生身份回归'}],activeTerminalId:session.id,explorerInstances:[],hiddenSessionIds:[]}}});
   await page.setViewportSize({width:1600,height:1000});await page.goto('/');const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});await expect(chat.getByText('等待输入。',{exact:true})).toBeVisible();await expect(chat.getByText('Event stream connected',{exact:true})).toBeVisible();
@@ -33,7 +34,7 @@ test('legacy rollout echoes reconcile live conclusions once across turns, agent 
    const articles=chat.locator('article[data-phase="final"]').filter({hasText:answer});await expect(articles).toHaveCount(index);await expect(articles.last().locator('.session-chat-message-statistics')).toContainText('100 (—)｜');
    const history=await(await page.request.get(`/api/sessions/${sessionId}/conversation`)).json();expect(history.messages.filter((item:any)=>item.text===answer)).toHaveLength(index);
   }
-  await page.getByRole('button',{name:'原始终端',exact:true}).click();await page.getByRole('button',{name:'对话',exact:true}).click();await expect(chat.getByText(answer,{exact:true})).toHaveCount(2);
+  await expect(chat.getByText(answer,{exact:true})).toHaveCount(2);
   await page.reload();await expect(chat.getByText(answer,{exact:true})).toHaveCount(2);await page.screenshot({path:info.outputPath('legacy-conclusions-reconciled.png')});
  }finally{if(sessionId)await page.request.delete(`/api/sessions/${sessionId}`).catch(()=>{});for(const client of wss.clients)client.terminate();await new Promise<void>(resolve=>wss.close(()=>resolve()));await new Promise<void>(resolve=>server.close(()=>resolve()));}
 });

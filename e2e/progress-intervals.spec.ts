@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import {test,expect,type Locator} from '@playwright/test';
 import {createRequire} from 'node:module';
 import {mkdirSync,writeFileSync,appendFileSync} from 'node:fs';
@@ -14,7 +15,7 @@ test('progress badges and folding keep metadata separate from the message conten
  const progressText = 'Second progress\n\n# 项目检查\n\n## 工作目录\n\n### 文件\n\n#### 配置\n\n##### 依赖\n\n###### 测试';
  writeFileSync(join(logs,`rollout-${native}.jsonl`),rec('event_msg',{type:'task_started',turn_id:'turn'})+rec('event_msg',{type:'user_message',message:'Check interval usage',turn_id:'turn'})+msg('one','First progress')+call('a')+usage(100,100)+msg('two',progressText)+call('b')+call('c')+usage(300,200)+msg('final','Finished','final_answer')+usage(600,300)+rec('event_msg',{type:'task_complete',turn_id:'turn',last_agent_message:'Finished'}));
  const auth=await(await page.request.get('/api/auth/status')).json();expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
- const {project}=await(await page.request.post('/api/projects',{data:{name:'目录预览验证',path:directory}})).json();const {session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:directory,mode:'terminal'}})).json();
+ const {project}=await(await page.request.post('/api/projects',{data:{name:'目录预览验证',path:directory}})).json();const {session}=await(await seedConversation(page, project.id)).json();
  const db=new Database(join(root,'agentmanager.db'));try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,session.id);}finally{db.close();}
  await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light',app_font_size:'16',app_font_family:''}}});await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{terminalInstances:[{id:session.id,label:'目录预览'}],activeTerminalId:session.id,explorerInstances:[],hiddenSessionIds:[]}}});
  try{
@@ -168,9 +169,6 @@ test('progress badges and folding keep metadata separate from the message conten
   await expect.poll(()=>chat.locator('.session-chat-scroll').evaluate(node=>node.scrollWidth-node.clientWidth)).toBe(0);
   const mobileTools = header.getByRole('button', { name: '工作区工具' });
   await mobileTools.click();
-  const mode = header.getByRole('button', { name: '对话', exact: true });
-  await expect(mode).toHaveCSS('font-size','14px');
-  await expect(mode).toBeVisible();
   await mobileTools.click();
   await expect(mobileTools).toHaveAttribute('aria-expanded','false');
   await expect(page.getByRole('button', { name: 'Refresh session status' })).toBeInViewport({ratio: 1});
@@ -245,9 +243,7 @@ test('refresh keeps the active Codex continuation in progress before the live st
     data: {username: 'e2e-admin', password: 'test-password'},
   })).ok()).toBeTruthy();
   const {project} = await (await page.request.post('/api/projects', {data: {name: '刷新进展', path: projectPath}})).json();
-  const {session} = await (await page.request.post('/api/sessions', {
-    data: {project_id: project.id, project_path: projectPath, mode: 'terminal'},
-  })).json();
+  const {session} = await (await seedConversation(page, project.id)).json();
   const db = new Database(join(root, 'agentmanager.db'));
   try {
     db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex', nativeId, session.id);

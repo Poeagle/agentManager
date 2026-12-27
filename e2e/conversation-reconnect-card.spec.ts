@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import {expect,test} from '@playwright/test';
 import {appendFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
@@ -8,7 +9,7 @@ test('successive native reconnect notices update one compact card and survive re
  expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
  const root=join(process.cwd(),'.test-data/e2e'),path=join(root,'reconnect-card');mkdirSync(path,{recursive:true});
  const {project}=await(await page.request.post('/api/projects',{data:{name:'重连提示',path}})).json();
- const {session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:path,mode:'terminal'}})).json();
+ const {session}=await(await seedConversation(page, project.id)).json();
  const native='019ff001-dead-7bee-8bee-deadbeef1239',dir=join(root,'home/.codex/sessions');mkdirSync(dir,{recursive:true});
  const file=join(dir,`rollout-${native}.jsonl`),row=(payload:unknown,timestamp=new Date().toISOString())=>JSON.stringify({type:'event_msg',timestamp,payload})+'\n';
  writeFileSync(file,row({type:'task_started',turn_id:'retry-turn'})+row({type:'user_message',message:'检查连接'}));

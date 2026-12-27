@@ -1,6 +1,6 @@
 # 单程序任务
 
-Linux 需 bubblewrap，macOS 需 sandbox-exec，均需所选运行时。macOS 运行后清理临时目录，禁止直接管理宿主服务。仅按用户要求创建可信程序，需执行项目终端权限和本人目标会话写权限。支持项目 agent 和 Channels，不支持 Terminal。创建后执行项目和结果会话固定。结果在对话中独立展示，默认仅向后续输入附加 ID。示例默认暂停，手动验收后再启用。
+Linux 需 bubblewrap，macOS 需 sandbox-exec，均需所选运行时。macOS 运行后清理临时目录，禁止直接管理宿主服务。仅按用户要求创建可信程序，需执行项目的程序执行权限和本人目标会话写权限。支持项目 agent 和 Channels。创建后执行项目和结果会话固定。结果在对话中独立展示，默认仅向后续输入附加 ID。示例默认暂停，手动验收后再启用。
 
 ```json
 {"action":"create","request_id":"program-demo","task":{"name":"项目检查","schedule_kind":"interval","schedule_value":"15","timezone":"Asia/Taipei","enabled":false,"program":{"runtime":"python","source":"print('OK')","timeout":30,"display":"each","notify":"alerts","analyze":"never"}}}

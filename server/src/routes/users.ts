@@ -3,10 +3,8 @@ import {readProcessBreakdown,readDirectoryBreakdown} from '../services/resource-
 import {canUseSessionEnvironment} from '../services/agents/environment-access.js';
 import { runtimeNames } from '../services/runtime-namespace.js';
 import type { FastifyPluginAsync } from 'fastify';
-import { execFile } from 'child_process';
 import { readdir, readFile } from 'fs/promises';
 import { join } from 'path';
-import { promisify } from 'util';
 import { getDb } from '../db/index.js';
 import {
   listUsers, createUserAsync, findUserById, findUserByUsername,
@@ -14,8 +12,7 @@ import {
   passwordLengthError, createSession as createAuthSession, setSessionCookie,SESSION_TTL_DAYS,
   managedTabTransport, selectsOnly,
 } from '../auth.js';
-import { getTracker } from '../services/session-state.js';
-import { getSessionProcessRootPid, killSession } from '../services/session-manager.js';
+import { killSession } from '../services/session-manager.js';
 import { broadcastEphemeral } from '../services/event-store.js';
 import {readAgentRuntime} from '../services/agents/session.js';
 import {readConversationPreview} from '../services/conversation-preview.js';
@@ -24,7 +21,6 @@ import {requestLoginMetadata} from '../services/login-metadata.js';
 import { serverResourceSampler } from '../services/server-resources.js';
 import { requirePermission, rolesByUser, userHasPermission, userRoleIds } from '../services/rbac.js';
 
-const execFileAsync = promisify(execFile);
 
 async function stopActiveUserSessions(userId: string): Promise<number> {
   const sessions = getDb().prepare(`
@@ -36,64 +32,8 @@ async function stopActiveUserSessions(userId: string): Promise<number> {
   return sessions.length;
 }
 
-interface ProcessSample {
-  pid: number;
-  parentPid: number;
-  rssBytes: number;
-}
-
-/** One process-table read per monitor refresh, shared by every live session. */
-async function readProcessSnapshot(): Promise<Map<number, ProcessSample>> {
-  try {
-    const { stdout } = await execFileAsync('ps', ['-axo', 'pid=,ppid=,rss='], {
-      encoding: 'utf8',
-      maxBuffer: 4 * 1024 * 1024,
-      timeout: 2000,
-    });
-    const snapshot = new Map<number, ProcessSample>();
-    for (const line of stdout.split('\n')) {
-      const [pidRaw, parentRaw, rssRaw] = line.trim().split(/\s+/);
-      const pid = Number(pidRaw);
-      const parentPid = Number(parentRaw);
-      const rssKiB = Number(rssRaw);
-      if (!Number.isInteger(pid) || pid <= 0 || !Number.isInteger(parentPid) || !Number.isFinite(rssKiB)) continue;
-      snapshot.set(pid, { pid, parentPid, rssBytes: Math.max(0, rssKiB) * 1024 });
-    }
-    return snapshot;
-  } catch {
-    return new Map();
-  }
-}
-
 const unknownResources = { root_pid: null, process_count: null, memory_bytes: null, memory_source: null };
 
-function indexProcessChildren(snapshot: Map<number, ProcessSample>) {
-  const children = new Map<number, number[]>();
-  for (const process of snapshot.values()) {
-    const siblings = children.get(process.parentPid) ?? [];
-    siblings.push(process.pid);
-    children.set(process.parentPid, siblings);
-  }
-  return children;
-}
-
-function measureProcessTree(rootPid: number | null, snapshot: Map<number, ProcessSample>, children: Map<number, number[]>) {
-  if (!rootPid || !snapshot.has(rootPid)) return unknownResources;
-  const queue = [rootPid];
-  const seen = new Set<number>();
-  let memoryBytes = 0;
-  while (queue.length > 0 && seen.size < 512) {
-    const pid = queue.shift()!;
-    if (seen.has(pid)) continue;
-    seen.add(pid);
-    memoryBytes += snapshot.get(pid)?.rssBytes ?? 0;
-    queue.push(...(children.get(pid) ?? []));
-  }
-  if (queue.length > 0) return unknownResources;
-  return { root_pid: rootPid, process_count: seen.size, memory_bytes: memoryBytes, memory_source: 'rss' as const };
-}
-
-/** cgroup.procs lists thread groups. Child cgroups share the unit's memory accounting. */
 async function countCgroupProcesses(root: string): Promise<number | null> {
   const directories = [root];
   const processes = new Set<string>();
@@ -368,14 +308,9 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
       const owners=sessionRows.map(sessionOwner).filter(id=>id && known.has(id));
       return {active_users:new Set(owners).size,active_sessions:owners.length};
     }
-    const processSnapshot = await readProcessSnapshot();
-    const children = indexProcessChildren(processSnapshot);
-    const recentOutput = db.prepare('SELECT created_at FROM pty_output WHERE session_id = ? ORDER BY seq DESC LIMIT 1');
 
     const sampleSession = async (session: typeof sessionRows[number]) => {
       const isActive = activeStatuses.has(session.status);
-      const live = isActive ? getTracker(session.id)?.state : undefined;
-      const output = recentOutput.get(session.id) as { created_at: string } | undefined;
       const linked = Boolean(session.native_session_id || session.codex_session_id || session.claude_session_id);
       const [sandbox, runtime, preview] = await Promise.all([
         isActive ? measureSandboxCgroup(session.id) : null,
@@ -383,24 +318,21 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
         linked ? Promise.resolve().then(() => readConversationPreview(session)).catch(() => null) : null,
       ]);
       const resources = !isActive ? unknownResources
-        : sandbox ?? measureProcessTree(session.pid ? await getSessionProcessRootPid(session.id) : null, processSnapshot, children);
+        : sandbox ?? unknownResources;
       const agentState = runtime && runtime.state !== 'unknown' ? runtime.state : null;
       return {
         ...session,
         created_by_user_id: sessionOwner(session),
         ...resources,
         last_activity_at: latestActivity(
-          live?.lastActivity ? new Date(live.lastActivity).toISOString() : null,
-          output?.created_at, runtime?.last_activity_at, preview?.timestamp,
+          runtime?.last_activity_at, preview?.timestamp,
         ),
         last_output: preview?.text ?? null,
         last_output_at: preview?.timestamp ?? null,
         agent_state: agentState,
         agent_state_reason: agentState ? runtime?.reason ?? null : null,
-        process_state: live?.processState ?? null,
-        prompt_type: live?.promptType ?? null,
-        choices: live?.choices ?? null,
-        is_permission: live?.isPermission ?? false,
+        process_state: agentState==='running'?'busy':agentState,
+        prompt_type: null, choices: null, is_permission: false,
       };
     };
     const sessions: Awaited<ReturnType<typeof sampleSession>>[] = [];

@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import { expect, test } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -18,9 +19,7 @@ test('keeps chat scroll and the editor separate with pinned context and inline k
   const { project } = await (await page.request.post('/api/projects', {
     data: { name: 'Automatic context layout', path: projectPath },
   })).json();
-  const { session } = await (await page.request.post('/api/sessions', {
-    data: { project_id: project.id, project_path: projectPath, mode: 'terminal' },
-  })).json();
+  const { session } = await (await seedConversation(page, project.id)).json();
   const native = '019ff001-abcd-7abc-8abc-abcdefabcd02';
   const environmentContext = '<environment_context><cwd>/project</cwd><shell>zsh</shell><current_date>2026-11-25</current_date><timezone>Asia/Taipei</timezone>' +
     '<filesystem><workspace_roots><root>/project</root><root>/another/workspace</root></workspace_roots>' +
@@ -198,22 +197,7 @@ Platform agent identity: {}
     await expect(changeDetails.getByRole('region', { name: '正文' })).toContainText('新版本');
     await page.keyboard.press('Escape');
     const rawButton = page.getByRole('button', { name: '原始终端', exact: true });
-    const modes=page.getByRole('group',{name:'会话显示方式'});
-    await expect(modes).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
-    const selectedMode = modes.locator('[aria-pressed=true]');
-    await expect(selectedMode).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
-    await expect(selectedMode).toHaveCSS('font-weight','600');
-    await rawButton.click();
-    await expect(rawButton).toHaveAttribute('aria-pressed','true');
-    await expect(rawButton).toHaveCSS('box-shadow','none');
-    const terminal = page.locator('.session-pane-content .xterm').filter({ visible: true });
-    await expect(terminal).toBeVisible();
-    await expect.poll(() => terminal.evaluate(node => {
-      const pane = node.closest('.session-pane-content')!.getBoundingClientRect();
-      const viewport = node.querySelector('.xterm-viewport')!.getBoundingClientRect();
-      return Math.abs(pane.bottom - viewport.bottom);
-    })).toBeLessThan(24);
-    await page.getByRole('button', { name: '对话', exact: true }).click();
+    await expect(rawButton).toHaveCount(0);
     await expect(editor).toBeInViewport();
 
     const pinned = (await header.boundingBox())!;

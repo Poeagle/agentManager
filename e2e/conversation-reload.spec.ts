@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import {test,expect} from '@playwright/test';
 import {createServer} from 'http';
 import {createRequire} from 'module';
@@ -14,7 +15,7 @@ test('a legacy session without known permissions retains its client, draft and i
  wss.on('connection',(socket:any)=>socket.on('message',(bytes:any)=>{const f=JSON.parse(bytes.toString());if(!f.id||!f.method)return;let result:any={};if(f.method==='initialize')result={userAgent:`codex_cli_rs/${version}`};if(f.method==='thread/read'){reads++;result={thread:{id:native,status:{type:'idle'},model:'model-a',reasoningEffort:'high',cwd:path,cliVersion:'0.145.0'}};}if(f.method==='thread/turns/list')result={data:[]};if(f.method==='model/list')result={data:[{model:'model-a',displayName:'Model A',supportedReasoningEfforts:[{reasoningEffort:'high'}],defaultReasoningEffort:'high'}]};if(f.method==='turn/start')inputs++;socket.send(JSON.stringify({id:f.id,result}));}));await new Promise<void>(r=>server.listen(join(root,'codex.sock'),r));let id:string|undefined;
  try {
   const status=await(await page.request.get('/api/auth/status')).json();expect((await page.request.post(status.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
-  const {project}=await(await page.request.post('/api/projects',{data:{name:'重载与特殊图片文字',path}})).json();const {session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:path,mode:'terminal'}})).json();id=session.id;
+  const {project}=await(await page.request.post('/api/projects',{data:{name:'重载与特殊图片文字',path}})).json();const {session}=await(await seedConversation(page, project.id)).json();id=session.id;
   const db=new Database(join(root,'agentmanager.db'));try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,id);}finally{db.close();}
   await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light',session_codex_command:`node '${fake}'`}}});await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{terminalInstances:[{id,label:'重载验证'}],activeTerminalId:id,explorerInstances:[],hiddenSessionIds:[]}}});
   await page.goto('/');const chat=page.getByRole('region',{name:'会话对话'}),input=chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'});await expect(chat.getByText('结果已经核对。',{exact:true})).toBeVisible();

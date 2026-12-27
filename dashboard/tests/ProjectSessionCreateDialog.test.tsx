@@ -81,12 +81,11 @@ describe('shared project creation dialog', () => {
       await waitFor(() => expect(api.sessions.create).toHaveBeenCalledWith(expect.objectContaining({ allow_private_knowledge: false })));
     } finally { mounted.dispose(); }
   });
-  it('creates Terminal without a client or task flag', async () => {
+  it('omits standalone shell even with program execution permission', async () => {
     const user = userEvent.setup(), mounted = mount();
     try {
-      await user.selectOptions(screen.getByRole('combobox', { name: '选择打开方式' }), 'terminal');
-      const submit=screen.getByRole('button',{name:'新建 agent'});await waitFor(()=>expect(submit).toBeEnabled());await user.click(submit);
-      await waitFor(() => expect(api.sessions.create).toHaveBeenCalledWith({ project_id: 'p1', project_path: project.path, mode: 'terminal' }));
+      expect(screen.queryByRole('option',{name:/Terminal|终端/i})).not.toBeInTheDocument();
+      expect(api.sessions.create).not.toHaveBeenCalled();
     } finally { mounted.dispose(); }
   });
   it('waits for the Claude Provider after switching from Codex and submits its identity', async () => {

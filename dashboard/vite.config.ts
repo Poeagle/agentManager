@@ -66,7 +66,6 @@ export default defineConfig(({ command, mode }) => {
         output: {
           manualChunks(id) {
             if (!id.includes('/node_modules/')) return undefined;
-            if (id.includes('/@xterm/')) return 'terminal-vendor';
             if (id.includes('/@tiptap/') || id.includes('/prosemirror-')) return 'markdown-editor';
             if (/\/@codemirror\/lang-(css|html|javascript|json|markdown)\//.test(id)
               || /\/@lezer\/(css|html|javascript|json|markdown)\//.test(id)) return 'editor-web-languages';

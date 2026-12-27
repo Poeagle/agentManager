@@ -30,7 +30,7 @@ agent 协作读取需要 Agent API 读权限，协作写入需要对应写权限
 {"action":"call","endpoint_id":"PUT /api/sessions/:id/access/:userId","path_params":{"id":"原 agent ID","userId":"成员 ID"},"body":{"level":"read","shared_history":"已确认的评审结论"},"request_id":"share-history-1"}
 ```
 
-项目授权由项目所有者、管理员或具备 `project_access` 写权限的人管理。接口为 `GET /api/projects/:id/access`、`PUT /api/projects/:id/access/:userId` 和 `DELETE /api/projects/:id/access/:userId`。写入体包含 `access_level`（`read`、`write`、`delete` 或 `null`）、`can_session`、`can_terminal` 与 `session_clients`。只读项目不能创建会话或终端；终端输入与项目文件、Git 写入需要项目写权限。Agent 环境的“可使用”允许托管会话；“可控制”还允许打开原始终端及账号级控制。撤销环境使用权会停止该用户在该环境运行的会话；已结束的本人记录仍可读取和删除。
+项目授权由项目所有者、管理员或具备 `project_access` 写权限的人管理。接口为 `GET /api/projects/:id/access`、`PUT /api/projects/:id/access/:userId` 和 `DELETE /api/projects/:id/access/:userId`。写入体包含 `access_level`（`read`、`write`、`delete` 或 `null`）、`can_session`、`can_terminal` 与 `session_clients`。`can_terminal` 是程序执行权限。只读项目不能创建会话、运行程序或写入文件和 Git。Agent 环境的“可使用”允许托管会话；“可控制”还允许账号级控制。撤销环境使用权会停止该用户在该环境运行的会话；已结束的本人记录仍可读取和删除。
 
 ## agent 共享链接
 

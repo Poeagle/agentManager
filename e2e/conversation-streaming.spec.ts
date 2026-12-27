@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import { backFromChat, touchScreen } from './phone-touch';
 import {expect,test} from '@playwright/test';
 import {createServer} from 'node:http';
@@ -23,7 +24,7 @@ test('renders each native delta before the item completes and keeps one progress
  try{
   const auth=await(await page.request.get('/api/auth/status')).json();expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
   const path=join(root,`streaming-project-${info.retry}`),logs=join(root,'home/.codex/sessions');mkdirSync(path,{recursive:true});mkdirSync(logs,{recursive:true});writeFileSync(join(logs,`rollout-${native}.jsonl`),JSON.stringify({type:'event_msg',timestamp:new Date(Date.now()-10000).toISOString(),payload:{type:'task_complete',turn_id:'prior',last_agent_message:'等待开始。'}})+'\n');
-  const {project}=await(await page.request.post('/api/projects',{data:{name:'逐段流式回归',path}})).json(),{session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:path,mode:'terminal'}})).json();sessionId=session.id;const db=new Database(join(root,'agentmanager.db'));try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,session.id);}finally{db.close();}
+  const {project}=await(await page.request.post('/api/projects',{data:{name:'逐段流式回归',path}})).json(),{session}=await(await seedConversation(page, project.id)).json();sessionId=session.id;const db=new Database(join(root,'agentmanager.db'));try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,session.id);}finally{db.close();}
   await page.request.put('/api/settings',{data:{settings:{app_theme:'light',statusline_prompted:'true'}}});await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{terminalInstances:[{id:session.id,label:'逐段流式回归'}],activeTerminalId:session.id,explorerInstances:[],hiddenSessionIds:[]}}});
   await page.route(`**/api/sessions/${session.id}/controls`,async route=>{
     const response=await route.fetch();
@@ -430,7 +431,7 @@ test('publishes generated Codex images during an active stream and after reload'
   const record=(payload:unknown,type='event_msg')=>JSON.stringify({timestamp:new Date().toISOString(),type,payload})+'\n';
   writeFileSync(log,record({type:'user_message',message:'生成图片'}));
   const {project}=await(await page.request.post('/api/projects',{data:{name:'生图回归',path}})).json();
-  const {session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:path,mode:'terminal'}})).json();
+  const {session}=await(await seedConversation(page, project.id)).json();
   sessionId=session.id;
   const db=new Database(join(root,'agentmanager.db'));
   try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,session.id);}finally{db.close();}

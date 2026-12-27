@@ -26,7 +26,7 @@ it('registers every exported route plugin and keeps hooks/API errors reachable t
   const headers={cookie:`agentmanager_session=${createSession(user.id)}`};
   const status=await app.inject({url:'/api/hooks/events-status',headers});expect(status.statusCode).toBe(400);expect(status.json()).toEqual({error:'path is required'});
   const wrong=await app.inject({method:'POST',url:'/api/files/write',headers,payload:{}});expect(wrong.statusCode).toBe(405);expect(wrong.headers.allow).toContain('PUT');
-  const missing=await app.inject({url:'/api/sessions/no-such-session/agent',headers});expect(missing.statusCode).toBe(404);expect(missing.json()).toEqual({error:'Session not found'});
+  const missing=await app.inject({url:'/api/sessions/no-such-session/state',headers});expect(missing.statusCode).toBe(404);expect(missing.json()).toEqual({error:'Session not found or not running'});
  }finally{
   try{await app.close();}finally{database.cleanup();}
  }

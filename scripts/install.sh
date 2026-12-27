@@ -257,10 +257,8 @@ if [ "$CLAUDE_INITIALIZED" = false ]; then
   fi
 fi
 
-# Install runtime deps if missing (tmux, dtach, curl, build tools)
+# Install runtime deps if missing (curl, build tools)
 NEEDED=()
-command -v tmux &>/dev/null  || NEEDED+=(tmux)
-command -v dtach &>/dev/null || NEEDED+=(dtach)
 command -v curl &>/dev/null  || NEEDED+=(curl)
 
 case "$OS" in
@@ -566,11 +564,11 @@ if ! npm ls --omit=dev --depth=0 --prefix "$EXTRACTED/server" >/dev/null; then
   log_error "Staged production dependency tree is incomplete."
   exit 1
 fi
-if ! (cd "$EXTRACTED/server" && node -e "require('better-sqlite3'); require('node-pty-prebuilt-multiarch')") >/dev/null 2>&1; then
+if ! (cd "$EXTRACTED/server" && node -e "require('better-sqlite3')") >/dev/null 2>&1; then
   log_info "Rebuilding native modules for the current Node runtime..."
-  npm rebuild better-sqlite3 node-pty-prebuilt-multiarch --prefix "$EXTRACTED/server"
+  npm rebuild better-sqlite3 --prefix "$EXTRACTED/server"
 fi
-if ! (cd "$EXTRACTED/server" && node -e "require('better-sqlite3'); require('node-pty-prebuilt-multiarch')") >/dev/null 2>&1; then
+if ! (cd "$EXTRACTED/server" && node -e "require('better-sqlite3')") >/dev/null 2>&1; then
   log_error "Native module verification failed; the existing installation was not touched."
   exit 1
 fi

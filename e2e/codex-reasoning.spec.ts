@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import {expect,test} from '@playwright/test';
 import {createServer} from 'node:http';
 import {createRequire} from 'node:module';
@@ -38,9 +39,7 @@ test('keeps native Codex thinking inside its Progress step and Final after reloa
     writeFileSync(log,record('event_msg',{type:'task_started',turn_id:turnId})+
       record('response_item',{type:'message',id:'reasoning-user',role:'user',content:[{type:'input_text',text:prompt}]}));
     const {project}=await(await page.request.post('/api/projects',{data:{name:'Codex reasoning',path:projectPath}})).json();
-    const {session}=await(await page.request.post('/api/sessions',{
-      data:{project_id:project.id,project_path:projectPath,mode:'terminal'},
-    })).json();
+    const {session}=await(await seedConversation(page, project.id)).json();
     sessionId=session.id;
     const db=new Database(join(root,'agentmanager.db'));
     try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',threadId,sessionId);}

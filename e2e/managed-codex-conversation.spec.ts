@@ -122,6 +122,8 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live','move'
     expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{
       data:{username:'e2e-admin',password:'test-password'},
     })).ok()).toBeTruthy();
+    const terminalSockets:string[]=[];
+    page.on('websocket',socket=>{ if(/\/sessions\/[^/]+\/(agent|terminal)(\?|$)/.test(socket.url()))terminalSockets.push(socket.url()); });
     const projectResponse=await page.request.post('/api/projects',{data:{name:scenario+' Codex'+suffix,path:projectPath}});
     expect(projectResponse.ok()).toBeTruthy();
     const {project}=await projectResponse.json();
@@ -133,7 +135,8 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live','move'
     const {session}=await create.json();
     sessionId=session.id;
     expect(session).toMatchObject({status:'running',pid:null,native_session_id:created[0],
-      agent:{sessionHost:'managed',terminal:{onDemand:true}}});
+      agent:{sessionHost:'managed'}});
+    expect(session.agent).not.toHaveProperty('terminal');
     if(legacy){
       const Database=require('../server/node_modules/better-sqlite3');
       const db=new Database(join(root,'agentmanager.db'));
@@ -237,6 +240,31 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live','move'
     await page.goto('/');
     const composer=page.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
     await composer.fill('新会话里的草稿');
+    await expect(page.getByRole('button',{name:/原始终端/})).toHaveCount(0);
+    expect(terminalSockets).toEqual([]);
+    if(scenario==='managed'){
+      const verifyCreateChoices=async()=>{
+        const dialog=page.getByRole('dialog').filter({has:page.getByRole('combobox',{name:'选择打开方式'})});
+        const select=dialog.getByRole('combobox',{name:'选择打开方式'});
+        await expect(select).toBeVisible();
+        await expect(select.locator('option[value="codex"]')).toHaveCount(1);
+        await expect(select.locator('option[value="terminal"]')).toHaveCount(0);
+        await expect(dialog).not.toContainText(/Terminal|终端/i);
+        await dialog.getByRole('button',{name:'取消',exact:true}).click();
+      };
+      await page.getByRole('button',{name:'在 '+project.name+' 新建 agent',exact:true}).click();
+      await verifyCreateChoices();
+      await page.getByRole('button',{name:'项目列表',exact:true}).click();
+      await page.getByRole('button',{name:'打开项目 '+project.name,exact:true}).click();
+      await verifyCreateChoices();
+      await page.getByRole('toolbar',{name:'项目工具栏'}).getByRole('button',{name:'对话',exact:true}).click();
+      await expect(composer).toBeVisible();
+      const retired=await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:projectPath,mode:'terminal'}});
+      expect(retired.status()).toBe(400);
+      for(const route of ['display','output','rendered-output','agent']){
+        expect((await page.request.get('/api/sessions/'+session.id+'/'+route)).status()).toBe(404);
+      }
+    }
     let prewarmed:Set<string>|undefined;
     if(scenario==='brief'){
       await expect.poll(()=>!!releaseStream).toBe(true);

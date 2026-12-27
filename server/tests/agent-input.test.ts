@@ -8,7 +8,6 @@ import {getDb} from '../src/db/index.js';
 import {agentRoutes} from '../src/routes/agent.js';
 import {setRoleGrants,setUserRoles} from '../src/services/rbac.js';
 import * as manager from '../src/services/session-manager.js';
-import * as state from '../src/services/session-state.js';
 import * as conversation from '../src/services/agents/codex/stream.js';
 import * as fileStream from '../src/services/conversation-file-stream.js';
 import * as claudeArchive from '../src/services/agents/claude/archive.js';
@@ -30,7 +29,6 @@ import {notificationSession,putNotification,listNotifications} from '../src/serv
 
 describe('immediate session input',()=>{
   let app:FastifyInstance,cleanup:()=>void,cookie:string,fixtureDir:string;
-  let tracker:state.SessionStateTracker;
   beforeEach(async()=>{
     ({cleanup,dir:fixtureDir}=createTestDatabase());
     const owner=createUser({username:'owner',password:'password1'});
@@ -40,12 +38,9 @@ describe('immediate session input',()=>{
     setProjectToolAccess({projectId:'p',userId:owner.id,canSession:true,canTerminal:true,sessionClients:['codex'],grantedBy:owner.id});
     getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES ('own','p','Terminal','running','terminal','codex',?),('other','p','Work','running','session','codex',?)").run(owner.id,other.id);
     vi.spyOn(manager,'isSessionActive').mockReturnValue(true);
-    vi.spyOn(manager,'writeToSession').mockReturnValue(true);
-    tracker=new state.SessionStateTracker('own');
-    vi.spyOn(state,'getTracker').mockReturnValue(tracker);
     app=Fastify();await app.register(websocket);app.addHook('onRequest',authHook);await app.register(agentRoutes,{prefix:'/api'});await app.ready();
   });
-  afterEach(async()=>{tracker.destroy();await app.close();vi.restoreAllMocks();vi.unstubAllEnvs();cleanup();});
+  afterEach(async()=>{await app.close();vi.restoreAllMocks();vi.unstubAllEnvs();cleanup();});
   it.each(['accepted','queued','rejected','unknown'] as const)('settles existing notifications only when input is %s and preserves a new result arriving during submission',async outcome=>{
     vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/tmp/test-preview.sock');
     getDb().prepare("UPDATE sessions SET codex_session_id='019ff001-8888-7888-8888-888888888888' WHERE id='own'").run();
@@ -120,7 +115,7 @@ describe('immediate session input',()=>{
       getDb().prepare("UPDATE sessions SET codex_session_id=? WHERE id='own'").run(native);
       getDb().prepare("DELETE FROM auth_sessions WHERE user_id=(SELECT created_by_user_id FROM sessions WHERE id='own')").run();
       expect(await read('revoked')).toMatchObject({error:'unavailable'});
-      expect(manager.writeToSession).not.toHaveBeenCalled();
+
     }finally{socket.close();}
   });
   it('pushes a journal-verified terminal echo as an input reconciliation',async()=>{
@@ -137,7 +132,7 @@ describe('immediate session input',()=>{
   it('rejects browser reuse of a platform submission identity',async()=>{
     getDb().prepare('INSERT INTO conversation_input_sources(session_id,client_id,kind,label) VALUES(?,?,?,?)').run('own','platform-id','scheduled','巡检');
     const result=await app.inject({method:'POST',url:'/api/sessions/own/input',headers:{cookie},payload:{input:'伪造',source:'conversation',client_id:'platform-id'}});
-    expect(result.statusCode).toBe(409);expect(result.json().submission).toBe('rejected');expect(manager.writeToSession).not.toHaveBeenCalled();
+    expect(result.statusCode).toBe(409);expect(result.json().submission).toBe('rejected');
   });
   it('pushes Claude context occupancy from the transcript while SDK snapshots are connected',async()=>{
     const native='019ff001-8888-7888-8888-888888888888';
@@ -243,22 +238,16 @@ describe('immediate session input',()=>{
       socket.send(JSON.stringify({type:'interaction_response',request_id:'next',answer:{}}));await vi.waitFor(()=>expect(received.at(-1)).toMatchObject({ok:false,request_id:'next',error:'Agent 拒绝回答'}));
     }finally{await new Promise<void>(done=>{socket.once('close',()=>done());socket.close();});}
   });
-  it('reattaches before sending when the server restarted after the last browser snapshot',async()=>{
-    vi.mocked(manager.isSessionActive).mockReturnValue(false);getDb().prepare("UPDATE sessions SET status='detached' WHERE id='own'").run();
-    const reconnect=vi.spyOn(manager,'reconnectSession').mockResolvedValue(true);
-    const result=await app.inject({method:'POST',url:'/api/sessions/own/input',headers:{cookie},payload:{input:'继续当前任务'}});
-    expect(result.statusCode).toBe(202);expect(reconnect).toHaveBeenCalledExactlyOnceWith('own');expect(manager.writeToSession).toHaveBeenCalledTimes(2);
-  });
-  it('rejects an unavailable terminal clearly and does not write or resend the input',async()=>{
-    vi.mocked(manager.isSessionActive).mockReturnValue(false);vi.spyOn(manager,'reconnectSession').mockResolvedValue(false);vi.spyOn(manager,'recoverSessionOnAttach').mockResolvedValue(false);
+  it('rejects an unavailable session clearly and does not write or resend the input',async()=>{
+    vi.mocked(manager.isSessionActive).mockReturnValue(false);vi.spyOn(manager,'recoverSessionOnAttach').mockResolvedValue(false);
     const result=await app.inject({method:'POST',url:'/api/sessions/own/input',headers:{cookie},payload:{input:'继续'}});
-    expect(result.statusCode).toBe(409);expect(result.json()).toMatchObject({submission:'rejected'});expect(manager.writeToSession).not.toHaveBeenCalled();
+    expect(result.statusCode).toBe(409);expect(result.json()).toMatchObject({submission:'rejected'});
   });
-  it('checks access and payload before reattaching any terminal',async()=>{
-    const reconnect=vi.spyOn(manager,'reconnectSession').mockResolvedValue(true);
+  it('checks access and payload before reattaching any session',async()=>{
+    const reconnect=vi.spyOn(manager,'recoverSessionOnAttach').mockResolvedValue(true);
     expect((await app.inject({method:'POST',url:'/api/sessions/other/input',headers:{cookie},payload:{input:'继续'}})).statusCode).toBe(404);
     expect((await app.inject({method:'POST',url:'/api/sessions/own/input',headers:{cookie},payload:{input:''}})).statusCode).toBe(400);
-    expect(reconnect).not.toHaveBeenCalled();expect(manager.writeToSession).not.toHaveBeenCalled();
+    expect(reconnect).not.toHaveBeenCalled();
   });
   it('allows native responses only with fresh write permission, session access and a live login',async()=>{
     getDb().prepare("UPDATE sessions SET codex_session_id='native' WHERE id='own'").run();
@@ -276,7 +265,7 @@ describe('immediate session input',()=>{
       getDb().prepare("UPDATE sessions SET created_by_user_id=(SELECT id FROM users WHERE username='other') WHERE id='own'").run();received.length=0;send();await vi.waitFor(()=>expect(received.findLast(frame=>frame.type==='interaction_result')).toMatchObject({ok:false}));expect(respond).toHaveBeenCalledOnce();
       getDb().prepare("UPDATE sessions SET created_by_user_id=? WHERE id='own'").run(user.id);getDb().prepare('DELETE FROM auth_sessions WHERE user_id=?').run(user.id);received.length=0;send();await vi.waitFor(()=>expect(received.findLast(frame=>frame.type==='interaction_result')).toMatchObject({ok:false}));expect(respond).toHaveBeenCalledOnce();
     }finally {await new Promise<void>(resolve=>{socket.once('close',()=>resolve());socket.close();});}
-    expect(manager.writeToSession).not.toHaveBeenCalled();
+
   });
   it('validates and persists batch boundaries without changing the submitted prompt',async()=>{
     vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/tmp/test-preview.sock');getDb().prepare("UPDATE sessions SET codex_session_id='019ff001-8888-7888-8888-888888888888' WHERE id='own'").run();
@@ -293,7 +282,7 @@ describe('immediate session input',()=>{
     getDb().prepare("UPDATE sessions SET codex_session_id='019ff001-8888-7888-8888-888888888888' WHERE id='own'").run();
     const submit=vi.spyOn(conversation,'submitStreamingCodexInput').mockResolvedValue(true);
     const result=await app.inject({method:'POST',url:'/api/sessions/own/input',headers:{cookie},payload:{input:'能否再详细一下',source:'conversation'}});
-    expect(result.statusCode).toBe(202);expect(submit.mock.calls[0].slice(0,5)).toEqual(['019ff001-8888-7888-8888-888888888888','能否再详细一下',expect.stringMatching(/^[a-f0-9-]{36}$/),[],expect.any(Function)]);expect(manager.writeToSession).not.toHaveBeenCalled();
+    expect(result.statusCode).toBe(202);expect(submit.mock.calls[0].slice(0,5)).toEqual(['019ff001-8888-7888-8888-888888888888','能否再详细一下',expect.stringMatching(/^[a-f0-9-]{36}$/),[],expect.any(Function)]);
   });
   it('uses native input for a managed Codex tab and rejects the raw transport',async()=>{
     vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/tmp/test-preview.sock');
@@ -301,11 +290,11 @@ describe('immediate session input',()=>{
     const native=vi.spyOn(conversation,'submitStreamingCodexInput').mockResolvedValue(true);
     const raw=await app.inject({method:'POST',url:'/api/sessions/own/input',headers:{cookie},payload:{input:'managed send'}});
     expect(raw.statusCode).toBe(409);
-    expect((await app.inject({method:'POST',url:'/api/sessions/own/execute',headers:{cookie},payload:{input:'managed send'}})).statusCode).toBe(409);
+    expect((await app.inject({method:'POST',url:'/api/sessions/own/execute',headers:{cookie},payload:{input:'managed send'}})).statusCode).toBe(404);
     const response=await app.inject({method:'POST',url:'/api/sessions/own/input',headers:{cookie},payload:{input:'managed send',source:'conversation'}});
     expect(response.statusCode).toBe(202);
     expect(native).toHaveBeenCalledOnce();
-    expect(manager.writeToSession).not.toHaveBeenCalled();
+
   });
   it.each(['unchanged', 'before reconnect', 'during reconnect'] as const)('handles a first brief send disconnect on the selected account (binding: %s)', async (binding) => {
     const db = getDb();
@@ -354,7 +343,7 @@ describe('immediate session input',()=>{
         method: 'POST', url: '/api/sessions/own/input', headers: {cookie},
         payload: {input, source: 'conversation', client_id: clientId, guard_token: check.json().token},
       });
-      expect(manager.writeToSession).not.toHaveBeenCalled();
+
       if (binding !== 'unchanged') {
         expect(result.statusCode).toBe(409);
         expect(result.json()).toMatchObject({submission: 'rejected', error: expect.stringContaining('账号已变化')});
@@ -374,7 +363,7 @@ describe('immediate session input',()=>{
   });
   it('acknowledges native queued input without falling through to terminal paste',async()=>{
     vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/tmp/test-preview.sock');getDb().prepare("UPDATE sessions SET codex_session_id='019ff001-8888-7888-8888-888888888888' WHERE id='own'").run();
-    vi.spyOn(conversation,'submitStreamingCodexInput').mockResolvedValue('queued');const result=await app.inject({method:'POST',url:'/api/sessions/own/input',headers:{cookie},payload:{input:'压缩完再处理',source:'conversation',client_id:'queue-one'}});expect(result.statusCode).toBe(202);expect(result.json()).toMatchObject({status:'queued'});expect(manager.writeToSession).not.toHaveBeenCalled();
+    vi.spyOn(conversation,'submitStreamingCodexInput').mockResolvedValue('queued');const result=await app.inject({method:'POST',url:'/api/sessions/own/input',headers:{cookie},payload:{input:'压缩完再处理',source:'conversation',client_id:'queue-one'}});expect(result.statusCode).toBe(202);expect(result.json()).toMatchObject({status:'queued'});
   });
   it('forwards and validates the correlation ID before submitting native chat input',async()=>{
     vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/tmp/test-preview.sock');
@@ -384,7 +373,7 @@ describe('immediate session input',()=>{
     expect((await post('client-one')).statusCode).toBe(202);
     expect(submit.mock.calls[0].slice(0,5)).toEqual(['019ff001-8888-7888-8888-888888888888','继续','client-one',[],expect.any(Function)]);
     for(const value of ['',42,'x'.repeat(101)])expect((await post(value)).statusCode).toBe(400);
-    expect(submit).toHaveBeenCalledTimes(1);expect(manager.writeToSession).not.toHaveBeenCalled();
+    expect(submit).toHaveBeenCalledTimes(1);
   });
   it('validates attachments before forwarding an attachment-only native message',async()=>{
     vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/tmp/test-preview.sock');
@@ -397,52 +386,30 @@ describe('immediate session input',()=>{
     const result=await app.inject({method:'POST',url:'/api/sessions/own/input',headers:{cookie},payload:{input:'',source:'conversation',client_id:'file-only',attachments}});
     expect(result.statusCode).toBe(202);expect(submit.mock.calls[0].slice(0,5)).toEqual(['019ff001-8888-7888-8888-888888888888','', 'file-only',[{...attachments[0],path:realpathSync(path)}],expect.any(Function)]);
     const rejected=await app.inject({method:'POST',url:'/api/sessions/own/input',headers:{cookie},payload:{input:'read',source:'conversation',attachments:[{kind:'file',name:'private',path:'/etc/passwd'}]}});
-    expect(rejected.statusCode).toBe(400);expect(submit).toHaveBeenCalledTimes(1);expect(manager.writeToSession).not.toHaveBeenCalled();
+    expect(rejected.statusCode).toBe(400);expect(submit).toHaveBeenCalledTimes(1);
   });
   it('never retries an ambiguous native send by also pasting the message into the terminal',async()=>{
     vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/tmp/test-preview.sock');
     getDb().prepare("UPDATE sessions SET codex_session_id='019ff001-8888-7888-8888-888888888888' WHERE id='own'").run();
     vi.spyOn(conversation,'submitStreamingCodexInput').mockRejectedValue(new Error('connection closed'));
     const result=await app.inject({method:'POST',url:'/api/sessions/own/input',headers:{cookie},payload:{input:'followup',source:'conversation'}});
-    expect(result.statusCode).toBe(503);expect(manager.writeToSession).not.toHaveBeenCalled();
+    expect(result.statusCode).toBe(503);
   });
   it('upgrades an unloaded idle legacy conversation before submitting the same client identity once',async()=>{
     vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/tmp/test-preview.sock');getDb().prepare("UPDATE sessions SET codex_session_id='019ff001-8888-7888-8888-888888888888' WHERE id='own'").run();
     const submit=vi.spyOn(conversation,'submitStreamingCodexInput').mockResolvedValueOnce(false).mockResolvedValueOnce(true),upgrade=vi.spyOn(manager,'ensureCodexConversationStreaming').mockResolvedValue(true);
     const response=await app.inject({method:'POST',url:'/api/sessions/own/input',headers:{cookie},payload:{input:'实时输出检查',source:'conversation',client_id:'same-client'}});
-    expect(response.statusCode).toBe(202);expect(upgrade).toHaveBeenCalledOnce();expect(submit.mock.calls.map(call=>call.slice(0,3))).toEqual([['019ff001-8888-7888-8888-888888888888','实时输出检查','same-client'],['019ff001-8888-7888-8888-888888888888','实时输出检查','same-client']]);expect(manager.writeToSession).not.toHaveBeenCalled();
+    expect(response.statusCode).toBe(202);expect(upgrade).toHaveBeenCalledOnce();expect(submit.mock.calls.map(call=>call.slice(0,3))).toEqual([['019ff001-8888-7888-8888-888888888888','实时输出检查','same-client'],['019ff001-8888-7888-8888-888888888888','实时输出检查','same-client']]);
   });
   it('reports a failed upgrade as not submitted and never pastes into a half-reloaded terminal',async()=>{
     vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/tmp/test-preview.sock');getDb().prepare("UPDATE sessions SET codex_session_id='019ff001-8888-7888-8888-888888888888' WHERE id='own'").run();
     vi.spyOn(conversation,'submitStreamingCodexInput').mockResolvedValue(false);vi.spyOn(manager,'ensureCodexConversationStreaming').mockRejectedValue(new manager.CodexStreamingUpgradeError('版本不匹配，原会话已保留'));
     const response=await app.inject({method:'POST',url:'/api/sessions/own/input',headers:{cookie},payload:{input:'检查',source:'conversation',client_id:'client'}});
-    expect(response.statusCode).toBe(409);expect(response.json()).toMatchObject({submission:'rejected',error:'版本不匹配，原会话已保留'});expect(manager.writeToSession).not.toHaveBeenCalled();
-  });
-  it('submits during an active execute without cancelling the wait or clearing output',async()=>{
-    const execution=tracker.execute({input:'first task',timeout:60000,quiescenceMs:5000,stripAnsi:true});
-    await execution.ready;
-    tracker.onData('existing progress');
-    const reset=vi.spyOn(tracker,'resetOutputBuffer');
-    const cancel=vi.spyOn(tracker,'cancelExecute');
-    const result=await app.inject({method:'POST',url:'/api/sessions/own/input',headers:{cookie},payload:{input:'只查 v1.0.1\n保留当前任务'}});
-    expect(result.statusCode).toBe(202);expect(result.json()).toEqual({id:'own',status:'submitted'});
-    expect(vi.mocked(manager.writeToSession).mock.calls).toEqual([['own','只查 v1.0.1\n保留当前任务',true],['own','\r',false]]);
-    expect(tracker.hasPendingExecute).toBe(true);expect(reset).not.toHaveBeenCalled();expect(cancel).not.toHaveBeenCalled();
-    const rejected=expect(execution.result).rejects.toThrow('cancelled');tracker.cancelExecute();await rejected;
-  });
-  it('keeps concurrent paste/Enter pairs ordered without waiting for idle',async()=>{
-    const results=await Promise.all(['first','second'].map(input=>app.inject({method:'POST',url:'/api/sessions/own/input',headers:{cookie},payload:{input}})));
-    expect(results.map(result=>result.statusCode)).toEqual([202,202]);
-    expect(vi.mocked(manager.writeToSession).mock.calls).toEqual([['own','first',true],['own','\r',false],['own','second',true],['own','\r',false]]);
+    expect(response.statusCode).toBe(409);expect(response.json()).toMatchObject({submission:'rejected',error:'版本不匹配，原会话已保留'});
   });
   it('checks ownership and validates payload before writing',async()=>{
     expect((await app.inject({method:'POST',url:'/api/sessions/other/input',headers:{cookie},payload:{input:'private'}})).statusCode).toBe(404);
     for(const input of ['',42,'x'.repeat(65*1024)]) expect((await app.inject({method:'POST',url:'/api/sessions/own/input',headers:{cookie},payload:{input}})).statusCode).toBe(400);
-    expect(manager.writeToSession).not.toHaveBeenCalled();
-  });
-  it('does not acknowledge a failed write as submitted',async()=>{
-    vi.mocked(manager.writeToSession).mockReturnValue(false);
-    expect((await app.inject({method:'POST',url:'/api/sessions/own/input',headers:{cookie},payload:{input:'follow-up'}})).statusCode).toBe(409);
-    expect(manager.writeToSession).toHaveBeenCalledTimes(1);
+
   });
 });

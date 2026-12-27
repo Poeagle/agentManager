@@ -5,7 +5,7 @@
 #   dev 前端 : :42011 (vite),API 代理到 :42020
 #   prod     : 完全不碰 —— 独立 DB、不停服务、不重启
 #
-# 与 prod 共享(可接受,非破坏性): tmux server `agentmanager`、pipe 目录、
+# 与 prod 共享(可接受,非破坏性):
 # ~/.agentmanager/projects.json(dev 启动时会从中导入 prod 的项目列表)。
 #
 # 用法: bash scripts/dev-isolated.sh    (或: npm run dev:isolated)

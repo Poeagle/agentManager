@@ -104,7 +104,7 @@ describe('prompt enhancer settings and ownership', () => {
     expect(messages.at(-1)).toEqual({ role: 'user', content: '保持侧栏顺序' });
   });
 
-  it('enhances only the current user’s own terminal agent', async () => {
+  it('enhances only the current user’s own agent', async () => {
     const saved = await app.inject({
       method: 'PUT', url: '/api/prompt-enhancer/config', headers: { 'x-test-role': 'admin' },
       payload: { enabled: true, endpoint: 'https://llm.example/v1', model: 'prompt-model', api_key: 'server-only-key' },
@@ -249,9 +249,9 @@ describe('prompt enhancer settings and ownership', () => {
 
   it('does not expose server-only setting rows through the generic settings response', () => {
     expect(effectiveSettings([
-      { key: 'terminal_font_size', value: '14' },
+      { key: 'app_font_size', value: '14' },
       { key: 'prompt_enhancer_api_key', value: 'secret-never-send-to-client' },
-    ])).toEqual(expect.objectContaining({ terminal_font_size: '14' }));
+    ])).toEqual(expect.objectContaining({ app_font_size: '14' }));
     expect(effectiveSettings([
       { key: 'prompt_enhancer_api_key', value: 'secret-never-send-to-client' },
     ])).not.toHaveProperty('prompt_enhancer_api_key');

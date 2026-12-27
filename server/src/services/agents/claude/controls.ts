@@ -1,3 +1,4 @@
+import {isManagedAgentActive} from '../host.js';
 import { NATIVE_SESSION_ID_RE } from '../native-identifiers.js';
 import {scopedExecutionIndex,executionCheckpoint,saveExecutionCheckpoint,fileMetadata,settledExecution} from '../execution-checkpoints.js';
 import { getDb } from '../../../db/index.js';
@@ -198,16 +199,10 @@ export async function readClaudeRuntime(context: AgentContext): Promise<AgentRun
     // A managed SDK session has no PTY. Only a detached native transcript may be
     // augmented by terminal prompt detection; a stale tracker cannot keep a
     // completed managed turn running.
-    const { getTracker } = await import('../../session-state.js');
-    const tracker = context.session.id ? getTracker(context.session.id)?.state : null;
     let state = value.state;
-    if (state === 'unknown' || state === 'running') {
-        if (tracker?.processState === 'waiting_for_input') state = 'waiting_for_input';
-        else if (state === 'unknown' && tracker?.processState === 'busy') state = 'running';
-    }
     const activeTurn = state === 'running' || state === 'waiting_for_input';
     const processMissing = context.verifyProcess && context.session.id && activeTurn &&
-        await (await import('../../session-manager.js')).getLiveWorkAgent(context.session.id) !== 'claude';
+        !isManagedAgentActive(context.session.id);
     return { source: 'claude_history', session_id: context.nativeId, state: processMissing ? 'unknown' : state,
         last_activity_at: value.last, last_turn_ended_at:value.endedAt, observed_at: new Date().toISOString(),
         reason: processMissing ? '原生记录尚未结束，但未确认到对应 Claude 进程' : '依据 Claude 原生历史',

@@ -583,10 +583,6 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
     input: {},
     fields: ['messages', 'available', 'native_title', 'display_name', 'tab_name', 'project_name', 'is_open_tab', 'session_id'],
   },
-  'POST /api/sessions/:id/cancel': {
-    input: {},
-    fields: ['ok'],
-  },
   'POST /api/sessions/:id/compact': {
     fields: ['ok', 'session'],
   },
@@ -628,9 +624,6 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
   'GET /api/sessions/:id/conversation/usage-report': {
     fields: ['report'],
   },
-  'GET /api/sessions/:id/display': {
-    fields: ['observed_at', 'last_activity_at', 'processState', 'promptType', 'choices', 'output', 'outputSource', 'cursor', 'cursorReset', 'truncated', 'native_title', 'display_name', 'tab_name', 'project_name', 'is_open_tab', 'sessionId'],
-  },
   'POST /api/sessions/:id/engine': {
     fields: ['ok', 'session'],
   },
@@ -652,9 +645,6 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
     input: {model: body()},
     fields: ['ok', 'checks', 'models'],
   },
-  'POST /api/sessions/:id/execute': {
-    fields: ['id', 'status', 'output', 'durationMs', 'state'],
-  },
   'POST /api/sessions/:id/input': {
     fields: ['guard_action', 'native_id', 'id', 'status'],
   },
@@ -670,10 +660,6 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
   },
   'POST /api/sessions/:id/new-conversation': {
     fields: ['ok', 'session'],
-  },
-  'GET /api/sessions/:id/output': {
-    input: {before: query('integer'), limit: query('integer')},
-    fields: ['chunks', 'hasMore', 'oldestSeq'],
   },
   'POST /api/sessions/:id/questions/ignore': {
     input: {question_ids: body('string[]',true), ignored: body('boolean')},
@@ -692,10 +678,6 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
   },
   'POST /api/sessions/:id/reload': {
     fields: ['ok', 'session', 'scheduled', 'client_version'],
-  },
-  'GET /api/sessions/:id/rendered-output': {
-    input: {cols: query('integer'), rows: query('integer'), cursor: query()},
-    fields: ['rendered'],
   },
   'POST /api/sessions/:id/resume': {
     fields: ['ok', 'session'],
@@ -720,10 +702,6 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
     input: {},
     fields: ['usage'],
   },
-  'POST /api/sessions/adopt': {
-    input: {socket_path: body('string',true), project_id: body()},
-    fields: ['ok', 'session'],
-  },
   'GET /api/sessions/claude-history': {
     input: {project_id: query(), project_path: query()},
     fields: ['projectId', 'sessions'],
@@ -732,17 +710,9 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
     input: {project_id: query(), project_path: query()},
     fields: ['ok'],
   },
-  'GET /api/sessions/discoverable': {
-    input: {project_path: query()},
-    fields: ['sessions'],
-  },
   'DELETE /api/sessions/records/ended': {
     input: {project_id: query('string',true)},
     fields: ['ok', 'deleted', 'failed'],
-  },
-  'POST /api/sessions/recover-terminals': {
-    input: {confirmed_no_drafts: body('true',true)},
-    fields: ['ok', 'examined', 'scheduled', 'unavailable', 'skipped'],
   },
   'POST /api/sessions/resume-claude': {
     input: {project_id: body(), project_path: body(), claude_session_id: body('string',true), title: body()},

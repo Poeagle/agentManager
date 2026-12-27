@@ -75,19 +75,6 @@ export async function deleteCodexEnvironment(id:string):Promise<void>{
  }else {getDb().prepare('DELETE FROM agent_environment_user_access WHERE environment_id=?').run(id);getDb().prepare('DELETE FROM agent_environments WHERE id=?').run(id);}
  environmentAccessChanged();
 }
-/** Restore the shared terminal endpoint for each active Codex environment.
- * This lets existing clients reconnect even before a browser opens the tab. */
-export async function restoreActiveTerminalTransports():Promise<void> {
- const rows=getDb().prepare("SELECT DISTINCT COALESCE(agent_environment_id,'native') AS id FROM sessions WHERE cli_type='codex' AND agent_session_host IS NOT 'managed' AND status IN ('running','detached') LIMIT 100").all() as {id:string}[];
- const {ensureCodexTerminalBridge}=await import('./terminal-bridge.js');
- for(const {id} of rows){
-  try {
-   if (!getCodexEnvironment(id).enabled) continue;
-   const engine = await engineForEnvironment(id);
-   if (engine.socket) await ensureCodexTerminalBridge(engine.socket);
-  } catch { /* Later access can retry without blocking platform startup. */ }
- }
-}
 export async function engineForEnvironment(id:string,options:{history?:boolean}={}):Promise<CodexEngine> {
  const e=getCodexEnvironment(id);if(e.retired&&!options.history)throw Object.assign(Error('Provider 已删除，仅保留历史记录'),{statusCode:410});if(!e.enabled&&!e.retired)throw Object.assign(Error('Codex 环境已停用'),{statusCode:403});
  if(e.kind==='account'){const transport=await ensureAccountTransport(e.id,environmentConnection(e));return {socket:transport.socket,environmentId:id,accountHome:transport.home};}

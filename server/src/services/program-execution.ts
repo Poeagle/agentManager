@@ -94,7 +94,7 @@ export const programSchema = z.strictObject({
     .max(256)
     .optional()
     .describe(
-      'Required for Channels programs. Select an authorized project for files and terminal access. Results stay in the sending conversation.',
+      'Required for Channels programs. Select an authorized project for files and program execution. Results stay in the sending conversation.',
     ),
   ...scriptSchema.shape,
   runtime: z.enum(['python', 'node', 'shell', 'workflow']),
@@ -135,7 +135,7 @@ export function executionProject(target: ProgramTarget): string | undefined {
 export function programRoot(user: string, target: ProgramTarget) {
   const id = target.target_session_id;
   const projectId = executionProject(target);
-  if (!projectId) throw Error('请在 program.execution_project_id 指定有终端权限的执行项目，结果仍在当前渠道会话展示');
+  if (!projectId) throw Error('请在 program.execution_project_id 指定有程序执行权限的执行项目，结果仍在当前渠道会话展示');
   if (target.project_id !== null && target.project_id !== projectId) throw Error('项目 agent 只可在所属项目执行程序');
   const project =
     id &&
@@ -155,7 +155,7 @@ export function programRoot(user: string, target: ProgramTarget) {
       ? canScheduleChannelSession(id, user)
       : userCanUseSessionTool(user, id, '', 'session', 'write'))
   ) {
-    throw Error('需要项目终端执行权限和本人可写的目标会话');
+    throw Error('需要项目程序执行权限和本人可写的目标会话');
   }
   return project.path;
 }
@@ -573,7 +573,7 @@ export function scheduledProgramActor(header: string) {
         realpathSync(programRoot(task.user_id, task)) === root)
       return { userId: task.user_id, sessionId: task.target_session_id, readOnly: grant.readOnly };
   } catch {
-    // Project, terminal, channel or session authorization changed while the child was running.
+    // Project, program, channel or session authorization changed while the child was running.
   }
   throw Object.assign(Error('定时程序的平台访问权限已失效'), { statusCode: 403 });
 }

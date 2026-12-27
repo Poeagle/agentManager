@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import {test,expect} from '@playwright/test';
 import {createServer} from 'http';
 import {createRequire} from 'module';
@@ -32,7 +33,7 @@ for(const format of ['item_completed','agent_message'] as const) test(`Codex asy
   try {
     const auth=await(await page.request.get('/api/auth/status')).json();expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
     const path=join(root,`async-question-project-${format}`);mkdirSync(path,{recursive:true});const {project}=await(await page.request.post('/api/projects',{data:{name:'异步提问验证',path}})).json();
-    const {session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:path,mode:'terminal'}})).json();sessionId=session.id;
+    const {session}=await(await seedConversation(page, project.id)).json();sessionId=session.id;
     const db=new Database(join(root,'agentmanager.db'));try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,session.id);}finally{db.close();}
     await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});
     await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});
@@ -64,8 +65,7 @@ for(const format of ['item_completed','agent_message'] as const) test(`Codex asy
     await expect(attention).toContainText('有 1 个问题待回答 · 本轮已结束');
     await page.getByRole('button',{name:'全部忽略',exact:true}).click();
     await expect(card).toHaveCount(0);await expect(attention).toHaveCount(0);expect(inputs).toHaveLength(0);
-    await page.getByRole('button',{name:'原始终端',exact:true}).first().click();
-    await page.getByRole('button',{name:'对话',exact:true}).click();
+    await page.reload();
     // Reconnecting replays history from the native file observer. Its runtime
     // must carry the same personal ignore state as the HTTP conversation page.
     await expect(page.getByText('Event stream connected',{exact:true}).filter({visible:true})).toBeVisible();
@@ -84,9 +84,6 @@ for(const format of ['item_completed','agent_message'] as const) test(`Codex asy
     await page.reload();await expect(card).toBeVisible();await expect(attention).toContainText('有 1 个问题待回答');
 
     await pending.getByRole('button',{name:/关闭.*向你提问/}).click();
-    await page.getByRole('button',{name:'原始终端',exact:true}).first().click();await expect(page.locator('.xterm').filter({visible:true})).toBeVisible();
-    await expect.poll(async()=>{const result=await page.request.get(`/api/sessions/${session.id}/conversation`);return (await result.json()).session_active;}).toBe(true);
-    await page.getByRole('button',{name:'对话',exact:true}).click();
     await reopen.click();
     await card.getByRole('radio',{name:/太空/}).check();await expect(submit).toBeEnabled();
     await page.reload();await expect(card.getByRole('radio',{name:/太空/})).toBeChecked();

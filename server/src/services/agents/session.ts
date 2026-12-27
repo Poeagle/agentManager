@@ -187,11 +187,7 @@ export function presentAgentSession(session: AgentSession) {
     const adapter = agentForSession(session);
     const host = sessionAgentHost(session, adapter);
     const descriptor = adapter.descriptor;
-    const onDemand = host === 'managed' && descriptor.terminal && adapter.launch.prepareTerminal;
-    const agent = host === descriptor.sessionHost && !onDemand ? descriptor : {
-        ...descriptor, sessionHost: host,
-        ...(onDemand && descriptor.terminal ? { terminal: { ...descriptor.terminal, onDemand: true } } : {}),
-    };
+    const agent = host === descriptor.sessionHost ? descriptor : {...descriptor,sessionHost:host};
     return { agent, agent_id: agent.id, native_session_id: session.native_session_id ?? adapter.identity.read(session),
         ...(adapter.launch.canRecoverOnOpen?.(session) ? { can_recover_on_open: true } : {}) };
 }

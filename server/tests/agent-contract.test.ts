@@ -8,8 +8,12 @@ describe('Agent API contract', () => {
     expect(contract.description).not.toContain('AgentManager');
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
+    for(const retired of ['display','output','rendered-output','execute','cancel','agent']){
+      expect(contract.endpoints.some(e=>e.path==='/api/sessions/:id/'+retired)).toBe(false);
+    }
+    expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('6.2.5');
+    expect(contract.version).toBe('7.0.0');
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/invoke')?.request?.select?.description)
       .toContain('Unselected runtime probes');
     expect(contract.authentication.login).toContain('Omit keep_user_id');
@@ -240,18 +244,16 @@ describe('Agent API contract', () => {
       'POST /api/sessions',
       'DELETE /api/sessions/:id',
       'POST /api/sessions/:id/resume',
-      'GET /api/sessions/:id/display',
+      'GET /api/sessions/:id/state',
       'GET /api/sessions/:id/controls',
       'PUT /api/sessions/:id/controls',
       'GET /api/sessions/:id/conversation/metadata',
       'GET /api/sessions/:id/conversation/usage-intervals',
       'GET /api/sessions/:id/conversation/usage-report',
       'GET /api/sessions/:id/completed-turn',
-      'POST /api/sessions/:id/execute',
       'POST /api/sessions/:id/input',
       'POST /api/sessions/:id/conversation/stop',
       'GET /api/context',
-      'WS /api/sessions/:id/agent',
       'WS /api/sessions/:id/conversation/stream',
       'POST /api/prompt-enhancer/enhance',
       'GET /api/scheduled-tasks?project_id=:projectId',

@@ -8,9 +8,11 @@ import { api, ApiError, type Project, type Session } from '../src/lib/api';
 import { useStreamStore } from '../src/lib/websocket';
 import { sessionAgent } from '../src/lib/agents';
 
-vi.mock('../src/components/Terminal', () => ({ Terminal: ({ sessionId, onConnectionError }: { sessionId: string; onConnectionError?:(id:string,message:string)=>void }) => <div>Live terminal {sessionId}<button onClick={()=>onConnectionError?.(sessionId,'Session not found or not running')}>模拟连接失败</button></div> }));
-vi.mock('../src/components/SessionWorkspacePane', () => ({SessionWorkspacePane: ({session,renderTerminal}: {session:Session;renderTerminal:(visible:boolean,suspend:boolean,onReady:()=>void)=>React.ReactNode})=><div data-testid="session-pane" data-native-id={session.codex_session_id||''}>{renderTerminal(true,false,()=>{})}</div>}));
-vi.mock('../src/components/HistoryViewer', () => ({ HistoryViewer: ({ sessionId, onResume }: { sessionId: string; onResume?: () => void }) => <div>History {sessionId}{onResume && <button onClick={onResume}>恢复会话</button>}</div> }));
+vi.mock('../src/components/SessionWorkspacePane', () => ({
+  SessionWorkspacePane: ({session,onResume}:{session:Session;onResume?:()=>void})=><div data-testid="session-pane" data-native-id={session.codex_session_id||''}>
+    {['completed','failed','cancelled'].includes(session.status)?<>History {session.id}{onResume&&<button onClick={onResume}>恢复会话</button>}</>:<>Live conversation {session.id}</>}
+  </div>
+}));
 vi.mock('../src/components/FileExplorer', () => ({ FileExplorer: () => null }));
 vi.mock('../src/components/GitPanel', () => ({ GitPanel: () => null }));
 vi.mock('../src/components/ProjectSkillsPanel', () => ({ ProjectSkillsPanel: () => null }));
@@ -345,10 +347,10 @@ describe('project workspace navigation', () => {
     </QueryClientProvider>;
     const view = render(workspace());
     try {
-      expect(await screen.findByText('Live terminal current')).toBeVisible();
+      expect(await screen.findByText('Live conversation current')).toBeVisible();
       act(() => client.setQueryData(['sessions'], { sessions: [created, current] }));
       view.rerender(workspace(created.id));
-      expect(await screen.findByText('Live terminal created')).toBeVisible();
+      expect(await screen.findByText('Live conversation created')).toBeVisible();
       expect(screen.queryByText('History created')).not.toBeInTheDocument();
       expect(api.sessions.create).not.toHaveBeenCalled();
     } finally { view.unmount(); client.clear(); }
@@ -358,7 +360,7 @@ describe('project workspace navigation', () => {
     const saved={terminalInstances:[{id:'jira',label:'Jira',customLabel:'Jira'}],activeTerminalId:'jira',hiddenSessionIds:[],explorerInstances:[]};localStorage.setItem('agentmanager-project-u1-p1',JSON.stringify(saved));
     vi.mocked(api.userState.getAll).mockReturnValue(new Promise(resolve=>hydrate=resolve));vi.mocked(api.sessions.list).mockImplementation(async(_status,projectId)=>({sessions:projectId?[jira]:[]}));
     const client=new QueryClient({defaultOptions:{queries:{retry:false}}});const view=render(<QueryClientProvider client={client}><ProjectView currentUserId="u1" projectId="p1" projectPath="/workspace/p1" projectName="P1"/></QueryClientProvider>);
-    try{await waitFor(()=>expect(api.sessions.list).toHaveBeenCalledWith(undefined,'p1',expect.any(AbortSignal),'summary'));expect(api.userState.set).not.toHaveBeenCalled();await act(async()=>hydrate({state:{'project:p1':saved}}));expect(await screen.findByRole('button',{name:'Jira',exact:true})).toBeVisible();expect(await screen.findByText('Live terminal jira')).toBeVisible();await act(async()=>{await client.invalidateQueries({queryKey:['sessions']});await client.invalidateQueries({queryKey:['project-sessions','p1']});});expect(screen.getByRole('button',{name:'Jira',exact:true})).toBeVisible();expect(JSON.parse(localStorage.getItem('agentmanager-project-u1-p1')!).terminalInstances.map((t:{id:string})=>t.id)).toContain('jira');}finally{view.unmount();client.clear();}
+    try{await waitFor(()=>expect(api.sessions.list).toHaveBeenCalledWith(undefined,'p1',expect.any(AbortSignal),'summary'));expect(api.userState.set).not.toHaveBeenCalled();await act(async()=>hydrate({state:{'project:p1':saved}}));expect(await screen.findByRole('button',{name:'Jira',exact:true})).toBeVisible();expect(await screen.findByText('Live conversation jira')).toBeVisible();await act(async()=>{await client.invalidateQueries({queryKey:['sessions']});await client.invalidateQueries({queryKey:['project-sessions','p1']});});expect(screen.getByRole('button',{name:'Jira',exact:true})).toBeVisible();expect(JSON.parse(localStorage.getItem('agentmanager-project-u1-p1')!).terminalInstances.map((t:{id:string})=>t.id)).toContain('jira');}finally{view.unmount();client.clear();}
   });
   it('ignores legacy webpage selection and restores the existing terminal without creating a session', async () => {
     const session = { ...oldSession, id: 'current', status: 'running' as const };
@@ -372,7 +374,7 @@ describe('project workspace navigation', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const view = render(<QueryClientProvider client={client}><ProjectView currentUserId="u1" projectId="p1" projectPath="/workspace/p1" projectName="Workspace" /></QueryClientProvider>);
     try {
-      expect(await screen.findByText('Live terminal current')).toBeVisible();
+      expect(await screen.findByText('Live conversation current')).toBeVisible();
       expect(screen.queryByText('Old preview')).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: '打开网页' })).not.toBeInTheDocument();
       expect(view.container.querySelector('iframe')).toBeNull();
@@ -393,7 +395,7 @@ describe('project workspace navigation', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const view = render(<QueryClientProvider client={client}><ProjectView currentUserId="u1" projectId="p1" projectPath="/workspace/p1" projectName="Workspace" /></QueryClientProvider>);
     try {
-      expect(await screen.findByText('Live terminal current')).toBeVisible();
+      expect(await screen.findByText('Live conversation current')).toBeVisible();
       expect(screen.queryByRole('button', { name: 'Home', exact: true })).not.toBeInTheDocument();
       expect(screen.queryByRole('table', { name: '工作区入口' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: '打开网页' })).not.toBeInTheDocument();
@@ -429,16 +431,5 @@ it('restores a session directly when list enrichment fails, without sending or c
  vi.mocked(api.userState.getAll).mockResolvedValue({state:{'project:p1':saved}});
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  const view=render(<QueryClientProvider client={client}><ProjectView currentUserId="u1" projectId="p1" projectPath="/workspace/p1" projectName="P1"/></QueryClientProvider>);
- try{expect(await screen.findByText('Live terminal old-session')).toBeVisible();expect(api.sessions.get).toHaveBeenCalledWith(oldSession.id);expect(api.sessions.create).not.toHaveBeenCalled();}finally{view.unmount();client.clear();}
-});
-
-it('refreshes ended session state after a terminal attach failure',async()=>{
- let session:Session={...oldSession,status:'running'};
- vi.mocked(api.sessions.list).mockImplementation(async()=>({sessions:[session]}));
- const saved={terminalInstances:[{id:session.id,label:'Session 1'}],activeTerminalId:session.id};
- localStorage.setItem('agentmanager-project-u1-p1',JSON.stringify(saved));
- vi.mocked(api.userState.getAll).mockResolvedValue({state:{'project:p1':saved}});
- const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
- const view=render(<QueryClientProvider client={client}><ProjectView currentUserId="u1" projectId="p1" projectPath="/workspace/p1" projectName="P1"/></QueryClientProvider>);
- try{await screen.findByText('Live terminal old-session');session={...session,status:'failed'};await userEvent.click(screen.getByText('模拟连接失败'));expect(await screen.findByText('History old-session')).toBeVisible();expect(api.sessions.create).not.toHaveBeenCalled();}finally{view.unmount();client.clear();}
+ try{expect(await screen.findByText('Live conversation old-session')).toBeVisible();expect(api.sessions.get).toHaveBeenCalledWith(oldSession.id);expect(api.sessions.create).not.toHaveBeenCalled();}finally{view.unmount();client.clear();}
 });

@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import { expect, test } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -25,9 +26,7 @@ test('the focused conversation renders while workspace lists are still loading',
   const tabs: { id: string; label: string; customLabel: string }[] = [];
   try {
     for (const [index, text] of ['背景会话的历史', '焦点会话的历史'].entries()) {
-      const created = await page.request.post('/api/sessions', {
-        data: { project_id: project.id, project_path: projectPath, mode: 'terminal' },
-      });
+      const created = await seedConversation(page, project.id);
       expect(created.ok()).toBe(true);
       const { session } = await created.json();
       const native = `019ff001-2828-7282-8282-28282828282${index}`;
@@ -68,12 +67,7 @@ test('the focused conversation renders while workspace lists are still loading',
   const activeTab = navigation.getByRole('button', { name: '焦点会话的历史', exact: true });
   await expect(activeTab).toHaveAttribute('aria-current', 'true');
   const gpuRequests = () => page.evaluate(() => performance.getEntriesByName('request-webgl').length);
-  await expect(page.locator('.xterm').first()).toBeAttached();
   expect(await gpuRequests()).toBe(0);
-  await page.getByRole('button', { name: '原始终端', exact: true }).click();
-  await expect(page.locator('.xterm').first()).toBeVisible();
-  await expect.poll(gpuRequests).toBeGreaterThan(0);
-  await page.getByRole('button', { name: '对话', exact: true }).click();
   await expect(chat).toBeVisible();
   let releaseLists!: () => void;
   const lists = new Promise<void>(resolve => { releaseLists = resolve; });

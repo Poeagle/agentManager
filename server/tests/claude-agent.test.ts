@@ -1,9 +1,9 @@
+import * as host from '../src/services/agents/host.js';
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {appendFileSync,mkdtempSync,rmSync,writeFileSync} from 'fs';
 import {join} from 'path';
 import {tmpdir} from 'os';
 import * as manager from '../src/services/session-manager.js';
-import {getOrCreateTracker,removeTracker} from '../src/services/session-state.js';
 import {readClaudeControls,readClaudeRuntime,readClaudeTelemetry,validateClaudeControls,applyClaudeControls,compactClaudeConversation,confirmedClaudeControls,saveClaudeSessionModelPreference} from '../src/services/agents/claude/controls.js';
 import {ensureClaudeRuntime,releaseClaudeRuntime} from '../src/services/agents/claude/sdk-runtime.js';
 import {readConversation} from '../src/services/conversation-reader.js';
@@ -78,7 +78,7 @@ describe('Claude feature implementation without starting a CLI',()=>{
   expect(controls.models[1].api_pricing).toBeUndefined();
  });
  it('reads real model and usage, handles partial records and native compaction completion without scanning processes for telemetry',async()=>{
-  const live=vi.spyOn(manager,'getLiveWorkAgent').mockResolvedValue(null);
+  const live=vi.spyOn(host,'isManagedAgentActive').mockReturnValue(false);
   const path=join(paths.directory,`${native}.jsonl`),timestamp='2026-11-04T01:00:00Z';
   writeFileSync(path,record({type:'assistant',timestamp,message:{model:'claude-fixture',stop_reason:'end_turn',usage:{input_tokens:10,cache_read_input_tokens:20,cache_creation_input_tokens:5,output_tokens:3}}}));
   const usage=await readClaudeTelemetry(context);expect(usage.usage?.last.total_tokens).toBe(38);expect(usage.usage?.total.total_tokens).toBe(38);expect(live).not.toHaveBeenCalled();
@@ -92,20 +92,15 @@ describe('Claude feature implementation without starting a CLI',()=>{
   expect(summary?.compaction?.before_window).toBeUndefined();
   expect(summary?.compaction?.after_window).toBeUndefined();
  });
- it('verifies an open Claude CLI turn and reports a live terminal prompt',async()=>{
-  const live=vi.spyOn(manager,'getLiveWorkAgent').mockResolvedValue(null);
+ it('verifies an open Claude turn against the managed host',async()=>{
+  const live=vi.spyOn(host,'isManagedAgentActive').mockReturnValue(false);
   writeFileSync(join(paths.directory,`${native}.jsonl`),record({
     type:'user',timestamp:'2026-11-04T01:00:00Z',message:{content:'Inspect the fixture'},
   }));
   const verified={...context,verifyProcess:true};
   expect((await readClaudeRuntime(verified)).state).toBe('unknown');
-  live.mockResolvedValue('claude');
+  live.mockReturnValue(true);
   expect((await readClaudeRuntime(verified)).state).toBe('running');
-  const tracker=getOrCreateTracker(context.session.id!);
-  try {
-    vi.spyOn(tracker,'state','get').mockReturnValue({...tracker.state,processState:'waiting_for_input'});
-    expect((await readClaudeRuntime(verified)).state).toBe('waiting_for_input');
-  } finally {removeTracker(context.session.id!);}
  });
  it('accumulates provider-reported Claude usage while retaining the latest request for context occupancy',async()=>{
   const path=join(paths.directory,`${native}.jsonl`);
@@ -128,18 +123,14 @@ describe('Claude feature implementation without starting a CLI',()=>{
  });
  it('validates model aliases and updates the managed runtime without terminal input',async()=>{
   ensureClaudeRuntime(native,'/fixture');
-  const writes=vi.spyOn(manager,'writeToSession').mockReturnValue(true);
   await expect(validateClaudeControls(context,{model:'sonnet; arbitrary command',effort:''})).rejects.toThrow('Claude 支持的模型');
   const settings=await validateClaudeControls(context,{model:'sonnet',effort:''});
   const changed=await applyClaudeControls(context,settings);
   expect(changed).toMatchObject({model:'sonnet',pending:false});
-  expect(writes).not.toHaveBeenCalled();
  });
  it('runs manual compaction through the managed SDK without sending terminal commands',async()=>{
   ensureClaudeRuntime(native,'/fixture');
-  const writes=vi.spyOn(manager,'writeToSession').mockReturnValue(true);
   await compactClaudeConversation(context);
-  expect(writes).not.toHaveBeenCalled();
  releaseClaudeRuntime(native);
  });
  it('keeps each session model preference independently across runtime recovery',async()=>{

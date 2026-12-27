@@ -1,3 +1,4 @@
+import {isManagedAgentActive} from '../host.js';
 import {historyTypes} from '../history-text.js';
 import {mkdirSync,lstatSync,chmodSync,writeFileSync} from 'fs';
 import {createHash} from 'crypto';
@@ -12,18 +13,15 @@ import {runInCodexEngine,inCodexThread,engineForThread,currentCodexEngine} from 
 import {retryableConversationError} from '../../conversation-error.js';
 import { unlinkSync } from 'fs';
 import { codexBindingFile, purgeCodexHistory } from './identity.js';
-import { discoverCodexTerminal } from './terminal.js';
 import { ingestAllCodexSessionBindings, recoverLegacyCodexBindings } from './binding.js';
 import { extractCodexPromptContext } from './prompt-context.js';
 import { decodeCodexText } from './text.js';
 import { codexContextSample, parseCodexMessage, codexRecordLimitWithCompaction, codexQuestionCall,codexTurnBoundary,codexHistoryReplacementIndexes } from './history.js';
-import { getTracker } from '../../session-state.js';
 import { codexStartupConflict, readCodexRuntime, unchangedCodexExecution } from './runtime.js';
 import { liveCodexState, subscribeCodexRuntimeSignals } from './runtime-signals.js';
 import { shellSingleQuote } from '../shell.js';
 import { codexCommand, codexPermissions, codexInstructions } from './commands.js';
 import { capabilities, requireNative, type AgentAdapter, type AgentContext, type AgentSession, type AgentLaunchPlan } from '../types.js';
-import {ensureCodexTerminalBridge} from './terminal-bridge.js';
 import {codexCollaborationOptions,validateCodexCollaborationLaunch} from './collaboration.js';
 import {codexManagement} from './management.js';
 import {codexSessionFacts} from './session-facts.js';
@@ -74,7 +72,7 @@ async function warmFresh(context: AgentContext,reason:'active'|'input'|'settings
 export const codexAdapter: AgentAdapter = {
     backgroundModel: async (...args) => (await import('./background-model.js')).runAccountModel(...args),
     nativeChildren: codexNativeChildren,
-    descriptor: { environmentSelector: 'account', launchCommand: 'codex --dangerously-bypass-approvals-and-sandbox', terminal: { composer: true, repaintOnResize: true }, sessionHost: 'terminal', id: 'codex', label: 'Codex', presentation: { icon: 'codex', order: 20, color: '#60a5fa' }, capabilities: capabilities(['history', 'runtime', 'input', 'cancelQueuedInput', 'stream', 'controls', 'serviceTier', 'model', 'effort', 'compact', 'newConversation', 'reload', 'interrupt', 'stopTurn', 'questions', 'usage', 'statistics', 'retry', 'launch', 'resume', 'attachments', 'quota', 'nativeChildren']) },
+    descriptor: { environmentSelector: 'account', launchCommand: 'codex --dangerously-bypass-approvals-and-sandbox', sessionHost: 'managed', id: 'codex', label: 'Codex', presentation: { icon: 'codex', order: 20, color: '#60a5fa' }, capabilities: capabilities(['history', 'runtime', 'input', 'cancelQueuedInput', 'stream', 'controls', 'serviceTier', 'model', 'effort', 'compact', 'newConversation', 'reload', 'interrupt', 'stopTurn', 'questions', 'usage', 'statistics', 'retry', 'launch', 'resume', 'attachments', 'quota', 'nativeChildren']) },
     identity: { read: session => session.codex_session_id ?? null,
         providerRemoved(session) {
             const id = sessionEnvironmentId(session);
@@ -85,22 +83,18 @@ export const codexAdapter: AgentAdapter = {
             try {
                 unlinkSync(codexBindingFile(context.session.id));
             }
-            catch { } }, discoverTerminal: discoverCodexTerminal, recover: ingestAllCodexSessionBindings, recoverInBackground: recoverLegacyCodexBindings },
+            catch { } }, recover: ingestAllCodexSessionBindings, recoverInBackground: recoverLegacyCodexBindings },
     history: { file: { turns: extractCodexPromptContext, ...historyTypes('user_message','agent_message','task_complete','message','compacted'), locate: async context => context.nativeId?(await import('./account-files.js')).environmentRollout(context):null, decode: decodeCodexText, project: parseCodexMessage, contextSample: codexContextSample, replacementHistory: codexHistoryReplacementIndexes, recordLimit: codexRecordLimitWithCompaction, questionCall: codexQuestionCall,turnBoundary:codexTurnBoundary }, read: async () => null },
     runtime: {
         liveExecution(session,native,runningOnly) {
-            const tracker=session.id?getTracker(session.id)?.state:undefined;
-            if(tracker?.processState==='waiting_for_input'&&codexStartupConflict(tracker.choices))return 'waiting_for_input';
             const state=liveCodexState(native);
             if(state && state!=='unknown' && (state!=='idle'||runningOnly))return state;
         },
         indexedExecution: (session,native)=>unchangedCodexExecution(native,sessionEnvironmentId(session)),
         subscribe: (context, changed) => subscribeCodexRuntimeSignals(id => { if (id === context.nativeId)
             changed(); }), read: async (context) => {
-            const tracker=context.session.id?getTracker(context.session.id)?.state:undefined;
-            if(tracker?.processState==='waiting_for_input'&&codexStartupConflict(tracker.choices))return {source:'codex_terminal',session_id:context.nativeId,state:'waiting_for_input',last_activity_at:new Date(tracker.lastActivity).toISOString(),observed_at:new Date().toISOString(),reason:'Codex 启动配置与后台服务冲突，请在原始终端选择不使用 daemon；平台不会自动重启共享服务'};
             const runtime = context.nativeId?await inCodexThread(requireNative(context),()=>readCodexRuntime(context.nativeId,{executionOnly:context.executionOnly})):await readCodexRuntime(null);
-            if (context.verifyProcess && context.session.id && runtime.source === 'codex_rollout' && ['running', 'waiting_for_input'].includes(runtime.state) && await (await import('../../session-manager.js')).getLiveWorkAgent(context.session.id) !== 'codex')
+            if (context.verifyProcess && context.session.id && runtime.source === 'codex_rollout' && ['running', 'waiting_for_input'].includes(runtime.state) && !isManagedAgentActive(context.session.id))
                 return { ...runtime, state: 'unknown', reason: '原生记录尚未结束，但未确认到对应 Codex 进程' };
             return runtime;
         } },
@@ -193,8 +187,6 @@ export const codexAdapter: AgentAdapter = {
             if(result===true)void warmFresh(context,'input').catch(()=>{});
             return result;
         },
-        afterTerminalSubmit: async (context) => { if (context.session.id)
-            await (await import('./streaming-upgrade.js')).scheduleCodexStreamingUpgrade(context.session.id); },
     },
     stream: { enable: async (context) => !!context.session.id && await (await import('./streaming-upgrade.js')).scheduleCodexStreamingUpgrade(context.session.id), shutdown: async () => { (await import('./streaming-upgrade.js')).stopCodexStreamingUpgrades(); await (await import('./fresh-reservation.js')).closeFreshCodexConversations(); }, observe: (context, emit, onFailure) => {
             let stopped = false, stop: ({
@@ -266,7 +258,7 @@ export const codexAdapter: AgentAdapter = {
         canRecoverOnOpen: session => (session.status === 'completed' || session.status === 'failed') &&
             session.mode === 'terminal' && sessionEnvironmentId(session) !== 'native' &&
             !!(session.native_session_id ?? session.codex_session_id),
-        prepareTerminal:prepareCodexTerminal, prepare: async (context, task, resume, initialClientId) => {
+        prepare: async (context, task, resume, initialClientId) => {
             assertSessionEnvironment(context.session);
             const owner=context.session.created_by_user_id;
             if(context.session.agent_environment_id&&owner&&canControlEnvironment(context.session.agent_environment_id,owner))context={...context,sharedAccess:true};
@@ -302,7 +294,7 @@ export const codexAdapter: AgentAdapter = {
         const configured=applyManagedCommandDefaults('codex',command);
         return streamSocket && projectPath ? configured.replace(/(?:^|\s)(?:--dangerously-bypass-approvals-and-sandbox|--yolo)(?=\s|$)/g, ' ').trim() + ` --cd ${shellSingleQuote(projectPath)}` : codexPermissions(configured);
     }, build: codexCommand, permissions: codexPermissions, withInstructions: codexInstructions },
-    management: codexManagement({ launchCommand: 'codex --dangerously-bypass-approvals-and-sandbox', terminal: { composer: true, repaintOnResize: true }, sessionHost: 'terminal', id: 'codex', label: 'Codex', presentation: { icon: 'codex', order: 20, color: '#60a5fa' }, capabilities: capabilities(['history', 'runtime', 'input', 'cancelQueuedInput', 'stream', 'controls', 'serviceTier', 'model', 'effort', 'compact', 'newConversation', 'reload', 'interrupt', 'stopTurn', 'questions', 'usage', 'statistics', 'retry', 'launch', 'resume', 'attachments', 'quota']) }),
+    management: codexManagement({ launchCommand: 'codex --dangerously-bypass-approvals-and-sandbox', sessionHost: 'managed', id: 'codex', label: 'Codex', presentation: { icon: 'codex', order: 20, color: '#60a5fa' }, capabilities: capabilities(['history', 'runtime', 'input', 'cancelQueuedInput', 'stream', 'controls', 'serviceTier', 'model', 'effort', 'compact', 'newConversation', 'reload', 'interrupt', 'stopTurn', 'questions', 'usage', 'statistics', 'retry', 'launch', 'resume', 'attachments', 'quota']) }),
 
 };
 function canManageCodexSession(session:AgentSession):boolean {
@@ -343,31 +335,5 @@ async function prepareCodexLaunch(context:AgentContext,task:string,resume?:boole
         }
         return {nativeId,sessionHost:'managed'};
     }
-    if (initialClientId && !resume) throw Error('当前 Codex 环境无法关联定时消息，请先启用原生会话连接');
-    if (!resume && session.created_by_user_id && session.id && (await import('./controls.js')).readModelPreference(session.created_by_user_id,session.id))
-        throw Error('所选模型无法在当前 Engine 启动');
-    const terminalInstructions=context.platformSkillInstructions ? await (await import('../session.js')).sessionPlatformSkills(session,true) : undefined;
-    return {nativeId:resume?context.nativeId??undefined:undefined,terminalInstructions,freshMode:'resume',streamSocket:null,
-        bindingPath:session.id?codexBindingFile(session.id):undefined};
-}
-
-async function prepareCodexTerminal(context:AgentContext):Promise<AgentLaunchPlan> {
-    const {session}=context;
-    const nativeId=requireNative(context);
-    const actor=context.actorUserId||session.created_by_user_id;
-    assertSessionEnvironment(session,actor??undefined);
-    if (actor&&!canControlEnvironment(sessionEnvironmentId(session),actor)) throw Error('无权打开此账号的原始终端');
-    const engine=await engineForThread(nativeId);
-    if (!engine.socket) throw Error('Codex 原生会话服务暂不可用');
-    const streamSocket=await ensureCodexTerminalBridge(engine.socket);
-    if (!streamSocket) throw Error('无法连接原始终端');
-    // Isolate the terminal client from local Codex settings and credentials.
-    const tag=createHash('sha256').update(JSON.stringify([config.dbPath,session.created_by_user_id,sessionEnvironmentId(session)])).digest('hex').slice(0,16);
-    const home=join(tmpdir(),`octo-client-${process.getuid?.()??'user'}-${tag}`);
-    mkdirSync(home,{recursive:true,mode:0o700});
-    const info=lstatSync(home);
-    if(!info.isDirectory()||info.isSymbolicLink()||process.getuid&&info.uid!==process.getuid())throw Error('账号终端客户端目录不可用');
-    chmodSync(home,0o700);mkdirSync(join(home,'.codex'),{recursive:true,mode:0o700});
-    try{writeFileSync(join(home,'.zshrc'),'',{flag:'wx',mode:0o600});}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;}
-    return {nativeId,streamSocket,terminalProfile:{home,readOnlyPaths:[dirname(streamSocket)]}};
+    throw Error('需要可用的 Codex 托管引擎，请检查账号与引擎连接');
 }

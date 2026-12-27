@@ -83,7 +83,7 @@ The initial critical suite verifies:
 - SQLite migration and durable app-session to native-conversation storage;
 - authenticated, per-user agent navigation state persistence;
 - automatic-resume API payloads and circuit-breaker signaling;
-- full browser restoration of project views and terminal agents after localStorage is
+- full browser restoration of project views and managed conversations after localStorage is
   cleared twice.
 
 Tests that require real Claude/OpenAI credentials are intentionally excluded
@@ -138,8 +138,7 @@ listener has been released. Apply the same check to detached processes, process
 groups and transient service units, including those created for manual
 verification. Check explicitly owned test databases, accounts, sessions and
 external fixtures after the processes exit. Record cleanup gaps before delivery. The E2E
-launcher gives the Codex terminal bridge the API process lifetime while exercising
-its real protocol forwarding through the fake upstream. Playwright requests a
+launcher uses an isolated database. Use `seedConversation` for pre-existing rows and a simulated engine for managed launch and recovery. Playwright requests a
 graceful shutdown on Unix so the API can close its helpers and checkpoint SQLite.
 
 Integration tests with uploads or screenshots must put attachments outside all

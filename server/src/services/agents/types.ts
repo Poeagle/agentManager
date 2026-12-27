@@ -35,11 +35,6 @@ export type AgentCapabilities = Record<AgentFeature, boolean>;
 export interface AgentDescriptor {
   environmentSelector?: 'account' | 'provider';
   launchCommand?: string;
-  terminal?: {
-    composer: boolean;
-    repaintOnResize: boolean;
-    onDemand?: boolean;
-  };
   sessionHost: "terminal" | "managed";
   id: AgentId;
   label: string;
@@ -812,7 +807,6 @@ export interface AgentInputPort {
     attachments?: ConversationAttachment[],
     options?: {afterCurrentTurn?: boolean; immediate?: boolean},
   ): Promise<boolean | "queued">;
-  afterTerminalSubmit(context: AgentContext): Promise<void>;
 }
 export interface AgentQuestionAnswer {
   answers: Record<string, { answers: string[] }>;
@@ -870,20 +864,11 @@ export interface AgentLifecyclePort {
   interrupt(context: AgentContext): Promise<void>;
   stopTurn(context: AgentContext, turnId: string): Promise<boolean>;
 }
-export interface AgentTerminalProfile {home:string;readOnlyPaths:string[]}
 export interface AgentLaunchPlan {
   sessionHost?: AgentDescriptor["sessionHost"];
   /** Durable public message identity for the first submitted input, when known. */
   initialMessageId?: string;
-  /** Thin terminal clients use a separate HOME and only their authorized transport paths. */
-  terminalProfile?:AgentTerminalProfile;
   nativeId?: string;
-  freshMode?: "resume" | "new";
-  streamSocket?: string | null;
-  bindingPath?: string;
-  preSpawnFiles?: Set<string>;
-  /** Instructions for a standalone CLI launched by this tab. */
-  terminalInstructions?: string;
 }
 export interface AgentCollaborationSelection {
   agent_id: string;
@@ -919,8 +904,6 @@ export interface AgentLaunchPort {
   managedAvailable?(session: AgentSession): boolean;
   /** An ended record can reconnect to its saved thread when the user opens it. */
   canRecoverOnOpen?(session: AgentSession): boolean;
-  /** Optional terminal client for an already managed conversation. */
-  prepareTerminal?(context: AgentContext): Promise<AgentLaunchPlan>;
   /** Fresh launch preserves a platform-generated UUID for its first user message. */
   supportsInitialClientId?: boolean;
   prepare(
@@ -947,13 +930,6 @@ export interface AgentIdentityPort {
   accountLabel?(session: AgentSession): string | undefined;
   matchesProcess?(args: string[]): boolean;
   legacyField?: "codex_session_id" | "claude_session_id";
-  discoverTerminal?(
-    context: AgentContext,
-    pid: number,
-    args: string[],
-  ): string | null | Promise<string | null>;
-  watchTerminal?(context: AgentContext, preSpawnFiles?: Set<string>): void;
-  captureTerminal?(context: AgentContext): void;
   /** Ingest known durable identities before deciding how to reconnect sessions. */
   recover?(): void;
   /** Recover older identities after HTTP starts. Expensive work runs outside the API event loop. */

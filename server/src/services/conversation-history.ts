@@ -20,7 +20,6 @@ export function snapshotConversation(sessionId:string) {
     const columns=(db.prepare('PRAGMA table_info(sessions)').all() as {name:string}[]).map(c=>`"${c.name}"`);
     db.prepare(`INSERT INTO sessions (${columns.join(',')}) SELECT ${columns.map(c=>c==='"id"'?'?':c).join(',')} FROM sessions WHERE id=?`).run(id,sessionId);
     db.prepare("UPDATE sessions SET status='cancelled',pid=NULL,external_socket=NULL,completed_at=datetime('now'),updated_at=datetime('now') WHERE id=?").run(id);
-    db.prepare('INSERT INTO pty_output(session_id,seq,data,created_at) SELECT ?,seq,data,created_at FROM pty_output WHERE session_id=?').run(id,sessionId);
   })();
   return id;
 }
@@ -60,7 +59,6 @@ export function restoreConversationSnapshot(sessionId:string,historyId:string) {
     db.prepare(`UPDATE sessions SET ${columns.map(column=>`${column}=(SELECT ${column} FROM sessions WHERE id=?)`).join(',')},status='cancelled',pid=NULL WHERE id=?`).run(...columns.map(()=>historyId),sessionId);
     const restored=db.prepare('SELECT native_session_id,codex_session_id,claude_session_id FROM sessions WHERE id=?').get(sessionId) as {native_session_id:string|null;codex_session_id:string|null;claude_session_id:string|null};
     db.prepare('UPDATE conversation_input_links SET native_id=? WHERE session_id=?').run(restored.native_session_id||restored.codex_session_id||restored.claude_session_id,sessionId);
-    db.prepare('DELETE FROM pty_output WHERE session_id=?').run(historyId);
     db.prepare('DELETE FROM sessions WHERE id=?').run(historyId);
   })();
 }

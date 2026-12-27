@@ -102,7 +102,7 @@ beforeEach(async () => {
       interaction:{processState:display.processState,promptType:display.promptType},
       runtime:{state:display.processState==='busy'?'running':display.processState}};
   });
-  app.get<{Params: {id: string}}>('/api/sessions/:id/display', async (req, reply) => {
+  app.get<{Params: {id: string}}>('/api/sessions/:id/state', async (req, reply) => {
     displayRequests.push(req.url);
     if (!userCanUseSessionTool(req.user!.id, req.params.id, 'codex', 'session')) return reply.code(404).send({error: 'Session not found'});
     return {...display};

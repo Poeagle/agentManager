@@ -461,7 +461,7 @@ export const api = {
     nativeChildren: (id: string, signal?: AbortSignal) => fetchJSON<{children: NativeAgentChild[]}>(`/sessions/${encodeURIComponent(id)}/native-children`, {signal}),
     nativeChildReplies: (id: string, childId: string, signal?: AbortSignal) => fetchJSON<{replies: string[]}>(`/sessions/${encodeURIComponent(id)}/native-children?child_id=${encodeURIComponent(childId)}`, {signal}),
     ignoreQuestions:(id:string,questionIds:string[],ignored=true)=>fetchJSON<{ok:boolean;ignored_question_ids:string[]}>(`/sessions/${encodeURIComponent(id)}/questions/ignore`,{method:'POST',body:JSON.stringify({question_ids:questionIds,ignored})}),
-    create: (data: { project_path: string; tab_name?:string; launch_preference?:{model_id:string}; allow_private_knowledge?: boolean; task?: string; mode?: 'session' | 'terminal'; project_id?: string; cli_type?: string;environment_id?:string;client_id?:string;background_start?:boolean }) =>
+    create: (data: { project_path: string; tab_name?:string; launch_preference?:{model_id:string}; allow_private_knowledge?: boolean; task?: string; mode?: 'session'; project_id?: string; cli_type?: string;environment_id?:string;client_id?:string;background_start?:boolean }) =>
       fetchJSON<{ ok: boolean; session: Session }>('/sessions', {
         method: 'POST',
         body: JSON.stringify(data),
@@ -473,21 +473,6 @@ export const api = {
         method: 'POST',
         body: JSON.stringify({}),
       }),
-    discoverable: (projectPath?: string) => {
-      const qs = projectPath ? `?project_path=${encodeURIComponent(projectPath)}` : '';
-      return fetchJSON<{ sessions: DiscoverableSession[] }>(`/sessions/discoverable${qs}`);
-    },
-    adopt: (socketPath: string, projectId?: string) =>
-      fetchJSON<{ ok: boolean; session: Session }>('/sessions/adopt', {
-        method: 'POST',
-        body: JSON.stringify({ socket_path: socketPath, project_id: projectId }),
-      }),
-    output: (id: string, opts?: { before?: number; limit?: number }) => {
-      const qs = new URLSearchParams();
-      if (opts?.before != null) qs.set('before', String(opts.before));
-      if (opts?.limit != null) qs.set('limit', String(opts.limit));
-      return fetchJSON<SessionOutput>(`/sessions/${id}/output?${qs}`);
-    },
     pasteImage: (id: string, dataUrl: string, signal?: AbortSignal) =>
       fetchJSON<{ ok: boolean; path: string }>(`/sessions/${encodeURIComponent(id)}/paste-image`, {
         method: 'POST', body: JSON.stringify({ dataUrl }), signal,
@@ -533,13 +518,6 @@ export const api = {
       fetchJSON<{ ok: boolean; session: Session }>('/sessions/resume-claude', { method: 'POST', body: JSON.stringify(data) }),
     deleteClaudeHistory: (uuid: string, projectId: string) =>
       fetchJSON<{ ok: boolean }>(`/sessions/claude-history/${encodeURIComponent(uuid)}?project_id=${encodeURIComponent(projectId)}`, { method: 'DELETE' }),
-    renderedOutput: (id: string, cols?: number, rows?: number, signal?: AbortSignal) => {
-      const qs = new URLSearchParams();
-      if (cols) qs.set('cols', String(cols));
-      if (rows) qs.set('rows', String(rows));
-      const qsStr = qs.toString();
-      return fetchJSON<{ rendered: string }>(`/sessions/${id}/rendered-output${qsStr ? `?${qsStr}` : ''}`, { signal });
-    },
   },
   events: {
     list: (params?: { session_id?: string; project_id?: string; project_path?: string; limit?: number }) => {
@@ -829,17 +807,6 @@ export const api = {
     checkSend:(sessionId:string,payload:SendGuardPayload,signal?:AbortSignal)=>fetchJSON<SendGuardCheck>(`/sessions/${encodeURIComponent(sessionId)}/input-check`,{method:'POST',body:JSON.stringify(payload),signal}),
     sendInput:(sessionId:string,input:string,clientId?:string,attachments?:ConversationAttachment[],batch?:Array<{length:number;attachments:number}>,guardToken?:string,expectedNativeId?:string)=>fetchJSON<{status:string;native_id?:string;guard_action?:'brief'}>(`/sessions/${encodeURIComponent(sessionId)}/input`,{method:'POST',body:JSON.stringify({input,source:'conversation',client_id:clientId,attachments,batch,guard_token:guardToken,expected_native_id:expectedNativeId})}),
     capabilities: () => fetchJSON<AgentApiContract>('/agent/capabilities'),
-    execute: (sessionId: string, opts: {
-      input: string;
-      waitFor?: string;
-      timeout?: number;
-      stripAnsi?: boolean;
-      quiescenceMs?: number;
-    }) =>
-      fetchJSON<ExecuteResult>(`/sessions/${sessionId}/execute`, {
-        method: 'POST',
-        body: JSON.stringify(opts),
-      }),
     state: (sessionId: string) =>
       fetchJSON<SessionStateResponse>(`/sessions/${sessionId}/state`),
   },
@@ -1529,27 +1496,6 @@ export interface Task {
   created_at: string;
 }
 
-export interface ExecuteResult {
-  id: string;
-  status: 'completed' | 'timeout' | 'pattern_matched';
-  output: string;
-  durationMs: number;
-  state: SessionStateResponse;
-}
-
-export interface DiscoverableSession {
-  socketPath: string;
-  projectPath: string;
-  task: string;
-  startedAt: string;
-  cliType?: string;
-}
-
-export interface SessionOutput {
-  chunks: { seq: number; data: string }[];
-  hasMore: boolean;
-  oldestSeq: number | null;
-}
 
 export interface ConversationCostEstimate {amount:number|null;unit:string;complete:boolean;rate_date?:string;basis?:string;breakdown?:{input:number;cache:number;output:number;reasoning:number|null}}
 export interface ConversationInterval {coverage?:StatisticsCoverage;reasons?:StatisticsReason[];cost?:ConversationCostEstimate|null;tokens:Record<string,number|null>|null;requests:number;tool_calls:number;tool_rounds:number;complete:boolean;shared_messages:number;shared_reference?:boolean;unassigned?:ConversationInterval}

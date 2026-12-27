@@ -189,9 +189,9 @@ cmd_start() {
   # Native module guard: if native modules fail to load (e.g., Node version
   # changed since install via apt/brew/nvm, causing NODE_MODULE_VERSION mismatch),
   # rebuild them against the current Node. Works on Linux and macOS.
-  if ! node -e "require('better-sqlite3'); require('node-pty-prebuilt-multiarch')" >/dev/null 2>&1; then
+  if ! node -e "require('better-sqlite3')" >/dev/null 2>&1; then
     log_warn "Native module mismatch — rebuilding for current Node..."
-    if npm rebuild better-sqlite3 node-pty-prebuilt-multiarch >> "$AGENTMANAGER_DIR/logs/agentmanager.log" 2>&1; then
+    if npm rebuild better-sqlite3 >> "$AGENTMANAGER_DIR/logs/agentmanager.log" 2>&1; then
       log_ok "Rebuild complete"
     else
       log_error "Rebuild failed — see $AGENTMANAGER_DIR/logs/agentmanager.log"

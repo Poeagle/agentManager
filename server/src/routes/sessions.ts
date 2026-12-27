@@ -12,11 +12,7 @@ import {nativeConversationId} from '../services/session-identity.js';
 import type {FastifyPluginAsync,FastifyRequest} from 'fastify';
 import {createRequire} from 'module';
 const require = createRequire(import.meta.url);
-const { Terminal: HeadlessTerminal } = require('@xterm/headless') as { Terminal: any };
-const { SerializeAddon } = require('@xterm/addon-serialize') as { SerializeAddon: any };
 import * as sessionManager from '../services/session-manager.js';
-import {RESIZE_MARKER,registerPendingSpawn} from '../services/session-manager.js';
-import {getTracker} from '../services/session-state.js';
 import {getDb} from '../db/index.js';
 import {stillAuthorizedRead,selectsOnly,getUserTabUsage,isAdmin,userCanUseSessionTool,userCanAccessSession,sessionAccessLevel,readableSessionLevels,sessionAccessChanged,userHasProjectLevel,userCanUseToolForProject,userOwnsProject,userOwnsProjectPath,userProjectIds,hashApiKey,readSessionCookie,type SessionAccessLevel} from '../auth.js';
 import {scanClaudeHistory} from '../services/session-scanner.js';
@@ -176,7 +172,6 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
         const current=sessionManager.getSession(session.id);
         const key=keyHash?getDb().prepare('SELECT expires_at FROM api_keys WHERE token_hash=? AND user_id=?').get(keyHash,userId) as {expires_at:string}|undefined:null;
         if(!current||!['running','detached'].includes(current.status)||nativeConversationId(current)!==nativeConversationId(session)||current.created_by_user_id!==userId||!userHasPermission(userId,'agent_api','write')||keyHash&&(!key||Date.parse(key.expires_at)<=Date.now())||!canAccessSessionByRow(userId,current)||!canUseSessionEnvironment(current,userId)){stop();return;}
-        if(onlyTimedOut&&await sessionManager.terminalReconnectTimedOut(session.id)!==true){stop();return;}
         const promote=sessionManager.canPromoteTerminalConversation(current);
         const result=await sessionManager.reloadAgentSessionById(session.id,promote?{idleOnly:true,promoteForUser:userId}:{idleOnly:true});
         if(result.ok||(!result.awaiting_idle&&!result.error?.includes('会话仍在执行'))){
@@ -191,21 +186,6 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     catch{return false;}
     timer=setTimeout(stop,24*60*60*1000);timer.unref();deferredReloads.set(session.id,stop);return true;
   }
-  // Recovery is deliberately limited to the requester's own terminals whose
-  // current screen proves the native client has already stopped reconnecting.
-  app.post<{Body?:{confirmed_no_drafts?:boolean}}>('/sessions/recover-terminals',async(req,reply)=>{
-    if(!requirePermission(req,reply,'agent_api','write'))return reply;
-    if(req.body?.confirmed_no_drafts!==true)return reply.code(400).send({error:'请先确认终端没有需要保留的未发送草稿'});
-    const token=req.apiKeyGrants?/^Bearer (\S+)$/.exec(req.headers.authorization||'')?.[1]:undefined,keyHash=token?hashApiKey(token):null;
-    const sessions=sessionManager.listSessionsForUser(req.user!.id).filter(session=>session.created_by_user_id===req.user!.id&&session.cli_type==='codex'&&['running','detached'].includes(session.status)&&nativeConversationId(session)&&canAccessSessionByRow(req.user!.id,session)&&canUseSessionEnvironment(session,req.user!.id));
-    let scheduled=0,unavailable=0;const examined=sessions.slice(0,100);
-    for(let i=0;i<examined.length;i+=4){
-      const batch=examined.slice(i,i+4),states=await Promise.all(batch.map(session=>sessionManager.terminalReconnectTimedOut(session.id)));
-      for(let n=0;n<batch.length;n++)if(states[n]===null)unavailable++;else if(states[n]===true&&reloadWhenIdle(batch[n],req.user!.id,keyHash,true))scheduled++;
-    }
-    return {ok:true,examined:examined.length,scheduled,unavailable,skipped:sessions.length-examined.length};
-  });
-  // List sessions
   app.get<{
     Querystring: { status?: string; project_id?: string; view?: 'summary' | 'full' | 'workspace'; session_id?: string; include_usage?: string };
   }>('/sessions', async (req, reply) => {
@@ -245,22 +225,6 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     });
     if (!workspaceView && selectsOnly(req,'sessions.id')) return {sessions:visible.map(({id})=>({id}))};
     const usage = includeUsage ? readSessionListUsage(visible) : undefined;
-    const outputActivity = new Map<string, string>();
-    if (visible.length > 0) {
-      // The (session_id, seq) index can seek directly to the newest chunk per
-      // session. The list only needs its timestamp, regardless of output size.
-      const rows = getDb().prepare(`
-        SELECT requested.value AS session_id, (
-          SELECT created_at FROM pty_output
-          WHERE session_id = requested.value
-          ORDER BY seq DESC LIMIT 1
-        ) AS created_at
-        FROM json_each(?) AS requested
-      `).all(JSON.stringify(visible.map(session => session.id))) as Array<{ session_id: string; created_at: string | null }>;
-      for (const row of rows) {
-        if (row.created_at !== null) outputActivity.set(row.session_id, row.created_at);
-      }
-    }
     const paused = memoryPausedSessions(visible);
     const present = sessionPresenter(req.user!.id);
     const account = sessionAccountLabels();
@@ -269,10 +233,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
       // lights are correct on first load, before any WS state_change arrives.
       .map(async (s: any) => {
         const deletion = sessionRecordDeletion(s.id);
-        const st = getTracker(s.id)?.state;
-        const lastActivityAt = st?.lastActivity
-          ? new Date(st.lastActivity).toISOString()
-          : sqliteUtcToIso(outputActivity.get(s.id) ?? s.updated_at ?? s.completed_at ?? s.started_at ?? s.created_at);
+        const lastActivityAt = sqliteUtcToIso(s.updated_at ?? s.completed_at ?? s.started_at ?? s.created_at);
         const record = {
           ...s,my_access_level:levels.get(s.id),can_manage_access:canManageTabAccess(req.user!.id,s),
           ...present(s),...presentAgentSession(s),...account(s),
@@ -283,7 +244,6 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
           last_activity_at: lastActivityAt,
           content_summary: humanSessionTask(s.task),
           ...(usage ? {recorded_usage:usage.get(s.id) ?? null} : {}),
-          ...(st ? { processState: st.processState, promptType: st.promptType, isPermission: st.isPermission } : {}),
         };
         if (summary) {
           const observation = workspaceView ? observedSessionRuntime(s) : undefined;
@@ -311,43 +271,6 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
         };
       }));
     return { sessions, ...(summary ? {view:workspaceView ? 'workspace' : 'summary'} : {}) };
-  });
-
-  // Discover external detached sessions available for adoption
-  // (must be registered before /sessions/:id to avoid parameterized route match)
-  app.get<{
-    Querystring: { project_path?: string };
-  }>('/sessions/discoverable', async (req) => {
-    if (!isAdmin(req.user!.id)) return { sessions: [] };
-    if (req.query.project_path && !userOwnsProjectPath(req.user!.id, req.query.project_path)) {
-      return { sessions: [] };
-    }
-    const sessions = await sessionManager.discoverExternalSessions(req.query.project_path);
-    return { sessions };
-  });
-
-  // Adopt an external detached session into AgentManager
-  app.post<{
-    Body: { socket_path: string; project_id?: string };
-  }>('/sessions/adopt', async (req, reply) => {
-    if (!isAdmin(req.user!.id)) return reply.status(403).send({ error: 'Admin only' });
-    const { socket_path, project_id } = req.body as any;
-    if (!socket_path) {
-      return reply.status(400).send({ error: 'socket_path is required' });
-    }
-    if (!project_id || !userCanUseToolForProject(req.user!.id, project_id, 'terminal', 'claude')) {
-      return reply.status(400).send({ error: 'project_id is required and must be accessible' });
-    }
-
-    const session = await sessionManager.adoptDtachSession(socket_path, project_id, req.user!.id);
-    if (!session) {
-      return reply.status(404).send({ error: 'Socket not found or not alive' });
-    }
-    if (!canAccessSessionById(req.user!.id, session.id, 'terminal', normalizeCliType(session.cli_type))) {
-      return reply.status(403).send({ error: 'Project not found or not yours' });
-    }
-
-    return { ok: true, session };
   });
 
   // Get single session
@@ -1009,13 +932,13 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     return { ok: true };
   });
 
-  // Create and start a new session (or plain terminal)
+  // Create and start a new session
   app.post<{
     Body: {
       project_path: string;
       task?: string;
       project_id?: string;
-      mode?: 'session' | 'terminal';
+      mode?: 'session';
       cli_type?: string;
       environment_id?: string;
       client_id?: string;
@@ -1029,17 +952,17 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     if(client_id!==undefined&&(typeof client_id!=='string'||!/^[a-zA-Z0-9_-]{1,100}$/.test(client_id)))return reply.status(400).send({error:'Invalid client_id'});
     const { allow_private_knowledge: allowPrivateKnowledge, background_start: backgroundStart } = req.body;
     if (backgroundStart !== undefined && (typeof backgroundStart !== 'boolean' || backgroundStart &&
-        (mode === 'terminal' || typeof task === 'string' && task.trim())))
+        (typeof task === 'string' && task.trim())))
       return reply.code(400).send({error:'background_start applies to idle agent creation only'});
-    if (allowPrivateKnowledge !== undefined && (typeof allowPrivateKnowledge !== 'boolean' || mode === 'terminal'))
+    if (allowPrivateKnowledge !== undefined && typeof allowPrivateKnowledge !== 'boolean')
       return reply.code(400).send({error:'个人记忆与 Skill 选项仅适用于会话模式'});
     const cliType = getAgent(cli_type||'claude').descriptor.id;
-    if (mode !== undefined && mode !== 'session' && mode !== 'terminal') return reply.status(400).send({ error: 'mode must be session or terminal' });
+    if (mode !== undefined && mode !== 'session') return reply.status(400).send({ error: 'mode must be session' });
     const environmentId=(req.body as {environment_id?:unknown}).environment_id;
     const environmentCapability=getAgent(cliType).environment;
-    if(environmentId!==undefined){if(typeof environmentId!=='string'||mode==='terminal')return reply.code(400).send({error:'环境仅适用于会话模式'});if(cliType!=='codex'&&!environmentCapability)return reply.code(400).send({error:'当前 Agent 不支持选择环境'});try{assertEnvironmentUse(cliType,environmentId,req.user!.id);}catch{return reply.code(403).send({error:'无权使用所选环境'});}}
-    if(cliType==='codex'&&mode!=='terminal'&&environmentId===undefined){try{assertEnvironmentUse('codex','native',req.user!.id);}catch{return reply.code(403).send({error:'无权使用默认 Codex 环境，请选择已授权的账号环境'});}}
-    const requestedMode = mode === 'terminal' ? 'terminal' : 'session';
+    if(environmentId!==undefined){if(typeof environmentId!=='string')return reply.code(400).send({error:'环境仅适用于会话模式'});if(cliType!=='codex'&&!environmentCapability)return reply.code(400).send({error:'当前 Agent 不支持选择环境'});try{assertEnvironmentUse(cliType,environmentId,req.user!.id);}catch{return reply.code(403).send({error:'无权使用所选环境'});}}
+    if(cliType==='codex'&&environmentId===undefined){try{assertEnvironmentUse('codex','native',req.user!.id);}catch{return reply.code(403).send({error:'无权使用默认 Codex 环境，请选择已授权的账号环境'});}}
+    const requestedMode = 'session';
     if(requestedMode==='session'&&!getAgent(cliType).descriptor.capabilities.launch)return reply.code(409).send({error:'此 Agent 不支持创建会话'});
     const usage = getUserTabUsage(req.user!.id);
     if (!usage.allowed) return reply.status(429).send({ error: `已达到活动 agent 上限（${usage.limit}）` });
@@ -1050,7 +973,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     let canonicalProjectPath: string;
     if (resolvedProjectId) {
       const row = getDb().prepare('SELECT id, path FROM projects WHERE id = ?').get(resolvedProjectId) as { id: string; path: string } | undefined;
-      if (!row || !userCanUseToolForProject(req.user!.id, resolvedProjectId, requestedMode, requestedMode === 'terminal' ? 'claude' : cliType)) {
+      if (!row || !userCanUseToolForProject(req.user!.id, resolvedProjectId, requestedMode, cliType)) {
         return reply.status(403).send({ error: 'Project not found or not yours' });
       }
       if (project_path !== row.path) {
@@ -1059,17 +982,11 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
       canonicalProjectPath = row.path;
     } else {
       const row = getDb().prepare('SELECT id, path FROM projects WHERE path = ?').get(project_path) as { id: string; path: string } | undefined;
-      if (!row || !userCanUseToolForProject(req.user!.id, row.id, requestedMode, requestedMode === 'terminal' ? 'claude' : cliType)) {
+      if (!row || !userCanUseToolForProject(req.user!.id, row.id, requestedMode, cliType)) {
         return reply.status(403).send({ error: 'Project not found or not yours' });
       }
       resolvedProjectId = row.id;
       canonicalProjectPath = row.path;
-    }
-
-    if (mode === 'terminal') {
-      const session = sessionManager.createSession(canonicalProjectPath, 'Terminal', resolvedProjectId, 'claude', req.user!.id, 'terminal');
-      registerPendingSpawn(session.id, { projectPath: canonicalProjectPath, task: 'Terminal', mode: 'terminal', projectId: resolvedProjectId });
-      return { ok: true, session };
     }
 
     if (task !== undefined && typeof task !== 'string') return reply.status(400).send({ error: 'task must be a string' });
@@ -1109,9 +1026,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
       ? getAgent(cliType).environment?.storageId?.(environmentId)||environmentId
       : undefined;
     if(storedEnvironmentId)getDb().prepare('UPDATE sessions SET agent_environment_id=? WHERE id=?').run(storedEnvironmentId,session.id);
-    const adapter=getAgent(cliType);
-    const pending=sessionManager.getSession(session.id)!;
-    if(adapter.descriptor.sessionHost==='managed'||adapter.launch.managedAvailable?.(pending)){
+    {
       const launch = () => sessionManager.spawnSession(session.id,canonicalProjectPath,initialTask,120,40,cliType,client_id);
       const fail = () => getDb().prepare(`UPDATE sessions SET status='failed',completed_at=datetime('now'),updated_at=datetime('now')
         WHERE id=? AND status IN ('pending','launching')`).run(session.id).changes > 0;
@@ -1134,8 +1049,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
         fail();
         return reply.code(409).send({error:error instanceof Error?error.message:'会话启动失败'});
       }
-    } else registerPendingSpawn(session.id, { projectPath: canonicalProjectPath, task: initialTask, mode: 'session', projectId: resolvedProjectId, cliType });
-
+    }
     const created = sessionManager.getSession(session.id);
     if (!created || !canUseSessionEnvironment(created, req.user!.id)) return {ok:true,session:created};
     return {ok:true,session:{...created,...sessionAccountLabels()(created)}};
@@ -1204,16 +1118,15 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     if (running.length === 0) return { active: false, summary: 'No active sessions in Agents.' };
 
     const sessions = running.map(s => {
-      const tracker = getTracker(s.id);
-      const state = tracker?.state;
+      const state = observedSessionRuntime(s);
       const mins = s.started_at ? Math.round((Date.now() - new Date(s.started_at).getTime()) / 60000) : 0;
-      return `${s.id}: "${s.task.slice(0, 80)}" [${state?.processState ?? 'unknown'}] ${mins}m`;
+      return `${s.id}: "${s.task.slice(0, 80)}" [${state?.state ?? 'unknown'}] ${mins}m`;
     });
 
     return { active: true, count: running.length, sessions };
   });
 
-  // Reconnect to a detached tmux session
+  // Reattach the existing managed conversation
   app.post<{
     Params: { id: string };
   }>('/sessions/:id/reconnect', async (req, reply) => {
@@ -1221,140 +1134,8 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     if (!session || !canAccessSessionByRow(req.user!.id, session)) return reply.status(404).send({ error: 'Session not found' });
 
     const reconnected = await attachExistingSession(req.params.id);
-    if (!reconnected) return reply.status(409).send({ error: '未能连接现有终端；请查看原始终端状态，进程已退出时需恢复会话。' });
+    if (!reconnected) return reply.status(409).send({ error: '未能连接托管会话，请刷新页面并检查会话状态。' });
     return { ok: true, session: sessionManager.getSession(req.params.id) };
-  });
-
-  // Paginated PTY output (stored in SQLite)
-  app.get<{
-    Params: { id: string };
-    Querystring: { before?: string; limit?: string };
-  }>('/sessions/:id/output', async (req, reply) => {
-    const session = sessionManager.getSession(req.params.id);
-    if (!session || !canAccessSessionByRow(req.user!.id, session)) return reply.status(404).send({ error: 'Session not found' });
-
-    const before = req.query.before ? parseInt(req.query.before, 10) : undefined;
-    const limit = Math.min(parseInt(req.query.limit || '500', 10) || 500, 2000);
-
-    return sessionManager.querySessionOutput(req.params.id, { before, limit });
-  });
-
-  // Rendered terminal history — replays PTY data through a headless terminal,
-  // processing resize markers so the terminal dimensions match the original
-  // session at every point. This ensures TUI cursor movements render correctly.
-  app.get<{
-    Params: { id: string };
-    Querystring: { cols?: string; rows?: string };
-  }>('/sessions/:id/rendered-output', async (req, reply) => {
-    const session = sessionManager.getSession(req.params.id);
-    if (!session || !canAccessSessionByRow(req.user!.id, session)) return reply.status(404).send({ error: 'Session not found' });
-
-    // Fallback dimensions if no resize markers exist
-    const fallbackCols = Math.min(parseInt(req.query.cols || '120', 10) || 120, 300);
-    const fallbackRows = Math.min(parseInt(req.query.rows || '40', 10) || 40, 200);
-
-    // Load PTY chunks (including resize markers). Cap at 50k chunks to
-    // prevent the headless terminal from choking on very large sessions.
-    const allChunks = sessionManager.querySessionOutput(req.params.id, { limit: 50000 });
-
-    // Replay data gone (an ended session — pty_output was deleted on exit)?
-    // Fall back to the final-screen snapshot captured when the session closed,
-    // so it can still be restored to how it looked at the end.
-    if (allChunks.chunks.length === 0) {
-      const snap = sessionManager.getSessionSnapshot(req.params.id);
-      return { rendered: snap?.rendered ?? '' };
-    }
-
-    // Separate resize markers from data chunks. Find first resize to set
-    // initial dimensions, then build ordered segments.
-    let initCols = fallbackCols;
-    let initRows = fallbackRows;
-
-    // Find the first resize marker to use as initial dimensions
-    for (const chunk of allChunks.chunks) {
-      if (chunk.data.startsWith(RESIZE_MARKER)) {
-        const parts = chunk.data.slice(RESIZE_MARKER.length).split(',');
-        initCols = parseInt(parts[0], 10) || fallbackCols;
-        initRows = parseInt(parts[1], 10) || fallbackRows;
-        break;
-      }
-    }
-
-    const term = new HeadlessTerminal({
-      cols: initCols, rows: initRows, scrollback: 200000, allowProposedApi: true,
-    });
-    const serializeAddon = new SerializeAddon();
-    term.loadAddon(serializeAddon);
-
-    // Process chunks sequentially, resizing when markers are encountered.
-    // Write in bounded batches (~512KB) so the headless terminal's internal
-    // write queue can drain properly — one giant multi-MB write can stall.
-    const MAX_BATCH = 512 * 1024;
-    const rendered = await new Promise<string>((resolve) => {
-      let idx = 0;
-
-      function processNext() {
-        let batchData = '';
-        while (idx < allChunks.chunks.length) {
-          const chunk = allChunks.chunks[idx];
-          if (chunk.data.startsWith(RESIZE_MARKER)) {
-            // Flush accumulated data first, then resize
-            if (batchData) {
-              term.write(batchData);
-              batchData = '';
-            }
-            const parts = chunk.data.slice(RESIZE_MARKER.length).split(',');
-            const newCols = parseInt(parts[0], 10);
-            const newRows = parseInt(parts[1], 10);
-            if (newCols > 0 && newRows > 0) {
-              term.resize(newCols, newRows);
-            }
-            idx++;
-            continue;
-          }
-          batchData += chunk.data;
-          idx++;
-          // Flush when batch exceeds size limit — use callback to chain next batch
-          if (batchData.length >= MAX_BATCH) {
-            term.write(batchData, () => processNext());
-            return;
-          }
-        }
-
-        // Flush remaining data then finalize. Always use the callback form
-        // to drain the async write queue — previous term.write() calls (at
-        // resize boundaries) may still be pending.
-        term.write(batchData, () => finalize());
-      }
-
-      function finalize() {
-        const result = serializeAddon.serialize();
-        term.dispose();
-
-        // Collapse runs of blank lines to max 1
-        const isBlank = (line: string) => line.replace(/\x1b\[[0-9;]*m/g, '').trim() === '';
-        const lines = result.split('\n');
-        const collapsed: string[] = [];
-        let blankRun = 0;
-        for (const line of lines) {
-          if (isBlank(line)) {
-            blankRun++;
-            if (blankRun <= 1) collapsed.push('');
-          } else {
-            blankRun = 0;
-            collapsed.push(line);
-          }
-        }
-        // Strip leading/trailing blanks
-        while (collapsed.length > 0 && collapsed[0] === '') collapsed.shift();
-        while (collapsed.length > 0 && collapsed[collapsed.length - 1] === '') collapsed.pop();
-        resolve(collapsed.join('\n'));
-      }
-
-      processNext();
-    });
-
-    return { rendered };
   });
 
 

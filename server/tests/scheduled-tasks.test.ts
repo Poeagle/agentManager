@@ -1,15 +1,13 @@
+import {AgentSubmissionError} from '../src/services/agents/submission.js';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const manager = vi.hoisted(() => ({
   createSession: vi.fn(),
   spawnSession: vi.fn(),
-  spawnTerminal: vi.fn(),
   getSession: vi.fn(),
   isSessionRecordDeleting: vi.fn(() => false),
   isSessionActive: vi.fn(() => true),
-  writeToSession: vi.fn(() => true),
-  reconnectSession: vi.fn(),
   recoverSessionOnAttach: vi.fn(),
   resumeSessionById: vi.fn(),
   newSessionConversation: vi.fn(),
@@ -17,7 +15,6 @@ const manager = vi.hoisted(() => ({
 const quota = vi.hoisted(() => ({
   readCodexWeeklyQuota: vi.fn(),
 }));
-const tracker = vi.hoisted(() => ({ getTracker: vi.fn() }));
 
 const catalog = vi.hoisted(() => vi.fn());
 const readHistory = vi.hoisted(() => vi.fn());
@@ -25,7 +22,6 @@ vi.mock('../src/services/conversation-reader.js', async original => ({...(await 
 vi.mock('../src/services/agents/codex/controls.js', async (original) => ({ ...(await original<typeof import('../src/services/agents/codex/controls.js')>()), readEngineModelsForEnvironment: catalog }));
 vi.mock('../src/services/session-manager.js', () => manager);
 vi.mock('../src/services/agents/codex/quota.js', () => quota);
-vi.mock('../src/services/session-state.js', () => tracker);
 vi.mock('../src/services/conversation-input-links.js', async original => ({...(await original<typeof import('../src/services/conversation-input-links.js')>()),rememberConversationInput:vi.fn(async()=>true)}));
 
 import { authHook, createSession as createAuthSession, createUser, setProjectToolAccess } from '../src/auth.js';
@@ -48,14 +44,25 @@ describe('scheduled task API', () => {
   let otherId: string;
   let cookie: string;
 
+
+  const dispatch = vi.fn(async (_id:string,_input:string)=>true);
+  function managedTarget(id:string,agent='codex') {
+    const adapter=getAgent(agent);
+    getDb().prepare("UPDATE sessions SET mode='session',cli_type=? WHERE id=?").run(agent,id);
+    getDb().prepare('UPDATE sessions SET native_session_id=? WHERE id=?').run('native-'+id,id);
+    manager.getSession.mockImplementation(key=>getDb().prepare('SELECT * FROM sessions WHERE id=?').get(key));
+    vi.spyOn(adapter.input,'submit').mockImplementation(async(context,input)=>dispatch(context.session.id!,input));
+    if(adapter.input.hasQueuedFollowUp)vi.spyOn(adapter.input,'hasQueuedFollowUp').mockResolvedValue(false);
+    return vi.spyOn(adapter.runtime,'read').mockResolvedValue({state:'idle'} as any);
+  }
+
   beforeEach(async () => {
     vi.clearAllMocks();
     manager.spawnSession.mockReset();
     manager.newSessionConversation.mockReset();
     readHistory.mockReset().mockResolvedValue({available:true,messages:[],has_more:false,reset:false,generation:'fixture'});
     manager.isSessionActive.mockReturnValue(true);
-    manager.writeToSession.mockReturnValue(true);
-    tracker.getTracker.mockReturnValue({ state: { processState: 'idle', promptType: null, isPermission: false }, hasPendingExecute: false });
+    dispatch.mockReset().mockResolvedValue(true);
     quota.readCodexWeeklyQuota.mockResolvedValue({
       usedPercent: 35, remainingPercent: 65, windowDurationMins: 10_080,
       resetsAt: 1_787_196_804, planType: 'pro', checkedAt: '2026-08-13T08:00:00.000Z',
@@ -275,7 +282,7 @@ print(json.dumps(dict(version=1,summary="report",level="warning",content=[dict(t
     const other = 'agentmanager_session=' + createAuthSession(otherId);
     for (const url of ['/runs?view=full', path]) expect((await request(url, 'GET', undefined, other)).statusCode).toBe(404);
     expect(manager.spawnSession).not.toHaveBeenCalled();
-    expect(manager.writeToSession).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
     expect(manager.getSession).not.toHaveBeenCalled();
     setProjectToolAccess({
       projectId: 'project-1',
@@ -501,7 +508,7 @@ with tempfile.NamedTemporaryFile() as f:
       const task=await program({runtime:'workflow',steps:[{name:'检查',runtime:'shell',source},{name:'AI',runtime:'ai',prompt:'{{previous.result.missing}}'}]});
       expect((await task.run()).status).toBe('failed');
       expect((await task.feed())[0].result.steps[1].status).toBe(source==='exit 7'?'skipped':'failed');
-      expect(manager.writeToSession).not.toHaveBeenCalled();
+      expect(dispatch).not.toHaveBeenCalled();
     }
   });
 
@@ -880,7 +887,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
     vi.spyOn(Date, 'now').mockReturnValue(now);
     getDb().prepare(`INSERT INTO sessions (id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES ('busy-tab','project-1','Work','running','session','codex',?)`).run(ownerId);
     manager.getSession.mockReturnValue({ id: 'busy-tab', project_id: 'project-1', created_by_user_id: ownerId, status: 'running', mode: 'session', cli_type: 'codex' });
-    tracker.getTracker.mockReturnValue({ state: { processState: 'busy' }, hasPendingExecute: false });
+    const runtime=managedTarget('busy-tab').mockResolvedValue({state:'running'} as any);
     const created = await app.inject({ method: 'POST', url: '/api/scheduled-tasks', headers: { cookie }, payload: {
       project_id: 'project-1', name: 'Busy target', prompt: 'inspect', schedule_kind: 'interval', schedule_value: '30', timezone: 'UTC',
       target_type: 'existing', target_session_id: 'busy-tab', start_conditions: { operator: 'and', conditions: [{ type: 'target_idle', value: true }] },
@@ -889,16 +896,16 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
     const id = created.json().task.id;
     getDb().prepare('UPDATE scheduled_tasks SET next_run_at = ? WHERE id = ?').run('2026-10-13T10:00:00.000Z', id);
     await tickScheduledTasks(now);
-    expect(manager.writeToSession).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
     expect(getDb().prepare('SELECT next_run_at, enabled, consecutive_failures, last_status FROM scheduled_tasks WHERE id = ?').get(id))
       .toEqual({ next_run_at: '2026-10-13T10:30:00.000Z', enabled: 1, consecutive_failures: 0, last_status: 'skipped' });
     expect(getDb().prepare('SELECT status,scheduled_for FROM scheduled_task_runs WHERE task_id = ?').all(id)).toEqual([{ status: 'skipped', scheduled_for: '2026-10-13T10:00:00.000Z' }]);
-    tracker.getTracker.mockReturnValue({ state: { processState: 'idle' }, hasPendingExecute: false });
+    runtime.mockResolvedValue({state:'idle'} as any);
     await tickScheduledTasks(now + 15_000);
-    expect(manager.writeToSession).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
     vi.mocked(Date.now).mockReturnValue(Date.parse('2026-10-13T10:30:00Z'));
     await tickScheduledTasks(Date.now());
-    await vi.waitFor(() => expect(manager.writeToSession).toHaveBeenCalledWith('busy-tab', 'inspect', true));
+    await vi.waitFor(() => expect(dispatch).toHaveBeenCalledWith('busy-tab', 'inspect'));
     await vi.waitFor(() => expect(getDb().prepare('SELECT last_status FROM scheduled_tasks WHERE id = ?').get(id)).toEqual({ last_status: 'success' }));
     expect(getDb().prepare('SELECT kind,label FROM conversation_input_sources WHERE session_id=?').get('busy-tab')).toEqual({kind:'scheduled',label:'Busy target'});
   });
@@ -910,7 +917,6 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
     getDb().prepare(`INSERT INTO sessions (id,project_id,task,status,mode,cli_type,agent_session_host,native_session_id,created_by_user_id)
       VALUES (?,?,'Work','running','session',?,'managed',?,?)`).run(session.id, session.project_id, agentId, nativeId, ownerId);
     manager.getSession.mockReturnValue(session);
-    tracker.getTracker.mockReturnValue(undefined);
     const adapter = getAgent(agentId);
     const runtime = vi.spyOn(adapter.runtime, 'read');
     const queue = vi.spyOn(adapter.input, 'hasQueuedFollowUp').mockResolvedValue(false);
@@ -944,14 +950,14 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
       .toEqual({last_status:'success',waiting_reason:null,successful_runs:1}));
     expect(submit).toHaveBeenCalledTimes(1);
     expect(submit.mock.calls[0].slice(0,2)).toEqual([expect.objectContaining({nativeId}), 'inspect']);
-    expect(manager.writeToSession).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
   });
   it('does not send or leave source metadata when a managed target cannot accept an identified input',async()=>{
     getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES ('unbound','project-1','Work','running','session','claude',?)").run(ownerId);
     manager.getSession.mockReturnValue({id:'unbound',project_id:'project-1',created_by_user_id:ownerId,status:'running',mode:'session',cli_type:'claude'});
     const created=await app.inject({method:'POST',url:'/api/scheduled-tasks',headers:{cookie},payload:{project_id:'project-1',name:'无绑定',prompt:'inspect',schedule_kind:'daily',schedule_value:'09:00',timezone:'UTC',target_type:'existing',target_session_id:'unbound'}});
     const result=await app.inject({method:'POST',url:`/api/scheduled-tasks/${created.json().task.id}/run`,headers:{cookie}});
-    expect(result.statusCode).toBe(409);expect(manager.writeToSession).not.toHaveBeenCalled();
+    expect(result.statusCode).toBe(409);expect(dispatch).not.toHaveBeenCalled();
     expect(getDb().prepare("SELECT count(*) n FROM conversation_input_sources WHERE session_id='unbound'").get()).toEqual({n:0});
   });
 
@@ -1093,7 +1099,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
     getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,native_session_id,created_by_user_id) VALUES ('busy-schedule','project-1','Work','running','session',?,?,?)")
       .run(agent,native,ownerId);
     manager.getSession.mockReturnValue(session);
-    tracker.getTracker.mockReturnValue({state:{processState:'busy'},hasPendingExecute:false});
+    vi.spyOn(getAgent(agent).runtime,'read').mockResolvedValue({state:'running'} as any);
     const submit=vi.spyOn(getAgent(agent).input,'submit').mockResolvedValue('queued');
     const created=await app.inject({method:'POST',url:'/api/scheduled-tasks',headers:{cookie},payload:{
       project_id:'project-1',name:'忙时巡检',prompt:'下一轮巡检',schedule_kind:'interval',schedule_value:'30',timezone:'UTC',
@@ -1106,7 +1112,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
     expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({nativeId:native}), '下一轮巡检', expect.any(String), undefined, {afterCurrentTurn:true});
     expect(readHistory).not.toHaveBeenCalled();
     expect(manager.newSessionConversation).not.toHaveBeenCalled();
-    expect(manager.writeToSession).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
     expect(getDb().prepare('SELECT kind,label,client_id FROM conversation_input_sources WHERE session_id=?').get(session.id))
       .toEqual({kind:'scheduled',label:'忙时巡检',client_id:submit.mock.calls[0][2]});
     const runs=await app.inject({method:'GET',url:`/api/scheduled-tasks/${id}/runs?view=full`,headers:{cookie}});
@@ -1130,7 +1136,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
     expect(getDb().prepare('SELECT successful_runs, consecutive_failures FROM scheduled_tasks WHERE id=?').get(id))
       .toEqual({successful_runs:1,consecutive_failures:0});
     expect(readHistory).not.toHaveBeenCalled();
-    expect(manager.writeToSession).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
 
     expect((await app.inject({ method: 'PATCH', url: `/api/scheduled-tasks/${id}`, headers: { cookie },
       payload: { max_successful_runs: 2 } })).statusCode).toBe(200);
@@ -1147,7 +1153,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
     const submit=vi.spyOn(getAgent('codex').input,'submit').mockResolvedValue(true);
     const created=await app.inject({method:'POST',url:'/api/scheduled-tasks',headers:{cookie},payload:{project_id:'project-1',name:'终端巡检',prompt:'inspect',schedule_kind:'daily',schedule_value:'09:00',timezone:'UTC',target_type:'existing',target_session_id:'bound-terminal'}});
     const result=await app.inject({method:'POST',url:`/api/scheduled-tasks/${created.json().task.id}/run`,headers:{cookie}});
-    expect(result.statusCode).toBe(200);expect(submit).toHaveBeenCalledOnce();expect(manager.writeToSession).not.toHaveBeenCalled();
+    expect(result.statusCode).toBe(200);expect(submit).toHaveBeenCalledOnce();expect(dispatch).not.toHaveBeenCalled();
     const source=getDb().prepare("SELECT client_id,kind,label FROM conversation_input_sources WHERE session_id='bound-terminal'").get() as {client_id:string;kind:string;label:string};
     expect(source).toMatchObject({kind:'scheduled',label:'终端巡检'});expect(submit.mock.calls[0][2]).toBe(source.client_id);
   });
@@ -1272,7 +1278,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
     expect((await run()).json().run.status).toBe('failed');
     expect(submit).toHaveBeenCalledTimes(2);
     expect(manager.newSessionConversation).toHaveBeenCalledTimes(2);
-    expect(manager.writeToSession).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
   });
 
   it('resumes at the next configured time after a daily pause, never an extra midnight run', async () => {
@@ -1325,7 +1331,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
   it('does not send on manual run when target state is unknown or quota is stale', async () => {
     getDb().prepare(`INSERT INTO sessions (id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES ('unknown-tab','project-1','Work','running','session','codex',?)`).run(ownerId);
     manager.getSession.mockReturnValue({ id: 'unknown-tab', project_id: 'project-1', created_by_user_id: ownerId, status: 'running', mode: 'session', cli_type: 'codex' });
-    tracker.getTracker.mockReturnValue(undefined);
+    const runtime=managedTarget('unknown-tab').mockResolvedValue({state:'unknown'} as any);
     const created = await app.inject({ method: 'POST', url: '/api/scheduled-tasks', headers: { cookie }, payload: {
       project_id: 'project-1', name: 'Unknown target', prompt: 'inspect', schedule_kind: 'interval', schedule_value: '30', timezone: 'UTC',
       target_type: 'existing', target_session_id: 'unknown-tab', start_conditions: { operator: 'and', conditions: [{ type: 'target_idle', value: true }] },
@@ -1334,11 +1340,11 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
     const id = created.json().task.id;
     let result = await app.inject({ method: 'POST', url: `/api/scheduled-tasks/${id}/run`, headers: { cookie } });
     expect(result.json().run.status).toBe('skipped');
-    tracker.getTracker.mockReturnValue({ state: { processState: 'idle' }, hasPendingExecute: false });
+    runtime.mockResolvedValue({state:'idle'} as any);
     quota.readCodexWeeklyQuota.mockResolvedValue({ remainingPercent: 65, stale: true });
     result = await app.inject({ method: 'POST', url: `/api/scheduled-tasks/${id}/run`, headers: { cookie } });
     expect(result.json().run.status).toBe('skipped');
-    expect(manager.writeToSession).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
     expect(getDb().prepare('SELECT enabled, consecutive_failures FROM scheduled_tasks WHERE id = ?').get(id)).toEqual({ enabled: 1, consecutive_failures: 0 });
   });
 
@@ -1346,6 +1352,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
     vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-10-13T15:30:00Z'));
     getDb().prepare(`INSERT INTO sessions (id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES ('count-tab','project-1','Work','running','session','codex',?)`).run(ownerId);
     manager.getSession.mockReturnValue({ id: 'count-tab', project_id: 'project-1', created_by_user_id: ownerId, status: 'running', mode: 'session', cli_type: 'codex' });
+    managedTarget('count-tab');
     const created = await app.inject({ method: 'POST', url: '/api/scheduled-tasks', headers: { cookie }, payload: {
       project_id: 'project-1', name: 'Daily sends', prompt: 'inspect', schedule_kind: 'interval', schedule_value: '30', timezone: 'Asia/Shanghai',
       target_type: 'existing', target_session_id: 'count-tab',
@@ -1356,7 +1363,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
     for (const [runId, at] of [['yesterday', '2026-10-12T15:59:00Z'], ['today-1', '2026-10-12T16:00:00Z'], ['today-2', '2026-10-13T10:00:00Z']]) insert.run(runId, id, at, at);
     await tickScheduledTasks(Date.now());
     expect(getDb().prepare('SELECT daily_paused_until,enabled FROM scheduled_tasks WHERE id = ?').get(id)).toEqual({ daily_paused_until: '2026-10-13T16:00:00.000Z', enabled: 1 });
-    expect(manager.writeToSession).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
     vi.mocked(Date.now).mockReturnValue(Date.parse('2026-10-14T01:00:00Z'));
     const result = await app.inject({ method: 'POST', url: `/api/scheduled-tasks/${id}/run`, headers: { cookie } });
     expect(result.statusCode).toBe(200);
@@ -1422,13 +1429,13 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
     getDb().prepare('UPDATE scheduled_tasks SET next_run_at = ? WHERE id = ?').run(`${day}T17:30:00.000Z`, id);
     vi.spyOn(Date, 'now').mockReturnValue(afterEnd);
     await tickScheduledTasks(afterEnd);
-    expect(manager.writeToSession).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
     expect(getDb().prepare('SELECT enabled,next_run_at,consecutive_failures FROM scheduled_tasks WHERE id = ?').get(id)).toEqual({ enabled: 1, next_run_at: nextMorning, consecutive_failures: 0 });
 
-    manager.getSession.mockReturnValue({ id: 'window-tab', project_id: 'project-1', created_by_user_id: ownerId, status: 'running', mode: 'session', cli_type: 'codex' });
+    managedTarget('window-tab');
     vi.mocked(Date.now).mockReturnValue(Date.parse(nextMorning) + 15000);
     await tickScheduledTasks(Date.now());
-    await vi.waitFor(() => expect(manager.writeToSession).toHaveBeenCalledWith('window-tab', 'inspect', true));
+    await vi.waitFor(() => expect(dispatch).toHaveBeenCalledWith('window-tab', 'inspect'));
     await vi.waitFor(() => expect(getDb().prepare('SELECT last_status FROM scheduled_tasks WHERE id = ?').get(id)).toEqual({ last_status: 'success' }));
     expect(getDb().prepare('SELECT enabled,next_run_at FROM scheduled_tasks WHERE id = ?').get(id)).toEqual({ enabled: 1, next_run_at: `${tomorrow}T09:30:00.000Z` });
   });
@@ -1524,7 +1531,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
   it('rejects another user\'s tab and sends a manual run only to the owner tab', async () => {
     const insert = getDb().prepare(`
       INSERT INTO sessions (id, project_id, task, status, mode, cli_type, created_by_user_id)
-      VALUES (?, 'project-1', 'Terminal', 'running', 'terminal', 'claude', ?)
+      VALUES (?, 'project-1', 'Agent', 'running', 'session', 'claude', ?)
     `);
     insert.run('owner-tab', ownerId);
     insert.run('other-tab', otherId);
@@ -1548,18 +1555,12 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
       },
     });
     const taskId = created.json().task.id as string;
-    manager.getSession.mockReturnValue({
-      id: 'owner-tab', project_id: 'project-1', created_by_user_id: ownerId,
-      status: 'running', mode: 'terminal', cli_type: 'claude',
-    });
+    managedTarget('owner-tab','claude');
 
     const run = await app.inject({ method: 'POST', url: `/api/scheduled-tasks/${taskId}/run`, headers: { cookie } });
     expect(run.statusCode).toBe(200);
     expect(run.json().run).toMatchObject({ status: 'success', session_id: 'owner-tab' });
-    expect(manager.writeToSession.mock.calls).toEqual([
-      ['owner-tab', 'run the checks', true],
-      ['owner-tab', '\r'],
-    ]);
+    expect(dispatch.mock.calls).toEqual([['owner-tab','run the checks']]);
 
     const history = await app.inject({
       method: 'GET', url: `/api/scheduled-tasks/${taskId}/runs?view=full`, headers: { cookie },
@@ -1569,34 +1570,39 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
 
 
   function dueTasks(count=1) {
-    getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES ('target','project-1','Work','running','terminal','claude',?)").run(ownerId);
-    manager.getSession.mockReturnValue({id:'target',project_id:'project-1',created_by_user_id:ownerId,status:'running',mode:'terminal',cli_type:'claude'});
+    getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES ('target','project-1','Work','running','session','claude',?)").run(ownerId);
+    managedTarget('target','claude');
     const now=Date.now();
     const insert=getDb().prepare("INSERT INTO scheduled_tasks(id,user_id,project_id,name,prompt,schedule_kind,schedule_value,target_type,target_session_id,next_run_at,missed_policy,max_consecutive_failures) VALUES (?,?,'project-1','test','test','interval','10','existing','target',?,'skip',1)");
     for(let i=0;i<count;i++) insert.run('due'+i,ownerId,new Date(now).toISOString());
     return now;
   }
 
-  it('keeps a pasted but unconfirmed terminal submission out of failure guards',async()=>{
+  it('keeps uncertain native delivery out of failure guards',async()=>{
     dueTasks();
-    manager.writeToSession.mockReturnValueOnce(true).mockReturnValueOnce(false);
+    dispatch.mockRejectedValueOnce(new AgentSubmissionError('unknown receipt','unknown'));
     await app.inject({method:'POST',url:'/api/scheduled-tasks/due0/run',headers:{cookie}});
     expect(getDb().prepare('SELECT enabled,last_status,consecutive_failures FROM scheduled_tasks').get()).toEqual({enabled:1,last_status:'unknown',consecutive_failures:0});
-    expect(manager.writeToSession).toHaveBeenCalledTimes(2);
-    manager.writeToSession.mockReturnValueOnce(false);
-    await app.inject({method:'POST',url:'/api/scheduled-tasks/due0/run',headers:{cookie}});
-    expect(getDb().prepare('SELECT consecutive_failures FROM scheduled_tasks').get()).toEqual({consecutive_failures:1});
+    expect(dispatch).toHaveBeenCalledOnce();
   });
 
-  it('retains the new terminal for inspection after an uncertain Enter',async()=>{
+  it('rejects shell schedules even when the creator can execute programs',async()=>{
+    const data={project_id:'project-1', name:'Fixture',prompt:'run',schedule_kind:'daily',schedule_value:'09:00',timezone:'UTC'};
+    getDb().prepare("INSERT INTO sessions(id,project_id,task,mode,status,created_by_user_id) VALUES('legacy','project-1','Shell','terminal','running',?)").run(ownerId);
+    for(const target of [{target_type:'existing',target_session_id:'legacy'},{target_type:'new',new_mode:'terminal'}]){
+      const result=await app.inject({method:'POST',url:'/api/scheduled-tasks',headers:{cookie},payload:{...data,...target}});
+      expect(result.statusCode).toBe(400);
+    }
+    expect(getDb().prepare('SELECT count(*) FROM scheduled_tasks').pluck().get()).toBe(0);
+  });
+
+  it('rejects a legacy independent shell schedule before creating a session',async()=>{
     dueTasks();
     getDb().exec("UPDATE scheduled_tasks SET target_type='new',target_session_id=NULL,new_mode='terminal'");
-    manager.createSession.mockReturnValue({id:'target'});
-    manager.writeToSession.mockReturnValueOnce(true).mockReturnValueOnce(false);
     await app.inject({method:'POST',url:'/api/scheduled-tasks/due0/run',headers:{cookie}});
-    expect(getDb().prepare('SELECT status,session_id FROM scheduled_task_runs').get()).toEqual({status:'unknown',session_id:'target'});
-    expect(getDb().prepare('SELECT status FROM sessions').get()).toEqual({status:'running'});
-    expect(manager.writeToSession).toHaveBeenCalledTimes(2);
+    expect(getDb().prepare('SELECT status FROM scheduled_task_runs').get()).toEqual({status:'failed'});
+    expect(manager.createSession).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
   });
 
   it('separates interruption before dispatch from possible side effects',()=>{
@@ -1607,7 +1613,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
     const stop=startScheduledTaskScheduler();
     try {
       expect(getDb().prepare('SELECT status FROM scheduled_task_runs ORDER BY id').all()).toEqual([{status:'skipped'},{status:'unknown'}]);
-      expect(manager.writeToSession).not.toHaveBeenCalled();
+      expect(dispatch).not.toHaveBeenCalled();
     } finally {stop();}
   });
 
@@ -1616,7 +1622,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
     getDb().exec("CREATE TRIGGER refuse BEFORE INSERT ON scheduled_task_runs BEGIN SELECT RAISE(ABORT,'test abort'); END");
     await tickScheduledTasks(now).catch(()=>{});
     expect(getDb().prepare('SELECT next_run_at FROM scheduled_tasks').get()).toEqual({next_run_at:new Date(now).toISOString()});
-    expect(manager.writeToSession).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
   });
 
   it.each([80,81,200])('drains %d simultaneous due decisions in bounded groups',async count=>{
@@ -1625,7 +1631,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
     getDb().prepare("UPDATE scheduled_tasks SET timezone='UTC',start_conditions=?,condition_unmet_policy='skip'").run(JSON.stringify({operator:'and',conditions:[{type:'time_range',value:{start:'02:00',end:'03:00'}}]}));
     await tickScheduledTasks(Date.now());
     expect(getDb().prepare("SELECT count(*) n FROM scheduled_task_runs WHERE status='skipped'").get()).toEqual({n:count});
-    expect(manager.writeToSession).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
   });
 
   it('resumes a burst as slots free up without waiting for another 15-second poll', async () => {
@@ -1636,7 +1642,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
       await vi.advanceTimersByTimeAsync(6000);
       expect(getDb().prepare("SELECT status, count(*) n FROM scheduled_task_runs GROUP BY status").all())
         .toEqual([{status:'success',n:81}]);
-      expect(manager.writeToSession).toHaveBeenCalledTimes(162);
+      expect(dispatch).toHaveBeenCalledTimes(81);
     } finally {
       stop();
       vi.useRealTimers();
@@ -1645,9 +1651,13 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
 
   it('guards the original input and receipt while dispatching',async()=>{
     dueTasks();
+    let release!:()=>void;
+    dispatch.mockImplementationOnce(()=>new Promise<boolean>(resolve=>{release=()=>resolve(true);}));
     const url='/api/scheduled-tasks/due0';
     await app.inject({method:'POST',url:url+'/run?background=true',headers:{cookie}});
     const responses=await Promise.all([app.inject({method:'PATCH',url,headers:{cookie},payload:{prompt:'changed'}}),app.inject({method:'DELETE',url,headers:{cookie}})]);
+    await vi.waitFor(()=>expect(dispatch).toHaveBeenCalledOnce());
+    release();
     await vi.waitFor(()=>expect(scheduleBusy('due0')).toBe(false));
     expect(responses.map(r=>r.statusCode)).toEqual([409,409]);
   });
@@ -1676,13 +1686,10 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
     const taskId = created.json().task.id as string;
     getDb().prepare('UPDATE scheduled_tasks SET next_run_at = ? WHERE id = ?')
       .run('2026-08-13T00:00:00.000Z', taskId);
-    manager.getSession.mockReturnValue({
-      id: 'scheduled-tab', project_id: 'project-1', created_by_user_id: ownerId,
-      status: 'running', mode: 'session', cli_type: 'codex',
-    });
+    managedTarget('scheduled-tab');
 
     await tickScheduledTasks(Date.parse('2026-08-13T00:01:00Z'));
-    await vi.waitFor(() => expect(manager.writeToSession).toHaveBeenCalledWith('scheduled-tab', 'continue', true));
+    await vi.waitFor(() => expect(dispatch).toHaveBeenCalledWith('scheduled-tab', 'continue'));
     await vi.waitFor(() => expect(
       (getDb().prepare('SELECT last_status FROM scheduled_tasks WHERE id = ?').get(taskId) as any).last_status,
     ).toBe('success'));
@@ -1711,7 +1718,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
     const run = await app.inject({ method: 'POST', url: `/api/scheduled-tasks/${taskId}/run`, headers: { cookie } });
     expect(run.statusCode).toBe(409);
     expect(run.json().run).toMatchObject({ status: 'stopped' });
-    expect(manager.writeToSession).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
     const row = getDb().prepare(`
       SELECT enabled, next_run_at, last_quota_remaining, stop_reason FROM scheduled_tasks WHERE id = ?
     `).get(taskId) as any;
@@ -1724,10 +1731,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
       INSERT INTO sessions (id, project_id, task, status, mode, cli_type, created_by_user_id)
       VALUES ('limit-tab', 'project-1', 'Work', 'running', 'session', 'codex', ?)
     `).run(ownerId);
-    manager.getSession.mockReturnValue({
-      id: 'limit-tab', project_id: 'project-1', created_by_user_id: ownerId,
-      status: 'running', mode: 'session', cli_type: 'codex',
-    });
+    managedTarget('limit-tab');
     const successTask = await app.inject({
       method: 'POST', url: '/api/scheduled-tasks', headers: { cookie },
       payload: {
@@ -1747,7 +1751,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
       expect.objectContaining({ id: successId, stop_reason: '已成功派发 1 次' }),
     ]));
 
-    manager.writeToSession.mockReturnValue(false);
+    dispatch.mockRejectedValue(new AgentSubmissionError('failure','rejected'));
     const failureTask = await app.inject({
       method: 'POST', url: '/api/scheduled-tasks', headers: { cookie },
       payload: {

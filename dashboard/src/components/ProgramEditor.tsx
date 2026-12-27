@@ -51,7 +51,7 @@ export function ProgramEditor({
               })
             }
           >
-            <option value="">{projectStatus ?? (projects.length ? '请选择执行项目' : '没有可用终端权限的项目')}</option>
+            <option value="">{projectStatus ?? (projects.length ? '请选择执行项目' : '没有程序执行权限的项目')}</option>
             {projects.map((item) => (
               <option key={item.id} value={item.id}>
                 {item.name}

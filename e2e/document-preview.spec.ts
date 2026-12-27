@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import {test,expect} from '@playwright/test';
 import {createRequire} from 'module';
 import {docxFixture} from '../server/tests/helpers/office-fixtures';
@@ -34,7 +35,7 @@ test('a linked PNG file can maximize and restore its preview like a Mermaid diag
     data: {username: 'e2e-admin', password: 'test-password'},
   })).ok()).toBeTruthy();
   const {project} = await (await page.request.post('/api/projects', {data: {name: '图片文件预览', path: directory}})).json();
-  const {session} = await (await page.request.post('/api/sessions', {data: {project_id: project.id, project_path: directory, mode: 'terminal'}})).json();
+  const {session} = await (await seedConversation(page, project.id)).json();
   const db = new Database(join(root, 'agentmanager.db'));
   try {
     db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex', native, session.id);
@@ -120,7 +121,7 @@ test('document previews fit SVG, retain images and render local HTML with assets
  writeFileSync(join(directory,'presentation/index.html'),html);
  writeFileSync(join(directory,'presentation/style.css'),'h1{color:rgb(17,34,51)}body{font-family:Arial;background:#f5f8ff}');writeFileSync(join(directory,'presentation/main.js'),'document.querySelector("#click").addEventListener("click",()=>{document.querySelector("#count").textContent=Number(document.querySelector("#count").textContent)+1;});');writeFileSync(join(directory,'presentation/values.mjs'),'export const answer="module works";');writeFileSync(join(directory,'presentation/info.json'),'{"label":"local JSON works"}');
  const record=(type:string,payload:unknown)=>JSON.stringify({timestamp:new Date().toISOString(),type,payload})+'\n';writeFileSync(join(logs,`rollout-${native}.jsonl`),record('event_msg',{type:'user_message',message:'查看文档'})+record('event_msg',{type:'task_complete',last_agent_message:'[开发文档](README.md)\n\n[定位网页](presentation/index.html#L'+linkedLine+')'}));
- const auth=await(await page.request.get('/api/auth/status')).json();expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();const {project}=await(await page.request.post('/api/projects',{data:{name:'文档预览验证',path:directory}})).json();const {session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:directory,mode:'terminal'}})).json();const db=new Database(join(root,'agentmanager.db'));db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,session.id);db.close();
+ const auth=await(await page.request.get('/api/auth/status')).json();expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();const {project}=await(await page.request.post('/api/projects',{data:{name:'文档预览验证',path:directory}})).json();const {session}=await(await seedConversation(page, project.id)).json();const db=new Database(join(root,'agentmanager.db'));db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,session.id);db.close();
  try{
  await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{terminalInstances:[{id:session.id,label:'开发预览'}],activeTerminalId:session.id,explorerInstances:[],hiddenSessionIds:[]}}});await page.goto('/');await page.getByRole('link',{name:'开发文档',exact:true}).click();const modal=page.getByRole('dialog',{name:'文件预览 · README.md'}),image=modal.getByRole('img',{name:'三种部署图'});await expect(image).toBeVisible();await expect.poll(()=>image.evaluate((img:HTMLImageElement)=>img.naturalWidth)).toBe(1400);const size=await image.boundingBox();expect(size!.height).toBeLessThanOrEqual(page.viewportSize()!.height*.55+1);expect(size!.width/size!.height).toBeCloseTo(1400/1040,2);const src=await image.getAttribute('src');const reader=modal.locator('.explorer-markdown').locator('..');await reader.evaluate(node=>node.scrollTop=90);const top=await reader.evaluate(node=>node.scrollTop);await image.click();await expect(page.getByRole('dialog',{name:'图片预览 · 三种部署图'})).toBeVisible();await page.keyboard.press('Escape');await expect(modal).toBeVisible();expect(await reader.evaluate(node=>node.scrollTop)).toBe(top);
  await modal.getByRole('button',{name:'显示到侧边'}).click();const side=page.getByRole('complementary',{name:'文件预览 · README.md'});expect(await side.getByRole('img',{name:'三种部署图'}).getAttribute('src')).toBe(src);
@@ -171,7 +172,7 @@ test('Word keeps a compact toolbar, fits the split and reloads saved revisions i
     data: {username: 'e2e-admin', password: 'test-password'},
   })).ok()).toBeTruthy();
   const {project} = await (await page.request.post('/api/projects', {data: {name: 'Word 预览验证', path: directory}})).json();
-  const {session} = await (await page.request.post('/api/sessions', {data: {project_id: project.id, project_path: directory, mode: 'terminal'}})).json();
+  const {session} = await (await seedConversation(page, project.id)).json();
   const db = new Database(join(root, 'agentmanager.db'));
   try {
     db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex', native, session.id);
@@ -288,9 +289,7 @@ test('docked files and split widths belong to each conversation and refresh on r
   const tabs: { id: string; label: string; customLabel: string }[] = [];
   try {
     for (const [index, text] of ['报告甲', '报告乙'].entries()) {
-      const created = await page.request.post('/api/sessions', {
-        data: { project_id: project.id, project_path: projectPath, mode: 'terminal' },
-      });
+      const created = await seedConversation(page, project.id);
       expect(created.ok()).toBe(true);
       const { session } = await created.json();
       const native = `019ff001-4765-7282-8282-28282828282${index}`;

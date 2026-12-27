@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import {expect,test} from '@playwright/test';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -10,17 +11,16 @@ test('file and session views preserve work and document links navigate with one 
   writeFileSync(join(root,'README.md'),`# 导航演示\n\n[交付复核](子目录/复核.md#校验结果)\n\n[当前页细节](#当前页细节)\n\n[外部说明](https://example.com/docs)\n\n${'这是一段用于验证文档内定位的内容。\n\n'.repeat(60)}## 当前页细节\n\n当前页定位成功。\n\n${'章节后续内容。\n\n'.repeat(25)}`);
   writeFileSync(join(root,'子目录/复核.md'),`# 复核报告\n\n${'复核过程。\n\n'.repeat(60)}## 校验结果\n\n跨文件定位成功。\n\n${'校验后的后续说明。\n\n'.repeat(25)}`);
   const {project}=await(await page.request.post('/api/projects',{data:{name:'Shared file workspace',path:root}})).json();
-  const {session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:root,mode:'terminal'}})).json();
+  const {session}=await(await seedConversation(page, project.id)).json();
   await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});
   await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});
   await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{terminalInstances:[{id:session.id,label:'Terminal 1',customLabel:'工作终端'}],activeTerminalId:session.id,explorerInstances:[],hiddenSessionIds:[]}}});
   const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
-  await page.goto('/');const terminal=page.locator('.xterm').filter({visible:true});await expect(terminal).toHaveCount(1);
+  await page.goto('/');const terminal=page.locator('.session-pane').filter({visible:true});await expect(terminal).toHaveCount(1);
   await terminal.evaluate(node=>node.setAttribute('data-workspace-stable','original'));
-  await expect.poll(async()=>(await(await page.request.get('/api/sessions')).json()).sessions.find((s:{id:string})=>s.id===session.id)?.pid).toBeTruthy();
-  const before=(await(await page.request.get('/api/sessions')).json()).sessions.find((s:{id:string})=>s.id===session.id).pid;
+  const before=(await(await page.request.get('/api/sessions')).json()).sessions.find((s:{id:string})=>s.id===session.id).id;
   const fileView=page.getByRole('button',{name:'File Explorer',exact:true});
-  const sessionView=page.getByRole('toolbar',{name:'项目工具栏'}).getByRole('button',{name:'Terminal',exact:true});
+  const sessionView=page.getByRole('toolbar',{name:'项目工具栏'}).getByRole('button',{name:'对话',exact:true});
   await fileView.click();
   await expect(fileView).toHaveAttribute('aria-pressed','true');
   await expect(sessionView).toHaveAttribute('aria-pressed','false');
@@ -71,7 +71,7 @@ test('file and session views preserve work and document links navigate with one 
   await fileTabs.getByRole('button',{name:'draft.txt',exact:true}).click();await expect(editor).toHaveText('Keep this unsaved edit');
   await page.screenshot({path:testInfo.outputPath('project-file-view.png')});
   await sessionTabs.getByRole('button',{name:'工作终端',exact:true}).click();await expect(terminal).toHaveAttribute('data-workspace-stable','original');
-  const after=(await(await page.request.get('/api/sessions')).json()).sessions.find((s:{id:string})=>s.id===session.id).pid;expect(after).toBe(before);
+  const after=(await(await page.request.get('/api/sessions')).json()).sessions.find((s:{id:string})=>s.id===session.id).id;expect(after).toBe(before);
   await page.setViewportSize({width:390,height:844});
   await page.getByRole('button', {name:'工作区工具'}).click();
   await fileView.click();

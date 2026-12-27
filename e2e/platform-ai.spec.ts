@@ -730,7 +730,7 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   const renamedChat = chatBranch.getByRole('button',{name:'研发企微群',exact:true});
   await expect(renamedChat).toHaveAttribute('aria-current','page');
   const displayMode = page.locator('.workspace-header').getByRole('group',{name:'会话显示方式'});
-  await expect(displayMode.getByRole('button',{name:'对话',exact:true})).toBeVisible();
+  await expect(displayMode).toHaveCount(0);
   await expect(workspace.getByRole('group',{name:'会话显示方式'})).toHaveCount(0);
   const channelHeader = workspace.locator('.session-chat').filter({visible:true}).first();
   await expect(channelHeader).toHaveCSS('background-color', 'rgb(255, 255, 255)');

@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import { expect, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -19,9 +20,7 @@ for (const agent of ['codex', 'claude']) {
     const { project } = await (await page.request.post('/api/projects', {
       data: { name: '定时卡片', path: projectPath },
     })).json();
-    const { session } = await (await page.request.post('/api/sessions', {
-      data: { project_id: project.id, project_path: projectPath, mode: 'terminal' },
-    })).json();
+    const { session } = await (await seedConversation(page, project.id)).json();
 
     try {
       const native = randomUUID();

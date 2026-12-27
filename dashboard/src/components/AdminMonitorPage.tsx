@@ -37,8 +37,8 @@ import { useServerResources } from '../lib/use-server-resources';
 const ACTIVE_STATUSES = new Set(['pending', 'launching', 'running', 'detached', 'released']);
 
 const STATUS_META: Record<string, { label: string; description: string; color: string }> = {
-  pending: { label: '等待启动', description: '会话已创建，正在等待分配终端进程。', color: '#f59e0b' },
-  launching: { label: '启动中', description: '终端和 Agent 进程正在初始化。', color: '#f59e0b' },
+  pending: { label: '等待启动', description: '会话已创建，正在等待托管引擎。', color: '#f59e0b' },
+  launching: { label: '启动中', description: '托管引擎正在初始化。', color: '#f59e0b' },
   running: { label: '运行中', description: '平台记录的会话生命周期为运行中。', color: 'var(--success)' },
   detached: { label: '已分离', description: '平台记录的会话已与页面分离。', color: '#f59e0b' },
   released: { label: '外部运行', description: '平台记录的会话已交给外部终端。', color: '#f59e0b' },
@@ -48,9 +48,9 @@ const STATUS_META: Record<string, { label: string; description: string; color: s
 };
 
 const PROCESS_META = {
-  busy: { label: '终端近期有活动', description: '终端跟踪器观察到输出或输入活动。', color: '#60a5fa' },
-  idle: { label: '终端输出静默', description: '近期未观察到终端输出。', color: 'var(--text-secondary)' },
-  waiting_for_input: { label: '终端疑似等待输入', description: '终端内容符合交互提示的特征。', color: '#f59e0b' },
+  busy: { label: '正在执行', description: 'agent 正在处理任务。', color: '#60a5fa' },
+  idle: { label: '空闲', description: 'agent 当前空闲。', color: 'var(--text-secondary)' },
+  waiting_for_input: { label: '等待输入', description: 'agent 正在等待回复。', color: '#f59e0b' },
 };
 
 const AGENT_STATE_LABEL = {
@@ -107,7 +107,7 @@ function statusMeta(status: string) {
 }
 
 function sessionType(session: AdminMonitorSession): string {
-  if (session.mode === 'terminal') return '终端';
+  if (session.mode === 'terminal') return '历史会话';
   return `${sessionAgent(session).label} 会话`;
 }
 
@@ -276,13 +276,13 @@ function StatusGuide() {
     <section className="mb-4 overflow-hidden rounded-xl" style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border)' }}>
       <div className="border-b px-4 py-3" style={{ borderColor: 'var(--border)' }}>
         <div className="text-sm font-semibold">如何理解状态</div>
-        <p className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>生命周期来自平台会话记录。工作状态优先使用 Agent 状态，终端跟踪结果会标明来源。活动会话包含等待启动、启动中、运行中、已分离和外部运行。</p>
+        <p className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>生命周期来自平台会话记录。工作状态来自托管引擎。活动会话包含等待启动、启动中、运行中、已分离和外部运行。</p>
         <p className="mt-2 text-xs" style={{color:'var(--text-secondary)'}}>连接状态仅依据网页实时连接：连接存活且 75 秒内收到握手或心跳为在线；连接仍在但心跳超时为连接异常；没有连接为离线。心跳每 25 秒一次，本表每 5 秒刷新。浏览器离线不代表后台任务已停止。</p>
         <p className="mt-2 text-xs" style={{color:'var(--text-secondary)'}}>登录活动来自认证请求或网页心跳。用户行优先显示最近活动的在线登录，其次显示最近活动的有效登录。来源 IP 来自服务端观测，可能是代理地址。浏览器和系统取自客户端报告。</p>
       </div>
       <div className="grid gap-px lg:grid-cols-2" style={{ background: 'var(--border)' }}>
         <GuideGroup title="会话生命周期" items={STATUS_META} />
-        <GuideGroup title="终端工作状态" items={PROCESS_META} />
+        <GuideGroup title="工作状态" items={PROCESS_META} />
       </div>
       <p className="px-4 py-3 text-xs" style={{ color: 'var(--text-secondary)' }}>会话内存只汇总已采样项。隔离组内存包含组内文件缓存等用量，进程树内存是 RSS 合计，共享页可重复计入。两种口径均在会话行标明。</p>
     </section>
@@ -587,7 +587,7 @@ function SessionResources({ session }: { session?: AdminMonitorSession }) {
 
 function ExecutionState({ session }: { session: AdminMonitorSession }) {
   const process = session.process_state ? PROCESS_META[session.process_state] : null;
-  const label = session.is_permission ? '终端疑似等待授权'
+  const label = session.is_permission ? '等待授权'
     : session.agent_state ? AGENT_STATE_LABEL[session.agent_state]
     : process?.label ?? '工作状态未知';
   const color = session.is_permission || session.agent_state === 'waiting_for_input' ? '#f59e0b'

@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import {expect,test} from '@playwright/test';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
@@ -11,7 +12,7 @@ for (const revised of [false,true]) test(revised
  expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
  const root=join(process.cwd(),'.test-data/e2e'),projectPath=join(root,revised?'statistics-revision':'statistics-project');mkdirSync(projectPath,{recursive:true});
  const {project}=await(await page.request.post('/api/projects',{data:{name:revised?'Revision fixture':'Statistics fixture',path:projectPath}})).json();
- const {session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:projectPath,mode:'terminal'}})).json();
+ const {session}=await(await seedConversation(page, project.id)).json();
  const native=randomUUID(),dir=join(root,'home/.codex/sessions');mkdirSync(dir,{recursive:true});
  const line=(timestamp:string,type:string,payload:unknown)=>JSON.stringify({timestamp,type,payload})+'\n';
  const content=[{type:'output_text',text:'测试结论'}];

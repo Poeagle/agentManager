@@ -258,7 +258,7 @@ describe('project notification classification through the native adapter and WeC
     let messages = [{role:'user',phase:'user',text:'你好',timestamp,task_reference:'notice-turn'}, {role:'assistant',phase:'final',text,timestamp,task_reference:'notice-turn'}];
     const api = vi.spyOn(platformTools, 'platformApi').mockImplementation(async (_app,_user,method,url,body) => {
       if(url.endsWith('/agent-messages')) return {messages};
-      if(url.includes('/display')) return {processState:'idle',promptType:null,cursor:0};
+      if(url.includes('/state')) return {processState:'idle',promptType:null,cursor:0};
       if(method==='GET' && url==='/api/sessions/notice-tab') return {session:getDb().prepare("SELECT * FROM sessions WHERE id='notice-tab'").get()};
       if(method==='POST' && url.endsWith('/input')) {
         const ref = String(body?.input).match(/\[Platform task reference: (quoted_[^\]]+)\]/)![1];
@@ -456,7 +456,7 @@ describe('WeCom quoted notification direct routing',()=>{
     const [,,method,url,body] = args;
     if (!url.includes('/api/sessions/libtorch/')) return call(...args);
     if (url.endsWith('/agent-messages')) return {messages:[{role:'user',text:'优化取数',task_reference:scenario==='stale'?'new-turn':'turn-libtorch'}]};
-    if (url.includes('/display?')) return {processState:'idle',promptType:null,cursor:0};
+    if (url.includes('/state')) return {processState:'idle',promptType:null,cursor:0};
     if (method==='POST' && url.endsWith('/input')) {
       dispatch(body?.input);
       if (scenario==='uncertain') throw Error('connection lost');
@@ -517,7 +517,7 @@ describe('WeCom quoted notification direct routing',()=>{
   expect(notification).toBe('**Project | Work**\n\n是否使用测试环境？');
   const api=vi.spyOn(platformTools,'platformApi').mockImplementation(async(_app,_user,method,url)=>{
    if(url.endsWith('/agent-messages'))return {messages:[{role:'user',phase:'user',text:'work',timestamp:null,task_reference:'turn-quick'}]};
-   if(url.includes('/display'))return {processState:'idle',promptType:null,cursor:0};
+   if(url.includes('/state'))return {processState:'idle',promptType:null,cursor:0};
    if(method==='POST'&&url.endsWith('/input'))return {status:'submitted'};
    throw Error('Unexpected test API '+url);
   });
@@ -576,7 +576,7 @@ describe('WeCom quoted notification direct routing',()=>{
   });
   const api=vi.spyOn(platformTools,'platformApi').mockImplementation(async(_app,_user,method,url)=>{
     if(url.endsWith('/agent-messages'))return {messages:[{role:'user',text:'work',task_reference:'turn-quick'}]};
-    if(url.includes('/display'))return {processState:'idle',promptType:null,cursor:0};
+    if(url.includes('/state'))return {processState:'idle',promptType:null,cursor:0};
     if(method==='POST'&&url.endsWith('/input'))return {status:'submitted'};
     throw Error('Unexpected test API '+url);
   });

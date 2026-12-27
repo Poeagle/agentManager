@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import { test, expect } from '@playwright/test';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -17,7 +18,7 @@ test('closes a running or failed tab permanently with one click and shows status
     data: { name: '关闭操作验证', path },
   })).json();
   async function create() {
-    const response = await page.request.post('/api/sessions', { data: { project_id: project.id, project_path: path, mode: 'terminal' } });
+    const response = await seedConversation(page, project.id);
     expect(response.ok()).toBeTruthy();
     return (await response.json()).session;
   }

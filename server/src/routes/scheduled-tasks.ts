@@ -57,7 +57,7 @@ interface ScheduledTaskInput {
 
 const scheduleKinds = new Set(['interval', 'daily', 'weekly', 'cron', 'once']);
 const targetTypes = new Set(['existing', 'new']);
-const newModes = new Set(['session', 'terminal']);
+const newModes = new Set(['session']);
 
 
 function validateRawInput(raw: unknown): string | null {
@@ -180,11 +180,12 @@ function validateTarget(userId: string, input: ScheduledTaskInput): string | nul
   if (input.target_type === 'existing') {
     if (!input.target_session_id) return '请选择目标 agent';
     const session = getDb().prepare(`
-      SELECT project_id, created_by_user_id FROM sessions WHERE id = ?
-    `).get(input.target_session_id) as { project_id: string | null; created_by_user_id: string | null } | undefined;
+      SELECT project_id, created_by_user_id, mode, COALESCE(native_session_id,codex_session_id,claude_session_id) AS native_id FROM sessions WHERE id = ?
+    `).get(input.target_session_id) as { project_id: string | null; created_by_user_id: string | null; mode:string; native_id:string|null } | undefined;
     if (!session || session.project_id !== input.project_id || session.created_by_user_id !== userId) {
       return '目标 agent 不存在或不属于当前用户';
     }
+    if(session.mode==='terminal'&&!session.native_id)return '目标记录没有关联的对话';
     if (input.project_id === null && !canScheduleChannelSession(input.target_session_id, userId)) {
       return '渠道会话不存在或无权发送';
     }
@@ -204,7 +205,7 @@ function validateTarget(userId: string, input: ScheduledTaskInput): string | nul
   const cliType = input.new_cli_type||'claude';
   if (!newModes.has(mode)) return '新 agent 类型无效';
   if (input.new_cli_type && !agentDescriptors().some(agent=>agent.id===input.new_cli_type)) return 'CLI 类型无效';
-  if (!userCanUseToolForProject(userId, input.project_id, mode, mode === 'terminal' ? 'claude' : cliType)) {
+  if (!userCanUseToolForProject(userId, input.project_id, 'session', cliType)) {
     return '无权在该项目创建此类 agent';
   }
   return null;

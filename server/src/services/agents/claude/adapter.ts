@@ -223,7 +223,6 @@ export const claudeAdapter: AgentDefinition = {
       );
       return submit(runtime);
     },
-    afterTerminalSubmit: async () => {},
   },
   statistics: {
     usageEngines: claudeUsageEngines,

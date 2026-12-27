@@ -15,7 +15,6 @@ import {closeAccountTransports} from '../services/agents/codex/account-transport
 import {startNativeCodexEngineRecovery} from '../services/agents/codex/native-engine.js';
 import {canControlEnvironment,assertEnvironmentUse,canUseSessionEnvironment,watchSessionEnvironment} from '../services/agents/environment-access.js';
 import {AgentSubmissionError} from '../services/agents/submission.js';
-import {withTerminalInput} from '../services/agents/terminal-input.js';
 import {withConversationInput} from '../services/conversation-input-queue.js';
 import {observeAgentConversation} from '../services/agents/host.js';
 import {readModelPreference,saveModelPreference,modelPreferenceSubmittedAt,inPlaceControlUpdate,mergeExecutionSettings} from '../services/agents/model-preferences.js';
@@ -31,12 +30,8 @@ import {rememberConversationInput,linkConversationInputs,boundConversationInputs
 import {FastifyPluginAsync} from 'fastify';
 import {createRequire} from 'module';
 const require = createRequire(import.meta.url);
-const { Terminal: HeadlessTerminal } = require('@xterm/headless') as { Terminal: any };
-import {waitForSessionLifecycle,isSessionActive,writeToSession,querySessionOutputSince,getSession,getSessionSnapshot} from '../services/session-manager.js';
-import {RESIZE_MARKER} from '../services/session-manager.js';
+import {waitForSessionLifecycle,isSessionActive,getSession} from '../services/session-manager.js';
 import {attachExistingSession} from '../services/session-attachment.js';
-import {getTracker,getOrCreateTracker} from '../services/session-state.js';
-import type {SessionState} from '../services/session-state.js';
 import {selectsOnly,stillAuthorizedRead,managedTabTransport,requestSessionUser,readSessionCookie,sessionCookieName,userCanUseSessionTool,userCanAccessSession,userCanReadArchivedOwnedSession,watchSessionAccess,isAdmin} from '../auth.js';
 import {registerRequestConnection} from '../services/user-connections.js';
 import {requirePermission,userHasPermission} from '../services/rbac.js';
@@ -90,53 +85,9 @@ function canReturnSessionRead(req:import('fastify').FastifyRequest,session:NonNu
     && userCanUseSessionTool(req.user!.id,current.id,normalizeCliType(current.cli_type),normalizeMode(current.mode));
 }
 
-const DEFAULT_TIMEOUT = 30_000;
-const DEFAULT_QUIESCENCE = 2000;
-const MAX_EXECUTE_INPUT_BYTES = 64 * 1024;
-const MAX_WAIT_FOR_LENGTH = 512;
-const MAX_EXECUTE_TIMEOUT = 120_000;
-const MAX_EXECUTE_QUIESCENCE = 30_000;
-const MAX_AGENT_MESSAGE_BYTES = 128 * 1024;
+const MAX_INPUT_BYTES = 64 * 1024;
 const updatingControls = new Set<string>();
 
-interface ValidatedExecuteRequest {
-  input: string;
-  waitFor?: string;
-  timeout: number;
-  quiescenceMs: number;
-  stripAnsi: boolean;
-}
-
-export function validateExecuteRequest(value: unknown): { ok: true; request: ValidatedExecuteRequest } | { ok: false; error: string } {
-  if (!value || typeof value !== 'object') return { ok: false, error: 'Request body must be an object' };
-  const body = value as Record<string, unknown>;
-  if (typeof body.input !== 'string') return { ok: false, error: 'input is required and must be a string' };
-  if (Buffer.byteLength(body.input) > MAX_EXECUTE_INPUT_BYTES) return { ok: false, error: 'input is too large' };
-  if (body.waitFor !== undefined && (typeof body.waitFor !== 'string' || body.waitFor.length > MAX_WAIT_FOR_LENGTH)) {
-    return { ok: false, error: `waitFor must be a literal string of at most ${MAX_WAIT_FOR_LENGTH} characters` };
-  }
-  const timeout = body.timeout ?? DEFAULT_TIMEOUT;
-  if (!Number.isInteger(timeout) || (timeout as number) < 100 || (timeout as number) > MAX_EXECUTE_TIMEOUT) {
-    return { ok: false, error: `timeout must be an integer between 100 and ${MAX_EXECUTE_TIMEOUT}` };
-  }
-  const quiescenceMs = body.quiescenceMs ?? DEFAULT_QUIESCENCE;
-  if (!Number.isInteger(quiescenceMs) || (quiescenceMs as number) < 100 || (quiescenceMs as number) > MAX_EXECUTE_QUIESCENCE) {
-    return { ok: false, error: `quiescenceMs must be an integer between 100 and ${MAX_EXECUTE_QUIESCENCE}` };
-  }
-  if (body.stripAnsi !== undefined && typeof body.stripAnsi !== 'boolean') {
-    return { ok: false, error: 'stripAnsi must be a boolean' };
-  }
-  return {
-    ok: true,
-    request: {
-      input: body.input,
-      waitFor: typeof body.waitFor === 'string' && body.waitFor ? body.waitFor : undefined,
-      timeout: timeout as number,
-      quiescenceMs: quiescenceMs as number,
-      stripAnsi: body.stripAnsi !== false,
-    },
-  };
-}
 
 const programApiHelp = 'Prefer platform_api:"read" for read-only reporting GET endpoints. Set platform_api:true only on a trusted standalone program or individual program step (default off). Run python3 "$AGENT_MANAGER_PLATFORM_API" call-api with JSON on stdin. The sandbox receives AGENT_MANAGER_COLLABORATION_URL and AGENT_MANAGER_COLLABORATION_SESSION for GET /apis and POST /invoke (Bearer, invoke=true JSON only). Each call checks current task owner permissions. Writes require request_id. Expires on step exit or stop. External API keys cannot delegate owner identity. ';
 
@@ -152,7 +103,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'6.2.5',
+    version:'7.0.0',
     updatedAt:'2026-12-27',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -170,7 +121,7 @@ export function getAgentApiContract() {
     authorization: {
       platform: 'Platform functions use RBAC role grants. Agent API reads require agent_api read; mutations require agent_api write. Project, agent and Agent environment permissions are checked separately.',
       channels: 'Agent API permissions cover channel conversations. The Channels browser connection settings use the separate channels write grant for personal provider connections. Shared connections and custom outbound gateways require platform settings and role-management write grants.',
-      projects: 'GET /api/projects returns visible projects plus tool_access. Project instance levels are read, write and delete. The project level caps any direct agent grant; session and terminal creation remain separate flags.',
+      projects: 'GET /api/projects returns visible projects plus tool_access. Project instance levels are read, write and delete. The project level caps any direct agent grant; conversation creation and program execution remain separate flags.',
       sessions: 'An agent creator with project write access may also delete their own agent; project read access makes it read-only. A direct agent grant gives read, write or delete within the project ceiling. Unshared peer agents remain private. Agent grants do not confer account control or project-wide access. Administrators can monitor and interact with permitted sessions, but DELETE /api/sessions/:id may kill only their own session.',
       conversationArchive: 'Browser POST conversation/search returns excerpts or an archive window. Only the signed-in user can search across accessible agents and projects. GET /api/sessions/:id/conversation/archive is browser-only for the signed-in agent owner. A final row may include statistics.conclusion for that answer. Compact rows may include before_window and after_window in tokens. Boundary usage covers the whole segment. Agents can only query their own public archive through history.',
       scheduledTasks: 'Scheduled tasks, their run history, and existing-session targets are always restricted to the logged-in user.',
@@ -180,41 +131,29 @@ export function getAgentApiContract() {
     critical: [
       'AUTHENTICATE before reading capabilities or calling any other protected endpoint.',
       'ALWAYS read GET /api/agent/capabilities after authentication before creating or controlling sessions.',
-      'NEVER read PTY output directly, scrape temp files, or parse raw terminal data.',
-      'Use GET /api/sessions/:id/display for read-only monitoring and POST /api/sessions/:id/execute only when sending input.',
-      'The display and execute response "output" fields contain clean rendered text — trust them.',
-      'Use the state embedded in GET /api/sessions/:id/display (or GET /state) to check prompt type and choices before responding.',
-      'The state "choices" array gives you exact option text for choice prompts — use it.',
       'DELETE /api/sessions/:id can kill an agent shared with write access; administrators may kill only their own sessions through this endpoint.',
       'Scheduled tasks can target only the logged-in user\'s open agents or create a permitted new agent.',
-      'Prompt enhancement operates only on a supplied draft and never reads native terminal input or another user\'s agent.',
+      'Prompt enhancement operates only on a supplied draft and never reads another user\'s agent.',
     ],
     quickstart: [
       '1. Authenticate HTTP requests with a scoped API Key or POST /api/auth/login and persist the returned cookie securely',
       '2. GET /api/agent/capabilities — read this current contract',
       '3. GET /api/projects — select a visible project whose tool_access permits the desired mode and CLI',
       '4. POST /api/sessions — create a permitted session (returns session id)',
-      '5. GET /api/sessions/:id/display — poll for rendered output + state (single call, cursor-based)',
-      '6. POST /api/sessions/:id/execute — send input only when needed and receive clean rendered output',
-      '7. Repeat 5-6 until done. Use ?since=cursor from the display response for incremental updates.',
+      '5. GET /api/sessions/:id/conversation — read public conversation history',
+      '6. POST /api/sessions/:id/input — submit a follow-up through the managed agent',
     ],
     stateMachine: {
       states: {
-        busy: 'Session is producing output. POST input can submit a follow-up immediately; the CLI controls how it handles the new message.',
-        idle: 'No output for 2s and no prompt detected. Safe to send input.',
-        waiting_for_input: 'A prompt was detected. Check promptType and choices for what is expected.',
+        busy: 'The managed agent is working.',
+        idle: 'The native runtime reports no active turn.',
+        waiting_for_input: 'The agent is waiting for a response. Inspect pending questions on the conversation.',
+        unknown: 'No current observation is available.',
       },
-      transitions: [
-        { from: 'busy', to: 'idle', trigger: 'No PTY output for quiescenceMs (default 2000ms) and no prompt pattern detected' },
-        { from: 'busy', to: 'waiting_for_input', trigger: 'No PTY output for quiescenceMs and a prompt pattern was detected in output tail' },
-        { from: 'idle', to: 'busy', trigger: 'New PTY output received' },
-        { from: 'waiting_for_input', to: 'busy', trigger: 'New PTY output received (typically after input is sent)' },
-      ],
     },
     promptTypes: {
-      choice: 'Numbered option list (e.g. "1. Option A\\n2. Option B"). Respond with the number.',
-      confirmation: 'Yes/No prompt (e.g. "(Y/n)"). Respond with y or n.',
-      text: 'Free-form text prompt (trailing "> " or "? "). Respond with text.',
+      choice: 'Options in a pending question.',
+      confirmation: 'The agent is waiting for input without a list of options.',
     },
     endpoints: [
       {
@@ -282,7 +221,7 @@ export function getAgentApiContract() {
         description: 'Stop its active sessions and remove the project registration. Requires project delete level; session history is retained.',
       },
       { category:'Projects',method:'GET',path:'/api/projects/:id/access', resource: 'project', operations: ['access'],description:'List project user grants and available Agent clients. Project owner, administrator or project_access reader only.' },
-      { category:'Projects',method:'PUT',path:'/api/projects/:id/access/:userId', resource: 'project', operations: ['grant'],description:'Grant a user read, write or delete access to one project. Owner, administrator or project_access writer only. Read-only grants cannot create sessions or terminals.',
+      { category:'Projects',method:'PUT',path:'/api/projects/:id/access/:userId', resource: 'project', operations: ['grant'],description:'Grant a user read, write or delete access to one project. Owner, administrator or project_access writer only. Read-only grants cannot create sessions or run programs.',
         request:{access_level:{type:'read | write | delete | null',required:false},can_session:{type:'boolean',required:true},can_terminal:{type:'boolean',required:true},session_clients:{type:'string[]',required:true}} },
       { category:'Projects',method:'DELETE',path:'/api/projects/:id/access/:userId', resource: 'project', operations: ['revoke'],description:'Revoke one project grant. Owner, administrator or project_access writer only.' },
       {
@@ -408,7 +347,7 @@ export function getAgentApiContract() {
         category: 'Sessions',
         method: 'POST',
         path: '/api/sessions', resource: 'session', operations: ['create'],
-        description: 'Create a session in a registered project using a mode and CLI permitted by the authenticated user. Managed conversations start on the server and return once their native thread is ready. Sessions that require a terminal wait for its connection.',
+        description: 'Create a session in a registered project using a mode and CLI permitted by the authenticated user. Managed conversations start on the server and return once their native thread is ready.',
         request: {
           project_id: { type: 'string', required: false, recommended: true, description: 'ID returned by GET /api/projects.' },
           project_path: { type: 'string', required: true, description: 'Must match the registered project path.' },
@@ -416,12 +355,12 @@ export function getAgentApiContract() {
           allow_private_knowledge: {type:'boolean',required:false,default:true,description:'Set false for a shareable agent that skips personal memory and Skills.'},
           launch_preference: {type:'object',required:false,description:'Optional model_id, reasoning_effort and service_tier. Validated by the selected Agent and environment before launch.'},
           background_start: {type:'boolean',required:false,default:false,description:'For an empty Session, accept managed startup with HTTP 202 and a launching session. Follow up by session.id until running or failed. Leave false when sending initial input.'},
-          task: { type: 'string', required: false, description: 'Optional initial message for Session mode. Omit or leave blank to open an idle session without sending input; ignored for terminal mode.' },
-          mode: { type: 'session | terminal', required: false, default: 'session' },
+          task: { type: 'string', required: false, description: 'Optional initial message for Session mode. Omit or leave blank to open an idle session without sending input.' },
+          mode: { type: 'session', required: false, default: 'session' },
           cli_type: { type:'registered Agent ID', required: false, default: 'claude', description: 'Used by Session mode.' },
           environment_id: { type:'string', required:false, description:'Authorized Codex Engine ID for a new Codex session. If omitted, the default native environment must be authorized.' },
         },
-        response: { ok: 'true', session: 'Created session with its effective agent.sessionHost, native identity when ready, and optional agent_account_label. A managed host can declare terminal.onDemand for an optional browser client. Use session.id for control endpoints.' },
+        response: { ok: 'true', session: 'Created session with its effective agent.sessionHost, native identity when ready, and optional agent_account_label. Use session.id for control endpoints.' },
         errors: { 400: 'Missing required fields', 401: 'Not authenticated', 403: 'Project or requested tool combination is not permitted', 429: 'Active agent limit reached' },
       },
       {
@@ -489,33 +428,6 @@ export function getAgentApiContract() {
         response: { turns: 'Array<{user: string, assistant: string}>; empty when native history is unavailable or the turn has not completed.' },
       },
       {
-        category: 'Session control',
-        method: 'GET',
-        path: '/api/sessions/:id/display', resource: 'session', operations: ['display'],
-        description: 'Rendered terminal output + inline state for polling. Returns clean text (no ANSI), with cursor-based incremental fetching. No side effects — safe for periodic polling.',
-        request: {
-          lines: { type: 'number', required: false, default: 50, description: 'Max lines of rendered terminal text to return (from the end). Max 5000.' },
-          since: { type: 'number', required: false, description: 'Cursor value from a previous response for incremental replay. Ended sessions may return their archived final snapshot; check outputSource and replace, rather than append, snapshot output.' },
-          cols: { type: 'number', required: false, default: 120, description: 'Terminal column width for rendering.' },
-          rows: { type: 'number', required: false, default: 40, description: 'Terminal row height for rendering.' },
-        },
-        response: {
-          sessionId: 'string',
-          tab_name: 'string — actual dashboard label when available',
-          project_name: 'string',
-          observed_at: 'ISO timestamp of this read',
-          last_activity_at: 'ISO timestamp | null — activity is not proof of task progress',
-          processState: 'busy | idle | waiting_for_input',
-          promptType: 'choice | confirmation | text | null',
-          choices: 'string[] | null',
-          output: 'string — last N lines of clean rendered terminal text',
-          outputSource: 'replay | snapshot — snapshot is the archived final screen after replay was removed; it may repeat even with since',
-          cursor: 'number | null — pass back as ?since= for incremental polling',
-          cursorReset: 'boolean — true only when retained replay proves the cursor moved backwards; resync without since. Empty polls preserve the supplied cursor.',
-          truncated: 'boolean — true if output was trimmed or more data exists',
-        },
-      },
-      {
         category:'Diagrams', method:'POST', path:'/api/diagrams/render', resource: 'diagram', operations: ['render'],
         keywords:['图表渲染','渲染图表','Markdown 表格转图片','柱状图 饼图','Mermaid 高清 PNG','SVG 导出','render diagram'],
         description:'Render one Mermaid diagram, safe SVG or Markdown table with the chat layout. Requires agent_api, files and file_transfer write. Submit sequentially. Download immediately with call-transport.',
@@ -548,20 +460,14 @@ export function getAgentApiContract() {
       },
       {
         category: 'Session control',
-        method: 'POST',
-        path: '/api/sessions/:id/cancel', resource: 'session', operations: ['cancel'],
-        description: 'Cancel a pending execute wait. This does not interrupt the underlying CLI process or send Ctrl-C. Returns { ok: true } if one was cancelled, { ok: false } if none was pending.',
-      },
-      {
-        category: 'Session control',
         method: 'GET',
         path: '/api/sessions/:id/state', resource: 'session', operations: ['state'],
         description: 'Get current session state without side effects.',
         response: {
           sessionId: 'string',
-          processState: 'busy | idle | waiting_for_input',
-          lastActivity: 'number (epoch ms)',
-          promptType: 'choice | confirmation | text | null',
+          processState: 'busy | idle | waiting_for_input | ready | interrupted | failed | unknown',
+          lastActivity: 'number (epoch ms) | null',
+          promptType: 'choice | confirmation | null',
           choices: 'string[] | null',
         },
       },
@@ -570,10 +476,10 @@ export function getAgentApiContract() {
         method: 'POST',
         path: '/api/sessions/:id/input', resource: 'session', operations: ['input'],
         keywords: ['渠道跟进项目会话', '追问项目原会话', 'Codex 模型不支持自动换号', 'follow up in the original project conversation'],
-        description: 'Submit a follow-up to an existing project conversation, including from a channel superAgent with target write access. Submit immediately, including while busy or another execute request is waiting. Terminal sessions support bracketed paste plus Enter. Managed sessions use the native conversation source. Does not cancel the current operation, reset output, or wait for an agent reply. Agent write access and project write access are required. Direct input to child agents is rejected with 403; use an authorized Agent Docs handoff. Advisory context reminders are skipped while the Agent is running. Explicit automatic send rules still apply. Conversation input first uses the current account, including at zero displayed quota. If Codex explicitly rejects submission because its subscription quota is exhausted or its ChatGPT account does not support the selected model, the platform tries authorized alternate subscriptions without checking quota snapshots, using the same input identity and brief history. Another explicit subscription quota or account model rejection advances to the next account. Other definite failures retry on the same account up to five times with exponential backoff. Uncertain delivery uses the same backoff to look for a receipt without submitting again. Successful switches return guard_action=brief and the resulting native_id.',
+        description: 'Submit a follow-up to an existing project conversation, including from a channel superAgent with target write access. Submit immediately, including while busy. Sessions use the native conversation source. Does not cancel the current operation, reset output, or wait for an agent reply. Agent write access and project write access are required. Direct input to child agents is rejected with 403; use an authorized Agent Docs handoff. Advisory context reminders are skipped while the Agent is running. Explicit automatic send rules still apply. Conversation input first uses the current account, including at zero displayed quota. If Codex explicitly rejects submission because its subscription quota is exhausted or its ChatGPT account does not support the selected model, the platform tries authorized alternate subscriptions without checking quota snapshots, using the same input identity and brief history. Another explicit subscription quota or account model rejection advances to the next account. Other definite failures retry on the same account up to five times with exponential backoff. Uncertain delivery uses the same backoff to look for a receipt without submitting again. Successful switches return guard_action=brief and the resulting native_id.',
         request: {
           input: {type:'string',required:true,description:'Text, at most 64 KiB; may be empty when attachments are present.'},
-          after_current_turn: {type:'boolean',required:false,description:'Use true with conversation source to dispatch through the native queue without falling back to terminal text. A busy target without queue capacity rejects the input.'},
+          after_current_turn: {type:'boolean',required:false,description:'Use true with conversation source to dispatch through the native queue. A busy target without queue capacity rejects the input.'},
           source: {type:'string',required:false,description:'Use conversation to submit directly to the bound native engine. Required for managed sessions. Before dispatch, a managed Codex input can restore its unloaded native thread on the bound engine, including for queued input. Codex may reconnect once before dispatch. A lost receipt after dispatch remains unknown without automatic replay.'},
           client_id: {type:'string',required:false,description:'Client correlation ID for matching the native user-message echo. IDs already reserved by platform submissions are rejected with 409.'},
           expected_environment_id:{type:'string',required:false,description:'Expected Agent environment ID; defaults on existing sessions are native. A changed environment is rejected with 409 submission=rejected.'},
@@ -592,31 +498,6 @@ export function getAgentApiContract() {
         request:{turn_id:{type:'string',required:true,description:'Opaque turn identifier from the conversation stream.'},expected_native_id:{type:'string',required:false,description:'Expected native conversation identity.'},wait_for_idle:{type:'boolean',required:false,description:'Pass true with expected_native_id to wait briefly for the native execution to settle.'}},
         response:{status:'accepted (202) for an interruption request, or idle (200) for confirmed idle on the requested binding'},
         errors:{400:'Invalid turn or binding options',404:'Session missing or inaccessible',409:'Turn or binding changed',503:'Interruption or idle result unconfirmed'},
-      },
-      {
-        category: 'Session control',
-        method: 'POST',
-        path: '/api/sessions/:id/execute', resource: 'session', operations: ['execute'],
-        description: 'Send input and get clean rendered output. Output is processed through a virtual terminal that handles all TUI cursor movements, screen redraws, and ANSI codes — you get readable text, not raw terminal data. Only one execute per session at a time (409 if busy). Child agents accept input through Agent Docs handoffs.',
-        request: {
-          input: { type: 'string', required: true, description: 'Text to send (carriage return appended automatically). An empty string intentionally sends Enter.' },
-          waitFor: { type: 'string', required: false, description: 'Literal text — resolve early when matched in output' },
-          timeout: { type: 'number', required: false, default: 30000, description: 'Max ms to wait before returning with status "timeout"' },
-          stripAnsi: { type: 'boolean', required: false, default: true, description: 'Render through virtual terminal for clean output (default true, always use true)' },
-          quiescenceMs: { type: 'number', required: false, default: 2000, description: 'Ms of silence before considering output complete' },
-        },
-        response: {
-          id: 'string (session id)',
-          status: 'completed | timeout | pattern_matched',
-          output: 'string — clean rendered text showing what changed on screen since input was sent',
-          durationMs: 'number',
-          state: '(current SessionState with promptType and choices)',
-        },
-        errors: {
-          400: 'Missing or invalid input/waitFor',
-          404: 'Session not found or not running',
-          409: 'Session already processing an execute request',
-        },
       },
       {
         category: 'Session control',
@@ -655,38 +536,13 @@ export function getAgentApiContract() {
         path: '/api/sessions/:id/conversation/stream', resource: 'conversation', operations: ['stream'],
         keywords: ['新开预热', '简要压缩预热', '会话实时进展', '查看工具调用详情', '加载完整命令', '工具参数和结果', 'conversation tool call details'],
         response: {usage:'Usage frames carry native_id, observed_at and usage with the same last.total_tokens and window as session controls. Claude forwards transcript usage while the SDK stream is connected.'},
-        description: 'Cookie-authenticated conversation stream. Managed agents can subscribe only to their own conversation. Browser-only optional fresh_interest frames with native_id hint at an upcoming new or brief conversation for the authorized administrator owner. They have no receipt, send no input, and never switch the binding. Stale or unauthorized hints are ignored. An optional native_retry in snapshot or patch.state identifies the current agent-managed retry notice by message_id and started_at. Null confirms the wait ended. The retry deadline is unavailable from the native event. No input is needed to let the native retry proceed. Optional UI-only activities carry turn_id, after_message_id, an optional request_message_id, and optional tool_name, input_preview, arguments_preview and result_preview. tool_name is the original tool name when it can be identified from native events. The previews are bounded, redacted display text. For clipped arguments, command_preview provides head, optional tail, cwd and ref. Browser-only tool_command {request_id, ref} on the same socket reads a redacted command from the current authorized session (last eight retained long commands, up to 128 KiB each). tool_command_result echoes request_id and returns command or error=unavailable for an expired or inaccessible reference. No command is executed or added to history. Missing fields indicate unavailable data. User messages may include batch and verified input_source. Statistics carry Item and Final intervals and optional progress segment and cost estimate. cost.breakdown reports uncached input, cache hits, output and nullable reasoning in cost.unit (credits or currency). Reasoning is included in output. The dashboard displays Round as requests and Call as tool_calls. Progress segments may carry last_request_at. Asynchronous assistant updates are commentary and do not close a Final interval. A history frame can deliver durable generated_image items and compaction summary cards during a live turn. Generated images use the same item IDs and project file references as paginated history. Its optional compaction.replaces_message_id supersedes the earlier assistant echo. Claude API errors carry phase=error, including error.code=rate_limit for an upstream 429. progress_statistics.step identifies the open Item interval through segment_id, after_message_id, after_sequence and start_at. session_metadata carries the persisted native_id, generation and revision with session totals and cache_drops. Cache drops can carry the public message_id of the owning item and an optional signed extra_cost with amount and unit. Coverage marks pending and partial intervals. input_reconciliation carries journal-verified durable user messages, with native_client_id when terminal and browser identities differ. For supported sessions, quota_handoff carries the owner’s current or recent automatic account switch progress. The quota_handoff field is null or contains stage (checking, preparing, switching, switched, no_account or failed), nullable source_account, target_account and failed_turn_id, and remaining_ms. Optional reason is quota_exhausted or model_unsupported. The account labels are configured display names. switched confirms the new binding.',
-      },
-      {
-        category: 'Session control',
-        method: 'WS',
-        path: '/api/sessions/:id/agent', resource: 'session', operations: ['stream'],
-        description: 'Real-time structured WebSocket. Receives state changes and clean output. Can send execute requests.',
-        incomingMessages: [
-          {
-            type: 'execute',
-            fields: { requestId: 'string', input: 'string', waitFor: 'string?', timeout: 'number?', quiescenceMs: 'number?', stripAnsi: 'boolean?' },
-            description: 'Send input and receive execute_result when done.',
-          },
-          {
-            type: 'get_state',
-            fields: { requestId: 'string' },
-            description: 'Request current state snapshot.',
-          },
-        ],
-        outgoingMessages: [
-          { type: 'connected', fields: { sessionId: 'string', state: 'SessionState' }, description: 'Sent on connection with current state.' },
-          { type: 'state_change', fields: { sessionId: 'string', processState: 'string', promptType: 'string?', choices: 'string[]?' }, description: 'Sent when state transitions.' },
-          { type: 'output', fields: { text: 'string' }, description: 'ANSI-stripped output chunks as they arrive.' },
-          { type: 'execute_result', fields: { requestId: 'string', status: 'string', output: 'string', durationMs: 'number', state: 'SessionState' }, description: 'Result of an execute request.' },
-          { type: 'state', fields: { requestId: 'string', '...': 'SessionState fields' }, description: 'Response to get_state.' },
-        ],
+        description: 'Cookie-authenticated conversation stream. Managed agents can subscribe only to their own conversation. Browser-only optional fresh_interest frames with native_id hint at an upcoming new or brief conversation for the authorized administrator owner. They have no receipt, send no input, and never switch the binding. Stale or unauthorized hints are ignored. An optional native_retry in snapshot or patch.state identifies the current agent-managed retry notice by message_id and started_at. Null confirms the wait ended. The retry deadline is unavailable from the native event. No input is needed to let the native retry proceed. Optional UI-only activities carry turn_id, after_message_id, an optional request_message_id, and optional tool_name, input_preview, arguments_preview and result_preview. tool_name is the original tool name when it can be identified from native events. The previews are bounded, redacted display text. For clipped arguments, command_preview provides head, optional tail, cwd and ref. Browser-only tool_command {request_id, ref} on the same socket reads a redacted command from the current authorized session (last eight retained long commands, up to 128 KiB each). tool_command_result echoes request_id and returns command or error=unavailable for an expired or inaccessible reference. No command is executed or added to history. Missing fields indicate unavailable data. User messages may include batch and verified input_source. Statistics carry Item and Final intervals and optional progress segment and cost estimate. cost.breakdown reports uncached input, cache hits, output and nullable reasoning in cost.unit (credits or currency). Reasoning is included in output. The dashboard displays Round as requests and Call as tool_calls. Progress segments may carry last_request_at. Asynchronous assistant updates are commentary and do not close a Final interval. A history frame can deliver durable generated_image items and compaction summary cards during a live turn. Generated images use the same item IDs and project file references as paginated history. Its optional compaction.replaces_message_id supersedes the earlier assistant echo. Claude API errors carry phase=error, including error.code=rate_limit for an upstream 429. progress_statistics.step identifies the open Item interval through segment_id, after_message_id, after_sequence and start_at. session_metadata carries the persisted native_id, generation and revision with session totals and cache_drops. Cache drops can carry the public message_id of the owning item and an optional signed extra_cost with amount and unit. Coverage marks pending and partial intervals. input_reconciliation carries journal-verified durable user messages, with native_client_id when native and browser identities differ. For supported sessions, quota_handoff carries the owner’s current or recent automatic account switch progress. The quota_handoff field is null or contains stage (checking, preparing, switching, switched, no_account or failed), nullable source_account, target_account and failed_turn_id, and remaining_ms. Optional reason is quota_exhausted or model_unsupported. The account labels are configured display names. switched confirms the new binding.',
       },
       {
         category: 'Prompt enhancement',
         method: 'POST',
         path: '/api/prompt-enhancer/enhance', resource: 'prompt', operations: ['enhance'],
-        description: 'Enhance one supplied draft with the administrator-configured OpenAI-compatible LLM. The session_id must belong to the logged-in user; this endpoint never reads terminal input and does not expose the model API key.',
+        description: 'Enhance one supplied draft with the administrator-configured OpenAI-compatible LLM. The session_id must belong to the logged-in user; this endpoint does not expose the model API key.',
         request: {
           session_id: { type: 'string', required: true, description: 'A session created by the logged-in user.' },
           prompt: { type: 'string', required: true, description: 'Draft text to enhance. Maximum 24,000 characters.' },
@@ -756,7 +612,7 @@ export function getAgentApiContract() {
         method: 'GET',
         path: '/api/scheduled-tasks/program-results', resource: 'scheduled_task', operations: ['program_results'],
         keywords:['查看程序执行结果','渠道程序结果','程序结果消息','程序卡片'],
-        description:'Read the program timeline for an owned project agent or Channels session. Requires target write access and terminal access to each execution project. Returns every invocation, updated in place. The conversation shows only the newest of consecutive runs of the same task. Read stage logs by run_id.',
+        description:'Read the program timeline for an owned project agent or Channels session. Requires target write access and program execution access to each project. Returns every invocation, updated in place. The conversation shows only the newest of consecutive runs of the same task. Read stage logs by run_id.',
         request:{session_id:{type:'string',required:true},before:{type:'integer',required:false,description:'Cursor from the previous page.'}},
         response:{messages:'Up to 30 program results with task_id, id (run ID), trigger, scheduled_for, started_at, status, name, published_at, result, analysis',before:'Earlier page cursor or null'},
       },
@@ -791,14 +647,14 @@ export function getAgentApiContract() {
           name: { type: 'string', required: true },
           prompt: { type: 'string', required: false,description:'Required unless program is specified. For programs only used as analysis instructions.' },
           notification,
-          program:{type:'object',required:false,description:programApiHelp + programTimeoutHelp + ' Run Python, Node or Bash in a Linux bubblewrap or macOS sandbox-exec sandbox. Requires a writable owned project agent or Channels session and project terminal permission. For Channels, pass execution_project_id inside program. {runtime: python|node|shell, script?: project-relative path OR source?: inline code, cwd?, interpreter?, args?: string[], timeout?: 1..3600 seconds (300), display?: each (legacy settings ignored), notify?: never|alerts|always, channel_notify?: boolean (also enqueue summary for subscribed project channels), analyze?: never|alerts|signal|always}. Analysis off by default. For orchestration use {runtime:"workflow", steps:[{name:"Collect",runtime:"python",timeout:30,source:"import json; print(json.dumps({\\"count\\":42}))"},{name:"Report",runtime:"ai",timeout:120,prompt:"Summarize {{previous.result}}"}]}. Each step accepts timeout, when (success or always) and depends_on (earlier stage numbers starting at 1). Omit for previous, [] for independent, [1,2] to wait for both. Same-session AI turns are serialized. Intermediate program stdout and AI final answers must be JSON. A single input passes through unchanged. Joins key inputs by stage number. Scripts read stdin. A final step may report in Markdown. All keys and meanings are task-defined. Write diagnostics to stderr. AI accepts {{previous.status}} (success or failed), {{previous.result}} (whole JSON), {{previous.result.key}} (nested paths allowed, missing fields fail before dispatch), {{previous.summary}}, {{previous.output}}, {{task_id}} and {{run_id}}. Failure is retained across reporting steps.'},
+          program:{type:'object',required:false,description:programApiHelp + programTimeoutHelp + ' Run Python, Node or Bash in a Linux bubblewrap or macOS sandbox-exec sandbox. Requires a writable owned project agent or Channels session and project program execution permission. For Channels, pass execution_project_id inside program. {runtime: python|node|shell, script?: project-relative path OR source?: inline code, cwd?, interpreter?, args?: string[], timeout?: 1..3600 seconds (300), display?: each (legacy settings ignored), notify?: never|alerts|always, channel_notify?: boolean (also enqueue summary for subscribed project channels), analyze?: never|alerts|signal|always}. Analysis off by default. For orchestration use {runtime:"workflow", steps:[{name:"Collect",runtime:"python",timeout:30,source:"import json; print(json.dumps({\\"count\\":42}))"},{name:"Report",runtime:"ai",timeout:120,prompt:"Summarize {{previous.result}}"}]}. Each step accepts timeout, when (success or always) and depends_on (earlier stage numbers starting at 1). Omit for previous, [] for independent, [1,2] to wait for both. Same-session AI turns are serialized. Intermediate program stdout and AI final answers must be JSON. A single input passes through unchanged. Joins key inputs by stage number. Scripts read stdin. A final step may report in Markdown. All keys and meanings are task-defined. Write diagnostics to stderr. AI accepts {{previous.status}} (success or failed), {{previous.result}} (whole JSON), {{previous.result.key}} (nested paths allowed, missing fields fail before dispatch), {{previous.summary}}, {{previous.output}}, {{task_id}} and {{run_id}}. Failure is retained across reporting steps.'},
           schedule_kind: { type: 'interval | daily | weekly | cron | once', required: true },
           missed_policy: { type:'latest | skip', required:false, description:'Catch up once (default) or skip when late by at least 60 seconds.' },
           schedule_value: { type: 'string', required: true, description: scheduleValueHelp },
           timezone: { type: 'IANA timezone string', required: true },
           target_type: { type: 'existing | new', required: true },
           target_session_id: { type: 'string | null', required: false, description: 'Required for an existing target. Use the user’s writable project agent or bound Channels session.' },
-          new_mode: { type: 'session | terminal', required: false },
+          new_mode: { type: 'session', required: false },
           new_cli_type: { type:'registered Agent ID', required: false },
           new_environment_id: { type:'string | null', required:false, description:'Authorized Codex Engine for a newly created Codex session.' },
           new_model_preference: { type:'{ model: string, effort: string, provider?: string, service_tier?: string } | null', required:false, description:'Selected model and parameters; checked against the Engine catalog again before each run.' },
@@ -1063,7 +919,7 @@ export function getAgentApiContract() {
         response:{content:'Continuation result for the original project agent'}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs/:id', resource: 'agent', operations: ['read'],keywords:['查看子 agent 进展', 'agent 状态', '查看 Agent 进度', '查看其他项目 agent 在做什么', '跨项目读取 agent 进展'],
         description:'Read parent_tab_id, execution state and bounded collaboration excerpts of up to four recent public conversation entries for an owned or directly shared agent in an accessible project. Use the tab_id from the list response. Project, agent and Agent environment access are checked when reading.',
-        response:{state:'Observed execution state or unknown',state_source:'agent_runtime | terminal | unavailable',state_observed_at:'ISO timestamp or null',session_status:'Persisted session lifecycle',has_unreturned_task:'Whether a tracked assignment awaits a result. Returned only for writable agents. This is dispatch context, not an acceptance guarantee.',messages:'Recent public entries with role, text, timestamp and phase when available. Other agents receive only excerpts (240 characters for a question, 360 for an answer, text_truncated when shortened), without history cursors.'},
+        response:{state:'Observed execution state or unknown',state_source:'agent_runtime | unavailable',state_observed_at:'ISO timestamp or null',session_status:'Persisted session lifecycle',has_unreturned_task:'Whether a tracked assignment awaits a result. Returned only for writable agents. This is dispatch context, not an acceptance guarantee.',messages:'Recent public entries with role, text, timestamp and phase when available. Other agents receive only excerpts (240 characters for a question, 360 for an answer, text_truncated when shortened), without history cursors.'},
         errors:{404:'The agent is missing or outside the current user’s access.'}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs/:id/controls', resource: 'agent', operations: ['controls'],description:'Read the current execution, pending selection, supported fields and model choices for the authorized target agent’s current binding. can_update reflects ownership, write access and editable controls.'},
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs/:id/controls', resource: 'agent', operations: ['update_controls'],keywords:['调整直属子 agent 推理强度', '切换子 agent 模型', '修改推理强度 Fast', '修改当前 agent 模型', '修改自己 agent 模型'],description:'Update an authorized tab with effective write access in place using its bound account or Provider engine catalog. The current model request continues. Result status is applied, saved for recovery, submitted pending confirmation, unsupported, rejected or unknown.',
@@ -1219,32 +1075,10 @@ export function getAgentApiContract() {
       'Agent Docs in-place settings example: GET /api/agent-docs/tabs/:id/controls, then POST to the same path with '+JSON.stringify({request_id:'raise-review-effort',execution:{reasoning_effort:'high'}})+' if the target model supports that effort.',
       'Agent Docs batch example: open via POST /api/agent-docs/batches with '+JSON.stringify({request_id:'open-reviews',timeout_seconds:1800})+', reuse result.batch_id on each task dispatch, then POST /api/agent-docs/batches/:id/seal with an independent request_id.',
       'Batch input example: POST /api/sessions/:id/input with '+JSON.stringify({input:'one\n\ntwo',source:'conversation',client_id:'unique-batch-id',batch:[{length:3,attachments:0},{length:3,attachments:0}]}),
-      'The output fields from display and execute are CLEAN TEXT — read them directly; do not strip ANSI or parse raw PTY data.',
       'Notification reply example: POST /api/sessions/:id/input with '+JSON.stringify({input:'Use the isolated environment',source:'conversation',client_id:'notification-reply-id',expected_native_id:'opaque-native-id',expected_environment_id:'native'}),
-      'POST /api/sessions/:id/input submits a follow-up immediately, including while busy or execute is pending. It does not interrupt work. Use execute only when you need to wait for output.',
-      'For interactive prompts, read promptType and choices from state to decide what to send.',
-      'Prefer explicit input. An empty input string is valid and intentionally sends Enter, which may accept a prompt default.',
-      'Use literal waitFor text for commands with known output to get faster responses.',
-      'Increase quiescenceMs for slow commands (e.g. builds, installs) to avoid premature completion.',
-      'Use GET /api/sessions/:id/display for read-only monitoring — it returns rendered output + state in one call with cursor-based incremental polling.',
-      'The display endpoint cursor is opaque — save it from the response and pass it back as ?since= to get only new content.',
+      'POST /api/sessions/:id/input submits managed input. Check the receipt before retrying.',
     ],
     operationalGuidance: {
-      responsiveness: {
-        description: 'Clients controlling sessions in Agents should run a periodic health check to avoid getting stuck on long-running commands or unresponsive sessions.',
-        recommendation: 'Run a 30-second cron/interval that polls GET /api/sessions to check for stuck sessions and GET /api/sessions/:id/state for any session you are actively managing.',
-        checkLogic: [
-          'If an execute request has waited too long, POST /api/sessions/:id/cancel cancels that wait only; it does not interrupt the CLI process.',
-          'If the underlying CLI process is intentionally running a long command, keep polling display. Use the normal terminal/session controls if a user-authorized interrupt is required.',
-          'If a session you started is no longer in the sessions list or has status "failed", it crashed — check if it auto-resumed (status "running" with same id) or start a new one.',
-          'Never let a single exec call block your main loop for more than 60 seconds. Use the timeout parameter (default 30s) and handle "timeout" status gracefully.',
-        ],
-      },
-      execTimeouts: {
-        description: 'Always set explicit timeouts on execute calls. Long-running shell commands can hang indefinitely.',
-        defaults: { timeout: 30000, quiescenceMs: 2000 },
-        forSlowCommands: { timeout: 120000, quiescenceMs: 5000 },
-      },
       crashRecovery: {
         description: 'Agents automatically resumes crashed native sessions that have a captured native conversation ID.',
         agentAction: 'After a server restart, poll GET /api/sessions?status=running to discover auto-resumed sessions. Your session IDs remain stable.',
@@ -1311,7 +1145,6 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
   let stopNativeEngineRecovery: (() => Promise<void>) | undefined;
   app.addHook('onClose', async () => { await stopNativeEngineRecovery?.(); });
   app.addHook('onListen',async()=>{
-    void import('../services/agents/codex/environments.js').then(({restoreActiveTerminalTransports})=>restoreActiveTerminalTransports()).catch(()=>{});
     if(!config.manageCodexEngines)return;
     stopNativeEngineRecovery = startNativeCodexEngineRecovery({
       onError: err => app.log.warn({err}, '原生 Codex Engine 自动恢复失败，将重试'),
@@ -1752,7 +1585,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     const session=getSession(req.params.id);if(!session||!canAccessAgentSession(req.user!.id,session.id))return reply.code(404).send({error:'Session not found'});
     if(session.parent_session_id)return reply.code(403).send({error:CHILD_AGENT_INPUT_ERROR});
     if(!requirePermission(req,reply,'agent_api','write'))return;
-    if(typeof req.body?.input!=='string'||Buffer.byteLength(req.body.input)>MAX_EXECUTE_INPUT_BYTES)return reply.code(400).send({error:'Invalid input'});
+    if(typeof req.body?.input!=='string'||Buffer.byteLength(req.body.input)>MAX_INPUT_BYTES)return reply.code(400).send({error:'Invalid input'});
     try{const attachments=await validateConversationAttachments(session.id,req.body.attachments);validateBatch(req.body.batch,req.body.input,attachments);return reply.header('Cache-Control','private, no-store').send(await inspectSendGuard(session,req.user!.id,{input:req.body.input,attachments,batch:req.body.batch??null}));}
     catch(error){return reply.code(400).send({error:error instanceof Error?error.message:'发送检查失败'});}
   });
@@ -1764,7 +1597,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     const handoff=agentDocsHandoff(id,req.user!.id,clientId);
     if(getSession(id)?.parent_session_id&&!handoff)return reply.code(403).send({error:CHILD_AGENT_INPUT_ERROR,submission:'rejected'});
     const input = req.body?.input;
-    if (typeof input !== 'string' || (!input.trim() && !(Array.isArray(req.body?.attachments) && req.body.attachments.length)) || Buffer.byteLength(input) > MAX_EXECUTE_INPUT_BYTES) return reply.code(400).send({error:'input must be text of at most 64 KiB, with text or at least one attachment'});
+    if (typeof input !== 'string' || (!input.trim() && !(Array.isArray(req.body?.attachments) && req.body.attachments.length)) || Buffer.byteLength(input) > MAX_INPUT_BYTES) return reply.code(400).send({error:'input must be text of at most 64 KiB, with text or at least one attachment'});
     const afterCurrentTurn=req.body?.after_current_turn===true;
     if((req.body?.after_current_turn!==undefined && typeof req.body.after_current_turn!=='boolean')
       ||(afterCurrentTurn&&req.body?.source!=='conversation'))
@@ -1792,10 +1625,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
         return reply.code(409).send({error:check.required_action?'当前会话命中发送保护自动规则，处理后才能发送':'请确认当前会话上下文用量后再发送',submission:'rejected',send_guard:check});
     }
     if(req.body?.source==='conversation'&&attachments.length&&target&&!agentForSession(target).descriptor.capabilities.attachments)return reply.code(409).send({error:'此 Agent 不支持附件',submission:'rejected'});
-    // The server can restart after the browser's last ready snapshot. Reattach
-    // the existing wrapper before submission; never replay an ambiguous send.
-    // Native input has its own connection and must not wait for a terminal
-    // client attachment. PTY reattachment is only needed by the fallback below.
+    // A bound conversation can receive native input after a browser disconnect.
     const nativeCandidate=req.body?.source==='conversation'&&!!target&&!!nativeConversationId(target);
     if(!nativeCandidate&&!await attachExistingSession(id))return reply.code(409).send({error:'会话连接尚未就绪，请重新连接；进程已退出时需恢复会话。',submission:'rejected'});
     const current=getSession(id);
@@ -1808,7 +1638,6 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     try{if(target)notificationBoundary=notificationInputBoundary(target,req.user!.id);}catch{req.log.warn({session_id:id},'Could not read notification input boundary');}
     // Serialize only the brief paste/Enter pair, never the agent's execution.
     // A second caller must not paste its text before the first caller's Enter.
-    if(!report)getTracker(id)?.recordInput();
     let recordInput: ReturnType<typeof beginSessionAction> | undefined;
     let switchedAccount=false;
     let switchedNativeId:string|null=null;
@@ -1911,21 +1740,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
           throw new AgentSubmissionError('Agent 服务未接受输入，消息尚未提交','rejected');
       }
       if(afterCurrentTurn)throw new AgentSubmissionError('原生队列不可用，消息尚未提交','rejected');
-      if(handoff)throw new AgentSubmissionError('目标会话的即时输入尚未就绪，消息未发送','rejected');
-      if(nativeCandidate&&!await attachExistingSession(id))throw new AgentSubmissionError('消息尚未发送：终端连接未就绪，请重连后重试','rejected');
-      if(batch&&!nativeCandidate)rememberBatch(id,clientId as string,batch);
-      if(attachments.length)rememberConversationAttachments(id,attachmentClientId,input,attachments,false);
-      if(req.body?.source==='conversation'&&typeof clientId==='string'&&session){
-        const project=session.project_id?getDb().prepare('SELECT path FROM projects WHERE id=?').get(session.project_id) as {path:string}|undefined:undefined;
-        const raw=nativeConversationInput(input,attachments)[0].text,visible=conversationQuestionReply(raw)?.text??raw;
-        await rememberConversationInput(id,{...session,cli_type:session.cli_type||'claude',codex_session_id:session.codex_session_id||null,claude_session_id:session.claude_session_id||null,project_path:project?.path||null},clientId,preparedInput,visible).catch(()=>{});
-      }
-      await withTerminalInput(id,async()=>{
-      if (!writeToSession(id,preparedInput,true)) throw new AgentSubmissionError('消息尚未发送：终端未接收输入，请重连后重试','rejected');
-      await new Promise(resolve => setTimeout(resolve,50));
-      if (!writeToSession(id,'\r',false)) throw new Error('Input was pasted but submission could not be confirmed');
-      });
-      if(req.body?.source==='conversation'&&session)void agentForSession(session).input.afterTerminalSubmit(sessionAgentContext(session)).catch(()=>{});
+      throw new AgentSubmissionError('托管引擎未接受输入，消息未发送','rejected');
     });
     try {
       const status=await submission;
@@ -1951,88 +1766,6 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
   });
 
   /* ----------------------------------------------------------------
-     POST /sessions/:id/execute — Send input and wait for response
-     ---------------------------------------------------------------- */
-  app.post<{
-    Params: { id: string };
-    Body: {
-      input: string;
-      waitFor?: string;
-      timeout?: number;
-      stripAnsi?: boolean;
-      quiescenceMs?: number;
-    };
-  }>('/sessions/:id/execute', async (req, reply) => {
-    const { id } = req.params;
-    const body = req.body;
-
-    if (!canAccessAgentSession(req.user!.id, id)) {
-      return reply.status(404).send({ error: 'Session not found or not running' });
-    }
-    const session=getSession(id);
-    if (session?.parent_session_id) return reply.code(403).send({error:CHILD_AGENT_INPUT_ERROR});
-    if (session&&sessionAgentHost(session)==='managed')
-      return reply.code(409).send({error:'受管会话请使用 /input 的 conversation 来源，并读取对话结果'});
-    if (!isSessionActive(id)) {
-      return reply.status(404).send({ error: 'Session not found or not running' });
-    }
-
-    const tracker = getTracker(id);
-    if (!tracker) {
-      return reply.status(404).send({ error: 'Session tracker not found' });
-    }
-
-    if (tracker.hasPendingExecute) {
-      return reply.status(409).send({ error: 'Session already processing an execute request' });
-    }
-
-    const validated = validateExecuteRequest(body);
-    if (!validated.ok) return reply.status(400).send({ error: validated.error });
-    const executeRequest = validated.request;
-
-    // Set up execute listener before writing input
-    const execution = tracker.execute({
-      ...executeRequest,
-    });
-    await execution.ready;
-
-    // Reset output buffer and write input to PTY
-    tracker.resetOutputBuffer();
-    writeToSession(id, executeRequest.input);
-    setTimeout(() => writeToSession(id, '\r'), 50);
-
-    const result = await execution.result;
-
-    return {
-      id,
-      status: result.status,
-      output: result.output,
-      durationMs: result.durationMs,
-      state: result.state,
-    };
-  });
-
-  /* ----------------------------------------------------------------
-     POST /sessions/:id/cancel — Cancel a stuck execute request
-     ---------------------------------------------------------------- */
-  app.post<{
-    Params: { id: string };
-  }>('/sessions/:id/cancel', async (req, reply) => {
-    const { id } = req.params;
-
-    if (!canAccessAgentSession(req.user!.id, id)) {
-      return reply.status(404).send({ error: 'Session tracker not found' });
-    }
-
-    const tracker = getTracker(id);
-    if (!tracker) {
-      return reply.status(404).send({ error: 'Session tracker not found' });
-    }
-    const cancelled = tracker.cancelExecute();
-    return { ok: cancelled };
-  });
-
-  /* ----------------------------------------------------------------
      GET /sessions/:id/state — Current session state
      ---------------------------------------------------------------- */
   app.get<{
@@ -2043,16 +1776,13 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     if (!canAccessAgentSession(req.user!.id, id)) {
       return reply.status(404).send({ error: 'Session not found or not running' });
     }
-    if (!isSessionActive(id)) {
-      return reply.status(404).send({ error: 'Session not found or not running' });
-    }
-
-    const tracker = getTracker(id);
-    if (!tracker) {
-      return reply.status(404).send({ error: 'Session tracker not found' });
-    }
-
-    return tracker.state;
+    const session=getSession(id);
+    if(!session || !['running','detached'].includes(session.status))return reply.code(404).send({error:'Session not found or not running'});
+    const runtime=personalQuestionRuntime(await readAgentRuntime(session,true),req.user!.id);
+    const choices=runtime.pending_questions?.[0]?.questions[0]?.options ?? null;
+    return {sessionId:id,processState:runtime.state==='running'?'busy':runtime.state,
+      lastActivity:runtime.last_activity_at?Date.parse(runtime.last_activity_at):null,
+      promptType:choices?.length?'choice':runtime.state==='waiting_for_input'?'confirmation':null,choices};
   });
 
   app.post<{Params:{id:string};Body:{turn_id?:unknown;expected_native_id?:unknown;wait_for_idle?:unknown}}>('/sessions/:id/conversation/stop',async(req,reply)=>{
@@ -2347,7 +2077,6 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     }
     const page=await readConversation(binding,
       {after:req.query.after,before:req.query.before,limit:Number(req.query.limit)||40,includeContext:req.query.include_context==='true'});
-    const state=getTracker(id)?.state;
     const nativeId=nativeConversationId(session);
     const runtime=req.query.include_runtime==='false' ? null : personalQuestionRuntime(
       await readAgentRuntime(session,true).catch(() => null) ?? {source:'unavailable',session_id:nativeId,state:'unknown',
@@ -2362,7 +2091,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       ...(startup ? {startup_context: [startup, ...('startup_context' in page ? page.startup_context ?? [] : [])]} : {}),
       ...(managed ? { managed_knowledge_context: knowledgeContext } : {}),
       ...(session.mode==='session'&&workspace?{artifact_directory:tabArtifactDirectory(id)}:{}),
-      interaction:state ? {processState:state.processState,promptType:state.promptType,isPermission:state.isPermission,choices:state.choices} : null});
+      interaction:null});
   });
 
   app.get<{Params:{id:string};Querystring:{expected_native_id?:string;before?:string}}>('/sessions/:id/conversation/archive', async (req, reply) => {
@@ -2396,7 +2125,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     if (!session || !canAccessAgentSession(req.user!.id, id)) return reply.code(404).send({ error: 'Session not found' });
     const { expected_native_id: expected, draft_bytes: size } = req.query;
     if (!expected || typeof expected !== 'string' || expected.length > 2048 ||
-      typeof size !== 'string' || !/^\d{1,5}$/.test(size) || Number(size) > MAX_EXECUTE_INPUT_BYTES) {
+      typeof size !== 'string' || !/^\d{1,5}$/.test(size) || Number(size) > MAX_INPUT_BYTES) {
       return reply.code(400).send({ error: '无效的原生会话标识或草稿字节数' });
     }
     const native = nativeConversationId(session);
@@ -2450,275 +2179,4 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     return { turns };
   });
 
-  /* ----------------------------------------------------------------
-     GET /sessions/:id/display — Rendered output + state for polling
-     Returns clean terminal text (last N lines or incremental via cursor),
-     plus inline session state so bots don't need two round-trips.
-     ---------------------------------------------------------------- */
-  app.get<{
-    Params: { id: string };
-    Querystring: { lines?: string; since?: string; cols?: string; rows?: string };
-  }>('/sessions/:id/display', async (req, reply) => {
-    const { id } = req.params;
-
-    if (!canAccessAgentSession(req.user!.id, id) && !userCanReadArchivedOwnedSession(req.user!.id,id)) {
-      return reply.status(404).send({ error: 'Session not found' });
-    }
-    const session = getSession(id);
-    if (!session) return reply.status(404).send({ error: 'Session not found' });
-
-    const lines = Math.min(parseInt(req.query.lines || '50', 10) || 50, 5000);
-    const since = req.query.since ? parseInt(req.query.since, 10) : undefined;
-    const cols = Math.min(parseInt(req.query.cols || '120', 10) || 120, 300);
-    const rows = Math.min(parseInt(req.query.rows || '40', 10) || 40, 200);
-
-    // Fetch chunks — either incremental (since cursor) or tail (last N * ~10 chunks)
-    // We over-fetch chunks then trim the rendered output to `lines` lines
-    const chunkLimit = since != null ? 50000 : lines * 10;
-    const result = querySessionOutputSince(id, { since, limit: chunkLimit });
-    // Replay is archived and deleted when a session exits. Keep final failures
-    // observable through the same authorized, clean-text monitoring endpoint.
-    const snapshot = result.chunks.length === 0 && ['completed', 'failed', 'cancelled'].includes(session.status)
-      ? getSessionSnapshot(id) : null;
-    const chunks = snapshot ? [{seq: result.latestSeq, data: snapshot.rendered}] : result.chunks;
-
-    // Determine initial terminal dimensions from first resize marker or defaults
-    let initCols = snapshot?.cols || cols;
-    let initRows = snapshot?.rows || rows;
-    for (const chunk of chunks) {
-      if (chunk.data.startsWith(RESIZE_MARKER)) {
-        const parts = chunk.data.slice(RESIZE_MARKER.length).split(',');
-        initCols = parseInt(parts[0], 10) || cols;
-        initRows = parseInt(parts[1], 10) || rows;
-        break;
-      }
-    }
-
-    // Render through headless terminal for clean output
-    const term = new HeadlessTerminal({
-      cols: initCols, rows: initRows, scrollback: 200000, allowProposedApi: true,
-    });
-
-    const rendered = await new Promise<string>((resolve) => {
-      let idx = 0;
-      const MAX_BATCH = 512 * 1024;
-
-      function processNext() {
-        let batchData = '';
-        while (idx < chunks.length) {
-          const chunk = chunks[idx];
-          if (chunk.data.startsWith(RESIZE_MARKER)) {
-            if (batchData) { term.write(batchData); batchData = ''; }
-            const parts = chunk.data.slice(RESIZE_MARKER.length).split(',');
-            const newCols = parseInt(parts[0], 10);
-            const newRows = parseInt(parts[1], 10);
-            if (newCols > 0 && newRows > 0) term.resize(newCols, newRows);
-            idx++;
-            continue;
-          }
-          batchData += chunk.data;
-          idx++;
-          if (batchData.length >= MAX_BATCH) {
-            term.write(batchData, () => processNext());
-            return;
-          }
-        }
-        term.write(batchData, () => finalize());
-      }
-
-      function finalize() {
-        // SerializeAddon emits an ANSI replay stream, not clean text. Read the
-        // rendered terminal cells so automation does not receive cursor codes.
-        const buffer = term.buffer.active;
-        const screenLines: string[] = [];
-        for (let index = 0; index < buffer.length; index++) screenLines.push(buffer.getLine(index)?.translateToString(true) || '');
-        const raw = screenLines.join('\n');
-        term.dispose();
-
-        // Clean up: collapse blank lines, strip ANSI remnants from line content check
-        const isBlank = (line: string) => line.replace(/\x1b\[[0-9;]*m/g, '').trim() === '';
-        const allLines = raw.split('\n');
-        const collapsed: string[] = [];
-        let blankRun = 0;
-        for (const line of allLines) {
-          if (isBlank(line)) {
-            blankRun++;
-            if (blankRun <= 1) collapsed.push('');
-          } else {
-            blankRun = 0;
-            collapsed.push(line);
-          }
-        }
-        while (collapsed.length > 0 && collapsed[0] === '') collapsed.shift();
-        while (collapsed.length > 0 && collapsed[collapsed.length - 1] === '') collapsed.pop();
-
-        // Trim to requested line count (from the end)
-        const trimmed = collapsed.length > lines ? collapsed.slice(-lines) : collapsed;
-        resolve(trimmed.join('\n'));
-      }
-
-      processNext();
-    });
-
-    // Get state from tracker if session is active, otherwise infer from DB
-    const tracker = getTracker(id);
-    const processState = tracker ? tracker.state.processState
-      : (session.status === 'running' ? 'busy' : 'idle');
-    const promptType = tracker?.state.promptType ?? null;
-    const choices = tracker?.state.choices ?? null;
-
-    return {
-      sessionId: id,
-      ...sessionPresenter(req.user!.id)(session),
-      observed_at: new Date().toISOString(),
-      last_activity_at: tracker?.state.lastActivity ? new Date(tracker.state.lastActivity).toISOString() : null,
-      processState,
-      promptType,
-      choices,
-      output: rendered,
-      outputSource: snapshot ? 'snapshot' : 'replay',
-      cursor: result.latestSeq,
-      cursorReset: result.cursorReset || false,
-      truncated: result.hasMore || rendered.split('\n').length < (result.chunks.length > 0 ? lines : 0),
-    };
-  });
-
-  /* ----------------------------------------------------------------
-     WS /sessions/:id/agent — Structured agent WebSocket
-     ---------------------------------------------------------------- */
-  app.get<{
-    Params: { id: string };
-  }>('/sessions/:id/agent', { websocket: true, preValidation: async (req,reply) => {
-    if(req.headers.upgrade?.toLowerCase() !== 'websocket') {
-      if(!requirePermission(req,reply,'agent_api','write'))return reply;
-      return canAccessAgentSession(req.user!.id,req.params.id)
-      ? reply.code(426).header('Upgrade','websocket').send({error:'WebSocket upgrade required'})
-      : reply.code(404).send({error:'Session not found'});
-    }
-  } }, (socket, req) => {
-    const { id } = req.params;
-
-    if (!registerRequestConnection(req, socket)) return;
-
-    if (!canAccessAgentSession(req.user!.id, id)) {
-      socket.send(JSON.stringify({ type: 'error', message: 'Session not found or not running' }));
-      socket.close();
-      return;
-    }
-    if (!isSessionActive(id)) {
-      socket.send(JSON.stringify({ type: 'error', message: 'Session not found or not running' }));
-      socket.close();
-      return;
-    }
-
-    const tracker = getOrCreateTracker(id);
-
-    // Send current state on connect
-    socket.send(JSON.stringify({
-      type: 'connected',
-      sessionId: id,
-      state: tracker.state,
-    }));
-
-    // Subscribe to state changes
-    const unsubState = tracker.onStateChange((state: SessionState) => {
-      try {
-        socket.send(JSON.stringify({ type: 'state_change', ...state }));
-      } catch { /* ignore */ }
-    });
-
-    // Subscribe to clean output
-    const unsubOutput = tracker.onCleanOutput((text: string) => {
-      try {
-        socket.send(JSON.stringify({ type: 'output', text }));
-      } catch { /* ignore */ }
-    });
-
-    // Handle incoming messages
-    socket.on('message', async (raw: Buffer | string) => {
-      const delegate = managedTabTransport(req);
-      if (delegate && delegate()?.id !== req.user!.id) { socket.close(1008, 'Authentication revoked'); return; }
-      if (Buffer.byteLength(raw) > MAX_AGENT_MESSAGE_BYTES) {
-        try { socket.close(1009, 'Agent message is too large'); } catch { /* already closed */ }
-        return;
-      }
-      try {
-        const msg = JSON.parse(raw.toString());
-
-        switch (msg.type) {
-          case 'execute': {
-            const session=getSession(id);
-            if (session?.parent_session_id) {
-              socket.send(JSON.stringify({ type: 'execute_result', requestId: msg.requestId, error: CHILD_AGENT_INPUT_ERROR }));
-              return;
-            }
-            if (session&&sessionAgentHost(session)==='managed') {
-              socket.send(JSON.stringify({type:'execute_result',requestId:msg.requestId,error:'受管会话请使用对话输入'}));
-              return;
-            }
-            if (tracker.hasPendingExecute) {
-              socket.send(JSON.stringify({
-                type: 'execute_result',
-                requestId: msg.requestId,
-                error: 'Session already processing an execute request',
-              }));
-              return;
-            }
-
-            const validated = validateExecuteRequest(msg);
-            if (!validated.ok) {
-              socket.send(JSON.stringify({
-                type: 'execute_result',
-                requestId: typeof msg.requestId === 'string' ? msg.requestId.slice(0, 128) : undefined,
-                error: validated.error,
-              }));
-              return;
-            }
-            const requestId = typeof msg.requestId === 'string' ? msg.requestId.slice(0, 128) : undefined;
-
-            const execution = tracker.execute({
-              ...validated.request,
-            });
-
-            try {
-              await execution.ready;
-              tracker.resetOutputBuffer();
-              writeToSession(id, validated.request.input);
-              setTimeout(() => writeToSession(id, '\r'), 50);
-              const result = await execution.result;
-              socket.send(JSON.stringify({
-                type: 'execute_result',
-                requestId,
-                ...result,
-              }));
-            } catch (err: any) {
-              socket.send(JSON.stringify({
-                type: 'execute_result',
-                requestId,
-                error: err.message,
-              }));
-            }
-            break;
-          }
-
-          case 'get_state': {
-            socket.send(JSON.stringify({
-              type: 'state',
-              requestId: msg.requestId,
-              ...tracker.state,
-            }));
-            break;
-          }
-        }
-      } catch {
-        // Ignore unparseable messages
-      }
-    });
-
-    // Cleanup on close
-    socket.on('close', () => {
-      unsubState();
-      unsubOutput();
-    });
-  });
 };

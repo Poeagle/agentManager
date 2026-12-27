@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import {expect,test} from '@playwright/test';
 import {appendFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
@@ -9,7 +10,7 @@ test('native retries recover on live tool activity and terminal failures survive
   expect((await page.request.post(status.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
   const root=join(process.cwd(),'.test-data/e2e'),path=join(root,'error-project');mkdirSync(path,{recursive:true});
   const {project}=await(await page.request.post('/api/projects',{data:{name:'Native failure display',path}})).json();
-  const {session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:path,mode:'terminal'}})).json();
+  const {session}=await(await seedConversation(page, project.id)).json();
   const native='019ff001-dead-7bee-8bee-deadbeef1235',directory=join(root,'home/.codex/sessions');mkdirSync(directory,{recursive:true});
   const log=join(directory,`rollout-errors-${native}.jsonl`),turn='failed-turn',time='2026-10-30T07:30:00Z';
   const entry=(payload:unknown)=>JSON.stringify({type:'event_msg',timestamp:time,payload})+'\n';
@@ -52,8 +53,7 @@ test('native retries recover on live tool activity and terminal failures survive
   await page.reload();await expect(chat.getByRole('alert')).toContainText(text);await expect(chat.getByRole('alert')).toHaveCount(1);
   // A stale busy baseline after reload must not hide the persisted terminal failure.
   await expect(chat.getByRole('status').filter({hasText:'Turn failed; resolve the error and retry'})).toBeVisible();
-  await chat.getByRole('button',{name:'查看原始终端',exact:true}).click();await expect(page.locator('.xterm').filter({visible:true})).toBeVisible();
-  await page.getByRole('button',{name:'对话',exact:true}).click();await expect(chat.getByRole('alert')).toHaveCount(1);
+  await expect(chat.getByRole('alert')).toHaveCount(1);
   await page.screenshot({path:testInfo.outputPath('capacity-error.png')});
   await page.setViewportSize({width:390,height:844});await expect(alert).toBeVisible();expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   const quotaTurn='quota-turn';

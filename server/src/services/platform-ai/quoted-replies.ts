@@ -5,10 +5,9 @@ import {customAlphabet} from 'nanoid';
 import {getDb} from '../../db/index.js';
 import {userCanUseSessionTool} from '../../auth.js';
 import {agentForSession} from '../agents/index.js';
-import {getSession,getLiveWorkAgent} from '../session-manager.js';
+import {getSession} from '../session-manager.js';
 import {readAgentRuntime} from '../agents/session.js';
 import {nativeConversationId} from '../session-identity.js';
-import {getTracker} from '../session-state.js';
 import {sessionPresenter} from '../session-labels.js';
 import type {AgentTextMessage} from '../prompt-context.js';
 import {ChannelError,compactText} from './channels.js';
@@ -210,9 +209,9 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
     const latest=[...(native.messages||[])].reverse().find((m:AgentTextMessage)=>m.role==='user');
     if(replyTurnKey(latest)!==route.turn_key)throw new ChannelError('agent 已经进入其他任务轮次，请引用最新通知，未投递。',409,true);
   }
-  const display=await platformApi(app,conversation.user_id,'GET',`/api/sessions/${encodeURIComponent(session.id)}/display?lines=1`);
-  if(getTracker(session.id)?.state.isPermission||['confirmation','choice'].includes(display.promptType))throw new ChannelError('该 agent 正在等待授权或交互选择，请在网页处理；本条文字未投递。',409,true);
-  if(session.mode==='terminal'&&!await getLiveWorkAgent(session.id))throw new ChannelError('agent 当前没有运行工作 Agent，请先恢复会话。',409,true);
+  const display=await platformApi(app,conversation.user_id,'GET',`/api/sessions/${encodeURIComponent(session.id)}/state`);
+  if(['confirmation','choice'].includes(display.promptType))throw new ChannelError('该 agent 正在等待授权或交互选择，请在网页处理；本条文字未投递。',409,true);
+  if(session.mode==='terminal')throw new ChannelError('agent 当前没有运行工作 Agent，请先恢复会话。',409,true);
   let answers:ConversationQuestionReply[]|undefined;
   if(question&&questionTurn) {
     const runtime=await readAgentRuntime(session);
@@ -304,8 +303,8 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
       const verifyOriginal=async()=>{
         assertAuthorized();assertSource();session=checkSession();
         if(await readTurnKey()!==route.turn_key)throw new PlatformApiError('agent 已经进入其他任务轮次，请引用最新通知',409,'rejected');
-        const currentDisplay=await platformApi(app,conversation.user_id,'GET',`/api/sessions/${encodeURIComponent(session.id)}/display?lines=1`);
-        if(getTracker(session.id)?.state.isPermission||['confirmation','choice'].includes(currentDisplay.promptType))
+        const currentDisplay=await platformApi(app,conversation.user_id,'GET',`/api/sessions/${encodeURIComponent(session.id)}/state`);
+        if(['confirmation','choice'].includes(currentDisplay.promptType))
           throw new PlatformApiError('该 agent 正在等待授权或交互选择，请在网页处理',409,'rejected');
         signal?.throwIfAborted();
         assertAuthorized();assertSource();session=checkSession();

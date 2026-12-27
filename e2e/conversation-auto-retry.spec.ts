@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import {test,expect} from '@playwright/test';
 import {createServer} from 'node:http';
 import {mkdirSync,writeFileSync} from 'node:fs';
@@ -24,7 +25,7 @@ test('capacity failures retry in the same agent and can be stopped',async({page}
  await new Promise<void>(resolve=>server.listen(join(root,'codex.sock'),resolve));
  const auth=await(await page.request.get('/api/auth/status')).json();expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
  const {project}=await(await page.request.post('/api/projects',{data:{name:'自动重试验收',path}})).json();
- const {session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:path,mode:'terminal'}})).json();
+ const {session}=await(await seedConversation(page, project.id)).json();
  const dir=join(root,'home/.codex/sessions');mkdirSync(dir,{recursive:true});writeFileSync(join(dir,`rollout-${native}.jsonl`),JSON.stringify({type:'event_msg',timestamp:new Date().toISOString(),payload:{type:'agent_message',message:'原任务的已完成进展。'}})+'\n');
  const require=createRequire(import.meta.url),Database=require('../server/node_modules/better-sqlite3'),db=new Database(join(root,'agentmanager.db'));
  try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,session.id);}finally{db.close();}

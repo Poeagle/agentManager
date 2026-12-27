@@ -176,7 +176,7 @@ describe('session kill ownership', () => {
 
   it('reconnect is idempotent for an already attached agent and returns current session data',async()=>{
     getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('attached','project-1','Work','running','session','codex',?)").run(ownerId);
-    vi.spyOn(sessionManager,'isSessionActive').mockReturnValue(true);const reconnect=vi.spyOn(sessionManager,'reconnectSession');
+    vi.spyOn(sessionManager,'isSessionActive').mockReturnValue(true);const reconnect=vi.spyOn(sessionManager,'recoverSessionOnAttach');
     const result=await app.inject({method:'POST',url:'/api/sessions/attached/reconnect',headers:{cookie:ownerCookie}});
     expect(result.statusCode).toBe(200);expect(result.json()).toMatchObject({ok:true,session:{id:'attached',status:'running'}});expect(reconnect).not.toHaveBeenCalled();
   });
@@ -211,17 +211,6 @@ describe('session kill ownership', () => {
     expect((await app.inject({method:'POST',url:'/api/sessions/revoked/reload',headers:{cookie:ownerCookie},payload:{when_idle:true}})).statusCode).toBe(202);
     getDb().prepare("UPDATE users SET role='member' WHERE id=?").run(ownerId);getDb().prepare('DELETE FROM rbac_user_roles WHERE user_id=?').run(ownerId);emit({type:'snapshot',busy:false,stage:'idle'});
     await vi.waitFor(()=>expect(stop).toHaveBeenCalledOnce());expect(reload).not.toHaveBeenCalled();
-  });
-  it('batch schedules only the owner terminals whose current screen shows a reconnect timeout',async()=>{
-    getDb().prepare("UPDATE users SET role='admin' WHERE id=?").run(ownerId);
-    const add=getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id,created_by_user_id) VALUES(?,'project-1','Work','running','session','codex',?,?)");
-    add.run('broken','019ff001-3434-7434-8434-343434343434',ownerId);add.run('healthy','019ff001-4545-7454-8454-454545454545',ownerId);
-    const viewer=getDb().prepare("SELECT id FROM users WHERE username='kill-viewer'").get() as {id:string};add.run('other-owner','019ff001-5656-7565-8565-565656565656',viewer.id);
-    const detect=vi.spyOn(sessionManager,'terminalReconnectTimedOut').mockImplementation(async id=>id==='broken');let emit:(frame:any)=>void=()=>{};const stop=vi.fn();
-    vi.spyOn(agentHost,'observeAgentConversation').mockImplementation((_session,listener)=>{emit=listener;return Object.assign(stop,{respond:vi.fn()}) as any;});const reload=vi.spyOn(sessionManager,'reloadAgentSessionById').mockResolvedValue({ok:true});
-    const request=(body:object)=>app.inject({method:'POST',url:'/api/sessions/recover-terminals',headers:{cookie:ownerCookie},payload:body});
-    expect((await request({})).statusCode).toBe(400);const result=await request({confirmed_no_drafts:true});expect(result.json()).toMatchObject({examined:2,scheduled:1,unavailable:0});expect(detect).not.toHaveBeenCalledWith('other-owner');expect(reload).not.toHaveBeenCalled();
-    emit({type:'patch',state:{busy:false,stage:'idle'},upserts:[],deltas:[]});await vi.waitFor(()=>expect(reload).toHaveBeenCalledExactlyOnceWith('broken',{idleOnly:true}));expect(stop).toHaveBeenCalledOnce();
   });
   it('explicit deletion stops the owned running session before purging its record',async()=>{
     getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('delete-running','project-1','Task','running','session','codex',?)").run(ownerId);
@@ -282,7 +271,7 @@ describe('session kill ownership', () => {
   it('keeps a tab when a schedule is enabled while its session is stopping for deletion', async () => {
     const db = getDb();
     db.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id)
-      VALUES('stop-race','project-1','Work','running','terminal','claude',?)`).run(ownerId);
+      VALUES('stop-race','project-1','Work','running','session','claude',?)`).run(ownerId);
     const headers = { cookie: ownerCookie };
     let finishStop = () => {};
     const kill = vi.spyOn(sessionManager, 'killSession').mockImplementation(id => new Promise(resolve => {
@@ -597,12 +586,10 @@ describe('session kill ownership', () => {
   it.each(['completed', 'failed', 'cancelled'])('deletes an owned %s session and its saved history', async (status) => {
     getDb().prepare(`INSERT INTO sessions (id, project_id, task, status, mode, cli_type, created_by_user_id)
       VALUES ('delete-record', 'project-1', 'Ended work', ?, 'session', 'codex', ?)`).run(status, ownerId);
-    getDb().prepare("INSERT INTO pty_output (session_id, seq, data) VALUES ('delete-record', 1, 'saved output')").run();
-    getDb().prepare("INSERT INTO session_snapshots (session_id, rendered) VALUES ('delete-record', 'saved screen')").run();
     getDb().prepare("INSERT INTO events (session_id, type) VALUES ('delete-record', 'session_end')").run();
     const response = await app.inject({ method: 'DELETE', url: '/api/sessions/delete-record/record', headers: { cookie: ownerCookie } });
     expect(response.statusCode).toBe(200);
-    for (const table of ['sessions', 'pty_output', 'session_snapshots', 'events']) {
+    for (const table of ['sessions', 'events']) {
       expect(getDb().prepare(`SELECT COUNT(*) AS count FROM ${table}`).get()).toEqual({ count: 0 });
     }
   });
@@ -633,9 +620,6 @@ describe('session kill ownership', () => {
     const viewer = getDb().prepare('SELECT id FROM users WHERE username = ?').get('kill-viewer') as { id: string };
     insert.run('viewer-ended', 'Finished viewer work', 'cancelled', viewer.id);
     getDb().prepare(`
-      INSERT INTO session_snapshots (session_id, rendered) VALUES ('owner-ended', 'saved screen')
-    `).run();
-    getDb().prepare(`
       INSERT INTO events (session_id, type) VALUES ('owner-ended', 'session_end')
     `).run();
 
@@ -651,7 +635,6 @@ describe('session kill ownership', () => {
       { id: 'owner-running' },
       { id: 'viewer-ended' },
     ]);
-    expect(getDb().prepare('SELECT COUNT(*) AS count FROM session_snapshots').get()).toEqual({ count: 0 });
     expect(getDb().prepare('SELECT COUNT(*) AS count FROM events').get()).toEqual({ count: 0 });
   });
 
@@ -660,7 +643,6 @@ describe('session kill ownership', () => {
       INSERT INTO sessions (id, project_id, task, status, mode, cli_type, created_by_user_id, pid)
       VALUES ('ended-session', 'project-1', 'Finished work', ?, 'session', 'codex', ?, ?)
     `).run(status, ownerId, process.pid);
-    getDb().prepare("INSERT INTO pty_output (session_id, seq, data) VALUES ('ended-session', 1, 'buffer')").run();
     const signal = vi.spyOn(process, 'kill');
     for (let attempt = 0; attempt < 2; attempt++) {
       const response = await app.inject({ method: 'DELETE', url: '/api/sessions/ended-session', headers: { cookie: ownerCookie } });
@@ -668,7 +650,6 @@ describe('session kill ownership', () => {
     }
     expect(signal).not.toHaveBeenCalled();
     expect(getDb().prepare("SELECT pid, status FROM sessions WHERE id = 'ended-session'").get()).toEqual({ pid: null, status });
-    expect(getDb().prepare("SELECT COUNT(*) AS count FROM pty_output WHERE session_id = 'ended-session'").get()).toEqual({ count: 0 });
   });
   it('rejects stale browser automatic-resume requests without starting a process', async () => {
     getDb().prepare(`INSERT INTO sessions (id, project_id, task, status, mode, cli_type, created_by_user_id)

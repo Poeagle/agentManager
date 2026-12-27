@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import {expect,test} from '@playwright/test';
 import {appendFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
@@ -9,7 +10,7 @@ test('sending, early native echoes, late history and reload preserve causal mess
   expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
   const root=join(process.cwd(),'.test-data/e2e'),projectPath=join(root,'order-project');mkdirSync(projectPath,{recursive:true});
   const {project}=await(await page.request.post('/api/projects',{data:{name:'Message order',path:projectPath}})).json();
-  const {session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:projectPath,mode:'terminal'}})).json();
+  const {session}=await(await seedConversation(page, project.id)).json();
   const native='019ff001-aaaa-7aaa-8aaa-aaaaaaaaaaaa';const dir=join(root,'home/.codex/sessions');mkdirSync(dir,{recursive:true});const log=join(dir,`rollout-order-${native}.jsonl`);
   const id=(_turn:string,role:string,item:string)=>createHash('sha256').update(`item:${role}:${item}`).digest('hex').slice(0,32);
   const record=(turn:string,role:string,item:string,text:string,timestamp:string)=>JSON.stringify({type:'response_item',timestamp,payload:{type:'message',id:item,role,phase:role==='assistant'?'final_answer':undefined,internal_chat_message_metadata_passthrough:{turn_id:turn},content:[{type:role==='user'?'input_text':'output_text',text}]}})+'\n';
@@ -92,7 +93,7 @@ test('sending, early native echoes, late history and reload preserve causal mess
   push(JSON.stringify({type:'history',messages:turnMessages}));
   expected.push(prompt,answer);
   await expectBodies(expected);
-  await page.getByRole('button',{name:'原始终端',exact:true}).click();await page.getByRole('button',{name:'对话',exact:true}).click();await expectBodies(expected);
+  await expectBodies(expected);
   await page.reload();await expect(chat.getByText('Event stream connected')).toBeVisible();await expectBodies(expected);
   await page.screenshot({path:testInfo.outputPath('message-order.png')});
   await page.request.delete(`/api/sessions/${session.id}`);

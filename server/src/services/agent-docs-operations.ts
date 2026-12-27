@@ -58,7 +58,7 @@ const entries = [
     ['DELETE /api/rbac/roles/:id', 'role.delete', '删除自定义平台角色'],
     ['PUT /api/rbac/users/:id/roles', 'user.assign_roles', '给用户分配平台角色', 'Body: role_ids[]'],
     ['GET /api/projects/:id/access', null, '查询项目共享成员和工具授权'],
-    ['PUT /api/projects/:id/access/:userId', null, '授予成员项目读、写或删除权限及会话或终端创建能力', 'Body: access_level=read|write|delete|null, can_session, can_terminal, session_clients[]'],
+    ['PUT /api/projects/:id/access/:userId', null, '授予成员项目读、写或删除权限及会话创建或程序执行权限', 'Body: access_level=read|write|delete|null, can_session, can_terminal, session_clients[]'],
     ['DELETE /api/projects/:id/access/:userId', null, '撤销成员项目权限'],
     ['GET /api/sessions/:id/share-links', null, '列出 agent 的有效共享链接、权限和到期时间'],
     ['POST /api/sessions/:id/share-links', null, '生成 agent 共享链接，保存一次性凭据响应到私有文件', 'Body: permission=read|ask, expires_at=UTC Unix 毫秒，30 天内', 'secret'],
@@ -111,10 +111,7 @@ const entries = [
     ['POST /api/codex-providers/:providerId/v1/responses', 'provider.codex_responses', 'Codex Provider 本机桥接。Chat Completions 转 Responses。xAI Responses 把 custom 工具改成 function，再把调用改回 custom_tool_call。', 'Local runtime only. Chat Completions tool calls share one assistant message. xAI Responses custom tools are rewritten to function and restored as custom_tool_call. A stored /responses suffix is not appended again. HTTP 400 preserves the status and may include a sanitized validation category.', 'internal'],
     ['POST /api/claude-providers/:providerId/v1/messages', 'provider.claude_messages', 'Claude Provider 本机桥接。Claude Code 系统消息、Anthropic Messages 转 Codex Responses 或 Chat Completions。', 'Local runtime only. Bridges Anthropic Messages to an enabled Codex Provider. Top-level system and inline system messages accept strings or text blocks and form one developer (Responses) or system (Chat Completions) prompt. Invalid roles or non-text system blocks return 400. xAI Responses uses the local Codex bridge for Grok subscription authentication. Streaming text, tool calls, tool results, stop reasons, and available usage are translated between protocols.', 'internal'],
   ]),
-  ...operations('agent、对话与终端', [
-    ['POST /api/sessions/recover-terminals', 'session.recover_terminals', '检查已断开的 Codex 终端并安排空闲后恢复', 'Body: confirmed_no_drafts=true'],
-    ['GET /api/sessions/discoverable', 'session.discoverable', '发现可接管的本地终端会话', 'Query: project_path?'],
-    ['POST /api/sessions/adopt', 'session.adopt', '接管可见的终端会话', 'Body: socket_path, project_id?'],
+  ...operations('agent 与对话', [
     ['POST /api/sessions/:id/questions/ignore', 'session.ignore_questions', '忽略或恢复会话的待回答问题', 'Body: question_ids[], ignored?'],
     ['POST /api/sessions/:id/reconnect', 'session.reconnect', '重新连接现有 agent'],
     ['DELETE /api/sessions/:id/record', null, '一键关闭并永久删除 agent，取消定时任务和分享链接。close_tab=true 需要浏览器登录，返回 202 后后台停止和清理', 'Query: close_tab=true, or stop? and background?'],
@@ -124,8 +121,6 @@ const entries = [
     ['GET /api/sessions/claude-history', 'session.claude_history', '查询项目的 Claude 原生历史', 'Query: project_id'],
     ['POST /api/sessions/resume-claude', 'session.resume_claude', '从项目 Claude 历史恢复对话', 'Body: project_id, claude_session_id, title?'],
     ['DELETE /api/sessions/claude-history/:uuid', 'session.delete_claude_history', '删除授权项目中的 Claude 历史记录', 'Query: project_id'],
-    ['GET /api/sessions/:id/output', 'session.output', '按游标读取终端历史输出', 'Query: before?, limit?'],
-    ['GET /api/sessions/:id/rendered-output', 'session.rendered_output', '读取已渲染的终端屏幕内容', 'Query: cols?, rows?, cursor?'],
     ['GET /api/sessions/:id/context-breakdown', 'session.context', '查看对话上下文用量明细'],
     ['DELETE /api/sessions/:id/queue/:client', 'session.dequeue', '取消指定的排队消息'],
     ['POST /api/sessions/:id/streaming/enable', 'session.enable_streaming', '为对话启用流式客户端'],
@@ -136,8 +131,6 @@ const entries = [
     ['POST /api/sessions/:id/conversation/retry/cancel', 'conversation.cancel_retry', '取消当前会话待执行的重试'],
     ['POST /api/sessions/:id/paste-image', 'session.paste_image', '把图片上传为 agent 会话附件', 'Body: dataUrl', 'http'],
     ['POST /api/sessions/:id/paste-file', 'session.paste_file', '把文件上传为 agent 会话附件', 'Query: filename. Body: raw file bytes', 'http'],
-    ['WS /api/terminal/:sessionId', 'terminal.connect', '连接终端，读取屏幕或发送终端输入', 'Query: passive=1 只读, cursor?, attempt?. JSON frames: resize(cols,rows), input(data,paste), refresh, ping', 'socket'],
-    ['WS /api/sessions/:id/agent', null, '连接会话 Agent，观察状态和发送交互事件', undefined, 'socket'],
     ['WS /api/sessions/:id/conversation/stream', null, '订阅原生会话实时消息和交互 实时上下文占用 模型服务繁忙 自动重试等待 查看工具调用详情 加载完整命令 工具参数和结果', 'Agent credentials require their own conversation. Query: protocol=2 读取增量消息。usage 帧提供最近请求用量和窗口。native_retry 标识正在等待的原生重试，null 表示等待结束。网页可凭 command_preview.ref 在同一连接发送 tool_command 读取脱敏命令，过期时仅有预览。activities 可提供原始工具名 tool_name、arguments_preview 和 result_preview，需要会话读取权限。', 'socket'],
   ]),
   ...operations('项目文件', [

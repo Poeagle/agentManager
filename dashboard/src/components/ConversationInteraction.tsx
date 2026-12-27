@@ -24,9 +24,9 @@ function readyAttachments(items:unknown):DraftAttachment[]{
   });
 }
 function sameAttachments(a:DraftAttachment[]=[],b:DraftAttachment[]=[]){return a.length===b.length&&a.every((item,index)=>{const next=b[index];return item.id===next.id&&item.name===next.name&&item.kind===next.kind&&item.path===next.path&&item.size===next.size&&item.status===next.status&&item.offset===next.offset;});}
-export function ConversationInteraction({request,storageKey,connected,canAnswer,onAnswer,onRaw,inline=false,resolvedLabel,onMinimize,attachmentContext,attachmentHint='附件将以文件引用随回答发送'}:{
+export function ConversationInteraction({request,storageKey,connected,canAnswer,onAnswer,inline=false,resolvedLabel,onMinimize,attachmentContext,attachmentHint='附件将以文件引用随回答发送'}:{
   request:ConversationInteractionRequest;storageKey:string;connected:boolean;canAnswer:boolean;
-  onAnswer:(id:string,answer:unknown,attachments?:QuestionAttachmentMap)=>Promise<void>;onRaw:()=>void;inline?:boolean;resolvedLabel?:string;onMinimize?:()=>void;attachmentContext?:QuestionAttachmentContext;attachmentHint?:string;
+  onAnswer:(id:string,answer:unknown,attachments?:QuestionAttachmentMap)=>Promise<void>;inline?:boolean;resolvedLabel?:string;onMinimize?:()=>void;attachmentContext?:QuestionAttachmentContext;attachmentHint?:string;
 }) {
   const [drafts,setDrafts]=useState<Record<string,Draft>>(()=>{
     try {
@@ -107,7 +107,7 @@ export function ConversationInteraction({request,storageKey,connected,canAnswer,
       {error&&<p role="alert" className="session-chat-error">{error}</p>}
       {limitError&&<p role="alert" className="session-chat-error">{limitError}</p>}
       {!!activeFiles.length&&<p className="conversation-question-attachment-hint">{attachmentHint}</p>}
-      <div className="conversation-interaction-actions"><button type="button" onClick={onMinimize||onRaw}>{onMinimize?'稍后回答':'原始终端'}</button><span>{!canAnswer?'当前账号只读':!connected?'连接已断开，重连后可处理':submitted?resolvedLabel||'已提交，等待 Agent 继续':sending?'正在提交…':''}</span>
+      <div className="conversation-interaction-actions">{onMinimize&&<button type="button" onClick={onMinimize}>稍后回答</button>}<span>{!canAnswer?'当前账号只读':!connected?'连接已断开，重连后可处理':submitted?resolvedLabel||'已提交，等待 Agent 继续':sending?'正在提交…':''}</span>
         {request.kind==='question'?<button type="submit" className="conversation-interaction-primary" disabled={disabled||!complete||uploading||failed||!!limitError}>{sending?<Loader2 size={14} className="animate-spin"/>:null}提交回答</button>:<>{request.kind!=='permissions'&&<button type="button" disabled={disabled} onClick={()=>void submit({decision:'cancel'})}>取消</button>}<button type="button" disabled={disabled} onClick={()=>void submit({decision:'decline'})}>拒绝</button><button type="button" className="conversation-interaction-primary" disabled={disabled} onClick={()=>void submit({decision:'accept'})}>允许本次</button></>}
       </div>
     </form>
@@ -117,14 +117,14 @@ export function ConversationInteraction({request,storageKey,connected,canAnswer,
 
 /** Nonblocking Codex questions are messages, not pending JSON-RPC requests.
  * Reply through the normal user-input path, preserving the composer's draft. */
-export function ConversationAsyncQuestion({message,agentName,storageKey,connected,canAnswer,onReply,onRaw,onMinimize,attachmentContext}:{
+export function ConversationAsyncQuestion({message,agentName,storageKey,connected,canAnswer,onReply,onMinimize,attachmentContext}:{
   message:ConversationMessage;agentName:string;storageKey:string;connected:boolean;canAnswer:boolean;
-  onReply:(text:string,attachments?:ConversationAttachment[])=>Promise<void>;onRaw:()=>void;onMinimize:()=>void;attachmentContext?:QuestionAttachmentContext;
+  onReply:(text:string,attachments?:ConversationAttachment[])=>Promise<void>;onMinimize:()=>void;attachmentContext?:QuestionAttachmentContext;
 }) {
   const questions=message.async_questions||[];
   const request:ConversationInteractionRequest={id:message.id,turn_id:message.turn_id||'',kind:'question',title:`${agentName} 向你提问`,detail:'',blocking:false,submitted:false,
     questions:questions.map((q,index)=>({id:`question-${index+1}`,header:'',question:q.title,isOther:true,isSecret:false,options:q.options?.map(label=>({label,description:''}))||null}))};
-  return <ConversationInteraction request={request} storageKey={storageKey} connected={connected} canAnswer={canAnswer} inline onRaw={onRaw} onMinimize={onMinimize} attachmentContext={attachmentContext} attachmentHint="图片和文件将随回答一起发送"
+  return <ConversationInteraction request={request} storageKey={storageKey} connected={connected} canAnswer={canAnswer} inline onMinimize={onMinimize} attachmentContext={attachmentContext} attachmentHint="图片和文件将随回答一起发送"
     onAnswer={async(_id,value,attached)=>{
       const answers=(value as {answers:Record<string,{answers:string[]}>}).answers;
       const replies=questions.map((q,index)=>{

@@ -12,7 +12,6 @@ import {findUserById,userCanUseToolForProject,userCanUseSessionTool,userOwnsProj
 import {userHasPermission} from '../rbac.js';
 import {sessionPresenter} from '../session-labels.js';
 import {getSession} from '../session-manager.js';
-import {getTracker} from '../session-state.js';
 import type {AgentTextMessage} from '../prompt-context.js';
 import {ChannelError} from './channels.js';
 import {publicFailure} from './config.js';
@@ -419,17 +418,16 @@ export class ProjectNotifications {
       const native = await platformApi(this.app, watch.user_id, 'GET', `/api/sessions/${encodeURIComponent(watch.session_id)}/agent-messages`);
       const messages = (native.messages || []) as AgentTextMessage[];
       const latestUser = [...messages].reverse().find(message => message.role === 'user');
-      const display = await platformApi(this.app, watch.user_id, 'GET', `/api/sessions/${encodeURIComponent(watch.session_id)}/display?lines=20`);
-      const state = getTracker(watch.session_id)?.state;
+      const display = await platformApi(this.app, watch.user_id, 'GET', `/api/sessions/${encodeURIComponent(watch.session_id)}/state`);
       const session=getSession(watch.session_id),nativeId=session&&nativeConversationId(session);
       const structuredInteraction=nativeId&&getDb().prepare(`SELECT 1 FROM notifications WHERE user_id=? AND session_id=? AND native_id=?
         AND kind IN ('question','approval') AND state='pending' AND created_at>=? LIMIT 1`).get(watch.user_id,watch.session_id,nativeId,new Date(Math.max(since,this.structuredSince)).toISOString());
       if (!structuredInteraction && watch.on_input && display.processState === 'waiting_for_input'
-        && (state?.isPermission || ['choice','confirmation'].includes(display.promptType))) {
-        const key = hash(['prompt', latestUser?.task_reference || latestUser?.timestamp || watch.since_ms, state?.choices || display.choices || [], display.promptType]);
+        && (['choice','confirmation'].includes(display.promptType))) {
+        const key = hash(['prompt', latestUser?.task_reference || latestUser?.timestamp || watch.since_ms, display.choices || [], display.promptType]);
         if (!this.seen(watch, key)) {
-          const choices: string[] = state?.choices || display.choices || [];
-          this.record(watch, key, 'input', `工作 Agent 正在等待${state?.isPermission ? '授权' : '交互'}确认，请打开对应 agent 处理。${choices.length ? '\n\n' + choices.join('\n') : ''}`,replyTurnKey(latestUser));
+          const choices: string[] = display.choices || [];
+          this.record(watch, key, 'input', `工作 Agent 正在等待${'交互'}确认，请打开对应 agent 处理。${choices.length ? '\n\n' + choices.join('\n') : ''}`,replyTurnKey(latestUser));
         }
       }
       if(nativeId){

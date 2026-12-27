@@ -36,7 +36,7 @@ function EnginePermission({user, canWrite}: {user: AuthUser; canWrite: boolean})
     {key:'agent', title:'Agent', value: row => row.agent_id},
     {key:'kind', title:'类型', value: row => kinds[row.kind]},
     {key:'usage', title:'使用权', description:'当前能否启动托管会话', value: row => row.usage},
-    {key:'control', title:'控制权', description:'当前能否打开账号的原始终端', value: row => row.control},
+    {key:'control', title:'控制权', description:'当前能否操作该账号', value: row => row.control},
     {key:'policy', title:'授权策略', value: row => policies[row.policy]},
   ]);
   async function save() {

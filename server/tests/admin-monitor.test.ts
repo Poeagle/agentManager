@@ -102,7 +102,7 @@ describe('administrator monitoring', () => {
       expect(result.json().users[0].projects[0].sessions[0]).toMatchObject({
         status: 'running',
         agent_state: 'idle',
-        process_state: null,
+        process_state: 'idle',
         last_activity_at: when,
         last_output: message,
       });
@@ -153,8 +153,6 @@ describe('administrator monitoring', () => {
       VALUES ('legacy-session', 'p1', 'Legacy running task', 'running', 'session', 'codex', NULL)
     `).run();
     db.prepare("UPDATE sessions SET codex_session_id=? WHERE id='s1'").run(native);
-    db.prepare("INSERT INTO pty_output (session_id, seq, data) VALUES ('s1', 1, ?)").run('\u001b[32mAnalyzing query plan\u001b[0m\nWaiting for result');
-    db.prepare("INSERT INTO pty_output (session_id, seq, data) VALUES ('legacy-session', 1, ?)").run('Do you want to proceed?\n❯ 1. Yes\n  2. No');
 
     const app = Fastify();
     app.addHook('onRequest', async (req) => {

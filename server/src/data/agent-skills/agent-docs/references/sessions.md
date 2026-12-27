@@ -1,13 +1,15 @@
 # 会话和常用操作
 
+平台仅启动托管会话。使用 `POST /api/sessions` 时传 `mode=session`。通过 `GET /api/sessions/:id/agent-messages` 查看自己的对话，按消息投递规则发送后续输入。已停用独立 Shell、原始终端及屏幕回放。历史记录保留，关联原生对话的旧记录可按原权限查看。程序任务仍需执行项目的程序执行权限。
+
 ## 常用平台接口
 
 通过 [MCP 工具](mcp.md) 查项目或管理定时任务。工具不可用时使用 `list-projects`、`read-project` 和[定时任务 Python 命令](scheduled-tasks.md)。下列路径使用当前用户的 agent 凭据。需要字段定义时用 `describe-api "METHOD /api/path"`。
 
 | 任务 | 调用 |
 |---|---|
-| 查看会话状态 | 已有会话 ID 时读 `GET /api/sessions/:id/display`。需要定位会话时调用 `GET /api/sessions`，可传 `"query":{"project_id":"项目 ID","view":"summary"}` 读取该项目全部可见会话身份和已保存状态。需要原生状态或预览时使用默认视图。只刷新一条自己的会话时传 `"query":{"session_id":"会话 ID"}`。返回 `tab_closed: true` 时永久关闭已经受理，记录只用于跟踪清理。协作 agent 的进展可直接用本 Skill 的 `read-tab`。 |
-| 创建对话会话 | 调用 `POST /api/sessions`，传 `project_id`、`project_path`、`mode: "session"` 和授权的 `cli_type`。返回的 `session.agent.sessionHost` 为 `managed` 时原生线程已就绪。如需输入直接调用 `POST /api/sessions/:id/input` 并传 `source: "conversation"`。Codex 明确因订阅额度耗尽或当前 ChatGPT 账号不支持所选模型而拒绝提交时，平台可在同一 agent 逐个尝试授权的备用订阅。切换保留原模型且无需查询额度，其他明确拒绝在当前账号最多指数退避重试 5 次。结果未知时最多核对 5 次原消息回执。成功回执带 `guard_action: "brief"` 和新 `native_id`。通过对话接口读取进度。若提供 `session.agent.terminal.onDemand`，用户可从网页按需打开原始终端。 |
+| 查看会话状态 | 已有会话 ID 时读 `GET /api/sessions/:id/state`。状态来自托管引擎，`unknown` 表示暂时无法确认。需要定位会话时调用 `GET /api/sessions`，可传 `"query":{"project_id":"项目 ID","view":"summary"}` 读取该项目全部可见会话身份和已保存状态。需要原生状态或预览时使用默认视图。只刷新一条自己的会话时传 `"query":{"session_id":"会话 ID"}`。返回 `tab_closed: true` 时永久关闭已经受理，记录只用于跟踪清理。协作 agent 的进展可直接用本 Skill 的 `read-tab`。 |
+| 创建对话会话 | 调用 `POST /api/sessions`，传 `project_id`、`project_path`、`mode: "session"` 和授权的 `cli_type`。后台启动返回 202 时先等会话进入 `running` 并确认原生身份。如需输入直接调用 `POST /api/sessions/:id/input` 并传 `source: "conversation"`。Codex 明确因订阅额度耗尽或当前 ChatGPT 账号不支持所选模型而拒绝提交时，平台可在同一 agent 逐个尝试授权的备用订阅。切换保留原模型且无需查询额度，其他明确拒绝在当前账号最多指数退避重试 5 次。结果未知时最多核对 5 次原消息回执。成功回执带 `guard_action: "brief"` 和新 `native_id`。通过对话接口读取进度。 |
 | 在同一 agent 新开 | 调用 `POST /api/sessions/:id/new-conversation`。省略 `environment_id` 时先用当前账号。确认 Codex 订阅拒绝或模型不可用后，平台尝试有权操作的备用订阅并保留模型和强度。`account_handoff` 返回新绑定的 `native_id` 和 `environment_id`，后续输入应使用该绑定。`previous_conversation_deletion: pending` 表示新会话已就绪，旧会话已提交后台归档和清理。按需用 `history.search` 查询归档进度。 |
 | 一键关闭并永久删除 | 用户在 Dashboard 点击 agent 的「关闭并永久删除」。浏览器使用 `DELETE /api/sessions/:id/record?close_tab=true`，HTTP 202 表示后台受理。这个查询选项需要浏览器登录。Agent 清理由 `delete-tab` 管理。 |
 | 停止当前执行并等待确认 | 调用 `POST /api/sessions/:id/conversation/stop`，传 `{"turn_id":"轮次 ID","expected_native_id":"原生会话 ID","wait_for_idle":true}`。收到 HTTP 200 和 `status: "idle"` 后再执行用户要求的切换或压缩。HTTP 409 或 503 时重新核对会话。停止直属子 agent 仍用 `stop-child-turn`。 |

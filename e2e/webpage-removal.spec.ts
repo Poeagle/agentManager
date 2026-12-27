@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import { expect, test } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -17,7 +18,7 @@ test('removes the webpage entry and ignores old webpage state while preserving t
   expect(created.ok()).toBeTruthy();
   const { project } = await created.json();
   expect(project).not.toHaveProperty('default_web_url');
-  const opened = await page.request.post('/api/sessions', { data: { project_id: project.id, project_path: path, mode: 'terminal' } });
+  const opened = await seedConversation(page, project.id);
   expect(opened.ok()).toBeTruthy();
   const { session } = await opened.json();
   const saved = {
@@ -38,7 +39,7 @@ test('removes the webpage entry and ignores old webpage state while preserving t
   });
   await page.goto('/');
   await expect(page.getByText('Preserved terminal', { exact: true })).toBeVisible();
-  await expect(page.locator('.xterm')).toBeVisible();
+  await expect(page.locator('.session-pane')).toBeVisible();
   await expect(page.getByRole('button', { name: '打开网页', exact: true })).toHaveCount(0);
   await expect(page.getByText('Old preview', { exact: true })).toHaveCount(0);
   await expect(page.locator('iframe[src="https://example.com"]')).toHaveCount(0);

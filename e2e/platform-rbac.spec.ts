@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import { expect, test } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -97,9 +98,7 @@ test('Project ownership, client selection and monitoring all use compact expanda
   const db = new Database(join(process.cwd(), '.test-data', 'e2e', 'agentmanager.db'));
   try {
     for (const cliType of ['claude', 'codex']) {
-      const created = await page.request.post('/api/sessions', {
-        data: { project_id: project.id, project_path: projectPath, mode: 'terminal' },
-      });
+      const created = await seedConversation(page, project.id);
       expect(created.ok()).toBe(true);
       const { session } = await created.json();
       sessionIds.push(session.id);
@@ -128,7 +127,7 @@ test('Project ownership, client selection and monitoring all use compact expanda
     const projectRow = memberDialog.getByRole('table',{name:'项目与工具权限'}).getByRole('row').filter({hasText:project.name});
     await projectRow.getByLabel('项目权限级别').selectOption('write');
     await projectRow.getByRole('checkbox',{name:'Codex',exact:true}).check();
-    await projectRow.getByRole('checkbox',{name:'Terminal',exact:true}).check();
+    await projectRow.getByRole('checkbox',{name:'执行程序',exact:true}).check();
     await memberDialog.getByRole('button',{name:'保存项目权限'}).click();
     await expect.poll(async () => (await (await page.request.get(`/api/projects/${project.id}/access`)).json()).access.find((row: { user_id: string }) => row.user_id === member.id)?.session_clients).toEqual(['codex']);
     await page.screenshot({ path: testInfo.outputPath('session-client-permissions.png') });

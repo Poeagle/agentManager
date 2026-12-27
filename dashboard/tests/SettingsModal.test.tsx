@@ -13,7 +13,7 @@ vi.mock('../src/lib/api', async (importOriginal) => {
   } };
 });
 
-describe('server memory cleanup settings', () => {
+describe('settings', () => {
   let client: QueryClient;
 
   beforeEach(() => {
@@ -32,54 +32,16 @@ describe('server memory cleanup settings', () => {
 
   async function mount(readOnly = false) {
     render(<QueryClientProvider client={client}><SettingsModal onClose={vi.fn()} readOnly={readOnly} /></QueryClientProvider>);
-    await waitFor(() => expect(screen.getByLabelText('内存使用率阈值（%）')).toHaveValue(90));
-    fireEvent.click(screen.getByRole('button', { name: '服务器' }));
+    await screen.findByRole('button',{name:'外观'});
   }
-
-  it('loads saved values and saves an edited threshold, idle duration and switch', async () => {
+  it('omits retired terminal cleanup settings for all users', async()=>{
     await mount();
-    const enabled = screen.getByLabelText('内存压力持续时暂停空闲会话');
-    expect(enabled).toBeChecked();
-    expect(screen.getByLabelText('最短空闲时间（分钟）')).toHaveValue(20);
-    fireEvent.click(enabled);
-    fireEvent.change(screen.getByLabelText('内存使用率阈值（%）'), { target: { value: '87.5' } });
-    fireEvent.change(screen.getByLabelText('最短空闲时间（分钟）'), { target: { value: '30' } });
-    fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
-    await waitFor(() => expect(api.settings.update).toHaveBeenCalledWith(expect.objectContaining({
-      memory_cleanup_enabled: 'false', memory_cleanup_threshold_percent: '87.5', memory_cleanup_idle_minutes: '30',
-    })));
+    expect(screen.queryByLabelText('内存使用率阈值（%）')).toBeNull();
+    expect(screen.queryByRole('button',{name:'服务器'})).toBeNull();
   });
-
-  it('blocks invalid thresholds and fractional idle times before sending an update', async () => {
-    await mount();
-    fireEvent.change(screen.getByLabelText('内存使用率阈值（%）'), { target: { value: '101' } });
-    expect(screen.getByRole('alert')).toHaveTextContent('1% 到 100%');
-    expect(screen.getByRole('button', { name: '保存设置' })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText('内存使用率阈值（%）'), { target: { value: '85' } });
-    fireEvent.change(screen.getByLabelText('最短空闲时间（分钟）'), { target: { value: '1.5' } });
-    expect(screen.getByRole('alert')).toHaveTextContent('整数');
-    expect(screen.getByRole('button', { name: '保存设置' })).toBeDisabled();
-    expect(api.settings.update).not.toHaveBeenCalled();
-  });
-
-  it('keeps memory controls read-only for members', async () => {
-    await mount(true);
-    expect(screen.getByLabelText('内存压力持续时暂停空闲会话')).toBeDisabled();
-    expect(screen.getByLabelText('内存使用率阈值（%）')).toBeDisabled();
-    expect(screen.getByLabelText('最短空闲时间（分钟）')).toBeDisabled();
-    expect(screen.queryByRole('button', { name: '保存设置' })).not.toBeInTheDocument();
-  });
-
-  it('shows a save failure so the user can correct it', async () => {
-    await mount();
-    vi.mocked(api.settings.update).mockRejectedValueOnce(new Error('保存失败'));
-    fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('保存失败');
-  });
-
   it('previews a custom font, saves it and restores the saved font after a later unsaved preview',async()=>{
     const view=render(<QueryClientProvider client={client}><SettingsModal onClose={vi.fn()}/></QueryClientProvider>);
-    await waitFor(()=>expect(screen.getByLabelText('内存使用率阈值（%）')).toHaveValue(90));fireEvent.click(screen.getByRole('button',{name:'外观',exact:true}));
+    await screen.findByLabelText('平台字体');
     fireEvent.change(screen.getByLabelText('平台字体'),{target:{value:'custom'}});fireEvent.change(screen.getByLabelText('自定义字体名称'),{target:{value:'测试字体'}});
     expect(document.documentElement.style.getPropertyValue('--app-font-family')).toBe(appFontStack('测试字体'));fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
     await waitFor(()=>expect(api.settings.update).toHaveBeenCalledWith(expect.objectContaining({app_font_family:'测试字体'})));

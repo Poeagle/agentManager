@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import {ActivityCommands,activityArgumentsPreview,readActivityCommand} from '../server/src/services/conversation-activity';
 import {expect,test} from '@playwright/test';
 import {mkdirSync,writeFileSync} from 'node:fs';
@@ -9,7 +10,7 @@ test('live progress owns tool updates and result previews while public history s
   expect((await page.request.post(status.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
   const root=join(process.cwd(),'.test-data/e2e'),projectPath=join(root,'activity-project');mkdirSync(projectPath,{recursive:true});
   const {project}=await(await page.request.post('/api/projects',{data:{name:'执行状态与耗时',path:projectPath}})).json();
-  const {session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:projectPath,mode:'terminal'}})).json();
+  const {session}=await(await seedConversation(page, project.id)).json();
   const native='019ff001-1313-7131-8131-131313131313',dir=join(root,'home/.codex/sessions');mkdirSync(dir,{recursive:true});
   const now=Date.now(),stamp=(offset:number)=>new Date(now+offset).toISOString();
   const line=(payload:unknown,offset:number)=>JSON.stringify({type:'event_msg',payload,timestamp:stamp(offset)})+'\n';

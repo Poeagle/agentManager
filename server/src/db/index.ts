@@ -325,22 +325,6 @@ function createCurrentSchema(): void {
       completed_at TEXT
     );
 
-    CREATE TABLE IF NOT EXISTS pty_output (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      session_id TEXT NOT NULL,
-      seq INTEGER NOT NULL,
-      data TEXT NOT NULL,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
-
-    CREATE TABLE IF NOT EXISTS session_snapshots (
-      session_id TEXT PRIMARY KEY,
-      cols INTEGER NOT NULL DEFAULT 120,
-      rows INTEGER NOT NULL DEFAULT 40,
-      rendered TEXT NOT NULL,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
-
     CREATE TABLE IF NOT EXISTS settings (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
@@ -443,7 +427,6 @@ function createCurrentIndexes(): void {
     CREATE INDEX IF NOT EXISTS idx_projects_owner ON projects(owner_id);
     CREATE INDEX IF NOT EXISTS idx_project_user_access_user ON project_user_access(user_id);
     CREATE INDEX IF NOT EXISTS idx_project_user_access_project ON project_user_access(project_id);
-    CREATE INDEX IF NOT EXISTS idx_pty_output_session_seq ON pty_output(session_id, seq);
     CREATE INDEX IF NOT EXISTS idx_scheduled_tasks_enabled_target ON scheduled_tasks(target_session_id)
       WHERE target_type='existing' AND enabled=1;
     CREATE INDEX IF NOT EXISTS idx_scheduled_tasks_due ON scheduled_tasks(enabled, next_run_at);
@@ -524,16 +507,6 @@ function migrateTerminalDimensionsAndOutputKeys(): void {
   addColumn('sessions', 'terminal_rows', 'INTEGER DEFAULT 40');
   db.exec('UPDATE sessions SET terminal_rows = 40 WHERE terminal_rows IS NULL OR terminal_rows < 1');
 
-  // Older reconnect races could write the same sequence more than once. Keep the
-  // newest row before enforcing the invariant used by replay.
-  db.exec(`
-    DELETE FROM pty_output
-    WHERE id NOT IN (
-      SELECT MAX(id) FROM pty_output GROUP BY session_id, seq
-    );
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_pty_output_session_seq_unique
-      ON pty_output(session_id, seq);
-  `);
 }
 
 /**
@@ -755,6 +728,14 @@ function runMigrations(report:MigrationReport,plan:MigrationPlan):void {
       report.checkedTables=tables.length;
       if(tables.length)report.validation='scoped';
       validateReferences(db,tables);
+    }
+    // Retire only these two disposable caches. Refuse a nonstandard schema
+    // with inbound references before DROP can cascade into user data.
+    if (db.prepare("SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name IN ('pty_output','session_snapshots')").get()) {
+      if (db.prepare(`SELECT 1 FROM main.sqlite_schema s JOIN pragma_foreign_key_list(s.name,'main') f
+        WHERE s.type='table' AND lower(f."table") IN ('pty_output','session_snapshots') LIMIT 1`).get())
+        throw Error('Unexpected reference to a retired terminal cache');
+      db.exec('DROP TABLE IF EXISTS main.pty_output; DROP TABLE IF EXISTS main.session_snapshots');
     }
     report.validationMs=elapsed(validationStart);
     if (current < SCHEMA_VERSION) db.pragma(`user_version = ${SCHEMA_VERSION}`);

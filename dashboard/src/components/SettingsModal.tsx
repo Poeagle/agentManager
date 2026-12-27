@@ -7,7 +7,7 @@ import type {AiSource} from '../lib/ai-source';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type PromptEnhancerMode } from '../lib/api';
-import { X, Settings, Check, Loader2, Zap, Type, Globe, Palette, Sparkles, PlugZap, Search, LockKeyhole } from 'lucide-react';
+import { X, Settings, Check, Loader2, Zap, Type, Palette, Sparkles, PlugZap, Search, LockKeyhole } from 'lucide-react';
 import { ClaudeIcon, CodexIcon } from './CliIcons';
 import { THEMES, applyTheme, DEFAULT_THEME } from '../lib/themes';
 import {APP_FONT_OPTIONS,applyAppFont,applyAppFontSize,validAppFont} from '../lib/app-font';
@@ -86,16 +86,12 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
 
   const [sessionClaudeCmd, setSessionClaudeCmd] = useState('');
   const [sessionCodexCmd, setSessionCodexCmd] = useState('');
-  const [fontSize, setFontSize] = useState('12');
   const [appFontSize, setAppFontSize] = useState('16');
   const [appFont,setAppFont]=useState('system');
   const [customFont,setCustomFont]=useState('');
   const [theme, setTheme] = useState(DEFAULT_THEME);
-  const [memoryCleanupEnabled, setMemoryCleanupEnabled] = useState(false);
-  const [memoryCleanupThreshold, setMemoryCleanupThreshold] = useState('85');
-  const [memoryCleanupIdleMinutes, setMemoryCleanupIdleMinutes] = useState('10');
   const [saved, setSaved] = useState(false);
-  const [activePage, setActivePage] = useState<'session' | 'appearance' | 'enhancer' | 'server' | 'guard' | 'auxiliary'>('session');
+  const [activePage, setActivePage] = useState<'session' | 'appearance' | 'enhancer' | 'guard' | 'auxiliary'>('session');
 
   // Appearance previews revert to the last successfully persisted settings.
   const persistedThemeRef = useRef(DEFAULT_THEME);
@@ -109,7 +105,6 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setSessionClaudeCmd(s.session_claude_command || '');
       setSessionCodexCmd(s.session_codex_command || '');
-      setFontSize(s.terminal_font_size || '12');
       persistedSizeRef.current = s.app_font_size || '16';
       setAppFontSize(persistedSizeRef.current);
       setAppFont(APP_FONT_OPTIONS.find(option=>option.family===(s.app_font_family||''))?.id||'custom');
@@ -117,9 +112,6 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
       persistedFontRef.current=s.app_font_family||'';
       setTheme(s.app_theme || DEFAULT_THEME);
       persistedThemeRef.current = s.app_theme || DEFAULT_THEME;
-      setMemoryCleanupEnabled(s.memory_cleanup_enabled === 'true');
-      setMemoryCleanupThreshold(s.memory_cleanup_threshold_percent || '85');
-      setMemoryCleanupIdleMinutes(s.memory_cleanup_idle_minutes || '10');
     }
   }, [data]);
 
@@ -154,28 +146,17 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
     },
   });
 
-  const memoryThreshold = Number(memoryCleanupThreshold);
   const appFontFamily=appFont==='custom'?customFont.trim():APP_FONT_OPTIONS.find(option=>option.id===appFont)?.family||'';
   const appFontError=appFont==='custom'&&!appFontFamily?'请输入字体名称。':!validAppFont(appFontFamily)?'字体名称最多 100 字符，可包含中英文、数字、空格、点、横线和下划线。':null;
-  const memoryIdleMinutes = Number(memoryCleanupIdleMinutes);
-  const memoryCleanupError = !Number.isFinite(memoryThreshold) || memoryThreshold < 1 || memoryThreshold > 100
-    ? '内存使用率阈值须在 1% 到 100% 之间。'
-    : !Number.isInteger(memoryIdleMinutes) || memoryIdleMinutes < 1 || memoryIdleMinutes > 10080
-      ? '最短空闲时间须为 1 到 10080 分钟的整数。'
-      : null;
 
   function handleSave() {
-    if (memoryCleanupError||appFontError) return;
+    if (appFontError) return;
     mutation.mutate({
       session_claude_command: sessionClaudeCmd,
       session_codex_command: sessionCodexCmd,
-      terminal_font_size: fontSize,
       app_font_size: appFontSize,
       app_font_family:appFontFamily,
       app_theme: theme,
-      memory_cleanup_enabled: String(memoryCleanupEnabled),
-      memory_cleanup_threshold_percent: memoryCleanupThreshold,
-      memory_cleanup_idle_minutes: memoryCleanupIdleMinutes,
     });
   }
 
@@ -185,7 +166,6 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
     ...(auxiliary && !readOnly ? [{id:'auxiliary' as const,label:'辅助模型',icon:PlugZap}] : []),
     { id: 'enhancer' as const, label: '提示词增强', icon: Sparkles },
     { id:'guard' as const,label:'发送保护',icon:LockKeyhole },
-    { id: 'server' as const, label: '服务器', icon: Globe },
   ];
 
   return (
@@ -271,7 +251,7 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
           ) : (
             <div className="w-full">
               {/* ── LEFT COLUMN ── */}
-              <div className={activePage === 'session' || activePage === 'server' ? 'space-y-3' : 'hidden'}>
+              <div className={activePage === 'session' ? 'space-y-3' : 'hidden'}>
                 {/* Session Commands */}
                 <SettingsSection title="普通会话" description="启动普通会话时使用的 CLI 命令。" className={activePage === 'session' ? '' : 'hidden'}>
                   <div className="settings-panel-commands">
@@ -292,36 +272,6 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
                   </div>
                 </SettingsSection>
 
-                {/* Server */}
-                <SettingsSection title="服务器" description="设置空闲会话的自动资源回收。" className={activePage === 'server' ? '' : 'hidden'}>
-                  <div className="space-y-4">
-                    <div className="space-y-3" style={{ borderColor: 'var(--border)' }}>
-                      <label className="flex items-center gap-2 text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
-                        内存压力持续时暂停空闲会话<StatusToggle aria-label="内存压力持续时暂停空闲会话" checked={memoryCleanupEnabled} onChange={(event) => setMemoryCleanupEnabled(event.target.checked)} /></label>
-                      <p className="text-xs leading-5" style={{ color: 'var(--text-secondary)' }}>
-                        内存持续达到阈值 30 秒后，最多暂停一个空闲会话。内存持续低于阈值 30 秒后，才可再次回收。保存后生效，无需重启。
-                      </p>
-                      <div className="settings-panel-form-grid">
-                        <label className="settings-panel-field">
-                          <span>内存使用率阈值（%）</span>
-                          <input type="number" min="1" max="100" step="any" value={memoryCleanupThreshold}
-                            onChange={(event) => setMemoryCleanupThreshold(event.target.value)}
-                            className="settings-panel-control" />
-                        </label>
-                        <label className="settings-panel-field">
-                          <span>最短空闲时间（分钟）</span>
-                          <input type="number" min="1" max="10080" step="1" value={memoryCleanupIdleMinutes}
-                            onChange={(event) => setMemoryCleanupIdleMinutes(event.target.value)}
-                            className="settings-panel-control" />
-                        </label>
-                      </div>
-                      <p className="text-xs leading-5" style={{ color: 'var(--text-muted)' }}>
-                        只暂停确认空闲且可恢复的 Agent 会话。普通终端、执行中或等待回复的会话会跳过。暂停后保留原会话和历史，可手动恢复。
-                      </p>
-                      {memoryCleanupError && <p role="alert" className="text-xs" style={{ color: 'var(--error)' }}>{memoryCleanupError}</p>}
-                    </div>
-                  </div>
-                </SettingsSection>
               </div>
 
               {/* ── RIGHT COLUMN ── */}
@@ -383,33 +333,6 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
                       </div>
                     </div>
 
-                    {/* Terminal Font Size */}
-                    <div className="space-y-2">
-                      <label className="flex items-center justify-between text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
-                        <span>终端字体大小</span>
-                        <span
-                          className="px-2 py-0.5 rounded text-xs tabular-nums"
-                          style={{ background: 'var(--bg-primary)', color: 'var(--text-secondary)' }}
-                        >
-                          {fontSize}px
-                        </span>
-                      </label>
-                      <input
-                        type="range"
-                        aria-label="终端字体大小"
-                        min="8"
-                        max="24"
-                        step="1"
-                        value={fontSize}
-                        onChange={(e) => setFontSize(e.target.value)}
-                        className="w-full accent-purple-500"
-                        style={{ height: '4px' }}
-                      />
-                      <div className="flex justify-between text-xs" style={{ color: 'var(--text-secondary)', opacity: 0.5 }}>
-                        <span>8</span>
-                        <span>24</span>
-                      </div>
-                    </div>
                   </div>
                 </SettingsSection>
 
@@ -439,7 +362,7 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
           </button>}
           {!readOnly && <button
             onClick={handleSave}
-            disabled={mutation.isPending || !!memoryCleanupError||!!appFontError}
+            disabled={mutation.isPending || !!appFontError}
             className="settings-panel-button settings-panel-button--primary"
             style={{
               background: saved ? 'var(--success, #22c55e)' : 'var(--accent)',

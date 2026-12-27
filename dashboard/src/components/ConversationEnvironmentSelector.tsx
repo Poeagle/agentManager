@@ -37,16 +37,8 @@ export function ConversationEnvironmentSelector({
     onWorkingChange?.(true);
     setTarget(environmentId);
     setError('');
-    function checkDraft() {
-      let draft = false;
-      window.dispatchEvent(new CustomEvent('agentmanager:check-terminal-draft', {
-        detail: { sessionId, respond: (value: boolean) => { draft ||= value; } },
-      }));
-      if (draft) throw Error('原始终端还有未发送内容，请先发送或清空。');
-    }
 
     try {
-      checkDraft();
       const catalog = await client.fetchQuery({
         queryKey: ['session-environment-models', sessionId, environmentId],
         queryFn: ({ signal }) => api.codexEnvironments.sessionModels(sessionId, environmentId, signal),
@@ -66,7 +58,6 @@ export function ConversationEnvironmentSelector({
       const effort = model.efforts.find(option => option.value === requestedEffort)?.value
         ?? model.efforts.find(option => option.value === model.defaultEffort)?.value
         ?? model.efforts[0]?.value ?? '';
-      checkDraft();
       const expectedNativeId = await beforeTransfer?.() ?? nativeId;
       const { session } = await api.codexEnvironments.transfer(sessionId, {
         environment_id: environmentId, model: model.model, effort: agent.capabilities.effort ? effort : '',

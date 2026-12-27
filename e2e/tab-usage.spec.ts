@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import {attachStatistics} from '../server/src/db/statistics-database';
 import {expect,test} from '@playwright/test';
 import {createHash} from 'node:crypto';
@@ -14,7 +15,7 @@ test('shows lifetime usage with children after tab changes and reload',async({pa
   })).ok()).toBeTruthy();
   const {project}=await(await page.request.post('/api/projects',{data:{name:'专项用量',path}})).json();
   const create=async()=>{
-    const response=await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:path,mode:'terminal'}});
+    const response=await seedConversation(page, project.id);
     expect(response.ok()).toBeTruthy();
     return (await response.json()).session.id as string;
   };

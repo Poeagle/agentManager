@@ -74,9 +74,9 @@ MCP 按 Agent 需要完成的任务开放操作，例如查 agent 进展或读�
 
 用户在网页按权限跨项目和 agent 搜索。agent 端的 `history` 只回查自身归档，不能指定其他 agent。服务端也为通用 API 的原生历史、简要上下文、历史输出及对话流核对来源。其他 agent 的状态、协作摘要和主动回传的消息继续按原有权限提供，不能用协作入口翻阅更早的记录。
 
-agent 协作和近期进展、项目与平台记忆、Skill 目录与文件、当前 agent 归档已有 MCP 工具。账号配置、权限变更、浏览器布局、文件和终端等网页能力可按目录使用同一用户身份调用。首次初始化、登录和退出浏览器沿用原交互。运行时上报和后台签名回调标为内部入口。
+agent 协作和近期进展、项目与平台记忆、Skill 目录与文件、当前 agent 归档已有 MCP 工具。账号配置、权限变更、浏览器布局、文件等网页能力可按目录使用同一用户身份调用。首次初始化、登录和退出浏览器沿用原交互。运行时上报和后台签名回调标为内部入口。
 
-`agents.list` 和 `agents.read` 用 `state` 表示当前执行状态，用 `session_status` 表示会话生命周期。原生状态优先，其次是活动终端的追踪状态。缺少执行证据时返回 `unknown`。在网页 API 中，`GET /api/sessions?view=full` 提供 `agent_runtime.state`，`GET /api/sessions/:id/conversation` 提供 `runtime.state`。两者用同一规则验证原生执行进程。
+`agents.list` 和 `agents.read` 用 `state` 表示当前执行状态，用 `session_status` 表示会话生命周期。执行状态由原生引擎提供。缺少执行证据时返回 `unknown`。在网页 API 中，`GET /api/sessions?view=full` 提供 `agent_runtime.state`，`GET /api/sessions/:id/conversation` 提供 `runtime.state`。两者用同一规则验证原生执行进程。
 
 查看原生子 Agent 状态使用 `GET /api/sessions/:id/native-children`，通过「查看 Codex 原生子 Agent」查找。使用父 agent ID，可传 `child_id` 查看已验证的后代回复。接口需要 `agent_api` 读取权限和父 agent 所属项目、环境的访问权限。原生子线程由宿主分配，不能作为平台协作接口的目标 agent。
 
@@ -88,7 +88,7 @@ agent 协作和近期进展、项目与平台记忆、Skill 目录与文件、�
 
 `POST /api/scheduled-tasks/check` 校验完整草稿并预览计划时间，沿用创建时的目标规则和权限。通用 POST 带独立请求 ID。参见[定时任务](../server/src/data/agent-skills/agent-docs/references/scheduled-tasks.md)及[恢复路径](../server/src/data/agent-skills/agent-docs/references/run-results.md)。
 
-开始条件「目标 agent 空闲」在托管会话中读取 Agent 运行状态，在有状态追踪器的终端会话中沿用终端状态。目标正在执行、等待交互或有已知待处理输入时，空闲条件不成立。状态无法确认时暂缓派发，按该任务的跳过或等待配置处理，并在任务详情中说明原因。
+开始条件「目标 agent 空闲」在托管会话中读取 Agent 运行状态。目标正在执行、等待交互或有已知待处理输入时，空闲条件不成立。状态无法确认时暂缓派发，按该任务的跳过或等待配置处理，并在任务详情中说明原因。
 
 Dashboard 一键永久关闭 agent 时，服务端在受理请求时删除其目标定时任务和分享链接。该模式使用浏览器登录，详情可在目录以「一键关闭并永久删除 agent」查找。保留历史的停止并关闭、项目历史清理及 agent 协作仍检查启用的关联任务。协作接口返回 `scheduled_tasks_enabled` 时，停用任务后使用新的请求 ID 重试。
 

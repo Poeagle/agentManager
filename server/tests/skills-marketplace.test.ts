@@ -91,11 +91,10 @@ describe('Skill marketplace packages', () => {
     expect(existsSync(join(context.platformSkillDirectories![0], '.claude/skills/agent-docs/SKILL.md'))).toBe(true);
 
     const codex = getSession('codex-tab')!;
-    const launch = await getAgent('codex').launch.prepare(
-      sessionAgentContext(codex, { projectPath, ...await sessionPlatformTools(codex) }), '',
-    );
-    expect(launch.terminalInstructions).toContain(join(platformSkillsRoot(), 'personal', ownerId, '.claude/skills/previous-download/SKILL.md'));
-    expect(launch.terminalInstructions).not.toContain('# Previous download');
+    const tools=await sessionPlatformTools(codex);
+    expect(tools.platformSkillInstructions).toContain('id: previous-download');
+    expect(tools.platformSkillInstructions).not.toContain('# Previous download');
+    await expect(getAgent('codex').launch.prepare(sessionAgentContext(codex,{projectPath,...tools}), '')).rejects.toThrow(/托管引擎/);
     for (const session of [{ ...getSession('claude-tab')!, mode: 'terminal' }, { ...getSession('codex-tab')!, id: 'outside-platform' }] as const) {
       expect(await sessionPlatformTools(session)).toEqual({});
     }

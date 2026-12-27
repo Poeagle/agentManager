@@ -9,7 +9,7 @@ export const FEATURES = [
   ['file_transfer', '文件上传与导出', '项目与工具', 'write'],
   ['git', 'Git 版本管理', '项目与工具', 'write'],
   ['git_push', 'Git 推送与创建远程仓库', '项目与工具', 'execute'],
-  ['terminal', '交互式终端', '项目与工具', 'execute'],
+  ['terminal', '项目程序执行', '项目与工具', 'execute'],
   ['sessions', 'agent 会话', '会话与协作', 'delete'],
   ['session_create', '新建与恢复 agent', '会话与协作', 'execute'],
   ['session_controls', '模型与运行环境切换', '会话与协作', 'write'],
@@ -87,7 +87,7 @@ export function saveFeatureLimits(owner: 'user_id'|'role_id', id: string, limits
 }
 
 const families: Record<string, Feature> = {
-  projects:'projects', files:'files', browse:'files', path:'files', git:'git', terminal:'terminal',
+  projects:'projects', files:'files', browse:'files', path:'files', git:'git',
   sessions:'sessions', context:'sessions', tasks:'tasks', 'scheduled-tasks':'scheduled', notifications:'notifications',
   skills:'skills', knowledge:'knowledge', integrations:'agent_docs', 'agent-docs':'agent_docs',
   'platform-ai':'platform_ai', 'prompt-enhancer':'ai_sources', 'ai-sources':'ai_sources',
@@ -103,10 +103,6 @@ export function featureRequirement(method: string, path: string) {
   let level: PermissionLevel = ['GET','HEAD','WS'].includes(method) ? 'read' : method === 'DELETE' ? 'delete' : 'write';
   if (family === 'projects' && sub === 'access') features.pop();
   if(family==='scheduled-tasks'&&sub==='files') features.push('files','file_transfer');
-  if (family === 'terminal') {
-    features.push('sessions');
-    level = 'write';
-  }
   if (family === 'auth' && action === 'api-keys') features.push('api_keys');
   if (family === 'auth' && sub === 'daily-usage') features.push('usage');
   if (family === 'settings' && action === 'statusline') features.push('statusline');
@@ -119,7 +115,7 @@ export function featureRequirement(method: string, path: string) {
   }
   if (family === 'git' && ['push','create-repo'].includes(action)) features.push('git_push');
   if (family === 'sessions') {
-    if ((!action && method === 'POST') || ['adopt','resume-claude','recover-terminals'].includes(action) ||
+    if ((!action && method === 'POST') || action==='resume-claude' ||
       ['resume','new-conversation','reload','engine','move-project'].includes(sub)) features.push('session_create');
     if (['controls','environments','environment','engine-models','engine'].includes(sub)) features.push('session_controls');
     if (sub === 'access') {
@@ -129,7 +125,6 @@ export function featureRequirement(method: string, path: string) {
     if (['paste-file','paste-image'].includes(sub)) features.push('file_transfer');
     if (sub === 'share-links') features.push('share_links');
     if (sub === 'feedback') features.push('feedback');
-    if (sub === 'agent') level = 'write';
     if (sub === 'tab-usage' || detail?.startsWith('usage-')) features.push('usage');
     if (action === 'records' && sub === 'ended') level = 'delete';
   }

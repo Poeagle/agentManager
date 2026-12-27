@@ -34,7 +34,7 @@ export function ProjectAccessDialog({projectId,name,ownerId,onClose,readOnly}:{p
       </div>
       <fieldset disabled={!draft.access_level||draft.access_level==='read'||busy} className="mt-3 flex flex-wrap gap-3 text-xs"><legend>创建能力</legend>
         {query.data?.clients.map(entry=><label key={entry.id} className="flex items-center gap-1"><input type="checkbox" checked={draft.session_clients.includes(entry.id)} onChange={e=>setDraft(old=>{const clients=e.target.checked?[...old.session_clients,entry.id]:old.session_clients.filter(id=>id!==entry.id);return {...old,session_clients:clients,can_session:clients.length>0};})}/>{entry.label}</label>)}
-        <label className="flex items-center gap-1">Terminal<StatusToggle aria-label="Terminal" checked={draft.can_terminal} onChange={e=>setDraft(old=>({...old,can_terminal:e.target.checked}))}/></label>
+        <label className="flex items-center gap-1">执行程序<StatusToggle aria-label="执行程序" checked={draft.can_terminal} onChange={e=>setDraft(old=>({...old,can_terminal:e.target.checked}))}/></label>
       </fieldset>
       <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
         <button type="button" disabled={!userId||busy} onClick={()=>void change(()=>api.projects.setAccess(projectId,userId,draft))} className="rounded border px-3 py-2 disabled:opacity-40" style={{borderColor:'var(--border)'}}>保存授权</button>

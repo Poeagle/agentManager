@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import {expect,test} from '@playwright/test';
 import {createServer} from 'node:http';
 import {createRequire} from 'node:module';
@@ -18,7 +19,7 @@ test('terminal input reconciles pasted line endings once and preserves two inten
   const path=join(root,'duplicate-input-project'),logs=join(root,'home/.codex/sessions'),native='019ff001-1234-7234-8234-123456789abd';mkdirSync(path,{recursive:true});mkdirSync(logs,{recursive:true});
   const log=join(logs,`rollout-${native}.jsonl`),row=(type:string,payload:unknown)=>JSON.stringify({timestamp:new Date().toISOString(),type,payload})+'\n';
   writeFileSync(log,row('event_msg',{type:'user_message',message:'开始检查'})+row('event_msg',{type:'task_complete',last_agent_message:'等待输入。'}));
-  const {project}=await(await page.request.post('/api/projects',{data:{name:'重复消息回归',path}})).json(),{session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:path,mode:'terminal'}})).json();sessionId=session.id;
+  const {project}=await(await page.request.post('/api/projects',{data:{name:'重复消息回归',path}})).json(),{session}=await(await seedConversation(page, project.id)).json();sessionId=session.id;
   const db=new Database(join(root,'agentmanager.db'));try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,session.id);}finally{db.close();}
   await page.request.put('/api/settings',{data:{settings:{app_theme:'light',statusline_prompted:'true'}}});await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{terminalInstances:[{id:session.id,label:'重复消息回归'}],activeTerminalId:session.id,explorerInstances:[],hiddenSessionIds:[]}}});
   let requests=0;const clients:string[]=[];await page.route(`**/api/sessions/${session.id}/input`,async route=>{requests++;clients.push(route.request().postDataJSON().client_id);await route.fulfill({response:await route.fetch()});});
@@ -46,6 +47,6 @@ test('terminal input reconciles pasted line endings once and preserves two inten
    const history=await(await page.request.get(`/api/sessions/${session.id}/conversation`)).json();expect(history.messages.filter((m:any)=>m.role==='user'&&m.text===normalized).map((m:any)=>m.client_id)).toEqual(clients);
   }
   expect(requests).toBe(2);expect(new Set(clients).size).toBe(2);
-  await page.getByRole('button',{name:'原始终端',exact:true}).click();await page.getByRole('button',{name:'对话',exact:true}).click();await expect(chat.locator('.session-chat-user-text').filter({hasText:'网络地址说明'})).toHaveCount(2);await page.reload();await expect(chat.locator('.session-chat-user-text').filter({hasText:'网络地址说明'})).toHaveCount(2);await expect(obsolete).toHaveCount(0);await page.screenshot({path:info.outputPath('terminal-input-correlated-once.png')});
+  await expect(chat.locator('.session-chat-user-text').filter({hasText:'网络地址说明'})).toHaveCount(2);await page.reload();await expect(chat.locator('.session-chat-user-text').filter({hasText:'网络地址说明'})).toHaveCount(2);await expect(obsolete).toHaveCount(0);await page.screenshot({path:info.outputPath('terminal-input-correlated-once.png')});
  }finally{if(sessionId)await page.request.delete(`/api/sessions/${sessionId}`).catch(()=>{});for(const client of wss.clients)client.terminate();await new Promise<void>(resolve=>wss.close(()=>resolve()));await new Promise<void>(resolve=>server.close(()=>resolve()));}
 });

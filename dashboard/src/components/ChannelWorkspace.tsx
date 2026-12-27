@@ -12,7 +12,6 @@ import { isSessionEnded } from '../lib/session-signal-model';
 import { useSessionResume } from '../lib/use-session-resume';
 import { SessionResumeFeedback } from './SessionResumeFeedback';
 import { SessionWorkspacePane } from './SessionWorkspacePane';
-import { Terminal } from './Terminal';
 import { ChannelInlineName } from './ChannelInlineName';
 import { ConversationBubble } from './ConversationTranscript';
 import './SessionConversation.css';
@@ -24,7 +23,7 @@ const field = 'min-w-0 rounded-md border px-2 py-1.5 text-sm disabled:opacity-40
 const style = {background: 'var(--bg-primary)', borderColor: 'var(--border)'};
 
 type SearchTarget={active:boolean;target?:{sessionId:string;focus:import('../lib/notifications').ConversationFocus}|null};
-export function ChannelWorkspace({active,controlsHost,target,tab, selected, canWrite, onEdit, onRenameChat, userId}: SearchTarget&{
+export function ChannelWorkspace({active,target,tab, selected, canWrite, onEdit, onRenameChat, userId}: SearchTarget&{
   controlsHost: HTMLElement | null; tab: ChannelTab; selected?: ChannelTabConversation; canWrite: boolean; onEdit?: () => void;
   onRenameChat?: (id: string, name: string) => Promise<void>; userId: string;
 }) {
@@ -40,7 +39,7 @@ export function ChannelWorkspace({active,controlsHost,target,tab, selected, canW
   </>;
   return <section className="flex h-full min-h-0 min-w-0 flex-col" aria-label={tab.name + ' 渠道工作区'}>
     {selected ? <ChannelSession active={active} target={target} key={selected.id} chat={selected} userId={userId}
-      controlsHost={controlsHost} tools={tools} canWrite={canWrite && selected.can_send && tab.enabled} />
+       tools={tools} canWrite={canWrite && selected.can_send && tab.enabled} />
       : <>
         {!phone && <div className="conversation-reading-actions px-4 py-1">{tools}</div>}
         <p className="p-4 text-sm" style={{color:'var(--text-secondary)'}}>{phone ? '此渠道暂无会话' : '此机器人暂无会话。可在左侧添加用户绑定，选择消息来源或等绑定用户发来消息。'}</p>
@@ -48,8 +47,8 @@ export function ChannelWorkspace({active,controlsHost,target,tab, selected, canW
   </section>;
 }
 
-function ChannelSession({active,target,chat,userId,canWrite,controlsHost,tools}: SearchTarget & {
-  chat: ChannelTabConversation; userId: string; canWrite: boolean; controlsHost: HTMLElement|null; tools: ReactNode;
+function ChannelSession({active,target,chat,userId,canWrite,tools}: SearchTarget & {
+  chat: ChannelTabConversation; userId: string; canWrite: boolean;  tools: ReactNode;
 }) {
   const queryClient = useQueryClient();
   const archiveKey = useMemo(() => ['platform-ai-conversation', chat.id], [chat.id]);
@@ -112,7 +111,7 @@ function ChannelSession({active,target,chat,userId,canWrite,controlsHost,tools}:
     ? open.data.session : current.data?.session;
   const resume = useSessionResume('channel:' + chat.id);
   const state = session && resume.states[session.id];
-  const resuming = state?.phase === 'starting' || state?.phase === 'connecting';
+  const resuming = state?.phase === 'starting';
   const refresh = () => {
     if (session) void queryClient.invalidateQueries({queryKey:['channel-session', session.id]});
   };
@@ -137,7 +136,7 @@ function ChannelSession({active,target,chat,userId,canWrite,controlsHost,tools}:
       {history.map(message => <Fragment key={message.id}>
         {separator?.(message)}
         <ConversationBubble message={message} streaming={false}
-        agent={channelAgent} agentName={channelAgent.label} allowRaw={false} showStatistics={false}
+        agent={channelAgent} agentName={channelAgent.label} showStatistics={false}
         projectId={null} onNavigate={noNavigation} onQuoteJump={id => document.getElementById(id)?.scrollIntoView()} />
       </Fragment>)}
     </div>}
@@ -145,10 +144,7 @@ function ChannelSession({active,target,chat,userId,canWrite,controlsHost,tools}:
     {session && <div className="relative min-h-0 flex-1">
       <SessionWorkspacePane focusTarget={target?.sessionId===session.id?target.focus:null}
         session={canWrite ? session : {...session, my_access_level:'read'}}
-        userId={userId} active={active} channelMessages={history} controlsHost={controlsHost} sessionTools={tools}
-        renderTerminal={(visible,suspended,onReady) => <Terminal sessionId={session.id} visible={visible} suspended={suspended}
-          passiveResize={!canWrite} cliType={session.cli_type ?? undefined} agent={session.agent} onReady={onReady}
-          onExit={() => {resume.terminalExited(session.id); void refresh();}} />}
+        userId={userId} active={active} channelMessages={history}  sessionTools={tools}
         onResume={canWrite && isSessionEnded(session.status) && agentNativeId(session) ? () => {void resume.resume(session.id).finally(refresh);} : undefined}
         onNewConversation={canWrite && agentNativeId(session) ? async (preference,nativeId,environmentId,brief,preparationMs) => {
           const next = await resume.newConversation(session.id, preference, nativeId, environmentId, brief, preparationMs);

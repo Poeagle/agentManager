@@ -5,7 +5,7 @@ const adapters = new Map<string, AgentAdapter>();
 export function registerAgent(definition: AgentDefinition): () => void {
     const adapter = resolveAgent(definition);
     const id = adapter.descriptor.id;
-    if (!['terminal', 'managed'].includes(adapter.descriptor.sessionHost))
+    if (adapter.descriptor.sessionHost !== 'managed')
         throw Error(`Invalid session host: ${id}`);
     if (!/^[a-z][a-z0-9_-]{0,63}$/.test(id))
         throw Error('Invalid agent identifier');
@@ -42,8 +42,6 @@ export function registerAgent(definition: AgentDefinition): () => void {
     for (const [feature, implementation, port] of features)
         if (adapter.descriptor.capabilities[feature])
             required(implementation, port);
-    if (adapter.descriptor.sessionHost === 'terminal')
-        required(definition.commands?.build, 'commands.build');
     adapters.set(id, adapter);
     return () => { if (adapters.get(id) === adapter)
         {adapters.delete(id);void adapter.stream.shutdown?.();} };

@@ -197,9 +197,7 @@ export function verifyAgentDocsToken(session: AgentSession, token: string) {
 const ownHistoryReads = new Set([
   'GET /api/sessions/:id/conversation', 'GET /api/sessions/:id/conversation/brief',
   'GET /api/sessions/:id/agent-messages', 'GET /api/sessions/:id/completed-turn',
-  'GET /api/sessions/:id/display',
-  'GET /api/sessions/:id/output', 'GET /api/sessions/:id/rendered-output',
-  'WS /api/sessions/:id/conversation/stream', 'WS /api/sessions/:id/agent', 'WS /api/terminal/:sessionId',
+  'WS /api/sessions/:id/conversation/stream',
 ]);
 
 export function agentHistoryAllowed(sourceId: string, endpoint: string, params: { id?: string; sessionId?: string }) {

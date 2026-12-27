@@ -1,3 +1,4 @@
+import {observedSessionRuntime} from '../services/session-runtime-watch.js';
 import { privateKnowledgeAllowedForTab } from '../services/platform-ai/channel-tabs.js';
 import { enqueueChannelUpdate, channelNoticesForInput, continueChannelNotice } from '../services/platform-ai/channel-session.js';
 import { readConversation, type ConversationMessage } from '../services/conversation-reader.js';
@@ -30,9 +31,8 @@ import { inspectSendGuard, sendGuardPolicy } from '../services/conversation-send
 import { prepareBriefSend } from '../shared/conversation-brief.js';
 import { automaticConversationContext } from '../shared/conversation-context.js';
 import { broadcastEphemeral } from '../services/event-store.js';
-import { getTracker } from '../services/session-state.js';
 import { liveSessionExecution, indexedSessionExecution, probeSessionExecution, readSessionExecutionState, sessionExecutionState, unknownSessionExecutionState } from '../services/session-execution-state.js';
-import { canQueueSessionRecordDeletion, consumePendingSpawn, getSession, killSession, newSessionConversation, spawnSession, waitForSessionLifecycle, waitForStoppedSessionLifecycle, type Session } from '../services/session-manager.js';
+import { canQueueSessionRecordDeletion, getSession, killSession, newSessionConversation, waitForSessionLifecycle, waitForStoppedSessionLifecycle, type Session } from '../services/session-manager.js';
 import { scheduledProgramActor } from '../services/program-execution.js';
 import { selectResult } from '../services/agent-docs-selection.js';
 import { platformApi, PlatformApiError } from '../services/platform-ai/tools.js';
@@ -248,8 +248,6 @@ function channelCleanupReview(scope: Scope, tab: Session, locked = false) {
       (deliveryTails.get(tab.id)?.depth ?? 0) > Number(locked) ||
       db.prepare(`SELECT 1 FROM sessions WHERE parent_session_id=? AND status IN ('running','detached','released','pending','launching')`).get(tab.id))
     return;
-  const tracker = getTracker(tab.id);
-  if (tracker && (tracker.hasPendingExecute || tracker.state.processState !== 'idle' || tracker.state.isPermission)) return;
   // Only tabs created from this channel may be reclaimed. Reused project tabs
   // and unrelated conversations can both have completed handoffs.
   if (!db.prepare(`SELECT 1 FROM agent_docs_operations WHERE tab_id=? AND state='settled'
@@ -305,9 +303,6 @@ function childCleanupCandidates(scope: Scope, options: ChildCleanupOptions = {})
     const ownClose = options.lockedTabId === child.id ? 1 : 0;
     if (excluded.has(child.id) || only && !only.has(child.id) || !agentDocsTabAccessible(child)
       || sessionRecordDeletionState(child.id) === 'pending' || deliveryDepth > ownClose) continue;
-    const tracker = getTracker(child.id);
-    if (tracker && (tracker.hasPendingExecute || tracker.state.processState !== 'idle' || tracker.state.isPermission
-      || tracker.state.promptType === 'choice' || tracker.state.promptType === 'confirmation')) continue;
     const completed = completedTask.get(child.id, scope.source.id) as
       { task_message_id: string; result_message_id: string; batch_id: string | null } | undefined;
     if (!completed || options.batchId && completed.batch_id === options.batchId) continue;
@@ -457,9 +452,8 @@ function deliver(app: Parameters<typeof platformApi>[0], scope: Scope, id: strin
 }
 
 function deliveryBlocked(target: Session | undefined, id: string) {
-  const tracker = getTracker(id)?.state;
   if (!target || !nativeConversationId(target) || !['running', 'detached', 'released'].includes(target.status)) return '目标 agent 不可投递';
-  if (tracker?.isPermission || tracker?.promptType === 'choice' || tracker?.promptType === 'confirmation') return '目标正在等待用户交互';
+  if (observedSessionRuntime(target)?.state==='waiting_for_input') return '目标正在等待用户交互';
 }
 
 function handoffText(sourceId: string, messageId: string, text: string, replyTo?: string, child = false, closeout = false) {
@@ -1634,9 +1628,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         const state = { tab_id: id, parent_tab_id: scope.projectId ? scope.source.id : null, launch_status: 'starting', applied_execution: null as Json | null,
           initial_message_status: input.initial_message ? 'unknown' : null };
         recordResult(scope, input.request_id, state);
-        const pending = consumePendingSpawn(id);
-        if (pending) await spawnSession(id, project.path, '', 120, 40, agent_id);
-        else await waitForSessionLifecycle(id);
+        await waitForSessionLifecycle(id);
         const current = getSession(id);
         if (!current || current.status !== 'running') return state;
         state.launch_status = 'ready';

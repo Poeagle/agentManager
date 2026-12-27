@@ -47,7 +47,7 @@ beforeEach(() => {
 afterEach(() => {resetServerClock();vi.useRealTimers();});
 
 describe('manual session resume feedback', () => {
-  it('shows starting immediately and prevents duplicate launches through terminal readiness', async () => {
+  it('shows starting immediately and prevents duplicate launches while pending', async () => {
     let finish!: (value: { ok: boolean; session: Session }) => void;
     vi.mocked(api.sessions.resume).mockReturnValue(new Promise((resolve) => { finish = resolve; }));
     const { result } = setup();
@@ -59,23 +59,17 @@ describe('manual session resume feedback', () => {
     expect(result.current.states[ended.id].phase).toBe('starting');
     expect(api.sessions.resume).toHaveBeenCalledTimes(1);
     await act(async () => { finish({ ok: true, session: resumed }); await request; });
-    expect(result.current.states[ended.id].phase).toBe('connecting');
-    await act(() => result.current.resume(ended.id));
-    expect(api.sessions.resume).toHaveBeenCalledTimes(1);
-    act(() => result.current.terminalReady(ended.id));
     expect(result.current.states[ended.id].phase).toBe('ready');
   });
 
-  it('ignores the expected old-terminal exit while reloading, then waits for the replacement',async()=>{
+  it('shows reload progress until the managed session responds',async()=>{
     let finish!:(value:{ok:boolean;session:Session})=>void;
     vi.mocked(api.sessions.reload).mockReturnValue(new Promise(resolve=>finish=resolve));
     const {result}=setup();let request!:Promise<void>;
     act(()=>{request=result.current.reload(ended.id);});
-    act(()=>{result.current.terminalExited(ended.id);result.current.terminalFailed(ended.id,'old socket closed');});
     expect(result.current.states[ended.id]).toMatchObject({action:'reload',phase:'starting'});
     await act(async()=>{finish({ok:true,session:resumed});await request;});
-    expect(result.current.states[ended.id].phase).toBe('connecting');
-    act(()=>result.current.terminalReady(ended.id));expect(result.current.states[ended.id].phase).toBe('ready');
+    expect(result.current.states[ended.id].phase).toBe('ready');
   });
 
   it('updates both session caches so stale history cannot keep the resumed tab ended', async () => {
@@ -85,8 +79,7 @@ describe('manual session resume feedback', () => {
       expect(client.getQueryData(key)).toEqual({ sessions: [resumed] });
       expect(client.getQueryState(key)?.isInvalidated).toBe(true);
     }
-    // HTTP success alone must not claim that the terminal is ready.
-    expect(result.current.states[ended.id].phase).toBe('connecting');
+    expect(result.current.states[ended.id].phase).toBe('ready');
   });
 
   it('marks a managed new conversation ready without waiting for a terminal callback', async () => {
@@ -113,23 +106,13 @@ describe('manual session resume feedback', () => {
     expect(client.getQueryData(['sessions'])).toEqual({ sessions: [ended] });
     await act(() => result.current.resume(ended.id));
     expect(api.sessions.resume).toHaveBeenCalledTimes(2);
-    expect(result.current.states[ended.id].phase).toBe('connecting');
-  });
-
-  it('shows failure if the resumed process exits before the terminal becomes ready', async () => {
-    const { result } = setup();
-    await act(() => result.current.resume(ended.id));
-    act(() => result.current.terminalExited(ended.id));
-    expect(result.current.states[ended.id]).toMatchObject({ phase: 'error', error: expect.stringContaining('exited') });
-    act(() => result.current.terminalReady(ended.id));
-    expect(result.current.states[ended.id].phase).toBe('error');
+    expect(result.current.states[ended.id].phase).toBe('ready');
   });
 
   it('clears success feedback after three seconds', async () => {
     vi.useFakeTimers();
     const { result } = setup();
     await act(() => result.current.resume(ended.id));
-    act(() => result.current.terminalReady(ended.id));
     act(() => { vi.advanceTimersByTime(3000); });
     expect(result.current.states[ended.id]).toBeUndefined();
   });
@@ -139,30 +122,17 @@ describe('manual session resume feedback', () => {
     const { result } = setup();
     await act(() => result.current.resume(ended.id));
     const existingTimers = vi.getTimerCount();
-    act(() => result.current.terminalReady(ended.id));
-    expect(vi.getTimerCount()).toBe(existingTimers + 1);
     act(() => result.current.forget(ended.id));
     expect(result.current.states[ended.id]).toBeUndefined();
-    expect(vi.getTimerCount()).toBe(existingTimers);
-    act(() => result.current.terminalReady(ended.id));
-    expect(result.current.states[ended.id]).toBeUndefined();
-  });
-
-  it('stops the pending indicator when the terminal reports a connection error', async () => {
-    const { result } = setup();
-    await act(() => result.current.resume(ended.id));
-    act(() => result.current.terminalFailed(ended.id, 'Session not found'));
-    expect(result.current.states[ended.id]).toMatchObject({ phase: 'error', error: 'Session not found' });
-    act(() => result.current.terminalReady(ended.id));
-    expect(result.current.states[ended.id].phase).toBe('ready');
+    expect(vi.getTimerCount()).toBe(existingTimers - 1);
   });
 
   it('shows elapsed time and a slow-connection message without inventing percentage progress', () => {
     vi.useFakeTimers();
     const startedAt=Date.now()-112000;
     calibrateServerClock(startedAt,0);
-    render(<SessionResumeFeedback state={{ phase: 'connecting', startedAt }} onDismiss={vi.fn()} />);
-    expect(screen.getByRole('status')).toHaveTextContent('connecting terminal');
+    render(<SessionResumeFeedback state={{ phase: 'starting', startedAt }} onDismiss={vi.fn()} />);
+    expect(screen.getByRole('status')).toHaveTextContent('starting session');
     expect(screen.getByText('0s')).toBeInTheDocument();
     act(() => { vi.advanceTimersByTime(15000); });
     expect(screen.getByText('15s')).toBeInTheDocument();

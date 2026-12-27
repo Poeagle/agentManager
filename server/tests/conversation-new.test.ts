@@ -1,7 +1,6 @@
 vi.mock('../src/services/agents/codex/account-transport.js',async original=>({...await original<typeof import('../src/services/agents/codex/account-transport.js')>(),ensureAccountTransport:vi.fn(async()=>({socket:'/fake-target',home:'/fake-home'})),closeAccountTransport:vi.fn()}));
 vi.mock('../src/services/agents/codex/controls.js',()=>({readModelPreference:vi.fn(()=>null),prepareCodexModelRecovery:vi.fn().mockResolvedValue(undefined),readConversationControls:vi.fn(),validateModelPreference:vi.fn(async(value:unknown)=>value)}));
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
-vi.mock('../src/services/agents/codex/terminal-bridge.js',()=>({ensureCodexTerminalBridge:vi.fn(async(path:string)=>path)}));
 vi.mock('../src/services/agents/codex/version.js',()=>({prepareCodexReload:vi.fn().mockResolvedValue('0.166.0')}));
 vi.mock('../src/services/agents/codex/actions.js',()=>({prepareFreshCodexConversation:vi.fn().mockResolvedValue('019ff001-3333-7333-8333-333333333333'),releaseCodexConversation:vi.fn().mockResolvedValue(undefined),compactCodexConversation:vi.fn().mockResolvedValue(undefined)}));
 vi.mock('../src/services/agents/codex/stream.js',()=>({interruptStreamingCodexThread:vi.fn().mockResolvedValue(undefined),withCodexConnection:vi.fn(),submitStreamingCodexInput:vi.fn(),configureStreamingPlatformSkills:vi.fn().mockResolvedValue(undefined)}));
@@ -33,7 +32,7 @@ import {config} from '../src/config.js';
 import {createTestDatabase} from './helpers/database.js';
 import { initAccountUsage } from '../src/services/agents/codex/account-usage.js';
 import { stopUsageJobs } from '../src/services/agents/codex/usage-collection-jobs.js';
-import {newSessionConversation,getSession,killSession,compactSessionConversation,purgeSessionRecord,reloadCodexSessionById,resumeSessionById,isSessionActive,waitForSessionLifecycle,openManagedTerminal,attachTerminal} from '../src/services/session-manager.js';
+import {newSessionConversation,getSession,killSession,compactSessionConversation,purgeSessionRecord,reloadCodexSessionById,resumeSessionById,isSessionActive,waitForSessionLifecycle,attachTerminal} from '../src/services/session-manager.js';
 import {prepareFreshCodexConversation,releaseCodexConversation,compactCodexConversation} from '../src/services/agents/codex/actions.js';
 import {prepareCodexReload} from '../src/services/agents/codex/version.js';
 import {AgentAccountHandoffError,AgentSubmissionError} from '../src/services/agents/submission.js';
@@ -82,7 +81,7 @@ function observeRecordDeletion(id: string) {
   return { receipt, stop };
 }
 const saved={useTmux:config.useTmux,useDtach:config.useDtach},native='019ff001-3434-7434-8434-343434343434';
-beforeEach(()=>{vi.useFakeTimers({toFake:['setTimeout','clearTimeout','setInterval','clearInterval']});vi.clearAllMocks();vi.mocked(prepareCodexModelRecovery).mockReset().mockResolvedValue(undefined);vi.mocked(withCodexConnection).mockReset();const db=createTestDatabase();cleanup=db.cleanup;vi.stubEnv('CODEX_HOME',db.dir);historyDir=join(db.dir,'sessions');mkdirSync(historyDir);config.useTmux=false;config.useDtach=false;vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/fake');getDb().prepare("INSERT INTO projects(id,name,path) VALUES('new-project','New',?)").run(db.dir);getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id) VALUES('new-test','new-project','Do not submit old task','running','session','codex',?)").run(native);getDb().prepare("INSERT INTO conversation_attachments(session_id,client_id,input_key,input_text,attachments) VALUES('new-test','attachment','k','text','[]')").run();getDb().prepare("INSERT INTO pty_output(session_id,seq,data) VALUES('new-test',1,'old output')").run();initAccountUsage();});
+beforeEach(()=>{vi.useFakeTimers({toFake:['setTimeout','clearTimeout','setInterval','clearInterval']});vi.clearAllMocks();vi.mocked(prepareCodexModelRecovery).mockReset().mockResolvedValue(undefined);vi.mocked(withCodexConnection).mockReset();const db=createTestDatabase();cleanup=db.cleanup;vi.stubEnv('CODEX_HOME',db.dir);historyDir=join(db.dir,'sessions');mkdirSync(historyDir);config.useTmux=false;config.useDtach=false;vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/fake');getDb().prepare("INSERT INTO projects(id,name,path) VALUES('new-project','New',?)").run(db.dir);getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id) VALUES('new-test','new-project','Do not submit old task','running','session','codex',?)").run(native);getDb().prepare("INSERT INTO conversation_attachments(session_id,client_id,input_key,input_text,attachments) VALUES('new-test','attachment','k','text','[]')").run();initAccountUsage();});
 afterEach(async()=>{await stopUsageJobs();await killSession('new-test');vi.clearAllTimers();vi.useRealTimers();vi.unstubAllEnvs();Object.assign(config,saved);cleanup();});
 describe('fresh conversation in the same agent',()=>{
  it('keeps an existing channel agent workspace through native conversation replacement',async()=>{
@@ -111,20 +110,6 @@ describe('fresh conversation in the same agent',()=>{
    expect(plan.map(step=>step.detail)).not.toContainEqual(expect.stringMatching(/SCAN sessions/));
   }
  });
- it.each(['new','reload'])('continues %s on terminal exit without waiting for the next poll',async operation=>{
-  getDb().prepare("UPDATE sessions SET status='completed',mode='terminal',agent_session_host='terminal' WHERE id='new-test'").run();
-  writeFileSync(rollout(native),'{}\n');
-  expect(await resumeSessionById('new-test')).toMatchObject({ok:true});
-  const worker=vi.mocked(fork).mock.results[0].value;
-  const exit=worker.kill.getMockImplementation();
-  worker.kill.mockImplementationOnce(()=>setImmediate(exit));
-  const pending=operation==='new'?newSessionConversation('new-test'):reloadCodexSessionById('new-test');
-  // Only the simulated process exit should release the replacement. No clock advancement.
-  const result=await pending;
-  expect(result).toMatchObject({ok:true});
-  expect(worker.exitCode).toBe(0);
-  expect(isSessionActive('new-test')).toBe(true);
- },3000);
  it('carries public context across successive transfers and fails closed on missing or oversized history', async()=>{
   const context=sessionAgentContext(getSession('new-test')!);
   const page={available:true,has_more:false,reset:false,generation:'source',messages:[
@@ -548,22 +533,15 @@ describe('fresh conversation in the same agent',()=>{
    vi.restoreAllMocks();
   }
  });
- it('opens and closes the optional terminal without stopping the managed thread',async()=>{
+ it('starts a managed conversation without spawning a PTY',async()=>{
   const adapter=getAgent('codex');
-  const terminal=vi.spyOn(adapter.launch,'prepareTerminal').mockImplementation(async context=>({nativeId:context.nativeId!,streamSocket:'/fake'}));
   const observe=vi.spyOn(adapter.stream,'observe').mockReturnValue(Object.assign(()=>{}, {respond:()=>{}}));
   try {
     expect((await newSessionConversation('new-test')).ok).toBe(true);
     expect(fork).not.toHaveBeenCalled();
-    expect(await openManagedTerminal('new-test','fixture',120,40)).toBe(true);
-    const socket=Object.assign(new EventEmitter(),{readyState:1,send:vi.fn(),close:vi.fn()});
-    expect(attachTerminal('new-test',socket as any,{skipReplay:true})).toBe(true);
-    socket.emit('close');
-    const worker=vi.mocked(fork).mock.results[0].value as any;
-    expect(worker.kill).toHaveBeenCalled();
     expect(isSessionActive('new-test')).toBe(true);
     expect(getSession('new-test')).toMatchObject({codex_session_id:defaultFresh,status:'running',pid:null,agent:{sessionHost:'managed'}});
-  } finally {terminal.mockRestore();observe.mockRestore();}
+  } finally {observe.mockRestore();}
  });
  it('rejects a stale native identity before touching the current conversation',async()=>{
   const result=await newSessionConversation('new-test',undefined,undefined,'replaced-native');
@@ -787,7 +765,6 @@ describe('fresh conversation in the same agent',()=>{
    expect(getSession(result.history_id)).toBeNull();
    expect(getDb().prepare('SELECT id FROM sessions').all()).toEqual([{id:'new-test'}]);
    expect(getDb().prepare('SELECT session_id FROM conversation_attachments').all()).toEqual([]);
-   expect(getDb().prepare('SELECT data FROM pty_output').all()).toEqual([]);
    expect(getDb().prepare("SELECT session_id FROM tasks WHERE id='old-task'").get()).toEqual({session_id:null});
    expect(existsSync(rollout(native))).toBe(false);
    expect(existsSync(rollout(defaultFresh))).toBe(true);
@@ -943,10 +920,9 @@ describe('fresh conversation in the same agent',()=>{
    } finally {await worker.close();}
   }finally{reader.mockRestore();}
  });
- it('restores the original thread, file and attachments if the replacement worker fails',async()=>{
-  vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','');
+ it('restores the original thread, file and attachments if the managed engine is unavailable',async()=>{
+  vi.mocked(prepareCodexModelRecovery).mockRejectedValueOnce(Error('replacement unavailable'));
   writeFileSync(rollout(native),'{}\n');
-  vi.mocked(fork).mockImplementationOnce(()=>{throw Error('worker failed');});
   expect((await newSessionConversation('new-test')).ok).toBe(false);
   expect(getSession('new-test')).toMatchObject({codex_session_id:native,status:'running',task:'Do not submit old task'});
   expect(getDb().prepare('SELECT session_id FROM conversation_attachments').get()).toEqual({session_id:'new-test'});
@@ -1163,7 +1139,7 @@ describe('environment replacement lifecycle',()=>{
   expect(prepareCodexModelRecovery).toHaveBeenCalledOnce();
   expect(fork).not.toHaveBeenCalled();
   expect(getSession('new-test')).toMatchObject({mode:'terminal',status:'running',native_session_id:nativeId,
-   agent_environment_id:'account:fixture',agent:{sessionHost:'managed',terminal:{onDemand:true}}});
+   agent_environment_id:'account:fixture',agent:{sessionHost:'managed'}});
   expect(getDb().prepare("SELECT count(*) n FROM conversation_attachments WHERE session_id='new-test'").get()).toEqual({n:1});
  });
  it('keeps an explicitly stopped bound thread stopped until asked to resume',async()=>{

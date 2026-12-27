@@ -7,7 +7,7 @@ export function resolveAgent(definition: AgentDefinition): AgentAdapter {
     return {
         descriptor: definition.descriptor, identity: definition.identity ?? { read: session => session.native_session_id ?? null },
         history: { read: async () => null, ...definition.history }, runtime: { subscribe: () => () => { }, ...definition.runtime },
-        input: { afterTerminalSubmit: async () => { }, ...definition.input }, stream:sharedAgentStream(definition.stream),
+        input: definition.input, stream:sharedAgentStream(definition.stream),
         controls: { read: async () => unsupported('controls'), validate: async () => unsupported('model'), apply: async () => unsupported('model'), ...definition.controls },
         telemetry: definition.telemetry ?? { read: async () => ({ usage: null, observed_at: null }) }, statistics: definition.statistics ?? { read: async () => [] },
         quota: definition.quota ?? { read: async () => unsupported('quota') }, retry: definition.retry ?? { retryable:()=>false,inspect: async () => unsupported('retry'), start: async () => unsupported('retry') },

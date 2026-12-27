@@ -191,12 +191,11 @@ describe('project table interactions', () => {
     expect(screen.getByRole('button', { name: '打开项目 Denied' })).toBeDisabled();
   });
 
-  it('creates Terminal without a session-client flag or task', async () => {
+  it('omits standalone shell even with program execution permission', async () => {
     const user = userEvent.setup(); await mount();
     await user.click(screen.getByRole('button', { name: '打开项目 Alpha' }));
-    await user.selectOptions(screen.getByRole('combobox', { name: '选择打开方式' }), 'terminal');
-    await user.click(screen.getByRole('button', { name: '新建 agent' }));
-    await waitFor(() => expect(api.sessions.create).toHaveBeenCalledWith({ project_id: 'p2', project_path: '/workspace/Alpha', mode: 'terminal' }));
+      expect(screen.queryByRole('option',{name:/Terminal|终端/i})).not.toBeInTheDocument();
+      expect(api.sessions.create).not.toHaveBeenCalled();
   });
 
   it('loads a project-specific session list only after expansion, and opens an existing session', async () => {

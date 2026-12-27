@@ -24,7 +24,7 @@ function ownsSwipe(target: Element, root: HTMLElement) {
   if (target.closest('[role=dialog]') !== root.closest('[role=dialog]')) return true;
   if (
     target.closest(
-      'input, textarea, select, [contenteditable], [role=slider], .xterm, .cm-editor, .session-chat-composer button, video, canvas',
+      'input, textarea, select, [contenteditable], [role=slider], .cm-editor, .session-chat-composer button, video, canvas',
     )
   )
     return true;

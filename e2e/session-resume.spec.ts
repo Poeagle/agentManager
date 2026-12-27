@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import { expect, test } from '@playwright/test';
 import { join } from 'path';
 import { mkdirSync } from 'node:fs';
@@ -10,7 +11,7 @@ test('Close session releases server resources, removes the agent, and persists t
   const projectPath = join(process.cwd(), '.test-data', 'e2e', 'persistence-project');
   const existing = (await (await page.request.get('/api/projects')).json()).projects.find((project: { path: string }) => project.path === projectPath);
   const project = existing ?? (await (await page.request.post('/api/projects', { data: { name: 'Close Session Project', path: projectPath } })).json()).project;
-  const { session } = await (await page.request.post('/api/sessions', { data: { project_path: projectPath, project_id: project.id, mode: 'terminal' } })).json();
+  const { session } = await (await seedConversation(page, project.id)).json();
   expect((await page.request.delete(`/api/sessions/${session.id}`)).ok()).toBeTruthy();
   await page.request.put('/api/settings', { data: { settings: { statusline_prompted: 'true' } } });
   await page.request.put('/api/user-state/app', { data: { value: { projectTabs: [{ projectId: project.id, projectName: project.name }], activeTab: `project-${project.id}` } } });
@@ -50,7 +51,7 @@ test('Close session releases server resources, removes the agent, and persists t
   await expect.poll(async () => (await page.request.get(`/api/sessions/${session.id}`)).status()).toBe(404);
 });
 
-test('Resume shows failure, immediate retry feedback, and progress until terminal readiness', async ({ page }, testInfo) => {
+test('Resume shows failure, immediate retry feedback, and progress until managed recovery', async ({ page }, testInfo) => {
   const status = await (await page.request.get('/api/auth/status')).json();
   expect((await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
     data: { username: 'e2e-admin', password: 'test-password' },
@@ -60,9 +61,7 @@ test('Resume shows failure, immediate retry feedback, and progress until termina
   const project = existing ?? (await (await page.request.post('/api/projects', {
     data: { name: 'Resume Feedback Project', path: projectPath },
   })).json()).project;
-  const { session } = await (await page.request.post('/api/sessions', {
-    data: { project_path: projectPath, project_id: project.id, mode: 'terminal' },
-  })).json();
+  const { session } = await (await seedConversation(page, project.id)).json();
   await page.request.put('/api/settings', { data: { settings: { statusline_prompted: 'true' } } });
   await page.request.put('/api/user-state/app', { data: { value: {
     projectTabs: [{ projectId: project.id, projectName: project.name }], activeTab: `project-${project.id}`,
@@ -72,18 +71,12 @@ test('Resume shows failure, immediate retry feedback, and progress until termina
     hiddenSessionIds: [], explorerInstances: [],
   } } });
 
-  // Simulate a native CLI's delayed restore without launching Claude/Codex or
-  // touching the user's real sessions. The full UI and xterm handshake run.
   const {agents}=await(await page.request.get('/api/agent/capabilities?view=agents')).json();
   let row = { ...session, status: 'cancelled', stop_reason: 'memory_pressure' as string | null, cli_type: 'codex', agent_id:'codex',native_session_id:'test-conversation',agent:agents.find((agent:{id:string})=>agent.id==='codex'),codex_session_id: 'test-conversation',claude_session_id:null };
   row.agent_runtime = { session_id: 'test-conversation', state: 'idle', observed_at: new Date().toISOString() };
   let requests = 0;
-  let connections = 0;
-  let handshakes = 0;
   let extraSessions = 0;
   let releaseResume!: () => void;
-  let terminalReady!: () => void;
-  let terminalError!: () => void;
   let publish!: (event: Record<string, unknown>) => void;
   const resumeGate = new Promise<void>((resolve) => { releaseResume = resolve; });
   await page.route('**/api/sessions**', async (route) => {
@@ -100,24 +93,9 @@ test('Resume shows failure, immediate retry feedback, and progress until termina
     } else if (url.pathname === '/api/sessions') {
       if (route.request().method() === 'POST') extraSessions++;
       await route.fulfill({ json: { sessions: [row] } });
-    } else if (url.pathname === `/api/sessions/${session.id}/rendered-output`) {
-      await route.fulfill({ json: { rendered: 'Previously saved conversation\r\n' } });
     } else {
       await route.continue();
     }
-  });
-  await page.routeWebSocket(`**/api/terminal/${session.id}?**`, (socket) => {
-    connections++;
-    terminalError = () => socket.send(JSON.stringify({ type: 'error', message: 'Test connection failure' }));
-    terminalReady = () => {
-      socket.send(JSON.stringify({ type: 'output', data: 'Restored conversation\r\n' }));
-      socket.send(JSON.stringify({ type: 'ready' }));
-    };
-    socket.onMessage((message) => {
-      const type = JSON.parse(String(message)).type;
-      if (type === 'resize') handshakes++;
-      if (type === 'ping') socket.send(JSON.stringify({ type: 'pong' }));
-    });
   });
   await page.routeWebSocket('**/api/stream', socket => {
     publish = event => socket.send(JSON.stringify({ session_id: session.id, project_id: project.id, ...event }));
@@ -128,9 +106,6 @@ test('Resume shows failure, immediate retry feedback, and progress until termina
   const tab = page.locator(`.workspace-tab[data-session-id="${session.id}"]`);
   await expect(pauseStatus).toBeVisible();
   await expect(tab.getByTitle('内存压力过高 · 会话已暂停')).toHaveCSS('background-color', 'rgb(107, 114, 128)');
-  await page.getByRole('button', { name: '原始终端', exact: true }).click();
-  await expect(page.getByRole('group', { name: '会话操作' })).toContainText('内存压力过高，会话已暂停');
-  await page.getByRole('button', { name: '对话', exact: true }).click();
   await expect(pauseStatus).toBeVisible();
   expect(requests).toBe(0);
   await page.getByRole('button', { name: '恢复会话', exact: true }).click();
@@ -142,30 +117,12 @@ test('Resume shows failure, immediate retry feedback, and progress until termina
   await page.screenshot({ path: testInfo.outputPath('resume-starting.png') });
 
   releaseResume();
-  await expect(page.getByRole('status').filter({ hasText: /Resuming|Session resumed/ })).toContainText('connecting terminal');
-  await expect(tab.getByTitle('正在恢复会话')).toHaveCSS('background-color', 'rgb(107, 114, 128)');
-  await expect(page.getByRole('button', { name: '恢复会话', exact: true })).toBeHidden();
-  await expect(page.getByRole('button', { name: 'Reconnect', exact: true })).toBeHidden();
-  await expect.poll(() => typeof terminalReady).toBe('function');
-  await page.screenshot({ path: testInfo.outputPath('resume-connecting.png') });
-  // Recovery starts in the conversation view; inspect and reconnect the
-  // same native transport through its raw view when its handshake fails.
-  await page.getByRole('button', { name: '原始终端', exact: true }).click();
-  const connectionsBeforeRetry = connections;
-  const handshakesBeforeRetry = handshakes;
-  terminalError();
-  await expect(page.getByRole('alert').filter({hasText:'Test connection failure'})).toBeVisible();
-  await page.getByRole('button', { name: 'Reconnect', exact: true }).click();
-  await expect.poll(() => connections).toBeGreaterThan(connectionsBeforeRetry);
-  await expect.poll(() => handshakes).toBeGreaterThan(handshakesBeforeRetry);
-  terminalReady();
   await expect(page.getByRole('status').filter({ hasText: /Resuming|Session resumed/ })).toHaveText('Session resumed');
   await expect(tab.getByTitle('Codex 本轮已结束 · 等待输入')).toHaveCSS('background-color', 'rgb(34, 197, 94)');
   await expect(page.getByRole('status').filter({ hasText: /Resuming|Session resumed/ })).toBeHidden();
   expect(requests).toBe(2);
   expect(extraSessions).toBe(0);
 
-  await page.getByRole('button', { name: '对话', exact: true }).click();
   row.agent_runtime = { ...row.agent_runtime, state: 'running', observed_at: new Date(Date.now() + 1000).toISOString() };
   publish({ type: 'session.runtime', data: JSON.stringify({ runtime: row.agent_runtime }) });
   await expect(tab.getByTitle('Codex 运行中 · 原生执行记录')).toHaveCSS('background-color', 'rgb(59, 130, 246)');
@@ -186,9 +143,7 @@ test('Opening a recoverable ended Codex tab retries a temporary outage and recon
   const projectPath=join(process.cwd(),'.test-data','e2e','automatic-account-recovery');
   mkdirSync(projectPath,{recursive:true});
   const {project}=await(await page.request.post('/api/projects',{data:{name:'Automatic account recovery',path:projectPath}})).json();
-  const {session}=await(await page.request.post('/api/sessions',{data:{
-    project_path:projectPath,project_id:project.id,mode:'terminal',
-  }})).json();
+  const {session}=await(await seedConversation(page, project.id)).json();
   const {agents}=await(await page.request.get('/api/agent/capabilities?view=agents')).json();
   const agent=agents.find((item:{id:string})=>item.id==='codex');
   const native='019ff001-3434-7434-8434-343434343434';

@@ -269,7 +269,7 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await page.getByRole('menuitem', { name: '暂停', exact: true }).click();
   await expect(scheduledBadge).toHaveAccessibleName('启用全部定时任务 · 并行任务 16');
   await expect(scheduledBadge).toHaveCSS('color', stoppedColor);
-  await toolbar.getByRole('button', { name: 'Terminal', exact: true }).click();
+  await toolbar.getByRole('button', { name: '对话', exact: true }).click();
   const firstRow = (await sessionRows.nth(0).boundingBox())!;
   const secondRow = (await sessionRows.nth(1).boundingBox())!;
   expect(firstRow.x).toBe(secondRow.x);
@@ -595,13 +595,14 @@ test('compact workspace preserves readable labels, activity details and keyboard
   const modeLabelBounds = (await targetDialog.getByText('选择打开方式', { exact: true }).boundingBox())!;
   expect(modeLabelBounds.x + modeLabelBounds.width).toBeLessThan(modeBounds.x);
   expect(modeBounds.x + modeBounds.width).toBeLessThan(390);
-  await targetMode.selectOption('terminal');
+  await expect(targetMode.locator('option[value=terminal]')).toHaveCount(0);
+  await targetMode.selectOption('codex');
   const creation = page.waitForResponse(response =>
     new URL(response.url()).pathname === '/api/sessions' && response.request().method() === 'POST');
   await targetDialog.getByRole('button', { name: '新建 agent', exact: true }).click();
   const created = await creation;
   expect(created.ok()).toBe(true);
-  expect(created.request().postDataJSON()).toMatchObject({ project_id: projects[2].id, mode: 'terminal' });
+  expect(created.request().postDataJSON()).toMatchObject({ project_id: projects[2].id, mode: 'session' });
   const { session } = await created.json();
   try {
     await expect(targetDialog).toHaveCount(0);

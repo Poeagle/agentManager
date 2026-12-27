@@ -48,7 +48,6 @@ import * as history from '../src/services/conversation-reader.js';
 import { SEND_GUARD_KEY } from '../src/services/send-guard-policy.js';
 import { parseBriefContext } from '../src/shared/conversation-brief.js';
 import * as manager from '../src/services/session-manager.js';
-import { getOrCreateTracker, removeTracker } from '../src/services/session-state.js';
 import * as scheduler from '../src/services/scheduled-task-runner.js';
 import { saveFeatureLimits } from '../src/services/feature-permissions.js';
 import { setRoleGrants, setUserRoles } from '../src/services/rbac.js';
@@ -56,33 +55,6 @@ import { changeManagedPersonalKnowledgeGrant, getKnowledge } from '../src/servic
 import { createTestDatabase } from './helpers/database.js';
 
 const base = '/api/agent-docs';
-
-it.each(['codex','claude'])('does not start tmux to verify a %s managed execution without a terminal worker',async agent=>{
-  const adapter=getAgent(agent);
-  vi.spyOn(adapter.stream,'observe').mockReturnValue(Object.assign(()=>{},{respond:()=>false}));
-  vi.spyOn(adapter.runtime,'read').mockRejectedValue(Error('offline'));
-  const {mkdtemp,rm}=await import('node:fs/promises');
-  const root=await mkdtemp('/tmp/agentmanager-exec-check-');
-  const {existsSync}=await import('node:fs');
-  const marker=join(root,'terminal-probe');
-  const old=config.useTmux;
-  await writeFile(join(root,'tmux'),'#!/bin/sh\necho called > "'+marker+'"\nexit 1\n',{mode:0o700});
-  const id=agent==='codex'?'dev-two':'dev-one';
-  getDb().prepare("UPDATE sessions SET agent_session_host='managed' WHERE id=?").run(id);
-  vi.stubEnv('PATH',root);
-  try{
-    config.useTmux=true;
-    attachManagedAgent(manager.getSession(id)!);
-    expect(manager.isSessionActive(id)).toBe(true);
-    expect(await manager.getLiveWorkAgent(id)).toBeNull();
-    expect(existsSync(marker)).toBe(false);
-  }finally{
-    detachManagedAgent(id);
-    config.useTmux=old;
-    vi.unstubAllEnvs();
-    await rm(root,{recursive:true,force:true});
-  }
-});
 
 it('drops stale execution index signals and respects an external commit during a missing probe',async()=>{
   const {setLiveCodexRuntime,clearLiveCodexRuntime}=await import('../src/services/agents/codex/runtime-signals.js');
@@ -2778,21 +2750,6 @@ it('reports native agent execution and lifecycle consistently even without excer
   expect(readClaude).toHaveBeenCalledWith(expect.objectContaining({verifyProcess:true}));
   expect(readCodex).toHaveBeenCalledWith(expect.objectContaining({verifyProcess:true}));
   expect((await app.inject({url:base + '/tabs/different-owner',headers})).statusCode).toBe(404);
-});
-
-it('requires a live terminal Agent before using a busy terminal tracker as execution evidence', async () => {
-  vi.spyOn(getAgent('codex').runtime, 'read').mockResolvedValue({
-    state:'unknown', source:'fixture', session_id:native, observed_at:'', last_activity_at:null, reason:'',
-  });
-  const process = vi.spyOn(manager, 'getLiveWorkAgent').mockResolvedValue(null);
-  const tracker = getOrCreateTracker('dev-two');
-  vi.spyOn(tracker, 'state', 'get').mockReturnValue({...tracker.state, processState:'busy'});
-  const read = () => app.inject({url:base + '/tabs/dev-two',headers:header('dev-one')});
-  try {
-    expect((await read()).json()).toMatchObject({state:'unknown',state_source:'unavailable',session_status:'running'});
-    process.mockResolvedValue('codex');
-    expect((await read()).json()).toMatchObject({state:'running',state_source:'terminal',state_observed_at:expect.any(String)});
-  } finally {removeTracker('dev-two');}
 });
 
 it('returns bounded recent progress for the authorized tabs of a named project in one list call', async () => {

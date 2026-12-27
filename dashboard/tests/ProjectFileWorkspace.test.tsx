@@ -5,10 +5,10 @@ import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {ProjectView} from '../src/components/ProjectView';
 import {api,type Session} from '../src/lib/api';
 const lifecycle=vi.hoisted(()=>({mounts:0,unmounts:0}));
-vi.mock('../src/components/Terminal',()=>({Terminal:({visible,onReady,sessionId}:{visible:boolean;sessionId:string;onReady:(id:string)=>void})=>{
+vi.mock('../src/components/SessionWorkspacePane',()=>({SessionWorkspacePane:({active:visible}:{active:boolean})=>{
   const [draft,setDraft]=useState('');
-  useEffect(()=>{lifecycle.mounts++;onReady(sessionId);return()=>{lifecycle.unmounts++;};},[]);
-  return <div style={{visibility:visible?'visible':'hidden'}}><textarea aria-label="终端草稿" value={draft} onChange={e=>setDraft(e.target.value)}/></div>;
+  useEffect(()=>{lifecycle.mounts++;return()=>{lifecycle.unmounts++;};},[]);
+  return <div style={{visibility:visible?'visible':'hidden'}}><textarea aria-label="会话草稿" value={draft} onChange={e=>setDraft(e.target.value)}/></div>;
 }}));
 vi.mock('@uiw/react-codemirror',async original=>({...await original<typeof import('@uiw/react-codemirror')>(),default:({value,onChange}:{value:string;onChange:(value:string)=>void})=><textarea aria-label="文件编辑" value={value} onChange={e=>onChange(e.target.value)}/>}));
 vi.mock('../src/components/GitPanel',()=>({GitPanel:({onOpenInExplorer}:{onOpenInExplorer:(path:string)=>void})=><button onClick={()=>onOpenInExplorer('/workspace/p/a.txt')}>打开关联文件</button>}));
@@ -55,7 +55,7 @@ describe('project file and session views',()=>{
       return { ok: true, accepted: true };
     });
     mount();
-    const raw = await screen.findByLabelText('终端草稿');
+    const raw = await screen.findByLabelText('会话草稿');
     const close = screen.getByTitle('关闭并永久删除');
     fireEvent.click(close);
     fireEvent.click(close);
@@ -63,13 +63,13 @@ describe('project file and session views',()=>{
     expect(raw).toBeInTheDocument();
     expect(handler).toHaveBeenCalledExactlyOnceWith('current');
     await act(async () => complete());
-    expect(screen.queryByLabelText('终端草稿')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('会话草稿')).not.toBeInTheDocument();
   });
 
   it('keeps the tab open when the server rejects the request and allows another click', async () => {
     const handler = vi.mocked(api.sessions.queueRecordDeletion).mockRejectedValueOnce(new Error('提交失败'));
     mount();
-    const raw = await screen.findByLabelText('终端草稿');
+    const raw = await screen.findByLabelText('会话草稿');
     const close = screen.getByTitle('关闭并永久删除');
     fireEvent.click(close);
     expect(await screen.findByRole('alert')).toHaveTextContent('提交失败');
@@ -79,7 +79,7 @@ describe('project file and session views',()=>{
     expect(handler).toHaveBeenCalledTimes(2);
   });
   it('offers tree actions and delete confirmation before a file has been opened',async()=>{
-    mount();const raw=await screen.findByLabelText('终端草稿');
+    mount();const raw=await screen.findByLabelText('会话草稿');
     fireEvent.click(screen.getByRole('button',{name:'File Explorer',exact:true}));
     const tree=screen.getByRole('complementary',{name:'项目文件树'}),file=await within(tree).findByRole('button',{name:'a.txt',exact:true});
     fireEvent.contextMenu(file,{clientX:120,clientY:180});
@@ -95,7 +95,7 @@ describe('project file and session views',()=>{
     expect(raw).not.toBeVisible();expect(api.files.read).not.toHaveBeenCalled();
   });
   it('switches views while retaining the terminal and unsaved file drafts',async()=>{
-    mount();const raw=await screen.findByLabelText('终端草稿');fireEvent.change(raw,{target:{value:'unfinished command'}});
+    mount();const raw=await screen.findByLabelText('会话草稿');fireEvent.change(raw,{target:{value:'unfinished command'}});
     const treeToggle=screen.getByRole('button',{name:'File Explorer',exact:true});
     const sessionView=screen.getByRole('button',{name:'Terminal',exact:true});
     fireEvent.click(treeToggle);expect(treeToggle).toHaveAttribute('aria-pressed','true');expect(sessionView).toHaveAttribute('aria-pressed','false');expect(raw).not.toBeVisible();
@@ -119,7 +119,7 @@ describe('project file and session views',()=>{
     expect(raw).not.toBeVisible();expect(tree).toBeVisible();expect(files).toBeEmptyDOMElement();expect(lifecycle.mounts).toBe(1);expect(lifecycle.unmounts).toBe(0);expect(api.sessions.create).not.toHaveBeenCalled();
   });
   it('opens linked files from another tool while retaining the same terminal instance',async()=>{
-    mount();const raw=await screen.findByLabelText('终端草稿');fireEvent.change(raw,{target:{value:'keep me'}});
+    mount();const raw=await screen.findByLabelText('会话草稿');fireEvent.change(raw,{target:{value:'keep me'}});
     expect(screen.queryByText('打开关联文件')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button',{name:'Source Control',exact:true}));expect(raw).not.toBeVisible();
     fireEvent.click(await screen.findByRole('button',{name:'打开关联文件'}));expect(await screen.findByLabelText('文件编辑')).toBeVisible();

@@ -156,7 +156,7 @@ test('configures Harness and restores its workspace, custom agent name and order
     await page.getByRole('button', { name: 'File Explorer', exact: true }).click();
     await expect(page.getByRole('complementary', { name: '项目文件树' })).toBeVisible();
     await expect(page.locator('iframe[title="DeepSeek Harness"]:visible')).toHaveCount(0);
-    await page.getByRole('toolbar', { name: '项目工具栏' }).getByRole('button', { name: 'Terminal', exact: true }).click();
+    await page.getByRole('toolbar', { name: '项目工具栏' }).getByRole('button', { name: '对话', exact: true }).click();
     await expect(visibleHarness(page).getByLabel('Project path')).toHaveText(paths[0]);
     expect(received.filter(path => path === paths[0])).toHaveLength(1);
 
