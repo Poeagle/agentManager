@@ -7,7 +7,8 @@ import { join, resolve, dirname } from 'path';
 import { createHash } from 'node:crypto';
 import { homedir } from 'os';
 import { existsSync } from 'fs';
-import { unzipSync, type UnzipFileInfo } from 'fflate';
+import {readArchiveTask} from '../services/archive-reader.js';
+import {MAX_SKILL_TOTAL_BYTES} from '../services/skill-package.js';
 import { getDb } from '../db/index.js';
 import { userOwnsProject, userProjectIds } from '../auth.js';
 import { requirePermission } from '../services/rbac.js';
@@ -111,7 +112,6 @@ const MARKETPLACE_TIMEOUT_MS = 15_000;
 const MAX_SEARCH_RESPONSE_BYTES = 2 * 1024 * 1024;
 const MAX_SKILL_RESPONSE_BYTES = 20 * 1024 * 1024;
 const MAX_ARCHIVE_BYTES = 20 * 1024 * 1024;
-const MAX_SKILL_TOTAL_BYTES = 64 * 1024 * 1024;
 
 type MarketplaceProvider = 'clawhub' | 'skills.sh';
 interface MarketplaceSkill {
@@ -256,28 +256,12 @@ function validateSkillFilePath(path: string): string {
 }
 
 /** Expand a marketplace ZIP while bounding file count and decompressed size. */
-export function unpackSkillArchive(archive: Uint8Array): SkillPackageFile[] {
+export async function unpackSkillArchive(archive: Uint8Array): Promise<SkillPackageFile[]> {
   if (archive.byteLength > MAX_ARCHIVE_BYTES) throw new MarketplaceError('Skill archive is too large', 422);
-  let fileCount = 0;
-  let totalBytes = 0;
-  let expanded: Record<string, Uint8Array>;
-  try {
-    expanded = unzipSync(archive, {
-      filter: (file: UnzipFileInfo) => {
-        if (file.name.endsWith('/') || file.name.startsWith('__MACOSX/')) return false;
-        validateSkillFilePath(file.name);
-        fileCount += 1;
-        totalBytes += file.originalSize;
-        if (fileCount > MAX_SKILL_FILES) throw new MarketplaceError('Skill package contains too many files', 422);
-        if (file.originalSize > MAX_SKILL_FILE_BYTES) throw new MarketplaceError('A skill file is too large', 422);
-        if (totalBytes > MAX_SKILL_TOTAL_BYTES) throw new MarketplaceError('Skill package is too large after extraction', 422);
-        return true;
-      },
-    });
-  } catch (error) {
-    if (error instanceof MarketplaceError) throw error;
-    throw new MarketplaceError('Skill archive is invalid', 422);
-  }
+  const result=await readArchiveTask({kind:'skill',content:archive});
+  if('error' in result)throw new MarketplaceError(result.error,422);
+  if(result.kind!=='skill')throw new MarketplaceError('Skill archive is invalid',422);
+  const expanded=result.files;
   const files = Object.entries(expanded).map(([path, contents]) => ({
     path: validateSkillFilePath(path),
     contents,

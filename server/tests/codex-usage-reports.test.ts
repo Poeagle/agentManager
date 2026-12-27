@@ -84,19 +84,19 @@ it('retries a failed startup report independently of usage collection', async ()
       });
       return child as unknown as Worker;
     });
-    const published: string[] = [];
+    const published: Promise<string[]>[] = [];
     const unsubscribe = subscribe(event => {
       if (event.type === 'codex.insights.updated') {
-        published.push(...readUsageReport(target, 'hour').rows.map(row => row.date));
+        published.push(readUsageReport(target, 'hour').then(report=>report.rows.map(row=>row.date)));
       }
     });
     try {
       await expect(refreshUsageReports()).rejects.toThrow('Report worker failed to start');
-      expect(readUsageReport(target, 'day')).toMatchObject({initialized:false, report_pending:false, rows:[]});
+      expect(await readUsageReport(target, 'day')).toMatchObject({initialized:false, report_pending:false, rows:[]});
       expect(published).toEqual([]);
       await vi.advanceTimersByTimeAsync(60_000);
-      expect(readUsageReport(target, 'hour')).toMatchObject({...report, report_generated_at:'2026-12-05T00:00:00Z'});
-      expect(published).toEqual(['2026-12-05']);
+      expect(await readUsageReport(target, 'hour')).toMatchObject({...report, report_generated_at:'2026-12-05T00:00:00Z'});
+      expect(await Promise.all(published)).toEqual([['2026-12-05']]);
     } finally {
       unsubscribe();
     }
@@ -131,7 +131,7 @@ it('restores the exact prior report before recalculating after a process restart
 
     const target = usageReportTarget(['native'], false);
     await refreshUsageReports();
-    const prior = readUsageReport(target, 'day');
+    const prior = await readUsageReport(target, 'day');
     expect(prior.rows).toMatchObject([{date:day,cwd:'/fixture',tokens}]);
     expect(prior).toHaveProperty('report_generated_at');
     await stopUsageReports();
@@ -162,7 +162,14 @@ it('pages the full selection beyond both former limits and rejects a stale revis
  });
  try{
   await refreshUsageReports();
-  const periods=readUsageReport(target,'day',{view:'periods',limit:1});
+  const pending=readUsageReport(target,'hour');
+  const full=await pending;
+  expect(full.rows).toHaveLength(5000);
+  const compact=await readUsageReport(target,'hour',{metadataOnly:true});
+  expect(compact).toMatchObject({total_rows:20001,next_offset:5000,version:full.version,rows:[],summary:full.summary});
+  const crossing=await readUsageReport(target,'day',{offset:99,limit:3});
+  expect(crossing.rows.map(r=>r.cwd)).toEqual(['99','100','101']);
+  const periods=await readUsageReport(target,'day',{view:'periods',limit:1});
   expect(periods).toMatchObject({view:'periods',total_rows:2,next_offset:1,rows:[{date:'2026-12-02',tokens:{total_tokens:5001},actual_quota:null}]});
   const {readUsageRankings}=await import('../src/services/agents/codex/usage-reports.js');
   const selected=await readUsageRankings(target,'day',{from:'2026-12-02',to:'2026-12-02',limit:2});
@@ -170,14 +177,14 @@ it('pages the full selection beyond both former limits and rejects a stale revis
   expect(selected.rows.find(r=>r.kind==='model')).toMatchObject({tokens:5001,quota:null});
   await expect(readUsageRankings(target,'day',{version:selected.version!,from:'2026-12-01'})).rejects.toMatchObject({statusCode:409});
   expect(periods.rows[0]).not.toHaveProperty('cwd');
-  expect(()=>readUsageReport(target,'day',{version:periods.version})).toThrow();
+  await expect(readUsageReport(target,'day',{version:periods.version})).rejects.toThrow();
   for(const [from,n] of [['2026-12-01',20001],['2026-12-02',5001]] as const){
-   const page=readUsageReport(target,'day',{from,offset:n-1,limit:100});
+   const page=await readUsageReport(target,'day',{from,offset:n-1,limit:100});
    expect(page).toMatchObject({total_rows:n,next_offset:null,rows:[{cwd:String(n-1)}]});
   }
-  const older=readUsageReport(target,'hour',{to:'2026-12-01',offset:14999,limit:1});
+  const older=await readUsageReport(target,'hour',{to:'2026-12-01',offset:14999,limit:1});
   expect(older).toMatchObject({total_rows:15000,summary:{total_tokens:15000},rows:[{cwd:'20000'}]});
-  expect(()=>readUsageReport(target,'day',{offset:100,version:'000000000000000000000000'})).toThrow();
+  await expect(readUsageReport(target,'day',{offset:100,version:'000000000000000000000000'})).rejects.toThrow();
  }finally{await stopUsageReports();create.mockRestore();fixture.cleanup();}
 });
 
@@ -203,8 +210,8 @@ it('prepares compact hour shares with separate model leaves and excludes undated
  });
  try{
   await refreshUsageReports();
-  expect(readUsageReport(target,'hour',{view:'periods',include_rankings:true})).toMatchObject({rankings:ranks});
-  expect(readUsageReport(target,'hour',{view:'periods'})).not.toHaveProperty('rankings');
-  expect(readUsageReport(target,'hour',{view:'periods',include_rankings:true,from:date})).not.toHaveProperty('rankings');
+  expect(await readUsageReport(target,'hour',{view:'periods',include_rankings:true})).toMatchObject({rankings:ranks});
+  expect(await readUsageReport(target,'hour',{view:'periods'})).not.toHaveProperty('rankings');
+  expect(await readUsageReport(target,'hour',{view:'periods',include_rankings:true,from:date})).not.toHaveProperty('rankings');
  }finally{await stopUsageReports();create.mockRestore();fixture.cleanup();}
 });

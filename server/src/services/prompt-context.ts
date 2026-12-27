@@ -1,3 +1,4 @@
+import {setIndexRunner,type IndexTask} from './history-index.js';
 import {scanBytes} from './history-scan.js';
 import {createServiceReader} from './service-reader.js';
 import {getDb} from '../db/index.js';
@@ -142,13 +143,21 @@ async function relevantTailEntries(filePath:string,kind:CliType,maxBytes:number,
 
 export type HistoryQuery = {filePath:string;kind:CliType;rounds?:number};
 type HistoryResult = {messages:AgentTextMessage[]} | {turns:PromptContextTurn[]};
-let historyReader:ReturnType<typeof createServiceReader<HistoryQuery,HistoryResult>>|undefined;
+type HistoryWorkerQuery=HistoryQuery|{index:IndexTask};
+type HistoryWorkerResult=HistoryResult|{flags:Uint8Array};
+let historyReader:ReturnType<typeof createServiceReader<HistoryWorkerQuery,HistoryWorkerResult>>|undefined;
 
 export function startHistoryReads(){
   if(historyReader)throw new Error('History reader already running');
-  const reader=historyReader=createServiceReader<HistoryQuery,HistoryResult>('history-tail-worker',512);
+  const reader=historyReader=createServiceReader<HistoryWorkerQuery,HistoryWorkerResult>('history-tail-worker',512);
+  let sequence=0;
+  setIndexRunner(async index=>{
+    const reply=await reader.run('index:'+ ++sequence,{index});
+    if(!('flags' in reply))throw Error('Invalid index response');
+    return reply.flags;
+  });
   return async()=>{
-    if(historyReader===reader)historyReader=undefined;
+    if(historyReader===reader){historyReader=undefined;setIndexRunner();}
     await reader.stop();
   };
 }
@@ -164,7 +173,9 @@ export async function historyKey(query:HistoryQuery) {
 async function readHistory(query:HistoryQuery):Promise<HistoryResult>{
   const reader=historyReader;
   if(!reader)return decodeHistoryTail(query);
-  return reader.run(await historyKey(query),query);
+  const result=await reader.run(await historyKey(query),query);
+  if('flags' in result)throw Error('Invalid history response');
+  return result;
 }
 
 export async function loadPromptContextFromFile(filePath:string,kind:CliType,rounds:number):Promise<PromptContextTurn[]> {

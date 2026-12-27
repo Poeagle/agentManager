@@ -1,3 +1,6 @@
+import {hasStatisticsDatabase} from '../db/statistics-database.js';
+import {scanFacts,closeScanner} from './session-scanner.js';
+export {startSessionStatistics} from './session-scanner.js';
 import { createServiceWorker } from './service-worker.js';
 import type { PriceRepairReply } from './price-repair-worker.js';
 import { constants } from 'node:fs';
@@ -8,7 +11,7 @@ import { getDb } from '../db/index.js';
 import { agentDescriptors, agentForSession, getAgent } from './agents/index.js';
 import { factId, factTime, consistentUsage } from './agents/session-fact-values.js';
 import type {
-  AgentSessionFactsPort, NativeRequestFact, RequestDimensions, SessionAction, SessionActionState, SessionCacheDrop,
+  AgentSessionFactsPort, NativeSessionFact, NativeRequestFact, RequestDimensions, SessionAction, SessionActionState, SessionCacheDrop,
   SessionCoverageReason, SessionLifecycleFact, SessionMetadata, SessionMetadataDetails,
   SessionUsageIntervalPage, SessionUsageIntervalRow,
 } from './agents/session-facts.js';
@@ -17,8 +20,8 @@ import { activityContext, modelTotals, newProjection, projectProgress, projectSu
   SessionStatisticsProjection, type ProjectionSink, type SessionProjectionState } from './session-statistics-projection.js';
 import { countRequest, emptyCounter, type StatisticsCounter } from './session-statistics-totals.js';
 import { nativeConversationId } from './session-identity.js';
-import { notifyTabUsage } from './session-tab-usage.js';
-import { notifyDailyUserUsage } from './user-daily-usage.js';
+import { affectedUsageTabs,notifyTabUsage } from './session-tab-usage.js';
+import { dailyUsageOwner,notifyDailyUserUsage } from './user-daily-usage.js';
 import {broadcastEphemeral,providerUsageEvent} from './event-store.js';
 import {
   readTabRequestUsageReport, readUsageReportPage, registerUsageAggregate, registerUsageReportTime, tabUsageSourcesSql,
@@ -121,13 +124,13 @@ interface Batch {
   incomplete: boolean;
 }
 
-async function readBatch(file: FileHandle, codec: AgentSessionFactsPort, start: number, size: number, skip: boolean, sweep?:Sweep): Promise<Batch> {
+async function readBatch(file: FileHandle, codec: AgentSessionFactsPort, start: number, size: number, skip: boolean, sweep?:Pick<Sweep,'bytes'>, recordLimit=RECORDS): Promise<Batch> {
   const records: Batch['records'] = [];
   let position = start, end = start, lineStart = start, pieces: Buffer[] = [];
   let length = 0, limit = RECORD_MAX, header = Buffer.alloc(0);
   let stop = false;
   while (position < size && !stop && (position - start < BATCH || length > 0)) {
-    const chunk = Buffer.allocUnsafe(Math.min(CHUNK, size - position));
+    const chunk = Buffer.allocUnsafe(Math.min(recordLimit<RECORDS?32*1024:CHUNK, size - position));
     const {bytesRead} = await file.read(chunk, 0, chunk.length, position);
     if(sweep)sweep.bytes+=bytesRead;
     if (!bytesRead) break;
@@ -157,7 +160,7 @@ async function readBatch(file: FileHandle, codec: AgentSessionFactsPort, start: 
         pieces = [];
         length = 0;
         header = Buffer.alloc(0);
-        if (records.length >= RECORDS || end - start >= BATCH) { stop = true; break; }
+        if (records.length >= recordLimit || end - start >= BATCH) { stop = true; break; }
       } else if (skip) end = position + next;
       i = next;
     }
@@ -174,10 +177,11 @@ async function anchor(file: FileHandle, start: number, size: number) {
   return createHash('sha256').update(bytes.subarray(0, bytesRead)).digest('hex');
 }
 
-function projectionSink(source: Source, revision: number, generation: string): ProjectionSink & { flush: () => void; dailyUsageChanged: boolean } {
-  const {db, key} = source;
+// These statements depend only on the database connection. Prepare once,
+// outside the writer lock, including the receipt view and its triggers.
+function prepareProjection(db:Database.Database){
   const identity = db.prepare('INSERT OR IGNORE INTO session_statistics_identities VALUES(?,?)');
-  const priorReceipt=source.codec.providerEnvironment && db.prepare(`SELECT 1 FROM session_statistics_sources s
+  const priorReceipt=db.prepare(`SELECT 1 FROM session_statistics_sources s
     JOIN statistics_receipts r USING(source) WHERE s.agent=? AND s.native_id=? AND s.source<>?
     AND r.request_id=? AND r.inherited IS NOT 1 LIMIT 1`);
   const request = db.prepare(`INSERT INTO session_statistics_requests SELECT ?1,?2,?3,?4,?5,?6,?7
@@ -189,6 +193,18 @@ function projectionSink(source: Source, revision: number, generation: string): P
   const anomaly = db.prepare('INSERT OR IGNORE INTO session_statistics_cache_drops VALUES(?,?,?,?,?,?)');
   const lookupModel = db.prepare('SELECT counter FROM session_statistics_models WHERE source=? AND dimensions=?');
   const saveModel = db.prepare('INSERT OR REPLACE INTO session_statistics_models VALUES(?,?,?)');
+  return {identity,priorReceipt,request,readItem,saveItem,event,anomaly,lookupModel,saveModel};
+}
+const projections=new WeakMap<Database.Database,ReturnType<typeof prepareProjection>>();
+function statementsFor(db:Database.Database){
+  let statements=projections.get(db);
+  if(!statements)projections.set(db,statements=prepareProjection(db));
+  return statements;
+}
+
+function projectionSink(source: Source, revision: number, generation: string): ProjectionSink & { flush: () => void; dailyUsageChanged: boolean } {
+  const {db, key} = source;
+  const {identity,priorReceipt,request,readItem,saveItem,event,anomaly,lookupModel,saveModel}=statementsFor(db);
   const models = new Map<string, StatisticsCounter>();
   const recent = new Date(Date.now() - 36 * 60 * 60 * 1000).toISOString();
   let dailyUsageChanged = false;
@@ -196,7 +212,7 @@ function projectionSink(source: Source, revision: number, generation: string): P
     get dailyUsageChanged() { return dailyUsageChanged; },
     seen: (kind, id) => identity.run(key, kind + ':' + id).changes === 0,
     request(fact, offset, inputId, tools) {
-      if(priorReceipt && !fact.inherited && priorReceipt.get(source.agent,source.id,key,fact.id))return false;
+      if(source.codec.providerEnvironment && !fact.inherited && priorReceipt.get(source.agent,source.id,key,fact.id))return false;
       const changed = !!request.get({1:key,2:fact.id,3:generation,4:offset,5:inputId,6:tools,7:json(fact)});
       if (changed && !fact.inherited && fact.at && fact.at >= recent) dailyUsageChanged = true;
       return changed;
@@ -228,7 +244,30 @@ function projectionSink(source: Source, revision: number, generation: string): P
   };
 }
 
-async function scan(source: Source, context: AgentContext, path: string,sweep?:Sweep): Promise<boolean> {
+type ScanChanges={daily:boolean;tab:boolean;owner?:string|null;tabs?:ReturnType<typeof affectedUsageTabs>};
+export type ScanResult={bytes:number;changes?:ScanChanges;more:boolean;error?:string};
+export type ScanRequest={session:AgentSession;nativeId:string;projectPath:string|null;actor?:string;path:string};
+export async function scanStatisticsFile(context:AgentContext,path:string,schedule?:<T>(fn:()=>Promise<T>)=>Promise<T>):Promise<ScanResult>{
+  const source=sourceFor(context);
+  if(!source)throw Error('Statistics source unavailable');
+  const result:ScanResult={bytes:0,more:false};
+  // Only one writer can own SQLite at a time. Keep writer batches short
+  // and release the lock before another background slice.
+  // Keep the existing first-read budget across commits. Returning after
+  // just one slice would expose a truncated first page to the caller.
+  const slice=schedule?16:RECORDS;
+  for(let remaining=RECORDS;remaining>0&&result.bytes<BATCH;remaining-=slice){
+    const bytes=result.bytes;
+    const next=()=>scan(source,context,path,result,Math.min(slice,remaining));
+    result.more=await (schedule?schedule(next):next());
+    if(!result.more||result.bytes===bytes)break;
+  }
+  if(result.changes?.daily)result.changes.owner=dailyUsageOwner(source.db,source.key);
+  if(result.changes?.tab)result.changes.tabs=affectedUsageTabs(source.key,source.agent,source.environment,source.id);
+  return result;
+}
+
+async function scan(source: Source, context: AgentContext, path: string,result:ScanResult,recordLimit:number): Promise<boolean> {
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = await handle.stat();
@@ -246,7 +285,7 @@ async function scan(source: Source, context: AgentContext, path: string,sweep?:S
       old.first_anchor === await anchor(handle, 0, Math.min(256, old.offset)) &&
       old.end_anchor === await anchor(handle, Math.max(0, old.offset - 256), Math.min(256, old.offset)));
     const start = canAppend ? old.offset : 0;
-    const batch = await readBatch(handle, codec, start, stat.size, !!(canAppend && old.skipping),sweep);
+    const batch = await readBatch(handle, codec, start, stat.size, !!(canAppend && old.skipping),result,recordLimit);
     const first = await anchor(handle, 0, Math.min(256, batch.end));
     const end = await anchor(handle, Math.max(0, batch.end - 256), Math.min(256, batch.end));
     const check = await handle.stat();
@@ -257,13 +296,40 @@ async function scan(source: Source, context: AgentContext, path: string,sweep?:S
     const state = canAppend ? readJson<SessionProjectionState>(old.projection_state) : newProjection();
     if (!canAppend && old) state.replacingSource = true;
     let adapterState: unknown = canAppend ? readJson(old.adapter_state) : null;
-    const revision = Math.max(Date.now(), (rowFor(source)?.revision ?? 0) + 1);
     const prior = old ? readJson<SessionMetadata>(old.summary) : null;
-    const generation = (canAppend ? prior?.generation : undefined) ?? factId('statistics', key, revision);
     const receiptTime = batch.records.length ? new Date().toISOString() : prior?.observed_at ?? null;
     const extras: SessionCoverageReason[] = batch.caughtUp ? [] : ['backfill'];
     if (batch.incomplete) extras.push('incomplete_record');
-    const dailyUsageChanged = db.transaction(() => {
+    // Decode before BEGIN IMMEDIATE. No other source needs to wait for
+    // JSON parsing or adapter-specific work while competing for a write.
+    const facts:Array<[NativeSessionFact,number]>=[];
+    let parentId:string|undefined;
+    for(const record of batch.records){
+      if(record.oversized){
+        for(const fact of codec.oversized?.(record.bytes,context)??[{kind:'gap',reason:'unreadable_record'}] as const)
+          facts.push([fact,record.offset]);
+        continue;
+      }
+      let parsed:Record<string,any>;
+      try {
+        parsed=JSON.parse(record.bytes.toString('utf8'));
+        if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw Error('Invalid record');
+      } catch {
+        facts.push([{kind:'gap',reason:'unreadable_record'},record.offset]);
+        continue;
+      }
+      const decoded=codec.decode(parsed,{offset:record.offset,at:factTime(parsed.timestamp),context},adapterState);
+      adapterState=decoded.state;
+      if(record.offset===0&&decoded.usageParentId&&decoded.usageParentId!==id)parentId=decoded.usageParentId;
+      for(const fact of decoded.facts)facts.push([fact,fact.source_offset??record.offset]);
+    }
+    statementsFor(db);
+    const apply = db.transaction(() => {
+      // BEGIN IMMEDIATE reserves every attached database. Reserve only
+      // the statistics writer before reading the current revision.
+      if(hasStatisticsDatabase(db))db.exec('UPDATE usage.session_statistics_sources SET revision=revision WHERE 0');
+      const revision = Math.max(Date.now(), (rowFor(source)?.revision ?? 0) + 1);
+      const generation = (canAppend ? prior?.generation : undefined) ?? factId('statistics', key, revision);
       if (!canAppend) {
         // Keep already observed receipts for lifetime consumption. Mutable
         // view projections are rebuilt from the new source generation.
@@ -280,28 +346,9 @@ async function scan(source: Source, context: AgentContext, path: string,sweep?:S
       }
       const sink = projectionSink(source, revision, generation);
       const projection = new SessionStatisticsProjection(state, sink);
-      for (const record of batch.records) {
-        if (record.oversized) {
-          for (const fact of codec.oversized?.(record.bytes, context) ?? [{kind: 'gap', reason: 'unreadable_record'}] as const)
-            projection.accept(fact, record.offset);
-          continue;
-        }
-        let parsed: Record<string, any>;
-        try {
-          parsed = JSON.parse(record.bytes.toString('utf8'));
-          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw Error('Invalid record');
-        } catch {
-          projection.accept({kind: 'gap', reason: 'unreadable_record'}, record.offset);
-          continue;
-        }
-        const decoded = codec.decode(parsed, {offset: record.offset, at: factTime(parsed.timestamp), context}, adapterState);
-        adapterState = decoded.state;
-        if (record.offset === 0 && decoded.usageParentId && decoded.usageParentId !== id) {
-          const parent = factId(source.agent, source.environment, decoded.usageParentId);
-          db.prepare('INSERT INTO statistics_native_parents VALUES(?,?,?)').run(key,parent,decoded.usageParentId);
-        }
-        for (const fact of decoded.facts) projection.accept(fact, fact.source_offset ?? record.offset);
-      }
+      if(parentId)db.prepare('INSERT INTO statistics_native_parents VALUES(?,?,?)')
+        .run(key,factId(source.agent,source.environment,parentId),parentId);
+      for(const [fact,offset] of facts)projection.accept(fact,offset);
       sink.flush();
       if (state.replacingSource && batch.caughtUp) {
         const missing = db.prepare('SELECT 1 FROM statistics_receipts WHERE source=? AND generation!=? LIMIT 1')
@@ -320,13 +367,9 @@ async function scan(source: Source, context: AgentContext, path: string,sweep?:S
         Number(batch.caughtUp), revision, json(adapterState ?? null), json(state), json(summary), key,
       );
       return sink.dailyUsageChanged;
-    })();
-    if (dailyUsageChanged) notifyDailyUserUsage(db, key);
-    notifyProvider(source);
-    notify(source);
-    if (tabUsageChanged) {
-      notifyTabUsage(key, source.agent, source.environment, source.id);
-    }
+    });
+    const dailyUsageChanged=hasStatisticsDatabase(db)?apply():apply.immediate();
+    result.changes={daily:dailyUsageChanged||!!result.changes?.daily,tab:tabUsageChanged||!!result.changes?.tab};
     return !batch.caughtUp || check.size > stat.size;
   } finally {
     await handle.close();
@@ -358,9 +401,25 @@ export async function updateSessionFacts(context: AgentContext, path: string, ba
   const key = workKey(source);
   const existing = locks.get(key);
   if (existing) { await existing; return true; }
-  const work = scan(source, context, path,sweep).then(more => {
-    if (more && background) queue(source, {context, path});
-  });
+  const work = (async()=>{
+    const {id,project_id,created_by_user_id,agent_environment_id,cli_type,mode}=context.session;
+    // Pass only the binding. Never clone the launch environment, credentials
+    // or conversation body into the queue.
+    const result=await scanFacts(key,{
+      session:{id,project_id,created_by_user_id,agent_environment_id,cli_type,mode,agent_id:source.agent},
+      nativeId:source.id,projectPath:context.projectPath,path,
+      actor:context.environmentAccess?context.actorUserId||created_by_user_id||undefined:undefined,
+    },()=>scanStatisticsFile(context,path));
+    if(result.error)throw Object.assign(Error('Session statistics unavailable'),{code:result.error});
+    if(sweep)sweep.bytes+=result.bytes;
+    if(result.changes){
+      if(result.changes.daily)notifyDailyUserUsage(source.db,source.key,result.changes.owner);
+      notifyProvider(source);
+      notify(source);
+      if(result.changes.tab)notifyTabUsage(source.key,source.agent,source.environment,source.id,result.changes.tabs);
+    }
+    if(result.more&&background)queue(source,{context,path});
+  })();
   locks.set(key, work);
   try {
     await work;
@@ -377,6 +436,7 @@ export async function stopSessionStatistics() {
   backlog.clear();
   for (const state of inventory.values()) await state.iterator?.return?.();
   inventory.clear();
+  await closeScanner();
   stopping = false;
 }
 
@@ -988,14 +1048,13 @@ function insertPlatformFact(source: Source, fact: SessionLifecycleFact) {
     FROM session_statistics_events WHERE source=? AND evidence='platform' AND occurred_at=?`).run(
     source.key, fact.id, fact.at, source.owner, json(fact), source.key, fact.at,
   );
-  const row = rowFor(source);
-  if (row) {
-    if(fact.state==='accepted'&&(fact.action==='create'||fact.action==='resume'))notifyProvider(source);
-    const summary = readJson<SessionMetadata>(row.summary);
-    summary.revision = Math.max(Date.now(), row.revision + 1);
-    source.db.prepare('UPDATE session_statistics_sources SET revision=?,summary=? WHERE source=?')
-      .run(summary.revision, json(summary), source.key);
-  }
+  // A scan can commit on another connection. Advance the revision and
+  // preserve its summary in one statement instead of rewriting stale totals.
+  const now=Date.now();
+  const changed=source.db.prepare(`UPDATE session_statistics_sources
+    SET revision=max(?,revision+1),summary=json_set(summary,'$.revision',max(?,revision+1))
+    WHERE source=?`).run(now,now,source.key).changes;
+  if(changed&&fact.state==='accepted'&&(fact.action==='create'||fact.action==='resume'))notifyProvider(source);
 }
 
 /** Stop/flush callers advance all complete records before they allow a native

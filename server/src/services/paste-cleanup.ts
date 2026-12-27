@@ -1,46 +1,56 @@
-import { lstatSync, readdirSync, unlinkSync } from 'fs';
-import { join } from 'path';
-import { projectAttachmentDirectory } from './attachment-storage.js';
+import { lstat, opendir, realpath, unlink } from 'node:fs/promises';
+import { join } from 'node:path';
+import { attachmentStorageRoot, projectAttachmentDirectory, projectStorageKey } from './attachment-storage.js';
 import { getDb } from '../db/index.js';
 
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_FILES = 50;
 
-/** Prune only uploaded files in a project's paste directory. */
-export function prunePastesDir(dir: string): void {
-  let names: string[];
-  try { names = readdirSync(dir).filter(name => name.startsWith('paste-')); }
-  catch { return; }
-
+/** Keep only the newest 50 candidates in memory, even for a large backlog. */
+export async function prunePastesDir(dir: string, canRemove = () => true): Promise<void> {
   const now = Date.now();
-  const files: Array<{ path: string; mtime: number }> = [];
-  for (const name of names) {
-    const path = join(dir, name);
-    try {
-      const info = lstatSync(path);
-      if (info.isFile()) files.push({ path, mtime: info.mtimeMs });
-    } catch { /* removed concurrently */ }
-  }
-
-  const recent = files.filter(file => {
-    if (now - file.mtime <= RETENTION_MS) return true;
-    try { unlinkSync(file.path); } catch { /* removed concurrently */ }
-    return false;
-  });
-  recent.sort((a, b) => b.mtime - a.mtime);
-  for (const file of recent.slice(MAX_FILES)) {
-    try { unlinkSync(file.path); } catch { /* removed concurrently */ }
-  }
+  const recent: Array<{ path: string; mtime: number }> = [];
+  let validated = false;
+  try {
+    if (await realpath(dir) !== dir) return;
+    for await (const entry of await opendir(dir)) {
+      if (!entry.name.startsWith('paste-')) continue;
+      const path = join(dir, entry.name);
+      try {
+        const info = await lstat(path);
+        if (!info.isFile()) continue;
+        let expired = path;
+        if (now - info.mtimeMs <= RETENTION_MS) {
+          recent.push({ path, mtime: info.mtimeMs });
+          if (recent.length <= MAX_FILES) continue;
+          recent.sort((a, b) => b.mtime - a.mtime);
+          expired = recent.pop()!.path;
+        }
+        if (!validated) {
+          if (!canRemove()) return;
+          validated = true;
+        }
+        if (await realpath(dir) !== dir) return;
+        await unlink(expired);
+      } catch { /* removed concurrently */ }
+    }
+  } catch { /* directory absent or unavailable */ }
 }
 
-/** Sweep all project paste directories at startup and periodically. */
-export function sweepAllPastes(): void {
-  let projects: Array<{ path: string }>;
-  try { projects = getDb().prepare('SELECT path FROM projects WHERE path IS NOT NULL').all() as Array<{ path: string }>; }
-  catch { return; }
-  for (const project of projects) {
-    try {
-      prunePastesDir(projectAttachmentDirectory(project.path));
-    } catch { /* project or paste directory is absent */ }
-  }
+/** Probe directories asynchronously. Only a directory that needs a deletion
+ * pays for the full project/Git/symlink guard again. */
+export async function sweepAllPastes(): Promise<void> {
+  try {
+    const db = getDb();
+    const projects = db.prepare('SELECT path FROM projects WHERE path IS NOT NULL').all() as Array<{path:string}>;
+    const root = attachmentStorageRoot();
+    for (const project of projects) {
+      if (!db.open) return;
+      try {
+        const key = projectStorageKey(await realpath(project.path));
+        const dir = join(root,key,'pastes');
+        await prunePastesDir(dir, () => db.open && projectAttachmentDirectory(project.path) === dir);
+      } catch { /* project unavailable */ }
+    }
+  } catch { /* database or storage unavailable */ }
 }

@@ -1,7 +1,8 @@
+import {runIndexTask,type IndexTask} from './history-index.js';
 import {parentPort} from 'node:worker_threads';
 import {decodeHistoryTail,historyKey,type HistoryQuery} from './prompt-context.js';
 
-type Request={id:number;query:HistoryQuery};
+type Request={id:number;query:HistoryQuery|{index:IndexTask}};
 type Result=Awaited<ReturnType<typeof decodeHistoryTail>>;
 // Never cache raw logs. Bound both retained summaries and simultaneous 128 MiB windows.
 // This worker serializes requests. Reuse only the small window and wipe it
@@ -34,6 +35,11 @@ async function read(query:HistoryQuery){
 
 let queue=Promise.resolve();
 parentPort!.on('message',({id,query}:Request)=>{
+  if('index' in query){
+    try{parentPort!.postMessage({id,result:{flags:runIndexTask(query.index)}});}
+    catch{parentPort!.postMessage({id});}
+    return;
+  }
   queue=queue.then(async()=>{
     try{parentPort!.postMessage({id,result:await read(query)});}
     catch{parentPort!.postMessage({id});}

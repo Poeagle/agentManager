@@ -64,12 +64,12 @@ afterEach(async () => {
 });
 
 describe('Skill marketplace packages', () => {
-  it('rejects path traversal and packages without a root SKILL.md', () => {
+  it('rejects path traversal and packages without a root SKILL.md', async () => {
     const traversal = zipSync({ '../outside.txt': strToU8('unsafe'), 'SKILL.md': strToU8('# skill') });
-    expect(() => unpackSkillArchive(traversal)).toThrow(/unsafe file path/);
+    await expect(unpackSkillArchive(traversal)).rejects.toThrow(/unsafe file path/);
 
     const missingManifest = zipSync({ 'README.md': strToU8('# readme') });
-    expect(() => unpackSkillArchive(missingManifest)).toThrow(/root SKILL\.md/);
+    await expect(unpackSkillArchive(missingManifest)).rejects.toThrow(/root SKILL\.md/);
   });
 
   it('migrates existing downloads into the same library as built-ins', async () => {

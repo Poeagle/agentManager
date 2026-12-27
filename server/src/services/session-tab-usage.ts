@@ -105,7 +105,7 @@ export function readTabUsage(tab: Tab): TabUsage | null {
 }
 
 /** Invalidate only the affected tab and its ancestors, without polling models. */
-export function notifyTabUsage(source: string, agent: string, environment: string, native: string) {
+export function affectedUsageTabs(source: string, agent: string, environment: string, native: string) {
   const db=getDb();
   const origin = db.prepare(`WITH RECURSIVE today(source) AS (VALUES (?)), ${nativeUsageRoots}
     SELECT root,root_id FROM native_roots`).get(source) as {root:string;root_id:string}|undefined;
@@ -125,6 +125,11 @@ export function notifyTabUsage(source: string, agent: string, environment: strin
     SELECT DISTINCT s.id,s.project_id FROM affected a JOIN sessions s ON s.id=a.id
     WHERE s.project_id IS a.project_id AND s.created_by_user_id IS a.owner_id
   `).all(agent,environment,origin?.root_id ?? native,origin?.root ?? source) as Array<{id:string;project_id:string|null}>;
+  return tabs;
+}
+
+export function notifyTabUsage(source:string,agent:string,environment:string,native:string,
+  tabs=affectedUsageTabs(source,agent,environment,native)){
   for (const tab of tabs) if (tab.project_id)
     broadcastEphemeral({type:'session.tab-usage',session_id:tab.id,project_id:tab.project_id});
 }

@@ -1,3 +1,5 @@
+import {MAX_SKILL_FILES, MAX_SKILL_FILE_BYTES, isSkillFilePath} from './skill-package.js';
+export {MAX_SKILL_FILES, MAX_SKILL_FILE_BYTES, isSkillFilePath} from './skill-package.js';
 import { createHash } from 'node:crypto';
 import { constants, watch } from 'node:fs';
 import { lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises';
@@ -14,8 +16,6 @@ export const platformSkillsRoot = () => join(dirname(resolve(config.dbPath)), 'p
 const builtinProject = (root: string) => join(root, 'builtin');
 const nativeSkills = (project: string) => join(project, '.claude', 'skills');
 export const builtinSkillPath = (id: string) => join(nativeSkills(builtinProject(platformSkillsRoot())), id, 'SKILL.md');
-export const MAX_SKILL_FILES = 1000;
-export const MAX_SKILL_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_PREVIEW_BYTES = 256 * 1024;
 const MAX_METADATA_BYTES = 16 * 1024;
 
@@ -38,11 +38,6 @@ export function parseSkillFrontmatter(content: string) {
   const name = /^name:[ \t]*(.+)$/m.exec(frontmatter)?.[1]?.trim().replace(/^["']|["']$/g, '');
   const description = /^description:[ \t]*(.+)$/m.exec(frontmatter)?.[1]?.trim().replace(/^["']|["']$/g, '');
   return { name, description };
-}
-
-export function isSkillFilePath(path: unknown): path is string {
-  return typeof path === 'string' && path.length <= 500 && !/[\\\x00-\x1f\x7f:]/.test(path)
-    && path.split('/').every(part => part && part !== '.' && part !== '..' && part.toLowerCase() !== '.git');
 }
 
 async function directory(path: string) {

@@ -18,13 +18,14 @@ import * as sessionManager from '../services/session-manager.js';
 import {RESIZE_MARKER,registerPendingSpawn} from '../services/session-manager.js';
 import {getTracker} from '../services/session-state.js';
 import {getDb} from '../db/index.js';
-import {selectsOnly,getUserTabUsage,isAdmin,userCanUseSessionTool,userCanAccessSession,sessionAccessLevel,readableSessionLevels,sessionAccessChanged,userHasProjectLevel,userCanUseToolForProject,userOwnsProject,userOwnsProjectPath,userProjectIds,hashApiKey,readSessionCookie,type SessionAccessLevel} from '../auth.js';
-import {listClaudeSessions,deleteClaudeSession} from '../services/claude-history.js';
+import {stillAuthorizedRead,selectsOnly,getUserTabUsage,isAdmin,userCanUseSessionTool,userCanAccessSession,sessionAccessLevel,readableSessionLevels,sessionAccessChanged,userHasProjectLevel,userCanUseToolForProject,userOwnsProject,userOwnsProjectPath,userProjectIds,hashApiKey,readSessionCookie,type SessionAccessLevel} from '../auth.js';
+import {scanClaudeHistory} from '../services/session-scanner.js';
+import {deleteClaudeSession} from '../services/claude-history.js';
 import {beginSessionAction,flushSessionFactsBeforeDelete,readSessionListUsage} from '../services/session-statistics.js';
 import {NATIVE_SESSION_ID_RE} from '../services/agents/native-identifiers.js';
 
 import {randomUUID} from 'crypto';
-import {writeFileSync} from 'fs';
+import {writeFile} from 'node:fs/promises';
 import {Readable} from 'node:stream';
 import {tabFileDirectory} from '../services/tab-storage.js';
 import {join} from 'path';
@@ -555,7 +556,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
       try {
         const dir = tabFileDirectory(session.id, 'attachments', true);
         const path = join(dir, `paste-${randomUUID()}.${ext}`);
-        writeFileSync(path, data.bytes, { flag: 'wx', mode: 0o644 });
+        await writeFile(path, data.bytes, { flag: 'wx', mode: 0o644 });
         return { ok: true, path };
       } catch (error: any) {
         return reply.status(500).send({ error: pasteUploadError('image',session.id,error) });
@@ -584,7 +585,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
         const dir = tabFileDirectory(session.id, 'attachments', true);
         const path = join(dir, `paste-${randomUUID()}-${safeName}`);
         if (stream) await saveBinaryUpload(stream, path, expected, 0o644);
-        else writeFileSync(path, data!.bytes, { flag: 'wx', mode: 0o644 });
+        else await writeFile(path, data!.bytes, { flag: 'wx', mode: 0o644 });
         return { ok: true, path };
       } catch (error: any) {
         if (error instanceof BinaryUploadError) {
@@ -915,8 +916,12 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     const r = resolveProject(req.user!.id, req.query.project_id, req.query.project_path);
     if (!r.ok) return reply.status(r.code).send({ error: r.error });
 
+    const history=await scanClaudeHistory(r.path);
+    const current=resolveProject(req.user!.id,req.query.project_id,req.query.project_path);
+    if(!stillAuthorizedRead(req)||!current.ok||current.id!==r.id||current.path!==r.path)
+      return reply.code(403).send({error:'项目访问权限已变更'});
     const privateHistory = inaccessiblePrivateClaudeHistory(r.id, req.user!.id);
-    let items = listClaudeSessions(r.path).filter(item => !privateHistory.has(item.uuid));
+    let items = history.filter(item => !privateHistory.has(item.uuid));
     if (!isAdmin(req.user!.id)) {
       const ownRows = getDb().prepare(`
         SELECT DISTINCT claude_session_id AS uuid

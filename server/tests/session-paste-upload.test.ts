@@ -182,7 +182,7 @@ describe('session clipboard uploads', () => {
     const outside=join(project,'..','outside');mkdirSync(outside);
     symlinkSync(outside,join(project,'.agentmanager'));
     expect((await upload('image',{dataUrl:dataUrl('image/png',png)})).statusCode).toBe(200);
-    sweepAllPastes();
+    await sweepAllPastes();
     expect(readdirSync(outside)).toEqual([]);
   });
 
@@ -208,7 +208,7 @@ describe('session clipboard uploads', () => {
     expect((await app.inject({method:'POST',url:'/api/files/delete?project_id=project-1',headers:{cookie:ownerCookie},payload:{path}})).statusCode).toBe(403);
   });
 
-  it('prunes old pasted files while keeping unrelated files', () => {
+  it('prunes old pasted files while keeping unrelated files', async () => {
     const dir = join(project, '.agentmanager', 'pastes');
     mkdirSync(dir, { recursive: true });
     const oldPaste = join(dir, 'paste-old.png');
@@ -217,7 +217,7 @@ describe('session clipboard uploads', () => {
     writeFileSync(unrelated, 'keep');
     const old = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
     utimesSync(oldPaste, old, old);
-    prunePastesDir(dir);
+    await prunePastesDir(dir);
     expect(existsSync(oldPaste)).toBe(false);
     expect(readFileSync(unrelated, 'utf8')).toBe('keep');
   });

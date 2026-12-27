@@ -1,3 +1,4 @@
+import {attachStatistics} from '../server/src/db/statistics-database';
 import {expect,test} from '@playwright/test';
 import {createHash} from 'node:crypto';
 import {mkdirSync} from 'node:fs';
@@ -24,6 +25,7 @@ test('shows lifetime usage with children after tab changes and reload',async({pa
   const db=new Database(join(root,'agentmanager.db'));
   try {
     const bind=db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=?,parent_session_id=? WHERE id=?');
+    attachStatistics(db);
     const totals=db.prepare(`INSERT OR REPLACE INTO session_statistics_sources VALUES(?,?,?,'native',100,'fixture',0,0,'','','',0,1,1,'null','{}',?)`);
     for(const [id,native,ancestor,tokens,amount] of [
       [parent,nativeParent,null,4000000,22.5],

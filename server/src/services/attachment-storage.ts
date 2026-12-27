@@ -47,9 +47,13 @@ export function projectAttachmentDirectory(projectPath: string, create = false):
   return projectStorageDirectory(projectPath, 'pastes', create);
 }
 
+export function projectStorageKey(realProject:string):string {
+  return createHash('sha256').update(realProject).digest('hex');
+}
+
 function projectStorageDirectory(projectPath: string, kind: 'pastes' | 'uploads', create: boolean): string {
   const root = attachmentStorageRoot();
-  const key = createHash('sha256').update(realpathSync(projectPath)).digest('hex');
+  const key = projectStorageKey(realpathSync(projectPath));
   const directory = join(root, key, kind);
   assertOutsideProjects(canonicalStoragePath(directory));
   // Do not follow project-specific symlinks into another project's storage.

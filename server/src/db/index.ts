@@ -1,3 +1,4 @@
+import {attachStatistics,splitStatistics,splitVersion} from './statistics-database.js';
 import {registerStatisticsCodec} from './statistics-storage.js';
 import {migrationBackup} from './migration-backup.js';
 import {affectedChildren,validateReferences} from './migration-validation.js';
@@ -708,7 +709,7 @@ function runMigrations(report:MigrationReport,plan:MigrationPlan):void {
     }
     migratePlatformAi(db);
     migrateNotifications(db);
-    migrateSessionStatistics(db, current < 31, current < 40);
+    if(current<splitVersion)migrateSessionStatistics(db, current < 31, current < 40);
     if (current < 37) migrateScheduledTaskProjectScope();
     addColumn('scheduled_tasks','notification','TEXT');
     addColumn('scheduled_task_runs','notice_reason','TEXT');
@@ -787,6 +788,7 @@ export function openWorkerDatabase(path: string, readonly: boolean): void {
   config.dbPath = path;
   db = new Database(path, { readonly, fileMustExist: true, timeout: 5000 });
   registerStatisticsCodec(db);
+  try{attachStatistics(db);}catch(error){closeDb();throw error;}
   if (!readonly) {
     db.pragma('foreign_keys = ON');
     db.pragma('synchronous = NORMAL');
@@ -815,8 +817,8 @@ function openDatabase(){
 
 function reportFor(conn:Database.Database):MigrationReport {
   const from=conn.pragma('user_version',{simple:true}) as number;
-  if(from>SCHEMA_VERSION)throw Error(`Database schema version ${from} is newer than supported version ${SCHEMA_VERSION}`);
-  return {from,to:SCHEMA_VERSION,backup:'none',validation:'none',checkedTables:0,
+  if(from>splitVersion)throw Error(`Database schema version ${from} is newer than supported version ${splitVersion}`);
+  return {from,to:from===splitVersion?splitVersion:SCHEMA_VERSION,backup:'none',validation:'none',checkedTables:0,
     backupMs:0,stageMs:0,migrationMs:0,validationMs:0,totalMs:0};
 }
 
@@ -847,12 +849,20 @@ export function createEmptyDb() {
 }
 
 export async function initDb():Promise<MigrationReport> {
-  if(!existsSync(config.dbPath))return createEmptyDb();
+  if(!existsSync(config.dbPath)){
+    const report=createEmptyDb();
+    try {
+      splitStatistics(db);
+      return {...report,to:splitVersion};
+    } catch(error){closeDb();throw error;}
+  }
   const start=performance.now();
   const conn=openDatabase();
   try{
     const report=reportFor(conn);
+    attachStatistics(conn);
     const plan=planMigration(conn,report);
+    if(report.from===splitVersion&&plan.full)throw Error('Paired database repair requires an offline backup of both files');
     if(plan.full){
       const began=performance.now();
       plan.data=conn.pragma('data_version',{simple:true}) as number;

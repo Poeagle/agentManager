@@ -1,3 +1,4 @@
+import {readdir} from 'node:fs/promises';
 import {stopSessionRuntimeWatch} from './session-runtime-watch.js';
 import {userInfo as hostUserInfo} from 'os';
 import {isManagedAgentActive,attachManagedAgent,detachManagedAgent} from './agents/host.js';
@@ -10,10 +11,10 @@ import {
   sessionAgentHost,sessionHandoffTargets,sessionPlatformTools,sessionWorkspacePath,trySessionHandoffTargets,
 } from './agents/session.js';
 import {runtimeNames} from './runtime-namespace.js';
-import {fork,execFile,execFileSync,spawn,type ChildProcess} from 'child_process';
+import {fork,execFile,spawn,type ChildProcess} from 'child_process';
 import {promisify} from 'util';
 import {createRequire} from 'module';
-import {readFile,readdirSync,readFileSync,writeFileSync as fsWriteFileSync,existsSync,appendFileSync,unlinkSync} from 'fs';
+import {readFile,readFileSync,writeFileSync as fsWriteFileSync,existsSync,appendFileSync,unlinkSync} from 'fs';
 import {join,dirname,resolve} from 'path';
 import {homedir} from 'os';
 import {fileURLToPath} from 'url';
@@ -39,8 +40,8 @@ import {assertEnvironmentUse,canControlEnvironment} from './agents/environment-a
 import {AgentAccountHandoffError,AgentSubmissionError} from './agents/submission.js';
 
 
-import {cliTypeFromArgv,nativeConversationId} from './session-identity.js';
-import {procTree,procArgs} from './agents/process.js';
+import {nativeConversationId} from './session-identity.js';
+import {scanTerminal} from './session-scanner.js';
 
 const nodeRequire = createRequire(import.meta.url);
 const { Terminal: HeadlessTerminal } = nodeRequire('@xterm/headless') as { Terminal: any };
@@ -458,17 +459,6 @@ interface DetectedCliIdentity {
 const terminalCliMonitorTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const terminalCliMonitorIdentities = new Map<string, DetectedCliIdentity>();
 
-function findCliProcess(rootPid: number): { pid: number; cliType: string; args: string[] } | null {
-  // Breadth-first order chooses the top-level CLI, not one of its descendants
-  // such as codex-code-mode-host.
-  for (const pid of procTree(rootPid)) {
-    const args = procArgs(pid);
-    const cliType = cliTypeFromArgv(args);
-    if (cliType) return { pid, cliType, args };
-  }
-  return null;
-}
-
 async function terminalRootPid(sessionId: string, allowStoredPid = true): Promise<number | null> {
   if (config.useTmux) {
     try {
@@ -514,7 +504,7 @@ export async function getLiveWorkAgent(sessionId: string): Promise<string | null
   // worker can own a pane, dtach socket or child CLI for this session.
   if (!activeSessions.get(sessionId)?.businessReady) return null;
   const rootPid = await terminalRootPid(sessionId);
-  return rootPid ? findCliProcess(rootPid)?.cliType || null : null;
+  return rootPid ? (await scanTerminal({rootPid}))?.cliType || null : null;
 }
 
 function persistTerminalCliIdentity(sessionId: string, identity: DetectedCliIdentity): void {
@@ -548,17 +538,18 @@ function persistTerminalCliIdentity(sessionId: string, identity: DetectedCliIden
 async function inspectTerminalCli(sessionId: string, projectPath: string): Promise<void> {
   const rootPid = await terminalRootPid(sessionId);
   if (!rootPid) return;
-  const cli = findCliProcess(rootPid);
-  if (!cli) {
+  const active=activeSessions.get(sessionId);
+  if(!active)return;
+  const previous=terminalCliMonitorIdentities.get(sessionId);
+  const cli=await scanTerminal({rootPid,sessionId,projectPath,
+    previous:previous&&{pid:previous.pid,cliType:previous.cliType}});
+  if(activeSessions.get(sessionId)!==active)return;
+  if(!cli){
     terminalCliMonitorIdentities.delete(sessionId);
     return;
   }
-  const previous = terminalCliMonitorIdentities.get(sessionId);
-  if (previous?.pid === cli.pid && previous.cliType === cli.cliType) return;
-  const context=sessionAgentContext({...getSession(sessionId)!,agent_id:cli.cliType,cli_type:cli.cliType},{projectPath});
-  const nativeId=await getAgent(cli.cliType).identity.discoverTerminal?.(context,cli.pid,cli.args);
-  if (!nativeId) return;
-  const identity = { ...cli, nativeId };
+  if(!cli.nativeId)return;
+  const identity={...cli,nativeId:cli.nativeId};
   persistTerminalCliIdentity(sessionId, identity);
   terminalCliMonitorIdentities.set(sessionId, identity);
 }
@@ -1139,18 +1130,6 @@ function tmuxSessionName(sessionId: string): string {
   return `of-${sessionId}`;
 }
 
-/** Get tmux args for the server that actually hosts a session (checks legacy servers) */
-function tmuxArgsForSession(sessionId: string): string[] {
-  const name = tmuxSessionName(sessionId);
-  for (const server of [TMUX_SERVER]) {
-    try {
-      execFileSync('tmux', [...tmuxClientArgs(server), 'has-session', '-t', name], { stdio: 'ignore' });
-      return tmuxClientArgs(server);
-    } catch { /* try next */ }
-  }
-  return tmuxBaseArgs;
-}
-
 /** Inspect only the current terminal screen; never return its contents. */
 export async function terminalReconnectTimedOut(sessionId:string):Promise<boolean|null>{
   if(!config.useTmux)return null;
@@ -1172,21 +1151,12 @@ async function tmuxExistsAsync(sessionId: string): Promise<boolean> {
   return false;
 }
 
-/** List all AgentManager tmux session IDs that are still alive (checks legacy servers too) */
-function tmuxListAgentmanagerSessionIds(): string[] {
-  const ids = new Set<string>();
-  for (const server of [TMUX_SERVER]) {
-    try {
-      const output = execFileSync('tmux', [...tmuxClientArgs(server), 'list-sessions', '-F', '#{session_name}'], { encoding: 'utf8' });
-      output
-        .trim()
-        .split('\n')
-        .filter(name => name.startsWith('of-'))
-        .map(name => name.replace('of-', ''))
-        .forEach(id => ids.add(id));
-    } catch { /* server not running */ }
-  }
-  return [...ids];
+async function tmuxListAgentmanagerSessionIds(): Promise<string[]> {
+  try {
+    const {stdout} = await execFileAsync('tmux', [...tmuxBaseArgs, 'list-sessions', '-F', '#{session_name}'],
+      {encoding:'utf8',timeout:3000});
+    return stdout.trim().split('\n').filter(name=>name.startsWith('of-')).map(name=>name.slice(3));
+  } catch { return []; }
 }
 
 /* ================================================================
@@ -1206,46 +1176,16 @@ function dtachSocket(sessionId: string): string {
   return `/tmp/${runtime.socketPrefix}${sessionId}.sock`;
 }
 
-function dtachExists(sessionId: string): boolean {
-  const sock = dtachSocket(sessionId);
-  if (!existsSync(sock)) return false;
-  try {
-    const stdout = execFileSync('fuser', [sock], { encoding: 'utf8' });
-    return stdout.trim().length > 0;
-  } catch {
-    return false;
-  }
-}
-
 /** Check if a dtach socket is alive (async, non-blocking) */
 async function dtachExistsAsync(sessionId: string): Promise<boolean> {
   const sock = dtachSocket(sessionId);
   if (!existsSync(sock)) return false;
   try {
-    const { stdout } = await execFileAsync('fuser', [sock], { encoding: 'utf8' });
+    const { stdout } = await execFileAsync('fuser', [sock], { encoding: 'utf8', timeout: 2000 });
     return stdout.trim().length > 0;
   } catch {
     return false;
   }
-}
-
-/** List all AgentManager dtach sessions that are still alive (checks legacy prefixes too) */
-function dtachListAgentmanagerSessions(): string[] {
-  const ids = new Set<string>();
-  try {
-    const files = readdirSync('/tmp');
-    for (const prefix of DTACH_PREFIXES) {
-      files
-        .filter(f => f.startsWith(prefix) && f.endsWith('.sock'))
-        .forEach(f => {
-          const sessionId = f.replace(prefix, '').replace('.sock', '');
-          if (dtachExists(sessionId)) {
-            ids.add(sessionId);
-          }
-        });
-    }
-  } catch { /* /tmp read failed */ }
-  return [...ids];
 }
 
 /* ================================================================
@@ -1873,7 +1813,7 @@ async function reconnectSessionUnlocked(sessionId: string, opts?: { skipPipePane
       try {
         const name = tmuxSessionName(sessionId);
         const { stdout: rawStdout } = await execFileAsync('tmux', [
-          ...tmuxArgsForSession(sessionId), 'capture-pane', '-t', name, '-p', '-e', '-T', '-S', '-10000',
+          ...tmuxBaseArgs, 'capture-pane', '-t', name, '-p', '-e', '-T', '-S', '-10000',
         ], { encoding: 'utf8', maxBuffer: 5 * 1024 * 1024 });
         const stdout = serializeTmuxPaneCapture(boundTmuxPaneCapture(rawStdout));
         if (stdout) {
@@ -2119,7 +2059,7 @@ export function requestCapture(sessionId: string, ws: WebSocket, mode: CaptureMo
     // Active terminals recover the same 10,000-line scrollback configured in
     // xterm. Passive grid thumbnails only need the current visible pane.
     const captureArgs = [
-      ...tmuxArgsForSession(sessionId), 'capture-pane', '-t', name, '-p', '-e', '-T',
+      ...tmuxBaseArgs, 'capture-pane', '-t', name, '-p', '-e', '-T',
       ...(mode === 'history' ? ['-S', '-10000'] : []),
     ];
     const proc = spawn('tmux', captureArgs, { stdio: ['ignore', 'pipe', 'ignore'] });
@@ -2139,7 +2079,7 @@ export function requestCapture(sessionId: string, ws: WebSocket, mode: CaptureMo
           if (mode === 'history') {
             try {
               const { stdout: screenOutput } = await execFileAsync('tmux', [
-                ...tmuxArgsForSession(sessionId),
+                ...tmuxBaseArgs,
                 'capture-pane', '-t', name, '-p', '-e', '-T',
               ], { encoding: 'utf8', maxBuffer: 5 * 1024 * 1024 });
               currentScreen = screenOutput;
@@ -2154,7 +2094,7 @@ export function requestCapture(sessionId: string, ws: WebSocket, mode: CaptureMo
           let cursorRestore = '';
           try {
             const { stdout: cursorOutput } = await execFileAsync('tmux', [
-              ...tmuxArgsForSession(sessionId),
+              ...tmuxBaseArgs,
               'display-message', '-p', '-t', name,
               '#{cursor_x},#{cursor_y},#{cursor_flag}',
             ], { encoding: 'utf8' });
@@ -2270,28 +2210,28 @@ function pidAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true; } catch { return false; }
 }
 
-/**
- * Recursively collect all descendant PIDs of a given PID via /proc.
- */
-function getDescendantPids(pid: number): number[] {
-  const descendants: number[] = [];
-  const queue = [pid];
-  while (queue.length > 0) {
-    const parent = queue.shift()!;
-    try {
-      const stdout = execFileSync('pgrep', ['-P', String(parent)], { encoding: 'utf8' });
-      const children = stdout.trim().split('\n').filter(Boolean).map(Number);
-      for (const child of children) {
-        descendants.push(child);
-        queue.push(child);
-      }
-    } catch { /* no children */ }
-  }
-  return descendants.reverse();
+// One bounded process snapshot avoids spawning pgrep for every descendant.
+async function getDescendantPids(pid: number): Promise<number[]> {
+  const children = new Map<number,number[]>();
+  try {
+    const {stdout}=await execFileAsync('ps',['-ax','-o','pid=,ppid='],{encoding:'utf8',timeout:2000,maxBuffer:4*1024*1024});
+    for(const line of stdout.trim().split('\n')){
+      const [child,parent]=line.trim().split(/\s+/).map(Number);
+      if(!Number.isSafeInteger(child)||child<=0||!Number.isSafeInteger(parent))continue;
+      const list=children.get(parent);
+      if(list)list.push(child);
+      else children.set(parent,[child]);
+    }
+  } catch { return []; }
+  const tree=new Set([pid]);
+  for(const parent of tree)for(const child of children.get(parent)??[])tree.add(child);
+  tree.delete(pid);
+  return [...tree].reverse();
 }
 
-function killPidTree(pid: number): void {
-  const descendants = getDescendantPids(pid);
+async function killPidTree(pid: number): Promise<void> {
+  const descendants = await getDescendantPids(pid);
+  if (!pidAlive(pid)) return;
   const allPids = [...descendants, pid];
   for (const p of allPids) {
     try { process.kill(p, 'SIGTERM'); } catch { /* dead */ }
@@ -2473,14 +2413,14 @@ export async function killSession(sessionId: string, options?:{preserveLifecycle
   if (!active) {
     if (config.useTmux && await tmuxExistsAsync(sessionId)) {
       const name = tmuxSessionName(sessionId);
-      await execFileAsync('tmux', [...tmuxArgsForSession(sessionId), 'kill-session', '-t', name]).catch(() => {});
+      await execFileAsync('tmux', [...tmuxBaseArgs, 'kill-session', '-t', name]).catch(() => {});
     }
     try {
       // Ended rows retain historical PIDs which may now belong to unrelated
       // processes. Only process-bearing states can own an orphaned PID.
       if (sessionStatusMayHaveProcess(session.status) && session.pid && pidAlive(session.pid)) {
         console.log(`  Killing orphaned PID ${session.pid} for session ${sessionId}`);
-        killPidTree(session.pid);
+        await killPidTree(session.pid);
       }
     } catch { /* ignore */ }
   }
@@ -2651,8 +2591,13 @@ export async function cleanupStaleRunningSessions(): Promise<void> {
     if (stale.length === 0) { tlog(`[CLEANUP] no stale sessions, done in ${Date.now() - t0}ms`); return; }
 
     const t1 = Date.now();
-    const aliveDtach = config.useDtach ? new Set(dtachListAgentmanagerSessions()) : new Set<string>();
-    const aliveTmux = config.useTmux ? new Set(tmuxListAgentmanagerSessionIds()) : new Set<string>();
+    const aliveTmux = new Set(config.useTmux && terminals.length ? await tmuxListAgentmanagerSessionIds() : []);
+    const aliveDtach = new Set<string>();
+    if (config.useDtach) {
+      for (const {id} of terminals) {
+        if (!aliveTmux.has(id) && await dtachExistsAsync(id)) aliveDtach.add(id);
+      }
+    }
     tlog(`[CLEANUP] session listing: ${Date.now() - t1}ms (${stale.length} stale, ${aliveTmux.size} tmux, ${aliveDtach.size} dtach)`);
     let detached = 0;
     let cleaned = 0;
@@ -2699,7 +2644,7 @@ export async function cleanupStaleRunningSessions(): Promise<void> {
 
     const terminals=stale.filter(session=>{const adapter=adapterForKnownSession(session);return adapter&&sessionAgentHost(session,adapter)==='terminal';});
     for (const { id, pid } of terminals) {
-      if (pid) killOrphanedProcess(pid, id);
+      if (pid) await killOrphanedProcess(pid, id);
     }
 
     for (const session of terminals) {
@@ -3702,7 +3647,7 @@ async function isAgentManagerOwnedAsync(pid: number): Promise<boolean> {
 export async function discoverExternalSessions(projectPath?: string): Promise<DiscoverableSession[]> {
   const results: DiscoverableSession[] = [];
   try {
-    const files = readdirSync('/tmp')
+    const files = (await readdir('/tmp'))
       .filter(f => f.startsWith('hivemind-') && f.endsWith('.sock'));
 
     for (const f of files) {
@@ -3723,13 +3668,13 @@ export async function discoverExternalSessions(projectPath?: string): Promise<Di
       let startedAt = '';
       let task = '';
       try {
-        const infoLines = readFileSync(infoPath, 'utf8').trim().split('\n');
+        const infoLines = (await readFileAsync(infoPath, 'utf8')).trim().split('\n');
         sessionProjectPath = infoLines[0] || '';
         startedAt = infoLines[1] || '';
       } catch { continue; }
 
       try {
-        task = readFileSync(promptPath, 'utf8').trim();
+        task = (await readFileAsync(promptPath, 'utf8')).trim();
       } catch {
         task = '(unknown task)';
       }
@@ -3825,13 +3770,13 @@ export async function adoptDtachSession(
   let projectPath = '';
   let task = '';
   try {
-    const infoLines = readFileSync(infoPath, 'utf8').trim().split('\n');
+    const infoLines = (await readFileAsync(infoPath, 'utf8')).trim().split('\n');
     projectPath = infoLines[0] || '';
   } catch {
     return null;
   }
   try {
-    task = readFileSync(promptPath, 'utf8').trim();
+    task = (await readFileAsync(promptPath, 'utf8')).trim();
   } catch {
     task = 'Adopted external session';
   }
@@ -3869,7 +3814,7 @@ async function readoptReleasedSession(tmuxName: string, _projectId?: string): Pr
   if (!session || session.status !== 'released') return null;
 
   // Verify tmux session is still alive (check all servers)
-  const serverArgs = tmuxArgsForSession(sessionId);
+  const serverArgs = tmuxBaseArgs;
   if (!(await tmuxExistsAsync(sessionId))) {
     db.prepare(`UPDATE sessions SET status = 'failed', updated_at = datetime('now') WHERE id = ?`).run(sessionId);
     return null;
@@ -3976,7 +3921,7 @@ export function spawnAdopt(sessionId: string, socketPath: string, projectPath: s
   );
 }
 
-function killOrphanedProcess(pid: number, sessionId: string): void {
+async function killOrphanedProcess(pid: number, sessionId: string): Promise<void> {
   try {
     process.kill(pid, 0);
   } catch {
@@ -3984,5 +3929,5 @@ function killOrphanedProcess(pid: number, sessionId: string): void {
   }
 
   console.log(`  Killing orphaned process PID ${pid} (session ${sessionId})`);
-  killPidTree(pid);
+  await killPidTree(pid);
 }

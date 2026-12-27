@@ -4,6 +4,10 @@ const mock = vi.hoisted(() => ({spawnSync: vi.fn()}));
 vi.mock('child_process', async original => ({
   ...await original<typeof import('child_process')>(),
   spawnSync: mock.spawnSync,
+  execFile: (file:string,args:string[],options:object,done:(e:Error|null,out:string)=>void)=>{
+    const {status}=mock.spawnSync(file,args,options);
+    setImmediate(()=>done(status?Error('unavailable'):null,''));
+  },
 }));
 vi.mock('fs', async original => {
   const fs = await original<typeof import('fs')>();
@@ -31,7 +35,8 @@ describe.skipIf(process.platform !== 'linux')('durable Codex processes under a s
     const {durableProcessCommand} = await import('../src/services/agents/codex/process-lifecycle.js');
     const launch = durableProcessCommand('/fixture/codex', ['app-server']);
 
-    expect(launch).toMatchObject({
+    expect(launch).toBeInstanceOf(Promise);
+    expect(await launch).toMatchObject({
       command: 'systemd-run',
       args: expect.arrayContaining(['--user', '--scope', '/fixture/codex', 'app-server']),
       scoped: true,
@@ -43,7 +48,7 @@ describe.skipIf(process.platform !== 'linux')('durable Codex processes under a s
   it('retains the detached launch when the user manager cannot start a scope', async () => {
     mock.spawnSync.mockReturnValue({status: 1});
     const {durableProcessCommand} = await import('../src/services/agents/codex/process-lifecycle.js');
-    expect(durableProcessCommand('/fixture/codex', ['app-server'])).toEqual({
+    expect(await durableProcessCommand('/fixture/codex', ['app-server'])).toEqual({
       command: '/fixture/codex', args: ['app-server'], scoped: false,
     });
   });

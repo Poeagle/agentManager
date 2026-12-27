@@ -1,35 +1,46 @@
-import { spawnSync } from 'child_process';
+import { execFile } from 'child_process';
 import { existsSync, realpathSync, readFileSync, statSync } from 'fs';
 import WebSocket from 'ws';
 
 // A detached process still belongs to its parent's systemd service cgroup.
 // A transient user scope lets engines and terminal bridges survive a platform restart.
 const userScopeArgs = ['--user', '--scope', '--quiet', '--'];
-let scopeEnvironment: NodeJS.ProcessEnv | false | undefined;
+let scopeProbe: Promise<NodeJS.ProcessEnv | false> | undefined;
 
-export function durableProcessCommand(
+// Discard stderr and never log command output, which may contain process arguments.
+export function inspectProcess(command:string, args:string[], env?:NodeJS.ProcessEnv):Promise<string|null> {
+  return new Promise(resolve => {
+    execFile(command,args,{encoding:'utf8',timeout:3000,maxBuffer:4*1024*1024,env},(error,out)=>{
+      resolve(error ? null : out);
+    });
+  });
+}
+
+export async function socketPid(socket:string):Promise<number|null> {
+  const resolved=resolveUnixSocketPath(socket);
+  if(!resolved)return null;
+  const output=await inspectProcess('lsof',['-nP','-Fp',resolved]);
+  const pid=Number(output?.match(/^p(\d+)$/m)?.[1]);
+  return Number.isSafeInteger(pid)&&pid>0?pid:null;
+}
+
+async function probeScope():Promise<NodeJS.ProcessEnv|false> {
+  if(process.platform!=='linux')return false;
+  try {
+    if(!/\.service(?:\/|$)/m.test(readFileSync('/proc/self/cgroup','utf8')))return false;
+    const env:NodeJS.ProcessEnv=process.env.XDG_RUNTIME_DIR||process.env.DBUS_SESSION_BUS_ADDRESS
+      ? {} : {XDG_RUNTIME_DIR: `/run/user/${process.getuid!()}`};
+    const output=await inspectProcess('systemd-run',[...userScopeArgs,'/bin/true'],{...process.env,...env});
+    if(output!==null)return env;
+  } catch { /* Detached launch on hosts without a user manager. */ }
+  return false;
+}
+
+export async function durableProcessCommand(
   command: string,
   args: string[],
-): {command: string; args: string[]; scoped: boolean; env?: NodeJS.ProcessEnv} {
-  if (scopeEnvironment === undefined) {
-    scopeEnvironment = false;
-    if (process.platform === 'linux') {
-      try {
-        const cgroup = readFileSync('/proc/self/cgroup', 'utf8');
-        if (/\.service(?:\/|$)/m.test(cgroup)) {
-          // A system service with User= does not inherit the user's login environment.
-          const env = process.env.XDG_RUNTIME_DIR || process.env.DBUS_SESSION_BUS_ADDRESS
-            ? {} : {XDG_RUNTIME_DIR: `/run/user/${process.getuid!()}`};
-          const probe = spawnSync('systemd-run', [...userScopeArgs, '/bin/true'], {
-            stdio: 'ignore',
-            timeout: 3000,
-            env: {...process.env, ...env},
-          });
-          if (probe.status === 0) scopeEnvironment = env;
-        }
-      } catch { /* Hosts without a user manager keep the detached launcher. */ }
-    }
-  }
+): Promise<{command: string; args: string[]; scoped: boolean; env?: NodeJS.ProcessEnv}> {
+  const scopeEnvironment=await (scopeProbe??=probeScope());
   return scopeEnvironment
     ? {command: 'systemd-run', args: [...userScopeArgs, command, ...args], scoped: true, env: scopeEnvironment}
     : {command, args, scoped: false};
@@ -68,14 +79,14 @@ export function processAlive(pid: number): boolean {
   }
 }
 
-function processGroupId(pid: number): number | null {
-  const result = spawnSync('ps', ['-p', String(pid), '-o', 'pgid='], { encoding: 'utf8' });
-  const group = Number(result.stdout?.trim());
+async function processGroupId(pid: number): Promise<number | null> {
+  const result = await inspectProcess('ps', ['-p', String(pid), '-o', 'pgid=']);
+  const group = Number(result?.trim());
   return Number.isInteger(group) && group > 0 ? group : null;
 }
 
-function signalProcess(pid: number, signal: NodeJS.Signals): void {
-  const group = processGroupId(pid);
+async function signalProcess(pid: number, signal: NodeJS.Signals): Promise<void> {
+  const group = await processGroupId(pid);
   if (group === pid) {
     try { process.kill(-pid, signal); } catch { /* process group already exited */ }
   }
@@ -102,9 +113,9 @@ export async function terminateDetachedProcess(
   timeoutMs = 2_500,
 ): Promise<void> {
   if (!processAlive(pid)) return;
-  signalProcess(pid, 'SIGTERM');
+  await signalProcess(pid, 'SIGTERM');
   if (await waitForExit(pid, timeoutMs)) return;
-  signalProcess(pid, 'SIGKILL');
+  await signalProcess(pid, 'SIGKILL');
   if (await waitForExit(pid, 2_000)) return;
   throw Object.assign(
     Error(`${label} 进程 ${pid} 未能退出，已停止启动新 Engine`),

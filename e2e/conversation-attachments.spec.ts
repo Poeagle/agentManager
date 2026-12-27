@@ -109,16 +109,18 @@ test('chat uploads pasted images and dropped files, retains drafts, and restores
   const desktop=page.viewportSize()!;
   await page.setViewportSize({width:390,height:700});
   await expect.poll(overflow).toEqual([0,0]);
-  const mobileFrame=await pendingPreview.boundingBox();
-  expect(mobileFrame!.x).toBeGreaterThanOrEqual(16);
-  expect(mobileFrame!.x+mobileFrame!.width).toBeLessThanOrEqual(374);
-  const mobileToolbar=pendingPreview.getByRole('group',{name:'图片缩放'});
-  await expect.poll(()=>mobileToolbar.evaluate(node=>node.scrollWidth-node.clientWidth)).toBe(0);
-  await expect(copy).toBeInViewport();
-  await expect(mobileToolbar.getByRole('button',{name:'下载图片'})).toBeInViewport();
+  // Phone preview fills the screen and has its own header. Resizing
+  // back must restore the full desktop toolbar and original frame.
+  const phoneHeader=pendingPreview.locator('.phone-image-header');
+  await expect(phoneHeader).toBeVisible();
+  await expect.poll(async()=>{const box=await pendingPreview.boundingBox();return [box?.x,box?.width];}).toEqual([0,390]);
+  await expect(phoneHeader.getByRole('button',{name:'下载图片'})).toBeInViewport();
+  await expect(phoneHeader.getByRole('button',{name:/关闭图片预览/})).toBeInViewport();
+  await expect(pendingPreview.getByRole('group',{name:'图片缩放'})).toHaveCount(0);
   await page.setViewportSize(desktop);
+  await expect(copy).toBeInViewport();
   await expect.poll(()=>pendingPreview.boundingBox()).toEqual(frameSize);
-  await page.keyboard.press('Escape');await expect(input).toContainText('图片 1');
+  await page.keyboard.press('Escape');await expect(pendingPreview).toHaveCount(0);await expect(input).toContainText('图片 1');
   await page.getByRole('button',{name:'原始终端',exact:true}).click();await expect(page.locator('.xterm').filter({visible:true})).toBeVisible();
   await page.getByRole('button',{name:'对话',exact:true}).click();await expect(input).toContainText('图片 1');
   await expect(chat.getByText('Event stream connected',{exact:true})).toBeVisible();

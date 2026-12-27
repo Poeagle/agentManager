@@ -3,7 +3,7 @@ import { initializeArchiveEncryption } from './services/archive-encryption-migra
 import {registerApiRoutes,registerApiWebsocket} from './routes/index.js';
 import {startAccountUsage,stopAccountUsage} from './services/agents/codex/usage-collector.js';
 import {refreshUsageReports,stopUsageReports} from './services/agents/codex/usage-reports.js';
-import {collectSessionStatisticsInventory,repairSessionPrices,stopSessionStatistics} from './services/session-statistics.js';
+import {collectSessionStatisticsInventory,repairSessionPrices,startSessionStatistics,stopSessionStatistics} from './services/session-statistics.js';
 import {startEngineBalance,stopEngineBalance} from './services/agents/codex/engine-balance.js';
 import {startModelPricing,stopModelPricing} from './services/agents/model-pricing.js';
 import {startProviderBillingSync,stopProviderBillingSync} from './services/agents/provider-billing-sync.js';
@@ -127,7 +127,7 @@ async function start() {
   const migrated = await migrateTabStorage();
   tlog(`[STARTUP] migrateTabStorage: ${Date.now() - t}ms`);
   if (Object.values(migrated).some(Boolean)) app.log.info(migrated, 'Agent storage migration');
-  sweepAllPastes();
+  void sweepAllPastes();
   setInterval(sweepAllPastes, 12 * 60 * 60 * 1000).unref();
   // Auto-reconnect detached sessions in background — don't block server startup.
   // Sessions become available as their workers connect.
@@ -145,6 +145,7 @@ async function start() {
     const changed = await repairSessionPrices(signal);
     if (!signal.aborted) app.log.info({changed, elapsedMs:Math.round(performance.now()-started)}, 'Price repair worker finished');
   });
+  startSessionStatistics();
   stopUsageQueries=startUsageQueries();
   stopHistoryReads=startHistoryReads();
   startProviderBillingSync();

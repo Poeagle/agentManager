@@ -309,6 +309,7 @@ describe('codex provider catalog migration', () => {
     const lifecycle = await import('../src/services/agents/codex/process-lifecycle.js');
     const usage = await import('../src/services/agents/codex/environment-usage.js');
     const native = await import('../src/services/agents/codex/native-engine.js');
+    const alive = vi.spyOn(lifecycle, 'processAlive').mockImplementation(pid => pid === 99999999);
     const stop = vi.spyOn(lifecycle, 'terminateDetachedProcess').mockResolvedValue(undefined);
     const idle = vi.spyOn(usage, 'assertEnvironmentIdle').mockRejectedValueOnce(Error('busy'));
     const probe = vi.spyOn(native, 'probeCodexEngineSocket').mockResolvedValue('ready');
@@ -330,6 +331,7 @@ printf '%s\\n' '99999999 codex app-server --listen unix://${socket} -c model_pro
       expect(stop).toHaveBeenCalledTimes(1);
       expect(readFileSync(join(home, 'config.toml'), 'utf8')).toContain(`model_catalog_json = "${join(home, 'model-catalog.json')}"`);
     } finally {
+      alive.mockRestore();
       stop.mockRestore();
       idle.mockRestore();
       probe.mockRestore();

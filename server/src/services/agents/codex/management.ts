@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, unlinkSync, readFileSync, renameSync, writeFileS
 import { readFile, rm, writeFile } from 'fs/promises';
 import { homedir } from 'os';
 import { dirname, join } from 'path';
-import { spawn, spawnSync } from 'child_process';
+import { spawn } from 'child_process';
 import WebSocket from 'ws';
 import { getDb } from '../../../db/index.js';
 import { config } from '../../../config.js';
@@ -38,7 +38,7 @@ import {
 } from './native-engine.js';
 import { nativeEngineConfig, updateNativeEngineConfig } from './native-engine-config.js';
 import { displayEngineCommand, normalizeEngineArgs, normalizeEngineCommand } from './engine-command.js';
-import { durableProcessCommand, matchesEngineProcess, processAlive, resolveUnixSocketPath, terminateDetachedProcess, waitForSocketReady } from './process-lifecycle.js';
+import { durableProcessCommand, matchesEngineProcess, processAlive, inspectProcess, socketPid, resolveUnixSocketPath, terminateDetachedProcess, waitForSocketReady } from './process-lifecycle.js';
 import { detectProviderProtocol } from './provider-probe.js';
 import { codexEngineBaseUrl, codexEngineUsesLocalBridge, isXaiResponsesHost } from './xai-responses.js';
 import { runtimeProviders, deriveAgentSecret } from '../management-store.js';
@@ -267,8 +267,8 @@ async function externalProviders(): Promise<AgentProviderState[]> {
       return [Promise.resolve({...managedProviderState(provider),socket,pid:known.pid,
         status:'ready' as const,statusText:`独立 Engine 运行中 · PID ${known.pid}`})];
     }
-    return [socketPid(engine.socket).then(pid => {
-      const recovered = recoverRuntimeProviderState(provider.id);
+    return [socketPid(engine.socket).then(async pid => {
+      const recovered = await recoverRuntimeProviderState(provider.id);
       if (recovered) return {
         ...managedProviderState(provider), socket: recovered.socket, pid: recovered.pid,
         status: 'ready' as const, statusText: `独立 Engine 运行中 · PID ${recovered.pid}`,
@@ -282,37 +282,23 @@ async function externalProviders(): Promise<AgentProviderState[]> {
   }));
 }
 
-function recoverRuntimeProviderState(providerId: string): { pid: number; socket: string } | null {
-  const result = spawnSync('ps', ['-ax', '-o', 'pid=,command='], { encoding: 'utf8' });
+async function recoverRuntimeProviderState(providerId: string): Promise<{ pid: number; socket: string } | null> {
+  const previous=processes.get(providerId);
+  const result = await inspectProcess('ps', ['-ax', '-o', 'pid=,command=']);
   const configuredSocket = managedCodexSocket(providerId);
   const runtimeSocket = managedCodexRuntimeSocket(providerId);
-  const line = (result.stdout || '').split('\n').find(item => !item.includes('systemd-run ') && item.includes('codex app-server')
+  const line = (result || '').split('\n').find(item => !item.includes('systemd-run ') && item.includes('codex app-server')
     && (item.includes(`--listen unix://${configuredSocket}`) || (runtimeSocket && item.includes(`--listen unix://${runtimeSocket}`)))
     && (item.includes(`model_providers.${providerId}.`) || item.includes(`model_provider="${providerId}"`)));
   if (!line) return null;
   const pid = Number(line.trim().split(/\s+/, 1)[0]);
   if (!Number.isInteger(pid) || pid <= 0) return null;
-  const socket = discoverProviderSocket(pid) || (line.includes(`--listen unix://${configuredSocket}`) ? configuredSocket : runtimeSocket || configuredSocket);
+  const socket = await discoverProviderSocket(pid) || (line.includes(`--listen unix://${configuredSocket}`) ? configuredSocket : runtimeSocket || configuredSocket);
+  // A concurrent start or stop owns the new state while ps/lsof were pending.
+  if(processes.get(providerId)!==previous||!processAlive(pid))return null;
   processes.set(providerId, { pid, startedAt: new Date().toISOString() });
   setManagedCodexRuntimeSocket(providerId, socket);
   return { pid, socket };
-}
-
-async function socketPid(socket: string): Promise<number | null> {
-  const resolved = resolveUnixSocketPath(socket);
-  if (!resolved) return null;
-  try {
-    const { stdout } = await new Promise<{stdout:string}>((resolve, reject) => {
-      const child = spawn('lsof', ['-nP', '-Fp', resolved], { stdio: ['ignore', 'pipe', 'ignore'] });
-      let output = '';
-      child.stdout?.on('data', chunk => { output += String(chunk); });
-      child.once('error', reject);
-      child.once('close', () => resolve({stdout:output}));
-    });
-    const match = stdout.match(/^p(\d+)$/m);
-    if (match) return Number(match[1]);
-  } catch { return null; }
-  return null;
 }
 
 /** Resolve a persisted provider back to its configured engine route. */
@@ -701,7 +687,7 @@ function providerLaunch(provider: StoredProvider): { command: string; args: stri
 }
 
 function managedProviderState(provider: StoredProvider): AgentProviderState {
-  const processInfo = processes.get(provider.id) || (() => { recoverRuntimeProviderState(provider.id); return processes.get(provider.id); })();
+  const processInfo = processes.get(provider.id);
   const socket = managedCodexRuntimeSocket(provider.id) || managedCodexSocket(provider.id);
   const envKey = stringField(provider, 'envKey');
   const codexHome = externalProviderCodexHome(provider);
@@ -846,10 +832,8 @@ async function launchProvider(provider: StoredProvider, report: AgentOperationRe
   const socket = managedCodexSocket(provider.id);
   const cached = processes.get(provider.id);
   if (cached && !processAlive(cached.pid)) processes.delete(provider.id);
-  let orphan = processes.get(provider.id) || (() => {
-    recoverRuntimeProviderState(provider.id);
-    return processes.get(provider.id);
-  })();
+  if (!processes.has(provider.id)) await recoverRuntimeProviderState(provider.id);
+  let orphan = processes.get(provider.id);
   if (provider.kind === 'shared') {
     // Older shared engines started without a catalog and cannot reload it in place.
     if (orphan && !await sharedCatalogConfigured(provider)) {
@@ -870,12 +854,12 @@ async function launchProvider(provider: StoredProvider, report: AgentOperationRe
       continue;
     }
     setManagedCodexRuntimeSocket(provider.id, candidate);
-    const pid = socketPidSync(candidate);
+    const pid = await socketPid(candidate);
     if (pid && pid !== orphan?.pid) processes.set(provider.id, { pid, startedAt: new Date().toISOString() });
     startupErrors.delete(provider.id);
     return;
   }
-  if (unresponsive || (preserveRunning && ((orphan && processAlive(orphan.pid)) || socketPidSync(route) || socketPidSync(socket)))) {
+  if (unresponsive || (preserveRunning && ((orphan && processAlive(orphan.pid)) || await socketPid(route) || await socketPid(socket)))) {
     throw Object.assign(Error('Provider Engine 进程仍在运行，但连接不可用。请检查运行信息。'), { statusCode: 409 });
   }
   if (orphan) await stopProvider(provider.id);
@@ -915,7 +899,7 @@ async function launchProvider(provider: StoredProvider, report: AgentOperationRe
   try { unlinkSync(socket); } catch { /* stale socket */ }
   const args = launch.args;
   report?.({ stage: 'spawn', message: '启动 Codex app-server', progress: 45 });
-  const launchCommand = durableProcessCommand(executable, args);
+  const launchCommand = await durableProcessCommand(executable, args);
   const child = spawn(launchCommand.command, launchCommand.args, {
     env: { ...process.env, ...launchCommand.env, CODEX_HOME: codexHome, ...(engineCredential ? { [envKey]: engineCredential } : {}) },
     detached: true,
@@ -937,17 +921,17 @@ async function launchProvider(provider: StoredProvider, report: AgentOperationRe
   report?.({ stage: 'socket', message: '等待 Engine socket 就绪', progress: 70 });
   const connectedSocket = await waitForSocketReady(socket)
     ? socket
-    : discoverProviderSocketBySocket(socket) || discoverProviderSocket(child.pid);
+    : await discoverProviderSocketBySocket(socket) || await discoverProviderSocket(child.pid);
   if (!connectedSocket || await probeCodexEngineSocket(connectedSocket) !== 'ready') {
     if (processes.get(provider.id) === processInfo) processes.delete(provider.id);
     try { process.kill(child.pid, 'SIGTERM'); } catch { /* already exited */ }
-    const log = redactOutput(providerStartupLog(codexHome));
+    const log = redactOutput(await providerStartupLog(codexHome));
     const message = log
       ? `Codex Provider Engine 未创建可连接的 socket。启动日志：${log}`
       : 'Codex Provider Engine 未创建可连接的 socket';
     throw Object.assign(Error(message), { statusCode: 502 });
   }
-  const actualPid = socketPidSync(connectedSocket) || recoverRuntimeProviderState(provider.id)?.pid;
+  const actualPid = await socketPid(connectedSocket) || (await recoverRuntimeProviderState(provider.id))?.pid;
   if (child.exitCode !== null && (!actualPid || actualPid === child.pid))
     throw Object.assign(Error('Codex Provider Engine 启动失败'), { statusCode: 502 });
   if (actualPid) processInfo.pid = actualPid;
@@ -956,17 +940,17 @@ async function launchProvider(provider: StoredProvider, report: AgentOperationRe
   report?.({ stage: 'confirm', message: '确认 Engine 进程与 socket 状态', progress: 95 });
 }
 
-function discoverProviderSocket(pid: number): string {
-  const result = spawnSync('lsof', ['-a', '-p', String(pid), '-U', '-Fn'], { encoding: 'utf8' });
-  const lines = (result.stdout || '').split('\n').filter(line => line.startsWith('n/'));
+async function discoverProviderSocket(pid: number): Promise<string> {
+  const result = await inspectProcess('lsof', ['-a', '-p', String(pid), '-U', '-Fn']);
+  const lines = (result || '').split('\n').filter(line => line.startsWith('n/'));
   return lines.map(line => line.slice(1)).find(path => existsSync(path)) || '';
 }
 
-function providerStartupLog(codexHome: string): string {
+async function providerStartupLog(codexHome: string): Promise<string> {
   const database = join(codexHome, 'logs_2.sqlite');
   if (!existsSync(database)) return '';
-  const result = spawnSync('sqlite3', [database, "SELECT message FROM logs WHERE level IN ('ERROR','WARN') ORDER BY rowid DESC LIMIT 3;"], { encoding: 'utf8' });
-  return (result.stdout || '').trim().replace(/\s+/g, ' ').slice(0, 500);
+  const result = await inspectProcess('sqlite3', [database, "SELECT message FROM logs WHERE level IN ('ERROR','WARN') ORDER BY rowid DESC LIMIT 3;"]);
+  return (result || '').trim().replace(/\s+/g, ' ').slice(0, 500);
 }
 
 // Claude's configured limit is already the usable window. Applying Codex's
@@ -1215,12 +1199,10 @@ export async function probeProviderModels(endpoint: string, apiKey: string) {
 }
 
 async function stopProvider(providerId: string): Promise<void> {
-  const processInfo = processes.get(providerId) || (() => {
-    recoverRuntimeProviderState(providerId);
-    return processes.get(providerId);
-  })();
+  if (!processes.has(providerId)) await recoverRuntimeProviderState(providerId);
+  const processInfo = processes.get(providerId);
   const pid = processInfo?.pid
-    || socketPidSync(managedCodexRuntimeSocket(providerId) || managedCodexSocket(providerId));
+    || await socketPid(managedCodexRuntimeSocket(providerId) || managedCodexSocket(providerId));
   if (pid) await terminateDetachedProcess(pid, `Provider ${providerId} Engine`);
   processes.delete(providerId);
   clearManagedCodexRuntimeSocket(providerId);
@@ -1242,7 +1224,7 @@ export async function restoreManagedCodexProviders(onFailure?: (providerId: stri
 export async function initializeManagedCodexEngines(onProviderFailure?: (providerId: string, message: string) => void): Promise<void> {
   const providerIds = readAgentManagement('codex').providers.map(provider => provider.id);
   const takeOverLaunchAgents = !config.isDev && config.takeoverCodexLaunchAgents;
-  if (takeOverLaunchAgents) disableLegacyCodexLaunchAgents(providerIds);
+  if (takeOverLaunchAgents) await disableLegacyCodexLaunchAgents(providerIds);
   const results = await Promise.allSettled([
     ensureNativeCodexEngine(takeOverLaunchAgents),
     restoreManagedCodexProviders(onProviderFailure),
@@ -1251,18 +1233,9 @@ export async function initializeManagedCodexEngines(onProviderFailure?: (provide
   if (failure) throw failure.reason;
 }
 
-function socketPidSync(socket: string): number | null {
-  const resolved = resolveUnixSocketPath(socket);
-  if (!resolved) return null;
-  const result = spawnSync('lsof', ['-nP', '-Fp', resolved], { encoding: 'utf8' });
-  const pid = result.stdout?.match(/^p(\d+)$/m)?.[1];
-  return pid ? Number(pid) : null;
-}
-
-function discoverProviderSocketBySocket(socket: string): string {
-  if (!existsSync(socket)) return '';
-  const pid = socketPidSync(socket);
-  return pid ? discoverProviderSocket(pid) || socket : '';
+async function discoverProviderSocketBySocket(socket: string): Promise<string> {
+  const pid = await socketPid(socket);
+  return pid ? await discoverProviderSocket(pid) || socket : '';
 }
 
 /** Refresh one Provider route and register its daemon-redirected socket before
@@ -1272,20 +1245,21 @@ export async function inspectManagedCodexProvider(providerId: string): Promise<A
   if (!provider) return null;
   const engine = engineForStoredProvider(providerId);
   if (engine) {
-    const actual = discoverProviderSocketBySocket(engine.socket);
-    const pid = actual ? socketPidSync(actual) : null;
+    const actual = await discoverProviderSocketBySocket(engine.socket);
+    const pid = actual ? await socketPid(actual) : null;
     if (actual && pid) {
       const current = processes.get(providerId);
       if (current?.pid !== pid) processes.set(providerId, { pid, startedAt: new Date().toISOString() });
       setManagedCodexRuntimeSocket(providerId, actual);
     }
   }
+  if (!processes.has(provider.id)) await recoverRuntimeProviderState(provider.id);
   const state = managedProviderState(provider);
   const socket = managedCodexRuntimeSocket(providerId) || engine?.socket;
   if (!provider.enabled || !socket) return state;
   const probe = await probeCodexEngineSocket(socket);
   if (probe === 'ready') {
-    const pid = state.pid ?? socketPidSync(socket);
+    const pid = state.pid ?? await socketPid(socket);
     return {...state, socket, pid, status:'ready', statusText:pid ? `独立 Engine 运行中 · PID ${pid}` : '独立 Engine 可连接 · 进程身份未知'};
   }
   if (state.status === 'error') return state;

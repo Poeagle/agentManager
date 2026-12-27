@@ -5,6 +5,12 @@ const unavailable=()=>Object.assign(new Error('Read temporarily unavailable'),{s
 export function createServiceReader<Query,Result>(module:string,limit:number) {
   let worker:Worker|undefined;
   let sequence=0;
+  const terminating=new Set<Promise<number>>();
+  function terminate(reader:Worker){
+    const done=reader.terminate();
+    terminating.add(done);
+    void done.then(()=>terminating.delete(done),()=>terminating.delete(done));
+  }
   const pending=new Map<number,{resolve:(value:Result)=>void;reject:(error:Error)=>void;timer:NodeJS.Timeout}>();
   const shared=new Map<string,Promise<Result>>();
 
@@ -45,7 +51,7 @@ export function createServiceReader<Query,Result>(module:string,limit:number) {
     const result=new Promise<Result>((resolve,reject)=>{
       const timer=setTimeout(()=>{
         reset(reader);
-        void reader.terminate();
+        terminate(reader);
       },15000).unref();
       pending.set(id,{resolve,reject,timer});
       try { reader.postMessage({id,query}); }
@@ -59,7 +65,8 @@ export function createServiceReader<Query,Result>(module:string,limit:number) {
     const reader=worker;
     if(reader){
       reset(reader);
-      await reader.terminate();
+      terminate(reader);
     }
+    await Promise.allSettled(terminating);
   }};
 }

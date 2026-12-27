@@ -50,7 +50,9 @@ export function requestedDocumentFonts(content:Buffer,extension:string):{fonts:s
 
 /** Export only installed font files, not their home directories or settings. */
 export async function documentFontEnvironment(content:Buffer,extension:string){
- const requested=requestedDocumentFonts(content,extension),report:PreviewFontReport={checked:requested.checked,substitutions:[]};
+ const result=extension==='docx'?await (await import('./archive-reader.js')).readArchiveTask({kind:'docx',content}).catch(()=>null):null;
+ const requested=result&&'kind' in result&&result.kind==='docx'?result.requested:{fonts:[],checked:false};
+ const report:PreviewFontReport={checked:requested.checked,substitutions:[]};
  const files:string[]=[];let config='';
  try{
   const {stdout}=await run('/usr/bin/fc-list',['-f','%{family}\t%{file}\n'],{timeout:5000,maxBuffer:2*1024*1024});

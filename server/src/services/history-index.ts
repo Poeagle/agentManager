@@ -79,14 +79,17 @@ export function warmHistoryIndex(tab: string, key: string, text: string) {
     setImmediate(warmSlice).unref();
   }
 }
-function warmSlice() {
-  const start = Date.now();
+async function warmSlice() {
+  const batch: [string,string][]=[];
+  let bytes=0;
   for (const [id, text] of pending) {
     pending.delete(id);
     queuedBytes -= (id.length + text.length) * 2;
-    add(id, text);
-    if (Date.now() - start >= 8) break;
+    batch.push([id,text]);
+    bytes+=(id.length+text.length)*2;
+    if(bytes>=64*1024)break;
   }
+  if(batch.length)await dispatchIndex({add:batch});
   scheduled = pending.size > 0;
   if (scheduled) setTimeout(warmSlice, 24).unref();
 }
@@ -101,6 +104,9 @@ export function dropHistoryIndex(tab: string) {
       pageBytes -= value.size;
       pages.delete(key);
     }
+  void dispatchIndex({drop:tab});
+}
+function evict(tab:string) {
   try {
     if (index) for (const [key, entry] of index.entries) if (key.startsWith(tab + '\0')) remove(key, entry);
   } catch {
@@ -170,6 +176,46 @@ function* linkNames(raw: string) {
   }
 }
 
+// Return one byte for each caller-authorized key. Missing/evicted entries
+// always fall back to verification against the authenticated original.
+const excluded=1, candidate=2, preciseCandidate=3;
+export type IndexTask={drop:string}|{add:[string,string][]}|{
+  keys:string[];strict:string;loose:string;add?:[string,string][];
+};
+type IndexRunner=(task:IndexTask)=>Promise<Uint8Array>;
+let runner:IndexRunner|undefined;
+export function setIndexRunner(next?:IndexRunner){runner=next;}
+
+async function dispatchIndex(task:IndexTask) {
+  try {return runner?await runner(task):runIndexTask(task);}
+  catch {return new Uint8Array(0);}
+}
+
+export function runIndexTask(task:IndexTask):Uint8Array {
+  if('drop' in task){
+    evict(task.drop);
+    return new Uint8Array(0);
+  }
+  if(task.add)for(const [key,raw] of task.add)add(key,raw);
+  if(!('keys' in task)||!index)return new Uint8Array(0);
+  const store=index;
+  const ids=task.keys.map(key=>{
+    const entry=store.entries.get(key);
+    if(!entry)return;
+    store.entries.delete(key);
+    store.entries.set(key,entry);
+    return entry.row;
+  });
+  const known=ids.filter((id):id is number=>id!==undefined);
+  if(!known.length)return new Uint8Array(0);
+  const args=[Math.min(...known),Math.max(...known),JSON.stringify(known)];
+  const select=(expr:string)=>expr?new Set((store.find.all(expr,...args) as {rowid:number}[]).map(r=>r.rowid)):null;
+  const exact=select(task.strict);
+  const matches=task.loose===task.strict?exact:select(task.loose);
+  return Uint8Array.from(ids,id=>id===undefined?0:matches&&!matches.has(id)?excluded:
+    exact?.has(id)?preciseCandidate:candidate);
+}
+
 export async function searchDocuments(
   tab: string,
   docs: Document[],
@@ -184,41 +230,33 @@ export async function searchDocuments(
   const candidates = docs.filter((d) => matchesFilter(query, d.kind === 'user' ? 'user' : 'assistant', d.timestamp));
   const key = (d: Document) => tab + '\0' + d.key;
   const fresh = new Map<Document, string>();
-  let slice = Date.now();
-  for (const doc of candidates) {
-    const id = key(doc);
-    const cached = index?.entries.get(id);
-    if (cached) {
-      index!.entries.delete(id);
-      index!.entries.set(id, cached);
-    } else {
-      const raw = await doc.read();
-      fresh.set(doc, raw);
-      // Include both raw Markdown for literal history queries and visible text.
-      add(id, raw);
-    }
-    if (Date.now() - slice >= 10) {
-      await new Promise((resolve) => setImmediate(resolve));
-      slice = Date.now();
+  const keys=candidates.map(key);
+  const lookup={keys,strict:predicate(query,true),loose:predicate(query,false)};
+  let flags=await dispatchIndex(lookup);
+  let batch:[string,string][]=[];
+  let size=0;
+  for(const [i,doc] of candidates.entries()){
+    if(flags[i])continue;
+    const raw=await doc.read();
+    fresh.set(doc,raw);
+    if(raw.length>32768)continue;
+    batch.push([keys[i],raw]);
+    size+=(keys[i].length+raw.length)*2;
+    if(size>=64*1024){
+      await dispatchIndex({add:batch});
+      batch=[];
+      size=0;
     }
   }
-  const ids = candidates.map((doc) => index?.entries.get(key(doc))?.row);
-  const known = ids.filter((id): id is number => id !== undefined);
-  const select = (expr: string) =>
-    expr && index && known.length
-      ? new Set(
-          (
-            index.find.all(expr, Math.min(...known), Math.max(...known), JSON.stringify(known)) as { rowid: number }[]
-          ).map((r) => r.rowid),
-        )
-      : null;
-  const strict = predicate(query, true),
-    loose = predicate(query, false);
-  const exact = select(strict);
-  const matches = loose === strict ? exact : select(loose);
+  if(fresh.size)flags=await dispatchIndex({...lookup,add:batch});
+  let slice=Date.now();
   const required = query.terms;
   for (const [i, doc] of candidates.entries()) {
-    if (matches && ids[i] !== undefined && !matches.has(ids[i]!)) continue;
+    if(flags[i]===excluded)continue;
+    if(Date.now()-slice>=5){
+      await new Promise(resolve=>setImmediate(resolve));
+      slice=Date.now();
+    }
     const raw = fresh.get(doc) ?? (await doc.read());
     if (files && doc.kind !== 'user') {
       for (const { name, path } of linkNames(raw)) {
@@ -234,7 +272,7 @@ export async function searchDocuments(
       if (at < 0) continue;
       match = { rank: 0, start: at, hits: [[at, at + literal.length] as [number, number]] };
     } else {
-      const precise = ids[i] !== undefined && exact?.has(ids[i]!) ? readingMatch(text, required, required) : null;
+      const precise = flags[i]===preciseCandidate ? readingMatch(text, required, required) : null;
       match = precise ?? readingMatch(text, required, query.quoted);
     }
     if (!match || !text) continue;

@@ -630,7 +630,7 @@ it('finds and pages account usage for a date range through MCP when full history
   publishUsageCsv('native', {
     day, timezone, checkpoint, quota: [],
     observed: [[`${earlier}T12:00:00+00:00`, 2], [`${day}T${hour}:00:00${offset}`, 4]],
-    history: Array.from({ length: 1600 }, (_, i) => row(earlier, earlierAt, `/fixture/old-project-${i}`)),
+    history: Array.from({ length: 5100 }, (_, i) => row(earlier, earlierAt, `/fixture/old-project-${i}`)),
     current: [row(day, at, '/fixture/project-b'), row(day, at, '/fixture/project-a')],
   });
 
@@ -652,6 +652,8 @@ it('finds and pages account usage for a date range through MCP when full history
     initModelPricing();
     await refreshUsageReports();
     expect((await call({ ...args, query: { granularity: 'hour' } })).structuredContent).toMatchObject({ truncated: true });
+    const compact = await call({...args,query:{granularity:'hour'},select:['usage.total_rows','usage.partial']});
+    expect(compact.structuredContent).toEqual({data:{usage:{total_rows:5102,partial:expect.any(Boolean),next_offset:5000}}});
     const url = '/api/codex/environments/native/insights?granularity=hour';
     const cookie = 'agentmanager_session=' + createSession(admin.id);
     const plain = await app.inject({ url, headers: { cookie, 'accept-encoding': 'gzip;q=0, *' } });
@@ -677,7 +679,7 @@ it('finds and pages account usage for a date range through MCP when full history
       rows:expect.arrayContaining([expect.objectContaining({kind:'project',path:'/fixture/project-a',quota:null}),
         expect.objectContaining({kind:'model'})])}}});
     const embedded=await app.inject({url:url+'&view=periods&include_rankings=true',headers:{cookie}});
-    // 1,602 distinct directories exceed the embedded byte budget.
+    // 5,102 distinct directories exceed the embedded byte budget.
     expect(embedded.statusCode).toBe(200);
     expect(embedded.json().usage).not.toHaveProperty('rankings');
     const fallback=await app.inject({url:url+'&view=rankings',headers:{cookie}});

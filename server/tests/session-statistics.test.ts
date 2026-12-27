@@ -1001,3 +1001,61 @@ it('prices a shared Claude provider in Codex and leaves writes with unknown TTL 
   await updateSessionFacts(context,file);
   expect(readSessionMetadata(context)?.latest).toMatchObject({tokens:{total_tokens:10040},cost:{complete:false,amount:null}});
 });
+
+it.each([codex,claude])('commits $session.agent_id scans off-thread and publishes changes only after commit',async context=>{
+  const service=await import('../src/services/session-statistics.js');
+  const log=context===codex ? receipt(1,'first','turn',tokens(80,10)) : JSON.stringify({
+    timestamp:stamp(1),type:'assistant',uuid:'final',message:{id:'first',role:'assistant',model:'claude-sonnet-4-6',
+      stop_reason:'end_turn',content:[{type:'text',text:'Done'}],usage:{input_tokens:70,cache_read_input_tokens:10,output_tokens:20}},
+  })+'\n';
+  await writeFile(file,log);
+  const codec=getAgent(context.session.agent_id!).statistics.facts!;
+  const decode=vi.spyOn(codec,'decode');
+  const notifications:number[]=[];
+  const off=service.subscribeSessionFacts(context,()=>notifications.push(readSessionMetadata(context)!.totals!.requests));
+  try {
+    service.startSessionStatistics();
+    await Promise.all([updateSessionFacts(context,file),updateSessionFacts(context,file)]);
+    expect(decode).not.toHaveBeenCalled();
+    expect(notifications).toEqual([1]);
+    expect(readSessionMetadata(context)?.totals?.tokens?.total_tokens).toBe(100);
+    await updateSessionFacts(context,file);
+    expect(notifications).toEqual([1]);
+    await unlink(file);
+    await expect(updateSessionFacts(context,file)).rejects.toMatchObject({code:'ENOENT'});
+  } finally {off();}
+},20000);
+
+it('scans terminal identity and legacy conversation heads without synchronous reads on the server',async()=>{
+  vi.stubEnv('HOME',fixture.dir);
+  const folder=join(fixture.dir,'.claude','projects','-sample');
+  await mkdir(folder,{recursive:true});
+  await writeFile(join(folder,'12121212.jsonl'),JSON.stringify({type:'user',message:{content:'fixture'}})+'\n');
+  const service=await import('../src/services/session-statistics.js');
+  const fs=await import('node:fs');
+  const {scanTerminal,scanClaudeHistory}=await import('../src/services/session-scanner.js');
+  service.startSessionStatistics();
+  const sync=vi.spyOn(fs.default,'readdirSync');
+  expect(await scanTerminal({rootPid:2147483647})).toBeNull();
+  expect(await scanClaudeHistory('/sample')).toMatchObject([{uuid:'12121212',title:'fixture'}]);
+  expect(sync.mock.calls.some(([path])=>path===folder)).toBe(false);
+},20000);
+
+it.each([100,1000])('accepts %i simultaneous native sources and duplicate updates',async count=>{
+  if(count===1000){
+    const {splitStatistics}=await import('../src/db/statistics-database.js');
+    splitStatistics(getDb());
+  }
+  const service=await import('../src/services/session-statistics.js');
+  const sources=Array.from({length:count},(_,i)=>{
+    const id='agent-'+i,agent_id=i%2?'codex':'claude';
+    return {context:agentContext({id,agent_id,native_session_id:id,project_path:fixture.dir}),path:join(fixture.dir,id+'.jsonl')};
+  });
+  await Promise.all(sources.map(({context,path})=>writeFile(path,context.session.agent_id==='codex'
+    ?receipt(1,'first','turn',tokens(80,10)).replace('codex-session',context.nativeId!)
+    :JSON.stringify({timestamp:stamp(1),type:'assistant',uuid:'final',message:{id:'first',role:'assistant',model:'claude-sonnet-4-6',
+      stop_reason:'end_turn',content:[{type:'text',text:'Done'}],usage:{input_tokens:70,cache_read_input_tokens:10,output_tokens:20}}})+'\n')));
+  service.startSessionStatistics();
+  await Promise.all(sources.flatMap(({context,path})=>[updateSessionFacts(context,path),updateSessionFacts(context,path)]));
+  for(const {context} of sources)expect(readSessionMetadata(context)?.totals?.tokens?.total_tokens).toBe(100);
+},30000);

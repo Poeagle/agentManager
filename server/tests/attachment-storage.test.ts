@@ -51,7 +51,7 @@ describe('external attachment storage',()=>{
     expect(()=>projectAttachmentDirectory(project,true)).toThrow('不能位于 Git 仓库内');
     expect(readdirSync(directory)).toEqual(['.git']);
   });
-  it('keeps existing project-local attachments readable and never sweeps them',()=>{
+  it('keeps existing project-local attachments readable and never sweeps them',async()=>{
     const old=join(project,'.agentmanager','pastes');mkdirSync(old,{recursive:true});
     const path=join(old,'paste-old.txt');writeFileSync(path,'old history');
     const date=new Date(Date.now()-8*24*60*60*1000);utimesSync(path,date,date);
@@ -59,7 +59,9 @@ describe('external attachment storage',()=>{
     writeFileSync(expired,'expired');utimesSync(expired,date,date);
     expect(isProjectAttachment(path,project,true)).toBe(true);
     expect(isProjectAttachment(path,project)).toBe(false);
-    sweepAllPastes();
+    const sweep=sweepAllPastes();
+    expect(existsSync(expired)).toBe(true);
+    await sweep;
     expect(readFileSync(path,'utf8')).toBe('old history');expect(existsSync(expired)).toBe(false);
   });
 });

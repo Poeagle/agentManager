@@ -1,3 +1,4 @@
+import {attachStatistics} from '../server/src/db/statistics-database';
 import { expect, test, type Locator, type WebSocket } from '@playwright/test';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -296,6 +297,7 @@ test('daily use groups in a centered dialog and updates from another project', a
 
   const apiDb = new Database(join(root, 'agentmanager.db'));
   try {
+    attachStatistics(apiDb);
     registerStatisticsCodec(apiDb);
     // An unopened native child has no platform tab. Only its own receipt
     // contributes to the parent project in the shared daily usage dialog.
@@ -498,6 +500,7 @@ test('verified superAgent usage drills down by channel without double counting',
   const {reconciliation} = await baseline.json();
   const db=new Database(join(process.cwd(),'.test-data/e2e/agentmanager.db'));
   try {
+    attachStatistics(db);
     registerStatisticsCodec(db);
     const at=new Date().toISOString();
     for(const [kind,rounds,total,cached,output,reasoning,calls,cost] of [

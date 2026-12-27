@@ -1,3 +1,4 @@
+import {splitStatistics} from './statistics-database.js';
 import Database from 'better-sqlite3';
 import {migrationBackup} from './migration-backup.js';
 import { statfsSync } from 'node:fs';
@@ -47,4 +48,25 @@ export function compactOffline(path:string) {
 export function stageOnline(db: Database.Database) {
   const wait = new Int32Array(new SharedArrayBuffer(4));
   stageStatistics(db, () => { Atomics.wait(wait,0,0,125); });
+}
+
+/** Offline only. Never switch files while another connection is active. */
+export async function splitOffline(path:string){
+  const db=new Database(path,{fileMustExist:true,timeout:0});
+  try{
+    db.pragma('locking_mode=EXCLUSIVE');
+    try{db.exec('BEGIN EXCLUSIVE; COMMIT');}
+    catch(error){
+      if((error as {code?:string}).code==='SQLITE_BUSY')return {state:'busy'} as const;
+      throw error;
+    }
+    if(db.pragma('user_version',{simple:true})!==41)throw Error('Expected a v41 database');
+    registerStatisticsCodec(db);
+    const disk=statfsSync(path);
+    const pages=Number(db.pragma('page_count',{simple:true}));
+    if(disk.bavail*disk.bsize < 4*pages*Number(db.pragma('page_size',{simple:true})))throw Error('Insufficient free space');
+    const backup=await migrationBackup(db,'statistics',true);
+    const stats=splitStatistics(db);
+    return {state:'split',backup,stats} as const;
+  }finally{db.close();}
 }

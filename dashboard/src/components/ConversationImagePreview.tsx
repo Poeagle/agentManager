@@ -194,11 +194,16 @@ export function ImagePreview({image,onClose,initiallyMaximized=false,index=0,cou
   const selectedFormat=formats.some(option=>option.value===preferred)?preferred:'png';
   const exportController=useRef<AbortController|null>(null);
   useEffect(()=>()=>exportController.current?.abort(),[]);
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     const previous=document.activeElement instanceof HTMLElement?document.activeElement:null;
     frame.current?.focus({preventScroll:true});
     return ()=>{previous?.focus({preventScroll:true});};
   },[]);
+  // Switching toolbars can unmount the focused button. Keep Escape working
+  // without taking focus from another dialog opened above this preview.
+  useLayoutEffect(()=>{
+    if(document.activeElement===document.body)frame.current?.focus({preventScroll:true});
+  },[phone]);
   useEffect(() => {
     if (!exportNotice) return;
     const timer = window.setTimeout(() => setExportNotice(''), 3000);

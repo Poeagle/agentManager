@@ -1,3 +1,4 @@
+import {hasStatisticsDatabase} from '../db/statistics-database.js';
 import {ledgerMatch,registerUsageLedger} from './agents/codex/usage-sources.js';
 import {workspaceAgentId,superAgentChannelNames,superAgentChannelSql} from './super-agent-usage.js';
 import {channelTabs} from './platform-ai/channel-tabs.js';
@@ -421,7 +422,7 @@ export function readDailySnapshot(owner:string,timezone:string,options:DailyOpti
   if(db.inTransaction && !db.readonly)return compute();
   let cache=snapshots.get(db);
   if(!cache)snapshots.set(db,cache=new Map());
-  const stamp=[db.pragma('data_version',{simple:true}),db.prepare('SELECT total_changes()').pluck().get(),remote?.revision??reports.usageReportRevision()].join('/');
+  const stamp=[db.pragma('data_version',{simple:true}),hasStatisticsDatabase(db)?db.pragma('usage.data_version',{simple:true}):0,db.prepare('SELECT total_changes()').pluck().get(),remote?.revision??reports.usageReportRevision()].join('/');
   const hit=cache.get(key);
   if(hit && hit.stamp===stamp && hit.start<=now && now<hit.end && hit.expires>performance.now())return hit.data;
   const data=db.inTransaction?compute():db.transaction(compute)();
@@ -495,7 +496,7 @@ function computeDailyUsage(db:Database.Database,reports:Reports,owner:string,tim
 
 export const dailyUsageEvent = 'user.daily-usage';
 
-export function notifyDailyUserUsage(db: Database.Database, source: string) {
+export function dailyUsageOwner(db: Database.Database, source: string) {
   // A binding can arrive after the child receipts and before the parent's
   // rollout. Resolve the root even when it has no projected rows of its own.
   const row = db.prepare(`WITH today(source) AS (
@@ -503,5 +504,9 @@ export function notifyDailyUserUsage(db: Database.Database, source: string) {
     ), ${dailyBindings}
     SELECT binding_owner AS owner FROM bindings WHERE (receipt_source=@source OR source=@source) AND binding_owner IS NOT NULL LIMIT 1`)
     .get({source}) as {owner:string|null}|undefined;
-  if (row?.owner) broadcastEphemeral({type:dailyUsageEvent, data:{user_id:row.owner}});
+  return row?.owner??null;
+}
+
+export function notifyDailyUserUsage(db: Database.Database, source: string, owner=dailyUsageOwner(db,source)) {
+  if(owner)broadcastEphemeral({type:dailyUsageEvent,data:{user_id:owner}});
 }

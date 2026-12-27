@@ -1,30 +1,26 @@
 import dotenv from 'dotenv';
-import { execFileSync } from 'child_process';
-import { dirname, join } from 'path';
+import { workerData } from 'node:worker_threads';
+import { delimiter, dirname, join } from 'path';
 import { homedir } from 'os';
-import { mkdirSync } from 'fs';
+import { accessSync, constants, mkdirSync, statSync } from 'fs';
 dotenv.config();
 
-/** Check whether a binary is installed and usable */
+// Service workers inherit the server's decision. Neither startup nor
+// creating a worker needs to launch a terminal process just to probe PATH.
 function binaryAvailable(name: string): boolean {
-  try {
-    execFileSync(name, ['--help'], { stdio: 'ignore' });
-    return true;
-  } catch {
-    // --help may exit non-zero but the binary exists
+  return (process.env.PATH ?? '/usr/bin:/bin').split(delimiter).some(dir => {
+    const path=join(dir,name);
     try {
-      execFileSync('which', [name], { stdio: 'ignore' });
-      return true;
-    } catch {
-      return false;
-    }
-  }
+      accessSync(path,constants.X_OK);
+      return statSync(path).isFile();
+    } catch { return false; }
+  });
 }
 
 const wantDtach = process.env.AGENTMANAGER_USE_DTACH !== 'false';
-const hasDtach = binaryAvailable('dtach');
+const hasDtach = workerData?.terminalSupport?.useDtach ?? binaryAvailable('dtach');
 const wantTmux = process.env.AGENTMANAGER_USE_TMUX !== 'false';
-const hasTmux = binaryAvailable('tmux');
+const hasTmux = workerData?.terminalSupport?.useTmux ?? binaryAvailable('tmux');
 
 function positiveInt(value: string | undefined, fallback: number): number {
   const parsed = Number.parseInt(value || '', 10);

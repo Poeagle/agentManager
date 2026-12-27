@@ -79,3 +79,27 @@ it('avoids re-reading unrelated bodies even for file searches, incrementally ind
   dropHistoryIndex('agent');
   dropHistoryIndex('other');
 });
+
+it('runs cold indexing and warm queries away from the request loop, retaining per-agent eviction',async()=>{
+ const {startHistoryReads}=await import('../src/services/prompt-context.js');
+ const {default:Database}=await import('better-sqlite3');
+ const {vi}=await import('vitest');
+ const exec=vi.spyOn(Database.prototype,'exec');
+ const stop=startHistoryReads();
+ const query=parseSearch('精准');
+ let reads=0;
+ const docs=Array.from({length:100},(_,i)=>({id:String(i),key:String(i),kind:'user' as const,timestamp:null,
+   read:async()=>{reads++;return i===1?'精准':'普通';}}));
+ try {
+   const search=()=>searchDocuments('isolated',docs,query);
+   expect((await search()).rows.map(r=>r.id)).toEqual(['1']);
+   expect(exec.mock.calls.some(([sql])=>String(sql).includes('USING fts5'))).toBe(false);
+   reads=0;
+   expect((await search()).rows).toHaveLength(1);
+   expect(reads).toBe(1);
+   dropHistoryIndex('isolated');
+   reads=0;
+   expect((await search()).rows).toHaveLength(1);
+   expect(reads).toBe(100);
+ }finally{exec.mockRestore();await stop();}
+},20000);

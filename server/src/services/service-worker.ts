@@ -18,7 +18,7 @@ export function createServiceWorker(parent:string,module:string,data:Record<stri
     })().catch(error => setImmediate(() => { throw error; }));
   `, {
     name: module,eval:true,execArgv:[],
-    workerData:{entry:entry.href,loader,path:config.dbPath,...data},
+    workerData:{entry:entry.href,loader,path:config.dbPath,terminalSupport:{useDtach:config.useDtach,useTmux:config.useTmux},...data},
     resourceLimits:{maxOldGenerationSizeMb},
   });
 }

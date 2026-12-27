@@ -14,58 +14,64 @@ export function startWalCheckpointWorker(db: Database.Database, warn: (error: Er
       const { parentPort, workerData } = require('node:worker_threads');
       const { statSync } = require('node:fs');
       const Database = require(workerData.driver);
-      const db = new Database(workerData.path, { fileMustExist: true, timeout: 0 });
-      db.pragma('synchronous = NORMAL');
-      // A full checkpoint makes the next writer restart and sync the WAL header.
-      // Keep one previous read mark during a burst so PASSIVE can flush older
-      // frames without putting that sync back on the request thread each second.
-      const cursor = new Database(workerData.path, { readonly: true, timeout: 0 });
-      const read = cursor.prepare('SELECT count(*) FROM sqlite_schema');
-      const release = () => { if (cursor.inTransaction) cursor.exec('ROLLBACK'); };
-      function pin() {
-        release();
-        cursor.exec('BEGIN');
-        read.get();
-      }
-      const oversized = () => statSync(workerData.path + '-wal', {throwIfNoEntry:false})?.size > 64 * 1024 * 1024;
-      let version;
-      let remaining = true;
-      function checkpoint() {
-        try {
-          const next = db.pragma('data_version', { simple: true });
-          const changed = version !== next;
-          if (!remaining && !changed && !cursor.inTransaction) return;
-          const rolling = changed && version !== undefined && !oversized();
-          if (rolling && !cursor.inTransaction && !remaining) {
-            pin();
-            version = next;
-            return;
-          }
-          if (!rolling) release();
-          const [result] = db.pragma('wal_checkpoint(PASSIVE)');
-          remaining = result.busy !== 0 || result.checkpointed < result.log;
+      function watch(path) {
+        const db = new Database(path, { fileMustExist: true, timeout: 0 });
+        db.pragma('synchronous = NORMAL');
+        // A full checkpoint makes the next writer restart and sync the WAL header.
+        // Keep one previous read mark during a burst so PASSIVE can flush older
+        // frames without putting that sync back on the request thread each second.
+        const cursor = new Database(path, { readonly: true, timeout: 0 });
+        const read = cursor.prepare('SELECT count(*) FROM sqlite_schema');
+        const release = () => { if (cursor.inTransaction) cursor.exec('ROLLBACK'); };
+        function pin() {
           release();
-          // Release even the last read mark on idle or at the size limit.
-          // Never wait on an external reader or writer.
-          if (!remaining && oversized()) {
-            remaining = db.pragma('wal_checkpoint(TRUNCATE)')[0].busy !== 0;
-          } else if (rolling && remaining) {
-            pin();
-          }
-          version = next;
-        } catch (error) {
-          release();
-          if (!/^(SQLITE_BUSY|SQLITE_LOCKED)(_|$)/.test(error.code ?? '')) throw error;
-          remaining = true;
+          cursor.exec('BEGIN');
+          read.get();
         }
+        const oversized = () => statSync(path + '-wal', {throwIfNoEntry:false})?.size > 64 * 1024 * 1024;
+        let version;
+        let remaining = true;
+        function checkpoint() {
+          try {
+            const next = db.pragma('data_version', { simple: true });
+            const changed = version !== next;
+            if (!remaining && !changed && !cursor.inTransaction) return;
+            const rolling = changed && version !== undefined && !oversized();
+            if (rolling && !cursor.inTransaction && !remaining) {
+              pin();
+              version = next;
+              return;
+            }
+            if (!rolling) release();
+            const [result] = db.pragma('wal_checkpoint(PASSIVE)');
+            remaining = result.busy !== 0 || result.checkpointed < result.log;
+            release();
+            // Release even the last read mark on idle or at the size limit.
+            // Never wait on an external reader or writer.
+            if (!remaining && oversized()) {
+              remaining = db.pragma('wal_checkpoint(TRUNCATE)')[0].busy !== 0;
+            } else if (rolling && remaining) {
+              pin();
+            }
+            version = next;
+          } catch (error) {
+            release();
+            if (!/^(SQLITE_BUSY|SQLITE_LOCKED)(_|$)/.test(error.code ?? '')) throw error;
+            remaining = true;
+          }
+        }
+        checkpoint();
+        const timer = setInterval(checkpoint, 1000);
+        return () => {
+          clearInterval(timer);
+          release();
+          cursor.close();
+          db.close();
+        };
       }
-      checkpoint();
-      const timer = setInterval(checkpoint, 1000);
+      const stops=workerData.paths.map(watch);
       parentPort.once('message', () => {
-        clearInterval(timer);
-        release();
-        cursor.close();
-        db.close();
+        for(const stop of stops)stop();
         parentPort.close();
       });
       parentPort.postMessage('ready');
@@ -73,7 +79,10 @@ export function startWalCheckpointWorker(db: Database.Database, warn: (error: Er
       name: 'sqlite-wal',
       eval: true,
       execArgv: [],
-      workerData: { path: db.name, driver: require.resolve('better-sqlite3') },
+      workerData: {
+        paths: db.prepare("SELECT file FROM pragma_database_list WHERE name IN ('main','usage')").pluck().all(),
+        driver: require.resolve('better-sqlite3'),
+      },
     });
   } catch (error) {
     warn(error as Error);

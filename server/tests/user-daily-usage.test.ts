@@ -854,7 +854,7 @@ it('uses matched receipts from settled intervals for daily totals, project split
  const app=Fastify();
  try{
    await usageReports.refreshUsageReports();
-   const report=usageReports.readUsageReport(usageReports.usageReportTarget(['native'],false),'day');
+   const report=await usageReports.readUsageReport(usageReports.usageReportTarget(['native'],false),'day');
    expect(report.rows).toMatchObject([{models:[{actual_quota:4}]}]);
    app.addHook('onRequest',authHook);
    await app.register(authRoutes,{prefix:'/api'});

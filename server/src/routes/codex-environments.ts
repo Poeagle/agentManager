@@ -16,7 +16,7 @@ import {getDb} from '../db/index.js';
 import {providerReports} from '../services/provider-reports.js';
 import {claudeEnvironmentId,claudeUsageEngines,readClaudeBalance,visibleClaudeEnvironments} from '../services/agents/claude/providers.js';
 import {requirePermission,userHasPermission,userRoleIds} from '../services/rbac.js';
-import {selectsOnly,isAdmin,userCanUseSessionTool,userCanUseToolForProject} from '../auth.js';
+import {stillAuthorizedRead,selectsOnly,isAdmin,userCanUseSessionTool,userCanUseToolForProject} from '../auth.js';
 import {allCodexEnvironments,getCodexEnvironment,environmentConnection,visibleCodexEnvironments,saveCodexEnvironment,deleteCodexEnvironment,preflightEnvironment,sessionEnvironmentId} from '../services/agents/codex/environments.js';
 import {assertEnvironmentUse,canControlEnvironment,canUseEnvironment,canUseSessionEnvironment,environmentGrant,environmentAccessChanged} from '../services/agents/environment-access.js';
 import {revokeUserConnections} from '../services/user-connections.js';
@@ -75,9 +75,37 @@ const accountInsightsQuery = z.object({
   .refine(q=>!q.include_rankings||q.view==='periods')
   .refine(q=>q.start_ms==null&&q.end_ms==null||q.view==='rankings'&&q.start_ms!=null&&q.end_ms!=null&&q.start_ms<=q.end_ms);
 
-function accountReport(target:ReturnType<typeof usageReportTarget>,query:z.infer<typeof accountInsightsQuery>){
+function stillVisibleReport(target:ReturnType<typeof usageReportTarget>,userId:string,group?:string) {
+ const visible=visibleCodexEnvironments(userId);
+ const members=visible.filter(e=>{
+   if(!e.enabled)return false;
+   if(!target.group)return e.id===target.ids[0]&&(e.kind!=='native'||canControlEnvironment(e.id,userId));
+   const balance=cachedEngineBalance(e.id);
+   return balance.auth_mode==='api'&&balance.groupKey===group;
+ });
+ return members.length===target.ids.length&&usageReportTarget(members.map(e=>e.id),target.group).key===target.key;
+}
+
+async function accountReport(req:import('fastify').FastifyRequest,reply:import('fastify').FastifyReply,
+ target:ReturnType<typeof usageReportTarget>,query:z.infer<typeof accountInsightsQuery>,envelope:object){
  const {granularity='day',view,...options}=query;
- return view==='rankings'?readUsageRankings(target,granularity,options):readUsageReport(target,granularity,{...options,view});
+ reply.header('Cache-Control','private, no-store');
+
+ const metadataOnly=selectsOnly(req,'usage.version','usage.total_rows','usage.partial','usage.next_offset',
+   'usage.initialized','usage.view','usage.report_generated_at','usage.timezone','usage.summary.total_tokens');
+ let encoded:string|undefined;
+ const usage=view==='rankings'?await readUsageRankings(target,granularity,options):
+   await readUsageReport(target,granularity,{...options,view,metadataOnly,encodedRows:json=>{encoded=json;}});
+ if((encoded||view==='rankings')&&(!stillAuthorizedRead(req)||!isAdmin(req.user!.id)||
+     !userHasPermission(req.user!.id,'agent_api')||!stillVisibleReport(target,req.user!.id,(req.params as {group?:string}).group))){
+   return reply.code(403).send({error:'账号访问权限已变更'});
+ }
+ if(!encoded)return {...envelope,usage};
+ // Only the worker can supply the validated array. Keep authorization,
+ // per-request metadata and the gzip response hook on the regular route.
+ const {rows:_,...metadata}=usage;
+ reply.type('application/json; charset=utf-8');
+ return JSON.stringify(envelope).slice(0,-1)+',"usage":'+JSON.stringify(metadata).slice(0,-1)+',"rows":'+encoded+'}}';
 }
 
 const resetCreditRequest=z.strictObject({
@@ -157,9 +185,8 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   if(req.user!.role!=='admin')return reply.code(403).send({error:'仅管理员可查看账号详情'});
   const query = accountInsightsQuery.safeParse(req.query);
   if (!query.success) return reply.code(400).send({ error: '无效的用量日期、粒度或分页参数' });
-  reply.header('Cache-Control','private, no-store');
-  const usage = await accountReport(usageReportTarget([account.id], false),query.data);
-  return { sources: [accountUsageSources(account.id)], usage, rebuild: rebuilds.get(account.id)?.status };
+  return accountReport(req,reply,usageReportTarget([account.id],false),query.data,
+    {sources:[accountUsageSources(account.id)],rebuild:rebuilds.get(account.id)?.status});
  });
  app.get<{Params:{id:string}}>('/codex/environments/:id/reset-credits',async(req,reply)=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;
@@ -253,8 +280,8 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   if(!members.length||members.length>100)return reply.code(404).send({error:'上游不存在或无权访问'});
   const query=accountInsightsQuery.safeParse(req.query);
   if(!query.success)return reply.code(400).send({error:'无效的用量日期、粒度或分页参数'});
-  const usage = await accountReport(usageReportTarget(members.map(e=>e.id), true),query.data);
-  reply.header('Cache-Control','private, no-store');return {sources:members.map(e=>accountUsageSources(e.id)),usage};
+  return accountReport(req,reply,usageReportTarget(members.map(e=>e.id),true),query.data,
+    {sources:members.map(e=>accountUsageSources(e.id))});
  });
  app.get<{Params:{id:string}}>('/codex/environments/:id/grok-allowance',async(req,reply)=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;

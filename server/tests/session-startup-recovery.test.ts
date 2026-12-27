@@ -2,13 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('child_process', async (original) => {
   const actual = await original<typeof import('child_process')>();
   return { ...actual, fork: vi.fn(() => { throw new Error('startup must not fork a CLI'); }),
+    execFile: vi.fn((file:string,args:string[],options:unknown,done:(error:null,value:{stdout:string})=>void)=>{
+      setImmediate(()=>done(null,{stdout:file==='tmux'&&args.includes('list-sessions')?'of-alive\n':''}));
+    }),
     execFileSync: vi.fn((file: string, args: string[]) => {
       if (file === 'tmux' && args.includes('list-sessions')) return 'of-alive\n';
       return '';
     }),
   };
 });
-import { fork } from 'child_process';
+import { fork,execFileSync } from 'child_process';
 import { config } from '../src/config.js';
 import { getDb } from '../src/db/index.js';
 import { cleanupStaleRunningSessions, recoverSessionOnAttach } from '../src/services/session-manager.js';
@@ -36,6 +39,7 @@ describe('manual-only recovery', () => {
     config.useTmux = true; session('alive'); session('vanished');
     await cleanupStaleRunningSessions();
     expect(fork).not.toHaveBeenCalled();
+    expect(execFileSync).not.toHaveBeenCalled();
     expect(getDb().prepare('SELECT id,status FROM sessions ORDER BY id').all()).toEqual([
       { id: 'alive', status: 'detached' }, { id: 'vanished', status: 'failed' },
     ]);
