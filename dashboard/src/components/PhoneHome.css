@@ -301,18 +301,32 @@
   color: var(--accent-ink);
   font-weight: 600;
 }
+.account-ranking { touch-action: pan-y pinch-zoom; }
+.account-ranking > header { gap: 8px; }
 .ranking-summary {
   display: grid;
-  gap: 4px;
+  gap: 2px;
   font-size: 13px;
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
-  margin-bottom: 10px;
+  margin-bottom: 6px;
 }
-.ranking-summary > div { display: flex; gap: 2px 12px; flex-wrap: wrap; }
+.ranking-summary > div { display: flex; align-items: center; gap: 2px 12px; flex-wrap: wrap; }
 .ranking-summary strong { color: var(--text-primary); overflow-wrap: anywhere; }
 .ranking-summary b { color: var(--error); }
 .phone-ranking .table-wrap { max-height: 51dvh; overflow: auto; }
+.account-ranking .table-wrap { max-height: 57dvh; }
+.ranking-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  min-width: 24px;
+  justify-content: center;
+  color: var(--text-secondary);
+}
+.ranking-info:hover, .ranking-info[aria-expanded=true] { color: var(--accent-ink); }
+.ranking-notes { padding: 3px 0; }
 .phone-ranking .table-wrap + p { margin-top: 6px; }
 .phone-ranking .ranking-compact { display: none; }
 @media (max-width: 879px) {
@@ -320,6 +334,14 @@
   .phone-ranking .ranking-compact { display: inline; }
   .ranking-summary { font-size: 12px; }
   .ranking-summary > div { column-gap: 8px; }
+  .account-ranking .phone-ranking-table :is(td, th) { padding-block: 7px; }
+}
+@media (max-width: 374px) {
+  .account-ranking > header { gap: 4px; padding-inline: 10px; }
+  .account-ranking > header h3 { font-size: 14px; }
+  .account-ranking > header + div { padding-inline: 10px; }
+  .ranking-period button { padding-inline: 7px; }
+  .ranking-summary > div { column-gap: 6px; }
 }
 @media (min-width: 880px) {
   .phone-ranking .phone-ranking-table :is(td, th) { padding: 8px 6px; font-size: 13px; }

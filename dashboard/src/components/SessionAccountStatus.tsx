@@ -45,7 +45,7 @@ function CodexAccount({session, phone, isAdmin}: {session:Session; phone?:boolea
       ? '订阅'
       : balance ? '余额 ' + (status.value ?? (balance.isPending ? '…' : '暂不可用')) : status.value;
   return <SessionAccountStatus session={session} phone={phone} report={{
-    id,reset:quota?.data?.quota?.resetsAt,mode:provider.auth_mode==='account'?'quota':'balance',path:'/codex/environments/'+encodeURIComponent(id)+'/insights',
+    id,quota:quota?.data?.quota,mode:provider.auth_mode==='account'?'quota':'balance',path:'/codex/environments/'+encodeURIComponent(id)+'/insights',
   }} status={{
     ...status, value, name:provider.name, plan:codexProviderPlan(provider, quota?.data?.quota),
   }}>
