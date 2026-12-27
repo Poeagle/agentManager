@@ -273,7 +273,7 @@ it('groups model usage across speeds while retaining unknown models and exact to
  respond([{...row,model:'gpt-6.1-sol',tier:'default',tokens:token(100,50)},{...row,model:'gpt-6.1-sol',tier:'fast',tokens:token(900,900)},{...row,model:'gpt-6.1-terra',tokens:token(100,0)},{...row,tokens:token(0,0)}]);
  await collectAccountUsage('native');
  const r=cachedAccountUsage('native').rows[0];expect(r.tokens.input_tokens).toBe(1100);expect(r.tokens.cached_input_tokens).toBe(950);expect(r.models).toHaveLength(3);
- const sol=r.models.find(m=>m.model==='gpt-6.1-sol')!;expect(sol.tokens.input_tokens).toBe(1000);expect(sol.estimated_credits).toBeCloseTo(0.00825);expect(sol.estimated_usd).toBeCloseTo(0.00033);expect(r.models.find(m=>m.model===null)?.estimated_credits).toBeNull();expect(r.models.find(m=>m.model===null)?.estimated_usd).toBeNull();
+ const sol=r.models.find(m=>m.model==='gpt-6.1-sol')!;expect(sol.tokens.input_tokens).toBe(1000);expect(sol.estimated_credits).toBeCloseTo(0.00825);expect(sol.estimated_usd).toBeCloseTo(0.00033);expect(r.models.find(m=>m.model===null)?.estimated_credits).toBeNull();expect(r.models.find(m=>m.model===null)?.estimated_usd).toBe(0);
  expect(r.models.reduce((n,m)=>n+(m.tokens.total_tokens??0),0)).toBe(r.tokens.total_tokens);
 });
 it('keeps Credits estimates when an official API tariff is unavailable',async()=>{
@@ -568,6 +568,65 @@ Long context: >272K input tokens.`;
    expect(hours.rows.find(row=>row.cwd===cwd)).toMatchObject({estimated_usd:null,hour:null});
  }
  expect(model).toMatchObject({usd_coverage:{covered:2,total:2},usd_breakdown:{input:0.1,cache:0.075,output:0.04,reasoning:0.0085}});
+});
+
+it('recovers unpriced subscription receipts with explicit references while keeping the recorded model and quota intact',async()=>{
+ vi.useFakeTimers();vi.setSystemTime(new Date('2026-11-24T12:00:00Z'));
+ const pricing=`### Standard pricing data
+| gpt-6-luna | $0.10 | $0.50 | $0.01 | $0.125 | $0.25 | $0.20 | $0.75 | $0.02 |
+
+### Fast pricing data
+| gpt-6-luna | $0.20 | $1.00 | $0.02 | $0.25 | $0.50 | $0.40 | $1.50 | $0.04 |
+
+Long context: >272K input tokens.`;
+ await refreshModelPricing(async url=>String(url)===pricingSources.openai?new Response(pricing):new Response('',{status:404}));
+ const entries=[
+  ['21','gpt-5.3-codex-spark',200000],['22',null,0],
+  ['23','gpt-6-luna',200000],['23',null,200000],['23',null,190000],
+  ['24','gpt-6-luna',200000],['24','different',200000],['24',null,200000],
+ ] as const;
+ const events=entries.map(([date,model,input],i)=>{
+  const day='2026-11-'+date;
+  return {key:String(i+1).repeat(64),day,hour:day+'T01:00:00+00:00',at:day+'T01:0'+i+':00.000Z',
+   cwd:model?'/known':'/missing',model,tier:null,provider:'openai',
+   tokens:{input_tokens:input,cached_input_tokens:input/2,output_tokens:0,reasoning_output_tokens:0,total_tokens:input}};
+ });
+ respond(events.map(e=>({...e,requests:1})),{events});
+ await collectAccountUsage('native');
+ for(const report of [cachedAccountUsage('native'),cachedGroupUsage(['native'],'hour',true)]){
+  const find=(day:string)=>report.rows.find(r=>r.date.endsWith(day)&&r.cwd===(day==='21'?'/known':'/missing'))!;
+  expect(find('21').estimated_usd).toBeCloseTo(0.1925,8);
+  expect(find('21').models[0]).toMatchObject({model:'gpt-5.3-codex-spark',usd_references:[{model:'gpt-5.3-codex',reason:'spark',requests:1}],actual_quota:null});
+  expect(find('22')).toMatchObject({estimated_usd:0,usd_coverage:{covered:1,total:1}});
+  // Two short requests together cross the long-context threshold.
+  expect(find('23').estimated_usd).toBeCloseTo(0.02145,8);
+  expect(find('23')).toMatchObject({usd_references:[{model:'gpt-6-luna',reason:'missing_model',requests:2}],models:[{model:null,estimated_credits:null}]});
+  expect(find('24').estimated_usd).toBeNull();
+  expect(find('24')).not.toHaveProperty('usd_references');
+ }
+});
+
+it('retains the priced subtotal in the same model, hour and day when one receipt lacks counters',async()=>{
+ vi.useFakeTimers();vi.setSystemTime(new Date('2026-11-24T12:00:00Z'));
+ const pricing=`### Standard pricing data
+| gpt-6-luna | $0.10 | $0.50 | $0.01 | $0.125 | $0.25 | $0.20 | $0.75 | $0.02 |
+
+### Fast pricing data
+| gpt-6-luna | $0.20 | $1.00 | $0.02 | $0.25 | $0.50 | $0.40 | $1.50 | $0.04 |
+
+Long context: >272K input tokens.`;
+ await refreshModelPricing(async url=>String(url)===pricingSources.openai?new Response(pricing):new Response('',{status:404}));
+ const events=[100000,null].map((cached,i)=>({
+  key:String(i+1).repeat(64),day:'2026-11-24',hour:'2026-11-24T01:00:00+00:00',at:'2026-11-24T01:0'+i+':00.000Z',
+  cwd:'/p',model:'gpt-6-luna',tier:'default',provider:'openai',
+  tokens:{input_tokens:200000,cached_input_tokens:cached,output_tokens:0,reasoning_output_tokens:0,total_tokens:200000}}));
+ respond(events.map(e=>({...e,requests:1})),{events});
+ await collectAccountUsage('native');
+ for(const report of [cachedAccountUsage('native'),cachedGroupUsage(['native'],'hour',true)]){
+  expect(report.rows[0].estimated_usd).toBeCloseTo(0.011,8);
+  expect(report.rows[0]).toMatchObject({usd_coverage:{covered:1,total:2},tokens:{total_tokens:400000},
+   models:[{usd_coverage:{covered:1,total:2}}]});
+ }
 });
 
 it('prices mixed Standard and Fast Luna requests at their respective OpenAI context rates',async()=>{

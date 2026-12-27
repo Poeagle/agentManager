@@ -62,6 +62,7 @@ type Props = {
   error: boolean;
   projectPicker?: (projects: Project[]) => React.ReactNode;
   pendingProjects?: Project[];
+  onProjectDeleted?: (id: string) => void;
   onProjectCreated?: (project: Project) => void;
   createAgent?: (projectId:string)=>void;
   openSession: (session: Session) => void;
@@ -143,6 +144,7 @@ export function PhoneHome({
   projectPicker,
   pendingProjects = [],
   onProjectCreated,
+  onProjectDeleted,
   createAgent,
   openSession,
   openChannel,
@@ -161,6 +163,17 @@ export function PhoneHome({
         client.invalidateQueries({ queryKey: ['sessions'] }),
         client.invalidateQueries({ queryKey: ['project-sessions', session.project_id] }),
       ]);
+    },
+  });
+  const [deleteTarget, setDeleteTarget] = useState<Project | null>(null);
+  const projectDeletion = useMutation({
+    mutationFn: api.projects.delete,
+    retry: false,
+    onSuccess: (_, id) => onProjectDeleted?.(id),
+    onSettled: () => {
+      setDeleteTarget(null);
+      void client.invalidateQueries({ queryKey: ['projects'] });
+      void client.invalidateQueries({ queryKey: ['sessions'] });
     },
   });
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
@@ -277,17 +290,16 @@ export function PhoneHome({
   }
   const superRows = channelRows.filter((row) => matches(row.group + ' ' + row.name + ' ' + row.summary));
   const projectGroups = projects
-    .flatMap((project) => {
+    .map((project) => {
       const items = groups.get(project.id) ?? [];
       const filtered = matches(project.name)
         ? items
         : items.filter((row) => matches(row.name + ' ' + row.summary));
-      if (!items.length) return [];
       const running = items.some(
         ({ session }) => session && signalForSession(session, live[session.id], true)?.pulse,
       );
       const latest = items.reduce((time, row) => Math.max(time, row.time), 0);
-      return [{ project, items: filtered, running, latest }];
+      return { project, items: filtered, running, latest };
     })
     .sort(
       (a, b) =>
@@ -295,8 +307,13 @@ export function PhoneHome({
         (!a.running ? b.latest - a.latest : 0) ||
         byName.compare(a.project.name, b.project.name),
     );
-  const newProjects = pendingProjects.filter(project => !groups.has(project.id) && matches(project.name));
-  const shown = projectGroups.filter(({ items }) => items.length);
+  // Open projects stay in the directory even when their last agent is gone.
+  const openIds = new Set(projects.map(project => project.id));
+  const newProjects = pendingProjects.filter(project => !openIds.has(project.id) && matches(project.name));
+  const shown = [
+    ...newProjects.map(project => ({ project, items: [] as Conversation[] })),
+    ...projectGroups.filter(({ project, items }) => items.length || matches(project.name)),
+  ];
   const renderRow = (row: Conversation, activeRow=false) => (
     <PhoneRow key={row.key} row={row} open={revealed === row.key} reveal={setRevealed}
       pending={deletion.isPending} onDelete={session => deletion.mutate(session)}>
@@ -341,7 +358,7 @@ export function PhoneHome({
             if (row.note?.project_id) openNotification(row.note);
             else if (row.session) openSession(row.session);
           }}/>, noticeHost)}
-      {projectPicker?.(projectGroups.map(({ project }) => project))}
+      {projectPicker?.(projectGroups.filter(({ project }) => groups.has(project.id)).map(({ project }) => project))}
       <div className="phone-home" inert={!visible}
         onPointerDownCapture={event => {
           if (revealed && !(event.target as Element).closest('[data-revealed="true"]')) setRevealed(null);
@@ -380,6 +397,23 @@ export function PhoneHome({
               <button type="button" aria-label="关闭提示" onClick={() => deletion.reset()}><X size={16} /></button>
             </div>
           )}
+          {page === 'agents' && projectDeletion.isError && (
+            <div role="alert" className="phone-delete-error">
+              <span>删除项目失败 · {projectDeletion.error.message}</span>
+              <button type="button" aria-label="关闭提示" onClick={() => projectDeletion.reset()}><X size={16} /></button>
+            </div>
+          )}
+          {deleteTarget && <Dialog title="删除项目" busy={projectDeletion.isPending} onClose={() => setDeleteTarget(null)}>
+            <p className="text-[15px] [overflow-wrap:anywhere]">确定删除「{deleteTarget.name}」？项目内运行中的 agent 将停止，磁盘文件和会话历史会保留。</p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" className="h-11 rounded-lg px-4" disabled={projectDeletion.isPending}
+                onClick={() => setDeleteTarget(null)}>取消</button>
+              <button type="button" className="h-11 rounded-lg bg-[#cf2d36] px-4 text-white disabled:opacity-60"
+                disabled={projectDeletion.isPending} onClick={() => projectDeletion.mutate(deleteTarget.id)}>
+                {projectDeletion.isPending ? '删除中…' : '确认删除'}
+              </button>
+            </div>
+          </Dialog>}
           {addingProject && onProjectCreated && <PhoneProjectDialog onClose={() => setAddingProject(false)}
             onCreated={project => {
               onProjectCreated(project);
@@ -388,47 +422,48 @@ export function PhoneHome({
               if (directory.current) directory.current.scrollTop = 0;
             }} />}
           <ul ref={directory} hidden={page !== 'agents'} aria-label="我的项目" className="phone-directory">
-            {newProjects.map(project => (
-              <li key={project.id}>
-                <button type="button" className="phone-first-agent" aria-label={`在 ${project.name} 新建 agent`}
-                  aria-haspopup="dialog" disabled={!createAgent || !projectOpenModes(project).some(option => option.mode === 'session')}
-                  onClick={() => createAgent?.(project.id)}>
-                  <strong className="min-w-0 flex-1 truncate font-medium">{project.name}</strong>
-                  <span>新建 agent</span><Plus size={20} aria-hidden />
-                </button>
-              </li>
-            ))}
             {shown.map(({ project, items }) => {
               const open = !!term || expanded.has(project.id);
+              const key = 'project:' + project.id;
               return (
-                <li key={project.id} className="phone-project">
-                  <button
-                    className="phone-group"
-                    aria-label={project.name}
-                    aria-expanded={open}
-                    onClick={() => {
-                      if (term) {
-                        setQuery('');
-                        setExpanded((prev) => {
-                          const next = new Set(prev);
-                          next.delete(project.id);
-                          return next;
-                        });
-                      } else toggle(project.id);
-                    }}
-                  >
-                    <Triangle size={10} fill="currentColor" aria-hidden />
-                    <strong>{project.name}</strong>
-                    <span>{items.length || ''}</span>
-                  </button>
-                  {createAgent && projectOpenModes(project).some(option=>option.mode==='session') &&
-                    <button type="button" className="phone-create-agent" aria-label={`在 ${project.name} 新建 agent`}
-                      aria-haspopup="dialog" onClick={()=>createAgent(project.id)}><Plus size={20} aria-hidden/></button>}
-                  {open && <ul aria-label={project.name + '的 agent'}>{items.map(row=>renderRow(row))}</ul>}
+                <li key={project.id}>
+                  <SwipeRow className="phone-project" rowKey={key} open={revealed === key} reveal={setRevealed}
+                    pending={projectDeletion.isPending} deleteLabel={'删除项目 ' + project.name}
+                    onDelete={onProjectDeleted && project.owner_id === userId ? () => {
+                      setRevealed(null);
+                      projectDeletion.reset();
+                      setDeleteTarget(project);
+                    } : undefined}>
+                    <button
+                      className="phone-group"
+                      aria-label={project.name}
+                      aria-expanded={open}
+                      onClick={() => {
+                        if (term) {
+                          setQuery('');
+                          setExpanded((prev) => {
+                            const next = new Set(prev);
+                            next.delete(project.id);
+                            return next;
+                          });
+                        } else toggle(project.id);
+                      }}
+                    >
+                      <Triangle size={10} fill="currentColor" aria-hidden />
+                      <strong>{project.name}</strong>
+                      <span>{items.length}</span>
+                    </button>
+                    {createAgent && projectOpenModes(project).some(option=>option.mode==='session') &&
+                      <button type="button" className="phone-create-agent" aria-label={`在 ${project.name} 新建 agent`}
+                        aria-haspopup="dialog" onClick={()=>createAgent(project.id)}><Plus size={20} aria-hidden/></button>}
+                  </SwipeRow>
+                  {open && <ul aria-label={project.name + '的 agent'}>
+                    {items.length ? items.map(row => renderRow(row)) : <li className="phone-empty">暂无 agent</li>}
+                  </ul>}
                 </li>
               );
             })}
-            {!newProjects.length && !shown.length && (
+            {!shown.length && (
               <li className="phone-empty" role="status">
                 {loading
                   ? '正在加载项目…'
@@ -436,7 +471,7 @@ export function PhoneHome({
                     ? '加载失败，请检查网络'
                     : term
                       ? '没有匹配的项目或 agent'
-                      : '暂无可用的 agent'}
+                      : '暂无项目'}
               </li>
             )}
           </ul>
@@ -586,18 +621,37 @@ function PhoneRow({ row, open, reveal, pending, onDelete, children }: {
   const client = useQueryClient();
   useQuery({...phoneRuntime(client,signal), enabled:needsRuntime && inView});
 
+  const session = row.session;
+  return <li ref={rowRef}>
+    <SwipeRow className="phone-agent-row" rowKey={row.key} open={open} reveal={reveal} pending={pending}
+      deleteLabel={'删除 ' + row.name} title="关闭并永久删除"
+      onDelete={session?.my_access_level === 'delete' ? () => onDelete(session) : undefined}>
+      {children}
+    </SwipeRow>
+  </li>;
+}
+
+function SwipeRow({ className, rowKey, open, reveal, pending, deleteLabel, title, onDelete, children }: {
+  className: string;
+  rowKey: string;
+  open: boolean;
+  reveal: (id: string | null) => void;
+  pending: boolean;
+  deleteLabel: string;
+  title?: string;
+  onDelete?: () => void;
+  children: ReactNode;
+}) {
   const origin = useRef<{ x: number; y: number; dragging: boolean } | null>(null);
   const [offset, setOffset] = useState<number | null>(null);
-  const session = row.session;
-  if (session?.my_access_level !== 'delete') return <li ref={rowRef} className="phone-agent-row">{children}</li>;
-
+  if (!onDelete) return <div className={className}>{children}</div>;
   const rest = open ? deleteWidth : 0;
   function cancel() {
     origin.current = null;
     setOffset(null);
   }
   return (
-    <li ref={rowRef} className="phone-agent-row phone-swipe-row" data-revealed={open} data-moving={offset !== null}
+    <div className={className + ' phone-swipe-row'} data-revealed={open} data-moving={offset !== null}
       style={{ '--reveal': (offset ?? rest) + 'px', '--action-width': deleteWidth + 'px' } as React.CSSProperties}
       onTouchStart={event => {
         if (event.touches.length !== 1 || pending) return cancel();
@@ -622,7 +676,7 @@ function PhoneRow({ row, open, reveal, pending, onDelete, children }: {
         const end = event.changedTouches[0];
         if (start?.dragging && end) {
           if (event.cancelable) event.preventDefault();
-          reveal(rest + start.x - end.clientX >= deleteWidth / 2 ? row.key : null);
+          reveal(rest + start.x - end.clientX >= deleteWidth / 2 ? rowKey : null);
         } else if (start && end && event.cancelable && !pending) {
           // Some browsers suppress the synthetic click right after a swipe. Only accept
           // a separate, stationary tap that starts and ends on the same exposed button.
@@ -639,7 +693,7 @@ function PhoneRow({ row, open, reveal, pending, onDelete, children }: {
       onKeyDown={event => {
         if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
           event.preventDefault();
-          reveal(event.key === 'ArrowLeft' ? row.key : null);
+          reveal(event.key === 'ArrowLeft' ? rowKey : null);
         }
       }}
       onClickCapture={event => {
@@ -650,9 +704,9 @@ function PhoneRow({ row, open, reveal, pending, onDelete, children }: {
       }}
     >
       {children}
-      <button type="button" className="phone-row-delete" aria-label={'删除 ' + row.name}
-        title="关闭并永久删除" aria-hidden={!open} disabled={!open || pending}
-        onClick={() => onDelete(session)}>{pending && open ? '删除中…' : '删除'}</button>
-    </li>
+      <button type="button" className="phone-row-delete" aria-label={deleteLabel}
+        title={title} aria-hidden={!open} disabled={!open || pending}
+        onClick={onDelete}>{pending && open ? '删除中…' : '删除'}</button>
+    </div>
   );
 }

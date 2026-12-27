@@ -1,4 +1,4 @@
-import type {UsageRank} from '../../../server/src/shared/account-metrics';
+import {referenceSummary,type UsageRank} from '../../../server/src/shared/account-metrics';
 import {useEffect, useId, useMemo, useRef, useState, type PointerEvent, type ReactNode} from 'react';
 import {ChevronLeft, ChevronRight, X} from 'lucide-react';
 import {usageProjectKey,type UsageRow} from './codex-usage-groups';
@@ -40,6 +40,8 @@ function entry(map:Map<string,Entry>, id:string, label:string, path?:string) {
 function summarize(rows:UsageRow[], hourly:boolean, apiMode:boolean) {
  const projects=new Map<string,Entry>(), models=new Map<string,Entry>(), series=new Map<number,Totals>();
  const totals=blank(), incomplete=new Set<Metric>();
+ const referenced=new Set<number>(),partialAmounts=new Set<number>();
+ const references=apiMode?undefined:referenceSummary(rows).usd_references;
  const available=metrics.filter(key=>!apiMode||key!=='quota');
  let undated=false;
  for (const row of rows) {
@@ -55,7 +57,10 @@ function summarize(rows:UsageRow[], hourly:boolean, apiMode:boolean) {
   if (!series.has(stamp)) series.set(stamp,blank());
   targets.push(series.get(stamp)!);
   const coverage=apiMode?row.api_cost?.coverage:row.usd_coverage;
-  if (coverage && coverage.covered<coverage.total) incomplete.add('amount');
+  if(!apiMode&&row.usd_references?.length)referenced.add(stamp);
+  if(values.amount==null||coverage&&coverage.covered<coverage.total){
+   incomplete.add('amount');partialAmounts.add(stamp);
+  }
   for (const key of available) {
    const n=values[key];
    if (n==null || !Number.isFinite(n) || n<0) {incomplete.add(key);continue;}
@@ -64,16 +69,16 @@ function summarize(rows:UsageRow[], hourly:boolean, apiMode:boolean) {
  }
  const timeline=Array.from(series, ([at,values])=>({at,values})).sort((a,b)=>a.at-b.at);
  const rates=available.flatMap(key=>{
-  // Use the same set of measured periods for bars, navigation and averages.
+  // A gap occupies time on the axis but never enters the denominator.
   const points=timeline.flatMap(({at,values})=>{
    const value=values[key];
    return value==null?[]:[{at,value}];
   });
   if (!points.length) return [];
   const peak=points.reduce((best,p)=>p.value>best.value?p:best);
-  return [{key,points,mean:totals[key]!/points.length,peak}];
+  return [{key,points,firstAt:timeline[0].at,lastAt:timeline[timeline.length-1].at,mean:totals[key]!/points.length,peak,series,referenced,partialAmounts}];
  });
- return {totals,rates,projects,models,incomplete,undated};
+ return {totals,rates,projects,models,incomplete,undated,references};
 }
 
 function Ranking({title,entries,metric,total,currency}:{currency?:string;title:string;entries:Map<string,Entry>;metric:Metric;total:number|null}) {
@@ -129,7 +134,9 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect}:Range
 }) {
  const {key:metric,peak,mean}=rate;
  const {points}=overview;
- const count=points.length;
+ const hour=3600000;
+ const latest=overview.lastAt;
+ const count=hourly?1+Math.round((latest-overview.firstAt)/hour):points.length;
  const capacity=hourly?72:180;
  const instructions=useId();
  const plot=useRef<HTMLDivElement>(null);
@@ -150,7 +157,7 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect}:Range
  },[selection,onSelect]);
  // When switching metrics, sparse samples may put the same date on a different page.
  const [offset,setOffset]=useState(()=>selection
-  ?Math.floor(points.filter(p=>p.at>selection.to).length/capacity):0);
+  ?Math.floor((hourly?Math.max(0,latest-selection.to)/hour:points.filter(p=>p.at>selection.to).length)/capacity):0);
  const date=useMemo(()=>new Intl.DateTimeFormat('sv-SE',{
   timeZone:hourly?timezone:'UTC',year:'numeric',month:'2-digit',day:'2-digit',
   ...(hourly?{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}:{}),
@@ -158,7 +165,11 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect}:Range
  const page=Math.min(offset,Math.floor((count-1)/capacity));
  const end=count-page*capacity;
  const start=Math.max(0,end-capacity);
- const visible=points.slice(start,end);
+ // Only materialize one page, even when years separate two observations.
+ const visible=hourly?Array.from({length:end-start},(_,i)=>{
+  const at=latest-(count-1-start-i)*hour;
+  return {at,value:overview.series.get(at)?.[metric]??null};
+ }):points.slice(start,end);
  const size=visible.length;
  const first=selection?visible.findIndex(p=>p.at>=selection.from):-1;
  let last=selection?size-1:-1;
@@ -170,7 +181,10 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect}:Range
  const maximum=overview.peak.value;
  const scale=10**Math.floor(Math.log10(maximum||1));
  const top=Math.ceil((maximum||1)/scale*2)/2*scale;
- const label=date.format(at)+' · '+format(metric,value,currency);
+ const reading=value==null?(!overview.series.has(at)?'无记录':metric==='amount'?'未计价':'无读数'):format(metric,value,currency);
+ const reference=metric==='amount'&&overview.referenced.has(at);
+ const partial=metric==='amount'&&value!==null&&overview.partialAmounts.has(at);
+ const label=date.format(at)+' · '+reading+(reference?' · 含参考估价':'')+(partial?' · 仅已计价部分':'');
  const ticks=Math.min(size,5);
  const clamp=(slot:number)=>Math.max(0,Math.min(size-1,slot));
  function slotAt(event:PointerEvent<HTMLDivElement>) {
@@ -180,7 +194,8 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect}:Range
  function select(anchor:number,slot:number) {
   const target=visible[slot].at;
   setCursor(slot);
-  onSelect({from:Math.min(anchor,target),to:Math.max(anchor,target)});
+  const from=Math.min(anchor,target),to=Math.max(anchor,target);
+  if(visible.some(p=>p.at>=from&&p.at<=to&&p.value!=null))onSelect({from,to});
  }
  function startDrag(event:PointerEvent<HTMLDivElement>) {
   if (!event.isPrimary||event.button!==0||drag.current) return;
@@ -254,9 +269,11 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect}:Range
      }
     }}>
     {[0,25,50,75,100].map(n=><i key={n} style={{bottom:n+'%'}}/>)}
-    {visible.map(({at,value},slot)=>
-     <b key={at} data-current={slot===index} data-muted={highlighted&&(slot<first||slot>last)} data-zero={value===0} style={{left:100*(slot+.5)/size+'%',width:76/size+'%',height:100*value/top+'%'}}/>
+    {visible.map(({at,value},slot)=>value==null?
+     <span key={at} className="ci-hour-gap" data-unpriced={overview.series.has(at)} style={{left:100*(slot+.5)/size+'%'}}/>:
+     <b key={at} data-reference={metric==='amount'&&overview.referenced.has(at)} data-current={slot===index} data-muted={highlighted&&(slot<first||slot>last)} data-zero={value===0} style={{left:100*(slot+.5)/size+'%',width:76/size+'%',height:100*value/top+'%'}}/>
     )}
+    {hourly&&<span aria-hidden="true" className="ci-hour-value" style={{left:'clamp(38px, '+100*(index+.5)/size+'%, 100% - 38px)',bottom:100*(value??0)/top+'%'}}>{reading}</span>}
     {highlighted&&<div className="ci-brush" aria-hidden="true"
      style={{left:100*first/size+'%',width:100*(last-first+1)/size+'%'}}>
      <i data-edge="start"/><i data-edge="end"/>
@@ -273,11 +290,11 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect}:Range
  </section>;
 }
 
-export function UsageAnalysis({ranks,rankingControl,rows,summaryRows,selection,onSelect,hourly,timezone,gaps,partial,empty,apiMode,currency}:RangeProps&{
+export function UsageAnalysis({ranks,rankingControl,rows,summaryRows,selection,onSelect,hourly,timezone,gaps,empty,apiMode,currency}:RangeProps&{
  ranks?:UsageRank[];rankingControl?:ReactNode;
  summaryRows:UsageRow[];
  apiMode:boolean;currency?:string;
- rows:UsageRow[];hourly:boolean;timezone:string;gaps?:number;partial?:boolean;empty:ReactNode;
+ rows:UsageRow[];hourly:boolean;timezone:string;gaps?:number;empty:ReactNode;
 }) {
  const overview=useMemo(()=>summarize(rows,hourly,apiMode),[rows,hourly,apiMode]);
  const summary=useMemo(()=>summaryRows===rows?overview:summarize(summaryRows,hourly,apiMode),
@@ -299,8 +316,8 @@ export function UsageAnalysis({ranks,rankingControl,rows,summaryRows,selection,o
   {selection&&<button className="ci-button" onClick={()=>onSelect(null)}>清除选区</button>}</p>;
  const metric=rate.key;
  const fullRate=overview.rates.find(item=>item.key===metric)!;
- const hasPartial=rates.some(({key})=>incomplete.has(key));
- const hasGaps=!apiMode&&!!gaps;
+ const hasPartial=incomplete.has(metric);
+ const hasGaps=metric==='quota'&&hasPartial&&!!gaps;
  return <div className="ci-analysis" data-metric={metric}>
   <div className="ci-metrics">
    {rates.map(({key,mean})=><button key={key} aria-pressed={metric===key} onClick={()=>setMetric(key)}>
@@ -309,15 +326,18 @@ export function UsageAnalysis({ranks,rankingControl,rows,summaryRows,selection,o
     <span>{hourly?'小时均值':'日均'} {format(key,mean,currency)}</span>
    </button>)}
   </div>
-  {(partial||hasPartial||hasGaps||summary.undated)&&<div className="ci-muted" role="status">
-   {partial&&'报表不完整。'}{hasPartial&&'部分指标缺失，* 仅统计已知用量。'}{hasGaps&&'部分额度时段未覆盖。'}{summary.undated&&'已排除时间未知的记录。'}
+  {(hasPartial||summary.undated||metric==='amount'&&summary.references)&&<div className="ci-muted" role="status">
+   {hasPartial&&(metric==='amount'?'* 部分请求未计价，已保留其余金额。':hasGaps?'* 部分额度时段未覆盖。':'* 仅统计有读数的记录。')}
+   {summary.undated&&'已排除时间未知的记录。'}
+   {metric==='amount'&&summary.references?.map(r=><span key={r.reason+r.model}>
+    {r.reason==='spark'?'Spark 参考 ':'缺少模型名，参考当天唯一模型 '}{r.model} · {r.requests} 笔参考估价 {format('amount',r.amount,'USD')} 已计入总额。 </span>)}
   </div>}
   <Trend selection={selection} onSelect={onSelect} overview={fullRate}
-   key={[metric,hourly,fullRate.points[0]?.at,fullRate.points.at(-1)?.at].join('-')} rate={rate} currency={currency} hourly={hourly} timezone={timezone}/>
+   key={[metric,hourly,fullRate.firstAt,fullRate.lastAt].join('-')} rate={rate} currency={currency} hourly={hourly} timezone={timezone}/>
   {rankingControl??<div className="ci-rankings">
    <Ranking currency={currency} title="项目占比" entries={ranking.projects} metric={metric} total={totals[metric]}/>
    <Ranking currency={currency} title="模型占比" entries={ranking.models} metric={metric} total={totals[metric]}/>
   </div>}
-  <p className="ci-muted">按 {timezone} 统计。横轴和统计只包含有读数的{hourly?'小时':'日期'}，含未结束时段。占比以{selection?'选区内':'筛选后'}该指标的已知总量为基数。{apiMode?'金额按 API 报表费率估算，实际扣费以钱包为准。':'金额按 API 费率估算，非实际账单。周额度按采样区间内预估金额分摊，1 点为 1 个百分点。'}</p>
+  <p className="ci-muted">按 {timezone} 统计。{hourly?'空档表示无记录，圆点表示零。均值只计算有读数的小时。':'只统计有读数的日期。'}含未结束时段。占比以{selection?'选区内':'筛选后'}该指标的已知总量为基数。{apiMode?'金额按 API 报表费率估算，实际扣费以钱包为准。':'金额按 API 费率估算，非实际账单。周额度按采样区间内预估金额分摊，1 点为 1 个百分点。'}</p>
  </div>;
 }

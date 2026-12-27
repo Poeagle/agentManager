@@ -64,7 +64,7 @@ export function estimateUsageBreakdown(model:string|null,tier:string|null,tokens
 }
 
 export function usageRateVersion(){
- return [pricingSnapshot('codex')?.from??CREDIT_RATE_DATE,pricingSnapshot('openai')?.from??'flat'].join('/');
+ return ['subscription-reference-v1',pricingSnapshot('codex')?.from??CREDIT_RATE_DATE,pricingSnapshot('openai')?.from??'flat'].join('/');
 }
 export function usdReferenceRateDate(){
  const snapshot=pricingSnapshot('openai');

@@ -22,7 +22,8 @@ import {USAGE_EVENT_LIMIT,USAGE_SCAN,scanCheckpoints} from './usage-scanner.js';
 import {resolveTargetUsage} from './usage-target.js';
 import {tokenFields} from '../../conversation-usage.js';
 import {usageRateVersion,creditRateDate,usdReferenceRateDate,estimateUsageCredits,estimateUsageBreakdown,flatUsdEstimate,flatUsdBreakdown} from './usage-credits.js';
-import {apiTariffAt,estimatePublicApiCost,pricingSnapshot,publicApiModel,type PricingBand,type PublicApiCatalog} from '../model-pricing.js';
+import {mergeReferences,referenceSummary,type ReferencedCost,type UsdReference} from '../../../shared/account-metrics.js';
+import {tokenPriceBreakdown,apiTariffAt,estimatePublicApiCost,pricingSnapshot,publicApiModel,type PricingBand,type PublicApiCatalog} from '../model-pricing.js';
 import {createHash,randomUUID} from 'node:crypto';
 import {officialApiCatalog as officialEndpoint,officialModelId} from '../provider-pricing.js';
 import {deepseekCatalogModel,deepseekDay,deepseekOrigin,deepseekReferenceId,estimateDeepseekBreakdown,isOfficialDeepSeek} from '../deepseek-pricing.js';
@@ -489,7 +490,16 @@ function quotaByModel(allocation:Map<string,number>,day:string,cwd:string,model:
 function addBreakdown(a:TokenCostBreakdown|undefined,b:TokenCostBreakdown):TokenCostBreakdown{
  return a?{input:a.input+b.input,cache:a.cache+b.cache,output:a.output+b.output,reasoning:a.reasoning===null||b.reasoning===null?null:a.reasoning+b.reasoning}:{...b};
 }
-type OfficialApiEstimate={amount:number;coverage:{covered:number;total:number};breakdown:TokenCostBreakdown};
+type OfficialApiEstimate=ReferencedCost&{amount:number;coverage:{covered:number;total:number};breakdown:TokenCostBreakdown};
+// A missing price on one receipt must not discard other priced requests in the bucket.
+function applyUsdEstimate(model:ModelUsage,estimate:OfficialApiEstimate|undefined){
+ const total=model.usd_coverage.total;
+ const priced=estimate&&estimate.coverage.total<=total&&estimate.coverage.covered>0?estimate:undefined;
+ model.estimated_usd=priced?.amount??null;
+ model.usd_breakdown=priced?.breakdown;
+ model.usd_coverage.covered=priced?.coverage.covered??0;
+ if(priced)mergeReferences(model,priced);
+}
 function addOfficialApiEstimate(target:OfficialApiEstimate,cost:NonNullable<ReturnType<typeof estimatePublicApiCost>>,requests:number){
  target.amount+=cost.amount;target.coverage.covered+=requests;
  target.breakdown={input:target.breakdown.input+cost.breakdown.input,cache:target.breakdown.cache+cost.breakdown.cache,
@@ -525,6 +535,30 @@ function officialApiBands(catalog:OfficialApiCatalog,model:string,tier:string|nu
  if(catalog==='openai')return apiTariffAt(catalog,model,at,tier)?.bands;
  return publicApiModel(catalog,model)?.api_pricing.bands;
 }
+const sparkModel='gpt-5.3-codex-spark';
+// Spark has no public tariff. Only subscription report estimates may use the
+// GPT-5.3-Codex reference price (USD per million tokens), never wallet charges.
+// https://developers.openai.com/api/docs/models/gpt-5.3-codex
+function referencePrice(model:string|null,tier:string|null,tokens:Record<string,number|null>,unique:string|undefined,at:string){
+ if(tokens.input_tokens===0&&tokens.cached_input_tokens===0&&tokens.output_tokens===0&&tokens.total_tokens===0){
+  return {amount:0,breakdown:{input:0,cache:0,output:0,reasoning:0}};
+ }
+ if(tier&&!['default','standard','fast','priority'].includes(tier))return null;
+ const missing=!model;
+ const selected=model||unique;
+ if(!selected?.startsWith('gpt-'))return null;
+ const spark=selected===sparkModel&&!apiTariffAt('openai',selected,Date.parse(at));
+ const reference=spark?'gpt-5.3-codex':selected;
+ if(!missing&&!spark)return null;
+ let cost=estimatePublicApiCost('openai',reference,at,tokens,undefined,tier);
+ if(!cost&&spark&&(!tier||tier==='default'||tier==='standard')&&!apiTariffAt('openai',reference,Date.parse(at))){
+  const breakdown=tokenPriceBreakdown(tokens,{input:1.75,cached:0.175,output:14});
+  if(breakdown)cost={amount:breakdown.input+breakdown.cache+breakdown.output,breakdown};
+ }
+ if(!cost)return null;
+ const reason:UsdReference['reason']=missing?'missing_model':'spark';
+ return {...cost,usd_references:[{model:reference,reason,amount:cost.amount,requests:1}]};
+}
 function officialApiEstimates(id:string,timezone:string,rows:Array<Record<string,any>>,directoryFor:(path:string)=>{cwd:string}){
  const hourly=new Map<string,OfficialApiEstimate>();
  const estimates=new Map<string,OfficialApiEstimate>(),tieredModels=new Map<string,Set<string|null>>();
@@ -533,7 +567,7 @@ function officialApiEstimates(id:string,timezone:string,rows:Array<Record<string
  const gateway=pricing&&!officialEndpoint(pricing.fields.baseUrl)&&!isOfficialDeepSeek(pricing.fields.baseUrl);
  const referenceModel=(model:string,at:string)=>gateway?deepseekReferenceId(officialModelId(model),Date.parse(at)):model;
  const key=(day:string,cwd:string,model:string|null)=>JSON.stringify([day,cwd,model]);
- const blank=()=>({amount:0,coverage:{covered:0,total:0},breakdown:{input:0,cache:0,output:0,reasoning:0 as number|null}});
+ const blank=():OfficialApiEstimate=>({amount:0,coverage:{covered:0,total:0},breakdown:{input:0,cache:0,output:0,reasoning:0 as number|null}});
  for(const row of rows){
   const estimateKey=key(row.day,row.cwd,row.model),estimate=estimates.get(estimateKey)??blank();
   estimate.coverage.total+=row.requests;
@@ -579,6 +613,42 @@ function officialApiEstimates(id:string,timezone:string,rows:Array<Record<string
    else if(estimate)estimate.breakdown.reasoning=null;
   }
  }
+ // Reprice only affected account-days. The request counters, not a CSV
+ // subtotal, determine the long-context band. Never change the recorded model.
+ const referenceDays=new Set<string>();
+ if(getCodexEnvironment(id).kind!=='provider'&&!pricing&&
+    (id!=='native'||cachedEngineBalance(id).auth_mode!=='api')&&rows.some(r=>!r.model||r.model===sparkModel)){
+  const known=new Map<string,Set<string>>();
+  for(const row of rows){
+   if(row.model){
+    const models=known.get(row.day)??new Set<string>();
+    models.add(row.model);known.set(row.day,models);
+   }
+   if(!row.model||row.model===sparkModel&&!apiTariffAt('openai',sparkModel,now))referenceDays.add(row.day);
+  }
+  if(referenceDays.size){
+   const sql=getDb().prepare(`SELECT day,hour,cwd,model,tier,tokens FROM codex_usage_dedup_events
+    WHERE account=? AND day IN (SELECT value FROM json_each(?)) AND (model IS NULL OR model='' OR model=?)`);
+   const spark=apiTariffAt('openai',sparkModel,now)?'':sparkModel;
+   for(const event of sql.iterate(id,JSON.stringify([...referenceDays]),spark) as Iterable<{day:string;hour:string|null;cwd:string;model:string|null;tier:string|null;tokens:string}>){
+    const tokens=JSON.parse(event.tokens);
+    if((tokens._timezone??'UTC')!==timezone||(tokens.requests??1)!==1)continue;
+    const cwd=directoryFor(event.cwd).cwd;
+    const daily=estimates.get(key(event.day,cwd,event.model));
+    if(!daily)continue;
+    const bucket=JSON.stringify([event.day,event.hour,cwd,event.model]);
+    const period=hourly.get(bucket)??blank();
+    period.coverage.total++;hourly.set(bucket,period);
+    const models=known.get(event.day);
+    const cost=referencePrice(event.model,event.tier,tokens,models?.size===1?models.values().next().value:undefined,rateAt);
+    if(!cost)continue;
+    for(const target of [daily,period]){
+     addOfficialApiEstimate(target,cost,1);
+     if('usd_references' in cost)mergeReferences(target,cost);
+    }
+   }
+  }
+ }
  const catalogs=new Set(rows.flatMap(row=>{const catalog=officialApiCatalog(row.model);return catalog?[catalog]:[];}));
  const checked=[...catalogs].reduce<number|undefined>((latest,catalog)=>{
    const time=pricingSnapshot(catalog)?.checked;
@@ -586,7 +656,7 @@ function officialApiEstimates(id:string,timezone:string,rows:Array<Record<string
   },undefined);
  return {estimates,hourly:{buckets:hourly,models:new Set(tieredModels.keys())},rateDate:checked?new Date(checked).toISOString().slice(0,10):undefined};
 }
-type ModelUsage={model:string|null;tokens:Record<string,number|null>;estimated_credits:number|null;credit_coverage:{covered:number;total:number};estimated_usd:number|null;usd_coverage:{covered:number;total:number};usd_breakdown?:TokenCostBreakdown;cost_breakdown?:TokenCostBreakdown;api_cost?:ApiCost};
+type ModelUsage=ReferencedCost&{model:string|null;tokens:Record<string,number|null>;estimated_credits:number|null;credit_coverage:{covered:number;total:number};estimated_usd:number|null;usd_coverage:{covered:number;total:number};usd_breakdown?:TokenCostBreakdown;cost_breakdown?:TokenCostBreakdown;api_cost?:ApiCost};
 function accountApiEstimate(id:string,model:string|null,at:string|null,tokens:Record<string,number|null>|null){
  const authMode=id==='native'?cachedEngineBalance(id).auth_mode:null;
  if(!id.startsWith('provider:')&&authMode!=='api')return null;
@@ -664,10 +734,7 @@ export function cachedAccountUsage(id:string,input?:UsageInput,range:UsageDateRa
   const [day,cwd]=JSON.parse(groupKey) as [string,string];
   for(const model of entries.values()){
    const estimate=officialApi.estimates.get(JSON.stringify([day,cwd,model.model]));
-   const complete=estimate&&estimate.coverage.covered===model.usd_coverage.total;
-   model.estimated_usd=complete?estimate.amount:null;
-   model.usd_breakdown=complete?estimate.breakdown:undefined;
-   model.usd_coverage={covered:complete?estimate.coverage.covered:0,total:model.usd_coverage.total};
+   applyUsdEstimate(model,estimate);
   }
  }
  const boundary=db.prepare('SELECT started_at FROM codex_usage_scan_boundary WHERE account=?').pluck().get(id) as string|undefined;
@@ -681,7 +748,7 @@ export function cachedAccountUsage(id:string,input?:UsageInput,range:UsageDateRa
   const estimate=estimates.get(JSON.stringify([row.day,row.cwd]));
   const modelRows=[...(models.get(JSON.stringify([row.day,row.cwd]))?.values()||[])];
   const knownUsd=modelRows.filter(model=>model.estimated_usd!==null),usdCoverage={covered:modelRows.reduce((sum,model)=>sum+model.usd_coverage.covered,0),total:modelRows.reduce((sum,model)=>sum+model.usd_coverage.total,0)};
-  return {date:row.day,...directoryFor(row.cwd),tokens:Object.fromEntries(tokenFields.map(k=>[k,row[k]])),estimated_credits:estimate?.covered?estimate.value:null,credit_coverage:estimate?{covered:estimate.covered,total:estimate.requests}:null,estimated_usd:knownUsd.length?knownUsd.reduce((sum,model)=>sum+model.estimated_usd!,0):null,usd_coverage:usdCoverage,models:modelRows.map(model=>({...model,actual_quota:quotaByModel(allocation,row.day,row.cwd,model.model)})).sort((a,b)=>(b.tokens.total_tokens??0)-(a.tokens.total_tokens??0))};
+  return {...referenceSummary(knownUsd),date:row.day,...directoryFor(row.cwd),tokens:Object.fromEntries(tokenFields.map(k=>[k,row[k]])),estimated_credits:estimate?.covered?estimate.value:null,credit_coverage:estimate?{covered:estimate.covered,total:estimate.requests}:null,estimated_usd:knownUsd.length?knownUsd.reduce((sum,model)=>sum+model.estimated_usd!,0):null,usd_coverage:usdCoverage,models:modelRows.map(model=>({...model,actual_quota:quotaByModel(allocation,row.day,row.cwd,model.model)})).sort((a,b)=>(b.tokens.total_tokens??0)-(a.tokens.total_tokens??0))};
  })};
  hourlyEstimates.set(report,officialApi.hourly);
  quotaAllocations.set(report,allocation);
@@ -841,14 +908,10 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sin
  if(grouped.size>rowLimit)partial=true;
  if(singleAccountUsage&&granularity==='hour'){
   const hourly=hourlyEstimates.get(singleAccountUsage);
-  if(hourly?.models.size)for(const row of grouped.values())for(const model of row.models.values()){
-    if(!model.model||!hourly.models.has(model.model))continue;
+  if(hourly?.buckets.size||hourly?.models.size)for(const row of grouped.values())for(const model of row.models.values()){
     const estimate=hourly.buckets.get(JSON.stringify([row.date,row.hour,row.cwd,model.model]));
-    const total=model.usd_coverage.total;
-    const complete=estimate&&estimate.coverage.total===total&&estimate.coverage.covered===total;
-    model.estimated_usd=complete?estimate.amount:null;
-    model.usd_breakdown=complete?estimate.breakdown:undefined;
-    model.usd_coverage.covered=complete?total:0;
+    if(!estimate&&(!model.model||!hourly.models.has(model.model)))continue;
+    applyUsdEstimate(model,estimate);
   }
   const daily=singleAccountUsage.rows;
   const knownDaily=daily.reduce((sum,row)=>sum+(row.tokens.total_tokens??0),0);
@@ -859,7 +922,7 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sin
  const quota_hours=singleAccountUsage&&'quota_hours' in singleAccountUsage?singleAccountUsage.quota_hours:[];
  const allocation=singleAccountUsage?quotaAllocations.get(singleAccountUsage)??new Map<string,number>():new Map<string,number>();
   const api_pricing=currency&&today.coverage.covered?{currency,timezone:billingTimezone,today:{...today,date:todayDate,partial:partial||unknownTodayTime||today.coverage.covered<today.coverage.total}}:undefined;
-  return {quota_basis:'interval',storage,initialized:checked.length>0,checked_at:checked.sort()[0]??null,quota_range,quota_hours,timezone,unassigned:single?unassignedUsage(ids[0],basis):retained.requests?retained:null,credit_rate_date:creditRateDate(),usd_rate_date:usdReferenceRateDate(),partial,...api_pricing?{api_pricing}:{},error:partial?(granularity==='hour'?'小时统计尚未完整：部分历史记录不可读取或时间未知；按日统计不受影响。':'部分环境尚未完成采集或存在无法去重的记录'):null,rows:[...grouped.values()].sort((a,b)=>b.date.localeCompare(a.date)||(b.hour||'').localeCompare(a.hour||'')||a.cwd.localeCompare(b.cwd)).slice(0,rowLimit).map(({models,...row})=>{const entries=[...models.values()].map(model=>({...model,actual_quota:quotaByModel(allocation,row.date,row.cwd,model.model,row.hour)})),known=entries.filter(m=>m.estimated_credits!==null),money=entries.filter(m=>m.estimated_usd!==null);return {...row,...directoryFor(row.cwd),models:entries,estimated_credits:known.length?known.reduce((s,m)=>s+m.estimated_credits!,0):null,credit_coverage:{covered:entries.reduce((s,m)=>s+m.credit_coverage.covered,0),total:entries.reduce((s,m)=>s+m.credit_coverage.total,0)},estimated_usd:money.length?money.reduce((s,m)=>s+m.estimated_usd!,0):null,usd_coverage:{covered:entries.reduce((s,m)=>s+m.usd_coverage.covered,0),total:entries.reduce((s,m)=>s+m.usd_coverage.total,0)}};})};
+  return {quota_basis:'interval',storage,initialized:checked.length>0,checked_at:checked.sort()[0]??null,quota_range,quota_hours,timezone,unassigned:single?unassignedUsage(ids[0],basis):retained.requests?retained:null,credit_rate_date:creditRateDate(),usd_rate_date:usdReferenceRateDate(),partial,...api_pricing?{api_pricing}:{},error:partial?(singleAccountUsage?.error||(granularity==='hour'?'小时统计尚未完整：部分历史记录不可读取或时间未知；按日统计不受影响。':'部分环境尚未完成采集或存在无法去重的记录')):null,rows:[...grouped.values()].sort((a,b)=>b.date.localeCompare(a.date)||(b.hour||'').localeCompare(a.hour||'')||a.cwd.localeCompare(b.cwd)).slice(0,rowLimit).map(({models,...row})=>{const entries=[...models.values()].map(model=>({...model,actual_quota:quotaByModel(allocation,row.date,row.cwd,model.model,row.hour)})),known=entries.filter(m=>m.estimated_credits!==null),money=entries.filter(m=>m.estimated_usd!==null);return {...row,...referenceSummary(money),...directoryFor(row.cwd),models:entries,estimated_credits:known.length?known.reduce((s,m)=>s+m.estimated_credits!,0):null,credit_coverage:{covered:entries.reduce((s,m)=>s+m.credit_coverage.covered,0),total:entries.reduce((s,m)=>s+m.credit_coverage.total,0)},estimated_usd:money.length?money.reduce((s,m)=>s+m.estimated_usd!,0):null,usd_coverage:{covered:entries.reduce((s,m)=>s+m.usd_coverage.covered,0),total:entries.reduce((s,m)=>s+m.usd_coverage.total,0)}};})};
  }finally{events.close();legacy.close();aliases.close();unassignedEvents.close();}
 }
 // Only reuse rows from the exact source, pricing rules, project map and

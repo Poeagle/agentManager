@@ -32,6 +32,12 @@
 
 Codex 的公开美元估值按每次请求的模型、速度和输入长度选择价目表档位，再按会话、用户、项目、日期或小时汇总。Fast 费率已含速度倍率，原始 Token 数保持不变。订阅积分按独立的积分表估算。模型明细在展开日期或小时后单独读取。周期行没有 `models` 属于正常情况。历史状态 `retained` 表示原账与历史原始文件不能完整核对，保留原账，采集详情显示差异。
 
+查询每小时消耗金额时，读取 `estimated_usd` 和 `usd_coverage`。部分缺价时金额保留已计价请求的小计，全部缺价时为 null。没有记录的小时不能当成零。订阅账号的 `usd_references` 仅在使用参考估价时返回，含 reason（spark 或 missing_model）、参考 model、requests 和 amount，已计入小计，不要重复相加。无独立费率的 Spark 参照 GPT-5.3-Codex，缺模型名时仅参考同账号当天唯一已知模型。保留原始模型和额度记录。
+
+```json
+{"action":"call","resource":"codex_account","operation":"insights","path_params":{"id":"native"},"query":{"view":"periods","granularity":"hour","limit":24},"select":["usage.rows","usage.partial","usage.version","usage.next_offset"]}
+```
+
 只查账号按小时或按天的 Token 和实际消耗额度，用 `codex_account.insights` 或 `codex_account.group_insights` 的 `view=periods`。按天用 `granularity=day`。按小时示例如下。
 
 ```json

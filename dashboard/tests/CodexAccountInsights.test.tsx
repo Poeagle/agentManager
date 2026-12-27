@@ -452,6 +452,27 @@ it('charts the full filtered report, keeps daily quota allocation before search 
  expect(screen.getByRole('table',{name:'用量统计'})).not.toHaveTextContent('2026-11-01');
 });
 
+it('keeps missing hours in place, explains reference dollars and separates quota gaps from pricing',async()=>{
+ const rows=[{date:'2026-11-10',hour:'2026-11-10T02:00:00Z',cwd:'/a',tokens:{total_tokens:2},estimated_usd:4,
+  usd_references:[{model:'gpt-5.3-codex',reason:'spark',requests:1,amount:4}]},
+  {date:'2026-11-10',hour:'2026-11-10T04:00:00Z',cwd:'/b',tokens:{total_tokens:0},estimated_usd:0}];
+ vi.mocked(fetchJSON).mockImplementation(async path=>path.split('?')[0].endsWith('/insights')
+  ? {usage:{rows,timezone:'UTC',partial:true,quota_range:{gaps:12}}} : {account:{},resets:null});
+ render(<QueryClientProvider client={new QueryClient()}><CodexAccountInsights id="hour-gap" name="Test"/></QueryClientProvider>);
+ fireEvent.click(screen.getByRole('button',{name:'用量分析'}));
+ fireEvent.click(screen.getByRole('button',{name:'按小时'}));
+ const slider=await screen.findByRole('slider');
+ expect(slider).toHaveAttribute('aria-valuemax','3');
+ expect(slider).toHaveAttribute('aria-valuetext','2026-11-10 12:00 · $0.00');
+ expect(screen.getByRole('button',{name:/预估金额/})).toHaveTextContent('小时均值 $2.00');
+ fireEvent.keyDown(slider,{key:'ArrowLeft'});
+ expect(slider).toHaveAttribute('aria-valuetext','2026-11-10 11:00 · 无记录');
+ fireEvent.keyDown(slider,{key:'ArrowLeft'});
+ expect(slider).toHaveAttribute('aria-valuetext',expect.stringContaining('$4.00 · 含参考估价'));
+ expect(screen.getByText(/Spark 参考 gpt-5.3-codex/)).toBeVisible();
+ expect(screen.queryByText(/部分额度时段未覆盖/)).toBeNull();
+});
+
 it('distinguishes zero, partial and missing consumption without including unplaced hours in the mean',async()=>{
  const rows=[
   {date:'2026-11-10',hour:'2026-11-10T02:00:00Z',cwd:'/zero',tokens:{total_tokens:0},estimated_usd:0},
@@ -467,7 +488,8 @@ it('distinguishes zero, partial and missing consumption without including unplac
  const slider=await screen.findByRole('slider');
  expect(screen.getByRole('button',{name:/预估金额/})).toHaveTextContent('预估金额 *$0.00小时均值 $0.00');
  expect(screen.getByText(/已排除时间未知的记录/)).toBeVisible();
- expect(slider).toHaveAttribute('aria-valuemax','1');
+ expect(slider).toHaveAttribute('aria-valuemax','2');
+ expect(slider).toHaveAttribute('aria-valuetext','2026-11-10 11:00 · 未计价');
  fireEvent.keyDown(slider,{key:'Home'});
  expect(slider).toHaveAttribute('aria-valuetext','2026-11-10 10:00 · $0.00');
  fireEvent.change(screen.getByLabelText('搜索项目或目录'),{target:{value:'/zero'}});
@@ -485,18 +507,20 @@ it('uses API wallet pricing, measured hours and known model shares only',async()
  vi.mocked(fetchJSON).mockResolvedValue({usage:{rows,timezone:'UTC',api_pricing:{currency:'CNY',today:{amount:4}}}});
  render(<QueryClientProvider client={new QueryClient()}><CodexAccountInsights id="api" groupId="wallet" name="API"/></QueryClientProvider>);
  fireEvent.click(screen.getByRole('button',{name:'用量分析'}));
- expect(await screen.findByRole('slider')).toHaveAttribute('aria-valuetext','2026-11-10 · ¥4.00');
+ expect(await screen.findByRole('slider')).toHaveAttribute('aria-valuetext','2026-11-10 · ¥4.00 · 仅已计价部分');
  expect(screen.queryByRole('button',{name:/分摊额度|重置卡/})).toBeNull();
  fireEvent.click(screen.getByRole('button',{name:'按小时'}));
  const slider=await screen.findByRole('slider');
- expect(slider).toHaveAttribute('aria-valuemax','2');
+ expect(slider).toHaveAttribute('aria-valuemax','17');
  expect(screen.getByRole('button',{name:/预估金额/})).toHaveTextContent('小时均值 ¥2.00');
  expect(screen.getByRole('region',{name:'模型占比'})).toHaveTextContent('75.0%');
  expect(screen.getByRole('region',{name:'项目占比'})).not.toHaveTextContent('Missing');
  fireEvent.keyDown(slider,{key:'ArrowLeft'});
+ expect(slider).toHaveAttribute('aria-valuetext','2026-11-11 00:00 · 无记录');
+ fireEvent.keyDown(slider,{key:'Home'});
  expect(slider).toHaveAttribute('aria-valuetext','2026-11-10 09:00 · ¥3.00');
  fireEvent.click(screen.getByRole('button',{name:/Token 总量/}));
- expect(screen.getByRole('slider')).toHaveAttribute('aria-valuemax','3');
+ expect(screen.getByRole('slider')).toHaveAttribute('aria-valuemax','17');
  expect(screen.getByRole('region',{name:'项目占比'})).toHaveTextContent('Missing');
 });
 

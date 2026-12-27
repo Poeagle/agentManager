@@ -285,11 +285,12 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
     </div>
     {live&&data?.sources&&data.summary?<ProviderDiagnostics data={data as Usage&ProviderPage} time={collectionTime}/>:<div className="ci-report-status">
       <span className={`ci-dot${data?.partial?' pending':''}`}/>
-      <span>{usage.isError?'读取失败':usage.isPending?'读取中…':reportError?'报表生成失败':data?.report_pending?'等待后台生成报表':data?.initialized===false?'等待首次采集':data?.partial?data.progress?.history_state==='retained'?'数据不完整，历史核对有差异，已保留旧账':'数据不完整':'已更新'}</span>
+      <span>{usage.isError?'读取失败':usage.isPending?'读取中…':reportError?'报表生成失败':data?.report_pending?'等待后台生成报表':data?.initialized===false?'等待首次采集':data?.partial?data.error?.startsWith('已保留旧账')?'已保留历史用量，部分原始回执无法核对':data.progress?.history_state==='retained'?'数据不完整，历史核对有差异，已保留旧账':'数据不完整':'已更新'}</span>
       {(reportRange.from||reportRange.to)&&<span className="ci-report-range" title={dimension==='week'?'日期选择扩展为完整自然周（周一至周日）':dimension==='month'?'日期选择扩展为完整自然月':'严格按所选起止日期统计，包含起止当天'}>{analysis?'筛选范围':'统计范围'}：{usageRangeLabel(reportRange)}</span>}
       <ReportDetails title="采集详情">
       {live ? <span>报表读取：{data?.checked_at?collectionTime(data.checked_at):'尚未完成'}</span> : <span title="这份用量报表最近一次成功采集的完成时间；合并多个环境时采用最早检查点">用量报表采集：{data?.checked_at?collectionTime(data.checked_at):'尚未完成'}</span>}
       <span>{zoneLabel}</span>
+      {data?.error&&!data.progress?.history_error&&<span>{data.error}</span>}
       {data?.progress?.history_state && <span>
         {data.progress.collection_error
           ?data.progress.errors && data.progress.errors===data.progress.carried_errors && data.progress.collection_error==='部分记录不可读取或缺少统计字段'
@@ -314,7 +315,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
     {analysis?<>
       {Object.keys(table.filters).length>0&&<p className="ci-muted">已应用明细表列筛选</p>}
       <UsageAnalysis ranks={ranks} rankingControl={rankingControl} selection={selection} onSelect={selectRange} summaryRows={summaryRows}
-       apiMode={apiMode} currency={apiMode?currency:'USD'} rows={rows} hourly={hourly} timezone={hourly?displayTimeZone:timezone} gaps={data?.quota_range?.gaps} partial={data?.partial} empty={empty}/>
+       apiMode={apiMode} currency={apiMode?currency:'USD'} rows={rows} hourly={hourly} timezone={hourly?displayTimeZone:timezone} gaps={data?.quota_range?.gaps} empty={empty}/>
     </>:<>
     <TableFrame label="用量统计" fitWidth={compact} className={compact?"ci-table-scroll ci-usage-table-scroll ci-phone-summary":"ci-table-scroll ci-usage-table-scroll"} tableClassName={`ci-table ci-usage-table${apiMode?' ci-usage-table-api':''}`} columns={usageColumns} header={compact?displayTable.columns.map(column=><th key={column.key}>{column.key==='total'?'Token 总量':column.title}</th>):<TableHeaders model={displayTable}/>} pagination={false}
       footer={<div className="ci-pagination"><span>{data?.view==='periods'?`${data.rows.length} 个${hourly?'小时':'日期'}`:live?`${numeric(data?.summary?.tokens.total_tokens)} Token`:`${new Set(rows.map(row=>JSON.stringify([row.date,usageProjectKey(row)]))).size} 条日期｜项目记录`}</span>

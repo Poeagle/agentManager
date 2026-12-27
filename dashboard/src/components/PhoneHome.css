@@ -45,17 +45,6 @@
   place-items: center;
   color: var(--accent-ink);
 }
-.phone-first-agent {
-  min-height: 56px;
-  font-size: 17px;
-}
-.phone-first-agent :is(span, svg) {
-  color: var(--accent-ink);
-  font-size: 14px;
-}
-.phone-first-agent:disabled {
-  opacity: .55;
-}
 .phone-project-form {
   --folder-row-height: 44px;
 }
@@ -132,7 +121,7 @@
   overscroll-behavior: contain;
   flex: 1;
 }
-.phone-home li:not(.phone-empty) > button {
+.phone-home :is(.phone-project, .phone-agent-row) > button {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -667,7 +656,7 @@
 .workspace-root[data-handset='true'] .session-chat-quote-text strong::after {
   content: '：';
 }
-.phone-home .phone-directory > li > button.phone-group {
+.phone-home .phone-project > button.phone-group {
   min-height: 56px;
   padding: 10px 20px 10px 16px;
   gap: 10px;
@@ -701,7 +690,7 @@
 .phone-home .phone-directory ul {
   overflow: visible;
 }
-.phone-home .phone-directory ul li > button {
+.phone-home .phone-directory .phone-agent-row > button {
   padding: 9px 18px 9px 16px;
   min-height: 48px;
 }
@@ -911,10 +900,11 @@
 }
 
 /* The avatar jumps to an unread item. The rest of the row opens the latest reply. */
-.phone-agent-row {
+.phone-agent-row,
+.phone-project {
   position: relative;
 }
-.phone-home .phone-directory ul li > button.phone-jump-unread {
+.phone-home .phone-directory .phone-agent-row > button.phone-jump-unread {
   position: absolute;
   left: 10px;
   top: 50%;
@@ -929,15 +919,22 @@
   overflow: hidden;
   touch-action: pan-y pinch-zoom;
 }
-.phone-swipe-row > button {
+.phone-project.phone-swipe-row {
+  padding-right: var(--reveal);
+}
+.phone-agent-row.phone-swipe-row > button,
+.phone-project > .phone-row-delete {
   translate: calc(-1 * var(--reveal)) 0;
 }
 @media (prefers-reduced-motion: no-preference) {
+  .phone-project[data-moving='false'] {
+    transition: padding-right 160ms ease-out;
+  }
   .phone-swipe-row[data-moving='false'] > button {
     transition: translate 160ms ease-out;
   }
 }
-.phone-home .phone-directory ul li > button.phone-row-delete {
+.phone-home .phone-directory .phone-swipe-row > button.phone-row-delete {
   position: absolute;
   inset: 0 calc(-1 * var(--action-width)) 0 auto;
   width: var(--action-width);
@@ -948,7 +945,7 @@
   font-size: 15px;
   font-weight: 600;
 }
-.phone-home .phone-directory ul li > button.phone-row-delete:active {
+.phone-home .phone-directory .phone-swipe-row > button.phone-row-delete:active {
   background: #a11c26;
 }
 .phone-delete-error {
@@ -1074,10 +1071,7 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
 }
-.phone-project > ul {
-  grid-column: 1 / -1;
-}
-.phone-home .phone-directory > .phone-project > button.phone-create-agent {
+.phone-home .phone-directory .phone-project > button.phone-create-agent {
   width: 44px;
   height: 44px;
   margin-right: 6px;
@@ -1086,7 +1080,7 @@
   color: var(--accent-ink);
   border-radius: 10px;
 }
-.phone-home .phone-directory > .phone-project:has(.phone-create-agent) > .phone-group {
+.phone-home .phone-directory .phone-project:has(.phone-create-agent) > .phone-group {
   padding-right: 4px;
 }
 
