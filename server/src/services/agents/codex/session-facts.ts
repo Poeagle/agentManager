@@ -1,3 +1,4 @@
+import {receiptLookup} from './usage-partitions.js';
 import {perSource,writeStatisticsRows} from '../../../db/statistics-database.js';
 import { getDb } from '../../../db/index.js';
 import { tokenColumns } from '../../../db/statistics-storage.js';
@@ -374,7 +375,7 @@ async function repairCodexPrices(signal: AbortSignal) {
     .map(band=>band.min_input_tokens??0).filter(value=>value>0);
   const minLong=tiers.length?Math.min(...tiers):Number.MAX_SAFE_INTEGER;
   const read = db.prepare(priceRepairBatch);
-  const ledger = db.prepare(`SELECT 1 FROM codex_usage_records WHERE account=@environment
+  const ledger = db.prepare(`SELECT 1 FROM ${receiptLookup(db,'@environment','unhex(@key)','@at')} WHERE account=@environment
     AND event_id=unhex(@key) AND day IS NOT NULL AND json_extract(metadata,'$._session')=@nativeId
     AND provider=@provider AND model=@model AND coalesce(tier,'default')=@tier
     AND julianday(at)=julianday(@at) AND ${tokenColumns.map(k=>`${k} IS @${k}`).join(' AND ')}`);

@@ -978,6 +978,16 @@ it('groups directory users without a platform account, but keeps verified sender
  const after=rankingPage(updated,{account:'native',dimension:'user',day:next},false).rows;
  expect(after.find(row=>row.name==='daily-other')?.requests).toBe(3);
  expect(after.find(row=>row.name==='alice')?.requests).toBe(1);
+ const {startUsageArchive}=await import('../src/services/agents/codex/usage-archive.js');
+ vi.useFakeTimers({toFake:['Date']});
+ try{
+  vi.setSystemTime(new Date('2026-12-24T12:00:00Z'));
+  startUsageArchive();
+  expect(db.prepare('SELECT count(*) FROM codex_usage_live').pluck().get()).toBe(0);
+  const fromCsv=buildRankingIndex('native',[next]);
+  expect(rankingPage(fromCsv,{account:'native',dimension:'user',day:next},false).rows).toEqual(after);
+ }finally{vi.useRealTimers();}
+
 });
 
 it('never treats conflicting platform bindings as an external directory user',async()=>{

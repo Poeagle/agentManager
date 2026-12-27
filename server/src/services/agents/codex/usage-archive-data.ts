@@ -1,3 +1,4 @@
+import {retainPartition} from './usage-partitions.js';
 import {accountIndex} from '../../../db/account-index.js';
 import {existsSync,mkdirSync,readFileSync,readdirSync,unlinkSync} from 'node:fs';
 import {createHash} from 'node:crypto';
@@ -47,10 +48,14 @@ export function archiveParts(db:Database.Database,account:string,timezone:string
   dates.add(date);
   readings.set(date,group);
  }
- const select=db.prepare(`SELECT ${fields} FROM codex_usage_records WHERE account=? AND day=?
-    UNION ALL SELECT ${fields} FROM codex_usage_records WHERE account=? AND day IS NULL AND seen_day=?`).raw();
+ const active=!!accountIndex(db.name)&&!!db.prepare("SELECT 1 FROM pragma_database_list WHERE name='account_ram'").get();
+ const partition=active?db.prepare('SELECT file FROM usage_partitions WHERE account=? AND day=?').pluck():null;
+ const table=active?'codex_usage_live':'codex_usage_records';
+ const select=db.prepare(`SELECT ${fields} FROM ${table} WHERE account=? AND day=?
+    UNION ALL SELECT ${fields} FROM ${table} WHERE account=? AND day IS NULL AND seen_day=?`).raw();
  return {dates,dirty,readings,state:encodeCsv(['relation','fields'],state),receipts(date){
-  const rows:unknown[][]=[];
+  const file=partition?.get(account,date) as string|undefined;
+  const rows:unknown[][]=file?readPart(usageCsvDirectory(account),file).filter(row=>row[0]!=='summary'):[];
   for(const row of select.iterate(account,date,account,date) as Iterable<unknown[]>){
    const time=Date.parse(String(row[9]));
    const minute=Number.isFinite(time)?new Date(Math.floor(time/60000)*60000).toISOString():null;
@@ -74,11 +79,12 @@ export function restoreAccount(db:Database.Database,account:string){
   if(!insert||!Array.isArray(values))throw Error('Invalid account checkpoint');
   insert.run(account,...values.map(unpack));
  }
- const record=db.prepare('INSERT INTO codex_usage_records(account,'+fields+') VALUES('+receiptColumns.map(()=>'?').join(',')+')');
+ const record=db.prepare('INSERT INTO codex_usage_live(account,'+fields+') VALUES('+receiptColumns.map(()=>'?').join(',')+')');
  const sample=db.prepare('INSERT INTO codex_quota_samples VALUES(?,?,?,?,?,?)');
  const interval=db.prepare('INSERT INTO codex_usage_intervals VALUES(?,?,?,?,?)');
- for(const pair of Object.values(manifest.dates)){
-  for(const row of readPart(root,pair.usage)){
+ for(const [day,pair] of Object.entries(manifest.dates)){
+  if(day<manifest.day)retainPartition(db,account,day,pair);
+  else for(const row of readPart(root,pair.usage)){
    if(row[0]!=='summary')record.run(account,...row.slice(1).map(unpack));
   }
   for(const [kind,at,value,reset,email,identity] of readPart(root,pair.quota)){

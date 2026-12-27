@@ -11,7 +11,9 @@ export const aggregateKey=(row:{day:string;cwd:string;model:string|null;tier:str
 export function projectedUsageAggregates(account:string,from:string|null=null,before:string|null=null,db:Database.Database=getDb()):UsageAggregate[]{
  const columns=tokenFields.map(k=>`CASE WHEN COUNT(${k})=COUNT(*) THEN SUM(${k}) ELSE NULL END AS ${k}`).join(',');
  const masks=tokenFields.map(k=>`${k} IS NULL`).join(',');
- const rows=db.prepare(`SELECT day,cwd,model,tier,COUNT(*) requests,${columns} FROM codex_usage_records WHERE day IS NOT NULL AND account=? AND COALESCE(json_extract(metadata,'$._timezone'),'UTC')=COALESCE((SELECT timezone FROM codex_usage_ledger WHERE account=?),'UTC')${from?' AND day>=?':''}${before?' AND day<?':''} GROUP BY day,cwd,model,tier,${masks}`)
+ // Filter on the partition's date before opening any historical file.
+ const table=db.prepare("SELECT 1 FROM pragma_table_list WHERE name='usage_dated'").get()?'usage_dated':'codex_usage_records';
+ const rows=db.prepare(`SELECT day,cwd,model,tier,COUNT(*) requests,${columns} FROM ${table} WHERE day IS NOT NULL AND account=? AND COALESCE(json_extract(metadata,'$._timezone'),'UTC')=COALESCE((SELECT timezone FROM codex_usage_ledger WHERE account=?),'UTC')${from?' AND day>=?':''}${before?' AND day<?':''} GROUP BY day,cwd,model,tier,${masks}`)
   .all(account,account,...(from?[from]:[]),...(before?[before]:[])) as Array<{day:string;cwd:string;model:string|null;tier:string|null;requests:number}&Record<(typeof tokenFields)[number],number|null>>;
  return rows.map(row=>{const tokens={...Object.fromEntries(tokenFields.map(k=>[k,row[k]])),requests:row.requests};return {event_key:aggregateKey(row,tokens),day:row.day,cwd:row.cwd,model:row.model,tier:row.tier,tokens:JSON.stringify(tokens)};});
 }

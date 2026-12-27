@@ -38,7 +38,8 @@ const digest = (k:string) => {
 };
 export const projectionTokens = `CASE WHEN expanded THEN json_set(${readMetadata},${tokenColumns.map(k=>`'$.${k}',${k}`)}) ELSE metadata END`;
 
-export function createUsageViews(db: Database.Database, staging = false) {
+export function createUsageViews(db: Database.Database, staging = false, partitioned=false) {
+  const target=partitioned?'codex_usage_live':'codex_usage_records';
   const ids = (staging?'stage_':'')+'codex_usage_event_ids';
   const events = (staging?'stage_':'')+'codex_usage_dedup_events';
   const fields = ['day','cwd','model','tier','provider','hour','at',...tokenColumns,'metadata','legacy_key','request_key','expanded'];
@@ -52,25 +53,25 @@ export function createUsageViews(db: Database.Database, staging = false) {
       CASE typeof(event_id) WHEN 'blob' THEN lower(hex(event_id)) ELSE event_id END AS event_key,
       day,cwd,model,tier,provider,
       ${projectionTokens} AS tokens,
-      hour,at FROM codex_usage_records WHERE day IS NOT NULL;
+      hour,at FROM ${partitioned?'usage_dated':'codex_usage_records'} WHERE day IS NOT NULL;
     CREATE TRIGGER IF NOT EXISTS ${ids}_insert INSTEAD OF INSERT ON ${ids} BEGIN
       SELECT RAISE(ABORT,'Duplicate usage identity') WHERE EXISTS(
-        SELECT 1 FROM codex_usage_records WHERE account=NEW.account AND event_id=NEW.event_id AND seen_day IS NOT NULL);
-      INSERT INTO codex_usage_records(account,event_id,seen_day,timezone) VALUES(NEW.account,NEW.event_id,NEW.day,COALESCE(NEW.timezone,'UTC'))
+        SELECT 1 FROM ${target} WHERE account=NEW.account AND event_id=NEW.event_id AND seen_day IS NOT NULL);
+      INSERT INTO ${target}(account,event_id,seen_day,timezone) VALUES(NEW.account,NEW.event_id,NEW.day,COALESCE(NEW.timezone,'UTC'))
         ON CONFLICT(account,event_id) DO UPDATE SET seen_day=excluded.seen_day,timezone=excluded.timezone;
     END;
     CREATE TRIGGER IF NOT EXISTS ${ids}_delete INSTEAD OF DELETE ON ${ids} BEGIN
-      DELETE FROM codex_usage_records WHERE account=OLD.account AND event_id=OLD.event_id AND day IS NULL;
-      UPDATE codex_usage_records SET seen_day=NULL,timezone=NULL WHERE account=OLD.account AND event_id=OLD.event_id;
+      DELETE FROM ${target} WHERE account=OLD.account AND event_id=OLD.event_id AND day IS NULL;
+      UPDATE ${target} SET seen_day=NULL,timezone=NULL WHERE account=OLD.account AND event_id=OLD.event_id;
     END;
     CREATE TRIGGER IF NOT EXISTS ${events}_delete INSTEAD OF DELETE ON ${events} BEGIN
-      DELETE FROM codex_usage_records WHERE account=OLD.account AND event_id=${binaryKey('OLD.event_key')} AND seen_day IS NULL;
-      UPDATE codex_usage_records SET ${fields.map(k=>k+'=NULL')} WHERE account=OLD.account AND event_id=${binaryKey('OLD.event_key')};
+      DELETE FROM ${target} WHERE account=OLD.account AND event_id=${binaryKey('OLD.event_key')} AND seen_day IS NULL;
+      UPDATE ${target} SET ${fields.map(k=>k+'=NULL')} WHERE account=OLD.account AND event_id=${binaryKey('OLD.event_key')};
     END;
   `);
   for (const action of ['INSERT','UPDATE']) db.exec(`
     CREATE TRIGGER IF NOT EXISTS ${events}_${action} INSTEAD OF ${action} ON ${events} BEGIN
-      INSERT INTO codex_usage_records(account,event_id,${fields}) VALUES(NEW.account,${key},
+      INSERT INTO ${target}(account,event_id,${fields}) VALUES(NEW.account,${key},
         NEW.day,NEW.cwd,NEW.model,NEW.tier,NEW.provider,NEW.hour,NEW.at,
         ${paths.map(path=>`json_extract(NEW.tokens,${path})`)},
         CASE WHEN ${full} THEN json_remove(NEW.tokens,${paths},
