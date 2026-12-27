@@ -4,6 +4,9 @@ import {join,dirname} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {config} from '../../../config.js';
 
+// Increment when persisted interpretation of native usage records changes.
+export const USAGE_RULE_VERSION=8;
+
 /** All fields are JSON encoded before CSV quoting: embedded newlines remain
  * physical single lines, so incomplete writes can never become valid rows. */
 export function encodeCsv(columns:string[],rows:unknown[][]){

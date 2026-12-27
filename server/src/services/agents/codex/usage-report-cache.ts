@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, readdirSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { USAGE_RULE_VERSION } from './account-usage.js';
-import { writeUsageCacheFile } from './usage-csv.js';
+import { USAGE_RULE_VERSION, writeUsageCacheFile, dailyManifest } from './usage-csv.js';
 import type { ReportResult, ReportTarget } from './usage-reports.js';
 
 export const usageReportCacheLimit = 128 * 1024 * 1024;
@@ -10,6 +9,18 @@ type Report = Omit<ReportResult, 'bytes'>;
 const format = `octoally-usage-report-12:${USAGE_RULE_VERSION}\n`;
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 const filename = (key: string) => `${digest(key)}.report`;
+
+export type ReportRules={zone:string;inputs:unknown[]};
+export function restoreContext(account:string,rules:ReportRules,previous=false){
+  try{
+    const manifest=dailyManifest(account,previous);
+    if(!manifest||manifest.timezone!==rules.zone)return;
+    return {
+      digest:digest(JSON.stringify([manifest.digest,...rules.inputs])),
+      checkpoint:manifest.checkpoint,source:manifest.source,day:manifest.day,
+    };
+  }catch{return undefined;}
+}
 
 /** This cache is rebuilt from usage records and is read and written only by
  * the report worker. The key binds it to the same environment and usage source. */

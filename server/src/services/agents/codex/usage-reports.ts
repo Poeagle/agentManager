@@ -1,3 +1,4 @@
+import {getDb} from '../../../db/index.js';
 import {accountIndexState} from '../../../db/account-index.js';
 import {rankingPage,type RankingIndex,type CycleQuery} from './account-cycle.js';
 import {createServiceReader} from '../../service-reader.js';
@@ -113,6 +114,17 @@ function discard(key: string) {
   revision++;
 }
 
+// Capture display settings in the caller. The restore worker only needs
+// the manifest and report files, never the receipt index or agent adapters.
+export function reportRules(){
+  const db=getDb(),zone=usageTimezone();
+  return {zone,inputs:[usageDay(Date.now(),zone),usageRateVersion(),
+    process.env.AGENTMANAGER_TAB_STORAGE_DIR,
+    db.prepare('SELECT id,name,path FROM projects ORDER BY id').all(),
+    db.prepare('SELECT id,username FROM users ORDER BY id').all(),
+  ]};
+}
+
 async function buildReports(runGeneration: number, restoreOnly=false) {
   const started=performance.now();
   const targets = reportTargets();
@@ -123,8 +135,9 @@ async function buildReports(runGeneration: number, restoreOnly=false) {
   // Run once at startup even with no accounts to prune removed sources.
   if (!targets.length&&!restoreOnly) return;
 
-  const restoreKeys = targets.filter(target => !snapshots.has(target.key)).map(target => target.key);
-  const child = createCodexWorker('usage-report-worker', { targets, restoreKeys, restoreOnly }, 384);
+  const child = restoreOnly
+    ?createCodexWorker('usage-report-restore-worker',{targets,rules:reportRules()},384)
+    :createCodexWorker('usage-report-worker',{targets},384);
   worker = child;
   // One collection can publish several accounts and shared groups. Refresh
   // active dashboards once per pass, not once for every account.

@@ -212,7 +212,6 @@ async function start() {
       app.log.warn({ err, agent: id }, 'Background session identity recovery failed');
     }
   }));
-  void restoreUsageReports().catch(() => app.log.warn('Unable to restore account usage reports'));
   const refreshReports = () => refreshUsageReports().catch((error: NodeJS.ErrnoException) =>
     app.log.warn({code: error.code, errorType: error.name}, 'Codex usage reports unavailable; background retry scheduled'));
   // Start quota sampling and inventory immediately. Only scans, recalculation
@@ -229,6 +228,7 @@ async function start() {
     const changed = await repairSessionPrices(signal);
     if (!signal.aborted) app.log.info({changed, elapsedMs:Math.round(performance.now()-started)}, 'Price repair worker finished');
   });
+  void restoreUsageReports().catch(() => app.log.warn('Unable to restore account usage reports'));
   void backfillTabConversationMemory(() => !shuttingDown).then(result => {
     if (result) app.log.info(result,'Agent conversation archive backfill');
   }, err => app.log.warn({err},'Agent conversation archive backfill failed'));
