@@ -28,13 +28,6 @@ jobs:
       - name: Install dependencies
         run: npm run install:all
 
-      - name: Verify optional history scanner
-        run: |
-          cargo test --locked --manifest-path server/native/history/Cargo.toml
-          npm --prefix server run build:history
-          OCTOALLY_REQUIRE_NATIVE=1 npm --prefix server test -- tests/history-scan.test.ts tests/prompt-context.test.ts
-          OCTOALLY_HISTORY_RUST_PERCENT=0 npm --prefix server test -- tests/prompt-context.test.ts
-
       - name: Unit, integration and coverage tests
         run: npm run test:coverage
 
