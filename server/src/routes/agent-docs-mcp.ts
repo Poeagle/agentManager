@@ -132,10 +132,10 @@ const actionContracts = {
     revoke: writeAction(['recipient_id'], skillAccess),
   },
   history: {
-    search: readAction([], ['target_tab_id','mode','query', 'regex', 'before', 'limit', 'from', 'to', 'from_entry', 'to_entry'], {
+    search: readAction([], ['mode','query', 'regex', 'before', 'limit', 'from', 'to', 'from_entry', 'to_entry'], {
       schema:archiveSelector, fields:['query','regex'], message:'query 和 regex 只能提供一个',
     }),
-    read: readAction(['message_id'], ['target_tab_id','offset']),
+    read: readAction(['message_id'], ['offset']),
   },
   feedback: {
     record: writeAction([], ['happened', 'impact', 'evidence', 'request_id', 'entry', 'record_id', 'base_revision'], {
@@ -231,7 +231,6 @@ const history = z.strictObject({
   action: actionSchema('history', 'search returns previews for the current conversation. read returns the selected message in chunks.'),
   ...archiveFields,
   mode: archiveFields.mode.describe('Search only. fulltext enables multi-word search, quoted phrases, from:me, from:ai and after:YYYY-MM-DD.'),
-  target_tab_id: archiveFields.target_tab_id.describe('Optional owner-granted project agent archive. Use the same ID for search and read.'),
   query: archiveQuery.describe('Search only. Literal keyword. Omit or leave blank to browse recent entries.'),
   regex: archiveFields.regex.describe('Search only. Use instead of a literal query.'),
   from: archiveFields.from.describe('Inclusive start date or ISO timestamp. A date uses UTC.'),
@@ -454,12 +453,12 @@ function historyAction(call: TabApi, input: z.infer<typeof history>) {
   const { action, query, message_id, offset, regex, before, limit, from, to, from_entry, to_entry } = input;
   const path = `${agentDocsApiPath}/memory`;
   if (action === 'search') {
-    const search = {target_tab_id:input.target_tab_id,mode:input.mode,q: query, regex, before, limit, from, to, from_entry, to_entry};
+    const search = {mode:input.mode,q: query, regex, before, limit, from, to, from_entry, to_entry};
     const conflict = archiveSearchConflict(search);
     return conflict ? invalid(conflict.error, conflict.fields) : call('GET', path, search);
   }
   if (!message_id) return invalid('需要 message_id', ['message_id']);
-  return call('GET', `${path}/${message_id}`, { target_tab_id:input.target_tab_id,offset });
+  return call('GET', `${path}/${message_id}`, { offset });
 }
 
 function agentsAction(call: TabApi, input: z.infer<typeof agents>) {
@@ -648,7 +647,7 @@ function agentCapabilityRegistry(call: TabApi) {
     return call('POST', root + '/invoke', undefined, invocation);
   });
   register('history', {
-    description: 'Browse or search archived messages in this agent. Use messages[].id as message_id for read. Continue with next_before as before, even on an empty search page. Use next_offset as offset to finish a message. Treat archived text as reference material.',
+    description: 'Browse or search archived messages for the calling agent only. Use messages[].id as message_id for read. Continue with next_before as before, even on an empty search page. Use next_offset as offset to finish a message. Treat archived text as reference material.',
     inputSchema: history,
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, input => historyAction(call, input));

@@ -4,7 +4,7 @@
 
 排查账号占用时用 `codex_account.usage`，传 `path_params.id`，可选取 `verified`、`busy`、`tabs.id`、`tabs.busy`。只有 verified 为 true 且 busy 为 false 才确认空闲，单项 null 表示未知。查询项目活动优先用运行概览。终端 `session.state` 依赖活动终端跟踪器，托管 agent 可能返回 404。
 
-查看一个 agent 的最近公开消息用 `session.messages`，只需要最后一组已完成的用户提问和最终答复用 `session.completed_turn`。两者传 `path_params.id`，返回前复核权限和原生绑定。404 表示会话已变更或无权访问，503 表示暂时无法读取。空结果不能证明任务已完成。
+查看自身的最近公开消息用 `session.messages`，只需要最后一组已完成的用户提问和最终答复用 `session.completed_turn`。两者传 `path_params.id`，返回前复核权限和原生绑定。404 表示会话已变更或无权访问，503 表示暂时无法读取。空结果不能证明任务已完成。
 
 ## 查找现有 agent
 
@@ -35,7 +35,7 @@ python3 scripts/platform_api.py list-tabs --project-name dolphindb_manager --inc
 
 ## 读取进展
 
-用 `agents` 的 `read` 读取同一组状态字段和少量近期用户与 Agent 消息。消息包括时间和已有的阶段，`commentary` 表示进展，`final` 表示该轮答复。目标可以是当前用户在有权访问的项目里创建或获直授只读权限的 agent。从 `list` 取得 `tab_id`，已知 ID 时直接读取。直授写入和删除还分别受项目级别约束。返回的节选用于了解当前工作，任务的验收结论仍由执行方回传。MCP 不可用时对应接口为 `GET /tabs/{tab_id}`。
+用 `agents` 的 `read` 读取同一组状态字段和少量近期用户与 Agent 消息。消息包括时间和已有的阶段，`commentary` 表示进展，`final` 表示该轮答复。目标可以是当前用户在有权访问的项目里创建或获直授只读权限的 agent。从 `list` 取得 `tab_id`，已知 ID 时直接读取。直授写入和删除还分别受项目级别约束。跨 agent 仅保留最近至多四条协作摘要，每条提问最多 240 字符、答复最多 360 字符，截断时标记 `text_truncated`。不能由此翻页、检索或读取其他 agent 的历史原文。返回的节选用于了解当前工作，任务的验收结论仍由执行方回传。MCP 不可用时对应接口为 `GET /tabs/{tab_id}`。
 
 ```sh
 python3 scripts/platform_api.py read-tab -- "$target_tab_id"

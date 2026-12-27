@@ -29,7 +29,7 @@ Projects 与 Channels 的 agent 所有者可以在同一对话中上翻此前的
 
 ### agent 回查
 
-新开只收到回查指引。简要压缩仍按[发送保护](conversation-send-guard.md)带入最近最多 5 轮节选。`read-tab-memory` 先查摘要，选中消息后再分页读其正文。可按时间区间、消息编号区间、关键词或正则组合检索。关键词和正则分别使用，每页扫描有消息数和字节数限制，正则有执行时限。默认只查当前 agent，由服务端推导身份。`history.search` 的 `mode:"fulltext"` 启用多词查询，省略时保留字面子串查询。命令和参数见[归档回查](../server/src/data/agent-skills/agent-docs/references/memory.md)。
+新开只收到回查指引。简要压缩仍按[发送保护](conversation-send-guard.md)带入最近最多 5 轮节选。`read-tab-memory` 先查摘要，选中消息后再分页读其正文。可按时间区间、消息编号区间、关键词或正则组合检索。关键词和正则分别使用，每页扫描有消息数和字节数限制，正则有执行时限。只能查当前 agent，由服务端从调用凭据推导身份。`history.search` 的 `mode:"fulltext"` 启用多词查询，省略时保留字面子串查询。命令和参数见[归档回查](../server/src/data/agent-skills/agent-docs/references/memory.md)。
 
 ## 简要接续如何选择历史
 
@@ -114,7 +114,7 @@ Agent 在日常任务中读到一条或几条成熟记忆时，可主动判断�
 
 网页与模型共用进程内 SQLite FTS5 候选索引。新归档提交后分片预热，旧数据按需补入。只查询本次有权读取的消息并核对原文。SQLite 页上限 64 MiB，另有 16 MiB 原生公开消息分页缓存。超长消息、未索引或被淘汰的记录按原文核对。重启后按需重建，磁盘归档和位置索引继续加密。永久删除时清理对应缓存。
 
-用户可在本人未共享的项目 agent 的「搜索对话 → 回查授权」选择本人可读的目标项目 agent。网页专用 `POST /api/sessions/:id/conversation/history-access` 接收 `target_tab_id` 与 `action`（`check`、`grant`、`revoke`），返回毫秒时间戳 `expires`，0 表示未授权。该授权只允许来源 agent 回查目标公开归档，可跨项目，不转授。每次搜索和正文读取都要指定同一目标并再次验权。30 分钟后、撤销、原生绑定改变或服务重启时失效。
+跨 agent 和跨项目检索仅供用户本人在网页使用。全局搜索按登录用户已有的项目和会话权限检索，旧归档仍限所有者。agent 的 `history.search` 和 `history.read` 只接受自身归档的筛选条件和消息标识。不能委托其他 agent 回查，同一账号、同一项目、父子 agent 也不例外。已移除临时授权入口，旧请求中的 `target_tab_id` 会被拒绝。通用 API 的原生对话、上下文、历史消息和消息流按来源 agent 校验。原有 `agents.list(include_latest=true)` 和 `agents.read` 仍按协作权限返回有限的近期节选，无历史游标。
 
 归档按同一索引对象复用分段和游标位置，每页仍逐字节核对密文，限制缓存大小，避免仅凭时间戳复用已变化的内容。全局搜索按类别选择来源，查项目和 agent 时仅用元数据，查交付物优先读取目录。完整命中集可原地筛选。当前 agent 的交付物索引每批最多处理 300 页或约 2400 万字符，下一批沿游标继续。对话链接每批核对 500 个路径。
 

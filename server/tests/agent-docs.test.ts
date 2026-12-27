@@ -1556,11 +1556,15 @@ it('advertises the actual collaboration limits and rejects the same oversized in
     const archive = (await client.callTool({name:'platform_api',arguments:{action:'describe_tool',tool:'history',tool_action:'search'}})).structuredContent;
     expect(archive?.inputSchema).toMatchObject({properties:{
       limit: { maximum: caps.limits.tab_memory.page_size },
-      target_tab_id: expect.any(Object), mode:expect.any(Object),
+      mode:expect.any(Object),
     }});
+    expect(archive?.inputSchema).not.toHaveProperty('properties.target_tab_id');
     const lookup=(target_tab_id?:string)=>client.callTool({name:'platform_api',arguments:{action:'invoke_tool',tool:'history',arguments:{action:'search',mode:'fulltext',query:'闲聊 活跃',target_tab_id}}});
     expect((await lookup()).structuredContent).toMatchObject({messages:[]});
-    expect((await lookup('dev-two')).structuredContent).toMatchObject({status_code:403});
+    expect((await lookup('dev-two')).structuredContent).toMatchObject({status_code:400});
+    const foreignRead=await client.callTool({name:'platform_api',arguments:{action:'invoke_tool',tool:'history',
+      arguments:{action:'read',message_id:'1-'+'a'.repeat(32),target_tab_id:'dev-two'}}});
+    expect(foreignRead.structuredContent).toMatchObject({status_code:400});
     const timeout = { request_id: 'invalid-timeout', timeout_seconds: caps.limits.batch_timeout_max + 1 };
     const message = { request_id: 'invalid-text', target_tab_ids: ['dev-two'], text: '字'.repeat(Math.floor(caps.limits.message_bytes / 3) + 1) };
     for (const [path, action, payload] of [['/batches', 'open_batch', timeout], ['/messages', 'send', message]] as const) {
@@ -2801,6 +2805,8 @@ it('returns bounded recent progress for the authorized tabs of a named project i
     latest_final_message:{phase:'final',text_truncated:true,timestamp:'2026-12-02T13:01:00Z'},
   });
   expect(summary.tabs[0].latest_final_message.text.length).toBeLessThanOrEqual(360);
+  expect(summary.tabs[1]).toMatchObject({latest_user_message:{text:'修复报告生成'},latest_agent_message:{text:'正在检查后续问题'}});
+  expect(summary.tabs[1].latest_final_message.text.length).toBeLessThanOrEqual(360);
   expect(summary.tabs[2]).toMatchObject({agent_messages_available:false,latest_agent_message:null});
   expect(read.mock.calls.map(([session]) => session.id).sort()).toEqual(['dev-one','dev-two','test']);
   read.mockClear();
@@ -2849,7 +2855,7 @@ it.each(['claude', 'codex'])('reads %s tab progress across entitled projects and
   const readConversation = vi.spyOn(history, 'readConversation').mockResolvedValue({
     available: true, generation: 'fixture', has_more: false, reset: false, statistics: [], metadata: null, cache_drops: [],
     messages: [
-      { id: 'question', role: 'user', text: '检查项目 UI 的进展', timestamp: null },
+      { id: 'question', role: 'user', text: '以下是上一会话的记录节选\n<agentmanager_brief_context>旧归档正文</agentmanager_brief_context>\n当前需求：检查项目 UI 的进展', timestamp: null },
       { id: 'private-context', role: 'user', text: '<agents_platform_skills>\ninternal\n</agents_platform_skills>', timestamp: null },
       { id: 'progress', role: 'assistant', phase:'commentary', text: '正在验证列表和详情', timestamp: '2026-12-02T13:06:00.000Z' },
     ],
@@ -2868,6 +2874,15 @@ it.each(['claude', 'codex'])('reads %s tab progress across entitled projects and
         { role: 'assistant', text: '正在验证列表和详情', phase:'commentary', timestamp:'2026-12-02T13:06:00.000Z' },
       ],
     } });
+    readConversation.mockResolvedValueOnce({
+      available:true,generation:'fixture',has_more:false,reset:false,statistics:[],metadata:null,cache_drops:[],
+      messages:[{id:'long',role:'assistant',phase:'final',text:'前'.repeat(400)+'历史正文'+'后'.repeat(400),timestamp:null}],
+    });
+    const recent=await call('read',{tab_id:'read-target'});
+    const excerpt=(recent.structuredContent?.messages as {text:string;text_truncated:boolean}[])[0];
+    expect(excerpt.text_truncated).toBe(true);
+    expect(excerpt.text.length).toBeLessThanOrEqual(360);
+    expect(excerpt.text).not.toContain('历史正文');
     expect(await call('read', { tab_id: 'different-project' })).toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
     nativeRead.mockImplementationOnce(async () => {
       grant('q', false);
@@ -2875,7 +2890,7 @@ it.each(['claude', 'codex'])('reads %s tab progress across entitled projects and
     });
     expect(await call('read', { tab_id: 'read-target' })).toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
     expect((await call('list', {project_id:'q'})).structuredContent?.tabs).toEqual([]);
-    expect(readConversation).toHaveBeenCalledTimes(2);
+    expect(readConversation).toHaveBeenCalledTimes(3);
   } finally { await clients.close(); }
 });
 

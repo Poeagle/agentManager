@@ -194,6 +194,23 @@ export function verifyAgentDocsToken(session: AgentSession, token: string) {
   return timingSafeEqual(Buffer.from(signature(session)), Buffer.from(token));
 }
 
+// The platform user may read many conversations. An agent credential may
+// retrieve the contents of only its own, including via streaming transports.
+const ownHistoryReads = new Set([
+  'GET /api/sessions/:id/conversation', 'GET /api/sessions/:id/conversation/brief',
+  'GET /api/sessions/:id/agent-messages', 'GET /api/sessions/:id/completed-turn',
+  'GET /api/sessions/:id/display',
+  'GET /api/sessions/:id/output', 'GET /api/sessions/:id/rendered-output',
+  'WS /api/sessions/:id/conversation/stream', 'WS /api/sessions/:id/agent', 'WS /api/terminal/:sessionId',
+]);
+
+export function agentHistoryAllowed(sourceId: string, endpoint: string, params: { id?: string; sessionId?: string }) {
+  if (ownHistoryReads.has(endpoint)) return (params.id ?? params.sessionId) === sourceId;
+  if (endpoint === 'GET /api/platform-ai/conversations/:id' || endpoint === 'GET /api/platform-ai/conversations/:id/events')
+    return !!params.id && channelConversationForSession(sourceId)?.id === params.id;
+  return true;
+}
+
 export function authenticatedPlatformTab<T extends AgentSession>(header: string | undefined, lookup: (id: string) => T | null | undefined): T | undefined {
   const match = /^Bearer ad1\.([\w-]{1,100})\.([\w-]{43})$/.exec(header || '');
   if (!match) return;

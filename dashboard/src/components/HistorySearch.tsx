@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, type Session, type Project } from '../lib/api';
+import { api } from '../lib/api';
 import type { ReadingScope } from '../lib/reading-pages';
 import type { ReadingItem } from './ReadingDialog';
 import {
@@ -163,122 +163,6 @@ export function HistoryWindow({ target, close }: { target: NonNullable<ReadingIt
                   <div>{row.id === target.around ? <WindowText text={row.text} query={target.query} /> : row.text}</div>
                 </article>
               )))}
-      </div>
-    </Dialog>
-  );
-}
-
-export function HistoryAccess({ scope, close }: { scope: ReadingScope; close: () => void }) {
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [project, setProject] = useState(scope.project ?? '');
-  const [agents, setAgents] = useState<Session[]>([]);
-  const [target, setTarget] = useState('');
-  const [until, setUntil] = useState(0);
-  const [error, setError] = useState('');
-  const [pending, setPending] = useState(true);
-  useEffect(() => {
-    api.projects
-      .list()
-      .then((r) => setProjects(r.projects))
-      .catch((e) => setError(e.message));
-  }, []);
-  useEffect(() => {
-    const controller = new AbortController();
-    setPending(true);
-    api.sessions
-      .list(undefined, project, controller.signal, 'summary')
-      .then((result) => {
-        if (!controller.signal.aborted)
-          setAgents(
-            result.sessions.filter(
-              (s) =>
-                s.id !== scope.id &&
-                s.project_id === project &&
-                s.mode === 'session' &&
-                s.created_by_user_id === scope.user,
-            ),
-          );
-      })
-      .catch((e) => {
-        if (!controller.signal.aborted) setError(e.message);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setPending(false);
-      });
-    return () => controller.abort();
-  }, [scope.id, scope.user, project]);
-  async function update(action: 'grant' | 'check' | 'revoke', id = target) {
-    setPending(true);
-    setError('');
-    try {
-      setUntil((await api.agent.historyAccess(scope.id, id, action)).expires);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : '授权失败');
-    } finally {
-      setPending(false);
-    }
-  }
-  useEffect(() => {
-    if (!until) return;
-    const timer = setTimeout(() => setUntil(0), Math.max(0, until - Date.now()));
-    return () => clearTimeout(timer);
-  }, [until]);
-  return (
-    <Dialog title="授权当前 agent 回查" width={480} onClose={close}>
-      <div className="history-permission">
-        <p>允许当前 agent 在 30 分钟内搜索并读取所选 agent 的全部公开归档。切换原生会话或服务重启后失效。</p>
-        <select
-          aria-label="目标项目"
-          value={project}
-          disabled={pending}
-          onChange={(e) => {
-            setTarget('');
-            setUntil(0);
-            setAgents([]);
-            setError('');
-            setProject(e.target.value);
-          }}
-        >
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="目标 agent"
-          value={target}
-          disabled={pending}
-          onChange={(e) => {
-            const id = e.target.value;
-            setTarget(id);
-            setUntil(0);
-            setError('');
-            if (id) void update('check', id);
-          }}
-        >
-          <option value="">{agents.length ? '请选择 agent' : '暂无可选 agent'}</option>
-          {agents.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.tab_name || s.native_title || s.task?.slice(0, 50) || s.id} · {s.id}
-            </option>
-          ))}
-        </select>
-        {project !== scope.project && <strong>此次授权跨项目</strong>}
-        <span role="status">
-          {error ||
-            (pending
-              ? '处理中…'
-              : until
-                ? '已授权至 ' +
-                  formatDisplayTimestamp(new Date(until).toISOString()) +
-                  '，回查时指定 target_tab_id 为 ' +
-                  target
-                : '未授权')}
-        </span>
-        <button type="button" disabled={!target || pending} onClick={() => void update(until ? 'revoke' : 'grant')}>
-          {until ? '撤销授权' : '授权读取 30 分钟'}
-        </button>
       </div>
     </Dialog>
   );

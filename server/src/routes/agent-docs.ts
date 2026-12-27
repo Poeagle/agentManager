@@ -1,7 +1,7 @@
-import { historyAccess } from '../services/history-access.js';
 import { privateKnowledgeAllowedForTab } from '../services/platform-ai/channel-tabs.js';
 import { enqueueChannelUpdate, channelNoticesForInput, continueChannelNotice } from '../services/platform-ai/channel-session.js';
 import { readConversation, type ConversationMessage } from '../services/conversation-reader.js';
+import { searchInput } from '../shared/history-search.js';
 import { progressExcerpt } from '../services/platform-ai/tab-progress.js';
 import { canReadChannelConversation, channelConversationForSession } from '../services/platform-ai/channel-tabs.js';
 import { enqueueNotice, formatTaskNotification} from '../services/platform-ai/store.js';
@@ -13,7 +13,7 @@ import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { findUserById, sessionToolAccessLookup, userCanUseSessionTool, userCanUseToolForProject, userProjectIds, type SessionAccessLevel } from '../auth.js';
 import { getDb } from '../db/index.js';
-import { agentDocsAllowed, agentDocsLiveStates, channelReportPending, channelRequestId, agentDocsTabAccessible, preparingProjectTab, childAgentInstructions, authenticatedPlatformTab, withAgentDocsCreation, withAgentDocsHandoff } from '../services/agent-docs.js';
+import { agentHistoryAllowed, agentDocsAllowed, agentDocsLiveStates, channelReportPending, channelRequestId, agentDocsTabAccessible, preparingProjectTab, childAgentInstructions, authenticatedPlatformTab, withAgentDocsCreation, withAgentDocsHandoff } from '../services/agent-docs.js';
 import { agentDocsApiPath, agentDocsMcpPath, agentDocsInvokePath, agentDocsDispatcherPaths } from '../services/agent-docs-mcp.js';
 import type { NotificationInput, NotificationSession } from '../services/notifications.js';
 import { agentDocsBatchScheduler, agentDocsBatchSnapshot, getAgentDocsBatch,
@@ -68,7 +68,7 @@ const memoryQuery = z.strictObject({
   to_entry: z.string().regex(positiveDecimal).transform(Number).pipe(archiveEntryNumber).optional(),
   limit: z.string().regex(positiveDecimal).transform(Number).pipe(archivePageSize).default(12),
 });
-const memoryOffset = z.strictObject({ target_tab_id:tabId.optional(),offset: z.string().regex(/^\d{1,9}$/).transform(Number).pipe(archiveOffset).default(0) });
+const memoryOffset = z.strictObject({ offset: z.string().regex(/^\d{1,9}$/).transform(Number).pipe(archiveOffset).default(0) });
 const projectDirectoryQuery = z.strictObject(workspacePageFields);
 const scheduledDirectoryQuery = projectDirectoryQuery.extend({ project_id: tabId.optional() });
 
@@ -170,6 +170,12 @@ function sameTabBinding(a: Session, b: Session): boolean {
     agentForSession(a).descriptor.id === agentForSession(b).descriptor.id;
 }
 
+function collaborationExcerpt(item: ConversationMessage) {
+  const text = item.role === 'user' ? searchInput(item.text) : item.text;
+  const limit = item.role === 'user' ? 240 : 360;
+  return { text: progressExcerpt(text, limit), text_truncated: text.length > limit };
+}
+
 async function tabProgress(target: Session) {
   const unavailable = {agent_messages_available:false,latest_user_message:null,latest_agent_message:null,latest_final_message:null};
   const nativeId = nativeConversationId(target);
@@ -183,11 +189,11 @@ async function tabProgress(target: Session) {
   const latestUser = recent[userIndex];
   const latestAgent = (userIndex < 0 ? recent : recent.slice(0,userIndex)).find(item => item.role === 'assistant');
   const latestFinal = recent.find(item => item.role === 'assistant' && item.phase === 'final' && !item.streaming);
-  const excerpt = (item: ConversationMessage | undefined, limit: number) => item ? {
-    text:progressExcerpt(item.text, limit),text_truncated:item.text.length > limit,phase:item.phase,timestamp:item.timestamp,
+  const excerpt = (item: ConversationMessage | undefined) => item ? {
+    ...collaborationExcerpt(item),phase:item.phase,timestamp:item.timestamp,
   } : null;
-  return {agent_messages_available:true,latest_user_message:excerpt(latestUser,240),
-    latest_agent_message:excerpt(latestAgent,360),latest_final_message:latestFinal === latestAgent ? null : excerpt(latestFinal,360)};
+  return {agent_messages_available:true,latest_user_message:excerpt(latestUser),
+    latest_agent_message:excerpt(latestAgent),latest_final_message:latestFinal === latestAgent ? null : excerpt(latestFinal)};
 }
 
 interface ChildCleanupOptions {
@@ -1031,6 +1037,8 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         const value = Object.hasOwn(params, name) ? params[name] : '';
         return !value || value === '.' || value === '..' || /[\/\\\x00-\x1f\x7f]/.test(value);
       })) return reply.code(400).send({ error: '缺少或无效的接口路径参数', fields: ['path_params'], expected_path_params: names });
+      if (!agentHistoryAllowed(scope.source.id, endpoint.endpoint_id, params))
+        return reply.code(404).send({error:'只能读取当前 agent 的对话'});
       const path = endpoint.path.replace(/:([A-Za-z_][A-Za-z_0-9]*)/g, (_, name: string) => encodeURIComponent(params[name]));
       // Never let a typo silently broaden an agent's query. The business
       // route remains authoritative for value and conditional constraints.
@@ -1076,22 +1084,15 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       });
     });
 
-    function archiveTarget(req: FastifyRequest,target?:string) {
-      const actor=readActor(req);
-      if(!target||target===actor.source.id)return actor.source.id;
-      return actor.privateKnowledgeAllowed&&historyAccess(actor.userId,actor.source.id,target)?target:undefined;
-    }
     scoped.get('/memory', async (req, reply) => {
       const query = memoryQuery.safeParse(req.query);
       if (!query.success) return reply.code(400).send({ error: '无效的 agent 记忆筛选条件', fields: inputErrorFields(query.error) });
       const conflict = archiveSearchConflict(query.data);
       if (conflict) return reply.code(400).send(conflict);
       try {
-        const id=archiveTarget(req,query.data.target_tab_id);
-        if(!id)return reply.code(403).send({error:'未获该 agent 的归档读取授权'});
-        const result = await listTabConversationMemory(id, query.data);
-        if(archiveTarget(req,query.data.target_tab_id)!==id)return reply.code(403).send({error:'归档授权已失效'});
-        const archiveState = sessionRecordArchiveState(id);
+        const actor = readActor(req);
+        const result = await listTabConversationMemory(actor.source.id, query.data);
+        const archiveState = actor.source && sessionRecordArchiveState(actor.source.id);
         if (!result) return reply.code(404).send({ error: '找不到归档分页位置' });
         return archiveState ? { ...result, archive_state: archiveState } : result;
       } catch (error) {
@@ -1105,10 +1106,8 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const query = memoryOffset.safeParse(req.query);
       if (!id.success || !query.success) return reply.code(400).send({ error: '无效的归档消息参数',
         fields:[...(!id.success?['message_id']:[]),...(!query.success?inputErrorFields(query.error):[])] });
-      const target=archiveTarget(req,query.data.target_tab_id);
-      if(!target)return reply.code(403).send({error:'未获该 agent 的归档读取授权'});
-      const result = await readTabConversationMemory(target, id.data, query.data.offset);
-      if(archiveTarget(req,query.data.target_tab_id)!==target)return reply.code(403).send({error:'归档授权已失效'});
+      const actor = readActor(req);
+      const result = await readTabConversationMemory(actor.source.id, id.data, query.data.offset);
       return result ?? reply.code(404).send({ error: '找不到归档消息' });
     });
 
@@ -1303,7 +1302,9 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       if (!current || !sameTabBinding(current, target)) return reply.code(404).send({ error: 'agent 已切换或不可访问' });
       const messages = Array.isArray(page.messages) ? (page.messages as ConversationMessage[]).filter(item =>
         (item.role === 'user' || item.role === 'assistant') && typeof item.text === 'string' && !item.presentation && !automaticConversationContext(item.text))
-        .map(item => ({ role: item.role, text: item.text.slice(0, 2400), timestamp: item.timestamp, ...(item.phase ? {phase: item.phase} : {}) })) : [];
+        .slice(-4).map(item => ({ role: item.role,
+          ...(target.id === scope.source.id ? {text:item.text.slice(0,2400)} : collaborationExcerpt(item)),
+          timestamp: item.timestamp, ...(item.phase ? {phase: item.phase} : {}) })) : [];
       return { tab_id: current.id, parent_tab_id: current.parent_session_id ?? null, session_status: current.status,
         ...(current.status === target.status ? execution : unknownSessionExecutionState),
         ...(canControlTab(scope, current) ? { has_unreturned_task: hasUnreturnedTask(current.id) } : {}),

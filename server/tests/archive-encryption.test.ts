@@ -232,10 +232,10 @@ it('keeps adjacent archive pages stable and invalidates cursors when the encrypt
   expect((await read())?.before).toBe('1-960');
 });
 
-it.each(['claude','codex'] as const)('searches %s public text with bounded windows and explicit directed grants', async agent=>{
+it.each(['claude','codex'] as const)('searches %s public text with human cross-agent windows and strictly local agent reads', async agent=>{
   await enableEncryption();
   const target=tab(agent),caller=tab(agent==='claude'?'codex':'claude');
-  // Exercise an explicit cross-project grant as well as a same-project pair.
+  // Exercise both same-owner pairs within a project and across projects.
   if(agent==='codex'){
     getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES ('second','Second',?,?)").run(join(database.dir,'second'),owner);
     getDb().prepare("UPDATE sessions SET project_id='second' WHERE id=?").run(caller.id);
@@ -257,10 +257,8 @@ it.each(['claude','codex'] as const)('searches %s public text with bounded windo
   const route='/api/sessions/'+target.id+'/conversation/search';
   const query='from:me "闲聊" 活跃';
   const post=(payload:object,headers=auth)=>app.inject({method:'POST',url:route,headers,payload});
-  const grant=(action:string,headers=auth)=>app.inject({method:'POST',url:'/api/sessions/'+caller.id+'/conversation/history-access',
-    headers,payload:{target_tab_id:target.id,action}});
-  const history=(suffix='',params={})=>app.inject({url:'/api/agent-docs/memory'+suffix,query:{target_tab_id:target.id,...params},
-    headers:{authorization:'Bearer '+agentDocsLaunch(caller.session)!.environment.AGENT_MANAGER_COLLABORATION_SESSION}});
+  const credential=(source:typeof caller)=>({authorization:'Bearer '+agentDocsLaunch(source.session)!.environment.AGENT_MANAGER_COLLABORATION_SESSION});
+  const history=(suffix='',params={})=>app.inject({url:'/api/agent-docs/memory'+suffix,query:params,headers:credential(caller)});
   try {
     const first=await post({query});
     expect(first.statusCode).toBe(200);
@@ -275,26 +273,19 @@ it.each(['claude','codex'] as const)('searches %s public text with bounded windo
     expect((await post({query,cursor},peer)).statusCode).not.toBe(200);
     expect((await post({query,cursor:{...cursor,native:'stale'}})).statusCode).toBe(409);
     expect((await post({query:' '})).statusCode).toBe(400);
-    expect((await history()).statusCode).toBe(403);
-    expect((await grant('grant',peer)).statusCode).toBe(403);
-    expect((await grant('grant')).json().expires).toBeGreaterThan(Date.now());
-    const hits=await history('',{mode:'fulltext',q:query});
-    expect(hits.json()).toMatchObject({messages:[{id:around.slice(8),text:'闲聊名称显示在活跃列表'}]});
-    expect((await history('/'+around.slice(8))).json().text).toBe('闲聊名称显示在活跃列表');
-    expect((await grant('revoke')).json()).toEqual({expires:0});
-    expect((await history('/'+around.slice(8))).statusCode).toBe(403);
-    const {historyAccess}=await import('../src/services/history-access.js');
-    const expires=(await grant('grant')).json().expires;
-    const clock=vi.spyOn(Date,'now').mockReturnValue(expires);
-    try{expect(historyAccess(owner,caller.id,target.id)).toBe(0);}finally{clock.mockRestore();}
-    expect((await history()).statusCode).toBe(403);
-    await grant('grant');
-    getDb().prepare("INSERT INTO session_user_access(session_id,user_id,level) VALUES(?,?,'read')").run(caller.id,other);
-    expect((await history()).statusCode).toBe(403);
-    expect((await grant('grant')).statusCode).toBe(403);
-    getDb().prepare('DELETE FROM session_user_access WHERE session_id=? AND user_id=?').run(caller.id,other);
-    expect((await grant('grant')).json().expires).toBeGreaterThan(Date.now());
-    getDb().prepare("UPDATE sessions SET native_session_id='new-binding' WHERE id=?").run(target.id);
-    expect((await history()).statusCode).toBe(403);
+    const message=around.slice(8);
+    const selector={target_tab_id:target.id};
+    // Even a browser owner cannot delegate this search to another agent.
+    expect((await app.inject({method:'POST',url:'/api/sessions/'+caller.id+'/conversation/history-access',
+      headers:auth,payload:{...selector,action:'grant'}})).statusCode).toBe(404);
+    expect((await history('',{...selector,mode:'fulltext',q:query})).statusCode).toBe(400);
+    expect((await history('/'+message,selector)).statusCode).toBe(400);
+    expect((await history('',{mode:'fulltext',q:query})).json()).toMatchObject({messages:[]});
+    expect((await history('/'+message)).statusCode).toBe(404);
+    const self=getDb().prepare('SELECT * FROM sessions WHERE id=?').get(target.id) as AgentSession;
+    const headers=credential({...target,session:self});
+    const own=await app.inject({url:'/api/agent-docs/memory',headers,query:{mode:'fulltext',q:query}});
+    expect(own.json()).toMatchObject({messages:[{id:message,text:'闲聊名称显示在活跃列表'}]});
+    expect((await app.inject({url:'/api/agent-docs/memory/'+message,headers})).json().text).toBe('闲聊名称显示在活跃列表');
   }finally{await app.close();}
 });

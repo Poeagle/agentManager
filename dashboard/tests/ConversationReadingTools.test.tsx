@@ -156,31 +156,22 @@ it('scopes the global scan before collecting results and keeps files reachable b
   }finally{inventory.mockRestore();files.mockRestore();history.mockRestore();}
 });
 
-it('checks ownership, shows the cross-project scope and grants and revokes only the selected archive',async()=>{
-  const {HistoryAccess}=await import('../src/components/HistorySearch');
-  const projects=vi.spyOn(api.projects,'list').mockResolvedValue({projects:[{id:'a',name:'来源'},{id:'b',name:'目标'}]} as any);
-  const sessions=vi.spyOn(api.sessions,'list').mockResolvedValue({sessions:[
-    {id:'source',project_id:'a',mode:'session',created_by_user_id:'owner'},
-    {id:'shared',project_id:'b',mode:'session',created_by_user_id:'other'},
-    {id:'target',project_id:'b',mode:'session',created_by_user_id:'owner'},
-  ]} as any);
-  const access=vi.spyOn(api.agent,'historyAccess').mockImplementation(async(_source,_target,action)=>({
-    expires:action==='grant'?Date.now()+1800000:0,
+it('keeps manual search across projects without offering agent access grants',async()=>{
+  const {GlobalSearch}=await import('../src/components/GlobalSearch');
+  const projects=['p','q'].map(id=>({id,name:id,path:'/data/'+id}));
+  const sessions=projects.map(({id})=>({id:'agent-'+id,project_id:id,created_by_user_id:'owner',mode:'session',cli_type:'codex'}));
+  const inventory=vi.spyOn(api.sessions,'list').mockResolvedValue({sessions} as any);
+  const history=vi.spyOn(api.agent,'searchHistory').mockImplementation(async id=>({
+    native:null,next:null,links:[],rows:[{id:'same-id',kind:'user',timestamp:null,text:'查找 '+id,match:{rank:0,start:0,hits:[[0,2]]}}],
   }));
   try{
-    render(<HistoryAccess scope={{id:'source',user:'owner',project:'a',owner:true}} close={vi.fn()}/>);
-    await screen.findByText('未授权');
-    expect(screen.queryByRole('option',{name:/source/})).toBeNull();
-    fireEvent.change(screen.getByLabelText('目标项目'),{target:{value:'b'}});
-    await screen.findByRole('option',{name:/target/});
-    expect(screen.queryByRole('option',{name:/shared/})).toBeNull();
-    expect(screen.getByText('此次授权跨项目')).toBeVisible();
-    fireEvent.change(screen.getByLabelText('目标 agent'),{target:{value:'target'}});
-    await screen.findByText('未授权');
-    expect(access.mock.calls).toEqual([['source','target','check']]);
-    fireEvent.click(screen.getByRole('button',{name:'授权读取 30 分钟'}));
-    fireEvent.click(await screen.findByRole('button',{name:'撤销授权'}));
-    await screen.findByText('未授权');
-    expect(access.mock.calls.slice(1)).toEqual([['source','target','grant'],['source','target','revoke']]);
-  }finally{projects.mockRestore();sessions.mockRestore();access.mockRestore();}
+    const view=render(<GlobalSearch initial="from:me 查找" user="owner" projects={projects as any} sessions={[]} go={vi.fn()} onClose={vi.fn()}/>);
+    for(const {id} of sessions)await screen.findByRole('button',{name:'查找 '+id});
+    view.unmount();
+    const {ReadingDialog}=await import('../src/components/ReadingDialog');
+    render(<ReadingDialog panel="search" scope={{id:'agent-p',project:'p',owner:true}} messages={[]}
+      scroll={createRef<HTMLDivElement>()} revision={0} onClose={vi.fn()} jump={vi.fn()}/>);
+    expect(screen.getByRole('searchbox')).toBeVisible();
+    expect(screen.queryByRole('button',{name:'回查授权'})).toBeNull();
+  }finally{inventory.mockRestore();history.mockRestore();}
 });

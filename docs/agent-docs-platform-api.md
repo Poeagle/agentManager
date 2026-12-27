@@ -68,6 +68,8 @@ MCP 按 Agent 需要完成的任务开放操作，例如查 agent 进展或读�
 | 定时任务管理 | 创建、调整、启停和手动运行 | 复用定时任务接口。同一会话可关联多个任务，发送请求按会话串行提交。MCP 和 Python 共用按 `request_id` 查询的操作回执。 |
 | 跨项目共享知识 | 搜索或读取明确指定项目的记忆、Skill 及文件 | `memory` 和 `skill` 使用 `project_id` 选择目标项目并重新校验权限。跨项目入口仅访问已发布内容。 |
 
+用户在网页按权限跨项目和 agent 搜索。agent 端的 `history` 只回查自身归档，不能指定其他 agent。服务端也为通用 API 的原生历史、简要上下文、历史输出及对话流核对来源。其他 agent 的状态、协作摘要和主动回传的消息继续按原有权限提供，不能用协作入口翻阅更早的记录。
+
 agent 协作和近期进展、项目与平台记忆、Skill 目录与文件、当前 agent 归档已有 MCP 工具。账号配置、权限变更、浏览器布局、文件和终端等网页能力可按目录使用同一用户身份调用。首次初始化、登录和退出浏览器沿用原交互。运行时上报和后台签名回调标为内部入口。
 
 `agents.list` 和 `agents.read` 用 `state` 表示当前执行状态，用 `session_status` 表示会话生命周期。原生状态优先，其次是活动终端的追踪状态。缺少执行证据时返回 `unknown`。在网页 API 中，`GET /api/sessions?view=full` 提供 `agent_runtime.state`，`GET /api/sessions/:id/conversation` 提供 `runtime.state`。两者用同一规则验证原生执行进程。

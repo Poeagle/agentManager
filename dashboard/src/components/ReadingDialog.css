@@ -253,36 +253,13 @@
 .history-window article[data-target='true'] {
   background: color-mix(in srgb, var(--accent) 10%, var(--bg-primary));
 }
-.history-window small,
-.history-permission span {
+.history-window small {
   color: var(--text-secondary);
   font-size: 12px;
 }
-.history-permission {
-  display: grid;
-  gap: 12px;
-  font-size: 14px;
-  overflow-wrap: anywhere;
-}
-.history-permission select,
-.history-permission button {
-  width: 100%;
-  min-width: 0;
-  max-width: 100%;
-  padding: 8px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-primary);
-}
-.history-permission button,
 .reading-result .history-group {
   color: var(--accent);
-}
-.reading-result .history-group {
   font-size: 12px;
   flex-shrink: 0;
   padding: 8px;
-}
-.history-permission button:disabled {
-  opacity: 0.5;
 }

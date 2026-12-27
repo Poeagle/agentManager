@@ -10,6 +10,8 @@
 
 ## 会话与原生回执
 
+agent 只可读取与自身绑定的渠道对话正文和事件流。查找其他对话的历史原文请由用户在网页操作。
+
 空白托管 agent 可在 `POST /api/sessions` 传 `background_start: true`。202 返回启动中的 `session.id`，再查会话状态。带初始任务时使用默认请求。
 
 使用聊天的 `session_id` 调用 `GET /api/sessions/:id/conversation`（`query: {"include_context":"true"}`）读取原生历史和上下文。聊天旧历史和项目结果用聊天 ID 调用 `GET /api/platform-ai/conversations/:id`。项目通知核对 `messages[].report.status` 和 `report.delivered_content`。后者为 `null` 时，不能用 `report.content` 推断实际投递正文。企微引用正文在 `messages[].quoted_text`，`quoted_image_count` 为该消息 `attachments` 尾部的引用图片数量。查看群聊引用时读取同一条消息的 `content`、`quoted_text` 和这些图片；字段为 `null` 表示没有对应的留存信息。

@@ -104,6 +104,36 @@ it('finds live tool details through the authorized conversation socket', async (
   }
 });
 
+it('keeps manual cross-agent searches while blocking agent reads through ordinary APIs and sockets',async()=>{
+  getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('peer','fixture','Other','running','session','claude',?)").run(member.id);
+  const cookie='agentmanager_session='+createSession(member.id);
+  const history=vi.spyOn(conversationReader,'readConversation').mockResolvedValue({
+    available:true,generation:'one',reset:false,has_more:false,statistics:[],metadata:null,cache_drops:[],
+    messages:[{id:'a'.repeat(32),role:'user',timestamp:null,text:'检索范围验收'}],
+  });
+  try{
+    const manual=await app.inject({url:'/api/sessions/peer/conversation/search',method:'POST',headers:{cookie},payload:{query:'范围验收'}});
+    expect(manual.json()).toMatchObject({rows:[{text:'检索范围验收'}]});
+    history.mockClear();
+    for(const suffix of ['conversation','conversation/brief','agent-messages','completed-turn','display','output','rendered-output']){
+      const endpoint_id='GET /api/sessions/:id/'+suffix;
+      const result=await invocation({endpoint_id,path_params:{id:'peer'}});
+      expect(result.statusCode,endpoint_id).toBe(404);
+      expect(result.body).not.toContain('检索范围验收');
+    }
+    expect(history).not.toHaveBeenCalled();
+    const chat=receiveMessage({userId:member.id,externalUserId:member.id,chatId:'peer-chat',messageId:'one',content:'unrelated'});
+    getDb().prepare("UPDATE platform_ai_conversations SET session_id='peer' WHERE id=?").run(chat.conversation_id);
+    const channel={endpoint_id:'GET /api/platform-ai/conversations/:id',path_params:{id:chat.conversation_id}};
+    expect((await invocation(channel)).statusCode).toBe(404);
+    expect((await app.inject({url:'/api/platform-ai/conversations/'+chat.conversation_id,headers:{cookie}})).statusCode).toBe(200);
+    const socket=new WebSocket(base.replace(/^http/,'ws')+'/api/sessions/peer/conversation/stream?protocol=2',
+      {headers:{authorization:'Bearer '+memberToken,'x-agent-docs-endpoint':'WS /api/sessions/:id/conversation/stream'}});
+    try {await expect(once(socket,'open')).rejects.toThrow('Unexpected server response: 404');}
+    finally {socket.terminate();}
+  }finally{history.mockRestore();}
+});
+
 it('discovers injected context and applies session access to startup and continuation requests', async () => {
   const endpoint_id = 'GET /api/sessions/:id/conversation';
   const catalog = await app.inject({url:'/api/agent-docs/apis',query:{q:'会话上下文'},headers:{authorization:'Bearer '+memberToken}});
@@ -819,6 +849,7 @@ it('streams attachments using the normal file scope and saves secret responses p
 
 it('streams an owned AI conversation through the normal SSE handler', async () => {
   const owned = receiveMessage({ userId: member.id, externalUserId: member.id, chatId: 'fixture-sse', messageId: 'one', content: 'Fixture' });
+  getDb().prepare("UPDATE platform_ai_conversations SET session_id='tab' WHERE id=?").run(owned.conversation_id);
   const output = join(fixture.dir, 'events.txt');
   await python(['call-transport', '--output', output, '--lines', '2'], {
     endpoint_id: 'GET /api/platform-ai/conversations/:id/events', path_params: { id: owned.conversation_id },
@@ -1361,11 +1392,15 @@ it('publishes explicit input locations for every JSON action, including paramete
     }while(offset);
   }
   expect(ids.size).toBeGreaterThan(210);
+  const chat=receiveMessage({ userId: admin, externalUserId: admin, chatId: 'dispatch', messageId: 'one', content: 'dispatch' });
+  getDb().prepare("UPDATE platform_ai_conversations SET session_id='tab' WHERE id=?").run(chat.conversation_id);
   probeDispatch=true;
   try {
     for (const endpoint_id of ids) {
       const {endpoint:e}=await api('endpoint_id='+encodeURIComponent(endpoint_id));
       const path_params=Object.fromEntries(e.call.path_params.map((key:string)=>[key,'fixture']));
+      if(endpoint_id.startsWith('GET /api/sessions/:id/'))path_params.id='tab';
+      if(endpoint_id==='GET /api/platform-ai/conversations/:id')path_params.id=chat.conversation_id;
       const anonymous=await app.inject({method:'POST',url:'/api/agent-docs/invoke',payload:{endpoint_id,path_params}});
       expect(anonymous.statusCode,endpoint_id).toBe(401);
       for(const selector of [{endpoint_id},{resource:e.resource,operation:e.operations[0]}]) {

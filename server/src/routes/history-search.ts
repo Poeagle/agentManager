@@ -16,7 +16,6 @@ import { stat } from 'node:fs/promises';
 import { nativeConversationFile } from '../services/prompt-context.js';
 import { searchDocuments, nativeSearchPage } from '../services/history-index.js';
 import { archiveWindow, searchPrevious } from '../services/tab-conversation-memory.js';
-import { historyAccess } from '../services/history-access.js';
 import { parseSearch, plain, readingMatch, type SearchPage, type SearchRow } from '../shared/history-search.js';
 import { searchInput } from '../shared/history-search.js';
 import { automaticConversationContext } from '../shared/conversation-context.js';
@@ -257,16 +256,5 @@ export function registerHistorySearch(app: FastifyInstance, present: Present) {
       return reply.code(404).send({ error: '找不到对话' });
     if (!result) return reply.code(409).send({ error: '对话已变化，请重新搜索' });
     return reply.header('Cache-Control', 'private, no-store').send(result);
-  });
-  app.post<{ Params: { id: string } }>('/sessions/:id/conversation/history-access', async (req, reply) => {
-    if (!browser(req)) return reply.code(403).send({ error: '需要网页登录' });
-    const input = z
-      .strictObject({ target_tab_id: z.string().regex(/^[\w-]{1,100}$/), action: z.enum(['grant', 'revoke', 'check']) })
-      .safeParse(req.body);
-    if (!input.success) return reply.code(400).send({ error: '无效的授权参数' });
-    const expires = historyAccess(req.user!.id, req.params.id, input.data.target_tab_id, input.data.action);
-    if (expires === undefined)
-      return reply.code(403).send({ error: '仅可为本人未共享的项目 agent 授权，目标须为本人可读的项目 agent' });
-    return reply.header('Cache-Control', 'private, no-store').send({ expires });
   });
 }

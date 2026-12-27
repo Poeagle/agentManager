@@ -21,7 +21,7 @@ import {deniedFeature, featureLimits, routeDenial} from './services/feature-perm
 import {sessionClients,parseSessionClients} from './services/session-clients.js';
 import {requestLoginMetadata,type LoginMetadata} from './services/login-metadata.js';
 import {privateResourcePath} from './services/shared-resources/path-guard.js';
-import {authenticatedPlatformTab} from './services/agent-docs.js';
+import {agentHistoryAllowed, authenticatedPlatformTab} from './services/agent-docs.js';
 import {dashboardOperations, directOperation} from './services/agent-docs-operations.js';
 import {matchesInvocation,pendingInvocation} from './services/platform-ai/api-registry.js';
 import type {AgentSession} from './services/agents/types.js';
@@ -401,11 +401,13 @@ export function requestSessionUser(req: FastifyRequest): User | undefined {
   return token ? getSessionUser(token) : undefined;
 }
 
-function tabTransportUser(authorization: string): User | undefined {
+function tabTransportUser(authorization: string, endpoint: string, params: {id?:string;sessionId?:string}): User | undefined | null {
   const source = authenticatedPlatformTab(authorization, id => getDb().prepare(
     'SELECT id, project_id, created_by_user_id, status, mode, agent_id, cli_type, agent_environment_id FROM sessions WHERE id=?',
   ).get(id) as AgentSession | undefined);
-  const user = source?.created_by_user_id ? findUserById(source.created_by_user_id) : undefined;
+  if (!source?.id) return;
+  if (!agentHistoryAllowed(source.id, endpoint, params)) return null;
+  const user = source.created_by_user_id ? findUserById(source.created_by_user_id) : undefined;
   return user && !user.disabled ? user : undefined;
 }
 
@@ -437,10 +439,12 @@ export async function authHook(req: FastifyRequest, reply: FastifyReply) {
     if (!local || !operation || !directOperation(operation.transport) || endpoint !== `${method} ${req.routeOptions.url}` ||
       (operation.transport === 'socket' && (req.method !== 'GET' || req.headers.upgrade?.toLowerCase() !== 'websocket')))
       return reply.code(403).send({ error: '此接口不接受 agent 直连' });
-    const resolve = () => tabTransportUser(authorization!);
-    delegated = resolve();
+    const resolve = () => tabTransportUser(authorization!, endpoint, req.params as {id?:string;sessionId?:string});
+    const identity = resolve();
+    if (identity === null) return reply.code(404).send({error:'只能读取当前 agent 的对话'});
+    delegated = identity;
     if (!delegated) return reply.code(401).send({ error: 'agent 凭据无效' });
-    tabTransportUsers.set(req, resolve);
+    tabTransportUsers.set(req, () => resolve() ?? undefined);
   }
   // The dedicated Agent Docs router authenticates a launch-issued tab capability.
   if (req.routeOptions.url?.startsWith('/api/agent-docs/') ||

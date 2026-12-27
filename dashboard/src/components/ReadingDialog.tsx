@@ -1,4 +1,4 @@
-import { HistoryAccess, HistoryWindow, useHistorySearch } from './HistorySearch';
+import { HistoryWindow, useHistorySearch } from './HistorySearch';
 import { parseSearch, matchesFilter, weightedRank, type SearchRow } from '../../../server/src/shared/history-search';
 import { formatDisplayTimestamp } from '../lib/display-clock';
 import { useContext, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
@@ -212,7 +212,6 @@ export function ReadingDialog({
   );
   const [draft, setDraft] = useState('');
   const remote = useHistorySearch(panel === 'search' ? scope : undefined, draft);
-  const [access, setAccess] = useState(false);
   // An index preview stays above the results, independent of any docked conversation file.
   const [selected, preview] = useState<ConversationPreviewFile | null>(null);
   const allowLinks = useConversationLocalFiles();
@@ -374,7 +373,6 @@ export function ReadingDialog({
           retry={remote.retry}
           problem={remote.problem}
           more={remote.more}
-          grant={scope?.owner && scope.project ? () => setAccess(true) : undefined}
         />
       ) : (
         <ReadingPalette
@@ -383,7 +381,6 @@ export function ReadingDialog({
           problem={linkMore ? '仅显示当前批次，可继续查找历史链接' : problem}
         />
       )}
-      {scope && access && <HistoryAccess scope={scope} close={() => setAccess(false)} />}
       {selected && <ConversationFilePreview file={selected} onClose={() => preview(null)} />}
     </>
   );
@@ -402,7 +399,6 @@ export function ReadingPalette({
   more,
   onFilter,
   coverage,
-  grant,
 }: {
   panel: ReadingPanel | 'global';
   rows: Item[];
@@ -414,7 +410,6 @@ export function ReadingPalette({
   problem: string;
   retry: () => void;
   more?: () => void;
-  grant?: () => void;
   onFilter?: (value: string) => void;
   coverage?: string;
 }) {
@@ -584,11 +579,6 @@ export function ReadingPalette({
               {f}
             </button>
           ))}
-          {grant && (
-            <button type="button" onClick={grant}>
-              回查授权
-            </button>
-          )}
         </div>
         <div
           className="reading-results"
